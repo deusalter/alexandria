@@ -56,6 +56,7 @@ import {
   loadVersionFull,
   recordSaveTime,
   SITTING_GAP_MS,
+  takesMuch,
 } from './versions.mjs';
 import {
   isObsidianImportRunning,
@@ -282,7 +283,12 @@ async function renameCaseOnly(msDir, oldFile, newFile) {
   const newPath = safeResolve(msDir, newFile);
   const tmpPath = safeResolve(msDir, `.case-${process.pid}-${Date.now()}-${newFile}`);
   await fs.rename(oldPath, tmpPath);
-  await fs.rename(tmpPath, newPath);
+  try {
+    await fs.rename(tmpPath, newPath);
+  } catch (err) {
+    await fs.rename(tmpPath, oldPath); // or nobody would see it any more
+    throw err;
+  }
 }
 
 /**
@@ -734,7 +740,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
       throw err;
     }
 
-    // Determine whether this save makes any real change, and whether a >200-word drop occurs.
+    // Determine whether this save makes any real change, and whether it takes much away.
     let largeWordDrop = false;
     let hasTextChange = false;
 
@@ -758,11 +764,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
         const oldText = read ? read.text : '';
         if (newText !== oldText) {
           hasTextChange = true;
-          const oldWords = wordsIn(oldText);
-          const newWords = wordsIn(newText);
-          if (oldWords - newWords > LARGE_DELETE_WORDS) {
-            largeWordDrop = true;
-          }
+          largeWordDrop ||= takesMuch(oldText, newText);
         }
       } else {
         hasTextChange = true;
@@ -801,6 +803,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
         unlistedChapters,
         name: null,
         auto: true,
+        once: !isNewSitting,
         now,
       });
     }
@@ -1079,7 +1082,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
       revs,
       words: totalWords,
       orderRev: orderRevOf(updatedMeta),
-      ...(createdVersion ? { version: createdVersion } : {}),
+      ...(createdVersion && !createdVersion.there ? { version: createdVersion } : {}),
     };
   });
 }
