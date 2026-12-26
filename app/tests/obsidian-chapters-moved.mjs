@@ -230,6 +230,12 @@ try {
     assert.deepEqual([await b.titles(), await b.order()], [['Quay', 'Ferry', 'Inn', 'Mole'], ['', '', 'Inn', 'Mole']]);
   });
 
+  await check('one interlude thrown away in the vault and another one written: both are here', async () => {
+    const b = await novel({ 'Novel/01 - Quay.md': words('Quay'), 'Novel/02 - Interlude.md': words('First'), 'Novel/03 - Boat.md': words('Boat') });
+    await b.now({ 'Novel/01 - Quay.md': words('Quay'), 'Novel/03 - Boat.md': words('Boat'), 'Novel/04 - Interlude.md': words('Second') });
+    assert.deepEqual([b.counts(await b.move()), await b.order()], [[1, 0, 2, 0], ['Quay', 'First', 'Boat', 'Second']]);
+  });
+
   await check('an old draft of a chapter that lies beside it does not take its place', async () => {
     const b = await novel(named(FIVE)), there = named(FIVE);
     there['Novel/03 - Fog.md'] = `${words('Fog')}Written on.\n`;

@@ -80,7 +80,8 @@ export async function whereTheyWere(archiveDir, msId, files, chapters, there, { 
 
   if (byWords) return was;
 
-  // Written anew: the one that was at that place, else the only one of that name whose file is gone.
+  // Written anew: the one that was at that place, else the only one of that name whose file is gone, when
+  // it had no words yet or some of them are still there: a novel can lose one Interlude and get another.
   // But when others got new numbers, a "Chapter 4" with other words is another chapter: the one that was there stays here.
   const numbersMoved = [...was].some(([rel, before]) => rel !== before);
   const another = async (c) => numbersMoved && !nameOf(c.relPath) && [await runs(read[0], c, wordsNow), await runs(read[1], c.relPath, wordsThen)].every((x) => x.size >= ENOUGH) && (await likeness(c, c.relPath)) < 0.1;
@@ -88,7 +89,7 @@ export async function whereTheyWere(archiveDir, msId, files, chapters, there, { 
   const names = [Object.keys(known), [...now]].map((list) => Map.groupBy(list, nameOf));
   for (const c of [...left]) {
     const name = nameOf(c.relPath), [rel] = names[0].get(name) || [];
-    if (name && names.every((of) => of.get(name)?.length === 1) && free.has(rel) && !now.has(rel)) pair(c, rel);
+    if (name && names.every((of) => of.get(name)?.length === 1) && free.has(rel) && !now.has(rel) && (!/[\p{L}\p{N}]/u.test(bodyOf(await wordsThen(rel))) || (await likeness(c, rel)) >= 0.1)) pair(c, rel);
   }
   return was;
 }
