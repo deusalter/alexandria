@@ -4,7 +4,8 @@
    To have one changed, the same sheet is laid over it like tracing paper: write what should be different.
    A painting you stop at is drawn again as your graph is today. After the paintings come the five drawings as they are. */
 import { agentName } from '../archive.js';
-import { agentsHere } from '../ask.js';
+import { agentsHere, NO_AGENT } from '../ask.js';
+import { getOne } from '../no-agent.js';
 import { h, picture } from '../dom.js';
 import { onKey } from '../keys.js';
 import { on } from '../bus.js';
@@ -479,7 +480,7 @@ export function picturesPlace(main, graph) {
       if (over) acts.replaceChildren(h('button', { type: 'button', class: 'mbt sh-file', onclick: () => lie(null) }, 'A blank sheet'));
       else if (acts.firstChild !== which) acts.replaceChildren(which, fromFile); // else the one you are on stays under your hand
       if (making?.failed) say(making.failed);
-      else if (agents) who.replaceChildren(...(agents.length ? names() : [h('p', null, 'No agent is installed on this computer.')]));
+      else if (agents) who.replaceChildren(...(agents.length ? names() : [h('p', null, NO_AGENT + ' ', getOne())]));
     }
     agentsHere().then(
       list => {
