@@ -10,6 +10,7 @@ import {
 import { newId } from '../given-ids.mjs';
 import { stateForAgents } from '../graph-private.mjs';
 import { discoverUnlistedChapters, findChapterFileOnDisk, numberInName } from '../manuscripts/paths.mjs';
+import { onDisk } from '../notes/same-name.mjs';
 import { originalNameOf } from '../sync/names.mjs';
 import { besideWhichKept, copyOfChapter, isKeptFromObsidian } from '../sync/pages.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
@@ -569,7 +570,7 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
       if (some.some((x, n) => texts[n] && look(x, texts[n]))) return;
     }
   };
-  const notesRoot = safeResolve(archiveDir, 'memory', 'notes');
+  const notesRoot = safeResolve(archiveDir, 'memory', 'notes'), notesRead = new Map();
   const scannedNoteFolders = new Set();
   let scannedAllNotes = false;
   let scannedAllAnnotations = false;
@@ -849,13 +850,14 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
         const rel = ref.slice('note:'.length);
         const hit = matchExclusion(exclusions, ref, { kind: 'linked-note' }, archiveMap);
         if (hit) {
-          const filePath = safeResolve(archiveDir, 'memory', 'notes', rel);
-          const content = stripFrontMatter(await fs.readFile(filePath, 'utf8').catch(() => ''));
-          if (content && testRawChunks(ref, hit, content.split(/\n+/))) return;
+          for (const its of await onDisk(notesRoot, rel, notesRead)) {
+            const content = stripFrontMatter(await fs.readFile(safeResolve(notesRoot, its), 'utf8').catch(() => ''));
+            if (content && testRawChunks(ref, hit, content.split(/\n+/))) return;
+          }
         }
       } else if (ref.startsWith('note-folder:')) {
         const folderRel = ref.slice('note-folder:'.length);
-        if (await scanLinkedNotesDir(folderRel, ex)) return;
+        for (const its of await onDisk(notesRoot, folderRel, notesRead)) if (await scanLinkedNotesDir(its, ex)) return;
       } else if (ref.startsWith('h-')) {
         if (await scanHumanMemories(ex, ref)) return;
       } else if (ref.startsWith('ms-')) {
