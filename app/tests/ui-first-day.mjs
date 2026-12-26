@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// UI test: the Daybook with nothing in it yet. The number of the day is made by the theme, as on the morning page, and
+// UI test: the Daybook with nothing in it yet. The number of the day is made by the theme, and
 // nothing of it lies on the name of the day or on the line you write on. From the second day on it is a day like the others.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -49,12 +49,12 @@ try {
       assert.deepEqual(wrong, []); await p.context().close();
     })),
     runner.check('a drawing that does not come leaves the number as it is on every day', async () => {
-      const p = await open(srv, [1280, 800], (page) => page.route('**/themes/*/morning.js*', (r) => r.abort()));
+      const p = await open(srv, [1280, 800], (page) => page.route('**/themes/*/number.js*', (r) => r.abort()));
       await p.waitForLoadState('networkidle'); const b = p.locator('.db-num b'); assert.equal(await b.textContent(), String(new Date().getDate())); assert.ok(await b.isVisible()); assert.equal(await p.locator('.db-num.is-drawn').count(), 0);
       assert.ok(await b.evaluate((el) => el.getBoundingClientRect().height > 80 && getComputedStyle(el).opacity === '1'), 'as large as it was'); await p.context().close();
     }),
     runner.check('with an earlier day it is a day like the others, and nothing is fetched for it', async () => {
-      const asked = [], p = await open(await archive({ 'memory/yours/2025-01-02-first.md': '---\nid: h-2025-01-02\ndate: 2025-01-02\ntitle: First\n---\n\nThe year began with rain.\n' }), [1280, 800], (page) => page.on('request', (r) => { if (/\/morning(-lines)?\.js/.test(r.url()) && !/\/js\/morning\.js/.test(r.url()) && !/places\/morning\.js/.test(r.url())) asked.push(r.url()); }));
+      const asked = [], p = await open(await archive({ 'memory/yours/2025-01-02-first.md': '---\nid: h-2025-01-02\ndate: 2025-01-02\ntitle: First\n---\n\nThe year began with rain.\n' }), [1280, 800], (page) => page.on('request', (r) => { if (/\/(number|first-day)\.js/.test(r.url())) asked.push(r.url()); }));
       await p.waitForSelector('[data-id="h-2025-01-02"]'); await p.waitForLoadState('networkidle'); assert.equal(await p.locator('.db-num').count(), 0); assert.deepEqual(asked, []); await p.context().close();
     }),
   ]);
