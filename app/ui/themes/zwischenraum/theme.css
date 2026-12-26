@@ -253,7 +253,7 @@ html[data-theme=zwischenraum] .page.asking .ask-undecided :is(.ask-do, .ask-take
 html[data-theme=zwischenraum] .page.asking .ask-undecided :is(.ask-do, .ask-take) > :first-child { justify-self: end; } html[data-theme=zwischenraum] .page.asking .ask-undecided :is(.ask-do, .ask-take) > :last-child { justify-self: start; } html[data-theme=zwischenraum] .page.asking .ask-undecided .ask-off { margin: 0; }
 html[data-theme=zwischenraum] .page.asking .ask-one :is(.ask-do, .ask-take) { --ground-soft: #98958d; --ground-ink: #d8d5cb; color: var(--ground-ink); }
 html[data-theme=zwischenraum] .page.asking .ask-claim:not(:has(+ .ask-claims)) ~ .ask-undecided .ask-one { margin-inline: auto; } html[data-theme=zwischenraum] .page.asking .ask-undecided .ask-one { z-index: 1; } /* the cord begins behind it */
-@media (max-width: 859px) { html[data-theme=zwischenraum] .page.asking .ask-one { min-width: 0; padding-inline: calc(12 * var(--u)); box-shadow: 0 calc(16 * var(--u)) calc(20 * var(--u)) calc(-10 * var(--u)) #000; } }
+@media (max-width: 53.6875em) { html[data-theme=zwischenraum] .page.asking .ask-one { min-width: 0; padding-inline: calc(12 * var(--u)); box-shadow: 0 calc(16 * var(--u)) calc(20 * var(--u)) calc(-10 * var(--u)) #000; } }
 
 /* library detail strip */
 

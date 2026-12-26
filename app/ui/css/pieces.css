@@ -38,4 +38,4 @@
 .no-art { position: absolute; inset: 0; overflow: hidden; pointer-events: none; opacity: 0; transition: opacity .6s ease-out; } .no-art.is-drawn { opacity: 1; } .no-art canvas { position: absolute; left: 0; top: 0; }
 .nothing.bare { min-height: 0; pointer-events: none; } .nothing[hidden] { display: none; }
 .nts > .nothing { position: relative; inset: auto; grid-column: 2 / -1; grid-row: 1; margin-right: calc(-1 * var(--edge)); } .nts > .nothing .no-words > :first-child { max-width: 7em; } .nts:has(> .nothing) > :is(.nt-leaf, .nt-side) { display: none; } .sources .pp-list:has(> .nothing) { position: relative; } @media (prefers-reduced-motion: reduce) { .no-art { transition: none; } }
-@media (max-width: 859px) { .choice { flex-wrap: wrap; } } /* what does not fit stands on a second line */
+@media (max-width: 53.6875em) { .choice { flex-wrap: wrap; } } /* what does not fit stands on a second line */

@@ -155,10 +155,10 @@ html[data-theme=legenda][data-light=night] {
   color-scheme: dark;
 }
 
-@media (max-width: 1500px) {
+@media (max-width: 93.75em) {
   html[data-theme=legenda] { --margin-w: 244px; --gutter: 38px; }
 }
-@media (max-width: 1360px) {
+@media (max-width: 85em) {
   html[data-theme=legenda] { --margin-w: 220px; --gutter: 32px; }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -693,10 +693,10 @@ html[data-theme=legenda] .mi .md,
 html[data-theme=legenda] .mi .mk {
   font-size: calc(10.5px * var(--ax-scale, 1));
 }
-@media (max-width: 1360px) {
+@media (max-width: 85em) {
   html[data-theme=legenda] .disc-pane { padding: 28px 36px 80px; }
 }
-@media (max-width: 1120px) {
+@media (max-width: 70em) {
   html[data-theme=legenda] .yr,
   html[data-theme=legenda] .mi,
   html[data-theme=legenda] .dl-h,

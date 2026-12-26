@@ -78,8 +78,8 @@ try {
   await runner.check('the strip has the name of a book you have begun, and all of its buttons', async () => {
     const wrong = [];
     for (const [i, p] of pages.entries()) {
-      await go(p, `reader/t-${WALDEN}-3`); await p.keyboard.press('PageDown'); await still(p); await go(p, 'library'); await p.locator(`#book-w-${WALDEN}`).click(); await still(p);
-      const title = await p.evaluate(() => { const r = document.querySelector('.lib-title').getBoundingClientRect(), b = document.querySelector('.lib-book').getBoundingClientRect(), g = document.querySelector('.lib-go').getBoundingClientRect(); return document.querySelector('.lib-title').textContent.includes('Walden') && r.width > 40 && r.top >= b.top - 2 && r.bottom <= b.bottom + 2 && r.right <= g.left + 1 && g.right <= innerWidth; });
+      await go(p, 'reader/t-leaves-of-grass-3'); await p.keyboard.press('PageDown'); await still(p); await go(p, 'library'); await p.locator('#book-w-leaves-of-grass').click(); await still(p); // its chapter has a long name
+      const title = await p.evaluate(() => { const r = document.querySelector('.lib-title').getBoundingClientRect(), b = document.querySelector('.lib-book').getBoundingClientRect(), g = document.querySelector('.lib-go').getBoundingClientRect(); return document.querySelector('.lib-title').textContent.includes('Leaves of Grass') && r.width > 40 && r.top >= b.top - 2 && r.bottom <= b.bottom + 2 && r.right <= g.left + 1 && g.right <= innerWidth && [...document.querySelectorAll('.lib-by, .lib-of')].every((x) => x.getBoundingClientRect().right <= g.left + 1 && x.getBoundingClientRect().right <= b.right + 1); });
       if (!title) wrong.push(SIZES[i].join('×'));
     }
     assert.deepEqual(wrong, []);
