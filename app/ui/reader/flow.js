@@ -345,8 +345,21 @@ export function makeFlow(scroller, o) {
   }
   // The browser may keep pages as they were laid for another size, with a first paragraph that went over whole: another height for a moment, and all are laid anew.
   function anew(P) { const y = P.col.style, was = y.height, x = P.col.scrollLeft; y.height = geo.pageH - geo.line + 'px'; P.col.getBoundingClientRect(); y.height = was; P.col.getBoundingClientRect(); P.col.scrollLeft = x; }
+  // A picture that just does not fit under the words before it would leave them alone on their page, and go over to the next. It is drawn
+  // smaller where it keeps more than half its size by that. And it takes whole lines, so that those beside and under it stay level.
+  const HALF = .55;
+  function pictures(P) {
+    const all = [...P.col.querySelectorAll(':scope > .plate.sized:not(.leaf-plate)')]; if (!all.length) return; for (const el of all) { el.style.removeProperty('--pic-h'); el.style.paddingBlock = ''; }
+    const whole = (el) => { const r = el.getBoundingClientRect().height % geo.line; el.style.paddingBlock = r > .5 ? (geo.line - r) / 2 - .01 + 'px' : ''; }, foot = P.col.getBoundingClientRect().top + geo.pageH;
+    for (const el of all) {
+      whole(el); const above = [...(el.previousElementSibling?.getClientRects() || [])].at(-1), at = el.getBoundingClientRect(); if (!above || Math.abs(above.left - at.left) < geo.measure) continue;   // it stands under them already
+      const img = el.querySelector('img').getBoundingClientRect().height, room = Math.floor((foot - above.bottom + .5) / geo.line) * geo.line - (parseFloat(getComputedStyle(el.previousElementSibling).marginBottom) || geo.line);
+      el.style.paddingBlock = ''; const to = room - (el.getBoundingClientRect().height - img); if (to >= img * HALF && to >= geo.line * 5) { el.style.setProperty('--pic-h', to - .5 + 'px'); whole(el); if (Math.abs(el.getBoundingClientRect().left - above.left) >= geo.measure) el.style.removeProperty('--pic-h'); }
+      whole(el);
+    }
+  }
   function count(P) {
-    P.col.querySelector(':scope > .blank')?.remove(); P.page.style.removeProperty('--sink'); anew(P); level(P); keepWhole(P);
+    P.col.querySelector(':scope > .blank')?.remove(); P.page.style.removeProperty('--sink'); anew(P); pictures(P); level(P); keepWhole(P);
     const one = geo.measure + geo.fold; let n = Math.max(1, Math.round((P.col.scrollWidth + geo.fold) / one));
     if (geo.spread && n % 2) { P.col.append(h('div', { class: 'blank' })); P.pages = n; return Math.ceil(n / 2); }
     P.pages = n; return geo.spread ? n / 2 : n;

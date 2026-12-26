@@ -23,6 +23,9 @@ const BOOK = 'w-heart-of-darkness', t = await openReader([BOOK]), dir = path.joi
 const ch = JSON.parse(fs.readFileSync(file, 'utf8')), png = drawing(400, 300), src = `assets/${createHash('sha256').update(png).digest('hex')}.png`;
 fs.mkdirSync(path.join(dir, 'assets'), { recursive: true }); fs.writeFileSync(path.join(dir, src), png);
 ch.blocks.splice(1, 0, { id: ch.blocks[0].id + '-drawing', kind: 'image', src, alt: 'A line', width: 400, height: 300, text: '' }); fs.writeFileSync(file, JSON.stringify(ch));
+// Another chapter has a drawing after every second paragraph.
+const many = path.join(dir, 'text', '003.json'), full = JSON.parse(fs.readFileSync(many, 'utf8'));
+full.blocks = full.blocks.slice(0, 40).flatMap((b, i) => i % 2 ? [b, { id: b.id + '-drawing', kind: 'image', src, alt: 'A line', width: 400, height: 300, text: '', ...(i % 4 === 1 && { caption: 'A line across a sheet' }) }] : [b]); fs.writeFileSync(many, JSON.stringify(full));
 
 for (const turned of [false, true]) {
   const set = await t.page('#reader/' + ch.id); await set.evaluate((v) => AX.store.set('type', { turned: v }), turned); await set.reload(); await set.waitForSelector(turned ? '.book.turned .blk' : '.book.scrolled .blk'); await set.waitForTimeout(600); await set.close();
@@ -35,4 +38,20 @@ for (const turned of [false, true]) {
     ok(on.every((v, i) => Math.abs(v - beside[i]) <= 5), `on the drawing ${on}, beside it ${beside}`);
   })));
 }
+await t.runner.check('on pages that turn no drawing leaves a hole it could have filled, and the lines under it stay level', async () => {
+  for (const [w, h] of [[1280, 800], [1920, 1080]]) {
+    const p = await t.page('#reader/' + full.id, { w, h }); await p.waitForSelector('.book.turned'); await p.waitForFunction(() => AX.state.page.flow?.place());
+    const seen = await p.evaluate(() => {
+      const { page } = AX.state, { geo } = page.flow, c = page.col.getBoundingClientRect(), out = { plates: 0, smaller: 0, holes: [], uneven: [] };
+      for (const el of page.col.querySelectorAll('.plate')) {
+        const above = [...el.previousElementSibling.getClientRects()].at(-1), at = el.getBoundingClientRect(), own = Math.min(300, geo.measure * .75), high = el.querySelector('img').getBoundingClientRect().height, more = at.height - high;
+        out.plates++; if (high < own - 2) out.smaller++; if (high < own * .54) out.holes.push('too small ' + high);
+        if (at.left - above.left > geo.measure && c.top + geo.pageH - above.bottom - 2 * geo.line - more > Math.max(own * .56, geo.line * 5)) out.holes.push(Math.round(c.top + geo.pageH - above.bottom));
+      }
+      for (const el of page.col.querySelectorAll('.plate + p.blk')) { const d = (el.getClientRects()[0].top - c.top) / geo.line, off = Math.abs(d - Math.round(d)); if (off > .06) out.uneven.push(off.toFixed(2)); }
+      return out;
+    });
+    ok(seen.plates === 20 && seen.smaller > 0 && !seen.holes.length && !seen.uneven.length, `${w}: ${JSON.stringify(seen)}`); await p.close();
+  }
+});
 await t.finish();
