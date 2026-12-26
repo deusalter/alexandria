@@ -21,6 +21,7 @@ import {
   naturalSort,
   normalizeDate,
   normalizeNameList,
+  authorsOf,
   peopleOf,
   nowIso,
   pathExists,
@@ -1391,7 +1392,7 @@ export async function createImportBatchIndex(archiveDir) {
       if (extraExcluded && extraExcluded.has(fid)) return null;
       return found;
     },
-    findSameWork(candidate, extraExcluded = null) {
+    findSameWork(candidate, extraExcluded = null, { only = false } = {}) {
       const candidates = new Set();
       const doi = normDoiForMatch(candidate.DOI);
       if (doi && byDoi.has(doi)) {
@@ -1401,13 +1402,11 @@ export async function createImportBatchIndex(archiveDir) {
       if (title && byTitle.has(title)) {
         for (const s of byTitle.get(title)) candidates.add(s);
       }
-      for (const s of candidates) {
+      const same = [...candidates].filter((s) => {
         const sid = s.id.toLowerCase();
-        if (batchCreatedIds.has(sid)) continue;
-        if (extraExcluded && extraExcluded.has(sid)) continue;
-        if (isSameWork(s, candidate)) return s;
-      }
-      return null;
+        return !batchCreatedIds.has(sid) && !extraExcluded?.has(sid) && isSameWork(s, candidate);
+      });
+      return only && same.length > 1 ? null : same[0] || null; // only: where two fit equally well, neither
     },
     recordWrite(saved, replacedId = null, newGeneration = null) {
       if (replacedId) removeSourceById(replacedId);
@@ -1518,7 +1517,7 @@ function whatIsMissing(existing, candidate) {
 export async function importSingleSource(
   archiveDir,
   input,
-  { onDuplicate = 'rename', batchCreatedIds = null, batchIndex = null, replaceAttachments = false } = {}
+  { onDuplicate = 'rename', batchCreatedIds = null, batchIndex = null, replaceAttachments = false, withFiles = false } = {}
 ) {
   return withArchiveLock(archiveDir, async () => {
     const preDirStat = await safeStatPath(sourcesDir(archiveDir));
@@ -1541,6 +1540,22 @@ export async function importSingleSource(
     }
 
     let replacedId = null;
+
+    // A book of your Library, cited before this list came: the list's entry is that source, which takes its key and what
+    // else it says. One that brings files stays by itself, so that none of them is left behind.
+    if (!matchedExisting && hasExplicitId && onDuplicate === 'complete' && !withFiles) {
+      const book = idx.findSameWork(normalized, batchCreatedIds, { only: true });
+      if (book?.['x-alexandria']?.workId && !book['citation-key']) {
+        const own = Object.fromEntries(['note', 'annote', 'abstract', 'keyword'].filter((k) => normalized[k] && !book[k]).map((k) => [k, normalized[k]]));
+        const more = { ...whatIsMissing(book, normalized), ...own, 'citation-key': rawCitationKey || rawKey };
+        const saved = normalizeSource(more, { existingId: book.id, existing: book });
+        await atomicWriteJson(sourceFilePath(archiveDir, saved.id), saved);
+        const newGen = bumpArchiveGeneration(archiveDir);
+        idx.update(saved, newGen);
+        await syncCacheAfterWrite(archiveDir, { saved, newGen, preDirStat });
+        return { source: saved, replacedId: null, added: Object.fromEntries(Object.keys(more).map((k) => [k, saved[k]])) };
+      }
+    }
 
     if (matchedExisting) {
       if (onDuplicate === 'complete') {
@@ -1652,20 +1667,22 @@ export async function updateSource(archiveDir, id, patch) {
     throw httpError(400, 'Source id cannot be changed.');
   }
 
-  return withArchiveLock(archiveDir, async () => {
-    const preDirStat = await safeStatPath(sourcesDir(archiveDir));
-    const existing = await getSource(archiveDir, id);
-    if (!existing) {
-      throw httpError(404, `Source "${id}" not found.`);
-    }
+  return withArchiveLock(archiveDir, () => updateSourceUnlocked(archiveDir, id, patch));
+}
 
-    const updated = normalizeSource(patch, { existingId: id, existing });
-    const filePath = sourceFilePath(archiveDir, id);
-    await atomicWriteJson(filePath, updated);
-    const nextGen = bumpArchiveGeneration(archiveDir);
-    await syncCacheAfterWrite(archiveDir, { saved: updated, newGen: nextGen, preDirStat });
-    return updated;
-  });
+async function updateSourceUnlocked(archiveDir, id, patch) {
+  const preDirStat = await safeStatPath(sourcesDir(archiveDir));
+  const existing = await getSource(archiveDir, id);
+  if (!existing) {
+    throw httpError(404, `Source "${id}" not found.`);
+  }
+
+  const updated = normalizeSource(patch, { existingId: id, existing });
+  const filePath = sourceFilePath(archiveDir, id);
+  await atomicWriteJson(filePath, updated);
+  const nextGen = bumpArchiveGeneration(archiveDir);
+  await syncCacheAfterWrite(archiveDir, { saved: updated, newGen: nextGen, preDirStat });
+  return updated;
 }
 
 export async function deleteSource(archiveDir, id) {
@@ -1713,13 +1730,13 @@ export async function sourceFromWork(archiveDir, workId, { save = true } = {}) {
 
   const buildInput = () => {
     const isWeb = meta.sourceFormat === 'web';
-    const short = shortTitleAlone(meta.short, meta.title, peopleOf(meta.author));
+    const short = shortTitleAlone(meta.short, meta.title, authorsOf(meta));
     const cslInput = {
       type: isWeb ? 'webpage' : (meta.kind === 'article' ? 'article-journal' : 'book'),
       title: meta.title || workId,
       ...(short && short !== meta.title ? { 'title-short': short } : {}),
       // A book whose author nobody named has none: in print it begins with its title.
-      ...Object.fromEntries(['author', 'translator', 'editor'].map((who) => [who, peopleOf(meta[who])]).filter(([, people]) => people.length)),
+      ...Object.fromEntries([['author', authorsOf(meta)], ...['translator', 'editor'].map((who) => [who, peopleOf(meta[who])])].filter(([, people]) => people.length)),
       ...(meta.language ? { language: meta.language } : {}),
       ...(!isSyntheticEditionLabel(meta.edition) ? { edition: meta.edition } : {}),
       ...(meta.publisher ? { publisher: meta.publisher } : {}),
@@ -1770,7 +1787,14 @@ export async function sourceFromWork(archiveDir, workId, { save = true } = {}) {
     if (existingSources.length > 0) {
       return { source: existingSources[0], created: false };
     }
-    const created = await createSourceUnlocked(archiveDir, buildInput(), { renameOnDuplicate: true });
+    // The same book may stand here already, from a list you brought in: then it is that one, and there is no second.
+    const input = buildInput();
+    const asSource = normalizeSource(input, { existingIds: new Set() });
+    const same = (await listSources(archiveDir)).filter((s) => isSameWork(s, asSource));
+    if (same.length === 1 && !same[0]['x-alexandria']?.workId) {
+      return { source: await updateSourceUnlocked(archiveDir, same[0].id, { workId }), created: false };
+    }
+    const created = await createSourceUnlocked(archiveDir, input, { renameOnDuplicate: true });
     return { source: created, created: true };
   });
 }
