@@ -156,8 +156,10 @@ function close() {
    data-saved is "no" while they are on their way, then "yes" or "error". Words that are not in the archive are kept in
    localStorage under alexandria.unsaved.<manuscript> <window>, notes under alexandria.unsaved-notes, and sent by ui/js/unsent.js when the Studio is not open; 'ax:unsaved' says that they changed, and the desktop app keeps a copy. */
 let parting = null; // the last words of a manuscript you have just left
+const lastWords = () => [parting, now?.studio.save?.()].filter(Boolean);
+on('studio:words', list => list.push(...lastWords())); // Export waits for them
 addEventListener('ax:save', async () => {
-  const words = [parting, now?.studio.save?.()].filter(Boolean), root = document.documentElement;
+  const words = lastWords(), root = document.documentElement;
   if (!words.length) return;
   root.dataset.saved = 'no';
   const done = await Promise.all(words).catch(() => [false]);

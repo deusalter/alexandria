@@ -291,6 +291,12 @@ function cleanExportOptions(body) {
   if (typeof opts.citationStyle === 'string' && !opts.citationStyle.trim()) {
     delete opts.citationStyle;
   }
+  // Some of its chapters: in an address they stand as "14" or "3,4".
+  if (opts.chapterNumbers !== undefined) {
+    const some = (Array.isArray(opts.chapterNumbers) ? opts.chapterNumbers : String(opts.chapterNumbers).split(',')).map(Number);
+    if (!some.length || !some.every((n) => Number.isInteger(n) && n > 0)) throw Object.assign(new Error('chapterNumbers must name chapters by their numbers.'), { statusCode: 400 });
+    opts.chapterNumbers = some;
+  }
   return opts;
 }
 
