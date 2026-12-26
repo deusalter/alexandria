@@ -26,7 +26,7 @@ import { withoutPlace } from '../notes/same-name.mjs';
 import { createNote, getNote, restoreTrash, saveNote, trashPath, validateRelPath } from '../notes/store.mjs';
 import { anchor, locate } from '../../ui/desk/passage.js';
 import { placeOf } from '../../ui/team/near.js';
-import { closed, struck } from '../../ui/desk/withheld.js';
+import { closed, given, struck } from '../../ui/desk/withheld.js';
 import { tally } from '../../ui/studio/tally.js';
 import { against, asItWas, besideWords, changeIn, formFor, layIn, plain, readAnswer, seated, standing, standsAs, takeOut, tooMuch, turned } from './hand.mjs';
 import { couldBe, everyNote, folderRenamed, foldersOf, inFolders, lineOf, markBeyond, novelOf, placesIn, reachOf, renamed, threadOf } from './novel.mjs';
@@ -76,8 +76,8 @@ export async function planAsked(archiveDir, ms, body) {
 // ---- what is said to the agent ----
 const forAgents = (text) => closed(struck(text));       // notes to yourself stay with you
 function within(lines, room, more) { const out = []; for (const [i, l] of lines.entries()) { room -= l.length + 1; if (room < 0) { out.push(more(lines.length - i)); break; } out.push(l); } return out; }
-function material(r, reach, novel, was, room) {
-  const chapters = reach.chapters.filter((c) => c.open), notes = reach.notes.filter((n) => n.open), items = [], out = [`# ${novel.title}`];
+function material(r, reach, { id, ...its }, was, room) {
+  const novel = { id, title: given(its.title) }, chapters = reach.chapters.filter((c) => c.open).map((c) => ({ ...c, title: given(c.title), summary: given(c.summary) })), notes = reach.notes.filter((n) => n.open), items = [], out = [`# ${novel.title}`];
   out.push(['## The chapters', ...within(chapters.map((c) => `[${c.ref}] ${c.n}. ${c.title}, ${c.words} words${c.summary ? ': ' + short(c.summary, Math.min(240, room / 100)) : ''}`), room / 3, (n) => `and ${n} more, up to [${chapters.at(-1).ref}]`)].join('\n'));
   if (notes.length) out.push(['## The notes for it', ...within(notes.map((n) => `[note:${n.path}] ${n.words} words`), room / 3, (n) => `and ${n} more, which list_notes gives by folder`)].join('\n'));
   const { n, part, path: page } = r.about; items.push({ ref: novel.id, manuscriptId: novel.id, kind: 'manuscript', title: novel.title, text: out.join('\n\n') });
@@ -99,7 +99,7 @@ async function before(archiveDir, chain, reach, most) {
   const chapter = (c) => reach.chapters.some((x) => x.n === c.n && x.open), note = async (p) => { const n = reach.notes.find((x) => x.path.toLowerCase() === String(p).toLowerCase()); return n ? n.open : !!await getNote(archiveDir, p).catch(() => null) && isNoteAllowedForAgents(archiveDir, p).catch(() => false); }, out = []; let whole = true;
   for (const b of chain) {
     const said = [], items = []; whole &&= !!b.within && b.within.chapters.every((n) => chapter({ n })) && [...reach.chapters, ...reach.notes].every((x) => x.open || b.within.closed?.includes(x.ref || `note:${x.path}`)) && (await Promise.all([...b.within.notes, ...b.pages.filter((p) => p.state === 'made').map((p) => p.path)].map(note))).every(Boolean) && await stillOpen(archiveDir, b.within.read || []);
-    for (const c of b.changes) { if (!(c.n ? chapter(c) : c.path && await note(c.path))) continue; said.push(`- ${c.where}: ${c.state === 'made' ? 'your change stands' : c.state === 'back' || c.state === 'left' ? 'the writer took your change back' : c.proposed ? 'your proposal waits' : 'your change waits'}: ${short(forAgents(c.instead), 300)}`); items.push([c.ref, c.n ? 'chapter' : 'note', c.where, said.at(-1)]); }
+    for (const c of b.changes) { if (!(c.n ? chapter(c) : c.path && await note(c.path))) continue; const where = given(c.where); said.push(`- ${where}: ${c.state === 'made' ? 'your change stands' : c.state === 'back' || c.state === 'left' ? 'the writer took your change back' : c.proposed ? 'your proposal waits' : 'your change waits'}: ${short(forAgents(c.instead), 300)}`); items.push([c.ref, c.n ? 'chapter' : 'note', where, said.at(-1)]); }
     for (const p of b.pages) { if (!p.path || !await note(p.path)) continue; said.push(`- your page [note:${p.path}]${p.state === 'back' ? ', which the writer took back' : ''}`); items.push([`note:${p.path}`, 'note', p.title, said.at(-1)]); }
     const top = [`The writer asked: ${b.ask}`, whole && b.say && `You answered: ${b.say}`].filter(Boolean).join('\n'); out.push({ text: [top, ...said].join('\n'), items: [{ ref: `${b.id}:request`, kind: 'request', title: 'What you asked before', text: top }, ...items.map(([ref, kind, title, text]) => ({ ref, kind, title, text, ...(kind === 'chapter' && { manuscriptId: reach.id }) }))] });
   }

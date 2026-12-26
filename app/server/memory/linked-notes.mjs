@@ -237,8 +237,8 @@ const mayHide = (text) => text.includes('<!--') || text.includes('%%');
  */
 function asGiven(loaded) {
   const { content, kind } = loaded;
+  if (kind === 'canvas') return { ...loaded, content: givenCanvas(content), leads: null }; // its marks may be written as \u0025
   if (kind === 'table' || !mayHide(content)) return { ...loaded, leads: null };
-  if (kind === 'canvas') return { ...loaded, content: givenCanvas(content), leads: null };
   if (kind !== 'markdown') return { ...loaded, content: given(content), leads: null };
   const left = withOwnWords(content, given), words = given(drawnWords(left));
   if (left === content && words === drawnWords(content)) return { ...loaded, leads: null };
@@ -249,13 +249,18 @@ function asGiven(loaded) {
 }
 
 /** Whether another note leads here in what an agent is given of it, and not only in a note to yourself. */
-async function leadsOpenly(archiveDir, db, backlink, read) {
-  const body = db.prepare('SELECT body FROM notes_fts WHERE rowid = (SELECT fts_rowid FROM fts_map WHERE path = ?)').get(backlink.sourcePath)?.body || '';
-  if (!mayHide(body) && !body.includes('excalidraw-plugin')) return true; // of a drawing the index has the words only
+async function leadsOpenly(archiveDir, bodyOf, { sourcePath, raw }, read) {
+  if (!read.has(sourcePath)) {
+    const body = bodyOf.get(sourcePath)?.body || '';
+    read.set(sourcePath, { open: mayHide(body) ? given(body) : null, drawing: body.includes('excalidraw-plugin') }); // of a drawing the index has the words only
+  }
+  const its = read.get(sourcePath);
+  if (its.open === null && !its.drawing) return true;
+  // A link that says itself where it leads stands in the text or it does not. For one that says it elsewhere the note is read, once.
+  if (!its.drawing && /\[\[|\]\(/.test(raw || '')) return its.open.includes(raw);
   try {
-    if (!read.has(backlink.sourcePath)) { const source = await getNote(archiveDir, backlink.sourcePath); read.set(backlink.sourcePath, { links: source.outgoingLinks, leads: asGiven(source).leads }); }
-    const { links, leads } = read.get(backlink.sourcePath);
-    return !leads || links.some((l) => l.raw === backlink.raw && leads.has(l.target));
+    its.source ||= await getNote(archiveDir, sourcePath).then((source) => ({ links: source.outgoingLinks, leads: asGiven(source).leads }));
+    return !its.source.leads || its.source.links.some((l) => l.raw === raw && its.source.leads.has(l.target));
   } catch { return false; }
 }
 
@@ -527,10 +532,10 @@ export async function readAllowedLinkedNote(archiveDir, rawRefOrPath, exclusions
       ...(l.alias && given(l.alias) ? { alias: given(l.alias) } : {}),
     }));
 
-  const openBacklinks = [], read = new Map(), index = await openNoteIndex(archiveDir);
+  const openBacklinks = [], read = new Map(), bodyOf = (await openNoteIndex(archiveDir)).prepare('SELECT coalesce(said, body) AS body FROM notes_fts WHERE rowid = (SELECT fts_rowid FROM fts_map WHERE path = ?)');
   for (const bl of Array.isArray(loaded.backlinks) ? loaded.backlinks : []) {
     if (!bl?.sourcePath || checkNoteExcluded(exclusions, privacyDoc, archiveMap, bl.sourcePath, { isFolder: false })) continue;
-    if (await leadsOpenly(archiveDir, index, bl, read)) openBacklinks.push(bl);
+    if (await leadsOpenly(archiveDir, bodyOf, bl, read)) openBacklinks.push(bl);
   }
   const safeBacklinks = openBacklinks
     .map((bl) => ({
@@ -606,7 +611,7 @@ export async function readAllowedLinkedNote(archiveDir, rawRefOrPath, exclusions
     ? (parseMarkdown(safeContent).opening || '')
     : safeContent.replace(/\s+/g, ' ').trim().slice(0, 140);
   const safeTags = (Array.isArray(loaded.tags) ? loaded.tags : []).map((tag) => withoutNames(names, tag, { beside: loaded.content, whole: true, folder }));
-  const safeTitle = withoutNames(names, await scrubLinksInText(
+  const safeTitle = given(withoutNames(names, await scrubLinksInText(
     archiveDir,
     withoutNames(names, loaded.title || loaded.name, { beside: loaded.content, whole: true, folder }),
     loaded.path,
@@ -615,7 +620,7 @@ export async function readAllowedLinkedNote(archiveDir, rawRefOrPath, exclusions
     privacyDoc,
     archiveMap,
     sharedLookup
-  ), { whole: true });
+  ), { whole: true })) || loaded.name;
 
   const displayTitle = loaded.folder
     ? `${loaded.folder} · ${safeTitle}`
