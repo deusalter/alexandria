@@ -52,7 +52,13 @@ export function putBack(box, at, rows = ROWS, name = nameOf) {
 /* A place that is drawn again whole may have more boxes that scroll than its page, and some are filled only later. Those that say
    data-held="<a name>" are remembered before it goes, and each is put back by the place itself, once its rows are there. */
 let held = new Map();
-export const remember = root => { held = new Map(root ? [...root.querySelectorAll('[data-held]')].filter(x => x.scrollTop > 0).map(x => [x.dataset.held, inSight(x)]) : []); };
+export function remember(root) {
+  if (!root) return void (held = new Map());
+  for (const x of root.querySelectorAll('[data-held]')) {
+    if (x.scrollTop > 0) held.set(x.dataset.held, inSight(x));
+    else if (x.childElementCount) held.delete(x.dataset.held); // you are at its top. One without rows waits for them still: drawn twice at once
+  }
+}
 /** Puts a box back, once. Whether it was remembered. */
 export function recall(box) {
   const at = held.get(box.dataset.held);

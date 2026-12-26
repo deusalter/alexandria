@@ -61,13 +61,17 @@ try {
       const page = await open('#human-memory/n/Harbour/Mole%20150.md', '.nc-note.on'); await waitInPage(page, () => document.querySelectorAll('.nc-note').length > 55);
       await stays(page, '.nc-list', '.nc-note', () => put('memory/notes/Harbour/Beacon.md', 'Lit.\n'), says('.nc-list', 'Beacon'));
     }],
+    ['the column of your notes: drawn again three times', async (open) => {
+      const page = await open('#human-memory/n/Harbour/Mole%20150.md', '.nc-note.on'); await waitInPage(page, () => document.querySelectorAll('.nc-note').length > 55);
+      await stays(page, '.nc-list', '.nc-note', () => page.evaluate(async () => { const { redraw } = await import('/ui/js/router.js'); for (let i = 0; i < 3; i++) { document.querySelector('.nc-list')._old = true; redraw(); for (let n = 0; n < 200 && !document.querySelector('.nc-list .nc-note'); n++) await new Promise((r) => setTimeout(r, 20)); await new Promise((r) => setTimeout(r, 150)); } }), [() => { const l = document.querySelector('.nc-list'); return !l._old && l.querySelector('.nc-note'); }]);
+    }],
     ['a folder: drawn again for another light', async (open) => {
       const page = await open('#human-memory/f/Harbour', '.fp-row'); await stays(page, '.fp', '.fp-row b', () => page.evaluate(async () => { document.querySelector('.fp')._old = true; (await import('/ui/js/router.js')).redraw(); }), [() => { const f = document.querySelector('.fp'); return f && !f._old && f.querySelector('.fp-row'); }]);
     }],
-    ['a note: drawn again for another light', async (open) => {
+    ['a note: drawn again twice in one moment', async (open) => {
       put('memory/notes/Tides.md', Array.from({ length: 200 }, (_, n) => `Tide ${nn(n)}. ` + 'It went out. '.repeat(3 + n * 7 % 40)).join('\n\n'));
       const page = await open('#human-memory/n/Tides.md', '.ns .sheet > .md-block'); await page.evaluate(() => document.querySelectorAll('.ns .sheet > .md-block')[120].scrollIntoView());
-      await stays(page, '.ns', '.sheet > .md-block', () => page.evaluate(async () => { document.querySelector('.ns')._old = true; (await import('/ui/js/router.js')).redraw(); }), [() => { const f = document.querySelector('.ns'); return f && !f._old && f.querySelector('.sheet > .md-block'); }], 3, null);
+      await stays(page, '.ns', '.sheet > .md-block', () => page.evaluate(async () => { document.querySelector('.ns')._old = true; const { redraw } = await import('/ui/js/router.js'); redraw(); redraw(); }), [() => { const f = document.querySelector('.ns'); return f && !f._old && f.querySelector('.sheet > .md-block'); }], 3, null);
     }],
     ['the contents of a manuscript: one is longer now', async (open) => {
       const page = await open(`#studio/${MS}/001`, '.cm-content'); await page.keyboard.press('Alt+c'); const list = '.desk-panel:not([hidden]) .pp-list'; await waitInPage(page, (l) => document.querySelectorAll(l + ' .pp-row').length >= 50, list);
