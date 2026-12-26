@@ -4,7 +4,7 @@ import { A, AGENTS, agentName, api, openChapter, refresh } from '../archive.js';
 import { agentsHere, askOpen, closeAsk, openAsk } from '../ask.js';
 import { emit, on } from '../bus.js';
 import { h } from '../dom.js';
-import { announce, below } from '../pieces.js';
+import { announce } from '../pieces.js';
 import { searchFor, searching } from '../search.js';
 import { hand } from '../hand.js';
 import { toast } from '../pieces.js';
@@ -116,7 +116,6 @@ export function mount(main, route, shell) {
     main.append(it.host);
     const from = shell.from || document.activeElement;
     it.studio = openStudio(it.host, route, context(shell));
-    if (it.studio.beginning && !A.manuscripts.length) below(it.host.querySelector('.begin-in'), 'Studio', true);
     // It takes the keyboard when it is ready, unless you have gone to something else meanwhile, in the bar or at its own foot: what you press is meant for that.
     const gone = (e) => e && e !== from && !e.contains(it.host);
     settling = it.studio.ready.then(() => { if (now === it && !searching() && !askOpen() && !gone(document.activeElement)) it.studio.focus(); });
