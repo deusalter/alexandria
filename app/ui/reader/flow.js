@@ -126,13 +126,13 @@ export function makeFlow(scroller, o) {
     // Older imported PDFs kept the chapter title as block 0. Hide that duplicate without rewriting archive files,
     // unless a mark, note, or footnote is anchored to it.
     const titleNorm = normHead(title);
-    const first = chapter.blocks[0];
+    const first = chapter.blocks.find((b) => !b.picture);   // a cover may stand before it
     const skipFirstHead = chapter.blocks.length > 1 && (first?.duplicateTitle || (first?.kind === 'h' && Boolean(titleNorm) && normHead(first.text) === titleNorm)) && !(marks.get(first.id)?.length) && !(first.refs?.length);
     let leaf = null; const newLeaf = (at, x) => { if (!x.page || x.page === leaf) return []; leaf = x.page; return [{ at, page: x.page, label: x.pageLabel || String(x.page) }]; };
     const els = [], ways = differing(chapter.blocks.map(wordsOf), own);   // which way each runs, and in what language, where the page does not say it
     for (let i = 0; i < chapter.blocks.length; i++) {
       const b = chapter.blocks[i], bn = b.n ?? i + 1;
-      if (i === 0 && skipFirstHead) continue;
+      if (b === first && skipFirstHead) continue;
       const leaves = b.kind === 'pdf-page' || chapter.scan ? [] : [...newLeaf(0, b), ...(b.pageBreaks || []).flatMap((x) => newLeaf(x.offset, x))];
       const el = setBlock(b, { soften: softenOf(P, b, ways[i]), way: ways[i], lang: chapter.lang, marks: marks.get(b.id), asset: o.asset, keys: o.keys, n: bn, leaves }); P.blocks.set(b.id, { el, b, n: bn, leaves, way: ways[i] }); els.push(el);
     }
@@ -167,14 +167,14 @@ export function makeFlow(scroller, o) {
       P.chapter = nextChapter; P.own = own; P.page.lang = own.lang; P.page.dir = own.dir;
       const marks = Map.groupBy(nextChapter.marks || [], (m) => m.target || m.block);
       const titleNorm = normHead(P.title);
-      const first = nextChapter.blocks[0];
+      const first = nextChapter.blocks.find((b) => !b.picture);   // a cover may stand before it
       const skipFirstHead = nextChapter.blocks.length > 1 && (first?.duplicateTitle || (first?.kind === 'h' && Boolean(titleNorm) && normHead(first.text) === titleNorm)) && !(marks.get(first.id)?.length) && !(first.refs?.length);
       let leaf = null; const newLeaf = (at, x) => { if (!x.page || x.page === leaf) return []; leaf = x.page; return [{ at, page: x.page, label: x.pageLabel || String(x.page) }]; };
       const wanted = [], ways = differing(nextChapter.blocks.map(wordsOf), P.own);
       const wantedIds = new Set();
       for (let i = 0; i < nextChapter.blocks.length; i++) {
         const b = nextChapter.blocks[i], bn = b.n ?? i + 1;
-        if (i === 0 && skipFirstHead) continue;
+        if (b === first && skipFirstHead) continue;
         const leaves = b.kind === 'pdf-page' || nextChapter.scan ? [] : [...newLeaf(0, b), ...(b.pageBreaks || []).flatMap((x) => newLeaf(x.offset, x))];
         wanted.push({ b, bn, leaves, way: ways[i] });
         wantedIds.add(b.id);
@@ -566,8 +566,8 @@ export function makeFlow(scroller, o) {
   // A face that arrives late changes every line: set the page again on the same words.
   const faces = (e) => {
     if (e?.fontfaces?.length && e.fontfaces.every((f) => /^g_d\d+_/.test(f.family))) return;
-    came++; if (!dead && geo && active && !resized()) {
-      reflow(carrying ? heldForActive() : (strayed() ? null : held || (sliding || known?.textId !== active.id ? null : known)));
+    came++; if (!dead && geo && !resized()) {   // also before the first page is there: its lines are counted already
+      reflow(!active ? null : carrying ? heldForActive() : (strayed() ? null : held || (sliding || known?.textId !== active.id ? null : known)));
     }
   }; document.fonts.addEventListener('loadingdone', faces);
   let size = 0; const ro = new ResizeObserver(() => { resized(); });

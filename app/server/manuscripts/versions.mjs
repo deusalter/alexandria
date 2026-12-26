@@ -6,9 +6,9 @@ import {
   ensureDir,
   readJsonIfExists,
   safeResolve,
-  wordCount,
 } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
+import { takenAway } from '../written-over.mjs';
 import {
   assertManuscriptId,
   assertPlainObject,
@@ -25,9 +25,21 @@ import {
   readChapterBytes,
   withManuscriptLock,
 } from './paths.mjs';
+import { wordsIn } from '../../ui/studio/count.js';
 
 export const SITTING_GAP_MS = 30 * 60 * 1000; // 30 minutes
 export const LARGE_DELETE_WORDS = 200;
+const LARGE_DELETE_LETTERS = 1000; // as much in letters, for what other words take the place of, and where nothing stands between words
+const FEW_LINES = 60;
+/**
+ * Whether a save takes so much of a chapter away that the draft is kept as it was: some 200 words, or a few lines that were
+ * more than half of the chapter. What is written in their place does not make up for them.
+ */
+export function takesMuch(was, now) {
+  if (wordsIn(was) - wordsIn(now) > LARGE_DELETE_WORDS) return true;
+  const gone = takenAway(was, now);
+  return gone >= LARGE_DELETE_LETTERS || (gone >= FEW_LINES && gone * 2 > takenAway(was, ''));
+}
 
 /**
  * In-memory sitting tracker: maps resolved manuscript directory -> last save timestamp (ms).
@@ -211,10 +223,22 @@ async function allocateVersionId(versionsDir, nowMs) {
  * Capture a version snapshot of the manuscript state (order + every chapter's exact bytes).
  * Caller must already hold the per-manuscript lock.
  */
+/** The version of the last twenty that has every chapter as these are: Undo and Redo go through the same texts again and again. */
+async function sameVersion(versionsDir, entries, order) {
+  const same = (x) => JSON.stringify([x.entries, x.order]), now = same({ entries, order });
+  const last = (await listDirSafe(versionsDir)).filter((d) => d.isFile() && /^[^.].*\.json$/.test(d.name)).map((d) => d.name).sort().slice(-20);
+  for (const name of last.reverse()) {
+    const version = await readJsonIfExists(safeResolve(versionsDir, name), null).catch(() => null);
+    if (version && same(version) === now) return version;
+  }
+  return null;
+}
+
+/** once: when a version says the same already, that one is given, marked `there`. */
 export async function createVersionSnapshot(
   archiveDir,
   msId,
-  { meta, chapterBuffers = null, unlistedChapters = null, name = null, auto = false, now = Date.now() }
+  { meta, chapterBuffers = null, unlistedChapters = null, name = null, auto = false, once = false, now = Date.now() }
 ) {
   const msDir = manuscriptDir(archiveDir, msId);
   const versionsDir = manuscriptVersionsDir(archiveDir, msId);
@@ -242,7 +266,7 @@ export async function createVersionSnapshot(
       if (read.exists && read.file) usedMdFiles.add(read.file);
     }
     const { textFile, rev } = await storeVersionText(archiveDir, msId, n, buf);
-    const words = wordCount(buf.toString('utf8'));
+    const words = wordsIn(buf.toString('utf8'));
     totalWords += words;
 
     entries.push({
@@ -280,7 +304,7 @@ export async function createVersionSnapshot(
   for (const u of unlisted) {
     const buf = chapterBuffers && chapterBuffers.has(u.n) ? chapterBuffers.get(u.n) : u.buf;
     const { textFile, rev } = await storeVersionText(archiveDir, msId, u.n, buf);
-    const words = wordCount(buf.toString('utf8'));
+    const words = wordsIn(buf.toString('utf8'));
     totalWords += words;
 
     entries.push({
@@ -296,6 +320,9 @@ export async function createVersionSnapshot(
     });
     order.push({ n: u.n, title: u.title });
   }
+
+  const there = once && (await sameVersion(versionsDir, entries, order));
+  if (there) return { ...versionSummary(there), there: true };
 
   const id = await allocateVersionId(versionsDir, now);
   const at = new Date(now).toISOString();
