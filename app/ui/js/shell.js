@@ -7,11 +7,13 @@ import { commands, run, keyed } from './commands.js';
 import { h, twin } from './dom.js';
 import { move } from '../reader/margin.js';
 import { addEverywhere } from './everywhere.js';
+import { facesHere } from './faces.js';
 import { hand } from './hand.js';
 import { clearPlaceKeys, onKey } from './keys.js';
 import { renewGuide } from './guide.js';
 import { menuOpen } from './menu.js';
 import { dress, fetchRest, fetchScreen, screen } from './loader.js';
+import { comes } from './mind/travel.js';
 import { drawFurniture } from './page.js';
 import { announce, breathing } from './pieces.js';
 import { places } from './places/index.js';
@@ -21,7 +23,7 @@ import { fitScale, textZoom } from './scale.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { placesFollow } from './went.js';
-import { decorate, lightFor, slot, themeOrder, themes, wear } from './themes.js';
+import { decorate, drew, lightFor, slot, themeOrder, themes, wear } from './themes.js';
 import { drawUnsent, startUnsent } from './unsent.js';
 import { look } from './versions.js';
 
@@ -93,6 +95,32 @@ function leave(main) {
   clearPlaceKeys();
   for (const x of [...main.childNodes]) if (!x.matches?.('.dl-dock')) x.remove();
 }
+/** A page is seen when its faces are here, and the first one when its words are too, with the bar: nothing then changes its shape before your
+    eyes. It is there meanwhile, with the keyboard in it, and nothing holds it longer than a moment. */
+let seeing = 0;
+async function whole(main, ornament, another) {
+  const root = document.documentElement, first = root.hasAttribute('data-first');
+  if (!first && !another) return; // the page you are on, drawn again, never goes away for it
+  const mine = ++seeing, all = [main, ornament];
+  const arriving = Promise.resolve(state.place.arriving).catch(() => {}), within = ms => new Promise(r => setTimeout(r, ms));
+  if (first) {
+    if (state.place.late) return; // drawn again when it is here
+    await Promise.race([arriving.then(() => facesHere(600)).then(() => new Promise(requestAnimationFrame)).then(() => facesHere(200)), within(900)]);
+    if (mine !== seeing) return; // drawn again meanwhile, which sees to it
+    fitHead(); delete root.dataset.first;
+  } else {
+    void main.offsetWidth;
+    const held = document.fonts.status === 'loading' || Boolean(state.place.arriving), runs = comes(...all);
+    all.forEach(el => el.classList.toggle('unseen', held && !runs.length));
+    if (!held) return;
+    runs.forEach(run => run.pause()); // where it begins nothing of the page is seen yet
+    await Promise.race([arriving, within(250)]); await facesHere(250);
+    if (mine !== seeing) return runs.forEach(run => run.cancel());
+    all.forEach(el => el.classList.remove('unseen')); runs.forEach(run => run.play());
+    return;
+  }
+  comes(...all);
+}
 let drawing = 0, rested = false, drawn = null; // drawn: the screen that stands now
 /** A screen or a theme that is not here yet. The screen you left goes at once; the one you are on stays as it is.
     Gives the moment everything has been drawn, the screen's own words too. */
@@ -108,6 +136,7 @@ function whenHere(main, name, coming, options) {
   }, e => {
     console.error(e);
     if (mine !== drawing) return;
+    delete document.documentElement.dataset.first; // what went wrong is seen
     const asking = main.querySelector(':scope > .dl-dock'); // a question beside the place stays, with what you have typed in it
     for (const x of [...main.childNodes]) if (x !== asking) x.remove();
     main.prepend(h('p', { class: 'err' }, 'This place failed to load: ' + e.message));
@@ -158,7 +187,7 @@ function render(options = {}) {
     if (!asked) { drawOrnament(); fitHead(); hand.applyLayout(); }
     return;
   }
-  const keep = !keepScroll ? null : state.place && state.place.arriving ? landing : scrollTop();
+  const began = performance.now(), from = document.documentElement.dataset.surface, keep = !keepScroll ? null : state.place && state.place.arriving ? landing : scrollTop();
   document.documentElement.dataset.surface = r.surface;
   askOnRedraw(stays);
   if (!stays) {
@@ -177,6 +206,9 @@ function render(options = {}) {
   decorate(main, { surface: r.surface, light: state.light });
   hand.applyLayout();
   if (stays) { document.body.classList.remove('quiet'); return; }
+  // How long it takes until it can be seen says whether there is time for movement (themes.js).
+  if (booted) drew(performance.now() - began); if (!document.documentElement.dataset.moves || !booted) whole(main, document.getElementById('ornament'), from !== r.surface);
+  if (booted) requestAnimationFrame(() => setTimeout(() => drew(performance.now() - began)));
   const scroll = landing = restore != null ? restore : keep != null ? keep : savedScroll(r);
   const scroller = main.querySelector('.scroller');
   if (scroller) scroller.scrollTop = 0;
@@ -246,20 +278,20 @@ function wireHead() {
   new MutationObserver(fitHead).observe(id('stamp'), { childList: true }); // an agent's name came, or went
   new MutationObserver(fitHead).observe(id('unsent'), { attributeFilter: ['hidden'], childList: true });
   new MutationObserver(fitHead).observe(id('heard'), { attributeFilter: ['hidden'], childList: true });
-  // Tell the local discovery scheduler while you type so unasked checks stay paused until you pause.
+  // The server is told while you type, read or turn pages, so that nothing it does unasked goes on until you pause.
   let lastTypingPing = 0;
-  const noteTyping = () => {
+  const noteTyping = (e, looking) => {
     if (!location.protocol.startsWith('http')) return;
     const now = Date.now();
     if (now - lastTypingPing < 5000) return;
     lastTypingPing = now;
-    fetch('/api/discoveries/activity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => {});
+    fetch('/api/discoveries/activity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(looking ? { looking } : {}) }).catch(() => {});
   };
+  // A graph moves by itself, and says so as long as it does (graphs/rest.js).
+  window.addEventListener('message', e => { if (e.data?.type === 'graph.moving' && e.origin === location.origin && document.documentElement.dataset.surface === 'graph') noteTyping(null, true); });
   document.addEventListener('input', noteTyping, true);
-  document.addEventListener('keydown', e => {
-    const t = e.target;
-    if (t && (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT' || t.isContentEditable)) noteTyping();
-  }, true);
+  for (const kind of ['wheel', 'pointerdown']) document.addEventListener(kind, noteTyping, { capture: true, passive: true }); // you read, or turn a page
+  document.addEventListener('keydown', noteTyping, true);
 }
 
 /** Left open over night, the app opens the day when you come back to it, as a start does. What you are in the middle of is not taken from you:
@@ -306,6 +338,7 @@ export async function start() {
   startRouter({ fresh, first });
   startUnsent();
   goOnAdding();
+  if (store.get('ten.coming', []).length) import('./places/classics.js').then(m => m.goOnWithTheTen()).catch(() => { /* at the next start */ }); // those of the ten that had not come when the window closed
   look();
   renewGuide();
   turnDays();

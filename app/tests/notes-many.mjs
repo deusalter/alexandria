@@ -40,6 +40,7 @@ try {
     const dir = archive('vault');
     fill(dir, 0, 700, 'Rope and lantern, garden and stone. '.repeat(80));
     write(dir, 'Tides.md', 'High at six.\n');
+    await openNoteIndex(dir); // its file is made first: on a busy disk that takes a while, and nothing is read yet
     const began = performance.now();
     let last = began, longest = 0; // how long the app stood still
     const look = () => { longest = Math.max(longest, performance.now() - last); last = performance.now(); };

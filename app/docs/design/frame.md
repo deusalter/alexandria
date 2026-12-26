@@ -51,7 +51,7 @@ Each is the sum of the two before it. Space inside a thing is always smaller tha
 | `--action-h` | 52 | The one main action on a screen |
 | `--menu-w`, `--list-w`, `--dialog-w` | 280, 360, 640 | Widths |
 
-Every size and space grows with the window: nothing up to 1600 wide, 17 percent at 1920 × 1080, half as large again at 2560. Design at 1280 × 800, then look at 1920 × 1080. The smallest window is 1024 × 720.
+Every size and space grows with the window: nothing up to 1600 wide, 17 percent at 1920 × 1080, half as large again at 2560. Design at 1280 × 800, then look at 1920 × 1080. The smallest window is 1024 × 720. In a style, write the width of a window in em, sixteen pixels to one: whoever sets larger letters in the browser then gets the layout of a smaller window.
 
 Separate things by space first, then by a thin line in `--rule`. Boxes, shadows and tinted cards are not used to group. A picture that is not full does not stretch to fill the room: the empty space stands on the right and below, and is meant.
 
@@ -79,7 +79,8 @@ Separate things by space first, then by a thin line in `--rule`. Boxes, shadows 
 | An answer to the hand: under the pointer, pressed, chosen | Something opens or closes in its place | Things travel: a shelf in a new order, an agent's rearrangement |
 
 - Things that stay on the screen move to where they are going. They do not fade out and in.
-- What a person opens comes from what they pressed. What an agent changes moves slowly enough to be followed, all of it together, once.
+- Another place comes in the theme's own manner in 300 ms, and is there to be used from the first moment. Another light, or another theme, is laid over the old one in 600 ms.
+- What a person opens comes from what they pressed: the page of a book grows out of the place where the book stands. What an agent changes moves slowly enough to be followed, all of it together, once.
 - Nothing moves beside text that is being read or written. Nothing moves by itself, except the graph.
 - A theme chooses the easing (`--ease`), not the time. With reduced motion all three are zero, and the end state is there at once.
 

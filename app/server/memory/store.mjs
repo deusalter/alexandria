@@ -773,7 +773,7 @@ export async function reviseMemoryEntry(archiveDir, rawAgent, id, patch, { byAge
   return withArchiveLock(archiveDir, 'agent-memory', async () => {
     const foundInitial = await locateEntry(archiveDir, id);
     if (!foundInitial) {
-      throw httpError(404, `Memory entry "${id}" not found.`);
+      throw httpError(404, 'Memory entry not found.');
     }
     await materializeMissingIds(archiveDir, foundInitial.agent);
     const found = await locateEntry(archiveDir, id);
@@ -911,7 +911,7 @@ export async function retractMemoryEntry(archiveDir, rawAgent, id, reason = '') 
   return withArchiveLock(archiveDir, 'agent-memory', async () => {
     const foundInitial = await locateEntry(archiveDir, id);
     if (!foundInitial) {
-      throw httpError(404, `Memory entry "${id}" not found.`);
+      throw httpError(404, 'Memory entry not found.');
     }
     await materializeMissingIds(archiveDir, foundInitial.agent);
     const found = await locateEntry(archiveDir, id);
@@ -983,7 +983,7 @@ export async function contestMemoryEntry(archiveDir, id, { text = '', status = '
   return withArchiveLock(archiveDir, 'agent-memory', async () => {
     const foundInitial = await locateEntry(archiveDir, id);
     if (!foundInitial) {
-      throw httpError(404, `Memory entry "${id}" not found.`);
+      throw httpError(404, 'Memory entry not found.');
     }
     await materializeMissingIds(archiveDir, foundInitial.agent);
     const found = await locateEntry(archiveDir, id);
@@ -1134,7 +1134,7 @@ export async function restoreMemoryEntry(archiveDir, id, { clearReply = false, n
     if (!foundInitial) {
       const fromTrash = await restoreFromTrashUnlocked(archiveDir, id, note);
       if (fromTrash) return fromTrash;
-      throw httpError(404, `Memory entry "${id}" not found.`);
+      throw httpError(404, 'Memory entry not found.');
     }
     await materializeMissingIds(archiveDir, foundInitial.agent);
     const found = await locateEntry(archiveDir, id);
@@ -1272,7 +1272,7 @@ export async function deleteMemoryEntry(archiveDir, id) {
   return withArchiveLock(archiveDir, 'agent-memory', async () => {
     const foundInitial = await locateEntry(archiveDir, id);
     if (!foundInitial) {
-      throw httpError(404, `Memory entry "${id}" not found.`);
+      throw httpError(404, 'Memory entry not found.');
     }
     await materializeMissingIds(archiveDir, foundInitial.agent);
     const found = await locateEntry(archiveDir, id);
