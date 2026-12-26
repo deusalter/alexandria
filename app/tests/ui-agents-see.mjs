@@ -167,7 +167,8 @@ try {
     const at = path.join(dir, 'memory', 'notes', 'Soundings'), name = i => `Sounding ${String(i).padStart(3, '0')} taken off the northern shoal between the two lights at slack water by lead and line`;
     fs.mkdirSync(at); for (let i = 1; i <= 230; i++) fs.writeFileSync(path.join(at, name(i) + '.md'), 'Words.\n');
     const rows = page.locator('.see-row:not(.see-open)'), on = () => page.evaluate(() => document.activeElement.closest('.see-row')?.querySelector('.see-name').textContent);
-    await start(); await page.fill('.see-find', 'taken shoal'); await waitForCondition(async () => await rows.count() === 12, 'not twelve at first');
+    // They come from outside: the page is opened again until the archive has them all.
+    await waitForCondition(async () => { await start(); await page.fill('.see-find', 'taken shoal'); return page.getByRole('button', { name: '200 more of 230' }).waitFor({ timeout: 2500 }).then(() => true, () => false); }, 'not all are found', 30000); await waitForCondition(async () => await rows.count() === 12, 'not twelve at first');
     await page.getByRole('button', { name: '200 more of 230' }).focus(); await page.keyboard.press('Enter'); await waitForCondition(async () => await rows.count() === 212, 'not 200 more'); equal(await on(), name(13), 'After the first press');
     await page.getByRole('button', { name: 'All 230' }).focus(); await page.keyboard.press('Enter'); await waitForCondition(async () => await rows.count() === 230, 'not all'); equal(await on(), name(213), 'After the second');
     const rules = async () => (await fetch(srv.baseUrl + '/api/privacy/exclusions', { headers: srv.headers })).text(), before = await rules(), top = () => page.evaluate(() => [...document.querySelectorAll('*')].reduce((n, e) => n + e.scrollTop, 0)), was = await top();
@@ -182,13 +183,18 @@ try {
     await start(); await waitForCondition(async () => await page.locator('.see-open').count() === 50, 'not fifty at first');
     await page.getByRole('button', { name: 'Earlier' }).focus(); await page.keyboard.press('Enter'); await waitForCondition(async () => await page.locator('.see-open').count() > 60, 'no more came');
     equal(await page.evaluate(() => [...document.querySelectorAll('.see-open')].indexOf(document.activeElement)), 50, 'The keyboard');
-    await page.setViewportSize({ width: 640, height: 800 }); const wide = await page.locator('.see-open').first().evaluate(e => e.querySelector('.see-name').clientWidth / e.clientWidth); await page.setViewportSize({ width: 1280, height: 800 }); ok(wide > .9, 'in a very narrow window a title has no line of its own: ' + wide);
+    await page.setViewportSize({ width: 640, height: 800 }); const [wide, out] = await page.locator('.see-open').first().evaluate(e => [e.querySelector('.see-name').clientWidth / e.clientWidth, e.parentElement.getBoundingClientRect().left - e.children[0].getBoundingClientRect().left]); await page.setViewportSize({ width: 1280, height: 800 }); ok(wide > .9, 'in a very narrow window a title has no line of its own: ' + wide); ok(Math.abs(out) < 1, `and the row begins ${out} px beside the words around it`);
   });
 
   await check('an agent that keeps a copy of what it is asked says so, and a warning it gave stands beside it', async () => {
     const stands = async agents => { await page.unroute('**/api/agents'); await page.route('**/api/agents', r => r.fulfill({ json: agents })); await start(); await page.waitForFunction(() => [...document.querySelectorAll('.set-agent .set-soft')].every(x => x.textContent)); return page.locator('.set-agent .set-soft').allTextContents(); };
     const here = { installed: true, version: '1.6.3', warning: null, keepsCopy: false };
     equal(await stands([{ id: 'claude', ...here }, { id: 'codex', ...here, warning: 'Warning: a setting is old.' }, { id: 'antigravity', ...here, keepsCopy: true }]), ['1.6.3', '1.6.3. Warning: a setting is old.', '1.6.3. It keeps its own copy of what it is asked.'], 'The rows');
+    // However long a warning is and however narrow the window, it begins beside the name, and its lines stand close.
+    await stands([{ id: 'claude', ...here }, { id: 'codex', ...here, warning: 'A setting is old, and the one before it too. '.repeat(6) }, { id: 'antigravity', ...here, installed: false }]);
+    for (const width of [1280, 640]) { await page.setViewportSize({ width, height: 800 }); const off = await page.locator('.set-agents .set-agent').evaluateAll(all => all.map(row => { const lines = el => { const r = document.createRange(); r.selectNodeContents(el); return [...new Set([...r.getClientRects()].map(b => Math.round((b.top + b.bottom) / 2)))]; }, said = lines(row.querySelector('.set-soft')); return [said[0] - lines(row.querySelector('.set-name'))[0], said.length > 1 ? said[1] - said[0] : 0, said.length]; }));
+      ok(off.every(x => Math.abs(x[0]) < 5 && x[1] < 34) && off[1][2] > 1, `${width} wide, how far from the name, from line to line, lines: ${JSON.stringify(off)}`); }
+    await page.setViewportSize({ width: 1280, height: 800 });
   });
 
   await check('one visit from an agent\'s own window is one row: what it asked, in which folder, and step by step what it got', async () => {
@@ -296,10 +302,12 @@ try {
     const one = 'Été'.normalize('NFC'), two = 'Été'.normalize('NFD'), at = path.join(dir, 'memory', 'notes', two); fs.mkdirSync(at, { recursive: true }); fs.writeFileSync(path.join(at, 'Lac.md'), 'Words.\n');
     await setFoldersAgentAccess(dir, [{ folder: one, allowAgents: false }]);
     await start(); const accented = () => shown().then(all => all.filter(x => x[0].normalize('NFC') === one || x[0] === 'Lac').map(x => [x[0].normalize('NFC'), x[2]])), stand = async (want, where) => { let got; await waitForCondition(async () => JSON.stringify(got = await accented()) === JSON.stringify(want)).catch(() => equal(got, want, where)); };
+    // The page has the choice before the next one is made.
+    const turned = async (name, to) => { await turn(name, to); await row(name).getByRole('radio', { name: to, checked: true }).waitFor(); };
     await stand([[one, 'Private']], 'The folder');
     await page.fill('.see-find', one.toLowerCase()); await stand([[one, 'Private'], ['Lac', 'Private']], 'Found');
-    await turn('Lac', 'Agents may read'); await reads(two + '/Lac.md', true);
-    await turn('.{1,2}t.{1,2}', 'Agents may read'); await reads(two + '/Other.md', true); await turn('.{1,2}t.{1,2}', 'Private'); await reads(two + '/Lac.md', false);
+    await turned('Lac', 'Agents may read'); await reads(two + '/Lac.md', true);
+    await turned('.{1,2}t.{1,2}', 'Agents may read'); await reads(two + '/Other.md', true); await turned('.{1,2}t.{1,2}', 'Private'); await reads(two + '/Lac.md', false);
     await stand([[one, 'Private'], ['Lac', 'Private']], 'Closed again with what is in it');
   });
 

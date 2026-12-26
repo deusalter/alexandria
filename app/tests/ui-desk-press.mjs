@@ -4,18 +4,19 @@ import os from 'node:os';
 import path from 'node:path';
 import { authenticateContext, createRunner, launchBrowser, startRealServer, waitForCondition } from './ui-harness.mjs';
 import { equal, ok } from './helpers/bare.mjs';
+import { closing, openedContext, openedServer } from './helpers/opened.mjs';
 
-const MS = 'ms-the-long-water', root = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-press-')), browser = await launchBrowser(), { check, finish } = createRunner(), errors = [], servers = [];
+const MS = 'ms-the-long-water', root = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-press-')), browser = await launchBrowser(), { check, finish } = closing(createRunner()), errors = [], servers = [];
 // Every check has an archive and a server of its own, so that they can run beside each other.
 async function archive(ms) {
   const dir = fs.mkdtempSync(path.join(root, 'a-')), at = path.join(dir, 'manuscripts', MS), file = (c) => `${String(c.n).padStart(2, '0')}.md`; fs.mkdirSync(at, { recursive: true }); for (const c of ms.chapters) fs.writeFileSync(path.join(at, file(c)), c.text);
   fs.writeFileSync(path.join(at, 'manuscript.json'), JSON.stringify({ id: MS, title: ms.title, kind: ms.kind || 'novel', parts: [], chapters: ms.chapters.map((c) => ({ id: `${MS}/${String(c.n).padStart(2, '0')}`, n: c.n, title: c.title, file: file(c) })) }));
-  const server = await startRealServer({ archiveDir: dir, keepArchive: true }); servers.push(server); return { server, dir, base: server.baseUrl, meta: () => JSON.parse(fs.readFileSync(path.join(at, 'manuscript.json'), 'utf8')) };
+  const server = await startRealServer({ archiveDir: dir, keepArchive: true }); openedServer(servers, server); return { server, dir, base: server.baseUrl, meta: () => JSON.parse(fs.readFileSync(path.join(at, 'manuscript.json'), 'utf8')) };
 }
 const TEXT = 'The river ran on past the mill, and nobody at the mill was awake to hear it go. '.repeat(9);
 const LONG = { title: 'The Long Water', chapters: ['Rain', 'Mill', 'Weir'].map((title, i) => ({ n: i + 1, title, text: Array.from({ length: 14 }, () => TEXT).join('\n\n') })) };
 const ready = (p, format) => p.waitForFunction((f) => { const x = document.querySelector('.press-frame:not(.coming)'); return x && !document.querySelector('.press-frame.coming') && x.src.includes('format=' + f) && AX.state.place.press.info; }, format);
-async function open(ms = LONG, how = {}, hash) { const a = await archive(ms), c = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce', ...how }); await authenticateContext(c, a.server); const p = await c.newPage(); p.setDefaultTimeout(15000); p.on('pageerror', (e) => errors.push(e.message)); await p.goto(`${a.base}/ui/index.html?theme=mordant&nohint${hash || '#export/' + MS}`, { timeout: 45000 }); return { a, p }; }
+async function open(ms = LONG, how = {}, hash) { const a = await archive(ms), c = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce', ...how }); openedContext(c); await authenticateContext(c, a.server); const p = await c.newPage(); p.setDefaultTimeout(15000); p.on('pageerror', (e) => errors.push(e.message)); await p.goto(`${a.base}/ui/index.html?theme=mordant&nohint${hash || '#export/' + MS}`, { timeout: 45000 }); return { a, p }; }
 const press = (p) => p.evaluate(() => { const { at, info } = AX.state.place.press; return { at, count: info.count, starts: info.starts.map((s) => s.title), over: info.over }; });
 const saved = async (p) => { const [d] = await Promise.all([p.waitForEvent('download', { timeout: 60000 }), p.click('.press-do .primary')]); return { name: d.suggestedFilename(), head: fs.readFileSync(await d.path()).subarray(0, 5).toString('latin1') }; };
 
@@ -93,6 +94,9 @@ const checks = [
     const own = path.join(a.dir, 'scholar', 'styles'); fs.mkdirSync(own, { recursive: true }); fs.writeFileSync(path.join(own, 'department.csl'), fs.readFileSync(new URL('../server/scholar/styles/mla.csl', import.meta.url), 'utf8').replace(/<title>[^<]*/, '<title>Philosophy Department House Style for Papers and Theses, Ninth Edition'));
     fs.writeFileSync(path.join(a.dir, 'manuscripts', MS, 'manuscript.json'), JSON.stringify({ ...a.meta(), style: 'gone' })); await p.reload(); await ready(p, 'docx'); await p.waitForFunction(() => /Chicago, notes/.test([...document.querySelectorAll('.press-ask')].at(-1).textContent)); await take('Citations', 'Philosophy Department House Style for Papers and Theses, Ninth Edition'); await waitForCondition(() => a.meta().style === 'department', 'yours is not kept');
     equal(await p.evaluate(() => { const s = document.querySelector('.press-side'); return s.scrollWidth - s.clientWidth; }), 0, 'a long name stays in the column');
+    fs.writeFileSync(path.join(own, 'broken.csl'), '<style>broken'); fs.writeFileSync(path.join(a.dir, 'manuscripts', MS, 'manuscript.json'), JSON.stringify({ ...a.meta(), style: 'broken' })); await p.reload(); await p.waitForFunction(() => /Chicago, notes/.test([...document.querySelectorAll('.press-ask')].at(-1).textContent)); await take('Citations', 'Chicago, notes'); await waitForCondition(() => a.meta().style === 'chicago-note-bibliography', 'what only stood in cannot be chosen'); await ready(p, 'docx');
+    await take('Citations', 'MLA'); await waitForCondition(() => a.meta().style === 'mla', 'MLA is not kept'); const wait = []; let n = 0; await p.route('**/api/manuscripts/' + MS, (r) => r.request().method() !== 'PATCH' ? r.continue() : n++ ? r.continue() : wait.push(r));
+    for (const x of ['APA', 'Chicago, notes', 'APA']) await take('Citations', x); await waitForCondition(() => wait.length, 'nothing is asked for'); await no(wait[0]); await waitForCondition(() => a.meta().style === 'apa' && n === 3, 'the last one is not kept'); await waitForCondition(async () => /APA/.test(await now()), 'another one is shown than the piece has'); equal(await p.evaluate(() => document.activeElement.closest('.press-ask')?.textContent.startsWith('Citations')), true, 'the keyboard is still there');
     const none = await open(); await ready(none.p, 'pdf'); await none.p.waitForLoadState('networkidle'); equal(await none.p.$$eval('.press-ask > span:first-child', (els) => els.map((e) => e.textContent)), ['Size', 'Face', 'Text'], 'nothing cited, nothing asked');
   }),
   () => check('Word names the face it uses, and the face follows the layout until you choose one', async () => {

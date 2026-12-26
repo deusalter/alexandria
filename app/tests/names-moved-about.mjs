@@ -200,10 +200,44 @@ try {
     await new Promise((next) => setTimeout(next, 600));
     await is(['agate', 'onyx'], 'Written in');
   }));
+  await check('a folder that takes the place of another has what is in it looked at, as old as it may be', async () => {
+    const dir = path.join(tmp, 'folder-in-place'), top = path.join(dir, 'memory', 'notes'), at = (rel) => path.join(top, ...rel.split('/'));
+    for (const folder of ['Shut', 'Open', '../../away']) await fs.mkdir(at(folder), { recursive: true });
+    await fs.mkdir(path.join(dir, 'privacy'));
+    await fs.writeFile(path.join(dir, 'privacy', 'exclusions.json'), JSON.stringify({ version: 1, items: [{ ref: 'note-folder:Shut', kind: 'item', label: '', added: '2026-05-01' }], allow: [] }));
+    for (const [rel, word] of [['Shut/Plan.md', 'agate'], ['Open/Plan.md', 'onyx'], ['Open/Sail.md', 'topaz'], ['../../away/Plan.md', 'agate'], ['../../away/Sail.md', 'beryl']]) await fs.writeFile(at(rel), long(word));
+    const may = async () => { await learnNoteRules(dir); const access = agentAccess(await readPrivacyDoc(dir)); return ['Open/Plan.md', 'Open/Sail.md'].map((rel) => access(rel).allowed); };
+    await new Promise((next) => setTimeout(next, 60));
+    assert.deepEqual(await may(), [true, true], 'At first');
+    await fs.rename(at('Open'), at('../../before')); await fs.rename(at('../../away'), at('Open'));
+    assert.deepEqual(await may(), [false, true], 'In its place');
+  });
+  await check('a private copy of an open note leaves that open, also when one of them is touched', async () => {
+    for (let n = 0; n < 5; n++) {
+      const dir = path.join(tmp, `copy-of-${n}`), top = path.join(dir, 'memory', 'notes'), at = (rel) => path.join(top, ...rel.split('/'));
+      const is = async (when) => { await learnNoteRules(dir); const access = agentAccess(await readPrivacyDoc(dir)); for (const rel of ['Harbour.md', 'Sail.md']) assert.ok(access(rel).allowed, `${when}, ${rel} (${n})`); };
+      await fs.mkdir(at('Shut'), { recursive: true });
+      await fs.mkdir(path.join(dir, 'privacy'));
+      await fs.writeFile(path.join(dir, 'privacy', 'exclusions.json'), JSON.stringify({ version: 1, items: [{ ref: 'note-folder:Shut', kind: 'item', label: '', added: '2026-05-01' }], allow: [] }));
+      for (const rel of ['Harbour.md', 'Sail.md']) await fs.writeFile(at(rel), long('agate'));
+      for (const rel of ['One', 'Two', 'Three', 'Four']) await fs.writeFile(at(`Shut/${rel}.md`), long('agate'));
+      // Learnt at once, and once more within the same moment.
+      await is('At first'); await is('Again'); await is('And again');
+      await fs.utimes(at('Shut/One.md'), new Date('2026-03-01'), new Date('2026-03-01'));
+      await is('Touched');
+      await fs.utimes(at('Sail.md'), new Date('2026-02-01'), new Date('2026-02-01'));
+      await fs.rm(at('Sail.md')); await fs.writeFile(at('Sail.md'), long('onyx')); await fs.utimes(at('Sail.md'), new Date('2026-02-01'), new Date('2026-02-01'));
+      await is('Another');
+      await fs.copyFile(at('Sail.md'), at('Shut/Sail.md')); await fs.utimes(at('Shut/Sail.md'), new Date('2026-02-01'), new Date('2026-02-01'));
+      await is('Copied'); await is('Copied, and learnt again');
+      await fs.writeFile(at('Shut/One.md'), long('topaz'));
+      await is('Written in');
+    }
+  });
   for (const way of Object.keys(ways)) {
     await check(`${way}: the rules are where their words are, ${RUNS} times by chance`, async () => {
       const wrong = [];
-      const left = only || Array.from({ length: RUNS }, (_, i) => i + 1);
+      const left = only?.slice() || Array.from({ length: RUNS }, (_, i) => i + 1);
       await Promise.all(Array.from({ length: 10 }, async () => { while (left.length) await run(way, left.shift()).catch((err) => wrong.push(err.message)); }));
       assert.equal(wrong.length, 0, `${wrong.length} of ${RUNS}: ${wrong.sort((a, b) => a.length - b.length).slice(0, 3).join(' // ')}`);
     });

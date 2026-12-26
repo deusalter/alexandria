@@ -34,7 +34,7 @@
 .fi-text.fi-beside { padding-left: var(--s-4); margin-bottom: var(--s-4); border-left: 1px solid currentColor; }
 .fi-none { margin: 0; padding: var(--s-5) var(--s-3); font-size: var(--t-4); color: var(--ground-soft); }
 /* Nothing is called so yet: the name stands as it will on its page. */
-.fi-body:has(.fi-none):not(.near) { grid-template-columns: minmax(0, 1fr); } .fi-body:has(.fi-none):not(.near) > .fi-see { display: none; } .fi-hit.new { width: fit-content; min-width: min(100%, calc(340 * var(--u))); max-width: 100%; } .fi-hit.new .fi-name { font: var(--title-style) var(--title-weight) var(--t-6)/1.16 var(--f-display); overflow-wrap: anywhere; }
+.fi-body:has(.fi-none) { grid-template-columns: minmax(0, 1fr); } .fi-body:has(.fi-none) > .fi-see { display: none; } .fi-hit.new { width: fit-content; min-width: min(100%, calc(340 * var(--u))); max-width: 100%; } .fi-hit.new .fi-name { font: var(--title-style) var(--title-weight) var(--t-6)/1.16 var(--f-display); overflow-wrap: anywhere; }
 
 /* Its bar stands in the margin of the window, and what is in it ends where the bar above ends, with a bar or without. */
 .fi-see { --ground: var(--leaf); --ground-ink: var(--ink); --ground-soft: var(--ink-soft); overflow: hidden auto; min-height: 0; margin: var(--s-3) calc(var(--edge) * -1) 0 0; padding: var(--s-5) var(--edge) var(--s-6) var(--s-6); background: var(--leaf); color: var(--ink); outline: 0 !important; scrollbar-width: thin; }
