@@ -60,6 +60,20 @@ html[data-theme=proof] .chl { color: var(--ink); }
 html[data-theme=proof] .chl.st-unwritten, html[data-theme=proof] .chl.st-stalled { opacity: 1; color: var(--ink-soft); font-style: italic; }
 html[data-theme=proof] .entry-title,
 html[data-theme=proof] .disc-title { font-family: "Newsreader"; }
+/* The lists of discoveries: over each title, or beside it when there are many, the two covers on one sheet (overprint.js). Its room is
+   there before it is: over a title what the window leaves when each of the few (--n) has three lines, and none where that is too little. */
+.p-two { position: absolute; left: 50%; top: 0; translate: -50% 0; image-rendering: pixelated; }
+html[data-theme=proof] .ix-title { position: relative; }
+html[data-theme=proof] .ix-view { --n: 1; } html[data-theme=proof] .ix-view:is(:has(> .ix-row:nth-of-type(2)), :has(> .ix-body > .ix-row:nth-of-type(2))) { --n: 2; }
+html[data-theme=proof] .ix-view:is(:has(> .ix-row:nth-of-type(3)), :has(> .ix-body > .ix-row:nth-of-type(3))) { --n: 3; } html[data-theme=proof] .ix-view:is(:has(> .ix-row:nth-of-type(4)), :has(> .ix-body > .ix-row:nth-of-type(4))) { --n: 4; }
+html[data-theme=proof] .finds:not(.no-sheets) .ix.few .ix-title { padding-top: clamp(0px, (100vh - 136 * var(--u)) / var(--n) - 24 * var(--u) - 3.45 * var(--t-5), 132 * var(--u)); }
+.finds.no-sheets .ix-view { margin-bottom: 1px; }
+@media (min-width: 1100px) {
+  html[data-theme=proof] .ix { --row-h: calc(64 * var(--u)); }
+  html[data-theme=proof] .ix:not(.few) .ix-row { grid-template-columns: calc(128 * var(--u)) minmax(0, 1fr) calc(292 * var(--u)) minmax(0, 1fr) calc(128 * var(--u)); } /* the titles are as wide as elsewhere */
+  html[data-theme=proof] .ix:not(.few) .ix-title { padding-left: calc(68 * var(--u)); text-align: left; min-height: calc(52 * var(--u)); display: flex; align-items: center; }
+  .ix:not(.few) .p-two { left: 0; top: 50%; translate: 0 -50%; }
+}
 html[data-theme=proof] .modes a, html[data-theme=proof] .ask-a { opacity: 1; }
 html[data-theme=proof] .modes a { color: var(--ink-soft); }
 html[data-theme=proof] .modes a.on { color: var(--ink-you); border-bottom-color: var(--p-you); }
