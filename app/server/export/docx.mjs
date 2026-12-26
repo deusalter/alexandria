@@ -142,9 +142,9 @@ function createDocxContext({ preset, font, citationStyle, smartTypography, space
   let nextOrderedNumId = 2; // numId 1 is bullet list
   let chapterCitations = null;
 
-  const addOrderedList = (start = 1) => {
+  const addOrderedList = (start = 1, level = 0) => {
     const numId = nextOrderedNumId++;
-    orderedLists.push({ numId, start: Math.max(1, Number(start) || 1) });
+    orderedLists.push({ numId, level, start: Math.max(1, Number(start) || 1) });
     return numId;
   };
 
@@ -316,7 +316,7 @@ function renderTable(block, ctx, chapterFootnotes, inNote = false) {
   return [air(true), `<w:tbl><w:tblPr>${block.dir === 'rtl' ? '<w:bidiVisual/>' : ''}<w:tblW w:w="${sum(widths)}" w:type="dxa"/><w:jc w:val="center"/><w:tblCellMar><w:left w:w="110" w:type="dxa"/><w:right w:w="110" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${widths.map((w) => `<w:gridCol w:w="${w}"/>`).join('')}</w:tblGrid>${all.map(row).join('')}</w:tbl>`, air(false)];
 }
 
-function renderBlocks(blocks, ctx, chapterFootnotes, { sceneBreakGlyph, isQuote = false, firstAfterHeading = false } = {}) {
+function renderBlocks(blocks, ctx, chapterFootnotes, { sceneBreakGlyph, isQuote = false, firstAfterHeading = false, level = 0 } = {}) {
   const out = [];
   let afterBreakOrHeading = firstAfterHeading;
 
@@ -349,7 +349,7 @@ function renderBlocks(blocks, ctx, chapterFootnotes, { sceneBreakGlyph, isQuote 
     if (block.type === 'blockquote') {
       const nested = renderBlocks(block.blocks, ctx, chapterFootnotes, {
         sceneBreakGlyph,
-        isQuote: true,
+        isQuote: Math.min(4, Number(isQuote) + 1), // how many quotations it stands in
         firstAfterHeading: false,
       });
       out.push(...nested);
@@ -363,7 +363,7 @@ function renderBlocks(blocks, ctx, chapterFootnotes, { sceneBreakGlyph, isQuote 
         const lineXml = renderInlines(lineInlines, ctx, chapterFootnotes, {}, true);
         return idx < lines.length - 1 ? `${lineXml}<w:r><w:br/></w:r>` : lineXml;
       }).join('');
-      out.push(renderParagraph(runs, { pStyle: 'Verse', way: block }));
+      out.push(renderParagraph(runs, { pStyle: isQuote ? 'QuoteVerse' : 'Verse', way: block }));
       afterBreakOrHeading = true;
       continue;
     }
@@ -386,21 +386,23 @@ function renderBlocks(blocks, ctx, chapterFootnotes, { sceneBreakGlyph, isQuote 
     }
 
     if (block.type === 'list') {
-      const numId = block.ordered ? ctx.addOrderedList(block.start) : 1;
-      const all = block.items || [], airy = ctx.preset === 'essay', above = airy && blocks[at - 1]?.type !== 'list', below = airy && blocks[at + 1]?.type !== 'list';
+      const numId = block.ordered ? ctx.addOrderedList(block.start, level) : 1, left = 720 + 360 * (level + (isQuote ? 1 : 0));
+      // A number of two or three figures begins further out, so that its words stand under those of the others.
+      const last = block.ordered ? String(block.start + (block.items || []).length - 1).length : 1, hanging = 360 + 120 * Math.min(4, last - 1);
+      const all = block.items || [], airy = ctx.preset === 'essay' && level === 0, above = airy && blocks[at - 1]?.type !== 'list', below = airy && blocks[at + 1]?.type !== 'list';
       for (const [ii, itemBlocks] of all.entries()) {
         for (let bi = 0; bi < itemBlocks.length; bi++) {
           const itemBlock = itemBlocks[bi];
           if (itemBlock.type === 'paragraph') {
             const runs = renderInlines(itemBlock.inlines, ctx, chapterFootnotes, {}, true);
             out.push(renderParagraph(runs, {
-              pStyle: 'ListParagraph',
+              pStyle: isQuote ? 'QuoteList' : 'ListParagraph',
               way: itemBlock,
-              ...(bi === 0 ? { numId, ilvl: 0 } : { ind: { left: 720 } }),
+              ...(bi === 0 ? { numId, ilvl: level, ...(level || isQuote || last > 1 ? { ind: { left, hanging } } : {}) } : { ind: { left } }),
               ...((b, a) => (b || a ? { spacing: { ...(b ? { before: 160 } : {}), ...(a ? { after: 160 } : {}) } } : {}))(above && ii === 0 && bi === 0, below && ii === all.length - 1 && bi === itemBlocks.length - 1),
             }));
           } else {
-            out.push(...renderBlocks([itemBlock], ctx, chapterFootnotes, { sceneBreakGlyph, isQuote }));
+            out.push(...renderBlocks([itemBlock], ctx, chapterFootnotes, { sceneBreakGlyph, isQuote, level: Math.min(8, level + 1) }));
           }
         }
       }
@@ -412,7 +414,7 @@ function renderBlocks(blocks, ctx, chapterFootnotes, { sceneBreakGlyph, isQuote 
       const runs = renderInlines(block.inlines, ctx, chapterFootnotes, {}, true);
       let pStyle = 'Normal';
       if (isQuote) {
-        pStyle = 'Quote';
+        pStyle = isQuote > 1 ? `Quote${isQuote}` : 'Quote';
       } else if (ctx.preset === 'essay' && afterBreakOrHeading) {
         pStyle = 'FirstParagraph';
       }
@@ -607,6 +609,14 @@ function buildStylesXml({ preset, font, book, citationStyle = '' }) {
     </w:rPr>
   </w:style>
 
+${[2, 3, 4].map((n) => `  <w:style w:type="paragraph" w:styleId="Quote${n}">
+    <w:name w:val="Quote ${n}"/>
+    <w:basedOn w:val="Quote"/>
+    <w:pPr>
+      <w:ind w:left="${360 + 360 * n}" w:right="${(isMs ? 720 : 480) + 360 * (n - 1)}" w:firstLine="0"/>
+    </w:pPr>
+  </w:style>
+`).join('\n')}
   <w:style w:type="paragraph" w:styleId="Verse">
     <w:name w:val="Verse"/>
     <w:basedOn w:val="Normal"/>
@@ -615,6 +625,14 @@ function buildStylesXml({ preset, font, book, citationStyle = '' }) {
       <w:keepLines/>
       <w:spacing w:before="180" w:after="180" w:line="${isMs ? 480 : 324}" w:lineRule="auto"/>
       <w:ind w:left="720" w:firstLine="0"/>
+    </w:pPr>
+  </w:style>
+
+  <w:style w:type="paragraph" w:styleId="QuoteVerse">
+    <w:name w:val="Quote Verse"/>
+    <w:basedOn w:val="Verse"/>
+    <w:pPr>
+      <w:ind w:left="1080" w:firstLine="0"/>
     </w:pPr>
   </w:style>
 
@@ -696,6 +714,18 @@ function buildStylesXml({ preset, font, book, citationStyle = '' }) {
     </w:pPr>
   </w:style>
 
+  <w:style w:type="paragraph" w:styleId="QuoteList">
+    <w:name w:val="Quote List"/>
+    <w:basedOn w:val="ListParagraph"/>
+    <w:pPr>
+      <w:ind w:left="1080" w:right="${isMs ? 720 : 480}" w:hanging="360"/>
+    </w:pPr>
+    <w:rPr>
+      <w:sz w:val="${quoteSz}"/>
+      <w:szCs w:val="${quoteSz}"/>
+    </w:rPr>
+  </w:style>
+
   <w:style w:type="paragraph" w:styleId="Bibliography">
     <w:name w:val="Bibliography"/>
     <w:basedOn w:val="Normal"/>
@@ -752,6 +782,14 @@ function buildStylesXml({ preset, font, book, citationStyle = '' }) {
     </w:rPr>
   </w:style>
 
+  <w:style w:type="character" w:styleId="SetApart">
+    <w:name w:val="Set Apart"/>
+    <w:rPr>
+      <w:b/>
+      <w:bCs/>
+    </w:rPr>
+  </w:style>
+
   <w:style w:type="character" w:styleId="NoteComma">
     <w:name w:val="Note Comma"/>
     <w:rPr>
@@ -787,34 +825,29 @@ function buildStylesXml({ preset, font, book, citationStyle = '' }) {
 }
 
 function buildNumberingXml(orderedLists = []) {
-  const orderedNums = orderedLists.length
-    ? orderedLists.map(
-        ({ numId, start }) =>
-          `  <w:num w:numId="${numId}"><w:abstractNumId w:val="1"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="${start}"/></w:lvlOverride></w:num>`
-      )
-    : ['  <w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num>'];
+  const levels = (format, text) => Array.from({ length: 9 }, (_, l) => `    <w:lvl w:ilvl="${l}">
+      <w:start w:val="1"/>
+      <w:numFmt w:val="${format}"/>
+      <w:lvlText w:val="${text(l)}"/>
+      <w:lvlJc w:val="left"/>
+      <w:pPr><w:ind w:left="${720 + 360 * l}" w:hanging="360"/></w:pPr>
+    </w:lvl>`).join('\n');
+  const nums = (orderedLists.length ? orderedLists : [{ numId: 2, start: 1, level: 0 }]).map(
+    ({ numId, start, level }) =>
+      `  <w:num w:numId="${numId}"><w:abstractNumId w:val="1"/><w:lvlOverride w:ilvl="${level}"><w:startOverride w:val="${start}"/></w:lvlOverride></w:num>`
+  );
 
   return `${XML_HEADER}<w:numbering xmlns:w="${W_NS}">
   <w:abstractNum w:abstractNumId="0">
-    <w:lvl w:ilvl="0">
-      <w:start w:val="1"/>
-      <w:numFmt w:val="bullet"/>
-      <w:lvlText w:val="\u2022"/>
-      <w:lvlJc w:val="left"/>
-      <w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr>
-    </w:lvl>
+    <w:multiLevelType w:val="hybridMultilevel"/>
+${levels('bullet', () => '\u2022')}
   </w:abstractNum>
   <w:abstractNum w:abstractNumId="1">
-    <w:lvl w:ilvl="0">
-      <w:start w:val="1"/>
-      <w:numFmt w:val="decimal"/>
-      <w:lvlText w:val="%1."/>
-      <w:lvlJc w:val="left"/>
-      <w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr>
-    </w:lvl>
+    <w:multiLevelType w:val="hybridMultilevel"/>
+${levels('decimal', (l) => `%${l + 1}.`)}
   </w:abstractNum>
   <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>
-${orderedNums.join('\n')}
+${nums.join('\n')}
 </w:numbering>
 `;
 }
@@ -890,10 +923,12 @@ function renderFootnoteBlocks(blocks, ctx, state) {
             paras.push(renderParagraph(runs, {
               pStyle: 'FootnoteText',
               way: itemBlk,
-              ind: { left: 360, hanging: bi === 0 ? 180 : 0 },
+              ind: { left: 360 + 180 * (state.level || 0), hanging: bi === 0 ? 180 : 0 },
             }));
           } else {
+            state.level = (state.level || 0) + 1;
             paras.push(...renderFootnoteBlocks([itemBlk], ctx, state));
+            state.level -= 1;
           }
         }
       }
@@ -1220,16 +1255,19 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
   const warnings = [...(citePlan.warnings || [])];
 
   const restartBodyPageNum = preset === 'manuscript' && includeTitlePage;
-  const buildBodySectPr = ({ isFirstSection = false, continuous = false } = {}) => `<w:sectPr>
+  const buildBodySectPr = ({ isFirstSection = false, continuous = false, from = '' } = {}) => `<w:sectPr>
     <w:headerReference w:type="default" r:id="rId6"/>
     <w:footerReference w:type="default" r:id="rId7"/>
-    <w:footnotePr><w:numRestart w:val="${restart}"/></w:footnotePr>
+    <w:footnotePr>${from}<w:numRestart w:val="${restart}"/></w:footnotePr>
     ${continuous ? '<w:type w:val="continuous"/>' : (isFirstSection && restartBodyPageNum ? '<w:type w:val="nextPage"/>' : '')}
     <w:pgSz w:w="${paper.width}" w:h="${paper.height}"/>
     <w:pgMar w:top="1440" w:right="${sideMargin}" w:bottom="1440" w:left="${sideMargin}" w:header="720" w:footer="720" w:gutter="0"/>
     ${isFirstSection ? (restartBodyPageNum ? '<w:pgNumType w:start="1"/>' : preset === 'paper' && !includeTitlePage ? '' : '<w:titlePg/>') : ''}
     ${book.dir === 'rtl' ? '<w:bidi/>' : ''}
   </w:sectPr>`;
+
+  // The paragraph that ends a section has no height, so that a chapter that fills its last page is not followed by an empty one.
+  const endSection = (how) => `<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/>${how ? buildBodySectPr(how) : ''}</w:pPr></w:p>`;
 
   const bodyParas = [];
 
@@ -1250,7 +1288,7 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
   ms.chapters.forEach((ch, idx) => {
     if (idx > 0 && !runsOn) {
       // End the preceding chapter's section so Word restarts footnote numbering at 1 in each chapter.
-      bodyParas.push(`<w:p><w:pPr>${buildBodySectPr({ isFirstSection: idx === 1, continuous: idx > 1 })}</w:pPr></w:p>`);
+      bodyParas.push(endSection({ isFirstSection: idx === 1, continuous: idx > 1 }));
     }
     const chPlan = citePlan.chapterPlans.get(ch);
     ctx.setChapterCitations(chPlan ? chPlan.citationMap : null);
@@ -1266,7 +1304,8 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
     ctx.chapterUsedFootnotes = new Set();
     ctx.chapterImageAltCount = 0;
 
-    if (ch.part != null && partTitles.has(Number(ch.part)) && ch.part !== currentPart) {
+    const opensPart = ch.part != null && partTitles.has(Number(ch.part)) && ch.part !== currentPart;
+    if (opensPart) {
       currentPart = ch.part;
       const rawPartTitle = partTitles.get(Number(ch.part));
       const partLabel = isPartHeading(rawPartTitle, { asHeading: true })
@@ -1290,7 +1329,7 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
         bodyParas.push(renderParagraph(headingRuns, {
           pStyle: 'Heading1',
           way: titleWay,
-          pageBreakBefore: idx > 0,
+          pageBreakBefore: idx > 0 || opensPart, // the first part has a page of its own, like the others
         }));
       } else if (chTitle) {
         const headingRuns = headingInlines
@@ -1337,6 +1376,11 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
     bodyParas.push(renderParagraph('', { pStyle: 'FirstParagraph' }));
   }
 
+  // LibreOffice numbers the notes of all chapters at a section that begins its notes at another number than the one before
+  // it, and else calls every note after the first chapter 0. Two sections without notes, after the last one, make it count.
+  const counted = !runsOn && ms.chapters.length > 1 && ctx.footnotes.length > 0;
+  if (counted) bodyParas.push(endSection({ continuous: true }), endSection({ continuous: true, from: '<w:numStart w:val="2"/>' }));
+
   if (includeEndMark) {
     bodyParas.push(renderParagraph(renderTextRun('THE END'), {
       pStyle: 'SceneBreak',
@@ -1357,9 +1401,12 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
     }
   }
 
+  if (counted && !includeEndMark && !(includeBibliography && citePlan.works.length)) bodyParas.push(endSection());
+
   const sectPr = buildBodySectPr({
     isFirstSection: runsOn || ms.chapters.length <= 1,
     continuous: !runsOn && ms.chapters.length > 1,
+    from: counted ? '<w:numStart w:val="1"/>' : '',
   });
 
   const documentXml = `${XML_HEADER}<w:document xmlns:w="${W_NS}" xmlns:r="${R_NS}"${ctx.pictures.size ? ' xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"' : ''}>\n<w:body>\n${ctx.markReferred(bodyParas.join('\n'))}\n${sectPr}\n</w:body>\n</w:document>\n`;

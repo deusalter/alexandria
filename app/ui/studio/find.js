@@ -15,7 +15,7 @@ const MOST = 400, HIT = Decoration.mark({ class: 'ed-hit' }), HERE = Decoration.
 // The found words, marked in the text while the panel is open.
 export const hits = StateField.define({
   create: () => Decoration.none,
-  update(v, tr) { v = v.map(tr.changes); for (const e of tr.effects) if (e.is(tell)) { const b = new RangeSetBuilder(); for (const x of e.value.list) b.add(x.from, x.to, x === e.value.here ? HERE : HIT); v = b.finish(); } return v; },
+  update(v, tr) { if (!tr.effects.some((e) => e.is(tell))) return v.map(tr.changes); for (const e of tr.effects) if (e.is(tell)) { const b = new RangeSetBuilder(); for (const x of e.value.list) b.add(x.from, x.to, x === e.value.here ? HERE : HIT); v = b.finish(); } return v; },
   provide: (f) => EditorView.decorations.from(f),
 });
 const escape = (q) => new RegExp(q.trim().replace(/[.*+?^${}()|[\]\\/]/g, '\\$&').replace(/\s+/g, '\\s+').replace(/['’‘]/g, "['’‘]").replace(/["“”]/g, '["“”]'), 'gu'), WORD = /[\p{L}\p{N}_]/u;
@@ -49,7 +49,7 @@ export function inLines() {
   return (state, x) => {
     const one = line(state, x.from), last = line(state, Math.max(x.from, x.to - 1)), start = one.from + one.a, stop = last.from + last.b, a = Math.max(start, x.from - 42), b = Math.min(stop, x.to + 64);
     let before = shown(one.text, one.off, a - one.from, x.from - one.from), after = shown(last.text, last.off, x.to - last.from, b - last.from);
-    if (a > start) before = '… ' + before.slice(before.indexOf(' ') + 1); if (b < stop) after = after.slice(0, Math.max(0, after.lastIndexOf(' '))) + ' …'; return [bare(before), bare(after)];
+    if (a > start) before = '… ' + before.slice(before.indexOf(' ') + 1); if (b < stop) after = (after.lastIndexOf(' ') > 0 ? after.slice(0, after.lastIndexOf(' ')) : after) + ' …'; return [bare(before), bare(after)];
   };
 }
 
@@ -64,7 +64,7 @@ export function makeFind(o) {
   const el = h('aside', { class: 'page-panel even desk-panel', 'aria-label': 'Find', tabindex: '-1', hidden: true }, h('div', { class: 'pp-top' }, field, h('span', { class: 'pp-count' }, where, count)), second, kinds, far, list, act); o.host.append(el);
 
   const mark = () => view.dispatch({ effects: tell.of({ list: open ? found : [], here: rows[on]?.x }) });
-  function look(keep) { clearTimeout(wait); found = open ? search(st(), field.value, { exact, whole }) : []; if (!keep) left.clear(); draw(); if (!keep && rows.length) { const at = was ? was.sel.main.head : 0, i = rows.findIndex((r) => r.x.from >= at); choose(i < 0 ? 0 : i, 'center'); } mark(); }
+  function look(keep) { clearTimeout(wait); found = open ? search(st(), field.value, { exact, whole }) : []; if (!keep) { left.clear(); moved = false; } draw(); if (rows.length && (!keep || on < 0)) { const { from: at, to } = was?.sel.main || { from: 0, to: 0 }, i = rows.findIndex((r) => r.x.from >= at); choose(i < 0 ? 0 : i, 'center'); if (to > at && rows[on].x.from === at && rows[on].x.to === to) moved = true; } mark(); }   // a word you had chosen is where you are already
   function draw() {
     const out = []; rows = []; let last = -1; const shown = found.slice(0, MOST);
     for (const x of shown) {
@@ -79,10 +79,10 @@ export function makeFind(o) {
   // Words in a footnote stand in the margin: the page goes to where its number is.
   function see(x, stay) { let { from, to } = x; const s = section(st(), indexAt(st(), from)); if (s?.kind === 'chapter' && from >= s.body) for (const [id, d] of footnotes(st(), s).defs) if (from >= d.from && from <= d.to) { const at = st().sliceDoc(s.body, s.end).indexOf(`[^${id}]`); if (at >= 0) { from = s.body + at; to = from; } } o.go(from, { to, focus: !!stay, y: stay ? undefined : view.scrollDOM.clientHeight * .34 }); }
   // The second field points at a change only while you go through them: not at each letter you write in it.
-  const step = (i) => { choose(i); if (rows[on]) into.setAttribute('aria-activedescendant', rows[on].el.id); clearTimeout(wait); wait = setTimeout(() => { if (open && rows[on]) { moved = true; see(rows[on].x); mark(); } }, 70); };
+  const step = (i) => { choose(i); moved = true; if (rows[on]) into.setAttribute('aria-activedescendant', rows[on].el.id); clearTimeout(wait); wait = setTimeout(() => { if (open && rows[on]) { see(rows[on].x); mark(); } }, 70); };
   function leave(i) { const r = rows[i]; if (!r) return; left.has(r.key) ? left.delete(r.key) : left.add(r.key); on = i; draw(); into.setAttribute('aria-activedescendant', rows[on].el.id); }
   function make() {
-    const chosen = found.filter((x) => !left.has(x.from)); if (!chosen.length) return; const n = chosen.length; view.dispatch({ changes: chosen.map((x) => ({ from: x.from, to: x.to, insert: suited(x.was, into.value, exact) })), userEvent: 'input.replace' });
+    const chosen = found.filter((x) => !left.has(x.from)); if (!chosen.length) return; const n = chosen.length; view.dispatch({ changes: chosen.map((x) => ({ from: x.from, to: x.to, insert: suited(x.was, into.value, exact) })), effects: tell.of({ list: [] }), userEvent: 'input.replace' });   // the marks go first: to carry each of many thousand over as many changes would take many seconds
     was = null; close(); o.say(`${into.value ? 'Replaced' : 'Took out'} ${o.num(n)}.`, { word: 'Undo', fn: () => { o.undo(); view.focus(); } });
   }
   // With the list open the keys go through it, round and round; without it, from where you are.
