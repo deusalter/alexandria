@@ -1065,6 +1065,13 @@ export async function classifyFileAgainstArchive(archiveDir, vaultFilesManifest,
   return { status: 'new', prev: null };
 }
 
+/** Earlier versions left the properties of a day behind. They come with the next move, where you have changed nothing since. */
+export async function cameWithoutProperties(archiveDir, cls, hasProperties) {
+  const prev = cls.status === 'same' && hasProperties && cls.prev;
+  if (!prev || prev.action !== 'daybook' || prev.properties || !prev.destRelPath || !prev.destSha256) return false;
+  return (await hashFileIfExists(safeResolve(archiveDir, ...prev.destRelPath.split('/')))) === prev.destSha256;
+}
+
 // ---------- Conflict sibling filename helper ----------
 
 export async function pickConflictSiblingPath(destAbs, dateStr = todayIso()) {
@@ -1154,6 +1161,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
       let opening = '';
       let chapterOrder = extractChapterOrder(f, null);
       let templater = false;
+      let hasProperties = false;
 
       const useStreamOnly = !f.isNote || f.size > STREAM_THRESHOLD_BYTES;
       if (useStreamOnly) {
@@ -1186,6 +1194,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
           if (decoded.ok) {
             const parsed = parseMarkdown(decoded.text, { fallbackTitle: f.stem || f.name });
             words = parsed.words;
+            hasProperties = parsed.frontMatter.hasFrontMatter;
             templater = hasTemplaterCommands(decoded.text);
             title = parsed.title;
             opening = parsed.opening;
@@ -1221,6 +1230,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
         opening,
         chapterOrder,
         templater,
+        hasProperties,
       };
     } catch (err) {
       skipped.push({
@@ -1302,7 +1312,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
       // Notes of an earlier move that are templates now come as templates; what is not Markdown beside them is a file among the notes.
       const targetAction = places.has(f.relPath) ? 'templates' : prev?.action || (suggested === 'templates' ? 'notes' : suggested);
       const cls = await classifyFileAgainstArchive(archiveDir, vaultManifest, f, f.srcHash, targetAction, places.get(f.relPath));
-      statusByPath.set(f.relPath, cls.status);
+      statusByPath.set(f.relPath, (await cameWithoutProperties(archiveDir, cls, f.hasProperties)) ? 'changed' : cls.status);
     } catch (err) {
       skipped.push({
         path: f.relPath,
