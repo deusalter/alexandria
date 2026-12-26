@@ -2,6 +2,8 @@
 import { A, api } from '../archive.js';
 import { emit, on } from '../bus.js';
 import { h } from '../dom.js';
+import { formulas } from '../formula.js';
+import { draftsOf } from './drafts.js';
 import { ask, b, called, isNote, opening, stem, toNote } from './folders.js';
 import { failed, sayUndo } from './undo.js';
 
@@ -26,6 +28,7 @@ export function margin(P, n, scroll, body, written = () => null) {
     if (body && P.path && calledBy() !== asked) {
       named = []; // a new name is written in other places
       mentions();
+      comesIn();
     }
     const seen = new Map();
     out = [];
@@ -39,11 +42,12 @@ export function margin(P, n, scroll, body, written = () => null) {
       const ways = [l.raw];
       seen.set(path, ways);
       const href = toNote(path),
+        said = opening(l.opening || '').trim(),
         el = h(
           'a',
           { class: 'mg-to', href },
           h('span', { class: 'mg-title' }, l.title || called(path)),
-          l.opening ? h('span', { class: 'mg-say' }, opening(l.opening)) : null,
+          said ? h('span', { class: 'mg-say' }, said) : null,
         ),
         lit = on => () => linksTo(href).forEach(a => a.classList.toggle('lit', on));
       for (const [kind, on] of [['pointerenter', true], ['focus', true], ['pointerleave', false], ['blur', false]]) el.addEventListener(kind, lit(on));
@@ -92,6 +96,7 @@ export function margin(P, n, scroll, body, written = () => null) {
           box.querySelectorAll('.mg-at')[FEW]?.focus();
         }, 'mg-more'),
       });
+    into.unshift(...drafts);
     // Drawn again, the keyboard stays on what it was on, or else where it was, and nothing moves under you.
     const had = document.activeElement,
       at = [...box.querySelectorAll('a, button')].indexOf(had),
@@ -110,6 +115,7 @@ export function margin(P, n, scroll, body, written = () => null) {
   }
   const whatIs = x => [x.classList[0], x.getAttribute('href') || x.getAttribute('aria-label') || x.textContent].join();
   let pages = [], // where in your books its quotations stand
+    drafts = [], // the chapters of your drafts in which the one it is about comes
     askedBooks = 0,
     more = false,
     allNamed = false,
@@ -124,6 +130,13 @@ export function margin(P, n, scroll, body, written = () => null) {
       got = path && (await ask('/api/notes/passages', { path }).catch(() => null));
     if (!got || path !== P.path || mine !== askedBooks || JSON.stringify(got.passages) === JSON.stringify(pages)) return;
     pages = got.passages;
+    say(last);
+  }
+  async function comesIn() {
+    const path = P.path,
+      got = path ? await draftsOf(path) : [];
+    if (path !== P.path || (!got.length && !drafts.length)) return;
+    drafts = got;
     say(last);
   }
   async function mentions() {
@@ -155,8 +168,12 @@ export function margin(P, n, scroll, body, written = () => null) {
   /** What leads here, and what only names it, as they are now. */
   async function changed() {
     emit('notes:changed');
-    const path = P.path,
-      { note } = await ask('/api/notes/file', { path });
+    await again();
+  }
+  async function again() {
+    const path = P.path;
+    if (!path) return;
+    const { note } = await ask('/api/notes/file', { path });
     if (path !== P.path || !box.isConnected) return;
     say({ ...last, backlinks: note.backlinks });
     await mentions();
@@ -245,6 +262,7 @@ export function margin(P, n, scroll, body, written = () => null) {
     turn(by - page);
   };
   P.side.append(box);
+  P.redrawAside = () => box.isConnected && again();
   say(n);
   if (body) {
     quotations();
@@ -353,8 +371,8 @@ const LET_GO = ['pointerup', 'pointercancel', 'blur'];
 const FEW = 4; // sentences that lead here before the rest wait behind a line
 
 /** A sentence with the words in it that lead here, or could. */
-const quoted = (text, start, stop) => [plainLinks(text.slice(0, start)), h('u', null, plainLink(text.slice(start, stop))), plainLinks(text.slice(stop))];
-const plainLinks = s => s.replace(/!?\[\[[^\]]+\]\]|!?\[[^\]]*\]\([^)]*\)/g, plainLink);
+const quoted = (text, start, stop) => [plainLinks(text.slice(0, start)), h('u', null, formulas(plainLink(text.slice(start, stop)))), plainLinks(text.slice(stop))];
+const plainLinks = s => formulas(s).replace(/!?\[\[[^\]]+\]\]|!?\[[^\]]*\]\([^)]*\)/g, plainLink);
 const plainLink = s => {
   const m = /^!?\[\[([^\]]+)\]\]$/.exec(s);
   if (m) {

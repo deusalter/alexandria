@@ -36,7 +36,7 @@ const CACHE_DIR_NAME = '.alexandria';
 const RESTORE_MARKER_FILE = '.restore-in-progress.json';
 
 const PRECOMPRESSED_EXTS = new Set([
-  '.epub', '.zip', '.jpg', '.jpeg', '.png', '.webp', '.gif',
+  '.epub', '.mobi', '.azw3', '.zip', '.jpg', '.jpeg', '.png', '.webp', '.gif',
   '.pdf', '.mp3', '.mp4', '.m4a', '.ogg', '.woff', '.woff2',
   '.gz', '.bz2', '.xz', '.7z', '.zst',
 ]);
