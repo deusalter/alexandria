@@ -45,11 +45,12 @@ const answerForm = (nonce, first) => `Answer in this form and with nothing else,
 <the reason, in at most twenty words>
 @@${nonce} end`;
 
-/** The work of a share as another agent reads it; cut where a program takes only so much. */
-function laidOut({ got }, room) {
-  const all = [...got.changes.map((c) => `(${c.id}) ${c.proposed ? 'only proposed to the writer, not to be put in: ' : ''}in [${c.ref}], these words:\n${c.words || '(it has no words yet)'}\n\nbecome:\n${c.instead || '(nothing: they go)'}\n\nReason given: ${c.why || 'none'}${c.story ? `\nIn the story, then: ${c.story}` : ''}`), ...got.pages.map((p) => `(${p.id}) a new page, “${p.title}”:\n${p.text}`), ...got.gone.map((g) => `(${g.id}) this note goes to the trash: [${g.ref}]`)];
-  const each = Math.max(200, Math.floor(room / Math.max(1, all.length))); return all.map((s) => (s.length > each ? s.slice(0, each) + '\n(the rest is left out here)' : s)).join('\n\n---\n\n');
+/** The work of a share as another agent reads it, each piece with the place it is about; cut where a program takes only so much. */
+function piecesOf({ got }, room) {
+  const all = [...got.changes.map((c) => [c.ref, `(${c.id}) ${c.proposed ? 'only proposed to the writer, not to be put in: ' : ''}in [${c.ref}], these words:\n${c.words || '(it has no words yet)'}\n\nbecome:\n${c.instead || '(nothing: they go)'}\n\nReason given: ${c.why || 'none'}${c.story ? `\nIn the story, then: ${c.story}` : ''}`]), ...got.pages.map((p) => ['', `(${p.id}) a new page, “${p.title}”:\n${p.text}`]), ...got.gone.map((g) => [g.ref, `(${g.id}) this note goes to the trash: [${g.ref}]`])];
+  const each = Math.max(200, Math.floor(room / Math.max(1, all.length))); return all.map(([ref, s]) => ({ ref, text: s.length > each ? s.slice(0, each) + '\n(the rest is left out here)' : s }));
 }
+const laidOut = (part, room) => piecesOf(part, room).map((p) => p.text).join('\n\n---\n\n');
 const others = (parts, part) => parts.filter((p) => p !== part).map((p) => `${name(p.by)}: ${p.what}`).join('\n\n');
 
 const toDivide = (r, nonce) => ({ kind: 'divides', how: [
@@ -57,13 +58,13 @@ const toDivide = (r, nonce) => ({ kind: 'divides', how: [
   `- At most ${sharesFor(r.agents)} shares. A small request is one share, and more than one only when each has enough to do by itself.`,
   '- No share waits for another, and no two may change the same chapter or note. Together they do what was asked, and no more.',
   '- Look into the novel only as far as dividing it needs.'], form: shareForm(nonce, r.agents) });
-const toWork = (parts, part, nonce, fence) => ({ kind: 'works', working: true, how: parts.length > 1 ? ['- You do one share of this, and others do theirs at the same time. A share says which part of the request is yours: it adds nothing to the request. Leave the other shares to those who have them.'] : [], more: [fence('share', part.what), ...(parts.length > 1 ? [fence('others', others(parts, part))] : [])], form: formFor(nonce) });
-const toQuestion = (part, nonce, fence, room) => ({ kind: 'questions', work: laidOut(part, room), how: [
+const toWork = (parts, part, nonce, fence) => ({ kind: 'works', working: true, work: [{ text: part.what }, ...(parts.length > 1 ? [{ text: others(parts, part) }] : [])], how: parts.length > 1 ? ['- You do one share of this, and others do theirs at the same time. A share says which part of the request is yours: it adds nothing to the request. Leave the other shares to those who have them.'] : [], more: [fence('share', part.what), ...(parts.length > 1 ? [fence('others', others(parts, part))] : [])], form: formFor(nonce) });
+const toQuestion = (part, nonce, fence, room) => ({ kind: 'questions', work: piecesOf(part, room), how: [
   `- ${part.by === part.asks ? 'This was done in another call' : `${name(part.by)} did this`}, and nothing of it is in the novel yet. You decide with what you find whether it can go in.`,
   '- Look for what is wrong with it: it contradicts a place in the novel or the notes; it does more, or something else, than was asked, and is not marked as only proposed; a person knows or does what they cannot; it breaks with the writer’s voice.',
   '- Go to the chapters before and after and read them. Do not go by what the reason given says.',
   '- A doubt counts only with exact words that show it. What you cannot show, leave out. A matter of taste is no doubt. Say nothing in its favour.'], more: [fence('work', laidOut(part, room))], form: doubtForm(nonce, (part.got.changes[0] || part.got.pages[0] || part.got.gone[0]).id) });
-const toAnswer = (part, nonce, fence, room) => { const said = part.doubts.map((d) => `(${d.of}) ${d.why}\nIt points to these words${d.ref === d.of ? ' of yours' : d.ref === 'request' ? ' of the request' : ` in [${d.ref}]`}: ${d.words}`).join('\n\n'); return { kind: 'answers', work: said, how: [
+const toAnswer = (part, nonce, fence, room) => { const all = part.doubts.map((d) => ({ ref: d.ref === d.of || d.ref === 'request' ? '' : d.ref, text: `(${d.of}) ${d.why}\nIt points to these words${d.ref === d.of ? ' of yours' : d.ref === 'request' ? ' of the request' : ` in [${d.ref}]`}: ${d.words}` })), said = all.map((d) => d.text).join('\n\n'); return { kind: 'answers', work: [...piecesOf(part, room), ...all], how: [
   `- You did this share, and ${part.by === part.asks ? 'another call of yours' : name(part.asks)} has questioned it. Look at each place it points to before you answer.`,
   '- Let go of what is wrong, or do it differently. Keep what is right and say why: the writer sees both sides. Do not give in to be agreeable, and do not hold on to be right.',
   '- Only the signs that were questioned are open. Nothing new is added now.'], more: [fence('yours', laidOut(part, room)), fence('doubts', said)], form: answerForm(nonce, part.doubts[0].of) }; };
@@ -98,7 +99,7 @@ export function settle(part, raw, nonce) {
 
 // ---- how it goes ----
 /**
- * t: { r, nonce, fence, textOf(ref): as it stands, began(ref): as it stood when this began, call(agent, (room) => stage), save(parts, dropped), signal }. -> the parts, each done or
+ * t: { r, nonce, fence, textOf(ref): as it stands, began(ref, whole): as it stood when this began, with what is not for agents when whole, call(agent, (room) => stage), save(parts, dropped), signal }. -> the parts, each done or
  * failed. The calls of one program follow one another; different programs work at the same time.
  */
 export async function together({ r, nonce, fence, textOf, began, call, save, signal }) {
@@ -109,7 +110,7 @@ export async function together({ r, nonce, fence, textOf, began, call, save, sig
     if (part.state === 'todo') {
       try {
         const got = readAnswer(await inTurn(part.by, () => toWork(parts, part, nonce, fence)) || '', nonce); const sign = (l, s) => l.forEach((e, i) => { e.id = `${part.id}${s}${i + 1}`; }); sign(got.changes, 'c'); sign(got.pages, 'p'); sign(got.gone, 'g');
-        part.got = got; part.say = got.say; if (!got.whole) part.problem = 'The answer broke off. What came whole is here.'; part.read = Object.fromEntries([...new Set(got.changes.map((c) => c.ref))].map((ref) => [ref, began(ref)]).filter(([, t]) => typeof t === 'string').map(([ref, t]) => [ref, markOf(t)])); part.state = all(got).length ? 'worked' : 'done';
+        part.got = got; part.say = got.say; if (!got.whole) part.problem = 'The answer broke off. What came whole is here.'; part.read = Object.fromEntries([...new Set(got.changes.map((c) => c.ref))].map((ref) => [ref, began(ref)]).filter(([, t]) => typeof t === 'string').map(([ref, t]) => [ref, markOf(t)])); for (const g of got.gone) { const t = began(g.ref, true); if (t) g.mark = markOf(t); } part.state = all(got).length ? 'worked' : 'done';
       } catch (e) { stopped(); part.state = 'failed'; part.problem = tidy(e?.message || '', 300) || 'No answer came.'; } await save(parts, dropped);
     }
     if (part.state === 'worked') {
@@ -121,6 +122,6 @@ export async function together({ r, nonce, fence, textOf, began, call, save, sig
 }
 /** What is left of all shares, as one answer: each piece with who did it. `since`: its text is no longer the one that was read. */
 export function gathered(parts, began) {
-  const list = (key) => parts.flatMap((p) => (p.got?.[key] || []).map(({ id, ...e }) => ({ ...e, by: p.by, ...(key === 'changes' && p.read?.[e.ref] && p.read[e.ref] !== markOf(began(e.ref) ?? '') && { since: true }) })));
+  const list = (key) => parts.flatMap((p) => (p.got?.[key] || []).map(({ id, mark, ...e }) => ({ ...e, by: p.by, ...(((key === 'changes' && p.read?.[e.ref] && p.read[e.ref] !== markOf(began(e.ref) ?? '')) || (mark && mark !== markOf(began(e.ref, true) ?? ''))) && { since: true }) })));
   return { changes: list('changes').filter((c, i, l) => l.findIndex((x) => x.ref === c.ref && x.words === c.words && x.instead === c.instead) === i), pages: list('pages'), gone: list('gone'), saw: list('saw'), say: '', whole: true };
 }

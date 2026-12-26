@@ -192,7 +192,7 @@ async function run(archiveDir, ms, id, controller, begun) {
   const call = async (who, step = null) => {
     const own = step && (await read(archiveDir, ms, id)), { at, it: asks } = own?.parts?.length ? await again(own) : { at: first, it: r }, { may, meant } = at;
     let text, items, given, prompt, now_; for (let room = ROOM[who]; ; room = Math.floor(room * .7)) { now_ = step?.(room) || null; ({ text, items, given } = material(asks, at.reach, novel, at.was, room)); items.push(...meant.map((s) => ({ ref: s.ref, kind: s.ref.startsWith('note:') ? 'note' : 'chapter', ...(!s.ref.startsWith('note:') && { manuscriptId: ms }), title: 'What you said is meant', text: s.words }))); const earlier = await before(archiveDir, chain, { ...at.reach, id: ms }, Math.min(6000, room), at.texts, at.past); items.push(...earlier.items); prompt = promptFor({ ...asks, agent: who }, at.reach, novel, { text, nonce, earlier: earlier.text, given, meant }, now_); if (who !== 'antigravity' || roomOf(prompt) < LONGEST_LINE || room < 1000) break; }
-    if (now_?.work) items.push({ ref: `${id}:work`, kind: 'work', title: 'What another agent did', text: bareNow(now_.work) });
+    for (const w of now_?.work || []) items.push({ ref: w.ref || `${id}:work`, kind: 'work', ...(w.ref?.startsWith(ms + '/') && { manuscriptId: ms }), title: now_.working ? 'How the work is shared' : 'What another agent did', text: bareNow(w.text) });       // with the place each is about, so that it is held back with it
     const seen = await previewOutbound(archiveDir, { agent: who, prompt: r.ask, place: 'novel', contextItems: items }); if (seen.excluded?.length) throw httpError(403, seen.excluded[0].reason || 'This is marked never to be sent to agents.');
     await change(archiveDir, ms, id, (x) => { x.calls += 1; }); if (controller.signal.aborted) throw new Error('Stopped.');        // counted before it is made
     const out = await recordOutbound(archiveDir, { agent: who, purpose: 'asked', place: 'novel', threadId: `${ms}/${id}`, items: [{ ref: `${id}:request`, kind: 'request', title: 'What you asked', text: r.ask }, ...items] });
@@ -205,7 +205,7 @@ async function run(archiveDir, ms, id, controller, begun) {
     return raw || '';
   };
   if (!agents) return put(archiveDir, ms, id, readAnswer(await call(agent), nonce), first.was);
-  const its = ({ was }, ref) => [...was].find(([x]) => x.toLowerCase() === ref.toLowerCase())?.[1], shown = (t) => (t === undefined ? null : forAgents(t)), began = (ref) => shown(its(first, ref)), textOf = (ref) => (ref === 'request' ? r.ask : shown(its(last, ref)) ?? began(ref));
+  const its = ({ was }, ref) => [...was].find(([x]) => x.toLowerCase() === ref.toLowerCase())?.[1], shown = (t) => (t === undefined ? null : forAgents(t)), began = (ref, whole) => (whole ? its(first, ref) ?? null : shown(its(first, ref))), textOf = (ref) => (ref === 'request' ? r.ask : shown(its(last, ref)) ?? began(ref));
   const parts = await together({ r, nonce, fence: (name, s) => fenced(nonce)(name, bareNow(s)), textOf, began, call, signal: controller.signal, save: (list, dropped) => change(archiveDir, ms, id, (x) => { x.parts = structuredClone(list); if (dropped.length) x.dropped = structuredClone(dropped); }) });
   await put(archiveDir, ms, id, gathered(parts, began), first.was);
 }
@@ -232,13 +232,21 @@ async function intoNote(archiveDir, rel, work, first = null) {
   }
 }
 
+/** Two who shared the work changed the same words. The first is in; what the other wrote there waits over it, with both sides. */
+function versus(text, laid, c, others) {
+  const from = Math.min(c.at, ...others.map((d) => d.at)), to = Math.max(...[c, ...others].map((d) => d.at + d.words.length)), at = others[0].to - (others[0].at - from), end = to - from + others.reduce((n, d) => n + d.instead.length - d.words.length, 0);
+  const it = changeIn(laid.text, { words: laid.text.slice(at, at + end), instead: text.slice(from, c.at) + c.instead + text.slice(c.at + c.words.length, to) }); return it.problem ? null : it;
+}
 /** What is to be done to one text now: { text, made, waits }, and on the entries what became of them. */
 export function decide(text, was, entries, { note = false, showFirst = false } = {}) {
   const made = [], waits = [], read = new Map();
   for (const e of entries) { delete e.problem; const got = against(was ?? null, text, e.asked, { note }); if (got.problem) { e.state = 'lost'; e.problem = got.problem; } else if (got.made && !showFirst && !e.disputed && !e.since && !e.proposed) made.push({ ...got.made, id: e.id }); else waits.push({ ...(got.waits || got.made), id: e.id }); }
-  for (const c of waits) read.set(c, c.at); let laid = layIn(text, made); for (const c of laid.crossed) Object.assign(entries.find((e) => e.id === c.id), { state: 'lost', problem: 'twice' });
+  for (const c of waits) read.set(c, c.at); let laid = layIn(text, made); const its = (c) => entries.find((e) => e.id === c.id), over = (c, l) => l.filter((d) => d.at < c.at + c.words.length && c.at < d.at + d.words.length), clash = laid.crossed.map((c) => [c, over(c, laid.done)]).filter(([c, l]) => l.length && l.every((d) => its(d).by !== its(c).by)); for (const c of laid.crossed) if (!clash.some(([x]) => x === c)) Object.assign(its(c), { state: 'lost', problem: 'twice' });
+  const sides = (l) => l.map((d) => ({ by: its(d).by, words: d.instead || d.words, why: its(d).why || '' }));
   if (tooMuch(text, laid.text)) { const less = laid.done.filter((c) => c.words.length > c.instead.length); for (const c of less) { read.set(c, c.at); waits.push(c); } laid = layIn(text, laid.done.filter((c) => !less.includes(c))); }
+  for (const [c, l] of clash) if (!over(c, laid.done).length) { read.set(c, c.at); waits.push(Object.assign(c, { sides: sides(l) })); }
   for (const c of waits) if (c.place !== false) { const to = c.at + laid.done.reduce((n, d) => (d.at + d.words.length <= c.at ? n + d.instead.length - d.words.length : n), 0), i = laid.text.startsWith(c.words, to) && !laid.done.some((d) => d.at < c.at + c.words.length && d.at + d.words.length > c.at) ? to : placeOf(laid.text, c, c.words); const e = entries.find((x) => x.id === c.id); if (i >= 0) Object.assign(c, anchor(laid.text, i, i + c.words.length)); else if (e.proposed) Object.assign(e, { state: 'lost', problem: 'twice' }); }       // what waits is known by what stands there now, and by the others when they are in
+  for (const [c] of clash) { const l = over(c, laid.done), it = l.length && versus(text, laid, c, l); if (it) { const w = { ...it, id: c.id, sides: sides(l) }; read.set(w, c.at); waits.push(w); } else if (l.length) Object.assign(its(c), { state: 'lost', problem: 'twice' }); }
   for (const c of layIn(laid.text, waits.filter((c) => c.place !== false && laid.text.startsWith(c.words, c.at))).done) { const { to, ...own } = c; Object.assign(waits.find((x) => x.id === c.id), own); }       // two that go side by side share the line between them
   const done = laid.done.map(({ to, ...c }) => { const it = { ...c, at: to }; read.set(it, c.at); return it; }); seated([...done, ...waits.filter((c) => c.place !== false)], (c) => read.get(c)); return { text: laid.text, made: done, waits: waits.filter((c) => entries.find((e) => e.id === c.id).state !== 'lost') };
 }
@@ -253,7 +261,7 @@ async function newPage(archiveDir, rel, content) {
 }
 const nameOfVersion = (r) => short(`Before ${(r.agents || [r.agent]).map((a) => AGENT_DISPLAY_NAME[a]).join(', ')}: ${r.ask}`, 90), told = ({ by, doubts, disputed, answer, since }) => ({ ...(by && { by }), ...(doubts && { doubts }), ...(disputed && { disputed }), ...(answer && { answer }), ...(since && { since }) });
 const further = (e) => (e.beyond ? { beyond: e.beyond, ...(e.story && { story: e.story }) } : {});       // beside your words too it says that it goes further than you asked
-const settledAs = (e, c, state) => { Object.assign(e, { before: c.before, words: c.words, after: c.after, at: c.at, instead: c.instead, ...(c.now && { now: c.now }), ...(c.seat && { seat: c.seat }), state }); delete e.asked; };
+const settledAs = (e, c, state) => { Object.assign(e, { before: c.before, words: c.words, after: c.after, at: c.at, instead: c.instead, ...(c.now && { now: c.now }), ...(c.seat && { seat: c.seat }), ...(c.sides && { disputed: true, doubts: [...(e.doubts || []), ...c.sides] }), state }); delete e.asked; };
 
 async function put(archiveDir, ms, id, got, was) {
   await apart(archiveDir, ms, async () => {
@@ -287,7 +295,7 @@ async function put(archiveDir, ms, id, got, was) {
       try { const content = signed(p.by || r.agent, p.text); e.path = pagePath(novel, p.title); if (!e.path || !await isNoteAllowedForAgents(archiveDir, e.path)) { if (!e.path) delete e.path; Object.assign(e, { state: 'lost', problem: 'outside', text: p.text }); continue; } if (showFirst || p.disputed) { e.text = content; continue; } const made = await newPage(archiveDir, e.path, content); Object.assign(e, { path: made.path, title: made.path.split('/').at(-1).replace(/\.md$/i, ''), rev: made.rev, state: 'made' }); await jot(); } catch (x) { Object.assign(e, { state: 'lost', problem: short(x.message, 200), text: p.text }); }
     }
     for (const g of got.gone) {
-      const n = reach.notes.find((x) => `note:${x.path}`.toLowerCase() === g.ref.toLowerCase() && x.open), e = { id: next(r.gone, 'g'), path: n?.path || g.ref, title: n?.title || g.ref, state: 'waiting', ...told(g) }; r.gone.push(e); if (!n) { Object.assign(e, { state: 'lost', problem: 'outside' }); continue; } if (showFirst || g.disputed) continue;
+      const n = reach.notes.find((x) => `note:${x.path}`.toLowerCase() === g.ref.toLowerCase() && x.open), e = { id: next(r.gone, 'g'), path: n?.path || g.ref, title: n?.title || g.ref, state: 'waiting', ...told(g) }; r.gone.push(e); if (!n) { Object.assign(e, { state: 'lost', problem: 'outside' }); continue; } const now = plain((await getNote(archiveDir, n.path).catch(() => null))?.content || ''); if (g.since || now !== (was.get(`note:${n.path}`) ?? now)) e.since = true; if (showFirst || g.disputed || e.since) continue;       // what you wrote in it since makes it stay
       try { e.trash = (await trashPath(archiveDir, n.path)).trashed.id; e.state = 'made'; await jot(); } catch (x) { Object.assign(e, { state: 'lost', problem: short(x.message, 200) }); }
     }
     // What it saw and was not asked about: only where its words do stand there, and nothing that was told already.
