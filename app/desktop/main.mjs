@@ -6,7 +6,6 @@ import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeTheme, powerMonitor, screen, session, shell } from 'electron';
 import {
   checkPortableFolderAccess,
-  defaultArchiveDir,
   formatStartupError,
   formatWindowTitle,
   inspectArchiveFolder,
@@ -15,6 +14,7 @@ import {
   recordActiveArchive,
   resolveStarterLibraryDir,
   seedStarterBooks,
+  suggestedArchiveDir,
   shouldShowFirstRun,
 } from './archives.mjs';
 import {
@@ -251,11 +251,13 @@ function getAllowedOrigins() {
 }
 
 function getDefaultDocumentsArchive() {
+  let documents;
   try {
-    return defaultArchiveDir(app.getPath('documents'));
+    documents = app.getPath('documents');
   } catch {
-    return path.join(os.homedir(), 'Documents', 'Alexandria');
+    documents = path.join(os.homedir(), 'Documents');
   }
+  return suggestedArchiveDir(documents);
 }
 
 function getUserDataDir() {
@@ -736,7 +738,7 @@ async function switchToArchive(targetDir, { includeStarterBooks = false, persist
       await saveDesktopConfig(getUserDataDir(), desktopConfig).catch(() => {});
     }
 
-    const title = formatWindowTitle(started.archiveDir, getDefaultDocumentsArchive());
+    const title = formatWindowTitle(started.archiveDir);
 
     if (!mainWindow || mainWindow.isDestroyed()) {
       await createMainWindow(started);
@@ -1674,7 +1676,7 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
     height: resolvedBounds.height,
     minWidth: MIN_WINDOW_WIDTH,
     minHeight: MIN_WINDOW_HEIGHT,
-    title: formatWindowTitle(serverInfo.archiveDir, getDefaultDocumentsArchive()),
+    title: formatWindowTitle(serverInfo.archiveDir),
     ...(appIcon ? { icon: appIcon } : {}),
     ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 20, y: 26 } } : {}),
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#171614' : '#efece4',
