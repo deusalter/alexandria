@@ -18,7 +18,7 @@ await post('/api/manuscripts', { title: 'Field Notes on Ice', kind: 'essay' });
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await authenticateContext(page.context(), srv);
 page.on('pageerror', (e) => pageErrors.push(e.message));
 const rows = () => page.locator('#finder .fi-hit').evaluateAll((all) => all.map((r) => r.innerText.replace(/\s+/g, ' ').trim()));
-const type = async (text) => { if (!await page.locator('#finder').isVisible()) await page.keyboard.press('Control+k'); await page.locator('#finder input').fill(text); await page.waitForTimeout(100); await page.waitForSelector('.fi-list[aria-busy=false]'); return rows(); };
+const type = async (text) => { if (!await page.locator('#finder').isVisible()) await page.keyboard.press('Control+k'); await page.locator('#finder input').fill(text); if (text.trim().length === 1) await page.waitForTimeout(100); /* one letter waits for a second; anything longer is busy at once */ await page.waitForSelector('.fi-list[aria-busy=false]'); return rows(); };
 const seen = () => page.locator('.fi-see').innerText();
 /** What was found: not the row that offers a note of that name when nothing was. */
 const found = async (text) => { const got = await type(text); return await page.locator('.fi-none').count() ? [] : got; };
@@ -29,6 +29,11 @@ try {
 
   await runner.check('a book, a person, a chapter, a place and a command are found by name', async () => {
     for (const [q, want] of [['soundings', /^The Northern Soundings/], ['fenwick', /^The Northern Soundings Clara Fenwick/], ['white paper', /White Paper/], ['disc', /^Discoveries 5/], ['next th', /^Next theme T/], ['field', /^Field Notes on Ice/]]) { const r = await type(q); ok(want.test(r[0]), `${q}: ${r[0]}`); }
+  });
+  await runner.check('how far you are in a book is asked when it is shown and opened, also when you came to its end after the list was made', async () => {
+    const id = book.work.id, be = (far) => page.evaluate(async ([w, t, far]) => { const { store } = await import('/ui/js/store.js'); store.set('last.' + w, far === null ? undefined : t); store.set('place.' + w, far === null ? undefined : { textId: t, block: null, at: 0, book: far, ...(far === 1 && { end: true }) }); }, [id, book.texts[0], far]);
+    const says = async () => { await type('fenwick'); await type('northern soundings'); return (await page.locator('.fi-go .primary').innerText()).split(',')[0]; };
+    const out = [await says()]; for (const x of [.4, .98, 1, .5, null]) { await be(x); out.push(await says()); } ok(out.join() === 'Read,Continue,Continue,Read again,Continue,Read', out.join());
   });
   await runner.check('accents, capitals and curly quotes do not matter, and what matched is marked as it stands', async () => {
     ok(/Café Émigré/.test((await type('CAFE emigre'))[0]), 'the title'); ok((await type("don't")).some((r) => r.includes('Don’t')), 'the quote'); ok(/naïve/.test((await type('naive'))[0]), 'the diaeresis');
@@ -257,8 +262,13 @@ try {
     ok(said(cut(wood, 'the ', Infinity)).split('|').length === 15, 'nothing else was typed: ' + said(cut(wood, 'the ', Infinity))); ok(said(cut('It was cold. She said it was. Was it?', 'it was', Infinity)) === 'It was|it was', said(cut('It was cold. She said it was. Was it?', 'it was', Infinity)));
     // The last word may still be growing, but where it stands whole comes first.
     const sea = far + 'It was the end of the season. ' + far + 'She heard the sound of the sea at night.', heard = cut(sea, 'of the sea'); ok(said(heard) === 'of the sea', said(heard)); ok(said(cut(sea, 'of the seas')) === 'of the season', said(cut(sea, 'of the seas'))); ok(said(cut(sea, 'sea')) === 'sea', said(cut(sea, 'sea')));
+    // A word that stands in the text is not marked in longer ones; one that does not is, for you may still be typing it.
+    const lit = 'A little while, and a little more. The keeper lit it.'; ok(said(cut(lit, 'lit', Infinity)) === 'lit' && said(cut(lit, 'who lit', Infinity)) === 'lit', said(cut(lit, 'who lit', Infinity))); ok(said(cut(lit, 'litt', Infinity)) === 'little|little' && said(cut('A little while.', 'lit')) === 'little', said(cut('A little while.', 'lit')));
+    ok(said(cut('A keel. The brown lugger keelson was laid.', 'brown lugger keel', Infinity)) === 'keel|brown lugger keelson', 'so much of a phrase stands though its last word grows: ' + said(cut('A keel. The brown lugger keelson was laid.', 'brown lugger keel', Infinity)));
     // Not in a row anywhere: where those that tell are closest, and that is the first that is marked in the line.
     const lamp = 'The lamp was lit. ' + far + 'The keeper slept. ' + far + 'The keeper took his lamp and went.', near = cut(lamp, 'keeper lamp'); ok(said(near) === 'keeper|lamp' && near.map((p) => p[0]).join('').endsWith('The keeper took his lamp and went.'), near.map((p) => p[0]).join(''));
+    // A phrase that is still growing is what is meant, though its last word is whole elsewhere.
+    const keel = cut('A keel. ' + far + 'The brown lugger keelson was laid.', 'brown lugger keel'); ok(said(keel) === 'brown lugger keelson', said(keel)); ok(said(cut('A keel. The brown lugger keelson was laid.', 'brown lugger keel', Infinity)) === 'keel|brown lugger keelson', 'in the whole text');
     const short = 'The woods, or a wood, or whatever they call it here: I went to the old woods.', then = cut(short, 'old woods'); ok(said(then) === 'old woods', said(then)); ok(said(cut(short, 'old woods', Infinity)) === 'woods|old woods', 'in the whole text all are marked');
     ok(said(cut(wood, 'the woods', 150, 4)) === 'the woods', 'closer to it'); ok(said(cut('Mice came. Of mice and men he wrote, and of the sea.', 'of mice and men', Infinity)) === 'Mice|Of mice and men', said(cut('Mice came. Of mice and men he wrote, and of the sea.', 'of mice and men', Infinity)));
   });

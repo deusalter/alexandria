@@ -275,7 +275,7 @@ html[data-theme=tacet] .chap {
   color: var(--ink-soft);
 }
 
-html[data-theme=tacet] .text-title {
+html[data-theme=tacet] :is(.text-title, .book-title) {
   font-family: var(--f-display);
   font-style: italic;
   font-weight: 400;
@@ -939,7 +939,13 @@ html[data-theme=tacet] #toast {
 
 /* ---------- Furniture ---------- */
 /* an open list reaches as far as the numbers: they step aside for it */
-html[data-theme=tacet] .reading-host:has(> .page-panel:not([hidden])) .furniture > svg { visibility: hidden; }
+html[data-theme=tacet] .reading-host:has(> .page-panel:not([hidden])) .furniture > svg { opacity: 0; }   /* not visibility: each of its thousands of strokes would inherit that, and be styled again */
+
+/* The contents of a book: at the end of each line, how long the chapter is, as a note (values.js). */
+html[data-theme=tacet] .page-panel .pp-row.chapter { padding-right: calc(46 * var(--u)); }
+.t-value { position: absolute; right: calc(14 * var(--u)); top: calc(2 * var(--u)); width: calc(22 * var(--u)); height: calc(34 * var(--u)); pointer-events: none; fill: var(--ink); }
+html:not([data-theme=tacet]) .t-value { display: none; } /* a list that stays open while the theme changes */
+.t-value .yours { fill: var(--p-you); } .pp-row.here .t-value { fill: var(--accent-ink); }
 html[data-theme=tacet] .t-brace { opacity: .5; }
 html[data-theme=tacet] .book.spread .tethers .no { transform: translateX(calc(-34px * var(--ax-scale, 1))); } html[data-theme=tacet] .book.spread .tethers .no.back { transform: translateX(calc(34px * var(--ax-scale, 1))); }   /* outside the bar's own number */
 html[data-theme=tacet] .book .tethers .no.a-claude { fill: var(--t-claude-t); } html[data-theme=tacet] .book .tethers .no.a-codex { fill: var(--t-codex-t); } html[data-theme=tacet] .book .tethers .no.a-antigravity { fill: var(--t-ag-t); }
@@ -990,17 +996,17 @@ html[data-theme=tacet] .t-playhead-line::before {
   border-left: 4px solid var(--p-you);
 }
 
-@media (max-width: 1360px), (max-height: 860px) {
+@media (max-width: 85em), (max-height: 53.75em) {
   html[data-theme=tacet] .page.library .shelf { margin: 2px 0 0; }
 }
 
-@media (max-width: 1360px) {
+@media (max-width: 85em) {
   html[data-theme=tacet] { --margin-w: 224px; --gutter: 48px; }
   html[data-theme=tacet] .where { padding: 20px 36px 0; }
 }
 
 /* Large monitors (1920 & 2560): scale Library, Memory & Discoveries with --ax-scale so places fill the screen */
-@media (min-width: 1601px) {
+@media (min-width: 100.0625em) {
 
   html[data-theme=tacet] .page.memory .place-title,
   html[data-theme=tacet] .page.discovery .place-title { font-size: calc(54px * var(--ax-scale, 1)); }
@@ -1052,8 +1058,37 @@ html[data-theme=tacet] .page.sources .src-when { font-variation-settings: "opsz"
 
 /* Nothing here yet (nothing.js): what you press is the rest, and hangs from the second line. */
 html[data-theme=tacet] .nothing { --no-y: 53%; }
+/* Your days: a staff runs across the sheet where days lie between, and bears their rests (silence.js). */
+html[data-theme=tacet] .db-day[data-silence] { position: relative; margin-bottom: var(--s-4); padding-bottom: calc(66 * var(--u)); }
+html[data-theme=tacet] .db-day[data-silence] + .db-month { margin-top: var(--s-5); }
+.t-silence { position: absolute; left: 0; bottom: calc(8 * var(--u)); width: 100%; height: calc(33 * var(--u)); grid-column: 1 / -1; pointer-events: none; }
+.t-silence.of { grid-column: -2 / -1; }
+.t-silence .line { fill: var(--rule); } .t-silence .rest { fill: var(--ink); }
+
+/* The days beside it: a staff for every month (staves.js), in the place of the plain lines. */
+html[data-theme=tacet] .fe.t-scored { visibility: hidden; }
+.t-days { display: none; } html[data-theme=tacet] .t-days { display: block; position: absolute; inset: calc(28 * var(--u)) 0 0 0; cursor: pointer; touch-action: none; }
+.t-days > svg { position: absolute; left: 0; top: 0; overflow: visible; fill: var(--ground-ink); } .t-days :is(.line, .bar) { fill: color-mix(in srgb, var(--ground-soft) 55%, var(--ground)); } .t-days :is(.now, .note.on) { fill: var(--accent); } .t-days .clef { fill: var(--ground-soft); }
+.t-days > .t-name { position: absolute; left: 0; font: var(--t-1)/1.3 var(--f-label); color: var(--ground-soft); } .t-days > .t-name.year { left: auto; right: 0; } .t-days > button:hover { color: var(--ground-ink); } .t-days > span.t-name { cursor: default; } .t-days > .fe-tip { right: calc(100% + var(--s-2)); margin: 0; }
+@media (forced-colors: active) { .t-days :is(.note, .beam, .rest, .clef) { fill: CanvasText; } .t-days :is(.line, .bar) { fill: GrayText; } .t-days :is(.now, .note.on) { fill: Highlight; } }
+
 /* Its thread runs over pale paper by day: it takes some of the ink its name is written in. */
 html[data-theme=tacet] [data-agent=claude] > .threads { --thread: color-mix(in oklab, var(--p-claude) 35%, var(--v-claude)); }
 
+/* A folder: in the margin of the sheet, notes that lead to one another are tied (ties.js). Where the sheet has no margin there are none. */
+@media (min-width: 860px) {
+  html[data-theme=tacet] .fp:not(.tr) > a.fp-row { position: relative; margin-right: calc(-1 * var(--s-6)); padding-right: var(--s-6); }
+}
+@media (max-width: 859px) { .t-tie, .t-tied { display: none; } }
+.t-tie, .t-tied { position: absolute; right: 0; width: calc(48 * var(--u)); pointer-events: none; fill: var(--ink-soft); }
+.t-tie.up { top: 0; height: calc(26 * var(--u)); } .t-tie.down { top: calc(26 * var(--u)); height: calc(100% - 26 * var(--u) + 1px); } /* over the seam */
+.t-tied { top: calc(13 * var(--u)); height: calc(26 * var(--u)); fill: var(--ink); }
+:is(.t-tie, .t-tied) .on { fill: var(--p-you); }
+
 /* How another place, or another light, comes: a bar of four beats. */
 html[data-theme=tacet] .comes, html[data-theme=tacet][data-moves=light]::view-transition-old(root) { --comes: linear-gradient(90deg, rgb(0 0 0 / clamp(0, var(--laid) * 4, 1)) 0 25%, rgb(0 0 0 / clamp(0, var(--laid) * 4 - 1, 1)) 0 50%, rgb(0 0 0 / clamp(0, var(--laid) * 4 - 2, 1)) 0 75%, rgb(0 0 0 / clamp(0, var(--laid) * 4 - 3, 1)) 0); }
+
+/* Where a chapter begins (opening.js). */
+html[data-theme=tacet] { --title-face: .54; --title-most: calc(140 * var(--u, 1px)); --title-air: 4.6; }
+html[data-theme=tacet] .book p.drop { --initial: 5; }
+html[data-theme=tacet] .book p.drop::first-letter { color: var(--accent); }

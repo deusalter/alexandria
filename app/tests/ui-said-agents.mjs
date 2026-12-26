@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { EAR, listen, stillReading } from './ear.mjs';
+import { ownTime } from './helpers/time.mjs';
 import { MOCK_AGENTS, authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, startRealServer } from './ui-harness.mjs';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); }, equal = (a, b, what) => ok(JSON.stringify(a) === JSON.stringify(b), `${what}: ${JSON.stringify(a)}, not ${JSON.stringify(b)}`);
@@ -15,9 +16,9 @@ srv = await srv.restart();
 
 const browser = await launchBrowser({ args: EAR });
 try {
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }); await ownTime(ctx);
   await authenticateContext(ctx, srv);
-  const page = await ctx.newPage(), ear = await listen(page);
+  const page = await ctx.newPage(), ear = await listen(page, { held: true });
   page.setDefaultTimeout(process.env.CI ? 30000 : 8000);
   page.on('pageerror', (e) => errors.push(e.message));
   await page.route('**/api/agents', (r) => r.fulfill({ json: MOCK_AGENTS }));

@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { captureArchiveSnapshot, listHistoryDays, restorePageVersion } from '../server/history/engine.mjs';
+import { contentRevision } from '../server/fs-atomic.mjs';
 import { startServer } from '../server/index.mjs';
 import { withManuscriptLock } from '../server/manuscripts/paths.mjs';
 import { isExcluded, keepPrivateBack, setExclusion } from '../server/memory/privacy.mjs';
@@ -96,6 +97,19 @@ try {
     } finally {
       await srv.close();
     }
+  });
+
+  await check('saving the words of a chapter alone gives it no title and no other file', async () => {
+    const dir = await archive('untitled'), { manuscript } = await createManuscript(dir, { title: 'Salt' }), at = path.join(dir, 'manuscripts', manuscript.id), list = path.join(at, 'manuscript.json');
+    const meta = JSON.parse(await fs.readFile(list, 'utf8'));
+    meta.chapters = [{ id: `${manuscript.id}/01`, n: 1, title: '', file: '01-chapter.md' }, { id: `${manuscript.id}/02`, n: 2, title: 'The Quay', file: '02-first-name.md' }];
+    await fs.writeFile(list, JSON.stringify(meta)); await fs.writeFile(path.join(at, '01-chapter.md'), 'Before.\n'); await fs.writeFile(path.join(at, '02-first-name.md'), 'Before.\n');
+    for (const n of [1, 2]) await saveManuscriptChapter(dir, manuscript.id, n, { text: 'After.\n', expectedRevision: contentRevision('Before.\n') });
+    const now = JSON.parse(await fs.readFile(list, 'utf8')).chapters;
+    assert.deepEqual(now.map((c) => [c.title, c.file]), [['', '01-chapter.md'], ['The Quay', '02-first-name.md']]);
+    for (const c of now) assert.equal(await fs.readFile(path.join(at, c.file), 'utf8'), 'After.\n');
+    await saveManuscriptChapter(dir, manuscript.id, 1, { title: 'Low water', text: 'After.\n' });
+    assert.equal(JSON.parse(await fs.readFile(list, 'utf8')).chapters[0].file, '01-low-water.md');
   });
 
   const line = (m) => JSON.stringify({ quote: 'The light', note: 'Mine', ...m }) + '\n';
