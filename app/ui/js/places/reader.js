@@ -4,7 +4,7 @@ import { voice } from '../aloud.js';
 import { A, agentName, api, canOpen, defaultText, isChapter, keepChapter, openBook, openChapter, putNote } from '../archive.js';
 import { askOpen, openAsk } from '../ask.js';
 import { on } from '../bus.js';
-import { h, lead } from '../dom.js';
+import { h, lead, looks } from '../dom.js';
 import { takenBeside } from '../errands.js';
 import { hand } from '../hand.js';
 import { fold, refold } from '../mind/fold.js';
@@ -85,6 +85,13 @@ const lay = {
   at(P, el) { const flow = now?.reader?.flow; if (flow?.type.turned && flow.active === P) flow.reveal(P, el); },
 };
 const choose = () => h('button', { type: 'button', class: 'primary', onclick: () => go('#library') }, 'Choose a book');
+/** Before you have a book: some lie open at their first page (first-book.js), fetched only then. Returns what to do when you leave. */
+function firstPages(host) {
+  const none = () => h('div', { class: 'page reading reader' }, nothing('No book open', choose()));
+  let left = null, gone = false;
+  Promise.all([import('./first-book.js'), looks('first-book')]).then(([m]) => { if (!gone) left = m.firstBook(host, none); }).catch(e => { console.error('first book', e); if (!gone) host.append(none()); });
+  return () => { gone = true; left?.(); };
+}
 // Taken out of the archive while it was open: the list of books may have forgotten it already, the open book has not.
 async function missing(id, e) {
   if (e.message !== 'Chapter not found.') throw e;
@@ -108,7 +115,7 @@ const context = shell => ({
   readOn,
   quiet: yes => document.body.classList.toggle('quiet', yes),
   over: e => ['theme-menu', 'hand'].some(isShown) || evidence.isOpen() || (askOpen() && /^([kcx]|escape)$/i.test(e.key)),
-  empty: host => host.append(h('div', { class: 'page reading reader' }, nothing('No book open', choose()))),
+  empty: firstPages,
 });
 
 // ---------- what to open ----------
@@ -154,7 +161,7 @@ const returns = (r, to) => { const st = to.state; return !!to.restored && r.flow
 export function mount(main, route, shell) {
   if (now) { clearTimeout(now.leaving); main.append(now.host); if (now.reader?.flow) refold(now.reader.flow, lay); }
   if (now && !now.reader && !now.wordless && now.arg === route.arg) { /* its chapters are on their way */ }
-  else if (now?.reader?.flow && !returns(now.reader, route) && !(now.reader.visiting && route.arg === now.reader.work) /* the book itself, while you look something up in it: where you were reading */ && (!route.query.get('at') && (now.arg === route.arg || (!route.arg && !A.get(now.reader.work)?.guide /* from the guide, the Reader is your own book */) || now.reader.work === route.arg || now.reader.flow.active?.id === route.arg))) now.reader.again();
+  else if (now?.reader?.flow && !returns(now.reader, route) && !(now.reader.visiting && route.arg === now.reader.work) /* the book itself, while you look something up in it: where you were reading */ && (!route.query.get('at') && !route.query.get('from') && (now.arg === route.arg || (!route.arg && !A.get(now.reader.work)?.guide /* from the guide, the Reader is your own book */) || now.reader.work === route.arg || now.reader.flow.active?.id === route.arg))) now.reader.again();
   else if (!now?.reader?.flow || !now.reader.show(route)) {
     if (now) close();
     const it = now = { host: h('div', { class: 'reader-place' }), arg: route.arg, reader: null, page: null, arriving: null, leaving: 0 };

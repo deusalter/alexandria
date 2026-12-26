@@ -67,4 +67,5 @@ on('elsewhere', ({ changes, own }) => { // a second version came or went, or one
   if (own || (changes && !changes.some(c => c.kind === 'sync' || two.some(x => c.relPath && x.relPath.endsWith('/' + c.relPath))))) return;
   soon ||= setTimeout(() => { soon = null; look(); }, 250); // many files may come at once
 });
+on('notes:changed', ({ words }) => { if (words === undefined && two.some(x => x.domain === 'note')) look(); }); // you named, moved or threw away one yourself
 addEventListener('focus', look); // you may come from the other computer's words having just arrived

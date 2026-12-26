@@ -16,15 +16,27 @@ const FEW = 12;              // words: with fewer there is nothing to read in it
 const SOME = 8, SEEK = 160;  // so many are sent, out of so many that are looked into: a list or a table has no sentence that could stand on the page
 const LONG = 24_000;         // so much of a long one
 /** A page others wrote, or a form to fill in: it is not shown as something you wrote. */
-const NOT_YOURS = /^(source|url|link|author|authors)$|-plugin$/i;
-const FORMS = /(^|\/)[_ ]*templates?(\/|$)/i;
+const NOT_YOURS = /^(source|url|link|authors?|asin|isbn(1[03])?|book-?id)$|^kindle|-plugin$/i;
+const FORMS = /(^|\/)([_ ]*templates?(\/|$)|my clippings[^/]*$)/i;
+/** What a reading app wrote out of a book: a list of whose it is, or the lines a Kindle draws between its clippings. */
+const COPIED = /^[ \t]*(?:[-*+][ \t]+)?\**(?:authors?|full title)\**::?\**[ \t]*\S|^#{1,6}[ \t]+metadata[ \t]*$|^={10}[ \t]*\r?\n[\s\S]*^={10}[ \t]*$/im;
 
 const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/gu;
 /** How long some words are, also in a script that puts no spaces between them (as the page counts them, ui/js/morning.js). */
 const length = (s) => (s.match(/\S+/g) || []).length + Math.round((s.match(UNSPACED) || []).length * 0.4);
-const LINES = /^[ \t]*(?:>|\||#{1,6}[ \t]|\[\^|(?:[-*+]|\d{1,9}[.)])[ \t]+\[[^\]\n]\]).*$/gm, LINKS = /!?\[\[[^\]\n]*\]\]|!?\[[^\]\n]*\]\([^)\n]*\)|https?:\S+/g;
-/** Whether there is a paragraph in it that is more than tasks, links, headings, quotations and tables. Which words stand on the page is the page's to say. */
-const tells = (text) => text.replace(/^---[ \t]*\r?\n[\s\S]*?\n(?:---|\.\.\.)[ \t]*(?=\r?\n|$)/, '').replace(LINES, '').replace(LINKS, ' ').split(/\n(?=[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t])|\n[ \t]*\r?\n/).some((p) => length(p) >= 6);
+const FRONT = /^---[ \t]*\n[\s\S]*?\n(?:---|\.\.\.)[ \t]*(?=\n|$)/, HELD = /^ {0,3}(`{3,}|~{3,})[\s\S]*?(\n {0,3}\1[^\n]*$|$(?![\s\S]))|%%[\s\S]*?%%|<!--[\s\S]*?-->/gm;
+const LINES = /^[ \t]*(?:(?:(?:[-*+]|\d{1,9}[.)])[ \t]+\[[^\]\n]\]|\[\^[^\]\n]+\]:).*(?:\n[ \t]+\S.*)*|(?:>|\||#{1,6}[ \t]).*|<?https?:\S+[ \t]*)$/gm, LINKS = /!?\[\[[^\]\n]*\]\]|!?\[[^\]\n]*\]\([^)\n]*\)/g;
+const ENDED = /[.!?…。！？؟।]["”’'»」)\]*_]*$/, BUSY = /https?:|www\.|::|\{\{|<%|\$\$|<\/?[a-z]/i, MARK = /^(?:[-*+]|\d{1,9}[.)])[ \t]+/, TAGS = /(?:\s+#[^\s#]+)+$/;
+/** Whether there is a sentence in it that could stand on the page, as the page looks for one (passageIn, ui/js/morning.js): eight words that end as a sentence does, or twelve
+    that do not, and no field or address among them. Tasks, headings, quotations, tables, code and links do not count. */
+function tells(text) {
+  const good = (s, n) => length(s) >= n && !BUSY.test(s);
+  return text.replace(/\r\n?/g, '\n').replace(FRONT, '').replace(HELD, '').replace(LINES, '').replace(LINKS, ' ').split(/\n(?=[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t])|\n[ \t]*\n/).some((p) => {
+    let words = '';
+    for (const line of p.split('\n').map((l) => l.trim().replace(MARK, '').replace(TAGS, '')).filter(Boolean)) { words += (words && ' ') + line; if (ENDED.test(line)) { if (good(words, 8)) return true; words = ''; } }
+    return good(words, 12) && !/[:,;–—-]$/.test(words);
+  });
+}
 
 const lot = (s) => createHash('sha1').update(s).digest('hex');
 const dayIn = (s) => { const d = /(?:^|\D)(\d{4}-\d{2}-\d{2})(?!\d)/.exec(String(s ?? ''))?.[1]; return d && !Number.isNaN(Date.parse(d)) ? d : null; };
@@ -50,6 +62,7 @@ async function read(archiveDir, x) {
   if (x.path) {
     const got = await fs.readFile(safeResolve(notesRootDir(archiveDir), ...x.path.split('/'))).then(decodeStrictUtf8, () => null);
     if (!got?.ok) return null; // gone since, or no text
+    if (COPIED.test(got.text)) return null; // they are not your words
     content = got.text;
   }
   return { id: x.id, date: x.date, title: x.title, content: content.slice(0, LONG) };

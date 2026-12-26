@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
-import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, patient, startRealServer } from './ui-harness.mjs';
+import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, patient, startRealServer, within } from './ui-harness.mjs';
 
 const runner = createRunner(), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-calibre-')), library = path.join(dir, 'Calibre Library'), errors = [];
 const must = (ok, said) => { if (!ok) throw new Error(said); };
@@ -136,7 +136,7 @@ try {
   await runner.check('a book that comes from elsewhere meanwhile does not take you away from it', async () => {
     await page.locator('.lib-picker').first().setInputFiles({ name: 'other.epub', mimeType: 'application/epub+zip', buffer: createSampleEpub({ title: 'Another Shore', author: 'Ida Voss', year: '1900', chapters: [{ title: 'Chapter I', body: ['Nothing of this was in Calibre.'] }] }) });
     await comes(() => page.evaluate(async () => /another-shore/.test((await import('/ui/js/store.js')).store.get('libSel')))); // it has come, and is the one in hand in the Library
-    const left = await page.waitForFunction(() => location.hash !== '#library/calibre', null, { timeout: 1000 }).then(() => true, () => false);
+    const left = await within(page, 1000, () => location.hash !== '#library/calibre');
     must(!left && await page.locator('.lib-go .primary').textContent() === 'Bring in 1 book', 'The choice is gone');
   });
 
