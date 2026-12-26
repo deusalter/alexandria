@@ -533,6 +533,34 @@ try {
     mood = {};
   });
 
+  await check('about a private note: it says which, one press lets agents read it, and they are asked with the words you wrote', async () => {
+    const send = async (method, url, body) => { const r = await fetch(srv.baseUrl + url, { method, headers: { 'X-Alexandria-Token': srv.token, 'content-type': 'application/json' }, body: body && JSON.stringify(body) }); ok(r.ok, `${url} ${r.status}`); return r.json(); };
+    for (const [name, words] of [['The keeper', 'The keeper put the lamp out.'], ['Letters', 'To nobody.']]) await send('POST', '/api/notes/file', { path: `Harbour/${name}.md`, content: words + '\n' });
+    await send('PUT', '/api/notes/privacy', { folders: [{ folder: 'Harbour', allowAgents: false }] });
+    const before = calls;
+    await open('#human-memory/n/Harbour/The%20keeper.md');
+    await page.locator('#ask').click();
+    await page.locator('.dl-two').click();
+    await page.locator('.dl-line').fill('Who put the lamp out?');
+    await page.keyboard.press('Enter');
+    await page.locator('.dl-notice', { hasText: 'is private' }).waitFor();
+    equal([await text('.dl-notice'), await page.locator('.dlg .dl-again button:visible').allInnerTexts(), calls - before], ['The keeper is private.', ['Agents may read it'], 0], 'What it says');
+    await page.locator('.dl-line').press('End');
+    await page.keyboard.type('!');
+    equal(await page.locator('.dl-notice:visible, .dl-again:visible').count(), 0, 'While you write on');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Enter');
+    await page.getByRole('button', { name: 'Agents may read it' }).waitFor(); // refused in earnest first: the next refusal is made up
+    await page.route('**/api/two', r => r.fulfill({ status: 403, json: { error: 'Your question holds words marked never to be sent to agents.' } }), { times: 1 });
+    await page.getByRole('button', { name: 'Agents may read it' }).click();
+    await page.locator('.dl-notice', { hasText: 'holds words' }).waitFor();
+    equal([await page.evaluate(() => document.activeElement.className), await page.locator('.dl-again:visible').count()], ['dl-line mk-you', 0], 'Refused once more, the keyboard');
+    await page.keyboard.press('Enter');
+    await page.locator('.du-q', { hasText: 'Who put the lamp out?' }).waitFor();
+    await settled();
+    equal((await send('GET', '/api/privacy/exclusions')).allow.map(x => x.ref), ['note:Harbour/The keeper.md'], 'What was opened');
+  });
+
   await check('nothing broke on the way', async () => equal(errors, [], 'Errors'));
 } finally {
   await browser.close();

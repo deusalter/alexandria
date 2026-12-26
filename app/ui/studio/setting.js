@@ -3,7 +3,7 @@
 // the brackets of a link, the sign of a callout and the properties above a chapter. Only the drawing: the text stays.
 import { Facet, RangeSet, RangeSetBuilder, RangeValue, StateEffect, Transaction } from '../vendor/codemirror/state.js';
 import { Decoration, EditorView, keymap, ViewPlugin, WidgetType } from '../vendor/codemirror/view.js';
-import { directionOf, EAST, languageOf } from '../js/script.js';
+import { capitals, directionOf, EAST, fitOf, languageOf } from '../js/script.js';
 import { again, places, indexAt, onset, propsEnd, section } from './text.js';
 import { captioned, pictureIn } from './picture.js';
 
@@ -193,6 +193,7 @@ const redraw = StateEffect.define();
 // o: { label(index, state) what stands over a chapter's name, unnamed(index, state) what stands there while it has none, titled(index, state, here) the title of the whole when that stands there; here: the caret is in it, cite(text, state), refs(id, from, state),
 // picture(name, view) the picture itself, follow(target) opens what a link names, still: it is only read, so no sign ever shows }
 export function setting(o = {}) {
+  let naming = null;                                 // the name you are in: it keeps its size until you leave it
   // sel: the selection the signs show for. live: whether a caret counts. It does once you put it somewhere yourself; where
   // the app has put it (a chapter you have just opened) the page reads as prose. Chosen words always count.
   const draw = (view, sel, live) => {
@@ -203,12 +204,15 @@ export function setting(o = {}) {
     let fold = null, call = null;                    // the properties of the chapter we are in, the callout we are in
     for (const x of all) {
       const { line, kind } = x, cls = ['ed-' + kind], attributes = {};
-      if (kind === 'p' && ['p', 'line', 'picture'].includes(x.prev)) cls.push('ind');
+      if (kind === 'p' && ['p', 'line', 'picture'].includes(x.prev)) cls.push('ind'); if (x.prev === 'opening' && !x.hidden) attributes['data-first'] = '';
       const li = kind === 'li' && LI.exec(line.text)[0], deep = li ? Math.min(3, li.slice(0, li.search(/\S/)).replace(/\t/g, '  ').length >> 1) : 0; if (li) { const n = /\d+/.exec(li)?.[0].length || 0; hang = [deep && 'deep' + deep, n > 2 ? `--sign: calc(${n}ch + .62em)` : n && '--sign: 1.8em']; } const goesOn = kind === 'line' && x.li; if (goesOn) cls.push('in-li'); if (li || goesOn) { if (hang[0]) cls.push(hang[0]); if (hang[1]) attributes.style = hang[1]; }
       const own = (k) => k === 'q' || k === 'li'; if (own(kind) ? x.prev !== kind && ['p', 'line', 'h', 'q', 'li'].includes(x.prev) : kind === 'p' && own(x.prev)) cls.push('apart');   // a list and a quotation stand clear of what is round them
       if (kind === 'opening' || kind === 'part') {
         const name = line.from + x.e.len, i = st.field(places).indexOf(x.e), label = o.label?.(i, st) || ''; attributes.role = 'heading'; attributes['aria-level'] = '2'; if (label) attributes['data-label'] = label;
-        if (name === line.to) { const here = touch(line.from, line.to), t = o.titled?.(i, st, here); cls.push('unnamed'); if (t && !here) cls.push('titled'); attributes['data-name'] = t || o.unnamed?.(i, st) || ''; }
+        const touched = touch(line.from, line.to), called = name === line.to ? o.titled?.(i, st, touched) : null, words = line.text.slice(x.e.len) || called || o.unnamed?.(i, st) || '', here = !o.still && st.selection.main.head >= line.from && st.selection.main.head <= line.to; if (here ? naming?.i !== i : naming?.i === i) naming = here ? { i, words } : null; Object.assign(attributes, capitals(here ? line.text.slice(x.e.len) : words)); if (attributes['data-capitals'] == null) delete attributes['data-capitals'];
+        attributes.style = `--fit: ${fitOf(here ? naming.words : words)}`;
+        if (i > 0 && st.field(places)[i - 1].kind !== 'part') attributes['data-after'] = '';   // behind the words of another chapter
+        if (name === line.to) { cls.push('unnamed'); if (called && !touched) cls.push('titled'); attributes['data-name'] = called || o.unnamed?.(i, st) || ''; }
         atoms.add(start >= 0 ? start : Math.max(0, line.from - 1), name, WHOLE); deco.push(HIDE.range(line.from, name));
       } else if (start >= 0 && !x.hidden) atoms.add(start, line.from, WHOLE);
       const pic = o.picture && x.p; if (pic && touch(line.from, line.to)) cls.push('ed-at', ...(pic.caption ? [] : ['uncaptioned']));

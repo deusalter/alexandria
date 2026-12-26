@@ -72,6 +72,19 @@ function waysOf(words, grows, exactly = false) {
   return [...new Set(said)].map((s) => `"${s}"${grows ? '*' : ''}`);
 }
 
+/** A text for an index that has each word of a hyphen as two: at its end these stand once more as one, so that today finds
+ *  the to-day of an older book, and email an e-mail. Nothing else is found by it, as "from day to day" would be by "to day".
+ *  A sign stands before each, or two of them would be neighbours that nobody wrote. */
+const HYPHENED = /(?<![\p{L}\p{N}\p{M}-])\p{L}+(?:[-\u2010\u2011]\p{L}+){1,2}(?![\p{L}\p{N}\p{M}-])/gu;
+export function withJoined(text) {
+  const joined = new Set();
+  for (const [word] of String(text || '').matchAll(HYPHENED)) {
+    const one = word.replace(/[-\u2010\u2011]/g, '').toLowerCase();
+    if (one.length > 3 && one.length < 25) joined.add(one);
+  }
+  return joined.size ? `${text} \ue000 ${[...joined].join(' \ue000 ')}` : text;
+}
+
 /** Several of them, [words, grows] each, with at most `within` other words between the first and the last. Null for one alone, and where they can be printed in too many ways. */
 export function nearForIndex(parts, within) {
   if (parts.length < 2) return null;
