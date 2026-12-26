@@ -426,6 +426,51 @@ async function run() {
       assert.equal(verse.text.slice(verse.em[0][0], verse.em[0][1]), 'white');
     });
 
+    await check('the lines of a poem keep their steps, also when they are made with spaces that hold or were typed', async () => {
+      const { extractHtmlDocument } = await import('../server/import/html-extract.mjs'), n = (k) => '&nbsp;'.repeat(k);
+      const steps = (html) => { const it = extractHtmlDocument(`<html><body><h1>One</h1>${html}</body></html>`, { sourcePath: 'a.xhtml' }).items.find((x) => x.kind === 'verse'); assert.equal(it.text, it.lines.map((l) => l.text).join('\n')); return it.lines.map((l) => [l.indent || 0, l.text]); };
+      assert.deepEqual(steps(`<p>Lord, who createdst man in wealth and store,<br/>${n(3)}Though foolishly he lost the same,<br/>${n(6)}Decaying more and more,<br/>${n(9)}Till he became<br/>${n(12)}Most poor.</p>`).map(([k]) => k), [0, 1, 2, 3, 4]);
+      assert.deepEqual(steps(`<p>${n(4)}Glory be to God for dappled things,<br/>${n(4)}For skies of couple-colour<br/>${n(8)}<i>as</i> a brinded cow;<br/>${n(4)}For rose-moles all in stipple</p>`), [[0, 'Glory be to God for dappled things,'], [0, 'For skies of couple-colour'], [1, 'as a brinded cow;'], [0, 'For rose-moles all in stipple']]);
+      assert.deepEqual(steps('<div class="poem"><p>Tyger Tyger, burning bright,<br/>&#8195;In the forests of the night;</p></div>'), [[0, 'Tyger Tyger, burning bright,'], [1, 'In the forests of the night;']]);
+      assert.deepEqual(steps('<pre>  A line that is set\n      as it was typed\n  and one more</pre>'), [[0, 'A line that is set'], [1, 'as it was typed'], [0, 'and one more']]);
+      // How the file itself is laid out is no step: after a break, in a line of its own, before spaces that hold and between them.
+      const poem = ['Tyger Tyger, burning bright,', 'In the forests of the night;', 'What immortal hand or eye,', 'Could frame thy fearful symmetry?'], flat = poem.map((l) => [0, l]);
+      for (const gap of ['\n', '\n      ', '\r\n\t\t', '      ']) {
+        assert.deepEqual(steps(`<p>${poem.join(`<br/>${gap}`)}</p>`), flat);
+        assert.deepEqual(steps(`<div class="poem"><p>${gap}${poem.map((l) => `<span class="line">${gap}<i>${gap}${l}</i></span>`).join(gap)}</p></div>`), flat);
+        assert.deepEqual(steps(`<p>${poem[0]}<br/>${gap}${n(3)}${gap}${poem[1]}<br/>${gap}${poem[2]}<br/>${gap}${n(6)}${poem[3]}</p>`).map(([k]) => k), [0, 1, 0, 2]);
+        assert.deepEqual(steps(`<p>${n(4)}${poem[0]}<br/>${n(4)}${gap}${poem[1]}<br/>${n(4)}${poem[2]}</p>`).map(([k]) => k), [0, 0, 0]);
+        // A poem the book's style pushes in as a whole keeps its steps as well.
+        assert.deepEqual(steps(`<style>p.poem { margin-left: 10% }</style><p class="poem">${poem[0]}<br/>${gap}${n(4)}${poem[1]}<br/>${gap}${poem[2]}<br/>${gap}${n(4)}${poem[3]}</p>`).map(([k]) => k), [1, 2, 1, 2]);
+      }
+    });
+
+    await check('a table that was typed with its parts side by side comes in part after part', async () => {
+      const { extractHtmlDocument } = await import('../server/import/html-extract.mjs');
+      const parts = (pre) => extractHtmlDocument(`<html><body><h1>One</h1><p>So it stands:</p><pre>${pre}</pre><p>And so on.</p></body></html>`, { sourcePath: 'a.xhtml' }).items.filter((x) => x.kind === 'verse');
+      const four = parts(`
+                     THE WINDS
+
+                        1
+                 <i>Of the north</i>
+                     Boreas
+
+              2                         3
+        <i>Of the east               Of the west</i>
+        Eurus, who brings         Zephyrus
+        warm rain
+                        4
+                 <i>Of the south</i>
+             Notus<a href="#n1" id="r1"><sup>[1]</sup></a>
+`);
+      assert.deepEqual(four.map((x) => x.text), ['THE WINDS', '1\nOf the north\nBoreas', '2\nOf the east\nEurus, who brings\nwarm rain', '3\nOf the west\nZephyrus', '4\nOf the south\nNotus[1]']);
+      assert.deepEqual(four.map((x) => (x.em || []).map(([s, e]) => x.text.slice(s, e))), [[], ['Of the north'], ['Of the east'], ['Of the west'], ['Of the south']]);
+      assert.equal(four.at(-1).fnHrefs.length, 1, 'its note stays where it was');
+      // Rows that belong together, and numbers that head nothing beside each other, stay as they were typed.
+      assert.deepEqual(parts('Monday      4\nTuesday     5').map((x) => x.lines.map((l) => l.text)), [['Monday 4', 'Tuesday 5']]);
+      assert.deepEqual(parts('  1          2\n a line that goes across\n  3          4').map((x) => x.lines.map((l) => l.text)), [['1 2', 'a line that goes across', '3 4']]);
+    });
+
     // 2. EPUB 2 RTL Arabic fixture with nested NCX TOC and non-Latin slug
     await check('EPUB 2 RTL Arabic book preserves dir=rtl, NCX nested TOC, cover, and unique non-Latin slug', async () => {
       const res = await importEpubBuffer(tmpArchive, buildRtlEpub2(), 'arabic-voyage.epub');
