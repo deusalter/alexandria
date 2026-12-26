@@ -144,7 +144,7 @@ export function mount(host, route, ctx) {
   const under = (e) => { const f = (e.clientX - root.getBoundingClientRect().left) / root.clientWidth; return spans.find((x) => f >= x.a && f <= x.b); };
   thread.addEventListener('pointermove', (e) => { const x = under(e); label.hidden = !x; if (!x) return; label.textContent = nameOf(section(st(), x.s.i) || x.s); const r = root.getBoundingClientRect(), w = label.offsetWidth; label.style.left = Math.max(8, Math.min(r.width - w - 8, e.clientX - r.left - w / 2)) + 'px'; });
   thread.addEventListener('pointerleave', () => { label.hidden = true; });
-  thread.addEventListener('click', (e) => { const x = under(e); if (x) go(x.s.body); });
+  thread.addEventListener('click', (e) => { const x = under(e); if (x) onPage(() => go(x.s.body)); });
 
   // ---- going somewhere ----
   // The opening of a chapter comes to the head of the page, with air above its name; a place inside one to its upper third.

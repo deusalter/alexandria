@@ -13,10 +13,11 @@ import { coming, currentTheme, slot } from './themes.js';
 let kept = null;
 
 const two = n => String(n).padStart(2, '0');
-/** The days of a month on which you wrote in a manuscript or in Your memory, as numbers. Said at once as it was last known, and again when it is another. */
+/** The days of a month on which you wrote in a manuscript, in a note or in Your memory, as numbers. Said at once as it was last known, and again when it is another. */
 function wrote(now, say) {
   const stem = now.getFullYear() + '-' + two(now.getMonth() + 1), had = store.get('month.wrote', null), known = had?.month === stem ? had.days : null, days = new Set(), of = at => { const d = new Date(String(at).length === 10 ? at + 'T12:00' : at); /* a day alone is a day where you are */ return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() ? d.getDate() : 0; };
   for (const m of A.memories) if (m.voice !== 'correspondent' && m.kind !== 'letter') days.add(of(m.date));
+  const noted = store.get('notes.days', null); if (noted?.month === stem) noted.days.forEach(d => days.add(d));
   const touched = A.manuscripts.filter(m => !m.updatedAt || new Date(m.updatedAt) >= new Date(now.getFullYear(), now.getMonth(), 1));
   if (known) say(known);
   Promise.all(touched.map(m => api('GET', `/api/manuscripts/${encodeURIComponent(m.id)}/days?from=${stem}-01`).then(got => got.days.forEach(d => { if (d.written || d.untold?.added) days.add(+d.day.slice(8)); }), () => {}))).then(() => {

@@ -20,7 +20,7 @@ import {
 import { loadSourceBlock } from './quotations.mjs';
 import { getStyleXml } from './styles.mjs';
 import { createCslProcessor } from './csl-engine.mjs';
-import { assertSafeId, isNameless, shortTitleAlone } from './util.mjs';
+import { assertSafeId, isNameless, peopleOf, shortTitleAlone } from './util.mjs';
 import { escapeXml, smartenText } from '../export/markdown-ast.mjs';
 import { buildZip } from '../export/zip.mjs';
 import {
@@ -109,35 +109,19 @@ function yearOfSource(source) {
 function syntheticCslFromWorkMeta(workId, meta) {
   const rawEdition = typeof meta?.edition === 'string' ? meta.edition.trim() : '';
   const keepEdition = rawEdition && !SYNTHETIC_EDITION_RE.test(rawEdition) && !/\b(?:epub|project gutenberg)\b/i.test(rawEdition);
-  const parsePerson = (str) => {
-    if (!str || typeof str !== 'string') return [];
-    return str
-      .split(/\s*(?:;|,\s+and\s+|\s+and\s+)\s*/i)
-      .map((part) => part.trim())
-      .filter(Boolean)
-      .map((name) => {
-        if (name.includes(',')) {
-          const [family, ...rest] = name.split(',');
-          return { family: family.trim(), given: rest.join(',').trim() };
-        }
-        const words = name.split(/\s+/);
-        if (words.length === 1) return { literal: name };
-        return { family: words[words.length - 1], given: words.slice(0, -1).join(' ') };
-      });
-  };
   const yearNum = meta?.year != null && meta.year !== '' ? Number(meta.year) : null;
   const item = {
     id: workId,
     type: meta?.kind === 'article' ? 'article-journal' : 'book',
     title: meta?.title || workId,
   };
-  const authors = parsePerson(meta?.author);
+  const authors = peopleOf(meta?.author);
   if (authors.length) item.author = authors;
   const short = shortTitleAlone(meta?.short, meta?.title, authors);
   if (short && short !== meta.title) item['title-short'] = short;
-  const editors = parsePerson(meta?.editor);
+  const editors = peopleOf(meta?.editor);
   if (editors.length) item.editor = editors;
-  const translators = parsePerson(meta?.translator);
+  const translators = peopleOf(meta?.translator);
   if (translators.length) item.translator = translators;
   if (keepEdition) item.edition = rawEdition;
   if (meta?.publisher) item.publisher = meta.publisher;
