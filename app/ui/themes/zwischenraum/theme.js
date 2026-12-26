@@ -24,12 +24,14 @@ kit.registerTheme({
   // Beside a folder of notes hangs what is in it (wall.js).
   decorate(main) {
     const { surface, arg } = kit.state.route || {}, page = main.querySelector('.nts');
+    if (page?.matches('.days')) import('./cuttings.js').then((m) => m.cuttings(page), (e) => console.error('cuttings', e));
     if (page && surface === 'human-memory' && /^f\//.test(arg || '')) import('./wall.js').then((m) => page.isConnected && m.wall(page, arg.slice(2).split('/').map(decodeURIComponent).join('/')), (e) => console.error('wall', e));
   },
   slots: {
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     month: kit.later(() => import('./month.js').then((m) => m.month)),
     day: kit.later(() => Promise.all([import('./number.js'), document.fonts.load('100px "Instrument Serif"', '0123456789')]).then(([m]) => m.day)),
+    opening: kit.later(() => import('./opening.js').then((m) => m.opening)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     here: kit.later(() => import('./strand.js').then((m) => m.here)),
     // Tafel B: every run of books is a photograph pinned to the cloth, with a typed caption.
@@ -68,8 +70,10 @@ kit.registerTheme({
       // the leaf lies wholly on the table and follows .reading-body's zoomed height at 1920 and 2560
       const k = kit.scale, L = Math.max(10, P.left.getBoundingClientRect().right - pageR.left + Math.round((P.page.classList.contains('narrow') ? 2 : 13) * k));
       const R = Math.min(pageR.width - (ctx.surface === 'studio' ? 20 : 10), (rightR.width ? rightR.right + 28 * z : colR.right + 48 * z) - pageR.left); // without a margin it ends as far from the text as it begins
-      const T = (ctx.surface === 'studio' ? 0 : bodyR.top - pageR.top) + Math.round(22 * z);   // in the Studio the words move and the sheet stays, wherever they were when it was drawn
-      const H = Math.ceil(bodyR.height + 30 * z);
+      let T = (ctx.surface === 'studio' ? 0 : bodyR.top - pageR.top) + Math.round(22 * z);   // in the Studio the words move and the sheet stays, wherever they were when it was drawn
+      let H = Math.ceil(bodyR.height + 30 * z);
+      // In a book the title of a chapter is thrown on the cloth (opening.js): the sheet begins with the text.
+      const text = ctx.surface === 'reader' && !P.page.classList.contains('turned') && P.col.querySelector(':scope > .text-head + *'); if (text) { const down = text.getBoundingClientRect().top - pageR.top - 46 * z - T; if (down > 0) { T += down; H -= down; } }
       Object.assign(leaf.style, { left: L + 'px', width: (R - L) + 'px', top: T + 'px', height: H + 'px' });
       el.append(leaf); P.page.style.setProperty('--z-l', L + 'px'); P.page.style.setProperty('--z-t', T + 'px'); P.page.style.setProperty('--z-b', Math.max(0, Math.floor(T + H - (bodyR.bottom - pageR.top))) + 'px'); P.page.style.setProperty('--z-w', R - L + 'px');
       for (const x of [L + 13 * k, R - 18 * k]) { const p = document.createElement('i'); p.className = 'z-tack'; p.style.left = x + 'px'; p.style.top = T + 13 * k + 'px'; el.append(p); }
