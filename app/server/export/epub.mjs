@@ -879,7 +879,7 @@ export async function exportManuscriptEpub(archiveDir, msId, options = {}) {
   const lang = own.lang, dir = own.dir, book = { lang, dir };
   const line = (text) => wayAttrs(lineWay(text, book), book, { xml: true }); // what a title or a name is written with
   const smartTypography = options.smartTypography !== false;
-  const includeTitlePage = options.includeTitlePage !== false;
+  const includeTitlePage = ms.only ? options.includeTitlePage === true : options.includeTitlePage !== false;
   const includeTocPage = options.includeTocPage !== false;
   const includeBibliography = options.includeBibliography !== false;
   const notesThrough = isShortEssay(ms), citePlan = await prepareManuscriptCitations(archiveDir, ms, { ...options, notesThrough });

@@ -38,10 +38,12 @@ const left = new Map();
 // table: the reading table, or null, as a promise of { url, data }; first: the format to open with, when it is not the last one
 // cites: how the piece cites, when it does, as a promise of { style, styles: [[id, name]] }; the choice is the piece's own, the one you see as you write
 // only: the number of the one chapter it opens with; last: of the one you were writing in, where the pages open
+// written(): when the last words you wrote are in the archive
 // o: { host, ms: { id, title, kind, byline, chapters: [{ n, title, file }] }, store, light(), still(), sign(name), restyle(id) }
 export function makePress(o) {
   const { ms, store } = o, kept = { format: 'pdf', ...store.get('press', {}) }; let forms = FORMATS, sheet = null, frame = null, stage = null, info = null, at = 1, close = false, coming = 0, making = null, dead = false, drawn = null;   // drawn: the format whose pages are seen, while others are on their way
   const many = (ms.chapters || []).length > 1, wrote = many ? ms.chapters.find((c) => c.n === o.last) : null; let only = many && ms.chapters.some((c) => c.n === o.only) ? o.only : null;   // never kept: the next time it is the whole again
+  if (only && kept.format === 'table') kept.format = 'pdf';
   const form = () => forms.find((f) => f.id === kept.format) || forms[0], chosen = () => kept[form().id] || {};
   const say = h('p', { class: 'press-say', role: 'status' });
   const hold = h('div', { class: 'press-hold', tabindex: '0', role: 'group', 'aria-label': 'Pages' }), wait = h('div', { class: 'press-wait', hidden: true });
@@ -81,7 +83,7 @@ export function makePress(o) {
   const spot = () => [ms.id, form().id, only || 'all'].join(' '), leave = () => { if (info) left.set(spot(), { from: wrote?.n, place: place(), close, side, spot: stage?.spot }); };
   async function load() {
     sheet?.remove(); sheet = null; if (form().id === 'table') { coming++; wait.hidden = true; hold.querySelectorAll('iframe').forEach((f) => f.remove()); frame = stage = info = null; under.hidden = true; root.classList.remove('failed'); sheet = laid(o.table.data, !!chosen().waiting, chosen().file === 'csv'); hold.after(sheet); return; }
-    const mine = ++coming, next = h('iframe', { class: 'press-frame', title: 'Pages', tabindex: '-1', 'aria-hidden': 'true' }), slow = setTimeout(() => { if (mine === coming) wait.hidden = false; }, 180);
+    const mine = ++coming; await o.written?.(); if (dead || mine !== coming) return; const next = h('iframe', { class: 'press-frame', title: 'Pages', tabindex: '-1', 'aria-hidden': 'true' }), slow = setTimeout(() => { if (mine === coming) wait.hidden = false; }, 180);
     const q = new URLSearchParams({ format: form().id, ...wanted(form().id, chosen(), ms.kind), ...(only && { chapterNumbers: only }), ...(o.light() === 'night' ? { night: 1 } : {}) });
     hold.querySelectorAll('.coming').forEach((f) => f.remove()); next.classList.add('coming'); hold.append(next);
     try {
@@ -145,7 +147,7 @@ export function makePress(o) {
 
   // ---- saving ----
   async function keep() {
-    if (making || !await signed() || !await styled || making) return; const id = form().id; making = new AbortController(); const ctl = making; save.disabled = true; stop.hidden = false; say.textContent = ''; root.classList.add('making'); const long = setTimeout(() => { say.textContent = info ? `Setting ${info.count} pages` : 'Setting the pages'; }, 10000);
+    if (making || !await signed() || !await styled || making) return; await o.written?.(); if (making) return; const id = form().id; making = new AbortController(); const ctl = making; save.disabled = true; stop.hidden = false; say.textContent = ''; root.classList.add('making'); const long = setTimeout(() => { say.textContent = info ? `Setting ${info.count} pages` : 'Setting the pages'; }, 10000);
     try {
       const r = id === 'table' ? await fetch(`${o.table.url}/table/export?format=${chosen().file || 'docx'}&includeProposed=${chosen().waiting ? 1 : 0}`, { signal: ctl.signal }) : await fetch('/api/export/manuscript/' + encodeURIComponent(ms.id), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ format: id, ...wanted(id, chosen(), ms.kind), ...(only && { chapterNumbers: [only] }) }), signal: ctl.signal });
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'The server did not answer.'); const file = await r.blob(), name = nameIn(r), url = URL.createObjectURL(file), a = h('a', { href: url, download: name, hidden: true }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000); say.replaceChildren(h('span', { class: 'sr-only' }, 'Saved '), name);

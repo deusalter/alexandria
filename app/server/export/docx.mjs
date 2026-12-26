@@ -1233,7 +1233,7 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
       ? true
       : options.includeTitlePage === 'no' || options.includeTitlePage === false
         ? false
-        : preset === 'manuscript';
+        : preset === 'manuscript' && !ms.only;
   const includeEndMark = options.includeEndMark !== undefined
     ? Boolean(options.includeEndMark)
     : preset === 'manuscript';

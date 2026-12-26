@@ -3142,7 +3142,7 @@ export async function buildBook(archiveDir, msId, options = {}) {
   ms.chapters.forEach((ch, idx) => {
     const chOrder = ch.order || idx + 1;
     const partKey = ch.part != null ? String(ch.part) : null;
-    if (ms.only || !partKey || !partTitles.has(partKey)) {
+    if (!partKey || !partTitles.has(partKey)) {
       currentPartKey = null;
     } else if (partKey !== currentPartKey) {
       currentPartKey = partKey;

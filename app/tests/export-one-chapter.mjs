@@ -4,6 +4,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import AdmZip from 'adm-zip';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { buildBook } from '../server/export/pdf.mjs';
 import { atomicWriteJson } from '../server/fs-atomic.mjs';
@@ -34,6 +35,10 @@ try {
     for (const [format, name] of [['docx', 'the-lamp-room-the-glass.docx'], ['epub', 'the-lamp-room-the-glass.epub'], ['markdown', 'the-lamp-room-the-glass.md']]) {
       const r = await save({ format, chapterNumbers: [2] }); equal([r.status, /filename="([^"]+)"/.exec(r.headers.get('content-disposition'))?.[1]], [200, name], format);
     }
+    const names = async (format, inside) => { const zip = new AdmZip(Buffer.from(await (await save({ format, chapterNumbers: [2] })).arrayBuffer())); return zip.getEntries().filter((e) => inside.test(e.entryName)).map((e) => [e.entryName, zip.readAsText(e)]); };
+    equal((await names('epub', /\.xhtml$/)).map(([n]) => n.split('/').pop()).filter((n) => /title|part/.test(n)), [], 'No page before it in an e-book'); const [[, word]] = await names('docx', /word\/document\.xml$/); equal([word.includes('Before<'), /In chapter 2 /.test(word)], [false, true], 'nor in Word');
+    await fs.mkdir(path.join(dir, 'manuscripts/ms-long')); await fs.writeFile(path.join(dir, 'manuscripts/ms-long/1.md'), 'One.\n'); await fs.writeFile(path.join(dir, 'manuscripts/ms-long/2.md'), 'Two.\n'); await atomicWriteJson(path.join(dir, 'manuscripts/ms-long/manuscript.json'), { id: 'ms-long', title: 'A True Account of the Keeper of the Lamp and of All That He Saw from It', chapters: [{ n: 1, title: 'Dusk', file: '1.md' }, { n: 2, title: 'Morning', file: '2.md' }] });
+    const r = await fetch(`${base}/api/export/manuscript/ms-long`, { method: 'POST', headers, body: JSON.stringify({ format: 'markdown', chapterNumbers: [2] }) }); equal(/-morning\.md"/.test(r.headers.get('content-disposition')), true, 'Under a long title the chapter is still named');
     equal([(await save({ format: 'markdown', chapterNumbers: [7] })).status, (await save({ format: 'markdown', chapterNumbers: 'all' })).status], [404, 400], 'No such chapter');
     const whole = await (await save({ format: 'markdown' })).text(); equal(NS.every((n) => whole.includes(`In chapter ${n} `)), true, 'Without it, the whole');
   });
@@ -48,6 +53,11 @@ try {
     equal([await p.locator('.press-no').innerText(), await p.evaluate(() => { const b = document.querySelector('.press-ask.one button'); return b.getBoundingClientRect().height < 40; })], ['1 of 5', true], 'Its pages, and its long name on one line');
     await p.locator('.press-ask.one button').click(); await p.getByRole('menuitemradio', { name: 'All', exact: true }).click();
     await p.waitForFunction(() => /of (\d+)/.exec(document.querySelector('.press-no').textContent)?.[1] > 9); equal(await pages('Of Lamps'), 'Chapters: All', 'What is chosen');
+  });
+
+  await check('what you wrote last is on the pages, also when you ask for them in the same breath', async () => {
+    await studio('05'); await p.route('**/api/manuscripts/*/draft', async (r) => { if (r.request().method() === 'PUT') await new Promise((go) => setTimeout(go, 700)); await r.continue(); });
+    await p.keyboard.type('Zebras. '); await p.keyboard.press('Control+p'); await pages('Morning'); const seen = await p.evaluate(() => document.querySelector('.press-frame').contentDocument.body.textContent.replaceAll('\u00ad', '').includes('Zebras')); equal(seen, true, 'The first words'); await p.unroute('**/api/manuscripts/*/draft');
   });
 
   await check('Ctrl E opens the whole where you were writing, and a chapter chosen there is what Save saves', async () => {
