@@ -85,14 +85,22 @@ try {
     await send('DELETE', '/api/notes/file?path=' + encodeURIComponent(third.note.path));
     await at('graph');
     await page.getByText('Add a book').waitFor();
+    // While you look, one comes from outside, and goes again.
+    await ready();
+    const came = await send('POST', '/api/notes/file', { folder: 'Garden', title: 'Rain', content: 'All week.\n' });
+    await page.locator('.gfoot').getByText('Pictures').waitFor();
+    must(!(await page.getByText('Add a book').count()), 'it still asks for a book');
+    await key('/');
+    await page.waitForFunction(() => document.querySelector('.gfoot').contains(document.activeElement));
+    await send('DELETE', '/api/notes/file?path=' + encodeURIComponent(came.note.path));
+    await page.getByText('Add a book').waitFor();
+    must(!(await page.locator('.gfoot').getByText('Pictures').count()), 'there are pictures of nothing');
+    // So does a first book, which another window adds.
+    const added = await fetch(`${srv.baseUrl}/api/import`, { method: 'POST', headers: { ...srv.headers, 'Content-Type': 'application/epub+zip', 'x-filename': 'one.epub' }, body: createSampleEpub() });
+    must(added.ok, 'the book was not added');
+    await page.locator('.gfoot').getByText('Pictures').waitFor();
   });
 
-  const res = await fetch(`${srv.baseUrl}/api/import`, {
-    method: 'POST',
-    headers: { ...srv.headers, 'Content-Type': 'application/epub+zip', 'x-filename': 'one.epub' },
-    body: createSampleEpub(),
-  });
-  if (!res.ok) throw new Error(`import failed: ${await res.text()}`);
   await at('graph');
   await page.click('.gfoot-which');
   await page.click('.mind-menu >> text=Uranographia');
