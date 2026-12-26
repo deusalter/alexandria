@@ -8,18 +8,19 @@ import { h } from '../js/dom.js';
 import { announce } from '../js/pieces.js';
 import { anchor, locate } from '../desk/passage.js';
 import { indexAt, section, sectionOf, structural } from '../studio/text.js';
+import { move } from '../reader/margin.js';
 import { makeAsking } from './asking.js';
-import { called as calledBy, counted, entries, makeBack, many, unseen } from './back.js';
+import { called as calledBy, counted, entries, inShort, makeBack, many, unseen } from './back.js';
 import { stretches, together } from './stand.js';
 import { placeOf as near } from './near.js';
 import { makeThread } from './thread.js';
 import { leave } from './told.js';
 
-const LOOKED = 1600;
+const LOOKED = 1600, NEAR = 2400;   // as many letters as a window shows of a page
 // room: { id, api, root, store, view(), sides(), save(), follow(), say(text, act, long), to(pos), title(), worked(n), agents, agentName, gloss, go, slot, coming, scale(), narrow() }
 export function makeAsked(room) {
   const url = `/api/manuscripts/${encodeURIComponent(room.id)}/asked`, put = StateEffect.define(); let dead = false, list = [], asking = null, due = false, timer = 0, loading = null, stale = false;
-  const mine = new Set(), looked = new Set(), out = new Map(), shut = new Set();   // mine: opened in this window; looked: changes you have been at in it, which stay in ink until you leave
+  const mine = new Set(), looked = new Set(), out = new Map(), shut = new Set(); let top = null, whole = null, left = null;   // mine: opened in this window; looked: changes you have been at in it, which stay in ink until you leave; top: of several at one place the one that is open; left: what was open when you asked for more, which makes room for what comes back; whole: the one that shows all of it also when you stand in one of its changes, until you go to another place
   const shown = (r) => !shut.has(r.id) && (mine.has(r.id) || (!r.seen && (r.state === 'running' || r.state === 'stopped' || unseen(r) || (r.state === 'done' && !entries(r).length))));
 
   // ---- in the text ----
@@ -46,13 +47,14 @@ export function makeAsked(room) {
 
   // ---- what there is ----
   async function load() {
-    if (loading) { stale = true; return loading; } return loading = (async () => { do { stale = false; let got; try { got = (await room.api('GET', url)).asked; } catch { break; } if (dead) return; const was = new Map(list.map((r) => [r.id, r])); list = got; mark(); draw(); for (const r of got) { const o = was.get(r.id); if (o?.state === 'running' && r.state !== 'running') ended(r); } } while (stale); })().finally(() => { loading = null; });
+    if (loading) { stale = true; return loading; } return loading = (async () => { do { stale = false; let got; try { got = (await room.api('GET', url)).asked; } catch { break; } if (dead) return; const was = new Map(list.map((r) => [r.id, r])); list = got; mark(); draw(); for (const r of got.toReversed()) { const o = was.get(r.id); if (o?.state === 'running' && r.state !== 'running') ended(r); } } while (stale); })().finally(() => { loading = null; });
   }
   const name = (r) => room.agentName(r.agent);
   const beside = (r) => { if (r.changes.some((c) => c.suggestion)) room.waiting(); };      // what waits stands in the text as every suggestion does
-  function ended(r) { beside(r); if (r.state !== 'done') { if (r.problem) room.say(`${name(r)}: ${r.problem}`); return; } const text = `${name(r)}: ${counted(r) || 'an answer'}.`; room.follow?.(); const it = out.get(r.id); if (it && inSight(it.el)) announce(text); else room.say(text, { word: 'See', fn: () => see(r.id) }); }
+  function ended(r) { beside(r); if ([r.id, left].includes(top) || out.get(top)?.r.state !== 'done') { left = null; all(r); } if (r.state !== 'done') { if (r.problem) room.say(`${name(r)}: ${r.problem}`); return; } const text = `${name(r)}: ${counted(r) || 'an answer'}.`; room.follow?.(); const it = out.get(r.id); if (it && inSight(it.el)) announce(text); else room.say(text, { word: 'See', fn: () => see(r.id) }); }
   const inSight = (el) => { const a = el.getBoundingClientRect(), b = room.root.getBoundingClientRect(); return el.isConnected && !el.hidden && a.height > 0 && a.top < b.bottom - 60 && a.bottom > b.top; };
-  function see(id) { const r = list.find((x) => x.id === id); if (!r) return; shut.delete(id); mine.add(id); mark(); draw(); const at = marks().find((x) => x.id.startsWith(id + '/')); if (at) room.to(at.from); else { const p = placeOf(r); if (p !== null) room.to(p); } }
+  function see(id) { const r = list.find((x) => x.id === id); if (!r) return; shut.delete(id); mine.add(id); mark(); draw(); const at = marks().find((x) => x.id.startsWith(id + '/')); if (at) room.to(at.from); else { const p = placeOf(r); if (p !== null) room.to(p); } all(r); }
+  const all = (r) => { top = whole = r.id; draw(); };
 
   // ---- beside the text ----
   function placeOf(r) { const { state } = room.view(), a = r.about, s = a.n && sectionOf(state, 'chapter', a.n); if (!s) return null; const i = a.part ? locate(state.doc.sliceString(s.body, s.end), a.part) : -1; return i < 0 ? s.name : s.body + i; }
@@ -65,20 +67,34 @@ export function makeAsked(room) {
   function go(r, c) { const at = marks().find((x) => x.id === r.id + '/' + c.id), s = sectionOf(room.view().state, 'chapter', c.n); if (at) room.to(at.from); else if (s) { const i = near(room.view().state.doc.sliceString(s.body, s.end), c, c.state === 'made' ? c.instead : c.words); room.to(i < 0 ? s.name : s.body + i); } }
   function make(r) {
     const it = { id: r.id, r }; it.thread = makeThread({ slot: room.slot, coming: room.coming, press: (id) => { const c = it.r.changes.find((x) => x.id === id); if (c) go(r, c); } });
-    it.name = h('span', { class: 'thr-name' }); it.body = h('div', { class: 'thr-body' }); it.el = h('section', { class: 'thr even', 'data-work': room.id + '/' + r.id, role: 'group', tabindex: '-1' }, h('button', { type: 'button', class: 'thr-close', 'aria-label': 'Put away', title: 'Put away', onclick: () => away(it.r) }), h('div', { class: 'thr-head' }, it.name), it.thread.el, it.body);
-    it.item = { id: r.id, el: it.el, kind: 'agent', agent: r.agent, fold: false, rise: room.sides().P.rise(it.el) }; it.el.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); room.view().focus(); } }); return it;
+    it.name = h('span', { class: 'thr-name' }); it.body = h('div', { class: 'thr-body', onscroll: () => it.body.classList.toggle('down', it.body.scrollTop > 2) }); it.el = h('section', { class: 'thr even', 'data-work': room.id + '/' + r.id, role: 'group', tabindex: '-1' }, h('button', { type: 'button', class: 'thr-close', 'aria-label': 'Put away', title: 'Put away', onclick: () => away(it.r) }), it.head = h('div', { class: 'thr-head' }, it.name), it.thread.el, it.body, it.foot = h('div', { class: 'thr-foot' }));
+    it.item = { id: r.id, el: it.el, kind: 'agent', agent: r.agent, fold: false, rise: room.sides().P.rise(it.el, () => under(r.id)) }; it.el.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); room.view().focus(); } }); new ResizeObserver(() => { if (!it.fits && it.body.offsetHeight) soon(); }).observe(it.body); return it;
   }
-  const called = (r) => calledBy(r, room.title);
+  const called = (r) => calledBy(r, room.title), standsAt = (r) => stands(r) ?? room.view().state.selection.main.head;
+  /** Where several stand at one place, one of them is open: what you are asking for, or else what you opened, the change you are at, what came first. The others are a line each under it. */
+  function lines(want, cur) {
+    const by = new Map(), at = asking?.item ? [['asking', asking.item.from]] : [], first = (r) => (r.id === whole ? 0 : cur?.startsWith(r.id + '/') ? 1 : r.id === top ? 2 : r.state === 'done' ? 3 : r.state === 'running' ? 4 : 5); if (room.narrow()) return by;
+    for (const r of want.toSorted((a, b) => first(a) - first(b) || (a.id < b.id ? -1 : 1))) { const from = standsAt(r), over = at.find(([, x]) => Math.abs(x - from) < NEAR); if (over) by.set(r.id, [...over, by.size + 1]); else at.push([r.id, from]); } return by;
+  }
+  /** What stands under it: the lines of the others, and what of all of them waits for your word beside the same place. */
+  const under = (id) => { const { left } = room.sides().P.items, from = (id === 'asking' ? asking : out.get(id))?.item?.from; return [...[...out.values()].filter((it) => it.under === id).map((it) => it.el), ...left.filter((i) => i._shown && !i.rise && Math.abs(i.from - from) < NEAR).map((i) => i.el)]; };
+  /** What came back is as long as there is room for it and for what stands under it; the rest of it scrolls, and what you can do with all of it stays in sight below. */
+  function fit(it) {
+    if (!it.body.offsetHeight) { it.fits = ''; return; }       // not on the page yet: it is measured when it is
+    const room_ = Math.round(room.view().scrollDOM.getBoundingClientRect().height - 64 - under(it.id).reduce((n, e) => n + 14 + e.getBoundingClientRect().height, 0)), key = room_ + it.key; if (it.fits === key) return; it.fits = key; const { body, foot } = it, down = body.scrollTop, acts = foot.firstChild; body.classList.remove('more', 'down'); if (acts) move(body, acts, body.querySelector(':scope > .thr-further'));
+    let high = Math.max(160, room_ / (room.scale?.() || 1) - body.offsetTop), last = body.querySelector(':scope > .thr-acts'); if (body.offsetHeight > high) { if (last) { move(foot, last); high -= foot.offsetHeight; } body.style.setProperty('--high', high + 'px'); body.classList.add('more'); body.scrollTop = down; body.classList.toggle('down', down > 2); }
+  }
   function draw() {
     due = false; const view = room.view(), sides = room.sides(); if (dead || !view || !sides) return; const { P } = sides, cur = here(view.state); let changed = false;
-    const want = list.filter((r) => shown(r) && asking?.after?.id !== r.id);
+    const want = list.filter((r) => shown(r) && asking?.after?.id !== r.id), short = lines(want, cur), over = (id) => (id === 'asking' ? asking.form.name() : called(list.find((r) => r.id === id)));
     for (const [id, it] of out) if (!want.some((r) => r.id === id)) { P.items.left = P.items.left.filter((i) => i !== it.item); it.el.remove(); out.delete(id); changed = true; }
     for (const r of want) {
-      let it = out.get(r.id); if (!it) { out.set(r.id, it = make(r)); P.left.append(it.el); P.items.left.push(it.item); changed = true; } it.r = r; const at = cur?.startsWith(r.id + '/') ? cur.slice(r.id.length + 1) : null, w = Math.round(wide()), key = JSON.stringify([r.state, r.changes.map((c) => [c.id, c.state, c.suggestion]), r.pages.map((p) => [p.id, p.state, p.begins]), r.gone.map((g) => g.state), r.problem, r.say, at, w, called(r), document.documentElement.dataset.theme]);
-      if (it.key !== key) { it.key = key; const on = it.body.contains(document.activeElement) && document.activeElement.textContent; it.name.textContent = called(r); it.name.classList.toggle('long', called(r).length > 20); it.el.setAttribute('aria-label', `${name(r)}: ${r.ask}`); it.el.dataset.agent = r.agent; it.el.dataset.state = r.state; it.body.replaceChildren(...body(r, at)); if (on) ([...it.body.querySelectorAll('button')].find((b) => b.textContent === on) || it.el).focus({ preventScroll: true });
+      let it = out.get(r.id); if (!it) { out.set(r.id, it = make(r)); P.left.append(it.el); P.items.left.push(it.item); changed = true; } it.r = r; const [on_, from, nth] = short.get(r.id) || [], line = !!on_, bare = line && over(on_) === called(r); it.under = on_; it.item.under = line; it.item.order = nth || 0; const at = (whole !== r.id || entries(r).length < 2) && cur?.startsWith(r.id + '/') ? cur.slice(r.id.length + 1) : null, w = Math.round(wide()), key = JSON.stringify([line, bare, r.state, r.changes.map((c) => [c.id, c.state, c.suggestion]), r.pages.map((p) => [p.id, p.state, p.begins]), r.gone.map((g) => g.state), r.problem, r.say, at, w, called(r), document.documentElement.dataset.theme]);
+      if (it.key !== key) { it.key = key; const on = (it.body.contains(document.activeElement) || it.foot.contains(document.activeElement)) && document.activeElement.textContent, down = it.at === at && !line ? it.body.scrollTop : 0; it.at = at; it.el.classList.toggle('short', line); it.head.hidden = bare; it.name.textContent = called(r); it.name.classList.toggle('long', called(r).length > 20); it.el.setAttribute('aria-label', `${name(r)}: ${r.ask}`); it.el.dataset.agent = r.agent; it.el.dataset.state = r.state; it.body.replaceChildren(...(line ? inShort(r, name(r), () => { if (asking) close(); all(r); it.el.focus({ preventScroll: true }); }, act) : body(r, at))); it.foot.replaceChildren(); if (line) { it.fits = ''; it.body.classList.remove('more', 'down'); } it.body.scrollTop = down; if (on) ([...it.body.querySelectorAll('button')].find((b) => b.textContent === on) || it.el).focus({ preventScroll: true });
         it.thread.draw(r.thread, { name: called(r), wide: w, working: r.state === 'running', knots: r.changes.filter((c) => c.f != null && ['made', 'waiting', 'back'].includes(c.state)).map((c) => ({ id: c.id, f: c.f, state: c.state, further: !!c.beyond, here: c.id === at, label: `${c.where}${c.why ? ': ' + c.why : ''}` })) }); changed = true; }
-      const from = stands(r) ?? view.state.selection.main.head; if (it.item.from !== from) { it.item.from = from; changed = true; }
+      const stand = from ?? standsAt(r); if (it.item.from !== stand) { it.item.from = stand; changed = true; }
     }
+    if (!room.narrow()) for (const it of out.values()) if (!it.under) fit(it);
     room.worked(list.filter((r) => shown(r) && unseen(r)).length); if (changed) sides.soon(); clearTimeout(timer); if (marks().length) timer = setTimeout(been, LOOKED);
   }
   const soon = () => { if (!due) { due = true; requestAnimationFrame(draw); } };
@@ -99,9 +115,9 @@ export function makeAsked(room) {
   function back(it) { room.to(it.item.from); const there = (n) => requestAnimationFrame(() => { if (dead || asking !== it) return; it.item.el.hidden = false; room.sides()?.place(); if (!it.item.el.hidden || !n) it.form.focus(); else there(n - 1); }); there(20); }
   function begin(after = null) {
     const view = room.view(), sides = room.sides(); if (!view || !sides) return; if (asking) { if (!after) { asking.item.el.hidden = false; sides.place(); if (!asking.item.el.hidden) return asking.form.focus(); if (asking.form.typed) return back(asking); } close(); } const p = after ? { about: after.about, from: stands(after) ?? view.state.selection.main.head } : pointed(), it = asking = { after, words: !!p.words };
-    it.form = makeAsking({ api: room.api, id: room.id, about: p.about, near: p.near, after, title: after ? called(after) : room.title(p.about.n), before: after ? [] : list.filter((r) => !shown(r) || !out.has(r.id) || !inSight(out.get(r.id).el)), agents: room.agentsHere, agentName: room.agentName, store: room.store, slot: room.slot, coming: room.coming, wide, open: (id) => { close(); see(id); }, close: () => { close(); view.focus(); }, back: () => view.focus(), grown: () => sides.soon(), ready: room.save,
-      async send(body) { if (!await room.save()) throw new Error('These words are not in the archive yet.'); const { asked } = await room.api('POST', url, body); it.form.sent(); if (after) { mine.delete(after.id); shut.add(after.id); room.api('POST', `${url}/${after.id}/seen`, {}).catch(() => {}); } mine.add(asked.id); const from = it.item.from; list = [asked, ...list.filter((r) => r.id !== asked.id)]; close(); lay((l) => [...l, { place: asked.id, from, to: from }]); announce(`${name(asked)} is at work.`); load(); } });
-    it.item = { id: 'asking', el: it.form.el, kind: 'agent', agent: null, fold: false, stands: true, from: p.from, rise: sides.P.rise(it.form.el) }; sides.P.left.append(it.form.el); sides.P.items.left.push(it.item); if (p.words) lay((l) => [...l, p.words]); draw(); sides.place(); it.form.focus();
+    it.form = makeAsking({ api: room.api, id: room.id, about: p.about, near: p.near, after, title: after ? called(after) : room.title(p.about.n), before: after ? [] : list.filter((r) => !shown(r) || !out.has(r.id) || !inSight(out.get(r.id).el)), agents: room.agentsHere, agentName: room.agentName, store: room.store, slot: room.slot, coming: room.coming, wide, open: (id) => { close(); see(id); }, close: () => { close(); view.focus(); }, back: () => view.focus(), grown: () => { sides.soon(); soon(); }, ready: room.save,
+      async send(body) { if (!await room.save()) throw new Error('These words are not in the archive yet.'); const { asked } = await room.api('POST', url, body); it.form.sent(); if (after) { mine.delete(after.id); shut.add(after.id); room.api('POST', `${url}/${after.id}/seen`, {}).catch(() => {}); } mine.add(asked.id); left = top; const from = it.item.from; list = [asked, ...list.filter((r) => r.id !== asked.id)]; close(); lay((l) => [...l, { place: asked.id, from, to: from }]); announce(`${name(asked)} is at work.`); load(); } });
+    it.item = { id: 'asking', el: it.form.el, kind: 'agent', agent: null, fold: false, stands: true, from: p.from, rise: sides.P.rise(it.form.el, () => under('asking')) }; sides.P.left.append(it.form.el); sides.P.items.left.push(it.item); if (p.words) lay((l) => [...l, p.words]); draw(); sides.place(); it.form.focus();
   }
   function close() { if (!asking) return; const it = asking, { P } = room.sides(); asking = null; P.items.left = P.items.left.filter((i) => i !== it.item); it.form.destroy(); mark(); draw(); room.sides().soon(); }
 
@@ -112,7 +128,7 @@ export function makeAsked(room) {
   }
   const owed = []; async function kept() { if (!owed.length) return; const by = Map.groupBy(owed.splice(0), ([a]) => a); for (const [a, l] of by) await room.api('POST', `${url}/${a}/beside`, { only: l.map((x) => x[1]) }).catch(() => {}); room.waiting(); load(); }
 
-  const watch = ViewPlugin.fromClass(class { update(u) { if (u.docChanged && u.transactions.some((t) => t.annotation(structural))) queueMicrotask(() => { if (!dead) { mark(); soon(); } }); else if (u.docChanged || u.selectionSet || u.viewportChanged || u.geometryChanged) soon(); } });
+  const watch = ViewPlugin.fromClass(class { update(u) { if (u.selectionSet && !u.docChanged) whole = null; if (u.docChanged && u.transactions.some((t) => t.annotation(structural))) queueMicrotask(() => { if (!dead) { mark(); soon(); } }); else if (u.docChanged || u.selectionSet || u.viewportChanged || u.geometryChanged) soon(); } });
   const press = EditorView.domEventHandlers({ mousedown(e, view) { const el = !e.button && e.target.closest?.('.ed-cut'); if (!el) return false; e.preventDefault(); view.dispatch({ selection: { anchor: view.posAtDOM(el) } }); view.focus(); return true; } });
   const next = (by) => { const l = [...new Map(marks().map((x) => [x.id, x])).values()]; if (!l.length) return false; const view = room.view(), at = view.state.selection.main.head, cur = here(view.state), i = l.findIndex((x) => x.id === cur), j = i >= 0 ? i + by : by > 0 ? Math.max(0, l.findIndex((x) => x.from > at)) : l.findLastIndex((x) => x.from < at); room.to(l[(j + l.length) % l.length].from); return true; };
   const onKey = (e) => { if (!e.defaultPrevented && altKey(e) === 'n' && next(e.shiftKey ? -1 : 1)) { e.preventDefault(); e.stopPropagation(); } }; room.root.addEventListener('keydown', onKey);

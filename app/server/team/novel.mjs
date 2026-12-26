@@ -5,12 +5,12 @@ import fs from 'node:fs/promises';
 import { atomicWriteJson, moveToTrash, safeResolve } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
 import { getDraft } from '../manuscripts/draft.mjs';
-import { assertManuscriptId, formatChapterId, manuscriptDir, manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
+import { assertManuscriptId, formatChapterId, formatChapterKey, manuscriptDir, manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
 import { filterOutboundItems } from '../memory/privacy.mjs';
 import { listNotes, validateRelPath } from '../notes/store.mjs';
 import { castFor } from '../people/index.mjs';
 import { keyOf } from '../people/cast.mjs';
-import { cutBy, takesOut } from './hand.mjs';
+import { cutBy, plain, takesOut } from './hand.mjs';
 
 const filePath = (archiveDir, id) => safeResolve(manuscriptDir(archiveDir, id), 'belongs.json');
 const under = (path, folder) => path.toLowerCase().startsWith(folder.toLowerCase() + '/');
@@ -44,12 +44,42 @@ export async function sayNovel(archiveDir, id, body) {
   return novelOf(archiveDir, id);
 }
 
+/** Where a path is once `from` is called `to`: that itself, or something under it. */
+export const renamed = (path, from, to) => (path.toLowerCase() === from.toLowerCase() ? to : under(path, from) ? to + path.slice(from.length) : path);
+/** A folder that belongs to the novel has another name: it still belongs to it, also when you had never said so. */
+export async function folderRenamed(archiveDir, id, from, to) {
+  await withManuscriptLock(archiveDir, id, async () => {
+    const file = filePath(archiveDir, id); let said = null; try { said = JSON.parse(await fs.readFile(file, 'utf8')); } catch (e) { if (e.code !== 'ENOENT') return; }
+    if (!said) { const { title } = await metaOf(archiveDir, id); if (/\.md$/i.test(from) || keyOf(nameOf(from)) !== keyOf(title || '') || (await novelOf(archiveDir, id)).folders.length) return; return atomicWriteJson(file, { folders: [to], showFirst: false }); }
+    if (!Array.isArray(said.folders)) return; const folders = said.folders.map((f) => (typeof f === 'string' ? renamed(f, from, to) : f)); if (folders.some((f, i) => f !== said.folders[i])) await atomicWriteJson(file, { ...said, folders });
+  });
+}
+
 /** The novel a note belongs to: { novel } or, when that cannot be told, { among: [{ id, title }] } to choose from once. */
 export async function novelOfNote(archiveDir, path) {
   const rel = validateRelPath(path), notes = await everyNote(archiveDir), all = [];
   for (const e of await fs.readdir(safeResolve(archiveDir, 'manuscripts'), { withFileTypes: true }).catch(() => [])) if (e.isDirectory()) try { all.push(await novelOf(archiveDir, e.name, notes)); } catch { /* no manuscript */ }
   const deep = (n) => Math.max(0, ...n.folders.filter((f) => under(rel, f)).map((f) => f.length)), its = all.filter(deep).sort((a, b) => deep(b) - deep(a));
   return its.length && !(its[1] && deep(its[1]) === deep(its[0])) ? { novel: its[0] } : { among: (its.length ? its : all).map(({ id, title }) => ({ id, title })) };
+}
+
+// ---- who is meant ----
+const wordsOf = (s) => keyOf(s).split(/\s+/).filter(Boolean), alike = (a, b) => { const x = wordsOf(a), y = wordsOf(b); return x.length && y.length && (x.every((w) => y.includes(w)) || y.every((w) => x.includes(w))); };
+const at = (s, text) => { const l = []; for (let i = text.indexOf(s); i >= 0; i = text.indexOf(s, i + 1)) if (!/[\p{L}\p{N}]/u.test((text[i - 1] || '') + (text[i + s.length] || ''))) l.push(i); return l; }, daily = (word, texts) => [...texts.values()].some((t) => whole(word.toLowerCase(), t));
+const LITTLE = /^(?:of|the|and|de|del|della|der|den|di|da|du|la|le|van|von|zu|al|el|bin|ibn|y)$/, isName = (s) => s.split(/\s+/).every((w) => /^\p{Lu}/u.test(w) || LITTLE.test(w));
+/** Somebody or a place in the draft by this name, and by the parts of it that are nobody else's and no word of every day: Ada Quarrie is there as Ada too. texts: Map(n -> text). */
+export function lineOf(cast, called, texts = null) {
+  if (!called) return null; const is = cast.lines.find((l) => [l.name, ...l.also].some((s) => keyOf(s) === keyOf(called))), line = is || cast.lines.find((l) => alike(l.name, called)) || null; if (is || !texts) return line;
+  const others = new Set(cast.lines.filter((l) => l !== line).flatMap((l) => [l.name, ...l.also].flatMap(partsOf))), parts = partsOf(called).filter((w) => !others.has(w) && !daily(w, texts)), places = {}; if (!parts.length) return line;
+  for (const [n, text] of texts) { const l = [...(line?.at[n] || []), ...parts.flatMap((w) => at(w, text))].sort((a, b) => a - b).filter((x, i, all) => !i || x - all[i - 1] > called.length); if (l.length) places[n] = l; }
+  return Object.keys(places).length ? { kind: 'people', ...line, name: called, also: [...new Set([line?.name, ...(line?.also || []), ...parts])].filter(Boolean), at: places } : line;
+}
+/** Whom one name in the text means, by the name of their page: that one, or the only one it is a part of. Without pages, the only one in the draft. */
+function nameFor(said, { cast, notes: all, texts }) {
+  const notes = all.filter((n) => n.open);      // the name of a page that no agent may read goes to none
+  const word = said.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '').replace(/[’']s$/, ''), own = word && notes.find((n) => [n.title, ...n.also].some((s) => keyOf(s) === keyOf(word))); if (own) return own.title; if (partsOf(word)[0] !== word) return null;
+  for (const names of [notes.map((n) => [n.title, ...n.also].filter(isName)), cast.lines.filter((l) => l.kind !== 'threads').map((l) => [l.name, ...l.also])]) { const its = names.filter((l) => l.flatMap(partsOf).includes(word)); if (its.length) return its.length === 1 && !daily(word, texts) ? its[0][0] : null; }
+  return null;
 }
 
 /**
@@ -62,12 +92,11 @@ export async function reachOf(archiveDir, novel, about) {
   const open = new Set(allowed.map((x) => x.ref)), chapters = draft.manuscript.chapters.map((c) => ({ n: c.n, ref: formatChapterId(novel.id, c.n), title: c.title || '', summary: c.summary || '', words: c.words, open: open.has(formatChapterId(novel.id, c.n)) }));
   const its = notes.filter((n) => inFolders(n.path, novel.folders)).map((n) => ({ path: n.path, title: n.title || nameOf(n.path).replace(/\.md$/i, ''), also: n.aliases || [], words: n.words, open: n.allowAgents }));
   const page = about.path && its.find((n) => n.path.toLowerCase() === about.path.toLowerCase()), called = about.name || page?.title || '';
-  const words = (s) => keyOf(s).split(/\s+/).filter(Boolean), alike = (a, b) => { const x = words(a), y = words(b); return x.length && y.length && (x.every((w) => y.includes(w)) || y.every((w) => x.includes(w))); };
-  const line = called && (cast.lines.find((l) => [l.name, ...l.also].some((s) => keyOf(s) === keyOf(called))) || cast.lines.find((l) => alike(l.name, called)));
+  const texts = new Map(draft.manuscript.chapters.map((c) => [c.n, plain(draft.texts[formatChapterKey(c.n)]?.text || '')])), line = lineOf(cast, called, texts);
   const own = page || (called && (its.find((n) => [n.title, ...n.also].some((s) => keyOf(s) === keyOf(called))) || its.find((n) => alike(n.title, called)))) || null;
   const thread = threadOf(cast, line, about);
   const where = line ? Object.keys(line.at).map(Number).sort((a, b) => a - b).filter((n) => chapters.some((c) => c.n === n && c.open)) : [];
-  return { draft, cast, thread, chapters, notes: its, name: line?.name || about.name || null, names: [about.name, line?.name, ...(line?.also || []), ...(called && own ? [own.title, ...own.also] : [])].filter(Boolean), page: own?.open ? own.path : null, where: about.n && !where.includes(about.n) ? [about.n, ...where] : where };
+  return { draft, cast, texts, thread, chapters, notes: its, name: line?.name || about.name || null, names: [about.name, line?.name, ...(line?.also || []), ...(called && own ? [own.title, ...own.also] : [])].filter(Boolean), page: own?.open ? own.path : null, where: about.n && !where.includes(about.n) ? [about.n, ...where] : where };
 }
 
 // ---- what goes further than you asked ----
@@ -103,9 +132,10 @@ export function threadOf(cast, line, about) {
 }
 
 /** What you may have meant, the likeliest first: [{ kind: name | words | chapter | note | novel, title, about }]. near: the paragraph you are in. */
-export function couldBe({ cast, chapters }, novel, about, near = '') {
-  const said = about.part?.words.trim() || '', named = (l, text) => [l.name, ...l.also].some((s) => { const i = text.indexOf(s); return i >= 0 && !/[\p{L}\p{N}]/u.test((text[i - 1] || '') + (text[i + s.length] || '')); }), is = (l, text) => [l.name, ...l.also].some((s) => keyOf(s) === keyOf(text)), exact = cast.lines.filter((l) => is(l, said)), page = about.path?.split('/').at(-1).replace(/\.md$/i, '');
-  const much = (l) => Object.values(l.at).reduce((n, x) => n + x.length, 0), people = (text) => cast.lines.filter((l) => l.kind !== 'threads' && !exact.includes(l) && !(page && is(l, page)) && text && named(l, text)).sort((a, b) => much(b) - much(a)), names = [...exact, ...new Set([...people(said), ...people(near)])].slice(0, 4).map((l) => ({ kind: 'name', title: l.name, about: { ...about, name: l.name } }));
+export function couldBe(reach, novel, about, near = '') {
+  const { cast, chapters } = reach;
+  const said = about.part?.words.trim() || '', named = (l, text) => [l.name, ...l.also].some((s) => { const i = text.indexOf(s); return i >= 0 && !/[\p{L}\p{N}]/u.test((text[i - 1] || '') + (text[i + s.length] || '')); }), is = (l, text) => [l.name, ...l.also].some((s) => keyOf(s) === keyOf(text)), meant = said && nameFor(said, reach), exact = meant ? [{ name: meant }] : cast.lines.filter((l) => is(l, said)), page = about.path?.split('/').at(-1).replace(/\.md$/i, '');
+  const much = (l) => Object.values(l.at).reduce((n, x) => n + x.length, 0), people = (text) => cast.lines.filter((l) => l.kind !== 'threads' && !(page && is(l, page)) && text && named(l, text)).sort((a, b) => much(b) - much(a)).map((l) => nameFor(l.name, reach) || l.name), names = [...new Set([...exact.map((l) => l.name), ...people(said), ...people(near)])].slice(0, 4).map((name) => ({ kind: 'name', title: name, about: { ...about, name } }));
   const { name: _, ...bare } = about, words = about.part && !exact.length ? [{ kind: 'words', title: short(said, 60), about: bare }] : [], c = chapters.find((x) => x.n === about.n), chapter = c ? [{ kind: 'chapter', title: c.title || `Chapter ${chapters.indexOf(c) + 1}`, about: { n: c.n } }] : page ? [{ kind: 'note', title: page, about: { path: about.path } }] : [];
   return [...(exact.length ? names : [...words, ...(words.length ? names : [])]), ...chapter, ...(exact.length || words.length ? [] : names), { kind: 'novel', title: novel.title, about: {} }];
 }

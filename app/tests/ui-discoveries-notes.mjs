@@ -208,8 +208,8 @@ try {
       second = page.locator('.pick').nth(1);
     await first.waitFor();
     must(
-      (await first.getByRole('radio').allInnerTexts()).join('|') === ['All you wrote', 'Your notes', 'Essays', 'Reading'].join('|'),
-      `offered: ${await first.getByRole('radio').allInnerTexts()}`,
+      (await first.getByRole('radio').allTextContents()).join('|') === ['All you wrote', 'Your notes', 'Essays', 'Reading'].join('|'),
+      `offered: ${await first.getByRole('radio').allTextContents()}`,
     );
     await page.click('.th-acts [aria-haspopup=menu]');
     await page.waitForSelector('.mind-menu');
@@ -345,7 +345,7 @@ try {
   });
 
   await runner.check('coming back from your notes, what you changed there is seen here', async () => {
-    const offered = () => page.locator('.pick').nth(0).getByRole('radio').allInnerTexts();
+    const offered = () => page.locator('.pick').nth(0).getByRole('radio').allTextContents();
     const away = async () => {
       await page.evaluate(() => (location.hash = '#library'));
       await page.waitForFunction(() => document.documentElement.dataset.surface === 'library');

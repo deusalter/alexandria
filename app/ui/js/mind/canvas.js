@@ -6,7 +6,7 @@ import { h } from '../dom.js';
 import { arrow, openMenu } from '../menu.js';
 import { toast } from '../pieces.js';
 import { go } from '../router.js';
-import { awaits, extractBlockSlice, extractHeadingSlice, onlyShown, parseEmbedTarget } from './embed.js';
+import { awaits, extractBlockSlice, extractHeadingSlice, onlyShown, parseEmbedTarget, pictureIn, placeAfter, spotAt } from './embed.js';
 import { ask, asRead, b, isNote, startMoving, stem, throwAway, toFolder, toNote } from './folders.js';
 import { keeps } from './keeping.js';
 import { blocksOf, draw, opensPage } from './markdown.js';
@@ -300,10 +300,10 @@ export function makeReadOnlyCtx(P, currentPath, picture) {
             if (!rawTarget) return;
             e.preventDefault();
             e.stopPropagation();
-            ask('/api/notes/resolve', { target: rawTarget, from: currentPath || '' })
+            ask('/api/notes/resolve', { target, from: currentPath || '' })
               .then(res => {
                 const resolved = res && res.resolvedPath;
-                if (resolved) go(toNote(resolved) + hash);
+                if (resolved) go(toNote(resolved) + spotAt(placeAfter(target, resolved)));
                 else if (res?.chapter) go('#studio/' + res.chapter.id); // what you link to is in the Studio now
                 else go(toNote(fallbackPath) + hash);
               })
@@ -332,8 +332,8 @@ export function makeReadOnlyCtx(P, currentPath, picture) {
         : ctx.link(plain(href.trim()), kids.map(k => k.textContent ?? k).join('')),
     // A picture is shown; anything else is named, and leads there.
     embed: (target, alt) => {
-      const it = parseEmbedTarget(target, alt), file = plain(it.filePart), name = it.alt || plain(it.targetPart);
-      if (web(it.targetPart) || !PICTURE.test(file)) return ctx.address(it.targetPart, [name]);
+      const it = parseEmbedTarget(target, alt), file = pictureIn(it), name = it.alt || plain(it.targetPart);
+      if (web(it.targetPart) || !file) return ctx.address(it.targetPart, [name]);
       const waits = now => awaits(ctx.link(file, name), file, currentPath, shown, now),
         shown = x => {
           const pic = picture(x.resolvedPath, { alt: it.alt, class: 'cv-img', width: it.width, height: it.height });

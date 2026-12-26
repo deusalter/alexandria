@@ -3,7 +3,7 @@
 // as what was written on it; the way to a day, by mouse and by keyboard, is as good as along the plain strip.
 import fs from 'node:fs';
 import path from 'node:path';
-import { authenticateContext, createRunner, createSampleEpub, launchBrowser, startRealServer, waitForCondition } from './ui-harness.mjs';
+import { authenticateContext, createRunner, createSampleEpub, launchBrowser, startRealServer, waitForCondition, waitInPage } from './ui-harness.mjs';
 
 const runner = createRunner(), same = (a, b, what) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: ${JSON.stringify(a)}, not ${JSON.stringify(b)}`); }, must = (ok, what) => { if (!ok) throw new Error(what); };
 const page_ = '/ui/index.html?theme=proof&light=day&nohint#human-memory'; let srv = null, many = null, browser = null;
@@ -42,7 +42,7 @@ try {
   await runner.check('a day you go on writing on has a dot for all of it, not for the paragraph you are in', async () => {
     const size = (date) => page.evaluate((d) => { for (const b of document.querySelectorAll('.p-screen')) for (const x of b.dots) if (x.day && (d ? x.date === d : x.day.row.matches('.today'))) return [x.day.you, x.you]; return [0, 0]; }, date);
     const older = '2015-03-08', far = await size(older); // it was the larger until today was written
-    await page.waitForFunction(async () => (await import('/ui/js/archive.js')).A.memories.some((m) => m.text?.join().includes('It is there.')));
+    await waitInPage(page, async () => (await import('/ui/js/archive.js')).A.memories.some((m) => m.text?.join().includes('It is there.')));
     for (const date of [null, older]) {
       await page.goto('about:blank'); await page.goto(srv.baseUrl + page_ + (date ? '/h-' + date : '')); await page.waitForSelector('.p-days'); const was = await size(date);
       if (date) await page.locator(`.db-day[data-date="${date}"] .sheet p`).click(); await page.locator(`.db-day${date ? `[data-date="${date}"]` : '.today'} .sheet textarea`).waitFor();
