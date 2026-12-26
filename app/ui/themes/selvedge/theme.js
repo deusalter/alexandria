@@ -413,6 +413,7 @@ kit.registerTheme({
 
     // In Notes the sheet is a cloth, and has the edge of its folder (band.js).
     if (ctx.surface === 'human-memory') edge(main);
+    if (ctx.surface === 'human-memory' && main.querySelector('.nts.days > .nt-side')) import('./hanging.js').then((m) => m.hangDays(main, tintRgb, isNight), () => {}); // and the days beside it are another
     if (ctx.surface === 'reader' || ctx.surface === 'studio') contents(main);
 
     const cited = ctx.surface === 'sources' && main.querySelector('.page.sources > .pp-list'); if (cited) aged(cited);

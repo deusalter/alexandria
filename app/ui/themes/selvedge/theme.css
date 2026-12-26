@@ -855,6 +855,12 @@ html[data-theme=selvedge] .nts .nt-leaf::before, html[data-theme=selvedge] .nts 
 html[data-theme=selvedge] .nts .nt-leaf::after { inset-inline: auto 0; width: calc(var(--sv-edge) * .16); background-position: 100% 0; }
 @media print { html[data-theme=selvedge] .nts .nt-leaf { background-image: none; } html[data-theme=selvedge] .nts .nt-leaf::before, html[data-theme=selvedge] .nts .nt-leaf::after { display: none; } }
 @media (max-width: 62.5em) { html[data-theme=selvedge] .nts .nt-leaf { --sv-edge: calc(9 * var(--u)); } }
+/* The days beside it are a cloth too, hung from the line under the head of the page (hanging.js); those in sight are woven in marigold, each over its own line. In forced colours they are the plain lines. */
+.sv-days { display: none; }
+@media not (forced-colors: active) {
+  html[data-theme=selvedge] .sv-days:not([hidden]) { display: block; position: absolute; left: 0; top: 0; pointer-events: none; }
+  html[data-theme=selvedge] .fe.sv-woven-days i { position: relative; background: none; opacity: 1; } html[data-theme=selvedge] .fe.sv-woven-days i.on::before { content: ""; position: absolute; inset: -1px 0 auto; height: 3px; background: var(--sv-seen) 0 0 / 12px 12px; }
+}
 
 /* ── Discoveries: knotted ribbon cards & status glyphs ───────────────────── */
 html[data-theme=selvedge] .disc-list {
