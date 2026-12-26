@@ -86,6 +86,9 @@ const inside = () => [
   ...(state.route?.surface === 'studio' ? [] : A.manuscripts.map(m => ['Export', m.title, '#export/' + m.id])),
 ].map(([name, under, to, also = '']) => ({ group: 'do', name, under, run: () => (typeof to === 'string' ? go(to) : to()), text: [], folded: fold(name + ' ' + also), within: fold(under) }));
 
+/** Whether words mean a part of a place by its name and the name of the place together. "The" is no name of either. */
+const inPlace = (x, loose) => { const some = x.within ? loose.filter(t => !isSmall(t.s)) : [], own = some.filter(t => seek(x.folded, t) >= 0); return own.length > 0 && own.length < some.length && holds(x.folded + ' \n ' + x.within, loose); };
+
 /* Chapters, notes, and the words in books, are too many for the page to hold: the server finds them, the best passage of
    each chapter. They come a moment after the rest, and the last forty are kept while the archive stays as it is. */
 const FIRST_PART = 60, PART = 200, asked = new Map(); let wanted = false, asking = 0, late = null, inflight = null, inflightMore = null, sofar = null; // wanted: Enter was pressed before they came. sofar: what is here while the rest is on its way
@@ -101,7 +104,7 @@ const asTyped = new Set(); // words you have asked for as they are, though hardl
 /** Whether something the page holds is called your words, or says them: then no others are looked for. */
 function onPage(words) {
   const terms = termsOf(words), loose = terms.map(t => ({ ...t, whole: false }));
-  return [...(things ||= gather()), ...studies(), ...doable(), ...inside()].some(x => holds(x.within ? x.folded + ' \n ' + x.within : x.folded, loose) || (!x.quiet && x.inside?.some(p => holds(p, terms))));
+  return [...(things ||= gather()), ...studies(), ...doable(), ...inside()].some(x => holds(x.folded, loose) || inPlace(x, loose) || (!x.quiet && x.inside?.some(p => holds(p, terms))));
 }
 async function chapters(words, signal) {
   const terms = termsOf(words).map(t => ({ ...t, whole: false })), telling = terms.filter(t => !COMMON.has(t.s)), tells = telling.length ? telling : terms, { texts } = await api('GET', '/api/texts?limit=100&q=' + encodeURIComponent(terms.map(t => t.s).join(' ')), null, signal ? { signal } : {});
@@ -226,7 +229,7 @@ function find(typed) {
   for (const x of [...things, ...studies(), ...doable(), ...inside()]) {
     if (nth && x.nth === nth) { hits[x.group].push({ ...x, under: joined(['Chapter ' + nth, x.under]), rank: -1 }); continue; }
     if (holds(x.folded, loose)) { hits[x.group].push({ ...x, rank: nameRank(x.folded, loose) }); continue; }
-    if (x.within && loose.some(t => seek(x.folded, t) >= 0) && holds(x.folded + ' \n ' + x.within, loose)) { hits[x.group].push({ ...x, rank: 1 }); continue; }
+    if (inPlace(x, loose)) { hits[x.group].push({ ...x, rank: 1 }); continue; }
     let { at: i, how = HOW.apart } = x.quiet || !x.inside ? { at: -1 } : saysIt(x.inside, terms), all = x.inside?.[i];
     if (i < 0 && x.yours && holds(all = x.whole ??= x.inside.join(' \n '), terms)) i = x.inside.findIndex(p => terms.some(t => !COMMON.has(t.s) && seek(p, t) >= 0)); // some of it in your note, some in the words beside it
     if (i >= 0) hits[x.group].push({ ...x, line: x.text[i], from: i, rank: 2 + how / 8, longer: how >= HOW.rowGrows && outgrown(all, terms), ...(i < x.yours && { you: true, under: joined(['Your note', x.under]) }), ...(i >= x.own && { you: false, agent: null, by: x.agent }) }); // yours: how many of its paragraphs are your note. own: how many are no book's
@@ -586,7 +589,7 @@ function showIt(x, failed) {
 // How far you are in a book is asked when it is shown and when it is opened, not when the list was made: you may have read on since.
 function open(x) {
   if (!x) return;
-  if (x.more) { only = x.more; chosen = 0; look(); field.focus(); return; }
+  if (x.more) { only = x.more; asks = true; chosen = 0; look(); field.focus(); return; }
   const was = from, at = location.hash;
   const lost = () => { const a = document.activeElement; return !a || a === document.body || a.id === 'main'; };
   searchFor(false, true);
