@@ -64,12 +64,15 @@ let hlSummary = noHighlights();
 let hlDirty = false;
 let away = [];            // [{ name, count, books }], the folders that are not there now, how many wait for each, and whether all are books
 let line = null;          // draws the line above the shelf, while there is one
+let ten = [], stopTen = null; // the titles of the ten classics still to come, which do not pass through the queue
 const active = () => [...queue.values()].filter(x => x.state === 'waiting' || x.state === 'reading');
 const toSend = () => (onWay && !active().some(x => x.filename === onWay.file.name) ? [onWay, ...sending] : sending);
 const waiting = () => active().length + toSend().length;
 const asked = () => [...queue.values()].filter(x => x.state === 'same' || x.state === 'failed');
 let told = new Set();     // those you were told of, or found here when the app was opened: the line above the shelf has them, and nobody says it again
 const tell = () => { if (line) line(); };
+/** Has the line above the shelf count these of the ten classics too. Its Stop calls stops. */
+export function addingTen(titles, stops) { ten = titles; stopTen = stops; tell(); }
 const allAway = () => away.reduce((sum, x) => sum + x.count, 0);
 /** The name of a folder, short enough to stand in a line: of a long one, how it begins and how it ends. */
 function named(name, most) { const all = [...name]; return `“${all.length > most ? all.slice(0, most - 13).join('').trimEnd() + '…' + all.slice(-12).join('').trimStart() : name}”`; }
@@ -166,12 +169,12 @@ function highlightsLine(h) {
 }
 let again = { moved: 0, waiting: 0, works: [] }; // your marks, on books that were read in again
 const marksLine = m => [m.moved && `${count(m.moved, 'mark')} moved to ${m.moved === 1 ? 'its' : 'their'} words.`, m.waiting && (m.waiting === 1 ? '1 mark waits for its place.' : `${count(m.waiting, 'mark')} wait for their place.`)].filter(Boolean).join(' ');
-/** Your marks on these books go back to where they were ('back'), or to their words once more ('on'). */
+/** Your marks on these books go back to where they were ('back'), or to their words once more ('on'). False if they could not. */
 export async function marksGo(works, go) {
   try {
     for (const id of works) await api('POST', `/api/works/${encodeURIComponent(id)}/marks`, { go });
-    await refresh(); if (state.route.surface === 'library') redraw(); if (go === 'back') toast('Where they were.', 12000, { label: 'Undo', run: () => marksGo(works, 'on') });
-  } catch (e) { toast(e.message, 6000); }
+    await refresh(); if (state.route.surface === 'library') redraw(); if (go === 'back') toast('Where they were.', 12000, { label: 'Undo', run: () => marksGo(works, 'on') }); return true;
+  } catch (e) { toast(e.message, 6000); return false; }
 }
 /** When nothing is left to wait for: say so to someone who is elsewhere, and stop listening. */
 function settle() {
@@ -235,7 +238,7 @@ export async function addUrl(rawUrl) {
     settle();
   }
 }
-function stop() { stops += 1; sending = []; api('POST', '/api/import/cancel-all', { includeReading: true, dismiss: true }).catch(e => toast(e.message)); tell(); }
+function stop() { stops += 1; stopTen?.(); if (!waiting()) return; sending = []; api('POST', '/api/import/cancel-all', { includeReading: true, dismiss: true }).catch(e => toast(e.message)); tell(); }
 async function act(item, action) {
   told.delete(item.id); // tried once more, it is said once more
   if (item.file) { queue.delete(item.id); if (action === 'retry') add([item]); tell(); return; } // it never reached the server
@@ -289,7 +292,6 @@ export function addFrom(onUrl) {
   const ten = () => (state.route?.surface === 'library' && state.route.arg !== 'classics' ? [{ label: 'Ten classics', act: () => go('#library/classics') }] : []), gap = SOURCES.indexOf(null);
   const open = () => openMenu(word, [...SOURCES.slice(0, gap), ...ten(), ...SOURCES.slice(gap), null, { label: 'A web page', act: () => onUrl(word) }], { label: 'Add from' });
   word.addEventListener('click', open);
-  word.addEventListener('keydown', e => { if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); open(); } });
   return word;
 }
 /** Marks of yours whose words stand twice now, or nowhere, since their book was read in again. */
@@ -445,9 +447,9 @@ export function addingLine() {
   function turn(on) { open = on; if (on && closeUrl) closeUrl(); draw(); if (on) (list.querySelector('.word') || list).focus({ preventScroll: true }); }
   const outside = e => { if (open && !root.contains(e.target)) turn(false); };
   function draw() {
-    const at = document.activeElement, inside = root.contains(at), left = waiting(), ask = asked(), all = [...ask, ...active(), ...toSend().map((x, i) => ({ id: 'to-send-' + i + x.file.name, filename: x.file.name, state: 'waiting' }))];
+    const at = document.activeElement, inside = root.contains(at), left = waiting() + ten.length, ask = asked(), all = [...ask, ...active(), ...toSend().map((x, i) => ({ id: 'to-send-' + i + x.file.name, filename: x.file.name, state: 'waiting' })), ...ten.map((title, i) => ({ id: 'ten-' + title, filename: title, state: i ? 'waiting' : 'reading' }))];
     root.hidden = !left && !ask.length; if (root.hidden) open = false;
-    const gone = left ? awaited() : ''; root.classList.toggle('away', !!gone); word.title = !gone || away.every(x => gone.includes(x.name)) ? '' : away.map(x => x.name).join('\n');
+    const gone = left && !ten.length ? awaited() : ''; root.classList.toggle('away', !!gone); word.title = !gone || away.every(x => gone.includes(x.name)) ? '' : away.map(x => x.name).join('\n');
     word.textContent = gone ? gone : left > 1 ? `Adding, ${left.toLocaleString()} left` : left ? 'Adding…' : `${ask.length.toLocaleString()} not added`;
     halt.hidden = !left; word.setAttribute('aria-expanded', String(open)); list.hidden = !open;
     const held = list.contains(at) && at !== list;

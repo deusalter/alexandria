@@ -1,19 +1,18 @@
-/* Settings: the parts at the left, one of them open. */
-.page.settings { display: grid; grid-template-columns: calc(208 * var(--u)) minmax(0, 1fr); gap: var(--s-6); height: 100%; padding: var(--s-5) var(--edge) 0; box-sizing: border-box; font-family: var(--f-label); color: var(--ground-ink); }
+/* Settings: the parts at the left as a page of contents, one of them open. */
+.page.settings { --names: calc(268 * var(--u)); display: grid; grid-template-columns: calc(212 * var(--u)) minmax(0, 1fr); gap: var(--s-6); height: 100%; padding: var(--s-5) var(--edge) 0; box-sizing: border-box; font-family: var(--f-label); color: var(--ground-ink); }
 .set-nav { display: flex; flex-direction: column; margin-left: calc(var(--s-3) * -1); }
-.set-nav a { height: var(--row-h); display: flex; align-items: center; padding: 0 var(--s-3); text-decoration: none; font-style: var(--bar-style, normal); }
-.set-nav a:hover { background: var(--wash-1); }
-.set-nav a.on { background: var(--wash-2); box-shadow: inset calc(3 * var(--u)) 0 0 var(--accent); }
+.set-nav a { position: relative; height: calc(58 * var(--u)); display: flex; align-items: center; padding: 0 var(--s-3); text-decoration: none; font: var(--title-style) var(--title-weight) var(--t-6)/1 var(--f-display); letter-spacing: -.015em; color: var(--ground-soft); transition: color var(--m-1); }
+.set-nav a:hover, .set-nav a.on { color: var(--ground-ink); }
+.set-nav svg { position: absolute; left: var(--s-3); right: var(--s-3); bottom: calc(-9 * var(--u)); height: calc(18 * var(--u)); width: calc(100% - 2 * var(--s-3)); overflow: visible; color: var(--accent); pointer-events: none; }
 .set-part { padding-bottom: var(--s-6); } .page.settings > .scroller { margin-right: calc(var(--s-5) * -1); padding-right: var(--s-5); } /* its bar stands in the margin of the page, clear of the words */
 .set-soft { color: var(--ground-soft); } .set-path { font-family: var(--f-mono); font-size: var(--t-2); overflow-wrap: anywhere; }
-.set-line { display: grid; grid-template-columns: calc(180 * var(--u)) minmax(0, 1fr); align-items: center; min-height: calc(52 * var(--u)); }
-.set-line + .set-line { border-top: 1px solid var(--rule); }
-.set-name { color: var(--ground-soft); } .set-what { display: flex; align-items: center; gap: var(--s-4); }
-.set-agent { min-height: calc(84 * var(--u)); } .set-agent .set-name { font-size: var(--t-4); }
+.set-line { display: grid; grid-template-columns: var(--names) minmax(0, 1fr); align-items: center; min-height: calc(60 * var(--u)); }
+.set-name { font: var(--title-style) var(--title-weight) var(--t-5)/var(--l-5) var(--f-display); text-wrap: balance; padding-right: var(--s-3); } .set-what { display: flex; align-items: center; gap: var(--s-4); }
+.set-agent { min-height: calc(84 * var(--u)); } .set-agent .set-name { font-style: normal; font-weight: 400; }
 .set-agent .voice[data-agent=claude] { color: var(--v-claude, var(--p-claude)); font-family: var(--f-claude); }
 .set-agent .voice[data-agent=codex] { color: var(--v-codex, var(--p-codex)); font-family: var(--f-codex); }
 .set-agent .voice[data-agent=antigravity] { color: var(--v-antigravity, var(--p-antigravity)); font-family: var(--f-antigravity); }
-.set-title { margin: 0; font: var(--title-style) var(--title-weight) var(--t-7)/var(--l-7) var(--f-display); letter-spacing: -.02em; }
+.set-about { container-type: inline-size; } .set-title { margin: 0; font: var(--title-style) var(--title-weight) min(calc(156 * var(--u)), 17cqi)/1.12 var(--f-display); letter-spacing: -.02em; }
 .set-title + .set-lines, .looks + .set-lines { margin-top: var(--s-4); }
 
 /* The themes stand side by side like books; the one that is on is open. */
@@ -26,18 +25,17 @@
 .look-words.verse > span { padding-inline-start: 1.5em; text-indent: -1.5em; } /* a verse that turns over is still one */
 .look[aria-checked=true] .look-name { display: none; } .look[aria-checked=true] .look-in { display: block; }
 
-.set-sheet { columns: 4 calc(224 * var(--u)); column-gap: var(--s-6); }
+.set-sheet { --keys: calc(96 * var(--u)); columns: 4 calc(248 * var(--u)); column-gap: var(--s-5); }
 .set-lines + .set-sheet { margin-top: var(--s-5); }
-.set-sheet section { break-inside: avoid; padding-bottom: var(--s-5); } .set-sheet h2 { margin: 0; font: inherit; font-size: var(--t-2); color: var(--ground-soft); padding-bottom: var(--s-1); }
-.set-sheet dl { margin: 0; } .set-sheet dl > div { display: flex; justify-content: space-between; align-items: center; gap: var(--s-4); min-height: calc(34 * var(--u)); padding: calc(3 * var(--u)) 0; box-sizing: border-box; } .set-sheet dl > div + div { border-top: 1px solid var(--rule); }
-.set-sheet dd { margin: 0; color: var(--ground-soft); font-size: var(--t-2); white-space: pre; }
-@media (max-width: 1099px) { .page.settings { grid-template-columns: calc(148 * var(--u)) minmax(0, 1fr); gap: var(--s-5); } .set-line { grid-template-columns: calc(120 * var(--u)) minmax(0, 1fr); column-gap: var(--s-3); } }
+.set-sheet section { break-inside: avoid; padding-bottom: var(--s-5); } .set-sheet h2 { margin: 0; font: var(--title-style) var(--title-weight) var(--t-5)/var(--l-5) var(--f-display); padding: 0 0 var(--s-1) calc(var(--keys) + var(--s-3)); }
+.set-sheet dl { margin: 0; } /* The key stands before what it does, as a letter you can spot. */
+.set-sheet dl > div { display: grid; grid-template-columns: var(--keys) minmax(0, 1fr); align-items: baseline; column-gap: var(--s-3); line-height: calc(34 * var(--u)); white-space: pre; } /* one line each: a long one ends in the gap */
+.set-sheet dd { order: -1; margin: 0; justify-self: end; color: var(--accent-ink, var(--accent)); font-size: var(--t-2); } .set-sheet dd i { font-style: inherit; } .set-sheet dd i ~ i { margin-left: .7em; } /* one key, or another */ .set-sheet dd.one { font: var(--title-style) var(--title-weight) var(--t-5)/0 var(--f-display); } /* the letter does not push its row apart */
+@media (max-width: 1099px) { .page.settings { --names: calc(196 * var(--u)); grid-template-columns: calc(148 * var(--u)) minmax(0, 1fr); gap: var(--s-5); } .set-nav a { font-size: var(--t-5); height: var(--row-h); } .set-line { column-gap: var(--s-3); } .set-name { font-size: var(--t-4); line-height: var(--l-4); } }
 /* In a small window the parts stand in a row above, and what is open has the whole width. */
 @media (max-width: 899px) {
-  .page.settings { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); gap: var(--s-4); padding-top: var(--s-3); }
-  .set-nav { flex-direction: row; } .set-nav a { position: relative; height: var(--control-h); }
-  .set-nav a.on { background: none; box-shadow: none; } .set-nav a.on::after { content: ""; position: absolute; inset: auto var(--s-3) calc(2 * var(--u)); height: calc(2 * var(--u)); background: var(--accent); }
-  .set-line, .set-agents .set-line { grid-template-columns: calc(144 * var(--u)) minmax(0, 1fr); }
+  .page.settings { --names: calc(160 * var(--u)); grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); gap: var(--s-4); padding-top: var(--s-3); }
+  .set-nav { flex-direction: row; } .set-nav a { height: var(--control-h); font-size: var(--t-4); }
   .look-in { padding: var(--s-4) var(--s-3); } .look-in b { font-size: var(--t-5); }
 }
 .set-line[hidden] { display: none; } .set-removed { flex: 1; } .set-removed > div { display: flex; justify-content: space-between; align-items: center; gap: var(--s-4); min-height: var(--row-h); }
@@ -50,16 +48,20 @@
 .set-wrong .set-line > .set-name { margin-right: var(--s-2); } .set-two { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .set-wrong h2 { margin: 0; padding: var(--s-2) 0 var(--s-1); font: inherit; font-size: var(--t-2); color: var(--ground-soft); } .set-line + h2 { padding-top: var(--s-4); border-top: 1px solid var(--rule); }
 .set-wrong-acts { display: flex; flex: none; gap: var(--s-4); margin-right: calc(var(--s-2) * -1); } .set-wrong-acts > .word { margin-right: 0; }
-/* What the app is built with: a line each, as the rows above, opening in place. The page scrolls, never the notice. */
+/* What the app is built with, run in like the last page of a book, every typeface in itself. It opens in place; the page scrolls, never the notice. */
 /* The column starts a little left of its words, so that a focus frame at its edge is drawn whole. */
 .page.settings > .scroller { margin-left: calc(var(--s-3) * -1); padding-left: var(--s-3); }
-.set-built { margin-top: var(--s-5); } .set-built h2 { margin: 0; font: inherit; font-size: var(--t-2); color: var(--ground-soft); padding-bottom: var(--s-1); }
-.set-built details { border-top: 1px solid var(--rule); }
-.set-built summary { display: flex; align-items: center; min-height: calc(40 * var(--u)); cursor: pointer; list-style: none; }
+.set-built { margin-top: var(--s-5); max-width: calc(980 * var(--u)); font-family: var(--f-text); } .set-built h2 { margin: 0 0 var(--s-2); font: var(--title-style) var(--title-weight) var(--t-5)/var(--l-5) var(--f-display); }
+.set-built details { display: inline; } .set-built details:not([open])::details-content { display: none; } /* else each would end its line */
+.set-built summary { display: inline-block; max-width: 100%; margin-right: var(--s-4); font-size: var(--t-4); line-height: calc(42 * var(--u)); cursor: pointer; list-style: none; }
+.set-built .face { font-size: var(--t-6); line-height: calc(62 * var(--u)); font-size-adjust: .47; }
+.set-by { font: var(--t-2) var(--f-label); font-size-adjust: none; color: var(--ground-soft); } details:not([open]) > summary > .set-by { display: inline-block; width: 0; height: 0; overflow: hidden; } /* said, and seen once it is open */
 .set-built summary::-webkit-details-marker { display: none; }
-.set-built summary:hover { background: var(--wash-1); }
+.set-built summary:hover { color: var(--accent-ink); }
 .set-built details[open] > summary { color: var(--accent-ink); }
 .set-notice { font-family: var(--f-text); max-width: 68ch; padding: var(--s-3) 0 var(--s-4); line-height: 1.55; overflow-wrap: anywhere; }
 .set-notice p { white-space: pre-line; margin: 0 0 var(--s-3); }
 .set-about .set-what { padding: var(--s-2) 0; } .set-about .set-what > .word { flex: none; }
-@media (forced-colors: active) { .set-nav a.on::after { background: Highlight; forced-color-adjust: none; } }
+@media (forced-colors: active) { .set-nav a.on::after { content: ""; position: absolute; inset: auto var(--s-3) calc(2 * var(--u)); height: calc(2 * var(--u)); background: Highlight; forced-color-adjust: none; } .set-nav svg { display: none; } }
+/* In a very narrow one the parts take two lines, and a name stands over what it names. */
+@media (max-width: 559px) { .set-nav { flex-wrap: wrap; } .set-line { grid-template-columns: minmax(0, 1fr); padding-block: var(--s-2); } .set-line > .set-name { padding: 0; } .set-what { flex-wrap: wrap; row-gap: 0; } }

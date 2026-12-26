@@ -3,7 +3,8 @@
 import fsp from 'node:fs/promises';
 import { contentRevision, safeResolve } from '../fs-atomic.mjs';
 import { bare } from '../bare.mjs';
-import { lookup, sources } from '../dictionary/english.mjs';
+import { wordsOnly } from '../../ui/js/mind/drawing-read.js';
+import { ordinary } from '../dictionary/english.mjs';
 import { decodeStrictUtf8 } from './obsidian-scan.mjs';
 import { extractLinkSentence, unlinkable, parseWikiInner } from './markdown.mjs';
 import { ensureNoteIndexReady, getCachedLookup, notesRootDir, resolveLinkTarget } from './index-db.mjs';
@@ -11,19 +12,6 @@ import { evaluateAgentAccess, readPrivacyDoc } from './privacy.mjs';
 
 const MOST = 30; // places answered
 const READ = 400; // notes read in search of them, the last written first
-
-/**
- * A word of the language, which is written all the time without meaning the note of that name. A name the dictionary
- * only knows with a capital (London, Plato), or does not know at all, is nobody else's.
- */
-function ordinary(name) {
-  if (/\s/.test(name)) return false;
-  const entries = lookup(name);
-  const today = entries.filter((e) => e.source === sources().wordnet.name);
-  if (today.some((e) => e.word === e.word.toLowerCase())) return true;
-  // "it", "or" and "who" are kept today only as initials; the old book has the words.
-  return today.every((e) => e.word === e.word.toUpperCase()) && entries.length > today.length;
-}
 
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const WORD = '[\\p{L}\\p{N}\\p{M}_]';
@@ -127,7 +115,7 @@ export async function getMentions(archiveDir, path) {
     }
     const { ok, text: content } = decodeStrictUtf8(bytes);
     if (!ok) continue;
-    const open = written(content);
+    const open = written(wordsOnly(content, { own: true })); // nothing is written into a drawing
     let first = null;
     for (const { find, common } of names) {
       for (const m of open.matchAll(find)) {

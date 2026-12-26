@@ -42,7 +42,6 @@
 .ten .here { border-style: solid; background: var(--wash-2); } .ten button:hover { background: var(--wash-1); }
 .ten [aria-selected=true]::after { content: ""; position: absolute; left: -1px; right: -1px; bottom: calc(-6 * var(--u)); height: calc(4 * var(--u)); background: var(--accent); }
 
-.lib-picker { position: fixed; left: -99px; width: 1px; height: 1px; opacity: 0; }
 /* Files held over the page: its whole ground answers. */
 .page.library.is-drop-target::after { content: "Add to your books"; position: absolute; inset: var(--s-3); z-index: 25; display: grid; place-items: center; pointer-events: none; background: color-mix(in srgb, var(--ground) 88%, transparent); border: 2px solid var(--accent); font: var(--title-style) var(--title-weight) var(--t-6)/1 var(--f-display); }
 
@@ -62,7 +61,7 @@
 @media (hover: none) { .wait-out, .wait-was { opacity: 1; } }
 
 /* A Calibre library: which folder it is in; then it stands as the Library does. */
-.cal-ask { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-4); padding: 0 var(--edge); }
+.cal-ask { flex: 1; min-height: 0; overflow: hidden auto; display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: var(--s-4); padding: 0 var(--edge); }
 .cal-ask h1 { margin: 0; font: var(--title-style) var(--title-weight) var(--t-7)/1 var(--f-display); } .cal-ask p { margin: 0; } .cal-ask > div, .cal-words { display: flex; align-items: center; gap: var(--s-5); }
 .cal-all { display: flex; gap: var(--s-4); } .cal-all [aria-pressed=true] { color: var(--ground-soft); text-decoration-color: transparent; }
 .cal-where { width: min(100%, calc(640 * var(--u))); height: calc(44 * var(--u)); padding: 0; border: 0; border-bottom: 1px solid color-mix(in srgb, currentColor 45%, transparent); background: none; color: inherit; font: var(--t-4)/1 var(--f-label); text-align: center; }
@@ -72,3 +71,10 @@
 .plain-shelf { height: 100%; overflow: auto; columns: 3; column-gap: var(--s-6); padding: 0 var(--edge); }
 .plain-shelf button { display: block; width: 100%; padding: var(--s-1) var(--s-2); text-align: left; break-inside: avoid; } .plain-shelf button:hover { background: var(--wash-1); }
 .plain-shelf .on { background: var(--wash-2); box-shadow: inset calc(3 * var(--u)) 0 0 var(--accent); } .plain-shelf .dim { color: var(--ground-soft); }
+/* In a very narrow window what can be done stands under what is on the shelf, and the strip closes up. */
+@media (max-width: 559px) {
+  .lib-lead { flex-wrap: wrap; height: auto; gap: 0 var(--s-4); } .lib-lead > :is(h1, .lib-do) { min-height: var(--row-h); display: flex; align-items: center; } .lib-do { margin-left: 0; }
+  .page.library { overflow: hidden auto; } .page.library:not(:has(> .det-body)) > .shelf { min-height: calc(140 * var(--u)); } /* a shelf in a low window keeps its height, and the page scrolls */
+  .lib-hand { gap: var(--s-4); } .page.library[data-shelf=case] .lib-go { gap: var(--s-3); } .lib-go .primary { padding-inline: var(--s-3); }
+  .page.library[data-shelf=case] .lib-book { gap: 0 var(--s-3); }
+}
