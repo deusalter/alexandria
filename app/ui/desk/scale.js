@@ -10,7 +10,7 @@ export const leaning = (a, b) => (a - b) / (a + b + 1);
 /** The yarn's plies reach a little past its ends: here they stop where they are tied. */
 const tight = (g, c) => yarn(g, { ...c, from: c.from + 3 * c.unit, to: c.to - 3 * c.unit }), plain = (_name, g, c) => tight(g, c), svg = (cls) => shape('svg', { class: cls, 'aria-hidden': 'true' });
 /** A thread may still be on its way: then it is drawn when it is here. */
-const ready = async (o, draw) => { let slot = o.slot || plain; const theirs = o.coming?.('strand')?.catch(() => { slot = plain; }); yarn ||= (await import('../studio/strand.js')).yarn; if (theirs) await theirs; draw(slot); };
+const ready = async (o, draw) => { let slot = o.slot || plain; const theirs = Promise.all([o.coming?.('strand')?.catch(() => { slot = plain; }), o.coming?.('balance')?.catch(() => {})]); yarn ||= (await import('../studio/strand.js')).yarn; if (theirs) await theirs; draw(slot); };
 /** knots: [where, how thick, how long], on a thread that is thin everywhere else. */
 const cord = (slot, into, { x, y, angle, long, thin = .75, knots, seed, u, hits }) => {
   if (long < 3 * u) return; const g = shape('g', { transform: `translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${angle.toFixed(2)})` });
@@ -24,6 +24,11 @@ function ink(el) {
   const m = pen.measureText(el.value || el.placeholder || el.textContent || 'x'), up = m.fontBoundingBoxAscent * z, down = m.fontBoundingBoxDescent * z, air = ((px(c.lineHeight) || up + down) - up - down) / 2;
   return { top: r.top + px(c.paddingTop) + px(c.borderTopWidth) + air + up - m.actualBoundingBoxAscent * z, bottom: r.bottom - px(c.paddingBottom) - px(c.borderBottomWidth) - air - down + Math.max(m.actualBoundingBoxDescent * z, px(c.fontSize) * .2) };
 }
+/** How far the words in an element reach to the left and to the right. */
+function reach(el) {
+  const b = el.getBoundingClientRect(); if (!('placeholder' in el)) { const r = document.createRange(), all = []; for (let walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), t; (t = walk.nextNode());) if (!t.parentNode.closest('textarea')) { r.selectNodeContents(t); all.push(...[...r.getClientRects()].filter((q) => q.width)); } for (const f of el.querySelectorAll('textarea')) if (f.offsetHeight) { const [left, right] = reach(f); all.push({ left, right }); } return all.length ? [Math.min(...all.map((q) => q.left)), Math.max(...all.map((q) => q.right))] : [b.left, b.right]; }
+  const c = getComputedStyle(el); pen ||= document.createElement('canvas').getContext('2d'); pen.font = `${c.fontStyle} ${c.fontWeight} ${c.fontSize} ${c.fontFamily}`; const half = Math.min(b.width / 2, pen.measureText(el.value || el.placeholder).width * (el.currentCSSZoom || 1) / 2 + 4); return [b.left + b.width / 2 - half, b.left + b.width / 2 + half];
+}
 const lines = (el) => { if (!el.matches('.ask-one')) return [el, el]; const all = [...el.querySelectorAll(':is(.ask-words, blockquote, .ask-body, .ask-foot > :is(a, span, b, .word):not(.ask-do, .ask-take))')].filter((x) => x.offsetHeight); return all.length ? [all[0], all.at(-1)] : [el, el]; };
 /** One mark for each passage, for a theme whose thread bears marks and does not swell: n of them around the middle, or from one end on. More than there is room for stand on each other. */
 const marks = (n, long, u, from = 0) => { const step = 4.2 * u, room = Math.max(1, Math.floor(long / step) - 1), first = from || Math.max(1, Math.round((long / step - Math.min(n, room) + 1) / 2)); return Array.from({ length: n }, (_, i) => (first + i % room) * step); };
@@ -31,7 +36,7 @@ const thick = (n) => (n ? Math.min(6.6, 1 + 1.2 * Math.pow(n, .82)) : 0), knot =
 
 /** root holds the two sides, each a heading, a list and a line to write in. was: how it leaned before. Gives back { draw, stop }. */
 export function hang(root, { slot, coming, for: a, against: b, was = null }) {
-  const lean = leaning(a, b), el = svg('ask-beam'), sides = [...root.children]; root.style.setProperty('--lean', lean.toFixed(3)); root.prepend(el); let frame = 0, swung = null, moved = was == null || was === lean || matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const lean = leaning(a, b), el = svg('ask-beam'), under = document.createElement('div'), sides = [...root.children]; under.className = 'ask-stand'; under.ariaHidden = 'true'; root.style.setProperty('--lean', lean.toFixed(3)); root.prepend(under, el); let frame = 0, swung = null, moved = was == null || was === lean || matchMedia('(prefers-reduced-motion: reduce)').matches;
   const paint = (slot) => {
     if (!el.isConnected || !root.clientWidth) return; const box = root.getBoundingClientRect(), u = el.getBoundingClientRect().width / 24, swing = shape('g'), ends = [], hung = [];
     const y0 = 34 * u, dy = lean * 42 * u, over = root.previousElementSibling, last = over && (over.matches('.ask-claim') ? over.querySelector('.big') : over.matches('.ask-claims') ? over.lastElementChild : [...over.querySelectorAll('.ask-one')].at(-1)); // it hangs from what stands right over it
@@ -45,7 +50,10 @@ export function hang(root, { slot, coming, for: a, against: b, was = null }) {
     });
     // The beam reaches a little past the cords, and is lashed to them.
     if (ends.length < 2) return; const [l, r] = ends, long = Math.hypot(r.x - l.x, r.y - l.y), mid = (l.x + r.x) / 2, turned = Math.atan2(r.y - l.y, r.x - l.x), past = 11 * u, tie = 3.1;
-    cord(slot, swing, { x: l.x - past * Math.cos(turned), y: l.y - past * Math.sin(turned), angle: turned * 180 / Math.PI, long: long + 2 * past, thin: .95, knots: [[past, tie, 3.4], [past + long / 2, tie + thick(a + b) * .4, 5], [past + long, tie, 3.4]], seed: 5, u, hits: [past, past + long / 2, past + long] });
+    const beam = () => cord(slot, swing, { x: l.x - past * Math.cos(turned), y: l.y - past * Math.sin(turned), angle: turned * 180 / Math.PI, long: long + 2 * past, thin: .95, knots: [[past, tie, 3.4], [past + long / 2, tie + thick(a + b) * .4, 5], [past + long, tie, 3.4]], seed: 5, u, hits: [past, past + long / 2, past + long] });
+    // A theme may weigh with something of its own: then it draws the beam, and what the beam rests on where the middle of the page is free.
+    const words = sides.map((side) => [side.querySelector('h2'), ...side.querySelectorAll('.ask-one'), side.querySelector(':scope > .ask-words')].filter((x) => x?.offsetHeight).map(reach)), page = root.closest('.ask-main') || root, free = [Math.max(0, ...words[0].map((w) => w[1] - box.left)), Math.min(root.clientWidth, ...words[1].map((w) => w[0] - box.left))];
+    under.replaceChildren(); slot('balance', swing, { left: l, right: r, middle: { x: mid, y: y0 }, turned, for: a, against: b, unit: u, over: up0 - AIR * u, free, foot: page.getBoundingClientRect().top + page.clientHeight - box.top - page.scrollTop - 14 * u, under }, beam);
     const up = shape('g'), high = y0 + 2 * u - up0; cord(slot, up, { x: mid, y: up0, angle: 90, long: high, knots: knot(a + b, high, u), seed: 3, u, hits: marks(a + b, high, u) }); el.replaceChildren(up, swing, ...hung.map(([, g]) => g));
     // Drawn anew on the way, by what you write meanwhile, it swings on from where it was.
     const since = swung == null ? 0 : performance.now() - swung; if (moved && (swung == null || since > 900)) return; const first = !moved; moved = true; swung ??= performance.now(); const by = (was - lean) * 42 * u, turn = Math.atan2(2 * by, r.x - l.x) * -180 / Math.PI, how = { duration: 900, easing: 'cubic-bezier(.3, 1.5, .5, 1)' };
@@ -53,7 +61,7 @@ export function hang(root, { slot, coming, for: a, against: b, was = null }) {
     hung.forEach(([side, g], i) => { for (const x of first ? [side, g] : [g]) x.animate([{ transform: `translateY(${i ? -by : by}px)` }, { transform: 'none' }], how).currentTime = since; });
   };
   const draw = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; ready({ slot, coming }, paint); }); };
-  const sizes = new ResizeObserver(draw); sizes.observe(root); for (const x of root.querySelectorAll('h2, .ask-one, .ask-words')) sizes.observe(x); draw();
+  const sizes = new ResizeObserver(draw); sizes.observe(root); if (root.closest('.ask-main')) sizes.observe(root.closest('.ask-main')); for (const x of root.querySelectorAll('h2, .ask-one, .ask-words')) sizes.observe(x); draw();
   return { draw, stop: () => sizes.disconnect(), lean };
 }
 

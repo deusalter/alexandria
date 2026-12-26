@@ -40,10 +40,12 @@ kit.registerTheme({
       const air = ctx.alone ? Math.max(64, ctx.room().row / kit.scale - 517) : 64;
       kit.stand(el, ctx, {
         spine: { font: '500 "IBM Plex Sans"', track: .02 }, cover: { font: '400 "Instrument Serif"' }, air, apart: 48,
-        dress(book, w) {
+        dress(book, w, b, { u }) {
           if (kit.unknown(w)) return;
           const night = kit.state.light === 'night', yours = w.id.startsWith('ms-');
           book.style.background = yours ? '' : grey(w.spineColor, night); book.classList.toggle('dark', !yours && (night || lum(w.spineColor) < .45));
+          // A book without a picture wears a photograph of the night: a star's trail for every few of its pages (trails.js).
+          if (b.face && !yours && !w.offered && !kit.hasPicture(w)) { const c = kit.h('canvas', { class: 'z-trails', 'aria-hidden': 'true' }); book.prepend(c); import('./trails.js').then((m) => requestAnimationFrame(() => { const name = book.isConnected && book.querySelector('.st-title'); if (name) m.trails(c, w, b, { u, dark: book.classList.contains('dark'), ground: grey(w.spineColor, night), clear: name.offsetTop + name.offsetHeight }); }), (e) => console.error('trails', e)); }
         },
         row(at, { u, floor, top, runs, small, width }) {
           if (ctx.plate) return; // one book on the morning page is a print by itself: theme.css
