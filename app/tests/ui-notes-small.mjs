@@ -43,6 +43,15 @@ try {
     await page.waitForFunction(() => !document.getElementById('unsent').hidden); await page.unroute('**/api/annotations/*'); await page.evaluate(() => dispatchEvent(new Event('online')));
     await waitForCondition(async () => fs.readFileSync(path.join(srv.archiveDir, 'notes', work.id + '.jsonl'), 'utf8').includes('What I came to think of it.'), 'the words are lost', 15000);
   });
+  await runner.check('words that are refused late do not take the place of what you wrote there since', async () => {
+    const text = `t-${work.id.slice(2)}-1`, { annotation } = await post('/api/annotations', { workId: work.id, textId: text, target: `${text}:1`, block: `${text}:1`, start: 6, end: 9, quote: 'and', note: 'One.', kind: 'note' }), row = page.locator(`[data-id="${annotation.id}"]`);
+    const edit = async (words) => { await page.evaluate(() => { location.hash = '#human-memory'; }); await row.getByRole('button', { name: 'Edit' }).click(); await row.locator('textarea').fill(words); await page.keyboard.press('Enter'); };
+    await open('human-memory'); let no = null, first = true; const refused = new Promise((r) => { no = r; });
+    await page.route('**/api/annotations/*', async (r) => { if (r.request().method() !== 'PATCH' || !first) return r.continue(); first = false; await refused; return r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"No"}' }); });
+    const file = () => fs.readFileSync(path.join(srv.archiveDir, 'notes', work.id + '.jsonl'), 'utf8').trim().split('\n').map((x) => JSON.parse(x)).filter((x) => x.id === annotation.id).at(-1).note;
+    await edit('The older words.'); await page.evaluate(() => { location.hash = '#library'; }); await page.waitForSelector('.page.library'); await edit('The newer words.'); await waitForCondition(() => file() === 'The newer words.', 'the second was not saved');
+    const again = page.waitForResponse((r) => r.request().method() === 'PATCH' && r.status() === 409); no(); await again; assert.equal(file(), 'The newer words.'); assert.ok(await page.evaluate(() => Object.values(localStorage).some((x) => x.includes('The older words.'))), 'the older ones are not kept');
+  });
   await runner.check('no script error', async () => { assert.deepEqual(errors, []); });
 } finally { await browser?.close(); await srv?.stop(); }
 process.exitCode = runner.finish() ? 1 : 0;
