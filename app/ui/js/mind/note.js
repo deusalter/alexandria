@@ -7,7 +7,7 @@ import { go, placeName, replace } from '../router.js';
 import { state } from '../state.js';
 import { dayAt, iso, toDay } from './daybook.js';
 import { HOME, ask, b, called, enc, fileName, forget, isNote, linksFollowed, movesAhead, newName, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote, lastNotes, lastWroteMoved, wasIn, wroteIn, justMade } from './folders.js';
-import { comeBack, keeps, leaves, renamed } from './keeping.js';
+import { comeBack, keeps, leaves, patience, renamed, sayIn } from './keeping.js';
 import { margin, sameName } from './margin.js';
 import { FILM, player, SOUND, tableOf, VALUES } from './media.js';
 import { daysHref } from '../edge.js';
@@ -26,6 +26,8 @@ function picture(path, more) {
   window.__alexandriaLoadImage(img, raw(path));
   return img;
 }
+/** What a file is called while its note has no name. */
+const NAMELESS = /^Untitled( \d+)?$/;
 const BLANK = { path: null, title: '', content: '', mtimeMs: null, outgoingLinks: [], embeds: [], backlinks: [] };
 /* P.beside, when it stands beside another page (mind/note-beside.js): what is told there and not in the address. */
 export async function note(P, at) {
@@ -42,6 +44,7 @@ export async function note(P, at) {
   } catch (e) {
     arrived();
     if (!P.page.isConnected) return;
+    if (e.data?.now) return lead(e.data.now, { replace: true }, at); // it has another name since
     if (P.beside && e.status === 404) return P.beside.none();
     if (e.status === 404) return void P.page.append(nothing('This note is not here any more', h('a', { class: 'primary', href: toFolder(P.folder) }, 'Back to the folder')));
     const said = h('div', { class: 'mind-empty' }, h('p', null, 'This note could not be read.'), b('Try again', () => (said.remove(), note(P, at)), 'main big'));
@@ -58,8 +61,9 @@ export async function note(P, at) {
     back = null,
     busy = null,
     timer = null,
+    pace = { since: 0 }, // see patience
     given = null, // what a template wrote into a new note: there is no file until you write
-    untitled = mine ? mine.untitled : !P.path || (/^Untitled( \d+)?$/.test(stem(P.path)) && !n.content.trim());
+    untitled = mine ? mine.untitled : !P.path || (NAMELESS.test(stem(P.path)) && !n.content.trim());
   const web = s => /^(https?|mailto):/i.test(s);
   const plain = s => {
     try {
@@ -176,7 +180,7 @@ export async function note(P, at) {
     onChange: () => {
       names.sync();
       clearTimeout(timer);
-      timer = setTimeout(save, 700);
+      timer = setTimeout(save, patience(pace));
     },
     complete: async q => {
       // Nothing typed yet: the notes you were in last, and if there are none, the first by name.
@@ -240,6 +244,7 @@ export async function note(P, at) {
   };
   function save() {
     clearTimeout(timer);
+    pace.since = 0;
     return inTurn(write);
   }
   /* Its folder, or the note itself, took another name while it was open: from now on it is saved there. */
@@ -250,33 +255,58 @@ export async function note(P, at) {
       if (!moved) continue;
       const path = P.path && newName(P.path, moved),
         folder = path ? parent(path) : newName(P.folder, moved);
-      if (!path && folder === null) continue;
-      P.folder = folder;
-      let now = null;
-      if (path) {
-        P.path = path;
-        now = (await ask('/api/notes/file', { path }).catch(() => null))?.note;
-        // Links in it may follow the move. That is taken over, unless you have written since: then both are kept.
-        if (now && (now.content === saved || body.text() === saved)) {
-          if (now.content !== saved) body.set(now.content);
-          saved = now.content;
-          mtime = now.mtimeMs;
-          rev = now.rev || null;
-        }
-      }
-      if (P.beside && path && P.page.isConnected) P.beside.named(P.path); // what it stands beside keeps the new name
-      if (nowOpen() !== P) continue;
-      replace(P.path ? toNote(P.path) : [HOME + '/new', enc(P.folder)].filter(Boolean).join('/'));
-      P.redrawColumn(true);
-      if (now) {
-        learn(now); // its links lead where the notes are now
-        aside.say(now);
-      }
+      if (path || folder !== null) await lies(path, folder);
     }
   }
-  /* Saves what is on the page. If the file changed somewhere else meanwhile, both versions are kept. */
+  /* From now on it is saved there. */
+  async function lies(path, folder) {
+    P.folder = folder;
+    let now = null;
+    if (path) {
+      const same = title.value === called(); // or you are giving it one here, and that is next
+      P.path = path;
+      if (!NAMELESS.test(stem(path))) untitled = false; // it was given a name there, and does not take its first line for one
+      if (same) sayName();
+      now = (await ask('/api/notes/file', { path }).catch(() => null))?.note;
+      // Links in it may follow the move. That is taken over, unless you have written since: then both are kept.
+      if (now && (now.content === saved || body.text() === saved)) {
+        if (now.content !== saved) body.set(now.content);
+        saved = now.content;
+        mtime = now.mtimeMs;
+        rev = now.rev || null;
+      }
+    }
+    if (P.beside && path && P.page.isConnected) P.beside.named(P.path); // what it stands beside keeps the new name
+    if (nowOpen() !== P) return;
+    replace(P.path ? toNote(P.path) : [HOME + '/new', enc(P.folder)].filter(Boolean).join('/'));
+    P.redrawColumn(true);
+    if (now) {
+      learn(now); // its links lead where the notes are now
+      aside.say(now);
+    }
+  }
+  /* Another window, another computer or another program gave it another name. */
+  async function calledNow(path) {
+    const was = P.path;
+    wasIn(path, was);
+    lastWroteMoved(was, path);
+    renamed(place => newName(place, { from: was, to: path }));
+    await lies(path, parent(path));
+    if (nowOpen() === P) P.leaf.setAttribute('aria-label', placeName(state.route));
+  }
+  /** The page stays as it is under your hands, and goes by the name its file has now. */
+  function placed() {
+    if (P.beside) P.beside.named(P.path);
+    else if (nowOpen() === P) {
+      replace(toNote(P.path));
+      P.leaf.setAttribute('aria-label', placeName(state.route));
+    }
+    nowOpen()?.redrawColumn?.(true);
+  }
+  /* Saves what is on the page. If the file changed somewhere else meanwhile, both versions are kept, and the page is yours. */
   async function write() {
     if (moves.any()) await shift();
+    pace.since = 0;
     const text = body.text();
     if (!P.path) return make(text);
     if (text === saved) return;
@@ -296,19 +326,32 @@ export async function note(P, at) {
       learn(s.note);
       aside.say(s.note);
     } catch (e) {
+      if (e.data?.now) return calledNow(e.data.now).then(write);
       if (![404, 409, 422].includes(e.status)) {
         toast('Not saved yet. Trying again.');
         late = true;
+        clearTimeout(timer);
         timer = setTimeout(save, 4000);
         return;
       }
       try {
-        const { note: mine } = await beside(text);
+        const { note: mine } = await beside(text),
+          naming = title.value !== called(); // the name you are giving it is asked for next
+        // What you wrote meanwhile goes there too.
+        P.path = mine.path;
+        mtime = mine.mtimeMs;
+        rev = mine.rev || null;
+        if (!naming) sayIn(title, called());
+        fit();
+        wroteIn({ path: P.path }, saved, text);
         saved = text;
         late = false;
+        wasIn(P.path);
+        learn(mine);
+        aside.say(mine);
         forget();
         toast('This note changed somewhere else. What you wrote is beside it.', 8000);
-        if (P.beside || nowOpen() === P) lead(mine.path, { replace: true });
+        placed();
       } catch (x) {
         toast('Not saved. Copy your words before you leave.', 12000);
       }
@@ -316,6 +359,7 @@ export async function note(P, at) {
   }
   /* The file changed somewhere else. While all you wrote is saved, the page follows it (sheet.js). What is not saved yet
      meets it in write(). */
+  let emptied = false; // it was found empty, and is looked at once more before you see that
   let later = false; // it waits until you are done with what is under your hands
   async function catchUp() {
     if (!P.path || left || !P.page.isConnected || body.text() !== saved) return;
@@ -323,8 +367,16 @@ export async function note(P, at) {
     try {
       now = (await ask('/api/notes/file', { path: P.path })).note;
     } catch (e) {
+      if (e.data?.now) await calledNow(e.data.now);
       return; // it is gone: yours stays on the page, and is kept when you write in it
     }
+    // Some programs empty a file before they write it anew.
+    if (now.content === '' && saved.trim() && !emptied) {
+      emptied = true;
+      setTimeout(() => left || P.follow(), 700);
+      return;
+    }
+    emptied = false;
     if (left || body.text() !== saved || now.content == null || (now.content === saved && now.rev && now.rev === rev)) return;
     const sel = getSelection(),
       chosen = !sel.isCollapsed && body.el.contains(sel.anchorNode);
@@ -342,11 +394,13 @@ export async function note(P, at) {
   P.follow = () => inTurn(catchUp);
   // What the Graph draws of a note: its name, and what it leads to.
   const drawnOf = x => JSON.stringify([x.path, x.title, (x.outgoingLinks || []).map(l => l.resolvedPath || l.target)]);
-  let drawn = drawnOf(n);
+  let drawn = drawnOf(n),
+    closed = n.allowAgents === false; // your words in it stay as private as it is
   /** What was linked or shown a moment ago is known now. */
   function learn(now) {
     const was = drawn;
     drawn = drawnOf(now);
+    closed = now.allowAgents === false;
     emit('notes:changed', { words: drawn === was });
     n.embeds = now.embeds || n.embeds;
     learned(now.outgoingLinks);
@@ -361,16 +415,7 @@ export async function note(P, at) {
   }
   /** What you wrote, as a note of its own next to the one that changed. */
   async function beside(text) {
-    for (let k = 1; ; k++)
-      try {
-        return await api('POST', '/api/notes/file', {
-          folder: P.folder,
-          title: `${stem(P.path)} (yours, ${iso()}${k > 1 ? ' ' + k : ''})`,
-          content: text,
-        });
-      } catch (e) {
-        if (e.status !== 409 || k > 20) throw e;
-      }
+    return api('POST', '/api/notes/beside', { path: P.path, content: text, closed });
   }
   /** The first words of a new note make its file. */
   async function make(text) {
@@ -397,6 +442,7 @@ export async function note(P, at) {
         .finally(() => (sent = null));
     } catch (e) {
       toast('Not saved yet. Trying again.');
+      clearTimeout(timer);
       timer = setTimeout(save, 4000);
       return;
     }
@@ -486,12 +532,7 @@ export async function note(P, at) {
       failed(e);
       refused = true;
     }
-    if (P.beside) P.beside.named(P.path);
-    else if (nowOpen() === P) {
-      replace(toNote(P.path));
-      P.leaf.setAttribute('aria-label', placeName(state.route));
-    }
-    nowOpen()?.redrawColumn?.(true);
+    placed();
     return !refused;
   }
   /** The name it had, before you wrote another. */
@@ -530,7 +571,7 @@ export async function note(P, at) {
           onclick: e => {
             const button = e.currentTarget,
               asTemplate = kind => P.save().then(() => {
-                const own = P.path && !/^Untitled( \d+)?$/.test(stem(P.path)) ? stem(P.path) : '';
+                const own = P.path && !NAMELESS.test(stem(P.path)) ? stem(P.path) : '';
                 return useAsTemplate(kind, { name: title.value.trim() || own, content: body.text() });
               });
             openMenu(button, [
@@ -620,6 +661,8 @@ export async function note(P, at) {
       content: text,
       expectedMtimeMs: mtime,
       ...(rev ? { expectedRev: rev } : {}),
+      closed,
+      beside: true, // when it changed somewhere else, nobody is here any more to keep yours
     });
     fetch('/api/notes/file', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: last, keepalive: true }).catch(
       () => {},

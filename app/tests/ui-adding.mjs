@@ -94,7 +94,14 @@ try {
     await without(/^Large /); await page.waitForTimeout(400);   // what comes later is told of by itself
   });
   await runner.check('elsewhere you are told when it is over, and nothing moves', async () => {
-    await page.keyboard.press('4'); await page.waitForFunction(() => location.hash.startsWith('#human-memory')); await files.setInputFiles(put('Later.md', words('Later'))); await waitForCondition(async () => /^1 book added\.$/.test(await page.locator('#toast').innerText()), 'nothing is said', 15000); ok(await page.evaluate(() => location.hash.startsWith('#human-memory')), 'it went away');
+    await page.keyboard.press('4'); await page.waitForFunction(() => location.hash.startsWith('#human-memory') && !document.querySelector('#main .adding'));
+    // Everything that is said from here on is kept, so that a failure names it.
+    await page.evaluate(() => { const t = document.getElementById('toast'); t.hidden = true; t.textContent = ''; window.said = []; window.hearing = new MutationObserver(() => { if (!t.hidden) window.said.push(t.textContent); }); window.hearing.observe(t, { childList: true, attributes: true }); });
+    await files.setInputFiles(put('Later.md', words('Later')));
+    await waitForCondition(async () => (await works()).some((w) => w.title === 'Later') && !(await queue()).length, 'it is not added', 30000); // first the thing itself, then what is said of it
+    const said = () => page.evaluate(() => [...new Set(window.said)]);
+    await waitForCondition(async () => (await said()).includes('1 book added.'), '', 15000).catch(async () => { throw new Error('nothing is said of the one; what was said: ' + JSON.stringify(await said())); });
+    await page.evaluate(() => window.hearing.disconnect()); ok(await page.evaluate(() => location.hash.startsWith('#human-memory')), 'it went away');
   });
   await runner.check('a batch whose shelf you left before it was drawn is told of by itself, before the next one', async () => {
     let slowly = true; const slow = async (route) => { if (slowly) await new Promise((r) => setTimeout(r, 3000)); await route.continue().catch(() => {}); };

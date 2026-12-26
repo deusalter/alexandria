@@ -2,7 +2,9 @@
 // a letter from yours (two, in a word of eight letters or more), a letter missing, added, changed or two swapped.
 // Only words from the books and your own writing are offered, so nothing is looked for that is not in them.
 
-const LONG = 8, SHORTEST = 3, LONGEST = 40, RARE = 2, OFTENER = 10, EACH = 5, WORDS = 4, TRIES = 30, KEPT = 30_000, PAGE = 10_000;
+import { eachWord } from './index-words.mjs';
+
+const LONG = 8, SHORTEST = 3, LONGEST = 40, RARE = 2, OFTENER = 10, EACH = 5, WORDS = 4, TRIES = 30, KEPT = 30_000;
 const LETTERS = /^[\p{L}\p{M}]+$/u, UNSPACED = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\u0e00-\u0e7f]/u;
 
 /** The index's own words, in order, and in how many places each stands. Read again when the archive has changed, though
@@ -13,20 +15,9 @@ export function vocabulary(idx) {
   return (idx._reading ||= readWords(idx).finally(() => { idx._reading = null; }));
 }
 
-/** A page of words at a time, a few thousandths of a second each, so that whoever else is asking is heard between them. */
 async function readWords(idx) {
   const db = idx.db, revision = idx.getRevision(), words = [], places = [];
-  db.exec("CREATE VIRTUAL TABLE IF NOT EXISTS temp.search_words USING fts5vocab(main, search_fts, 'row')");
-  // One long string is read in a third of the time that a row for every word takes.
-  const page = db.prepare(`SELECT group_concat(term || ' ' || doc, char(10)) AS words, max(term) AS last, COUNT(*) AS n
-    FROM (SELECT term, doc FROM temp.search_words WHERE term > ? LIMIT ${PAGE})`);
-  for (let after = ''; ;) {
-    const got = page.get(after);
-    for (const line of got.words ? got.words.split('\n') : []) { const space = line.lastIndexOf(' '); words.push(line.slice(0, space)); places.push(Number(line.slice(space + 1))); }
-    if (got.n < PAGE) break;
-    after = got.last;
-    await new Promise((go) => setImmediate(go));
-  }
+  await eachWord(idx, 'doc', (word, n) => { words.push(word); places.push(n); });
   return (idx._words = { db, revision, read: Date.now(), words, places });
 }
 

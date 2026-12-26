@@ -115,6 +115,15 @@ function letter(parts) {
 }
 const condition = () => (made ? +!made.letters.dark : st.userTheme);
 
+// Where a constellation has more stars than its place in the window holds, the faint ones step back: its figure is seen, and
+// they come out as you come nearer. 1: there is room for all of them.
+const starLight = new Float32Array(C), crowd48 = new Float32Array(48).fill(1), ROOM = 0.08;
+for (let i = 0; i < n; i++) starLight[comm[i]] += Math.pow(0.68, 2 * (sky.mag[i] - 1)) * 3.5 * 3.5;
+function crowd() {
+  for (let c = 0; c < Math.min(C, 48); c++) crowd48[c] = Math.max(0.06, Math.min(1, ROOM * (sky.rho[c] * scale()) ** 2 / Math.max(1e-6, starLight[c] * zoomF * zoomF)));
+  return crowd48;
+}
+
 // geometry
 const quadBuf = buffer(gl, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]));
 // Each arc is made of so many pieces, and so is each figure below. A slow computer takes the second number while the sky moves,
@@ -159,6 +168,22 @@ const bundles = (() => {
 })();
 const listE = [], listB = [];
 for (let e = 0; e < E; e++) (sky.edgeFlags[e] & 2 ? listB : listE).push(e);
+// Thousands of bridges at once would drown the sky in light. Those that say most come first: the strongest between each two
+// constellations, those with most between them before the others. From afar so many are seen, and more the nearer you are.
+{
+  const pair = (e) => { const a = comm[sky.src[e]], b = comm[sky.dst[e]]; return a < b ? a * 256 + b : b * 256 + a; };
+  const between = new Map(bundles.map((b) => [b.a * 256 + b.b, b.n])), nth = new Map(), turn = new Map();
+  for (const e of listB.sort((a, b) => T.edgeWeight[b] - T.edgeWeight[a])) { const k = pair(e), t = nth.get(k) || 0; turn.set(e, t); nth.set(k, t + 1); }
+  listB.sort((a, b) => turn.get(a) - turn.get(b) || (between.get(pair(b)) || 0) - (between.get(pair(a)) || 0) || T.edgeWeight[b] - T.edgeWeight[a]);
+}
+const WEB = 90, bridgeAt = new Map(listB.map((e, k) => [e, k]));
+/** How many of the bridges are seen from here; the last quarter of them faintly. Looking back, those that had not come yet do not count. */
+const web = () => {
+  const m = WEB * 4 ** Math.max(0, zl); if (m * 0.75 >= listB.length) return 1e9;
+  if (!came?.on) return m;
+  let k = 0; for (let there = 0; k < listB.length && there < m; k++) if (tieVis(listB[k]) && epochVis(sky.src[listB[k]]) && epochVis(sky.dst[listB[k]])) there++;
+  return k < listB.length ? k : 1e9;
+};
 // constellation lines last so they sit on top of nothing (additive is order-free; this is only for clarity)
 const vE = edgeVAO(listE, stripE), vB = edgeVAO(listB, stripB);
 const vC = edgeVAO(listE.filter((e) => sky.edgeFlags[e] & 1), stripE);   // the lines of the constellations alone
@@ -2035,9 +2060,10 @@ function ptSegD2(px, py, x0, y0, x1, y1) {
   const dx = px - (x0 + vx * t), dy = py - (y0 + vy * t);
   return dx * dx + dy * dy;
 }
-const titles = { boxes: [], turn: 0, said: '' };   // where the names of the constellations stand: those of your folders keep clear of them
+const titles = { boxes: [], turn: 0, said: '' };   // where the names of the books stand, letter by letter: your folders are named beside them
+let folderNames = [];
 function drawOverlay() {
-  yearLabs.length = 0;
+  yearLabs.length = 0; titles.boxes.length = 0;
   agentFigSegs.clear();
   agentSealBoxes.length = 0;
   const cl = overlayColors();
@@ -2249,7 +2275,7 @@ function drawOverlay() {
     arcClaim(rimInfo.rimBoxes);
     occClaim(rimInfo.sealBox[0], rimInfo.sealBox[1], rimInfo.sealBox[2], rimInfo.sealBox[3]);
     titleClaim(rimInfo.rimBoxes);
-    titleRects.push(rimInfo.sealBox);
+    titleRects.push(rimInfo.sealBox); titles.boxes.push(...rimInfo.rimBoxes, rimInfo.sealBox);
     for (const b of rimInfo.rimBoxes) rimExclBoxes.push(b);
     rimExclBoxes.push(rimInfo.sealBox);
   }
@@ -2400,7 +2426,7 @@ function drawOverlay() {
       }
     }
     if (!L) continue;
-    arcClaim(gBoxes);
+    arcClaim(gBoxes); titles.boxes.push(...gBoxes);
     if (tBoxes) titleClaim(tBoxes);
     const haloN = cl.halo + (alongParallels && !arN ? '0.82)' : '0.88)');
     const fgN = arN ? agentCss(arN.agent, 1) : nameInk(cl, c) + '1)';
@@ -2419,7 +2445,7 @@ function drawOverlay() {
         if (arcFree(subB)) {
           arcDraw(subL, cl.halo + '0.90)', arN ? agentCss(arN.agent, 1) : nameInk(cl, c) + '1)', alpha * (arN ? 0.85 : 0.76));
           arcClaim(subB);
-          titleClaim(subB);
+          titleClaim(subB); titles.boxes.push(...subB);
         }
       }
     }
@@ -2436,8 +2462,7 @@ function drawOverlay() {
     }
   }
 
-  titles.boxes = titleRects;
-  { const now = titleRects.map((b) => b[0] >> 2).join(); if (now !== titles.said) { titles.said = now; titles.turn++; } }
+  { const now = titles.boxes.map((b) => [b[0] >> 2, b[1] >> 2]).join(); if (now !== titles.said) { titles.said = now; titles.turn++; } }
 
   // ---- bundles: between constellations, one engraved band per pair (geometry first; counts checked against occ)
   const bundA = al ? 0 : grow * smooth(0.7, 1.5, zl) * (1 - smooth(3.0, 4.0, zl)) * (st.focusOn > 0.5 ? 0.35 : 1);
@@ -2856,11 +2881,11 @@ function render() {
   gl.uniform1f(E_.u.uKindOn, smooth(1.0, 2.0, zl)); gl.uniform2i(E_.u.uMet, meteor.a, meteor.b); gl.uniform1f(E_.u.uMetT, meteor.t);
   gl.uniform1fv(E_.u.uCG, cg48); gl.uniform1fv(E_.u.uKG, show.kg);
   gl.uniform3fv(E_.u.uProvE, flat(pl.provE, 'provE')); gl.uniform3fv(E_.u.uConCol, pl.con); gl.uniform3fv(E_.u.uBridgeCol, pl.bridge);
-  const arcs = (v) => { const c = cut(v.strip); gl.uniform1f(E_.u.uSeg, c.seg); gl.bindVertexArray(v.vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, c.first, c.points, v.count); };
+  const arcs = (v, many = 1e9) => { const c = cut(v.strip); gl.uniform1f(E_.u.uSeg, c.seg); gl.uniform1f(E_.u.uWeb, many); gl.bindVertexArray(v.vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, c.first, c.points, st.focusOn > 0 || meteor.a >= 0 ? v.count : Math.min(v.count, Math.ceil(many))); };
   // In the whole sky only the lines of the constellations are seen, unless a star is held or a meteor falls.
   const seen = inferA > 0 || st.focusOn > 0 || meteor.a >= 0 ? vE : vC;
   if (!OFF.has('edges') && seen.count > 0) arcs(seen);
-  if (!OFF.has('bridges') && vB.count > 0) arcs(vB);
+  if (!OFF.has('bridges') && vB.count > 0) arcs(vB, web());
 
   // stars
   const St = P.star;
@@ -2869,8 +2894,7 @@ function render() {
   gl.uniform1f(St.u.uTime, mt); gl.uniform1fv(St.u.uCG, cg48); gl.uniform1f(St.u.uDeco, deco); gl.uniform1f(St.u.uEpoch, st.epochShown); gl.uniform1f(St.u.uBack, came?.on ? DAY : 0);
   gl.uniform1f(St.u.uZoomF, zoomF); gl.uniform1f(St.u.uGain, gain); gl.uniform1f(St.u.uTheme, st.theme);
   gl.uniform1f(St.u.uGlyph, smooth(1.6, 3.0, zl)); gl.uniform1f(St.u.uDpr, dpr); gl.uniform1f(St.u.uFocusOn, st.focusOn);
-  const starThin = n > 5000 ? Math.min(1, Math.pow(5000 / n, 0.55) + (1 - Math.pow(5000 / n, 0.55)) * wNear) : 1;
-  gl.uniform1f(St.u.uStarThin, starThin);
+  gl.uniform1fv(St.u.uCrowd, crowd());
   gl.uniform3fv(St.u.uProv, flat(pl.prov, 'prov'));
   if (!OFF.has('stars') && n > 0) { gl.bindVertexArray(vaoStar); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n); }
 
@@ -4061,7 +4085,7 @@ if (Q.get('arrange')) {
   const steps = Q.get('arrange').split(',').map((x) => x.split(':'));
   setTimeout(() => { for (const [ag, rq, tg] of steps) hand.direct(hand.request(ag, rq, tg ? hand.clusterOf(tg) : viewCentreCluster())); if (sched) sched.wake(); }, reduceMotion ? 50 : 2600);
 }
-window.__atlas = { names: () => namePlan && [...namePlan.plan].map(([c, p]) => clusterName[c] + ":" + (p.skip ? "skip" : "") + (p.cost||0).toFixed(2)).join(" | "), bundles, at: (i) => [Math.round(sx[i]), Math.round(sy[i])], perf: () => { const s = a => { const b = a.slice().sort((x, y) => x - y); return { avg: +(b.reduce((p, x) => p + x, 0) / b.length).toFixed(2), p95: +(b[Math.floor(b.length * 0.95)] || 0).toFixed(2) }; }; return { frame: s(frameMs), cpu: s(workMs), gpu: extTimer ? +gpuMs.toFixed(2) : null, n, E, px: canvas.width + "x" + canvas.height, layoutMs: Math.round(sky.ms) }; }, st, cam, sky, selectNode, flyTo, goCluster, nodeByRef, clusterByName, setAmbient, dbg: () => ({ shown: shown.size, la: labelAlpha.size, zl, wMid, inview: (() => { let k = 0; for (let i = 0; i < n; i++) if (sth[i] < thetaMax() - 0.06 && sx[i] > 0 && sx[i] < W && sy[i] > 0 && sy[i] < H) k++; return k; })(), ev: (() => { let k = 0; for (let i = 0; i < n; i++) if (epochVis(i)) k++; return k; })() }) };
+window.__atlas = { named: () => ({ books: titles.boxes, folders: folderNames }), names: () => namePlan && [...namePlan.plan].map(([c, p]) => clusterName[c] + ":" + (p.skip ? "skip" : "") + (p.cost||0).toFixed(2)).join(" | "), bundles, at: (i) => [Math.round(sx[i]), Math.round(sy[i])], perf: () => { const s = a => { const b = a.slice().sort((x, y) => x - y); return { avg: +(b.reduce((p, x) => p + x, 0) / b.length).toFixed(2), p95: +(b[Math.floor(b.length * 0.95)] || 0).toFixed(2) }; }; return { frame: s(frameMs), cpu: s(workMs), gpu: extTimer ? +gpuMs.toFixed(2) : null, n, E, px: canvas.width + "x" + canvas.height, layoutMs: Math.round(sky.ms) }; }, st, cam, sky, selectNode, flyTo, goCluster, nodeByRef, clusterByName, setAmbient, dbg: () => ({ shown: shown.size, la: labelAlpha.size, zl, wMid, inview: (() => { let k = 0; for (let i = 0; i < n; i++) if (sth[i] < thetaMax() - 0.06 && sx[i] > 0 && sx[i] < W && sy[i] > 0 && sy[i] < H) k++; return k; })(), ev: (() => { let k = 0; for (let i = 0; i < n; i++) if (epochVis(i)) k++; return k; })() }) };
 let lastErr = 0, lastCm = 0, lastZoomedCls = null, lastErrataCls = null;
 let lastScopeT = 0, lastOffT0 = 0, lastOffT1 = 0, lastFT = 0, lastFcT = 0;
 function frame(now, dt, wind) {
@@ -4248,9 +4272,11 @@ function pickLink(x, y) {
   const f = focusNode(); if (f >= 0) { for (let k = adjO[f]; k < adjO[f + 1]; k++) if (drawnSet.has(adjN[k])) test(adjE[k], 16); return best; }
   if (st.lit) return -1;
   const onS = (i) => sth[i] < tm && sx[i] > -30 && sx[i] < W + 30 && sy[i] > -30 && sy[i] < H + 30;
+  const seen = web() * 0.95;
   for (let e = 0; e < E; e++) {
     const fl = sky.edgeFlags[e], con = fl & 1, br = fl & 2, ac = fl & 4, a = sky.src[e], b = sky.dst[e];
     if (!con && !(onS(a) && onS(b))) continue;
+    if (br && bridgeAt.get(e) > seen) continue;   // too faint from here to be meant
     if (!con && !br && (zl < 1.5 || (ac && zl < 3.6) || (Math.min(sky.mag[a], sky.mag[b]) >= 3.5 && zl < 3.0))) continue;
     const pad = br ? 80 : 20;
     if (x < Math.min(sx[a], sx[b]) - pad || x > Math.max(sx[a], sx[b]) + pad || y < Math.min(sy[a], sy[b]) - pad || y > Math.max(sy[a], sy[b]) + pad) continue;
@@ -4303,7 +4329,7 @@ const joinApp = () => mine.join({
 basis(); projectAll();
 mine.place(milkyWay({
   light: () => (made && !made.letters.dark ? made.letters : null),
-  sky, project, edge: thetaMax, bring: bringPoints, taken: () => titles.boxes, river,
+  sky, project, edge: thetaMax, bring: bringPoints, taken: () => titles.boxes, stand: (names) => { folderNames = names; }, river,
   view: () => ({ key: [...cam.q.map((v) => v.toFixed(6)), cam.logS.toFixed(4), cam.k.toFixed(3), cam.off[0].toFixed(1), cam.off[1].toFixed(1), st.sky, titles.turn].join(), scale: scale(), zoom: Math.max(1, scale() / scaleFar()) }),
 }), { after: canvas, sched });
 if (HOSTED) app = joinApp();
