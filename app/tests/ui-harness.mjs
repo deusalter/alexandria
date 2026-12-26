@@ -316,6 +316,22 @@ async function routeInForce(browser) {
   return browser;
 }
 
+// The browser draws a note or a row of a long list only once it knows that it is in sight (content-visibility). Asked for its words
+// in the moment it came, it says that there are none. Something in sight that has words is asked again until it says them.
+async function wordsOnceDrawn(browser) {
+  const page = await browser.newPage(), kind = Object.getPrototypeOf(page.locator('body')), plain = kind.innerText;
+  await page.close();
+  if (plain.onceDrawn) return;
+  kind.innerText = async function (...args) {
+    for (let i = 0; ; i++) {
+      const said = await plain.apply(this, args);
+      if (said.trim() || i === 20 || !await this.evaluate((e) => !!e.textContent.trim() && e.checkVisibility() && getComputedStyle(e).fontSize !== '0px', null, ...args).catch(() => false)) return said;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+  };
+  kind.innerText.onceDrawn = true;
+}
+
 export async function launchBrowser({ args = [] } = {}) {
   const browser = await chromium.launch({
     channel: process.env.GITHUB_ACTIONS ? undefined : 'msedge', // there, the small browser ci.yml installs
@@ -327,6 +343,7 @@ export async function launchBrowser({ args = [] } = {}) {
     ],
   });
   await routeInForce(browser);
+  await wordsOnceDrawn(browser);
   return process.env.CI ? bePatient(browser) : browser;
 }
 

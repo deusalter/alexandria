@@ -109,9 +109,9 @@ try {
     must(all.find((n) => n.path === 'Garden/202611201530.md').title === 'A thought about frost', 'a row of digits is no name');
     await at('human-memory/f/Garden');
     const row = page.locator('.fp-row', { hasText: 'Kitchen garden' });
-    await row.waitFor();
-    const said = (await row.innerText()).replace(/\s+/g, ' ');
-    must(said.includes('Peas want cool nights, says the almanac in its own way.'), said);
+    // The words of a row can be read once it is drawn.
+    await page.waitForFunction(() => [...document.querySelectorAll('.fp-row')].some((r) => /Kitchen garden/.test(r.textContent) && r.innerText.replace(/\s+/g, ' ').includes('Peas want cool nights, says the almanac in its own way.')))
+      .catch(async () => { throw new Error('it says: ' + (await row.textContent())); });
     await at('human-memory');
     await page.keyboard.press('Control+k');
     await page.keyboard.type('Kitchen gard');
