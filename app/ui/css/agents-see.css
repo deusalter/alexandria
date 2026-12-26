@@ -49,7 +49,7 @@
 .see-passage + .see-passage, .see-passage + .see-under, .see-under + .see-passage { margin-top: var(--s-4); }
 .see-sent > .see-under { margin-bottom: 0; }
 .see-did { margin: 0 0 var(--s-2); color: var(--ground-ink); font-size: var(--t-3); overflow-wrap: anywhere; } .see-sent > * + .see-did { margin-top: var(--s-5); padding-top: var(--s-4); border-top: 1px solid var(--rule); } .see-did + .see-under { margin-top: 0; }
-.see-place { flex-shrink: 0; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .see-open[aria-expanded=true] .see-place { white-space: normal; overflow-wrap: anywhere; text-align: right; } /* opened, a long folder is there whole */
+.see-place { flex-shrink: 0; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .see-open[aria-expanded=true] .see-place { padding: var(--s-1) 0; white-space: normal; overflow-wrap: anywhere; text-align: right; } /* opened, a long folder is there whole */
 .see-of { font-size: var(--t-2); color: var(--ground-soft); } a.see-of { text-underline-offset: 3px; }
 .see-passage p { margin: var(--s-1) 0 0; max-width: 68ch; font: 400 var(--t-3)/var(--l-prose) var(--f-text); white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 68.6875em) { .see-what { flex-direction: column; align-items: flex-start; gap: 0; } .see-sent { padding-left: 0; } }

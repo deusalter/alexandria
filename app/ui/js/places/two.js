@@ -15,7 +15,7 @@ import { endOf, keepSettled, midLeaf, readFor, settleLeaf, thread, threads, whol
 import { closed, spine } from '../mind/pile.js';
 import { wordsOn } from '../mind/words-on.js';
 import { newest } from '../newest.js';
-import { nothing, toast } from '../pieces.js';
+import { nothing, toast, whyNow } from '../pieces.js';
 import { hrefFor, replace } from '../router.js';
 
 const b = (label, act, cls = '', more = {}) => h('button', { type: 'button', class: 'mbt ' + cls, onclick: act, ...more }, label);
@@ -183,13 +183,14 @@ function one(page, id, chosenId, note, place = 1) {
 
   // ---------- who they are, and what is missing ----------
   /** Why there is no answer, and what helps: when it is back, or how to sign in. To ask again there is a button. */
-  const whyNot = t => (t.status === 'failed' && String(t.error || '').split(/(?<=[.!?])\s/).filter(x => !/^Try again/.test(x)).join(' ')) || (t.status === 'stopped' ? 'Stopped.' : 'No answer came.');
+  const whyNot = t => (t.status === 'failed' && whyNow(String(t.error || ''), t.at).split(/(?<=[.!?])\s/).filter(x => !/^Try again/.test(x)).join(' ')) || (t.status === 'stopped' ? 'Stopped.' : 'No answer came.');
   function standing(agent, i) {
     const mine = round.answers[i],
       unread = round.answers.some(t => t && t !== mine && t.status === 'done' && !hasRead(mine, t.by));
     if (!mine) return null;
     if (c.running && round.last && (mine.status === 'streaming' || mine.read?.status === 'streaming')) return h('span', { class: 'ans-pulse', role: 'img', 'aria-label': mine.status === 'streaming' ? 'Thinking' : c.two.length > 2 ? 'Reading the others' : 'Reading the other answer' });
-    const why = mine.status !== 'done' ? whyNot(mine) : unread && !c.running ? (c.two.length > 2 ? 'Has not read the others.' : 'Has not read the other answer.') : null;
+    const left = c.two.length > 2 ? 'Has not read the others.' : 'Has not read the other answer.';
+    const why = mine.status !== 'done' ? whyNot(mine) : unread && !c.running ? left + (mine.read?.status === 'failed' && mine.read.error ? ' ' + whyNot(mine.read) : '') : null;
     return why && h('span', { class: 'du-none' + (mine.status !== 'done' ? ' empty' : '') }, h('span', null, why), round.last && !c.running ? [b('Ask again', again), calls(c.callsLeft)] : null);
   }
 
