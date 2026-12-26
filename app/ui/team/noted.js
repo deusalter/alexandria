@@ -5,7 +5,7 @@ import { h } from '../js/dom.js';
 import { announce } from '../js/pieces.js';
 import { anchor, locate } from '../desk/passage.js';
 import { move } from '../reader/margin.js';
-import { makeAsking, mendsOf, toMend } from './asking.js';
+import { makeAsking, mendsOf } from './asking.js';
 import { arrived, called, counted, entries, handOf, eyeOf, inShort, makeBack, many, onWay, unseen, whoDid } from './back.js';
 import { stretches, together } from './stand.js';
 import { makeThread } from './thread.js';
@@ -58,7 +58,7 @@ export function makeNoted(room) {
   const title = (n) => (n ? 'Chapter ' + n : novel.title);
   const there = (r, at, f) => { onWay({ ms: novel.id, id: r.id, found: f?.id, at }); room.go(at.n ? `#studio/${novel.id}/${String(at.n).padStart(2, '0')}` : '#human-memory/n/' + enc(at.path)); };
   const body = makeBack({ agentName: room.agentName, wide: () => Math.round(width()), say: room.say, gloss: room.gloss, go: room.go, at: there, act, answer: (r) => begin(r), get here() { return room.path(); }, to: toChange,
-    there: (r, s, f) => (s.path === room.path() ? toChange({ ...s, instead: s.words }) : there(r, s, f)), mend: (_, f) => begin(null, { ...mendsOf(f), words: toMend(f) }) });
+    there: (r, s, f) => (s.path === room.path() ? toChange({ ...s, instead: s.words }) : there(r, s, f)), mend: (r, f) => begin(null, mendsOf(r, f)) });
   function make(r) {
     const it = { r }, open = () => { if (asking) close(); openHere(it.r.id); draw(); it.el.focus({ preventScroll: true }); };
     it.thread = makeThread({ slot: room.slot, coming: room.coming, press: (id) => { const c = it.r.changes.find((x) => x.id === id); if (c?.n) there(it.r, c); } });
@@ -89,7 +89,7 @@ export function makeNoted(room) {
   async function begin(after = null, first = null) {
     if (asking) { if (!after && !first && !asking.form.busy) return asking.form.focus(); close(); } const pick = after || first ? null : room.body.picked(); at = room.body.at ?? at; await room.save(); if (dead || !room.path()) return room.say('Write a word first.'); if (!novel) { if (!among.length || !up(room.path())) return room.say(among.length ? 'Put it in a folder first.' : 'There is no novel in the Studio yet.'); return which(); }
     const text = plain(room.body.text()), what = after || first ? (after || first).about : { path: room.path(), ...(pick && { part: anchor(text, pick.from, pick.to) }) }, it = asking = { after }; about = pick;
-    it.form = makeAsking({ api: room.api, id: novel.id, about: what, near: '', after, words: first?.words, reads: first?.reads, by: first?.by, title: after ? called(after, title) : base(room.path()), before: after || first ? [] : list.filter((r) => of(r) && !shown(r)), agents: room.agentsHere, agentName: room.agentName, store: room.store, slot: room.slot, coming: room.coming, wide: width, failed: room.say, grown() { if (asking === it) draw(); }, open(id) { close(); shut.delete(id); mine.add(id); openHere(id); draw(); mark(); }, close() { close(); back(); }, back,
+    it.form = makeAsking({ api: room.api, id: novel.id, about: what, near: '', after, words: first?.words, mends: first?.mends, reads: first?.reads, by: first?.by, title: after ? called(after, title) : base(room.path()), before: after || first ? [] : list.filter((r) => of(r) && !shown(r)), agents: room.agentsHere, agentName: room.agentName, store: room.store, slot: room.slot, coming: room.coming, wide: width, failed: room.say, grown() { if (asking === it) draw(); }, open(id) { close(); shut.delete(id); mine.add(id); openHere(id); draw(); mark(); }, close() { close(); back(); }, back,
       async send(body) { await room.save(); const { asked } = await room.api('POST', url(), body); it.form.sent(); if (after) { mine.delete(after.id); shut.add(after.id); room.api('POST', `${url()}/${after.id}/seen`, {}).catch(() => {}); } mine.add(asked.id); const on = list.find((r) => full(r) && shown(r)); if (on && ['done', 'running'].includes(on.state)) left = on.id; else openHere(asked.id); list = [asked, ...list.filter((r) => r.id !== asked.id)]; if (asking === it) { close(); at = null; } announce(`${name(asked)} ${asked.agents?.length > 1 ? 'are' : 'is'} at work.`); load(); } });
     place.prepend(it.form.el); draw(); mark(); it.form.focus();
   }

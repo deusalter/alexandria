@@ -74,8 +74,8 @@ await check('what one of them did goes to another only while all that was read f
     // Before the answer to a doubt.
     const c = await open(); says({ divides: ONE_SHARE, works: WHY, questions: async () => { await close(c); return doubt('s1c1', INES, 'I do not know yet.', 'She says so.'); }, answers: ['@drop s1c1'] }); const y = await together(c); equal([seen.map((z) => z.kind), y.changes[0]?.state], [['divides', 'works', 'questions'], what === 'the chapter' ? 'lost' : 'waiting'], what + ' closed before the answer: it waits with the doubt, and nothing is changed in what is private');
   }
-  // What is only taken out goes no further word for word, and the novel goes along as it stands when each begins.
-  const d = await open(); says({ divides: ONE_SHARE, works: async () => { await d.save(2, TWO.replace('The horse ate a hat.', 'The horse slept.')); return [...WHY, ...change(`${MS}/02`, 'The horse ate a hat.', 'The horse ate a hat with a ribbon.')]; }, questions: [] }); await together(d); const q = seen.find((z) => z.kind === 'questions').prompt; ok(q.includes(NEW) && q.includes('The horse slept.') && !q.includes('ate a hat'), 'as it stands');
+  // What is only taken out was open: the work goes on as it was, and with it the novel as it stands when each begins.
+  const d = await open(); says({ divides: ONE_SHARE, works: async () => { await d.save(2, TWO.replace('The horse ate a hat.', 'The horse slept.')); return [...WHY, ...change(`${MS}/02`, 'The horse ate a hat.', 'The horse ate a hat with a ribbon.')]; }, questions: [] }); await together(d); const q = seen.find((z) => z.kind === 'questions').prompt; ok(q.includes(NEW) && q.includes('The horse slept.') && q.includes('ate a hat with a ribbon'), 'as it stands');
   const sent = (await listOutbound(d.dir, {})).filter((z) => z.purpose === 'asked')[0].items.filter((i) => i.kind === 'work'); equal(sent.map((i) => i.ref), [`${MS}/02`, `${MS}/02`], 'and each piece is written down with its place'); ok(sent.every((i) => q.includes(i.text)), 'as it went out');
 });
 await check('two who change the same words: one is in, the other waits over it with both sides', async () => {

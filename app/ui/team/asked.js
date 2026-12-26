@@ -9,7 +9,7 @@ import { announce } from '../js/pieces.js';
 import { anchor, locate } from '../desk/passage.js';
 import { indexAt, section, sectionOf, sections, structural } from '../studio/text.js';
 import { move } from '../reader/margin.js';
-import { makeAsking, mendsOf, toMend } from './asking.js';
+import { makeAsking, mendsOf } from './asking.js';
 import { arrived, called as calledBy, counted, entries, handOf, eyeOf, inShort, makeBack, many, onWay, unseen, whoDid } from './back.js';
 import { stretches, together } from './stand.js';
 import { placeOf as near } from './near.js';
@@ -63,7 +63,7 @@ export function makeAsked(room) {
   const wide = () => { const P = room.sides()?.P; if (!P) return 280; return room.narrow() ? 408 : P.left.getBoundingClientRect().width / (room.scale?.() || 1) - (parseFloat(getComputedStyle(P.left).getPropertyValue('--thr-in')) || 0); };
   const act = async (r, what, body) => { try { if (what === 'back' || what === 'take') await room.save(); const { asked } = await room.api('POST', `${url}/${r.id}/${what}`, body || {}); list = list.map((x) => (x.id === asked.id ? asked : x)); if (what === 'back' || what === 'take') { mine.add(r.id); await room.follow?.(true); } beside(asked); if (asked.stayed?.length) room.say(`${many(asked.stayed.length, 'change')} stayed: you have written there since.`); mark(); draw(); return asked; } catch (e) { room.say(e.message || 'That did not work.'); return null; } };
   function away(r) { shut.add(r.id); mine.delete(r.id); mark(); draw(); room.api('POST', `${url}/${r.id}/seen`, {}).catch(() => {}); room.view().focus(); }
-  const body = makeBack({ agentName: room.agentName, wide: () => Math.round(wide()), say: room.say, gloss: room.gloss, go: room.go, at: go, act, answer: (r) => begin(r), there, no: number, mend: (r, f) => begin(null, { ...mendsOf(f), words: toMend(f) }, f.first), grown: (r) => { const it = out.get(r.id); if (it) it.fits = ''; room.sides()?.soon(); soon(); } });
+  const body = makeBack({ agentName: room.agentName, wide: () => Math.round(wide()), say: room.say, gloss: room.gloss, go: room.go, at: go, act, answer: (r) => begin(r), there, no: number, mend: (r, f) => begin(null, mendsOf(r, f), f.first), grown: (r) => { const it = out.get(r.id); if (it) it.fits = ''; room.sides()?.soon(); soon(); } });
   function number(n) { return sections(room.view().state).filter((s) => s.kind === 'chapter').findIndex((s) => s.n === n) + 1 || n; }
   /** Where words it saw stand in the draft. */
   function spot(s) { const { state } = room.view(), own = s.n && sectionOf(state, 'chapter', s.n), i = own ? near(state.doc.sliceString(own.body, own.end), s, s.words) : -1; return i < 0 ? own?.name ?? null : own.body + i; }
@@ -125,10 +125,10 @@ export function makeAsked(room) {
   }
   /** The line you began stands far from here: to it, with what you wrote. */
   function back(it) { room.to(it.item.from); const there = (n) => requestAnimationFrame(() => { if (dead || asking !== it) return; it.item.el.hidden = false; room.sides()?.place(); if (!it.item.el.hidden || !n) it.form.focus(); else there(n - 1); }); there(20); }
-  /** first: what you want mended, { about, reads, by, words }, as the beginning of your line. */
+  /** first: what you want mended, { about, reads, by, words, mends }, as the beginning of your line. */
   function begin(after = null, first = null, at = null) {
     const view = room.view(), sides = room.sides(); if (!view || !sides) return; if (asking) { if (!after && !first && !asking.form.busy) { asking.item.el.hidden = false; sides.place(); if (!asking.item.el.hidden) return asking.form.focus(); if (asking.form.typed) return back(asking); } close(); } const p = after ? { about: after.about, from: stands(after) ?? view.state.selection.main.head } : first ? marked(first, spot(at)) : pointed(), it = asking = { after, words: !!p.words };
-    it.form = makeAsking({ api: room.api, id: room.id, about: p.about, near: p.near, after, words: first?.words, reads: first?.reads, by: first?.by, title: after ? called(after) : room.title(p.about.n), before: after || first ? [] : list.filter((r) => !shown(r) || !out.has(r.id) || !inSight(out.get(r.id).el)), agents: room.agentsHere, agentName: room.agentName, store: room.store, slot: room.slot, coming: room.coming, wide, open: (id) => { close(); see(id); }, close: () => { close(); view.focus(); }, back: () => view.focus(), failed: room.say, grown: () => { sides.soon(); soon(); }, ready: room.save,
+    it.form = makeAsking({ api: room.api, id: room.id, about: p.about, near: p.near, after, words: first?.words, mends: first?.mends, reads: first?.reads, by: first?.by, title: after ? called(after) : room.title(p.about.n), before: after || first ? [] : list.filter((r) => !shown(r) || !out.has(r.id) || !inSight(out.get(r.id).el)), agents: room.agentsHere, agentName: room.agentName, store: room.store, slot: room.slot, coming: room.coming, wide, open: (id) => { close(); see(id); }, close: () => { close(); view.focus(); }, back: () => view.focus(), failed: room.say, grown: () => { sides.soon(); soon(); }, ready: room.save,
       async send(body) { if (!await room.save()) throw new Error('These words are not in the archive yet.'); const { asked } = await room.api('POST', url, body); it.form.sent(); if (after) { mine.delete(after.id); shut.add(after.id); room.api('POST', `${url}/${after.id}/seen`, {}).catch(() => {}); } mine.add(asked.id); left = top; const from = Math.min(it.item.from, view.state.doc.length); list = [asked, ...list.filter((r) => r.id !== asked.id)]; if (asking === it) close(); lay((l) => [...l, { place: asked.id, from, to: from }]); announce(`${name(asked)} ${asked.agents?.length > 1 ? 'are' : 'is'} at work.`); load(); } });
     it.item = { id: 'asking', el: it.form.el, kind: 'agent', agent: null, fold: false, stands: true, from: p.from, rise: sides.P.rise(it.form.el, () => under('asking')) }; sides.P.left.append(it.form.el); sides.P.items.left.push(it.item); if (p.words) lay((l) => [...l, p.words]); draw(); if (at) room.to(p.from); sides.place(); it.form.focus();
   }
