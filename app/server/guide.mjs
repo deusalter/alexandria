@@ -48,6 +48,15 @@ export async function buildGuide() {
   ].map((e) => ({ ...e, date })));
 }
 
+/** The words of a paragraph set above, and where they are italic or a key. */
+function read(html) {
+  const out = { kind: 'p', text: '' }, open = {}, as = { i: 'em', b: 'strong' }, sign = { amp: '&', lt: '<', gt: '>', quot: '"' };
+  for (const [, end, tag, entity, plainly] of html.matchAll(/<(\/?)([ib])>|&(amp|lt|gt|quot);|([^<&]+)/g)) if (!tag) out.text += entity ? sign[entity] : plainly; else if (end) (out[as[tag]] ||= []).push([open[tag], out.text.length]); else open[tag] = out.text.length;
+  return out;
+}
+/** Its first chapter, as firstPage() in starters.mjs gives those of the ten. */
+export async function guideOpens() { const [{ title, body }] = await chapters(); return [{ text: '1', title, blocks: [...body.matchAll(/^<p>(?!<img)(.*)<\/p>$/gm)].map(([, html]) => read(html)) }]; }
+
 /** The guide as the first shelf draws it, before it is in the archive and after. newer: there is one, and yours stays as you changed it. */
 export async function guideFor(archiveDir) {
   const have = await there(archiveDir), all = await chapters(), long = all.reduce((n, c) => n + c.body.split(/\s+/).length, 0);
