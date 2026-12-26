@@ -446,6 +446,7 @@ function cutOf(agent, key) {
 /* ==========================================================================
    THEME MANIFEST & SLOTS
    ========================================================================== */
+const morning = () => Promise.all([import('./morning.js'), document.fonts.load('700 100px "Bodoni Moda"', '0123456789')]).then(([m]) => m);
 kit.registerTheme({
   id: 'habitus',
   name: 'Habitus',
@@ -469,6 +470,7 @@ kit.registerTheme({
 
   slots: {
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
+    day: kit.later(() => morning().then((m) => m.day)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     /* ---------- 1. SHELF: THE CABINET (3 manuscript colonies + 89 work specimens) ---------- */
     // Every book is an organism grown from what it is: inked as far as you have read, more spines for more notes.
@@ -480,7 +482,7 @@ kit.registerTheme({
         title: w => ({ wide: w - 16, high: 47, leading: 1.18, lines: 2 }),
         draw(w, b, { u, size: sizeOf, name }) {
           const mine = kit.A.manuscripts.find(m => m.id === w.id), size = Math.round(b.w * .7);
-          const body = h('span', { class: 'hb-body', 'data-picture': true, style: { height: b.w * .78 + 'px' } }); if (!w.offered) body.innerHTML = mine ? colonySVG(mine, size) : workSVG(w, today, size);
+          const body = h('span', { class: 'hb-body', 'data-picture': true, style: { height: b.w * .78 + 'px' } }); if (!kit.unknown(w)) body.innerHTML = mine ? colonySVG(mine, size) : workSVG(w, today, size);
           return [body, h('span', { class: 'hb-title', style: { fontSize: sizeOf(w) + 'px' } }, name(w)), h('span', { class: 'hb-author' }, mine ? '' : (w.authorSort || w.author || '').split(',')[0])];
         },
       });
