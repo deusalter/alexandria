@@ -41,6 +41,7 @@ import {
 import { RecoveryStore } from './recovery.mjs';
 import { getSecureWebPreferences, hardenSession, hardenWebContents } from './security.mjs';
 import { applySpellcheckSettings } from './spelling.mjs';
+import { drawButtons, edgeOptions, OWN_EDGE, TOP_EDGE_CSS } from './top-edge.mjs';
 import { createUpdater, tidyUpdates } from './updates.mjs';
 import { startWelcomeServer } from './welcome-server.mjs';
 import { refreshStableMcpLauncher } from '../server/mcp/external.mjs';
@@ -801,7 +802,7 @@ async function openSetupWindow({ canCancel = false } = {}) {
     minHeight: 480,
     title: canCancel ? 'Switch Archive — Alexandria' : 'Alexandria',
     ...(appIcon ? { icon: appIcon } : {}),
-    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 14 } } : {}),
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 14 } } : edgeOptions({ night: currentLight === 'night' })),
     backgroundColor: currentLight === 'night' ? '#100C0A' : '#F3EDDD',
     show: false,
     webPreferences: getSecureWebPreferences(WELCOME_PRELOAD_PATH),
@@ -1046,6 +1047,7 @@ function applyAndRefreshSpellcheck() {
   });
 }
 
+let spellingMenu = null;
 function rebuildMenu() {
   if (smokeTest) return;
   const template = buildApplicationMenuTemplate({
@@ -1288,7 +1290,8 @@ function rebuildMenu() {
     },
   });
 
-  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+  spellingMenu = template.find((m) => m.label === 'Edit').submenu.find((m) => m.label === 'Spelling');
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template)); // on Windows it is not seen, and its keys are heard
 }
 
 /** What `flushRendererSaves` came to: words that could not be saved, not only a field that stands open. */
@@ -1386,6 +1389,12 @@ function registerIpcHandlers() {
       properties: ['openDirectory', 'createDirectory'],
     });
     return res.canceled || !res.filePaths.length ? null : res.filePaths[0];
+  });
+
+  ipcMain.handle('desktop:reveal-archive', async (event) => {
+    if (!isMainSender(event) || !started?.archiveDir) return { ok: false };
+    await shell.openPath(started.archiveDir);
+    return { ok: true };
   });
 
   ipcMain.handle('desktop:open-archive-switcher', async (event) => {
@@ -1560,6 +1569,9 @@ function registerIpcHandlers() {
     syncThemeToChrome({ light: payload.light });
     if (setupWindow && !setupWindow.isDestroyed()) {
       setupWindow.setBackgroundColor(payload.light === 'night' ? '#100C0A' : '#F3EDDD');
+      drawButtons(setupWindow, { night: payload.light === 'night' });
+      // Zwischenraum has a dark ground by day too: after that it is looked at what is under them.
+      drawButtons(setupWindow, { night: payload.light === 'night', ink: '' });
     }
   });
 
@@ -1573,6 +1585,7 @@ function registerIpcHandlers() {
       currentTheme = payload.theme;
     }
     syncThemeToChrome({ light: payload.light, ground: payload.ground });
+    drawButtons(mainWindow, { night: payload.light === 'night', ink: payload.barInk, height: payload.barHeight });
   });
 
   ipcMain.on('desktop:has-recovery-draft-sync', (event, draftKey) => {
@@ -1678,7 +1691,7 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
     minHeight: MIN_WINDOW_HEIGHT,
     title: formatWindowTitle(serverInfo.archiveDir),
     ...(appIcon ? { icon: appIcon } : {}),
-    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 20, y: 26 } } : {}),
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 20, y: 26 } } : edgeOptions({ night: nativeTheme.shouldUseDarkColors, height: 63 })),
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#171614' : '#efece4',
     show: false,
     webPreferences: getSecureWebPreferences(PRELOAD_PATH),
@@ -1689,6 +1702,10 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
     void win.webContents.insertCSS(FOCUS_MODE_CSS).catch(() => {});
     if (process.platform === 'darwin') {
       void win.webContents.insertCSS(MAC_CHROME_CSS).catch(() => {});
+      sendMenuAction({ action: 'fullscreen-changed', active: win.isFullScreen() });
+    }
+    if (OWN_EDGE) {
+      void win.webContents.insertCSS(TOP_EDGE_CSS).catch(() => {});
       sendMenuAction({ action: 'fullscreen-changed', active: win.isFullScreen() });
     }
     if (focusMode) {
@@ -1744,6 +1761,7 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
   // Right-click spelling suggestions + edit context menu.
   win.webContents.on('context-menu', (_event, params) => {
     const items = buildContextMenuTemplate(params, {
+      spelling: OWN_EDGE ? spellingMenu : null, // where there is no row of menus, it is found here
       replaceMisspelling: (word) => win.webContents.replaceMisspelling(word),
       addToDictionary: (word) => win.webContents.session.addWordToSpellCheckerDictionary(word),
     });
