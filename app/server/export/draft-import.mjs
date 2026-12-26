@@ -1789,8 +1789,25 @@ function removeEndMark(paras, manuscript) {
   return false;
 }
 
+/**
+ * Parts with names of their own: "The North" over "Chapter 1" and "Chapter 2". The chapters under them say so, and
+ * there are two or more, as a single one is the book's title. Takes the headings in order, gives their places.
+ */
+function namedParts(headings, level) {
+  const found = [];
+  headings.forEach((h, i) => {
+    if (h.level !== level || isExplicitChapterHeading(h.title)) return;
+    // "Introduction" can stand under any chapter of a thesis: only one that is called a chapter counts.
+    for (let j = i + 1; j < headings.length && headings[j].level > level; j++) {
+      if (headings[j].level === level + 1 && /^ch/i.test(headings[j].title) && isExplicitChapterHeading(headings[j].title)) { found.push(i); break; }
+    }
+  });
+  return found.length >= 2 ? found : [];
+}
+
 function findPartH1IndicesInDocx(bodyParas) {
-  const partIndices = new Set();
+  const headings = bodyParas.flatMap((p, at) => (p.headingLevel ? [{ level: p.headingLevel, title: p.plainText.trim(), at }] : []));
+  const partIndices = new Set(namedParts(headings, 1).map((i) => headings[i].at));
   for (let i = 0; i < bodyParas.length; i++) {
     const p = bodyParas[i];
     if (p.headingLevel !== 1 || !isPartHeading(p.plainText, { asHeading: true })) continue;
@@ -2680,16 +2697,21 @@ function findPartLinesInMarkdown(headings, partLevel = 1, lines = null) {
   const chapterLevel = partLevel + 1;
   const candidates = [];
   const allPartLevelLines = new Set();
+  const named = new Set(namedParts(headings.map((h) => ({ level: h.level, title: extractHeadingFootnoteRefs(h.title).title.trim() })), partLevel));
   for (let i = 0; i < headings.length; i++) {
     const h = headings[i];
-    if (h.level !== partLevel || !isPartHeading(h.title, { asHeading: true })) continue;
+    if (h.level !== partLevel || !(named.has(i) || isPartHeading(h.title, { asHeading: true }))) continue;
     allPartLevelLines.add(h.lineIndex);
     const children = [];
     for (let j = i + 1; j < headings.length; j++) {
       if (headings[j].level <= partLevel) break;
       if (headings[j].level === chapterLevel) children.push(headings[j]);
     }
-    if (children.length > 0) candidates.push({ heading: h, children });
+    // "# Part One" with nothing under it but "# Chapter 1", both of one size
+    const after = headings[i + 1];
+    const alone = partLevel === 1 && lines && after?.level === 1 && !isPartHeading(after.title, { asHeading: true }) &&
+      lines.slice(h.lineIndex + 1, after.lineIndex).every((l) => !l.trim());
+    if (children.length > 0 || alone) candidates.push({ heading: h, children });
   }
   if (candidates.length === 0) return new Set();
 
