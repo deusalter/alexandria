@@ -162,11 +162,9 @@ try {
     await page.waitForSelector('.db-note', { timeout: 6000 });
     const rowsAfterReload = await page.locator('.db-note').count();
     if (rowsAfterReload !== 1) throw new Error(`Expected 1 note after reload, got ${rowsAfterReload}`);
-    const paneAfterReload = await page.locator('.db').innerText();
-    if (!paneAfterReload.includes('Edited benchmark note from memory.')) {
-      throw new Error('Edited note missing after reload');
-    }
-    if (paneAfterReload.includes('Temporary note to delete')) {
+    // The words can be read once the faces of the page are there.
+    await waitForCondition(async () => (await page.locator('.db').innerText()).includes('Edited benchmark note from memory.'), 'Edited note missing after reload');
+    if ((await page.locator('.db').innerText()).includes('Temporary note to delete')) {
       throw new Error('Deleted note returned after reload');
     }
 
