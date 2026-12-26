@@ -69,7 +69,7 @@ try {
   });
   await check('Chinese words in quotation marks stand together', async () => {
     const found = async (q) => (await api('GET', '/api/notes/list?q=' + encodeURIComponent(q))).notes.length;
-    assert.deepEqual([await found('天下 不争'), await found('"天下 不争"'), await found('"上善若水 水善利"')], [1, 0, 1]);
+    assert.deepEqual([await found('天下 不争'), await found('"天下 不争"'), await found('“天下 不争”'), await found('"上善若水 水善利"')], [1, 0, 0, 1]);
   });
   await check('a name in Chinese or Korean is seen where other words touch it, and in no longer word of English', async () => {
     await api('POST', '/api/notes/file', { title: '东京', content: 'x\n' }); await api('POST', '/api/notes/file', { title: '홍길동', content: 'x\n' }); await api('POST', '/api/notes/file', { title: 'Harbourn', content: 'x\n' });

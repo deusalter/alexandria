@@ -15,7 +15,7 @@ const MOST = 400, HIT = Decoration.mark({ class: 'ed-hit' }), HERE = Decoration.
 // The found words, marked in the text while the panel is open.
 export const hits = StateField.define({
   create: () => Decoration.none,
-  update(v, tr) { v = v.map(tr.changes); for (const e of tr.effects) if (e.is(tell)) { const b = new RangeSetBuilder(); for (const x of e.value.list) b.add(x.from, x.to, x === e.value.here ? HERE : HIT); v = b.finish(); } return v; },
+  update(v, tr) { if (!tr.effects.some((e) => e.is(tell))) return v.map(tr.changes); for (const e of tr.effects) if (e.is(tell)) { const b = new RangeSetBuilder(); for (const x of e.value.list) b.add(x.from, x.to, x === e.value.here ? HERE : HIT); v = b.finish(); } return v; },
   provide: (f) => EditorView.decorations.from(f),
 });
 const escape = (q) => new RegExp(q.trim().replace(/[.*+?^${}()|[\]\\/]/g, '\\$&').replace(/\s+/g, '\\s+').replace(/['’‘]/g, "['’‘]").replace(/["“”]/g, '["“”]'), 'gu'), WORD = /[\p{L}\p{N}_]/u;
@@ -82,7 +82,7 @@ export function makeFind(o) {
   const step = (i) => { choose(i); moved = true; if (rows[on]) into.setAttribute('aria-activedescendant', rows[on].el.id); clearTimeout(wait); wait = setTimeout(() => { if (open && rows[on]) { see(rows[on].x); mark(); } }, 70); };
   function leave(i) { const r = rows[i]; if (!r) return; left.has(r.key) ? left.delete(r.key) : left.add(r.key); on = i; draw(); into.setAttribute('aria-activedescendant', rows[on].el.id); }
   function make() {
-    const chosen = found.filter((x) => !left.has(x.from)); if (!chosen.length) return; const n = chosen.length; view.dispatch({ changes: chosen.map((x) => ({ from: x.from, to: x.to, insert: suited(x.was, into.value, exact) })), userEvent: 'input.replace' });
+    const chosen = found.filter((x) => !left.has(x.from)); if (!chosen.length) return; const n = chosen.length; view.dispatch({ changes: chosen.map((x) => ({ from: x.from, to: x.to, insert: suited(x.was, into.value, exact) })), effects: tell.of({ list: [] }), userEvent: 'input.replace' });   // the marks go first: to carry each of many thousand over as many changes would take many seconds
     was = null; close(); o.say(`${into.value ? 'Replaced' : 'Took out'} ${o.num(n)}.`, { word: 'Undo', fn: () => { o.undo(); view.focus(); } });
   }
   // With the list open the keys go through it, round and round; without it, from where you are.

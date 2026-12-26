@@ -67,14 +67,14 @@ html .duo .du-reply .dl-line:is(:focus, :focus-visible) { outline: none !importa
 .du-reply .dl-line { flex: 1; min-width: 0; max-height: 9em; color: var(--ground-ink); }
 
 /* Two who agree in everything: it stands once between their names. In a narrow window the book lies there, and it stands beside every point as always. */
-@media (min-width: 860px) {
+@media (min-width: 53.75em) {
   .agreed > .du-rows .du-stance { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
   .agreed > .du-rows .du-side { padding-top: 0; }
   .agreed:not(.whole) > .du-rows { padding-top: var(--s-3); }
 }
-@media (max-width: 859px) { .du-head > .du-all { display: none; } }
+@media (max-width: 53.6875em) { .du-head > .du-all { display: none; } }
 /* In a narrow window the book lies above, and the two stay side by side under it; in a very narrow one they follow each other, point by point. */
-@media (max-width: 859px) {
+@media (max-width: 53.6875em) {
   /* Here too the book and the answers keep some room. What then does not fit is reached by scrolling the whole. */
   .duo-spread { grid-template: auto minmax(calc(190 * var(--u)), 5fr) auto minmax(calc(170 * var(--u)), 7fr) / minmax(0, 1fr) minmax(0, 1fr); column-gap: calc(24 * var(--u)); overflow: hidden auto; }
   .mind .du-q, .mind .du-q.long { font-size: var(--t-4); line-height: 1.3; }
@@ -92,7 +92,7 @@ html .duo .du-reply .dl-line:is(:focus, :focus-visible) { outline: none !importa
   .mind .whole .du-who { grid-row: 2; padding-inline: 0; }
   .whole > .du-rows { grid-area: 3 / 1 / 4 / -1; column-gap: calc(24 * var(--u)); }
 }
-@media (max-width: 619px) {
+@media (max-width: 38.6875em) {
   .duo-spread:not(.whole) > .du-who:not(:has(.du-none, .ans-pulse)) { display: none; }
   .du-none.empty { position: static; }
   .duo-spread:not(.whole) .du-who.r { grid-area: auto / 1 / auto / -1; }

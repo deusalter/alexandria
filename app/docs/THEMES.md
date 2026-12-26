@@ -10,7 +10,7 @@ A theme is a folder, `ui/themes/<id>/`, with two files (more if it wants them: `
 
 To add one: copy a folder, set the tokens, style the marks, draw a shelf. Add its stylesheet to `index.html` and its import to `js/main.js`; Settings shows themes in that order. Mordant, Zwischenraum and Progressive Proof are the clearest examples.
 
-A theme uses the app only through `js/theme-kit.js`. What draws its day may also take `figure`, `inked`, `shaded` and `written` out of `js/figure.js` (how a number stands at a height, and where its ink is), which is fetched with the first morning page:
+A theme uses the app only through `js/theme-kit.js`:
 
 ```js
 import * as kit from '../../js/theme-kit.js';
@@ -24,6 +24,7 @@ import * as kit from '../../js/theme-kit.js';
 | `kit.picture(address, attrs)`, `kit.hasPicture(work)` | a picture out of the archive, as an `img`; its address wants the secret of this run, so never write it into a `src` yourself. Whether a book wears one |
 | `kit.state` | `theme`, `light`, `route`: read only |
 | `kit.scale` | 1 up to 1600 px wide, then larger, to 1.5 at 2560×1440; the same number as `--ax-scale` |
+| `kit.textZoom()` | how much larger you have set the letters in the browser: 1, or 2 at 200%. A shelf's unit is `kit.scale * kit.textZoom()` |
 | `kit.store`, `kit.go(hash)`, `kit.openLabel(work)`, `kit.lastText(place)`, `kit.currentTheme()` | what the interface remembers; going somewhere; what Open says; the text last open |
 
 ## Sizes, spaces and times
@@ -48,8 +49,8 @@ kit.registerTheme({
   swatch: { ground, leaf, ink, accent, chips },       // hex; agents compare themes by it
   graph: 'cloisonne',                                 // the graph it opens: celestial, cloisonne, murmuration, pixelfield or planet
   reading: 'How to read this theme’s marks.',         // not shown at present
-  slots: { shelf, ornament, furniture, strand, nothing, day, tie },   // optional components
-  outlines: true,                                     // the shelf can draw a book you do not have yet (work.offered): faint, in full while it is chosen, and in outline when kit.unknown(work)
+  slots: { shelf, ornament, furniture, strand, nothing, month, tie },   // optional components
+  outlines: true,                                     // the shelf can draw a book you do not have yet (work.offered): faint, in full while it is chosen (kit.asYours(work) is how it would look were it yours), and in outline when kit.unknown(work)
   decorate(main, ctx) {},                             // optional: a pass over each drawn place
 });
 ```
@@ -103,8 +104,7 @@ The skeleton puts these classes on the page. The theme decides how they look; th
 | `furniture(el, ctx)` — around the reading page | `ctx.page` (column, margins, placed items with their heights, `seen(el)`), `ctx.progress`, `ctx.title`; set `ctx.page.onProgress` to follow reading | Stay outside the column and margins, or behind them as a plain leaf; never animate on its own. Where there is no room for margins they are still there, without width, close to the text. |
 | `strand(g, ctx)` — a name through a manuscript, on the Studio’s People page | `g`: an SVG group whose zero is the middle of the line. `ctx.from`, `ctx.to`: where the name is first and last. `ctx.hits`: every place it stands. `ctx.half(x)`: how thick the line is there to either side, about 0 to 6 × `ctx.unit`. `ctx.seed`: a number of its own, for `kit.wander(seed)(x)`, which is the same every time. `ctx.unit`: one pixel, scaled. `ctx.kind`: `people`, `places` or `threads` | Draw it in your own material, in `currentColor`; thin where the name is not, thick where it is much on the page, never ending before `to`. Stay within 8 × `unit` of the middle. While the page is open `.writing-page` has the class `names`: a sheet that `furniture` draws for the column must then be as wide as the page |
 | `nothing(el, ctx)` — a page with nothing on it yet (`js/nothing.js`) | `ctx.w`, `ctx.h`, `ctx.u` (one pixel, scaled), `ctx.night`, `ctx.seed` (a number of the page's own, for `dice`). Where things stand, each as `{ x, y, w, h }`: `ctx.words` (all of them), `ctx.title`, `ctx.act` (the one thing to do, or null) and `ctx.ways` (its whole row, or null). Without any words, `ctx.words.w` is 0: then the drawing lies alone under a few lines, as in Settings | One large drawing of what your theme is made of, begun and not finished, off the middle, with the button at its natural place in it. No part of it behind a word, at any size. It is drawn once and does not move. It stands in a file of its own, `nothing.js`, fetched when such a page is opened. `node tests/ui-nothing.mjs` looks at it |
-| `day(el, ctx)` — the number of the day, on the morning page | `el`: stands where the number does, `ctx.tall` high, with the number in it as text. `ctx.number`, `ctx.weekday` (0 is Sunday), `ctx.month`, `ctx.seed`, `ctx.unit` | Draw the number in your own material, as something made and not only set: stitched, engraved, burning. Give `el` the width and height of the figure, at most 1.06 × `tall` wide, so that the weekday has room beside it; what you add may stand up to a third of `tall` past it. It has to be read as that number at once. `figure(text, face, tall, wide, fat)` measures it (`fat` thickens a face whose thin strokes would be lost), `shaded(el, figure, pad, (x, y, d) => [r, g, b, a])` draws it point by point, where `d` is how far a point is from the edge of the number |
-| `tie(el, ctx)` — a line on the morning page: from one book to another (`ctx.kind` is `found`), or what the page stands on (`ground`) | `ctx.way`: its points, evenly apart; `ctx.long`; `ctx.half(x)`: how thick it may be so far along it; `ctx.small`: it stands among small words; `ctx.hits`, `ctx.seed`, `ctx.unit` | Only if your `strand` will not do: without a `tie` the strand is laid along the way, bent as it bends. A find is in the ink of `el`, the agent's |
+| `month(el, ctx)` — the calendar on the morning page (`js/month.js`) | `ctx.w`, `ctx.h`, `ctx.u`, `ctx.night`, as for `nothing`; `ctx.seed`, another every month. `ctx.day` of `ctx.days`, `ctx.month` (0 to 11), `ctx.year`; `ctx.wrote`: the days on which you wrote. `ctx.free`: the half without words, and `ctx.left`: whether the words are at the left. `ctx.head`, `ctx.lead`: where the date and what leads stand. `ctx.rule`: the height of the line between what leads and the rest, or null | One drawing that gains a piece a day and looks finished on every one of them: choose the distance from which it is seen by `ctx.day`. The line at `ctx.rule` is a part of it and crosses the half of the words; nothing else does. Something small and good on the last day. What is only today's goes on a sheet of its own, `sheet(el, ctx, 'is-today')`: it appears once a day before your eyes. The same day gives the same drawing. No number and no word. Under a tenth of a second on the last day. In a file of its own, `month.js`. `node tests/ui-month.mjs` looks at it |
 | `decorate(main, ctx)` | the drawn place | Change presentation only (Proof letters its place titles through a screen; the text stays in the DOM for reading aids). |
 
 A slot that throws, or is missing, falls back to the skeleton's plain version. One that is drawn only in a part you open now and then stands in a file of its own, so that the app starts without it: `strand: kit.later(() => import('./strand.js').then((m) => m.strand))`.
@@ -116,7 +116,6 @@ A slot that throws, or is missing, falls back to the skeleton's plain version. O
 - **`kit.stand`**: books that stand. Up to six face you, then one row, then a case of rows, then a case that scrolls. You colour a book in `dress(book, w, b, look)` and draw the shelf in `row(at, look)`; `bend` makes the shelf an arc (Paper Engine).
 - **`kit.grid`**: one drawing for each book, in equal cells as large as the room allows (Habitus, Fair Sheet, Selvedge, Tacet, Glossa, Proof). `draw(w, b, look)` returns what is in a cell of `b.w` by `b.h`; `kit.fitTitle` finds the largest size at which a title fits.
 - Say what a book is by what is true of it: its length, its kind, how far you have read, how much you have marked. Never by chance alone.
-- The morning page shows one book as a picture, with its name beside it. It asks for a shelf with that one book and `ctx.plate` set: draw nothing around it that belongs to the Library's page. When the drawing is a part of its cell, mark that part `data-picture`, so that the empty paper is left out; mark a title under it `data-name`, so that it can go where it would be too small to read. A line from another book takes hold of the side of the drawing near its head; if there is something better to hold, a rod or a string, mark that `data-hold`.
 - `node tests/ui-shelves.mjs <theme>` looks at 3, 10, 80 and 500 books in two windows: nothing may overlap, be cut or be out of sight.
 
 ### Things the skeleton does, so a theme must not
@@ -130,6 +129,10 @@ A slot that throws, or is missing, falls back to the skeleton's plain version. O
 - **Controls are at least 28 px tall.** Readable text is never dimmed with opacity, and nothing you wrote and no title is cut with an ellipsis.
 - **The graph frame** (`#graph-host`) lives outside the page and is not a theme's to style. What stands over it is: the line at its foot (`.gfoot`) and the card of what you chose (`.gc`), both on `--leaf`.
 - **Reading progress.** Set `ctx.page.onProgress = p => …` in the furniture slot instead of listening to the scroll. In the Studio the whole manuscript runs under the furniture: what you draw at a note goes into `ctx.page.layer`, which runs with the text, from `ctx.page.onNotes = () => …`, called whenever `ctx.page.notes()` have moved.
+
+### How a page comes
+
+Another place, another light and another theme are laid over what you saw in the theme's own manner: Mordant's runs over the paper like a wash, Habitus opens a lens, Fair Sheet is unrolled. It is one rule at the end of `theme.css`, a mask, `--comes` (and `--comes-by`, its `mask-composite`), for `.comes` and for `[data-moves=light]::view-transition-old(root)`, in which `--laid` runs from 0 to 1. At 0 nothing of the new page may be seen, and at 1 all of it. Between the two one edge, or a narrow band, goes over the page: never stripes or a pattern of light and dark over all of it, which hurts some eyes when day turns into night (Proof's dots stand only in the edge). How long it takes is not the theme's to say. `tests/ui-moves.mjs` holds each theme to this.
 
 ## 5. What a theme may not change
 
@@ -156,7 +159,7 @@ A slot that throws, or is missing, falls back to the skeleton's plain version. O
 | `thread.follow` | `params: { title, stops: [{ ref, why }] }`: three to twenty-four pages in order, along the foot of the page you are on, with why you are on each | Every `ref` as for `passages.gather`. `]` and `[` go along it, and the arrows do where they do not turn pages. The page is the book's; the reasons are the agent's, in its hand. |
 | `page.fold` | `params: { text, keep: [block ids] }`: a chapter with all but the paragraphs that carry it folded to thin lines | The words are all there, and pressing a line opens it. The paragraphs kept are in that chapter. |
 | `library.group` | `params: { title, groups: [{ name, ids }] }`: two to eight named shelves; what is on none of them stands under *The rest* | Real books only, each on one shelf. Choosing another order ends it. |
-| `morning.compose` | `params: { lead, side?, order?, found?, passage?: { ref, quote }, question?: { text, about, words }, day? }`: what leads the morning page (`writing`, `reading`, `found`, `passage` or `question`) and up to three things under it (`#morning`) | It stands for its day only, and is signed and stepped back on that page. The passage is word for word in a book; the question is the agent's own, in its voice and with its name; beside it stand the `words` it is about, yours or a book's, which the app takes from the archive, and it opens there. |
+| `morning.compose` | `params: { lead, side?, order?, found?, passage?: { ref, quote }, question?: { text, about, words }, day? }`: what leads the morning page (`writing`, `reading`, `found`, `passage` or `question`) and what stands under it: two things, and its question before any other (`#morning`) | It stands for its day only, and is signed and stepped back on that page. The passage is word for word in a book; the question is the agent's own, in its voice and with its name; beside it stand the `words` it is about, yours or a book's, which the app takes from the archive, and it opens there. |
 | `view.keep` | `params: { name }` | Keeps the arrangement in force as a named view. |
 | `view.revert` | `params: { to: 'last' \| 'all' }` | |
 
