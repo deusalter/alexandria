@@ -3,16 +3,21 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { isMainThread, Worker } from 'node:worker_threads';
-import { apart, bare, bareWithPlaces, forIndex, plain } from '../bare.mjs';
-import { isSmall, spelled, WORD } from '../../ui/js/match.js';
+import { anyForm, apart, bare, bareWithPlaces, forIndex, plain } from '../bare.mjs';
+import { dotted, enough, fold, GOES_ON, inHebrew, isSmall, leads, loosely, nearly, spelled, telltale, UNSPACED, WORD } from '../../ui/js/match.js';
 import { safeResolve, ensureDir } from '../fs-atomic.mjs';
+import { drawnWords, isDrawing, sayings, wordsOnly } from '../../ui/js/mind/drawing-read.js';
 import { parseFrontMatter, parseMarkdown, normalizeHeading, slugifyHeading, extractOpening } from './markdown.mjs';
+import { safePath } from './safe-names.mjs';
 import { farFrom, nameWords } from './near.mjs';
+import { noticeRenames } from './renamed-outside.mjs';
 import { watchTree } from '../watch-tree.mjs';
+import { wordCount } from '../fs-atomic.mjs';
 import { detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
 import { copyOfNote } from '../sync/pages.mjs';
+import { lookForYours } from '../written-over.mjs';
 
-const SCHEMA_VERSION = 9;
+const SCHEMA_VERSION = 15;
 const MAX_FTS_TEXT_BYTES = 8 * 1024 * 1024; // Safety guard per single file for FTS
 const MAX_INDEX_TEXT_BYTES = 16 * 1024 * 1024; // Skip in-memory parsing for huge text/markdown files
 const MAX_READ_CONCURRENCY = 32;
@@ -168,7 +173,7 @@ function initSchema(db, version) {
       tags,
       body,
       said UNINDEXED,
-      tokenize='unicode61 remove_diacritics 2',
+      tokenize="unicode61 remove_diacritics 2 categories 'L* N* Co Mn Mc'",
       prefix='1 2'
     );
 
@@ -356,7 +361,7 @@ async function isTakenIn(archiveDir, entry, pendingFiles) {
       for (const ent of await fsp.readdir(safeResolve(root, rel), { withFileTypes: true })) {
         if (ent.name.startsWith('.') || ent.name.endsWith('.tmp')) continue;
         if (ent.isDirectory() ? !isFolder.get(rel ? `${rel}/${ent.name}` : ent.name) : ent.isFile() && !known.delete(ent.name)) return false;
-      }
+    }
       if (known.size > 0) return false;
     } else if (!row || Math.round(st.mtimeMs) !== row.mtime_ms || st.size !== row.size) return false;
   }
@@ -635,8 +640,8 @@ async function parseFileForIndex(relPath, absPath, mtimeMs, size) {
     folder,
     name,
     stem,
-    stem_lower: stem.toLowerCase(),
-    name_lower: name.toLowerCase(),
+    stem_lower: asKey(stem),
+    name_lower: asKey(name),
     ext,
     kind,
     title: stem || name,
@@ -659,7 +664,17 @@ async function parseFileForIndex(relPath, absPath, mtimeMs, size) {
   if (kind === 'markdown' && size <= MAX_INDEX_TEXT_BYTES) {
     const raw = await fsp.readFile(absPath, 'utf8');
     const isUntitledEmpty = /^Untitled(?: \d+)?$/i.test(stem) && raw.trim() === '';
-    const parsed = parseMarkdown(raw, { fallbackTitle: isUntitledEmpty ? '' : (stem || name), fileName: stem });
+    const names = { fallbackTitle: isUntitledEmpty ? '' : (stem || name), fileName: stem };
+    const parsed = parseMarkdown(raw, names);
+    if (isDrawing(raw)) {
+      // Of a drawing only its words are read; what it leads to and shows stands in the rest of it.
+      const { title, words, headings, tasks, tags, features } = parseMarkdown(wordsOnly(raw), names);
+      const said = sayings(raw).filter((s) => s !== title).map((s) => s.replace(/\s+/g, ' ')).join(' · ');
+      const leads = parseMarkdown(wordsOnly(raw, { links: true }), names).links, // said in the words that stand there, and once
+        alone = (l) => /^!?\[\[[^\]]*\]\]$/.test(l.sentence.trim());
+      const links = leads.filter((l, i) => !alone(l) || !leads.some((x, k) => x.target === l.target && (!alone(x) || k < i)));
+      Object.assign(parsed, { title, words, headings, tasks, tags, features, links, opening: said.length > 140 ? said.slice(0, 140) : said });
+    }
     baseRecord.title = parsed.title;
     baseRecord.opening = parsed.opening || '';
     baseRecord.words = parsed.words;
@@ -672,13 +687,13 @@ async function parseFileForIndex(relPath, absPath, mtimeMs, size) {
     baseRecord.links = parsed.links;
     baseRecord.features = parsed.features;
     baseRecord.frontmatter = parsed.frontMatter.data;
-    baseRecord.ftsBody = raw.length <= MAX_FTS_TEXT_BYTES ? raw : raw.slice(0, MAX_FTS_TEXT_BYTES);
+    baseRecord.ftsBody = drawnWords(raw).slice(0, MAX_FTS_TEXT_BYTES);
     return baseRecord;
   }
 
   if (kind === 'text' && size <= MAX_INDEX_TEXT_BYTES) {
     const raw = await fsp.readFile(absPath, 'utf8');
-    const words = (raw.match(/\S+/g) || []).length;
+    const words = wordCount(raw);
     baseRecord.words = words;
     baseRecord.opening = extractOpening(raw, 0, 140);
     baseRecord.ftsBody = raw.length <= MAX_FTS_TEXT_BYTES ? raw : raw.slice(0, MAX_FTS_TEXT_BYTES);
@@ -688,7 +703,7 @@ async function parseFileForIndex(relPath, absPath, mtimeMs, size) {
   if (kind === 'canvas' && size <= MAX_INDEX_TEXT_BYTES) {
     const raw = await fsp.readFile(absPath, 'utf8');
     const info = extractCanvasText(raw);
-    baseRecord.words = (info.text.match(/\S+/g) || []).length;
+    baseRecord.words = wordCount(info.text);
     baseRecord.features = { canvas: true, nodes: info.nodeCount, edges: info.edgeCount, valid: info.valid };
     baseRecord.ftsBody = info.text.slice(0, MAX_FTS_TEXT_BYTES);
     return baseRecord;
@@ -696,7 +711,7 @@ async function parseFileForIndex(relPath, absPath, mtimeMs, size) {
 
   if (kind === 'table' && size <= 512 * 1024) {
     const raw = await fsp.readFile(absPath, 'utf8');
-    baseRecord.words = (raw.match(/\S+/g) || []).length;
+    baseRecord.words = wordCount(raw);
     baseRecord.ftsBody = raw.slice(0, 256 * 1024);
     return baseRecord;
   }
@@ -735,11 +750,11 @@ function lookupOf(rows) {
       _blocksJson: r.blocks_json,
     };
     byPath.set(r.path, info);
-    byPathLower.set(r.path.toLowerCase(), r.path);
+    byPathLower.set(asKey(r.path), r.path);
 
     if (r.kind === 'markdown') {
       const noExt = r.ext ? r.path.slice(0, -r.ext.length) : r.path;
-      byPathNoExtLower.set(noExt.toLowerCase(), r.path);
+      if (r.ext === '.md' || !byPathNoExtLower.has(asKey(noExt))) byPathNoExtLower.set(asKey(noExt), r.path); // Plan.md goes before Plan.markdown
 
       if (!byStemLower.has(r.stem_lower)) byStemLower.set(r.stem_lower, []);
       byStemLower.get(r.stem_lower).push(r.path);
@@ -748,7 +763,7 @@ function lookupOf(rows) {
         try {
           const aliases = r.aliases || JSON.parse(r.aliases_json);
           for (const a of aliases) {
-            const al = String(a).trim().toLowerCase();
+            const al = asKey(String(a).trim());
             if (!al) continue;
             if (!byAliasLower.has(al)) byAliasLower.set(al, []);
             byAliasLower.get(al).push(r.path);
@@ -786,6 +801,9 @@ function lookupOf(rows) {
     },
   };
 }
+
+/** One spelling for a name: a Mac may keep an é in two parts, and a link has it in one. */
+export const asKey = (name) => name.normalize('NFC').toLowerCase();
 
 function commonPrefixDepth(folderA, folderB) {
   if (!folderA && !folderB) return 1;
@@ -864,7 +882,15 @@ function verifySubpath(lookup, resolvedPath, heading, blockId) {
 /**
  * Resolve a raw Obsidian wiki-link or local Markdown link target against the lookup table.
  */
-export function resolveLinkTarget(lookup, { target, heading = null, blockId = null, external = false }, sourcePath) {
+export function resolveLinkTarget(lookup, link, sourcePath) {
+  const found = findLinkTarget(lookup, link, sourcePath);
+  if (found.status !== 'unresolved' || !link.target) return found;
+  // [[What is time?]]: no file here can be called that, and the note of that name is called What is time.
+  const target = safePath(link.target.replace(/\\/g, '/').trim());
+  return target === link.target ? found : findLinkTarget(lookup, { ...link, target }, sourcePath);
+}
+
+function findLinkTarget(lookup, { target, heading = null, blockId = null, external = false }, sourcePath) {
   if (external) {
     return { resolvedPath: null, status: 'external', matchedBy: null, candidates: [] };
   }
@@ -887,8 +913,8 @@ export function resolveLinkTarget(lookup, { target, heading = null, blockId = nu
     const joined = path.posix.normalize(srcFolder ? `${srcFolder}/${clean}` : clean);
     if (!joined.startsWith('..')) {
       const exact = lookup.byPath.get(joined)?.path
-        || lookup.byPathLower.get(joined.toLowerCase())
-        || lookup.byPathNoExtLower.get(joined.toLowerCase());
+        || lookup.byPathLower.get(asKey(joined))
+        || lookup.byPathNoExtLower.get(asKey(joined));
       if (exact) {
         const check = verifySubpath(lookup, exact, heading, blockId);
         return { resolvedPath: exact, status: check.status, matchedBy: 'relative', candidates: [exact] };
@@ -898,7 +924,7 @@ export function resolveLinkTarget(lookup, { target, heading = null, blockId = nu
   }
 
   const noLead = clean.replace(/^\/+/, '');
-  const lower = noLead.toLowerCase();
+  const lower = asKey(noLead);
 
   // 3. Exact or case-insensitive path from notes root
   const directPath =
@@ -913,7 +939,7 @@ export function resolveLinkTarget(lookup, { target, heading = null, blockId = nu
   // 4. Relative to source note's folder (for Markdown links like `[x](sub/Note.md)` without `./`)
   if (srcFolder) {
     const relJoined = `${srcFolder}/${noLead}`;
-    const relLower = relJoined.toLowerCase();
+    const relLower = asKey(relJoined);
     const relPath =
       lookup.byPath.get(relJoined)?.path ||
       lookup.byPathLower.get(relLower) ||
@@ -970,7 +996,7 @@ function extractTargetLeafLower(targetRaw) {
   const clean = String(targetRaw || '').replace(/\\/g, '/').trim();
   if (!clean) return '';
   const lastSlash = clean.lastIndexOf('/');
-  const leaf = (lastSlash === -1 ? clean : clean.slice(lastSlash + 1)).toLowerCase();
+  const leaf = asKey(safePath(lastSlash === -1 ? clean : clean.slice(lastSlash + 1)));
   return leaf.replace(/\.(?:md|markdown)$/i, '');
 }
 
@@ -989,7 +1015,7 @@ function collectLeafKeysForRow(row, targetSet) {
         try { return JSON.parse(row.aliases_json); } catch { return []; }
       })();
   for (const a of aliases) {
-    const al = String(a || '').trim().toLowerCase();
+    const al = asKey(String(a || '').trim());
     if (!al) continue;
     targetSet.add(al);
     const leaf = extractTargetLeafLower(al);
@@ -1195,16 +1221,16 @@ function resolveLinksForAffected(archiveDir, db, stmts, { sourcePaths = [], reso
 async function inSlices(db, items, turn, write) {
   for (let i = 0; i < items.length; )
     await turn(() => {
-      const until = performance.now() + SLICE_MS;
-      db.exec('BEGIN IMMEDIATE');
-      try {
-        do write(items[i++]);
-        while (i < items.length && performance.now() < until);
-        db.exec('COMMIT');
-      } catch (err) {
-        try { db.exec('ROLLBACK'); } catch {}
-        throw err;
-      }
+    const until = performance.now() + SLICE_MS;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      do write(items[i++]);
+      while (i < items.length && performance.now() < until);
+      db.exec('COMMIT');
+    } catch (err) {
+      try { db.exec('ROLLBACK'); } catch {}
+      throw err;
+    }
     });
 }
 
@@ -1238,13 +1264,13 @@ export async function readMany(archiveDir, turn) {
 
   const root = notesRootDir(archiveDir);
   const onDisk = (rel, known) => {
-    try {
+  try {
       const at = safeResolve(root, rel);
       const st = fs.lstatSync(at);
       return known || isCalled(fs.realpathSync.native(at), rel) ? st : null;
     } catch {
       return null;
-    }
+  }
   };
   const rowOf = db.prepare('SELECT mtime_ms, size FROM files WHERE path = ?');
   const left = { resolvedPaths: [], leafKeys: new Set() };
@@ -1308,14 +1334,14 @@ async function readApart(archiveDir, inLine) {
           worker.postMessage('go');
         }));
     });
-    worker.on('error', (err) => console.error('The notes are read here, for the worker could not:', err.message));
-    worker.on('exit', () => {
+      worker.on('error', (err) => console.error('The notes are read here, for the worker could not:', err.message));
+      worker.on('exit', () => {
       gone = true;
       apart.delete(one);
       for (const other of apart) other.meanwhile.push({ all: true }); // one that reads beside the line does not know what this one wrote in it
       ends();
       resolve(result);
-    });
+      });
   });
   if (!did) return null;
   await inLine(() => {
@@ -1370,49 +1396,69 @@ export async function syncNoteIndex(archiveDir, { alreadyQueued = false } = {}) 
 
 /** What the folder has and the index has not, and the other way round. */
 async function compare(archiveDir, db) {
-  const existing = new Map();
+    const existing = new Map();
   for (const r of db.prepare('SELECT path, mtime_ms, size FROM files').all()) existing.set(r.path, { mtimeMs: r.mtime_ms, size: r.size });
   const foldersBefore = new Set(db.prepare('SELECT path FROM folders').all().map((r) => r.path));
   const { files, folders } = await walkNotesRoot(archiveDir);
-  const seenPaths = new Set();
-  const toParse = [];
-  for (const f of files) {
-    seenPaths.add(f.path);
-    const prev = existing.get(f.path);
+    const seenPaths = new Set();
+    const toParse = [];
+    for (const f of files) {
+      seenPaths.add(f.path);
+      const prev = existing.get(f.path);
     if (!prev || prev.mtimeMs !== f.mtimeMs || prev.size !== f.size) toParse.push(f);
-  }
+      }
   const onDisk = new Set(folders);
   return {
     existing,
+    files,
     folders,
     foldersCame: folders.filter((p) => !foldersBefore.has(p)),
     foldersWent: [...foldersBefore].filter((p) => !onDisk.has(p)),
     toParse,
     toDelete: [...existing.keys()].filter((p) => !seenPaths.has(p)),
-  };
+    };
 }
 
 /** Reads these files, so many at a time. One that has just gone, or cannot be read now, is left out. */
 async function parseAll(files, readers) {
   const parsed = await mapConcurrent(files, readers, async (f) => {
-    try {
-      return await parseFileForIndex(f.path, f.absPath, f.mtimeMs, f.size);
-    } catch (err) {
+      try {
+        return await parseFileForIndex(f.path, f.absPath, f.mtimeMs, f.size);
+      } catch (err) {
       if (err && ['ENOENT', 'EBUSY', 'EACCES', 'EPERM', 'ERR_FS_FILE_TOO_LARGE'].includes(err.code)) return null;
-      throw err;
-    }
-  });
+        throw err;
+      }
+    });
   return parsed.filter(Boolean);
 }
 
 /** Whether the file or folder found there has exactly this name: Windows and macOS find `Town` under `town` too. */
 const isCalled = (real, rel) => real.split(path.sep).join('/').endsWith('/' + rel);
 
+/**
+ * What other programs did to the files since the last look: a copy of your words is kept where one wrote over them, and a note
+ * that one renamed is known by both names. In the line of the writes, so that no save is caught half done, and in the app
+ * itself before a worker is sent out: what a worker notices stays with it. What the app moved, made or removed since the look
+ * is in the index already, and nobody else did it.
+ */
+async function whatOthersDid(archiveDir, db, { existing, files, toParse, toDelete }) {
+  await lookForYours(archiveDir, notesRootDir(archiveDir), toParse.filter((f) => !existing.has(f.path)));
+  if (toDelete.length === 0) return;
+  const inIndex = db.prepare('SELECT 1 FROM files WHERE path = ?');
+  const byUs = new Set(toDelete.filter((p) => !inIndex.get(p)));
+  const before = byUs.size ? new Map([...existing].filter(([p]) => !byUs.has(p))) : existing;
+  noticeRenames(archiveDir, before, files.filter((f) => existing.has(f.path) || !inIndex.get(f.path)));
+}
+
 async function lookThrough(archiveDir, alreadyQueued, mayApart = isMainThread) {
   const inLine = alreadyQueued ? async (act) => act() : (act) => enqueueArchiveOp(archiveDir, act);
   const db = await openNoteIndex(archiveDir);
   const gen = getArchiveWriteGen(archiveDir);
-  const { existing, folders, foldersCame, foldersWent, toParse, toDelete } = await compare(archiveDir, db);
+  const { existing, files, folders, foldersCame, foldersWent, toParse, toDelete } = await compare(archiveDir, db);
+  if (isMainThread) {
+    const same = await inLine(async () => indexOf(archiveDir).db === db && (await whatOthersDid(archiveDir, db, { existing, files, toParse, toDelete }), true));
+    if (!same) return lookThrough(archiveDir, alreadyQueued, mayApart); // another index was opened meanwhile
+  }
   const linksDue = Boolean(db.prepare("SELECT 1 FROM meta WHERE key = 'links_due'").get());
   if (mayApart && (linksDue || toParse.length + toDelete.length > APART)) {
     const did = await readApart(archiveDir, inLine);
@@ -1421,7 +1467,7 @@ async function lookThrough(archiveDir, alreadyQueued, mayApart = isMainThread) {
     entry.lastSyncMs = Date.now();
     attachNotesWatcher(archiveDir, entry);
     return { db, folders: did.folders, addedOrUpdated: did.addedOrUpdated, deleted: did.deleted };
-  }
+    }
 
   // Beside what you do, a few at a time are read; nobody writes yet when the index is made.
   const parsed = await parseAll(toParse, alreadyQueued || existing.size === 0 ? MAX_READ_CONCURRENCY : 4);
@@ -1457,7 +1503,7 @@ async function lookThrough(archiveDir, alreadyQueued, mayApart = isMainThread) {
     });
     if (!taken) return lookThrough(archiveDir, alreadyQueued, mayApart); // another index was opened meanwhile
     for (const x of taken) x.rec ? addedOrUpdated++ : deleted++;
-  }
+    }
 
   const seen = new Set(folders);
   const done = await inLine(async () => {
@@ -1469,9 +1515,9 @@ async function lookThrough(archiveDir, alreadyQueued, mayApart = isMainThread) {
     for (const p of foldersCame) if (await isFolder(p)) came.push(p);
     for (const p of foldersWent) if (!(await isFolder(p))) went.push(p);
     if (came.length || went.length || linksDue || !isFullSyncDone(db)) {
-      const stmts = prepareStatements(db);
-      db.exec('BEGIN IMMEDIATE');
-      try {
+    const stmts = prepareStatements(db);
+    db.exec('BEGIN IMMEDIATE');
+    try {
         for (const p of went) db.prepare('DELETE FROM folders WHERE path = ?').run(p);
         for (const p of came) stmts.upsertFolder.run(p);
         if (linksDue) resolveLinksInDb(archiveDir, db, stmts);
@@ -1485,7 +1531,7 @@ async function lookThrough(archiveDir, alreadyQueued, mayApart = isMainThread) {
     entry.lastSyncMs = Date.now();
     attachNotesWatcher(archiveDir, entry);
     return true;
-  });
+      });
   return done ? { db, folders, addedOrUpdated, deleted } : lookThrough(archiveDir, alreadyQueued, mayApart);
 }
 
@@ -1520,12 +1566,12 @@ function takeIn(archiveDir, db, { recs, gone, every }) {
       const sources = recs.map((rec) => rec.path);
       resolveLinksForAffected(archiveDir, db, stmts, { sourcePaths: sources, resolvedPaths: [...gone, ...sources], leafKeys: [...leafKeys] });
     }
-    db.exec('COMMIT');
-  } catch (err) {
-    invalidateCachedLookup(archiveDir);
-    try { db.exec('ROLLBACK'); } catch {}
-    throw err;
-  }
+      db.exec('COMMIT');
+    } catch (err) {
+      invalidateCachedLookup(archiveDir);
+      try { db.exec('ROLLBACK'); } catch {}
+      throw err;
+    }
 }
 
 export function isFullSyncDone(db) {
@@ -1645,15 +1691,15 @@ function patchCachedLookup(archiveDir, prevRow, rec) {
   if (prevRow) {
     const oldPath = rec.path;
     lookup.byPath.delete(oldPath);
-    lookup.byPathLower.delete(oldPath.toLowerCase());
+    lookup.byPathLower.delete(asKey(oldPath));
     if (prevRow.kind === 'markdown') {
       const oldNoExt = prevRow.ext ? oldPath.slice(0, -prevRow.ext.length) : oldPath;
-      lookup.byPathNoExtLower.delete(oldNoExt.toLowerCase());
+      lookup.byPathNoExtLower.delete(asKey(oldNoExt));
       removeFromLookupMap(lookup.byStemLower, prevRow.stem_lower, oldPath);
       if (prevRow.aliases_json && prevRow.aliases_json !== '[]') {
         try {
           for (const a of JSON.parse(prevRow.aliases_json)) {
-            const al = String(a || '').trim().toLowerCase();
+            const al = asKey(String(a || '').trim());
             if (al) removeFromLookupMap(lookup.byAliasLower, al, oldPath);
           }
         } catch {}
@@ -1674,13 +1720,13 @@ function patchCachedLookup(archiveDir, prevRow, rec) {
     _blocksJson: null,
   };
   lookup.byPath.set(rec.path, info);
-  lookup.byPathLower.set(rec.path.toLowerCase(), rec.path);
+  lookup.byPathLower.set(asKey(rec.path), rec.path);
   if (rec.kind === 'markdown') {
     const noExt = rec.ext ? rec.path.slice(0, -rec.ext.length) : rec.path;
-    lookup.byPathNoExtLower.set(noExt.toLowerCase(), rec.path);
+    lookup.byPathNoExtLower.set(asKey(noExt), rec.path);
     addToLookupMap(lookup.byStemLower, rec.stem_lower, rec.path);
     for (const a of rec.aliases || []) {
-      const al = String(a || '').trim().toLowerCase();
+      const al = asKey(String(a || '').trim());
       if (al) addToLookupMap(lookup.byAliasLower, al, rec.path);
     }
   }
@@ -2002,7 +2048,7 @@ export function queryUnresolvedLinks(db, { folder = null, limit = 5000 } = {}) {
 }
 
 function buildFtsMatchExpr(rawQuery) {
-  rawQuery = bare(rawQuery);
+  rawQuery = bare(inHebrew(rawQuery));
   const tokens = [];
   const phraseRe = /"([^"]+)"|(\S+)/g;
   let m;
@@ -2018,11 +2064,26 @@ function buildFtsMatchExpr(rawQuery) {
   return tokens.join(' AND ');
 }
 
+/** Chinese, Japanese and Thai have no spaces between words, so the index does not know them one by one: the notes that have them all, the last written first. */
+function unspacedRows(db, q, scopeSql, scopeParams) {
+  const asked = UNSPACED.test(q) ? [...bare(inHebrew(q)).matchAll(/"([^"]+)"|([^\s"]+)/g)].map((m) => (m[1] || m[2]).match(/[\p{L}\p{N}\p{M}]+/gu)).filter(Boolean) : [];
+  if (!asked.length) return [];
+  const words = asked.flat(), all = "(b.title || ' ' || b.tags || ' ' || b.body)";
+  const together = asked.filter((some) => some.length > 1).map((some) => new RegExp(some.join('[^\\p{L}\\p{N}\\p{M}]*'), 'iu')); // in quotation marks, or with a comma between
+  const found = [];
+  for (const r of db.prepare(`SELECT b.rowid AS fts_rowid, b.path AS path${together.length ? `, ${all} AS text` : ''} FROM notes_fts b JOIN files f ON f.path = b.path WHERE ${words.map(() => `${all} LIKE ? ESCAPE '\\'`).join(' AND ')} ${scopeSql} ORDER BY f.mtime_ms DESC`)
+    .iterate(...words.map((w) => `%${escapeSqlLike(w)}%`), ...scopeParams)) {
+    if (together.every((rx) => rx.test(r.text))) found.push(r);
+    if (found.length >= 500) break;
+  }
+  return found;
+}
+
 /** All the words of a query one after another, for FTS5: to the letter, and then with the last of them still growing.
  *  What says no more than the query itself is left out. */
 function asTypedExprs(rawQuery) {
-  const parts = bare(rawQuery).match(/"[^"]+"|\S+/g) || [], words = parts.join(' ').match(/[\p{L}\p{N}]+/gu) || [], phrase = words.join(' '), grows = !/"$/.test(parts.at(-1) || '"'), many = parts.length > 1 && words.length > 1;
-  return [words.length && (many || grows) && forIndex(phrase, false), many && grows && forIndex(phrase, true)].filter(Boolean);
+  const parts = bare(inHebrew(rawQuery)).match(/"[^"]+"|\S+/g) || [], words = parts.join(' ').match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu) || [], phrase = words.join(' '), grows = !/"$/.test(parts.at(-1) || '"'), many = parts.length > 1 && words.length > 1;
+  return [words.length && (many || grows || leads(phrase).length) && forIndex(phrase, false, true), many && grows && forIndex(phrase, true, true)].filter(Boolean);
 }
 
 const WORDS = new RegExp(`[${WORD}]+`, 'gu');
@@ -2043,9 +2104,10 @@ const NEAR = 100, MANY = 300; // words so close stand together; of a word that i
 /** What a note says where the words asked for stand as typed, or else where most of those that tell are together ("the" and its like say nothing of a place), from the text as it was written. */
 function saidAround(all, rawQuery) {
   const said = all.slice(0, 200_000), text = plain(said);
-  const asked = [...plain(rawQuery).matchAll(/"([^"]+)"|(\S+)/g)].map((m) => (m[1] || m[2]).match(WORDS)).filter(Boolean);
-  const where = (words) => new RegExp(`(?<![${WORD}])${words.map((w, i) => spelled(w, i === words.length - 1)).join(`[^${WORD}]+`)}`, 'gu');
-  const inARow = asked.length > 0 && where(asked.flat()), toTheLetter = inARow && new RegExp(`${inARow.source}(?![${WORD}])`, 'gu').exec(text);
+  const asked = [...dotted(inHebrew(plain(rawQuery))).matchAll(/"([^"]+)"|(\S+)/g)].map((m) => (m[1] || m[2]).match(WORDS)).filter(Boolean);
+  const spaced = (words) => !words.some((w) => UNSPACED.test(w)), before = (words) => (leads(words.join(' ')).length ? `(?:${leads(words.join(' ')).join('|')})?` : '');
+  const where = (words) => { const say = words.map((w, i) => spelled(w, i === words.length - 1)); return new RegExp(spaced(words) ? `(?<![${WORD}])${before(words)}${say.join(`[^${WORD}]+`)}` : say.join(`[^${WORD}]*`), 'gu'); };
+  const inARow = asked.length > 0 && where(asked.flat()), toTheLetter = inARow && new RegExp(`${inARow.source}${spaced(asked.flat()) && !GOES_ON.test(asked.flat().at(-1)) ? `(?![${WORD}])` : ''}`, 'gu').exec(text);
   let first = toTheLetter || (asked.length > 1 ? inARow.exec(text) : null);
   if (!first) {
     const tell = asked.filter((words) => words.length > 1 || !isSmall(words[0])), sought = tell.length ? tell : asked;
@@ -2073,9 +2135,10 @@ function saidAround(all, rawQuery) {
   if (!first) return { text: said.slice(0, AROUND).trim(), start: 0, end: 0 };
   const [from] = placeIn(said, first.index), [, to] = placeIn(said, first.index + first[0].length - 1);
   let a = Math.max(0, from - 60), b = Math.min(said.length, to + 100);
+  if (UNSPACED.test(said[from])) a = Math.max(a, from - 24); // as wide as the words of other scripts
   // Not from the paragraph before: it may be in another language, and read the other way.
   const begins = a + (/^[^]*\n[^\S\n]*\n\s*/.exec(said.slice(a, from))?.[0].length || 0), whole = begins > a;
-  if (whole) a = begins; else if (a) a = Math.min(from, said.slice(a, from).search(/\s/) + a + 1);
+  if (whole) a = begins; else if (a && !UNSPACED.test(said[a])) a = Math.min(from, said.slice(a, from).search(/\s/) + a + 1);
   if (b < said.length) b = Math.max(to, to + said.slice(to, b).search(/\s\S*$/));
   const lead = a && !whole ? '…' : '';
   return { text: lead + said.slice(a, b) + (b < said.length ? '…' : ''), start: lead.length + from - a, end: lead.length + to - a };
@@ -2116,6 +2179,41 @@ function nearRows(db, q, scopeSql, scopeParams, seen) {
   return found.slice(0, 20).map(({ path: p, far }) => ({ ...row.get(p), far }));
 }
 
+/** The notes that answer what was typed as a question, though they have not all its words: best first, as rows of the list. */
+function nearlyRows(db, q, scopeSql, scopeParams, seen) {
+  const words = loosely(q);
+  if (!words) return [];
+  const having = db.prepare('SELECT rowid AS id FROM notes_fts WHERE notes_fts MATCH ?'), sets = words.map((w) => new Set(having.all(anyForm(w.forms)).map((r) => r.id)));
+  const tale = telltale(words, sets.map((s) => s.size || 1), db.prepare('SELECT COUNT(*) AS n FROM fts_map').get().n);
+  if (!tale) return [];
+  // A word that no note has counts as the rarest: without it a note must be called what was typed.
+  const held = new Map();
+  sets.forEach((s, i) => { for (const id of s) held.set(id, (held.get(id) || 0) + tale.weight[i]); });
+  const file = db.prepare(`SELECT n.rowid AS id, f.path, f.folder, f.name, f.ext, f.kind, f.title, f.opening, f.words, f.mtime_ms, f.size, f.has_frontmatter, f.tags_json, f.aliases_json
+    FROM notes_fts n JOIN files f ON f.path = n.path WHERE n.rowid = ? ${scopeSql}`), text = db.prepare('SELECT coalesce(said, body) AS body FROM notes_fts WHERE rowid = ?'), found = [];
+  // The index has Wi-Fi as two words: who typed wifi means them too.
+  const inTwo = words.map((w) => new Set(w.s.length > 3 && w.s.length < 9 && /^\p{L}+$/u.test(w.s) ? having.all(Array.from({ length: w.s.length - 1 }, (_, i) => forIndex(`${w.s.slice(0, i + 1)} ${w.s.slice(i + 1)}`, true)).join(' OR ')).map((r) => r.id) : []));
+  inTwo.forEach((s, i) => { for (const id of s) if (!sets[i].has(id)) held.set(id, (held.get(id) || 0) + tale.weight[i]); });
+  // A long note takes time to read: only those are that can be an answer, by the words they have and by their name and folder.
+  const may = [...held].sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, 80).map(([id]) => file.get(id, ...scopeParams)).filter((r) => r && !seen.has(r.path)).filter((r) => {
+    const name = fold(`${r.title} ${r.folder} ${r.tags_json}`);
+    return nearly(tale, name, [], fold(r.title)) || enough(tale, words.map((w, i) => { w.rx.lastIndex = 0; return sets[i].has(r.id) || inTwo[i].has(r.id) || w.rx.test(name); }));
+  }).sort((a, b) => a.size - b.size); // the short ones first: a few long ones do not keep them from being read
+  let letters = 0;
+  for (const r of may) {
+    if (letters > 600_000) break;
+    const { id, ...row } = r, said = String(text.get(id)?.body || '').slice(0, 200_000), paragraphs = said.slice(r.has_frontmatter ? parseFrontMatter(said).bodyOffset : 0).split(/\n\s*\n/);
+    letters += said.length;
+    const best = nearly(tale, fold(`${r.title} ${r.folder} ${r.tags_json}`), paragraphs.map(fold), fold(r.title));
+    if (!best) continue;
+    const p = paragraphs[best.at] || '', first = p ? words.map((w) => { w.rx.lastIndex = 0; return w.rx.exec(fold(p)); }).filter(Boolean).sort((a, b) => a.index - b.index)[0] : null;
+    let from = first ? Math.max(0, first.index - 60) : 0; if (from) from = Math.min(first.index, from + p.slice(from).search(/\s/) + 1);
+    const shown = p.slice(from, from + AROUND + 60).trimEnd(), lead = from ? '…' : '', at = first ? lead.length + first.index - from : 0;
+    found.push({ row: { ...row, near: true, match: first ? { text: lead + shown + (from + shown.length < p.trimEnd().length ? '…' : ''), start: at, end: at + first[0].length } : null }, score: best.score });
+  }
+  return found.sort((a, b) => b.score - a.score || b.row.mtime_ms - a.row.mtime_ms).slice(0, 20).map((x) => x.row);
+}
+
 /**
  * Fast title-first then body-words search for `GET /api/notes/list?q=...`.
  * Returns `{ total, rows }` where body-only matches include `match: { text, start, end }`.
@@ -2123,7 +2221,7 @@ function nearRows(db, q, scopeSql, scopeParams, seen) {
 export function queryListSearch(
   db,
   rawQuery,
-  { folder = '', recursive = true, tag = null, kind = null, limit = 100, offset = 0 } = {}
+  { folder = '', recursive = true, tag = null, kind = null, limit = 100, offset = 0, nearlyToo = false } = {}
 ) {
   const q = String(rawQuery || '').trim();
   const qLower = apart(q.toLowerCase());
@@ -2212,6 +2310,14 @@ export function queryListSearch(
       // Malformed FTS syntax falls back cleanly to title matches
     }
   }
+
+  for (const r of unspacedRows(db, q, scopeSql, scopeParams)) {
+    if (seen.has(r.path)) continue;
+    seen.add(r.path);
+    combined.push({ path: r.path, _ftsRowid: r.fts_rowid });
+  }
+
+  if (nearlyToo) for (const r of nearlyRows(db, q, scopeSql, scopeParams, seen)) { seen.add(r.path); combined.push(r); }
 
   // A slip is forgiven only when nothing is called what you typed, or says it.
   if (!combined.length) add(near);

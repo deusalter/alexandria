@@ -71,9 +71,9 @@ try {
     assert.deepEqual(links('Harbour.md'), [['Week 2', 'note:Week 2.md', 'resolved'], ['Lantern', null, 'unresolved']]);
     await save('Harbour.md', (s) => `${s}\nAnd [[Day 7]].\n`); await settled('Harbour.md');
     assert.deepEqual(links('Harbour.md').at(-1), ['Day 7', 'note:Year/Day 7.md', 'resolved']);
-    await save('Year/Day 9.md', (s) => s.replace('# Day 9', '# Lantern')); await settled('Year/Day 9.md');
+    await save('Year/Day 9.md', (s) => `---\ntitle: Lantern\n---\n${s}`); await settled('Year/Day 9.md');
     assert.deepEqual(links('Harbour.md')[1], ['Lantern', 'note:Year/Day 9.md', 'resolved']);
-    await save('Year/Day 9.md', (s) => s.replace('# Lantern', '# Day 9')); await settled('Year/Day 9.md');
+    await save('Year/Day 9.md', (s) => s.slice(s.indexOf('# Day 9'))); await settled('Year/Day 9.md');
     assert.deepEqual(links('Harbour.md')[1], ['Lantern', null, 'unresolved']);
   });
 

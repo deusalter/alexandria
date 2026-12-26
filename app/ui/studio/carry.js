@@ -3,7 +3,7 @@
 // Markdown, out of the chapter they were cut from, and to the end of the one they come into, under a number that is free.
 // And a footnote whose number stays is never cut with the hidden end of its chapter.
 import { ChangeSet, EditorState } from '../vendor/codemirror/state.js';
-import { BREAK, change, copied, indexAt, scenes, section, sections, structural } from './text.js';
+import { BREAK, change, copied, indexAt, onset, onsetIn, scenes, section, sections, structural, unseen } from './text.js';
 import { gapBefore } from './sides.js';
 
 const REF = /\[\^([^\]\s]+)\]/g, DEF = /^\[\^([^\]\s]+)\]:/, slice = (doc, a, b) => doc.sliceString(a, b, '\n');
@@ -22,15 +22,21 @@ export function apart(text) {
   for (const n of notes) n.text = text.slice(n.from, n.to); return { notes, shown };
 }
 
+// From a to b, without the names said once more that nobody sees.
+function seen(state, a, b) {
+  let out = '', at = a; for (let i = indexAt(state, a); i >= 0 && i <= indexAt(state, b); i++) { const u = unseen(state, section(state, i)); if (u && u.to > at && u.from < b) { out += slice(state.doc, at, Math.max(at, u.from)); at = Math.min(b, u.to); } }
+  return out + slice(state.doc, at, b);
+}
+
 // ---- out: the chosen words, and after them the words of their footnotes ----
 // as: what becomes of the marks before the names of chapters. tell(i, ids): the footnotes of that chapter that leave, by
 // the ids they had, with the ones they have now.
 export function leaving(text, state, as = copied, tell) {
-  const { ranges, main: r } = state.selection; if (!text.includes('[^') || ranges.length > 1) return as(text);
+  const { ranges, main: r } = state.selection; if (ranges.length < 2 && !r.empty) text = seen(state, r.from, r.to); if (!text.includes('[^') || ranges.length > 1) return as(text);
   const first = indexAt(state, r.from), last = indexAt(state, r.to), used = new Set(), notes = []; let out = '';
   for (let i = first; i <= last; i++) {                // two chapters may each have a footnote 1
     const s = section(state, i), all = apart(s.kind === 'chapter' ? slice(state.doc, s.body, s.end) : ''), now = new Map();
-    let part = first === last ? text : slice(state.doc, Math.max(s.pos, r.from), Math.min(i < last ? s.end + 1 : s.end, r.to)); const here = apart(part);
+    let part = first === last ? text : seen(state, Math.max(s.pos, r.from), Math.min(i < last ? s.end + 1 : s.end, r.to)); const here = apart(part);
     for (const n of here.notes.toReversed()) if (!here.shown.has(n.id) && all.shown.has(n.id)) part = part.slice(0, n.from) + (/(^|\n\n)$/.test(part.slice(0, n.from)) ? part.slice(n.to).replace(/^\n+/, '') : part.slice(n.to + 1));   // chosen unseen, and its number was not
     const own = apart(part), ids = new Set([...own.shown, ...own.notes.map((n) => n.id)]);
     for (const id of ids) { if (used.has(id)) now.set(id, free(new Set([...used, ...ids, ...now.values()]))); used.add(now.get(id) || id); } tell?.(i, new Map([...ids].map((id) => [id, now.get(id) || id])));
@@ -72,8 +78,8 @@ function settle(doc, a, b, { body, end }, more, notes, came) {
 // ---- and gone ----
 // Footnotes that stand one under the other are a run: what is left of it stays a run, and nothing of it leaves no gap.
 function runs(text, notes) { const out = []; for (const n of notes) { const last = out.at(-1)?.at(-1); if (last && !text.slice(last.to, n.from).trim()) out.at(-1).push(n); else out.push([n]); } return out; }
-function without(text, run, goes, at, more) {
-  if (run.every(goes)) { let { from } = run[0], { to } = run.at(-1); while (text[from - 1] === '\n') from--; if (!from) while (text[to] === '\n') to++; if (from < to) more.push({ from: at + from, to: at + to }); return; }
+function without(text, run, goes, at, more, least) {   // least: where the words begin
+  if (run.every(goes)) { let { from } = run[0], { to } = run.at(-1); while (from > least && text[from - 1] === '\n') from--; if (from <= least) while (text[to] === '\n') to++; if (from < to) more.push({ from: at + from, to: at + to }); return; }
   let kept = false; run.forEach((n, i) => { if (!goes(n)) kept = true; else more.push(kept ? { from: at + run[i - 1].to, to: at + n.to } : { from: at + n.from, to: at + run[i + 1].from }); });
 }
 // Runs when everything else has had its say about a change, and adds to it, so one undo takes all of it back.
@@ -91,7 +97,7 @@ export const follow = EditorState.transactionFilter.of((tr) => {
       for (const n of now.notes) had.add(n.id);
       for (const n of was.notes) if (was.shown.has(n.id) && left.has(n.id) && !had.has(n.id)) { had.add(n.id); kept.push(n.text); }      // its number stays
       const goes = (n) => was.shown.has(n.id) && !left.has(n.id) && !n.loose;   // its last number went
-      for (const run of runs(text, now.notes)) if (run.some(goes)) without(text, run, goes, at.body, more);
+      for (const run of runs(text, now.notes)) if (run.some(goes)) without(text, run, goes, at.body, more, onsetIn(text, s.title));
     }
     if (kept.length || notes.length) ends.push({ ...at, notes: [...kept, ...notes] });
   }
@@ -113,9 +119,9 @@ export function carryScene(state, s, i, t, at) {
   let words = '', last = 0; for (const n of scene.notes) if (!n.loose) { words += raw.slice(last, n.from).replace(/\n+$/, ''); last = n.to; } words = renamed((words + raw.slice(last)).replace(/^\n+/, ''), as);
   const inside = (n) => s.body + n.from >= A && s.body + n.to <= B, held = (n) => n.loose && s.body + n.from >= from && s.body + n.to <= to, goes = (n) => (!n.loose || (inside(n) && !held(n))) && scene.shown.has(n.id) && !still.has(n.id), notes = apart(text).notes, more = [{ from: A, to: B }];
   const come = notes.filter((n) => !held(n) && scene.shown.has(n.id)).map((n) => sign(n.text, as.get(n.id) || n.id)), stay = notes.filter((n) => inside(n) && (held(n) ? still.has(n.id) : !goes(n))).map((n) => n.text);
-  for (const run of runs(text, notes.filter((n) => !inside(n)))) if (run.some(goes)) without(text, run, goes, s.body, more);
-  const sort = [slice(doc, A, B), there, text].map((x) => x.split('\n').find((l) => BREAK.test(l))).find(Boolean)?.trim() || '***', gap = '\n\n' + sort + '\n\n', into = !its.length ? t.body : at < its.length ? its[at].from : its.at(-1).to;
-  more.push({ from: into, insert: state.toText(!its.length ? words + (there.trim() ? '\n\n' : '') : at < its.length ? words + gap : gap + words) });
+  for (const run of runs(text, notes.filter((n) => !inside(n)))) if (run.some(goes)) without(text, run, goes, s.body, more, onsetIn(text, s.title));
+  const sort = [slice(doc, A, B), there, text].map((x) => x.split('\n').find((l) => BREAK.test(l))).find(Boolean)?.trim() || '***', gap = '\n\n' + sort + '\n\n', into = !its.length ? onset(state, t) : at < its.length ? its[at].from : its.at(-1).to;
+  more.push({ from: into, insert: state.toText(!its.length ? words + (there.slice(onsetIn(there, t.title)).trim() ? '\n\n' : '') : at < its.length ? words + gap : gap + words) });
   const first = ChangeSet.of(more, doc.length), now = first.apply(doc), ends = [[s, stay], [t, come]].filter(([, l]) => l.length).map(([c, l]) => { const end = first.mapPos(c.end, 1); return { from: end, insert: state.toText(gapBefore(now, first.mapPos(c.body, -1), end) + l.join('\n')) }; }), second = ChangeSet.of(ends, now.length);
   return change(state, first.compose(second), { selection: { anchor: second.mapPos(first.mapPos(into, -1) + (its.length && at === its.length ? gap.length : 0), -1) }, scrollIntoView: true });
 }

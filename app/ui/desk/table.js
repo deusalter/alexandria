@@ -13,12 +13,16 @@ import { makeAsking } from './table-ask.js';
 const SIDE = { supports: 'for', contradicts: 'against' }, SPOKEN = { for: 'For', against: 'Against' };
 export const sideOf = (e) => SIDE[e.relation] || 'on';
 /** Where a passage stands in its book: its paragraph, and in it the very words. */
-export const inBook = (l) => '#reader/' + l.textId + (l.blockId ? '?at=' + encodeURIComponent(l.blockId) + (l.start != null && l.end != null ? `&start=${l.start}&end=${l.end}` + (l.endBlockId ? '&to=' + encodeURIComponent(l.endBlockId) : '') : '') : '');
+export const inBook = (l) => '#reader/' + l.textId + (l.blockId ? '?at=' + encodeURIComponent(l.blockId) + (l.start != null && l.end != null ? `&start=${l.start}&end=${l.end}` + (l.endBlockId ? '&to=' + encodeURIComponent(l.endBlockId) : '') + (l.quote ? '&words=' + encodeURIComponent(l.quote) : '') : '') : '');
 const waits = (e) => e.status === 'proposed', many = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 /** The sentence of a passage that a word was found in. */
 export function sentenceAt(text, at) {
   for (const s of new Intl.Segmenter('en', { granularity: 'sentence' }).segment(text)) if (at < s.index + s.segment.length) { const lead = /^\s*/.exec(s.segment)[0].length; return { start: s.index + lead, end: s.index + s.segment.trimEnd().length }; }
   return { start: 0, end: text.trimEnd().length };
+}
+/** A passage in which you marked a sentence begins with that one, where only its beginning is shown. */
+export function begun(text, marked = []) {
+  const at = marked.map((q) => (q.length < text.length ? text.indexOf(q) : -1)).filter((i) => i > 0), from = at.length && !marked.some((q) => q.length < text.length && text.startsWith(q)) ? sentenceAt(text, Math.min(...at)).start : 0; return text.slice(0, from).trim() ? '…\u00a0' + text.slice(from) : text;
 }
 /** Words cut where a word ends, to fit the lines their box has. Everything is measured first, then written. */
 export function cut(els) {
@@ -29,9 +33,11 @@ export function cut(els) {
     const fits = (end) => { r.setEnd(node, end); const last = [...r.getClientRects()].at(-1); return last && last.bottom <= box.bottom + 2 && (last.bottom < box.bottom - em * .6 || last.right + em * 1.4 <= Math.min(box.right, ...by.filter((x) => x.top < last.bottom - 3).map((x) => x.left))); };
     let a = 0, b = ends.length - 1; while (a < b) { const m = (a + b + 1) >> 1; if (fits(ends[m])) a = m; else b = m - 1; } return [el, text.slice(0, ends[a]).replace(/[\s,;:.–—-]+$/, '') + '…'];
   }); for (const [el, text] of over) el.textContent = text;
+  // With its three points a last word may no longer have room beside a name: then it goes too.
+  for (let n = 0, long = over.map(([el]) => el); n < 3 && (long = long.filter((el) => boxOf(el).scrollHeight > boxOf(el).clientHeight + 2 && /\s\S+$/.test(el.textContent))).length; n++) for (const el of long) el.textContent = el.textContent.replace(/[\s,;:.–—-]+\S+$/, '') + '…';
 }
 
-// o: { host, api, url, title, works, at: { r, q }, called(workId) -> short name, chapter(textId) -> its words, agentName, go(hash), keep(at), say(text, undo), list(questionId), gone() when its questions are not there any more, ways: [[word, fn]], hear, store, agents, slot, coming }
+// o: { host, api, url, title, works, at: { r, q }, called(workId) -> short name, marked(entry) -> what you marked in its chapter, chapter(textId) -> its words, agentName, go(hash), keep(at), say(text, undo), list(questionId), gone() when its questions are not there any more, ways: [[word, fn]], hear, store, agents, slot, coming }
 export async function makeTable(o) {
   let data = null, at = { ...o.at }, dead = false, table = null, gone = null, line = Promise.resolve(), known = null; const root = h('div', { class: 'page tabled scroller even' }); o.host.append(root);
   const load = async () => { data = await o.api('GET', o.url + '/table'); }, cellOf = (r, q) => data.cells[`${r}::${q}`] || { entries: [], notFound: null }, rowOf = (k) => data.rows.find((r) => r.rowKey === k);
@@ -39,7 +45,7 @@ export async function makeTable(o) {
 
   // ---- drawing ----
   const signed = (e) => (e.proposedBy ? { 'data-agent': e.proposedBy } : {});
-  function slip(e, more) { const s = sideOf(e); return h('div', { class: 'rt-slip ' + s + (waits(e) ? ' waits' : ''), ...(waits(e) ? signed(e) : {}) }, SPOKEN[s] ? h('span', { class: 'sr' }, SPOKEN[s] + ': ') : null, h('div', { class: 'rt-box' }, more ? h('i', null, '+' + more) : null, waits(e) ? h('b', null, short(e.proposedBy)) : null, h('span', { class: 'rt-words' }, e.quote || e.title))); }
+  function slip(e, more) { const s = sideOf(e); return h('div', { class: 'rt-slip ' + s + (waits(e) ? ' waits' : ''), ...(waits(e) ? signed(e) : {}) }, SPOKEN[s] ? h('span', { class: 'sr' }, SPOKEN[s] + ': ') : null, h('div', { class: 'rt-box' }, more ? h('i', null, '+' + more) : null, waits(e) ? h('b', null, short(e.proposedBy)) : null, h('span', { class: 'rt-words' }, begun(e.quote || e.title, o.marked?.(e))))); }
   function drawn(c) { const first = c.entries.find((e) => !waits(e)) || c.entries[0]; if (first) return slip(first, c.entries.length - 1); return c.notFound ? h('span', { class: 'rt-none', 'data-agent': c.notFound.agent }, h('i', { 'aria-hidden': 'true' }), h('span', { class: 'sr' }, 'Nothing found, '), h('span', null, short(c.notFound.agent))) : null; }
   function draw() {
     const { rows, columns } = data, held = root.contains(document.activeElement) && document.activeElement !== root, top = root.scrollTop, left = root.scrollLeft, tally = (q) => { const all = rows.flatMap((r) => cellOf(r.rowKey, q.questionId).entries).filter((e) => !waits(e)), n = (s) => all.filter((e) => sideOf(e) === s).length; return [n('for'), n('against')]; };
@@ -58,8 +64,8 @@ export async function makeTable(o) {
   function thread(slot) {
     const top = root.getBoundingClientRect(), y = (v) => v - top.top + root.scrollTop; const all = lines.map((el, i) => {   // measured first, all of them, and then drawn
       const u = el.getBoundingClientRect().width / 24, head = table.tHead.rows[0].cells[i + 1], beam = head?.querySelector('.ask-small')?.getBoundingClientRect(), b = head?.getBoundingClientRect(), end = table.tBodies[0].getBoundingClientRect().bottom, stuck = b ? b.top - table.tHead.getBoundingClientRect().top : 0; /* the questions stay in sight while the rest goes by; their threads do not */ if (!u || !beam) return null;
-      const parts = [{ from: y(beam.top - stuck) + beam.width / 150 * 22, hits: [] }]; // from the middle of the beam; facing sides leave the thread in sight, and an undecided passage hangs in it
-      if (table.matches('.large')) for (const r of table.tBodies[0].rows) { const x = r.cells[i + 1].querySelector(':scope > .rt-slip'); if (!x) continue; const s = x.getBoundingClientRect(); if (!x.classList.contains('on')) { parts.at(-1).hits.push(y(s.top + s.height / 2)); continue; } parts.at(-1).to = y(s.top) - 2 * u; parts.push({ from: y(s.bottom) + 2 * u, hits: [] }); } parts.at(-1).to = y(end) + 14 * u;
+      const parts = [{ from: y(beam.top - stuck) + beam.width / 150 * 22, hits: [] }]; // from the middle of the beam; facing sides leave the thread in sight, and what crosses it hangs in it
+      const mid = b.left + b.width / 2; for (const r of table.tBodies[0].rows) { const x = r.cells[i + 1].querySelector(':scope > .rt-slip'); if (!x) continue; const s = x.getBoundingClientRect(); if (s.right < mid || s.left > mid) { parts.at(-1).hits.push(y(s.top + s.height / 2)); continue; } parts.at(-1).to = y(s.top) - (table.matches('.large') ? 2 * u : 0); parts.push({ from: y(s.bottom) + (table.matches('.large') ? 2 * u : 0), hits: [] }); } parts.at(-1).to = y(end) + 14 * u;
       return () => { el.style.left = b.left + b.width / 2 - top.left + root.scrollLeft + 'px'; drawAxis(el, { x: 0, parts, unit: u, slot, seed: 7 + i, thick: 3.8 }); };
     }); for (const drawIt of all) drawIt?.();
   }
