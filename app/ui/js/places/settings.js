@@ -292,7 +292,7 @@ function about(host) {
   const desktop = window.alexandriaDesktop, news = desktop?.getUpdateState ? newVersions(desktop) : null, version = A.meta && A.meta.version;
   const guide = line('The guide', word('Read', () => openGuide()));
   api('GET', '/api/starters').then(got => { if (got.guide.newer) guide.lastElementChild.append(word('Add the new one', () => openGuide({ beside: true }))); }).catch(() => {});
-  host.append(h('p', { class: 'set-title' }, 'Alexandria'), lines(guide, version ? line('Version', version) : null, news && news.row), builtWith());
+  host.append(h('p', { class: 'set-title' }, 'Alexandria'), lines(guide, version ? line('Version', version) : null, news && news.row, desktop?.revealLogs ? line('Logs', word('Open', () => desktop.revealLogs())) : null), builtWith());
   return news && news.stop;
 }
 
