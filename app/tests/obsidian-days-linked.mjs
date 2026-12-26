@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { closeArchiveIndex } from '../server/index-db.mjs';
+import { daysHere } from '../server/notes/days-here.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
 import { importObsidianVault } from '../server/notes/obsidian.mjs';
 
@@ -35,6 +36,7 @@ const vault = put(path.join(tmp, 'vault'), {
     '[[2026-11-20 Friday]] and [[2026-11-20#Evening]]',
     '[[2026-11-22 Garden log]] and [[2026-11-22]]',
     '[then](Daily/2026-11-20.md) and [there](Daily/2026-11-22%20Garden%20log.md)',
+    '[[2026-11-20.markdown]] and ![put in](Daily/2026-11-22%20Garden%20log.md)',
     '![[2026-11-20]]',
     '[[2026-11-01]], [[2026-11-22 Kitchen log]], [away](Daily/2026-11-02.md) and [[Nobody]]',
   ].join('\n\n') + '\n',
@@ -50,13 +52,23 @@ try {
     const report = await move('daybook');
     assert.deepEqual([report.daybookEntries, report.errors], [3, []]);
     assert.deepEqual(nowhere(report), NONE);
-    assert.equal(report.linksKept, 10);
+    assert.equal(report.linksKept, 12);
   });
   await check('days that came with an earlier move count as well', async () => {
     fs.appendFileSync(path.join(vault, 'Home.md'), '\nOnce more: [[2026-11-19]].\n');
     const report = await move('exclude');
     assert.equal(report.updated, 1);
     assert.deepEqual(nowhere(report), NONE);
+  });
+  await check('of files made by hand those are days that the app shows as yours, by the names it gives them', async () => {
+    put(path.join(archive, 'memory', 'yours'), {
+      '2026-12-01.md': '---\nvoice: codex\n---\nNot yours.\n',
+      '2026-12-02.md': '---\nturns:\n  - Said\n---\n',
+      '2026-12-03-kitchen-log.md': 'Onions.\n',
+      '2026-12-04.md': '---\nvoice: you\n---\nYours.\n',
+    });
+    const leads = await daysHere(archive);
+    assert.deepEqual(['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-03 Kitchen log', '2026-12-03 kitchen-log', '2026-12-04'].filter(leads), ['2026-12-03', '2026-12-03 Kitchen log', '2026-12-04']);
   });
 } finally {
   await closeNoteIndex(archive);

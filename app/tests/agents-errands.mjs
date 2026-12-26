@@ -578,6 +578,46 @@ try {
     }
   });
 
+  await check('your draft is read as a book is, chapter by chapter; notes to yourself and private chapters stay with you', async () => {
+    const a = await open('draft', { harbour: NIGHTS.slice(0, 1) });
+    const at = path.join(a.dir, 'manuscripts', 'ms-room'), chapter = (n, title) => ({ n, title, file: `0${n}.md` });
+    const write = (n, ...paragraphs) => fs.writeFile(path.join(at, `0${n}.md`), paragraphs.join('\n\n') + '\n');
+    await fs.mkdir(at, { recursive: true });
+    await write(1, filler(1), 'Mara had her father’s *hands*, and hid them.', '<!-- she must never say so\n\nnot even to Tom -->', 'Nobody asked.');
+    await write(2, filler(2), 'Mara let the lamp go out on the third night.');
+    await write(3, filler(3), 'Mara told the whole of it to a stranger.');
+    await atomicWriteJson(path.join(at, 'manuscript.json'), { id: 'ms-room', title: 'The Lamp Room', chapters: [chapter(1, 'Dusk'), chapter(2, 'Oil'), chapter(3, 'Morning')] });
+    await setExclusion(a.dir, 'ms-room/03', true, {});
+    const seen = [];
+    setConversationRunner(async ({ prompt }) => {
+      seen.push(prompt);
+      const lines = [...prompt.matchAll(/\[(ms-room\/\d+:\d+)\] (Mara .+)/g)];
+      if (prompt.includes('"findings":[{"text"')) return JSON.stringify({ findings: lines.map((m) => ({ text: 'It is Mara.', evidence: [{ ref: m[1], quote: m[2].split(' ').slice(0, 5).join(' ') }] })) });
+      return JSON.stringify({ answered: 'yes', claims: [{ text: 'Mara keeps things to herself.', findings: ['f1', 'f2'] }] });
+    });
+    try {
+      const works = ['ms-room'], plan = await a.call('POST', '/api/errands/plan', { agent: 'claude', works });
+      assert.deepEqual([plan.books, plan.calls.planned, plan.unread.map((u) => [u.title, u.from, u.why])], [[{ id: 'ms-room', title: 'The Lamp Room', author: '', chapters: 3 }], 3, [['The Lamp Room', 3, 'private']]]);
+      const e = await a.until(await a.send({ works, question: 'Who is Mara?' }), 'done');
+      assert.deepEqual(e.answer.claims[0].evidence.map((x) => [x.ref, x.workId, x.textId, x.chapter, x.title, x.quote]), [
+        ['ms-room/01:2', 'ms-room', 'ms-room/01', 1, 'The Lamp Room, Dusk', 'Mara had her father’s *hands*,'],
+        ['ms-room/02:2', 'ms-room', 'ms-room/02', 2, 'The Lamp Room, Oil', 'Mara let the lamp go'],
+      ], 'One claim, two chapters');
+      const all = seen.join('\n');
+      assert.ok(all.includes('Nobody asked.') && all.includes('Their draft: The Lamp Room') && all.includes('do not write any of it for them'), 'What it is told');
+      for (const secret of ['never say so', 'not even to Tom', 'told the whole of it', 'stranger']) assert.ok(!all.includes(secret), secret);
+      const sent = (await listOutbound(a.dir, {})).flatMap((r) => r.items || []).filter((i) => String(i.ref).startsWith('ms-'));
+      assert.deepEqual([[...new Set(sent.map((i) => i.kind))], sent.some((i) => i.workId), sent.some((i) => i.text.includes('stranger'))], [['chapter'], false, false], 'What stands in Sent');
+      assert.equal((await a.call('PUT', `/api/errands/${e.id}/claims/c1`, { state: 'taken' })).status, 409, 'A draft has no margin for it');
+      assert.equal((await listProposedNotes(a.dir, {})).length, 0);
+      await setExclusion(a.dir, 'ms-room', true, {});
+      assert.equal((await a.call('POST', '/api/errands', { agent: 'claude', question: 'x', works })).status, 400, 'A draft that is private as a whole');
+      assert.equal((await a.call('POST', '/api/errands', { agent: 'claude', question: 'x', works: ['ms-none'] })).status, 404);
+    } finally {
+      await a.srv.close();
+    }
+  });
+
   await check('taking a claim keeps it in the agent’s name and one step takes it back; an errand goes to the trash and returns', async () => {
     const a = await open('take', { harbour: NIGHTS.slice(0, 1) });
     setConversationRunner(goodAgent());

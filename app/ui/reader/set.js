@@ -143,6 +143,8 @@ export function setBlock(b, o = {}) {
     let from = 0, begun = false;
     for (const [i, p] of said.entries()) { const k = known.get(i), cls = k || (!p.trim() ? 'gap' : begun ? 'para' : 'para begins'); begun ||= cls === 'para begins'; const line = put(h('span', { class: 'line ' + cls }), from, from + p.length); if (k && k !== 'salutation') entire(line, Infinity, text.includes(SHY)); el.append(line); from += p.length + 1; }
     side('signature');
+  } else if (kind === 'pdf-page' && b.picture) {   // among typed pages: the page itself, drawn when you come near (original.js)
+    el = h('figure', { class: 'blk plate sized leaf-plate', style: `--pic-w:${b.width * 1.4}px;--pic-form:${(b.width / b.height).toFixed(4)}` }, h('button', { type: 'button', 'data-leaf': b.page, 'aria-label': `Page ${b.pageLabel || b.page} as it was printed` }));
   } else if (kind === 'pdf-page') el = h('div', { class: 'blk scanned' }, h('button', { type: 'button', 'data-leaf': b.page, 'aria-label': 'Page ' + (b.pageLabel || b.page) }, b.pageLabel || b.page));
   else if (kind === 'image') {
     const src = o.asset ? o.asset(b.src) : b.src, bring = globalThis.__alexandriaLoadImage;   // the app's own fetch, which carries the archive's key
