@@ -1,0 +1,52 @@
+// The month: a peep show of cut paper. Every day a new sheet is set up in front, with an opening of its own, and the ones before it
+// go further in; at the far end stands the moon as it is tonight. The sheet of a day on which you wrote is engraved all over, the others
+// are plain. On the last day the sun is up at the end of it. A tab holds today's sheet, on the line under your words.
+import { colours, dice, drift, sheet } from '../../js/nothing.js';
+
+const TAU = Math.PI * 2, mix = (a, b, t) => `rgb(${[1, 3, 5].map((i) => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - t) + parseInt(b.slice(i, i + 2), 16) * t)).join()})`;
+export function month(el, { w, h, u, night, seed, day, days, month: m, year, left, free, rule, wrote }) {
+  const c = colours(el), n = drift(seed % 61), pen = sheet(el, { w, h }), ink = c('--ground-ink'), red = c('--accent'), leaf = c('--leaf'), ground = c('--ground'), x0 = left ? free.x + 46 * u : 0, x1 = left ? w : free.w - 46 * u, wide = x1 - x0, cx = x0 + wide * (left ? .54 : .46), cy = h * .5;
+  pen.lineJoin = pen.lineCap = 'round';
+  const far = day === 1 ? 1 : (.3) ** (1 / (days - 1)), size = (j) => far ** j * (day === 1 ? .9 : .94), A = (j) => wide * .47 * size(j), B = (j) => h * .47 * size(j), y0 = (j) => cy + (1 - size(j)) * h * .05;
+  const box = new Path2D(); box.rect(x0, -4, x1 - x0 + 4, h + 8); pen.save(); pen.clip(box);
+
+  // What is seen at the end: the night, or on the last day the sun.
+  const a = A(day - 1), b = B(day - 1), fy = y0(day - 1), last = day === days, R = Math.min(a, b) * (last ? .5 : .46), sx = cx, sy = fy - b * .16;
+  pen.fillStyle = last ? leaf : night ? '#0a0a0c' : mix(leaf, ink, .9); pen.fillRect(x0, 0, wide, h); const pale = last ? ink : night ? ink : leaf;
+  pen.strokeStyle = pale; pen.globalAlpha = last ? .5 : .28; pen.lineWidth = .9 * u; for (let y = fy - b * 1.2; y < fy + b * 1.2; y += 5 * u) { pen.beginPath(); pen.moveTo(cx - a * 1.2, y); pen.lineTo(cx + a * 1.2, y); pen.stroke(); } pen.globalAlpha = 1;
+  if (last) { const sun = new Path2D(); for (let i = 0; i < 48; i++) { const q = i / 48 * TAU, k = R * (i % 2 ? 1.02 : i % 4 ? 1.62 : 1.4); sun[i ? 'lineTo' : 'moveTo'](sx + Math.cos(q) * k, sy + Math.sin(q) * k); } sun.closePath(); pen.fillStyle = red; pen.fill(sun); pen.strokeStyle = ink; pen.lineWidth = 1.4 * u; pen.stroke(sun); pen.fillStyle = leaf; pen.beginPath(); pen.arc(sx, sy, R * .92, 0, TAU); pen.fill(); pen.stroke(); pen.fillStyle = red; pen.beginPath(); pen.arc(sx, sy, R * .8, 0, TAU); pen.fill(); }
+  else {
+    for (let i = 0; i < 46; i++) { const x = cx + (n(i * 7.3, 1) - .5) * a * 2.2, y = fy + (n(i * 5.9, 8) - .5) * b * 2.1, k = (1 + 2.4 * n(i * 3.1, 4) ** 3) * u * (day < 6 ? 1.5 : 1); if (Math.hypot(x - sx, y - sy) < R * 1.25) continue; pen.fillStyle = pale; pen.beginPath(); for (let q = 0; q < 8; q++) { const t = q / 8 * TAU, d = q % 2 ? k * .5 : k * 1.9; pen[q ? 'lineTo' : 'moveTo'](x + Math.cos(t) * d, y + Math.sin(t) * d); } pen.fill(); }
+    // The moon as it is: how much of it is lit goes by its age.
+    const age = (((Date.UTC(year, m, day, 12) - Date.UTC(2000, 0, 6, 18, 14)) / 864e5) % 29.530589 + 29.530589) % 29.530589 / 29.530589, lit = Math.cos(age * TAU), side = age < .5 ? 1 : -1; pen.fillStyle = night ? '#24221f' : mix(leaf, ink, .72); pen.beginPath(); pen.arc(sx, sy, R, 0, TAU); pen.fill();
+    const moon = new Path2D(); moon.arc(sx, sy, R, -Math.PI / 2, Math.PI / 2, side < 0); moon.ellipse(sx, sy, Math.abs(lit) * R, R, 0, Math.PI / 2, -Math.PI / 2, side > 0 ? lit > 0 : lit < 0); moon.closePath(); pen.fillStyle = night ? '#efe6cf' : leaf; pen.fill(moon); pen.save(); pen.clip(moon); pen.strokeStyle = night ? '#6d6350' : ink; pen.globalAlpha = .5; pen.lineWidth = .9 * u; for (const [mx, my, q] of [[-.3, -.3, .26], [.25, .1, .2], [-.05, .5, .16], [.45, -.4, .12], [-.5, .25, .1]]) for (let k = q; k > .02; k -= .035) { pen.beginPath(); pen.arc(sx + mx * R, sy + my * R, k * R, .4, 3.3); pen.stroke(); } pen.restore(); pen.strokeStyle = pale; pen.lineWidth = 1.4 * u; pen.beginPath(); pen.arc(sx, sy, R, 0, TAU); pen.stroke();
+  }
+
+  // One sheet: its opening, and what stands round it.
+  const cut = (id, j) => {
+    const r = dice(seed * 40 + id), kind = Math.floor(r() * 4), trim = Math.floor(r() * 5), a2 = A(j), b2 = B(j), oy = y0(j), hole = [], P = 260, waves = 9 + Math.floor(r() * 9), round = 2.2 + r() * 2.4;
+    for (let i = 0; i < P; i++) { const q = i / P * TAU, cs = Math.cos(q), sn = Math.sin(q), e = sn > 0 ? 5 : kind === 3 ? 1.55 : round, k = 1 / (Math.abs(cs) ** e + Math.abs(sn) ** e) ** (1 / e); let d = 1; if (kind === 0) d -= .055 * Math.abs(Math.sin(q * waves)) ** .7; if (kind === 1) d -= .05 * (1 - Math.abs(((q * waves * 2 / Math.PI) % 2) - 1)); hole.push([cx + cs * k * d * a2, oy + sn * k * d * b2]); }
+    const extra = [], s = Math.min(a2, b2 * .8), at = (t) => hole[Math.round((((t % 1) + 1) % 1) * P) % P];
+    const add = (pts, veins) => extra.push({ pts, veins });
+    if (trim === 0) for (let i = 0; i < 26; i++) { const t = i / 26 + r() * .02, [x, y] = at(t), aim = Math.atan2(oy - y, cx - x) + (r() - .5) * 1.7, L = s * (.16 + .13 * r()), F = L * .24, X = Math.cos(aim), Y = Math.sin(aim), pt = (l, f) => [x - X * L * .16 + X * l * L - Y * f * F, y - Y * L * .16 + Y * l * L + X * f * F]; const one = []; for (let k = 0; k <= 10; k++) one.push(pt(k / 10, Math.sin(k / 10 * Math.PI) ** .8)); for (let k = 10; k >= 0; k--) one.push(pt(k / 10, -(Math.sin(k / 10 * Math.PI) ** .8))); add(one, [[pt(0, 0), pt(.92, 0)], ...[.25, .45, .65].flatMap((l) => [[pt(l, 0), pt(l + .16, .62)], [pt(l, 0), pt(l + .16, -.62)]])]); }
+    if (trim === 1) for (let i = 0; i < 9; i++) { const x = cx + (i / 8 - .5) * a2 * 1.9 + (r() - .5) * s * .1, base = oy + b2 * 1.08, H = s * (.34 + .42 * r()), W2 = H * .24, one = [[x - W2 * .16, base]]; for (let k = 0; k < 5; k++) { const f = 1 - k / 5; one.push([x - W2 * f, base - H * (.12 + k * .17)], [x - W2 * f * .5, base - H * (.2 + k * .17)]); } one.push([x, base - H * 1.08]); for (let k = 4; k >= 0; k--) { const f = 1 - k / 5; one.push([x + W2 * f * .5, base - H * (.2 + k * .17)], [x + W2 * f, base - H * (.12 + k * .17)]); } one.push([x + W2 * .16, base]); add(one, []); }
+    if (trim === 2) for (const sd of [-1, 1]) { const one = [], folds = [], top = oy - b2 * 1.12, foot = oy + b2 * 1.14, outer = cx + sd * a2 * 1.6, hang = (f, t) => cx + sd * a2 * (t < .6 ? .02 + f * .5 + (.86 + f * .06 - .02 - f * .5) * Math.sin(t / .6 * Math.PI / 2) ** 2.2 : .86 + f * .06 - (.12 - f * .1) * Math.sin((t - .6) / .4 * Math.PI * .5)); one.push([outer, top - s]); for (let k = 0; k <= 24; k++) one.push([hang(0, k / 24), top + (foot - top) * k / 24]); one.push([outer, foot]); for (let f = 1; f < 6; f++) folds.push(Array.from({ length: 17 }, (_, k) => [hang(f / 3.4, k / 16), top + (foot - top) * k / 16])); add(one, folds); }
+    if (trim === 3) { const one = [], ridge = []; for (let k = 0; k <= 60; k++) { const t = k / 60, x = cx + (t - .5) * a2 * 2.3, f = (t * 8) % 1, y = oy + b2 * (.86 - .2 * f ** 2.2 * (f < .86 ? 1 : (1 - f) / .14)); one.push([x, y]); ridge.push([x, y + s * .07]); } one.push([cx + a2 * 1.2, oy + b2 * 1.3], [cx - a2 * 1.2, oy + b2 * 1.3]); add(one, [ridge, ridge.map(([x, y]) => [x, y + s * .06])]); }
+    return { hole, extra, s, kind };
+  };
+  const trace = (p, pts, close = true) => { pts.forEach(([x, y], i) => p[i ? 'lineTo' : 'moveTo'](x, y)); if (close) p.closePath(); };
+  for (let j = day - 1; j >= 0; j--) {
+    const id = day - j, { hole, extra, s } = cut(id, j), deep = day === 1 ? 0 : j / Math.max(12, day - 1), paper = night ? mix(leaf, ink, .07 + .05 * (id % 2) + .3 * deep) : mix(leaf, ink, .03 * (id % 2) + .52 * deep), own = Math.max(.35, size(j)), fall = 10 * u * own, body = new Path2D(); body.rect(x0 - 40, -40, wide + 80, h + 80); trace(body, hole);
+    const parts = extra.map((e) => { const p = new Path2D(); trace(p, e.pts); return p; });
+    // Its shadow on the sheet behind it.
+    pen.save(); pen.translate(fall * .8, fall); pen.fillStyle = night ? 'rgba(0,0,0,.6)' : 'rgba(26,25,22,.34)'; pen.fill(body, 'evenodd'); for (const p of parts) pen.fill(p); pen.restore();
+    pen.fillStyle = paper; pen.fill(body, 'evenodd'); pen.strokeStyle = ink; pen.lineWidth = Math.max(.8, 1.9 * own) * u;
+    if (wrote.includes(id)) { pen.save(); pen.clip(body, 'evenodd'); pen.globalAlpha = .5; pen.lineWidth = Math.max(.6, .95 * own) * u; pen.beginPath(); const reach = Math.hypot(wide, h); const oy = y0(j); for (let k = 0; k < 240; k++) { const q = k / 240 * TAU, wob = 1 + .012 * Math.sin(k * 5); pen.moveTo(cx + Math.cos(q) * A(j) * .8, oy + Math.sin(q) * B(j) * .8); pen.lineTo(cx + Math.cos(q) * reach * wob, oy + Math.sin(q) * reach * wob); } if (day < 4) for (let k = 0; k < 9; k++) { const q = 1.06 + k * .035; pen.ellipse(cx, oy, A(j) * q, B(j) * q, 0, 0, TAU); pen.closePath(); } pen.stroke(); pen.restore(); }
+    pen.beginPath(); trace(pen, hole); pen.stroke(); pen.save(); pen.globalAlpha = .55; pen.lineWidth = Math.max(.6, .9 * own) * u; pen.beginPath(); trace(pen, hole.map(([x, y]) => [cx + (x - cx) * 1.022, y0(j) + (y - y0(j)) * 1.016])); pen.stroke(); pen.restore();
+    pen.save(); const inner = new Path2D(); inner.rect(x0 - 40, -40, wide + 80, h + 80); parts.forEach((p, i) => { pen.fillStyle = paper; pen.fill(p); pen.lineWidth = Math.max(.7, 1.6 * own) * u; pen.stroke(p); pen.globalAlpha = .7; pen.lineWidth = Math.max(.5, .9 * own) * u; for (const v of extra[i].veins) { pen.beginPath(); trace(pen, v, false); pen.stroke(); } pen.globalAlpha = 1; }); pen.restore();
+  }
+  pen.restore();
+  // The card's own edge, and the tab that holds it.
+  const ex = left ? x0 : x1, out = left ? -1 : 1; pen.strokeStyle = ink; pen.lineWidth = 2 * u; pen.beginPath(); pen.moveTo(ex, 0); pen.lineTo(ex, h); pen.stroke();
+  if (rule != null) { const y = rule, L = 34 * u, H = 17 * u; pen.lineWidth = 1.6 * u; pen.beginPath(); pen.moveTo(left ? 0 : w, y); pen.lineTo(ex + out * L, y); pen.stroke(); const tab = new Path2D(); tab.moveTo(ex, y - H); tab.lineTo(ex + out * L * .5, y - H); tab.arc(ex + out * L * .5, y, H, -Math.PI / 2, Math.PI / 2, out < 0); tab.lineTo(ex, y + H); tab.closePath(); pen.save(); pen.translate(4 * u, 6 * u); pen.fillStyle = night ? 'rgba(0,0,0,.5)' : 'rgba(26,25,22,.26)'; pen.fill(tab); pen.restore(); pen.fillStyle = red; pen.fill(tab); pen.stroke(tab); pen.fillStyle = ground; pen.beginPath(); pen.arc(ex + out * L * .5, y, 5 * u, 0, TAU); pen.fill(); pen.stroke(); }
+}

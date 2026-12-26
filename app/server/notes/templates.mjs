@@ -17,6 +17,7 @@ import {
   safeResolve,
 } from '../fs-atomic.mjs';
 import { parseConflictFilename } from '../sync/names.mjs';
+import { openingOf } from './opening.mjs';
 
 export const TEMPLATE_KINDS = Object.freeze(['note', 'day', 'book', 'chapter']);
 const KIND_SET = new Set(TEMPLATE_KINDS);
@@ -638,7 +639,7 @@ export async function listTrashedTemplates(archiveDir) {
   for (const file of await fs.readdir(dir).catch(err => (err.code === 'ENOENT' ? [] : Promise.reject(err)))) {
     const m = TRASHED_RE.exec(file);
     if (!m) continue;
-    items.push({ id: file, name: m[3].replace(/\.md$/i, ''), kind: (m[2] || 'note').toLowerCase(), trashedAt: Number(m[1]) });
+    items.push({ id: file, name: m[3].replace(/\.md$/i, ''), kind: (m[2] || 'note').toLowerCase(), trashedAt: Number(m[1]), opening: (await openingOf(path.join(dir, file), archiveDir)).opening });
   }
   return { items: items.sort((a, b) => b.trashedAt - a.trashedAt) };
 }
