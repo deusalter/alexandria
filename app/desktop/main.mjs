@@ -26,7 +26,7 @@ import {
 } from './config.mjs';
 import { extractDocumentPathsFromArgv, importDocumentViaServer, isSupportedDocumentPath } from './file-open.mjs';
 import { resolveAppIconPath } from './icons.mjs';
-import { buildApplicationMenuTemplate, buildContextMenuTemplate } from './menu.mjs';
+import { buildApplicationMenuTemplate, buildContextMenuTemplate, contextMenuForPage } from './menu.mjs';
 import {
   applyQuickNoteShortcutChange,
   computeQuickNoteBounds,
@@ -1048,6 +1048,8 @@ function applyAndRefreshSpellcheck() {
 }
 
 let spellingMenu = null;
+/** The menu under the right mouse button, where the page draws it (ui/js/right-menu.js). page: the page that said so. */
+const rightMenu = { page: null, id: 0, items: [] };
 function rebuildMenu() {
   if (smokeTest) return;
   const template = buildApplicationMenuTemplate({
@@ -1575,6 +1577,17 @@ function registerIpcHandlers() {
     }
   });
 
+  ipcMain.on('desktop:draws-right-menu', (event) => {
+    if (isMainSender(event)) rightMenu.page = event.sender;
+  });
+  ipcMain.on('desktop:right-menu-chosen', (event, { id, way } = {}) => {
+    if (!isMainSender(event) || id !== rightMenu.id || !Array.isArray(way)) return;
+    let row = { submenu: rightMenu.items };
+    for (const at of way) row = row?.submenu?.[at];
+    if (row?.role) event.sender[row.role]?.();
+    else row?.click?.();
+  });
+
   ipcMain.on('desktop:theme-changed', (event, payload) => {
     if (!isMainSender(event)) return;
     if (!payload || typeof payload !== 'object') return;
@@ -1759,6 +1772,7 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
   });
 
   // Right-click spelling suggestions + edit context menu.
+  win.webContents.on('did-start-navigation', (to) => { if (to.isMainFrame && !to.isSameDocument) rightMenu.page = null; });
   win.webContents.on('context-menu', (_event, params) => {
     const items = buildContextMenuTemplate(params, {
       spelling: OWN_EDGE ? spellingMenu : null, // where there is no row of menus, it is found here
@@ -1766,7 +1780,10 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
       addToDictionary: (word) => win.webContents.session.addWordToSpellCheckerDictionary(word),
     });
     if (!items.length) return;
-    Menu.buildFromTemplate(items).popup({ window: win });
+    const drawn = rightMenu.page === win.webContents ? contextMenuForPage(items, params) : [];
+    if (!drawn.length) { if (rightMenu.page !== win.webContents) Menu.buildFromTemplate(items).popup({ window: win }); return; }
+    rightMenu.items = items;
+    win.webContents.send('desktop:right-menu', { id: ++rightMenu.id, x: params.x, y: params.y, items: drawn });
   });
 
   // Resume quick-note global shortcut if window loses focus while Settings -> Keys was listening.

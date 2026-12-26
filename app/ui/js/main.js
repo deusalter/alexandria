@@ -40,6 +40,8 @@ window.alexandriaDesktop?.onMemoryAdded?.(({ id }) => {
   refresh(id ? [{ kind: 'memory', action: 'added', id }] : []).catch(() => {});
 });
 
+window.alexandriaDesktop?.onRightMenu?.((menu, choose) => import('./right-menu.js').then(m => m.rightMenu(menu, choose), () => {}));
+
 start();
 listen();
 setTimeout(announce, 6000); // what the check found before this window was here

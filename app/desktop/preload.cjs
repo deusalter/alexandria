@@ -9,6 +9,8 @@ const { contextBridge, ipcRenderer, webFrame, webUtils } = require('electron');
 const MENU_ACTION_CHANNEL = 'desktop:menu-action';
 const UPDATE_STATE_CHANNEL = 'desktop:update-state';
 const MEMORY_ADDED_CHANNEL = 'desktop:memory-added';
+const RIGHT_MENU_CHANNEL = 'desktop:right-menu';
+const OWN_EDGE = process.platform === 'win32';
 const ALLOWED_MENU_ACTIONS = new Set([
   'navigate',
   'go-back',
@@ -52,6 +54,15 @@ const desktopApi = Object.freeze({
     return () => {
       ipcRenderer.removeListener(MEMORY_ADDED_CHANNEL, wrapped);
     };
+  },
+  // What stands under the right mouse button, for the page to draw. Until it says that it does, the system's own menu comes.
+  onRightMenu: (listener) => {
+    if (typeof listener !== 'function' || !OWN_EDGE) return;
+    ipcRenderer.on(RIGHT_MENU_CHANNEL, (_event, { id, x, y, items }) => {
+      const zoom = webFrame.getZoomFactor();
+      listener({ x: x / zoom, y: y / zoom, items }, (way) => ipcRenderer.send('desktop:right-menu-chosen', { id, way: [...way].map(Number) }));
+    });
+    ipcRenderer.send('desktop:draws-right-menu');
   },
   checkForUpdates: () => ipcRenderer.invoke('desktop:check-updates'),
   downloadUpdate: () => ipcRenderer.invoke('desktop:download-update'),
@@ -138,7 +149,6 @@ let lastThemeSignature = '';
 
 /** On Windows the three buttons of the window stand in the page's bar (top-edge.mjs): how far they reach in, how high the line is that
     they stand on, and the ink of the words beside them. */
-const OWN_EDGE = process.platform === 'win32';
 const BUTTONS = 138;
 let dot = null;
 function inkOf(el, strength) {
