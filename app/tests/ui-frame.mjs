@@ -3,7 +3,7 @@
 // every command has one key and is listed, and what you choose in Settings is still chosen when you come back.
 import fs from 'node:fs';
 import path from 'node:path';
-import { startRealServer, launchBrowser, authenticateContext, createRunner, createSampleEpub, importEpubApi, pressShortcut, waitForCondition, REPO_ROOT } from './ui-harness.mjs';
+import { startRealServer, launchBrowser, authenticateContext, createRunner, createSampleEpub, importEpubApi, pressShortcut, waitForCondition, REPO_ROOT, dressAll } from './ui-harness.mjs';
 import { brokenWords } from './narrow.mjs';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
@@ -24,6 +24,7 @@ try {
   await open(page, '#library', '&theme=mordant&light=day');
 
   await runner.check('the bar says the same nine words in every theme, whole and on one line, from 900 to 2560 wide', async () => {
+    await dressAll(page);
     for (const width of [900, 1024, 1280, 1920, 2560]) {
       await page.setViewportSize({ width, height: 800 });
       const wrong = await page.evaluate(async (list) => {
@@ -123,6 +124,7 @@ try {
       await page.setViewportSize({ width: 620, height: 800 });
       const cut = await page.evaluate(async () => { for (let i = 0; i < 2; i++) await new Promise((r) => requestAnimationFrame(r)); return [...document.querySelectorAll('.tool, #stamp > *')].filter((e) => e.offsetWidth).filter((e) => { const r = e.getBoundingClientRect(); return r.right > innerWidth || !e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); }).map((e) => e.textContent); }); // the bar fits itself with the frame after the window's new size
       ok(!cut.length, `in a narrow window these are out of reach: ${cut.join(', ')}`);
+      await dressAll(page);
       for (const width of [900, 1024, 1280, 1920]) {
         await page.setViewportSize({ width, height: 800 });
         const wrong = await page.evaluate(async (list) => {
@@ -227,23 +229,27 @@ try {
 
   await runner.check('arrows move through the themes', async () => {
     await open(page, '#settings/look'); await page.locator('.look[aria-checked=true]').focus(); await page.keyboard.press('ArrowLeft');
-    const now = await worn(page); ok(now.theme !== 'tacet', 'still tacet'); await page.keyboard.press('ArrowRight'); ok((await worn(page)).theme === 'tacet', 'did not come back');
+    await page.waitForFunction(() => document.documentElement.dataset.theme !== 'tacet'); await page.keyboard.press('ArrowRight'); await page.waitForFunction(() => document.documentElement.dataset.theme === 'tacet');
   });
 
   await runner.check('the parts of Settings are gone through with the arrows, and the page under them wears the new theme too', async () => {
     await open(page, '#settings/look'); await page.locator('.set-nav .on').focus();
     for (const part of ['agents', 'archive', 'backup', 'keys']) { await page.keyboard.press('ArrowDown'); await page.waitForFunction((p) => location.hash === '#settings/' + p && document.activeElement.classList.contains('on') && !!document.activeElement.closest('.set-nav'), part); }
     ok(/Back/.test(await page.locator('.set-sheet').innerText()), 'Back is missing from the keys');
-    await open(page, '#settings/look'); await page.locator('.look[data-id="mordant"]').click(); const before = await page.locator('#ornament').innerHTML();
-    await page.locator('.look[data-id="tacet"]').click(); ok(before !== await page.locator('#ornament').innerHTML(), 'the ornament of the old theme is still there');
+    const close = await page.evaluate(async () => { const { themeOrder, wear } = await import('./js/themes.js'), { theme, light } = document.documentElement.dataset, out = [];
+      for (const id of themeOrder) { await wear(id, light); await document.fonts.ready; for (const dd of document.querySelectorAll('.set-sheet dd')) { const at = [...dd.querySelectorAll('i')].map((i) => i.getBoundingClientRect()), size = parseFloat(getComputedStyle(dd).fontSize); if (at.some((r, i) => i && r.left - at[i - 1].right < size * .5)) out.push(`${id}: ${dd.textContent} runs together`); if (at[0].left < dd.closest('section').getBoundingClientRect().left - 1) out.push(`${id}: ${dd.textContent} reaches out of its column`); } }
+      await wear(theme, light); return out; }); ok(!close.length, close.join('; '));
+    await open(page, '#settings/look'); await page.locator('.look[data-id="mordant"]').click(); await page.waitForFunction(() => document.documentElement.dataset.theme === 'mordant'); const before = await page.locator('#ornament').innerHTML();
+    await page.locator('.look[data-id="tacet"]').click(); await page.waitForFunction(() => document.documentElement.dataset.theme === 'tacet'); ok(before !== await page.locator('#ornament').innerHTML(), 'the ornament of the old theme is still there');
     await page.locator('.look[data-id="mordant"]').click();
   });
 
   await runner.check('day, night, or as the computer is set', async () => {
     const pick = (id) => page.locator(`.choice [data-id=${id}]`).click(), light = async () => (await worn(page)).light;
-    await pick('day'); ok(await light() === 'day', 'day'); await pick('night'); ok(await light() === 'night', 'night');
-    await page.emulateMedia({ colorScheme: 'light' }); await pick('computer'); ok(await light() === 'day', 'does not follow the computer');
-    await page.emulateMedia({ colorScheme: 'dark' }); await page.waitForFunction(() => document.documentElement.dataset.light === 'night');
+    const comes = (is) => page.waitForFunction((is) => document.documentElement.dataset.light === is, is);
+    await pick('day'); await comes('day'); await pick('night'); await comes('night');
+    await page.emulateMedia({ colorScheme: 'light' }); await pick('computer'); await comes('day');
+    await page.emulateMedia({ colorScheme: 'dark' }); await comes('night');
     await waitForCondition(async () => (await saved())['light.computer'] === true, 'not saved');
     await open(page, '#library'); ok(await light() === 'night', 'forgotten after a reload');
     await pressShortcut(page, 'd'); await page.waitForFunction(() => document.documentElement.dataset.light === 'day');
@@ -268,7 +274,9 @@ try {
     const told = [];
     for (const place of ['#library', '#reader']) for (const [width, text] of [[1280, '100%'], [700, '100%'], [1280, '200%']]) { // in the Reader the lamp stands behind Settings
       const p = await ctx.newPage(); await p.setViewportSize({ width, height: 800 }); await open(p, place, '&theme=lucubration&light=night');
+      const lamp = () => p.evaluate(() => document.querySelector('.luc-lamp')?.style.transform); if (place === '#library') await waitForCondition(lamp, 'no lamp'); const stood = await lamp();
       await p.evaluate(async (size) => { document.documentElement.style.fontSize = size; await document.fonts.ready; dispatchEvent(new Event('resize')); await new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(r)); }); }, text);
+      if (stood && text === '200%') await waitForCondition(async () => await lamp() !== stood, 'the lamp stays behind');   // it goes with the chosen book, which goes when the shelf is laid out again
       const words = await p.evaluate(() => [...document.querySelectorAll('#head :is(.place, .tool:not([hidden]))')].map((w) => {
         const line = document.createRange(); line.selectNodeContents(w); const b = line.getBoundingClientRect(), c = document.createElement('canvas').getContext('2d'); c.fillStyle = getComputedStyle(w).color; c.fillRect(0, 0, 1, 1);
         return { word: w.textContent.trim(), box: [b.left, b.top, b.width, b.height].map(Math.round), ink: [...c.getImageData(0, 0, 1, 1).data] };

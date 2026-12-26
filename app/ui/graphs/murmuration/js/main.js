@@ -440,15 +440,15 @@ let st = [target(gl, TEXW, TEXW, gl.RGBA32F, RGBA, F), target(gl, TEXW, TEXW, gl
 gl.bindTexture(gl.TEXTURE_2D, st[0].tex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, TEXW, TEXW, RGBA, F, state0);
 gl.bindTexture(gl.TEXTURE_2D, st[1].tex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, TEXW, TEXW, RGBA, F, state0);
 
-let { sim: pSim, bird: pBird, edge: pEdge, bundle: pBun, sky: pSky, composite: pComp } = await programs.ready();
+let { sim: pSim, flight: pFlight, bird: pBird, edge: pEdge, bundle: pBun, sky: pSky, composite: pComp } = await programs.ready();
 /* What an agent composed (../../composed.js), worn instead of the dusk: the same birds, drawn by its formulas. */
 let made = null, worn = null;
-const plain = { pBird, pEdge, pBun, pComp };
-const change = wardrobe(gl, programs, { bird: [SH.BIRD_VS, SH.BIRD_FS], edge: [SH.EDGE_VS, SH.EDGE_FS], bundle: [SH.BUNDLE_VS, SH.BUNDLE_FS], composite: [SH.TRI_VS, SH.COMPOSITE_FS] });
+const plain = { pFlight, pBird, pEdge, pBun, pComp };
+const change = wardrobe(gl, programs, { flight: [SH.TRI_VS, SH.FLIGHT_FS], bird: [SH.BIRD_VS, SH.BIRD_FS], edge: [SH.EDGE_VS, SH.EDGE_FS], bundle: [SH.BUNDLE_VS, SH.BUNDLE_FS], composite: [SH.TRI_VS, SH.COMPOSITE_FS] });
 async function wear(composition) {
   const c = composition && wornAs('murmuration', composition), look = c ? letter(c) : null;
   const next = await change(c, c && facts(G, A.works, { kept: c.groups })); if (next === undefined) return false;
-  made = look; worn = next; ({ pBird, pEdge, pBun, pComp } = worn ? { pBird: worn.bird, pEdge: worn.edge, pBun: worn.bundle, pComp: worn.composite } : plain);
+  made = look; worn = next; ({ pFlight, pBird, pEdge, pBun, pComp } = worn ? { pFlight: worn.flight, pBird: worn.bird, pEdge: worn.edge, pBun: worn.bundle, pComp: worn.composite } : plain);
   let style = document.getElementById('made'); if (!style) { style = document.createElement('style'); style.id = 'made'; document.head.append(style); }
   style.textContent = made ? made.css : ''; return true;
 }
@@ -475,9 +475,17 @@ function letter({ parts }) {
 const triVAO = gl.createVertexArray();
 const birdVAO = gl.createVertexArray();
 gl.bindVertexArray(birdVAO);
-gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, F, false, 0, 0);
+// Two triangles for every bird, and not one square drawn so many times: some graphics cards are slow at many small copies.
+{
+  const corners = new Uint32Array(P * 6);
+  for (let i = 0, k = 0; i < P; i++) for (const c of [0, 1, 2, 2, 1, 3]) corners[k++] = i * 4 + c;
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, corners, gl.STATIC_DRAW);
+}
+// What is worked out of every bird for a picture: FLIGHT_FS in shaders.js.
+const workedOut = [0, 1, 2, 3].map(() => texture(gl, TEXW, TEXW, gl.RGBA32F, RGBA, F, null)), working = gl.createFramebuffer();
+gl.bindFramebuffer(gl.FRAMEBUFFER, working);
+workedOut.forEach((t, k) => gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + k, gl.TEXTURE_2D, t, 0));
+gl.drawBuffers(workedOut.map((_, k) => gl.COLOR_ATTACHMENT0 + k)); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 // Every tie is a curve of so many pieces. A slow computer takes fewer while the camera travels, as it takes fewer pixels.
 // All of them lie in one buffer, one after the other.
 const strips = [48, 16, 8].map((pieces, i, all) => ({ pieces, first: all.slice(0, i).reduce((sum, n) => sum + (n + 1) * 2, 0), points: (pieces + 1) * 2 }));
@@ -878,24 +886,31 @@ function render() {
   gl.bindVertexArray(edgeVAO);
   if (E > 0 && standing) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, tie.first, tie.points, E);
   // birds
-  gl.useProgram(pBird.p);
-  bindCommon(pBird, st[0].tex);
-  gl.uniform2f(pBird.u.uCenter, cam.x, cam.y); gl.uniform2f(pBird.u.uViewport, absT.w, absT.h);
-  gl.uniform1f(pBird.u.uZoom, zoomD); gl.uniform1f(pBird.u.uZ0, z0D); gl.uniform1f(pBird.u.uDpr, DPR);
-  gl.uniform1f(pBird.u.uTime, simTime); gl.uniform1f(pBird.u.uDeco, ui.deco ? 1 : 0); gl.uniform1f(pBird.u.uFocusOn, focusOn);
-  gl.uniform1f(pBird.u.uNight, ui.deco ? night : 0); gl.uniform1f(pBird.u.uGlint, ui.deco ? WX.glint : 0);
-  gl.uniform1f(pBird.u.uWind, ui.deco ? WX.wind : 0); gl.uniform1f(pBird.u.uVpScale, vpScale);
-  gl.uniform1f(pBird.u.uMist, ui.deco ? WX.mist : 0); gl.uniform1f(pBird.u.uAurora, ui.deco ? WX.aurora : 0);
-  gl.uniform1i(pBird.u.uSel, linkEdge >= 0 ? T.edges[linkEdge * 2] : ui.sel);
-  gl.uniform1i(pBird.u.uSel2, linkEdge >= 0 ? T.edges[linkEdge * 2 + 1] : -1);
-  gl.uniform1i(pBird.u.uHov, hasAlone() ? -1 : ui.hoverN);
-  if (made) dress(gl, worn, pBird, decoTime, REDUCED, 9);
+  gl.useProgram(pFlight.p);
+  bindCommon(pFlight, st[0].tex);
+  gl.uniform2f(pFlight.u.uCenter, cam.x, cam.y); gl.uniform2f(pFlight.u.uViewport, absT.w, absT.h);
+  gl.uniform1f(pFlight.u.uZoom, zoomD); gl.uniform1f(pFlight.u.uZ0, z0D); gl.uniform1f(pFlight.u.uDpr, DPR);
+  gl.uniform1f(pFlight.u.uTime, simTime); gl.uniform1f(pFlight.u.uDeco, ui.deco ? 1 : 0); gl.uniform1f(pFlight.u.uFocusOn, focusOn);
+  gl.uniform1f(pFlight.u.uNight, ui.deco ? night : 0); gl.uniform1f(pFlight.u.uGlint, ui.deco ? WX.glint : 0);
+  gl.uniform1f(pFlight.u.uWind, ui.deco ? WX.wind : 0); gl.uniform1f(pFlight.u.uVpScale, vpScale);
+  gl.uniform1f(pFlight.u.uMist, ui.deco ? WX.mist : 0); gl.uniform1f(pFlight.u.uAurora, ui.deco ? WX.aurora : 0);
+  gl.uniform1i(pFlight.u.uSel, linkEdge >= 0 ? T.edges[linkEdge * 2] : ui.sel);
+  gl.uniform1i(pFlight.u.uSel2, linkEdge >= 0 ? T.edges[linkEdge * 2 + 1] : -1);
+  gl.uniform1i(pFlight.u.uHov, hasAlone() ? -1 : ui.hoverN);
+  if (made) dress(gl, worn, pFlight, decoTime, REDUCED, 9);
   // The birds that only give a flock its body are nine in ten. A slow computer draws every second of them while the camera
   // travels, and each weighs twice as much: the body stays as dark as it is. Not from near, where you see each of them.
   const each = grain < 0.7 && rz < 3 ? 2 : 1, body = Math.ceil(totalFollowers / each);
-  gl.uniform4i(pBird.u.uBody, N, body, each, totalFollowers - body);
-  gl.bindVertexArray(birdVAO);
-  if (P > 0) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, N + body + SB);
+  gl.uniform4i(pFlight.u.uBody, N, body, each, totalFollowers - body);
+  const birds = N + body + SB;
+  if (P > 0) {
+    gl.disable(gl.BLEND); gl.bindFramebuffer(gl.FRAMEBUFFER, working); gl.viewport(0, 0, TEXW, Math.ceil(birds / TEXW));
+    gl.bindVertexArray(triVAO); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.enable(gl.BLEND); gl.bindFramebuffer(gl.FRAMEBUFFER, absT.fbo); gl.viewport(0, 0, absT.w, absT.h);
+    gl.useProgram(pBird.p); gl.uniform1i(pBird.u.uTexW, TEXW); gl.uniform2f(pBird.u.uViewport, absT.w, absT.h); gl.uniform1f(pBird.u.uDpr, DPR);
+    ['wAt', 'wSize', 'wInk', 'wLook'].forEach((name, k) => bindTex(gl, k, workedOut[k], pBird.u[name]));
+    gl.bindVertexArray(birdVAO); gl.drawElements(gl.TRIANGLES, birds * 6, gl.UNSIGNED_INT, 0);
+  }
   gl.disable(gl.BLEND);
   // composite
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);

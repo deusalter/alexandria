@@ -167,10 +167,23 @@ export function mountDetails(page, app, w) {
   }
   const made = FIELDS.map(field), clothRow = row('Cloth', cloth), dyed = () => { dyes(); clothRow.firstChild.textContent = w.cover && w.binding !== 'cloth' ? 'Spine' : 'Cloth'; }; // behind a picture only the spine is seen
   const ocrRow = w.machineReading ? row('Text', h('span', { class: 'det-val' }, 'Read by a machine · ' + ocrLanguageLabel(w.ocr?.language || w.language))) : null;
+  // Chapters an earlier version of the app left out, which came since. They can go again, and come back once more.
+  const addedRow = row('Added later');
+  function sayAdded() {
+    const came = (A.get(w.id) || w).addedLater?.texts || []; addedRow.hidden = !came.length;
+    addedRow.replaceChildren(addedRow.firstChild, h('div', { class: 'det-cover' }, came.map(t => h('a', { class: 'word', href: '#reader/' + t.id }, t.title)), h('button', { type: 'button', class: 'word', onclick: e => addedGo(e.target, 'DELETE') }, 'Take out')));
+  }
+  async function addedGo(button, how) {
+    if (button) button.disabled = true;
+    try { await writing; await api(how, `/api/works/${encodeURIComponent(w.id)}/added`); await refresh(); if (how === 'DELETE') toast('Taken out.', 12000, { label: 'Undo', run: () => addedGo(null, 'POST') }); }
+    catch (e) { toast(e.message, 12000, how === 'POST' ? { label: 'Try again', run: () => addedGo(null, how) } : undefined); }
+    if (page.isConnected) { sayAdded(); (button ? status.querySelector('[tabindex="0"]') : addedRow.querySelector('button'))?.focus({ preventScroll: true }); }
+  }
+  sayAdded();
   // Marks that went to their words when the book was read in again.
-  const moved = A.annotations.filter(a => a.was && a.workId === w.id).length;
-  const movedRow = moved ? row('Marks', h('div', { class: 'det-cover' }, h('span', { class: 'det-val' }, `${moved.toLocaleString()} moved to ${moved === 1 ? 'its' : 'their'} words`), h('button', { type: 'button', class: 'word', onclick: e => { e.target.disabled = true; marksGo([w.id], 'back'); } }, 'Step back'))) : null;
-  fields.append(h('div', null, made.slice(0, 7)), h('div', null, row('Reading', status), made.slice(7), ocrRow, movedRow, row('Cover', h('div', { class: 'det-cover' }, binding, another, pictures)), clothRow));
+  const moved = A.annotations.filter(a => a.was && a.was.target !== a.target && a.workId === w.id).length;
+  const movedRow = moved ? row('Marks', h('div', { class: 'det-cover' }, h('span', { class: 'det-val' }, `${moved.toLocaleString()} moved to ${moved === 1 ? 'its' : 'their'} words`), h('button', { type: 'button', class: 'word', onclick: async ({ target }) => { target.disabled = true; if (!await marksGo([w.id], 'back')) { target.disabled = false; target.focus(); } } }, 'Step back'))) : null;
+  fields.append(h('div', null, made.slice(0, 7)), h('div', null, row('Reading', status), made.slice(7), ocrRow, addedRow, movedRow, row('Cover', h('div', { class: 'det-cover' }, binding, another, pictures)), clothRow));
 
   // ----- the book itself, bound as you say -----
   const U = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')) || 1;

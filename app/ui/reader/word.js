@@ -134,7 +134,7 @@ export function makeWord(o) {
     (field.value ? list : field).focus({ preventScroll: true });
     ask();
   }
-  function close(leaving = false) { if (!open) return; open = false; asked++; el.hidden = true; o.light(''); o.onClose(leaving ? null : from); }
+  function close(leaving = false) { if (!open) return; open = false; asked++; el.hidden = true; if (el.contains(document.activeElement)) document.activeElement.blur(); o.light(''); o.onClose(leaving ? null : from); }
 
   return { el, show, close, get open() { return open; }, resize() { if (open) el.style.width = o.width() + 'px'; }, destroy() { el.remove(); } };
 }
