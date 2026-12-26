@@ -97,12 +97,16 @@ function spansFor(b, marks, textLen = 0, keys = null) {
 const SAYS = /^(?=\P{Lu}*\p{Lu}{3})(\p{Lu}[\p{Lu}’' .-]{1,28})(?=:\s)/u;
 
 // A play: a good part of its paragraphs are speeches, and begin with who speaks, in small capitals, before a point or a wide space (as the importer
-// sets a table of them), or in capitals before a point. Then each speech hangs from its name, and what stands in brackets is a direction.
+// sets a table of them), or in capitals or in bold before a point. Then each speech hangs from its name, and what stands in brackets is a direction.
 const CALLS = /^\p{Lu}[\p{Lu}’' -]{1,28}\.(?=\s+\S)/u, STAGE = /^\s*(?:\[[^\]]*\]|\([^)]*\))\.?\s*$/u;
-const speaks = (b, text) => kindOf(b) === 'p' && (CALLS.test(text) || (b.sc || []).some(([s, e]) => s === 0 && e < 40 && (/[.:]$/.test(text.slice(0, e)) || /^(?:[.:]|\u2003)/u.test(text.slice(e))) && !/[a-z]\s+[a-z]/.test(text.slice(0, e))));
+// The name a paragraph begins with, or null.
+function speaker(b, text) {
+  const own = [...(b.sc || []), ...(b.strong || [])].find(([s, e]) => s === 0 && e < 40 && (/[.:]\s*$/.test(text.slice(0, e)) || /^(?:[.:]|\u2003)/u.test(text.slice(e)))); return own ? text.slice(0, own[1]).replace(/[.:\s]+$/, '') : CALLS.exec(text)?.[0].slice(0, -1) ?? null;
+}
 export function markPlay(all) {   // [[block, element], …]
-  const said = all.filter(([b]) => kindOf(b) === 'p').map(([b, el]) => [b, el, textOf(b)]), speeches = said.filter(([b, , text]) => speaks(b, text)); if (speeches.length < 6 || speeches.length < said.length * .4) return false;
-  for (const [b, el, text] of said) { el.classList.toggle('speech', speeches.some((x) => x[1] === el)); el.classList.toggle('stage', STAGE.test(text)); } return true;
+  const said = all.filter(([b]) => kindOf(b) === 'p').map(([b, el]) => [b, el, textOf(b)]), speeches = new Map(said.map(([b, el, text]) => [el, speaker(b, text)]).filter(([, name]) => name)), names = new Set(speeches.values());
+  if (speeches.size < 6 || speeches.size < said.length * .4 || names.size > speeches.size * .75) return false;   // they speak in turn: a list of words and their meanings has each name once
+  for (const [b, el, text] of said) { el.classList.toggle('speech', speeches.has(el)); el.classList.toggle('stage', STAGE.test(text)); } return true;
 }
 
 // An opening quotation mark stands out into the margin, so that the letters stand under each other.
@@ -114,15 +118,15 @@ const DASH = /(?<=\s)[—―]+["'“‘«]?[\p{L}\p{N}]|[^\s—―][—―]+|\d+
 const dashes = (text, re = DASH) => [...text.matchAll(re)].map((m) => ({ s: m.index, e: m.index + m[0].length, tag: 'span', cls: 'dash', holds: true }));
 
 // Whoever typed a book in may have cut its long lines of verse at some seventy letters and set the rest in: that is no line of the poet's. It is so in a
-// chapter where nearly every line that stands in comes after one that had no room for its first word. Those are drawn as the one line they are.
-const FULL = 60, bareOf = (l) => (typeof l === 'string' ? l : l.text || ''), inOf = (l) => (typeof l === 'object' && l.indent) || 0;
+// chapter where nearly every line that stands in comes after one that had no room for its first word, and some begin with a small letter. Those are drawn as the one line they are.
+const FULL = 60, SMALL = /^\s*[^\p{L}]?\p{Ll}/u, bareOf = (l) => (typeof l === 'string' ? l : l.text || ''), inOf = (l) => (typeof l === 'object' && l.indent) || 0;
 const overOf = (lines) => { const out = []; for (let i = 1; i < lines.length; i++) { const is = inOf(lines[i]), was = inOf(lines[i - 1]); if (is > was || (is && is === was && out.includes(i - 1))) if (bareOf(lines[i - 1]).length + 1 + /^\S*/.exec(bareOf(lines[i]).trim())[0].length > FULL) out.push(i); } return out; };
 export function cutVerse(blocks) {
-  let set = 0, over = 0; for (const { lines } of blocks) if (Array.isArray(lines)) { const cut = overOf(lines); over += cut.length; set += lines.filter((l, i) => i && inOf(l) > inOf(lines[i - 1])).length; }
-  return over > 0 && over >= set * .8;
+  let set = 0, over = 0, low = 0; for (const { lines } of blocks) if (Array.isArray(lines)) { const cut = overOf(lines); over += cut.length; low += cut.filter((i) => SMALL.test(bareOf(lines[i]))).length; set += lines.filter((l, i) => i && inOf(l) > inOf(lines[i - 1])).length; }
+  return low > 0 && over >= set * .8;
 }
 /** Which lines of a stanza go on with the one before. A capital begins a line, unless the one before has not come to a pause. */
-const goesOver = (lines) => new Set(overOf(lines).filter((i) => /^\s*[^\p{L}]?\p{Ll}/u.test(bareOf(lines[i])) || !/[.,;:!?—–][”’"')\]]*\s*$/u.test(bareOf(lines[i - 1]))));
+const goesOver = (lines) => new Set(overOf(lines).filter((i) => SMALL.test(bareOf(lines[i])) || !/[.,;:!?—–][”’"')\]]*\s*$/u.test(bareOf(lines[i - 1]))));
 
 // b: a block. o: { cut: its chapter has lines of verse that were cut (cutVerse), marks, soften, lang: that of the chapter (a typewriter's marks are drawn as a printer's), asset(src), n, leaves: [{ at, page, label }], where a printed page begins in it,
 //   keys: in the guide, where what is strong is a key, how this computer's keyboard writes it }

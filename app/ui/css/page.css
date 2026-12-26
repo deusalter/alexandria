@@ -56,7 +56,8 @@ html[data-theme] .book .blk:dir(rtl) > .pn { right: auto; left: calc(100% + 14px
 .book .attribution { text-align: end; text-align-last: end; font-style: normal; color: var(--ink-soft); }
 .book .speech { text-indent: -1.35em; padding-inline-start: 1.35em; margin-bottom: calc(var(--line) * .25); }
 /* A play: a speech hangs from the name of who speaks, and a direction stands in from both. */
-.book p.blk.speech { margin-bottom: 0; } .book p.blk.stage { padding-inline-start: 2.7em; text-indent: 0; font-style: italic; } .book .stage em { font-style: normal; }
+.book.book p.blk.speech { margin-bottom: 0; text-indent: -1.35em; }   /* also the first of a scene */
+ .book p.blk.stage { padding-inline-start: 2.7em; text-indent: 0; font-style: italic; } .book .stage em { font-style: normal; }
 .book .letter { margin: var(--line) 1.35em; text-indent: 0; }
 .book .letter .line { display: block; } .book .letter .para:not(.begins) { text-indent: var(--indent, 1.35em); }
 .book .dateline, .book .signature { text-align: end; text-align-last: end; font-family: var(--f-sc, var(--f-text)); font-variant-caps: small-caps; letter-spacing: .03em; }
