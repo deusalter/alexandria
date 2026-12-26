@@ -607,7 +607,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
       try {
         got = await readOne(ref, args, (entry) => out.push(entry));
         const size = got.isError ? 0 : Buffer.byteLength(got.content[0].text);
-        if (size > room && parts.length > 0) {
+        if (!got.isError && size > room && parts.length > 0) { // the first may have been longer than all the room
           leftOut.push(ref);
           continue;
         }

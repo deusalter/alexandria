@@ -906,7 +906,7 @@ export function resolveLinkTarget(lookup, link, sourcePath) {
   if (found.status !== 'unresolved' || !link.target) return found;
   // [[What is time?]]: there is no file of that name, and the note is called What is time.
   const raw = link.target.replace(/\\/g, '/').trim(), whole = link.heading ? `${raw}#${link.heading}` : raw;
-  return safePath(whole) === whole ? found : namedOrWhole(lookup, link, sourcePath, safePath);
+  return safePath(raw) === raw && safePath(whole) === whole ? found : namedOrWhole(lookup, link, sourcePath, safePath);
 }
 
 /** `as`: how the name is spelled. */
