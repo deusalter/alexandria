@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { safeResolve, readJsonIfExists, slugify, todayIso } from '../fs-atomic.mjs';
+import { safeResolve, readJsonIfExists, fileNameFor, slugify, todayIso } from '../fs-atomic.mjs';
 import {
   escapeXml,
   inlinesToPlainText,
@@ -276,7 +276,7 @@ export async function exportManuscriptMarkdown(archiveDir, msId, options = {}) {
   const includeFootnotes = options.includeFootnotes !== false;
   const includeBibliography = options.includeBibliography !== false;
   const keepScholar = options.preserveQuoteMarkers === true;
-  const slug = slugify(ms.title, ms.id);
+  const slug = fileNameFor(ms.title, ms.id);
 
   const citePlan = includeBibliography
     ? await prepareManuscriptCitations(archiveDir, ms, options)
