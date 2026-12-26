@@ -80,19 +80,51 @@ function namer(now, then, trashed) {
 const reader = (base) => (rel) => fs.readFile(safeResolve(base, ...rel.split('/')), 'utf8');
 const trashOf = (base) => { let list = null; return () => (list ??= listTrash(base).then((r) => r.items, () => [])); };
 
-/** What one page is called now, or was before it went. */
-export const nameOfPage = (archiveDir, rel) => { const base = path.resolve(archiveDir); return namer(reader(base), async () => null, trashOf(base))(rel); };
-
-/** The files of a day (`getHistoryDay`), each that has changed or is gone with its `name`, and with `of`. */
-export async function withNames(archiveDir, snapshotId, files) {
-  const base = path.resolve(archiveDir);
+/** A file as it was on this day. */
+function readerOf(base, snapshotId) {
   let day = null;
-  const before = async (rel) => {
+  return async (rel) => {
     day ??= readDay(base, snapshotId).then((d) => new Map((d?.files || []).map((f) => [f.path, f])));
     const f = (await day).get(rel);
     return f?.obj && !f.referenceOnly ? (await readHistoryObject(base, f.obj, f.sha256))?.toString('utf8') : null;
   };
-  const nameOf = namer(reader(base), before, trashOf(base)), out = [...files], wanted = out.map((f, i) => [f, i]).filter(([f]) => f.status === 'changed' || f.status === 'removed-since');
+}
+
+/** What one page is called now, or was on this day when it is gone. */
+export const nameOfPage = (archiveDir, rel, snapshotId = null) => { const base = path.resolve(archiveDir); return namer(reader(base), snapshotId ? readerOf(base, snapshotId) : async () => null, trashOf(base))(rel); };
+
+const longDay = (day) => (/^\d{4}-\d{2}-\d{2}$/.test(day || '') ? new Date(`${day}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : null);
+
+/** A day of the daybook goes by its title, or by its date when it has none; a chapter without a title by its number. */
+async function nameWithin(archiveDir, rel) {
+  const file = path.posix.basename(rel).replace(/\.[^.]+$/, '');
+  if (rel === 'memory/yours/words.jsonl') return 'Words you looked up';
+  if (rel.startsWith('memory/yours/') || rel.startsWith('memory/her/')) {
+    const [, day, slug] = /^(\d{4}-\d{2}-\d{2})(?:-(.+))?$/.exec(file) || [];
+    const { fm } = parseFrontMatter(await reader(path.resolve(archiveDir))(rel).then((t) => t.replace(/^\uFEFF/, ''), () => '')), title = word(fm.title);
+    if (title) return longDay(title) || title;
+    const date = longDay(day) || longDay(fm.date);
+    return slug && plain(slug).toLowerCase() !== date?.toLowerCase() ? plain(slug) : date || file;
+  }
+  const chapter = /^manuscripts\/[^/]+\/(\d+)(?:-chapter)?\.md$/.exec(rel);
+  return (await nameOfPage(archiveDir, rel).catch(() => null))?.name || (chapter ? `Chapter ${Number(chapter[1])}` : file);
+}
+
+const MOST_LETTERS = 70; // the name of a day is cut at 120, and the date at its end is to stay
+const short = (name) => (name.length > MOST_LETTERS ? `${name.slice(0, MOST_LETTERS).replace(/\s+\S*$/, '')}…` : name);
+
+/** What the copy is called that is kept before you go back to a day, undo that, or bring back one page of it. */
+export async function nameOfCopyBefore(archiveDir, day, rel = null, { undo = false } = {}) {
+  const then = longDay(day);
+  if (undo) return 'Before going back was undone';
+  if (!rel) return then ? `Before going back to ${then}` : 'Before going back';
+  return `Before ${short(await nameWithin(archiveDir, rel))} came back${then ? ` from ${then}` : ''}`;
+}
+
+/** The files of a day (`getHistoryDay`), each that has changed or is gone with its `name`, and with `of`. */
+export async function withNames(archiveDir, snapshotId, files) {
+  const base = path.resolve(archiveDir);
+  const nameOf = namer(reader(base), readerOf(base, snapshotId), trashOf(base)), out = [...files], wanted = out.map((f, i) => [f, i]).filter(([f]) => f.status === 'changed' || f.status === 'removed-since');
   await Promise.all(Array.from({ length: AT_ONCE }, async () => {
     for (let next = wanted.pop(); next; next = wanted.pop()) {
       const [f, i] = next, got = await nameOf(f.path).catch(() => null);

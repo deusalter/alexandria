@@ -7,6 +7,7 @@ import { h, md } from '../dom.js';
 import { hand } from '../hand.js';
 import { count, pick } from '../pieces.js';
 import { tellAll } from '../read.js';
+import { opens } from '../mind/travel.js';
 import { chapterCount, go, openLabel, openTarget, redraw, replace } from '../router.js';
 import { capitals } from '../script.js';
 import { leaveShelf } from '../shelf-plan.js';
@@ -109,7 +110,7 @@ export function fitTitle(strip) {
 const U = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')) || 1;
 /** Any page of books: the shelf as the theme draws it, the letters or years beside one that scrolls, one Tab stop for all of it, and its keys.
     ctx: what the theme is given, with its groups, select(id) and open(id). held(): draws the strip below for the book in hand. more(book): what is said of it by ear after its title. */
-function shelve(page, shelf, app, ctx, held, label, more) {
+export function shelve(page, shelf, app, ctx, held, label, more) {
   const { groups } = ctx;
   const index = h('nav', { class: 'lib-index', 'aria-label': 'Go to', hidden: true });
   page.append(index);
@@ -226,7 +227,7 @@ export function mount(main, r, app) {
   const ctx = {
     all, groups, works: all.filter(w => !isManuscript(w)), sort, selected, matches: pulled,
     select(id) { if (!A.get(id)) return; if (id !== named) unname(); const other = id !== ctx.selected; ctx.selected = id; store.set('libSel', id); draw(); const w = A.get(id); if (other) told(w.title || w.id, linesOf(w).by); },
-    open(id) { const to = openTarget(id); if (to) app.go(to); },
+    open(id) { const to = openTarget(id); if (to) opens(document.getElementById('book-' + id), () => app.go(to)); },
   };
 
   const hold = () => {

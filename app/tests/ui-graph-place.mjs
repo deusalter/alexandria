@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // UI test: the Graph place. The line at its foot, the card of a thing and of a link, coming back, the keys,
 // an agent's look and Step back, and an archive with nothing in it.
-import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
+import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, waitForCondition } from './ui-harness.mjs';
 
 const PATIENCE = process.env.CI ? 40000 : 12000; // a machine without a graphics card draws slowly
 const runner = createRunner();
@@ -134,6 +134,9 @@ try {
     await card.locator('.gc-ties button').first().click();
     await page.waitForFunction(title => document.querySelector('.gc h2')?.textContent !== title, book.title);
     must((await card.locator('.gc-head .gc-kind').textContent()).startsWith(book.title), 'the chapter does not say its book');
+    const ground = () => card.locator('.gc-head .main').evaluate(e => getComputedStyle(e).backgroundColor), rest = await (await page.mouse.move(2, 2), ground());
+    await card.locator('.gc-head .main').hover();
+    await waitForCondition(async () => (await ground()) !== rest, 'Open does not answer the pointer');
     await card.locator('text=Open').click();
     await page.waitForFunction(() => location.hash.startsWith('#reader/'));
     await page.goBack();

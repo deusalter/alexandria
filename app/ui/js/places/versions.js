@@ -5,8 +5,8 @@ import { A, agentName, api, known, refresh } from '../archive.js';
 import { inside, none, same, when } from '../beside.js';
 import { afterYou, on } from '../bus.js';
 import { h } from '../dom.js';
-import { longDate } from '../mind/daybook.js';
-import { toast } from '../pieces.js';
+import { calledOf, longDate } from '../mind/daybook.js';
+import { nothing, toast } from '../pieces.js';
 import { go } from '../router.js';
 import { forks, together } from '../two.js';
 import { look } from '../versions.js';
@@ -15,7 +15,7 @@ import { look } from '../versions.js';
 function name(c) {
   const [, id] = (c.openRoute || '').split('/').map(decodeURIComponent), it = () => (c.domain === 'annotations' ? known(id) : A.get(id));
   if (c.domain === 'agent-memory') return agentName(c.relPath.split('/')[2]);
-  if (c.domain === 'memory') { const m = it(), day = m?.date || /\d{4}-\d\d-\d\d/.exec(c.relPath)?.[0]; return (m?.title !== day && m?.title) || (day ? longDate(day) : c.title.split('/').pop()); }
+  if (c.domain === 'memory') { const m = it(), day = m?.date || /\d{4}-\d\d-\d\d/.exec(c.relPath)?.[0]; return calledOf(m) || (day ? longDate(day) : c.title.split('/').pop()); }
   return (/^(annotations|manuscript)/.test(c.domain) && it()?.title) || c.title.split('/').pop();
 }
 const written = new Map(); // what you made by hand and have not kept yet, { words, rev }, by the passages it began with, the last at the end: it outlives the page
@@ -151,7 +151,7 @@ export function mount(main, route, ctx) {
     if (one && mine !== undefined) { c ||= was.c; settled(mine); return false; }
     if (one) {
       back = null;
-      page.replaceChildren(h('div', { class: 'mind-empty' }, h('h1', null, 'There is one version now'), h('a', { class: 'mbt main big', href: home() }, c ? 'Open the page' : 'Notes')));
+      page.replaceChildren(nothing('There is one version now', h('a', { class: 'primary', href: home() }, c ? 'Open the page' : 'Notes')));
       return false;
     }
     c = now;
