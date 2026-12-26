@@ -259,6 +259,27 @@ try {
     }
   });
 
+  await check('three agents asked together: a word on a claim that came on one computer only is there on both, and what you decided of each', async () => {
+    const all = ['claude', 'codex', 'antigravity'], word = (by, state = 'open') => ({ by, stance: 'agree', why: `${by} finds so.`, evidence: [], state });
+    const talked = (words, of) => ({ ...talk(['Who?']), agent: 'claude', two: all, participants: all, updatedAt: '2026-05-01T12:00:00.000Z', turns: [{ id: 'turn-1', by: 'you', text: 'Who?', status: 'done' },
+      ...all.map((by, i) => ({ id: `turn-${i + 2}`, by, text: 'So it was.', status: 'done', claims: [{ id: 'c1', text: 'So it was.', evidence: [], state: 'open', ...(i || !words[0] ? {} : { said: words[0], ...(words[1] ? { also: [words[1]] } : {}) }) }], ...(of[by] ? { read: { status: 'done', of: of[by] } } : {}) }))] });
+    for (const [i, [one, other, want]] of [
+      [talked([word('codex')], { codex: ['claude'] }), talked([word('antigravity', 'left')], { antigravity: ['claude'] }), ['codex open', 'antigravity left']],
+      [talked([word('codex', 'left'), word('antigravity')], {}), talked([word('codex'), word('antigravity', 'left')], {}), ['codex left', 'antigravity left']],
+      [talked([], {}), talked([word('codex'), word('antigravity')], { codex: ['claude', 'antigravity'] }), ['codex open', 'antigravity open']],
+    ].entries()) {
+      const out = [];
+      for (const [j, [here, there]] of [[one, other], [other, one]].entries()) {
+        const a = await made(`three-${i}-${j}`, { 'summons/s-01.json': here, [`summons/s-01${COPY}.json`]: there });
+        quiet(await a.pass());
+        const got = await a.read('summons/s-01.json'), claim = got.turns[1].claims[0];
+        assert.deepEqual([claim.said, ...(claim.also || [])].map((w) => `${w.by} ${w.state}`), want, String(i));
+        out.push(json(got));
+      }
+      assert.equal(out[0], out[1], 'whichever lay under the name');
+    }
+  });
+
   await check('two settings: what one of them does not say is as if it said no, and both computers come to the same', async () => {
     assert.equal(leastOf({ mode: 'daily', perDay: 3 }, { perDay: 2 }).mode, 'off');
     const [on, off] = [{ agent: 'codex', localEmbeddings: { enabled: true, model: 'small' } }, { agent: 'claude', localEmbeddings: { enabled: false, model: null } }];
