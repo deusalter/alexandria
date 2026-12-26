@@ -223,7 +223,7 @@ try {
   await runner.check('Enter waits for your questions as well, and makes no note while they are on their way', async () => {
     let go; const held = new Promise((r) => { go = r; }), came = (what) => page.waitForResponse((r) => r.url().includes(what + '?'));
     await page.reload({ waitUntil: 'load' }); await page.waitForFunction(() => window.ALEXANDRIA?.manuscripts?.length); await page.route('**/api/scholar/for-search', async (route) => { await held; await route.continue(); });
-    await page.keyboard.press('Control+k'); const both = Promise.all([came('/api/search'), came('/api/notes/list')]); await page.locator('#finder input').fill('paraffin'); await both; await page.waitForTimeout(150);
+    await page.keyboard.press('Control+k'); await page.waitForSelector('#finder .fi-hit'); const both = Promise.all([came('/api/search'), came('/api/notes/list')]); await page.locator('#finder input').fill('paraffin'); await both; await page.waitForTimeout(150);
     ok(await page.locator('.fi-none').count() === 0, 'it says that there is nothing'); await page.keyboard.press('Enter'); go();
     await page.waitForFunction(() => document.querySelector('.ask-claim textarea')?.value === 'Who filled the paraffin tank?').catch(async () => { throw new Error('it leads to ' + await at()); });
     ok(!fs.existsSync(path.join(srv.archiveDir, 'memory', 'notes', 'paraffin.md')), 'a note was made'); await page.unroute('**/api/scholar/for-search');
