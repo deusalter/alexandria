@@ -653,6 +653,16 @@ async function run() {
       assert.equal(gone.status, 404, 'A note taken away is not brought back'); assert.equal(fs.existsSync(file), false);
       assert.deepEqual(fs.readdirSync(path.dirname(file)).filter((n) => n.endsWith('.tmp')), [], 'Nothing is left beside it');
     });
+
+    await check('a new note that another program names a moment later is told from the ones that began with the same name', async () => {
+      const base = `http://127.0.0.1:${srv.port}`, at = (n) => path.join(tmpArchive, 'memory', 'notes', 'Begun', n), old = '/api/notes/file?path=' + encodeURIComponent('Begun/Untitled.md');
+      const begin = async (content) => assert.equal((await apiJson(base, 'POST', '/api/notes/file', { folder: 'Begun', content })).json.note.path, 'Begun/Untitled.md');
+      await begin('Gulls.'); await apiJson(base, 'POST', '/api/notes/move', { from: 'Begun/Untitled.md', to: 'Begun/Gulls.md' });
+      for (const n of ['Terns', 'Skuas']) {
+        await begin(`${n} went south.`); await fsp.rename(at('Untitled.md'), at(`${n}.md`));
+        assert.equal((await apiJson(base, 'GET', old)).json.now, `Begun/${n}.md`);
+      }
+    });
   } finally {
     if (srv) await srv.close().catch(() => {});
     closeNoteIndex(tmpArchive);

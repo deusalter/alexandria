@@ -45,16 +45,11 @@ const RULES = [
   { name: 'dead LIVE flag', re: /\b(IS_LIVE|isLive|LIVE)\b/g },
 ];
 
-// Precise exclusions:
-// 1. The English stop-word list in planet/js/agents.js includes the word "her".
-// 2. The stable look id "murmuration-firth-borealis" in graph-looks.js is kept for compatibility.
+// The list of English stop words in planet/js/agents.js has the word "her" in it.
 function sanitizeLine(relPath, line) {
   let s = line;
   if (relPath === 'ui/graphs/planet/js/agents.js' && /^\s*const STOP = new Set\(/.test(s)) {
     s = s.replace(/\bher\b/, '');
-  }
-  if (relPath === 'ui/js/graph-looks.js') {
-    s = s.replace(/id:\s*'murmuration-firth-borealis'/, "id: 'murmuration-borealis'");
   }
   return s;
 }
@@ -82,6 +77,14 @@ for (const rule of RULES) {
     if (hits.length) throw new Error(`${hits.length} match(es): ${hits.slice(0, 8).join(' | ')}`);
   });
 }
+
+await check('A mask that keeps too much, or too little, is refused with the reason', async () => {
+  const { graphLooks } = await import('../ui/js/graph-looks.js');
+  const mask = keep => graphLooks.validateList('pixelfield', [{ verb: 'mask', target: { all: true }, params: { keep } }]).refused[0]?.reason || '';
+  if (!/below/.test(mask(0.05))) throw new Error(mask(0.05));
+  if (!/above/.test(mask(1.4)) || /below/.test(mask(1.4))) throw new Error(mask(1.4));
+  if (/keep/i.test(mask(0.5))) throw new Error(mask(0.5));
+});
 
 await check('A direction that names a note of yours is refused, whatever it asks', async () => {
   const { graphLooks } = await import('../ui/js/graph-looks.js');

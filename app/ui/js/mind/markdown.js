@@ -2,6 +2,7 @@
    from, and each block is drawn. sheet.js puts a block's own source under your hands when you press it. */
 import { h } from '../dom.js';
 import { address as webAddress, detailsEnd, entity, HTML, itemsOf, wholeLists } from './html.js';
+import { inPlace } from './line-ends.js';
 import { bothWays, direct, directionOf, languageOf, runs, speak } from '../script.js';
 
 const FENCE = /^ {0,3}(`{3,}(?!.*`)|~{3,})/,
@@ -19,7 +20,7 @@ const UNDER = /^ {0,3}(?:={3,}|-{3,})\s*$/, // a line under words makes them a h
 
 /** A heading, with signs before it or a line under it: { level, words, at: where its words begin in the block }. */
 export function headOf(b, src) {
-  const text = src.slice(b.start, b.end).replaceAll('\r', ''),
+  const text = inPlace(src.slice(b.start, b.end)).replaceAll('\r', ''),
     m = /^(#{1,6}\s*)(.*?)(?:(?:^|\s+)#+)?\s*$/s.exec(text);
   if (m) return { level: m[1].trim().length, words: m[2], at: m[1].length };
   const [line, under] = text.split('\n');
@@ -116,6 +117,7 @@ const INDENTED = /^(?: {4}|\t)\s*\S/;
 /** Cuts source into blocks: [{ kind, start, end }]. Blank lines between them belong to none.
     part: it is what stands in an item, a quotation or a footnote, and has no properties of its own. */
 export function blocksOf(src, part) {
+  src = inPlace(src);
   const lines = [];
   // Some programs begin a file with a sign nobody sees. It belongs to no block, and stays.
   for (let i = src[0] === '\uFEFF' ? 1 : 0; i <= src.length;) {
@@ -737,7 +739,7 @@ function drawn(b, src, ctx) {
       return front(text, ctx);
     case 'head': {
       const { level, words } = headOf(b, src);
-      return h('h' + Math.min(6, level + 1), { id: 'h-' + words.toLowerCase() }, inline(words, ctx));
+      return h('h' + Math.min(6, level + 1), { class: 'md-h', id: 'h-' + words.toLowerCase() }, inline(words, ctx));
     }
     case 'code': {
       const lines = text.split('\n'),
@@ -745,7 +747,7 @@ function drawn(b, src, ctx) {
         closed = lines.length > 1 && shuts(lines.at(-1), fenceMatch[1]),
         lang = fenceMatch ? lines[0].slice(fenceMatch[0].length).trim().split(/\s+/)[0].toLowerCase() : '';
       const words = lines.slice(1, closed ? -1 : undefined).join('\n');
-      if (lang === 'base' && ctx.base) return ctx.base(words);
+      if ((lang === 'base' || lang === 'dataview') && ctx.base) return ctx.base(words, lang);
       return h('pre', { 'data-lang': lang || null }, h('code', null, words));
     }
     case 'indented':
@@ -891,10 +893,37 @@ export function sourceOffset(source, drawn) {
   return j;
 }
 
+const FENCED = /^[ \t>]*(`{3,}|~{3,})[\s\S]*?(?:\n[ \t>]*\1[^\n]*|(?![\s\S]))/gm;
+/** Where a piece of a block ends that is drawn by itself: an item of a list, a paragraph, a heading, the name of a callout, a cell. */
+function apart(s) {
+  const cuts = [0, s.length];
+  for (const m of s.matchAll(/^[ \t>]*(?:$|(?:[-*+]|\d{1,9}[.)])(?=[ \t])|(?:#{1,6}[ \t]|\[!).*$)/gm)) cuts.push(m.index, .../[-*+.)]$/.test(m[0]) && !/[#[]/.test(m[0]) ? [] : [m.index + m[0].length]);
+  for (const m of s.matchAll(/^[ \t>]*\|.*$/gm)) for (const x of m[0].matchAll(/\||$/g)) cuts.push(m.index + x.index);
+  return cuts;
+}
+/** Where the words in a sign begin in it, for those that hold words with signs of their own. */
+const inner = g => (g.b1 || g.b2 || g.gone || g.mark || g.ifoot ? 2 : g.i1 || g.i2 || g.text || g.named ? 1 : 0);
+/** The signs round these words, or round more than these, that the page draws bold for (n: 2) or in italics (1): [where the first ones begin, where the last ones do]. */
+export function starred(s, from, to, n) {
+  s = s.replace(FENCED, code => 'x'.repeat(code.length));
+  const cuts = apart(s);
+  if (cuts.some(c => c > from && c < to)) return null;
+  const look = (a, z) => {
+    for (const m of s.slice(a, z).matchAll(INLINE)) {
+      const g = m.groups, first = a + m.index, words = first + (g.html ? 2 + g.html.length + g.attrs.length : inner(g)), last = words + (g.b1 || g.b2 || g.i1 || g.i2 || g.gone || g.mark || g.ifoot || g.text || g.named || g.within || '').length;
+      if (first + m[0].length <= from) continue;
+      if (words === first || from < words || to > last) return null;
+      return (n === 2 ? g.b1 || g.b2 : g.i1 || g.i2) ? [first, last] : look(words, last);
+    }
+    return null;
+  };
+  return look(Math.max(...cuts.filter(c => c <= from)), Math.min(...cuts.filter(c => c >= to)));
+}
 // Ctrl B and Ctrl I as you type: once for bold, your words, once more and you go on plain. The Studio and the notes ask here.
 // n: how many stars, 1 or 2. before, after: the line on both sides of the caret.
 // -> what goes in for so many letters back and ahead, and how far the caret moves; or null: there is nothing to end here.
 export function ended(before, after, n) {
+  if (!/^\*+\s*$/.test(after)) before = before.replace(/^[ \t>]*\*(?=[ \t])/, sign => ' '.repeat(sign.length)); // the sign of an item
   const close = /^\*+/.exec(after)?.[0].length || 0, open = []; // what is open at the caret: { n: its stars, to: where its words begin }
   let shut = []; // what ended just before the caret, the innermost first
   for (const m of before.matchAll(/(?<!\\)\*+/g)) {
@@ -909,7 +938,8 @@ export function ended(before, after, n) {
       }
       if (last && !k) shut = done;
     }
-    if (k && next && !/\s/.test(next)) open.push({ n: k, to });
+    // Begun and only a space written since: open too, when its other signs stand behind the caret.
+    if (k && next && (!/\s/.test(next) || (close >= k && !before.slice(to).trim()))) open.push({ n: k, to });
   }
   const fits = k => k === n || k === 3, top = open.at(-1), sum = l => l.reduce((a, k) => a + k, 0), air = s => /\s*$/.exec(s)[0]; // the space after the last word is plain
   if (top && fits(top.n) && close >= n && (n === 2 || close !== 2)) {

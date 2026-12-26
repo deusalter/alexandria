@@ -25,7 +25,7 @@ await notesSuite(({ t, check, open, kept }) => [
   }),
   () => check('a note the archive refused stays with its window while that is open, and is kept by the next one when it has closed', async () => {
     const p = await open(17); await words(p, 17); await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await p.route('**/api/annotations*', (r) => r.abort()); await p.keyboard.type('Only here'); await p.waitForSelector('.saying .read-status >> text=could not be saved');
-    const next = async () => { const q = await p.context().newPage(); q.setDefaultTimeout(6000); await q.goto(t.base + '/ui/index.html#reader/t-moby-dick-17'); await q.waitForSelector('.book .blk'); return q; };
+    const next = async () => { const q = await p.context().newPage(); q.setDefaultTimeout(process.env.CI ? 20000 : 6000); await q.goto(t.base + '/ui/index.html#reader/t-moby-dick-17'); await q.waitForSelector('.book .blk'); return q; };
     const q = await next(); await q.waitForTimeout(3000); equal(kept(17).length, 0, 'left alone'); await p.close(); const r = await next(), s = await next(); await Promise.all([q, r, s].map((x) => x.reload())); await until(() => kept(17).length > 0, 'kept'); await Promise.all([q, r, s].map((x) => x.waitForFunction(() => !Object.keys(localStorage).some((k) => k.startsWith('alexandria.unsaved-notes'))))); await q.waitForTimeout(600); equal(kept(17).map((a) => a.note), ['Only here'], 'once, though three windows opened');
   }),
   () => check('a note left behind is kept once, also when you go to another book and back while it is on its way; a refused one says so', async () => {
