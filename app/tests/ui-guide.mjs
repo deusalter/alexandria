@@ -24,7 +24,7 @@ try {
     runner.check('F1 puts it on the shelf, opens it at the chapter about the place you are in, and takes you back', async () => {
       const p = await open(srv, '#discovery'); await p.waitForTimeout(400); await p.keyboard.press('F1'); await at(p, chapter(8)); await p.waitForSelector('.page.reader .blk'); assert.ok((await api(srv, 'GET', '/api/starters')).guide.workId);
       await p.keyboard.press('F1'); await at(p, /^#discovery/, 'not back');
-      for (const [place, n] of [['#human-memory', 6], ['#settings/look', 12], ['#settings/archive', 13], ['#graph', 8]]) { await p.evaluate((h) => { location.hash = h; }, place); await p.waitForTimeout(500); await p.keyboard.press('F1'); await at(p, chapter(n), `${place} opens another chapter`); await p.keyboard.press('F1'); await at(p, new RegExp('^' + place), 'not back at ' + place); }
+      for (const [place, n] of [['#human-memory', 6], ['#settings/look', 11], ['#settings/archive', 12], ['#graph', 8]]) { await p.evaluate((h) => { location.hash = h; }, place); await p.waitForTimeout(500); await p.keyboard.press('F1'); await at(p, chapter(n), `${place} opens another chapter`); await p.keyboard.press('F1'); await at(p, new RegExp('^' + place), 'not back at ' + place); }
       await p.context().close();
     }),
     runner.check('from the middle of a sentence, a search or a question it opens as well, and nothing of them is lost', async () => {
@@ -47,7 +47,7 @@ try {
   });
 
   await runner.check('a picture above has its room before it comes: the chapter you go to stays where it is', async () => {
-    const p = await open(srv, '#reader/t-the-guide-13', { init: () => { window.tops = []; const look = () => { const x = [...document.querySelectorAll('.page.reader .text-head')].find((e) => /Where it is kept/.test(e.textContent)); if (x) window.tops.push(Math.round(x.getBoundingClientRect().top)); requestAnimationFrame(look); }; look(); } });
+    const p = await open(srv, '#reader/t-the-guide-12', { init: () => { window.tops = []; const look = () => { const x = [...document.querySelectorAll('.page.reader .text-head')].find((e) => /Where it is kept/.test(e.textContent)); if (x) window.tops.push(Math.round(x.getBoundingClientRect().top)); requestAnimationFrame(look); }; look(); } });
     await p.waitForFunction(() => [...document.querySelectorAll('.page.reader .plate img')].some((i) => i.complete && i.naturalWidth)); await p.waitForTimeout(500); const tops = await p.evaluate(() => window.tops); assert.ok(tops.length > 5 && Math.max(...tops) - Math.min(...tops) < 80, 'it moved: ' + [...new Set(tops)].join()); await p.context().close();
   });
 
