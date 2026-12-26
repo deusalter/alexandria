@@ -348,3 +348,13 @@ html[data-light=night] .no-print { border-color: #3d3a33; } .no-pin { left: 50%;
 
 /* How another place, or another light, comes: the shutter opens. */
 html[data-theme=zwischenraum] .comes, html[data-theme=zwischenraum][data-moves=light]::view-transition-old(root) { --comes: linear-gradient(transparent calc(49% - var(--laid) * 52%), rgb(0 0 0 / clamp(0, var(--laid) * 12, 1)) calc(51% - var(--laid) * 52%) calc(49% + var(--laid) * 52%), transparent calc(51% + var(--laid) * 52%)); }
+
+/* The days beside your pages are photographs cut into strips (cuttings.js). */
+.z-cut { display: none; }
+html[data-theme=zwischenraum] .z-cut { display: block; position: absolute; inset: calc(28 * var(--u)) 0 0 0; pointer-events: none; }
+html[data-theme=zwischenraum] .z-cut canvas { position: absolute; top: 0; left: calc(-20 * var(--u)); }
+html[data-theme=zwischenraum] .z-seen { position: absolute; inset: 0; }
+html[data-theme=zwischenraum] .fe[data-cut] { gap: var(--z-gap, 2px); }
+html[data-theme=zwischenraum] .fe[data-cut] .fe-year { margin-bottom: calc(6 * var(--u) - var(--z-gap, 2px) / 2); } /* a name stands nearer to its own strips than to those above it */
+html[data-theme=zwischenraum] .fe[data-cut] i { opacity: 0; }
+@media (forced-colors: active) { html[data-theme=zwischenraum] .z-cut { display: none; } html[data-theme=zwischenraum] .fe[data-cut] i { opacity: 1; } }
