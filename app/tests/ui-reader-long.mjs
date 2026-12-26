@@ -29,7 +29,8 @@ await check('no rule goes on from :has(…) to what the words of a book are made
   equal(found.join('\n'), '', 'give it a class');
 });
 await check('nor while you turn its pages', async () => {
-  const p = await t.page('#reader/' + BEFORE); await p.evaluate(() => { AX.state.page.flow.setType({ turned: true }); }); await still(p); await go(p, ID); const all = await size(p);
+  const p = await t.page('#reader/' + BEFORE); await p.evaluate(() => { AX.state.page.flow.setType({ turned: true }); }); await still(p); await go(p, ID);
+  await p.waitForFunction(() => [...document.querySelectorAll('link[data-lazy]')].every((l) => l.sheet?.cssRules.length)); await p.evaluate(() => Promise.all([...document.fonts].map((f) => f.load().catch(() => {})))); await still(p); await still(p); const all = await size(p);   // a letter that comes now is set once in every word, and that is not the turning
   const r = await styled(p, async () => { for (let i = 0; i < 5; i++) { await p.evaluate(() => AX.state.page.flow.turn(1)); await still(p); } }); ok(r.sum < all / 4, 'five pages: ' + r.why); equal(await p.evaluate(() => AX.state.page.flow.place().sheet), 6, 'the sixth sheet'); await p.close();
 });
 await check('the place is the first words in sight, wherever you jump', async () => {
