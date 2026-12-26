@@ -1,20 +1,21 @@
 /* Settings, Agents: what one may be asked while you write, what they may read, and what was sent to them. */
-import { A, agentName, api, date } from '../archive.js';
-import { on } from '../bus.js';
+import { A, agentName, api, date, isChapter, known as knownOf } from '../archive.js';
+import { on, pressing } from '../bus.js';
 import { h } from '../dom.js';
+import { calledOf } from '../mind/dates.js';
 import { forget } from '../mind/folders.js';
 import { choice, markChoice, pick, roam, toast, unread } from '../pieces.js';
 import { hrefFor } from '../router.js';
 import * as looks from '../discoveries-yes.js';
 import { asks, says, setWhileWriting, whileWriting } from '../while-writing.js';
-import { about, steps, visits } from './agents-visits.js';
+import { DOT, about, isIts, ITS_OWN, names, steps, together, visits, yoursIn } from './agents-visits.js';
 
 const word = (label, onclick, more) => h('button', { type: 'button', class: 'word', onclick, ...more }, label);
 const agentOf = id => (id === 'claude-code' ? 'claude' : id);
 
 // ---------- what they may read ----------
 const FOLDER = 'note-folder:', NOTE = 'note:';
-const SCOPES = { 'all:memory': 'All your days and notes', 'all:notes': 'All your notes', 'all:linked-notes': 'All your folders', 'all:manuscripts': 'All your manuscripts', 'all:agent-memory': 'All that agents remember' };
+const SCOPES = { 'all:memory': 'All your days and notes', 'all:notes': 'All your notes', 'all:linked-notes': 'All your folders', 'all:manuscripts': 'All your manuscripts' };
 const isFolder = ref => ref.startsWith(FOLDER), isFiled = ref => isFolder(ref) || ref.startsWith(NOTE);
 const pathOf = ref => (isFolder(ref) ? ref.slice(FOLDER.length) : ref.slice(NOTE.length));
 const low = ref => (isFiled(ref) ? ref.toLowerCase() : ref);
@@ -30,8 +31,9 @@ function over(ref) {
     if (ref !== FOLDER + '.') out.push(FOLDER + '.');
     out.push('all:linked-notes', 'all:notes', 'all:memory');
   } else if (A.typeOf(ref) === 'memory') out.push('all:memory');
-  else if (A.typeOf(ref) === 'manuscript') out.push('all:manuscripts');
+  else if (ref.startsWith('ms-')) out.push('all:manuscripts');
   else if (A.typeOf(ref) === 'annotation') out.push('all:notes');
+  else if (/^(cl|cx|ag)-[uihr]-\d+$/i.test(ref)) out.push('all:agent-memory');
   return out;
 }
 /** The rules, asked the way the server asks them: the nearest one counts, and private counts first. */
@@ -42,6 +44,11 @@ function reader(rules) {
   const own = ref => shut.has(low(ref)) || open.has(low(ref));
   return { may: ref => (!own(ref) && alike.has(low(ref)) ? false : first([ref, ...over(ref)])), mayAbove: ref => first(over(ref)) };
 }
+/** Opens one thing to agents, also where something over it is private. */
+export async function letRead(ref, name) {
+  const at = '/api/privacy/exclusions'; await api('DELETE', at + '?' + new URLSearchParams({ ref }));
+  if (!reader(await api('GET', at)).may(ref)) await api('POST', at, { ref, label: name, allow: true });
+}
 function named(ref, label, vaults) {
   if (SCOPES[ref]) return { ref, name: SCOPES[ref], under: '' };
   if (isFiled(ref)) {
@@ -50,10 +57,14 @@ function named(ref, label, vaults) {
     return { ref, name: isFolder(ref) ? last(path) : last(path).replace(/\.md$/i, ''), under: (isFolder(ref) ? 'Folder' : 'Note') + (above(path) ? ' in ' + above(path) : '') + (isFolder(ref) && vaults.has(path.toLowerCase()) ? (above(path) ? ',' : '') + ' from Obsidian' : '') };
   }
   const x = A.get(ref), kind = A.typeOf(ref);
+  if (/^[at]-/.test(ref)) {
+    const { book, title } = called({ ref }), says = label && label !== ref ? label : '', chapter = A.get(ref.split(':')[0])?.title, sort = kind === 'annotation' ? 'Note' : ref.includes(':') ? 'Passage' : 'Chapter';
+    return { ref, name: (kind === 'annotation' && (x.note || x.quote)) || (sort === 'Passage' && says) || chapter || says || title, under: book ? `${sort} in ${book}` : '' };
+  }
   if (kind === 'work') return { ref, name: x.title, under: 'Book' + (x.author ? ' by ' + x.author : '') };
   if (kind === 'manuscript') return { ref, name: x.title, under: 'Manuscript' };
-  if (kind === 'memory') return { ref, name: x.title || date(x.date), under: ['Day', x.title && x.title !== date(x.date) ? date(x.date) : ''].filter(Boolean).join(', ') };
-  return { ref, name: (x && (x.title || x.note || x.quote)) || label || ref, under: '' };
+  if (kind === 'memory') return { ref, name: calledOf(x) || date(x.date), under: ['Day', calledOf(x) ? date(x.date) : ''].filter(Boolean).join(', '), also: x.title };
+  return { ref, name: x?.title || label || called({ ref }).title, under: '' };
 }
 const LIMIT = 12, MORE = 200; // how many stand there at first, and how many come with a press when there are too many for one
 
@@ -106,7 +117,7 @@ export function mayRead(host, changed = () => {}) {
     const said = new Map([...Object.keys(rules.alike || {}).map(ref => ({ ref, label: '' })), ...rules.items, ...rules.allow].map(x => [low(x.ref), x]));
     let refs;
     if (words.length) {
-      const fits = x => { const t = (x.name + ' ' + x.under).toLowerCase(); return words.every(w => t.includes(w)); };
+      const fits = x => { const t = [x.name, x.under, x.also].join(' ').toLowerCase(); return words.every(w => t.includes(w)); };
       refs = [...A.works.map(w => w.id), ...A.manuscripts.map(m => m.id), ...await filed(), ...A.memories.map(m => m.id)];
       if (mine !== turn) return;
       refs = refs.map(ref => named(ref, '', vaults)).filter(fits);
@@ -115,7 +126,7 @@ export function mayRead(host, changed = () => {}) {
     } else {
       // What stands in a private folder is private with it, and is not said again.
       const now = reader(rules), seen = new Set(said.keys()); for (const r of turned) seen.add(r);
-      refs = [...seen].filter(r => turned.has(r) || now.may(said.get(r).ref) !== now.mayAbove(said.get(r).ref)).map(r => named(said.get(r)?.ref || known.get(r) || r, said.get(r)?.label, vaults));
+      refs = [...seen].filter(r => !isIts({ ref: r })).filter(r => turned.has(r) || now.may(said.get(r).ref) !== now.mayAbove(said.get(r).ref)).map(r => named(said.get(r)?.ref || known.get(r) || r, said.get(r)?.label, vaults));
       const kind = x => (SCOPES[x.ref] ? 0 : isFiled(x.ref) ? 1 : 2);
       refs.sort((x, y) => kind(x) - kind(y) || (kind(x) === 1 ? pathOf(x.ref).localeCompare(pathOf(y.ref), undefined, { numeric: true }) : x.name.localeCompare(y.name)));
     }
@@ -147,6 +158,7 @@ export function writing(host) {
       h('button', { type: 'button', role: 'radio', 'data-id': may ? 'yes' : 'no', 'aria-checked': String(now.allowed === may), tabindex: (now.allowed ?? false) === may ? 0 : -1, onclick: () => { if (wanted !== may) set(may ? { allowed: may, agent: now.agent } : { allowed: may }); } }, label)));
     roam(answer, () => {});
     const days = [...new Set([...A_DAY, now.ceiling])].sort((a, b) => a - b).map(n => [n, `${n} a day`]);
+    host.dataset.asks = now.agent;
     host.replaceChildren(h('div', { class: 'see-writing' }, h('p', null, (now.allowed ? says : asks)(now.agent)), answer),
       ...(now.allowed ? [h('div', { class: 'see-day' }, pick('While you write', days, now.ceiling, n => set({ ceiling: n })), h('span', { class: 'set-soft' }, `${now.usedToday} today`), now.trouble ? h('span', { class: 'set-soft' }, now.trouble) : null)] : []));
     if (held) host.querySelector(held)?.focus({ preventScroll: true });
@@ -174,6 +186,7 @@ export function discoveries(host) {
     const answer = h('div', { class: 'choice', role: 'radiogroup', 'aria-label': 'Discoveries' }, MODES.map(([id, label]) =>
       h('button', { type: 'button', role: 'radio', 'data-id': id, 'aria-checked': String(mode === id), tabindex: mode === id ? 0 : -1, onclick: () => { if (mode !== id || s.mode !== id) set(id); } }, label)));
     roam(answer, () => {});
+    host.dataset.asks = s.agent;
     host.replaceChildren(h('div', { class: 'see-finding' }, h('p', null, s.asks ? looks.question(s) : looks.statement(s)), answer));
     if (held) host.querySelector(`[data-id=${held}]`)?.focus({ preventScroll: true });
   };
@@ -188,34 +201,89 @@ export function discoveries(host) {
 // ---------- what was sent ----------
 const clock = at => { const d = new Date(at); return isNaN(d) ? '' : `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 const dayOf = r => { const d = new Date(r.at); return isNaN(d) ? r.date : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
-const titled = x => { const t = A.get(x.ref), w = x.workId && A.get(x.workId); return x.title && x.title !== x.ref ? x.title : (t && t.title) || (w && w.title) || x.ref || ''; };
+const SORTS = [[/^[tp]-/, 'A passage'], [/^a-/, 'Your note'], [/^h-/, 'A day'], [/^ms-/, 'A manuscript'], [/^w-/, 'A book'], [/^s-/, 'What was said before']];
+/** The chapter that something sent is, or is in: also for a footnote, and for a chapter sent whole. */
+const within = ref => { const id = String(ref || '').split(/[:#]/)[0]; return isChapter(id) ? id : null; };
+/** What something that was sent is called, and the book it is in. Our own numbers for it say nothing to you. */
+function called(x) {
+  const ref = x.ref || '', it = A.get(ref), text = A.get(ref.split(/[:#]/)[0]) || (x.title && x.title !== ref ? null : knownOf(within(ref))), book = (A.get(x.workId) || A.get(it?.workId) || A.get(text?.workId) || {}).title || '';
+  const sort = SORTS.find(([is]) => is.test(ref))?.[1] || '', by = x.kind === 'conversation-turn' && /^(\w[\w-]*) \(turn-/.exec(x.title || '')?.[1];
+  const title = /^a-/.test(ref) ? sort + (book ? ' in ' + book : '')
+    : x.kind === 'archive-context' ? 'From your archive' : /-question$/.test(x.kind || '') ? 'Your question'
+    : x.kind === 'anchor' && book ? [book, text?.title].filter(Boolean).join(' · ')
+    : by ? (/^(reader|you)$/i.test(by) ? 'You' : agentName(agentOf(by)))
+    : x.title && x.title !== ref ? x.title : (it !== text && it?.title) || [book, text?.title, text && /:\d+$/.test(ref) ? '¶' + ref.split(':')[1] : ''].filter(Boolean).join(' · ') || sort || ref;
+  return { title, book };
+}
+/** What was kept back: the book you closed, or what was in the way of a rule. */
+const keptBack = x => { const ref = x.ref || x.matchedExclusion || '', rule = A.typeOf(x.matchedExclusion) === 'work' ? x.matchedExclusion : ref; return isFiled(rule) || SCOPES[rule] ? named(rule, '', new Set()).name : called({ ref: rule, workId: x.workId }).title.replace(/ · ¶\d+$/, ''); };
 
 export function sent(host) {
-  const list = h('div', { class: 'see-list' }); host.append(list);
+  const list = h('div', { class: 'see-list see-fills' }); host.append(list);
   const open = new Set();
-  let ask = 50;
-  const load = (from = -1) => api('GET', '/api/privacy/outbound?limit=' + ask).then(({ records }) => {
-    if (!records.length) { list.replaceChildren(h('p', { class: 'see-none' }, 'Nothing yet')); return; }
-    const rows = visits(records);
-    if (rows.length < 10 && records.length === ask && ask < 1000) { ask = Math.min(1000, ask * 5); return load(from); } // one long visit fills no page
-    list.replaceChildren(...rows.map(x => (x.calls ? visit(x.calls) : entry(x))), ...(records.length === ask && ask < 1000 ? [word('Earlier', e => { e.target.disabled = true; ask = Math.min(1000, ask * 5); load(rows.length); })] : []));
-    if (from >= 0) (list.querySelectorAll('.see-open')[from] || [...list.querySelectorAll('.see-open')].at(-1)).focus(); // the first of those that came
-  }).catch(e => { list.replaceChildren(h('p', { class: 'see-none' }, e.message), word('Try again', () => load())); });
+  const MOST = 1000, read = n => api('GET', '/api/privacy/outbound?limit=' + n).then(r => r.records), rowsNow = () => list.querySelectorAll('.see-open');
+  let ask = 50, records = null, shown = new Map(); // shown: what stands there, by the calls that are in it
+  const load = async (from = -1) => {
+    try {
+      let got = await read(ask);
+      while (visits(got).length < 10 && got.length === ask && ask < MOST) got = await read(ask = Math.min(MOST, ask * 5)); // one long visit fills no page
+      draw(got, got.length === ask && ask < MOST);
+      if (from >= 0) (rowsNow()[from] || [...rowsNow()].at(-1)).focus(); // the first of those that came
+    } catch (e) { records = null; shown = new Map(); list.replaceChildren(h('p', { class: 'see-none' }, e.message), word('Try again', () => inTurn(load))); }
+  };
+
+  /** What was sent since. The list ends where it ended, so nothing leaves it while you read. */
+  const more = async () => {
+    if (!records?.length) return load();
+    const newest = records[0].id, oldest = records.at(-1).id;
+    let got = [];
+    for (let n = Math.min(MOST, records.length + 50); ; n = Math.min(MOST, n * 5)) { got = await read(n); if (n === MOST || got.length < n || got.some(r => r.id === newest)) break; }
+    while (inHand()) await new Promise(r => setTimeout(r, 300));
+    const end = got.findIndex(r => r.id === oldest) + 1;
+    draw(end ? got.slice(0, end) : got, end ? end < got.length : got.length < MOST && !!list.querySelector(':scope > .word'));
+  };
+  /** Words you select, or a press half done, would be lost with the row they are in. */
+  const inHand = () => { const sel = getSelection(); return list.isConnected && (pressing('.see-list') || (!sel.isCollapsed && list.contains(sel.anchorNode))); };
+
+  function draw(now, earlier) {
+    records = now;
+    if (!visits(now).length) { list.replaceChildren(h('p', { class: 'see-none' }, 'Nothing yet')); return; }
+    const was = shown, at = document.activeElement, held = list.contains(at) && at.closest('.see-entry'), which = held && [...held.querySelectorAll('button, a')].indexOf(at);
+    const scroller = list.closest('.scroller'), top = scroller?.getBoundingClientRect().top;
+    // What you look at stays where it is on the screen. At the top of the list there is nothing to hold: what came is seen to come.
+    const inSight = scroller && list.getBoundingClientRect().top < top ? [...list.querySelectorAll('.see-entry')].find(x => x.getBoundingClientRect().bottom > top) : null, stood = inSight?.getBoundingClientRect().top;
+    shown = new Map(visits(now).map(x => { const calls = x.calls || [x], key = calls.map(r => r.id + (r.unsent ? ' unsent' : '')).join(); return [key, was.get(key) || Object.assign(x.calls ? visit(x.calls) : entry(x), { calls })]; }));
+    const rows = [...shown.values()], later = x => (rows.includes(x) ? x : rows.find(y => y.calls.some(r => x.calls?.some(q => q.id === r.id)))); // the same visit, with what it asked since
+    const to = [...rows, ...(earlier ? [word('Earlier', e => { e.target.disabled = true; ask = Math.min(MOST, Math.max(ask, records.length) * 5); inTurn(() => load(shown.size)); })] : [])];
+    const pressed = at?.matches('.see-list > .word') && list.contains(at);
+    for (const x of [...list.children]) if (!to.includes(x)) x.remove();
+    let next = list.firstChild;
+    for (const x of to) if (x === next) next = x.nextSibling; else list.insertBefore(x, next); // a row that stays is not touched, nor is what is in it
+    if (inSight && later(inSight)) scroller.scrollTop += later(inSight).getBoundingClientRect().top - stood;
+    if (held && !held.isConnected) later(held)?.querySelectorAll('button, a')[which]?.focus({ preventScroll: true });
+    else if (pressed) list.querySelector(':scope > .word')?.focus({ preventScroll: true });
+  }
+
+  // One after another, and of many words that something was sent only one waits.
+  let going = Promise.resolve(), waits = false;
+  const inTurn = what => (going = going.then(() => list.isConnected && what()).catch(() => {}));
+  const stop = on('elsewhere', ({ changes }) => { if (waits || (changes && !changes.some(c => c.kind === 'sent'))) return; waits = true; inTurn(() => { waits = false; return more(); }); });
 
   function entry(r) {
-    const id = agentOf(r.agent), items = r.items || [], names = [...new Set(items.filter(x => !/^errand-/.test(x.kind || '')).map(titled).filter(Boolean))];
+    const id = agentOf(r.agent), items = r.items || [], its = items.some(isIts), said = x => /^(errand|conversation|archive)-/.test(x.kind || ''); // what was said, and the list of what there is, is no passage
     const no = (r.excluded || []).filter(x => r.tool && x.ref === r.tool), kept = (r.excluded || []).filter(x => !no.includes(x)); // a call that was refused holds nothing back: it was never let in
-    const what = [r.unsent ? 'Not sent' : no.length ? 'Refused' : '', r.query ? `“${r.query}”` : '', ...names].filter(Boolean);
-    return row(id, [r], what.join(' · ') || (/^conversation/.test(r.purpose || '') ? 'Only your question' : 'No passages'), '', () =>
-      [...[r.unsent, ...no.map(x => x.reason)].filter(Boolean).map(under), ...items.map(passage), ...held(kept)]);
+    const what = [r.unsent ? 'Not sent' : no.length ? 'Refused' : '', r.query ? `“${r.query}”` : '', ...names(items.filter(x => !said(x) && !isIts(x)), called)].filter(Boolean);
+    const sent = kind => items.some(x => x.kind === kind), rest = sent('archive-context') ? 'From your archive' : its ? ITS_OWN : sent('conversation-turn') ? 'Only what was said' : /^conversation/.test(r.purpose || '') ? 'Only your question' : 'No passages';
+    return row(id, [r], what.join(DOT) || rest, '', () =>
+      [...[r.unsent, ...no.map(x => x.reason)].filter(Boolean).map(under), ...passages(items), ...(its && (what.length || rest !== ITS_OWN) ? [under(ITS_OWN)] : []), ...held(kept)]);
   }
   const under = text => h('p', { class: 'see-under' }, text);
-  const held = kept => (kept.length ? [under('Kept from it: ' + [...new Set(kept.map(x => named(x.ref || x.matchedExclusion || '', '', new Set()).name))].join(', '))] : []);
+  const held = all => { const kept = all.filter(x => !isIts(x)); return kept.length ? [under('Not sent: ' + [...new Set(kept.map(keptBack))].join(', '))] : []; };
 
   /** An agent in its own window: what it asked for, one thing after another. */
   function visit(calls) {
-    return row(agentOf(calls[0].agent), calls, about(calls, titled), calls[0].project || '', () => steps(calls).flatMap(s => [
-      h('p', { class: 'see-did' }, s.did), ...s.why.map(under), ...s.items.map(x => (s.own ? h('div', { class: 'see-passage' }, h('p', null, x.text || '')) : passage(x))),
+    return row(agentOf(calls[0].agent), calls, about(calls, called), calls[0].project || '', () => steps(calls).flatMap(s => [
+      h('p', { class: 'see-did' }, s.did), ...s.why.map(under), ...passages(s.items),
       ...held(s.kept), ...(s.why.length || s.items.length || s.kept.length ? [] : [under('Nothing found')])]));
   }
 
@@ -232,9 +300,12 @@ export function sent(host) {
     if (records.some(x => open.has(x.id))) show(true);
     return h('div', { class: 'see-entry' }, say, body);
   }
-  function passage(x) {
-    const href = x.ref && hrefFor(x.ref), name = titled(x);
-    return h('div', { class: 'see-passage' }, h(href ? 'a' : 'span', { class: 'see-of', href }, name), h('p', null, x.text || x.excerpt || ''));
-  }
-  load();
+  const passages = items => together(items.flatMap(x => (isIts(x) ? yoursIn(x) : [x])), called).map(({ name, items: its }) => {
+    const href = its[0].ref && hrefFor(within(its[0].ref) ? its[0].ref.replace('#', ':') : its[0].ref), of = h(href ? 'a' : 'span', { class: 'see-of', href }, name);
+    // The chapter may still be on its way.
+    const chapter = within(its[0].ref), off = chapter && !A.get(chapter) && on('archive:named', ({ id }) => { if (id === chapter) { of.textContent = together(its, called)[0].name; off(); } });
+    return h('div', { class: 'see-passage' }, of, its.map(x => h('p', null, x.text || x.excerpt || '')));
+  });
+  going = load();
+  return stop;
 }

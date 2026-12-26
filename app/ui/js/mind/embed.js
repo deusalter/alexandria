@@ -2,6 +2,7 @@
    Transcluded notes are read-only and never rewrite their source file. */
 import { on } from '../bus.js';
 import { h } from '../dom.js';
+import { dayAt, longDate, plain as asDay, toDay, wordsOf } from './daybook.js';
 import { ask, called, isNote, ofNotes, stem, toNote } from './folders.js';
 import { FILM, player, SOUND, tableOf, VALUES } from './media.js';
 import { blocksOf, CALL, draw, fenceIn, headOf, linksByName, shuts } from './markdown.js';
@@ -10,6 +11,7 @@ const PICTURE = /\.(png|jpe?g|gif|webp|avif|svg|bmp)$/i;
 const PDF = /\.pdf$/i;
 const CANVAS = /\.canvas$/i;
 const BASE = /\.base$/i;
+const DRAWN = /\.excalidraw$/i;
 const MAX_DEPTH = 4;
 const SIZE_RE = /^(\d+)(?:x(\d+))?$/i;
 const PDF_PLACE_RE = /^(?:page|height)=\d+(?:&\w+=[^&]*)*$/i;
@@ -24,6 +26,49 @@ function again() {
 on('notes:changed', again);
 on('archive:changed', again);
 on('elsewhere', ({ changes }) => (!changes || changes.some(ofNotes)) && again());
+
+/* A file that a note shows and nobody knows yet: its place is kept, and it is asked for again when files have come. */
+let due = null,
+  asking = false,
+  more = false; // others came while it was being asked
+/** now: whether it is asked for at once, or only when something has come. */
+export function awaits(el, target, from, found, now = true) {
+  el.dataset.awaits = target;
+  el.seek = sync =>
+    ask('/api/notes/resolve', { target, from: from || '', ...(sync ? { sync: 1 } : {}) })
+      .then(x => x?.resolvedPath && el.parentNode && el.replaceWith(found(x)))
+      .catch(() => {}); // its name stays
+  if (now) queueMicrotask(() => el.parentNode && el.seek()); // what was only drawn to be compared has no place
+  return el;
+}
+async function seek() {
+  more = true;
+  if (asking) return;
+  asking = true;
+  while (more) {
+    more = false;
+    const [first, ...rest] = [...document.querySelectorAll('[data-awaits]')].filter(el => el.seek);
+    await first?.seek(true); // the change is told of before the list of notes has it: this brings the list up to date for all of them
+    await Promise.all(rest.map(el => el.seek()));
+  }
+  asking = false;
+}
+on('elsewhere', ({ changes }) => {
+  if (changes && !changes.some(c => ofNotes(c) && c.action !== 'removed')) return;
+  clearTimeout(due);
+  due = setTimeout(seek, 300); // many files may come at once
+});
+
+// A picture you changed in another program is shown as it is now, wherever it stands.
+on('elsewhere', ({ changes }) => {
+  for (const c of changes || []) {
+    if (c.kind !== 'note-file' || !PICTURE.test(c.relPath)) continue;
+    const from = rawUrl(c.relPath);
+    window.__alexandriaLoadImage(null, from, true);
+    if (c.action === 'removed') continue; // it is not shown anew; where it stands it stays, until its page is drawn again
+    for (const img of document.images) if (img.dataset.from === from) window.__alexandriaLoadImage(img, from);
+  }
+});
 
 function fetchEmbeddedNote(path) {
   if (!noteCache.has(path)) {
@@ -285,6 +330,26 @@ function makePicture(path, { alt = '', width = null, height = null } = {}) {
 
 const pictureOf = (path, size) => h('span', { class: 'md-embed', 'data-kind': 'image' }, makePicture(path, size));
 
+/* A picture in the daybook is asked for when its place comes on the page: years of days are drawn at once. */
+let near = null;
+/** What a day of the daybook shows of another file: a picture itself, anything else as a link. */
+export function inDay(target, alt, link) {
+  const parsed = parseEmbedTarget(target, alt);
+  if (/^[a-z]+:/i.test(parsed.targetPart) || !parsed.filePart) return h('span', null, parsed.alt || parsed.targetPart);
+  if (!PICTURE.test(parsed.filePart)) return link(parsed.targetPart, parsed.alt || parsed.targetPart.split('/').pop().replace(/#\^?/, ' › '));
+  const el = h('span', { class: 'md-embed', 'data-kind': 'image' }, parsed.alt || parsed.filePart);
+  el.come = () =>
+    ask('/api/notes/resolve', { target: plain(parsed.filePart).replace(/^(\.\.?\/)+/, '') }).then(
+      x => PICTURE.test(x?.resolvedPath || '') && el.replaceChildren(makePicture(x.resolvedPath, parsed)),
+      () => {},
+    );
+  near ||= new IntersectionObserver(seen => {
+    for (const x of seen) if (x.isIntersecting) near.unobserve(x.target), x.target.come();
+  });
+  near.observe(el);
+  return el;
+}
+
 /** A box in what is only shown here cannot be ticked, and says so. */
 export function onlyShown(els) {
   for (const el of els) for (const box of el.querySelectorAll('.md-box')) box.disabled = true;
@@ -309,7 +374,7 @@ export function linksOf(links) {
 }
 
 /** Render a block list read-only inside an embed container. */
-function renderReadOnlyMarkdown(src, { basePath, noteData, P, baseCtx, trail, skipLeadingTitle }) {
+export function renderReadOnlyMarkdown(src, { basePath, noteData, P, baseCtx, trail, skipLeadingTitle }) {
   const cleanSrc = src.replace(/\r\n/g, '\n');
   let blocks = blocksOf(cleanSrc).filter(b => b.kind !== 'front');
   if (skipLeadingTitle && blocks[0]?.kind === 'head') {
@@ -340,7 +405,7 @@ function renderReadOnlyMarkdown(src, { basePath, noteData, P, baseCtx, trail, sk
           shown,
         );
       }
-      return h('a', { class: 'wl new', href: '#', onclick: e => (e.preventDefault(), baseCtx.follow(target, null, basePath)) }, shown);
+      return h('a', { class: 'wl new', href: '#', onclick: e => (e.preventDefault(), baseCtx.follow(target, basePath)) }, shown);
     },
     address: (href, kids) => // [near](./Near.md) is meant from the note it is written in
       /^(https?|mailto):/i.test(href) ? baseCtx.address(href, kids) : innerCtx.link(plain(href.replace(/\.md(?=#|$)/i, '')), kids.map(k => k.textContent || k).join('')),
@@ -358,6 +423,30 @@ function renderReadOnlyMarkdown(src, { basePath, noteData, P, baseCtx, trail, sk
   return onlyShown(blocks.map(b => draw({ ...b, start: 0, end: b.end - b.start }, cleanSrc.slice(b.start, b.end), innerCtx)));
 }
 
+/** What a drawing shows and leads to, by the links of its note or by asking. (drawing.js, drawing-page.js) */
+export function drawingWays(path, links) {
+  const known = linksOf(links);
+  return {
+    picture: p => makePicture(p),
+    find: target => known.find(target)?.resolvedPath || ask('/api/notes/resolve', { target, from: path }).then(x => x?.resolvedPath || null, () => null),
+    to: target => {
+      if (/^[a-z]+:/i.test(target)) return /^(https?|mailto):/i.test(target) ? { href: target, away: true } : null;
+      const [name, ...at] = target.split('#'),
+        found = name ? known.find(target)?.resolvedPath : path;
+      return found ? { href: toNote(found) + (at.length ? '?at=' + encodeURIComponent(at.join('#')) : '') } : null;
+    },
+  };
+}
+/** A drawing in a note, as wide as it was made or as you said. */
+async function drawingIn(text, path, { subpath, width, height }, links) {
+  const { drawing } = await import('./drawing.js'),
+    it = drawing(text, { ...drawingWays(path, links), part: subpath });
+  if (!it) return h('p', { class: 'md-embed-lost' }, 'This drawing could not be read.');
+  if (width) it.el.style.width = `min(100%, ${width}px)`;
+  if (width && height) it.el.style.aspectRatio = `${width} / ${height}`;
+  return it.el;
+}
+
 /** A base written into a note itself, between two fences. */
 export function writtenBase(text, self, ctx) {
   const wrap = h('div', { class: 'md-embed', 'data-kind': 'shown' });
@@ -369,8 +458,34 @@ export function writtenBase(text, self, ctx) {
   return wrap;
 }
 
+/** A day of the daybook in a note: ![[2026-12-22]], or a part of it. */
+function ofDay(parsed) {
+  const day = dayAt(parsed.filePart),
+    kind = parsed.blockId ? 'block' : parsed.heading ? 'heading' : 'note',
+    body = h('div', { class: 'md-embed-body' }),
+    wrap = h(
+      'div',
+      { class: 'md-embed', 'data-kind': kind },
+      h('a', { class: 'md-embed-from wl', href: toDay(day) }, parsed.alt || [longDate(day.date), parsed.heading].filter(Boolean).join(' › ')),
+      body,
+    );
+  let shown = null;
+  wrap.again = () => {
+    const now = dayAt(parsed.filePart),
+      all = now ? wordsOf(now) : '',
+      said = (parsed.heading ? extractHeadingSlice(all, parsed.heading) : parsed.blockId ? extractBlockSlice(all, parsed.blockId) : all) || '';
+    if (said === shown) return;
+    shown = said;
+    body.replaceChildren(...onlyShown(blocksOf(said).map(b => draw(b, said, asDay))));
+    if (body.querySelector('.md-math:not([data-math-done]), pre[data-lang="mermaid"]:not([data-mermaid-done])'))
+      import('./enhance.js').then(m => m.enhance(body)).catch(() => {});
+  };
+  wrap.again();
+  return wrap;
+}
+
 /** Build the clean named `.md-embed` DOM element for any Obsidian embed target. */
-export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList, resolveLocal, baseCtx, trail = new Set() }) {
+export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList, resolveLocal, baseCtx, trail = new Set(), again = false }) {
   const parsed = parseEmbedTarget(rawTarget, explicitAlt);
   const web = s => /^(https?|mailto):/i.test(s);
   if (web(parsed.targetPart)) {
@@ -378,7 +493,8 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
   }
 
   // Resolve target path (including self-embeds like ![[#Heading]] or ![[#^block]])
-  let resolvedPath = null;
+  let resolvedPath = null,
+    known = false;
   if (!parsed.filePart && parsed.subpath && currentPath) {
     resolvedPath = currentPath;
   } else {
@@ -392,9 +508,12 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
       resolveLocal(parsed.filePart || parsed.targetPart) ||
       null;
     resolvedPath = match?.resolvedPath || null;
+    known = !!match;
   }
 
-  if (!resolvedPath) {
+  if (known && !resolvedPath && dayAt(parsed.filePart)) return ofDay(parsed);
+  /* Its name. It may have been written a moment ago, or come later. now: whether that is asked at once. */
+  const missing = now => {
     const lost = h(
       'span',
       {
@@ -405,18 +524,17 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
       },
       parsed.alt || parsed.targetPart,
     );
-    // A picture or another file that the note's own links do not name: it was written a moment ago.
-    if (/\.\w{2,6}$/.test(parsed.filePart))
-      ask('/api/notes/resolve', { target: parsed.filePart, from: currentPath || '' }).then(
-        x => x?.resolvedPath && lost.isConnected && lost.replaceWith(renderEmbed(rawTarget, explicitAlt, { P, currentPath, resolveLocal: () => x, baseCtx, trail })),
-        () => {},
-      );
-    return lost;
-  }
+    const found = x => renderEmbed(rawTarget, explicitAlt, { P, currentPath, resolveLocal: () => x, baseCtx, trail, again: true });
+    return parsed.filePart ? awaits(lost, plain(parsed.filePart), currentPath, found, now) : lost;
+  };
+  if (!resolvedPath) return missing(true);
 
   // Image embed
   if (PICTURE.test(resolvedPath)) {
-    return pictureOf(resolvedPath, parsed);
+    const el = pictureOf(resolvedPath, parsed);
+    // Just after it was taken away it can still be said to be there: that is believed once. One that is there and cannot be drawn stays as it is.
+    el.firstChild.addEventListener('error', e => !e.target.src && el.replaceWith(missing(!again)), { once: true });
+    return el;
   }
 
   // PDF embed (reuses existing lazy pdf.js viewer)
@@ -477,6 +595,7 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
         body.remove();
         return;
       }
+      if (targetNote.frontMatter?.['excalidraw-plugin']) return void drawn(targetNote.content, targetNote.outgoingLinks);
       let slice = targetNote.content;
       if (parsed.heading) {
         slice = extractHeadingSlice(targetNote.content, parsed.heading);
@@ -503,6 +622,13 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
         }
       } else body.remove();
     };
+    const drawn = (text, links) =>
+      drawingIn(text, resolvedPath, parsed, links).then(el => {
+        if (text !== shown) return;
+        wrap.dataset.kind = 'shown';
+        if (!parsed.alt) wrap.firstChild.textContent = called(resolvedPath);
+        body.replaceChildren(el);
+      });
     let asked = null; // an older answer may come after a newer one
     wrap.again = () => {
       const now = (asked = fetchEmbeddedNote(resolvedPath));
@@ -516,8 +642,8 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
   const named = body => h('div', { class: 'md-embed', 'data-kind': 'shown' }, h('a', { class: 'md-embed-from wl', href: toNote(resolvedPath) }, parsed.alt || called(resolvedPath)), body);
   if (SOUND.test(resolvedPath) || FILM.test(resolvedPath)) return named(player(rawUrl(resolvedPath), resolvedPath, P?.stop));
 
-  // A list of values, and a canvas. Both are read again when their file changes.
-  if (VALUES.test(resolvedPath) || CANVAS.test(resolvedPath)) {
+  // A list of values, a canvas, and a drawing in a file of its own. They are read again when their file changes.
+  if (VALUES.test(resolvedPath) || CANVAS.test(resolvedPath) || DRAWN.test(resolvedPath)) {
     const body = h('div', { class: 'md-embed-body' }),
       wrap = named(body),
       put = el => body.replaceChildren(el || h('p', { class: 'md-embed-lost' }, 'This file could not be read.'));
@@ -528,7 +654,7 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
         const got = await fetch(rawUrl(resolvedPath));
         if (!got.ok) throw new Error();
         const text = await got.text(),
-          el = VALUES.test(resolvedPath) ? tableOf(text, stem(resolvedPath)) : (await import('./canvas-still.js')).canvasStill(P, resolvedPath, text, path => makePicture(path));
+          el = VALUES.test(resolvedPath) ? tableOf(text, stem(resolvedPath)) : DRAWN.test(resolvedPath) ? await drawingIn(text, resolvedPath, parsed) : (await import('./canvas-still.js')).canvasStill(P, resolvedPath, text, path => makePicture(path));
         if (mine === turn) put(el);
       } catch {
         if (mine === turn) put(null);

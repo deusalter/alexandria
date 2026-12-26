@@ -61,7 +61,9 @@ try {
     await page.evaluate(text => { const d = new DataTransfer(); d.items.add(new File([text], 'My Clippings.txt')); document.querySelector('.page.library').dispatchEvent(new DragEvent('drop', { dataTransfer: d, bubbles: true, cancelable: true })); },
       clip('Middlemarch (George Eliot)', 303, 'we should die of that roar which lies on the other side of silence') + 'Middlemarch (George Eliot)\r\n- Your Note on Location 305 | Added on Monday, 2 March 2026 10:05:00\r\n\r\nRead this one aloud.\r\n==========\r\n');
     await page.getByText('Read this one aloud.').waitFor({ timeout: patient(15000) });
-    must((await waits()).total === 4 && (await words()).length === 2, 'It stands there twice: ' + await words());
+    // The page is drawn again when it is kept: for a moment there is nothing on it.
+    for (let i = 0; i < 100 && (await words()).length < 2; i++) await page.waitForTimeout(50);
+    must((await waits()).total === 4 && (await words()).length === 2, 'It stands there twice: ' + await words() + ' ' + (await waits()).total);
   });
 
   await runner.check('the book is added from the page, and its highlight stands in it', async () => {
@@ -178,6 +180,10 @@ try {
     await open('#library'); await until(() => document.querySelector('.lib-title')); await page.evaluate(([id, at]) => { const p = { textId: at.split(':')[0], block: at, at: 0 }; AX.store.set('place.' + id, p, { immediate: true }); AX.store.set('bookmarks.' + id, [p], { immediate: true }); }, [book, old]);
     await open(`#reader/${old.split(':')[0]}?at=${old}`); await sees(); must(await page.evaluate(id => AX.store.get('bookmarks.' + id)[0].block, book) === now, 'The bookmark is where nothing is');
     await page.evaluate(([id, at]) => AX.store.set('place.' + id, { textId: at.split(':')[0], block: at, at: 0 }, { immediate: true }), [book, old]); await open('#library/' + book); await until(() => document.querySelector('.lib-title')); must(await page.evaluate(id => AX.store.get('place.' + id).block, book) === now, 'The place you were at is lost');
+    // A chapter and a paragraph that are no more, as if the chapter had gone where that paragraph went: you are at its beginning, also in the chapter you read last.
+    const chapter = now.split(':')[0]; await page.evaluate(async ([id, to]) => { const { A } = await import('/ui/js/archive.js'), at = { textId: 't-no-more-1', block: 't-no-more-1:7', at: 12 }; AX.store.set('place.' + id, at); AX.store.set('last.reader', 't-no-more-1'); A.get(id).moved['t-no-more-1'] = to; (await import('/ui/js/bus.js')).emit('archive:changed', { changes: [] }); }, [book, chapter]);
+    const kept = await page.evaluate(id => [AX.store.get('place.' + id), AX.store.get('last.reader')], book); must(kept[0].textId === chapter && kept[0].block === null && kept[0].at === 0 && kept[1] === chapter, 'What you read last is lost: ' + JSON.stringify(kept));
+    await page.evaluate(([id, at]) => AX.store.set('place.' + id, { textId: at.split(':')[0], block: at, at: 0 }, { immediate: true }), [book, now]);
     await open('#reader/' + book); await sees(); await open('#library/waiting'); await until(() => document.querySelectorAll('.wait-one').length === 2);
   });
 
@@ -188,8 +194,16 @@ try {
     must(await page.evaluate(() => { const p = [...document.querySelectorAll('.book .blk')].find(x => /before they wrote a figure down/.test(x.innerText.replace(/\u00ad/g, ''))).getBoundingClientRect(); return p.top >= 0 && p.bottom <= innerHeight; }), 'The paragraph is not in sight');
   });
 
+  await runner.check('a book with only short words in its name is still yours while its marks wait', async () => {
+    const name = about => page.evaluate(async ([id, body]) => { const { api, refresh } = await import('/ui/js/archive.js'); await api('PATCH', '/api/works/' + id, body); await refresh(); }, [book, about]);
+    await name({ title: 'On It', author: 'A. Fen' }); await open('#library/waiting'); await inHand('On It'); must(await page.locator('.wait-head .primary').textContent() === 'Read', 'A book that is here is taken for one that is missing');
+    await name({ title: 'The Northern Soundings', author: 'Clara Fenwick' });
+  });
+
   await runner.check('one Step back in its details returns the mark that went, and Undo sends it on', async () => {
-    await open(`#library/${book}/details`); const row = page.locator('.det-row', { hasText: 'moved to its words' }); await row.getByRole('button', { name: 'Step back' }).click({ timeout: ms });
+    await open(`#library/${book}/details`); const row = page.locator('.det-row', { hasText: 'moved to its words' }), step = row.getByRole('button', { name: 'Step back' });
+    await page.route('**/marks', r => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"The disk is full."}' })); await step.click({ timeout: ms }); await until(() => /disk is full/.test(document.getElementById('toast').textContent)); must(await step.isEnabled(), 'It cannot be tried again'); await page.unroute('**/marks');
+    await step.click({ timeout: ms });
     await until(() => /^Where they were/.test(document.getElementById('toast').textContent) && !/moved to its words/.test(document.querySelector('.det-fields').textContent)); must((await theirs()).every(x => x[2] && !x[3]), JSON.stringify(await theirs()));
     await page.locator('#toast button').click(); await until(() => /moved to its words/.test(document.querySelector('.det-fields').textContent)); must((await theirs()).some(x => x[0] === STONE && x[3] === 'moved' && !x[2]), JSON.stringify(await theirs()));
   });

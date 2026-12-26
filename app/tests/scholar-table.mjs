@@ -198,6 +198,19 @@ await check('One-store projection, source pinning/unpinning, verbatim human fill
       assert.equal(c1.entries[0].shortCitation, 'Plato, Phaedrus, 274e');
       assert.equal(t1.json.bibliography.length, 2);
 
+      // Whom nobody named is not named, before the book is a source and after
+      await fs.mkdir(path.join(archiveDir, 'books', 'w-hall'), { recursive: true });
+      await fs.writeFile(path.join(archiveDir, 'books', 'w-hall', 'meta.json'), JSON.stringify({ id: 'w-hall', title: 'The Hall', author: 'Unknown', year: 1900 }));
+      const saga = await createProject(archiveDir, { title: 'Halls' });
+      await srv.reqJson('POST', `/api/scholar/projects/${saga.id}/table/sources`, { workId: 'w-hall' });
+      for (const linked of [false, true]) {
+        if (linked) await createSource(archiveDir, { id: 'hall', type: 'book', title: 'The Hall', issued: { 'date-parts': [[1900]] }, workId: 'w-hall' });
+        const { json } = await srv.reqJson('GET', `/api/scholar/projects/${saga.id}/table`);
+        assert.equal(json.rows[0].author, '');
+        assert.equal(json.rows.length, 1);
+        assert.ok(json.bibliography[0].text.startsWith('The Hall'), json.bibliography[0].text);
+      }
+
       // Human cell fill rejects invented quotes not in block
       const badFill = await srv.reqJson('POST', `/api/scholar/projects/${proj.id}/table/cells`, {
         rowKey: 'w-charts',
@@ -439,6 +452,20 @@ await check('Agent proposal preview, privacy exclusions, verbatim verification, 
       // Cell 1 saved before stop is still on disk
       const afterStop = await listResearchNotes(archiveDir, proj.id);
       assert.ok(afterStop.some((n) => n.links?.[0]?.quote === 'create forgetfulness in the learners’ souls'), 'First cell saved before stop remains on disk');
+
+      // An agent at its limit is not asked for the other cells; one that answers in other words is, and each says so
+      const three = [q1, q2, q3].map((q) => ({ rowKey: 'w-phaedrus', questionId: q.id }));
+      const run = async () => (await srv.reqJson('POST', `/api/scholar/projects/${proj.id}/table/propose?stream=0`, { agent: 'claude', confirm: true, cells: three })).json;
+      let asked = 0;
+      setTableProposalRunner(async () => { asked += 1; throw Object.assign(new Error('Claude Code has reached the limit of your plan.'), { errorCode: 'quota' }); });
+      const limit = await run();
+      assert.equal(asked, 1, 'asked once');
+      assert.deepEqual(limit.results.map((r) => r.reason), ['Claude Code has reached the limit of your plan.']);
+      asked = 0;
+      setTableProposalRunner(async () => { asked += 1; return 'What a book!'; });
+      const other = await run();
+      assert.equal(asked, 3);
+      assert.deepEqual([...new Set(other.results.map((r) => r.reason))], ['Claude Code gave no answer that can be read.']);
     } finally {
       await srv.close();
     }

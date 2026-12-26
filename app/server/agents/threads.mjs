@@ -17,6 +17,8 @@ import {
   addMemoryEntry,
   reviseMemoryEntry,
   retractMemoryEntry,
+  listAgentMemory,
+  isAboutThePerson,
   selectRelevantMemory,
   previewOutbound,
   recordOutbound,
@@ -421,37 +423,37 @@ function stripFrontMatter(md) {
   return String(md || '').replace(/^---[\r\n][\s\S]*?[\r\n]---[\r\n]*/, '');
 }
 
-function findExcludedRefInText(text, exclusions, archiveMap) {
+function findExcludedRefInText(text, exclusions, archiveMap, at) {
   if (!text || typeof text !== 'string') return null;
   for (const m of text.matchAll(ARCHIVE_REF_IN_TEXT_RE)) {
     const ref = m[0].replace(/[.,;:!?)]+$/, '');
     if (!ref) continue;
-    const hit = matchKept(exclusions, ref, {}, archiveMap);
+    const hit = matchKept(exclusions, ref, { at }, archiveMap);
     if (hit) return { ref, hit };
   }
   return null;
 }
 
-function findExcludedRefInValue(val, exclusions, archiveMap, depth = 0) {
+function findExcludedRefInValue(val, exclusions, archiveMap, at, depth = 0) {
   if (val == null || depth > 4) return null;
   if (typeof val === 'string') {
     const trimmed = val.trim();
     if (/^(?:(?:w|t|h|a|ms)-|note:|note-folder:|(?:cl|cx|ag)-[uihr]-\d+)/i.test(trimmed)) {
-      const hit = matchKept(exclusions, trimmed, {}, archiveMap);
+      const hit = matchKept(exclusions, trimmed, { at }, archiveMap);
       if (hit) return { ref: trimmed, hit };
     }
     return null;
   }
   if (Array.isArray(val)) {
     for (const item of val) {
-      const found = findExcludedRefInValue(item, exclusions, archiveMap, depth + 1);
+      const found = findExcludedRefInValue(item, exclusions, archiveMap, at, depth + 1);
       if (found) return found;
     }
     return null;
   }
   if (typeof val === 'object') {
     for (const v of Object.values(val)) {
-      const found = findExcludedRefInValue(v, exclusions, archiveMap, depth + 1);
+      const found = findExcludedRefInValue(v, exclusions, archiveMap, at, depth + 1);
       if (found) return found;
     }
   }
@@ -550,7 +552,7 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
     if (!Array.isArray(rec?.items)) continue;
     for (const it of rec.items) {
       if (!it || it.kind === 'conversation-turn' || it.kind === 'conversation-question' || it.kind === 'archive-context') continue;
-      const hit = matchKept(exclusions, it.ref || '', { workId: it.workId, kind: it.kind, sent: it }, archiveMap);
+      const hit = matchKept(exclusions, it.ref || '', { workId: it.workId, kind: it.kind, sent: it, at: rec.at }, archiveMap);
       if (hit && typeof it.text === 'string' && it.text.trim()) {
         const book = hit.ref === 'all:notes' && archiveMap?.annotationToWork?.get(it.ref)?.workId;
         const row = book ? await markOf(it.ref, book).catch(() => null) : null;
@@ -672,7 +674,7 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
       for (const name of [ch.file, ...(Array.isArray(ch.formerFiles) ? ch.formerFiles : [])]) {
         if (typeof name === 'string' && name && nnOf(ch)) calls(name, nnOf(ch));
       }
-      const found = await findChapterFileOnDisk(msDir, ch, top).catch(() => null);
+      const found = await findChapterFileOnDisk(msDir, ch, top, declared).catch(() => null);
       if (!found) continue;
       numberOf.set(found.file, nnOf(ch) || found.file.replace(/\.md$/i, ''));
       calls(found.file, numberOf.get(found.file));
@@ -900,12 +902,12 @@ export async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
         continue;
       }
       if (it.kind === 'archive-context') {
-        const found = findExcludedRefInText(it.text, exclusions, archiveMap);
+        const found = findExcludedRefInText(it.text, exclusions, archiveMap, rec.at);
         if (found) return found;
         continue;
       }
       if (it.ref || it.workId) {
-        const hit = matchKept(exclusions, it.ref || '', { workId: it.workId, kind: it.kind, sent: it }, archiveMap);
+        const hit = matchKept(exclusions, it.ref || '', { workId: it.workId, kind: it.kind, sent: it, at: rec.at }, archiveMap);
         if (hit) return { ref: it.ref || it.workId, hit };
       }
     }
@@ -957,15 +959,15 @@ export async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
     }
     if (!match && Array.isArray(pt.directives)) {
       for (const d of pt.directives) {
-        const found = findExcludedRefInValue(d?.target, exclusions, archiveMap)
-          || findExcludedRefInValue(d?.params, exclusions, archiveMap);
+        const found = findExcludedRefInValue(d?.target, exclusions, archiveMap, pt.at)
+          || findExcludedRefInValue(d?.params, exclusions, archiveMap, pt.at);
         if (found) { match = found; break; }
       }
     }
 
     // 4. Check explicit archive refs in the turn text.
     if (!match && pt.text) {
-      match = findExcludedRefInText(pt.text, exclusions, archiveMap);
+      match = findExcludedRefInText(pt.text, exclusions, archiveMap, pt.at);
     }
 
     if (pt.at) {
@@ -1099,7 +1101,7 @@ export async function computeCrux(archiveDir, threadId, { agent = null, runner =
     prompt: question,
     place: thread.place || 'reader',
     anchor: thread.anchor || null,
-    keptAnchor: true,
+    keptAnchor: thread.createdAt || 'before',
   });
   if (!preview.allowed) {
     throw httpError(403, preview.blockedReason || 'This item is marked never to be sent to agents.');
@@ -1174,6 +1176,19 @@ export async function computeCrux(archiveDir, threadId, { agent = null, runner =
   return { crux: cruxObj, thread: updated };
 }
 
+/** What an agent has of its own memory with a question: what bears on it, and what the last two questions and answers were about. */
+function memoryForQuestion(archiveDir, agent, { prompt, anchor, ctx, thread }) {
+  const lately = (thread?.turns || []).slice(-4);
+  return selectRelevantMemory(archiveDir, agent, {
+    prompt,
+    anchorRef: anchor?.ref || null,
+    anchorWorkId: ctx.workId || anchor?.workId || null,
+    targetRefs: anchor?.refs || [],
+    lately: lately.map((t) => t.text || '').join('\n'),
+    changed: lately.filter((t) => t.by === agent).flatMap((t) => (t.memoryUpdates || []).map((m) => m?.id)),
+  });
+}
+
 /**
  * Preview exactly what passages and memory entries would leave the machine before
  * invoking any agent CLI.
@@ -1186,12 +1201,7 @@ export async function previewConversationOutbound(
   const existing = threadId ? await getConversation(archiveDir, threadId) : null;
   const resolvedAnchor = normalizeAnchorInput(anchor) || existing?.anchor || null;
   const ctx = await loadAnchorContextBlocks(archiveDir, resolvedAnchor);
-  const memoryEntries = await selectRelevantMemory(archiveDir, canonicalAgent, {
-    prompt,
-    anchorRef: resolvedAnchor?.ref || null,
-    anchorWorkId: ctx.workId || resolvedAnchor?.workId || null,
-    targetRefs: resolvedAnchor?.refs || [],
-  });
+  const memoryEntries = await memoryForQuestion(archiveDir, canonicalAgent, { prompt, anchor: resolvedAnchor, ctx, thread: existing });
 
   const anchorForPreview = resolvedAnchor
     ? { ...resolvedAnchor, workId: resolvedAnchor.workId || ctx.workId || undefined, title: ctx.title || resolvedAnchor.ref || undefined }
@@ -1202,7 +1212,7 @@ export async function previewConversationOutbound(
     prompt,
     place,
     anchor: anchorForPreview,
-    keptAnchor: Boolean(existing),
+    keptAnchor: existing ? existing.createdAt || 'before' : null,
     contextItems: ctx.blocks,
     memoryEntries,
   });
@@ -1232,6 +1242,35 @@ export async function previewConversationOutbound(
   return preview;
 }
 
+const plainWords = (text) => String(text || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+/** The entry an agent withdraws: by its id, or by its very words when it had no id for them. */
+async function entryToWithdraw(archiveDir, agent, { id, claim }) {
+  const own = await listAgentMemory(archiveDir, { agent });
+  const known = own.find((e) => e.id === id);
+  if (known) return known;
+  const words = plainWords(claim);
+  const said = words ? own.filter((e) => e.status !== 'withdrawn' && plainWords(e.claim) === words) : [];
+  return said.length === 1 ? said[0] : null;
+}
+
+/** What the agent changed in its memory with the archive tools while it answered: the record of what it was sent has it. */
+async function memoryChangedByTools(archiveDir, agent, outboundId) {
+  const records = await listOutbound(archiveDir, { agent, limit: 1000 });
+  const during = records.slice(0, Math.max(0, records.findIndex((r) => r.id === outboundId))).reverse()
+    .filter((r) => r.source === 'in-app-mcp' && (r.tool === 'add_own_memory' || r.tool === 'revise_own_memory') && r.items?.[0]?.ref);
+  if (during.length === 0) return [];
+  const own = new Map((await listAgentMemory(archiveDir, { agent })).map((e) => [e.id, e]));
+  const changes = new Map();
+  for (const r of during) {
+    const entry = own.get(r.items[0].ref);
+    if (!entry) continue;
+    const action = r.tool === 'add_own_memory' ? 'add' : entry.status === 'withdrawn' ? 'withdraw' : 'revise';
+    changes.set(`${action} ${entry.id}`, { action, entry });
+  }
+  return [...changes.values()];
+}
+
 async function applyAgentMemoryActions(archiveDir, agent, memoryActions, exclusions, archiveMap) {
   const applied = [];
   const refused = [];
@@ -1239,9 +1278,16 @@ async function applyAgentMemoryActions(archiveDir, agent, memoryActions, exclusi
     return { applied, refused };
   }
 
-  for (const act of memoryActions.slice(0, 5)) {
+  // Few notes at once, but all that you want forgotten.
+  let changes = 0;
+  for (const act of memoryActions.slice(0, 100)) {
     if (!act || typeof act !== 'object') continue;
     const action = typeof act.action === 'string' ? act.action.trim().toLowerCase() : 'add';
+    const withdraws = action === 'withdraw' || action === 'retract';
+    if (!withdraws && (changes += 1) > 5) {
+      refused.push({ action, reason: 'Too many notes at once.' });
+      continue;
+    }
 
     // Refuse saving memory whose evidence cites an excluded book/memory.
     const evList = Array.isArray(act.evidence) ? act.evidence : [];
@@ -1255,14 +1301,18 @@ async function applyAgentMemoryActions(archiveDir, agent, memoryActions, exclusi
     }
 
     try {
-      if (action === 'add') {
+      if ((action === 'add' || action === 'revise') && isAboutThePerson(act)) {
+        refused.push({ action, reason: 'About the reader, not the work.' });
+      } else if (action === 'add') {
         const entry = await addMemoryEntry(archiveDir, agent, act);
         applied.push({ action: 'add', entry });
       } else if (action === 'revise' && act.id) {
-        const entry = await reviseMemoryEntry(archiveDir, agent, act.id, act);
+        const entry = await reviseMemoryEntry(archiveDir, agent, act.id, act, { byAgent: true });
         applied.push({ action: 'revise', entry });
-      } else if ((action === 'withdraw' || action === 'retract') && act.id) {
-        const entry = await retractMemoryEntry(archiveDir, agent, act.id, act.reason || act.note || '');
+      } else if (withdraws && (act.id || act.claim)) {
+        const meant = await entryToWithdraw(archiveDir, agent, act);
+        if (meant?.status === 'withdrawn') continue; // it was done with a tool, or before
+        const entry = await retractMemoryEntry(archiveDir, agent, meant?.id || act.id, act.reason || act.note || '');
         applied.push({ action: 'withdraw', entry });
       } else {
         refused.push({ action, reason: 'Unknown or incomplete memory action.' });
@@ -1411,12 +1461,7 @@ export async function runConversationTurn(
 
   // Load anchor context and relevant agent memory, then enforce privacy exclusions BEFORE any CLI starts.
   const ctx = await loadAnchorContextBlocks(resolvedArchiveDir, resolvedAnchor);
-  const relevantMemory = await selectRelevantMemory(resolvedArchiveDir, agent, {
-    prompt: effectivePrompt,
-    anchorRef: resolvedAnchor?.ref || null,
-    anchorWorkId: ctx.workId || resolvedAnchor?.workId || null,
-    targetRefs: resolvedAnchor?.refs || [],
-  });
+  const relevantMemory = await memoryForQuestion(resolvedArchiveDir, agent, { prompt: effectivePrompt, anchor: resolvedAnchor, ctx, thread: existingThread });
 
   const anchorForPreview = resolvedAnchor
     ? { ...resolvedAnchor, workId: resolvedAnchor.workId || ctx.workId || undefined, title: ctx.title || resolvedAnchor.ref || undefined }
@@ -1427,7 +1472,7 @@ export async function runConversationTurn(
     prompt: effectivePrompt,
     place: resolvedPlace,
     anchor: anchorForPreview,
-    keptAnchor: Boolean(existingThread),
+    keptAnchor: existingThread ? existingThread.createdAt || 'before' : null,
     contextItems: ctx.blocks,
     memoryEntries: relevantMemory,
   });
@@ -1801,7 +1846,10 @@ export async function runConversationTurn(
       const exclusions = await getExclusions(resolvedArchiveDir);
       const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(resolvedArchiveDir) : null;
       memoryResult = await applyAgentMemoryActions(resolvedArchiveDir, agent, parsed.memory, exclusions, archiveMap);
+    } else if (parsed.parseError && /"memory"\s*:\s*\[\s*\{/.test(parsed.raw)) {
+      memoryResult.refused.push({ action: /"action"\s*:\s*"(?:withdraw|retract)"/i.test(parsed.raw) ? 'withdraw' : null, reason: 'What the agent wrote could not be read.' });
     }
+    if (useMcp) memoryResult.applied.unshift(...await memoryChangedByTools(resolvedArchiveDir, agent, outboundRecord.id));
 
     const doneAt = new Date().toISOString();
     const savedThread = await withArchiveLock(resolvedArchiveDir, 'summons', async () => {
@@ -1819,6 +1867,8 @@ export async function runConversationTurn(
         ...(memoryResult.applied.length > 0
           ? { memoryUpdates: memoryResult.applied.map((x) => ({ action: x.action, id: x.entry.id })) }
           : {}),
+        // Its words may say that it was done.
+        ...(memoryResult.refused.length > 0 ? { memoryRefused: memoryResult.refused } : {}),
       };
       if (idx !== -1) latest.turns[idx] = completedTurn;
       else latest.turns.push(completedTurn);

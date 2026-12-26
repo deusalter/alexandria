@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // The first book you bring yourself, in an archive that has none: it stands on your shelf and in your hand, whichever hears of it
 // first, what adds it or the page of the ten classics. Each check holds answers back, so that the order is certain.
+import { closing, openedContext, openedServer } from './helpers/opened.mjs';
 import { authenticateContext, createRunner, createSampleEpub, launchBrowser, startRealServer, waitForCondition } from './ui-harness.mjs';
 
-const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
+const runner = closing(createRunner()), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 const browser = await launchBrowser(), servers = [], pageErrors = [];
 const epub = (title) => ({ name: title + '.epub', mimeType: 'application/epub+zip', buffer: Buffer.from(createSampleEpub({ title, author: 'Henry Aldridge', year: '1902', chapters: [{ title: 'Chapter I', body: [title + ' lay under fog until the bells of the evening boat.'] }] })) });
 /** Holds back the answers of an address: seen, once one is asked for; free(), to let them go. */
@@ -14,8 +15,8 @@ async function held(page, glob) {
 }
 /** An empty archive with the ten in sight. ready: what the page waits for. */
 async function empty({ before = null, ready = '.lib-start .lib-title' } = {}) {
-  const srv = await startRealServer(); servers.push(srv);
-  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await authenticateContext(page.context(), srv);
+  const srv = await startRealServer(); openedServer(servers, srv);
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } }); openedContext(page.context()); await authenticateContext(page.context(), srv);
   page.setDefaultTimeout(15000); page.on('pageerror', (e) => pageErrors.push(e.message));
   const kept = before && await before(page);
   await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await page.waitForSelector(ready, { state: 'attached' });
@@ -29,6 +30,13 @@ try {
     ['it is there though what adds it has heard nothing yet', async () => {
       const { page, bring } = await empty(); await held(page, '**/api/import/events');
       await bring('Northern Soundings'); await onShelf(page, 'Northern Soundings');
+    }],
+    ['the ten that step aside are found again: by name in Search, and under Add from', async () => {
+      const { page, bring } = await empty(); await bring('Northern Soundings'); await onShelf(page, 'Northern Soundings');
+      await page.keyboard.press('/'); await page.locator('#finder input').fill('moby'); const row = page.locator('#finder .fi-hit', { hasText: 'Ten classics' }); await row.first().waitFor(); ok(/^Moby-Dick/.test((await row.first().innerText()).trim()), 'found as ' + await row.first().innerText());
+      await page.keyboard.press('Enter'); await page.waitForFunction(() => /^Moby-Dick/.test(document.querySelector('.lib-title')?.textContent || '')); ok((await stands(page)).ten, 'where it can be added'); await page.locator('.lib-act').click(); await page.waitForFunction(() => ALEXANDRIA.works.some((w) => /^Moby-Dick/.test(w.title)));
+      await page.evaluate(() => { location.hash = '#library'; }); await page.waitForFunction(() => document.querySelector('.lib-lead h1')?.textContent !== 'Ten classics'); await page.locator('.lib-from').click(); await page.getByRole('menuitem', { name: 'Ten classics' }).click(); await waitForCondition(async () => (await stands(page)).ten, 'the ten are not back');
+      await page.keyboard.press('/'); await page.locator('#finder input').fill('moby'); await page.waitForTimeout(500); ok(await page.locator('#finder .fi-hit', { hasText: 'Ten classics' }).count() === 0, 'it is one of your books now'); await page.locator('#finder input').fill('help'); await page.locator('#finder .fi-hit', { hasText: 'The guide' }).first().waitFor();
     }],
     ['it is there when the ten are answered after it, under a menu that is open', async () => {
       const { page, bring } = await empty(), told = await held(page, '**/api/import/events'), ten = await held(page, '**/api/starters');
