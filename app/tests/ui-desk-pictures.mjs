@@ -16,7 +16,7 @@ function png(w, h) {
 const LAMP = png(300, 120);
 async function open(text, kept = true, map = null, then = '') {
   const a = await t.archive({ title: 'Lamps', kind: 'essay', chapters: [{ n: 1, title: 'Lamps', text }, ...(then ? [{ n: 2, title: 'Maps', text: then }] : [])] }); if (kept) { fs.mkdirSync(path.join(a.at, 'pictures')); fs.writeFileSync(path.join(a.at, PIC), LAMP); if (map) fs.writeFileSync(path.join(a.at, 'pictures/map.png'), map); }
-  const p = t.watch(await (await t.context()).newPage()); await p.goto(`${a.base}/ui/index.html?theme=mordant&nohint#studio/${t.MS}/01`, { timeout: 45000 }); await p.waitForFunction(() => window.AX?.state.page?.view); await p.evaluate(() => document.fonts.ready);
+  const p = t.watch(await (await t.context()).newPage()); await p.route('**/api/agents', (r) => r.fulfill({ json: [{ id: 'claude', installed: true }] })); await p.goto(`${a.base}/ui/index.html?theme=mordant&nohint#studio/${t.MS}/01`, { timeout: 45000 }); await p.waitForFunction(() => window.AX?.state.page?.view); await p.evaluate(() => document.fonts.ready);
   return { a, p, file: () => a.files()['01'] };
 }
 const within = async (what, name) => { for (let i = 0; i < 200; i++) { if (await what()) return; await new Promise((r) => setTimeout(r, 50)); } throw new Error('never: ' + (name.call ? name() : name)); };

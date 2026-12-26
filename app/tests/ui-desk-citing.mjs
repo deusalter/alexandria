@@ -17,7 +17,7 @@ async function open(text = TEXT, sources = [PLATO, MELVILLE, YATES]) {
   return { a, p, file: () => a.files()['01'], source: async (id) => (await a.api('GET', '/api/scholar/sources')).sources.find((s) => s.id === id) };
 }
 const put = (p, text) => p.evaluate((text) => { const v = AX.state.page.view, at = v.state.doc.toString().indexOf(text) + text.length; v.dispatch({ selection: { anchor: at }, scrollIntoView: true }); v.focus(); }, text);
-const within = async (what, name) => { for (let i = 0; i < 200; i++) { if (await what()) return; await new Promise((r) => setTimeout(r, 50)); } throw new Error('never: ' + name); };
+const within = async (what, name) => { for (let i = 0; i < 200; i++) { if (await what()) return; await new Promise((r) => setTimeout(r, 50)); } throw new Error('never: ' + (typeof name === 'function' ? await name() : name)); };
 const beside = (p) => p.evaluate(() => [...document.querySelectorAll('.writing-page .margin.right .fnote')].sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top).map((x) => x.textContent.trim()));
 const works = (p) => p.evaluate(() => [...document.querySelectorAll('.works .work')].map((x) => x.textContent.trim()));
 
@@ -36,7 +36,7 @@ const checks = [
     const { p, file } = await open('Ishmael went to sea.', [PLATO, MELVILLE]); await put(p, 'to sea');
     for (const [keys, is] of [[' [@mel', ' [@melville-moby-dick]'], [' [@mel, 42', ' [@melville-moby-dick, 42]'], [' [-@mel', ' [-@melville-moby-dick]']]) {
       await put(p, 'to sea'); await p.keyboard.type(keys, { delay: 10 }); await p.waitForSelector('.cite-offer:not([hidden])'); await p.keyboard.press('Enter'); await p.waitForSelector('.cite-offer', { state: 'hidden' }); await p.keyboard.type(' now'); const want = 'Ishmael went to sea' + is + ' now.'; await within(() => file() === want, `${keys}: ${file()}`);
-      await p.evaluate((want) => { const v = AX.state.page.view, i = v.state.doc.toString().indexOf(want); v.dispatch({ changes: { from: i + 19, to: i + want.length - 1 } }); }, want); await within(() => file() === 'Ishmael went to sea.', 'taken out again');
+      await p.evaluate((want) => { const v = AX.state.page.view, i = v.state.doc.toString().indexOf(want); v.dispatch({ changes: { from: i + 19, to: i + want.length - 1 } }); }, want); await within(() => file() === 'Ishmael went to sea.', async () => `taken out again: ${file()} on the page: ${await p.evaluate(() => AX.state.page.view.state.doc.toString())} said: ${await p.evaluate(() => document.querySelector('.read-status')?.textContent)}`);
     }
   }),
   () => check('an @ that is not a citation is left alone, and Esc closes the offer without losing a letter', async () => {

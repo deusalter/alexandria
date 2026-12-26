@@ -37,3 +37,13 @@ export async function pass(page, ms, { held = false } = {}) {
   await answered();
   for (let gone = 0; gone < ms; gone += STEP) { await page.clock.fastForward(Math.min(STEP, ms - gone)); await answered(); }
 }
+
+/** The window has been drawn: `times` pictures of it, by the time on the wall, which is not the page's own. What lies in view but is laid out only then
+    (content-visibility) has neither words nor a name for a screen reader before. requestAnimationFrame belongs to the page's own clock; what an
+    IntersectionObserver says does not, and comes with a picture. */
+export async function drawn(page, times = 3) {
+  const seen = page.evaluate(async (n) => {
+    for (; n > 0; n--) await new Promise((r) => { const eye = new IntersectionObserver(() => { eye.disconnect(); r(); }); eye.observe(document.documentElement); });
+  }, times).catch(() => {}); // the page went elsewhere meanwhile
+  let late = null; await Promise.race([seen, new Promise((r) => { late = setTimeout(r, 4000); })]); clearTimeout(late);
+}
