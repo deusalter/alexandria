@@ -265,9 +265,9 @@ let seams = null;
 async function pairs(list) { const { sew } = await (seams ||= import('./seam.js').catch(() => (seams = null, {}))); if (list.isConnected) sew?.(list, tintRgb, kindDye); }
 
 let edges = null;
-async function edge(main, night) {
+async function edge(main) {
   const leaf = main.querySelector('.nt-leaf'), arg = kit.state.route?.arg; if (!leaf) return;
-  const { band, weave } = await (edges ||= import('./band.js').catch(() => (edges = null, {}))); if (band && leaf.isConnected) leaf.style.setProperty('--sv-band', band(tintRgb, weave(arg), night));
+  const { band, weave } = await (edges ||= import('./band.js').catch(() => (edges = null, {}))); if (band && leaf.isConnected) for (const light of ['day', 'night']) leaf.style.setProperty('--sv-' + light, band(tintRgb, weave(arg), light === 'night')); // both: the light can change while the sheet stays
 }
 
 kit.registerTheme({
@@ -294,6 +294,7 @@ kit.registerTheme({
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing(tintRgb))),
     month: kit.later(() => import('./month.js').then((m) => m.month(tintRgb))),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
+    here: kit.later(() => import('./strand.js').then((m) => m.here)),
     // Every book is a hank of dyed silk on a rod, thicker for a longer book, with a ticket for its title.
     shelf(el, ctx) {
       const { h } = kit, now = Date.now(), rod = 12;
@@ -347,7 +348,7 @@ kit.registerTheme({
       // Weft picks for your notes (right margin or inline)
       if (P.items && P.items.right && P.items.right.length) {
         P.items.right.forEach(it => {
-          if (it._y != null) addPick(it._y, 'pick-you');
+          if (it._shown) addPick(it._y, 'pick-you');
         });
       } else if (P.col) {
         const z = parseFloat(getComputedStyle(P.body).zoom) || 1;
@@ -360,7 +361,7 @@ kit.registerTheme({
       // Weft picks for agent glosses (left margin)
       if (P.items && P.items.left) {
         P.items.left.forEach(it => {
-          if (it._y != null) addPick(it._y, 'pick-' + (it.agent || 'claude'));
+          if (it._shown) addPick(it._y, 'pick-' + (it.agent || 'claude'));
         });
       }
 
@@ -397,7 +398,7 @@ kit.registerTheme({
     const isNight = ctx.light === 'night';
 
     // In Notes the sheet is a cloth, and has the edge of its folder (band.js).
-    if (ctx.surface === 'human-memory') edge(main, isNight);
+    if (ctx.surface === 'human-memory') edge(main);
 
     // 1. Replace flat confidence bars with multi-filament SVG catenary curves (number stays intact)
     main.querySelectorAll('.conf').forEach(conf => {

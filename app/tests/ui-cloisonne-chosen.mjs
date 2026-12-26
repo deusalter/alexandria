@@ -98,6 +98,37 @@ try {
       must(chosen > others * 1.32, `it is ${Math.round(chosen)} bright and the others ${Math.round(others)}`);
       await letGo();
     });
+  await runner.check('a second press while the window moves aside does not lose the place to go back to', async () => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await open(3);
+    await rests();
+    for (let i = 0; i < 2; i++) await control({ op: 'nearer' }); // the whole window would come back to the middle by itself
+    await rests();
+    const before = await view(),
+      pane = await page.evaluate(w => {
+        const x = i => window.graph.at(i)?.[0] ?? 0;
+        return window.__cloisonne.W.g.nodes.map((_, i) => i).filter(i => x(i) < w - 60).sort((a, b) => x(b) - x(a))[0];
+      }, SIZE.width),
+      there = () => page.evaluate(i => window.graph.at(i), pane);
+    await page.mouse.click(...(await there()));
+    await control({ op: 'room', left: 0, top: 0, right: CARD, bottom: 0 });
+    // slowly, so that the press comes midway on any computer
+    await page.waitForFunction(() => {
+      const { fly } = window.__cloisonne.state;
+      if (fly) fly.T = 8;
+      return fly?.t > 0.35;
+    });
+    await page.mouse.down();
+    const [x] = await there();
+    must(x > SIZE.width - CARD && JSON.stringify(await view()) !== JSON.stringify(before), 'the press did not hold it midway');
+    await page.mouse.up();
+    await control({ op: 'room', left: 0, top: 0, right: CARD, bottom: 0 });
+    await rests();
+    await letGo();
+    const now = await view(),
+      off = Math.hypot(now.cx - before.cx, now.cy - before.cy) * before.zoom;
+    must(off < 2, `the window is ${Math.round(off)} px from where it was`);
+  });
   must(!errors.length, errors.join(' | '));
 } finally {
   if (browser) await browser.close();
