@@ -30,6 +30,7 @@ import {
   deleteMemoryEntry,
   getExclusions,
   listAlike,
+  setEntriesExcluded,
   setExclusion,
   setAllowance,
   setUnisolatedAgentAllowance,
@@ -456,6 +457,7 @@ export const routes = [
       if (!body || typeof body !== 'object' || Array.isArray(body)) {
         throw httpError(400, 'Request body must be a JSON object.');
       }
+      if (Array.isArray(body.entries)) return sendJson(res, 200, { exclusions: await setEntriesExcluded(archiveDir, body.entries, body.excluded !== false) });
       const ref = typeof body.ref === 'string' ? body.ref.trim() : '';
       if (!ref) throw httpError(400, 'ref is required.');
       if (body.allow === true || body.excluded !== false) await keepNumbersFor(archiveDir, ref);

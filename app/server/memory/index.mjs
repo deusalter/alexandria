@@ -38,6 +38,7 @@ export {
   getExclusions,
   listAlike,
   noteIdsBefore,
+  setEntriesExcluded,
   setExclusion,
   setAllowance,
   setUnisolatedAgentAllowance,
