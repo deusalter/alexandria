@@ -2494,23 +2494,6 @@ async function closeEntryBeside(archiveDir, relPath, buf) {
   return null;
 }
 
-/** Before a note that is gone comes back by a day: it is as private as when it was thrown away, by itself or with its folder, and as its name is now. */
-async function closeAsThen(archiveDir, page, from, to) {
-  if (!isNote(from)) return;
-  const [{ closeAsBefore, evaluateAgentAccess, folderRef, noteRef }, { listTrash }] = await Promise.all([import('../notes/privacy.mjs'), import('../notes/store.mjs')]);
-  const [was, goes] = [from, to].map((p) => p.slice('memory/notes/'.length)), until = page.names?.[0]?.until;
-  const its = (await listTrash(archiveDir)).items.filter((t) => t.originalPath && `${pageKey(was)}/`.startsWith(`${pageKey(t.originalPath)}/`)); // the newest first
-  // When nothing says which of them it is, it is private if one of them was.
-  const known = its.filter((t) => t.trashedAt === until), rules = (known.length ? known : its).map((t) => t.rules && {
-    allow: t.rules.allow || [],
-    items: [...(t.rules.items || []), ...(t.rules.closed ? [t.isDir ? folderRef(t.originalPath) : noteRef(t.originalPath)] : [])],
-  });
-  const refs = (list) => (list || []).map((ref) => ({ ref })), own = noteRef(was).toLowerCase();
-  const closed = rules.some((r) => r && !evaluateAgentAccess({ items: refs(r.items), allow: refs(r.allow) }, was).allowed);
-  const allow = closed ? [] : rules.flatMap((r) => r?.allow || []).filter((ref) => ref.toLowerCase() === own);
-  await closeAsBefore(archiveDir, was, goes, false, closed ? { closed, items: [], allow } : null);
-}
-
 /**
  * Bring back a single page from an earlier day/version.
  * NEVER overwrites what is there now without keeping it (in `.trash/`, manuscript versions, and a checkpoint).
@@ -2604,17 +2587,16 @@ async function restorePageVersionUnlocked(
         ? await assignFreshMemoryFrontmatterId(base, loaded.buf, loaded.meta.day)
         : loaded.buf;
     const createdPath = path.relative(base, siblingAbs).replace(/\\/g, '/');
-    // Before its words are there: beside a note that is there it has the rules of that one, and else those it went with.
-    if (!currentBuf) await closeAsThen(base, asked.page, itsPath, createdPath);
-    else if (isNote(itsPath)) {
+    if (cls.domain === 'note') {
       const { closeAsBefore } = await import('../notes/privacy.mjs');
-      const [from, to] = [itsPath, createdPath].map((p) => p.slice('memory/notes/'.length));
-      await closeAsBefore(base, from, to, false, null);
+      const [from, to] = [resolvedPath, createdPath].map((p) => p.slice('memory/notes/'.length));
+      await closeAsBefore(base, from, to, false, null); // before its words are there
     }
     const nowClosed = cls.domain === 'memory' ? await closeEntryBeside(base, resolvedPath, loaded.buf) : null;
     await nowClosed?.(extractMemoryId(tryDecodeUtf8(outBuf)));
     await atomicWriteFile(siblingAbs, outBuf);
-    const createdPath = path.relative(base, siblingAbs).replace(/\\/g, '/');
+    // Those that say no id of their own may have another now, both of them; and the rules learn the files.
+    for (const p of [createdPath, resolvedPath]) await nowClosed?.(await idOfEntry(base, p));
     return {
       ok: true,
       mode: 'keep-both',
