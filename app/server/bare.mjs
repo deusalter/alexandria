@@ -32,6 +32,9 @@ export function bare(text) {
 const SIGNS = /[\u0300-\u036f\u0591-\u05bd\u05bf\u05c1\u05c2\u05c4\u05c5\u05c7\u0610-\u061a\u0640\u064b-\u065f\u0670\u06d6-\u06dc\u06df-\u06e4\u06e7\u06e8\u06ea-\u06ed\u08ca-\u08e1\u08e3-\u08ff\u093c]+/g;
 export const plain = (text) => String(text || '').normalize('NFKD').replace(SIGNS, '').replace(ONE_FOR_ONE, alike).toLowerCase().replace(/ς/g, 'σ');
 
+/** Its letters alone: without accents, however they are written, and without the signs that show nothing (a soft hyphen, a zero-width space). For what an agent may be told, or may keep. */
+export const lettersOf = (text) => String(text ?? '').normalize('NFKD').replace(/[\p{M}\p{Cf}]/gu, '');
+
 /** The same in small letters, and for each of its letters where it stands in the text: from at[i] to end[i]. */
 export function bareWithPlaces(text) {
   const s = String(text || ''), at = [], end = [];

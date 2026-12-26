@@ -47,6 +47,12 @@ function saidByTwo(s) {
     ? [line('you', t.text)]
     : (Array.isArray(t?.claims) ? t.claims : []).flatMap((c) => [line(t.by, c?.text), ...wordsOn(c).map((w) => line(w.by, w.why))]))).filter(Boolean);
 }
+/** The last question and what came of it, when an answer to it was stopped or failed: { from: which turn it is, turns }. */
+function brokeOff(s) {
+  const turns = Array.isArray(s.turns) ? s.turns : [], from = turns.findLastIndex((t) => t?.by === 'you'), last = turns.slice(from);
+  if (from < 0 || !last.some((t) => t?.status === 'stopped' || t?.status === 'failed')) return null;
+  return { from, turns: last.filter(Boolean).map((t) => ({ by: safeToString(t.by), text: safeToString(t.text), status: safeToString(t.status) || 'done' })) };
+}
 export const INDEX_DIR_NAME = '.alexandria';
 export const INDEX_FILE_NAME = 'index.db';
 
@@ -4811,7 +4817,7 @@ export class ArchiveIndex extends EventEmitter {
         prompt: typeof s.prompt === 'string' ? s.prompt : (Array.isArray(s.prompt) ? s.prompt.map((x) => safeToString(x)).join(' ') : ''),
         response,
         followups: Array.isArray(s.followups) ? s.followups : [],
-        ...(Array.isArray(s.two) ? { two: s.two.map((a) => safeToString(a)), parting: partingOf(s), response: saidByTwo(s) } : {}),
+        ...(Array.isArray(s.two) ? { two: s.two.map((a) => safeToString(a)), parting: partingOf(s), response: saidByTwo(s) } : brokeOff(s) ? { broke: brokeOff(s) } : {}),
         residue: {
           gloss: typeof residueRaw.gloss === 'string' ? residueRaw.gloss : '',
           crossrefs: Array.isArray(residueRaw.crossrefs) ? residueRaw.crossrefs : [],

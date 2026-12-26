@@ -70,7 +70,7 @@ export function makeVersions(o) {
   async function make() { keep.disabled = true; try { const v = await draft.keep(name.value.trim()); name.value = ''; o.say('Kept.'); await load(v?.id); } catch { o.say('It could not be kept.'); } keep.disabled = false; if (open && document.activeElement === document.body) name.focus(); }
   async function bring(whole) {
     const { full, c } = shown || {}; if (!full || (!whole && !c?.w)) return; one.disabled = all.disabled = true;
-    try { await draft.keep('Before bringing back'); } catch { o.say('Nothing was brought back: the words you have now could not be kept first.'); return; } finally { one.disabled = all.disabled = false; }
+    try { await draft.keep('Before bringing back', { before: full.version.id, ...(!whole && { n: c.n }) }); } catch { o.say('Nothing was brought back: the words you have now could not be kept first.'); return; } finally { one.disabled = all.disabled = false; }
     const order = full.order.filter((e) => e.n != null); for (const e of order) if ((whole || e.n === c.n) && !draft.more.has(e.n)) draft.more.set(e.n, { summary: e.summary || '', target: e.target ?? null });
     const put = (t) => view.dispatch({ ...t, userEvent: 'structure.kept' }); if (whole) put(replace(st(), entries(full.order), full.texts)); else put(putBack(st(), { n: c.n, title: c.w.title || '', text: c.then, after: order.slice(0, order.findIndex((e) => e.n === c.n)).map((e) => e.n).reverse() }));
     const s = whole ? null : sections(st()).find((x) => x.kind === 'chapter' && x.n === c.n); close(); if (s) o.go(s.body); o.say(whole ? 'Brought back.' : `Brought back ${c.name}.`, { word: 'Undo', fn: () => { o.undo(); view.focus(); } });
