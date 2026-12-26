@@ -65,7 +65,9 @@ try {
   });
   const begun = async (words) => {
     await open('human-memory/notes'); await page.waitForSelector('.nc-list'); await page.keyboard.press('n'); await page.waitForSelector('textarea.ns-title:focus'); await page.keyboard.press('Enter'); await page.waitForSelector('.md-edit:focus');
-    await page.keyboard.type(words); await waitForCondition(() => is('Untitled')?.includes(words), names());
+    // The file is there a moment before the server has answered; until then nobody could tell which note another program renames.
+    const kept = page.waitForResponse((r) => r.url().endsWith('/api/notes/file') && /POST|PUT/.test(r.request().method()) && r.request().postData()?.includes(words));
+    await page.keyboard.type(words); await kept; await page.waitForFunction(() => location.hash.endsWith('/n/Untitled.md')); must(is('Untitled')?.includes(words), names());
   };
   // Back waits until the page that was left has settled: what it did to the name is done by then.
   const leftAs = async (n, words) => {
