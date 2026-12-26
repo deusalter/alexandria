@@ -40,7 +40,7 @@ html[data-theme] .book .blk:dir(rtl) > .pn { right: auto; left: calc(100% + 14px
 .book .says { font-family: var(--f-sc, var(--f-text)); font-variant-caps: all-small-caps; letter-spacing: .06em; line-height: 0; }   /* from another face, and yet every line as high as the next */
 .book .sc, .book .speaker { font-family: var(--f-sc, var(--f-text)); font-variant-caps: small-caps; letter-spacing: .035em; line-height: 0; }
 .book .led { font-family: var(--f-sc, var(--f-text)); font-variant-caps: small-caps; letter-spacing: .04em; line-height: 0; } .book .led.caps { font-variant-caps: all-small-caps; }
-.book.turned p.drop { orphans: 3; }   /* no page ends beside the large letter */
+.book.turned p.drop { orphans: var(--initial, 3); }   /* no page ends beside the large letter */
 .book p.drop::first-letter { font-family: var(--f-display); font-style: normal; font-weight: 400; font-variant-caps: normal; font-size-adjust: none; initial-letter: var(--initial, 3); margin-inline-end: .24em; color: var(--accent); letter-spacing: 0; }
 
 .book .blk-h { font-family: var(--f-display); font-weight: var(--title-weight, 400); font-style: var(--title-style, normal); font-size: var(--t-5); line-height: calc(var(--line) * 1.1); text-align: start; text-indent: 0; margin: calc(var(--line) * 1.6) 0 calc(var(--line) * .4); break-after: avoid; }
@@ -54,6 +54,8 @@ html[data-theme] .book .blk:dir(rtl) > .pn { right: auto; left: calc(100% + 14px
 .book .blk-quote { margin: calc(var(--line) * .5) 1.9em; font-size: .94em; text-indent: 0; padding: 0; border: 0; }
 .book .attribution { text-align: end; text-align-last: end; font-style: normal; color: var(--ink-soft); }
 .book .speech { text-indent: -1.35em; padding-inline-start: 1.35em; margin-bottom: calc(var(--line) * .25); }
+/* A play: a speech hangs from the name of who speaks, and a direction stands in from both. */
+.book p.blk.speech { margin-bottom: 0; } .book p.blk.stage { padding-inline-start: 2.7em; text-indent: 0; font-style: italic; } .book .stage em { font-style: normal; }
 .book .letter { margin: var(--line) 1.35em; text-indent: 0; }
 .book .letter .line { display: block; } .book .letter .para:not(.begins) { text-indent: var(--indent, 1.35em); }
 .book .dateline, .book .signature { text-align: end; text-align-last: end; font-family: var(--f-sc, var(--f-text)); font-variant-caps: small-caps; letter-spacing: .03em; }
@@ -147,6 +149,9 @@ html[data-theme] .book:not(.numbered) .blk.told:hover > .pn { opacity: 0; } .boo
 .book.turned .reading-body { grid-template-columns: var(--margin-w) var(--open-w) var(--margin-w); }
 .book.turned .margin.brim { height: var(--page-h); overflow: hidden auto; scrollbar-width: thin; }
 .book.turned .text-head { padding-top: calc(min(var(--line) * 3, var(--page-h) * .16) + var(--line) * var(--sink, 0)); --title-low: calc(var(--page-h) * .19); }   /* --sink: so many lines lower, or higher, that it ends level with the page facing it (flow.js) */
+/* Nor does it stand alone on its page when closer together it need not (flow.js). */
+.book.turned.close .text-head { padding-top: calc(var(--line) * 1.5 + var(--line) * var(--sink, 0)); margin-bottom: var(--line); --title-low: calc(var(--page-h) * .15); }
+html[data-theme] .book.turned.close .book-title ~ :is(.chap, .text-title) { margin-top: calc(var(--line) * 1.7); } html[data-theme] .book.turned.close .book-title ~ .chap ~ .text-title { margin-top: 0; } html[data-theme] .book.turned.close p.drop { --initial: 3; }
 /* On a low page the name leaves room for the first words. */
 @media (max-height: 560px) { html[data-theme] .book.turned .text-head { --title-low: calc(34 * var(--u, 1px)); margin-bottom: var(--line); } html[data-theme] .book.turned p.drop { --initial: 3; } }
 /* It reaches a little to the left, or it would cut off the numbers that stand there. */

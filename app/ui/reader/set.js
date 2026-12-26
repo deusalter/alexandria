@@ -96,6 +96,15 @@ function spansFor(b, marks, textLen = 0, keys = null) {
 // Who speaks, when a paragraph of a dialogue begins with it in capitals: SOCRATES: My dear Phaedrus.
 const SAYS = /^(?=\P{Lu}*\p{Lu}{3})(\p{Lu}[\p{Lu}’' .-]{1,28})(?=:\s)/u;
 
+// A play: a good part of its paragraphs are speeches, and begin with who speaks, in small capitals, before a point or a wide space (as the importer
+// sets a table of them), or in capitals before a point. Then each speech hangs from its name, and what stands in brackets is a direction.
+const CALLS = /^\p{Lu}[\p{Lu}’' -]{1,28}\.(?=\s+\S)/u, STAGE = /^\s*(?:\[[^\]]*\]|\([^)]*\))\.?\s*$/u;
+const speaks = (b, text) => kindOf(b) === 'p' && (CALLS.test(text) || (b.sc || []).some(([s, e]) => s === 0 && e < 40 && (/[.:]$/.test(text.slice(0, e)) || /^(?:[.:]|\u2003)/u.test(text.slice(e))) && !/[a-z]\s+[a-z]/.test(text.slice(0, e))));
+export function markPlay(all) {   // [[block, element], …]
+  const said = all.filter(([b]) => kindOf(b) === 'p').map(([b, el]) => [b, el, textOf(b)]), speeches = said.filter(([b, , text]) => speaks(b, text)); if (speeches.length < 6 || speeches.length < said.length * .4) return false;
+  for (const [b, el, text] of said) { el.classList.toggle('speech', speeches.some((x) => x[1] === el)); el.classList.toggle('stage', STAGE.test(text)); } return true;
+}
+
 // An opening quotation mark stands out into the margin, so that the letters stand under each other.
 const OPENS = /^\s*([“"«„]|[‘'])/, hangs = (t) => { const m = OPENS.exec(t); return !m ? '' : /[‘']/.test(m[1]) ? ' quoted one' : ' quoted'; };
 
@@ -195,15 +204,17 @@ export function bookOn(book, { blocks }, title) {
   if (blocks.slice(0, 8).some((b) => { const t = plain(textOf(b)); return t.length < 160 && t.startsWith(name); })) return null;
   return { by: book.author, ...(plain(title) !== name && plain(title) !== plain(book.title) && { main, rest }) };
 }
+// A sign as wide as it is high is so in every face: the theme's own width of a letter is not asked.
+const SIGN = /[\p{sc=Han}\p{sc=Hira}\p{sc=Kana}]/gu, fitted = (name) => `--fit: ${fitOf(name)}` + ((name.match(SIGN)?.length || 0) > [...name].length / 2 ? '; --title-face: .465' : '');
 const lined = (name) => together(name).map(([s, one]) => one ? h('span', { class: 'one' }, s) : s);
 export function setOpening({ label, title, lang, way, book, drawn = true }) {
   if (lang) [label, title] = [label, title].map((x) => x && printed(x, way?.lang || lang));
   const same = label && title && label.trim().toLowerCase() === title.trim().toLowerCase();
   const name = title || label || '', caps = capitals(name);
-  return h('header', { class: 'text-head' + (label && !same ? '' : ' unnumbered'), style: `--fit: ${fitOf(name)}`, ...way },
+  return h('header', { class: 'text-head' + (label && !same ? '' : ' unnumbered'), style: fitted(name), ...way },
     drawn ? h('div', { class: 'opens', 'aria-hidden': 'true' }) : null,
     book?.by ? h('div', { class: 'chap label book-by', 'data-x': '' }, book.by) : null,
-    book?.main ? h('div', { class: 'book-title' + (capitals(book.main) ? ' capitals' : ''), 'data-x': '', style: `--fit: ${fitOf(book.main)}`, ...legible(book.main) }, ...lined(book.main)) : null,
+    book?.main ? h('div', { class: 'book-title' + (capitals(book.main) ? ' capitals' : ''), 'data-x': '', style: fitted(book.main), ...legible(book.main) }, ...lined(book.main)) : null,
     book?.rest ? h('div', { class: 'book-rest', 'data-x': '' }, book.rest) : null,
     label && !same ? h('div', { class: 'chap label' }, label) : null,
     h('h1', { class: 'text-title' + (caps ? ' capitals' : ''), 'aria-level': 2, ...legible(name) }, ...lined(name)));
@@ -245,7 +256,7 @@ function lead(el) {
 // Where the text itself begins: only prose long enough to carry it takes a large first letter, and only a letter that
 // stands alone (no quotation mark before it, no comma after it, which would grow with it).
 export function markOpening(blocks) {
-  let first = blocks.find((el) => el.matches('p.blk:not(.speech), .stanza')); if (!first) return;
+  let first = blocks.find((el) => el.matches('p.blk:not(.speech), .stanza')); if (!first || blocks.slice(0, blocks.indexOf(first)).some((el) => el.matches('p.speech'))) return;   // a scene that opens with a speech
   if (first.childElementCount > 5 && first.matches('.stanza')) first.classList.add('long');   // else the name would stand alone on its page
   // What stands over it, a motto or a few verses, is not where it begins.
   const at = blocks.indexOf(first), i = blocks.findIndex((el, i) => i >= at && el.matches('p.blk:not(.speech)') && el._text.length > 220), above = i < 0 ? [] : blocks.slice(at, i);
