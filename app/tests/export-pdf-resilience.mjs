@@ -387,7 +387,7 @@ try {
 
       // 2. Timeout over HTTP returns 504 with plain-English error JSON
       const timeoutPidFile = path.join(tmpRoot, 'timeout-http.pids.json');
-      process.env.ALEXANDRIA_PDF_TIMEOUT_MS = '500';
+      process.env.ALEXANDRIA_PDF_TIMEOUT_MS = '3000';
       process.env.ALEX_TEST_PID_FILE = timeoutPidFile;
       const tRes = await fetch(`${baseUrl}/api/export/manuscript/${ms.id}`, {
         method: 'POST',
