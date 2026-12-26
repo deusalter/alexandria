@@ -45,6 +45,11 @@ try {
     await p.keyboard.press('d'); await said(p, was === 'day' ? 'Night' : 'Day'); await p.waitForFunction((l) => document.documentElement.dataset.light !== l, was);
   }),
 
+  () => check('the list of keys has quoting from the book beside the page, and moving a chapter', async () => {
+    const p = await t.page('#settings/keys', { ready: '.set-sheet' }), rows = await p.$$eval('.set-sheet dl > div', (l) => l.map((x) => [x.querySelector('dd').textContent, x.querySelector('dt').textContent]));
+    ok(rows.some(([k, what]) => k === 'Q' && /quote/i.test(what)), 'no Q'); ok(rows.some(([k, what]) => /↑ ↓/.test(k) && /chapter/.test(what)), 'nothing moves a chapter');
+  }),
+
   () => check('in high contrast every field has a ring: a note, a title, and the panels of the Studio', async () => {
     const ringed = (p, sel) => p.evaluate((sel) => { const e = document.querySelector(sel); e.focus(); const s = getComputedStyle(e); return document.activeElement === e && s.outlineStyle === 'solid' && parseFloat(s.outlineWidth) >= 2; }, sel);
     let p = await t.page('#reader/t-keeper-4'); await p.emulateMedia({ forcedColors: 'active' }); await note(p, 'Mine too'); ok(await ringed(p, '.note .nt'), 'the note'); await p.keyboard.press('Escape'); await p.keyboard.press('f'); await p.waitForSelector('.page-panel:not([hidden]) .pp-find'); ok(await ringed(p, '.page-panel:not([hidden]) .pp-find'), 'Search in the book');
