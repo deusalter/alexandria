@@ -123,7 +123,7 @@ function indexOf(paths, folders, within) {
       const full = i === 0 && tail.includes('/');
       if (tail.includes('/') || ENDING.test(tail)) put(tail, full);
       // Shut\_draft.md: before a sign a \ is taken for one that belongs to it.
-      if (/\/[^\p{L}\p{N}/]/u.test(tail) && ENDING.test(tail)) put(tail.replace(/\/(?=[^\p{L}\p{N}/])/gu, ''), full);
+      if (/\/[^\p{L}\p{N}/]/u.test(tail) && ENDING.test(tail)) put(tail.replace(/\/(?=[^\p{L}\p{N}/])/gu, ''), false);
       // Without its ending it is still a path. And what is packed still has one: sums.sql
       for (let one = tail; ENDING.test(one);) {
         one = one.replace(ENDING, '');
@@ -144,7 +144,7 @@ function indexOf(paths, folders, within) {
   // "images/new.png" may lie anywhere: a folder in a private one counts only with what it lies in.
   for (const rel of within) for (const [i, name] of tailsOf(read(rel).text.trim()).entries()) if (name.includes('/') && !NUMBER.test(name)) { put(name, i === 0, true); lies(name, rel); }
   for (const [key, some] of names) names.set(key, [...some.values()].sort((a, b) => b[0] - a[0]));
-  for (const [key, some] of inFolders) inFolders.set(key, [...some].sort((a, b) => b.length - a.length));
+  for (const [key, some] of inFolders) inFolders.set(key, new Set([...some].sort((a, b) => b.length - a.length)));
   return { names, whole, onlyFolders, inFolders, fulls, longest: Math.min(longest + 2, 400), sorted: [...whole.keys()].sort() };
 }
 /** The same for as long as the private files are the same. */
@@ -164,21 +164,25 @@ function anyBegins(sorted, start) {
 /**
  * Addresses in the web, and what our own numbers for a chapter look like. An address ends where something else may begin: in a
  * table with commas, in a line of code, at a \n. What stands behind such a sign in one is hidden only if a private file is called so.
+ * An & in it may be written &amp; or \u0026, and a name in it may have a word in brackets: Mercury_(planet)
  */
-const NOT_YOURS = /\b(?!obsidian:|file:)[a-z][a-z0-9+.-]{0,30}:\/\/(?:[!#$%&*+./:=?@~\w-]|(?![\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}])[\p{L}\p{N}])*|\bms-[\w-]{1,80}\/\d+/giu;
+const NOT_YOURS = /\b(?!obsidian:|file:)[a-z][a-z0-9+.-]{0,30}:\/\/(?:&(?:amp|#38|#x26);(?:amp;)*|\\u0026|\([\p{L}\p{N}_%+-]+\)(?=[\w/?#])|[!#$%&*+./:=?@~\w-]|(?![\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}])[\p{L}\p{N}])*|\bms-[\w-]{1,80}\/\d+/giu;
 const TO_ENDING = new RegExp(String.raw`^(?:[^"\x60<>|()[\]…:;?!]|[:;?!](?! )){0,160}?${KNOWN}`, 'iu');
 const TOKEN = /^[^\s"'`()[\]<>|,;…]+/, IS_KNOWN = new RegExp(KNOWN + '$', 'iu');
 const SPACED = new RegExp(String.raw`^[^\s"\x60()[\]<>|,;:…]+(?: [^\s"\x60()[\]<>|,;:…]+){1,5}?(?<=${KNOWN})`, 'iu');
 /** What stands before a path that is all there is: nothing, a mark of a list, a colon, a quotation mark. */
 const ALONE = /(?:^|[:,[({"'`>=]|(?:^|\s)[-*+]|(?:^|\s)\d{1,9}[.)]|\])\s*$/;
 
-/** Whether words end with the name of an open page that they only lead up to: "life balance in Open/Harbour.md". "My harbour.md" may be a page of its own. */
-export function leadToOpen(words, open) {
+/**
+ * Whether words end with the whole path of an open page, and only lead up to it: "life balance in Open/Harbour.md". A name
+ * without its folder does not say so: "plans and harbour.md" may be one page, and so may "My Open/Harbour.md".
+ */
+export function leadToOpen(words, page) {
   for (let i = words.length - 1, n = 0; i > 0 && n < 8; i -= 1) {
     if (!/[\s,(]/.test(words[i - 1]) || /\s/.test(words[i])) continue;
     n += 1;
-    const name = words.slice(i).trim();
-    if (open(name) && (name.includes('/') || !/\s/.test(words[i - 1]) || /(?:^|[^\p{L}\p{N}])\p{Ll}+[\s,]+$|[,:;]\s*$/u.test(words.slice(0, i)))) return true;
+    const name = words.slice(i).trim().replace(/^(?:\.{1,2}\/)+/, '');
+    if (name.includes('/') && [name, `${name}.md`].some((rel) => page(rel) === 'open')) return !/(?<![\p{L}\p{N}])[\p{Lu}\p{N}][\p{L}\p{N}]*\s+$/u.test(words.slice(0, i));
   }
   return false;
 }
@@ -306,13 +310,13 @@ export function netOf({ paths, folders, within: foldersIn, open, opens, page, sh
         /** Whether a name with spaces may go so far. "Work/life balance and README.md" are words. */
         const goesTo = (end) => {
           const words = all.cased.slice(k, end), spaces = words.split(' ').length - 1;
-          return end > k && (!spaces || ((isPath || spaces <= (/^\p{Ll}/u.test(words) ? 2 : 5)) && !leadToOpen(words, open)));
+          return end > k && (!spaces || ((isPath || spaces <= (/^\p{Ll}/u.test(words) ? 2 : 5)) && !leadToOpen(words, page)));
         };
         let to = 0;
         if (close > 0) to = k + close;
         else if (all.begins(from) || ALONE.test(t.slice(Math.max(0, from - 24), from))) to = k + (TO_ENDING.exec(rest)?.[0].length || 0);
         // In a list an open page may come after it.
-        const listed = () => { for (let comma; (comma = t.lastIndexOf(',', to - 1)) > k && open(nameAt(comma + 1, to));) to = comma; };
+        const listed = () => { for (let comma; (comma = t.lastIndexOf(',', to - 1)) > k && isApart(nameAt(comma + 1, to));) to = comma; };
         listed();
         if (!goesTo(to)) { to = k + (TOKEN.exec(rest)?.[0].replace(/[^\p{L}\p{N}]+$/u, '').length || 0); listed(); }
         if (!(to > k)) return null;
@@ -325,6 +329,12 @@ export function netOf({ paths, folders, within: foldersIn, open, opens, page, sh
         // What follows may be the path of a file that is there, only not from here.
         for (let i = k; i < stop; i += 1) if (t[i] === '/' || t[i] === '.') { const more = known(i); if (more?.shut && more.from < to && more.to > to) to = more.to; }
         return { from, to, shut: true, guess: true };
+      }
+      /** Whether something else begins behind a comma: an open page, one that would be open, or an address. */
+      function isApart(name) {
+        if (open(name) || letIn(name) || /^[a-z][a-z0-9+.-]*:\/\//i.test(name)) return true;
+        const first = read(name).text.split('/')[0];
+        return name.includes('/') && !index.inFolders.get(before(first, first.length))?.has(first) && anyBegins(openOnes(), `${first}/`);
       }
       /** What stands there as you would write it. */
       function nameAt(from, to) { return all.cased.slice(from, to).trim(); }

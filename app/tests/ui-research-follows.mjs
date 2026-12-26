@@ -86,7 +86,10 @@ try {
   await check('Questions: their project is taken away while you write a claim: it is there again with your words, and no other is touched', async () => {
     const [mine, other] = [await projectOf('Lamps'), await projectOf('Bells')], ids = {};
     for (const [id, name] of [[mine, 'lamp'], [other, 'bell']]) { const at = `/api/scholar/projects/${id}/notes`, top = (await send('POST', at, { kind: 'question', title: `Whose ${name}?` })).note.id; ids[id] = (await send('POST', at, { kind: 'claim', title: `Our ${name}.`, parentId: top })).note.id; }
-    equal(ids[mine], ids[other], 'the claims have one number'); const p = await open('questions/' + mine), field = p.locator('.ask-claim textarea'); await p.locator('.ask-c', { hasText: 'Our lamp.' }).first().click(); await field.click(); await p.keyboard.press('End'); await p.keyboard.type(' Surely.');
+    // In an archive from before, each project counted its notes from 1: two of them have a claim with one number.
+    const at = path.join(root, 'scholar'), file = fs.readdirSync(at, { recursive: true }).map((f) => path.join(at, f)).find((f) => path.basename(f) === ids[other] + '.md'), was = fs.readFileSync(file, 'utf8');
+    fs.writeFileSync(path.join(path.dirname(file), ids[mine] + '.md'), was.replaceAll(ids[other], ids[mine])); fs.rmSync(file);
+    equal((await notesOf(other)).find((n) => n.title === 'Our bell.').id, ids[mine], 'the claims have one number'); const p = await open('questions/' + mine), field = p.locator('.ask-claim textarea'); await p.locator('.ask-c', { hasText: 'Our lamp.' }).first().click(); await field.click(); await p.keyboard.press('End'); await p.keyboard.type(' Surely.');
     await elsewhere(p, () => send('DELETE', '/api/scholar/projects/' + mine)); equal(await inHand(p), 'Our lamp. Surely.', 'under your hands'); await p.keyboard.type(' Yes.'); await field.blur();
     await waitForCondition(async () => (await send('GET', '/api/scholar/projects')).projects.some((x) => x.id === mine), 'the project again', 10000);
     await waitForCondition(async () => (await notesOf(mine)).map((n) => n.title).sort().join() === 'Our lamp. Surely. Yes.,Whose lamp?', 'your words in it', 10000); equal((await notesOf(other)).map((n) => n.title).sort(), ['Our bell.', 'Whose bell?'], 'the other');
