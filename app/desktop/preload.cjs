@@ -4,11 +4,13 @@ if (typeof window !== 'undefined' && window !== window.top) {
   return;
 }
 
-const { contextBridge, ipcRenderer, webUtils } = require('electron');
+const { contextBridge, ipcRenderer, webFrame, webUtils } = require('electron');
 
 const MENU_ACTION_CHANNEL = 'desktop:menu-action';
 const UPDATE_STATE_CHANNEL = 'desktop:update-state';
 const MEMORY_ADDED_CHANNEL = 'desktop:memory-added';
+const RIGHT_MENU_CHANNEL = 'desktop:right-menu';
+const OWN_EDGE = process.platform === 'win32';
 const ALLOWED_MENU_ACTIONS = new Set([
   'navigate',
   'go-back',
@@ -33,6 +35,7 @@ const desktopApi = Object.freeze({
   openBookDialog: () => ipcRenderer.invoke('desktop:open-book-dialog'),
   chooseFolder: (from) => ipcRenderer.invoke('desktop:choose-folder', String(from || '')),
   switchArchive: () => ipcRenderer.invoke('desktop:open-archive-switcher'),
+  revealArchive: () => ipcRenderer.invoke('desktop:reveal-archive'),
   getQuickNoteShortcut: () => ipcRenderer.invoke('desktop:get-quick-note-shortcut'),
   setQuickNoteShortcut: (opts) => ipcRenderer.invoke('desktop:set-quick-note-shortcut', opts && typeof opts === 'object' ? { enabled: Boolean(opts.enabled), accelerator: typeof opts.accelerator === 'string' ? opts.accelerator : '' } : { enabled: false, accelerator: '' }),
   suspendQuickNoteShortcut: (suspend) => ipcRenderer.invoke('desktop:suspend-quick-note-shortcut', Boolean(suspend)),
@@ -51,6 +54,15 @@ const desktopApi = Object.freeze({
     return () => {
       ipcRenderer.removeListener(MEMORY_ADDED_CHANNEL, wrapped);
     };
+  },
+  // What stands under the right mouse button, for the page to draw. Until it says that it does, the system's own menu comes.
+  onRightMenu: (listener) => {
+    if (typeof listener !== 'function' || !OWN_EDGE) return;
+    ipcRenderer.on(RIGHT_MENU_CHANNEL, (_event, { id, x, y, items }) => {
+      const zoom = webFrame.getZoomFactor();
+      listener({ x: x / zoom, y: y / zoom, items }, (way) => ipcRenderer.send('desktop:right-menu-chosen', { id, way: [...way].map(Number) }));
+    });
+    ipcRenderer.send('desktop:draws-right-menu');
   },
   checkForUpdates: () => ipcRenderer.invoke('desktop:check-updates'),
   downloadUpdate: () => ipcRenderer.invoke('desktop:download-update'),
@@ -135,6 +147,31 @@ hydrateRecoveredDrafts();
 // ---------- 2. Dark title bar & theme tracking ----------
 let lastThemeSignature = '';
 
+/** On Windows the three buttons of the window stand in the page's bar (top-edge.mjs): how far they reach in, how high the line is that
+    they stand on, and the ink of the words beside them. */
+const BUTTONS = 138;
+let dot = null;
+function inkOf(el, strength) {
+  dot ??= Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
+  dot.clearRect(0, 0, 1, 1);
+  dot.fillStyle = window.getComputedStyle(el).color;
+  dot.fillRect(0, 0, 1, 1);
+  dot.globalAlpha = 1 - strength; // so much of the ground over it
+  dot.fillStyle = (window.getComputedStyle(document.documentElement).getPropertyValue('--ground') || '').trim() || '#888';
+  dot.fillRect(0, 0, 1, 1);
+  dot.globalAlpha = 1;
+  return '#' + [...dot.getImageData(0, 0, 1, 1).data].slice(0, 3).map((n) => n.toString(16).padStart(2, '0')).join('');
+}
+function barState() {
+  const head = document.getElementById('head'), tools = document.getElementById('tools'), body = document.body;
+  if (!OWN_EDGE || !head || !tools || !body) return {};
+  const zoom = webFrame.getZoomFactor(), at = tools.getBoundingClientRect(), whole = body.classList.contains('graph-wide');
+  const quiet = body.classList.contains('quiet') || body.classList.contains('chrome-quiet');
+  const root = document.documentElement, reach = (root.classList.contains('desktop-fullscreen') ? 0 : Math.ceil(BUTTONS / zoom)) + 'px';
+  if (root.style.getPropertyValue('--desktop-right') !== reach) root.style.setProperty('--desktop-right', reach);
+  return { barInk: whole ? '' : inkOf(head, quiet ? 0.35 : 0.8), barHeight: at.height ? Math.round((at.top + at.bottom) * zoom) - 1 : 0 };
+}
+
 function reportThemeState() {
   const root = document.documentElement;
   if (!root) return;
@@ -156,7 +193,8 @@ function reportThemeState() {
     // Ignore before style resolution.
   }
 
-  const sig = `${light}|${theme}|${surface}|${ground}|${headBg}`;
+  const bar = barState();
+  const sig = `${light}|${theme}|${surface}|${ground}|${headBg}|${bar.barInk}|${bar.barHeight}`;
   if (sig === lastThemeSignature) return;
   lastThemeSignature = sig;
   ipcRenderer.send('desktop:theme-changed', {
@@ -166,7 +204,16 @@ function reportThemeState() {
     ground,
     headBg,
     headInk,
+    ...bar,
   });
+}
+
+/** A theme's colours are there a moment after its name is. */
+let reportSoon = 0;
+function reportThemeStateAgain() {
+  reportThemeState();
+  clearTimeout(reportSoon);
+  reportSoon = setTimeout(reportThemeState, 400);
 }
 
 // ---------- 3. Studio & editor crash-recovery draft sync (debounce + max-wait throttle) ----------
@@ -663,13 +710,12 @@ window.addEventListener('drop', (e) => {
 });
 
 // ---------- 5. Focus Full Screen & Menu actions ----------
-function applyMacPlatformClass() {
-  if (process.platform !== 'darwin') return;
-  const root = document.documentElement;
-  if (root) root.classList.add('desktop-mac');
+function markPlatform() {
+  const name = { darwin: 'desktop-mac', win32: 'desktop-win' }[process.platform];
+  if (name && document.documentElement) document.documentElement.classList.add(name);
 }
-applyMacPlatformClass();
-window.addEventListener('DOMContentLoaded', applyMacPlatformClass);
+markPlatform();
+window.addEventListener('DOMContentLoaded', markPlatform);
 
 function applyFocusModeClass(active) {
   const root = document.documentElement;
@@ -771,13 +817,15 @@ window.addEventListener('DOMContentLoaded', () => {
   reportThemeState();
   syncTrackedEditor();
 
-  const attrObserver = new MutationObserver(() => {
-    reportThemeState();
-  });
+  const attrObserver = new MutationObserver(reportThemeStateAgain);
   attrObserver.observe(document.documentElement, {
     attributes: true,
-    attributeFilter: ['data-light', 'data-theme', 'data-surface', 'style'],
+    attributeFilter: ['data-light', 'data-theme', 'data-surface', 'style', ...(OWN_EDGE ? ['class', 'data-bar', 'data-lines'] : [])],
   });
+  if (OWN_EDGE && document.body) {
+    new MutationObserver(reportThemeStateAgain).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+    window.addEventListener('resize', reportThemeStateAgain);
+  }
 
   const rootEl = document.body || document.getElementById('main');
   if (rootEl) {

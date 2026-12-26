@@ -6,7 +6,6 @@ import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeTheme, powerMonitor, screen, session, shell } from 'electron';
 import {
   checkPortableFolderAccess,
-  defaultArchiveDir,
   formatStartupError,
   formatWindowTitle,
   inspectArchiveFolder,
@@ -15,6 +14,7 @@ import {
   recordActiveArchive,
   resolveStarterLibraryDir,
   seedStarterBooks,
+  suggestedArchiveDir,
   shouldShowFirstRun,
 } from './archives.mjs';
 import {
@@ -26,7 +26,7 @@ import {
 } from './config.mjs';
 import { extractDocumentPathsFromArgv, importDocumentViaServer, isSupportedDocumentPath } from './file-open.mjs';
 import { resolveAppIconPath } from './icons.mjs';
-import { buildApplicationMenuTemplate, buildContextMenuTemplate } from './menu.mjs';
+import { buildApplicationMenuTemplate, buildContextMenuTemplate, contextMenuForPage } from './menu.mjs';
 import {
   applyQuickNoteShortcutChange,
   computeQuickNoteBounds,
@@ -41,6 +41,7 @@ import {
 import { RecoveryStore } from './recovery.mjs';
 import { getSecureWebPreferences, hardenSession, hardenWebContents } from './security.mjs';
 import { applySpellcheckSettings } from './spelling.mjs';
+import { drawButtons, edgeOptions, OWN_EDGE, TOP_EDGE_CSS } from './top-edge.mjs';
 import { createUpdater, tidyUpdates } from './updates.mjs';
 import { startWelcomeServer } from './welcome-server.mjs';
 import { refreshStableMcpLauncher } from '../server/mcp/external.mjs';
@@ -251,11 +252,13 @@ function getAllowedOrigins() {
 }
 
 function getDefaultDocumentsArchive() {
+  let documents;
   try {
-    return defaultArchiveDir(app.getPath('documents'));
+    documents = app.getPath('documents');
   } catch {
-    return path.join(os.homedir(), 'Documents', 'Alexandria');
+    documents = path.join(os.homedir(), 'Documents');
   }
+  return suggestedArchiveDir(documents);
 }
 
 function getUserDataDir() {
@@ -736,7 +739,7 @@ async function switchToArchive(targetDir, { includeStarterBooks = false, persist
       await saveDesktopConfig(getUserDataDir(), desktopConfig).catch(() => {});
     }
 
-    const title = formatWindowTitle(started.archiveDir, getDefaultDocumentsArchive());
+    const title = formatWindowTitle(started.archiveDir);
 
     if (!mainWindow || mainWindow.isDestroyed()) {
       await createMainWindow(started);
@@ -799,7 +802,7 @@ async function openSetupWindow({ canCancel = false } = {}) {
     minHeight: 480,
     title: canCancel ? 'Switch Archive — Alexandria' : 'Alexandria',
     ...(appIcon ? { icon: appIcon } : {}),
-    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 14 } } : {}),
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 14 } } : edgeOptions({ night: currentLight === 'night' })),
     backgroundColor: currentLight === 'night' ? '#100C0A' : '#F3EDDD',
     show: false,
     webPreferences: getSecureWebPreferences(WELCOME_PRELOAD_PATH),
@@ -1044,6 +1047,9 @@ function applyAndRefreshSpellcheck() {
   });
 }
 
+let spellingMenu = null;
+/** The menu under the right mouse button, where the page draws it (ui/js/right-menu.js). page: the page that said so. */
+const rightMenu = { page: null, id: 0, items: [] };
 function rebuildMenu() {
   if (smokeTest) return;
   const template = buildApplicationMenuTemplate({
@@ -1286,7 +1292,8 @@ function rebuildMenu() {
     },
   });
 
-  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+  spellingMenu = template.find((m) => m.label === 'Edit').submenu.find((m) => m.label === 'Spelling');
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template)); // on Windows it is not seen, and its keys are heard
 }
 
 /** What `flushRendererSaves` came to: words that could not be saved, not only a field that stands open. */
@@ -1384,6 +1391,12 @@ function registerIpcHandlers() {
       properties: ['openDirectory', 'createDirectory'],
     });
     return res.canceled || !res.filePaths.length ? null : res.filePaths[0];
+  });
+
+  ipcMain.handle('desktop:reveal-archive', async (event) => {
+    if (!isMainSender(event) || !started?.archiveDir) return { ok: false };
+    await shell.openPath(started.archiveDir);
+    return { ok: true };
   });
 
   ipcMain.handle('desktop:open-archive-switcher', async (event) => {
@@ -1558,7 +1571,21 @@ function registerIpcHandlers() {
     syncThemeToChrome({ light: payload.light });
     if (setupWindow && !setupWindow.isDestroyed()) {
       setupWindow.setBackgroundColor(payload.light === 'night' ? '#100C0A' : '#F3EDDD');
+      drawButtons(setupWindow, { night: payload.light === 'night' });
+      // Zwischenraum has a dark ground by day too: after that it is looked at what is under them.
+      drawButtons(setupWindow, { night: payload.light === 'night', ink: '' });
     }
+  });
+
+  ipcMain.on('desktop:draws-right-menu', (event) => {
+    if (isMainSender(event)) rightMenu.page = event.sender;
+  });
+  ipcMain.on('desktop:right-menu-chosen', (event, { id, way } = {}) => {
+    if (!isMainSender(event) || id !== rightMenu.id || !Array.isArray(way)) return;
+    let row = { submenu: rightMenu.items };
+    for (const at of way) row = row?.submenu?.[at];
+    if (row?.role) event.sender[row.role]?.();
+    else row?.click?.();
   });
 
   ipcMain.on('desktop:theme-changed', (event, payload) => {
@@ -1571,6 +1598,7 @@ function registerIpcHandlers() {
       currentTheme = payload.theme;
     }
     syncThemeToChrome({ light: payload.light, ground: payload.ground });
+    drawButtons(mainWindow, { night: payload.light === 'night', ink: payload.barInk, height: payload.barHeight });
   });
 
   ipcMain.on('desktop:has-recovery-draft-sync', (event, draftKey) => {
@@ -1674,9 +1702,9 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
     height: resolvedBounds.height,
     minWidth: MIN_WINDOW_WIDTH,
     minHeight: MIN_WINDOW_HEIGHT,
-    title: formatWindowTitle(serverInfo.archiveDir, getDefaultDocumentsArchive()),
+    title: formatWindowTitle(serverInfo.archiveDir),
     ...(appIcon ? { icon: appIcon } : {}),
-    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 20, y: 26 } } : {}),
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 20, y: 26 } } : edgeOptions({ night: nativeTheme.shouldUseDarkColors, height: 63 })),
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#171614' : '#efece4',
     show: false,
     webPreferences: getSecureWebPreferences(PRELOAD_PATH),
@@ -1687,6 +1715,10 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
     void win.webContents.insertCSS(FOCUS_MODE_CSS).catch(() => {});
     if (process.platform === 'darwin') {
       void win.webContents.insertCSS(MAC_CHROME_CSS).catch(() => {});
+      sendMenuAction({ action: 'fullscreen-changed', active: win.isFullScreen() });
+    }
+    if (OWN_EDGE) {
+      void win.webContents.insertCSS(TOP_EDGE_CSS).catch(() => {});
       sendMenuAction({ action: 'fullscreen-changed', active: win.isFullScreen() });
     }
     if (focusMode) {
@@ -1740,13 +1772,18 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
   });
 
   // Right-click spelling suggestions + edit context menu.
+  win.webContents.on('did-navigate', () => { rightMenu.page = null; });
   win.webContents.on('context-menu', (_event, params) => {
     const items = buildContextMenuTemplate(params, {
+      spelling: OWN_EDGE ? spellingMenu : null, // where there is no row of menus, it is found here
       replaceMisspelling: (word) => win.webContents.replaceMisspelling(word),
       addToDictionary: (word) => win.webContents.session.addWordToSpellCheckerDictionary(word),
     });
     if (!items.length) return;
-    Menu.buildFromTemplate(items).popup({ window: win });
+    const drawn = rightMenu.page === win.webContents ? contextMenuForPage(items, params) : [];
+    if (!drawn.length) { if (rightMenu.page !== win.webContents) Menu.buildFromTemplate(items).popup({ window: win }); return; }
+    rightMenu.items = items;
+    win.webContents.send('desktop:right-menu', { id: ++rightMenu.id, x: params.x, y: params.y, items: drawn });
   });
 
   // Resume quick-note global shortcut if window loses focus while Settings -> Keys was listening.

@@ -1,5 +1,5 @@
 // The Studio in the running app, as a writer uses it: a manuscript begun and written, its chapters moved, words found and changed.
-// What stands beside the page is in ui-studio-c.mjs, more of the contents and panels in -b.
+// What stands beside the page is in ui-studio-c.mjs and -d, more of the contents and panels in -b.
 import fs from 'node:fs';
 import { equal, ok } from './helpers/studio.mjs';
 import { studioSuite } from './helpers/studio-app.mjs';
