@@ -21,7 +21,7 @@ let srv, browser;
 try {
   [srv, browser] = await Promise.all([startRealServer(), launchBrowser()]);
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }); await authenticateContext(context, srv);
-  const page = await context.newPage(); page.on('pageerror', (e) => errors.push(e.message)); await page.goto(srv.baseUrl + '/ui/icon.png');
+  const page = await context.newPage(); page.setDefaultTimeout(8000); page.on('pageerror', (e) => errors.push(e.message)); await page.goto(srv.baseUrl + '/ui/icon.png');
   const root = path.join(srv.archiveDir, 'memory', 'notes'), words = 'Heard\n\n![[quiet.wav]]\n\n![[ball.webm]]\n'; fs.mkdirSync(root, { recursive: true });
   fs.writeFileSync(path.join(root, 'ball.webm'), Buffer.from(await filmed(page), 'base64')); fs.writeFileSync(path.join(root, 'quiet.wav'), silence()); fs.writeFileSync(path.join(root, 'Played.md'), words);
   await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Played.md`);
