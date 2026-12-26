@@ -11,7 +11,7 @@ import { parseFrontMatter, parseMarkdown, normalizeHeading, slugifyHeading, extr
 import { safePath } from './safe-names.mjs';
 import { farFrom, nameWords } from './near.mjs';
 import { noticeRenames } from './renamed-outside.mjs';
-import { watchTree } from '../watch-tree.mjs';
+import { watchFolder, watchTree } from '../watch-tree.mjs';
 import { wordCount } from '../fs-atomic.mjs';
 import { detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
 import { copyOfNote } from '../sync/pages.mjs';
@@ -442,9 +442,17 @@ function awaitNotesRoot(archiveDir, key, entry) {
     if (entry.watcher) triggerWatcherSync(archiveDir, key, entry); // what came with it
   };
   try {
-    const w = (entry.awaited = fs.watch(above, { persistent: false }, look));
+    const w = (entry.awaited = watchFolder(above, { persistent: false }, look));
     w.unref?.();
-    w.on('error', done);
+    w.on('error', () => {
+      done();
+      // That folder went too: the next one above it is watched.
+      setTimeout(() => {
+        if (dbCache.get(key) !== entry) return;
+        attachNotesWatcher(archiveDir, entry);
+        if (entry.watcher) triggerWatcherSync(archiveDir, key, entry);
+      }, 500).unref();
+    });
     if (fs.existsSync(root)) look(); // it came while we began
   } catch {
     // Non-fatal: the next look at the notes finds them
@@ -478,7 +486,7 @@ function attachNotesWatcher(archiveDir, entry) {
       watcher = watchTree(root, onWatchEvent, { skip: (rel) => path.basename(rel).startsWith('.') });
     } catch (err) {
       if (err && (err.code === 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM' || err.code === 'ENOSYS')) {
-        watcher = fs.watch(root, { recursive: false, persistent: false }, onWatchEvent);
+        watcher = watchFolder(root, { recursive: false, persistent: false }, onWatchEvent);
       } else {
         throw err;
       }

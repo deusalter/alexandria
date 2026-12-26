@@ -19,7 +19,7 @@ const seen = (p) => p.evaluate(() => {
   return { lines: lines.map((l) => ({ ...l, reach: [-.4, -.2, 0, .2, .4].map((d) => reach(l.y + d)).sort((a, b) => Math.abs(a - l.long) - Math.abs(b - l.long))[0] })), between: lines.slice(1).map((l, i) => { let least = 1e9; for (let y = lines[i].y; y <= l.y; y += .1) least = Math.min(least, reach(y)); return least; }), islands: lands.length,
     wet: [...document.querySelectorAll('.fe-year')].filter((n) => { const b = box(n); return lands.some((l) => { const c = l.closest('svg').getAttribute('y') * 1 + box(document.querySelector('.fs-days')).top, h = l.closest('svg').height.baseVal.value; return c < b.bottom - .5 && c + h > b.top + .5; }); }).length, words: document.querySelector('.fs-days').textContent, hidden: document.querySelector('.fs-days').getAttribute('aria-hidden') };
 });
-const drawn = (p, n) => p.waitForFunction((n) => document.querySelectorAll('.fe i').length === n && document.querySelectorAll('.fs-days').length === 1, n);
+const drawn = (p, n) => p.waitForFunction((n) => document.querySelectorAll('.fe i').length === n && document.querySelectorAll('.fs-days').length === 1, n).catch(async () => { throw new Error(`${n} lines never come: ${await p.evaluate(() => [document.querySelectorAll('.fe i').length, 'lines,', document.querySelectorAll('.fs-days').length, 'drawings; the keyboard is at', document.activeElement.outerHTML.slice(0, 160), ' ', document.querySelector('.db')?.innerText.slice(0, 400)].join(' '))}`); });
 
 await runner.check('the land reaches to the end of every line, with a bay where days without a word lie between', async () => {
   const p = await open('day'); await drawn(p, 5); const s = await seen(p); ok(s.islands === 2, 'an island for each month: ' + s.islands); ok(s.wet === 0 && !s.words && s.hidden === 'true', 'names lie clear of the sea, and none is added');
@@ -32,7 +32,7 @@ await runner.check('the first words of today make a new island, and more words m
 });
 await runner.check('an earlier day that is emptied takes its own land away and leaves the bays of the others', async () => {
   const p = await open('day'); await drawn(p, 6); const bays = () => p.evaluate(() => [...document.querySelectorAll('.fs-days .land')].reduce((n, l) => n + l.getAttribute('d').match(/C/g).length, 0)), was = await bays();
-  const day = p.locator('.db-day[data-date="2025-03-02"]'); await day.locator('.db-text').first().click(); await p.keyboard.press('Control+a'); await p.keyboard.press('Delete'); await drawn(p, 5); await p.waitForTimeout(300); const now = await bays(); ok(was - now === 2, `only the two sides of its own island go: ${was}, then ${now}`);
+  const day = p.locator('.db-day[data-date="2025-03-02"]'); await day.locator('.db-text').first().click(); await day.locator('.md-edit:focus').waitFor(); await p.keyboard.press('Control+a'); await p.keyboard.press('Delete'); await drawn(p, 5); await p.waitForTimeout(300); const now = await bays(); ok(was - now === 2, `only the two sides of its own island go: ${was}, then ${now}`);
   await p.keyboard.type('The tide went out. The tide went out. The tide went out. The tide went out. The tide went out.'); await drawn(p, 6); await p.waitForTimeout(300); ok(await bays() === was, 'as it was');
 });
 await runner.check('scrolling draws nothing, and in another theme the lines are as they were', async () => {
