@@ -28,10 +28,22 @@ export const nameOf = (meta, c) => (typeof c.own === 'string' && c.own ? c.own :
 export const namesOf = (meta, c) => [nameOf(meta, c) || nameOfFile(c.file, c.n), ...(Array.isArray(c.also) ? c.also.filter((x) => typeof x === 'string') : [])];
 /** How a list writes that the chapter `n` has this name. */
 export const goesBy = (meta, name, n) => (meta?.ownNames || name !== formatChapterKey(Number(n)) ? { own: name } : {});
-/** The chapters that leave a list keep their names in it, for Undo brings them back by their numbers. */
+/**
+ * Undo, and a version that the page brings back, bring a chapter that is not listed by its number, which another one may have had
+ * too. So the list keeps in `had`, for each number, the names and the words of those that left it or are about to come: `gone` is `[{ n, own, rev }]`.
+ */
 export const leaving = (meta, gone) => {
-  const names = gone.map((c) => [formatChapterKey(Number(c.n)), nameOf(meta, c)]).filter(([nn, name]) => name && name !== nn);
-  return names.length ? { had: { ...meta.had, ...Object.fromEntries(names) } } : {};
+  const had = { ...meta.had };
+  for (const { n, own, rev } of gone) {
+    const nn = formatChapterKey(Number(n));
+    if (own && rev && (meta.ownNames || had[nn] || own !== nn)) had[nn] = [...(had[nn] || []).filter((x) => x.own !== own || x.rev !== rev), { own, rev }].slice(-8);
+  }
+  return Object.keys(had).length ? { had } : {};
+};
+/** The name of the chapter that comes back as `n` with these words: null when nobody can say. */
+export const nameOfGone = (meta, n, rev) => {
+  const nn = formatChapterKey(Number(n)), its = meta.had?.[nn], names = [...new Set((Array.isArray(its) ? its : []).filter((x) => x.rev === rev).map((x) => x.own))];
+  return names.length === 1 ? names[0] : its || meta.ownNames ? null : nn;
 };
 /** The same list with the name of every chapter written down. */
 export const withNames = (meta) => ({ ...meta, ownNames: true, chapters: (meta.chapters || []).map((c) => (c && nameOf(meta, c) ? { ...c, own: nameOf(meta, c) } : c)) });

@@ -488,12 +488,36 @@ export async function openChapters(archiveDir, msId, names) {
 export async function wordsKept(archiveDir, msId) {
   const draft = (await readPrivacyDoc(archiveDir)).shown?.get(msId.toLowerCase());
   if (!draft) return null;
-  const linesOf = (text) => text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length >= 12 && !/^#{1,6}\s/.test(l)), kept = new Set();
+  const kept = [];
   for (const r of draft.rows) {
-    if (r.file && !draft.open.has(r.ref)) for (const l of linesOf(await fs.readFile(safeResolve(archiveDir, 'manuscripts', msId, r.file), 'utf8').catch(() => ''))) kept.add(l);
+    if (r.file && !draft.open.has(r.ref)) kept.push(await fs.readFile(safeResolve(archiveDir, 'manuscripts', msId, r.file), 'utf8').catch(() => ''));
   }
-  return (text, now = '') => { const there = new Set(linesOf(now)); return linesOf(text || '').some((l) => kept.has(l) && !there.has(l)); };
+  return sharesWith(kept);
 }
+/** Whether a text has a line, or a part of one, that stands in one of `kept`, and that `now` does not have. */
+export function sharesWith(kept) {
+  const linesOf = (text) => text.split(/\r?\n/).map(plain).filter((l) => l.length >= 12 && !/^#{1,6}\s/.test(l));
+  const lines = new Set(kept.flatMap(linesOf)), whole = kept.map(plain);
+  return (text, now = '') => {
+    const there = plain(now), all = plain(text || '');
+    return linesOf(text || '').some((l) => !there.includes(l) && whole.some((x) => x.includes(l))) || [...lines].some((l) => all.includes(l) && !there.includes(l));
+  };
+}
+const plain = (text) => text.replace(/\s+/g, ' ').trim();
+
+/**
+ * Of chapters that are saved at once, `[{ n, before, after }]`: the numbers of those that get words, few or many, which a closed one
+ * loses in the same save, as when it is divided or joined to another.
+ */
+export async function wordsGoTo(archiveDir, msId, changes) {
+  const draft = (await readPrivacyDoc(archiveDir)).shown?.get(msId.toLowerCase());
+  const isOpen = ({ n }) => draft.open.has(`${msId}/${String(n).padStart(2, '0')}`), isThere = ({ n }) => draft.rows.some((r) => r.ref === `${msId}/${String(n).padStart(2, '0')}`);
+  const lost = draft ? changes.filter((c) => isThere(c) && !isOpen(c)).map((c) => [plain(c.before), plain(c.after)]) : [];
+  if (!lost.length) return [];
+  const goes = (l, was) => /[\p{L}\p{N}]/u.test(l) && !was.includes(l) && lost.some(([before, after]) => before.includes(l) && !after.includes(l));
+  return changes.filter((c) => (isOpen(c) || !isThere(c)) && c.after.split(/\r?\n/).map(plain).some((l) => goes(l, plain(c.before)))).map((c) => c.n);
+}
+
 
 /**
  * Before words from an earlier day, a version or the trash come into chapters: `words` is `[{ names, now, label, text }]`, the names of the chapter

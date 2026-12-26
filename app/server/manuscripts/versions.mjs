@@ -9,7 +9,7 @@ import {
 } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
 import { closeAsThen } from '../notes/privacy.mjs';
-import { goesBy, nameOf, nameOfFile, namesOf } from './chapter-names.mjs';
+import { goesBy, leaving, nameOf, nameOfFile, namesOf } from './chapter-names.mjs';
 import { takenAway } from '../written-over.mjs';
 import {
   assertManuscriptId,
@@ -405,7 +405,12 @@ export async function createNamedVersion(archiveDir, msId, body = {}, options = 
       throw httpError(404, 'Manuscript not found.');
     }
     // The page is about to bring back words of that version, all of them or those of chapter `n`.
-    if (body?.before) await closeAsIn(archiveDir, msId, await loadVersionFull(archiveDir, msId, body.before), body.n);
+    if (body?.before) {
+      const loaded = await loadVersionFull(archiveDir, msId, body.before), listed = new Set((meta.chapters || []).map((c) => Number(c?.n)));
+      await closeAsIn(archiveDir, msId, loaded, body.n);
+      const { had } = leaving(meta, loaded.entries.filter((e) => !listed.has(Number(e.n))).map((e) => ({ n: e.n, own: namesOf(loaded.record, e)[0], rev: hashBytes(loaded.buffersByN.get(Number(e.n))) })));
+      if (had && JSON.stringify(had) !== JSON.stringify(meta.had)) await atomicWriteJson(manuscriptMetaPath(archiveDir, msId), { ...meta, had });
+    }
     const version = await createVersionSnapshot(archiveDir, msId, {
       meta,
       name: rawName,

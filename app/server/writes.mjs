@@ -29,7 +29,7 @@ import { isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { bringingBack, removedMarkName } from './sync/removed.mjs';
 import { isKeptFromObsidian } from './sync/pages.mjs';
 import { wordsIn } from '../ui/studio/count.js';
-import { goesBy, nameOfFile, newName } from './manuscripts/chapter-names.mjs';
+import { goesBy, nameOfFile, nameOfGone, newName } from './manuscripts/chapter-names.mjs';
 import { getExclusions, matchExclusion, takenEntryIds } from './memory/privacy.mjs';
 import { openChapters, wordsKept } from './notes/privacy.mjs';
 import { areDeeds, laid } from '../ui/js/laid.js';
@@ -915,7 +915,7 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
     // One that is made here is open to agents, unless its words are of a chapter that is not (`manuscripts/chapter-names.mjs`).
     const isMade = !existing && !existingFile && !meta.had?.[nn] && chNum > lastNumberIn(meta);
     const mayBeRead = isMade && !(await wordsKept(archiveDir, msId))?.(body.text);
-    const ownName = existing ? null : existingFile ? nameOfFile(existingFile, currentRevision) : meta.had?.[nn] || (meta.ownNames || (isMade && !mayBeRead) ? newName() : nn);
+    const ownName = existing ? null : existingFile ? nameOfFile(existingFile, currentRevision) : isMade ? (mayBeRead && !meta.ownNames ? nn : newName()) : nameOfGone(meta, chNum, newRevision) || newName();
     const chapterEntry = {
       ...(existing || {}),
       id: chId,

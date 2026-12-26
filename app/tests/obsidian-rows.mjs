@@ -33,7 +33,7 @@ async function row(seed) {
   const chance = chanceOf(seed), own = path.join(root, `a${seed}`), vault = path.join(root, `v${seed}`), done = [];
   await fsp.mkdir(own);
   await fsp.mkdir(path.join(vault, 'Novel', 'Secret'), { recursive: true });
-  const mcp = createMcpDispatcher({ archiveDir: own, agent: 'claude' }), hidden = new Set(), days = [], versions = [], gone = [];
+  const mcp = createMcpDispatcher({ archiveDir: own, agent: 'claude' }), hidden = new Set(), days = [], versions = [], gone = [], opened = new Set(); // by you, whatever the vault says
   let count = 0;
   const at = (f) => path.join(vault, ...f.split('/'));
   const words = (isPrivate, long = '') => { const mark = `mark${seed}x${++count}x`; if (isPrivate) hidden.add(mark); return `The lantern of ${mark} was lit again that night.\n\n${long}`; };
@@ -48,7 +48,10 @@ async function row(seed) {
     return f;
   };
   const folders = [{ path: '', action: 'notes' }, { path: 'Novel', action: 'manuscript', allowAgents: true }, { path: 'Novel/Secret', allowAgents: false }];
-  const move = async () => assert.deepEqual((await importObsidianVault(own, { vaultPath: vault, folders })).errors, []);
+  const move = async () => {
+    for (const f of await files()) if (f.includes('Secret')) for (const m of marksIn(await fsp.readFile(at(f), 'utf8'))) if (!opened.has(m)) hidden.add(m);
+    assert.deepEqual((await importObsidianVault(own, { vaultPath: vault, folders })).errors, []);
+  };
   const draft = () => getDraft(own, ID);
   const nn = (c) => String(c.n).padStart(2, '0');
   /** Saves the draft as the Studio does: `chapters` in this order, with `texts` for some. */
@@ -88,6 +91,25 @@ async function row(seed) {
       await save(d, [...all, { n: d.nextN, title: c.title }], { [nn(c)]: parts.slice(1).join('\n\n'), [String(d.nextN).padStart(2, '0')]: parts[0] });
       return c.file;
     },
+    async 'divide within'() {
+      const { d, all, c } = await one(), text = d.texts[nn(c)].text, at = text.indexOf('mark') < 0 ? -1 : text.lastIndexOf('mark') - chance.of([0, 5, 9]);
+      if (at < 1) return;
+      await save(d, [...all, { n: d.nextN, title: c.title }], { [nn(c)]: text.slice(0, at), [String(d.nextN).padStart(2, '0')]: text.slice(at) });
+      return c.file;
+    },
+    async join() {
+      const { d, all, c } = await one(), to = all[all.indexOf(c) - 1];
+      if (!to) return;
+      const both = [to, c].map((x) => d.texts[nn(x)].text);
+      await save(d, all.filter((x) => x !== c), { [nn(to)]: both.join('\n\n') });
+      return `${c.file} to ${to.file}`;
+    },
+    async 'into the private folder'() {
+      const f = chance.of((await files()).filter((x) => !x.includes('Secret'))), to = f?.replace('Novel/', 'Novel/Secret/');
+      if (!f || (await files()).includes(to)) return;
+      await fsp.rename(at(f), at(to));
+      return f;
+    },
     async 'write one'() { const { d } = await one(); await saveManuscriptChapter(own, ID, d.nextN, { text: words(false), title: chance.of(TITLES) }); },
     async 'keep a day'() { days.push((await captureArchiveSnapshot(own, { name: `day ${days.length}`, now: Date.now() })).id); return days.length - 1; },
     async 'bring a day back'() {
@@ -117,14 +139,14 @@ async function row(seed) {
       await keepNumbersFor(own, c.id);
       const d = await draft(), of = (x) => marksIn(d.texts[nn(x)].text), shut = [c]; // and whatever has some of its words
       for (const x of shut) for (const y of d.manuscript.chapters) if (!shut.some((z) => z.n === y.n) && of(y).some((m) => of(x).includes(m))) shut.push(y);
-      for (const x of shut) { await setExclusion(own, x.id, true, { label: x.title }); for (const m of of(x)) hidden.add(m); }
+      for (const x of shut) { await setExclusion(own, x.id, true, { label: x.title }); for (const m of of(x)) { hidden.add(m); opened.delete(m); } }
       return shut.map((x) => x.id).join(' ');
     },
     async open() {
       const { c } = await one();
       await keepNumbersFor(own, c.id);
       await setExclusion(own, c.id, false);
-      for (const m of marksIn((await draft()).texts[nn(c)].text)) hidden.delete(m);
+      for (const m of marksIn((await draft()).texts[nn(c)].text)) { hidden.delete(m); opened.add(m); }
       return c.id;
     },
     async 'a version back, by the page'() {
@@ -161,7 +183,7 @@ async function row(seed) {
       done.push(thing);
       const said = await things[thing]();
       done[done.length - 1] = `${thing}${said === undefined ? '' : ` (${said})`}`;
-      if (rows === 1) console.log(done.at(-1), (await fsp.readdir(path.join(own, 'manuscripts', ID))).filter((f) => f.endsWith('.md')).join(' '));
+      if (rows === 1) console.log(done.at(-1), '|', [...hidden].map((m) => m.split('x')[1]).join(' '), '|', (await draft()).manuscript.chapters.map((c) => `${c.n} ${c.own}`).join(', '), JSON.stringify(JSON.parse(await fsp.readFile(path.join(own, 'privacy', 'exclusions.json'), 'utf8')), ['items', 'own', 'open', ID]), (await fsp.readdir(path.join(own, 'manuscripts', ID))).filter((f) => f.endsWith('.md')).join(' '));
       await look();
     }
     return null;

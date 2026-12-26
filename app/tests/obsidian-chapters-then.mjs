@@ -326,6 +326,28 @@ try {
     }
   });
 
+  await check('a chapter divided within a line, or joined to the one before it', async () => {
+    const save = async (a, change) => { const d = await getDraft(a.own, ID), { order, texts } = change(d); await saveDraft(a.own, ID, { base: Object.fromEntries(Object.entries(d.texts).map(([n, t]) => [n, t.rev])), order: order.map(({ n, title }) => ({ n, title })), texts }); };
+    for (const text of ['The words that are Kept, every one of them.\n', 'Kept\nso\n']) {
+      const a = await begin(`within ${text.length}`, TWO);
+      await save(a, (d) => ({ order: d.manuscript.chapters, texts: { '02': text } }));
+      const at = text.length > 10 ? text.indexOf('Kept') : 0;
+      await save(a, (d) => ({ order: [...d.manuscript.chapters, { n: d.nextN, title: 'Half' }], texts: { '02': text.slice(0, at), [String(d.nextN).padStart(2, '0')]: text.slice(at) } }));
+      assert.deepEqual([await a.read(), await a.may()], [[], { ...THEN, Half: 'closed' }]);
+    }
+    const a = await begin('joined', TWO);
+    await save(a, (d) => ({ order: d.manuscript.chapters.filter((c) => c.title !== 'Old'), texts: { '01': `${d.texts['01'].text}\n${d.texts['02'].text}` } }));
+    assert.deepEqual([await a.read(), await a.may()], [[], { Public: 'closed' }]);
+  });
+
+  await check('a chapter that goes into the other folder in the vault', async () => {
+    const a = await begin('other folder', ['Novel/01 One.md', ...TWO]);
+    await a.rename('Novel/02 Public.md', 'Novel/Secret/02 Public.md');
+    await a.move();
+    const rules = await a.byId('file');
+    assert.deepEqual(Object.values(rules).sort(), ['closed', 'closed', 'closed', 'open'], JSON.stringify(rules));
+  });
+
   await check('an archive from before chapters had names of their own', async () => {
     const a = await begin('before', TWO), { ownNames: _, ...meta } = await a.meta(), rules = path.join(a.own, 'privacy', 'exclusions.json');
     await fsp.writeFile(a.file, JSON.stringify({ ...meta, chapters: meta.chapters.map(({ own: __, ...c }) => c) }));

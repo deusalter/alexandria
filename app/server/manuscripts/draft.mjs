@@ -48,9 +48,9 @@ import {
 } from './trash.mjs';
 import { isDay, noteWriting, readCame } from './days.mjs';
 import { wordsIn } from '../../ui/studio/count.js';
-import { openChapters, wordsKept } from '../notes/privacy.mjs';
+import { chaptersCame, openChapters, wordsGoTo, wordsKept } from '../notes/privacy.mjs';
 import { copyOfChapter, isKeptFromObsidian } from '../sync/pages.mjs';
-import { goesBy, leaving, nameOfFile, namesOf, newName } from './chapter-names.mjs';
+import { goesBy, leaving, nameOf, nameOfFile, nameOfGone, namesOf, newName } from './chapter-names.mjs';
 import {
   closeAsIn,
   createVersionSnapshot,
@@ -868,6 +868,10 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
 
     // 4. Write new/updated/renamed/restored chapter files atomically BEFORE writing manuscript.json.
     const nextChapters = [], opened = []; // the names of the chapters that are made here
+    // Words of a chapter that agents may not read close the one they go to, before they are there.
+    const goTo = await wordsGoTo(archiveDir, msId, written);
+    const getting = goTo.filter((n) => existingByN.has(n)).map((n) => ({ ref: formatChapterId(msId, n), own: namesOf(meta, existingByN.get(n))[0], label: existingByN.get(n).title, closed: true }));
+    if (getting.length) await chaptersCame(archiveDir, msId, getting);
     const nextFree = await computeNextN(archiveDir, msId, meta, [], dirEntries);
     const isPrivate = chapterItems.some(({ n }) => !existingByN.has(n) && textsByN.get(n)) ? await wordsKept(archiveDir, msId) : null;
     const revs = {};
@@ -1013,9 +1017,9 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
 
       let named = null;
       if (!existing) {
-        const nameThen = unlisted ? nameOfFile(unlisted.file, unlisted.rev) : meta.had?.[nn] || null;
-        const isMade = !nameThen && n >= nextFree, mayBeRead = !isPrivate?.(textsByN.get(n));
-        const name = (unlisted || mayBeRead) && nameThen ? nameThen : meta.ownNames || !mayBeRead ? newName() : nn;
+        const nameThen = unlisted ? nameOfFile(unlisted.file, unlisted.rev) : n < nextFree || meta.had?.[nn] ? nameOfGone(meta, n, chRev) : null;
+        const isMade = !unlisted && !meta.had?.[nn] && n >= nextFree, mayBeRead = !goTo.includes(n) && !isPrivate?.(textsByN.get(n));
+        const name = ((unlisted || mayBeRead) && nameThen) || (isMade && mayBeRead && !meta.ownNames ? nn : newName());
         if (isMade && mayBeRead) opened.push(name);
         named = goesBy(meta, name, n);
       }
@@ -1073,7 +1077,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
       dayTarget: typeof meta.dayTarget === 'number' && Number.isFinite(meta.dayTarget) ? meta.dayTarget : null,
       parts,
       nextN,
-      ...leaving(meta, removedDeclared),
+      ...leaving(meta, removedDeclared.map((c) => ({ n: c.n, own: nameOf(meta, c), rev: diskReadsByN.get(Number(c.n))?.rev }))),
       chapters: nextChapters,
     };
     delete updatedMeta.order;
@@ -1427,7 +1431,7 @@ export async function restoreVersion(archiveDir, msId, versionId, body = {}, opt
       await atomicWriteJson(metaPath, updatedMeta);
     } else {
       // Whole-manuscript restore
-      const versionNs = new Set(loaded.entries.map((e) => Number(e.n)));
+      const versionNs = new Set(loaded.entries.map((e) => Number(e.n))), left = [];
 
       // Record any currently active chapter absent from the restored version to move to `.trash/` after manuscript.json.
       for (const ch of existingChapters) {
@@ -1436,6 +1440,7 @@ export async function restoreVersion(archiveDir, msId, versionId, body = {}, opt
         if (versionNs.has(n)) continue;
         const read = await readChapterBytes(msDir, ch, null, existingChapters);
         written.push({ n, before: read.text, after: '' });
+        left.push({ n, own: nameOf(meta, ch), rev: read.rev });
         if (read.exists && read.file) {
           filesToTrashAfterMeta.push(read.file);
         }
@@ -1515,7 +1520,7 @@ export async function restoreVersion(archiveDir, msId, versionId, body = {}, opt
         words: yours.reduce((sum, c) => sum + c.words, totalWords),
         parts: restoredParts,
         nextN,
-        ...leaving(meta, existingChapters.filter((c) => c && !versionNs.has(Number(c.n)))),
+        ...leaving(meta, left),
         chapters: [...nextChapters, ...yours],
       };
       delete updatedMeta.order;

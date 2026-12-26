@@ -22,7 +22,7 @@ import { parseMarkdown } from './markdown.mjs';
 import { notesRootDir, syncNoteIndex } from './index-db.mjs';
 import { filesOf } from './moved-outside.mjs';
 import { withTemplateLock } from './templates.mjs';
-import { agentAccess, chaptersCame, closeDrafts, closeNotesToCome, openDrafts, wordsKept, readPrivacyDoc, setFoldersAgentAccess, setEntityAgentAccess } from './privacy.mjs';
+import { agentAccess, chaptersCame, closeDrafts, closeNotesToCome, openDrafts, sharesWith, wordsKept, readPrivacyDoc, setFoldersAgentAccess, setEntityAgentAccess } from './privacy.mjs';
 import { daysHere } from './days-here.mjs';
 import { wordsIn } from '../../ui/studio/count.js';
 import { copyOfChapter, copyOfNote, besideWhichKept, idsOfEntries, isKeptFromObsidian, keptBeside } from '../sync/pages.mjs';
@@ -2018,6 +2018,16 @@ export async function importObsidianVault(
         if (owner) {
           vaultChapterRelByEntry.set(preservedObj, { relPath: owner.relPath, manifestRecord: owner.rec });
         }
+      }
+
+      // A chapter that you put into a folder that agents may not read comes from there as a new one. What came of it here
+      // before, also when it was divided since, is closed with it.
+      if (grp.allowAgents && grp.closed.size > 0) {
+        const there = new Set(readChapters.map((ch) => ch.relPath)), nameIn = (rel) => path.posix.basename(rel).toLowerCase();
+        const left = Object.entries(vaultEntry.files).filter(([rel, r]) => r?.manuscriptId === msId && !there.has(rel));
+        const moved = readChapters.filter((ch) => grp.closed.has(ch.file) && left.some(([rel, r]) => r.sourceSha256 === ch.srcHash || nameIn(rel) === nameIn(ch.relPath)));
+        const isOfThem = sharesWith(moved.map((ch) => ch.buf.toString('utf8')));
+        if (moved.length) for (const c of chapterMetaEntries) if (isOfThem(await fsp.readFile(safeResolve(msDir, c.file), 'utf8').catch(() => ''))) toClose.add(c);
       }
 
       // N1: keep `n`, `id` (`<msId>/<nn>`), and the leading `<nn>-` filename prefix strictly aligned
