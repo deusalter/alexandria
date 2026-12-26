@@ -5,7 +5,7 @@ import path from 'node:path';
 import { loadArchive } from '../archive.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
 import { todayIso } from '../fs-atomic.mjs';
-import { buildCandidateBetween, buildCandidatesBetween, generateCandidates, isStrongLocalCandidate } from './candidates.mjs';
+import { DAYS, buildCandidateBetween, buildCandidatesBetween, generateCandidates, isStrongLocalCandidate } from './candidates.mjs';
 import {
   areTwoNotesDirectlyLinkedSync,
   isLinkedNoteFolderRef,
@@ -115,7 +115,7 @@ export function isBroadContainerRef(ref) {
   if (typeof ref !== 'string') return false;
   const r = ref.trim();
   if (r.startsWith('w-')) return true;
-  if (r.startsWith('note-folder:')) return true;
+  if (r === DAYS || r.startsWith('note-folder:')) return true;
   if (r.startsWith('ms-') && !r.includes('/')) return true;
   if (r.startsWith('t-') && !r.includes(':') && !r.includes('#')) return true;
   return false;
