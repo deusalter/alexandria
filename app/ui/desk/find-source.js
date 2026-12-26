@@ -8,7 +8,7 @@ const lastName = (a) => a.trim().split(/\s+/).at(-1) || '';
 // sources: [{ key, author, year, title, workId }], works: the Library's. -> rows ready to be searched
 export function rowsFrom(sources, works = []) {
   const have = new Set(sources.map((s) => s.workId).filter(Boolean));
-  const own = sources.map((s) => ({ key: s.key || s.id, id: s.id || s.key, author: s.author || '', year: String(s.year || ''), title: s.title || '', type: s.type, workId: s.workId || null }));
+  const own = sources.map((s) => ({ key: s.key || s.id, id: s.id || s.key, author: s.author || '', year: String(s.year || ''), title: s.title || '', type: s.type, workId: s.workId || null, file: !!s.file }));
   const books = works.filter((w) => !have.has(w.id)).map((w) => ({ key: null, id: null, author: w.author || '', year: w.yearLabel || (w.year ? String(w.year) : ''), title: w.title || '', workId: w.id }));
   return [...own, ...books].map((r) => ({ ...r, names: (r.key ? r.author.split(',').map(lastName) : peopleIn(r.author).map(familyOf)).map(fold), words: [...wordsOf(r.author), ...wordsOf(r.title), ...wordsOf(r.year), ...wordsOf(r.key)] }));
 }

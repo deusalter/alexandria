@@ -88,7 +88,7 @@ const context = shell => ({
   opens: (P, what) => { if (state.route.surface === 'studio') drawOpeningAt(P, what); },
   near: READY,
   agents: { ids: AGENTS, nameOf: agentName, hear: askServer },
-  desk: room => (deskNow = makeDesk({ ...room, A, api, go, store, toast, hear: askServer, gloss: agentGloss, agentName, agents: AGENTS, agentsHere, slot, coming, scale: () => scale * textZoom() })),
+  desk: room => (deskNow = makeDesk({ ...room, A, api, go, store, arrived: () => refresh(), toast, hear: askServer, gloss: agentGloss, agentName, agents: AGENTS, agentsHere, slot, coming, scale: () => scale * textZoom() })),
   ask: () => openAsk(),
   everywhere: words => searchFor(true, false, words),
   letGo: closeAsk,
