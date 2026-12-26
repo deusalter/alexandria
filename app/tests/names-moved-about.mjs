@@ -212,6 +212,25 @@ try {
     await fs.rename(at('Open'), at('../../before')); await fs.rename(at('../../away'), at('Open'));
     assert.deepEqual(await may(), [false, true], 'In its place');
   });
+  await check('two that change places while they are looked at are as they are after it', async () => {
+    const dir = path.join(tmp, 'meanwhile'), at = (rel) => path.join(dir, 'memory', 'notes', rel), { stat } = fs;
+    for (const folder of [at(''), path.join(dir, 'privacy')]) await fs.mkdir(folder, { recursive: true });
+    await fs.writeFile(path.join(dir, 'privacy', 'exclusions.json'), JSON.stringify({ version: 1, items: [{ ref: 'note:Harbour.md', kind: 'item', label: '', added: '2026-05-01' }], allow: [] }));
+    for (const [rel, word] of [['Harbour.md', 'agate'], ['Sail.md', 'topaz'], ['Plan.md', 'onyx']]) await fs.writeFile(at(rel), long(word));
+    await learnNoteRules(dir);
+    // One is on its way when the names are read, and both are there when the first of them is looked at.
+    await fs.rename(at('Harbour.md'), at('z.tmp'));
+    let looked = false;
+    fs.stat = async (file, ...rest) => {
+      if (!looked && path.resolve(String(file)) === path.resolve(at('Sail.md'))) { looked = true; await fs.rename(at('Sail.md'), at('Harbour.md')); await fs.rename(at('z.tmp'), at('Sail.md')); }
+      return stat(file, ...rest);
+    };
+    try { await learnNoteRules(dir); } finally { fs.stat = stat; }
+    assert.ok(looked);
+    await learnNoteRules(dir);
+    const access = agentAccess(await readPrivacyDoc(dir));
+    assert.deepEqual(['Harbour.md', 'Sail.md', 'Plan.md'].map((rel) => access(rel).allowed), [false, false, true]);
+  });
   await check('a private copy of an open note leaves that open, also when one of them is touched', async () => {
     for (let n = 0; n < 5; n++) {
       const dir = path.join(tmp, `copy-of-${n}`), top = path.join(dir, 'memory', 'notes'), at = (rel) => path.join(top, ...rel.split('/'));

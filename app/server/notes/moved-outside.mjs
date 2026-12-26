@@ -445,7 +445,7 @@ export async function learnNoteRules(archiveDir) {
     await fs.rm(cache, { force: true }).catch(() => {});
     return true;
   }
-  return withArchiveLock(archiveDir, 'privacy', async () => {
+  const look = async (more) => {
     const asWritten = await readPrivacyDoc(archiveDir);
     const rules = withoutHidden(asWritten);
     const all = await filesOf(archiveDir);
@@ -515,6 +515,8 @@ export async function learnNoteRules(archiveDir) {
         return print && { rel, print, isNew, isLately: lately.some((x) => same(x, print)), from: its.filter((x) => x.rel && same(x.print, print)).map((x) => x.rel) };
       })).filter(Boolean);
       ({ next, found, opened, moves } = followed(rules, come, all, prints, new Set(held.filter((x) => x.isLeft).map((x) => x.rel))));
+      // Files were on their way while they were read: what is said of them now is of no moment they were ever in.
+      if (more && next !== rules && JSON.stringify(await filesOf(archiveDir)) !== JSON.stringify(all)) return look(more - 1);
     }
     next = withoutHidden(next);
     if (next !== asWritten) {
@@ -572,5 +574,6 @@ export async function learnNoteRules(archiveDir) {
     const now = asJson({ files, open, seen: all.names.filter((rel) => !unread.has(rel)), folders: all.folders, was, foldersWas, rules: saidBy(next), dirs: fileAt, lately, at: learntAt });
     if (!prints || JSON.stringify({ ...now, at: 0 }) !== before) await atomicWriteJson(cache, now);
     return !unread.size;
-  });
+  };
+  return withArchiveLock(archiveDir, 'privacy', () => look(3));
 }
