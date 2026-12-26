@@ -232,7 +232,7 @@ async function intoNote(archiveDir, rel, work, first = null) {
   }
 }
 
-/** Two who shared the work changed the same words. The first is in; what the other wrote there waits over it, with both sides. */
+/** Two who shared the work changed the same words. One of them is in; what the other wrote there waits over it, with both sides. */
 function versus(text, laid, c, others) {
   const from = Math.min(c.at, ...others.map((d) => d.at)), to = Math.max(...[c, ...others].map((d) => d.at + d.words.length)), at = others[0].to - (others[0].at - from), end = to - from + others.reduce((n, d) => n + d.instead.length - d.words.length, 0);
   const it = changeIn(laid.text, { words: laid.text.slice(at, at + end), instead: text.slice(from, c.at) + c.instead + text.slice(c.at + c.words.length, to) }); return it.problem ? null : it;
