@@ -130,7 +130,8 @@ await check('a word written small is not answered with an abbreviation or a name
 
 await check('a word begins with the kind it has the most meanings as, and an old ending is not read as another word', () => {
   for (const [word, kind] of [['long', 'adjective'], ['old', 'adjective'], ['good', 'adjective'], ['go', 'verb'], ['see', 'verb'], ['run', 'verb'], ['ship', 'noun'], ['back', 'noun'], ['sound', 'noun'], ['book', 'noun'], ['love', 'noun'], ['well', 'adverb'], ['multiply', 'verb'], ['tarry', 'verb'], ['consecrate', 'verb'], ['weary', 'adjective'], ['scant', 'adjective']]) assert.equal(lookup(word)[0].groups[0].pos, kind, word);
-  for (const word of ['awoke', 'uttering', 'dried', 'opened', 'slowing', 'emptied']) assert.equal(lookup(word).find((e) => e.form && e.groups).groups[0].pos, 'verb', word + ', a form of a verb');
+  for (const word of ['awoke', 'uttering', 'dried', 'opened', 'slowing', 'emptied', 'woke', 'slept', 'stood', 'hid', 'rang', 'meant', 'lying', 'maketh']) assert.equal(lookup(word).find((e) => e.form && e.groups).groups[0].pos, 'verb', word + ', a form of a verb');
+  for (const word of ['men', 'feet', 'mice', 'knives', 'overseers']) assert.equal(lookup(word).find((e) => e.form && e.groups).groups[0].pos, 'noun', word + ', more than one');
   assert.deepEqual(lookup('whale-fishing').filter((e) => e.groups).map((e) => e.groups[0].pos), ['noun', 'noun'], 'of two words only the last is the form of a verb: a whale is an animal');
   assert.equal(lookup('wider')[0].groups[0].pos, 'adjective');
   for (const [word, never] of [["go'st", 'Goost'], ["be'st", 'beast'], ['a-dying', 'dye']]) assert.ok(!lookup(word).some((e) => e.word === never), word);

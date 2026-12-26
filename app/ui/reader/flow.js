@@ -1,6 +1,6 @@
 // The run of a book: chapter after chapter, scrolled or turned. Holds a few chapters at a time and says where the
 // reader is. Everything it shows is set by set.js; everything beside the text is placed by margin.js.
-import { h, bookOn, setBlock, setOpening, theirs, setNote, markOpening, opening, textOf, turn as turnBlock, wordsOf } from './set.js';
+import { h, bookOn, setBlock, setOpening, theirs, setNote, cutVerse, markOpening, markPlay, opening, textOf, turn as turnBlock, wordsOf } from './set.js';
 import { SHY, hyphenatorFor, hyphenatorHere, keyOf } from './hyphenate.js';
 import { differing } from '../js/script.js';
 import { fold, layoutMargins, move, shut } from './margin.js';
@@ -57,7 +57,10 @@ export function makeFlow(scroller, o) {
     c.toggle('ragged', type.edge === 'ragged'); c.toggle('numbered', !!type.numbers);
     P.body.style.paddingTop = g.top + 'px'; P.col.style.height = type.turned ? g.pageH + 'px' : ''; placeVerse(P); if (P.page.isConnected) compose(P);
     // The opening takes whole lines, so facing pages keep one set of baselines.
-    const head = P.col.querySelector('.text-head'); head.style.marginBottom = ''; if (P.page.isConnected) { const below = parseFloat(getComputedStyle(head).marginBottom) || 0, r = (head.getBoundingClientRect().height + below) % g.line; if (r) head.style.marginBottom = below + (r < 1 ? -r : g.line - r) + 'px'; }   // to the hair: a quarter of a pixel too much, and the last line of the page goes over
+    evenHead(P);
+  }
+  function evenHead(P) {
+    const g = geo, head = P.col.querySelector('.text-head'); head.style.marginBottom = ''; if (P.page.isConnected) { const below = parseFloat(getComputedStyle(head).marginBottom) || 0, r = (head.getBoundingClientRect().height + below) % g.line; if (r) head.style.marginBottom = below + (r < 1 ? -r : g.line - r) + 'px'; }   // to the hair: a quarter of a pixel too much, and the last line of the page goes over
   }
 
   // Every paragraph is set as a whole (lines.js): those that are new, or all when the setting has changed. What
@@ -108,14 +111,14 @@ export function makeFlow(scroller, o) {
     const first = chapter.blocks.find((b) => !b.picture);   // a cover may stand before it
     const skipFirstHead = chapter.blocks.length > 1 && (first?.duplicateTitle || (first?.kind === 'h' && Boolean(titleNorm) && normHead(first.text) === titleNorm)) && !(marks.get(first.id)?.length) && !(first.refs?.length);
     let leaf = null; const newLeaf = (at, x) => { if (!x.page || x.page === leaf) return []; leaf = x.page; return [{ at, page: x.page, label: x.pageLabel || String(x.page) }]; };
-    const els = [], ways = differing(chapter.blocks.map(wordsOf), own);   // which way each runs, and in what language, where the page does not say it
+    P.cut = cutVerse(chapter.blocks); const els = [], ways = differing(chapter.blocks.map(wordsOf), own);   // which way each runs, and in what language, where the page does not say it
     for (let i = 0; i < chapter.blocks.length; i++) {
       const b = chapter.blocks[i], bn = b.n ?? i + 1;
       if (b === first && skipFirstHead) continue;
       const leaves = b.kind === 'pdf-page' || chapter.scan ? [] : [...newLeaf(0, b), ...(b.pageBreaks || []).flatMap((x) => newLeaf(x.offset, x))];
-      const el = setBlock(b, { soften: softenOf(P, b, ways[i]), way: ways[i], lang: chapter.lang, marks: marks.get(b.id), asset: o.asset, keys: o.keys, n: bn, leaves }); P.blocks.set(b.id, { el, b, n: bn, leaves, way: ways[i] }); els.push(el);
+      const el = setBlock(b, { soften: softenOf(P, b, ways[i]), way: ways[i], lang: chapter.lang, marks: marks.get(b.id), asset: o.asset, keys: o.keys, cut: P.cut, n: bn, leaves }); P.blocks.set(b.id, { el, b, n: bn, leaves, way: ways[i] }); els.push(el);
     }
-    markOpening(els); col.append(...els);
+    markPlay([...P.blocks.values()].map((x) => [x.b, x.el])); markOpening(els); col.append(...els);
     syncColophon(P);
     fillNotes(P); above.observe(page); return P;
   }
@@ -180,7 +183,7 @@ export function makeFlow(scroller, o) {
             if (pn) pn.textContent = String(bn);
           }
         } else {
-          el = setBlock(b, { soften: softenOf(P, b, way), way, lang: P.chapter.lang, marks: marks.get(b.id), asset: o.asset, keys: o.keys, n: bn, leaves });
+          el = setBlock(b, { soften: softenOf(P, b, way), way, lang: P.chapter.lang, marks: marks.get(b.id), asset: o.asset, keys: o.keys, cut: P.cut, n: bn, leaves });
           if (old) old.el.replaceWith(el);
         }
         if (anchor && el.previousElementSibling !== anchor) {
@@ -242,8 +245,8 @@ export function makeFlow(scroller, o) {
 
   function replaceBlock(P, id) {                   // after a mark is made or removed: only this block is set again
     const x = P.blocks.get(id); if (!x || x.skipped) return;
-    const el = setBlock(x.b, { soften: softenOf(P, x.b, x.way), way: x.way, lang: P.chapter.lang, marks: (P.chapter.marks || []).filter((m) => (m.target || m.block) === id), asset: o.asset, keys: o.keys, n: x.n, leaves: x.leaves });
-    const is = ['first', 'drop', 'own-letter', 'on-colour'].filter((c) => x.el.classList.contains(c)); if (is.length) opening(el, ...is);
+    const el = setBlock(x.b, { soften: softenOf(P, x.b, x.way), way: x.way, lang: P.chapter.lang, marks: (P.chapter.marks || []).filter((m) => (m.target || m.block) === id), asset: o.asset, keys: o.keys, cut: P.cut, n: x.n, leaves: x.leaves });
+    const is = ['first', 'drop', 'speech', 'stage', 'own-letter', 'on-colour'].filter((c) => x.el.classList.contains(c)); if (is.length) opening(el, ...is);
     const had = x.el === document.activeElement; x.el.replaceWith(el); const was = (P.kept || []).filter((k) => k.el === x.el); x.el = el; if (was.length) { P.kept = P.kept.filter((k) => !was.includes(k)); for (const off of new Set(was.map((k) => k.off))) whole(P, el, off); } if (had) P.land(id);
     if (P.setting && el.matches('p.blk, .blk-quote')) set(P, [el]);
     for (const s of ['left', 'right']) for (const it of P.items[s]) if (it.block === id) it.anchor = it.find?.() || el; else if (it.kind === 'book' && !it.anchor?.isConnected) it.anchor = P.col.querySelector(`.fnref[data-note="${CSS.escape(it.id)}"]`);
@@ -343,10 +346,22 @@ export function makeFlow(scroller, o) {
     const measure = () => { ends.fill(0); for (const el of P.col.children) { const l = el.getBoundingClientRect().left; if (l > over) break; r.selectNodeContents(el); for (const x of r.getClientRects()) if (x.width && x.left < over) { const i = x.left < from ? 0 : 1; ends[i] = Math.max(ends[i], x.bottom); } } return ends[0] ? (ends[1] - ends[0]) / geo.line : 0; };
     const free = measure(); if (Math.abs(free) < .04 || free > 3.5 || free < -1.4) return; P.page.style.setProperty('--sink', free - .01); if (Math.abs(measure()) > .1) P.page.style.removeProperty('--sink');   // not if anything went over the page for it
   }
+  // A page with nothing on it but names, because the first words just do not fit under them: they stand closer. Where that does not bring the words
+  // either, it stays as it was. And a stanza that would leave two fifths of a page empty begins on it, a list of persons already for less.
+  function filled(P) {
+    const c = P.page.classList, leafOf = (r) => Math.round((r.left - P.col.getBoundingClientRect().left + P.col.scrollLeft) / (geo.measure + geo.fold)); if (c.contains('close')) { c.remove('close'); compose(P); evenHead(P); }
+    for (const el of P.col.querySelectorAll('.stanza.goes')) el.classList.remove('long', 'goes');
+    const first = P.col.querySelector(':scope > .text-head ~ .blk:not(.blk-h, .plate)');
+    if (!geo.spread && first?._text && leafOf(first.getClientRects()[0]) === 1) { c.add('close'); compose(P); evenHead(P); if (leafOf(first.getClientRects()[0]) && !first.matches('.stanza')) { c.remove('close'); compose(P); evenHead(P); } }
+    for (const el of P.col.querySelectorAll(':scope > .stanza:not(.long)')) {
+      if (el.childElementCount < 6) continue; const up = [...(el.previousElementSibling?.getClientRects() || [])].at(-1), at = el.getClientRects()[0]; if (!up || leafOf(at) === leafOf(up)) continue;
+      if (P.col.getBoundingClientRect().top + geo.pageH - up.bottom > geo.pageH * (c.contains('verse') ? .4 : .22)) el.classList.add('long', 'goes');
+    }
+  }
   // The browser may keep pages as they were laid for another size, with a first paragraph that went over whole: another height for a moment, and all are laid anew.
   function anew(P) { const y = P.col.style, was = y.height, x = P.col.scrollLeft; y.height = geo.pageH - geo.line + 'px'; P.col.getBoundingClientRect(); y.height = was; P.col.getBoundingClientRect(); P.col.scrollLeft = x; }
   function count(P) {
-    P.col.querySelector(':scope > .blank')?.remove(); P.page.style.removeProperty('--sink'); anew(P); level(P); keepWhole(P);
+    P.col.querySelector(':scope > .blank')?.remove(); P.page.style.removeProperty('--sink'); anew(P); filled(P); level(P); keepWhole(P);
     const one = geo.measure + geo.fold; let n = Math.max(1, Math.round((P.col.scrollWidth + geo.fold) / one));
     if (geo.spread && n % 2) { P.col.append(h('div', { class: 'blank' })); P.pages = n; return Math.ceil(n / 2); }
     P.pages = n; return geo.spread ? n / 2 : n;

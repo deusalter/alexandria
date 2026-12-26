@@ -53,7 +53,7 @@ function runsInto(parent, text, from, to, spans, points, soften, readings = []) 
   }
 }
 
-const STYLES = [['em', 'em', null, 1], ['strong', 'strong', null, 2], ['sc', 'span', 'sc', 3]];
+const STYLES = [['em', 'em', null, 1], ['strong', 'strong', null, 2], ['sc', 'span', 'sc', 3], ['strike', 's', null, 3]];
 
 function spansFor(b, marks, textLen = 0, keys = null) {
   const out = [];
@@ -96,6 +96,15 @@ function spansFor(b, marks, textLen = 0, keys = null) {
 // Who speaks, when a paragraph of a dialogue begins with it in capitals: SOCRATES: My dear Phaedrus.
 const SAYS = /^(?=\P{Lu}*\p{Lu}{3})(\p{Lu}[\p{Lu}’' .-]{1,28})(?=:\s)/u;
 
+// A play: a good part of its paragraphs are speeches, and begin with who speaks, in small capitals, before a point or a wide space (as the importer
+// sets a table of them), or in capitals before a point. Then each speech hangs from its name, and what stands in brackets is a direction.
+const CALLS = /^\p{Lu}[\p{Lu}’' -]{1,28}\.(?=\s+\S)/u, STAGE = /^\s*(?:\[[^\]]*\]|\([^)]*\))\.?\s*$/u;
+const speaks = (b, text) => kindOf(b) === 'p' && (CALLS.test(text) || (b.sc || []).some(([s, e]) => s === 0 && e < 40 && (/[.:]$/.test(text.slice(0, e)) || /^(?:[.:]|\u2003)/u.test(text.slice(e))) && !/[a-z]\s+[a-z]/.test(text.slice(0, e))));
+export function markPlay(all) {   // [[block, element], …]
+  const said = all.filter(([b]) => kindOf(b) === 'p').map(([b, el]) => [b, el, textOf(b)]), speeches = said.filter(([b, , text]) => speaks(b, text)); if (speeches.length < 6 || speeches.length < said.length * .4) return false;
+  for (const [b, el, text] of said) { el.classList.toggle('speech', speeches.some((x) => x[1] === el)); el.classList.toggle('stage', STAGE.test(text)); } return true;
+}
+
 // An opening quotation mark stands out into the margin, so that the letters stand under each other.
 const OPENS = /^\s*([“"«„]|[‘'])/, hangs = (t) => { const m = OPENS.exec(t); return !m ? '' : /[‘']/.test(m[1]) ? ' quoted one' : ' quoted'; };
 
@@ -104,7 +113,18 @@ const OPENS = /^\s*([“"«„]|[‘'])/, hangs = (t) => { const m = OPENS.exec(
 const DASH = /(?<=\s)[—―]+["'“‘«]?[\p{L}\p{N}]|[^\s—―][—―]+|\d+–\d+[—―]*/gu, NAMED = /(?<=[\s"'”’])[—―]+["'“‘«]?[\p{L}\p{N}]|[^\s—―"'”’][—―]+|\d+–\d+[—―]*/gu;
 const dashes = (text, re = DASH) => [...text.matchAll(re)].map((m) => ({ s: m.index, e: m.index + m[0].length, tag: 'span', cls: 'dash', holds: true }));
 
-// b: a block. o: { marks, soften, lang: that of the chapter (a typewriter's marks are drawn as a printer's), asset(src), n, leaves: [{ at, page, label }], where a printed page begins in it,
+// Whoever typed a book in may have cut its long lines of verse at some seventy letters and set the rest in: that is no line of the poet's. It is so in a
+// chapter where nearly every line that stands in comes after one that had no room for its first word. Those are drawn as the one line they are.
+const FULL = 60, bareOf = (l) => (typeof l === 'string' ? l : l.text || ''), inOf = (l) => (typeof l === 'object' && l.indent) || 0;
+const overOf = (lines) => { const out = []; for (let i = 1; i < lines.length; i++) { const is = inOf(lines[i]), was = inOf(lines[i - 1]); if (is > was || (is && is === was && out.includes(i - 1))) if (bareOf(lines[i - 1]).length + 1 + /^\S*/.exec(bareOf(lines[i]).trim())[0].length > FULL) out.push(i); } return out; };
+export function cutVerse(blocks) {
+  let set = 0, over = 0; for (const { lines } of blocks) if (Array.isArray(lines)) { const cut = overOf(lines); over += cut.length; set += lines.filter((l, i) => i && inOf(l) > inOf(lines[i - 1])).length; }
+  return over > 0 && over >= set * .8;
+}
+/** Which lines of a stanza go on with the one before. A capital begins a line, unless the one before has not come to a pause. */
+const goesOver = (lines) => new Set(overOf(lines).filter((i) => /^\s*[^\p{L}]?\p{Ll}/u.test(bareOf(lines[i])) || !/[.,;:!?—–][”’"')\]]*\s*$/u.test(bareOf(lines[i - 1]))));
+
+// b: a block. o: { cut: its chapter has lines of verse that were cut (cutVerse), marks, soften, lang: that of the chapter (a typewriter's marks are drawn as a printer's), asset(src), n, leaves: [{ at, page, label }], where a printed page begins in it,
 //   keys: in the guide, where what is strong is a key, how this computer's keyboard writes it }
 export function setBlock(b, o = {}) {
   const kind = kindOf(b), text = textOf(b), as = (t) => o.lang && t ? printed(t, b.lang || o.way?.lang || o.lang) : t, shown = as(text), marks = (o.marks || []).filter((m) => m.end > m.start && m.end <= text.length);
@@ -117,9 +137,10 @@ export function setBlock(b, o = {}) {
   let el;
   if (kind === 'h') el = put(h('h' + Math.min(6, Math.max(2, (b.level || 2))), { class: 'blk blk-h' + (capitals(text) ? ' capitals' : ''), 'aria-level': Math.min(6, Math.max(2, (b.level || 2)) + 1), ...legible(text) }));
   else if (kind === 'verse') {
-    el = h('div', { class: 'blk stanza' });
-    let from = 0;
+    el = h('div', { class: 'blk stanza' + (text.split('\n').length > 11 ? ' long' : '') });
+    let from = 0; const over = o.cut && Array.isArray(b.lines) ? goesOver(b.lines) : null;
     text.split('\n').forEach((line, i) => {
+      if (over?.has(i)) { const on = el.lastElementChild; on.append(h('br', { hidden: true }), h('span', { 'data-x': '' }, ' ')); put(on, from, from + line.length); from += line.length + 1; return; }
       const src = Array.isArray(b.lines) ? b.lines[i] : null, own = /^[ \u00A0\t]*/.exec(line)[0].length;
       const indent = src && typeof src === 'object' && src.indent != null ? src.indent : Math.min(6, own / 2);
       el.append(put(h('span', { class: 'line' + hangs(shown.slice(from, from + line.length)), style: indent ? `--in:${indent}` : null }), from, from + line.length));
@@ -195,15 +216,17 @@ export function bookOn(book, { blocks }, title) {
   if (blocks.slice(0, 8).some((b) => { const t = plain(textOf(b)); return t.length < 160 && t.startsWith(name); })) return null;
   return { by: book.author, ...(plain(title) !== name && plain(title) !== plain(book.title) && { main, rest }) };
 }
+// A sign as wide as it is high is so in every face: the theme's own width of a letter is not asked.
+const SIGN = /[\p{sc=Han}\p{sc=Hira}\p{sc=Kana}]/gu, fitted = (name) => `--fit: ${fitOf(name)}` + ((name.match(SIGN)?.length || 0) > [...name].length / 2 ? '; --title-face: .465' : '');
 const lined = (name) => together(name).map(([s, one]) => one ? h('span', { class: 'one' }, s) : s);
 export function setOpening({ label, title, lang, way, book, drawn = true }) {
   if (lang) [label, title] = [label, title].map((x) => x && printed(x, way?.lang || lang));
   const same = label && title && label.trim().toLowerCase() === title.trim().toLowerCase();
   const name = title || label || '', caps = capitals(name);
-  return h('header', { class: 'text-head' + (label && !same ? '' : ' unnumbered'), style: `--fit: ${fitOf(name)}`, ...way },
+  return h('header', { class: 'text-head' + (label && !same ? '' : ' unnumbered'), style: fitted(name), ...way },
     drawn ? h('div', { class: 'opens', 'aria-hidden': 'true' }) : null,
     book?.by ? h('div', { class: 'chap label book-by', 'data-x': '' }, book.by) : null,
-    book?.main ? h('div', { class: 'book-title' + (capitals(book.main) ? ' capitals' : ''), 'data-x': '', style: `--fit: ${fitOf(book.main)}`, ...legible(book.main) }, ...lined(book.main)) : null,
+    book?.main ? h('div', { class: 'book-title' + (capitals(book.main) ? ' capitals' : ''), 'data-x': '', style: fitted(book.main), ...legible(book.main) }, ...lined(book.main)) : null,
     book?.rest ? h('div', { class: 'book-rest', 'data-x': '' }, book.rest) : null,
     label && !same ? h('div', { class: 'chap label' }, label) : null,
     h('h1', { class: 'text-title' + (caps ? ' capitals' : ''), 'aria-level': 2, ...legible(name) }, ...lined(name)));
@@ -245,7 +268,8 @@ function lead(el) {
 // Where the text itself begins: only prose long enough to carry it takes a large first letter, and only a letter that
 // stands alone (no quotation mark before it, no comma after it, which would grow with it).
 export function markOpening(blocks) {
-  let first = blocks.find((el) => el.matches('p.blk:not(.speech), .stanza')); if (!first) return;
+  let first = blocks.find((el) => el.matches('p.blk:not(.speech), .stanza')); if (!first || blocks.slice(0, blocks.indexOf(first)).some((el) => el.matches('p.speech'))) return;   // a scene that opens with a speech
+  if (first.childElementCount > 5 && first.matches('.stanza')) first.classList.add('long');   // else the name would stand alone on its page
   // What stands over it, a motto or a few verses, is not where it begins.
   const at = blocks.indexOf(first), i = blocks.findIndex((el, i) => i >= at && el.matches('p.blk:not(.speech)') && el._text.length > 220), above = i < 0 ? [] : blocks.slice(at, i);
   if (above.length && above.length < 9 && above.some((el) => el.matches('.stanza, .blk-quote')) && above.every((el) => el.matches('.stanza, .blk-quote, .attribution, .break') || (el._text?.length || 0) < 90)) first = blocks[i];
@@ -262,7 +286,7 @@ export function setNote(f, o = {}) {
       if (i === 0) el.append(h('span', { class: 'fnmark', 'data-x': '' }, (f.mark || '*') + ' '));
       const pick = (k) => { const v = f[k]; return v && Array.isArray(v[i]) && Array.isArray(v[i][0]) ? v[i] : i === 0 && v && typeof v[0]?.[0] === 'number' ? v : []; };
       const shown = as(p, ways[i]?.lang || own.lang);
-      runsInto(el, shown, 0, p.length, [...spansFor({ em: pick('em'), strong: pick('strong'), sc: pick('sc') }, []), ...dashes(shown, NAMED)], [], o.soften || ((t) => t), pick('ruby'));
+      runsInto(el, shown, 0, p.length, [...spansFor({ em: pick('em'), strong: pick('strong'), sc: pick('sc'), strike: pick('strike') }, []), ...dashes(shown, NAMED)], [], o.soften || ((t) => t), pick('ruby'));
       return el; }));
 }
 
