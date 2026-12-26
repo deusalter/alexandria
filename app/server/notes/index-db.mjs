@@ -2265,13 +2265,26 @@ function nearlyRows(db, q, scopeSql, scopeParams, seen) {
 }
 
 /**
+ * The files `f` that have each of these tags, or one under it, as { sql, params }: the last of them may still be typed, so where no
+ * note has it, those that begin so. Null when no note has them; then they are words like any other.
+ */
+export function filesTagged(db, tags) {
+  const one = (tag, begins) => ({ sql: "EXISTS (SELECT 1 FROM tags t WHERE t.source_path = f.path AND (t.tag_lower = ? OR t.tag_lower LIKE ? ESCAPE '\\'))", params: [tag, `${escapeSqlLike(tag)}${begins ? '' : '/'}%`] });
+  for (const begins of [false, true]) {
+    const all = tags.map((t, i) => one(t, begins && i === tags.length - 1)), sql = all.map((x) => x.sql).join(' AND '), params = all.flatMap((x) => x.params);
+    if (db.prepare(`SELECT 1 FROM files f WHERE ${sql} LIMIT 1`).get(...params)) return { sql, params };
+  }
+  return null;
+}
+
+/**
  * Fast title-first then body-words search for `GET /api/notes/list?q=...`.
  * Returns `{ total, rows }` where body-only matches include `match: { text, start, end }`.
  */
 export function queryListSearch(
   db,
   rawQuery,
-  { folder = '', recursive = true, tag = null, kind = null, limit = 100, offset = 0, nearlyToo = false } = {}
+  { folder = '', recursive = true, tag = null, tagged = null, kind = null, limit = 100, offset = 0, nearlyToo = false } = {}
 ) {
   const q = String(rawQuery || '').trim();
   const qLower = apart(q.toLowerCase());
@@ -2299,6 +2312,10 @@ export function queryListSearch(
     const tLower = String(tag).trim().replace(/^#/, '').toLowerCase();
     scopeConds.push('EXISTS (SELECT 1 FROM tags t WHERE t.source_path = f.path AND t.tag_lower = ?)');
     scopeParams.push(tLower);
+  }
+  if (tagged) {
+    scopeConds.push(tagged.sql);
+    scopeParams.push(...tagged.params);
   }
   const scopeSql = scopeConds.length ? `AND ${scopeConds.join(' AND ')}` : '';
 
