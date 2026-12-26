@@ -183,7 +183,7 @@ html:has(.desk-beside:not([hidden])) .p-reg.b { display: none; } /* the words at
 .p-bar i { width: var(--patch-w); height: var(--patch-w); background: color-mix(in srgb, var(--patch) 32%, var(--leaf)); transition: background-color 200ms; }
 .p-bar i.on { background: var(--patch); }
 @media (prefers-reduced-motion: reduce) { .p-bar i { transition: none; } }
-@media (max-width: 1180px) {
+@media (max-width: 73.75em) {
   html[data-theme=proof] .where { padding: 18px 32px 0; gap: 18px; }
   html[data-theme=proof] .page.library .shelf { margin-top: 8px; }
   html[data-theme=proof] .page.memory .yr, html[data-theme=proof] .page.memory .mi,
@@ -191,7 +191,23 @@ html:has(.desk-beside:not([hidden])) .p-reg.b { display: none; } /* the words at
   html[data-theme=proof] .page.discovery .disc-pane { padding: 24px 32px 72px; }
   .p-reg.b { display: none; }
 }
-@media (max-width: 1500px) { .p-bar { --patch-w: 8px; gap: 2px; } }
+@media (max-width: 93.75em) { .p-bar { --patch-w: 8px; gap: 2px; } }
+
+/* A folder: its notes stand where they stood, and the country of their hills (range.js) goes on to the window's edge. */
+@media (min-width: 860px) {
+  html[data-theme=proof] body:not(.hand-open) .nts.has-range {
+    --side: calc(244 * var(--u)); --gap: var(--s-6);
+    & > .nt-side { display: none; }
+    & > .nt-leaf { grid-column: 2 / -1; margin-right: calc(-1 * var(--edge)); border-right: 0; }
+    & .fp { --text: calc(100% - var(--edge) - var(--side) - var(--gap)); position: relative; padding-right: calc(100% - var(--text) + var(--s-6)); overflow-x: clip; }
+    & .fp::before { content: ""; position: absolute; left: var(--text); } /* where the sheet begins, for range.js */
+    & .fp > .ns-title { max-width: calc(100% - 116 * var(--u)); }
+    & a.fp-row { content-visibility: visible; } /* a hill stands at its note, so each note has its true height */
+    @media (max-width: 1199px) { --side: calc(192 * var(--u)); --gap: var(--s-5); }
+  }
+}
+.p-range { position: absolute; top: 0; overflow: hidden; pointer-events: none; }
+.p-range > div { position: absolute; left: 0; width: 100%; overflow: hidden; } .p-range canvas { display: block; image-rendering: pixelated; }
 
 /* The page: a face with real small capitals beside the text's, and what is drawn at the window's edge (docs/design/page.md). */
 html[data-theme=proof] { --f-sc: "Source Serif 4", serif; --rail-r: 30; }
