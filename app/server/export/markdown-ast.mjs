@@ -1335,6 +1335,12 @@ export function asPrinted(text) {
     .replace(/[ \t]+\^[A-Za-z0-9-]+(?=[ \t]*\r?$)/gm, ''))).join('');
 }
 
+/** The names of the whole and of its chapter as the name of one file, which is cut at some sixty letters: the whole gives way. */
+function besides(whole, chapter) {
+  const room = Math.max(16, 56 - chapter.length);
+  return `${whole.length > room ? whole.slice(0, room).replace(/\s+\S*$/, '') : whole}, ${chapter}`;
+}
+
 export async function loadManuscriptForExport(archiveDir, msId, options = {}) {
   if (typeof msId !== 'string' || !/^[a-z0-9][a-z0-9._-]*$/i.test(msId) || msId.includes('..')) {
     const err = new Error('Invalid manuscript id.');
@@ -1421,15 +1427,17 @@ export async function loadManuscriptForExport(archiveDir, msId, options = {}) {
   }
 
   // Book order is the order of the chapters array in manuscript.json (never re-sorted by permanent id `n`).
-  let selectedChapters = chapters;
+  // One chapter on its own keeps the number that it has in the whole.
+  let selectedChapters = chapters.map((ch, idx) => ({ ...ch, order: idx + 1 }));
   if (Array.isArray(options.chapterNumbers) && options.chapterNumbers.length > 0) {
     const wanted = new Set(options.chapterNumbers.map(Number));
-    selectedChapters = chapters.filter((c) => wanted.has(c.n));
+    selectedChapters = selectedChapters.filter((c) => wanted.has(c.n));
+    if (!selectedChapters.length) throw Object.assign(new Error('That chapter is not in this manuscript.'), { statusCode: 404 });
   }
-  selectedChapters = selectedChapters.map((ch, idx) => ({ ...ch, order: idx + 1 }));
+  const only = chapters.length > 1 && selectedChapters.length === 1 ? selectedChapters[0] : null;
 
   const totalWords = selectedChapters.reduce((sum, c) => sum + c.words, 0);
-  const parts = Array.isArray(meta.parts) ? meta.parts : [];
+  const parts = Array.isArray(meta.parts) && !only ? meta.parts : []; // one chapter has no page of its part before it
   const metaAuthor = typeof meta.byline === 'string' && meta.byline.trim()
     ? meta.byline.trim()
     : (typeof meta.author === 'string' ? meta.author.trim() : '');
@@ -1452,6 +1460,8 @@ export async function loadManuscriptForExport(archiveDir, msId, options = {}) {
     started: meta.started || todayIso(),
     parts,
     chapters: selectedChapters,
+    only,
+    fileTitle: only ? besides(meta.title || msId, only.title || `Chapter ${only.order}`) : meta.title || msId,
     pictures: await picturesOf(msDir, selectedChapters.map((c) => c.rawText)),
     words: totalWords,
   };
