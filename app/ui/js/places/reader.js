@@ -57,6 +57,8 @@ function saidBeside(P) {
   return taken.map(takenNote).concat(asked.map(x => ({ ...x, summons: x.id })));
 }
 
+on('archive:changed', () => now?.reader?.flow?.ending());
+
 // Your marks change in memory at once.
 export const remember = (action, a) => putNote(a.id, action === 'remove' ? null : a);
 
