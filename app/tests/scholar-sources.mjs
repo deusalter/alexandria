@@ -293,6 +293,70 @@ await check('BibTeX import & export handles macros, LaTeX accents, nested braces
   });
 });
 
+await check('BibTeX: a chapter takes over what it names in crossref, and numbers, addresses, quotation marks and kinds stay what they are', async () => {
+  const bib = String.raw`
+@incollection{diver, author = {Draaisma, Douwe}, title = {The Diver}, crossref = {Metaphors}, pages = {1--20}}
+@collection{metaphors, editor = {Smith, Ada and Jones, Bo}, title = {Metaphors}, subtitle = {A Reader}, publisher = {Harbour}, address = {Leiden}, year = {2000}, note = {Only of the whole}}
+@article{letter, author = {Roe, Ann}, title = {A Letter}, crossref = {issue4}, year = {1972}}
+@periodical{issue4, title = {The Reading Room}, volume = {9}, number = {4}, date = {1971-05}}
+@book{round, title = {Round}, crossref = {round}, series = {Studies}, number = {70}, year = {1999}}
+@techreport{tm, author = {Landauer, Thomas}, title = {How Much}, institution = {Bell}, number = {TM-86-12}, year = {1986}}
+@misc{bush, author = {Bush, Vannevar}, title = {As We May Think}, howpublished = {\url{https://example.org/1945/as_we~may--think}}, year = {1945}}
+@misc{adam, author = {Kingma, Diederik}, title = {Adam}, eprint = {1412.6980}, archivePrefix = {arXiv}, year = {2014}}
+@misc{lecture, author = {Dale, Kim}, title = {A Lecture}, howpublished = {Lecture notes, Oslo}, year = {2020}}
+@thesis{th, author = {Doe, Jo}, title = {Notes on ${'``'}Quoted'' and ${'`'}single' titles, and the readers' own}, type = {phdthesis}, institution = {University of Oslo}, date = {2001}}
+`;
+  const { items, warnings } = parseBibtex(bib), by = Object.fromEntries(items.map((x) => [x.id, x]));
+  assert.deepEqual(warnings, []);
+  const { diver, letter } = by;
+  assert.equal(diver['container-title'], 'Metaphors: A Reader');
+  assert.deepEqual([diver.title, diver.page, diver.publisher, diver['publisher-place'], diver.note], ['The Diver', '1–20', 'Harbour', 'Leiden', undefined]);
+  assert.deepEqual(diver.editor.map((n) => n.family), ['Smith', 'Jones']);
+  assert.deepEqual(diver.issued, { 'date-parts': [[2000]] });
+  assert.deepEqual([letter['container-title'], letter.volume, letter.issue], ['The Reading Room', '9', '4']);
+  assert.deepEqual(letter.issued, { 'date-parts': [[1972]] }, 'its own year');
+  assert.deepEqual([by.round['collection-title'], by.round['collection-number'], by.round.issue], ['Studies', '70', undefined]);
+  assert.deepEqual([by.tm.number, by.tm.issue], ['TM-86-12', undefined]);
+  assert.deepEqual([by.bush.type, by.bush.URL, by.bush.publisher], ['webpage', 'https://example.org/1945/as_we~may--think', undefined]);
+  assert.deepEqual([by.adam['container-title'], by.adam.URL], ['arXiv', 'https://arxiv.org/abs/1412.6980']);
+  assert.deepEqual([by.lecture.type, by.lecture.publisher], ['document', 'Lecture notes, Oslo']);
+  assert.equal(by.th.title, 'Notes on “Quoted” and ‘single’ titles, and the readers\' own');
+  assert.equal(by.th.genre, 'PhD thesis');
+  // Out and in again, nothing is lost.
+  const again = Object.fromEntries(parseBibtex(serializeBibtex(items)).items.map((x) => [x.id, x]));
+  assert.deepEqual([again.round['collection-number'], again.tm.number, again.letter.issue], ['70', 'TM-86-12', '4']);
+  assert.deepEqual([again.diver['container-title'], again.diver.publisher, again.bush.URL], ['Metaphors: A Reader', 'Harbour', by.bush.URL]);
+});
+
+await check('BibTeX: an address is whole, the words before it are no publisher, what has a publisher keeps it, and a date is inherited whole', async () => {
+  const { items } = parseBibtex(String.raw`
+@misc{under, title = {T}, howpublished = {\url{https://a.org/x{\_}y}}, year = {2020}}
+@misc{wiki, title = {T}, howpublished = {{\tt https://a.org/Foo\_(bar)}.}, year = {2020}}
+@misc{ieee, title = {T}, howpublished = {[Online]. Available: \url{https://a.org/z}}, year = {2020}}
+@misc{notes, title = {T}, howpublished = {Lecture notes, Oslo. Available at: \url{https://a.org/n}}, year = {2020}}
+@misc{film, title = {The Shining}, publisher = {Warner}, url = {\url{https://a.org/film}}, year = {1980}}
+@misc{see, title = {T}, note = {See also https://a.org/critique for more}, year = {2020}}
+@article{own, title = {A}, crossref = {issue}, year = {1972}}
+@article{theirs, title = {B}, crossref = {issue}}
+@periodical{issue, title = {Room}, year = {1971}, month = may}`);
+  const by = Object.fromEntries(items.map((x) => [x.id, x])), told = (id) => [by[id].type, by[id].URL, by[id].publisher];
+  assert.deepEqual(told('under'), ['webpage', 'https://a.org/x_y', undefined]);
+  assert.deepEqual(told('wiki'), ['webpage', 'https://a.org/Foo_(bar)', undefined]);
+  assert.deepEqual(told('ieee'), ['webpage', 'https://a.org/z', undefined]);
+  assert.deepEqual(told('notes'), ['document', 'https://a.org/n', 'Lecture notes, Oslo']);
+  assert.deepEqual(told('film'), ['document', 'https://a.org/film', 'Warner']);
+  assert.deepEqual(told('see'), ['document', undefined, undefined]);
+  assert.deepEqual([by.own.issued, by.theirs.issued], [{ 'date-parts': [[1972]] }, { 'date-parts': [[1971, 5]] }]);
+});
+
+await check('BibTeX: the field for an address is kept as it stands, and a publisher keeps its first word', async () => {
+  const one = (fields) => parseBibtex(`@misc{x, title = {T}, year = {2020}, ${fields}}`).items[0];
+  for (const url of ['https://en.wikipedia.org/wiki/Apple_Inc.', 'www.a.org/go?u=https://b.org/x', 'https://a.org/my file.pdf', 'https://a.org/a)']) assert.equal(one(`url = {${url}}`).URL, url);
+  for (const publisher of ['Online Press', 'URL Books', 'Online Computer Library Center']) assert.equal(one(`howpublished = {${publisher}}`).publisher, publisher);
+  assert.equal(one(String.raw`howpublished = {NASA (\url{https://a.org/n})}`).publisher, 'NASA');
+  const from = Date.now(); assert.equal(one(`howpublished = {https://a.org/x${')'.repeat(50000)}}`).URL, 'https://a.org/x'); assert.ok(Date.now() - from < 1500, `${Date.now() - from} ms`);
+});
+
 await check('RIS import & export handles multi-record files, ISBN vs ISSN, editors, translators, pages', async () => {
   const ris = [
     'TY  - JOUR',
@@ -372,6 +436,47 @@ await check('CSL-JSON import handles duplicates (rename/skip/overwrite) and stri
     assert.equal(outArr.length, 2);
     assert.equal(outArr[0]['x-alexandria'], undefined);
     assert.equal(stripInternalFields(first.imported[0])['x-alexandria'], undefined);
+  });
+});
+
+await check('a list imported again gives a source that is here what it lacks, and changes nothing that stands there', async () => {
+  await withTempDir(async (archiveDir) => {
+    const first = '@book{assmann, author={Assmann, Jan}, title={Cultural Memory}, publisher={My Own Press}, year={2011}}\n@book{smith, author={Smith, Ada}, title={One}, year={2001}}\n@book{whole, author={Ong, Walter}, title={Orality}, publisher={Methuen}, address={London}, year={1982}}';
+    await importSourcesFromText(archiveDir, { content: first, filename: 'a.bib' }); await updateSource(archiveDir, 'assmann', { note: 'Mine.', workId: 'w-one' });
+    const again = first.replace('publisher={My Own Press}', 'publisher={Cambridge University Press}, address={Cambridge}, isbn={9780521188029}, abstract={Long}').replace('title={One}', 'title={Another}, address={Leeds}') + '\n@book{fresh, author={New, Ann}, title={A New Book}, year={2020}}';
+    const r = await importSourcesFromText(archiveDir, { content: again, filename: 'a.bib', onDuplicate: 'complete' });
+    assert.deepEqual(r.imported.map((s) => s.id), ['fresh']); assert.deepEqual(r.completed, [{ id: 'assmann', title: 'Cultural Memory', added: { 'publisher-place': 'Cambridge', ISBN: '9780521188029' } }]); assert.deepEqual(r.skipped.map((s) => s.id), ['smith', 'whole']);
+    const s = await getSource(archiveDir, 'assmann'); assert.deepEqual([s.publisher, s['publisher-place'], s.note, s.abstract, s['x-alexandria'].workId], ['My Own Press', 'Cambridge', 'Mine.', undefined, 'w-one']);
+    assert.equal((await getSource(archiveDir, 'smith'))['publisher-place'], undefined, 'another work under the same key is left alone');
+    const third = await importSourcesFromText(archiveDir, { content: again, filename: 'a.bib', onDuplicate: 'complete' }); assert.deepEqual([third.imported, third.completed, third.skipped.length], [[], [], 4], 'and nothing the next time');
+    const skip = await importSourcesFromText(archiveDir, { content: again.replace('year={1982}', 'year={1982}, doi={10.1/x}'), filename: 'a.bib', onDuplicate: 'skip' }); assert.equal(skip.completed.length, 0); assert.equal((await getSource(archiveDir, 'whole')).DOI, undefined);
+  });
+});
+
+await check('what you emptied stays empty when its list comes in again, and an entry that stands twice in the list is one source', async () => {
+  const again = (dir, content) => importSourcesFromText(dir, { content, filename: 'a.bib', onDuplicate: 'complete' });
+  const reader = '@book{reader, author={Assmann, Jan}, title={A Reader}, year={2011}, publisher={CUP}, address={Cambridge}, url={https://wrong.example}}', more = reader.replace('publisher={CUP}', 'publisher={CUP}, isbn={9780521188029}');
+  await withTempDir(async (dir) => {
+    await again(dir, reader); await updateSource(dir, 'reader', { editor: [{ family: 'Assmann', given: 'Jan' }] }); await updateSource(dir, 'reader', { author: null }); await updateSource(dir, 'reader', { URL: '' });
+    let r = await again(dir, reader); assert.deepEqual([r.imported, r.completed, r.skipped.length], [[], [], 1]);
+    r = await again(dir, more); assert.deepEqual(r.completed.map((x) => x.added), [{ ISBN: '9780521188029' }]); // what was never here still comes
+    const s = await getSource(dir, 'reader'); assert.deepEqual([s.author, s.URL, s.editor[0].family], [undefined, undefined, 'Assmann']); assert.deepEqual(s['x-alexandria'].emptied, ['URL', 'author']);
+    for (const format of ['csl-json', 'bibtex', 'ris']) assert.ok(!(await exportSources(dir, { format })).content.includes('emptied'), format);
+    await updateSource(dir, 'reader', { URL: 'https://right.example' }); assert.deepEqual((await getSource(dir, 'reader'))['x-alexandria'].emptied, ['author'], 'written again');
+    // Taken away and put back by Undo, it still knows.
+    const kept = await getSource(dir, 'reader'); await deleteSource(dir, 'reader'); await createSource(dir, kept); r = await again(dir, more); assert.equal(r.completed.length, 0); assert.equal((await getSource(dir, 'reader')).author, undefined);
+  });
+  await withTempDir(async (dir) => {
+    // Kept by an earlier version: one that was changed since is left alone, one that never was is completed.
+    const at = path.join(dir, 'scholar', 'sources'), old = (id, updated) => fs.writeFile(path.join(at, id + '.json'), JSON.stringify({ id, type: 'book', title: 'Title ' + id, issued: { 'date-parts': [[2011]] }, 'x-alexandria': { created: '2026-01-01T00:00:00.000Z', updated, importedFrom: 'bibtex' } }));
+    await fs.mkdir(at, { recursive: true }); await old('changed', '2026-02-01T00:00:00.000Z'); await old('untouched', '2026-01-01T00:00:00.000Z');
+    const list = ['changed', 'untouched'].map((id) => `@book{${id}, title={Title ${id}}, year={2011}, address={Leeds}}`).join('\n');
+    let r = await again(dir, list); assert.deepEqual(r.completed.map((x) => x.id), ['untouched']); await updateSource(dir, 'changed', { note: 'Mine.' }); r = await again(dir, list); assert.equal(r.completed.length, 0, 'also after it was saved once more');
+  });
+  await withTempDir(async (dir) => {
+    // The same person already stands in another role; and the entry stands twice in the list.
+    await again(dir, '@book{a, editor={Assmann, Jan}, title={A Reader}, year={2011}}'); const twice = '@book{a, author={Assmann, J.}, title={A Reader}, year={2011}, address={Cambridge}}';
+    const r = await again(dir, twice + '\n' + twice); assert.deepEqual([r.imported.length, r.completed.map((x) => x.added), r.skipped.length], [0, [{ 'publisher-place': 'Cambridge' }], 1]); assert.equal((await fs.readdir(path.join(dir, 'scholar', 'sources'))).length, 1);
   });
 });
 

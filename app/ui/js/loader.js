@@ -2,6 +2,7 @@
    index.html lists every stylesheet where it stands in the cascade. One marked data-lazy has no address until it is
    wanted, so the order is the same whenever it comes. */
 import { looks } from './dom.js';
+import { facesToCome } from './faces.js';
 import { places } from './places/index.js';
 
 const links = () => [...document.querySelectorAll('link[data-lazy]')];
@@ -70,6 +71,7 @@ const quiet = () => new Promise(done => (window.requestIdleCallback || (f => set
 
 /** Once the first screen is up and the app is quiet, brings the rest, a little at a time. */
 export async function fetchRest() {
+  await quiet(); await facesToCome();
   for (const name of Object.keys(places)) { await quiet(); await fetchScreen(name).catch(() => {}); }
   for (const link of links()) { await quiet(); await sheet(link); }
 }

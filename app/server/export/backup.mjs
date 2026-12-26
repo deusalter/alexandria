@@ -34,6 +34,7 @@ const STREAM_CHUNK_BYTES = 256 * 1024;
 const MAX_RETENTION_LIMIT = 10_000;
 
 export const BACKUP_SETTINGS_FILE = 'backup-settings.json';
+const NETWORK_SHARE = /^\s*[\\/]{2}/;
 const CACHE_DIR_NAME = '.alexandria';
 const RESTORE_MARKER_FILE = '.restore-in-progress.json';
 
@@ -1677,7 +1678,7 @@ async function pickUniqueBackupPath(resolvedDir, prefix, timeStr, { timestamped 
  */
 function assertLocalBackupPath(rawPath, label = 'Backup path') {
   const s = String(rawPath || '').trim();
-  if (/^[\\/]{2}/.test(s)) {
+  if (NETWORK_SHARE.test(s)) {
     throw httpError(400, `${label} must be a local folder, not a network share.`);
   }
 }
@@ -2665,7 +2666,7 @@ function normalizeStoredBackupSettings(raw) {
 
   return {
     enabled: Boolean(obj.enabled),
-    folder: typeof obj.folder === 'string' && obj.folder.trim() ? obj.folder : null,
+    folder: typeof obj.folder === 'string' && path.isAbsolute(obj.folder) && !NETWORK_SHARE.test(obj.folder) ? obj.folder : null,
     includeHistory: obj.includeHistory !== false,
     keepDaily,
     keepWeekly,

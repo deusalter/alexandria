@@ -14,11 +14,13 @@ import {
   validateRelPath,
 } from '../notes/store.mjs';
 import { parseMarkdown } from '../notes/markdown.mjs';
+import { drawnWords } from '../../ui/js/mind/drawing-read.js';
 import {
   readPrivacyDoc,
   evaluateAgentAccess,
 } from '../notes/privacy.mjs';
 import { filesOf } from '../notes/moved-outside.mjs';
+import { isSyncTempFile } from '../sync/names.mjs';
 import { CJK_RE, askedFor, rowsAsSeen } from '../search.mjs';
 import { matchExclusion } from './privacy.mjs';
 import { closedNames, hiddenLink, mayName, namesClosed, withoutNames } from './closed-names.mjs';
@@ -423,6 +425,9 @@ export async function readAllowedLinkedNote(archiveDir, rawRefOrPath, exclusions
     }
   }
 
+  // What another program has on its way is no note yet, and nobody knows whose words it holds.
+  if (isSyncTempFile(path.posix.basename(relPath))) return { notFound: true, excluded: null, note: null };
+
   const privacyDoc = await readPrivacyDoc(archiveDir);
   const preEx = checkNoteExcluded(exclusions, privacyDoc, archiveMap, relPath, { isFolder: false });
   if (preEx) {
@@ -459,6 +464,8 @@ export async function readAllowedLinkedNote(archiveDir, rawRefOrPath, exclusions
   if (!TEXT_NOTE_KINDS.has(loaded.kind) || typeof loaded.content !== 'string') {
     return { notFound: false, excluded: null, unreadable: true, note: null };
   }
+
+  if (loaded.kind === 'markdown') loaded = { ...loaded, content: drawnWords(loaded.content) }; // of a drawing its words, and not its lines
 
   // Scrub outgoing links, backlinks, and inline links pointing to any excluded note or folder.
   const allOutgoing = Array.isArray(loaded.outgoingLinks) ? loaded.outgoingLinks : [];
@@ -590,7 +597,7 @@ const NOTES_READ = 80;
 function buildOrFtsExpr(words) {
   const unique = new Map();
   for (const { word, prefix } of words) {
-    for (const t of bare(word).normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]+/gu) || []) {
+    for (const t of bare(word).normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu) || []) {
       if (t.length >= 2 && unique.size < 12) unique.set(t, prefix || CJK_RE.test(t));
     }
   }
