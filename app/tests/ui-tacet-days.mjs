@@ -5,11 +5,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { equal, ok, openStudio } from './helpers/studio.mjs';
 
-const t = await openStudio(), check = t.runner.check, a = await t.archive(), now = await t.archive(), many = await t.archive();
+const t = await openStudio(), check = t.runner.check, a = await t.archive(), now = await t.archive(), many = await t.archive(), turned = await t.archive();
 const day = (dir, date, letters) => { const f = path.join(dir, 'memory/yours', date + '-entry.md'); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, `---\nid: h-${date}\ndate: ${date}\ntitle: ${date}\nkind: journal\n---\n\n${'stone ice '.repeat(Math.ceil(letters / 10)).slice(0, letters - 1)}.\n`); };
 // August 2025: the 10th is a Sunday, the 11th a Monday. Nothing in September and October, nothing in June, and nothing from December to April.
 const DAYS = [['2025-11-20', 400], ['2025-08-12', 300], ['2025-08-11', 100], ['2025-08-10', 1600], ['2025-07-02', 900], ['2025-05-31', 25], ['2024-11-01', 900]];
-for (const [date, letters] of DAYS) for (const x of [a, now]) day(x.dir, date, letters);
+for (const [date, letters] of DAYS) for (const x of [a, now, turned]) day(x.dir, date, letters);
 for (let i = 0; i < 500; i++) day(many.dir, new Date(Date.UTC(2025, 10, 30) - i * 864e5).toISOString().slice(0, 10), 40 + (i * 37) % 300);
 
 const open = async (from, { light = 'day', theme = 'tacet', size = [1280, 800], more = {} } = {}) => { const p = t.watch(await (await t.context({ viewport: { width: size[0], height: size[1] }, ...more })).newPage()); await p.goto(`${from.base}/ui/index.html?fresh&nohint&theme=${theme}&light=${light}#human-memory`); await p.waitForSelector('.fe i', { state: 'attached' }); return p; };
@@ -46,6 +46,11 @@ await Promise.all([
     const p = await open(now, { size: [1280, 560] }); await scored(p, DAYS.length); await p.waitForTimeout(400); equal(await p.locator('.t-days .now').count(), 0);
     const [moved, changes] = await p.evaluate(async () => { let n = 0; new MutationObserver((l) => { n += l.length; }).observe(document.querySelector('.nt-side'), { childList: true, subtree: true }); const s = document.querySelector('.db'); for (let i = 0; i < 12; i++) { s.scrollTop += 30; await new Promise(requestAnimationFrame); } const at = s.scrollTop; s.scrollTop = 0; return [at, n]; }); ok(moved > 0, 'the page goes on'); equal(changes, 0);
     await p.locator('.today .db-write').first().fill('stone ice '.repeat(400)); await scored(p, DAYS.length + 1); const [today, , a10] = await notes(p), red = await p.evaluate(() => { const s = document.querySelector('.t-days > svg').getBoundingClientRect(), b = document.querySelector('.t-days .now').getBoundingClientRect(); return (b.left + b.width / 2 - s.left) / s.width; }); ok(red > today.x && red - today.x < .03, `the line is at ${red}, the note at ${today.x}`); ok(a10, 'the others stay'); await p.context().close();
+  }),
+  check('from your first day on, the staves go the way of the page, also once you write; and your marks keep a line for each', async () => {
+    const p = await open(turned); await scored(p, DAYS.length); await p.evaluate(() => window.alexandria.direct([{ agent: 'claude-code', verb: 'list.arrange', target: { surface: 'human-memory' }, params: { list: 'entries', order: 'chronological' }, reason: 'From the start.' }])); const first = (name) => p.waitForFunction((name) => document.querySelector('.t-days .t-name')?.textContent === name, name); await first('November');
+    await p.waitForFunction(() => document.querySelector('.t-days .t-name.year')?.textContent === '2024'); await p.locator('.today .db-write').first().fill('stone ice '.repeat(9)); await scored(p, DAYS.length + 1); equal(await p.locator('.t-days .t-name.year').first().textContent(), '2024'); await p.context().close();
+    const q = t.watch(await (await t.context()).newPage()); await q.goto(`${turned.base}/ui/index.html?fresh&nohint&theme=tacet&light=day#human-memory/marks`); await q.waitForSelector('.nts'); await q.waitForTimeout(500); equal(await q.locator('.t-days').count(), 0); await q.context().close();
   }),
   check('a narrow window has no room for them, and when it is wide again they are there', async () => {
     const p = await open(a), wrong = []; p.on('console', (m) => m.type() === 'error' && wrong.push(m.text())); await scored(p, DAYS.length); await p.setViewportSize({ width: 700, height: 800 }); await p.waitForFunction(() => !document.querySelector('.nt-side').offsetWidth); await p.waitForTimeout(300); await p.setViewportSize({ width: 1280, height: 800 }); await p.waitForFunction(() => document.querySelector('.nt-side').offsetWidth); await scored(p, DAYS.length); equal(wrong, []); await p.context().close();

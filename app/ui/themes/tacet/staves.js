@@ -70,7 +70,7 @@ function begin(edge) {
     if (edge.querySelector('i') && W) for (const row of scroll.querySelectorAll('.db-day')) { const size = sizeOf(row, touched), { date } = row.dataset; if (!size) continue; const day = by.get(date) || { date, size: 0, rows: [] }; day.size += size; day.rows.push(row); by.set(date, day); }
     days = [...by.values()]; edge.classList.toggle('t-scored', !!days.length); if (!days.length) return void old?.remove();
     const newest = days.toSorted((a, b) => (a.date < b.date ? 1 : -1)), { each, all } = staves(newest, Math.floor(H / (41 * u))), tall = Math.min(60 * u, H / all.length), name = Math.min(17 * u, tall * .4), gap = Math.min(4.4 * u, (tall - name) / 7.6), most = Math.max(...days.map((d) => d.size)), today = iso();
-    if (days.length > 1 && days.at(-1).date > days[0].date && days.at(-1).date > days[1].date) all.reverse(); // the page begins with your first day
+    const past = days.filter((d) => !d.rows.some((r) => r.dataset.id === 'today')); if (past.length > 1 && past.at(-1).date > past[0].date) all.reverse(); // the page begins with your first day; today stands at its head in any order
     const svg = kit.shape('svg', { width: W, height: edge.clientHeight, 'aria-hidden': 'true', focusable: 'false' }), tip = kit.h('span', { class: 'fe-tip', hidden: true }); score = kit.h('div', { class: 't-days' }, svg);
     const jump = (cls, words, row, label) => kit.h('button', { type: 'button', class: cls, 'aria-label': label, onclick(e) {
       to(row); if (e.detail) return; // by keyboard you go to the day itself, as along the lines
@@ -82,7 +82,7 @@ function begin(edge) {
       put(row ? jump('t-name', words, row, each > 3 ? words : `${words} ${own}`) : kit.h('span', { class: 't-name' }, words)); if (row && own !== year && each <= 3) { year = own; put(jump('t-name year', own, row, own)); }
     });
     const near = (e) => { const b = score.getBoundingClientRect(), staff = all.findLast((s) => s.top <= e.clientY - b.top) || all[0], x = e.clientX - b.left; let best = null; for (const d of staff.days) if (!best || Math.abs(d.x - x) < Math.abs(best.d.x - x)) best = { d, top: b.top }; return best; };
-    score.addEventListener('pointermove', (e) => { const it = !e.target.closest('button') && near(e); tip.hidden = !it; if (!it) return; const on = dayOf(it.d.date); tip.textContent = `${DAYS[on.getDay()]} ${on.getDate()} ${named(on.getMonth())}`; tip.style.top = it.top + it.d.y - edge.parentNode.getBoundingClientRect().top + 'px'; if (e.buttons) to(it.d.rows[0]); });
+    score.addEventListener('pointermove', (e) => { const it = !e.target.closest('button') && near(e); tip.hidden = !it; if (!it) return; const on = dayOf(it.d.date); tip.textContent = `${DAYS[on.getDay()]} ${on.getDate()} ${named(on.getMonth())}${each > 12 ? ' ' + on.getFullYear() : ''}`; tip.style.top = it.top + it.d.y - edge.parentNode.getBoundingClientRect().top + 'px'; if (e.buttons) to(it.d.rows[0]); });
     score.addEventListener('pointerleave', () => { tip.hidden = true; }); score.addEventListener('pointerdown', (e) => { const it = !e.target.closest('button') && near(e); if (it) to(it.d.rows[0]); });
     score.append(tip); if (old) old.replaceWith(score); else edge.after(score); seen(); if (held) [...score.querySelectorAll('button')].find((b) => b.ariaLabel === held)?.focus({ preventScroll: true });
   }
@@ -93,8 +93,8 @@ function begin(edge) {
   draw();
 }
 
-/** Beside the days of a page, whenever it has drawn their lines: they come after it. */
+/** Beside the daybook, whenever it has drawn its lines: they come after the page. Beside your marks and your notes in books, many to a day, every one keeps its line. */
 export function score(main) {
-  const side = main.querySelector('.nts.days > .nt-side'); if (!side || 'score' in side.dataset) return; side.dataset.score = '';
+  const side = /^(h-|$)/.test(kit.state.route?.arg || '') && main.querySelector('.nts.days > .nt-side'); if (!side || 'score' in side.dataset) return; side.dataset.score = '';
   const find = () => { const edge = side.querySelector(':scope > .fe'); if (edge && !('score' in edge.dataset)) { edge.dataset.score = ''; begin(edge); } }; new MutationObserver(find).observe(side, { childList: true }); find();
 }
