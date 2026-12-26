@@ -79,7 +79,7 @@ export async function words(P, ctx) {
     const lang = /^en/i.test(book?.lang || book?.language || 'en') ? 'en' : 'und', from = [by ? h('span', { class: 'wd-by' }, by) : null, by ? ', ' : null, h('cite', null, printed(name, lang))];
     const el = h('article', { class: 'wd', 'data-id': w.id }, h('h3', null, h('button', { type: 'button', class: 'wd-word', 'aria-expanded': 'false', ...runs(w.word), onclick: e => open(w, el, e.currentTarget) }, printed(w.word, lang))),
       h('p', { class: 'wd-said', ...runs(w.quote || '') }, said(w, lang)),
-      h('p', { class: 'wd-from' }, book ? h('a', { href: `#reader/${w.textId}?at=${w.target}&start=${w.start}&end=${w.end}`, onclick: () => replace(location.hash, { state: { word: w.id } }) }, from) : from, h('button', { type: 'button', class: 'wd-out', 'aria-label': `Take out ${w.word}`, onclick: () => out(w, el) }, 'Take out')));
+      h('p', { class: 'wd-from' }, book ? h('a', { href: `#reader/${w.textId}?at=${w.target}&start=${w.start}&end=${w.end}${w.met ? '&words=' + encodeURIComponent(w.met) : ''}`, onclick: () => replace(location.hash, { state: { word: w.id } }) }, from) : from, h('button', { type: 'button', class: 'wd-out', 'aria-label': `Take out ${w.word}`, onclick: () => out(w, el) }, 'Take out')));
     return el;
   }
 

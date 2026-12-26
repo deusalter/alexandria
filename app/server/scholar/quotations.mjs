@@ -754,7 +754,7 @@ export async function deleteQuotation(archiveDir, id) {
 }
 
 /** What the books say, each read once for all the quotations looked at together. */
-function shelfOf(archiveDir) {
+export function shelfOf(archiveDir) {
   const books = new Map();
   const read = async (workId) => {
     const dir = safeResolve(archiveDir, 'books', workId), meta = await safeReadJson(safeResolve(dir, 'meta.json')), chapters = await chaptersIn(safeResolve(dir, 'text')), parts = partsOf(chapters);
