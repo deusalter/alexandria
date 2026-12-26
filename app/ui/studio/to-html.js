@@ -33,6 +33,7 @@ export function htmlOf(markdown, printed = []) {
     for (const [k, p] of all.entries()) {
       if (p.from < i) continue; out += safe(t.slice(i, p.from)); i = p.to;
       if (p.kind === 'esc') out += safe(t.slice(p.from + 1, p.to));
+      else if (p.kind === 'link') out += inline(t.slice(p.from + p.a, p.to - p.b), inNote);
       else if (p.a) { const s = inline(t.slice(p.from + p.a, p.to - p.b), inNote); out += p.a === 1 ? `<i>${s}</i>` : p.a === 2 ? `<b>${s}</b>` : `<b><i>${s}</i></b>`; }
       else if (p.kind === 'ref') { const was = seen.get(p.id); if (was) out += `<sup>${was}</sup>`; else if (inNote != null || !words.has(p.id)) out += safe(t.slice(p.from, p.to)); else { seen.set(p.id, foot.length + 1); out += number(note({ id: p.id, text: words.get(p.id).replace(/^\[\^[^\]]+\]:/, '') })); } }
       else if (p.kind === 'cite') {

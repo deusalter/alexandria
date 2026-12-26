@@ -135,5 +135,5 @@ export function mountCalibre(page, app, { ORDERS, groupsOf, shelve, fitTitle }) 
   app.onKey([' ', 'Delete'], () => { const b = inHand(); if (b.state === 'ready') leave([b], !S.out.has(b.n)); });
   if (S.came && nowhere()) shelf.focus({ preventScroll: true }); // you waited for them
   S.came = false;
-  return { destroy: () => { clearTimeout(shown); if (S) S.dyed = null; shelved.leave(); line.leave(); }, focus: () => strip.querySelector('.primary') };
+  return { destroy: () => { clearTimeout(shown); if (S) { S.dyed = null; S.came ||= shelf.contains(document.activeElement); /* drawn again, the shelf keeps the keyboard */ } shelved.leave(); line.leave(); }, focus: () => strip.querySelector('.primary') };
 }

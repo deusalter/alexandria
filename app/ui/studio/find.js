@@ -24,16 +24,32 @@ export function suited(old, now, exact) {
   if (exact || !now) return now; const letters = old.replace(/[^\p{L}]/gu, ''); if (letters.length > 1 && letters === letters.toUpperCase() && letters !== letters.toLowerCase()) return now.toUpperCase();
   const c = old[0]; return c !== c.toLowerCase() && now[0] === now[0].toLowerCase() ? now[0].toUpperCase() + now.slice(1) : now;
 }
+// The words as they read, without the brackets of links and what stands in them unread; at: where each of them is.
+function asRead(text) {
+  const cut = []; let line = 0; for (const t of text.split('\n')) { if (t.includes('[')) for (const p of pieces(t)) if (p.kind === 'link') cut.push([line + p.from, line + p.from + p.a], [line + p.to - p.b, line + p.to]); line += t.length + 1; }
+  if (!cut.length) return null; let out = '', from = 0; const at = [];
+  for (const [a, b] of [...cut.sort((x, y) => x[0] - y[0]), [text.length, text.length]]) { for (let i = from; i < a; i++) at.push(i); out += text.slice(from, a); from = Math.max(from, b); }
+  return { out, at };
+}
 const NOTE = /<!--(?! ax-)\s*([\s\S]*?)\s*-->/g;   // a note to yourself, and its words
-// q, { exact, whole, notes } -> every place, in order of reading. notes: only in your notes to yourself, and without a word every one of them.
+// q, { exact, whole, notes } -> every place, in order of reading. over: it is there as you read it, with the signs of a link between, so it is found and shown but not replaced. notes: only in your notes to yourself, and without a word every one of them.
 export function search(state, q, o = {}) {
   const re = o.exact ? q.trim() && escape(q) : pattern(q), out = []; if (!re && !o.notes) return out;
   const parts = (s) => { if (s.kind !== 'chapter') return []; const l = again(state, s); return l ? [[s.body, l.from], [onset(state, s), s.end]] : [[s.body, s.end]]; };   // not the name said once more below itself: nobody sees it
   for (const s of sections(state)) for (const [a, b] of [[s.name, s.head], ...parts(s)]) {
     if (b <= a) continue; const text = state.doc.sliceString(a, b, '\n'), its = o.notes ? [...text.matchAll(NOTE)].filter((m) => m[1]).map((m) => { const at = m.index + m[0].indexOf(m[1], 4); return [at, at + m[1].length]; }) : null;
     if (its && !re) { for (const [x, y] of its) out.push({ from: a + x, to: a + y, i: s.i, n: s.n, kind: s.kind, name: a === s.name, was: text.slice(x, y), note: true }); continue; } if (its && !its.length) continue;
-    const marks = hiddenIn(text).concat(text.includes('<!--') ? [...text.matchAll(/<!--( ax-)?[\s\S]*?-->/g)].flatMap((m) => { const x = m.index, y = x + m[0].length; return m[1] ? [[x, y]] : [[x, x + 4], [y - 3, y]]; }) : []); re.lastIndex = 0;
-    for (let m; (m = re.exec(text));) { const e = m.index + m[0].length; if (!m[0].length) { re.lastIndex++; continue; } if (marks.some(([x, y]) => m.index < y && e > x) || (its && !its.some(([x, y]) => m.index >= x && e <= y))) continue; if (o.whole && ((m.index && WORD.test(text[m.index - 1]) && WORD.test(m[0][0])) || (e < text.length && WORD.test(text[e]) && WORD.test(m[0].at(-1))))) continue; out.push({ from: a + m.index, to: a + e, i: s.i, n: s.n, kind: s.kind, name: a === s.name, was: m[0] }); }
+    const marks = hiddenIn(text).concat(text.includes('<!--') ? [...text.matchAll(/<!--( ax-)?[\s\S]*?-->/g)].flatMap((m) => { const x = m.index, y = x + m[0].length; return m[1] ? [[x, y]] : [[x, x + 4], [y - 3, y]]; }) : []), read = its ? null : asRead(text), here = [];
+    for (const r of read ? [null, read] : [null]) {
+      const t = r ? r.out : text; re.lastIndex = 0;
+      for (let m; (m = re.exec(t));) {
+        const e = m.index + m[0].length; if (!m[0].length) { re.lastIndex++; continue; } const x = r ? r.at[m.index] : m.index, y = r ? r.at[e - 1] + 1 : e;
+        if ((r && y - x === m[0].length) || marks.some(([p, q]) => x < q && y > p) || (its && !its.some(([p, q]) => x >= p && y <= q))) continue;
+        if (o.whole && ((m.index && WORD.test(t[m.index - 1]) && WORD.test(m[0][0])) || (e < t.length && WORD.test(t[e]) && WORD.test(m[0].at(-1))))) continue;
+        here.push({ from: a + x, to: a + y, i: s.i, n: s.n, kind: s.kind, name: a === s.name, was: m[0], ...(r && { over: true }) });
+      }
+    }
+    out.push(...here.sort((p, q) => p.from - q.from));
   }
   return out;
 }
@@ -67,8 +83,9 @@ export function makeFind(o) {
   const list = h('div', { class: 'pp-list', id: 'find-list', role: 'listbox', tabindex: '-1', 'aria-label': 'Found' }), all = h('button', { type: 'button', class: 'pp-do', onclick: () => make() }), act = h('div', { class: 'pp-foot', hidden: true }, all), far = h('button', { type: 'button', class: 'pp-far', hidden: true, onclick: () => { const q = field.value.trim(); was = null; close(true); o.everywhere(q); } }, 'Search everywhere'), second = h('div', { class: 'pp-top pp-second', hidden: true }, into);
   const el = h('aside', { class: 'page-panel even desk-panel', 'aria-label': 'Find', tabindex: '-1', hidden: true }, h('div', { class: 'pp-top' }, field, h('span', { class: 'pp-count' }, where, count)), second, kinds, far, list, act); o.host.append(el);
 
+  let every = []; const sift = () => (found = replacing ? every.filter((x) => !x.over) : every);
   const mark = () => view.dispatch({ effects: tell.of({ list: open ? found : [], here: rows[on]?.x }) });
-  function look(keep) { clearTimeout(wait); found = open ? search(st(), field.value, { exact, whole, notes }) : []; if (!keep) { left.clear(); moved = false; } draw(); if (rows.length && (!keep || on < 0)) { const { from: at, to } = was?.sel.main || { from: 0, to: 0 }, i = rows.findIndex((r) => r.x.from >= at); choose(i < 0 ? 0 : i, 'center'); if (to > at && rows[on].x.from === at && rows[on].x.to === to) moved = true; } mark(); }   // a word you had chosen is where you are already
+  function look(keep) { clearTimeout(wait); every = open ? search(st(), field.value, { exact, whole, notes }) : []; sift(); if (!keep) { left.clear(); moved = false; } draw(); if (rows.length && (!keep || on < 0)) { const { from: at, to } = was?.sel.main || { from: 0, to: 0 }, i = rows.findIndex((r) => r.x.from >= at); choose(i < 0 ? 0 : i, 'center'); if (to > at && rows[on].x.from === at && rows[on].x.to === to) moved = true; } mark(); }   // a word you had chosen is where you are already
   function draw() {
     const out = []; rows = []; let last = -1; const shown = found.slice(0, MOST);
     for (const x of shown) {
@@ -103,7 +120,7 @@ export function makeFind(o) {
     else if (k === 'Delete' && replacing && e.target !== field && e.target !== into) { done(); leave(on); } else if (e.altKey && k === 'Delete') { done(); leave(on); }
   });
 
-  function swap() { replacing = !replacing; second.hidden = !replacing; kinds.querySelector('.pp-swap').hidden = replacing; draw(); (replacing && field.value ? into : field).focus(); }
+  function swap() { replacing = !replacing; second.hidden = !replacing; kinds.querySelector('.pp-swap').hidden = replacing; sift(); draw(); (replacing && field.value ? into : field).focus(); }
   function show(by, how) {
     if (notes) { notes = false; mine.setAttribute('aria-pressed', 'false'); }
     from = by || null; was = o.spot(); open = true; moved = false; el.hidden = false; el.style.width = o.width() + 'px'; if ((how === 'replace') !== replacing) swap(); const r = st().selection.main, t = st().sliceDoc(r.from, r.to); if (t.trim() && t.length < 80 && !/[\n\uE000]/.test(t)) field.value = t; look(); field.focus({ preventScroll: true }); field.select();

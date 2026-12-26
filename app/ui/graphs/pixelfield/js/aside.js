@@ -15,10 +15,10 @@ export function pieces(paths, fewest, wide, high, at) {
   }
   return Float64Array.from(out);
 }
-/** How many of their pieces touch a box, or come as near as pad. */
-export function crossed(red, [x0, y0, x1, y1], pad) {
+/** How many of their pieces touch a box, or come as near as pad. strand: how far below or to the right of each its second colour runs. */
+export function crossed(red, [x0, y0, x1, y1], pad, strand = 0) {
   let hits = 0;
-  for (let i = 0; i < red.length; i += 4) if (red[i + 1] >= x0 - pad && red[i] <= x1 + pad && red[i + 3] >= y0 - pad && red[i + 2] <= y1 + pad) hits++;
+  for (let i = 0; i < red.length; i += 4) if (red[i + 1] + strand >= x0 - pad && red[i] <= x1 + pad && red[i + 3] + strand >= y0 - pad && red[i + 2] <= y1 + pad) hits++;
   return hits;
 }
 /** How long they are in it. Each is one print wide. */
@@ -40,8 +40,11 @@ const ROAD = 0.02, BARE = 0.04, LITTLE = 0.08;   // how much of a road it may co
     other title moves, and none comes nearer to the middle of another shape than to its own. Gives where each went, or null.
     sheet: { wide, high, atX, atY } (which cell of the land a pixel lies in), land: { side, sum, ways } (landAt in main.js), taken:
     boxes where nothing may lie, the titles' own among them, cores: the middles of all shapes as boxes, centers: [x, y] of each,
-    reach: how far each goes, red: pieces(), pad: how near one may come to them, beside: how far is close to a shape. */
-export function stepAside(titles, { sheet: { wide, high, atX, atY }, land: { side, sum, ways }, taken, cores, centers, reach, red, pad, beside }) {
+    reach: how far each goes, rise: where land stands up, how far above its middle each is seen, red: pieces(), pad: how near one may come
+    to them, strand: crossed(), beside: how far is close to a shape.
+    held: where a title stood in the picture before, { w, h, at: the middle of its box from the middle of its shape, or null if it had
+    not stepped, by: how much larger the drawing has become since it was looked for }. It stays there while the sheet is moved. */
+export function stepAside(titles, { sheet: { wide, high, atX, atY }, land: { side, sum, ways }, taken, cores, centers, reach, rise = null, red, pad, strand = 0, beside }) {
   const row = side + 1, X = centers.map((c) => c[0]), Y = centers.map((c) => c[1]);
   // the cells of the land by pixel, as far out as any title looks
   const out = titles.reduce((m, { q, x, y }) => Math.max(m, Math.ceil(Math.max(wide, high, (q[3] - q[1]) * 5) + Math.max(Math.abs(x), Math.abs(y)) + Math.max(q[2] - q[0], q[3] - q[1]) * 2 + 8)), 0);
@@ -61,12 +64,15 @@ export function stepAside(titles, { sheet: { wide, high, atX, atY }, land: { sid
     return [on, back];
   };
   const [right, left] = leaps(cellX), [down, up] = leaps(cellY);
-  return titles.map(({ of, q, x: bx, y: by }) => {
+  return titles.map(({ of, q, x: bx, y: by, held = null }) => {
     const w = q[2] - q[0], h = q[3] - q[1];
     const landAt = (x, y) => under(sum, x, y, x + w, y + h, false);
     const road = under(ways, q[0], q[1], q[2], q[3], true), ashore = landAt(q[0], q[1]) > 0;
-    if (!ashore && road <= ROAD && road + along(red, ...q) / (w * h) <= BARE) return null;
-    const dx = (q[0] + q[2]) / 2 - bx, dy = (q[1] + q[3]) / 2 - by, most = crossed(red, q, pad), far = ashore ? Math.max(wide, high) : h * 5;
+    const clean = !ashore && road <= ROAD && road + along(red, ...q) / (w * h) <= BARE;
+    const same = held && held.w === w && held.h === h ? held : null;
+    if (same?.by === 1 && !same.at) return null;
+    if (!rise && !same && clean) return null;
+    const dx = (q[0] + q[2]) / 2 - bx, dy = (q[1] + q[3]) / 2 - by, most = crossed(red, q, pad, strand);
     const others = taken.filter((o) => o !== q), all = [...others.map((o) => [o[0] - 3, o[1] - 2, o[2] + 3, o[3] + 2]), ...cores].filter((o) => o[0] < wide && o[1] < high && o[2] > 0 && o[3] > 0);
     const inside = (x, y) => x >= 2 && y >= 2 && x + w <= wide - 2 && y + h <= high - 2;
     const beyond = (x, y, ux, uy) => (x < 2 && ux <= 0) || (y < 2 && uy <= 0) || (x + w > wide - 2 && ux >= 0) || (y + h > high - 2 && uy >= 0);   // and no step farther brings it back
@@ -76,7 +82,7 @@ export function stepAside(titles, { sheet: { wide, high, atX, atY }, land: { sid
       for (let j = 0; j < n; j++) { const i = (last + j) % n, o = all[i]; if (x < o[2] && x1 > o[0] && y < o[3] && y1 > o[1]) { last = i; return false; } }
       return true;
     };
-    const apart = (k, x, y) => { const a = Math.max(x - X[k], 0, X[k] - x - w), b = Math.max(y - Y[k], 0, Y[k] - y - h); return a * a + b * b; };
+    const apart = (k, x, y) => { const a = Math.max(x - X[k], 0, X[k] - x - w), b = Math.max(y - Y[k], 0, Y[k] - (rise ? rise[k] : 0) - y - h); return a * a + b * b; };
     // loose: close to its shape it may stand about as near to the edge of another as to its own
     let loose = false, rival = 0;
     const edge = (k, d) => Math.max(0, d - reach[k]);
@@ -97,6 +103,15 @@ export function stepAside(titles, { sheet: { wide, high, atX, atY }, land: { sid
     };
     const free = (x, y) => inside(x, y) && !under(sum, x - 1, y - 1, x + w + 1, y + h + 1, false) && open(x, y) && nearest(x, y);
     const go = (x, y) => { q[0] = x; q[1] = y; q[2] = x + w; q[3] = y + h; return [...q]; };
+    if (same?.at) {
+      const x = Math.round(bx + same.at[0] * same.by - w / 2), y = Math.round(by + same.at[1] * same.by - h / 2);
+      loose = true;
+      if (inside(x, y) && open(x, y) && (same.by === 1 || (free(x, y) && covers(x, y) < 2))) return go(x, y);
+      loose = false;
+    }
+    const strange = !!rise && !nearest(q[0], q[1]);   // it would be read as the name of another
+    if (clean && !strange) return null;
+    const far = ashore || strange ? Math.max(wide, high) : h * 5;
     // The nearest free place on some ways, going outward as far as the sheet goes: the first that keeps off the roads and crosses no
     // more traces than before, the first that only does the latter, and the first of all. One walk finds the three.
     const off = (step, ways, atX, atY) => {
@@ -108,7 +123,7 @@ export function stepAside(titles, { sheet: { wide, high, atX, atY }, land: { sid
           if (!inside(x, y)) { gone ||= beyond(x, y, ux, uy); continue; }
           if (!free(x, y)) continue;
           any ||= [x, y];
-          if (crossed(red, [x, y, x + w, y + h], pad) > most) continue;
+          if (crossed(red, [x, y, x + w, y + h], pad, strand) > most) continue;
           passing ||= [x, y];
           if (!covers(x, y)) return { bare: [x, y] };
         }
@@ -172,7 +187,7 @@ export function stepAside(titles, { sheet: { wide, high, atX, atY }, land: { sid
     const straight = (ways) => off(1, ways, (ux, s) => q[0] + ux * s, (uy, s) => q[1] + uy * s);
     const around = () => off(2, WAYS, (ux, s) => Math.round(bx + ux * (s + w / 2) - w / 2), (uy, s) => Math.round(by + uy * (s + h / 2) - h / 2));
     let to = null;
-    if (!ashore) {   // off a trace it lies along: a little up or down, still beside its shape. Without free paper the road goes on behind it.
+    if (!ashore && !strange) {   // off a trace it lies along: a little up or down, still beside its shape. Without free paper the road goes on behind it.
       const clear = () => (road <= ROAD && straight([[0, -1], [0, 1]]).bare) || straight(ahead).bare;
       to = clear(); loose = true;
       to ||= clear() || around().bare;
