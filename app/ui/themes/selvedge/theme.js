@@ -146,6 +146,17 @@ function paintHank(canvas, w, seed, cssW, cssH, rodPx, refTime, night) {
   if (f.tie != null && !f.cut) tie(.26 + .6 * f.tie, 'sun', 7, .42);
 }
 
+/** A hank you do not have yet: where its silk would hang, in running stitch. */
+function outline(w, cssW, cssH, rodPx) {
+  const { y0, L, half } = hangs({ ...hankFacts({ pages: w.pages || 300 }, 0), months: 0 }, cssW, cssH, rodPx), CH = 150 * cssH / cssW, rod = rodPx * CH / cssH, turns = Math.max(2, Math.round(L / (half * 1.6))), n = turns * 12;
+  const wide = s => half * (.4 + .6 * Math.min(1, s / .2)) * (s > .84 ? Math.sqrt(1 - ((s - .84) / .185) ** 2) : 1), out = s => wide(s) * (.4 * Math.abs(Math.sin(Math.PI * turns * s)) + .54 * (.72 + .28 * Math.abs(Math.cos(Math.PI * turns * s))));
+  const at = (x, s) => (75 + x).toFixed(1) + ' ' + (y0 + L * s).toFixed(1), edge = way => 'M' + Array.from({ length: n + 1 }, (_, i) => at(way * out(i / n), i / n)).join('L');
+  // Where one ply passes over the other, from the right edge to the left.
+  let over = ''; for (let k = 0; k < turns; k++) { const a = (k + .12) / turns, b = (k + .88) / turns, m = (a + b) / 2; over += `M${at(out(a) * .86, a)}C${at(out(a) * .7, m)} ${at(-out(b) * .7, m)} ${at(-out(b) * .86, b)}`; }
+  const svg = svgEl('svg', { class: 'sv-outline', viewBox: `0 0 150 ${CH}`, width: cssW, height: cssH, 'aria-hidden': 'true' });
+  svg.append(svgEl('path', { d: `${edge(1)}${edge(-1)}M${at(-half * .3, 0)}C${75 - half * .34} ${rod - 9} ${75 + half * .34} ${rod - 9} ${at(half * .3, 0)}M${at(out(1), 1)}Q${at(0, 1.04)} ${at(-out(1), 1)}${over}` })); return svg;
+}
+
 // Build SVG catenary confidence curve (slack dashed + kink when low, taut continuous when high)
 function buildCatenarySVG(c, agent, isNight) {
   const W = 136;
@@ -249,6 +260,13 @@ function buildKnotGlyph(status, hero) {
   return svg;
 }
 
+const morning = () => Promise.all([import('./morning.js'), document.fonts.load('100px "Jacquard 24"', '0123456789')]).then(([m]) => m);
+let edges = null;
+async function edge(main) {
+  const leaf = main.querySelector('.nt-leaf'), arg = kit.state.route?.arg; if (!leaf) return;
+  const { band, weave } = await (edges ||= import('./band.js').catch(() => (edges = null, {}))); if (band && leaf.isConnected) for (const light of ['day', 'night']) leaf.style.setProperty('--sv-' + light, band(tintRgb, weave(arg), light === 'night')); // both: the light can change while the sheet stays
+}
+
 kit.registerTheme({
   id: 'selvedge',
   name: 'Selvedge',
@@ -271,6 +289,7 @@ kit.registerTheme({
   reading: 'The book is set in Crimson Pro on calm cloth. Your words stand on the right in Vollkorn with a raspberry crossing stitch. Agents speak on the left, each with its own typeface and stitched edge: IBM Plex Sans with a green loop for Claude Code, IBM Plex Mono with a blue step for Codex, and Archivo with a lilac zig-zag for Antigravity. A slack dashed catenary marks weak inference; a taut continuous thread marks strong confidence. On the shelf, dye colour names the kind of work: lapis blue for novels and plays, violet for poetry and scripture, indigo ink for philosophy and theology, saffron gold for essays, letters, journals and criticism, leaf green for natural history and science, azure for travel and charts, scarlet for memory arts, archives and reference, and rose crimson for your manuscripts. Length is pages; fullness is how many notes you have made in it. Each dark ink tie at the head is one complete reading; a gold marigold tie sits where you stopped in a book you are reading or a manuscript you are drafting. A hank slips lower on its cord the longer it has gone unopened; a tightly twisted hank is kept for reference; a cut, frayed bottom was abandoned.',
   slots: {
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing(tintRgb))),
+    day: kit.later(() => morning().then((m) => m.day(tintRgb))),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     // Every book is a hank of dyed silk on a rod, thicker for a longer book, with a ticket for its title.
     shelf(el, ctx) {
@@ -283,10 +302,10 @@ kit.registerTheme({
           const mine = kit.A.manuscripts.find(m => m.id === w.id), W = Math.round(b.w * .84), H = Math.round(b.h - 64 * u), name = nameOf(w), size = sizeOf(w), seed = [...w.id].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 997, 7);
           const silk = h('canvas', { class: 'sv-silk', style: { width: W + 'px', height: H + 'px' } }), out = [];
           if (!w.offered) { const of = mine ? { ...mine, mine: true } : w, hem = hangs(hankFacts(of, now), W, H, rod * u).hem * H; paintSoon(silk, () => paintHank(silk, of, seed, W, H, rod * u, now, night)); out.push(silk, h('i', { class: 'sv-plumb', style: { top: hem + 'px', height: Math.max(0, H - hem) + 'px' } })); }
-          else out.push(h('i', { class: 'sv-empty' }));
+          else out.push(outline(w, W, H, rod * u));
           return [...out, h('span', { class: 'sv-title', 'data-name': true, style: { top: H + 4 * u + 'px', fontSize: size + 'px' } }, h('span', { style: { '--wide': ticket(name, size, b.w - 22 * u, measure) + 'px' } }, name))];
         },
-        row: (at, { u, top }) => at.append(h('i', { class: 'sv-iron-rod', style: { top: top + (rod - 5) * u + 'px' } })),
+        row: (at, { u, top }) => at.append(h('i', { class: 'sv-iron-rod', 'data-hold': true, style: { top: top + (rod - 5) * u + 'px' } })),
       });
     },
 
@@ -373,6 +392,9 @@ kit.registerTheme({
   // Presentation-only pass over drawn surfaces
   decorate(main, ctx) {
     const isNight = ctx.light === 'night';
+
+    // In Notes the sheet is a cloth, and has the edge of its folder (band.js).
+    if (ctx.surface === 'human-memory') edge(main);
 
     // 1. Replace flat confidence bars with multi-filament SVG catenary curves (number stays intact)
     main.querySelectorAll('.conf').forEach(conf => {
