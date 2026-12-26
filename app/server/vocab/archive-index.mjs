@@ -2,6 +2,8 @@ import { realQuote } from '../agents/quotes.mjs';
 import { loadArchive } from '../archive.mjs';
 import { getExclusions, loadArchiveExclusionMap, matchExclusion } from '../memory/privacy.mjs';
 import { listAllowedLinkedNotes, readAllowedLinkedNote } from '../memory/linked-notes.mjs';
+import { asGiven } from '../memory/as-given.mjs';
+import { given } from '../../ui/desk/withheld.js';
 
 export const PASSAGE_REF_TYPES = new Set([
   'block',
@@ -292,22 +294,24 @@ function createIndexApi(byRef, textBlocks, workAndManuscriptIds, chapterIds, tex
  * ids and exact snippets when asked to emit passages.gather, thread.follow, page.fold,
  * library.group, or desk.set.
  */
-export async function buildArchivePromptContext(archiveDir, { place = 'reader', state = null, maxChars = 14500 } = {}) {
+/** given: takes each line as `{ text, work }`, work being the book whose own words it has; without one it may be the person's. The app's headings are left out. */
+export async function buildArchivePromptContext(archiveDir, { place = 'reader', state = null, maxChars = 14500, given = null } = {}) {
   const [archive, exclusions] = await Promise.all([
-    loadArchive(archiveDir),
+    loadArchive(archiveDir).then(asGiven),
     getExclusions(archiveDir),
   ]);
   const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(archiveDir) : null;
   const isExcluded = (ref, meta) =>
     exclusions.items.length > 0 && Boolean(matchExclusion(exclusions, ref, meta, archiveMap));
-  const lines = [];
+  const lines = [], APP = 'the app';
   let used = 0;
 
-  const push = (line, budget = maxChars) => {
+  const push = (line, budget = maxChars, work = null) => {
     const safeLine = escapeMaterialTag(line);
     if (used + safeLine.length + 1 > budget) return false;
     lines.push(safeLine);
     used += safeLine.length + 1;
+    if (work !== APP) given?.push({ text: safeLine, work });
     return true;
   };
 
@@ -324,10 +328,10 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
       ? Math.max(12, Math.min(80, Math.floor((openBudget - 120) / allBlocks.length) - idOverhead))
       : 60;
     if (allBlocks.length > 0) {
-      push(`Open chapter blocks (${openText.id}, ${allBlocks.length} blocks):`, openBudget);
+      push(`Open chapter blocks (${openText.id}, ${allBlocks.length} blocks):`, openBudget, APP);
       for (const b of allBlocks) {
         const txt = clipVerbatim(blockPlainText(b), snippetMax);
-        if (!push(`- ${b.id}: ${txt}`, openBudget)) break;
+        if (!push(`- ${b.id}: ${txt}`, openBudget, openText.workId)) break;
       }
     }
     // Also list sibling chapters of the open book so thread.follow can trace chapters where an argument turns.
@@ -336,13 +340,13 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
         (t) => t.workId === openText.workId && !isExcluded(t.id, { workId: t.workId, textId: t.id, kind: 'text' })
       );
       if (siblingTexts.length > 1) {
-        push(`Chapters of open book (${openText.workId}):`);
+        push(`Chapters of open book (${openText.workId}):`, maxChars, APP);
         for (const st of siblingTexts.slice(0, 30)) {
           const firstB = (st.blocks || []).find(
             (b) => blockPlainText(b).trim().length > 10 && !isExcluded(b.id, { workId: st.workId, textId: st.id, kind: 'block' })
           );
           const snip = firstB ? `: ${clipVerbatim(blockPlainText(firstB), 55)}` : '';
-          if (!push(`- ${st.id} (${clipText(st.title, 45)})${snip}`)) break;
+          if (!push(`- ${st.id} (${clipText(st.title, 45)})${snip}`, maxChars, st.workId)) break;
         }
       }
     }
@@ -353,24 +357,24 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
     const lo = state.lastOpen;
     const loLines = [];
     if (lo.manuscript?.id && !isExcluded(lo.manuscript.id, { manuscriptId: lo.manuscript.id, kind: 'manuscript' })) {
-      loLines.push(`- Last open manuscript: ${lo.manuscript.id} (${clipText(lo.manuscript.title || lo.manuscript.id, 60)})`);
+      loLines.push(`- Last open manuscript: ${lo.manuscript.id} (${clipText(given(lo.manuscript.title) || lo.manuscript.id, 60)})`);
     }
     if (lo.book?.id && !isExcluded(lo.book.id, { workId: lo.book.workId || lo.book.id, textId: lo.book.textId, kind: 'work' })) {
       loLines.push(`- Last open book: ${lo.book.id} (${clipText(lo.book.title || lo.book.id, 60)})`);
     }
     if (loLines.length > 0) {
-      push('Recently open in Reader / Studio:');
+      push('Recently open in Reader / Studio:', maxChars, APP);
       for (const l of loLines) push(l);
     }
   }
 
   const visibleWorks = archive.works.filter((w) => !isExcluded(w.id, { workId: w.id, kind: 'work' }));
   if (visibleWorks.length > 0) {
-    push('Works:');
+    push('Works:', maxChars, APP);
     for (const w of visibleWorks.slice(0, 40)) {
       const byParts = [clipText(w.author, 35), Number.isFinite(w.year) ? String(w.year) : ''].filter(Boolean).join(', ');
       const suffix = byParts ? ` (${byParts})` : '';
-      if (!push(`- ${w.id}: ${clipText(w.title, 60)}${suffix}`)) break;
+      if (!push(`- ${w.id}: ${clipText(w.title, 60)}${suffix}`, maxChars, w.id)) break;
     }
   }
 
@@ -378,7 +382,7 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
     (ms) => !isExcluded(ms.id, { manuscriptId: ms.id, kind: 'manuscript' })
   );
   if (visibleManuscripts.length > 0) {
-    push('Manuscripts & chapters:');
+    push('Manuscripts & chapters:', maxChars, APP);
     // The draft you are in, or were in last, comes first and with every chapter; of the others only how they begin.
     const openId = String(openTextId || '').split('/')[0], lastId = state?.lastOpen?.manuscript?.id;
     const mine = visibleManuscripts.find((ms) => ms.id === openId) || visibleManuscripts.find((ms) => ms.id === lastId) || null;
@@ -391,7 +395,7 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
         // Beyond the first ten the notes after them keep some room; what is left out is said.
         const name = clipText(ch.title, 60);
         if (push(`  - ${ch.id}: chapter ${no}${name ? `, ${name}` : ''}`, i < 10 ? maxChars : Math.floor(maxChars * 0.8))) continue;
-        if (ms === mine) push(`  - and ${told.length - i} more chapters, not listed here`);
+        if (ms === mine) push(`  - and ${told.length - i} more chapters, not listed here`, maxChars, APP);
         break;
       }
     }
@@ -412,14 +416,14 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
     );
     if (!firstBlock) continue;
     seenWorks.add(t.workId);
-    sampleBlocks.push({ textId: t.id, title: t.title, block: firstBlock });
+    sampleBlocks.push({ textId: t.id, workId: t.workId, title: t.title, block: firstBlock });
     if (sampleBlocks.length >= 10) break;
   }
   if (sampleBlocks.length > 0) {
-    push('Sample passage blocks across library:');
+    push('Sample passage blocks across library:', maxChars, APP);
     for (const sb of sampleBlocks) {
       const txt = clipVerbatim(blockPlainText(sb.block), 80);
-      if (!push(`- ${sb.block.id} (${clipText(sb.title, 30)}): ${txt}`)) break;
+      if (!push(`- ${sb.block.id} (${clipText(sb.title, 30)}): ${txt}`, maxChars, sb.workId)) break;
     }
   }
 
@@ -429,7 +433,7 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
       !(a.target && isExcluded(a.target, { workId: a.workId, textId: a.textId }))
   );
   if (visibleNotes.length > 0) {
-    push('Recent notes in books:');
+    push('Recent notes in books:', maxChars, APP);
     for (const a of visibleNotes.slice(-15)) {
       const txt = clipVerbatim(a.note || a.quote, 80);
       const dateStr = a.date ? ` [${a.date}]` : '';
@@ -439,7 +443,7 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
 
   const visibleMemories = archive.memories.filter((m) => !isExcluded(m.id, { kind: 'memory' }));
   if (visibleMemories.length > 0 && place !== 'graph') {
-    push('Personal daybook / memories:');
+    push('Personal daybook / memories:', maxChars, APP);
     for (const m of visibleMemories.slice(-12)) {
       const dateStr = m.date ? ` [${m.date}]` : '';
       const firstPara = Array.isArray(m.text) ? m.text[0] : (typeof m.text === 'string' ? m.text : '');
@@ -450,7 +454,7 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
 
   const linkedList = await listAllowedLinkedNotes(archiveDir, exclusions, archiveMap, { limit: 15 });
   if (linkedList.notes.length > 0 && place !== 'graph') {
-    push('Linked notes:');
+    push('Linked notes:', maxChars, APP);
     for (const n of linkedList.notes.slice(0, 15)) {
       const displayTitle = n.folder ? `${n.folder} · ${n.title}` : n.title;
       const dateStr = n.updated ? ` [${String(n.updated).slice(0, 10)}]` : '';

@@ -34,39 +34,35 @@ body.ambient .chrome { opacity: 0 !important; pointer-events: none !important; }
 #scrub .knob { position: absolute; top: 4px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #fffaf0, #cfc6b4 60%, #8f877a); box-shadow: 0 0 0 1.5px #0b0a0a, 0 0 6px #000; }
 #scrub .now { position: absolute; top: -15px; left: 0; right: 0; text-align: center; font-size: 13px; color: var(--ivory); }
 
-/* ---- bloom nameplates (far): crisp engraved pewter tablets soldered into the leading — zero soft halos */
+/* ---- names of the blooms (far): on the enamel itself, which is fired deeper under them (render.js) */
 #names, #ins { position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 2; }
 .bname { position: absolute; left: 0; top: 0; box-sizing: border-box; text-align: center; font-family: var(--caps); font-weight: 500; text-transform: uppercase; letter-spacing: .13em; color: #f4ebd6; opacity: 0;
   padding: .15em .46em .15em .52em; border-radius: 2px; line-height: 1.15; white-space: pre;
-  background: linear-gradient(180deg, #1d1b19 0%, #131211 58%, #0d0c0b 100%);
-  border: 1px solid rgba(212, 200, 178, .34);
-  box-shadow: 0 0 0 1.5px #070606, inset 0 1px 0 rgba(255, 248, 232, .14), inset 0 -1px 0 rgba(0, 0, 0, .55);
-  text-shadow: 0 1px 0 rgba(0, 0, 0, .92); will-change: transform; }
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .6); will-change: transform; }
 .bname .n { display: block; }
 /* a folder of your own notes: white enamel, written on by hand */
 .bname.yours { font-family: "La Belle Aurore", cursive; font-weight: 400; text-transform: none; letter-spacing: 0; line-height: 1; color: #1b1a20; text-shadow: none; -webkit-text-stroke: .02em currentColor;
-  padding: .3em .5em .02em; background: #f7f5ef; border-color: #c9a24a; box-shadow: 0 0 0 1.5px #070606, inset 0 0 .4em rgba(120, 132, 170, .35); }
+  padding: .3em .5em .02em; background: #f7f5ef; border: 1px solid #c9a24a; box-shadow: 0 0 0 1.5px #070606, inset 0 0 .4em rgba(120, 132, 170, .35); }
 .bname.yours, .bname.yours .n { font-size-adjust: .5; }
-body.nodecor .bname:not(.yours) { background: #131211; border-color: rgba(212, 200, 178, .38); box-shadow: 0 0 0 1.5px #070606; }
 
 /* ---- inscriptions set inside the glass */
 .ins { position: absolute; left: 0; top: 0; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; opacity: 0; transition: opacity .18s ease; will-change: transform; overflow: hidden;
-  color: #f7efdc; text-shadow: 0 1px 2px rgba(0,0,0,.95), 0 0 6px rgba(0,0,0,.78); hyphens: auto; }
+  color: #f7efdc; text-shadow: 0 1px 2px rgba(0, 0, 0, .5); hyphens: auto; }
 .ins.on { opacity: 1; }
-.ins.on.hdim { opacity: .62; }
-.ins .ins-card { max-width: 100%; max-height: 100%; box-sizing: border-box; padding: 2px 6px 3px; border-radius: 4px; background: rgba(7, 6, 6, .82); border: 1px solid rgba(241, 232, 212, .12); box-shadow: 0 0 10px rgba(5, 4, 4, .48); display: flex; flex-direction: column; align-items: center; overflow: hidden; }
-.ins.has-q .ins-card { padding: 5px 9px 6px; background: rgba(7, 6, 6, .88); }
+.ins.on.hdim { opacity: .62; } .ins.on.hdim.pale { opacity: .84; } /* dark letters on white enamel lose more */
+.ins .ins-card { max-width: 100%; max-height: 100%; box-sizing: border-box; padding: 2px 7px 3px; display: flex; flex-direction: column; align-items: center; overflow: hidden; } /* no plate: the glass is fired deeper there, and white glass keeps its light (render.js) */
 .ins .tt { font-size: var(--tfs); line-height: 1.16; font-weight: 500; max-width: 100%; overflow-wrap: break-word; hyphens: manual; text-wrap: balance; }
 .ins.book .tt { font-style: italic; }
 .ins.yours .tt { font-style: normal; }
 .ins.agent .tt { font-family: var(--caps); font-style: normal; font-size: calc(var(--tfs) * .92); letter-spacing: .03em; }
 .ins.a2 .tt { color: #e7dcff; } .ins.a3 .tt { color: #d8e8ff; } .ins.a4 .tt { color: #ffdedb; }
 .ins.gen .tt { color: rgba(247, 239, 220, .86); font-weight: 400; }
+.ins.pale { text-shadow: none; } .ins.pale .tt { color: #17110a; } .ins.pale.a2 .tt { color: #35245c; } .ins.pale.a3 .tt { color: #17335c; } .ins.pale.a4 .tt { color: #5c1c18; }
 .ins .qq { margin-top: .45em; font-size: var(--qfs); line-height: 1.36; font-style: normal; color: #f3ead6; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--ql); overflow: hidden; max-width: 100%; }
-.ins.book .qq { font-style: italic; }
+.ins.book .qq { font-style: italic; } .ins.pale .qq { color: #231b12; }
 
 .ins.pin { overflow: visible; width: auto !important; height: auto !important; transition: none; z-index: 3; }
-.ins.pin .ins-card { padding: 3px 8px 4px; background: rgba(8, 7, 6, .92); border-color: rgba(241, 232, 212, .28); box-shadow: 0 2px 12px rgba(0, 0, 0, .78); max-width: 440px; }
+.ins.pin .ins-card { padding: 3px 8px 4px; border-radius: 4px; background: rgba(8, 7, 6, .92); border: 1px solid rgba(241, 232, 212, .28); box-shadow: 0 2px 12px rgba(0, 0, 0, .78); max-width: 440px; }
 .ins.pin.focus .ins-card { border-color: rgba(242, 194, 90, .68); }
 .ins.pin .tt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -231,6 +227,7 @@ body.nodecor .bname:not(.yours) { background: #131211; border-color: rgba(212, 2
 #fade { position: fixed; inset: 0; background: #070606; opacity: 0; pointer-events: none; z-index: 1; transition: opacity .25s; }
 /* reduced motion: nothing glides; changes are cuts or short fades */
 html.rm *, html.rm *::before, html.rm *::after { transition-property: opacity !important; transition-duration: .12s !important; transition-delay: 0s !important; animation: none !important; scroll-behavior: auto !important; }
+html.rm .bname { transition: none !important; } /* else it stays a moment where it was, on another's panes */
 html.rm #detail, html.rm #legend, html.rm #proposal { transform: none !important; }
 /* ---- embed mode (?embed=1): edge-to-edge glass, no stone frame or title */
 body.embed #frame, body.embed #title { display: none; }
