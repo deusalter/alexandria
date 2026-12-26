@@ -45,7 +45,7 @@ await t.runner.check('on pages that turn no drawing leaves a hole it could have 
       const { page } = AX.state, { geo } = page.flow, c = page.col.getBoundingClientRect(), out = { plates: 0, smaller: 0, holes: [], uneven: [] };
       for (const el of page.col.querySelectorAll('.plate')) {
         const above = [...el.previousElementSibling.getClientRects()].at(-1), at = el.getBoundingClientRect(), own = Math.min(300, geo.measure * .75), high = el.querySelector('img').getBoundingClientRect().height, more = at.height - high;
-        out.plates++; if (high < own - 2) out.smaller++; if (high < own * .54) out.holes.push('too small ' + high);
+        out.plates++; if (high < own - 2 && Math.abs(at.top - c.top) < 4) out.holes.push('smaller for nothing'); if (high < own - 2) out.smaller++; if (high < own * .54) out.holes.push('too small ' + high);
         if (at.left - above.left > geo.measure && c.top + geo.pageH - above.bottom - 2 * geo.line - more > Math.max(own * .56, geo.line * 5)) out.holes.push(Math.round(c.top + geo.pageH - above.bottom));
       }
       for (const el of page.col.querySelectorAll('.plate + p.blk')) { const d = (el.getClientRects()[0].top - c.top) / geo.line, off = Math.abs(d - Math.round(d)); if (off > .06) out.uneven.push(off.toFixed(2)); }
@@ -53,5 +53,16 @@ await t.runner.check('on pages that turn no drawing leaves a hole it could have 
     });
     ok(seen.plates === 20 && seen.smaller > 0 && !seen.holes.length && !seen.uneven.length, `${w}: ${JSON.stringify(seen)}`); await p.close();
   }
+});
+await t.runner.check('they have their own size again when the text scrolls', async () => {
+  const p = await t.page('#reader/' + full.id); await p.waitForSelector('.book.turned'); await p.waitForFunction(() => AX.state.page.flow?.place()); const high = () => p.locator('.plate img').evaluateAll((all) => all.filter((x) => x.getBoundingClientRect().height < 290).length);
+  ok(await high() > 0, 'some are smaller'); await p.evaluate(() => { const { flow } = AX.state.page; flow.setType({ ...flow.type, turned: false }); }); ok(await high() === 0, 'all are large'); await p.close();
+});
+await t.runner.check('a chapter full of drawings is laid only a few times', async () => {
+  const p = await t.page('#reader/' + full.id); await p.waitForSelector('.book.turned'); await p.waitForFunction(() => AX.state.page.flow?.place());
+  const reads = await p.evaluate(() => { // each picture's place is asked once for each time the page is laid
+    const { page } = AX.state, real = Element.prototype.getBoundingClientRect, one = page.col.querySelectorAll('.plate')[7]; let n = 0; Element.prototype.getBoundingClientRect = function () { if (this === one) n++; return real.call(this); };
+    try { page.flow.reflow(); } finally { Element.prototype.getBoundingClientRect = real; } return n;
+  }); ok(reads > 0 && reads <= 24, `${reads} times`); await p.close();
 });
 await t.finish();
