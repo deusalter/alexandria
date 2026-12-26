@@ -23,7 +23,7 @@ const read = (s) =>
     .replace(/!?\[([^\]]*)\]\([^()\s]*(?:\([^()\s]*\)[^()\s]*)*\)/g, '$1')
     .replace(/(?:^|\s)\^[\w-]+\s*$/gm, '')
     .replace(/\*|==|~~|`|\\(?=\p{P})/gu, '');
-const words = (s) => s.match(/[\p{L}\p{N}]+/gu) || [];
+const words = (s) => s.match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu) || [];
 
 /** The quotations of a note: [{ at, end, text }], those set apart by > and those in marks in a line that are long enough. */
 export function quotationsOf(content) {
