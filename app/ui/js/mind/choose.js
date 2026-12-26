@@ -177,6 +177,25 @@ export function chooser(page) {
       below = z.L?.heads.find(k => to >= z.at + k.from && to < z.at + k.end);
     return { from, to, words, bare: z.first || z.next ? Math.max(from, page.src.lastIndexOf('\n', to - 1) + 1) : to, a: a.i, z: z.i, all: from === start(a) && to === end(z), skip: head && (from >= behind || page.blocks[a.i].kind === 'quote') ? [Math.max(from, behind), a.at + head.end] : null, keeps, under: below && from <= page.src.lastIndexOf('\n', z.at + below.from - 1) ? z.at + below.end : 0, cut, into, next, pair };
   }
+  /** A stretch of the source as it stands on the page: a range in each block it runs through, but for the one you write in. What is
+      not told letter by letter, a table or a formula, is there whole. */
+  function shown(from, to) {
+    return page.blocks.flatMap((b, i) => {
+      const d = el.children[i], at = page.moved(b.start), end = at + b.end - b.start, r = document.createRange();
+      if (!d || +d.dataset.i !== i || end <= from || at >= to || (page.open && (d === page.open.box || d.contains(page.open.box)))) return [];
+      const { L, D } = maps(i);
+      r.selectNodeContents(d);
+      if (!L) return [r];
+      const a = L.from.findIndex(x => at + x >= from), z = L.to.findLastIndex(x => at + x <= to), run = n => D.runs.findLast(x => x.n <= n);
+      if (a < 0 || z < a) return [];
+      const [p, q] = [run(a), run(z)];
+      if (p.node.nodeType === 3) r.setStart(p.node, p.at[a - p.n]);
+      else r.setStartBefore(p.node);
+      if (q.node.nodeType === 3) r.setEnd(q.node, q.at[z - q.n] + 1);
+      else r.setEndAfter(q.node);
+      return [r];
+    });
+  }
   /** What stands around the place where a stretch went: the signs that were cut are closed, or go on on the other side.
       → [the words before it again from `a`, the words after it again up to `b`, a, b] */
   function mended(c, words) {
@@ -506,6 +525,8 @@ export function chooser(page) {
   return {
     key,
     beyond,
+    now: chosen,
+    shown,
     destroy() {
       removeEventListener('pointermove', move);
       removeEventListener('pointerup', up);

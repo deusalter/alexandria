@@ -736,6 +736,7 @@ function foreEdge(P, scroll, days) {
         const size = Math.max(...some.map(x => x.size)),
           line = h('i', {
             class: starts && each === 1 && !named ? 'first' : null,
+            'data-days': some.map(x => x.row.dataset.id).join(' '), // for what a theme draws there
             style: { width: 14 + 86 * Math.sqrt(size / most) + '%' },
           });
         mo = d.slice(0, 7);

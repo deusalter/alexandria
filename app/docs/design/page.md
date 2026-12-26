@@ -11,12 +11,14 @@ Both places are the same page. A leaf with one column of text, your words in the
 - The text is the person's own size, 17 to 24 (20 to begin with), evened between faces. Leading 1.56, adjustable from 1.45 to 1.8.
 - The measure is counted in characters of the face on the page: 66 to begin with, adjustable from 56 to 72.
 - Lines are justified and broken at syllables, or left ragged: a choice in *Type*. Chromium does not break words by itself, so `ui/reader/hyphenate.js` does. Names, and the last word of a paragraph, are never broken.
-- The first line of an opening is in small capitals drawn as such. A theme whose text face has none names a companion in `--f-sc`. A long first paragraph also takes a large first letter.
+- The first words of an opening, five at most, are in small capitals drawn as such, or those the book itself has in capitals. They end where its first sentence or a part of it ends. A theme whose text face has none names a companion in `--f-sc`. A long first paragraph also takes a large first letter.
 - Paragraphs are indented, not spaced. After a heading, a break or a picture there is no indent.
 - Verse stands in from the edge by half of what its lines leave free; a line too long for the page turns over with a hanging indent.
 - Figures in text are old style. Figures in tables, folios and marks are lining.
-- A chapter opening is five lines down (three when pages turn): the number if the book prints one, the name, two lines of rest, the text. It takes whole lines, so facing pages share their baselines.
-- This is the one place a name stands alone on a page, so it is set larger than `frame.md` sets the thing in hand: `--t-7` up to 26 characters, three quarters of that up to 60, `--t-6` beyond. The longest name in *Moby-Dick* (87 characters) then takes three lines, and the text still begins on the first screen at 1280×800.
+- Where a book or a chapter begins, the page is an event: the theme draws an ornament above the name, or behind it, and a large first letter, in its own manner. From the end of the first paragraph on there is nothing but text.
+- The name is as large as the measure carries it. A short one fills most of the line; a longer one goes down in steps and takes two to four lines; one in capitals is smaller. The number, if the book prints one, stands small above it.
+- The first page of a book also says whose it is and what it is called, unless the book says so there itself. A picture or a first letter that the book brings wins: the theme then draws none.
+- The drawing is not text. It is not copied, searched or read aloud, it stands still, and no word moves when it comes. Facing pages end on the same line.
 - A block quotation stands in from both edges, a shade smaller, with half a line around it, its source below at the right.
 - A picture is as wide as it was made, never wider than the column nor taller than the page, centred, with its caption below in italics. It is never cut by a turned page: it moves to the next one whole.
 
@@ -83,7 +85,7 @@ By keyboard `J` and `K` choose the next sentence and the one before, from the fi
 
 **Agents** read the manuscript when asked and write in the left margin. What an agent finds unasked never goes into the text.
 
-**Work** (`Alt K`) is what you ask an agent to do, beside the place it is about: the name, the chapter or the words you point at, with its thread through the draft under it, and your line. You go on writing. What it changed stands in the text in its ink until you have been there, with a knot on the thread for each place; new pages hang from the thread. The state before is kept as a version, one *Step back* takes all of it out again, tomorrow too, and never what you wrote since. Where you were writing in the same words, yours stand and its change waits. *Show me first* lets everything wait.
+**Work** (`Alt K`) is what you ask an agent to do, beside the place it is about: the name, the chapter or the words you point at, with its thread through the draft under it, and your line. You go on writing. What it changed stands in the text in its ink until you have been there, with a knot on the thread for each place; new pages hang from the thread. The state before is kept as a version, one *Step back* takes all of it out again, tomorrow too, and never what you wrote since. Where you were writing in the same words, yours stand and its change waits. *Show me first* lets everything wait. What goes further than you asked is not among the rest: it hangs off the thread on an end of its own, with its chapter and what is otherwise in the story then, and is only proposed when the agent knows it goes further. Each is put in or taken back alone.
 
 **Beside it** (`Alt B`): a book, a note or another chapter open in a second leaf, for the thing being written about. A passage dragged or sent from it arrives as a quotation with its citation.
 
