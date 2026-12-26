@@ -72,6 +72,7 @@ try {
         closer: state.zoom,
         kept: state.nameRects.map(r => r.slice(0, 4)),
         most: most && W.g.clusters[most[0]].name,
+        lingers: [...document.querySelectorAll('.bname')].filter(el => +el.style.opacity === 0 && +getComputedStyle(el).opacity > 0).map(el => el.textContent),
         blooms: [...document.querySelectorAll('.bname')].filter(el => +el.style.opacity > 0.9).map(el => ({ name: el.textContent.replace('\n', ' '), box: box(el) })),
         panes: [...document.querySelectorAll('.ins.on')].map(el => ({ name: el.querySelector('.tt').textContent, says: el.querySelector('.qq')?.textContent, box: box(el.querySelector('.ins-card')) })),
       };
@@ -89,7 +90,8 @@ try {
     must(steps.at(-1).closer > steps[0].closer * 8, 'it never came close');
   });
   await runner.check('no name lies over another, or beyond the window', () => {
-    for (const [step, { blooms, panes }] of steps.entries()) {
+    for (const [step, { blooms, panes, lingers }] of steps.entries()) {
+      must(!lingers.length, `step ${step}: ${lingers} is still there`);
       const all = [...blooms, ...panes];
       for (const [i, { name, box: a }] of all.entries()) {
         must(Math.min(a[0], a[1], SIZE.width - a[2], SIZE.height - a[3]) >= 0, `step ${step}: ${name} is cut by the window: ${a.map(Math.round)}`);

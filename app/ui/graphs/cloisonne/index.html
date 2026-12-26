@@ -38,7 +38,7 @@ body.ambient .chrome { opacity: 0 !important; pointer-events: none !important; }
 #names, #ins { position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 2; }
 .bname { position: absolute; left: 0; top: 0; box-sizing: border-box; text-align: center; font-family: var(--caps); font-weight: 500; text-transform: uppercase; letter-spacing: .13em; color: #f4ebd6; opacity: 0;
   padding: .15em .46em .15em .52em; border-radius: 2px; line-height: 1.15; white-space: pre;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, .6); will-change: transform; transition: none; } /* none: html.rm * would let them trail behind the picture, and be measured half way */
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .6); will-change: transform; }
 .bname .n { display: block; }
 /* a folder of your own notes: white enamel, written on by hand */
 .bname.yours { font-family: "La Belle Aurore", cursive; font-weight: 400; text-transform: none; letter-spacing: 0; line-height: 1; color: #1b1a20; text-shadow: none; -webkit-text-stroke: .02em currentColor;
@@ -227,6 +227,7 @@ body.ambient .chrome { opacity: 0 !important; pointer-events: none !important; }
 #fade { position: fixed; inset: 0; background: #070606; opacity: 0; pointer-events: none; z-index: 1; transition: opacity .25s; }
 /* reduced motion: nothing glides; changes are cuts or short fades */
 html.rm *, html.rm *::before, html.rm *::after { transition-property: opacity !important; transition-duration: .12s !important; transition-delay: 0s !important; animation: none !important; scroll-behavior: auto !important; }
+html.rm .bname { transition: none !important; } /* else it stays a moment where it was, on another's panes */
 html.rm #detail, html.rm #legend, html.rm #proposal { transform: none !important; }
 /* ---- embed mode (?embed=1): edge-to-edge glass, no stone frame or title */
 body.embed #frame, body.embed #title { display: none; }

@@ -1227,7 +1227,7 @@ function placeInscriptions(panels = []) {
     const real = W.real[i];
     const title = nameThere(i);
     const availW = Math.max(12, boxW - 14 * vps);
-    const mayQuote = !!(whole && real && rpx >= 160 * vps && quotes < 30 && quoteOf(i)); // its first lines when you have come near, and only names before
+    const mayQuote = !!(whole && real && rpx >= 112 * vps && quotes < 30 && quoteOf(i)); // its first lines when you have come near, and only names before
     const maxHFrac = mayQuote ? 0.58 : 0.86;
     const baseTfs = Math.max(12.5 * vps, Math.min(24 * vps, rpx * 0.155));
     const minTfs = Math.max(10.5, 10.5 * vps);
