@@ -1772,7 +1772,7 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
   });
 
   // Right-click spelling suggestions + edit context menu.
-  win.webContents.on('did-start-navigation', (to) => { if (to.isMainFrame && !to.isSameDocument) rightMenu.page = null; });
+  win.webContents.on('did-navigate', () => { rightMenu.page = null; });
   win.webContents.on('context-menu', (_event, params) => {
     const items = buildContextMenuTemplate(params, {
       spelling: OWN_EDGE ? spellingMenu : null, // where there is no row of menus, it is found here
