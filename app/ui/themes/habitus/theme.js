@@ -189,11 +189,19 @@ kit.registerTheme({
 
   /* ---------- DECORATE: deterministic cut-paper jitter + specimen figures in Core & Dark Field ---------- */
   decorate(main, ctx) {
+    // Beside the trash, the ground it lies in.
+    const buried = ctx.surface === 'human-memory' && kit.state.route.arg === 'trash' && main.querySelector('.nt-side');
+    if (buried) import('./buried.js').then((m) => m.buried(buried), (e) => console.error('buried', e));
+
     // Unique deterministic cut-paper silhouette per agent slip
     main.querySelectorAll('.mk-agent[data-agent]').forEach((el, idx) => {
       const aid = el.dataset.agent;
       const key = (el.textContent || '').slice(0, 48) + '#' + idx;
       el.style.setProperty('--hb-cut', cutOf(aid, key));
     });
+
+    // Beside a folder, the colony of its notes.
+    const beside = ctx.surface === 'human-memory' && /^f\//.test(kit.state.route.arg || '') && main.querySelector('.nt-side');
+    if (beside) import('./colony.js').then((m) => m.colony(beside), (e) => console.error('colony', e));
   },
 });
