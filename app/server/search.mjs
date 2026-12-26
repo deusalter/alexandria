@@ -1,9 +1,11 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { withArchiveIndex } from './archive.mjs';
-import { COMMON } from '../ui/js/match.js';
-import { bare } from './bare.mjs';
+import { alike, ASKING, begunDotted, bestIn, COMMON, dotted, enough, fold, GOES_ON, holdsWhole, HOW, inHebrew, isPhrase, isSmall, leads, loosely, nearly, outgrown, seek, telling, telltale, termsOf, UNSPACED } from '../ui/js/match.js';
+import { anyForm, apart, bare, forIndex, nearForIndex } from './bare.mjs';
+import { definitionsIn } from './memory/closed-names.mjs';
 import { splitParagraphs } from './index-db.mjs';
+import { asWritten, otherWords, vocabulary } from './search-instead.mjs';
 import { closed, NOTES, struck } from '../ui/desk/withheld.js';
 
 const MAX_QUERY_CHARS = 512;
@@ -55,16 +57,36 @@ const NON_ASCII_RE = /[^\x00-\x7f]/;
 const NEEDS_MAP_RE = /[^\x00-\x7f\u2013\u2014\u2018-\u201f]/;
 const LATIN_CHAR_RE = /\p{Script=Latin}/u;
 const COMBINING_MARK_RE = /\p{M}/u;
-export const CJK_RE = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/u;
+export const CJK_RE = UNSPACED;
 
+const IN_WORD = '[\\p{L}\\p{N}\\p{M}]';
+const NASAL = /^[ङञणनम]्$/;
+/** These words one after another in normalized text, with `between` between them. grows: the last may go on. Where a
+ *  script has no spaces they stand anywhere; in Arabic and Hebrew the small words set against the first are part of it. */
+function saying(words, { between = '[^\\p{L}\\p{N}\\p{M}]+', grows = false } = {}) {
+  const said = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), begun = grows && begunDotted(words.at(-1));
+  if (begun) said.push(`(?:${said.pop()}|${begun})`);
+  if (words.some((w) => UNSPACED.test(w))) return `(${said.join('[^\\p{L}\\p{N}\\p{M}]*')})`;
+  const before = leads(words.join(' ')), open = grows || GOES_ON.test(words.at(-1));
+  return `(?<!${IN_WORD})(${before.length ? `(?:${before.join('|')})?` : ''}${said.join(between)}${open ? `${IN_WORD}*` : `(?!${IN_WORD})`})`;
+}
+
+const lower = new Map(); // a page has the same few thousand signs again and again
 function normalizeCharLower(cluster) {
+  let to = lower.get(cluster);
+  if (to === undefined) { if (lower.size > 50000) lower.clear(); lower.set(cluster, (to = readCharLower(cluster))); }
+  return to;
+}
+function readCharLower(cluster) {
   // Strip combining diacritics on Latin clusters (matching SQLite FTS5 unicode61) and what bare() takes from Greek,
   // Arabic, Hebrew and ё, composing the rest of the NFD sequences (Cyrillic и+̆ -> й, Kana か+゙ -> が) to NFC lowercase.
   if (LATIN_CHAR_RE.test(cluster)) {
-    return cluster.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    return apart([...cluster.normalize('NFD').replace(/[\u0300-\u036f]/g, '')].map(alike).join('').toLowerCase());
   }
   return bare(cluster.normalize('NFC')).toLowerCase();
 }
+/** The same, where the letter after it is known: हिन्दी is हिंदी. */
+const normalizeCluster = (cluster, next) => (NASAL.test(cluster) ? dotted(cluster + next).slice(0, -next.length || undefined) : normalizeCharLower(cluster));
 
 /**
  * Normalize text for accent- & curly-quote-insensitive matching while preserving exact UTF-16
@@ -97,7 +119,7 @@ function normalizeTextForMatch(str) {
       const ncp = raw.codePointAt(end);
       const nStep = ncp > 0xffff ? 2 : 1;
       const nch = raw.slice(end, end + nStep);
-      if (!COMBINING_MARK_RE.test(nch)) break;
+      if (!COMBINING_MARK_RE.test(nch) && nch !== '\uff9e' && nch !== '\uff9f') break;
       end += nStep;
     }
 
@@ -114,7 +136,7 @@ function normalizeTextForMatch(str) {
     else if (cluster === '\u201c' || cluster === '\u201d' || cluster === '\u201e' || cluster === '\u201f') cluster = '"';
     else if (cluster === '\u2013' || cluster === '\u2014') cluster = '-';
 
-    const stripped = normalizeCharLower(cluster);
+    const stripped = normalizeCluster(cluster, raw[end] || '');
     for (let k = 0; k < stripped.length; k++) {
       norm += stripped[k];
       mapStart.push(start);
@@ -142,18 +164,19 @@ function normalizeSimple(str) {
     while (end < mapped.length) {
       const ncp = mapped.codePointAt(end);
       const nStep = ncp > 0xffff ? 2 : 1;
-      if (!COMBINING_MARK_RE.test(mapped.slice(end, end + nStep))) break;
+      const nch = mapped.slice(end, end + nStep);
+      if (!COMBINING_MARK_RE.test(nch) && nch !== '\uff9e' && nch !== '\uff9f') break;
       end += nStep;
     }
-    out += normalizeCharLower(mapped.slice(i, end));
+    out += normalizeCluster(mapped.slice(i, end), mapped[end] || '');
     i = end;
   }
   return out;
 }
 
 function tokenizeWords(str) {
-  const matches = normalizeSimple(str).match(/[\p{L}\p{N}]+/gu);
-  return matches ? matches.filter(Boolean) : [];
+  const matches = normalizeSimple(str).match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu);
+  return matches || [];
 }
 
 /**
@@ -161,7 +184,7 @@ function tokenizeWords(str) {
  * Never throws on unmatched quotes, wildcards, brackets, punctuation, or FTS operators (AND/OR/NOT).
  */
 export function parseSearchQuery(rawQuery) {
-  const clipped = String(rawQuery || '')
+  const clipped = inHebrew(String(rawQuery || ''))
     .slice(0, MAX_QUERY_CHARS)
     .replace(/[\u0000-\u001f\u007f]/g, ' ')
     .replace(/[\u201c\u201d\u201e\u201f]/g, '"')
@@ -188,11 +211,10 @@ export function parseSearchQuery(rawQuery) {
         const inside = clipped.slice(i + 1, close);
         const words = tokenizeWords(inside);
         if (words.length > 0) {
-          const reSrc = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[^\\p{L}\\p{N}]+');
           phrases.push({
             words,
             text: words.join(' '),
-            re: new RegExp(`(?<![\\p{L}\\p{N}])(${reSrc})(?![\\p{L}\\p{N}])`, 'gu'),
+            re: new RegExp(saying(words), 'gu'),
           });
           lastUnquotedKind = null;
         }
@@ -213,18 +235,16 @@ export function parseSearchQuery(rawQuery) {
       // Keep contractions (don't, we're) and hyphenated compounds (well-known) as an adjacent phrase
       // rather than loose terms so `don't` never highlights standalone `t` and `we're` never matches `We read`.
       const isHyphenCompound = chunk.includes('-');
-      const sepPattern = isHyphenCompound ? '[^\\p{L}\\p{N}]+' : '[^\\p{L}\\p{N}\\s]+';
-      const reSrc = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join(sepPattern);
+      const between = isHyphenCompound ? undefined : '[^\\p{L}\\p{N}\\p{M}\\s]+';
       const allowPrefix = explicitPrefix && words[words.length - 1].length >= 2;
-      const tailBoundary = allowPrefix ? '[\\p{L}\\p{N}]*' : '(?![\\p{L}\\p{N}])';
       phrases.push({
         words,
         text: words.join(' '),
         prefix: allowPrefix,
         compound: true,
         hyphen: isHyphenCompound,
-        reSrc,
-        re: new RegExp(`(?<![\\p{L}\\p{N}])(${reSrc}${tailBoundary})`, 'gu'),
+        between,
+        re: new RegExp(saying(words, { between, grows: allowPrefix }), 'gu'),
       });
       lastUnquotedKind = 'compound';
     } else if (words.length === 1) {
@@ -238,6 +258,7 @@ export function parseSearchQuery(rawQuery) {
   }
 
   // Last unquoted word (or last piece of a trailing hyphenated compound like `well-kno`) matches as a prefix when length >= 2.
+  // After an apostrophe (`O'Bri`) from the third letter on: what stands there in `we're` and `you'll` is shorter, and is a whole word.
   if (lastUnquotedKind === 'term' && terms.length > 0) {
     const last = terms[terms.length - 1];
     if (last.word.length >= 2) {
@@ -245,44 +266,52 @@ export function parseSearchQuery(rawQuery) {
     }
   } else if (lastUnquotedKind === 'compound' && phrases.length > 0) {
     const lastPh = phrases[phrases.length - 1];
-    if (lastPh.hyphen && lastPh.words[lastPh.words.length - 1].length >= 2 && !lastPh.prefix) {
+    if (lastPh.words[lastPh.words.length - 1].length >= (lastPh.hyphen ? 2 : 3) && !lastPh.prefix) {
       lastPh.prefix = true;
-      lastPh.re = new RegExp(`(?<![\\p{L}\\p{N}])(${lastPh.reSrc}[\\p{L}\\p{N}]*)`, 'gu');
+      lastPh.re = new RegExp(saying(lastPh.words, { between: lastPh.between, grows: true }), 'gu');
     }
   }
 
-  const ftsParts = [];
-  for (const ph of phrases) {
-    ftsParts.push(ph.prefix ? `"${ph.words.join(' ')}"*` : `"${ph.words.join(' ')}"`);
+  const last = lastUnquotedKind === 'term' ? terms.at(-1) : lastUnquotedKind === 'compound' ? phrases.at(-1) : null;
+  // What is set against a word in Korean, Arabic or Hebrew needs more than its letters: such a word is a phrase of one.
+  for (const t of terms.filter((t) => leads(t.word).length || GOES_ON.test(t.word) || (t.prefix && begunDotted(t.word)))) {
+    phrases.push({ words: [t.word], text: t.word, prefix: t.prefix, term: true, re: new RegExp(saying([t.word], { grows: t.prefix }), 'gu') });
   }
-  for (const t of terms) {
-    ftsParts.push(t.prefix ? `"${t.word}"*` : `"${t.word}"`);
-  }
+  if (phrases.some((ph) => ph.term)) terms.splice(0, Infinity, ...terms.filter((t) => !phrases.some((ph) => ph.term && ph.text === t.word)));
 
-  if (ftsParts.length === 0) {
+  if (phrases.length + terms.length === 0) {
     return { raw: clipped, ftsMatch: '', phrases: [], terms: [], empty: true };
   }
 
-  return {
-    raw: clipped,
-    ftsMatch: ftsParts.join(' '),
-    phrases,
-    terms,
-    asTyped: wordsAsTyped(clipped, phrases, terms, lastUnquotedKind),
-    empty: false,
-  };
+  const parsed = lookedFor(clipped, phrases, terms, Boolean(last?.prefix));
+  // The same with every word at its end. "lit" is said by "little" too while it may still be growing, but where it stands itself comes first.
+  const grows = !CJK_RE.test(clipped) && [...phrases, ...terms].some((x) => x.prefix);
+  parsed.whole = !grows ? null : lookedFor(clipped,
+    phrases.map((p) => (p.prefix ? { ...p, prefix: false, re: new RegExp(saying(p.words, { between: p.between }), 'gu') } : p)),
+    terms.map((t) => (t.prefix ? { ...t, prefix: false } : t)), false);
+  return parsed;
 }
 
-/** All the words one after another as they were typed, or null where that says no more than the words themselves. */
-function wordsAsTyped(clipped, phrases, terms, lastKind) {
-  if (phrases.length + terms.length < 2 || CJK_RE.test(clipped)) return null;
-  const words = tokenizeWords(clipped.replace(/"/g, ' '));
-  const last = lastKind === 'term' ? terms[terms.length - 1] : lastKind === 'compound' ? phrases[phrases.length - 1] : null;
-  const grows = Boolean(last && last.prefix);
+const CLOSE = 40; // so many words apart at most, words stand in one passage
+
+/** What was typed as it is looked for: anywhere (`ftsMatch`), close together (`near`: those that tell, where there are several), and all in a row (`asTyped`). The last two are null where they say no more than the first. */
+function lookedFor(clipped, phrases, terms, grows) {
+  const all = [...phrases.map((p) => [p.words.join(' '), p.prefix]), ...terms.map((t) => [t.word, t.prefix])], tell = all.filter(([words]) => !isSmall(words));
+  // One word alone is a row too where Korean, Arabic or Hebrew may set small words against it: without them it comes first.
+  const cjk = CJK_RE.test(clipped), said = cjk ? [] : tokenizeWords(clipped.replace(/"/g, ' ')), more = leads(said.join(' ')).length > 0 || GOES_ON.test(said.at(-1) || '');
+  const words = all.length > 1 || (more && !grows) ? said : null;
   return {
-    fts: `"${words.join(' ')}"${grows ? '*' : ''}`,
-    re: new RegExp(`(?<![\\p{L}\\p{N}])${words.join('[^\\p{L}\\p{N}]+')}${grows ? '[\\p{L}\\p{N}]*' : '(?![\\p{L}\\p{N}])'}`, 'gu'),
-    first: words[0],
+    raw: clipped,
+    ftsMatch: all.map(([w, prefix]) => forIndex(w, prefix)).join(' AND '),
+    near: cjk ? null : nearForIndex(tell.length > 1 ? tell : all, CLOSE),
+    asTyped: words?.length ? {
+      fts: forIndex(words.join(' '), grows, true),
+      re: new RegExp(`(?<!${IN_WORD})${words.join('[^\\p{L}\\p{N}\\p{M}]+')}${grows ? `${IN_WORD}*` : `(?!${IN_WORD})`}`, 'gu'),
+      first: words[0],
+    } : null,
+    phrases,
+    terms,
+    empty: false,
   };
 }
 
@@ -292,7 +321,7 @@ function isWordCharAt(str, idx) {
   if (c < 128) {
     return (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || (c >= 65 && c <= 90);
   }
-  return /[\p{L}\p{N}]/u.test(str[idx]);
+  return /[\p{L}\p{N}\p{M}]/u.test(str[idx]);
 }
 
 function textMatchesAllParsed(rawText, parsed) {
@@ -300,7 +329,7 @@ function textMatchesAllParsed(rawText, parsed) {
   const norm = normalizeSimple(rawText);
   if (!norm) return false;
   for (const ph of parsed.phrases) {
-    if (norm.indexOf(ph.words[0]) === -1) return false;
+    if (!ph.term && norm.indexOf(ph.words[0]) === -1) return false;
     ph.re.lastIndex = 0;
     if (!ph.re.test(norm)) return false;
   }
@@ -346,28 +375,28 @@ function findMatchRangesInText(rawText, parsed, met = null) {
   // 1. Exact phrases (words separated by non-word runs)
   for (const ph of parsed.phrases) {
     // Fast pre-check: first word must appear in norm
-    if (norm.indexOf(ph.words[0]) === -1) continue;
-    const re = ph.re;
+    if (!ph.term && norm.indexOf(ph.words[0]) === -1) continue;
+    const re = ph.re, isPhrase = ph.words.length > 1, small = isSmall(ph.text); // Search sends every finished word in quotes
     re.lastIndex = 0;
-    let m;
+    let m, some = 0;
     while ((m = re.exec(norm)) !== null) {
       const nStart = m.index;
       const nEnd = m.index + m[0].length - 1;
       met?.add(ph);
       if (ascii) {
-        spans.push({ start: nStart, end: nEnd + 1, isPhrase: true });
+        spans.push({ start: nStart, end: nEnd + 1, isPhrase, small });
       } else if (nStart < mapStart.length && nEnd < mapEnd.length) {
-        spans.push({ start: mapStart[nStart], end: mapEnd[nEnd], isPhrase: true });
+        spans.push({ start: mapStart[nStart], end: mapEnd[nEnd], isPhrase, small });
       }
-      if (spans.length >= 200) break;
+      if (++some >= 200) break; // of each: a word that is everywhere leaves room for the others
     }
   }
 
   // 2. Individual terms (exact word or prefix; CJK/Kana match as unspaced substrings)
   for (const t of parsed.terms) {
     const w = t.word;
-    const isCjk = CJK_RE.test(w);
-    let pos = 0;
+    const isCjk = CJK_RE.test(w), small = isSmall(w);
+    let pos = 0, some = 0;
     while ((pos = norm.indexOf(w, pos)) !== -1) {
       const beforeOk = isCjk || pos === 0 || !isWordCharAt(norm, pos - 1);
       const endPos = pos + w.length;
@@ -379,15 +408,16 @@ function findMatchRangesInText(rawText, parsed, met = null) {
         const afterOk = isCjk || t.prefix || matchEnd >= norm.length || !isWordCharAt(norm, matchEnd);
         if (afterOk) {
           met?.add(t);
+          some++;
           if (ascii) {
-            spans.push({ start: pos, end: matchEnd, isPhrase: false });
+            spans.push({ start: pos, end: matchEnd, isPhrase: false, small });
           } else if (pos < mapStart.length && matchEnd - 1 < mapEnd.length) {
-            spans.push({ start: mapStart[pos], end: mapEnd[matchEnd - 1], isPhrase: false });
+            spans.push({ start: mapStart[pos], end: mapEnd[matchEnd - 1], isPhrase: false, small });
           }
         }
       }
       pos += w.length;
-      if (spans.length >= 400) break;
+      if (some >= 400) break;
     }
   }
 
@@ -402,6 +432,7 @@ function findMatchRangesInText(rawText, parsed, met = null) {
     if (cur.start <= prev.end) {
       if (cur.end > prev.end) prev.end = cur.end;
       prev.isPhrase = prev.isPhrase || cur.isPhrase;
+      prev.small = prev.small && cur.small;
       prev.asTyped = prev.asTyped || cur.asTyped;
     } else {
       merged.push(cur);
@@ -510,14 +541,19 @@ function blockPlainText(b) {
   return extra.join(' ');
 }
 
-/** How well a paragraph answers: as typed before all else, then by how many of the words it has, then by how often. */
-const weigh = (ranges, met) =>
-  (met.has('as typed') ? 1e6 : 0) + met.size * 1000 + Math.min(999, ranges.filter((r) => r.isPhrase).length * 10 + ranges.length);
+/** How many of the words that tell were found: "the" and its like say nothing of a passage. */
+const tellsIn = (met) => [...met].filter((x) => typeof x === 'object' && !isSmall(x.word || x.text)).length;
+/** How well a paragraph answers: as typed before all else, then by how many of the words that tell it has, then of the
+ *  small ones, then by how often. However many small ones there are, they never stand for one that tells. */
+function weigh(ranges, met) {
+  const tell = tellsIn(met), words = [...met].filter((x) => typeof x === 'object').length, big = ranges.filter((r) => !r.small), of = big.length ? big : ranges;
+  return (met.has('as typed') ? 1e9 : 0) + tell * 1e6 + (words - tell) * 1000 + Math.min(999, of.filter((r) => r.isPhrase).length * 10 + of.length);
+}
 
 function pickBestBlockInChapter(blocks, footnotes, parsed) {
   let best = null;
-  const wantedUnits = parsed.phrases.length + parsed.terms.length;
-  const enough = (met) => (parsed.asTyped ? met.has('as typed') : met.size === wantedUnits);
+  const wantedUnits = parsed.phrases.length + parsed.terms.length, wanted = tellsIn(new Set([...parsed.phrases, ...parsed.terms]));
+  const enough = (met) => (parsed.asTyped ? met.has('as typed') : met.size === wantedUnits), some = [];
   for (let i = 0; i < blocks.length; i++) {
     const b = blocks[i];
     const txt = blockPlainText(b);
@@ -525,25 +561,33 @@ function pickBestBlockInChapter(blocks, footnotes, parsed) {
     const met = new Set();
     const ranges = findMatchRangesInText(txt, parsed, met);
     if (ranges.length === 0) continue;
-    const score = weigh(ranges, met);
+    const score = weigh(ranges, met), here = { blockId: b.id, text: txt, ranges, score, tells: tellsIn(met), met };
+    if (wanted > 1) some.push(here);
     if (!best || score > best.score) {
-      best = { blockId: b.id, text: txt, ranges, score };
+      best = here;
       if (enough(met)) return best; // no later paragraph says more
     }
   }
-  if ((!best || parsed.asTyped) && Array.isArray(footnotes)) {
+  if ((!best || parsed.asTyped || best.tells < wanted) && Array.isArray(footnotes)) {
     for (let i = 0; i < footnotes.length; i++) {
       const fn = footnotes[i];
       const txt = Array.isArray(fn.paragraphs) ? fn.paragraphs.join('\n\n') : '';
       if (!txt) continue;
       const met = new Set();
       const ranges = findMatchRangesInText(txt, parsed, met);
-      if (ranges.length > 0 && (!best || met.has('as typed'))) {
-        best = { blockId: fn.id, text: txt, ranges, score: weigh(ranges, met) };
-        if (enough(met) || !parsed.asTyped) break;
+      if (ranges.length > 0 && (!best || ((met.has('as typed') || tellsIn(met) > best.tells) && weigh(ranges, met) > best.score))) {
+        best = { blockId: fn.id, text: txt, ranges, score: weigh(ranges, met), tells: tellsIn(met), met };
+        if (enough(met)) break;
       }
     }
   }
+  // None has more than one of them: the one that is rarer here says more of the place.
+  if (best && best.tells === 1 && wanted > 1) {
+    const often = new Map(), tells = (x) => [...x.met].find((w) => typeof w === 'object' && !isSmall(w.word || w.text));
+    for (const x of some) if (x.tells) often.set(tells(x), (often.get(tells(x)) || 0) + 1);
+    for (const x of some) if (x.tells && often.get(tells(x)) < often.get(tells(best))) best = x;
+  }
+  if (best) best.lacks = best.tells < wanted || (wanted === 1 && [...best.met].filter((x) => typeof x === 'object').length < wantedUnits);
   return best;
 }
 
@@ -567,6 +611,7 @@ function interleaveByWork(rows) {
     const firstKey = rows[head].kindCode === 1 && rows[head].workIdx > 0 ? rows[head].workIdx : 0;
     if (firstKey > 0 && firstKey === lastKey && runLen >= 2) {
       for (let j = head + 1; j < rows.length; j++) {
+        if (rows[j].guide) break; // it stays after the others
         if (used[j]) continue;
         if (!(rows[j].kindCode === 1 && rows[j].workIdx === lastKey)) {
           pickIdx = j;
@@ -603,7 +648,7 @@ function buildOpenRoute(hit) {
       if (hit.subkind === 'note-doc') return `#human-memory/n/${String(hit.relPath || '').split('/').map(encodeURIComponent).join('/')}`;
       return `#human-memory/${hit.id}`;
     case 'agent':
-      return `#agent-memory/${hit.agent || 'claude'}/${hit.id}`;
+      return null; // what agents keep for themselves has no page
     case 'answer':
       if (hit.block) return `#reader/${hit.textId || hit.block.split(':')[0]}?at=${hit.block}`;
       return '#human-memory';
@@ -695,7 +740,11 @@ function getSearchMetaCache(idx) {
     }
   }
 
+  // The guide is about the app: what is found in it stands after what is found in your own.
+  const guide = idx.db.prepare(`SELECT id FROM works WHERE instr(meta_json, '"guide":"') > 0`).get();
+
   const cache = {
+    guideIdx: (guide && workIdToIdx.get(guide.id)) || 0,
     db: idx.db,
     revision: rev,
     dense,
@@ -759,7 +808,21 @@ async function readChaptersParallel(idx, textIds) {
   return map;
 }
 
-function hydrateHit(row, parsed, chapterMap) {
+/** What a book says of itself, piece by piece: your note about it, what it is about, passages of it, and who wrote it. */
+function wordsAbout(idx, row) {
+  let work = null;
+  try {
+    work = JSON.parse(idx.db.prepare('SELECT meta_json FROM works WHERE id = ? LIMIT 1').get(row.entity_id)?.meta_json || 'null');
+  } catch {
+    // Its name is still there.
+  }
+  const words = (list) => list.filter((s) => typeof s === 'string' && s.trim());
+  const subjects = words(work?.subjects || []).map((s) => s.replace(/\s+--\s+/g, ', ')); // a library writes “Whales -- Fiction”
+  return [...words([work?.note]), ...subjects, ...words([...(work?.passages || []).map((p) => p?.text), row.author])];
+}
+
+/** One find as it is told. `near`: the paragraph that nearly says it, where it is known. `lacking` is given those whose passage has not all that their chapter has. */
+function hydrateHit(row, parsed, chapterMap, idx, near = null, lacking = null) {
   const publicKind = DB_TO_PUBLIC_KIND[row.kind] || 'passage';
   const hit = {
     kind: publicKind,
@@ -782,7 +845,11 @@ function hydrateHit(row, parsed, chapterMap) {
   let matchText = row.content || '';
   let ranges = [];
 
-  if (row.kind === 'book' && row.text_id) {
+  if (near) {
+    hit.block = hit.blockId = near.block;
+    matchText = near.text;
+    ranges = findMatchRangesInText(matchText, parsed);
+  } else if (row.kind === 'book' && row.text_id) {
     const chBody = chapterMap.get(row.text_id);
     if (chBody) {
       const bestBlk = pickBestBlockInChapter(chBody.blocks, chBody.footnotes, parsed);
@@ -791,6 +858,7 @@ function hydrateHit(row, parsed, chapterMap) {
         hit.blockId = bestBlk.blockId;
         matchText = bestBlk.text;
         ranges = bestBlk.ranges;
+        if (bestBlk.lacks) lacking?.add(hit);
       } else {
         if (chBody.blocks.length > 0) {
           hit.block = chBody.blocks[0].id;
@@ -807,6 +875,13 @@ function hydrateHit(row, parsed, chapterMap) {
           }
         }
       }
+    }
+  } else if (row.kind === 'book') {
+    let best = 0;
+    matchText = row.title || '';
+    for (const text of [...wordsAbout(idx, row), matchText]) {
+      const met = new Set(), found = findMatchRangesInText(text || '', parsed, met), score = found.length ? weigh(found, met) : 0;
+      if (score > best) [best, matchText, ranges] = [score, text, found];
     }
   } else if (row.kind === 'manuscript' && row.text_id) {
     const paragraphs = splitParagraphs(row.content || '');
@@ -851,7 +926,9 @@ function hydrateHit(row, parsed, chapterMap) {
     }
   }
 
-  const main = ranges.find((r) => r.asTyped) || ranges[0]; // the words as typed, where they stand so
+  // The words as typed, where they stand so, or else where those that tell are closest together.
+  const best = ranges.length > 1 && !ranges.some((r) => r.asTyped) && bestIn(fold(matchText), termsOf(parsed.raw));
+  const main = ranges.find((r) => r.asTyped) || (best && ranges.find((r) => r.start <= best[0] && best[0] < r.end)) || ranges.find((r) => !r.small) || ranges[0];
   if (main) {
     hit.start = main.start;
     hit.end = main.end;
@@ -870,12 +947,12 @@ function hydrateHit(row, parsed, chapterMap) {
   return hit;
 }
 
-/** What has the words one after another as they were typed: in its text, or, if it is no chapter of a book, in its name. */
-function saidAsTyped(idx, parsed, kindOf) {
-  if (!parsed.asTyped) return new Set();
+/** What says it so (`fts`): in its text, or, if it is no chapter of a book, in its name. */
+function saidSo(idx, fts, kindOf) {
+  if (!fts) return new Set();
   try {
-    const having = (column) => idx.db.prepare('SELECT rowid FROM search_fts WHERE search_fts MATCH ?').all(`{${column}} : ${parsed.asTyped.fts}`).map((r) => r.rowid);
-    return new Set([...having('content'), ...having('title').filter((id) => kindOf(id) !== 1)]);
+    const having = (columns) => idx.db.prepare('SELECT rowid FROM search_fts WHERE search_fts MATCH ?').all(`{${columns}} : (${fts})`).map((r) => r.rowid);
+    return new Set([...having('content'), ...having('content title').filter((id) => kindOf(id) !== 1)]);
   } catch {
     return new Set();
   }
@@ -1060,7 +1137,7 @@ async function searchInReadingOrder(idx, parsed, { workId, manuscriptId, allowed
 /** The chapters whose book's title or author has a typed word, while neither their own words nor a title of their
     own has any that tells. A title page, called as the book is, has no title of its own. */
 function namedOnly(idx, parsed) {
-  const token = (p, words) => `"${words}"${p.prefix ? '*' : ''}`;
+  const token = (p, words) => forIndex(words, p.prefix);
   const all = [...parsed.phrases.map((p) => ({ said: token(p, p.words.join(' ')), common: p.words.length === 1 && COMMON.has(p.words[0]), one: { phrases: [p], terms: [] } })), ...parsed.terms.map((t) => ({ said: token(t, t.word), common: COMMON.has(t.word), one: { phrases: [], terms: [t] } }))];
   // "of" or "the" in a chapter says nothing about it, unless nothing else was typed.
   const telling = all.some((w) => !w.common) ? all.filter((w) => !w.common) : all;
@@ -1077,6 +1154,89 @@ function namedOnly(idx, parsed) {
   } catch {
     return new Set();
   }
+}
+
+const NEAREST = 40; // chapters that are read to find those that nearly say it
+/** Which of the words stand in the names of chapters: { docId: [whether, …] }. The names are read once while the archive stays as it is. */
+function chapterNames(idx, words) {
+  const revision = idx.getRevision(), had = idx._chapterNames;
+  const all = had?.db === idx.db && had.revision === revision ? had.all : idx.db.prepare('SELECT id, title FROM texts').all().map((t) => [t.id, fold(t.title || '')]);
+  idx._chapterNames = { db: idx.db, revision, all };
+  const named = new Map();
+  for (const [id, name] of all) { const has = words.map((w) => { w.rx.lastIndex = 0; return w.rx.test(name); }); if (has.includes(true)) named.set(id, has); }
+  const ids = [...named.keys()].slice(0, 2000), of = new Map();
+  if (ids.length) for (const r of idx.db.prepare(`SELECT doc_id, text_id FROM search_docs WHERE kind = 'book' AND text_id IN (${ids.map(() => '?').join(',')})`).all(...ids)) of.set(r.doc_id, named.get(r.text_id));
+  return of;
+}
+/** A word of `loosely` as FTS5 is asked for it. */
+const anyEnding = (w) => anyForm(w.forms);
+/**
+ * The chapters that answer what was typed as a question, though not each of its words is in them: "what does Thoreau say
+ * about clothes". Best first, { docId: { at, text, block } }; `known` is false when some word stands nowhere in the archive.
+ */
+async function nearestChapters(idx, typed, meta, allowed) {
+  const words = loosely(typed), none = { rows: new Map(), known: false };
+  if (!words) return none;
+  const having = idx.db.prepare('SELECT rowid FROM search_fts WHERE search_fts MATCH ?'), docs = (expr) => new Set(having.all(expr).map((r) => r.rowid)), sets = words.map((w) => docs(anyEnding(w)));
+  const known = sets.every((s) => s.size > 0), kindOf = (id) => (meta.dense ? meta.kindCode[id] : meta.sparseMap.get(id)?.kc);
+  const all = idx.db.prepare('SELECT COUNT(*) AS n FROM search_docs').get().n, tale = telltale(words, sets.map((s) => s.size), all);
+  none.told = { counts: sets.map((s) => s.size), all };
+  if (!tale) return { ...none, known };
+  const held = new Map(), names = chapterNames(idx, words); // the text index has not what a chapter is called: one that is called so is read before others
+  for (const set of [...sets, names.keys()]) for (const id of set) if (!held.has(id) && kindOf(id) === 1 && allowed(id)) {
+    const has = sets.map((s, i) => s.has(id) || Boolean(names.get(id)?.[i]));
+    if (enough(tale, has)) held.set(id, has.reduce((n, is, i) => n + (is ? tale.weight[i] * (names.get(id)?.[i] ? 1.5 : 1) : 0), 0));
+  }
+  if (!held.size) return { ...none, known };
+  const rank = new Map(), heaviest = [...held.values()].sort((a, b) => b - a)[Math.min(held.size, NEAREST) - 1];
+  // As many as are read, or fewer: the order among the rest is not asked for.
+  if (held.size > NEAREST) idx.db.prepare('SELECT rowid FROM search_fts WHERE search_fts MATCH ? ORDER BY bm25(search_fts, 4.0, 2.0, 1.0), rowid').all(words.map(anyEnding).join(' OR ')).forEach((r, i) => rank.set(r.rowid, i));
+  const some = [...held].filter(([, w]) => w >= heaviest).sort((a, b) => b[1] - a[1] || rank.get(a[0]) - rank.get(b[0]) || a[0] - b[0]).slice(0, NEAREST).map(([id]) => id);
+  const rows = idx.db.prepare(`SELECT doc_id, text_id, title, subtitle, author FROM search_docs WHERE text_id IS NOT NULL AND doc_id IN (${some.map(() => '?').join(',')})`).all(...some);
+  const bodies = await readChaptersParallel(idx, rows.map((r) => r.text_id)), found = [];
+  for (const r of rows) {
+    const body = bodies.get(r.text_id); if (!body) continue;
+    const parts = [...body.blocks.map((b) => ({ block: b.id, text: blockPlainText(b) })), ...body.footnotes.map((f) => ({ block: f.id, text: Array.isArray(f.paragraphs) ? f.paragraphs.join('\n\n') : '' }))];
+    const best = nearly(tale, fold(`${r.title} ${r.subtitle || ''} ${r.author || ''}`), parts.map((p) => fold(p.text)));
+    if (best && best.at >= 0) found.push([r.doc_id, { ...parts[best.at], score: best.score }]);
+  }
+  return { rows: new Map(found.sort((a, b) => b[1].score - a[1].score || a[0] - b[0])), known, words, told: none.told };
+}
+
+/** How often a text says it: as often as the rarest of its words, and not at all when one of them is missing. */
+function timesIn(folded, terms) {
+  let least = Infinity;
+  for (const t of terms) { let n = 0; for (let i = seek(folded, t); i >= 0 && n < 50; i = seek(folded, t, i + t.s.length)) n++; if (!n) return 0; least = Math.min(least, n); }
+  return terms.length ? least : 0;
+}
+/**
+ * Where in one book the words stand: every paragraph that has them all, or, when none has, that has one that tells.
+ * at: [part of the book before it (0 to 1), paragraph, which chapter, how often], in the order of the book;
+ * chapters: [where it begins, chapter, title].
+ */
+export async function placesIn(archiveDir, workId, q) {
+  const parsed = parseSearchQuery(q), terms = termsOf(String(q || '').slice(0, MAX_QUERY_CHARS)), none = { at: [], chapters: [] };
+  if (parsed.empty || !terms.length) return none;
+  return withArchiveIndex(archiveDir, async (idx) => {
+    await idx.sync();
+    const book = idx.db.prepare('SELECT id, dir_name FROM works WHERE id = ? ORDER BY dir_name ASC LIMIT 1').get(workId); if (!book) return none;
+    const all = idx.db.prepare('SELECT id, title, label, words, chars FROM texts WHERE dir_name = ? ORDER BY seq ASC').all(book.dir_name);
+    const tell = telling(terms), asked = CJK_RE.test(parsed.raw) || /[ßæœ]/i.test(parsed.raw) ? null /* the index keeps these letters, and here they are read as plain ones: every chapter is read */ : [...new Set(tell.flatMap((t) => tokenizeWords(t.s)))].map((w) => forIndex(w, true)).join(' OR ');
+    let said = null;
+    if (asked) try { said = new Set(idx.db.prepare(`SELECT d.text_id FROM search_fts JOIN search_docs d ON d.doc_id = search_fts.rowid WHERE search_fts MATCH ? AND d.kind = 'book' AND d.work_id = ? AND d.text_id IS NOT NULL`).all(`{content} : (${asked})`, book.id).map((r) => r.text_id)); } catch { said = null; }
+    const bodies = await readChaptersParallel(idx, all.map((c) => c.id).filter((id) => !said || said.has(id)));
+    const size = all.map((c) => Math.max(1, c.chars || c.words * 6)), whole = size.reduce((a, b) => a + b, 0), found = [[], []]; let before = 0;
+    const chapters = all.map((c, i) => { const from = before / whole; before += size[i]; return [+from.toFixed(5), c.id, c.title || c.label || '']; });
+    all.forEach((c, i) => {
+      const blocks = (bodies.get(c.id)?.blocks || []).map((b) => ({ id: b.id, text: blockPlainText(b) })), long = Math.max(1, blocks.reduce((n, b) => n + b.text.length + 1, 0)); let past = 0;
+      for (const b of blocks) {
+        const text = fold(b.text), at = () => +(chapters[i][0] + ((past + Math.max(0, Math.min(...tell.map((t) => seek(text, t)).filter((x) => x >= 0)))) / long) * (size[i] / whole)).toFixed(5), n = timesIn(text, terms);
+        if (n) found[0].push([at(), b.id, i, n]); else if (!found[0].length && terms.length > 1 && tell.some((t) => seek(text, t) >= 0)) found[1].push([at(), b.id, i, 1]);
+        past += b.text.length + 1;
+      }
+    });
+    return { at: found[0].length ? found[0] : found[1], chapters };
+  });
 }
 
 /**
@@ -1259,12 +1419,51 @@ export async function searchArchive(archiveDir, opts = {}) {
     const candidates = [];
     const deepIds = [];
 
-    const { dense, maxDocId, kindCode, workIdx, authorIdx, sparseMap } = meta;
+    const { dense, maxDocId, kindCode, workIdx, authorIdx, sparseMap, guideIdx } = meta;
+    const inGuide = (id) => guideIdx > 0 && (dense ? workIdx[id] : sparseMap.get(id)?.wi) === guideIdx;
+    if (guideIdx) ftsRows = [...ftsRows.filter((r) => !inGuide(r.doc_id)), ...ftsRows.filter((r) => inGuide(r.doc_id))];
 
-    // The words as they were typed come before the same words scattered about, each part in the order of its rank.
-    const asTyped = saidAsTyped(idx, parsed, (id) => (dense ? kindCode[id] : sparseMap.get(id)?.kc));
-    if (asTyped.size) ftsRows = [...ftsRows.filter((r) => asTyped.has(r.doc_id)), ...ftsRows.filter((r) => !asTyped.has(r.doc_id))];
-    const mixed = (rows) => [...interleaveByWork(rows.filter((c) => asTyped.has(c.docId))), ...interleaveByWork(rows.filter((c) => !asTyped.has(c.docId)))];
+    // The words to the letter come before those where the last of them is only the beginning of a longer one, and in each half
+    // the words in a row before those that are close together, and these before the same words scattered about, each part in
+    // the order of its rank (HOW of ui/js/match.js, which says the same of what the page holds).
+    const kindOf = (id) => (dense ? kindCode[id] : sparseMap.get(id)?.kc), one = parsed.phrases.length + parsed.terms.length < 2;
+    const halves = [parsed.whole, parsed].map((half, i) => {
+      const any = half && (i ? null : saidSo(idx, half.ftsMatch, kindOf)); // null: all of them
+      return !half || any?.size === 0 ? null : { half, any, row: saidSo(idx, half.asTyped?.fts, kindOf), near: saidSo(idx, half.near, kindOf) };
+    });
+    const [whole, growing] = halves, phrase = Boolean(whole) && isPhrase(parsed.phrases.concat(parsed.terms).length > 1 ? tokenizeWords(parsed.raw.replace(/"/g, ' ')) : []);
+    const saidHow = (id) => {
+      if (whole?.row.has(id)) return HOW.row;
+      if (phrase && growing.row.has(id)) return HOW.phrase;
+      if (whole?.any.has(id)) return whole.near.has(id) ? HOW.near : HOW.apart;
+      return growing.row.has(id) ? HOW.rowGrows : growing.near.has(id) ? HOW.nearGrows : HOW.apartGrows;
+    };
+    const inARow = (how) => how === HOW.row || how === HOW.phrase || how === HOW.rowGrows;
+    // After the words in a row come the chapters that answer it as a question, whether or not they have each of its words.
+    const near = opts.near && !scopeWorkId && (!allowedKindCodes || allowedKindCodes.has(1))
+      ? await nearestChapters(idx, opts.near, meta, (id) => !inGuide(id) && (!authorAllowed || authorAllowed[dense ? authorIdx[id] : sparseMap.get(id)?.ai])) : null;
+    let nearest = null;
+    if (near?.rows.size) {
+      const found = new Set(ftsRows.map((r) => r.doc_id)), nearFirst = [...near.rows.keys()], of = new Map(nearFirst.map((id, i) => [id, i]));
+      for (const id of nearFirst) { onlyNamed.delete(id); if (!found.has(id)) ftsRows.push({ doc_id: id, rank: 0 }); }
+      ftsRows = [...ftsRows].sort((a, b) => (of.get(a.doc_id) ?? Infinity) - (of.get(b.doc_id) ?? Infinity) || 0);
+      const less = new Set(nearFirst.filter((id) => !found.has(id))); // these lack one of the words
+      nearest = { rows: near.rows, more: less.size, less };
+    }
+    // Where the last word stands itself somewhere, a row that ends in a longer one comes after the answers that have your
+    // words to the letter, and before the rest; and an answer that has only a longer one waits among its like.
+    const typedTerms = termsOf(opts.near || ''), answered = whole && nearest ? [...nearest.rows].map(([id, x]) => [id, fold(x.text)]) : [], idsWhere = (is) => new Set(answered.filter(([, text]) => is(text)).map(([id]) => id));
+    const longer = idsWhere((text) => outgrown(text, typedTerms)), toTheLetter = idsWhere((text) => holdsWhole(text, telling(typedTerms)));
+    const rowsGrow = [...growing.row].some((id) => saidHow(id) === HOW.rowGrows);
+    const AT = { [HOW.row]: 0, [HOW.phrase]: 1, [HOW.near]: 5, [HOW.apart]: 6, [HOW.rowGrows]: whole && !nearest ? 8 : 3, [HOW.nearGrows]: 9, [HOW.apartGrows]: 10 }, GUIDE = 12;
+    /** Where a find has its place among the others, and whether it is there as an answer. */
+    const placeOf = (id) => {
+      const how = saidHow(id), near = Boolean(nearest?.rows.has(id)) && how !== HOW.row && how !== HOW.phrase && !longer.has(id) && (how !== HOW.rowGrows || toTheLetter.has(id));
+      return { how, near, at: one && inGuide(id) ? GUIDE : near ? (toTheLetter.has(id) || !rowsGrow ? 2 : 4) : AT[how] };
+    };
+    const inParts = (rows, idOf) => { const of = Array.from({ length: GUIDE + 1 }, () => []); for (const r of rows) of[placeOf(idOf(r)).at].push(r); return of; };
+    if (whole || growing.row.size || growing.near.size || nearest) ftsRows = inParts(ftsRows, (r) => r.doc_id).flat();
+    const mixed = (rows) => inParts(rows, (c) => c.docId).flatMap(interleaveByWork);
 
     for (let i = 0; i < ftsRows.length; i++) {
       const docId = ftsRows[i].doc_id;
@@ -1296,7 +1495,7 @@ export async function searchArchive(archiveDir, opts = {}) {
 
       if (total < DIVERSITY_WINDOW) {
         if (offset < DIVERSITY_WINDOW) {
-          candidates.push({ docId, kindCode: kc, workIdx: wi });
+          candidates.push({ docId, kindCode: kc, workIdx: wi, guide: guideIdx > 0 && wi === guideIdx });
         }
       } else if (total >= offset && total < offset + limit) {
         deepIds.push(docId);
@@ -1311,6 +1510,7 @@ export async function searchArchive(archiveDir, opts = {}) {
         tookMs: Math.round((performance.now() - t0) * 100) / 100,
         counts,
         hits: [],
+        ...(near?.told ? { told: near.told } : {}),
       };
     }
 
@@ -1352,8 +1552,16 @@ export async function searchArchive(archiveDir, opts = {}) {
       .map((r) => r.text_id);
     const chapterMap = await readChaptersParallel(idx, bookTextIds);
 
-    const scattered = { ...parsed, asTyped: null };
-    const hits = pageRows.map((row) => hydrateHit(row, asTyped.has(row.doc_id) ? parsed : scattered, chapterMap));
+    const loose = nearest && { raw: opts.near, phrases: [], asTyped: null, terms: near.words.flatMap((w) => w.forms.map((f) => ({ word: apart(f.s), prefix: !f.whole }))) };
+    // Words that are close together may still stand in two paragraphs: then the one that is shown has not all of them, and comes after those that have.
+    const lacking = new Set(), told = pageRows.map((row) => {
+      const { how, near, at } = placeOf(row.doc_id), less = nearest?.less.has(row.doc_id);
+      if (near || less) return { at, hit: { ...hydrateHit(row, loose, chapterMap, idx, nearest.rows.get(row.doc_id)), near: true, ...(less ? { less: true } : {}) } };
+      const form = how === HOW.row || how === HOW.near || how === HOW.apart ? whole?.half || parsed : parsed;
+      const hit = hydrateHit(row, inARow(how) ? form : { ...form, asTyped: null }, chapterMap, idx, null, lacking);
+      return { hit: opts.near && (inARow(how) || (one && how === HOW.apart)) ? { ...hit, inARow: true } : hit, at: !lacking.has(hit) ? at : how <= HOW.apart ? 7 : 11 };
+    });
+    const hits = (one ? told : told.sort((a, b) => a.at - b.at)).map((x) => x.hit);
 
     return {
       query: parsed.raw,
@@ -1361,21 +1569,46 @@ export async function searchArchive(archiveDir, opts = {}) {
       tookMs: Math.round((performance.now() - t0) * 100) / 100,
       counts,
       hits,
+      exact: !one && Boolean((parsed.whole ? whole?.row : growing.row)?.size), answered: nearest ? { more: nearest.more, known: near.known } : null, ...(near?.told ? { told: near.told } : {}),
     };
   });
 }
 
+// ---------- the words put right ----------
+const HARDLY = 3; // fewer found than this, and words a letter from yours are looked for too
+const allOf = (res) => Object.values(res.counts).reduce((n, x) => n + x, 0);
+
+/** searchArchive, and where `typed` (your words as you typed them) found hardly anything, what the words a letter from
+ *  them find instead: then `instead` says what was looked for. Found as typed, nothing more is done. */
+export async function searchForgiving(archiveDir, opts = {}) {
+  const once = async (more) => { const { exact, answered, ...res } = await searchArchive(archiveDir, { ...opts, ...more }); return { res, exact, answered }; };
+  const { res, exact, answered } = await once();
+  if (answered && !answered.known) res.guess = true; // one of your words stands nowhere
+  const found = allOf(res) - (answered?.more || 0); // those that have each of the words
+  // Your words stand there one after another, or an answer has words that are all known here: then they were right.
+  if (!opts.typed || found >= HARDLY || exact || answered?.known || opts.workId || opts.work || opts.manuscript || opts.author || Number(opts.offset) > 0) return res;
+  const other = await withArchiveIndex(archiveDir, async (idx) => {
+    const count = (words) => {
+      try { return idx.db.prepare('SELECT COUNT(*) AS n FROM (SELECT 1 FROM search_fts WHERE search_fts MATCH ? LIMIT ?)').get(parseSearchQuery(words).ftsMatch, HARDLY).n; } catch { return 0; }
+    };
+    return otherWords(idx, opts.typed, found, { fold: (w) => bare(normalizeSimple(w)), count });
+  });
+  if (!other) return res;
+  const { res: better, answered: also } = await once({ q: other.words, near: opts.near && other.words });
+  if (allOf(better) - (also?.more || 0) <= found) return res;
+  return { ...better, guess: false, instead: asWritten(other, better.hits, (w) => bare(normalizeSimple(w))).trim(), tookMs: Math.round((res.tookMs + better.tookMs) * 100) / 100 };
+}
+
+/** Reads the index's words before they are first wanted, once an answer is away: the first word put right is then as
+ *  quick as the rest. */
+export function readyWords(archiveDir) {
+  setTimeout(() => withArchiveIndex(archiveDir, async (idx) => { if (!idx._words && !idx.isColdIndexing()) await vocabulary(idx); }).catch(() => {}), 20).unref();
+}
+
 // ---------- what an agent asks for ----------
 
-// Words that say how a question is put, not what it is about.
-const ASKING = new Set(('a about after all also am an and any are as ask asked asks at be been before being but by can could did do does find for from ' +
-  'he her him his she ' +
-  'had has have here how i if in into is it its just like me more most my no not of on one or other our out over ' +
-  'passage passages quote quotes say said says show so some such tell text than that the their them then there these they ' +
-  'think thinks this those thought through to up us was we were what when where which who whom whose why will with would you your').split(' '));
 const CHAPTERS_READ = 24;
 const CHAPTERS_READ_IN_ONE_BOOK = 60;
-const AT = '(?<![\\p{L}\\p{N}])';
 
 /** The words a question is about. One in the plural finds the singular, and the beginning of a longer word. */
 function wordsAskedFor(raw) {
@@ -1389,7 +1622,7 @@ function wordsAskedFor(raw) {
 
 const patternsOf = (words) => words.map(({ stem, prefix }) => (CJK_RE.test(stem)
   ? { test: (norm) => norm.includes(stem) }
-  : new RegExp(`${AT}${stem}${prefix ? '' : '(?![\\p{L}\\p{N}])'}`, 'u')));
+  : new RegExp(saying([stem], { grows: prefix }), 'u')));
 
 /** The same question for what is not in this index: its telling words, how well a text answers, and an excerpt of it. */
 export function askedFor(q) {
@@ -1470,12 +1703,12 @@ export async function rowsAsSeen(words, { most, look = most * 5, rowsFor, read }
 /**
  * Passages for an agent, which asks in sentences: any of the words is enough, the rarer ones count for
  * more, and a chapter gives as many of its passages as answer. `mayRead(row)` is asked for every chapter
- * and entry before anything of it is read, and what you wrote is searched as `asSent(text)` gives it: what
- * is hidden from the agent finds nothing either. `isPrivate(id)` says it of a paragraph or a footnote of a chapter
+ * and entry before anything of it is read, and it is searched as `asSent(text, { beside, cut })` gives it: what
+ * is hidden from the agent finds nothing either. It is left out when nothing is hidden. `isPrivate(id)` says it of a paragraph or a footnote of a chapter
  * that may be read; it is left out when there are none. `keptBack(id)` is told of one that would have answered.
  * Returns the best first.
  */
-export async function findPassages(archiveDir, { q, kinds, workId = null, limit = 25, mayRead = () => true, isPrivate = null, keptBack = () => {}, asSent = (text) => text, snippetChars = 260 }) {
+export async function findPassages(archiveDir, { q, kinds, workId = null, limit = 25, mayRead = () => true, isPrivate = null, keptBack = () => {}, asSent = null, snippetChars = 260 }) {
   const raw = String(q || '').slice(0, MAX_QUERY_CHARS);
   const words = wordsAskedFor(raw);
   if (words.length === 0) return [];
@@ -1497,7 +1730,7 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
     const rankedFor = (some) => {
       const ranked = idx.db
         .prepare('SELECT rowid AS id, bm25(search_fts, 4.0, 2.0, 1.0) AS rank FROM search_fts WHERE search_fts MATCH ? ORDER BY rank ASC, rowid ASC')
-        .all(some.map(({ stem, prefix }) => `"${stem}"${prefix ? '*' : ''}`).join(' OR '))
+        .all(some.map(({ stem, prefix }) => forIndex(stem, prefix)).join(' OR '))
         .map((r) => r.id);
       if (some.some(({ stem }) => CJK_RE.test(stem))) {
         // No spaces stand between these words, so the index does not know them one by one.
@@ -1526,8 +1759,8 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
     const partsOf = (body) => [
       ...(body?.blocks || []).map((b) => ({ id: b.id, text: blockPlainText(b) })),
       ...(body?.footnotes || []).map((f) => ({ id: f.id, text: Array.isArray(f.paragraphs) ? f.paragraphs.join('\n') : f.text || '', under: typeof f.block === 'string' ? f.block : null })),
-    ].map((part) => ({ ...part, shut: Boolean(isPrivate && (isPrivate(part.id) || (part.under && isPrivate(part.under)))) }));
-    const bodies = new Map();
+    ].map((part) => ({ ...part, raw: part.text, shut: Boolean(isPrivate && (isPrivate(part.id) || (part.under && isPrivate(part.under)))) }));
+    const read = new Map(); // the parts of a chapter that was looked into, as they leave
     const chapters = (await rowsAsSeen(asked, {
       most: mostChapters,
       rowsFor: rowsOf(true),
@@ -1535,12 +1768,19 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
         if (!rows.has(id)) {
           const r = row.get(id);
           let text = r?.text_id && mayRead(r) ? { key: id, row: r, same: true } : null;
-          if (text && isPrivate) {
-            const body = (await readChaptersParallel(idx, [r.text_id])).get(r.text_id);
-            bodies.set(r.text_id, body);
-            const parts = partsOf(body);
-            const all = (some) => [r.title, r.subtitle, r.author, ...some.map((p) => p.text)].join(' ');
-            if (parts.some((p) => p.shut)) text = { key: id, row: r, raw: all(parts), sent: all(parts.filter((p) => !p.shut)) };
+          if (text && (isPrivate || asSent)) {
+            const parts = partsOf((await readChaptersParallel(idx, [r.text_id])).get(r.text_id));
+            read.set(r.text_id, parts);
+            let sent = r;
+            if (asSent) {
+              const defined = definitionsIn(parts.map((p) => p.raw).join('\n\n')); // they hold in all its paragraphs
+              for (const p of parts) p.text = asSent(p.raw, { beside: defined });
+              sent = { ...r, title: asSent(r.title || '', { beside: defined }), subtitle: asSent(r.subtitle || '', { beside: defined }) };
+            }
+            const all = (x, some) => [x.title, x.subtitle, x.author, ...some].join(' ');
+            const raw = all(r, parts.map((p) => p.raw));
+            const seen = all(sent, parts.filter((p) => !p.shut).map((p) => p.text));
+            if (seen !== raw) text = { key: id, row: sent, raw, sent: seen };
           }
           rows.set(id, text);
         }
@@ -1551,14 +1791,16 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
       most: limit * 4,
       look: 1000, // they are all in the index, so it takes no time
       rowsFor: rowsOf(false),
-      read(id) {
+      async read(id) {
         if (!rows.has(id)) {
           const r = row.get(id);
           if (!r || !mayRead(r)) rows.set(id, null);
           else {
+            // What a [label] in a quotation points at stands in its chapter.
+            const beside = asSent && r.kind === 'note' && r.text_id && /\[/.test(`${r.title} ${r.content}`) ? definitionsIn(partsOf((await readChaptersParallel(idx, [r.text_id])).get(r.text_id)).map((p) => p.raw).join('\n\n')) : '';
             // Agents ask here: a note to yourself in a draft is not among what they find, nor does it find the draft.
             const text = r.kind === 'manuscript' ? closed(struck(r.content || '', NOTES)) : r.content || '';
-            const sent = { ...r, title: asSent(r.title || ''), subtitle: asSent(r.subtitle || ''), content: asSent(text) };
+            const sent = asSent ? { ...r, title: asSent(r.title || '', { beside: `${text}\n${beside}` }), subtitle: asSent(r.subtitle || '', { beside: `${text}\n${beside}` }), content: asSent(text, { beside, cut: r.kind === 'note' }) } : { ...r, content: text };
             const all = (x) => `${x.title} ${x.subtitle} ${x.author} ${x.content}`;
             rows.set(id, { key: id, entry: sent, raw: all(r), sent: all(sent) });
           }
@@ -1567,7 +1809,7 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
       },
     })).map((id) => rows.get(id).entry);
 
-    if (!isPrivate) for (const [id, body] of await readChaptersParallel(idx, chapters.map((r) => r.text_id))) bodies.set(id, body);
+    for (const [id, body] of await readChaptersParallel(idx, chapters.map((r) => r.text_id).filter((id) => !read.has(id)))) read.set(id, partsOf(body));
     const pieces = [];
     const names = new Map();
     const add = (r, ref, text, more = {}) => {
@@ -1581,9 +1823,8 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
       return names.get(r);
     };
     for (const r of chapters) {
-      const body = bodies.get(r.text_id);
       const from = pieces.length;
-      const all = partsOf(body);
+      const all = read.get(r.text_id) || [];
       for (const p of all) if (p.shut && patterns.some((pattern) => pattern.test(normalizeSimple(p.text)))) keptBack(p.id);
       const parts = all.filter((p) => !p.shut);
       for (const p of parts) add(r, p.id, p.text, { under: p.under || null });

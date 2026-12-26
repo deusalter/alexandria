@@ -2,15 +2,19 @@
 // named) through the region (ranges, coasts, routes) to the ground (a leaning landscape where records' own sentences lie
 // along the contours). Land is records, height is count, strata are years, routes are real relations over real passes,
 // and the sea is where nothing has been written. Three agents survey it; they may arrange, never move or raise.
-import { buildWorld, KIND, KIND_NAMES, TYPE_NAMES } from './layout.js';
-import { placeOnSphere, setField, analyse, buildRoutes, findSeas, eFast, dot, cross, norm, add, scl, rot, angle, basis, toward, Y0 as SY0 } from './sphere.js';
+import { FIRST_YEAR, LAST_YEAR } from '../../years.js';
+import { buildWorld, KIND, KIND_NAMES, PROV_NAMES, TYPE_NAMES } from './layout.js';
+import { placeOnSphere, setField, analyse, buildRoutes, findSeas, eFast, dot, cross, norm, add, scl, rot, angle, basis, toward, reachOf, Y0 as SY0 } from './sphere.js';
 import { createRenderer, RES } from './gl.js';
 import { createCamera, D_ORBIT } from './camera.js';
 import { createLabels } from './labels.js';
 import { fieldBook, quoteFor, lineSample, markSample, PROV_COL, fmtYear } from './text.js';
 import { createAgents, AGENTS, agentOf, ARR0, VERBS, REFUSED } from './agents.js';
 import { createRest, FAST } from '../../rest.js';
+import { createCame, EVER } from '../../came.js';
 import { HOSTED } from '../../hosted.js';
+import { thread, writeKey } from '../../key.js';
+import { fitName, ownName } from '../../title.js';
 import { yours } from '../../yours.js';
 import { ring } from './yours.js';
 import { composeFor, facts, strength, STILL } from '../../composed.js';
@@ -38,7 +42,7 @@ const BONE = [0.955, 0.93, 0.83];
 const ROAD = [0.12, 0.15, 0.36];
 export const STRATA_HEX = ['#4c2433', '#5d2a32', '#70322f', '#823c2b', '#934828', '#a25627', '#ae6529', '#b9762f', '#c28738', '#c99845', '#cfa857', '#d4b66c', '#d9c383', '#dfcf9b', '#e6dab3', '#ede4cb'];
 const hexRGB = (h) => [1, 3, 5].map((k) => parseInt(h.slice(k, k + 2), 16) / 255);
-const Y0 = 2011, Y1 = 2026;
+const Y0 = FIRST_YEAR, Y1 = LAST_YEAR;
 const fmt = (n) => Math.round(n).toLocaleString('en-GB').replace(/,/g, ' ');
 const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -56,7 +60,7 @@ const S = {
   tau: { light: 0.4, morph: 0.5, exag: 0.4, fold: 0.3, grat: 0.3, mood: 0.45 },
   vl: 0, vt: 0, vr: 1, vb: 1, vcx: 0, vcy: 0, vw: 1, vh: 1, uiScale: 1, ownerProjection: null,
   strataCols: new Float32Array(STRATA_HEX.flatMap((h, k) => hexRGB(h).map((v) => v * (k % 2 ? 1.035 : 0.975)))),
-  mc: new Float32Array(48 * 4), mf: new Float32Array(48), neigh: new Set(), lit: null, link: -1, mode: 'orbit', free: null,
+  mc: new Float32Array(48 * 4), mr: new Float32Array(48), mf: new Float32Array(48), neigh: new Set(), lit: null, link: -1, mode: 'orbit', free: null,
 };
 let W, R, L, C, AG, lastT = performance.now(), dirty = true;
 let resolveReady;
@@ -104,20 +108,39 @@ window.addEventListener('message', async (ev) => {
 /* What an agent composed (../../composed.js), worn instead of the atlas. */
 let wears = 0, tieMade = null;
 async function wear(composition) {
-  const c = composition && composeFor('planet', composition, { land: { colour: 'ramp(height, #6f6a5c, #d9d2c0)' }, sea: { colour: '#2a3342' }, sky: { colour: '#0c0f16' } });
+  const c = composition && composeFor('planet', composition);
   const truths = c && facts(A.makeGraph({ nodes: PARAM.n, seed: PARAM.seed }), A.works, { kept: c.groups });
   W.nwPlain ??= W.nw.slice();
   const rise = c?.parts.thing; const nw = W.nwPlain.map((v, i) => v * (rise ? Math.min(4, Math.max(0.02, rise.value('rise', truths.of(i)) || 0)) : 1));
   const code = (v) => v.map((x) => { const y = Math.min(1, x); return y <= 0.0031308 ? 12.92 * y : 1.055 * y ** (1 / 2.4) - 0.055; });
   const under = c && c.parts.sea.value('colour', { x: 0, y: 0, time: STILL, gx: 0.3, gy: 0.3, gz: 0.6, rim: 0.2, sun: 0.6, day: 1, border: 0, depth: 0.7, coast: 0 });
   if (!await R.wear(c, truths)) return false;
-  if (nw.some((v, i) => Math.abs(v - W.nw[i]) > 1e-4)) { W.nw.set(nw); R.weigh(W.nw); setField(W, R.splat(Y1 + 0.999, true), RES.READ); analyse(W); R.setStrata(W); buildRoutes(W); findSeas(W); prepareYears(); }
+  if (nw.some((v, i) => Math.abs(v - W.nw[i]) > 1e-4)) { W.nw.set(nw); R.weigh(W.nw); whole = null; R.at = EVER; setField(W, R.splat(Y1 + 0.999, true), RES.READ); analyse(W); R.setStrata(W); buildRoutes(W); findSeas(W); prepareYears(); R.at = came.on ? NaN : EVER; }
   if (R.made) { R.made.n = ++wears; W.top = Math.max(W.seaLevel + 0.05, ...W.heads.filter((h) => h.top).map((h) => eFast(W, h.top))); }
   const ties = c?.parts.ties, most = Math.max(1, ...W.routes.map((r) => r.count));
   const road = (r) => { const at = { strength: strength(r.count, most), agent: +(2 * (r.provs[2] + r.provs[3] + r.provs[4]) > r.count) }; return { colour: code(ties?.value('colour', at) || [0.75, 0.72, 0.66]), seen: ties?.value('seen', at) ?? 0.8 }; };
   const roads = new Map(), roadOf = (r) => roads.get(r) || roads.set(r, road(r)).get(r);
   tieMade = c && { road: roadOf, halo: code((under || [0, 0, 0]).map((v) => v * 0.6)) };
   S.oneInk = !!c; dirty = true; sched.wake(); return true;
+}
+
+// ------------------------------------------------------------------ looking back (../../came.js)
+let came = null, whole = null, names = null, landAt = 0;   // whole, names: the land as it is now and where its names stand; landAt: when what stands on it was last set down on it
+/** The land of that day rises or sinks at once. What stands on it is set down on it when it rests. */
+function lookBack() {
+  if (R.at !== came.at) {
+    R.at = came.at; landAt = S.time; dirty = true;
+    R.splat(S.year, false);
+  } else if (landAt && S.time - landAt > 0.25) { landAt = 0; setDown(); dirty = true; }
+}
+function setDown() {
+  whole ??= { fld: W.fld, er: W.er, heads: W.heads.map((h) => h.e), roads: W.routes.map((r) => [r.pe, r.pass?.e]) };
+  const now = !came.on;
+  if (now) W.fld = whole.fld; else setField(W, R.splat(S.year, true), RES.READ);
+  W.er = now ? whole.er : Float32Array.from(whole.er, (e, i) => Math.min(e, eFast(W, W.dir(i))));
+  W.heads.forEach((h, k) => { h.e = now ? whole.heads[k] : eFast(W, h.top); });
+  W.routes.forEach((r, k) => { const [pe, pass] = whole.roads[k]; r.pe = now ? pe : r.pts.map((d) => eFast(W, d)); if (r.pass) r.pass.e = now ? pass : eFast(W, r.pass.d); r.p3key = null; });
+  if (now) { whole = null; if (names) L.putBack(names); names = null; }
 }
 
 // ------------------------------------------------------------------ boot
@@ -140,19 +163,21 @@ async function boot() {
   buildRoutes(W);
   t0 = performance.now(); findSeas(W); W.timings.seas = +(performance.now() - t0).toFixed(1);
   prepareYears();
-  for (let c = 0; c < W.C && c < 48; c++) { const d = W.M[c]; S.mc.set([d[0], d[1], d[2], W.rho[c] * 1.15], c * 4); }
+  for (let c = 0; c < W.C && c < 48; c++) { const d = W.M[c]; S.mc.set([d[0], d[1], d[2], W.rho[c] * 1.15], c * 4); S.mr[c] = reachOf(W.rho[c] * 1.15); }
   { const { ndir, NN } = W.cgrid; let land = 0; for (let q = 0; q < NN; q++) if (eFast(W, [ndir[3 * q], ndir[3 * q + 1], ndir[3 * q + 2]]) >= W.seaLevel) land++; W.landShare = land / NN; }
   C = createCamera(S, W);
   resize();
   await letters;
   L = createLabels($('#labels'), S); L.reserve('caption', $('#caption')); L.reserve('cartouche', $('#cartouche')); L.reserve('vscale', $('#vscale'));
+  came = createCame(W.g, sched);
+  came.onChange((what) => { if (what === 'things') { R.comes(came.things); R.at = NaN; } else if (came.on) names ??= L.places(); });
   AG = createAgents(agentCtx());
   AG.on(onArrangement);
   resolveReady();
   $('#btn-agent').addEventListener('click', () => { userInput(); toggleLeaf('commission'); });
   $('#btn-legend').addEventListener('click', () => { userInput(); toggleLeaf('legend'); });
   window.graph = {
-    wear,
+    wear, ...mine.through(came.door),
     direct: (list) => { if (!PARAM.errata && $('#errata').classList.contains('on')) toggleLeaf('errata', false); sched.wake(); return AG.direct(list, { instant: performance.now() - lastRevertAt <= 1000 }); },
     compose: (ask, agent, target) => AG.compose(ask, agent, target ? parseTarget(target) : undefined),
     brief: () => AG.brief(), verbs: VERBS, refused: REFUSED,
@@ -163,7 +188,7 @@ async function boot() {
   };
   window.__planet = { W, S, R, C, AG, get L() { return L; }, pickAt: (x, y) => pickAt(x, y), recP: (i) => recP(i), timings: W.timings, buildMs: performance.now() - tb };
   console.log(`[planet] n=${W.N} edges=${W.E} massifs=${W.C} summits=${W.heads.length} routes=${W.routes.length} seas=${W.seas.length} land=${(W.landShare * 100).toFixed(0)}% build ${(performance.now() - tb).toFixed(0)} ms`, JSON.stringify(W.timings));
-  mine.place(ring({ S, C, reduced: REDUCED }), { after: canvas, sched });
+  mine.place(ring({ S, C, reduced: REDUCED, names: () => L.knockoutBoxes() }), { after: canvas, sched });
   if (HOSTED) app = joinApp();
   writeChrome(); buildLegend(); buildColumn();
   home(true);
@@ -190,13 +215,23 @@ function prepareYears() {
   const ySlot = (yr) => Math.max(0, Math.min(15, yr - Y0)) + 1;
   for (const h of W.heads) { h.byYear = new Uint32Array(17); for (const i of h.members) h.byYear[ySlot(W.year[i])]++; for (let k = 1; k < 17; k++) h.byYear[k] += h.byYear[k - 1]; }
   W.massifYear = W.massifs.map(() => new Uint32Array(17));
-  for (let i = 0; i < W.N; i++) W.massifYear[W.cl[i]][ySlot(W.year[i])]++;
+  const inMassif = W.massifs.map(() => []);
+  for (let i = 0; i < W.N; i++) { W.massifYear[W.cl[i]][ySlot(W.year[i])]++; inMassif[W.cl[i]].push(i); }
+  for (const h of W.heads) h.times = () => came.list(h.members);
+  for (const m of W.massifs) { m.byYear = W.massifYear[m.c]; m.times = () => came.list(inMassif[m.c]); }
+  for (const r of W.routes) r.times = () => came.tieList(r.edges);
   for (const a of W.massifYear) for (let k = 1; k < 17; k++) a[k] += a[k - 1];
   for (const r of W.routes) { r.byYear = new Uint32Array(17); for (const e of r.edges) r.byYear[ySlot(Math.max(W.year[W.src[e]], W.year[W.dst[e]]))]++; for (let k = 1; k < 17; k++) r.byYear[k] += r.byYear[k - 1]; r.pe = r.pts.map((d) => eFast(W, d)); }
   W.yearTotals = new Uint32Array(17); for (let i = 0; i < W.N; i++) W.yearTotals[ySlot(W.year[i])]++; for (let k = 1; k < 17; k++) W.yearTotals[k] += W.yearTotals[k - 1];
   W.massifRel = W.massifs.map(() => ({ within: 0, out: 0 }));
   for (let e = 0; e < W.E; e++) { const a = W.cl[W.src[e]], b = W.cl[W.dst[e]]; if (a === b) W.massifRel[a].within++; else { W.massifRel[a].out++; W.massifRel[b].out++; } }
   for (const m of W.massifs) m.e = m.top.e;
+}
+/** How many are there by now of a summit, a massif or a road: on the day looked back to (../../came.js), else by the year. */
+function manyOf(x) {
+  if (!came?.on) return x.byYear[yIdx()];
+  if (x.cameOf !== came.version) { x.cameOf = came.version; x.came = x.times(); }
+  return came.upTo(x.came);
 }
 const yIdx = () => Math.max(0, Math.min(16, Math.floor(S.year) - Y0 + 1));
 
@@ -401,6 +436,7 @@ canvas.addEventListener('wheel', (e) => {
 }, { passive: false });
 let downAt = null;
 canvas.addEventListener('pointerdown', (e) => {
+  if (e.button) return;   // the first button takes hold, and no other
   userInput(); S.fly = null; S.spin = null; setHover({}); S.hoverDirty = false;
   downAt = [e.clientX, e.clientY, performance.now()];
   const d = C.toGround(e.clientX, e.clientY, true);
@@ -409,6 +445,7 @@ canvas.addEventListener('pointerdown', (e) => {
 });
 canvas.addEventListener('pointermove', (e) => {
   userInput(e); S.mx = e.clientX; S.my = e.clientY;
+  if (S.drag && !(e.buttons & 1)) letGo();   // it was let go of where nobody could tell us
   if (!S.drag) { S.hoverDirty = true; return; }
   const g = S.drag; const dt = Math.max(1 / 240, S.frameDt || 1 / 60);
   let d1 = g.d ? C.toGround(e.clientX, e.clientY, true) : null;
@@ -428,6 +465,7 @@ canvas.addEventListener('pointermove', (e) => {
   g.w = g.w * 0.65 + (a / dt) * 0.35; g.axis = axis; g.lastT = performance.now(); dirty = true;
 });
 canvas.addEventListener('pointerup', (e) => {
+  if (e.button) return;
   const g = S.drag; S.drag = null; canvas.classList.remove('grab');
   if (g && performance.now() - (g.lastT || 0) < 80 && Math.abs(g.w) > 1e-3) S.spin = { axis: g.axis, w: Math.max(-6, Math.min(6, g.w)) };
   if (downAt && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) < 5 && performance.now() - downAt[2] < 500) { S.spin = null; clickAt(e.clientX, e.clientY); }
@@ -437,7 +475,7 @@ canvas.addEventListener('pointerup', (e) => {
 const letGo = () => { S.drag = S.spin = null; downAt = null; S.keys.clear(); canvas.classList.remove('grab'); };
 canvas.addEventListener('pointercancel', letGo);
 addEventListener('blur', letGo);
-canvas.addEventListener('dblclick', (e) => { if (mine.opened(e.clientX, e.clientY)) return; const p = pickAt(e.clientX, e.clientY); if (app && p.node !== undefined) app.opened(p.node); });
+canvas.addEventListener('dblclick', (e) => { if (mine.opened(e.clientX, e.clientY)) return; const p = pickAt(e.clientX, e.clientY); const i = p.node ?? p.book; if (app && i !== undefined) app.opened(i); });
 canvas.addEventListener('pointerleave', () => { S.mx = S.my = undefined; S.hoverDirty = true; });
 
 // ------------------------------------------------------------------ zoom bands
@@ -763,6 +801,7 @@ function edgeArc(e) {
   return out;
 }
 function pushEdge(e, alpha, wBoost = 0) {
+  if (came.tieThere(e) < 0.5) return;
   const kind = W.ek[e], pv = W.ep[e]; const agent = pv >= 2;
   const w = (kind === KIND.bridges ? 2.0 : kind === KIND.contains || kind === KIND.wrote ? 1.9 : 1.6) + wBoost;
   let style = kind; if (agent && kind !== KIND.inferred && kind !== KIND.bridges) style += 20;
@@ -804,15 +843,15 @@ const viewAngle = () => Math.min(1.75, S.morph > 0.5 ? 3.0 : Math.max(C.D * 2.4,
 function buildScene() {
   LB.n = 0; MB.n = 0;
   BIAS = C.dist * 0.0022 + C.ZS * 0.004;
-  const yi = Math.floor(S.year), yk = yIdx(); const a = arr();
+  const yi = Math.floor(S.year); const a = arr();
   const sel = S.selected, hov = alone() ? -1 : S.hover, focus = sel >= 0 ? sel : hov;
   const focusMassif = S.hoverMassif >= 0 ? S.hoverMassif : a.promote;
   S.routeScreen = []; S.inkScreen = []; S.edgeScreen = [];
   // ---- routes between massifs: indigo ink cased in bone, over real passes
   const routeA = Math.max(0, 1 - 0.6 * S.wGround);
   const amb = S.ambient && S.amb && S.amb.route >= 0 ? S.amb.route : -1;
-  const order = W.routes.map((r, k) => k).filter((k) => W.routes[k].byYear[yk] > 0);
-  const top = new Set(order.slice().sort((p, q) => W.routes[q].byYear[yk] - W.routes[p].byYear[yk]).slice(0, S.mode === 'orbit' ? 24 : 60));
+  const order = W.routes.map((r, k) => k).filter((k) => manyOf(W.routes[k]) > 0);
+  const top = new Set(order.slice().sort((p, q) => manyOf(W.routes[q]) - manyOf(W.routes[p])).slice(0, S.mode === 'orbit' ? 24 : 60));
   S.routeTop = top;
   for (const k of order) {
     const r = W.routes[k]; const mine = focusMassif >= 0 && (r.a === focusMassif || r.b === focusMassif); const hot = S.hoverRoute === k || amb === k;
@@ -820,7 +859,7 @@ function buildScene() {
     if (a.fold[r.a] && a.fold[r.b]) continue;
     let al = routeA * (focusMassif >= 0 && !mine ? 0.3 : 1) * (focus >= 0 || alone() ? 0.35 : 1) * (amb >= 0 && !hot ? 0.3 : 1) * (a.fold[r.a] || a.fold[r.b] ? 0.35 : 1);
     if (hot) al = 1;
-    const cnt = r.byYear[yk];
+    const cnt = manyOf(r);
     const w = (1.35 + 0.55 * Math.log2(1 + cnt)) * (1 - 0.25 * S.wRegion - 0.35 * S.wGround) * (hot ? 1.3 : 1) * (S.mode === 'orbit' ? 0.85 : 1);
     const P = routeP3(r), own = tieMade?.road(r);
     pushPolyline(P, w, r.kinds[KIND.bridges] >= 2 || r.kinds[KIND.bridges] / r.count > 0.12 ? 8 : 0, 0, own ? own.colour : ROAD, al * (own ? own.seen : 1), 2.4, S.routeScreen, al * (own ? own.seen * 0.7 : 0.85));
@@ -856,7 +895,7 @@ function buildScene() {
   if (markA > 0.02 || some) {
     const R0 = viewAngle(); const T = C.T; const cosR = Math.cos(R0); let budget = 4000;
     const each = (i) => {
-      if (W.year[i] > yi || budget <= 0) return;
+      if (W.year[i] > yi || budget <= 0 || came.there(i) < 0.5) return;
       const D = W.dirs; if (D[3 * i] * T[0] + D[3 * i + 1] * T[1] + D[3 * i + 2] * T[2] < cosR) return;
       const isHead = W.head[i] === i; const g = S.wGround;
       if (g < 0.3 && !isHead && W.deg[i] < (W.N < 2000 ? 1 : 4) && i !== focus && !S.neigh.has(i)) return;
@@ -877,12 +916,12 @@ function buildScene() {
   const INK = [0.13, 0.07, 0.06];
   const mIn = S.portolanBorder ? -16 : 30;
   for (const m of W.massifs) {
-    if (W.massifYear[m.c][yk] === 0) continue;
+    if (manyOf(m) === 0) continue;
     const d = m.top.top; const P = lp(d, m.top.e); if (!C.visible(P, d)) continue; const p = proj(P); if (!inInner(p[0], p[1], mIn)) continue;
     pushMarkP(p, 10 + 2 * S.wOrbit, 10, INK, a.fold[m.c] ? 0.35 : 1, 1);
   }
   if (S.wRegion + S.wGround > 0.02) for (const h of W.heads) {
-    if (!h.peak || W.massifs[h.cluster].top === h || h.byYear[yk] === 0) continue;
+    if (!h.peak || W.massifs[h.cluster].top === h || manyOf(h) === 0) continue;
     const P = lp(h.top, h.e); if (!C.visible(P, h.top)) continue; const p = proj(P); if (!inInner(p[0], p[1], 30)) continue;
     pushMarkP(p, 9, 10, INK, Math.min(1, S.wRegion + S.wGround) * (a.fold[h.cluster] ? 0.35 : 1), 1);
   }
@@ -914,6 +953,9 @@ function gatherPorts(f, list) {
 // ------------------------------------------------------------------ picking and hover
 function pickAt(sx, sy) {
   if (!inInner(sx, sy)) return {};
+  const name = HOSTED && L.at(sx, sy);
+  if (name?.node !== undefined) return { node: name.node, named: true };
+  if (name?.c !== undefined) return { massif: name.c, book: W.massifs[name.c].book ? W.massifs[name.c].top.node : undefined };
   if (S.pick && S.pick.length && S.wRegion + S.wGround > 0.3) {
     const rpx = S.wGround > 0.3 ? 13 : 9; let best = -1, bd = rpx * rpx;
     for (let k = 0; k < S.pick.length; k += 3) { const d = (S.pick[k + 1] - sx) ** 2 + (S.pick[k + 2] - sy) ** 2; if (d < bd) { bd = d; best = S.pick[k]; } }
@@ -934,10 +976,13 @@ function pickAt(sx, sy) {
 }
 function segDistXY(px, py, ax, ay, bx, by) { const dx = bx - ax, dy = by - ay; const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy || 1))); return Math.hypot(px - ax - t * dx, py - ay - t * dy); }
 function updateHover() {
-  if (S.drag || S.spin || S.fly || Math.abs(S.tLogD - S.logD) > 0.008) { S.hoverDirty = false; setHover({}); return; }
+  if (S.drag || S.spin || S.fly || Math.abs(S.tLogD - S.logD) > 0.008) { S.hoverDirty = false; S.nameUnder = null; setHover({}); return; }
   if (!S.hoverDirty) return; S.hoverDirty = false;
-  if (S.mx === undefined || S.ambient) { setHover({}); return; }
-  setHover(pickAt(S.mx, S.my));
+  if (S.mx === undefined || S.ambient) { S.nameUnder = null; setHover({}); return; }
+  const p = pickAt(S.mx, S.my);
+  S.nameUnder = HOSTED ? L.at(S.mx, S.my)?.id : null;
+  setHover(p.named ? {} : p);   // a name does not turn into another one under the pointer
+  if (p.named) canvas.style.cursor = 'pointer'; else if (S.hover < 0 && S.hoverMassif < 0 && S.hoverRoute < 0) canvas.style.cursor = '';
 }
 function setHover(p) {
   const n = p.node ?? -1, m = p.massif ?? -1, r = p.route ?? -1;
@@ -945,21 +990,31 @@ function setHover(p) {
   S.hover = n; S.hoverMassif = m; S.hoverRoute = r; dirty = true; computeNeigh();
   canvas.style.cursor = n >= 0 || m >= 0 || r >= 0 ? 'pointer' : '';
   const tip = $('#tip');
-  if (r >= 0) { tip.innerHTML = routeTip(W.routes[r]); tip.classList.add('on'); }
+  if (HOSTED) hostedTip(tip, n, m, r);
+  else if (r >= 0) { tip.innerHTML = routeTip(W.routes[r]); tip.classList.add('on'); }
   else if (m >= 0) { tip.innerHTML = massifTip(m); tip.classList.add('on'); }
   else if (n >= 0 && S.selected < 0 && !alone()) { tip.innerHTML = nodeTip(n); tip.classList.add('on'); }
   else tip.classList.remove('on');
+}
+/** Inside the app: only the name of what has none on the land just now, and what a road joins. The card says the rest. */
+function hostedTip(tip, n, m, r) {
+  const named = L.shown.has('m' + m) || L.shown.has('a' + m);
+  const text = r >= 0 ? `<b>${esc(W.massifs[W.routes[r].a].name)}</b><b>${esc(W.massifs[W.routes[r].b].name)}</b>`
+    : m >= 0 && !named ? `<b>${esc(W.massifs[m].name)}</b>` : '';
+  if (text) tip.innerHTML = text;
+  tip.classList.toggle('on', !!text);
 }
 // what stands out by itself: both ends of a chosen link, or what the app lit
 const alone = () => (S.link >= 0 ? new Set([W.src[S.link], W.dst[S.link]]) : S.selected < 0 ? S.lit : null);
 function computeNeigh() { const f = S.selected >= 0 ? S.selected : alone() ? -1 : S.hover; S.neigh = alone() || new Set(); if (f >= 0) for (const [j] of relationsOf(f).slice(0, 40)) S.neigh.add(j); }
 function kindsLine(kinds, max = 4) { return [...kinds].map((c, k) => [c, k]).filter(([c]) => c > 0).sort((a, b) => b[0] - a[0]).slice(0, max).map(([c, k]) => `${fmt(c)} ${KIND_NAMES[k]}`).join(' · '); }
-function routeTip(r) { const yk = yIdx(); return `<b>${esc(W.massifs[r.a].name)}</b> <i>to</i> <b>${esc(W.massifs[r.b].name)}</b><span>${fmt(r.byYear[yk])} relations cross between them${r.pass ? ', over a pass at ' + Math.round(r.pass.e * 1000) : ''}</span><span class="k">${kindsLine(r.kinds)}</span>`; }
-function massifTip(c) { const m = W.massifs[c], yk = yIdx(), rel = W.massifRel[c]; return `<b>${esc(m.name)}</b><span>${fmt(W.massifYear[c][yk])} records · ${fmt(rel.within)} relations within, ${fmt(rel.out)} to other massifs</span><span class="k">${W.headsOf[c].filter((h) => h.peak).length} summits · click to come down over it</span>`; }
+function routeTip(r) { return `<b>${esc(W.massifs[r.a].name)}</b> <i>to</i> <b>${esc(W.massifs[r.b].name)}</b><span>${fmt(manyOf(r))} relations cross between them${r.pass ? ', over a pass at ' + Math.round(r.pass.e * 1000) : ''}</span><span class="k">${kindsLine(r.kinds)}</span>`; }
+function massifTip(c) { const m = W.massifs[c], rel = W.massifRel[c]; return `<b>${esc(m.name)}</b><span>${fmt(manyOf(m))} records · ${fmt(rel.within)} relations within, ${fmt(rel.out)} to other massifs</span><span class="k">${W.headsOf[c].filter((h) => h.peak).length} summits · click to come down over it</span>`; }
 function nodeTip(i) { const n = W.g.nodes[i]; const yr = fmtYear(n.year); return `<b class="${W.prov[i] >= 2 ? 'agent' : W.prov[i] === 1 ? 'human' : ''}">${esc(n.label)}</b><span>${TYPE_NAMES[W.type[i]]} · ${PROV_WORD[W.prov[i]]}${yr ? ' · ' + yr : ''} · ${fmt(W.deg[i])} relations</span><span class="k">click to inspect</span>`; }
 function clickAt(sx, sy) {
   if (mine.pressed(sx, sy)) return;
   const p = pickAt(sx, sy);
+  if (p.book !== undefined) { app.pressed(p.book, sx, sy); return; }
   if (p.node !== undefined) { if (app) app.pressed(p.node, sx, sy); else select(p.node, false); return; }
   if (app && (mine.held || S.selected >= 0 || S.link >= 0 || pickLink(sx, sy) >= 0)) { app.pressed(-1, sx, sy); return; }
   if (p.massif !== undefined && (S.mode === 'orbit' || C.D > 0.65)) { const fr = frameMassif(p.massif, null); flyTo(fr.T, fr.D, fr.N); return; }
@@ -1000,7 +1055,7 @@ function pickLink(x, y) {
   return best;
 }
 const joinApp = () => mine.join({
-  graph: W.g, sched, pickLink,
+  graph: W.g, sched, pickLink, ink: () => R.made && ['#f6f3ea', '#14120f'],
   choose: (i) => { if (i < 0 && S.link < 0) S.free = null; return i >= 0 ? select(i, false) : deselect(); },
   chooseLink: (e) => { S.link = e; if (e < 0 && S.selected < 0) S.free = null; computeNeigh(); dirty = true; labelSettled = false; S.forceLabel = Math.max(S.forceLabel || 0, 2); },
   light: (set) => { S.lit = set; computeNeigh(); dirty = true; },
@@ -1052,20 +1107,27 @@ const joinApp = () => mine.join({
       for (let it = 0; it < 14; it++) {
         const p = see(), turn = C.dist / C.fpx;
         T1 = norm(add(add(T1, cross(N1, T1), (p[0] - S.vcx - ox) * turn * 0.8), N1, -(p[1] - S.vcy - oy) * turn * 0.8));
-        N1 = Math.abs(c[2]) > 0.95 ? norm(add(N1, T1, -dot(N1, T1))) : north(T1);   // at the poles north is every way at once
+        N1 = Math.max(Math.abs(c[2]), Math.abs(T1[2])) > 0.9 ? norm(add(N1, T1, -dot(N1, T1))) : north(T1);   // at the poles north is every way at once
       }
     }
     C.T = saved.T; C.N = saved.N; C.D = saved.D; C.rT = saved.rT; C.ok = saved.ok; C.update(0);
     flyTo(T1, D1, N1);
   },
   freed(free) { S.free = free; labelSettled = false; S.forceLabel = Math.max(S.forceLabel || 0, 2); dirty = true; },
-  at(i) { const d = W.dir(i), p = recP(i); return p[2] > C.near && C.visible(lp(d, W.er[i]), d) ? [p[0], p[1]] : null; },
+  at(i) { if (came?.on && came.there(i) < 0.5) return null; const d = W.dir(i), p = recP(i); return p[2] > C.near && C.visible(lp(d, W.er[i]), d) ? [p[0], p[1]] : null; },
   view: () => ({ T: (S.fly ? S.fly.T1 : C.T).slice(), N: (S.fly ? S.fly.N1 : C.N).slice(), D: S.fly ? S.fly.D1 : C.D }),
   giveBack: (v) => { S.free = null; labelSettled = false; S.forceLabel = Math.max(S.forceLabel || 0, 2); flyTo(v.T, v.D, v.N); },
   move(dx, dy) { S.fly = null; C.turn(C.N, dx * C.D); C.turn(cross(C.N, C.T), dy * C.D); dirty = true; },
   zoom: (times) => zoomBy(Math.log(times)),
   whole: () => { S.free = null; labelSettled = false; S.forceLabel = Math.max(S.forceLabel || 0, 2); home(false); },
 });
+/** The line at the foot of the app, which stands over this page: no name goes under it. */
+function appFoot() {
+  if (!HOSTED || window.parent === window) return null;
+  const el = window.parent.document.querySelector('.gfoot'); if (!el) return null;
+  const b = el.getBoundingClientRect(), f = window.frameElement.getBoundingClientRect();
+  return b.width ? { left: b.left - f.left, top: b.top - f.top, right: b.right - f.left, bottom: b.bottom - f.top } : null;
+}
 function openInArchive(i) {
   const nd = W && W.g && W.g.nodes[i];
   if (!nd) return;
@@ -1087,19 +1149,28 @@ function closeBook() { const el = $('#book'); el.classList.remove('on'); L && L.
 
 // ------------------------------------------------------------------ lettering for this pass
 const toScreen = (d, _y, e) => { const p = proj(lp(d, e ?? eFast(W, d))); return p[2] > C.near ? p : [-9999, -9999, p[2], 1]; };
+/** The name of the book on whose slopes record i lies, while that summit is in sight. */
+function bookInSight(i) {
+  const h = W.heads[W.headIndex[W.head[i]]]; if (W.type[h.node] !== 0 || h.node === i) return '';
+  const p = toScreen(h.top, 0, h.e); return inInner(p[0], p[1], -10) ? W.g.nodes[h.node].label : '';
+}
 function labelSet() {
-  const out = []; const yk = yIdx(); const a = arr();
+  const out = []; const a = arr();
   const focus = S.selected >= 0 ? S.selected : alone() ? -1 : S.hover;
   const seen = (d, e) => { const P = lp(d, e ?? eFast(W, d)); if (C.lift > 0.3 && proj(P)[2] / C.dist > 2.8) return false; return C.visible(P, d); };
-  const showAllCounts = S.legend || scrubbing || !!S.yearAnim;
-  // orbit: the continents named; record counts appear only on hover, selection, legend or year scrub
-  if (S.mode === 'orbit') for (const m of W.massifs) {
-    const cnt = W.massifYear[m.c][yk]; if (!cnt || a.fold[m.c]) continue;
+  const showAllCounts = scrubbing || !!S.yearAnim;
+  // orbit: the continents named; record counts appear only on hover, selection or year scrub
+  // the same name goes on nearer the land when its summit is a book of that name; from the ground on it is a record as any other
+  const kept = new Set();
+  for (const m of W.massifs) {
+    const cnt = manyOf(m); if (!cnt || a.fold[m.c]) continue;
+    if (S.mode !== 'orbit' && (!m.book || S.wGround > 0.35 || focus === m.top.node || alone())) continue;
     if (!seen(m.top.top, m.top.e)) continue;
-    const showCnt = showAllCounts || S.hoverMassif === m.c || (S.selected >= 0 && W.cl[S.selected] === m.c);
+    if (S.mode !== 'orbit') { const p = toScreen(m.top.top, 0, m.top.e); if (!inInner(p[0], p[1], -10)) continue; kept.add(m.c); }
+    const showCnt = showAllCounts || (!HOSTED && (S.hoverMassif === m.c || (S.selected >= 0 && W.cl[S.selected] === m.c)));   // there a name stays where it is under the pointer
     const fsMax = 19;
     const fs = Math.round(Math.max(12, Math.min(fsMax, 10 + 1.5 * Math.sqrt(m.count / 10))) * (a.promote === m.c ? 1.3 : 1) * (S.uiScale || 1));
-    out.push({ id: 'm' + m.c, kind: 'massif', x: m.top.top, e: m.top.e, html: [esc(m.name), showCnt ? fmt(cnt) : ''], fs, pri: 1e6 + m.count + (a.promote === m.c ? 1e7 : 0), alpha: (S.portolanInk ? 1 : (a.promote >= 0 && a.promote !== m.c ? 0.72 : 1)) });
+    out.push({ id: 'm' + m.c, kind: 'massif', c: m.c, x: m.top.top, e: m.top.e, html: [esc(m.name), showCnt ? fmt(cnt) : ''], fs, pri: 1e6 + m.count + (a.promote === m.c ? 1e7 : 0), alpha: (S.portolanInk ? 1 : (a.promote >= 0 && a.promote !== m.c ? 0.72 : 1)) });
   }
   // region: the range named across its ground, the summits (counts on hover/selection), the passes on the main roads
   // when a summit is itself a record at ground level (or focused), merge its summit & record labels into one
@@ -1113,7 +1184,7 @@ function labelSet() {
     const curM = nearestMassifTo(C.T);
     const curC = curM ? curM.c : -1;
     for (const m of W.massifs) {
-      if (!W.massifYear[m.c][yk] || a.fold[m.c]) continue;
+      if (!manyOf(m) || a.fold[m.c] || kept.has(m.c) || (m.book && m.several)) continue;   // land with several books is not one of them
       const isCur = m.c === curC;
       const alpha = isCur ? Math.max(arA, 0.58) : arA;
       if (alpha <= 0.03) continue;
@@ -1129,34 +1200,37 @@ function labelSet() {
         }
       }
       if (!okPt) continue;
-      out.push({ id: 'a' + m.c, kind: 'area', x: d, html: [esc(m.name)], pri: 1.6e6 + m.count + (a.promote === m.c ? 2e6 : 0) + (isCur ? 5e5 : 0), alpha });
+      out.push({ id: 'a' + m.c, kind: 'area', c: m.c, x: d, html: [esc(m.name)], pri: 1.6e6 + m.count + (a.promote === m.c ? 2e6 : 0) + (isCur ? 5e5 : 0), alpha });
     }
     const majorOnly = C.D > 1.05;
     for (const h of W.heads) {
-      const cnt = h.byYear[yk]; if (!cnt || a.fold[h.cluster]) continue;
-      if (mergedHeads.has(h.node)) continue;
+      const cnt = manyOf(h); if (!cnt || a.fold[h.cluster]) continue;
+      if (mergedHeads.has(h.node) || (W.massifs[h.cluster].book && W.massifs[h.cluster].top === h)) continue;
       const i = h.node;
       if (majorOnly && i !== focus && W.massifs[h.cluster].top !== h && cnt < 10) continue;
       const d = h.peak ? h.top : W.dir(i), e = h.peak ? h.e : W.er[i];
       if (!seen(d, e)) continue;
       const showCnt = showAllCounts || i === focus;
-      out.push({ id: 'h' + i, kind: 'summit', x: d, e, node: i, peak: h.peak, html: [esc(short(W.g.nodes[i].label, 34)), showCnt ? fmt(cnt) : ''], prov: W.prov[i], pri: 5e5 + cnt, alpha: 1 });
+      out.push({ id: 'h' + i, kind: 'summit', x: d, e, node: i, peak: h.peak, html: [esc(fitName(alone() ? W.g.nodes[i].label : ownName(W.g.nodes[i].label, W.massifs[W.cl[i]].name), alone() ? 46 : 38)), showCnt ? fmt(cnt) : ''], prov: W.prov[i], pri: 5e5 + cnt, alpha: 1 });
     }
-    if (S.wRegion > 0.05 && focus < 0) for (const k of (S.routeTop || [])) { const r = W.routes[k]; if (!r.pass || r.byYear[yk] < 2) continue; if (!seen(r.pass.d, r.pass.e)) continue; const showCnt = showAllCounts || S.hoverRoute === k; out.push({ id: 'r' + k, kind: 'pass', x: r.pass.d, e: r.pass.e, html: [showCnt ? fmt(r.byYear[yk]) : ''], pri: 3e5 + r.byYear[yk], alpha: 1 }); }
+    if (S.wRegion > 0.05 && focus < 0) for (const k of (S.routeTop || [])) { const r = W.routes[k]; if (!r.pass || manyOf(r) < 2) continue; if (!seen(r.pass.d, r.pass.e)) continue; const showCnt = showAllCounts || S.hoverRoute === k; out.push({ id: 'r' + k, kind: 'pass', x: r.pass.d, e: r.pass.e, html: [showCnt ? fmt(manyOf(r)) : ''], pri: 3e5 + manyOf(r), alpha: 1 }); }
   }
+  // on the way down, the best tied of what lies in sight: the nearer, the more of them
+  const coming = S.mode !== 'orbit' && S.wGround <= 0.05 && S.selected < 0 && !alone() ? Math.round(64 * ss(1.0, 2.8, S.rel)) : 0;
   // ground: records along the contours they live on, each with its own sentence if it has one
-  if (S.wGround > 0.05 || focus >= 0 || alone()) {
+  if (S.wGround > 0.05 || focus >= 0 || alone() || coming) {
     const rec = (i, pri, alpha, isFocus) => {
       const p = recP(i); if (!inInner(p[0], p[1], -4) || p[2] < C.near) return;
       const depth = p[2] / C.dist; if (!isFocus && C.lift > 0.3 && depth > 2.2) return;
       if (!seen(W.dir(i), W.er[i])) return;
-      const n = W.g.nodes[i]; const html = [esc(short(n.label, isFocus ? 60 : 46))];
+      const n = W.g.nodes[i]; const html = [esc(fitName(alone() ? n.label : ownName(ownName(n.label, W.massifs[W.cl[i]].name), bookInSight(i)), isFocus ? 60 : 46))];
       if (S.wGround > 0.5 && W.real[i] && (isFocus || depth < 1.6)) { const s = sentenceOf(i); if (s && !quotesAlready(n.label, s)) html.push(esc(s)); }
       const h = W.head[i] === i ? W.heads[W.headIndex[i]] : null;
-      const countHtml = h && h.byYear[yk] && (isFocus || showAllCounts) ? fmt(h.byYear[yk]) : '';
-      out.push({ id: 'n' + i, kind: 'record', x: W.dir(i), e: W.er[i], node: i, html, countHtml, isSummit: !!h, prov: W.prov[i], real: W.real[i], pri: h ? Math.max(pri, 5e5 + h.byYear[yk]) : pri, alpha, focus: isFocus, rot: S.wGround > 0.5 ? contourAngle(i) : 0 });
+      const countHtml = h && manyOf(h) && ((isFocus && !HOSTED) || showAllCounts) ? fmt(manyOf(h)) : '';
+      out.push({ id: 'n' + i, kind: 'record', x: W.dir(i), e: W.er[i], node: i, html, countHtml, isSummit: !!h, prov: W.prov[i], real: W.real[i], pri: h ? Math.max(pri, 5e5 + manyOf(h)) : pri, alpha, focus: isFocus, rot: S.wGround > 0.5 ? contourAngle(i) : 0 });
     };
     if (S.wGround > 0.05) for (const i of S.visRecs || []) { if (W.head[i] === i && !mergedHeads.has(i)) continue; if (i === focus) continue; rec(i, (W.real[i] ? 2e4 : 0) + W.deg[i] * 10 + (S.neigh.has(i) ? 1e5 : 0), S.wGround, false); }
+    if (coming) for (const i of (S.visRecs || []).filter((i) => W.head[i] !== i && i !== focus && !S.neigh.has(i)).sort((i, j) => W.deg[j] - W.deg[i] || i - j).slice(0, coming)) rec(i, 1e4 + W.deg[i], 1, false);
     if (alone()) { let left = 24; for (const j of S.neigh) if (left-- > 0) rec(j, 9e6, 1, true); }
     if (focus >= 0) { for (const j of S.neigh) if ((W.head[j] !== j || S.wRegion + S.wGround < 0.3) && !mergedHeads.has(j)) rec(j, 1.5e5 + W.deg[j], 1, false); rec(focus, 9e6, 1, true); }
   }
@@ -1183,6 +1257,7 @@ function labelSet() {
   };
   for (const [k, n] of a.names.entries()) {
     let anchorD = n.d;
+    if (came?.on && n.kind === 'range' && n.c >= 0 && W.massifs[n.c] && !manyOf(W.massifs[n.c])) continue;   // no name before the mountains
     // in orbit mode, offset agent range names gently onto the massif flank so they never merge across the summit triangle with the massif title
     if (n.kind === 'range' && S.mode === 'orbit' && n.c >= 0 && W.massifs[n.c]) {
       const m = W.massifs[n.c];
@@ -1227,7 +1302,7 @@ function labelSet() {
     const ag = agentOf(x.agent);
     out.push({ id: 'ik' + k, kind: 'aname', sub: 'ink', x: d, rn, html: [esc(x.title), ag.sig], agent: ag.key, pri: 1.95e6, alpha: 1 });
   }
-  if (S.selected >= 0 || alone()) for (const it of out) { if (it.kind === 'massif' || it.kind === 'aname' || it.kind === 'anote' || it.node === S.selected) continue; if (S.neigh.has(it.node)) { it.pri *= 4; continue; } it.alpha *= it.kind === 'record' ? 0 : 0.3; }
+  if (S.selected >= 0 || alone()) for (const it of out) { if (it.kind === 'massif' || it.kind === 'aname' || it.kind === 'anote' || it.node === S.selected) continue; if (S.neigh.has(it.node)) { it.pri *= 4; continue; } it.alpha *= it.kind === 'summit' ? 0.7 : it.kind === 'pass' ? 0.3 : 0; }   // what recedes can still be read, or is not there
   for (const g of S.ports || []) out.push({ id: 'port' + g.c, kind: 'port', sx: g.x, sy: g.y, html: [esc(W.massifs[g.c].name), fmt(g.n)], pri: 8e6 + g.n, alpha: 1, side: g.x > S.vr - 30 ? 'r' : g.x < S.vl + 30 ? 'l' : g.y < S.vt + 30 ? 't' : 'b' });
   return out;
 }
@@ -1248,6 +1323,15 @@ function sentenceOf(i) {
   let s = null; const q = quoteFor(A, ref);
   if (q) { const t = q.text.replace(/<[^>]+>/g, ''); const m = t.match(/^(.{20,86}?[.!?;:])(\s|$)/); s = m ? m[1] : (t.length > 80 ? t.slice(0, 78).replace(/\s+\S*$/, '') + '…' : t); if (!/^[“"‘']/.test(s)) s = '“' + s + '”'; }
   sentCache.set(ref, s); return s;
+}
+/** Your notes on the ring, where one is large enough to cover a letter: names keep clear of them as they do of the routes. */
+function notesInFront(pts) {
+  const at = mine.state().notes;
+  for (let k = 0; at && k < at.count; k++) {
+    const x = at.x[k], y = at.y[k], r = at.r[k];
+    if (at.seen[k] > 0.3 && r > 2.5) pts.push(x, y, x - r, y, x + r, y, x, y - r, x, y + r);
+  }
+  return pts;
 }
 function routeScreenPoints() {
   const pts = []; if (S.wGround > 0.7) return pts;
@@ -1312,59 +1396,27 @@ function updateChrome() {
   }
   // the cartouche of a published sheet
   const ct = $('#cartouche');
-  if (a.sheet && !S.untouched) { const sg = agentOf(a.sheet.agent); const styleNote = a.plate === 'vellum' ? 'Swiss vellum plate' : a.plate === 'portolan' ? 'Florentine portolan folio' : a.plate === 'copperplate' ? 'Smoked copperplate orrery' : (a.atmo && a.atmo !== 'clear' ? a.atmo : (a.projection === 'sheet' ? 'Lambert azimuthal equal-area' : 'Orthographic globe')); ct.innerHTML = `<div class="sn">Sheet ${AG.roman(a.sheet.n)}</div><div class="tt">${esc(a.sheet.title)}</div><div class="by" style="color:${sg.col}"><span class="lz" style="--ac:${sg.col}">${sg.sig}</span> surveyed by ${sg.name} · ${esc(a.sheet.date || new Date().toISOString().slice(0, 10))}</div><div class="tech">${styleNote} · heights ×${a.exag} · sun ${Math.round(a.light.alt)}° from the ${AG.compass(a.light.az)} · ${fmt(W.N)} records</div>`; ct.hidden = false; ct.style.setProperty('--ac', sg.col); }
+  if (a.sheet && !S.untouched) { const sg = agentOf(a.sheet.agent); const styleNote = a.plate === 'vellum' ? 'Swiss vellum plate' : a.plate === 'portolan' ? 'Florentine portolan folio' : a.plate === 'copperplate' ? 'Smoked copperplate orrery' : (a.atmo && a.atmo !== 'clear' ? a.atmo : (a.projection === 'sheet' ? 'Lambert azimuthal equal-area' : 'Orthographic globe')); ct.innerHTML = `<div class="sn">Sheet ${AG.roman(a.sheet.n)}</div><div class="tt">${esc(a.sheet.title)}</div><div class="by" style="color:${sg.col}"><span class="lz" style="--ac:${sg.col}">${sg.sig}</span> surveyed by ${sg.name} · ${esc(a.sheet.date || new Date().toLocaleDateString('sv'))}</div><div class="tech">${styleNote} · heights ×${a.exag} · sun ${Math.round(a.light.alt)}° from the ${AG.compass(a.light.az)} · ${fmt(W.N)} records</div>`; ct.hidden = false; ct.style.setProperty('--ac', sg.col); }
   else ct.hidden = true;
   if (S.legend) buildLegend();
 }
 function buildLegend() {
-  const el = $('#legend'); const a = arr();
-  const kinds = KIND_NAMES.map((k, i) => `<div class="row">${lineSample(i, i === KIND.inferred ? 2 : 1)}<span>${k}</span></div>`).join('');
-  const eg = a.exag !== 1 && a.exagBy ? agentOf(a.exagBy) : null;
-  const strataCopy = `<p><b>The rock is elevation.</b> Hypsometric relief bands rise from oxblood along the shoreline through amber and ochre to pale bone on the highest crowns.</p><div class="strata">${STRATA_HEX.map((h) => `<i style="background:${h}"></i>`).join('')}</div><div class="sy"><span>coast</span><span>slopes</span><span>highland</span><span>crown</span></div>`;
-  el.innerHTML = `
-  <h3>How to read the planet</h3>
-  <p class="stats">${fmt(W.N)} records · ${fmt(W.E)} relations · ${W.C} massifs</p>
-  <p class="honesty">Land is records and its height their count; the bands are elevation; every road is real relations over a real pass; the sea is where nothing has been written. Air, cloud, stars and night lights are decoration (<b>D</b>). An agent may arrange the survey, never move or raise the land (<b>U</b> shows it untouched).</p>
-  <p><b>Land is records.</b> Every record raises the ground where it lies, by its relations (1 + ½·relations<sup>0.62</sup>), smoothed over a league, a furlong and a chain. Where nothing has been written the ground falls below the sea. A massif is a work or collection; its place on the globe is set by its relations, so related subjects are neighbours.</p>
-  ${strataCopy}
-  <p class="${eg ? 'changed' : ''}" ${eg ? `style="--ac:${eg.col}"` : ''}><b>Height</b> is √(records ÷ the 98.5th-percentile height). ${eg ? `<span class="ch" style="color:${eg.col}">The land is now stood up ×${a.exag} by ${eg.name}: the order of heights is unchanged, their proportions are not.</span>` : 'Shown true (×1): the land stands taller as you come down (a globe from orbit, a landscape at the ground), the same for every massif.'}</p>
-  <p><span class="tri">△</span> <b>Spot heights</b> stand on true summits; the number is the records on that summit’s slopes (for a massif, all its records).</p>
-  <div class="row">${routeSample()}<span><b>Roads</b> between massifs keep to high ground and cross at the lowest real pass; width = relations between them.</span></div>
-  <h4>Relations, close up: pattern is the kind</h4><div class="kinds">${kinds}</div>
-  <h4>and colour is the hand</h4>
-  <div class="hands">${['book', 'your own', 'Claude', 'Codex', 'Antigravity'].map((n, p) => `<div class="row">${lineSample(KIND.echoes, p)}<span>${n}${p >= 2 ? ' (open stroke)' : ''}</span></div>`).join('')}</div>
-  <p class="small">An agent’s <i>reading</i> (a relation it proposes) is drawn open, or as a chain of rings sparser as its confidence falls.</p>
-  <h4>An agent’s arrangement</h4>
-  <div class="row">${inkSample()}<span>An <b>expedition</b> inked by an agent: a hairline threaded with open lozenges, in its colour, only along real roads.</span></div>
-  <p class="small">Names of seas and ranges, notes and sheets set by an agent are lettered in its colour with its siglum (<span style="color:#a87805">Cl</span> Claude, <span style="color:#264fad">Cx</span> Codex, <span style="color:#753399">Ag</span> Antigravity). Agents may shift light, atmosphere (alpenglow, nocturne, polar frost, eclipse) or cartographic plate (vellum, portolan, copperplate) without altering heights, positions or year strata. <b>U</b> shows the untouched record; <b>E</b> lists every directive and <b>Backspace</b> steps back.</p>
-  <h4>Survey marks</h4>
-  <div class="marks">${TYPE_NAMES.map((t, k) => `<span>${markSample(k, true)}${t}</span>`).join('')}</div>
-  <h4>Decoration (D)</h4>
-  <p class="small">The air at the limb and over the distance, the stars, the grain, and on the night side the warm lights of recent writing. Nothing decorative is drawn as a line between two marks; no height or layer moves when decoration goes.</p>
-  <h4>Keys</h4>
-  <dl class="keygrid">
-    <dt>Drag</dt><dd>turn the world</dd>
-    <dt>Wheel / + -</dt><dd>descend or climb</dd>
-    <dt>Click</dt><dd>descend into a continent, open a record, or fly to a pass</dd>
-    <dt>/</dt><dd>find a record, work or massif</dd>
-    <dt>R</dt><dd>commission an agent</dd>
-    <dt>E</dt><dd>errata and survey record</dd>
-    <dt>Backspace</dt><dd>step back last agent request</dd>
-    <dt>U</dt><dd>untouched record</dd>
-    <dt>B</dt><dd>live agent brief</dd>
-    <dt>L</dt><dd>this legend</dd>
-    <dt>D</dt><dd>decoration on/off</dd>
-    <dt>A</dt><dd>ambient tour</dd>
-    <dt>Y</dt><dd>replay years</dd>
-    <dt>O</dt><dd>globe / unrolled Lambert sheet</dd>
-    <dt>0 / Home</dt><dd>back to orbit</dd>
-    <dt>Arrows</dt><dd>turn</dd>
-    <dt>P</dt><dd>timing HUD</dd>
-    <dt>Esc</dt><dd>close / back</dd>
-  </dl>`;
+  const land = `<span class="strata">${STRATA_HEX.map((h) => `<i style="background:${h}"></i>`).join('')}</span>`;
+  writeKey(mine.whole || W.g, {
+    name: 'Planet', notes: ringSample(), strand: thread('#fff6df', 'rgb(14, 12, 20)'),
+    things: [[land, 'more things, higher land'], ['<svg class="ms" width="14" height="14" viewBox="0 0 14 14"><path d="M7 2.5L12 11.5H2z" fill="#1b1512" stroke="#f3eedb" stroke-width="1.2"/></svg>', 'summit of a book']],
+    thing: (t) => markSample(TYPE_NAMES.indexOf(t), true),
+    hand: (p) => { const k = PROV_NAMES.indexOf(p); return markSample(2, true, k) + lineSample(KIND.echoes, k, 34); },
+    ties: [[routeSample(), 'many ties together']],
+    tie: (k) => lineSample(KIND[k], k === 'inferred' ? 2 : 1),
+  });
 }
-function routeSample() { return `<svg class="ls" width="54" height="14"><line x1="3" y1="7" x2="51" y2="7" stroke="#f3eedb" stroke-width="7" stroke-linecap="round"/><line x1="3" y1="7" x2="51" y2="7" stroke="rgb(31,39,92)" stroke-width="4" stroke-linecap="round"/></svg>`; }
-function inkSample() { return `<svg class="ls" width="54" height="14"><line x1="2" y1="7" x2="52" y2="7" stroke="#a87805" stroke-width="1.2"/>${[10, 27, 44].map((x) => `<path d="M${x - 6} 7 L${x} 3 L${x + 6} 7 L${x} 11 Z" fill="none" stroke="#a87805" stroke-width="1.3"/>`).join('')}</svg>`; }
+/** A piece of the ring: ruled lines, and a note here and there on them. */
+function ringSample() {
+  const lines = [5, 9, 13].map((y) => `<path d="M0 ${y}H54" stroke="#f3ead2" stroke-opacity=".5" stroke-width=".7"/>`), dots = [[7, 5], [19, 13], [24, 5], [33, 9], [44, 13], [48, 5]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="1.7" fill="#fffaf0"/>`);
+  return `<svg class="ring" width="54" height="18" viewBox="0 0 54 18"><rect width="54" height="18" fill="#0f0d15"/>${lines.join('')}${dots.join('')}</svg>`;
+}
+function routeSample() { return `<svg class="ls" width="54" height="14" viewBox="0 0 54 14"><line x1="3" y1="7" x2="51" y2="7" stroke="#f3eedb" stroke-width="7" stroke-linecap="round"/><line x1="3" y1="7" x2="51" y2="7" stroke="rgb(31,39,92)" stroke-width="4" stroke-linecap="round"/></svg>`; }
 
 // ------------------------------------------------------------------ leaves: legend, errata, brief, commission, proposal
 const LEAVES = ['legend', 'errata', 'brief', 'commission'];
@@ -1378,6 +1430,7 @@ function scheduleErrataCollapse() {
     if (!errataHover && !S.showJSON && $('#errata').classList.contains('on')) toggleLeaf('errata', false);
   }, 6500);
 }
+$('#legend').addEventListener('click', (e) => { if (e.target.closest('.shut')) toggleLeaf('legend', false); });
 $('#errata').addEventListener('pointerenter', () => { errataHover = true; clearTimeout(errataIdleTimer); });
 $('#errata').addEventListener('pointerleave', () => { errataHover = false; scheduleErrataCollapse(); });
 $('#errata').addEventListener('pointerdown', scheduleErrataCollapse);
@@ -1830,6 +1883,7 @@ function frame(now, dt, wind, real = dt) {
   if (S.introAt !== undefined && S.introAt !== null) { S.introAt += dtWall; const t = Math.min(1, S.introAt / 3.2); const e = 1 - (1 - t) ** 2.2; S.year = Y0 - 1 + e * (Y1 + 0.999 - (Y0 - 1)); C.turn(north(C.T), dt * 0.05 * (1 - t)); if (t >= 1) S.introAt = null; dirty = true; }
   if (S.yearAnim) { const y = S.yearAnim; y.t = Math.min(1, y.t + dtWall / y.T); const t = y.t; S.year = y.from + (y.to - y.from) * (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2); if (t >= 1) { const d = y.done; S.yearAnim = null; d && d(); } dirty = true; }
   if (Math.abs(S.year - S.yearShown) > 1e-4) { R.splat(S.year, false); S.yearShown = S.year; dirty = true; }
+  lookBack();
   if (S.ambient) ambientStep(dt);
   ease(dtWall);
   updateCamera(dt, dtWall);
@@ -1838,8 +1892,9 @@ function frame(now, dt, wind, real = dt) {
   if (Math.abs(dimT - S.dim) < 1e-3 || REDUCED) S.dim = dimT;
   else S.dim += (dimT - S.dim) * (1 - Math.exp(-dtWall / 0.25));
   const camMoving = !!(S.fly || S.drag || S.spin || S.keys.size > 0 || Math.abs(S.tLogD - S.logD) > 0.005 || (S.ambient && S.amb && S.amb.walking));
-  if (dirty || camMoving || easeBusy) labelSettled = false;
+  if (dirty || camMoving || easeBusy || mine.busy()) labelSettled = false;
   if (dirty || S.ambient) { buildScene(); dirty = false; }
+  mine.frame(dtWall, wind);   // before the names, which keep clear of it
   // lettering: which (and in ink or light) at ~8 Hz at rest, ~20 Hz while camera moves (reusing last PBO probe) so zooming never lets labels converge
   labelT += dtWall;
   const forceL = (S.forceLabel || 0) > 0;
@@ -1847,15 +1902,14 @@ function frame(now, dt, wind, real = dt) {
   const probeInFlight = !!(R.pr && R.pr.fence);
   if (forceL || (!camMoving && !labelSettled && probeInFlight) || labelT > (camMoving ? 0.05 : 0.12)) {
     labelT = 0;
-    const pr = R.probe(S, C);
-    L.place(labelSet(), toScreen, routeScreenPoints(), pr, 28, camMoving || forceL);
+    const pr = R.probe(S, C, camMoving && !forceL ? now : 0);
+    L.reserve('foot', appFoot()); L.place(labelSet(), toScreen, notesInFront(routeScreenPoints()), pr, 28, camMoving || forceL);
     if (!camMoving && !easeBusy && !dirty && (!R.pr || (!R.pr.fence && R.pr.ready))) labelSettled = true;
   }
-  L.position(toScreen);
+  L.position(toScreen, !camMoving);
   const mk = L.knockoutBoxes();
   R.setLabelMasks(mk.arr, mk.n);
   R.draw(S, C);
-  mine.frame(dtWall, wind);
   updateScrub();
   if (briefEl.classList.contains('on') && (briefT += dt) > 0.5) { briefT = 0; $('#brief pre').textContent = AG.brief(); }
   if (S.hud && (hudT += dt) > 0.25) { hudT = 0; hud(); }
@@ -1869,7 +1923,7 @@ function isBusy() {
   if (!W || !C || !R) return true;
   if (mine.busy()) return true;
   if (timeline.length > 0 || (S.introAt !== undefined && S.introAt !== null) || S.yearAnim) return true;
-  if (Math.abs(S.year - S.yearShown) > 1e-4) return true;
+  if (Math.abs(S.year - S.yearShown) > 1e-4 || R.at !== came.at || landAt) return true;
   if (S.ambient || easeBusy || dirty || S.hoverDirty || (S.forceLabel || 0) > 0) return true;
   if (S.fly || S.drag || S.spin || S.keys.size > 0 || S.anchor || Math.abs(S.tLogD - S.logD) > 1e-5) return true;
   if (Math.abs(C.groundR(C.T) - C.rT) > 1e-4) return true;

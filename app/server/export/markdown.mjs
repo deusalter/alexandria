@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { safeResolve, readJsonIfExists, slugify, todayIso } from '../fs-atomic.mjs';
+import { safeResolve, readJsonIfExists, fileNameFor, slugify, todayIso } from '../fs-atomic.mjs';
 import {
   escapeXml,
   inlinesToPlainText,
@@ -15,6 +15,7 @@ import {
   loadScholarSourcesMap,
   normalizeCitationStyleId,
   prepareManuscriptCitations,
+  issuedFrom,
 } from './scholar-citations.mjs';
 import { createCslProcessor } from '../scholar/csl-engine.mjs';
 import { getStyleXml } from '../scholar/styles.mjs';
@@ -275,7 +276,7 @@ export async function exportManuscriptMarkdown(archiveDir, msId, options = {}) {
   const includeFootnotes = options.includeFootnotes !== false;
   const includeBibliography = options.includeBibliography !== false;
   const keepScholar = options.preserveQuoteMarkers === true;
-  const slug = slugify(ms.title, ms.id);
+  const slug = fileNameFor(ms.title, ms.id);
 
   const citePlan = includeBibliography
     ? await prepareManuscriptCitations(archiveDir, ms, options)
@@ -446,19 +447,6 @@ function cslRunsToHtml(runs) {
   return out;
 }
 
-function buildIssuedFromYear(year, yearLabel) {
-  if (typeof year === 'number' && Number.isFinite(year)) {
-    return { 'date-parts': [[year]] };
-  }
-  const s = String(yearLabel || year || '').trim();
-  if (!s) return undefined;
-  const bc = /^(\d{1,4})\s*(?:BC|BCE)$/i.exec(s);
-  if (bc) return { 'date-parts': [[-Number(bc[1])]] };
-  const yr = /^(-?\d{1,4})$/.exec(s);
-  if (yr) return { 'date-parts': [[Number(yr[1])]] };
-  return { raw: s };
-}
-
 function formatCslNamesPlain(list) {
   if (!Array.isArray(list) || !list.length) return '';
   return list
@@ -481,7 +469,7 @@ function buildSynthesizedCslRecord(source, citeKey) {
     const translators = parseAuthorField(source.translator);
     if (translators.length) rec.translator = translators;
   }
-  const issued = buildIssuedFromYear(source.year, source.yearLabel);
+  const issued = issuedFrom(source.year, source.yearLabel);
   if (issued) rec.issued = issued;
   if (source.publisher) rec.publisher = source.publisher;
   return rec;
@@ -655,6 +643,10 @@ const NUMBERED = new RegExp(`^chapter\\s+(${NUMBER})\\b`, 'i');
 const BARE = new RegExp(`^chapter\\s+(${NUMBER})\\s*$`, 'i');
 const TITLED = new RegExp(`^chapter\\s+(${NUMBER})\\s*[:.\\-\\u2013\\u2014]\\s*(.+)$`, 'i');
 
+// "Preface to the Second Edition" is one name, not "Preface" and then "to the Second Edition".
+const carriesLabel = (title, label) => !/(\d|\b[ivxlc]+)\.?$/i.test(label)
+  && title.toLowerCase().startsWith(`${label.toLowerCase()} `) && /^[\p{L}\p{N}]/u.test(title.slice(label.length).trim());
+
 function stripRepeatedLabel(title, label) {
   const ch = String(title || '').trim();
   const lbl = String(label || '').trim();
@@ -679,6 +671,8 @@ function formatChapterLocatorParts(chapter, chapterLabel) {
       : '';
     return { chNum: lblNum[1], extraTitle, sectionLabel: '', sectionTitle: '' };
   }
+
+  if (lbl && carriesLabel(ch, lbl)) return { chNum: '', extraTitle: '', sectionLabel: '', sectionTitle: ch };
 
   if (lbl) {
     const rest = stripRepeatedLabel(ch, lbl);
@@ -782,8 +776,8 @@ export async function formatPassageCitation(archiveDir, params = {}) {
   const parsedLoc = parsePassageLocator(locator);
   const cleanTagPart = (v) => String(v || '').replace(/[\[\];\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
   const citeKey = source.cslRecord?.id || (source.workId ? source.workId.replace(/^w-/, '') : slugify(title || author, 'source'));
-  const cleanChapterTitle = stripRepeatedLabel(chapter, chapterLabel);
-  const displayChapterParts = [chapterLabel, cleanChapterTitle].filter(Boolean);
+  const whole = Boolean(chapterLabel) && carriesLabel(chapter, chapterLabel);
+  const displayChapterParts = (whole ? [chapter] : [chapterLabel, stripRepeatedLabel(chapter, chapterLabel)]).filter(Boolean);
   const tagChapterParts = (!locator || parsedLoc?.label === 'paragraph') ? displayChapterParts : [];
   const locSpec = [...tagChapterParts.map(cleanTagPart), cleanTagPart(locator)].filter(Boolean).join(', ');
   const citeTag = locSpec ? `[@${citeKey}, ${locSpec}]` : `[@${citeKey}]`;

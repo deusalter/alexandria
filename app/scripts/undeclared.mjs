@@ -15,10 +15,10 @@ const BROWSER = new Set(names(`
   addEventListener removeEventListener dispatchEvent postMessage fetch structuredClone queueMicrotask
   setTimeout clearTimeout setInterval clearInterval requestAnimationFrame cancelAnimationFrame
   getComputedStyle getSelection matchMedia createImageBitmap innerWidth innerHeight devicePixelRatio
-  AbortController AbortSignal Blob BroadcastChannel CSS CSSFontFaceRule ClipboardEvent ClipboardItem CustomEvent
-  DOMMatrix DOMParser DOMRect DataTransfer DragEvent Element Event EventSource File FileReader FocusEvent FormData
+  AbortController AbortSignal AudioContext Blob BroadcastChannel CSS CSSFontFaceRule ClipboardEvent ClipboardItem CustomEvent
+  CSSStyleSheet DOMMatrix DOMParser DOMRect DocumentTimeline DataTransfer DragEvent Element Event EventSource File FileReader FocusEvent FormData
   HTMLCanvasElement HTMLElement Headers Highlight Image ImageData InputEvent IntersectionObserver KeyboardEvent
-  MessageChannel MouseEvent MutationObserver Node NodeFilter OffscreenCanvas Path2D PointerEvent Range Request
+  MediaMetadata MessageChannel MouseEvent MutationObserver Node NodeFilter OffscreenCanvas Path2D PointerEvent Range Request
   ResizeObserver Response SVGElement Storage TextDecoder TextEncoder URL URLSearchParams WebGL2RenderingContext
   WebSocket WheelEvent Worker XMLSerializer
 `));

@@ -15,6 +15,8 @@
 
 import { loadArchive } from '../archive.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
+import { todayIso } from '../fs-atomic.mjs';
+import { untilGone } from '../http.mjs';
 import { API_SECURITY_HEADERS } from '../security.mjs';
 import { generateCandidates, isStrongLocalCandidate } from '../connections/candidates.mjs';
 import {
@@ -23,6 +25,7 @@ import {
   buildPrivacyChecker,
   CONTEST_ANSWER_AGENT_IDS,
   JUDGE_AGENT_IDS,
+  WHILE_WRITING_AGENT_IDS,
   normalizeAgentId,
 } from '../connections/judge.mjs';
 import { getConversationRunner } from '../agents/cli.mjs';
@@ -41,11 +44,11 @@ import {
 } from '../connections/store.mjs';
 import { canonicalPairKey } from '../connections/text-utils.mjs';
 import {
+  NOT_ASKED,
   abortActiveLooks,
   applyDiscoveryVerdict,
   getDiscoveryGraphLinks,
   isContestAnswerInFlight,
-  lookForDiscovery,
   respondToContestedDiscovery,
 } from '../connections/index.mjs';
 import {
@@ -53,7 +56,12 @@ import {
   findWhileWriting,
   forgetWhileWritingTrouble,
   whileWritingTrouble,
+  whoIsAsked,
 } from '../connections/while-writing.mjs';
+import { lookForOne } from '../connections/finding.mjs';
+import { nearYours } from '../connections/near.mjs';
+import { giveWay, sawPair } from '../connections/thoughts-kept.mjs';
+import { CALLS } from '../connections/reads.mjs';
 
 let testRunner = null;
 let testPowerProbe = null;
@@ -86,7 +94,11 @@ async function readOptionalJsonBody(req, readRawBody, httpError) {
 
 async function buildSettingsPayload(archiveDir) {
   const payload = await discoverySettingsPayload(archiveDir);
-  payload.whileWriting = { ...payload.whileWriting, trouble: whileWritingTrouble(archiveDir) };
+  const may = payload.whileWriting;
+  const agent = await whoIsAsked(may, testRunner) || may.agent || WHILE_WRITING_AGENT_IDS[0];
+  // A yes is given to one agent: with that one gone, nobody has answered for the next.
+  const allowed = may.allowed && may.agent !== agent ? null : may.allowed;
+  payload.whileWriting = { ...may, allowed, agent, trouble: whileWritingTrouble(archiveDir) };
   return payload;
 }
 
@@ -107,7 +119,7 @@ async function discoverySettingsPayload(archiveDir) {
   }
   const settings = await getDiscoverySettings(archiveDir);
   const needPower =
-    settings.mode === 'daily' &&
+    settings.mode === 'daily' && !settings.asks &&
     settings.respectBattery &&
     settings.usedToday < settings.ceiling &&
     settings.foundToday < settings.perDay;
@@ -117,6 +129,7 @@ async function discoverySettingsPayload(archiveDir) {
   let pausedReason = null;
   if (settings.mode === 'off') pausedReason = 'Off until you turn discoveries on.';
   else if (settings.mode === 'ask') pausedReason = 'Only looks when you ask.';
+  else if (settings.asks) pausedReason = NOT_ASKED;
   else if (settings.usedToday >= settings.ceiling) pausedReason = `Daily ceiling of ${settings.ceiling} agent calls reached.`;
   else if (settings.foundToday >= settings.perDay) pausedReason = `Daily target of ${settings.perDay} discoveries reached.`;
   else if (settings.respectBattery && power.onBattery) pausedReason = 'Paused while running on battery power.';
@@ -158,12 +171,17 @@ export const routes = [
     path: '/api/discoveries/settings',
     async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
       const body = await readJsonBody(req);
-      const updated = await updateDiscoverySettings(archiveDir, body);
+      const writingAgent = body?.whileWriting?.allowed === true
+        ? await whoIsAsked((await getDiscoverySettings(archiveDir)).whileWriting, testRunner)
+        : null;
+      const updated = await updateDiscoverySettings(archiveDir, body, { writingAgent });
       if (updated.mode === 'off') {
         abortActiveLooks(archiveDir, 'Discoveries were turned off.');
+      } else if ('agent' in body && updated.asks) {
+        abortActiveLooks(archiveDir, NOT_ASKED);
       }
       const sched = getDiscoveryScheduler(archiveDir);
-      if (updated.mode !== 'daily') sched?.abortActive();
+      if (updated.mode !== 'daily' || updated.asks) sched?.abortActive();
       sched?.settingsChanged();
       if (updated.whileWriting.allowed !== true) abortActiveWhileWriting(archiveDir);
       else if (body.whileWriting?.allowed === true) forgetWhileWritingTrouble(archiveDir);
@@ -175,8 +193,9 @@ export const routes = [
     method: 'POST',
     path: '/api/discoveries/activity',
     async handler(req, res, { archiveDir, readRawBody, sendJson, httpError }) {
-      await readOptionalJsonBody(req, readRawBody, httpError);
-      const lastActivityAt = recordArchiveActivity(archiveDir);
+      const said = await readOptionalJsonBody(req, readRawBody, httpError);
+      giveWay(archiveDir);
+      const lastActivityAt = said?.looking ? null : recordArchiveActivity(archiveDir); // at a graph: only the reading on this computer waits
       sendJson(res, 200, { ok: true, lastActivityAt });
     },
   },
@@ -274,6 +293,23 @@ export const routes = [
     },
   },
   {
+    method: 'POST',
+    path: '/api/discoveries/near/shown',
+    async handler(req, res, { archiveDir, readJsonBody, sendJson, httpError }) {
+      const { key } = await readJsonBody(req);
+      if (typeof key !== 'string' || !key || key.length > 2000) throw httpError(400, 'Which pair lay open?');
+      await sawPair(archiveDir, key, todayIso());
+      sendJson(res, 200, { ok: true });
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/discoveries/near',
+    async handler(_req, res, { archiveDir, query, sendJson }) {
+      sendJson(res, 200, await nearYours(archiveDir, { wait: 1500, open: query.get('open') || '' }));
+    },
+  },
+  {
     method: 'GET',
     path: '/api/discoveries/graph-links',
     async handler(_req, res, { archiveDir, sendJson }) {
@@ -285,10 +321,11 @@ export const routes = [
     method: 'POST',
     path: '/api/discoveries/look',
     async handler(req, res, { archiveDir, readRawBody, httpError }) {
+      const { signal } = untilGone(res);
       const body = await readOptionalJsonBody(req, readRawBody, httpError);
       const between = body.between ?? null;
       const about = typeof body.about === 'string' && body.about.trim() ? body.about.trim() : null;
-      const maxAttempts = body.maxAttempts !== undefined ? Number(body.maxAttempts) : 4;
+      const maxAttempts = body.maxAttempts !== undefined ? Number(body.maxAttempts) : CALLS.asked;
 
       let normalizedBetween = null;
       let normalizedAbout = about;
@@ -335,30 +372,19 @@ export const routes = [
       });
       if (typeof res.flushHeaders === 'function') res.flushHeaders();
 
-      const ac = new AbortController();
-      let closed = false;
-      const onClose = () => {
-        if (!res.writableEnded) {
-          closed = true;
-          ac.abort();
-        }
-      };
-      req.on('close', onClose);
-      res.on('close', onClose);
-
       const sendEvent = (name, data) => {
-        if (closed || res.writableEnded) return false;
+        if (signal.aborted || res.writableEnded) return false;
         res.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
         return true;
       };
 
       try {
-        const result = await lookForDiscovery(archiveDir, {
+        const result = await lookForOne(archiveDir, {
           between: normalizedBetween,
           about: normalizedAbout,
           agent: chosenAgent,
-          maxAttempts: Math.floor(maxAttempts),
-          signal: ac.signal,
+          maxAttempts: Math.min(CALLS.asked, Math.floor(maxAttempts)), // no more than you said yes to
+          signal,
           runner: testRunner,
           onLooking: (payload) => {
             if (!sendEvent('looking', payload)) {
@@ -369,7 +395,7 @@ export const routes = [
           },
         });
 
-        if (closed || ac.signal.aborted) return;
+        if (signal.aborted) return;
 
         if (result.status === 'found' && result.discovery) {
           sendEvent('found', { discovery: result.discovery, attempts: result.attempts });
@@ -380,6 +406,7 @@ export const routes = [
             ...(result.blocked ? { blocked: true } : {}),
             ...(result.ceilingReached ? { ceilingReached: true } : {}),
             ...(result.modeOff ? { modeOff: true } : {}),
+            ...(result.asks ? { asks: true } : {}),
             ...(result.aborted ? { aborted: true } : {}),
             ...(result.duplicate ? { duplicate: true, existingDiscoveryId: result.existingDiscoveryId } : {}),
             ...(result.alreadyContested ? { alreadyContested: true, existingDiscoveryId: result.existingDiscoveryId } : {}),
@@ -389,12 +416,10 @@ export const routes = [
           });
         }
       } catch (err) {
-        if (!closed && !res.writableEnded) {
+        if (!signal.aborted && !res.writableEnded) {
           sendEvent('error', { message: err?.message || 'Discovery check failed.' });
         }
       } finally {
-        req.off('close', onClose);
-        res.off('close', onClose);
         if (!res.writableEnded) res.end();
       }
     },
@@ -433,41 +458,26 @@ export const routes = [
     path: '/api/discoveries/:id/answer',
     paramLabels: { id: 'discovery id' },
     async handler(req, res, { archiveDir, params, readRawBody, sendJson, httpError }) {
+      const { signal } = untilGone(res);
       const body = await readOptionalJsonBody(req, readRawBody, httpError);
       const rawClientId = req.headers['x-alexandria-client'];
       const clientId = typeof rawClientId === 'string' && rawClientId.trim() ? rawClientId.trim().slice(0, 128) : null;
       const objection = typeof body.reason === 'string' && body.reason.trim() ? body.reason : null;
       const wantsStream = Boolean(body.stream) || String(req.headers.accept || '').includes('text/event-stream');
 
-      const ac = new AbortController();
-      let closed = false;
-      const onClose = () => {
-        if (!res.writableEnded) {
-          closed = true;
-          ac.abort();
-        }
-      };
-
       if (!wantsStream) {
-        req.on('aborted', onClose);
-        res.on('close', onClose);
-        try {
-          const result = await respondToContestedDiscovery(archiveDir, params.id, {
-            agent: body.agent || null,
-            objection,
-            runner: testRunner,
-            signal: ac.signal,
-          });
-          if (result.answer) {
-            broadcastArchiveChange(archiveDir, [{ kind: 'discovery', action: 'change', id: params.id }], { clientId });
-          }
-          if (!closed && !res.writableEnded) {
-            const status = result.ceilingReached ? 429 : 200;
-            sendJson(res, status, result);
-          }
-        } finally {
-          req.off('aborted', onClose);
-          res.off('close', onClose);
+        const result = await respondToContestedDiscovery(archiveDir, params.id, {
+          agent: body.agent || null,
+          objection,
+          runner: testRunner,
+          signal,
+        });
+        if (result.answer) {
+          broadcastArchiveChange(archiveDir, [{ kind: 'discovery', action: 'change', id: params.id }], { clientId });
+        }
+        if (!signal.aborted && !res.writableEnded) {
+          const status = result.ceilingReached ? 429 : 200;
+          sendJson(res, status, result);
         }
         return;
       }
@@ -512,11 +522,8 @@ export const routes = [
       });
       if (typeof res.flushHeaders === 'function') res.flushHeaders();
 
-      req.on('aborted', onClose);
-      res.on('close', onClose);
-
       const sendEvent = (name, data) => {
-        if (closed || res.writableEnded) return false;
+        if (signal.aborted || res.writableEnded) return false;
         res.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
         return true;
       };
@@ -528,7 +535,7 @@ export const routes = [
           agent: chosenAgent,
           objection,
           runner: testRunner,
-          signal: ac.signal,
+          signal,
           onDelta: (text) => {
             if (text) sendEvent('delta', { text });
           },
@@ -536,19 +543,17 @@ export const routes = [
         if (result.answer) {
           broadcastArchiveChange(archiveDir, [{ kind: 'discovery', action: 'change', id: params.id }], { clientId });
         }
-        if (!closed && !res.writableEnded) {
+        if (!signal.aborted && !res.writableEnded) {
           sendEvent('done', result);
         }
       } catch (err) {
-        if (!closed && !res.writableEnded) {
+        if (!signal.aborted && !res.writableEnded) {
           sendEvent('error', {
             message: err?.message || 'Could not answer this discovery.',
             ...(err?.errorCode ? { code: err.errorCode } : {}),
           });
         }
       } finally {
-        req.off('aborted', onClose);
-        res.off('close', onClose);
         if (!res.writableEnded) res.end();
       }
     },
@@ -569,6 +574,7 @@ export const routes = [
     method: 'POST',
     path: '/api/connections/while-writing',
     async handler(req, res, { archiveDir, readJsonBody, sendJson, httpError }) {
+      const { signal } = untilGone(res);
       const body = await readJsonBody(req);
       if (typeof body.paragraph !== 'string') {
         throw httpError(400, 'paragraph must be a string.');
@@ -583,24 +589,15 @@ export const routes = [
         throw httpError(400, 'dismissedRefs must be an array of strings.');
       }
 
-      const ac = new AbortController();
-      const onClose = () => {
-        if (!res.writableFinished) ac.abort();
-      };
-      res.on('close', onClose);
-      try {
-        const result = await findWhileWriting(archiveDir, {
-          paragraph: body.paragraph,
-          manuscriptId: body.manuscriptId || null,
-          chapterId: body.chapterId || null,
-          dismissedRefs: body.dismissedRefs || [],
-          runner: testRunner,
-          signal: ac.signal,
-        });
-        if (!res.writableEnded) sendJson(res, 200, result);
-      } finally {
-        res.off('close', onClose);
-      }
+      const result = await findWhileWriting(archiveDir, {
+        paragraph: body.paragraph,
+        manuscriptId: body.manuscriptId || null,
+        chapterId: body.chapterId || null,
+        dismissedRefs: body.dismissedRefs || [],
+        runner: testRunner,
+        signal,
+      });
+      if (!res.writableEnded) sendJson(res, 200, result);
     },
   },
 ];

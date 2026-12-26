@@ -9,7 +9,7 @@ import path from 'node:path';
 
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { atomicWriteFile } from '../server/fs-atomic.mjs';
-import { captureArchiveSnapshot, getHistoryDayFile, listHistoryDays, pruneHistory } from '../server/history/engine.mjs';
+import { captureArchiveSnapshot, getHistoryDayFile, listHistoryDays, listPageHistory, pruneHistory, restorePageVersion } from '../server/history/engine.mjs';
 import { restoreArchiveToDaySafe } from '../server/history/restore.mjs';
 import { closeAllNoteIndexes } from '../server/notes/index-db.mjs';
 
@@ -124,6 +124,45 @@ try {
     for (let n = 2; n <= 5; n++) assert.equal(await wordsThen(dir, n), wordsOf(n));
   });
 
+  await check('a day you saved does not take the place of that morning', async () => {
+    const dir = await archive('evening', 0, [null, null], 1000 * KB); // the second day begins with what you wrote on the first evening
+    const evening = 'It lifted at nine, and nobody came.\n', file = 'memory/notes/Evening.md';
+    await write(dir, file, evening);
+    await captureArchiveSnapshot(dir, { ...at(3), machineTag: 'win32-room01' });
+    await write(dir, file, 'x');
+    await captureArchiveSnapshot(dir, { name: 'Before the cut', now: at(3).now + 3600_000, machineTag: 'win32-room01' });
+    const versions = async () => (await listPageHistory(dir, { relPath: file })).versions.map((v) => v.id);
+    assert.ok((await versions()).includes(`snap:${idOf(3)}`), 'on the same day');
+    await captureArchiveSnapshot(dir, at(4));
+    assert.ok((await versions()).includes(`snap:${idOf(3)}`), 'and on the next');
+    assert.equal((await getHistoryDayFile(dir, idOf(3), file)).text, evening);
+    // Beyond the days that are kept one by one, they still make way.
+    await captureArchiveSnapshot(dir, { name: 'The last', now: at(5).now, machineTag: 'win32-room01' });
+    await pruneHistory(dir, { keepDaily: 1, keepWeekly: 0, keepMonthly: 0 });
+    assert.deepEqual((await listHistoryDays(dir)).days.map((d) => d.name), ['The last', 'Before the cut']);
+  });
+
+  await check('nor does what is put aside when a page or a day comes back', async () => {
+    const dir = path.join(tmpRoot, 'put-aside'), file = 'memory/notes/Evening.md', evening = 'It lifted at nine.\n';
+    await ensureArchiveLayout(dir);
+    const day = (n) => ({ auto: true, now: Date.now() + n * 86_400_000 }); // by the clock and the name of this computer, as what is put aside
+    await write(dir, page, wordsOf(1));
+    const first = await captureArchiveSnapshot(dir, day(-1));
+    await write(dir, file, evening);
+    const morning = await captureArchiveSnapshot(dir, day(0));
+    const there = async (when) => assert.equal((await getHistoryDayFile(dir, morning.id, file).catch(() => null))?.text, evening, when);
+    await write(dir, file, 'x');
+    await write(dir, page, wordsOf(2));
+    assert.equal((await restorePageVersion(dir, { relPath: page, versionId: `snap:${first.id}` })).ok, true);
+    await there('after a page came back');
+    await write(dir, file, 'y');
+    await restoreArchiveToDaySafe(dir, morning.id);
+    await there('after the day came back');
+    await captureArchiveSnapshot(dir, day(1));
+    await there('on the next day');
+    assert.equal((await listHistoryDays(dir)).days.filter((d) => !d.auto).length, 2, 'both were put aside');
+  });
+
   await check('words that alone need more room still go by whole days, the oldest first', async () => {
     const long = (n) => (dir) => write(dir, 'memory/notes/Long.md', `${n} `.repeat(15 * KB));
     const dir = await archive('words-only', 0, [long(1), long(2), long(3), long(4), long(5)], 100 * KB);
@@ -156,4 +195,5 @@ try {
   await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
 }
 
+console.log(`failed: ${failed}`);
 if (failed) process.exit(1);

@@ -4,12 +4,13 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { slugify, todayIso } from '../fs-atomic.mjs';
 import { parseFrontMatter } from '../front-matter.mjs';
-import { buildSiblingLookup, isStructuredArchiveDir, originalNameOf, parseConflictFilename } from './names.mjs';
+import { buildSiblingLookup, canonicalPathKey, isStructuredArchiveDir, numberInName, originalNameOf, parseConflictFilename } from './names.mjs';
 
 const HEAD_BYTES = 16 * 1024;
 
+const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }); // made once: a folder of a vault has thousands of names
 export function naturalSort(a, b) {
-  return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
+  return byName.compare(String(a), String(b));
 }
 
 /**
@@ -19,6 +20,30 @@ export function naturalSort(a, b) {
 export function copyOfNote(name, siblingNames) {
   const copy = parseConflictFilename(name, siblingNames);
   return copy && copy.matchedSibling ? copy : null;
+}
+
+/**
+ * The names that the other versions of the note `from` get when it is called `to`: `[[name, its new name]]`, a version
+ * after the one it was made from. `names` is what lies in the folder of `from`. One that would not be known by its new
+ * name as a version of `to` is left out.
+ */
+export function versionsGoAlong(from, to, names) {
+  const start = path.posix.parse(from.normalize('NFC')), end = path.posix.parse(to), out = new Map([[from, to]]);
+  const alike = (a, b) => canonicalPathKey(a) === canonicalPathKey(b);
+  const left = names.filter((name) => name !== from).map((name) => [name, copyOfNote(name, names)?.matchedSibling]).filter(([, of]) => of);
+  for (let more = true; more;) {
+    more = false;
+    for (const [name, of] of left) {
+      const its = path.posix.parse(name.normalize('NFC')), stem = its.name.slice(0, start.name.length);
+      if (out.has(name) || !out.has(of) || !alike(stem, start.name) || !alike(its.ext, start.ext)) continue;
+      const now = end.name + its.name.slice(stem.length) + end.ext;
+      if (copyOfNote(now, [now, out.get(of)])?.matchedSibling !== out.get(of)) continue;
+      out.set(name, now);
+      more = true;
+    }
+  }
+  out.delete(from);
+  return [...out];
 }
 
 /**
@@ -109,8 +134,8 @@ export function giveIds(entries) {
  * What the entries of a folder say about their ids: `carried`, every id a file has written in it;
  * `besides`, for an entry with an id of its own whose name looks like a copy, the id of the one beside it; and
  * `given`, by the id an entry has now, its file, when that has no id in it its long id, and whether it says no
- * date, and the id that is written in it: `{ file, long, undated, says }`;
- * `names`, the names of all the files.
+ * date, the day it has, and the id that is written in it: `{ file, long, undated, date, says }`;
+ * `names`, the names of all the files, and `dir`, where they are.
  */
 export async function idsOfEntries(dirAbs) {
   const names = (await fs.readdir(dirAbs).catch(() => [])).filter((n) => n.toLowerCase().endsWith('.md'));
@@ -120,7 +145,8 @@ export async function idsOfEntries(dirAbs) {
     await Promise.all(names.slice(i, i + 32).map(async (n) => heads.set(n, await entryHead(path.join(dirAbs, n)))));
   }
   const stem = (name) => name.replace(/\.md$/i, '');
-  const own = (name) => heads.get(name)?.id || (stem(name).startsWith('h-') ? stem(name) : null);
+  const written = (name) => heads.get(name)?.id || null;
+  const own = (name) => written(name) || (stem(name).startsWith('h-') ? stem(name) : null);
   const carried = new Set();
   const besides = new Map();
   for (const name of names) {
@@ -140,12 +166,12 @@ export async function idsOfEntries(dirAbs) {
     const { date: said, title, day } = heads.get(name);
     const dated = /^(\d{4}-\d{2}-\d{2})(?:-(.+))?$/.exec(stem(name));
     const date = said || dated?.[1] || day || todayIso();
-    shown.push({ undated: !said && !dated, rel: name, raw: own(name) || `h-${date}`, long: `h-${date}-${dated?.[2] || slugify(title ?? stem(name), 'entry')}` });
+    shown.push({ date, undated: !said && !dated, rel: name, raw: own(name) || `h-${date}`, long: `h-${date}-${dated?.[2] || slugify(title ?? stem(name), 'entry')}` });
   }
   const given = new Map();
   // Two files can have one `id` written in them, when you copied one: then only the first is known by it.
-  for (const [id, { rel, long, undated }] of giveIds(shown)) given.set(id, { file: rel, long: own(rel) === id ? null : long, undated, says: own(rel) });
-  return { carried, besides, given, names: new Set(names), wrote: new Map(names.map((name) => [name, own(name)])) };
+  for (const [id, { rel, long, undated, date }] of giveIds(shown)) given.set(id, { file: rel, long: written(rel) === id ? null : long, undated, date, says: written(rel) });
+  return { dir: dirAbs, carried, besides, given, names: new Set(names), wrote: new Map(names.map((name) => [name, written(name)])) };
 }
 
 /** The notes a sync program's copy was made from, by its path alone, nearest first; [] for any other note. */
@@ -177,13 +203,12 @@ export function copyOfChapter(name, siblingNames) {
   const m = FROM_OBSIDIAN_RE.exec(name);
   if (!m) {
     const copy = parseConflictFilename(name, siblingNames, { allowAmbiguous: true });
-    const yours = copy && !copy.unambiguous && /\.md$/i.test(name) && !/^\d+(?:-\S*)?\.md$/i.test(copy.originalName);
+    const yours = copy && !copy.unambiguous && /\.md$/i.test(name) && !/^\d{1,3}(?:-\S*)?\.md$/i.test(copy.originalName);
     return yours ? null : copy;
   }
   const named = `${m[1]}${m[3]}`.normalize('NFC').toLowerCase();
-  const numberOf = (file) => /^(\d+)[-.]/.exec(file)?.[1].replace(/^0+(?=\d)/, '');
-  const n = numberOf(named);
-  const its = siblingNames.filter((s) => n && numberOf(s) === n && /\.md$/i.test(s) && !isKeptFromObsidian(s)
+  const n = numberInName(named);
+  const its = siblingNames.filter((s) => n !== null && numberInName(s) === n && !isKeptFromObsidian(s)
     && !copyOfChapter(s, siblingNames));
   const mine = siblingNames.find((s) => s.normalize('NFC').toLowerCase() === named) || (its.length === 1 ? its[0] : null);
   if (!mine) return null;
@@ -203,7 +228,7 @@ export async function copyIn(rel, dirAbs, name, siblingNames) {
   if (rel === 'memory/yours' || rel === 'memory/her') return copyOfEntry(dirAbs, name, siblingNames);
   if (`${rel}/`.startsWith('memory/notes/')) return copyOfNote(name, siblingNames);
   if (/^manuscripts\/[^/]+$/.test(rel)) return copyOfChapter(name, siblingNames);
-  return parseConflictFilename(name, siblingNames, { allowAmbiguous: isStructuredArchiveDir(rel) });
+  return parseConflictFilename(name, siblingNames, { allowAmbiguous: isStructuredArchiveDir(rel), anyStem: rel === 'compositions' });
 }
 
 /**
@@ -212,8 +237,10 @@ export async function copyIn(rel, dirAbs, name, siblingNames) {
  */
 export async function copiesLeftAlone(rootAbs, rels) {
   const gone = new Map(); // folder -> names that are no longer there
+  const here = new Set();
+  for (let i = 0; i < rels.length; i += 32) await Promise.all(rels.slice(i, i + 32).map(async (rel) => await fs.stat(path.join(rootAbs, ...rel.split('/'))).catch(() => null) && here.add(rel)));
   for (const rel of rels) {
-    if (await fs.stat(path.join(rootAbs, ...rel.split('/'))).catch(() => null)) continue;
+    if (here.has(rel)) continue;
     const dir = path.posix.dirname(rel);
     if (!gone.has(dir)) gone.set(dir, []);
     gone.get(dir).push(path.posix.basename(rel));

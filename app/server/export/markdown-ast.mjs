@@ -1,8 +1,11 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { safeResolve, readJsonIfExists, slugify, todayIso, wordCount } from '../fs-atomic.mjs';
+import { safeResolve, readJsonIfExists, slugify, todayIso } from '../fs-atomic.mjs';
+import { finishRenames } from '../manuscripts/draft.mjs';
+import { discoverUnlistedChapters, findChapterFileOnDisk } from '../manuscripts/paths.mjs';
 import { picturesOf } from '../manuscripts/pictures.mjs';
-import { captioned, pictureIn } from '../../ui/studio/picture.js';
+import { pictureIn } from '../../ui/studio/picture.js';
+import { wordsIn } from '../../ui/studio/count.js';
 
 /**
  * Strip illegal XML 1.0 control characters so user text can never break OOXML or XHTML.
@@ -231,7 +234,20 @@ function parseLinkTarget(rawInsideParens) {
  */
 export function parseInlines(raw, { smartTypography = false, disableCitations = false } = {}) {
   const nodes = parseInlinesRaw(raw, { disableCitations });
-  return smartTypography ? applySmartTypographyToInlines(nodes) : nodes;
+  if (smartTypography) applySmartTypographyToInlines(nodes);
+  noteBefore(nodes, '');
+  return nodes;
+}
+
+/** Each citation is told the words that stand before it as they are read: italics and bold are no longer in the way. */
+function noteBefore(nodes, said) {
+  for (const node of nodes || []) {
+    if (node.type === 'scholarCitation') { node.before = said; said += 'x'; }
+    else if (node.type === 'lineBreak') said += ' ';
+    else if (node.text) said += node.text;
+    else if (node.children) said = noteBefore(node.children, said);
+  }
+  return said.slice(-8);
 }
 
 function parseInlinesRaw(raw, { disableCitations = false } = {}) {
@@ -408,7 +424,7 @@ function parseInlinesRaw(raw, { disableCitations = false } = {}) {
     }
 
     // Strong **...** or __...__
-    if ((ch === '*' && s[i + 1] === '*') || (ch === '_' && s[i + 1] === '_' && !isWordChar(s[i - 1]))) {
+    if ((ch === '*' && s[i + 1] === '*') || (ch === '_' && s[i + 1] === '_' && !wordBefore(s, i))) {
       const delim = ch + ch;
       const close = findClosingDelim(s, i + 2, delim, ch === '_');
       if (close !== -1) {
@@ -437,7 +453,7 @@ function parseInlinesRaw(raw, { disableCitations = false } = {}) {
     }
 
     // Emphasis *...* or _..._
-    if ((ch === '*' && s[i + 1] !== '*' && s[i + 1] !== ' ') || (ch === '_' && s[i + 1] !== '_' && s[i + 1] !== ' ' && !isWordChar(s[i - 1]))) {
+    if ((ch === '*' && s[i + 1] !== '*' && s[i + 1] !== ' ') || (ch === '_' && s[i + 1] !== '_' && s[i + 1] !== ' ' && !wordBefore(s, i))) {
       const close = findClosingSingleDelim(s, i + 1, ch);
       if (close !== -1) {
         flush();
@@ -458,9 +474,9 @@ function parseInlinesRaw(raw, { disableCitations = false } = {}) {
   return nodes;
 }
 
-function isWordChar(ch) {
-  return Boolean(ch && /[A-Za-z0-9\u00C0-\u024F]/.test(ch));
-}
+// A letter or a figure of any script, as in the Studio: the `_` in `α_1` belongs to the word.
+const wordBefore = (s, i) => /[\p{L}\p{N}]$/u.test(s.slice(Math.max(0, i - 2), i));
+const wordAfter = (s, i) => /^[\p{L}\p{N}]/u.test(s.slice(i, i + 2));
 
 function findMatchingBracket(s, openIdx) {
   let depth = 0;
@@ -506,7 +522,7 @@ function findClosingDelim(s, start, delim, requireWordBoundary = false) {
       idx = pos + 1;
       continue;
     }
-    if (requireWordBoundary && isWordChar(s[pos + delim.length])) {
+    if (requireWordBoundary && wordAfter(s, pos + delim.length)) {
       idx = pos + 1;
       continue;
     }
@@ -523,7 +539,7 @@ function findClosingSingleDelim(s, start, ch) {
       // Skip doubled delimiters
       if (s[i + 1] === ch) { i++; continue; }
       if (s[i - 1] === ' ') continue;
-      if (ch === '_' && isWordChar(s[i + 1])) continue;
+      if (ch === '_' && wordAfter(s, i + 1)) continue;
       if (i > start) return i;
     }
   }
@@ -567,6 +583,46 @@ function isUnorderedListLine(line) {
 
 function isOrderedListLine(line) {
   return /^([ \t]{0,3})(\d{1,9})[.)]\s+(.*)$/.exec(line);
+}
+
+const deepOf = (space) => space.replace(/\t/g, '    ').length;
+const outBy = (line, deep) => { const own = /^[ \t]*/.exec(line)[0]; return ' '.repeat(Math.max(0, deepOf(own) - deep)) + line.slice(own.length); };
+/** An item of a list at any depth: how far in it stands, its number or null, its words. */
+function itemAt(line) {
+  const m = isSceneBreakLine(line || '') ? null : /^([ \t]*)(?:[-*+]|(\d{1,9})[.)])\s+(.*)$/.exec(line || '');
+  return m && { deep: deepOf(m[1]), n: m[2] ?? null, text: m[3] };
+}
+
+/** The list that begins on line i. An item that stands two spaces further in than the first is in a list of its own, inside the item above it, as the Studio shows it. */
+function listAt(lines, i, options) {
+  const first = itemAt(lines[i]), inside = first.deep + 2, items = [];
+  while (i < lines.length) {
+    const item = itemAt(lines[i]);
+    if (!item || item.deep >= inside || (item.n === null) !== (first.n === null)) break;
+    const own = [item.text];
+    let within = 0, fence = '';
+    for (i++; i < lines.length; i++) {
+      const line = lines[i], next = fence ? null : itemAt(line);
+      if (next && next.deep < inside) break;
+      if (next) {
+        // A line without words keeps it apart from those of the item, whatever its number is.
+        if (!within) { within = next.deep; own.push(''); }
+        own.push(outBy(line, within));
+      } else if (!line.trim()) {
+        let after = i + 1;
+        while (after < lines.length && !lines[after].trim()) after++;
+        if ((itemAt(lines[after])?.deep ?? 0) < inside) break;
+        own.push('');
+      } else if (/^(?: {2}|\t)/.test(line)) {
+        const marks = isFenceLine(line)?.[1][0];
+        if (marks) fence = !fence ? marks : fence === marks ? '' : fence;
+        const rest = within ? outBy(line, within) : line.trimStart();
+        own.push(within && !fence && !/^\s/.test(rest) && own.at(-1).trim() ? `  ${rest}` : rest);   // it goes on with the words above it
+      } else break;
+    }
+    items.push(parseBlocksFromLines(own, options));
+  }
+  return { list: { type: 'list', ordered: first.n !== null, start: parseInt(first.n, 10) || 1, items }, next: i };
 }
 
 /** How far in each line of a poem stands, in ems: half for every space, and all of them closer when the farthest would leave the page. */
@@ -701,6 +757,13 @@ function isHtmlCommentOnlyLine(line) {
   return /^\s*<!--[\s\S]*?-->\s*$/.test(line);
 }
 
+// Between two characters that are written without spaces, the end of a line is not one either. The quotation marks, dashes
+// and points that Chinese shares with other scripts count where a character stands on the other side. Korean has spaces.
+const EAST = '[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\u3000-\\u303f\\uff01-\\uff60\u30fb\u30fc]', EAST_LINE_END = new RegExp(`(?<=${EAST}[*_]{0,3}|${EAST}[”’…—]{1,4})\\n(?=[“‘…—]{0,2}${EAST})|(?<=${EAST})\\n(?=(?:[*_]{1,3}|[“‘…—]{1,2})${EAST})`, 'gu');
+const eastLines = (text) => (/\p{Script=Hangul}/u.test(text) ? text : text.replace(EAST_LINE_END, ''));
+// Emphasis that is still open goes on in the next line, when that line can close it.
+const isOpen = (lines) => (lines.join('\n').replace(/\\\*/g, '').match(/\*/g) || []).length % 2 === 1 || (lines.join('\n').match(/\*\*/g) || []).length % 2 === 1;
+
 function parseBlocksFromLines(lines, options) {
   const blocks = [];
   let i = 0;
@@ -796,41 +859,11 @@ function parseBlocksFromLines(lines, options) {
       continue;
     }
 
-    // Unordered list
-    if (isUnorderedListLine(line)) {
-      const items = [];
-      while (i < lines.length) {
-        const um = isUnorderedListLine(lines[i]);
-        if (!um) break;
-        const itemLines = [um[2]];
-        i++;
-        while (i < lines.length && /^(?: {2,4}|\t)\S/.test(lines[i]) && !isUnorderedListLine(lines[i]) && !isOrderedListLine(lines[i])) {
-          itemLines.push(lines[i].trim());
-          i++;
-        }
-        items.push(parseBlocksFromLines(itemLines, options));
-      }
-      blocks.push({ type: 'list', ordered: false, start: 1, items });
-      continue;
-    }
-
-    // Ordered list
-    const omStart = isOrderedListLine(line);
-    if (omStart) {
-      const startNum = parseInt(omStart[2], 10) || 1;
-      const items = [];
-      while (i < lines.length) {
-        const om = isOrderedListLine(lines[i]);
-        if (!om) break;
-        const itemLines = [om[3]];
-        i++;
-        while (i < lines.length && /^(?: {2,4}|\t)\S/.test(lines[i]) && !isOrderedListLine(lines[i]) && !isUnorderedListLine(lines[i])) {
-          itemLines.push(lines[i].trim());
-          i++;
-        }
-        items.push(parseBlocksFromLines(itemLines, options));
-      }
-      blocks.push({ type: 'list', ordered: true, start: startNum, items });
+    // List, with the lists inside it
+    if (isUnorderedListLine(line) || isOrderedListLine(line)) {
+      const { list, next } = listAt(lines, i, options);
+      blocks.push(list);
+      i = next;
       continue;
     }
 
@@ -849,6 +882,7 @@ function parseBlocksFromLines(lines, options) {
     while (i < lines.length) {
       const cur = lines[i];
       if (!cur.trim()) break;
+      if (paraLines.length > 0 && cur.startsWith('\u3000') && !(cur.includes('*') && isOpen(paraLines))) break; // set in by its own space, as a paragraph begins in Japanese and Chinese
       if (paraLines.length > 0 && /^={3,}\s*$/.test(cur)) {
         blocks.push({
           type: 'heading',
@@ -881,7 +915,7 @@ function parseBlocksFromLines(lines, options) {
     if (paraLines.length) {
       blocks.push({
         type: 'paragraph',
-        inlines: parseInlines(paraLines.join('\n').trim(), options),
+        inlines: parseInlines(eastLines(paraLines.join('\n').trim()), options),
       });
     }
   }
@@ -910,23 +944,44 @@ function findCodeSpanEnd(line, pos) {
 }
 
 /**
- * Find the index of `-->` on `line` starting at `startIdx`, skipping inline code spans
- * and stopping if a nested `<!--` appears first.
- * When `requireLineEnd` is true (multi-line block comments), `-->` must end the line (trailing whitespace allowed),
- * so an ordinary arrow like `A --> B` never closes an unclosed line-start `<!--`.
+ * Scan `line` starting at `startIdx` for the matching `-->` that brings comment nesting depth to 0,
+ * skipping inline code spans. When `isBlockComment` is true and a nested `<!--` was encountered
+ * (`sawNested`), the outermost `-->` that brings depth to 0 must end the line (trailing whitespace
+ * allowed), so a stray line-start `<!--` followed by a real comment and an ordinary `A --> B` arrow
+ * never swallows the prose between them, while non-nested multi-line comments can still close mid-line.
+ * Returns `{ end, depth, sawNested }` where `end` is the index of the closing `-->` (or -1 if still open).
  */
-function findCommentCloseOnLine(line, startIdx) {
+function findCommentCloseOnLine(line, startIdx, initialDepth = 1, isBlockComment = false, initialSawNested = false) {
+  let depth = initialDepth;
+  let sawNested = initialSawNested;
   let i = startIdx;
   while (i < line.length) {
     if (line[i] === '`') {
       const endCode = findCodeSpanEnd(line, i);
       if (endCode !== -1) { i = endCode; continue; }
     }
-    if (line.startsWith('<!--', i)) return -1;
-    if (line.startsWith('-->', i)) return i;
+    if (line.startsWith('<!--', i)) {
+      depth += 1;
+      sawNested = true;
+      i += 4;
+      continue;
+    }
+    if (line.startsWith('-->', i)) {
+      if (depth === 1) {
+        if (!(isBlockComment && sawNested) || line.slice(i + 3).trim() === '') {
+          return { end: i, depth: 0, sawNested };
+        }
+        // Mid-line arrow `A --> B` cannot close a nested line-starting multi-line block comment.
+        i += 3;
+        continue;
+      }
+      depth -= 1;
+      i += 3;
+      continue;
+    }
     i++;
   }
-  return -1;
+  return { end: -1, depth, sawNested };
 }
 
 function isInlineCommentBoundary(line) {
@@ -944,10 +999,12 @@ function isInlineCommentBoundary(line) {
   return false;
 }
 
-function hasClosingCommentAhead(lines, startLineIdx, isBlockComment) {
+function hasClosingCommentAhead(lines, startLineIdx, isBlockComment, initialDepth = 1, initialSawNested = false) {
   let inFence = false;
   let fenceChar = '';
   let fenceLen = 0;
+  let depth = initialDepth;
+  let sawNested = initialSawNested;
   for (let li = startLineIdx; li < lines.length; li++) {
     const line = lines[li];
     if (!isBlockComment && isInlineCommentBoundary(line)) return false;
@@ -964,27 +1021,20 @@ function hasClosingCommentAhead(lines, startLineIdx, isBlockComment) {
     }
     if (inFence) continue;
 
-    // Scan line using the exact same closer rule as the stripping loop.
-    if (findCommentCloseOnLine(line, 0) !== -1) return true;
-    // Abort if a nested `<!--` appears before any closer on this line.
-    let i = 0;
-    while (i < line.length) {
-      if (line[i] === '`') {
-        const endCode = findCodeSpanEnd(line, i);
-        if (endCode !== -1) { i = endCode; continue; }
-      }
-      if (line.startsWith('<!--', i)) return false;
-      i++;
-    }
+    // Scan line using the exact same nested depth & block-end rule as the stripping loop.
+    const res = findCommentCloseOnLine(line, 0, depth, isBlockComment, sawNested);
+    if (res.end !== -1) return true;
+    depth = res.depth;
+    sawNested = res.sawNested;
   }
   return false;
 }
 
 /**
  * Strip single- and multi-line HTML comments (`<!-- ... -->`) outside fenced code blocks
- * and inline code spans.
- * - A line-starting multi-line comment (`^\s*<!--`) closes only where `-->` ends a line
- *   (so an unclosed `<!--` never swallows prose up to an ordinary `A --> B` arrow).
+ * and inline code spans, including nested `<!-- ... -->` comments inside multi-line comments.
+ * - A nested line-starting multi-line comment (`^\s*<!--`) closes only where `-->` brings depth to 0
+ *   at the end of a line (so a stray `<!--` + real comment + `A --> B` arrow never swallows prose).
  * - A mid-line comment closes only within the same paragraph (never across blank lines,
  *   `>`-only quote breaks, headings, lists, or scene breaks).
  * - Look-ahead and stripping share the exact same closer finder (skipping inline code spans).
@@ -996,13 +1046,14 @@ export function stripHtmlComments(text, { keepScholar = false } = {}) {
   let inFence = false;
   let fenceChar = '';
   let fenceLen = 0;
-  let inComment = false;
+  let commentDepth = 0;
+  let commentSawNested = false;
   let inBlockComment = false;
   let keepCurrentComment = false;
 
   for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
     const line = lines[lineIdx];
-    if (!inComment) {
+    if (commentDepth === 0) {
       const fence = isFenceLine(line, { allowQuoted: true });
       if (fence) {
         if (!inFence) {
@@ -1026,17 +1077,20 @@ export function stripHtmlComments(text, { keepScholar = false } = {}) {
     let res = '';
     let i = 0;
     while (i < line.length) {
-      if (inComment) {
-        const end = findCommentCloseOnLine(line, i);
-        if (end === -1) {
+      if (commentDepth > 0) {
+        const closed = findCommentCloseOnLine(line, i, commentDepth, inBlockComment, commentSawNested);
+        if (closed.end === -1) {
           if (keepCurrentComment) res += line.slice(i);
+          commentDepth = closed.depth;
+          commentSawNested = closed.sawNested;
           i = line.length;
         } else {
-          if (keepCurrentComment) res += line.slice(i, end + 3);
-          inComment = false;
+          if (keepCurrentComment) res += line.slice(i, closed.end + 3);
+          commentDepth = 0;
+          commentSawNested = false;
           inBlockComment = false;
           keepCurrentComment = false;
-          i = end + 3;
+          i = closed.end + 3;
         }
         continue;
       }
@@ -1062,13 +1116,14 @@ export function stripHtmlComments(text, { keepScholar = false } = {}) {
 
       if (line.startsWith('<!--', i)) {
         const isScholar = keepScholar && /^<!--\s*ax-/.test(line.slice(i));
-        const sameLineEnd = findCommentCloseOnLine(line, i + 4);
+        const sameLine = findCommentCloseOnLine(line, i + 4, 1, false, false);
         const isBlockStart = line.slice(0, i).trim() === '';
-        if (sameLineEnd !== -1) {
-          if (isScholar) res += line.slice(i, sameLineEnd + 3);
-          i = sameLineEnd + 3;
-        } else if (hasClosingCommentAhead(lines, lineIdx + 1, isBlockStart)) {
-          inComment = true;
+        if (sameLine.end !== -1) {
+          if (isScholar) res += line.slice(i, sameLine.end + 3);
+          i = sameLine.end + 3;
+        } else if (hasClosingCommentAhead(lines, lineIdx + 1, isBlockStart, sameLine.depth, sameLine.sawNested)) {
+          commentDepth = sameLine.depth;
+          commentSawNested = sameLine.sawNested;
           inBlockComment = isBlockStart;
           keepCurrentComment = isScholar;
           if (isScholar) res += line.slice(i);
@@ -1086,7 +1141,7 @@ export function stripHtmlComments(text, { keepScholar = false } = {}) {
     }
 
     // If the entire line was inside/only a stripped comment, omit it; otherwise preserve blank lines.
-    if (res.trim() !== '' || (line.trim() === '' && !inComment)) {
+    if (res.trim() !== '' || (line.trim() === '' && commentDepth === 0)) {
       out.push(res);
     }
   }
@@ -1258,9 +1313,37 @@ export function parseAuthorField(author) {
   return [{ family: parts[parts.length - 1], given: parts.slice(0, -1).join(' ') }];
 }
 
+/** An essay is set as one text with its notes numbered through; one as long as a book, or with parts, as a book. */
+export const ESSAY_WORDS = 20000;
+export const isShortEssay = (ms) => ms.kind === 'essay' && ms.words <= ESSAY_WORDS && !ms.parts?.length && ms.chapters.length > 0;
+
 /**
  * Load a manuscript directly from `<archive>/manuscripts/<msId>` with full chapter text.
  */
+// The properties at the head of a file that came from Obsidian: `---`, lines of `key: value`, `---`. A break between
+// scenes is a row of dashes too, so the line under the first one has to be a key.
+const PROPERTIES = /^\uFEFF?---[ \t]*\r?\n(?=[A-Za-z_][\w -]{0,40}:(?:\s|$))(?:(?:[A-Za-z_][\w -]{0,40}:.*|[ \t]+.*|-[ \t].*|#.*|)\r?\n)*?---[ \t]*(?:\r?\n|$)(?:[ \t]*\r?\n)*/;
+
+/**
+ * A chapter as it goes into the book. What Obsidian keeps in a file and does not show is left out: the properties at its
+ * head, notes to yourself between %% and %%, the names of blocks, and the brackets of links, which print as the words
+ * they show. Code is left as it is written. The file itself is not touched.
+ */
+export function asPrinted(text) {
+  // Every comment ends at its own %%, whatever follows it: each is marked first, so that no words between two can go.
+  const marked = String(text ?? '').replace(PROPERTIES, '').replace(/(^(?:```|~~~)[^\n]*\n[\s\S]*?^(?:```|~~~)[ \t]*$|`[^`\n]*`)|%%[\s\S]*?%%/gm, (all, code) => code ?? '\u0000')
+    .replace(/^[ \t]*\u0000[ \t\u0000]*(?:\r?\n|$)/gm, '')   // a line of nothing else goes with its end
+    .replace(/^\u0000[ \t]*/gm, '')
+    .replace(/[ \t]?\u0000/g, '');
+  return marked.split(/(^(?:```|~~~)[^\n]*\n[\s\S]*?^(?:```|~~~)[ \t]*$|`[^`\n]*`)/m).map((piece, i) => (i % 2 ? piece : piece
+    .replace(/(?<!!)\[\[([^[\]\n]+)\]\]/g, (all, link) => {
+      const [, target, shown] = /^(.*?)(?:\\?\|(.*))?$/.exec(link);
+      return shown?.trim() || target.split('#')[0].split('/').pop().replace(/\.md$/i, '').trim() || target.replace(/^#\^?/, '');
+    })
+    .replace(/^((?:>[ \t]?)+)\[![A-Za-z-]+\][+-]?[ \t]*/gm, '$1')
+    .replace(/[ \t]+\^[A-Za-z0-9-]+(?=[ \t]*\r?$)/gm, ''))).join('');
+}
+
 export async function loadManuscriptForExport(archiveDir, msId, options = {}) {
   if (typeof msId !== 'string' || !/^[a-z0-9][a-z0-9._-]*$/i.test(msId) || msId.includes('..')) {
     const err = new Error('Invalid manuscript id.');
@@ -1268,6 +1351,7 @@ export async function loadManuscriptForExport(archiveDir, msId, options = {}) {
     throw err;
   }
 
+  await finishRenames(archiveDir, msId);
   const msDir = safeResolve(archiveDir, 'manuscripts', msId);
   const metaPath = safeResolve(msDir, 'manuscript.json');
   const meta = await readJsonIfExists(metaPath, null);
@@ -1289,18 +1373,6 @@ export async function loadManuscriptForExport(archiveDir, msId, options = {}) {
     .map((d) => d.name)
     .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
 
-  const mdByName = new Map();
-  const mdByNum = new Map();
-  for (const fileName of mdFiles) {
-    const raw = await fs.readFile(safeResolve(msDir, fileName), 'utf8');
-    mdByName.set(fileName, raw);
-    const numMatch = /^(\d+)(?:-(.*))?\.md$/i.exec(fileName);
-    if (numMatch) {
-      const num = parseInt(numMatch[1], 10);
-      if (!mdByNum.has(num)) mdByNum.set(num, { fileName, content: raw });
-    }
-  }
-
   const usedFiles = new Set();
   const declared = Array.isArray(meta.chapters) ? meta.chapters : [];
   const chapters = [];
@@ -1311,22 +1383,20 @@ export async function loadManuscriptForExport(archiveDir, msId, options = {}) {
     const n = ch.n != null ? Number(ch.n) : i + 1;
     let rawText = '';
     let file = null;
-    if (ch.file && mdByName.has(ch.file)) {
-      file = ch.file;
-      rawText = mdByName.get(ch.file);
-    } else if (mdByNum.has(n)) {
-      file = mdByNum.get(n).fileName;
-      rawText = mdByNum.get(n).content;
+    const found = await findChapterFileOnDisk(msDir, { file: ch.file, n }, dirEntries, declared);
+    if (found) {
+      file = found.file;
+      rawText = await fs.readFile(found.fullPath, 'utf8');
     } else if (typeof ch.rawText === 'string') {
       rawText = ch.rawText;
     } else if (Array.isArray(ch.text)) {
       rawText = ch.text.join('\n\n');
     }
     if (file) usedFiles.add(file);
+    rawText = asPrinted(rawText);
 
     // Preserve explicit empty string title (`""`) when the author leaves a chapter untitled.
     const chTitle = typeof ch.title === 'string' ? ch.title : `Chapter ${i + 1}`;
-    const countableText = captioned(stripHtmlComments(rawText));
 
     chapters.push({
       id: ch.id || `${msId}/${String(n).padStart(2, '0')}`,
@@ -1338,32 +1408,24 @@ export async function loadManuscriptForExport(archiveDir, msId, options = {}) {
       lastEdited: ch.lastEdited || meta.started || todayIso(),
       file: file || `${String(n).padStart(2, '0')}-${slugify(chTitle || `chapter-${n}`)}.md`,
       rawText,
-      words: wordCount(countableText),
+      words: wordsIn(rawText),
     });
   }
 
-  // Pick up any stray .md files in the manuscript directory not listed in manuscript.json (append in natural order).
-  const usedNums = new Set(chapters.map((c) => c.n));
-  for (const fileName of mdFiles) {
-    if (usedFiles.has(fileName)) continue;
-    const rawText = mdByName.get(fileName) || '';
-    const numMatch = /^(\d+)(?:-(.*))?\.md$/i.exec(fileName);
-    let n = numMatch ? parseInt(numMatch[1], 10) : chapters.length + 1;
-    while (usedNums.has(n)) n++;
-    usedNums.add(n);
-    const slugPart = numMatch && numMatch[2] ? numMatch[2] : path.basename(fileName, '.md');
-    const title = slugPart.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()).trim() || `Chapter ${n}`;
+  // Files that manuscript.json does not name yet: the same ones that the Studio shows, with the same numbers and titles.
+  const unlisted = await discoverUnlistedChapters(archiveDir, msId, msDir, chapters, usedFiles, mdFiles, typeof meta.nextN === 'number' ? meta.nextN : 1);
+  for (const u of unlisted) {
     chapters.push({
-      id: `${msId}/${String(n).padStart(2, '0')}`,
-      n,
+      id: u.id,
+      n: u.n,
       order: chapters.length + 1,
-      title,
+      title: u.title,
       part: null,
       status: 'drafting',
       lastEdited: meta.started || todayIso(),
-      file: fileName,
-      rawText,
-      words: wordCount(captioned(stripHtmlComments(rawText))),
+      file: u.file,
+      rawText: asPrinted(u.text),
+      words: wordsIn(u.text),
     });
   }
 
@@ -1393,7 +1455,7 @@ export async function loadManuscriptForExport(archiveDir, msId, options = {}) {
     subtitle: meta.subtitle || '',
     kind: meta.kind || 'novel',
     author,
-    language: options.language || meta.language || 'en',
+    language: options.language || meta.language || '',
     style: typeof meta.style === 'string' && meta.style.trim() ? meta.style.trim() : '',
     epigraph: meta.epigraph || null,
     started: meta.started || todayIso(),

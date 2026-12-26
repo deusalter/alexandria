@@ -508,19 +508,19 @@ try {
         });
 
         await page.evaluate(() => { window.location.hash = '#settings/about'; });
-        const checkBtn = page.locator('.set-about button.word');
+        const checkBtn = page.locator('.set-about .set-what:has([role=status]) .word');
         await checkBtn.waitFor({ state: 'visible', timeout: 25000 });
         assert.equal((await checkBtn.textContent()).trim(), 'Check for a new version');
         assert.equal(feedHits, 0, 'Alexandria must never contact the update feed before the person clicks');
 
-        const says = (label) => page.waitForFunction((t) => document.querySelector('.set-about button.word')?.textContent.trim() === t, label, { timeout: 20000, polling: 25 });
-        const onButton = () => page.evaluate(() => document.activeElement === document.querySelector('.set-about button.word'));
+        const says = (label) => page.waitForFunction((t) => document.querySelector('.set-about .set-what:has([role=status]) .word')?.textContent.trim() === t, label, { timeout: 20000, polling: 25 });
+        const onButton = () => page.evaluate(() => document.activeElement === document.querySelector('.set-about .set-what:has([role=status]) .word'));
 
         // By keyboard: Check for a new version -> offers Update to 0.9.0.
         await checkBtn.focus();
         await page.keyboard.press('Enter');
         await page.waitForFunction(
-          () => document.querySelector('.set-about button.word')?.textContent.trim() === 'Update to 0.9.0',
+          () => document.querySelector('.set-about .set-what:has([role=status]) .word')?.textContent.trim() === 'Update to 0.9.0',
           null,
           { timeout: 20000, polling: 25 }
         );
@@ -560,6 +560,8 @@ try {
         server.close();
       }
     });
+  } else {
+    console.log('SKIP updates live: needs Electron and a screen (windows-desktop.yml runs it)');
   }
 
   await runner.check('recovery: preserves original baseHash if external disk edit happens while draft is active', async () => {

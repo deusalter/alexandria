@@ -25,6 +25,7 @@ files:
   - "!desktop/icons/*.icns"
   - "!desktop/icons/book.ico"
   - server/**/*
+  - guide/**/*
   - ui/**/*
   - node_modules/**/*
   - "!node_modules/hyphen/*"
@@ -92,7 +93,8 @@ extraResources:
     to: models
     filter:
       - "*.alxvec"
-      - "LICENSE"
+      - "*.alxsen"
+      - "LICENSE*"
 
 win:
   icon: desktop/icons/app.ico

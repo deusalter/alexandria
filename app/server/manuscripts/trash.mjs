@@ -1,9 +1,11 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import { moveToTrash, safeResolve } from '../fs-atomic.mjs';
 import {
   assertManuscriptId,
   hashBytes,
   listDirSafe,
+  numberInName,
   manuscriptDir,
 } from './paths.mjs';
 
@@ -12,24 +14,28 @@ function archiveTrashDir(archiveDir) {
 }
 
 /**
- * Parse a `<archive>/.trash/<timestamp>-<unique>-manuscripts__<msId>__<file>` entry
- * created by `moveToTrash` in `fs-atomic.mjs`.
+ * The name a file of this draft had before `moveToTrash` in `fs-atomic.mjs` put it into `.trash/`, else null: from
+ * `<timestamp>-<unique>-manuscripts__<msId>__<file>`, or from `<timestamp>-<unique>-<hash of its path>-<file>` where that
+ * would be too long.
  */
-function parseTrashedChapterName(trashFileName, msId) {
-  const marker = `-manuscripts__${msId}__`;
-  const idx = trashFileName.indexOf(marker);
-  if (idx === -1) return null;
-
-  const originalFile = trashFileName.slice(idx + marker.length);
-  if (!originalFile || originalFile.includes('__')) return null;
-
-  const m = /^(\d+)(?:-(.*))?\.md$/i.exec(originalFile);
+function trashedFileOf(trashFileName, msId) {
+  const [, name] = /^[^-]+-[^-]+-(.+)$/.exec(trashFileName) || [];
+  const flat = `manuscripts__${msId}__`;
+  if (name?.startsWith(flat)) return name.includes('__', flat.length) ? null : name.slice(flat.length);
+  const m = /^([0-9a-f]{10})-(.+)$/i.exec(name || '');
   if (!m) return null;
+  const hashOf = (rel) => crypto.createHash('sha256').update(rel, 'utf8').digest('hex').slice(0, 10);
+  return ['/', '\\'].some((sep) => hashOf(['manuscripts', msId, m[2]].join(sep)) === m[1]) ? m[2] : null;
+}
 
-  const n = parseInt(m[1], 10);
-  if (!Number.isInteger(n) || n < 1) return null;
+function parseTrashedChapterName(trashFileName, msId) {
+  const originalFile = trashedFileOf(trashFileName, msId);
+  if (!originalFile) return null;
 
-  const timestamp = trashFileName.slice(0, idx).split('-')[0] || '';
+  const n = numberInName(originalFile);
+  if (n === null) return null;
+
+  const timestamp = trashFileName.split('-')[0] || '';
   return {
     trashFileName,
     originalFile,
@@ -50,10 +56,10 @@ export async function trashChapterFile(archiveDir, msId, fileName) {
 
 /**
  * Return every chapter number `n` that has ever been moved to `<archive>/.trash/`
- * for this manuscript, so `nextN` never reuses a trashed chapter's number.
+ * for this manuscript, so `nextN` never reuses a trashed chapter's number. `msId` is only compared with the names there,
+ * so it may be any folder that a person put among the drafts.
  */
 export async function listTrashedChapterNs(archiveDir, msId) {
-  assertManuscriptId(msId);
   const ns = new Set();
   const entries = await listDirSafe(archiveTrashDir(archiveDir));
   for (const entry of entries) {
@@ -69,27 +75,26 @@ export async function listTrashedChapterNs(archiveDir, msId) {
  * for this manuscript. Used to distinguish leftovers of an interrupted save from hand-added files.
  */
 export async function listTrashedChapterRevs(archiveDir, msId) {
-  const revs = new Set();
+  return new Set([...(await trashedChapters(archiveDir, msId)).values()].flatMap((revs) => [...revs]));
+}
+
+/** What lies in the trash of each `.md` file of this draft: a Map from its name, in small letters, to a Set of revisions. */
+export async function trashedChapters(archiveDir, msId) {
+  const files = new Map();
   const trashDir = archiveTrashDir(archiveDir);
   const entries = await listDirSafe(trashDir);
-  const marker = `-manuscripts__${msId}__`;
-
   for (const entry of entries) {
     if (!entry.isFile()) continue;
-    const idx = entry.name.indexOf(marker);
-    if (idx === -1) continue;
-    const originalFile = entry.name.slice(idx + marker.length);
-    if (!originalFile || originalFile.includes('__') || !originalFile.toLowerCase().endsWith('.md')) {
-      continue;
-    }
+    const name = trashedFileOf(entry.name, msId)?.normalize('NFC').toLowerCase();
+    if (!name?.endsWith('.md')) continue;
     try {
       const buf = await fs.readFile(safeResolve(trashDir, entry.name));
-      revs.add(hashBytes(buf));
+      files.set(name, (files.get(name) || new Set()).add(hashBytes(buf)));
     } catch (err) {
       if (!err || err.code !== 'ENOENT') throw err;
     }
   }
-  return revs;
+  return files;
 }
 
 /**

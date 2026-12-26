@@ -33,16 +33,17 @@ try {
   await runner.check('empty archive renders Library empty state without sample content', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint`, { waitUntil: 'load' });
     await page.waitForSelector('[data-empty]', { timeout: 6000 });
+    await page.waitForFunction(() => /Add your own/.test(document.getElementById('main').innerText), null, { timeout: 15000 }).catch(() => {});   // it comes with the first books, once their letters are here
     const txt = await page.locator('#main').innerText();
     if (/Ines Varley|The Unlit Coast/i.test(txt) || await page.evaluate(() => ALEXANDRIA.works.length)) {
       throw new Error('Sample content leaked into empty real archive');
     }
-    if (!/Add your own/.test(txt)) throw new Error('Expected a way to add your own, got: ' + txt.slice(0, 120));
+    await page.getByRole('button', { name: 'Add your own' }).waitFor({ timeout: 6000 }).catch(() => { throw new Error('Expected a way to add your own, got: ' + txt.slice(0, 120)); }); // it comes with the ten, a moment after the page
   });
 
   // 2. Empty states on other places do not throw
-  await runner.check('empty archive renders Your memory, Agents memory, Discoveries without errors', async () => {
-    for (const hash of ['#human-memory', '#human-memory/notes', '#agent-memory', '#discovery']) {
+  await runner.check('empty archive renders Your memory and Discoveries without errors', async () => {
+    for (const hash of ['#human-memory', '#human-memory/notes', '#discovery']) {
       await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint${hash}`, { waitUntil: 'load' });
       await page.waitForSelector('#main .page', { timeout: 6000 });
       const errEl = await page.locator('#main .err').count();
@@ -55,12 +56,14 @@ try {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#library`, { waitUntil: 'load' });
     await page.waitForSelector('.lib-picker', { state: 'attached', timeout: 6000 });
     await page.evaluate(() => { window.__noReloadSentinel = 'alive'; });
+    const over = page.waitForEvent('requestfailed', { predicate: r => r.url().endsWith('/api/import/events'), timeout: 20000 }); // the page stops listening when all is added
     await page.locator('.lib-picker').first().setInputFiles(epub1);
     await page.waitForFunction(() => !document.querySelector('.lib-start') && document.querySelector('.lib-title'), undefined, { timeout: 10000 });
     const title = await page.locator('.lib-title').innerText();
     if (!title.includes('Northern Soundings')) throw new Error('Expected Northern Soundings, got: ' + title);
     const sentinel = await page.evaluate(() => window.__noReloadSentinel);
     if (sentinel !== 'alive') throw new Error('Page reloaded during import');
+    await over; // the next book is one of its own, and not the second of these
   });
 
   // 4. Drag-and-drop second EPUB onto Library
@@ -76,7 +79,7 @@ try {
     await page.waitForFunction(() => {
       const el = document.querySelector('.lib-title');
       return el && el.textContent.includes('Second Voyage');
-    }, { timeout: 10000 });
+    }, undefined, { timeout: 10000 });
   });
 
   // 5. Reload Library and confirm imported books persist

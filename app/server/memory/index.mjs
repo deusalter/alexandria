@@ -16,12 +16,18 @@ export {
   deleteMemoryEntry,
   clearAgentMemory,
   selectRelevantMemory,
+  isAboutThePerson,
+  goesToAgents,
 } from './store.mjs';
 
 export {
   inferKindFromRef,
   resolveAnchorRef,
+  chaptersForRules,
   entriesForRules,
+  footnotesBesideRules,
+  entriesNow,
+  learnEntryRules,
   entriesAsked,
   loadArchiveExclusionMap,
   ancestorChainOf,
@@ -33,11 +39,13 @@ export {
   setUnisolatedAgentAllowance,
   getArchiveSensitivity,
   matchExclusion,
+  matchKept,
   isMemoryEntryExcluded,
   isExcluded,
   filterOutboundItems,
   previewOutbound,
   recordOutbound,
+  markUnsent,
   listOutbound,
 } from './privacy.mjs';
 

@@ -1,8 +1,9 @@
 import crypto from 'node:crypto';
-import { slugify } from '../fs-atomic.mjs';
+import { fileNameFor } from '../fs-atomic.mjs';
 import {
   escapeXml,
   inlinesToPlainText,
+  isShortEssay,
   loadManuscriptForExport,
   normalizeHref,
   parseInlines,
@@ -11,7 +12,7 @@ import {
   smartenText,
 } from './markdown-ast.mjs';
 import { bookWay, hasCapitals, lineWay, setChapterWays, tableHtml, upright, wayAttrs } from './script.mjs';
-import { cslRunsToInlines, prepareManuscriptCitations } from './scholar-citations.mjs';
+import { cslRunsToInlines, prepareManuscriptCitations, runsInto } from './scholar-citations.mjs';
 import { buildZip } from './zip.mjs';
 
 const COVER_THEMES = {
@@ -222,6 +223,7 @@ body {
   font-kerning: normal;
   widows: 2;
   orphans: 2;
+  overflow-wrap: break-word;
 }
 
 section.chapter {
@@ -237,6 +239,7 @@ header.chapter-head {
 
 p.chapter-num {
   margin: 0 0 0.55em 0;
+  font-variant-numeric: lining-nums; /* a small old-style 11 reads as II */
   text-indent: 0;
   font-size: 0.85em;
   letter-spacing: 0.16em;
@@ -251,6 +254,7 @@ h1, h2, h3, h4 {
   -webkit-hyphens: none;
   break-after: avoid;
   page-break-after: avoid;
+  text-wrap: balance;
 }
 
 h1 {
@@ -387,6 +391,11 @@ li {
   margin: 0.25em 0;
 }
 
+li > ul, li > ol {
+  margin-top: 0.25em;
+  margin-bottom: 0.25em;
+}
+
 li p {
   text-indent: 0;
 }
@@ -519,6 +528,7 @@ section.part-page {
 
 section.part-page p.part-num {
   text-indent: 0;
+  font-variant-numeric: lining-nums;
   font-size: 0.9em;
   letter-spacing: 0.18em;
   text-transform: uppercase;
@@ -568,6 +578,7 @@ html[dir="rtl"] section.titlepage p.epigraph-source:not([dir]), section.titlepag
 section.titlepage p.epigraph-source[dir="ltr"] { text-align: right; }
 div.verse[dir="rtl"], html[dir="rtl"] div.verse:not([dir]) { margin: 1.2em 1.8em 1.2em 0; }
 ul[dir="rtl"], ol[dir="rtl"], html[dir="rtl"] ul:not([dir]), html[dir="rtl"] ol:not([dir]) { margin: 0.9em 1.6em 0.9em 0; }
+html[dir="rtl"] li > ul:not([dir]), html[dir="rtl"] li > ol:not([dir]), li > ul[dir="rtl"], li > ol[dir="rtl"] { margin-top: 0.25em; margin-bottom: 0.25em; }
 html[dir="rtl"] nav#toc ol { margin: 1.2em 0 0 0; }
 html[dir="rtl"] nav#toc ol ol { margin: 0.35em 1.4em 0.6em 0; }
 [dir="rtl"] a.fn-back { margin-right: 0; margin-left: 0.35em; }
@@ -604,12 +615,13 @@ ${bodyHtml}
 `;
 }
 
-function createChapterRenderContext({ citationStyle, smartTypography, chapterCitations = null, pictures = new Map(), book = {} }) {
+function createChapterRenderContext({ citationStyle, smartTypography, chapterCitations = null, pictures = new Map(), book = {}, notesBefore = 0 }) {
   const footnotes = []; // { num, blocks }
   const usedFootnoteLabels = new Set();
+  const numberOf = new Map(); // a footnote you refer to more than once is one note with one number
   let imageAltCount = 0;
   const addFootnote = (blocks) => {
-    const num = footnotes.length + 1;
+    const num = notesBefore + footnotes.length + 1;
     footnotes.push({ num, blocks });
     return num;
   };
@@ -621,12 +633,16 @@ function createChapterRenderContext({ citationStyle, smartTypography, chapterCit
     footnotes,
     pictures,
     usedFootnoteLabels,
+    numberOf,
     markImageAlt: () => { imageAltCount += 1; },
     getImageAltCount: () => imageAltCount,
     addFootnote,
     getChapterCitation,
   };
 }
+
+/** Two note marks side by side would be read as one number: a comma stands between them. */
+const apart = (html) => (/<\/a><\/sup>(?:<\/(?:em|strong|del|a|span)>)*$/.test(html) ? '<sup class="fn-mark">,</sup>' : '');
 
 function renderInlinesHtml(inlines, ctx, chapterFootnotes, allowFootnotes = true, inLink = false, deferredNotes = null) {
   let out = '';
@@ -670,10 +686,11 @@ function renderInlinesHtml(inlines, ctx, chapterFootnotes, allowFootnotes = true
         ctx.usedFootnoteLabels?.add(node.label);
         for (const inner of chapterFootnotes?.get(node.label)?.folds || []) ctx.usedFootnoteLabels?.add(inner);
         const fnBlocks = chapterFootnotes?.get(node.label) || [{ type: 'paragraph', inlines: [{ type: 'text', text: `[Note ${node.label}]` }] }];
-        const num = ctx.addFootnote(fnBlocks);
-        const mark = `<sup class="fn-mark"><a class="noteref" epub:type="noteref" role="doc-noteref" id="fnref-${num}" href="#fn-${num}">${num}</a></sup>`;
-        if (inLink && deferredNotes) deferredNotes.push(mark);
-        else out += mark;
+        const again = ctx.numberOf.get(node.label), num = again || ctx.addFootnote(fnBlocks);
+        ctx.numberOf.set(node.label, num);
+        const mark = `<sup class="fn-mark"><a class="noteref" epub:type="noteref" role="doc-noteref"${again ? '' : ` id="fnref-${num}"`} href="#fn-${num}">${num}</a></sup>`;
+        if (inLink && deferredNotes) deferredNotes.push(apart(deferredNotes.join('')) + mark);
+        else out += apart(out) + mark;
       } else {
         out += escapeXml(`[${node.label}]`);
       }
@@ -684,13 +701,14 @@ function renderInlinesHtml(inlines, ctx, chapterFootnotes, allowFootnotes = true
         const noteInlines = cslRunsToInlines(cite.noteRuns || cite.runs || []);
         const num = ctx.addFootnote([{ type: 'paragraph', inlines: noteInlines }]);
         const mark = `<sup class="fn-mark"><a class="noteref" epub:type="noteref" role="doc-noteref" id="fnref-${num}" href="#fn-${num}">${num}</a></sup>`;
-        if (inLink && deferredNotes) deferredNotes.push(mark);
+        if (inLink && deferredNotes) deferredNotes.push(apart(deferredNotes.join('')) + mark);
         else {
           out = out.replace(/ +$/, '');
-          out += mark;
+          out += apart(out) + mark;
         }
       } else {
         const inlineRuns = cslRunsToInlines(cite.runs || [], { trimTrailingPeriod: cite.trimTrailingPeriod });
+        if (cite.takesSpace && runsInto(node.before || '')) out += ' ';
         out += renderInlinesHtml(inlineRuns, ctx, chapterFootnotes, false, inLink, deferredNotes);
       }
     } else if (node.type === 'citation') {
@@ -863,7 +881,7 @@ export async function exportManuscriptEpub(archiveDir, msId, options = {}) {
   const includeTitlePage = options.includeTitlePage !== false;
   const includeTocPage = options.includeTocPage !== false;
   const includeBibliography = options.includeBibliography !== false;
-  const citePlan = await prepareManuscriptCitations(archiveDir, ms, options);
+  const notesThrough = isShortEssay(ms), citePlan = await prepareManuscriptCitations(archiveDir, ms, { ...options, notesThrough });
   const citationStyle = citePlan.styleId;
   const coverStyle = options.coverStyle || 'classic';
   const publisher = typeof options.publisher === 'string' ? options.publisher.trim() : '';
@@ -1006,6 +1024,7 @@ export async function exportManuscriptEpub(archiveDir, msId, options = {}) {
       chapterCitations: chPlan ? chPlan.citationMap : null,
       pictures: shown,
       book,
+      notesBefore: notesThrough ? totalFootnotes : 0,
     });
     const h1Html = headingInlines
       ? renderInlinesHtml(headingInlines, ctx, chapterFootnotes, true)
@@ -1191,7 +1210,7 @@ ${spineXml}
   ];
 
   const buffer = buildZip(zipEntries);
-  const slug = slugify(ms.title, ms.id);
+  const slug = fileNameFor(ms.title, ms.id);
 
   return {
     filename: `${slug}.epub`,

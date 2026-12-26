@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -111,7 +112,7 @@ await runner.check('packaging: the third-party notices name every program, vendo
   for (const p of programs()) assert.ok(text.includes(p.name) && p.text.length > 200, `${p.name}: no notice`);
   for (const v of vendored()) assert.ok(text.includes(v.text), `ui/vendor/${v.name} missing`);
   const folders = (await fsp.readdir(path.join(APP_DIR, 'ui', 'fonts'), { withFileTypes: true })).filter((e) => e.isDirectory());
-  const faces = list.filter((p) => p.terms);
+  const faces = list.filter((p) => p.group === 'font');
   assert.equal(faces.length, folders.length);
   for (const f of faces) assert.ok(/copyright|©/i.test(f.notice) && text.includes(`\n${f.name} (${f.licence})`), `font ${f.name} has no notice`);
   assert.equal(starterBooks().length, 10);
@@ -194,8 +195,8 @@ await runner.check('packaging: after-pack.cjs strips unused Chromium locale pack
   }
 });
 
-await runner.check('packaging: a package without the right word vectors is not made', async () => {
-  const { default: afterPack, hasWordVectors } = require(path.join(APP_DIR, 'desktop', 'after-pack.cjs'));
+await runner.check('packaging: a package without the right word vectors and the right sentence model is not made', async () => {
+  const { default: afterPack, hasSentenceModel, hasWordVectors } = require(path.join(APP_DIR, 'desktop', 'after-pack.cjs'));
   const { packStaticVectorTable, parseStaticVectorTable } = await import('../server/vectors.mjs');
   const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'alex-afterpack-'));
   const table = packStaticVectorTable({ meta: { id: 'potion-base-8M' }, vocab: ['a', 'b'], vectorsF32: new Float32Array([1, 0, 0, 1]), rows: 2, dim: 2 });
@@ -211,6 +212,11 @@ await runner.check('packaging: a package without the right word vectors is not m
       await fsp.writeFile(file, table);
       await assert.rejects(afterPack(context), /prepare:vectors/, 'not the ones we ship');
       await hasWordVectors(context, parseStaticVectorTable(table).sha256);
+      const model = path.join(path.dirname(file), 'all-MiniLM-L6-v2.alxsen');
+      await assert.rejects(hasSentenceModel(context), /sentence model.*prepare:vectors/, 'no sentence model');
+      await fsp.writeFile(model, 'half a file');
+      await assert.rejects(hasSentenceModel(context), /sentence model.*prepare:vectors/, 'not the sentence model we ship');
+      await hasSentenceModel(context, crypto.createHash('sha256').update('half a file').digest('hex'));
     }
   } finally {
     await fsp.rm(tmp, { recursive: true, force: true });
@@ -292,9 +298,9 @@ await runner.check('packaging: macOS menu conventions and macos-desktop.yml work
   assert.ok(welcomePreload.includes('desktop-mac'), 'macOS setup preload must mark html.desktop-mac');
 
   const besideSrc = await fsp.readFile(path.join(APP_DIR, 'ui', 'studio', 'beside.js'), 'utf8');
-  const agentsSeeSrc = await fsp.readFile(path.join(APP_DIR, 'ui', 'js', 'places', 'agents-see.js'), 'utf8');
+  const agentsSrc = (await Promise.all(['agents-see.js', 'agents-own.js'].map((f) => fsp.readFile(path.join(APP_DIR, 'ui', 'js', 'places', f), 'utf8')))).join('\n');
   assert.ok(/key(Label|ed)\('Alt B'/.test(besideSrc), 'Studio beside close tooltip must format Alt B via keyLabel or keyed');
-  assert.ok(agentsSeeSrc.includes("keyLabel('Ctrl C')"), 'Agents copy toast must format Ctrl C via keyLabel');
+  assert.ok(!/Press (Ctrl|Alt)/.test(agentsSrc), 'Settings, Agents must name a key via keyLabel');
   for (const file of ['suggesting.js', 'quoting.js']) {
     const src = await fsp.readFile(path.join(APP_DIR, 'ui', 'desk', file), 'utf8');
     assert.ok(!/(?<!(keyLabel|keyed)\()'Alt |\(Alt /.test(src), `Desk ${file} must write Alt keys via keyLabel`);
@@ -396,7 +402,7 @@ async function buildTempPackagedApp(stageRoot) {
 
   // Stage app.asar contents without starter-library/ or devDependencies.
   await fsp.copyFile(path.join(APP_DIR, 'package.json'), path.join(asarSrc, 'package.json'));
-  for (const dir of ['desktop', 'server', 'ui']) {
+  for (const dir of ['desktop', 'server', 'guide', 'ui']) {
     await fsp.cp(path.join(APP_DIR, dir), path.join(asarSrc, dir), { recursive: true });
   }
   const runtimePkgs = await collectRuntimePackages(APP_DIR);
@@ -473,6 +479,8 @@ if (hasElectronAndAsar() && process.platform === 'win32') {
       // Empty Library opens on Ten classics loaded from resources/starter-library/.
       const actBtn = mainPage.locator('.lib-act');
       await actBtn.waitFor({ state: 'visible', timeout: 25000 });
+      await mainPage.keyboard.press('ArrowRight'); // the guide stands before the ten
+      await mainPage.waitForFunction(() => /^Add /.test(document.querySelector('.lib-act')?.ariaLabel || ''), null, { timeout: 10000 });
       assert.equal((await actBtn.textContent()).trim(), 'Add');
       await actBtn.click();
 
@@ -498,6 +506,12 @@ if (hasElectronAndAsar() && process.platform === 'win32') {
         { timeout: 30000, polling: 50 }
       );
 
+      // The guide lies inside app.asar: F1 puts it on the shelf and opens it, with its pictures.
+      await mainPage.keyboard.press('F1');
+      await mainPage.waitForFunction(() => /^#reader\/t-the-guide-/.test(location.hash) && document.querySelectorAll('.page.reader .blk').length > 2, null, { timeout: 30000, polling: 50 });
+      await mainPage.evaluate(() => { location.hash = '#reader/t-the-guide-1'; });
+      await mainPage.waitForFunction(() => [...document.querySelectorAll('.page.reader .plate img')].some((i) => i.complete && i.naturalWidth > 100), null, { timeout: 30000, polling: 50 });
+
       assert.deepEqual(failedHttp, [], `Unexpected HTTP errors in packaged app: ${failedHttp.join(', ')}`);
       assert.deepEqual(pageErrors, [], `Unexpected page errors in packaged app: ${pageErrors.join('; ')}`);
       await appInst.close();
@@ -507,6 +521,8 @@ if (hasElectronAndAsar() && process.platform === 'win32') {
       await fsp.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
     }
   });
+} else {
+  console.log('SKIP packaging live: needs Windows, Electron and the built app (windows-desktop.yml runs it)');
 }
 
 const failed = runner.finish();

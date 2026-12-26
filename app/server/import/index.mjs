@@ -4,11 +4,13 @@ import AdmZip from 'adm-zip';
 import { httpError, safeResolve } from './common.mjs';
 import { IMPORT_LIMITS } from '../import-guard.mjs';
 import { importEpubBuffer } from './epub.mjs';
+import { importMobiBuffer, isMobi } from './mobi.mjs';
 import { importDocxBuffer } from './docx.mjs';
 import { importMarkdownBuffer } from './markdown.mjs';
 import { importHtmlBuffer } from './html.mjs';
 import { importTextBuffer } from './text.mjs';
 import { importFolder } from './folder.mjs';
+import { READER_EXTENSIONS } from './readers.mjs';
 import {
   detectHighlightFormat,
   isHighlightFormat,
@@ -29,6 +31,10 @@ async function getOptionalPdfBufferImporter() {
 
 export const SUPPORTED_IMPORT_EXTENSIONS = [
   '.epub',
+  '.mobi',
+  '.azw3',
+  '.azw',
+  '.prc',
   '.pdf',
   '.docx',
   '.md',
@@ -39,10 +45,15 @@ export const SUPPORTED_IMPORT_EXTENSIONS = [
   '.txt',
   '.csv',
   '.sqlite',
+  ...READER_EXTENSIONS,
 ];
 
 const EXT_TO_FORMAT = {
   '.epub': 'epub',
+  '.mobi': 'mobi',
+  '.azw3': 'mobi',
+  '.azw': 'mobi',
+  '.prc': 'mobi',
   '.pdf': 'pdf',
   '.docx': 'docx',
   '.md': 'md',
@@ -55,6 +66,7 @@ const EXT_TO_FORMAT = {
 
 const FORMAT_IMPORTERS = {
   epub: importEpubBuffer,
+  mobi: importMobiBuffer,
   docx: importDocxBuffer,
   md: importMarkdownBuffer,
   html: importHtmlBuffer,
@@ -88,6 +100,7 @@ export function detectImportFormat(filename = '', buffer = null) {
   if (Buffer.isBuffer(buffer) && buffer.length >= 4) {
     // %PDF-
     if (buffer.subarray(0, 5).toString('ascii') === '%PDF-') return 'pdf';
+    if (isMobi(buffer)) return 'mobi';
     // PK zip magic (EPUB or DOCX)
     if (buffer[0] === 0x50 && buffer[1] === 0x4b && (buffer[2] === 0x03 || buffer[2] === 0x05)) {
       const zipFmt = sniffZipFormat(buffer);
@@ -168,8 +181,8 @@ export async function importBuffer(archiveDir, buffer, filename = 'book.epub', o
   if (!importer) {
     const hasPdf = Boolean(await getOptionalPdfBufferImporter());
     const supportedList = hasPdf
-      ? 'EPUB, PDF, Word, Markdown, HTML, or text'
-      : 'EPUB, Word, Markdown, HTML, or text';
+      ? 'EPUB, Kindle, PDF, Word, Markdown, HTML, or text'
+      : 'EPUB, Kindle, Word, Markdown, HTML, or text';
     throw httpError(400, `Unsupported file type. Try ${supportedList}.`);
   }
 

@@ -1,3 +1,4 @@
+import { wrote } from '../writers.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -8,6 +9,10 @@ import {
   safeResolve,
   slugify,
 } from '../fs-atomic.mjs';
+import { momentNumber } from '../given-ids.mjs';
+import { chapterFilesOf } from '../manuscripts/paths.mjs';
+import { chaptersIn, partsOf } from '../import/place-marks.mjs';
+import { passageNow, plainOf, wordsOfBook } from '../import/same-words.mjs';
 
 const ARCHIVE_LOCKS = new Map();
 
@@ -83,6 +88,7 @@ async function moveFileToTrash(archiveDir, targetPath, category) {
   const dest = safeResolve(trashDir, `${stamp}-${suffix}-${path.basename(targetPath)}`);
   for (let attempt = 0; attempt < 6; attempt++) {
     try {
+      wrote(targetPath);
       await fs.rename(targetPath, dest);
       return path.relative(path.resolve(archiveDir), dest).replaceAll('\\', '/');
     } catch (err) {
@@ -151,6 +157,10 @@ export async function loadSourceBlock(archiveDir, { workId, textId, blockId }) {
     return { exists: false, reason: `Work "${workId}" not found in archive.` };
   }
 
+  if (blockId && meta.moved?.[blockId] && blockId !== meta.moved[blockId]) { // it is in another chapter since the book was read in again
+    const now = meta.moved[blockId], there = await loadSourceBlock(archiveDir, { workId, textId: now.split(':')[0], blockId: now });
+    if (there.exists) return there;
+  }
   const textDir = safeResolve(bookDir, 'text');
   const files = (await safeReadDir(textDir))
     .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.json'))
@@ -281,6 +291,15 @@ export function parseSingleQuotationMarker(markerStr) {
   };
 }
 
+// A citation may name a chapter in quotation marks of its own: those are not the ones around the words.
+// Words of your own in quotation marks behind the quotation and its citation are not the quotation either.
+function unquoted(text) {
+  const s = text.replace(/\[[^[\]]*@[^[\]]*\]/g, (x) => x.replace(/[“”«»"]/g, ' '));
+  const behind = /[”»"]([^”»"]*)$/.exec(s)?.[1] || '';
+  const cited = [...s.matchAll(/[”»"][.,;:!?]?\s*\[[^[\]]*@[^[\]]*\]/g)].at(-1);
+  return cited && /[\p{L}\p{N}]/u.test(behind) && !/\[[^[\]]*@/.test(behind) ? s.slice(0, cited.index + 1) : s;
+}
+
 /**
  * Extract the last balanced quoted span (“...”, «...», or "...") from `segment`,
  * supporting nested inner curly quotes/guillemets, trailing citations, trailing prose, and line wraps.
@@ -334,6 +353,32 @@ function extractLastQuotedSpan(segment) {
 }
 
 /**
+ * Your own word on where a block quotation is from is no part of it: last lines like "— Thoreau" and "(Walden, 3)", or
+ * "(Walden, 3)" after the words. What stands before it, as further readings of the quotation.
+ */
+function withoutCredit(bqLines) {
+  const cite = /\s*\[[^\]]*@[^\]]*\][.,;:!?]?\s*$/;
+  const lines = [...bqLines];
+  const last = () => (lines.at(-1) ?? '').replace(cite, '').trim();
+  const readings = [];
+  const read = () => {
+    const words = lines.join('\n').replace(cite, '').trim();
+    for (const some of [words, words.replace(/\s*\([^()]*\)[.,;:]?$/, '').trim()]) {
+      readings.push(some);
+      if (/[”»"][.,;:!?]?$/.test(some)) readings.push(extractLastQuotedSpan(some));
+    }
+  };
+  while (lines.length > 1 && !last()) lines.pop();
+  read();
+  while (lines.length > 1 && /^(?:(?:[—–]|--)\s*\S|\([^()]*\)[.,;:]?$)/.test(last())) {
+    lines.pop();
+    while (lines.length > 1 && !last()) lines.pop();
+    read();
+  }
+  return readings;
+}
+
+/**
  * Find the start offset of the current paragraph (after the preceding blank line or previous marker).
  */
 function findParagraphStart(text, offset) {
@@ -371,7 +416,7 @@ export function parseQuotationMarkers(markdown) {
     const beforeOnLine = text.slice(lineStart, start);
 
     let extractedQuote = null;
-    let otherReadings = []; // in a blockquote: the quotation may also be the whole of it, or the words between quotation marks it ends with
+    let otherReadings = []; // in a blockquote: the quotation may also be the whole of it, the words between quotation marks it ends with, or what stands before your word on where it is from
     let placement = 'standalone';
 
     if (beforeOnLine.trimStart().startsWith('>')) {
@@ -407,13 +452,13 @@ export function parseQuotationMarkers(markdown) {
       const whole = bqLines.join('\n').replace(/\s*\[[^\]]*@[^\]]*\][.,;:!?]?\s*$/, '').trim();
       // Never its last line alone: what was written above the copied words stands in the quotation too.
       const between = /[”»"][.,;:!?]?$/.test(withoutTrailingCite) ? extractLastQuotedSpan(bqLines.join('\n')) : null;
-      otherReadings = [...new Set([whole, between])].filter((x) => x && x !== extractedQuote);
+      otherReadings = [whole, between, ...withoutCredit(bqLines)];
     } else if (beforeOnLine.trim()) {
       // Inline marker after text on the same line (may wrap across lines within the same paragraph)
       placement = 'inline';
       const paraStart = Math.max(prevMarkerEnd, findParagraphStart(text, lineStart));
       const paraSegment = text.slice(paraStart, start);
-      extractedQuote = extractLastQuotedSpan(paraSegment);
+      extractedQuote = extractLastQuotedSpan(unquoted(paraSegment));
     } else {
       // Marker is alone on its own line: must immediately follow a blockquote or quoted paragraph (no blank line!)
       placement = 'after-block';
@@ -441,16 +486,18 @@ export function parseQuotationMarkers(markdown) {
                 .join('\n')
                 .replace(/\s*\[[^\]]*@[^\]]*\]\s*$/, '')
                 .trim();
+              otherReadings = withoutCredit(bqLines);
             }
           } else {
             const paraStart = Math.max(prevMarkerEnd, findParagraphStart(text, prevLineStart));
             const paraSegment = text.slice(paraStart, prevLineEnd);
-            extractedQuote = extractLastQuotedSpan(paraSegment);
+            extractedQuote = extractLastQuotedSpan(unquoted(paraSegment));
           }
         }
       }
     }
 
+    otherReadings = [...new Set(otherReadings)].filter((x) => x && x !== extractedQuote);
     prevMarkerEnd = end;
     results.push({
       start,
@@ -502,7 +549,7 @@ async function nextQuotationId(archiveDir) {
     }
   }
 
-  let next = maxNum + 1;
+  let next = Math.max(maxNum + 1, Number(momentNumber())); // not the next one, which another computer would give too
   let candidate = `q-${String(next).padStart(3, '0')}`;
   while (seen.has(candidate.toLowerCase())) {
     next += 1;
@@ -706,6 +753,36 @@ export async function deleteQuotation(archiveDir, id) {
   });
 }
 
+/** What the books say, each read once for all the quotations looked at together. */
+export function shelfOf(archiveDir) {
+  const books = new Map();
+  const read = async (workId) => {
+    const dir = safeResolve(archiveDir, 'books', workId), meta = await safeReadJson(safeResolve(dir, 'meta.json')), chapters = await chaptersIn(safeResolve(dir, 'text')), parts = partsOf(chapters);
+    let all = null; return { blocks: new Map(parts.map((p) => [p.id, p])), moved: meta.data?.moved || {}, all: () => (all ||= wordsOfBook(parts)) };
+  };
+  return Object.assign((workId) => { if (!books.has(workId)) books.set(workId, read(workId)); return books.get(workId); }, { archiveDir });
+}
+
+/** Whether the marker still says what the record of it says. Changed by hand, it is taken at its word. */
+const samePlace = (ref, rec) => Boolean(rec?.quote) && ref.blockId === rec.blockId && (ref.start ?? null) === (rec.start ?? null) && ref.workId === rec.workId;
+
+/**
+ * Where the words of a quotation stand now. `quote` are those that were copied; without them only a paragraph that is not here
+ * any more is looked for, by what stands in the draft.
+ */
+async function standsNow(shelf, block, ref, rec, said) {
+  if (!ref.workId || !isSafeId(ref.workId) || !ref.blockId) return null;
+  const quote = samePlace(ref, rec) ? rec.quote : block.exists ? '' : said; if (!String(quote || '').trim()) return null;
+  if (block.exists && ref.start != null && block.blockId === ref.blockId && block.text.startsWith(quote, ref.start)) return null; // where it was
+  const p = passageNow({ block: ref.blockId, start: ref.start, quote }, await shelf(ref.workId)); if (!p || p.table) return { gone: true }; // of a table nothing is quoted
+  const there = await loadSourceBlock(shelf.archiveDir, { workId: ref.workId, textId: p.textId, blockId: p.target }); if (!there.exists) return { gone: true };
+  if (p.apart) return { ...p, block: { ...there, text: p.quote, whole: there.text }, start: 0, end: p.quote.length, at: p.start };
+  // The paragraphs of a printed note are further apart here.
+  const start = there.text.startsWith(p.quote, p.start) ? p.start : Math.max(0, there.text.indexOf(p.quote)); return { ...p, start, end: start + p.quote.length, block: there };
+}
+
+const GONE = 'These words are not in the book any more.';
+
 /**
  * Resolve a quotation id or `<!-- ax-quote ... -->` marker back to its live source passage in the Reader.
  */
@@ -713,25 +790,24 @@ export async function resolveQuotationTarget(archiveDir, idOrMarker) {
   const str = String(idOrMarker || '').trim();
   if (!str) throw httpError(400, 'Quotation id or marker is required.');
 
-  let ref = null;
+  let ref = null, rec = null;
   if (str.startsWith('<!--')) {
     ref = parseSingleQuotationMarker(str);
     if (!ref) throw httpError(400, 'Invalid quotation marker.');
-    if (ref.id && (!ref.workId || !ref.blockId)) {
-      const saved = await getQuotation(archiveDir, ref.id);
-      if (saved) ref = { ...saved, ...ref };
+    if (ref.id) {
+      const saved = await getQuotation(archiveDir, ref.id).catch(() => null);
+      if (saved) { rec = saved; ref = { ...saved, ...Object.fromEntries(Object.entries(ref).filter(([, v]) => v != null)) }; }
     }
   } else {
     const saved = await getQuotation(archiveDir, str);
     if (!saved) throw httpError(404, `Quotation "${str}" not found.`);
-    ref = saved;
+    ref = rec = saved;
   }
 
-  const block = await loadSourceBlock(archiveDir, {
-    workId: ref.workId,
-    textId: ref.textId,
-    blockId: ref.blockId,
-  });
+  let block = await loadSourceBlock(archiveDir, { workId: ref.workId, textId: ref.textId, blockId: ref.blockId });
+  const now = await standsNow(shelfOf(archiveDir), block, ref, rec, '');
+  if (now?.gone && block.exists) block = { exists: false, reason: GONE };
+  else if (now && !now.gone) { ref = { ...ref, start: now.at ?? now.start, end: now.apart ? now.block.whole.length : now.end }; block = now.apart ? { ...now.block, text: now.block.whole } : now.block; }
 
   const resolvedTextId = block.exists ? block.textId : ref.textId;
   const resolvedBlockId = block.exists ? block.blockId : ref.blockId;
@@ -826,40 +902,6 @@ function compareQuoteToBlock(actualQuote, blockText, recordedStart, recordedEnd,
   };
 }
 
-async function resolveManuscriptChapterFiles(msDir, meta) {
-  const mdFiles = (await safeReadDir(msDir))
-    .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.md'))
-    .map((d) => d.name)
-    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-
-  const byNum = new Map();
-  for (const f of mdFiles) {
-    const m = /^(\d+)(?:-(.*))?\.md$/i.exec(f);
-    if (m) {
-      const n = parseInt(m[1], 10);
-      if (!byNum.has(n)) byNum.set(n, f);
-    }
-  }
-
-  const chapters = [];
-  const used = new Set();
-  for (const ch of Array.isArray(meta?.chapters) ? meta.chapters : []) {
-    if (!ch || typeof ch !== 'object') continue;
-    const file = (ch.file && mdFiles.includes(ch.file)) ? ch.file : (ch.n != null ? byNum.get(Number(ch.n)) : null);
-    if (file) {
-      used.add(file);
-      chapters.push({ id: ch.id, n: ch.n, file });
-    }
-  }
-  for (const f of mdFiles) {
-    if (used.has(f)) continue;
-    const m = /^(\d+)/.exec(f);
-    const n = m ? parseInt(m[1], 10) : null;
-    chapters.push({ id: `${path.basename(msDir)}/${n != null ? String(n).padStart(2, '0') : f}`, n, file: f });
-  }
-  return chapters;
-}
-
 /**
  * Check quotations in Markdown (and/or saved quotation records / manuscript chapters) against their live sources.
  * Never falls back to a saved quotation record when checking a manuscript marker whose quote could not be extracted.
@@ -870,6 +912,7 @@ export async function verifyQuotations(
 ) {
   const results = [];
   const warnings = [];
+  const shelf = shelfOf(archiveDir);
 
   async function checkMarkerList(markers, locationMeta) {
     for (const marker of markers) {
@@ -889,19 +932,25 @@ export async function verifyQuotations(
         }
       }
 
-      const block = await loadSourceBlock(archiveDir, {
+      let block = await loadSourceBlock(archiveDir, {
         workId: ref.workId,
         textId: ref.textId,
         blockId: ref.blockId,
       });
+      const from = ref, now = await standsNow(shelf, block, ref, savedRecord, marker.extractedQuote);
+      if (now?.gone && block.exists) block = { exists: false, reason: GONE };
+      else if (now && !now.gone) {
+        ref = { ...ref, textId: now.textId, blockId: now.target, start: now.start, end: now.end };
+        block = now.block;
+      }
 
       if (!block.exists) {
         results.push({
           id: ref.id || null,
           status: 'source_missing',
           workId: ref.workId,
-          textId: ref.textId,
-          blockId: ref.blockId,
+          textId: from.textId,
+          blockId: from.blockId,
           page: ref.page || null,
           actual: marker.extractedQuote || '',
           expected: null,
@@ -947,6 +996,8 @@ export async function verifyQuotations(
           break;
         }
       }
+      if (now && cmp.status === 'changed' && !now.mended && plainOf(actualQuote) === plainOf(now.quote)) cmp = { status: 'whitespace_diff', expected: now.quote, reason: 'Quotation matches source only after normalizing whitespace or quotation marks.' }; // printed otherwise since
+      if (now) cmp = { ...cmp, shifted: cmp.status !== 'changed', foundStart: now.at ?? now.start, foundEnd: now.end + (now.at ?? 0) };
       results.push({
         id: ref.id || null,
         status: cmp.status,
@@ -978,7 +1029,7 @@ export async function verifyQuotations(
       const msDir = safeResolve(msRoot, msId);
       const metaRes = await safeReadJson(safeResolve(msDir, 'manuscript.json'));
       const meta = metaRes.ok ? metaRes.data : null;
-      const chapters = await resolveManuscriptChapterFiles(msDir, meta);
+      const chapters = (await chapterFilesOf(archiveDir, msId, meta)).filter((ch) => ch.file);
 
       for (const ch of chapters) {
         if (
@@ -1020,11 +1071,14 @@ export async function verifyQuotations(
         if (chapterId && rec.chapterId !== chapterId) continue;
         if (seenRecordIds.has(rec.id)) continue;
 
-        const block = await loadSourceBlock(archiveDir, {
+        let block = await loadSourceBlock(archiveDir, {
           workId: rec.workId,
           textId: rec.textId,
           blockId: rec.blockId,
         });
+        const now = await standsNow(shelf, block, rec, rec, '');
+        if (now?.gone && block.exists) block = { exists: false, reason: GONE };
+        else if (now && !now.gone) block = now.block;
         if (!block.exists) {
           results.push({
             id: rec.id,
@@ -1040,11 +1094,12 @@ export async function verifyQuotations(
           });
           continue;
         }
-        const cmp = compareQuoteToBlock(rec.quote, block.text, rec.start, rec.end);
+        const cmp = compareQuoteToBlock(rec.quote, block.text, now ? now.start : rec.start, now ? now.end : rec.end);
+        if (now && cmp.status === 'changed' && !now.mended) Object.assign(cmp, { status: 'whitespace_diff' }); // printed otherwise since
         results.push({
           id: rec.id,
           status: cmp.status,
-          shifted: Boolean(cmp.shifted),
+          shifted: Boolean(cmp.shifted || (now && cmp.status !== 'changed')),
           workId: block.workId,
           textId: block.textId,
           blockId: block.blockId,

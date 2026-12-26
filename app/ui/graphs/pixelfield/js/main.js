@@ -2,11 +2,18 @@
 import { Renderer, IDX } from './gl.js';
 import { createNoise3D } from '/ui/vendor/simplex-noise.js';
 import { createRest } from '../../rest.js';
+import { FIRST_YEAR } from '../../years.js';
 import { HOSTED } from '../../hosted.js';
+import { thread, writeKey } from '../../key.js';
+import { wornAs, facts, lettering, moments, hexOf } from '../../composed.js';
+import { fitName, ownName } from '../../title.js';
 import { yours } from '../../yours.js';
+import { createCame, EVER } from '../../came.js';
 import { page } from './yours.js';
+import { crossed, pieces, stepAside } from './aside.js';
 
 const mine = yours(window.ALEXANDRIA), A = mine.archive;   // the books are the blue field; your notes are the page in the middle (yours.js)
+let notesAt = null;   // where that page lies in the window
 const Q = new URLSearchParams(location.search);
 const EMBED = Q.get('embed') === '1' || HOSTED;
 if (EMBED) document.body.classList.add('embed');
@@ -54,18 +61,19 @@ const SPREAD = +(Q.get('spread') || defaultSpread), SX = SPREAD * +(Q.get('aspec
   for (let i = 0; i < N; i++) { const c = comm[i]; X[i] += gx[c] * (SX - 1); Y[i] += gy[c] * (SPREAD - 1); } }
 for (let e = 0; e < E; e++) { src[e] = T.edges[2 * e]; dst[e] = T.edges[2 * e + 1]; }
 
-// rank by weight (the order in which particles resolve out of the tone)
-const byW = Array.from({ length: N }, (_, i) => i).sort((a, b) => T.nodeWeight[b] - T.nodeWeight[a] || T.nodeDegree[b] - T.nodeDegree[a] || a - b);
+// the order in which particles resolve out of the tone: the books, then what is in them, each by weight
+const isBook = (i) => TYPES[T.nodeType[i]] === 'work', BOOKS = g.nodes.reduce((n, _, i) => n + isBook(i), 0);
+const byW = Array.from({ length: N }, (_, i) => i).sort((a, b) => isBook(b) - isBook(a) || T.nodeWeight[b] - T.nodeWeight[a] || T.nodeDegree[b] - T.nodeDegree[a] || a - b);
 const rank = new Float32Array(N); byW.forEach((i, k) => { rank[i] = k; });
 
-const attr = new Uint8Array(N * 4), TODAY = Date.parse(A.meta.today || new Date().toISOString().slice(0, 10));
+const attr = new Uint8Array(N * 4), TODAY = Date.parse(A.meta.today || new Date().toLocaleDateString('sv'));
 for (let i = 0; i < N; i++) {
   attr[4 * i] = T.nodeType[i]; attr[4 * i + 1] = T.nodeProvenance[i];
   attr[4 * i + 2] = Math.round(T.nodeWeight[i] * 255);
   // recency (blink) only where a true date exists: real items dated within 90 days of today
   let rc = 0; const ref = g.nodes[i].ref;
   if (ref) { const d = A.dateOf && A.dateOf(ref); if (d) { const days = (TODAY - Date.parse(d)) / 864e5; rc = days < 0 ? 0 : days <= 7 ? 3 : days <= 30 ? 2 : days <= 90 ? 1 : 0; } }
-  attr[4 * i + 3] = clamp(T.nodeYear[i] - 2011, 0, 15) | (ref ? 16 : 0) | (rc << 5);
+  attr[4 * i + 3] = clamp(T.nodeYear[i] - FIRST_YEAR, 0, 15) | (ref ? 16 : 0) | (rc << 5);
 }
 const eattr = new Uint8Array(E * 4), imp = new Float32Array(E), bridges = [], rest = [];
 for (let e = 0; e < E; e++) {
@@ -312,10 +320,16 @@ function splatCurrents() {
   AGG.flowArr = new Float32Array(pts); R.setFlow(AGG.flowArr);
 }
 function buildTraces(station) {
+  const made = traces(station, (p) => p.n, () => 1);
+  AGG.routeArr = made.routes; R.setRoutes(AGG.routeArr); AGG.termArr = made.terms; R.setTerms(AGG.termArr);
+}
+// how many bridges a pair has, and how much of its trace is laid (looking back, not all of either)
+function traces(station, count, laid) {
   // red traces: one orthogonal staircase per bridged pair, with its elbow at a hashed point along the way
   const rv = [];
   for (const p of AGG.red) {
-    const thick = p.n <= 2 ? 1 : 2, dir = p.fwd * 2 >= p.n ? 1 : 0;   // ants run the way most of its bridges point
+    const n = count(p); if (!n) continue;
+    const thick = n <= 2 ? 1 : 2, dir = p.fwd * 2 >= p.n ? 1 : 0;   // ants run the way most of its bridges point
     const hh = (n) => { const x = Math.sin((p.a * 31 + p.b * 17 + n * 7.3) * 12.9898) * 43758.5453; return x - Math.floor(x); };
     const f1 = 0.3 + 0.4 * hh(1), mx = p.ax + (p.bx - p.ax) * f1, my = p.ay + (p.by - p.ay) * f1;
     const knots = [[p.ax, p.ay], [mx, my], [p.bx, p.by]];
@@ -325,19 +339,18 @@ function buildTraces(station) {
       if (Math.abs(x1 - x0) >= Math.abs(y1 - y0)) { vs.push([x1, y0]); } else { vs.push([x0, y1]); }
       vs.push([x1, y1]);
     }
-    let arc = 0;
+    let arc = 0; const whole = vs.reduce((s, q, i) => s + (i ? Math.hypot(q[0] - vs[i - 1][0], q[1] - vs[i - 1][1]) : 0), 0), part = laid(p) * whole, from = dir ? 0 : whole - part, to = dir ? part : whole;
     for (let i = 0; i + 1 < vs.length; i++) {
       const [x0, y0] = vs[i], [x1, y1] = vs[i + 1], len = Math.hypot(x1 - x0, y1 - y0); if (len < 1e-6) continue;
-      const axis = Math.abs(x1 - x0) >= Math.abs(y1 - y0) ? 0 : 1, pk = thick + 4 * axis + 8 * dir + 16 * Math.min(p.n, 255);
-      rv.push(x0, y0, arc, pk, p.ax, p.ay, p.bx, p.by, x1, y1, arc + len, pk, p.ax, p.ay, p.bx, p.by); arc += len;
+      const axis = Math.abs(x1 - x0) >= Math.abs(y1 - y0) ? 0 : 1, pk = thick + 4 * axis + 8 * dir + 16 * Math.min(n, 255), a = clamp((from - arc) / len, 0, 1), b = clamp((to - arc) / len, 0, 1);
+      if (b > a) rv.push(x0 + (x1 - x0) * a, y0 + (y1 - y0) * a, arc + len * a, pk, p.ax, p.ay, p.bx, p.by, x0 + (x1 - x0) * b, y0 + (y1 - y0) * b, arc + len * b, pk, p.ax, p.ay, p.bx, p.by); arc += len;
     }
     p.verts = vs;
   }
-  AGG.routeArr = new Float32Array(rv); R.setRoutes(AGG.routeArr);
   // stations: a red square on each motif that sends or receives bridges; its side grows with the count
   const tv = [];
   for (let c = 0; c < C; c++) if (station[c]) tv.push(CL[c].x, CL[c].y, station[c] <= 6 ? 3 : 5, 4);
-  AGG.termArr = new Float32Array(tv); R.setTerms(AGG.termArr);
+  return { routes: new Float32Array(rv), terms: new Float32Array(tv) };
 }
 
 // ------------------------------------------------------------------ renderer
@@ -351,6 +364,31 @@ catch (err) {
   throw err;
 }
 R.setGraph({ N, E, attr, enodes: T.edges, eattr, order: rest, bridges });
+
+// ------------------------------------------------------------------ looking back (../../came.js)
+// The land, the currents and the red traces are printed again for the moment that is shown, twenty times a second while
+// it moves; the things and their lines are found by the card.
+const came = createCame(g, { wake: () => sched.wake() });
+const isThere = (i) => !came.on || came.there(i) >= 0.5;
+const past = { at: came.at, version: 0, flow: null, routes: null, printed: 0, first: new Float32Array(C).fill(-9) };
+const begun = (c) => (came.on ? clamp((came.at - past.first[c]) / 0.35, 0, 1) : 1);   // of a shape's title
+function lookBack(now) {
+  if (!state.loaded || AGG.gen || state.original || (!came.on && past.at === came.at)) return;
+  if (past.version !== came.version) {
+    past.version = came.version; R.setCame(came); past.first.fill(EVER);
+    for (let i = 0; i < N; i++) past.first[comm[i]] = Math.min(past.first[comm[i]], came.things[i]);
+    for (const p of [...AGG.pairs, ...AGG.red]) p.came = came.tieList(p.edges);
+  } else if (past.at === came.at && past.flow === AGG.flowArr && past.routes === AGG.routeArr) return;
+  if (came.on && past.at !== came.at && now - past.printed < 48) return;
+  past.printed = now; past.at = R.back = came.at; past.flow = AGG.flowArr; past.routes = AGG.routeArr;
+  if (!came.on) { R.setFlow(AGG.flowArr); R.setRoutes(AGG.routeArr); R.setTerms(AGG.termArr); R.computeField(bounds, FS1, FS2, false); return; }
+  for (const p of AGG.pairs) p.came ??= came.tieList(p.edges); for (const p of AGG.red) p.came ??= came.tieList(p.edges);
+  const flow = AGG.flowArr.slice(), each = AGG.pairs.length ? flow.length / AGG.pairs.length : 0;
+  AGG.pairs.forEach((p, k) => { const share = came.upTo(p.came) / p.n; if (share < 1) for (let q = k * each + 3, end = (k + 1) * each; q < end; q += 4) flow[q] *= share; });
+  const station = new Float32Array(C); for (const p of AGG.red) { const n = came.upTo(p.came); station[p.a] += n; station[p.b] += n; }
+  const made = traces(station, (p) => came.upTo(p.came), (p) => clamp((came.at - p.came[0]) / 0.7, 0, 1));
+  R.setFlow(flow); R.setRoutes(made.routes); R.setTerms(made.terms); R.computeField(bounds, FS1, FS2, false);
+}
 
 // ------------------------------------------------------------------ view state
 let Wc = innerWidth, Hc = innerHeight, dpr = Math.min(2, devicePixelRatio || 1);
@@ -386,15 +424,17 @@ function handleResize() {
 
 const cam = { x: 0, y: 0, logZ: 0, tLogZ: 0, vx: 0, vy: 0, anchor: null, drag: false, fly: null, keys: new Set() };
 let z0 = 1, home = { x: 0, y: 0, z: 1 };
+const foot = () => (HOSTED ? Math.min(64, Hc * 0.12) : 0);   // the app's line stands there, over the plate: nothing that is written lies under it
+let below = 0;   // how much of the foot the app says it covers
 const zoom = () => Math.exp(cam.logZ);
 function fit(snap) {
   const x0 = Math.min(world.fx0, world.mx0 ?? world.fx0), x1 = Math.max(world.fx1, world.mx1 ?? world.fx1);
   const y0 = Math.min(world.fy0, world.my0 ?? world.fy0), y1 = Math.max(world.fy1, world.my1 ?? world.fy1);
   const w = Math.max(1, x1 - x0), h = Math.max(1, y1 - y0);
   z0 = EMBED
-    ? Math.min((Wc - 20) / (w * 1.04), (Hc - 24) / (h * 1.06))
+    ? Math.min((Wc - 20) / (w * 1.04), (Hc - 24 - foot()) / (h * 1.06))
     : Math.min((Wc - 40) / (w * 1.04), (Hc - 52) / (h * 1.05));
-  home = { x: (x0 + x1) / 2 + (EMBED ? 0 : 8 / z0), y: (y0 + y1) / 2 - (EMBED ? 0 : 4 / z0), z: z0 };
+  home = { x: (x0 + x1) / 2 + (EMBED ? 0 : 8 / z0), y: (y0 + y1) / 2 - (EMBED ? 0 : 4 / z0) + foot() / 2 / z0, z: z0 };
   if (snap) { cam.x = home.x; cam.y = home.y; cam.logZ = cam.tLogZ = Math.log(z0); }
 }
 const ratio = () => zoom() / z0;
@@ -415,7 +455,7 @@ const Pdev = (P) => Math.max(1, Math.round(P * dpr));
 function semantics(r, P) {
   const L2 = Math.log2(Math.max(r, 1e-3));
   const fieldW = Math.max(0.24, 1 - smooth(0.85, 3.2, L2));
-  const showCount = N === 0 ? 0 : (N <= 34 ? N : clamp(Math.round(34 * Math.pow(2, Math.max(0, L2 - 0.15) * Math.log2(N / 34) / 2.1)), 34, N));
+  const showCount = N === 0 ? 0 : (N <= 34 ? N : clamp(Math.round(34 * Math.pow(2, Math.max(0, L2 - 0.15) * Math.log2(N / 34) / 2.1)), P <= 2 ? Math.max(34, BOOKS) : 34, N));   // one step nearer, no book is missing
   const edgeCount = P === 1 ? Math.round(rest.length * Math.pow(smooth(1.7, 2.9, L2), 1.05)) : 0;   // single edges belong to the finest grain only; at 1:2 a hub would print as a starburst
   let sizeMin = 1, sizeK = 1.6;
   if (P === 2) { sizeMin = 1; sizeK = 3.1; }
@@ -434,12 +474,13 @@ function semantics(r, P) {
   return { fieldW, showCount, edgeCount, bridgeCount, maxLen, sizeMin, sizeK, titleFade: 1 - smooth(2.25, 2.62, L2), L2, flowW, routes, flowCell, routeMinN, routeCull };
 }
 function sizeOf(i, sem, focusOn) {
-  const f = focus[i] / 255, focused = focusOn && f > 0.6;
-  if (rank[i] >= sem.showCount && !focused) return 0;
-  let s = sem.sizeMin + 2 * Math.floor((attr[4 * i + 2] / 255) * sem.sizeK);
+  const f = focus[i] / 255, focused = focusOn && f > 0.6, fresh = came.on ? came.isNew(i) : 0;
+  if (!isThere(i) || (rank[i] >= sem.showCount && !focused && fresh < 0.4)) return 0;
+  let s = sem.sizeMin + 2 * Math.floor((attr[4 * i + 2] / 255) * sem.sizeK) + 2 * Math.floor(fresh * 1.9);
   if (focusOn && f < 0.3) s = 1;
   if (focused) s = Math.max(s, 3);
-  return Math.min(s, 13);
+  // In a composition what you have chosen shows by its filling whose it is: about as large on the glass at 1:1, 1:2 and from afar.
+  return made && focusOn && f > 0.99 ? Math.max(s, sem.sizeMin > 1 ? 17 : sem.sizeK > 3 ? 11 : 7) : Math.min(s, 13);
 }
 function viewFor(P) {
   const pd = Pdev(P), z = zoom(), scale = (z * dpr) / pd;
@@ -472,7 +513,7 @@ function syncFocus() {
     focusNode = -1; focusRel = null; focus.fill(60); focus[src[linkEdge]] = focus[dst[linkEdge]] = 255; focusEdgeList = [linkEdge];
   } else if (selected >= 0 || (!hasAlone() && hover >= 0 && (shownP <= 2 || state.fromNode != null))) {
     const i = selected >= 0 ? selected : hover; focusNode = i; focus.fill(60); focusRel = relationsOf(i);
-    for (const [j] of focusRel.all) focus[j] = 200; focus[i] = 255; focusEdgeList = focusRel.drawn.map((p) => p[1]);
+    for (const [j] of focusRel.all) focus[j] = 200; focus[i] = i === selected ? 255 : 250; focusEdgeList = focusRel.drawn.map((p) => p[1]);
   } else if (litSet) {
     focusNode = -1; focusRel = null; focus.fill(60); for (const j of litSet) focus[j] = 220; focusEdgeList = [];
   } else { focusNode = -1; focusRel = null; focus.fill(128); focusEdgeList = []; }
@@ -483,7 +524,7 @@ function setFocusNode(i) { if (hasAlone() || i !== focusNode) syncFocus(); }
 
 // ------------------------------------------------------------------ dust (decoration)
 const noise = createNoise3D(mulberry(SEED * 7919));
-const DUSTN = Math.round(clamp(Wc * Hc / 2200, 500, 1600));
+const DUSTN = Math.round(clamp(Wc * Hc / 2200, 500, 1600)) * (N ? 1 : 6);   // with no book yet it is all there is, and lies in clouds
 const dust = new Float32Array(DUSTN * 3), drand = mulberry(4242);
 // dust gathers in slow clouds (a low-frequency noise mask) so the sea has weather, not dirt
 function respawn(k, t = 0) {
@@ -492,7 +533,7 @@ function respawn(k, t = 0) {
   for (let tries = 0; tries < 12; tries++) {
     x = cam.x + (drand() * 2 - 1) * hw; y = cam.y + (drand() * 2 - 1) * hh;
     const m = noise(x / 520, y / 520, 50 + t * 0.006) * 0.75 + noise(x / 170, y / 170, 90) * 0.25;
-    if (m > 0.18 + drand() * 0.35) break;
+    if (m > (N ? 0.18 : 0.44) + drand() * (N ? 0.35 : 0.16)) break;
   }
   dust[3 * k] = x; dust[3 * k + 1] = y; dust[3 * k + 2] = drand();
 }
@@ -525,20 +566,59 @@ function stepDust(t, dt) {
 // ------------------------------------------------------------------ overlay: pixel type at buffer resolution
 const ov = $('#ov'), octx = ov.getContext('2d');
 const bmpCache = new Map();
-function pal() { return (!state.original && ARR.st.ink) || PALETTES[palI]; }
+function pal() { return made || (!state.original && ARR.st.ink) || PALETTES[palI]; }
+/* What an agent composed (../../composed.js), worn instead of the inks: the palette all names are printed in. */
+let made = null, wears = 0;
+async function wear(composition) {
+  const c = composition && wornAs('pixelfield', composition);
+  let look = null, lines = null;
+  if (c) {
+    const spots = [-1.4, -0.9, -0.45, 0, 0.45, 0.9, 1.4].flatMap((x) => [-0.8, -0.4, 0, 0.4, 0.8].map((y) => [x, y]));
+    const plate = (land) => moments(c.parts.plate, REDUCED).flatMap((time) => spots.map(([x, y], k) => c.parts.plate.value('colour', { x, y, wx: x, wy: y, time, land, shore: 0, dither: (k * 0.618) % 1, printed: +(land > (k * 0.618) % 1), age: 0.5, ties: 0.5, read: 0.5, crowd: 0.5, group: k % 9, yours: 0, book: 1, agent: 0, one: (k * 0.37) % 1 })));
+    const l = lettering(plate(0));
+    const dim = l.dark ? [0.62, 0.6, 0.55] : [0.07, 0.06, 0.06];
+    const tie = (strength, agent) => [...(c.parts.ties?.value('colour', { strength, agent }) || dim), c.parts.ties?.value('seen', { strength, agent }) ?? 0.8];
+    const ties = [tie(0.3, 0), tie(0.3, 1), tie(1, 0)], middle = (list) => hexOf([0, 1, 2].map((q) => list.reduce((s, v) => s + v[q], 0) / list.length)), readable = (light) => hexOf(light.map((v) => (l.dark ? Math.max(v, 0.3) : Math.min(v, 0.16))));
+    look = { id: 'made' + ++wears, name: c.title, note: '', paper: l.halo, ink: l.ink, field: middle(plate(0.7)), agent: readable(ties[1]), red: readable(ties[2]), dust: l.soft, dark: l.dark };
+    lines = { ties: new Float32Array(ties.flat()), yours: l.dark ? [1, 1, 1] : [0, 0, 0] };
+  }
+  if (!await R.wear(c, c && facts(g, A.works, { kept: c.groups }))) return false;
+  made = look; if (c) Object.assign(R.made, lines);
+  applyPalette(); return true;
+}
+// The letters each face has, as far as ui/fonts/fonts.css gives them out (of Departure Mono not the Greek ones). A name with any other is set in one that has them, whole, large enough to be read without greys.
+const HAS = {
+  '"Tiny5"': /^[ -~\u00a0-\u0182\u0218-\u021b\u1e00-\u1e95\u1e9e\u2013\u2014\u2018-\u201a\u201c-\u201e\u2020\u2022\u2026\u2032\u2033\u2039\u203a\u20ac\u2122\u2191\u2193]*$/,
+  '"Departure Mono"': /^[ -~\u00a0-\u017f\u0218-\u021b\u0400-\u045f\u0490\u0491\u1e80-\u1e85\u1e9e\u2010\u2013-\u2015\u2018-\u201a\u201c-\u201e\u2020-\u2022\u2026\u2030\u2032\u2033\u2039\u203a\u20ac\u2116\u2122\u2190-\u2193]*$/,
+  '"Redaction 35", "Redaction"': /^[ -~\u00a0-\u00ff\u0131\u0152\u0153\u2013\u2014\u2018-\u201a\u201c-\u201e\u2022\u2026\u2039\u203a\u20ac\u2122]*$/,
+};
+const nameOf = (c) => fitName(c.name, 48);   // a name longer than the sheet is wide would find no place on it
+/** In capitals, if a pixel face has them: elsewhere they are not the custom, or cost a word its accents. */
+const caps = (text) => (HAS[LABEL_FONT].test(text) || HAS['"Tiny5"'].test(text) ? text.toUpperCase() : text);
+/** The small capitals of the coarse grains, printed two or three pixels to one; what they lack is printed one to one. */
+function coarse(text, mode, col) {
+  const big = Wc >= 2100 ? 3 : 2, b = makeBitmap(caps(text), '"Tiny5"', 8, mode, col);
+  return { ...b, sc: b.other ? 1 : big };
+}
 function makeBitmap(text, font, px, mode /* 'halo' | 'halo2' | 'tab' | 'plate' */, color, weight = 400) {
   const p = pal();
   const key = `${text}|${font}|${px}|${mode}|${color}|${p.id}|${weight}`;
   let b = bmpCache.get(key); if (b) return b;
+  const other = !HAS[font].test(text = text.normalize('NFC'));
+  if (other) {
+    if (font === TITLE_FONT) font = '"Literata", serif';
+    else { px = font === LABEL_FONT ? Math.round(px * 1.45) : Wc >= 2100 ? 24 : 16; font = 'sans-serif'; }
+  }
   const m = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
   m.font = `${weight} ${px}px ${font}`;
-  const w = Math.ceil(m.measureText(text).width) + 6, h = Math.ceil(px * 1.5) + 4;
+  // Departure Mono is drawn for 11 pixels: at the 13 and 15 of a large window its strokes lie between two, and are taken when fainter
+  const dark = other || (font === LABEL_FONT && px !== 11) ? 110 : 170, w = Math.ceil(m.measureText(text).width) + 6, h = Math.ceil(px * (other ? 2 : 1.5)) + 4, base = Math.round(px * (other ? 1.3 : 1.08)) + 1;
   m.canvas.width = w; m.canvas.height = h;
   m.font = `${weight} ${px}px ${font}`; m.fillStyle = '#000'; m.textBaseline = 'alphabetic';
-  m.fillText(text, 3, Math.round(px * 1.08) + 1);
+  m.fillText(text, 3, base);
   const src = m.getImageData(0, 0, w, h).data, mask = new Uint8Array(w * h);
   let minY = h, maxY = 0, minX = w, maxX = 0;
-  for (let i = 0; i < w * h; i++) if (src[4 * i + 3] >= 170) { mask[i] = 1; const yy = (i / w) | 0, xx = i % w; minY = Math.min(minY, yy); maxY = Math.max(maxY, yy); minX = Math.min(minX, xx); maxX = Math.max(maxX, xx); }
+  for (let i = 0; i < w * h; i++) if (src[4 * i + 3] >= dark) { mask[i] = 1; const yy = (i / w) | 0, xx = i % w; minY = Math.min(minY, yy); maxY = Math.max(maxY, yy); minX = Math.min(minX, xx); maxX = Math.max(maxX, xx); }
   if (maxY < minY) { minY = 0; maxY = 0; minX = 0; maxX = 0; }
   const ink = hexRgb(color || p.ink), paper = hexRgb(p.paper);
   if (mode === 'plate') {
@@ -554,13 +634,13 @@ function makeBitmap(text, font, px, mode /* 'halo' | 'halo2' | 'tab' | 'plate' *
       d[k] = c[0]; d[k + 1] = c[1]; d[k + 2] = c[2]; d[k + 3] = 255;
     }
     o.putImageData(img, 0, 0);
-    b = { c: out, w: ow, h: oh, baseline: Math.round(px * 1.08) + 1 - minY + padY };
+    b = { c: out, w: ow, h: oh, baseline: base - minY + padY, other };
     bmpCache.set(key, b);
     if (bmpCache.size > 1600) bmpCache.delete(bmpCache.keys().next().value);
     return b;
   }
   const pad = mode === 'tab' || mode === 'halo2' ? 2 : 1;
-  const x0 = Math.max(0, minX - pad), x1 = Math.min(w - 1, maxX + pad), y0 = Math.max(0, (mode === 'tab' ? Math.round(px * 0.1) : minY) - pad), y1 = Math.min(h - 1, (mode === 'tab' ? Math.round(px * 1.12) + 1 : maxY) + pad);
+  const x0 = Math.max(0, minX - pad), x1 = Math.min(w - 1, maxX + pad), y0 = Math.max(0, (mode === 'tab' && !other ? Math.round(px * 0.1) : minY) - pad), y1 = Math.min(h - 1, (mode === 'tab' && !other ? Math.round(px * 1.12) + 1 : maxY) + pad);
   const ow = x1 - x0 + 1, oh = y1 - y0 + 1;
   const out = document.createElement('canvas'); out.width = ow; out.height = oh;
   const o = out.getContext('2d'), img = o.createImageData(ow, oh), d = img.data;
@@ -570,13 +650,13 @@ function makeBitmap(text, font, px, mode /* 'halo' | 'halo2' | 'tab' | 'plate' *
     if (mask[i]) c = ink;
     else if (mode === 'tab') c = paper;
     else { // halo: 1-px dilation in paper (halo2: 2 px)
-      const hr = mode === 'halo2' ? 2 : 1;
+      const hr = mode === 'halo2' ? 2 : mode === 'bare' ? 0 : 1;
       for (let a = -hr; a <= hr && !c; a++) for (let bb = -hr; bb <= hr; bb++) { const X2 = sx + a, Y2 = sy + bb; if (X2 >= 0 && Y2 >= 0 && X2 < w && Y2 < h && mask[Y2 * w + X2]) { c = paper; break; } }
     }
     if (c) { d[k] = c[0]; d[k + 1] = c[1]; d[k + 2] = c[2]; d[k + 3] = 255; }
   }
   o.putImageData(img, 0, 0);
-  b = { c: out, w: ow, h: oh, baseline: Math.round(px * 1.08) + 1 - y0 };
+  b = { c: out, w: ow, h: oh, baseline: other ? (oh >> 1) + 4 : base - y0, other };   // what else has no capitals to go by stands in the middle
   bmpCache.set(key, b);
   if (bmpCache.size > 1600) bmpCache.delete(bmpCache.keys().next().value);
   return b;
@@ -602,23 +682,58 @@ function drawFaded(b, x, y, f, v, k = 1, sc = 1) {
 const TITLE_FONT = '"Redaction 35", "Redaction"';
 const LABEL_FONT = '"Departure Mono"';
 let shownLabels = new Set(), lastDeclutter = 0, labelPlan = [];
-function traceOverlap(q, v, sem) {
-  if (!sem || !(sem.routes > 0) || arrQuiet() || selected >= 0 || !AGG.red || !AGG.red.length) return 0;
-  const minN = sem.routeMinN || 2, pad = v.P >= 4 ? 1 : 2;
-  const rx0 = q[0] - pad, ry0 = q[1] - pad, rx1 = q[2] + pad, ry1 = q[3] + pad;
-  let hits = 0;
-  for (const p of AGG.red) {
-    if (p.n < minN || !p.verts || p.verts.length < 2) continue;
-    for (let i = 0; i + 1 < p.verts.length; i++) {
-      const [ax, ay] = toBuf(v, p.verts[i][0], p.verts[i][1]);
-      const [bx, by] = toBuf(v, p.verts[i + 1][0], p.verts[i + 1][1]);
-      const lx0 = Math.min(ax, bx), lx1 = Math.max(ax, bx);
-      const ly0 = Math.min(ay, by), ly1 = Math.max(ay, by);
-      if (lx1 >= rx0 && lx0 <= rx1 && ly1 >= ry0 && ly0 <= ry1) hits++;
+let red = null;   // the red traces of this picture, once something is laid on it
+const redOn = (v, sem) => (red ??= !sem || !(sem.routes > 0) || arrQuiet() || !AGG.red ? new Float64Array(0) : pieces(AGG.red, sem.routeMinN || 2, v.w, v.h, ([x, y]) => toBuf(v, x, y)));
+const redNear = (v) => (v.P >= 4 ? 1 : 2);
+const traceOverlap = (q, v, sem) => (selected >= 0 ? 0 : crossed(redOn(v, sem), q, redNear(v)));
+// Where land is, as the shader draws it, so that a title can step off its own shore: the density on a coarse grid, made once for a
+// layout, and from it how much land there is above and to the left of each place, so that any box is asked with four numbers.
+let shore = { of: -1 }, stepped = { of: '', to: [] };
+function landAt(sem) {
+  if (shore.of !== R.fields) {
+    const wide = FS2 / 2, m = Math.ceil(bounds[2] / wide) + 2, D = new Float32Array(m * m), reach = 6;
+    for (let i = 0; i < N; i++) {
+      const gx = (X[i] - bounds[0]) / wide, gy = (Y[i] - bounds[1]) / wide, amp = 0.55 + attr[4 * i + 2] / 255;
+      for (let y = Math.max(0, Math.ceil(gy - reach)); y <= Math.min(m - 1, gy + reach); y++) {
+        for (let x = Math.max(0, Math.ceil(gx - reach)); x <= Math.min(m - 1, gx + reach); x++) {
+          const d2 = ((x - gx) ** 2 + (y - gy) ** 2) * wide * wide;
+          D[y * m + x] += amp * (FG2 * Math.exp(-d2 / (2 * FS2 * FS2)) + (d2 < 9 * FS1 * FS1 ? FG1 * Math.exp(-d2 / (2 * FS1 * FS1)) : 0));
+        }
+      }
     }
+    // and the roads between the books: how much of them is at each half step of that grid (splatCurrents)
+    const cell = wide / 2, side = (m - 1) * 2, E = new Float32Array(side * side), F = (state.original && AGG.base?.flow) || AGG.flowArr || [];
+    for (let i = 0; i < F.length; i += 12) {   // every third print is close enough
+      const gx = (F[i] - bounds[0]) / cell, gy = (F[i + 1] - bounds[1]) / cell, sig = F[i + 2] / cell, amp = 3 * F[i + 3], far = 2.5 * sig;
+      for (let y = Math.max(0, Math.ceil(gy - far)); y <= Math.min(side - 1, gy + far); y++) {
+        for (let x = Math.max(0, Math.ceil(gx - far)); x <= Math.min(side - 1, gx + far); x++) E[y * side + x] += amp * Math.exp(-((x - gx) ** 2 + (y - gy) ** 2) / (2 * sig * sig));
+      }
+    }
+    shore = { of: R.fields, D, E, m, cell, side, tone: 0, sum: null, strong: -1, ways: null };
   }
-  return hits;
+  const L = shore, tone = Math.max(0.025, Math.floor((0.07 / Math.max(0.071, sem.fieldW)) * 40) / 40);   // the first tone the shader prints, in steps
+  if (tone !== L.tone) {
+    const { D, m, side } = L, far = -Math.log(1 - Math.min(0.99, tone)), sum = new Int32Array((side + 1) * (side + 1));
+    for (let y = 0; y < side; y++) for (let x = 0, row = 0; x < side; x++) {
+      const i = (y >> 1) * m + (x >> 1), dx = x & 1, dy = y & 1;
+      if ((D[i] + D[i + dx] + D[i + dy * m] + D[i + dx + dy * m]) / 4 > far) row++;
+      sum[(y + 1) * (side + 1) + x + 1] = sum[y * (side + 1) + x + 1] + row;
+    }
+    L.tone = tone; L.sum = sum;
+  }
+  const strong = arrQuiet() ? 0 : Math.round(sem.flowW * 20) / 20, gain = flowGain();
+  if (strong !== L.strong || gain !== L.gain) {
+    const { E, side } = L, ways = new Float64Array((side + 1) * (side + 1));
+    for (let y = 0; y < side; y++) for (let x = 0, row = 0; x < side; x++) {
+      const t = (1 - Math.exp(-E[y * side + x] * gain)) * strong;
+      if (t > 0.1) row += t;   // the shader prints squares from here on, as large as the tone
+      ways[(y + 1) * (side + 1) + x + 1] = ways[y * (side + 1) + x + 1] + row;
+    }
+    L.strong = strong; L.gain = gain; L.ways = ways;
+  }
+  return L;
 }
+const flowGain = () => FGF * (Wc > 1800 ? 0.56 : 0.72);
 function drawOverlay(v, sem, now) {
   // Overlay canvas runs at 1 CSS pixel per overlay pixel (K = v.P) regardless of dpr so title sizes
   // scale predictably with the viewport at both --scale 1 and --scale 2 while keeping crisp 1-bit pixel type.
@@ -628,6 +743,7 @@ function drawOverlay(v, sem, now) {
   octx.setTransform(1, 0, 0, 1, 0, 0); octx.imageSmoothingEnabled = false;
   octx.clearRect(0, 0, ov.width, ov.height);
   octx.setTransform(K, 0, 0, K, 0, 0);
+  red = null;
   if (!state.loaded) return;
   const occ = [];
   // the chrome is part of the sheet: type never runs underneath it (including the 1:1 reading glass)
@@ -641,10 +757,12 @@ function drawOverlay(v, sem, now) {
     if (f.x > 1) occ.push([0, 0, f.x * s, v.h]); if (f.x + f.w < Wc - 1) occ.push([(f.x + f.w) * s, 0, v.w, v.h]);
     if (f.y > 1) occ.push([0, 0, v.w, f.y * s]); if (f.y + f.h < Hc - 1) occ.push([0, (f.y + f.h) * s, v.w, v.h]);
   }
+  if (below) occ.push([0, v.h - below * dpr / v.pd, v.w, v.h]);   // the app's line lies over the sheet there
+  const own = notesAt?.(); if (own) occ.push(own.map((n) => n * dpr / v.pd)); // the page of your notes
   const hit = (r, list = occ) => list.some((o) => r[0] < o[2] && r[2] > o[0] && r[1] < o[3] && r[3] > o[1]);
   const letterOcc = [];
   const placedMotifs = new Set(), placedMotifNames = new Set();
-  state.titleHits = [];
+  state.titleHits = []; state.atEdge = [];
   const sortActive = !state.original && (!!ARR.st.sort || !!(ARR.anim && ARR.anim.isSort));
   // Identify primary motif(s) targeted by an arrangement so the subject's large title ALWAYS stays placed first
   const agentSubjects = new Set();
@@ -723,13 +841,13 @@ function drawOverlay(v, sem, now) {
     const labelPx = Wc >= 2200 ? 15 : (Wc >= 1850 ? 13 : 11);
     const minorBmp = (c) => {
       if (v.P >= 4) {
-        const sc = Wc >= 2100 ? 3 : 2;
-        const b = makeBitmap(c.name.toUpperCase(), '"Tiny5"', 8, 'tab');
-        return { ...b, k: K, sc, w: Math.ceil((b.w * sc) / K), h: Math.ceil((b.h * sc) / K) };
+        const b = coarse(nameOf(c), 'tab');
+        return { ...b, k: K, w: Math.ceil((b.w * b.sc) / K), h: Math.ceil((b.h * b.sc) / K) };
       }
-      const b = makeBitmap(c.name.toUpperCase(), LABEL_FONT, labelPx, 'tab');
+      const b = makeBitmap(caps(nameOf(c)), LABEL_FONT, labelPx, 'tab');
       return { ...b, k: K, sc: 1, w: Math.ceil(b.w / K), h: Math.ceil(b.h / K) };
     };
+    const laid = [];
     order.forEach((c) => {
       const [bx, by] = toBuf(v, c.x, c.y), rr = Math.max(v.P >= 4 ? 5.5 : 8, c.core * v.scale * coreK);
       if (bx < -v.w * 0.3 || by < -v.h * 0.3 || bx > v.w * 1.3 || by > v.h * 1.3) return;
@@ -742,7 +860,7 @@ function drawOverlay(v, sem, now) {
         const sizes = [...new Set([cssPx, Math.max(22, Math.round(cssPx * 0.9))])];
         for (const px of sizes) {
           options.push(() => {
-            const b = makeBitmap(c.name, TITLE_FONT, px, 'plate', null, 700);
+            const b = makeBitmap(nameOf(c), TITLE_FONT, px, 'plate', null, 700);
             return { ...b, k: K, sc: 1, w: Math.ceil(b.w / K), h: Math.ceil(b.h / K), tag: 'T' + px };
           });
         }
@@ -750,7 +868,7 @@ function drawOverlay(v, sem, now) {
       options.push(() => ({ ...minorBmp(c), tag: 'm' }));
       let placed = null;
       const tryOne = (b, ci, relax = false) => {
-        const list = cands(rr, b.w, b.h);
+        const list = (b.places ||= cands(rr, b.w, b.h));
         if (ci >= list.length) return null;
         const [ox, oy] = list[ci];
         const x = Math.round(bx + ox - b.w / 2), y = Math.round(by + oy - b.h / 2), q = [x, y, x + b.w, y + b.h];
@@ -806,10 +924,21 @@ function drawOverlay(v, sem, now) {
       if (!placed) { c.lastPlace = null; return; }
       c.lastPlace = { tag: placed.b.tag, ci: placed.ci };
       placedMotifs.add(c.k); placedMotifNames.add(c.name.trim().toLowerCase());
-      occ.push(placed.q); letterOcc.push(placed.q);
-      state.titleHits.push({ c: c.k, x0: placed.q[0], y0: placed.q[1], x1: placed.q[2], y1: placed.q[3] });
+      occ.push(placed.q); letterOcc.push(placed.q); laid.push({ c, placed, bx, by, rr });
+    });
+    // Once all have their place, a title that lies on land or across a road steps straight off it to free paper, or else to the nearest there is around
+    // its shape. No other title moves, and it never comes nearer to the middle of another shape than to its own.
+    const land = ARR.anim ? null : landAt(sem), settled = land ? [v.P, v.scale, v.cx, v.cy, land.tone, land.strong, land.gain, R.fields, ...occ].join(' ') : '';   // the same sheet has the same answer
+    const cell = (mid, half, from) => (n) => clamp(Math.round((mid + (n - half) / v.scale - from) / land.cell), 0, land.side);
+    if (settled !== stepped.of) stepped = { of: settled, to: !land ? [] : stepAside(laid.map(({ c, placed: { q }, bx, by }) => ({ of: c.k, q, x: bx, y: by })), {
+      sheet: { wide: v.w, high: v.h, atX: cell(v.cx, v.hx, bounds[0]), atY: cell(v.cy, v.hy, bounds[1]) }, land, taken: occ, cores, centers,
+      reach: CL.map((c) => Math.max(c.r * 1.12, c.core * 1.55, 28) * v.scale), red: redOn(v, sem), pad: redNear(v), beside: 120 / bufToCss(v, 1),   // of the window’s pixels, not of the drawing’s
+    }) };
+    stepped.to.forEach((to, i) => { if (to) to.forEach((n, k) => { laid[i].placed.q[k] = n; }); });
+    for (const [i, { c, placed, bx, by, rr }] of laid.entries()) {
+      if (begun(c.k) > 0.5) state.titleHits.push({ c: c.k, x0: placed.q[0], y0: placed.q[1], x1: placed.q[2], y1: placed.q[3], stepped: !!stepped.to[i] });
       const b = placed.b, x = placed.q[0], y = placed.q[1];
-      const tf = sem.titleFade;
+      const tf = sem.titleFade * begun(c.k); if (tf < 0.03) continue;
       // Quiet 1-px leader tick when an outer-ring title sits clear of its motif core
       if (placed.ci >= 12 && b.tag[0] === 'T' && tf > 0.4) {
         const qx = clamp(bx, x, x + b.w), qy = clamp(by, y, y + b.h);
@@ -826,13 +955,14 @@ function drawOverlay(v, sem, now) {
         drawFaded({ ...b, w: b.c.width, h: b.c.height }, Math.round(x * K), Math.round(y * K), tf, v, K, b.sc || 1);
         octx.setTransform(K, 0, 0, K, 0, 0);
       } else drawFaded(b, x, y, tf, v);
-    });
+    }
   } else if (v.P === 1 && !sortActive && !state.ambient && !hasAlone()) {
     // At 1:1 grain, anchor a quiet motif header so the reader always knows which continent they are inside
-    const ctxC = selected >= 0 ? comm[selected] : nearestCluster(cam.x, cam.y);
-    if (ctxC >= 0) {
+    // (The app's card says it of what you chose, and by the book it is in: the shape may be named after another.)
+    const ctxC = selected < 0 ? nearestCluster(cam.x, cam.y) : HOSTED ? -1 : comm[selected];
+    if (ctxC >= 0 && begun(ctxC) > 0.5) {
       const hdrPx = Math.max(22, Math.round(Math.min(Wc, Hc) * 0.028));
-      const b = makeBitmap(CL[ctxC].name, TITLE_FONT, hdrPx, 'plate', null, 700);
+      const b = makeBitmap(nameOf(CL[ctxC]), TITLE_FONT, hdrPx, 'plate', null, 700);
       const cxH = lastFree ? (lastFree.x + lastFree.w / 2) * dpr / v.pd : v.w / 2;
       const hx = Math.round(clamp(cxH - b.w / 2, 10, v.w - b.w - 10));
       const hy = EMBED ? 12 : 30;
@@ -847,26 +977,31 @@ function drawOverlay(v, sem, now) {
   for (const r of layoutFigures(v, occ, sem)) { occ.push(r); letterOcc.push(r); }
   // the off-sheet index: drawn relations whose far end is off the sheet are named at the margin, grouped by motif
   if (focusNode >= 0 && focusRel && !state.ambient) {
-    const [fx, fy] = toBuf(v, X[focusNode], Y[focusNode]);
+    const [fx, fy] = toBuf(v, X[focusNode], Y[focusNode]), s = dpr / v.pd, f = lastFree || { x: 0, y: 0, w: Wc, h: Hc };
+    const m = 14, x0 = (f.x + m) * s, y0 = (f.y + m) * s, x1 = (f.x + f.w - m) * s, y1 = (f.y + f.h - m) * s;   // the margin of what the app leaves free
     const gm = new Map();
     for (const [j] of focusRel.drawn) {
       const [jx, jy] = toBuf(v, X[j], Y[j]);
-      if (jx >= 0 && jy >= 0 && jx < v.w && jy < v.h) continue;
+      if (jx >= f.x * s && jy >= f.y * s && jx < (f.x + f.w) * s && jy < (f.y + f.h) * s) continue;
       const o = gm.get(comm[j]) || { n: 0, x: 0, y: 0 }; o.n++; o.x += jx; o.y += jy; gm.set(comm[j], o);
     }
     for (const [c, o] of [...gm.entries()].sort((a, b) => b[1].n - a[1].n).slice(0, 10)) {
       const tx = o.x / o.n, ty = o.y / o.n, dx = tx - fx, dy = ty - fy;
-      const m = 6, tX = dx > 0 ? (v.w - m - fx) / dx : dx < 0 ? (m - fx) / dx : Infinity, tY = dy > 0 ? (v.h - m - fy) / dy : dy < 0 ? (m - fy) / dy : Infinity;
+      const tX = dx > 0 ? (x1 - fx) / dx : dx < 0 ? (x0 - fx) / dx : Infinity, tY = dy > 0 ? (y1 - fy) / dy : dy < 0 ? (y0 - fy) / dy : Infinity;
       const t = Math.min(tX, tY); if (!isFinite(t) || t <= 0) continue;
       const ex = fx + dx * t, ey = fy + dy * t;
-      const sc = v.P >= 4 ? (Wc >= 2100 ? 3 : 2) : 1;
       const offPx = Wc >= 2200 ? 15 : (Wc >= 1850 ? 13 : 11);
-      const rawB = v.P >= 4 ? makeBitmap(`${CL[c].name.toUpperCase()} ${o.n}`, '"Tiny5"', 8, 'tab', pal().ink) : makeBitmap(`${CL[c].name.toUpperCase()} ${o.n}`, LABEL_FONT, offPx, 'tab', pal().ink);
+      const said = `${nameOf(CL[c])} ${o.n}`, rawB = v.P >= 4 ? coarse(said, 'tab', pal().ink) : makeBitmap(caps(said), LABEL_FONT, offPx, 'tab', pal().ink), sc = rawB.sc || 1;
       const bw = Math.ceil((rawB.w * sc) / K), bh = Math.ceil((rawB.h * sc) / K);
-      let x = Math.round(clamp(ex - bw / 2, 4, v.w - bw - 4)), y = Math.round(clamp(ey - bh / 2, 4, v.h - bh - 4));
-      const q = [x - 1, y - 1, x + bw + 1, y + bh + 1];
-      if (hit(q)) continue;
-      occ.push(q); letterOcc.push(q);
+      if (bw > x1 - x0) continue;
+      const px = clamp(ex - bw / 2, x0, x1 - bw), py = clamp(ey - bh / 2, y0, y1 - bh), page = own?.map((n) => n * dpr / v.pd);
+      // beside the page of your notes, where it would lie on that
+      const places = [[px, py], ...(page ? [[page[0] - bw - 2, py], [page[2] + 2, py], [px, page[1] - bh - 2], [px, page[3] + 2]] : [])];
+      const q = places.filter(([a, b]) => a >= x0 && b >= y0 && a + bw <= x1 && b + bh <= y1).map(([a, b]) => [Math.round(a), Math.round(b)])
+        .map(([a, b]) => [a - 1, b - 1, a + bw + 1, b + bh + 1]).find((r) => !hit(r));
+      if (!q) continue;
+      const x = q[0] + 1, y = q[1] + 1;
+      occ.push(q); letterOcc.push(q); state.atEdge.push(q);
       if (K > 1) {
         octx.setTransform(1, 0, 0, 1, 0, 0);
         octx.drawImage(rawB.c, 0, 0, rawB.w, rawB.h, Math.round(x * K), Math.round(y * K), rawB.w * sc, rawB.h * sc);
@@ -888,9 +1023,9 @@ function drawOverlay(v, sem, now) {
     const isDupMotif = (i) => {
       if (i === focusNode || i === hover || linkEdge >= 0 || (litSet && litSet.has(i))) return false;
       if (placedMotifs.has(comm[i]) && T.nodeType[i] === 7) return true;
-      return placedMotifNames.has(shortLabel(i, focusNode).trim().toLowerCase());
+      return placedMotifNames.has(nameThere(i).trim().toLowerCase());
     };
-    const max = state.ambient ? (v.P === 2 ? 8 : 12) : (v.P === 2 ? 20 : 32);
+    const max = state.ambient ? (v.P === 2 ? 8 : 12) : (v.P === 2 ? clamp(Math.round(Wc * Hc / 32000), 20, 48) : 32);
     const labelPos = (bx, by, s, b, side, marked = false) => {
       const gap = (s >> 1) + (marked ? (v.P >= 4 ? 6 : 9) : (v.P >= 4 ? 4 : 3));
       const midY = K > 1 ? Math.round(by - b.h / 2) : Math.round(by - 0.5 - b.baseline + 4);
@@ -924,13 +1059,13 @@ function drawOverlay(v, sem, now) {
       const seen = new Set();
       for (const i of want) {
         if (seen.has(i) || plan.length >= cap) continue; seen.add(i);
-        if (isDupMotif(i)) continue;
+        if (isDupMotif(i) || (v.P === 2 && !focOn && plan.length >= 20 && !isBook(i))) continue;   // the last places are for books
         const s = sizeOf(i, sem, focOn); if (!s) continue;
         if (focOn && focus[i] < 150 && i !== hover) continue;
         const [bx, by] = toBuf(v, X[i], Y[i]);
         if (bx < -20 || by < -10 || bx > v.w + 10 || by > v.h + 10) continue;
-        const text = shortLabel(i, focusNode);
-        const tk = text.trim().toLowerCase();
+        const whole = g.nodes[i].label || g.nodes[i].id, text = hasAlone() ? fitName(whole, linkEdge >= 0 ? 54 : 44) : nameThere(i);   // the names of the islands are gone then
+        const tk = `${comm[i]} ${whole.trim().toLowerCase()}`;
         if (usedTexts.has(tk) && linkEdge < 0) continue;
         const nodePx = Wc >= 2200 ? 15 : (Wc >= 1850 ? 13 : 11);
         const rawB = makeBitmap(text, LABEL_FONT, nodePx, 'tab', (T.nodeType[i] === 9) ? pal().red : null);
@@ -967,6 +1102,21 @@ function drawOverlay(v, sem, now) {
     }
   } else { shownLabels.clear(); labelPlan = []; }
   drawArrangement(v, K, letterOcc);
+  nameLand(v, K, placedMotifNames, letterOcc);
+}
+/** From afar few names have room: the land under your hand says its own, in paper on ink, and over everything else. */
+function nameLand(v, K, written, letters) {
+  const far = v.P >= 4, at = state.land || (far && hover >= 0 && selected < 0 && !hasAlone() && !sortedOut() ? { i: hover, name: g.nodes[hover].label || g.nodes[hover].id, x: X[hover], y: Y[hover] } : null);
+  state.named = null;
+  if (!at || state.ambient || cam.drag || written.has(at.name.trim().toLowerCase()) || shownLabels.has(at.i)) return;
+  const b = txt(v, fitName(at.name, 54), pal().paper, 'bare'), [bx, by] = toBuf(v, at.x, at.y), px = far ? 2 : 4, w = b.w + 2 * px, h = b.h + 2 * px, off = far ? 5 : 12;
+  const places = [[bx - w / 2, by - off - h], [bx - w / 2, by + off], [bx + off, by - h / 2], [bx - off - w, by - h / 2]]
+    .map(([x, y]) => [Math.round(clamp(x, 2, Math.max(2, v.w - w - 2))), Math.round(clamp(y, 2, Math.max(2, v.h - h - 2 - foot() * dpr / v.pd)))]);
+  const lies = ([x, y]) => letters.reduce((n, o) => n + (x < o[2] && x + w > o[0] && y < o[3] && y + h > o[1]), 0) + 9 * (Math.abs(bx - x - w / 2) < w / 2 + 3 && Math.abs(by - y - h / 2) < h / 2 + 3);
+  const [x, y] = places.reduce((a, q) => (lies(q) < lies(a) ? q : a));
+  octx.fillStyle = pal().ink; octx.fillRect(x, y, w, h);
+  drawTxt(b, x + px, y + px, K);
+  state.named = { name: at.name, box: [x, y, x + w, y + h] };
 }
 function shortLabel(i, ctxNode = -1) {
   let s = g.nodes[i].label || g.nodes[i].id;
@@ -978,21 +1128,10 @@ function shortLabel(i, ctxNode = -1) {
       if (rest.length > 0) s = rest;
     }
   }
-  if (s.length > 38) {
-    const sep = s.lastIndexOf(' · ');
-    if (sep > 6 && sep < s.length - 3) {
-      const loc = s.slice(sep + 3).trim();
-      if (loc.length <= 24) {
-        const avail = Math.max(8, 34 - loc.length);
-        let head = s.slice(0, Math.min(sep, avail)).replace(/\s+\S*$/, '');
-        if (head.length < 6) head = s.slice(0, Math.min(sep, avail));
-        return `${head}… · ${loc}`;
-      }
-    }
-    s = s.slice(0, 36).replace(/\s+\S*$/, '') + '…';
-  }
-  return s;
+  return fitName(s, 38);
 }
+/** In its own shape, where the book has been named. */
+const nameThere = (i) => fitName(ownName(g.nodes[i].label || g.nodes[i].id, CL[comm[i]].name), 38);
 
 // ------------------------------------------------------------------ DOM dissolves (12 fps, Bayer order)
 let TILES = [];
@@ -1013,6 +1152,7 @@ let REDUCED = reducedMQ.matches;
 if (reducedMQ.addEventListener) reducedMQ.addEventListener('change', (e) => { REDUCED = e.matches; });
 function develop(el, show, ms = 420, done) {
   clearInterval(el._dev);
+  el.style.pointerEvents = show ? '' : 'none';   // it is closed from the first moment, though it can be seen for a while
   if (!state.deco || REDUCED) { el.hidden = !show; el.style.maskImage = el.style.webkitMaskImage = ''; done && done(); return; }
   el.hidden = false;
   const frames = Math.max(2, Math.round(ms / 1000 * 12)); let k = 0;
@@ -1157,9 +1297,10 @@ function pickNode(sx, sy) {
   }
   return best;
 }
+const booksOf = Array.from({ length: C }, () => []); for (let i = 0; i < N; i++) if (isBook(i)) booksOf[comm[i]].push(i);
 function clusterAt(sx, sy) {
   const [wx, wy] = toWorld(sx, sy); let best = -1, bd = Infinity;
-  for (const c of CL) { const d = Math.hypot(wx - c.x, wy - c.y) / Math.max(c.r, c.core || 20, 20); if (d < 1.15 && d < bd) { bd = d; best = c.k; } }
+  for (const c of CL) { const d = Math.hypot(wx - c.x, wy - c.y) / Math.max(c.r, c.core || 20, 20); if (d < 1.15 && d < bd && begun(c.k) > 0.5) { bd = d; best = c.k; } }
   return best;
 }
 function titleAt(sx, sy) {
@@ -1170,6 +1311,16 @@ function titleAt(sx, sy) {
   }
   return -1;
 }
+/** What the land under the pointer is: the book of it that is nearest, or the shape itself where there is none; null out at sea. */
+function landUnder(sx, sy) {
+  if (titleAt(sx, sy) >= 0) return null;
+  const [wx, wy] = toWorld(sx, sy); let i = -1, bd = 12 / zoom();
+  for (const all of booksOf) for (const k of all) { const d = Math.hypot(X[k] - wx, Y[k] - wy); if (d < bd && isThere(k)) { bd = d; i = k; } }   // one you point at, though it lies outside its shape
+  const c = i < 0 ? clusterAt(sx, sy) : comm[i]; if (c < 0) return null;
+  if (i < 0) bd = Infinity;
+  if (i < 0) for (const k of booksOf[c]) { const d = Math.hypot(X[k] - wx, Y[k] - wy); if (d < bd && isThere(k)) { bd = d; i = k; } }
+  return { i, name: i < 0 ? CL[c].name : g.nodes[i].label || CL[c].name, x: i < 0 ? CL[c].x : X[i], y: i < 0 ? CL[c].y : Y[i] };
+}
 function isAwayFromHome() {
   if (!state.loaded || ARR.st.sort || ARR.pressShifted) return false;
   return ratio() > 1.25 || Math.hypot(cam.x - home.x, cam.y - home.y) > 90 || selected >= 0;
@@ -1178,8 +1329,13 @@ function isAwayFromHome() {
 // ------------------------------------------------------------------ interaction
 let down = null, lastMove = 0, hoverT = 0, pendingHover = -1, lastWheelAt = 0;
 const wheelGesture = { tLast: 0, startLvl: 1 };
+// Whoever turns the wheel here is here: the keys come along, unless they are at work in the app, as in Find.
+function takeKeys() {
+  if (!app || document.hasFocus()) return;
+  try { const at = window.parent.document.activeElement; if (!at || at === window.parent.document.body || at.id === 'main') window.focus(); } catch {}
+}
 canvas.addEventListener('wheel', (e) => {
-  e.preventDefault(); exitAmbient();
+  e.preventDefault(); exitAmbient(); takeKeys();
   cam.fly = null; cam.brought = false;
   const now = performance.now();
   lastWheelAt = now;
@@ -1203,6 +1359,7 @@ canvas.addEventListener('wheel', (e) => {
   }
 }, { passive: false });
 canvas.addEventListener('pointerdown', (e) => {
+  if (e.button) return;   // the first button takes hold, and no other
   exitAmbient(); cam.fly = null;
   down = { x: e.clientX, y: e.clientY, t: performance.now(), moved: false };
   cam.drag = true; cam.vx = cam.vy = 0; cam.anchor = null; cam.tLogZ = cam.logZ;
@@ -1210,6 +1367,7 @@ canvas.addEventListener('pointerdown', (e) => {
 });
 canvas.addEventListener('pointermove', (e) => {
   if (state.ambient && performance.now() - state.ambientSince > 1500 && (Math.abs(e.movementX) + Math.abs(e.movementY) > 2)) exitAmbient();
+  if (down && !(e.buttons & 1)) letGo();   // it was let go of where nobody could tell us
   if (down) {
     if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) { down.moved = true; cam.brought = false; }
     if (down.moved) {
@@ -1225,13 +1383,16 @@ canvas.addEventListener('pointermove', (e) => {
   lastMove = performance.now();
 });
 canvas.addEventListener('pointerup', (e) => {
+  if (e.button) return;
   cam.drag = false;
   if (down && !down.moved) click(e.clientX, e.clientY);
   if (down && down.moved && performance.now() - lastMove > 60) { cam.vx = cam.vy = 0; }
   down = null;
 });
-canvas.addEventListener('pointercancel', () => { cam.drag = false; down = null; cam.vx = cam.vy = 0; });
-addEventListener('blur', () => { cam.drag = false; down = null; cam.keys.clear(); state.loupe = false; });
+// A drag that is taken away (another window comes to the front, the system wants the finger) ends where it is.
+const letGo = () => { cam.drag = false; down = null; cam.vx = cam.vy = 0; cam.keys.clear(); };
+canvas.addEventListener('pointercancel', letGo);
+addEventListener('blur', () => { letGo(); state.loupe = false; });
 canvas.addEventListener('pointerleave', () => { state.pointer = null; state.loupe = false; });
 canvas.addEventListener('dblclick', (e) => { if (mine.opened(e.clientX, e.clientY)) return; const i = pickNode(e.clientX, e.clientY); if (i >= 0) { if (app) app.opened(i); else { select(i); openPage(i); } } });
 function click(sx, sy) {
@@ -1242,6 +1403,7 @@ function click(sx, sy) {
     if (mine.held || selected >= 0 || linkEdge >= 0 || pickLink(sx, sy) >= 0) { app.pressed(-1, sx, sy); return; }
     const tc = titleAt(sx, sy); if (tc >= 0 && ratio() < 2.2) { flyCluster(tc); return; }
     const c = clusterAt(sx, sy); if (c >= 0 && ratio() < 2.2) { flyCluster(c); return; }
+    if (c < 0 && ratio() > 1.25 && ratio() < 2.6) resetView();   // pressing land brings you there; pressing the sea around it takes you back
     return;
   }
   const tc = titleAt(sx, sy);
@@ -1327,6 +1489,8 @@ addEventListener('keydown', (e) => {
     case 'c': case 'C': cyclePalette(); break;
   }
 });
+// In the app, Escape lets go of what you chose (hosted.js); with nothing chosen it takes you back to the whole sheet. The app's own come first.
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && app && !mine.held && linkEdge < 0 && isAwayFromHome() && selected < 0 && !e.target.closest?.('#legend')) { cam.brought = false; resetView(); } });
 addEventListener('keyup', (e) => {
   cam.keys.delete(e.key); cam.keys.delete(e.key.toLowerCase());
   if (e.key === 'Shift') state.loupe = false;
@@ -1357,7 +1521,6 @@ function toggleDeco() {
   state.deco = !state.deco;
   if (!state.deco) state.dustHLUntil = performance.now() + 1100;   // the leaving dust is shown once, in red, so you see what was ornament
   $('#decoState').textContent = state.deco ? 'ON' : 'OFF';
-  const db = $('#legend [data-leg="deco"]'); if (db) db.textContent = `DECORATION: ${state.deco ? 'ON' : 'OFF'}`;
   document.body.classList.toggle('nodeco', !state.deco);
   flash(state.deco ? 'DECORATION ON' : 'DECORATION OFF — DUST LEAVES IN RED; ONLY DATA REMAINS');
 }
@@ -1367,11 +1530,16 @@ function cyclePalette() {
   applyPalette(old);
   flash(`INK ${pal().name} — ${pal().note}`);
 }
+/** Day or night outside: the other plate is printed over this one. What is chosen, open or arranged stays, and so does an agent's ink. */
+function turnPlate(night) {
+  const old = palCols(pal());
+  palI = PALETTES.findIndex((p) => p.id === (night ? 'night' : 'proof'));
+  applyPalette(old);
+}
 function applyPalette(old) {
   const p = pal(), r = document.documentElement.style;
   r.setProperty('--paper', p.paper); r.setProperty('--ink', p.ink); r.setProperty('--field', p.field); r.setProperty('--red', p.red); r.setProperty('--agent', p.agent);
   document.body.classList.toggle('dark', p.dark); document.body.classList.toggle('cyan', p.id === 'cyan');
-  const ib = $('#legend [data-leg="ink"]'); if (ib) ib.textContent = `INK: ${p.name}`;
   bmpCache.clear(); labelPlan = []; lastDeclutter = 0;
   if (old && state.deco && !REDUCED) { state.palOld = old; state.wipeT = performance.now(); }
   else state.palOld = null;
@@ -1615,13 +1783,22 @@ function toggleLegend(force) {
   develop($('#legend'), state.legend, 320);
 }
 $('#helpBtn').addEventListener('click', () => toggleLegend());
-$('#legend').addEventListener('click', (e) => {
-  if (e.target.closest('[data-close="legend"]')) { toggleLegend(); return; }
-  const act = e.target.closest('[data-leg]'); if (!act) return;
-  if (act.dataset.leg === 'ink') cyclePalette();
-  else if (act.dataset.leg === 'deco') toggleDeco();
-  else if (act.dataset.leg === 'ambient') { toggleLegend(false); toggleAmbient(); }
-});
+$('#legend').addEventListener('click', (e) => { if (e.target.closest('.shut')) toggleLegend(false); });
+{
+  const sign = (m, w = 66) => `<canvas data-m="${m}" width="${w}" height="21"></canvas>`;
+  // its ties go by what they are, and only those that are there are named
+  const between = (e) => comm[src[e]] !== comm[dst[e]], across = bridges.some(between), is = (kind) => g.edges.some((e) => e.kind === kind), named = (there, ...row) => (there ? [row] : []);
+  writeKey(mine.whole || g, {
+    name: 'Pixelfield', notes: sign('lines'), strand: thread('var(--ink)', 'var(--paper)'),
+    things: [[sign('tone'), 'more things, denser'], ...named(across, sign('station'), 'discoveries in a book')],
+    thing: (t) => sign(`g${TYPES.indexOf(t)}_${t === 'discovery' ? 3 : t === 'hypothesis' ? 2 : 1}`, 27),
+    hand: (p) => sign('g0_' + PROVS.indexOf(p), 27),
+    ties: [
+      ...named(g.edges.some((_, e) => between(e)), sign('current'), 'many ties together'), ...named(across, sign('trace'), 'discoveries between books'),
+      ...named(g.edges.some((e) => !['inferred', 'bridges'].includes(e.kind)), sign('solid'), 'yours or a book’s'), ...named(is('inferred'), sign('inf'), 'supposed by an agent'), ...named(is('bridges'), sign('bridge'), 'one discovery'),
+    ],
+  });
+}
 function drawLegend() {
   const p = pal(), S = 3;
   document.querySelectorAll('#legend canvas[data-m]').forEach((cv) => {
@@ -1631,14 +1808,12 @@ function drawLegend() {
     const ord = [0, 4, 2, 6, 1, 5, 3, 7];
     if (m === 'solid') for (let k = 2; k < w - 2; k++) px(k, Math.round(h / 2 + (k - w / 2) * 0.18), p.ink);
     if (m === 'inf') for (let k = 2; k < w - 2; k++) { if ((ord[k & 7] + 0.5) / 8 <= 0.45) px(k, Math.round(h / 2 - (k - w / 2) * 0.18), p.agent); }
-    if (m === 'inf9') for (let k = 2; k < w - 2; k++) { if ((ord[k & 7] + 0.5) / 8 <= 0.9) px(k, Math.round(h / 2 - (k - w / 2) * 0.18), p.agent); }
     if (m === 'bridge') for (let k = 2; k < w - 2; k++) if (((k % 6) + 6) % 6 < 4) px(k, Math.round(h / 2 + (k - w / 2) * 0.1), p.red);
     if (m === 'tone') { const L = [0, 1 / 16, 1 / 8, 1 / 4, 1 / 2, 3 / 4, 1]; for (let yy = 0; yy < h; yy++) for (let xx = 0; xx < w; xx++) { const t = L[Math.min(6, Math.floor(xx / w * 7))]; if ((BAYER8[yy & 7][xx & 7] + 0.5) / 64 < t) px(xx, yy, p.field); } }
     if (m === 'current') { for (let cx = 0; cx < w; cx += 4) for (let cy = 0; cy < h; cy += 4) { const t = Math.exp(-((cy + 2 - h / 2) ** 2) / 18) * (0.35 + 0.65 * cx / w); const sd = Math.round(Math.sqrt(t) * 4); const o = (4 - sd) >> 1; for (let yy = 0; yy < sd; yy++) for (let xx = 0; xx < sd; xx++) if (cx + o + xx < w && cy + o + yy < h) px(cx + o + xx, cy + o + yy, p.field); } }
+    if (m === 'lines') [[1, [7, 5, 4]], [3, [4, 9, 3]], [5, [8, 4]]].forEach(([yy, runs]) => { let xx = 2; for (const run of runs) { for (let k = 0; k < run; k++) px(xx + k, yy, p.ink); xx += run + 1; } });   // your notes: a line for each
     if (m === 'trace') { const y1 = 4, y2 = h - 4, xm = 11; for (let k = 2; k <= xm; k++) if (k % 12 < 10) px(k, y1, p.red); for (let yy = y1; yy <= y2; yy++) px(xm, yy, p.red); for (let k = xm; k < w - 2; k++) if (k % 12 < 10) { px(k, y2, p.red); px(k, y2 - 1, p.red); } }
     if (m === 'station') { for (const [cx2, sd] of [[5, 3], [14, 5]]) for (let yy = 0; yy < sd; yy++) for (let xx = 0; xx < sd; xx++) px(cx2 + xx, Math.floor(h / 2 - sd / 2) + yy, p.red); }
-    if (m === 'gen') { for (const [cx2, gen] of [[5, 0], [15, 1]]) for (let yy = -2; yy <= 2; yy++) for (let xx = -2; xx <= 2; xx++) if (!gen || ((xx + yy) & 1) === 0) px(cx2 + xx, Math.floor(h / 2) + yy, p.ink); }
-    if (m === 'dust') { const r = mulberry(3); for (let k = 0; k < 14; k++) px(Math.floor(r() * w), Math.floor(r() * h), p.dust); }
     if (m.startsWith('g')) { // glyph sample: g<type>_<prov>
       const [t, pv] = m.slice(1).split('_').map(Number), r = 3, cx = Math.floor(w / 2), cy = Math.floor(h / 2);
       for (let yy = -r; yy <= r; yy++) for (let xx = -r; xx <= r; xx++) {
@@ -1844,7 +2019,7 @@ function frame(now, dt, wind) {
     }
   }
 
-  stepArrangement(now);
+  stepArrangement(now); lookBack(now);
   // camera, ambient
   if (state.ambient) ambientTick(now);
   const moving = updateCamera(dt, now); state.camMoving = moving;
@@ -1882,9 +2057,11 @@ function frame(now, dt, wind) {
     if (h !== pendingHover) { pendingHover = h; hoverT = now; }
     if (now - hoverT > 70 && h !== hover) { hover = h; if (selected < 0 && !hasAlone()) syncFocus(); }
     const clickable = h >= 0 || (app && pickLink(state.pointer[0], state.pointer[1]) >= 0) || (ratio() < 2.2 && (titleAt(state.pointer[0], state.pointer[1]) >= 0 || clusterAt(state.pointer[0], state.pointer[1]) >= 0));
+    state.land = h < 0 && hover < 0 && selected < 0 && !hasAlone() && !sortedOut() && ratio() < 2.2 ? landUnder(state.pointer[0], state.pointer[1]) : null;
     const cur = clickable ? 'pointer' : 'crosshair';
     if (cur !== lastCursor) { lastCursor = cur; canvas.style.cursor = cur; }
-  } else if (!state.pointer && hover >= 0 && state.fromNode == null) { hover = -1; if (selected < 0 && !hasAlone()) syncFocus(); }
+  } else state.land = null;
+  if (!state.pointer && hover >= 0 && state.fromNode == null) { hover = -1; if (selected < 0 && !hasAlone()) syncFocus(); }
   if (selected < 0 && !hasAlone() && focusNode >= 0 && shownP > 2 && state.fromNode == null) syncFocus();
 
   // decoration clock (12 fps steps)
@@ -1899,11 +2076,12 @@ function frame(now, dt, wind) {
   const marks = [];
   if (state.loaded) {
     if (hover >= 0 && hover !== selected && !hasAlone()) { const s = sizeOf(hover, sem, focusOn) || 1; const [bx, by] = toBuf(v, X[hover], Y[hover]); marks.push({ x: bx, y: by, size: s + 6 + ((s + 6) % 2 ? 0 : 1), idx: IDX.INK }); }
+    else if (state.land?.i >= 0) { const [bx, by] = toBuf(v, state.land.x, state.land.y); marks.push({ x: bx, y: by, size: (sizeOf(state.land.i, sem, focusOn) || 1) + 6, idx: IDX.INK }); }
     const mNodes = linkEdge >= 0 ? [src[linkEdge], dst[linkEdge]] : (selected >= 0 ? [selected] : []);
     for (const ni of mNodes) { const s = sizeOf(ni, sem, focusOn) || 1; const [bx, by] = toBuf(v, X[ni], Y[ni]); const sz = s + (v.P >= 4 ? 6 : 12); marks.push({ x: bx, y: by, size: sz % 2 ? sz : sz + 1, idx: IDX.RED }); }
   }
-  const flowGF = FGF * (Wc > 1800 ? 0.56 : 0.72);
-  const common = { time: wind > 0 ? decoTime : 0 /* at rest the blink of what is recent stands on */, tick, deco: N > 0 && state.deco, focusOn, fieldW: sem.fieldW, showCount: state.loaded ? sem.showCount : 0,
+  const flowGF = flowGain();
+  const common = { time: wind > 0 ? decoTime : 0 /* at rest the blink of what is recent stands on */, clock: Math.floor(decoTime * 12) / 12, still: REDUCED, tick, deco: state.deco, focusOn, fieldW: sem.fieldW, showCount: state.loaded ? sem.showCount : 0,
     maxLen: sem.maxLen * dpr / Pdev(shownP), edgeCount: state.loaded ? sem.edgeCount : 0, bridgeCount: state.loaded ? sem.bridgeCount : 0, sizeMin: sem.sizeMin, sizeK: sem.sizeK, g1: FG1, g2: FG2, coast: true, marks,
     flowW: state.loaded && (AGG.base || !AGG.gen) && !arrQuiet() ? sem.flowW : 0, gF: flowGF, flowCell: sem.flowCell, routes: state.loaded && !arrQuiet() ? sem.routes : 0, screen: state.original ? 0 : ARR.st.screen, routeMinN: sem.routeMinN, routeCull: sem.routeCull, stubW: STUBW, inView: shownP === 1 ? 2 : 1, fieldDim: selected >= 0 || hasAlone(), dustHL: now < state.dustHLUntil };   // the leaving dust holds steady red (never blinks): a blink always means recency
   R.beginTimer();
@@ -1935,8 +2113,8 @@ function frame(now, dt, wind) {
   const arrU = { dev: LF ? devOn : null, mask: arrMaskScreen(v), plate: state.original ? 0 : (ARR.st.plate || 0) };
   if (L0) R.composite(L0, L1, prog, Wd, Hd, wipe, null, arrU); else R.composite(L1, LF, 0, Wd, Hd, wipe, loupe, arrU);
   R.endTimer();
+  mine.frame(dt, wind);   // before the titles, which keep clear of it
   drawOverlay(v, sem, now);
-  mine.frame(dt, wind);
   updateGlass(v, sem);
 
   const cpu = performance.now() - cpu0; cpuAvg = cpuAvg * 0.95 + cpu * 0.05;
@@ -2004,9 +2182,9 @@ function plateFit(inset = pressInset()) {
   const wb = (ARR.st && ARR.st.sort && ARR.world) ? ARR.world : world;
   const w = Math.max(1, wb.fx1 - wb.fx0), h = Math.max(1, wb.fy1 - wb.fy0);
   const availW = Math.max(280, Wc - inset - (EMBED ? 20 : 40));
-  const availH = EMBED ? Hc : (Hc - 120);
+  const availH = EMBED ? Hc - foot() : (Hc - 120);
   const z = Math.min(availW / (w * 1.06), availH / (h * 1.06));
-  return { x: (wb.fx0 + wb.fx1) / 2 - (inset / 2) / z, y: (wb.fy0 + wb.fy1) / 2, z };
+  return { x: (wb.fx0 + wb.fx1) / 2 - (inset / 2) / z, y: (wb.fy0 + wb.fy1) / 2 + foot() / 2 / z, z };
 }
 function adjustForPress(open) {
   if (!state.loaded) return;
@@ -2124,6 +2302,8 @@ function layoutSorted(key, WX, WY) {
 }
 
 // --- transitions
+/** An agent has laid everything out in columns: then there is no land. */
+const sortedOut = () => !state.original && (!!ARR.st.sort || !!ARR.anim?.isSort);
 function arrQuiet() { return !state.original && (!!ARR.st.sort || !!(ARR.anim && ARR.anim.isSort)); }
 function setList(list, ms, opts = {}) {
   const prevInk = ARR.st.ink ? ARR.st.ink.id : null, oldCols = palCols(pal()), prevSort = !!ARR.st.sort;
@@ -2147,7 +2327,7 @@ function setList(list, ms, opts = {}) {
   if ((st.ink ? st.ink.id : null) !== prevInk) applyPalette(opts.instant ? null : oldCols);
   if (st.develop && !ARR.devT0.has(st.develop.id)) ARR.devT0.set(st.develop.id, opts.instant ? performance.now() - 20000 : performance.now());
   for (const c of CL) c.lastPlace = null;
-  renderStamp(); renderPress(); renderLegendArr();
+  renderStamp(); renderPress(); drawLegend();
 }
 function stepArrangement(now) {
   const a = ARR.anim; if (!a || state.original) return;
@@ -2252,9 +2432,8 @@ function agentStroke(ctx, a, x0, y0, x1, y1, avoid = []) {
 const txt = (v, s, col, mode = 'tab') => {
   const K = v.P <= 8 ? v.P : 4;
   if (v.P >= 4) {
-    const sc = Wc >= 2100 ? 3 : 2;
-    const b = makeBitmap(s.toUpperCase(), '"Tiny5"', 8, mode, col);
-    return { ...b, k: K, sc, w: Math.ceil((b.w * sc) / K), h: Math.ceil((b.h * sc) / K) };
+    const b = coarse(s, mode, col);
+    return { ...b, k: K, w: Math.ceil((b.w * b.sc) / K), h: Math.ceil((b.h * b.sc) / K) };
   }
   const px = Wc >= 2200 ? 15 : (Wc >= 1850 ? 13 : 11);
   const b = makeBitmap(s, LABEL_FONT, px, mode, col);
@@ -2390,11 +2569,10 @@ function captureUserState() {
   const logZ = Number.isFinite(cam.tLogZ) ? cam.tLogZ : cam.logZ;
   const relZ = Math.exp(logZ) / z0;
   const atHome = Math.abs(relZ - 1) < 0.03 && Math.hypot(cam.x - home.x, cam.y - home.y) < 30;
-  return { camX: cam.x, camY: cam.y, logZ, relZ, atHome, selected, palI };
+  return { camX: cam.x, camY: cam.y, logZ, relZ, atHome, selected };
 }
 function restoreUserState(snap, instant = false) {
   if (!snap) return;
-  if (snap.palI != null && snap.palI !== palI) { palI = snap.palI; applyPalette(null); }
   if (snap.selected != null && snap.selected >= 0 && snap.selected < N) {
     if (selected !== snap.selected) { selected = snap.selected; setFocusNode(snap.selected); openPanel(snap.selected); }
   } else if (selected >= 0) {
@@ -2767,12 +2945,6 @@ function schedulePressCollapse() {
   }, 7000);
 }
 $('#press').addEventListener('pointermove', () => { if (!$('#press').hidden && !ARR.pressCollapsed) schedulePressCollapse(); });
-function renderLegendArr() {
-  const el = $('#legArr'); if (!el) return; const notes = encNotes(ARR.st);
-  el.hidden = !notes.length; el.innerHTML = notes.length ? `<div class="sec">CHANGED BY AN AGENT — HOLD ${HOSTED ? 'U' : 'O'} FOR ORIGINAL</div>${notes.map((t) => `<div class="row"><span style="grid-column:1/3">${esc(t.toUpperCase())}</span></div>`).join('')}` : '';
-  drawLegend();
-}
-
 // --- the press log: narrower, collapsible to a strip, and shifts the plate beside it when open
 const VERB_WORDS = { gather: 'gathered', part: 'parted the others from', promote: 'promoted', fold: 'folded away', sort: 're-sorted the field by', ink: 're-inked the plate', screen: 'changed the screen to', plate: 'finished the plate with', develop: 'developed', mask: 'masked all but', frame: 'framed', note: 'annotated', look: 'looked at', keep: 'kept the view', clear: 'cleared' };
 function plainWords(d) {
@@ -2951,6 +3123,7 @@ function handKey(e) {
   return false;
 }
 window.graph = {
+  wear: async (composition) => { if (!state.loaded) await loadedPromise; const worn = await wear(composition); sched.wake(); return worn; },
   direct: (list, opts) => { sched.wake(); return direct(list, opts); },
   plan: (agent, req, target) => plan(agent, req, target ? resolveTarget(target) : (ARR.lockedTarget || currentTarget())),
   request: (id, agent) => { sched.wake(); return request(id, agent); },
@@ -2961,12 +3134,14 @@ window.graph = {
   views: () => ARR.views.map((v) => v.name),
   restore: (name) => { sched.wake(); return restoreView(name); },
   original: (on) => { sched.wake(); return showOriginal(on); },
+  ...mine.through(came.door),
 };
 const segDist = (px, py, ax, ay, bx, by) => { const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy, t = l2 > 1e-6 ? clamp(((px - ax) * dx + (py - ay) * dy) / l2, 0, 1) : 0; return Math.hypot(px - (ax + t * dx), py - (ay + t * dy)); };
 function pickLink(x, y) {
   const v = state.view, sem = state.sem; if (!v || !sem || !state.loaded) return -1;
   let best = -1, near = 7;
   const test = (e, stub) => {
+    if (came.on && came.tieThere(e) < 0.5) return;
     const [ax, ay] = toBuf(v, X[src[e]], Y[src[e]]), [bx, by] = toBuf(v, X[dst[e]], Y[dst[e]]);
     const x0 = bufToCss(v, ax), y0 = bufToCss(v, ay), x1 = bufToCss(v, bx), y1 = bufToCss(v, by);
     if (x < Math.min(x0, x1) - 8 || x > Math.max(x0, x1) + 8 || y < Math.min(y0, y1) - 8 || y > Math.max(y0, y1) + 8) return;
@@ -2993,10 +3168,12 @@ function bringPoints(pts, free, near = z0 * 6.2) {
   flyTo(cx - (fx - Wc / 2) / z, cy - (fy - Hc / 2) / z, z, { ms: 700 });
 }
 const joinApp = () => mine.join({
-  graph: g, sched, pickLink,
-  choose: (i) => (i >= 0 ? select(i) : deselect()), chooseLink: (e) => { linkEdge = e; syncFocus(); }, light: (set) => { litSet = set; syncFocus(); },
+  graph: g, sched, pickLink, ink: () => made && [made.ink, made.paper],
+  choose: (i) => { if (i < 0 && linkEdge < 0) lastFree = null; return i >= 0 ? select(i) : deselect(); },
+  chooseLink: (e) => { linkEdge = e; if (e < 0 && selected < 0) lastFree = null; syncFocus(); }, freed: (free) => { lastFree = free; }, light: (set) => { litSet = set; syncFocus(); },
   bring: (list, free) => bringPoints(list.map((i) => [X[i], Y[i]]), free),
-  at(i) { if (i < 0 || i >= N || !state.view) return null; const v = state.view, [bx, by] = toBuf(v, X[i], Y[i]), sx = bufToCss(v, bx), sy = bufToCss(v, by); return sx >= 0 && sx <= Wc && sy >= 0 && sy <= Hc ? [sx, sy] : null; },
+  at(i) { if (i < 0 || i >= N || !state.view || !isThere(i)) return null; const v = state.view, [bx, by] = toBuf(v, X[i], Y[i]), sx = bufToCss(v, bx), sy = bufToCss(v, by); return sx >= 0 && sx <= Wc && sy >= 0 && sy <= Hc ? [sx, sy] : null; },
+  below: (px) => { below = px; lastDeclutter = 0; },
   view: () => { syncFly(); return { x: cam.x, y: cam.y, logZ: cam.logZ }; },
   giveBack: (v) => { cam.brought = false; lastFree = null; flyTo(v.x, v.y, Math.exp(v.logZ), { ms: 600 }); },
   move: (dx, dy) => { cam.brought = false; cam.fly = null; cam.x += dx * Wc / zoom(); cam.y += dy * Hc / zoom(); },
@@ -3067,11 +3244,21 @@ function applyInitialView() {
 window.__pf = { R, frame: 0, light: (id) => focus[g.nodes.findIndex((n) => (n.ref || n.id) === id)], aggMs: () => AGG_MS, loupe(on) { state.loupe = !!on; },
   get state() { return { zoom: ratio(), level: LEVELS[lvl], camX: cam.x, camY: cam.y, logZ: cam.logZ, ink: pal().id, screen: ARR.st.screen, plate: ARR.st.plate, selected, hover, deco: state.deco, ambient: state.ambient, embed: EMBED, hosted: HOSTED, N, E, proposal: !!ARR.proposal, listLen: ARR.list.length, batches: ARR.batches.length }; },
   select: (ref) => { const f = findFocus(ref, true); if (f && f.node != null) { select(f.node); flyNode(f.node); } },
+  books: () => booksOf.flat().map((i) => ({ name: g.nodes[i].label, at: toBuf(state.view, X[i], Y[i]).map((b) => bufToCss(state.view, b)) })),
   fly: (name) => { const f = findFocus(name); if (f && f.cluster != null) flyCluster(f.cluster); else if (f) flyNode(f.node); },
+  named: () => state.named && { name: state.named.name, box: state.named.box.map((b) => bufToCss(state.view, b)) },
+  labels: () => labelPlan.map(([i]) => ({ name: g.nodes[i].label, type: g.nodes[i].type })),
   propose: (agent) => startProposal(performance.now(), agent),
+  /** The names of books that are written over the page of your notes: none. */
+  atEdge: () => state.atEdge.map((q) => q.map((n) => bufToCss(state.view, n))),
+  overNotes: () => { const p = notesAt?.(), v = state.view; return p && (state.titleHits || []).filter((t) => bufToCss(v, t.x0) < p[2] && bufToCss(v, t.x1) > p[0] && bufToCss(v, t.y0) < p[3] && bufToCss(v, t.y1) > p[1]).map((t) => CL[t.c].name); },
   dismissProposal, acceptProposal,
   blinking: () => { let c = 0; for (let i = 0; i < N; i++) if (attr[4 * i + 3] >> 5) c++; return c; },
   screenOf: (ref) => { const f = findFocus(ref, true); if (!f || f.node == null) return null; const v = state.view; const [bx, by] = toBuf(v, X[f.node], Y[f.node]); return [bufToCss(v, bx), bufToCss(v, by)]; },
+  /** A name as it is written, small and large: how wide, how high, and how much of it is ink. */
+  print: (name) => [coarse(name, 'plate'), makeBitmap(name, LABEL_FONT, 11, 'plate'), makeBitmap(name, LABEL_FONT, 13, 'plate'), makeBitmap(name, TITLE_FONT, 24, 'plate', null, 700)].map((b) => { const d = b.c.getContext('2d').getImageData(0, 0, b.w, b.h).data; let k = 0; const p = hexRgb(pal().ink)[0]; for (let i = 0; i < d.length; i += 4) k += d[i] === p; return { w: b.w, h: b.h, ink: k, other: b.other }; }),
+  titles: () => (state.titleHits || []).map((t) => ({ name: CL[t.c].name, of: t.c, stepped: !!t.stepped, box: [t.x0, t.y0, t.x1, t.y1].map((b) => bufToCss(state.view, b)) })),
+  shapes: () => CL.map((c) => toBuf(state.view, c.x, c.y).map((b) => bufToCss(state.view, b))),
   years: () => { const c = {}; for (let i = 0; i < N; i++) c[T.nodeYear[i]] = (c[T.nodeYear[i]] || 0) + 1; return c; } };
 resize();
 $('#nN').textContent = fmt(N); $('#nE').textContent = fmt(E); $('#nC').textContent = C; $('#seed').textContent = String(SEED).padStart(4, '0');
@@ -3083,7 +3270,7 @@ applyPalette(null);
 function isBusy() {
   if (mine.busy()) return true;
   const now = performance.now();
-  if (!loadDone || AGG.gen) return true;
+  if (!loadDone || AGG.gen || past.at !== came.at) return true;
   if (ARR.anim || ARR.proposal) return true;
   if (ARR.st.develop && !state.original && !REDUCED) {
     const t0d = ARR.devT0.get(ARR.st.develop.id) || 0;
@@ -3101,24 +3288,27 @@ function isBusy() {
 
 const sched = createRest({
   busy: isBusy,
-  hasDecor: () => state.deco && !REDUCED && N > 0,
+  hasDecor: () => state.deco && !REDUCED,
   keepWind: () => state.ambient,
   onResize: handleResize,
   onShow: () => { labelPlan = []; lastDeclutter = 0; },
 });
 
 mine.place(page({
+  lies: (where) => { notesAt = where; },
   eye: () => ({ x: cam.x, y: cam.y, z: zoom(), w: Wc, h: Hc, home: z0 }), ink: pal,
   clouds: () => (state.loaded ? CL.map((c) => ({ x: c.x, y: c.y, r: Math.max(c.r, c.core) + FS2 * 0.8 })) : null),
   bring: (own, free, books, unit) => bringPoints([...own, ...books.map((i) => [X[i], Y[i]])], free, 13 / unit),
 }), { after: canvas, sched });
 
-Promise.race([document.fonts.load('11px "Departure Mono"'), new Promise((r) => setTimeout(r, 1500))])
-  .then(() => Promise.race([Promise.all([document.fonts.load('12px "Redaction"'), document.fonts.load('700 12px "Redaction"'), document.fonts.load('24px "Redaction 35"'), document.fonts.load('700 24px "Redaction 35"'), document.fonts.load('8px "Tiny5"'), document.fonts.load('40px "Redaction 50"'), document.fonts.load('30px "Redaction 10"'), document.fonts.load('17px "Literata"')]), new Promise((r) => setTimeout(r, 1500))]))
+// A face comes in parts, and only for the letters it is asked for: once a name has been set without its own, it would stay so.
+const LETTERS = [...new Set(g.nodes.map((n) => n.label || '').concat(g.clusters.map((c) => c.name || '')).join('') + 'Aa')].flatMap((l) => [l, l.toUpperCase()]).join('');
+Promise.race([document.fonts.load('11px "Departure Mono"', LETTERS), new Promise((r) => setTimeout(r, 1500))])
+  .then(() => Promise.race([Promise.all([document.fonts.load('12px "Redaction"'), document.fonts.load('700 12px "Redaction"'), document.fonts.load('24px "Redaction 35"'), document.fonts.load('700 24px "Redaction 35"'), document.fonts.load('8px "Tiny5"', LETTERS), document.fonts.load('700 24px "Literata"', LETTERS), document.fonts.load('40px "Redaction 50"'), document.fonts.load('30px "Redaction 10"'), document.fonts.load('17px "Literata"')]), new Promise((r) => setTimeout(r, 1500))]))
   .then(() => sched.loop(frame));
 canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); $('#fail').hidden = false; $('#fail .why').textContent = 'The graphics context was lost. Reload to print the plate again.'; });
 
-// shell control bridge (added for design/shell): { type: 'graph.control', op: 'revert' | 'untouched' | 'stepBack' | 'legend' | 'sleep', on } from the
+// shell control bridge (added for design/shell): { type: 'graph.control', op: 'revert' | 'untouched' | 'stepBack' | 'legend' | 'sleep' | 'late', on } from the
 // parent window -> { type: 'graph.controlled', op, ok }.
 window.addEventListener('message', async (e) => {
   const m = e.data;
@@ -3131,6 +3321,7 @@ window.addEventListener('message', async (e) => {
     else if (m.op === 'stepBack') { ok = !!window.graph.back(); }
     else if (m.op === 'legend') { toggleLegend(m.on == null ? undefined : !!m.on); sched.wake(); ok = true; }
     else if (m.op === 'sleep') { sched.setSleeping(!!m.on); ok = true; }
+    else if (m.op === 'late') { turnPlate(!!m.on); sched.wake(); ok = true; }
   } catch (_) { ok = false; }
   try { e.source.postMessage({ type: 'graph.controlled', op: m.op, ok }, '*'); } catch (_) {}
 });

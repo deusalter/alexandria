@@ -66,6 +66,7 @@ const MIME_TYPES = {
   '.txt': 'text/plain; charset=utf-8',
   '.md': 'text/markdown; charset=utf-8',
   '.wasm': 'application/wasm',
+  '.wav': 'audio/wav',
 };
 
 function sendJson(res, statusCode, payload, { head = false, headers = {} } = {}) {
@@ -94,7 +95,7 @@ function buildTokenRedirectTarget(pathname, rawSearch, token) {
   params.delete('token');
   const qs = params.toString();
   const base = (pathname === '/' ? START_PATH : pathname) + (qs ? `?${qs}` : '');
-  return `${base}#alexandria-token=${encodeURIComponent(token)}`;
+  return token ? `${base}#alexandria-token=${encodeURIComponent(token)}` : base;
 }
 
 /**
@@ -182,6 +183,12 @@ export async function serveStatic(req, res, { uiRoot = DEFAULT_UI_ROOT, token = 
   if (token && queryParams.has('token')) {
     const provided = queryParams.get('token');
     if (!tokensEqual(provided, token)) {
+      // An old link, opened as a page: the same page without it, with the session you have or the word how to get one.
+      if (String(req.headers.accept || '').includes('text/html')) {
+        res.writeHead(302, { ...STATIC_SECURITY_HEADERS, Location: buildTokenRedirectTarget(normalizedStaticPath, rawSearch, ''), 'Cache-Control': 'no-store' });
+        res.end();
+        return true;
+      }
       sendJson(res, 403, { error: 'Invalid access token.' }, { head: isHead });
       return true;
     }

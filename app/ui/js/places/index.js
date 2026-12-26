@@ -1,36 +1,29 @@
-/* Every place, by the first word of its address. To replace one, change its line here. */
-import * as library from './library.js';
-import * as morning from './morning.js';
-import * as reader from './reader.js';
-import * as studio from './studio.js';
-import * as yourMemory from './your-memory.js';
-import * as agentsMemory from './agents-memory.js';
-import * as discoveries from './discoveries.js';
-import * as graph from './graph.js';
-import * as gathered from './gathered.js';
-import * as settings from './settings.js';
-import * as exporting from './export.js';
-import * as bringIn from './bring-in.js';
-import * as sources from './sources.js';
-import * as questions from './questions.js';
-import * as versions from './versions.js';
-import * as days from './days.js';
+/* Every place, by the first word of its address. To replace one, change its line here.
+   No place's module comes with the start: it is fetched when the place is first opened, or once the app has gone quiet
+   (js/loader.js). The two the app can open on wait for their own sheets only; every other one waits for all of them. */
+
+/** A place that is fetched when you first go to it. css: sheets of its own that index.html does not list (js/dom.js). */
+const whenOpened = (load, ...css) => ({ load, css });
+/** One the app can open on: it waits for these sheets and no others, so that opening stays light. */
+const opening = (load, ...only) => ({ load, only });
 
 export const places = {
-  morning,
-  library,
-  reader,
-  studio,
-  'human-memory': yourMemory,
-  'agent-memory': agentsMemory,
-  discovery: discoveries,
-  graph,
-  gathered, // what an agent laid side by side: no place of its own in the bar
-  settings,
-  export: exporting,
-  'bring-in': bringIn,
-  sources,
-  questions,
-  versions, // two versions of one page: no place of its own in the bar
-  days, // one page on an earlier day: no place of its own in the bar
+  morning: opening(() => import('./morning.js'), 'morning', 'library', 'stand', 'details'), // the page a day can open on: your shelf lies behind it
+  library: opening(() => import('./library.js'), 'library', 'stand', 'details'),
+  reader: whenOpened(() => import('./reader.js')),
+  studio: whenOpened(() => import('./studio.js')),
+  'human-memory': whenOpened(() => import('./your-memory.js')),
+  discovery: whenOpened(() => import('./discoveries.js')),
+  graph: whenOpened(() => import('./graph.js')),
+  gathered: whenOpened(() => import('./gathered.js')), // what an agent laid side by side: no place of its own in the bar
+  settings: { ...whenOpened(() => import('./settings.js')), themes: true }, // it shows every theme
+  export: whenOpened(() => import('./export.js')),
+  'bring-in': whenOpened(() => import('./bring-in.js')),
+  sources: whenOpened(() => import('./sources.js')),
+  questions: whenOpened(() => import('./questions.js')),
+  proposed: whenOpened(() => import('./proposed.js'), 'errands', 'two'), // notes agents would write in a margin
+  errands: whenOpened(() => import('./errands.js'), 'errands', 'two'), // what agents were sent to read: marked in the bar as Discoveries
+  two: whenOpened(() => import('./two.js'), 'errands', 'two'), // two agents on one question
+  versions: whenOpened(() => import('./versions.js')), // two versions of one page: no place of its own in the bar
+  days: whenOpened(() => import('./days.js')), // one page on an earlier day: no place of its own in the bar
 };

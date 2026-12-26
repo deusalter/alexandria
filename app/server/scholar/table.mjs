@@ -20,7 +20,7 @@ import {
 import { loadSourceBlock } from './quotations.mjs';
 import { getStyleXml } from './styles.mjs';
 import { createCslProcessor } from './csl-engine.mjs';
-import { assertSafeId, shortTitleAlone } from './util.mjs';
+import { assertSafeId, isNameless, shortTitleAlone } from './util.mjs';
 import { escapeXml, smartenText } from '../export/markdown-ast.mjs';
 import { buildZip } from '../export/zip.mjs';
 import {
@@ -41,6 +41,8 @@ const MAX_EXCERPTS_PER_BOOK = 12;
 const MAX_BOOK_EXCERPT_CHARS = 10_000;
 const MAX_BLOCK_SNIPPET_CHARS = 950;
 const PROPOSE_TIMEOUT_MS = 90_000;
+/** After one of these an agent answers nothing else either, until you have done something or some time has gone. */
+const NO_USE_GOING_ON = new Set(['quota', 'signed_out', 'not_installed', 'offline']);
 
 const SYNTHETIC_EDITION_RE = /^(?:pdf|word|docx?|html?|xhtml|markdown|md|plain\s*text|txt|rtf|odt|epub|mobi|azw3?|e-?book)(?:\s+(?:file|format|version|edition|ed\.?))?$/i;
 
@@ -149,7 +151,8 @@ async function readWorkMeta(archiveDir, workId) {
   if (!workId) return null;
   try {
     assertSafeId(workId, 'workId');
-    return await readJsonIfExists(safeResolve(archiveDir, 'books', workId, 'meta.json'), null);
+    const meta = await readJsonIfExists(safeResolve(archiveDir, 'books', workId, 'meta.json'), null);
+    return meta && isNameless(meta.author) ? { ...meta, author: '' } : meta;
   } catch {
     return null;
   }
@@ -371,7 +374,7 @@ export async function getReadingTable(archiveDir, projectId, { style: requestedS
       cells[key] = { rowKey: row.rowKey, questionId: qId, entries: [], notFound: null };
     }
     const page = primaryLink.page ? String(primaryLink.page) : '';
-    cells[key].entries.push({
+    const entry = {
       noteId: note.id,
       title: note.title,
       body: note.body || '',
@@ -392,7 +395,11 @@ export async function getReadingTable(archiveDir, projectId, { style: requestedS
       shortCitation: buildShortCitationText(row.cslItem, page),
       shortCitationRuns: buildShortCitationRuns(row.cslItem, page),
       updated: note.updated || note.created || null,
-    });
+    };
+    // What the files say of it: its own words, whose side it is on, and who found it.
+    entry.label = entryNoteLabel(entry);
+    entry.tags = [relationTag(entry.relation), provenanceTag(entry)].filter(Boolean);
+    cells[key].entries.push(entry);
   }
 
   // Attach signed "nothing found" checks for genuinely empty cells
@@ -1374,7 +1381,7 @@ export async function runTableProposals(
       }
 
       // Log outbound disclosure before calling the agent
-      await recordOutbound(archiveDir, {
+      const sent = await recordOutbound(archiveDir, {
         agent: plan.agent,
         purpose: 'reading-table',
         place: 'questions',
@@ -1400,6 +1407,7 @@ export async function runTableProposals(
             prompt: cell.prompt,
             typed: cell.questionTitle,
             archiveDir,
+            outboundId: sent.id,
             signal: controller.signal,
             useMcp: false,
             timeoutMs: PROPOSE_TIMEOUT_MS,
@@ -1423,6 +1431,8 @@ export async function runTableProposals(
         summary.completed += 1;
         summary.results.push(resObj);
         emit('cell', resObj);
+        // It would say the same of every other cell: they are left as they are, to be asked for later.
+        if (NO_USE_GOING_ON.has(err?.errorCode)) break;
         continue;
       }
 
@@ -1439,7 +1449,7 @@ export async function runTableProposals(
           questionId: cell.questionId,
           status: 'rejected',
           agent: plan.agent,
-          reason: 'Agent reply was not valid structured JSON.',
+          reason: `${plan.agentName} gave no answer that can be read.`,
         };
         summary.rejected += 1;
         summary.completed += 1;
@@ -1506,7 +1516,7 @@ export async function runTableProposals(
           questionId: cell.questionId,
           status: 'rejected',
           agent: plan.agent,
-          reason: 'Proposed passage did not match the book text verbatim.',
+          reason: 'The words it gave do not stand in the book.',
         };
         summary.rejected += 1;
         summary.completed += 1;

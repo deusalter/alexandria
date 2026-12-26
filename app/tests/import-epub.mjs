@@ -13,6 +13,7 @@ import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import AdmZip from 'adm-zip';
 import { importEpubBuffer } from '../server/epub.mjs';
+import { lookup } from '../server/dictionary/english.mjs';
 import { extractHtmlDocument } from '../server/import/html-extract.mjs';
 
 const __dir = path.dirname(fileURLToPath(import.meta.url));
@@ -425,6 +426,51 @@ async function run() {
       assert.equal(verse.text.slice(verse.em[0][0], verse.em[0][1]), 'white');
     });
 
+    await check('the lines of a poem keep their steps, also when they are made with spaces that hold or were typed', async () => {
+      const { extractHtmlDocument } = await import('../server/import/html-extract.mjs'), n = (k) => '&nbsp;'.repeat(k);
+      const steps = (html) => { const it = extractHtmlDocument(`<html><body><h1>One</h1>${html}</body></html>`, { sourcePath: 'a.xhtml' }).items.find((x) => x.kind === 'verse'); assert.equal(it.text, it.lines.map((l) => l.text).join('\n')); return it.lines.map((l) => [l.indent || 0, l.text]); };
+      assert.deepEqual(steps(`<p>Lord, who createdst man in wealth and store,<br/>${n(3)}Though foolishly he lost the same,<br/>${n(6)}Decaying more and more,<br/>${n(9)}Till he became<br/>${n(12)}Most poor.</p>`).map(([k]) => k), [0, 1, 2, 3, 4]);
+      assert.deepEqual(steps(`<p>${n(4)}Glory be to God for dappled things,<br/>${n(4)}For skies of couple-colour<br/>${n(8)}<i>as</i> a brinded cow;<br/>${n(4)}For rose-moles all in stipple</p>`), [[0, 'Glory be to God for dappled things,'], [0, 'For skies of couple-colour'], [1, 'as a brinded cow;'], [0, 'For rose-moles all in stipple']]);
+      assert.deepEqual(steps('<div class="poem"><p>Tyger Tyger, burning bright,<br/>&#8195;In the forests of the night;</p></div>'), [[0, 'Tyger Tyger, burning bright,'], [1, 'In the forests of the night;']]);
+      assert.deepEqual(steps('<pre>  A line that is set\n      as it was typed\n  and one more</pre>'), [[0, 'A line that is set'], [1, 'as it was typed'], [0, 'and one more']]);
+      // How the file itself is laid out is no step: after a break, in a line of its own, before spaces that hold and between them.
+      const poem = ['Tyger Tyger, burning bright,', 'In the forests of the night;', 'What immortal hand or eye,', 'Could frame thy fearful symmetry?'], flat = poem.map((l) => [0, l]);
+      for (const gap of ['\n', '\n      ', '\r\n\t\t', '      ']) {
+        assert.deepEqual(steps(`<p>${poem.join(`<br/>${gap}`)}</p>`), flat);
+        assert.deepEqual(steps(`<div class="poem"><p>${gap}${poem.map((l) => `<span class="line">${gap}<i>${gap}${l}</i></span>`).join(gap)}</p></div>`), flat);
+        assert.deepEqual(steps(`<p>${poem[0]}<br/>${gap}${n(3)}${gap}${poem[1]}<br/>${gap}${poem[2]}<br/>${gap}${n(6)}${poem[3]}</p>`).map(([k]) => k), [0, 1, 0, 2]);
+        assert.deepEqual(steps(`<p>${n(4)}${poem[0]}<br/>${n(4)}${gap}${poem[1]}<br/>${n(4)}${poem[2]}</p>`).map(([k]) => k), [0, 0, 0]);
+        // A poem the book's style pushes in as a whole keeps its steps as well.
+        assert.deepEqual(steps(`<style>p.poem { margin-left: 10% }</style><p class="poem">${poem[0]}<br/>${gap}${n(4)}${poem[1]}<br/>${gap}${poem[2]}<br/>${gap}${n(4)}${poem[3]}</p>`).map(([k]) => k), [1, 2, 1, 2]);
+      }
+    });
+
+    await check('a table that was typed with its parts side by side comes in part after part', async () => {
+      const { extractHtmlDocument } = await import('../server/import/html-extract.mjs');
+      const parts = (pre) => extractHtmlDocument(`<html><body><h1>One</h1><p>So it stands:</p><pre>${pre}</pre><p>And so on.</p></body></html>`, { sourcePath: 'a.xhtml' }).items.filter((x) => x.kind === 'verse');
+      const four = parts(`
+                     THE WINDS
+
+                        1
+                 <i>Of the north</i>
+                     Boreas
+
+              2                         3
+        <i>Of the east               Of the west</i>
+        Eurus, who brings         Zephyrus
+        warm rain
+                        4
+                 <i>Of the south</i>
+             Notus<a href="#n1" id="r1"><sup>[1]</sup></a>
+`);
+      assert.deepEqual(four.map((x) => x.text), ['THE WINDS', '1\nOf the north\nBoreas', '2\nOf the east\nEurus, who brings\nwarm rain', '3\nOf the west\nZephyrus', '4\nOf the south\nNotus[1]']);
+      assert.deepEqual(four.map((x) => (x.em || []).map(([s, e]) => x.text.slice(s, e))), [[], ['Of the north'], ['Of the east'], ['Of the west'], ['Of the south']]);
+      assert.equal(four.at(-1).fnHrefs.length, 1, 'its note stays where it was');
+      // Rows that belong together, and numbers that head nothing beside each other, stay as they were typed.
+      assert.deepEqual(parts('Monday      4\nTuesday     5').map((x) => x.lines.map((l) => l.text)), [['Monday 4', 'Tuesday 5']]);
+      assert.deepEqual(parts('  1          2\n a line that goes across\n  3          4').map((x) => x.lines.map((l) => l.text)), [['1 2', 'a line that goes across', '3 4']]);
+    });
+
     // 2. EPUB 2 RTL Arabic fixture with nested NCX TOC and non-Latin slug
     await check('EPUB 2 RTL Arabic book preserves dir=rtl, NCX nested TOC, cover, and unique non-Latin slug', async () => {
       const res = await importEpubBuffer(tmpArchive, buildRtlEpub2(), 'arabic-voyage.epub');
@@ -437,6 +483,12 @@ async function run() {
       const ch1 = JSON.parse(await fs.readFile(path.join(textDir, '001.json'), 'utf8'));
       assert.equal(ch1.dir, 'rtl');
       assert.ok(ch1.blocks[0].text.includes('بدأت الرحلة'));
+    });
+
+    await check('the cover Project Gutenberg makes for a book without one is left out, and a real one stays', async () => {
+      const read = (name) => fs.readFile(path.join(STARTER_DIR, name)), cover = async (buf, name) => (await importEpubBuffer(await fs.mkdtemp(path.join(tmpArchive, 'covers-')), buf, name)).work.cover;
+      const phaedrus = await read('phaedrus.epub'), elsewhere = new AdmZip(phaedrus); elsewhere.updateFile('OEBPS/content.opf', Buffer.from(elsewhere.readAsText('OEBPS/content.opf').replace(/(www\.)?gutenberg\.org/g, 'example.org')));
+      assert.deepEqual((await Promise.all([cover(phaedrus, 'phaedrus.epub'), read('emerson-essays.epub').then((b) => cover(b, 'emerson-essays.epub')), read('urn-burial.epub').then((b) => cover(b, 'urn-burial.epub')), cover(elsewhere.toBuffer(), 'elsewhere.epub')])).map(Boolean), [false, false, true, true]);
     });
 
     // 3. Real starter-library EPUBs: reader-like checks on real books
@@ -596,7 +648,7 @@ async function run() {
     });
 
     await check('A first letter stays with its word: alone in a block over its paragraph, or a word of its own', async () => {
-      const paras = (body) => extractHtmlDocument(`<html><body>${body}</body></html>`).items.filter((i) => i.kind === 'p').map((i) => [i.text, i.dropcap?.text || '']);
+      const paras = (body) => extractHtmlDocument(`<html><body>${body}</body></html>`, { isWord: (w) => lookup(w).length > 0 }).items.filter((i) => i.kind === 'p').map((i) => [i.text, i.dropcap?.text || '']);
       assert.deepEqual(paras('<div class="initial"><img src="o.jpg" alt="O"/></div>\n<p>\n<span class="smcap">ld</span> Roger.</p>'), [['Old Roger.', 'O']]);
       assert.deepEqual(paras('<div class="dropcap">\n  <span>T</span>\n</div>\n<p>  he end.</p>'), [['The end.', 'T']]);
       assert.deepEqual(paras('<p class="dropcap"><span class="dropcap">T</span></p>\n<p> he end.</p>'), [['The end.', 'T']]);
@@ -614,7 +666,15 @@ async function run() {
       assert.deepEqual(paras('<p><span class="letra"> <img src="m.jpg" alt="M"/></span>\nR. BENNET</p>'), [['MR. BENNET', 'M']]);
       assert.deepEqual(paras('<p><img class="dropcap" src="a.jpg" alt="A"/>\nLAS!</p>'), [['ALAS!', 'A']]);
       // A letter in a block of its own that is no first letter stays where it is.
-      assert.deepEqual(paras('<div><img src="o.jpg" alt="O"/></div><p>ld Roger.</p>').at(-1), ['ld Roger.', '']);
+      assert.deepEqual(paras('<div><img src="o.jpg" alt="O"/></div><p>The next day.</p>').at(-1), ['The next day.', '']);
+      // A picture that is called by a letter is one also without a class, over a paragraph that goes on in the middle of a word.
+      for (const [alt, rest, whole] of [['A', 'LICE was beginning.', 'ALICE was beginning.'], ['"C', 'URIOUSER and curiouser!"', '"CURIOUSER and curiouser!"'], ['O', 'ld Roger.', 'Old Roger.'], ['I', 'T was the White Rabbit.', 'IT was the White Rabbit.']]) for (const box of ['p', 'div']) assert.deepEqual(paras(`<div class="figleft"><img src="a.png" alt="${alt.replace(/"/g, '&quot;')}"/></div><${box}>${rest}</${box}>`), [[whole, alt]]);
+      // "A" and "LARGE" are two words, for the book has them both elsewhere; so are "I" and "was".
+      const ELSEWHERE = '<p>A large house, and a tree. I was there; it was late, and I went.</p>';
+      assert.deepEqual(paras(`${ELSEWHERE}<div><img src="a.png" alt="A"/></div><div>LARGE rose-tree stood there.</div>`)[1], ['A LARGE rose-tree stood there.', 'A']);
+      // "ALONG" is a word, though the book has "long" more often; so it stays one.
+      for (const [rest, whole] of [['LONG the bank they went, a long, long mile.', 'ALONG the bank they went, a long, long mile.'], ['WAY went the ship, on its way, a long way.', 'AWAY went the ship, on its way, a long way.']]) for (const first of ['<div class="initial"><img src="a.png" alt="A"/></div><p>', '<div class="initial"><span>A</span></div><p>', '<p><span class="letra">A</span>\n']) assert.equal(paras(ELSEWHERE + first + rest + '</p>')[1][0], whole);
+      assert.deepEqual(['was born.', 't was so.'].map((rest) => paras(`${ELSEWHERE}<div class="initial"><span>I</span></div><p>${rest}</p>`)[1][0]), ['I was born.', 'It was so.']);
       assert.deepEqual(paras('<div class="initial">I</div><p>1. One.</p>').at(-1), ['1. One.', '']);
       // Nor when the paragraph has its whole word already, or other words stand between.
       assert.deepEqual(paras('<div class="initial"><img src="s.jpg" alt="S"/></div><p>SIR THOMAS</p>').at(-1), ['SIR THOMAS', '']);

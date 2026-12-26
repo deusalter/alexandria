@@ -2,8 +2,13 @@
 import { buildWorld, makeLeadClass, routeFrom, pickSite, KIND, KIND_NAMES, TYPE_NAMES, PROV_NAMES } from './build.js';
 import { createRenderer } from './render.js';
 import { createRest, FAST } from '../../rest.js';
+import { createCame, EVER } from '../../came.js';
+import { FIRST_YEAR, LAST_YEAR } from '../../years.js';
 import { HOSTED, hosted } from '../../hosted.js';
+import { writeKey } from '../../key.js';
+import { fitName, ownName } from '../../title.js';
 import { composeFor, facts, strength } from '../../composed.js';
+import { plainWords } from './words.js';
 
 const A = window.ALEXANDRIA;
 const Q = new URLSearchParams(location.search);
@@ -26,7 +31,7 @@ const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a
 const AGENT = ['', '', 'Claude', 'Codex', 'Antigravity'];
 const PROV_LONG = ['a book', 'yours', 'Claude', 'Codex', 'Antigravity'];
 const GLASS_NAME = ['clear antique glass', 'rippled glass, blown by hand', 'seeded glass', 'reeded glass', 'fractured glass'];
-let YEAR_END = new Date().getFullYear() + 0.999;
+const YEAR_END = LAST_YEAR + 0.999;
 // the stone the window is set in (CSS px): the words live on it, not on the glass (zero in embed/hosted mode)
 const FRAME = (PARAM.embed || PARAM.hosted) ? { top: 0, bottom: 0, side: 0 } : { top: 44, bottom: 46, side: 14 };
 
@@ -89,11 +94,7 @@ function boot() {
 async function finish(world, tb) {
   W = world;
   W.yearF = W.yearF || new Float32Array(W.N);
-  let maxY = new Date().getFullYear();
-  for (let i = 0; i < W.N; i++) if (W.year[i] > maxY) maxY = W.year[i];
-  YEAR_END = Math.max(maxY + 0.999, new Date().getFullYear() + 0.999);
-  if (PARAM.year === null) { state.year = state.yearTarget = YEAR_END; }
-  $('#scrub .from').textContent = '2011'; $('#scrub .to').textContent = String(Math.floor(YEAR_END));
+  $('#scrub .from').textContent = String(FIRST_YEAR); $('#scrub .to').textContent = String(LAST_YEAR);
   R = await createRenderer();
   if (!R) { $('#nogl').hidden = false; cartoon.stop(); return; }
   R.upload(W);
@@ -129,7 +130,7 @@ async function finish(world, tb) {
   }
   // glazing: the panes light in the year each thing entered the archive (data); on deep links or embed the glass is already in
   const glaze = !reduced && !PARAM.embed && !PARAM.hosted && PARAM.intro && PARAM.year === null && !PARAM.zoom && !PARAM.focus && !PARAM.ambient;
-  if (glaze) { state.year = 2010.6; state.yearTarget = YEAR_END; state.yearRate = 0; setTimeout(() => { state.yearRate = 4.6; sched.wake(); }, 900); }
+  if (glaze) { state.year = FIRST_YEAR - 0.4; state.yearTarget = YEAR_END; state.yearRate = 0; setTimeout(() => { state.yearRate = 4.6; sched.wake(); }, 900); }
   if (PARAM.zoom === 'mid') setView(...midView(PARAM.focus));
   if (PARAM.zoom === 'near') setView(...nearView(PARAM.focus));
   if (PARAM.zoom === 'far') setView(...farView());
@@ -300,17 +301,18 @@ RMQ.addEventListener && RMQ.addEventListener('change', (e) => { reduced = e.matc
 const clock = () => (performance.now() - t0) / 1000;
 
 // ------------------------------------------------------------------------------ views and camera
+let foot = FRAME.bottom;   // what is kept free under the window: in the app, the line at its foot
 function computeFit() {
   const [x0, y0, x1, y1] = W.bounds;
   const availW = Math.max(100, state.W - 2 * FRAME.side);
-  const availH = Math.max(100, state.H - FRAME.top - FRAME.bottom);
+  const availH = Math.max(100, state.H - FRAME.top - foot);
   const padX = Math.max(18, Math.round(availW * 0.025));
   const padY = Math.max(16, Math.round(availH * 0.032));
   fitZoom = Math.min((availW - 2 * padX) / (x1 - x0), (availH - 2 * padY) / (y1 - y0));   // contain: whole window fits with dark margin on all four sides
   minZoom = HOSTED ? fitZoom * 0.35 : fitZoom;
   maxZoom = 185 / W.meanR;                                          // close-up antique glass: rich detail without oversized empty panes
 }
-function farView() { const [x0, y0, x1, y1] = W.bounds; return [(x0 + x1) / 2, (y0 + y1) / 2 + (FRAME.top - FRAME.bottom) / 2 / fitZoom, fitZoom]; }
+function farView() { const [x0, y0, x1, y1] = W.bounds; return [(x0 + x1) / 2, (y0 + y1) / 2 + (FRAME.top - foot) / 2 / fitZoom, fitZoom]; }
 function resolveFocus(f) {
   if (!f) return null;
   const low = f.toLowerCase();
@@ -346,7 +348,7 @@ function clampPan() {
     return;
   }
   const loX = x0 + (state.W / 2 - FRAME.side) / z, hiX = x1 - (state.W / 2 - FRAME.side) / z;
-  const loY = y0 + (state.H / 2 - FRAME.bottom) / z, hiY = y1 - (state.H / 2 - FRAME.top) / z;
+  const loY = y0 + (state.H / 2 - foot) / z, hiY = y1 - (state.H / 2 - FRAME.top) / z;
   state.cx = loX > hiX ? (loX + hiX) / 2 : Math.max(loX, Math.min(hiX, state.cx));
   state.cy = loY > hiY ? (loY + hiY) / 2 : Math.max(loY, Math.min(hiY, state.cy));
 }
@@ -384,9 +386,10 @@ canvas.addEventListener('wheel', (e) => {
   state.targetLogZ = Math.log(clampZ(Math.exp(state.targetLogZ - dy * 0.00145)));
   state.anchor = { sx: e.clientX, sy: e.clientY, w: toWorld(e.clientX, e.clientY) };
 }, { passive: false });
-canvas.addEventListener('pointerdown', (e) => { if (!ready) return; userInput(); state.hoverMoved = false; state.hoverDim = false; if (state.hover >= 0) setHover(-1); state.dragging = true; state.moved = 0; state.vx = state.vy = 0; state.fly = null; state.anchor = null; canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener('pointerdown', (e) => { if (!ready || e.button) return; /* the first button takes hold, and no other */ userInput(); state.hoverMoved = false; state.hoverDim = false; if (state.hover >= 0) setHover(-1); state.dragging = true; state.moved = 0; state.vx = state.vy = 0; if (aside && state.fly) aside.held = { cx: state.cx, cy: state.cy, zoom: state.zoom }; state.fly = null; state.anchor = null; canvas.setPointerCapture(e.pointerId); });
 canvas.addEventListener('pointermove', (e) => {
   state.mouse = [e.clientX, e.clientY];
+  if (state.dragging && !(e.buttons & 1)) letGo();   // it was let go of where nobody could tell us
   if (!ready) return;
   if (!state.dragging && Math.hypot(e.clientX - state.lastMouse[0], e.clientY - state.lastMouse[1]) > 2) {
     state.hoverMoved = true;
@@ -401,7 +404,7 @@ canvas.addEventListener('pointermove', (e) => {
   state.vx += (dx / dt - state.vx) * 0.35; state.vy += (dy / dt - state.vy) * 0.35;
 });
 canvas.addEventListener('pointerup', (e) => {
-  if (!ready) return;
+  if (!ready || !state.dragging || e.button) return;
   state.dragging = false;
   if (state.moved < 5) {
     const s = pickAt(e.clientX, e.clientY);
@@ -522,7 +525,7 @@ function buildMeta() {
     return yr !== null ? formatSignedYear(yr) : null;
   });
   W.byYear = new Map();
-  for (let i = 0; i < W.N; i++) { const y = W.year[i]; W.byYear.set(y, (W.byYear.get(y) || 0) + 1); }
+  for (let i = 0; i < W.N; i++) { const y = Math.min(W.year[i], LAST_YEAR); W.byYear.set(y, (W.byYear.get(y) || 0) + 1); }
 }
 const LIVE_TYPE_LABELS = {
   work: 'work', text: 'chapter', block: 'passage', footnote: 'footnote', passage: 'passage',
@@ -599,17 +602,57 @@ function quoteOf(i) {
       else if (ty === 'work') q = it.note || [it.author, it.yearLabel || it.year].filter(Boolean).join(', ');
       else if (ty === 'character') q = it.note || it.role;
       else if (ty === 'manuscript') q = it.premise;
-      else q = A.textOf(ref);
+      else q = ref.startsWith('note:') ? plainWords(A.textOf(ref), W.g.nodes[i].label) : A.textOf(ref);
     } catch (e) { q = null; }
+    if (q && ref.startsWith('note:')) return (W.realText[i] = q);
     if (q) q = String(q).replace(/\*(.+?)\*/g, '$1').replace(/\s+/g, ' ').trim();
   }
   W.realText[i] = q || null;
   return W.realText[i];
 }
 const cellLabel = (i) => W.g.nodes[i].label;
+const nameThere = (i) => (alone() ? cellLabel(i) : ownName(cellLabel(i), W.g.clusters[W.cl[i]].name)); // in its own bloom, unless only some cells are lit and no bloom is named
 
 // ------------------------------------------------------------------------------ picking and focus
-function pickAt(sx, sy) { const [wx, wy] = toWorld(sx, sy); const s = pickSite(W, wx, wy); return s >= 0 && s < W.N ? s : -1; }
+function pickAt(sx, sy) { const [wx, wy] = toWorld(sx, sy); const s = pickSite(W, wx, wy); return s >= 0 && s < W.N && isThere(s) ? s : -1; }
+// ------------------------------------------------------------------ looking back (../../came.js)
+let came = null, glazed = null;   // glazed: what the window was last told of when each came
+const isThere = (i) => !came?.on || came.there(i) >= 0.5;
+/** The panes are given their days when somebody looks back, and their years again afterwards. */
+function glaze() {
+  const now = came?.on ? came.things : W.yearF;
+  if (glazed && glazed.W === W && glazed.now === now && glazed.version === came.version) return;
+  const first = !glazed && !came?.on;
+  glazed = { W, now, version: came?.version };
+  if (!first) R.uploadCame(now);
+}
+/** A wire is soldered when the first relation it stands for has come: from one end to the other, in the course of that day. */
+const soldered = {};   // bloom, lot, focus: { list, segs, studs }, as they were given to the renderer
+let firstTies = { version: -1 }, wasBack = false;
+function solder() {
+  if (!came || (!came.on && !wasBack)) return;
+  wasBack = came.on;
+  if (firstTies.version !== came.version || firstTies.W !== W) {
+    firstTies = { version: came.version, W, bloom: new Map(), lot: new Map() };
+    for (let e = 0; e < W.E; e++) for (const [of, m] of [[W.cl, firstTies.bloom], [W.lot, firstTies.lot]]) {
+      const a = of[W.src[e]], b = of[W.dst[e]]; if (a === b) continue;
+      const k = Math.min(a, b) + ' ' + Math.max(a, b) + (W.ep[e] >= 2 ? ' agent' : ' human');
+      if (!(m.get(k) <= came.ties[e])) m.set(k, came.ties[e]);
+    }
+  }
+  let changed = false;
+  for (const [name, set] of Object.entries(soldered)) {
+    let ends = false;
+    for (const s of set.list) {
+      const tie = s.e !== undefined ? came.ties[s.e] : firstTies[name].get(s.agg.a + ' ' + s.agg.b + ' ' + s.part) ?? EVER;
+      const t = came.on ? Math.min(1, Math.max(0, (came.at - Math.max(tie, came.things[s.from], came.things[s.to])) / 0.8)) : 1, reveal = t >= 1 ? 1e9 : s.total * t * t * (3 - 2 * t);
+      if (R.seamData[s.id * 8 + 4] !== reveal) { R.seamData[s.id * 8 + 4] = reveal; changed = true; }
+      s.studs.forEach((k, end) => { const is = t > (end ? 0 : 0.97) ? 1 : 0; if (k >= 0 && set.studs[k * 5 + 4] !== is) { set.studs[k * 5 + 4] = is; ends = true; } });
+    }
+    if (ends) R.setSeams(name, set.segs, set.studs);
+  }
+  if (changed) R.uploadSeams();
+}
 const focusTarget = new Float32Array(1), focusShown = new Float32Array(1);
 let focusDirty = true;
 function initFocus() { W.fT = new Float32Array(W.S).fill(0.5); W.fS = new Float32Array(W.S).fill(0.5); W.inkT = new Float32Array(W.S); W.inkS = new Float32Array(W.S); W.rimT = new Float32Array(W.S); W.rimS = new Float32Array(W.S); }
@@ -627,14 +670,14 @@ function applyFocus() {
     W.fT.fill(0.0); W.rimT.fill(0);
     for (let k = W.N; k < W.S; k++) W.fT[k] = 0.2;
     const shown = focusSeams.targets || new Set();
-    for (let k = W.off[sel]; k < W.off[sel + 1]; k++) W.fT[W.adj[k]] = shown.has(W.adj[k]) ? 0.62 : 0.3;
+    for (let k = W.off[sel]; k < W.off[sel + 1]; k++) if (isThere(W.adj[k])) W.fT[W.adj[k]] = shown.has(W.adj[k]) ? 0.62 : 0.3;
     W.fT[sel] = 0.8; W.rimT[sel] = 1;
     if (hov >= 0 && hov !== sel) W.rimT[hov] = 0.85;
   } else if (dimByHover) {
     W.fT.fill(0.32); W.rimT.fill(0);
     for (let k = W.N; k < W.S; k++) W.fT[k] = 0.38;
     const shown = focusSeams.targets || new Set();
-    for (let k = W.off[hov]; k < W.off[hov + 1]; k++) W.fT[W.adj[k]] = shown.has(W.adj[k]) ? 0.62 : 0.44;
+    for (let k = W.off[hov]; k < W.off[hov + 1]; k++) if (isThere(W.adj[k])) W.fT[W.adj[k]] = shown.has(W.adj[k]) ? 0.62 : 0.44;
     W.fT[hov] = 0.78; W.rimT[hov] = 1;
   } else {
     W.fT.fill(0.5); W.rimT.fill(0);
@@ -701,6 +744,21 @@ function kindStyle(kind) {
 }
 const metalOf = (p) => (p === 0 ? 0 : p === 1 ? 1 : 2);
 // seams: [{ path:[v…], from, to, style, metal, width, conf, alpha, studFrom, studTo, reveal }]
+/** The middle of the lead between two panes that lie side by side, or null. */
+function between(a, b) {
+  if (!W.sides) {
+    W.sides = new Map();
+    for (let e = 0; e < W.NE; e++) {
+      const p = W.LE_c0[e], q = W.LE_c1[e]; if (p < 0 || q < 0 || p >= W.N || q >= W.N) continue;
+      const key = Math.min(p, q) * 65536 + Math.max(p, q), had = W.sides.get(key);
+      if (had === undefined || W.LElen[e] > W.LElen[had]) W.sides.set(key, e);
+    }
+  }
+  const e = W.sides.get(Math.min(a, b) * 65536 + Math.max(a, b));
+  if (e === undefined || W.LElen[e] < W.meanR * 0.3) return null;
+  const v = W.LE_a[e], u = W.LE_b[e];
+  return [(W.LX[v] + W.LX[u]) / 2, (W.LY[v] + W.LY[u]) / 2];
+}
 function seamGeometry(seams, base) {
   const usage = new Map();
   seams.forEach((s, si) => {
@@ -725,10 +783,12 @@ function seamGeometry(seams, base) {
   const pd = R.seamData, most = ((base === SEAM_BASE.bloom ? W.bloomAgg : W.lotAgg)[0] || { n: 1 }).n;
   seams.forEach((s, si) => {
     const id = base + si;
-    const pts = Array.from(s.path, (v) => [W.LX[v], W.LY[v]]);
+    // two panes side by side are stitched together across the lead between them; others are joined along the leading
+    const stitch = s.e !== undefined && between(s.from, s.to);
+    const pts = stitch ? [stitch] : Array.from(s.path, (v) => [W.LX[v], W.LY[v]]);
     // offsets at the lead edges, in this seam's direction of travel
     const eo = [];
-    for (let k = 0; k + 1 < s.path.length; k++) {
+    for (let k = 0; k + 1 < pts.length; k++) {
       const a = s.path[k], b = s.path[k + 1]; const key = a < b ? a * 4194304 + b : b * 4194304 + a;
       const lo = laneOff.get(key); let o = 0;
       if (lo && lo.length && Array.isArray(lo[0])) { const f = lo.find((x) => x[0] === si); o = f ? f[1] : 0; }
@@ -736,10 +796,11 @@ function seamGeometry(seams, base) {
     }
     const vo = pts.map((_, k) => (k === 0 ? eo[0] || 0 : k === pts.length - 1 ? eo[k - 1] || 0 : ((eo[k - 1] || 0) + (eo[k] || 0)) / 2));
     // spurs into the end cells, ending in studs seated cleanly near the bevel rim (never crossing central inscriptions)
-    const spur = (cell, v) => { const ix = W.incX[cell], iy = W.incY[cell]; const dx = ix - W.LX[v], dy = iy - W.LY[v]; const d = Math.hypot(dx, dy) || 1; const L = Math.min(d * 0.24, W.meanR * 0.65); return [W.LX[v] + dx / d * L, W.LY[v] + dy / d * L]; };
+    const spur = (cell, [x, y]) => { const ix = W.incX[cell], iy = W.incY[cell]; const dx = ix - x, dy = iy - y; const d = Math.hypot(dx, dy) || 1; const L = Math.min(d * (stitch ? 0.4 : 0.24), W.meanR * 0.65); return [x + dx / d * L, y + dy / d * L]; };
+    const [first, last] = [pts[0], pts[pts.length - 1]];
     if (s.smooth) { for (let it = 0; it < 2; it++) { const np = [pts[0]], nv = [vo[0]]; for (let k = 0; k + 1 < pts.length; k++) { const p = pts[k], q = pts[k + 1]; np.push([p[0] * 0.75 + q[0] * 0.25, p[1] * 0.75 + q[1] * 0.25], [p[0] * 0.25 + q[0] * 0.75, p[1] * 0.25 + q[1] * 0.75]); nv.push(vo[k] * 0.75 + vo[k + 1] * 0.25, vo[k] * 0.25 + vo[k + 1] * 0.75); } np.push(pts[pts.length - 1]); nv.push(vo[vo.length - 1]); pts.length = 0; pts.push(...np); vo.length = 0; vo.push(...nv); } }
-    if (s.studFrom) { pts.unshift(spur(s.from, s.path[0])); vo.unshift(0); }
-    if (s.studTo) { pts.push(spur(s.to, s.path[s.path.length - 1])); vo.push(0); }
+    if (s.studFrom) { pts.unshift(spur(s.from, first)); vo.unshift(0); }
+    if (s.studTo) { pts.push(spur(s.to, last)); vo.push(0); }
     let cum = 0;
     for (let k = 0; k + 1 < pts.length; k++) {
       const L = Math.hypot(pts[k + 1][0] - pts[k][0], pts[k + 1][1] - pts[k][1]);
@@ -749,7 +810,7 @@ function seamGeometry(seams, base) {
     const q = id * 8;
     pd[q] = s.style; pd[q + 1] = s.metal; pd[q + 2] = s.width; pd[q + 3] = s.conf;
     pd[q + 4] = s.reveal === undefined ? 1e9 : s.reveal; pd[q + 5] = s.alpha ?? 1; pd[q + 6] = cum; pd[q + 7] = s.n ? strength(s.n, most) : 0.3;
-    s.total = cum; s.id = id; s.pts = pts;
+    s.total = cum; s.id = id; s.pts = pts; s.studs = [s.studTo ? studs.length / 5 : -1, s.studFrom ? studs.length / 5 + (s.studTo ? 1 : 0) : -1];
     const sr = Math.max(2.2, s.width * 0.95 + 0.8);
     if (s.studTo) { const p = pts[pts.length - 1]; studs.push(p[0], p[1], sr, s.metal, 1); s.studToAt = p; }
     if (s.studFrom) { const p = pts[0]; studs.push(p[0], p[1], sr, s.metal, 1); s.studFromAt = p; }
@@ -789,7 +850,7 @@ function buildBloomSeams() {
   }
   bloomSeams = list;
   const [segs, studs] = seamGeometry(list, SEAM_BASE.bloom);
-  R.setSeams('bloom', segs, studs);
+  R.setSeams('bloom', segs, studs); soldered.bloom = { list, segs, studs };
 }
 // mid: one cable per pair of lots in view (works opening into their relations), routed lazily
 const lotCache = new Map();
@@ -818,7 +879,7 @@ function updateLotSeams(now) {
   }
   lotSeams = list;
   const [segs, studs] = seamGeometry(list, SEAM_BASE.lot);
-  R.setSeams('lot', segs, studs);
+  R.setSeams('lot', segs, studs); soldered.lot = { list, segs, studs };
   if (lotKey && key !== lotKey) lotKey = '';
 }
 // hover / selection: the cell's own relations, at most 40, by what they say
@@ -846,7 +907,7 @@ function buildFocusSeams(i) {
   }
   focusSeams = { list, targets: new Set(list.map((s) => s.to)), cell: i, rest, drawn };
   const [segs, studs] = seamGeometry(list, SEAM_BASE.focus);
-  R.setSeams('focus', segs, studs);
+  R.setSeams('focus', segs, studs); soldered.focus = { list, segs, studs };
 }
 
 // ------------------------------------------------------------------------------ chrome, occupancy, names, inscriptions
@@ -905,8 +966,33 @@ function textW(s, font) {
   return w;
 }
 
+// A title inside the glass is measured in the letters it is set in (.ins .tt in index.html), or its last letter falls to a line of its own.
+function titleW(i, s, px) {
+  const weight = W.real[i] ? 500 : 400;
+  if (W.prov[i] >= 2) return textW(s, `${weight} ${px * 0.92}px Junicode, "EB Garamond", serif`) + s.length * px * 0.92 * 0.03;
+  return textW(s, `${W.prov[i] === 1 ? '' : 'italic '}${weight} ${px}px "EB Garamond", serif`);
+}
+// A line ends after a space, though not after one that holds two words together, and between two signs of Chinese or Japanese.
+const HAN = '[\\u3040-\\u30ff\\u3400-\\u9fff\\uf900-\\ufaff]', PARTS = new RegExp(`(?<=[ \\t\\n\\r\\f])|(?<=${HAN})(?=${HAN})`, 'u');
+/** The lines a title takes with every word whole; Infinity when one of them is wider than the room. */
+function titleLines(i, title, px, room) {
+  let lines = 1, line = '';
+  for (const part of title.trim().replace(/[ \t\n\r\f]+/g, ' ').split(PARTS)) {
+    const fits = s => titleW(i, s.replace(/ $/, ''), px) <= room;
+    if (!fits(part)) return Infinity;
+    if (fits(line + part)) line += part; else { lines++; line = part; }
+  }
+  return lines;
+}
+/** How wide a title is when it is set in that room. */
+function widestLine(i, title, px, room) {
+  const w = titleW(i, title, px);
+  return w <= room ? w : room;
+}
+if (document.fonts) document.fonts.addEventListener('loadingdone', () => { textWCache.clear(); nameRef.length = 0; if (sched) sched.nudge(); });
+
 // bloom nameplates at far zoom: engraved pewter tablets soldered into the leading, never colliding or clipping
-const nameEls = [], nameA = [], nameGoal = [], nameBox = [], nameWrap = [], nameRef = [];
+const nameEls = [], nameA = [], nameGoal = [], nameBox = [], nameWrap = [], nameRef = [], nameAt = [];
 let nameFontsReady = false, namesFading = false;
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { nameFontsReady = true; nameRef.length = 0; textWCache.clear(); if (sched) sched.nudge(); });
 
@@ -922,18 +1008,46 @@ function splitTwoLines(s) {
   return best;
 }
 function vpScale() { return state.W < 1100 ? 0.88 : Math.max(1, Math.min(2.0, state.W / 1600)); }
-const nameClass = (c) => (W.g.clusters[c].kind === 'folder' ? 'bname yours' : 'bname');
+/** What has a nameplate: every bloom, and each book that stands in the bloom of another (there are more books than blooms in a
+    large library). x, y: its middle; r: how far it reaches; hub: the pane that is the thing itself. */
+let plates = [], platesOf = null;
+function setPlates() {
+  if (platesOf === W) return;
+  platesOf = W;
+  const rims = Array.from({ length: W.C }, () => [[0, -Infinity], [0, Infinity], [Infinity, 0], [-Infinity, 0]]), hubs = W.motifNode.slice();
+  for (let i = 0; i < W.N; i++) {
+    const c = W.cl[i], x = W.incX[i], y = W.incY[i], r = W.incR[i], rim = rims[c];
+    if (y + r > rim[0][1]) rim[0] = [x, y + r];
+    if (y - r < rim[1][1]) rim[1] = [x, y - r];
+    if (x - r < rim[2][0]) rim[2] = [x - r, y];
+    if (x + r > rim[3][0]) rim[3] = [x + r, y];
+    if (W.type[i] === 0 && cellLabel(i) === W.g.clusters[c].name) hubs[c] = i;   // the book the bloom is called after
+  }
+  const was = plates.map((p) => p.key).join();
+  plates = Array.from({ length: W.C }, (_, c) => ({ key: 'c' + c, c, name: W.g.clusters[c].name, yours: W.g.clusters[c].kind === 'folder', x: W.cx[c], y: W.cy[c], r: W.clR[c], hub: hubs[c], rim: rims[c] }));
+  for (let l = 0; l < W.L; l++) {
+    const i = W.lotHead[l];
+    if (i === undefined || W.type[i] !== 0 || hubs[W.cl[i]] === i) continue;
+    plates.push({ key: 'i' + i, c: W.cl[i], name: cellLabel(i), x: W.incX[i], y: W.incY[i], r: W.lotR[l], hub: i, rim: [], within: true });
+  }
+  if (nameEls.length && was !== plates.map((p) => p.key).join()) { $('#names').replaceChildren(); for (const a of [nameEls, nameA, nameGoal, nameBox, nameWrap, nameAt]) a.length = 0; }
+  nameRef.length = 0;
+}
+/** The pane of a book's own bloom: its nameplate says what the pane would, until the pane is large enough to say more. */
+const SPEAKS = 78;
+const plateSpeaks = (i) => W.isHead[i] && ((W.motifNode[W.cl[i]] === i && (W.type[i] === 0 || cellLabel(i).toLowerCase() === W.g.clusters[W.cl[i]].name.toLowerCase())) || (W.motifNode[W.cl[i]] !== i && W.type[i] === 0));
+const nameClass = (p) => (p.yours ? 'bname yours' : 'bname');
 function ensureNameRefs() {
-  if (nameRef.length === W.C) return;
+  if (nameRef.length === plates.length) return;
   nameRef.length = 0;
   // measure exact DOM rendered dimensions (including proportional em padding) at 20px for 1-line and 2-line forms
   const probe = document.createElement('div');
   probe.className = 'bname';
   probe.style.cssText = 'position:fixed;left:-9999px;top:-9999px;opacity:1;visibility:hidden;font-size:20px;transform:none;';
   document.body.appendChild(probe);
-  for (let c = 0; c < W.C; c++) {
-    const one = W.g.clusters[c].name;
-    probe.className = nameClass(c); probe.textContent = one;
+  for (const p of plates) {
+    const one = p.name;
+    probe.className = nameClass(p); probe.textContent = one;
     const r1 = probe.getBoundingClientRect();
     const two = splitTwoLines(one);
     let w2 = null, h2 = null;
@@ -943,88 +1057,79 @@ function ensureNameRefs() {
   probe.remove();
 }
 function placeNames(occupied, alpha, panels = []) {
-  const host = $('#names');
-  if (!nameEls.length) {
-    for (let c = 0; c < W.C; c++) {
-      const el = document.createElement('div'); el.className = nameClass(c);
-      el.innerHTML = `<span class="n">${esc(W.g.clusters[c].name)}</span>`;
-      host.appendChild(el); nameEls.push(el); nameA.push(0); nameGoal.push(0); nameBox.push(null); nameWrap.push(false);
+  setPlates();
+  const host = $('#names'), P = plates.length;
+  if (nameEls.length !== P) {
+    for (const p of plates) {
+      const el = document.createElement('div'); el.className = nameClass(p);
+      el.innerHTML = `<span class="n">${esc(p.name)}</span>`;
+      host.appendChild(el); nameEls.push(el); nameA.push(0); nameGoal.push(0); nameBox.push(null); nameWrap.push(false); nameAt.push(0);
     }
   }
   const k = reduced ? 1 : 1 - Math.exp(-frameDt / 0.16);
-  if (alpha <= 0.01) {
-    state.nameRects = [];
-    namesFading = false;
-    for (let c = 0; c < W.C; c++) {
-      if (nameA[c] > 0) {
-        nameA[c] += (0 - nameA[c]) * k;
-        if (nameA[c] < 0.01) nameA[c] = 0;
-        else namesFading = true;
-      }
-      const op = nameA[c] < 0.01 ? '0' : nameA[c].toFixed(3);
-      if (nameEls[c]._op !== op) { nameEls[c].style.opacity = op; nameEls[c]._op = op; }
-      if (nameA[c] > 0.01 && nameBox[c] && !state.ambient) state.nameRects.push([...nameBox[c], Math.min(1, nameA[c] * 1.25)]);
-    }
-    return [];
-  }
   ensureNameRefs();
-  const order = Array.from({ length: W.C }, (_, c) => c).sort((a, b) => W.clR[b] - W.clR[a]);
+  const order = plates.map((_, c) => c).sort((a, b) => !!plates[a].within - !!plates[b].within || plates[b].r - plates[a].r);
   const placed = [];
   const vps = vpScale();
   const minFs = Math.max(10, 10 * vps), maxFs = 21 * vps;
   const boundL = FRAME.side + 8, boundR = state.W - FRAME.side - 8;
-  const boundT = FRAME.top + 8, boundB = state.H - FRAME.bottom - 8;
+  const boundT = FRAME.top + 8, boundB = state.H - (HOSTED ? foot : FRAME.bottom + 8);   // above the line at the foot
   const gutter = Math.round(5 * vps);
+  const far = state.zoom / fitZoom < 1.02;
   for (const c of order) {
-    const el = nameEls[c];
-    const ref = nameRef[c];
-    const hub = W.motifNode[c];
-    if (pinShown.has(hub) || (state.lit && state.lit.has(hub))) { nameGoal[c] = 0; continue; }
-    const [bx, by] = toScreen(W.cx[c], W.cy[c]);
-    const [hx, hy] = hub >= 0 ? toScreen(W.incX[hub], W.incY[hub]) : [bx, by];
-    const Rpx = W.clR[c] * state.zoom;
-    if (bx < boundL - Rpx * 0.2 || bx > boundR + Rpx * 0.2 || by < boundT - Rpx * 0.2 || by > boundB + Rpx * 0.2) {
-      nameGoal[c] = 0;
-      continue;
-    }
+    const el = nameEls[c], ref = nameRef[c], p = plates[c], hub = p.hub;
+    const Rpx = p.r * state.zoom;
+    nameGoal[c] = 0;
+    if (far) nameAt[c] = 0;
+    if (alpha <= 0.01 || pinShown.has(hub) || (insShown.has(hub) && plateSpeaks(hub)) || (state.lit && state.lit.has(hub)) || (hub >= 0 && !isThere(hub))) continue;
+    if (p.within && Rpx < 58 * vps) continue;   // it has its name as soon as there is room for one
+    const [bx, by] = toScreen(p.x, p.y);
+    const seenL = Math.max(boundL, bx - Rpx), seenR = Math.min(boundR, bx + Rpx), seenT = Math.max(boundT, by - Rpx), seenB = Math.min(boundB, by + Rpx);
+    if (seenR - seenL < Rpx * 0.12 || seenB - seenT < Rpx * 0.12) { nameAt[c] = 0; continue; }
+    const knot = p.within ? hub : W.motifNode[p.c], [hx, hy] = knot >= 0 ? toScreen(W.incX[knot], W.incY[knot]) : [bx, by];   // where its ties meet
+    // the middle of it lies outside the window: its name stands where it is seen, on its own glass
+    const away = bx < boundL || bx > boundR || by < boundT || by > boundB;
+    const mx = away ? (seenL + seenR) / 2 : bx, my = away ? (seenT + seenB) / 2 : by;
     const baseFs = Math.max(11 * vps, Math.min(maxFs, Rpx * 0.118));
-    // anchor points inside the bloom: hub first, then centroid, then inner rings inside bloom radius
-    const anchors = [[hx, hy]];
-    if (Math.hypot(bx - hx, by - hy) > 6) anchors.push([bx, by]);
+    // where it may stand: at the hub first, then the middle, then around it, then on the leading of its rim
+    const anchors = away ? [[mx, my]] : [[hx, hy], [bx, by]];
     const stepR = Math.max(14, Math.min(Rpx * 0.52, 62 * vps));
-    for (const [dx, dy] of [[0, -0.52], [0, 0.52], [-0.45, 0], [0.45, 0], [-0.42, -0.45], [0.42, -0.45], [-0.42, 0.45], [0.42, 0.45], [0, -0.92], [0, 0.92], [-0.82, -0.35], [0.82, -0.35], [-0.82, 0.35], [0.82, 0.35]]) {
-      anchors.push([bx + dx * stepR, by + dy * stepR]);
+    for (const far of Rpx > 150 * vps ? [1, 2] : [1]) for (const [dx, dy] of [[0, -0.52], [0, 0.52], [-0.45, 0], [0.45, 0], [-0.42, -0.45], [0.42, -0.45], [-0.42, 0.45], [0.42, 0.45], [0, -0.92], [0, 0.92], [-0.82, -0.35], [0.82, -0.35], [-0.82, 0.35], [0.82, 0.35]]) {
+      anchors.push([mx + dx * stepR * far, my + dy * stepR * far]);
     }
+    const inside = anchors.length;
+    if (!away) for (const [x, y] of p.rim) anchors.push(toScreen(x, y));
+    const glassAt = (x, y) => { const s = pickSite(W, ...toWorld(x, y)); return s < 0 || s >= W.N ? 0 : W.cl[s] === p.c ? 1 : -1; };   // its own, nobody's, or another's
+    const fits = (a, m) => {
+      let x = Math.round(anchors[a][0] - m.w / 2), y = Math.round(anchors[a][1] - m.h / 2);
+      // nudge cleanly inside viewport bounds if near an edge (never clip)
+      x = Math.max(boundL, Math.min(boundR - m.w, x));
+      y = Math.max(boundT, Math.min(boundB - m.h, y));
+      const r = [x - gutter, y - gutter, x + m.w + gutter, y + m.h + gutter];
+      if (overlaps(r, placed) || overlaps(r, chromeRects) || overlaps(r, occupied) || overlaps(r, panels)) return null;
+      if (away ? glassAt(x + m.w / 2, y + m.h / 2) < 1 : a >= inside ? [0.1, 0.5, 0.9].some((u) => glassAt(x + m.w * u, y + m.h / 2) < 0) : a > 0 && glassAt(x + m.w / 2, y + m.h / 2) < 0) return null;
+      return { x, y, w: m.w, h: m.h, r, fs: m.fs, wrap: m.wrap, a };
+    };
+    const last = nameAt[c] < anchors.length ? nameAt[c] : 0;   // it stays where it stands while that is free
     let ok = null;
     // try graceful sizing steps, preferring two-line wrap when a long name exceeds its bloom width
     for (let step = 0; step < 5 && !ok; step++) {
       const fs = Math.max(minFs, baseFs * Math.pow(0.87, step));
-      const w1 = Math.ceil(ref.w1 * (fs / 20) * 1.03);
-      const h1 = Math.ceil(ref.h1 * (fs / 20));
-      const modes = [];
-      if (ref.two && w1 > Rpx * 1.55) {
-        modes.push({ wrap: true, w: Math.ceil(ref.w2 * (fs / 20) * 1.03), h: Math.ceil(ref.h2 * (fs / 20)) });
-        modes.push({ wrap: false, w: w1, h: h1 });
-      } else {
-        modes.push({ wrap: false, w: w1, h: h1 });
-        if (ref.two) modes.push({ wrap: true, w: Math.ceil(ref.w2 * (fs / 20) * 1.03), h: Math.ceil(ref.h2 * (fs / 20)) });
-      }
-      for (const m of modes) {
-        for (const [ax, ay] of anchors) {
-          let x = Math.round(ax - m.w / 2), y = Math.round(ay - m.h / 2);
-          // nudge cleanly inside viewport bounds if near an edge (never clip)
-          x = Math.max(boundL, Math.min(boundR - m.w, x));
-          y = Math.max(boundT, Math.min(boundB - m.h, y));
-          const r = [x - gutter, y - gutter, x + m.w + gutter, y + m.h + gutter];
-          if (overlaps(r, placed) || overlaps(r, chromeRects) || overlaps(r, occupied) || overlaps(r, panels)) continue;
-          ok = { x, y, w: m.w, h: m.h, r, fs, wrap: m.wrap };
-          break;
-        }
-        if (ok) break;
-      }
+      const one = { wrap: false, fs, w: Math.ceil(ref.w1 * (fs / 20) * 1.03), h: Math.ceil(ref.h1 * (fs / 20)) };
+      const two = ref.two && { wrap: true, fs, w: Math.ceil(ref.w2 * (fs / 20) * 1.03), h: Math.ceil(ref.h2 * (fs / 20)) };
+      const modes = !two ? [one] : one.w > Rpx * 1.55 ? [two, one] : [one, two];
+      for (const m of modes) if ((ok = fits(last, m))) break;
+      for (const m of modes) for (let a = 0; a < inside && !ok; a++) if (a !== last) ok = fits(a, m);
       if (fs <= minFs + 0.05) break;
     }
-    if (!ok) { nameGoal[c] = 0; continue; }
+    // every pane in it says its own name: this one stands on the rim, a little smaller
+    for (let a = inside; a < anchors.length && !ok; a++) {
+      const fs = Math.max(minFs, baseFs * 0.87);
+      const two = ref.two && ref.w1 * (fs / 20) > Rpx * 1.55;
+      ok = fits(a, { wrap: !!two, fs, w: Math.ceil((two ? ref.w2 : ref.w1) * (fs / 20) * 1.03), h: Math.ceil((two ? ref.h2 : ref.h1) * (fs / 20)) });
+    }
+    if (!ok) { nameAt[c] = 0; continue; }
+    nameAt[c] = ok.a;
     placed.push(ok.r);
     nameGoal[c] = alpha;
     if (nameWrap[c] !== ok.wrap) {
@@ -1040,10 +1145,11 @@ function placeNames(occupied, alpha, panels = []) {
   }
   state.nameRects = [];
   namesFading = false;
-  for (let c = 0; c < W.C; c++) {
+  for (let c = 0; c < P; c++) {
     const goal = nameGoal[c] || 0;
     if (nameA[c] !== goal) {
       nameA[c] += (goal - nameA[c]) * k;
+      if (!goal && placed.length && nameBox[c] && overlaps(nameBox[c], placed)) nameA[c] = 0;   // another stands there now
       if (Math.abs(goal - nameA[c]) < 0.006 || (!goal && nameA[c] < 0.01)) nameA[c] = goal;
       else namesFading = true;
     }
@@ -1064,7 +1170,7 @@ function hideInsInstant(el) {
   el._hdim = false;
   insPool.push(el);
 }
-function placeInscriptions(nameAlpha, panels = []) {
+function placeInscriptions(panels = []) {
   const host = $('#ins');
   const [x0, y1] = toWorld(0, 0), [x1, y0] = toWorld(state.W, state.H);
   const z = state.zoom;
@@ -1080,10 +1186,10 @@ function placeInscriptions(nameAlpha, panels = []) {
   if (!W.byInR) { W.byInR = Array.from({ length: W.N }, (_, i) => i).sort((a, b) => W.incR[b] - W.incR[a]); }
   if (state.link < 0) for (const i of W.byInR) {
     if (W.incR[i] < rlim) break;
+    if (!isThere(i)) continue;
     const x = W.incX[i], y = W.incY[i], r = W.incR[i];
     if (x + r < x0 || x - r > x1 || y + r < y0 || y - r > y1) continue;
-    if (nameAlpha > 0.4 && W.isHead[i] && W.motifNode[W.cl[i]] === i) continue;
-    if (nameAlpha > 0.5 && cellLabel(i).toLowerCase() === W.g.clusters[W.cl[i]].name.toLowerCase()) continue;
+    if (r * z < SPEAKS * vps && !alone() && plateSpeaks(i)) continue;
     if (hideReceding && W.fT && W.fT[i] < 0.45) continue; // only hide receding words on explicit selection or ambient pair, never on hover
     cand.push(i);
     if (cand.length >= inscriptionCaps()) break;
@@ -1092,41 +1198,52 @@ function placeInscriptions(nameAlpha, panels = []) {
   let quotes = 0;
   for (const i of cand) {
     const rpx = W.incR[i] * z;
-    const [sx, sy] = toScreen(W.incX[i], W.incY[i]);
-    const boxW = rpx * 1.56, boxH = rpx * 1.36;
+    let [sx, sy] = toScreen(W.incX[i], W.incY[i]);
+    let boxW = rpx * 1.56;
+    const boxH = rpx * 1.36;
+    const whole = sx - boxW / 2 >= 4 && sy - boxH / 2 >= 4 && sx + boxW / 2 <= state.W - 4 && sy + boxH / 2 <= state.H - 4;
     const real = W.real[i];
-    const title = cellLabel(i);
+    const title = nameThere(i);
     const availW = Math.max(12, boxW - 14 * vps);
-    const mayQuote = !!(real && rpx >= 78 * vps && quotes < 30 && quoteOf(i));
+    const mayQuote = !!(whole && real && rpx >= SPEAKS * vps && quotes < 30 && quoteOf(i));
     const maxHFrac = mayQuote ? 0.58 : 0.86;
     const baseTfs = Math.max(12.5 * vps, Math.min((rpx > 110 * vps ? 19.5 : 17) * vps, rpx * 0.155));
     const minTfs = Math.max(10.5, 10.5 * vps);
+    let roomW = Math.min(availW, boxW - (mayQuote ? 20 : 14)) - 1; // inside the card's own edges
     let tfs = baseTfs, lines = 99, fitsTitle = false;
     for (let step = 0; step < 3 && !fitsTitle; step++) {
       tfs = Math.max(minTfs, baseTfs * Math.pow(0.88, step));
-      const font = `${tfs}px "EB Garamond"`;
-      let maxWordW = 0;
-      for (const wd of title.split(/\s+/)) { const ww = textW(wd, font); if (ww > maxWordW) maxWordW = ww; }
-      if (maxWordW > availW) { if (tfs <= minTfs + 0.05) break; continue; }
-      const tw = textW(title, font);
-      lines = Math.ceil(tw / (availW * 0.96));
+      lines = titleLines(i, title, tfs, roomW);
       const maxLines = Math.min(3, Math.max(1, Math.floor((boxH - 8) * maxHFrac / (tfs * 1.18))));
       if (lines <= maxLines) fitsTitle = true;
       if (tfs <= minTfs + 0.05) break;
     }
+    // a long word goes nearly from edge to edge through the middle of the pane, where it is widest
+    if (!fitsTitle && !mayQuote) {
+      const across = 2 * Math.sqrt(Math.max(0, rpx * rpx - (minTfs * 1.18 + 4) ** 2));
+      lines = titleLines(i, title, (tfs = minTfs), across - 15);
+      if (lines <= 2) { fitsTitle = true; boxW = across; roomW = across - 15; }
+    }
     if (!fitsTitle) continue;
+    const low = mayQuote ? rpx * 0.12 : real ? Math.min(rpx * 0.16, 14 * vps) : 0;   // room above it for the pearl
+    // what is written, without the glass around it; a pane that the window cuts has its name in the part that is seen
+    const halfW = mayQuote ? boxW / 2 : Math.min(boxW, widestLine(i, title, tfs, roomW) + 16) / 2, halfH = mayQuote ? boxH / 2 : (lines * tfs * 1.18 + 7) / 2;
+    if (!whole) {
+      const tx = Math.max(4 + halfW, Math.min(state.W - 4 - halfW, sx)), ty = Math.max(4 + halfH - low / 2, Math.min(state.H - 4 - halfH - low / 2, sy));
+      if (Math.hypot(Math.abs(tx - sx) + halfW, Math.abs(ty - sy) + halfH) > rpx) continue;
+      sx = tx; sy = ty;
+    }
     const rect = [sx - boxW / 2, sy - boxH / 2, sx + boxW / 2, sy + boxH / 2];
-    const tight = rect;
-    if (tight[0] < 4 || tight[1] < 4 || tight[2] > state.W - 4 || tight[3] > state.H - 4) continue;
+    const tight = [sx - halfW, sy - halfH + low / 2, sx + halfW, sy + halfH + low / 2];
     if (overlaps(tight, chromeRects) || overlaps(tight, panels) || overlaps(tight, occupied)) continue;
     let q = null;
     if (mayQuote) { q = quoteOf(i); if (q) quotes++; }
     let el = insShown.get(i);
     if (!el && insFading.has(i)) { el = insFading.get(i).el; insFading.delete(i); insShown.set(i, el); el.classList.add('on'); }
     const mode = q ? 'q' : 't';
-    if (!el || el._mode !== mode) {
+    if (!el || el._mode !== mode || el._name !== title) {
       if (!el) { el = insPool.pop() || host.appendChild(document.createElement('div')); el.style.visibility = ''; insShown.set(i, el); }
-      el._mode = mode;
+      el._mode = mode; el._name = title;
       const pv = W.prov[i];
       el.className = 'ins' + (real ? ' real' : ' gen') + (pv >= 2 ? ' agent a' + pv : pv === 1 ? ' yours' : ' book') + (q ? ' has-q' : '');
       el.innerHTML = `<div class="ins-card"><div class="tt">${esc(title)}</div>${q ? `<div class="qq">${esc(q)}</div>` : ''}</div>`;
@@ -1142,7 +1259,7 @@ function placeInscriptions(nameAlpha, panels = []) {
     if (el._tfs !== tfsStr) { el.style.setProperty('--tfs', tfsStr); el._tfs = tfsStr; }
     if (q) {
       const qfs = Math.max(13 * vps, Math.min(16 * vps, rpx * 0.088));
-      const avail = boxH - (lines * tfs * 1.18) - 10 - (real ? rpx * 0.12 : 0);
+      const avail = boxH - (lines * tfs * 1.18) - 13 - qfs * 0.45 - (real ? rpx * 0.12 : 0);
       const ql = Math.max(1, Math.floor(avail / (qfs * 1.36)));
       const qfsStr = qfs.toFixed(1) + 'px', ptStr = (real ? rpx * 0.12 : 0).toFixed(1) + 'px';
       if (el._qfs !== qfsStr) { el.style.setProperty('--qfs', qfsStr); el._qfs = qfsStr; }
@@ -1154,9 +1271,10 @@ function placeInscriptions(nameAlpha, panels = []) {
     }
     const trStr = `translate3d(${(sx - boxW / 2).toFixed(1)}px, ${(sy - boxH / 2).toFixed(1)}px, 0)`;
     if (el._tr !== trStr) { el.style.transform = trStr; el._tr = trStr; }
-    el._rect = rect;
+    el._rect = tight;
+    el._at = [sx - toScreen(W.incX[i], W.incY[i])[0], sy - toScreen(W.incX[i], W.incY[i])[1]];
     keep.add(i);
-    occupied.push(rect);
+    occupied.push(tight);
     W.inkT[i] = q ? 0.95 : 0.8;
   }
   for (const [i, el] of insShown) if (!keep.has(i)) {
@@ -1171,7 +1289,7 @@ function placeInscriptions(nameAlpha, panels = []) {
   }
   for (const [i, f] of insFading) {
     const rpx = W.incR[i] * z;
-    const [sx, sy] = toScreen(W.incX[i], W.incY[i]);
+    const [cx, cy] = toScreen(W.incX[i], W.incY[i]), [ax, ay] = f.el._at || [0, 0], sx = cx + ax, sy = cy + ay;
     const boxW = rpx * 1.56, boxH = rpx * 1.36;
     const r = [sx - boxW / 2, sy - boxH / 2, sx + boxW / 2, sy + boxH / 2];
     if (moving || now >= f.until || overlaps(r, occupied) || overlaps(r, panels)) {
@@ -1192,14 +1310,17 @@ function placeInscriptions(nameAlpha, panels = []) {
 const pinPool = []; const pinShown = new Map();
 function placePins(keep, occupied, panels) {
   const host = $('#ins'), al = alone();
-  const list = state.link >= 0 ? [W.src[state.link], W.dst[state.link]] : state.selected >= 0 ? [state.selected, ...focusSeams.list.map((s) => s.to).slice(0, 15)] : al ? [...al].sort((a, b) => W.deg[b] - W.deg[a]).slice(0, 24) : [];
+  // A book that is lit or chosen says its name once: its chapters are called by their own.
+  const books = (al ? [...al] : state.selected >= 0 ? [state.selected] : []).filter((i) => W.type[i] === 0).map(cellLabel);
+  const own = (i) => { const label = cellLabel(i); for (const b of books) { const n = ownName(label, b); if (n !== label) return n; } return null; };
+  const list = state.link >= 0 ? [W.src[state.link], W.dst[state.link]] : state.selected >= 0 ? [state.selected, ...focusSeams.list.map((s) => s.to).slice(0, 15)] : al ? [...al].filter((i) => own(i) === null).sort((a, b) => W.deg[b] - W.deg[a]).slice(0, 24) : [];
   const next = new Set(), vps = vpScale(), fs = Math.round(13.5 * vps), font = `${fs}px "EB Garamond"`, bh = Math.ceil(fs * 1.32) + 8;
   const lim = hostFree && (state.selected >= 0 || state.link >= 0) ? [Math.max(8, hostFree.x + 8), Math.max(8, hostFree.y + 8), Math.min(state.W - 8, hostFree.x + hostFree.w - 8), Math.min(state.H - 8, hostFree.y + hostFree.h - 8)] : [FRAME.side + 8, FRAME.top + 8, state.W - FRAME.side - 8, state.H - FRAME.bottom - 8];
   for (const i of list) {
-    if (i < 0 || i >= W.N || keep.has(i) || next.has(i)) continue;
+    if (i < 0 || i >= W.N || keep.has(i) || next.has(i) || !isThere(i)) continue;
     const [sx, sy] = toScreen(W.incX[i], W.incY[i]); if (sx < -20 || sx > state.W + 20 || sy < -20 || sy > state.H + 20) continue;
     const force = state.link >= 0 || i === state.selected || (al && al.size <= 2), isFocus = state.link >= 0 || i === state.selected || !!al;
-    const title = short(cellLabel(i), 38), bw = Math.min(260, Math.ceil(textW(title, font)) + 20), off = Math.max(10, Math.min(24, W.incR[i] * state.zoom * 0.65 + 8));
+    const title = fitName((state.selected >= 0 && own(i)) || nameThere(i), state.link >= 0 ? 60 : al ? 48 : 38), bw = Math.min(state.link >= 0 ? 440 : al ? 360 : 260, lim[2] - lim[0], Math.ceil(textW(title, font)) + 20), off = Math.max(10, Math.min(24, W.incR[i] * state.zoom * 0.65 + 8));
     const cands = [[sx - bw / 2, sy - off - bh], [sx - bw / 2, sy + off], [sx + off, sy - bh / 2], [sx - off - bw, sy - bh / 2], [sx + off, sy - off - bh], [sx - off - bw, sy - off - bh], [sx + off, sy + off], [sx - off - bw, sy + off]];
     let pos = null;
     for (const [cx, cy] of cands) { const r = [cx - 4, cy - 4, cx + bw + 4, cy + bh + 4]; if (cx >= lim[0] && cx + bw <= lim[2] && cy >= lim[1] && cy + bh <= lim[3] && !overlaps(r, occupied) && !overlaps(r, chromeRects) && !overlaps(r, panels)) { pos = [cx, cy, r]; break; } }
@@ -1223,9 +1344,10 @@ function updateTip() {
   const nd = W.g.nodes[i]; const pv = W.prov[i];
   const yr = realYearLabel(i);
   const clName = W.g.clusters[W.cl[i]].name;
-  const lotHeadNm = cellLabel(W.lotHead[W.lot[i]]);
-  const crumb = lotHeadNm.toLowerCase() !== clName.toLowerCase() ? `${esc(clName)} › ${esc(lotHeadNm)}` : esc(clName);
-  el.innerHTML = `<div class="tt ${pv >= 2 ? 'agent a' + pv : ''}">${esc(nd.label)}</div><div class="mm">${realTypeName(i)} · ${PROV_LONG[pv]}${yr ? ' · ' + esc(yr) : ''}</div><div class="mm">${crumb} · ${W.deg[i]} relation${W.deg[i] === 1 ? '' : 's'}</div>`;
+  // where it is, unless its name says so; whose it is, unless it is a book's
+  const where = nd.label.startsWith(clName) || plateSpeaks(i) ? '' : clName;
+  const line = [where, realTypeName(i), pv ? PROV_LONG[pv] : '', yr].filter(Boolean).map(esc).join(' · ');
+  el.innerHTML = `<div class="tt ${pv >= 2 ? 'agent a' + pv : pv === 1 ? 'yours' : ''}">${esc(nd.label)}</div><div class="mm">${line}</div>`;
   el.classList.add('on');
   const r = el.getBoundingClientRect();
   el._tw = r.width; el._th = r.height; el._tr = '';
@@ -1439,55 +1561,33 @@ function relight() {
     return;
   }
   state.yearPinnedByAgent = false;
-  state.year = 2011.2; state.yearTarget = YEAR_END; state.yearRate = 2.2;
+  state.year = FIRST_YEAR + 0.2; state.yearTarget = YEAR_END; state.yearRate = 2.2;
   flash('Relighting by year (T to finish).', 2.4);
 }
 function buildLegend() {
-  const a = W.adjacency;
-  const notes = rest.cur && !rest.untouched ? rest.cur.notes : [];
-  const nearNote = notes.find((n) => n.enc === "nearness");
-  const changed = notes.length ? `<div class="changed">${notes.map((n) => `<p style="border-color:${AGC[n.agent]}"><span class="foil f${n.agent}"></span><b class="a${n.agent}c">Changed by ${AGN[n.agent]}</b> — ${esc(n.text)}</p>`).join("")}</div>` : "";
-  const pct = (x) => (Number.isFinite(x) ? (x * 100).toFixed(0) : '0') + '%';
-  const rows = [
-    ['sec', 'Gold — relations, and nothing else'],
-    [seamSample(KIND.contains, 0), '<i>contains, wrote</i> — heavy wire'],
-    [seamSample(KIND.cites, 0), '<i>cites, annotates</i> — fine wire'],
-    [seamSample(KIND.echoes, 1), '<i>echoes, recalls, drafts</i> — beaded wire'],
-    [seamSample(KIND.bridges, 1), '<i>bridges</i> — twisted cable: a discovery across blooms'],
-    [seamSample(KIND.inferred, 2), '<i>inferred</i> by an agent — broken white gold; the gaps widen as its confidence falls'],
-    ['<span class="sw" style="background:#f2c25a"></span><span class="sw" style="background:#f0925c"></span><span class="sw" style="background:#d9dcd2"></span>', 'who made the link: yellow gold a book, red gold you, white gold an agent (always broken, so it reads without colour)'],
-    [seamSample('agg', 0), 'far and middle distance: one cable per pair of blooms or lots, as thick as the relations between them; an agent strand runs beside it, broken'],
-    ['<span class="stud"></span>', 'a stud: the seam ends in that cell'],
-    ['sec', 'Glass — what a thing is and who made it'],
-    ['<span class="chip" style="background:linear-gradient(90deg,#b01030,#e0a024,#2440b8,#00808a)"></span>', 'a bloom is a work or collection: one colour family per bloom, with chapters and notes nested inside it'],
-    ['<span class="leads"><b></b><b></b><b></b></span>', 'lead: heavy between blooms, medium between lots, fine between cells'],
-    ['<span class="chip area"></span>', 'a cell’s area grows with how many relations it has (relations<sup>0.72</sup>, a little more for works)'],
-    ['<span class="pearl big"></span>', 'a pearl: a record with text behind it'],
-    ['<span class="glassk g0"></span><span class="glassk g1"></span><span class="glassk g2"></span><span class="glassk g3"></span><span class="glassk g4"></span>', 'the glass is cut by who made the thing: clear (a book), rippled (you), seeded (Claude), reeded (Codex), fractured (Antigravity)'],
-    ['<span class="chip dark"></span>', 'plain dark glass: no record — it fills the window between blooms'],
-    ['<span class="chip unlit"></span>', 'unglazed: not yet in the archive at the year on the scale'],
-    ['<span class="chip matt"></span>', 'pewter nameplates soldered into the leading carry each bloom’s name cleanly across every glass colour; inscriptions sit on compact smoked-glass grounds'],
-    ['sec', 'The agents’ hand — restorations, always marked'],
-    ['<span class="foil f1"></span><span class="foil f2"></span><span class="foil f3"></span>', 'panes an agent changed are set in foil instead of lead: copper for Claude, tin for Codex, verdigris for Antigravity. Whole-window refires or reorders use a lighter foil edge and are declared on the plaque. Foil stays when D puts decoration out'],
-    ['<span class="lozenge a1c"></span><span class="lozenge a2c"></span><span class="lozenge a3c"></span>', 'the restorer’s lozenge, etched low in each pane an agent touched (seen close to)'],
-    ['<svg width="64" height="14"><rect x="2" y="2" width="60" height="10" fill="none" stroke="#060504" stroke-width="5"/><rect x="2" y="2" width="60" height="10" fill="none" stroke="#d07a48" stroke-width="1.3"/></svg>', 'an inlaid figure: a double rule in the agent’s foil with a cartouche naming it and the agent (name); never gold, never on the lead'],
-    ['<span class="chip" style="background:#141110"></span>', 'dark plating: glass an agent folded away. It is still there; <b>O</b> shows the window as it was'],
-    ['sec', 'Nearness'],
-    ...(nearNote ? [['<span class="foil f' + nearNote.agent + '"></span>', '<b>' + esc(nearNote.text) + '</b>']] : []),
-    ['', `${nearNote ? 'Before the re-leading, cells' : 'Cells'} touch because the layout put related things close where it could: lots gather around their work, blooms around their work. A shared lead is not a relation. In this window ${a.neighbourPairs ? pct(a.relatedNeighbours / a.neighbourPairs) : '0%'} of touching cells are related, and ${a.relations ? pct(a.relationsAdjacent / a.relations) : '0%'} of relations join touching cells; the rest travel along the lead as gold.`],
-    ['sec', 'Decoration — not data, D removes it'],
-    ['<span class="chip deco"></span>', 'the sun behind the window and its slow travel, light through the glass, bevels, glints, the jewel rims, opal fire, bloom, dust'],
-  ];
-  $('#legend').innerHTML = `<h3>The glazier’s key</h3>${changed}<div class="cnt">${fmt(W.N)} records · ${fmt(W.E)} relations · ${W.C} blooms · ${W.L} lots · ${fmt(W.V)} panes of plain glass</div>
-    <div class="rule">Colour is work; area is relation count; only gold is a real relation — solid where a book or you made the link, beaded for an echo, twisted for a discovery, broken where an agent inferred it. The light, weather and lamp are the glazier’s, and <b>D</b> puts them out.</div>
-    <table>${rows.map((r) => r[0] === 'sec' ? `<tr><td colspan="2" class="sec">${r[1]}</td></tr>` : `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</table>
-    <div class="keys"><b>drag</b> / <b>wheel</b> pan and zoom · <b>arrows</b> pan · <b>+ −</b> zoom · <b>0</b> whole window · <b>/</b> find · <b>click</b> hold a cell · <b>Enter</b> open its page · <b>Esc</b> back · <b>D</b> decoration · <b>T</b> relight by year · <b>H</b> hour of the light · <b>R</b> conservation record · <b>O</b> as it was · <b>A</b> ambient · <b>L</b> this key · <b>P</b> timing</div>`;
+  const wire = (k) => (k === 'bridges' ? seamSample(KIND.bridges, 1) : k === 'inferred' ? seamSample(KIND.inferred, 2) : seamSample([KIND.contains, KIND.cites, KIND.echoes][kindStyle(KIND[k])[0]], 0));
+  const foils = rest.cur && !rest.untouched ? [...new Set((rest.cur.notes || []).map((n) => n.agent))] : [];
+  writeKey(W.g, {
+    name: 'Cloisonné',
+    notes: ['#f1ece0', '#e6e3ec', '#e2ebe5'].map((c) => `<span class="glassk" style="background:${c}"></span>`).join(''),
+    things: [
+      ['<span class="glassk" style="background:#b01030"></span><span class="glassk" style="background:#e0a024"></span><span class="glassk" style="background:#2440b8"></span>', 'one colour, one book'],
+      ['<span class="chip area"></span><span class="chip area"></span>', 'more ties, larger'],
+      ['<span class="pearl big"></span>', 'has words to read'],
+      ['<span class="chip dark"></span>', 'nothing'],
+    ],
+    hand: (p) => { const k = PROV_NAMES.indexOf(p); return `<span class="glassk g${k}"></span><span class="sw${k > 1 ? ' broken' : ''}" style="--wire:${['#f2c25a', '#f0925c', '#d9dcd2'][Math.min(k, 2)]}"></span>`; },   // an agent's wire is broken
+    ties: [[seamSample('agg', 0), 'many ties together']],
+    tie: wire,
+  });
+  if (foils.length) $('#legend .signs ul:last-child').insertAdjacentHTML('beforeend', foils.map((n) => `<li><span class="sign" aria-hidden="true"><span class="foil f${n}"></span></span>changed by ${AGN[n]}</li>`).join(''));
 }
+$('#legend').addEventListener('click', (e) => { if (e.target.closest('.shut')) toggleLegend(false); });
 // the year scale
 (function scrubber() {
   const el = $('#scrub'), track = el.querySelector('.track');
   let drag = false;
-  const setFrom = (x) => { const r = track.getBoundingClientRect(); const t = Math.max(0, Math.min(1, (x - r.left) / r.width)); const y = 2011 + t * (YEAR_END - 2011); state.year = state.yearTarget = y; state.yearRate = 0; };
+  const setFrom = (x) => { const r = track.getBoundingClientRect(); const t = Math.max(0, Math.min(1, (x - r.left) / r.width)); const y = FIRST_YEAR + t * (YEAR_END - FIRST_YEAR); state.year = state.yearTarget = y; state.yearRate = 0; };
   track.addEventListener('pointerdown', (e) => { drag = true; track.setPointerCapture(e.pointerId); setFrom(e.clientX); e.stopPropagation(); });
   track.addEventListener('pointermove', (e) => { if (drag) setFrom(e.clientX); });
   track.addEventListener('pointerup', () => { drag = false; });
@@ -1496,7 +1596,7 @@ function buildLegend() {
 let _scrubEls = null, _scrubPct = '', _scrubTxt = null;
 function updateScrub() {
   if (!_scrubEls) _scrubEls = { knob: $('#scrub .knob'), fill: $('#scrub .fill'), now: $('#scrub .now') };
-  const t = (Math.min(state.year, YEAR_END) - 2011) / (YEAR_END - 2011);
+  const t = (Math.min(state.year, YEAR_END) - FIRST_YEAR) / (YEAR_END - FIRST_YEAR);
   const pct = (Math.max(0, Math.min(1, t)) * 100).toFixed(2) + '%';
   if (pct !== _scrubPct) {
     _scrubPct = pct;
@@ -1504,7 +1604,7 @@ function updateScrub() {
     if (_scrubEls.fill) _scrubEls.fill.style.width = pct;
   }
   const y = Math.floor(state.year);
-  const txt = state.year >= YEAR_END - 0.01 ? '' : (y < 2011 ? '' : String(y));
+  const txt = state.year >= YEAR_END - 0.01 ? '' : (y < FIRST_YEAR ? '' : String(y));
   if (txt !== _scrubTxt) {
     _scrubTxt = txt;
     if (_scrubEls.now) _scrubEls.now.textContent = txt;
@@ -1607,11 +1707,11 @@ function updateAmbient(dt) {
   if (!state.ambient || !amb.act) return;
   const a = amb.act; a.t += dt;
   if (a.kind === 'relight') {
-    if (a.t > a.start - 1.4 && a.t < a.start) { state.yearTarget = 2010.6; state.yearRate = 9; }
-    if (a.t >= a.start && !a.started) { a.started = true; state.year = 2010.6; state.yearTarget = YEAR_END; state.yearRate = 16.4 / 28; }
+    if (a.t > a.start - 1.4 && a.t < a.start) { state.yearTarget = FIRST_YEAR - 0.4; state.yearRate = 9; }
+    if (a.t >= a.start && !a.started) { a.started = true; state.year = FIRST_YEAR - 0.4; state.yearTarget = YEAR_END; state.yearRate = 16.4 / 28; }
     if (a.started) {
       const y = Math.floor(state.year);
-      if (y !== a.lastY && y >= 2011 && y <= 2026) {
+      if (y !== a.lastY && y >= FIRST_YEAR && y <= LAST_YEAR) {
         a.lastY = y;
         const mem = A.memories.filter((m) => +m.date.slice(0, 4) === y);
         const pick = mem.length ? mem[Math.floor(arnd() * mem.length)] : null;
@@ -1714,8 +1814,10 @@ function initRestoration() {
     recEl.addEventListener('pointerenter', () => { rest.recordHover = true; });
     recEl.addEventListener('pointerleave', () => { rest.recordHover = false; });
   }
+  came = createCame(W.g, sched); came.onChange(() => { if (state.selected >= 0) applyFocus(); });
   window.graph = {
-    wear: async (composition) => { const c = composition && composeFor('cloisonne', composition, { pane: { colour: 'lch(0.55, 0.12, one)' } }), worn = await R.wear(c, c && facts(W.g, A.works, { kept: c.groups })); sched.wake(); return worn; },
+    ...came.door,
+    wear: async (composition) => { const c = composition && composeFor('cloisonne', composition), worn = await R.wear(c, c && facts(W.g, A.works, { kept: c.groups })); sched.wake(); return worn; },
     direct: (list, opts) => { sched.wake(); return direct(list, opts); },
     context, requests: (agent) => requestsFor(reqTarget()).map((r) => ({ id: r.id, label: r.label, directives: r.plan(agentOf(agent) || 1) })),
     ask: (id, agent) => { sched.wake(); return ask(id, agentOf(agent) || 1); },
@@ -1992,7 +2094,7 @@ function relScore(T) {
 const topBlooms = (score, k) => Array.from({ length: W.C }, (_, c) => c).filter((c) => score[c] > 0).sort((x, y) => score[y] - score[x]).slice(0, k);
 
 // ---- palettes for refiring (linear rgb)
-const YEAR_RAMP = [[2011, [0.02, 0.05, 0.34]], [2015, [0.01, 0.2, 0.26]], [2019, [0.14, 0.32, 0.04]], [2022, [0.6, 0.34, 0.02]], [2026, [0.62, 0.08, 0.03]]];
+const YEAR_RAMP = [[0, [0.02, 0.05, 0.34]], [4, [0.01, 0.2, 0.26]], [8, [0.14, 0.32, 0.04]], [11, [0.6, 0.34, 0.02]], [15, [0.62, 0.08, 0.03]]].map(([after, c]) => [FIRST_YEAR + after, c]);
 const PROV_GLASS = [[0.5, 0.4, 0.2], [0.55, 0.04, 0.07], [0.5, 0.18, 0.06], [0.12, 0.2, 0.42], [0.04, 0.34, 0.26]];
 function rampAt(y) { let k = 0; while (k < YEAR_RAMP.length - 2 && YEAR_RAMP[k + 1][0] <= y) k++; const [ya, a] = YEAR_RAMP[k], [yb, b] = YEAR_RAMP[k + 1]; const t = clampNum((y - ya) / (yb - ya), 0, 1); return a.map((v, i) => v + (b[i] - v) * t); }
 const PALETTES = {
@@ -2208,7 +2310,7 @@ const VERBS = {
       (async () => {
         for (const i of pick) {
           if (token !== rest.tourToken) break;
-          state.year = state.yearTarget = W.year[i] + 0.999; state.yearRate = 0;
+          state.year = state.yearTarget = Math.min(YEAR_END, W.year[i] + 0.999); state.yearRate = 0;
           flyTo(W.incX[i], W.incY[i] - 30 / cellZoom(i, 200), cellZoom(i, 200), 1.2);
           const q = quoteOf(i);
           showCaption(`<div class="cap-year">${W.year[i]}</div>${q ? `<div class="cap-q">“${esc(short(q))}”</div>` : ''}<div class="cap-src">${esc(cellLabel(i))} · ${esc(bname(W.cl[i]))}</div><div class="cap-small" style="color:${AGC[a]}">a tour by ${AGN[a]}</div>`, true);
@@ -2225,8 +2327,8 @@ const VERBS = {
   },
   time: {
     run: async (a, T, p, snap) => {
-      if (p.sweep) { const [y0, y1] = p.sweep; const over = clampNum(p.over ?? 8, 1, 60); snap.touchedTime = true; state.yearPinnedByAgent = false; state.year = y0; state.yearTarget = y1 >= 2026 ? YEAR_END : y1 + 0.999; state.yearRate = (state.yearTarget - y0) / over; return { said: `swept the year scale from ${y0} to ${y1} over ${over} s` }; }
-      if (p.year !== undefined) { snap.touchedTime = true; state.yearPinnedByAgent = true; state.year = state.yearTarget = Math.min(YEAR_END, +p.year + 0.999); state.yearRate = 0; return { said: `set the year scale to ${p.year}` }; }
+      if (p.sweep) { const [y0, y1] = [p.sweep[0] ?? FIRST_YEAR, p.sweep[1] ?? LAST_YEAR].map((y) => Math.min(LAST_YEAR, Math.round(y))); const over = clampNum(p.over ?? 8, 1, 60); snap.touchedTime = true; state.yearPinnedByAgent = false; state.year = y0; state.yearTarget = y1 + 0.999; state.yearRate = Math.abs(state.yearTarget - y0) / over; return { said: `swept the year scale from ${y0} to ${y1} over ${over} s` }; }
+      if (p.year !== undefined) { snap.touchedTime = true; state.yearPinnedByAgent = true; const y = Math.min(LAST_YEAR, Math.round(+p.year)); state.year = state.yearTarget = y + 0.999; state.yearRate = 0; return { said: `set the year scale to ${y}` }; }
       return { refused: 'time needs a year or a sweep.' };
     },
   },
@@ -3085,9 +3187,8 @@ function frame(now, dt, wind) {
   }
   // labels
   const panels = openPanelRects();
-  const nameAlpha = 1 - smooth(1.6, 2.15, zf);
-  const occ = placeInscriptions(nameAlpha, panels);
-  const placedNames = placeNames(occ, (state.ambient ? 0.9 : state.link >= 0 || state.lit ? 0.5 : 1) * nameAlpha, panels) || [];
+  const occ = placeInscriptions(panels);
+  const placedNames = placeNames(occ, state.ambient ? 0.9 * (1 - smooth(1.6, 2.15, zf)) : state.link >= 0 || state.lit ? 0.5 : 1, panels);
   positionTip();
   updateStateTex(dt);
   updateSweep(dt);
@@ -3098,10 +3199,11 @@ function frame(now, dt, wind) {
   figAnimating = !reduced && rest.cur && !rest.untouched && rest.cur.figures.some((f) => f.born && (now - f.born) < 880);
   updateProposals(now);
   if (rest.open && rest.ctxOpen && now - (rest.ctxT || 0) > 1000) { rest.ctxT = now; const pre = document.querySelector("#ctx pre"); if (pre) pre.textContent = context(); }
-  const shownYear = reduced && state.year < YEAR_END - 1e-3 ? Math.floor(state.year) : state.year;
+  const shownYear = reduced && state.year < YEAR_END - 1e-3 ? Math.floor(state.year) + 0.999 : state.year;   // a still shows whole years, each to its end
   const sw = arr.sweep;
   const sweepU = sw ? [(sw.t * sw.t * (3 - 2 * sw.t)) * sw.maxD, sw.origin[0], sw.origin[1], sw.agent] : [-1, 0, 0, 0];
   lastView = { cx: state.cx, cy: state.cy, zoom: state.zoom, dpr: state.dpr, W: state.W, H: state.H, time: reduced ? 40 : state.decoTime, reduced, decor: state.decor, year: shownYear, meanR: W.meanR, sun: state.sun, bounds: W.bounds, order: ['bloom', 'lot', 'focus', 'lay'], exposure: 1.05, names: state.nameRects || [], light: lightAt(lightHour), weather: arr.weatherCur, craft: arr.craftCur, spot: arr.spotCur, sweep: sweepU, glint: state.glint, spotOn: arr.spotOn };
+  glaze(); solder(); if (came?.on) { lastView.back = true; lastView.year = came.at; }
   R.draw(lastView);
   updateHud(dt);
 }
@@ -3131,6 +3233,15 @@ const sched = createRest({
 });
 // ------------------------------------------------------------------------------ inside the app (../../hosted.js)
 let app = null, hostFree = null, linkSeam = null;
+/** What you pressed lay under the card that then opened: the window moved aside for it, and moves back when you let go. */
+let aside = null, wasAside = null;
+const isAt = (v) => Math.abs(state.cx - v.cx) * state.zoom < 2 && Math.abs(state.cy - v.cy) * state.zoom < 2 && Math.abs(state.zoom / v.zoom - 1) < 0.01;
+/** It is still where it moved to, or on the way there, or where a press held it on that way: you have not gone elsewhere since. */
+const isAside = () => !!aside && (!!state.fly || isAt(aside.to) || (!!aside.held && isAt(aside.held)));
+function comeBack() {
+  if (isAside() && !state.dragging) { hostFree = null; flyTo(aside.from.cx, aside.from.cy, aside.from.zoom, 0.7); }
+  aside = null;
+}
 function buildLinkSeam(e) {
   if (e < 0 || e >= W.E) { linkSeam = null; R.setSeams('lay', new Float32Array(0), new Float32Array(0)); return; }
   const a = W.src[e], b = W.dst[e], route = routeFrom(W, a, [b]).get(b);
@@ -3142,7 +3253,7 @@ function pickLink(x, y) {
   const list = state.link >= 0 ? (linkSeam ? [linkSeam] : []) : (R.sets.focus && R.sets.focus.alpha > 0.01 ? focusSeams.list : []);
   let best = -1, bd = 49;
   for (const s of list) {
-    const pts = s.pts; if (!pts || pts.length < 2) continue;
+    const pts = s.pts; if (!pts || pts.length < 2 || (came?.on && s.e >= 0 && came.tieThere(s.e) < 0.5)) continue;
     let p0 = toScreen(pts[0][0], pts[0][1]);
     for (let k = 1; k < pts.length; k++) { const p1 = toScreen(pts[k][0], pts[k][1]), vx = p1[0] - p0[0], vy = p1[1] - p0[1], t = Math.max(0, Math.min(1, ((x - p0[0]) * vx + (y - p0[1]) * vy) / (vx * vx + vy * vy || 1e-9))), d2 = (x - p0[0] - vx * t) ** 2 + (y - p0[1] - vy * t) ** 2; if (d2 < bd) { bd = d2; best = s.e; } p0 = p1; }
   }
@@ -3150,11 +3261,21 @@ function pickLink(x, y) {
 }
 const joinApp = () => hosted({
   graph: W.g, sched, pickLink,
-  choose: (i) => (i >= 0 ? select(i, false) : deselect()),
+  choose: (i) => { if (i >= 0) select(i, false); else { deselect(); comeBack(); } },
+  freed(free) {
+    const i = state.selected;
+    if (i < 0 || state.fly || state.dragging) return;
+    const [x, y] = toScreen(W.incX[i], W.incY[i]), rim = Math.min(W.incR[i] * state.zoom + 24, free.w / 2, free.h / 2);
+    const by = [x - Math.max(free.x + rim, Math.min(free.x + free.w - rim, x)), y - Math.max(free.y + rim, Math.min(free.y + free.h - rim, y))];
+    if (Math.hypot(...by) < 1) return;
+    const from = isAside() ? aside.from : { cx: state.cx, cy: state.cy, zoom: state.zoom }, to = { cx: state.cx + by[0] / state.zoom, cy: state.cy - by[1] / state.zoom, zoom: state.zoom };
+    hostFree = free; aside = { from, to };
+    flyTo(to.cx, to.cy, to.zoom, 0.7);
+  },
   chooseLink: (e) => { state.link = e; buildLinkSeam(e); applyFocus(); updateTip(); },
   light: (set) => { state.lit = set; applyFocus(); updateTip(); },
   bring(list, free) {
-    hostFree = free;
+    hostFree = free; wasAside = aside || wasAside; aside = null;
     const pad = Math.min(60, 0.12 * Math.min(free.w, free.h)), iw = Math.max(20, free.w - 2 * pad), ih = Math.max(20, free.h - 2 * pad);
     const ox = free.x + free.w / 2 - state.W / 2, oy = free.y + free.h / 2 - state.H / 2;
     let mx, my, z;
@@ -3166,12 +3287,17 @@ const joinApp = () => hosted({
     }
     flyTo(mx - ox / z, my + oy / z, z, 0.9);
   },
-  at(i) { if (i < 0 || i >= W.N) return null; const [x, y] = toScreen(W.incX[i], W.incY[i]); return x >= 0 && x <= state.W && y >= 0 && y <= state.H ? [x, y] : null; },
+  at(i) { if (i < 0 || i >= W.N || !isThere(i)) return null; const [x, y] = toScreen(W.incX[i], W.incY[i]); return x >= 0 && x <= state.W && y >= 0 && y <= state.H ? [x, y] : null; },
   view: () => (state.fly && state.fly.dest ? { cx: state.fly.dest[0], cy: state.fly.dest[1], zoom: state.fly.dest[2] } : { cx: state.cx, cy: state.cy, zoom: state.zoom }),
-  giveBack: (v) => { hostFree = null; flyTo(v.cx, v.cy, v.zoom, 0.9); },
+  giveBack: (v) => {
+    const { to, from } = wasAside || {};
+    if (to && Math.hypot(to.cx - v.cx, to.cy - v.cy) * v.zoom < 2 && Math.abs(to.zoom / v.zoom - 1) < 0.01) v = from;
+    aside = wasAside = null; hostFree = null; flyTo(v.cx, v.cy, v.zoom, 0.9);
+  },
   move(dx, dy) { state.fly = null; state.anchor = null; state.vx = state.vy = 0; state.cx += dx * state.W / state.zoom; state.cy -= dy * state.H / state.zoom; clampPan(); },
   zoom: (times) => zoomBy(Math.log(times)),
   whole: () => { hostFree = null; restoreYearIfSweeping(true); flyTo(...farView()); },
+  below(px) { if (px === foot) return; const whole = !state.fly && !hostFree && Math.abs(state.zoom / fitZoom - 1) < 0.01; foot = px; resize(); if (whole) setView(...farView()); sched.wake(); },
 });
 
 // ---- parent-window postMessage bridge (unified Round 3C reply shape)

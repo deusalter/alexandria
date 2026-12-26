@@ -18,6 +18,7 @@ import {
 } from '../server/history/restore.mjs';
 import { restoreWork, trashWork } from '../server/import/works.mjs';
 import { closeAllNoteIndexes } from '../server/notes/index-db.mjs';
+import { isExcluded, setExclusion } from '../server/memory/privacy.mjs';
 import { isNoteAllowedForAgents, setFolderAgentAccess } from '../server/notes/privacy.mjs';
 import { moveNoteOrFolder } from '../server/notes/store.mjs';
 
@@ -73,7 +74,7 @@ try {
       const rules = JSON.parse(await read(dir, 'privacy/exclusions.json')).items;
       const there = await api('POST', `/api/history/days/${day.id}/restore`, {});
       assert.equal(await read(dir, note('Journal')), JOURNAL);
-      assert.deepEqual(there.madePrivate, [note('Journal')]);
+      assert.ok(there.madePrivate.includes(note('Journal')));
       assert.equal(await isNoteAllowedForAgents(dir, 'Journal.md'), false);
       assert.equal(await isNoteAllowedForAgents(dir, 'Other.md'), true, 'A note that never left stays as it was');
 
@@ -102,6 +103,25 @@ try {
     const manifest = `history/days/${there.checkpointId}.json`;
     await forgetHistoryPaths(dir, { relPath: note('Diary') });
     assert.doesNotMatch(await read(dir, manifest), /Diary/, 'A forgotten note is not named by the checkpoint');
+  });
+
+  await check('a private mark in a book that had another id on that day comes back private under that one, the others as they were', async () => {
+    const marks = (...all) => all.map((m) => JSON.stringify({ workId: 'work-a', chapterId: 'work-a-01', quote: 'the lamp', createdAt: '2026-12-01T10:00:00Z', ...m })).join('\n') + '\n';
+    const secret = { uids: ['u-1'], note: 'Nobody knows' }, open = { id: 'a-2', uids: ['u-2'], note: 'For all' };
+    const dir = await archive('private-mark', { 'notes/work-a.jsonl': marks({ id: 'a-1', ...secret }, open), 'notes/work-b.jsonl': marks({ id: 'a-3', ...secret, uids: ['u-3'] }) });
+    const day = await captureArchiveSnapshot(dir, daysOf);
+    await write(dir, 'notes/work-a.jsonl', marks({ id: 'a-1', uids: ['u-9'], note: 'Of the other computer' }, { id: 'a-1-abcdef', ...secret }, open));
+    await setExclusion(dir, 'a-1-abcdef', true, { kind: 'note' });
+    await setExclusion(dir, 'a-3-abcdef', true, { kind: 'note' });
+    await fs.unlink(abs(dir, 'notes/work-b.jsonl')); // all its marks were taken out since
+    assert.equal(await isExcluded(dir, 'a-1'), false);
+    const seen = [];
+    await restoreArchiveToDaySafe(dir, day.id, { _beforeWrite: async (rel) => { if (rel.startsWith('notes/')) seen.push(await isExcluded(dir, rel.includes('work-a') ? 'a-1' : 'a-3')); } });
+    assert.match(await read(dir, 'notes/work-a.jsonl'), /"id":"a-1".*Nobody knows/);
+    assert.deepEqual(seen, [true, true], 'private before it is written');
+    assert.equal(await isExcluded(dir, 'a-1'), true);
+    assert.equal(await isExcluded(dir, 'a-3'), true, 'also where the file was gone');
+    assert.equal(await isExcluded(dir, 'a-2'), false);
   });
 
   await check('a note moved into a folder that was private already, and deleted there, does not come back open', async () => {
@@ -360,6 +380,32 @@ try {
     assert.equal(await read(dir, note('2')), 'now 2\n');
   });
 
+  await check('a day that is back is back, also when the rule of a page cannot be taken away; that is done with the next', async () => {
+    const dir = await archive('rule-stays', { [note('Journal')]: JOURNAL, [note('1')]: 'day 1\n' });
+    const day = await captureArchiveSnapshot(dir, daysOf);
+    await fs.mkdir(abs(dir, 'memory/notes/Private'), { recursive: true });
+    await setFolderAgentAccess(dir, 'Private', false);
+    await moveNoteOrFolder(dir, 'Journal.md', 'Private/Journal.md');
+    await write(dir, note('1'), 'now 1\n');
+    const there = await restoreArchiveToDaySafe(dir, day.id);
+    assert.ok(there.madePrivate.includes(note('Journal')));
+    setAtomicFsHooks({
+      sleep: async () => {},
+      rename: (src, dst) =>
+        dst === abs(dir, 'privacy/exclusions.json') ? Promise.reject(Object.assign(new Error('held'), { code: 'EBUSY' })) : fs.rename(src, dst),
+    });
+    const back = await restoreArchiveToDaySafe(dir, there.checkpointId, { undo: true });
+    resetAtomicFsHooks();
+    assert.equal(await read(dir, note('1')), 'now 1\n');
+    assert.equal(back.warnings.length, 1);
+    assert.equal((await getHistoryRestoreStatus(dir)).pendingPhase, 'committed');
+    const rules = async () => JSON.parse(await read(dir, 'privacy/exclusions.json')).items.map((x) => x.ref);
+    assert.ok((await rules()).some((ref) => /journal/i.test(ref) && !/private/i.test(ref)), 'the rule was taken away');
+    await restoreArchiveToDaySafe(dir, day.id, { createCheckpoint: false, keepNewerFiles: true }).then((x) => assert.equal(x.ok, true));
+    assert.equal(await read(dir, note('1')), 'day 1\n');
+    assert.equal((await getHistoryRestoreStatus(dir)).pendingRecovery, false);
+  });
+
   await check('a restore that fails before it changes anything leaves nothing behind', async () => {
     const dir = await archive('no-staging', { [note('1')]: 'day 1\n' });
     const day = await captureArchiveSnapshot(dir, daysOf);
@@ -506,7 +552,7 @@ try {
     await moveNoteOrFolder(dir, 'Journal.md', 'Private/Journal.md');
     await write(dir, note('Journal'), 'Shopping: bread and two lemons.\n');
     const there = await restoreArchiveToDaySafe(dir, day.id);
-    assert.deepEqual(there.madePrivate, [note('Journal')]);
+    assert.ok(there.madePrivate.includes(note('Journal')));
     await fs.appendFile(abs(dir, note('Journal')), 'More.\n');
     await restoreArchiveToDaySafe(dir, there.checkpointId, { undo: true });
     assert.equal(await read(dir, note('Journal')), `${JOURNAL}More.\n`);

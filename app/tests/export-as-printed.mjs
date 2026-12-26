@@ -53,8 +53,42 @@ try {
       assert.ok(/, 1\. Ibid\., 2\./.test(t), kind + ', side by side'); assert.ok(t.includes('made of (ibid., 3).'), kind + ', after a sentence'); assert.ok(!/\(ibid\., [456]\)/i.test(t), kind + ', by itself');
     }
   });
+  await check('citations side by side after words of yours share one pair of brackets, and one that your words lead to has none', async () => {
+    await source('tides', { type: 'article-journal', title: 'On Tides', author: [{ family: 'Ames', given: 'Bo' }], 'container-title': 'Sea', volume: '9', issued: { 'date-parts': [[1990]] } });
+    const lines = [
+      ['Before [@walden, 9], and [@tides].', null],
+      ['He says so [@walden, 1] [@walden, 2].', 'He says so (Thoreau, Walden, 1; ibid., 2).'],
+      ['They say so [@tides, 1]; [@walden, 2]\n    [@tides].', 'They say so (Ames, “On Tides,” 1; Thoreau, Walden, 2; Ames, “On Tides”).'],
+      ['We say so [@walden, 1], [@walden, 2] and [@tides].', 'We say so (Thoreau, Walden, 1), (ibid., 2) and (Ames, “On Tides”).'],
+      ['It says so [@nobody, 1] [@walden, 2].', 'It says so [@nobody, 1] (Thoreau, Walden, 2).'],
+      ['Write to [me@host] [@walden, 5].', 'Write to [me@host] (ibid., 5).'],
+      ['Yes, according to [@walden, 4], he does.', 'Yes, according to ibid., 4, he does.'],
+      ['See the discussion of [@walden, 5].', 'See the discussion of ibid., 5.'],
+      ['Compare what I said about [@walden, 6].', 'Compare what I said about ibid., 6.'],
+      ['Such is the stuff it is made of [@walden, 7].', 'Such is the stuff it is made of (ibid., 7).'],
+      ['A sea of words [@tides].', 'A sea of words (Ames, “On Tides”).'],
+      ['See [@walden, 8].', 'See Thoreau, Walden, 8.'],
+      ['See also [@tides].', 'See also Ames, “On Tides.”'],
+      ['See [@walden, 10]. As [@tides], once, has it.', 'See Thoreau, Walden, 10. As Ames, “On Tides,” once, has it.'],
+      ['By itself. [@walden, 11] [@walden, 12]', 'By itself. Thoreau, Walden, 11. Ibid., 12.']
+    ];
+    const { manuscript: own } = await createManuscript(dir, { title: 'Notes', kind: 'essay' });
+    await saveManuscriptChapter(dir, own.id, 1, { title: 'One', text: lines.map((_, i) => `Word.[^${i}]`).join(' ') + '\n\n' + lines.map(([l], i) => `[^${i}]: ${l}`).join('\n') + '\n' });
+    const made = await buildBook(dir, own.id), notes = new AdmZip((await exportManuscriptDocx(dir, own.id)).buffer).getEntry('word/footnotes.xml').getData().toString('utf8');
+    const pages = new AdmZip((await exportManuscriptEpub(dir, own.id)).buffer).getEntries().find((x) => /ch001\.xhtml$/.test(x.entryName)).getData().toString('utf8');
+    for (const [kind, x] of [['EPUB', pages], ['Word', notes], ['PDF', typeof made === 'string' ? made : made.html]]) {
+      const t = plain(x.replace(/<\/(?:li|p|w:p|w:footnote)>/g, '¶'));
+      for (const [line, printed] of lines) if (printed) assert.match(t, new RegExp(printed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*[¶↩]'), `${kind}, ${line}: ${t.slice(t.indexOf(printed.slice(0, 9)), t.indexOf(printed.slice(0, 9)) + 120)}`);
+    }
+  });
   await check('a line far to the right stays on the page, and the others keep their place beside it', () => {
     assert.match(html, /margin-inline-start:12em">\s*said far/); assert.match(html, /margin-inline-start:6em">\s*halfway/); assert.match(entry(/ch002\.xhtml$/), /margin-left: 12em">\s*said far/);
+  });
+  await check('the last word of a paragraph in print is whole, whatever stands behind it, and the others may be broken', async () => {
+    const { manuscript: own } = await createManuscript(dir, { title: 'Whole', kind: 'essay' }), word = 'forgetfulness', line = `The ${word} of every ${word} is a ${word}`;
+    await saveManuscriptChapter(dir, own.id, 1, { title: 'One', text: [`${line}.`, `${line}[^1].`, `${line.replace(/\w+$/, '*$&*')}.`, `${line} [@walden, 3].`, `> ${line}.`, `- ${line}.`, `[^1]: ${line}.`].join('\n\n') });
+    const made = await buildBook(dir, own.id, { smallCapsLeadIn: false }), all = [...(made.html || made).matchAll(/<p class="flow-block body-para[^>]*>([\s\S]*?)<\/p>/g)].map((m) => m[1].replace(/<sup[\s\S]*?<\/sup>|<[^>]+>|&#8288;/g, '')).filter((x) => x.includes('every'));
+    assert.ok(all.length >= 6, all.length + ' paragraphs'); for (const x of all) { assert.ok(x.trimEnd().endsWith(word + '.') || x.trimEnd().endsWith(word), 'whole: ' + x.replaceAll('\u00AD', '|')); assert.equal(x.split('\u00AD').length > 3, true, 'and broken before: ' + x.replaceAll('\u00AD', '|')); }
   });
   await check('a quotation is set in, with no line beside it', () => {
     assert.ok(!/blockquote[^{}]*\{[^}]*border-(?:left|right|inline-start): *[\d.]/.test(css + html), 'EPUB or PDF');

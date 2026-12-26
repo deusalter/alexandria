@@ -1,4 +1,4 @@
-// A note that is being written when the desktop window closes is in the archive afterwards.
+// A note that is being written when the desktop window closes is in the archive afterwards, and so is where you were.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,11 +16,11 @@ else {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-desktop-note-')), archive = path.join(root, 'archive'), dir = 'w-frankenstein';
   fs.cpSync(path.join(APP, 'dev-archive', 'books', dir), path.join(archive, 'books', dir), { recursive: true });
   const env = { ...process.env, ALEXANDRIA_HIDE_WINDOW: '1' }; delete env.ELECTRON_RUN_AS_NODE;
-  const start = async () => {
+  const start = async (itself = false) => {
     const app = await electron.launch({ executablePath: binary(), args: [path.join(APP, 'desktop', 'main.mjs'), '--archive', archive, '--user-data-dir', path.join(root, 'user')], cwd: APP, env });
     const proc = app.process(); proc.stderr.on('data', (d) => { if (/Waiting for the debugger to disconnect/.test(String(d))) proc.kill(); });   // the app has ended by then, but the debugger may not let go
     const page = await app.firstWindow(); await page.waitForFunction(() => window.AX?.state?.route, null, { timeout: 20000 });
-    await page.evaluate((id) => { location.hash = `#reader/${id}`; }, dir); await page.waitForSelector('.book .blk', { timeout: 15000 });
+    if (!itself) await page.evaluate((id) => { location.hash = `#reader/${id}`; }, dir); await page.waitForSelector('.book .blk', { timeout: 15000 });
     return { app, page, gone: new Promise((r) => proc.once('exit', r)) };
   };
   const note = async (page, words, nth = 0) => {
@@ -42,9 +42,18 @@ else {
     });
     await runner.check('a note the archive would not take is there when the app opens again', async () => {
       t = await start(); await t.page.route('**/api/annotations*', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"Disk full"}' })); await note(t.page, 'Refused at first', 1);
-      const copied = () => /"unsaved:-notes"[^}]*Refused at first/.test(copies());
+      const copied = () => /"unsaved:-notes[^"]*"[^}]*Refused at first/.test(copies());
       await waitForCondition(copied, 'not copied while the window is open, so a crash would lose it', 8000); await close(t); t = null; equal(saved().length, 1, 'not in the archive');
       t = await start(); await t.page.waitForSelector('.book .nt >> text=Refused at first', { timeout: 15000 }); await close(t); t = null; equal(saved().filter((n) => n === 'Refused at first').length, 1, 'kept, once');
+    });
+    await runner.check('where you were as the window closed, and night, are there when the app opens again, however slow the last save was', async () => {
+      const block = () => window.AX.state.page?.flow?.place()?.block || null, state = () => JSON.parse(fs.readFileSync(path.join(archive, 'state.json'), 'utf8'));
+      t = await start(); await t.page.waitForFunction(() => document.querySelector('.page-run')?.scrollHeight > 3000);
+      await t.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.session.webRequest.onBeforeRequest({ urls: ['*://*/api/state*'] }, (d, go) => setTimeout(go, d.method === 'PUT' ? 400 : 0, {})));
+      const left = await t.page.evaluate(async () => { const s = document.querySelector('.page-run'), f = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))), at = () => window.AX.state.page.flow.place().block, on = async () => { const was = at(); do { s.scrollTop += 700; await f(); await f(); } while (!at() || at() === was); return at(); }; const rested = await on(); while (window.AX.store.get('lastPlaceState')?.block !== rested) await f(); await on(); window.AX.toggleLight(); return { block: window.AX.state.page.flow.place().block, light: window.AX.store.get('light') }; });
+      ok(left.block, 'the page did not move'); await close(t); t = null;
+      equal([state()['place.' + dir]?.block, state().light], [left.block, left.light], 'the archive knows');
+      t = await start(true); await t.page.waitForFunction(block); equal(await t.page.evaluate(() => [window.AX.state.page.flow.place().block, window.AX.store.get('light')]), [left.block, left.light], 'it opens there'); await close(t); t = null;
     });
   } finally { if (t) await t.app.close().catch(() => {}); try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* Windows may hold a file of the closed browser for a while */ } }
 }

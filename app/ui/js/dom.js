@@ -14,11 +14,28 @@ export function h(tag, attrs, ...kids) {
   for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false) el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
   return el;
 }
+/** The same for a drawing: an element of an SVG. */
+export const shape = (tag, attrs = {}) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
+/** A slow wander, the same every time for the same seed. */
+export const wander = (seed) => { const r = (n) => { const q = Math.sin(n * 127.1 + seed * 311.7) * 43758.5453; return q - Math.floor(q); }; return (x) => { const i = Math.floor(x), f = x - i, u = f * f * (3 - 2 * f); return (r(i) * (1 - u) + r(i + 1) * u) * 2 - 1; }; };
+const sheets = new Map(), ORDER = ['errands', 'two'];
+/** The looks of what is fetched only when it is opened: css/<name>.css, put before another sheet, and those of ORDER in that
+    order whichever comes first. Resolves when they hold. */
+export function looks(name, before = 'search') {
+  if (!sheets.has(name)) sheets.set(name, new Promise((done, fail) => {
+    const link = h('link', { rel: 'stylesheet', href: `css/${name}.css`, onload: done });
+    link.onerror = () => { link.remove(); sheets.delete(name); fail(new Error(`css/${name}.css did not come`)); };
+    const after = ORDER.includes(name) ? ORDER.slice(ORDER.indexOf(name) + 1) : [];
+    document.querySelector([...after, before].map(x => `link[href="css/${x}.css"], link[data-lazy="css/${x}.css"]`).join()).before(link);
+  }));
+  return sheets.get(name);
+}
 /** What had the focus, or once its place has been drawn again what stands there now: the same kind of thing, saying the same. */
 export function twin(el) {
   if (!el || el.isConnected) return el || null;
   const says = x => x.tagName + (x.getAttribute('aria-label') || x.id || x.textContent).trim();
-  return [...document.querySelectorAll('#main ' + el.tagName)].find(x => says(x) === says(el)) || null;
+  const all = [...document.querySelectorAll('#main ' + el.tagName)], to = el.getAttribute('href');
+  return all.find(x => says(x) === says(el)) || (to && all.find(x => x.getAttribute('href') === to && x.className === el.className)) || null; // a count in a link may be another one now
 }
 /** A picture out of the archive. Its address wants the secret of this run, which an <img> cannot send, so it is fetched. */
 export function picture(src, attrs) {
@@ -26,7 +43,14 @@ export function picture(src, attrs) {
   if (load) load(img, src); else img.src = src;
   return img;
 }
+/** Some of your words or a book's, short enough to hear, in quotation marks. */
+export function quoted(words, most = 90) {
+  const text = String(words || '').replace(/\u00ad/g, '').replace(/\s+/g, ' ').trim();
+  return '“' + (text.length > most ? text.slice(0, most).replace(/\s+\S*$/, '') + ' …' : text) + '”';
+}
 export const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+/** An agent's straight quotes as a book sets them. For drawing only: what is stored stays as it was written. */
+export const curly = s => String(s ?? '').replace(/(^|[\s([{“‘—–-])"(?=\S)/g, '$1“').replace(/"/g, '”').replace(/(^|[\s([{“—–-])'(?=\S)/g, '$1‘').replace(/'/g, '’');
 // Light markdown, as in the corpus and in an agent's answer: *italic* and **bold** only.
 export const md = s => esc(s).replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/\*([^*]+)\*/g, '<em>$1</em>');
 

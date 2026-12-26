@@ -10,6 +10,7 @@ import {
   buildAgentInvocation,
   sanitizeChildEnv,
   streamAgentReply,
+  setAntigravityHome,
   listAgents,
   classifyCliError,
   setAgentIsolationOverride,
@@ -114,6 +115,15 @@ async function main() {
       assert.ok(!args('--dangerous').includes('--model'));
     });
 
+    await check('only where an answer is wanted quickly is Antigravity told to think less, and nothing else changes', () => {
+      const bin = { executable: 'fake', prefixArgs: [] };
+      const args = (agent, more) => buildAgentInvocation(agent, bin, '/tmp/empty-dir', 'Hello', { useMcp: false, mcpArgs: [], ...more }).args;
+      const quick = args('antigravity', { quick: true }), at = quick.indexOf('--effort');
+      assert.equal(quick[at + 1], 'low');
+      assert.deepEqual(quick.toSpliced(at, 2), args('antigravity'));
+      for (const agent of ['claude', 'codex']) assert.deepEqual(args(agent, { quick: true }), args(agent));
+    });
+
     await check('Codex always disables shell, unified_exec, view_image, apps/plugins/hooks/browser/computer/pictures, web search, user config, and subagents (while keeping MCP working)', () => {
       const bin = { executable: 'fake-codex', prefixArgs: [] };
       const inv = buildAgentInvocation('codex', bin, '/tmp/empty-dir', 'Hello', { useMcp: false, mcpArgs: [] });
@@ -121,6 +131,10 @@ async function main() {
       assert.ok(inv.args.includes('--ignore-rules'));
       assert.ok(inv.args.includes('--no-subagents'));
       assert.ok(!inv.args.includes('code_mode_host'), 'code_mode_host must stay enabled so Codex can invoke Alexandria MCP tools');
+      assert.deepEqual(inv.env, { CODEX_EXEC_SERVER_URL: 'none' }, 'without a place to work in, no tool of Codex has files');
+      for (const feat of ['sleep_tool', 'goals']) assert.ok(CODEX_DISABLED_FEATURES.includes(feat), `nothing may only wait: ${feat}`);
+      assert.ok(inv.args.includes('tools.experimental_request_user_input.enabled=false'), 'nobody would answer a question of its own');
+      assert.ok(inv.args.includes('skills.include_instructions=false'), 'the names of your skills are not sent');
       for (const feat of CODEX_DISABLED_FEATURES) {
         let found = false;
         for (let i = 0; i < inv.args.length - 1; i++) {
@@ -131,6 +145,8 @@ async function main() {
       assert.ok(inv.args.includes('web_search="disabled"'), 'what you wrote must not become a web search');
       const cdIdx = inv.args.indexOf('-C');
       assert.equal(inv.args[cdIdx + 1], '/tmp/empty-dir');
+      const seen = buildAgentInvocation('codex', bin, '/tmp/empty-dir', 'Hello', { picture: { path: '/tmp/empty-dir/graph.jpg' } }).args;
+      assert.equal(seen[seen.indexOf('-i') + 2], '-C', 'only the picture is taken for one');
     });
 
     await check('sanitizeChildEnv strips explicit archive env keys and any env var referencing archiveDir', () => {
@@ -180,7 +196,9 @@ if (agent === 'claude') {
         ALEX_ARCHIVE: process.env.ALEX_ARCHIVE,
         TEST_LEAK_PATH: process.env.TEST_LEAK_PATH,
         FAKE_AGENT_KIND: process.env.FAKE_AGENT_KIND,
+        CODEX_EXEC_SERVER_URL: process.env.CODEX_EXEC_SERVER_URL,
       };
+      process.env.CODEX_EXEC_SERVER_URL = 'ws://127.0.0.1:9';
       process.env.ALEX_ARCHIVE = resolvedArch;
       process.env.TEST_LEAK_PATH = path.join(resolvedArch, 'notes', 'secret.md');
 
@@ -192,9 +210,11 @@ if (agent === 'claude') {
             prompt: 'Say hello.',
             archiveDir: resolvedArch,
             useMcp: true,
+            quick: true,
             bin: { executable: process.execPath, prefixArgs: [fakeScript] },
           });
           const info = JSON.parse(out);
+          assert.equal(info.argv.includes('--effort'), agent === 'antigravity', `${agent}, asked for a quick answer`);
 
           // 1. cwd must be a fresh temp directory outside archiveDir (empty for claude/codex;
           // only temporary .agents/ guard+plugin for antigravity).
@@ -222,12 +242,140 @@ if (agent === 'claude') {
           );
           assert.ok(!info.envKeys.includes('ALEX_ARCHIVE'), `${agent} must strip ALEX_ARCHIVE`);
           assert.ok(!info.envKeys.includes('TEST_LEAK_PATH'), `${agent} must strip env vars containing archiveDir`);
+          const env = JSON.parse(info.envDump);
+          assert.equal(env.CODEX_EXEC_SERVER_URL, agent === 'codex' ? 'none' : undefined, 'what is set on this computer does not give Codex files');
+          assert.equal(Boolean(env.ALEXANDRIA_MCP_KEY), agent === 'codex');
+          if (agent === 'codex') assert.ok(!argvJoined.includes(env.ALEXANDRIA_MCP_KEY), 'the key is no argument');
         }
       } finally {
         for (const [k, v] of Object.entries(prevEnv)) {
           if (v === undefined) delete process.env[k];
           else process.env[k] = v;
         }
+      }
+    });
+
+    await check('Codex gets the archive at an address that only its key opens, and that is gone with the answer', async () => {
+      const made = await prepareIsolatedMcpInvocation('codex', archiveDir);
+      const url = made.args.find((a) => a.startsWith('mcp_servers.alexandria.url=')).split('"')[1];
+      const key = made.env.ALEXANDRIA_MCP_KEY;
+      const send = (body, { auth = `Bearer ${key}`, method = 'POST' } = {}) => fetch(url, {
+        method, headers: { 'content-type': 'application/json', connection: 'close', ...(auth ? { authorization: auth } : {}) },
+        ...(method === 'POST' ? { body: typeof body === 'string' ? body : JSON.stringify(body) } : {}),
+      });
+      try {
+        assert.match(url, /^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
+        assert.ok(made.args.includes('mcp_servers.alexandria.bearer_token_env_var="ALEXANDRIA_MCP_KEY"'));
+        assert.ok(!made.args.join(' ').includes(key));
+        assert.match(made.env.NO_PROXY, /127\.0\.0\.1$/);
+        const list = { jsonrpc: '2.0', id: 1, method: 'tools/list' };
+        for (const auth of [null, 'Bearer ', `Bearer ${key}0`, `Bearer ${'0'.repeat(key.length)}`]) assert.equal((await send(list, { auth })).status, 401);
+        assert.equal(await exists(made.tokenPath), true, 'nobody without the key has started the server');
+        assert.equal((await send(null, { method: 'GET' })).status, 405);
+        for (const body of ['{', '[]', 'null']) assert.equal((await send(body)).status, 400);
+        const hello = await (await send({ jsonrpc: '2.0', id: 0, method: 'initialize', params: { protocolVersion: '2025-06-18' } })).json();
+        assert.equal(hello.id, 0);
+        assert.equal((await send({ jsonrpc: '2.0', method: 'notifications/initialized' })).status, 202);
+        assert.equal(await exists(made.tokenPath), false, 'the token opens the archive once');
+        // Two at once, each with its own answer.
+        const [tools, found] = await Promise.all([
+          send(list).then((r) => r.json()),
+          send({ jsonrpc: '2.0', id: 'b', method: 'tools/call', params: { name: 'search_archive', arguments: { query: 'the' } } }).then((r) => r.json()),
+        ]);
+        assert.equal(tools.id, 1);
+        assert.ok(tools.result.tools.some((t) => t.name === 'search_archive'));
+        assert.equal(found.id, 'b');
+        assert.ok(found.result.content[0].text.length > 0 && !found.result.isError);
+      } finally {
+        await made.cleanup();
+      }
+      await assert.rejects(send({ jsonrpc: '2.0', id: 2, method: 'tools/list' }));
+      await made.cleanup();
+    });
+
+    await check('a server of the archive that cannot start is said to the agent, and holds nothing up', async () => {
+      const made = await prepareIsolatedMcpInvocation('codex', archiveDir, { nodeBin: path.join(fakeCliDir, 'gone') });
+      const url = made.args.find((a) => a.startsWith('mcp_servers.alexandria.url=')).split('"')[1];
+      const reply = await fetch(url, { method: 'POST', headers: { authorization: `Bearer ${made.env.ALEXANDRIA_MCP_KEY}`, connection: 'close' }, body: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' });
+      assert.ok((await reply.json()).error);
+      await made.cleanup();
+      assert.equal(await exists(made.tokenPath), false);
+    });
+
+    await check('no two arguments cancel each other, and what a CLI warns of although it answers is not lost', async () => {
+      const cancel = [['--mode', '--disable-slash-commands']]; // Antigravity: plan mode is off while slash commands are
+      const bin = { executable: process.execPath, prefixArgs: [] };
+      for (const agent of ['claude', 'codex', 'antigravity']) {
+        const { args } = buildAgentInvocation(agent, bin, '/tmp/empty-dir', 'Hello', { useMcp: false, mcpArgs: [] });
+        for (const pair of cancel) assert.ok(!pair.every((flag) => args.some((arg) => arg === flag || arg.startsWith(flag + '='))), `${agent}: ${pair.join(' beside ')}`);
+      }
+      const { args } = buildAgentInvocation('antigravity', bin, '/tmp/empty-dir', '/help', { useMcp: false, mcpArgs: [] });
+      assert.ok(args.includes('--sandbox') && args.includes('--disable-slash-commands'), 'a "/" at the start is only a letter');
+
+      const script = path.join(fakeCliDir, 'warns.mjs');
+      const say = async (stderr) => {
+        await fs.writeFile(script, `process.stderr.write(${JSON.stringify(stderr)});\nconsole.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'Yes.' } }));`);
+        assert.equal(await streamAgentReply({ agent: 'antigravity', prompt: 'Hello', useMcp: false, bin: { executable: process.execPath, prefixArgs: [script] } }), 'Yes.');
+        return Object.fromEntries((await listAgents()).map((a) => [a.id, a.warning]));
+      };
+      const { warn } = console, logged = [];
+      console.warn = (line) => logged.push(line);
+      try {
+        const told = await say('loading\nwarning: --mode plan has no effect here.\n');
+        assert.deepEqual(told, { claude: null, codex: null, antigravity: 'warning: --mode plan has no effect here.' });
+        await say('warning: --mode plan has no effect here.\n');
+        assert.deepEqual(logged, ['Antigravity: warning: --mode plan has no effect here.'], 'once, not at every call');
+        assert.equal((await say('loading\n')).antigravity, null, 'gone when it no longer warns');
+        assert.equal((await say('Loading...\rWarning: old.\n[2026-01-02T03:04:05Z] WARN older.\nno warning here\n')).antigravity, 'Warning: old. [2026-01-02T03:04:05Z] WARN older.');
+      } finally {
+        console.warn = warn;
+      }
+    });
+
+    await check('Antigravity is given a home folder of its own that goes with its answer; signed in only at home, it is called there and says that it keeps a copy', async () => {
+      const script = path.join(fakeCliDir, 'homes.mjs'), seen = path.join(fakeCliDir, 'homes.txt');
+      const bin = { executable: process.execPath, prefixArgs: [script] };
+      const ask = () => streamAgentReply({ agent: 'antigravity', prompt: 'Hello', useMcp: false, bin });
+      const keeps = async () => (await listAgents()).map((a) => a.keepsCopy);
+      const homes = async () => (await fs.readFile(seen, 'utf8')).trim().split('\n');
+      const write = (athome) => fs.writeFile(script, `import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
+        fs.appendFileSync(${JSON.stringify(seen)}, os.homedir() + '\\n');
+        if (${athome} && path.basename(os.homedir()).startsWith('alex-home-')) { console.error('Please log in.'); process.exit(1); }
+        fs.writeFileSync(path.join(process.cwd(), 'kept.txt'), 'x');
+        if (!${athome}) fs.writeFileSync(path.join(os.homedir(), 'kept.txt'), 'the question');
+        console.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'Yes.' } }));`);
+      try {
+        setAntigravityHome(true);
+        await write(false);
+        assert.equal(await ask(), 'Yes.');
+        const [own] = await homes();
+        assert.match(path.basename(own), /^alex-home-/);
+        assert.equal(await exists(own), false, 'what it kept is gone');
+        assert.deepEqual(await keeps(), [false, false, false]);
+
+        await fs.rm(seen);
+        await write(true);
+        assert.equal(await ask(), 'Yes.', 'its sign-in is at home');
+        assert.deepEqual((await homes()).map((h) => h === os.homedir()), [false, true]);
+        assert.deepEqual(await keeps(), [false, false, true]);
+        await ask();
+        assert.equal((await homes()).length, 3, 'it is not tried again at every call');
+
+        // Its tools open once: called again, it is given them anew.
+        setAntigravityHome(true);
+        const tokens = path.join(fakeCliDir, 'tokens.txt');
+        await fs.writeFile(script, `import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
+          const [{ args }] = Object.values(JSON.parse(fs.readFileSync('.agents/plugins/alexandria/mcp_config.json', 'utf8')).mcpServers);
+          const token = args[args.indexOf('--token') + 1], file = fs.readdirSync(os.tmpdir()).find((name) => name.includes(token));
+          fs.appendFileSync(${JSON.stringify(tokens)}, token + ' ' + Boolean(file) + '\\n');
+          if (file) fs.rmSync(path.join(os.tmpdir(), file));
+          if (path.basename(os.homedir()).startsWith('alex-home-')) { console.error('Please log in.'); process.exit(1); }
+          console.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'Yes.' } }));`);
+        assert.equal(await streamAgentReply({ agent: 'antigravity', prompt: 'Hello', archiveDir, bin }), 'Yes.');
+        const [first, second] = (await fs.readFile(tokens, 'utf8')).trim().split('\n').map((line) => line.split(' '));
+        assert.deepEqual([first[1], second[1], first[0] === second[0]], ['true', 'true', false]);
+      } finally {
+        setAntigravityHome();
       }
     });
 
@@ -345,16 +493,13 @@ if (agent === 'claude') {
           const denyOtherMcp = await runHook({ toolCall: { name: 'call_mcp_tool', args: { ServerName: 'other_server', ToolName: 'read' } } });
           assert.equal(JSON.parse(denyOtherMcp.out).decision, 'deny');
 
-          // Verify Claude and Codex MCP invocations also set ELECTRON_RUN_AS_NODE=1 for Electron desktop launches.
+          // Verify Claude's MCP invocation also sets ELECTRON_RUN_AS_NODE=1 for Electron desktop launches.
           const claudeSess = await prepareIsolatedMcpInvocation('claude', archiveDir);
-          const codexSess = await prepareIsolatedMcpInvocation('codex', archiveDir);
           try {
             const claudeCfg = JSON.parse(await fs.readFile(claudeSess.cfgPath, 'utf8'));
             assert.equal(claudeCfg.mcpServers.alexandria.env?.ELECTRON_RUN_AS_NODE, '1');
-            assert.ok(codexSess.args.includes('mcp_servers.alexandria.env.ELECTRON_RUN_AS_NODE="1"'));
           } finally {
             await claudeSess.cleanup();
-            await codexSess.cleanup();
           }
 
           // Verify Electron-like binary that fails unless ELECTRON_RUN_AS_NODE=1 works through the guard wrapper.
@@ -620,8 +765,8 @@ if (agent === 'claude') {
             readMePrompt = prompt;
             return JSON.stringify({
               claims: [{
-                claim: 'You keep seasonal observations in short garden notes.',
-                about: 'you',
+                claim: 'The garden notes are short and go by the seasons.',
+                about: 'work',
                 sure: 0.7,
                 evidence: [{ ref: 'note:Garden/Pears.md', quote: 'The pear tree flowers in April.', for: true }],
               }],

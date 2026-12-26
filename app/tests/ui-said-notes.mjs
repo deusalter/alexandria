@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// Notes, Agents' memory and Ask by ear: every place has its heading, each agent's part goes by its name, an answer is
+// Notes and Ask by ear: every place has its heading, an answer is
 // said once and whole when it is there; and the fields you write in show where you are, in every theme.
 import fs from 'node:fs';
 import path from 'node:path';
-import { EAR, listen, twice } from './ear.mjs';
+import { EAR, listen, stillReading, twice } from './ear.mjs';
 import { ALL_THEMES, MOCK_AGENTS, authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, makeSse, startRealServer } from './ui-harness.mjs';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
@@ -30,25 +30,19 @@ try {
   await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' });
   await page.waitForSelector('.page.library');
   const go = async (hash, sel) => { await page.evaluate((h) => window.AX.go(h), hash); await page.waitForSelector(sel); await page.waitForFunction(() => ![...document.querySelectorAll('.nc-none, .mind-empty')].some((e) => /^Reading /.test(e.textContent))); return ear.said(); };
-  const waited = /^¶ Reading (your notes|the agents’ memory)$/;   // said where reading takes a while, and that depends on the machine
   const headings = () => page.evaluate(() => [...document.querySelectorAll('h1')].filter((e) => e.getClientRects().length).map((e) => e.textContent));
 
   await runner.check('Each of them says once where you are, and has one heading', async () => {
-    for (const [hash, sel, name] of [['#human-memory', '.db', 'Notes'], ['#human-memory/notes', '.db, .mind-empty', 'No notes yet'], ['#human-memory/n/' + encodeURIComponent(note.path), '.ns textarea.ns-title', 'Low water'], ['#agent-memory', '.vc', 'Agents’ memory']]) {
-      const heard = (await go(hash, sel)).filter((l) => !waited.test(l)), found = await headings();
+    for (const [hash, sel, name] of [['#human-memory', '.db', 'Notes'], ['#human-memory/notes', '.nothing', 'No notes yet'], ['#human-memory/n/' + encodeURIComponent(note.path), '.ns textarea.ns-title', 'Low water']]) {
+      const heard = (await go(hash, sel)).filter((l) => !stillReading(l)), found = await headings();
       ok(heard.length && !twice(heard).length, `${hash} says ${JSON.stringify(heard)}`);
       ok(found.length === 1 && found[0] === name, `${hash} has ${JSON.stringify(found)}`);
     }
-    await page.evaluate(() => document.getElementById('main').focus());
-    await ear.said();
-    const parts = [];
-    for (let i = 0; i < 3; i++) parts.push(...await ear.press('Tab'));
-    ok(['Claude Code', 'Codex', 'Antigravity'].every((name, i) => parts[i]?.startsWith(name + ', region › ')), 'Whose button is it: ' + JSON.stringify(parts));
   });
 
-  await runner.check('While your notes or the agents’ memory are read, that is said, in a region a screen reader knows already', async () => {
+  await runner.check('While your notes are read, that is said, in a region a screen reader knows already', async () => {
     let answer; const slow = async (r) => { await held; await r.continue().catch(() => {}); }; let held;   // until the line has been read, however long the machine takes
-    for (const [hash, path, line] of [['#human-memory', '**/api/notes/tree*', '¶ Reading your notes'], ['#agent-memory', '**/api/agent-memory*', '¶ Reading the agents’ memory']]) {
+    for (const [hash, path, line] of [['#human-memory', '**/api/notes/tree*', '¶ Reading your notes']]) {
       held = new Promise((go) => { answer = go; }); await page.route(path, slow); await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint${hash}`); await page.waitForFunction(() => [...document.querySelectorAll('.nc-none, .mind-empty')].some((e) => /^Reading /.test(e.textContent)));
       const heard = (await ear.said({ quiet: 300 })).filter((l) => l.includes('Reading')); ok(JSON.stringify(heard) === JSON.stringify([line]), hash + ' says ' + JSON.stringify(heard)); answer(); await page.unroute(path); await page.waitForTimeout(700);
     }

@@ -15,6 +15,7 @@ import {
   parseYearValue,
   finalizeDocumentWork,
   wordCount,
+  countTextWords,
   safeResolve,
 } from './common.mjs';
 import { readJsonIfExists } from '../fs-atomic.mjs';
@@ -1641,15 +1642,16 @@ function normHeadingCompare(s) {
 }
 
 function countExtractedWords(items) {
+  // Chinese and Japanese have no spaces to count words by: countTextWords counts their characters.
   let total = 0;
   for (const it of items) {
-    if (it.text) total += wordCount(it.text);
+    if (it.text) total += countTextWords(it.text);
     if (Array.isArray(it.lines)) {
-      for (const l of it.lines) total += wordCount(typeof l === 'string' ? l : l?.text || '');
+      for (const l of it.lines) total += countTextWords(typeof l === 'string' ? l : l?.text || '');
     }
     if (Array.isArray(it.rows)) {
       for (const r of it.rows) {
-        if (Array.isArray(r)) for (const cell of r) total += wordCount(cell);
+        if (Array.isArray(r)) for (const cell of r) total += countTextWords(cell);
       }
     }
   }

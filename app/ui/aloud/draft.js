@@ -19,7 +19,7 @@ function spoken(st, i) {
   let all = read.get(st.doc); if (!all) read.set(st.doc, all = new Map()); if (all.has(i)) return all.get(i); const s = section(st, i), out = []; if (s.title.trim()) out.push({ pos: s.pos, title: true, name: s.name - s.pos, text: st.doc.lineAt(s.pos).text });
   let inNote = false; if (s.kind === 'chapter' && s.end > s.body) for (const { line, kind, hidden, e } of lines(st, s.body, s.end)) {
     if (e || line.from < s.body || line.from > s.end) continue; let from = 0; if (inNote) { const m = CLOSED.exec(line.text); if (!m) continue; from = m[0].length; inNote = false; } const open = OPEN.exec(line.text); if (open) inNote = true;
-    if (!hidden && !['break', 'blank', 'gap', 'def'].includes(kind) && !PICTURE.test(line.text)) out.push({ pos: line.from, title: kind === 'h', name: from, text: line.text, to: open?.index });
+    if (!hidden && !['break', 'blank', 'gap', 'def', 'props'].includes(kind) && !PICTURE.test(line.text)) out.push({ pos: line.from, title: kind === 'h', name: from, text: line.text, to: open?.index });
   }
   all.set(i, out); return out;
 }
@@ -69,7 +69,7 @@ export function draftPage(o) {
     stays: true, free() { wrote = false; }, wrote() { wrote = true; },
     show(now) {
       const v = o.view(), base = now.place.pos, w = now.word, from = base + (w ? w.start : now.from), to = w ? base + w.end : from, size = v.state.doc.length, a = from <= size && v.coordsAtPos(from, 1), s = v.scrollDOM.getBoundingClientRect(), right = w && v.state.sliceDoc(from, to) === w.said;   // a word you have changed since is not marked
-      return { said: right && range(base + now.sentence.start, to), word: right && range(from, to), seen: !!a && a.top >= s.top && a.bottom <= s.bottom - o.foot.offsetHeight };
+      return { said: range(base + now.sentence.start, Math.min(size, base + now.sentence.end)), word: right && range(from, to), yours: wrote, seen: !!a && a.top >= s.top && a.bottom <= s.bottom - o.foot.offsetHeight };
     },
     follow(now) { if (!wrote) o.bring(Math.min(now.place.pos + (now.word?.start ?? now.from), o.view().state.doc.length)); },
     begin() {

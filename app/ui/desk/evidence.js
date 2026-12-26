@@ -49,6 +49,11 @@ export function createEvidencePicker({ A, api, store, go }) {
     store?.set?.(LEFT, all.slice(-KEPT));
   };
   const leftAt = (key) => (store?.get?.(LEFT, []) || []).find((x) => x.key === key) || null;
+  // Chosen anew a letter longer or shorter, it is the same passage: what you began beside it is there.
+  const nearest = (key) => {
+    if (leftAt(key)) return key; const [, block, from, to] = /^(.*) (\d+)-(\d+)$/.exec(key) || []; if (!block) return key;
+    return (store?.get?.(LEFT, []) || []).findLast((x) => { const [, b, a, z] = /^(.*) (\d+)-(\d+)$/.exec(x.key) || []; if (b !== block) return false; const both = Math.min(to, z) - Math.max(from, a); return both > 0 && both * 2 >= Math.max(to - from, z - a); })?.key || key;
+  };
 
   function close(restoreFocus = false) {
     if (offOutside) { offOutside(); offOutside = null; }
@@ -108,7 +113,7 @@ export function createEvidencePicker({ A, api, store, go }) {
     const end = across ? last.end : Number.isInteger(part.end) ? part.end : start + quote.length;
     const pageLabel = pageLabelAt(page, blockId, start);
 
-    const place = `${blockId} ${start}-${across ? last.block + ' ' : ''}${end}`, left = leftAt(place);
+    const place = nearest(`${blockId} ${start}-${across ? last.block + ' ' : ''}${end}`), left = leftAt(place);
     let side = left?.side || 'supports';
     let allProjects = [];
     let loadState = 'loading';
@@ -150,7 +155,7 @@ export function createEvidencePicker({ A, api, store, go }) {
     const newHint = (A.manuscripts || []).length > 1 && targetMs?.title ? `A new question — ${targetMs.title}` : 'A new question';
     const shut = h('button', { type: 'button', class: 'ev-shut', 'aria-label': 'Close', onclick: () => close(true) }, '×');
     const head = h('div', { class: 'ev-head' }, sidesEl, shut);
-    const noteInput = h('input', { type: 'text', class: 'ev-note', placeholder: 'A note', 'aria-label': 'A note', spellcheck: 'true' });
+    const noteInput = h('input', { type: 'text', class: 'ev-note', placeholder: 'A note', spellcheck: 'true' });
     const listEl = h('div', { class: 'ev-list', role: 'list' });
     const newInput = h('input', { type: 'text', class: 'ev-new', placeholder: newHint, 'aria-label': 'A new question', spellcheck: 'true' });
     const sayEl = h('p', { class: 'ev-say', role: 'status' });

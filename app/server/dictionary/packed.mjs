@@ -66,6 +66,8 @@ export function unpack(bytes, keep = 24) {
       }
       return found < 0 ? undefined : block(name, found).get(key);
     },
+    /** Every row, in order. */
+    all: (name) => index.tables[name].at.flatMap((_, n) => [...block(name, n)]),
     /** The row with that number. */
     at(name, number) {
       const { size } = index.tables[name];

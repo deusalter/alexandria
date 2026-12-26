@@ -1,16 +1,37 @@
 // A book as the Reader needs it: its chapters in order, their text, what you marked, and finding words in it.
-const FOLD = { "'": "['’‘ʼ]", '’': "['’‘ʼ]", '"': '["“”„]', '“': '["“”„]', '”': '["“”„]', '-': '[-‐‑–—]', '…': '(?:…|\\.\\.\\.)' };
-const VOWELS = { a: 'aàáâãäåāăą', c: 'cçćč', e: 'eèéêëēęě', i: 'iìíîïīį', n: 'nñńň', o: 'oòóôõöøōő', s: 'sśšş', u: 'uùúûüūůű', y: 'yýÿ', z: 'zźżž' };
+import { SIGN, SIGNS, dotted, fold, inHebrew } from '../js/match.js';
 
-// Words typed plainly find the same words with curly quotes, accents, long dashes or a line break between them.
+const FOLD = { "'": "['’‘ʼ׳]", '’': "['’‘ʼ]", '‘': "['’‘ʼ]", '"': '["“”„״]', '“': '["“”„]', '”': '["“”„]', '״': '["“”״]', '-': '[-‐‑–—־]', '–': '[-‐‑–—]', '־': '[-‐‑–—־]', '…': '(?:…|\\.\\.\\.)', 'ं': '(?:[ंँ]|[ङञणनम]्)', '्': '्[\\u200c\\u200d]?' };
+// Every letter, sign and digit that is another one with something over, under or through it: a -> àáâ…, α -> άὰᾶ…, ا -> أإآ, 1 -> ١१.
+let alike = null;
+function likes(c) {
+  if (!alike) {
+    alike = new Map();
+    for (const [from, to] of [[0xc0, 0x24f], [0x370, 0x3ff], [0x400, 0x45f], [0x621, 0x6ff], [0x966, 0x96f], [0x1e00, 0x1fff], [0xff01, 0xff5e]]) for (let i = from; i <= to; i++) {
+      const it = String.fromCharCode(i), plain = fold(it); if (plain.length === 1 && plain !== it && plain !== it.toLowerCase() && (i > 0xff00 || /[\p{L}\p{N}]/u.test(it))) alike.set(plain, (alike.get(plain) || '') + it);
+    }
+  }
+  return alike.get(c) || '';
+}
+
+// Words typed plainly find the same words with curly quotes, accents, vowel signs, long dashes or a line break between
+// them. A Latin letter typed with its accent finds only itself.
 export function pattern(q) {
-  const s = q.trim().replace(/\s+/g, ' '); if (!s) return null;
+  const s = dotted(inHebrew(q.trim().replace(/\s+/g, ' ').normalize('NFC'))).replace(SIGNS, ''); if (!s) return null;
   let out = '';
   for (const c of s) {
-    const low = c.toLowerCase();
-    out += c === ' ' ? '\\s+' : FOLD[c] || (VOWELS[low] ? `[${VOWELS[low]}]` : c.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&'));
+    const plain = fold(c), itself = /\p{Script=Latin}/u.test(c) && plain !== c.toLowerCase(), more = itself ? '' : likes(plain);
+    out += c === ' ' ? '\\s+' : FOLD[c] || ((more ? `[${(plain + more).replace(/[\]\\^-]/g, '\\$&')}]` : (itself ? c : plain).replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')) + (/\p{L}/u.test(c) ? SIGN + '*' : ''));
   }
   return new RegExp(out, 'giu');
+}
+
+// Where the sentence begins that the nth letter is in. A short name with a point, as in "Mr. Starbuck", ends none.
+export const sentence = (text, n) => around(text, n)[0];
+/** The sentence the nth letter is in: where it begins, and where the next one does. */
+function around(text, n) {
+  let at = 0; for (const m of text.matchAll(/(?:(?<!(?<!\p{L})\p{Lu}\p{L}{0,2})\.|[!?…؟])["'”’»)\]]*\s+|[。！？]["”」』）]*\s*|\n+/gu)) { const e = m.index + m[0].length; if (e >= text.length) break; if (e > n) return [at, e]; at = e; }
+  return [at, text.length];
 }
 
 // Which way the words of a chapter run. The words themselves decide: a book in Arabic can have an English preface. The
@@ -22,7 +43,15 @@ export function direction(texts, said, language) {
 }
 
 const linesOf = (b) => Array.isArray(b.lines) ? b.lines.map((l) => typeof l === 'string' ? l : l.text || '').join('\n') : String(b.text || '');
-const label = (t) => { const l = (t.label || '').trim(); return l && l.toLowerCase() !== (t.title || '').trim().toLowerCase() ? l : ''; };
+// "Chapter 12" over "CHAPTER XII", or "Section 1" over "I", says one thing twice: the book's own way of saying it stays.
+const NUMBERED = /^(?:(chapter|chap|book|part|section|canto|letter|lecture|act|scene|volume|vol|stave|fytte|discourse)\b\W*)?(\d+|[ivxlcdm]+)\W*$/i, NUMERAL = /^m*(?:cm|cd|d?c{0,4})(?:xc|xl|l?x{0,4})(?:ix|iv|v?i{0,4})$/i, ROMAN = { i: 1, v: 5, x: 10, l: 50, c: 100, d: 500, m: 1000 };
+// "Ill" and "Mix" are words, though all their letters are numerals.
+const numbered = (s) => { const [, unit = '', n] = NUMBERED.exec(s.trim()) || []; if (!n || (n !== n.toUpperCase() && n !== n.toLowerCase()) || !(/\d/.test(n) || NUMERAL.test(n))) return null; return { unit: unit.toLowerCase().slice(0, 3), n: /\d/.test(n) ? +n : [...n.toLowerCase()].reduce((sum, c, i, all) => sum + (ROMAN[c] < (ROMAN[all[i + 1]] || 0) ? -ROMAN[c] : ROMAN[c]), 0) }; };
+export function saysTheSame(label, title) {
+  if (label.toLowerCase() === title.toLowerCase()) return true;
+  const a = numbered(label), b = numbered(title); return !!a && !!b && a.n === b.n && (a.unit === b.unit || !b.unit);
+}
+const label = (t) => { const l = (t.label || '').trim(); return l && !saysTheSame(l, (t.title || '').trim()) ? l : ''; };
 
 // ctx: { A, api, chapter(id): the words of a chapter }. id: a chapter or a book. Null when there is no such thing, or
 // when the list of its chapters is not here yet.
@@ -34,6 +63,9 @@ export function openBook(ctx, id) {
   const chapters = texts.map((t) => ({ id: t.id, title: t.title || t.short || '', label: label(t), depth: Math.max(0, (t.depth ?? t.tocPath?.length ?? 1) - 1), matter: t.matter,
     chars: t.chars || (t.blocks || []).reduce((n, b) => n + linesOf(b).length, 0) || (t.words || 1) * 6 }));
 
+  // The chapters whose name has these words. "Chapter 4" finds the one that is printed "CHAPTER IV", though only that is shown.
+  const names = new Map(texts.map((t) => [t.id, [t.label, t.title || t.short].filter(Boolean).join(' ')])), named = (q) => { const re = pattern(q); return chapters.filter((c) => !re || names.get(c.id).search(re) >= 0); };
+
   function shapeChapter(textId, t) {
     const blocks = t.blocks || [], notes = t.footnotes || [];
     // Older imports leave the printed mark in the words. It is then the link itself, and still counts as text.
@@ -43,7 +75,7 @@ export function openBook(ctx, id) {
       const b = blocks.find((x) => x.id === f.block), at = b && f.mark ? linesOf(b).indexOf(f.mark, own.get(b.id)?.at(-1)?.end || 0) : -1;
       if (at >= 0) (own.get(b.id) || own.set(b.id, []).get(b.id)).push({ start: at, end: at + f.mark.length, id: f.id });
     }
-    const language = t.lang || work.lang || lang(work.language), dir = t.dir || direction(blocks.map(linesOf), work.dir, language);
+    const language = written(t.lang || work.lang || lang(work.language)), dir = t.dir || direction(blocks.map(linesOf), work.dir, language);
     const machineReading = Boolean(t.machineReading || work.machineReading);
     return { id: textId, title: t.title, label: label(t), lang: language, dir, scan: !!work.scanned && !machineReading, machineReading, ocr: t.ocr || work.ocr || null, blocks: blocks.map((b) => own.has(b.id) ? { ...b, own: own.get(b.id) } : b), footnotes: notes, marks: marks(textId, blocks) };
   }
@@ -89,15 +121,93 @@ export function openBook(ctx, id) {
       const text = linesOf(b); re.lastIndex = 0;
       for (let m; (m = re.exec(text));) {
         const s = m.index, e = s + m[0].length; let from = Math.max(0, s - 46), to = Math.min(text.length, e + 60);
-        if (from) from = text.indexOf(' ', from) + 1 || from; if (from > s) from = s; if (to < text.length) to = Math.max(e, text.lastIndexOf(' ', to));
-        out.push({ textId: t.id, block: b.id, start: s, end: e, before: (from ? '… ' : '') + text.slice(from, s), hit: m[0], after: text.slice(e, to) + (to < text.length ? ' …' : '') });
+        if (from) { const gap = text.indexOf(' ', from); if (gap >= 0 && gap < s) from = gap + 1; } if (to < text.length) { const gap = text.lastIndexOf(' ', to); if (gap > e) to = gap; }   // where words have no spaces, anywhere
+        out.push({ textId: t.id, block: b.id, start: s, end: e, before: (from ? '…\u00a0' : '') + text.slice(from, s), hit: m[0], after: text.slice(e, to) + (to < text.length ? '\u00a0…' : '') });
         if (out.length >= most) return out;
         if (m[0].length === 0) re.lastIndex++;
       }
     }
     return out;
   }
-  return { work, chapters, first: hit.workId ? hit.id : null, load, marks, find, words, chapter: (tid) => chapters.find((c) => c.id === tid) };
+
+  // ---- a name, as far as you have met it ----
+  const LONG = 230, INSIDE = /(?:[\p{L}\p{N},;]|\b(?:Mr|Mrs|Ms|Dr|St|Messrs|Mme|Mlle)\.)[^\S\n]+$/u, SAYS_WHO = [/\b(?:is|was|named|called)\s+$/, /^,?\s(?:is|was|had been)\s(?:an?|the|my|his|her|their|our|one)\b/, /^,\s(?:an?|the|my|his|her|their|our|one|who)\b/];
+  // Its sentence, or of a long one what stands around it, as [words, whether they are the name]; and how much it says: who it is, or something, or little.
+  function telling(text, s, e) {
+    let [a, b] = around(text, s); const said = /^[^“”]*”/.test(text.slice(a, b)) ? text.lastIndexOf('“', a) : -1, open = text.slice(a, b).lastIndexOf('“') > text.slice(a, b).lastIndexOf('”') ? text.indexOf('”', b) + 1 : 0;
+    if (said >= 0 && a - said < 120) a = said; if (open && open - b < 80) b = open;   // what somebody says has both its marks, if it is not long
+    let from = a, to = b;
+    if (b - a > LONG) { from = Math.max(a, Math.min(s - 90, b - LONG)); to = Math.min(b, Math.max(from + LONG, e)); if (from > a) from = Math.min(s, text.indexOf(' ', from) + 1 || from); if (to < b) to = Math.max(e, text.lastIndexOf(' ', to)); }
+    const plain = (x) => x.replace(/\s+/g, ' '), before = plain(text.slice(from, s)), after = plain(text.slice(e, to)).trimEnd();
+    return { snippet: [[(from > a ? '…\u00a0' : '') + before, false], [text.slice(s, e), true], [after + (to < b ? '\u00a0…' : ''), false]], says: b - a > 24 && SAYS_WHO.some((re, i) => re.test(i ? after : before)) ? 2 : b - a > 45 ? 1 : 0 };
+  }
+  /** The name these words are, and the paragraphs it stands in before a place, in the book's order: { name, before, few, here }.
+      few: the first, the last before this chapter, and two between them that say who it is. here: it stands in the paragraph of that place, up to
+      there. Null for what is no name: this book writes it small too, or does not have it, or is in German, where every noun has
+      its capital. Nothing is told of what comes later. at: { textId, block, start }. */
+  function met(said, at) {
+    const bare = said.trim().replace(/(?<=\p{L})['’ʼ]s?$/iu, ''), typed = pattern(bare); if (!whole || !typed || bare.length < 2 || /^I['’]/i.test(bare)) return null;
+    if (/^(?:de|lb|nds|gsw|german|deutsch)\b/i.test(written(texts.find((t) => t.id === at.textId)?.lang || work.lang || lang(work.language)))) return null;
+    const re = new RegExp('(?<![\\p{L}\\p{M}\\p{N}])(?:' + typed.source + ')(?![\\p{L}\\p{M}\\p{N}])', 'giu'), before = []; let name = '', great = 0, small = 0, here = false, past = false;
+    for (const t of texts) {
+      if (t.id === at.textId && !at.block) past = true;   // its name alone is in view
+      for (const b of whole.get(t.id) || []) {
+        const text = linesOf(b), its = t.id === at.textId && b.id === at.block; let best = null;
+        if (b.kind !== 'h') for (const m of text.matchAll(re)) {
+          const s = m.index, e = s + m[0].length, tall = /\p{Lu}/u.test(m[0]);
+          // Only inside a sentence does a capital tell a name from a word; a line of verse begins with one.
+          if (INSIDE.test(text.slice(Math.max(0, s - 9), s))) { if (tall) { great++; name ||= m[0]; } else small++; }
+          if (!tall || past || (its && s >= (at.start ?? Infinity))) continue;
+          if (its) { here = true; continue; }
+          const it = telling(text, s, e); if (!best || it.says > best.says) best = { kind: 'passage', before: true, textId: t.id, block: b.id, start: s, end: e, ...it };
+        }
+        if (best) before.push({ ...best, title: nameOf(chapters.find((c) => c.id === t.id)) });
+        if (its) past = true;
+      }
+      if (t.id === at.textId) past = true;
+    }
+    if (great <= small * 2) return null;
+    const last = before.findLast((x) => x.textId !== at.textId) || before.at(-1), between = before.filter((x, i) => i && x !== last).sort((x, y) => y.says - x.says).slice(0, 2);   // of those that say as much, the earliest
+    return { name, before, few: before.filter((x, i) => !i || x === last || between.includes(x)), here };
+  }
+
+  /** Of two places in the book the one further on; the second may be none. */
+  function further(a, b) {
+    const rank = (p) => { const i = texts.findIndex((t) => t.id === p?.textId); return [i, i < 0 || !p.block ? -1 : (whole?.get(p.textId) || []).findIndex((x) => x.id === p.block)]; };
+    const [i, j] = rank(a), [k, l] = rank(b); return k > i || (k === i && l > j) ? b : a;
+  }
+
+  // ---- a place by its share of the book, and by its printed page ----
+  const some = (text, at) => { const t = text.slice(at, at + 120).replace(/\s+/g, ' ').trim(); return at + 120 < text.length ? t.replace(/\s+\S*$/, '') + '\u00a0…' : t; };   // the dots never stand on a line alone
+  // The words from there on. A picture has none: then it is its caption, or the words after it.
+  function wordsFrom(blocks, i, at = 0) { for (; i < blocks.length; i++, at = 0) { const t = some(linesOf(blocks[i]), at) || (blocks[i].caption && some(blocks[i].caption, 0)); if (t) return t; } return ''; }
+  /** The beginning of a chapter, with its first words: its name is not one of them. */
+  function opening(tid) { const blocks = whole.get(tid) || [], i = blocks.findIndex((b) => b.kind !== 'h' && !b.duplicateTitle); return { textId: tid, quote: wordsFrom(blocks, Math.max(0, i)) }; }
+
+  // The words that stand a share of the way through the book, from the beginning of their sentence. A place nearer than
+  // `near` to where a chapter begins is the chapter itself. Null while the words are on their way.
+  function share(f, near = 0) {
+    if (!whole) return null;
+    const all = chapters.reduce((n, c) => n + c.chars, 0); let into = Math.max(0, Math.min(1, f)) * all, i = 0; while (i < chapters.length - 1 && into >= chapters[i].chars) into -= chapters[i++].chars;
+    const c = chapters[i], said = (whole.get(c.id) || []).filter((b, i) => i || !(b.duplicateTitle || b.kind === 'h')).map((b) => ({ b, text: linesOf(b) })).filter((x) => x.text.trim()), sum = said.reduce((n, x) => n + x.text.length, 0);
+    if (!sum || into < Math.min(near * all, c.chars / 4)) return opening(c.id);
+    let n = Math.min(into / c.chars, 1) * sum, k = 0; while (k < said.length - 1 && n >= said[k].text.length) n -= said[k++].text.length;
+    const at = sentence(said[k].text, n); return k || at ? { textId: c.id, block: said[k].b.id, at, quote: some(said[k].text, at) } : opening(c.id);
+  }
+
+  // Where a printed page of that name begins: more than one place when a book counts its pages twice. An e-book says
+  // only the name, as it was printed ("[6]"). A page that begins with a chapter is the beginning of the chapter.
+  function page(name) {
+    if (!whole) return null; const bare = (x) => String(x).replace(/^[[(\s]+|[\])\s]+$/g, '').toLowerCase(), want = bare(name), out = []; let leaf = null;
+    for (const t of texts) { const blocks = whole.get(t.id) || []; blocks.forEach((b, i) => { for (const x of [{ page: b.page, pageLabel: b.pageLabel, offset: 0 }, ...(b.pageBreaks || [])]) {
+      const its = x.page || x.pageLabel, at = x.offset || 0; if (!its || its === leaf) continue; leaf = its;
+      if (bare(x.pageLabel || x.page) === want) out.push(i || at ? { textId: t.id, block: b.id, at, quote: wordsFrom(blocks, i, at) } : opening(t.id));
+    } }); }
+    return out;
+  }
+  return { work, lang: written(work.lang || lang(work.language)), chapters, first: hit.workId ? hit.id : null, load, marks, named, find, met, further, share, page, words, chapter: (tid) => chapters.find((c) => c.id === tid) };
 }
-const lang = (name) => ({ english: 'en', french: 'fr', german: 'de', italian: 'it', spanish: 'es', latin: 'la', greek: 'el', arabic: 'ar', hebrew: 'he', persian: 'fa', urdu: 'ur', yiddish: 'yi', japanese: 'ja', chinese: 'zh', korean: 'ko', russian: 'ru', ukrainian: 'uk', bulgarian: 'bg', serbian: 'sr', hindi: 'hi', sanskrit: 'sa', thai: 'th', portuguese: 'pt', dutch: 'nl', polish: 'pl', czech: 'cs', turkish: 'tr', swedish: 'sv', danish: 'da', norwegian: 'no', finnish: 'fi', hungarian: 'hu' })[String(name || '').toLowerCase()] || name || 'en';
+// AR, ar and iw_IL, he-IL are the same languages.
+const written = (code) => { try { return code && Intl.getCanonicalLocales(String(code).replaceAll('_', '-'))[0]; } catch { return code; } };
+const lang = (name) => ({ english: 'en', french: 'fr', german: 'de', italian: 'it', spanish: 'es', latin: 'la', greek: 'el', arabic: 'ar', hebrew: 'he', persian: 'fa', urdu: 'ur', yiddish: 'yi', japanese: 'ja', chinese: 'zh', korean: 'ko', russian: 'ru', ukrainian: 'uk', bulgarian: 'bg', serbian: 'sr', hindi: 'hi', sanskrit: 'sa', thai: 'th', portuguese: 'pt', dutch: 'nl', polish: 'pl', czech: 'cs', turkish: 'tr', swedish: 'sv', danish: 'da', norwegian: 'no', finnish: 'fi', hungarian: 'hu', romanian: 'ro', croatian: 'hr', vietnamese: 'vi', indonesian: 'id', malay: 'ms', swahili: 'sw', irish: 'ga', welsh: 'cy', 'scottish gaelic': 'gd', 'ancient greek': 'grc', bengali: 'bn', tamil: 'ta', syriac: 'syr', pashto: 'ps', sindhi: 'sd', uyghur: 'ug' })[String(name || '').toLowerCase()] || name || 'en';
 export const nameOf = (c) => c ? [c.label, c.title].filter(Boolean).join('. ') : '';

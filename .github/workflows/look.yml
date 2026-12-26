@@ -46,11 +46,10 @@ jobs:
           path: looking
           persist-credentials: false
           sparse-checkout: app/scripts
+      # No cache: npm: what is kept from a run on master is given to every other workflow, and this one runs a branch's code.
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: app/package-lock.json
       - run: npm ci --no-audit --no-fund
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: 1

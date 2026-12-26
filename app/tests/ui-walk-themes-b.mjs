@@ -69,13 +69,12 @@ try {
     '#reader': '.page.reader',
     '#studio': '.page.studio',
     '#human-memory': '.page.days',
-    '#agent-memory': '.page.minds',
     '#discovery': '.page.finds',
     '#graph': '.page.graph',
   };
 
   for (const theme of THEMES) {
-    await runner.check(`Theme "${theme}" draws all 7 places without errors`, async () => {
+    await runner.check(`Theme "${theme}" draws all 6 places without errors`, async () => {
       const errors = [];
       const onErr = e => errors.push(e.message);
       page.on('pageerror', onErr);

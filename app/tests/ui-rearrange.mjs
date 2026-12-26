@@ -3,7 +3,8 @@
 // from, each refused when it names something you do not have; one kept for later; and one that comes with an answer.
 import fs from 'node:fs';
 import path from 'node:path';
-import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
+import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, lettersApart, waitForCondition } from './ui-harness.mjs';
+import { besideThePage } from './helpers/beside.mjs';
 
 const runner = createRunner();
 const errors = [];
@@ -96,7 +97,7 @@ try {
   const hash = () => page.evaluate(() => location.hash);
   // The Reader writes where you are on the page into its address.
   const is = want => page.waitForFunction(h => location.hash.split('?')[0] === h, want);
-  const quiet = () => page.waitForTimeout(760); // a key pressed at once would be taken for typing
+  const quiet = () => lettersApart(page); // a key pressed at once would be taken for typing
   const start = '#reader/' + book('A Winter Ledger').texts[0].id;
   const signed = async () => must((await page.textContent('#stamp .st-name')) === 'Claude Code', 'it is not signed');
   /** Step back, by its key: everything is where it was. */
@@ -116,7 +117,8 @@ try {
     });
     must(r.status === 'applied', r.why);
     await is('#gathered');
-    await page.waitForFunction(() => document.querySelectorAll('.ga-row .leaf .lf-words').length === 3);
+    // A leaf nothing was quoted for stands empty until its chapter has been read.
+    await page.waitForFunction(() => [...document.querySelectorAll('.ga-row .leaf .lf-words')].filter(w => w.textContent).length === 3);
     must((await page.textContent('.ga-title')) === 'What cannot be settled', 'its title');
     const leaves = await page.evaluate(() =>
       [...document.querySelectorAll('.ga-row .leaf')].map(l => [
@@ -138,6 +140,13 @@ try {
         return w.top >= r.top + top - 4 && w.top + 10 < r.bottom - foot;
       });
     });
+    // The page without what agents changed: this one is an agent's altogether, and stays.
+    await page.keyboard.down('u');
+    await page.waitForSelector('body.holding');
+    must((await page.locator('.ga-row .leaf').count()) === 3, 'held back, the page is empty');
+    await page.keyboard.up('u');
+    await page.waitForSelector('body:not(.holding)');
+    must((await page.locator('.ga-row .leaf').count()) === 3, 'let go, the page is empty');
     await signed();
     await stepBack(start);
   });
@@ -200,6 +209,27 @@ try {
   await runner.check(
     'a path: why you are on each page, its keys go along it, the page keeps its foot, and Step back leaves it',
     async () => {
+      const said = [], hear = m => m.type() === 'error' && /path|stops/.test(m.text()) && said.push(m.text());
+      page.on('console', hear);
+      await quiet();
+      await direct('tokens.tune', { size: 21 });
+      await page.keyboard.down('u'); // laid while you look at the page without what agents changed
+      await page.waitForSelector('body.holding');
+      await direct('thread.follow', { title: 'What is written down', stops });
+      await is('#reader/' + book('The Salt Road').texts[0].id);
+      await page.waitForSelector('.reader-place [data-block]');
+      await page.waitForFunction(() => AX.state.page?.flow?.place()); // the page knows where you are
+      const here = await hash();
+      await page.mouse.move(640, 400);
+      await page.mouse.wheel(0, 500);
+      await page.waitForFunction(h => location.hash !== h, here); // the Reader has written where you are into the address
+      must(await page.evaluate(() => document.body.classList.contains('holding')), 'U is not held any more');
+      await page.keyboard.up('u');
+      page.off('console', hear);
+      must(!said.length, said.join(' | '));
+      await page.evaluate(() => window.alexandria.revert());
+      await is(start);
+      await quiet();
       const [r] = await direct('thread.follow', { title: 'What is written down', stops });
       must(r.status === 'applied', r.why);
       await is('#reader/' + book('The Salt Road').texts[0].id);
@@ -219,6 +249,19 @@ try {
         await page.evaluate(() => getComputedStyle(document.querySelector('.read-thread')).visibility === 'hidden'),
         'two lines, one over the other',
       );
+      // A short message and the list of changes end above it, and the message leaves the foot of the book free.
+      const over = await page.evaluate(async () => {
+        (await import('/ui/js/pieces.js')).toast('Copied.', 60000);
+        const list = document.getElementById('hand'), was = list.hidden, high = () => document.getElementById('toast').offsetHeight, one = high();
+        (await import('/ui/js/pieces.js')).toast('Stepped back: Claude Code laid a path of 3 pages: “By morning light, and by evening light”', 60000);
+        const long = high() - one;
+        list.hidden = false;
+        const [path, toast, hand, foot] = [document.querySelector('.path'), document.getElementById('toast'), list, document.querySelector('.read-foot button')].map(e => e.getBoundingClientRect());
+        list.hidden = was; document.getElementById('toast').hidden = true;
+        return [toast.bottom - path.top, hand.bottom - path.top, toast.bottom - foot.top, long];
+      });
+      must(over[0] < 0 && over[1] <= 1 && over[2] <= 0, `the message and the list lie over the path or the foot: ${over}`);
+      must(over[3] === 0, `a long message breaks although there is room: ${over}`);
       await page.setViewportSize({ width: 620, height: 900 }); // a narrow window: the reason stands over the names
       await page.waitForFunction(() => {
         const [why, on] = ['.pa-why', '.pa-turn.on'].map(s => document.querySelector(s).getBoundingClientRect());
@@ -233,6 +276,18 @@ try {
       await is('#reader/' + book('The Salt Road').texts[1].id);
       await direct('tokens.tune', { size: 20 });
       await why(stops[1].why);
+      await page.keyboard.down('u'); // the page without what agents changed: the path goes, and your place on it stays
+      await page.waitForSelector('.path', { state: 'detached' });
+      await page.keyboard.up('u');
+      await why(stops[1].why);
+      await page.keyboard.press('y'); // Type lies over the page: ] is not the path's now
+      await page.locator('.type-line button').first().focus();
+      const before = await page.evaluate(() => location.hash);
+      await page.keyboard.press(']');
+      must((await page.evaluate(() => location.hash)) === before, 'the path was walked under the Type line');
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.type-line', { state: 'hidden' });
+      await why(stops[1].why);
       await page.evaluate(() => window.alexandria.stepBack());
       await why(stops[1].why);
       await page.keyboard.press(']');
@@ -240,6 +295,12 @@ try {
       await is('#reader/' + book('Letters to a Tide').texts[0].id);
       await page.keyboard.press(']'); // there is nothing after it
       await page.keyboard.press('[');
+      await why(stops[1].why);
+      // Read on into the chapter of another stop: you are there. The Reader says so by the address alone.
+      const now = await page.evaluate(() => location.hash);
+      await page.evaluate(async to => (await import('/ui/js/router.js')).replace(to), '#reader/' + book('Letters to a Tide').texts[0].id);
+      await why(stops[2].why);
+      await page.evaluate(async to => (await import('/ui/js/router.js')).replace(to), now);
       await why(stops[1].why);
       await page.click('.pa-bead >> nth=0');
       await why(stops[0].why);
@@ -257,7 +318,8 @@ try {
     await at('studio/' + draft);
     await page.waitForSelector('.cm-content');
     await page.keyboard.type('Who counts?');
-    await page.waitForFunction(id => window.ALEXANDRIA.get(id + '/01'), draft).catch(() => null);
+    const written = path.join(srv.archiveDir, 'manuscripts', draft);
+    await waitForCondition(() => fs.readdirSync(written).some(f => f.endsWith('.md') && fs.readFileSync(path.join(written, f), 'utf8').includes('Who counts?')), 'the chapter is not kept', 20000);
     const chapter = draft + '/01',
       wide = await page.evaluate(() => document.querySelector('.reader-place').clientWidth);
     await at(start.slice(1));
@@ -366,6 +428,26 @@ try {
       await is(one);
       await page.waitForSelector('.desk-beside [data-block]');
       must((await page.locator('.dk').count()) === 0, 'the desk still lies there');
+      // The window was closed in between: the book still comes back, though not over the draft where there is no room for both.
+      const again = async () => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant#studio/${two}`); await page.waitForSelector('.cm-content'); };
+      for (const width of [1280, 900]) {
+        await direct('desk.set', { chapter: two, beside: [road.id] });
+        await page.waitForSelector('.dk', { state: 'attached' });
+        await page.setViewportSize({ width, height: 800 });
+        await again();
+        await page.waitForSelector('.dk', { state: 'attached' });
+        must(!(await seen('.desk-beside')), 'the book stands there with the desk');
+        await page.focus('.cm-content');
+        await page.evaluate(() => window.alexandria.stepBack());
+        await page.waitForSelector('.dk', { state: 'detached' });
+        if (width < 1000) must(!(await seen('.desk-beside')), 'the book lies over the draft');
+        await page.setViewportSize({ width: 1280, height: 800 });
+        if (width < 1000) await again();
+        await page.waitForSelector('.desk-beside [data-block]');
+        if (width < 1000) continue;
+        await page.waitForTimeout(500); // the book is there, and has everything it fetches
+        must(await page.evaluate(() => !!document.activeElement.closest('.cm-content')), 'the book that came back took the keyboard from your draft');
+      }
       // From elsewhere, too. The other chapter of the draft can be seen there as well as a book.
       await page.evaluate(to => (location.hash = to), start);
       await is(start);
@@ -390,7 +472,7 @@ try {
     const text = book('The Salt Road').texts[0];
     await at('reader/' + text.id);
     await page.waitForSelector('[data-block]');
-    const words = () => page.evaluate(id => document.querySelector(`.book[data-text="${id}"] .column`).textContent, text.id);
+    const words = () => page.evaluate(id => document.querySelector(`.book[data-text="${id}"] .column`).textContent.replace(/\u00A0/g, ' ').replace(/\u00AD/g, ''), text.id); // where a line may end is not one of them
     const before = await words();
     const [r] = await direct('page.fold', { text: text.id, keep: [road.id] });
     must(r.status === 'applied', r.why);
@@ -456,7 +538,7 @@ try {
     let turned = 0;
     for (let i = 1; i < lines.length; i++) {
       await page.keyboard.press('Tab');
-      const now = await page.evaluate(() => {
+      const stands = () => page.evaluate(() => {
         const el = document.activeElement,
           col = el.closest('.column'),
           c = col?.getBoundingClientRect(),
@@ -467,6 +549,9 @@ try {
           seen: !!c && r.left >= c.left - 2 && r.left < c.right && r.top >= c.top - 2 && r.bottom <= c.bottom + 2,
         };
       });
+      // The page goes after the keyboard a moment later.
+      let now = await stands();
+      for (const until = Date.now() + 5000; !now.seen && Date.now() < until; ) now = await stands();
       must(now.id === lines[i] && now.seen, `line ${i}: ${JSON.stringify(now)}`);
       turned = now.x;
     }
@@ -482,6 +567,7 @@ try {
       }, lines.at(-1)),
       'what you opened is on another page',
     );
+    must(await page.evaluate(() => { const s = getComputedStyle(document.activeElement); return s.outlineStyle === 'none' && /inset.*inset/.test(s.boxShadow); }), 'where the keyboard is would be cut at the edge of the page');
     // Another change by an agent leaves open what you opened.
     await direct('tokens.tune', { leading: 1.6 });
     must(
@@ -490,6 +576,174 @@ try {
     );
     await page.evaluate(() => window.alexandria.revert());
     await page.waitForFunction(() => !document.querySelector('.shut'));
+  });
+
+  await runner.check('what stands beside a folded paragraph goes with it, and what you look for or ask about is not shut', async () => {
+    const text = book('The Salt Road').texts[1], [first, said, mine, far] = [0, 3, 4, 30].map(i => text.blocks[i]), keep = [text.blocks[10].id];
+    besideThePage(srv.archiveDir, 'claude', 'Counted from the harbour.', said.id);
+    await post('/api/annotations', { textId: text.id, block: mine.id, start: 0, end: 5, quote: mine.text.slice(0, 5), kind: 'note', note: 'Mine to keep' });
+    const reading = page.locator('.book .gloss', { hasText: 'Counted from the harbour.' }), note = page.locator('.book .note', { hasText: 'Mine to keep' });
+    const both = async want => { for (const x of [reading, note]) await x.waitFor({ state: want ? 'visible' : 'hidden' }); };
+    const shut = id => page.locator(`.shut[data-block="${id}"]`).count(), fold = async () => must((await direct('page.fold', { text: text.id, keep }))[0].status === 'applied', 'not folded');
+    await at('reader/' + text.id);
+    await both(true);
+    await fold();
+    await both(false);
+    // The empty margin beside a line starts no note on words you cannot see.
+    const line = await page.locator(`[data-block="${far.id}"]`).boundingBox(), column = await page.locator(`.book[data-text="${text.id}"] .margin.right`).boundingBox();
+    await page.mouse.click(column.x + column.width / 2, line.y + line.height / 2);
+    must((await shut(far.id)) === 1 && !(await page.evaluate(() => document.activeElement.closest('.note'))), 'a note was begun beside a folded line');
+    // In a narrow window they stand under their paragraph, and go with it too.
+    await page.setViewportSize({ width: 700, height: 800 });
+    await page.waitForSelector('.book.narrow');
+    await both(false);
+    for (const x of [said, mine]) await page.locator(`[data-block="${x.id}"]`).click();
+    await both(true);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.waitForSelector('.book.narrow', { state: 'detached' });
+    await both(true);
+    // Words you look for in the book open the line they stand in, and no other.
+    const open = () => page.evaluate(id => [...document.querySelectorAll(`.book[data-text="${id}"] [data-block]:not(.shut)`)].map(x => x.dataset.block), text.id), before = await open();
+    await page.keyboard.press('f');
+    await page.keyboard.type(far.text.slice(0, far.text.indexOf(':')));
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(id => !document.querySelector(`[data-block="${id}"]`).classList.contains('shut'), far.id);
+    const now = await open(), other = [...now.filter(id => id !== far.id && !before.includes(id)), ...before.filter(id => !now.includes(id))];
+    must(!other.length, 'other lines were opened or shut: ' + other);
+    // What you are asking about stays where it is, with the question.
+    await page.evaluate(() => window.alexandria.revert());
+    await page.waitForFunction(() => !document.querySelector('.shut'));
+    await page.route('**/api/agents', r => r.fulfill({ json: [{ id: 'claude', installed: true }] }));
+    await at('reader/' + text.id);
+    await both(true);
+    await page.keyboard.press('@');
+    await page.locator('.dlg').waitFor();
+    await fold();
+    must((await page.locator('.dlg').isVisible()) && !(await shut(first.id)) && (await shut(said.id)) === 1, 'the question went with its paragraph');
+    await page.keyboard.press('Escape');
+    // The paragraph an address names is not shut either, and nothing is left behind to go back to.
+    await page.evaluate(() => window.alexandria.revert());
+    await at('reader/' + text.id + '?at=' + far.id);
+    await page.locator(`[data-block="${far.id}"]`).waitFor();
+    await fold();
+    must(!(await shut(far.id)) && (await shut(said.id)) === 1 && !(await page.locator('.way-back').count()), 'you were sent somewhere');
+    await page.evaluate(() => window.alexandria.revert());
+    await page.waitForFunction(() => !document.querySelector('.shut'));
+    await page.unroute('**/api/agents');
+  });
+
+  await runner.check('a passage you came for in a folded chapter is open when you come back to it, also after a restart; a line you only stood at is not', async () => {
+    const { id: work, texts: [begun, text] } = book('A Winter Ledger'), ids = text.blocks.map(b => b.id), sought = ids[25], keep = ids.filter((_, i) => i % 2 === 0), want = ids.filter((id, i) => i % 2 === 0 || id === sought).join();
+    const start = async (to = '') => { const p = await ctx.newPage(); p.on('pageerror', e => errors.push(e.message)); await p.goto(`${srv.baseUrl}/ui/index.html?nohint${to}`); return p; };
+    const open = p => p.evaluate(id => [...document.querySelectorAll(`.book[data-text="${id}"] [data-block]:not(.shut)`)].map(x => x.dataset.block).join(), text.id);
+    const until = (p, how, fn, arg) => p.waitForFunction(fn, arg, { timeout: 12000 }).catch(async () => { throw new Error(`in vain, ${how}: ` + (await p.evaluate(() => JSON.stringify([location.hash, AX.state.page?.flow?.place?.(), AX.store.get('visiting', null), document.querySelectorAll('.shut').length, document.querySelector('.way-back')?.textContent])))); });
+    const there = async (p, how) => { await until(p, how, id => AX.state.page?.flow?.active?.id === id && document.querySelector('.shut') && document.querySelector('.way-back'), text.id); const now = await open(p); must(now === want, `${how}: ${now}`); };
+    let p = await start('#reader/' + begun.id);
+    await until(p, 'the place', ([work, id]) => document.querySelector('.book .blk') && window.AX?.store.get('place.' + work, null)?.textId === id, [work, begun.id]); // drawn: a key pressed before is pressed at nothing
+    await p.keyboard.press('y');
+    await p.getByRole('radio', { name: 'Scroll' }).or(p.getByRole('button', { name: 'Scroll' })).first().click();
+    await p.keyboard.press('Escape');
+    await until(p, 'pages that scroll', () => !document.querySelector('.reading-host.turning'));
+    await p.evaluate(to => (location.hash = to), `#reader/${text.id}?at=${sought}`);
+    await p.locator('.way-back').waitFor();
+    const [r] = await p.evaluate(d => window.alexandria.direct([d]), { agent: 'claude', verb: 'page.fold', target: {}, params: { text: text.id, keep }, reason: 'You asked.' });
+    must(r.status === 'applied', r.why);
+    await there(p, 'come for it');
+    // A little further, to where a line is what stands at the top of the page.
+    await p.mouse.move(640, 400);
+    const stood = () => p.evaluate(() => !!AX.state.page.flow.active.blocks.get(AX.state.page.flow.place().block)?.el.matches('.shut'));
+    for (let i = 0; i < 40 && (!i || !(await stood())); i++) { await p.mouse.wheel(0, 9); await p.waitForTimeout(40); }
+    await until(p, 'the address', id => location.hash === '#reader/' + id, text.id); // the address is written when you rest, and names the passage no more
+    must((await stood()) && (await p.evaluate(() => AX.store.get('visiting', null)?.textId)) === text.id, 'no line stands at the top');
+    await p.close();
+    p = await start();
+    await there(p, 'after a restart');
+    await p.close();
+    p = await start('#reader/' + text.id);
+    await there(p, 'by the address of its chapter');
+    // Sentence by sentence you go through the words you can see.
+    let last = '';
+    for (let i = 0; i < 5; i++) {
+      await p.keyboard.press('j');
+      await until(p, 'the next sentence', last => String(getSelection()) && String(getSelection()) !== last, last);
+      last = await p.evaluate(() => String(getSelection()));
+      must((await open(p)) === want, 'a line was opened to choose its words: ' + last);
+    }
+    await p.evaluate(() => window.alexandria.revert());
+    await p.close();
+  });
+
+  await runner.check('in a folded chapter a question and a note go to words you can see, or open the line they are about', async () => {
+    const text = book('The Salt Road').texts[1], ids = text.blocks.map(b => b.id), kept = ids[10];
+    const fold = async (...keep) => must((await direct('page.fold', { text: text.id, keep }))[0].status === 'applied', 'not folded');
+    const until = (what, fn) => page.waitForFunction(fn, null, { timeout: 8000 }).catch(() => { throw new Error('in vain: ' + what); });
+    const unfold = async () => { await page.evaluate(() => window.alexandria.revert()); await until('it opens again', () => !document.querySelector('.shut')); };
+    const open = () => page.evaluate(id => [...document.querySelectorAll(`.book[data-text="${id}"] [data-block]:not(.shut)`)].map(x => x.dataset.block), text.id);
+    /** Asks with nothing chosen. The paragraph asked about has its words on the open page, and the question stands in sight. */
+    const ask = async () => {
+      await page.locator('.shut').first().waitFor();
+      await page.keyboard.press('@');
+      await page.locator('.dlg').waitFor();
+      const now = () => page.evaluate(() => {
+        const q = document.querySelector('.book .asked')?.closest('[data-block]'), d = document.querySelector('.dlg').getBoundingClientRect(), c = q?.closest('.column').getBoundingClientRect();
+        const seen = !!q && !q.matches('.shut') && [...q.getClientRects()].some(r => r.bottom > 0 && r.top < innerHeight && r.left >= c.left - 2 && r.left < c.right);
+        return { block: q?.dataset.block, seen, asking: d.height > 0 && d.top >= 0 && d.top < innerHeight - 40 };
+      });
+      await page.waitForFunction(() => { const q = document.querySelector('.book .asked')?.closest('[data-block]'), d = document.querySelector('.dlg').getBoundingClientRect(); return q && !q.matches('.shut') && d.top >= 0 && d.top < innerHeight - 40; }, null, { timeout: 4000 }).catch(() => null);
+      const got = await now();
+      must(got.seen && got.asking, 'asked out of sight: ' + JSON.stringify(got));
+      await page.keyboard.press('Escape');
+      await page.locator('.dlg').waitFor({ state: 'detached' });
+      return got.block;
+    };
+    await page.route('**/api/agents', r => r.fulfill({ json: [{ id: 'claude', installed: true }] }));
+    await at('reader/' + text.id);
+    await page.waitForSelector('[data-block]');
+    await fold(kept);
+    must((await ask()) === kept, 'it asks about a line');
+    await quiet();
+    await page.keyboard.press('n');
+    await until('a note begins', () => document.activeElement.closest('.note'));
+    must(await page.evaluate(id => !!document.querySelector(`[data-block="${id}"] mark[data-a~="${document.activeElement.closest('.note').dataset.a}"]`), kept), 'the note is on a line');
+    await page.keyboard.press('Escape');
+    must((await open()).join() === kept, 'a line was opened');
+    await unfold();
+    // With nothing but lines in sight, the one it is about opens.
+    await page.setViewportSize({ width: 1280, height: 420 });
+    await at('reader/' + text.id);
+    await page.waitForSelector('[data-block]');
+    await fold(ids.at(-1));
+    const about = await ask();
+    must(about !== ids.at(-1) && (await open()).join() === [about, ids.at(-1)].join(), 'other lines are open: ' + (await open()));
+    await unfold();
+    await page.setViewportSize({ width: 1280, height: 800 });
+    // With turned pages it is about the page that is open.
+    await at('reader/' + text.id);
+    await page.waitForSelector('[data-block]');
+    await page.keyboard.press('y');
+    await page.getByRole('radio', { name: 'Turn' }).or(page.getByRole('button', { name: 'Turn' })).first().click();
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.reading-host.turning');
+    await fold(...ids.filter((_, i) => i % 4));
+    await page.locator('.shut').first().waitFor();
+    await page.evaluate(() => AX.state.page.flow.turn(1));
+    await until('the page turns', () => AX.state.page.flow.place().sheet === 2);
+    must((await ask()) !== ids[1], 'it asks about the first page');
+    await unfold();
+    // The note you are writing stays, and so does the whole passage an address names.
+    await at('reader/' + text.id);
+    const note = page.locator('.book .note', { hasText: 'Mine to keep' });
+    await note.locator('.nt').click();
+    await fold(kept);
+    must((await note.isVisible()) && (await note.evaluate(el => el.contains(document.activeElement))) && (await open()).join() === [ids[4], kept].join(), 'the note you write went: ' + (await open()));
+    await page.keyboard.press('Escape');
+    await unfold();
+    await at(`reader/${text.id}?at=${ids[20]}&to=${ids[23]}`);
+    await page.locator(`[data-block="${ids[20]}"]`).waitFor();
+    await fold(kept);
+    must((await open()).join() === [kept, ...ids.slice(20, 24)].join(), 'the passage was shut: ' + (await open()));
+    await unfold();
+    await page.unroute('**/api/agents');
   });
 
   await runner.check('shelves of its own in the Library, until you choose another order', async () => {
@@ -545,8 +799,9 @@ try {
     await page.route('**/api/summon', async r => {
       const q = r.request().postDataJSON();
       sent.push(q);
+      const may = !/Change/.test(q.prompt);
       const make = [
-        {
+        !may ? { verb: 'text.edit', target: {}, params: {}, reason: 'You asked for another word.' } : {
           verb: 'passages.gather',
           target: {},
           params: { title: 'Two who counted', passages: [{ ref: ledger.id }, { ref: tide.id }] },
@@ -558,7 +813,7 @@ try {
         {
           id: 'turn-2',
           by: 'claude',
-          text: 'Aldridge does, and the sea ignores him. They are side by side.',
+          text: may ? 'Aldridge does, and the sea ignores him. They are side by side.' : 'Debt could be loan.',
           status: 'done',
           directives: make,
         },
@@ -593,9 +848,31 @@ try {
     await at(start.slice(1));
     await page.waitForSelector('[data-block]');
     await page.keyboard.press('@');
+    // What a screen reader is given: the answer, the page it opened and what was arranged there, together and once.
+    const hear = () =>
+      page.evaluate(() => {
+        const say = document.getElementById('say');
+        window.said = [];
+        window.hearing?.disconnect();
+        window.hearing = new MutationObserver(() => say.textContent && window.said.push(say.textContent));
+        window.hearing.observe(say, { childList: true, characterData: true, subtree: true });
+      });
+    const heard = async (...parts) => {
+      await page.waitForFunction(part => window.said.some(s => s.includes(part)), parts[1]);
+      await page.waitForTimeout(150); // anything said after it would cut it off
+      const said = await page.evaluate(() => window.said);
+      must(
+        parts.every(part => said.at(-1).split(part).length === 2) && said.filter(s => s.includes(parts[0])).length === 1,
+        `what is said: ${JSON.stringify(said)}`,
+      );
+    };
+    await page.emulateMedia({ reducedMotion: 'no-preference' }); // the page turns while it is said
+    await hear();
     await page.fill('.dl-line', 'Who else counts?');
     await page.press('.dl-line', 'Enter');
     await is('#gathered');
+    await heard('Claude Code: Aldridge does, and the sea ignores him. They are side by side.', 'Claude Code arranged the page: ');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     must(
       sent[0].allowRearrange === true && sent[0].state.supportedVerbs.includes('passages.gather'),
       'the agent was not told what it may do',
@@ -605,6 +882,39 @@ try {
     await page.locator('.margin.left .gloss button').click();
     await page.locator('.dl-lay button').click();
     await is('#gathered');
+    // The same when what came with it is refused, which the dialogue shows as well.
+    await at(start.slice(1));
+    await page.waitForSelector('[data-block]');
+    await page.keyboard.press('@');
+    await hear();
+    await page.fill('.dl-line', 'Change a word?');
+    await page.press('.dl-line', 'Enter');
+    await page.waitForSelector('.dl-notice:not([hidden])');
+    await heard('Claude Code: Debt could be loan.', 'Refused: ', await page.textContent('.dl-notice'));
+  });
+
+  await runner.check('a long message is as wide as its words, and leaves the foot of a place free', async () => {
+    for (const [place, foot] of [['graph', '.gfoot'], ['human-memory', '.nc-foot']]) {
+      await at(place);
+      await page.waitForSelector(foot);
+      for (const width of [1280, 700]) {
+        await page.setViewportSize({ width, height: 800 });
+        const [free, spare] = await page.evaluate(async foot => {
+          (await import('/ui/js/pieces.js')).toast('Stepped back: Claude Code laid a path of 3 pages: “By morning light, and by evening light”', 60000);
+          await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+          const box = document.getElementById('toast'), words = document.createRange(), pad = getComputedStyle(box);
+          words.selectNodeContents(box);
+          const [t, w, f] = [box, words, document.querySelector(foot)].map(x => x.getBoundingClientRect());
+          return [
+            t.bottom <= f.top || t.left >= f.right || t.right <= f.left,
+            t.width - w.width - parseFloat(pad.paddingLeft) - parseFloat(pad.paddingRight),
+          ];
+        }, foot);
+        must(free, `${place} at ${width}: the message lies over the foot`);
+        must(spare < 4, `${place} at ${width}: ${spare} px of nothing beside the words`);
+      }
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
   });
 
   await runner.check('a Step back is saved when you press it, not when the page has turned', async () => {
@@ -647,6 +957,146 @@ try {
     await page.waitForFunction(() => document.querySelector('#stamp').hidden);
     await is(start);
     await page.emulateMedia({ reducedMotion: 'reduce' });
+  });
+
+  await runner.check('a question stands beside words on the open page, and its paragraph stays open until the answer is there', async () => {
+    await page.evaluate(() => window.alexandria.revert());
+    const long = n => Array.from({ length: 14 }, (_, i) => `Sentence ${i + 1} of paragraph ${n} says how far the water had come up the sand that morning.`).join(' ');
+    const chapter = { title: 'Low Water', body: [...[1, 2, 3, 4, 5, 6, 7].map(long), 'Not yet.', ...[8, 9, 10, 11].map(long)] };
+    const again = { title: 'High Water', body: ['The water came up the sand—slowly, as it does—and stood by the <em>third</em> post. '.repeat(60).trim()] }; // one paragraph for several pages, and all it says it has said before
+    const res = await fetch(`${srv.baseUrl}/api/import`, { method: 'POST', headers: { ...srv.headers, 'Content-Type': 'application/epub+zip', 'x-filename': 'The-Long-Shore.epub' }, body: createSampleEpub({ title: 'The Long Shore', author: 'Ada Wick', chapters: [chapter, again] }) });
+    must(res.ok, 'the book did not come');
+    await at('library');
+    await page.waitForFunction(() => window.ALEXANDRIA?.works.some(w => w.title === 'The Long Shore'));
+    const text = await page.evaluate(async () => {
+      const { api } = await import('/ui/js/archive.js'), w = ALEXANDRIA.works.find(w => w.title === 'The Long Shore'), got = await api('GET', `/api/works/${w.id}/texts?include=blocks`);
+      const all = got.texts || got, t = all.find(t => t.blocks.some(b => b.text === 'Not yet.'));
+      return { again: all.find(t => t.blocks.some(b => b.text.startsWith('The water came up'))).id, id: t.id, ids: t.blocks.map(b => b.id), short: t.blocks.find(b => b.text === 'Not yet.').id };
+    });
+    const { ids, short } = text, fold = async (...keep) => must((await direct('page.fold', { text: text.id, keep }))[0].status === 'applied', 'not folded');
+    const until = (what, fn, arg) => page.waitForFunction(fn, arg, { timeout: 8000 }).catch(async () => {
+      throw new Error(`in vain: ${what} ${await page.evaluate(() => JSON.stringify({ at: location.hash, card: [...document.querySelectorAll('.dlg')].map(d => [d.hidden, d.style.top, d.className]), marks: [...document.querySelectorAll('.asked')].map(m => [m.textContent.slice(0, 30), Math.round(m.getClientRects()[0]?.left)]) }))}`);
+    });
+    const open = async () => { await at('reader/' + text.id); await page.waitForSelector('[data-block]'); };
+    const leave = async () => { await page.click('.dlg > .dl-close'); await page.locator('.dlg').waitFor({ state: 'detached' }); };
+    let answer = null, sent = null, nth = 0;
+    await page.route('**/api/agents', r => r.fulfill({ json: [{ id: 'claude', installed: true }] }));
+    await page.route('**/api/summon', async r => {
+      await new Promise(done => (answer = done));
+      const q = (sent = r.request().postDataJSON()), turns = [{ id: 'turn-1', by: 'you', text: q.prompt, status: 'done' }, { id: 'turn-2', by: 'claude', text: 'As far as the third post.', status: 'done' }];
+      await r.fulfill({ contentType: 'text/event-stream', body: `event: done\ndata: ${JSON.stringify({ thread: { id: 's-shore-' + ++nth, agent: 'claude', turns }, turn: turns[1] })}\n\n` });
+    });
+    const send = async words => { answer = null; await page.fill('.dl-line', words); await page.press('.dl-line', 'Enter'); await page.waitForSelector('.dlg .ans-pulse'); while (!answer) await page.waitForTimeout(20); };
+    // The only open paragraph in sight is a short one: it is still the one you see.
+    await open();
+    await fold(short);
+    await page.locator('.shut').first().waitFor();
+    await page.evaluate(id => { // it stands right under the bar, whole
+      const el = document.querySelector(`[data-block="${id}"]`);
+      let s = el.parentElement;
+      while (s.parentElement && !/auto|scroll/.test(getComputedStyle(s).overflowY)) s = s.parentElement;
+      s.scrollTop += el.getBoundingClientRect().top - 70;
+    }, short);
+    await quiet();
+    await page.keyboard.press('@');
+    await page.locator('.dlg').waitFor();
+    must((await page.evaluate(() => document.querySelector('.book .asked')?.closest('[data-block]').dataset.block)) === short, 'it passed over the words in sight');
+    await leave();
+    await page.evaluate(() => window.alexandria.revert());
+    // Closed before the first word of the answer, and the chapter folded meanwhile.
+    await open();
+    await page.keyboard.press('@');
+    await page.locator('.dlg').waitFor();
+    await send('How far?');
+    await leave();
+    await fold(ids.at(-1));
+    await page.locator('.shut').first().waitFor();
+    answer();
+    await until('the answer in the margin', () => { const g = [...document.querySelectorAll('.margin.left .gloss')].find(g => g.textContent.includes('third post')); return g && g.checkVisibility(); });
+    // Under a folded line whose note went with it, an open paragraph stands as far off as under any other.
+    const gap = id => page.evaluate(id => { const el = document.querySelector(`[data-block="${id}"]`); return Math.round(parseFloat(getComputedStyle(el).marginTop)); }, id);
+    await page.evaluate(() => window.alexandria.revert());
+    await post('/api/annotations', { textId: text.id, block: ids[3], start: 0, end: 8, quote: 'Sentence', kind: 'note', note: 'Under the line' });
+    await page.setViewportSize({ width: 700, height: 800 });
+    await open();
+    await page.locator('.under', { hasText: 'Under the line' }).waitFor();
+    await fold(ids[2], ids[4], ids[6]);
+    await page.locator('.under[hidden]').first().waitFor({ state: 'attached' });
+    const [noted, plain] = [await gap(ids[4]), await gap(ids[6])];
+    must(noted === plain && noted > 0, `${noted} px under the line with a note, ${plain} px under the other`);
+    await page.evaluate(() => window.alexandria.revert());
+    await page.setViewportSize({ width: 1280, height: 800 });
+    // Turned pages: the paragraph at the top began on the page before.
+    await open();
+    await page.keyboard.press('y');
+    await page.getByRole('radio', { name: 'Turn' }).or(page.getByRole('button', { name: 'Turn' })).first().click();
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.reading-host.turning');
+    const turnOver = () => page.evaluate(async () => {
+      const { flow } = AX.state.page, wait = () => new Promise(d => requestAnimationFrame(() => requestAnimationFrame(d)));
+      for (let i = 0; i < 8; i++) {
+        flow.turn(1);
+        await wait();
+        const c = flow.active.col.getBoundingClientRect(), first = [...flow.active.blocks.values()].map(b => [...b.el.getClientRects()]).find(rs => rs.some(r => r.right > c.left + 1 && r.left < c.right));
+        if (first && first[0].right <= c.left + 1) return true;
+      }
+      return false;
+    });
+    must(await turnOver(), 'no paragraph goes over the page');
+    await quiet();
+    await page.keyboard.press('@');
+    await page.locator('.dlg').waitFor();
+    const here = what => page.evaluate(what => {
+      const c = AX.state.page.flow.active.col.getBoundingClientRect(), words = document.querySelector('.book .asked:not([data-old])')?.getClientRects()[0], card = [...document.querySelectorAll(what)].at(-1);
+      return { words: !!words && words.left >= c.left - 2 && words.left < c.right, card: !card.hidden && card.checkVisibility() && Math.abs(card.getBoundingClientRect().top - words?.top) < 60 };
+    }, what);
+    await until('the question beside its words', () => !document.querySelector('.dlg').hidden && document.querySelector('.dlg').style.top);
+    const asked = await here('.dlg');
+    must(asked.words && asked.card, 'asked on another page: ' + JSON.stringify(asked));
+    await send('And here?');
+    answer();
+    await page.locator('.dlg', { hasText: 'third post' }).waitFor();
+    await leave();
+    const left = await here('.margin.left .gloss');
+    must(left.words && left.card, 'the answer is on another page: ' + JSON.stringify(left));
+    // The same words stand on the page before, with a dash and italics among them; and it is closed before the first word comes.
+    const said = () => page.evaluate(() => [...document.querySelectorAll('.margin.left .gloss')].filter(g => g.textContent.includes('third post')).length);
+    const askedHere = async what => {
+      await page.evaluate(() => document.querySelectorAll('.book .asked').forEach(m => (m.dataset.old = '')));
+      await quiet();
+      await page.keyboard.press('@');
+      await page.locator('.dlg').waitFor();
+      await until('the question beside ' + what, () => !document.querySelector('.dlg').hidden && document.querySelector('.dlg').style.top);
+      let at = await here('.dlg');
+      must(at.words && at.card, `${what}: asked on another page: ${JSON.stringify(at)}`);
+      await send('And here?');
+      await leave();
+      const had = await said();
+      answer();
+      await until('the answer beside ' + what, n => [...document.querySelectorAll('.margin.left .gloss')].filter(g => g.textContent.includes('third post')).length > n, had);
+      await waitForCondition(async () => { at = await here('.margin.left .gloss'); return at.words && at.card; }, '').catch(() => {});
+      must(at.words && at.card, `${what}: the answer is on another page: ${JSON.stringify(at)}`);
+      return page.evaluate(() => [...document.querySelectorAll('.book .asked:not([data-old])')].map(m => m.textContent).join('').replaceAll('\u00AD', '').replaceAll('\u00A0', ' '));
+    };
+    await page.evaluate(id => (location.hash = '#reader/' + id), text.again);
+    await until('the next chapter', id => AX.state.page.flow?.active?.id === id, text.again);
+    must(await turnOver(), 'the long paragraph does not go over the page');
+    let words = await askedHere('words said before');
+    must(words === sent.anchor.quote && again.body[0].replace(/<\/?em>/g, '').split(/\s+/).includes(words.split(/\s+/)[0]), `half a word: ${words} / ${sent.anchor.quote}`);
+    // Words you chose yourself, from the text into the italics, on the next page.
+    await page.evaluate(async () => {
+      const { flow } = AX.state.page, two = () => new Promise(d => requestAnimationFrame(() => requestAnimationFrame(d)));
+      flow.turn(1);
+      await two();
+      const c = flow.active.col.getBoundingClientRect(), em = [...flow.active.col.querySelectorAll('em')].filter(e => { const r = e.getClientRects()[0]; return r.left >= c.left && r.right <= c.right; })[2];
+      let before = em.previousSibling;
+      while (!before.length) before = before.previousSibling;
+      getSelection().setBaseAndExtent(before, before.length - 7, em.firstChild, em.firstChild.length);
+    });
+    words = await askedHere('words you chose');
+    must(words === 'by the third' && sent.anchor.quote === words, `other words: ${words} / ${sent.anchor.quote}`);
+    await page.unroute('**/api/summon');
+    await page.unroute('**/api/agents');
   });
 
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));

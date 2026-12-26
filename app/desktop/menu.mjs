@@ -223,10 +223,9 @@ export function buildApplicationMenuTemplate({
       { label: 'Library', accelerator: 'CmdOrCtrl+1', click: call('navigate', '#library') },
       { label: 'Reader', accelerator: 'CmdOrCtrl+2', click: call('navigate', '#reader') },
       { label: 'Studio', accelerator: 'CmdOrCtrl+3', click: call('navigate', '#studio') },
-      { label: 'Your Memory', accelerator: 'CmdOrCtrl+4', click: call('navigate', '#human-memory') },
-      { label: 'Agents’ Memory', accelerator: 'CmdOrCtrl+5', click: call('navigate', '#agent-memory') },
-      { label: 'Discoveries', accelerator: 'CmdOrCtrl+6', click: call('navigate', '#discovery') },
-      { label: 'Graph', accelerator: 'CmdOrCtrl+7', click: call('navigate', '#graph') },
+      { label: 'Notes', accelerator: 'CmdOrCtrl+4', click: call('navigate', '#human-memory') },
+      { label: 'Discoveries', accelerator: 'CmdOrCtrl+5', click: call('navigate', '#discovery') },
+      { label: 'Graph', accelerator: 'CmdOrCtrl+6', click: call('navigate', '#graph') },
     ],
   };
 
@@ -241,6 +240,7 @@ export function buildApplicationMenuTemplate({
     role: 'help',
     label: 'Help',
     submenu: [
+      { label: 'The Guide', accelerator: 'F1', registerAccelerator: false, click: call('openGuide') }, // the page hears F1 itself, where there is no such menu too
       {
         label: 'Keyboard Shortcuts',
         accelerator: 'CmdOrCtrl+/',

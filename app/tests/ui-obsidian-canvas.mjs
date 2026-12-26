@@ -301,6 +301,32 @@ try {
     must((await chosen()) === '' && (await place()) !== still, 'and for the card again after Esc');
   });
 
+  await runner.check('in a small window its name is whole, and every tool beside or below it is in the window', async () => {
+    fs.writeFileSync(path.join(root, 'Correspondences of the harbour.canvas'), boardRaw, 'utf8');
+    for (const width of [600, 760, 900, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Correspondences%20of%20the%20harbour.canvas`);
+      await page.waitForFunction(() => /^Correspondences/.test(document.querySelector('.is-canvas .ns-title')?.textContent) && document.querySelector('.cv-node'));
+      const cut = await page.evaluate(async () => {
+        await document.fonts.ready;
+        const { setTheme, themeOrder } = await import('/ui/js/themes.js'), cut = [], word = document.createRange(), title = document.querySelector('.is-canvas .ns-title');
+        for (const theme of themeOrder) {
+          setTheme(theme); await new Promise(r => setTimeout(r, 60)); await document.fonts.ready; word.setStart(title.firstChild, 0); word.setEnd(title.firstChild, 'Correspondences'.length);
+          if (title.scrollWidth > title.clientWidth || word.getClientRects().length > 1) cut.push(theme + ', its name');
+          for (const b of document.querySelectorAll('.is-canvas .ns-head button')) { const r = b.getBoundingClientRect(); if (!r.width || r.left < 0 || r.right > innerWidth) cut.push(theme + ', ' + (b.textContent || 'its menu')); }
+        }
+        return cut;
+      });
+      must(!cut.length, `${width}: ${cut.join(', ')} cut`);
+      await page.waitForFunction(() => document.querySelector('.is-canvas .cv-tools') && document.querySelector('.is-canvas .nc-more')); // a theme draws the page again
+      const alone = await page.evaluate(() => { const at = sel => document.querySelector('.is-canvas ' + sel).getBoundingClientRect(), a = at('.cv-tools'), b = at('.nc-more'); return b.top > a.bottom || b.bottom < a.top; });
+      must(!alone, `${width}: its menu stands alone in a row`);
+    }
+    await page.setViewportSize({ width: 600, height: 480 });
+    await waitForCondition(() => page.evaluate(() => { const r = document.querySelector('.cv').getBoundingClientRect(); return r.bottom <= innerHeight + 1 && r.height > 100; }), 'its lower edge lies outside a low window');
+    await page.setViewportSize({ width: 1280, height: 800 });
+  });
+
   await runner.check('corrupt .canvas JSON falls back gracefully without crashing or altering the file', async () => {
     const before = fs.readFileSync(brokenFile, 'utf8');
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Broken.canvas`);
@@ -357,6 +383,182 @@ try {
     await page.waitForSelector('.sheet p');
     const bodyText = await page.locator('.sheet').textContent();
     must(bodyText.includes('Inside a subfolder.'), 'wiki-link inside canvas text card did not open Sub/NestedNote.md: ' + bodyText);
+  });
+
+  await runner.check('an open canvas follows its file: what another program wrote and the cards you moved are both there, where you were looking', async () => {
+    const file = path.join(root, 'Shared.canvas');
+    const card = (id, x, text, more = {}) => ({ id, type: 'text', text, x, y: 0, width: 200, height: 100, ...more });
+    const put = (...nodes) => fs.writeFileSync(file, JSON.stringify({ nodes, edges: [] }, null, 2) + '\n');
+    const on = () => new Map(JSON.parse(fs.readFileSync(file, 'utf8')).nodes.map(n => [n.id, n]));
+    const says = (id, text) => page.locator(`.cv-node[data-node-id="${id}"]`, { hasText: text }).waitFor();
+    const left = id => page.locator(`.cv-node[data-node-id="${id}"]`).evaluate(el => parseInt(el.style.left, 10));
+    const open = async name => { await page.evaluate(n => { location.hash = '#human-memory/n/' + n; }, name); await page.waitForSelector(name.endsWith('.canvas') ? '.cv-node' : '.sheet p'); };
+    put(card('a', 0, 'Ebb.'), card('b', 300, 'Flood.'));
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await open('Shared.canvas');
+    await says('a', 'Ebb.');
+    // Nothing of yours is unsaved: it is simply there, at the size you had, with the focus on its card.
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))); // it is fitted in the frame after it came
+    await page.locator('.cv').focus();
+    for (const k of ['-', '-']) await page.keyboard.press(k);
+    await page.locator('.cv-node[data-node-id="b"]').focus();
+    const view = await page.locator('.cv-stage').evaluate(el => el.style.transform);
+    put(card('a', 0, 'Ebb, they said.'), card('b', 300, 'Flood.'), card('c', 600, 'New.'));
+    await says('a', 'they said');
+    await says('c', 'New.');
+    must((await page.locator('.cv-stage').evaluate(el => el.style.transform)) === view, 'the view moved');
+    must(await page.evaluate(() => document.activeElement.dataset.nodeId === 'b'), 'the card lost the focus');
+    must((await page.locator('.ns.is-canvas').count()) === 1 && (await page.locator('.mg').count()) === 1, 'the canvas stands there twice');
+    // A move on its way meets what was written meanwhile: both are kept, and a card that is gone stays gone.
+    let hold = true;
+    await page.route('**/api/notes/file', async r => {
+      while (hold && r.request().method() === 'PUT') await new Promise(done => setTimeout(done, 40));
+      await r.continue().catch(() => {});
+    });
+    await page.keyboard.press('Shift+ArrowRight');
+    await page.waitForTimeout(700);
+    put(card('a', 50, 'Ebb again.'), card('b', 300, 'Flood, they said.'));
+    hold = false;
+    await waitForCondition(() => on().get('b').x === 340, 'your move is not in the file');
+    must(on().get('b').text === 'Flood, they said.' && on().get('a').x === 50 && on().size === 2, 'the other changes are gone: ' + fs.readFileSync(file, 'utf8'));
+    await says('b', 'they said');
+    must((await left('b')) === 340 && (await left('a')) === 50, 'the page shows other places');
+    await page.evaluate(() => dispatchEvent(new Event('alexandria:keep')));
+    await page.waitForFunction(() => !document.documentElement.dataset.keeping);
+    // Left while it could not be saved, and opened again: your move is still there, and is saved once it can be.
+    let fail = true;
+    await page.unroute('**/api/notes/file');
+    await page.route('**/api/notes/file', r => (fail && r.request().method() === 'PUT' ? r.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"File locked."}' }) : r.continue()));
+    await page.locator('.cv-node[data-node-id="b"]').focus();
+    await page.keyboard.press('Shift+ArrowRight');
+    await open('Plain.md');
+    await open('Shared.canvas');
+    await says('b', 'they said');
+    must((await left('b')) === 380, 'your move is not on the page: ' + (await left('b')));
+    fail = false;
+    await waitForCondition(() => on().get('b').x === 380, 'your move was not saved', 9000);
+    await page.unroute('**/api/notes/file');
+    // A read that began before the save is not what is shown.
+    const old = await (await fetch(`${srv.baseUrl}/api/notes/file?path=Shared.canvas`, { headers: srv.headers })).text();
+    await page.locator('.cv-node[data-node-id="b"]').focus();
+    await page.keyboard.press('Shift+ArrowRight');
+    await waitForCondition(() => on().get('b').x === 420, 'the move was not saved');
+    await open('Plain.md');
+    await page.route('**/api/notes/file?path=Shared.canvas', r => r.fulfill({ contentType: 'application/json', body: old }), { times: 1 });
+    await open('Shared.canvas');
+    must((await left('b')) === 420, 'the place before the save is shown: ' + (await left('b')));
+    // Moved and put back at once: nothing of yours is left to keep, and what another program moves afterwards stays there.
+    await page.locator('.cv-node[data-node-id="b"]').focus();
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowLeft');
+    await page.waitForTimeout(700);
+    fs.writeFileSync(path.join(root, 'Buoy.md'), 'It rings.\n');
+    put(card('a', 50, 'Ebb again.'), card('b', 90, 'Flood, they said.'), { id: 'd', type: 'file', file: 'Buoy.md', x: 700, y: 0, width: 200, height: 100 });
+    await says('d', 'It rings.');
+    must((await left('b')) === 90, 'the page puts it back: ' + (await left('b')));
+    await page.locator('.cv-node[data-node-id="a"]').focus();
+    await page.keyboard.press('ArrowRight');
+    await waitForCondition(() => on().get('a').x === 60, 'the move was not saved');
+    must(on().get('b').x === 90, 'the other move is undone');
+    // A card of a note does not keep the words of one that is gone.
+    fs.unlinkSync(path.join(root, 'Buoy.md'));
+    await page.waitForFunction(() => !document.querySelector('.cv-node[data-node-id="d"]').textContent.includes('It rings.'));
+  });
+
+  await runner.check('the links and pictures in a card are meant from the words they stand in, and a card is dragged by its name too', async () => {
+    const put = (name, words) => { fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true }); fs.writeFileSync(path.join(root, name), words); };
+    put('Coast/Log.md', '# Log\n\nSee [[#Soundings]], [the pilot](./Pilot.md) and [[Pilot]].\n\n## Soundings\n\nSeven.\n');
+    put('Coast/Pilot.md', 'The pilot of the coast.\n');
+    put('Attic/Pilot.md', 'Another pilot.\n');
+    put('Coast/chart.png', TINY_PNG);
+    const card = (id, x, more) => ({ id, x, y: 0, width: 260, height: 160, ...more });
+    const file = path.join(root, 'Coast.canvas');
+    fs.writeFileSync(file, JSON.stringify({ nodes: [card('t', 0, { type: 'text', text: 'In [[#Here]] and [the log](Coast/Log.md), [far]( https://example.org/far).\n\n![[chart.png|40]]\n\n![[chart.png|50x20]]' }), card('f', 320, { type: 'file', file: 'Coast/Log.md' })], edges: [] }) + '\n');
+    await fetch(srv.baseUrl + '/api/notes/tree?sync=1', { headers: srv.headers });
+    const at = () => page.evaluate(() => decodeURIComponent(location.hash)), a = (id, text) => page.locator('.cv-node[data-node-id="' + id + '"] a', { hasText: text });
+    const open = async () => { await page.evaluate(() => { location.hash = '#human-memory/n/Coast.canvas'; }); await a('f', /^Pilot$/).waitFor(); };
+    await open();
+    await page.locator('.cv-node[data-node-id="t"]', { hasText: 'In Here' }).waitFor();
+    must((await a('t', 'Here').count()) === 0, 'a heading the canvas does not have is a link');
+    await page.waitForFunction(() => document.querySelector('.cv-node[data-node-id="t"] img[width="40"]')?.naturalWidth > 0);
+    await page.waitForFunction(() => document.querySelector('.cv-node[data-node-id="t"] img[width="50"]')?.naturalWidth > 0);
+    const sized = await page.locator('.cv-node[data-node-id="t"] img[width="50"]').evaluate((e) => [e.offsetWidth, e.offsetHeight].join('x'));
+    must(sized === '50x20', 'the size written in the card is ' + sized);
+    must((await a('t', 'far').getAttribute('href')) === 'https://example.org/far', 'an address after a space leads into the notes');
+    for (const [id, text, to] of [['t', 'the log', '#human-memory/n/Coast/Log.md'], ['f', 'Soundings', '#human-memory/n/Coast/Log.md?at=Soundings'], ['f', 'the pilot', '#human-memory/n/Coast/Pilot.md'], ['f', /^Pilot$/, '#human-memory/n/Coast/Pilot.md']]) {
+      await a(id, text).click();
+      await page.waitForFunction(() => !document.querySelector('.cv'));
+      must((await at()) === to, text + ' leads to ' + (await at()));
+      await open();
+    }
+    // Dragged by the letters of its name it moves, and does not open; pressed, it opens.
+    const name = a('f', 'Log').first(), x = () => JSON.parse(fs.readFileSync(file, 'utf8')).nodes[1].x, box = await name.boundingBox();
+    await page.mouse.move(box.x + 6, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 66, box.y + box.height / 2 + 30, { steps: 6 });
+    await page.mouse.up();
+    await waitForCondition(() => x() > 320, 'the card did not move', 6000);
+    must((await at()) === '#human-memory/n/Coast.canvas', 'the note opened when its card was put down');
+    // Drawn anew, the keyboard stays on the button it was on.
+    await page.locator('.cv-tools button', { hasText: 'Fit' }).focus();
+    const now = JSON.parse(fs.readFileSync(file, 'utf8'));
+    now.nodes[0].text = 'Drawn anew.';
+    fs.writeFileSync(file, JSON.stringify(now) + '\n');
+    await page.locator('.cv-node[data-node-id="t"]', { hasText: 'Drawn anew.' }).waitFor();
+    must((await page.evaluate(() => document.activeElement.textContent)) === 'Fit', 'the keyboard left its button');
+    await name.click();
+    await page.waitForFunction(() => decodeURIComponent(location.hash) === '#human-memory/n/Coast/Log.md');
+  });
+
+  await runner.check('the words of an arrow lie on no card, and a picture is whole in its card with its name under it', async () => {
+    const card = (id, x, more) => ({ id, x, y: 0, width: 260, height: 160, ...more });
+    fs.writeFileSync(path.join(root, 'Row.canvas'), JSON.stringify({ nodes: [card('a', 0, { type: 'text', text: 'One' }), card('b', 300, { type: 'file', file: 'sketch.png' }), card('c', 860, { type: 'text', text: 'Three' })], edges: [{ id: 'e', fromNode: 'a', fromSide: 'right', toNode: 'c', toSide: 'left', label: 'goes a long way round' }] }) + '\n');
+    await fetch(srv.baseUrl + '/api/notes/tree?sync=1', { headers: srv.headers });
+    for (const where of ['Row.canvas', 'Still.md']) {
+      if (where === 'Still.md') fs.writeFileSync(path.join(root, where), '![[Row.canvas]]\n');
+      await page.evaluate((w) => { location.hash = '#human-memory/n/' + w; }, where);
+      const words = page.locator(where === 'Still.md' ? '.cv-still .cv-said' : '.cv .cv-edge-label');
+      await words.waitFor();
+      const at = () => words.evaluate((el) => { const a = el.getBoundingClientRect(); return [...el.closest('.cv, .cv-still').querySelectorAll('.cv-node')].filter((x) => { const b = x.getBoundingClientRect(); return a.right > b.left && a.left < b.right && a.bottom > b.top && a.top < b.bottom; }).length; });
+      await waitForCondition(async () => (await at()) === 0, where + ': its words lie on a card'); // their typeface may still be on its way
+      const img = page.locator('.cv-node.is-picture img');
+      await img.waitFor();
+      must(await img.evaluate((el) => { const a = el.getBoundingClientRect(), b = el.closest('.cv-node').getBoundingClientRect(), body = el.closest('.cv-body'); return a.bottom <= b.bottom && a.right <= b.right && a.width > b.width * 0.8 && body.scrollHeight <= body.clientHeight + 1; }), where + ': the picture is not whole in its card');
+      if (where === 'Row.canvas') {
+        must((await page.locator('.cv-node.is-picture').innerText()).trim() === 'sketch', 'its name');
+        const size = page.viewportSize(), within = () => page.evaluate(() => document.querySelector('.cv-edge-label').getComputedTextLength() + 10 < +document.querySelector('.cv-edge-label-bg').getAttribute('width'));
+        for (const next of [{ width: 2300, height: 1300 }, size]) {
+          await page.setViewportSize(next);
+          await page.waitForTimeout(150);
+          await waitForCondition(within, next.width + ': the words are wider than what is under them');
+        }
+      }
+    }
+  });
+
+  await runner.check('where the words of an arrow have no room of their own, they lie on as little of a card as can be', async () => {
+    const x = await page.evaluate(async () => {
+      const { edgeGeometry } = await import('/ui/js/mind/canvas.js'),
+        card = (x) => ({ x, y: 0, width: 260, height: 160 }),
+        all = [card(0), card(300), card(660)]; // a hundred between the last two, and the words are 130 wide
+      return edgeGeometry(all[0], all[2], {}, all, 130, 26).midX;
+    });
+    must(Math.abs(x - 610) <= 16, 'at ' + x);
+  });
+
+  await runner.check('the last line of a full card fades until you come to its end; one with room has all its words', async () => {
+    const card = (id, x, text) => ({ id, type: 'text', x, y: 0, width: 260, height: 160, text });
+    fs.writeFileSync(path.join(root, 'Full.canvas'), JSON.stringify({ nodes: [card('long', 0, 'The harbour lay under grey rain. '.repeat(30)), card('short', 320, 'Rain.')], edges: [] }));
+    fs.writeFileSync(path.join(root, 'Shows.md'), '![[Full.canvas]]\n');
+    const soft = (all, long, down) => page.evaluate(([s, l, d]) => { const el = [...document.querySelectorAll(s + ' .cv-body')].find((x) => x.textContent.length > 100 === l); if (!el) return NaN; if (d) el.scrollTop = el.scrollHeight; return parseFloat(getComputedStyle(el).getPropertyValue('--cv-more')); }, [all, long, down]); // looked for each time, for a page may be drawn once more
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    for (const [name, all, theme] of [['Full.canvas', '.cv', 'mordant'], ['Shows.md', '.cv-still', 'mordant'], ['Full.canvas', '.cv', 'tacet']]) {
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=${theme}#human-memory/n/${name}`);
+      await page.waitForSelector(all + ' .cv-node:nth-of-type(2) .cv-body, ' + all + ' [data-node-id=short] .cv-body', { state: 'attached' });
+      await waitForCondition(async () => (await soft(all, true)) > 8, name + ': its last line is cut');
+      must((await soft(all, false)) === 0, name + ': the short one fades');
+      await waitForCondition(async () => (await soft(all, true, true)) < 1, name + ': its end fades too');
+    }
   });
 
   await runner.check('zero uncaught page errors', async () => must(!errors.length, errors.join(' | ')));

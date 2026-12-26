@@ -15,7 +15,7 @@
     "Folded constellations are dimmed to a visible trace (minimum gain 0.06), never removed, and the central pole constellation cannot be folded.",
     "Promoted views dim non-promoted constellations no lower than 0.12 so nothing disappears.",
     "Reordering the zodiac rotates constellations rigidly about the ecliptic pole and rewrites the ecliptic lettering to state the new order instead of the years.",
-    "Optical parameters are bounded for legibility: exposure in [0.5, 1.6], bloom in [0, 1.2], depth in [0, 1], weight emphasis in [1, 2.2], epoch year in [2011, 2026], pause in [0, 20] s.",
+    "Optical parameters are bounded for legibility: exposure in [0.5, 1.6], bloom in [0, 1.2], depth in [0, 1], weight emphasis in [1, 2.2], epoch year between the oldest and the newest there is, pause in [0, 20] s.",
     "Agent figures, aurora weather, glints, and dust are decorative and lift off when decoration (D) is turned off; U shows the untouched record instantly and revert clears every arrangement."
   ],
   "verbs": {
@@ -459,9 +459,7 @@
         "year": {
           "type": "number",
           "required": false,
-          "min": 2011,
-          "max": 2026,
-          "description": "Archive year to reveal through (integer, default 2026, rounded and clamped to [2011, 2026])."
+          "description": "Archive year to reveal through (integer, default the newest there is)."
         },
         "over": {
           "type": "number",
@@ -471,7 +469,7 @@
         }
       },
       "requiresAnyParam": false,
-      "notes": "Year is rounded to the nearest integer and clamped to [2011, 2026] (default 2026, which reveals the full archive)."
+      "notes": "Year is rounded to the nearest integer and kept between the oldest and the newest there is (default the newest, which reveals the full archive)."
     },
     "horizon": {
       "description": "Switches to a gnomonic horizon dome view, turning local sidereal time so the target constellation has risen above the horizon.",

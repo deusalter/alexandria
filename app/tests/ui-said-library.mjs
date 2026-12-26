@@ -2,7 +2,7 @@
 // The Library, Search and Settings by ear: each book of the shelf is said once as you go along it, in every theme and
 // on a shelf of several rows; a hit in Search is not said again when more of them come in.
 import { EAR, listen, twice } from './ear.mjs';
-import { ALL_THEMES, authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, startRealServer } from './ui-harness.mjs';
+import { ALL_THEMES, authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, startRealServer, dressAll } from './ui-harness.mjs';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 const srv = await startRealServer(), browser = await launchBrowser({ args: EAR }), pageErrors = [];
@@ -19,6 +19,7 @@ const open = async (n) => {
   await page.route('**/api/corpus.js*', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: shelve(n) }));
   await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' });
   await page.waitForSelector('.shelf[aria-activedescendant]');
+  await dressAll(page);   // a theme put on below is read at once
   return { page, ear };
 };
 const once = (heard, like, what) => ok(heard.length === 1 && like.test(heard[0]) && !twice(heard).length, `${what}: ${JSON.stringify(heard)}`);
@@ -43,7 +44,8 @@ try {
     await page.locator('.shelf').focus();
     await ear.said({ some: true });
     once(await ear.press('Home', { quiet: 400, some: true }), /, option, chosen, (.*, )?1 of 300$/, 'Home');
-    once(await ear.press('End', { quiet: 400, some: true }), /, option, chosen, .*300 of 300$/, 'End');
+    const end = await ear.press('End', { quiet: 400, some: true }), where = end.length ? '' : await page.evaluate(() => ` (keys at ${document.activeElement.tagName} ${document.activeElement.className}, shelf points at ${document.querySelector('.shelf').getAttribute('aria-activedescendant')})`);   // silence alone does not say why
+    once(end, /, option, chosen, .*300 of 300$/, 'End' + where);
     await page.keyboard.press('Tab');
     once(await ear.said({ some: true }), /^Read .+, button$/, 'The way in');
     once(await ear.press('ArrowRight', { some: true }), /^Read .+, button$/, 'Another book, from the way in');
@@ -57,6 +59,22 @@ try {
     await page.close();
   });
 
+  await runner.check('A book is said the moment it is chosen, also one whose row is not drawn yet', async () => {
+    const { page } = await open(900);
+    for (const [theme, row] of [['mordant', '.m-row'], ['zwischenraum', '.st-row']]) {
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.evaluate((t) => window.AX.userSetTheme(t), theme);
+      await page.waitForSelector(`.shelf[aria-activedescendant] ${row}`);
+      await page.locator('.shelf').focus();
+      await page.keyboard.press('Home');
+      await page.setViewportSize({ width: 1200, height: 800 });   // drawn anew at the top: the rows far below are empty
+      await page.waitForFunction((row) => { const s = document.querySelector('.shelf'); return s.scrollTop === 0 && s.clientWidth <= 1200 && !s.querySelector(`${row}:last-of-type [role=option]`) && !![...s.querySelectorAll(row)].at(-1) && ![...s.querySelectorAll(row)].at(-1).childElementCount; }, row);
+      // Read in the same moment as the key, before any frame: a row drawn a frame later is heard late, or not at all.
+      const said = await page.evaluate(() => { const s = document.querySelector('.shelf'); s.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', code: 'End', bubbles: true, cancelable: true })); return document.getElementById(s.getAttribute('aria-activedescendant'))?.getAttribute('aria-posinset') ?? null; });
+      ok(said === '900', `${theme}: End chose the last book and the shelf points at ${said}`);
+    }
+    await page.context().close();
+  });
   await runner.check('With no books yet, adding a classic is said, and so is adding the rest', async () => {
     const empty = await startRealServer(), ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
     try {
@@ -67,6 +85,8 @@ try {
       await page.goto(`${empty.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' });
       await page.waitForSelector('.shelf[aria-activedescendant]');
       await page.locator('.shelf').focus();
+      await page.keyboard.press('ArrowRight'); // the guide stands before the ten
+      await page.waitForSelector('.lib-act[aria-label^="Add "]');
       const title = (await page.locator('.lib-title').innerText()).trim();
       await ear.said();
       await page.keyboard.press('Enter');

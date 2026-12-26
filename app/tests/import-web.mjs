@@ -609,6 +609,18 @@ async function main() {
       }
     });
 
+    await test('saves a Chinese or Japanese page whose source breaks its lines: it is not taken for too short', async () => {
+      const dir = await makeTmp('alex-web-east-');
+      const line = '吾輩は猫である。名前はまだ無い。どこで生れたかとんと見当がつかぬ。';
+      const html = `<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>吾輩は猫である</title></head><body><article><h1>吾輩は猫である</h1>${Array(10).fill(`<p>${Array(25).fill(line).join('\n')}</p>`).join('\n')}</article></body></html>`;
+      const res = await importWebPage(dir, 'https://example.org/neko', {
+        _prefetchedHtmlBuffer: Buffer.from(html, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/neko',
+      });
+      const ch = JSON.parse(await fs.readFile(path.join(dir, 'books', res.work.id, 'text', '001.json'), 'utf8'));
+      assert.ok(ch.blocks.some((b) => b.text === line.repeat(25)), 'a paragraph is one run of characters');
+    });
+
     await test('preserves article section/heading ids, has-sidebar wrappers, body-less HTML, and rejects paywall teasers & script shells with legal text', async () => {
       const dir = await makeTmp('alex-web-regress-');
       const p30 = 'Archival scholars examined coastal notebooks and recorded how steady observation across decades revealed weather shifts long before instruments arrived on the shore.';

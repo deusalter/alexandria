@@ -329,4 +329,5 @@ test('formulas nobody thought of do not flash more than is found either', () => 
   }
   assert.ok(allowed > 300, `${allowed} is too few to say anything`);
 });
+console.log(`failed: ${failed}`);
 process.exit(failed ? 1 : 0);
