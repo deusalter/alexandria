@@ -1,9 +1,10 @@
 // What grows in the margin of a list of notes. A folder is a plant: it is rooted at the oldest note and has put out a leaf for
 // every one since, up to the newest at its tip. A leaf has much colour while its note was written on lately and little when that is
-// long ago; notes of one folder inside share a dye of their own, and a note of which the list has no words to show is a bud.
+// long ago; notes of one folder inside share a dye of their own, and a note of which the list has no words to show is a bud. In the trash the leaves have
+// fallen: each is still green on its first days, then yellow, then red, and after three months only its veins are left.
 import * as kit from '../../js/theme-kit.js';
 import { Grow as G } from './grow.js';
-import { daysAgo, leaf, numberOf } from './leaf.js';
+import { daysAgo, leaf, net, numberOf } from './leaf.js';
 
 const X = 6.5, IN = ['ochre', 'slate', 'rose', 'russet'], n = (v) => +v.toFixed(1); // where the stem is, in units
 const sheet = (name, box, ...parts) => { const s = kit.shape('svg', { class: 'm-grown ' + name, viewBox: box, 'aria-hidden': 'true', focusable: 'false' }); s.append(...parts); return s; };
@@ -34,12 +35,24 @@ function folder(list, night) {
   rows.at(-1).after(kit.h('div', { class: 'm-foot', 'aria-hidden': 'true' }, sheet('m-roots', '0 0 116 56', ...roots)));
 }
 
+/** The colour of a leaf so many days after it fell, and how much of it there is. */
+export const dried = (days) => (days == null ? ['russet', .5] : days < 4 ? ['green', 1] : days < 22 ? ['ochre', 1] : days < 92 ? ['russet', Math.max(.35, 1 - (days - 22) / 110)] : [null, 0]);
+function trash(list, night) {
+  const rows = [...list.querySelectorAll(':scope > .tr-row')]; list.querySelectorAll('.m-grown').forEach((e) => e.remove()); let days = null;
+  for (const row of rows) {
+    const said = row.querySelector('.fp-when')?.textContent; if (said) days = daysAgo(said);
+    const me = numberOf(row.querySelector('b').textContent), r = G.rng(me + 1), [dye, much] = dried(days), l = leaf(me, { dye, much, night }), turn = (r() < .5 ? 180 : 0) + (r() - .5) * 44, fallen = kit.shape('g', { transform: `translate(55 27) rotate(${n(turn)}) scale(.92) translate(-41 0)` });
+    if (!dye) l.append(net(me)); l.append(pen(`M0 0q-4 ${n((r() - .5) * 5)} -8 ${n((r() - .5) * 9)}`, 1.1)); l.dataset.days = days ?? ''; fallen.append(l);
+    const s = sheet('m-fallen', '0 0 104 54', fallen); s.setAttribute('preserveAspectRatio', 'xMidYMin meet'); row.lastElementChild.before(s); // “Put back” stays the last in its row
+  }
+}
+
 /** The rows come after the page and may come again, so it is drawn whenever they have changed. */
 export function margin(main, night) {
-  const page = main.querySelector('.nts > .nt-leaf'), what = (kit.state.route.arg || '').split('/')[0]; if (!page || page.dataset.grows || what !== 'f') return; page.dataset.grows = what;
+  const page = main.querySelector('.nts > .nt-leaf'), what = (kit.state.route.arg || '').split('/')[0]; if (!page || page.dataset.grows || !['f', 'trash'].includes(what)) return; page.dataset.grows = what;
   const grow = () => { // nothing is done where every row has its piece, and no more of them came or went
-    const list = page.querySelector('.fp:not(.cs)'); if (!list) return; const rows = [...list.querySelectorAll(':scope > a.fp-row')], more = list.querySelector(':scope > button.mbt');
-    if (rows.length && (!rows.every((r) => r.querySelector('.m-grown')) || !more === !list.querySelector('.m-foot'))) folder(list, night);
+    const list = page.querySelector('.fp:not(.cs)'); if (!list) return; const rows = [...list.querySelectorAll(what === 'f' ? ':scope > a.fp-row' : ':scope > .tr-row')], more = list.querySelector(':scope > button.mbt');
+    if (rows.length && (!rows.every((r) => r.querySelector('.m-grown')) || (what === 'f' && !more === !list.querySelector('.m-foot')))) (what === 'f' ? folder : trash)(list, night);
   };
   grow(); new MutationObserver(grow).observe(page, { childList: true, subtree: true });
 }
