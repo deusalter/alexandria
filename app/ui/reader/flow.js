@@ -495,7 +495,7 @@ export function makeFlow(scroller, o) {
   function slide(P, x) {
     if (sliding) cancelAnimationFrame(sliding.frame); const s = sliding = { P, x, frame: 0 }, from = P.col.scrollLeft, t0 = performance.now(), ms = calm() ? 0 : 240;
     const step = (t) => { const k = ms ? clamp((t - t0) / ms, 0, 1) : 1; P.col.scrollLeft = from + (x - from) * (1 - (1 - k) ** 3); if (k < 1) s.frame = requestAnimationFrame(step); else { sliding = null; settle(P); know(); tell(); } };  // known at once: a face may arrive before the next frame
-    P.page.querySelectorAll('.margin > *').forEach((e) => { e.hidden = true; }); P.tethers.replaceChildren(); step(t0);
+    P.page.querySelectorAll('.margin > *').forEach((e) => { if (!e.hidden) e.hidden = true; }); P.tethers.replaceChildren(); step(t0);
   }
 
   /** A paragraph was opened that had been folded to a line: it is set like the others. */
