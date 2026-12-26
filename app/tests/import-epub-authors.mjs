@@ -27,6 +27,13 @@ try {
     const made = await sourceFromWork(dir, w.id);
     assert.deepEqual((made.source || made).author.map((x) => [x.given, x.family]), [['Ana', 'Ruiz'], ['Bo', 'Lindqvist']]);
   });
+  await check('a name of one word is a person of its own beside another', async () => {
+    for (const [one, two] of [['Homer', 'Robert Fagles'], ['Ana Ruiz', 'Homer'], ['Plato', 'Xenophon'], ['曹雪芹', '高鹗']]) {
+      const w = await book(`<dc:creator>${one}</dc:creator><dc:creator>${two}</dc:creator>`), { source } = await sourceFromWork(dir, w.id);
+      assert.deepEqual(source.author.map((x) => x.literal || [x.given, x.family].filter(Boolean).join(' ')), [one, two], w.author);
+    }
+    assert.equal((await book('<dc:creator>Unknown</dc:creator><dc:creator>Ana Ruiz</dc:creator>')).author, 'Ana Ruiz');
+  });
   await check('the older way of writing it, and two translators', async () => {
     assert.deepEqual(said(await book('<dc:creator opf:role="aut" opf:file-as="Marsh, Ida">Ida Marsh</dc:creator><dc:creator opf:role="aut">Marsh, Tom</dc:creator><dc:contributor opf:role="trl">Vera Holm</dc:contributor><dc:contributor opf:role="trl">Per Holm</dc:contributor>')), ['Ida Marsh, Tom Marsh', 'Marsh, Ida', 'Vera Holm, Per Holm']);
   });

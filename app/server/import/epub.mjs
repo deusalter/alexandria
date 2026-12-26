@@ -55,6 +55,8 @@ import {
   validateEpubImages,
 } from '../import-guard.mjs';
 import { lookup } from '../dictionary/english.mjs';
+import { peopleIn } from '../../ui/desk/names.js';
+import { isNameless } from '../scholar/util.mjs';
 
 const xmlParser = new XMLParser({
   ignoreAttributes: false,
@@ -350,14 +352,20 @@ function parseOpfCreators(metaNode, refinesMap) {
         if (!said.has(key)) said.set(key, one);
       }
     }
-    return [...said.values()];
+    const known = [...said.values()].filter((x) => !isNameless(x.author));
+    return known.length ? known : [...said.values()];
+  };
+  // "Homer, Robert Fagles" would be one person, family name first: where a comma does not tell them apart, a semicolon does.
+  const together = (people) => {
+    const names = people.map((x) => x.author), line = names.join(', ');
+    return peopleIn(line).length === names.length ? line : names.join('; ');
   };
   const people = line(authors);
   const translators = line([...creators, ...read('contributor')].filter(translates));
   return {
-    author: people.map((x) => x.author).join(', ') || 'Unknown',
+    author: together(people) || 'Unknown',
     authorSort: people[0]?.authorSort || 'Unknown',
-    translator: translators.map((x) => x.author).join(', ') || null,
+    translator: together(translators) || null,
   };
 }
 
