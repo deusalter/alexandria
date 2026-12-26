@@ -63,8 +63,9 @@ async function row(seed) {
   const steps = {
     write: () => { const rel = one([...files(), place()]); touched(rel); o.put(rel, text('free')); return rel; },
     'write what was private in': () => { const rel = one([...files(), place()]); touched(rel); o.put(rel, one(hushed)); return rel; },
-    // What is written there was never seen in a private note before the next look: until then it can only be moved.
-    'add to': () => { const rel = one(files()); touched(rel); if (isHushed(rel)) { fs.appendFileSync(at(rel), text('hush').slice(10)); hushed.push(hold(rel)); mustAsk = true; } else fs.appendFileSync(at(rel), text('free')); return rel; },
+    // A note is known by all it holds: a copy that is written in before anything looked at it is not recognised. So there is a
+    // look before, and what is written there can only be moved until the next one.
+    'add to': async () => { const rel = one(files()); touched(rel); if (isHushed(rel)) { await ask(); fs.appendFileSync(at(rel), text('hush').slice(10)); hushed.push(hold(rel)); mustAsk = true; } else fs.appendFileSync(at(rel), text('free')); return rel; },
     delete: () => { const rel = one(files()); touched(rel); fs.rmSync(at(rel)); return rel; },
     copy: () => { const from = one(files()), to = place(); fs.copyFileSync(at(from), at(to)); return `${from} > ${to}`; },
     'copy over': () => { const from = one(files()), to = one(files()); if (from === to) return '-'; touched(to); fs.copyFileSync(at(from), at(to)); if (random() < 0.3) { const st = fs.statSync(at(from)); fs.utimesSync(at(to), st.atime, st.mtime); } return `${from} > ${to}`; },
