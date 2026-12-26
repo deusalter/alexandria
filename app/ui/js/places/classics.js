@@ -57,7 +57,7 @@ async function add(books, counted = books.length > 1) {
   wanted.filter(its).forEach(b => { adding.delete(b.name); inLine.delete(b.name); }); count();
   if (missed.length) toast((counted ? `${some(missed)} not added. ` : '') + why, 6000);
   if (changed) { changed(); if (came.length && !missed.length) tell(wanted, `${came.length === wanted.length ? what : came.length === 1 ? '1 book' : came.length + ' books'} added to your books.`); }
-  else if (state.route.surface === 'library') drawShelf();
+  else if (state.route.surface === 'library') { drawShelf(); if (came.length && !missed.length) announce(`${some(came)} added to your books.`); }
   else if (came.length && !missed.length) toast(`${some(came)} added to your books.`);
 }
 /** The shelf with those that came, when no menu hangs over it. You may be writing there, too. */
@@ -141,7 +141,7 @@ export function mountClassics(page, app, fitTitle) {
     guide = got.guide ? [{ ...got.guide, id: 'classic-guide', offered: !got.guide.workId }] : []; // it is added when you first read it
     const list = shown();
     ctx = { all: list, works: list, groups: [{ name: '', ids: list.map(b => b.id) }], selected: (list.find(b => b.id === 'classic-' + state.route.query?.get('book')) || list.find(b => b.id === last) || list[0]).id, still: true, bare: true, matches: null,
-      select(id) { const other = id !== ctx.selected; ctx.selected = last = id; draw(); if (other) said.told(chosen().title, chosen().author); }, open: act, room: () => { if (page.clientHeight - shelf.offsetTop < 400 * textZoom()) page.dataset.shelf = 'case'; else delete page.dataset.shelf; const row = Math.max(page.clientHeight - shelf.offsetTop - strip.offsetHeight, innerWidth < 560 * textZoom() ? 140 * textZoom() : 0); return { row, case: row }; } };
+      select(id) { const other = id !== ctx.selected; ctx.selected = last = id; if (other && state.route.query?.has('book')) replace('#library/classics'); /* Back comes to this one, and not to the one Search had opened */ draw(); if (other) said.told(chosen().title, chosen().author); }, open: act, room: () => { if (page.clientHeight - shelf.offsetTop < 400 * textZoom()) page.dataset.shelf = 'case'; else delete page.dataset.shelf; const row = Math.max(page.clientHeight - shelf.offsetTop - strip.offsetHeight, innerWidth < 560 * textZoom() ? 140 * textZoom() : 0); return { row, case: row }; } };
     if (currentTheme().outlines) slot('shelf', shelf, ctx, plain); else plain(shelf, ctx);
     draw();
   }).catch(e => { if (!gone) toast(e.message); });

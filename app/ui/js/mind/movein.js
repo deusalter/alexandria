@@ -131,7 +131,8 @@ function copy() {
     '/api/notes/import/obsidian/run?stream=1',
     {
       vaultPath: S.path,
-      folders: [...new Set(['', ...S.to.keys(), ...S.may.keys()])].map(path => ({ path, action: chosen(S.to, path, 'notes'), allowAgents: chosen(S.may, path, false) && chosen(S.to, path, 'notes') !== 'templates' })),
+      // Where it goes is said only of a folder you chose it for: one that agents may read is still part of the manuscript it lies in.
+      folders: [...new Set(['', ...S.to.keys(), ...S.may.keys()])].map(path => ({ path, ...((!path || S.to.has(path)) && { action: chosen(S.to, path, 'notes') }), allowAgents: chosen(S.may, path, false) && chosen(S.to, path, 'notes') !== 'templates' })),
     },
     {
       ctrl: run.ctrl,

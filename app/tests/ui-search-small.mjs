@@ -39,6 +39,18 @@ try {
   await runner.check('words in quotation marks that were found are not made a note', async () => {
     await find('"lantern needs"'); await page.keyboard.press('Shift+Enter'); assert.ok(await page.isVisible('#finder')); assert.equal((await (await fetch(srv.baseUrl + '/api/notes/list', { headers: srv.headers })).json()).notes.length, 7);
   });
+  await runner.check('a chapter without a title is called by its place in the draft, as in the Studio, after another was moved or removed', async () => {
+    const { manuscript: m } = await send('POST', '/api/manuscripts', { title: 'Weir', kind: 'novel' }), texts = { '01': 'The heron stood.', '02': 'The otter swam.', '03': 'The marten slept.' };
+    await send('PUT', `/api/manuscripts/${m.id}/draft`, { base: {}, order: [1, 2, 3].map((n) => ({ n, title: '' })), texts });
+    const now = await (await fetch(`${srv.baseUrl}/api/manuscripts/${m.id}/draft`, { headers: srv.headers })).json(), base = Object.fromEntries(Object.entries(now.texts).map(([k, v]) => [k, v.rev]));
+    await send('PUT', `/api/manuscripts/${m.id}/draft`, { base, order: [3, 2].map((n) => ({ n, title: '' })), texts: { '03': texts['03'], '02': texts['02'] } });
+    await page.keyboard.press('Escape'); await page.evaluate(() => { location.hash = '#settings'; }); await page.waitForSelector('.page.settings'); // from a page where you are writing nothing
+    await page.waitForFunction((id) => ALEXANDRIA.get(id)?.chapters.map((c) => c.n).join() === '3,2', m.id); await search();
+    assert.match((await find('marten')).join(' | '), /Chapter 1, Weir/); assert.match((await find('otter')).join(' | '), /Chapter 2, Weir/);
+    assert.deepEqual((await find('chapter 1')).filter((x) => /Weir/.test(x)).map((x) => x.replace(/^[^:]*: /, '')), ['Chapter 1, Weir']);
+    const { manuscript: e } = await send('POST', '/api/manuscripts', { title: 'Ferry', kind: 'essay' }); await send('PUT', `/api/manuscripts/${e.id}/draft`, { base: {}, order: [{ n: 1, title: '' }], texts: { '01': 'The ferry left.' } });
+    await page.keyboard.press('Escape'); await page.waitForFunction((id) => ALEXANDRIA.get(id)?.chapters.length === 1, e.id); await search(); assert.match((await find('chapter 1')).join(' | '), /Untitled, Chapter 1, Ferry/);
+  });
   await runner.check('no script error', async () => { assert.deepEqual(errors, []); });
 } finally { await browser?.close(); await srv?.stop(); }
 process.exitCode = runner.finish() ? 1 : 0;
