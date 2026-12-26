@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { Worker } from 'node:worker_threads';
 import { annotationRevision, slugify, todayIso, wordCount } from './fs-atomic.mjs';
 import { askedBy, stateOf, takeWriter } from './writers.mjs';
-import { apart, bare } from './bare.mjs';
+import { apart, bare, withJoined } from './bare.mjs';
 import { UNSPACED } from '../ui/js/match.js';
 import { nameOfNote, parseMarkdown } from './notes/markdown.mjs';
 import { wordsOnly } from '../ui/js/mind/drawing-read.js';
@@ -24,7 +24,7 @@ import { wordsOn } from '../ui/js/mind/words-on.js';
 import { madeOf } from './sync/made.mjs';
 import { watchFolder, watchTree } from './watch-tree.mjs';
 
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 8;
 
 /** Where two agents disagree first, in the last answers there are: { by, text, against }. Null when they do not. */
 function partingOf(s) {
@@ -1600,12 +1600,12 @@ export class ArchiveIndex extends EventEmitter {
       this._stmts.updateSearchDoc.run(
         kind, entityId, workId, textId, blockId, ftsAuthor, ftsTitle, subtitle, date, storedContent, hasCjk, prev.doc_id
       );
-      this._stmts.insertSearchFts.run(prev.doc_id, ftsTitle && bare(ftsTitle), ftsAuthor && bare(ftsAuthor), bare(fullContent));
+      this._stmts.insertSearchFts.run(prev.doc_id, ...[ftsTitle, ftsAuthor, fullContent].map((said) => said && withJoined(bare(said))));
     } else {
       const info = this._stmts.insertSearchDoc.run(
         refKey, kind, entityId, workId, textId, blockId, ftsAuthor, ftsTitle, subtitle, date, storedContent, hasCjk
       );
-      this._stmts.insertSearchFts.run(info.lastInsertRowid, ftsTitle && bare(ftsTitle), ftsAuthor && bare(ftsAuthor), bare(fullContent));
+      this._stmts.insertSearchFts.run(info.lastInsertRowid, ...[ftsTitle, ftsAuthor, fullContent].map((said) => said && withJoined(bare(said))));
     }
   }
 
