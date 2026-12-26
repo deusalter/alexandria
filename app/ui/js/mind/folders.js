@@ -36,7 +36,7 @@ export const parent = p => p.split('/').slice(0, -1).join('/'),
   called = p => stem(p).replace(/\.(canvas|base|excalidraw)$/i, ''),
   isNote = p => /\.(md|markdown|txt)$/i.test(p);
 
-/* What the open page is, shared with mind/note.js: { page, col, leaf, side, find, folder, path, stop }. redrawAside: what leads to the note. */
+/* What the open page is, shared with mind/note.js: { page, col, leaf, side, find, folder, path, stop }. redrawAside: what the note leads to, and what leads to it. */
 let openPage = null;
 export const nowOpen = () => openPage;
 export const setOpen = P => (openPage = P);
@@ -545,6 +545,7 @@ async function move(from, to, isFolder) {
   await openPage?.shift?.();
   if (openPage === here) go((isFolder ? toFolder : toNote)(to), { replace: true });
   else if (openPage && !openPage.shift) follow(openPage, { from, to }); // you went on to a page inside what has moved
+  else openPage?.redrawAside?.().catch(() => {}); // or to a note that may lead to what has moved
   return done;
 }
 function follow(P, moved) {
