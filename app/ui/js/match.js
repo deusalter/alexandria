@@ -63,11 +63,11 @@ function span(text, { s, whole }, from = 0) {
 export function within(text, letters, from = 0) {
   if (!letters) return null;
   if (!SIGNED.test(text)) { const at = text.indexOf(letters, from); return at < 0 ? null : [at, at + letters.length]; }
-  const rx = new RegExp([...letters].map(c => c.replace(/[\\^$.*+?()[\]{}|/-]/, '\\$&') + SIGN + '*').join(''), 'gu'); rx.lastIndex = from;
+  const rx = new RegExp([...letters].map(c => c.replace(/[\\^$.*+?()[\]{}|/]/, '\\$&') + SIGN + '*').join(''), 'gu'); rx.lastIndex = from;
   const m = rx.exec(text); return m && [m.index, m.index + m[0].length];
 }
-/** What was typed, folded for that. */
-export const letters = typed => fold(String(typed || '').normalize('NFC')).replace(SIGNS, '');
+/** What was typed, folded for that. A sign typed by itself is what you look for. */
+export const letters = typed => { const all = fold(String(typed || '').normalize('NFC')); return all.replace(SIGNS, '') || all; };
 export const seek = (text, term, from) => { const at = span(text, term, from); return at ? at[0] : -1; };
 export const holds = (text, terms) => terms.length > 0 && terms.every(t => seek(text, t) >= 0);
 /** The same, each word to its end. */
