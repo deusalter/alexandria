@@ -22,6 +22,7 @@ import { asPutBack, chapterFilesOf, isManuscriptId, manuscriptMetaPath, numberIn
 import { copiesInOrder, daysOfCopies, draftsFromObsidian, namesWithoutNumber, printOf } from './first-days.mjs';
 import { forgetRenames, namesOfNote, nameThen, wentElsewhere } from './renamed.mjs';
 import { enqueueArchiveOp } from '../notes/index-db.mjs';
+import { wroteHere } from '../notes/moved-outside.mjs';
 import { bringingBack } from '../sync/removed.mjs';
 import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
 import { wentTo } from '../written-over.mjs';
@@ -2568,6 +2569,8 @@ async function restorePageVersionUnlocked(
       throw err;
     };
     still();
+    // In a note that agents may read, you brought these words back yourself, also when they are from a day when it was private.
+    if (resolvedPath.startsWith('memory/notes/')) await wroteHere(base, resolvedPath.slice('memory/notes/'.length), back, { isNew: !currentBuf }).catch(() => {});
     await atomicWriteFile(targetAbs, back, 'utf8', { lastLook: still });
   });
   if (page.chapter && !page.chapter.now) {

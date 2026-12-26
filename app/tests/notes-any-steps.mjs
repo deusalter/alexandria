@@ -10,6 +10,7 @@ import path from 'node:path';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { startServer } from '../server/index.mjs';
 import { createMcpDispatcher } from '../server/mcp/server.mjs';
+import { captureArchiveSnapshot, restorePageVersion } from '../server/history/engine.mjs';
 import { setAllowance, setExclusion } from '../server/memory/privacy.mjs';
 import { closeAllNoteIndexes } from '../server/notes/index-db.mjs';
 import { learnNoteRules, notesNow } from '../server/notes/moved-outside.mjs';
@@ -135,6 +136,28 @@ try {
     await fresh(); put('z.tmp/In.md', SOME); put('~$Mine.md', SOME); await quiet('on its way');
     await fresh(); put('Key.md', 'Key 12\n'); put('Short.md', 'Milk 1\n'); await setExclusion(dir, 'note:Key.md', true); assert.match(await read('Short.md'), /Milk/); swap('Key.md', 'Short.md'); await quiet('a short one exchanged');
   });
+  await check('a page that is left in one place only', async ({ dir, at, put, read, call }) => {
+    put('Shut/Own.md', TEMPLATE); await setFoldersAgentAccess(dir, [{ folder: 'Shut', allowAgents: false }]); await learnNoteRules(dir);
+    const begin = async () => { for (const rel of ['Free/New.md', 'Shut/In.md']) fs.rmSync(at(rel), { force: true }); await learnNoteRules(dir); put('Free/Over.md', TEMPLATE.replace('Page', 'Over')); count += 1; its = `${SOME}Number ${count}.\n`; put('Free/Was.md', its); await learnNoteRules(dir); fs.copyFileSync(at('Free/Was.md'), at('Shut/In.md')); assert.match(await read('Free/Was.md'), /quince/); fs.rmSync(at('Free/Was.md')); };
+    let count = 0, its = '';
+    const quiet = async (when) => { for (const rel of ['Free/New.md', 'Free/Over.md']) assert.doesNotMatch(await read(rel), /quince/, `${when}: ${rel}`); assert.doesNotMatch(await call('search_archive', { query: 'quince' }), /river/, when); };
+    for (const isAsked of [true, false]) {
+      const look = async () => { if (isAsked) await learnNoteRules(dir); };
+      await begin(); await look(); fs.copyFileSync(at('Shut/In.md'), at('Free/New.md')); await quiet('copied out');
+      await begin(); await look(); fs.copyFileSync(at('Shut/In.md'), at('Free/Over.md')); await quiet('copied over'); await setExclusion(dir, 'note:Free/Over.md', false);
+      await begin(); await look(); fs.copyFileSync(at('Shut/In.md'), at('Free/New.md')); await look(); fs.rmSync(at('Shut/In.md')); await quiet('copied out, and then deleted');
+      await begin(); await look(); fs.rmSync(at('Shut/In.md')); await quiet('deleted'); put('Free/New.md', its); await quiet('written later');
+    }
+    await begin(); await learnNoteRules(dir); await createNote(dir, { path: 'Free/New.md', content: its }); await quiet('made in the app');
+  });
+  await check('what an older version wrote down', async ({ dir, at, put, read }) => {
+    put('Mine.md', SOME); put('Open.md', SOME.replace('quince', 'pear')); await setExclusion(dir, 'note:Mine.md', true); await learnNoteRules(dir);
+    const file = path.join(dir, '.alexandria', 'note-prints.json'), { rest, words, ...old } = JSON.parse(fs.readFileSync(file, 'utf8'));
+    for (const print of Object.values(old.files)) delete print.stamp;
+    fs.writeFileSync(file, JSON.stringify(old));
+    fs.renameSync(at('Mine.md'), at('x')); fs.renameSync(at('Open.md'), at('Mine.md')); fs.renameSync(at('x'), at('Open.md'));
+    for (const rel of ['Mine.md', 'Open.md']) assert.doesNotMatch(await read(rel), /quince/, rel);
+  });
   await check('pages that begin alike stay open', async ({ dir, put, read }) => {
     put('Shut/Own.md', SOME); put('Templates/Page.md', TEMPLATE); await setFoldersAgentAccess(dir, [{ folder: 'Shut', allowAgents: false }]); await learnNoteRules(dir);
     put('Shut/Day.md', TEMPLATE); await learnNoteRules(dir); put('Shut/Day.md', `${TEMPLATE}Something of my own.\n`);
@@ -144,9 +167,10 @@ try {
   });
   await check('what you write yourself in the app stays open', async ({ dir, put, read }) => {
     const later = SOME.replace('river', 'mill'); put('Mine.md', SOME); put('Shut/Own.md', TEMPLATE); await setFoldersAgentAccess(dir, [{ folder: 'Shut', allowAgents: false }]);
-    await setExclusion(dir, 'note:Mine.md', true); await learnNoteRules(dir); await saveNote(dir, 'Mine.md', later); await learnNoteRules(dir);
+    await setExclusion(dir, 'note:Mine.md', true); await learnNoteRules(dir); const day = await captureArchiveSnapshot(dir, {}); await saveNote(dir, 'Mine.md', later); await learnNoteRules(dir);
     await setExclusion(dir, 'note:Mine.md', false); assert.match(await read('Mine.md'), /mill/);
     await saveNote(dir, 'Mine.md', SOME); assert.match(await read('Mine.md'), /river/, 'back to an earlier page');
+    await saveNote(dir, 'Mine.md', later); await learnNoteRules(dir); await restorePageVersion(dir, { relPath: 'memory/notes/Mine.md', versionId: `snap:${day.id}` }); assert.match(await read('Mine.md'), /river/, 'an earlier day brought back');
     put('Shut/Own.md', 'Other words. '.repeat(9)); await learnNoteRules(dir);
     await createNote(dir, { path: 'New.md', content: TEMPLATE }); assert.match(await read('New.md'), /What happened/, 'begun with the same words');
   });
