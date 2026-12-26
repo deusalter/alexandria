@@ -13,7 +13,7 @@ import { createManuscript, saveManuscriptChapter } from '../server/writes.mjs';
 
 const TITLES = [
   ['海の道', '海の道'], ['ガラスの塔', 'ガラスの塔'], ['Дальний берег', 'дальний-берег'], ['طريق البحر', 'طريق-البحر'], ['Η θάλασσα', 'η-θάλασσα'], ['समुद्र की राह', 'समुद्र-की-राह'], ['Łódź at night', 'łodz-at-night'],
-  ['The Salt Bench', 'the-salt-bench'], ['Été à Paris?', 'ete-a-paris'], ['What? #1 / 2', 'what-1-2'], ['道'.repeat(90), '道'.repeat(64)],
+  ['The Salt Bench', 'the-salt-bench'], ['Été à Paris?', 'ete-a-paris'], ['What? #1 / 2', 'what-1-2'], ['道'.repeat(90), '道'.repeat(64)], ['𠮷'.repeat(90), '𠮷'.repeat(50)], ['☀️ Summer', 'summer'], ['❤️', null],
 ];
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alexandria-any-title-'));
 let failed = 0;

@@ -693,9 +693,12 @@ export function fileTitle(title, fallback) {
     .replace(/([a-z])[\u0300-\u036f]+/gi, '$1')
     .toLowerCase()
     .normalize('NFC')
+    .replace(/[\ufe00-\ufe0f\u20e3]/g, '') // what only says how an emoji is drawn
     .replace(/[^\p{L}\p{M}\p{N}]+/gu, '-')
     .replace(/^-+|-+$/g, '');
-  return [...s].slice(0, 64).join('').replace(/-+$/, '') || fallback;
+  const some = [...s].slice(0, 64);
+  while (Buffer.byteLength(some.join('')) > 200) some.pop(); // a file system counts bytes
+  return some.join('').replace(/-+$/, '') || fallback;
 }
 
 /** The day it is here, or was at `d`. */
