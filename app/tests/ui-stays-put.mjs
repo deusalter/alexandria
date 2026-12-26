@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // What you were at stays: your place among the days when a note comes from elsewhere, the name you had come to in an empty
-// Reader, the classic you had gone on to, and one quick note where you wrote one.
+// Reader, the classic you had gone on to, and one quick note where you wrote one. What comes after you have gone on is said.
 import { authenticateContext, createRunner, launchBrowser, startRealServer, waitForCondition, waitInPage } from './ui-harness.mjs';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); }, pageErrors = [];
@@ -50,6 +50,14 @@ try {
       const [all, room] = await page.locator('#toast').evaluate((el) => [el.scrollWidth, el.clientWidth]); ok(all <= room, `${all} in ${room}`); await page.close();
     }),
   ]);
+  await runner.check('a classic that comes when you have gone on to your shelf is said there', async () => {
+    const added = await fetch(empty.baseUrl + '/api/starters/phaedrus', { method: 'POST', headers: empty.headers }); ok(added.ok, 'Phaedrus: ' + added.status);
+    const page = await open(empty, '#library/classics?book=walden'); await waitForCondition(async () => await page.locator('.lib-title').innerText().catch(() => '') === 'Walden', 'Walden is not in hand');
+    await page.evaluate(() => { window.heard = []; const say = document.getElementById('say'); new MutationObserver(() => say.textContent && heard.push(say.textContent)).observe(say, { subtree: true, childList: true, characterData: true }); });
+    let go; const held = new Promise((r) => { go = r; }); await page.route('**/api/starters/walden', async (r) => { await held; await r.continue(); });
+    await Promise.all([page.waitForRequest('**/api/starters/walden'), page.locator('.lib-act').click()]); await page.evaluate(() => { location.hash = '#library'; }); await waitInPage(page, () => document.querySelector('.lib-lead h1')?.textContent !== 'Ten classics'); go();
+    await waitInPage(page, () => heard.some((x) => /Walden added to your books/.test(x)), null, 'nothing is said'); await page.close();
+  });
   await runner.check('zero uncaught page errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));
 } finally { await browser.close(); await Promise.all([empty.stop(), days.stop()]); }
 process.exit(runner.finish() ? 1 : 0);
