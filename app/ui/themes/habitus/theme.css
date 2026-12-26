@@ -189,7 +189,7 @@ html[data-theme=habitus] .st-book { text-align: center; } html[data-theme=habitu
 html[data-theme=habitus] .hb-title { display: block; padding: 0 calc(8 * var(--u)); font-family: var(--f-text); font-style: italic; line-height: 1.18; text-wrap: balance; }
 /* The days beside the daybook: the lines stay where and as long as they are, and each is a barb of one arm. */
 html[data-theme=habitus] .fe { padding-left: calc(24 * var(--u)); box-sizing: border-box; }
-html[data-theme=habitus] .fe:has(.hb-barb) i { background: none; opacity: 1; color: color-mix(in srgb, var(--ground-ink) 78%, var(--ground)); } html[data-theme=habitus] .fe:has(.hb-barb) i.on { color: var(--accent); }
+html[data-theme=habitus] .fe.hb-barbs i { background: none; opacity: 1; color: color-mix(in srgb, var(--ground-ink) 78%, var(--ground)); } html[data-theme=habitus] .fe.hb-barbs i.on { color: var(--accent); }
 .hb-barb, .hb-arm { position: absolute; overflow: visible; pointer-events: none; } .fe i:has(> .hb-barb) { position: relative; } .hb-barb { left: 0; top: 0; width: 1px; height: 1px; fill: currentColor; }
 .hb-arm { left: 0; top: calc(28 * var(--u)); color: var(--ground-ink); }
 html[data-theme=habitus] .hb-author { display: block; margin-top: calc(2 * var(--u)); font-family: var(--f-label); font-size: var(--t-1); line-height: var(--l-1); color: var(--ground-soft); }

@@ -68,6 +68,9 @@ try {
       // Its earlier days are under the name it had, and that is known once.
       const names = await namesOfNote(dir, 'memory/notes/Harbour.md', async () => true);
       if ('Harbour.md' in await notesIn(dir)) assert.deepEqual(names?.map((n) => n.name), ['memory/notes/Harbour.md', 'memory/notes/Quay.md']);
+      const renamed = path.join(dir, 'history', 'renamed'), [file] = await fs.readdir(renamed).catch(() => []);
+      const told = file ? (await fs.readFile(path.join(renamed, file), 'utf8')).trim().split('\n') : [];
+      assert.equal(new Set(told).size, 'Harbour.md' in await notesIn(dir) ? 1 : 0, 'told twice, it has the time of the one move');
     }) });
     assert.ok(steps > 8, String(steps));
   });

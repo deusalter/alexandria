@@ -508,7 +508,7 @@ html[data-theme=glossa] .mind .ns-title { padding-top: .16em; margin-top: -.16em
 
 /* A folder: the text, the rules, and across them its commentary (commentary.js). The text stands where it stood; the page goes on to the window's edge. */
 @media (min-width: 860px) {
-  html[data-theme=glossa] .nts:has(> .nt-leaf > .fp:not(.cs) > a.fp-row[href^="#human-memory/n/"]) {
+  html[data-theme=glossa] .nts.gl-noted {
     --text: min(calc(800 * var(--u)), calc(100% - 244 * var(--u) - var(--s-6)));
     & > .nt-side { display: none; }
     & > .nt-leaf { grid-column: 2 / -1; box-shadow: -1px 0 0 var(--rule), -3px 0 0 var(--ground), -4px 0 0 var(--gl-faint); }
@@ -522,7 +522,7 @@ html[data-theme=glossa] .mind .ns-title { padding-top: .16em; margin-top: -.16em
 }
 /* While the agents' hand takes the place of the commentary, it stands under its note, as in a small window. */
 @media (min-width: 1200px) and (max-width: 1539px) {
-  html[data-theme=glossa] body.hand-open .nts:has(> .nt-leaf > .fp:not(.cs) > a.fp-row[href^="#human-memory/n/"]) {
+  html[data-theme=glossa] body.hand-open .nts.gl-noted {
     & > .nt-leaf::after { content: none; }
     & .fp { display: block; padding-right: var(--s-6); } & .fp > * { margin-right: 0; } & .fp > .gl-from { margin: 0 0 var(--s-3) calc(116 * var(--u)); }
   }
