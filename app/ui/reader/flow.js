@@ -314,9 +314,20 @@ export function makeFlow(scroller, o) {
     for (const it of P.items.right) if (geo.narrow || it.el.classList.contains('under')) { delete it.el.dataset.no; const m = it.last?.(); if (m) delete m.dataset.no; }   // under its line it needs no number
     for (const it of P.items.left) if (geo.narrow || it.el.classList.contains('under')) it.el.querySelector('.who-no')?.remove();
     if (!geo.narrow) layoutMargins(P, { view: view(P) }); else P.tethers.replaceChildren();
-    P.furniture.replaceChildren(); P.progress = progress(P); o.furniture?.(P);
+    P.furniture.replaceChildren(); P.progress = progress(P); o.furniture?.(P); outside(P);
     // What a theme fixes to the window's edge is there for one chapter at a time: the one you read.
     for (const e of P.furniture.children) e.classList.toggle('at-edge', getComputedStyle(e).position === 'fixed');
+  }
+  // A turned page is cut at its edges, and the numbers of its paragraphs stand beyond them: those are drawn once more, on what lies under the page.
+  function outside(P) {
+    P.beyond?.replaceChildren(); if (!type.turned || !type.numbers || P !== active) return;
+    const c = P.col.getBoundingClientRect(), b = P.body.getBoundingClientRect(), here = [];
+    for (const { el } of P.blocks.values()) {
+      const no = el.firstElementChild, on = no?.matches('.pn') && el.getClientRects()[0]; if (!on || on.left < c.left - 9 || on.left >= c.right - 9) continue;
+      const r = no.getBoundingClientRect(); if (r.width && (r.left < c.left || r.right > c.right)) here.push([no, r]);
+    }
+    if (!here.length) return; if (!P.beyond) P.body.append(P.beyond = h('div', { class: 'beyond', 'aria-hidden': 'true' }));
+    P.beyond.append(...here.map(([no, r]) => { const x = no.cloneNode(true); x.style.cssText = `left:${r.left - b.left}px;right:auto;top:${r.top - b.top}px`; return x; }));
   }
   const stride = () => geo.spread ? 2 * (geo.measure + geo.fold) : geo.measure + geo.fold;
   // Pages of a text written from right to left lie the other way, and the browser counts them below nothing.
@@ -495,7 +506,7 @@ export function makeFlow(scroller, o) {
   function slide(P, x) {
     if (sliding) cancelAnimationFrame(sliding.frame); const s = sliding = { P, x, frame: 0 }, from = P.col.scrollLeft, t0 = performance.now(), ms = calm() ? 0 : 240;
     const step = (t) => { const k = ms ? clamp((t - t0) / ms, 0, 1) : 1; P.col.scrollLeft = from + (x - from) * (1 - (1 - k) ** 3); if (k < 1) s.frame = requestAnimationFrame(step); else { sliding = null; settle(P); know(); tell(); } };  // known at once: a face may arrive before the next frame
-    P.page.querySelectorAll('.margin > *').forEach((e) => { if (!e.hidden) e.hidden = true; }); P.tethers.replaceChildren(); step(t0);
+    P.page.querySelectorAll('.margin > *').forEach((e) => { if (!e.hidden) e.hidden = true; }); P.tethers.replaceChildren(); P.beyond?.replaceChildren(); step(t0);
   }
 
   /** A paragraph was opened that had been folded to a line: it is set like the others. */
