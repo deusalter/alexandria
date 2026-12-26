@@ -202,7 +202,7 @@ export function makeFlow(scroller, o) {
         els.push(el);
       }
       P.blocks = nextMap; tie(P);
-      if (fromScan || !P.col.querySelector('.first')) markOpening(els);
+      markPlay([...P.blocks.values()].map((x) => [x.b, x.el])); if (fromScan || !P.col.querySelector('.first')) markOpening(els);
       syncColophon(P); syncEnd(P); if (P.page.isConnected) compose(P);
       // Recompute chapter lengths so progress stays accurate
       const inf = info.get(P.id);

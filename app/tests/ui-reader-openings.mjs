@@ -16,6 +16,7 @@ const verse = (n) => ({ kind: 'verse', lines: Array.from({ length: n }, (_, i) =
 book('quay', 'An Evening on the Quay at Low Water', 'en', [
   ['The Persons', ['THE PERSONS IN THE PLAY', verse(10)]],
   ['Act I', ['A quay. Evening.', '[Enter Anna and Tom, with a rope.]', says('Anna', long), says('Tom', 'Yes.'), says('Anna', 'Then hold it.'), says('Tom', long), 'ANNA. It is wet.', says('Tom', 'It is a rope.'), says('Anna', '(quietly) So it is.')]],
+  ['Act II', [says('Tom de Vries', long), ...['Yes.', 'No.', 'Now.', 'Then.', 'So.', 'Go.'].map((x, i) => ({ text: `${i % 2 ? 'Anna' : 'Tom de Vries'}. ${x}`, strong: [[0, i % 2 ? 5 : 13]] }))]],
   ['A letter', [long, 'Mr. Smith. He was late.', long, long, 'Then she left.', long, 'No. She stayed.', long]]]);
 book('seishun', '坊っちゃん', 'ja', [['一', ['親譲りの無鉄砲で小供の時から損ばかりしている。'.repeat(20)]]]);
 await t.restart();
@@ -23,6 +24,8 @@ await t.restart();
 await t.runner.check('in a play each speech hangs from its name, and directions stand in; prose stays prose', async () => {
   const p = await t.page('#reader/t-quay-2'), got = await p.locator('.book[data-text="t-quay-2"] p.blk').evaluateAll((all) => all.map((el) => (el.matches('.speech') ? 's' : el.matches('.stage') ? 'd' : '-') + (parseFloat(getComputedStyle(el).textIndent) < 0 ? '<' : '')));
   equal(got, ['-', 'd', 's<', 's<', 's<', 's<', 's<', 's<', 's<']);
+  const q = await t.page('#reader/t-quay-3'); equal(await q.locator('.book[data-text="t-quay-3"] p.blk').evaluateAll((all) => all.map((el) => el.matches('.speech') && parseFloat(getComputedStyle(el).textIndent) < 0)), Array(7).fill(true), 'also the first of a scene, a name of three words, and names in bold'); await q.close();
+  equal(await p.evaluate(async () => { const { markPlay } = await import('/ui/reader/set.js'); return markPlay(['Ebb', 'Fathom', 'Gale', 'Halyard', 'Jib', 'Keel', 'Leeward'].map((w) => [{ kind: 'p', text: w + '. A word of the sea.', strong: [[0, w.length + 1]] }, document.createElement('p')])); }), false, 'a list of words');
   equal(await p.evaluate(async () => { const { markPlay } = await import('/ui/reader/set.js'); const el = () => document.createElement('p'), b = (text) => [{ kind: 'p', text }, el()]; return markPlay([b('Mr. Smith. He was late.'), ...Array.from({ length: 9 }, (_, i) => b('No. She stayed. ' + i))]); }), false, 'prose'); await p.close();
 });
 await t.runner.check('a line of verse that was cut where its book was typed in is one line again, and every letter keeps its place', async () => {
