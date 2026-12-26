@@ -5,7 +5,7 @@ import { afterYou, onFiles } from '../bus.js';
 import { curly, h, md } from '../dom.js';
 import { hand } from '../hand.js';
 import { keepSettled, svg } from '../mind/join.js';
-import { clause, dayOf, firstOf, head, keepMark, lengthOf, madeFor, near, runs, today } from '../morning.js';
+import { clause, dayOf, firstOf, goOn, head, keepMark, lengthOf, madeFor, near, runs, today } from '../morning.js';
 import { toast } from '../pieces.js';
 import { tellAll } from '../read.js';
 import { hrefFor, leftOff, redraw } from '../router.js';
@@ -141,7 +141,7 @@ export function mount(main, route, ctx) {
   main.append(page); sheet.append(name);
   let gone = false;
   // Where you stopped: the last place you were in, whatever it was.
-  const onward = () => { const left = leftOff(), late = page.querySelector('.mn-lead:has(.mn-today)')?.getAttribute('href'); if (late && !left?.startsWith(late.split('?')[0])) ctx.go(late); else ctx.go(left && !/^#library\b/.test(left) ? left : page.querySelector('.mn-reading, .mn-writing')?.getAttribute('href') || '#library'); };
+  const onward = () => { const left = goOn(leftOff(), page.querySelector('[data-id="morning:reading"]')?.getAttribute('href')), late = page.querySelector('.mn-lead:has(.mn-today)')?.getAttribute('href'); if (late && !left?.startsWith(late.split('?')[0])) ctx.go(late); else ctx.go(left && !/^#library\b/.test(left) ? left : (page.querySelector(':is(.mn-reading, .mn-writing):not([data-id="morning:shelf"])') || page.querySelector('.mn-reading'))?.getAttribute('href') || '#library'); };
   // The page an agent made for today while you were away is laid once, signed, and one Step back leaves the app's own.
   const lay = async () => {
     const day = dayOf(now);

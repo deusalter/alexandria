@@ -102,7 +102,7 @@ try {
     // Lazy startup (ui/js/loader.js): the shell, the worn theme and the opening screen, and every theme's small script.
     // 139 on GitHub (some of the start’s own questions of the server are counted there): the limit is that plus two. A new file that comes with the start counts; fetch it where it is used.
     // What you open now and then comes when you first do.
-    const early = requests.filter((r) => /\/(studio\/(people|days|versions|second)|reader\/lines|desk\/(press|bringin)|themes\/\w+\/(strand|nothing|month)|js\/(caret|nothing|month|whole|mind\/(cast|face|prints)))\.js|\/css\/people\.css/.test(r));
+    const early = requests.filter((r) => /\/(studio\/(people|days|versions|second|openings)|reader\/lines|desk\/(press|bringin)|themes\/\w+\/(strand|nothing|month|opening)|js\/(caret|opening|nothing|month|whole|mind\/(cast|face|prints)))\.js|\/css\/people\.css/.test(r));
     assert.deepEqual(early, [], 'fetched before anybody opened it');
     // What is kept of where you are is sent a moment later, before the count or after it: it is not counted.
     const asked = requests.filter((r) => !kept.has(r));

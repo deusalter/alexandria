@@ -45,8 +45,9 @@ try {
   await runner.check('a picture of the book is brought', () => page.waitForFunction(() => document.querySelector('.blk.plate img').naturalWidth > 0, null, { timeout: 5000 }));
 
   await runner.check('a mark over two indented lines is kept with its line break, and shown on both', async () => {
-    await page.evaluate(() => {
+    await page.evaluate(async () => {
       const lines = document.querySelectorAll('.stanza .line'), r = document.createRange();
+      lines[1].scrollIntoView({ block: 'center' }); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));   // the name of the chapter takes much of the window
       r.setStart(lines[1].firstChild, 4); r.setEnd(lines[2].firstChild, 8);
       getSelection().removeAllRanges(); getSelection().addRange(r);
       document.dispatchEvent(new Event('selectionchange'));
