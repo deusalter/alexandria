@@ -139,16 +139,18 @@ export function wasIn(what, before) {
   let notes = 0; // the two addresses stay, however many notes follow them
   if (all[0] !== what || before) store.set('lately', [what, ...all.filter(x => x !== what && x !== before && !(kind && x.startsWith(kind)))].filter(x => x[0] === '#' || notes++ < 12));
 }
+const HEAD = /^---[ \t]*\r?\n(?:[\s\S]*?\r?\n)?---[ \t]*(?=\r?\n|$)/; // its properties
 /** Where you last wrote in a note, { path, at }, or in one of your days, { day, date, at }, for the morning page: the end of what you put in. Nothing once
-    you write in a manuscript again (places/studio.js). What you only took out, and a box you ticked, are not writing. */
+    you write in a manuscript again (places/studio.js). What you only took out, boxes you ticked, and the properties at the head are not writing. */
 export function wroteIn(where, was, text) {
   let a = 0, b = 0;
   const most = Math.min(was.length, text.length);
   while (a < most && was[a] === text[a]) a++;
   while (b < most - a && was.at(-1 - b) === text.at(-1 - b)) b++;
-  const put = text.slice(a, text.length - b), ticked = /^[xX]$/.test(put) && text[a - 1] === '[' && text[a + 1] === ']';
-  if (!/[\p{L}\p{N}]/u.test(put) || ticked) return;
+  const put = text.slice(a, text.length - b), bare = s => s.replace(/^([ \t>]*(?:[-*+]|\d{1,9}[.)])[ \t]+)\[[^\]\n]\]/gm, '$1');
+  if (!/[\p{L}\p{N}]/u.test(put) || bare(was) === bare(text) || text.length - b < (HEAD.exec(text)?.[0].length || 0)) return;
   store.set('last.note', { ...where, at: text.length - b });
+  if (where.path) { const on = iso(), had = store.get('notes.days', null), days = had?.month === on.slice(0, 7) ? had.days : []; if (!days.includes(+on.slice(8))) store.set('notes.days', { month: on.slice(0, 7), days: [...days, +on.slice(8)] }); } // for the month on the morning page (js/month.js)
   // What no copy of a day can tell the page in the evening (js/evening.js): what stood there when you first wrote in it that day, as prints of its
   // sentences, or that it was empty; and that a page or more came into it at once.
   const id = where.path || where.day, now = Date.now(), today = (store.get('notes.today', null) || []).filter(x => dayOf(x.at) === dayOf(now)), mine = today.filter(x => x.id === id), more = [];
