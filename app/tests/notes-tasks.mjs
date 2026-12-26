@@ -33,6 +33,10 @@ await check('days, as they are written and as people say them', () => {
 await check('words, tags, folders, how much it matters', () => {
   for (const [ask, want] of [['path includes boats', 'Ask,Tar,Count'], ['path does not include Boats', 'Buy,Paint,Sweep'], ['folder includes Boats', 'Ask,Tar,Count'], ['description includes ROPE', 'Ask'], ['tags include #yard', 'Tar,Paint'], ['tag does not include #yard', 'Ask,Count,Buy,Sweep'], ['has tags', 'Tar,Paint'], ['priority is high', 'Ask'], ['priority below none', 'Sweep'], ['is recurring', 'Count']]) assert.equal(says('not done\n' + ask), want, ask);
 });
+await check('how much it matters, in the words of Dataview; and OR among words that are looked for', () => {
+  const its = text => theTasks(readTasks(text, NOW), [{ path: 'A.md', tasks: tasksIn('- [ ] One [priority:: high]\n- [ ] Now OR never') }]).groups.flatMap(g => g.tasks.map(t => t.text.split(' ')[0])).join();
+  assert.deepEqual([its('priority is high'), its('description includes now OR never')], ['One', 'Now']);
+});
 await check('lines in brackets, with AND, OR and NOT', () => {
   assert.equal(says('not done\n(due before tomorrow) OR (description includes bread)'), 'Ask,Buy');
   assert.equal(says('(not done) AND (path includes Boats) AND NOT (is recurring)'), 'Ask,Tar');
@@ -44,7 +48,7 @@ await check('their order, their groups, and how many; how it looks is passed ove
   assert.deepEqual(of('not done\ngroup by due').groups.map(g => g.name), ['17 March 2026', '20 March 2026', '2 April 2026', 'No date']);
   assert.equal(of('not done').groups[0].name, null);
 });
-await check('what is not known here is named', () => { for (const line of ['filter by function task.done', 'due before someday', 'sort by moonlight', '(done) XOR (not done)', 'heading includes Yard']) unknown(line); unknown('not done\npath regex matches /x/', 'path regex matches /x/'); });
+await check('what is not known here is named', () => { for (const line of ['filter by function task.done', 'due before someday', 'sort by moonlight', '(done) XOR (not done)', 'heading includes Yard', 'path includes {{query.file.path}}', 'description includes rope OR description includes oars', 'group by constructor', 'sort by constructor']) unknown(line); unknown('not done\npath regex matches /x/', 'path regex matches /x/'); });
 
 await check('what is typed is a tag where it is written as one', () => {
   assert.deepEqual(tagsAsked('#Book emma'), { tags: ['book'], rest: 'emma' });

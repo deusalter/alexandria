@@ -25,7 +25,7 @@ function taskOf(t, row) {
   for (const [name, find] of SEEN) { const m = find.exec(t.text); if (m) on[name] = dayOf(m[1] || m[2])?.ms; }
   on.happens = Math.min(...[on.start, on.scheduled, on.due].filter(x => x != null));
   if (on.happens === Infinity) delete on.happens;
-  return { row, line: t.line, mark: t.status, done: t.done || t.status === '-', text: t.text.replace(/\s+\^[\w-]+$/, ''), on, rank: PRIORITY.find(([sign]) => t.text.includes(sign))?.[2] ?? NONE, again: t.text.includes('🔁'), tags: [...t.text.matchAll(/(?<![\p{L}\p{N}_/&#])#[\p{L}\p{N}_/-]+/gu)].map(m => m[0].toLowerCase()) };
+  return { row, line: t.line, mark: t.status, done: t.done || t.status === '-', text: t.text.replace(/\s+\^[\w-]+$/, ''), on, rank: PRIORITY.find(([sign, name]) => t.text.includes(sign) || new RegExp(`[[(]priority::\\s*${name}\\s*[\\])]`, 'i').test(t.text))?.[2] ?? NONE, again: t.text.includes('🔁'), tags: [...t.text.matchAll(/(?<![\p{L}\p{N}_/&#])#[\p{L}\p{N}_/-]+/gu)].map(m => m[0].toLowerCase()) };
 }
 
 /* ---- days ---- */
@@ -55,6 +55,8 @@ const folderOf = p => p.split('/').slice(0, -1).join('/') + '/', fileOf = p => p
 const WORDS = { description: t => t.text, path: t => t.row.path, folder: t => folderOf(t.row.path), filename: t => fileOf(t.row.path), root: t => t.row.path.split('/').slice(0, -1)[0] || '/' };
 function filterOf(line, now) {
   const s = line.trim(), low = s.toLowerCase();
+  // Something that only Tasks fills in, or two questions on one line without their brackets: not words to look for.
+  if (/\{\{.*\}\}/.test(s) || (/ (?:AND|OR|XOR) (?:NOT )?(?:not done|done|due|scheduled|starts|created|happens|no|has|is|priority|description|path|folder|filename|root|tags?|heading) ?/.test(s) && !s.startsWith('('))) return unknown(s);
   let m;
   if (low === 'done') return t => t.done;
   if (low === 'not done') return t => !t.done;
@@ -113,8 +115,8 @@ export function readTasks(text, now = new Date()) {
     if (!line || line.startsWith('#') || /^(?:hide|show) |^(?:short|short mode|full|full mode|explain|ignore global query)$/.test(low)) continue; // how it looks there
     let m;
     if ((m = /^limit (groups )?(?:to )?(\d+)(?: tasks?)?$/.exec(low))) asked[m[1] ? 'each' : 'limit'] = +m[2];
-    else if ((m = /^sort by (\w+)( reverse)?$/.exec(low))) asked.sorts.push([ORDER[m[1]] || unknown(line), m[2] ? -1 : 1]);
-    else if ((m = /^group by (\w+)( reverse)?$/.exec(low))) asked.groups.push([...(UNDER[m[1]] || unknown(line)), m[2] ? -1 : 1]);
+    else if ((m = /^sort by (\w+)( reverse)?$/.exec(low))) asked.sorts.push([(Object.hasOwn(ORDER, m[1]) && ORDER[m[1]]) || unknown(line), m[2] ? -1 : 1]);
+    else if ((m = /^group by (\w+)( reverse)?$/.exec(low))) asked.groups.push([...((Object.hasOwn(UNDER, m[1]) && UNDER[m[1]]) || unknown(line)), m[2] ? -1 : 1]);
     else asked.filters.push(askedBy(line, now));
   }
   return asked;
