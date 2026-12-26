@@ -58,7 +58,7 @@ export async function look(srv, [width, height], least, arranged) {
   await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
   page.setDefaultTimeout(90000);
-  await page.goto(`${srv.baseUrl}/ui/graphs/pixelfield/index.html?embed=1&hosted=1`);
+  await page.goto(`${srv.baseUrl}/ui/graphs/pixelfield/index.html?embed=1&hosted=1&deco=0`); // without the dust and the swell on the water
   await page.waitForFunction(n => window.graph?.resting?.() && window.__pf.titles().length >= n, least);
   if (arranged) {
     must(
@@ -67,7 +67,13 @@ export async function look(srv, [width, height], least, arranged) {
     );
     await page.waitForFunction(() => window.graph.resting());
   }
-  const titles = await page.evaluate(() => window.__pf.titles());
+  const [titles, shapes] = await page.evaluate(() => [window.__pf.titles(), window.__pf.shapes()]);
+  // Where the land stands up, a name is not read as that of the next island: it does not stand at its tip or on its side.
+  const far = ([x0, y0, x1, y1], [x, y, tall]) => Math.round(Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(y0 - y, 0, y - tall - y1)));
+  for (const { name, of, box } of arranged ? [] : titles) {
+    const own = far(box, shapes[of]);
+    for (const { name: other, of: k } of titles) must(k === of || own <= far(box, shapes[k]) || far(box, shapes[k]) > 28, `${name} stands ${own} px from its own island and ${far(box, shapes[k])} px from ${other}`);
+  }
   await page.addStyleTag({ content: '#ov { visibility: hidden }' });
   const picture = (await page.screenshot()).toString('base64');
   const under = await page.evaluate(
