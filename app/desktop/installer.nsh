@@ -1,4 +1,18 @@
 !include "FileFunc.nsh"
+!include "getProcessInfo.nsh"
+Var pid
+
+; An agent's helper (Alexandria.exe running server\mcp\server.mjs) has no window: nobody can close what they cannot see,
+; so it is ended without a question. The question stays for a window that is open.
+!macro customCheckAppRunning
+  !insertmacro IS_POWERSHELL_AVAILABLE
+  ${If} $IsPowerShellAvailable == 0
+    nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "Get-CimInstance -ClassName Win32_Process | ? {$$_.Path -and $$_.Path.StartsWith('$INSTDIR\', 'CurrentCultureIgnoreCase') -and $$_.CommandLine -match 'server[\\/]mcp[\\/]server[.]mjs'} | % { Stop-Process -Id $$_.ProcessId -Force }"`
+    Pop $0
+    Sleep 500
+  ${EndIf}
+  !insertmacro _CHECK_APP_RUNNING
+!macroend
 
 !ifndef BUILD_UNINSTALLER
   ; Check whether the folder in $R8 is safe to install into:

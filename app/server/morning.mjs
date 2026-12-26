@@ -8,7 +8,9 @@ import { buildPrivacyChecker, extractJsonObjectWithPredicate, invokeAgentWithAud
 import { A_LOOK } from './connections/reads.mjs';
 import { getUsageForDate, loadAllDiscoveries, releaseUsageSlot, reserveUsageSlot } from './connections/store.mjs';
 import { parseSingleQuotationMarker } from './scholar/quotations.mjs';
-import { closed, NOTES, struck } from '../ui/desk/withheld.js';
+import { closed, given, NOTES, struck } from '../ui/desk/withheld.js';
+import { asGiven } from './memory/as-given.mjs';
+import { resolveArchiveRefText } from './connections/units.mjs';
 import { finished, howFar } from '../ui/js/how-far.js';
 import { besideWords, number } from './morning-words.mjs';
 import { buildArchiveRefIndex } from './vocab/archive-index.mjs';
@@ -108,7 +110,7 @@ async function stillReading(archiveDir, archive, state, was) {
 async function gather(archiveDir, archive, state, day, { asked = false } = {}) {
   const privacy = await buildPrivacyChecker(archiveDir, archive), all = await loadAllDiscoveries(archiveDir);
   const open = (ref) => { const d = ref && all.find((x) => x.id === ref); return d ? (d.nodes || []).every((n) => open(n.ref)) : !!ref && !privacy.isExcluded({ ref }); };
-  const items = [], kinds = [], put = (x, runs) => items.push({ ...x, runs, text: runs.map((r) => r.text ?? r).join('') });
+  const own = asGiven(archive), items = [], kinds = [], put = (x, runs) => items.push({ ...x, runs, text: runs.map((r) => r.text ?? r).join('') });
   const [msId, nn] = String(state['last.studio'] || '').split('/'), ms = (archive.manuscripts || []).find((m) => m.id === msId);
   // What they wrote last may be a note (ui/js/morning.js). It can stand on the page; its words are not sent.
   if (state['last.note']) { if (asked || !rests(state, 'writing', 'last.note')) kinds.push('writing'); }
@@ -120,7 +122,7 @@ async function gather(archiveDir, archive, state, day, { asked = false } = {}) {
       // The Studio counts from the head of the chapter: its mark, its name and the line they stand on.
       const at = kept?.n === c.n && Number.isFinite(kept.at) ? kept.at - String(c.n).length - 4 - (c.title || '').length : body.length, to = at > 0 && /[\p{L}\p{N}]/u.test(body.slice(0, at)) ? Math.min(at, body.length) : body.length;
       const text = closed(forAgents(body, open).slice(Math.max(0, to - 2400), to)).trim();
-      if (text) put({ kind: 'writing', ref: c.id, title: `${ms.title}, ${c.title || c.n}`, what: 'What they are writing, up to where they stopped' }, [{ ref: c.id, text: to > 2400 ? `[…] ${text}` : text }]);
+      if (text) put({ kind: 'writing', ref: c.id, title: `${given(ms.title)}, ${given(c.title) || c.n}`, what: 'What they are writing, up to where they stopped' }, [{ ref: c.id, text: to > 2400 ? `[…] ${text}` : text }]);
     }
   }
   const last = String(state['last.reader'] || ''), lastIn = (archive.texts || []).find((t) => t.id === last), was = archive.works.find((w) => w.id === (lastIn?.workId || last));
@@ -134,12 +136,14 @@ async function gather(archiveDir, archive, state, day, { asked = false } = {}) {
   }
   const finds = all.filter((d) => d.status === 'new' && (d.nodes || []).length > 1);
   if (finds.length) kinds.push('found');
-  for (const d of finds.filter((x) => open(x.id)).slice(0, 4)) put({ kind: 'found', ref: d.id, title: 'A discovery', what: 'Found since, by an agent' }, [d.thesis || d.title || '', ...d.nodes.slice(0, 2).flatMap((n) => ['\n“', /^(?:t-.*:|ms-|h-|a-)/.test(n.ref) ? { ref: n.ref, text: n.quote || '' } : n.quote || '', '”'])]);
-  const notes = (archive.memories || []).filter((m) => m.voice !== 'correspondent' && m.kind !== 'letter' && open(m.id)).sort((a, b) => (String(a.date) < String(b.date) ? 1 : -1)).slice(0, 5);
+  // What was found in your own words in earlier days is told only while it stands in what an agent is given of them.
+  const flat = (s) => String(s || '').replace(/\s+/g, ' ').trim(), quoted = (n) => (!/^(?:ms-|h-|a-)/.test(n.ref) || flat(resolveArchiveRefText(archive, n.ref)?.text).includes(flat(n.quote)) ? n.quote || '' : '');
+  for (const d of finds.filter((x) => open(x.id)).slice(0, 4)) put({ kind: 'found', ref: d.id, title: 'A discovery', what: 'Found since, by an agent' }, [d.thesis || d.title || '', ...d.nodes.slice(0, 2).flatMap((n) => ['\n“', /^(?:t-.*:|ms-|h-|a-)/.test(n.ref) ? { ref: n.ref, text: quoted(n) } : quoted(n), '”'])]);
+  const notes = (own.memories || []).filter((m) => m.voice !== 'correspondent' && m.kind !== 'letter' && open(m.id)).sort((a, b) => (String(a.date) < String(b.date) ? 1 : -1)).slice(0, 5);
   // The newest marks, and others that take turns: no more of yours in all than you said yes to (connections/reads.mjs). What you wrote beside one counts too.
   let room = A_LOOK.own - notes.length - items.filter((i) => i.kind === 'writing').length;
   const byBlock = new Map((archive.texts || []).flatMap((t) => (t.blocks || []).map((b) => [b.id, b.text || ''])));
-  const marks = (archive.annotations || []).filter((a) => (a.quote || '').split(/\s+/).length > 5 && byBlock.get(a.target)?.includes(a.quote) && open(a.id) && open(a.target)).sort((a, b) => (String(a.date) < String(b.date) ? 1 : -1));
+  const marks = (own.annotations || []).filter((a) => (a.quote || '').split(/\s+/).length > 5 && byBlock.get(a.target)?.includes(a.quote) && open(a.id) && open(a.target)).sort((a, b) => (String(a.date) < String(b.date) ? 1 : -1));
   const older = marks.slice(6), turn = older.length ? hash(day) % older.length : 0;
   for (const a of [...marks.slice(0, 6), ...older.slice(turn), ...older.slice(0, turn)].slice(0, 14)) if ((room -= a.note ? 2 : 1) >= 0) put({ kind: 'passage', ref: a.target, title: archive.works.find((w) => w.id === a.workId)?.title || '', marked: a.quote, what: 'Marked by them in a book' }, [{ ref: a.target, text: cut(a.quote, 600) }, ...(a.note ? ['\n(They wrote beside it: ', { ref: a.id, text: cut(a.note, 300) }, ')'] : [])]);
   for (const m of notes) put({ kind: 'note', ref: m.id, title: `${m.title || ''}, ${m.date}`, what: 'From their own notes' }, [{ ref: m.id, text: cut([].concat(m.text || []).join('\n'), 700) }]);
