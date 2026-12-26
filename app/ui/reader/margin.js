@@ -4,6 +4,11 @@ const NS = 'http://www.w3.org/2000/svg';
 const GAP = 14, FAR = 200, LONG = 500, FEW = 5, ROW = 12;   // as they are at 1280; on a large screen they grow with what stands there
 const tall = (it) => it.el.getBoundingClientRect().height;
 // How large things stand there. One that belongs to another sheet is hidden, and says 1 whatever the screen.
+/** What stands beside the page is brought into sight, where its margin holds more than the page and scrolls. */
+export function bring(el) {
+  const m = el.parentElement; if (!m?.classList.contains('brim')) return; const z = m.currentCSSZoom || 1 /* of the margin that is scrolled, not of the note in it, which is drawn larger on a large screen */, r = el.getBoundingClientRect(), b = m.getBoundingClientRect(), over = Math.min(0, r.top - b.top), under = Math.max(0, r.bottom - b.bottom);
+  m.scrollTop += (over || Math.min(under, r.top - b.top)) / z;   // the whole of it, or as much as there is room for from its first line
+}
 const grown = (items) => items.find((it) => it._shown)?.el.currentCSSZoom || 1;
 
 const placeOf = (it) => { const a = it.anchor?.startContainer || it.anchor; return a?.nodeType === 3 ? a.parentElement : a; };
@@ -109,7 +114,7 @@ function drawTethers(P, body, col, view, z) {
   let no = 0; for (const it of P.items.left.filter((x) => x._shown).sort((a, b) => a._y - b._y)) {
     const who = it.el.querySelector('.who'), far = view?.spread && it._ar.left >= view.middle; let mark = who?.querySelector('.who-no'); if (who) { if (far) { if (!mark) who.append(mark = Object.assign(document.createElement('span'), { className: 'who-no' })); mark.textContent = ++no; } else mark?.remove(); }
     if (far) { number(it, it._ar, no, 'a-' + (it.agent || '')); continue; }
-    if (!away(it, 'left')) line(from.get(it).right - body.left + 6, high(it, 'left') + 12 * z, page.left - body.left - 8, it._ar.top - body.top + 12, 'agent a-' + (it.agent || ''));
+    if (!it.under && !away(it, 'left')) line(from.get(it).right - body.left + 6, high(it, 'left') + 12 * z, page.left - body.left - 8, it._ar.top - body.top + 12, 'agent a-' + (it.agent || ''));
   }
 }
 

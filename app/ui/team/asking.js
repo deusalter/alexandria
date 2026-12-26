@@ -2,16 +2,21 @@
 // in one line what it begins with, which notes belong to the novel, and whether you want to see the work before it is done.
 import { addressee, withoutHandle } from '../js/card.js';
 import { h } from '../js/dom.js';
+import { quoted } from './back.js';
 import { makeThread } from './thread.js';
 
+/** Your first words for mending what was seen: you change them, or send them as they are. */
+export const toMend = (f) => `${f.why.replace(/[.!?]?$/, '.')} Mend it.`;
+/** What such a request is about, who saw it, and what is read first for it. */
+export const mendsOf = (f) => { const l = [f.first, f.second].filter(Boolean), { before, words, after, at, ...s } = f.first; return { by: f.by, about: { ...(s.n ? { n: s.n } : { path: s.path }), part: { before, words, after, at } }, reads: { chapters: [...new Set(l.filter((x) => x.n).map((x) => x.n))].sort((a, b) => a - b), notes: [...new Set(l.filter((x) => x.path).map((x) => x.path))] } }; };
 let unsent = '';                        // words you wrote and did not send, until a line has them
 const base = (p) => p.slice(p.lastIndexOf('/') + 1).replace(/\.md$/i, ''), some = (l, n = 2) => (l.length > n + 1 ? [...l.slice(0, n), `${l.length - n} more`] : l).join(', ');
 /** Numbers as an index has them: 1–3, 7. */
 export const ranges = (l) => l.reduce((out, n) => { const r = out.at(-1); if (r && r[1] === n - 1) r[1] = n; else out.push([n, n]); return out; }, []).map(([a, b]) => (b > a + 1 ? `${a}–${b}` : b > a ? `${a}, ${b}` : a)).join(', ');
 
-// o: { api, id, about, near, title, ready(): what you wrote is in the archive, after: a piece of work it goes on from, before: [pieces of work], agents(), agentName, store, slot, coming, wide(), send(body), open(id), close(), grown() }
+// o: { api, id, about, near, title, words: the first words of your line, reads, by: who is asked, ready(): what you wrote is in the archive, after: a piece of work it goes on from, before: [pieces of work], agents(), agentName, store, slot, coming, wide(), send(body), open(id), close(), grown() }
 export function makeAsking(o) {
-  const url = `/api/manuscripts/${encodeURIComponent(o.id)}`; const wide = []; let plan = null, about = o.about, reads = null, agent = o.after?.agent || null, agents = null, busy = false, pick = '', dead = false, turn = 0;
+  const url = `/api/manuscripts/${encodeURIComponent(o.id)}`; const wide = []; let plan = null, about = o.about, reads = o.reads || null, agent = o.after?.agent || o.by || null, agents = null, busy = false, pick = '', dead = false, turn = 0;
   const thread = makeThread({ ...o, press() {} }), name = h('button', { type: 'button', class: 'thr-name', 'aria-expanded': 'false', onclick: () => choose('could') }, o.title), could = h('div', { class: 'thr-could', role: 'radiogroup', 'aria-label': 'What it is about', hidden: true });
   const line = h('textarea', { class: 'thr-ask', rows: 1, 'aria-label': o.after ? 'Your answer' : 'What you want done', placeholder: o.after ? 'Answer' : 'What do you want done?', maxlength: 4000 }), go = h('button', { type: 'button', class: 'thr-go', onclick: () => send() }, 'Ask');
   const who = h('div', { class: 'thr-who', role: 'radiogroup', 'aria-label': 'Who does it' }), told = h('div', { class: 'thr-with' }), picker = h('div', { class: 'thr-pick', hidden: true }), notice = h('p', { class: 'thr-notice', role: 'status', hidden: true }), before = h('div', { class: 'thr-before', role: 'group', 'aria-label': 'Asked before' });
@@ -24,7 +29,7 @@ export function makeAsking(o) {
   }
   const no = (n) => plan.chapters.findIndex((c) => c.n === n) + 1, kindOf = () => (about.name ? 'name' : about.part ? 'words' : about.n ? 'chapter' : about.path ? 'note' : 'novel'), here = () => wide.find((c) => c.kind === kindOf() && (c.kind !== 'name' || c.title === (plan.name || about.name)));
   function choose(what) { pick = pick === what ? '' : what; draw(); if (pick) (pick === 'could' ? could : picker).querySelector('[aria-checked=true]:not(:disabled), button:not(:disabled)')?.focus({ preventScroll: true }); }
-  const option = (c) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(c === here()), class: 'is-' + c.kind, onclick: () => { about = c.about; reads = null; pick = ''; draw(); look().then(() => line.focus({ preventScroll: true })); } }, c.kind === 'words' ? `“${c.title}”` : c.title);
+  const option = (c) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(c === here()), class: 'is-' + c.kind, onclick: () => { about = c.about; reads = null; pick = ''; draw(); look().then(() => line.focus({ preventScroll: true })); } }, c.kind === 'words' ? quoted(c.title) : c.title);
   // One of several with the arrows, as everywhere; in a list you tick, each is a stop of its own.
   const along = (e) => { const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]; if (!d) return; const all = [...e.currentTarget.querySelectorAll('button:not(:disabled)')], i = all.indexOf(document.activeElement); if (i < 0) return; e.preventDefault(); e.stopPropagation(); all[(i + d + all.length) % all.length].focus({ preventScroll: true }); if (e.currentTarget === who) document.activeElement.click(); }; who.addEventListener('keydown', along); could.addEventListener('keydown', along); picker.addEventListener('keydown', along);
 
@@ -34,10 +39,10 @@ export function makeAsking(o) {
   async function belongs(what) { try { await o.api('PUT', url + '/belongs', what); reads = null; await look(); } catch (e) { say(e.message); } }
   function draw() {
     if (dead || !plan) return; const k = picker.contains(document.activeElement) && document.activeElement.dataset.k, { novel } = plan, c = here(), { chapters, notes } = plan.reads;
-    name.textContent = (c?.kind === 'words' ? 'These words' : plan.name || c?.title) || base(about.path || '') || novel.title; name.setAttribute('aria-expanded', String(pick === 'could')); name.classList.toggle('long', name.textContent.length > 20); could.hidden = pick !== 'could'; could.replaceChildren(...(pick === 'could' ? wide.map(option) : []));
+    name.textContent = (c?.kind === 'words' ? quoted(c.title) : plan.name || c?.title) || base(about.path || '') || novel.title; name.setAttribute('aria-expanded', String(pick === 'could')); name.classList.toggle('long', name.textContent.length > 20); could.hidden = pick !== 'could'; could.replaceChildren(...(pick === 'could' ? wide.map(option) : []));
     thread.draw(plan.thread, { name: name.textContent, wide: o.wide() });
-    const first = [...notes.map(base), chapters.length ? `chapter${chapters.length > 1 ? 's' : ''} ${ranges(chapters.map(no).sort((a, b) => a - b))}` : ''].filter(Boolean), word = (what, text, label) => h('button', { type: 'button', 'aria-expanded': String(pick === what), 'aria-label': `${label}: ${text}`, title: label, onclick: () => choose(what) }, text);
-    told.replaceChildren(word('reads', first.length ? some(first) : 'Reads what it needs', 'Begins with'), plan.folders.length ? word('folders', novel.folders.length ? some(novel.folders.map(base)) : 'No notes', 'The notes of this novel') : '', h('button', { type: 'button', role: 'switch', class: 'thr-first', 'aria-checked': String(novel.showFirst), onclick: () => belongs({ showFirst: !novel.showFirst }) }, 'Show me first'));
+    const own = notes.includes(plan.page) ? plan.page : notes[0], rest = notes.filter((p) => p !== own), first = [own ? base(own) : '', rest.length === 1 ? base(rest[0]) : rest.length ? `${rest.length} notes` : '', chapters.length ? `chapter${chapters.length > 1 ? 's' : ''} ${ranges(chapters.map(no).sort((a, b) => a - b))}` : ''].filter(Boolean), word = (what, text, label) => h('button', { type: 'button', 'aria-expanded': String(pick === what), 'aria-label': `${label}: ${text}`, title: label, onclick: () => choose(what) }, text);
+    told.replaceChildren(word('reads', first.length ? first.join(', ') : 'Reads what it needs', 'Begins with'), plan.folders.length ? word('folders', novel.folders.length ? some(novel.folders.map(base)) : 'No notes', 'The notes of this novel') : '', h('button', { type: 'button', role: 'switch', class: 'thr-first', 'aria-checked': String(novel.showFirst), onclick: () => belongs({ showFirst: !novel.showFirst }) }, 'Show me first'));
     picker.hidden = !['reads', 'folders'].includes(pick); picker.classList.toggle('is-folders', pick === 'folders');
     picker.replaceChildren(...(pick === 'reads' ? [h('div', { class: 'thr-nums', role: 'group', 'aria-label': 'Chapters' }, plan.chapters.map((x) => { const b = tick(String(no(x.n)), chapters.includes(x.n), !x.open, () => toggle('chapters', x.n)); b.title = x.title; b.setAttribute('aria-label', `${no(x.n)} ${x.title}`); return b; })), ...plan.notes.map((x) => tick(x.title || base(x.path), notes.includes(x.path), !x.open, () => toggle('notes', x.path)))]
       : pick === 'folders' ? plan.folders.map((f) => { const b = tick(f, novel.folders.includes(f), false, () => belongs({ folders: novel.folders.includes(f) ? novel.folders.filter((x) => x !== f) : [...novel.folders, f] })); b.style.paddingInlineStart = 12 * (f.split('/').length - 1) + 'px'; b.lastChild.data = base(f); return b; }) : []));
@@ -57,6 +62,6 @@ export function makeAsking(o) {
     if (e.isComposing) return; if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (pick) { const was = pick; pick = ''; draw(); (was === 'could' ? name : told.querySelectorAll('button')[was === 'reads' ? 0 : 1])?.focus({ preventScroll: true }); } else o.close(); } else if (e.target === line && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); send(); }
   });
   before.append(...(o.before || []).slice(0, 4).map((r) => h('button', { type: 'button', 'data-agent': r.agent, onclick: () => o.open(r.id) }, r.ask)));
-  look({ guess: !o.after }); find();
+  if (o.words) line.value = o.words; look({ guess: !o.after && !o.words }); find();
   return { el, name: () => name.textContent, about: () => about, plan: () => plan, focus() { if (unsent && !line.value) line.value = unsent; line.focus({ preventScroll: true }); line.setSelectionRange(line.value.length, line.value.length); grow(); }, redraw: draw, get typed() { return !!line.value.trim(); }, destroy() { dead = true; unsent = line.value; el.remove(); }, sent() { line.value = ''; unsent = ''; } };
 }

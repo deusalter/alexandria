@@ -1,14 +1,20 @@
+import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {
   safeResolve,
+  todayIso,
   ensureDir,
   atomicWriteFile,
   contentRevision,
   copyToTrash,
   rememberTime,
   readJsonIfExists,
+  bytesNow,
+  isThere,
+  holdsNow,
+  untilKept,
 } from '../fs-atomic.mjs';
 import { parseMarkdown, rewriteLinksInMarkdown } from './markdown.mjs';
 import {
@@ -37,14 +43,19 @@ import {
 } from './index-db.mjs';
 import { notifyArchiveChanged } from '../index-db.mjs';
 import { wrote } from '../writers.mjs';
+import { began, keepWhatGoes, lookForYours, wentTo } from '../written-over.mjs';
 import {
   readPrivacyDoc,
+  agentAccess,
   evaluateAgentAccess,
   updatePrivacyForMove,
   closeAsBefore,
   rulesIn,
 } from './privacy.mjs';
 import { movedInApp } from './moved-outside.mjs';
+import { openingOf } from './opening.mjs';
+import { getMachineHistoryTag } from '../history/engine.mjs';
+import { wasRenamed } from '../history/renamed.mjs';
 
 const WINDOWS_RESERVED_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
 // OS-illegal characters (always refused)
@@ -460,13 +471,15 @@ async function assertNoSymlinkEscape(rootDir, relPath) {
   return safeResolve(absRoot, relPath);
 }
 
-async function moveFileOrDirAtomic(srcAbs, destAbs) {
+/** `free` is asked right before the file goes there, and throws when another program has put something in its place meanwhile. */
+async function moveFileOrDirAtomic(srcAbs, destAbs, free = () => {}) {
   await ensureDir(path.dirname(destAbs));
   let lastErr = null;
   for (let attempt = 0; attempt < 6; attempt++) {
     try {
+      free();
       wrote(srcAbs, destAbs);
-      await fsp.rename(srcAbs, destAbs);
+      fs.renameSync(srcAbs, destAbs); // at once: nobody can put anything there between the look and this
       return;
     } catch (err) {
       lastErr = err;
@@ -474,6 +487,7 @@ async function moveFileOrDirAtomic(srcAbs, destAbs) {
         await new Promise((r) => setTimeout(r, 25 * (attempt + 1)));
         continue;
       }
+      if (err && err.code === 'ENOENT') throw httpError(404, 'It is not here any more.'); // another program took it away a moment ago
       if (err && err.code === 'EXDEV') {
         await fsp.cp(srcAbs, destAbs, { recursive: true, errorOnExist: true });
         await fsp.rm(srcAbs, { recursive: true, force: true });
@@ -512,11 +526,12 @@ function buildTrail(folderNorm) {
 /**
  * List one level of folders and direct files inside `folder` (fast warm SQLite query).
  * Each returned child folder includes recursive `notes` count, direct subfolder count,
- * latest `updated` ISO timestamp across its subtree, and `allowAgents`.
+ * latest `updated` ISO timestamp across its subtree, and `allowAgents`. With `forAgents` each also
+ * says how many of its notes an agent may read (`open`): a note or a folder in it can be private by itself.
  */
 export async function getNotesTree(
   archiveDir,
-  { folder = '', includeAttachments = true, sync = false } = {}
+  { folder = '', includeAttachments = true, sync = false, forAgents = false } = {}
 ) {
   const folderNorm = validateRelPath(folder, { allowEmpty: true });
   const { db, folders: allFolders } = await ensureNoteIndexReady(archiveDir, { force: Boolean(sync) });
@@ -531,6 +546,7 @@ export async function getNotesTree(
           folder,
           SUM(CASE WHEN kind IN ('markdown', 'text') THEN 1 ELSE 0 END) AS notes,
           SUM(CASE WHEN kind NOT IN ('markdown', 'text') THEN 1 ELSE 0 END) AS attachments,
+          SUM(CASE WHEN kind = 'image' THEN 1 ELSE 0 END) AS pictures,
           SUM(words) AS words,
           MAX(mtime_ms) AS max_mtime
         FROM files
@@ -542,6 +558,7 @@ export async function getNotesTree(
           folder,
           SUM(CASE WHEN kind IN ('markdown', 'text') THEN 1 ELSE 0 END) AS notes,
           SUM(CASE WHEN kind NOT IN ('markdown', 'text') THEN 1 ELSE 0 END) AS attachments,
+          SUM(CASE WHEN kind = 'image' THEN 1 ELSE 0 END) AS pictures,
           SUM(words) AS words,
           MAX(mtime_ms) AS max_mtime
         FROM files
@@ -580,9 +597,11 @@ export async function getNotesTree(
         name: childName,
         notes: 0,
         attachments: 0,
+        pictures: 0,
         words: 0,
         maxMtime: 0,
         subFolders: new Set(),
+        ...(forAgents ? { open: 0 } : {}),
       });
     }
     if (slashIdx !== -1) {
@@ -614,9 +633,19 @@ export async function getNotesTree(
       if (entry) {
         entry.notes += n;
         entry.attachments += a;
+        entry.pictures += Number(r.pictures) || 0;
         entry.words += w;
         if (m > entry.maxMtime) entry.maxMtime = m;
       }
+    }
+  }
+
+  if (forAgents) {
+    const access = agentAccess(privacyDoc);
+    for (const r of db.prepare("SELECT path FROM files WHERE kind IN ('markdown', 'text')").all()) {
+      if (!r.path.startsWith(prefix)) continue;
+      const slash = r.path.indexOf('/', prefix.length), child = slash > 0 && directChildren.get(r.path.slice(0, slash));
+      if (child && access(r.path, { isFolder: false }).allowed) child.open++;
     }
   }
 
@@ -626,8 +655,10 @@ export async function getNotesTree(
       path: c.path,
       name: c.name,
       notes: c.notes,
+      ...(forAgents ? { open: c.open } : {}),
       folders: c.subFolders.size,
       attachments: c.attachments,
+      pictures: c.pictures,
       words: c.words,
       updated: c.maxMtime > 0 ? new Date(c.maxMtime).toISOString() : null,
       mtimeMs: c.maxMtime || null,
@@ -709,6 +740,7 @@ export async function listNotes(
     offset = 0,
     sync = false,
     among = [],
+    near = false,
   } = {}
 ) {
   const folderNorm = validateRelPath(folder, { allowEmpty: true });
@@ -726,6 +758,7 @@ export async function listNotes(
       kind,
       limit: cap,
       offset: off,
+      nearlyToo: near,
     });
     return {
       total,
@@ -751,6 +784,7 @@ export async function listNotes(
         allowAgents: evaluateAgentAccess(privacyDoc, r.path, { isFolder: false }).allowed,
         ...(r.match ? { match: r.match } : {}),
         ...(r.shared ? { shared: true } : {}),
+        ...(r.near ? { near: true } : {}),
       })),
     };
   }
@@ -865,12 +899,13 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false, writ
   const privacyDoc = await readPrivacyDoc(archiveDir);
   const allowAgents = evaluateAgentAccess(privacyDoc, normPath, { isFolder: false }).allowed;
 
-  // Query cached backlinks without forcing a full-tree walk on every open.
-  // If a full sync has never run on this cache yet, sync once so backlinks are complete.
-  const db = await openNoteIndex(archiveDir);
-  if (!isFullSyncDone(db)) {
-    await syncNoteIndex(archiveDir, { alreadyQueued });
-  }
+  // Query cached backlinks without forcing a full-tree walk on every open. The first time after a start this waits
+  // for what changed meanwhile, or a note that has another name by now would still be said to lead here.
+  let db;
+  if (alreadyQueued) {
+    db = await openNoteIndex(archiveDir);
+    if (!isFullSyncDone(db)) await syncNoteIndex(archiveDir, { alreadyQueued });
+  } else ({ db } = await ensureNoteIndexReady(archiveDir));
   const backlinks = queryBacklinks(db, normPath);
 
   if (kind === 'markdown') {
@@ -910,7 +945,7 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false, writ
     const content = decoded.text;
     const rev = contentRevision(rawBuf);
     const isUntitledEmpty = /^Untitled(?: \d+)?$/i.test(stem) && content.trim() === '';
-    const parsed = parseMarkdown(content, { fallbackTitle: isUntitledEmpty ? '' : (stem || name) });
+    const parsed = parseMarkdown(content, { fallbackTitle: isUntitledEmpty ? '' : (stem || name), fileName: stem });
     const lookup = getCachedLookup(archiveDir, db);
     const aboutFile = db.prepare('SELECT title, opening FROM files WHERE path = ?');
     const outgoingLinks = parsed.links.map((link) => {
@@ -1133,19 +1168,43 @@ export async function createNote(archiveDir, { path: rawPath, folder = '', title
 
     await assertNoLinkMetaOnNewSegments(root, relPath);
     const absPath = await assertNoSymlinkEscape(root, relPath);
-    const taken = async () => {
-      if (await pathStat(absPath)) throw httpError(409, `A note already exists at "${relPath}".`);
+    const taken = () => {
+      if (isThere(absPath)) throw httpError(409, `A note already exists at "${relPath}".`);
     };
-    await taken();
+    taken();
 
     markInAppPath(archiveDir, relPath);
     // Looked at again as the words go into place: another program may have made the file meanwhile.
-    await atomicWriteFile(absPath, content, 'utf8', { beforeRename: taken });
+    await atomicWriteFile(absPath, content, 'utf8', { lastLook: taken });
     const writtenMs = Math.round((await fsp.stat(absPath)).mtimeMs);
+    await began(archiveDir, absPath, content);
     await indexSingleFile(archiveDir, relPath, { reResolveAll: true });
-    safeNotifyDataIndex(archiveDir, [relPath]);
-    return getNote(archiveDir, relPath, { alreadyQueued: true, written: { content, mtimeMs: writtenMs } });
+    const note = await getNote(archiveDir, relPath, { alreadyQueued: true, written: { content, mtimeMs: writtenMs } });
+    safeNotifyDataIndex(archiveDir, [relPath]); // last: you wait for your note, and not for where every link leads now
+    return note;
   });
+}
+
+/**
+ * What you wrote in a note that changed somewhere else, as a note of its own next to it, and as private. `closed`: it was
+ * private when you opened it, for by now it may be gone, and its rule with it. Asked twice for the same words, by the page
+ * and by its window as it closes, it makes one.
+ */
+export async function keepBeside(archiveDir, relPath, content, { closed = false } = {}) {
+  const at = validateRelPath(relPath), { dir, name, ext } = path.posix.parse(at);
+  const clean = name.replace(/[#^[\]]/g, ' ').replace(/\s+/g, ' ').trim(); // signs that a new note cannot have in its name
+  for (let k = 1; ; k++) {
+    const its = path.posix.join(dir, `${clean} (yours, ${todayIso()}${k > 1 ? ` ${k}` : ''})${ext || '.md'}`.trim());
+    const there = await getNote(archiveDir, its).catch((err) => { if (err.statusCode !== 404) throw err; return null; });
+    if (there && there.content === content) return there;
+    if (there) continue;
+    await closeAsBefore(archiveDir, at, its, false, { closed });
+    try {
+      return await createNote(archiveDir, { path: its, content });
+    } catch (err) {
+      if (err.statusCode !== 409 || k > 50) throw err;
+    }
+  }
 }
 
 /**
@@ -1204,6 +1263,9 @@ export async function saveNote(
       return err;
     };
 
+    // The same words are there already: a closing window sends its last ones twice.
+    if (existingDecoded.ok && existingDecoded.text === content) return getNote(archiveDir, normPath, { alreadyQueued: true });
+
     if (checkRev) {
       if (wantedRev !== currentRev) {
         throw makeConflict();
@@ -1214,32 +1276,28 @@ export async function saveNote(
       }
     }
 
-    // Any replacement whose prior text was not confirmed by hash goes to archive .trash/ first.
+    // Any replacement whose prior text was not confirmed by hash goes to archive .trash/ first, and so does what the
+    // page knew if much of it goes.
     const nextRev = contentRevision(content);
     let trashBackupPath = null;
-    if (!checkRev && nextRev !== currentRev) {
+    const confirmed = checkRev && existingDecoded.ok;
+    if (nextRev !== currentRev && !confirmed) {
       trashBackupPath = await copyToTrash(archiveDir, absPath);
     }
 
     // Writing the words out takes a moment, and another editor may save in it: look once more, right before they take
     // the place of what is there.
-    const beforeRename = async () => {
-      let now;
-      try {
-        now = await fsp.readFile(absPath);
-      } catch (e) {
-        if (e.code === 'ENOENT') throw httpError(404, 'Note not found.');
-        throw e;
-      }
-      if (contentRevision(now) !== currentRev) {
-        throw makeConflict(now, Math.round((await pathStat(absPath))?.mtimeMs || prevDiskMs));
-      }
+    const lastLook = () => {
+      const now = bytesNow(absPath);
+      if (!now) throw httpError(404, 'Note not found.');
+      if (!now.equals(existingBuf)) throw makeConflict(now, Math.round(fs.lstatSync(absPath, { throwIfNoEntry: false })?.mtimeMs || prevDiskMs));
     };
 
     // Write the person's words verbatim, atomically.
     markInAppPath(archiveDir, normPath);
+    const write = () => atomicWriteFile(absPath, content, 'utf8', { lastLook });
     try {
-      await atomicWriteFile(absPath, content, 'utf8', { beforeRename });
+      await (confirmed ? keepWhatGoes(archiveDir, absPath, existingDecoded.text, content, write) : write());
     } catch (writeErr) {
       if (trashBackupPath) {
         await fsp.unlink(trashBackupPath).catch(() => {});
@@ -1306,7 +1364,10 @@ export async function saveAttachment(archiveDir, relPath, buffer, { overwrite = 
       }
     }
     markInAppPath(archiveDir, normPath);
-    await atomicWriteFile(absPath, buffer);
+    const lastLook = () => {
+      if (!overwrite && isThere(absPath)) throw httpError(409, `A file already exists at "${normPath}".`);
+    };
+    await atomicWriteFile(absPath, buffer, 'utf8', { lastLook });
     await indexSingleFile(archiveDir, normPath, { reResolveAll: true });
     safeNotifyDataIndex(archiveDir, [normPath]);
     return getNote(archiveDir, normPath, { alreadyQueued: true });
@@ -1481,10 +1542,16 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       fromPath.toLowerCase() === toPath.toLowerCase() &&
       path.posix.dirname(fromPath).toLowerCase() === path.posix.dirname(toPath).toLowerCase();
 
-    const destStat = await pathStat(destAbs);
-    if (destStat && !isCaseOnlyRename) {
-      throw httpError(409, `Destination "${toPath}" already exists.`);
-    }
+    const free = () => {
+      // Where capitals make another name (Linux), the one that is there may be another note.
+      const destStat = fs.lstatSync(destAbs, { throwIfNoEntry: false }), own = isCaseOnlyRename && destStat && fs.lstatSync(srcAbs, { throwIfNoEntry: false });
+      if (!destStat || (own && destStat.ino === own.ino && destStat.dev === own.dev)) return;
+      const there = path.posix.basename(toPath), at = path.posix.basename(path.posix.dirname(toPath));
+      const called = destStat.isDirectory() ? there : there.replace(/\.(?:md|markdown|txt)$/i, '');
+      const what = destStat.isDirectory() ? 'folder' : called !== there ? 'note' : 'file';
+      throw httpError(409, `There is already a ${what} called ${called}${at === '.' ? '' : ' in ' + at}.`);
+    };
+    free();
 
     // Ensure index is current BEFORE the move so any externally written notes/canvas files are included
     const { db } = await syncNoteIndex(archiveDir, { alreadyQueued: true });
@@ -1575,155 +1642,176 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     // Perform the filesystem move (for case-only rename on case-insensitive FS, use temp hop)
     markInAppPath(archiveDir, fromPath);
     markInAppPath(archiveDir, toPath);
-    await movedInApp(archiveDir, fromPath, toPath, isDir);
+    const rulesMoved = await movedInApp(archiveDir, fromPath, toPath, isDir);
     if (isCaseOnlyRename) {
       const tmpAbs = path.join(path.dirname(srcAbs), `.rename-${crypto.randomBytes(6).toString('hex')}.tmp`);
       await moveFileOrDirAtomic(srcAbs, tmpAbs);
-      await moveFileOrDirAtomic(tmpAbs, destAbs);
+      try {
+        await moveFileOrDirAtomic(tmpAbs, destAbs);
+      } catch (err) {
+        await moveFileOrDirAtomic(tmpAbs, srcAbs); // or nobody would see it any more
+        throw err;
+      }
     } else {
-      await moveFileOrDirAtomic(srcAbs, destAbs);
+      await moveFileOrDirAtomic(srcAbs, destAbs, free);
     }
+    wentTo(srcAbs, destAbs);
+    // Its earlier days are under the name it had. Without this line they are still in the copies, so the move stands.
+    await getMachineHistoryTag(archiveDir).then((tag) => wasRenamed(archiveDir, tag, `memory/notes/${fromPath}`, `memory/notes/${toPath}`)).catch(() => {});
 
     // Keep privacy exclusions attached to the moved note/folder
     await updatePrivacyForMove(archiveDir, fromPath, toPath, isDir);
+    await rulesMoved();
 
     const updatedFiles = [];
     const skippedFiles = [];
+
+    // Another program may write in a file while its links are changed: then they are changed in what it wrote. One that is
+    // written in again and again keeps its links, for the move itself is done.
+    const inTheFile = async (rel, work) => {
+      try {
+        await untilKept(work);
+      } catch (err) {
+        if (err?.statusCode !== 503) throw err;
+        skippedFiles.push({ path: rel, reason: 'busy' });
+      }
+    };
 
     if (updateLinks && candidateSources.size > 0) {
       for (const oldSourceRel of candidateSources) {
         if (!isMarkdownPath(oldSourceRel)) continue;
         const newSourceRel = movedMap.get(oldSourceRel) || oldSourceRel;
         const sourceAbs = safeResolve(root, newSourceRel);
-        let rawBuf;
-        try {
-          rawBuf = await fsp.readFile(sourceAbs);
-        } catch (err) {
-          if (err && err.code === 'ENOENT') continue;
-          throw err;
-        }
-
-        // Never corrupt non-UTF-8 files (e.g. Windows-1252 / Latin-1) during automated link rewrites
-        const decoded = decodeStrictUtf8(rawBuf);
-        if (!decoded.ok) {
-          skippedFiles.push({ path: newSourceRel, reason: 'non-utf8' });
-          continue;
-        }
-        const raw = decoded.text;
-        const sourceMoved = movedMap.has(oldSourceRel);
-
-        let fileHasUnrepresentableLink = false;
-        const { content: rewritten, changes } = rewriteLinksInMarkdown(raw, (link) => {
-          if (link.external || !link.target) return null;
-
-          // Resolve using the PRE-move index from the PRE-move source path
-          const resolved = resolveLinkTarget(preLookup, link, oldSourceRel);
-          if (!resolved.resolvedPath) return null;
-
-          const targetWasMoved = movedMap.has(resolved.resolvedPath);
-          const expectedNewTarget = movedMap.get(resolved.resolvedPath) || resolved.resolvedPath;
-
-          // Check whether leaving the link untouched would break, become ambiguous, or repoint
-          const postCheck = resolveLinkTarget(postLookup, link, newSourceRel);
-          const wouldRepointOrBreak = postCheck.resolvedPath !== expectedNewTarget;
-
-          // Helper: ensure any wiki-link target we emit never contains `# ^ [ ]` (e.g. when a note moves
-          // into a pre-existing folder like `C#/` or `Papers [2024]/`). Prefer bare stem when unambiguous;
-          // otherwise leave link unchanged and mark the file skipped rather than corrupting the link.
-          const pickSafeWikiTarget = (candidateTarget) => {
-            if (!LINK_META_SEGMENT_RE.test(candidateTarget)) {
-              return { target: candidateTarget };
-            }
-            const isMd = isMarkdownPath(expectedNewTarget);
-            const hadMdExt = isMarkdownPath(link.target);
-            const baseName = path.posix.basename(expectedNewTarget);
-            const bareStem = isMd ? (hadMdExt ? baseName : stripMarkdownExt(baseName)) : baseName;
-            if (
-              !LINK_META_SEGMENT_RE.test(bareStem) &&
-              resolveLinkTarget(postLookup, { ...link, target: bareStem }, newSourceRel).resolvedPath === expectedNewTarget
-            ) {
-              return { target: bareStem };
-            }
-            fileHasUnrepresentableLink = true;
-            return null;
-          };
-
-          // If the link resolved via front-matter alias and STILL resolves to expectedNewTarget, keep it
-          if (resolved.matchedBy === 'alias') {
-            if (!wouldRepointOrBreak) return null;
-            let nextWiki = formatNewWikiTarget(link.target, expectedNewTarget, postStemCounts, postNameCounts);
-            if (resolveLinkTarget(postLookup, { ...link, target: nextWiki }, newSourceRel).resolvedPath !== expectedNewTarget) {
-              nextWiki = formatNewWikiTarget(link.target, expectedNewTarget, postStemCounts, postNameCounts, { forceFullPath: true });
-            }
-            return pickSafeWikiTarget(nextWiki);
+        await inTheFile(newSourceRel, async () => {
+          let rawBuf;
+          try {
+            rawBuf = await fsp.readFile(sourceAbs);
+          } catch (err) {
+            if (err && err.code === 'ENOENT') return;
+            throw err;
           }
 
-          const isRelativeSyntax =
-            link.target.startsWith('./') ||
-            link.target.startsWith('../') ||
-            link.kind === 'markdown' ||
-            link.kind === 'md-embed' ||
-            link.kind === 'md-refdef';
-
-          if (!targetWasMoved && !wouldRepointOrBreak && !(sourceMoved && isRelativeSyntax)) {
-            return null;
+          // Never corrupt non-UTF-8 files (e.g. Windows-1252 / Latin-1) during automated link rewrites
+          const decoded = decodeStrictUtf8(rawBuf);
+          if (!decoded.ok) {
+            skippedFiles.push({ path: newSourceRel, reason: 'non-utf8' });
+            return;
           }
+          const raw = decoded.text;
+          const sourceMoved = movedMap.has(oldSourceRel);
 
-          if (link.kind === 'wikilink' || link.kind === 'embed') {
-            if (link.target.startsWith('./') || link.target.startsWith('../')) {
-              if (!targetWasMoved && !sourceMoved && !wouldRepointOrBreak) return null;
-              const nextRel = computeRelativeTarget(
-                newSourceRel,
-                expectedNewTarget,
-                link.target.startsWith('./'),
-                isMarkdownPath(link.target) || !isMarkdownPath(expectedNewTarget)
-              );
-              return pickSafeWikiTarget(nextRel);
+          let fileHasUnrepresentableLink = false;
+          const { content: rewritten, changes } = rewriteLinksInMarkdown(raw, (link) => {
+            if (link.external || !link.target) return null;
+
+            // Resolve using the PRE-move index from the PRE-move source path
+            const resolved = resolveLinkTarget(preLookup, link, oldSourceRel);
+            if (!resolved.resolvedPath) return null;
+
+            const targetWasMoved = movedMap.has(resolved.resolvedPath);
+            const expectedNewTarget = movedMap.get(resolved.resolvedPath) || resolved.resolvedPath;
+
+            // Check whether leaving the link untouched would break, become ambiguous, or repoint
+            const postCheck = resolveLinkTarget(postLookup, link, newSourceRel);
+            const wouldRepointOrBreak = postCheck.resolvedPath !== expectedNewTarget;
+
+            // Helper: ensure any wiki-link target we emit never contains `# ^ [ ]` (e.g. when a note moves
+            // into a pre-existing folder like `C#/` or `Papers [2024]/`). Prefer bare stem when unambiguous;
+            // otherwise leave link unchanged and mark the file skipped rather than corrupting the link.
+            const pickSafeWikiTarget = (candidateTarget) => {
+              if (!LINK_META_SEGMENT_RE.test(candidateTarget)) {
+                return { target: candidateTarget };
+              }
+              const isMd = isMarkdownPath(expectedNewTarget);
+              const hadMdExt = isMarkdownPath(link.target);
+              const baseName = path.posix.basename(expectedNewTarget);
+              const bareStem = isMd ? (hadMdExt ? baseName : stripMarkdownExt(baseName)) : baseName;
+              if (
+                !LINK_META_SEGMENT_RE.test(bareStem) &&
+                resolveLinkTarget(postLookup, { ...link, target: bareStem }, newSourceRel).resolvedPath === expectedNewTarget
+              ) {
+                return { target: bareStem };
+              }
+              fileHasUnrepresentableLink = true;
+              return null;
+            };
+
+            // If the link resolved via front-matter alias and STILL resolves to expectedNewTarget, keep it
+            if (resolved.matchedBy === 'alias') {
+              if (!wouldRepointOrBreak) return null;
+              let nextWiki = formatNewWikiTarget(link.target, expectedNewTarget, postStemCounts, postNameCounts);
+              if (resolveLinkTarget(postLookup, { ...link, target: nextWiki }, newSourceRel).resolvedPath !== expectedNewTarget) {
+                nextWiki = formatNewWikiTarget(link.target, expectedNewTarget, postStemCounts, postNameCounts, { forceFullPath: true });
+              }
+              return pickSafeWikiTarget(nextWiki);
             }
-            let nextWiki = formatNewWikiTarget(
-              link.target,
-              expectedNewTarget,
-              postStemCounts,
-              postNameCounts,
-              { forceFullPath: wouldRepointOrBreak && !targetWasMoved }
-            );
-            // Verify post-move resolution; if shortest-path would still repoint or be ambiguous, force full path
-            if (resolveLinkTarget(postLookup, { ...link, target: nextWiki }, newSourceRel).resolvedPath !== expectedNewTarget) {
-              nextWiki = formatNewWikiTarget(
+
+            const isRelativeSyntax =
+              link.target.startsWith('./') ||
+              link.target.startsWith('../') ||
+              link.kind === 'markdown' ||
+              link.kind === 'md-embed' ||
+              link.kind === 'md-refdef';
+
+            if (!targetWasMoved && !wouldRepointOrBreak && !(sourceMoved && isRelativeSyntax)) {
+              return null;
+            }
+
+            if (link.kind === 'wikilink' || link.kind === 'embed') {
+              if (link.target.startsWith('./') || link.target.startsWith('../')) {
+                if (!targetWasMoved && !sourceMoved && !wouldRepointOrBreak) return null;
+                const nextRel = computeRelativeTarget(
+                  newSourceRel,
+                  expectedNewTarget,
+                  link.target.startsWith('./'),
+                  isMarkdownPath(link.target) || !isMarkdownPath(expectedNewTarget)
+                );
+                return pickSafeWikiTarget(nextRel);
+              }
+              let nextWiki = formatNewWikiTarget(
                 link.target,
                 expectedNewTarget,
                 postStemCounts,
                 postNameCounts,
-                { forceFullPath: true }
+                { forceFullPath: wouldRepointOrBreak && !targetWasMoved }
               );
+              // Verify post-move resolution; if shortest-path would still repoint or be ambiguous, force full path
+              if (resolveLinkTarget(postLookup, { ...link, target: nextWiki }, newSourceRel).resolvedPath !== expectedNewTarget) {
+                nextWiki = formatNewWikiTarget(
+                  link.target,
+                  expectedNewTarget,
+                  postStemCounts,
+                  postNameCounts,
+                  { forceFullPath: true }
+                );
+              }
+              return pickSafeWikiTarget(nextWiki);
             }
-            return pickSafeWikiTarget(nextWiki);
+
+            if (!targetWasMoved && !sourceMoved && !wouldRepointOrBreak) return null;
+
+            // Standard Markdown link / image / reference link definition: recompute relative path
+            const preserveDotSlash = link.target.startsWith('./');
+            const preserveMdExt =
+              isMarkdownPath(link.target) || !isMarkdownPath(expectedNewTarget);
+            const nextRel = computeRelativeTarget(
+              newSourceRel,
+              expectedNewTarget,
+              preserveDotSlash,
+              preserveMdExt
+            );
+            return { target: nextRel };
+          });
+
+          if (changes > 0) {
+            markInAppPath(archiveDir, newSourceRel);
+            await atomicWriteFile(sourceAbs, rewritten, 'utf8', { lastLook: () => holdsNow(sourceAbs, raw) });
+            updatedFiles.push({ path: newSourceRel, count: changes });
           }
-
-          if (!targetWasMoved && !sourceMoved && !wouldRepointOrBreak) return null;
-
-          // Standard Markdown link / image / reference link definition: recompute relative path
-          const preserveDotSlash = link.target.startsWith('./');
-          const preserveMdExt =
-            isMarkdownPath(link.target) || !isMarkdownPath(expectedNewTarget);
-          const nextRel = computeRelativeTarget(
-            newSourceRel,
-            expectedNewTarget,
-            preserveDotSlash,
-            preserveMdExt
-          );
-          return { target: nextRel };
+          if (fileHasUnrepresentableLink) {
+            skippedFiles.push({ path: newSourceRel, reason: 'unrepresentable-wikilink-target' });
+          }
         });
-
-        if (fileHasUnrepresentableLink) {
-          skippedFiles.push({ path: newSourceRel, reason: 'unrepresentable-wikilink-target' });
-        }
-
-        if (changes > 0) {
-          markInAppPath(archiveDir, newSourceRel);
-          await atomicWriteFile(sourceAbs, rewritten, 'utf8');
-          updatedFiles.push({ path: newSourceRel, count: changes });
-        }
       }
     }
 
@@ -1732,24 +1820,26 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       for (const oldCanvasRel of canvasFiles) {
         const newCanvasRel = movedMap.get(oldCanvasRel) || oldCanvasRel;
         const canvasAbs = safeResolve(root, newCanvasRel);
-        let rawBuf;
-        try {
-          rawBuf = await fsp.readFile(canvasAbs);
-        } catch (err) {
-          if (err && err.code === 'ENOENT') continue;
-          throw err;
-        }
-        const decoded = decodeStrictUtf8(rawBuf);
-        if (!decoded.ok) {
-          skippedFiles.push({ path: newCanvasRel, reason: 'non-utf8' });
-          continue;
-        }
-        const { content: rewrittenCanvas, changes: canvasChanges } = rewriteCanvasFileRefs(decoded.text, movedMap);
-        if (canvasChanges > 0) {
-          markInAppPath(archiveDir, newCanvasRel);
-          await atomicWriteFile(canvasAbs, rewrittenCanvas, 'utf8');
-          updatedFiles.push({ path: newCanvasRel, count: canvasChanges });
-        }
+        await inTheFile(newCanvasRel, async () => {
+          let rawBuf;
+          try {
+            rawBuf = await fsp.readFile(canvasAbs);
+          } catch (err) {
+            if (err && err.code === 'ENOENT') return;
+            throw err;
+          }
+          const decoded = decodeStrictUtf8(rawBuf);
+          if (!decoded.ok) {
+            skippedFiles.push({ path: newCanvasRel, reason: 'non-utf8' });
+            return;
+          }
+          const { content: rewrittenCanvas, changes: canvasChanges } = rewriteCanvasFileRefs(decoded.text, movedMap);
+          if (canvasChanges > 0) {
+            markInAppPath(archiveDir, newCanvasRel);
+            await atomicWriteFile(canvasAbs, rewrittenCanvas, 'utf8', { lastLook: () => holdsNow(canvasAbs, decoded.text) });
+            updatedFiles.push({ path: newCanvasRel, count: canvasChanges });
+          }
+        });
       }
     }
 
@@ -1848,9 +1938,11 @@ export async function trashPath(archiveDir, relPath) {
     const trashRelPath = `${trashId}/${baseName}`;
     const destAbs = safeResolve(archiveDir, 'trash', 'notes', trashId, baseName);
     const was = rulesIn(await readPrivacyDoc(archiveDir), normPath, isDir); // another may take its name, and be opened, before it comes back
+    await lookForYours(archiveDir, root); // another program may have written over it a moment ago
 
     markInAppPath(archiveDir, normPath);
     await moveFileOrDirAtomic(srcAbs, destAbs);
+    wentTo(srcAbs);
 
     const entry = {
       id: trashId,
@@ -1858,7 +1950,7 @@ export async function trashPath(archiveDir, relPath) {
       trashRelPath,
       isDir,
       trashedAt: new Date().toISOString(),
-      ...(was.closed || was.items.length ? { rules: was } : {}),
+      rules: was, // also when agents could read it: what is allowed to another of its name is not allowed to it
     };
 
     const entries = await readTrashEntries(archiveDir);
@@ -1876,9 +1968,17 @@ export async function trashPath(archiveDir, relPath) {
   });
 }
 
+/** What is in the trash, the last thrown away first: a note with its first words, a folder with the first of the notes in it. */
 export async function listTrash(archiveDir) {
-  const entries = await readTrashEntries(archiveDir);
-  return { items: [...entries].reverse() };
+  const note = /\.(?:md|markdown|txt)$/i;
+  const items = (await readTrashEntries(archiveDir)).reverse(), at = (e) => path.join(archiveDir, 'trash', 'notes', ...String(e.trashRelPath).split('/'));
+  for (let i = 0; i < items.length; i += 24) {
+    await Promise.all(items.slice(i, i + 24).map(async (e) => {
+      if (e.isDir) e.holds = (await fsp.readdir(at(e)).catch(() => [])).filter((f) => note.test(f)).sort((a, b) => a.localeCompare(b)).slice(0, 8).map((f) => f.replace(note, ''));
+      else if (note.test(e.trashRelPath)) Object.assign(e, await openingOf(at(e), archiveDir));
+    }));
+  }
+  return { items };
 }
 
 /**
@@ -1925,7 +2025,9 @@ export async function restoreTrash(archiveDir, trashId, { targetPath = null } = 
     await closeAsBefore(archiveDir, entry.originalPath, destRel, entry.isDir, entry.rules || null);
 
     markInAppPath(archiveDir, destRel);
-    await moveFileOrDirAtomic(srcAbs, destAbs);
+    await moveFileOrDirAtomic(srcAbs, destAbs, () => {
+      if (isThere(destAbs)) throw httpError(409, `Cannot restore: "${destRel}" already exists.`);
+    });
     // Clean empty wrapper dir `<archive>/trash/notes/<trashId>`
     await fsp.rmdir(safeResolve(archiveDir, 'trash', 'notes', trashId)).catch(() => {});
 
@@ -1935,6 +2037,7 @@ export async function restoreTrash(archiveDir, trashId, { targetPath = null } = 
     if (entry.isDir) {
       await syncNoteIndex(archiveDir, { alreadyQueued: true });
     } else {
+      if (isMarkdownPath(destRel)) await began(archiveDir, destAbs, await fsp.readFile(destAbs, 'utf8').catch(() => null));
       await indexSingleFile(archiveDir, destRel, { reResolveAll: true });
     }
     safeNotifyDataIndex(archiveDir, entry.isDir ? null : [destRel]);
@@ -1957,7 +2060,6 @@ export async function getOutgoingLinks(archiveDir, relPath, { sync = false } = {
 
 export async function resolveLink(archiveDir, rawTarget, fromPath = '', { sync = false } = {}) {
   const { db } = await ensureNoteIndexReady(archiveDir, { force: Boolean(sync) });
-  const lookup = getCachedLookup(archiveDir, db);
   const fromNorm = fromPath ? validateRelPath(fromPath) : '';
 
   const hashIdx = String(rawTarget || '').indexOf('#');
@@ -1968,7 +2070,12 @@ export async function resolveLink(archiveDir, rawTarget, fromPath = '', { sync =
   if (subpath.startsWith('^')) blockId = subpath.slice(1) || null;
   else if (subpath) heading = subpath;
 
-  return resolveLinkTarget(lookup, { target, heading, blockId, external: false }, fromNorm);
+  const look = () => resolveLinkTarget(getCachedLookup(archiveDir, db), { target, heading, blockId, external: false }, fromNorm);
+  const found = look();
+  if (found.resolvedPath) return found;
+  // It may be among the files that were written a moment ago and are not read yet.
+  await ensureNoteIndexReady(archiveDir, { upToDate: true });
+  return look();
 }
 
 /** Every file with its properties, tags and links, for the views of a base. made: also when each was made. */

@@ -23,7 +23,7 @@ export function addEverywhere() {
     { id: 'search', name: 'Search', keys: ['/', 'G', 'Ctrl K'], group: 'Go', run: () => searchFor(true) },
     { id: 'settings', name: 'Settings', keys: ['Ctrl ,'], group: 'Go', run: () => go('#settings') },
     { id: 'export', name: 'Export', keys: ['Ctrl E'], group: 'Everywhere', when: () => state.route?.surface === 'studio' && !!piece(), run: () => go('#export/' + piece()) },
-    { id: 'only-page', name: 'Only the page', keys: ['Alt P'], group: 'Everywhere', when: () => state.route?.surface === 'studio' && !!document.querySelector('.writing-page .cm-content'), run: () => emit('studio:only') },
+    { id: 'only-page', name: 'Only the page', keys: ['Alt P'], group: 'Everywhere', when: () => state.route?.surface === 'studio' && !!document.querySelector('.writing-page:not(.blank-sheet) .cm-content'), run: () => emit('studio:only') },
     { id: 'sources', name: 'Sources', group: 'Everywhere', run: () => go('#sources') },
     { id: 'add-books', name: 'Add books', group: 'Everywhere', run: chooseFiles },
     { id: 'bring-in', name: 'Bring in a draft', group: 'Everywhere', run: () => go('#bring-in') },
@@ -32,7 +32,7 @@ export function addEverywhere() {
     { id: 'proposed', name: 'Proposed notes', group: 'Everywhere', run: () => go('#proposed') },
     { id: 'days', name: 'Earlier days', group: 'Everywhere', run: () => go('#days') },
     { id: 'classics', name: 'Ten classics', group: 'Go', run: () => go('#library/classics') },
-    { id: 'guide', name: 'The guide', keys: ['F1'], group: 'Go', run: guideHere },
+    { id: 'guide', name: 'The guide', also: 'help', keys: ['F1'], group: 'Go', run: guideHere },
     { id: 'back', name: 'Back', keys: ['Alt ←'], group: 'Go', when: () => !!behind(), run: back },
 
     { id: 'ask', name: 'Ask an agent', keys: ['@'], group: 'Everywhere', run: () => openAsk() },
@@ -53,10 +53,9 @@ export const HELD = { key: 'U', name: 'Without the agents’ changes' };
 
 export const PLACE_KEYS = {
   library: [['← → ↑ ↓', 'Choose a book'], ['Page ↑ ↓', 'Letter or year'], ['Enter', 'Open it'], ['E', 'Details']],
-  reader: [['C', 'Contents'], ['F', 'Search'], ['[ ]', 'Chapter'], ['Space ← →', 'Page'], ['J K', 'Sentence'], ['M', 'Mark'], ['N', 'Note'], ['A', 'Ask about the words'], ['W', 'Look up a word'], ['B', 'Bookmark'], ['L', 'Listen'], ['Z', 'A picture, larger'], ['O', 'The printed page of a PDF'], ['Y', 'Type']],
-  studio: [['Alt C', 'Contents'], ['Alt O', 'People'], ['Alt Page ↑ ↓', 'Chapter'], ['Alt ↑ ↓', 'Move the paragraph'], ['Ctrl Enter', 'New chapter here'], ['Ctrl F', 'Find'], ['Ctrl H', 'Replace'], ['Ctrl Alt M', 'Note to yourself'], ['Ctrl Alt F', 'Footnote'], ['Ctrl Alt P', 'Picture'], ['@', 'Cite'], ['Alt S', 'Sources'], ['Alt V', 'Versions'], ['Alt J', 'Days'], ['Alt G', 'Edits'], ['Alt K', 'Ask for work'], ['Alt N', 'Next suggestion'], ['Alt T', 'Take it'], ['Alt L', 'Leave it'], ['Alt Shift T', 'Take all of its kind'], ['Alt W', 'What came beside it'], ['Alt B', 'A book beside it'], ['Alt R', 'Listen'], ['Alt Enter', 'Where a quotation is from'], ['Alt Y', 'Type']],
+  reader: [['C', 'Contents'], ['F', 'Search'], ['[ ]', 'Chapter'], ['Space ← →', 'Page'], ['J K', 'Sentence'], ['Shift J K', 'One more sentence with it'], ['M', 'Mark'], ['N', 'Note'], ['A', 'Ask about the words'], ['W', 'Look up a word'], ['B', 'Bookmark'], ['L', 'Listen'], ['Z', 'A picture, larger'], ['O', 'The printed page of a PDF'], ['Y', 'Type']],
+  studio: [['Alt C', 'Contents'], ['Alt O', 'People'], ['Alt Page ↑ ↓', 'Chapter'], ['Alt ↑ ↓', 'Move the paragraph'], ['Ctrl Enter', 'New chapter here'], ['Ctrl F', 'Find'], ['Ctrl H', 'Replace'], ['Alt Delete', 'Keep one place as it is'], ['Ctrl Alt M', 'Note to yourself'], ['Ctrl Alt F', 'Footnote'], ['Ctrl Alt P', 'Picture'], ['Alt Z', 'A picture, larger'], ['@', 'Cite'], ['Alt S', 'Sources'], ['Alt V', 'Versions'], ['Alt J', 'Days'], ['Alt G', 'Edits'], ['Alt K', 'Ask for work'], ['Alt N', 'Next suggestion'], ['Alt T', 'Take it'], ['Alt L', 'Leave it'], ['Alt Shift T', 'Take all of its kind'], ['Alt W', 'What came beside it'], ['Alt B', 'A book beside it'], ['Alt R', 'Listen'], ['Alt Enter', 'Where a quotation is from'], ['Alt Y', 'Type']],
   'human-memory': [['F', 'Find'], ['N', 'New note'], ['Alt K', 'Ask for work'], ['[ ]', 'Note'], ['Alt ↑ ↓', 'Move a section'], ['F2', 'The signs of a table']],
-  'agent-memory': [['[ ]', 'Agent'], ['← →', 'Claim'], ['K', 'That is right'], ['C', 'Not so'], ['X', 'Forget it']],
   discovery: [['[ ]', 'Discovery'], ['K', 'Keep'], ['C', 'Contest'], ['X', 'Dismiss']],
   errands: [['[ ]', 'Claim'], ['← →', 'Passage'], ['K', 'Take it'], ['X', 'Leave it']],
   proposed: [['[ ]', 'Note'], ['K', 'Take it'], ['X', 'Leave it']],

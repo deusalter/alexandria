@@ -5,12 +5,12 @@ import fs from 'node:fs/promises';
 import { atomicWriteJson, moveToTrash, safeResolve } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
 import { getDraft } from '../manuscripts/draft.mjs';
-import { assertManuscriptId, formatChapterId, manuscriptDir, manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
+import { assertManuscriptId, formatChapterId, formatChapterKey, manuscriptDir, manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
 import { filterOutboundItems } from '../memory/privacy.mjs';
 import { listNotes, validateRelPath } from '../notes/store.mjs';
 import { castFor } from '../people/index.mjs';
 import { keyOf } from '../people/cast.mjs';
-import { plain, takesOut } from './hand.mjs';
+import { cutBy, plain, takesOut } from './hand.mjs';
 import { closed, struck } from '../../ui/desk/withheld.js';
 
 const filePath = (archiveDir, id) => safeResolve(manuscriptDir(archiveDir, id), 'belongs.json');
@@ -64,6 +64,25 @@ export async function novelOfNote(archiveDir, path) {
   return its.length && !(its[1] && deep(its[1]) === deep(its[0])) ? { novel: its[0] } : { among: (its.length ? its : all).map(({ id, title }) => ({ id, title })) };
 }
 
+// ---- who is meant ----
+const wordsOf = (s) => keyOf(s).split(/\s+/).filter(Boolean), alike = (a, b) => { const x = wordsOf(a), y = wordsOf(b); return x.length && y.length && (x.every((w) => y.includes(w)) || y.every((w) => x.includes(w))); };
+const at = (s, text) => { const l = []; for (let i = text.indexOf(s); i >= 0; i = text.indexOf(s, i + 1)) if (!/[\p{L}\p{N}]/u.test((text[i - 1] || '') + (text[i + s.length] || ''))) l.push(i); return l; }, daily = (word, texts) => [...texts.values()].some((t) => whole(word.toLowerCase(), t));
+const LITTLE = /^(?:of|the|and|de|del|della|der|den|di|da|du|la|le|van|von|zu|al|el|bin|ibn|y)$/, isName = (s) => s.split(/\s+/).every((w) => /^\p{Lu}/u.test(w) || LITTLE.test(w));
+/** Somebody or a place in the draft by this name, and by the parts of it that are nobody else's and no word of every day: Ines Quarrie is there as Ines too. texts: Map(n -> text). */
+export function lineOf(cast, called, texts = null) {
+  if (!called) return null; const is = cast.lines.find((l) => [l.name, ...l.also].some((s) => keyOf(s) === keyOf(called))), line = is || cast.lines.find((l) => alike(l.name, called)) || null; if (is || !texts) return line;
+  const others = new Set(cast.lines.filter((l) => l !== line).flatMap((l) => [l.name, ...l.also].flatMap(partsOf))), parts = partsOf(called).filter((w) => !others.has(w) && !daily(w, texts)), places = {}; if (!parts.length) return line;
+  for (const [n, text] of texts) { const l = [...(line?.at[n] || []), ...parts.flatMap((w) => at(w, text))].sort((a, b) => a - b).filter((x, i, all) => !i || x - all[i - 1] > called.length); if (l.length) places[n] = l; }
+  return Object.keys(places).length ? { kind: 'people', ...line, name: called, also: [...new Set([line?.name, ...(line?.also || []), ...parts])].filter(Boolean), at: places } : line;
+}
+/** Whom one name in the text means, by the name of their page: that one, or the only one it is a part of. Without pages, the only one in the draft. */
+function nameFor(said, { cast, notes: all, texts }) {
+  const notes = all.filter((n) => n.open);      // the name of a page that no agent may read goes to none
+  const word = said.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '').replace(/[’']s$/, ''), own = word && notes.find((n) => [n.title, ...n.also].some((s) => keyOf(s) === keyOf(word))); if (own) return own.title; if (partsOf(word)[0] !== word) return null;
+  for (const names of [notes.map((n) => [n.title, ...n.also].filter(isName)), cast.lines.filter((l) => l.kind !== 'threads').map((l) => [l.name, ...l.also])]) { const its = names.filter((l) => l.flatMap(partsOf).includes(word)); if (its.length) return its.length === 1 && !daily(word, texts) ? its[0][0] : null; }
+  return null;
+}
+
 /**
  * What an agent may work on in this novel, and where what you pointed at is found in it.
  * about: { n } a chapter, { n, part: { words, before, after, at } } words in it, { path } a note, { name } somebody or a place.
@@ -74,15 +93,14 @@ export async function reachOf(archiveDir, novel, about) {
   const open = new Set(allowed.map((x) => x.ref)), chapters = draft.manuscript.chapters.map((c) => ({ n: c.n, ref: formatChapterId(novel.id, c.n), title: c.title || '', summary: c.summary || '', words: c.words, open: open.has(formatChapterId(novel.id, c.n)) }));
   const its = notes.filter((n) => inFolders(n.path, novel.folders)).map((n) => ({ path: n.path, title: n.title || nameOf(n.path).replace(/\.md$/i, ''), also: n.aliases || [], words: n.words, open: n.allowAgents }));
   const page = about.path && its.find((n) => n.path.toLowerCase() === about.path.toLowerCase()), called = about.name || page?.title || '';
-  const words = (s) => keyOf(s).split(/\s+/).filter(Boolean), alike = (a, b) => { const x = words(a), y = words(b); return x.length && y.length && (x.every((w) => y.includes(w)) || y.every((w) => x.includes(w))); };
-  const line = called && (cast.lines.find((l) => [l.name, ...l.also].some((s) => keyOf(s) === keyOf(called))) || cast.lines.find((l) => alike(l.name, called)));
+  const texts = new Map(draft.manuscript.chapters.map((c) => [c.n, plain(draft.texts[formatChapterKey(c.n)]?.text || '')])), line = lineOf(cast, called, texts);
   const own = page || (called && (its.find((n) => [n.title, ...n.also].some((s) => keyOf(s) === keyOf(called))) || its.find((n) => alike(n.title, called)))) || null;
   const thread = threadOf(cast, line, about);
   const where = line ? Object.keys(line.at).map(Number).sort((a, b) => a - b).filter((n) => chapters.some((c) => c.n === n && c.open)) : [];
-  return { draft, cast, thread, much: (n) => line?.at[n]?.length || 0, chapters, notes: its, name: line?.name || about.name || null, names: [about.name, line?.name, ...(line?.also || []), ...(called && own ? [own.title, ...own.also] : [])].filter(Boolean), page: own?.open ? own.path : null, where: about.n && !where.includes(about.n) ? [about.n, ...where] : where };
+  return { draft, cast, texts, thread, much: (n) => line?.at[n]?.length || 0, chapters, notes: its, name: line?.name || about.name || null, names: [about.name, line?.name, ...(line?.also || []), ...(called && own ? [own.title, ...own.also] : [])].filter(Boolean), page: own?.open ? own.path : null, where: about.n && !where.includes(about.n) ? [about.n, ...where] : where };
 }
 
-/** The notes that name them, the one that does it most first; their own page is not among them. A note to yourself in one is not looked at. */
+/** The notes that name them, the one that does it most first; their own page is not among them. What you wrote to yourself in one is not looked at. */
 export async function namingThem(archiveDir, reach, most = 12) {
   const others = new Set((reach.cast.lines || []).map((l) => [l.name, ...l.also]).filter((l) => !l.some((n) => reach.names.includes(n))).flatMap((l) => l.flatMap(partsOf))), forms = [...new Set(reach.names.flatMap((n) => [n, ...partsOf(n).filter((w) => !others.has(w))]))]; if (!forms.length) return [];
   const got = await Promise.all(reach.notes.filter((n) => n.open && n.path !== reach.page).map(async (n) => { const text = closed(struck(plain(await fs.readFile(safeResolve(archiveDir, 'memory', 'notes', ...n.path.split('/')), 'utf8').catch(() => '')))); return [n.path, Math.max(...forms.map((s) => times(s, text)))]; }));
@@ -90,21 +108,22 @@ export async function namingThem(archiveDir, reach, most = 12) {
 }
 
 // ---- what goes further than you asked ----
-const CUTS = /\b(?:cut|cuts|cutting|trim|shorten|shorter|remove|delete|strike|condense|tighten|drop|leave out|take out|less|fewer|kürz\p{L}*|streich\p{L}*|entfern\p{L}*|lösch\p{L}*|straff\p{L}*|weniger|weglass\p{L}*|coup\p{L}*|raccourci\p{L}*|supprim\p{L}*|enlev\p{L}*|acort\p{L}*|recort\p{L}*|quit\p{L}*|elimin\p{L}*)(?![\p{L}])/iu;
+const CUTS = /(?<!\p{L})(?:cut|cuts|cutting|trim|shorten|shorter|remove|delete|strike|condense|tighten|leave out|take out|fewer words|less text|kürz\p{L}*|streich\p{L}*|entfern\p{L}*|lösch\p{L}*|straff\p{L}*|weglass\p{L}*|coupe[rsz]?|raccourci\p{L}*|supprim\p{L}*|enlev\p{L}*|acort\p{L}*|recort\p{L}*|quita\p{L}*|elimin\p{L}*)(?!\p{L})/iu;
 const times = (s, text) => { let n = 0; for (let i = text.indexOf(s); i >= 0; i = text.indexOf(s, i + s.length)) if (!/[\p{L}\p{N}]/u.test((text[i - 1] || '') + (text[i + s.length] || ''))) n++; return n; }, whole = (s, text) => { for (let i = text.indexOf(s); i >= 0; i = text.indexOf(s, i + 1)) if (!/[\p{L}\p{N}]/u.test((text[i - 1] || '') + (text[i + s.length] || ''))) return true; return false; };
 const partsOf = (n) => n.split(/\s+/).filter((w) => w.length > 2 && w !== 'The' && /^\p{Lu}/u.test(w)), spoken = (names, text, shared = null) => names.some((n) => [n, ...partsOf(n).filter((w) => !shared?.has(w))].some((s) => whole(s, text)));
 /**
  * Marks the changes (with their n or path) that go further than what you asked, so that they stand by themselves: 'more' is one the
  * agent only proposes, or one after which the story is otherwise for somebody whom you neither pointed at nor named. 'out' takes more
- * than a sentence out of your text, whatever the agent says of it; not in the words you pointed at yourself. When you did not ask for
- * anything to be cut, that is only a proposal, and says so with `cuts`. When you pointed at a
+ * than a sentence out of your text, whatever the agent says of it, in one change or in several in that text; not in the words you pointed at yourself.
+ * When you did not ask for anything to be cut, that is only a proposal, and says so with `cuts`. When you pointed at a
  * chapter, words in it or a page, one that stands elsewhere has the name of that: 'chapter', 'words', 'page'.
  */
 export function markBeyond({ ask, about }, reach, changes, besideWords) {
   const all = (reach.cast.lines || []).map((l) => [l.name, ...l.also]), asked = [...reach.names, ...all.flatMap((l) => (spoken(l, ask) ? l : []))], far = [];
   const shared = new Set(all.filter((l) => !l.some((n) => asked.includes(n))).flatMap((l) => l.flatMap(partsOf))), whom = (s) => /^([^:.!?]{1,80}):\s/.exec(s)?.[1] || s;       // a surname two have is neither's alone
   const from = reach.name ? null : about.part ? 'words' : about.n ? 'chapter' : about.path ? 'page' : null, there = (c) => (about.n ? c.n === about.n && (!about.part || besideWords(c)) : c.path === about.path);
-  for (const c of changes) if (c.proposed) c.beyond = 'more'; else if (takesOut(c.asked.words, c.asked.instead) && !(from === 'words' && there(c))) { if (CUTS.test(ask)) c.beyond = 'out'; else Object.assign(c, { beyond: 'more', proposed: true, cuts: true }); } else if (reach.name && c.story && !spoken(asked, whom(c.story), shared)) c.beyond = 'more'; else if (from && !there(c)) far.push(c);
+  for (const l of Map.groupBy(changes.filter((c) => !c.proposed && !(from === 'words' && there(c))), (c) => c.ref).values()) { const cuts = l.map((c) => [c, cutBy(c.asked.words, c.asked.instead)]).filter(([, x]) => x.words); if (takesOut(cuts.map(([, x]) => x))) for (const [c] of cuts) Object.assign(c, CUTS.test(ask) ? { beyond: 'out' } : { beyond: 'more', proposed: true, cuts: true }); }
+  for (const c of changes) if (c.beyond) continue; else if (c.proposed) c.beyond = 'more'; else if (reach.name && c.story && !spoken(asked, whom(c.story), shared)) c.beyond = 'more'; else if (from && !there(c)) far.push(c);
   if (from && changes.some(there)) for (const c of far) c.beyond = from;       // when all of it stands elsewhere, that is what you asked for
 }
 
@@ -123,9 +142,10 @@ export function threadOf(cast, line, about) {
 }
 
 /** What you may have meant, the likeliest first: [{ kind: name | words | chapter | note | novel, title, about }]. near: the paragraph you are in. */
-export function couldBe({ cast, chapters }, novel, about, near = '') {
-  const said = about.part?.words.trim() || '', named = (l, text) => [l.name, ...l.also].some((s) => { const i = text.indexOf(s); return i >= 0 && !/[\p{L}\p{N}]/u.test((text[i - 1] || '') + (text[i + s.length] || '')); }), is = (l, text) => [l.name, ...l.also].some((s) => keyOf(s) === keyOf(text)), exact = cast.lines.filter((l) => is(l, said)), page = about.path?.split('/').at(-1).replace(/\.md$/i, '');
-  const much = (l) => Object.values(l.at).reduce((n, x) => n + x.length, 0), people = (text) => cast.lines.filter((l) => l.kind !== 'threads' && !exact.includes(l) && !(page && is(l, page)) && text && named(l, text)).sort((a, b) => much(b) - much(a)), names = [...exact, ...new Set([...people(said), ...people(near)])].slice(0, 4).map((l) => ({ kind: 'name', title: l.name, about: { ...about, name: l.name } }));
+export function couldBe(reach, novel, about, near = '') {
+  const { cast, chapters } = reach;
+  const said = about.part?.words.trim() || '', named = (l, text) => [l.name, ...l.also].some((s) => { const i = text.indexOf(s); return i >= 0 && !/[\p{L}\p{N}]/u.test((text[i - 1] || '') + (text[i + s.length] || '')); }), is = (l, text) => [l.name, ...l.also].some((s) => keyOf(s) === keyOf(text)), meant = said && nameFor(said, reach), exact = meant ? [{ name: meant }] : cast.lines.filter((l) => is(l, said)), page = about.path?.split('/').at(-1).replace(/\.md$/i, '');
+  const much = (l) => Object.values(l.at).reduce((n, x) => n + x.length, 0), people = (text) => cast.lines.filter((l) => l.kind !== 'threads' && !(page && is(l, page)) && text && named(l, text)).sort((a, b) => much(b) - much(a)).map((l) => nameFor(l.name, reach) || l.name), names = [...new Set([...exact.map((l) => l.name), ...people(said), ...people(near)])].slice(0, 4).map((name) => ({ kind: 'name', title: name, about: { ...about, name } }));
   const { name: _, ...bare } = about, words = about.part && !exact.length ? [{ kind: 'words', title: short(said, 60), about: bare }] : [], c = chapters.find((x) => x.n === about.n), chapter = c ? [{ kind: 'chapter', title: c.title || `Chapter ${chapters.indexOf(c) + 1}`, about: { n: c.n } }] : page ? [{ kind: 'note', title: page, about: { path: about.path } }] : [];
   return [...(exact.length ? names : [...words, ...(words.length ? names : [])]), ...chapter, ...(exact.length || words.length ? [] : names), { kind: 'novel', title: novel.title, about: {} }];
 }
