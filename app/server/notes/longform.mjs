@@ -20,9 +20,9 @@ export function longformOf(relPath, data) {
   return { index: relPath, folder, title: title || null, order: names.map((name) => `${folder ? `${folder}/` : ''}${name}.md`) };
 }
 
-/** Two indexes for one folder, as one for each part, are read one after the other: one for each folder. */
+/** One for each folder. Two of the same novel, as one for each part, are read one after the other; of two novels the first counts. */
 export function byFolder(longforms) {
-  return [...Map.groupBy(longforms, (x) => x.folder).values()].map((all) => ({ ...all[0], order: [...new Set(all.flatMap((x) => x.order))] }));
+  return [...Map.groupBy(longforms, (x) => x.folder).values()].map((all) => ({ ...all[0], order: [...new Set(all.filter((x) => x.title === all[0].title).flatMap((x) => x.order))] }));
 }
 
 /** Which of the notes of this novel are not in it: the index, and what its list does not name. None when nothing would be left. */
