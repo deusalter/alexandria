@@ -4,8 +4,7 @@ import { AGENTS, agentName } from '../archive.js';
 import { commandOf, heldKey, keyName, keyed } from '../commands.js';
 import { h, md } from '../dom.js';
 import { hand } from '../hand.js';
-import { announce } from '../pieces.js';
-import { whyNow } from '../why-now.js';
+import { announce, whyNow } from '../pieces.js';
 
 const plain = by => agentName(by).replace(/ Code$/, '');
 /** The turns of a conversation as questions, each with its answers. */
