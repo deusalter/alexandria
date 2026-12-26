@@ -272,7 +272,7 @@ html[data-theme] .reading-host .selbar button { min-height: calc(32 * var(--u, 1
 .lw-ex, .lw-also, .lw-line, .lw-quote { display: block; } .lw-ex, .lw-quote { font-style: italic; color: var(--ink-soft); } .lw-quote { padding-inline-start: 1em; } .lw-also { color: var(--ink-soft); }
 .lw-foot { display: flex; align-items: baseline; gap: var(--s-3); } .lw-src { margin-inline-start: auto; text-align: end; text-wrap: balance; font-family: var(--f-label); font-size: var(--t-1); line-height: 1.5; color: var(--ink-soft); }
 .word-panel .word { font-size: var(--t-2); } .lw-all, .lw-yours { margin: var(--s-2) var(--s-4) 0 calc(var(--edge, 52px) - var(--s-2)); }
-.lw-elsewhere { margin: var(--s-3) 0 0; font-weight: 400; border-top: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); }
+.lw-elsewhere { margin: var(--s-3) 0 0; font-weight: 400; border-top: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); } .lw-far:first-child > .lw-elsewhere { margin: 0; padding-top: var(--s-2); border-top: 0; }
 button.pp-row { display: block; width: 100%; text-align: start; color: inherit; } .lw-where { display: block; margin-top: 2px; font-style: italic; font-size: var(--t-1); color: var(--ink-soft); }
 
 /* A book that came as a PDF: where each printed page begins, and that page as it was, a second leaf beside the words. */
@@ -302,7 +302,7 @@ html[data-theme] .scan .text-title { font-size: calc(var(--t-5) * .84); line-hei
 .scan .scanned button[aria-current] { color: var(--ink); text-decoration: underline 2px var(--accent); text-underline-offset: 7px; }
 
 /* The setting of the type, on one line. */
-.type-line { position: absolute; z-index: 23; left: 50%; transform: translateX(-50%); bottom: calc(48 * var(--u, 1px)); display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: var(--s-1) var(--s-5); max-width: calc(100% - 2 * var(--s-3)); width: max-content; padding: var(--s-2) var(--s-4); background: var(--leaf); color: var(--ink); border: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); font-family: var(--f-label); font-size: var(--t-2); }
+.type-line { position: absolute; z-index: 23; left: 50%; transform: translateX(-50%); bottom: calc(48 * var(--u, 1px)); display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: var(--s-1) var(--s-5); max-width: calc(100% - 2 * var(--s-3)); max-height: calc(100% - 48 * var(--u, 1px)); box-sizing: border-box; overflow: hidden auto; scrollbar-width: thin; width: max-content; padding: var(--s-2) var(--s-4); background: var(--leaf); color: var(--ink); border: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); font-family: var(--f-label); font-size: var(--t-2); }
 .type-line button { min-height: var(--control-h, 36px); min-width: calc(30 * var(--u, 1px)); padding: 0 var(--s-2); font: inherit; font-size-adjust: inherit; } .type-line button:hover:not(:disabled) { background: var(--wash-1); } .type-line button:disabled { color: var(--ink-soft); opacity: .5; cursor: default; }
 .dial { display: flex; align-items: center; white-space: nowrap; } .dial-n { margin-inline-end: var(--s-1); color: var(--ink-soft); } .dial-v { min-width: 2.2em; text-align: center; font-variant-numeric: lining-nums tabular-nums; }
 .picks { display: flex; } .type-line [aria-checked=true], .type-line [aria-pressed=true] { background: var(--wash-2); box-shadow: inset 0 -2px 0 var(--accent); }

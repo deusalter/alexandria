@@ -5,8 +5,8 @@ import {
   atomicWriteJson,
   copyToTrash,
   readJsonIfExists,
-  renameLetters,
   renameWithRetry,
+  renameLetters,
   safeResolve,
   todayIso,
 } from '../fs-atomic.mjs';

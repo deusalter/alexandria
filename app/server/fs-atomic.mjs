@@ -422,6 +422,7 @@ export async function renameWithRetry(srcPath, dstPath, opts = {}) {
       ? opts.retryBaseMs
       : DEFAULT_RETRY_BASE_MS;
   const beforeRename = typeof opts?.beforeRename === 'function' ? opts.beforeRename : null;
+  const lastLook = typeof opts?.lastLook === 'function' ? opts.lastLook : null; // as in atomicWriteFile
 
   wrote(srcPath, dstPath);
   let moved = false;
@@ -432,7 +433,9 @@ export async function renameWithRetry(srcPath, dstPath, opts = {}) {
         if (beforeRename) {
           await beforeRename({ attempt, srcPath, dstPath });
         }
-        await ops.rename(srcPath, dstPath);
+        if (lastLook) lastLook();
+        if (lastLook && ops.rename === DEFAULT_FS_OPS.rename) renameSync(srcPath, dstPath);
+        else await ops.rename(srcPath, dstPath);
         moved = true;
         lastErr = null;
         break;
@@ -473,22 +476,32 @@ export async function statHere(filePath) {
   return names.some((name) => name.normalize('NFC') === own) ? fs.lstat(filePath).catch(() => null) : null;
 }
 
+/** What has the name `dstPath` at this moment, unless it is `srcPath` itself, which Windows and macOS find under other letters too. */
+export function otherAt(srcPath, dstPath) {
+  const [own, there] = [srcPath, dstPath].map((p) => lstatSync(p, { bigint: true, throwIfNoEntry: false }));
+  if (!there || !own) return there || null;
+  const same = own.ino || there.ino
+    ? own.ino === there.ino && own.dev === there.dev
+    : ['win32', 'darwin'].includes(process.platform) && srcPath.toLowerCase() === dstPath.toLowerCase();
+  return same ? null : there;
+}
+
 /**
  * Give a file or a folder the same name in other letters, at one go: the app may stop at any moment, and nobody would find
- * it under a name between the two. Only where the disk keeps the old letters all the same does it go by such a name.
+ * it under a name between the two. Only where the disk keeps the old letters all the same does it go by such a name, and
+ * when that fails halfway it gets its old one back. `free` throws when another has the name.
  */
-export async function renameLetters(srcPath, dstPath) {
-  if ((await fs.lstat(dstPath).catch(() => null)) && !(await areSameFile(srcPath, dstPath))) {
-    throw Object.assign(new Error(`There is already a file called ${path.basename(dstPath)}.`), { statusCode: 409 });
-  }
-  await renameWithRetry(srcPath, dstPath);
+export async function renameLetters(srcPath, dstPath, free = () => {
+  if (otherAt(srcPath, dstPath)) throw Object.assign(new Error(`There is already a file called ${path.basename(dstPath)}.`), { statusCode: 409 });
+}) {
+  await renameWithRetry(srcPath, dstPath, { lastLook: free });
   if (await statHere(dstPath)) return;
   const between = path.join(path.dirname(srcPath), `.rename-${crypto.randomBytes(6).toString('hex')}.tmp`);
   await renameWithRetry(srcPath, between);
   try {
-    await renameWithRetry(between, dstPath);
+    await renameWithRetry(between, dstPath, { lastLook: () => { if (isThere(dstPath)) free(); } });
   } catch (err) {
-    await renameWithRetry(between, srcPath); // or nobody would see it any more
+    await renameWithRetry(between, srcPath, { maxRenameAttempts: 20 }).catch(() => {}); // or nobody would see it any more
     throw err;
   }
 }

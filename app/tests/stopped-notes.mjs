@@ -8,8 +8,9 @@ import path from 'node:path';
 
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { startServer } from '../server/index.mjs';
+import { namesOfNote } from '../server/history/renamed.mjs';
 import { withArchiveLock } from '../server/memory/lock.mjs';
-import { closeAllNoteIndexes } from '../server/notes/index-db.mjs';
+import { closeAllNoteIndexes, closeNoteIndex } from '../server/notes/index-db.mjs';
 import { isNoteAllowedForAgents, setFolderAgentAccess } from '../server/notes/privacy.mjs';
 import { listTrash, moveNoteOrFolder, restoreTrash, trashPath } from '../server/notes/store.mjs';
 import { everyStep } from './helpers/every-step.mjs';
@@ -64,9 +65,9 @@ try {
     const after = changed((rel) => rel.replace('Quay', 'Harbour'), (text) => text.replace('[[Quay]]', '[[Harbour]]').replace('"Quay.md"', '"Harbour.md"'));
     const steps = await everyStep({ seed, call: store('moveNoteOrFolder', 'Quay.md', 'Harbour.md'), look: (dir) => started(dir, async () => {
       await oneOf(dir, NOTES, after);
-      const renamed = path.join(dir, 'history', 'renamed'), [file] = await fs.readdir(renamed).catch(() => []);
-      const told = file ? (await fs.readFile(path.join(renamed, file), 'utf8')).trim().split('\n') : [];
-      assert.equal(new Set(told).size, 'Harbour.md' in await notesIn(dir) ? 1 : 0, 'its earlier days go with it');
+      // Its earlier days are under the name it had, and that is known once.
+      const names = await namesOfNote(dir, 'memory/notes/Harbour.md', async () => true);
+      if ('Harbour.md' in await notesIn(dir)) assert.deepEqual(names?.map((n) => n.name), ['memory/notes/Harbour.md', 'memory/notes/Quay.md']);
     }) });
     assert.ok(steps > 8, String(steps));
   });
@@ -95,7 +96,7 @@ try {
         if (!here) await restoreTrash(dir, items[0].id);
         assert.deepEqual(await notesIn(dir), NOTES);
         assert.deepEqual((await listTrash(dir)).items, []);
-        closeAllNoteIndexes();
+        closeNoteIndex(dir); // its own only: others are being looked at
       } });
     });
     await check(`a ${what} that comes back from the trash is not in both`, async () => {
@@ -134,6 +135,25 @@ try {
       assert.equal(await fs.readFile(at(dir, 'Index.md'), 'utf8'), 'Written since, in another program.\n');
       assert.match(await fs.readFile(at(dir, 'Letters/Mother.md'), 'utf8'), /\[\[Harbour\]\]/);
     });
+  });
+
+  await check('nor is one that is written in while a move is ended later', async () => {
+    const dir = path.join(tmp, 'meanwhile');
+    await fs.cp(seed, dir, { recursive: true });
+    await fs.rename(at(dir, 'Quay.md'), at(dir, 'Harbour.md'));
+    const { beginMove, finishMove } = await import('../server/notes/half-moved.mjs');
+    const { contentRevision, resetAtomicFsHooks, setAtomicFsHooks } = await import('../server/fs-atomic.mjs');
+    await beginMove(dir, { from: 'Quay.md', to: 'Harbour.md', isDir: false, writes: [{ path: 'Index.md', was: contentRevision(NOTES['Index.md']), text: 'See [[Harbour]].\n' }] });
+    let met = false;
+    setAtomicFsHooks({ sync: async (fh) => {
+      await fh.sync();
+      if (met || !(await fs.readdir(at(dir, '.'))).some((n) => n.startsWith('.Index.md.'))) return;
+      met = true;
+      await fs.writeFile(at(dir, 'Index.md'), 'Theirs, a moment later.\n');
+    } });
+    await finishMove(dir).finally(resetAtomicFsHooks);
+    assert.ok(met, 'they never met');
+    assert.equal(await fs.readFile(at(dir, 'Index.md'), 'utf8'), 'Theirs, a moment later.\n');
   });
 
   await check('what a stopped app was doing with the rules does not hold up the next one', async () => {

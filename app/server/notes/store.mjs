@@ -3,7 +3,6 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {
-  areSameFile,
   safeResolve,
   todayIso,
   ensureDir,
@@ -16,6 +15,7 @@ import {
   bytesNow,
   isThere,
   holdsNow,
+  otherAt,
   untilKept,
 } from '../fs-atomic.mjs';
 import { parseMarkdown, rewriteLinksInMarkdown } from './markdown.mjs';
@@ -54,7 +54,7 @@ import {
   closeAsBefore,
   rulesIn,
 } from './privacy.mjs';
-import { beginMove, endMove, finishMove, keepDays } from './half-moved.mjs';
+import { beginMove, endMove, finishMove, nameChanged } from './half-moved.mjs';
 import { movedInApp } from './moved-outside.mjs';
 import { openingOf } from './opening.mjs';
 
@@ -1546,8 +1546,8 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
 
     const free = () => {
       // Where capitals make another name (Linux), the one that is there may be another note.
-      const destStat = fs.lstatSync(destAbs, { throwIfNoEntry: false }), own = isCaseOnlyRename && destStat && fs.lstatSync(srcAbs, { throwIfNoEntry: false });
-      if (!destStat || (own && destStat.ino === own.ino && destStat.dev === own.dev)) return;
+      const destStat = isCaseOnlyRename ? otherAt(srcAbs, destAbs) : fs.lstatSync(destAbs, { throwIfNoEntry: false });
+      if (!destStat) return;
       const there = path.posix.basename(toPath), at = path.posix.basename(path.posix.dirname(toPath));
       const called = destStat.isDirectory() ? there : there.replace(/\.(?:md|markdown|txt)$/i, '');
       const what = destStat.isDirectory() ? 'folder' : called !== there ? 'note' : 'file';
@@ -1753,14 +1753,14 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
         return { target: nextRel };
       });
 
-      return { path: newSourceRel, was: contentRevision(rawBuf), text: rewritten, changes, ...(fileHasUnrepresentableLink && { skipped: 'unrepresentable-wikilink-target' }) };
+      return { path: newSourceRel, was: contentRevision(rawBuf), text: changes > 0 ? rewritten : null, changes, ...(fileHasUnrepresentableLink && { skipped: 'unrepresentable-wikilink-target' }) };
     };
     const boardOf = (oldCanvasRel, rawBuf) => {
       const newCanvasRel = movedMap.get(oldCanvasRel) || oldCanvasRel;
       const decoded = decodeStrictUtf8(rawBuf);
       if (!decoded.ok) return { path: newCanvasRel, skipped: 'non-utf8' };
       const { content, changes } = rewriteCanvasFileRefs(decoded.text, movedMap);
-      return { path: newCanvasRel, was: contentRevision(rawBuf), text: content, changes };
+      return { path: newCanvasRel, was: contentRevision(rawBuf), text: changes > 0 ? content : null, changes };
     };
     const readIfThere = (rel) => fsp.readFile(safeResolve(root, rel)).catch((err) => { if (err.code === 'ENOENT') return null; throw err; });
     const pages = [];
@@ -1768,18 +1768,21 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       for (const rel of rels) {
         const rawBuf = await readIfThere(rel);
         const page = rawBuf && work(rel, rawBuf);
-        if (page && (page.changes > 0 || page.skipped)) pages.push({ ...page, rel, work });
+        if (page) pages.push({ ...page, rel, work });
       }
     }
-    const plan = await beginMove(archiveDir, { from: fromPath, to: toPath, isDir, writes: pages.filter((p) => p.changes > 0).map(({ path: at, was, text }) => ({ path: at, was, text })) });
+    const at = await beginMove(archiveDir, { from: fromPath, to: toPath, isDir, writes: pages.filter((p) => p.changes > 0).map((p) => ({ path: p.path, was: p.was, text: p.text })) });
 
-    // Perform the filesystem move (for case-only rename on case-insensitive FS, use temp hop)
+    const moveIt = async (src, dest, look) => {
+      if (!isCaseOnlyRename) return moveFileOrDirAtomic(src, dest, look);
+      await ensureDir(path.dirname(dest));
+      return renameLetters(src, dest, look).catch((err) => { throw err?.code === 'ENOENT' ? httpError(404, 'It is not here any more.') : err; });
+    };
     markInAppPath(archiveDir, fromPath);
     markInAppPath(archiveDir, toPath);
-    await movedInApp(archiveDir, fromPath, toPath, isDir);
+    const rulesMoved = await movedInApp(archiveDir, fromPath, toPath, isDir);
     try {
-      if (isCaseOnlyRename) await renameLetters(srcAbs, destAbs);
-      else await moveFileOrDirAtomic(srcAbs, destAbs, free);
+      await moveIt(srcAbs, destAbs, free);
     } catch (err) {
       await endMove(archiveDir);
       throw err;
@@ -1791,29 +1794,33 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     const rulesAlong = () => updatePrivacyForMove(archiveDir, fromPath, toPath, isDir);
     try {
       await rulesAlong().catch(rulesAlong);
+      await rulesMoved();
     } catch (err) {
-      await (isCaseOnlyRename ? renameLetters : moveFileOrDirAtomic)(destAbs, srcAbs);
-      wentTo(destAbs, srcAbs);
-      await endMove(archiveDir);
+      const back = () => { if (otherAt(destAbs, srcAbs)) throw httpError(409, 'Another program took its place.'); };
+      // When it cannot go back, what is written down stays, and the rules follow it later.
+      if (await moveIt(destAbs, srcAbs, back).then(() => true, () => false)) {
+        wentTo(destAbs, srcAbs);
+        await endMove(archiveDir);
+      }
       throw err;
     }
-
-    await keepDays(archiveDir, plan);
+    // Its earlier days are under the name it had. Without this line they are still in the copies, so the move stands.
+    await nameChanged(archiveDir, { from: fromPath, to: toPath, at }).catch(() => {});
 
     const updatedFiles = [];
     const skippedFiles = [];
     for (const planned of pages) {
-      // Another program may write in a file while its links are changed: then they are changed in what it wrote. One that is
-      // written in again and again keeps its links, for the move itself is done.
+      const file = safeResolve(root, planned.path);
+      // Another program may write in it meanwhile: then its links are changed in what that one wrote. One that is written
+      // in again and again keeps its links, for the move itself is done.
       try {
         await untilKept(async () => {
           const rawBuf = await readIfThere(planned.path);
           if (!rawBuf) return;
           const page = planned.was === contentRevision(rawBuf) ? planned : planned.work(planned.rel, rawBuf);
           if (page.changes > 0) {
-            const abs = safeResolve(root, page.path);
             markInAppPath(archiveDir, page.path);
-            await atomicWriteFile(abs, page.text, 'utf8', { lastLook: () => holdsNow(abs, rawBuf.toString('utf8')) });
+            await atomicWriteFile(file, page.text, 'utf8', { lastLook: () => holdsNow(file, rawBuf.toString('utf8')) });
             updatedFiles.push({ path: page.path, count: page.changes });
           }
           if (page.skipped) skippedFiles.push({ path: page.path, reason: page.skipped });
@@ -1957,10 +1964,11 @@ export async function trashPath(archiveDir, relPath) {
 
 /** What is in the trash, the last thrown away first: a note with its first words, a folder with the first of the notes in it. */
 export async function listTrash(archiveDir) {
-  const note = /\.(?:md|markdown|txt)$/i;
-  const all = (await readTrashEntries(archiveDir)).reverse(), at = (e) => path.join(archiveDir, 'trash', 'notes', ...String(e.trashRelPath).split('/'));
+  const note = /\.(?:md|markdown|txt)$/i, at = (e) => safeResolve(archiveDir, 'trash', 'notes', ...String(e.trashRelPath).split('/'));
+  const entries = await readTrashEntries(archiveDir);
   // One that has not gone yet, or has come back already, is not in the trash.
-  const there = await Promise.all(all.map((e) => pathStat(at(e)))), items = all.filter((_, i) => there[i]);
+  const there = await Promise.all(entries.map((e) => pathStat(at(e))));
+  const items = entries.filter((_, i) => there[i]).reverse();
   for (let i = 0; i < items.length; i += 24) {
     await Promise.all(items.slice(i, i + 24).map(async (e) => {
       if (e.isDir) e.holds = (await fsp.readdir(at(e)).catch(() => [])).filter((f) => note.test(f)).sort((a, b) => a.localeCompare(b)).slice(0, 8).map((f) => f.replace(note, ''));

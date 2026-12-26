@@ -63,3 +63,5 @@
 .set-notice p { white-space: pre-line; margin: 0 0 var(--s-3); }
 .set-about .set-what { padding: var(--s-2) 0; } .set-about .set-what > .word { flex: none; }
 @media (forced-colors: active) { .set-nav a.on::after { content: ""; position: absolute; inset: auto var(--s-3) calc(2 * var(--u)); height: calc(2 * var(--u)); background: Highlight; forced-color-adjust: none; } .set-nav svg { display: none; } }
+/* In a very narrow one the parts take two lines, and a name stands over what it names. */
+@media (max-width: 559px) { .set-nav { flex-wrap: wrap; } .set-line { grid-template-columns: minmax(0, 1fr); padding-block: var(--s-2); } .set-line > .set-name { padding: 0; } .set-what { flex-wrap: wrap; row-gap: 0; } }

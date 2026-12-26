@@ -140,7 +140,11 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .nc-find::placeholder { color: var(--ground-soft); opacity: 1; }
 .nc-find::-webkit-search-cancel-button { display: none; }
 .nc-moving { flex: 1; min-width: 0; font: var(--t-2)/1.3 var(--f-label); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.nc-list { overflow-y: auto; mask-image: linear-gradient(to top, transparent, #000 var(--s-5)); padding: var(--s-3) calc(9 * var(--u)) var(--s-5) 0; margin: 0 calc(-1 * var(--s-4)) 0 calc(-1 * var(--s-3)); scrollbar-gutter: stable; } /* its bar stands in the gap beside the column, clear of the counts */
+/* What has gone up fades under the line, as what is still to come does at the foot. It only follows where you are, so it also stands where a theme takes all motion away. */
+@property --nc-gone { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@keyframes nc-gone { from { --nc-gone: 0px; } to { --nc-gone: 24px; } }
+.mind .nc-list { animation: nc-gone linear both !important; animation-timeline: scroll(self block) !important; animation-range: 0px 24px !important; }
+.nc-list { overflow-y: auto; mask-image: linear-gradient(transparent, #000 var(--nc-gone), #000 calc(100% - var(--s-5)), transparent); padding: var(--s-3) calc(9 * var(--u)) var(--s-5) 0; margin: 0 calc(-1 * var(--s-4)) 0 calc(-1 * var(--s-3)); scrollbar-gutter: stable; } /* its bar stands in the gap beside the column, clear of the counts */
 .nc-list > :not(a) { margin-left: var(--s-3); }
 .nc-list a { margin-left: 0; }
 .nc-list a { display: block; position: relative; text-decoration: none; color: inherit; }
@@ -1167,3 +1171,18 @@ html[data-theme=engine] .nb .pe-ray { display: none; } /* the years stand there 
 .ar-list { grid-area: 1 / 1 / -1 / -1; list-style: none; margin: 0; padding: 0; align-self: start; } .ar-main .ar-list li { font: var(--t-3)/1.7 var(--f-you); } .ar-list i { font: var(--t-2)/1 var(--f-label); color: var(--ground-soft); margin-left: var(--s-3); } .ar-main .ar-list a { text-decoration: underline 1px; text-underline-offset: .2em; }
 @media (prefers-reduced-motion: no-preference) { .ar-main.come > * { animation: ar-come var(--m-3) calc(var(--nth, 0) * 90ms) both; } @keyframes ar-come { from { opacity: 0; transform: translateY(calc(8 * var(--u))); } } }
 @media (max-width: 760px) { .ar-main { grid-template: auto / minmax(0, 1fr); } .ar-pic { height: calc(280 * var(--u)); } .ar-under { --many: 2 !important; } }
+/* ---------- very narrow windows ---------- */
+.nt-leaf:has(> .mind-empty) { overflow: hidden auto; } .mind-empty { justify-content: safe center; } /* a low window scrolls to its first line too */
+@media (max-width: 559px) {
+  .dl-dock { right: var(--s-3); top: var(--s-3); max-width: calc(100% - 2 * var(--s-3)); max-height: calc(100% - 2 * var(--s-3)); }
+  /* Notes: the page you are on, and what else there is under it. While you look for a note, that comes first. */
+  .page.nts { display: flex; flex-direction: column; gap: 0; overflow: hidden auto; } .nts > .nt-col { display: contents; } .nts > * , .nts > .nt-col > * { flex: none; }
+  .nts .nc-top { order: 0; } .nts > :is(.nt-leaf, .nothing) { order: 1; } .nts .nc-list { order: 2; overflow: visible; mask-image: none; margin-right: 0; padding: var(--s-3) 0 0; } .nts .nc-foot { order: 3; }
+  .nts > .nt-leaf { height: calc(100% - var(--action-h) - 2 * var(--s-3)); margin-top: var(--s-3); } .nts > .nothing { height: calc(100% - var(--action-h)); min-height: calc(300 * var(--u)); margin-inline: calc(-1 * var(--edge)); --no-x: var(--edge); }
+   .nts > .nothing .no-words > :first-child { max-width: 5em; }
+  .nts.seeking > .nt-col > :is(.nc-list, .nc-foot) { order: 0; }
+  /* Discoveries */
+  .finds .th-title { font-size: var(--t-5); } .join:not(.choosing) > .leaf { min-height: calc(260 * var(--u)); } .fd-look { flex-wrap: wrap; } .fd-look > a { margin-right: 0; } .fd-kinds ~ .fd-look .fd-what { display: none; }
+  /* the Graph */
+  .gfoot { left: var(--s-3); max-width: calc(100% - 2 * var(--s-3)); flex-wrap: wrap; } .gfoot-hits { width: 100%; }
+}
