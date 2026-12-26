@@ -62,6 +62,14 @@ for (const [kind, make, file] of KINDS) {
   });
 }
 
+await check('Markdown: of parts and chapters of one size, one with a motto and an empty one are parts too', async () => {
+  const got = await read(asMarkdown, 'draft.md', [[1, 'Part One'], [0, 'For the keeper.'], ...under(1, 'Chapter 1'), [1, 'Part Two'], ...under(1, 'Chapter 2'), [1, 'Part Three'], ...under(1, 'Chapter 3'), [1, 'Part Four']]);
+  assert.deepEqual(got.parts, ['Part One', 'Part Two', 'Part Three', 'Part Four']);
+  assert.deepEqual(got.chapters.filter((c) => c[1] !== 'Opening'), [[1, 'Chapter 1'], [2, 'Chapter 2'], [3, 'Chapter 3']]);
+  // Chapters that are called parts stay chapters, also when the last has nothing under it yet
+  assert.deepEqual((await read(asMarkdown, 'draft.md', [...under(1, 'Part One', 'Part Two', 'Part Three'), [1, 'Part Four'], ...under(1, 'Epilogue')])).parts, []);
+});
+
 await check('Markdown: named parts one level down, under the title of the book', async () => {
   const got = await read(asMarkdown, 'draft.md', [[1, 'The Lamp'], [2, 'The North'], ...under(3, 'Chapter 1'), [2, 'The South'], ...under(3, 'Chapter 2')]);
   assert.equal(got.title, 'The Lamp');
