@@ -873,5 +873,22 @@ html[data-theme=fairsheet] .fs-days + .fe i:not(.on) { background: none; }
 
 /* The page: a face with real small capitals beside the text's, and what is drawn at the window's edge (docs/design/page.md). */
 html[data-theme=fairsheet] { --rail-l: 22; }
+/* What you cite as a coast of years, under the names beside the list (years.js). */
+html[data-theme=fairsheet] { --fs-years: block; }
+.fs-years { display: var(--fs-years, none); }
+html[data-theme=fairsheet] .page.sources { position: relative; }
+html[data-theme=fairsheet] .fs-years { position: absolute; pointer-events: none; fill: none; stroke-linejoin: round; }
+html[data-theme=fairsheet] .fs-years .sh1 { stroke: var(--fs-shoal2); stroke-width: calc(26 * var(--u)); }
+html[data-theme=fairsheet] .fs-years .sh2 { stroke: var(--fs-shoal); stroke-width: calc(12 * var(--u)); }
+html[data-theme=fairsheet] .fs-years .land { fill: var(--fs-land); }
+html[data-theme=fairsheet] .fs-years .coast { stroke: var(--ink); stroke-width: 1.2px; }
+html[data-theme=fairsheet] .fs-years .round { stroke: var(--fs-hair2); }
+html[data-theme=fairsheet] .fs-years text { font: 400 var(--t-1)/1 var(--f-label); fill: var(--ground-soft); text-anchor: end; }
+html[data-theme=fairsheet] .fs-years .ring { stroke: var(--ink); stroke-width: 1.2px; }
+html[data-theme=fairsheet] .fs-years.many .light:not(.lit) .ring { display: none; }   /* among so many a ring could not be read */
+html[data-theme=fairsheet] .fs-years .lamp { fill: var(--ink); }
+html[data-theme=fairsheet] .fs-years .lit .glow { fill: var(--fs-lamp); fill-opacity: .55; }
+html[data-theme=fairsheet] .fs-years .lit .ring { stroke: var(--accent); stroke-width: 2.4px; }
+
 /* How another place, or another light, comes: the sheet is unrolled. */
 html[data-theme=fairsheet] .comes, html[data-theme=fairsheet][data-moves=light]::view-transition-old(root) { --comes: linear-gradient(90deg, #000 calc(var(--laid) * 101%), transparent 0); }
