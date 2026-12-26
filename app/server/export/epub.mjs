@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { slugify } from '../fs-atomic.mjs';
+import { fileNameFor } from '../fs-atomic.mjs';
 import {
   escapeXml,
   inlinesToPlainText,
@@ -1210,7 +1210,7 @@ ${spineXml}
   ];
 
   const buffer = buildZip(zipEntries);
-  const slug = slugify(ms.title, ms.id);
+  const slug = fileNameFor(ms.title, ms.id);
 
   return {
     filename: `${slug}.epub`,
