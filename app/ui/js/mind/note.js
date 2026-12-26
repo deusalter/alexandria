@@ -2,12 +2,12 @@
 import { api } from '../archive.js';
 import { afterYou, emit } from '../bus.js';
 import { h } from '../dom.js';
-import { toast } from '../pieces.js';
+import { nothing, toast } from '../pieces.js';
 import { go, placeName, replace } from '../router.js';
 import { state } from '../state.js';
 import { dayAt, iso, toDay } from './daybook.js';
 import { HOME, ask, b, called, enc, fileName, forget, isNote, linksFollowed, movesAhead, newName, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote, lastNotes, lastWroteMoved, wasIn, wroteIn, justMade } from './folders.js';
-import { comeBack, keeps, leaves, renamed } from './keeping.js';
+import { amidst, comeBack, keeps, leaves, patience, renamed } from './keeping.js';
 import { margin, sameName } from './margin.js';
 import { FILM, player, SOUND, tableOf, VALUES } from './media.js';
 import { daysHref } from '../edge.js';
@@ -43,15 +43,8 @@ export async function note(P, at) {
     arrived();
     if (!P.page.isConnected) return;
     if (P.beside && e.status === 404) return P.beside.none();
-    const gone = e.status === 404,
-      said = h(
-        'div',
-        { class: 'mind-empty' },
-        h('p', null, gone ? 'This note is not here any more.' : 'This note could not be read.'),
-        gone
-          ? h('a', { class: 'mbt main big', href: toFolder(P.folder) }, 'Back to the folder')
-          : b('Try again', () => (said.remove(), note(P, at)), 'main big'),
-      );
+    if (e.status === 404) return void P.page.append(nothing('This note is not here any more', h('a', { class: 'primary', href: toFolder(P.folder) }, 'Back to the folder')));
+    const said = h('div', { class: 'mind-empty' }, h('p', null, 'This note could not be read.'), b('Try again', () => (said.remove(), note(P, at)), 'main big'));
     P.leaf.append(said);
     return;
   }
@@ -59,10 +52,13 @@ export async function note(P, at) {
   if (!P.page.isConnected) return;
   if (P.path && (!isNote(P.path) || n.content == null)) return file(P, n);
   if (P.path) wasIn(P.path);
+  // Ask is about it, under the name it has by then.
+  if (!P.beside) state.about = { get ref() { return P.path && P.page.isConnected ? 'note:' + P.path : null; }, get title() { return P.path ? stem(P.path) : ''; } };
   let { mtime, rev, saved } = mine || { mtime: n.mtimeMs, rev: n.rev || null, saved: n.content },
     back = null,
     busy = null,
     timer = null,
+    pace = { since: 0, last: 0 }, // see patience
     given = null, // what a template wrote into a new note: there is no file until you write
     untitled = mine ? mine.untitled : !P.path || (/^Untitled( \d+)?$/.test(stem(P.path)) && !n.content.trim());
   const web = s => /^(https?|mailto):/i.test(s);
@@ -181,7 +177,7 @@ export async function note(P, at) {
     onChange: () => {
       names.sync();
       clearTimeout(timer);
-      timer = setTimeout(save, 700);
+      timer = setTimeout(save, patience(pace), true);
     },
     complete: async q => {
       // Nothing typed yet: the notes you were in last, and if there are none, the first by name.
@@ -243,9 +239,11 @@ export async function note(P, at) {
         if (left && safe()) finish();
       }));
   };
-  function save() {
+  /** going: you may be in the middle of writing. */
+  function save(going) {
     clearTimeout(timer);
-    return inTurn(write);
+    pace.since = 0;
+    return inTurn(() => write(going));
   }
   /* Its folder, or the note itself, took another name while it was open: from now on it is saved there. */
   P.shift = () => inTurn(shift);
@@ -280,8 +278,9 @@ export async function note(P, at) {
     }
   }
   /* Saves what is on the page. If the file changed somewhere else meanwhile, both versions are kept. */
-  async function write() {
+  async function write(going) {
     if (moves.any()) await shift();
+    pace.since = 0;
     const text = body.text();
     if (!P.path) return make(text);
     if (text === saved) return;
@@ -304,11 +303,24 @@ export async function note(P, at) {
       if (![404, 409, 422].includes(e.status)) {
         toast('Not saved yet. Trying again.');
         late = true;
-        timer = setTimeout(save, 4000);
+        clearTimeout(timer);
+        timer = setTimeout(save, 4000, true);
+        return;
+      }
+      if (going && amidst(pace)) {
+        late = true;
+        clearTimeout(timer);
+        timer = setTimeout(save, 700, true);
         return;
       }
       try {
         const { note: mine } = await beside(text);
+        // What you wrote meanwhile goes there too.
+        P.path = mine.path;
+        mtime = mine.mtimeMs;
+        rev = mine.rev || null;
+        title.value = called();
+        fit();
         saved = text;
         late = false;
         forget();
@@ -402,7 +414,8 @@ export async function note(P, at) {
         .finally(() => (sent = null));
     } catch (e) {
       toast('Not saved yet. Trying again.');
-      timer = setTimeout(save, 4000);
+      clearTimeout(timer);
+      timer = setTimeout(save, 4000, true);
       return;
     }
     P.path = made.note.path;
@@ -530,6 +543,8 @@ export async function note(P, at) {
           type: 'button',
           class: 'nc-more',
           'aria-label': 'This note',
+          'aria-haspopup': 'menu',
+          'aria-expanded': 'false',
           onclick: e => {
             const button = e.currentTarget,
               asTemplate = kind => P.save().then(() => {
