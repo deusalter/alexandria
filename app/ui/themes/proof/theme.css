@@ -169,7 +169,7 @@ html:has(.desk-beside:not([hidden])) .p-reg.b { display: none; } /* the words at
 .p-bar i { width: var(--patch-w); height: var(--patch-w); background: color-mix(in srgb, var(--patch) 32%, var(--leaf)); transition: background-color 200ms; }
 .p-bar i.on { background: var(--patch); }
 @media (prefers-reduced-motion: reduce) { .p-bar i { transition: none; } }
-@media (max-width: 1180px) {
+@media (max-width: 73.75em) {
   html[data-theme=proof] .where { padding: 18px 32px 0; gap: 18px; }
   html[data-theme=proof] .page.library .shelf { margin-top: 8px; }
   html[data-theme=proof] .page.memory .yr, html[data-theme=proof] .page.memory .mi,
@@ -177,7 +177,7 @@ html:has(.desk-beside:not([hidden])) .p-reg.b { display: none; } /* the words at
   html[data-theme=proof] .page.discovery .disc-pane { padding: 24px 32px 72px; }
   .p-reg.b { display: none; }
 }
-@media (max-width: 1500px) { .p-bar { --patch-w: 8px; gap: 2px; } }
+@media (max-width: 93.75em) { .p-bar { --patch-w: 8px; gap: 2px; } }
 
 /* A folder: its notes stand where they stood, and the country of their hills (range.js) goes on to the window's edge. */
 @media (min-width: 860px) {
