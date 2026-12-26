@@ -74,7 +74,7 @@ export function watched(name, change) {
     theme's sheet is here, so that it never stands bare. */
 export function wear(id, light) {
   state.theme = id; state.light = light;
-  const put = () => { Object.assign(document.documentElement.dataset, { theme: state.theme, light: state.light }); faces(); };
+  const put = () => { Object.assign(document.documentElement.dataset, { theme: state.theme, light: state.light }); faces(); try { localStorage.setItem('alexandria.look', `${state.theme} ${state.light}`); } catch {} };
   const wait = dress(id);
   if (wait) wait.then(() => { if (state.theme === id) put(); }); else put(); // another may have been chosen meanwhile
 }
