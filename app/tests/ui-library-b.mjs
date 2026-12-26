@@ -59,9 +59,12 @@ await onTheShelf(async () => {
     const moving = await open(500, [1000, 700], { libSort: 'author' }); await moving.emulateMedia({ reducedMotion: 'no-preference' }); await moving.locator('.shelf').focus(); await moving.keyboard.press('Home'); await moving.waitForFunction(() => document.querySelector('.shelf').scrollTop < 1);
     const at = () => moving.locator('.shelf').evaluate((e) => e.scrollTop / e.querySelector('.m-row').getBoundingClientRect().height); await moving.mouse.move(500, 380);
     ok(await moving.locator('.shelf').evaluate((e) => e.querySelector('.m-row').getBoundingClientRect().height > 215), 'the rows are not tall enough to tell');
-    await moving.evaluate(() => { const now = performance.now.bind(performance), start = now(); performance.now = () => start + (now() - start) / 8; }); // a glide lasts two seconds, so that the second notch comes early in it
+    await moving.evaluate(async () => { await document.fonts.ready; const laid = () => document.querySelector('.shelf')._rows?.()?.p; for (let p = laid(), n = 0; n < 30; n++) { await new Promise((r) => requestAnimationFrame(r)); if (laid() !== p) { p = laid(); n = 0; } } }); // a letter that comes late lays the shelf anew, which ends every way it is on
+    // Time goes slowly until the second notch has come, so that it comes early in the glide on a busy machine too; then a glide lasts two seconds.
+    await moving.evaluate(() => { const now = performance.now.bind(performance); let last = now(), at = last; window.pace = 1 / 60; performance.now = () => { const t = now(); at += (t - last) * window.pace; last = t; return at; }; });
     await moving.mouse.wheel(0, 100); await moving.waitForFunction(() => document.querySelector('.shelf').scrollTop > 104, null, { polling: 'raf' }); // on its way to the next row
     await moving.mouse.wheel(0, 60); // a small notch, as some mice send: alone it does not reach past where the glide was going
+    await moving.waitForFunction(() => document.querySelector('.shelf').scrollTop > 164, null, { polling: 'raf' }); await moving.evaluate(() => { window.pace = 1 / 8; });
     let n = 0; await waitForCondition(async () => { n = await at(); return Math.abs(n - 2) < .05; }, 'two rows', 10000).catch(() => { throw new Error(`two notches went ${n.toFixed(2)} rows`); });
     await moving.close();
   });
