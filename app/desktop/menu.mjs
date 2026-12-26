@@ -266,7 +266,7 @@ export function buildApplicationMenuTemplate({
 /**
  * Build a context menu for spelling suggestions and standard text editing.
  */
-export function buildContextMenuTemplate(params, { replaceMisspelling, addToDictionary } = {}) {
+export function buildContextMenuTemplate(params, { replaceMisspelling, addToDictionary, spelling = null } = {}) {
   const items = [];
 
   if (params && params.misspelledWord) {
@@ -297,7 +297,8 @@ export function buildContextMenuTemplate(params, { replaceMisspelling, addToDict
       { role: 'cut' },
       { role: 'copy' },
       { role: 'paste' },
-      { role: 'selectAll' }
+      { role: 'selectAll' },
+      ...(spelling ? [{ type: 'separator' }, spelling] : [])
     );
   } else if (params && params.selectionText && params.selectionText.trim()) {
     items.push({ role: 'copy' }, { role: 'selectAll' });
