@@ -7,6 +7,7 @@ import { commands, run, keyed } from './commands.js';
 import { h, twin } from './dom.js';
 import { move } from '../reader/margin.js';
 import { addEverywhere } from './everywhere.js';
+import { facesHere } from './faces.js';
 import { hand } from './hand.js';
 import { clearPlaceKeys, onKey } from './keys.js';
 import { renewGuide } from './guide.js';
@@ -94,6 +95,32 @@ function leave(main) {
   clearPlaceKeys();
   for (const x of [...main.childNodes]) if (!x.matches?.('.dl-dock')) x.remove();
 }
+/** A page is seen when its faces are here, and the first one when its words are too, with the bar: nothing then changes its shape before your
+    eyes. It is there meanwhile, with the keyboard in it, and nothing holds it longer than a moment. */
+let seeing = 0;
+async function whole(main, ornament, another) {
+  const root = document.documentElement, first = root.hasAttribute('data-first');
+  if (!first && !another) return; // the page you are on, drawn again, never goes away for it
+  const mine = ++seeing, all = [main, ornament];
+  const arriving = Promise.resolve(state.place.arriving).catch(() => {}), within = ms => new Promise(r => setTimeout(r, ms));
+  if (first) {
+    if (state.place.late) return; // drawn again when it is here
+    await Promise.race([arriving.then(() => facesHere(600)).then(() => new Promise(requestAnimationFrame)).then(() => facesHere(200)), within(900)]);
+    if (mine !== seeing) return; // drawn again meanwhile, which sees to it
+    fitHead(); delete root.dataset.first;
+  } else {
+    void main.offsetWidth;
+    const held = document.fonts.status === 'loading' || Boolean(state.place.arriving), runs = comes(...all);
+    all.forEach(el => el.classList.toggle('unseen', held && !runs.length));
+    if (!held) return;
+    runs.forEach(run => run.pause()); // where it begins nothing of the page is seen yet
+    await Promise.race([arriving, within(250)]); await facesHere(250);
+    if (mine !== seeing) return runs.forEach(run => run.cancel());
+    all.forEach(el => el.classList.remove('unseen')); runs.forEach(run => run.play());
+    return;
+  }
+  comes(...all);
+}
 let drawing = 0, rested = false, drawn = null; // drawn: the screen that stands now
 /** A screen or a theme that is not here yet. The screen you left goes at once; the one you are on stays as it is.
     Gives the moment everything has been drawn, the screen's own words too. */
@@ -109,6 +136,7 @@ function whenHere(main, name, coming, options) {
   }, e => {
     console.error(e);
     if (mine !== drawing) return;
+    delete document.documentElement.dataset.first; // what went wrong is seen
     const asking = main.querySelector(':scope > .dl-dock'); // a question beside the place stays, with what you have typed in it
     for (const x of [...main.childNodes]) if (x !== asking) x.remove();
     main.prepend(h('p', { class: 'err' }, 'This place failed to load: ' + e.message));
@@ -179,7 +207,7 @@ function render(options = {}) {
   hand.applyLayout();
   if (stays) { document.body.classList.remove('quiet'); return; }
   // How long it takes until it can be seen says whether there is time for movement (themes.js).
-  if (booted) drew(performance.now() - began); if (from !== r.surface && !document.documentElement.dataset.moves) comes(main, document.getElementById('ornament'));
+  if (booted) drew(performance.now() - began); if (!document.documentElement.dataset.moves || !booted) whole(main, document.getElementById('ornament'), from !== r.surface);
   if (booted) requestAnimationFrame(() => setTimeout(() => drew(performance.now() - began)));
   const scroll = landing = restore != null ? restore : keep != null ? keep : savedScroll(r);
   const scroller = main.querySelector('.scroller');
