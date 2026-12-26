@@ -119,6 +119,25 @@ try {
     assert.deepEqual([...table.headers, ...table.rows], [['Coast', 'Port', 'Keeper'], ['East', 'Aber', 'Ada Holm'], ['', 'Brill', 'Nora'], ['', 'Corran', 'Owen'], ['West', 'Dunmore', 'Per'], ['', 'Esk', 'Tom']]);
   });
 
+  await runner.check('the rows beside a merged cell stay rows where no line parts them, and where the page ends among them', async () => {
+    const page = [...lines(PARA, 60), ...box([56, 176, 256, 320], [108, 126, 158, 216]), ...rows([['Coast', 'Port', 'Boats']], GRID, 120), ...rows([['', 'Aber', '12'], ['', 'Brill', '31']], GRID, 138, { step: 14 }), ['East', LEFT, 145], ...rows([['', 'Corran', '4'], ['', 'Dunmore', '9'], ['', 'Esk', '7'], ['', 'Fal', '2']], GRID, 170, { step: 14 }), ['West', LEFT, 191]];
+    const [table] = tables(await shown(page));
+    assert.deepEqual([table.headers, table.rows], [[['Coast', 'Port', 'Boats']], [['East', 'Aber', '12'], ['', 'Brill', '31'], ['West', 'Corran', '4'], ['', 'Dunmore', '9'], ['', 'Esk', '7'], ['', 'Fal', '2']]]);
+    const sides = (a, b) => [56, 176, 256, 320].map((x) => ({ draw: `${x} ${a} m ${x} ${b} l S` })), cut = (y) => rule(y, 176, 320);
+    const over = [...lines(Array.from({ length: 9 }, () => PARA).flat(), 60), rule(430, 56, 320), rule(448, 56, 320), cut(466), cut(484), rule(502, 56, 320), cut(520), ...sides(430, 552),
+      ...rows([['Coast', 'Port', 'Boats'], ['East', 'Aber', '12'], ['', 'Brill', '31'], ['', 'Corran', '4'], ['West', 'Dunmore', '9'], ['', 'Esk', '7']], GRID, 442, { step: 18 })];
+    const next = [...rows([['', 'Fal', '2'], ['North', 'Gair', '5']], GRID, 60, { step: 18 }), rule(66, 56, 320), rule(84, 56, 320), ...sides(48, 84), ...lines(PARA, 120)];
+    const [joined] = tables(await shown(over, next));
+    assert.deepEqual(joined.rows.slice(-3), [['', 'Esk', '7'], ['', 'Fal', '2'], ['North', 'Gair', '5']]);
+  });
+
+  await runner.check('the same words before a table and after it, on its last page, are both kept', async () => {
+    const many = Array.from({ length: 36 }, (_, i) => [`Boat ${i + 1}`, String((i * 37) % 90 + 10), String((i * 53) % 80 + 10)]);
+    const blocks = await shown([['So it was.', LEFT, 60], ...numbers([HARBOURS[0], ...many.slice(0, 34)], 90)], [...numbers(many.slice(34), 40), ['So it was.', LEFT, 90]]);
+    assert.deepEqual(blocks.map((b) => b.kind), ['p', 'table', 'p']);
+    assert.equal(blocks[2].text, 'So it was.');
+  });
+
   await runner.check('a row that is broken over the end of a page stays in its place, whole', async () => {
     const xs = [56, 116, 364], list = Array.from({ length: 24 }, (_, i) => `Word ${i + 1}`), first = [], second = [];
     list.slice(0, 23).forEach((w, i) => first.push([w, LEFT, 60 + i * 22], [`said by the keeper number ${i + 1} at night`, 120, 60 + i * 22]));
