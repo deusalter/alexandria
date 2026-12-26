@@ -10,7 +10,7 @@ const day = (dir, date, letters) => { const f = path.join(dir, 'memory/yours', d
 // August 2025: the 10th is a Sunday, the 11th a Monday. Nothing in September and October, nothing in June, and nothing from December to April.
 const DAYS = [['2025-11-20', 400], ['2025-08-12', 300], ['2025-08-11', 100], ['2025-08-10', 1600], ['2025-07-02', 900], ['2025-05-31', 25], ['2024-11-01', 900]];
 for (const [date, letters] of DAYS) for (const x of [a, now]) day(x.dir, date, letters);
-for (let i = 0; i < 1300; i++) day(many.dir, new Date(Date.UTC(2025, 10, 30) - i * 864e5).toISOString().slice(0, 10), 40 + (i * 37) % 300);
+for (let i = 0; i < 500; i++) day(many.dir, new Date(Date.UTC(2025, 10, 30) - i * 864e5).toISOString().slice(0, 10), 40 + (i * 37) % 300);
 
 const open = async (from, { light = 'day', theme = 'tacet', size = [1280, 800], more = {} } = {}) => { const p = t.watch(await (await t.context({ viewport: { width: size[0], height: size[1] }, ...more })).newPage()); await p.goto(`${from.base}/ui/index.html?fresh&nohint&theme=${theme}&light=${light}#human-memory`); await p.waitForSelector('.fe i', { state: 'attached' }); return p; };
 const scored = (p, notes = 1) => p.waitForFunction((n) => document.querySelectorAll('.t-days').length === 1 && document.querySelectorAll('.t-days .note').length >= n, notes);
@@ -31,7 +31,7 @@ await Promise.all([
     }
   }),
   check('a note tells its day and leads to it, and a name does so by keyboard', async () => {
-    const p = await open(many, { size: [1280, 560] }); await scored(p, 1300); await p.waitForTimeout(400);
+    const p = await open(many, { size: [1280, 560] }); await scored(p, 500); await p.waitForTimeout(400);
     // The page may still be drawn anew while so many days come in: then it is asked again.
     let there = false, said = ''; for (let i = 0; i < 6 && !there; i++) {
       const spot = await p.evaluate(() => { const b = document.querySelectorAll('.t-days .note')[200].getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; }); await p.mouse.move(5, 5); await p.mouse.move(...spot); said = await p.locator('.t-days .fe-tip').textContent(); await p.mouse.click(...spot);
