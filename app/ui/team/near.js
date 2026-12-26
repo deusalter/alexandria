@@ -2,6 +2,8 @@
 // time, also what stands there since: either side may be found as it was or as it is now, whichever of them is still in.
 import { NEAR, stands } from '../desk/passage.js';
 
+/** Whether it stands in the text: also while the rest of the work is still being put in, so that words you save in that moment meet it. */
+export const isIn = (c) => c.state === 'made' || c.state === 'making';
 export const known = (c) => (c.now ? [c, { ...c, ...c.now }, { ...c, before: c.now.before }, { ...c, after: c.now.after }] : [c]);
 const letters = (s) => (s.match(/[\p{L}\p{N}]/gu) || []).length, once = (text, s) => { const i = text.indexOf(s); return i >= 0 && text.indexOf(s, i + 1) < 0 ? i : -1; };
 /** Where they stand when what you wrote is around them and not among them: their own lines are there as they were, whole, once, and with enough in them to be known by. */
