@@ -494,8 +494,10 @@ try {
     await page.evaluate(() => document.fonts.ready);
     must((await heading.count()) === 1 && !(await heading.isVisible()), 'it says its date twice');
     must(await words.locator('p').first().evaluate(p => Math.abs(p.getBoundingClientRect().top - p.closest('.db-text').getBoundingClientRect().top) < 1), 'its first words stand lower than those of other days');
-    await words.locator('p', { hasText: 'The gate was open.' }).click();
+    // The archive is read again because of the new file. A press right before the days are drawn again finds them gone.
     const open = page.locator('.db-text', { has: page.locator('textarea') });
+    await words.locator('p', { hasText: 'The gate was open.' }).click();
+    await page.waitForFunction(() => document.querySelector('.db-text textarea'), null, { timeout: 5000 }).catch(() => words.locator('p', { hasText: 'The gate was open.' }).click());
     await open.waitFor();
     must((await open.locator('textarea').inputValue()).includes('The gate was open.') && /2024-05-04/.test(await open.innerText()), 'another paragraph is open, or the heading is not there when you write: ' + (await open.innerHTML()));
     await page.keyboard.press('Escape');
@@ -525,20 +527,43 @@ try {
       await line(2).waitFor();
       await page.evaluate(() => document.fonts.ready);
       must(!(await day.innerText()).includes('May'), 'it says its date twice: ' + (await day.innerText()).slice(0, 80));
-      if (where === 'gap') {
-        await line(2).scrollIntoViewIfNeeded();
-        const a = await line(2).boundingBox(), b = await line(3).boundingBox();
-        await page.mouse.click(a.x + 40, (a.y + a.height + b.y) / 2);
-      } else {
-        await line(2).evaluate(el => (el.closest('.db').scrollTop += el.getBoundingClientRect().top - innerHeight + 14));
-        const a = await line(2).boundingBox();
-        await page.mouse.click(a.x + 40, a.y + 6);
-      }
-      const box = page.locator('.db-text textarea');
+      const box = page.locator('.db-text textarea'), opened = () => box.waitFor({ timeout: 5000 }).then(() => true, () => false);
+      const press = async () => {
+        if (where === 'gap') {
+          await line(2).scrollIntoViewIfNeeded();
+          const a = await line(2).boundingBox(), b = await line(3).boundingBox();
+          await page.mouse.click(a.x + 40, (a.y + a.height + b.y) / 2);
+        } else {
+          // Until it stays there: a page that was opened again is still going back to where it was.
+          let a = null;
+          await waitForCondition(async () => {
+            await line(2).evaluate(el => (el.closest('.db').scrollTop += el.getBoundingClientRect().top - innerHeight + 14));
+            a = await line(2).boundingBox();
+            await page.waitForTimeout(250);
+            return (await line(2).boundingBox()).y === a.y;
+          }, 'the line does not stay at the foot', 20000);
+          await page.mouse.click(a.x + 40, a.y + 6);
+        }
+      };
+      await press();
+      if (!(await opened())) await press(); // the days were drawn again under the first one
       await box.waitFor();
       must(/^Line [23] of the third\.$/.test(await box.inputValue()), what + ': ' + JSON.stringify(await box.inputValue()));
       await page.keyboard.press('Escape');
     }
+    // The days move while the file of the one you pressed is on its way: it is still what you pressed that opens.
+    await page.route('**/api/memory/h-2024-05-03', async route => { await new Promise(done => setTimeout(done, 600)); await route.continue(); });
+    await page.reload();
+    const third = page.locator('.db-text p', { hasText: 'Line 9 of the third.' });
+    await third.waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    await third.scrollIntoViewIfNeeded();
+    await third.click();
+    await page.evaluate(() => { const db = document.querySelector('.db'); db.scrollTop += db.scrollTop > 200 ? -120 : 120; });
+    await page.locator('.db-text textarea').waitFor();
+    must((await page.locator('.db-text textarea').inputValue()) === 'Line 9 of the third.', 'moved meanwhile: ' + (await page.locator('.db-text textarea').inputValue()));
+    await page.keyboard.press('Escape');
+    await page.unroute('**/api/memory/h-2024-05-03');
     const told = await page.evaluate(async () => {
       const { onlyDate } = await import('/ui/js/mind/daybook.js');
       return ['2024-05-04', 'Saturday 4 May 2024', 'May 4th, 2024', '04.05.2024', 'Sat, 4 May 2024', '5 May 2024', '4 May', '4 May 2024: the gate', 'The gate'].map(w => onlyDate(w, '2024-05-04')).concat(onlyDate('Sept 4, 2024', '2024-09-04'), onlyDate('Se 4, 2024', '2024-09-04'));

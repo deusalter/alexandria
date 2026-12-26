@@ -430,6 +430,9 @@ function yours(P, m) {
   let now = null; // the same day under your hands
   const boxes = el => [...el.querySelectorAll('.md-box')];
   const open = async (at, box = -1, wanted = () => true) => {
+    // What you pressed, and how high it stood then: the day may stand elsewhere by the time its file is here.
+    const pressed = at ? [...still.children].findLastIndex(x => (at.target === still ? !x.hidden && x.getBoundingClientRect().top <= at.clientY : x.contains(at.target))) : -1,
+      stood = still.children[pressed]?.getBoundingClientRect().top;
     let k;
     try {
       k = await opened(m.id);
@@ -455,9 +458,7 @@ function yours(P, m) {
       e.preventDefault();
       s.el.lastChild.click();
     });
-    const kids = [...still.children],
-      pressed = at ? kids.findLastIndex(x => (at.target === still ? !x.hidden && x.getBoundingClientRect().top <= at.clientY : x.contains(at.target))) : -1,
-      top = kids[pressed]?.getBoundingClientRect().top;
+    const top = still.children[pressed]?.getBoundingClientRect().top;
     // Pictures and diagrams that are drawn already are taken along, and what you pressed stays where it is.
     const drawn = el => [...el.querySelectorAll('pre[data-lang="mermaid"], .md-math, .md-embed[data-kind="image"]')],
       same = s => s.replace(/\s+/g, ' ').trim(),
@@ -476,7 +477,7 @@ function yours(P, m) {
     const it = s.el.children[pressed];
     if (it) P.leaf.querySelector('.db').scrollTop += it.getBoundingClientRect().top - top;
     // Where the day cannot be scrolled so far, under a heading that was not shown, it is still what you pressed.
-    const y = at.clientY + (it ? it.getBoundingClientRect().top - top : 0);
+    const y = at.clientY + (it ? it.getBoundingClientRect().top - stood : 0);
     let under = document.elementFromPoint(at.clientX, y);
     if (under === s.el) under = [...s.el.children].findLast(x => x.getBoundingClientRect().top <= y); // between two paragraphs
     (under && s.el.contains(under) ? under : it || s.el.lastChild).dispatchEvent(
