@@ -185,7 +185,7 @@ await t.runner.check('in every theme only a paragraph within the text stands in,
 }, ALL_THEMES), [], 'stand in'));
 
 await check('Search in a book finds a word that is printed with a hyphen, from its beginning only', async () => {
-  const { pattern } = await import('/ui/reader/book.js'); const f = (q, s) => [...s.matchAll(pattern(q))].map((m) => m[0]);
+  const { pattern } = await import('/ui/reader/book.js'); const f = (q, s) => [...s.matchAll(pattern(q, { parted: true }))].map((m) => m[0]);
   return [f('today', 'To-day and today, to‑day; from day to day'), f('goodb', 'a good-bye'), f('sand', 'his-and-hers, a sandal'), f('tod', 'to-day'), f('to-day', 'to-day, today')];
 }, [['To-day', 'today', 'to‑day'], ['good-b'], ['sand'], [], ['to-day']]);
 await check('finding: plain typing finds curly quotes, accents, dashes and broken lines', async () => {

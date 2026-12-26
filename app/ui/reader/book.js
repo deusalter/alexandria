@@ -15,9 +15,10 @@ function likes(c) {
 }
 
 // Words typed plainly find the same words with curly quotes, accents, vowel signs, long dashes or a line break between
-// them. A Latin letter typed with its accent finds only itself. A word of
-// four letters or more is found with a hyphen in it too, from its beginning: to-day, for today.
-export function pattern(q) {
+// them. A Latin letter typed with its accent finds only itself.
+// parted: a word of four letters or more is found with a hyphen in it too, from its beginning: to-day, for today. That is
+// for finding only. The Studio replaces what this finds, and there it is never asked for: "re-admit" is not "read".
+export function pattern(q, { parted = false } = {}) {
   const s = dotted(inHebrew(q.trim().replace(/\s+/g, ' ').normalize('NFC'))).replace(SIGNS, ''); if (!s) return null;
   const out = [];
   for (const c of s) {
@@ -25,7 +26,7 @@ export function pattern(q) {
     out.push(c === ' ' ? '\\s+' : FOLD[c] || ((more ? `[${(plain + more).replace(/[\]\\^-]/g, '\\$&')}]` : (itself ? c : plain).replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')) + (/\p{L}/u.test(c) ? SIGN + '*' : '')));
   }
   const typed = out.join('');
-  return new RegExp(mayPart(s) ? `${typed}|(?<![\\p{L}\\p{M}\\p{N}-])${out.join(HYPHEN)}` : typed, 'giu');
+  return new RegExp(parted && mayPart(s) ? `${typed}|(?<![\\p{L}\\p{M}\\p{N}-])${out.join(HYPHEN)}` : typed, 'giu');
 }
 
 // Where the sentence begins that the nth letter is in. A short name with a point, as in "Mr. Starbuck", ends none.
@@ -66,7 +67,7 @@ export function openBook(ctx, id) {
     chars: t.chars || (t.blocks || []).reduce((n, b) => n + linesOf(b).length, 0) || (t.words || 1) * 6 }));
 
   // The chapters whose name has these words. "Chapter 4" finds the one that is printed "CHAPTER IV", though only that is shown.
-  const names = new Map(texts.map((t) => [t.id, [t.label, t.title || t.short].filter(Boolean).join(' ')])), named = (q) => { const re = pattern(q); return chapters.filter((c) => !re || names.get(c.id).search(re) >= 0); };
+  const names = new Map(texts.map((t) => [t.id, [t.label, t.title || t.short].filter(Boolean).join(' ')])), named = (q) => { const re = pattern(q, { parted: true }); return chapters.filter((c) => !re || names.get(c.id).search(re) >= 0); };
 
   function shapeChapter(textId, t) {
     const blocks = t.blocks || [], notes = t.footnotes || [];
@@ -117,7 +118,7 @@ export function openBook(ctx, id) {
 
   // Every place the words stand, in reading order. A hit carries the line around it. Null while the words are on their way.
   function find(q, most = 400) {
-    const re = pattern(q); if (!re) return []; if (!whole) return null;
+    const re = pattern(q, { parted: true }); if (!re) return []; if (!whole) return null;
     const out = [];
     for (const t of texts) for (const b of whole.get(t.id) || []) {
       const text = linesOf(b); re.lastIndex = 0;
