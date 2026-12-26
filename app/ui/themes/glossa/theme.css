@@ -562,7 +562,7 @@ html[data-theme=glossa] .db:not(.is-first) .db-date span { display: block; }
 html[data-theme=glossa] .fi-text.mk-you:not(.fi-beside) { color: var(--ink); }
 
 /* Where a chapter begins (opening.js). */
-html[data-theme=glossa] { --title-face: .57; --title-most: calc(140 * var(--u, 1px)); --title-air: 5; }
+html[data-theme=glossa] { --title-face: .59; --title-most: calc(140 * var(--u, 1px)); --title-air: 5; }
 html[data-theme=glossa] .book :is(.text-title, .book-title), html[data-theme=glossa] .writing-page .cm-content .ed-opening { line-height: 1; text-align: center; }
 html[data-theme=glossa] .writing-page .cm-content .ed-opening { font-style: normal; font-weight: 300; }
 html[data-theme=glossa] .book .text-head { border-bottom: 0; padding-bottom: 0; margin-bottom: calc(var(--line) * 2.4); }

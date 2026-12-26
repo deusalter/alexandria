@@ -1082,6 +1082,6 @@ html[data-theme=tacet] [data-agent=claude] > .threads { --thread: color-mix(in o
 html[data-theme=tacet] .comes, html[data-theme=tacet][data-moves=light]::view-transition-old(root) { --comes: linear-gradient(90deg, rgb(0 0 0 / clamp(0, var(--laid) * 4, 1)) 0 25%, rgb(0 0 0 / clamp(0, var(--laid) * 4 - 1, 1)) 0 50%, rgb(0 0 0 / clamp(0, var(--laid) * 4 - 2, 1)) 0 75%, rgb(0 0 0 / clamp(0, var(--laid) * 4 - 3, 1)) 0); }
 
 /* Where a chapter begins (opening.js). */
-html[data-theme=tacet] { --title-face: .52; --title-most: calc(140 * var(--u, 1px)); --title-air: 4.6; }
+html[data-theme=tacet] { --title-face: .54; --title-most: calc(140 * var(--u, 1px)); --title-air: 4.6; }
 html[data-theme=tacet] .book p.drop { --initial: 5; }
 html[data-theme=tacet] .book p.drop::first-letter { color: var(--accent); }

@@ -211,7 +211,7 @@ html[data-theme=mordant] .db-day:has(> .m-on) { overflow-clip-margin: 64px; /* n
 /* How another place, or another light, comes: a wash runs over the paper, wet at its edge. */
 html[data-theme=mordant] .comes, html[data-theme=mordant][data-moves=light]::view-transition-old(root) { --comes: linear-gradient(112deg, #000 calc(var(--laid) * 165% - 65%), transparent calc(var(--laid) * 165%)); }
 /* Where a chapter begins (opening.js). */
-html[data-theme=mordant] { --title-face: .46; --title-air: 4; --title-most: calc(148 * var(--u, 1px)); }
+html[data-theme=mordant] { --title-face: .475; --title-air: 4; --title-most: calc(148 * var(--u, 1px)); }
 html[data-theme=mordant] .book p.drop { --initial: 5; }
 html[data-theme=mordant] .book p.drop::first-letter { color: #8E2F12; margin-inline-end: .1em; }
 html[data-theme=mordant][data-light=night] .book p.drop::first-letter { color: var(--accent); } html[data-theme=mordant][data-light=night] .book .on-colour ~ p.drop::first-letter { color: #8E2F12; }

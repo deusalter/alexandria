@@ -1123,7 +1123,7 @@ html[data-theme=habitus] .margin .sug-acts { column-gap: var(--s-2); } html[data
 html[data-theme=habitus] .comes, html[data-theme=habitus][data-moves=light]::view-transition-old(root) { --comes: radial-gradient(circle at 50% 44%, #000 calc(var(--laid) * 102%), transparent calc(var(--laid) * 102% + .5%)); }
 
 /* Where a chapter begins (opening.js). */
-html[data-theme=habitus] { --title-face: .52; --title-most: calc(136 * var(--u, 1px)); --title-air: 5; }
+html[data-theme=habitus] { --title-face: .53; --title-most: calc(136 * var(--u, 1px)); --title-air: 5; }
 html[data-theme=habitus] .book :is(.text-title, .book-title), html[data-theme=habitus] .writing-page .cm-content .ed-opening { font-family: var(--f-display); font-style: normal; letter-spacing: -.02em; line-height: .98; }
 html[data-theme=habitus] .book .text-head { border-bottom: 0; padding-bottom: 0; margin-bottom: calc(var(--line) * 2); }
 html[data-theme=habitus] .book p.drop { --initial: 5; }

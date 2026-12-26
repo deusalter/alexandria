@@ -1027,6 +1027,6 @@ html[data-theme=engine] .people-page::before { content: ""; position: absolute; 
 html[data-theme=engine] .comes, html[data-theme=engine][data-moves=light]::view-transition-old(root) { --comes: linear-gradient(90deg, transparent calc(50% - var(--laid) * 51%), #000 0 calc(50% + var(--laid) * 51%), transparent 0); }
 
 /* Where a chapter begins (opening.js). */
-html[data-theme=engine] { --title-face: .5; --title-most: calc(140 * var(--u, 1px)); --title-air: 7; }
+html[data-theme=engine] { --title-face: .525; --title-most: calc(140 * var(--u, 1px)); --title-air: 7; }
 html[data-theme=engine] .book p.drop { --initial: 5; }
 html[data-theme=engine] .book p.drop::first-letter { color: var(--accent); margin-inline-end: .3em; }

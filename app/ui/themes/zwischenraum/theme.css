@@ -364,6 +364,7 @@ html[data-theme=zwischenraum] .writing-page { --title-air: 2.4; }
 html[data-theme=zwischenraum] .writing-page .cm-content .cm-line[data-after] { --below: 1.4; padding-top: calc(var(--line) * (2.4 + var(--below))); border-image-source: linear-gradient(transparent calc(var(--line) * var(--below)), #0c0c0b 0); }
 html[data-theme=zwischenraum] .writing-page .cm-content .cm-line:first-child:is(.ed-opening, .ed-part) { border-image-outset: calc(var(--line) * 3) 100vw 0; }
 html[data-theme=zwischenraum] .writing-page .cm-content [data-label]::before, html[data-theme=zwischenraum] .writing-page .cm-content .unnamed[data-name]::after { color: #98958d; }
+html[data-theme=zwischenraum] .blank-title::placeholder { color: #98958d; opacity: 1; }
 html[data-theme=zwischenraum] .writing-page .cm-content .cm-line[data-first] { padding-top: calc(var(--line) * 1.6); }
 html[data-theme=zwischenraum] .desk-host.only .cm-content :is(.ed-opening, .ed-part) { color: var(--ink); border-image: none; } html[data-theme=zwischenraum] .desk-host.only .cm-content [data-label]::before, html[data-theme=zwischenraum] .desk-host.only .cm-content .unnamed[data-name]::after { color: transparent; }
 html[data-theme=zwischenraum] .ed-opens { z-index: 2; mix-blend-mode: screen; }   /* light falls on what is there */

@@ -170,6 +170,7 @@ function init() {
   if (!begin()) return false; if (made) return true;
   all().forEach((p, i) => { if (!p) MAKE[i](); }); if (!sound(...all())) return false;
   U.blob = loc(progBlob, ['uRes']);
+  U.paper = loc(progPaper, ['uOrigin', 'uDpr', 'uH', 'uNight', 'uSheet', 'uPlate', 'uTone', 'uNP', 'uCalm', 'uNC']);
   U.comp = loc(progComp, ['uField', 'uRes', 'uOrigin', 'uDpr', 'uH', 'uK', 'uP', 'uQ', 'uSeed', 'uNight', 'uBurn', 'uNB']);
   quadVAO = gl.createVertexArray(); gl.bindVertexArray(quadVAO);
   const qb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, qb);
