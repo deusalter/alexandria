@@ -3,7 +3,7 @@
 // twill. Where a name stands the warp is left out, where you wrote nothing it is bare, and below your first day it is knotted into a fringe.
 import * as kit from '../../js/theme-kit.js';
 
-const END = 3, PICK = 3, DEEP = 3; // one end of warp and one pick of weft, in pixels: a line of the page and the air under it are one pick; and how many a day has
+const END = 3, PICK = 3, DEEP = 3; // one end of warp and one pick of weft, in pixels: a line of the page and the air under it are one pick; and how many a day has where nothing stands under it
 const MONTHS = 'January February March April May June July August September October November December'.split(' '), DYES = ['ink', 'violet', 'leaf', 'azur', 'rose', 'lapis', 'scarlet', 'leaf', 'violet', 'scarlet', 'ink', 'lapis']; // of each month; marigold is for the days you see
 
 /** The month of each line, 0 to 11: from the names there are, or from the days on the page, so many to a line and none over the end of a year. */
@@ -40,12 +40,12 @@ function draw(edge, cloth, rows, tint, night) {
   // Its fringe: some eight ends to a knot, and below it they hang loose.
   const bunch = 2 * Math.ceil(ends / 2 / Math.max(1, Math.round(ends / 16))); let fringe = '', knots = ''; for (let i = 0; i < ends; i += bunch) { const some = Math.min(bunch, ends - i), mid = x(i + (some - 2) / 2); for (let k = 0; k < some; k += 2) { const a = x(i + k), way = (k - (some - 2) / 2) / 16, out = mid + way * 11 * u + 2.5 * u * sway(i * 3 + k); fringe += `M${a} ${last}Q${a} ${knot - 4 * u} ${mid} ${knot}Q${out} ${knot + 5 * u} ${out} ${foot - 5 * u * Math.abs(sway(i + k * 1.7))}`; } knots += `M${mid - 1.4 * u} ${knot - .8 * u}l${2.8 * u} ${1.4 * u}`; }
   thread(fringe, raw[0], 1); thread(knots, raw[1], 3.4 * u);
-  // The days, the oldest first: each newer one is beaten down upon it.
+  // The days, the oldest first. Each has the pick at its line for itself, so that a short one is seen under a long one, and more below it only where there is room.
   const cells = new Map(), pattern = (m) => { if (!cells.has(m)) cells.set(m, g.createPattern(repeat(tint, DYES[m], m % 2 === 1, night, by), 'repeat')); return cells.get(m); };
   for (let i = lines.length; i--;) {
-    const { y, w } = lines[i], dye = DYES[months[i]], loose = Math.min(8 * u, w * .3), shift = (Math.round(y / PICK) % 4) * PICK, p = pattern(months[i]); p.setTransform(new DOMMatrix([1 / by, 0, 0, 1 / by, 0, -shift]));
-    g.save(); g.translate(0, y - 1); g.fillStyle = p; g.fillRect(0, 0, w - loose, DEEP * PICK); g.fillStyle = tint(dye, night ? .1 : .14); g.fillRect(w - loose - .8, 0, .8, DEEP * PICK); g.fillRect(0, DEEP * PICK - .5, w - loose, .7);
-    let tail = ''; for (let k = 0; k < DEEP; k++) tail += `M${w - loose - 1} ${(k + .5) * PICK}q${loose * .5} ${(k - 1) * .5} ${loose + 1 - (k ? loose * (.25 + .2 * Math.abs(sway(i * 2.7 + k))) : .4)} ${(k - .4) * 1.1}`; thread(tail, tint(dye, night ? .62 : .42), 1); g.restore();
+    const { y, w } = lines[i], under = all[all.indexOf(lines[i]) + 1], deep = under?.line ? Math.max(1, Math.min(DEEP, Math.floor((under.y - y) / PICK))) : DEEP, dye = DYES[months[i]], loose = Math.min(8 * u, w * .3), shift = (Math.round(y / PICK) % 4) * PICK, p = pattern(months[i]); p.setTransform(new DOMMatrix([1 / by, 0, 0, 1 / by, 0, -shift]));
+    g.save(); g.translate(0, y - 1); g.fillStyle = p; g.fillRect(0, 0, w - loose, deep * PICK); g.fillStyle = tint(dye, night ? .1 : .14); g.fillRect(w - loose - .8, 0, .8, deep * PICK); if (!under?.line) g.fillRect(0, deep * PICK - .5, w - loose, .7);
+    let tail = ''; for (let k = 0; k < deep; k++) tail += `M${w - loose - 1} ${(k + .5) * PICK}q${loose * .5} ${(k - 1) * .5} ${loose + 1 - (k ? loose * (.25 + .2 * Math.abs(sway(i * 2.7 + k))) : .4)} ${(k - .4) * 1.1}`; thread(tail, tint(dye, night ? .62 : .42), 1); g.restore();
   }
 }
 
