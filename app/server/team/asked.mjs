@@ -111,7 +111,7 @@ async function before(chain, reach, most, { chapter, note, open, textOf }) {
   const out = [];
   for (const b of chain) {
     if (!await open(b)) continue; const said = [], items = [];
-    for (const c of b.changes) { if (!(c.n ? chapter(c) : c.path && await note(c.path))) continue; said.push(`- ${c.where}: ${c.state === 'made' ? 'your change stands' : c.state === 'back' || c.state === 'left' ? 'the writer took your change back' : c.proposed ? 'your proposal waits' : 'your change waits'}: ${short(forAgents(c.instead), 300)}`); items.push([c.ref, c.n ? 'chapter' : 'note', c.where, said.at(-1)]); }
+    for (const c of b.changes) { if (!(c.n ? chapter(c) : c.path && await note(c.path))) continue; const stands = c.state === 'made' && (!c.instead || placeOf(await textOf(c.ref) || '', c, c.instead) >= 0); said.push(`- ${c.where}: ${stands ? 'your change stands' : c.state === 'made' ? 'the writer has written over your change' : c.state === 'back' || c.state === 'left' ? 'the writer took your change back' : c.proposed ? 'your proposal waits' : 'your change waits'}: ${short(forAgents(c.instead), 300)}`); items.push([c.ref, c.n ? 'chapter' : 'note', c.where, said.at(-1)]); }
     for (const f of b.found || []) { const l = [f.first, f.second].filter(Boolean); if (f.state !== 'open' || !(await Promise.all(l.map(async (s) => (s.ref.startsWith('note:') ? await note(s.ref.slice(5)) : reach.chapters.some((c) => c.ref === s.ref && c.open)) && standsOpen(await textOf(s.ref), s) >= 0))).every(Boolean)) continue; said.push(`- you saw in ${l.map((s) => `[${s.ref}] “${short(s.words, 120)}”`).join(' and ')}: ${f.why}`); for (const s of l) items.push([s.ref, s.ref.startsWith('note:') ? 'note' : 'chapter', s.ref, said.at(-1)]); }
     for (const p of b.pages) { if (!p.path || !await note(p.path)) continue; said.push(`- your page [note:${p.path}]${p.state === 'back' ? ', which the writer took back' : ''}`); items.push([`note:${p.path}`, 'note', p.title, said.at(-1)]); }
     const top = [`The writer asked: ${b.ask}`, b.say && `You answered: ${b.say}`].filter(Boolean).join('\n'); out.push({ text: [top, ...said].join('\n'), items: [{ ref: `${b.id}:request`, kind: 'request', title: 'What you asked before', text: top }, ...items.map(([ref, kind, title, text]) => ({ ref, kind, title, text, ...(kind === 'chapter' && { manuscriptId: reach.id }) }))] });
@@ -145,8 +145,8 @@ const theirs = (archiveDir) => { const key = path.resolve(archiveDir); if (!work
 const ours = (archiveDir, ms, id) => theirs(archiveDir).at.get(`${ms}/${id}`);
 
 /** What agents may read of this novel now, and the gate for all that was said before. */
-async function gateNow(archiveDir, ms, novel, reach, texts = null) {
-  if (!texts) { texts = new Map(reach.chapters.filter((c) => c.open).map((c) => [c.ref, plain(reach.draft.texts[formatChapterKey(c.n)]?.text || '')])); for (const n of reach.notes) if (n.open) { const it = await getNote(archiveDir, n.path).catch(() => null); if (typeof it?.content === 'string') texts.set(`note:${n.path}`, plain(it.content)); } }
+async function gateNow(archiveDir, ms, novel, reach) {
+  const texts = new Map(reach.chapters.filter((c) => c.open).map((c) => [c.ref, plain(reach.draft.texts[formatChapterKey(c.n)]?.text || '')])); for (const n of reach.notes) if (n.open) { const it = await getNote(archiveDir, n.path).catch(() => null); if (typeof it?.content === 'string') texts.set(`note:${n.path}`, plain(it.content)); }
   return { texts, ...gateOf(archiveDir, ms, { reach, texts, list: [novel.title, ...reach.chapters.flatMap((c) => (c.open ? [c.title, c.summary || ''] : [])), ...reach.notes.flatMap((n) => (n.open ? [n.path] : []))].join('\n'), read: (id) => read(archiveDir, ms, id) }) };
 }
 /** What was asked, before it goes out once more, or with the reason that "Mend it" began your line with: only while what it rests on is open. */
@@ -158,7 +158,7 @@ export async function askFor(archiveDir, ms, body) {
   const ask = typeof body?.ask === 'string' ? body.ask.trim() : ''; if (!ask) throw httpError(400, 'Say what you want.'); if (ask.length > MOST_ASKED) throw httpError(413, `At most ${MOST_ASKED} characters.`);
   const free = () => { const room = theirs(archiveDir); if (room.closing) throw httpError(503, 'Alexandria is closing.'); if (room.at.size >= AT_ONCE) throw httpError(409, `${AT_ONCE} are at work already.`); return room; }; free();
   const prior = body.after ? await getAsked(archiveDir, ms, body.after) : null, p = await prepared(archiveDir, ms, prior ? { agent: prior.agent, about: prior.about, reads: prior.reads, ...body } : body);
-  const mends = typeof body.mends === 'string' && ID.test(body.mends) ? body.mends : null; await reasonOpen(archiveDir, ms, { ask, mends });
+  const mends = typeof body.mends === 'string' && ID.test(body.mends) && await read(archiveDir, ms, body.mends).catch(() => null) ? body.mends : null; await reasonOpen(archiveDir, ms, { ask, mends });
   const { begins } = theirs(archiveDir); let key; const r = await locked(archiveDir, ms, async () => {
     const last = Math.max(0, ...(await fs.readdir(dirOf(archiveDir, ms)).catch(() => [])).map((f) => Number(/^a-(\d+)\.json$/.exec(f)?.[1]) || 0));
     const id = `a-${String(last + 1).padStart(4, '0')}`; begins.add(key = `${ms}/${id}`);       // whoever reads it before the agent is called sees it at work, not stopped
