@@ -1,5 +1,6 @@
 /* Search: everything you have, by its name and by the words in it, and everything you can do. The hits are at the
    left, all of them; the chosen one is at the right, in its place. Enter opens it. */
+import { dec } from './address.js';
 import { SOURCES } from './adding.js';
 import { showLastAnswer, showQuestion } from './ask.js';
 import { A, AGENTS, agentName, api, date, hasWords, isChapter, openBook } from './archive.js';
@@ -266,7 +267,7 @@ async function makeNote(name) {
 let recent = []; // your notes among it, as they were last asked for
 const noteAt = hash => {
   const m = /^#human-memory\/n\/([^?]+)/.exec(hash);
-  try { return m ? m[1].split('/').map(decodeURIComponent).join('/') : null; } catch { return null; } // an address typed by hand
+  return m && dec(m[1]);
 };
 const noteIt = () => {
   const r = state.route;

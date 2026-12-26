@@ -2,6 +2,7 @@
    the one you choose: one text where they agree, two where they do not. Bring the earlier one back, keep it beside
    today's, or press the passages you want again and make one page of them. What stood there goes to the trash.
    Of a book it shows your marks and notes in it, one by one (../marks.js). */
+import { dec } from '../address.js';
 import { A, api, refresh } from '../archive.js';
 import { clock, inside, none, same, when } from '../beside.js';
 import { h } from '../dom.js';
@@ -22,7 +23,7 @@ const written = new Map(); // what you made by hand and have not kept yet, by th
 
 export function mount(main, route, ctx) {
   if (!route.arg) return allDays(main, route, ctx); // every page at once
-  const asked = (route.arg || '').split('/').map(decodeURIComponent).join('/');
+  const asked = dec(route.arg || '');
   let path = asked.includes('/') ? asked : null, yours = null; // a day of the daybook is asked for by its id
   const head = h('header', { class: 'tw-head' }), tops = h('div', { class: 'tw-tops' }), text = h('div', { class: 'tw-text' });
   const scroll = h('div', { class: 'tw scroller', tabindex: '0', role: 'group', 'aria-label': 'Now, and the day you chose' }, text);
