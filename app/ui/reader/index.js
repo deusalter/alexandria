@@ -503,8 +503,8 @@ export function mount(host, route, ctx) {
           if (P) flow.updateChapter(P, fresh, { fromScan: wasScan });
           if (wasScan) {
             flow.setType(tuned());
-            const now = flow.place(); if (now) at = now;
           }
+          const now = flow.place(); if (now) at = now;   // the pages that came count too
           hear(); spoken?.anew();
           paint();
           tellPlace();

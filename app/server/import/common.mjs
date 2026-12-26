@@ -1953,6 +1953,8 @@ export function splitBlocksIntoChapters(items, { fallbackTitle = 'Untitled', exp
     if (isSplitTop) {
       if (current && (current.hasContent || current.headingText)) {
         rawChunks.push(current);
+      } else if (current) {
+        rawChunks.push({ ...current, headingsOnly: true });
       }
       const hClean = cleanHeadingTitle(it.text);
       currentTopGroup = subLevel > 0 ? { label: hClean || 'Section', level: topLevel } : null;
@@ -2005,11 +2007,18 @@ export function splitBlocksIntoChapters(items, { fallbackTitle = 'Untitled', exp
   // Convert chunks into sections while remembering empty group headers for nested TOC (never drop headings!)
   const sections = [];
   let pendingEmptyGroup = null;
+  let held = [];   // what stood under a part's heading before its first chapter, all of it headings: it opens that chapter
   for (const ch of rawChunks) {
     if (ch.emptyGroupOnly) {
       pendingEmptyGroup = ch.tocParentGroup;
+      held.push(...ch.items.filter((it) => it.text));
       continue;
     }
+    if (ch.headingsOnly) {   // a line under the book's title, before its first chapter
+      held.push(...ch.items.filter((it) => it.text));
+      continue;
+    }
+    if (held.length) { ch.items = [...held, ...ch.items]; held = []; }
     if (!ch.hasContent && !ch.headingText && ch.items.length === 0) continue;
     const explicit = parseExplicitChapterInfo(ch.headingText);
     const cleanH = cleanHeadingTitle(ch.headingText);
