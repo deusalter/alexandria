@@ -1,7 +1,7 @@
 /* Obsidian embeds (![[Note]], ![[Note#Heading]], ![[Note#^block]], ![[image|WxH]], ![[file.pdf#page=N]]).
    Transcluded notes are read-only and never rewrite their source file. */
 import { on } from '../bus.js';
-import { h } from '../dom.js';
+import { h, orWords } from '../dom.js';
 import { dayAt, longDate, plain as asDay, toDay, wordsOf } from './daybook.js';
 import { ask, called, isNote, ofNotes, stem, toNote } from './folders.js';
 import { FILM, player, SOUND, tableOf, VALUES } from './media.js';
@@ -323,7 +323,7 @@ function makePicture(path, { alt = '', width = null, height = null } = {}) {
   if (width) attrs.width = width;
   if (height) attrs.height = height;
   if (width && height) attrs.style = { width: width + 'px', height: height + 'px', objectFit: 'contain', objectPosition: 'left' };
-  const img = h('img', attrs);
+  const img = orWords(h('img', attrs), alt || path.split('/').at(-1));
   window.__alexandriaLoadImage(img, rawUrl(path));
   return img;
 }

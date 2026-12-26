@@ -65,6 +65,7 @@ html[data-theme] .book .blk:dir(rtl) > .pn { right: auto; left: calc(100% + 14px
 .book .plate { --pic-h: 78vh; text-indent: 0; margin: var(--line) 0; text-align: center; text-align-last: center; break-inside: avoid; }
 .book .plate img { max-width: 100%; max-height: var(--pic-h); width: auto; height: auto; display: inline-block; vertical-align: top; }
 .book .plate.sized img { width: min(100%, var(--pic-w), calc(var(--pic-h) * var(--pic-form))); aspect-ratio: var(--pic-form); }
+.book .plate .pic-lost { display: inline-grid; place-items: center; box-sizing: border-box; width: min(100%, var(--pic-w, 20em)); min-height: calc(var(--line) * 3); padding: var(--line) 1em; border: 1px solid var(--rule); text-align: center; text-align-last: center; } .book .plate.sized .pic-lost { width: min(100%, max(16em, min(var(--pic-w), calc(var(--pic-h) * var(--pic-form))))); min-height: min(var(--pic-h), var(--pic-w) / var(--pic-form), var(--measure) / var(--pic-form)); } /* as high as the picture, and a small one as large as its words need */
 html[data-light=day] :is(.book .plate img, .near-pic) { mix-blend-mode: multiply; }
 html[data-light=night] :is(.book .plate img, .ed-plate img, .near-pic) { filter: brightness(.86); } html[data-light=night] .near-plate.closer .near-pic { filter: brightness(.82); }   /* a light one that fills the window glares */
 .book figcaption, .book caption { font-size: var(--t-2); line-height: var(--l-3); font-style: italic; color: var(--ink-soft); margin-top: var(--s-2); text-align: center; text-align-last: center; text-wrap: balance; }
