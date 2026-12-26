@@ -152,18 +152,19 @@ html[data-theme=proof] .page.memory .entry, html[data-theme=proof] .page.discove
 /* a press sheet: covers in two inks, titles beside them */
 html[data-theme=proof] .st-book { display: flex; gap: calc(12 * var(--u)); }
 .p-plate { flex: none; image-rendering: pixelated; } .p-words { min-width: 0; flex: 1; }
-.p-title { display: block; margin-top: -.12em; font-family: "Newsreader", serif; line-height: 1.1; text-wrap: balance; }
+.p-title { display: block; text-box: trim-start cap alphabetic; font-family: "Newsreader", serif; line-height: 1.1; text-wrap: balance; }
 .p-author { display: block; margin-top: calc(7 * var(--u)); font: 400 var(--t-1)/1.3 var(--f-label); font-size-adjust: .47; color: var(--ground-soft); overflow-wrap: anywhere; }
 html[data-theme=proof] .st-book:hover .p-title { color: var(--accent); }
 html[data-theme=proof] .st-book[aria-selected=true] .p-plate { outline: calc(3 * var(--u)) solid var(--s-claude); outline-offset: calc(3 * var(--u)); }
 html[data-theme=proof] .st-book[aria-selected=true] .p-title { color: var(--accent); text-decoration: underline; text-decoration-thickness: calc(2 * var(--u)); text-underline-offset: .18em; }
 html[data-theme=proof] .st-book.yours .p-title { font-family: var(--f-you); font-style: italic; }
-html[data-theme=proof] .st-book.offered:not([aria-selected=true]) .p-plate { outline: 1px dashed var(--ground-soft); outline-offset: -1px; }
+html[data-theme=proof] .st-book.unknown:not([aria-selected=true]) .p-plate { outline: 1px dashed var(--ground-soft); outline-offset: -1px; }
 
 /* ornament: compact corner registration marks, clear of text and of the colour bar; furniture: the colour bar */
 .p-reg { position: absolute; width: 10px; height: 10px; opacity: .45; }
 .p-reg::before, .p-reg::after { content: ""; position: absolute; background: var(--ink); }
 .p-reg::before { left: 4px; top: 0; width: 1px; height: 10px; } .p-reg::after { top: 4px; left: 0; height: 1px; width: 10px; }
+html:has(.desk-beside:not([hidden])) .p-reg.b { display: none; } /* the words at the foot take the whole edge then */
 .p-bar { --patch-w: 11px; position: fixed; right: 20px; top: calc(50% + var(--bar-h) / 2 - 24px); transform: translateY(-50%); display: grid; gap: 3px; pointer-events: none; }
 .p-bar i { width: var(--patch-w); height: var(--patch-w); background: color-mix(in srgb, var(--patch) 32%, var(--leaf)); transition: background-color 200ms; }
 .p-bar i.on { background: var(--patch); }
@@ -176,10 +177,10 @@ html[data-theme=proof] .st-book.offered:not([aria-selected=true]) .p-plate { out
   html[data-theme=proof] .page.discovery .disc-pane { padding: 24px 32px 72px; }
   .p-reg.b { display: none; }
 }
-@media (max-width: 1500px) { .p-bar { --patch-w: 8px; right: 8px; gap: 2px; } }
+@media (max-width: 1500px) { .p-bar { --patch-w: 8px; gap: 2px; } }
 
 /* The page: a face with real small capitals beside the text's, and what is drawn at the window's edge (docs/design/page.md). */
-html[data-theme=proof] { --f-sc: "Source Serif 4", serif; --rail-r: 22; }
+html[data-theme=proof] { --f-sc: "Source Serif 4", serif; --rail-r: 30; }
 
 /* Its months are set in a wide face. */
 html[data-theme=proof] .edge { --eg-names: calc(48 * var(--u)); }
@@ -192,4 +193,7 @@ html[data-theme=proof] .nc-foot .mbt { padding-inline: var(--s-2); }
 html[data-theme=proof] .set-sheet { --keys: calc(104 * var(--u)); } html[data-theme=proof] .set-sheet dd { word-spacing: -.22em; }
 
 /* Nothing here yet (nothing.js): printed dot for dot. */
-.no-art .no-proof { image-rendering: pixelated; }
+.no-proof { image-rendering: pixelated; }
+
+/* How another place, or another light, comes: it is printed from the top, and its edge is in dots. */
+html[data-theme=proof] .comes, html[data-theme=proof][data-moves=light]::view-transition-old(root) { --printed: calc(var(--laid) * (100% + 220px) - 220px); --comes: linear-gradient(#000 var(--printed), transparent 0), radial-gradient(circle, #000 42%, transparent 50%) 0 0 / 7px 7px, linear-gradient(#000 var(--printed), transparent calc(var(--printed) + 220px)); --comes-by: add, intersect, add; }
