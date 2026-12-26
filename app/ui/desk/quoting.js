@@ -1,9 +1,11 @@
 // A quotation remembers the line it was taken from. In the text it is followed by one short comment that says where
 // (<!-- ax-quote … -->); on the page that is a quotation mark hanging at the edge, and pressing it opens the book there.
 // Words that are no longer the book's are underlined; with the caret in them, the book's own stand below.
+import { isolateHistory } from '../vendor/codemirror/commands.js';
 import { Prec, StateEffect, StateField } from '../vendor/codemirror/state.js';
 import { Decoration, EditorView, ViewPlugin, WidgetType, keymap } from '../vendor/codemirror/view.js';
 import { keyLabel } from '../js/commands.js';
+import { chapterOf } from './chapter-place.js';
 import { citedCopy } from './copy-quote.js';
 import { h, quoted } from '../js/dom.js';
 import { bodyOf, indexAt, section, sections } from '../studio/text.js';
@@ -15,7 +17,7 @@ const plain = (s) => s.normalize('NFC').replace(/[‘’‛]/g, "'").replace(/[�
 // Leaving words out with an ellipsis, and putting your own in square brackets, are fair in a quotation.
 export function fair(yours, book) {
   const all = plain(book).toLowerCase(); let at = 0, any = false;
-  for (const part of plain(yours).toLowerCase().split(/\s*(?:\[[^\]]*\]|…|\. ?\. ?\.)\s*/)) { const p = part.replace(/^[\s,;:."]+|[\s,;:."]+$/g, ''); if (!p) continue; const i = all.indexOf(p, at); if (i < 0) return false; any = true; at = i + p.length; }
+  for (const part of plain(yours).toLowerCase().split(/\s*(?:\[[^\]]*\]|…|\. ?\. ?\.)\s*/)) { const p = part.replace(/^[\s,;:."'«»‹›]+|[\s,;:."'«»‹›]+$/g, ''); if (!p) continue; const i = all.indexOf(p, at); if (i < 0) return false; any = true; at = i + p.length; }
   return any;
 }
 // The book's words, in runs: [words, whether yours lack them].
@@ -29,17 +31,6 @@ export function unlike(yours, book) {
 export function pageOf(b, from, to) {
   const at = (i) => { const x = (b?.pageBreaks || []).findLast((y) => y.offset <= i && (y.pageLabel || y.page)) || b, s = String(x?.pageLabel || x?.page || '').replace(/^[[(\s]*(pp?\.\s*)?|[\])\s]+$/gi, ''); return /^(\d+[a-z]?|[ivxlc]+)$/i.test(s) ? s : ''; };
   const a = at(from), z = at(Math.max(from, to - 1)); return a && z && a !== z ? a + '–' + z : a;
-}
-// Where a book has no pages, the place is its chapter: by the number the book itself prints, or by its heading, as one cites
-// it. A number or heading that stands over several chapters, one that is the book's own name, and one of bare numerals say nothing.
-const SMALL = /^(a|an|and|as|at|but|by|for|from|in|into|nor|of|on|or|the|to|with)$/, ROMAN = /^C{0,3}(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})$/, YEAR = /^(?=.{4})M{0,3}(CM|CD|D?C{0,3})(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})$/;
-// Where a sentence begins within a heading: after a colon or a full stop, but not the one of "Mr." or "U.S."
-const BEGINS = /[:.!?]\s*$/, SHORT = /(^|[^\p{L}])((MR|MRS|DR|ST|MESSRS|REV|HON|CAPT|PROF)|\p{L}\.\s?\p{L})\.\s*$/u;
-export function chapterOf(t, all = [], names = []) {
-  const [, unit = '', n] = /^(chapter|section)\s+([\divxlc]+)$/i.exec(t?.label || '') || [], bare = (x) => String(x || '').normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-  if (n && all.filter((x) => x.label === t.label).length < 2) return (/^c/i.test(unit) ? 'chap. ' : 'sec. ') + n;
-  const title = String(t?.title || '').replace(/\s+/g, ' ').trim().replace(/;\s+or\b.*$/i, ''); if (!title || title.length > 80 || /[[\]@;“”"<>]/.test(title) || /^(chapter|section)\s+[\divxlc]+\.?$/i.test(title) || /^[\dIVXLC]+\.?$/.test(title) || names.some((x) => bare(x) === bare(title)) || all.filter((x) => bare(x.title) === bare(t.title)).length > 1) return '';
-  const loud = title === title.toUpperCase() && title !== title.toLowerCase(), said = loud ? title.replace(/\p{L}[\p{L}\p{M}'’]*/gu, (w, i) => ROMAN.test(w) || YEAR.test(w) ? w : i && (!BEGINS.test(title.slice(0, i)) || SHORT.test(title.slice(0, i))) && SMALL.test(w.toLowerCase()) ? w.toLowerCase() : w[0] + w.slice(1).toLowerCase().replace(/^['’]\p{L}(?=\p{L}{2})/u, (x) => (/[DLO]/.test(w[0]) ? x.toUpperCase() : x))) : title; return `“${said}”`;
 }
 // The book's words as they stand in your sentence: with your capital at the beginning, and your comma or full stop at the end.
 export function fitted(yours, book) {
@@ -122,7 +113,7 @@ export function makeQuoting(room) {
     if (now !== drew) { drew = now; words.replaceChildren(...unlike(mine, m.book).flatMap(([t, new_], i) => [i ? ' ' : '', new_ ? h('mark', null, t) : t])); acts.replaceChildren(act('Read', () => read(on)), act('Put right', () => right(on))); } if (box.hidden) box.style.visibility = 'hidden'; box.hidden = false; place(view);   // seen once it is in its place
   }
   function place(view) { view.requestMeasure({ key: box, read: () => { const w = on && wordsBefore(view.state, on); return { c: w && view.coordsAtPos(w.to), t: w && view.coordsAtPos(w.from), r: room.root.getBoundingClientRect(), s: view.contentDOM.getBoundingClientRect(), H: box.offsetHeight }; }, write: ({ c, t, r, s, H }) => { if (box.hidden || !c || !t) return; const over = c.bottom + 6 + H > r.bottom - 60; box.style.visibility = c.bottom < r.top || t.top > r.bottom ? 'hidden' : ''; box.style.left = s.left - r.left + 'px'; box.style.top = (over ? t.top - H - 6 : c.bottom + 6) - r.top + 'px'; } }); }
-  function right(m) { const view = room.view(), now = view.state.field(marks).find((x) => x.from === m.from && x.raw === m.raw), w = now && wordsBefore(view.state, now); if (!w) return; const yours = view.state.sliceDoc(w.from, w.to).replace(/^\s*>\s?/gm, ''), stop = w.block && !/[.,]$/.test(yours) && STOPPED.test(view.state.sliceDoc(w.to, view.state.doc.lineAt(w.to).to)), book = fitted(yours, m.book).replace(stop ? /[.,]$/ : /$^/, ''), insert = w.block ? book.split('\n').map((l) => (l.trim() ? '> ' + l : '>')).join('\n') : book; view.dispatch({ changes: { from: w.from, to: w.to, insert }, selection: { anchor: w.from + insert.length }, userEvent: 'input.quote' }); view.focus(); ask(0); }
+  function right(m) { const view = room.view(), now = view.state.field(marks).find((x) => x.from === m.from && x.raw === m.raw), w = now && wordsBefore(view.state, now); if (!w) return; const yours = view.state.sliceDoc(w.from, w.to).replace(/^\s*>\s?/gm, ''), stop = w.block && !/[.,]$/.test(yours) && STOPPED.test(view.state.sliceDoc(w.to, view.state.doc.lineAt(w.to).to)), book = fitted(yours, m.book).replace(stop ? /[.,]$/ : /$^/, ''), insert = w.block ? book.split('\n').map((l) => (l.trim() ? '> ' + l : '>')).join('\n') : book; view.dispatch({ changes: { from: w.from, to: w.to, insert }, selection: { anchor: w.from + insert.length }, annotations: isolateHistory.of('full'), userEvent: 'input.quote' }); view.focus(); ask(0); }
   function read(m) { if (!title(m)) return room.say('The book is not in your Library.'); box.hidden = true; room.readAt(m.work, { ...m, ...m.now }); }   // where they stand now: the book may have been read in again
 
   // ---- taking one in ----
@@ -145,14 +136,16 @@ export function makeQuoting(room) {
     let at = sel.to, gap = '', insert, from = over && !long ? Math.max(s.body, sel.from) : null; const instead = over && long && sel.from >= s.body && sel.to > sel.from ? { from: sel.from, to: sel.to } : null; const titled = at < s.body; if (titled) ({ at, gap } = opened(state, s)); const cite = `[@${key}${page || chapter ? ', ' + (page || chapter) : ''}]${mark}`;
     if (long) { gap = ''; if (!titled) at = Math.max(s.body, state.doc.lineAt(at).to); const left = instead?.to === at ? instead.from : at, before = state.sliceDoc(Math.max(s.body, left - 2), left), after = state.sliceDoc(at, Math.min(s.end, at + 200)); insert = (left === s.body || before === '\n\n' ? '' : before.endsWith('\n') ? '\n' : '\n\n') + text.trimEnd().split('\n').map((l) => (l.trim() ? '> ' + l : '>')).join('\n') + ' ' + cite + (/^(\n?$|\n[^\S\n]*(\n|$))/.test(after) ? '' : after[0] === '\n' ? '\n' : '\n\n'); }
     else insert = (/[\p{L}\p{N},;:.!?)\]>”’*_]/u.test(state.sliceDoc(Math.max(s.body, (from ?? at) - 1), from ?? at)) ? ' ' : '') + `“${text}” ${cite}`;
-    if (from === null || from > at) from = at; const end = from + insert.trimEnd().length - (instead ? instead.to - instead.from : 0); view.dispatch({ changes: [...(instead ? [instead] : []), { from, to: at, insert: insert + gap }], ...(stayed ? { selection: { anchor: end } } : {}), userEvent: 'input.quote', scrollIntoView: true }); view.focus(); room.announce?.(`Quoted from ${work.title}: ${quoted(text)}`); room.taken?.(); ask(0);
+    if (from === null || from > at) from = at; const end = from + insert.trimEnd().length - (instead ? instead.to - instead.from : 0); view.dispatch({ changes: [...(instead ? [instead] : []), { from, to: at, insert: insert + gap }], ...(stayed ? { selection: { anchor: end } } : {}), annotations: isolateHistory.of('full'), userEvent: 'input.quote', scrollIntoView: true }); view.focus(); room.announce?.(`Quoted from ${work.title}: ${quoted(text)}`); room.taken?.(); ask(0);
   }
   const press = EditorView.domEventHandlers({ mousedown(e, view) { const el = e.target.closest?.('.ed-from'); if (!el || e.button) return false; const m = view.state.field(marks).find((x) => x.from === Number(el.dataset.at)); if (!m) return false; e.preventDefault(); read(m); return true; } });
   // What you copied with its citation comes in as a quotation. Without its dress (Ctrl Shift V) it is the words alone.
   const paste = Prec.highest(EditorView.domEventHandlers({ paste(e, view) {
     const data = e.clipboardData, plain = data?.getData('text/plain'), x = plain && data.getData('text/html') && citedCopy(plain), work = x && room.A.works?.find((w) => w.id === x.workId), st = view.state, r = st.selection.main, s = section(st, indexAt(st, r.from));
-    if (!work || st.readOnly || s?.kind !== 'chapter' || (!r.empty && r.from < s.body) || r.to > s.end) return false;
-    e.preventDefault(); take({ ...x, work, over: true, or: (aim) => { if (dead || !room.view()) return; const words = plain.replace(/\r\n?/g, '\n'), now = view.state.selection.main, home = section(view.state, indexAt(view.state, aim.to)), titled = home?.kind === 'chapter' && aim.to < home.body, go = titled ? opened(view.state, home).at : aim.from, insert = view.state.toText(titled ? words.trimEnd() + (view.state.sliceDoc(go, home.end).trim() ? '\n\n' : '') : words); view.dispatch({ changes: { from: go, to: titled ? go : aim.to, insert }, ...(now.from === aim.from && now.to === aim.to ? { selection: { anchor: go + (titled ? words.trimEnd().length : insert.length) } } : {}), userEvent: 'input.paste', scrollIntoView: true }); } }); return true;
+    // The last paragraph chosen with three clicks reaches to the name of what follows, but none of it is meant.
+    const next = s && r.to > s.end && r.from >= s.body && section(st, s.i + 1), upTo = next && r.to <= next.name ? s.end : r.to;
+    if (!work || st.readOnly || s?.kind !== 'chapter' || (!r.empty && r.from < s.body) || upTo > s.end) return false;
+    e.preventDefault(); if (upTo !== r.to) view.dispatch({ selection: { anchor: r.from, head: upTo } }); take({ ...x, work, over: true, or: (aim) => { if (dead || !room.view()) return; const words = plain.replace(/\r\n?/g, '\n'), now = view.state.selection.main, home = section(view.state, indexAt(view.state, aim.to)), titled = home?.kind === 'chapter' && aim.to < home.body, go = titled ? opened(view.state, home).at : aim.from, insert = view.state.toText(titled ? words.trimEnd() + (view.state.sliceDoc(go, home.end).trim() ? '\n\n' : '') : words); view.dispatch({ changes: { from: go, to: titled ? go : aim.to, insert }, ...(now.from === aim.from && now.to === aim.to ? { selection: { anchor: go + (titled ? words.trimEnd().length : insert.length) } } : {}), userEvent: 'input.paste', scrollIntoView: true }); } }); return true;
   } }));
   // Whose words the caret stands in, or just after.
   const around = (state) => { const r = state.selection.main; return state.field(marks).find((m) => { const w = wordsBefore(state, m); return r.head >= (w ? w.from : m.from) && r.head <= m.to; }); };

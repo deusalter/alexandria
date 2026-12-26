@@ -5,6 +5,7 @@ import { h } from '../dom.js';
 import { keyed } from '../commands.js';
 import { nothing, toast } from '../pieces.js';
 import { go, placeName, replace } from '../router.js';
+import { capitals } from '../script.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { coming, slot } from '../themes.js';
@@ -38,7 +39,7 @@ export async function note(P, at) {
   let n, mine; // mine: what you wrote here a moment ago, when it could not be saved
   const lead = (path, how, at) => (P.beside ? P.beside.to(path, at) : go(toNote(path) + (at ? '?at=' + encodeURIComponent(at) : ''), how));
   // A slow one has its name already.
-  const name = P.path && h('h1', { class: 'ns-title' }, stem(P.path)),
+  const name = P.path && h('h1', { class: 'ns-title', ...capitals(stem(P.path)) }, stem(P.path)),
     slow = setTimeout(() => name && P.leaf.append(name), 300);
   const arrived = () => (clearTimeout(slow), name?.remove());
   try {
@@ -177,6 +178,7 @@ export async function note(P, at) {
   title.value = untitled ? P.called || '' : stem(P.path);
   const heading = h('h1', { class: 'sr-only', id: 'note-name' }, title.value || 'Untitled'); // the name is a field, so the page has its heading beside it
   const fit = () => {
+    title.toggleAttribute('data-capitals', capitals(title.value)['data-capitals'] !== null);
     title.style.height = '0';
     title.style.height = title.scrollHeight + 'px';
     heading.textContent = title.value.trim() || 'Untitled';
@@ -655,7 +657,7 @@ export async function note(P, at) {
     // Work asked of an agent on this note, and what came back of it (team/noted.js).
     Promise.all([import('../../team/noted.js'), import('../ask.js'), import('../page.js')]).then(([team, { agentsHere }, { agentGloss }]) => {
       if (left || !P.page.isConnected) return;
-      P.work = team.makeNoted({ api, col: P.col, body, scroll, path: () => P.path, save: () => P.save(), follow: () => P.follow(), belongs: yes => { worked.hidden = !yes; }, home: () => (worked.hidden ? body.el : worked), agentsHere, agentName, gloss: agentGloss, store, slot, coming, go, say: text => toast(text, 5000) });
+      P.work = team.makeNoted({ api, col: P.col, body, scroll, path: () => P.path, save: () => P.save(), follow: () => P.follow(), belongs: yes => { worked.hidden = !yes; }, home: () => (worked.hidden ? body.el : worked), agentsHere, agentName, gloss: agentGloss, store, slot, coming, go, say: (text, act) => toast(text, act ? 9000 : 5000, act && { label: act.word, run: act.fn }) });
       P.stop.push(P.work.destroy, on('elsewhere', ({ changes }) => (!changes || changes.some(c => c.kind === 'asked')) && P.work.load()));
     }, () => {});
   }

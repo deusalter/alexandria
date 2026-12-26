@@ -1151,3 +1151,5 @@ html[data-theme=lucubration] .comes, html[data-theme=lucubration][data-moves=lig
 html[data-theme=lucubration] { --title-face: .59; --title-most: calc(168 * var(--u, 1px)); --title-air: 5; }
 html[data-theme=lucubration] .book p.drop { --initial: 5; }
 html[data-theme=lucubration] .book p.drop::first-letter { color: var(--accent); }
+/* the light in which your sources stand (shadows.js) ends in the dark, or on the wall, and nowhere with an edge */
+html[data-theme=lucubration] .src-drawn { mask: linear-gradient(transparent, #000 12%); } html[data-theme=lucubration] .src-drawn[data-under=false] { mask: linear-gradient(transparent, #000 5%), linear-gradient(90deg, #000 78%, transparent); mask-composite: intersect; }

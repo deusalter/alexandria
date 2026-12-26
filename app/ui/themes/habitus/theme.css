@@ -1129,3 +1129,7 @@ html[data-theme=habitus] .book .text-head { border-bottom: 0; padding-bottom: 0;
 html[data-theme=habitus] .book p.drop { --initial: 5; }
 html[data-theme=habitus] .book p.drop::first-letter { color: var(--accent); }
 .hb-plate { position: absolute; color: var(--ink); --hb-occlude: var(--leaf); } .hb-plate.pale { opacity: .24; } .hb-plate svg { width: 100%; height: 100%; }
+/* the tree under your sources (stem.js) */
+.hb-stem .hb-sp { width: auto; height: auto; } .hb-stem .hb-p, .hb-stem .hb-sp :is(.hb-p, .hb-o) { fill: var(--ground); } .hb-stem .is-at { color: var(--accent); }
+.hb-stem .hb-bark { fill: none; stroke: currentColor; stroke-width: calc(.8 * var(--u)); stroke-linecap: round; opacity: .8; } .hb-stem .hb-open { fill: none; stroke: currentColor; stroke-width: calc(1.2 * var(--u)); stroke-dasharray: .01 calc(2.6 * var(--u)); stroke-linecap: round; }
+.hb-stem .years { fill: var(--ground-soft); font: 400 var(--t-2)/1 var(--f-label); font-variant-numeric: lining-nums; } .hb-stem .years path { fill: none; stroke: var(--ground-soft); }
