@@ -846,6 +846,18 @@ html[data-theme=fairsheet] #toast {
   font-style: italic;
 }
 
+/* ── The contents as coastal views (views.js) ────────────────────────────── */
+html[data-theme=fairsheet] { --fs-view: block; }
+.fs-view { display: var(--fs-view, none); }
+html[data-theme=fairsheet] .pp-row > .fs-view { position: absolute; left: var(--edge, 52px); right: var(--s-4); bottom: 1px; width: calc(100% - var(--edge, 52px) - var(--s-4)); }
+html[data-theme=fairsheet] .fs-view { height: calc(10 * var(--u)); overflow: visible; pointer-events: none; fill: none; stroke: var(--ink); stroke-width: 1px; }
+html[data-theme=fairsheet] .fs-view * { vector-effect: non-scaling-stroke; }
+html[data-theme=fairsheet] .fs-view .land { fill: var(--fs-land); stroke: none; }
+html[data-theme=fairsheet] .fs-view .pecked { stroke: var(--ink-soft); stroke-dasharray: 2.5 2; }
+html[data-theme=fairsheet] .fs-view .beacon { stroke: var(--accent); stroke-width: 2px; }
+html[data-theme=fairsheet] .pp-rule > .fs-view { position: absolute; left: 0; bottom: -4px; width: 100%; }
+html[data-theme=fairsheet] .pp-rule:has(> .fs-view)::before { display: none; }
+
 /* ── Graph bar ───────────────────────────────────────────────────────────── */
 
 /* The page: a face with real small capitals beside the text's, and what is drawn at the window's edge (docs/design/page.md). */
