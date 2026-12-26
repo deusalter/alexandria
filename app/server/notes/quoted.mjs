@@ -108,7 +108,8 @@ const after = (s) => {
   return full ? full[0] : t.slice(0, AFTER).replace(/[\s,;:]+\S*$/, '') + '…';
 };
 const before = (s) => {
-  const t = s.trimStart().replace(/\s+$/, '');
+  const t = s.trim();
+  if (!/[\p{L}\p{N}]/u.test(t)) return ''; // the quotation mark before a whole speech is no words
   if (t.length <= AFTER) return t;
   return '…' + t.slice(-AFTER).replace(/^\S*\s+/, '');
 };
