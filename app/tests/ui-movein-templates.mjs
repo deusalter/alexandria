@@ -77,7 +77,7 @@ try {
     must(/Beans\s+Sow in May\./.test(await page.innerText('.ar-lead')), 'the only note there is does not stand on the page');
     await at('templates');
     await page.waitForSelector('text=Every day');
-    const all = (await page.locator('.nt-leaf, .page').first().innerText()).replace(/\s+/g, ' ');
+    const all = (await page.locator('.nt-leaf, .page').first().textContent()).replace(/\s+/g, ' '); // a row not painted yet has no innerText
     must(/Notes.*Meeting.*Week.*Days.*Every day/.test(all), all);
     await at('new');
     await page.getByRole('navigation', { name: 'Templates' }).getByRole('button', { name: 'Meeting' }).click();
