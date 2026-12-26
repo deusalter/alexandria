@@ -24,7 +24,7 @@ const heavy = (text) => ({ text, bold: 'bold' });
 function page(...rows) {
   let y = 80;
   const out = [];
-  for (const row of rows.flat()) {
+  for (const row of rows.flat(2)) {
     if (typeof row === 'number') { y += row; continue; }
     const { text, bold } = typeof row === 'string' ? { text: row, bold: '' } : row;
     out.push([text, LEFT, y, 10, bold]);
@@ -58,6 +58,17 @@ try {
     assert.ok((await shown(page(PARA, 20, heavy('Nora Lind'), 'Harbour School', heavy('Owen Price'), 'River School', 20, PARA, PARA))).every(([kind]) => kind !== 'h'));
     const bold = PARA.map(heavy);
     assert.ok((await shown(page(bold, heavy('The State of Research'), bold))).every(([kind]) => kind !== 'h'));
+  });
+
+  await runner.check('the questions of an interview, the names over what is said and the words of a glossary stand alone, and are no chapters', async () => {
+    for (const heads of [['Where was the boat?', 'And who had seen it?'], ['Owen Price', 'Nora Lind', 'Owen Price', 'Nora Lind'], ['Anchor', 'Ballast', 'Capstan', 'Davit', 'Ebb']]) {
+      assert.deepEqual(await shown(page(heads.flatMap((h) => [heavy(h), PARA]))), heads.flatMap((h) => [['p', h], ['p', whole]]));
+    }
+  });
+
+  await runner.check('a heading with a number keeps its second line', async () => {
+    assert.deepEqual(await shown(page(PARA, 8, heavy('1.2 What the Books Show About the Boats of a'), heavy('Very Long Winter'), PARA)),
+      [['p', whole], ['h', '1.2 What the Books Show About the Boats of a Very Long Winter'], ['p', whole]]);
   });
 
   await runner.check('a line alone over a page does not run into the last paragraph of the page before', async () => {
