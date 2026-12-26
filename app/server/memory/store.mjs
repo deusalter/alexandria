@@ -17,6 +17,7 @@ import {
   isMemoryEntryExcluded,
   resolveAnchorRef,
 } from './privacy.mjs';
+import { ABOUT_YOU_TOPICS, aboutYou, sayOpposite } from './about-you.mjs';
 
 export const AGENT_IDS = ['claude', 'codex', 'antigravity'];
 export const MEMORY_KINDS = ['understanding', 'interpretation', 'hypothesis', 'research'];
@@ -133,12 +134,8 @@ function normalizeAbout(rawAbout, kind) {
   throw httpError(400, 'About must be "you" or "work".');
 }
 
-/** Agents keep what the work needs, and nothing about you. */
-export const isAboutThePerson = (input) => typeof input?.about === 'string' && /^(?:you|person|reader)$/i.test(input.about.trim());
-
-/** What agents kept about you before stays in its files and goes to no agent. true, and it goes along again. */
-const WHAT_IS_ABOUT_YOU_GOES = false;
-export const goesToAgents = (entry) => WHAT_IS_ABOUT_YOU_GOES || entry.about !== 'you';
+/** What agents keep about you is one list, whichever of them you said it to: `{ goes, stays }` (about-you.mjs). */
+export const listAboutYou = async (archiveDir) => aboutYou(await listAgentMemory(archiveDir, { includeWithdrawn: false }));
 
 function bucketForKind(kind) {
   return KIND_TO_BUCKET[kind] || 'understanding';
@@ -711,6 +708,8 @@ export async function addMemoryEntry(archiveDir, rawAgent, input) {
     date: today,
     updated: today,
     ...(threadId ? { threadId } : {}),
+    ...(about === 'you' ? { at: new Date().toISOString() } : {}), // of two that say the opposite the later one counts
+    ...(about === 'you' && ABOUT_YOU_TOPICS.includes(input.topic) ? { topic: input.topic, asked: input.asked === true } : {}),
   };
 
   let recordBase;
@@ -745,6 +744,7 @@ export async function addMemoryEntry(archiveDir, rawAgent, input) {
     await materializeMissingIds(archiveDir, agent);
     const id = await nextMonotonicMemoryId(archiveDir, agent, inferredKind);
     const entry = { id, ...recordBase };
+    if (about === 'you') await giveWay(archiveDir, agent, entry, input.instead);
     const bucket = bucketForKind(inferredKind);
     const filePath = safeResolve(archiveDir, 'memory', 'agents', agent, `${bucket}.jsonl`);
     const rows = await readJsonlRows(filePath);
@@ -754,12 +754,39 @@ export async function addMemoryEntry(archiveDir, rawAgent, input) {
   });
 }
 
+/** The entry as it stands in its file once it is taken back, with the step that says so. */
+function takenBack(found, by, note, more = {}) {
+  const { rawEntry: raw, entry } = found, today = todayIso();
+  const status = String(raw.status || '').toLowerCase();
+  const before = raw.statusBeforeWithdraw || (status === 'confirmed-by-human' || status === 'rejected-by-human' ? status : undefined);
+  return {
+    ...raw, id: found.id, agent: found.agent, status: 'withdrawn',
+    ...(before ? { statusBeforeWithdraw: before } : {}),
+    sure: 0, confidence: 0, updated: today, withdrawnAt: today, withdrawnReason: note, ...more,
+    ...withStep(raw, entry.kind, { date: today, sure: 0, confidence: 0, note, action: 'withdrawn', ...(by !== found.agent ? { by } : {}) }),
+  };
+}
+async function writeBack(found, next) {
+  found.rows[found.index] = { raw: JSON.stringify(next), obj: next };
+  await writeJsonlRows(found.filePath, found.rows);
+}
+
+/** What says the opposite of a new entry about you, or what it stands `instead` of, is taken back. It stays in its file, and says for which one. */
+async function giveWay(archiveDir, by, entry, instead) {
+  const older = (await listAgentMemory(archiveDir, { includeWithdrawn: false })).filter((e) => e.about === 'you' && (e.id === instead || sayOpposite(e.claim, entry.claim)));
+  for (const { id, agent } of older) {
+    await materializeMissingIds(archiveDir, agent);
+    const found = await locateEntry(archiveDir, id);
+    await writeBack(found, takenBack(found, by, 'You said otherwise later.', { gaveWayTo: entry.id }));
+  }
+}
+
 /**
  * Revise an agent's own memory entry.
  * - Only the owning agent may revise its entry.
  * - An agent can never overturn a person's contest, rejection, or confirmation.
  * - Preserves existing on-disk status and confidence history without lossy rewriting.
- * byAgent: an entry that goes to no agent (goesToAgents) is not there for it, and the answer does not say otherwise.
+ * byAgent: what is about you is not written over. What you say later is an entry of its own.
  */
 export async function reviseMemoryEntry(archiveDir, rawAgent, id, patch, { byAgent = false } = {}) {
   const agent = normalizeAgentId(rawAgent);
@@ -784,8 +811,8 @@ export async function reviseMemoryEntry(archiveDir, rawAgent, id, patch, { byAge
     const raw = found.rawEntry;
     const prevHydrated = found.entry;
 
-    if (byAgent && !goesToAgents(prevHydrated)) {
-      throw httpError(404, `Memory entry "${id}" not found.`);
+    if (byAgent && prevHydrated.about === 'you') {
+      throw httpError(403, 'What is about the reader is not revised. When they say something else, it is a new entry.');
     }
 
     // It would stay withdrawn, while the agent believes that it keeps this.
@@ -900,7 +927,7 @@ export async function reviseMemoryEntry(archiveDir, rawAgent, id, patch, { byAge
 
 /**
  * Withdraw / retract an agent's own memory entry, keeping an audit trail and any reader reply intact.
- * Only the owning agent may withdraw its own entry.
+ * Only the owning agent may withdraw its own entry; what is about you, any of them that you tell to forget it.
  */
 export async function retractMemoryEntry(archiveDir, rawAgent, id, reason = '') {
   const agent = normalizeAgentId(rawAgent);
@@ -915,48 +942,14 @@ export async function retractMemoryEntry(archiveDir, rawAgent, id, reason = '') 
     }
     await materializeMissingIds(archiveDir, foundInitial.agent);
     const found = await locateEntry(archiveDir, id);
-    if (found.agent !== agent) {
+    if (found.agent !== agent && found.entry.about !== 'you') {
       throw httpError(403, `Agent ${agent} cannot withdraw an entry owned by ${found.agent}.`);
     }
+    if (found.entry.about === 'you' && found.entry.status === 'withdrawn') return found.entry; // it is done, and for which reason stays there
 
-    const raw = found.rawEntry;
-    const prevHydrated = found.entry;
-    const today = todayIso();
-    const note = typeof reason === 'string' && reason.trim()
-      ? reason.trim()
-      : 'Withdrawn by agent.';
-
-    const historyItem = {
-      date: today,
-      sure: 0,
-      confidence: 0,
-      note,
-      action: 'withdrawn',
-    };
-    const rawStatusLower = String(raw.status || '').toLowerCase();
-    const preservedStatus =
-      raw.statusBeforeWithdraw ||
-      (rawStatusLower === 'confirmed-by-human' || rawStatusLower === 'rejected-by-human'
-        ? rawStatusLower
-        : undefined);
-
-    const next = {
-      ...raw,
-      id: found.id,
-      agent,
-      status: 'withdrawn',
-      ...(preservedStatus ? { statusBeforeWithdraw: preservedStatus } : {}),
-      sure: 0,
-      confidence: 0,
-      updated: today,
-      withdrawnAt: today,
-      withdrawnReason: note,
-      ...withStep(raw, prevHydrated.kind, historyItem),
-    };
-
-    found.rows[found.index] = { raw: JSON.stringify(next), obj: next };
-    await writeJsonlRows(found.filePath, found.rows);
-    return hydrateEntry(agent, next, found.bucket, found.id);
+    const next = takenBack(found, agent, typeof reason === 'string' && reason.trim() ? reason.trim() : 'Withdrawn by agent.');
+    await writeBack(found, next);
+    return hydrateEntry(found.agent, next, found.bucket, found.id);
   });
 }
 
@@ -1226,9 +1219,13 @@ export async function restoreMemoryEntry(archiveDir, id, { clearReply = false, n
     }
     delete next.withdrawnAt;
     delete next.withdrawnReason;
+    delete next.gaveWayTo;
+    if (prevHydrated.about === 'you') next.at = new Date().toISOString();
 
-    found.rows[found.index] = { raw: JSON.stringify(next), obj: next };
-    await writeJsonlRows(found.filePath, found.rows);
+    await writeBack(found, next);
+    // The one it had given way to says the opposite, and is taken back in its turn.
+    const other = raw.gaveWayTo ? await locateEntry(archiveDir, raw.gaveWayTo) : null;
+    if (other && other.entry.about === 'you' && other.entry.status !== 'withdrawn') await writeBack(other, takenBack(other, 'you', 'Stepped back.', { gaveWayTo: found.id }));
     const hydrated = hydrateEntry(found.agent, next, found.bucket, found.id);
     if (replyTrashPath) hydrated.replyTrashPath = replyTrashPath;
     return hydrated;
@@ -1367,7 +1364,8 @@ function refMatches(entryRef, wantedRef) {
 
 /**
  * Select the most relevant slice of an agent's own memory to seed a conversation.
- * - Excludes withdrawn entries, and those that go to no agent (goesToAgents).
+ * - Excludes withdrawn entries.
+ * - What is about you goes along whole, whichever agent keeps it: asked what they remember about you, each has the true list.
  * - "Forget that" names nothing by itself: what the last turns spoke of (`lately`) or changed (`changed`, ids) goes along
  *   too, so that the agent has the id of what is meant.
  * - Respects privacy exclusions: skips any memory entry that is itself excluded OR
@@ -1390,8 +1388,9 @@ export async function selectRelevantMemory(
   const agent = normalizeAgentId(rawAgent);
   if (!agent) return [];
 
-  const all = await listAgentMemory(archiveDir, { agent, includeWithdrawn: false });
-  if (all.length === 0) return [];
+  const all = (await listAgentMemory(archiveDir, { agent, includeWithdrawn: false })).filter((e) => e.about !== 'you');
+  const { goes } = await listAboutYou(archiveDir);
+  if (all.length === 0 && goes.length === 0) return [];
 
   let exclusions = null;
   let archiveMap = null;
@@ -1408,9 +1407,9 @@ export async function selectRelevantMemory(
   const promptTokens = tokenize(prompt);
   const latelyTokens = tokenize(lately);
 
+  const you = exclusions?.items.length > 0 ? goes.filter((e) => !isMemoryEntryExcluded(exclusions, e, archiveMap)) : goes;
   const scored = [];
   for (const entry of all) {
-    if (!goesToAgents(entry)) continue;
     if (respectExclusions && exclusions && exclusions.items.length > 0) {
       if (isMemoryEntryExcluded(exclusions, entry, archiveMap)) {
         continue;
@@ -1465,5 +1464,5 @@ export async function selectRelevantMemory(
   });
 
   const cap = Math.max(1, Math.min(20, Number(limit) || 6));
-  return scored.slice(0, cap).map((s) => s.entry);
+  return [...you, ...scored.slice(0, cap).map((s) => s.entry)];
 }

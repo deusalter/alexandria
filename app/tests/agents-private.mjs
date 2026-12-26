@@ -72,7 +72,7 @@ async function archive() {
   await createMemoryEntry(dir, { title: 'Open day', body: `A lantern day. More in [[Shut/${word('note name')}]] and [[${word('alias')}|there]], and in [[${word('vault note name')}]].`, date: '2026-03-01' });
   await createMemoryEntry(dir, { title: `Day ${word('day title')}`, body: `The lantern ${word('day')}.`, date: '2026-03-02' });
   const quoting = { claim: `You kept the lantern for ${word('own memory')}.`, about: 'you', kind: 'understanding', evidence: [{ ref: 't-shut-1:1', quote: `The lantern ${word('book')}`, for: true }] };
-  const mine = await addMemoryEntry(dir, 'claude', quoting), other = await addMemoryEntry(dir, 'codex', { claim: `Codex thinks of the lantern: ${word('memory of another agent')}.`, about: 'you', kind: 'understanding' });
+  const mine = await addMemoryEntry(dir, 'claude', quoting), other = await addMemoryEntry(dir, 'codex', { claim: `Codex thinks of the lantern: ${word('memory of another agent')}.`, about: 'work', kind: 'understanding' });
 
   await setFoldersAgentAccess(dir, [{ folder: 'Shut', allowAgents: false }, { folder: 'Shut/Fine', allowAgents: true }, { folder: 'Vault/Diary', allowAgents: false }]);
   for (const ref of ['w-shut', 't-open-2', 't-open-1:2', 't-open-1:4', 'p-open-2', own.id, `note:Open/${word('sealed name')}.md`, `note:${word('root name')}.md`, kept.id, 'h-2026-03-02']) await setExclusion(dir, ref, true, { label: ref });

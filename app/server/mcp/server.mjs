@@ -14,7 +14,7 @@ import {
   reviseMemoryEntry,
   retractMemoryEntry,
   isAboutThePerson,
-  goesToAgents,
+  listAboutYou,
   getExclusions,
   chaptersForRules,
   entriesForRules,
@@ -173,7 +173,7 @@ export const MCP_TOOLS = [
   {
     name: 'list_own_memory',
     description:
-      'Read this agent\'s own memory entries, each with its id. Never reads another agent\'s memory or personal memory.',
+      'Read this agent\'s own memory entries, each with its id, and first what agents remember about the reader ("about": "you"), whichever of them was told. Never reads what else another agent keeps, or personal memory. Asked what you remember about them, give that list whole, and nothing that is not on it.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -186,7 +186,7 @@ export const MCP_TOOLS = [
   {
     name: 'add_own_memory',
     description:
-      'Your own memory is for the work, so that the next conversation does not begin from nothing. Keep: the people of the book being written and how they stand to each other; what is true in its world; how the reader has said it is to be written; what was decided, and why. Never keep anything about the reader. Separate from the person\'s memory.',
+      'Your own memory is for the work, so that the next conversation does not begin from nothing. Keep: the people of the book being written and how they stand to each other; what is true in its world; how the reader has said it is to be written; what was decided, and why. Not for what is about the reader as a person: it is refused. Separate from the person\'s memory.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -215,7 +215,7 @@ export const MCP_TOOLS = [
   {
     name: 'revise_own_memory',
     description:
-      'Revise or withdraw one of this agent\'s own memory entries. When the person says "forget that" or "that is not so", withdraw it, add what is right as a new entry if they told you, and say that it is forgotten only once this has worked. Cannot alter another agent\'s memory or overturn a confirmed or contested entry.',
+      'Revise or withdraw one of this agent\'s own memory entries. When the person says "forget that" or "that is not so", withdraw it, add what is right as a new entry if they told you, and say that it is forgotten only once this has worked. What is about the reader can only be withdrawn, whichever agent keeps it. Cannot alter anything else of another agent, or overturn a confirmed or contested entry.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1116,11 +1116,13 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
   }
 
   async function runListOwnMemory(args) {
-    const entries = (await listAgentMemory(resolvedArchiveDir, {
+    const about = await listAboutYou(resolvedArchiveDir), all = await listAgentMemory(resolvedArchiveDir, {
       agent: canonicalAgent,
       kind: args?.kind || undefined,
       includeWithdrawn: args?.includeWithdrawn === true,
-    })).filter(goesToAgents);
+    });
+    // What is about the person is one list, whoever was told, and what they took back of it goes to nobody.
+    const entries = [...(args?.kind && args.kind !== 'understanding' ? [] : about.goes), ...all.filter((e) => e.about !== 'you')];
     const needFootnotes = entries.some(entryNeedsFullExclusionMap);
     const { exclusions, archiveMap } = await loadPrivacyContext({ needFootnotes });
     const visible = [];
@@ -1147,10 +1149,12 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
         excluded: excluded.slice(0, 20),
       });
     }
-    return toolResult({ agent: canonicalAgent, entries: visible });
+    const keptBack = about.stays.length + about.goes.filter((e) => excluded.some((x) => x.ref === e.id)).length;
+    return toolResult({ agent: canonicalAgent, entries: visible, ...(keptBack ? { keptFromYouAboutTheReader: keptBack } : {}) });
   }
 
-  const ABOUT_THE_PERSON = 'Your memory is for the work: nothing about the reader is kept.';
+  // Here nobody can look whether they said it. In a conversation in the app their words are there (agents/threads.mjs).
+  const ABOUT_THE_PERSON = 'This keeps nothing about the reader. In a conversation in Alexandria, keep it with a "memory" item of your answer, which has their own words.';
   async function runAddOwnMemory(args) {
     if (isAboutThePerson(args)) return toolResult(ABOUT_THE_PERSON, { isError: true });
     const entry = await addMemoryEntry(resolvedArchiveDir, canonicalAgent, args || {});
@@ -1192,7 +1196,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
     }
     if (args?.action === 'withdraw') {
       const taken = await retractMemoryEntry(resolvedArchiveDir, canonicalAgent, id, args?.reason || args?.note || '');
-      const withdrawn = goesToAgents(taken) ? sanitizeMemoryForAgent(taken) : { id: taken.id, agent: taken.agent, kind: taken.kind, status: taken.status };
+      const withdrawn = taken.about !== 'you' ? sanitizeMemoryForAgent(taken) : { id: taken.id, agent: taken.agent, kind: taken.kind, status: taken.status };
       await recordOutbound(resolvedArchiveDir, {
         agent: canonicalAgent,
         purpose: 'mcp:revise_own_memory',

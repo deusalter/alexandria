@@ -6,8 +6,8 @@ import fs from 'node:fs';
 import { createServer } from 'node:http';
 import path from 'node:path';
 import { getConversation, handleSummon } from '../server/agents.mjs';
-import { addMemoryEntry } from '../server/memory/index.mjs';
-import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
+import { addMemoryEntry, getMemoryEntry } from '../server/memory/index.mjs';
+import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, waitForCondition } from './ui-harness.mjs';
 
 const runner = createRunner();
 const errors = [];
@@ -644,6 +644,15 @@ try {
     await page.waitForFunction(() => /Forget the harbour/.test(document.querySelector('.dl-said').textContent) && /It is forgotten/.test([...document.querySelectorAll('.dl-a')].at(-1).textContent));
     await rests();
     must(!(await page.locator('.dl-unforgotten').count()), 'what was forgotten is said not to be');
+    // One step back brings it back, and there is none after it.
+    const is = status => waitForCondition(async () => (await getMemoryEntry(srv.archiveDir, id)).status === status, `it is not ${status}`);
+    const goes = () => page.evaluate(async () => (await import('/ui/js/hand.js')).hand.log.filter(e => e.d.verb === 'memory.forget').map(e => e.status).join());
+    await is('withdrawn');
+    must((await goes()) === 'applied', 'it is no step');
+    await page.locator('.dl-again button', { hasText: 'Step back' }).click();
+    await is('held');
+    await page.waitForFunction(() => ![...document.querySelectorAll('.dl-again button')].some(b => b.textContent === 'Step back'));
+    must((await goes()) === 'stepped-back', 'it can be stepped back twice');
     await page.keyboard.press('Escape');
     await slip.waitFor({ state: 'detached' });
   });

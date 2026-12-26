@@ -133,7 +133,7 @@ async function main() {
         (err) => err && err.statusCode === 403
       );
       await assert.rejects(
-        () => retractMemoryEntry(archiveDir, 'antigravity', 'cl-u-01', 'wrong'),
+        () => retractMemoryEntry(archiveDir, 'antigravity', 'cx-h-01', 'wrong'),
         (err) => err && err.statusCode === 403
       );
 

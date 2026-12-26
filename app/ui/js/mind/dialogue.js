@@ -22,7 +22,7 @@ export const paragraphs = text =>
     .filter(Boolean)
     .map(p => h('p', { html: md(p).replace(/\n/g, '<br>') }));
 
-/* act: { two (whether a first question can go to two at once), errand() (may be missing: a first question can be sent off to be read for), send(words, agent), stop(), again(turn), too(agent), lay(turn), out(), close(), chosen() (another agent is to answer) }. What it shows is given to draw():
+/* act: { two (whether a first question can go to two at once), errand() (may be missing: a first question can be sent off to be read for), send(words, agent), stop(), again(turn), too(agent), lay(turn), forgot(turn) (whether what it forgot can come back) and recall(turn), out(), close(), chosen() (another agent is to answer) }. What it shows is given to draw():
    { turns, crux, agents, agent, title, notice, out, opens }. opens: whether there is something to open it out beside; agents: the ones on this computer, or null while that is being found out. */
 export function dialogue(act) {
   const unfolded = new Set(),
@@ -126,6 +126,7 @@ export function dialogue(act) {
       body,
       // It may have said that it forgot something, and nothing came of it.
       refusedToForget(t) ? h('p', { class: 'label dl-unforgotten' }, 'Nothing was forgotten.') : null,
+      act.forgot?.(t) ? h('div', { class: 'dl-again' }, button('Step back', () => act.recall(t))) : null,
       t.status === 'done' && (t.directives || []).length
         ? h(
             'div',

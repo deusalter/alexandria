@@ -360,6 +360,8 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
     errand: (yes = true) => errand(o, yes),
     stop: () => stop(o),
     again: t => ask(o, { agent: t.by, retry: t }),
+    forgot: t => hand.forgetting(changedIn(t, true)) !== null,
+    recall: t => hand.stepBackBatch(hand.forgetting(changedIn(t, true))),
     named: shutName,
     open: async t => {
       if (t.opening) return; // a second press of the same hand
@@ -500,6 +502,10 @@ const turnsOf = s => (Array.isArray(s.turns) && s.turns.length ? s.turns
   : [{ by: 'you', text: withoutHandle(String(s.prompt || '')) }, { by: s.agent, text: answerOf(s) }, ...(s.followups || []).map(f => ({ by: f.who, text: f.text }))]
     .map((t, i) => ({ ...t, id: 'turn-' + (i + 1), status: 'done' })));
 
+/** What an answer took out of the agents' memory, or put into it. */
+const changedIn = (t, forgot) => (t.memoryUpdates || []).filter(m => (forgot ? m.action === 'withdraw' : m.action === 'add')).map(m => m.id);
+on('forgotten', () => { if (open) draw(open); });
+
 const coming = new Set(); // the dialogues, open or closed, in which an answer of this window is on its way
 /** The paragraphs of a text that an answer is on its way about, also before its first word has come. */
 export const comingAbout = textId => [...coming].map(o => o.about).filter(a => a.textId === textId && a.blockId).map(a => a.blockId);
@@ -563,6 +569,7 @@ function ask(o, { agent, prompt = '', blind = false, retry = null }) {
         else turn.text = turn.text || answerOf(s);
         const asked = Array.isArray(data && data.do) ? data.do : [];
         if (asked.length) turn.directives = asked;
+        if (changedIn(turn, true).length) hand.forgot(handName(turn.by), changedIn(turn, true), changedIn(turn, false));
         if (o.id && (s.id || Array.isArray(s.turns))) putSummons(o.id, summaryOf(o, s));
         const lays = asked.length > 0 && open === o; // else it waits in the answer until you press it
         ended(turn.text.trim() || asked.length ? 'done' : 'failed', 'The answer was empty.', lays);

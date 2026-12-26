@@ -134,7 +134,7 @@ try {
     for (const [about, claim] of [['work', 'The list is told twice.'], ['person', 'You keep a list.']]) await contestMemoryEntry(dir, (await addMemoryEntry(dir, 'claude', { kind: 'understanding', claim, about })).id, { text: reply });
     const own = JSON.parse(await call('list_own_memory', {})), told = JSON.stringify(own);
     assert.ok(!/periwinkle/i.test(told) && told.includes(JSON.stringify(sent).slice(1, -1)) && told.includes('told twice'), told);
-    if (store.goesToAgents) assert.ok(!told.includes('You keep a list.'), 'what is kept about the person comes along: ' + told);
+    assert.ok(!told.includes('You keep a list.'), 'what you said is not so comes along: ' + told);
     // In the app the same reply stands in the prompt, in quotation marks.
     let prompt = '';
     await streamAgentReply({ agent: 'claude', prompt: `- You keep a list. | Reader replied: "${reply}"\n\nWhat now?`, archiveDir: dir, runner: async (asked) => { prompt = asked.prompt; return 'Read.'; } });

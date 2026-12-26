@@ -16,9 +16,10 @@ export {
   deleteMemoryEntry,
   clearAgentMemory,
   selectRelevantMemory,
-  isAboutThePerson,
-  goesToAgents,
+  listAboutYou,
 } from './store.mjs';
+
+export { ABOUT_YOU_TOPICS, isAboutThePerson, keptAboutYou, sameWords } from './about-you.mjs';
 
 export {
   inferKindFromRef,
