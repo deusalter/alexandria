@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Selvedge, looked at as it is drawn: blackletter only where it is large, one warp at a time, a hank in outline for a
-// book of unknown length, and your question in your own face.
+// Selvedge, looked at as it is drawn: blackletter only where it is large, one warp at a time, a hank in outline that hangs
+// from its rod, and your question in your own face.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -21,10 +21,9 @@ try {
   await runner.check('a page with nothing on it has one warp, and the band at the left is not a second one', async () => {
     const p = await open('#reader', '.nothing'); equal(await seen(p, '.sv-orn-warp'), 0, 'bands beside the warp'); equal(await p.evaluate(() => Math.round(document.querySelector('.nothing').getBoundingClientRect().left)), 0, 'where the warp begins'); await p.close();
   });
-  await runner.check('a book nobody knows the length of is a hank in outline, its foot above its name', async () => {
-    await context.route('**/api/starters', async (route) => { const r = await route.fetch(), got = await r.json(); await route.fulfill({ response: r, json: { ...got, books: got.books.map(({ pages, ...b }) => b) } }); });
-    const p = await open('#library/classics', '.sv-outline'), all = await p.evaluate(() => [...document.querySelectorAll('.st-book.unknown')].map((b) => { const line = b.querySelector('.sv-outline path')?.getBoundingClientRect(), name = b.querySelector('.sv-title').getBoundingClientRect(); return line && { high: line.height, clear: name.top - line.bottom }; }));
-    ok(all.length >= 10, `${all.length} outlines`); ok(all.every((x) => x && x.high > 40 && x.clear >= 0), JSON.stringify(all)); equal(await small(p), [], 'small blackletter'); await context.unroute('**/api/starters'); await p.close();
+  await runner.check('a book you do not have yet is a hank in outline, its foot above its name', async () => {
+    const p = await open('#library/classics', '.sv-outline'), all = await p.evaluate(() => [...document.querySelectorAll('.st-book')].filter((b) => b.querySelector('.sv-outline')).map((b) => { const line = b.querySelector('.sv-outline path').getBoundingClientRect(), name = b.querySelector('.sv-title').getBoundingClientRect(); return { high: line.height, clear: name.top - line.bottom }; }));
+    ok(all.length >= 10, `${all.length} outlines`); ok(all.every((x) => x.high > 40 && x.clear >= 0), JSON.stringify(all)); ok(new Set(all.map((x) => Math.round(x.high))).size > 2, 'all are as long as each other'); equal(await small(p), [], 'small blackletter'); await p.close();
   });
   await runner.check('names in small letters are not in blackletter', async () => {
     const p = await open('#morning', '.page'); await dressAll(p); equal(await p.evaluate(() => {

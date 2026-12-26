@@ -146,9 +146,9 @@ function paintHank(canvas, w, seed, cssW, cssH, rodPx, refTime, night) {
   if (f.tie != null && !f.cut) tie(.26 + .6 * f.tie, 'sun', 7, .42);
 }
 
-/** A book nobody knows the length of: where its silk would hang, in running stitch. */
-function outline(cssW, cssH, rodPx) {
-  const { y0, L, half } = hangs({ ...hankFacts({ pages: 300 }, 0), months: 0 }, cssW, cssH, rodPx), CH = 150 * cssH / cssW, rod = rodPx * CH / cssH, turns = Math.max(2, Math.round(L / (half * 1.6))), n = turns * 12;
+/** A hank you do not have yet: where its silk would hang, in running stitch. */
+function outline(w, cssW, cssH, rodPx) {
+  const { y0, L, half } = hangs({ ...hankFacts({ pages: w.pages || 300 }, 0), months: 0 }, cssW, cssH, rodPx), CH = 150 * cssH / cssW, rod = rodPx * CH / cssH, turns = Math.max(2, Math.round(L / (half * 1.6))), n = turns * 12;
   const wide = s => half * (.4 + .6 * Math.min(1, s / .2)) * (s > .84 ? Math.sqrt(1 - ((s - .84) / .185) ** 2) : 1), out = s => wide(s) * (.4 * Math.abs(Math.sin(Math.PI * turns * s)) + .54 * (.72 + .28 * Math.abs(Math.cos(Math.PI * turns * s))));
   const at = (x, s) => (75 + x).toFixed(1) + ' ' + (y0 + L * s).toFixed(1), edge = way => 'M' + Array.from({ length: n + 1 }, (_, i) => at(way * out(i / n), i / n)).join('L');
   // Where one ply passes over the other, from the right edge to the left.
@@ -301,8 +301,8 @@ kit.registerTheme({
         draw(w, b, { u, night, measure, size: sizeOf, name: nameOf }) {
           const mine = kit.A.manuscripts.find(m => m.id === w.id), W = Math.round(b.w * .84), H = Math.round(b.h - 64 * u), name = nameOf(w), size = sizeOf(w), seed = [...w.id].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 997, 7);
           const silk = h('canvas', { class: 'sv-silk', style: { width: W + 'px', height: H + 'px' } }), out = [];
-          if (!kit.unknown(w)) { const of = mine ? { ...mine, mine: true } : w, hem = hangs(hankFacts(of, now), W, H, rod * u).hem * H; paintSoon(silk, () => paintHank(silk, of, seed, W, H, rod * u, now, night)); out.push(silk, h('i', { class: 'sv-plumb', style: { top: hem + 'px', height: Math.max(0, H - hem) + 'px' } })); }
-          else out.push(outline(W, H, rod * u));
+          if (!w.offered) { const of = mine ? { ...mine, mine: true } : w, hem = hangs(hankFacts(of, now), W, H, rod * u).hem * H; paintSoon(silk, () => paintHank(silk, of, seed, W, H, rod * u, now, night)); out.push(silk, h('i', { class: 'sv-plumb', style: { top: hem + 'px', height: Math.max(0, H - hem) + 'px' } })); }
+          else out.push(outline(w, W, H, rod * u));
           return [...out, h('span', { class: 'sv-title', 'data-name': true, style: { top: H + 4 * u + 'px', fontSize: size + 'px' } }, h('span', { style: { '--wide': ticket(name, size, b.w - 22 * u, measure) + 'px' } }, name))];
         },
         row: (at, { u, top }) => at.append(h('i', { class: 'sv-iron-rod', 'data-hold': true, style: { top: top + (rod - 5) * u + 'px' } })),
