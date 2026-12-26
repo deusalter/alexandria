@@ -100,7 +100,7 @@ html[data-theme=engine][data-light=night] {
   --pe-wght: 455;
 }
 
-@media (max-width: 1500px) {
+@media (max-width: 93.75em) {
   html[data-theme=engine] {
     --margin-w: 242px;
     --gutter: 32px;
@@ -232,10 +232,10 @@ html[data-theme=engine] .place-title .ep {
 html[data-theme=engine] .shelf {
   margin-top: 4px;
 }
-@media (max-width: 1360px) {
+@media (max-width: 85em) {
   html[data-theme=engine] .where { padding: 14px 40px 0; }
 }
-@media (max-width: 1120px) {
+@media (max-width: 70em) {
   html[data-theme=engine] .shelf { margin-top: 2px; }
 }
 
@@ -445,7 +445,7 @@ html[data-theme=engine] .studio .chl.st-unwritten {
 html[data-theme=engine] .studio .chl.st-unwritten {
   border-bottom-style: dashed;
 }
-@media (max-width: 1500px) {
+@media (max-width: 93.75em) {
   html[data-theme=engine] .studio .chl {
     font-size: 13.8px;
     line-height: 1.32;
@@ -931,7 +931,7 @@ html[data-theme=engine] .your-verdict .label {
   font-style: normal;
   color: var(--ink-you);
 }
-@media (max-width: 1120px) {
+@media (max-width: 70em) {
   html[data-theme=engine] .yr,
   html[data-theme=engine] .dl-h { padding-left: 24px; padding-right: 14px; }
   html[data-theme=engine] .mi,
@@ -943,7 +943,25 @@ html[data-theme=engine] .your-verdict .label {
   html[data-theme=engine] .page.discovery .where { padding: 14px 24px 0; }
 }
 
+@media (min-height: 760px) { html[data-theme=engine] .ix.few:not(.snug) .ix-row { min-height: calc(112 * var(--u)); } } /* room for a large wheel */
+/* An index of discoveries: each book is a wheel of its chapters (kept.js). A large one stands around its name, a small one before it, at the edge. */
+html[data-theme=engine] .ix-book { position: relative; }
+.pe-book { position: absolute; fill: none; pointer-events: none; }
+.ix.few .ix-book.in-wheel { isolation: isolate; display: grid; place-content: center; padding-inline: calc(13 * var(--u)); text-align: center; } .pe-book:not(.small) { z-index: -1; left: 50%; top: 50%; translate: -50% -50%; }
+html[data-theme=engine] .ix-view { display: grid; grid-template-columns: minmax(0, 1fr); } html[data-theme=engine] .ix:not(.few) .ix-view { align-content: start; } .ix-view > :is(.ix-body, .pe-beside) { grid-area: 1 / 1; } .pe-beside { position: relative; align-self: start; height: 0; } /* in one cell with the rows: wherever they are laid, the wheels are */ .pe-book.small { left: calc(var(--edge) - 30 * var(--u)); } .pe-book.small.far { left: auto; right: calc(var(--edge) - 30 * var(--u)); }
+.pe-book .k-disc { fill: var(--leaf); stroke: var(--ink); stroke-width: 1.1; stroke-linejoin: round; }
+.pe-book .k-ln { stroke: var(--ink); stroke-width: .8; stroke-opacity: .75; } .pe-book .k-hair { stroke: var(--ink); stroke-width: .7; stroke-opacity: .55; }
+.pe-book .k-here { fill: var(--k, var(--accent)); } .pe-book[data-agent=claude] { --k: var(--p-claude); } .pe-book[data-agent=codex] { --k: var(--p-codex); } .pe-book[data-agent=antigravity] { --k: var(--p-antigravity); }
+
 /* ---------- Graph — The Planisphere ---------- */
+
+/* A month of your days lies under its table of the moon (moons.js), as wide as the leaf. The heading keeps its room from the first. */
+html[data-theme=engine] .nts.days .db:not(.is-first) > .db-month { position: relative; margin-bottom: calc(18 * var(--u)); padding-bottom: calc(76 * var(--u)); }
+html[data-theme=engine] .nts.days .db:not(.is-first) > .db-month[data-moons=no] { padding-bottom: 0; }
+.pe-moons { position: absolute; bottom: 0; left: calc(-116 * var(--u)); fill: none; overflow: visible; pointer-events: none; --lit: var(--leaf); --dark: var(--ink); } html[data-light=night] .pe-moons { --lit: var(--ink); --dark: var(--leaf); }
+.pe-moons .m-round { fill: var(--lit); stroke: var(--ink); stroke-width: .7; } .pe-moons .m-dark { fill: var(--dark); } .pe-moons .m-ln { stroke: var(--ink); stroke-width: .9; stroke-opacity: .7; }
+.pe-moons .m-ticks { stroke: var(--ink); stroke-width: .6; stroke-opacity: .55; } .pe-moons .m-long { stroke: var(--ink); stroke-width: .9; stroke-opacity: .8; } .pe-moons .m-cut { stroke: var(--p-you); stroke-width: calc(3 * var(--u)); } .pe-moons .m-now { fill: var(--p-you); } .pe-moons .m-go { pointer-events: fill; cursor: pointer; }
+@media (max-width: 859px) { .pe-moons { left: calc(-1 * var(--s-4)); } }
 
 /* ---------- Agent-Arranged Stamp & Banner ---------- */
 html[data-theme=engine] .reading-body[data-arranged-by]::before {
@@ -964,7 +982,7 @@ html[data-theme=engine] .reading-body[data-arranged-by]::before {
     repeating-linear-gradient(var(--ink) 0 1px, transparent 1px calc(8 * var(--u))) 0 0 / 50% 100% no-repeat;
 }
 .pe-stave.far { left: auto; right: calc(10 * var(--u)); transform: scaleX(-1); }
-@media (max-width: 900px) { .pe-stave { display: none; } }
+@media (max-width: 56.25em) { .pe-stave { display: none; } }
 
 /* ---------- The wheel under the leaf ---------- */
 .pe-wheel-wrap { position: fixed; top: var(--bar-h); bottom: 0; pointer-events: none; overflow: hidden; --w-ink: var(--ink); }
@@ -980,9 +998,24 @@ html[data-theme=engine] .reading-body[data-arranged-by]::before {
 .pe-wheel .w-edge { stroke: var(--w-ink); stroke-width: 1; stroke-opacity: .5; }
 .pe-wheel .w-rot { transition: transform var(--dur) var(--ease); }
 
+/* A folder of notes: the wheel under its leaf (folder.js), as large as the room beside it. */
+.pe-folder-wrap { position: absolute; pointer-events: none; }
+.pe-folder { display: block; fill: none; overflow: visible; } .pe-folder:has(+ .pe-over) { will-change: transform; } .pe-over { position: absolute; inset: 0 auto auto 0; will-change: transform; }
+.pe-folder .w-disc { fill: var(--leaf); stroke: var(--ink); stroke-width: 1.2; stroke-linejoin: round; }
+.pe-folder .w-ln { stroke: var(--ink); stroke-width: .9; stroke-opacity: .8; }
+.pe-folder .w-hair { stroke: var(--ink); stroke-width: .6; stroke-opacity: .5; }
+.pe-folder .f-room { pointer-events: fill; cursor: pointer; }
+.pe-folder .f-lit { fill: var(--accent); } .pe-folder .f-cut.on .f-room { fill: var(--accent); fill-opacity: .16; } .pe-folder .f-cut.on .w-hair { stroke: var(--accent); stroke-opacity: 1; }
+.pe-folder :is(.f-tie, .f-out) { stroke: var(--ink); stroke-width: .8; stroke-opacity: var(--sewn); } .pe-folder .f-out { stroke-dasharray: 1.5 3.5; }
+.pe-folder :is(.f-tie, .f-out).on { stroke: var(--accent); stroke-width: 1.8; stroke-opacity: 1; }
+.pe-folder .f-eyes { fill: var(--leaf); stroke: var(--ink); stroke-width: .8; } .pe-folder .f-pins { fill: var(--ink); }
+.pe-folder .f-hand { fill: var(--accent); transition: transform var(--m-3) var(--ease); } .pe-folder .f-hub { fill: var(--accent); }
+.pe-name { position: absolute; box-sizing: border-box; width: max-content; padding: calc(3 * var(--u)) calc(9 * var(--u)) calc(4 * var(--u)); font: italic 400 var(--t-3)/1.25 var(--f-you); color: var(--ink); background: var(--leaf); border: 1px solid var(--ink); overflow-wrap: anywhere; unicode-bidi: plaintext; } .pe-name[hidden] { display: none; }
+html[data-theme=engine] a.fp-row.pe-at b { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+
 /* The wheel needs its room at the window's edge; a book beside your page takes that room. */
 html[data-theme=engine] { --rail-l: 14; --rail-r: 10; }
-@media (min-width: 1260px) { html[data-theme=engine] .reader-place:not(:has(> .desk-beside:not([hidden]))) :is(.page-run, .writing-page) { --rail-l: 58; --rail-r: 58; } }
+@media (min-width: 78.75em) { html[data-theme=engine] .reader-place:not(:has(> .desk-beside:not([hidden]))) :is(.page-run, .writing-page) { --rail-l: 58; --rail-r: 58; } }
 
 /* The blank sheet lies on the wheel, whole, and what stands beside it can be read */
 html[data-theme=engine] .blank-table { isolation: isolate; } html[data-theme=engine] .blank-sheet .furniture { z-index: -1; } html[data-theme=engine] .blank-sheet .pe-wheel :is(.w-leaf, .w-ground, .w-ap-rule, .w-ap-hair, .w-ap-hx) { display: none; } html[data-theme=engine] .blank-beside { background: var(--ground); box-shadow: 0 0 calc(10 * var(--u)) calc(14 * var(--u)) var(--ground); }

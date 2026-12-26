@@ -826,7 +826,7 @@ async function run() {
       }
     });
 
-    await check('a notes folder that is deleted whole is told of a few times, not without end', async () => {
+    await check('a notes folder that is deleted whole is told of a few times, not without end, and one that comes in its place is read', async () => {
       const its = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-notes-whole-')), notes = path.join(its, 'memory', 'notes'), origWatch = nodeFs.watch;
       nodeFs.mkdirSync(notes, { recursive: true }); nodeFs.writeFileSync(path.join(notes, 'Before.md'), '# Before\n');
       let told = 0;
@@ -836,7 +836,8 @@ async function run() {
         const until = async (ok, what) => { for (const end = Date.now() + 10_000; !ok(); ) { assert.ok(Date.now() < end, what); await new Promise((r) => setTimeout(r, 50)); } };
         assert.ok(has('Before.md')); nodeFs.rmSync(notes, { recursive: true });
         await until(() => !has('Before.md'), 'the deleted note is still listed');
-        await new Promise((r) => setTimeout(r, 300));
+        nodeFs.mkdirSync(notes, { recursive: true }); nodeFs.writeFileSync(path.join(notes, 'After.md'), '# After\n');
+        await until(() => has('After.md'), 'the new note is not listed');
         assert.ok(told < 200, `told of ${told} times`);
       } finally {
         nodeFs.watch = origWatch;

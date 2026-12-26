@@ -76,6 +76,10 @@ await check('a chapter marked never to be sent is not sent, and an agent that fa
   const a = await open('One secret thing.', 'Two plain things.'); await setExclusion(a.dir, MS + '/01', true); const sent = []; says((q) => { sent.push(q); return '{"none":true}'; }); const { events } = await a.ask({}); equal([sent.length, sent.join().includes('secret'), events[0].held], [1, false, 1], 'held'); equal((await a.ask({ where: [{ n: 1 }] })).status, 403, 'refused');
   setConversationRunner(async () => { throw new Error('boom'); }); const last = (await a.ask({})).events.at(-1); equal([last.e, !!last.message], ['error', true], 'failed'); equal((await a.ask({ ask: ' ' })).status, 400, 'nothing asked'); equal((await a.ask({ agent: 'nobody' })).status, 400, 'nobody');
 });
+await check('an answer that is none is not taken for “nothing should change”, and what came whole elsewhere stays', async () => {
+  const a = await open('He was very tired.', 'She slept.'), last = async () => (await a.ask({})).events.at(-1); says(() => 'I would rather talk about the weather. {"mood":"calm"}'); equal((({ e, message }) => [e, message])(await last()), ['error', 'Claude Code gave no answer that can be read. Try again.'], 'said'); says(() => '{"suggestions":[]}'); equal((await last()).e, 'done', 'none is an answer');
+  says((q) => (q.includes('tired') ? '{"words":"very tired","instead":"weary"}' : 'Lovely.')); equal((await last()).message, 'Claude Code gave no answer that can be read for some of it. Try again.', 'in part'); equal((await a.list()).map((x) => x.instead), ['weary'], 'kept');
+});
 await check('a file somebody broke by hand is moved to the trash, not written over', async () => {
   const a = await open('He was very tired.'); fs.writeFileSync(path.join(a.at, 'suggestions.json'), '[{ "words": "mine",'); equal(await a.list(), [], 'none'); says({ words: 'very tired', instead: 'weary' }); await a.ask({}); equal(a.kept().length, 1, 'new'); const all = fs.readdirSync(path.join(a.dir, '.trash'), { recursive: true }).map(String); ok(all.some((f) => /suggestions/.test(f)), 'kept: ' + all);
 });

@@ -54,7 +54,9 @@ kit.registerTheme({
   slots: {
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     month: kit.later(() => import('./month.js').then((m) => m.month)),
+    day: kit.later(() => Promise.all([import('./number.js'), document.fonts.load('700 100px "Junicode"', '0123456789')]).then(([m]) => m.day)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
+    here: kit.later(() => import('./strand.js').then((m) => m.here)),
     // The theatre: books in outline on a graduated arc, ruled across as far up as you have read, a red ray for your notes.
     shelf(container, ctx) {
       kit.stand(container, ctx, {
@@ -76,8 +78,10 @@ kit.registerTheme({
 
     // At either edge of the window stands the rule the shelf is graduated with, straight. The style sheet draws it, so it fits any window.
     ornament(container, ctx) {
+      if (ctx.surface === 'discovery') import('./kept.js').then((m) => m.kept(document.getElementById('main')), () => {}); // the wheels beside an index
       if (['graph', 'reader', 'studio', 'questions'].includes(ctx.surface)) return; // a chosen question reaches to the edge itself
       container.append(kit.h('i', { class: 'pe-stave' }), kit.h('i', { class: 'pe-stave far' }));
+      if (ctx.surface === 'human-memory' && !/^(n|f|new|trash|templates|words|movein)(\/|$)/.test(kit.state.route.arg || '')) import('./moons.js').then((m) => m.moons(document.getElementById('main')), () => {}); // over each month of your days
     },
 
     // The leaf lies on a toothed wheel, which turns with your reading: the chapter goes once round it, each paragraph a cut in
@@ -140,4 +144,8 @@ kit.registerTheme({
     },
   },
 
+  // A folder of notes is a wheel (folder.js).
+  decorate(main, ctx) {
+    if (ctx.surface === 'human-memory' && /^f\//.test(kit.state.route?.arg || '')) import('./folder.js').then((m) => main.isConnected && m.folder(main), () => {});
+  },
 });
