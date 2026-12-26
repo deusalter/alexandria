@@ -55,24 +55,33 @@ const all = fs.readdirSync(DIR).filter((f) => f.endsWith('.mjs') && !NOT_TESTS.h
 // ALEX_TEST_PART=2/6 runs the second of six parts, as on GitHub, where each part has a machine of its own. The longest
 // suites go first, each to the part with least to do. Seconds as measured on GitHub Actions; the rest are guessed from the name.
 const SECONDS = {
-  'ui-studio-b': 62, 'ui-studio-c': 108, 'ui-graph-names-b': 65, 'ui-graph-names-c': 96, 'ui-library-b': 126, 'ui-library-c': 80,
-  'ui-live-changes-b': 39, 'ui-live-changes-c': 42, 'ui-live-changes-d': 81, 'ui-comes-back-c': 110, 'ui-comes-back-d': 135, 'ui-reader-page-c': 90,
+  // Cut in halves that share a beginning (helpers/): these were the slowest.
+  'ui-pictures-another': 88, 'ui-comes-back-g': 81, 'ui-pictures': 77, 'ui-comes-back-c': 73, 'ui-cloisonne-chosen': 72, 'ui-comes-back-e': 72, 'ui-comes-back-i': 72,
+  'ui-graph-planet-books': 70, 'ui-graph-planet-pressed': 70, 'ui-cloisonne-scripts': 69, 'ui-comes-back-a': 69, 'ui-murmuration-under-hand': 67,
+  'ui-comes-back-f': 67, 'ui-search-passages': 65, 'ui-search-places': 63, 'ui-pictures-failed': 62, 'ui-pictures-made': 60, 'ui-cloisonne-names': 59,
+  'ui-studio-bare': 59, 'ui-rearrange-answers': 57, 'ui-graph-hosted-b': 57, 'ui-pictures-again': 56, 'ui-studio-d': 56, 'ui-graph-names-many': 55,
+  'ui-studio-c': 53, 'ui-first-run-adding': 52, 'ui-graph-moved-ten': 52, 'ui-cloisonne-bright': 52, 'ui-first-run': 51, 'ui-murmuration-near': 51,
+  'ui-graph-hosted-c': 49, 'ui-graph-moved-many': 48, 'ui-rearrange': 48, 'ui-graph-names-nearer': 48, 'ui-murmuration': 46, 'ui-graph-moved': 45,
+  'ui-search': 45, 'ui-comes-back-h': 45, 'ui-comes-back-d': 41, 'ui-first-run-stopping': 37, 'ui-graph-moved-apart': 37, 'ui-rearrange-folded': 37,
+  'ui-first-run-looks': 36, 'ui-studio-reads': 25,
+  'ui-studio-b': 62, 'ui-graph-names-b': 65, 'ui-graph-names-c': 96, 'ui-library-b': 126, 'ui-library-c': 80,
+  'ui-live-changes-b': 39, 'ui-live-changes-c': 42, 'ui-live-changes-d': 81, 'ui-reader-page-c': 90,
   'ui-reader-page-d': 62,
   'ui-pictures-wait': 110, 'ui-graph-pace-b': 110, 'ui-graph-hands-b': 105, 'ui-pictures-kept': 80, 'ui-reader-notes-e': 79, 'ui-reader-notes-d': 65,
   'ui-shelves-c': 61, 'ui-graph-hands-c': 60, 'ui-reader-notes-b': 60, 'ui-reader-notes-c': 60, 'ui-shelves-d': 60, 'ui-shelves-f': 57,
   'ui-reader-sentence-themes': 42, 'ui-shelves-e': 30,
   'ui-graph-names': 130, 'ui-graph-pace': 51, 'ui-studio': 75, 'ui-pictures-asked': 100, 'ui-pictures-asked-b': 96, 'ui-pictures-asked-c': 30, 'ui-shelves-b': 75, 'ui-reader-page-b': 70, 'ui-reader-notes': 85,
-  'ui-graph-hands': 78, 'ui-shelves': 79, 'ui-comes-back-b': 130, 'ui-live-changes': 71, 'ui-library': 53, 'ui-graph-hosted-b': 147,
-  'ui-pictures-again': 125, 'ui-frame': 139, 'ui-research-follows': 97, 'ui-desk-near': 117, 'ui-reader-page-a': 105, 'ui-graph-place': 115,
-  'ui-rearrange': 137, 'ui-morning-b': 80, 'ui-morning': 60, 'ui-arrange': 81, 'ui-search': 116, 'ui-errands': 104, 'ui-first-run': 103, 'ui-waiting': 102,
-  'ui-still-themes': 101, 'ui-still': 99, 'ui-calibre': 56, 'ui-cloisonne-names': 98, 'ui-cloisonne-enamel': 90, 'ui-composed-whose': 97, 'ui-comes-back-a': 100, 'ui-evening-by-ear': 47,
+  'ui-graph-hands': 78, 'ui-shelves': 79, 'ui-comes-back-b': 130, 'ui-live-changes': 71, 'ui-library': 53,
+  'ui-frame': 139, 'ui-research-follows': 97, 'ui-desk-near': 117, 'ui-reader-page-a': 105, 'ui-graph-place': 115,
+  'ui-morning-b': 80, 'ui-morning': 60, 'ui-arrange': 81, 'ui-errands': 104, 'ui-waiting': 102,
+  'ui-still-themes': 101, 'ui-still': 99, 'ui-calibre': 56, 'ui-cloisonne-enamel': 90, 'ui-composed-whose': 97, 'ui-evening-by-ear': 47,
   'ui-graph-planet-routes': 93, 'ui-proposed': 93, 'ui-check-list': 49, 'ui-notes-kept': 51, 'ui-walk-graph': 82, 'ui-aloud': 81, 'ui-writing-stays': 81,
   'import-security': 80, 'ui-adding': 80, 'ui-ask': 79, 'ui-graph-years': 78, 'ui-said-library': 78, 'ui-reader-sentence': 41, 'ui-graph-words': 73,
-  'ui-obsidian-everything': 73, 'ui-pictures': 100, 'ui-templates': 73, 'ui-reader-visit': 70, 'ui-desk-citing': 68, 'ui-start': 66, 'ui-morning-marks': 65,
+  'ui-obsidian-everything': 73, 'ui-templates': 73, 'ui-reader-visit': 70, 'ui-desk-citing': 68, 'ui-start': 66, 'ui-morning-marks': 65,
   'ui-people': 65, 'ui-text-on-demand': 64, 'ui-graph-past': 58, 'ui-desk-press': 61, 'ui-desk-backup': 60, 'ui-graph-hosted-a': 60, 'ui-scholar-evidence': 60,
   'ui-desk-sources': 59, 'ui-notes': 59, 'ui-desk-suggesting': 56, 'ui-only-page': 56, 'ui-reader-returns': 56, 'ui-still-waiting': 56, 'ui-daybook': 54, 'ui-openings': 58, 'ui-openings-studio': 35,
   'ui-details': 53, 'ui-kept': 53, 'ui-reader-long': 52, 'ui-a11y': 51, 'ui-desk-pictures': 51, 'ui-discoveries': 50, 'ui-guide': 50, 'ui-said-reader': 50,
-  'ui-scale': 48, 'ui-agents-see': 47, 'ui-graph-names-many': 45, 'ui-two': 45, 'ui-discoveries-notes': 44, 'ui-desk-bring-in': 43, 'ui-first-book': 42,
+  'ui-scale': 48, 'ui-agents-see': 47, 'ui-two': 45, 'ui-discoveries-notes': 44, 'ui-desk-bring-in': 43, 'ui-first-book': 42,
   'ui-said-studio': 41, 'ui-aloud-draft': 40, 'ui-graph-days': 38, 'ui-note-follows': 38, 'ui-composed': 37, 'ui-desk-questions': 37, 'ui-desk-quoting': 37,
   'ui-target': 37, 'ui-writing-days': 37, 'ui-desk-table': 36, 'speed-budget': 34, 'ui-graph-titles': 34, 'ui-unsent': 34, 'ui-agents-own': 33,
   'ui-first-line-mark': 33, 'ui-said-journey': 33, 'ui-said-notes': 33, 'ui-said-agents': 29, 'ui-obsidian-canvas': 28, 'ui-walk-library': 28,
@@ -99,7 +108,10 @@ const cost = (f) => SECONDS[f.slice(0, -4)] || (f.startsWith('ui-') ? 20 : 2);
 const [, part, parts] = (/^(\d{1,2})\/(\d{1,2})$/.exec(process.env.ALEX_TEST_PART || '1/1') || []).map(Number);
 if (!(part >= 1 && part <= parts)) { console.log('ALEX_TEST_PART looks like 2/4'); process.exit(2); }
 const deal = Array.from({ length: parts }, () => ({ sum: 0, suites: [] }));
-for (const f of all.sort((a, b) => cost(b) - cost(a) || (a < b ? -1 : 1))) { const least = deal.reduce((x, y) => (y.sum < x.sum ? y : x)); least.sum += cost(f); least.suites.push(f); }
+// Halves of one suite want the same things of a machine, so they go to different ones while others have about as little to do.
+const parent = (f) => f.slice(0, -4).replace(/-[^-]*$/, ''), kin = (a, b) => parent(a) === parent(b) || parent(a) === b.slice(0, -4) || parent(b) === a.slice(0, -4);
+const full = (part, f) => part.sum + (part.suites.some((g) => kin(f, g)) ? 40 : 0);
+for (const f of all.sort((a, b) => cost(b) - cost(a) || (a < b ? -1 : 1))) { const least = deal.reduce((x, y) => (full(y, f) < full(x, f) ? y : x)); least.sum += cost(f); least.suites.push(f); }
 const { suites } = deal[part - 1];
 if (listOnly) { console.log(suites.join('\n')); process.exit(0); }
 
