@@ -8,7 +8,7 @@ import { announce } from '../pieces.js';
 import { searchFor, searching } from '../search.js';
 import { hand } from '../hand.js';
 import { toast } from '../pieces.js';
-import { agentGloss, answersFor, drawFurniture } from '../page.js';
+import { agentGloss, answersFor, drawFurniture, drawOpeningAt } from '../page.js';
 import { go } from '../router.js';
 import { scale, textZoom } from '../scale.js';
 import { state } from '../state.js';
@@ -85,6 +85,7 @@ const context = shell => ({
   aim: id => (hand.layout.laid.aim?.manuscript === id ? hand.layout.laid.aim : null),
   aimed: id => hand.userSuperseded('draft.aim', null, { noRender: true, of: p => p.manuscript === id }),
   furniture: P => { if (state.route.surface === 'studio') drawFurniture(P); },
+  opens: (P, what) => { if (state.route.surface === 'studio') drawOpeningAt(P, what); },
   near: READY,
   agents: { ids: AGENTS, nameOf: agentName, hear: askServer },
   desk: room => (deskNow = makeDesk({ ...room, A, api, go, store, toast, hear: askServer, gloss: agentGloss, agentName, agents: AGENTS, agentsHere, slot, coming, scale: () => scale * textZoom() })),
@@ -121,6 +122,8 @@ export function mount(main, route, shell) {
     settling = it.studio.ready.then(() => { if (now === it && !searching() && !askOpen() && !gone(document.activeElement)) it.studio.focus(); });
   }
   const it = now;
+  // Come to give it a name: the contents open with the caret in its title, once the writing has settled.
+  if (route.query.has('name')) settling = Promise.resolve(settling).then(() => it.studio.ready).then(() => { if (now !== it || !it.studio.view) return; shell.replace('#studio/' + it.studio.id); it.studio.name(); });
   return {
     settling,
     get page() { return it.page; },

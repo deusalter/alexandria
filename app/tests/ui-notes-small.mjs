@@ -1,0 +1,48 @@
+#!/usr/bin/env node
+// Notes, small things of an ordinary week: Find knows a day by all your words and shows a table as it reads, the old address of a
+// template leads to it, and a note beside a book that the archive refuses while you are elsewhere is still kept.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, patient, startRealServer, waitForCondition } from './ui-harness.mjs';
+
+const runner = createRunner(), errors = []; let srv = null, browser = null, page = null;
+const post = async (url, body) => { const r = await fetch(srv.baseUrl + url, { method: 'POST', headers: { ...srv.headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); assert.ok(r.ok, `${url}: ${r.status}`); return r.json(); };
+const open = async (hash) => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#${hash}`); await page.waitForSelector('.page'); };
+/** What Find shows for some words: each row with what it says, the words it was found by in [ ]. */
+const find = async (words, until) => { await page.fill('.nc-find', words); return page.waitForFunction((until) => { const rows = [...document.querySelectorAll('.nc-hit')].map((x) => x.querySelector('.nc-t').textContent + ': ' + [...(x.querySelector('.nc-say')?.childNodes || [])].map((n) => (n.nodeName === 'MARK' ? `[${n.textContent}]` : n.textContent)).join('').replace(/\s+/g, ' ')); return rows.some((x) => x.startsWith(until)) && rows; }, until).then((x) => x.jsonValue()); };
+
+try {
+  srv = await startRealServer(); browser = await launchBrowser();
+  const root = path.join(srv.archiveDir, 'memory', 'notes'); fs.mkdirSync(root, { recursive: true });
+  fs.writeFileSync(path.join(root, 'Chapters.md'), '# Chapters\n\n| No | Name | Where |\n| --- | --- | --- |\n' + Array.from({ length: 30 }, (_, i) => `| ${i + 1} | The ${['flood', 'letter', 'quay'][i % 3]} | Room ${i} |`).join('\n') + '\n');
+  fs.writeFileSync(path.join(root, 'Cellar.md'), 'The lamp was cold, and nobody had brought any oil up from the cellar.\n');
+  await post('/api/memory', { date: '2026-12-20', title: '20 December 2026', body: 'We filled the lamp again.\n\nLater the oil ran out.' });
+  const { work } = await importEpubApi(srv.baseUrl, createSampleEpub(), 'soundings.epub');
+  const c = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }); await authenticateContext(c, srv);
+  page = await c.newPage(); page.setDefaultTimeout(patient(9000)); page.on('pageerror', (e) => errors.push(e.message));
+
+  await runner.check('Find: every word is looked for by itself, in your days as in your notes, and lit where it stands', async () => {
+    await open('human-memory'); await page.waitForSelector('.nc-find'); const got = await find('oil lamp', '20 December');
+    assert.ok(got.includes('Cellar: The [lamp] was cold, and nobody had brought any [oil] up from the cellar.'), got.join('\n')); assert.ok(got.includes('20 December 2026: We filled the [lamp] again. Later the [oil] ran out.'), got.join('\n'));
+  });
+  await runner.check('Find: a row far down in a table is read without its bars', async () => {
+    const got = (await find('room 21', 'Chapters')).find((x) => x.startsWith('Chapters')); assert.match(got, /\[Room\] \[21\]|\[Room 21\]/); assert.doesNotMatch(got, /\|/); assert.match(got, / · The flood · /);
+  });
+  await runner.check('back to a template that got another name leads to it', async () => {
+    const { template } = await post('/api/templates', { name: 'Plain', kind: 'note', content: 'Who, where, when.\n' }); await open('human-memory/templates/' + template.id.split('/').map(encodeURIComponent).join('/'));
+    await page.fill('textarea.ns-title', 'Scene'); await page.evaluate(() => { location.hash = '#library'; }); await page.waitForSelector('.page.library');
+    await waitForCondition(async () => (await (await fetch(srv.baseUrl + '/api/templates', { headers: srv.headers })).json()).templates.some((t) => t.name === 'Scene'), 'it has no other name'); await page.goBack();
+    await page.waitForFunction(() => document.querySelector('textarea.ns-title')?.value === 'Scene' && document.querySelector('.sheet')?.innerText.includes('Who, where, when.')); await page.goBack().catch(() => {});
+  });
+  await runner.check('a note beside a book that is refused after you have gone is kept, said to be unsaved, and sent again', async () => {
+    const text = `t-${work.id.slice(2)}-1`, { annotation } = await post('/api/annotations', { workId: work.id, textId: text, target: `${text}:1`, block: `${text}:1`, start: 0, end: 5, quote: 'The s', note: 'First words.', kind: 'note' });
+    await open('human-memory'); const row = page.locator(`[data-id="${annotation.id}"]`); await row.waitFor(); let no = null; const refused = new Promise((r) => { no = r; });
+    await page.route('**/api/annotations/*', async (r) => { if (r.request().method() !== 'PATCH') return r.continue(); await refused; return r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"No"}' }); });
+    await row.getByRole('button', { name: 'Edit' }).click(); await row.locator('textarea').fill('What I came to think of it.'); await page.keyboard.press('Enter'); await page.evaluate(() => { location.hash = '#library'; }); await page.waitForSelector('.page.library'); no();
+    await page.waitForFunction(() => !document.getElementById('unsent').hidden); await page.unroute('**/api/annotations/*'); await page.evaluate(() => dispatchEvent(new Event('online')));
+    await waitForCondition(async () => fs.readFileSync(path.join(srv.archiveDir, 'notes', work.id + '.jsonl'), 'utf8').includes('What I came to think of it.'), 'the words are lost', 15000);
+  });
+  await runner.check('no script error', async () => { assert.deepEqual(errors, []); });
+} finally { await browser?.close(); await srv?.stop(); }
+process.exitCode = runner.finish() ? 1 : 0;

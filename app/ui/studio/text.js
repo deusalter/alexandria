@@ -80,7 +80,7 @@ export function again(state, s) {
 // Where the words of a chapter begin in its file: after that heading, if there is one. Where only footnotes follow it, that is
 // the line left for words above them, once there is one.
 export function onset(state, s) {
-  const named = again(state, s); if (!named) return s.body;
+  const named = again(state, s); if (!named) { const p = propsEnd(state, s); return p && p < s.end ? p + 1 : p || s.body; }   // below its properties
   let l = named; do l = state.doc.line(l.number + 1); while (!l.text.trim() && l.to < s.end);
   return (l.number - named.number > 2 && /^\[\^[^\]\s]+\]:(\s|$)/.test(l.text) ? state.doc.line(l.number - 2) : l).from;
 }

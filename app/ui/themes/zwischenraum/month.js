@@ -8,7 +8,7 @@ import { dice, drift, sheet } from '../../js/nothing.js';
 let table = null; const grain = (from) => { if (!table) { const r = dice(5); table = Float32Array.from({ length: 4096 }, r); } const at = (i, j) => table[(i * 1031 + j * 337 + from) & 4095]; return (x, y) => { const i = Math.floor(x), j = Math.floor(y), f = x - i, g = y - j, a = f * f * (3 - 2 * f), b = g * g * (3 - 2 * g), p = at(i, j), q = at(i, j + 1); return (p + (at(i + 1, j) - p) * a) * (1 - b) + (q + (at(i + 1, j + 1) - q) * a) * b; }; };
 
 /** The sea on one day: the film in its hand is always the same, and the horizon. */
-function view(canvas, night, seed, d) {
+export function view(canvas, night, seed, d) {
   const { width: W, height: H } = canvas, pen = canvas.getContext('2d', { willReadFrequently: true }), img = pen.createImageData(W, H), px = img.data, r = dice(seed * 40 + d), n = grain(Math.floor(r() * 4096)), line = Math.round(H * .6), kind = d === 1 ? 0 : Math.floor(r() * 7), sx = .18 + .64 * r(), low = kind === 1 || kind === 5, bright = [.74, .44, .9, .62, .84, .26, .72][kind] + (r() - .5) * .12, cloud = [.12, .3, .05, .5, .1, .12, .36][kind], fog = kind === 2 ? .9 : .12 * r(), sun = kind === 0 || kind === 4 || kind === 5, sy = line * (kind === 4 ? .84 : .24 + .4 * r()), R = H * (kind === 5 ? .075 : kind === 4 ? .13 : .06), calm = r();
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const a = x / W * 1.5, away = Math.hypot(x - sx * W, y - sy); let v;
@@ -28,7 +28,7 @@ function view(canvas, night, seed, d) {
 }
 
 /** The grease pencil along any way. */
-function wax(pen, n, pts, wide, colour, u) {
+export function wax(pen, n, pts, wide, colour, u) {
   const strands = Math.max(6, Math.round(wide / (.95 * u))); let len = 0; const way = pts.map((p, i) => { if (i) len += Math.hypot(p[0] - pts[i - 1][0], p[1] - pts[i - 1][1]); return [...p, len]; }), at = (t) => { let i = 1; while (i < way.length - 1 && way[i][2] < t) i++; const a = way[i - 1], b = way[i], q = (t - a[2]) / (b[2] - a[2] || 1), l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [a[0] + (b[0] - a[0]) * q, a[1] + (b[1] - a[1]) * q, -(b[1] - a[1]) / l, (b[0] - a[0]) / l]; };
   const steps = []; for (let t = 0; t <= len; t += 1.8 * u) steps.push([t, at(t)]); pen.strokeStyle = colour;
   for (let k = 0; k < strands; k++) { const off = (k / (strands - 1) - .5) * wide, edge = Math.abs(off / wide) * 2; let on = false; pen.lineWidth = 1.15 * u; pen.globalAlpha = .9; pen.beginPath(); for (const [t, [x, y, nx, ny]] of steps) { const press = .15 + .3 * edge ** 3 + .3 * Math.max(0, 1 - Math.min(t, len - t) / (30 * u)) + .3 * (n(t / (70 * u), 9) - .5), X = x + nx * off, Y = y + ny * off; if (n(t / (5 * u), k * .55 + 20) * .7 + n(t / (1.7 * u), k * 1.3 + 50) * .3 > press) { if (on) pen.lineTo(X, Y); else pen.moveTo(X, Y); on = true; } else on = false; } pen.stroke(); } pen.globalAlpha = 1;

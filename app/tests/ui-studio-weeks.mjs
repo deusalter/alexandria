@@ -71,6 +71,10 @@ const checks = [
     await p.keyboard.type(' lantern '); await far.waitFor(); equal(await p.textContent(PANEL + ' .pp-count [role=status]'), 'Not in it');
     for (let i = 0; i < 9 && !(await far.evaluate((e) => e === document.activeElement)); i++) await p.keyboard.press('Tab'); await p.keyboard.press('Enter'); await until(() => p.evaluate(() => [document.activeElement.getAttribute('aria-label') || document.activeElement.placeholder, document.activeElement.value]), ([a, b]) => a === 'Search' && b === 'gull lantern', 'Search, with the words');
     await p.keyboard.press('Escape'); await closed(p); equal(await before(p), 'A gull', 'where you were');
+    const { p: q } = await open([['One', 'A gull. A tern. A gull.']]); await put(q, 'A tern'); await q.keyboard.press('Control+f'); await q.keyboard.type('gull'); await q.waitForSelector(ROW); await q.keyboard.press('ArrowDown'); await q.keyboard.press('ArrowDown'); await until(() => before(q), (x) => x.endsWith('gull'), 'looked at'); await q.fill(PANEL + ' [aria-label="Find"]', 'lantern'); await q.click(PANEL + ' .pp-far'); await q.waitForSelector('#finder .fi-list'); await q.keyboard.press('Escape'); await closed(q); equal(await before(q), 'A tern', 'also when you had gone through what was found');
+  }),
+  () => check('Contents: a chapter called 1986 is found by it, and one without a name by the words it is shown by', async () => {
+    const { p } = await open([['One', 'A gull.'], ['1986', 'It rained.'], ['', 'Lanterns were lit.'], ['Four', 'Fog.']]); await contents(p); for (const [q, want] of [['1986', '1986'], ['lant', 'Lanterns were lit.'], ['4', 'Four']]) { await p.keyboard.type(q); await until(() => chosen(p), (x) => x.startsWith(want), want); await p.waitForTimeout(1100); }
   }),
   () => check('the line under the longest chapter ends where its number ends, and no line leaves the names', async () => {
     const { p } = await open([['The Weighbridge at the End of the Road', 'word '.repeat(1200)], ['Two', 'word '.repeat(90)], ['Three', '']]); await contents(p);

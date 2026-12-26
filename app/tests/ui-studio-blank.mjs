@@ -26,6 +26,18 @@ const checks = [
     const over = () => p.evaluate(() => { const el = document.querySelector('.cm-line.ed-opening'), c = getComputedStyle(el, '::after'); return [el.dataset.name, c.color === getComputedStyle(el).color && c.opacity === '1', Math.round(el.getBoundingClientRect().y + parseFloat(getComputedStyle(el).paddingTop))]; }); equal(await over(), ['On Salt', true, Math.round(box)], 'and the title stays where you wrote it');
     const line = () => p.evaluate(() => Math.round(document.querySelectorAll('.cm-content .cm-line')[1].getBoundingClientRect().y)), y = await line(); await p.keyboard.press('ArrowUp'); await p.keyboard.type('One'); await p.waitForFunction(() => !document.querySelector('.cm-line.unnamed')); equal(await line(), y, 'a name moves nothing either');
   }),
+  () => check('a title of several lines stands on the sheet as in the Studio, and the text under it does not move', async () => {
+    const a = await t.archive(null), p = await open(a, { theme: 'engine' }), name = 'What the Harbour Master Knew About the Weather'; await p.fill('.blank-title', name); await p.focus('.blank-text'); const was = await first(p), high = await p.evaluate(() => { const c = getComputedStyle(document.querySelector('.blank-title')); return Math.round(parseFloat(c.height) / parseFloat(c.lineHeight)); });
+    ok(high > 1, 'it goes over ' + high + ' lines'); await p.keyboard.type('It rained.', { delay: 6 }); await writing(p); const now = await first(p); ok(Math.abs(now.y - was.y) < 3, JSON.stringify([was.y, now.y]));
+  }),
+  () => check('the commonest names of a chapter stand on one line in every theme', async () => {
+    const p = await open(await t.archive(null)), wide = [];
+    for (const theme of ALL_THEMES) { await p.evaluate((x) => AX.userSetTheme(x), theme); await p.waitForFunction((x) => document.documentElement.dataset.theme === x, theme); wide.push(...await p.evaluate(async (theme) => {
+      const { fitOf } = await import('/ui/js/script.js'), e = document.querySelector('.ed-opening'), out = [];
+      for (const n of ['Chapter 1', 'Chapter 8', 'Chapter 24', 'Prologue', 'Epilogue', 'Untitled']) { e.style.setProperty('--fit', fitOf(n)); const s = document.createElement('span'); s.textContent = n; s.style.whiteSpace = 'nowrap'; e.append(s); s.getBoundingClientRect(); await document.fonts.ready; const over = s.getBoundingClientRect().width / (e.clientWidth - 8); if (over > 1) out.push(theme + ', ' + n + ': ' + over.toFixed(2)); s.remove(); } return out;
+    }, theme)); }
+    equal(wide, [], 'as wide as its line at most');
+  }),
   () => check('what you paste first is there, with its italics, and what you type after it stands after it', async () => {
     const a = await t.archive(null), p = await open(a); await p.evaluate(() => { const d = new DataTransfer(); d.setData('text/plain', 'The tide was out.\n\nAda counted twice.'); d.setData('text/html', '<p>The tide was <em>out</em>.</p><p>Ada counted twice.</p>'); document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); });
     await p.keyboard.type(' Then she went.', { delay: 6 }); await writing(p); await becomes(a, [{ title: 'Untitled', kind: 'novel', text: 'The tide was *out*.\n\nAda counted twice. Then she went.' }], 'all of it');

@@ -500,13 +500,19 @@ async function ask(archiveDir, id, controller, { prompt, items, excluded, key })
   return parsed.value;
 }
 
+/** Whether nothing it wrote could be read so far. Then the books have not been asked: it is no answer that they say nothing. */
+const wroteNothing = (rec) => rec.parts.some((p) => p.state === 'failed') && !rec.parts.some((p) => p.state === 'read') && !rec.findings.length;
+
 async function readParts(archiveDir, id, controller) {
   for (;;) {
     const rec = await readErrand(archiveDir, id);
     if (!rec || controller.signal.aborted) return null;
     const n = rec.parts.findIndex((p) => p.state === 'todo');
     // The last call is kept for the answer.
-    if (n === -1 || rec.calls.made >= rec.calls.ceiling - 1) return rec;
+    if (n === -1 || rec.calls.made >= rec.calls.ceiling - 1) {
+      if (wroteNothing(rec)) throw new Error(`${AGENT_DISPLAY_NAME[rec.agent]} gave no answer that can be read.`);
+      return rec;
+    }
     const part = rec.parts[n];
     const now = await gather(archiveDir, rec, part);
     if (now.state) {
