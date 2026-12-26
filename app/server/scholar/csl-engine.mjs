@@ -1119,7 +1119,7 @@ function normalizePageRangeDashes(val) {
 export function formatPageRanges(val, format) {
   const said = normalizePageRangeDashes(val);
   if (!format) return said;
-  return said.replace(/(?<![\p{L}\d.:/])(\d+)–(\d+)(?![\p{L}\d.:/])/gu, (as, from, to) => {
+  return said.replace(/(?<![\p{L}\d.:/]|\d,)(\d+)\s*–\s*(\d+)(?![\p{L}\d.:/]|,\d)/gu, (as, from, to) => {
     const whole = to.length < from.length ? from.slice(0, from.length - to.length) + to : to;
     if (Number(whole) <= Number(from)) return as;
     if (whole.length !== from.length || format === 'expanded') return `${from}–${whole}`;

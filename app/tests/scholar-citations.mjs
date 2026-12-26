@@ -1366,8 +1366,8 @@ await check('pages are shortened as each style shortens them, and only pages', a
   assert.equal(said('1496–1504', 'chicago'), '1496–1504');
   assert.deepEqual(['103-104', '395-401', '1159–1168'].map((x) => said(x, 'minimal-two')), ['103–04', '395–401', '1159–68']);
   assert.deepEqual(['321-25', '3, 304–345'].map((x) => said(x, 'expanded')), ['321–325', '3, 304–345']);
-  for (const kept of ['e102–e109', '345–304', '275a–275b', 'xii–xv', '12:304–12:345', '9–A']) assert.equal(said(kept, 'chicago-16'), kept);
-  assert.equal(said('304-345', ''), '304–345');
+  for (const kept of ['e102–e109', '345–304', '275a–275b', 'xii–xv', '12:304–12:345', '9–A', '1,159–1,168']) assert.equal(said(kept, 'chicago-16'), kept);
+  assert.equal(said('304-345', ''), '304–345'); assert.equal(said('304 – 345', 'chicago-16'), '304–45');
   const goody = { id: 'goody', type: 'article-journal', title: 'Letters', author: [{ family: 'Goody', given: 'Jack' }], 'container-title': 'Studies', volume: '5', issued: { 'date-parts': [[1963]] }, page: '304-345' };
   for (const [styleId, pages] of [['chicago-note-bibliography', '304–45'], ['chicago-author-date', '304–45'], ['mla', '304–45'], ['apa', '304–345']]) {
     const [entry] = renderManuscriptCitationsSync('[@goody]', { sources: new Map([['goody', goody]]), styleId, styleXml: await fs.readFile(new URL(`../server/scholar/styles/${styleId}.csl`, import.meta.url), 'utf8') }).bibliography;
