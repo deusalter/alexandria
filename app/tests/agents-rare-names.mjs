@@ -177,7 +177,8 @@ try {
   });
   await check('the same as an agent reads them, lists them and looks for them', async () => {
     const wrong = [];
-    for (const i of [...notations, ...heads].keys()) { const got = await read(`Open/way-${i}.md`); if (/quillwort|ébène/i.test(got) || !got.includes('…')) wrong.push(got); }
+    // A comment is not given at all, so nothing stands for the name in it.
+    for (const [i, way] of [...notations, ...heads].entries()) { const got = await read(`Open/way-${i}.md`), comment = /^(?:<!--|%%)/.test(way('')); if (/quillwort|ébène/i.test(got) || (comment ? got !== '' : !got.includes('…'))) wrong.push(got); }
     assert.deepEqual(wrong, []);
     for (const folder of ['Open', 'Shut/Seen']) { const list = await call('list_notes', { folder, limit: 100 }); assert.ok(!/quillwort|ébène/i.test(list), list.split('\n').find((line) => /quillwort|ébène/i.test(line))); }
     for (const word of ['quillwort', 'ébène', 'rc1']) await sameAsNowhere(word);
