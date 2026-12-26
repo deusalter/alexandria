@@ -412,8 +412,9 @@ try {
     await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Within.md`);
     await page.waitForSelector('.md-embed[data-kind="missing"]');
-    const lines = await page.evaluate(() => { const p = document.querySelector('.md-embed[data-kind="missing"]').closest('p'); return p.getBoundingClientRect().height / parseFloat(getComputedStyle(p).lineHeight); });
-    must(lines < 1.5, `the sentence is broken into ${lines} lines`);
+    // Until the browser has drawn it, a paragraph has a height that stands in for its own.
+    const lines = () => page.evaluate(() => { const p = document.querySelector('.md-embed[data-kind="missing"]').closest('p'); return p.getBoundingClientRect().height / parseFloat(getComputedStyle(p).lineHeight); });
+    await waitForCondition(async () => (await lines()) < 1.5, 'the sentence is broken into more lines than one', 5000);
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Wall.md`);
     await part.getByText('At eight.').waitFor();
     // An answer that comes late does not take the place of a newer one.
