@@ -141,7 +141,7 @@ export function mount(main, route, ctx) {
   main.append(page); sheet.append(name);
   let gone = false;
   // Where you stopped: the last place you were in, whatever it was.
-  const onward = () => { const left = goOn(leftOff(), page.querySelector('.mn-reading')?.getAttribute('href')), late = page.querySelector('.mn-lead:has(.mn-today)')?.getAttribute('href'); if (late && !left?.startsWith(late.split('?')[0])) ctx.go(late); else ctx.go(left && !/^#library\b/.test(left) ? left : page.querySelector('.mn-reading, .mn-writing')?.getAttribute('href') || '#library'); };
+  const onward = () => { const left = goOn(leftOff(), page.querySelector('[data-id="morning:reading"]')?.getAttribute('href')), late = page.querySelector('.mn-lead:has(.mn-today)')?.getAttribute('href'); if (late && !left?.startsWith(late.split('?')[0])) ctx.go(late); else ctx.go(left && !/^#library\b/.test(left) ? left : page.querySelector('.mn-reading, .mn-writing')?.getAttribute('href') || '#library'); };
   // The page an agent made for today while you were away is laid once, signed, and one Step back leaves the app's own.
   const lay = async () => {
     const day = dayOf(now);
