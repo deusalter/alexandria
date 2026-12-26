@@ -6,6 +6,7 @@ import { on } from '../bus.js';
 import { every, keyLabel, run, whileTyping } from '../commands.js';
 import { h } from '../dom.js';
 import { HELD, PLACE_KEYS } from '../everywhere.js';
+import { dayOf } from '../morning.js';
 import { below, choice, markChoice, roam, toast } from '../pieces.js';
 import { PLACES, lastText } from '../router.js';
 import { paragraphs } from './notice.js';
@@ -112,7 +113,7 @@ function archive(host) {
   const removed = h('div', { class: 'set-removed' }), kept = line('Removed', removed); kept.hidden = true; host.lastChild.append(kept);
   api('GET', '/api/trash').then(({ items }) => {
     kept.hidden = !items.length;
-    removed.append(...items.map(x => { const at = h('div', null, h('span', null, x.title, h('span', { class: 'set-soft' }, [nameless(x).author, date(x.trashedAt)].filter(Boolean).map(s => '  ' + s))),
+    removed.append(...items.map(x => { const at = h('div', null, h('span', null, x.title, h('span', { class: 'set-soft' }, [nameless(x).author, date(dayOf(x.trashedAt))].filter(Boolean).map(s => '  ' + s))),
       h('button', { type: 'button', class: 'word', onclick: async e => { e.target.disabled = true; if (await putBack(x.id)) { const by = at.nextElementSibling || at.previousElementSibling; at.remove(); if (document.activeElement === document.body) (by?.querySelector('button') || document.querySelector('.set-nav .on')).focus({ preventScroll: true }); count(); kept.hidden = !removed.children.length; toast(`“${x.title}” is back in your Library.`); } else e.target.disabled = false; } }, 'Put back')); return at; }));
   }).catch(() => {});
   return stop;
@@ -226,23 +227,32 @@ function keys(host) {
 }
 
 // ---------- about ----------
-/** Every part the app ships that somebody else made, a line each, opening to its notice. */
+/** Every part the app ships that somebody else made, run in as on the last page of a book, a typeface in itself. Each opens to its notice, one at a time, and Esc closes it. */
 function builtWith() {
+  const faces = new Set([...document.fonts].map(f => f.family.replace(/["']/g, '')));
   const list = h('section', { class: 'set-built', 'aria-labelledby': 'built-with' }, h('h2', { id: 'built-with' }, 'Built with'));
   fetch('/ui/THIRD-PARTY-LICENSES.json').then(res => (res.ok ? res.json() : Promise.reject(new Error(String(res.status))))).then(({ parts, terms }) => {
     for (const part of parts) {
-      const row = h('details', null, h('summary', null, `${[part.name, part.version].filter(Boolean).join(' ')}, ${part.licence}`));
+      const name = h('summary', faces.has(part.name) ? { class: 'face', style: { fontFamily: `"${part.name}", var(--f-text)` } } : null, [part.name, part.version].filter(Boolean).join(' '), h('span', { class: 'set-by' }, `, ${part.licence}`)), row = h('details', { name: 'built-with' }, name);
       row.addEventListener('toggle', () => {
-        if (!row.open || row.childElementCount > 1) return;
+        if (!row.open) return;
+        name.scrollIntoView({ block: 'nearest' }); // a long one that closed above it takes it along
+        if (row.childElementCount > 1) return;
         // A list the app wrote itself (`asIs`) keeps its lines; licence texts are set as prose.
         const own = part.asIs ? part.notice.split('\n\n') : paragraphs(part.notice);
         const shared = part.terms ? paragraphs(terms[part.terms]) : [];
         row.append(h('div', { class: 'set-notice' }, [...own, ...shared].map(p => h('p', null, p))));
       });
-      list.append(row);
+      list.append(row, ' ');
     }
   }).catch(() => list.remove()); // only a built app has the list
   return list;
+}
+
+/** Closes the notice you read, wherever the keyboard is meanwhile, and goes back to its name. False when none is open. */
+function closeNotice(host) {
+  const row = host.querySelector('.set-built details[open]'); if (!row) return false;
+  row.open = false; row.firstChild.focus(); row.firstChild.scrollIntoView({ block: 'nearest' }); return true;
 }
 
 /** New versions. The row shows what the window knows, so a download goes on when you leave and is here when you come back. */
@@ -299,5 +309,5 @@ export function mount(main, route, ctx) {
   nav.addEventListener('keydown', e => { const by = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]; if (by) { e.preventDefault(); step(by); } });
   ctx.onKey([']'], () => step(1));
   ctx.onKey(['['], () => step(-1));
-  return { destroy: () => { unlined(); if (stop) stop(); }, focus: () => nav.querySelector('.on') };
+  return { destroy: () => { unlined(); if (stop) stop(); }, focus: () => nav.querySelector('.on'), closeOne: () => closeNotice(host) };
 }
