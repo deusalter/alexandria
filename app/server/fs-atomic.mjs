@@ -686,6 +686,18 @@ export function slugify(input, fallback = 'item') {
   return s || fallback;
 }
 
+/** What the file of a title is called: like `slugify`, but letters of every script stay, so 海の道 is not called after its id. */
+export function fileTitle(title, fallback) {
+  const s = String(title || '')
+    .normalize('NFKD')
+    .replace(/([a-z])[\u0300-\u036f]+/gi, '$1')
+    .toLowerCase()
+    .normalize('NFC')
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, '-')
+    .replace(/^-+|-+$/g, '');
+  return [...s].slice(0, 64).join('').replace(/-+$/, '') || fallback;
+}
+
 /** The day it is here, or was at `d`. */
 export function todayIso(d = new Date()) {
   const y = d.getFullYear();

@@ -1,4 +1,4 @@
-import { slugify } from '../fs-atomic.mjs';
+import { fileTitle } from '../fs-atomic.mjs';
 import {
   escapeXml,
   inlinesToPlainText,
@@ -1428,7 +1428,7 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
   ];
 
   const buffer = buildZip(entries);
-  const slug = slugify(ms.title, ms.id);
+  const slug = fileTitle(ms.title, ms.id);
 
   return {
     filename: `${slug}.docx`,
