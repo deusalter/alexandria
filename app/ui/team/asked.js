@@ -68,7 +68,7 @@ export function makeAsked(room) {
   function make(r) {
     const it = { id: r.id, r }; it.thread = makeThread({ slot: room.slot, coming: room.coming, press: (id) => { const c = it.r.changes.find((x) => x.id === id); if (c) go(r, c); } });
     it.name = h('span', { class: 'thr-name' }); it.body = h('div', { class: 'thr-body', onscroll: () => it.body.classList.toggle('down', it.body.scrollTop > 2) }); it.el = h('section', { class: 'thr even', 'data-work': room.id + '/' + r.id, role: 'group', tabindex: '-1' }, h('button', { type: 'button', class: 'thr-close', 'aria-label': 'Put away', title: 'Put away', onclick: () => away(it.r) }), it.head = h('div', { class: 'thr-head' }, it.name), it.thread.el, it.body, it.foot = h('div', { class: 'thr-foot' }));
-    it.item = { id: r.id, el: it.el, kind: 'agent', agent: r.agent, fold: false, rise: room.sides().P.rise(it.el, () => under(r.id)) }; it.el.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); room.view().focus(); } }); return it;
+    it.item = { id: r.id, el: it.el, kind: 'agent', agent: r.agent, fold: false, rise: room.sides().P.rise(it.el, () => under(r.id)) }; it.el.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); room.view().focus(); } }); new ResizeObserver(() => { if (!it.fits && it.body.offsetHeight) soon(); }).observe(it.body); return it;
   }
   const called = (r) => calledBy(r, room.title), standsAt = (r) => stands(r) ?? room.view().state.selection.main.head;
   /** Where several stand at one place, one of them is open: what you are asking for, or else what you opened, the change you are at, what came first. The others are a line each under it. */
@@ -80,6 +80,7 @@ export function makeAsked(room) {
   const under = (id) => { const { left } = room.sides().P.items, from = (id === 'asking' ? asking : out.get(id))?.item?.from; return [...[...out.values()].filter((it) => it.under === id).map((it) => it.el), ...left.filter((i) => i._shown && !i.rise && Math.abs(i.from - from) < NEAR).map((i) => i.el)]; };
   /** What came back is as long as there is room for it and for what stands under it; the rest of it scrolls, and what you can do with all of it stays in sight below. */
   function fit(it) {
+    if (!it.body.offsetHeight) { it.fits = ''; return; }       // not on the page yet: it is measured when it is
     const room_ = Math.round(room.view().scrollDOM.getBoundingClientRect().height - 64 - under(it.id).reduce((n, e) => n + 14 + e.getBoundingClientRect().height, 0)), key = room_ + it.key; if (it.fits === key) return; it.fits = key; const { body, foot } = it, down = body.scrollTop, acts = foot.firstChild; body.classList.remove('more', 'down'); if (acts) move(body, acts, body.querySelector(':scope > .thr-further'));
     let high = Math.max(160, room_ / (room.scale?.() || 1) - body.offsetTop), last = body.querySelector(':scope > .thr-acts'); if (body.offsetHeight > high) { if (last) { move(foot, last); high -= foot.offsetHeight; } body.style.setProperty('--high', high + 'px'); body.classList.add('more'); body.scrollTop = down; body.classList.toggle('down', down > 2); }
   }
