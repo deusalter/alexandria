@@ -47,8 +47,10 @@ export function picture(src, attrs) {
     back by itself when it is mended. */
 export function orWords(img, name = '') {
   const said = h('span', { class: 'pic-lost', 'data-x': '' }, `This picture could not be shown${name ? ': ' + name : '.'}`);
-  img.addEventListener('error', () => { if (!img.parentNode) return; img.hidden = true; img.after(said); });
-  img.addEventListener('load', () => { img.hidden = false; said.remove(); });
+  let lost = false;
+  // A moment later: whoever asked for it may put something else in its place (a card on a canvas waits for its picture).
+  img.addEventListener('error', () => { lost = img.hidden = true; setTimeout(() => { if (lost && img.parentNode) img.after(said); }); });
+  img.addEventListener('load', () => { lost = img.hidden = false; said.remove(); });
   return img;
 }
 /** Some of your words or a book's, short enough to hear, in quotation marks. */

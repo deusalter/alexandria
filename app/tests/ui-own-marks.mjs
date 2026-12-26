@@ -7,21 +7,27 @@ import { equal, ok, openReader } from './helpers/reader.mjs';
 const ID = 't-moby-dick-44', t = await openReader(['w-moby-dick']), check = t.runner.check, book = path.join(t.dir, 'books', 'w-moby-dick'), root = path.join(t.dir, 'memory', 'notes');
 const file = path.join(book, 'text', fs.readdirSync(path.join(book, 'text')).find((f) => JSON.parse(fs.readFileSync(path.join(book, 'text', f), 'utf8')).id === ID)), GOOD = fs.readFileSync(new URL('../ui/icon.png', import.meta.url));
 fs.mkdirSync(path.join(book, 'assets'), { recursive: true }); fs.writeFileSync(path.join(book, 'assets', 'torn.png'), 'no picture'); fs.mkdirSync(root, { recursive: true });
-const text = JSON.parse(fs.readFileSync(file, 'utf8')); text.blocks.splice(1, 0, { id: ID + ':901', kind: 'image', src: 'assets/torn.png', alt: 'A chart', width: 400, height: 200 }, { id: ID + ':902', kind: 'image', src: 'assets/none.png', alt: '', width: null, height: null }); fs.writeFileSync(file, JSON.stringify(text));
+const text = JSON.parse(fs.readFileSync(file, 'utf8')); text.blocks.splice(1, 0, { id: ID + ':901', kind: 'image', src: 'assets/torn.png', alt: 'A chart', width: 400, height: 200 }, { id: ID + ':902', kind: 'image', src: 'assets/none.png', alt: '', width: null, height: null }, { id: ID + ':903', kind: 'image', src: 'assets/small.png', alt: 'A small mark that stands at the foot of the page, and is described at some length', width: 120, height: 40 }); fs.writeFileSync(file, JSON.stringify(text));
 fs.writeFileSync(path.join(root, 'torn.png'), 'no picture'); fs.writeFileSync(path.join(root, 'Torn.md'), 'Before.\n\n![[torn.png|The harbour]]\n\n![[torn.png]]\n\nAfter, with a [link of some words](https://example.org/a).\n');
 
 /** A page of the app that is no book. */
 const other = async (hash) => { const p = await t.page('#reader/' + ID); await p.evaluate((x) => { location.hash = x; }, hash); return p; };
 
 await check('a picture in a book that is none leaves words in its room, and no torn leaf', async () => {
-  const p = await t.page('#reader/' + ID), plates = p.locator(`.book[data-text="${ID}"] .plate`); await p.waitForFunction((id) => document.querySelectorAll(`.book[data-text="${id}"] .pic-lost`).length === 2, ID);
+  const p = await t.page('#reader/' + ID), plates = p.locator(`.book[data-text="${ID}"] .plate`); await p.waitForFunction((id) => document.querySelectorAll(`.book[data-text="${id}"] .pic-lost`).length === 3, ID);
   equal(await plates.evaluateAll((l) => l.slice(0, 2).map((x) => [x.innerText.trim(), x.querySelector('img').checkVisibility()])), [['This picture could not be shown: A chart', false], ['This picture could not be shown.', false]]);
-  const room = await plates.first().locator('.pic-lost').boundingBox(); ok(Math.abs(room.width / room.height - 2) < .05, 'its room is as it was: ' + JSON.stringify(room)); await p.close();
+  const room = await plates.first().locator('.pic-lost').boundingBox(); ok(Math.abs(room.width / room.height - 2) < .05, 'its room is as it was: ' + JSON.stringify(room)); ok(await plates.nth(2).locator('.pic-lost').evaluate((e) => { const r = document.createRange(); r.selectNodeContents(e); const a = r.getBoundingClientRect(), b = e.getBoundingClientRect(); return a.bottom <= b.bottom && a.top >= b.top && b.bottom <= e.closest('.plate').getBoundingClientRect().bottom + 1; }), 'the words of a small one stand in their box'); await p.close();
 });
 await check('the same in a note, and it comes when it is mended', async () => {
   const p = await other('#human-memory/n/Torn.md'), lost = p.locator('.sheet .pic-lost'); await lost.nth(1).waitFor(); equal(await lost.allInnerTexts(), ['This picture could not be shown: The harbour', 'This picture could not be shown: torn.png']);
   fs.writeFileSync(path.join(root, 'torn.png'), GOOD); await p.waitForFunction(() => !document.querySelector('.sheet .pic-lost') && [...document.querySelectorAll('.sheet .md-embed img')].filter((i) => i.naturalWidth && i.checkVisibility()).length === 2);
   fs.writeFileSync(path.join(root, 'own.png'), 'none'); await p.evaluate(() => { location.hash = '#human-memory/n/own.png'; }); await p.locator('.ns-file .pic-lost').waitFor(); await p.close();
+});
+await check('a card on a canvas waits for its picture, and keeps no words once it is there', async () => {
+  fs.writeFileSync(path.join(root, 'Late.canvas'), JSON.stringify({ nodes: [{ id: 'a', type: 'file', file: 'late.png', x: 0, y: 0, width: 300, height: 200 }], edges: [] }));
+  fs.writeFileSync(path.join(root, 'late.png'), 'no picture'); const p = await other('#human-memory/n/Late.canvas'); await p.locator('.cv-node').waitFor(); await p.waitForFunction(() => !document.querySelector('.cv-node img.cv-img'));
+  await p.evaluate(() => new Promise((r) => setTimeout(r, 50))); equal(await p.locator('.cv-node .pic-lost').count(), 0); fs.writeFileSync(path.join(root, 'late.png'), GOOD);
+  await p.waitForFunction(() => [...document.querySelectorAll('.cv-node img')].some((i) => i.naturalWidth && i.checkVisibility())); equal(await p.locator('.cv-node .pic-lost').count(), 0); await p.close();
 });
 await check('a word that may be misspelt has the ink of the theme under it', async () => {
   const p = await other('#human-memory/n/Torn.md'); await p.locator('.sheet').waitFor();
