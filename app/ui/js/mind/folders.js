@@ -6,6 +6,7 @@ import { keyed } from '../commands.js';
 import { h } from '../dom.js';
 import { putAway } from '../formula.js';
 import { hand } from '../hand.js';
+import { putBack as toSight } from '../in-sight.js';
 import { go, hrefFor, redraw } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
@@ -770,7 +771,7 @@ export async function contents(P) {
       shown || some.length || files.length ? null : b('New note', () => newNote(P), 'main big'),
     ),
   );
-  if (back && P.leaf.children.length === 1) putBack(P.leaf.firstElementChild, opened.get(P.folder)) || (P.leaf.firstElementChild.scrollTop = back);
+  if (back && P.leaf.children.length === 1) putBack(P.leaf.firstElementChild, opened.get(P.folder)) || toSight(P.leaf.firstElementChild, back);
   back = 0;
 }
 
