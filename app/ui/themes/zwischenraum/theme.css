@@ -281,10 +281,12 @@ html[data-theme=zwischenraum] .st-book img { filter: grayscale(1) contrast(1.06)
 html[data-theme=zwischenraum] .st-book:hover { box-shadow: 0 0 0 calc(1.5 * var(--u)) #ece7db; z-index: 1; }
 html[data-theme=zwischenraum] .st-book[aria-selected=true] { box-shadow: 0 0 0 calc(3 * var(--u)) #c9432a; z-index: 2; }
 html[data-theme=zwischenraum] .st-book.yours { background: #e4d8b8; } html[data-theme=zwischenraum][data-light=night] .st-book.yours { background: #8f8773; } html[data-theme=zwischenraum] .st-book.yours .st-spine { font-family: var(--f-you); }
-html[data-theme=zwischenraum] .st-book.offered { background: none; color: #ece7db; outline: 1px dashed rgba(236, 231, 219, .5); outline-offset: -1px; box-shadow: none; } html[data-theme=zwischenraum] .st-book.offered[aria-selected=true] { outline: calc(3 * var(--u)) solid #c9432a; }
+/* One you may add is a print that has only begun to come out. */
+html[data-theme=zwischenraum] .st-book.offered:not(.unknown)::before { content: ""; position: absolute; inset: 0; background: rgba(20, 20, 18, .7); transition: opacity var(--m-2); } html[data-theme=zwischenraum] .st-book.offered:is(:hover, [aria-selected=true])::before { opacity: 0; } html[data-theme=zwischenraum] .st-book.offered:not(:hover, [aria-selected=true]) { color: #ece7db; } html[data-theme=zwischenraum] .st-book.offered > * { z-index: 1; }
+html[data-theme=zwischenraum] .st-book.unknown { background: none; color: #ece7db; outline: 1px dashed rgba(236, 231, 219, .5); outline-offset: -1px; box-shadow: none; } html[data-theme=zwischenraum] .st-book.unknown[aria-selected=true] { outline: calc(3 * var(--u)) solid #c9432a; }
 html[data-theme=zwischenraum] .st-group { font-family: "Special Elite"; margin-top: calc(6 * var(--u)); color: var(--ground-ink); }
 /* The one book beside its details is not a choice among others: nothing red goes round it. */
-html[data-theme=zwischenraum] .det-body .st-book[aria-selected=true]:not(.offered) { box-shadow: none; }
+html[data-theme=zwischenraum] .det-body .st-book[aria-selected=true] { box-shadow: none; }
 /* On the morning page a book is a print by itself, its white edge a part of it. */
 html[data-theme=zwischenraum] .mn-plate .st-book { box-sizing: border-box; border: calc(9 * var(--u)) solid #d5ccb8; box-shadow: none; } html[data-theme=zwischenraum][data-light=night] .mn-plate .st-book { border-color: #3b3832; }
 /* set horizontally and turned, so an apostrophe stays in the line; a long title wraps onto a second line, never cut */

@@ -49,7 +49,7 @@ kit.registerTheme({
   graph: 'cloisonne',                                 // the graph it opens: celestial, cloisonne, murmuration, pixelfield or planet
   reading: 'How to read this theme’s marks.',         // not shown at present
   slots: { shelf, ornament, furniture, strand, nothing, day, tie },   // optional components
-  outlines: true,                                     // the shelf can draw a book you do not have yet (work.offered): faint, in full while it is chosen, and in outline when kit.unknown(work)
+  outlines: true,                                     // the shelf can draw a book you do not have yet (work.offered): faint, in full while it is chosen (kit.asYours(work) is how it would look were it yours), and in outline when kit.unknown(work)
   decorate(main, ctx) {},                             // optional: a pass over each drawn place
 });
 ```

@@ -86,6 +86,8 @@ function island(w, W, H, u) {
   return g;
 }
 
+const morning = () => Promise.all([import('./morning.js'), document.fonts.load('600 100px "STIX Two Text"', '0123456789')]).then(([m]) => m);
+
 /** Where the last row of islands leaves a square free stands the rose, and its bearings run out over the sheet. */
 function rose(el, books, { u, width }) {
   const stage = el.querySelector('.st-stage'), row = [...stage.querySelectorAll('.st-row')].at(-1); if (stage.querySelector('.fs-rose')) return;
@@ -140,7 +142,7 @@ kit.registerTheme({
     day: kit.later(() => morning().then((m) => m.day)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     // ── Library: an archipelago. A book is an island, larger for a longer one; its coast is drawn as far as you have read
-    //    and pecked where you have not been, and the soundings off it are your notes. One you do not have is only guessed at.
+    //    and pecked where you have not been, and the soundings off it are your notes. One nobody knows is only guessed at.
     shelf(el, ctx) {
       kit.grid(el, ctx, {
         spine: { font: 'italic 400 "STIX Two Text"' },
@@ -148,7 +150,7 @@ kit.registerTheme({
         title: w => ({ wide: w - 8, high: 46, leading: 1.16, lines: 2 }),
         draw(w, b, { u, size, name: nameOf }) {
           const name = nameOf(w), H = b.w * .62, mine = w.id.startsWith('ms-');
-          return [island(w, b.w, H, u),
+          return [island(kit.asYours(w), b.w, H, u),
             kit.h('span', { class: 'fs-title', style: { fontSize: size(w) + 'px' } }, name), kit.h('span', { class: 'fs-author' }, mine ? '' : (w.authorSort || w.author || '').split(',')[0])];
         },
         lit: (books, look, chosen) => { books.find(s => s.w.id === chosen)?.el.querySelector('.fs-isle')?._chosen(); if (!ctx.plate && !ctx.alone) rose(el, books, look); },

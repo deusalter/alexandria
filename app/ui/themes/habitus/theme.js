@@ -79,7 +79,7 @@ kit.registerTheme({
         title: w => ({ wide: w - 16, high: 47, leading: 1.18, lines: 2 }),
         draw(w, b, { u, size: sizeOf, name }) {
           const mine = kit.A.manuscripts.find(m => m.id === w.id);
-          const body = h('span', { class: 'hb-body', 'data-picture': true, style: { height: b.w * .76 + 'px' } }); body.innerHTML = drawing(w, mine, Math.round(b.w * .7));
+          const body = h('span', { class: 'hb-body', 'data-picture': true, style: { height: b.w * .76 + 'px' } }); body.innerHTML = drawing(kit.asYours(w), mine, Math.round(b.w * .7));
           return [body, h('span', { class: 'hb-title', style: { fontSize: sizeOf(w) + 'px' } }, name(w)), h('span', { class: 'hb-author' }, mine ? '' : (w.authorSort || w.author || '').split(',')[0])];
         },
       });

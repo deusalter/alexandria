@@ -209,18 +209,18 @@ kit.registerTheme({
       kit.stand(el, ctx, {
         spine: { font: '500 "Junicode"' }, cover: { font: 'italic 400 "Bodoni Moda"' }, air: 60,
         dress(book, w, b, { u, night }) {
-          const g = genusOf(w), seed = hashStr(w.id);
+          const g = genusOf(w), outline = kit.unknown(w), seed = hashStr(w.id);
           wear(g, night);
           const own = b.face && kit.hasPicture(w), part = (name, side) => h('i', { class: name, style: { [side]: Math.round(far(w) * 100) + '%' } });
           for (const [k, v] of [['--genus', g.col], ['--pen', `var(--lg-pen-${g.id}, none)`], ['--pencil', `var(--lg-pencil-${g.id}, none)`], ['--at', `${seed % 60}px ${(seed >> 8) % 66}px`]]) book.style.setProperty(k, v);
           if (own) { if (far(w)) book.append(part('lg-far', 'width')); }
           else {
             const hatch = part('lg-hatch', 'height'); if (far(w) < 1) hatch.style.clipPath = ragged(seed);
-            book.prepend(...(w.offered ? [] : [hatch, h('i', { class: 'lg-head' })]), ...(b.face ? [h('i', { class: 'lg-leaf' })] : []));
-            if (!b.face && far(w) && !w.offered) book.append(part('lg-wash', 'height'));
+            book.prepend(...(outline ? [] : [hatch, h('i', { class: 'lg-head' })]), ...(b.face ? [h('i', { class: 'lg-leaf' })] : []));
+            if (!b.face && far(w)) book.append(part('lg-wash', 'height'));
             if (b.face && b.h > 260 * u) book.append(h('div', { class: 'lg-beast' }, specimenSVG(w, g, give => dyed(g, night, give))));
           }
-          if (w.offered) return;
+          if (outline) return;
           const n = Math.min(5, Math.ceil((w.annotationCount || 0) / 40));
           if (n && !ctx.plate) book.append(h('span', { class: 'lg-tabs' }, ...Array.from({ length: n }, () => h('i'))));
           if (/reading/i.test(w.status || '')) book.append(h('i', { class: 'lg-ribbon' }));

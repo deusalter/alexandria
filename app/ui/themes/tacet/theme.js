@@ -76,7 +76,7 @@ kit.registerTheme({
         title: w => ({ wide: w - 10, high: 45, leading: 1.14, lines: 2 }),
         draw(w, b, { u, size, name: nameOf }) {
           const name = nameOf(w), H = b.h - words * u;
-          return [note(w, b.w, H, pitch()(w)), h('span', { class: 't-word', 'data-name': true, style: { top: H + 2 * u + 'px', fontSize: size(w) + 'px' } }, name)];
+          return [note(kit.asYours(w), b.w, H, pitch()(w)), h('span', { class: 't-word', 'data-name': true, style: { top: H + 2 * u + 'px', fontSize: size(w) + 'px' } }, name)];
         },
         row(at, { u, floor, top, width, runs, last }) {
           const g = svg('svg', { class: 't-staff', width, height: floor, 'aria-hidden': 'true' }, at), high = floor - top - words * u, gap = high * .13, mid = top + high / 2;
@@ -87,7 +87,7 @@ kit.registerTheme({
         },
         // A book that comes or goes may move the others: a note that was drawn before is drawn at its new height.
         lit(books, { u }) {
-          const at = pitch(); for (const { el: it, w, b } of books) { const old = it.querySelector('.t-note'), p = at(w); if (old && old.dataset.pitch !== String(p ?? 'none')) old.replaceWith(note(w, b.w, b.h - words * u, p)); }
+          const at = pitch(); for (const { el: it, w, b } of books) { const old = it.querySelector('.t-note'), p = at(w); if (old && old.dataset.pitch !== String(p ?? 'none')) old.replaceWith(note(kit.asYours(w), b.w, b.h - words * u, p)); }
         },
       });
       const update = el._update; el._update = c => { now = c; update(c); };

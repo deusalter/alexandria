@@ -301,7 +301,7 @@ kit.registerTheme({
         draw(w, b, { u, night, measure, size: sizeOf, name: nameOf }) {
           const mine = kit.A.manuscripts.find(m => m.id === w.id), W = Math.round(b.w * .84), H = Math.round(b.h - 64 * u), name = nameOf(w), size = sizeOf(w), seed = [...w.id].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 997, 7);
           const silk = h('canvas', { class: 'sv-silk', style: { width: W + 'px', height: H + 'px' } }), out = [];
-          if (!w.offered) { const of = mine ? { ...mine, mine: true } : w, hem = hangs(hankFacts(of, now), W, H, rod * u).hem * H; paintSoon(silk, () => paintHank(silk, of, seed, W, H, rod * u, now, night)); out.push(silk, h('i', { class: 'sv-plumb', style: { top: hem + 'px', height: Math.max(0, H - hem) + 'px' } })); }
+          if (!kit.unknown(w)) { const of = mine ? { ...mine, mine: true } : w, hem = hangs(hankFacts(of, now), W, H, rod * u).hem * H; paintSoon(silk, () => paintHank(silk, of, seed, W, H, rod * u, now, night)); out.push(silk, h('i', { class: 'sv-plumb', style: { top: hem + 'px', height: Math.max(0, H - hem) + 'px' } })); }
           else out.push(outline(w, W, H, rod * u));
           return [...out, h('span', { class: 'sv-title', 'data-name': true, style: { top: H + 4 * u + 'px', fontSize: size + 'px' } }, h('span', { style: { '--wide': ticket(name, size, b.w - 22 * u, measure) + 'px' } }, name))];
         },

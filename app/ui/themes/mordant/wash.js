@@ -314,4 +314,4 @@ export function glaze(canvas, picture, night) {
   pen.putImageData(img, 0, 0);
 }
 
-export const Wash = { paint, picture, away };
+export const Wash = { paint, picture, away, ready, soon };

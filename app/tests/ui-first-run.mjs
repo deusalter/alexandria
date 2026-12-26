@@ -10,6 +10,8 @@ const open = async (theme, size, hash = '') => {
   await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=day&nohint${hash}`, { waitUntil: 'load' });
   return page;
 };
+/** What a book nobody knows is drawn with, where a theme draws one: these are only outlines. */
+const OUTLINES = { habitus: '.hb-sp:not(:has(.hb-k))', selvedge: '.sv-outline', fairsheet: '.fs-isle.guessed', tacet: '.t-note .offered' };
 const ten = async (page) => { await page.waitForSelector('.shelf [role=option][aria-selected=true]'); return page.locator('.shelf [role=option]'); };
 const act = (page) => page.locator('.lib-act');
 
@@ -27,8 +29,8 @@ try {
     const page = await open('mordant', [1280, 800]), wrong = [], one = { habitus: '.hb-body svg', proof: '.p-plate', fairsheet: '.fs-isle', selvedge: '.sv-silk', tacet: '.t-note' }; await ten(page);
     for (const theme of ALL_THEMES.filter((t) => !['mordant', 'glossa'].includes(t))) {
       await page.evaluate((t) => window.AX.userSetTheme(t, { quiet: true }), theme); await page.waitForFunction((t) => document.documentElement.dataset.theme === t && document.querySelector('.shelf .st-book[aria-selected=true]'), theme); await page.waitForTimeout(600);
-      const s = await page.evaluate((sel) => { const all = [...document.querySelectorAll('.shelf .st-book')], look = (b) => { const c = getComputedStyle(b); return c.backgroundColor + c.backgroundImage; }; return { bare: document.querySelectorAll('.shelf .unknown').length, drawn: sel ? all.filter((b) => b.querySelector(sel)).length : all.length, full: sel ? all.map((b) => +getComputedStyle(b.querySelector(sel) || b).opacity).filter((o) => o > .6).length : 1, kinds: new Set(all.map(look)).size }; }, one[theme]);
-      if (s.bare || s.drawn !== 11 || s.full !== 1 || (!one[theme] && s.kinds < 4)) wrong.push(theme + ' ' + JSON.stringify(s));
+      const s = await page.evaluate(([sel, outlines]) => { const all = [...document.querySelectorAll('.shelf .st-book')], strong = (b) => getComputedStyle(b.querySelector(sel) || b).opacity + (b.querySelector('.land') ? getComputedStyle(b.querySelector('.fs-isle > .land:not(.islet)')).fill : ''), look = (b) => { const c = getComputedStyle(b); return c.backgroundColor + c.backgroundImage; }; return { bare: document.querySelectorAll('.shelf .unknown').length + document.querySelectorAll(outlines).length, drawn: sel ? all.filter((b) => b.querySelector(sel)).length : all.length, full: sel ? all.filter((b) => strong(b) === strong(all.find((x) => x.getAttribute('aria-selected') === 'true'))).length : 1, kinds: new Set(all.map(look)).size }; }, [one[theme], Object.values(OUTLINES).join()]);
+      if (s.bare || s.drawn !== 11 || s.full !== (theme === 'proof' ? 11 : 1) || /* there a thin print, not a faint one: ui-theme-proof */ (!one[theme] && s.kinds < 4)) wrong.push(theme + ' ' + JSON.stringify(s));
     }
     ok(!wrong.length, wrong.join('; ')); await page.close();
   });
@@ -45,6 +47,17 @@ try {
     }
     await page.evaluate(() => window.AX.userSetTheme('proof', { quiet: true })); await page.waitForSelector('.shelf .p-plate'); const line = await page.evaluate(() => { const b = document.querySelector('.shelf .st-book:not([aria-selected=true])'); b.classList.add('unknown'); const s = getComputedStyle(b.querySelector('.p-plate')); return s.outlineStyle + s.opacity; }); if (line !== 'dashed1') wrong.push('proof: a book nobody knows ' + line);
     ok(!wrong.length, wrong.join('; ')); await page.close();
+  });
+
+  await runner.check('of a book nobody knows there is only an outline, chosen or not', async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } }), wrong = []; await authenticateContext(page.context(), srv); page.setDefaultTimeout(8000); page.on('pageerror', (e) => pageErrors.push('outlines: ' + e.message));
+    await page.route('**/api/starters', async (r) => { if (r.request().method() !== 'GET') return r.continue(); const was = await r.fetch(), got = await was.json(); for (const b of [...got.books, got.guide]) delete b?.pages; await r.fulfill({ response: was, json: got }); });
+    await page.goto(srv.baseUrl + '/ui/index.html?theme=habitus&light=day&nohint', { waitUntil: 'load' }); await ten(page);
+    for (const [theme, at] of Object.entries(OUTLINES)) {
+      await page.evaluate((t) => window.AX.userSetTheme(t, { quiet: true }), theme); await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme);
+      await page.waitForFunction((at) => document.querySelectorAll('.shelf .st-book.unknown').length === 11 && [...document.querySelectorAll('.shelf .st-book')].every((b) => b.querySelector(at)), at, { timeout: 4000 }).catch(() => wrong.push(theme));
+    }
+    ok(!wrong.length, wrong.join(', ')); await page.close();
   });
 
   let words = '';
