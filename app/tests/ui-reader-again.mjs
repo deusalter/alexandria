@@ -55,8 +55,9 @@ await check('near the end is not the end: in a long book the last chapter goes o
 await check('read on from the beginning: it is being read, and goes on where you stop, also after a new start', async () => {
   const p = await t.page('#library', { ready: '.lib-go .primary' }); await go(p, '#library/' + BOOK); equal(await way(p).innerText(), 'Read again', 'at a new start'); await way(p).click(); await start(p);
   for (let i = 0; i < 12 && (await place(p)).book > .5; i++) { const was = (await at(p)).sheet; await p.keyboard.press('PageDown'); await p.waitForFunction((n) => AX.state.page.flow.place().sheet > n, was); }
+  await p.waitForFunction((b) => { const x = AX.state.page.flow.place(); return AX.store.get('place.' + b, null)?.block === x.block && x.block; }, BOOK); // the last turn has been written down
   const here = await place(p); ok(here.textId === T + '1' && here.book < .2, JSON.stringify(here)); equal([/^Continue/.test(await shelf(p)), await status(p)], [true, 'reading'], 'being read');
-  await way(p).click(); await active(p, 1); equal((await at(p)).block, here.block, 'where you stopped'); await kept(p, here.block); await p.close();
+  await way(p).click(); await active(p, 1); await p.waitForFunction(() => AX.state.page.flow.place().block); equal((await at(p)).block, here.block, 'where you stopped'); await kept(p, here.block); await p.close();
 });
 await check('said to be read in the middle of it: the same, until you read on', async () => {
   const p = await t.page('#reader/' + T + '2'); await p.keyboard.press('PageDown'); await p.waitForFunction((b) => AX.store.get('place.' + b, null)?.textId.endsWith('-2'), BOOK);
