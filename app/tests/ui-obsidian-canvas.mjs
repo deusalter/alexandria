@@ -492,7 +492,10 @@ try {
       await open();
     }
     // Dragged by the letters of its name it moves, and does not open; pressed, it opens.
-    const name = a('f', 'Log').first(), x = () => JSON.parse(fs.readFileSync(file, 'utf8')).nodes[1].x, box = await name.boundingBox();
+    const name = a('f', 'Log').first(), x = () => JSON.parse(fs.readFileSync(file, 'utf8')).nodes[1].x;
+    // It is fitted in the frame after it came: a card is taken hold of where it rests.
+    await name.evaluate(async (e) => { for (let was = '', same = 0; same < 6;) { const b = e.getBoundingClientRect(), now = [b.x, b.y, b.width].join(); same = now === was ? same + 1 : 0; was = now; await new Promise((r) => requestAnimationFrame(r)); } });
+    const box = await name.boundingBox();
     await page.mouse.move(box.x + 6, box.y + box.height / 2);
     await page.mouse.down();
     await page.mouse.move(box.x + 66, box.y + box.height / 2 + 30, { steps: 6 });
