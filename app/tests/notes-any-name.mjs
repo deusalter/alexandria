@@ -81,6 +81,14 @@ try {
     put(at('Q/What is time?.md'), '# Later\n'); await getNotesTree(dir, { sync: true }); await moveNoteOrFolder(dir, 'Q/What is time.md', 'Q/Time.md');
     await leads('Q/to.md', 'Q/What is time?.md', 'Q/What is time?.md', 'Q/Why #7.md', 'Q/Then #8.md', 'Q/How? so.md');
   });
+  await check('a link with a heading to a name that Windows keeps for itself', async () => {
+    put(at('Q/Aux_.md'), '# Later\n'); put(at('Q/aux to.md'), '[[Aux]] [[Aux#Later]]\n'); await getNotesTree(dir, { sync: true }); await leads('Q/aux to.md', 'Q/Aux_.md', 'Q/Aux_.md');
+  });
+  if (process.platform !== 'win32') await check('an older rule goes along with a note and its copy, and is written once', async () => {
+    const rules = path.join(dir, 'privacy', 'exclusions.json'), read = () => JSON.parse(fs.readFileSync(rules, 'utf8')), copy = (n) => `${n}.sync-conflict-20260101-101010-ABCDEFG.md`;
+    fs.mkdirSync(path.dirname(rules), { recursive: true }); fs.writeFileSync(rules, JSON.stringify({ version: 1, items: [{ ref: 'note:once.md', kind: 'linked-note' }] })); put(at(' once.md'), 'One.\n'); put(at(copy(' once')), 'Two.\n'); await getNotesTree(dir, { sync: true });
+    await moveNoteOrFolder(dir, ' once.md', 'Twice.md'); const refs = read().items.map((x) => x.ref); assert.equal(new Set(refs).size, refs.length, refs.join()); for (const n of ['Twice.md', copy('Twice')]) assert.equal((await getNote(dir, n)).allowAgents, false, n);
+  });
   await each('what you write is saved, an earlier version comes back, and what clashes is kept beside it', async (n, i) => {
     if (!i) await captureArchiveSnapshot(dir, { name: 'before', checkpoint: true });
     const { rev } = await getNote(dir, note(n)), page = `memory/notes/${note(n)}`; await saveNote(dir, note(n), 'Written over.\n', { expectedRev: rev }); assert.equal(words(note(n)), 'Written over.\n');
