@@ -21,6 +21,7 @@ const isFolder = ref => ref.startsWith(FOLDER), isFiled = ref => isFolder(ref) |
 const pathOf = ref => (isFolder(ref) ? ref.slice(FOLDER.length) : ref.slice(NOTE.length));
 const low = ref => (isFiled(ref) ? sameName(ref) : ref);
 const lowOpen = /mac/i.test(navigator.platform) ? low : ref => (isFiled(ref) && /win/i.test(navigator.platform) ? ref.toLowerCase() : ref); // elsewhere a permission is about the one it names
+const draftOf = ref => /^(ms-[^/]+)\/./i.exec(ref)?.[1]; // the manuscript that a chapter is of
 const last = path => path.split('/').pop();
 const above = path => path.split('/').slice(0, -1).join(' / ');
 
@@ -33,7 +34,7 @@ function over(ref) {
     if (ref !== FOLDER + '.') out.push(FOLDER + '.');
     out.push('all:linked-notes', 'all:notes', 'all:memory');
   } else if (A.typeOf(ref) === 'memory') out.push('all:memory');
-  else if (ref.startsWith('ms-')) out.push('all:manuscripts');
+  else if (ref.startsWith('ms-')) out.push(...(draftOf(ref) ? [draftOf(ref)] : []), 'all:manuscripts');
   else if (A.typeOf(ref) === 'annotation') out.push('all:notes');
   else if (/^(cl|cx|ag)-[uihr]-\d+$/i.test(ref)) out.push('all:agent-memory');
   return out;
@@ -59,11 +60,12 @@ function named(ref, label, vaults) {
     if (path === '.') return { ref, name: 'All your folders', under: '' };
     return { ref, name: isFolder(ref) ? last(path) : last(path).replace(/\.md$/i, ''), under: (isFolder(ref) ? 'Folder' : 'Note') + (above(path) ? ' in ' + above(path) : '') + (isFolder(ref) && vaults.has(sameName(path)) ? (above(path) ? ',' : '') + ' from Obsidian' : '') };
   }
-  const x = A.get(ref), kind = A.typeOf(ref);
+  const x = A.get(ref), kind = A.typeOf(ref), draft = A.get(draftOf(ref));
   if (/^[at]-/.test(ref)) {
     const { book, title } = called({ ref }), says = label && label !== ref ? label : '', chapter = A.get(ref.split(':')[0])?.title, sort = kind === 'annotation' ? 'Note' : ref.includes(':') ? 'Passage' : 'Chapter';
     return { ref, name: (kind === 'annotation' && (x.note || x.quote)) || (sort === 'Passage' && says) || chapter || says || title, under: book ? `${sort} in ${book}` : '' };
   }
+  if (draftOf(ref)) return { ref, name: label || x?.title || 'Chapter ' + Number.parseInt(last(ref), 10), under: 'Chapter' + (draft?.title ? ' in ' + draft.title : '') };
   if (kind === 'work') return { ref, name: x.title, under: 'Book' + (x.author ? ' by ' + x.author : '') };
   if (kind === 'manuscript') return { ref, name: x.title, under: 'Manuscript' };
   if (kind === 'memory') return { ref, name: calledOf(x) || date(x.date), under: ['Day', calledOf(x) ? date(x.date) : ''].filter(Boolean).join(', '), also: x.title };

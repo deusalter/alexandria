@@ -73,6 +73,17 @@ try {
     await page.waitForTimeout(300); await waitForCondition(async () => !await isExcluded(dir, work.id) && (await shown())[0]?.[2] === 'Agents may read', 'it is private after all'); await page.unroute('**/api/privacy/exclusions*');
   });
 
+  await check('a private chapter says which manuscript it is in, and is not said again when all of that is private', async () => {
+    const at = path.join(dir, 'manuscripts', 'ms-ferry'); fs.mkdirSync(at, { recursive: true });
+    const chapters = ['Slip', 'Crossing'].map((title, i) => ({ id: `ms-ferry/0${i + 1}`, manuscriptId: 'ms-ferry', n: i + 1, title, file: `0${i + 1}-${title.toLowerCase()}.md`, words: 1 }));
+    for (const c of chapters) fs.writeFileSync(path.join(at, c.file), 'Words.\n');
+    fs.writeFileSync(path.join(at, 'manuscript.json'), JSON.stringify({ id: 'ms-ferry', title: 'The ferry', kind: 'novel', chapters }));
+    await setExclusion(dir, 'ms-ferry/02', true, { label: 'Crossing' }); await start(); await row('Crossing').waitFor();
+    equal((await shown()).find(x => x[0] === 'Crossing'), ['Crossing', 'Chapter in The ferry', 'Private'], 'The chapter');
+    await setExclusion(dir, 'ms-ferry'); await start(); await row('The ferry').waitFor(); equal(await row('Crossing').count(), 0, 'The chapter, with all of it private');
+    for (const ref of ['ms-ferry', 'ms-ferry/02']) await setExclusion(dir, ref, false);
+  });
+
   await check('a copy of a private note stands there as private, and is opened by itself', async () => {
     const copy = "Bench (Work PC's conflicted copy 2024-05-01)", at = name => path.join(dir, 'memory', 'notes', 'Workshop', name);
     // Never both at once: a copy with the same words as the note beside it is put away.

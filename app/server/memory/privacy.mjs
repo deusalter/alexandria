@@ -22,6 +22,7 @@ import { readRules, withRules } from '../sync/rules.mjs';
 import { filesFor, filesOfRule, heldByOthers, idsTaken, learnFiles, ruleOfTwin, rulesOfOthers, withIdOfFile } from './entry-rules.mjs';
 import { formerRefs } from '../notes/moved-outside.mjs';
 import { withoutHidden } from '../notes/privacy.mjs';
+import { numberedNow } from '../manuscripts/chapter-numbers.mjs';
 import { byName, isOfTwo, looseRef, onDisk, openedName, renameFirst, sameName, wholeRef, withoutPlace } from '../notes/same-name.mjs';
 import { chaptersOfTwo, isChapterRef, isOpenedAs } from '../manuscripts/shared-numbers.mjs';
 import { findRenamed, readPrints, rememberPrints, withDoubted, withRenamed } from './entry-prints.mjs';
@@ -434,22 +435,24 @@ function mustBeSure({ unsure, ofTwo }) {
 }
 
 /** The same for a chapter: another one may have had its number, and is private with it until you say something of that one. */
-function rulesBesideChapter(chapters, current, ref, marking) {
+async function rulesBesideChapter(archiveDir, current, ref, marking) {
+  const chapters = await chaptersOfTwo(archiveDir), had = [...current.items, ...current.allow].find((x) => x.ref === ref);
+  const numbered = had ? had.numbered && { numbered: had.numbered } : await numberedNow(archiveDir, ref, [...current.items, ...current.allow]);
   const others = (rules) => rules.filter((x) => x.ref !== ref);
   const items = others(current.items);
   const its = chapters.get(ref);
   if (!marking && items.length < current.items.length) {
     for (const [id, chapter] of chapters) {
       const said = items.some((x) => x.ref === id) || current.allow.some((x) => x.ref === id && isOpenedAs(x, chapter));
-      if (id !== ref && chapter.from.includes(ref) && !said) items.push({ ref: id, kind: 'chapter', label: '', added: todayIso() });
+      if (id !== ref && chapter.from.includes(ref) && !said) items.push({ ref: id, kind: 'chapter', label: '', added: todayIso(), ...(await numberedNow(archiveDir, id, [...current.items, ...current.allow])) });
     }
   }
   return {
     items,
     allow: others(current.allow),
     unsure: Boolean(its?.unsure),
-    its: (rules, mark = false) => (its && !mark ? { shared: its.marks } : {}),
-    held: Boolean(its?.from.some((id) => items.some((x) => x.ref === id))) && { shared: its.marks },
+    its: (rules, mark = false) => ({ ...(its && !mark ? { shared: its.marks } : {}), ...numbered }),
+    held: Boolean(its?.from.some((id) => items.some((x) => x.ref === id))) && { shared: its.marks, ...numbered },
   };
 }
 
@@ -458,7 +461,7 @@ function rulesBesideChapter(chapters, current, ref, marking) {
  * passed to another file since: what you said about that other one stays with it.
  */
 async function rulesBeside(archiveDir, current, ref, marking) {
-  if (isChapterRef(ref)) return rulesBesideChapter(await chaptersOfTwo(archiveDir), current, ref, marking);
+  if (isChapterRef(ref)) return rulesBesideChapter(archiveDir, current, ref, marking);
   if (!ref.startsWith('h-')) {
     const same = (x) => x, isFiled = /^note(-folder)?:/.test(ref);
     const others = (rules, name) => rules.filter((x) => name(x.ref) !== name(ref));
