@@ -51,6 +51,16 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
     await keys('Alt+ArrowDown'); await file(text(one, two, three), 'and back'); await keys('ArrowUp', 'ArrowUp'); equal(await chosen(), 'Heading: First', 'the first'); await keys('Alt+ArrowDown'); await file(text(two, one, three), 'goes down too');
     const box = async (name) => { const b = await p.locator(`${row}[aria-label="Heading: ${name}"]`).boundingBox(); return [b.x + 60, b.y + b.height / 2]; }, from = await box('C#'), to = await box('Second'); await p.mouse.move(...from); await p.mouse.down(); await p.mouse.move(from[0], from[1] - 8); await p.mouse.move(to[0], to[1] - 4); await p.mouse.up(); await file(text(three, two, one), 'carried before all of them'); equal(await chosen(), 'Heading: C#', 'and chosen there');
   }),
+  () => check('the Studio opens at the upper edge of the first page, with a part before it too, and at the name of any other chapter', async () => {
+    const long = Array(40).fill('The tide came in over the flats and nobody went down to look.').join('\n\n'), chapters = [{ n: 1, title: 'One', text: long }, { n: 2, title: 'Two', text: long }];
+    for (const ms of [{ title: 'Ebb', chapters }, { title: 'Ebb', parts: [{ n: 1, title: 'Out' }], chapters: chapters.map((c) => ({ ...c, part: 1 })) }]) {
+      const a = await t.archive(ms), p = await open(a); await here(p); await settle(p); equal(await p.evaluate(() => AX.state.page.view.scrollDOM.scrollTop), 0, 'the first page'); await p.close();
+      const q = await open(a, `/${t.MS}/02`); await here(q); await settle(q); const at = await q.evaluate(() => { const v = AX.state.page.view; return [v.scrollDOM.scrollTop, v.coordsAtPos(v.state.doc.toString().indexOf('Two')).top - v.scrollDOM.getBoundingClientRect().top]; });
+      ok(at[0] > 400 && at[1] > 0 && at[1] < 200, 'the second chapter: ' + at);
+      if (ms.parts) { await q.keyboard.press('Alt+c'); await q.locator('.desk-panel .pp-row.part').first().click(); await q.waitForFunction(() => !AX.state.page.view.scrollDOM.scrollTop, null, { timeout: 5000 }).catch(async () => ok(false, 'the part chosen in Contents: ' + await q.evaluate(() => AX.state.page.view.scrollDOM.scrollTop))); }
+      await q.close();
+    }
+  }),
   () => check('in a panel Tab goes round, forwards and backwards, and Esc leads back to your words', async () => {
     const a = await t.archive(), p = await open(a, `/${t.MS}/01`); await here(p);
     for (const [name, keys] of [['Contents', 'Alt+c'], ['Find', 'Control+f'], ['Versions', 'Alt+v'], ['Sources', 'Alt+s']]) {
@@ -107,7 +117,7 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
       await p.evaluate((x) => AX.userSetTheme(x), theme); await p.waitForFunction((x) => document.documentElement.dataset.theme === x && document.querySelector('.desk-host.tight .read-foot button'), theme); await p.evaluate(() => document.fonts.ready); await settle(p);
       wrong.push(...await p.evaluate((theme) => { const r = document.createRange(); r.selectNodeContents(document.querySelector('.desk-host > .read-foot button')); const word = r.getBoundingClientRect(); return [...document.querySelectorAll('#ornament *, .desk-host .furniture *')].filter((el) => { const b = el.getBoundingClientRect(); return !el.ownerSVGElement && b.height > innerHeight / 2 && b.bottom > word.top && b.width && b.width < 70 && b.left < word.left && b.right + 4 > word.left && getComputedStyle(el).visibility === 'visible'; }).map((el) => `${theme}: ${el.getAttribute('class')} ends at ${Math.round(el.getBoundingClientRect().right)}, the words begin at ${Math.round(word.left)}`); }, theme));
       const foot = () => p.evaluate(() => { const all = [...document.querySelectorAll('.desk-host > .read-foot .acts button')].filter((b) => !b.hidden), there = all.filter((b) => b.offsetWidth), far = there.findIndex((b) => b.closest('.far')); return { gone: all.filter((b) => !b.offsetWidth).map((b) => b.textContent).join(), room: there[far].getBoundingClientRect().left - there[far - 1].getBoundingClientRect().right }; });
-      const all = await foot(); if (!['', 'Picture', 'Footnote,Picture'].includes(all.gone) || all.room < 0) wrong.push(`${theme}, with Listen: ${JSON.stringify(all)}`); await listen(false); await settle(p); const less = await foot(); if (less.gone || less.room < 0) wrong.push(`${theme}: ${JSON.stringify(less)}`); await listen(true); await settle(p);
+      const all = await foot(); if (!['', 'Picture', 'Footnote,Picture'].includes(all.gone) || all.room < 0) wrong.push(`${theme}, with Listen: ${JSON.stringify(all)}`); await listen(false); await settle(p); const less = await foot(); if (!(less.gone === 'Picture' ? less.room < 70 : !less.gone) || less.room < 0) wrong.push(`${theme}: ${JSON.stringify(less)}`); await listen(true); await settle(p);
     }
     equal(wrong, [], 'What stands on an edge, or is gone');
   }),

@@ -52,10 +52,18 @@ async function paces(name, strong) {
       const curves = WebGL2RenderingContext.prototype.drawArraysInstanced;
       WebGL2RenderingContext.prototype.drawArraysInstanced = function (kind, first, points, many) {
         window.drawing.push(points);
-        if (points === 4) birds = Math.max(birds, many);
+        if (points === 4) window.copies = many;
         return curves.call(this, kind, first, points, many);
       };
-      // And how many things that fill the whole picture: in Murmuration the sky, the light, and each step of the birds' flight.
+      // The birds: four corners and two triangles each, all in one go.
+      const all = WebGL2RenderingContext.prototype.drawElements;
+      WebGL2RenderingContext.prototype.drawElements = function (kind, count, ...a) {
+        window.drawing.push(4);
+        birds = Math.max(birds, count / 6);
+        return all.call(this, kind, count, ...a);
+      };
+      // And how many things that fill the whole picture: in Murmuration the sky, the light, each step of the birds' flight,
+      // and one in which each bird is worked out.
       const sheet = WebGL2RenderingContext.prototype.drawArrays;
       WebGL2RenderingContext.prototype.drawArrays = function (...a) {
         sheets++;
@@ -88,6 +96,8 @@ async function paces(name, strong) {
     if (name === 'murmuration') {
       await page.waitForFunction(() => window.points === 4); // all the birds fly: no tie is drawn
       const flock = await page.evaluate(() => window.birds);
+      must(flock > 500, `${flock} birds are drawn`);
+      must(!(await page.evaluate(() => window.copies)), 'the birds are so many copies of one square, which some graphics cards are slow at');
       await travel();
       await page.mouse.move(214, 143); // one more picture of the journey
       const birds = await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(window.birds)))));
@@ -116,7 +126,7 @@ async function paces(name, strong) {
         most = Math.max(most, await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(window.steps))))));
       }
       await page.evaluate(() => (window.every = 0));
-      must(most > 1 && most <= 3, `while it travels ${most} things fill a picture: more than the sky, one step and the light`);
+      must(most > 1 && most <= 4, `while it travels ${most} things fill a picture: more than the sky, one step, the birds and the light`);
     }
     const names = await page.evaluate(() =>
       [...document.querySelectorAll('canvas')].filter(c => c !== window.picture && c.width >= 420).map(c => c.width),

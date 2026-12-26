@@ -551,8 +551,13 @@ void main(){
       col = mix(col, vec3(wLum) * vec3(0.975, 0.995, 1.035), 0.92 * decor);
     }
   }
+  // white glass takes the sun without burning out: at any hour the lead, the ties and the pearls on it can be seen
+  if (paleCell > 0.5 && !plain){
+    float wl = dot(col, vec3(0.3, 0.55, 0.15));
+    if (wl > 0.35) col *= (0.35 + (wl - 0.35) / (1.0 + (wl - 0.35) * 1.8)) / wl * mix(1.0, 0.66 + 0.34 * smoothstep(0.0, 0.9, hgt), clamp(wl - 0.35, 0.0, 1.0) * decor);
+  }
   // focus
-  { float k = 1.0 - recede; float lum = dot(col, vec3(0.3, 0.55, 0.15)); col = mix(col, vec3(lum) * vec3(0.9, 0.95, 1.0), k * 0.7) * mix(1.0, 0.3, k); }
+  { float k = 1.0 - recede; float lum = dot(col, vec3(0.3, 0.55, 0.15)); col = mix(col, vec3(lum) * vec3(0.9, 0.95, 1.0), k * 0.7) * mix(1.0, paleCell > 0.5 ? 0.10 : 0.3, k); }   // the white glass is so bright that it has further to go
   col *= 1.0 + 0.45 * lift;
   // gentle HDR highlight taming behind inscribed panes (no circular dark smudge — crisp text backing is on the inscription itself)
   if (ink > 0.01){

@@ -22,7 +22,7 @@ export async function liveChanges(checks) {
     const listening = () => page.waitForFunction(() => performance.getEntriesByType('resource').length && window.__heard, null, { timeout: 10000 });
     await page.addInitScript(() => {
       const Plain = window.EventSource;
-      window.EventSource = class extends Plain { constructor(...a) { super(...a); this.addEventListener('ready', () => { window.__heard = (window.__heard || 0) + 1; }); this.addEventListener('change', () => { window.__told = (window.__told || 0) + 1; }); } };
+      window.EventSource = class extends Plain { constructor(...a) { super(...a); this.addEventListener('ready', () => { window.__heard = (window.__heard || 0) + 1; }); this.addEventListener('change', e => { window.__told = (window.__told || 0) + 1; (window.__news ||= []).push(...JSON.parse(e.data).changes.map(c => [c.kind, c.action, c.id].join(' '))); }); } };
     });
     const start = async hash => { await page.goto('about:blank'); await page.goto(t.srv.baseUrl + '/ui/index.html?theme=mordant&light=day&nohint' + hash); await listening(); t.read = 0; };
     const onPage = text => page.waitForFunction(t => document.getElementById('main').innerText.toLowerCase().includes(t.toLowerCase()), text, { timeout: 10000 });

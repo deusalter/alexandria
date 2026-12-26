@@ -68,6 +68,16 @@ try {
   const page = await ctx.newPage();
   page.on('pageerror', e => pageErrors.push(e.message));
 
+  // 0. Discoveries, with one book and before you wrote a day
+  await runner.check('Discoveries: the empty state renders cleanly', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#discovery`, { waitUntil: 'load' });
+    await page.waitForSelector(UI_SELECTORS.emptyState, { timeout: 6000 });
+    const discText = await page.locator('#main').innerText();
+    if (!/No discoveries yet|Add (a|another) book|Add two books/i.test(discText)) {
+      throw new Error('Expected empty Discoveries state, got: ' + discText.slice(0, 120));
+    }
+  });
+
   // 1. Your memory: today is open from the start; what is written is kept without being saved by hand
   await runner.check('Your memory: write today, find it on disk and after a reload, go on writing, and open an older day', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#human-memory`, { waitUntil: 'load' });
@@ -82,7 +92,9 @@ try {
 
     await page.reload({ waitUntil: 'load' });
     await page.waitForFunction(w => document.querySelector('.db-day.today')?.innerText.includes(w), words, { timeout: 6000 });
-    // Going on writing today by keyboard: Tab to today’s words and press Enter. (N on the Daybook makes a note.)
+    // The caret is at the end of today. Left with Escape, Tab and Enter lead back to it. (N on the Daybook makes a note.)
+    await page.waitForSelector('.db-day.today textarea:focus', { timeout: 6000 });
+    await page.keyboard.press('Escape');
     const onToday = () => page.evaluate(() => document.activeElement.matches('.db-day.today .sheet[tabindex="0"]'));
     for (let i = 0; i < 80 && !(await onToday()); i++) await page.keyboard.press('Tab');
     if (!(await onToday())) throw new Error('Tab does not reach today’s words');
@@ -168,14 +180,13 @@ try {
     await page.waitForSelector('.page.reader .blk', { timeout: 6000 });
   });
 
-  // 3. Discoveries, empty
-  await runner.check('Discoveries: the empty state renders cleanly', async () => {
+  // 3. Discoveries, with one book and your days
+  await runner.check('Discoveries: one book and what you wrote in your days are enough, and it offers both', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#discovery`, { waitUntil: 'load' });
-    await page.waitForSelector(UI_SELECTORS.emptyState, { timeout: 6000 });
-    const discText = await page.locator('#main').innerText();
-    if (!/No discoveries yet|Add (a|another) book|Add two books/i.test(discText)) {
-      throw new Error('Expected empty Discoveries state, got: ' + discText.slice(0, 120));
-    }
+    const leaf = name => page.locator('.join.choosing').getByLabel(name);
+    await leaf('On the left').filter({ hasText: 'Your days' }).waitFor({ timeout: 6000 });
+    await leaf('On the right').filter({ hasText: 'The Northern Soundings' }).waitFor({ timeout: 6000 });
+    await page.getByRole('button', { name: 'Look between them' }).waitFor({ timeout: 6000 });
   });
 
   // 4. What agents remember has no page
