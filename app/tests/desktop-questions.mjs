@@ -119,7 +119,8 @@ if (process.platform === 'win32') {
       const field = document.createElement('textarea');
       field.id = 'half';
       form.append(field);
-      document.querySelector('#main').append(form);
+      form.style.cssText = 'position: fixed; inset: 0 auto auto 0'; // beside the app: a screen that is only now drawn would take it away
+      document.body.append(form);
     });
     await page.locator('#half').fill('half a thought');
   };
