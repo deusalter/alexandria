@@ -64,7 +64,10 @@ const placeOf = (it) => (it.turned ? { x0: it.x - it.height, x1: it.x + it.heigh
 
 /** The words drawn into a picture and close around it. null: what stands there is to be read. */
 function labelled(start, items, lines, { top, size, from, to, c, prose, captions }) {
-  const labels = new Set(), wide = (r) => prose.includes(r) || captions.includes(r);
+  // Text that runs beside a picture has short lines too, but they stand under one another as those of a paragraph do
+  const rows = lines.flatMap((l) => l.runs), next = (r, way) => rows.find((o) => lettersIn(o.items) > 11 && Math.abs(o.height - r.height) < 0.6 && (o.y - r.y) * way > size * 0.8 && (o.y - r.y) * way < size * 1.8 && Math.abs(o.x0 - r.x0) < 2);
+  const paragraph = new Set(rows.filter((r) => r.height > size * 0.85 && lettersIn(r.items) > 11 && [1, -1].some((way) => next(r, way) && (next(r, -way) || next(next(r, way), way)))));
+  const labels = new Set(), wide = (r) => prose.includes(r) || captions.includes(r) || paragraph.has(r);
   // The last line of a paragraph right over the picture is short, but no label
   const ends = new Set(lines.flatMap((l, i) => l.runs.filter((r) => i && lines.slice(Math.max(0, i - 3), i).some((a) => l.y - a.y < size * 1.6 && a.runs.some((x) => wide(x) && x.x0 < r.x1 && x.x1 > r.x0)))));
   const runs = [...lines.flatMap((l) => l.runs).filter((r) => r !== c), ...items.filter((it) => it.turned).map((it) => ({ items: [it], height: it.height }))].map((r) => ({ r, ...boxOf(r.items.map(placeOf)) }));

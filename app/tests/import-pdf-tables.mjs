@@ -95,6 +95,41 @@ try {
     assert.deepEqual(blocks[1].rows, many);
   });
 
+  const box = (xs, ys) => [...ys.map((y) => rule(y, xs[0], xs.at(-1))), ...xs.map((x) => ({ draw: `${x} ${ys[0]} m ${x} ${ys.at(-1)} l S` }))];
+  const GRID = [LEFT, 180, 260];
+  /** Rows of one line each, every one between two ruled lines. */
+  const boxed = (list, y) => [...box([56, 176, 256, 320], list.map((_, i) => y - 12 + i * 18).concat(y - 12 + list.length * 18)), ...list.flatMap((r, i) => rows([r], GRID, y + i * 18))];
+
+  await runner.check('two tables of one width with words between them, wide or few, are two', async () => {
+    const few = HARBOURS.slice(0, 4);
+    for (const between of [PARA, ['So it was.']]) {
+      const page = [...lines(PARA, 60), ...boxed(few, 120), ...lines(between, 215), ...boxed(few, 280), ...lines(PARA, 380)], blocks = await shown(page);
+      assert.deepEqual(blocks.map((b) => b.kind), ['p', 'table', 'p', 'table', 'p']);
+      for (const b of tables(blocks)) assert.deepEqual([...b.headers, ...b.rows], few);
+      same(blocks, page);
+    }
+  });
+
+  await runner.check('a cell over several rows stands in the first of them, and the others keep theirs', async () => {
+    const at = (y, x = 176) => rule(y, x, 320), page = [...lines(PARA, 60),
+      ...box([56, 176, 256, 320], [108, 126, 180, 216]), at(144), at(162), at(198),
+      ...rows([['Coast', 'Port', 'Keeper']], GRID, 120), ...rows([['', 'Aber', 'Ada Holm']], GRID, 138), ...rows([['East', 'Brill', 'Nora']], GRID, 156), ...rows([['', 'Corran', 'Owen']], GRID, 174),
+      ['West', LEFT, 201], ...rows([['', 'Dunmore', 'Per']], GRID, 192), ...rows([['', 'Esk', 'Tom']], GRID, 210)];
+    const [table] = tables(await shown(page));
+    assert.deepEqual([...table.headers, ...table.rows], [['Coast', 'Port', 'Keeper'], ['East', 'Aber', 'Ada Holm'], ['', 'Brill', 'Nora'], ['', 'Corran', 'Owen'], ['West', 'Dunmore', 'Per'], ['', 'Esk', 'Tom']]);
+  });
+
+  await runner.check('a row that is broken over the end of a page stays in its place, whole', async () => {
+    const xs = [56, 116, 364], list = Array.from({ length: 24 }, (_, i) => `Word ${i + 1}`), first = [], second = [];
+    list.slice(0, 23).forEach((w, i) => first.push([w, LEFT, 60 + i * 22], [`said by the keeper number ${i + 1} at night`, 120, 60 + i * 22]));
+    first.push(...box(xs, Array.from({ length: 23 }, (_, i) => 46 + i * 22)), ...xs.map((x) => ({ draw: `${x} 530 m ${x} 552 l S` })));
+    second.push(['and by nobody else', 120, 55], ['Word 24', LEFT, 82], ['said by the boatman', 120, 82], ...xs.map((x) => ({ draw: `${x} 42 m ${x} 94 l S` })), rule(68, 56, 364), rule(94, 56, 364), ...lines(PARA, 130));
+    const blocks = await shown(first, second);
+    assert.deepEqual(blocks.map((b) => b.kind), ['table', 'p']);
+    assert.deepEqual(blocks[0].rows.slice(-3), [['Word 22', 'said by the keeper number 22 at night'], ['Word 23', 'said by the keeper number 23 at night and by nobody else'], ['Word 24', 'said by the boatman']]);
+    same(blocks, first, second);
+  });
+
   await runner.check('in a page of two columns a table stands in its own column, and the text beside it is not drawn into it', async () => {
     const narrow = (k) => Array.from({ length: 36 }, (_, i) => `${k} ${String(i).padStart(2, '0')} went to the harbour`), xs = [30, 120, 160];
     const left = narrow('one'), right = narrow('two'), rowsIn = [['Aber', '12', '4'], ['Brill', '8', '31'], ['Corran', '102', '9'], ['Dunmore', '7', '12']];

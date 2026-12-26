@@ -26,7 +26,7 @@ import {
 } from './common.mjs';
 import { isScan, readScan, partsOfScan } from './pdf-scan.mjs';
 import { drawnOn } from './pdf-drawn.mjs';
-import { findTables, goOnOverPages, mayHoldTable, raised, ruler, wordsOf as wordsOfTable } from './pdf-tables.mjs';
+import { findTables, goOnOverPages, mayHoldTable, partedByLines, raised, ruler, wordsOf as wordsOfTable } from './pdf-tables.mjs';
 import { findFigures, isFigureCaption } from './pdf-figures.mjs';
 
 const require = createRequire(import.meta.url);
@@ -1480,7 +1480,8 @@ function extractOrderedPageLines(pageItems, fontStyles, pageNum, pageW, pageH) {
  */
 function linesWithTables(items, tables, fontStyles, pg) {
   const held = new Set(tables.flatMap((t) => [...t.items, ...(t.left || [])]));
-  const rows = tables.filter((t) => !t.gone).flatMap((t) => t.bands.map((b) => ({ str: '\uE000', x: t.x0, x1: t.x1, width: t.x1 - t.x0, y: b.y, height: t.height, fontName: '', dir: 'ltr', table: t })));
+  const edge = (t) => (t.figure ? 8 : 0);   // a picture may be as wide as its column: it does not touch the next one
+  const rows = tables.filter((t) => !t.gone).flatMap((t) => t.bands.map((b) => ({ str: '\uE000', x: t.x0 + edge(t), x1: t.x1 - edge(t), width: t.x1 - t.x0 - 2 * edge(t), y: b.y, height: t.height, fontName: '', dir: 'ltr', table: t })));
   const { lines } = extractOrderedPageLines([...items.filter((it) => !held.has(it)), ...rows], fontStyles, pg.page, pg.width, pg.height);
   const mixed = tables.filter((t) => !t.gone && (lines.some((l) => l.table === t && l.mixed) || new Set(lines.filter((l) => l.table === t).map((l) => l.col)).size !== 1));
   const seen = new Set();
@@ -3065,7 +3066,16 @@ function inferPageOneTitle(pages, bodyFontSize) {
 /** Puts what is written on the pages into lines, and its tables into tables. */
 async function putLines(pages, doc, fontStyles, tables) {
   const found = [];
-  const bandsOf = (items) => buildPageSegments(items);
+  // A raised letter or star is on the line it belongs to, as a raised number is
+  const bandsOf = (items) => {
+    const bands = buildPageSegments(items), itemsIn = (b) => b.segments.flatMap((s) => s.items);
+    return bands.filter((b, i) => {
+      const own = itemsIn(b), host = bands[i + 1], dy = host && host.y - b.y;
+      if (!host || dy > host.height * 0.75 || !own.every((it) => it.height < host.height * 0.85 && it.str.trim().length < 6 && itemsIn(host).some((h) => Math.abs(it.x - h.x1) < h.height * 0.3))) return true;
+      host.segments[0].items.push(...own);
+      return false;
+    });
+  };
   const lookAt = async (pg) => {
     const page = await doc.getPage(pg.page), drawn = await drawnOn(page, pdfjsLib);
     page.cleanup();
@@ -3073,6 +3083,7 @@ async function putLines(pages, doc, fontStyles, tables) {
     if (over) for (const box of [...drawn.grounds, ...drawn.shapes, ...drawn.images]) [box.x0, box.x1] = [pg.width - box.x1, pg.width - box.x0];
     if (over) for (const l of drawn.across) [l.from, l.to] = [pg.width - l.to, pg.width - l.from];
     if (over) for (const l of drawn.down) l.at = pg.width - l.at;
+    if (!over) pg.items = partedByLines(pg.items, drawn.down);
     const textOf = (items) => {
       const line = buildLineFromItems(items, fontStyles, pg.page, 0, [0, pg.width]);
       for (const s of line.supers.sort((a, b) => b.start - a.start)) if (!s.atStart) line.text = line.text.slice(0, s.start).trimEnd() + raised(line.text.slice(s.start, s.end)) + line.text.slice(s.end);

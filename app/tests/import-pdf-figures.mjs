@@ -37,6 +37,13 @@ try {
     assert.deepEqual(blocks.map((b) => b.text), [whole, whole, CAPTION]);
   });
 
+  await runner.check('text that runs beside a picture is read', async () => {
+    const beside = Array.from({ length: 10 }, (_, i) => [`the keeper counted ${i} boat`, 210, 150 + i * 13]), small = { draw: '70 150 m 70 250 l S 70 250 m 90 170 150 240 190 160 c S' };
+    const page = [...lines(PARA), ...beside, small, ['Figure 1: Boats.', 70, 268], ...lines(PARA, 300)], blocks = await shown(page), text = blocks.map((b) => b.text).join(' ');
+    for (const [line] of beside) assert.ok(text.includes(line), line);
+    assert.ok(blocks.every((b) => !/keeper/.test(b.alt || '')));
+  });
+
   await runner.check('a table that is called a figure is a table', async () => {
     const list = [['Town', 'Boats'], ['Aber', '12'], ['Brill', '31'], ['Corran', '4']];
     const blocks = await shown([...lines(PARA), rule(139), ...rows(list.slice(0, 1), [LEFT, 200], 150), rule(155), ...rows(list.slice(1), [LEFT, 200], 168), rule(200), [CAPTION, 130, 222]]);
