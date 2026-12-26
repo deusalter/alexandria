@@ -10,7 +10,7 @@ const MOST_CHANGES = 60, MOST_PAGES = 12, LONGEST_PAGE = 60_000, LONGEST_CHANGE 
 
 export const plain = (raw) => raw.replace(/\r\n?/g, '\n');
 export const asItWas = (raw, text) => (/\r\n/.test(raw) ? text.replace(/\n/g, '\r\n') : text);
-const tidy = (s, most) => s.replace(/\s+/g, ' ').trim().slice(0, most);
+export const tidy = (s, most) => s.replace(/\s+/g, ' ').trim().slice(0, most);
 
 // ---- what it hands in ----
 // Long prose does not survive being written as JSON, so each piece stands between lines that begin with a sign nobody can know beforehand.
@@ -44,19 +44,21 @@ export const formFor = (nonce) => [
 
 const unfenced = (s) => { const t = s.replace(/^\s*\n|\n\s*$/g, ''), m = /^```[^\n]*\n([\s\S]*)\n```$/.exec(t.trim()); return m && !/^```/m.test(m[1]) ? m[1] : t; };
 
-/** The answer in its pieces. One that broke off loses its last piece: half a change is never made. */
-export function readAnswer(raw, nonce) {
-  const out = { say: '', changes: [], pages: [], gone: [], saw: [], whole: false }, sign = new RegExp(`^[ \\t>*\`]*@@${nonce}[ \\t]+(change|propose|saw|against|words|instead|why|story|page|gone|say|end)\\b[ \\t]*(.*)$`);
-  const parts = []; let before = '';
+/** An answer in its pieces, each under a line with the sign. One that broke off loses its last piece. */
+export function pieces(raw, nonce, kinds) {
+  const sign = new RegExp(`^[ \\t>*\`]*@@${nonce}[ \\t]+(${kinds.join('|')})\\b[ \\t]*(.*)$`), parts = []; let before = '';
   for (const line of plain(raw).split('\n')) {
     const m = sign.exec(line); if (m) parts.push({ kind: m[1], name: m[2].replace(/[`*]+$/, '').trim(), body: [] });
     else if (parts.length) parts.at(-1).body.push(line); else before += line + '\n';
   }
-  if (!parts.length) return { ...out, say: before.trim().slice(0, 1200), whole: true };       // plain words, and nothing to put anywhere
-  out.whole = parts.at(-1).kind === 'end'; if (!out.whole) parts.pop();
+  const whole = !parts.length || parts.at(-1).kind === 'end'; if (!whole) parts.pop(); return { before, whole, parts: parts.map(({ kind, name, body }) => ({ kind, name, text: unfenced(body.join('\n')) })) };
+}
+/** What it hands in. Half a change is never made. */
+export function readAnswer(raw, nonce) {
+  const { before, whole, parts } = pieces(raw, nonce, ['change', 'propose', 'saw', 'against', 'words', 'instead', 'why', 'story', 'page', 'gone', 'say', 'end']), out = { say: '', changes: [], pages: [], gone: [], saw: [], whole };
+  if (!parts.length && whole) return { ...out, say: before.trim().slice(0, 1200) };       // plain words, and nothing to put anywhere
   let now = null, to = null;       // to: which of two places the words are of
-  for (const { kind, name, body } of parts) {
-    const text = unfenced(body.join('\n'));
+  for (const { kind, name, text } of parts) {
     if (!['words', 'against'].includes(kind)) to = null;
     if (kind === 'change' || kind === 'propose') { now = { ref: name.replace(/^[[<]|[\]>]$/g, ''), why: '', ...(kind === 'propose' && { proposed: true }) }; out.changes.push(now); }
     else if (kind === 'saw') { now = { ref: name.replace(/^[[<]|[\]>]$/g, ''), why: '' }; out.saw.push(now); }
