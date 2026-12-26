@@ -16,7 +16,7 @@ import { detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
 import { copyOfNote } from '../sync/pages.mjs';
 import { lookForYours } from '../written-over.mjs';
 
-const SCHEMA_VERSION = 11;
+const SCHEMA_VERSION = 12;
 const MAX_FTS_TEXT_BYTES = 8 * 1024 * 1024; // Safety guard per single file for FTS
 const MAX_INDEX_TEXT_BYTES = 16 * 1024 * 1024; // Skip in-memory parsing for huge text/markdown files
 const MAX_READ_CONCURRENCY = 32;
@@ -799,7 +799,7 @@ function lookupOf(rows) {
 
     if (r.kind === 'markdown') {
       const noExt = r.ext ? r.path.slice(0, -r.ext.length) : r.path;
-      byPathNoExtLower.set(noExt.toLowerCase(), r.path);
+      if (r.ext === '.md' || !byPathNoExtLower.has(noExt.toLowerCase())) byPathNoExtLower.set(noExt.toLowerCase(), r.path); // Plan.md goes before Plan.markdown
 
       if (!byStemLower.has(r.stem_lower)) byStemLower.set(r.stem_lower, []);
       byStemLower.get(r.stem_lower).push(r.path);

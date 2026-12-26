@@ -1462,7 +1462,7 @@ function buildPostMoveLookup(preLookup, movedMap) {
     byPathLower.set(p.toLowerCase(), p);
     if (nextInfo.kind === 'markdown') {
       const noExt = ext ? p.slice(0, -ext.length) : p;
-      byPathNoExtLower.set(noExt.toLowerCase(), p);
+      if (ext === '.md' || !byPathNoExtLower.has(noExt.toLowerCase())) byPathNoExtLower.set(noExt.toLowerCase(), p);
       const sl = stem.toLowerCase();
       if (!byStemLower.has(sl)) byStemLower.set(sl, []);
       byStemLower.get(sl).push(p);
@@ -1624,7 +1624,8 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
         for (const row of allLocalLinks) {
           const clean = String(row.target_path_raw || '').replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
           const noExt = stripMarkdownExt(clean);
-          if (affectedNewKeys.has(clean) || affectedNewKeys.has(noExt)) {
+          const leaf = noExt.slice(noExt.lastIndexOf('/') + 1); // of ../Garden/Plan too
+          if (affectedNewKeys.has(clean) || affectedNewKeys.has(noExt) || affectedNewKeys.has(leaf)) {
             candidateSources.add(row.source_path);
           }
         }
@@ -1666,6 +1667,9 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
         // Check whether leaving the link untouched would break, become ambiguous, or repoint
         const postCheck = resolveLinkTarget(postLookup, link, newSourceRel);
         const wouldRepointOrBreak = postCheck.resolvedPath !== expectedNewTarget;
+
+          const leadsThere = (target) =>
+            resolveLinkTarget(postLookup, { ...link, target }, newSourceRel).resolvedPath === expectedNewTarget;
 
         // Helper: ensure any wiki-link target we emit never contains `# ^ [ ]` (e.g. when a note moves
         // into a pre-existing folder like `C#/` or `Papers [2024]/`). Prefer bare stem when unambiguous;
@@ -1712,13 +1716,10 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
         if (link.kind === 'wikilink' || link.kind === 'embed') {
           if (link.target.startsWith('./') || link.target.startsWith('../')) {
             if (!targetWasMoved && !sourceMoved && !wouldRepointOrBreak) return null;
-            const nextRel = computeRelativeTarget(
-              newSourceRel,
-              expectedNewTarget,
-              link.target.startsWith('./'),
-              isMarkdownPath(link.target) || !isMarkdownPath(expectedNewTarget)
-            );
-            return pickSafeWikiTarget(nextRel);
+              const way = (withEnding) =>
+                computeRelativeTarget(newSourceRel, expectedNewTarget, link.target.startsWith('./'), withEnding);
+              const nextRel = way(isMarkdownPath(link.target) || !isMarkdownPath(expectedNewTarget));
+              return pickSafeWikiTarget(leadsThere(nextRel) ? nextRel : way(true));
           }
           let nextWiki = formatNewWikiTarget(
             link.target,
@@ -1737,6 +1738,8 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
               { forceFullPath: true }
             );
           }
+            // Beside another of the same name with another ending (Plan.md, Plan.markdown) only its ending says which.
+            if (isMarkdownPath(expectedNewTarget) && !leadsThere(nextWiki)) nextWiki = expectedNewTarget;
           return pickSafeWikiTarget(nextWiki);
         }
 
@@ -1752,7 +1755,8 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
           preserveDotSlash,
           preserveMdExt
         );
-        return { target: nextRel };
+          // A name alone is looked for from the first folder on: where another stands there, the way says that it begins here.
+          return { target: leadsThere(nextRel) || nextRel.startsWith('.') ? nextRel : `./${nextRel}` };
       });
 
       return { path: newSourceRel, was: contentRevision(rawBuf), text: changes > 0 ? rewritten : null, changes, ...(fileHasUnrepresentableLink && { skipped: 'unrepresentable-wikilink-target' }) };
