@@ -168,13 +168,16 @@ export function makeSides(o) {
   const still = () => { if (told) tell(null); };
   o.page.addEventListener('pointerdown', (e) => { if (told && !e.target.closest('.said-spot')) tell(null); });
   const soon = () => { frame ||= requestAnimationFrame(place); };
+  // One that is asked to keep in sight rises from the foot of the window as far as it must, and goes away with its words.
+  P.rise = (el) => (top) => { const box = view.scrollDOM.getBoundingClientRect(), high = el.getBoundingClientRect().height; return Math.max(Math.min(top, Math.max(box.bottom - high - 26, top - high)), Math.min(box.top + 34, top + 60)); };
+  let rising = 0; view.scrollDOM.addEventListener('scroll', () => { if (!rising && !o.narrow() && P.items.left.some((it) => it.rise)) rising = requestAnimationFrame(() => { rising = 0; if (!dead) layoutMargins(P); }); }, { passive: true });
   function update(u) {
     if (u.docChanged) { for (const it of new Set([...mine, ...said, ...P.items.left])) { if (it.from == null) continue; it.from = u.changes.mapPos(it.from, it.what ? 1 : -1); if (it.to != null) it.to = Math.max(it.from, u.changes.mapPos(it.to, -1)); if (it.what === 'note') it.key = 'n' + it.from; if (it.what === 'cite') it.key = 'c' + it.from; } }
     if (u.docChanged || u.viewportChanged || u.geometryChanged) soon();
   }
   // What agents said, each beside the words it was about, wherever those are now.
   // A conversation that is open stays open where it is, and one you have just closed stands there once.
-  const talk = (it) => it.el.classList.contains('dlg');
+  const talk = (it) => it.stands || it.el.classList.contains('dlg');
   function where(n, quote) { const st = view.state, s = sectionOf(st, 'chapter', n); if (!s) return null; const re = quote && pattern(quote.slice(0, 200)), m = re && re.exec(bodyOf(st, s)); return m ? s.body + m.index : s.name; }
   function remarks() {
     const all = o.remarks?.() || [], had = [...new Set([...said, ...P.items.left])], open = had.filter(talk), shown = new Set(open.map((it) => it.summons)), known = new Set(all.map((r) => r.id)); const stay = had.filter((it) => talk(it) || (!said.includes(it) && !known.has(it.summons)));
