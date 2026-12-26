@@ -47,7 +47,8 @@ try {
     assert.deepEqual([...html.matchAll(/data-fn-id="\d+">(\d)</g)].map((m) => +m[1]), [1, 2, 1, 2, 1, 2]);
   });
   let office = true; try { execFileSync('soffice', ['--version'], { stdio: 'ignore' }); } catch { office = false; }
-  if (office) await check('LibreOffice numbers them so', async () => {
+  if (!office) console.log('SKIP LibreOffice numbers them so (it is not on this computer)');
+  else await check('LibreOffice numbers them so', async () => {
     const file = path.join(root, 'n.docx'); await fs.writeFile(file, ends.buffer);
     execFileSync('soffice', ['--headless', `-env:UserInstallation=file://${root}/office`, '--convert-to', 'fodt', '--outdir', root, file], { stdio: 'ignore', timeout: 90000 });
     assert.deepEqual([...(await fs.readFile(path.join(root, 'n.fodt'), 'utf8')).matchAll(/<text:note-citation>(\d+)/g)].map((m) => +m[1]), [1, 2, 1, 2, 1, 2]);
