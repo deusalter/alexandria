@@ -8,7 +8,7 @@ import { commands, keyed, keyLabel } from './commands.js';
 import { h, twin } from './dom.js';
 import { daysHref } from './edge.js';
 import { COMMON, bestIn, fold, holds, holdsWhole, loosely, marked, nearly, saysIt, seek, telling, telltale, termsOf, unbroken } from './match.js';
-import { longDate } from './mind/dates.js';
+import { calledOf, iso, longDate } from './mind/dates.js';
 import { asRead, fileName, forget, isNote, lastNotes, nowMade, stem, toNote, wasIn } from './mind/folders.js';
 import { blocksOf, draw } from './mind/markdown.js';
 import { capitals, languageOf, runs } from './script.js';
@@ -31,7 +31,8 @@ const msParas = x => (Array.isArray(x) ? x.join('\n\n') : String(x || ''))
   .split(/\n\n+/).map(s => s.trim()).filter(Boolean);
 
 // ---------- what there is ----------
-/* A thing: { group, name, under, hash, work?, agent?, you?, text: [paragraphs], act }. Its name is searched, and its text. */
+/* A thing: { group, name, also?, under, hash, work?, agent?, you?, text: [paragraphs], act }. Its name is searched, and its text;
+   also: the title in the file of a day that is shown by its date alone. */
 let things = null;
 // The ten that come with Alexandria are found too while they are not among your books, each where it can be added. Asked for once, when you first search.
 let ten = null;
@@ -44,7 +45,7 @@ function gather() {
   const out = [], add = x => out.push({ under: '', text: [], ...x });
   for (const m of A.manuscripts) {
     add({ group: 'books', name: m.title, under: 'Yours', hash: openTarget(m.id), act: openLabel(m), you: true, text: msParas(m.premise), quiet: true, piece: m });
-    for (const c of m.chapters) add({ group: 'yours', name: c.title || 'Chapter ' + c.n, under: m.title, hash: '#studio/' + c.id, you: true, text: msParas(c.text) });
+    for (const [i, c] of m.chapters.entries()) add({ group: 'yours', nth: i + 1, name: c.title || 'Chapter ' + c.n, under: m.title, hash: '#studio/' + c.id, you: true, text: msParas(c.text) });
   }
   for (const w of A.works) add({ group: 'books', name: w.title, short: w.short, under: joined([w.author, w.yearLabel || w.year]), hash: openTarget(w.id), work: w, act: openLabel(w), text: paras(w.note), quiet: true, shelf: '#library/' + w.id });
   for (const b of theTen()) if (!A.works.some(w => w.id === b.workId || (w.title === b.title && w.author === b.author))) add({ group: 'books', name: b.title, short: b.short, under: joined([b.author, 'Ten classics']), hash: '#library/classics?book=' + b.name, last: true });
@@ -53,7 +54,7 @@ function gather() {
     const w = A.get(a.workId), t = a.textId ? A.get(a.textId) : null, book = w && (w.short || w.title), chapter = t && (t.title || t.label), note = paras(a.note);
     add({ group: 'marked', name: '', under: joined([book, chapter !== (w && w.title) && chapter]), hash: a.textId ? `#reader/${a.textId}?at=${a.id}` : '#library/' + a.workId, work: w, kept: a, block: a.target, chapter: t ? { id: a.textId, title: chapter || book } : null, text: [...note, ...paras(a.quote)], yours: note.length });
   }
-  for (const m of A.memories) add({ group: 'notes', name: m.title === longDate(m.date) ? '' : m.title, under: date(m.date), hash: '#human-memory/' + m.id, you: true, text: paras(m.text).map(asRead) });
+  for (const m of A.memories) add({ group: 'notes', name: calledOf(m), also: !calledOf(m) && m.title !== longDate(m.date || iso()) && m.title, under: date(m.date), hash: '#human-memory/' + m.id, you: true, text: paras(m.text).map(asRead) });
   for (const d of A.discoveries) add({ group: 'agents', name: d.title, under: joined([agentName(d.agent), 'discovery']), hash: '#discovery/' + d.id, agent: d.agent, text: [...paras(d.thesis), ...paras(d.explanation)] });
   for (const s of A.summons) add({ group: 'agents', is: s.id, name: s.prompt, under: joined([(s.two || [s.agent]).map(agentName).join(', '), date(s.date)]), hash: s.two ? '#two/' + s.id : s.anchor && /^t-/.test(s.anchor.ref || '') ? `#reader/${s.anchor.ref.split(':')[0]}?at=${s.anchor.ref}` : null, run: () => showQuestion(s.id), asked: true, agent: s.two ? null : s.agent, text: paras(s.response) });
   for (const x of out) { x.folded = foldAll([x.name, x.short, x.group === 'yours' || x.group === 'notes' || x.group === 'marked' ? '' : x.under, x.also].filter(Boolean).join(' ')); x.inside = x.text.map(foldAll); }
@@ -92,7 +93,7 @@ const FIRST_PART = 60, PART = 200, asked = new Map(); let wanted = false, asking
 const hitOf = x => {
   const w = A.get(x.workId) || {}, book = w.short || w.title, said = x.snippet.map(s => s[0]).join(''), it = { group: 'words', line: said.replace(/…$/, ''), hash: x.open, work: w };
   if (!x.textId) return { ...it, name: book, under: w.author || '', text: [said].filter(Boolean) }; // the book itself: what it is about says it, or who wrote it
-  return { ...it, under: joined([book, x.subtitle !== w.title && x.subtitle]), chapter: { id: x.textId, title: x.subtitle || w.title }, block: x.block, near: x.near, inARow: x.inARow };
+  return { ...it, under: joined([book, x.subtitle !== w.title && x.subtitle]), chapter: { id: x.textId, title: x.subtitle || w.title }, block: x.block, near: x.near, less: x.less, inARow: x.inARow }; // near: it answers what you typed as a question. less: one of your words is not in it
 };
 /** As the server wants it: finished words and phrases in quotes, the word that may still grow without, O'Bri and whale-sh too. */
 const asQuery = words => termsOf(words).flatMap(({ s, whole }) => { const last = whole ? '' : s.split(' ').at(-1), said = s.slice(0, s.length - last.length).trim(); return [said && `"${said}"`, /^(?:[\p{L}\p{N}]+(?:['-][\p{L}\p{N}]+)*)?$/u.test(last) ? last : `"${last}"`]; }).filter(Boolean).join(' ');
@@ -112,11 +113,11 @@ async function chapters(words, signal) {
 }
 /** Your notes, those called so before those that say so, and files that are no notes after them. */
 async function notes(words, signal) {
-  const { notes: some, total } = await api('GET', '/api/notes/list?limit=100&q=' + encodeURIComponent(fold(words).includes('"') ? asQuery(words)  : words.trim()) + (asTyped.has(words) ? '' : '&near=1'), null, signal ? { signal } : {});
+  const { notes: some, total } = await api('GET', '/api/notes/list?limit=100&q=' + encodeURIComponent(fold(words).includes('"') ? asQuery(words) : words.trim()) + (asTyped.has(words) ? '' : '&near=1'), null, signal ? { signal } : {});
   const terms = termsOf(words), loose = terms.map(t => ({ ...t, whole: false }));
   const all = some.map(n => {
     const name = n.title || stem(n.path), mine = isNote(n.path), called = !n.match || (!n.near && holds(foldAll(name), loose)), said = asRead(n.match ? n.match.text : n.opening || '');
-    return { group: 'notes', name, under: n.folder, hash: toNote(n.path), note: mine ? n.path : null, you: true, text: mine ? paras(said) : [], line: called || !mine ? '' : said, near: n.near, rank: !mine ? 3 : n.near ? 4 : called ? (holdsWhole(foldAll(name), loose) ? 1 : 1.5) : 2 + saysIt([foldAll(said)], terms).how / 4 }; // as your days are ranked beside them
+    return { group: 'notes', name, under: n.folder, hash: toNote(n.path), note: mine ? n.path : null, you: true, text: mine ? paras(said) : [], line: called || !mine ? '' : said, near: n.near, less: n.near, rank: !mine ? 3 : n.near ? 4 : called ? (holdsWhole(foldAll(name), loose) ? 1 : 1.5) : 2 + saysIt([foldAll(said)], terms).how / 4 }; // as your days are ranked beside them
   });
   all.more = total > all.length; return all;
 }
@@ -186,8 +187,7 @@ function askFor(words) {
       if (inflight === ctrl) inflight = null;
     }
     if (ctrl.signal.aborted || !asked.has(words)) return;
-    stood = null; asked.set(words, got); if (searching() && field.value === words) { look(false); if (wanted && rows[chosen]?.group !== 'New note') open(rows[chosen]); } wanted = false;
-    if (got.why) asked.delete(words); // the next time it is asked again
+    stood = null; asked.set(words, got); if (searching() && field.value === words) { look(false); if (wanted && rows[chosen]?.group !== 'New note' && !rows[chosen]?.less) open(rows[chosen]); } wanted = false;
   }, delay);
   return askFor(words);
 }
@@ -218,8 +218,10 @@ function find(typed) {
   const hits = Object.fromEntries(GROUPS.map(([id]) => [id, []]));
   if (!termsOf(typed).length) { cancelAsking(); return { terms: [], hits, count: () => 0 }; }
   if (!things) things = gather();
+  const nth = Number(/^\s*ch(?:apter|\.)?\s*(\d{1,4})\s*$/i.exec(typed)?.[1]); // a chapter of yours by its number, as Contents counts them
   const got = askFor(typed), { instead } = got, terms = termsOf(instead || typed), loose = terms.map(t => ({ ...t, whole: false })); // instead: what was looked for, where your words found hardly anything
   for (const x of [...things, ...studies(), ...doable(), ...inside()]) {
+    if (nth && x.nth === nth) { hits[x.group].push({ ...x, under: joined(['Chapter ' + nth, x.under]), rank: -1 }); continue; }
     if (holds(x.folded, loose)) { const at = seek(x.folded, loose[0]); hits[x.group].push({ ...x, rank: (at === 0 ? 0 : 1) + (holdsWhole(x.folded, loose) ? 0 : .5) }); continue; }
     let { at: i, how = 2 } = x.quiet || !x.inside ? { at: -1 } : saysIt(x.inside, terms);
     if (i < 0 && x.yours && holds(x.whole ??= x.inside.join(' \n '), terms)) i = x.inside.findIndex(p => terms.some(t => !COMMON.has(t.s) && seek(p, t) >= 0)); // some of it in your note, some in the words beside it
@@ -229,7 +231,7 @@ function find(typed) {
   const words = asTyped.has(typed) ? null : loosely(instead || typed);
   if (words && got.told && asked.get(typed)) { // once all has come: until then an Enter waits, and a guess would take it
     const left = [...things, ...studies()].filter(x => !x.quiet && x.inside && !hits[x.group].some(y => y.hash === x.hash && y.is === x.is && y.name === x.name)), tale = telltale(words, got.told.counts, got.told.all);
-    if (tale) left.forEach(x => { const best = nearly(tale, foldAll(x.name + ' ' + x.under), x.inside, foldAll(x.name)); if (best) hits[x.group].push({ ...x, near: true, line: best.at < 0 ? '' : x.text[best.at], from: Math.max(0, best.at), rank: 3 + 1 / (1 + best.score), ...(best.at < x.yours && { you: true }), ...(best.at >= x.own && { you: false, agent: null, by: x.agent }) }); });
+    if (tale) left.forEach(x => { const best = nearly(tale, foldAll(x.name + ' ' + x.under), x.inside, foldAll(x.name)); if (best) hits[x.group].push({ ...x, near: true, less: true, line: best.at < 0 ? '' : x.text[best.at], from: Math.max(0, best.at), rank: 3 + 1 / (1 + best.score), ...(best.at < x.yours && { you: true }), ...(best.at >= x.own && { you: false, agent: null, by: x.agent }) }); });
   }
   for (const id in hits) hits[id].sort((a, b) => !!(a.last || a.work?.guide) - !!(b.last || b.work?.guide) || a.rank - b.rank); // what came with Alexandria after your own
   const { chapters, notes, words: all, total: every, why, earlier: cut = [] } = got;
@@ -389,9 +391,9 @@ function more(upTo = shown + 60, loadMore = true) {
   for (; shown < Math.min(rows.length, upTo); shown++) {
     const x = rows[shown], i = shown, before = rows[i - 1];
     const headed = !terms.length || only === 'all'; // the eye has the heading for what kind it is, the ear hears it with each
-    if (headed && (!before || before.group !== x.group)) list.append(h('p', { class: 'fi-group', role: 'presentation' }, groupName(x)));
+    if (headed && (!before || groupName(before) !== groupName(x))) list.append(h('p', { class: 'fi-group', role: 'presentation' }, groupName(x)));
     const title = x.line ? h('span', { class: 'fi-line' + (x.you ? ' mk-you' : ''), ...runs(x.line) }, foundBy(x, () => inLine(x.line))) : h('span', { class: 'fi-name', lang: languageOf(x.name) }, x.group === 'New note' ? x.name : text(x.name, Infinity, (x.near ? nearTerms : terms).map(t => ({ ...t, whole: false }))));
-    list.append(h('div', { class: 'fi-hit' + (x.more ? ' more' : ''), role: 'option', id: 'hit-' + i, 'data-i': i, 'data-agent': x.agent || null, 'aria-selected': 'false', 'aria-description': headed ? groupName(x) : null },
+    list.append(h('div', { class: 'fi-hit' + (x.more ? ' more' : x.group === 'New note' ? ' new' : ''), role: 'option', id: 'hit-' + i, 'data-i': i, 'data-agent': x.agent || null, 'aria-selected': 'false', 'aria-description': headed ? groupName(x) : null },
       x.work ? h('i', { class: 'fi-cloth', style: { background: x.work.spineColor || null } }) : null,
       h('span', { class: 'fi-what' }, title, x.under || x.line && x.name ? h('span', { class: 'fi-under' }, x.line ? joined([x.name, x.under]) : text(x.under)) : null),
       x.key ? h('kbd', null, keyLabel(x.key)) : null));
@@ -487,7 +489,7 @@ function inPiece(m) {
 }
 /** The book or the piece that x is, or stands in, and where in it: what is above the passage. */
 function wholeOf(x) {
-  if (!terms.length) return null;
+  if (!terms.length || x.less) return null; // nothing in it says all of them
   const c = x.group === 'yours' && A.get(x.hash.slice(8)), piece = x.piece || (c && A.get(c.manuscriptId || c.id.split('/')[0]));
   if (piece?.chapters) return { of: piece, piece: true, here: c && { chapter: c.id, block: x.from == null ? null : String(x.from) } };
   return x.work && !x.work.offered ? { of: x.work, here: x.chapter ? { chapter: x.chapter.id, block: x.block || null } : null } : null;
@@ -550,7 +552,7 @@ function showIt(x, failed) {
   };
   if (x.kept) { lay(header(), over, asKept(x.kept, read)); see.scrollTop = at; if (still) inSight(); hold(); return; }
   let around = x.chapter ? read && read.slice(x.block ? Math.max(0, read.findIndex(b => b.id === x.block)) : 0).slice(0, 8) : null;
-  const others = around && x.block ? places(read, x.chapter).filter(p => p.b.id !== x.block) : [];
+  const others = around && x.block && !x.less ? places(read, x.chapter).filter(p => p.b.id !== x.block) : [];
   if (others.length) { let long = 0; around = around.filter((b, i) => { const fits = !i || long < 400; long += Math.min(b.text.length, 420); return fits; }); } // room for them
   const besides = others.filter(p => !around.includes(p.b));
   const first = x.piece ? firstWords(x.piece) : begins && read && (read.find(b => b.text.length > 160) || read[0])?.text; // its first long paragraph
@@ -579,8 +581,9 @@ function open(x) {
   else { go(x.hash); if (location.hash === at && lost()) twin(was)?.focus({ preventScroll: true }); }
 }
 
-/** Opens or closes it. keepFocus: leave the focus where what was chosen puts it. */
-export function searchFor(show = host.hidden, keepFocus = false) {
+/** Opens or closes it. keepFocus: leave the focus where what was chosen puts it. words: what to look for, brought from elsewhere. */
+export function searchFor(show = host.hidden, keepFocus = false, words = null) {
+  if (show && words != null) { typed = words; only = 'all'; chosen = 0; }
   if (show === !host.hidden) { if (show) field.select(); return; }
   for (const id of ['head', 'main']) document.getElementById(id).inert = show;
   if (!show) { host.hidden = true; stood = null; cancelAsking(); host.replaceChildren(); if (!keepFocus && from && from.isConnected) from.focus({ preventScroll: true }); return; }
@@ -601,7 +604,8 @@ export function searchFor(show = host.hidden, keepFocus = false) {
   let asks = false; // you have typed since it was opened
   field.addEventListener('input', () => {
     if (!asks) { asks = true; only = 'all'; } // what it was narrowed to was for what you looked for the last time
-    typed = field.value; chosen = 0; wanted = false; clearTimeout(soon); soon = 0;
+    typed = field.value; if (asked.get(typed)?.why) asked.delete(typed); // it failed: it is asked again when you type it again, and not whenever the list is drawn
+    chosen = 0; wanted = false; clearTimeout(soon); soon = 0;
     if (typed.trim().length === 1) soon = setTimeout(upToDate, 25);
     else look();
   });
