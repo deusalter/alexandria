@@ -48,6 +48,7 @@ html[data-theme] .book .blk:dir(rtl) > .pn { right: auto; left: calc(100% + 14px
 /* Verse stands where its own width puts it, not at the edge of a prose measure (--verse, measured by flow.js). */
 .book.verse .stanza, .book.verse .text-head { padding-inline-start: var(--verse, 0px); }
 .book .stanza { text-align: start; text-indent: 0; text-wrap: wrap; margin: 0 0 var(--line); break-inside: avoid-column; } .book p.blk + .stanza { margin-top: var(--line); }
+.book .stanza { hyphens: manual; } .book .stanza .line { text-wrap: pretty; }   /* no word of a verse is broken, and none stands alone under it when two can */
 /* A long one goes on over the turn, two lines at least on either side. */
 .book .stanza.long { break-inside: auto; } .book .stanza.long .line { break-inside: avoid; } .book .stanza.long .line:first-child { break-after: avoid; } .book .stanza.long .line:last-child { break-before: avoid; }
 .book .unbroken .line { white-space: nowrap; } .book .stanza .line { display: block; padding-inline-start: calc(2.4em + var(--in, 0) * 1em); text-indent: -2.4em; } .book .stanza .line.quoted { text-indent: calc(-2.4em - var(--hang, .34em)); }
@@ -150,7 +151,7 @@ html[data-theme] .book:not(.numbered) .blk.told:hover > .pn { opacity: 0; } .boo
 .book.turned .margin.brim { height: var(--page-h); overflow: hidden auto; scrollbar-width: thin; }
 .book.turned .text-head { padding-top: calc(min(var(--line) * 3, var(--page-h) * .16) + var(--line) * var(--sink, 0)); --title-low: calc(var(--page-h) * .19); }   /* --sink: so many lines lower, or higher, that it ends level with the page facing it (flow.js) */
 /* Nor does it stand alone on its page when closer together it need not (flow.js). */
-.book.turned.close .text-head { padding-top: calc(var(--line) * 1.5 + var(--line) * var(--sink, 0)); margin-bottom: var(--line); --title-low: calc(var(--page-h) * .15); }
+.book.turned.close .text-head { margin-bottom: var(--line); --title-low: calc(var(--page-h) * .15); }
 html[data-theme] .book.turned.close .book-title ~ :is(.chap, .text-title) { margin-top: calc(var(--line) * 1.7); } html[data-theme] .book.turned.close .book-title ~ .chap ~ .text-title { margin-top: 0; } html[data-theme] .book.turned.close p.drop { --initial: 3; }
 /* On a low page the name leaves room for the first words. */
 @media (max-height: 560px) { html[data-theme] .book.turned .text-head { --title-low: calc(34 * var(--u, 1px)); margin-bottom: var(--line); } html[data-theme] .book.turned p.drop { --initial: 3; } }

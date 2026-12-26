@@ -113,7 +113,18 @@ const OPENS = /^\s*([“"«„]|[‘'])/, hangs = (t) => { const m = OPENS.exec(
 const DASH = /(?<=\s)[—―]+["'“‘«]?[\p{L}\p{N}]|[^\s—―][—―]+|\d+–\d+[—―]*/gu, NAMED = /(?<=[\s"'”’])[—―]+["'“‘«]?[\p{L}\p{N}]|[^\s—―"'”’][—―]+|\d+–\d+[—―]*/gu;
 const dashes = (text, re = DASH) => [...text.matchAll(re)].map((m) => ({ s: m.index, e: m.index + m[0].length, tag: 'span', cls: 'dash', holds: true }));
 
-// b: a block. o: { marks, soften, lang: that of the chapter (a typewriter's marks are drawn as a printer's), asset(src), n, leaves: [{ at, page, label }], where a printed page begins in it,
+// Whoever typed a book in may have cut its long lines of verse at some seventy letters and set the rest in: that is no line of the poet's. It is so in a
+// chapter where nearly every line that stands in comes after one that had no room for its first word. Those are drawn as the one line they are.
+const FULL = 60, bareOf = (l) => (typeof l === 'string' ? l : l.text || ''), inOf = (l) => (typeof l === 'object' && l.indent) || 0;
+const overOf = (lines) => { const out = []; for (let i = 1; i < lines.length; i++) { const is = inOf(lines[i]), was = inOf(lines[i - 1]); if (is > was || (is && is === was && out.includes(i - 1))) if (bareOf(lines[i - 1]).length + 1 + /^\S*/.exec(bareOf(lines[i]).trim())[0].length > FULL) out.push(i); } return out; };
+export function cutVerse(blocks) {
+  let set = 0, over = 0; for (const { lines } of blocks) if (Array.isArray(lines)) { const cut = overOf(lines); over += cut.length; set += lines.filter((l, i) => i && inOf(l) > inOf(lines[i - 1])).length; }
+  return over > 0 && over >= set * .8;
+}
+/** Which lines of a stanza go on with the one before. A capital begins a line, unless the one before has not come to a pause. */
+const goesOver = (lines) => new Set(overOf(lines).filter((i) => /^\s*[^\p{L}]?\p{Ll}/u.test(bareOf(lines[i])) || !/[.,;:!?—–][”’"')\]]*\s*$/u.test(bareOf(lines[i - 1]))));
+
+// b: a block. o: { cut: its chapter has lines of verse that were cut (cutVerse), marks, soften, lang: that of the chapter (a typewriter's marks are drawn as a printer's), asset(src), n, leaves: [{ at, page, label }], where a printed page begins in it,
 //   keys: in the guide, where what is strong is a key, how this computer's keyboard writes it }
 export function setBlock(b, o = {}) {
   const kind = kindOf(b), text = textOf(b), as = (t) => o.lang && t ? printed(t, b.lang || o.way?.lang || o.lang) : t, shown = as(text), marks = (o.marks || []).filter((m) => m.end > m.start && m.end <= text.length);
@@ -127,8 +138,9 @@ export function setBlock(b, o = {}) {
   if (kind === 'h') el = put(h('h' + Math.min(6, Math.max(2, (b.level || 2))), { class: 'blk blk-h' + (capitals(text) ? ' capitals' : ''), 'aria-level': Math.min(6, Math.max(2, (b.level || 2)) + 1), ...legible(text) }));
   else if (kind === 'verse') {
     el = h('div', { class: 'blk stanza' + (text.split('\n').length > 11 ? ' long' : '') });
-    let from = 0;
+    let from = 0; const over = o.cut && Array.isArray(b.lines) ? goesOver(b.lines) : null;
     text.split('\n').forEach((line, i) => {
+      if (over?.has(i)) { const on = el.lastElementChild; on.append(h('br', { hidden: true }), h('span', { 'data-x': '' }, ' ')); put(on, from, from + line.length); from += line.length + 1; return; }
       const src = Array.isArray(b.lines) ? b.lines[i] : null, own = /^[ \u00A0\t]*/.exec(line)[0].length;
       const indent = src && typeof src === 'object' && src.indent != null ? src.indent : Math.min(6, own / 2);
       el.append(put(h('span', { class: 'line' + hangs(shown.slice(from, from + line.length)), style: indent ? `--in:${indent}` : null }), from, from + line.length));

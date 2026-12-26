@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { openReader, equal, ok } from './helpers/reader.mjs';
 
-const BOOK = 'w-heart-of-darkness', t = await openReader([BOOK]);
+const BOOK = 'w-heart-of-darkness', t = await openReader([BOOK, 'w-leaves-of-grass']);
 /** A small book beside it: its blocks say what they are. */
 function book(id, title, language, chapters) {
   const to = path.join(t.dir, 'books', 'w-' + id); fs.mkdirSync(path.join(to, 'text'), { recursive: true });
@@ -24,6 +24,20 @@ await t.runner.check('in a play each speech hangs from its name, and directions 
   const p = await t.page('#reader/t-quay-2'), got = await p.locator('.book[data-text="t-quay-2"] p.blk').evaluateAll((all) => all.map((el) => (el.matches('.speech') ? 's' : el.matches('.stage') ? 'd' : '-') + (parseFloat(getComputedStyle(el).textIndent) < 0 ? '<' : '')));
   equal(got, ['-', 'd', 's<', 's<', 's<', 's<', 's<', 's<', 's<']);
   equal(await p.evaluate(async () => { const { markPlay } = await import('/ui/reader/set.js'); const el = () => document.createElement('p'), b = (text) => [{ kind: 'p', text }, el()]; return markPlay([b('Mr. Smith. He was late.'), ...Array.from({ length: 9 }, (_, i) => b('No. She stayed. ' + i))]); }), false, 'prose'); await p.close();
+});
+await t.runner.check('a line of verse that was cut where its book was typed in is one line again, and every letter keeps its place', async () => {
+  const p = await t.page('#reader/t-leaves-of-grass-16'), got = await p.evaluate(async () => {
+    const { rangeOf, offsetAt } = await import('/ui/reader/offsets.js'), el = document.querySelector('.book[data-text="t-leaves-of-grass-16"] .stanza'), text = el._text, off = [];
+    for (let i = 0; i < text.length; i++) if (text[i] !== '\n') { const r = rangeOf(el, i, i + 1); if (r.toString() !== text[i] || offsetAt(el, r.startContainer, r.startOffset) !== i) off.push(i); }
+    const s = getSelection(); s.selectAllChildren(el.querySelectorAll('.line')[3]); return { typed: text.split('\n').length, drawn: el.querySelectorAll('.line').length, off, line: s.toString().trim() };
+  });
+  equal(got, { typed: 12, drawn: 8, off: [], line: 'Finding my occupation, poverty, notoriety, foibles, crimes, less important than I thought,' }); await p.close();
+});
+await t.runner.check('what a poet set in stays a line of its own', async () => {
+  const p = await t.page('#reader/' + BOOK.replace('w-', 't-') + '-1'); equal(await p.evaluate(async () => {
+    const { cutVerse } = await import('/ui/reader/set.js'), verse = (...l) => ({ kind: 'verse', lines: l.map((x) => ({ text: x.trim(), indent: x.startsWith(' ') ? 1 : 0 })) });
+    return [cutVerse([verse('How doth the little crocodile', '  Improve his shining tail,', 'And pour the waters of the Nile', '  on every golden scale!')]), cutVerse([verse('no line here', '  is long', 'and this one, which is as long as a line that somebody had to cut would be,', '  goes on', 'as does', '  this')])];
+  }), [false, false]); await p.close();
 });
 await t.runner.check('a title of five wide signs is on one line, in every theme, however narrow its letters are', async () => {
   await t.together(['mordant', 'zwischenraum', 'selvedge', 'proof', 'glossa', 'tacet'].flatMap((theme) => [[1280, 800], [1920, 1080]].map(([w, h]) => async () => {
