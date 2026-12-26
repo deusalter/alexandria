@@ -2475,12 +2475,23 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
       line.pageLabel = pg.pageLabel;
       line.headingLevel = headingLevelForLine(line, prev, next, i === 0 ? prevPageLastLine : null);
       if (!line.headingLevel && line.scanLevel === undefined) {
-        if (prev?.boldHeading === 'runs on') Object.assign(line, { headingLevel: prev.headingLevel, boldHeading: 'ends' });
-        else if (boldHeading(line, prev, next, pg.lines[i + 2], i === 0 ? prevPageLastLine : null)) Object.assign(line, { headingLevel: 2, boldHeading: next.allBold ? 'runs on' : 'ends' });
+        if (prev?.boldHeading === 'runs on') Object.assign(line, { headingLevel: prev.headingLevel, boldHeading: 'ends', byBold: prev.byBold });
+        else if (boldHeading(line, prev, next, pg.lines[i + 2], i === 0 ? prevPageLastLine : null)) Object.assign(line, { headingLevel: 2, boldHeading: next.allBold ? 'runs on' : 'ends', byBold: true });
       }
+      // "1.2 What the Books Show About the Boats on the River" may need a second line too
+      if (line.headingLevel && !line.boldHeading && line.allBold && line.height < headingSizeThreshold && next?.allBold && next.col === line.col && !/^\d/.test(next.text) &&
+        next.y - line.y <= normalLeading * 1.18 && line.x1 - line.x0 > (colMargins.get(`${line.page}:${line.col}`)?.width ?? Infinity) * 0.6 && !pg.lines[i + 2]?.allBold) line.boldHeading = 'runs on';
       allLines.push(line);
     }
     if (pg.lines.length > 0) prevPageLastLine = pg.lines[pg.lines.length - 1];
+  }
+
+  // The questions of an interview, the names over what is said, the words of a glossary: they stand alone, but they are no
+  // chapters. There are many of them for the text between, or the same come again and again, or they ask something.
+  const inBold = allLines.filter((l, i) => l.byBold && allLines[i - 1]?.boldHeading !== 'runs on');
+  const texts = new Set(inBold.map((l) => l.text));
+  if (texts.size < inBold.length * 0.75 || inBold.filter((l) => /\?["'”’)]*$/.test(l.text)).length * 3 > inBold.length || (inBold.length > 3 && allLines.length < inBold.length * 9)) {
+    for (const line of allLines) if (line.byBold) Object.assign(line, { headingLevel: 0, standsAlone: true });
   }
 
   const rawBlocks = [];
@@ -2568,7 +2579,9 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
 
     let startNewParagraph = false;
 
-    if (isBullet || isCaption) {
+    if (line.standsAlone || prev.standsAlone) {
+      startNewParagraph = !(line.standsAlone && prev.boldHeading === 'runs on');
+    } else if (isBullet || isCaption) {
       startNewParagraph = true;
     } else if (samePageAndCol) {
       const dy = line.y - prev.y;
