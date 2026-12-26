@@ -1,6 +1,6 @@
 // Mordant's shelf: books bound in painted cloth, standing on an inked line, with a plant grown from what you did to each.
 // js/shelf-plan.js decides where a book stands; this draws it. grow.js is the pen, wash.js the colour.
-import { coverOf, h, onBoard, picture } from '../../js/theme-kit.js';
+import { coverOf, h, onBoard, picture, scale, textZoom } from '../../js/theme-kit.js';
 import { Grow as G } from './grow.js';
 import { Wash } from './wash.js';
 import { beside, longest, plan, restOnRows, seenAt, spineTitle, standAgain, standAt } from '../../js/shelf-plan.js';
@@ -115,7 +115,7 @@ function drawing(w, b, p, { u, night, small }) {
   let over = 0; const strokes = [], blobs = [], j = () => (r() - .5) * 1.2 * u, r = G.rng('edge' + w.id), H = b.h, W = b.w;
   const mine = w.id.startsWith('ms-'), offered = !!w.offered, full = offered ? 0 : w.filled ?? 1, cloth = mine ? { c: night ? [.36, .32, .26] : [.93, .88, .76], dark: !night } : clothOf(w.spineColor, night);
   const line = offered && night ? 'earth' : 'type', edge = (...a) => strokes.push({ ...G.line(...a, night ? 'earth' : 'type'), a: offered ? .5 : night ? .62 : 1 });
-  if (full > 0 || offered) { const f = full || 1; blobs.push([W / 2, -H * f / 2, W / 2 - 2.2 * u, H * f / 2 - 2.4 * u, 5 * u, 0, 1, offered ? cloth.c.map((v) => (night ? v * .3 : 1 - (1 - v) * .24)) : cloth.c]); } // one you may add has a breath of its colour
+  if (full > 0 || offered) { const f = full || 1; blobs.push([W / 2, -H * f / 2, W / 2 - 2.2 * u, H * f / 2 - 2.4 * u, 5 * u, 0, 1, offered ? cloth.c.map((v) => (night ? .085 + v * .42 : 1 - (1 - v) * .24)) : cloth.c]); } // one you may add has a breath of its colour
   edge(j(), 0, j(), -H, 1.1 * u, .9 * u); edge(W + j(), 0, W + j(), -H + j(), 1.1 * u, .9 * u);
   edge(-u, -H + j(), W + u, -H + j(), u, .8 * u); edge(-u, 0, W + u, 0, u, .8 * u);
   const bare = full < 1, dark = bare ? null : cloth.dark, lettering = bare ? line : dark ? DARK : PALE;
@@ -172,7 +172,7 @@ export function shelf(el, ctx) {
   el.append(stage);
   let now = ctx, p = null, look = null, size = '', rows = [], shown = new Map(), watch = null;
   const night = () => document.documentElement.dataset.light === 'night';
-  const unit = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')) || 1;
+  const unit = () => scale * textZoom();
 
   const sizeNow = () => { const css = getComputedStyle(el), room = now.room ? now.room() : { row: el.clientHeight, case: el.clientHeight }; return [el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight), room.row, room.case, unit(), night()].join(); };
   let stood = 0; // where you left it. In a larger window the browser pulls it up before it is laid out again
@@ -224,7 +224,6 @@ export function shelf(el, ctx) {
       if (!s || s.key !== key) {
         const d = drawing(w, b, p, look), it = buttonOf(w, b, d), cv = h('canvas', { 'aria-hidden': 'true' }), side = SIDE * u, head = Math.min(floor, b.h + p.growth + HEAD * u);
         paint(cv, { x: -side, y: -head, w: b.w + 2 * side, h: head + 4 * u, strokes: d.strokes, blobs: d.blobs, look, seed: G.hashStr(b.id) % 97 });
-        if (now.plate) it.dataset.over = Math.ceil(d.over); // alone on a page, the book is measured with its plant
         cv.className = 'm-paint'; // beside its book, not inside it: what is moved by itself cannot be laid on the paper
         if (s) { for (const [now, was] of [[it, s.it], [cv, s.cv]]) { now.classList.add('turned'); now.style.transform = was.style.transform; was.replaceWith(now); } it.getBoundingClientRect(); } else stage.append(cv, it);
         if (s) s.cv._paint = null; s = { key, it, cv, side, head }; /* what was taken away gets no colour any more */

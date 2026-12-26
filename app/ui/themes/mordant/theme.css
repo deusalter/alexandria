@@ -45,7 +45,7 @@ html[data-theme=mordant] .pn { opacity: 1; left: -2em; width: 1.6em; }
 html[data-theme=mordant] .chl.st-stalled, html[data-theme=mordant] .chl.st-unwritten { opacity: 1; font-style: italic; }
 html[data-theme=mordant] .reading-body::after { /* the plate-mark: a bitten edge pressed into the sheet around the text */
   content: ""; position: absolute; z-index: -1; top: 0; bottom: -60px; left: calc(50% - var(--open-w, var(--measure)) / 2 - var(--gutter) - var(--margin-w) - 22px); right: calc(50% - var(--open-w, var(--measure)) / 2 - var(--gutter) - var(--margin-w) - 22px);
-  border: 1px solid color-mix(in srgb, var(--ink) 16%, transparent); box-shadow: inset 1px 1px 0 color-mix(in srgb, #fff 50%, transparent), 1px 1px 0 color-mix(in srgb, var(--ink) 8%, transparent); background: color-mix(in srgb, var(--ground-2) 55%, transparent); }
+  border: 1px solid color-mix(in srgb, var(--ink) 16%, transparent); box-shadow: inset 1px 1px 0 color-mix(in srgb, #fff 50%, transparent), 1px 1px 0 color-mix(in srgb, var(--ink) 8%, transparent); background: color-mix(in srgb, var(--ground-2) 55%, var(--ground)) var(--paper, none); } /* a sheet of its own: no colour runs through it */
 /* Night is the plate itself: a copper plate inked and wiped, lying on the dark bench. The text column
    is the plate's face, brushed and faintly lit from the left; the bench around it falls away. */
 html[data-theme=mordant][data-light=night] body { background-image: none; }
@@ -56,7 +56,7 @@ html[data-theme=mordant][data-light=night] .reading-body::after {
     #1C1512;
   border: 1.5px solid #6d4a33; box-shadow: 0 0 0 5px #100C0A, 0 0 0 6px rgba(109, 74, 51, .45), 0 30px 80px rgba(0, 0, 0, .55); }
 /* where the vine climbs, the vine is the edge */
-html[data-theme=mordant] .page:has(.m-vine) .reading-body::after { border-right-color: transparent; }
+html[data-theme=mordant] .page:has(.m-vine) .reading-body::after { border-right-color: transparent; clip-path: inset(-140px 0 -140px -140px); }
 html[data-theme=mordant][data-light=night] .text-title { color: #E8DCC4; text-shadow: 0 1px 0 rgba(0, 0, 0, .6); }
 html[data-theme=mordant][data-light=night] .para, html[data-theme=mordant][data-light=night] .column { color: #DDCDB1; }
 html[data-theme=mordant][data-light=night] mark.hl { color: #F0E2C6; }
@@ -198,3 +198,6 @@ html[data-theme=mordant] .writing-page.names .m-vine { display: none; }
 
 /* Nothing here yet (nothing.js): the seed's colour, laid on when it is dry. */
 .no-colour { opacity: 0; transition: opacity .7s ease-out; } .no-colour.is-dry { opacity: 1; } @media (prefers-reduced-motion: reduce) { .no-colour { transition: none; } }
+
+/* How another place, or another light, comes: a wash runs over the paper, wet at its edge. */
+html[data-theme=mordant] .comes, html[data-theme=mordant][data-moves=light]::view-transition-old(root) { --comes: linear-gradient(112deg, #000 calc(var(--laid) * 165% - 65%), transparent calc(var(--laid) * 165%)); }
