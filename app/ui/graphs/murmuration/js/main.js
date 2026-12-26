@@ -531,8 +531,8 @@ let grain = 1;   // fewer pixels, and ties of fewer pieces, while it moves, wher
 function pixels() {
   DPR = finest() * grain; canvas.width = Math.round(W * DPR); canvas.height = Math.round(H * DPR);
   for (const t of [absT, skyT]) if (t) { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fbo); }
-  absT = target(gl, canvas.width, canvas.height, gl.RGBA16F, RGBA, gl.HALF_FLOAT, gl.LINEAR);
-  skyT = target(gl, Math.ceil(canvas.width / 3), Math.ceil(canvas.height / 3), gl.RGBA16F, RGBA, gl.HALF_FLOAT, gl.LINEAR);
+  absT = target(gl, canvas.width, canvas.height, gl.RGBA16F, RGBA, gl.HALF_FLOAT, gl.LINEAR, !!absT);
+  skyT = target(gl, Math.ceil(canvas.width / 3), Math.ceil(canvas.height / 3), gl.RGBA16F, RGBA, gl.HALF_FLOAT, gl.LINEAR, true);
   skyDirty = true;
 }
 function resize() {
@@ -1176,6 +1176,10 @@ const rbBuf = gl.createBuffer();
 gl.bindBuffer(gl.PIXEL_PACK_BUFFER, rbBuf); gl.bufferData(gl.PIXEL_PACK_BUFFER, TEXW * RB_ROWS * 16, gl.STREAM_READ); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
 const rbData = new Float32Array(TEXW * RB_ROWS * 4);
 let rbSync = null, rbReady = false, rbDirty = true, rbClock = 0, rbSeen = -1;
+// The page stands still until the card hands them over: a millisecond where the card is quick, a picture or two where it is
+// not. So they are asked for less often there, and hardly at all while the camera travels: names keep their place in the sky.
+let rbTook = 0, rbFits = 0;   // milliseconds; the zoom the names were last placed for
+const rbWait = () => Math.max(0.12, grain < 1 ? Math.min(4, rbTook * 0.12) : Math.min(0.6, rbTook * 0.012));   // seconds
 const fst = cl.map(() => ({ mx: 0, my: 0, sx: 1, sy: 1, capx: 0, capy: 0, init: false, cand: 0, cw: 0 }));
 function rbKick() {
   if (!N || rbSync) return;
@@ -1196,9 +1200,9 @@ function rbPoll() {
   if (rbSeen < 0) rbSeen = frameCount;
   if (frameCount < rbSeen + 2) return;
   rbSeen = -1;
-  gl.bindBuffer(gl.PIXEL_PACK_BUFFER, rbBuf); gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, rbData); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+  gl.bindBuffer(gl.PIXEL_PACK_BUFFER, rbBuf); const asked = performance.now(); gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, rbData); rbTook = performance.now() - asked; gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
   gl.deleteSync(rbSync); rbSync = null;
-  rbReady = true; rbGen++;
+  rbReady = true; rbGen++; rbFits = cam.zoom;
   acc6.fill(0);
   for (let i = 0; i < N; i++) {
     if (!isThere(i)) continue;
@@ -2752,7 +2756,8 @@ function frame(now, dt, wind) {
   placeYears(dt);
   mine.frame(dt, wind);
   rbPoll();
-  if ((!rbReady || rbDirty) && (rbClock += dt) > 0.12) { rbClock = 0; rbKick(); }
+  if ((!rbReady || rbDirty) && (rbClock += dt) > rbWait()) { rbClock = 0; rbKick(); }
+  if (rbReady && Math.abs(cam.zoom / rbFits - 1) > 0.05) { rbFits = cam.zoom; rbGen++; }   // names go round the same birds at another size
   if (toastT > 0 && (toastT -= dt) <= 0) $('#toast').classList.remove('on');
   const nightCls = sunEl < -5.5 && ui.deco;
   const darkTopCls = sunEl < -4.0 && ui.deco;

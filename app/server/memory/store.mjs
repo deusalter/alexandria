@@ -759,8 +759,9 @@ export async function addMemoryEntry(archiveDir, rawAgent, input) {
  * - Only the owning agent may revise its entry.
  * - An agent can never overturn a person's contest, rejection, or confirmation.
  * - Preserves existing on-disk status and confidence history without lossy rewriting.
+ * byAgent: an entry that goes to no agent (goesToAgents) is not there for it, and the answer does not say otherwise.
  */
-export async function reviseMemoryEntry(archiveDir, rawAgent, id, patch) {
+export async function reviseMemoryEntry(archiveDir, rawAgent, id, patch, { byAgent = false } = {}) {
   const agent = normalizeAgentId(rawAgent);
   if (!agent) {
     throw httpError(400, 'Invalid agent. Expected claude, codex, or antigravity.');
@@ -772,7 +773,7 @@ export async function reviseMemoryEntry(archiveDir, rawAgent, id, patch) {
   return withArchiveLock(archiveDir, 'agent-memory', async () => {
     const foundInitial = await locateEntry(archiveDir, id);
     if (!foundInitial) {
-      throw httpError(404, `Memory entry "${id}" not found.`);
+      throw httpError(404, 'Memory entry not found.');
     }
     await materializeMissingIds(archiveDir, foundInitial.agent);
     const found = await locateEntry(archiveDir, id);
@@ -782,6 +783,10 @@ export async function reviseMemoryEntry(archiveDir, rawAgent, id, patch) {
 
     const raw = found.rawEntry;
     const prevHydrated = found.entry;
+
+    if (byAgent && !goesToAgents(prevHydrated)) {
+      throw httpError(404, `Memory entry "${id}" not found.`);
+    }
 
     // It would stay withdrawn, while the agent believes that it keeps this.
     if (prevHydrated.status === 'withdrawn') {
@@ -831,7 +836,7 @@ export async function reviseMemoryEntry(archiveDir, rawAgent, id, patch) {
       next.confidence = nextSure;
     }
 
-    if (patch.about !== undefined) {
+    if (patch.about) { // nothing said, and it stays what it was
       next.about = normalizeAbout(patch.about, prevHydrated.kind);
     }
 
@@ -906,7 +911,7 @@ export async function retractMemoryEntry(archiveDir, rawAgent, id, reason = '') 
   return withArchiveLock(archiveDir, 'agent-memory', async () => {
     const foundInitial = await locateEntry(archiveDir, id);
     if (!foundInitial) {
-      throw httpError(404, `Memory entry "${id}" not found.`);
+      throw httpError(404, 'Memory entry not found.');
     }
     await materializeMissingIds(archiveDir, foundInitial.agent);
     const found = await locateEntry(archiveDir, id);
@@ -978,7 +983,7 @@ export async function contestMemoryEntry(archiveDir, id, { text = '', status = '
   return withArchiveLock(archiveDir, 'agent-memory', async () => {
     const foundInitial = await locateEntry(archiveDir, id);
     if (!foundInitial) {
-      throw httpError(404, `Memory entry "${id}" not found.`);
+      throw httpError(404, 'Memory entry not found.');
     }
     await materializeMissingIds(archiveDir, foundInitial.agent);
     const found = await locateEntry(archiveDir, id);
@@ -1129,7 +1134,7 @@ export async function restoreMemoryEntry(archiveDir, id, { clearReply = false, n
     if (!foundInitial) {
       const fromTrash = await restoreFromTrashUnlocked(archiveDir, id, note);
       if (fromTrash) return fromTrash;
-      throw httpError(404, `Memory entry "${id}" not found.`);
+      throw httpError(404, 'Memory entry not found.');
     }
     await materializeMissingIds(archiveDir, foundInitial.agent);
     const found = await locateEntry(archiveDir, id);
@@ -1267,7 +1272,7 @@ export async function deleteMemoryEntry(archiveDir, id) {
   return withArchiveLock(archiveDir, 'agent-memory', async () => {
     const foundInitial = await locateEntry(archiveDir, id);
     if (!foundInitial) {
-      throw httpError(404, `Memory entry "${id}" not found.`);
+      throw httpError(404, 'Memory entry not found.');
     }
     await materializeMissingIds(archiveDir, foundInitial.agent);
     const found = await locateEntry(archiveDir, id);

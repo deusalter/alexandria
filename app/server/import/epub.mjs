@@ -690,6 +690,7 @@ function parseExplicitChapterInfo(headingText, inWords = false) {   // inWords: 
   let m = s.match(
     /^(chapter|chap\.?|chapitre|kapitel|cap[ií]tulo|capitolo|canto|chant|gesang|book|livre|buch|libro|letter|lettre|brief|carta|lettera|part|partie|teil|parte|section|stave|fytte|discourse|act)\s+(\d+|[IVXLCDM]+)\b[\s.:—–-]*(.*)$/i
   );
+  if (!m && inWords) m = s.match(/^(lecture|sermon)\s+(\d+|[IVXLCDM]+)\b[\s.:—–-]*(.*)$/i);
   if (m) {
     const unitRaw = m[1].toLowerCase().replace(/\.$/, '');
     const unit = EXPLICIT_UNIT_MAP[unitRaw] || (unitRaw[0].toUpperCase() + unitRaw.slice(1));
@@ -854,9 +855,24 @@ function besideContents(items) {
   const keepNameless = !listGoesOn && (wordsIn(nameless) >= SOME_WORDS || isShortDedicationPiece(nameless));
   return [...(keepBefore ? [before] : []), ...(keepNameless ? [nameless] : []), ...(at >= 0 ? [mine.slice(at)] : []), ...rest];
 }
+/** What there is to read before a list that only leads into the book and has no name over it: the introduction to a part, over the names of its chapters. */
+function beforeLinks(items) {
+  const at = items.findIndex((it) => it.isLinkOnly), piece = items.slice(0, Math.max(0, at));
+  return items.some(isContents) || wordsIn(piece) < SOME_WORDS || LEGAL_OR_CREDIT_SAMPLE_RE.test(piece.map((it) => it.text || '').join(' ')) ? [] : [piece];
+}
 const NOTE_RE = /^\[?\s*(?:original\s+)?transcriber[’']?s?\s+notes?\b/i;
 /** What the transcriber says: it goes behind the book, and nothing else goes with it. */
 const isNote = (items) => NOTE_RE.test((items.find((it) => it.text && !QUIET.test(it.kind))?.text || '').trim());
+/** Where the book begins behind such a note that has no heading after it: at the line across the page, when a book's words follow there. */
+function bookBehindNote(items, before) {   // before: how many words of the book stand in front of it
+  if (!isNote(items)) return -1;
+  for (let i = items.findIndex((it) => it.kind === 'break'); i > 0; i = items.findIndex((it, k) => k > i && it.kind === 'break')) {
+    const note = wordsIn(items.slice(0, i)), rest = wordsIn(items.slice(i));
+    const drawn = items.slice(i).find((it) => it.kind !== 'break')?.kind === 'image';   // a list of what was mended has no picture over it
+    if (note >= 5) return (rest >= 2000 && rest > note * 5) || (before < 500 && drawn && rest >= 200 && rest > note * 2) ? i : -1;
+  }
+  return -1;
+}
 /** The contents of a book in the middle of its words are not words of it either: what stands before them and after them. */
 function withoutLists(items) {
   const at = items.findIndex((it, i) => isContentsHeading(it) && isList(items, i)); if (at < 0) return [items];
@@ -1051,7 +1067,7 @@ function chaptersInPlainLines(docs, leadsTo) {
   const items = docs.flatMap((d) => d.docData.items), from = docs.flatMap(({ spineItem, docData }) => docData.items.map((_, i) => [spineItem.fullPath.toLowerCase(), i])); let lines = [];
   if (items.some((it) => it.kind === 'h' && parseExplicitChapterInfo(it.text))) return false;
   items.forEach((it, i) => {
-    const line = it.kind === 'p' && /^(?:chapter|letter|book|part|canto|stave)\s+(?:\d{1,3}|[ivxlc]+|[a-z]{3,9}(?:[- ][a-z]{3,5})?)\.?$/i.test(it.text.trim()) ? parseExplicitChapterInfo(it.text, true) : null;
+    const line = it.kind === 'p' && /^(?:chapter|letter|book|part|canto|stave|lecture|sermon)\s+(?:\d{1,3}|[ivxlc]+|[a-z]{3,9}(?:[- ][a-z]{3,5})?)\.?$/i.test(it.text.trim()) ? parseExplicitChapterInfo(it.text, true) : null;
     if (line) lines.push({ ...line, it, i, words: 0 }); else if (lines.length) lines.at(-1).words += countTextWords(it.text);
   });
   lines = lines.filter((l) => l.words >= 100); lines = lines.slice(Math.max(0, lines.findIndex((l) => l.number === 1)));
@@ -1085,6 +1101,65 @@ function chaptersInBoldLines(docs, named) {
   return true;
 }
 
+/** 三, 二十, 一百零八, 一二零 or 12 as a number; 0 when it is none. */
+function eastNumber(said) {
+  if (/^\d+$/.test(said)) return Number(said);
+  const at = (c) => (c === '〇' || c === '○' ? 0 : '零一二三四五六七八九'.indexOf(c));
+  if (!/[十百]/.test(said)) return Number([...said].map(at).join(''));
+  let sum = 0, digit = 0;
+  for (const c of said) { const unit = c === '十' ? 10 : c === '百' ? 100 : 0; if (unit) { sum += (digit || 1) * unit; digit = 0; } else digit = at(c); }
+  return sum + digit;
+}
+const EAST_UNIT = '第([零〇○一二三四五六七八九十百]+|\\d{1,3})[回章]', EAST_LINE_RE = new RegExp(`^${EAST_UNIT}(?=$|[\\s：:、，—])`, 'u'), EAST_RULED_RE = new RegExp(`${EAST_UNIT}[^—。．！？]{0,60}[—─]{8,}`, 'gu');
+/**
+ * A Chinese novel whose chapters begin with a plain line, "第一回　…", and nowhere with a heading: such lines are its headings, when they
+ * count up from the first and few are lacking. A list of them at the front counts too, and the last such row is the book. Where the lines
+ * of the file ran together, one stands within a paragraph, and is known by the long rule under it.
+ */
+function chaptersInEastLines(docs, named) {
+  if (named >= 3 || docs.some(({ docData }) => docData.items.some((it) => it.kind === 'h' && EAST_LINE_RE.test(it.text.trim())))) return false;
+  const rows = [];   // each: the paragraphs with such a line, where in them it stands, and their numbers
+  const found = (n, at, within) => {
+    const row = rows.at(-1), next = n - (row?.last || 0);
+    if (n === 1 && !within) rows.push({ last: 1, all: [at] }); else if (row && next > 0 && (!within || next <= 3)) { row.last = n; row.all.push(at); }
+  };
+  for (const { docData } of docs) for (const it of docData.items) {
+    if (it.kind !== 'p') continue;
+    const m = EAST_LINE_RE.exec(it.text), ruled = [...it.text.matchAll(EAST_RULED_RE)];
+    for (const x of ruled) found(eastNumber(x[1]), { it, docData, from: x.index, to: x.index + x[0].length }, x.index > 0);
+    if (m && !ruled.length && it.text.length <= 60 && !/[。．.！？!?]\s*$/u.test(it.text)) found(eastNumber(m[1]), { it, docData, from: 0, to: it.text.length }, false);
+  }
+  const most = Math.max(0, ...rows.map((r) => r.all.length)), row = rows.findLast((r) => r.all.length === most);
+  if (!row || most < 3 || most < row.last * 0.6) return false;
+  const head = { kind: 'h', tag: 'h2', level: 2, begins: true, plain: true, em: [], strong: [], sc: [], ruby: [] };
+  for (const it of new Set(row.all.map((x) => x.it))) {
+    const mine = row.all.filter((x) => x.it === it), { items } = mine[0].docData, bare = { ...it, em: [], strong: [], sc: [], ruby: [], ids: [], fnHrefs: [] }, cut = [];
+    if (mine.length === 1 && !mine[0].from && mine[0].to === it.text.length) { Object.assign(it, head, { text: it.text.trim() }); continue; }
+    let at = 0; const words = (to) => { const text = it.text.slice(at, to).trim(); if (text) cut.push({ ...bare, text }); };
+    for (const { from, to } of mine) { words(from); cut.push({ ...bare, ...head, text: it.text.slice(from, to).replace(/[—─]+$/u, '').trim() }); at = to; }
+    words(); cut[0].ids = it.ids || []; items.splice(items.indexOf(it), 1, ...cut);
+  }
+  return true;
+}
+
+/**
+ * A book of tales whose titles are drawn: above each a picture that says its name, and under it a drawn first letter. Where there are many
+ * of these, and more than twice as many as headings, a chapter begins at each, by the name the picture has.
+ */
+function chaptersUnderDrawnTitles(docs) {
+  const found = [], headings = docs.reduce((n, { docData }) => n + docData.items.filter((it) => it.kind === 'h').length, 0);
+  for (const { docData: { items } } of docs) items.forEach((it, i) => {
+    if (it.kind !== 'image') return;
+    let n = i + 1; while (items[n]?.kind === 'break') n++;   // no copy of what follows: a file may have 60,000 lines
+    const next = items[n];
+    if (next?.dropcap?.image && /\p{L}{3}/u.test(it.alt || '') && !/\d/.test(it.alt) && it.alt.length <= 90) found.push({ items, it });
+  });
+  if (found.length < 5 || found.length <= headings * 2) return false;
+  for (const { items, it } of found) { items.splice(items.indexOf(it), 0, { kind: 'h', tag: 'h2', level: 2, text: it.alt, em: [], strong: [], sc: [], ruby: [], ids: it.ids || [], fnHrefs: [], begins: true, plain: true }); it.ids = []; }
+  return true;
+}
+
+const CLOSING_RE = /^[(*]?\s*(?:(?:the )?(?:end|curtain)(?: of .{1,60})?|rideau|vorhang|sipario|tel[oó]n|fin(?:is|e)?|ende|einde|slut|loppu|koniec|v[eé]ge)\b.{0,40}$/iu;
 /** What the contents call the place where a book begins when they do not know its chapters. */
 const VAGUE_RE = /^(?:start|begin(?:ning)?|(?:start|begin) (?:reading|here)|(?:main )?text|body|untitled|unknown)$/i;
 /** What stands under an index in the contents of a file are the words of the index: they are no chapters of their own. */
@@ -1109,7 +1184,7 @@ function entriesOf(items) {
   return out;
 }
 
-function splitDocumentIntoSections(docData, fullPath, tocEntriesForFile, metaFlags) {
+function splitDocumentIntoSections(docData, fullPath, tocEntriesForFile, metaFlags, wordsBefore = 0) {
   const { footnoteEntries, footnoteById } = docData, items = docData.items.map((it) => it.kind === 'h' && EDITIONS_RE.test(it.text) ? { ...it, kind: 'p' } : it);   // a notice set large is no title
 
   const tocByFrag = new Map();
@@ -1214,17 +1289,25 @@ function splitDocumentIntoSections(docData, fullPath, tocEntriesForFile, metaFla
     rawSections.push(current);
   }
 
+  let before = wordsBefore;
   const validSections = rawSections.flatMap((sec) => {
+    const wordsBefore = before; before += wordsIn(sec.items);
     const nonMeta = (items) => items.filter((it) => !/^(?:fn-inline|chapter-marker|list)$/.test(it.kind));
     const ded = promoteHeadingOnlyDedication(sec.items, fullPath, sec.tocTitle, metaFlags);
     if (ded) {
       return [{ ...sec, items: ded.items, tocTitle: sec.tocTitle || ded.defaultTitle }];
     }
-    const skip = isPureSkipSection(fullPath, nonMeta(sec.items), sec.tocTitle, metaFlags), pieces = (skip ? besideContents(sec.items) : withoutLists(sec.items)).map((all) => all.filter((it) => it.kind !== 'list')).map((items) => items.slice(Math.max(0, items.findIndex((it) => it.kind !== 'break')))).filter((items) => nonMeta(items).some((it) => it.kind !== 'h' && it.kind !== 'break'));
+    const skip = isPureSkipSection(fullPath, nonMeta(sec.items), sec.tocTitle, metaFlags), found = skip ? besideContents(sec.items) : withoutLists(sec.items), pieces = (skip && !found.length ? beforeLinks(sec.items) : found).flatMap((all) => { const at = bookBehindNote(all, wordsBefore); return at < 0 ? [all] : [all.slice(0, at), all.slice(at + 1)]; }).map((all) => all.filter((it) => it.kind !== 'list')).map((items) => items.slice(Math.max(0, items.findIndex((it) => it.kind !== 'break')))).filter((items) => nonMeta(items).some((it) => it.kind !== 'h' && it.kind !== 'break'));
     const leftOut = isPureSkipSection(fullPath, nonMeta(sec.items), sec.tocTitle, metaFlags, true);
-    if (pieces.length < 2) return pieces.map((items) => ({ ...sec, items, leftOut }));
-    // Its entry in the book's own contents goes with the words it leads to.
-    const has = (items) => items.some((it) => (it.ids || []).includes(sec.tocEntry?.fragment)), own = pieces.findIndex(has), mine = own >= 0 ? own : skip ? pieces.length - 1 : Math.max(0, pieces.findIndex((items) => !isNote(items)));
+    // Its entry in the book's own contents goes with the words it leads to. That of a list that is left out names nothing: the first
+    // chapter, right under the list of illustrations, is not called so.
+    const has = (items) => items.some((it) => (it.ids || []).includes(sec.tocEntry?.fragment)), list = (label) => [CONTENTS_RE, LIST_OF_PICTURES_RE].some((re) => re.test(cleanHeadingTitle(label)));
+    const entryOf = (items) => {   // the last of the headings it begins with that the contents know
+      const heads = items.slice(0, Math.max(0, items.findIndex((it) => it.kind !== 'h' && it.kind !== 'break'))), tocEntry = heads.flatMap((it) => it.ids || []).map((id) => tocByFrag.get(id)).filter(Boolean).at(-1) || null;
+      return tocEntry ? { tocEntry, tocTitle: tocEntry.label, tocDepth: tocEntry.depth, tocAncestors: tocEntry.ancestors } : { tocEntry, tocTitle: '' };
+    };
+    if (pieces.length < 2) return pieces.map((items) => ({ ...sec, items, leftOut, ...(sec.tocEntry?.fragment && list(sec.tocTitle) && !has(items) ? entryOf(items) : {}) }));
+    const own = pieces.findIndex(has), mine = own >= 0 ? own : skip ? pieces.length - 1 : Math.max(0, pieces.findIndex((items) => !isNote(items)));
     const frags = pieces.map((items) => new Set(items.flatMap((it) => it.ids || []))); for (const frag of sec.matchedFrags) if (!frags.some((of) => of.has(frag))) frags[mine].add(frag);
     return pieces.map((items, i) => ({ ...sec, items, leftOut, matchedFrags: frags[i], ...(i === mine ? {} : { tocEntry: null, tocTitle: '' }) }));
   });
@@ -1861,12 +1944,13 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
   };
   captionsUnderPictures(extractedDocs.map((d) => d.docData));
   const ledTo = new Map([...tocByFile].map(([file, entries]) => [file, new Set(entries.map((e) => e.fragment || ''))]));
-  const plainLines = chaptersInPlainLines(extractedDocs, (file) => ledTo.get(file)) || chaptersInBoldLines(extractedDocs, chosenToc.flat.length);
+  const plainLines = chaptersInPlainLines(extractedDocs, (file) => ledTo.get(file)) || chaptersInBoldLines(extractedDocs, chosenToc.flat.length) || chaptersInEastLines(extractedDocs, chosenToc.flat.length) || chaptersUnderDrawnTitles(extractedDocs);
 
   // 4. Split documents into sections, merging spine-chunk continuations
   let rawSections = [];
   let passedBodymatter = !bodymatterPath;
   const endnotesOnlyDocs = new Set();
+  let wordsSoFar = 0;
 
   for (const { spineItem, docData, flags } of extractedDocs) {
     const pathLower = spineItem.fullPath.toLowerCase();
@@ -1883,7 +1967,8 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
 
     const fileToc = (tocByFile.get(pathLower) || []).filter((te) => !(te.fragment ? docData.noteHeads.ids.has(te.fragment) : docData.noteHeads.texts.has(sameTitle(te.label))))
       .map((te) => ({ ...te, label: called(pathLower, te.fragment, te.label) }));
-    const sections = splitDocumentIntoSections(docData, spineItem.fullPath, fileToc, flags);
+    const sections = splitDocumentIntoSections(docData, spineItem.fullPath, fileToc, flags, wordsSoFar);
+    wordsSoFar += wordsIn(docData.items);
     for (let si = 0; si < sections.length; si++) {
       const sec = sections[si];
       sec.isBeforeBodymatter = !passedBodymatter;
@@ -1921,6 +2006,9 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     const words = from < 0 ? [] : sec.leadingHeadings.splice(from); if (words.length) sec.heads?.splice(from);
     sec.bodyItems = entriesOf([...words.map(asWord), ...sec.bodyItems]);
   }
+  // "Rideau.", "Fin": what the book closes with, set as a heading over nothing, belongs to the words before it.
+  const spoken = extractedDocs.flatMap(({ docData, flags }) => (flags.isBackBoilerplate || flags.isToc || flags.isCover ? [] : docData.items.filter((it) => it.kind !== 'break' && it.kind !== 'fn-inline'))), closing = spoken.at(-1);
+  if (closing?.kind === 'h' && spoken.at(-2)?.kind !== 'h' && CLOSING_RE.test(closing.text.trim()) && !rawSections.some((sec) => sec.bodyItems.includes(closing))) rawSections.at(-1)?.bodyItems.push({ ...closing, ids: [] });
   if (rawSections.length === 0) {
     throw httpError(400, 'No readable text could be extracted from this EPUB.');
   }
@@ -2031,6 +2119,10 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
       if (entry) calledSomewhere.add(entry);
     }
   }
+  const noteCalled = ({ targetPath, frag }) => globalFnByFileFrag.get(`${(targetPath || '').toLowerCase()}#${frag}`);
+  const inTitles = new Set(extractedDocs.flatMap(({ docData }) => docData.items.filter((it) => it.kind === 'fn-inline' && it.of).map((it) => it.fnEntry)));   // these stay by their chapter
+  const byNotes = new Set(extractedDocs.flatMap(({ docData }) => docData.footnoteEntries.flatMap((fn) => fn.calls || [])).map(noteCalled).filter((entry) => entry && !calledSomewhere.has(entry) && !inTitles.has(entry)));   // called by other notes only
+  for (const entry of byNotes) calledSomewhere.add(entry);
   const fileFirstTextId = new Map();
   let totalWords = 0;
   let overallRtlChars = 0;
@@ -2221,7 +2313,9 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
 
       // Resolve footnote hrefs (same-file first, then cross-file endnotes!).
       // Strip the printed marker from `block.text` ONLY when the reference resolves to a real footnote!
-      if (item.fnHrefs && item.fnHrefs.length > 0) {
+      const inWords = (item.fnHrefs || []).filter((ref) => ref.inWords);   // a table keeps the sign in its cell, and has the note
+      for (const ref of inWords) { const entry = noteCalled(ref); if (entry) block.fn = [...new Set([...(block.fn || []), getOrRegisterFn(entry, blockId)])]; }
+      if (item.fnHrefs && item.fnHrefs.length > inWords.length) {
         const resolvedRefs = [];
         for (const ref of item.fnHrefs) {
           const targetLower = (ref.targetPath || sec.fullPath || '').toLowerCase();
@@ -2326,6 +2420,9 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
         }
       }
     }
+
+    // A note that another note calls stands behind it.
+    for (const { entry, blockId } of orderedFnEntries) for (const ref of entry.calls || []) { const its = noteCalled(ref); if (byNotes.has(its)) getOrRegisterFn(its, blockId); }
 
     const footnotes = orderedFnEntries.map(({ entry, blockId, fnId }) => ({
       id: fnId,
