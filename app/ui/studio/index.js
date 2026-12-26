@@ -126,7 +126,7 @@ export function mount(host, route, ctx) {
   function keepUp(u) {
     if (left === null) return; const moved = u.transactions.some((t) => t.annotation(structural));
     if (u.docChanged) left = moved ? stands(inChapter(Math.min(left, u.startState.doc.length), u.startState), u.state) ?? Math.min(left, u.state.doc.length) : u.changes.mapPos(left, 1);
-    if (moved || !u.docChanged || !u.transactions.some((t) => t.isUserEvent('input') || t.isUserEvent('delete'))) return;
+    if (moved || !u.docChanged || !u.transactions.some((t) => (t.isUserEvent('input') && !t.isUserEvent('input.replace')) || t.isUserEvent('delete'))) return;   // a word replaced everywhere is not written here
     const here = () => { left = st().selection.main.head; since = 0; mine = 240; }; if (!mine || !gone()) return here();
     u.changes.iterChanges((a, b, c, d) => { since += Math.max(b - a, d - c); }); if (since > mine) here();
   }
@@ -345,7 +345,7 @@ export function mount(host, route, ctx) {
   // the place that says whether the keyboard comes here (focus()).
   function landing(r, focus = true) {
     const n = Number(String(r.arg || '').split('/')[1]) || 0, kept = store.get(PLACE, null), k = kept && sectionOf(st(), kept.kind || 'chapter', kept.n), s = n && sectionOf(st(), 'chapter', n); let pos = null, words = r.query?.get?.('at');
-    if (words && s) { const body = bodyOf(st(), s); let i = body.indexOf(words); for (let k = Number(r.query.get('nth')) || 0, j = i; k > 0 && (j = body.indexOf(words, j + 1)) >= 0; k--) i = j; if (i >= 0) return go(s.body + i, { focus, to: s.body + i + words.length }); }
+    if (words && s) { const all = bodyOf(st(), s), open = struck(all), body = open.includes(words) ? open : all; let i = body.indexOf(words); for (let k = Number(r.query.get('nth')) || 0, j = i; k > 0 && (j = body.indexOf(words, j + 1)) >= 0; k--) i = j; if (i >= 0) return go(s.body + i, { focus, to: s.body + i + words.length }); }
     if (k && (!n || (n === kept.n && store.get('last.studio', '') === r.arg))) pos = Math.min(k.end, k.pos + Math.max(0, kept.at || 0)); else if (s) pos = s.body; else { const x = sections(st()).find((x) => x.kind === 'chapter'); pos = !essay && !x.title.trim() && !st().sliceDoc(x.body, x.end).trim() ? x.head : x.body; }   // you begin with the chapter's name, and Enter goes on into the text
     const inside = section(st(), indexAt(st(), pos)); go(pos, { focus, y: inside && pos <= inside.body + 1 ? air(inside) : geo.H * .42 });
   }
