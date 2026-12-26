@@ -536,7 +536,7 @@ export function classifyCliError(agentId, { installed = true, code = null, cliEr
     (said || (code && code !== 0) ? `${name} stopped with an error. Try again, or ask another agent.` : `${name} returned an empty reply. Try again.`);
 
   return {
-    code: 'cli_error',
+    code: cleanLine.endsWith('returned an empty reply. Try again.') ? 'empty' : 'cli_error',
     message: cleanLine,
   };
 }
