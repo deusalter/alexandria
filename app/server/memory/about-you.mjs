@@ -25,7 +25,8 @@ const WISH = `i i'd i'll me my like likes love hate prefer want need wish enjoy 
 const HOURS = `morning mornings evening evenings night nights noon midnight afternoon afternoons day days daily week weeks weekly weekend weekends month months year hour
   hours minute minutes breakfast lunch dinner dawn dusk monday mondays tuesday tuesdays wednesday wednesdays thursday thursdays friday fridays saturday saturdays sunday
   sundays spring summer autumn winter january february march april may june july august september october november december`;
-const PLAIN = set(GRAMMAR), OF_THE_BOOK = set(`${GLUE} ${BOOK} opens begins ends differ differs called named mean means stand stands show shows`), SUBJECT = set(`${BOOK} ${ANSWER}`), MAY = set([GLUE, BOOK, ANSWER, FORM, WISH, HOURS].join(' ').replace(/ (?:was|were|has|have|had)\b/g, ''));
+const PLAIN = set(GRAMMAR), OF_THE_BOOK = set(`${GLUE} ${BOOK} opens begins ends differ differs called named mean means stand stands show shows image images symbol symbols motif motifs metaphor metaphors
+  verse verses stanza stanzas line lines moment episode section sections part parts text`), SUBJECT = set(`${BOOK} ${ANSWER}`), MAY = set([GLUE, BOOK, ANSWER, FORM, WISH, HOURS].join(' ').replace(/ (?:was|were|has|have|had)\b/g, ''));
 const TONGUES = 'english|french|german|spanish|italian|portuguese|dutch|swedish|danish|norwegian|finnish|polish|russian|ukrainian|czech|greek|turkish|arabic|hebrew|hindi|urdu|bengali|tamil|chinese|mandarin|japanese|korean|latin';
 const PROSE = new RegExp(String.raw`\b(?:(?:first|second|third) person|point of view|bullet points|in (?:(?:plain|simple) )?(?:${TONGUES})|(?:british|american|canadian|australian) (?:spelling|english)|support my (?:claims|points)|(?<=i )work)\b|\b(?:past|present|future) (?=tense\b)`, 'gi');
 const EMPTY = /\byour (?=(?:answers|replies|summaries)\b)|\b(?:in future|from now on|every time|at (?:all|least|most)|of course|as well)\b|(?<=\d)\s*[ap]m\b/gi;
@@ -193,13 +194,14 @@ function keepsTo(sentence, text, others = text) {
 }
 /**
  * Whether a claim reads something into a passage of a book: each sentence keeps to the text it is from, one of its names or
- * telling words is in the passage, and none of them is one that you said (`told`) and the book does not.
+ * telling words is in the passage, and none of them is one that stands in what else the agent was given (`told`) and not in
+ * the book. What may be yours counts in all its forms, a word of another book (`work`) only as it is.
  */
 export function readsInto(claim, passages, { text, others = text, told }) {
   const there = words(passages.join(' ')), each = sentencesOf(claim.replace(/;\s/g, '. ')).map((s) => s.text);
   if (/[^\P{L}\p{Script=Latin}\p{Script=Cyrillic}]/u.test(claim)) return false; // here nobody could tell who is meant
-  const yours = words(told.join(' ')), its = words(others), near = (a, b) => shared(a, b) >= Math.max(3, Math.min(a.length, b.length) - 2);
-  if (words(claim.replace(/['’]s\b/g, '')).some((w) => !OF_THE_BOOK.has(w) && !has(its, w) && yours.some((y) => y === w || near(y, w)))) return false;
+  const [yours, printed] = [false, true].map((of) => [...new Set(words(told.filter((x) => Boolean(x.work) === of).map((x) => x.text).join('\n')))]), its = words(others), near = (a, b) => shared(a, b) >= Math.max(3, Math.min(a.length, b.length) - 2);
+  if (words(claim.replace(/['’]s\b/g, '')).some((w) => !OF_THE_BOOK.has(w) && !has(its, w) && (yours.some((y) => y === w || near(y, w)) || has(printed, w)))) return false;
   return each.length > 0 && each.every((s) => keepsTo(s, text, others)) && tokens(claim).some((w) => !isFree(w) && w.length > 2 && ![NOBODY, ARTICLE].some((x) => x.has(w.toLowerCase())) && has(there, w));
 }
 /** The sentence of your question that these words name, `{ text, ref }`, when it is said of somebody who has a name in `text`, or null. */

@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { getConversation, runConversationTurn, withMemory } from '../server/agents.mjs';
+import { buildConversationPrompt, givenIn } from '../server/agents/prompt.mjs';
 import { handleAgentMemoryRead } from '../server/agents/read-me.mjs';
 import { createMcpDispatcher } from '../server/mcp/index.mjs';
 import { addMemoryEntry, contestMemoryEntry, getMemoryEntry, keptAboutYou, listAboutYou, listAgentMemory, listOutbound, restoreMemoryEntry, retractMemoryEntry, setExclusion } from '../server/memory/index.mjs';
@@ -39,11 +40,11 @@ async function withBook(dir) {
   await fs.writeFile(path.join(book, 'text', '001.json'), JSON.stringify({ id: 't-lamp-1', title: 'One', blocks: [{ id: 't-lamp-1:1', n: 1, text: 'Oil keeps in the dark.' }, { id: 't-lamp-1:2', n: 2, text: 'The author, a diabetic, wrote it with Anna at the harbour.' }] }));
 }
 /** Asks a pretend agent; `memory` is what it wants to keep or take back. */
-async function ask(dir, prompt, memory = [], { agent = 'claude', ...more } = {}) {
+async function ask(dir, prompt, memory = [], { agent = 'claude', reads = null, ...more } = {}) {
   let seen = '';
   const result = await runConversationTurn(dir, {
     agent, prompt, place: 'studio', ...more,
-    runner: async (call) => { seen = call.prompt; call.onDelta(memory.length ? `Good.\n\n\`\`\`alexandria-actions\n${JSON.stringify({ do: [], memory, crux: null })}\n\`\`\`` : 'Good.'); },
+    runner: async (call) => { seen = call.prompt; if (reads) await withTools(dir, agent, reads); call.onDelta(memory.length ? `Good.\n\n\`\`\`alexandria-actions\n${JSON.stringify({ do: [], memory, crux: null })}\n\`\`\`` : 'Good.'); },
   });
   return { ...result, seen, threadId: result.thread.id, told: (seen.match(/--- What You Remember About the Reader[^\n]*\n([\s\S]*?)(?=\n\n)/) || [])[1] };
 }
@@ -226,6 +227,64 @@ try {
     const it = 'the lamp is Odile’s conscience.', { turn, thread } = await ask(dir, `Remember that ${it}`, [on(draft, 'Odile lit a lamp')('The lamp is Odile’s conscience.'), { action: 'add', about: 'work', quote: it }], { anchor: { ref: draft } });
     assert.deepEqual([turn.memoryUpdates?.length, turn.memoryRefused?.length], [1, 1]);
     assert.deepEqual(await under(dir, thread.id), [{ kept: [it], forgot: [] }]);
+  });
+
+  await check('a note about a book has no word from your margins, your days, your drafts, another book or an earlier answer, whether the page gave them to the agent or it read them itself', async () => {
+    const dir = await archive(), text = 'The harbour lay between the living and the dead. A lamp burned on the coast.';
+    await withBook(dir);
+    for (const [id, title, blocks] of [['bay', 'Bay', [text]], ['far', 'Far', ['Snow buried the orchard for a winter.']]]) {
+      await fs.mkdir(path.join(dir, 'books', `w-${id}`, 'text'), { recursive: true });
+      await fs.writeFile(path.join(dir, 'books', `w-${id}`, 'meta.json'), JSON.stringify({ id: `w-${id}`, title, author: 'B. Flint', year: 1850, anchorTexts: [`t-${id}-1`] }));
+      await fs.writeFile(path.join(dir, 'books', `w-${id}`, 'text', '001.json'), JSON.stringify({ id: `t-${id}-1`, title: 'One', blocks: blocks.map((b, i) => ({ id: `t-${id}-1:${i + 1}`, n: i + 1, text: b })) }));
+    }
+    const { annotation } = await createAnnotation(dir, { workId: 'w-bay', textId: 't-bay-1', target: 't-bay-1:1', start: 0, end: 11, quote: 'The harbour', note: 'Like mum in the chemo ward.' });
+    await fs.mkdir(path.join(dir, 'memory', 'notes'), { recursive: true });
+    await fs.writeFile(path.join(dir, 'memory', 'notes', '2026-12-20.md'), 'Peter told me he has cancer.');
+    await fs.writeFile(path.join(dir, 'memory', 'notes', 'Clinic.md'), 'The biopsy is on Tuesday.');
+    const { manuscript } = await createManuscript(dir, { title: 'Widowhood', kind: 'novel' });
+    await saveManuscriptChapter(dir, manuscript.id, 1, { title: 'Dusk', text: 'Odile was adopted.' });
+    const note = (claim) => ({ action: 'add', about: 'work', claim, evidence: [{ ref: 't-bay-1:1', quote: 'A lamp burned on the coast' }] }), anchor = { ref: 't-bay-1:1', textId: 't-bay-1', quote: 'on the coast' };
+    const page = { place: 'reader', anchor, state: { supportedVerbs: ['passages.gather', 'desk.set'], openText: { id: 't-bay-1', title: 'One' } } }, bare = { place: 'reader', anchor };
+    const keeps = async (claim, more) => { const { turn } = await ask(dir, 'What does this mean?', [note(claim)], more); for (const { id } of turn.memoryUpdates || []) await retractMemoryEntry(dir, 'claude', id, 'Again.'); return Boolean(turn.memoryUpdates); };
+    for (const claim of ['The harbour is a threshold between the living and the dead.', 'In this passage the lamp stands for hope.', 'The image of the lamp means hope here.', 'The coast is a promise.']) for (const more of [page, bare]) assert.ok(await keeps(claim, more), claim);
+    const private_ = ['The coast stands for a mother in chemo.', 'The lamp is a cancer.', 'The lamp is cancerous.', 'The coast waits for a biopsy.', 'The coast is a widowhood.', 'The coast is an orchard.'];
+    for (const claim of private_) assert.ok(!(await keeps(claim, page)), `from the page: ${claim}`);
+    const read = (name, args) => (call) => call(name, args);
+    for (const [claim, reads] of [
+      [private_[0], read('read_passage', { ref: annotation.id })], [private_[0], read('list_notes', {})], [private_[0], read('search_archive', { query: 'chemo' })],
+      [private_[1], read('read_passage', { ref: 'note:2026-12-20.md' })], [private_[3], read('read_passage', { refs: ['t-bay-1', 'note:Clinic.md'] })],
+      ['The lamp is adopted.', read('read_passage', { ref: `${manuscript.id}/01` })], [private_[5], read('read_passage', { ref: 't-far-1' })],
+    ]) {
+      assert.ok(!(await keeps(claim, { ...bare, reads })), `read by itself: ${claim}`);
+      assert.ok(await keeps(claim, bare), `only because it read that: ${claim}`);
+      assert.ok(await keeps('The lamp stands for hope.', { ...bare, reads }), 'another note is kept beside it');
+    }
+    // What it said before, what it noted of your draft, and what you answered to a note of its own.
+    const { threadId } = await ask(dir, 'What is it?', [], { ...bare, reads: read('read_passage', { ref: 'note:Clinic.md' }) }), file = path.join(dir, 'summons', `${threadId}.json`), thread = JSON.parse(await fs.readFile(file, 'utf8'));
+    thread.turns.at(-1).text = 'You wait for a biopsy.';
+    await fs.writeFile(file, JSON.stringify(thread));
+    assert.ok(!(await keeps(private_[3], { threadId })), 'said in an earlier answer');
+    const mine = await addMemoryEntry(dir, 'claude', { about: 'work', claim: 'Odile was adopted by the coast.', evidence: [{ ref: `${manuscript.id}/01`, quote: 'Odile was adopted' }] }, { stands: true });
+    assert.ok(!(await keeps('The coast is adopted.', bare)), 'noted of your draft');
+    await retractMemoryEntry(dir, 'claude', mine.id, 'Again.');
+    const its = await addMemoryEntry(dir, 'claude', { about: 'work', claim: 'The coast is a promise.', evidence: [{ ref: 't-bay-1:1', workId: 'w-bay', textId: 't-bay-1', quote: 'on the coast' }] }, { stands: true });
+    assert.ok(await keeps('The coast is a promise to the living.', bare), 'its own note about this book is no other place');
+    await contestMemoryEntry(dir, its.id, { text: 'It is my divorce.' });
+    assert.ok(!(await keeps('The coast is a divorce.', bare)), 'what you answered to it');
+    // Where nobody can say what it read, a book too is noted in its own words.
+    await assert.doesNotReject(ask(dir, 'And?', [], bare));
+    const lost = { ...bare, reads: async () => fs.writeFile(path.join(dir, 'privacy', 'outbound.jsonl'), '') };
+    assert.ok(!(await keeps('The coast is a promise.', lost)));
+    assert.ok(await keeps('The lamp burned on the coast.', lost));
+  });
+
+  await check('all that a question holds of yours is known as given', () => {
+    const say = { prompt: 'zqprompt', anchor: { title: 'zqtitle', ref: 'zqref', refs: ['zqrefs'], quote: 'zqquote' }, contextBlocks: [{ ref: 't-a-1:1', kind: 'block', workId: 'w-a', text: 'zqblock' }], priorTurns: [{ id: 'turn-1', by: 'you', text: 'zqyou' }, { id: 'turn-2', by: 'codex', text: 'zqcodex', status: 'done' }],
+      relevantMemory: [{ id: 'm-1', about: 'you', claim: 'zqkept', asked: true, reply: { text: 'zqreply' } }, { id: 'm-2', about: 'work', claim: 'zqwork', reply: { text: 'zqagain' } }],
+      state: { theme: 'mordant', openText: { id: 'zqopen', title: 'zqopentitle' }, lastOpen: { book: { id: 'zqbook' }, manuscript: { title: 'zqdraft' } }, motifs: ['zqmotif'], graphName: 'zqgraph', pictures: [{ title: 'zqpicture' }], graphDescription: 'zqdescription', layout: { libraryPull: 'zqpull' } } };
+    const found = (text) => [...new Set(text.match(/zq\w+/g))].sort(), given = (args) => found(givenIn(args).map((x) => x.text).join(' '));
+    for (const more of [{ place: 'reader' }, { place: 'graph', graph: 'constellation' }]) assert.deepEqual(found(buildConversationPrompt({ agent: 'claude', ...say, ...more, archiveContext: 'zqarchive' })).filter((w) => !given({ ...say, archiveLines: [{ text: 'zqarchive', work: null }] }).includes(w)), []);
+    assert.ok(given(say).length > 18);
   });
 
   await check('what you say of somebody in the draft or the note you ask from is a note for the work, in your words, and it is shown', async () => {

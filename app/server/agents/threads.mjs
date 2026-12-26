@@ -47,11 +47,12 @@ import {
   AGENT_IDS,
   normalizeAgentId,
   assertAgentAllowedOnArchive,
+  getAgentIsolation,
   streamAgentReply,
 } from './cli.mjs';
 import { createActionStreamSplitter } from './stream-splitter.mjs';
 import { wrote } from '../writers.mjs';
-import { buildConversationPrompt, buildCruxPrompt } from './prompt.mjs';
+import { buildConversationPrompt, buildCruxPrompt, givenAs, givenIn } from './prompt.mjs';
 
 const VALID_SURFACES = new Set(['reader', 'studio', 'note', 'memory', 'discovery', 'library', 'graph', 'questions', 'sources', 'morning']);
 const ARCHIVE_REF_VERBS = new Set(['passages.gather', 'thread.follow', 'page.fold', 'library.group', 'desk.set', 'morning.compose', 'draft.aim']);
@@ -1265,11 +1266,27 @@ async function entryToWithdraw(archiveDir, agent, { id, claim }) {
   return said.length === 1 ? said[0] : null;
 }
 
+/** What the archive tools sent an agent while it answered, the first first, or null when that is not known. */
+async function sentByTools(archiveDir, agent, outboundId) {
+  const records = await listOutbound(archiveDir, { agent, limit: 1000 }), from = records.findIndex((r) => r.id === outboundId);
+  return from < 0 ? null : records.slice(0, from).reverse().filter((r) => r.source === 'in-app-mcp');
+}
+
+const OF_A_BOOK = new Set(['book', 'text', 'block', 'footnote', 'passage']);
+/** What it read with them, as `givenIn` has it, or null when that is not known. */
+async function readWithTools(archiveDir, agent, outboundId) {
+  const sent = await sentByTools(archiveDir, agent, outboundId), read = [];
+  const entries = sent?.some((r) => /_own_memory$/.test(r.tool)) ? new Map((await listAgentMemory(archiveDir)).map((e) => [e.id, e])) : null;
+  for (const x of (sent || []).flatMap((r) => r.items || [])) {
+    if (x.kind === 'agent-memory' && !entries?.has(x.ref)) return null;
+    read.push({ ...givenAs([x.ref, x.title, x.text, entries?.get(x.ref)]), work: OF_A_BOOK.has(x.kind) ? x.workId : null });
+  }
+  return sent && read;
+}
+
 /** What the agent changed in its memory with the archive tools while it answered: the record of what it was sent has it. */
 async function memoryChangedByTools(archiveDir, agent, outboundId) {
-  const records = await listOutbound(archiveDir, { agent, limit: 1000 });
-  const during = records.slice(0, Math.max(0, records.findIndex((r) => r.id === outboundId))).reverse()
-    .filter((r) => r.source === 'in-app-mcp' && (r.tool === 'add_own_memory' || r.tool === 'revise_own_memory') && r.items?.[0]?.ref);
+  const during = (await sentByTools(archiveDir, agent, outboundId) || []).filter((r) => (r.tool === 'add_own_memory' || r.tool === 'revise_own_memory') && r.items?.[0]?.ref);
   if (during.length === 0) return [];
   const own = new Map((await canForget(archiveDir, agent)).map((e) => [e.id, e]));
   const changes = new Map();
@@ -1582,6 +1599,7 @@ export async function runConversationTurn(
 
   // Build compact archive context if client advertises archive-ref rearranging verbs or needs lastOpen context on graph.
   let archiveContext = '';
+  const archiveLines = [];
   const clientAdvertisesArchiveVerbs = allowRearrange &&
     Array.isArray(safeState?.supportedVerbs) &&
     safeState.supportedVerbs.some((v) => ARCHIVE_REF_VERBS.has(v));
@@ -1590,6 +1608,7 @@ export async function runConversationTurn(
     archiveContext = await buildArchivePromptContext(resolvedArchiveDir, {
       place: resolvedPlace,
       state: safeState,
+      given: archiveLines,
     });
     if (clientAdvertisesArchiveVerbs && safeState.supportedVerbs.includes('draft.aim')) archiveContext = `${archiveContext}\nToday is ${dayOf(Date.now())}.`.trim();
   }
@@ -1797,7 +1816,7 @@ export async function runConversationTurn(
       });
     }
 
-    const fullPrompt = buildConversationPrompt({
+    const question = {
       agent,
       prompt: effectivePrompt,
       place: resolvedPlace,
@@ -1813,7 +1832,8 @@ export async function runConversationTurn(
       state: safeState,
       archiveContext,
       useMcp,
-    });
+    };
+    const fullPrompt = buildConversationPrompt(question);
 
     await streamAgentReply({
       agent,
@@ -1914,10 +1934,10 @@ export async function runConversationTurn(
       const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(resolvedArchiveDir) : null;
       const said = await yourWords(resolvedArchiveDir, thread, agentTurn);
       const where = [resolvedAnchor, ...(resolvedAnchor?.refs || []).slice(0, 12).map((ref) => ({ ref }))].filter((x) => typeof x?.ref === 'string' && x.ref);
-      // All you said here, what is kept of you, and the draft or the note you ask from: none of it goes into a note about a book.
-      const told = [
-        ...thread.turns.filter((t) => t.by === 'you').map((t) => t.text || ''), effectivePrompt,
-        ...(await listAboutYou(resolvedArchiveDir)).goes.map((e) => e.claim), ...(where.every((x) => /^[tpw]-/.test(x.ref)) ? [] : ctx.blocks.map((b) => b.text)),
+      // All that the agent was given and has read, and all you said here: of that nothing goes into a note about a book.
+      const read = useMcp ? await readWithTools(resolvedArchiveDir, agent, outboundRecord.id) : [];
+      const told = !read || getAgentIsolation(agent).canReadLocalFiles ? null : [
+        ...givenIn({ ...question, archiveLines }), ...read, givenAs([thread.turns.filter((t) => t.by === 'you').map((t) => t.text), (await listAboutYou(resolvedArchiveDir)).goes.map((e) => e.claim)]),
       ];
       memoryResult = await applyAgentMemoryActions(resolvedArchiveDir, agent, parsed.memory, exclusions, archiveMap, { said, where, told });
     } else if (parsed.parseError && /"memory"\s*:\s*\[\s*\{/.test(parsed.raw)) {

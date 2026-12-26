@@ -1,5 +1,5 @@
 // What an agent may note for the work. It points at a passage, and that is looked up here, as the agent is sent it. Into a book
-// that somebody else wrote it may read something, with no word that only you said. Of what you wrote yourself, a draft or a
+// that somebody else wrote it may read something, with no word that it has only from elsewhere. Of what you wrote yourself, a draft or a
 // note, it notes what stands there and nothing else. One that is private is a place that is not there, and a day is none.
 import path from 'node:path';
 import { getTextById, getWorkById, loadArchive } from '../archive.mjs';
@@ -55,7 +55,7 @@ async function placeAt(archiveDir, ref, { exclusions, archiveMap, archive }) {
 /** The paragraphs of a text in which a quotation stands; one that runs over several is all there is. */
 export const around = (text, quote) => String(text).split(/\n\s*\n/).filter((p) => realQuote(p, quote) !== null).concat(quote);
 
-const WHAT_IS_KEPT = 'A note for the work is kept when it points at a passage ("ref", and a "quote" that stands there) and, of a draft or a note of the reader, uses only words from it, or, of a book, begins with a name or a thing from it, names nobody else, and uses nothing the reader said.';
+const WHAT_IS_KEPT = 'A note for the work is kept when it points at a passage ("ref", and a "quote" that stands there) and, of a draft or a note of the reader, uses only words from it, or, of a book, begins with a name or a thing from it, names nobody else, and uses no word that comes from anywhere else.';
 /** What an agent is told once when something was refused, so that it does not try again and again. */
 export const MAY_BE_KEPT = `${WHAT_IS_KEPT} Of the reader, only a sentence of theirs is kept.`;
 
@@ -83,18 +83,18 @@ async function holding(evidence, placeOf) {
   }
   return out;
 }
-/** Whether a claim may rest on these. told: what the reader said, or null where nobody knows: then a book, too, is noted in its own words. */
+/** Whether a claim may rest on these. told: all that the agent was given, `[{ text, work }]`, or null where nobody knows: then a book, too, is noted in its own words. */
 function mayRest(claim, on, told) {
   const ofTheWriter = speaksOfTheWriter(claim);
   if (on.some(({ place, its }) => (place.printed || !ofTheWriter) && standsIn(claim, place.yours ? `${place.title}\n\n${its}` : place.printed ? place.all : `${place.title}\n\n${place.text}`))) return true;
   if (!told || ofTheWriter || !on.length || on.some(({ place }) => !place.printed || place.living)) return false;
-  const others = on.map(({ place }) => place.all).join('\n\n');
-  return on.some(({ place, its }) => readsInto(claim, [its, place.title], { text: place.all, others, told }));
+  const others = on.map(({ place }) => place.all).join('\n\n'), elsewhere = told.filter((x) => !x.work || !on.some(({ place }) => place.workId === x.work));
+  return on.some(({ place, its }) => readsInto(claim, [its, place.title], { text: place.all, others, told: elsewhere }));
 }
 
 /**
  * The note an agent wants to make or to change, with what was looked up and nothing else of the agent's: `{ entry }`, or
- * `{ no: why }`. before: the entry it changes. told: all that the reader said in the conversation.
+ * `{ no: why }`. before: the entry it changes. told: all that the agent was given or has read for this answer (agents/prompt.mjs, givenIn).
  */
 export async function noteForTheWork(archiveDir, act, { exclusions, archiveMap = null, before = null, told = null } = {}) {
   const sure = { sure: act?.sure, confidence: act?.confidence }, given = Array.isArray(act?.evidence) ? act.evidence : [], no = { no: WHAT_IS_KEPT };
