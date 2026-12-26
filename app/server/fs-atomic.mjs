@@ -262,7 +262,9 @@ export async function atomicWriteFile(filePath, data, encoding = 'utf8', opts = 
     fh = null;
     await ops.close(handleToClose);
 
-    wroteAs(filePath, await fs.stat(tmpPath).catch(() => null));
+    const written = await fs.stat(tmpPath).catch(() => null);
+    wroteAs(filePath, written);
+    options?.wrote?.(written); // its time, also for who finds it under another name a moment later
     let lastErr = null;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       try {

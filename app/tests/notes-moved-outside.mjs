@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // A private note stays private when another program gives it, or its folder, another name, and what you open stays open.
 import assert from 'node:assert/strict';
+import { existsSync, renameSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -271,6 +272,28 @@ try {
       assert.equal(await isNoteAllowedForAgents(dir, 'Far.md'), false, 'Read the next time');
     } finally {
       fs.stat = stat;
+    }
+  });
+
+  await check('a new note that another program renames as soon as it is there is written once, and its first name leads to it', async () => {
+    await srv?.close().catch(() => {}); await open();
+    for (let n = 0; n < 6; n += 1) {
+      const to = `Tern ${n}.md`, content = `The terns of day ${n} went south.\n`, first = at('Untitled.md');
+      let over = false;
+      const other = (async () => {
+        while (!over) {
+          if (existsSync(first)) return renameSync(first, at(to));
+          await new Promise(setImmediate);
+        }
+      })();
+      const { note } = await ask('POST', '/api/notes/file', { folder: '', title: '', content }).finally(() => { over = true; });
+      await other;
+      assert.equal(note.path, 'Untitled.md');
+      assert.equal(note.content, content);
+      await ask('GET', '/api/notes/tree?sync=1');
+      const was = await fetch(`http://127.0.0.1:${srv.port}/api/notes/file?path=Untitled.md`, { headers: { 'X-Alexandria-Token': srv.token } });
+      assert.deepEqual([was.status, (await was.json()).now], [404, to]);
+      assert.equal(await fs.readFile(at(to), 'utf8'), content);
     }
   });
 } finally {

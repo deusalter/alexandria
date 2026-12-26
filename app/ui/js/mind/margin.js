@@ -173,7 +173,10 @@ export function margin(P, n, scroll, body, written = () => null) {
   async function again() {
     const path = P.path;
     if (!path) return;
-    const { note } = await ask('/api/notes/file', { path });
+    const { note } = await ask('/api/notes/file', { path }).catch(e => {
+      if (e.data?.now) P.follow?.(); // another program renamed it before the page was told that it is there: the page goes along
+      throw e;
+    });
     if (path !== P.path || !box.isConnected) return;
     say({ ...last, backlinks: note.backlinks });
     await mentions();

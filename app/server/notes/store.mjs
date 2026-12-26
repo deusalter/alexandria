@@ -914,18 +914,20 @@ export async function listNotes(
  *
  * written: { content, mtimeMs } answers a save. Another editor may have written just after it. The sender is told of
  * the version it wrote, never of theirs as its own, or its next save would take their words away without a conflict.
+ * Another program may even have given the file another name just after it. It was written all the same: told that there is
+ * no such note, the sender would write it once more, under the old name.
  */
 export async function getNote(archiveDir, relPath, { alreadyQueued = false, written = null } = {}) {
   const requestedPath = validateRelPath(relPath);
   const root = notesRootDir(archiveDir);
   await assertNoSymlinkEscape(root, requestedPath);
-  const canonicalPath = await resolveCanonicalRelPath(root, requestedPath);
+  const canonicalPath = (await resolveCanonicalRelPath(root, requestedPath)) || (written && requestedPath);
   if (!canonicalPath) {
     throw httpError(404, 'Note not found.');
   }
   const normPath = canonicalPath;
   const absPath = await assertNoSymlinkEscape(root, normPath);
-  const st = await pathStat(absPath);
+  const st = (await pathStat(absPath)) || (written && { isFile: () => true, mtimeMs: written.mtimeMs, size: Buffer.byteLength(written.content) });
   if (!st || !st.isFile()) {
     throw httpError(404, 'Note not found.');
   }
@@ -938,8 +940,8 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false, writ
   let mtimeMs = Math.round(st.mtimeMs);
   let size = st.size;
   const readBytes = async () => {
-    const there = await fsp.readFile(absPath);
-    if (!written || contentRevision(there) === contentRevision(written.content)) return there;
+    const there = await fsp.readFile(absPath).catch((err) => { if (written && err.code === 'ENOENT') return null; throw err; });
+    if (!written || (there && contentRevision(there) === contentRevision(written.content))) return there;
     const mine = Buffer.from(written.content, 'utf8');
     mtimeMs = written.mtimeMs;
     size = mine.length;
@@ -1224,10 +1226,11 @@ export async function createNote(archiveDir, { path: rawPath, folder = '', title
     taken();
 
     // Looked at again as the words go into place: another program may have made the file meanwhile.
-    await atomicWriteFile(absPath, content, 'utf8', { lastLook: taken });
-    const writtenMs = Math.round((await fsp.stat(absPath)).mtimeMs);
+    let written = null;
+    await atomicWriteFile(absPath, content, 'utf8', { lastLook: taken, wrote: (st) => { written = st; } });
+    const writtenMs = Math.round(((await pathStat(absPath)) || written)?.mtimeMs ?? Date.now());
     await began(archiveDir, absPath, content);
-    await indexSingleFile(archiveDir, relPath, { reResolveAll: true });
+    await indexSingleFile(archiveDir, relPath, { reResolveAll: true, written: { content, mtimeMs: writtenMs } });
     const note = await getNote(archiveDir, relPath, { alreadyQueued: true, written: { content, mtimeMs: writtenMs } });
     safeNotifyDataIndex(archiveDir, [relPath]); // last: you wait for your note, and not for where every link leads now
     return note;

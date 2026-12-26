@@ -628,7 +628,7 @@ function extractCanvasText(raw) {
   }
 }
 
-async function parseFileForIndex(relPath, absPath, mtimeMs, size) {
+async function parseFileForIndex(relPath, absPath, mtimeMs, size, words = null) {
   const folder = path.posix.dirname(relPath) === '.' ? '' : path.posix.dirname(relPath);
   const name = path.posix.basename(relPath);
   const ext = path.posix.extname(name).toLowerCase();
@@ -662,7 +662,7 @@ async function parseFileForIndex(relPath, absPath, mtimeMs, size) {
   };
 
   if (kind === 'markdown' && size <= MAX_INDEX_TEXT_BYTES) {
-    const raw = await fsp.readFile(absPath, 'utf8');
+    const raw = words ?? await fsp.readFile(absPath, 'utf8');
     const isUntitledEmpty = /^Untitled(?: \d+)?$/i.test(stem) && raw.trim() === '';
     const names = { fallbackTitle: isUntitledEmpty ? '' : (stem || name), fileName: stem };
     const parsed = parseMarkdown(raw, names);
@@ -1733,11 +1733,15 @@ function patchCachedLookup(archiveDir, prevRow, rec) {
   addToLookupMap(lookup.byNameLower, rec.name_lower, rec.path);
 }
 
-export async function indexSingleFile(archiveDir, relPath, { reResolveAll = false } = {}) {
+/** written: { content, mtimeMs } of a file just written. Another program may have renamed it since: it is known as it was, and the next look finds where it went. */
+export async function indexSingleFile(archiveDir, relPath, { reResolveAll = false, written = null } = {}) {
   const db = await openNoteIndex(archiveDir);
   const absPath = safeResolve(notesRootDir(archiveDir), relPath);
-  const st = await fsp.stat(absPath);
-  const rec = await parseFileForIndex(relPath, absPath, Math.round(st.mtimeMs), st.size);
+  const asWritten = (err) => {
+    if (!written || err.code !== 'ENOENT') throw err;
+    return parseFileForIndex(relPath, absPath, written.mtimeMs, Buffer.byteLength(written.content), written.content);
+  };
+  const rec = await fsp.stat(absPath).then((st) => parseFileForIndex(relPath, absPath, Math.round(st.mtimeMs), st.size)).catch(asWritten);
 
   const prev = db.prepare(
     'SELECT stem_lower, name_lower, ext, kind, aliases_json, headings_json, blocks_json FROM files WHERE path = ?'
