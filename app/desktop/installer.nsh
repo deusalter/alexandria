@@ -50,15 +50,23 @@ ManifestDPIAware true
 
 !ifdef BUILD_UNINSTALLER
   !define MUI_CUSTOMFUNCTION_UNGUIINIT un.alexPictures
-  Function un.alexPictures
-    !insertmacro alexPictures
-  FunctionEnd
 !else
   !define MUI_CUSTOMFUNCTION_GUIINIT alexPictures
-  Function alexPictures
-    !insertmacro alexPictures
-  FunctionEnd
 !endif
+
+; The functions come after the pages: only then has MUI taken the window that has a place for a header picture, and
+; SetBrandingImage will not compile before that. electron-builder puts this macro there.
+!macro customHeader
+  !ifdef BUILD_UNINSTALLER
+    Function un.alexPictures
+      !insertmacro alexPictures
+    FunctionEnd
+  !else
+    Function alexPictures
+      !insertmacro alexPictures
+    FunctionEnd
+  !endif
+!macroend
 
 ; An agent's helper (Alexandria.exe running server\mcp\server.mjs) has no window: nobody can close what they cannot see,
 ; so it is ended without a question. The question stays for a window that is open.
