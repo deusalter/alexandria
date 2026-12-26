@@ -34,6 +34,10 @@ await check('four, six and eight parts together hold every suite exactly once', 
     assert.deepEqual(parts.flat().sort(), all.sort());
   }
 });
+await check('no suite waits in the page with an async function, whose promise Playwright takes for a yes', async () => {
+  const all = fs.readdirSync(DIR, { recursive: true }).filter((f) => f.endsWith('.mjs')), hasty = new RegExp('waitForFunction\\(' + '\\s*async');
+  assert.deepEqual(all.filter((f) => hasty.test(fs.readFileSync(path.join(DIR, f), 'utf8'))), [], 'use waitInPage from ui-harness.mjs');
+});
 await check('a suite that stops early, or leaves a named check out, does not pass', async () => {
   const c = 'check'; // so that the made-up checks below are not taken for this suite's own
   const source = [
