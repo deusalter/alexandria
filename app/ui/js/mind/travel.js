@@ -30,11 +30,12 @@ const unname = named =>
 /** Another place comes in the manner of the theme: --laid runs from 0 to 1, and the theme's mask says what of the page is seen meanwhile
     (css/mind.css). The page is there at once, where it belongs, and can be used. */
 export function comes(...layers) {
-  const time = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--m-2')); if (!time || document.hidden || !quick()) return;
-  for (const el of layers) {
+  const time = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--m-2')); if (!time || document.hidden || !quick()) return [];
+  return layers.map(el => {
     el.classList.add('comes'); const run = (el._comes = el.animate([{ '--laid': 0 }, { '--laid': 1 }], { duration: time * 1.25, easing: 'cubic-bezier(.3, .5, .4, 1)' }));
     run.finished.catch(() => {}).then(() => { if (el._comes === run) el.classList.remove('comes'); });
-  }
+    return run;
+  });
 }
 /** The page of a book you open grows out of the place where the book stands. If you ask for another place before it has begun, that is where you go. */
 export async function opens(book, change) {
