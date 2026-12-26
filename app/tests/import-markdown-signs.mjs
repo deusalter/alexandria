@@ -101,6 +101,33 @@ await check('a scene between two rules is not taken for properties', async () =>
   assert.match(all, /They rowed on\./);
 });
 
+await check('what is written between two rules stays in the book when no name in it is known', async () => {
+  for (const top of ['Nora Lind: the keeper of the bridge\nOld Tom: a boatman', 'The Winter Boats: A Novel', 'For my mother: always', '- Flour: 200 g\n- Water: 1 dl', '1. Morning: fishing', 'Old Tom: Nora?\nNora Lind: Yes, Tom.\nOld Tom: Good night —', 'Tom: Yes.\nNora: No.']) {
+    const all = (await bringIn(`---\n${top}\n---\n\n# Act One\n\nThe rain fell on the town.\n`)).chapters.flatMap((c) => [c.title, ...c.blocks.map((b) => b.text)]).join(' ').replace(/\s+/g, ' ');
+    for (const word of top.match(/\p{L}{3,}/gu)) assert.ok(all.includes(word), `${word} of ${JSON.stringify(top)}: ${all}`);
+  }
+});
+
+await check('properties without a known name are not shown, a sentence among them neither', async () => {
+  for (const top of ['status: draft\nsummary: A tale of the sea.\nrating: 4', 'gelesen am: 2024\nbewertung: Ein sehr gutes Buch.']) {
+    assert.deepEqual((await bringIn(`---\n${top}\n---\nThe text.\n`)).blocks.map((b) => b.text), ['The text.'], top);
+  }
+});
+
+await check('a sign after a backslash is a sign, and two far apart are no remark', async () => {
+  assert.deepEqual(await words('Type \\==b==, \\%%c%% and \\<!-- d -->.'), ['Type ==b==, %%c%% and <!-- d -->.']);
+  assert.deepEqual(await words('The rate %% rose.\n\nIt was cold.\n\nIt fell %% again. And 2 ^100000'), ['The rate %% rose.', 'It was cold.', 'It fell %% again. And 2 ^100000']);
+});
+
+await check('a source under the text and its number stay, and so does who speaks between brackets', async () => {
+  assert.deepEqual(await words('Said before [1].\n\n[1]: https://example.org "Lind, The Boats"\n\n[Anna]: U.S.\n\n[Ben]: and/or'),
+    ['Said before [1].', '[1]: https://example.org "Lind, The Boats"', '[Anna]: U.S.', '[Ben]: and/or']);
+});
+
+await check('a picture inside a sentence keeps its words', async () => {
+  assert.deepEqual(await words('On ![[map.png|the map of the harbour]] and ![[a.png|300]] here.'), ['On the map of the harbour and here.']);
+});
+
 await check('a long file full of signs that never close is read quickly', async () => {
   for (const sign of ['<!-- ', '%% x', '~~a ', ' ==a', '[[a ', '`a ', '[a]: ', '![[a ']) {
     const at = Date.now();

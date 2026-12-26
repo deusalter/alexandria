@@ -303,6 +303,7 @@ function matchYamlKey(trimmedLine) {
   if (spaced) {
     return {
       key: unquoteYamlKey(spaced[1]),
+      typed: spaced[1],
       rawRest: spaced[2] !== undefined ? stripYamlComment(spaced[2]).trim() : '',
     };
   }
@@ -311,6 +312,7 @@ function matchYamlKey(trimmedLine) {
   if (tight && !URL_SCHEME_RE.test(tight[1]) && !tight[2].startsWith('//')) {
     return {
       key: tight[1].toLowerCase(),
+      typed: tight[1],
       rawRest: stripYamlComment(tight[2]).trim(),
     };
   }
@@ -488,6 +490,7 @@ function parseYamlMapping(lines, startIdx, baseIndent, depth, meta) {
     if (!kv) return { ok: false };
 
     sawKey = true;
+    if (depth === 0) (meta.typed ??= []).push(kv.typed);
     i++;
     const valRes = parseYamlValue(lines, i, baseIndent, kv.rawRest, depth, meta);
     if (!valRes.ok) return { ok: false };
@@ -499,8 +502,13 @@ function parseYamlMapping(lines, startIdx, baseIndent, depth, meta) {
   return { ok: true, value: obj, nextIdx: i };
 }
 
-// Something said, not the value of a property: three words or more, and a full stop.
-const SENTENCE_RE = /\S\s+\S+\s+\S.*[.!?…]["'”’»]?$/su;
+/**
+ * Lines of the text that only look like properties: who speaks in a scene, a dedication, a title with a colon. None has a
+ * name that is known. One begins with a capital and has several words, or something is said after it. What is in doubt
+ * stays in the book.
+ */
+const looksWritten = (typed, values) => typed.some((name) => !/^["']/.test(name) && /[^\w.-]/.test(name) && !/^\p{Ll}/u.test(name)) ||
+  (typed.some((name) => /^\p{Lu}/u.test(name)) && values.some((v) => typeof v === 'string' && /[.!?…—–]["'”’»]?$/u.test(v)));
 
 function parseFrontmatter(text) {
   const match = /^---[ \t]*\n([\s\S]*?)\n(---|\.\.\.)[ \t]*(?:\n|$)/.exec(text);
@@ -526,7 +534,7 @@ function parseFrontmatter(text) {
     return { fm: {}, body: text };
   }
   // A scene between two rules, with who speaks before each line
-  if (!hasKnownKey && Object.values(res.value).some((v) => typeof v === 'string' && SENTENCE_RE.test(v))) {
+  if (!hasKnownKey && looksWritten(meta.typed || [], Object.values(res.value))) {
     return { fm: {}, body: text };
   }
 
@@ -577,6 +585,9 @@ function toStringList(val) {
 const WIKI_LINK_RE = /\[\[([^[\]\n]+)\]\]/g;
 const PICTURE_NAME_RE = /\.(?:avif|bmp|gif|jpe?g|png|svg|webp)$/i;
 
+/** After the bar of a picture stands how wide it is, or what it shows. */
+const pictureWords = (parts) => parts.filter((t) => !/^\s*\d+(?:x\d+)?\s*$/.test(t)).join(' ').trim();
+
 /** The words a link such as `Tides`, `Tides#Spring` or `Tides|the tides` is read by. */
 function wikiWords(inner) {
   const bar = inner.indexOf('|');
@@ -604,16 +615,19 @@ function outsideCode(text, change) {
  */
 function withoutHiddenSigns(text) {
   // Whichever begins first counts, code or remark. One alone on its line takes the line with it, so that it does not part a paragraph.
-  const remark = ['<!--', '-->', '%%'].some((sign) => text.includes(sign)) ? '(?:<!--[\\s\\S]*?-->|(?<![\\d%])%%(?!%)[\\s\\S]*?(?<!%)%%(?!%))' : '';
-  let body = remark ? text.replace(new RegExp(`${CODE_RE.source}|^[ \\t]*${remark}[ \\t]*\\n|${remark}`, 'gm'), (all, code) => code ?? '') : text;
-  body = outsideCode(body, (t) => t.replace(/(?:^|[ \t]+)\^(?=[a-z]*\d)[a-z\d]{6}[ \t]*$/gm, ''));
+  const remark = ['<!--', '-->', '%%'].some((sign) => text.includes(sign)) ? '(?:(?<!\\\\)<!--[\\s\\S]*?-->|(?<![\\d%\\\\])%%(?!%)(?:(?!\\n[ \\t]*\\n)[\\s\\S])*?(?<!%)%%(?!%))' : '';
+  let body = remark ? text.replace(new RegExp(`${CODE_RE.source}|^[ \\t]*%%[ \\t]*\\n[\\s\\S]*?\\n[ \\t]*%%[ \\t]*(?:\\n|$(?![\\s\\S]))|^[ \\t]*${remark}[ \\t]*\\n|${remark}`, 'gm'), (all, code) => code ?? '') : text;
+  body = outsideCode(body, (t) => t.replace(/(?:^|[ \t]+)\^(?=[a-z]*\d)(?=\d*[a-z])[a-z\d]{6}[ \t]*$/gm, ''));
 
   const idOf = (raw) => raw.trim().replace(/\s+/g, ' ').toLowerCase();
   const places = new Map();
   const PLACE_RE = /^ {0,3}\[(?!\^)([^[\]\n]+)\]:[ \t]*(<[^>\n]*>|\S+)(?:[ \t]+("[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*(?:\n|$)/gm;
+  // "as he said [1]", with the source under the text: both stay as they are, as in a printed paper
+  const cited = new Set([...body.matchAll(/(?<!\])\[(\d+)\](?![(:[])/g)].map((m) => m[1]));
   body = outsideCode(body, (t) => t.replace(PLACE_RE, (all, id, to, title) => {
     // `[Aside]: goodbye` is a line of the text
-    if (!/^<|[/#@]|\.\w/.test(to)) return all;
+    if (!/^(?:<|[a-z][a-z\d+.-]*:|www\.|[./#])|\.\w{2,5}(?:[/#?]|$)/i.test(to)) return all;
+    if (cited.has(idOf(id))) return all;
     if (!places.has(idOf(id))) places.set(idOf(id), `${to}${title ? ` "${title.slice(1, -1).replace(/"/g, '')}"` : ''}`);
     return '';
   }));
@@ -743,7 +757,7 @@ function parseMarkdownInline(rawText, footnoteDefs = null) {
       const ch = input[i];
 
       // Backslash escape
-      if (ch === '\\' && i + 1 < end && /[\\`*_{}[\]()#+\-.!~|<>&]/.test(input[i + 1])) {
+      if (ch === '\\' && i + 1 < end && /[\\`*_{}[\]()#+\-.!~|<>&=%^]/.test(input[i + 1])) {
         segments.push({ text: input[i + 1], ...flags });
         i += 2;
         continue;
@@ -792,8 +806,9 @@ function parseMarkdownInline(rawText, footnoteDefs = null) {
       if (ch === '!' && i + 1 < end && input[i + 1] === '[') {
         const embed = /^!\[\[([^[\]\n]+)\]\]/.exec(input.slice(i, Math.min(end, i + 400)));
         if (embed) {
-          const picture = PICTURE_NAME_RE.test(embed[1].split('|')[0].trim());
-          if (!picture) segments.push({ text: wikiWords(embed[1]), ...flags });
+          const [name, ...said] = embed[1].split('|');
+          const picture = PICTURE_NAME_RE.test(name.trim());
+          segments.push({ text: picture ? pictureWords(said) : wikiWords(embed[1]), ...flags });
           i += embed[0].length;
           continue;
         }
@@ -1266,9 +1281,7 @@ function matchStandaloneImage(line) {
   }
   const embed = /^ {0,3}!\[\[([^[\]|]+)(?:\|([^[\]]*))?\]\]$/.exec(s);
   if (embed && PICTURE_NAME_RE.test(embed[1].trim())) {
-    // After the bar stands how wide it is, or what it shows
-    const words = (embed[2] || '').split('|').filter((t) => !/^\s*\d+(?:x\d+)?\s*$/.test(t)).join(' ').trim();
-    return { alt: words, rawSrc: embed[1].trim(), caption: '' };
+    return { alt: pictureWords((embed[2] || '').split('|')), rawSrc: embed[1].trim(), caption: '' };
   }
   const head = /^ {0,3}!\[([^\]]*)\]\(/.exec(s);
   if (!head) return null;
@@ -1632,7 +1645,7 @@ export async function importMarkdownBuffer(archiveDir, buffer, filename = 'docum
   }
 
   const fileStem = collapseProseWhitespace(path.basename(filename || 'document.md', path.extname(filename || '.md')));
-  const fmTitle = typeof fm.title === 'string' ? collapseProseWhitespace(fm.title) : '';
+  const fmTitle = typeof fm.title === 'string' ? collapseProseWhitespace(fm.title.replace(WIKI_LINK_RE, (_, inner) => wikiWords(inner))) : '';
   const fmSubtitle = typeof fm.subtitle === 'string' ? collapseProseWhitespace(fm.subtitle) : '';
 
   const { detectedDocTitle, sections } = splitBlocksIntoChapters(items, {
