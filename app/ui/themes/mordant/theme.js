@@ -41,5 +41,8 @@ kit.registerTheme({
     ornament(el, ctx) { if (!['graph', 'library'].includes(ctx.surface)) washes(el); },
     furniture: vine,
   },
-  decorate(main, { surface, light }) { if (surface === 'human-memory') import('./margin.js').then((m) => m.margin(main, light === 'night'), () => {}); },
+  decorate(main, { surface, light }) {
+    if (surface !== 'human-memory') return; const night = light === 'night'; import('./margin.js').then((m) => m.margin(main, night), () => {});
+    if (main.querySelector('.nts.days > .nt-side')) import('./roots.js').then((m) => m.roots(main, night), () => {});
+  },
 });

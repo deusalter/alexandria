@@ -68,7 +68,7 @@ await Promise.all([
   check('with one day there is none, and nothing of it stays in another theme or place', async () => {
     const q = await open(one); await q.waitForTimeout(500); equal(await q.locator('.lg-wing canvas').count(), 0); await q.context().close();
     const p = await open(long, { light: 'night' }); await wing(p); await p.evaluate(async () => (await import('/ui/js/themes.js')).setTheme('mordant')); await p.waitForFunction(() => document.documentElement.dataset.theme === 'mordant' && document.querySelector('.fe i')); await p.waitForTimeout(300); equal(await p.locator('.lg-wing').count(), 0);
-    ok(await p.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.fe i')).height) >= 1 && getComputedStyle(document.querySelector('.fe i')).backgroundColor !== 'rgba(0, 0, 0, 0)'), 'the lines are back'); await p.evaluate(async () => (await import('/ui/js/themes.js')).setTheme('legenda')); await wing(p); equal(await p.locator('.lg-wing').count(), 1); await p.context().close();
+    ok(await p.evaluate(() => (() => { const fe = document.createElement('div'), i = document.createElement('i'); fe.className = 'fe'; fe.append(i); document.querySelector('.nt-side').append(fe); const c = getComputedStyle(i), seen = parseFloat(c.height) >= 1 && !/, 0\)|transparent/.test(c.backgroundColor); fe.remove(); return seen; })()), 'a plain line is seen again'); await p.evaluate(async () => (await import('/ui/js/themes.js')).setTheme('legenda')); await wing(p); equal(await p.locator('.lg-wing').count(), 1); await p.context().close();
   }),
 ]);
 await t.finish();
