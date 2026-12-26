@@ -63,7 +63,7 @@ try {
   page.on('pageerror', e => errors.push(e.message));
   const until = (fn, arg) => page.waitForFunction(fn, arg, { timeout: ms });
   const comes = async fn => { for (const end = Date.now() + ms; !await fn(); await page.waitForTimeout(40)) if (Date.now() > end) throw new Error('It never came: ' + fn); }; // waitForFunction takes a promise for yes
-  const main = said => until(t => document.querySelector('.lib-go .primary')?.textContent === t, said), word = name => page.locator('.lib-hand .word', { hasText: name });
+  const main = said => until(t => document.querySelector('.lib-go .primary')?.textContent === t, said).catch(async e => { throw new Error(`${said}: it says ${await page.evaluate(() => [document.querySelector('.lib-go .primary')?.textContent, 'the keyboard is at', document.activeElement?.className || document.activeElement?.tagName, 'the one in hand is', document.querySelector('.shelf [aria-selected=true]')?.getAttribute('aria-label'), location.search].join(' '))} (${e.message.split('\n')[0]})`); }), word = name => page.locator('.lib-hand .word', { hasText: name });
   const choose = async (which, item) => { await page.getByRole('button', { name: new RegExp('^' + which) }).first().click(); await page.locator('.menu-list button', { hasText: item }).click(); };
   const shelf = () => page.locator('.shelf [role=option]').evaluateAll(all => all.map(b => [b.getAttribute('aria-label').split(',')[0], b.classList.contains('offered')]));
   const open = async (theme = 'mordant') => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&nohint#library`); };
@@ -90,6 +90,8 @@ try {
     must(String(there.map(b => b[0]).sort()) === 'Harbour Light,Salt Notes,Tide Bell', 'To bring in: ' + there);
     must(there.every(b => !b[1]), 'One is left out already');
     must(String(here()) === String(before), 'Something was copied');
+    const at = () => page.evaluate(() => Boolean(document.activeElement?.closest('.shelf'))); must(await at(), 'The shelf has not the keyboard');
+    await page.evaluate(async () => (await import('/ui/js/router.js')).redraw()); must(await at(), 'Drawn again, the shelf has lost the keyboard');
   });
 
   await runner.check('what is here, and what cannot be read and why, are seen too', async () => {

@@ -2,6 +2,7 @@
 // Where the keyboard is after you have done something: with the choice you made, at the book whose details you close, in the
 // one field of a page, on the books you waited for. And what is heard of a thing whose kind the eye sees above it.
 import { EAR, listen, stillReading, twice } from './ear.mjs';
+import { ownTime } from './helpers/time.mjs';
 import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, startRealServer } from './ui-harness.mjs';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); }, equal = (a, b, what) => ok(JSON.stringify(a) === JSON.stringify(b), `${what}: ${JSON.stringify(a)}, not ${JSON.stringify(b)}`);
@@ -14,9 +15,9 @@ srv = await srv.restart();
 
 const browser = await launchBrowser({ args: EAR });
 try {
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }); await ownTime(ctx);
   await authenticateContext(ctx, srv);
-  const page = await ctx.newPage(), ear = await listen(page);
+  const page = await ctx.newPage(), ear = await listen(page, { held: true });
   page.setDefaultTimeout(process.env.CI ? 30000 : 8000);
   page.on('pageerror', (e) => errors.push(e.message));
   await page.route('**/api/import/calibre/where', (r) => r.fulfill({ json: { folder: '' } }));

@@ -238,7 +238,8 @@ export const routes = [
       const result = await moveNoteOrFolder(archiveDir, body.from, body.to, { updateLinks });
       // Discoveries and conversations about it go along. The note is in its new place by now, whatever comes of that.
       const followed = await refsFollow(archiveDir, result.moved).catch(() => []);
-      if (followed.length) await notifyArchiveChanged(archiveDir, followed).catch(() => {});
+      const told = [...followed, ...(result.updatedBeyond || []).map((f) => f.path)];
+      if (told.length) await notifyArchiveChanged(archiveDir, told).catch(() => {});
       sendJson(res, 200, { ...result, ...(followed.length ? { followed: followed.length } : {}) });
     },
   },
