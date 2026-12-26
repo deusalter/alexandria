@@ -530,8 +530,8 @@ async function askTwo(o, prompt) {
 const answerOf = s => [s.response, s.reply, s.text].map(x => (Array.isArray(x) ? x.join('\n\n') : x)).find(x => typeof x === 'string') || '';
 /** The turns of a conversation. The archive's list has the first question and answer, and what followed them; whole() has the rest. */
 const turnsOf = s => (Array.isArray(s.turns) && s.turns.length ? s.turns
-  : [{ by: 'you', text: withoutHandle(String(s.prompt || '')) }, { by: s.agent, text: answerOf(s) }, ...(s.followups || []).map(f => ({ by: f.who, text: f.text }))]
-    .map((t, i) => ({ ...t, id: 'turn-' + (i + 1), status: 'done' })));
+  : [...[{ by: 'you', text: withoutHandle(String(s.prompt || '')) }, { by: s.agent, text: answerOf(s) }, ...(s.followups || []).map(f => ({ by: f.who, text: f.text }))].slice(0, s.broke?.from), ...(s.broke?.turns || [])]
+    .map((t, i) => ({ status: 'done', ...t, id: 'turn-' + (i + 1) })));
 
 // What an answer kept of you, or forgot, stands under it for as long as that is so, in every window.
 const lookAgain = () => { if (open && open.id && !open.run) whole(open); };
@@ -669,9 +669,9 @@ const firstWords = (text, n) => lead(String(text || '').replace(/\s+/g, ' ').tri
 export function glossOf(s) {
   if (s.two) return glossOfTwo(s);
   const last = exchanges(turnsOf(s)).at(-1), t = last.answers.find(x => x.text) || last.answers[0];
-  const text = String((t && t.text) || '').trim(), short = firstWords(text, 36);
-  const el = agentGloss(t ? t.by : s.agent, { kind: '', text: short, foot: last.asked ? h('span', { class: 'mk-asked' }, last.asked.text) : null });
-  el.append(h('button', { type: 'button', class: 'gloss-toggle', onclick: () => openThread(s, el) }, text.length > short.length + 1 || turnsOf(s).length > 2 ? 'Read the rest' : 'Reply'));
+  const text = String((t && t.text) || '').trim(), short = firstWords(text, 36), off = ['stopped', 'failed'].includes(t?.status);
+  const el = agentGloss(t ? t.by : s.agent, { kind: !off ? '' : !text ? 'no answer' : t.status === 'stopped' ? 'stopped' : 'broke off', text: short, foot: last.asked ? h('span', { class: 'mk-asked' }, last.asked.text) : null });
+  el.append(h('button', { type: 'button', class: 'gloss-toggle', onclick: () => openThread(s, el) }, text.length > short.length + 1 || turnsOf(s).length > 2 ? 'Read the rest' : off ? 'Open' : 'Reply'));
   el.says = said(...turnsOf(s).flatMap(x => [x.by, x.text]));
   return el;
 }
@@ -760,6 +760,7 @@ function summaryOf(o, s) {
     followups,
     residue,
     crux: s.crux !== undefined ? s.crux : (o.crux || null),
+    broke: undefined,
   };
 }
 

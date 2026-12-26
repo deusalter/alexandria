@@ -99,7 +99,10 @@ export function changeIn(text, { words, instead }, { note = false } = {}) {
   let a = i, b = i + mine.length, put = instead.trim(); const there = text.slice(a, b), first = text.lastIndexOf('\n', a - 1) + 1, end = text.indexOf('\n', b), last = end < 0 ? text.length : end;       // the paragraphs it is about: from first to last
   if (/[‘’“”]/.test(text) && !/['"]/.test(there)) put = curled(put);
   const kept = note ? guardedNote(text) : guarded(text), free = (from, to) => !kept.some(([x, y]) => from < y && to > x);
-  if (!put) { if ((a === 0 || text[a - 1] === '\n') && text.slice(b, b + 2) === '\n\n') b += 2; else if (text.slice(a - 2, a) === '\n\n' && !text.slice(b).trim() && free(a - 2, a)) a -= 2; else if (text[b] === ' ' && (!a || /\s/.test(text[a - 1])) && free(b, b + 1)) b += 1; else if (text[a - 1] === ' ' && (b === text.length || text[b] === '\n') && free(a - 1, a)) a -= 1; }   // whole paragraphs leave no hole, and a sentence no second space
+  if (!put) {      // whole paragraphs leave no hole, a line of a list or a verse no empty one, and a sentence no second space
+    const line = a === first && b === last, top = !a || text.slice(a - 2, a) === '\n\n';
+    if (top && text.slice(b, b + 2) === '\n\n') b += 2; else if (a && top && !text.slice(b).trim() && free(a - 2, a)) a -= 2; else if (line && /^\n[^\n]/.test(text.slice(b, b + 2)) && free(b, b + 1)) b += 1; else if (line && !top && free(a - 1, a)) a -= 1; else if (text[b] === ' ' && (!a || /\s/.test(text[a - 1])) && free(b, b + 1)) b += 1; else if (text[a - 1] === ' ' && (b === text.length || text[b] === '\n') && free(a - 1, a)) a -= 1;
+  }
   const list = runs(text.slice(a, b), put); if (!list.length || flat(there) === flat(put)) return { problem: 'same' };
   if (list.some((r) => kept.some(([x, y]) => (r.from === r.to ? a + r.from > x && a + r.from < y : a + r.from < y && a + r.to > x)))) return { problem: 'held' };
   if (!note && list.some((r) => MADE_UP.test(r.insert))) return { problem: 'held' };      // no source and no footnote is made up
@@ -177,9 +180,9 @@ export const standsAs = (text, c, words) => known(c).some((k) => { const l = k.b
 /** Laid into the text by their places, which were all found in it; `to` is where each stands afterwards. Of two that cross, the second is not made. */
 export function layIn(text, list) {
   const sorted = [...list].sort((a, b) => a.at - b.at || a.words.length - b.words.length), done = [], crossed = [], ends = (c) => c.at + c.words.length;
-  // The last paragraph goes with the empty line before it, any other with the one after it, and so do sentences with their space. When both go, that gap is only one: those before the last take the one before them too, or the last leaves it.
+  // The last paragraph goes with the empty line before it, any other with the one after it, and so do the lines of a list with their break and sentences with their space. When both go, that gap is only one: those before the last take the one before them too, or the last leaves it.
   const share = (c) => {
-    const gap = c.instead ? '' : c.words.startsWith('\n\n') ? '\n\n' : c.words.startsWith(' ') ? ' ' : '', g = gap.length, goes = (d) => !d.instead && d.words.endsWith(gap); if (!gap || ends(done.at(-1)) !== c.at + g || !goes(done.at(-1))) return null;
+    const gap = c.instead ? '' : /^(?:\n\n|\n| )/.exec(c.words)?.[0] || '', g = gap.length, goes = (d) => !d.instead && d.words.endsWith(gap); if (!gap || ends(done.at(-1)) !== c.at + g || !goes(done.at(-1))) return null;
     let k = done.length - 1; while (k > 0 && ends(done[k - 1]) === done[k].at && goes(done[k - 1])) k--; const at = done[k].at - g; if (at < 0 || text.slice(at, at + g) !== gap || (k > 0 && ends(done[k - 1]) > at)) return { ...c, ...anchor(text, c.at + g, ends(c)) };
     for (; k < done.length; k++) done[k] = { ...done[k], ...anchor(text, done[k].at - g, ends(done[k]) - g) }; return c;
   };
