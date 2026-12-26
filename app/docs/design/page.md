@@ -91,6 +91,8 @@ Ask several, and the thread is laid of as many plies, each in its agent’s ink.
 
 **Against itself** is the whole novel read for what does not hold together. Each finding is a line, the gravest first, and an arc over the thread from one place to the other; what was opened and never closed is a loose end. One press leads there and opens both places, and *Mend it* and *It is meant* are the same as ever. *Nothing was found* is said only of what was read and compared to the end.
 
+**The index** is set like the one at the back of a book: under each name what the draft says of it, with the chapter; or by chapter, what happens, where and when. Two entries that do not hold together are joined by an arc in the gutter, and the exact words come on a slip over the next column. It is made of what the reading noted, so it is there when the novel has been read.
+
 **Beside it** (`Alt B`): a book, a note or another chapter open in a second leaf, for the thing being written about. A passage dragged or sent from it arrives as a quotation with its citation.
 
 **Essays** have footnotes beside their lines, citations drawn in the chosen style, and a list of works at the end that writes itself. Sources come from `scholar`.

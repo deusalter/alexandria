@@ -26,7 +26,7 @@ const even = (s) => flat(s).replace(/\s+/g, ' ').trim();
 
 // ---- what is kept ----
 const filePath = (archiveDir, ms) => safeResolve(manuscriptDir(archiveDir, ms), 'says.json');
-async function kept(archiveDir, ms) {
+export async function kept(archiveDir, ms) {
   try { const o = JSON.parse((await fs.readFile(filePath(archiveDir, ms), 'utf8')).replace(/^\uFEFF/, '')); return o?.read && typeof o.read === 'object' ? o.read : {}; } catch (e) { if (e.code === 'ENOENT') return {}; if (e instanceof SyntaxError) return null; throw e; }
 }
 /** Notes on parts of a text that is no longer there are let go of when new ones come. */
@@ -46,6 +46,8 @@ function piecesOf(sources, agents) {
   for (const { ref, title, text } of sources) { let from = 0; while (from < text.length) { let to = Math.min(text.length, from + most); if (to < text.length) { const cut = text.lastIndexOf('\n\n', to); if (cut > from + most / 3) to = cut + 2; } const s = text.slice(from, to); if (/[\p{L}\p{N}]/u.test(s)) out.push({ ref, title, text: s, key: keyOf(ref, s) }); from = to; } }
   return out;
 }
+/** Whether this text has been read as it stands, whoever read it. */
+export const isRead = (was, source) => [['claude'], ['antigravity']].some((by) => piecesOf([source], by).every((p) => was[p.key]));
 /** Who reads what: each takes as much as fits, in turn. */
 function batches(pieces, agents) { const out = []; for (const p of pieces) { const last = out.at(-1); if (last && last.size + p.text.length <= PART[last.by]) { last.list.push(p); last.size += p.text.length; } else out.push({ by: agents[out.length % agents.length], list: [p], size: p.text.length }); } return out; }
 /** Who lays them side by side, and who questions that: the first that takes a long question, and one of another family. */
@@ -104,7 +106,7 @@ function laidOut(notes, count, most) {
 }
 /** The rows without those in which words stand that are closed now. They are looked at together first. */
 const clear = (rows, shut) => (!rows.length || !shut(rows.map(line).join('\n')) ? rows : rows.length === 1 ? [] : [rows.slice(0, rows.length >> 1), rows.slice(rows.length >> 1)].flatMap((l) => clear(l, shut)));
-const over = (a, b) => a.ref === b.ref && a.at < b.at + b.words.length && b.at < a.at + a.words.length;
+export const over = (a, b) => a.ref === b.ref && a.at < b.at + b.words.length && b.at < a.at + a.words.length;
 export const alike = (x, y) => (!x.second || !y.second ? !x.second && !y.second && over(x.first, y.first) : (over(x.first, y.first) && over(x.second, y.second)) || (over(x.first, y.second) && over(x.second, y.first)));
 export function readFound(raw, notes, textOf, order) {
   const side = (s) => { if (Number.isInteger(s)) { const f = notes.find((x) => x.i === s); return f && { ref: f.ref, before: f.before, words: f.words, after: f.after, at: f.at }; } const t = s && typeof s.ref === 'string' && textOf(s.ref.replace(/^\[|\]$/g, '')), at = t && find(t, s.words); return at ? { ref: s.ref.replace(/^\[|\]$/g, ''), ...at } : null; }, out = [];

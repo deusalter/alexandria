@@ -33,7 +33,7 @@ import { watchReading } from './eye.mjs';
 import { against, asItWas, besideWords, changeIn, find, formFor, layIn, plain, readAnswer, seated, standing, standsAs, takeOut, tooMuch, turned } from './hand.mjs';
 import { closedNow } from './last-look.mjs';
 import { gathered, mostCalls, together } from './several.mjs';
-import { planReading, readAgainst } from './reading.mjs';
+import { kept as noted, planReading, readAgainst } from './reading.mjs';
 import { forAgents, gateOf, heldIn, saysToo, standsOpen } from './since.mjs';
 import { couldBe, everyNote, folderRenamed, foldersOf, inFolders, lineOf, markBeyond, namingThem, novelOf, placesIn, reachOf, renamed, threadOf } from './novel.mjs';
 
@@ -83,7 +83,7 @@ export async function planAsked(archiveDir, ms, body) {
   let p = await prepared(archiveDir, ms, body, true); const could = couldBe(p.reach, p.novel, p.about, typeof body?.near === 'string' ? body.near.slice(0, 20_000) : ''); if (body?.guess && could[0].kind === 'name' && !p.about.name) p = await prepared(archiveDir, ms, { ...body, about: could[0].about }, true);
   const { agent, agents, novel, about, reach, reads } = p, folders = foldersOf(await everyNote(archiveDir));
   const against = body?.against === true && (agents || agent) ? await planReading(archiveDir, ms, sourcesOf(reach, await textsOf(archiveDir, reach)), agents || [agent]) : null;
-  return { agent, ...(agents && { agents }), novel, about, name: reach.name, page: reach.page, reads, could, thread: reach.thread, folders, chapters: reach.chapters.map(({ n, title, open }) => ({ n, title, open })), notes: reach.notes.map(({ path, title, open }) => ({ path, title, open })), calls: against ? against.calls : agents ? mostCalls(agents) : 1, ...(against && { against }), closed: { chapters: reach.chapters.filter((c) => !c.open).map((c) => c.n), notes: reach.notes.filter((n) => !n.open).length } };
+  return { agent, ...(agents && { agents }), novel, about, name: reach.name, page: reach.page, reads, could, thread: reach.thread, folders, chapters: reach.chapters.map(({ n, title, open }) => ({ n, title, open })), notes: reach.notes.map(({ path, title, open }) => ({ path, title, open })), calls: against ? against.calls : agents ? mostCalls(agents) : 1, ...(against && { against }), index: !!Object.keys(await noted(archiveDir, ms) || {}).length, closed: { chapters: reach.chapters.filter((c) => !c.open).map((c) => c.n), notes: reach.notes.filter((n) => !n.open).length } };
 }
 
 // ---- what is said to the agent ----
@@ -93,6 +93,8 @@ async function textsOf(archiveDir, reach) {
   for (const n of reach.notes) if (n.open) { const it = await getNote(archiveDir, n.path).catch(() => null); if (typeof it?.content === 'string') texts.set(`note:${n.path}`, plain(it.content)); } return texts;
 }
 const sourcesOf = (reach, texts) => [...reach.chapters.map((c) => ({ ref: c.ref, title: `Chapter ${c.n}${c.title ? '. ' + c.title : ''}` })), ...reach.notes.map((n) => ({ ref: `note:${n.path}`, title: n.title }))].filter((s) => texts.has(s.ref)).map((s) => ({ ...s, text: forAgents(texts.get(s.ref)) }));
+/** The same, for what only counts and shows. */
+export async function openTexts(archiveDir, ms) { const reach = await reachOf(archiveDir, await novelOf(archiveDir, ms), {}); return sourcesOf(reach, await textsOf(archiveDir, reach)); }
 function within(lines, room, more) { const out = []; for (const [i, l] of lines.entries()) { room -= l.length + 1; if (room < 0) { out.push(more(lines.length - i)); break; } out.push(l); } return out; }
 /** What goes along with the request, so that it need not be fetched page by page: what you pointed at, their page and the notes that name them, and the chapters they are in, those first in which they are most, as long as there is room. `given`: what stands there whole. */
 function material(r, reach, { id, ...its }, was, room) {
