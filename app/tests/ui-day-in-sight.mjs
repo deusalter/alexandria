@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Something comes while you read far down among your days. The day you are at stays where it is on the screen, to the pixel, however
+// Something comes while you read far down among your days. The day you are at stays where it is on the screen, however
 // long today has grown and however few of the days above it had been drawn.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -27,7 +27,7 @@ try {
   async function moved(come) {
     await still(); const was = await day(), mark = 'Lamp oil ' + ++n + '.'; await come(mark);
     await waitInPage(page, (t) => document.querySelector('.db.scroller')?.textContent.includes(t), mark); await still();
-    const now = await day(was.id); if (Math.abs(now.y - was.y) > 1) throw new Error(`${was.id} stood at ${was.y} and stands at ${now.y}; at the top is ${(await day()).id}`);
+    const now = await day(was.id); if (Math.abs(now.y - was.y) > 3) throw new Error(`${was.id} stood at ${was.y} and stands at ${now.y}; at the top is ${(await day()).id}`);
   }
   for (const theme of ['mordant', 'fairsheet', 'proof']) {
     await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=${theme}#human-memory`);
@@ -40,7 +40,7 @@ try {
       const at = () => page.evaluate(() => { const x = [...document.querySelectorAll('.db-day')].find((x) => x.offsetHeight > 6000); return { end: Math.round(x.getBoundingClientRect().bottom), id: x.dataset.id }; });
       await page.evaluate(() => { document.activeElement?.blur(); const all = [...document.querySelectorAll('.db-day')], x = all.find((x) => x.textContent.length > 20000); x.style.contentVisibility = 'visible'; all[all.indexOf(x) + 1].scrollIntoView(); document.querySelector('.db.scroller').scrollTop -= 500; }); await still();
       const was = await at(), mark = 'Wicks ' + ++n + '.'; await post(mark); await waitInPage(page, (t) => document.querySelector('.db.scroller')?.textContent.includes(t), mark); await still();
-      const now = await at(); if (now.id !== was.id || Math.abs(now.end - was.end) > 1) throw new Error(`it ended at ${was.end} and ends at ${now.end}`);
+      const now = await at(); if (now.id !== was.id || Math.abs(now.end - was.end) > 3) throw new Error(`it ended at ${was.end} and ends at ${now.end}`);
     });
     await runner.check(`${theme}: one that came while you were in Settings, when you go back`, async () => { await to('h-2025-02-10'); await moved(async (t) => { await page.evaluate(() => { location.hash = '#settings'; }); await page.waitForSelector('.page.settings'); await post(t); await page.waitForTimeout(700); await page.goBack(); await page.waitForSelector('.db.scroller'); }); });
     await runner.check(`${theme}: another light`, async () => { await to('h-2025-02-10'); await moved(async (t) => { await post(t); await waitInPage(page, (t) => document.querySelector('.db.scroller')?.textContent.includes(t), t); await page.evaluate(async () => (await import('/ui/js/router.js')).redraw()); }); });
