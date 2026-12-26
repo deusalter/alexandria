@@ -3,7 +3,7 @@ import { loadArchive } from '../archive.mjs';
 import { getExclusions, loadArchiveExclusionMap, matchExclusion } from '../memory/privacy.mjs';
 import { listAllowedLinkedNotes, readAllowedLinkedNote } from '../memory/linked-notes.mjs';
 import { asGiven } from '../memory/as-given.mjs';
-import { given } from '../../ui/desk/withheld.js';
+import { given as bare } from '../../ui/desk/withheld.js';
 
 export const PASSAGE_REF_TYPES = new Set([
   'block',
@@ -355,7 +355,7 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
     const lo = state.lastOpen;
     const loLines = [];
     if (lo.manuscript?.id && !isExcluded(lo.manuscript.id, { manuscriptId: lo.manuscript.id, kind: 'manuscript' })) {
-      loLines.push(`- Last open manuscript: ${lo.manuscript.id} (${clipText(given(lo.manuscript.title) || lo.manuscript.id, 60)})`);
+      loLines.push(`- Last open manuscript: ${lo.manuscript.id} (${clipText(bare(lo.manuscript.title) || lo.manuscript.id, 60)})`);
     }
     if (lo.book?.id && !isExcluded(lo.book.id, { workId: lo.book.workId || lo.book.id, textId: lo.book.textId, kind: 'work' })) {
       loLines.push(`- Last open book: ${lo.book.id} (${clipText(lo.book.title || lo.book.id, 60)})`);
