@@ -67,3 +67,5 @@ export function forIndex(words, grows, exactly = false) {
   const all = [...new Set(said)].map((s) => `"${s}"${grows ? '*' : ''}`);
   return all.length > 1 ? `(${all.join(' OR ')})` : all[0];
 }
+/** Any one of these words, [{ s, whole }], for FTS5. */
+export const anyForm = (forms) => `(${forms.map((f) => forIndex(f.s, !f.whole)).join(' OR ')})`;
