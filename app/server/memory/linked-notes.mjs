@@ -1,3 +1,4 @@
+import { withoutPlace } from '../notes/same-name.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { bare, plain } from '../bare.mjs';
@@ -43,8 +44,7 @@ export function parseLinkedNoteRef(rawRef) {
   const trimmed = rawRef.trim();
   if (!trimmed.startsWith('note:')) return null;
   let rel = trimmed.slice('note:'.length).replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
-  const hashIdx = rel.indexOf('#');
-  if (hashIdx !== -1) rel = rel.slice(0, hashIdx);
+  rel = withoutPlace(rel);
   if (!rel) return null;
   try {
     const clean = validateRelPath(rel);

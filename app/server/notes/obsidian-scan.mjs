@@ -15,6 +15,7 @@ import {
   classifyExtension,
   notesRootDir,
 } from './index-db.mjs';
+import { cannotBeHere } from './same-name.mjs';
 import { templateFileName } from './templates.mjs';
 import { agesOf } from './vault-look.mjs';
 
@@ -29,8 +30,6 @@ export const NON_FILE_HASH_SENTINEL = '__NON_FILE__';
 
 const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
-const WINDOWS_RESERVED_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
-const ILLEGAL_OS_SEGMENT_RE = /[<>:"|?*\x00-\x1f]/;
 
 const BLOCKED_EXTS = new Set([
   '.exe', '.dll', '.so', '.dylib', '.app', '.msi', '.dmg',
@@ -374,7 +373,7 @@ function classifySkippedEntry(name, isDir, isSymlink) {
     return isDir ? 'Hidden folder' : 'Hidden file';
   }
 
-  if (ILLEGAL_OS_SEGMENT_RE.test(name) || WINDOWS_RESERVED_RE.test(name)) {
+  if (cannotBeHere(name)) {
     return 'Unsupported file or folder name';
   }
 

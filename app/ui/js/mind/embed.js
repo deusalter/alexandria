@@ -331,14 +331,17 @@ const pictureOf = (path, size) => h('span', { class: 'md-embed', 'data-kind': 'i
 
 /* A picture in the daybook is asked for when its place comes on the page: years of days are drawn at once. */
 let near = null;
+/** The picture that is meant, or nothing. `Map #2.png` has its `#` in the name. */
+export const pictureIn = ({ targetPart, filePart }) => [targetPart, filePart].map(plain).find(x => PICTURE.test(x));
 /** What a day of the daybook shows of another file: a picture itself, anything else as a link. */
 export function inDay(target, alt, link) {
   const parsed = parseEmbedTarget(target, alt);
   if (/^[a-z]+:/i.test(parsed.targetPart) || !parsed.filePart) return h('span', null, parsed.alt || parsed.targetPart);
-  if (!PICTURE.test(parsed.filePart)) return link(parsed.targetPart, parsed.alt || parsed.targetPart.split('/').pop().replace(/#\^?/, ' › '));
+  const file = pictureIn(parsed);
+  if (!file) return link(parsed.targetPart, parsed.alt || parsed.targetPart.split('/').pop().replace(/#\^?/, ' › '));
   const el = h('span', { class: 'md-embed', 'data-kind': 'image' }, parsed.alt || parsed.filePart);
   el.come = () =>
-    ask('/api/notes/resolve', { target: plain(parsed.filePart).replace(/^(\.\.?\/)+/, '') }).then(
+    ask('/api/notes/resolve', { target: file.replace(/^(\.\.?\/)+/, '') }).then(
       x => PICTURE.test(x?.resolvedPath || '') && el.replaceChildren(makePicture(x.resolvedPath, parsed)),
       () => {},
     );
@@ -365,11 +368,34 @@ const plain = s => {
 
 /** The links of a note. [[Beds]] and Beds.md#Soil are one note, however the link is written; ./Beds.md is the one in the same folder, and can be another. */
 export function linksOf(links) {
-  const found = new Map(),
-    written = t => plain(t).split('#')[0].replace(/\.md$/i, '');
-  const learn = all => (all || []).forEach(l => found.set(written(l.target), l));
+  const found = new Map();
+  const learn = all => {
+    // The words as they are written come last, so that they count more than what a % in them could mean.
+    for (const read of [plain, t => t])
+      for (const l of all || []) {
+        if (l.subpath) found.set(bare(read(`${l.target}#${l.subpath}`)), l);
+        if (l.matchedBy !== 'whole') found.set(bare(read(l.target)), l);
+      }
+  };
   learn(links);
-  return { learn, find: t => found.get(written(t)) };
+  const find = target => {
+    for (const t of [target, plain(target)])
+      for (let left = t; ; left = left.slice(0, left.lastIndexOf('#'))) {
+        const l = found.get(bare(left)); // a `#` can be part of a name: the longest that is known is the note
+        if (l) return l;
+        if (!left.includes('#')) break;
+      }
+  };
+  return { learn, find };
+}
+const bare = t => t.replace(/\.md$/i, '').replace(/\s*#\s*/g, '#').trim();
+/** That place, as it stands behind the address of a note. */
+export const spotAt = place => (place ? '?at=' + encodeURIComponent(place) : '');
+/** What a link says after the name of the note at `path`: a heading or a ^block, or nothing. */
+export function placeAfter(target, path) {
+  const name = t => bare(t.replace(/^(?:\.{0,2}\/)+/, '')).normalize('NFC').toLowerCase(), whole = '/' + name(path);
+  for (let i = target.length; i > target.indexOf('#') && i > 0; i = target.lastIndexOf('#', i - 1)) if (whole.endsWith('/' + name(target.slice(0, i)))) return target.slice(i + 1);
+  return target.split('#').slice(1).join('#');
 }
 
 /** Render a block list read-only inside an embed container. */
@@ -399,7 +425,7 @@ function renderReadOnlyMarkdown(src, { basePath, noteData, P, baseCtx, trail, sk
           'a',
           {
             class: 'wl',
-            href: toNote(resolvedPath) + (target.includes('#') ? '?at=' + encodeURIComponent(target.slice(target.indexOf('#') + 1)) : ''),
+            href: toNote(resolvedPath) + spotAt(placeAfter(target, resolvedPath)),
           },
           shown,
         );
@@ -473,16 +499,14 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
   if (!parsed.filePart && parsed.subpath && currentPath) {
     resolvedPath = currentPath;
   } else {
-    const match =
-      (embedsList || []).find(
-        x =>
-          x.raw === '![[' + rawTarget + ']]' ||
-          x.target === parsed.filePart ||
-          x.target === parsed.targetPart,
-      ) ||
-      resolveLocal(parsed.filePart || parsed.targetPart) ||
-      null;
+    const all = embedsList || [],
+      match =
+        all.find(x => x.raw === '![[' + rawTarget + ']]') ||
+        all.find(x => x.matchedBy !== 'whole' && (x.target === parsed.filePart || x.target === parsed.targetPart)) ||
+        resolveLocal(parsed.targetPart) ||
+        null;
     resolvedPath = match?.resolvedPath || null;
+    if (match?.matchedBy === 'whole') Object.assign(parsed, { filePart: parsed.targetPart, subpath: '', heading: null, blockId: null });
     known = !!match;
   }
 
@@ -500,7 +524,7 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
       parsed.alt || parsed.targetPart,
     );
     const found = x => renderEmbed(rawTarget, explicitAlt, { P, currentPath, resolveLocal: () => x, baseCtx, trail, again: true });
-    return parsed.filePart ? awaits(lost, plain(parsed.filePart), currentPath, found, now) : lost;
+    return parsed.filePart ? awaits(lost, plain(parsed.targetPart), currentPath, found, now) : lost;
   };
   if (!resolvedPath) return missing(true);
 

@@ -1,6 +1,7 @@
 /* Places and addresses: one history, one way to go somewhere.
    An address is #place/what?at=where. Every move is a real browser history entry carrying its number
    ({ ax: n }), so the app's Back is the browser's Back. */
+import { dec, enc } from './address.js';
 import { A, canOpen, chapterOf, date, defaultChapter, defaultText, firstChapterOf, isChapter, known, openChapter } from './archive.js';
 import { emit, on } from './bus.js';
 import { toast } from './pieces.js';
@@ -39,7 +40,7 @@ const PARTS = { templates: 'Templates', trash: 'Trash', marks: 'Marks', movein: 
 /** What an address in Notes is called: a day, a note or a folder by its name, or one of the pages beside them. */
 function noteName(arg) {
   const m = A.get(arg), [kind, ...rest] = arg.split('/'); if (m) return date(m.date);
-  let name = rest.at(-1) || ''; try { name = decodeURIComponent(name); } catch (e) {} // a % that stands for itself
+  const name = dec(rest.at(-1) || '');
   return ((kind === 'n' || kind === 'f' || (kind === 'templates' && rest.length)) && name.replace(/\.(md|markdown|txt|canvas)$/i, '')) || PARTS[kind] || '';
 }
 /** What an address is called: "Reader · Emma", "Notes · 3 Mar 2026". The book, never a place in it. */
@@ -228,7 +229,7 @@ export function hrefFor(id) {
     case 'discovery': return '#discovery/' + id;
     case 'summons': return x.two ? '#two/' + id : x.anchor && x.anchor.ref && x.anchor.ref !== id ? hrefFor(x.anchor.ref) : null;
     default: if (A.typeOf(String(id).split(':')[0]) === 'chapter') return hrefFor(String(id).split(':')[0]); // a paragraph of a draft
-      if (String(id).startsWith('note:')) return '#human-memory/n/' + id.slice(5).split('/').map(encodeURIComponent).join('/');
+      if (String(id).startsWith('note:')) return '#human-memory/n/' + enc(id.slice(5));
       return isChapter(id) ? '#reader/' + id : chapterOf(id) ? '#reader/' + chapterOf(id) + '?at=' + id : null;
   }
 }

@@ -519,6 +519,15 @@ export async function updatePrivacyForMove(archiveDir, fromRel, toRel, isFolder)
       changed = true;
     }
 
+    // A rule names a folder without the spaces around its name. It may be about another one as well, so it stays there too.
+    if (isFolder && fromRel !== fromRel.trim()) {
+      const was = evaluateAgentAccess(doc, fromRel, { isFolder });
+      if (was.matchedRule?.toLowerCase() === folderRef(fromRel).toLowerCase() && !was.allowed && evaluateAgentAccess({ items, allow }, toRel, { isFolder }).allowed) {
+        items.push({ ref: folderRef(toRel), kind: 'note-folder', label: toRel, added: todayIso() });
+        changed = true;
+      }
+    }
+
     if (!changed) return;
 
     // The rule goes with the note; copies a sync program made of it stay behind, and stay private.

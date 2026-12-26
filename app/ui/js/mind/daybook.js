@@ -1,12 +1,13 @@
 /* The daybook: your days, newest first, with what you wrote beside a book standing on the day you wrote it.
    Today is always open. An older day opens for writing where you press it, on the words exactly as its file has them. */
+import { enc } from '../address.js';
 import { A, AGENTS, agentName, api, putWords, refresh } from '../archive.js';
 import { emit, on } from '../bus.js';
 import { h } from '../dom.js';
 import { noteActions } from '../notes.js';
 import { nothing, toast } from '../pieces.js';
 import { go, hrefFor, redraw } from '../router.js';
-import { inDay } from './embed.js';
+import { inDay, placeAfter, spotAt } from './embed.js';
 import { keeps, patience } from './keeping.js';
 import { counted, finder, light } from './marks.js';
 import { wroteIn } from './folders.js';
@@ -390,9 +391,8 @@ export const toDay = m => '#human-memory/' + m.id;
 /** Opens the note a day links to. */
 async function follow(target) {
   const at = await api('GET', '/api/notes/resolve?' + new URLSearchParams({ target })).catch(() => null),
-    day = dayAt(target),
-    place = target.split('#').slice(1).join('#');
-  if (at && at.resolvedPath) go('#human-memory/n/' + at.resolvedPath.split('/').map(encodeURIComponent).join('/') + (place ? '?at=' + encodeURIComponent(place) : ''));
+    day = dayAt(target);
+  if (at && at.resolvedPath) go('#human-memory/n/' + enc(at.resolvedPath) + spotAt(placeAfter(target, at.resolvedPath)));
   else if (at?.chapter) go('#studio/' + at.chapter.id);
   else if (day) go(toDay(day));
   else toast(`There is no note called ${target.split('#')[0]}.`);

@@ -1,4 +1,5 @@
 /* Your folders: one at a time, like a page of contents, with what you look for in place of it. */
+import { enc } from '../address.js';
 import { A, api } from '../archive.js';
 import { emit, on } from '../bus.js';
 import { keyed } from '../commands.js';
@@ -21,7 +22,7 @@ import { castMoved, castOf, choose, plates } from './cast.js';
 import { besides } from './prints.js';
 
 export const HOME = '#human-memory';
-export const enc = p => p.split('/').map(encodeURIComponent).join('/');
+export { enc };
 export const toFolder = p => (p ? `${HOME}/f/${enc(p)}` : HOME),
   toNote = p => `${HOME}/n/${enc(p)}`;
 export const ask = (path, args) => api('GET', path + '?' + new URLSearchParams(args)),

@@ -1,3 +1,4 @@
+import { withoutPlace } from '../notes/same-name.mjs';
 import crypto from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
@@ -1039,11 +1040,14 @@ function isAfter(when, since) {
  * now, a reference means that; but one that was kept from before (`{ kept: true, at }`) means the private one.
  */
 function matchFormer(ref, archiveMap, { kept = false, at = null } = {}) {
-  const [, kind, rel] = /^(note|note-folder):([^#]+)/i.exec(ref || '') || [];
+  const [, kind, rel] = /^(note|note-folder):(.+)/is.exec(ref || '') || [];
   if (!rel || !archiveMap?.former?.size) return null;
-  const parts = rel.toLowerCase().split('/');
-  const ways = [`${kind.toLowerCase()}:${parts.join('/')}`, ...(kind === 'note' ? [`note:${parts.join('/')}.md`] : [])];
-  for (let i = parts.length - 1; i > 0; i--) ways.push(`note-folder:${parts.slice(0, i).join('/')}`);
+  const ways = [];
+  for (const its of new Set([rel, withoutPlace(rel), rel.split('#')[0]])) { // a `#` is part of a name, or begins a place in the note
+    const parts = its.toLowerCase().split('/');
+    ways.push(`${kind.toLowerCase()}:${parts.join('/')}`, ...(kind === 'note' ? [`note:${parts.join('/')}.md`] : []));
+    for (let i = parts.length - 1; i > 0; i--) ways.push(`note-folder:${parts.slice(0, i).join('/')}`);
+  }
   const means = (its) => its && (!its.here || (kept && !isAfter(at, its.at)));
   return ways.some((way) => means(archiveMap.former.get(way))) ? { ref, kind: kind === 'note' ? 'linked-note' : 'note-folder', label: '', former: true } : null;
 }

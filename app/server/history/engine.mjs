@@ -113,6 +113,16 @@ function rawPosix(relPath) {
   return String(relPath || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
 }
 
+/** Where the file of this page is. History writes é as one sign; a Mac and some sync programs write it as two in the name of a file. */
+async function onDisk(base, relPath) {
+  let at = base;
+  for (const part of relPath.split('/')) {
+    const next = safeResolve(at, part);
+    at = (await safeStat(next)) ? next : path.join(at, (await safeReadDir(at)).find((e) => e.name.normalize('NFC') === part)?.name || part);
+  }
+  return safeResolve(base, path.relative(base, at));
+}
+
 function hasPathTraversal(relPath) {
   return String(relPath || '')
     .replace(/\\/g, '/')
@@ -1872,7 +1882,7 @@ export async function getHistoryDayFile(archiveDir, snapshotId, rawRelPath) {
     throw httpError(415, 'That historical file is binary and cannot be shown as text.');
   }
 
-  const currentAbs = safeResolve(base, ...relPath.split('/'));
+  const currentAbs = await onDisk(base, relPath);
   const currentSt = await safeStat(currentAbs);
   const currentBuf = await safeReadBuf(currentAbs);
   const currentText = currentBuf ? tryDecodeUtf8(currentBuf) : null;
@@ -2166,7 +2176,7 @@ async function listManuscriptChapterVersions(archiveDir, ch) {
 export async function listPageHistory(archiveDir, { relPath = null, ref = null } = {}) {
   const base = path.resolve(archiveDir);
   const resolvedPath = await resolveRefToArchivePath(base, { relPath, ref });
-  const currentAbs = safeResolve(base, ...resolvedPath.split('/'));
+  const currentAbs = await onDisk(base, resolvedPath);
   const currentBuf = await safeReadBuf(currentAbs);
   const currentText = currentBuf ? tryDecodeUtf8(currentBuf) : null;
   const currentSha = currentBuf ? sha256Buf(currentBuf) : null;
@@ -2320,7 +2330,7 @@ export async function getPageVersionDetail(archiveDir, { relPath = null, ref = n
     throw httpError(415, 'That version is binary and cannot be shown as text.');
   }
 
-  const currentAbs = safeResolve(base, ...resolvedPath.split('/'));
+  const currentAbs = await onDisk(base, resolvedPath);
   const currentSt = await safeStat(currentAbs);
   const currentBuf = await safeReadBuf(currentAbs);
   const currentText = currentBuf ? tryDecodeUtf8(currentBuf) : null;
@@ -2503,7 +2513,7 @@ async function restorePageVersionUnlocked(
 
   const resolvedPath = await resolveRefToArchivePath(base, { relPath, ref });
   const loaded = await loadPageVersionBytes(base, resolvedPath, versionId);
-  const targetAbs = safeResolve(base, ...resolvedPath.split('/'));
+  const targetAbs = await onDisk(base, resolvedPath);
   const currentBuf = await safeReadBuf(targetAbs);
   const currentRev = currentBuf ? contentRevision(currentBuf) : null;
 

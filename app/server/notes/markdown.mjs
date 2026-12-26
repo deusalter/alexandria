@@ -1815,7 +1815,7 @@ export function rewriteLinksInMarkdown(content, rewriter) {
       });
     } else if (link.kind === 'markdown' || link.kind === 'md-embed' || link.kind === 'md-refdef') {
       // Encode spaces, parens, and special chars if not wrapped in `<...>`
-      let encodedPath = result.target;
+      let encodedPath = result.target.replace(/[%#?<>:]/g, encodeURIComponent); // these would end it, or be read as another sign
       if (!link.angled) {
         encodedPath = result.target
           .split('/')
