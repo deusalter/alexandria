@@ -95,6 +95,9 @@ try {
     await until(() => read(notes, made).includes('the tide') && read(notes, made).includes('## Heard'), 'the words are not in the file');
     // The page takes the note's address when the save has answered. The next check goes to /new, where it still is until then.
     await page.waitForFunction(() => location.hash.startsWith('#human-memory/n/'));
+    // Left without a name it takes its first line for one. A page loaded anew before that is done would leave it Untitled, for the checks below too.
+    await page.evaluate(() => { location.hash = '#human-memory/templates'; });
+    await until(() => list(notes).includes('the tide.md') && !list(notes).includes(made), 'it has no name from its first line: ' + list(notes));
   });
 
   await runner.check('the links of a template lead on from the folder of the new note, before you write', async () => {

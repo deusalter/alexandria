@@ -34,6 +34,7 @@ import { createPace } from './pace.js';
 
 export const FAST = 60;
 const DEFAULT_CALM_SEC = 20;
+const SAYS_MS = 2000; // so often the app is told that the picture moves, while it does
 const SETTLES_MS = 160; // after the camera stops, before the picture is drawn finely again
 
 function parseCalmSeconds() {
@@ -92,6 +93,7 @@ export function createRest(opts = {}) {
   let inTick = false;
   let lastNow = 0;
   let needDraw = false;
+  let saidAt = -Infinity;
   let seen = []; // waiting for the next picture to be drawn
   let lastWakeAt = performance.now();
   let windRaw = (!reduced && calmSec > 0) ? 1 : 0;
@@ -222,6 +224,10 @@ export function createRest(opts = {}) {
     const wantDecor = decorOn && (stayAwake || inCalmWindow || windRaw > 0);
     if (wantBusy || wantDecor || needDraw || grain !== 1 || seen.length) {
       schedule();
+      if (now - saidAt >= SAYS_MS && window.parent !== window) {
+        saidAt = now;
+        window.parent.postMessage({ type: 'graph.moving' }, '*');
+      }
     } else {
       lastNow = 0;
     }
