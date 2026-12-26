@@ -21,11 +21,11 @@ import { bringChapterBack } from '../manuscripts/draft.mjs';
 import { createVersionSnapshot, listVersions as listManuscriptVersions, loadVersionFull } from '../manuscripts/versions.mjs';
 import { asPutBack, chapterFilesOf, isManuscriptId, manuscriptMetaPath, numberInName, stemBesideChapter, withManuscriptLock } from '../manuscripts/paths.mjs';
 import { copiesInOrder, daysOfCopies, draftsFromObsidian, namesWithoutNumber, printOf } from './first-days.mjs';
-import { livesOf } from './lives.mjs';
-import { forgetRenames, isNote, leftSince, readLines, wasRenamed } from './renamed.mjs';
+import { livesOf, nameThen } from './lives.mjs';
+import { forgetRenames, isNote, leftSince, readLines, under, wasRenamed } from './renamed.mjs';
 import { renamedOutside } from '../notes/renamed-outside.mjs';
 import { enqueueArchiveOp } from '../notes/index-db.mjs';
-import { bringingBack } from '../sync/removed.mjs';
+import { bringingBack, forgettableMarks } from '../sync/removed.mjs';
 import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
 import { wentTo } from '../written-over.mjs';
 
@@ -270,7 +270,16 @@ async function readLives(archiveDir, days) {
 }
 /** Of a note that always had this name, which no other one had, the name alone says enough. */
 const namesIn = ({ names, lines, restored }) => ({ lines, restored, ...(names.length === 1 && !names[0].since && names[0].until === null && !names[0].shared ? {} : { names }) });
-const nameThen = (names, at) => names.find((n) => String(at) > n.since && (n.until === null || String(at) <= n.until))?.name ?? null;
+
+/** Map(path -> names, each with its time) for those of the notes `rels` that a rename, or a name another one left, has to do with. */
+export async function namesOverTime(archiveDir, rels, manifests = null) {
+  const out = new Map(), base = path.resolve(archiveDir), lines = await readLines(base);
+  const told = [...rels].filter((rel) => isNote(rel) && lines.some((l) => under(rel, l.from) !== null || under(rel, l.to) !== null));
+  if (!told.length) return out;
+  const lives = await livesIn(base, manifests || (await readAllSnapshotManifests(base)));
+  for (const rel of told) out.set(rel, (await lives.of(rel)).names);
+  return out;
+}
 
 /**
  * The page that is asked for: `{ path, page, on }`. on: the id of a day, when it is the note that had this name on that day,
@@ -1372,7 +1381,8 @@ export async function captureArchiveSnapshotUnlocked(
 
 /** Every file of a new copy says since when it is there, so that thinning out the older copies loses no day. */
 async function noteFirstDays(archiveDir, files, manifests, day, name) {
-  const days = daysOfCopies(await draftsFromObsidian(archiveDir));
+  const names = await namesOverTime(archiveDir, files.map((f) => normalizePosix(f.path)), manifests);
+  const days = daysOfCopies(await draftsFromObsidian(archiveDir), names);
   const copies = new Map([...manifests.map((m) => [m._fileName, m]), ...manifests._unreadable.map((name) => [name, null])]);
   for await (const [name, rec] of copiesInOrder([...copies.keys()], (name) => copies.get(name))) days.copy(name, rec);
   const former = await namesWithoutNumber(archiveDir, new Set(files.map((f) => normalizePosix(f.path))));
@@ -1663,7 +1673,7 @@ export async function forgetHistoryPaths(archiveDir, { relPath = null, ref = nul
       for (const { name, since, until } of page.names || []) {
         if (copies.shared.has(pageKey(name))) parts.push({ page: pagePrint(name), after: since, until: until ?? at });
       }
-      trashed.push(...(await listForgettableTrashCopies(base, t, copies, manifests)));
+      trashed.push(...(await listForgettableTrashCopies(base, t, copies, manifests)), ...(await forgettableMarks(base, t)));
     }
 
     let updatedSnapshots = 0;
