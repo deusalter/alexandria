@@ -1577,11 +1577,12 @@ export async function importSingleSource(
 
     // The file it brings is a book of your Library that you have cited already, under the same name: it is that source, under
     // the key your drafts use, and is given what it lacks. Nothing that stands there is changed but how a name is parted
-    // ("Echeverría Ruiz, Marta") and what kind of work it is; and where the two say different things they stay two.
+    // ("Echeverría Ruiz, Marta") and what kind of work it is, as long as you have not set them yourself; and where the two say different things they stay two.
     if (!matchedExisting && book) {
       const [cited, ...others] = await listSources(archiveDir, { workId: book });
       if (cited && !others.length && !cited['citation-key'] && !cited['x-alexandria']?.importedFrom && agree(cited, normalized)) {
-        const emptied = new Set(cited['x-alexandria']?.emptied || []), given = ['type', 'author', ...STRING_FIELDS, ...NAME_FIELDS, ...DATE_FIELDS].filter((k) => normalized[k] != null && !emptied.has(k) && (k === 'type' || k === 'author' || cited[k] == null || cited[k].length === 0));
+        const asBook = (await sourceFromWork(archiveDir, book, { save: false })).source, untouched = (k) => JSON.stringify(cited[k]) === JSON.stringify(asBook[k]);
+        const emptied = new Set(cited['x-alexandria']?.emptied || []), given = ['type', 'author', ...STRING_FIELDS, ...NAME_FIELDS, ...DATE_FIELDS].filter((k) => normalized[k] != null && !emptied.has(k) && (cited[k] == null || cited[k].length === 0 || ((k === 'type' || k === 'author') && untouched(k))));
         const saved = normalizeSource({ ...Object.fromEntries(given.map((k) => [k, normalized[k]])), ...(hasExplicitId && rawKey !== cited.id ? { 'citation-key': rawKey } : {}), 'x-alexandria': { ...cited['x-alexandria'], importedFrom: input?.['x-alexandria']?.importedFrom } }, { existingId: cited.id, existing: cited });
         await atomicWriteJson(sourceFilePath(archiveDir, saved.id), saved);
         const newGen = bumpArchiveGeneration(archiveDir);
