@@ -5,7 +5,7 @@ import { history, historyField, redo, undo } from '../vendor/codemirror/commands
 import { copied, fresh, indexAt, manuscript, named, propsEnd, section, sectionOf, sections, structural } from './text.js';
 import { markdownOf } from '../js/from-html.js';
 import { beginIn } from './blank.js';
-import { beginning, ending, renamed, standing } from './caret.js';
+import { beginning, below, ending, renamed, standing } from './caret.js';
 import { citesOf, follow, leaving } from './carry.js';
 import { setting } from './setting.js';
 import { htmlOf, OURS } from './to-html.js';
@@ -100,7 +100,7 @@ function dressed(view, left, cites) {
 export function makeEditor(o) {
   const quotes = new Compartment(); let left = null;
   const make = (was) => EditorState.create({ doc: o.doc, selection: was?.selection && EditorSelection.fromJSON(was.selection), extensions: [
-    stray, standing, renamed, follow, manuscript, o.newN ? fresh.of(o.newN) : [], history({ newGroupDelay: 700, minDepth: STEPS }), was ? historyField.init((st) => historyField.spec.fromJSON(was.history, st)) : [], keys, presses, pasted, quotes.of(curl.of(o.curl ?? true)), setting(o),
+    stray, standing, renamed, follow, below, manuscript, o.newN ? fresh.of(o.newN) : [], history({ newGroupDelay: 700, minDepth: STEPS }), was ? historyField.init((st) => historyField.spec.fromJSON(was.history, st)) : [], keys, presses, pasted, quotes.of(curl.of(o.curl ?? true)), setting(o),
     EditorView.lineWrapping, EditorView.perLineTextDirection.of(true), EditorView.contentAttributes.of({ class: 'ed', spellcheck: 'true', autocorrect: 'off', autocapitalize: 'off', 'aria-label': 'The manuscript', ...(o.lang ? { lang: o.lang } : {}) }),
     EditorView.clipboardOutputFilter.of((text, state) => { left = { text, state }; return leaving(text, state); }), EditorView.updateListener.of((u) => o.onChange?.(u)), o.extensions || [],
   ] });

@@ -1,7 +1,8 @@
 // How the words of a manuscript look while they are written: set as they will print. Paragraphs are parted by an empty
-// line in the text and by an indent on the page; the signs behind italics and the rest show only where the caret is.
-import { Facet, RangeSet, RangeSetBuilder, RangeValue } from '../vendor/codemirror/state.js';
-import { Decoration, EditorView, ViewPlugin, WidgetType } from '../vendor/codemirror/view.js';
+// line in the text and by an indent on the page; the signs behind italics and the rest show only where the caret is. So do
+// the brackets of a link, the sign of a callout and the properties above a chapter. Only the drawing: the text stays.
+import { Facet, RangeSet, RangeSetBuilder, RangeValue, StateEffect, Transaction } from '../vendor/codemirror/state.js';
+import { Decoration, EditorView, keymap, ViewPlugin, WidgetType } from '../vendor/codemirror/view.js';
 import { directionOf, EAST, languageOf } from '../js/script.js';
 import { again, places, indexAt, onset, propsEnd, section } from './text.js';
 import { captioned, pictureIn } from './picture.js';
@@ -24,10 +25,13 @@ export function lines(state, from, to, own = state.selection.main.empty ? state.
   let run = 0, prev = null;                          // empty lines since the last full one; the last line that shows
   const propsAt = (pos) => propsEnd(state, section(state, indexAt(state, pos))); let props = propsAt(line.from);
   const more = (n) => { for (let l; n <= doc.lines && !isOpening(l = doc.line(n)); n++) if (l.text.trim() && !DEF.test(l.text)) return true; return false; };   // words after this, in the same chapter
+  // What comes after the properties: '' for words, 'empty' lines, 'notes' that stand in the margin, or 'none' at all.
+  let after = ''; const rest = (n) => { let found = 'none'; for (let l; n <= doc.lines && !isOpening(l = doc.line(n)); n++) if (DEF.test(l.text)) return more(n) ? '' : 'notes'; else if (l.text.trim()) return ''; else found = 'empty'; return found; };
   for (;; line = doc.line(line.number + 1)) {
     const e = isOpening(line), t = line.text; let kind, hidden = false, extra = {};
-    if (e) { kind = e.kind === 'part' ? 'part' : 'opening'; extra = { e }; run = 0; named = twice(line); props = propsAt(line.from); }
-    else if (line.from <= props) { kind = 'props'; run = 0; }
+    if (e) { kind = e.kind === 'part' ? 'part' : 'opening'; extra = { e }; run = 0; named = twice(line); props = propsAt(line.from); after = ''; }
+    else if (props && line.from <= props) { kind = 'props'; run = 0; after = line.to === props ? rest(line.number + 1) : ''; if (after === 'none' || after === 'notes') extra = { lone: true }; }   // lone: no line for words comes after it, so they begin at its end
+    else if (after === 'empty' && !(own >= line.from && own <= line.to)) { const last = line.number === doc.lines || isOpening(doc.line(line.number + 1)); kind = last ? 'blank' : 'gap'; hidden = !last; run = 0; }   // of the empty lines below them one is there to write in
     else if (line.from === named && !(own >= line.from && own <= line.to)) { kind = 'again'; hidden = true; run = 0; under = onset(state, section(state, indexAt(state, line.from))); }
     else if (line.from < under && !t.trim()) { kind = 'gap'; hidden = true; }   // the empty lines after it, however many: nothing is written there
     else if (line.from === under && !t.trim()) { kind = 'blank'; run = 0; }   // but here, when the chapter has no words
@@ -80,18 +84,50 @@ export function directions(state, all) {
 export const directionAt = (state, pos) => directions(state, lines(state, pos, pos)).findLast((x) => !x.hidden)?.dir || 'ltr';
 
 // ---- what stands inside a line ----
-// em, strong: { from, to, a, b } with the signs a long before and b after; note, ref, cite: whole pieces.
-const INLINE = /(?<note><!--[\s\S]*?-->)|(?<ref>\[\^[^\]\s]+\])|(?<cite>\[(?:[^\[\]]*?\s)?-?@[^\[\]]+\])|(?<esc>\\[*_\\[\]<>#])|(?<star>\*{1,3})(?=[^\s*])(?<inner>(?:\\.|[^\\])+?)(?<=[^\s\\])\k<star>(?!\*)|(?<![\p{L}\p{N}_])_(?=[^\s_])(?<under>[^_]+?)(?<=\S)_(?![\p{L}\p{N}_])/gu;
+// em, strong, link: { from, to, a, b } with the signs a long before and b after; note, ref, cite: whole pieces.
+const INLINE = /(?<note><!--[\s\S]*?-->)|(?<wiki>(?<![!\\])\[\[[^\[\]\n]+\]\])|(?<md>(?<![!\\])\[(?!\^)(?<words>[^\[\]\n]+)\]\((?<url>(?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"\n]*")?\))|(?<ref>\[\^[^\]\s]+\])|(?<cite>\[(?:[^\[\]]*?\s)?-?@[^\[\]]+\])|(?<esc>\\[*_\\[\]<>#])|(?<star>\*{1,3})(?=[^\s*])(?<inner>(?:\\.|[^\\])+?)(?<=[^\s\\])\k<star>(?!\*)|(?<![\p{L}\p{N}_])_(?=[^\s_])(?<under>[^_]+?)(?<=\S)_(?![\p{L}\p{N}_])/gu;
 export function pieces(text, base = 0, out = []) {
   for (const m of text.matchAll(INLINE)) {
     const g = m.groups, from = base + m.index, to = from + m[0].length;
     if (g.note) out.push({ kind: 'note', from, to, text: g.note.slice(4, -3).trim() });
+    else if (g.wiki || g.md) { const l = linked(g); if (l) { out.push({ kind: 'link', from, to, a: l.a, b: l.b, target: l.target }); pieces(m[0].slice(l.a, -l.b), from + l.a, out); } }
     else if (g.ref) out.push({ kind: 'ref', from, to, id: g.ref.slice(2, -1) });
     else if (g.cite) out.push({ kind: 'cite', from, to, text: g.cite });
     else if (g.esc) out.push({ kind: 'esc', from, to });
     else { const n = g.star ? g.star.length : 1, inner = g.star ? g.inner : g.under; out.push({ kind: n === 1 ? 'em' : n === 2 ? 'strong' : 'both', from, to, a: n, b: n }); pieces(inner, from + n, out); }
   }
   return out;
+}
+// Of [[target|words]] the words are read, of [[Folder/Note]] the name, of [words](address) the words. a and b: what stands
+// before and after them. Nothing to read between them is no link: it stays as written.
+function linked(g) {
+  if (g.md) return g.words.trim() ? { a: 1, b: g.md.length - 1 - g.words.length, target: g.url } : null;
+  const inner = g.wiki.slice(2, -2), bar = inner.indexOf('|');
+  if (bar >= 0) return inner.slice(0, bar).trim() && inner.slice(bar + 1).trim() ? { a: bar + 3, b: 2, target: inner.slice(0, bar).replace(/\\$/, '') } : null;
+  const folder = inner.split('#')[0].lastIndexOf('/') + 1, block = /#\^[\w-]+$/.exec(inner)?.[0].length || 0, a = inner[0] === '#' ? (inner[1] === '^' ? 2 : 1) : folder, b = block && block < inner.length ? block : 0;
+  return inner.slice(a, inner.length - b).trim() ? { a: 2 + a, b: 2 + b, target: inner } : null;
+}
+// "> [!note] Before revising" begins a callout, which goes on as long as the quotation does.
+export const CALL = /^>[ \t]?\[!([\w-]+)\][+-]?[ \t]*/;
+function calloutAt(doc, n) {
+  let head = n, end = n; const quoted = (k) => /^>/.test(doc.line(k).text);
+  while (head > 1 && n - head < 200 && !CALL.test(doc.line(head).text) && quoted(head - 1)) head--;
+  if (!CALL.test(doc.line(head).text)) return null;
+  while (end < doc.lines && end - head < 400 && quoted(end + 1) && !CALL.test(doc.line(end + 1).text)) end++;
+  return { head, end, from: doc.line(head).from, to: doc.line(end).to };
+}
+// What the properties of a chapter say that is worth a line: "revised · Ilse Varnham".
+const WORTH = ['status', 'pov', 'point of view', 'point-of-view', 'location', 'place', 'setting', 'date', 'when', 'summary', 'synopsis'];
+export function summaryOf(text) {
+  const found = new Map(); let key = null;
+  const bare = (v) => v.trim().replace(/^(["'])([\s\S]*)\1$/, '$2').replace(/\[\[(?:[^\[\]|]*\|)?([^\[\]|]+)\]\]/g, (m, w) => w.slice(w.split('#')[0].lastIndexOf('/') + 1)).trim();
+  const take = (v) => { const t = bare(v); if (t && !/^[|>~]|^null$/.test(t)) found.set(key, [...(found.get(key) || []), t]); };
+  for (const line of text.split('\n')) {
+    const m = /^([A-Za-z_][\w -]{0,40}):(.*)$/.exec(line), item = /^\s*- (.*)$/.exec(line);
+    if (m) { key = m[1].trim().toLowerCase(); const v = m[2].trim(); if (/^\[(?!\[)[\s\S]*\]$/.test(v)) v.slice(1, -1).split(',').forEach(take); else take(v); } else if (item && key) take(item[1]);
+  }
+  const all = WORTH.flatMap((k) => found.has(k) ? [found.get(k).join(', ')] : []).join(' · ');
+  return all.length > 90 ? all.slice(0, 89).trimEnd() + '…' : all;
 }
 export const LEAD = { h: /^#{1,3}\s+/, q: /^>\s?/, li: LI };
 // What of a line the page does not show, as [from, to]: the signs of italics, of a quotation, a heading, a dash, the stroke
@@ -111,7 +147,7 @@ export const shownName = (title) => shown(title, unseen(title, true)).trim();
 const RULED = /^\s*\|?\s*:?-{3,}[\s|:-]*$/;
 export const unnoted = (t) => t.replace(/^\[\^[^\]\s]+\]:.*(?:\n(?:[ \t]*\n)*(?: {4}|\t).*)*/gm, '');
 export const spoken = (text) => unnoted(captioned(text.replace(/<!--[\s\S]*?(?:-->|$)/g, ''))).split('\n').map((l, i, all) => {
-  if (RULED.test(l)) return ''; const row = /^\s*\|/.test(l) || (l.includes('|') && all.some((x, k) => x.includes('|') && RULED.test(x) && (k === i + 1 || (k < i && all.slice(k, i).every((y) => y.includes('|')))))), t = l.replace(/^\s*(?:(?:#{1,3}|[-*+])\s+|>\s?)+/, ''), cited = pieces(t, 0).filter((p) => p.kind === 'cite').map((p) => [p.from, p.to]);
+  l = l.replace(CALL, ''); if (RULED.test(l)) return ''; const row = /^\s*\|/.test(l) || (l.includes('|') && all.some((x, k) => x.includes('|') && RULED.test(x) && (k === i + 1 || (k < i && all.slice(k, i).every((y) => y.includes('|')))))), t = l.replace(/^\s*(?:(?:#{1,3}|[-*+])\s+|>\s?)+/, ''), cited = pieces(t, 0).filter((p) => p.kind === 'cite').map((p) => [p.from, p.to]);
   const out = shown(t, [...unseen(t, true), ...cited].sort((x, y) => x[0] - y[0])).replace(/!?\[([^\]]*)\]\([^()\s]*\)/g, '$1'); return row ? out.replace(/\|/g, ' ') : out;
 }).join(' ').replace(/\s+/g, ' ').trim();
 
@@ -150,14 +186,21 @@ export function holds(text, begin, signs) {
 export const signs = Facet.define();
 class Whole extends RangeValue {} const WHOLE = new Whole();
 
+// The link at a place in the text, or null.
+export function linkAt(state, pos) { const l = state.doc.lineAt(pos); return pieces(l.text, l.from).find((p) => p.kind === 'link' && p.from <= pos && p.to >= pos) || null; }
+const redraw = StateEffect.define();
+
 // o: { label(index, state) what stands over a chapter's name, unnamed(index, state) what stands there while it has none, titled(index, state, here) the title of the whole when that stands there; here: the caret is in it, cite(text, state), refs(id, from, state),
-// picture(name, view) the picture itself, still: it is only read, so no sign ever shows }
+// picture(name, view) the picture itself, follow(target) opens what a link names, still: it is only read, so no sign ever shows }
 export function setting(o = {}) {
-  const draw = (view) => {
-    const st = view.state, sel = st.selection, deco = [], held = [], atoms = new RangeSetBuilder(), touch = o.still ? () => false : (a, b) => sel.ranges.some((r) => r.from <= b && r.to >= a);
+  // sel: the selection the signs show for. live: whether a caret counts. It does once you put it somewhere yourself; where
+  // the app has put it (a chapter you have just opened) the page reads as prose. Chosen words always count.
+  const draw = (view, sel, live) => {
+    const st = view.state, deco = [], held = [], atoms = new RangeSetBuilder(), over = (at, all) => o.still ? () => false : (a, b) => at.ranges.some((r) => (all || !r.empty) && r.from <= b && r.to >= a), touch = over(st.selection, true), placed = over(sel, live);   // placed: what only a caret you put there opens, and not while the button is down
     const near = view.visibleRanges, from = near[0]?.from ?? 0, to = near.at(-1)?.to ?? 0, all = directions(st, lines(st, from, to)), others = st.facet(signs).flatMap((f) => f(st));
     let hang = [];                                   // how far in the last item stands: its class, and the room for its number
     let start = -1;                                  // the end of the last line that shows, while hidden ones follow it
+    let fold = null, call = null;                    // the properties of the chapter we are in, the callout we are in
     for (const x of all) {
       const { line, kind } = x, cls = ['ed-' + kind], attributes = {};
       if (kind === 'p' && ['p', 'line', 'picture'].includes(x.prev)) cls.push('ind');
@@ -169,6 +212,13 @@ export function setting(o = {}) {
         atoms.add(start >= 0 ? start : Math.max(0, line.from - 1), name, WHOLE); deco.push(HIDE.range(line.from, name));
       } else if (start >= 0 && !x.hidden) atoms.add(start, line.from, WHOLE);
       const pic = o.picture && x.p; if (pic && touch(line.from, line.to)) cls.push('ed-at', ...(pic.caption ? [] : ['uncaptioned']));
+      if (kind === 'props') {
+        if (!fold || line.from > fold.end) { const s = section(st, indexAt(st, line.from)), end = propsEnd(st, s), open = placed(s.body, all.some((y) => y.lone && y.line.to === end) ? end - 1 : end); fold = { body: s.body, end, open, says: open ? '' : summaryOf(st.sliceDoc(s.body, end)) }; }
+        if (!fold.open && x.lone) { cls[0] = 'ed-p'; deco.push(HIDE.range(line.from, line.to)); atoms.add(line.from, line.to, WHOLE); }   // an empty line, as in any chapter without words
+        else if (!fold.open) { if (line.from === fold.body && fold.says) { cls.push('ed-fold'); deco.push(Decoration.replace({ widget: new Sign('ed-says', fold.says) }).range(line.from, line.to)); } else { cls.push('ed-hidden'); attributes['aria-hidden'] = 'true'; } }
+      }
+      let remark = null;                             // a callout, and whether this is its first line
+      if (kind === 'q') { if (!call || line.number > call.end || line.number < call.head) call = calloutAt(st.doc, line.number); if (call) { remark = call; cls.push('ed-callout'); if (line.number === call.head) cls.push('ed-callout-head'); } } else call = null;
       if (x.hidden) { if (start < 0 && line.from > 0) start = line.from - 1; cls.push('ed-hidden'); } else start = -1;
       attributes.class = cls.join(' '); if (x.dir) attributes.dir = x.dir; if (x.lang) attributes.lang = x.lang; deco.push(Decoration.line({ attributes }).range(line.from));
       // The editor takes one short line of bare text for the measure of all it has not drawn yet. Stars, and a line with room
@@ -176,10 +226,12 @@ export function setting(o = {}) {
       if (!x.hidden && line.length && (kind === 'break' || (kind === 'p' && cls.includes('apart')))) deco.push(TALL.range(line.from, line.to));
       if (x.hidden || kind === 'blank' || kind === 'break' || kind === 'props') continue;   // properties are shown as written
       if (pic) { deco.push(Decoration.replace({ widget: new Picture(pic.name, o.picture) }).range(line.from, line.from + pic.a), HIDE.range(line.from + pic.b, line.to)); atoms.add(line.from, line.from + pic.a, WHOLE); start = line.from + pic.b; }
-      const lead = LEAD[kind]?.exec(line.text)?.[0].length || 0, off = x.e?.len || pic?.a || 0;
+      const lead = LEAD[kind]?.exec(line.text)?.[0].length || 0;
+      const called = remark && line.number === remark.head ? CALL.exec(line.text)[0].length : 0, off = x.e?.len || pic?.a || (called ? called - lead : 0);
+      if (called > lead) deco.push((placed(remark.from, remark.to) ? SIGN : HIDE).range(line.from + lead, line.from + called));
       if (li) {                                        // its sign stands before it; a dash shows as the dot it prints as, until the caret comes
         const a = line.from + li.search(/\S/); if (a > line.from) deco.push(IN.range(line.from, a)); deco.push(BEFORE.range(a, line.from + lead)); if (!/\d/.test(li)) deco.push((touch(line.from, line.to) ? SIGN : DOT).range(a, a + 1));
-      } else if (lead) deco.push((touch(line.from, line.to) ? SIGN : HIDE).range(line.from, line.from + lead));
+      } else if (lead) deco.push((touch(line.from, line.to) || (called && placed(remark.from, remark.to)) ? SIGN : HIDE).range(line.from, line.from + lead));
       const parts = pieces(line.text.slice(lead + off, pic ? pic.b : undefined), line.from + lead + off), raised = [...parts.filter((p) => p.kind === 'note' || p.kind === 'ref'), ...others.filter((s) => s.from >= line.from + lead + off && s.to <= line.to)].map((s) => ({ from: s.from - line.from, to: s.to - line.from, own: s.own }));
       for (const p of parts) if (p.a || p.kind === 'esc') raised.push(...tight(line.text, { ...p, from: p.from - line.from, to: p.to - line.from }));
       if (raised.length) for (const [a, b] of holds(line.text, lead + off, raised.sort((p, q) => p.from - q.from))) held.push(KEEP.range(line.from + a, line.from + b));
@@ -189,6 +241,11 @@ export function setting(o = {}) {
         else if (p.kind === 'ref') deco.push(Decoration.replace({ widget: new Sign('ed-ref' + (/\[\^[^\]\s]+\]$/.test(line.text.slice(0, p.from - line.from)) ? ' ed-and' : ''), o.refs?.(p.id, p.from, st) || p.id, p.id) }).range(p.from, p.to));
         else if (p.kind === 'cite') { if (!touch(p.from, p.to)) { const s = o.cite?.(p.text, st); if (s) deco.push(Decoration.replace({ widget: new Sign('ed-cite', s, p.text) }).range(p.from, p.to)); } }
         else if (p.kind === 'esc') { if (!touch(p.from, p.to)) deco.push(HIDE.range(p.from, p.from + 1)); }
+        else if (p.kind === 'link') {
+          const on = placed(p.from, p.to), sign = on ? SIGN : HIDE, a = p.from + p.a, b = p.to - p.b;
+          deco.push(Decoration.mark({ class: 'ed-link wl', attributes: { 'data-link': p.target } }).range(a, b), sign.range(p.from, a), sign.range(b, p.to));
+          const at = !on && st.sliceDoc(p.from, p.from + 2) === '[[' && st.sliceDoc(a, b).indexOf('#'); if (at > 0) deco.push(Decoration.replace({ widget: new Sign('ed-sub', ' › ') }).range(a + at, a + at + (st.sliceDoc(a + at + 1, a + at + 2) === '^' ? 2 : 1)));
+        }
         else {
           const on = touch(p.from, p.to), sign = on ? SIGN : HIDE; if (p.kind !== 'strong') deco.push(EM.range(p.from + p.a, p.to - p.b)); if (p.kind !== 'em') deco.push(STRONG.range(p.from + p.a, p.to - p.b));
           deco.push(sign.range(p.from, p.from + p.a), sign.range(p.to - p.b, p.to));
@@ -198,10 +255,28 @@ export function setting(o = {}) {
     if (start >= 0) { const last = all.at(-1).line.to; if (last > start) atoms.add(start, last, WHOLE); }
     return { deco: Decoration.set(deco, true), held: Decoration.set(held), atoms: atoms.finish() };
   };
-  return ViewPlugin.fromClass(class {
-    constructor(view) { Object.assign(this, draw(view)); }
-    update(u) { if (u.docChanged || u.selectionSet || u.viewportChanged || u.transactions.some((t) => t.reconfigured || t.effects.length)) Object.assign(this, draw(u.view)); }
-  }, { decorations: (v) => v.deco, provide: (plugin) => [EditorView.atomicRanges.of((view) => view.plugin(plugin)?.atoms || RangeSet.empty), EditorView.outerDecorations.of((view) => view.plugin(plugin)?.held || Decoration.none)] }); // round what every layer draws, so that none of it parts what is held
+  const drawn = ViewPlugin.fromClass(class {
+    constructor(view) {
+      this.sel = view.state.selection; this.live = this.yours = this.down = this.waits = false;
+      Object.assign(this, draw(view, this.sel, this.live)); const page = view.dom.ownerDocument.defaultView;
+      this.up = () => { if (!this.down) return; this.down = false; if (this.waits) { this.waits = false; page.setTimeout(() => view.dom.isConnected && view.dispatch({ effects: redraw.of(null) })); } };
+      for (const e of ['pointerup', 'pointercancel', 'dragend']) page.addEventListener(e, this.up, true); page.addEventListener('blur', this.up); this.page = page;
+    }
+    update(u) {
+      if (!(u.docChanged || u.selectionSet || u.viewportChanged || u.transactions.some((t) => t.reconfigured || t.effects.length))) return;
+      if (u.selectionSet) this.yours = u.transactions.some((t) => t.annotation(Transaction.userEvent) !== undefined);
+      // While the button is down nothing opens or closes: what you press must not move away under the pointer.
+      if (!this.down) { this.sel = u.state.selection; this.live = this.yours; } else { if (u.docChanged) this.sel = this.sel.map(u.changes); if (u.selectionSet) this.waits = true; }
+      Object.assign(this, draw(u.view, this.sel, this.live));
+    }
+    destroy() { for (const e of ['pointerup', 'pointercancel', 'dragend']) this.page.removeEventListener(e, this.up, true); this.page.removeEventListener('blur', this.up); }
+  }, { eventObservers: { pointerdown(e) { if (e.button === 0) this.down = true; } }, decorations: (v) => v.deco, provide: (plugin) => [EditorView.atomicRanges.of((view) => view.plugin(plugin)?.atoms || RangeSet.empty), EditorView.outerDecorations.of((view) => view.plugin(plugin)?.held || Decoration.none)] }); // round what every layer draws, so that none of it parts what is held
+  if (!o.follow) return drawn;
+  // Alt Enter, or a press with Ctrl (⌘), opens what the link names.
+  const open = (view, pos) => { const p = linkAt(view.state, pos); if (p) o.follow(p.target); return !!p; };
+  return [drawn, keymap.of([{ key: 'Alt-Enter', run: (view) => open(view, view.state.selection.main.head) }]), EditorView.domEventHandlers({
+    mousedown(e, view) { if (e.button !== 0 || !(e.ctrlKey || e.metaKey) || !e.target.closest?.('.ed-link')) return false; if (!open(view, view.posAtDOM(e.target.closest('.ed-link')))) return false; e.preventDefault(); return true; },
+  })];
 }
 
 // The paragraph you write in, or all you have chosen: its lines are marked, and the page dims the others when you ask for it.
