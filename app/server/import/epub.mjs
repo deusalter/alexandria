@@ -55,6 +55,8 @@ import {
   validateEpubImages,
 } from '../import-guard.mjs';
 import { lookup } from '../dictionary/english.mjs';
+import { peopleIn } from '../../ui/desk/names.js';
+import { isNameless } from '../scholar/util.mjs';
 
 const xmlParser = new XMLParser({
   ignoreAttributes: false,
@@ -317,49 +319,54 @@ function parseOpfTitles(metaNode, refinesMap, filename) {
   return { title: mainTitle || 'Untitled', subtitle };
 }
 
+// Several people in one line: "A; B", and "Last, First & Last, First". A firm keeps its "&".
+const peopleInLine = (line) => line.split(/\s*;\s*/).filter(Boolean).flatMap((name) => {
+  const each = name.split(/\s+(?:&|and)\s+/i);
+  return each.length > 1 && each.every((x) => /^[^,]+,[^,]+$/.test(x)) ? each : [name];
+});
+
 function parseOpfCreators(metaNode, refinesMap) {
-  const creators = toArray(getMetadataField(metaNode, 'creator'));
-  const contributors = toArray(getMetadataField(metaNode, 'contributor'));
-  let primaryAuthor = null;
-  let primarySort = '';
-  let translator = null;
+  const read = (field) => toArray(getMetadataField(metaNode, field)).map((node) => {
+    const name = collapseProseWhitespace(extractXmlText(node));
+    const attr = (key) => (typeof node === 'object' ? String(node?.[`@_opf:${key}`] || node?.[`@_${key}`] || '') : '');
+    const ref = refinesMap.get(typeof node === 'object' ? String(node?.['@_id'] || '').trim() : '');
+    return { name, role: (ref?.get('role') || attr('role')).toLowerCase(), fileAs: ref?.get('file-as') || attr('file-as') };
+  }).filter((x) => x.name);
+  const creators = read('creator');
+  const translates = (x) => x.role === 'trl' || x.role === 'translator';
+  const made = creators.filter((x) => !translates(x));
 
-  const inspectList = (list, isContributor) => {
-    for (const node of list) {
-      const name = collapseProseWhitespace(extractXmlText(node));
-      if (!name) continue;
-      const id = typeof node === 'object' ? String(node['@_id'] || '').trim() : '';
-      const opfRole = typeof node === 'object' ? String(node['@_opf:role'] || node['@_role'] || '').toLowerCase() : '';
-      const opfFileAs = typeof node === 'object' ? String(node['@_opf:file-as'] || node['@_file-as'] || '') : '';
-      const ref = id ? refinesMap.get(id) : null;
-      const role = (ref?.get('role') || opfRole || '').toLowerCase();
-      const fileAs = ref?.get('file-as') || opfFileAs || '';
+  // Whoever wrote it. Where nobody is called its author: the first who did not only draw, edit or print it, or the first named.
+  let authors = made.filter((x) => !x.role || x.role === 'aut' || x.role === 'author');
+  if (!authors.length) authors = made.filter((x) => !/^(ill|edt|pbl|mrk|trc|bkp|prt)$/.test(x.role)).slice(0, 1);
+  if (!authors.length) authors = creators.slice(0, 1);
 
-      if (role === 'trl' || role === 'translator') {
-        if (!translator) translator = parseAuthor(name).author;
-        continue;
-      }
-      if (isContributor) continue;
-      if (role === 'aut' || role === 'author' || !role) {
-        if (!primaryAuthor) {
-          primaryAuthor = name;
-          primarySort = fileAs;
-        }
-      } else if (!primaryAuthor && !/^(ill|edt|pbl|mrk|trc|bkp|prt)$/.test(role)) {
-        primaryAuthor = name;
-        primarySort = fileAs;
+  // Each person once, though a file names some of them twice, and as "Last, First" the second time.
+  const line = (list) => {
+    const said = new Map();
+    for (const x of list) {
+      const names = peopleInLine(x.name);
+      for (const name of names) {
+        const one = parseAuthor(name, names.length === 1 ? x.fileAs : '');
+        const key = one.author.normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+        if (!said.has(key)) said.set(key, one);
       }
     }
+    const known = [...said.values()].filter((x) => !isNameless(x.author));
+    return known.length ? known : [...said.values()];
   };
-
-  inspectList(creators, false);
-  inspectList(contributors, true);
-
-  if (!primaryAuthor && creators.length > 0) {
-    primaryAuthor = collapseProseWhitespace(extractXmlText(creators[0]));
-  }
-  const { author, authorSort } = parseAuthor(primaryAuthor || '', primarySort);
-  return { author, authorSort, translator };
+  // "Homer, Robert Fagles" would be one person, family name first: where a comma does not tell them apart, a semicolon does.
+  const together = (people) => {
+    const names = people.map((x) => x.author), line = names.join(', ');
+    return peopleIn(line).length === names.length ? line : names.join('; ');
+  };
+  const people = line(authors);
+  const translators = line([...creators, ...read('contributor')].filter(translates));
+  return {
+    author: together(people) || 'Unknown',
+    authorSort: people[0]?.authorSort || 'Unknown',
+    translator: together(translators) || null,
+  };
 }
 
 function parseOriginalPublicationYear(metaNode) {
