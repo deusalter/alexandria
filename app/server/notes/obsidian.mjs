@@ -27,6 +27,7 @@ import { withTemplateLock } from './templates.mjs';
 import { agentAccess, chaptersNumbered, closeNotesToCome, readPrivacyDoc, setFoldersAgentAccess, setEntityAgentAccess } from './privacy.mjs';
 import { placeAmongNotes } from './safe-names.mjs';
 import { onDisk, sameName } from './same-name.mjs';
+import { homesOf, inOrder, inParts, movedFolder, whereTheyWere } from './chapters-moved.mjs';
 import { daysHere } from './days-here.mjs';
 import { wordsIn } from '../../ui/studio/count.js';
 import { dayAtHead } from '../../ui/js/mind/day-names.js';
@@ -64,6 +65,7 @@ import {
   NO_WORDS,
   readManifest,
   recordImportedFile,
+  recordMoved,
   writeManifest,
   appendManifestJournal,
   clearManifestJournal,
@@ -1691,7 +1693,23 @@ export async function importObsidianVault(
     }
 
     // ----- 3. Process `manuscript` groups -----
+    for (const [owner, grp] of [...manuscriptGroups]) {
+      const homes = await homesOf(archiveDir, vaultEntry, owner, grp.chapters);
+      const away = grp.chapters.filter((file) => homes.get(file.relPath) !== owner);
+      if (!away.length) continue;
+      grp.chapters = grp.chapters.filter((file) => homes.get(file.relPath) === owner);
+      grp.allowAgents = grp.chapters.some((file) => !grp.closed.has(file));
+      for (const file of away) {
+        const home = homes.get(file.relPath);
+        if (!manuscriptGroups.has(home)) manuscriptGroups.set(home, { ...grp, ownerFolder: home, allowAgents: false, closed: new Set(), chapters: [], extras: [] });
+        const its = manuscriptGroups.get(home);
+        its.chapters.push(file);
+        if (grp.closed.has(file)) its.closed.add(file);
+        else its.allowAgents = true;
+      }
+    }
     const titles = manuscriptTitles([...manuscriptGroups.entries()].filter(([, grp]) => grp.chapters.length).map(([folder]) => folder), path.basename(resolvedVault));
+    const inVault = new Set(discoveredFiles.map((f) => f.relPath));
     for (const [ownerFolder, grp] of manuscriptGroups.entries()) {
       if (isStopping()) break;
       if (grp.chapters.length === 0) continue;
@@ -1700,32 +1718,6 @@ export async function importObsidianVault(
         grp.config?.title ||
         titles.get(ownerFolder) ||
         'Untitled Manuscript';
-
-      let msId = vaultEntry.manuscriptsByFolder[ownerFolder] || null;
-      if (!msId) {
-        const baseSlug = slugify(msTitle, 'manuscript');
-        msId = `ms-${baseSlug}`;
-        let suffix = 2;
-        while (await statIfExists(safeResolve(archiveDir, 'manuscripts', msId))) {
-          msId = `ms-${baseSlug}-${suffix}`;
-          suffix += 1;
-        }
-      }
-
-      const msDir = safeResolve(archiveDir, 'manuscripts', msId);
-      const metaPath = safeResolve(msDir, 'manuscript.json');
-      // Only recover/read existing manuscript dir if it already exists — never create an empty
-      // folder before reading chapters so stopping mid-read cannot leave an empty dir behind.
-      const msDirExistedBefore = Boolean(await statIfExists(msDir));
-      let existingMeta = null;
-      if (msDirExistedBefore) {
-        await recoverPendingChapterRenames(msDir, metaPath, {
-          msId,
-          vaultFiles: vaultEntry.files,
-          journalFile,
-        });
-        existingMeta = await readJsonIfExists(metaPath, null);
-      }
 
       // Read all chapters read-only to compute ordering, titles, hashes, and word counts
       const readChapters = [];
@@ -1770,14 +1762,57 @@ export async function importObsidianVault(
 
       if (isStopping() || readChapters.length === 0) continue;
 
+      let msId = vaultEntry.manuscriptsByFolder[ownerFolder] || null;
+      const renamed = msId ? null : await movedFolder(archiveDir, vaultEntry, readChapters, { folders: manuscriptGroups, there: inVault });
+      if (renamed) msId = vaultEntry.manuscriptsByFolder[renamed];
+      if (!msId) {
+        const baseSlug = slugify(msTitle, 'manuscript');
+        msId = `ms-${baseSlug}`;
+        let suffix = 2;
+        while (await statIfExists(safeResolve(archiveDir, 'manuscripts', msId))) {
+          msId = `ms-${baseSlug}-${suffix}`;
+          suffix += 1;
+        }
+      }
+
+      const msDir = safeResolve(archiveDir, 'manuscripts', msId);
+      const metaPath = safeResolve(msDir, 'manuscript.json');
+      // Only recover/read existing manuscript dir if it already exists — never create an empty
+      // folder before reading chapters so stopping mid-read cannot leave an empty dir behind.
+      const msDirExistedBefore = Boolean(await statIfExists(msDir));
+      let existingMeta = null;
+      if (msDirExistedBefore) {
+        await recoverPendingChapterRenames(msDir, metaPath, {
+          msId,
+          vaultFiles: vaultEntry.files,
+          journalFile,
+        });
+        existingMeta = await readJsonIfExists(metaPath, null);
+      }
+
+      // What is known of a chapter goes with it to the name that it has in the vault by now.
+      const wasAt = await whereTheyWere(archiveDir, msId, vaultEntry.files, readChapters, inVault, { byWords: Boolean(renamed) }); // in another folder a name alone says nothing
+      const leftFolder = (ch) => wasAt.has(ch.relPath) && path.posix.dirname(wasAt.get(ch.relPath)) !== path.posix.dirname(ch.relPath);
+      const moves = [...wasAt].filter(([rel, was]) => rel !== was);
+      if (moves.length || renamed) {
+        const files = Object.fromEntries(readChapters.filter((ch) => !wasAt.has(ch.relPath) && vaultEntry.files[ch.relPath]?.manuscriptId === msId).map((ch) => [ch.relPath, null]));
+        for (const [, was] of moves) files[was] = null;
+        for (const [rel, was] of moves) files[rel] = { ...vaultEntry.files[was], formerly: [...new Set([...(vaultEntry.files[was].formerly || []), was])].filter((x) => x !== rel) };
+        const step = { files, folders: renamed ? { [renamed]: null, [ownerFolder]: msId } : {} };
+        await appendManifestJournal(archiveDir, { type: 'moved', vaultKey, ...step }); // all in one line: it is known whole, or not at all
+        recordMoved(vaultEntry, step);
+      }
+
       const { ordered, parts: folderParts, partOf } = orderWithParts(readChapters, ownerFolder, grp.config?.chapterOrder || null);
       // The parts the book has are kept; a book that is new takes them from its folders.
-      const parts = existingMeta ? (Array.isArray(existingMeta.parts) ? existingMeta.parts : []) : folderParts;
+      const partsBefore = Array.isArray(existingMeta?.parts) ? existingMeta.parts : [];
+      const nowInParts = Boolean(existingMeta) && !partsBefore.length && folderParts.length > 0 && ordered.some(leftFolder); // you made folders for them since
+      const parts = existingMeta && !nowInParts ? partsBefore : folderParts;
       // There, a chapter that is new stands where those of its folder stand by now, or in the part called as the folder is.
       const partFor = (ch) => {
         const n = partOf(ch), title = n && folderParts[n - 1].title;
-        if (!n || !existingMeta) return n || null;
-        const others = ordered.filter((c) => partOf(c) === n).map((c) => vaultEntry.files[c.relPath]).filter((rec) => rec && numberingOf(rec) === numberingOf(existingMeta)).map((rec) => rec.chapterId).filter(Boolean);
+        if (!n || !existingMeta || nowInParts) return n || null;
+        const others = ordered.filter((c) => partOf(c) === n && !leftFolder(c)).map((c) => vaultEntry.files[c.relPath]).filter((rec) => rec && numberingOf(rec) === numberingOf(existingMeta)).map((rec) => rec.chapterId).filter(Boolean);
         const beside = (existingMeta.chapters || []).find((c) => c?.part != null && others.includes(c.id))?.part;
         return beside ?? (title ? parts.find((p) => p.title === title)?.n : null) ?? null;
       };
@@ -1854,6 +1889,8 @@ export async function importObsidianVault(
       const handledExistingIds = new Set();
       const chapterMetaEntries = [];
       const vaultChapterRelByEntry = new Map(); // chapterEntry -> { relPath, manifestRecord }
+      const entryOf = new Map(); // a chapter as it was in the draft -> its chapterEntry
+      const placeOf = new Map(); // the same -> its place in the vault at the last move
       let msWords = 0;
       let msDirEnsured = msDirExistedBefore;
       const ensureManuscriptReady = async () => {
@@ -1985,7 +2022,7 @@ export async function importObsidianVault(
             };
           }
 
-          nextManifestRec = asChapter(nextManifestRec, numberingBefore);
+          nextManifestRec = { ...asChapter(nextManifestRec, numberingBefore), vaultN: chNum };
 
           // Compute live word count of the chapter file on disk for manuscript.json
           let diskWords = ch.words;
@@ -2005,7 +2042,7 @@ export async function importObsidianVault(
           );
           const finalTitle =
             prevChMeta?.title && (cls.status === 'same' || cls.status === 'conflict' || cls.studioRetitled || studioRenamedTitle)
-              ? prevChMeta.title
+              ? (wasAt.get(ch.relPath) === ch.relPath || studioRenamedTitle || ch.title !== cleanChapterTitle(ch.stem) ? prevChMeta.title : ch.title)
               : ch.title;
           // Track latest vault title whenever the user has not customized the title in Studio
           nextManifestRec.importedTitle = studioRenamedTitle ? (prevImportedTitle || ch.title) : ch.title;
@@ -2018,7 +2055,7 @@ export async function importObsidianVault(
             title: finalTitle,
             file: destFile,
             // What stands before the first part is in none; what stands after the last is read with it, as the Studio has it.
-            part: (prevChMeta ? prevChMeta.part : partFor(ch) ?? chapterMetaEntries.at(-1)?.part) ?? (parts.length ? null : 1),
+            part: (prevChMeta && !nowInParts ? (leftFolder(ch) ? partFor(ch) : null) ?? prevChMeta.part : partFor(ch) ?? chapterMetaEntries.at(-1)?.part) ?? (parts.length ? null : 1),
             words: diskWords,
             status: prevChMeta?.status && prevChMeta.status !== 'unwritten' ? prevChMeta.status : 'drafted',
             lastEdited: chapterWritten ? today : (prevChMeta?.lastEdited || today),
@@ -2026,6 +2063,8 @@ export async function importObsidianVault(
             motifs: Array.isArray(prevChMeta?.motifs) ? prevChMeta.motifs : [],
           };
           chapterMetaEntries.push(entryObj);
+          if (prevChMeta) entryOf.set(prevChMeta, entryObj);
+          if (prevChMeta && numberingOf(cls.prev) === numberingBefore) placeOf.set(prevChMeta, cls.prev?.vaultN ?? cls.prev?.chapterN);
           const before = prevChMeta?.id || (existingChapters.some((c) => c?.id === cls.prev?.chapterId) ? null : cls.prev?.chapterId);
           if (before) numberBefore.set(entryObj, before);
           else if (!cls.prev) isNew.add(entryObj);
@@ -2066,6 +2105,7 @@ export async function importObsidianVault(
         }
       }
 
+      const cameNow = [...chapterMetaEntries], keptOf = new Map();
       for (const existingCh of existingChapters) {
         if (!existingCh || typeof existingCh !== 'object') continue;
         const fileKey = typeof existingCh.file === 'string' ? existingCh.file.toLowerCase() : '';
@@ -2093,11 +2133,16 @@ export async function importObsidianVault(
           words: diskWords,
         };
         chapterMetaEntries.push(preservedObj);
+        keptOf.set(existingCh, preservedObj);
         if (existingCh.id) numberBefore.set(preservedObj, existingCh.id);
         if (owner) {
           vaultChapterRelByEntry.set(preservedObj, { relPath: owner.relPath, manifestRecord: owner.rec });
         }
       }
+
+      const inTheirOrder = inOrder(cameNow, existingChapters, { now: (c) => entryOf.get(c) || null, place: (c) => placeOf.get(c), own: (c) => keptOf.get(c) || null });
+      chapterMetaEntries.splice(0, Infinity, ...inTheirOrder);
+      if (existingMeta) inParts(chapterMetaEntries, parts);
 
       // N1: keep `n`, `id` (`<msId>/<nn>`), and the leading `<nn>-` filename prefix strictly aligned
       // across all chapters using a collision-free two-phase rename so saving ANY chapter in Studio
@@ -3254,7 +3299,8 @@ export async function importObsidianVault(
 
 /**
  * A link in a note to a file that moved into the Studio as a chapter: where that chapter is now, or null. Where several
- * files have the name (an old draft beside the new one), a folder called old comes last, then the longer manuscript wins.
+ * files have the name (an old draft beside the new one), one that had it in an earlier move comes last, then a folder called
+ * old, then the longer manuscript wins.
  */
 export async function movedChapter(archiveDir, target) {
   const bare = (s) => String(s || '').replace(/\\/g, '/').replace(/^\/+/, '').replace(/\.(md|markdown|txt)$/i, '').toLowerCase();
@@ -3264,8 +3310,11 @@ export async function movedChapter(archiveDir, target) {
   for (const vault of Object.values((await readManifest(archiveDir)).vaults)) {
     for (const [rel, entry] of Object.entries(vault?.files || {})) {
       if (entry?.action !== 'manuscript' || !entry.manuscriptId || !entry.chapterId) continue;
-      const at = bare(rel);
-      if (at === want || at.endsWith('/' + want)) found.push({ ...entry, old: /(^|\/)[^/]*\b(old|archived?|backups?|previous)\b[^/]*\//.test(at) });
+      for (const at of [rel, ...(entry.formerly || [])].map(bare)) {
+        if (at !== want && !at.endsWith('/' + want)) continue;
+        found.push({ ...entry, former: at !== bare(rel), old: /(^|\/)[^/]*\b(old|archived?|backups?|previous)\b[^/]*\//.test(at) });
+        break;
+      }
     }
   }
   const metas = new Map();
@@ -3275,6 +3324,6 @@ export async function movedChapter(archiveDir, target) {
     x.length = chapters.length;
     x.chapter = chapters.find((c) => c.id === x.chapterId);
   }
-  const [best] = found.filter((x) => x.chapter).sort((a, b) => a.old - b.old || b.length - a.length);
+  const [best] = found.filter((x) => x.chapter).sort((a, b) => a.former - b.former || a.old - b.old || b.length - a.length);
   return best ? { id: best.chapterId, title: best.chapter.title || '' } : null;
 }
