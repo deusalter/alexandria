@@ -84,7 +84,7 @@ export function makeSources(given) {
     if (dead || !open) return; const q = field.value.trim(), all = list.map(row), partial = (r) => !unfinished || r.s.id === keep || missingIn(r.s).length, cited = new Map(o.works().map((w, i) => [w.id, i])); leave(); shown = []; const out = [];
     if (!tally() && !keep && unfinished) { unfinished = false; tally(); }
     if (o.styles) styled.replaceChildren(pick('Style', [...o.styles().map((s) => [s.id, s.name]), ['+', 'Add a style…']], o.style(), (id) => { if (id === '+') { file.click(); return; } o.restyle(id); draw(chosen); }));
-    const put = (it, cls, ...kids) => { it.el = h('div', { class: 'pp-row src ' + cls, role: 'option', id: 'src-' + shown.length, 'aria-selected': 'false', onclick: (e) => { if (!e.target.closest('.src-entry, button, a')) { select(shown.indexOf(it)); it.go(); } } }, ...kids); shown.push(it); out.push(it.el); };
+    const put = (it, cls, ...kids) => { it.el = h('div', { class: 'pp-row src ' + cls, role: 'option', id: 'src-' + shown.length, 'aria-selected': 'false', onclick: (e) => { if (!e.target.closest('.src-entry, button, a')) { select(shown.indexOf(it)); it.go(); } } }, ...kids); if (it.r) { it.el.dataset.source = it.r.s.id; it.el.dataset.type = it.r.s.type || ''; if (it.r.workId) it.el.dataset.work = it.r.workId; } shown.push(it); out.push(it.el); };
     const doi = DOI.exec(q), isbn = !doi && ISBN.exec(q);
     if (doi || isbn) { const service = doi ? 'Crossref' : 'Open Library'; put({ go: () => ask(doi ? { doi: doi[1] } : { isbn: isbn[1] }, service) }, 'ask', h('span', { class: 'pp-t' }, 'Ask ' + service)); }
     else {
