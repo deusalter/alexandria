@@ -2,7 +2,7 @@
    the margin (mind/dialogue.js). Everything said is in the archive's summons/ as it is said; closing loses nothing. */
 import { A, AGENTS, agentName, api, putSummons, refresh } from './archive.js';
 import { arrangeOnRedraw, arrangeOpen, arrangeState, closeArrange, handName, shouldArrange, startArrange } from './arrange.js';
-import { emit, on } from './bus.js';
+import { emit, on, onFiles } from './bus.js';
 import { addressee, blockIn, cameFrom, giveBack, marginPage, settleCard, takeCardAway, unfolds, withoutHandle } from './card.js';
 import { h, lead } from './dom.js';
 import { carried, slip } from './errands.js';
@@ -388,6 +388,8 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
     errand: (yes = true) => errand(o, yes),
     stop: () => stop(o),
     again: t => ask(o, { agent: t.by, retry: t }),
+    recall: t => recall(o, t),
+    unkeep: (t, id) => unkeep(o, t, id),
     named: shutName,
     open: t => letIn(t, () => { if (open === o) ask(o, { agent: t.by, retry: t }); }),
     openForAll: shut => letIn(shut, () => { if (open === o) { if (o.view.attended) o.view.focus(); o.view.submit(); } }), // the button goes: the keyboard is in the line, also when it is refused once more
@@ -531,6 +533,29 @@ const turnsOf = s => (Array.isArray(s.turns) && s.turns.length ? s.turns
   : [{ by: 'you', text: withoutHandle(String(s.prompt || '')) }, { by: s.agent, text: answerOf(s) }, ...(s.followups || []).map(f => ({ by: f.who, text: f.text }))]
     .map((t, i) => ({ ...t, id: 'turn-' + (i + 1), status: 'done' })));
 
+// What an answer kept of you, or forgot, stands under it for as long as that is so, in every window.
+const lookAgain = () => { if (open && open.id && !open.run) whole(open); };
+on('forgotten', lookAgain);
+onFiles('agent-memory', lookAgain);
+/** Brings back what an answer forgot, and nothing else. */
+async function recall(o, t) {
+  const ids = t.forgot, step = hand.forgetting(ids);
+  delete t.forgot;
+  draw(o);
+  o.view.focus();
+  if (step !== null) { hand.stepBackBatch(step); return; }
+  try { for (const id of ids) await api('POST', '/api/agent-memory/' + encodeURIComponent(id) + '/restore', { note: 'Stepped back.' }); } catch (e) { toast(e.message, 6000); }
+  lookAgain();
+}
+/** Takes back one sentence an answer kept, and nothing else. */
+async function unkeep(o, t, id) {
+  t.kept = t.kept.filter(k => k.id !== id);
+  draw(o);
+  o.view.focus();
+  try { await api('PATCH', '/api/agent-memory/' + encodeURIComponent(id), { action: 'withdraw', agent: t.by, reason: 'Stepped back.' }); } catch (e) { toast(e.message, 6000); }
+  lookAgain();
+}
+
 const coming = new Set(); // the dialogues, open or closed, in which an answer of this window is on its way
 /** The paragraphs of a text that an answer is on its way about, also before its first word has come. */
 export const comingAbout = textId => [...coming].map(o => o.about).filter(a => a.textId === textId && a.blockId).map(a => a.blockId);
@@ -594,6 +619,7 @@ function ask(o, { agent, prompt = '', blind = false, retry = null }) {
         else turn.text = turn.text || answerOf(s);
         const asked = Array.isArray(data && data.do) ? data.do : [];
         if (asked.length) turn.directives = asked;
+        if (turn.forgot) hand.forgot(handName(turn.by), turn.forgot);
         if (o.id && (s.id || Array.isArray(s.turns))) putSummons(o.id, summaryOf(o, s));
         const lays = asked.length > 0 && open === o; // else it waits in the answer until you press it
         ended(turn.text.trim() || asked.length ? 'done' : 'failed', 'The answer was empty.', lays);
@@ -689,7 +715,7 @@ function openThread(s, el) {
 async function whole(o, times = 10) {
   clearTimeout(o.later);
   const later = (ms, left) => { o.later = setTimeout(() => { if (open === o && !o.run) whole(o, left); }, ms); };
-  const why = t => (t.status === 'failed' && t.error) || '', seen = x => JSON.stringify([x.turns.map(t => [t.by, t.text, t.status, why(t), t.directives || []]), x.crux || null]), had = seen(o);
+  const why = t => (t.status === 'failed' && t.error) || '', seen = x => JSON.stringify([x.turns.map(t => [t.by, t.text, t.status, why(t), t.directives || [], t.kept || [], t.forgot || []]), x.crux || null]), had = seen(o);
   try {
     const { conversation: c } = await api('GET', '/api/conversations/' + encodeURIComponent(o.id));
     if (o.run || o.id !== c.id || seen(o) !== had) return; // you have gone on with it here meanwhile

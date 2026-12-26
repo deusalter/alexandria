@@ -22,7 +22,7 @@ export const paragraphs = text =>
     .filter(Boolean)
     .map(p => h('p', { html: md(p).replace(/\n/g, '<br>') }));
 
-/* act: { two (whether a first question can go to several at once), errand() (may be missing: a first question can be sent off to be read for), send(words, agent), stop(), again(turn), too(agent), lay(turn), out(), close(), chosen() (another agent is to answer) }. What it shows is given to draw():
+/* act: { two (whether a first question can go to several at once), errand() (may be missing: a first question can be sent off to be read for), send(words, agent), stop(), again(turn), too(agent), lay(turn), recall(turn) and unkeep(turn, id) (one Step back for what it forgot, one for each sentence it kept), out(), close(), chosen() (another agent is to answer) }. What it shows is given to draw():
    { turns, crux, agents, agent, title, notice, shut, out, opens }. shut: { shut }, what is private and kept a question to several from going; opens: whether there is something to open it out beside; agents: the ones on this computer, or null while that is being found out. */
 export function dialogue(act) {
   const unfolded = new Set(),
@@ -135,6 +135,8 @@ export function dialogue(act) {
       body,
       // It may have said that it forgot something, and nothing came of it.
       refusedToForget(t) ? h('p', { class: 'label dl-unforgotten' }, 'Nothing was forgotten.') : null,
+      act.unkeep ? (t.kept || []).map(k => h('p', { class: 'dl-kept' }, h('span', { class: 'label' }, 'Kept'), h('q', null, k.words), button('Step back', () => act.unkeep(t, k.id)))) : null,
+      act.recall && t.forgot ? h('p', { class: 'dl-kept' }, h('span', { class: 'label' }, 'Forgotten'), button('Step back', () => act.recall(t))) : null,
       t.status === 'done' && (t.directives || []).length
         ? h(
             'div',

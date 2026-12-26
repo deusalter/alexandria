@@ -39,6 +39,7 @@ try {
   for (let i = 1; i <= 260; i++) write('Harbour', `Harbour ${i}`);
   for (let i = 1; i <= 90; i++) write('Weather', `Weather ${i}`);
   for (const name of ['Snow', 'Ice', 'Frost']) write('Winter', name);
+  for (let i = 1; i <= 40; i++) write('Letters', `Principles of Harbour Soundings · Letter ${i}, Quaternions and Catchwords`);
   browser = await launchBrowser();
   const context = await browser.newContext({ viewport: SIZE, deviceScaleFactor: 1, reducedMotion: 'reduce' });
   await authenticateContext(context, srv);
@@ -55,6 +56,7 @@ try {
   };
   await rests();
   await page.evaluate(() => document.fonts.ready);
+  await rests(); // and the names are set in them
 
   /** The names on the window, and the bloom whose glass takes up most of it. */
   const look = () =>
@@ -71,6 +73,7 @@ try {
         closer: state.zoom,
         kept: state.nameRects.map(r => r.slice(0, 4)),
         most: most && W.g.clusters[most[0]].name,
+        lingers: [...document.querySelectorAll('.bname')].filter(el => +el.style.opacity === 0 && +getComputedStyle(el).opacity > 0).map(el => el.textContent),
         blooms: [...document.querySelectorAll('.bname')].filter(el => +el.style.opacity > 0.9).map(el => ({ name: el.textContent.replace('\n', ' '), box: box(el) })),
         panes: [...document.querySelectorAll('.ins.on')].map(el => ({ name: el.querySelector('.tt').textContent, says: el.querySelector('.qq')?.textContent, box: box(el.querySelector('.ins-card')) })),
       };
@@ -88,7 +91,8 @@ try {
     must(steps.at(-1).closer > steps[0].closer * 8, 'it never came close');
   });
   await runner.check('no name lies over another, or beyond the window', () => {
-    for (const [step, { blooms, panes }] of steps.entries()) {
+    for (const [step, { blooms, panes, lingers }] of steps.entries()) {
+      must(!lingers.length, `step ${step}: ${lingers} is still there`);
       const all = [...blooms, ...panes];
       for (const [i, { name, box: a }] of all.entries()) {
         must(Math.min(a[0], a[1], SIZE.width - a[2], SIZE.height - a[3]) >= 0, `step ${step}: ${name} is cut by the window: ${a.map(Math.round)}`);
@@ -101,12 +105,49 @@ try {
       for (const { name, box } of blooms) must(kept.some(k => k[0] <= box[0] + 1 && k[1] <= box[1] + 1 && k[2] >= box[2] - 1 && k[3] >= box[3] - 1), `step ${step}: ${name} takes ${box.map(Math.round)} and has ${kept.map(k => k.map(Math.round)).join(' or ')}`);
     must(steps.some(s => s.blooms.some(b => b.name === 'The Northern Soundings')), 'the name of the book was never seen');
   });
-  await runner.check('close by, a pane reads as the note does', () => {
+  await runner.check('close by, a pane reads as the note does', async () => {
     const says = steps.flatMap(s => s.panes.map(p => p.says)).filter(Boolean);
+    for (let i = 0; i < 8 && !says.length; i++) {
+      says.push(...(await look()).panes.map(p => p.says).filter(Boolean));
+      await control({ op: 'nearer' });
+      await rests();
+    }
     must(says.length, 'no pane said anything');
     must(!says.some(s => /#|\*\*|\[/.test(s)), `with its marks: ${says.find(s => /#|\*\*|\[/.test(s))}`);
     must(says.some(s => s.includes('2 * 3 * 4')), `the stars of a sum are gone: ${says[0]}`);
     must(says.some(s => s.startsWith('Set down on the quay, see the first')), says[0]);
+  });
+  await runner.check('a name that is there stays there as you come closer', async () => {
+    await control({ op: 'go', id: 'note:Letters/Principles of Harbour Soundings · Letter 7, Quaternions and Catchwords.md' });
+    await rests();
+    await control({ op: 'clear' });
+    for (let i = 0; i < 12; i++) await control({ op: 'further' });
+    await rests();
+    const had = new Map();
+    let both = 0;
+    for (let step = 0; step < 16; step++) {
+      // The panes that are whole in the window, and the name in the middle of each.
+      const whole = await page.evaluate(() => {
+        const { W, state } = window.__cloisonne,
+          names = [...document.querySelectorAll('.ins.on')].map(el => ({ r: el.getBoundingClientRect(), name: el.querySelector('.tt').textContent, says: !!el.querySelector('.qq') })),
+          out = [];
+        for (let i = 0; i < W.N; i++) {
+          const [x, y] = window.graph.at(i) || [-1, -1], r = W.incR[i] * state.zoom;
+          if (x < r || y < r || x + r > innerWidth || y + r > innerHeight) continue;
+          const its = names.find(n => Math.hypot(n.r.x + n.r.width / 2 - x, n.r.y + n.r.height / 2 - y) < 3);
+          out.push({ i, r, name: its?.name, says: its?.says });
+        }
+        return out;
+      });
+      const lost = whole.filter(p => !p.name && had.has(p.i));
+      must(!lost.length, `step ${step}: ${lost.length} of ${whole.length} have lost their name, like ${had.get(lost[0]?.i)}`);
+      for (const p of whole) if (p.name) had.set(p.i, p.name);
+      both += whole.filter(p => p.says).length;
+      await control({ op: 'nearer' });
+      await rests();
+    }
+    must([...had.values()].filter(n => /^Principles/.test(n)).length > 6, `only these had a name: ${[...had.values()].join(', ')}`);
+    must(both, 'no pane told its first lines');
   });
   await runner.check('in a small folder every note has its name, and the folder too', async () => {
     await control({ op: 'go', id: 'note:Winter/Snow.md' });
