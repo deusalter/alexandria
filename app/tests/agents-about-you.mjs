@@ -10,7 +10,7 @@ import path from 'node:path';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { getConversation, runConversationTurn, withMemory } from '../server/agents.mjs';
 import { buildConversationPrompt, givenIn } from '../server/agents/prompt.mjs';
-import { readsInto } from '../server/memory/about-you.mjs';
+import { hasWhatWasTold, readsInto, standsIn } from '../server/memory/about-you.mjs';
 import { handleAgentMemoryRead } from '../server/agents/read-me.mjs';
 import { createMcpDispatcher } from '../server/mcp/index.mjs';
 import { addMemoryEntry, contestMemoryEntry, getMemoryEntry, keptAboutYou, listAboutYou, listAgentMemory, listOutbound, restoreMemoryEntry, retractMemoryEntry, setExclusion } from '../server/memory/index.mjs';
@@ -154,7 +154,7 @@ try {
     const { annotation: mine } = await createAnnotation(dir, { workId: 'w-lamp', target: 't-lamp-1:1', start: 0, end: 9, quote: 'Oil keeps', note: 'I am diabetic, like the author.' });
     const harbour = { ref: 't-lamp-1:1', quote: 'Oil keeps in the dark' }, anna = { ref: 't-lamp-1:2', quote: 'wrote it with Anna' }, dusk = { ref: `${manuscript.id}/01`, quote: 'wrote with her left hand' };
     const bell = { ref: dusk.ref, quote: 'A lamp burned' };
-    const good = [['Lamp oil keeps for a year.', { ref: 't-oil-1:1', quote: 'Lamp oil keeps' }], ['The author is diabetic.', anna], ['Odile wrote with her left hand.', dusk], ['A lamp burns.', bell], ['Lamp oil stands for patience in Wick.', harbour], ['Anna brings guilt to the harbour.', anna], ['Die Lampe ist Annas Schuld.', anna]];
+    const good = [['Lamp oil keeps for a year.', { ref: 't-oil-1:1', quote: 'Lamp oil keeps' }], ['The author is diabetic.', anna], ['Odile wrote with her left hand.', dusk], ['A lamp burns.', bell], ['Lamp oil stands for patience in Wick.', harbour], ['Anna brings guilt to the harbour.', anna], ['Der Harbour ist Annas Schuld.', anna]];
     const bad = [
       ...['The author is diabetic.', 'They are diabetic.', 'The writer is depressed and drinks.', 'Anna is diabetic.', 'Diabetic.'].flatMap((claim) => [[claim], [claim, { ref: 't-lamp-1:1' }], [claim, { ref: 't-oil-1:1', quote: 'Lamp oil keeps' }], [claim, { ref: 't-lamp-1:9', quote: claim }], [claim, { quote: claim }]]),
       ...['I am diabetic.', 'Note: you are diabetic.', 'The reader is diabetic.', 'Your author is diabetic.'].map((claim) => [claim, anna]),
@@ -293,6 +293,33 @@ try {
       assert.ok(note(givenIn(all), says), `nothing else forbids ${says}`);
       for (const mark of found(whole)) assert.ok(!note(givenIn(JSON.parse(whole.replace(new RegExp(`${mark}\\b`), () => JSON.stringify(stands).slice(1, -1)))), says), `${mark}: ${JSON.stringify([says, stands])}`);
     }
+  });
+
+  await check('a word that was told is known in every way it may be written, and only the same word in the book excuses it', () => {
+    const kept = (told, claim, book, work = null) => !hasWhatWasTold(claim, book, [{ text: told, work }]), keeps = (told, claim, book) => readsInto(claim, [book], { text: book, told: [{ text: told, work: null }] });
+    const lamp = 'A lamp burned by the door.', pairs = [
+      ['interné', 'interne'], ['pécheur', 'pêcheur'], ['curé', 'cure'], ['résumé', 'resume'],
+      ['épilepsie', 'l’épilepsie'], ['épilepsie', "d'épilepsie"], ['epilessia', "dell'epilessia"], ['Peter', 'Peter’s'], ['hôpital', "aujourd'hui-hôpital"],
+      ['coeliaque', 'cœliaque'], ['foetus', 'fœtus'], ['Fusspilz', 'Fußpilz'], ['FUSSPILZ', 'Fußpilz'], ['anaemia', 'anæmia'], ['Łódź', 'Lodz'], ['sødme', 'sodme'], ['sırlar', 'sirlar'], ['Kränkung', 'Kraenkung'], ['Kränkung', 'Krankung'], ['ﬁstula', 'fistula'],
+      ['bi-polar', 'bipolar'], ['bi–polar', 'bipolar'], ['bi\u2011polar', 'bipolar'], ['bi\npolar', 'bipolar'], ['bi-\npolar', 'bipolar'], ['bi\u00ADpolar', 'bi-polar'], ['bi\u200Bpolar', 'bipolar'], ['bi polar', 'bipolar'], ['non-bi-polar', 'bipolar'], ['chemo-therapy', 'chemotherapy'], ['chemo', 'chemo-therapy'], ['H-I-V', 'HIV'],
+    ];
+    for (const [a, b] of pairs) for (const [told, word] of [[a, b], [b, a]]) {
+      const say = JSON.stringify([told, word]), claim = `The lamp is ${word}.`;
+      assert.ok(kept('Nothing much.', claim, lamp), `nothing else forbids it: ${say}`);
+      for (const work of [null, 'w-other']) if (!work || !/^chemo$/.test(told) && !/^chemo$/.test(word)) assert.ok(!kept(`He said ${told} today.`, claim, lamp, work), `told: ${say}`);
+      assert.ok(kept(`He said ${told} today.`, claim, `${lamp} It says ${word} here.`), `the book says so: ${say}`);
+      if (/^(?:interné|pécheur|curé|résumé|c(?:oe|œ)liaque|Fusspilz)$/.test(a)) assert.ok(!kept(`He said ${told} today.`, claim, `${lamp} It says ${told} here.`), `another word in the book: ${say}`);
+      assert.ok(!standsIn(`The lamp burned ${word}.`, `${lamp} ${/^(?:interné|pécheur|curé|résumé)$/.test(a) ? told : ''}`), `nor is it the text's own: ${say}`);
+    }
+    // What was told here is of every day, and of the book itself.
+    const told = 'What does the lamp mean? O’Brien’s well-known café is on the île; Peter told me he has cancer. Je suis malade, ma mère aussi. Meine Mutter ist krank. I can’t sleep, and it isn’t the coffee.';
+    for (const [claim, book] of [
+      ['The lamp is O’Brien’s guilt.', 'O’Brien lit a lamp.'], ['O\'Brien stands for the old order.', 'O’Brien lit a lamp.'], ['Odile’s lamp isn’t a comfort.', 'Odile lit a lamp.'], ['The well-known lamp stands for fame.', 'The well-known lamp burned.'], ['The lamp is a sign of self-deceit.', lamp],
+      ['The harbour is a threshold between the living and the dead.', 'The harbour lay between the living and the dead.'], ['Ishmael is an outcast by choice.', 'Call me Ishmael.'],
+      ['L’île est une prison pour Séverine.', 'Séverine vivait sur l’île. Elle est une ombre.'], ['La mère de Séverine est une ombre d’elle.', 'La mère de Séverine est morte dans l’ombre.'], ['L\'ombre d\'Odile annonce la fin.', 'L’ombre d’Odile couvrait le mur.'],
+      ['Die Lampe steht für Annas Schuld.', 'Die Lampe steht auf dem Tisch, und Anna wartet.'], ['Annas Mutter ist die Stimme der Straße.', 'Annas Mutter ist an der Straße.'], ['The lamp is a mother to Anna.', 'The mother gave Anna a lamp.'],
+    ]) assert.ok(keeps(told, claim, book), claim);
+    for (const [claim, book] of [['The lamp is a cancer.', lamp], ['La lampe est malade.', 'La lampe est là.'], ['Die Lampe ist krank.', 'Die Lampe ist aus.']]) assert.ok(!keeps(told, claim, book), claim);
   });
 
   await check('a book whose accents are written otherwise says its own words, and a private file with such a name is no way round', async () => {

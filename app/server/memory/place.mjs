@@ -6,7 +6,7 @@ import { getTextById, getWorkById, loadArchive } from '../archive.mjs';
 import { isLongEnoughToQuote, realQuote } from '../agents/quotes.mjs';
 import { fold } from '../import/same-words.mjs';
 import { closed, NOTES, struck } from '../../ui/desk/withheld.js';
-import { folded, isAboutThePerson, readsInto, saidOf, speaksOfTheWriter, standsIn } from './about-you.mjs';
+import { folded, hasWhatWasTold, isAboutThePerson, readsInto, saidOf, speaksOfTheWriter, standsIn } from './about-you.mjs';
 import { closedNames, definitionsIn, withoutNames } from './closed-names.mjs';
 import { readAllowedLinkedNote } from './linked-notes.mjs';
 import { matchExclusion, resolveAnchorRef } from './privacy.mjs';
@@ -94,10 +94,10 @@ async function holding(evidence, placeOf) {
 }
 /** Whether a claim may rest on these. told: all that the agent was given, `[{ text, work }]`, or null where nobody knows: then a book, too, is noted in its own words. */
 function mayRest(claim, on, told) {
-  const ofTheWriter = speaksOfTheWriter(claim);
-  if (on.some(({ place, its }) => (place.printed || !ofTheWriter) && standsIn(claim, place.yours ? `${place.title}\n\n${its}` : place.printed ? place.all : `${place.title}\n\n${place.text}`))) return true;
+  const ofTheWriter = speaksOfTheWriter(claim), elsewhere = told?.filter((x) => !x.work || !on.some(({ place }) => place.workId === x.work));
+  if (on.some(({ place, its }) => (place.printed ? !told || !hasWhatWasTold(claim, place.all, elsewhere) : !ofTheWriter) && standsIn(claim, place.yours ? `${place.title}\n\n${its}` : place.printed ? place.all : `${place.title}\n\n${place.text}`))) return true;
   if (!told || ofTheWriter || !on.length || on.some(({ place }) => !place.printed || place.living)) return false;
-  const others = on.map(({ place }) => place.all).join('\n\n'), elsewhere = told.filter((x) => !x.work || !on.some(({ place }) => place.workId === x.work));
+  const others = on.map(({ place }) => place.all).join('\n\n');
   return on.some(({ place, its }) => readsInto(claim, [its, place.title], { text: place.all, others, told: elsewhere }));
 }
 

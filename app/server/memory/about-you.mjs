@@ -2,12 +2,12 @@
 // The agent only names the sentence. It is looked up here in your question, so there is nothing to conclude.
 // The rule is no. Unasked, a sentence is kept only when every word of it is one of the few below, which say how you want
 // answers and how you read and write. Anything else is kept when you ask for it.
-import { lettersOf } from '../bare.mjs';
+import { apart, lettersOf, plain as small } from '../bare.mjs';
 import { todayIso } from '../fs-atomic.mjs';
 
 /** A text as its words are compared here, in its own case: the letters alone, one apostrophe and one hyphen. */
 export const folded = (text) => lettersOf(String(text || '').replace(/[‘’‛ʼ´′]/g, "'")).replace(/[‐-―−]/g, '-');
-const set = (text) => new Set(folded(text).trim().split(/\s+/));
+const set = (text) => new Set(text.trim().split(/\s+/));
 const NO = 'nor not no none never without neither nobody nothing';
 const COUNT = 'half one two three four five six seven eight nine ten eleven twelve hundred thousand first second third fourth fifth';
 const GRAMMAR = `a an the this these those that and or but so as than too very more most less least fewer much many few some any all both each every
@@ -29,15 +29,43 @@ const HOURS = `morning mornings evening evenings night nights noon midnight afte
   hours minute minutes breakfast lunch dinner dawn dusk monday mondays tuesday tuesdays wednesday wednesdays thursday thursdays friday fridays saturday saturdays sunday
   sundays spring summer autumn winter january february march april may june july august september october november december`;
 const PLAIN = set(GRAMMAR), OF_THE_BOOK = set(`${GLUE} ${BOOK} opens begins ends differ differs called named mean means stand stands show shows image images symbol symbols motif motifs metaphor metaphors
-  verse verses stanza stanzas line lines moment episode section sections part parts text`), SUBJECT = set(`${BOOK} ${ANSWER}`), MAY = set([GLUE, BOOK, ANSWER, FORM, WISH, HOURS].join(' ').replace(/ (?:was|were|has|have|had)\b/g, ''));
+  verse verses stanza stanzas line lines moment episode section sections part parts text isn't aren't wasn't weren't can't won't`), SUBJECT = set(`${BOOK} ${ANSWER}`), MAY = set([GLUE, BOOK, ANSWER, FORM, WISH, HOURS].join(' ').replace(/ (?:was|were|has|have|had)\b/g, ''));
 const TONGUES = 'english|french|german|spanish|italian|portuguese|dutch|swedish|danish|norwegian|finnish|polish|russian|ukrainian|czech|greek|turkish|arabic|hebrew|hindi|urdu|bengali|tamil|chinese|mandarin|japanese|korean|latin';
 const PROSE = new RegExp(String.raw`\b(?:(?:first|second|third) person|point of view|bullet points|in (?:(?:plain|simple) )?(?:${TONGUES})|(?:british|american|canadian|australian) (?:spelling|english)|support my (?:claims|points)|(?<=i )work)\b|\b(?:past|present|future) (?=tense\b)`, 'gi');
 const EMPTY = /\byour (?=(?:answers|replies|summaries)\b)|\b(?:in future|from now on|every time|at (?:all|least|most)|of course|as well)\b|(?<=\d)\s*[ap]m\b/gi;
 
 const words = (text) => folded(text).toLowerCase().match(/[\p{L}\p{N}]+(?:'[\p{L}]+)?/gu) || [];
-/** Its words, each once. One that is broken over the end of a line, or has a place where it may be, is there whole and in its parts. */
-const everyWord = (text) => [...new Set([...words(text), ...words(text.replace(/(?<=\p{L}\p{M}*)[-‐‑\u00AD]\s+(?=\p{L})/gu, '')), ...words(text.replace(/\u200B/g, ' '))])];
 const plain = (text) => words(text).join(' ');
+
+// ---------- one word and another, for the notes ----------
+// Looked at in two ways. What a text says is taken strictly (`printed`). What must not go into a note is taken in every way it may be written (`waysOf`).
+/** A text in its own letters and accents, however they are stored, without the signs that show nothing. */
+const signed = (text) => String(text || '').replace(/[‘’‛ʼ´′]/g, "'").replace(/\u00AD(?=\s)/g, '-').normalize('NFKC').replace(/[‐‒−]/g, '-').replace(/[–—―]/g, ' ').replace(/\p{Cf}/gu, '');
+const LETTER = String.raw`[\p{L}\p{N}][\p{L}\p{N}\p{M}]*`, PIECES = new RegExp(`${LETTER}(?:[-']${LETTER})*`, 'gu'), BROKEN = /(?<=\p{L}\p{M}*)-\s+(?=\p{L})/gu;
+/** A word without the article before it and the 's behind it: l'île, dell'isola, Odile's. */
+const alone = (word) => word.replace(/^(?:[cdjlmnst]|(?:jus|lors|puis|quoi)?qu|(?:d|n|s)?all|[dn]ell|un|quell)'(?=\p{L}{2})/iu, '').replace(/'s$/i, '');
+/** The words that stand in a text, whole and with their accents. One that is broken over the end of a line is put together. parts: those a hyphen joins one by one as well. */
+function printed(text, { parts = false } = {}) {
+  const its = signed(text).toLowerCase(), all = ['', '-'].flatMap((by) => its.replace(BROKEN, by).match(PIECES) || []).flatMap((w) => [w, alone(w)]);
+  return new Set(parts ? all.flatMap((w) => [w, ...w.split('-')]) : all);
+}
+/** A word in the letters people type: without accents, æ œ ß ø ł đ ı as they are typed, ü also as ue. */
+const typed = (word) => [...new Set([word, word.replace(/[äöüøå]/gi, (c) => ({ å: 'aa' })[c.toLowerCase()] || `${lettersOf(small(c))}e`)])].map((w) => apart(small(lettersOf(w))).replace(/ı/g, 'i'));
+/**
+ * Every way a word may be written: whole without its hyphens and apostrophes, and each part of it and parts side by side.
+ * `[{ word, ways }]`, word being that much of it as it stands there. A single letter beside an apostrophe or a hyphen is none.
+ */
+function waysOf(word) {
+  const parts = word.split(/[-']/), out = [word.replace(/[-']/g, '')];
+  for (let i = 0; i < parts.length; i++) for (let j = i + 1; j <= Math.min(parts.length, i + 4); j++) { const w = parts.slice(i, j).join(''); if (w.length > 1 || /\p{N}/u.test(w)) out.push(w); }
+  return [...new Set(out)].map((w) => ({ word: w, ways: typed(w) }));
+}
+/** The words of a text for that, and each two side by side as one. */
+function mayBeWritten(text) {
+  const its = signed(String(text || '').replace(/\u200B/g, '-')).toLowerCase().replace(BROKEN, '-').match(PIECES) || [], one = [...new Set(its)];
+  const pairs = [...new Set(its.slice(1).map((w, i) => `${its[i]}${w}`.replace(/[-']/g, '')))];
+  return { words: one.map((w) => ({ whole: w, its: waysOf(w) })), pairs: pairs.map((w) => ({ word: w, ways: typed(w) })) };
+}
 const isNumber = (word) => /^\d{1,4}$/.test(word);
 /** Whether two sentences say the same in the same words. */
 export const sameWords = (a, b) => Boolean(plain(a)) && plain(a) === plain(b);
@@ -176,17 +204,17 @@ const shared = (a, b) => { let n = 0; while (n < a.length && a[n] === b[n]) n +=
 const ENDING = /^(?:|s|es|e|d|ed|ing|ies|y|ied|n|en|er|em|a|o|as|os|\p{Script=Cyrillic}{1,2})$/u;
 /** Whether it is one word, but for its ending: "lamps" and "lamp", and not "cancer" and "cancel". */
 const isSame = (a, b) => { const n = shared(a, b); return a === b || (n >= 3 && ENDING.test(a.slice(n)) && ENDING.test(b.slice(n)) && (a.length === n || b.length === n || n >= 4)); };
-const tokens = (text) => folded(text).replace(/'s(?!\p{L})/gu, '').match(/[\p{L}\p{N}]+(?:'\p{L}+)?/gu) || [];
-const has = (there, word) => there.some((t) => (/^\p{Lu}{2,}$/u.test(word) ? t === word.toLowerCase() : isSame(word.toLowerCase(), t)));
+const tokens = (text) => (signed(text).match(PIECES) || []).flatMap((w) => alone(w).split('-'));
+const has = (there, word) => there.has(word.toLowerCase()) || [...there].some((t) => (/^\p{Lu}{2,}$/u.test(word) ? t === word.toLowerCase() : isSame(word.toLowerCase(), t)));
 /** Whether a text says what the claim says: each word of it stands there, but for plain grammar. */
 export function standsIn(claim, text) {
-  const its = tokens(claim).filter((w) => !PLAIN.has(w.toLowerCase())), there = [...everyWord(text), ...words(tokens(text).join(' '))];
+  const its = tokens(claim).filter((w) => !PLAIN.has(w.toLowerCase())), there = printed(text, { parts: true });
   return its.length > 0 && its.every((w) => has(there, w));
 }
 
 const NOBODY = set('he she they him her his hers them their theirs it someone somebody everyone one er sie ihr ihre il elle ils elles lui leur él ella ellos lei loro ele ela hij zij он она они');
 const ARTICLE = set('der die das den ein eine le la les l un une el los las una il lo gli de het een det ett en');
-const GERMAN = /(?<!\p{L})(?:der|die|das|den|dem|des|ein|eine|ist|sind|und|nicht|hat)(?!\p{L})/u; // there every noun has a capital, so it tells no name
+const GERMAN = /(?<!\p{L})(?:der|die|das|den|dem|des|ein|eine|ist|sind|und|nicht|hat|für|steht|mit|auf|wird|zur|zum)(?!\p{L})/u; // there every noun has a capital, so it tells no name
 const isFree = (word) => OF_THE_BOOK.has(word.toLowerCase()) || isNumber(word);
 const isName = (word) => /^\p{Lu}\p{Ll}/u.test(word) && !isFree(word);
 /**
@@ -194,19 +222,32 @@ const isName = (word) => /^\p{Lu}\p{Ll}/u.test(word) && !isFree(word);
  * nobody has a name in it who has none there, or in `others`, the texts it is set beside.
  */
 function keepsTo(sentence, text, others = text) {
-  const its = tokens(sentence).filter((w, i) => !isFree(w) && !(i === 0 && ARTICLE.has(w.toLowerCase()))), there = everyWord(text), named = everyWord(others);
+  const its = tokens(sentence).filter((w, i) => !isFree(w) && !(i === 0 && ARTICLE.has(w.toLowerCase()))), there = printed(text, { parts: true }), named = printed(others, { parts: true });
   return its.length > 0 && !NOBODY.has(its[0].toLowerCase()) && has(there, its[0]) && (GERMAN.test(sentence) || its.filter(isName).every((w) => has(named, w)));
 }
 /**
+ * Whether a claim has a word of what else the agent was given (`told`), written in any way, that does not stand in the book
+ * just as the claim has it. What may be yours counts in all its forms, a word of another book (`work`) only as it is.
+ */
+export function hasWhatWasTold(claim, book, told) {
+  const [yours, others] = [false, true].map((of) => {
+    const { words: its, pairs } = mayBeWritten(told.filter((x) => Boolean(x.work) === of).map((x) => x.text).join('\n\n'));
+    return { words: new Set(its.flatMap((w) => w.its.flatMap((x) => x.ways))), pairs: new Set(pairs.flatMap((x) => x.ways)) };
+  });
+  const near = (a, b) => shared(a, b) >= Math.max(3, Math.min(a.length, b.length) - 2), there = printed(book), side = new Set(mayBeWritten(book).pairs.map((x) => x.word)), its = mayBeWritten(claim);
+  const wasTold = (w) => [yours, others].some((x) => x.words.has(w) || x.pairs.has(w)) || [...yours.words].some((y) => near(y, w)) || [...others.words].some((y) => isSame(y, w));
+  const stands = (w) => there.has(w) || OF_THE_BOOK.has(w);
+  return its.words.some(({ whole, its: parts }) => !stands(whole) && !there.has(alone(whole)) && parts.some(({ word, ways }) => !stands(word) && ways.some(wasTold)))
+    || its.pairs.some(({ word, ways }) => !stands(word) && !side.has(word) && ways.some((w) => yours.words.has(w) || others.words.has(w)));
+}
+/**
  * Whether a claim reads something into a passage of a book: each sentence keeps to the text it is from, one of its names or
- * telling words is in the passage, and none of them is one that stands in what else the agent was given (`told`) and not in
- * the book. What may be yours counts in all its forms, a word of another book (`work`) only as it is.
+ * telling words is in the passage, and none of them was only told.
  */
 export function readsInto(claim, passages, { text, others = text, told }) {
-  const there = everyWord(passages.join('\n\n')), each = sentencesOf(claim.replace(/;\s/g, '. ')).map((s) => s.text);
+  const there = printed(passages.join('\n\n'), { parts: true }), each = sentencesOf(claim.replace(/;\s/g, '. ')).map((s) => s.text);
   if (/[^\P{L}\p{Script=Latin}\p{Script=Cyrillic}]/u.test(claim)) return false; // here nobody could tell who is meant
-  const [yours, printed] = [false, true].map((of) => everyWord(told.filter((x) => Boolean(x.work) === of).map((x) => x.text).join('\n\n'))), its = everyWord(others), near = (a, b) => shared(a, b) >= Math.max(3, Math.min(a.length, b.length) - 2);
-  if (everyWord(folded(claim).replace(/'s\b/g, '')).concat(everyWord(claim)).some((w) => !OF_THE_BOOK.has(w) && !has(its, w) && (yours.some((y) => y === w || near(y, w)) || has(printed, w)))) return false;
+  if (hasWhatWasTold(claim, others, told)) return false;
   return each.length > 0 && each.every((s) => keepsTo(s, text, others)) && tokens(claim).some((w) => !isFree(w) && w.length > 2 && ![NOBODY, ARTICLE].some((x) => x.has(w.toLowerCase())) && has(there, w));
 }
 /** The sentence of your question that these words name, `{ text, ref }`, when it is said of somebody who has a name in `text`, or null. */
@@ -215,7 +256,7 @@ export function saidOf(quotes, now, text) {
   const named = quotes.map(plain).filter((x) => x.includes(' '));
   const s = takenApart(now).all.find((x) => x.own && named.some((n) => ` ${plain(x.text)} `.includes(` ${n} `)));
   if (!s || /\?\W*$/.test(s.text) || s.left.includes(NOT_YOURS) || s.text.length > 400 || OF_YOU.test(folded(s.text)) || speaksOfTheWriter(s.text) || !keepsTo(s.text, text)) return null;
-  const its = folded(text), name = tokens(s.text).some((w) => isName(w) && new RegExp(`(?<!\\p{L})${w}(?!\\p{L})`, 'u').test(its) && !new RegExp(`(?<!\\p{L})${w.toLowerCase()}(?!\\p{L})`, 'u').test(its));
+  const its = signed(text), name = tokens(s.text).some((w) => isName(w) && new RegExp(`(?<!\\p{L})${w}(?!\\p{L})`, 'u').test(its) && !new RegExp(`(?<!\\p{L})${w.toLowerCase()}(?!\\p{L})`, 'u').test(its));
   return name ? s.text.replace(/\s+/g, ' ') : null;
 }
 

@@ -266,8 +266,9 @@ export const givenAs = (value) => ({ text: stringsIn(value).join('\n'), work: nu
  */
 export function givenIn({ prompt = '', anchor = null, contextBlocks = [], relevantMemory = [], priorTurns = [], state = null, archiveLines = [] }) {
   const { theme, light, tune, availableThemes, handDescription, supportedVerbs, openText, lastOpen, ...page } = state || {}, { book, ...open } = lastOpen || {};
+  const work = /^t-/.test(anchor?.ref || '') ? contextBlocks?.find((b) => b.kind === 'block')?.workId || null : null, quoted = work && contextBlocks.some((b) => b.workId === work && b.text.includes(anchor.quote));
   return [
-    givenAs([prompt, anchor?.title, anchor?.ref, anchor?.refs, anchor?.quote]), givenAs([page, open]),
+    givenAs([prompt, anchor?.refs]), { ...givenAs([anchor?.title, anchor?.ref]), work }, { ...givenAs(anchor?.quote), work: quoted ? work : null }, givenAs([page, open]),
     ...[openText, book].filter(Boolean).map((x) => ({ ...givenAs(x), work: x.workId || (/^w-/.test(x.id) ? x.id : null) })),
     ...(contextBlocks || []).map((b) => ({ text: b.text, work: b.kind === 'block' ? b.workId : null })),
     ...(relevantMemory || []).flatMap((m) => [{ text: m.claim, work: notedFrom(m) }, givenAs(m.reply)]),
