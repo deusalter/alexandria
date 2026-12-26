@@ -6,6 +6,7 @@ import { fit } from '../reader/type.js';
 import { kinds } from './begin.js';
 import { letters, TYPE } from './letters.js';
 import { nn } from './text.js';
+import { capitals, fitOf } from '../js/script.js';
 
 // What was typed or pasted while the archive made room for it, as if it had been typed in the Studio.
 function write(view, what) {
@@ -28,18 +29,22 @@ export function firstWords(view, ms, store, entitle) {
 // o: { ctx, open(id): the Studio over this one, table(all): those there are }
 export function blankSheet(host, { ctx, open, table }) {
   let kind = 'novel', making = null, made = null, sent = null, going = null, under = null, dead = false, composing = false, hurry = null, at_once = false, before = [], shown = '';
-  const title = h('input', { type: 'text', class: 'blank-title', placeholder: 'Title', 'aria-label': 'Title', autocomplete: 'off', maxlength: '300' }), text = h('textarea', { class: 'blank-text', 'aria-label': 'Text', autocomplete: 'off', rows: '3' }), said = h('p', { class: 'begin-said', role: 'status' }), pick = kinds((id) => { kind = id; });
+  const title = h('textarea', { rows: '1', class: 'blank-title', placeholder: 'Title', 'aria-label': 'Title', autocomplete: 'off', maxlength: '300' }), text = h('textarea', { class: 'blank-text', 'aria-label': 'Text', autocomplete: 'off', rows: '3' }), said = h('p', { class: 'begin-said', role: 'status' }), pick = kinds((id) => { kind = id; sized(); });
+  const name = h('div', { class: 'cm-line ed-opening' }, title);
   const furniture = h('div', { class: 'furniture', 'aria-hidden': 'true' }), layer = h('div', { class: 'note-layer', 'aria-hidden': 'true' }), left = h('div', { class: 'margin left' }), col = h('div', { class: 'column', 'aria-hidden': 'true' }), right = h('div', { class: 'margin right' }), body = h('div', { class: 'reading-body desk-sides' }, layer, left, col, right);
-  const page = h('div', { class: 'page reading studio writing-page even narrow blank-sheet' }, h('div', { class: 'blank-paper', 'aria-hidden': 'true' }), furniture, h('div', { class: 'desk-run' }, h('div', { class: 'cm-scroller' }, h('div', { class: 'cm-content ed' }, h('div', { class: 'cm-line ed-opening' }, title), h('div', { class: 'cm-line' }, text)), body))), beside = h('div', { class: 'begin-new blank-beside' }, pick, ctx.bring ? h('a', { class: 'begin-bring', href: ctx.bring }, 'Bring in a draft') : null, said);
+  const page = h('div', { class: 'page reading studio writing-page even narrow blank-sheet' }, h('div', { class: 'blank-paper', 'aria-hidden': 'true' }), furniture, h('div', { class: 'desk-run' }, h('div', { class: 'cm-scroller' }, h('div', { class: 'cm-content ed' }, name, h('div', { class: 'cm-line' }, text)), body))), beside = h('div', { class: 'begin-new blank-beside' }, pick, ctx.bring ? h('a', { class: 'begin-bring', href: ctx.bring }, 'Bring in a draft') : null, said);
   const root = h('div', { class: 'reading-host desk-host blank-table' }, h('h1', { class: 'sr-only' }, 'Studio'), page, beside); host.append(root);
   const kept = ctx.store.get(WORDS, null); if (kept) { title.value = kept.title || ''; text.value = kept.text || ''; }
 
   function dress() {
     if (!root.clientWidth) return; page.style.removeProperty('width'); page.classList.remove('blank-sheet'); const its = page.getBoundingClientRect(), whole = root.getBoundingClientRect(); page.classList.add('blank-sheet'); root.style.setProperty('--blank-x', Math.round(its.left + its.right - whole.left - whole.right) / 2 + 'px');   // some themes set the page of the Studio off the middle
     const { scale, write, line, wide } = letters(page, { ...TYPE, ...fit({ ...TYPE, ...ctx.store.get('type.studio', {}) }) }, ctx), W = root.clientWidth, side = Math.round(Math.min(104 * scale, Math.max(22 * scale, (W - wide) / 2 - 24 * scale))), measure = Math.min(wide, W - 2 * side - 12);
-    for (const [k, v] of Object.entries({ write, line, measure, gutter: Math.round(30 * scale), 'margin-w': 0 })) for (const el of [root, page]) el.style.setProperty('--' + k, v + 'px'); const w = measure + 12 + 2 * side; root.style.setProperty('--blank-w', w + 'px'); page.style.width = w + 'px'; root.classList.toggle('blank-close', (W - measure - 2 * side) / 2 < 170 * scale); high();
+    for (const [k, v] of Object.entries({ write, line, measure, gutter: Math.round(30 * scale), 'margin-w': 0 })) for (const el of [root, page]) el.style.setProperty('--' + k, v + 'px'); if (document.activeElement !== title || !title.value) sized(); const w = measure + 12 + 2 * side; root.style.setProperty('--blank-w', w + 'px'); page.style.width = w + 'px'; tall(); root.classList.toggle('blank-close', (W - measure - 2 * side) / 2 < 170 * scale); high();
     furniture.replaceChildren(); layer.replaceChildren(); ctx.furniture?.({ page, furniture, body, col, left, right, layer, items: { left: [], right: [] }, notes: () => [], progress: 0, title: '', onProgress: null, onNotes: null });
   }
+  // As large as the Studio will set it (setting.js), also what stands there while it has none; and like there it keeps its size while you are in it.
+  const tall = () => { title.style.height = 'auto'; const one = parseFloat(getComputedStyle(title).lineHeight) || 1; title.style.height = Math.max(1, Math.floor(title.scrollHeight / one)) * one + 'px'; };   // letters reach a little out of their line
+  function sized() { const t = title.value.trim() || (kind === 'essay' ? NONE : 'Chapter 1'); name.style.setProperty('--fit', fitOf(t)); name.toggleAttribute('data-capitals', capitals(t)['data-capitals'] !== null); tall(); }
   // While the sheet is all there is, what goes over its end is scrolled in the text itself.
   const high = () => { text.style.height = 'auto'; const all = text.scrollHeight, room = root.getBoundingClientRect().bottom - text.getBoundingClientRect().top - 24; text.style.height = Math.min(all, Math.max(room, 72)) + 'px'; text.style.overflowY = all > room ? 'auto' : ''; };
 
@@ -67,7 +72,7 @@ export function blankSheet(host, { ctx, open, table }) {
     ctx.store.set('last.studio', at); ctx.replace?.('#studio/' + at); setTimeout(() => root.remove(), 260);
   }
   text.addEventListener('compositionstart', () => { composing = true; }); text.addEventListener('compositionend', () => { composing = false; });
-  text.addEventListener('input', () => { high(); keep(); if (text.value.trim()) start(); }); title.addEventListener('input', keep);
+  text.addEventListener('input', () => { high(); keep(); if (text.value.trim()) start(); }); title.addEventListener('input', () => { if (/[\r\n]/.test(title.value)) { const at = title.selectionStart; title.value = title.value.replace(/[\r\n]+/g, ' '); title.setSelectionRange(at, at); } tall(); high(); keep(); }); title.addEventListener('blur', () => { sized(); high(); });
   text.addEventListener('paste', (e) => {
     const from = e.clipboardData, d = new DataTransfer(), was = text.value; if (!from || text.selectionStart < was.length || !was.startsWith(shown)) return; for (const t of from.types) if (t !== 'Files') d.setData(t, from.getData(t)); for (const f of from.files) d.items.add(f); if (!d.items.length) return;
     e.preventDefault(); before.push(was.slice(shown.length), d); shown = text.value = was + from.getData('text/plain').replace(/[\r\n]+/g, '\n'); high(); keep(); start();

@@ -350,6 +350,23 @@ async function run() {
       assert.deepEqual(await order('oarlock tholepin'), ['t-thole-1:5']); assert.ok(said((await ask('"the" flat-bottomed')).hits[0]).join(' ').includes('flat'), JSON.stringify((await ask('"the" flat-bottomed')).hits[0].snippet));
     });
 
+    await check('a word that is printed with a hyphen is found without it, and marked as it is printed; "from day to day" is not', async () => {
+      await writeBook('w-packet', 'The Good-Bye', 'Nobody', [
+        { id: 't-packet-1', title: 'One', blocks: ['Nothing here.', 'The packet sails to-day, and the harbour-master with it.'] },
+        { id: 't-packet-2', title: 'Two', blocks: ['From day to day the packet waited; the master of the harbour slept.'] },
+        { id: 't-packet-3', title: 'Three', blocks: ['She sails today. Not to-morrow, not to\u2011night.'] },
+        { id: 't-packet-4', title: 'Four', blocks: ['Today\u2014tomorrow\u2014never.'] },
+      ]);
+      const ask = async (q, more = '&workId=w-packet') => (await authFetch(`${base}/api/search?kind=passage&q=${encodeURIComponent(q)}${more}`)).json();
+      const marks = (h) => h.snippet.filter(([, on]) => on).map(([w]) => w).join(' '), found = async (q, more) => (await ask(q, more)).hits.map((h) => `${h.textId.at(-1)} ${marks(h)}`).sort();
+      for (const q of ['today', '"today"']) assert.deepEqual(await found(q), ['1 to-day', '3 today', '4 Today'], q);
+      for (const q of ['toda', 'harbourm', 'harbourmaster']) assert.ok((await found(q)).some((x) => /^1 (?:to-day|harbour-master)$/.test(x)), q);
+      assert.deepEqual(await found('tonight'), ['3 to\u2011night']);
+      assert.deepEqual((await found('packet today', '')).slice(0, 1), ['1 packet to-day']);
+      assert.deepEqual(await found('today', '&workId=w-packet&order=reading'), ['1 to-day', '3 today', '4 Today']);
+      assert.ok((await ask('goodbye', '')).total > 0, 'the title of a book');
+    });
+
     // 6. Filters: kind, workId, author (accent-insensitive), offset pagination, and empty/hostile queries
     await check('filters by kind, workId, author, offset pagination, and hostile queries work cleanly', async () => {
       // Kind filter preserves archive-wide counts while filtering hits & total
