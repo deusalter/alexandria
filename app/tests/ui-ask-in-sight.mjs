@@ -50,8 +50,9 @@ checks.push(() => check('with no agent on this computer the words you chose stay
 checks.push(() => check('only words you chose go with an errand, not the sentence you are in', async () => {
   const { p } = await open();
   for (const chosen of [true, false]) {
-    await put(p, 'Line 2', chosen); await asks(p, 'Why'); await p.click('.dl-errand'); await p.waitForFunction(() => location.hash === '#errands/new');
-    equal(await p.evaluate(async () => { const { question, anchor } = (await import('/ui/js/errands.js')).carried; return [question, anchor?.quote ?? null]; }), ['Why', chosen ? 'Line 2' : null], chosen ? 'the words chosen' : 'nothing chosen');
+    await put(p, 'Line 2', chosen); await asks(p, 'Why'); await p.click('.dl-errand'); equal(await p.getAttribute('.dl-slip .sl-what', 'aria-label'), 'Reads The Salt Road', 'your draft, unless you say something else');
+    await p.click('.dl-slip .sl-what'); await p.click('text=Some books…'); await p.waitForFunction(() => location.hash === '#errands/new');
+    equal(await p.evaluate(async () => { const { question, anchor, works } = (await import('/ui/js/errands.js')).carried; return [question, anchor?.quote ?? null, works.length]; }), ['Why', chosen ? 'Line 2' : null, 1], chosen ? 'the words chosen' : 'nothing chosen');
     await p.goBack(); await p.waitForFunction(() => window.AX?.state.page?.view);
   }
 }));

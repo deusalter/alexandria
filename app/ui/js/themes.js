@@ -1,6 +1,7 @@
 /* Themes: the registry, the choice of theme and light, and the slots a theme may fill.
    What a theme may use and must provide is in docs/THEMES.md. */
 import { emit } from './bus.js';
+import { dress } from './loader.js';
 import { faces } from './faces.js';
 import { announce, toast } from './pieces.js';
 import { state } from './state.js';
@@ -22,20 +23,60 @@ const yourLight = () => store.get('light', null) ?? store.get('light.' + store.g
 // Or every theme takes the light the computer is set to, and changes with it.
 const dark = matchMedia('(prefers-color-scheme: dark)');
 export const followsComputer = () => store.get('light.computer', false) === true;
-dark.addEventListener('change', () => { if (followsComputer() && themes[state.theme]) chooseLight('computer'); });
-/** You choose the light: 'day', 'night' or 'computer'. */
-export function chooseLight(light) {
-  if (light !== 'computer') { store.set('light.computer', false); setLight(light); return; }
-  store.set('light.computer', true);
-  setLight(lightFor(state.theme), { transient: true });
+dark.addEventListener('change', () => { if (followsComputer() && themes[state.theme]) chooseLight('computer', turn); });
+const now = show => show();
+/** You choose the light: 'day', 'night' or 'computer'. It is kept at once; show: how the page comes to it (turn). */
+export function chooseLight(light, show = now) {
+  const own = light !== 'computer'; store.set('light.computer', !own);
+  if (own) { if (!currentTheme().conditions.includes(light)) return; store.set('light', light); leaveAddress('light'); }
+  show(() => setLight(lightFor(state.theme), { transient: true }));
 }
 
-/** Puts a theme and a light on the page. Remembers nothing and draws nothing. */
+let turning = null, waits = null;
+/** Another light or another theme is laid over the old one in the manner of the theme (css/mind.css), where you ask for it. */
+export function turn(change) {
+  waits?.();
+  if (!moves()) { change(); return; }
+  // The browser asks for the change a moment later; whoever needs it before that calls waits().
+  const show = waits = () => { if (waits === show) { waits = null; change(); } }; watched('light', show);
+}
+
+// ---------- movement ----------
+// It never makes you wait. Where the last page took long to draw, or the browser takes long to begin, a change just happens.
+export const pace = { long: 120, rest: 60000 }; let took = 0, rests = 0;
+/** How long a page took to draw, in ms. */
+export const drew = ms => { took = ms; };
+export const quick = () => took < pace.long && performance.now() > rests;
+/** Whether a change may be watched: not without View Transitions, not over the Graph, and not when you want less motion. */
+export const moves = () => !!document.startViewTransition && !document.hidden && state.route?.surface !== 'graph' && quick() && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** Makes a change under a picture of the page as it was, which is then taken away (css/mind.css, data-moves). The new page itself is no picture, so that it
+    can be used at once. Resolves when the change is made. */
+export function watched(name, change) {
+  const root = document.documentElement, from = performance.now(); turning?.skipTransition(); root.style.viewTransitionName = ''; root.dataset.moves = name;
+  const it = turning = document.startViewTransition(async () => { if (performance.now() - from > pace.long) rests = performance.now() + pace.rest; await change(); if (turning === it) root.style.viewTransitionName = 'none'; });
+  it.ready.catch(() => {}); // skipped, because another came
+  // For a frame or two the page is neither the old one nor the new, and the browser gives a click to nobody. What can be pressed there next has it.
+  const pass = async e => {
+    if (e.target !== root || !e.isTrusted) return;
+    await it.ready.catch(() => {});
+    const give = () => {
+      const el = document.elementFromPoint(e.clientX, e.clientY), can = el?.closest('a[href], button, input, textarea, select, [tabindex], [role=option], [contenteditable=true]');
+      if (!can && turning === it) requestAnimationFrame(give); else if (can) { can.focus(); el.dispatchEvent(new MouseEvent('click', e)); }
+    };
+    requestAnimationFrame(give);
+  };
+  document.addEventListener('click', pass, true);
+  it.finished.catch(() => {}).finally(() => { document.removeEventListener('click', pass, true); if (turning === it) { turning = null; delete root.dataset.moves; root.style.viewTransitionName = ''; } });
+  return it.updateCallbackDone;
+}
+
+/** Puts a theme and a light on the page. Remembers nothing and draws nothing. The page changes only once the
+    theme's sheet is here, so that it never stands bare. */
 export function wear(id, light) {
-  const t = themes[id], html = document.documentElement;
-  state.theme = id; html.dataset.theme = id;
-  state.light = light; html.dataset.light = light;
-  faces();
+  state.theme = id; state.light = light;
+  const put = () => { Object.assign(document.documentElement.dataset, { theme: state.theme, light: state.light }); faces(); };
+  const wait = dress(id);
+  if (wait) wait.then(() => { if (state.theme === id) put(); }); else put(); // another may have been chosen meanwhile
 }
 
 // A theme or a light named in the address holds until another is chosen; then it is what you chose that counts.
@@ -44,14 +85,15 @@ function leaveAddress(...names) {
   names.forEach(n => u.searchParams.delete(n));
   if (u.href !== location.href) history.replaceState(history.state, '', u);
 }
+function keepTheme(id) {
+  const light = yourLight();
+  if (light && light !== store.get('light', null)) store.set('light', light);
+  store.set('theme', id); leaveAddress('theme', 'light');
+}
 /** Changes the theme. transient: only shown, not kept. chosen: the person chose it. */
 export function setTheme(id, { transient = false, chosen = false } = {}) {
   if (!themes[id]) return false;
-  if (!transient) {
-    const light = yourLight();
-    if (light && light !== store.get('light', null)) store.set('light', light);
-    store.set('theme', id); leaveAddress('theme', 'light');
-  }
+  if (!transient) keepTheme(id);
   wear(id, lightFor(id));
   emit('theme', { id, light: state.light, chosen });
   return true;
@@ -64,15 +106,17 @@ export function setLight(light, { transient = false } = {}) {
   return true;
 }
 export function toggleLight() {
-  const t = currentTheme();
+  waits?.(); const t = currentTheme();
   if (t.conditions.length < 2) { toast(t.name + ' has one condition only: ' + t.conditions[0] + '.'); return; }
-  chooseLight(state.light === 'day' ? 'night' : 'day');
+  chooseLight(state.light === 'day' ? 'night' : 'day', turn);
 }
-/** The person chooses a theme: it is kept, and it stands above any an agent chose. */
-export function userSetTheme(id, { quiet = false } = {}) {
-  if (setTheme(id, { chosen: true }) && !quiet) { toast(themes[id].name); announce('Theme: ' + themes[id].name); }
+/** The person chooses a theme: it is kept at once, and it stands above any an agent chose. show: how the page comes to it (turn). */
+export function userSetTheme(id, { quiet = false, show = now } = {}) {
+  if (!themes[id]) return;
+  keepTheme(id); if (dress(id)) show = now; // its sheet is still on its way: it is put on when it comes, without movement
+  show(() => { setTheme(id, { transient: true, chosen: true }); if (!quiet) { toast(themes[id].name); announce('Theme: ' + themes[id].name); } });
 }
-export const nextTheme = () => userSetTheme(themeOrder[(themeOrder.indexOf(state.theme) + 1) % themeOrder.length]);
+export const nextTheme = () => { waits?.(); userSetTheme(themeOrder[(themeOrder.indexOf(state.theme) + 1) % themeOrder.length], { show: turn }); };
 
 // ---------- slots ----------
 // A theme may draw a part of the page itself: slots[name](el, ctx). plain draws it when the theme

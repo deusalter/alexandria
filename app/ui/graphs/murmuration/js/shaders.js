@@ -222,21 +222,25 @@ const vec3 INK_GEN    = vec3(0.62, 0.64, 0.66);
 vec3 provInk(int p){ return p == 0 ? INK_BOOK : p == 1 ? INK_HUMAN : p == 2 ? INK_CLAUDE : p == 3 ? INK_CODEX : INK_ANTI; }
 `;
 
-export const BIRD_VS = `#version 300 es
+// Every bird is worked out once, into a point of four textures (FLIGHT_FS), and then drawn as a square (BIRD_VS). Where it is
+// and how it looks takes far longer to find out than where its corners are.
+export const FLIGHT_FS = `#version 300 es
+#undef F_PIXELS                           // a point here is a bird: there are no pixels to measure (F_LINE in formula.js)
 precision highp float; precision highp int; precision highp sampler2D;
-layout(location=0) in vec2 aCorner;
 uniform sampler2D uState, uHome, uMeta, uMeta2, uFocus;
 uniform int uTexW, uNTexW, uSel, uSel2, uHov;
 uniform ivec4 uBody;                      // the followers: from which on, how many are drawn, every how many-th, how many are not
 uniform vec2 uCenter, uViewport;
 uniform float uZoom, uZ0, uDpr, uTime, uDeco, uFocusOn, uNight, uGlint, uVpScale, uMist, uAurora;
-out vec2 vQ; out float vLand, vBird, vNode, vFlap, vA, vRing, vGlow, vGild; out vec3 vInk; flat out int vShape;
+layout(location=0) out vec4 wAt;      // where it is in the picture, and which way it flies
+layout(location=1) out vec4 wSize;    // half its square (0: it is not to be seen), the bird, the light it lands as, and its shape: twice that, and how far it has landed
+layout(location=2) out vec4 wInk;     // and how dense it is
+layout(location=3) out vec4 wLook;    // wings, ring, glow (or the light an agent gave it), gild
 ${COMMON}
 ${STREAM}
 ${INKS}
 #ifdef MADE
 MADE_TOOLS
-out float vLight;
 #endif
 vec4 stateOf(int i){ return texelFetch(uState, ivec2(i % uTexW, i / uTexW), 0); }
 float settledOfNode(int i){
@@ -246,20 +250,21 @@ float settledOfNode(int i){
   return max(settleOf(clu(int(M.x + 0.5), 7).x, M2.x), F.g);
 }
 void main(){
-  int i = gl_InstanceID;
+  wAt = wSize = wInk = wLook = vec4(0.0);
+  int i = int(gl_FragCoord.y) * uTexW + int(gl_FragCoord.x);
   if (i >= uBody.x) i = i < uBody.x + uBody.y ? uBody.x + (i - uBody.x) * uBody.z : i + uBody.w;
   ivec2 tc = ivec2(i % uTexW, i / uTexW);
   vec4 S = texelFetch(uState, tc, 0);
 #ifndef MADE
   // a bird far outside the window, further than the largest is wide, is left out before anything is worked out
-  if (any(greaterThan(abs(S.xy - uCenter) * uZoom, uViewport * 0.5 + 600.0 * uDpr))) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  if (any(greaterThan(abs(S.xy - uCenter) * uZoom, uViewport * 0.5 + 600.0 * uDpr))) return;
 #endif
   vec4 H = texelFetch(uHome, tc, 0), M = texelFetch(uMeta, tc, 0), M2 = texelFetch(uMeta2, tc, 0);
   int c = int(M.x + 0.5), kind = int(M.y + 0.5), ref = int(M.z + 0.5);
   float seed = M.w, there = 1.0, fresh = 0.0;
   if (uBack < 1e8) {
     float came = texelFetch(uCame, tc, 0).r; there = hasCome(came, uBack); fresh = isNew(came, uBack);
-    if (there <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+    if (there <= 0.0) return;
   }
   int leader = kind == 0 ? i : kind == 1 ? ref : int(H.x + 0.5);
   vec4 F = texelFetch(uFocus, ivec2(leader % uNTexW, leader / uNTexW), 0);
@@ -355,7 +360,7 @@ void main(){
     float far = length(gone), most = max(1.25 * F0.z, length(p - F0.xy)); if (far > most) gone *= most / far;
     p = F0.xy + gone;
   }
-  glow = 0.0; gild = 0.0; vLight = madeLight;
+  glow = 0.0; gild = 0.0;
 #endif
   if (uFocusOn > 0.5) a *= F.r < 0.3 ? 0.2 : 1.0;
   float ring = (i == uSel || i == uSel2) ? 1.0 : (i == uHov ? 0.55 : 0.0);
@@ -370,15 +375,40 @@ void main(){
 #endif
   vec2 px = (p - uCenter) * uZoom;
   vec2 hv = uViewport * 0.5 + Rq;
-  if (a < 0.003 || abs(px.x) > hv.x || abs(px.y) > hv.y) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
-  vec2 dir = length(v) > 2.0 ? normalize(v) : vec2(0.0, 1.0);
-  vec2 local = aCorner * Rq;
-  px += dir * local.x + vec2(-dir.y, dir.x) * local.y;
-  gl_Position = vec4(px * 2.0 / uViewport, 0.0, 1.0);
-  vQ = local; vBird = bird; vNode = node; vLand = land; vA = a; vInk = ink; vShape = shape; vRing = ring; vGlow = glow; vGild = gild;
+  if (a < 0.003 || abs(px.x) > hv.x || abs(px.y) > hv.y) return;
   float rate = 6.5 + 3.5 * hh(seed * 3.3);
   float glide = smoothstep(-0.3, 0.6, sin(uTime * 0.45 + seed * 31.0));
-  vFlap = uDeco > 0.5 ? mix(0.8, 0.5 + 0.5 * sin(uTime * rate + seed * 40.0), glide) : 0.8;
+  float flap = uDeco > 0.5 ? mix(0.8, 0.5 + 0.5 * sin(uTime * rate + seed * 40.0), glide) : 0.8;
+  wAt = vec4(px, length(v) > 2.0 ? normalize(v) : vec2(0.0, 1.0));
+  wSize = vec4(Rq, bird, node, float(shape * 2) + land); wInk = vec4(ink, a); wLook = vec4(flap, ring, glow, gild);
+#ifdef MADE
+  wLook.z = madeLight;
+#endif
+}`;
+
+export const BIRD_VS = `#version 300 es
+precision highp float; precision highp int; precision highp sampler2D;
+uniform sampler2D wAt, wSize, wInk, wLook;   // FLIGHT_FS
+uniform int uTexW;
+uniform vec2 uViewport;
+out vec2 vQ; out float vLand, vBird, vNode, vFlap, vA, vRing, vGlow, vGild; out vec3 vInk; flat out int vShape;
+#ifdef MADE
+out float vLight;
+#endif
+void main(){
+  int i = gl_VertexID >> 2;
+  ivec2 me = ivec2(i % uTexW, i / uTexW);
+  vec4 S = texelFetch(wSize, me, 0);
+  if (S.x <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  vec4 A = texelFetch(wAt, me, 0), K = texelFetch(wInk, me, 0), L = texelFetch(wLook, me, 0);
+  vec2 local = (vec2(gl_VertexID & 1, (gl_VertexID >> 1) & 1) * 2.0 - 1.0) * S.x;
+  vec2 px = A.xy + A.zw * local.x + vec2(-A.w, A.z) * local.y;
+  gl_Position = vec4(px * 2.0 / uViewport, 0.0, 1.0);
+  vShape = int(S.w * 0.5); vLand = S.w - float(vShape * 2);
+  vQ = local; vBird = S.y; vNode = S.z; vInk = K.rgb; vA = K.a; vFlap = L.x; vRing = L.y; vGlow = L.z; vGild = L.w;
+#ifdef MADE
+  vLight = L.z; vGlow = 0.0;
+#endif
 }`;
 
 export const BIRD_FS = `#version 300 es
@@ -415,14 +445,13 @@ void main(){
     float wCov = clamp(0.5 - wsd, 0.0, 1.0) * mix(0.24, 0.88, h);
     cb = max(bCov, wCov);
   } else {
-    float sd = birdSD(vQ / max(R, 0.1), vFlap) * R;
-    float sharp = clamp(0.5 - sd, 0.0, 1.0);
     // below ~4 px a silhouette is meaningless: same ink as a soft gaussian blob
     float area = 0.33 * vBird * vBird;
     float s2 = max(area / (6.2832 * 0.8), 0.18);
     vec2 qb = vQ * vec2(1.35, 0.85);
     float blob = 0.8 * exp(-dot(qb, qb) / (2.0 * s2));
-    cb = mix(blob, sharp, smoothstep(3.5, 6.0, vBird));
+    cb = blob;
+    if (vBird > 3.5) { float sd = birdSD(vQ / max(R, 0.1), vFlap) * R; cb = mix(blob, clamp(0.5 - sd, 0.0, 1.0), smoothstep(3.5, 6.0, vBird)); }
   }
   float d = length(vQ);
   float disc = clamp(vNode - d + 0.5, 0.0, 1.0);
@@ -963,10 +992,19 @@ void main(){
     float shore = smoothstep(0.0, 5.5 * pxEl, -asin(rd.y));
     scene = mix(uWaterDeep * 0.85 + scene * 0.34, scene, shore);                   // crisp waterline under the near shore
   }
-  vec3 lit = aces(scene) * T;                                                // ink on the print
+  vec3 behind = aces(scene), lit = behind * T;                                                // ink on the print
   vec3 emisCol = mix(mix(uGlintCol, uCloudWarm, 0.28), uGlintCol, uAurora);
   lit += emisCol * (1.0 - exp(-emis * (1.18 + 0.65 * uAurora))) * (0.68 + 0.32 * uAurora);
   lit += vec3(0.52, 0.58, 0.78) * (1.0 - T) * smoothstep(0.4, 0.9, uNight) * 0.10 * (1.0 - uAurora);   // birds are darker than the sky for as long as it has light
+  // An hour after sunset the birds are the last to have the sun. It comes from below, warmer the lower they fly, and those
+  // beneath keep it from those above: so a flock has a bright belly and dark folds.
+  // Before the glow over the hills they are as dark as by day.
+  if (uEmber > 0.0) {
+    float px = 1.0 / 900.0, under = 0.0;
+    for (int k = 1; k <= 3; k++) under += texture(uAbs, vUv - vec2(0.0, float(k * k) * 3.5 * px)).g;
+    vec3 last = mix(vec3(0.74, 0.46, 0.42), vec3(1.0, 0.46, 0.20), smoothstep(0.95, 0.35, vUv.y));
+    lit += last * (1.0 - T) * uEmber * (0.13 + 0.55 * exp(-under * 0.75)) * smoothstep(0.30, 0.13, dot(behind, vec3(0.2126, 0.7152, 0.0722)));
+  }
   vec2 r = (vUv - 0.5) * vec2(uRes.x / uRes.y, 1.0);
   lit *= 1.0 - 0.14 * smoothstep(0.32, 1.24, length(r));                     // subtle lens fall-off of the photograph
   vec3 paper = vec3(0.80, 0.775, 0.735) * exp(-Ab.rgb);                      // decoration off: flat printed paper
