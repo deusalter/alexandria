@@ -55,7 +55,18 @@ try {
     await button('Full screen').click(); await waitForCondition(whole); await button('Smaller').click(); await waitForCondition(async () => !await whole());
     for (const how of ['said', 'unsaid']) {
       await page.evaluate((how) => { Element.prototype.requestFullscreen = () => how === 'said' ? Promise.reject(new TypeError('no')) : new Promise(() => {}); }, how);
-      await button('Full screen').click(); await waitForCondition(whole); await button('Smaller').waitFor(); await page.keyboard.press('Escape'); await waitForCondition(async () => !await whole()); await button('Full screen').waitFor();
+      await button('Full screen').click(); await waitForCondition(whole); await button('Smaller').waitFor();
+      for (const paused of [false, true]) { await video.click(); await waitForCondition(async () => await of('paused') === paused); assert.ok(await whole(), 'pressing it leaves it as large as it is'); } assert.equal(await page.locator('.md-edit').count(), 0); await page.keyboard.press('Escape'); await waitForCondition(async () => !await whole()); await button('Full screen').waitFor();
+    }
+  });
+  await check('a recording that does not say how long it is can be gone along, and one with no picture is only heard', async () => {
+    const bytes = fs.readFileSync(path.join(root, 'ball.webm')), at = bytes.indexOf(Buffer.from([0x44, 0x89])); if (at > 0) bytes.set([0xEC, bytes[at + 2] + 1], at); fs.writeFileSync(path.join(root, 'endless.webm'), bytes); // its length is made an empty place
+    const sound = await page.evaluate(async () => { const c = new AudioContext(), to = c.createMediaStreamDestination(), o = c.createOscillator(), parts = []; o.connect(to); o.start(); const r = new window.MediaRecorder(to.stream, { mimeType: 'audio/webm' }); r.ondataavailable = (e) => parts.push(e.data); r.start(); await new Promise((n) => setTimeout(n, 700)); await new Promise((n) => { r.onstop = n; r.stop(); }); return [...new Uint8Array(await new Blob(parts).arrayBuffer())]; });
+    fs.writeFileSync(path.join(root, 'voice.webm'), Buffer.from(sound));
+    for (const name of ['endless.webm', 'voice.webm']) {
+      const one = await context.newPage(); one.setDefaultTimeout(8000); await one.addInitScript(() => document.addEventListener('loadedmetadata', (e) => { window.firstSaid ??= e.target.duration; }, true)); await one.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/${name}`); await one.locator('.md-film').getByRole('button', { name: 'Play' }).click();
+      await waitForCondition(async () => /\/ 0:0\d$/.test(await one.locator('.md-time').textContent())); await waitForCondition(() => one.locator('video').evaluate((v) => v.currentTime > 0)); assert.equal(await one.getByRole('slider', { name: 'Place' }).isEnabled(), true); if (name === 'endless.webm') assert.equal(await one.evaluate(() => window.firstSaid), Infinity, 'the file says nothing of its length');
+      assert.equal(await one.locator('video').isVisible(), name === 'endless.webm'); assert.equal(await one.getByRole('button', { name: 'Full screen' }).isVisible(), name === 'endless.webm'); await one.close();
     }
   });
   await check('nothing in the note was changed, and no error came', () => { assert.equal(fs.readFileSync(path.join(root, 'Played.md'), 'utf8'), words); assert.deepEqual(errors, []); });

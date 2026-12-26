@@ -55,9 +55,30 @@ export function player(url, name, stop) {
         el.classList.add('runs');
         if (had) press.focus({ preventScroll: true });
       }
+      await measured();
     }
     media.play().catch(() => {});
   }
+  /** How long it is. A recording often does not say so: then its end is looked for before it begins. */
+  const measured = () =>
+    new Promise(done => {
+      const end = () => {
+        if (media.duration === Infinity) return;
+        media.removeEventListener('durationchange', end);
+        media.currentTime = 0;
+        done();
+      };
+      const known = () => {
+        if (film && !media.videoWidth) el.classList.add('only-heard'); // a sound in the shape of a film
+        if (media.duration !== Infinity) return done();
+        media.addEventListener('durationchange', end);
+        media.currentTime = 1e7;
+      };
+      media.addEventListener('loadedmetadata', known, { once: true });
+      media.addEventListener('error', done, { once: true });
+      setTimeout(done, 3000);
+      media.preload = 'auto';
+    });
   /** What stands under a film that has begun. */
   function running() {
     const speed = b('1×', () => {
@@ -66,17 +87,22 @@ export function player(url, name, stop) {
         speed.setAttribute('aria-label', `Speed ${media.playbackRate}`);
       }, 'md-word'),
       loud = line('Volume', { class: 'md-loud', value: 1 }),
-      full = b('Full screen', wide, 'md-word');
+      full = b('Full screen', wide, 'md-word md-full');
     speed.setAttribute('aria-label', 'Speed 1');
     loud.fill();
     loud.addEventListener('input', () => (media.volume = loud.value));
     media.addEventListener('volumechange', () => ((loud.value = media.volume), loud.fill()));
+    // The keyboard goes to its marks and not to the note around it, so that the keys go on working and the film stays as large as it is.
+    media.addEventListener('mousedown', e => {
+      e.preventDefault();
+      press.focus({ preventScroll: true });
+    });
     media.addEventListener('click', turn);
     media.addEventListener('dblclick', wide);
     // As on every player: the arrows go five seconds on or back, up and down make it louder or lower.
     el.addEventListener('keydown', e => {
       if (e.key === 'Escape' && el.matches('.wide')) return e.preventDefault(), e.stopPropagation(), small();
-      if (e.target.matches('input') || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+      if (e.target === loud || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
       const by = { ArrowRight: 5, ArrowLeft: -5 }[e.key], up = { ArrowUp: 0.1, ArrowDown: -0.1 }[e.key];
       if (by && Number.isFinite(media.duration)) media.currentTime = Math.min(media.duration, Math.max(0, media.currentTime + by));
       else if (up) media.volume = Math.min(1, Math.max(0, media.volume + up));
