@@ -454,7 +454,7 @@ async function writeRules(archiveDir, doc, items, allow) {
  * After a move the chapters of a manuscript may have other numbers, and a rule about one goes along with it. `from` and
  * `to` are the numberings before and after (`manuscripts/chapter-numbers.mjs`), `chapters` those there are now:
  * `[{ ref, was, isNew, label, closed, shared }]`. `was` is the ref it had, `isNew` one that never had any, `notBefore` one that was not there under `from`, `closed` one that
- * agents may not read, and what was allowed of one that had `shared` its number has to be said again. `lift` is a rule
+ * agents may not read, `known` the numbers it is known to have under other numberings, and what was allowed of one that had `shared` its number has to be said again. `lift` is a rule
  * that closed all of it only while this was done, and `allowed` the one it stood in the place of. The rule of a chapter that is gone is no other one's.
  */
 export async function chaptersNumbered(archiveDir, msId, { from = FIRST, to = from, chapters = [], lift = null, allowed = null }) {
@@ -473,7 +473,7 @@ export async function chaptersNumbered(archiveDir, msId, { from = FIRST, to = fr
     const notThen = Object.fromEntries([from, ...own.flatMap((x) => Object.keys(numbersOf(x)))].map((at) => [at, null]));
     for (const c of chapters) {
       if (!c.closed || items.some(is(c))) continue;
-      const numbered = { ...(c.isNew ? notThen : c.notBefore ? { [from]: null } : {}), ...(c.was ? { [from]: numberOf(c.was) } : {}), [to]: numberOf(c.ref) };
+      const numbered = { ...c.known, ...(c.isNew ? notThen : c.notBefore ? { [from]: null } : {}), ...(c.was ? { [from]: numberOf(c.was) } : {}), [to]: numberOf(c.ref) };
       items.push({ ref: c.ref, kind: 'chapter', label: c.label || c.ref, added: todayIso(), ...(Object.keys(numbered).some((at) => at !== FIRST) ? { numbered } : {}) });
     }
     const shut = chapters.filter((c) => c.closed || (c.shared && from !== to));
@@ -489,6 +489,12 @@ export async function closedThenToo(archiveDir, msId, now, then, numbers) {
     const items = doc.items.map((x) => (isOwn(x) && numbers.includes(numberIn(x, now)) ? { ...x, numbered: { ...numbersOf(x), [then]: numberIn(x, now) } } : x));
     await writeRules(archiveDir, doc, items, doc.allow);
   });
+}
+
+/** Whether the chapter that had the number `was` under this `numbering` is closed by a rule of its own, or nobody can say so. */
+export async function wasChapterClosed(archiveDir, msId, numbering, was) {
+  const its = (await readPrivacyDoc(archiveDir)).items.filter(isOfDraft(msId));
+  return numbering || its.some((x) => x.numbered) ? its.some((x) => [was, undefined].includes(numberIn(x, numbering))) : false;
 }
 
 /**

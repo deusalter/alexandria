@@ -1,9 +1,12 @@
 import fs from 'node:fs/promises';
 import { safeResolve } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
-import { isOfDraft, numberIn, numberingOf } from '../manuscripts/chapter-numbers.mjs';
-import { formatChapterKey } from '../manuscripts/paths.mjs';
-import { closedThenToo, evaluateAgentAccess, noteRef, readPrivacyDoc, setEntityAgentAccess } from '../notes/privacy.mjs';
+import { isOfDraft, numberIn, numberingNow, numberingOf, under } from '../manuscripts/chapter-numbers.mjs';
+import { formatChapterKey, isManuscriptId, numberInName } from '../manuscripts/paths.mjs';
+import { isChapterRef } from '../manuscripts/shared-numbers.mjs';
+import { chaptersShown } from '../manuscripts/draft.mjs';
+import { chaptersForRules, getExclusions, matchExclusion } from '../memory/privacy.mjs';
+import { chaptersNumbered, closedThenToo, evaluateAgentAccess, noteRef, readPrivacyDoc, setEntityAgentAccess } from '../notes/privacy.mjs';
 import { collectTrackedArchiveFiles, eachAtOnce, readAllSnapshotManifests, readHistoryObject, sha256Buf } from './engine.mjs';
 
 const NOTES = 'memory/notes/';
@@ -190,6 +193,136 @@ export async function chaptersLeftOver(base, msId, thatDay, words) {
   }
   if (stay.length) await closedThenToo(base, msId, here, there, stay);
   return go;
+}
+
+const lowerName = (file) => file.normalize('NFC').toLowerCase();
+const refOfChapter = (msId, n) => `${msId}/${formatChapterKey(n)}`;
+const ruleFor = (rules, msId, n, chapters = null) => matchExclusion(rules, refOfChapter(msId, n), { kind: 'chapter', manuscriptId: msId }, { chapters });
+const couldClose = (rules) => rules.items.some((x) => /^(ms-|all:manuscripts$)/i.test(x.ref));
+
+/**
+ * Before a day comes back: which chapters agents may not read afterwards, because it was so on that day or is so now. One
+ * that you opened by its own number stays open, as a note does. For each draft
+ * `{ msId, lift, allowed, whole, closed: [{ file, known, then }] }`: `known` is the number it has under the numbering of now,
+ * `then` that only that day had it closed, and `whole` that this day had all of the draft closed. All of it is closed while
+ * its files change (`closeDrafts`), and at the end `chaptersClosed` closes the chapters one by one, under the numbers that
+ * they have then. `changing` are the paths that change.
+ */
+export async function chaptersToKeepClosed(base, record, changing) {
+  const now = await getExclusions(base), written = (await readPrivacyDoc(base, { asWritten: true })).items;
+  const read = async (f) => f.buf || (await readHistoryObject(base, f.obj, f.sha256));
+  let then = { items: [], allow: [] }, doubt = false;
+  const rulesFile = record.files.find((f) => f?.path === 'privacy/exclusions.json');
+  if (rulesFile) {
+    try {
+      const doc = JSON.parse((await read(rulesFile)).toString('utf8'));
+      const rules = (list) => (Array.isArray(list) ? list : []).filter((x) => typeof x?.ref === 'string');
+      then = { items: rules(doc.items), allow: rules(doc.allow) };
+    } catch {
+      doubt = true; // nobody can say what was closed that day
+    }
+  }
+  if (!doubt && !couldClose(now) && !couldClose(then)) return [];
+  const shared = await chaptersForRules(base, now), plans = [];
+  for (const entry of record.files) {
+    const msId = /^manuscripts\/([^/]+)\/manuscript\.json$/i.exec(entry?.path || '')?.[1];
+    if (!msId || !isManuscriptId(msId)) continue;
+    let list = null;
+    try {
+      list = JSON.parse((await read(entry)).toString('utf8'));
+    } catch {
+      // that day does not say what its chapters are
+    }
+    const there = numberingOf(list), here = (await numberingNow(base, msId))?.numbering ?? null;
+    const thatDay = (Array.isArray(list?.chapters) ? list.chapters : []).filter((c) => typeof c?.file === 'string' && Number.isInteger(Number(c.n)));
+    const at = (x) => (isOfDraft(msId)(x) ? under(x, there) : x);
+    const rulesThen = { items: then.items.map(at), allow: then.allow.map(at) };
+    const unknown = rulesThen.items.some((x) => isOfDraft(msId)(x) && numberIn(x, there) === undefined);
+    const shown = await chaptersShown(base, msId);
+    const inDay = new Map(record.files.filter((f) => f?.path).map((f) => [lowerName(f.path), f.sha256]));
+    const pathOf = (file) => lowerName(`manuscripts/${msId}/${file}`);
+    const doubtful = !written.some((x) => x.ref === msId); // a rule for all of it that nobody wrote: it is not known whose number is whose
+    const closed = new Map();
+    for (const c of shown) {
+      const hit = ruleFor(now, msId, c.n, shared);
+      if (!hit) continue;
+      const comes = thatDay.some((x) => lowerName(x.file) === lowerName(c.file));
+      // Under a name that comes back with other numbers there may be another chapter: its rule says which number it has there.
+      if (comes && here !== there && (hit.ref !== msId || doubtful)) continue;
+      closed.set(lowerName(c.file), { file: c.file, known: here ? { [here]: formatChapterKey(c.n) } : {} });
+    }
+    const hashes = here === there ? [] : await Promise.all(shown.map((c) => fs.readFile(safeResolve(base, 'manuscripts', msId, c.file)).then(sha256Buf, () => null)));
+    const only = (list) => (list.length === 1 ? list[0] : null);
+    for (const c of thatDay) {
+      if (closed.has(lowerName(c.file)) || now.allow.some((x) => isOfDraft(msId)(x) && numberIn(x, there) === formatChapterKey(Number(c.n))) || !(doubt || unknown || ruleFor(rulesThen, msId, Number(c.n)))) continue;
+      const its = here === there ? { n: Number(c.n) } : only(shown.filter((_, i) => hashes[i] && hashes[i] === inDay.get(pathOf(c.file)))) || only(shown.filter((x) => c.title && x.title === c.title));
+      closed.set(lowerName(c.file), { file: c.file, known: here && its ? { [here]: formatChapterKey(its.n) } : {}, then: true });
+    }
+    const changes = changing.some((p) => lowerName(p).startsWith(lowerName(`manuscripts/${msId}/`)));
+    const isOpen = ({ file }) => shown.some((c) => lowerName(c.file) === lowerName(file) && !ruleFor(now, msId, c.n, shared));
+    if (!closed.size || !(changes || [...closed.values()].some(isOpen))) continue;
+    const whole = thatDay.length > 0 && thatDay.every((c) => ruleFor(rulesThen, msId, Number(c.n)) && !isChapterRef(ruleFor(rulesThen, msId, Number(c.n)).ref));
+    plans.push({ msId, whole, title: list?.title || msId, lift: doubtful, allowed: now.allow.find((x) => x.ref === msId) || null, closed: [...closed.values()] });
+  }
+  return plans;
+}
+
+/** Until the chapters have the numbers that they will have, all of the draft is closed. */
+export const closeDrafts = (base, plans) =>
+  setEntityAgentAccess(base, plans.filter((p) => p.lift).map((p) => ({ ref: p.msId, kind: 'manuscript', label: p.title, allowAgents: false })));
+
+/**
+ * The files are as they will be: closes the chapters of `plans` that agents could read now, and opens the rest of the draft
+ * again. It stays closed when nobody can say which chapter has which number. `asBefore`: nothing came back after all, but for
+ * the files in `left`.
+ */
+export async function chaptersClosed(base, plans, { asBefore = false, left = new Set() } = {}) {
+  for (const { msId, lift, allowed, whole, closed } of Array.isArray(plans) ? plans : []) {
+    const now = await numberingNow(base, msId), rules = await getExclusions(base);
+    if (!now) { // no such draft: there is nothing in it to read
+      if (lift) await chaptersNumbered(base, msId, { lift: msId, allowed });
+      continue;
+    }
+    const shared = await chaptersForRules(base, rules);
+    const others = lift ? { items: rules.items.filter((x) => x.ref !== msId), allow: [...rules.allow, ...(allowed ? [allowed] : [])] } : rules;
+    const its = new Map(closed.filter((c) => !asBefore || !c.then || left.has(`manuscripts/${msId}/${c.file}`)).map((c) => [lowerName(c.file), c]));
+    const open = (await chaptersShown(base, msId)).filter((c) => its.has(lowerName(c.file)) && !ruleFor(others, msId, c.n, shared));
+    if (asBefore && !open.length && !now.numbering) {
+      if (lift) await chaptersNumbered(base, msId, { lift: msId, allowed });
+      continue;
+    }
+    // The number of a file whose name has none is another one's as soon as you add a file.
+    if (!now.numbering || (whole && !asBefore) || open.some((c) => !c.listed && numberInName(c.file) !== c.n)) {
+      if (open.length) await setEntityAgentAccess(base, [{ ref: msId, kind: 'manuscript', label: now.title || msId, allowAgents: false }]);
+      if (open.length || !now.numbering) continue;
+    }
+    const chapters = open.map((c) => ({ ref: refOfChapter(msId, c.n), label: c.title, closed: true, known: its.get(lowerName(c.file)).known }));
+    if (lift || chapters.length) await chaptersNumbered(base, msId, { from: now.numbering, chapters, lift: lift ? msId : null, allowed });
+  }
+}
+
+/**
+ * Only the list of a draft comes back, `buf`, by itself: a chapter that is closed now is closed under it too. `write` puts it
+ * there; when it fails, or resolves to null, all is as before.
+ */
+export async function withChaptersClosed(base, listPath, buf, write) {
+  const plans = await chaptersToKeepClosed(base, { files: [{ path: listPath, buf }] }, [listPath]);
+  if (!plans.length) return write();
+  await closeDrafts(base, plans);
+  let done = false;
+  try {
+    const out = await write();
+    done = out !== null;
+    return out;
+  } finally {
+    await chaptersClosed(base, plans, { asBefore: !done });
+  }
+}
+
+/** Whether the chapter `n` has a rule of its own that closes it. When all of its draft is closed, a file beside it is too. */
+export async function isChapterClosed(base, msId, n) {
+  const rules = await getExclusions(base);
+  return isChapterRef(ruleFor(rules, msId, n, await chaptersForRules(base, rules))?.ref || '');
 }
 
 export async function keepNotesPrivate(base, paths) {
