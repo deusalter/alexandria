@@ -42,7 +42,7 @@ import { realQuote } from '../agents/quotes.mjs';
 import { formerRefs, learnNoteRules, notesNow } from '../notes/moved-outside.mjs';
 import { closedNames, definitionsIn, hideClosedNames, withoutNames } from '../memory/closed-names.mjs';
 import { besideABook } from '../../ui/desk/proposed-place.js';
-import { asGiven } from '../memory/as-given.mjs';
+import { asGiven, stillQuoted, withoutNotes } from '../memory/as-given.mjs';
 
 const PROTOCOL_VERSIONS = ['2025-03-26', '2024-11-05'];
 /** It does not repeat what was asked for: a private name would be hidden in it, and that tells that there is one. */
@@ -1138,7 +1138,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
         open.push(e);
       }
     }
-    const visible = (await thatStand(resolvedArchiveDir, open, { exclusions, archiveMap })).map(sanitizeMemoryForAgent);
+    const visible = await stillQuoted(resolvedArchiveDir, (await thatStand(resolvedArchiveDir, open, { exclusions, archiveMap })).map(sanitizeMemoryForAgent));
     if (visible.length > 0 || excluded.length > 0 || isExternal) {
       await recordOutbound(resolvedArchiveDir, {
         agent: canonicalAgent,
@@ -1210,7 +1210,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
     // Of another agent, or gone: the store says so.
     const note = existing?.agent !== canonicalAgent ? { entry: {} } : await noteForTheWork(resolvedArchiveDir, args, { exclusions, archiveMap, before: existing });
     if (note.no) return toolResult(note.no, { isError: true });
-    const revised = sanitizeMemoryForAgent(await reviseMemoryEntry(resolvedArchiveDir, canonicalAgent, id, note.entry, { byAgent: true, stands: true }));
+    const [revised = { id, agent: canonicalAgent }] = await stillQuoted(resolvedArchiveDir, [sanitizeMemoryForAgent(await reviseMemoryEntry(resolvedArchiveDir, canonicalAgent, id, note.entry, { byAgent: true, stands: true }))]);
     await recordOutbound(resolvedArchiveDir, {
       agent: canonicalAgent,
       purpose: 'mcp:revise_own_memory',
@@ -1313,7 +1313,8 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
       const result = await dispatchTool(toolName, toolArgs);
       // The one way an answer leaves: what you closed is not named in it. What is read is sent whole, the others hold excerpts.
       const whole = toolName === 'read_passage' || toolName === 'propose_note';
-      for (const part of result.content) part.text = await hideClosedNames(resolvedArchiveDir, part.text, { whole });
+      const its = toolName === 'propose_note' || toolName.endsWith('_own_memory'); // these answer with what the agent wrote itself
+      for (const part of result.content) part.text = await hideClosedNames(resolvedArchiveDir, its ? part.text : await withoutNotes(resolvedArchiveDir, part.text), { whole });
       if (result.content.length > 1) result.content = [{ type: 'text', text: result.content.map((part) => part.text).join('\n\n') }];
       return { jsonrpc: '2.0', id, result };
     }

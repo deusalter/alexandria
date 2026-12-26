@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { atomicWriteJson, safeResolve } from '../server/fs-atomic.mjs';
@@ -54,8 +55,11 @@ async function laidOut(id, text, trimSize) {
   const { html } = await buildBook(root, id, { trimSize, includeHalfTitle: false, rectoChapters: false });
   const page = await browser.newPage({ viewport: { width: 1200, height: 1600 } });
   try {
+    // From a file, as the export does: only then do the typefaces of the book load.
+    const file = path.join(root, 'book.html');
+    await fs.writeFile(file, html, 'utf8');
+    await page.goto(pathToFileURL(file).href, { waitUntil: 'load' });
     await page.emulateMedia({ media: 'print' });
-    await page.setContent(html, { waitUntil: 'load' });
     return await page.evaluate(async () => {
       await document.fonts.ready;
       const letters = (el) => el.textContent.replace(/[\s\u00AD\u2060-]/g, '');
@@ -65,7 +69,11 @@ async function laidOut(id, text, trimSize) {
       const sheets = [...document.querySelectorAll('.book-sheet.kind-chapter')], empty = [], late = [];
       let text = '';
       sheets.forEach((sheet, i) => {
-        for (const el of sheet.querySelectorAll('.page-body > :not(.chapter-opener)')) text += letters(el);
+        for (const el of sheet.querySelectorAll('.page-body > :not(.chapter-opener)')) {
+          const said = el.cloneNode(true);
+          for (const head of said.querySelectorAll('[data-again]')) head.remove(); // the head of a table stands again on each page
+          text += letters(said);
+        }
         for (const el of sheet.querySelectorAll('.fn-item')) { const id = el.dataset.fnId; begins[id] ??= i; printed[id] = (printed[id] || '') + letters(el); }
         const notes = sheet.querySelector('.page-footnotes'), last = sheet.querySelector('.page-body').lastElementChild;
         if (i < sheets.length - 1 && last && notes.style.display !== 'none') {
@@ -74,7 +82,9 @@ async function laidOut(id, text, trimSize) {
         }
       });
       sheets.forEach((sheet, i) => { for (const m of sheet.querySelectorAll('.page-body [data-fn-id]')) if (!(begins[m.dataset.fnId] <= i)) late.push(m.textContent); });
-      return { stats, empty, late, marks: Object.keys(wanted).length, sameText: text === source, changed: Object.keys(wanted).filter((id) => printed[id] !== wanted[id]) };
+      const rows = sheets.reduce((n, sheet) => n + sheet.querySelectorAll('.page-body tbody tr').length, 0), titleAlone = sheets[0].querySelector('.page-body').children.length < 2;
+      const order = Object.entries(begins).map(([id, i]) => [Number(id.replace(/\D/g, '')), i]).sort((a, b) => a[0] - b[0]).map(([, i]) => i);
+      return { stats, rows, titleAlone, inOrder: order.every((page, i) => !i || page >= order[i - 1]), empty, late, marks: Object.keys(wanted).length, sameText: text === source, changed: Object.keys(wanted).filter((id) => printed[id] !== wanted[id]) };
     });
   } finally {
     await page.close();
@@ -112,6 +122,23 @@ try {
     assert.deepEqual(dense.late, [], 'Notes that begin after the page of their mark');
   });
 
+  await check('A table with notes in two columns goes on between its rows, each with its notes', async () => {
+    for (const [trim, count, cell, lead] of [['5x8', 5, 6, 0], ['6x9', 12, 25, 120], ['5x8', 8, 40, 0], ['a4', 12, 40, 120]]) {
+      const rows = [], notes = [];
+      for (let i = 0; i < count; i++) {
+        rows.push(`| ${1800 + i} | ${sentence(cell)}[^${2 * i + 1}] | ${sentence(cell + (i % 3) * 4)}[^${2 * i + 2}] |`);
+        notes.push(`[^${2 * i + 1}]: ${sentence(45)}`, `[^${2 * i + 2}]: ${sentence(45)}`);
+      }
+      const table = `| Year | First account | Second account |\n|---|---|---|\n${rows.join('\n')}`, said = `${count} rows at ${trim}`;
+      const r = await laidOut(`ms-table-${trim}-${count}`, [...(lead ? [sentence(lead)] : []), table, sentence(120), ...notes].join('\n\n'), trim);
+      assert.equal(r.rows, count, `${said}: a row is cut in the middle`);
+      whole(r);
+      assert.ok(r.inOrder, `${said}: a later note is printed before an earlier one`);
+      assert.deepEqual(r.late, [], `${said}: notes that begin after the page of their mark`);
+      assert.ok(!r.titleAlone, `${said}: the title has a page to itself`);
+    }
+  });
+
   await check('A note longer than a page begins with its mark and loses nothing', async () => {
     const r = await laidOut('ms-long-note', [sentence(120), `${sentence(60)}[^1] ${sentence(90)}[^2] ${sentence(60)}`, sentence(150), `[^1]: ${sentence(700)}`, `[^2]: ${sentence(12)}`].join('\n\n'), '5x8');
     whole(r);
@@ -121,4 +148,6 @@ try {
   await browser?.close();
   await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {});
 }
+
+console.log(`failed: ${failed}`);
 process.exitCode = failed ? 1 : 0;

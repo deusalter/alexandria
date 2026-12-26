@@ -1456,7 +1456,11 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
         mount();
         const box = sheet.querySelector('.page-footnotes'), under = bottomOf(box);
         const high = new Map(Array.from(box.querySelectorAll('.fn-item'), (el) => [el.dataset.fnId, bottomOf(el) - box.getBoundingClientRect().top]));
-        const at = marks.map((m) => bottomOf(m)), step = Math.max(12, parseFloat(getComputedStyle(node).lineHeight) || 18), end = bottomOf(node);
+        // The marks of a row stand beside each other, so a table is measured, and cut, by whole rows.
+        const rowEnds = node.tagName === 'TABLE' ? Array.from(node.tBodies[0].rows, (row) => ({ end: bottomOf(row), last: newMarks(row).at(-1)?.dataset.fnId })) : null;
+        const at = marks.map((m) => bottomOf(m));
+        at.forEach((y, i) => { at[i] = Math.max(y, at[i - 1] ?? y); }); // of two in a line, the later can stand a little higher
+        const step = Math.max(12, parseFloat(getComputedStyle(node).lineHeight) || 18), end = bottomOf(node);
         const whole = node.cloneNode(true);
         node.remove();
         mount();
@@ -1468,6 +1472,16 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
           if (n && limit < at[n - 1]) break;
           best = limit; next = n;
         }
+        let limits = [best, best - step, best - step * 2];
+        if (rowEnds) {
+          limits = []; // half a line more: a row can grow a little when the columns are held as wide as they are
+          let last = marks.find((m) => m.closest('thead')) && newMarks(whole.tHead).at(-1).dataset.fnId;
+          for (const row of rowEnds.slice(0, -1)) {
+            last = row.last || last;
+            if (row.end > (last ? Math.min(floor, under - high.get(last) - 12) : floor)) break;
+            limits.unshift(row.end + step / 2);
+          }
+        }
         let now = null;
         const put = (limit) => {
           now?.el.remove();
@@ -1475,15 +1489,16 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
           body.appendChild(el);
           now = { el, cut: limit === null ? { action: 'whole' } : splitBlockToFit(el, limit, sole) };
           mount();
-          return now.cut.action === 'split';
+          const cutRow = rowEnds && now.cut.restEl && el.tBodies[0].rows.length + now.cut.restEl.tBodies[0].rows.length > rowEnds.length;
+          return now.cut.action === 'split' && !cutRow;
         };
         const cutBefore = () => {
-          for (const less of [0, step, step * 2]) if (put(best - less) && !isOverflowing(sheet)) return true;
+          for (const limit of limits.slice(0, 3)) if (put(limit) && !isOverflowing(sheet)) return true;
           return false;
         };
         const fits = cutBefore();
-        if (next < marks.length && at[next] + step < floor && (!fits || allowedBottomFor(sheet) - bottomOf(now.el) > step * 2)) {
-          const id = marks[next].dataset.fnId, holds = () => now.el.querySelector('[data-fn-id="' + id + '"]');
+        if (!rowEnds && next < marks.length && at[next] + step < floor && (!fits || allowedBottomFor(sheet) - bottomOf(now.el) > step * 2)) {
+          const holds = () => now.el.querySelector('[data-fn-id="' + marks[next].dataset.fnId + '"]');
           if ((put(at[next] + step) && holds()) || (end <= floor && (put(null), true))) {
             const ids = newMarks(body).map((m) => m.dataset.fnId);
             const items = [...sheetFnState.baseItems, ...ids.map((i) => ({ id: i, isContinuation: false, html: fnMap.get(i) }))];
@@ -1493,7 +1508,8 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
           if (fits) cutBefore();
         }
         if (fits) return { rest: now.cut.restEl };
-        now.el.replaceWith(whole);
+        now?.el.remove();
+        body.appendChild(whole);
         mount();
         return null;
       };
@@ -1563,7 +1579,7 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
           continue;
         }
 
-        const cut = cutWithItsNotes(node, body.children.length === 1);
+        const cut = cutWithItsNotes(node, body.children.length === (node.tagName === 'TABLE' && body.firstElementChild.classList.contains('chapter-opener') ? 2 : 1));
         if (cut) {
           if (cut.rest) queue.unshift(cut.rest);
           if (cut.overflow) {
@@ -1647,7 +1663,10 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
         // or a sole block whose footnote overflows a fresh page). Several ordinary notes that are as tall together do not
         // count, nor do those of the blocks above: they had room.
         const own = new Set(Array.from(node.querySelectorAll('[data-fn-id]'), (el) => el.dataset.fnId).filter((id) => fnMap.has(id) && !placedFnIds.has(id)));
-        const fnHeight = Math.max(0, ...Array.from(sheet.querySelectorAll('.page-footnotes .fn-item')).filter((el) => own.has(el.dataset.fnId)).map((el) => el.getBoundingClientRect().height));
+        const noteBoxes = Array.from(sheet.querySelectorAll('.page-footnotes .fn-item')).filter((el) => own.has(el.dataset.fnId));
+        // For a table alone on its page all of them count: not even its first row has room for its notes, and they give way, not the row.
+        if (isSole && node.tagName === 'TABLE') noteBoxes.push(sheet.querySelector('.page-footnotes'));
+        const fnHeight = Math.max(0, ...noteBoxes.map((el) => el.getBoundingClientRect().height));
         const bodyOnlyBottom = body.lastElementChild ? body.lastElementChild.getBoundingClientRect().bottom : bounds.top;
         const bodyFitsWithoutFn = bodyOnlyBottom <= bounds.bottom - 36;
 

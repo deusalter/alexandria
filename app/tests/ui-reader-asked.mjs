@@ -2,11 +2,12 @@
 // What an agent answered stands beside the words you asked about, also when the book is opened another day: on the page where those words are, and not where their paragraph began.
 import fs from 'node:fs';
 import path from 'node:path';
-import { equal, ok, openReader } from './helpers/reader.mjs';
+import { equal, keepsNothing, ok, openReader } from './helpers/reader.mjs';
 
 const T = 't-moby-dick-41', t = await openReader(), { check } = t.runner, date = '2026-12-20T10:00:00.000Z';
 const settle = (p) => p.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 60))));
-const open = async (o) => { const p = await t.page('#reader/' + T, o); await p.evaluate(async (turned) => { const { flow } = AX.state.page; await flow.setType({ ...flow.type, turned }); }, o.turned); await settle(p); return p; };
+// Every copy begins at the first page: the place of the one before is not kept.
+const open = async (o) => { const p = await t.page('#reader/' + T, { ...o, init: keepsNothing }); await p.evaluate(async (turned) => { const { flow } = AX.state.page; await flow.setType({ ...flow.type, turned }); }, o.turned); await settle(p); return p; };
 function asked(all) {
   const dir = path.join(t.dir, 'summons'); fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true });
   for (const [id, { block, quote }] of Object.entries(all)) fs.writeFileSync(path.join(dir, `s-${id}.json`), JSON.stringify({ id: 's-' + id, agent: 'claude', date, prompt: 'Which?', anchor: { textId: T, block, quote }, response: ['An answer.'], turns: [{ id: 't1', by: 'you', text: 'Which?', date, status: 'done' }, { id: 't2', by: 'claude', text: 'An answer.', date, status: 'done' }] }));
@@ -39,7 +40,7 @@ for (const [w, h] of SIZES) await check(`where pages turn, the answer stands on 
   const first = await p.evaluate(() => AX.state.page.flow.place().sheet), here = { head: 0, before: 0, after: 'out of sight', lost: 0, long: 'out of sight' }, next = { head: 'out of sight', before: 'out of sight', after: 0, lost: 'out of sight', long: 0 };
   equal(first, 1, 'the first page'); equal(await all(), here, 'where the paragraph begins'); await turn(p, 1); equal(await all(), next, 'where it goes on');
   // Opened there and closed again it is where it was.
-  await p.locator('.margin.left .gloss:not([hidden]) .gloss-toggle').first().click(); await p.waitForSelector('.dlg .dl-line'); await p.keyboard.press('Escape'); await p.waitForSelector('.dlg', { state: 'detached' }); await settle(p);
+  await p.locator('.margin.left .gloss:not([hidden]) .gloss-toggle').first().click(); await p.waitForSelector('.dlg'); /* where no agent is installed there is no line to write in */ await p.keyboard.press('Escape'); await p.waitForSelector('.dlg', { state: 'detached' }); await settle(p);
   equal(await p.locator('.margin.left .gloss:not([hidden])').count(), 2, 'both are still there'); await turn(p, -1); equal(await p.locator('.margin.left .gloss:not([hidden])').count(), 3, 'and the others on the page before');
 });
 await check('on two pages, the number of an answer stands before the line of its words, outside of the text', async () => {

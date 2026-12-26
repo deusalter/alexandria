@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // What an agent is given of a note, a chapter or a day is its text: comments, <!-- … --> and %%…%%, stay in the file. A made-up
 // archive; every comment in it holds a word of its own (zq…), and none of them may come back from a tool.
+import { AsyncLocalStorage } from 'node:async_hooks';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -12,7 +13,9 @@ import { patchManuscript } from '../server/manuscripts/draft.mjs';
 import { guarded, piecesOf } from '../server/manuscripts/suggestions.mjs';
 import { createMcpDispatcher } from '../server/mcp/server.mjs';
 import { listAllowedLinkedNotes, readAllowedLinkedNote } from '../server/memory/linked-notes.mjs';
-import { closeAllNoteIndexes } from '../server/notes/index-db.mjs';
+import { closeAllNoteIndexes, ensureNoteIndexReady } from '../server/notes/index-db.mjs';
+import { changeIn } from '../server/team/hand.mjs';
+import { asGiven, pointedAt, pointedAtNow, withoutNotes } from '../server/memory/as-given.mjs';
 import { buildArchivePromptContext } from '../server/vocab/archive-index.mjs';
 import { createAnnotation, createManuscript, createMemoryEntry, saveManuscriptChapter } from '../server/writes.mjs';
 import { apart, blank, closed, given, HELD, NOTES, placeOfWords, placesOf, struck } from '../ui/desk/withheld.js';
@@ -81,6 +84,17 @@ await check('a change to a chapter does not reach into a comment', () => {
   assert.deepEqual(piecesOf('%% only this %%'), []);
 });
 
+await check('a change to a note does not reach into a comment, and brings none', () => {
+  const text = '---\nborn: here\n---\nThe lamp %%dim light%% burns.\n\n%%\nlater on\n%%\n\nAll night.\n', is = (words, instead) => changeIn(text, { words, instead }, { note: true }).problem;
+  assert.deepEqual([is('dim light', 'light'), is('later on', 'now'), is('All night.', 'All night. %%why%%'), is('All night.', 'All night. <!-- why -->'), is('born: here', 'born: there')], ['held', 'held', 'held', 'held', 'held']);
+  assert.equal(is('All night.', 'All day.'), undefined); assert.equal(changeIn('All night.', { words: 'All night.', instead: 'All night. %%why%%' }).problem, 'held');
+});
+
+await check('words you point at are given as the rest: in a book as they are printed', () => {
+  assert.equal(pointedAt({ ref: 'ms-a/01', quote: 'The %%a%% lamp' }).quote, 'The  lamp'); assert.equal(pointedAt({ ref: 't-a:1', quote: 'The %%a%% lamp' }).quote, 'The %%a%% lamp'); assert.equal(pointedAt({ refs: ['w-a'], quote: '%%a%%' }).quote, '%%a%%'); assert.equal(pointedAt(null), null);
+  assert.deepEqual(asGiven({ memories: [{ title: 'A %%b%%', text: ['One %%', 'two', '%% three'] }] }).memories[0].text, ['One  three']);
+});
+
 // ---- the tools ----
 const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'alexandria-text-of-a-note-')));
 const put = (rel, data) => { const at = path.join(dir, rel); fs.mkdirSync(path.dirname(at), { recursive: true }); fs.writeFileSync(at, typeof data === 'string' ? data : JSON.stringify(data)); };
@@ -98,6 +112,7 @@ put(`${N}Shore.md`, 'The shore.\n'); put(`${N}Hill.md`, 'The hill.\n');
 put(`${N}Defined.md`, `See [the page][p].\n\n%%\n[p]: Hill.md\n%%\n`);
 put(`${N}Plain.txt`, `A lantern in a file. ${both('txt')}\n`);
 put(`${N}Board.canvas`, { nodes: [{ id: 'a', type: 'text', text: `A lantern card. ${both('card')} %%${word('cardend')}` }, { id: 'b', type: 'text', text: 'The next card.' }, { id: 'c', type: 'group', label: `A group ${both('group')}` }], edges: [{ id: 'e', fromNode: 'a', toNode: 'b', label: `goes on ${both('edge')}` }] });
+put(`${N}Written.canvas`, `{"nodes":[{"id":"a","type":"text","text":"A lantern written so. \\u0025\\u0025${word('escapedline')}\\u0025\\u0025 \\u003c!-- ${word('escapedhtml')} --\\u003e"}],"edges":[]}`);
 put(`${N}Sums.csv`, 'lantern,%%,3\n');
 put(`${N}Sketch.md`, `---\nexcalidraw-plugin: parsed\n---\nMine before it.\n%%\n${word('drawing')} [[Hill]]\n%%\nAnd after.\n\n%%\n# Excalidraw Data\n\n## Text Elements\nA lantern drawn ^abcdef12\n\n%%\n## Drawing\n\`\`\`json\n{"type":"excalidraw","elements":[]}\n\`\`\`\n%%\n`);
 const { manuscript } = await createManuscript(dir, { title: 'Draft', kind: 'essay', premise: `About light. ${both('premise')}` }); // its id is made of its first title
@@ -119,7 +134,7 @@ try {
     const lamp = await ask('read_passage', { ref: 'note:Lamp.md' });
     for (const s of ['A lantern of mine.', '`%%this%%`', 'It burns.', 'Links: note:Shore.md']) assert.ok(lamp.includes(s), `${s}: ${lamp}`);
     assert.ok(!lamp.includes('Hill') && !lamp.includes('<!--'), lamp);
-    for (const [ref, want] of [['note:First.md', 'The second line.'], ['note:Named.md', 'title="A name'], ['note:Defined.md', 'See [the page][p].'], ['note:Plain.txt', 'A lantern in a file.'], ['note:Sums.csv', 'lantern,%%,3'], ['note:Board.canvas', 'The next card.'], ['note:Board.canvas', 'goes on'],
+    for (const [ref, want] of [['note:First.md', 'The second line.'], ['note:Named.md', 'title="A name'], ['note:Defined.md', 'See [the page][p].'], ['note:Plain.txt', 'A lantern in a file.'], ['note:Sums.csv', 'lantern,%%,3'], ['note:Board.canvas', 'The next card.'], ['note:Board.canvas', 'goes on'], ['note:Written.canvas', 'A lantern written so.'],
       ['note:Sketch.md', 'And after.'], ['note:Sketch.md', 'A lantern drawn'], [manuscript.id, 'About light.'], [`${manuscript.id}/01`, 'The end.'], ['h-2026-03-01', 'Evening.'], [annotation.id, 'A lantern in the margin.'], ['w-open', 'Read twice.'], ['t-open-1:1', 'stood %% in the window <!-- as printed -->']])
       { const text = await ask('read_passage', { ref }); assert.ok(text.includes(want), `${ref}, "${want}": ${text}`); }
     await ask('read_passage', { refs: ['note:Lamp.md', 'note:First.md', 'h-2026-03-01', `${manuscript.id}/01`] });
@@ -152,6 +167,27 @@ try {
   await check('what goes along with a question gives the same', async () => {
     const text = await buildArchivePromptContext(dir, { place: 'reader' }); assert.ok(text.includes('A lantern in the margin.') && text.includes('A lantern day.'), text); assert.deepEqual(WORDS.filter((w) => text.includes(w)), [], text);
     const book = await draftAsBook(dir, manuscript.id); assert.deepEqual(book.texts[0].blocks.map((b) => [b.id.split(':').at(-1), b.text]), [['1', 'The lantern of the chapter.'], ['4', 'The end.']]);
+  });
+  await check('a comment that is still in a prompt or an answer goes, and what a book prints or you type stays', async () => {
+    const note = both('note'), typed = `What of ${note}?`; assert.equal(await withoutNotes(dir, `One ${note} two`), 'One   two'); assert.equal(await withoutNotes(dir, JSON.stringify({ a: `One %%\nzqtwo` })), JSON.stringify({ a: 'One %%\nzqtwo' }));
+    const book = 'The lantern stood %% in the window <!-- as printed -->.'; assert.equal(await withoutNotes(dir, book), book); assert.equal(await withoutNotes(dir, `${note} ${typed}`, { typed }), `  ${typed}`);
+  });
+  await check('words chosen across a link are known again, also when they stand in a comment since', async () => {
+    const lines = ['The lamp by [the old pier](https://example.org/a_(b)) burns late.', 'The lamp by [[Shore|the old pier]] burns late.', 'The lamp by [the old pier][p] burns[^1] late.', 'The *lamp* by ![the old pier](pier.png "The pier") burns late.'], quote = 'The lamp by the old pier burns late.', anchor = { ref: 'note:Pier.md', quote };
+    for (const line of lines) for (const [file, want] of [[line, quote], [`%%${line}%%`, ''], [`<!-- ${line} -->`, ''], ['Other words.', quote]]) { put(`${N}Pier.md`, `Before it.\n\n${file}\n`); assert.equal((await pointedAtNow(dir, anchor)).quote, want, file); }
+    const at = Date.now(); put(`${N}Pier.md`, `${'[a]('.repeat(20_000)}\n${'[['.repeat(20_000)}\n${'[a(b)](('.repeat(10_000)}`); await pointedAtNow(dir, anchor); assert.ok(Date.now() - at < 3000, `${Date.now() - at} ms`); fs.rmSync(path.join(dir, N, 'Pier.md'));
+  });
+  await check('what is new is named by its title as it is given; what is there keeps its name', async () => {
+    const { manuscript: m } = await createManuscript(dir, { title: 'New <!-- zqid --> draft %%zqid%%', kind: 'essay' }); assert.equal(m.id, 'ms-new-draft'); assert.ok(m.title.includes('zqid'), 'your title is kept as you wrote it');
+    assert.equal((await createManuscript(dir, { title: '%%zqid%%', kind: 'essay' })).manuscript.id, 'ms-manuscript');
+    const day = await createMemoryEntry(dir, { title: 'Second %%zqid%% day', body: 'It rained.', date: '2026-03-01' }); assert.ok(!JSON.stringify({ ...(day.memory || day.entry || day), title: '' }).includes('zqid'), JSON.stringify(day));
+  });
+  await check('a note that many others lead to is read at once', async () => {
+    for (let i = 0; i < 1200; i += 1) put(`${N}Many/N${i}.md`, `Of day ${i}. <!-- a -->\n\n${i % 2 ? 'See [[Hub]].' : '%% [[Hub]] %%'}\n`); put(`${N}Hub.md`, 'The hub.\n');
+    await ensureNoteIndexReady(dir, { force: true }); const look = new AsyncLocalStorage(); // the index, which goes on beside it, reads for itself
+    const { readFile } = fs.promises, read = []; fs.promises.readFile = (...a) => { if (look.getStore()) read.push(path.relative(dir, String(a[0]))); return readFile.apply(fs.promises, a); };
+    try { const { note } = await look.run(true, () => readAllowedLinkedNote(dir, 'Hub.md', { items: [] }, null)); assert.equal(note.backlinks.length, 600); assert.ok(read.length, 'nothing was counted'); } finally { fs.promises.readFile = readFile; } assert.ok(read.length < 50, `${read.length} files read: ${read.slice(0, 5).join(', ')}; ${new Set(read).size} different`);
+    fs.rmSync(path.join(dir, N, 'Many'), { recursive: true, force: true }); fs.rmSync(path.join(dir, N, 'Hub.md'));
   });
   await check('the files are as they were', () => { const now = files(); for (const [f, text] of Object.entries(before)) assert.equal(now[f], text, f); assert.ok(Object.values(before).some((t) => t.includes('zqseveral'))); });
 } finally {
