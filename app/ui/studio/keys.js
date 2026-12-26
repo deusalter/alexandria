@@ -56,7 +56,6 @@ function nextItem(st, r) {
 
 export function enter({ state: st, dispatch }) {
   const r = st.selection.main, { here, lead } = around(st, r.from), item = here.li && nextItem(st, r);
-  if (here.kind === 'props') { dispatch(st.update(st.replaceSelection('\n'), { userEvent: 'input', scrollIntoView: true })); return true; }   // another line of them
   if (item) { dispatch(st.update({ ...item, userEvent: 'input', scrollIntoView: true })); return true; }
   if (here.e) {
     const s = section(st, indexAt(st, r.from)), l = st.field(places)[s.i + 1], { at, gap } = s.kind === 'chapter' ? opened(st, s) : { at: l ? l.pos + l.len : s.head };
@@ -66,6 +65,7 @@ export function enter({ state: st, dispatch }) {
   // After the properties of a chapter you go on in its words, not above the heading nobody sees.
   const s = section(st, indexAt(st, r.from)), u = s && unseen(st, s);
   if (r.empty && u && r.from === here.line.to && r.from < u.from && !st.doc.sliceString(r.from, u.from).trim()) { const gap = DEF.test(st.doc.lineAt(u.to).text) ? '\n\n' : ''; dispatch(st.update({ changes: gap ? { from: u.to, insert: gap } : [], ...caret(u.to), userEvent: 'input' })); return true; }
+  if (here.kind === 'props') { dispatch(st.update(st.replaceSelection('\n'), { userEvent: 'input', scrollIntoView: true })); return true; }   // another line of them
   let from = r.from, to = r.to; const ch = (p) => st.doc.sliceString(p, p + 1);
   while (from > here.line.from + lead && ch(from - 1) === ' ') from--; while (ch(to) === ' ') to++;
   const insert = '\n\n' + (here.kind === 'q' ? '> ' : ''); dispatch(st.update({ changes: { from, to, insert }, selection: { anchor: from + insert.length }, userEvent: 'input', scrollIntoView: true })); return true;
