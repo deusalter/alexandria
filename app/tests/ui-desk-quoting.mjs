@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EditorState } from '../ui/vendor/codemirror/state.js';
-import { chapterOf, fair, fitted, marksIn, pageOf, unlike, wordsBefore } from '../ui/desk/quoting.js';
+import { chapterOf } from '../ui/desk/chapter-place.js';
+import { fair, fitted, marksIn, pageOf, unlike, wordsBefore } from '../ui/desk/quoting.js';
 import { openStudio, equal, ok } from './helpers/studio.mjs';
 
 const SEED = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'dev-archive', 'books', 'w-phaedrus'), BLOCK = 't-phaedrus-2:358', FIRST = 't-phaedrus-1:58';
