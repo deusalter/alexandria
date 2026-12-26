@@ -224,7 +224,6 @@ export function shelf(el, ctx) {
       if (!s || s.key !== key) {
         const d = drawing(w, b, p, look), it = buttonOf(w, b, d), cv = h('canvas', { 'aria-hidden': 'true' }), side = SIDE * u, head = Math.min(floor, b.h + p.growth + HEAD * u);
         paint(cv, { x: -side, y: -head, w: b.w + 2 * side, h: head + 4 * u, strokes: d.strokes, blobs: d.blobs, look, seed: G.hashStr(b.id) % 97 });
-        if (now.plate) it.dataset.over = Math.ceil(d.over); // alone on a page, the book is measured with its plant
         cv.className = 'm-paint'; // beside its book, not inside it: what is moved by itself cannot be laid on the paper
         if (s) { for (const [now, was] of [[it, s.it], [cv, s.cv]]) { now.classList.add('turned'); now.style.transform = was.style.transform; was.replaceWith(now); } it.getBoundingClientRect(); } else stage.append(cv, it);
         if (s) s.cv._paint = null; s = { key, it, cv, side, head }; /* what was taken away gets no colour any more */

@@ -1,5 +1,5 @@
 /* Your folders: one at a time, like a page of contents, with what you look for in place of it. */
-import { A, api } from '../archive.js';
+import { A, api, refresh } from '../archive.js';
 import { emit, on } from '../bus.js';
 import { keyed } from '../commands.js';
 import { h } from '../dom.js';
@@ -163,7 +163,8 @@ export async function lastNotes() {
 }
 
 /** What the column looks for when it is next drawn. */
-export const lookFor = words => (sought = words);
+export const lookFor = words => ((seekingAt = location.hash), (sought = words));
+let seekingAt = null; // the page on which you look for something: in a very narrow window what is found stands above it there, and under what you open from it
 let told = ''; // what was looked for when it was last said how much there is: not again beside every note you open from there
 export function column(P) {
   const list = h('div', { class: 'nc-list' });
@@ -178,15 +179,20 @@ export function column(P) {
     value: sought,
     oninput: () => {
       sought = P.find.value;
+      seek(true);
       clearTimeout(timer);
       clearTimeout(telling); // you have not stopped typing
       timer = setTimeout(draw, 70);
     },
   });
+  const seek = on => P.page.classList.toggle('seeking', !!((seekingAt = on ? location.hash : null) && sought.trim()));
+  seek(seekingAt === location.hash);
+  list.addEventListener('click', e => e.target.closest('a') && (seek(false), (P.page.scrollTop = 0)));
   P.stop.push(() => (clearTimeout(timer), clearTimeout(telling)));
   P.seek = words => {
     told = '';
     P.find.value = sought = words;
+    seek(true);
     draw();
   };
   const top = moving
@@ -319,7 +325,7 @@ export function column(P) {
     if (!P.folder && !moving) recent(list.querySelector('.nc-recent'), at, mine);
     P.unfold?.(list);
     const here = list.querySelector('.on');
-    if (here && here.offsetTop > list.clientHeight - 40) here.scrollIntoView({ block: 'center' });
+    if (here && list.scrollHeight > list.clientHeight + 1 && here.offsetTop > list.clientHeight - 40) here.scrollIntoView({ block: 'center' });
   }
   /** The notes you wrote on last, in any folder. */
   async function recent(box, at, mine) {
@@ -409,6 +415,7 @@ export function column(P) {
     if (e.key === 'Escape' && P.find.value) {
       e.stopPropagation();
       P.find.value = sought = '';
+      seek(false);
       draw();
       P.find.focus();
       return;
@@ -536,6 +543,7 @@ function follow(P, moved) {
   if (path || folder !== null) go(path ? toNote(path) : toFolder(folder), { replace: true });
 }
 export function linksFollowed(done) {
+  if (done.followed) refresh().catch(e => console.error(e)); // discoveries and conversations about it, which this window holds
   const n = (done.updatedFiles || []).length;
   if (n) toast(n === 1 ? 'One link follows it.' : `${n} notes link to it. Their links follow.`);
 }
@@ -585,20 +593,27 @@ export const opening = s => {
   if (!whole || ENDED.test(whole)) return whole; // the words it had ended there
   return whole.replace(/[\s,;:，、；：،؛–—-]+$/, '') + '…';
 };
-const TAG = /(`+)[^`]+\1(?!`)|<\/?(?:details|summary|div|span|p|br|hr|u|b|i|em|strong|s|del|ins|sub|sup|kbd|mark|small|font|center|a|img|iframe|h[1-6]|[uod]l|li|table|thead|tbody|t[rdh]|blockquote)(?=[\s/>])[^<>]*(?:>|$)/gi;
+const TAG = /(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)|<\/?(?:details|summary|div|span|p|br|hr|u|b|i|em|strong|s|del|ins|sub|sup|kbd|mark|small|font|center|a|img|iframe|h[1-6]|[uod]l|li|table|thead|tbody|t[rdh]|blockquote)(?=[\s/>])[^<>]*(?:>|$)/gis;
 const INLINE = /^<\/?(?:span|u|b|i|em|strong|s|del|ins|sub|sup|kbd|mark|small|font|a|img)\b/i; // the others end a line
 /* The line under a table's head tells that it is one, with bars at its sides or without. Its cells stand behind each other. */
 const BAR = /(?<!\S)\|?[ \t]*(?:-{3,}:?|:-+:?|-+:)[ \t]*(?:\|[ \t]*(?:-{3,}:?|:-+:?|-+:)[ \t]*)+\|?(?!\S)/;
+const RULE = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/,
+  cells = row => row.split(/(?<!\\)\|/).map(c => c.trim()).filter(Boolean).join(' \u00b7 ');
 function tabled(s) {
-  const bar = BAR.exec(s);
-  if (!bar) return s;
-  const head = s.slice(0, bar.index).trimEnd(),
-    from = head.lastIndexOf('\n') + 1,
-    rest = s.slice(bar.index + bar[0].length),
-    ends = rest.search(/\n[ \t]*\n/),
-    rows = ends < 0 ? rest : rest.slice(0, ends);
-  const cells = `${head.slice(from)}|${rows.replace(/\n/g, '|')}`.split(/(?<!\\)\|/).map(c => c.trim());
-  return s.slice(0, from) + cells.filter(Boolean).join(' \u00b7 ') + rest.slice(rows.length);
+  const lines = s.split('\n'), rule = l => !!l && l.includes('|') && RULE.test(l);
+  if (lines.length < 2) {
+    const bar = BAR.exec(s); // the first words of a note come in one line
+    return bar ? cells(s.slice(0, bar.index) + '|' + s.slice(bar.index + bar[0].length)) : s;
+  }
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const cut = !i && rule(lines[0]); // its head is above what was found
+    if (!cut && !(lines[i].includes('|') && rule(lines[i + 1]))) { out.push(lines[i]); continue; }
+    const rows = cut ? [] : [lines[i++]];
+    while (lines[i + 1]?.includes('|')) rows.push(lines[++i]); // the rule is passed over, and the page ends a table at a line without bars
+    out.push(cells(rows.join('|')));
+  }
+  return out.join('\n');
 }
 /** An opening line without the marks that only mean something in the source. */
 export const asRead = s => {
@@ -607,6 +622,7 @@ export const asRead = s => {
 };
 const withoutMarks = s =>
   s
+    .replace(/\r\n?/g, '\n')
     .replace(/%%.*?(?:%%|$)|<!--.*?(?:-->|$)|\[\^[^\]\s]+\]:?|\^\[(?:\[\[?[^\]]*\]\]?|[^[\]])*(?:\]|\[[^\]]*$|$)/gs, '') // a comment, a footnote or its number
     .replace(TAG, (all, code) => (code ? all : INLINE.test(all) ? '' : ' '))
     .replace(/!\[\[[^\]]*\.(?:png|jpe?g|gif|webp|avif|svg|bmp)(?:\|[^\]]*)?\]\]|!\[[^\]]*\]\([^)]*\)/gi, '') // a picture
@@ -618,7 +634,7 @@ const withoutMarks = s =>
     .replace(/\s*\n\s*/g, ' ')
     .replace(/[*_=~]{2}|`/g, '')
     .replace(/(^|[\s(“"‘'—–-])([*_])(?=\S)([^*_]*[^\s*_])\2(?![\p{L}\p{N}])/gu, '$1$3')
-    .replace(/^\s*\|.*/s, row => row.split('|').map(c => c.trim()).filter(c => c && !/^:?-+:?$/.test(c)).join(' · '))
+    .replace(/^[ \t]*\|.*/gm, row => row.split('|').map(c => c.trim()).filter(c => c && !/^:?-+:?$/.test(c)).join(' · '))
     .replace(/\\(?:([*_`~=#[\]()+.!|$<>-])|(?=\s|$))/g, '$1')
     .replace(/&(nbsp|amp|lt|gt|quot);/g, (all, name) => ({ nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"' })[name]);
 const PART = 200, // so many notes of a folder at a time
@@ -761,20 +777,21 @@ export async function contents(P) {
 }
 
 // ---------- the trash ----------
-let next = -1; // the row the keyboard goes on from, when the one before it was put back
+let lifted = -1; // the row that was put back: the keyboard goes on to the one that takes its place
 /** What it begins with, or nothing: it may have no words, and a single letter says as little. A single sign of Chinese or Japanese is a word. */
 const beginning = s => { const said = s ? opening(s) : ''; return /[\p{L}\p{N}]{2}|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(said) ? said : ''; };
 export async function trash(P) {
   const [got, gone] = await Promise.all(['notes', 'templates'].map(x => api('GET', `/api/${x}/trash`).catch(() => ({ items: [] }))));
-  const on = next; next = -1;
   if (!P.page.isConnected) return;
   const items = [
     ...got.items.map(t => ({ ...t, name: stem(t.originalPath), from: parent(t.originalPath), back: '/api/notes/trash/restore', at: Date.parse(t.trashedAt) || +t.trashedAt || 0 })),
     ...gone.items.map(t => ({ ...t, from: 'Templates', back: '/api/templates/restore', at: t.trashedAt })),
   ].sort((a, b) => b.at - a.at);
+  const row = lifted;
+  lifted = -1;
   if (!items.length) {
     P.page.append(nothing('The trash is empty'));
-    if (on >= 0 && nowhere()) document.getElementById('main').focus({ preventScroll: true });
+    if (row >= 0 && nowhere()) document.getElementById('main').focus({ preventScroll: true });
     return;
   }
   let last = '';
@@ -804,7 +821,7 @@ export async function trash(P) {
             try {
               const { restored, template } = await api('POST', t.back, { id: t.id }), now = restored ? stem(restored.path) : template?.name;
               forget();
-              if (P.page.isConnected) next = i;
+              if (P.page.isConnected) lifted = i;
               redraw();
               if (now && now !== t.name) toast(`“${t.name}” is back as “${now}”.`); // another has its name
               else announce(`“${t.name}” is back.`);
@@ -816,5 +833,5 @@ export async function trash(P) {
       }),
     ),
   );
-  if (on >= 0) [...P.leaf.querySelectorAll('.tr-row > button')].slice(0, on + 1).at(-1)?.focus();
+  if (row >= 0 && nowhere()) P.leaf.querySelectorAll('.tr-row > button')[Math.min(row, items.length - 1)]?.focus({ preventScroll: true });
 }
