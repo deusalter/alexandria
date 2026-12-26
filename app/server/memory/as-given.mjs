@@ -52,7 +52,8 @@ async function under(archiveDir, ref, load) {
     const { resolveLinkedNoteRefSync } = await import('../connections/linked-notes.mjs'), note = resolveLinkedNoteRefSync(archiveDir, null, ref) || resolveLinkedNoteRefSync(archiveDir, null, ref.replace(/#.*$/, ''));
     return note && { raw: /\.canvas$/i.test(note.notePath) ? onCards(note.text).join('\n\n') : note.text, open: openFile(note.notePath, note.text) };
   }
-  const id = ref.replace(/:\d+$/, ''), { annotations = [], memories = [], manuscripts = [] } = await load(), both = (own, printed = '') => ({ raw: [...own, printed].join('\n\n'), open: [...own.map(given), printed].join('\n\n') });
+  const id = ref.replace(/:\d+$/, ''), { annotations = [], memories = [], manuscripts = [], works = [] } = await load(), both = (own, printed = '') => ({ raw: [...own, printed].join('\n\n'), open: [...own.map(given), printed].join('\n\n') });
+  const kept = works.flatMap((w) => w.passages || []).find((x) => x.id === id); if (kept) return both([], kept.text);
   const a = annotations.find((x) => x.id === id); if (a) return both([a.note || ''], a.quote);
   const day = memories.find((x) => x.id === id); if (day) return both([day.title || '', paragraphs(day.text), ...(day.turns || []).map((t) => t?.text || '')]);
   const ms = manuscripts.find((x) => x.id === id.split('/')[0]), chapter = (c) => [c.title || '', c.summary || '', paragraphs(c.text)]; if (!ms) return null;
@@ -65,7 +66,7 @@ const once = (archiveDir) => { let all; return () => (all ||= import('../archive
  * printed), 'held' (in a note to yourself by now), 'changed' (not in it), or 'gone' (nothing can be looked up under that reference).
  */
 async function howItStands(archiveDir, ref, quote, load) {
-  const words = flat(quote); if (!words || /^[tw]-/.test(ref || '')) return 'open';
+  const words = flat(quote); if (!words || /^[tws]-/.test(ref || '')) return 'open'; // what you said in a conversation was said to an agent
   const it = await under(archiveDir, String(ref || ''), load); if (!it) return 'gone';
   return flat(it.open).includes(words) ? 'open' : flat(it.raw).includes(words) ? 'held' : 'changed';
 }

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // What an agent is given of a note, a chapter or a day is its text: comments, <!-- … --> and %%…%%, stay in the file. A made-up
 // archive; every comment in it holds a word of its own (zq…), and none of them may come back from a tool.
+import { AsyncLocalStorage } from 'node:async_hooks';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -183,9 +184,9 @@ try {
   });
   await check('a note that many others lead to is read at once', async () => {
     for (let i = 0; i < 1200; i += 1) put(`${N}Many/N${i}.md`, `Of day ${i}. <!-- a -->\n\n${i % 2 ? 'See [[Hub]].' : '%% [[Hub]] %%'}\n`); put(`${N}Hub.md`, 'The hub.\n');
-    await ensureNoteIndexReady(dir, { force: true }); await ensureNoteIndexReady(dir, { upToDate: true });
-    const { readFile } = fs.promises, read = []; fs.promises.readFile = (...a) => { read.push(path.relative(dir, String(a[0]))); return readFile.apply(fs.promises, a); };
-    try { const { note } = await readAllowedLinkedNote(dir, 'Hub.md', { items: [] }, null); assert.equal(note.backlinks.length, 600); } finally { fs.promises.readFile = readFile; } assert.ok(read.length < 50, `${read.length} files read: ${read.slice(0, 5).join(', ')}; ${new Set(read).size} different`);
+    await ensureNoteIndexReady(dir, { force: true }); const look = new AsyncLocalStorage(); // the index, which goes on beside it, reads for itself
+    const { readFile } = fs.promises, read = []; fs.promises.readFile = (...a) => { if (look.getStore()) read.push(path.relative(dir, String(a[0]))); return readFile.apply(fs.promises, a); };
+    try { const { note } = await look.run(true, () => readAllowedLinkedNote(dir, 'Hub.md', { items: [] }, null)); assert.equal(note.backlinks.length, 600); assert.ok(read.length, 'nothing was counted'); } finally { fs.promises.readFile = readFile; } assert.ok(read.length < 50, `${read.length} files read: ${read.slice(0, 5).join(', ')}; ${new Set(read).size} different`);
     fs.rmSync(path.join(dir, N, 'Many'), { recursive: true, force: true }); fs.rmSync(path.join(dir, N, 'Hub.md'));
   });
   await check('the files are as they were', () => { const now = files(); for (const [f, text] of Object.entries(before)) assert.equal(now[f], text, f); assert.ok(Object.values(before).some((t) => t.includes('zqseveral'))); });
