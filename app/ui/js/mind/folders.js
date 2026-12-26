@@ -17,8 +17,6 @@ import { failed, sayUndo } from './undo.js';
 import { awaited } from '../versions.js';
 import { daysHref } from '../edge.js';
 import { renamed } from './keeping.js';
-import { castMoved, castOf, choose, plates } from './cast.js';
-import { besides } from './prints.js';
 import { dayOf } from '../morning.js';
 import { keysOf, print } from '../said.js';
 
@@ -38,7 +36,7 @@ export const parent = p => p.split('/').slice(0, -1).join('/'),
   called = p => stem(p).replace(/\.(canvas|base|excalidraw)$/i, ''),
   isNote = p => /\.(md|markdown|txt)$/i.test(p);
 
-/* What the open page is, shared with mind/note.js: { page, col, leaf, side, find, folder, path, stop }. redrawAside: what leads to the note. */
+/* What the open page is, shared with mind/note.js: { page, col, leaf, side, find, folder, path, stop }. redrawAside: what the note leads to, and what leads to it. */
 let openPage = null;
 export const nowOpen = () => openPage;
 export const setOpen = P => (openPage = P);
@@ -550,6 +548,7 @@ async function move(from, to, isFolder) {
   await openPage?.shift?.();
   if (openPage === here) go((isFolder ? toFolder : toNote)(to), { replace: true });
   else if (openPage && !openPage.shift) follow(openPage, { from, to }); // you went on to a page inside what has moved
+  else openPage?.redrawAside?.().catch(() => {}); // or to a note that may lead to what has moved
   return done;
 }
 function follow(P, moved) {
@@ -559,8 +558,8 @@ function follow(P, moved) {
 }
 export function linksFollowed(done) {
   if (done.followed) refresh().catch(e => console.error(e)); // discoveries and conversations about it, which this window holds
-  const n = (done.updatedFiles || []).length;
-  if (n) toast(n === 1 ? 'One link follows it.' : `${n} notes link to it. Their links follow.`);
+  const more = (done.updatedBeyond || []).length, n = (done.updatedFiles || []).length + more; // more: chapters and days
+  if (n) toast(n === 1 ? 'One link follows it.' : `${n} ${more ? 'pages' : 'notes'} link to it. Their links follow.`);
 }
 async function putHere(P) {
   const from = moving,

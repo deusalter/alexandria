@@ -65,6 +65,12 @@ try {
     await page.fill('.see-find', ''); await row('The Northern Soundings').waitFor(); await turn('The Northern Soundings', 'Agents may read');
     await waitForCondition(async () => !await isExcluded(dir, work.id), 'it is still private');
     await page.fill('.see-find', 'nothing like this'); await page.locator('.see-none', { hasText: 'Nothing found' }).waitFor();
+    // While it is being kept, a list drawn anew says what you chose, and can be changed back at once.
+    await page.fill('.see-find', 'soundings'); await row('The Northern Soundings').waitFor(); let go; const held = new Promise(r => { go = r; });
+    await page.route('**/api/privacy/exclusions*', async r => { await held; await r.continue(); });
+    await turn('The Northern Soundings', 'Private'); await page.fill('.see-find', 'northern'); await waitForCondition(async () => (await shown())[0]?.[2] === 'Private', 'it says what was');
+    await page.fill('.see-find', 'soundings'); await waitForCondition(async () => (await shown())[0]?.[2] === 'Private', 'it says what was once more'); await turn('The Northern Soundings', 'Agents may read'); go();
+    await page.waitForTimeout(300); await waitForCondition(async () => !await isExcluded(dir, work.id) && (await shown())[0]?.[2] === 'Agents may read', 'it is private after all'); await page.unroute('**/api/privacy/exclusions*');
   });
 
   await check('a copy of a private note stands there as private, and is opened by itself', async () => {

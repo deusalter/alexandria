@@ -87,7 +87,11 @@ export function mayRead(host, changed = () => {}) {
   }).catch(e => { files = null; toast(e.message); return []; }));
 
   let line = Promise.resolve(); // one after the other, in the order you chose them
-  const set = (x, may) => { turned.add(low(x.ref)); return (line = line.then(() => put(x, may)).catch(e => toast(e.message, 6000)).then(take).catch(e => toast(e.message, 6000)).then(draw).then(changed)); };
+  const wanted = new Map(); // what you chose and is still being kept: a list drawn meanwhile says that, not what was
+  const set = (x, may) => {
+    const ref = low(x.ref), mine = { may }; turned.add(ref); wanted.set(ref, mine);
+    return (line = line.then(() => put(x, may)).catch(e => toast(e.message, 6000)).then(take).catch(e => toast(e.message, 6000)).then(() => { if (wanted.get(ref) === mine) wanted.delete(ref); }).then(draw).then(changed));
+  };
   async function put({ ref, name }, may) {
     const send = (method, body) => api(method, '/api/privacy/exclusions' + (method === 'DELETE' ? '?' + new URLSearchParams(body) : ''), method === 'DELETE' ? null : body);
     if (isFolder(ref)) {
@@ -136,7 +140,7 @@ export function mayRead(host, changed = () => {}) {
     // A row that takes the keyboard itself: no key changes anything there, arrows scroll, and Tab goes on to its choice.
     const onto = (r, itself, how) => { const to = itself ? r : r?.querySelector('[aria-checked=true]'); if (itself && r) r.tabIndex = -1; to?.focus(how); };
     const which = words.length ? 'found' : 'all', some = refs.slice(0, upTo[which]), left = refs.length - some.length;
-    list.replaceChildren(...some.map(x => row(x, is.may(x.ref))), ...(words.length && !refs.length ? [h('p', { class: 'see-none' }, 'Nothing found')] : []),
+    list.replaceChildren(...some.map(x => row(x, wanted.get(low(x.ref))?.may ?? is.may(x.ref))), ...(words.length && !refs.length ? [h('p', { class: 'see-none' }, 'Nothing found')] : []),
       ...(left ? [word(left > MORE ? `${MORE} more of ${refs.length.toLocaleString()}` : `All ${refs.length.toLocaleString()}`, async () => { upTo[which] += MORE; await draw(); onto(list.querySelectorAll('.see-row')[some.length], true); })] : [])); // the keyboard goes on with the first that came
     if (held) onto([...list.querySelectorAll('.see-row')].find(r => r.dataset.ref === held[0]), held[1], { preventScroll: true });
   }

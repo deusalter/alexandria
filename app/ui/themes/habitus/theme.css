@@ -216,13 +216,12 @@ html[data-theme=habitus] .column {
   font-variant-numeric: oldstyle-nums;
   letter-spacing: 0.004em;
 }
-/* First paragraph flush with small-caps lead line, true to 02-tafel */
-html[data-theme=habitus] .reader .column p.first::first-line {
+/* The first words in small capitals, true to 02-tafel */
+html[data-theme=habitus] .reader .led {
   text-transform: uppercase;
   font-size: 0.84em;
-  letter-spacing: calc(.07em + var(--open-by, 0em));
+  letter-spacing: .07em;
 }
-html[data-theme=habitus] .reader .text-head + p.first :is(.led, .says) { font-variant-caps: inherit; }   /* its first line is in capitals already, small ones */
 html[data-theme=habitus] .text-head {
   padding-bottom: 16px;
   border-bottom: 1px solid var(--ink);
@@ -242,7 +241,7 @@ html[data-theme=habitus] .chap {
   color: var(--ink-soft);
   margin-bottom: 4px;
 }
-html[data-theme=habitus] .text-title {
+html[data-theme=habitus] :is(.text-title, .book-title) {
   font-family: var(--f-label);
   font-style: italic;
   font-weight: 400;
@@ -1122,3 +1121,11 @@ html[data-theme=habitus] .writing-page.names .hb-leaf { top: calc(10 * var(--u))
 html[data-theme=habitus] .margin .sug-acts { column-gap: var(--s-2); } html[data-theme=habitus] .margin .sug-acts button { font-size: calc(var(--t-2) * .94); }
 /* How another place, or another light, comes: the lens opens. */
 html[data-theme=habitus] .comes, html[data-theme=habitus][data-moves=light]::view-transition-old(root) { --comes: radial-gradient(circle at 50% 44%, #000 calc(var(--laid) * 102%), transparent calc(var(--laid) * 102% + .5%)); }
+
+/* Where a chapter begins (opening.js). */
+html[data-theme=habitus] { --title-face: .53; --title-most: calc(136 * var(--u, 1px)); --title-air: 5; }
+html[data-theme=habitus] .book :is(.text-title, .book-title), html[data-theme=habitus] .writing-page .cm-content .ed-opening { font-family: var(--f-display); font-style: normal; letter-spacing: -.02em; line-height: .98; }
+html[data-theme=habitus] .book .text-head { border-bottom: 0; padding-bottom: 0; margin-bottom: calc(var(--line) * 2); }
+html[data-theme=habitus] .book p.drop { --initial: 5; }
+html[data-theme=habitus] .book p.drop::first-letter { color: var(--accent); }
+.hb-plate { position: absolute; color: var(--ink); --hb-occlude: var(--leaf); } .hb-plate.pale { opacity: .24; } .hb-plate svg { width: 100%; height: 100%; }
