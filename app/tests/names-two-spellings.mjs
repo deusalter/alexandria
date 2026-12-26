@@ -338,6 +338,22 @@ try {
       assert.deepEqual((await filterPriorTurnsForPrivacy(dir, { id: 'c-1', turns }, turns)).allowed.map((x) => x.id), ['cup', 'mug']);
     }
   });
+  await check('an earlier answer goes along when the note it quotes is open, whatever the rules are about: all your folders, one of them, or a note', async () => {
+    const copy = 'Harbour.sync-conflict-20260501-101010-ABCDEFG.md', notes = { ...SPACED, 'Lent/Sub/Oil.md': LINE('oil'), 'Harbour.md': LINE('cup'), [copy]: LINE('mug') }, { dir, may } = await plain('any-turns', notes, {});
+    const words = Object.values(notes).map((line) => /The (\w+)/.exec(line)[1]), turns = words.map((word, i) => ({ id: word, by: 'claude', at: `2026-05-01T10:0${i}:00Z`, text: `It says: "${LINE(word).trim()}"` }));
+    const left = async () => (await filterPriorTurnsForPrivacy(dir, { id: 'c-1', turns }, turns)).allowed.map((x) => x.id), listed = async () => (await getNotesPrivacy(dir)).folders.map((x) => x.folder);
+    await setFoldersAgentAccess(dir, [{ folder: '', allowAgents: false }]);
+    assert.deepEqual([await left(), await listed()], [[], ['']], 'all your folders');
+    await setAllowance(dir, 'note:Harbour.md'); assert.deepEqual(await left(), ['cup'], 'one note opened by itself');
+    await setFoldersAgentAccess(dir, [{ folder: 'Lent', allowAgents: true }]); assert.deepEqual(await left(), ['plan', 'oil', 'cup'], 'and a folder');
+    await setFoldersAgentAccess(dir, [{ folder: '', allowAgents: true }]); assert.deepEqual(await left(), words, 'all opened again');
+    const some = ['note-folder:Lent', 'note-folder: Lent', 'note-folder:Lent/Sub', ...Object.keys(notes).map((rel) => `note:${rel}`)], all = ['note-folder:.', 'all:linked-notes', 'all:notes', 'all:memory'];
+    for (const shut of [...all, ...some]) for (const open of [null, ...some]) {
+      await fs.writeFile(path.join(dir, 'privacy', 'exclusions.json'), JSON.stringify({ version: 1, items: [rule(shut)], allow: open ? [rule(open)] : [] }));
+      const want = []; for (const [i, rel] of Object.keys(notes).entries()) if (await may(rel)) want.push(words[i]);
+      assert.deepEqual(await left(), want, `${shut} closed, ${open} opened`);
+    }
+  });
   await check('a list of rules is prepared once, and anew when it holds other rules than it did', () => {
     const items = [rule('note:Tide.md'), rule('note-folder:Lent')], asked = byName(items), may = (rel) => evaluateAgentAccess({ items }, rel).allowed && !matchExclusion({ items }, `note:${rel}`);
     assert.equal(may('Lent/Plan.md'), false);
