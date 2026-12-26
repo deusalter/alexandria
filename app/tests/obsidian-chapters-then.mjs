@@ -363,6 +363,15 @@ try {
     assert.deepEqual([await asks(`${ID}/01`, says(TWO[0])), await asks(`${ID}/01`, says('Novel/01 New.md'))], [true, false], 'and on a day before');
   });
 
+  await check('a new chapter with the number of one that was thrown away is not the one that was written down', async () => {
+    const a = await begin('free number', TWO), quote = 'The words of Novel/Secret/03 Old.md, and no others.';
+    await a.throwAway('Old');
+    await a.add('Novel/09 Next.md');
+    assert.deepEqual(await a.move(), { Public: 'open', Next: 'open' });
+    const { allowed } = await previewOutbound(a.own, { agent: 'claude', prompt: 'And then?', keptAnchor: '2026-01-02T03:04:05.000Z', anchor: { ref: `${ID}/02`, kind: 'chapter', manuscriptId: ID, quote } });
+    assert.equal(allowed, false);
+  });
+
   await check('a chapter whose own file is not there, saved with the words of another one', async () => {
     const a = await begin('no file', [...TWO, 'Novel/04 Third.md']), dir = path.dirname(a.file);
     await fsp.rename(path.join(dir, '02-old.md'), path.join(dir, '01-else.md'));
