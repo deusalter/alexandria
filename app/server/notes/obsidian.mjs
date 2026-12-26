@@ -28,7 +28,9 @@ import { wordsIn } from '../../ui/studio/count.js';
 import { copyOfChapter, copyOfNote, besideWhichKept, idsOfEntries, isKeptFromObsidian, keptBeside } from '../sync/pages.mjs';
 import { chaptersForRules, getExclusions, loadArchiveExclusionMap, matchExclusion, takenEntryIds } from '../memory/privacy.mjs';
 import { nameOf, namesOf, newName, withNames, withShown } from '../manuscripts/chapter-names.mjs';
+import { lastNumberIn } from '../manuscripts/paths.mjs';
 import { isChapterRef } from '../manuscripts/shared-numbers.mjs';
+import { listTrashedChapterNs } from '../manuscripts/trash.mjs';
 import {
   MAX_SAVED_REPORTS,
   COPY_CONCURRENCY,
@@ -1725,6 +1727,8 @@ export async function importObsidianVault(
       const sharedBefore = await chaptersForRules(archiveDir, rulesBefore);
       const wasClosed = (ref) => Boolean(matchExclusion(withShown({ ...rulesBefore, items: chapterRules.filter((x) => isChapterRef(x.ref)) }, rulesBefore), ref, { kind: 'chapter', manuscriptId: msId }, { chapters: sharedBefore }));
       const closedMeanwhile = await closeDrafts(archiveDir, [msId], { label: existingMeta?.title || msTitle, always: grp.closed.size > 0 });
+      // The last number that any chapter had: one that gets it, or one before, has the number of another.
+      const lastBefore = Math.max(lastNumberIn(existingMeta), 0, ...Object.keys(existingMeta?.had || {}).map(Number), ...Object.values(vaultEntry.files).filter((r) => r?.manuscriptId === msId).map((r) => Number(r.chapterN) || 0), ...(await listTrashedChapterNs(archiveDir, msId)));
       const numberBefore = new Map(); // chapterEntry -> the ref it had until now
       const beside = new Set(); // the chapterEntries of files that came before, and that the draft does not name now: you went back to a day before they came
       const knownBefore = rulesBefore.shown?.get(msId.toLowerCase())?.known;
@@ -2141,7 +2145,7 @@ export async function importObsidianVault(
         const closed = toClose.has(c) || (was ? wasClosed(was) : beside.has(c) && Boolean(knownBefore) && !knownBefore([c.own]));
         return { ref: c.id, own: c.own, label: c.title, closed, again: Boolean(renumbered && was && sharedBefore?.has(was)) };
       });
-      await chaptersCame(archiveDir, msId, [...chapters, ...shutBeside.filter((x) => !chapters.some((c) => c.own === x.own))], { renumbered });
+      await chaptersCame(archiveDir, msId, [...chapters, ...shutBeside.filter((x) => !chapters.some((c) => c.own === x.own))], { renumbered: renumbered || chapterMetaEntries.some((c) => !numberBefore.has(c) && c.n <= lastBefore) });
       entityPrivacyEntries.push(...[...toClose].map((c) => ({ ref: c.id, kind: 'chapter', label: c.title, allowAgents: false })));
 
       const reorgPlanPath = safeResolve(msDir, '.reorg-plan.json');

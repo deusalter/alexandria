@@ -14,7 +14,7 @@ import { closeArchiveIndex } from '../server/index-db.mjs';
 import { getDraft, keepNumbersFor, restoreVersion, saveDraft } from '../server/manuscripts/draft.mjs';
 import { createNamedVersion, loadVersionFull } from '../server/manuscripts/versions.mjs';
 import { createMcpDispatcher } from '../server/mcp/server.mjs';
-import { setExclusion } from '../server/memory/privacy.mjs';
+import { getExclusions, isMemoryEntryExcluded, loadArchiveExclusionMap, setExclusion } from '../server/memory/privacy.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
 import { importObsidianVault } from '../server/notes/obsidian.mjs';
 import { saveManuscriptChapter } from '../server/writes.mjs';
@@ -36,6 +36,7 @@ async function row(seed) {
   const mcp = createMcpDispatcher({ archiveDir: own, agent: 'claude' }), hidden = new Set(), days = [], versions = [], gone = [], opened = new Set(); // by you, whatever the vault says
   const everIn = new Map(); // the name of a chapter -> the marks it ever had: one that you open is open with its earlier words
   let count = 0;
+  const kept = []; // what an agent wrote down of a chapter at each step, by the number it had
   const at = (f) => path.join(vault, ...f.split('/'));
   const words = (isPrivate, long = '') => { const mark = `mark${seed}x${++count}x`; if (isPrivate) hidden.add(mark); return `The lantern of ${mark} was lit again that night.\n\n${long}`; };
   const marksIn = (text) => text.match(/mark\d+x\d+x/g) || [];
@@ -171,6 +172,14 @@ async function row(seed) {
     for (const ref of refs) said.set(ref, await ask('read_passage', { ref }));
     for (const [what, text] of said) for (const m of marksIn(text)) assert.ok(!hidden.has(m), `${what} says ${m}, which is private`);
     for (const c of d.manuscript.chapters) if (c.own) everIn.set(c.own, new Set([...(everIn.get(c.own) || []), ...marksIn(d.texts[nn(c)].text)]));
+    const rules = await getExclusions(own), map = await loadArchiveExclusionMap(own), shut = new Set(rules.items.map((x) => x.own || x.ref.split('/')[1]));
+    for (const { ref, name, mark, at } of kept) {
+      if (!hidden.has(mark) || !shut.has(name)) continue;
+      for (const quote of [`The lantern of ${mark} was lit again that night.`, '']) assert.ok(isMemoryEntryExcluded(rules, { id: 'cl-i-1', target: ref, claim: 'x', created: at, evidence: [{ ref, quote }] }, map), `what was written down of ${ref} says ${mark}, which is private`);
+    }
+    await new Promise((r) => setTimeout(r, 2)); // a time of its own for each step
+    for (const c of d.manuscript.chapters) for (const mark of marksIn(d.texts[nn(c)].text)) kept.push({ ref: c.id, name: c.own || nn(c), mark, at: new Date().toISOString() });
+    await new Promise((r) => setTimeout(r, 2));
     seen.steps += 1;
     for (const c of d.manuscript.chapters) if (!marksIn(d.texts[nn(c)].text).some((m) => hidden.has(m))) seen[said.get(c.id).includes('lantern') ? 'open' : 'shut'] += 1;
   }

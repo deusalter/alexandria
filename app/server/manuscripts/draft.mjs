@@ -48,9 +48,9 @@ import {
 } from './trash.mjs';
 import { isDay, noteWriting, readCame } from './days.mjs';
 import { wordsIn } from '../../ui/studio/count.js';
-import { chaptersCame, closeUnsure, openChapters, wordsGoTo, wordsKept } from '../notes/privacy.mjs';
+import { chaptersCame, closeUnsure, numbersChanged, openChapters, wordsGoTo, wordsKept } from '../notes/privacy.mjs';
 import { copyOfChapter, isKeptFromObsidian } from '../sync/pages.mjs';
-import { goesBy, leaving, nameOf, nameOfFile, nameOfGone, namesOf, newName } from './chapter-names.mjs';
+import { goesBy, leaving, nameOf, nameOfFile, nameOfGone, namesOf, newName, wasAnothers } from './chapter-names.mjs';
 import {
   closeAsIn,
   createVersionSnapshot,
@@ -1088,6 +1088,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
     }
 
     // 5. Write manuscript.json atomically LAST.
+    if (nextChapters.some((c) => !existingByN.has(c.n) && wasAnothers(meta, c.n, nameOf(updatedMeta, c)))) await numbersChanged(archiveDir, [msId]);
     await atomicWriteJson(metaPath, updatedMeta);
     await openChapters(archiveDir, msId, opened);
 
@@ -1306,6 +1307,8 @@ export async function restoreVersion(archiveDir, msId, versionId, body = {}, opt
       throw httpError(404, `Chapter ${formatChapterKey(targetN)} is not in that version.`);
     }
     await closeAsIn(archiveDir, msId, loaded, targetN);
+    const comesBack = loaded.entries.filter((e) => (targetN === null || Number(e.n) === targetN) && !(meta.chapters || []).some((c) => Number(c?.n) === Number(e.n)));
+    if (comesBack.some((e) => wasAnothers(meta, e.n, namesOf(loaded.record, e)[0]))) await numbersChanged(archiveDir, [msId]);
 
     // 1. Always keep the present as a version FIRST before modifying active files.
     await createVersionSnapshot(archiveDir, msId, {

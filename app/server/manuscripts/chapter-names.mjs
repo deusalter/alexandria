@@ -42,6 +42,8 @@ export const leaving = (meta, gone) => {
   }
   return Object.keys(had).length ? { had } : {};
 };
+/** Whether another chapter had the number `n` that this one gets. */
+export const wasAnothers = (meta, n, own) => (meta.had?.[formatChapterKey(Number(n))] || []).some((x) => x.own !== own);
 /** The name of the chapter that comes back as `n` with these words: null when nobody can say. */
 export const nameOfGone = (meta, n, rev) => {
   const nn = formatChapterKey(Number(n)), its = meta.had?.[nn], names = [...new Set((Array.isArray(its) ? its : []).filter((x) => x.rev === rev).map((x) => x.own))];
@@ -145,7 +147,8 @@ export function closedToo(rules, ref) {
  */
 export function closedThen(rules, ref, when, words, isAfter) {
   const draft = rules.shown && isChapterRef(ref) && draftIn(rules, ref), at = draft && ref.split(/[:#]/)[0];
-  if (!draft?.since || isAfter(when, draft.since)) return null;
+  // The number of a file that no list names goes by the files beside it.
+  if (!draft || (!draft.rows.some((r) => r.ref === at && r.rev) && (!draft.since || isAfter(when, draft.since)))) return null;
   const said = plain(String(words || '')).replace(/…$/, '').trim();
   return said && draft.has(at, said) ? null : { ref: at, kind: 'chapter', label: at, reason: 'The chapters of this manuscript have other numbers since, and nobody can say which one was meant.' };
 }

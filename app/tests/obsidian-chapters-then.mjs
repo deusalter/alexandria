@@ -355,6 +355,10 @@ try {
     assert.equal(await asks(`${ID}/02`, says(TWO[1])), false, 'the number is another chapter\'s now');
     assert.equal(await asks(`${ID}/02`, 'something'), false);
     assert.equal(await asks(`${ID}/02`, says(TWO[0]), new Date(Date.now() + 1000).toISOString()), true, 'written down since');
+    await a.throwAway('Old');
+    await a.add('Novel/09 Next.md');
+    await a.move();
+    assert.deepEqual([(await a.may()).Next, await asks(`${ID}/03`, says(TWO[1]))], ['open', false], 'a new one has the number of one that you threw away');
     await a.back(day.id);
     assert.deepEqual([await asks(`${ID}/01`, says(TWO[0])), await asks(`${ID}/01`, says('Novel/01 New.md'))], [true, false], 'and on a day before');
   });
