@@ -12,7 +12,7 @@ import { stateForAgents } from '../graph-private.mjs';
 import { discoverUnlistedChapters, findChapterFileOnDisk, numberInName } from '../manuscripts/paths.mjs';
 import { originalNameOf } from '../sync/names.mjs';
 import { besideWhichKept, copyOfChapter, isKeptFromObsidian } from '../sync/pages.mjs';
-import { pointedAt, saidByPage } from '../memory/as-given.mjs';
+import { pointedAtNow, saidByPage } from '../memory/as-given.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import {
   addMemoryEntry,
@@ -1205,7 +1205,7 @@ export async function previewConversationOutbound(
   const memoryEntries = await memoryForQuestion(archiveDir, canonicalAgent, { prompt, anchor: resolvedAnchor, ctx, thread: existing });
 
   const anchorForPreview = resolvedAnchor
-    ? { ...pointedAt(resolvedAnchor), workId: resolvedAnchor.workId || ctx.workId || undefined, title: ctx.title || resolvedAnchor.ref || undefined }
+    ? { ...await pointedAtNow(archiveDir, resolvedAnchor), workId: resolvedAnchor.workId || ctx.workId || undefined, title: ctx.title || resolvedAnchor.ref || undefined }
     : null;
 
   const preview = await previewOutbound(archiveDir, {
@@ -1465,7 +1465,7 @@ export async function runConversationTurn(
   const relevantMemory = await memoryForQuestion(resolvedArchiveDir, agent, { prompt: effectivePrompt, anchor: resolvedAnchor, ctx, thread: existingThread });
 
   const anchorForPreview = resolvedAnchor
-    ? { ...pointedAt(resolvedAnchor), workId: resolvedAnchor.workId || ctx.workId || undefined, title: ctx.title || resolvedAnchor.ref || undefined }
+    ? { ...await pointedAtNow(resolvedArchiveDir, resolvedAnchor), workId: resolvedAnchor.workId || ctx.workId || undefined, title: ctx.title || resolvedAnchor.ref || undefined }
     : null;
 
   const preview = await previewOutbound(resolvedArchiveDir, {

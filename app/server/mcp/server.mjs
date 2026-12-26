@@ -39,7 +39,7 @@ import { realQuote } from '../agents/quotes.mjs';
 import { formerRefs, learnNoteRules, notesNow } from '../notes/moved-outside.mjs';
 import { closedNames, definitionsIn, hideClosedNames, withoutNames } from '../memory/closed-names.mjs';
 import { besideABook } from '../../ui/desk/proposed-place.js';
-import { asGiven, withoutNotes } from '../memory/as-given.mjs';
+import { asGiven, stillQuoted, withoutNotes } from '../memory/as-given.mjs';
 
 const PROTOCOL_VERSIONS = ['2025-03-26', '2024-11-05'];
 /** It does not repeat what was asked for: a private name would be hidden in it, and that tells that there is one. */
@@ -1123,7 +1123,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
     })).filter(goesToAgents);
     const needFootnotes = entries.some(entryNeedsFullExclusionMap);
     const { exclusions, archiveMap } = await loadPrivacyContext({ needFootnotes });
-    const visible = [];
+    let visible = [];
     const excluded = [];
     for (const e of entries) {
       const ex = exclusions.items.length > 0 ? isMemoryEntryExcluded(exclusions, e, archiveMap) : null;
@@ -1137,6 +1137,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
         visible.push(sanitizeMemoryForAgent(e));
       }
     }
+    visible = await stillQuoted(resolvedArchiveDir, visible);
     if (visible.length > 0 || excluded.length > 0 || isExternal) {
       await recordOutbound(resolvedArchiveDir, {
         agent: canonicalAgent,
@@ -1192,7 +1193,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
     }
     if (args?.action === 'withdraw') {
       const taken = await retractMemoryEntry(resolvedArchiveDir, canonicalAgent, id, args?.reason || args?.note || '');
-      const withdrawn = goesToAgents(taken) ? sanitizeMemoryForAgent(taken) : { id: taken.id, agent: taken.agent, kind: taken.kind, status: taken.status };
+      const withdrawn = goesToAgents(taken) ? (await stillQuoted(resolvedArchiveDir, [sanitizeMemoryForAgent(taken)]))[0] : { id: taken.id, agent: taken.agent, kind: taken.kind, status: taken.status };
       await recordOutbound(resolvedArchiveDir, {
         agent: canonicalAgent,
         purpose: 'mcp:revise_own_memory',
@@ -1203,7 +1204,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
       return toolResult({ withdrawn });
     }
     const { id: _id, action: _action, ...patch } = args || {};
-    const revised = sanitizeMemoryForAgent(await reviseMemoryEntry(resolvedArchiveDir, canonicalAgent, id, patch, { byAgent: true }));
+    const [revised] = await stillQuoted(resolvedArchiveDir, [sanitizeMemoryForAgent(await reviseMemoryEntry(resolvedArchiveDir, canonicalAgent, id, patch, { byAgent: true }))]);
     await recordOutbound(resolvedArchiveDir, {
       agent: canonicalAgent,
       purpose: 'mcp:revise_own_memory',

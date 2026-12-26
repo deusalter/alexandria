@@ -16,6 +16,8 @@ import { updateDiscoverySettings } from '../server/connections/store.mjs';
 import { resolveArchiveRefText } from '../server/connections/units.mjs';
 import { findWhileWriting } from '../server/connections/while-writing.mjs';
 import { startServer } from '../server/index.mjs';
+import { createMcpDispatcher } from '../server/mcp/server.mjs';
+import { stillQuoted } from '../server/memory/as-given.mjs';
 import { composeMorning } from '../server/morning.mjs';
 import { closeAllNoteIndexes } from '../server/notes/index-db.mjs';
 import { createProject, createResearchNote } from '../server/scholar/notes.mjs';
@@ -55,7 +57,8 @@ put(`manuscripts/${MS}/manuscript.json`, { id: MS, title: `The Salt Year ${both(
 ] });
 put(`manuscripts/${MS}/belongs.json`, { folders: ['The Salt Year'] });
 put('state.json', { 'last.studio': `${MS}/01`, 'last.reader': 't-ferry-1', 'place.w-ferry': { textId: 't-ferry-1', block: 't-ferry-1:2', at: 0 } });
-put('discoveries/d-0001.json', { id: 'd-0001', agent: 'claude', date: '2026-12-20', status: 'new', title: 'Whoever owns the rope', thesis: 'Both say that owning the rope is worth more than a wage.', nodes: [{ ref: 't-ferry-1:1', quote: ROPE }, { ref: 'h-2026-12-20', quote: `${DAY} ${both('found')}` }] });
+put('discoveries/d-0001.json', { id: 'd-0001', agent: 'claude', date: '2026-12-20', status: 'new', title: 'Whoever owns the rope', thesis: 'Both say that owning the rope is worth more than a wage.', nodes: [{ ref: 't-ferry-1:1', quote: ROPE }, { ref: 'h-2026-12-20', quote: DAY }] });
+put('discoveries/d-0002.json', { id: 'd-0002', agent: 'claude', date: '2026-12-20', status: 'new', title: 'zqfoundtitle', thesis: 'zqfoundthesis', nodes: [{ ref: 't-ferry-1:1', quote: ROPE }, { ref: 'h-2026-12-20', quote: `${DAY} ${both('found')}` }] });
 
 // ---- the stand-in ----
 const seen = [];
@@ -135,6 +138,43 @@ try {
     const project = await createProject(dir, { title: `Ropes ${both('project')}` }), q = await createResearchNote(dir, project.id, { kind: 'question', title: `Who keeps rope? ${both('question')}` });
     await createResearchNote(dir, project.id, { kind: 'claim', title: `It is the ferryman. ${both('claim')}`, parentId: q.id });
     await call('POST', `/api/scholar/projects/${project.id}/table/propose?stream=0`, { agent: 'claude', confirm: true, cells: [{ rowKey: 'w-ferry', questionId: q.id }] });
+  });
+
+  // ---- words that were quoted, and put in a comment afterwards ----
+  const LATER = { note: 'The keeper of the zqlaternote locks the gate at nine.', canvas: 'A card on which zqlatercanvas stands for the winter.', day: 'I walked to zqlaterday and back before it was light.', margin: 'He means zqlatermargin here and not the river itself.', chapter: 'Mara buried zqlaterchapter under the third step.' };
+  const AT = { note: 'note:Later.md', canvas: 'note:Later.canvas', day: 'h-2026-12-21', margin: 'a-2', chapter: `${MS}/02` }, chapterFile = `manuscripts/${MS}/02-c.md`, chapterWas = fs.readFileSync(path.join(dir, chapterFile), 'utf8'), marks = fs.readFileSync(path.join(dir, 'notes/w-ferry.jsonl'), 'utf8');
+  const lay = (as) => {
+    put('memory/notes/Later.md', `---\ntitle: Later\n---\nIt is late.\n\n${as(LATER.note)}\n`); put('memory/notes/Later.canvas', { nodes: [{ id: 'a', type: 'text', text: as(LATER.canvas) }], edges: [] }); put(chapterFile, `${chapterWas}\n${as(LATER.chapter)}\n`);
+    put('memory/yours/2026-12-21-walk.md', `---\ndate: 2026-12-21\nkind: journal\ntitle: A walk\n---\n${as(LATER.day)}\n\nThen it rained.\n`);
+    put('notes/w-ferry.jsonl', `${marks}${JSON.stringify({ id: 'a-2', date: '2026-12-21', kind: 'note', workId: 'w-ferry', textId: 't-ferry-1', target: 't-ferry-1:2', block: 't-ferry-1:2', quote: 'the rope held', note: as(LATER.margin) })}\n`);
+  };
+  const discovery = (what) => ({ id: `d-1${what}`, agent: 'claude', date: '2026-12-21', status: 'new', title: `Of zqlater${what}`, thesis: `Both speak of zqlater${what}.`, nodes: [{ ref: AT[what], quote: LATER[what] }, { ref: 't-toll-1:1', quote: TOLL }] });
+  const thread = (what) => ({ id: `s-91${Object.keys(AT).indexOf(what)}`, date: '2026-12-21', agent: 'claude', participants: ['claude'], anchor: { ref: AT[what], quote: LATER[what] }, prompt: 'What is it?', turns: [{ id: 'turn-1', by: 'you', text: 'What is it?', status: 'done' }, { id: 'turn-2', by: 'claude', text: 'A sentence.', status: 'done' }] });
+  const kept = [{ claim: 'He writes.', evidence: Object.keys(AT).map((what) => ({ ref: AT[what], quote: LATER[what] })) }], onDisk = () => { for (const f of fs.readdirSync(path.join(dir, 'discoveries'))) if (/^d-/.test(f)) fs.rmSync(path.join(dir, 'discoveries', f)); };
+  /** Every way in which a quotation from there goes out again; gives the words of LATER that did, and those in the record. */
+  const again = async (what) => {
+    onDisk(); put(`discoveries/d-1${what}.json`, discovery(what)); put(`summons/${thread(what).id}.json`, thread(what)); const from = seen.length, was = ledger().length, now = await loadArchive(dir);
+    await composeMorning(dir, { day: '2026-12-25' }); await call('POST', '/api/arrange', { agent: 'claude', request: 'Make it quieter.', place: 'morning', state: { supportedVerbs: ['morning.compose'] } }); const morning = held(seen.slice(from).join('\n'));
+    await answerContestedDiscovery(dir, now, { ...discovery(what), status: 'contested', response: { text: 'I doubt it.' } }); await judgeCandidate(dir, now, { left: { ref: AT[what], start: 0, end: 200 }, right: { ref: 't-toll-1:1', start: 0, end: 60 }, signal: 'bears-on' }).catch(() => {});
+    await call('POST', '/api/conversations', { agent: 'claude', prompt: 'And then?', threadId: thread(what).id }); return { morning, all: held(seen.slice(from).join('\n') + JSON.stringify(ledger().slice(was))) };
+  };
+  await check('a quotation that was kept goes out while it stands open, and no more once it is in a comment', async () => {
+    lay((s) => s); await updateDiscoverySettings(dir, { ceiling: 1000 });
+    for (const what of Object.keys(AT)) { const { morning } = await again(what); assert.ok(morning.includes(`zqlater${what}`), `${what}: open, and not told`); }
+    assert.deepEqual((await stillQuoted(dir, kept))[0].evidence.map((e) => e.quote), Object.values(LATER));
+    for (const [name, as] of [['%%', (s) => `%%${s}%%`], ['a part of it', (s) => s.replace(/zq\w+/, (w) => `<!-- ${w} -->`)]]) {
+      lay(as); for (const what of Object.keys(AT)) assert.deepEqual((await again(what)).all, [], `${what}, ${name}`);
+      assert.deepEqual((await stillQuoted(dir, kept))[0].evidence.map((e) => e.quote ?? null), Object.keys(AT).map(() => null), name);
+    }
+  });
+  await check('nor when it can not be looked up any more', async () => {
+    lay((s) => s); for (const f of ['memory/notes/Later.md', 'memory/notes/Later.canvas', 'memory/yours/2026-12-21-walk.md']) fs.rmSync(path.join(dir, f)); put('notes/w-ferry.jsonl', marks); put(chapterFile, chapterWas);
+    for (const what of Object.keys(AT)) assert.deepEqual((await again(what)).morning, [], what); assert.ok((await stillQuoted(dir, kept))[0].evidence.every((e) => e.ref && !e.quote));
+  });
+  await check('what an agent wrote down for itself comes back to it without such a quotation', async () => {
+    lay((s) => s); const mcp = createMcpDispatcher({ archiveDir: dir, agent: 'claude' }), use = async (name, args) => (await mcp.handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })).result.content.map((c) => c.text).join('\n');
+    const said = await use('add_own_memory', { kind: 'interpretation', claim: 'The gate is locked early.', about: 'work', evidence: [{ ref: AT.note, quote: LATER.note }] }); assert.ok((await use('list_own_memory', {})).includes('zqlaternote'), said);
+    lay((s) => `%%${s}%%`); const was = ledger().length, list = await use('list_own_memory', {}); assert.ok(list.includes('The gate is locked early.')); assert.deepEqual(held(list + JSON.stringify(ledger().slice(was))), []); await mcp.close?.();
   });
 
   await check('every prompt in the app is asked for here', () => {
