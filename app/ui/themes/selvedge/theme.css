@@ -884,6 +884,9 @@ html[data-theme=selvedge] .dl.st-dismissed .dt {
   color: var(--ink-soft);
   text-decoration: line-through;
 }
+/* In the list of discoveries the two books are sewn together (seam.js). */
+.sv-seams { display: none; } html[data-theme=selvedge] .sv-seams { display: block; position: absolute; left: 0; pointer-events: none; } html[data-theme=selvedge] .ix-view { position: relative; }
+.sv-seam { position: absolute; left: 0; overflow: visible; fill: none; stroke-linecap: round; stroke-linejoin: round; }
 html[data-theme=selvedge] .dl .sv-knot-ico {
   position: absolute;
   left: calc(20px * var(--ax-scale, 1));
