@@ -542,7 +542,7 @@ kit.registerTheme({
       // A cell is red when one of its paragraphs stands in the window, or on the open page. Asked before anything is drawn, so that the page is laid out once.
       const foot = document.querySelector('.read-foot'), inSight = () => {
         const top = document.getElementById('head').getBoundingClientRect().bottom + 10, bottom = (foot?.offsetHeight ? foot.getBoundingClientRect().top : innerHeight) - 10;
-        return cells.map(({ blocks }) => { if (P.sheets > 1) return blocks.some(b => P.seen(b)); const a = P.seen(blocks[0]), z = P.seen(blocks.at(-1)); return !!a && !!z && z.bottom > top && a.top < bottom; });
+        return cells.map(({ blocks }) => { if (P.page.classList.contains('turned')) return blocks.some(b => P.seen(b)); const a = P.seen(blocks[0]), z = P.seen(blocks.at(-1)); return !!a && !!z && z.bottom > top && a.top < bottom; });
       };
       const first = inSight();
       el.append(leaf);
