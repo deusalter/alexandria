@@ -7,7 +7,7 @@ import { anchor, locate } from '../desk/passage.js';
 import { isIn } from './near.js';
 import { move } from '../reader/margin.js';
 import { makeAsking, mendsOf } from './asking.js';
-import { arrived, called, counted, entries, goesWith, handOf, eyeOf, inShort, makeBack, many, onWay, unseen, whoDid } from './back.js';
+import { arrived, called, counted, drawnOf, entries, goesWith, handOf, eyeOf, inShort, makeBack, many, onWay, unseen, whoDid } from './back.js';
 import { stretches, together } from './stand.js';
 import { makeThread } from './thread.js';
 import { leave } from './told.js';
@@ -59,7 +59,7 @@ export function makeNoted(room) {
   const title = (n) => (n ? 'Chapter ' + n : novel.title);
   const there = (r, at, f) => { onWay({ ms: novel.id, id: r.id, found: f?.id, at }); room.go(at.n ? `#studio/${novel.id}/${String(at.n).padStart(2, '0')}` : '#human-memory/n/' + enc(at.path)); };
   const body = makeBack({ agentName: room.agentName, wide: () => Math.round(width()), say: room.say, gloss: room.gloss, go: room.go, at: there, act, answer: (r) => begin(r), get here() { return room.path(); }, to: toChange,
-    there: (r, s, f) => (s.path === room.path() ? toChange({ ...s, instead: s.words }) : there(r, s, f)), mend: (r, f) => begin(null, mendsOf(r, f)) });
+    there: (r, s, f) => (s.path === room.path() ? toChange({ ...s, instead: s.words }) : there(r, s, f)), mend: (r, f) => begin(null, mendsOf(r, f)), point: (r, id) => out.get(r.id)?.thread.show(id) });
   function make(r) {
     const it = { r }, open = () => { if (asking) close(); openHere(it.r.id); draw(); it.el.focus({ preventScroll: true }); };
     it.thread = makeThread({ slot: room.slot, coming: room.coming, press: (id) => { const c = it.r.changes.find((x) => x.id === id); if (c?.n) there(it.r, c); } });
@@ -73,7 +73,7 @@ export function makeNoted(room) {
     let last = asking?.form?.name?.(), i = asking ? 1 : 0; for (const r of want) {
       let it = out.get(r.id); if (!it) out.set(r.id, it = make(r)); if (place.children[i] !== it.el) move(place, it.el, place.children[i] || null); i++; it.r = r; const all = r === one, w = Math.round(width()), text = called(r, title); it.head.hidden = !all && text === last; last = text; const key = JSON.stringify([r, all, w, text, document.documentElement.dataset.theme]); if (it.key === key) continue; it.key = key;
       const on = (it.body.contains(document.activeElement) || (foot.of === it && foot.contains(document.activeElement))) && document.activeElement.textContent; it.said.textContent = r.ask; it.said.hidden = !all || r.state !== 'done'; it.name.textContent = text; it.name.setAttribute('aria-expanded', String(all)); it.name.classList.toggle('long', !all || text.length > 16); it.el.classList.toggle('short', !all); it.el.setAttribute('aria-label', `${name(r)}: ${r.ask}`); it.el.dataset.agent = r.agent; it.el.dataset.state = r.state; it.body.replaceChildren(...(all ? body(r, null) : it.short())); if (on) ([...it.body.querySelectorAll('button')].find((b) => b.textContent === on && !b.closest('[inert]')) || it.el).focus({ preventScroll: true });
-      it.thread.draw(r.thread, { name: text, wide: w, working: r.state === 'running' && !(all && r.parts?.length), eye: eyeOf(r), knots: r.changes.filter((c) => c.f != null && ['made', 'waiting', 'back'].includes(c.state)).map((c) => ({ id: c.id, f: c.f, by: handOf(r, c), state: c.state, further: !!c.beyond, label: `${c.where}${c.why ? ': ' + c.why : ''}` })) });
+      it.thread.draw(r.thread, { name: text, wide: w, working: r.state === 'running' && !(all && r.parts?.length), eye: eyeOf(r), ...drawnOf(r), knots: r.changes.filter((c) => c.f != null && ['made', 'waiting', 'back'].includes(c.state)).map((c) => ({ id: c.id, f: c.f, by: handOf(r, c), state: c.state, further: !!c.beyond, label: `${c.where}${c.why ? ': ' + c.why : ''}` })) });
     }
     reach(one && out.get(one.id));
   }

@@ -89,6 +89,8 @@ By keyboard `J` and `K` choose the next sentence and the one before, from the fi
 
 Ask several, and the thread is laid of as many plies, each in its agent’s ink. They divide the work, and an agent of another family questions what each one brings before you see it: a small × is a doubt you can read, and two threads that cross are a change they still dispute, with what both say.
 
+**Against itself** is the whole novel read for what does not hold together. Each finding is a line, the gravest first, and an arc over the thread from one place to the other; what was opened and never closed is a loose end. One press leads there and opens both places, and *Mend it* and *It is meant* are the same as ever.
+
 **Beside it** (`Alt B`): a book, a note or another chapter open in a second leaf, for the thing being written about. A passage dragged or sent from it arrives as a quotation with its citation.
 
 **Essays** have footnotes beside their lines, citations drawn in the chosen style, and a list of works at the end that writes itself. Sources come from `scholar`.
