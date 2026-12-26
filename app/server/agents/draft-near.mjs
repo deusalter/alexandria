@@ -1,6 +1,6 @@
 // What stands in a draft, for agents that are asked about it and have no way to look for themselves.
 import { loadArchive } from '../archive.mjs';
-import { blank, closed } from '../../ui/desk/withheld.js';
+import { blank, closed, given } from '../../ui/desk/withheld.js';
 
 const LONG = 3_000; // of a longer paragraph only what stands around the words
 
@@ -16,8 +16,8 @@ export async function draftAsBook(archiveDir, id) {
   const { manuscripts } = await loadArchive(archiveDir, { includeBlocks: false, includeTexts: false });
   const draft = manuscripts.find((m) => m.id === id);
   if (!draft) return null;
-  const texts = (draft.chapters || []).map((c) => ({ id: c.id, title: c.title || '', blocks: open(c.text || []).map((text, i) => ({ id: `${c.id}:${i + 1}`, text })).filter((b) => b.text) }));
-  return { work: { id, title: draft.title || id, author: '' }, texts };
+  const texts = (draft.chapters || []).map((c) => ({ id: c.id, title: given(c.title), blocks: open(c.text || []).map((text, i) => ({ id: `${c.id}:${i + 1}`, text })).filter((b) => b.text) }));
+  return { work: { id, title: given(draft.title) || id, author: '' }, texts };
 }
 
 /** Which paragraphs hold the words, [first, last], or null. They may run over several. */
@@ -54,7 +54,7 @@ export async function draftNear(archiveDir, anchor, hidden, fits) {
   const { manuscripts } = await loadArchive(archiveDir, { includeBlocks: false, includeTexts: false });
   const draft = manuscripts.find((m) => m.id === msId), chapter = draft?.chapters?.find((c) => c.id === id);
   if (!chapter) return [];
-  const title = [draft.title, chapter.title].filter(Boolean).join(', '), quote = anchor.quote || '', all = open(chapter.text || []);
+  const title = [draft.title, chapter.title].map(given).filter(Boolean).join(', '), quote = anchor.quote || '', all = open(chapter.text || []);
   // With no words and no paragraph you are on an empty line, and that is most often the one you were about to write.
   const n = Number(block) - 1 in all ? Number(block) - 1 : quote.trim() ? -1 : all.length - 1, at = placeOf(all, quote) || (n >= 0 ? [n, n] : null);
   if (!at) return [{ ref: id, title, from: 0, to: quote.length, long: quote.length, whole: quote }];

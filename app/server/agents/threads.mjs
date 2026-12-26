@@ -13,6 +13,7 @@ import { discoverUnlistedChapters, findChapterFileOnDisk, numberInName } from '.
 import { closedBy, onDisk, wholeRef } from '../notes/same-name.mjs';
 import { originalNameOf } from '../sync/names.mjs';
 import { besideWhichKept, copyOfChapter, isKeptFromObsidian, originalsOfNote } from '../sync/pages.mjs';
+import { pointedAt, saidByPage } from '../memory/as-given.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import {
   addMemoryEntry,
@@ -1225,7 +1226,7 @@ export async function previewConversationOutbound(
   const memoryEntries = await memoryForQuestion(archiveDir, canonicalAgent, { prompt, anchor: resolvedAnchor, ctx, thread: existing });
 
   const anchorForPreview = resolvedAnchor
-    ? { ...resolvedAnchor, workId: resolvedAnchor.workId || ctx.workId || undefined, title: ctx.title || resolvedAnchor.ref || undefined }
+    ? { ...pointedAt(resolvedAnchor), workId: resolvedAnchor.workId || ctx.workId || undefined, title: ctx.title || resolvedAnchor.ref || undefined }
     : null;
 
   const preview = await previewOutbound(archiveDir, {
@@ -1557,7 +1558,7 @@ export async function runConversationTurn(
   const relevantMemory = await memoryForQuestion(resolvedArchiveDir, agent, { prompt: effectivePrompt, anchor: resolvedAnchor, ctx, thread: existingThread });
 
   const anchorForPreview = resolvedAnchor
-    ? { ...resolvedAnchor, workId: resolvedAnchor.workId || ctx.workId || undefined, title: ctx.title || resolvedAnchor.ref || undefined }
+    ? { ...pointedAt(resolvedAnchor), workId: resolvedAnchor.workId || ctx.workId || undefined, title: ctx.title || resolvedAnchor.ref || undefined }
     : null;
 
   const preview = await previewOutbound(resolvedArchiveDir, {
@@ -1582,7 +1583,7 @@ export async function runConversationTurn(
   const keptBack = about.stays.length + about.goes.filter((e) => !safeMemory.some((m) => m.id === e.id)).length;
 
   // Sanitize state against privacy exclusions so excluded openText/lastOpen never leak.
-  let safeState = state;
+  let safeState = saidByPage(state);
   let keptOfPage = [];
   if (state && typeof state === 'object') {
     const exclusionsForState = await getExclusions(resolvedArchiveDir);
