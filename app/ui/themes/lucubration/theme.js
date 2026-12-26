@@ -257,6 +257,7 @@ kit.registerTheme({
     // The lit window stands below the last line. While a page is so long that it scrolls, words pass there: then it is dark.
     const sheet = ctx.surface === 'morning' && main.querySelector('.mn-sheet');
     if (sheet) { const watch = new ResizeObserver(() => document.querySelector('.luc-town')?.classList.toggle('dark', sheet.scrollHeight > sheet.clientHeight + 1)); const all = () => { for (const el of [sheet, ...sheet.children]) watch.observe(el); }; new MutationObserver(all).observe(sheet, { childList: true }); all(); }
+    const folder = ctx.surface === 'human-memory' && main.querySelector('.nts'); if (folder && kit.state.route.arg?.startsWith('f/')) import('./house.js').then((m) => folder.isConnected && kit.state.theme === 'lucubration' && m.house(main));
     if (ctx.surface === 'reader') {
       main.querySelectorAll('.note[data-a]').forEach(el => {
         const ann = kit.A.get(el.dataset.a);
@@ -266,5 +267,6 @@ kit.registerTheme({
         }
       });
     }
+    const daybook = ctx.surface === 'human-memory' && main.querySelector('.nts.days'); if (daybook && /^(h-|$)/.test(kit.state.route.arg || '')) import('./moon.js').then((m) => daybook.isConnected && kit.state.theme === 'lucubration' && m.moons(main));
   },
 });
