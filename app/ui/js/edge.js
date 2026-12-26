@@ -7,7 +7,7 @@ import { h } from './dom.js';
 const MONTHS = 'January February March April May June July August September October November December'.split(' ');
 const ROW = 22, BIG = 46, GAP = 10, NAME = 22, REST = 90, RAMP = [22, 22, 22, 18, 13, 8, 5]; // in units of the page; RAMP by how far a line is from the open one
 /** The address of a page's earlier days, by where its file is. version: the one to open at. */
-export const daysHref = (path, version = null) => '#days/' + enc(path) + (version ? '?v=' + encodeURIComponent(version) : '');
+export const daysHref = (path, version = null) => '#days/' + enc(path) + (version ? `?v=${encodeURIComponent(version)}&on=${encodeURIComponent(version)}` : ''); // on: the page that had this name on that day
 let edges = 0;
 const two = n => String(n).padStart(2, '0');
 
@@ -65,7 +65,8 @@ export function edge(items, { chosen = null, choose = () => {}, now = null, labe
   const height = () => room / u, spot = mid => lay(days.length, mid, height(), gaps, i => (i === at ? low : 0) + (days[i].name && (i === mid || said.has(i)) ? NAME : 0));
   function put() {
     if (!room || !days.length) return;
-    below.style.maxHeight = Math.max(80, Math.min(height() * .45, height() - LEAST)) * u + 'px';
+    const spared = height() - 4 - days.reduce((t, x, i) => t + (i === open ? BIG : ROW) + gaps(i) + (x.name ? NAME : 0), 0);
+    below.style.maxHeight = Math.max(80, Math.min(height() * .45, height() - LEAST)) * u + 'px'; below.style.setProperty('--spared', Math.max(0, spared) * u + 'px'); // all that the lines leave free (css/desk.css)
     low = below.hidden ? 0 : below.offsetHeight / u;
     const whole = days.reduce((t, x, i) => t + (i === open ? BIG : ROW) + gaps(i) + (x.name ? NAME : 0), low) <= height(); // room for all there is
     const many = whole ? days.length : Math.floor(Math.max(0, Math.min(height() / 2, height() - LEAST - low - NAME)) / NAME);

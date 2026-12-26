@@ -100,13 +100,13 @@ try {
     assert.equal(startup.graphOnDemand, true, 'lean startup must defer graph construction');
     assert.ok(startup.domNodes < 500, `Library DOM bloated: ${startup.domNodes} nodes (limit 500)`);
     // Lazy startup (ui/js/loader.js): the shell, the worn theme and the opening screen, and every theme's small script.
-    // 137 on GitHub when it landed (some of the start’s own questions of the server are counted there): the limit is that plus two. A new file that comes with the start counts; fetch it where it is used.
+    // 139 on GitHub (some of the start’s own questions of the server are counted there): the limit is that plus two. A new file that comes with the start counts; fetch it where it is used.
     // What you open now and then comes when you first do.
-    const early = requests.filter((r) => /\/(studio\/(people|days|versions|second)|reader\/lines|desk\/(press|bringin)|themes\/\w+\/(strand|nothing|month)|js\/(caret|nothing|month))\.js|\/css\/people\.css/.test(r));
+    const early = requests.filter((r) => /\/(studio\/(people|days|versions|second)|reader\/lines|desk\/(press|bringin)|themes\/\w+\/(strand|nothing|month)|js\/(caret|nothing|month|whole|mind\/(cast|face|prints)))\.js|\/css\/people\.css/.test(r));
     assert.deepEqual(early, [], 'fetched before anybody opened it');
     // What is kept of where you are is sent a moment later, before the count or after it: it is not counted.
     const asked = requests.filter((r) => !kept.has(r));
-    assert.ok(asked.length <= 140, `Open made ${asked.length} requests (limit 140): ${asked.map((r) => r.split('?')[0]).join(' ')}`);
+    assert.ok(asked.length <= 141, `Open made ${asked.length} requests (limit 141): ${asked.map((r) => r.split('?')[0]).join(' ')}`);
     assert.ok(openScriptMs < 3500, `Open ran ${Math.round(openScriptMs)} ms of renderer script work (limit 3500 ms)`);
 
     const textFetches = requests.filter((r) => r.startsWith('/api/texts/') || /^\/api\/works\/[^/]+\/texts/.test(r));

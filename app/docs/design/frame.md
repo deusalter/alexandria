@@ -51,7 +51,7 @@ Each is the sum of the two before it. Space inside a thing is always smaller tha
 | `--action-h` | 52 | The one main action on a screen |
 | `--menu-w`, `--list-w`, `--dialog-w` | 280, 360, 640 | Widths |
 
-Every size and space grows with the window: nothing up to 1600 wide, 17 percent at 1920 × 1080, half as large again at 2560. Design at 1280 × 800, then look at 1920 × 1080. The smallest window is 1024 × 720.
+Every size and space grows with the window: nothing up to 1600 wide, 17 percent at 1920 × 1080, half as large again at 2560. Design at 1280 × 800, then look at 1920 × 1080. The smallest window is 1024 × 720. In a style, write the width of a window in em, sixteen pixels to one: whoever sets larger letters in the browser then gets the layout of a smaller window.
 
 Separate things by space first, then by a thin line in `--rule`. Boxes, shadows and tinted cards are not used to group. A picture that is not full does not stretch to fill the room: the empty space stands on the right and below, and is meant.
 

@@ -1,26 +1,10 @@
 // A chapter as long as a whole book, with hundreds of notes beside it. The browser styles its words once, when it opens,
 // and not again while you read: counted in elements, so that a slow machine and a fast one say the same.
 import fs from 'node:fs';
-import path from 'node:path';
-import { openReader, equal, ok } from './helpers/reader.mjs';
+import { equal, ok } from './helpers/reader.mjs';
+import { openLong, still, ID, EMPTY } from './helpers/long.mjs';
 
-const t = await openReader(['w-moby-dick']), check = t.runner.check, ID = 't-moby-dick-37', BEFORE = 't-moby-dick-42';
-// The words of sixty chapters as one, and a printed note in every sixth paragraph.
-const dir = path.join(t.dir, 'books', 'w-moby-dick', 'text'), files = fs.readdirSync(dir).filter((f) => f.endsWith('.json')).sort(), read = (f) => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
-const at = files.find((f) => read(f).id === ID), long = read(at), words = files.map(read).flatMap((x) => x.blocks).filter((b) => (b.text || '').length > 80 && (b.kind || 'p') === 'p');
-long.blocks = Array.from({ length: 2300 }, (_, i) => ({ id: `${ID}:${i + 1}`, n: i + 1, kind: 'p', text: words[i % words.length].text, ...(i % 6 === 3 ? { refs: [{ at: 60, id: `${ID}:fn${i}`, mark: '1' }] } : {}) }));
-long.footnotes = long.blocks.filter((b) => b.refs).map((b) => ({ id: b.refs[0].id, mark: '1', block: b.id, paragraphs: ['See what is said of this in the chapter before, and compare the edition of that year.'] }));
-fs.writeFileSync(path.join(dir, at), JSON.stringify(long));
-const EMPTY = 't-moby-dick-100', none = files.find((f) => read(f).id === EMPTY); fs.writeFileSync(path.join(dir, none), JSON.stringify({ ...read(none), blocks: [], footnotes: [] }));
-
-// How many elements the browser styled while something was done, and who made it.
-let n = 0; async function styled(p, doing) {
-  const file = path.join(t.dir, `trace-${++n}.json`);
-  await t.browser.startTracing(p, { path: file, categories: ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'disabled-by-default-devtools.timeline.stack'] }); await doing(); await t.browser.stopTracing();
-  const all = JSON.parse(fs.readFileSync(file, 'utf8')).traceEvents.filter((e) => e.name === 'UpdateLayoutTree' && e.ph === 'X').map((e) => ({ n: e.args.elementCount || 0, by: (e.args.beginData?.stackTrace || []).slice(0, 2).map((f) => `${f.functionName}:${f.url.split('/').pop()}:${f.lineNumber}`).join(' < ') })), sum = all.reduce((a, x) => a + x.n, 0);
-  return { sum, why: `${sum} styled; most by ` + all.sort((a, b) => b.n - a.n).slice(0, 4).map((x) => `${x.n} ${x.by}`).join(' | ') };
-}
-const still = (p) => p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r)))));
+const { t, styled } = await openLong(), check = t.runner.check, BEFORE = 't-moby-dick-42';
 const go = async (p, id) => { await p.evaluate((id) => { location.hash = '#reader/' + id; }, id); await p.waitForFunction((id) => AX.state.page?.id === id && document.querySelector(`.book[data-text="${id}"] .blk`), id); await still(p); };
 const beside = async (p) => { for (const k of ['36', '38']) await p.waitForSelector(`.book[data-text="t-moby-dick-${k}"] .blk`); await still(p); };
 const size = (p) => p.evaluate((id) => document.querySelectorAll(`.book[data-text="${id}"] *`).length, ID);
@@ -46,7 +30,7 @@ await check('no rule goes on from :has(…) to what the words of a book are made
 });
 await check('nor while you turn its pages', async () => {
   const p = await t.page('#reader/' + BEFORE); await p.evaluate(() => { AX.state.page.flow.setType({ turned: true }); }); await still(p); await go(p, ID); const all = await size(p);
-  const r = await styled(p, async () => { for (let i = 0; i < 5; i++) { await p.evaluate(() => AX.state.page.flow.turn(1)); await still(p); } }); ok(r.sum < all, 'five pages: ' + r.why); equal(await p.evaluate(() => AX.state.page.flow.place().sheet), 6, 'the sixth sheet'); await p.close();
+  const r = await styled(p, async () => { for (let i = 0; i < 5; i++) { await p.evaluate(() => AX.state.page.flow.turn(1)); await still(p); } }); ok(r.sum < all / 4, 'five pages: ' + r.why); equal(await p.evaluate(() => AX.state.page.flow.place().sheet), 6, 'the sixth sheet'); await p.close();
 });
 await check('the place is the first words in sight, wherever you jump', async () => {
   const p = await t.page('#reader/' + ID); await beside(p);

@@ -6,6 +6,7 @@ import {
   copyToTrash,
   readJsonIfExists,
   renameWithRetry,
+  renameLetters,
   safeResolve,
   todayIso,
 } from '../fs-atomic.mjs';
@@ -279,18 +280,7 @@ async function readUndoCache(archiveDir, msId) {
   }
 }
 
-async function renameCaseOnly(msDir, oldFile, newFile) {
-  const oldPath = safeResolve(msDir, oldFile);
-  const newPath = safeResolve(msDir, newFile);
-  const tmpPath = safeResolve(msDir, `.case-${process.pid}-${Date.now()}-${newFile}`);
-  await fs.rename(oldPath, tmpPath);
-  try {
-    await fs.rename(tmpPath, newPath);
-  } catch (err) {
-    await fs.rename(tmpPath, oldPath); // or nobody would see it any more
-    throw err;
-  }
-}
+const renameCaseOnly = (msDir, oldFile, newFile) => renameLetters(safeResolve(msDir, oldFile), safeResolve(msDir, newFile));
 
 /**
  * A chapter with another title gets another file name. There is one file of it at every moment: were the app to stop with

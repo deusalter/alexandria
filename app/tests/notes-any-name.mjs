@@ -11,7 +11,9 @@ import { captureArchiveSnapshot, getPageVersionDetail, listPageHistory, restoreP
 import { createMcpDispatcher } from '../server/mcp/server.mjs';
 import { closeAllNoteIndexes } from '../server/notes/index-db.mjs';
 import { importObsidianVault } from '../server/notes/obsidian.mjs';
-import { setFoldersAgentAccess } from '../server/notes/privacy.mjs';
+import { beginMove, finishMove } from '../server/notes/half-moved.mjs';
+import { rulesAtBothNames, setFoldersAgentAccess } from '../server/notes/privacy.mjs';
+import { safePath } from '../server/notes/safe-names.mjs';
 import { createFolder, createNote, getNote, getNotesTree, keepBeside, listNotes, moveNoteOrFolder, readAttachment, restoreTrash, saveNote, trashPath } from '../server/notes/store.mjs';
 import { getTemplate, listTemplates, restoreTemplate, trashTemplate } from '../server/notes/templates.mjs';
 import { enc, NAMES, said } from './helpers/any-name.mjs';
@@ -70,6 +72,15 @@ try {
     if (process.platform !== 'linux') return;
     put(at('W/cap.md'), '[[N/Case]] [[N/case]] [[Case]] [[case]]\n'); await getNotesTree(dir, { sync: true }); await leads('W/cap.md', 'N/Case.md', 'N/case.md', 'N/Case.md', 'N/case.md');
   });
+  if (process.platform !== 'win32') await check('a link by a name with a ? leads to the note that has it, or else to the nearest one, beside those with a #', async () => {
+    put(at('Q/What is time.md'), '# Later\n'); put(at('Q/to.md'), '[[What is time?]] [[What is time?#Later]] [[Why? #7]] [[Then #8]] [[How? so]]\n'); await getNotesTree(dir, { sync: true });
+    await leads('Q/to.md', 'Q/What is time.md', 'Q/What is time.md', null, null, null);
+    // They come later, one at a time: the links that wait for them are found again.
+    put(at('Q/Why #7.md'), 'Seven.\n'); await getNotesTree(dir, { sync: true }); put(at('Q/Then #8.md'), 'Eight.\n'); await getNotesTree(dir, { sync: true }); put(at('Q/How? so.md'), 'So.\n'); await getNotesTree(dir, { sync: true });
+    await leads('Q/to.md', 'Q/What is time.md', 'Q/What is time.md', 'Q/Why #7.md', 'Q/Then #8.md', 'Q/How? so.md');
+    put(at('Q/What is time?.md'), '# Later\n'); await getNotesTree(dir, { sync: true }); await moveNoteOrFolder(dir, 'Q/What is time.md', 'Q/Time.md');
+    await leads('Q/to.md', 'Q/What is time?.md', 'Q/What is time?.md', 'Q/Why #7.md', 'Q/Then #8.md', 'Q/How? so.md');
+  });
   await each('what you write is saved, an earlier version comes back, and what clashes is kept beside it', async (n, i) => {
     if (!i) await captureArchiveSnapshot(dir, { name: 'before', checkpoint: true });
     const { rev } = await getNote(dir, note(n)), page = `memory/notes/${note(n)}`; await saveNote(dir, note(n), 'Written over.\n', { expectedRev: rev }); assert.equal(words(note(n)), 'Written over.\n');
@@ -112,6 +123,14 @@ try {
       await getNotesTree(dir, { sync: true }); await shut(`${top}/sub/x.md`, 'by an older rule'); await moveNoteOrFolder(dir, top, `Newer ${i}`); await shut(`Newer ${i}/sub/x.md`, `renamed, by the older rule ${ref}`);
     }
   });
+  if (process.platform !== 'win32') await check('a move that broke off is ended, and an older rule without the space went along', async () => {
+    const rules = path.join(dir, 'privacy', 'exclusions.json'), doc = JSON.parse(fs.readFileSync(rules, 'utf8')); doc.items.push({ ref: 'note-folder:half', kind: 'note-folder' }); fs.writeFileSync(rules, JSON.stringify(doc));
+    put(at(' half/x.md'), 'Heron.\n'); let kept = null; const moves = [[' half', 'Whole', true]], plan = { from: ' half', to: 'Whole', isDir: true, writes: [] };
+    await rulesAtBothNames(dir, moves, async (r) => { kept = r; await beginMove(dir, { ...plan, rules: r }); }); assert.ok(kept?.items.includes('note-folder:Whole'), JSON.stringify(kept));
+    fs.renameSync(at(' half'), at('Whole')); await finishMove(dir); await getNotesTree(dir, { sync: true }); assert.equal((await getNote(dir, 'Whole/x.md')).allowAgents, false);
+    const now = fs.readFileSync(rules, 'utf8'); await beginMove(dir, { ...plan, rules: kept }); await finishMove(dir); assert.equal(fs.readFileSync(rules, 'utf8'), now, 'done twice, it changes nothing more');
+  });
+  await check('something that is gone is not renamed, and the message says so', () => assert.rejects(moveNoteOrFolder(dir, 'Gone#x', 'Else'), { statusCode: 404 }));
   await check('nothing new gets a name that a link or Windows cannot have, inside such a folder neither', async () => {
     for (const bad of ['What?', 'a:b', 'con', 'a|b', 'C#', 'x'.repeat(300)]) {
       await assert.rejects(createFolder(dir, `New/${bad}`), { statusCode: 400 }, bad); await assert.rejects(createNote(dir, { path: `New/${bad}.md`, content: '' }), { statusCode: 400 }, bad);
@@ -131,7 +150,7 @@ try {
     if (n === n.trim() && i > 8) return; // a few ordinary ones, and all with a space at an end
     const from = path.join(root, `Vault ${i}`), to = path.join(root, `moved ${i}`); fs.mkdirSync(path.join(from, '.obsidian'), { recursive: true }); fs.mkdirSync(to); put(path.join(from, 'Open/y.md'), 'Open.\n'); put(path.join(from, n, 'sub/x.md'), 'Closed.\n');
     await importObsidianVault(to, { vaultPath: from, folders: ['', 'Open', n, `${n}/sub`].map((p) => ({ path: p, action: 'notes', allowAgents: !p.startsWith(n) })) });
-    assert.deepEqual([(await getNote(to, `${n}/sub/x.md`)).allowAgents, (await getNote(to, 'Open/y.md')).allowAgents], [false, true]);
+    assert.deepEqual([(await getNote(to, `${safePath(n)}/sub/x.md`)).allowAgents, (await getNote(to, 'Open/y.md')).allowAgents], [false, true]);
   });
 } finally {
   await mcp.close(); closeAllNoteIndexes(); fs.rmSync(root, { recursive: true, force: true });

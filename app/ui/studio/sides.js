@@ -44,20 +44,22 @@ export function makeSides(o) {
   const steady = (it, top) => { if (it.what !== 'cite') return top; const from = body.getBoundingClientRect().top; if (!(Math.abs(it.high - (top - from)) <= 2)) it.high = top - from; return from + it.high; };
 
   // ---- yours ----
+  // The citations between two places, in brackets or with the name in your sentence: @key, @key [42].
+  const citedIn = (from, to) => (o.printed?.all?.(view.state) || []).filter((c) => c.from >= from && c.to <= to);
   function collect() {
     const st = view.state, out = [], seen = new Set();
     for (const { from, to } of view.visibleRanges) for (const x of lines(st, from, to)) {
       if (x.hidden || x.e || x.kind === 'blank' || !/<!--|\[\^|@/.test(x.line.text)) continue;
+      for (const c of citedIn(x.line.from, x.line.to)) { const key = 'c' + c.from; if (!c.note || seen.has(key)) continue; seen.add(key); const s = section(st, indexAt(st, c.from)); out.push({ kind: 'cite', key, from: c.from, to: c.to, text: c.html, no: footnotes(st, s, o.printed).cites.get(c.from), missing: c.missing }); }
       for (const p of pieces(x.line.text, x.line.from)) {
-        if (p.kind === 'cite') { const c = o.printed?.(p.from), key = 'c' + p.from; if (c?.note && !seen.has(key)) { seen.add(key); const s = section(st, indexAt(st, p.from)); out.push({ kind: 'cite', key, from: p.from, to: p.to, text: c.html, no: footnotes(st, s, o.printed).cites.get(p.from), missing: c.missing }); } }
-        else if (p.kind === 'note') { if (!p.text.startsWith('ax-')) out.push({ kind: 'note', key: 'n' + p.from, from: p.from, to: p.to, text: p.text }); }
+        if (p.kind === 'note') { if (!p.text.startsWith('ax-')) out.push({ kind: 'note', key: 'n' + p.from, from: p.from, to: p.to, text: p.text }); }
         else if (p.kind === 'ref') { const s = section(st, indexAt(st, p.from)), key = 'f' + s.n + ':' + p.id, f = footnotes(st, s, o.printed), d = f.defs.get(p.id); if (!seen.has(key)) { seen.add(key); out.push({ kind: 'foot', key, id: p.id, n: s.n, no: f.no.get(p.id), from: p.from, to: p.to, text: d?.text ?? '', def: d, prints: prints(d) }); } }
       }
     }
     return out;
   }
   // What the citations in a footnote print as: it comes later than the words, and another style changes it alone.
-  const prints = (d) => d?.text.includes('@') ? pieces(d.text).map((p) => p.kind === 'cite' && o.printed?.(d.start + p.from)?.html || '').join('\n') : '';
+  const prints = (d) => d?.text.includes('@') ? citedIn(d.start, d.to).map((c) => c.html).join('\n') : '';
   // Whether it is still in the text: an undo, or a change from elsewhere, can take it out while you are in it.
   const stands = (it) => { const t = view.state.doc.sliceString(it.from, it.to); return it.what === 'note' ? /^<!--[\s\S]*-->$/.test(t) : t === `[^${it.id}]`; };
   // It runs the way of its own words, and an empty one the way of the paragraph it belongs to.
@@ -86,7 +88,7 @@ export function makeSides(o) {
     if (it.what === 'cite') { it.words.innerHTML = it.text; runs(it); it.el.firstChild.textContent = it.no + ' '; it.el.classList.toggle('missing', !!it.missing); return; }
     const now = document.activeElement === it.words; if (now && !force) { if (it.words.textContent !== it.text) it.words.textContent = it.text; return; }
     if (now) { it.words.textContent = it.text; getSelection().selectAllChildren(it.words); getSelection().collapseToEnd(); return; }
-    const out = []; let i = 0; const signs = pieces(it.text); for (const p of signs) { if (p.from < i || (!p.a && p.kind !== 'cite')) continue; if (p.kind === 'cite') { const c = it.def && o.printed?.(it.def.start + p.from); if (!c) continue; const s = h('span'); s.innerHTML = inside(c, it.text.slice(p.to)); out.push(it.text.slice(i, p.from), s); i = p.to; continue; } out.push(it.text.slice(i, p.from), h(p.kind === 'strong' ? 'strong' : 'em', null, it.text.slice(p.from + p.a, p.to - p.b))); i = p.to; } out.push(it.text.slice(i)); it.words.replaceChildren(...out);
+    const out = []; let i = 0; const signs = [...pieces(it.text).filter((p) => p.kind !== 'cite'), ...(it.def ? citedIn(it.def.start, it.def.to) : []).map((c) => ({ kind: 'cite', from: c.from - it.def.start, to: c.to - it.def.start, c }))].sort((a, b) => a.from - b.from); for (const p of signs) { if (p.from < i || (!p.a && p.kind !== 'cite')) continue; if (p.kind === 'link') { out.push(it.text.slice(i, p.from), it.text.slice(p.from + p.a, p.to - p.b)); i = p.to; continue; } if (p.kind === 'cite') { const s = h('span'); s.innerHTML = inside(p.c, it.text.slice(p.to)); out.push(it.text.slice(i, p.from), s); i = p.to; continue; } out.push(it.text.slice(i, p.from), h(p.kind === 'strong' ? 'strong' : 'em', null, it.text.slice(p.from + p.a, p.to - p.b))); i = p.to; } out.push(it.text.slice(i)); it.words.replaceChildren(...out);
     if (it.what === 'foot') it.el.firstChild.textContent = (it.no ?? '') + ' ';
   }
   function write(it) {

@@ -63,6 +63,17 @@ try {
     assert.deepEqual(await versions(n.file), []);
   });
 
+  await check('a list that is numbered anew, sorted or ticked keeps no copies; one that is typed over does', async () => {
+    const items = 'milk eggs bread salt tea soap candles rope matches string flour yeast honey vinegar'.split(' '), n = await writing('Shop');
+    const list = (all) => all.map((x, i) => `${i + 1}. ${x}\n`).join(''), ticks = (all, to) => all.map((x, i) => `- [${i < to ? 'x' : ' '}] ${x}\n`).join('');
+    await n.save(list(items)); for (const x of ['oil', 'wool', 'nails']) { items.unshift(x); await n.save(list(items)); }
+    items.sort(); await n.save(list(items));
+    await n.save(ticks(items, 0)); for (let i = 1; i <= items.length; i++) await n.save(ticks(items, i)); await n.save(ticks(items, 0));
+    assert.deepEqual(await versions(n.file), []);
+    const whole = n.text; await n.save(ticks('lamp chart compass sextant ledger glass bell anchor chain sail mast keel'.split(' '), 0));
+    assert.deepEqual(await Promise.all((await versions(n.file)).map((v) => says(n.file, v))), [whole]);
+  });
+
   await check('a day of your daybook is kept the same way, with its first lines', async () => {
     const file = 'memory/yours/2026-12-14-monday.md', c = await api('GET', '/api/corpus.json'), id = Object.values(c).filter(Array.isArray).flat().find((m) => m?.title === 'Monday').id;
     let was = (await api('GET', '/api/memory/' + enc(id))).body;

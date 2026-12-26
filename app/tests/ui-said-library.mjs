@@ -2,6 +2,7 @@
 // The Library, Search and Settings by ear: each book of the shelf is said once as you go along it, in every theme and
 // on a shelf of several rows; a hit in Search is not said again when more of them come in.
 import { EAR, listen, twice } from './ear.mjs';
+import { ownTime } from './helpers/time.mjs';
 import { ALL_THEMES, authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, startRealServer, dressAll } from './ui-harness.mjs';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
@@ -13,7 +14,8 @@ const shelve = (n) => corpus + `;(() => { const A = ALEXANDRIA, one = A.works[0]
   const more = Array.from({ length: ${n} - 1 }, (_, i) => ({ ...one, id: 'w' + i, title: 'Volume ' + i, short: '', author: 'Author ' + i, authorSort: 'Author ' + i, acquired: '2026-01-' + String(1 + i % 28).padStart(2, '0'), spineMm: 10 + i % 40, heightMm: 170 + i % 90 }));
   A.works.push(...more); A.get = (id) => more.find((w) => w.id === id) || get(id); })();`;
 const open = async (n) => {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }), ear = await listen(page);
+  const own = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }); await ownTime(own);
+  const page = await own.newPage(), ear = await listen(page, { held: true });
   await authenticateContext(page.context(), srv);
   page.on('pageerror', (e) => pageErrors.push(`${n}: ${e.message}`));
   await page.route('**/api/corpus.js*', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: shelve(n) }));
@@ -76,10 +78,10 @@ try {
     await page.context().close();
   });
   await runner.check('With no books yet, adding a classic is said, and so is adding the rest', async () => {
-    const empty = await startRealServer(), ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    const empty = await startRealServer(), ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }); await ownTime(ctx);
     try {
       await authenticateContext(ctx, empty);
-      const page = await ctx.newPage(), ear = await listen(page);
+      const page = await ctx.newPage(), ear = await listen(page, { held: true });
       page.on('pageerror', (e) => pageErrors.push('empty: ' + e.message));
       const until = async (what, n) => { const heard = []; for (let i = 0; i < 150 && !heard.some((l) => what.test(l)); i++) heard.push(...await ear.said({ quiet: 200 })); ok(heard.filter((l) => what.test(l)).length === n && !twice(heard).length, `${what}: ${JSON.stringify(heard)}`); return heard; };
       await page.goto(`${empty.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' });

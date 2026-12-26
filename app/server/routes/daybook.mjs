@@ -74,7 +74,7 @@ export const routes = [
       };
       // In turn with whatever else writes your days, as an earlier one that is brought back.
       const anew = await enqueueWrite(archiveQueueKey(archiveDir, 'memory::yours'), () => untilKept(change)); // another program may write in it too
-      if (anew) await createMemoryEntry(archiveDir, anew);
+      if (anew) await createMemoryEntry(archiveDir, { ...anew, beside: params.id });
       sendJson(res, 200, { id: params.id, body });
     },
   },

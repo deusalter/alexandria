@@ -461,16 +461,6 @@
           "type": "string",
           "required": false,
           "description": "Optional short name (2-3 words) for a named whole-image look."
-        },
-        "improvised": {
-          "type": "boolean",
-          "required": false,
-          "description": "Optional flag marking an improvised look."
-        },
-        "turn": {
-          "type": "boolean",
-          "required": false,
-          "description": "Optional flag marking an automatic turn-taking look."
         }
       }
     },

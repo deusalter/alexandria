@@ -131,7 +131,9 @@ kit.registerTheme({
   slots: {
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     month: kit.later(() => import('./month.js').then((m) => m.month)),
+    day: kit.later(() => Promise.all([import('./number.js'), document.fonts.load('600 100px "Cormorant Garamond"', '0123456789')]).then(([m]) => m.day)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
+    here: kit.later(() => import('./strand.js').then((m) => m.here)),
     /* ---------- 1. The Lamplit Stacks: the lamp follows your hand, else it stands before the chosen book ---------- */
     shelf(el, ctx) {
       const day = kit.state.light === 'day';
@@ -253,10 +255,12 @@ kit.registerTheme({
 
   /* Presentation-only pass: blackbody date temperatures */
   decorate(main, ctx) {
+    const notes = ctx.surface === 'human-memory' && main.querySelector('.nts'); if (notes && kit.state.route.arg === 'trash') import('./putout.js').then((m) => notes.isConnected && kit.state.theme === 'lucubration' && m.putOut(main));
     const isDay = ctx.light === 'day';
     // The lit window stands below the last line. While a page is so long that it scrolls, words pass there: then it is dark.
     const sheet = ctx.surface === 'morning' && main.querySelector('.mn-sheet');
     if (sheet) { const watch = new ResizeObserver(() => document.querySelector('.luc-town')?.classList.toggle('dark', sheet.scrollHeight > sheet.clientHeight + 1)); const all = () => { for (const el of [sheet, ...sheet.children]) watch.observe(el); }; new MutationObserver(all).observe(sheet, { childList: true }); all(); }
+    const folder = ctx.surface === 'human-memory' && main.querySelector('.nts'); if (folder && kit.state.route.arg?.startsWith('f/')) import('./house.js').then((m) => folder.isConnected && kit.state.theme === 'lucubration' && m.house(main));
     if (ctx.surface === 'reader') {
       main.querySelectorAll('.note[data-a]').forEach(el => {
         const ann = kit.A.get(el.dataset.a);
@@ -266,5 +270,6 @@ kit.registerTheme({
         }
       });
     }
+    const daybook = ctx.surface === 'human-memory' && main.querySelector('.nts.days'); if (daybook && /^(h-|$)/.test(kit.state.route.arg || '')) import('./moon.js').then((m) => daybook.isConnected && kit.state.theme === 'lucubration' && m.moons(main));
   },
 });
