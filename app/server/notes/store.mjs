@@ -17,6 +17,7 @@ import {
   holdsNow,
   otherAt,
   untilKept,
+  translateWriteError,
 } from '../fs-atomic.mjs';
 import { parseMarkdown, rewriteLinksInMarkdown } from './markdown.mjs';
 import {
@@ -497,7 +498,7 @@ async function moveFileOrDirAtomic(srcAbs, destAbs, free = () => {}) {
       throw err;
     }
   }
-  throw lastErr;
+  throw translateWriteError(lastErr);
 }
 
 function safeNotifyDataIndex(archiveDir, relNotePaths = null) {
