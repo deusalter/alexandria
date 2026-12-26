@@ -3,6 +3,7 @@
 import { enc } from '../js/address.js';
 import { h, md } from '../js/dom.js';
 import { runs } from '../desk/passage.js';
+import { sentenceOf } from './near.js';
 import { crossing, plies } from './plies.js';
 
 export const many = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`, entries = (r) => [...r.changes, ...r.pages, ...r.gone];
@@ -21,20 +22,28 @@ export const handOf = (r, e) => e?.by || r.agent, whoDid = (r, agentName) => (r.
 export const quoted = (s) => { const t = cutTo(read(s).replace(/\s+/g, ' ').trim(), 44); return /^[“„«"‘]/.test(t) ? t : `“${t}”`; };
 /** What it was about, by its name. */
 export const called = (r, title) => (r.about.part && !r.about.name ? quoted(r.about.part.words) : r.name || (r.about.n ? title(r.about.n) : r.about.path ? base(r.about.path) : title()));
+/** What steps aside when you answer it: what it went on from, and it too unless something of it stands in your files. Then it stays as a line under the answer, to be taken back from there. */
+export function goesWith(r, list) { const out = entries(r).some((e) => e.state === 'made') ? [] : [r.id]; for (let x = r; (x = list.find((y) => y.id === x.after)) && !out.includes(x.id); ) out.push(x.id); return out; }
 /** Something of it still waits for your eye. */
 export const unseen = (r) => r.state === 'done' && (entries(r).some((e) => !e.seen && LIVE.includes(e.state)) || still(r).some((f) => !f.seen));
 /** What it does now: the chapter or note it has before it, or where it writes; `has`: what went along with your request. */
 const atNow = (e) => { const x = e && (e.hand || e.now); if (!e) return []; if (x) return [e.hand ? ' writes in ' : ' reads ', h('i', null, x.title)]; const l = e.has, n = l.filter((y) => y.n).length - !!l[0]?.n; return l.length ? [' reads ', h('i', null, l[0].title), n > 0 ? ` and ${many(n, l[0].n ? 'more chapter' : 'chapter')}` : ''] : []; };
-const doing = (r, name) => h('span', { class: 'thr-now' }, h('b', { class: 'mk-name', 'data-agent': r.agent }, name), ...atNow(r.state === 'running' && !r.parts?.length && (r.eye || r.eyes?.[r.agent])));
+const doing = (r, agentName) => h('span', { class: 'thr-now' }, ...(r.agents || [r.agent]).flatMap((a, i) => [i ? ', ' : '', h('b', { class: 'mk-name', 'data-agent': a }, agentName(a))]), ...atNow(r.state === 'running' && !r.parts?.length && (r.eye || r.eyes?.[r.agent])));
 /** The same for the thread: what of the draft it has read, and where it is. */
 export const eyeOf = (r) => (r.state === 'running' && r.eyes ? { has: [...new Map(Object.values(r.eyes).flatMap((e) => e.has).filter((x) => x.from != null).map((x) => [x.from, x])).values()], now: null } : r.state === 'running' && r.eye ? { has: r.eye.has.filter((x) => x.from != null), now: [r.eye.hand || r.eye.now].find((x) => x?.from != null) || null, writes: !!r.eye.hand } : null);
 /** One of several at the same place: what you asked for, who does it, and what came of it. open() shows all of it. */
-export const inShort = (r, name, open, act) => [h('button', { type: 'button', class: 'thr-asked', onclick: open }, r.ask), h('div', { class: 'thr-acts' }, doing(r, name), r.state === 'running' ? h('button', { type: 'button', class: 'thr-act', onclick: () => act(r, 'stop') }, 'Stop') : h('button', { type: 'button', class: 'thr-act', onclick: open }, r.state === 'done' ? counted(r) || 'Answered' : r.state === 'back' ? 'Taken back' : 'Stopped'))];
+export const inShort = (r, agentName, open, act) => [h('button', { type: 'button', class: 'thr-asked', onclick: open }, r.ask), h('div', { class: 'thr-acts' }, doing(r, agentName), r.state === 'running' ? h('button', { type: 'button', class: 'thr-act', onclick: () => act(r, 'stop') }, 'Stop') : h('button', { type: 'button', class: 'thr-act', onclick: open }, r.state === 'done' ? counted(r) || 'Answered' : r.state === 'back' ? 'Taken back' : 'Stopped'))];
 
 const read = (t) => t.replace(/^#+ /gm, '').replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1'), few = (s, first, last) => (s.length < 110 ? s : `${first ? '' : s.slice(0, 50).replace(/\S*$/, '')}… ${last ? '' : s.slice(-50).replace(/^\S*/, '')}`);
-/** A change as one reads it: the words that went struck through, the new ones beside them, of the rest only what is near. It never begins with the comma or the full stop before them. */
+/** A change as one reads it, in its sentence: the words that went struck through, the new ones beside them, of the rest only what is near. What is new never begins with the comma or the full stop before it, and a blank that went is not drawn. */
 function changed(c) {
-  const list = runs(c.words, c.instead), out = [], word = (s, x) => read(x.from ? s : s.replace(/^[\s,.;:]+(?=\S)/, '')); let at = 0; for (const x of list) { out.push(few(read(c.words.slice(at, x.from)), !at, false)); if (x.to > x.from) out.push(h('s', null, word(c.words.slice(x.from, x.to), x))); if (x.insert) out.push(h('b', null, word(x.insert, x))); at = x.to; } out.push(few(read(c.words.slice(at)), false, true)); return out;
+  const list = runs(c.words, c.instead), [l, r] = sentenceOf(c), out = [read(l)]; let at = 0;
+  for (const x of list) {
+    out.push(few(read(c.words.slice(at, x.from)), !at, false)); at = x.to;
+    const went = c.words.slice(x.from, x.to), gone = went.trim(), [, gap, sign, came] = /^(\s*)((?:[,.;:!?]+\s+(?=\S))?)([^]*)$/.exec(x.insert), put = came.trimEnd(), first = !l && !x.from;
+    if (!first && (gone ? /^\s/.test(went) : gap && !sign)) out.push(' '); if (gone) out.push(h('s', null, read(first ? gone.replace(/^[,.;:]+\s*/, '') : gone)));
+    if (!first && sign) out.push(sign); else if (gone && put && !/^[,.;:!?]/.test(put)) out.push(' '); if (put) out.push(h('b', null, read(put))); if (/\s$/.test(x.insert || went)) out.push(' ');
+  } out.push(few(read(c.words.slice(at)), false, true), read(r)); return out;
 }
 
 /** On the way from a note into the draft, or back: { ms, id: the work, found?: what it saw, at: the change or the words }. Where you come to takes it, so that you stand before the words and not only on their page. */
@@ -66,7 +75,7 @@ export function makeBack(room) {
   body.open = (id, f) => { on = id + '/' + f; }; return body; function body(r, cur) {
     const c = cur && r.changes.find((x) => x.id === cur), several = !!r.agents, asked = h('p', { class: 'thr-asked' }, r.ask), out = [];
     if (r.state === 'running' && r.parts?.length) return [plies(r, asked, room.agentName, room.wide(), (a) => atNow(r.eyes?.[a])), h('div', { class: 'thr-acts' }, word('Stop', () => room.act(r, 'stop')))];
-    if (r.state === 'running') return [asked, h('div', { class: 'thr-acts' }, doing(r, room.agentName(r.agent)), word('Stop', () => room.act(r, 'stop')))];
+    if (r.state === 'running') return [asked, h('div', { class: 'thr-acts' }, doing(r, room.agentName), word('Stop', () => room.act(r, 'stop')))];
     if (r.state === 'stopped') return [asked, h('p', { class: 'thr-notice' }, r.problem || 'Stopped.'), h('div', { class: 'thr-acts' }, word('Go on', () => room.act(r, 'go-on')))];
     if (r.state === 'back') return [asked, h('div', { class: 'thr-acts' }, h('span', null, 'Taken back.'), word('Put it in again', () => room.act(r, 'take'))), ...findings(r)];
     const open = !c && entries(r).filter((e) => e.disputed && e.state === 'waiting'), pages = live(r.pages).filter((p) => p.path !== room.here && !open?.includes?.(p)), notes = live(r.changes).filter((x) => !open?.includes?.(x) && x.path && !x.beyond && (x.path !== room.here || x.state === 'waiting')), lost = r.changes.filter(lostOne).concat(r.dropped || []), homeless = r.pages.filter((p) => p.state === 'lost'), waits = [...pages, ...notes, ...r.changes.filter((x) => x.n && !x.beyond && !x.disputed && !x.suggestion && !x.problem)].filter((x) => x.state === 'waiting');       // cut off while it was put in
@@ -77,6 +86,7 @@ export function makeBack(room) {
     const own = live(r.changes).filter((x) => x.path && x.path === room.here && !x.beyond && x.state === 'made'); if (own.length > 0) out.push(h('div', { class: 'thr-own' }, own.map((x) => h('p', { class: 'thr-p' }, h('button', { type: 'button', class: 'thr-to', title: x.why || null, onclick: () => room.to(x) }, changed(x)), ' ', word('Take this back', () => room.act(r, 'back', ids([x])))))));
     if (open?.length) out.push(h('div', { class: 'thr-disputes' }, open.map((e) => dispute(r, e))));
     if (!c && several) out.push(...(r.parts || []).flatMap((p) => [p.say && h('p', { class: 'thr-says' }, named(p.by), ' ', p.say), p.problem && h('p', { class: 'thr-notice' }, named(p.by), ' ', p.problem), p.unasked && h('p', { class: 'thr-notice' }, named(p.asks), ' ', p.unasked)]).filter(Boolean));
+    if (!c && (r.problem || !(entries(r).length || r.say || r.found || r.parts?.some((p) => p.say || p.problem || p.unasked)))) out.push(h('p', { class: 'thr-notice' }, r.problem || 'Nothing came back.'));
     const says = c ? c.why : r.say; if (c?.beyond) out.push(h('p', { class: 'thr-how' }, FURTHER[c.beyond])); if (says || c) { const g = room.gloss(handOf(r, c), { kind: '', inferred: false, text: says || '' }); if (c?.words.trim()) g.querySelector('.gx').append(h('p', { class: 'thr-was' }, h('s', null, c.words.length > 320 ? c.words.slice(0, 300) + '…' : c.words))); if (c?.doubts) g.querySelector('.gx').append(...doubts(r, c)); out.push(g); }
     if (!c) for (const g of live(r.gone)) if (!open.includes(g)) out.push(h('p', { class: 'thr-gone' }, g.since && g.state === 'waiting' ? [h('i', null, g.title), ' stays: you have written in it since.'] : h('s', null, g.title), ' ', word(g.state === 'made' ? 'Keep it' : 'Let it go', () => room.act(r, g.state === 'made' ? 'back' : 'take', ids([g])))));
     if (!c && lost.length + homeless.length) out.push(h('details', { class: 'thr-lost' }, h('summary', null, [[lost.length, 'change'], [homeless.length, 'page']].filter(([n]) => n).map(([n, one]) => many(n, one)).join(', ') + ' not put in'), homeless.map((p) => h('p', null, h('i', null, p.title), ' ', p.begins || '')), lost.map((x) => h('p', { 'data-agent': handOf(r, x) }, h('i', null, x.where || x.title || base(x.ref || '')), ' ', h('s', null, x.words || ''), ' ', h('b', null, x.instead || ''), x.doubts ? doubts(r, x) : ''))));
