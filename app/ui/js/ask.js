@@ -845,6 +845,7 @@ function isHere({ place, anchor }) {
   if (surface !== place) return false;
   if (textId) { const P = state.place?.pageOf?.(textId) || marginPage(); return !!(P && blockOf(P, block, anchor)); }
   // Without a margin it belongs to the place; a thing or a note that has the page to itself must be the one it was about.
-  const its = arg?.startsWith('n/') ? 'note:' + arg.slice(2) : A.get(arg) ? arg : null;
+  const plain = s => { try { return decodeURIComponent(s); } catch { return s; } }; // the address of a note has its spaces and accents in signs
+  const its = arg?.startsWith('n/') ? 'note:' + plain(arg.slice(2)) : A.get(arg) ? arg : null;
   return !its || its === ref;
 }
