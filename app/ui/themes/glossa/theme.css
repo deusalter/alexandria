@@ -492,6 +492,9 @@ html[data-theme=glossa] { --f-sc: "Source Serif 4", serif; }
 
 /* People: no columns, so no rules between them */
 html[data-theme=glossa] .writing-page.names .gl-furn-svg { display: none; }
+/* How another place, or another light, comes: line by line, down the ruled page. */
+html[data-theme=glossa] .comes, html[data-theme=glossa][data-moves=light]::view-transition-old(root) { --comes: linear-gradient(#000 calc(var(--laid) * (100% + 162px) - 162px), transparent 0), repeating-linear-gradient(#000 0 14px, transparent 0 27px), linear-gradient(#000 calc(var(--laid) * (100% + 162px) - 108px), transparent calc(var(--laid) * (100% + 162px))); --comes-by: add, intersect; }
+
 
 /* Notes: the page stands between the same two pairs of rules as in the Reader and the Studio, not in a box. */
 html[data-theme=glossa] .page.nts > .nt-leaf { box-shadow: -1px 0 0 var(--rule), 1px 0 0 var(--rule), -3px 0 0 var(--ground), 3px 0 0 var(--ground), -4px 0 0 var(--gl-faint), 4px 0 0 var(--gl-faint); }
@@ -513,6 +516,3 @@ html[data-theme=glossa] :is(.mv, .proposed) > .mind-empty::after { content: ""; 
 
 /* Pages of yours in Search are read, so they are in ink, as in the Studio; your face says whose they are. */
 html[data-theme=glossa] .fi-text.mk-you:not(.fi-beside) { color: var(--ink); }
-
-/* How another place, or another light, comes: line by line, down the ruled page. */
-html[data-theme=glossa] .comes, html[data-theme=glossa][data-moves=light]::view-transition-old(root) { --comes: linear-gradient(#000 calc(var(--laid) * (100% + 162px) - 162px), transparent 0), repeating-linear-gradient(#000 0 14px, transparent 0 27px), linear-gradient(#000 calc(var(--laid) * (100% + 162px) - 108px), transparent calc(var(--laid) * (100% + 162px))); --comes-by: add, intersect; }
