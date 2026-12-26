@@ -1006,13 +1006,13 @@ function splitTwoLines(s) {
 function vpScale() { return state.W < 1100 ? 0.88 : Math.max(1, Math.min(2.0, state.W / 1600)); }
 /** Every pane under the name of a book is fired deeper, in its own colour. */
 function fireUnderNames() {
-  const boxes = nameBox.flatMap((box, c) => (box && nameGoal[c] > 0 && W.g.clusters[c].kind !== 'folder' ? [[...box, nameGoal[c]]] : []));
-  const by = boxes.join(' ') + (boxes.length ? ` ${state.cx} ${state.cy} ${state.zoom}` : '');
+  const z = state.zoom, boxes = nameBox.flatMap((box, c) => (box && nameGoal[c] > 0 && W.g.clusters[c].kind !== 'folder' ? [[...toWorld(box[0], box[3]), ...toWorld(box[2], box[1]), nameGoal[c]]] : []));
+  const by = boxes.map(([x0, y0, x1, y1, a]) => [x0, y0, x1, y1].map((x) => Math.round(x * z / 3)) + ' ' + a).join(' ') + ' ' + z;
   if (W.deepBy === by) return;
   W.deepBy = by; W.deepT.fill(0);
-  for (let i = 0; boxes.length && i < W.S; i++) {
-    const [x, y] = toScreen(W.incX[i], W.incY[i]), r = W.incR[i] * state.zoom * 1.1;
-    for (const [x0, y0, x1, y1, a] of boxes) if (Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(y0 - y, 0, y - y1)) < r) W.deepT[i] = Math.max(W.deepT[i], a);
+  for (const [x0, y0, x1, y1, a] of boxes) {
+    const across = Math.ceil((x1 - x0) * z / 5), down = Math.ceil((y1 - y0) * z / 5); // a look every five pixels
+    for (let k = 0; k <= across; k++) for (let l = 0; l <= down; l++) { const s = pickSite(W, x0 + (x1 - x0) * k / across, y0 + (y1 - y0) * l / down); if (s >= 0) W.deepT[s] = Math.max(W.deepT[s], a); }
   }
 }
 const nameClass = (c) => (W.g.clusters[c].kind === 'folder' ? 'bname yours' : 'bname');
@@ -1270,6 +1270,8 @@ function placeInscriptions(nameAlpha, panels = []) {
     });
   }
   placePins(keep, occupied, panels);
+  // the name of a book stays clear of white glass that has a name
+  for (const i of keep) if (W.opal[W.cl[i]]) { const [x, y] = toScreen(W.incX[i], W.incY[i]), r = W.incR[i] * z; occupied.push([x - r, y - r, x + r, y + r]); }
   return occupied;
 }
 const pinPool = []; const pinShown = new Map();
