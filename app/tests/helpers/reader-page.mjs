@@ -350,6 +350,11 @@ await t.together(mine([
       await go(70); await active(p, 't-moby-dick-70'); await p.click('.way-back'); await active(p, 't-moby-dick-42'); await settle(p); equal(await spot(), here, 'where you come back to, ' + (turned ? 'turned' : 'scrolled')); await p.close();
     }
   }),
+  () => check('the keyboard on a paragraph that began on the page before leaves the page open', async () => {
+    const p = await t.page(M + '42?at=t-moby-dick-42:9'); await p.evaluate(() => AX.state.page.flow.setType({ turned: true })); await settle(p); let was;
+    for (let i = 0; i < 12; i++) { await p.evaluate(() => AX.state.page.flow.turn(1)); await settle(p); was = await at(p); if (was.at > 0) break; } ok(was.at > 0, 'no page begins within a paragraph');
+    await p.evaluate((id) => { const el = document.querySelector(`[data-block="${id}"]`); el.tabIndex = -1; el.focus({ preventScroll: true }); }, was.block); await settle(p); const now = await at(p); equal([now.block, now.at], [was.block, was.at], 'the page that was open'); await p.close();
+  }),
   () => check('a book whose first chapter cannot be brought says so, and no key breaks it', async () => {
     const url = '**/api/texts/t-moby-dick-51', p = await t.page(M + '42'); await p.route(url, (r) => r.abort()); await p.goto('about:blank'); await p.goto(t.base + '/ui/index.html' + M + '51', { timeout: 30000 }); await p.waitForSelector('.live-empty >> text=Could not reach the local server.');
     await p.evaluate(() => document.activeElement.blur()); await press(p, 'b', 'n', 'm', 'a', ']', '[', ' ', 'End', 'ArrowDown', 'y', 'Escape', 'c', 'Escape'); await p.unroute(url); await p.click('.live-empty button'); await p.waitForSelector('.book[data-text="t-moby-dick-51"] .blk'); equal(await p.locator('.live-empty').count(), 0, 'gone');

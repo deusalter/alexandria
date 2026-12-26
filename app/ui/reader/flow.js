@@ -563,8 +563,12 @@ export function makeFlow(scroller, o) {
   // and the pages stand cut in two. The page it is on is opened instead.
   const onFocus = (e) => {
     const P = active, el = e.target; if (!type.turned || !P || el === P.col || !P.col.contains(el)) return;
-    requestAnimationFrame(() => { if (dead || active !== P || document.activeElement !== el || (!sliding && Math.abs(P.col.scrollLeft - to(P, sheet)) < 2 && sheetOf(P, el.getClientRects()[0] || P.col.getBoundingClientRect()) === sheet)) return;   // set anew meanwhile, it stands where it stood: the keyboard is on another page all the same
-      held = null; reveal(P, el); });
+    requestAnimationFrame(() => {
+      if (dead || active !== P || document.activeElement !== el) return;
+      const parts = [...el.getClientRects()];   // a paragraph may begin on the page before. Set anew meanwhile, the page stands where it stood, and nothing of it may be there
+      if (!sliding && Math.abs(P.col.scrollLeft - to(P, sheet)) < 2 && (!parts.length || parts.some((r) => sheetOf(P, r) === sheet))) return;
+      held = null; reveal(P, el);
+    });
   };
   scroller.addEventListener('focusin', onFocus);
   // A face that arrives late changes every line: set the page again on the same words.
