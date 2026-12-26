@@ -464,6 +464,17 @@ try {
     await waitForCondition(async () => (await may(sud)) === false && (await plan()) === false, 'what is in it stays open');
     fs.rmSync(path.join(root, disk), { recursive: true });
     await put('/api/notes/privacy', 'PUT', { folder: 'Garden', allowAgents: true });
+    // An older rule about a folder in it can stand there without the space before its name.
+    fs.mkdirSync(path.join(root, ' Loft', 'Chest'), { recursive: true });
+    fs.writeFileSync(path.join(root, ' Loft', 'Chest', 'Linen.md'), 'Folded by the wall.\n');
+    await put('/api/notes/privacy', 'PUT', { folder: 'Loft/Chest', allowAgents: false });
+    await waitForCondition(async () => (await may(' Loft/Chest')) === false, 'the older rule does not close it');
+    await at('/f/' + encodeURIComponent(' Loft'));
+    await page.click('.nc-here .nc-more, .nc-more');
+    await page.locator('.mind-menu button', { hasText: /^Agents may read all of it$/ }).click();
+    await waitForCondition(async () => (await may(' Loft/Chest')) === true, 'all of it is not open');
+    fs.rmSync(path.join(root, ' Loft'), { recursive: true });
+    await put('/api/notes/privacy', 'PUT', { folder: 'Loft/Chest', allowAgents: true });
   });
 
   await runner.check('the window asks before it closes only while older words are still on their way', async () => {

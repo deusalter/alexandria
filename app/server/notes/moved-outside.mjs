@@ -13,7 +13,7 @@ import { withArchiveLock } from '../memory/lock.mjs';
 import { isSyncTempFile } from '../sync/names.mjs';
 import { rulesChanged } from '../memory/rules-changed.mjs';
 import { agentAccess, closedWhereItIs, copiesLeft, movedRules, readPrivacyDoc, SCOPES, withoutHidden } from './privacy.mjs';
-import { looseRef, sameName } from './same-name.mjs';
+import { byName, looseRef, sameName } from './same-name.mjs';
 
 const RULES = ['privacy', 'exclusions.json'];
 const CACHE = ['.alexandria', 'note-prints.json'];
@@ -300,7 +300,11 @@ function followed(rules, come, { names, folders }, prints) {
   const seen = new Set(prints.seen.map(low));
   const gone = (rel) => !here.has(low(rel));
   // Another one that this rule closes too, because only the spaces around its name differ (`looseRef`), is still here.
-  const stays = (kind, rel, all) => all.some((x) => low(x) !== low(rel) && looseRef(kind + x) === looseRef(kind + rel) && !next.items.some((y) => low(y.ref) === low(kind + x)));
+  const near = new Map(); // what is here, by such a name
+  const stays = (kind, rel, all) => {
+    if (!near.has(kind)) near.set(kind, all.reduce((some, x) => some.set(looseRef(kind + x), [...(some.get(looseRef(kind + x)) || []), x]), new Map()));
+    return (near.get(kind).get(looseRef(kind + rel)) || []).some((x) => low(x) !== low(rel) && !byName(next.items).same.has(low(kind + x)));
+  };
   const before = agentAccess(rules);
   const shut = Object.keys(prints.files).filter((rel) => !before(rel).allowed);
   const opened = new Set(); // new names of what you opened; when a private one with the same words went too, nobody can say
