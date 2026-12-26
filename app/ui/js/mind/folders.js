@@ -1,4 +1,5 @@
 /* Your folders: one at a time, like a page of contents, with what you look for in place of it. */
+import { enc } from '../address.js';
 import { A, api, refresh } from '../archive.js';
 import { emit, on } from '../bus.js';
 import { keyed } from '../commands.js';
@@ -21,7 +22,7 @@ import { dayOf } from '../morning.js';
 import { keysOf, print } from '../said.js';
 
 export const HOME = '#human-memory';
-export const enc = p => p.split('/').map(encodeURIComponent).join('/');
+export { enc };
 export const toFolder = p => (p ? `${HOME}/f/${enc(p)}` : HOME),
   toNote = p => `${HOME}/n/${enc(p)}`;
 export const ask = (path, args) => api('GET', path + '?' + new URLSearchParams(args)),
@@ -600,7 +601,7 @@ function tabled(s) {
   for (let i = 0; i < lines.length; i++) {
     // Rows that were found far down in a table: its head and the line under it are not here, and the first of them may be cut.
     const row = k => !!lines[k] && (/^[ \t]*\|.*\|/.test(lines[k]) || (!k && /\|[ \t]*$/.test(lines[0]) && /^[ \t]*\|/.test(lines[1])) || (k > 0 && k === lines.length - 1 && /^[ \t]*\|/.test(lines[k]) && row(k - 1)));
-    if (row(i) && !rule(lines[i]) && !rule(lines[i + 1])) { const rows = [lines[i]]; while (row(i + 1)) rows.push(lines[++i]); out.push(cells(rows.join('|'))); continue; }
+    if (row(i) && !rule(lines[i]) && !rule(lines[i + 1])) { const rows = [lines[i]]; while (row(i + 1)) rows.push(lines[++i]); out.push(rows.length > 1 ? cells(rows.join('|')) : rows[0]); continue; }
     const cut = !i && rule(lines[0]); // its head is above what was found
     if (!cut && !(lines[i].includes('|') && rule(lines[i + 1]))) { out.push(lines[i]); continue; }
     const rows = cut ? [] : [lines[i++]];
