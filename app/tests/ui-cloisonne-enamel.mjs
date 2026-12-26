@@ -44,7 +44,7 @@ try {
       // The letters go, and keep their colour in the page. Nothing fades: the picture would still have them.
       await page.evaluate(() => {
         const bare = new window.CSSStyleSheet();
-        bare.replaceSync('.ins *, .bname * { -webkit-text-fill-color: transparent !important; text-shadow: none !important; -webkit-text-stroke: 0 !important; transition: none !important; } body::after { content: ""; position: fixed; inset: 0 auto auto 0; width: 4px; height: 4px; background: #f0f; z-index: 99999; }');
+        bare.replaceSync('.ins *, .bname * { -webkit-text-fill-color: transparent !important; text-shadow: none !important; -webkit-text-stroke: 0 !important; transition: none !important; } #tip { display: none; } body::after { content: ""; position: fixed; inset: 0 auto auto 0; width: 4px; height: 4px; background: #f0f; z-index: 99999; }');
         document.adoptedStyleSheets = [bare];
       });
       const lines = () => page.evaluate(() => {
@@ -87,7 +87,7 @@ try {
           lights.push(light(under));
         }
         const nth = (list, part) => list.sort((x, y) => x - y)[Math.floor(list.length * part)];
-        return { text, kind, ratio: nth(ratios, 0.1), colour: nth(colours, 0.5), light: nth(lights, 0.5) }; // a gold wire may cross a line
+        return { text, kind, ratio: nth(ratios, 0.1), colour: nth(colours, 0.8), light: nth(lights, 0.5) }; // a gold wire may cross a line, and the name of a small book goes over its edge
       });
     }, { png, lines });
     const control = m => page.evaluate(m => window.postMessage({ type: 'graph.control', ...m }, location.origin), m);
@@ -97,6 +97,7 @@ try {
       await control({ op: 'clear', back: false });
       await page.waitForFunction(() => !window.graph.lit().length);
       await look();
+      must(!(await page.$('#tip.on')), 'the card of the pane that was at the pointer before is still there');
       await page.mouse.move(SIZE.width / 2, SIZE.height / 2);
       for (const [by, times] of [[-200, 3], [240, 6]]) {
         for (let i = 0; i < times; i++) await page.mouse.wheel(0, by);
@@ -112,7 +113,7 @@ try {
     const white = all.filter(x => /pale/.test(x.kind)), dark = white.filter(x => x.light < 0.35);
     must(white.length > 10, `only ${white.length} lines were seen on white enamel`);
     must(!dark.length, `white enamel went dark: ${dark.slice(0, 6).map(said).join('; ')}`);
-    const grey = all.filter(x => /^ins \w+ book|^bname$/.test(x.kind) && x.colour < 24);
+    const grey = all.filter(x => /^ins \w+ book|^bname$/.test(x.kind) && x.colour < 12); // a black plate has 9 at most
     must(!grey.length, `without a colour of its own: ${grey.slice(0, 6).map(said).join('; ')}`);
     must(!errors.length, errors.join(' | '));
   });

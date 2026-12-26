@@ -685,7 +685,7 @@ function applyFocus() {
 }
 let stateTexBusy = false;
 function updateStateTex(dt) {
-  const k = 1 - Math.exp(-dt / 0.14);
+  const k = reduced ? 1 : 1 - Math.exp(-dt / 0.14);
   let changed = focusDirty; focusDirty = false;
   let easing = false;
   const d = R.stateData;
@@ -706,6 +706,7 @@ function updateHover(now) {
   if (s !== state.hoverCand) { state.hoverCand = s; state.hoverSince = now; state.hoverDim = false; }
   const zf = fitZoom ? state.zoom / fitZoom : 1;
   const dwellTip = zf < 1.65 ? 240 : 120;
+  if (state.hover >= 0 && s !== state.hover && zf >= 1.65 && !state.hoverMoved) setHover(-1); // the picture went to another place under a still pointer
   if (s !== state.hover && now - state.hoverSince > dwellTip && (zf < 1.65 || state.hoverMoved)) setHover(s);
   if (state.hoverMoved && s >= 0 && s === state.hover && zf >= 1.65 && !state.hoverDim && now - state.hoverSince > 750) {
     state.hoverDim = true;
