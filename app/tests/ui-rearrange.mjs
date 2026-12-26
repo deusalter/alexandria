@@ -565,9 +565,16 @@ try {
     await page.evaluate(() => { const el = [...document.querySelectorAll('.shut')].at(-1); el.focus(); el.closest('.column').scrollLeft = 0; });
     await page.waitForFunction(() => document.activeElement.closest('.column').scrollLeft > 0, null, { timeout: 5000 });
     // Drawn again, a page with nothing but such lines stays open.
-    const there = await page.evaluate(() => document.activeElement.closest('.column').scrollLeft);
-    await page.evaluate(async () => { (await import('/ui/js/router.js')).redraw(); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); });
-    must(await page.evaluate(() => document.activeElement.closest('.column').scrollLeft) === there, 'drawn again, another page is open');
+    // The browser brings the line into sight first, and the page it is on is opened a frame later: then it rests.
+    const rests = () => page.evaluate(async () => {
+      const c = document.activeElement.closest('.column'), frame = () => new Promise(r => requestAnimationFrame(r));
+      for (let was = -1, same = 0; same < 6; same = was === c.scrollLeft ? same + 1 : 0) { was = c.scrollLeft; await frame(); }
+      return Math.round(c.scrollLeft);
+    });
+    const there = await rests();
+    await page.evaluate(async () => (await import('/ui/js/router.js')).redraw());
+    const now = await rests();
+    must(now === there, `drawn again, another page is open: ${now} instead of ${there}`);
     await page.keyboard.press('Enter');
     await page.waitForFunction(id => !document.querySelector(`[data-block="${id}"]`).classList.contains('shut'), lines.at(-1));
     must(
