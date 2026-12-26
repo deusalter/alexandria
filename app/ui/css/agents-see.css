@@ -53,3 +53,4 @@
 @media (max-width: 899px) { .see-open { align-content: center; padding-block: var(--s-2); } .see-open > .see-name { order: 1; flex: 0 0 100%; } .see-open > .see-place, .see-open[aria-expanded=true] > .see-place { padding: 0; } }
 @media (max-width: 699px) { .see-row:has(> .see-what + .choice) { flex-wrap: wrap; row-gap: 0; } .see-what:has(+ .choice) { flex-basis: 100%; } }
 @media (max-width: 1099px) { .own-under .see-row { padding: var(--s-2) 0; } .own-under .see-what > * { max-width: 100%; } .own-row { flex-wrap: wrap; row-gap: 0; } .own-row .choice { margin-block: calc((44 * var(--u) - var(--control-h)) / 2); } }
+@media (max-width: 559px) { :is(.see-writing, .see-finding, .see-row) .choice { flex-shrink: 1; } .see-writing { flex-wrap: wrap; row-gap: 0; } }
