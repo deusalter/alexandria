@@ -1,10 +1,11 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { safeResolve, readJsonIfExists, slugify, todayIso, wordCount } from '../fs-atomic.mjs';
+import { safeResolve, readJsonIfExists, slugify, todayIso } from '../fs-atomic.mjs';
 import { finishRenames } from '../manuscripts/draft.mjs';
 import { discoverUnlistedChapters, findChapterFileOnDisk } from '../manuscripts/paths.mjs';
 import { picturesOf } from '../manuscripts/pictures.mjs';
-import { captioned, pictureIn } from '../../ui/studio/picture.js';
+import { pictureIn } from '../../ui/studio/picture.js';
+import { wordsIn } from '../../ui/studio/count.js';
 
 /**
  * Strip illegal XML 1.0 control characters so user text can never break OOXML or XHTML.
@@ -584,6 +585,46 @@ function isOrderedListLine(line) {
   return /^([ \t]{0,3})(\d{1,9})[.)]\s+(.*)$/.exec(line);
 }
 
+const deepOf = (space) => space.replace(/\t/g, '    ').length;
+const outBy = (line, deep) => { const own = /^[ \t]*/.exec(line)[0]; return ' '.repeat(Math.max(0, deepOf(own) - deep)) + line.slice(own.length); };
+/** An item of a list at any depth: how far in it stands, its number or null, its words. */
+function itemAt(line) {
+  const m = isSceneBreakLine(line || '') ? null : /^([ \t]*)(?:[-*+]|(\d{1,9})[.)])\s+(.*)$/.exec(line || '');
+  return m && { deep: deepOf(m[1]), n: m[2] ?? null, text: m[3] };
+}
+
+/** The list that begins on line i. An item that stands two spaces further in than the first is in a list of its own, inside the item above it, as the Studio shows it. */
+function listAt(lines, i, options) {
+  const first = itemAt(lines[i]), inside = first.deep + 2, items = [];
+  while (i < lines.length) {
+    const item = itemAt(lines[i]);
+    if (!item || item.deep >= inside || (item.n === null) !== (first.n === null)) break;
+    const own = [item.text];
+    let within = 0, fence = '';
+    for (i++; i < lines.length; i++) {
+      const line = lines[i], next = fence ? null : itemAt(line);
+      if (next && next.deep < inside) break;
+      if (next) {
+        // A line without words keeps it apart from those of the item, whatever its number is.
+        if (!within) { within = next.deep; own.push(''); }
+        own.push(outBy(line, within));
+      } else if (!line.trim()) {
+        let after = i + 1;
+        while (after < lines.length && !lines[after].trim()) after++;
+        if ((itemAt(lines[after])?.deep ?? 0) < inside) break;
+        own.push('');
+      } else if (/^(?: {2}|\t)/.test(line)) {
+        const marks = isFenceLine(line)?.[1][0];
+        if (marks) fence = !fence ? marks : fence === marks ? '' : fence;
+        const rest = within ? outBy(line, within) : line.trimStart();
+        own.push(within && !fence && !/^\s/.test(rest) && own.at(-1).trim() ? `  ${rest}` : rest);   // it goes on with the words above it
+      } else break;
+    }
+    items.push(parseBlocksFromLines(own, options));
+  }
+  return { list: { type: 'list', ordered: first.n !== null, start: parseInt(first.n, 10) || 1, items }, next: i };
+}
+
 /** How far in each line of a poem stands, in ems: half for every space, and all of them closer when the farthest would leave the page. */
 export function verseEms(indents = []) {
   const most = Math.max(0, ...indents), each = most > 24 ? 12 / most : 0.5;
@@ -811,41 +852,11 @@ function parseBlocksFromLines(lines, options) {
       continue;
     }
 
-    // Unordered list
-    if (isUnorderedListLine(line)) {
-      const items = [];
-      while (i < lines.length) {
-        const um = isUnorderedListLine(lines[i]);
-        if (!um) break;
-        const itemLines = [um[2]];
-        i++;
-        while (i < lines.length && /^(?: {2,4}|\t)\S/.test(lines[i]) && !isUnorderedListLine(lines[i]) && !isOrderedListLine(lines[i])) {
-          itemLines.push(lines[i].trim());
-          i++;
-        }
-        items.push(parseBlocksFromLines(itemLines, options));
-      }
-      blocks.push({ type: 'list', ordered: false, start: 1, items });
-      continue;
-    }
-
-    // Ordered list
-    const omStart = isOrderedListLine(line);
-    if (omStart) {
-      const startNum = parseInt(omStart[2], 10) || 1;
-      const items = [];
-      while (i < lines.length) {
-        const om = isOrderedListLine(lines[i]);
-        if (!om) break;
-        const itemLines = [om[3]];
-        i++;
-        while (i < lines.length && /^(?: {2,4}|\t)\S/.test(lines[i]) && !isOrderedListLine(lines[i]) && !isUnorderedListLine(lines[i])) {
-          itemLines.push(lines[i].trim());
-          i++;
-        }
-        items.push(parseBlocksFromLines(itemLines, options));
-      }
-      blocks.push({ type: 'list', ordered: true, start: startNum, items });
+    // List, with the lists inside it
+    if (isUnorderedListLine(line) || isOrderedListLine(line)) {
+      const { list, next } = listAt(lines, i, options);
+      blocks.push(list);
+      i = next;
       continue;
     }
 
@@ -1378,7 +1389,6 @@ export async function loadManuscriptForExport(archiveDir, msId, options = {}) {
 
     // Preserve explicit empty string title (`""`) when the author leaves a chapter untitled.
     const chTitle = typeof ch.title === 'string' ? ch.title : `Chapter ${i + 1}`;
-    const countableText = captioned(stripHtmlComments(rawText));
 
     chapters.push({
       id: ch.id || `${msId}/${String(n).padStart(2, '0')}`,
@@ -1390,7 +1400,7 @@ export async function loadManuscriptForExport(archiveDir, msId, options = {}) {
       lastEdited: ch.lastEdited || meta.started || todayIso(),
       file: file || `${String(n).padStart(2, '0')}-${slugify(chTitle || `chapter-${n}`)}.md`,
       rawText,
-      words: wordCount(countableText),
+      words: wordsIn(rawText),
     });
   }
 
@@ -1407,7 +1417,7 @@ export async function loadManuscriptForExport(archiveDir, msId, options = {}) {
       lastEdited: meta.started || todayIso(),
       file: u.file,
       rawText: asPrinted(u.text),
-      words: wordCount(captioned(stripHtmlComments(asPrinted(u.text)))),
+      words: wordsIn(u.text),
     });
   }
 
