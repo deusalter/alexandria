@@ -28,7 +28,7 @@ import { placeOf } from '../../ui/team/near.js';
 import { closed, struck } from '../../ui/desk/withheld.js';
 import { tally } from '../../ui/studio/tally.js';
 import { against, asItWas, besideWords, changeIn, formFor, layIn, plain, readAnswer, seated, standing, standsAs, takeOut, tooMuch, turned } from './hand.mjs';
-import { couldBe, everyNote, folderRenamed, foldersOf, inFolders, markBeyond, novelOf, placesIn, reachOf, renamed, threadOf } from './novel.mjs';
+import { couldBe, everyNote, folderRenamed, foldersOf, inFolders, lineOf, markBeyond, novelOf, placesIn, reachOf, renamed, threadOf } from './novel.mjs';
 
 const MOST_ASKED = 4_000, PATIENCE = 20 * 60_000, AT_ONCE = 4, TRIES = 4;
 const ROOM = { claude: 60_000, codex: 60_000, antigravity: 12_000 }, LONGEST_LINE = 30_000;      // for what you pointed at; Antigravity takes its prompt on the command line, which ends at 32,767
@@ -303,8 +303,9 @@ export async function getAsked(archiveDir, ms, id) { await novelOf(archiveDir, m
 /** The same with where it runs through the draft, where in it each change is (f, from 0 to 1), and how each page begins: for drawing it. */
 export async function drawn(archiveDir, ms, list) {
   const cast = await castFor(archiveDir, ms).catch(() => ({ lines: [], chapters: [] })), f = placesIn(cast);
+  let texts; const all = () => (texts ||= getDraft(archiveDir, ms).then((d) => new Map(d.manuscript.chapters.map((c) => [c.n, plain(d.texts[formatChapterKey(c.n)]?.text || '')])), () => null)), line = async (name) => (name ? cast.lines.find((l) => l.name === name) || lineOf(cast, name, await all()) : null);
   const begins = async (p) => { const text = p.text || (p.state === 'made' && (await getNote(archiveDir, p.path).catch(() => null))?.content) || ''; return { ...p, text: undefined, begins: plain(text).replace(/^---\n[\s\S]*?\n---\s*/, '').slice(0, 700) }; };
-  return Promise.all(list.map(async ({ within, ...r }) => ({ ...r, pages: await Promise.all(r.pages.map(begins)), thread: threadOf(cast, r.name && cast.lines.find((l) => l.name === r.name), r.about), changes: r.changes.map((c) => (c.n ? { ...c, f: f(c.n, c.at || 0) } : c)) })));
+  return Promise.all(list.map(async ({ within, ...r }) => ({ ...r, pages: await Promise.all(r.pages.map(begins)), thread: threadOf(cast, await line(r.name), r.about), changes: r.changes.map((c) => (c.n ? { ...c, f: f(c.n, c.at || 0) } : c)) })));
 }
 export async function listAsked(archiveDir, ms) {
   await novelOf(archiveDir, ms); const known = {}, out = []; for (const f of (await fs.readdir(dirOf(archiveDir, ms)).catch(() => [])).filter((x) => /^a-\d{4,}\.json$/.test(x)).sort().reverse()) { const r = await read(archiveDir, ms, f.slice(0, -5)).catch(() => null); if (r) out.push(await shown(archiveDir, ms, r, known)); } return out;

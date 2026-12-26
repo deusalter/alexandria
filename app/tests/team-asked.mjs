@@ -91,9 +91,16 @@ await check('an answer that broke off loses its last piece, and plain words chan
 });
 await check('what belongs to it is found, and nobody is called before you ask', async () => {
   const a = await open(); says(); const p = await a.call('POST', '/asked/plan', { agent: 'claude', about: { path: 'The Salt Assize/People/Ines Quarrie.md' } });
-  equal([p.name, p.page, p.reads, p.calls, p.novel.folders, p.novel.guessed, seen.length], ['Ines', 'The Salt Assize/People/Ines Quarrie.md', { chapters: [1, 2], notes: ['The Salt Assize/People/Ines Quarrie.md'] }, 1, ['The Salt Assize'], true, 0], 'found');
+  equal([p.name, p.page, p.reads, p.calls, p.novel.folders, p.novel.guessed, seen.length], ['Ines Quarrie', 'The Salt Assize/People/Ines Quarrie.md', { chapters: [1, 2], notes: ['The Salt Assize/People/Ines Quarrie.md'] }, 1, ['The Salt Assize'], true, 0], 'found');
   const q = await a.call('POST', '/asked/plan', { agent: 'codex', about: { n: 2 }, reads: { chapters: [2], notes: ['The Salt Assize/World/The salt law.md', 'Diary/Today.md'] } }); equal(q.reads, { chapters: [2], notes: ['The Salt Assize/World/The salt law.md'] }, 'as you say, within the novel');
   equal((await a.call('PUT', '/belongs', { folders: ['Diary'] })).folders, ['Diary'], 'said once'); equal((await a.call('GET', '/belongs')).guessed, false, 'and kept'); equal((await a.call('PUT', '/belongs', { folders: ['Nowhere'] })).status, 404, 'no such folder');
+});
+await check('who is meant is found by any part of a name: the page they have, where they are in the draft, and not by a word of every day', async () => {
+  const texts = [ONE + '\r\nOld Brannock swore, and the old clerk saw it. “Sit,” said Old Brannock.\r\n', TWO.replace('Ines could', 'Ines’s hands shook. Ines could'), THREE], a = await open({ texts }), plan = (words, of = a) => of.call('POST', '/asked/plan', { guess: true, about: { n: words === 'Old' || words === 'Brannock' ? 1 : 2, part: { words, before: '', after: '', at: 0 } } }), page = 'The Salt Assize/People/Ines Quarrie.md';
+  for (const words of ['Ines', 'Ines’s']) { const p = await plan(words); equal([p.name, p.page, p.about.name, p.reads.chapters, p.could[0].title], ['Ines Quarrie', page, 'Ines Quarrie', [1, 2], 'Ines Quarrie'], words); ok(p.thread.hits.length > 2 && p.thread.from < .2, 'her thread'); }
+  equal([(await plan('Brannock')).could[0], (await plan('Old')).could[0].kind].map((x) => x.title || x), ['Old Brannock', 'words'], 'without a page, by the draft'); equal((await plan('carts')).could[0].kind, 'words', 'words are words');
+  const b = await open({ texts, notes: { 'The Salt Assize/People/Ines Vane.md': 'Another one.\n' } }); equal((await plan('Ines’s', b)).could.filter((c) => /Quarrie|Vane/.test(c.title)), [], 'two of a name are not taken for one');
+  const c = await open({ texts }); await setFolderAgentAccess(c.dir, 'The Salt Assize/People', false); equal((await plan('Ines’s', c)).could.filter((x) => x.title === 'Ines Quarrie'), [], 'nor is the name of a page told that no agent may read');
 });
 await check('the work is put into the novel, signed, with the version from before kept', async () => {
   const a = await open(); says(WHY, HERS, COUNT, KNOWS, { ref: 'note:Diary/Today.md', words: 'a good name', instead: 'a bad name' }, { ref: 'ms-other/01', words: 'x', instead: 'y' }); const diary = a.note('Diary/Today.md'), r = await a.ask();

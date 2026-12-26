@@ -11,10 +11,14 @@ export const beyond = (r) => live(r.changes).filter((c) => c.beyond && !lostOne(
 const offered = (c) => c.proposed && c.state === 'waiting', cutTo = (s, n) => (s.length > n + 20 ? s.slice(0, n).replace(/\s+\S*$/, '') + '…' : s);
 export const FURTHER = { out: 'Taken out', more: 'More than you asked', chapter: 'Beyond this chapter', words: 'Beyond these words', page: 'Beyond this page' };
 export const counted = (r) => [[live(r.changes).filter((c) => !offered(c)).length, 'change'], [r.changes.filter(offered).length, 'proposal'], [live(r.pages).length, 'page']].filter(([n]) => n).map(([n, one]) => many(n, one)).join(', ');
+/** Words you pointed at, as the name of what is done about them. */
+export const quoted = (s) => { const t = cutTo(read(s).replace(/\s+/g, ' ').trim(), 44); return /^[“„«"‘]/.test(t) ? t : `“${t}”`; };
 /** What it was about, by its name. */
-export const called = (r, title) => (r.about.part && !r.about.name ? 'These words' : r.name || (r.about.n ? title(r.about.n) : r.about.path ? base(r.about.path) : title()));
+export const called = (r, title) => (r.about.part && !r.about.name ? quoted(r.about.part.words) : r.name || (r.about.n ? title(r.about.n) : r.about.path ? base(r.about.path) : title()));
 /** Something of it still waits for your eye. */
 export const unseen = (r) => r.state === 'done' && entries(r).some((e) => !e.seen && LIVE.includes(e.state));
+/** One of several at the same place: what you asked for, who does it, and what came of it. open() shows all of it. */
+export const inShort = (r, name, open, act) => [h('button', { type: 'button', class: 'thr-asked', onclick: open }, r.ask), h('div', { class: 'thr-acts' }, h('b', { class: 'mk-name', 'data-agent': r.agent }, name), r.state === 'running' ? h('button', { type: 'button', class: 'thr-act', onclick: () => act(r, 'stop') }, 'Stop') : h('button', { type: 'button', class: 'thr-act', onclick: open }, r.state === 'done' ? counted(r) || 'Answered' : r.state === 'back' ? 'Taken back' : 'Stopped'))];
 
 const read = (t) => t.replace(/^#+ /gm, '').replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1'), few = (s, first, last) => (s.length < 110 ? s : `${first ? '' : s.slice(0, 50).replace(/\S*$/, '')}… ${last ? '' : s.slice(-50).replace(/^\S*/, '')}`);
 /** A change as one reads it: the words that went struck through, the new ones beside them, of the rest only what is near. */
