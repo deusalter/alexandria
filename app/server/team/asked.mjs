@@ -32,7 +32,7 @@ import { against, asItWas, besideWords, changeIn, find, formFor, layIn, plain, r
 import { gathered, mostCalls, together } from './several.mjs';
 import { couldBe, everyNote, folderRenamed, foldersOf, inFolders, lineOf, markBeyond, namingThem, novelOf, placesIn, reachOf, renamed, threadOf } from './novel.mjs';
 
-const MOST_ASKED = 4_000, PATIENCE = 20 * 60_000, AT_ONCE = 4, TRIES = 4;
+const MOST_ASKED = 4_000, PATIENCE = 20 * 60_000, READS = 4_000, AT_ONCE = 4, TRIES = 4;
 const ROOM = { claude: 200_000, codex: 200_000, antigravity: 24_000 }, LONGEST_LINE = 30_000;      // for what goes along at once; Antigravity takes its prompt on the command line, which ends at 32,767
 const ID = /^a-\d{4,}$/, dirOf = (archiveDir, ms) => safeResolve(manuscriptDir(archiveDir, ms), 'asked'), fileOf = (archiveDir, ms, id) => safeResolve(dirOf(archiveDir, ms), `${id}.json`);
 const now = () => new Date().toISOString(), short = (s, n) => { const t = s.replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t; };
@@ -125,10 +125,11 @@ function promptFor(r, reach, novel, { text, nonce, earlier, given = [], meant = 
     earlier ? `This goes on from work ${step ? 'done' : 'you did'} before:\n${fence('before', earlier)}` : '',
     ['How you work:', ...(step?.how || []),
       ...(given.length ? [`- These stand below whole, so do not fetch them again: ${given.join(', ')}.`] : []),
-      `- read_passage with a reference from the list below gives you a whole chapter or note, search_archive finds places, list_notes shows notes. ${next ? `Read these before you ${working ? 'change anything' : 'answer'}: ${next}. ` : given.length ? 'Look further only where you miss something. ' : `Read what the request needs before you ${working ? 'change anything' : 'answer'}. `}Ask for all that you want to read in one turn, not for one after the other.`,
+      `- read_passage with a reference from the list below gives you a whole chapter or note, search_archive finds places, list_notes shows notes. ${next ? `Read these before you ${working ? 'change anything' : 'answer'}: ${next}. ` : given.length ? 'Look further where you miss something, or where you are asked whether something holds. ' : `Read what the request needs before you ${working ? 'change anything' : 'answer'}. `}Ask for all that you want to read in one turn, not for one after the other.`,
       ...(working || step.kind === 'answers' ? ['- You cannot write files. What you hand in below is put into the novel by the app, with your name on it, and the writer sees every change.',
       '- Do what was asked and no more. "change" is for what the request itself calls for. Whatever goes further, above all another event, another fact, or something else that somebody did or knows, which the writer did not ask about, you hand in as "propose", even when it would serve the request.',
       '- When something is to hold, or to be clearer or stronger, give it what it lacks: add, or change what stands there. Never do it by taking out what the writer wrote. To take out more than a sentence, when the request does not ask for that, is a proposal too.',
+      '- When you are asked whether something holds, follows, fits or can be so, what stands below is not enough for a yes. What speaks against it stands in another chapter, most often an earlier one: look with search_archive for the people and the things it hangs on, one by one, and read the chapters where they are. Only then answer. What speaks against it belongs into "say" then, for it is what was asked.',
       `- Only chapters and notes from the list below can be changed.${working ? ' A mistake that you come upon and were not asked about, something that cannot be true beside another place, goes into "saw" and not into "say". Do not go looking for them.' : ''}`,
       '- Keep the writer’s voice, language, tense and spelling. Agree with what stands elsewhere in the novel and its notes. Change as few words as the request needs.',
       '- Never invent facts about the real world, quotations or sources. Leave [^1], [@source] and quoted words of others as they are.'] : []),
@@ -138,19 +139,20 @@ function promptFor(r, reach, novel, { text, nonce, earlier, given = [], meant = 
 }
 
 // ---- at work ----
-const works = new Map();       // archive -> { closing, at: Map(ms/id -> { controller, done }) }
-const theirs = (archiveDir) => { const key = path.resolve(archiveDir); if (!works.has(key)) works.set(key, { closing: false, at: new Map() }); return works.get(key); };
+const works = new Map();       // archive -> { closing, at: Map(ms/id -> { controller, done }), begins: Set(ms/id) }
+const theirs = (archiveDir) => { const key = path.resolve(archiveDir); if (!works.has(key)) works.set(key, { closing: false, at: new Map(), begins: new Set() }); return works.get(key); };
 const ours = (archiveDir, ms, id) => theirs(archiveDir).at.get(`${ms}/${id}`);
 
 export async function askFor(archiveDir, ms, body) {
   const ask = typeof body?.ask === 'string' ? body.ask.trim() : ''; if (!ask) throw httpError(400, 'Say what you want.'); if (ask.length > MOST_ASKED) throw httpError(413, `At most ${MOST_ASKED} characters.`);
   const free = () => { const room = theirs(archiveDir); if (room.closing) throw httpError(503, 'Alexandria is closing.'); if (room.at.size >= AT_ONCE) throw httpError(409, `${AT_ONCE} are at work already.`); return room; }; free();
   const prior = body.after ? await getAsked(archiveDir, ms, body.after) : null, p = await prepared(archiveDir, ms, prior ? { ...(!body.agent && { agent: prior.agent, agents: prior.agents }), about: prior.about, reads: prior.reads, ...body } : body);
-  const r = await locked(archiveDir, ms, async () => {
+  const { begins } = theirs(archiveDir); let key; const r = await locked(archiveDir, ms, async () => {
     const last = Math.max(0, ...(await fs.readdir(dirOf(archiveDir, ms)).catch(() => [])).map((f) => Number(/^a-(\d+)\.json$/.exec(f)?.[1]) || 0));
-    return keep(archiveDir, ms, { id: `a-${String(last + 1).padStart(4, '0')}`, agent: p.agent, ...(p.agents && { agents: p.agents, most: mostCalls(p.agents) }), asked: now(), ask, about: p.about, ...(p.reach.name && { name: p.reach.name }), reads: p.reads, ...(prior && { after: prior.id }), state: 'stopped', calls: 0, changes: [], pages: [], gone: [] });
-  });
-  await begin(archiveDir, ms, r.id); return getAsked(archiveDir, ms, r.id);
+    const id = `a-${String(last + 1).padStart(4, '0')}`; begins.add(key = `${ms}/${id}`);       // whoever reads it before the agent is called sees it at work, not stopped
+    return keep(archiveDir, ms, { id, agent: p.agent, ...(p.agents && { agents: p.agents, most: mostCalls(p.agents) }), asked: now(), ask, about: p.about, ...(p.reach.name && { name: p.reach.name }), reads: p.reads, ...(prior && { after: prior.id }), state: 'running', calls: 0, changes: [], pages: [], gone: [] });
+  }).catch((e) => { begins.delete(key); throw e; });
+  try { await begin(archiveDir, ms, r.id); } catch (e) { begins.delete(key); await change(archiveDir, ms, r.id, (x) => { x.state = 'stopped'; }).catch(() => {}); throw e; } begins.delete(key); return getAsked(archiveDir, ms, r.id);
 }
 async function begin(archiveDir, ms, id) {
   const room = theirs(archiveDir); if (room.closing) throw httpError(503, 'Alexandria is closing.'); if (ours(archiveDir, ms, id)) return; if (room.at.size >= AT_ONCE) throw httpError(409, `${AT_ONCE} are at work already.`);
@@ -179,10 +181,10 @@ async function run(archiveDir, ms, id, controller, begun) {
     await change(archiveDir, ms, id, (x) => { x.calls += 1; }); if (controller.signal.aborted) throw new Error('Stopped.');        // counted before it is made
     const out = await recordOutbound(archiveDir, { agent: who, purpose: 'asked', place: 'novel', threadId: `${ms}/${id}`, items: [{ ref: `${id}:request`, kind: 'request', title: 'What you asked', text: r.ask }, ...items] });
     // What it reads and where it writes, while it does. Two of a kind at work at once cannot be told apart in what went out, so of them it is not said.
-    const eye = { has: given, now: null, hand: null }, sign = new RegExp(`@@${nonce}[ \\t]+(?:change|propose|page)[ \\t]+([^\\n]+)\\n`, 'g'), here = theirs(archiveDir).at, it = here.get(`${ms}/${id}`); (it.agents ||= new Set()).add(who); let saving = Promise.resolve(), said = '';
+    const eye = { has: given, now: null, hand: null }, sign = new RegExp(`@@${nonce}[ \\t]+(?:change|propose|page)[ \\t]+([^\\n]+)\\n`, 'g'), here = theirs(archiveDir).at, it = here.get(`${ms}/${id}`); (it.agents ||= new Set()).add(who); let saving = Promise.resolve(), said = '', over = 0;
     const show = (more) => { Object.assign(eye, more); const e = more && structuredClone(eye); saving = saving.then(() => change(archiveDir, ms, id, (x) => { if (x.state === 'running' && !agents) x.eye = e; else if (x.state === 'running') { x.eyes = { ...x.eyes, [who]: e }; if (!e) delete x.eyes[who]; } })).catch(() => {}); }; show({});
-    const stop = await watchReading(archiveDir, { agent: who, after: out.id, tell(refs) { if ([...here.values()].filter((x) => x.agents?.has(who)).length > 1) return; const l = refs.map((x) => (x.startsWith('note:') ? x.replace(/#.*$/, '') : x.split('/').slice(0, 2).join('/'))).filter((x) => may.has(x)); if (l.length) show({ has: all(eye.has, l), now: l.at(-1) }); } });
-    let raw; try { raw = await streamAgentReply({ agent: who, prompt, typed: r.ask, archiveDir, outboundId: out.id, signal: controller.signal, useMcp: true, timeoutMs: PATIENCE, onDelta(more) { said += more; const hand = [...said.matchAll(sign)].at(-1)?.[1].replace(/^[[<]|[\]>`*]+$/g, '').trim(); if (hand && hand !== eye.hand) show({ hand }); } }); } finally { stop(); it.agents.delete(who); if (agents) show(null); await saving; } if (controller.signal.aborted) throw new Error('Stopped.');
+    const stop = await watchReading(archiveDir, { agent: who, after: out.id, tell(refs) { if ([...here.values()].filter((x) => x.agents?.has(who)).length > 1) return; const l = refs.map((x) => (x.startsWith('note:') ? x.replace(/#.*$/, '') : x.split('/').slice(0, 2).join('/'))).filter((x) => may.has(x)); if (l.length) { show({ has: all(eye.has, l), now: l.at(-1) }); clearTimeout(over); over = setTimeout(() => show({ now: null }), READS); } } });       // a chapter is read in a moment; after that it thinks, with all of them before it
+    let raw; try { raw = await streamAgentReply({ agent: who, prompt, typed: r.ask, archiveDir, outboundId: out.id, signal: controller.signal, useMcp: true, timeoutMs: PATIENCE, onDelta(more) { said += more; const hand = [...said.matchAll(sign)].at(-1)?.[1].replace(/^[[<]|[\]>`*]+$/g, '').trim(); if (hand && hand !== eye.hand) show({ hand }); } }); } finally { clearTimeout(over); stop(); it.agents.delete(who); if (agents) show(null); await saving; } if (controller.signal.aborted) throw new Error('Stopped.');
     const since = (x) => Number(x.id.slice(4)) > Number(out.id.slice(4)), fetched = (await listOutbound(archiveDir, { agent: who, limit: 1000 })).filter((x) => x.place === 'mcp' && since(x)).flatMap((x) => x.items.map((i) => i.ref)).filter(Boolean); if (fetched.length) await change(archiveDir, ms, id, (x) => { x.within.read = all(x.within.read, fetched); });       // what it fetched with its tools, also outside this novel
     return raw || '';
   };
@@ -339,7 +341,7 @@ export async function renamedInAsked(archiveDir, from, to) {
 // ---- what is seen of it ----
 /** The record as things stand: what you took or left in the Studio, and what was being done when the light went out. */
 async function shown(archiveDir, ms, r, known = {}) {
-  if (r.state === 'running' && !ours(archiveDir, ms, r.id)) r.state = 'stopped';
+  if (r.state === 'running' && !ours(archiveDir, ms, r.id) && !theirs(archiveDir).begins.has(`${ms}/${r.id}`)) r.state = 'stopped';
   if (r.changes.some((c) => c.suggestion)) { const said = await (known.said ||= listSuggestions(archiveDir, ms, { all: true })); for (const c of r.changes) if (c.suggestion) { const s = said.find((x) => x.id === c.suggestion)?.state; if (s && !(c.state === 'back' && s === 'left')) c.state = s === 'open' ? 'waiting' : s === 'taken' ? 'made' : 'left'; } }
   if (r.changes.some((c) => c.state === 'making') && !ours(archiveDir, ms, r.id)) { const { texts } = await (known.draft ||= getDraft(archiveDir, ms)); for (const c of r.changes) if (c.state === 'making') { const text = plain((c.path ? (await getNote(archiveDir, c.path).catch(() => null))?.content : texts[formatChapterKey(c.n)]?.text) || ''); c.state = takeOut(text, [c]).done.length ? 'made' : 'waiting'; } }
   if (r.state === 'stopped' && [r.changes, r.pages, r.gone].some((l) => l.length)) { r.state = 'done'; r.problem ||= 'Alexandria was closed while this was put in.'; }       // its answer was here: nobody is asked again, and what is not in waits

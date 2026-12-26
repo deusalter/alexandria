@@ -31,9 +31,9 @@ export const eyeOf = (r) => (r.state === 'running' && r.eyes ? { has: [...new Ma
 export const inShort = (r, name, open, act) => [h('button', { type: 'button', class: 'thr-asked', onclick: open }, r.ask), h('div', { class: 'thr-acts' }, doing(r, name), r.state === 'running' ? h('button', { type: 'button', class: 'thr-act', onclick: () => act(r, 'stop') }, 'Stop') : h('button', { type: 'button', class: 'thr-act', onclick: open }, r.state === 'done' ? counted(r) || 'Answered' : r.state === 'back' ? 'Taken back' : 'Stopped'))];
 
 const read = (t) => t.replace(/^#+ /gm, '').replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1'), few = (s, first, last) => (s.length < 110 ? s : `${first ? '' : s.slice(0, 50).replace(/\S*$/, '')}… ${last ? '' : s.slice(-50).replace(/^\S*/, '')}`);
-/** A change as one reads it: the words that went struck through, the new ones beside them, of the rest only what is near. */
+/** A change as one reads it: the words that went struck through, the new ones beside them, of the rest only what is near. It never begins with the comma or the full stop before them. */
 function changed(c) {
-  const list = runs(c.words, c.instead), out = []; let at = 0; for (const x of list) { out.push(few(read(c.words.slice(at, x.from)), !at, false)); if (x.to > x.from) out.push(h('s', null, read(c.words.slice(x.from, x.to)))); if (x.insert) out.push(h('b', null, read(x.insert))); at = x.to; } out.push(few(read(c.words.slice(at)), false, true)); return out;
+  const list = runs(c.words, c.instead), out = [], word = (s, x) => read(x.from ? s : s.replace(/^[\s,.;:]+(?=\S)/, '')); let at = 0; for (const x of list) { out.push(few(read(c.words.slice(at, x.from)), !at, false)); if (x.to > x.from) out.push(h('s', null, word(c.words.slice(x.from, x.to), x))); if (x.insert) out.push(h('b', null, word(x.insert, x))); at = x.to; } out.push(few(read(c.words.slice(at)), false, true)); return out;
 }
 
 /** On the way from a note into the draft, or back: { ms, id: the work, found?: what it saw, at: the change or the words }. Where you come to takes it, so that you stand before the words and not only on their page. */

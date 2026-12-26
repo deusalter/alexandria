@@ -3,6 +3,7 @@
 import { addressee, withoutHandle } from '../js/card.js';
 import { h } from '../js/dom.js';
 import { quoted } from './back.js';
+import { comingBack, getOne, NO_AGENT } from '../js/no-agent.js';
 import { makeThread } from './thread.js';
 
 /** Your first words for mending what was seen: you change them, or send them as they are. */
@@ -21,11 +22,11 @@ export function makeAsking(o) {
   const line = h('textarea', { class: 'thr-ask', rows: 1, 'aria-label': o.after ? 'Your answer' : 'What you want done', placeholder: o.after ? 'Answer' : 'What do you want done?', maxlength: 4000 }), go = h('button', { type: 'button', class: 'thr-go', onclick: () => send() }, 'Ask');
   const who = h('div', { class: 'thr-who', role: 'radiogroup', 'aria-label': 'Who does it' }), told = h('div', { class: 'thr-with' }), picker = h('div', { class: 'thr-pick', hidden: true }), notice = h('p', { class: 'thr-notice', role: 'status', hidden: true }), before = h('div', { class: 'thr-before', role: 'group', 'aria-label': 'Asked before' });
   const el = h('section', { class: 'thr thr-asking even', role: 'group', 'aria-label': 'Ask for work' }, h('button', { type: 'button', class: 'thr-close', 'aria-label': 'Close', title: 'Close (Esc)', onclick: () => o.close() }), h('div', { class: 'thr-head' }, name), could, thread.el, h('div', { class: 'thr-form' }, line, go), who, told, picker, notice, before);
-  const say = (t) => { notice.textContent = t || ''; notice.hidden = !t; o.grown(); }, grow = () => { line.style.height = 'auto'; line.style.height = line.scrollHeight + 'px'; before.hidden = !!line.value.trim() || !before.childElementCount; o.grown(); };
+  const say = (t) => { notice.replaceChildren(...(t === NO_AGENT ? [t, ' ', getOne()] : [t || ''])); notice.hidden = !t; o.grown(); }, grow = () => { line.style.height = 'auto'; line.style.height = line.scrollHeight + 'px'; before.hidden = !!line.value.trim() || !before.childElementCount; o.grown(); };
 
   // ---- what it is about ----
   async function look(body = {}) {
-    const mine = ++turn; try { await o.ready?.(); const got = await o.api('POST', url + '/asked/plan', { about, near: o.near || '', ...(reads && { reads }), ...(team && { agents: team }), ...body }); if (mine !== turn || dead) return; plan = got; about = got.about.novel ? {} : got.about; for (const c of got.could) if (!wide.some((x) => x.kind === c.kind && x.title === c.title)) wide.push(c); say(''); draw(); whom(); } catch (e) { if (mine === turn && !dead) say(e.message || 'The novel could not be read.'); }
+    const mine = ++turn; try { await o.ready?.(); const got = await o.api('POST', url + '/asked/plan', { about, near: o.near || '', ...(reads && { reads }), ...(team && { agents: team }), ...body }); if (mine !== turn || dead) return; plan = got; about = got.about.novel ? {} : got.about; for (const c of got.could) if (!wide.some((x) => x.kind === c.kind && x.title === c.title)) wide.push(c); if (agents?.length !== 0) say(''); draw(); whom(); } catch (e) { if (mine === turn && !dead) say(e.message || 'The novel could not be read.'); }
   }
   const no = (n) => plan.chapters.findIndex((c) => c.n === n) + 1, kindOf = () => (about.name ? 'name' : about.part ? 'words' : about.n ? 'chapter' : about.path ? 'note' : 'novel'), here = () => wide.find((c) => c.kind === kindOf() && (c.kind !== 'name' || c.title === (plan.name || about.name)));
   function choose(what) { pick = pick === what ? '' : what; draw(); if (pick) (pick === 'could' ? could : picker).querySelector('[aria-checked=true]:not(:disabled), button:not(:disabled)')?.focus({ preventScroll: true }); }
@@ -50,7 +51,8 @@ export function makeAsking(o) {
   }
 
   // ---- who ----
-  async function find() { try { agents = await o.agents(); } catch { agents = []; } if (dead) return; const last = o.store.get('lastAgent', null); agent = agents.includes(agent) ? agent : agents.includes(last) ? last : agents[0] || null; if (!agents.length) say('No agent is installed on this computer.'); if (team) { team = team.filter((a) => agents.includes(a)); if (!team.length) team = null; } else if (!o.after && !addressee(line.value) && o.store.get('askedTogether', false) === true && agents.length) team = [...agents]; if (team && plan) look(); whom(); }
+  async function find() { try { agents = await o.agents(); } catch { agents = []; } if (dead) return; const last = o.store.get('lastAgent', null); agent = agents.includes(agent) ? agent : agents.includes(last) ? last : agents[0] || null; if (!agents.length) say(NO_AGENT); else if (notice.querySelector('.get-one')) say(''); if (team) { team = team.filter((a) => agents.includes(a)); if (!team.length) team = null; } else if (!o.after && !addressee(line.value) && o.store.get('askedTogether', false) === true && agents.length) team = [...agents]; if (team && plan) look(); whom(); }
+  const back = comingBack(() => { if (agents && !agents.length) find(); });
   /** One of them; or together, where they divide it and question one another. Then a name takes one in or leaves it out. */
   const pickWho = (id) => { if (team) { const next = team.includes(id) ? team.filter((x) => x !== id) : agents.filter((x) => x === id || team.includes(x)); if (next.length) { team = next; look(); } } else agent = id; if (addressee(line.value)) { line.value = withoutHandle(line.value); grow(); } whom(); who.querySelector(`[data-agent=${id}]`).focus({ preventScroll: true }); };
   function joined() { team = team ? null : [...agents]; if (addressee(line.value)) { line.value = withoutHandle(line.value); grow(); } whom(); if (team) look(); who.querySelector('.thr-together').focus({ preventScroll: true }); }
@@ -59,7 +61,7 @@ export function makeAsking(o) {
     who.replaceChildren(...(agents || []).map((a) => { const on = team ? team.includes(a) : a === agent; return h('button', { type: 'button', role: team ? 'checkbox' : 'radio', class: 'mk-name', 'data-agent': a, 'aria-checked': String(on), tabindex: team || on ? '0' : '-1', onclick: () => pickWho(a) }, o.agentName(a).replace(/ Code$/, '')); }), agents?.length ? h('button', { type: 'button', role: 'switch', class: 'thr-together', 'aria-checked': String(!!team), onclick: joined }, 'Together') : '', calls ? h('span', { class: 'thr-calls' }, `at most ${calls} calls`) : '');
     if (at) who.querySelector(at === 'together' ? '.thr-together' : `[data-agent=${at}]`)?.focus({ preventScroll: true }); el.dataset.agent = (team ? team[0] : agent) || '';
   }
-  line.addEventListener('input', () => { grow(); const named = addressee(line.value); if (named && agents?.includes(named) && (team || named !== agent)) { agent = named; team = null; whom(); } say(named && agents && !agents.includes(named) ? o.agentName(named) + ' is not installed on this computer.' : ''); });
+  line.addEventListener('input', () => { grow(); const named = addressee(line.value); if (named && agents?.includes(named) && (team || named !== agent)) { agent = named; team = null; whom(); } say(named && agents && !agents.includes(named) ? o.agentName(named) + ' is not installed on this computer.' : agents && !agents.length ? NO_AGENT : ''); });
   async function send() {
     const ask = withoutHandle(line.value); if (!ask) return line.focus(); if (busy) return; const named = addressee(line.value); if (!agent && !team || !agents) { await find(); if (!agent) return; if (agents.includes(named)) agent = named; } if (named && !agents.includes(named)) return;
     busy = go.disabled = line.readOnly = true; say(''); let wrote = false; const on = () => { wrote = true; }; o.back(); addEventListener('keydown', on, true);      // you write on at once: no letter falls into a line that has gone
@@ -70,5 +72,5 @@ export function makeAsking(o) {
   });
   before.append(...(o.before || []).slice(0, 4).map((r) => h('button', { type: 'button', 'data-agent': r.agent, onclick: () => o.open(r.id) }, r.ask)));
   if (o.words) line.value = o.words; look({ guess: !o.after && !o.words }); find();
-  return { el, name: () => name.textContent, about: () => about, plan: () => plan, focus() { if (unsent && !line.value) line.value = unsent; line.focus({ preventScroll: true }); line.setSelectionRange(line.value.length, line.value.length); grow(); }, redraw: draw, get typed() { return !!line.value.trim(); }, destroy() { dead = true; unsent = line.value; el.remove(); }, sent() { line.value = ''; unsent = ''; } };
+  return { el, name: () => name.textContent, about: () => about, plan: () => plan, focus() { if (unsent && !line.value) line.value = unsent; line.focus({ preventScroll: true }); line.setSelectionRange(line.value.length, line.value.length); grow(); }, redraw: draw, get typed() { return !!line.value.trim(); }, get busy() { return busy; }, destroy() { dead = true; back(); unsent = line.value; el.remove(); }, sent() { line.value = ''; unsent = ''; } };
 }

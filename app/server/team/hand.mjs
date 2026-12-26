@@ -38,7 +38,7 @@ export const formFor = (nonce) => [
 @@${nonce} why
 <what is wrong, in at most twenty words>
 @@${nonce} say
-<to the writer, in at most three sentences: what you did>
+<to the writer: what you did, in at most three short sentences. When they asked a question, the answer instead: first what it comes to, then the places that decide it, each with its chapter, in short sentences, at most 120 words. That you changed nothing goes without saying>
 @@${nonce} end`,
 ].join('\n\n');
 

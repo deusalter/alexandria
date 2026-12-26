@@ -80,9 +80,9 @@ export function makeAsked(room) {
     it.item = { id: r.id, el: it.el, kind: 'agent', agent: r.agent, fold: false, rise: room.sides().P.rise(it.el, () => under(r.id)) }; it.el.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); room.view().focus(); } }); new ResizeObserver(() => { if (!it.fits && it.body.offsetHeight) soon(); }).observe(it.body); return it;
   }
   const called = (r) => calledBy(r, room.title), standsAt = (r) => stands(r) ?? room.view().state.selection.main.head;
-  /** Where several stand at one place, one of them is open: what you are asking for, or else what you opened, the change you are at, what came first. The others are a line each under it. */
+  /** Where several stand at one place, one of them is open: what you are asking for, or else what you opened, the change you are at, what is about this place before what only came along to it, what came first. The others are a line each under it. */
   function lines(want, cur) {
-    const by = new Map(), at = asking?.item ? [['asking', asking.item.from]] : [], first = (r) => (r.id === whole ? 0 : cur?.startsWith(r.id + '/') ? 1 : r.id === top ? 2 : r.state === 'done' ? 3 : r.state === 'running' ? 4 : 5); if (room.narrow()) return by;
+    const by = new Map(), at = asking?.item ? [['asking', asking.item.from]] : [], first = (r) => (r.id === whole ? 0 : cur?.startsWith(r.id + '/') ? 1 : r.id === top ? 2 : (r.state === 'done' ? 3 : r.state === 'running' ? 4 : 5) + (placeOf(r) === null ? 3 : 0)); if (room.narrow()) return by;
     for (const r of want.toSorted((a, b) => first(a) - first(b) || (a.id < b.id ? -1 : 1))) { const from = standsAt(r), over = at.find(([, x]) => Math.abs(x - from) < NEAR); if (over) by.set(r.id, [...over, by.size + 1]); else at.push([r.id, from]); } return by;
   }
   /** What stands under it: the lines of the others, and what of all of them waits for your word beside the same place. */

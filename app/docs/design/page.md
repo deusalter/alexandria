@@ -11,12 +11,14 @@ Both places are the same page. A leaf with one column of text, your words in the
 - The text is the person's own size, 17 to 24 (20 to begin with), evened between faces. Leading 1.56, adjustable from 1.45 to 1.8.
 - The measure is counted in characters of the face on the page: 66 to begin with, adjustable from 56 to 72.
 - Lines are justified and broken at syllables, or left ragged: a choice in *Type*. Chromium does not break words by itself, so `ui/reader/hyphenate.js` does. Names, and the last word of a paragraph, are never broken.
-- The first line of an opening is in small capitals drawn as such. A theme whose text face has none names a companion in `--f-sc`. A long first paragraph also takes a large first letter.
+- The first words of an opening, five at most, are in small capitals drawn as such, or those the book itself has in capitals. They end where its first sentence or a part of it ends. A theme whose text face has none names a companion in `--f-sc`. A long first paragraph also takes a large first letter.
 - Paragraphs are indented, not spaced. After a heading, a break or a picture there is no indent.
 - Verse stands in from the edge by half of what its lines leave free; a line too long for the page turns over with a hanging indent.
 - Figures in text are old style. Figures in tables, folios and marks are lining.
-- A chapter opening is five lines down (three when pages turn): the number if the book prints one, the name, two lines of rest, the text. It takes whole lines, so facing pages share their baselines.
-- This is the one place a name stands alone on a page, so it is set larger than `frame.md` sets the thing in hand: `--t-7` up to 26 characters, three quarters of that up to 60, `--t-6` beyond. The longest name in *Moby-Dick* (87 characters) then takes three lines, and the text still begins on the first screen at 1280×800.
+- Where a book or a chapter begins, the page is an event: the theme draws an ornament above the name, or behind it, and a large first letter, in its own manner. From the end of the first paragraph on there is nothing but text.
+- The name is as large as the measure carries it. A short one fills most of the line; a longer one goes down in steps and takes two to four lines; one in capitals is smaller. The number, if the book prints one, stands small above it.
+- The first page of a book also says whose it is and what it is called, unless the book says so there itself. A picture or a first letter that the book brings wins: the theme then draws none.
+- The drawing is not text. It is not copied, searched or read aloud, it stands still, and no word moves when it comes. Facing pages end on the same line.
 - A block quotation stands in from both edges, a shade smaller, with half a line around it, its source below at the right.
 - A picture is as wide as it was made, never wider than the column nor taller than the page, centred, with its caption below in italics. It is never cut by a turned page: it moves to the next one whole.
 
@@ -35,7 +37,7 @@ A theme draws at the window's edges. It says how much it needs there with `--rai
 
 ## The Reader
 
-**Moving.** Scrolled or turned, as the person likes; the place is kept to the word when that, the size, the theme or the window changes. Turned at 1920 it opens two pages. Chapters follow on without a stop. `Space`, `PageDown` and the arrows move; `[` and `]` go a chapter back and on.
+**Moving.** Scrolled or turned, as the person likes; the place is kept to the word when that, the size, the theme or the window changes. Turned at 1920 it opens two pages. Chapters follow on without a stop. A book you have read to its end opens at its beginning, with the way back to where you were; until you have read on there, it stays a book you have read. `Space`, `PageDown` and the arrows move; `[` and `]` go a chapter back and on.
 
 **The foot.** *Contents*, *Search*, the place, *Bookmark*, *Type*. The four words grow faint while you read, never gone, and come back when you move the pointer, press Tab, or stop at a chapter's end. While you write they do leave. The place stays: how far through the book, or which page of the chapter. Along the very edge runs the line of the book: chapters as gaps in it, bookmarks as notches. Pointing at it names the chapter, pressing goes there.
 
@@ -49,7 +51,7 @@ A theme draws at the window's edges. It says how much it needs there with `--rai
 
 By keyboard `J` and `K` choose the next sentence and the one before, from the first that begins on the page. It is an ordinary selection with the pointer's faint wash and a line in the margin beside it, as one draws with a pencil; no words stand over it. `Shift` with the arrows makes it longer or shorter, and `Esc` or the pointer lets go. A sentence that is not on the page is brought there, also from the next chapter. `M` marks it and takes the mark away again, and the sentence stays chosen; with nothing chosen it chooses first. The sentence is said aloud to a screen reader, and whether it is marked.
 
-**A word looked up** (`W`). Over a selected word or short phrase, *Look up* stands with the four words. The answer opens where *Contents* does: the word, what each dictionary of its passage's language says, each signed with the dictionary's name, a long entry folded to its beginning, and *Elsewhere*, the other places the word stands in your books and notes. Pressing one goes there with the usual way back; *All places* lists every one. `W` with nothing selected opens a line to type a word in. A language with no dictionary says so and names the folder one goes in.
+**A word looked up** (`W`). Over a selected word or short phrase, *Look up* stands with the four words. The answer opens where *Contents* does: the word, what each dictionary of its passage's language says, each signed with the dictionary's name, a long entry folded to its beginning, and *Elsewhere*, the other places the word stands in your books and notes. A name (this book writes it with a capital inside its sentences, and is not in German, where every noun has one) shows *So far* before that: where you met it first, where last, and between them the two passages that say most plainly who it is, with *All* of them one press away; or *First met here*, or *Not met yet*. It goes up to where you have read, and nothing of what comes later in the book is told. Pressing one is a glance back: your place in the book stays where you were reading, with the way back in sight. For a name nothing is said of a dictionary that does not have it; *All places* lists every one. `W` with nothing selected opens a line to type a word in. A language with no dictionary says so and names the folder one goes in.
 
 **Bookmarks** (`B`) hang as a ribbon from the head of the page. They are kept in the archive's `state.json` as `bookmarks.<work-id>`: `[{ textId, block, at, quote, frac, date }]`, where `at` is a place in the block's text and `quote` the words there. They are not notes, so they are not in `notes/` and no agent reads them. The place in each book is kept beside them as `place.<work-id>`.
 

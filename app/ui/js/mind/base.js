@@ -5,17 +5,33 @@ import { ask, toNote } from './folders.js';
 import { inline } from './markdown.js';
 
 const PICTURE = /\.(png|jpe?g|gif|webp|avif|svg|bmp)$/i,
-  MANY = 100,
-  NAMES = { name: 'Name', basename: 'Name', path: 'Path', folder: 'Folder', ext: 'Kind', size: 'Size', mtime: 'Changed', ctime: 'Made', tags: 'Tags', links: 'Links', backlinks: 'Linked from', embeds: 'Shows', aliases: 'Also called' };
+  dayAs = d => new Date(d.ms).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', ...(d.time ? { hour: '2-digit', minute: '2-digit' } : {}) });
+export const MANY = 100,
+  NAMES = { name: 'Name', basename: 'Name', path: 'Path', folder: 'Folder', ext: 'Kind', size: 'Size', mtime: 'Changed', ctime: 'Made', tags: 'Tags', links: 'Links', backlinks: 'Linked from', embeds: 'Shows', aliases: 'Also called', link: 'Name', inlinks: 'Linked from', outlinks: 'Links', mday: 'Changed', cday: 'Made', day: 'Day', etags: 'Tags', tasks: 'To do' };
 
-const cannot = what => h('p', { class: 'md-embed-lost' }, 'This cannot be worked out here: ', h('code', null, what));
-const dayAs = d => new Date(d.ms).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', ...(d.time ? { hour: '2-digit', minute: '2-digit' } : {}) });
+export const cannot = what => h('p', { class: 'md-embed-lost' }, 'This cannot be worked out here: ', h('code', null, what));
+
+/** In a base a picture is shown; anything else is a link, or a base could show itself in itself without end. */
+export const plainly = around => ({ ...around, embed: (to, words) => { const [path, ...more] = to.split('|'); return PICTURE.test(path) ? around.embed(to, words) : around.link(path, [words || more.pop() || path]); } });
+/** How a value is put on the page. own: whether what stands under this name is the note itself. */
+export const showing = (rows, ctx, own = () => false) => function shown(v, id = '') {
+  if (v == null || v === '') return '';
+  if (Array.isArray(v)) return v.flatMap((x, i) => [i && !/tags$/.test(id) ? ', ' : i ? ' ' : null, shown(x, id)]);
+  if (/(^|\.)tags$/.test(id) && typeof v === 'string') return ctx.tag(v.replace(/^#/, ''));
+  if (isFile(v)) return h('a', { class: own(id) ? 'wl md-base-own' : 'wl', href: toNote(v.row.path) }, wordsOf(v));
+  if (isLink(v)) {
+    const row = rows.find(r => sameNote(r.path, v.to));
+    return row ? h('a', { class: 'wl', href: toNote(row.path) }, wordsOf(v)) : wordsOf(v);
+  }
+  if (isDay(v)) return h('span', { class: 'md-base-day' }, dayAs(v));
+  if (typeof v === 'boolean') return v ? 'Yes' : 'No';
+  return typeof v === 'string' ? inline(v, ctx) : wordsOf(v);
+};
 
 /** text: what the base says. view: the name of the one view to show, or null. self: the note it stands in.
     ctx: as in markdown.js. → an element that fills itself, and reads again with .again() */
 export function base(text, { view = null, self = null, ctx: around }) {
-  // In a base a picture is shown; anything else is a link, or a base could show itself in itself without end.
-  const ctx = { ...around, embed: (to, words) => { const [path, ...more] = to.split('|'); return PICTURE.test(path) ? around.embed(to, words) : around.link(path, [words || more.pop() || path]); } };
+  const ctx = plainly(around);
   const el = h('div', { class: 'md-base' });
   let at = 0, // the view you look at
     turn = 0;
@@ -78,19 +94,7 @@ function drawn(all, view, rows, self, ctx) {
   };
   const noteAt = to => rows.find(r => sameNote(r.path, to));
   let away = false; // a picture that is not here
-  const shown = (v, id) => {
-    if (v == null || v === '') return '';
-    if (Array.isArray(v)) return v.flatMap((x, i) => [i && !/tags$/.test(id) ? ', ' : i ? ' ' : null, shown(x, id)]);
-    if (/(^|\.)tags$/.test(id) && typeof v === 'string') return ctx.tag(v.replace(/^#/, ''));
-    if (isFile(v)) return h('a', { class: own(id) ? 'wl md-base-own' : 'wl', href: toNote(v.row.path) }, wordsOf(v));
-    if (isLink(v)) {
-      const row = noteAt(v.to);
-      return row ? h('a', { class: 'wl', href: toNote(row.path) }, wordsOf(v)) : wordsOf(v);
-    }
-    if (isDay(v)) return h('span', { class: 'md-base-day' }, dayAs(v));
-    if (typeof v === 'boolean') return v ? 'Yes' : 'No';
-    return typeof v === 'string' ? inline(v, ctx) : wordsOf(v);
-  };
+  const shown = showing(rows, ctx, own);
   const table = part => {
     const cells = part.map(r => ids.map(id => value(id, r))),
       num = ids.map((_, i) => cells.some(c => typeof c[i] === 'number') && cells.every(c => c[i] == null || c[i] === '' || typeof c[i] === 'number'));
@@ -133,7 +137,7 @@ function drawn(all, view, rows, self, ctx) {
   return out.filter(Boolean);
 }
 /** A table wider than the page moves sideways by itself, and the names stay. */
-function sideways(el, name) {
+export function sideways(el, name) {
   new ResizeObserver(() => {
     const wide = el.scrollWidth > el.clientWidth + 1;
     el.classList.toggle('wide', wide);
@@ -155,4 +159,4 @@ function stacked(el) {
   for (const x of el.children) heights.observe(x);
   return el;
 }
-const rest = (more, put) => more.length > 0 && h('button', { type: 'button', class: 'md-more', onclick: e => (put(more), e.currentTarget.remove()) }, `${more.length} more`);
+export const rest = (more, put) => more.length > 0 && h('button', { type: 'button', class: 'md-more', onclick: e => (put(more), e.currentTarget.remove()) }, `${more.length} more`);

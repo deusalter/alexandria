@@ -6,14 +6,14 @@ Created in [T3 Code](https://t3.codes).
 
 ## Run it
 
-Needs Node 22. Everything stays on this machine.
+Needs Node 22.13 or newer; on a Mac, `npm` for `npm.cmd`. Everything stays on this machine.
 
 ```
 cd app
 npm.cmd install      (first time only)
 npm.cmd run seed     ten public-domain books to start with
-npm.cmd start        then open http://127.0.0.1:4180
-npm.cmd run desktop  the same thing in its own window
+npm.cmd start        then open the address it prints after "Open"
+npm.cmd run desktop  in a window of its own, with the archive in your Documents
 ```
 
 Point it at your own folder with `npm.cmd start -- --archive <folder>`. An archive is plain files: books, notes, manuscripts and memory you can read without the app.
@@ -24,4 +24,4 @@ Point it at your own folder with `npm.cmd start -- --archive <folder>`. An archi
 
 ## The design work
 
-Eleven themes, five graphs and every earlier concept are in `design/`, frozen. `npm.cmd run serve` from this folder opens the gallery at http://localhost:4173/design/. Screenshots and recordings (about 13 GB) are kept locally and are not in the repository. Decisions, in order: `design/docs/JOURNAL.md`.
+Eleven themes, five graphs and every earlier concept are in `design/`, frozen. `npm.cmd start` from this folder opens the gallery. Screenshots and recordings (about 13 GB) are kept locally and are not in the repository. Decisions, in order: `design/docs/JOURNAL.md`.

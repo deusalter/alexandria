@@ -276,6 +276,15 @@ function normalizeAttachments(list, sourceId) {
 /**
  * Normalize an arbitrary source input object into canonical CSL-JSON + x-alexandria metadata.
  */
+/**
+ * Whether it is known which parts of a source were emptied here: `emptied` says so, and one that was never saved again
+ * has none. Of a source changed before this was written down nobody can tell.
+ */
+function knowsEmptied(source) {
+  const meta = source?.['x-alexandria'];
+  return Boolean(meta) && (Array.isArray(meta.emptied) || Boolean(meta.created && meta.created === meta.updated));
+}
+
 export function normalizeSource(input, { existingId = null, existingIds = new Set(), existing = null } = {}) {
   assertObject(input, 'Source');
 
@@ -405,6 +414,14 @@ export function normalizeSource(input, { existingId = null, existingIds = new Se
     created: prevMeta.created || inputMeta.created || now,
     updated: now,
   };
+  // What was emptied by hand stays empty: no list fills it again. What is written again is no longer among them.
+  const source = existing || { 'x-alexandria': inputMeta }, known = knowsEmptied(source), before = source['x-alexandria']?.emptied;
+  const emptied = new Set(Array.isArray(before) ? before.filter((f) => typeof f === 'string') : []);
+  for (const f of [...STRING_FIELDS, ...NAME_FIELDS, ...DATE_FIELDS]) {
+    if (out[f] !== undefined) emptied.delete(f);
+    else if (raw[f] !== undefined && !inputMeta.importedFrom) emptied.add(f);
+  }
+  if (known || (!existing && emptied.size)) meta.emptied = [...emptied].sort();
   if (workId) {
     assertSafeId(workId, 'workId');
     meta.workId = workId;
@@ -1472,6 +1489,32 @@ export async function createSource(archiveDir, input, options = {}) {
  * identity (DOI, ISBN, or full title + first author + year) rather than colliding unrelated works
  * that happen to share a generated key. Items in `batchCreatedIds` never overwrite each other.
  */
+// What tells how a source is found and printed. Your own notes on it, its keywords and its abstract are left as they are.
+const NOT_COMPLETED = new Set(['title', 'title-short', 'citation-key', 'note', 'annote', 'abstract', 'keyword', 'language', 'accessed']);
+
+const samePerson = (a, b) => {
+  const [x, y] = [a, b].map((n) => ({ all: foldText(n.literal || [n.given, n.family].filter(Boolean).join(' ')).trim(), family: foldText(n.family || '').trim(), first: foldText(n.given || '').trim()[0] }));
+  return x.all === y.all || Boolean(x.family && x.family === y.family && x.first === y.first);
+};
+
+/**
+ * What the same work says in a list that `existing` lacks. Nothing that stands there is changed, nothing comes back that
+ * was emptied here, and nobody is named a second time in another role.
+ */
+function whatIsMissing(existing, candidate) {
+  if (!knowsEmptied(existing)) return {};
+  const emptied = new Set(existing['x-alexandria'].emptied || []), people = NAME_FIELDS.flatMap((k) => existing[k] || []);
+  if (existing.type !== candidate.type || normField(existing.title) !== normField(candidate.title)) return {};
+  if (existing.author?.length && candidate.author?.length && firstAuthorKey(existing) !== firstAuthorKey(candidate)) return {};
+  const before = extractYear(existing.issued), now = extractYear(candidate.issued);
+  if (before != null && now != null && before !== now) return {};
+  const numbers = ['issue', 'number', 'collection-number'], told = new Set(numbers.map((k) => normField(existing[k])).filter(Boolean));
+  return Object.fromEntries([...STRING_FIELDS, ...NAME_FIELDS, ...DATE_FIELDS].filter((k) => !NOT_COMPLETED.has(k) && !emptied.has(k)
+    && !(NAME_FIELDS.includes(k) && candidate[k]?.some((n) => people.some((m) => samePerson(n, m))))
+    && candidate[k] != null && candidate[k].length !== 0 && (existing[k] == null || existing[k].length === 0)
+    && !(numbers.includes(k) && told.has(normField(candidate[k])))).map((k) => [k, candidate[k]]));
+}
+
 export async function importSingleSource(
   archiveDir,
   input,
@@ -1500,7 +1543,18 @@ export async function importSingleSource(
     let replacedId = null;
 
     if (matchedExisting) {
-      if (onDuplicate === 'skip') {
+      if (onDuplicate === 'complete') {
+        const more = whatIsMissing(matchedExisting, normalized);
+        if (Object.keys(more).length) {
+          const saved = normalizeSource(more, { existingId: matchedExisting.id, existing: matchedExisting });
+          await atomicWriteJson(sourceFilePath(archiveDir, saved.id), saved);
+          const newGen = bumpArchiveGeneration(archiveDir);
+          idx.update(saved, newGen); // not a new one: the same entry further down in the list is this source too
+          await syncCacheAfterWrite(archiveDir, { saved, newGen, preDirStat });
+          return { source: saved, replacedId: null, added: Object.fromEntries(Object.keys(more).map((k) => [k, saved[k]])) };
+        }
+      }
+      if (onDuplicate === 'skip' || onDuplicate === 'complete') {
         throw httpError(409, `A source matching "${matchedExisting.id}" already exists.`);
       }
       if (onDuplicate === 'overwrite') {

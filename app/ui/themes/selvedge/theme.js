@@ -17,7 +17,7 @@ const mkRnd = s => () => {
 };
 
 // Authentic 5-stop natural-dyed silk ramps (ported from 09-wildcard/silk.js)
-const DYES = {
+export const DYES = {
   lapis:   ['#10174d', '#1023a9', '#2d4fe6', '#7d93fd', '#d4e2ff'],
   violet:  ['#2b0c43', '#5f1893', '#9a4dea', '#c395fc', '#efd6ff'],
   ink:     ['#0a0a21', '#1a1940', '#282865', '#7473a7', '#bdcaff'],
@@ -58,6 +58,7 @@ const KIND_DYE = {
   'memory arts': 'scarlet', archive: 'scarlet', reference: 'scarlet', art: 'scarlet',
 };
 const kindDye = w => w.mine ? 'rose' : (KIND_DYE[w.kind] || 'lime');
+export const dyeOf = w => (w ? kindDye(w) : 'rose');   // a manuscript is yours
 
 // Consistent hank facts derived directly from corpus fields
 function hankFacts(w, refTime) {
@@ -80,6 +81,10 @@ function hankFacts(w, refTime) {
     twist: !w.mine && w.status === 'reference',
   };
 }
+
+// Among your sources a thread tells how old each one is (ages.js).
+let ages = null;
+async function aged(list) { const { hang } = await (ages ||= import('./ages.js').catch(() => (ages = null, {}))); if (list.isConnected) hang?.(list, tintRgb); }
 
 /** How wide a ticket has to be for a title on one line or two. */
 function ticket(name, px, room, measure) {
@@ -260,10 +265,23 @@ function buildKnotGlyph(status, hero) {
   return svg;
 }
 
+// The two books of a discovery are sewn together in the list of them (seam.js).
+let seams = null;
+async function pairs(list) { const { sew } = await (seams ||= import('./seam.js').catch(() => (seams = null, {}))); if (list.isConnected) sew?.(list, tintRgb, kindDye); }
+
 let edges = null;
 async function edge(main) {
   const leaf = main.querySelector('.nt-leaf'), arg = kit.state.route?.arg; if (!leaf) return;
   const { band, weave } = await (edges ||= import('./band.js').catch(() => (edges = null, {}))); if (band && leaf.isConnected) for (const light of ['day', 'night']) leaf.style.setProperty('--sv-' + light, band(tintRgb, weave(arg), light === 'night')); // both: the light can change while the sheet stays
+}
+
+// The contents of a book or a draft hang beside their cloth (cloth.js), fetched when they are first opened.
+let cloths = null, looked = null;
+const LISTED = '.page-panel[aria-label=Contents]:not([hidden])';
+function contents(main) {
+  const open = async () => { const panel = kit.state.theme === 'selvedge' && main.querySelector(LISTED); if (!panel) return; const { hang } = await (cloths ||= import('./cloth.js').catch(() => (cloths = null, {}))); if (panel.isConnected && !panel.hidden) hang?.(panel, tintRgb, kindDye); };
+  if (looked !== main) { looked = main; new MutationObserver(open).observe(main, { subtree: true, attributes: true, attributeFilter: ['hidden'] }); }
+  open();
 }
 
 kit.registerTheme({
@@ -289,10 +307,13 @@ kit.registerTheme({
   slots: {
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing(tintRgb))),
     month: kit.later(() => import('./month.js').then((m) => m.month(tintRgb))),
+    day: kit.later(() => Promise.all([import('./number.js'), document.fonts.load('100px "Jacquard 24"', '0123456789')]).then(([m]) => m.day(tintRgb))),
+    opening: kit.later(() => import('./opening.js').then(m => m.opening)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
+    here: kit.later(() => import('./strand.js').then((m) => m.here)),
     // Every book is a hank of dyed silk on a rod, thicker for a longer book, with a ticket for its title.
     shelf(el, ctx) {
-      const { h } = kit, now = Date.now(), rod = 12;
+      const { h } = kit, now = Date.now(), rod = 12; if (ctx.plate) el.dataset.svDye = kindDye(ctx.all[0]);
       kit.grid(el, ctx, {
         spine: { font: '500 "Crimson Pro"' },
         least: 110, most: 380, across: 6, down: 8, head: 6, tall: w => w * 1.12 + 68,
@@ -343,7 +364,7 @@ kit.registerTheme({
       // Weft picks for your notes (right margin or inline)
       if (P.items && P.items.right && P.items.right.length) {
         P.items.right.forEach(it => {
-          if (it._y != null) addPick(it._y, 'pick-you');
+          if (it._shown) addPick(it._y, 'pick-you');
         });
       } else if (P.col) {
         const z = parseFloat(getComputedStyle(P.body).zoom) || 1;
@@ -356,7 +377,7 @@ kit.registerTheme({
       // Weft picks for agent glosses (left margin)
       if (P.items && P.items.left) {
         P.items.left.forEach(it => {
-          if (it._y != null) addPick(it._y, 'pick-' + (it.agent || 'claude'));
+          if (it._shown) addPick(it._y, 'pick-' + (it.agent || 'claude'));
         });
       }
 
@@ -394,6 +415,9 @@ kit.registerTheme({
 
     // In Notes the sheet is a cloth, and has the edge of its folder (band.js).
     if (ctx.surface === 'human-memory') edge(main);
+    if (ctx.surface === 'reader' || ctx.surface === 'studio') contents(main);
+
+    const cited = ctx.surface === 'sources' && main.querySelector('.page.sources > .pp-list'); if (cited) aged(cited);
 
     // 1. Replace flat confidence bars with multi-filament SVG catenary curves (number stays intact)
     main.querySelectorAll('.conf').forEach(conf => {
@@ -410,6 +434,8 @@ kit.registerTheme({
       bar.innerHTML = '';
       bar.append(buildCatenarySVG(c, agent, isNight));
     });
+
+    const sewn = ctx.surface === 'discovery' && main.querySelector('.ix'); if (sewn) pairs(sewn);
 
     // 3. Discoveries: greyscale-safe knot status glyphs on list rows & title
     if (ctx.surface === 'discovery') {
