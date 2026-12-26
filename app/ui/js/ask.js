@@ -377,7 +377,7 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
     again: t => ask(o, { agent: t.by, retry: t }),
     named: shutName,
     open: t => letIn(t, () => { if (open === o) ask(o, { agent: t.by, retry: t }); }),
-    openForAll: shut => letIn(shut, () => { if (open === o) o.view.submit(); }),
+    openForAll: shut => letIn(shut, () => { if (open === o) { o.view.focus(); o.view.submit(); } }), // the button goes: the keyboard is in the line, also when it is refused once more
     too: agent => ask(o, { agent, blind: true }),
     lay: t => inOneBreath('', () => lay(o, t)),
     out: () => openOut(o),
