@@ -156,7 +156,7 @@ for (const [name, text, after] of BARE) await check('a chapter with only propert
     'you type': async () => {},
     'End': async (p) => { await p.keyboard.press('End'); },
     'Backspace and Delete': async (p) => { for (const k of ['Backspace', 'Control+Backspace', 'Delete']) await p.keyboard.press(k); },
-    'a press on the line': async (p) => { await put(p, 'Nobody', 3); const r = await p.evaluate(() => { const l = [...document.querySelectorAll('.writing-page .cm-line:not(.ed-hidden)')], i = l.findIndex((x) => x.textContent.includes('The ferry')), b = l[i - 1].getBoundingClientRect(); return { x: b.x + 60, y: b.y + b.height / 2 }; }); await p.mouse.click(r.x, r.y); await settle(p); },
+    'a press on the line': async (p) => { await put(p, 'Nobody', 3); await settle(p); const r = await p.evaluate(() => { const l = [...document.querySelectorAll('.writing-page .cm-line:not(.ed-hidden)')], i = l.findIndex((x) => x.textContent.includes('The ferry')), b = l[i - 1].getBoundingClientRect(); return { x: b.x + 60, y: b.y + b.height / 2 }; }); await p.mouse.click(r.x, r.y); await settle(p); },
     'from the name with Enter': async (p) => { await put(p, 'The harbour', 11); await p.keyboard.press('Enter'); },
   };
   for (const [way, go] of Object.entries(ways)) {
