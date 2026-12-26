@@ -257,6 +257,13 @@ try {
     }).catch(() => { throw new Error('the page does not open at the passage'); });
     await type('sail locker'); await page.waitForFunction(() => /^Mongoose|sail locker/.test(document.querySelector('.fi-hit')?.innerText)); ok((await groups()).includes('Earlier days'), 'the note: ' + await groups()); await page.keyboard.press('Escape');
   });
+  await runner.check('a day is found by its date, however you write it, and by its month and year', async () => {
+    for (const [date, title, body] of [['2024-06-02', '2 June 2024', 'The gannets came back.'], ['2024-06-20', '20 June 2024', 'Fog until noon.'], ['2024-06-21', 'The long evening', 'We ate outside.']]) await post('/api/memory', { date, title, body });
+    await page.waitForFunction(() => ALEXANDRIA.memories.filter((m) => m.date?.startsWith('2024-06')).length === 3);
+    for (const words of ['2 June 2024', 'June 2, 2024', '2024-06-02', '2 June', '2 jun 2024']) { const got = await type(words); ok(/gannets/.test(got[0]) && !got.some((r) => /Fog|long evening/.test(r)), words + ': ' + got.join(' / ')); }
+    const month = (await type('June 2024')).join(' / '); ok(/gannets/.test(month) && /Fog/.test(month) && /long evening/.test(month), 'the month: ' + month); ok(/long evening/.test((await type('21 June 2024'))[0]), 'one with a name: ' + await rows());
+    const word = (await type('june')).join(' / '); ok(!/gannets|Fog/.test(word), 'a month alone is a word: ' + word);
+  });
   await runner.check('no script failed', () => ok(!pageErrors.length, pageErrors.join(' | ')));
 } finally { await browser.close(); await srv.stop(); }
 process.exit(runner.finish() ? 1 : 0);

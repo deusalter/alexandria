@@ -123,14 +123,14 @@ export function mount(host, route, ctx) {
       if (g ? g.el.says === old.says && (it.summons || g.target === it.block) : there) continue;
       change(P, it, g); moved = true;
     }
-    for (const g of come) { moved = true; flow.add(P, 'left', { el: g.el, anchor: P.blocks.get(g.target).el, block: g.target, agent: g.agent, kind: 'agent', summons: g.summons, said: g.id }); }
+    for (const g of come) { moved = true; flow.add(P, 'left', { el: g.el, anchor: P.blocks.get(g.target).el, block: g.target, quote: g.quote, agent: g.agent, kind: 'agent', summons: g.summons, said: g.id }); }
     return moved;
   }
   /** Puts g where the card stood, open if you had it open, with the keyboard if it was there; or takes the card away. */
   function change(P, it, g) {
     const old = it.el, at = old.contains(document.activeElement), open = old.querySelector('.gloss-toggle[aria-expanded=true]'), asked = it.anchor?.matches?.('.asked') && it.anchor;
     if (!g) { flow.drop(P, old); for (const m of asked ? [asked, ...(asked.rest || [])] : []) { const p = m.parentNode; m.replaceWith(...m.childNodes); p?.normalize(); } }
-    else { flow.swap(P, it, g.el); it.agent = g.agent; if (it.said && g.target && g.target !== it.block) Object.assign(it, { block: g.target, anchor: P.blocks.get(g.target).el }); if (open) g.el.querySelector('.gloss-toggle[aria-expanded]')?.click(); }
+    else { flow.swap(P, it, g.el); it.agent = g.agent; it.quote = g.quote; if (it.said && g.target && g.target !== it.block) Object.assign(it, { block: g.target, anchor: P.blocks.get(g.target).el }); if (open) g.el.querySelector('.gloss-toggle[aria-expanded]')?.click(); }
     if (at) (g?.el.querySelector('.gloss-toggle') || g?.el.querySelector('button, a') || P.col).focus({ preventScroll: true });
   }
   // A conversation you had open says all you saw. The list the archive gives may be behind it, and has no answer that was
