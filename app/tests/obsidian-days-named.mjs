@@ -92,16 +92,20 @@ try {
   });
   await check('a day whose name goes on after its date is that day, and only a link by its whole name leads there', async () => {
     for (const [name, day] of Object.entries({ '20240301 Lamp': '2024-03-01', '01.03.2024 Meeting': '2024-03-01', '1 March 2024 Lamp': '2024-03-01', 'March 1st, 2024 - Lamp': '2024-03-01', '2024_3_1 Lamp': '2024-03-01', '25-03-2024 Lamp': '2024-03-25' })) assert.equal(dayAtHead(name), day, name);
-    for (const name of ['20240301', '202403011530 Lamp', '20240231 Lamp', '03-04-2024 Lamp', '12 Years 2024 Lamp', '1.2.3 Lamp', 'Chapter 1 2024 Lamp']) assert.equal(dayAtHead(name), null, name);
+    for (const name of ['20240301', '202403011530 Lamp', '20240231 Lamp', '03-04-2024 Lamp', '12 Years 2024 Lamp', '12.03.2024 Tuesday', '1.2.3 Lamp', 'Chapter 1 2024 Lamp']) assert.equal(dayAtHead(name), null, name);
     const vault2 = path.join(tmp, 'vault-2'), third = path.join(tmp, 'third');
     fs.mkdirSync(path.join(vault2, 'Journal'), { recursive: true });
     fs.mkdirSync(third);
     for (const name of ['2024-02-27', '2024-02-28', '2024-02-29', '20240301 Lamp', '02.03.2024 Meeting']) fs.writeFileSync(path.join(vault2, 'Journal', name + '.md'), 'Rain.\n');
-    fs.writeFileSync(path.join(vault2, 'Home.md'), '[[20240301 Lamp]] [[02.03.2024 Meeting]] [[20240301 Boat]]\n');
+    fs.writeFileSync(path.join(vault2, 'Home.md'), '[[20240301 Lamp]] [[02.03.2024 Meeting]] [[20240301 Boat]] [[20240301 Lam]]\n');
+    fs.writeFileSync(path.join(vault2, 'Journal', '03.04.2018 Lamp.md'), '---\ndate: 2018-03-04\n---\nWind.\n');
     const report = await importObsidianVault(third, { vaultPath: vault2, folders: [{ path: 'Journal', action: 'daybook' }, { path: '', action: 'notes' }] });
     const days = fs.readdirSync(path.join(third, 'memory', 'yours')).map((source) => ({ source, date: source.slice(0, 10) }));
-    assert.deepEqual(days.map((d) => d.date).sort(), ['2024-02-27', '2024-02-28', '2024-02-29', '2024-03-01', '2024-03-02']);
-    assert.deepEqual([report.unresolved.map((x) => x.link), dayCalled('20240301 Lamp', days)?.date, dayCalled('20240301 Boat', days)], [['[[20240301 Boat]]'], '2024-03-01', null]);
+    assert.deepEqual(days.map((d) => d.date).sort(), ['2018-03-04', '2024-02-27', '2024-02-28', '2024-02-29', '2024-03-01', '2024-03-02']);
+    assert.deepEqual([report.unresolved.map((x) => x.link), dayCalled('20240301 Lamp', days)?.date, dayCalled('20240301 Boat', days)], [['[[20240301 Boat]]', '[[20240301 Lam]]'], '2024-03-01', null]);
+    const two = [{ date: '2024-03-02', source: '2024-03-02-20240302.md' }, { date: '2024-03-02', source: '2024-03-02-20240302-2.md' }];
+    assert.deepEqual([dayCalled('20240302 Лампа', two), dayCalled('20240302', two)?.source], [null, two[0].source], 'names whose letters the file does not have');
+    assert.equal(dayCalled('12.03.2024 Tuesday', [{ date: '2024-03-12', source: '2024-03-12-20240312.md' }])?.date, '2024-03-12');
     await closeNoteIndex(third);
     await closeArchiveIndex(third);
   });

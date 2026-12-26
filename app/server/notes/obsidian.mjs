@@ -1391,13 +1391,14 @@ export async function importObsidianVault(
 
             // Determine date: the day its name means -> front matter date -> mtime
             const nameDateMatch = ANY_DATE_IN_NAME_RE.exec(file.stem);
-            const nameDate = file.day || (nameDateMatch && isValidIsoDate(nameDateMatch[1]) ? nameDateMatch[1] : dayAtHead(file.stem));
+            const nameDate = file.day || (nameDateMatch && isValidIsoDate(nameDateMatch[1]) ? nameDateMatch[1] : null);
             const fmDate = parsed
               ? parseIsoDateCandidate(parsed.frontMatter?.data?.date ?? parsed.frontMatter?.data?.created)
               : null;
-            const entryDate = nameDate || fmDate || (lacksProperties && cls.prev.dateFromFile) || mtimeToIsoDate(file.mtimeMs);
+            const headDate = nameDate || fmDate ? null : dayAtHead(file.stem); // 01.03.2024 Meeting; a date you wrote in it says more
+            const entryDate = nameDate || fmDate || headDate || (lacksProperties && cls.prev.dateFromFile) || mtimeToIsoDate(file.mtimeMs);
             // Kept in the import's record, so nothing later takes the file's time for a date you wrote.
-            const dateFromFile = nameDate || fmDate ? null : entryDate;
+            const dateFromFile = nameDate || fmDate || headDate ? null : entryDate;
 
             // Determine title & verbatim body
             const cleanedStem = file.stem.replace(/^\d{4}-\d{2}-\d{2}[\s._-]*/, '').trim();

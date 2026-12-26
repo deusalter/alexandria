@@ -63,6 +63,7 @@ export function daysNamed(path, monthFirst = null) {
 
 /** The day a name begins with when more follows it, 20260301 Lamp or 1 March 2026 Lamp, or null: also where nothing says which number is the month. */
 export function dayAtHead(name) {
+  if (daysNamed(name).length) return null; // 12.03.2024 Tuesday is a date and nothing else
   const head = /^(?:(?:19|20)\d{6}|\d{4}([-_. ])\d\d?\1\d\d?|\d\d?([-_. ])\d\d?\2\d{4}|\d\d?(?:st|nd|rd|th|er|\.)? \p{L}[\p{L}\p{M}]*\.? \d{4}|\p{L}[\p{L}\p{M}]*\.? \d\d?(?:st|nd|rd|th)?,? \d{4})(?=[\s_,:–—-]+\S)/iu.exec(name.trim().normalize('NFC')), days = head ? daysNamed(head[0]) : [];
   return days.length === 1 ? days[0] : null;
 }
@@ -73,7 +74,8 @@ export function dayCalled(target, days) {
   const more = dayAtHead(target.split('/').at(-1)), dates = more ? [more] : daysNamed(target), either = [...dates, ...daysNamed(target, true), ...daysNamed(target, false)]; // 03.04.2026 may have been the fourth of March
   if (!dates.length) return null;
   const name = slug(target.split('/').at(-1)), of = days.filter(d => either.includes(d.date));
-  return of.find(d => String(d.source || '').toLowerCase().startsWith(`${d.date}-${name}`)) || (!more && dates.length === 1 && of.find(d => d.date === dates[0])) || null;
+  if (more) return /[a-z]/.test(name) ? of.find(d => new RegExp(`^${d.date}-${name}(?:-\\d+)?(?:\\.md)?$`).test(String(d.source || '').toLowerCase())) || null : null; // only by its whole name
+  return of.find(d => String(d.source || '').toLowerCase().startsWith(`${d.date}-${name}`)) || (dates.length === 1 && of.find(d => d.date === dates[0])) || null;
 }
 
 /** What a format of Obsidian's daily notes (YYYY/MM-MMMM/YYYY-MM-DD) says of the paths made with it: path -> day, or null. */
