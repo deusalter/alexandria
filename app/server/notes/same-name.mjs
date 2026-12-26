@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { safeResolve } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
-import { looseRef, sameName } from '../../ui/js/same-name.js';
+import { looseRef, sameName } from '../../ui/js/match.js';
 
 export { looseRef, sameName };
 

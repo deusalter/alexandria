@@ -2,11 +2,11 @@
 import { A, agentName, api, date, isChapter, known as knownOf } from '../archive.js';
 import { on, pressing } from '../bus.js';
 import { h } from '../dom.js';
+import { looseRef, sameName } from '../match.js';
 import { calledOf } from '../mind/dates.js';
 import { forget } from '../mind/folders.js';
 import { choice, markChoice, pick, roam, toast, unread } from '../pieces.js';
 import { hrefFor } from '../router.js';
-import { looseRef, sameName } from '../same-name.js';
 import * as looks from '../discoveries-yes.js';
 import { asks, says, setWhileWriting, whileWriting } from '../while-writing.js';
 import { DOT, about, isIts, ITS_OWN, names, steps, together, visits, yoursIn } from './agents-visits.js';
