@@ -20,7 +20,7 @@ const LARGE_SAMPLE_PER_WORK = 5;
 const LARGE_MAX_TERMS_PER_CHAPTER = 50;
 const MAX_NOTE_TERM_DOCS = 800;
 const MAX_LINKS_PER_NOTE_TERM = 3;
-const GRAPH_CACHE_VERSION = 10;
+const GRAPH_CACHE_VERSION = 11;
 const MAX_LINKS_LIMIT = 100;
 const DEFAULT_LINKS_LIMIT = 50;
 const GRAPH_OPENING_CHARS = 400;
@@ -610,14 +610,15 @@ function writeCachedJson(idx, cacheKey, revision, value) {
 
 function loadLinkedNotesForGraph(idx) {
   let noteRows = [];
-  let linkRows = [];
+  let links = { sources: '[]', targets: '[]' };
   try {
     noteRows = idx.db
-      .prepare('SELECT id, rel_path, folder, title, created, updated, mtime_ms FROM linked_notes ORDER BY rel_path ASC')
+      .prepare('SELECT id, rel_path, folder, title, created, updated, mtime_ms, size FROM linked_notes ORDER BY rel_path ASC')
       .all();
-    linkRows = idx.db
-      .prepare("SELECT src_id, target_id, line, alias, kind FROM note_links WHERE status = 'resolved' AND target_id IS NOT NULL")
-      .all();
+    // As two lists in one row: a row for every link takes twice as long to read.
+    links = idx.db
+      .prepare("SELECT json_group_array(src_id) AS sources, json_group_array(target_id) AS targets FROM note_links WHERE status = 'resolved' AND target_id IS NOT NULL")
+      .get();
   } catch {
     return { linkedNotes: [], noteLinks: [] };
   }
@@ -629,15 +630,24 @@ function loadLinkedNotesForGraph(idx) {
     created: r.created || '',
     updated: r.updated || '',
     mtimeMs: Number(r.mtime_ms) || 0,
+    size: Number(r.size) || 0,
   }));
-  const noteLinks = linkRows.map((r) => ({
-    srcId: r.src_id,
-    targetId: r.target_id,
-    line: Number(r.line) || 1,
-    alias: r.alias || null,
-    kind: r.kind || 'wikilink',
-  }));
+  const targets = JSON.parse(links.targets);
+  const noteLinks = JSON.parse(links.sources).map((srcId, i) => ({ srcId, targetId: targets[i] }));
   return { linkedNotes, noteLinks };
+}
+
+const keyOf = (parts) => {
+  const hash = crypto.createHash('sha1');
+  for (const part of parts) hash.update(`${String(part).length} ${part}\n`);
+  return hash.digest('hex');
+};
+
+/** What the ties between books are worked out from, in a word: the books, their chapters, and the words kept of these. */
+function keyOfBooks(idx, works, texts, termSync) {
+  if (!termSync.canPersist) return null; // then the words are in no table, and nobody can say whether they are the same
+  const terms = idx.db.prepare("SELECT json_group_array(text_id || ' ' || mtime_ms || ' ' || size) AS list FROM (SELECT * FROM graph_terms ORDER BY rowid)").get().list;
+  return keyOf([works.map((w) => w.id).join('\n'), texts.map((t) => `${t.id} ${t.workId}`).join('\n'), terms]);
 }
 
 function rankLinkedNotesForGraph(linkedNotes, noteLinks) {
@@ -669,10 +679,43 @@ function rankLinkedNotesForGraph(linkedNotes, noteLinks) {
  * Reads at most `MAX_NOTE_TERM_DOCS` top notes (most-linked, most-recent) via the unique `ref_key` index
  * so even 500 books + 5,000 notes stays well under 2 seconds on a cold first build.
  */
-async function computeNoteTermLinks(idx, linkedNotes, noteLinks, texts, manuscripts, termSync) {
-  if (!linkedNotes.length) return [];
+async function computeNoteTermLinks(idx, linkedNotes, noteLinks, texts, manuscripts, termSync, booksKey, was) {
+  const drafts = [];
+  for (const ms of manuscripts || []) {
+    for (const ch of ms.chapters || []) {
+      if (!ch || !ch.id) continue;
+      const body = typeof ch.rawText === 'string'
+        ? ch.rawText
+        : (Array.isArray(ch.text) ? ch.text.join('\n\n') : (Array.isArray(ch.opening) ? ch.opening.join('\n\n') : ''));
+      if (body) drafts.push([ch.id, body]);
+    }
+  }
+  const tiesKey = booksKey && keyOf([booksKey, ...drafts.flat()]);
+  if (!linkedNotes.length) return { noteTermLinks: [], tiesKey, noteStates: {} };
   const rankedNotes = rankLinkedNotesForGraph(linkedNotes, noteLinks);
   const sampleNotes = rankedNotes.slice(0, MAX_NOTE_TERM_DOCS);
+
+  // A note that is as it was is tied to the same chapters as before, as long as they are as they were. One you have
+  // just written in is the only one looked at again.
+  const same = tiesKey && was?.tiesKey === tiesKey && was.noteStates ? was : null;
+  const stateOfNote = (n) => `${n.mtimeMs} ${n.size}`;
+  const noteStates = Object.fromEntries(sampleNotes.map((n) => [n.id, stateOfNote(n)]));
+  const before = new Map();
+  if (same) {
+    for (const l of same.noteTermLinks || []) {
+      const list = before.get(l.noteId);
+      if (list) list.push(l);
+      else before.set(l.noteId, [l]);
+    }
+  }
+  const tied = new Map(); // note -> its ties
+  const toRead = [];
+  for (const n of sampleNotes) {
+    if (same && Object.hasOwn(same.noteStates, n.id) && same.noteStates[n.id] === stateOfNote(n)) tied.set(n.id, before.get(n.id) || []);
+    else toRead.push(n);
+  }
+  const all = () => ({ noteTermLinks: sampleNotes.flatMap((n) => tied.get(n.id) || []), tiesKey, noteStates });
+  if (toRead.length === 0) return all();
 
   // 1. Build target rare-term inverted index over sampled book chapters + manuscript chapters
   const targetIds = [];
@@ -698,22 +741,15 @@ async function computeNoteTermLinks(idx, linkedNotes, noteLinks, texts, manuscri
     }
   }
 
-  for (const ms of manuscripts || []) {
-    for (const ch of ms.chapters || []) {
-      if (!ch || !ch.id) continue;
-      const body = typeof ch.rawText === 'string'
-        ? ch.rawText
-        : (Array.isArray(ch.text) ? ch.text.join('\n\n') : (Array.isArray(ch.opening) ? ch.opening.join('\n\n') : ''));
-      if (!body) continue;
-      const terms = extractTermsFromPlainText(body, 40);
-      if (terms.length > 0) {
-        targetIds.push(ch.id);
-        targetTerms.push(terms);
-      }
+  for (const [id, body] of drafts) {
+    const terms = extractTermsFromPlainText(body, 40);
+    if (terms.length > 0) {
+      targetIds.push(id);
+      targetTerms.push(terms);
     }
   }
 
-  if (targetIds.length === 0) return [];
+  if (targetIds.length === 0) return all();
 
   const T = targetIds.length;
   const df = new Map();
@@ -758,10 +794,9 @@ async function computeNoteTermLinks(idx, linkedNotes, noteLinks, texts, manuscri
   }
 
   // 2. Fetch note bodies in chunks via unique `ref_key` index and match against rare target terms
-  const out = [];
   const CHUNK = 200;
-  for (let i = 0; i < sampleNotes.length; i += CHUNK) {
-    const slice = sampleNotes.slice(i, i + CHUNK);
+  for (let i = 0; i < toRead.length; i += CHUNK) {
+    const slice = toRead.slice(i, i + CHUNK);
     const refKeys = slice.map((n) => `note-doc:${n.relPath}`);
     const ph = refKeys.map(() => '?').join(',');
     const rows = idx.db
@@ -814,6 +849,8 @@ async function computeNoteTermLinks(idx, linkedNotes, noteLinks, texts, manuscri
         cands.push(acc);
       }
       cands.sort((a, b) => b.dot - a.dot || a.ti - b.ti);
+      const out = [];
+      tied.set(n.id, out);
       for (let ci = 0; ci < cands.length && ci < MAX_LINKS_PER_NOTE_TERM; ci++) {
         const c = cands[ci];
         const shown = c.words.slice(0, 5).map((x) => x[0]);
@@ -830,7 +867,7 @@ async function computeNoteTermLinks(idx, linkedNotes, noteLinks, texts, manuscri
     await yieldEventLoop();
   }
 
-  return out;
+  return all();
 }
 
 function loadGraphArchiveInputs(idx, discoveries) {
@@ -1032,20 +1069,29 @@ export async function getCachedGraph(archiveDir, { seed = 1, group = null, notes
       } else {
         const termSync = await syncGraphTerms(idx);
         isLarge = Boolean(termSync.isLarge);
-        rel = computeRelationsFromDb(idx, corpus.works, corpus.texts, termSync);
-        noteTermLinks = await computeNoteTermLinks(
+        // Most changes are in a note or in a draft: what the books have in common is as it was then.
+        const booksKey = keyOfBooks(idx, corpus.works, corpus.texts, termSync);
+        const was = booksKey && readCachedJson(idx, 'relations');
+        rel = was && was.booksKey === booksKey
+          ? { links: was.links, workKeywords: new Map(Object.entries(was.workKeywords)) }
+          : computeRelationsFromDb(idx, corpus.works, corpus.texts, termSync);
+        const ties = await computeNoteTermLinks(
           idx,
           noteData.linkedNotes,
           noteData.noteLinks,
           corpus.texts,
           corpus.manuscripts,
-          termSync
+          termSync,
+          booksKey,
+          was
         );
+        noteTermLinks = ties.noteTermLinks;
         cachedRelations = {
           links: rel.links,
           workKeywords: Object.fromEntries(rel.workKeywords),
-          noteTermLinks,
+          ...ties,
           isLarge,
+          booksKey,
         };
       }
       defaultGraph = buildRealGraph(corpus, {
@@ -1396,8 +1442,23 @@ export async function loadGraphNodeTexts(archiveDir, graph) {
 
     // Read marked chapters asynchronously in bounded batches and retain ONLY the marked
     // blocks/footnotes so peak memory never holds thousands of full chapter JSONs at once.
+    // A chapter whose file is as it was, with the same marks, is not read again.
     const pickedByText = new Map();
-    const markedTextIds = [...blockNodesByText.keys()].filter((tid) => metaById.has(tid));
+    const stateOfFile = idx.db.prepare("SELECT mtime_ms || ' ' || size AS state FROM files WHERE rel_path = ?");
+    const wantedOf = (tid) => {
+      const r = metaById.get(tid), file = r && stateOfFile.get(`books/${r.dir_name}/text/${r.file_name}`);
+      return file ? `${r.dir_name}/${r.file_name} ${file.state} ${[...blockNodesByText.get(tid)].sort().join(' ')}` : null;
+    };
+    const before = readCachedJson(idx, 'graph_node_marked') || {};
+    const wantedNow = new Map();
+    const markedTextIds = [];
+    for (const tid of blockNodesByText.keys()) {
+      if (!metaById.has(tid)) continue;
+      const wanted = wantedOf(tid);
+      wantedNow.set(tid, wanted);
+      if (wanted && Object.hasOwn(before, tid) && before[tid].wanted === wanted) pickedByText.set(tid, before[tid].item);
+      else markedTextIds.push(tid);
+    }
     const MARKED_BATCH = 32;
     for (let i = 0; i < markedTextIds.length; i += MARKED_BATCH) {
       const slice = markedTextIds.slice(i, i + MARKED_BATCH);
@@ -1453,6 +1514,10 @@ export async function loadGraphNodeTexts(archiveDir, graph) {
         if (item) pickedByText.set(item.tid, item);
       }
       await yieldEventLoop();
+    }
+    if (markedTextIds.length > 0) {
+      const marked = [...pickedByText].filter(([tid]) => wantedNow.get(tid)).map(([tid, item]) => [tid, { wanted: wantedNow.get(tid), item }]);
+      writeCachedJson(idx, 'graph_node_marked', rev, Object.fromEntries(marked));
     }
 
     const out = [];

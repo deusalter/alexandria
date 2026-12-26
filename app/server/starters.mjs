@@ -67,6 +67,19 @@ export async function listStarters(archiveDir) {
   })).sort((a, b) => a.year - b.year);
 }
 
+/** What a book is opened at before you have it: as much of it as a tall window shows, letter for letter, from this chapter on (a poem may be over sooner than the page). What only leads elsewhere, its notes and the printed pages, is left out. */
+export function firstPage(chapters, from) {
+  const out = []; let room = 3200;
+  for (const chapter of chapters.slice(chapters.findIndex((t) => endOf(t) === from))) {
+    if (room <= 0) break; const blocks = []; out.push({ text: endOf(chapter), title: chapter.title, label: chapter.label, blocks });
+    for (const { id, n, fn, refs, page, pageLabel, pageBreaks, ...block } of chapter.blocks) { if (room <= 0) break; blocks.push(block); room -= (block.text || '').length + 40 * ((block.text || '').split('\n').length - 1); }
+  }
+  return out;
+}
+const endOf = (t) => /(?:pre-)?\d+$/.exec(t.id)[0];
+/** Those of the ten: { name: [{ text: the end of the chapter's id, title, label, blocks }, …] }. scripts/first-pages.mjs writes them. */
+export const firstPages = async () => readJsonIfExists(path.join(shelfDir(), 'first-pages.json'), {});
+
 const under = new Map(); // archive and book → the adding that is under way, so that two requests add one book
 /** Adds one. One that is there already is answered, not added again. */
 export function addStarter(archiveDir, name) {
