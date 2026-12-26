@@ -5,7 +5,7 @@ import { A, api, refresh } from '../archive.js';
 import { clock } from '../beside.js';
 import { h } from '../dom.js';
 import { daysHref, edge } from '../edge.js';
-import { iso, longDate } from '../mind/daybook.js';
+import { calledOf, iso, longDate } from '../mind/daybook.js';
 import { nothing, toast } from '../pieces.js';
 import { go, replace } from '../router.js';
 
@@ -24,7 +24,7 @@ export function named(f) {
   if (f.domain === 'note') return [stem, parts.slice(2, -1).join(' › ')];
   if (f.domain === 'memory') {
     const day = /^\d{4}-\d\d-\d\d/.exec(stem)?.[0], m = A.get(decodeURIComponent((f.openRoute || '').split('/')[1] || ''));
-    return [(m?.title !== day && m?.title) || (day ? longDate(day) : stem), ''];
+    return [calledOf(m) || (day ? longDate(day) : stem), ''];
   }
   if (f.domain === 'manuscript') {
     const draft = A.get(parts[1]), chapter = (draft?.chapters || []).find(c => c.file === parts.at(-1)); // one that is gone, or was named otherwise then, has only its file's name
@@ -47,7 +47,7 @@ async function standing(e, id, undo, began) {
   const now = await api('GET', '/api/history/restore-status').catch(() => null), last = now?.lastReport, said = e.message || '', same = ' Everything is as it was.';
   if (!now) return { says: 'Alexandria did not answer. Some pages may have come back.' };
   if (!e.status && last?.endedIn === 'new' && last.snapshotId === id && Date.parse(last.at) > began - 1000) return { done: last };
-  if (now.pendingRecovery) return { stuck: now.pendingPhase === 'committed' ? 'Finish' : 'Put everything back', says: e.status === 409 ? 'An earlier day has not finished coming back.' : halfway(last?.notPutBack) };
+  if (now.pendingRecovery) return { stuck: now.pendingPhase === 'committed' ? 'Finish' : 'Put everything back', says: e.status === 409 || now.pendingPhase === 'committed' ? 'An earlier day has not finished coming back.' : halfway(last?.notPutBack) };
   if (now.elsewhere?.length) return { says: 'Another computer is still bringing a day back. Open Alexandria there first.' };
   if (undo) return { says: `It could not be undone${/privacy choices/.test(said) ? ': what you keep from agents cannot be read' : ''}. What was there is kept as a day of its own.` };
   if (e.status === 409 && /damaged/.test(said)) return { says: 'A page of that day is damaged, so the day cannot be brought back.' + same };
