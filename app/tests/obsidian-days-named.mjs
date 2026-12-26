@@ -11,7 +11,7 @@ import { closeNoteIndex } from '../server/notes/index-db.mjs';
 import { dryRunObsidianVault } from '../server/notes/obsidian-scan.mjs';
 import { importObsidianVault } from '../server/notes/obsidian.mjs';
 import { calledOf } from '../ui/js/mind/dates.js';
-import { byFormat, daysNamed } from '../ui/js/mind/day-names.js';
+import { byFormat, dayAtHead, dayCalled, daysNamed } from '../ui/js/mind/day-names.js';
 
 let failed = 0;
 const check = async (name, fn) => {
@@ -89,6 +89,21 @@ try {
     const { dayCalled } = await import('../ui/js/mind/day-names.js'), days = fs.readdirSync(dir).map((source) => ({ source, date: source.slice(0, 10) }));
     assert.equal(dayCalled('03.04.2018', days).date, '2018-03-04');
     assert.deepEqual([leads('2024-03-01'), leads('01.03.2024'), leads('02.03.2024 Lamp')], [true, true, false]);
+  });
+  await check('a day whose name goes on after its date is that day, and only a link by its whole name leads there', async () => {
+    for (const [name, day] of Object.entries({ '20240301 Lamp': '2024-03-01', '01.03.2024 Meeting': '2024-03-01', '1 March 2024 Lamp': '2024-03-01', 'March 1st, 2024 - Lamp': '2024-03-01', '2024_3_1 Lamp': '2024-03-01', '25-03-2024 Lamp': '2024-03-25' })) assert.equal(dayAtHead(name), day, name);
+    for (const name of ['20240301', '202403011530 Lamp', '20240231 Lamp', '03-04-2024 Lamp', '12 Years 2024 Lamp', '1.2.3 Lamp', 'Chapter 1 2024 Lamp']) assert.equal(dayAtHead(name), null, name);
+    const vault2 = path.join(tmp, 'vault-2'), third = path.join(tmp, 'third');
+    fs.mkdirSync(path.join(vault2, 'Journal'), { recursive: true });
+    fs.mkdirSync(third);
+    for (const name of ['2024-02-27', '2024-02-28', '2024-02-29', '20240301 Lamp', '02.03.2024 Meeting']) fs.writeFileSync(path.join(vault2, 'Journal', name + '.md'), 'Rain.\n');
+    fs.writeFileSync(path.join(vault2, 'Home.md'), '[[20240301 Lamp]] [[02.03.2024 Meeting]] [[20240301 Boat]]\n');
+    const report = await importObsidianVault(third, { vaultPath: vault2, folders: [{ path: 'Journal', action: 'daybook' }, { path: '', action: 'notes' }] });
+    const days = fs.readdirSync(path.join(third, 'memory', 'yours')).map((source) => ({ source, date: source.slice(0, 10) }));
+    assert.deepEqual(days.map((d) => d.date).sort(), ['2024-02-27', '2024-02-28', '2024-02-29', '2024-03-01', '2024-03-02']);
+    assert.deepEqual([report.unresolved.map((x) => x.link), dayCalled('20240301 Lamp', days)?.date, dayCalled('20240301 Boat', days)], [['[[20240301 Boat]]'], '2024-03-01', null]);
+    await closeNoteIndex(third);
+    await closeArchiveIndex(third);
   });
   await check('those that came as notes with an earlier version do not come again as days', async () => {
     const second = path.join(tmp, 'second');
