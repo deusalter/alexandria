@@ -2,6 +2,7 @@
 // Every tool and every prompt takes them so where it reads them; linked notes are read in linked-notes.mjs. withoutNotes() stands
 // where a prompt or an answer leaves, for whatever was forgotten before it.
 import { ensureNoteIndexReady } from '../notes/index-db.mjs';
+import { STOP_WORDS } from '../connections/text-utils.mjs';
 import { withOwnWords } from '../../ui/js/mind/drawing-read.js';
 import { blank, given, placesOf } from '../../ui/desk/withheld.js';
 
@@ -76,10 +77,27 @@ export async function pointedAtNow(archiveDir, anchor) {
   const shut = how.some((h, i) => h === 'held' || (h === 'gone' && /^(?:ms-|h-|a-|note:)/.test(refs[i]))) || (how.includes('gone') && (await notesToYourself(archiveDir)).some((n) => flat(n).includes(flat(now.quote))));
   return shut ? { ...now, quote: '' } : now;
 }
-/** What an agent wrote down, with the quotations that still stand in what it is given. */
+const wordsOf = (s) => flat(s).toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+/**
+ * What an agent wrote down, with the quotations that still stand in what it is given. The same words often stand once more
+ * beside a quotation, or in the claim itself: there they go too, with each word that is only in a note to yourself by now.
+ */
 export async function stillQuoted(archiveDir, entries) {
-  const load = once(archiveDir), kept = (list) => Promise.all(list.map(async (x) => { if (!x?.quote || await howItStands(archiveDir, x.ref, x.quote, load) === 'open') return x; const { quote: _, ...rest } = x; return rest; }));
-  return Promise.all(entries.map(async (e) => ({ ...e, ...(Array.isArray(e?.evidence) && { evidence: await kept(e.evidence) }), ...(Array.isArray(e?.findings) && { findings: await kept(e.findings) }) })));
+  const load = once(archiveDir), SAID = ['claim', 'question', 'note', 'text', 'summary', 'title'];
+  const one = async (e) => {
+    const lists = ['evidence', 'findings'].filter((k) => Array.isArray(e?.[k])), lost = [], apart = new Set();
+    for (const x of lists.flatMap((k) => e[k])) {
+      const how = x?.quote ? await howItStands(archiveDir, x.ref, x.quote, load) : 'open'; if (how === 'open') continue;
+      lost.push(x); if (how !== 'held') continue;
+      const it = await under(archiveDir, String(x.ref), load), open = new Set(wordsOf(it.open)); for (const w of wordsOf(it.raw)) if (!open.has(w) && !STOP_WORDS.has(w)) apart.add(w);
+    }
+    if (!lost.length) return e;
+    const tells = (s) => typeof s === 'string' && (lost.some((x) => flat(s).includes(flat(x.quote))) || wordsOf(s).some((w) => apart.has(w)));
+    const without = (x) => typeof x === 'string' ? (tells(x) ? '' : x) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).filter(([k, v]) => !(k === 'quote' && lost.includes(x)) && !(SAID.includes(k) && tells(v)))) : x;
+    const left = without(e); if (e.claim && !left.claim) return null;
+    for (const k of lists) left[k] = e[k].map(without).filter((x) => x !== ''); return left;
+  };
+  return (await Promise.all(entries.map(one))).filter(Boolean);
 }
 /** What a page says of itself, its titles and the words chosen on it, as an agent is told it. */
 export const saidByPage = (x) => (typeof x === 'string' ? given(x) : Array.isArray(x) ? x.map(saidByPage) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, saidByPage(v)])) : x);
