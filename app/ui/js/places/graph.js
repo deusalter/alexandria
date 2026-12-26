@@ -440,11 +440,11 @@ let foot = null; // of the open graph: { bare, again }
 /** The first thing came while you look, or the last one went: the line at the foot goes with it. */
 async function firstOrLast() {
   const its = foot, some = !onlyNotes() || (await anyNote());
-  if (!its || foot !== its || some === !its.bare) return;
+  if (!its || foot !== its || some === null || some === !its.bare) return;
   written = onlyNotes() ? some : null;
   its.again();
 }
-const anyNote = () => api('GET', '/api/graph?notesLimit=1').then(g => g.slice.total > 0, () => false);
+const anyNote = () => api('GET', '/api/graph?notesLimit=1').then(g => g.slice.total > 0, () => null); // null: nobody can say
 const onlyNotes = () => !A.works.length && !(A.manuscripts || []).length && !(A.memories || []).length;
 heed('archive:changed', changed);
 heed('notes:changed', ({ words }) => { if (!words) changed(); }); // a word mended in a note leaves the graph as you left it
@@ -455,7 +455,7 @@ export function mount(main, route, app) {
   if (bare) {
     if (written === null) {
       let left = false;
-      anyNote().then(yes => { if (left) return; written = yes; app.again(); }); // what comes after you left is not true of your next visit
+      anyNote().then(yes => { if (left) return; written = !!yes; app.again(); }); // what comes after you left is not true of your next visit
       return { late: true, destroy() { left = true; } };
     }
     written = null; // asked again when you come back
@@ -482,7 +482,7 @@ export function mount(main, route, app) {
       : [h('a', { class: 'mbt', href: PICTURES }, 'Pictures'), h('a', { class: 'mbt', href: past ? '#graph' : DAYS, 'aria-current': past ? 'page' : null }, 'Days')],
     line = h('div', { class: 'gfoot even' }, which, more),
     stage = h('div', { class: 'graph-stage', role: 'application', 'aria-label': 'Graph' }, line); // application: a screen reader hands the arrows over
-  const page = h('div', { class: 'page mind graph' + (past ? ' past' : '') }, stage, past ? null : h('h1', { class: 'sr-only' }, 'Graph'));
+  const page = h('div', { class: 'page mind graph' + (past ? ' past' : '') + (bare ? ' bare' : '') }, stage, past ? null : h('h1', { class: 'sr-only' }, 'Graph'));
   main.append(page);
   all().catch(() => {}); // an agent may be asked to put one of them on
   card = graphCard(stage, tell, {
