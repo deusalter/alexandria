@@ -4,7 +4,8 @@ import { emit, on } from '../bus.js';
 import { h } from '../dom.js';
 import { formulas } from '../formula.js';
 import { draftsOf } from './drafts.js';
-import { ask, b, called, isNote, opening, stem, toNote } from './folders.js';
+import { longDate } from './dates.js';
+import { ask, b, called, HOME, isNote, opening, stem, toNote } from './folders.js';
 import { failed, sayUndo } from './undo.js';
 
 /** Beside a note, level with the line that names it, stands each note it leads to. The sentences that lead here stand
@@ -28,6 +29,7 @@ export function margin(P, n, scroll, body, written = () => null) {
     if (body && P.path && calledBy() !== asked) {
       named = []; // a new name is written in other places
       mentions();
+      fromDays();
       comesIn();
     }
     const seen = new Map();
@@ -60,11 +62,7 @@ export function margin(P, n, scroll, body, written = () => null) {
         'a',
         { class: 'mg-from', href: toNote(l.path) },
         h('span', { class: 'mg-by' }, l.title || stem(l.path)),
-        h(
-          'span',
-          { class: 'mg-say' },
-          l.start == null ? plainLinks(l.text) : quoted(l.text, l.start, l.end),
-        ),
+        onlyLeads(l) ? null : h('span', { class: 'mg-say' }, l.start == null ? plainLinks(l.text) : quoted(l.text, l.start, l.end)),
       ),
     }));
     if (into.length) into.unshift({ el: h('h3', null, 'Linked from') });
@@ -74,6 +72,19 @@ export function margin(P, n, scroll, body, written = () => null) {
           more = true;
           say(now);
           box.querySelectorAll('.mg-from')[FEW]?.focus();
+        }, 'mg-more'),
+      });
+    // And the days that do: the daybook stands beside your notes, not among them.
+    const near = days.length > FEW + 1 && !allDays ? days.slice(0, FEW) : days;
+    if (near.length) into.push({ el: h('h3', null, 'Days') });
+    for (const d of near)
+      into.push({ el: h('a', { class: 'mg-from mg-day', href: `${HOME}/${d.id}` }, h('span', { class: 'mg-by' }, longDate(d.date)), h('span', { class: 'mg-say' }, quoted(d.text, d.start, d.end))) });
+    if (near.length < days.length)
+      into.push({
+        el: b(`${days.length - FEW} more`, () => {
+          allDays = true;
+          say(last);
+          box.querySelectorAll('.mg-day')[FEW]?.focus();
         }, 'mg-more'),
       });
     const some = named.length > FEW + 1 && !allNamed ? named.slice(0, FEW) : named;
@@ -105,6 +116,7 @@ export function margin(P, n, scroll, body, written = () => null) {
     // At once, not in the next frame: until then all of it stands at the head of the margin, for whoever asks where it is.
     if (box.isConnected) place();
     else later();
+    if (document.fonts.status === 'loading') document.fonts.ready.then(() => box.isConnected && later()); // its lines may be more by then
     if (!was) return;
     const items = [...box.querySelectorAll('a, button')],
       same = items.filter(x => whatIs(x) === was[0]);
@@ -119,6 +131,9 @@ export function margin(P, n, scroll, body, written = () => null) {
     askedBooks = 0,
     more = false,
     allNamed = false,
+    allDays = false,
+    days = [], // your days that lead here
+    askedDays = 0,
     named = [], // where its name is written in other notes without a link
     asked = null,
     last = n;
@@ -137,6 +152,14 @@ export function margin(P, n, scroll, body, written = () => null) {
       got = path ? await draftsOf(path) : [];
     if (path !== P.path || (!got.length && !drafts.length)) return;
     drafts = got;
+    say(last);
+  }
+  async function fromDays() {
+    const path = P.path,
+      mine = ++askedDays,
+      got = path && isNote(path) ? await ask('/api/notes/days', { path }).catch(() => null) : { days: [] };
+    if (!got || path !== P.path || mine !== askedDays || JSON.stringify(got.days) === JSON.stringify(days)) return;
+    days = got.days;
     say(last);
   }
   async function mentions() {
@@ -273,6 +296,7 @@ export function margin(P, n, scroll, body, written = () => null) {
     let wait = 0;
     const off = on('elsewhere', ({ changes }) => {
       if (!changes || changes.some(c => /^(?:index|work|text)$/.test(c.kind))) wait ||= setTimeout(() => ((wait = 0), quotations()), 400);
+      if (!changes || changes.some(c => c.kind === 'memory')) fromDays();
     });
     P.stop.push(() => (off(), clearTimeout(wait)));
     sameName(body, P);
@@ -373,8 +397,12 @@ export function sameName(body, P) {
 const LET_GO = ['pointerup', 'pointercancel', 'blur'];
 const FEW = 4; // sentences that lead here before the rest wait behind a line
 
+/** The sign a line begins with is no part of its sentence: of a list, a box to tick, a heading. */
+const unmarked = s => s.replace(/^\s*(?:(?:[-*+]|\d+[.)]|>)\s+(?:\[[^\]]\]\s+)?|#{1,6}\s+)+/, '');
+/** Nothing stands on the line but the name of this very note, which is written over it already. */
+const onlyLeads = l => l.start != null && !/[\p{L}\p{N}]/u.test(unmarked(l.text.slice(0, l.start)) + l.text.slice(l.end)) && !l.text.slice(l.start, l.end).includes('|');
 /** A sentence with the words in it that lead here, or could. */
-const quoted = (text, start, stop) => [plainLinks(text.slice(0, start)), h('u', null, formulas(plainLink(text.slice(start, stop)))), plainLinks(text.slice(stop))];
+const quoted = (text, start, stop) => [plainLinks(unmarked(text.slice(0, start))), h('u', null, formulas(plainLink(text.slice(start, stop)))), plainLinks(text.slice(stop))];
 const plainLinks = s => formulas(s).replace(/!?\[\[[^\]]+\]\]|!?\[[^\]]*\]\([^)]*\)/g, plainLink);
 const plainLink = s => {
   const m = /^!?\[\[([^\]]+)\]\]$/.exec(s);
