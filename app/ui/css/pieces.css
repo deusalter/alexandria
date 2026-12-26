@@ -27,6 +27,7 @@
 .menu-list .on, .menu-list .on:hover, .menu-list .on:focus { background: var(--wash-2); box-shadow: inset calc(3 * var(--u)) 0 0 var(--accent); }
 .menu-list .on:focus-visible { box-shadow: inset calc(5 * var(--u)) 0 0 var(--accent) !important; }
 .menu-list hr { border: 0; border-top: 1px solid var(--rule); margin: var(--s-1) 0; }
+.menu-spot + .menu-list button { min-height: calc(30 * var(--u)); } .menu-spot + .menu-list .arrow.on { margin-left: auto; background: none; box-shadow: none; } .menu-spot + .menu-list hr { margin: calc(4 * var(--u)) 0; }
 .menu-word .menu-list { background: var(--ground) var(--paper, none); color: var(--ground-ink); border-color: color-mix(in srgb, currentColor 45%, transparent); font-size: var(--t-3); line-height: var(--l-3); }
 
 /* Nothing here yet: its name and the one thing to do, standing in a large drawing of the theme's own (js/nothing.js). --no-x and --no-y: where they stand from the left and from the foot. */
