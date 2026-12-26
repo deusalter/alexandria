@@ -38,6 +38,11 @@ async function run() {
     await importBuffer(dir, Buffer.from(BONES), 'bones.md');
     await write('memory/notes/Vault/Letters.md', '# Letters\n\nThe vertebræ of Cæsar lay by the Straße. We read about it, and so did O’Brien.\n');
     await write('memory/notes/Vault/Œuvres.md', '# Œuvres\n\nA list.\n');
+    await write('memory/notes/Vault/Harbour.md', 'The mill was shut that year, and no one spoke of it; people came and went, and boats lay at anchor under a grey sky for weeks. A farolim burned.\n');
+    const far = 'It rained, and rained, and the rain ran down over every stone. '.repeat(6);
+    for (const [name, words] of Object.entries({ Longer: 'Whose gloaming, whose gloaming, whose gloaming was it?', Apart: `Whose, whose and whose? A gloaming, a gloaming. ${far}It was the gloam.`, Together: `Whose gloaming? ${far}Nobody knew whose the gloam was, or the gloaming.`, Typed: 'Whose, in a gloam? Whose gloam was it?', Lone: `Whose, whose and whose? ${far}A gloaming.`, Quoted: `We slept by the bosket. ${far}By Sunday the bosk was quiet.`, Verdict: 'The verdict was guilty at noon.', Cleared: `He was not at home. ${far}Guilty, was the verdict.`, Dock: 'The watchman held a zinnia.', Pier: `The watchman paced the pier. ${far}A zinnia, a zinnia, a zinnia bloomed.` })) await write(`memory/notes/Evenings/${name}.md`, words + '\n');
+    for (const [name, words] of Object.entries({ Monday: 'On Monday the class on business had its first lesson.', Poem: 'Does Michael know the poem? It speaks of loss, and of the goddess, and of happiness.', Glasses: 'We left the glasses out; they lay across a grassy bank.' })) await write(`memory/notes/Vault/${name}.md`, words + '\n');
+    for (let i = 0; i < 265; i++) await write(`memory/notes/Zoo/${i}.md`, i % 53 ? 'One quokka sat.\n' : 'We went to quokkaville.\n');
     for (const [name, [head]] of Object.entries(DAYS)) await write(`memory/yours/${name}`, `${head}A few words of the day, enough to stand.\n`);
     srv = await startServer({ archiveDir: dir, port: 0, host: '127.0.0.1' });
     const get = async (url) => { const res = await fetch(`http://127.0.0.1:${srv.port}${url}`, { headers: { 'X-Alexandria-Token': srv.token } }); assert.equal(res.status, 200, url); return res.text(); };
@@ -60,6 +65,30 @@ async function run() {
       for (const q of ['oeuvres', 'oeuv', 'Œuv']) assert.deepEqual(await inNotes(q), ['Œuvres'], q);
       const { match } = JSON.parse(await get('/api/notes/list?q=vertebrae')).notes[0];
       assert.equal(match.text.slice(match.start, match.end), 'vertebræ', 'and shown where it says it');
+    });
+
+    await check('a note is shown where it has the word that tells, not at the first "the"', async () => {
+      for (const q of ['the farolim', '"the" farolim', 'it was the farolim']) { const { match } = JSON.parse(await get('/api/notes/list?q=' + encodeURIComponent(q))).notes[0]; assert.equal(match.text.slice(match.start, match.end), 'farolim', `${q}: ${JSON.stringify(match)}`); }
+      const { match } = JSON.parse(await get('/api/notes/list?q=the&folder=Vault')).notes[0]; assert.equal(match.text.slice(match.start, match.end).toLowerCase(), 'the', 'when nothing else is typed it is looked for');
+    });
+
+    await check('a word finds the notes where it is whole and then those where it goes on, and none is lost among many', async () => {
+      const { notes, total } = JSON.parse(await get('/api/notes/list?limit=500&q=quokka')), said = notes.map((note) => /quokkaville/.test(note.match.text));
+      assert.equal(total, 265); assert.equal(notes.length, 265); assert.ok(said.slice(0, 260).every((x) => !x) && said.slice(260).every(Boolean), 'they stand mixed');
+    });
+
+    await check('of the notes too a word comes before the longer ones that begin with it, and what has all the words together before what has them apart', async () => {
+      const list = async (q) => JSON.parse(await get('/api/notes/list?q=' + encodeURIComponent(q))).notes, shown = (n) => n.match.text.slice(n.match.start, n.match.end).toLowerCase();
+      for (const q of ['whose gloam', '"whose" gloam']) { const all = await list(q); assert.deepEqual(all.map((n) => [n.title, shown(n)]), [['Typed', 'whose gloam'], ['Together', 'gloam'], ['Apart', 'gloam'], ['Longer', 'whose gloam'], ['Lone', 'gloam']], q); assert.ok(all.every((n, i) => !i || n.match.how > all[i - 1].match.how), 'it is said how well: ' + all.map((n) => n.match.how)); }
+      assert.equal((await list('whose gloa')).length, 5, 'a word half typed finds them all');
+      // A small word is not what a note is found by, but it is in it.
+      for (const q of ['not guilty verdict', '"not" guilty verdict', 'not guilty verd']) assert.deepEqual((await list(q)).map((n) => n.title), ['Cleared'], q);
+      // Words that can be printed in many ways (ss as ß, a at the end as æ) lose no note, with a small word among them or without.
+      for (const [q, name] of [['the business class less', 'Monday'], ['the business class lesso', 'Monday'], ['the business class lesson', 'Monday'], ['glasses across grass', 'Glasses'], ['glasses across the grass', 'Glasses'], ['does the poem of michael speak of loss goddess happiness', 'Poem']]) assert.deepEqual((await list(q)).map((n) => n.title), [name], q);
+      // Whether the last word is only the beginning of a longer one is said of the whole note, not of the piece that is shown.
+      for (const q of ['watchman zinn', 'watchman zinn ']) assert.deepEqual((await list(q)).map((n) => [n.title, n.match.longer]), [['Dock', true], ['Pier', true]], q);
+      for (const q of ['watchman zinnia', 'whose gloam', 'watchm']) assert.ok((await list(q)).every((n) => q === 'watchm' ? n.match.longer : !n.match.longer), q);
+      const [quoted] = await list('"bosk" slept'); assert.ok(/slept|bosk\b/.test(shown(quoted)) && !/^bosket/.test(shown(quoted)), JSON.stringify(quoted.match));
     });
 
     await check('a note called so comes before those that only say it', async () => {

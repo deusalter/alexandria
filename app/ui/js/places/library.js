@@ -7,14 +7,17 @@ import { h, md } from '../dom.js';
 import { hand } from '../hand.js';
 import { count, pick } from '../pieces.js';
 import { tellAll } from '../read.js';
+import { opens } from '../mind/travel.js';
 import { chapterCount, go, openLabel, openTarget, redraw, replace } from '../router.js';
 import { capitals } from '../script.js';
+import { leaveShelf } from '../shelf-plan.js';
 import { shelfSaid } from '../shelf-said.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { slot } from '../themes.js';
 import { mountClassics } from './classics.js';
 import { mountDetails } from './details.js';
+import { scale, textZoom } from '../scale.js';
 
 const isManuscript = w => w.id.startsWith('ms-');
 const joined = parts => parts.map(x => String(x == null ? '' : x).trim()).filter(Boolean).join(' · ');
@@ -83,15 +86,18 @@ function linesOf(w) {
     : joined([w.yearLabel || w.year, chapterCount(w) > 1 ? count(chapterCount(w), 'chapter') : '', w.scanned && !w.machineReading ? 'Pictures only' : '']);
   return { by, of };
 }
+/** What you began without a title gets one in the Studio. */
+const naming = w => (w.title === 'Untitled' ? h('a', { class: 'word', href: `#studio/${w.id}?name` }, 'Name it') : null);
 /** Who it is by in parts, each of which is there as a whole or not at all where the strip is narrow: "Dante Alighieri" and ", translated by …". */
 const wholes = by => by.split(/(?=, translated by )/).map(x => h('span', { class: 'lib-who' }, x));
 /** The strip below the shelf: what the book is, and the way in, with one more thing to do under it. */
 export function inHand(w, open, more = null) {
   const said = isManuscript(w) ? w.premise || w.synopsis : w.note, title = w.title || w.id, { by, of } = linesOf(w);
+  const [word, ...at] = openLabel(w).split(', '); // the chapter you are in, where there is room for it
   return [
     h('div', { class: 'lib-book' }, h('p', { class: 'lib-by' }, wholes(by)), h('h2', { class: 'lib-title', ...capitals(title) }, title), of ? h('p', { class: 'lib-of' }, of) : null),
     said ? h('p', { class: 'lib-said mk-you', html: md(said) }) : null,
-    h('div', { class: 'lib-go' }, h('button', { type: 'button', class: 'primary', 'aria-label': openLabel(w) + ' ' + title, onclick: () => open(w.id) }, openLabel(w)), more),
+    h('div', { class: 'lib-go' }, h('button', { type: 'button', class: 'primary', 'aria-label': openLabel(w) + ' ' + title, onclick: () => open(w.id) }, word, at.length ? h('span', { class: 'lib-at' }, ', ' + at.join(', ')) : null), more),
   ];
 }
 
@@ -105,10 +111,10 @@ export function fitTitle(strip) {
 }
 
 // ---------- a shelf at work ----------
-const U = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')) || 1;
+const U = () => scale * textZoom(); // one unit, as the styles have it (--u)
 /** Any page of books: the shelf as the theme draws it, the letters or years beside one that scrolls, one Tab stop for all of it, and its keys.
     ctx: what the theme is given, with its groups, select(id) and open(id). held(): draws the strip below for the book in hand. more(book): what is said of it by ear after its title. */
-function shelve(page, shelf, app, ctx, held, label, more) {
+export function shelve(page, shelf, app, ctx, held, label, more) {
   const { groups } = ctx;
   const index = h('nav', { class: 'lib-index', 'aria-label': 'Go to', hidden: true });
   page.append(index);
@@ -138,7 +144,7 @@ function shelve(page, shelf, app, ctx, held, label, more) {
   const draw = () => { hold(); if (shelf._update) shelf._update({ ...ctx }); said.point(); }; // a copy: a theme sees by comparing that the books are others
   Object.assign(ctx, {
     // The height there is for one row of books, and for a case of several, which leaves the book in hand a single line.
-    room() { const free = page.clientHeight - shelf.offsetTop; return { row: free - 164 * U(), case: free - 92 * U() }; },
+    room() { const free = page.clientHeight - shelf.offsetTop; return { row: free - 164 * U(), case: Math.max(free - 92 * U(), innerWidth < 560 * textZoom() ? 140 * U() : 0) }; },
     onMode(mode) { page.dataset.shelf = mode; hold(); },
     index(on) { return showIndex(on && groups.length > 2); },
   });
@@ -146,7 +152,7 @@ function shelve(page, shelf, app, ctx, held, label, more) {
   hold();
 
   // One Tab stop for the shelf, however many books a theme draws: arrows choose, Enter opens.
-  const order = groups.flatMap(g => g.ids);
+  const order = stood = groups.flatMap(g => g.ids);
   const said = shelfSaid(shelf, label, () => ({ id: ctx.selected, ids: order, more: more(ctx.all.find(w => w.id === ctx.selected)) }));
   const step = by => ctx.select(order[(order.indexOf(ctx.selected) + by + order.length) % order.length]);
   const across = by => { const id = shelf._beside && shelf._beside(ctx.selected, by); if (id) ctx.select(id); };
@@ -159,8 +165,11 @@ function shelve(page, shelf, app, ctx, held, label, more) {
   app.onKey(['Home'], () => ctx.select(order[0]));
   app.onKey(['End'], () => ctx.select(order.at(-1)));
   app.onKey(['Enter'], () => ctx.open(ctx.selected));
-  return { hold, draw, told: said.told, leave: said.stop };
+  return { hold, draw, told: said.told, leave: () => { leaveShelf(shelf); said.stop(); } };
 }
+let stood = [], laid = ''; // the books as they stand on the shelf, or stood when you left it, and what they were chosen and ordered by
+/** The one that stands after this one, or before it when it is the last. */
+export const nextTo = id => { const at = stood.indexOf(id); return at < 0 ? null : stood[at + 1] || stood[at - 1] || null; };
 
 /** A page that is seldom opened: its script comes when it is. */
 function later(page, load) {
@@ -218,16 +227,17 @@ export function mount(main, r, app) {
   page.append(lead, web.el, shelf, strip);
 
   // ----- the shelf -----
+  const as = [show[0], sort, shelves?.title, pulled && libraryPull.label].join('|'); if (as !== laid) { leaveShelf(); laid = as; }
   const ctx = {
     all, groups, works: all.filter(w => !isManuscript(w)), sort, selected, matches: pulled,
     select(id) { if (!A.get(id)) return; if (id !== named) unname(); const other = id !== ctx.selected; ctx.selected = id; store.set('libSel', id); draw(); const w = A.get(id); if (other) told(w.title || w.id, linesOf(w).by); },
-    open(id) { const to = openTarget(id); if (to) app.go(to); },
+    open(id) { const to = openTarget(id); if (to) opens(document.getElementById('book-' + id), () => app.go(to)); },
   };
 
   const hold = () => {
     state.about = { ref: ctx.selected, title: A.label(ctx.selected) }; // Ask is about the book in hand
     const at = document.activeElement, on = strip.contains(at) && (at.matches('.primary') ? '.primary' : '.lib-go .word');
-    strip.replaceChildren(...inHand(A.get(ctx.selected), ctx.open, isManuscript(A.get(ctx.selected)) ? null : h('a', { class: 'word', href: `#library/${ctx.selected}/details` }, 'Details')).filter(Boolean)); fitTitle(strip);
+    strip.replaceChildren(...inHand(A.get(ctx.selected), ctx.open, isManuscript(A.get(ctx.selected)) ? naming(A.get(ctx.selected)) : h('a', { class: 'word', href: `#library/${ctx.selected}/details` }, 'Details')).filter(Boolean)); fitTitle(strip);
     if (on) strip.querySelector(on)?.focus({ preventScroll: true }); // drawn again under your hand
   };
   const { draw, told, leave } = shelve(page, shelf, app, ctx, hold, 'Your books', w => { const { by, of } = linesOf(w); return isManuscript(w) ? joined([by, of]) : of; });

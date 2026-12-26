@@ -18,7 +18,7 @@ html[data-theme=lucubration][data-light=night] {
   --rule: rgba(211, 202, 183, .16);
   --accent: #E9A95B;
   --ground-ink: #D3CAB7;
-  --ground-soft: #A39B8A;
+  --ground-soft: #ADA594;
 
   --ink-you: #E0CFAE;
   --p-you: #E9A95B;
@@ -86,7 +86,7 @@ html[data-theme=lucubration][data-light=night] {
 }
 
 /* On two rows the lower words stand nearer the edge. */
-html[data-theme=lucubration]:is([data-lines], [data-bar="6"]) { --luc-dusk: calc(18 * var(--u)); --luc-lamp: calc(5 * var(--u)); }
+html[data-theme=lucubration]:is([data-lines], [data-bar="6"]) { --luc-dusk: calc(14 * var(--u)); --luc-lamp: calc(4 * var(--u)); }
 
 /* ---------- Day tokens (limewash north light) ---------- */
 html[data-theme=lucubration][data-light=day] {
@@ -188,22 +188,55 @@ html[data-theme=lucubration] .luc-plate {
 }
 html[data-theme=lucubration] .luc-plate[data-surface=library] {
   background-image:
-    radial-gradient(1.2px 1.2px at 46% 18%, rgba(255, 228, 182, .56), transparent),
-    radial-gradient(1px 1px at 56% 22%, rgba(255, 222, 174, .46), transparent),
-    radial-gradient(1.3px 1.3px at 62% 14%, rgba(255, 220, 170, .42), transparent),
-    radial-gradient(ellipse 58% 48% at 50% 34%, rgba(226, 164, 102, .44) 0%, rgba(168, 108, 58, .22) 38%, transparent 74%),
     radial-gradient(ellipse 46% 36% at 6% 12%, rgba(36, 48, 104, .34) 0%, transparent 72%),
     linear-gradient(180deg, var(--ground) 0%, #0E1128 55%, #0B0D1D 100%);
 }
+/* The light of the Library's lamp: moved, never drawn again, and in one step: a glide would draw the whole window at every frame. */
+html[data-theme=lucubration] .luc-lamp {
+  position: absolute;
+  left: -72vw;
+  top: calc(-58vh - 150 * var(--u));
+  width: 144vw;
+  height: 116vh;
+  transform: translate(50vw, 45vh);
+  background: radial-gradient(ellipse 50% 50% at 50% 50%, rgba(226, 164, 102, .52) 0%, rgba(168, 108, 58, .24) 38%, rgba(120, 76, 48, .07) 68%, transparent 100%);
+}
+/* The morning page: the sky before the sun is up, under the last of the lamp. */
+html[data-theme=lucubration] .luc-plate[data-surface=morning] {
+  background-image:
+    radial-gradient(ellipse 70% calc(190 * var(--u)) at 78% 100%, rgba(150, 84, 62, .5) 0%, rgba(112, 62, 66, .28) 46%, transparent 100%),
+    linear-gradient(0deg, rgba(82, 48, 66, .62) 0, rgba(52, 40, 78, .4) calc(110 * var(--u)), transparent calc(300 * var(--u))),
+    radial-gradient(ellipse 46% 52% at 97% 4%, rgba(226, 164, 102, .26) 0%, rgba(150, 98, 58, .12) 42%, transparent 78%),
+    linear-gradient(180deg, var(--ground) 0%, #0E1128 60%, #0F1230 100%);
+}
+html[data-theme=lucubration] .luc-town { position: absolute; right: 0; bottom: 0; width: calc(2560 * var(--u)); height: calc(150 * var(--u)); }
+html[data-theme=lucubration] .luc-town .far { fill: #191833; }
+html[data-theme=lucubration] .luc-town .near { fill: #0A0B1A; }
+html[data-theme=lucubration] .luc-town .pane { fill: #F2B765; filter: drop-shadow(0 0 5px rgba(240, 170, 86, .9)); }
+html[data-theme=lucubration][data-light=day] .luc-town .far { fill: #DAD4C6; }
+html[data-theme=lucubration][data-light=day] .luc-town .near { fill: #CCC5B4; }
+html[data-theme=lucubration][data-light=day] .luc-town .pane { fill: #8F8672; filter: none; }
+html[data-theme=lucubration] .luc-town.dark :is(.pane, .smoke) { display: none; }
+html[data-theme=lucubration] .luc-town .smoke { fill: none; stroke: rgba(110, 100, 84, .38); stroke-width: 2.4; stroke-linecap: round; }
 html[data-theme=lucubration] .luc-plate[data-surface=human-memory] {
   background-image:
-    radial-gradient(ellipse 44% 58% at 24% 48%, rgba(214, 134, 68, .28) 0%, rgba(146, 78, 38, .12) 44%, transparent 76%),
+    radial-gradient(ellipse 44% 58% at 24% 48%, rgba(214, 134, 68, .17) 0%, rgba(146, 78, 38, .08) 44%, transparent 76%),
     radial-gradient(ellipse 48% 58% at 92% 14%, rgba(226, 164, 102, .32) 0%, transparent 72%),
     linear-gradient(180deg, var(--ground) 0%, #0E1128 55%, #0B0D1D 100%);
 }
+/* The daybook: the moon of each evening, before its date, and tonight's in the empty sky */
+html[data-theme=lucubration] .db-date { position: relative; }
+html[data-theme=lucubration] .luc-moon { position: absolute; left: calc(16 * var(--u)); top: calc(3 * var(--u)); width: calc(24 * var(--u)); height: calc(24 * var(--u)); background: var(--luc-moons) 0 0 / auto 100% no-repeat; pointer-events: none; }
+html[data-theme=lucubration][data-light=day] .luc-moon { border-radius: 50%; box-shadow: 0 0 0 1px rgb(92, 82, 68); }
+html[data-theme=lucubration] .today .luc-moon { top: calc(10 * var(--u)); }
+html[data-theme=lucubration] .is-first .luc-moon { display: none; } /* that date fills its page */
+@media (max-width: 859px) { html[data-theme=lucubration] .db-date .luc-moon { position: static; flex: none; align-self: center; margin-block: calc(-8 * var(--u)); } }
+html[data-theme=lucubration] .luc-tonight { position: absolute; pointer-events: none; }
+html[data-theme=lucubration] .luc-tonight canvas { display: block; width: 100%; height: 100%; border-radius: 50%; box-shadow: 0 0 calc(70 * var(--u)) calc(10 * var(--u)) rgba(236, 214, 170, calc(.04 + .2 * var(--full))); }
+html[data-theme=lucubration][data-light=day] .luc-tonight canvas { box-shadow: none; }
 html[data-theme=lucubration] .luc-plate[data-surface=discovery] {
   background-image:
-    radial-gradient(ellipse 46% 52% at 68% 36%, rgba(236, 174, 96, .38) 0%, rgba(178, 114, 56, .16) 40%, transparent 74%),
+    radial-gradient(ellipse 40% 52% at 50% 40%, rgba(236, 174, 96, .38) 0%, rgba(178, 114, 56, .16) 40%, transparent 74%),
     radial-gradient(ellipse 36% 42% at 24% 80%, rgba(164, 104, 54, .14) 0%, transparent 72%),
     linear-gradient(180deg, var(--ground) 0%, #0E1128 55%, #0B0D1D 100%);
 }
@@ -263,15 +296,18 @@ html[data-theme=lucubration] .st-book img { filter: brightness(var(--lit, 1)); }
 html[data-theme=lucubration] .st-book:hover { translate: 0 calc(-4 * var(--u)); }
 html[data-theme=lucubration] .st-book[aria-selected=true] { translate: 0 calc(-14 * var(--u)); z-index: 2; outline: calc(2.5 * var(--u)) solid var(--accent); outline-offset: calc(2 * var(--u)); box-shadow: 0 0 calc(34 * var(--u)) calc(5 * var(--u)) rgba(233, 169, 91, .3); }
 html[data-theme=lucubration][data-light=day] .st-book[aria-selected=true] { box-shadow: 0 8px 22px rgba(40, 35, 28, .26); }
-/* The hairline under a book cools with the years since you opened it. */
+/* The hairline under a book cools with the years since you opened it. A book you never opened has none, and the chosen one has its frame. */
+html[data-theme=lucubration] .st-book[aria-selected=true] .luc-ember { display: none; }
 html[data-theme=lucubration] .luc-ember { position: absolute; left: 1px; right: 1px; bottom: calc(-9 * var(--u)); height: calc(2 * var(--u)); background: var(--accent); }
 html[data-theme=lucubration] .luc-rule { position: absolute; left: calc(var(--edge) * -1); right: calc(var(--edge) * -1); height: 1px; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent) 55%, transparent) 20% 80%, transparent); }
 /* Your manuscripts: boxes of loose leaves, with a light of their own. */
 html[data-theme=lucubration] .st-book.yours { color: #F2DDB4; background: repeating-linear-gradient(180deg, rgba(244, 198, 128, .12) 0 1px, transparent 1px 4px), linear-gradient(90deg, #352311 0%, #6A4922 50%, #352311 100%); }
 html[data-theme=lucubration][data-light=day] .st-book.yours { color: #3B2A16; background: repeating-linear-gradient(180deg, rgba(90, 60, 25, .16) 0 1px, transparent 1px 4px), linear-gradient(90deg, #CCB38A 0%, #E4D0A8 50%, #C6AB80 100%); }
 html[data-theme=lucubration] .st-book.yours .st-spine { font-family: var(--f-you); }
-html[data-theme=lucubration] .st-book.offered { background: none !important; color: var(--ground-ink) !important; outline: 1px dashed color-mix(in srgb, var(--ground-ink) 55%, transparent); outline-offset: -1px; box-shadow: none; } html[data-theme=lucubration] .st-book.offered .luc-ember { display: none; }
-html[data-theme=lucubration] .st-book.offered[aria-selected=true] { outline: calc(1.5 * var(--u)) solid var(--accent); }
+/* One you may add stands where the light hardly reaches, until it is looked at. */
+html[data-theme=lucubration] .st-book.offered { --veil: color-mix(in srgb, var(--ground) 76%, transparent); color: var(--ground-ink); } html[data-theme=lucubration] .st-book.offered:is(:hover, [aria-selected=true]) { --veil: transparent; color: var(--own); } html[data-theme=lucubration] .st-book.offered .luc-ember { display: none; }
+html[data-theme=lucubration] .st-book.unknown { background: none !important; color: var(--ground-ink) !important; outline: 1px dashed color-mix(in srgb, var(--ground-ink) 55%, transparent); outline-offset: -1px; box-shadow: none; }
+html[data-theme=lucubration] .st-book.unknown[aria-selected=true] { outline: calc(1.5 * var(--u)) solid var(--accent); }
 
 /* ---------- Reading page (Reader & Studio) ---------- */
 html[data-theme=lucubration] .reading-body {
@@ -350,7 +386,7 @@ html[data-theme=lucubration] .desk a.on {
   border-bottom-color: var(--accent);
 }
 /* Signature Lucubration opening line in true small caps */
-html[data-theme=lucubration] .page.reader .text-head ~ p.first::first-line {
+html[data-theme=lucubration] .page.reader .column p.first::first-line {
   font-variant-caps: all-small-caps;
   letter-spacing: calc(.05em + var(--open-by, 0em));
 }
@@ -947,9 +983,8 @@ html[data-theme=lucubration] .verdicts .vb {
   border-color: var(--rule);
 }
 
-/* ---------- Graph bar ---------- */
-
 /* ---------- Menus, Help, Hand, Stamp, Toast ---------- */
+html[data-theme=lucubration] .menu-word .menu-list { background: var(--leaf); color: var(--ink); } /* on the same paper as every other list */
 html[data-theme=lucubration] .menu,
 html[data-theme=lucubration] #hand {
   background: var(--leaf);
@@ -983,7 +1018,7 @@ html[data-theme=lucubration] #toast {
 }
 
 /* ---------- Compact viewport fit (1280x800 zero clipping) ---------- */
-@media (max-width: 1440px) {
+@media (max-width: 90em) {
   html[data-theme=lucubration],
   html[data-theme=lucubration][data-light=night],
   html[data-theme=lucubration][data-light=day] {
@@ -1025,7 +1060,7 @@ html[data-theme=lucubration] #toast {
   html[data-theme=lucubration] .disc-pane { padding: 24px 36px 70px; }
   html[data-theme=lucubration] .disc { padding: 28px 34px 36px; }
 }
-@media (max-width: 1180px) {
+@media (max-width: 73.75em) {
   html[data-theme=lucubration] .luc-wick { right: -4px; }
   html[data-theme=lucubration] .chapters { padding: 10px 10px; }
   html[data-theme=lucubration] .chl { padding: 2.5px 0 2.5px 26px; font-size: 12.5px; line-height: 1.3; }
@@ -1035,7 +1070,7 @@ html[data-theme=lucubration] #toast {
 }
 
 /* ---------- Large monitors: every place grows with --ax-scale (1.167 at 1920, 1.5 at 2560) ---------- */
-@media (min-width: 1601px) {
+@media (min-width: 100.0625em) {
   html[data-theme=lucubration] .page.library { --title-size: calc(56px * var(--ax-scale, 1)); --label-size: calc(13px * var(--ax-scale, 1)); }
 
   /* Your memory & Discoveries scale cleanly instead of sitting as small islands */
@@ -1104,3 +1139,5 @@ html[data-theme=lucubration] .book .margin.right:not(.brim) > .fnote { left: 14p
 
 /* People: the lamp lights the whole sheet */
 html[data-theme=lucubration] .writing-page.names .luc-well { top: calc(14 * var(--u)) !important; bottom: calc(-2 * var(--u)); height: auto !important; left: calc(34 * var(--u)) !important; right: calc(34 * var(--u)); width: auto !important; } html[data-theme=lucubration] .writing-page.names .luc-wick { display: none; }
+/* How another place, or another light, comes: the light spreads from the candle. */
+html[data-theme=lucubration] .comes, html[data-theme=lucubration][data-moves=light]::view-transition-old(root) { --comes: radial-gradient(circle at 62% 58%, #000 calc(var(--laid) * 190% - 70%), transparent calc(var(--laid) * 190%)); }

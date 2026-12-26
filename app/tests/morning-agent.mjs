@@ -12,7 +12,6 @@ import { setExclusion } from '../server/memory/privacy.mjs';
 import { composeMorning, dayAhead, dayOf, morningBrief, readMorning } from '../server/morning.mjs';
 import { besideWords, number } from '../server/morning-words.mjs';
 import { validateDirectives } from '../server/vocab/validate.mjs';
-import { putState } from '../server/writes.mjs';
 import { runConversationTurn } from '../server/agents/threads.mjs';
 import { resetAgentRunner, setAgentRunner } from '../server/arrange.mjs';
 
@@ -174,11 +173,13 @@ try {
     const { text } = await morningBrief(dir); assert.ok(text.includes(QUOTE) && /writing:[\s\S]*reading:/.test(text), 'asked for, and not there');
   });
 
-  await check('a book you have read to its end gives way to the one you are still reading, as on the page itself', async () => {
-    const { dir } = archive(), now = Date.now(), told = async (at = now) => { let all = ''; await composeMorning(dir, { day: '2026-12-23', now: at, runner: async ({ prompt }) => { all += prompt; return 'nothing'; } }); return /\nThe page they stopped reading at, in \[(t-[\w-]+)/.exec(all)?.[1]; };
-    const be = async (w, book) => { await putState(dir, { key: `place.w-${w}`, value: { textId: `t-${w}-1`, block: `t-${w}-1:1`, at: 0, book } }); await new Promise((r) => setTimeout(r, 5)); };
-    await be('shore', .4); await be('sea', .5); const out = [await told()]; await be('sea', 1); out.push(await told(), await told(now + 61 * 864e5)); await putState(dir, { key: 'said.w-shore', value: { status: 'read', at: .4 } }); out.push(await told());
-    assert.deepEqual(out, ['t-sea-1', 't-shore-1', 't-sea-1', 't-sea-1']);
+  await check('a book read to its end gives way to the one you are still in, and stands only when there is no other', async () => {
+    const { dir, put } = archive(), was = JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')), sea = { ...was['place.w-sea'], book: 1 };
+    put('state.json', { ...was, 'place.w-sea': sea }); let { text } = await morningBrief(dir); assert.match(text, /The Sea, A\. Writer/, 'the only one you opened');
+    put('state.json', { ...was, 'place.w-sea': sea, 'place.w-shore': { textId: 't-shore-1', block: 't-shore-1:1', at: 0, book: .4 } }); ({ text } = await morningBrief(dir)); assert.ok(/The Shore, B\. Writer/.test(text) && !/The Sea, A\. Writer/.test(text), text.slice(0, 600));
+    put('state.json', { ...was, 'place.w-sea': { ...sea, book: .5 }, 'place.w-shore': { textId: 't-shore-1', block: 't-shore-1:1', at: 0, book: .4 } }); ({ text } = await morningBrief(dir)); assert.match(text, /The Sea, A\. Writer/, 'the one you were last in');
+    const guide = 'w-guide'; put(`books/${guide}/meta.json`, { id: guide, title: 'The Guide', author: 'Nobody', guide: '1', textIds: ['t-guide-1'] }); put(`books/${guide}/text/001.json`, { id: 't-guide-1', workId: guide, n: 1, title: 'Keys', blocks: [{ id: 't-guide-1:1', n: 1, kind: 'p', text: 'Press a key.' }] });
+    put('state.json', { ...was, 'place.w-sea': sea, ['place.' + guide]: { textId: 't-guide-1', block: 't-guide-1:1', at: 0, book: .2 } }); ({ text } = await morningBrief(dir)); assert.ok(!/The Guide/.test(text) && /The Sea, A\. Writer/.test(text), 'the guide is not a book you are in');
   });
 
   await check('of a book of scanned pages no words are sent until they have been read out of the pictures', async () => {
