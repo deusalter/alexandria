@@ -11,6 +11,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { readJsonIfExists } from '../fs-atomic.mjs';
 import { withArchiveIndex } from '../index-db.mjs';
+import { eachWord } from '../index-words.mjs';
 import { loadStaticVectorModel } from '../vectors.mjs';
 import {
   countWords, createYieldBudget, extractContentTokens, isBoilerplateBlock, isBoilerplateChapter,
@@ -34,6 +35,7 @@ const MAX_VECTORS = 40_000;
 const MAX_PAIRS = 50_000;
 
 const shelves = new Map(); // archive -> what its books have in common, and the chapters read lately
+const readings = new Map(); // archive -> the one that is being read
 const vectors = new Map(); // word -> its vector
 
 const dot = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; };
@@ -55,13 +57,12 @@ function vectorOf(model, word) {
 async function readShelf(archiveDir, idx, model, stamp, maybeYield) {
   const counts = new Map();
   let total = 0;
-  idx.db.exec("CREATE VIRTUAL TABLE IF NOT EXISTS temp.search_words USING fts5vocab('main', 'search_fts', 'row')");
-  for (const { term, cnt } of idx.db.prepare('SELECT term, cnt FROM temp.search_words').all()) {
+  await eachWord(idx, 'cnt', (term, cnt) => {
     total += cnt;
-    if (!/^[a-z]{3,}$/.test(term)) continue;
+    if (!/^[a-z]{3,}$/.test(term)) return;
     const stem = stemWord(term);
     counts.set(stem, (counts.get(stem) || 0) + cnt);
-  }
+  });
   await maybeYield();
   // What all passages share says nothing about any two of them, and is taken off before they are compared.
   let common = null;
@@ -276,7 +277,15 @@ export async function answersIn(archiveDir, chapter, marks, { model = undefined 
     if (idx.watching || !idx._hasSyncedOnce) await idx.sync();
     const stamp = JSON.stringify(idx.db.prepare('SELECT count(*) AS n, sum(chars) AS chars FROM texts').get());
     let shelf = shelves.get(key);
-    if (!shelf || shelf.stamp !== stamp || shelf.model !== model) shelves.set(key, shelf = await readShelf(archiveDir, idx, model, stamp, maybeYield));
+    if (!shelf || shelf.stamp !== stamp || shelf.model !== model) {
+      // Two chapters opened one after the other wait for the same reading of it.
+      let reading = readings.get(key);
+      if (reading?.stamp !== stamp || reading.model !== model) {
+        const own = reading = { stamp, model, shelf: readShelf(archiveDir, idx, model, stamp, maybeYield).finally(() => { if (readings.get(key) === own) readings.delete(key); }) };
+        readings.set(key, own);
+      }
+      shelves.set(key, shelf = await reading.shelf);
+    }
     const words = crypto.createHash('sha1').update(JSON.stringify([chapter.title, chapter.blocks])).digest('hex');
     let read = shelf.chapters.get(chapter.id);
     if (read?.words !== words) {

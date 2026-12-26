@@ -28,6 +28,7 @@ import { markUids } from './sync/merge.mjs';
 import { isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { bringingBack, removedMarkName } from './sync/removed.mjs';
 import { isKeptFromObsidian } from './sync/pages.mjs';
+import { wordsIn } from '../ui/studio/count.js';
 import { getExclusions, matchExclusion, takenEntryIds } from './memory/privacy.mjs';
 import { areDeeds, laid } from '../ui/js/laid.js';
 
@@ -908,7 +909,7 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
     }
 
     const newRevision = contentRevision(body.text);
-    const words = wordCount(body.text);
+    const words = wordsIn(body.text);
     const chapterEntry = {
       ...(existing || {}),
       id: chId,

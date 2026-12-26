@@ -318,6 +318,7 @@ try {
         return cut;
       });
       must(!cut.length, `${width}: ${cut.join(', ')} cut`);
+      await page.waitForFunction(() => document.querySelector('.is-canvas .cv-tools') && document.querySelector('.is-canvas .nc-more')); // a theme draws the page again
       const alone = await page.evaluate(() => { const at = sel => document.querySelector('.is-canvas ' + sel).getBoundingClientRect(), a = at('.cv-tools'), b = at('.nc-more'); return b.top > a.bottom || b.bottom < a.top; });
       must(!alone, `${width}: its menu stands alone in a row`);
     }
@@ -397,6 +398,7 @@ try {
     await open('Shared.canvas');
     await says('a', 'Ebb.');
     // Nothing of yours is unsaved: it is simply there, at the size you had, with the focus on its card.
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))); // it is fitted in the frame after it came
     await page.locator('.cv').focus();
     for (const k of ['-', '-']) await page.keyboard.press(k);
     await page.locator('.cv-node[data-node-id="b"]').focus();
@@ -517,12 +519,45 @@ try {
       await page.evaluate((w) => { location.hash = '#human-memory/n/' + w; }, where);
       const words = page.locator(where === 'Still.md' ? '.cv-still .cv-said' : '.cv .cv-edge-label');
       await words.waitFor();
-      const at = await words.evaluate((el) => { const a = el.getBoundingClientRect(); return [...el.closest('.cv, .cv-still').querySelectorAll('.cv-node')].filter((x) => { const b = x.getBoundingClientRect(); return a.right > b.left && a.left < b.right && a.bottom > b.top && a.top < b.bottom; }).length; });
-      must(at === 0, where + ': its words lie on a card');
+      const at = () => words.evaluate((el) => { const a = el.getBoundingClientRect(); return [...el.closest('.cv, .cv-still').querySelectorAll('.cv-node')].filter((x) => { const b = x.getBoundingClientRect(); return a.right > b.left && a.left < b.right && a.bottom > b.top && a.top < b.bottom; }).length; });
+      await waitForCondition(async () => (await at()) === 0, where + ': its words lie on a card'); // their typeface may still be on its way
       const img = page.locator('.cv-node.is-picture img');
       await img.waitFor();
       must(await img.evaluate((el) => { const a = el.getBoundingClientRect(), b = el.closest('.cv-node').getBoundingClientRect(), body = el.closest('.cv-body'); return a.bottom <= b.bottom && a.right <= b.right && a.width > b.width * 0.8 && body.scrollHeight <= body.clientHeight + 1; }), where + ': the picture is not whole in its card');
-      if (where === 'Row.canvas') must((await page.locator('.cv-node.is-picture').innerText()).trim() === 'sketch', 'its name');
+      if (where === 'Row.canvas') {
+        must((await page.locator('.cv-node.is-picture').innerText()).trim() === 'sketch', 'its name');
+        const size = page.viewportSize(), within = () => page.evaluate(() => document.querySelector('.cv-edge-label').getComputedTextLength() + 10 < +document.querySelector('.cv-edge-label-bg').getAttribute('width'));
+        for (const next of [{ width: 2300, height: 1300 }, size]) {
+          await page.setViewportSize(next);
+          await page.waitForTimeout(150);
+          await waitForCondition(within, next.width + ': the words are wider than what is under them');
+        }
+      }
+    }
+  });
+
+  await runner.check('where the words of an arrow have no room of their own, they lie on as little of a card as can be', async () => {
+    const x = await page.evaluate(async () => {
+      const { edgeGeometry } = await import('/ui/js/mind/canvas.js'),
+        card = (x) => ({ x, y: 0, width: 260, height: 160 }),
+        all = [card(0), card(300), card(660)]; // a hundred between the last two, and the words are 130 wide
+      return edgeGeometry(all[0], all[2], {}, all, 130, 26).midX;
+    });
+    must(Math.abs(x - 610) <= 16, 'at ' + x);
+  });
+
+  await runner.check('the last line of a full card fades until you come to its end; one with room has all its words', async () => {
+    const card = (id, x, text) => ({ id, type: 'text', x, y: 0, width: 260, height: 160, text });
+    fs.writeFileSync(path.join(root, 'Full.canvas'), JSON.stringify({ nodes: [card('long', 0, 'The harbour lay under grey rain. '.repeat(30)), card('short', 320, 'Rain.')], edges: [] }));
+    fs.writeFileSync(path.join(root, 'Shows.md'), '![[Full.canvas]]\n');
+    const soft = (all, long, down) => page.evaluate(([s, l, d]) => { const el = [...document.querySelectorAll(s + ' .cv-body')].find((x) => x.textContent.length > 100 === l); if (!el) return NaN; if (d) el.scrollTop = el.scrollHeight; return parseFloat(getComputedStyle(el).getPropertyValue('--cv-more')); }, [all, long, down]); // looked for each time, for a page may be drawn once more
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    for (const [name, all, theme] of [['Full.canvas', '.cv', 'mordant'], ['Shows.md', '.cv-still', 'mordant'], ['Full.canvas', '.cv', 'tacet']]) {
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=${theme}#human-memory/n/${name}`);
+      await page.waitForSelector(all + ' .cv-node:nth-of-type(2) .cv-body, ' + all + ' [data-node-id=short] .cv-body', { state: 'attached' });
+      await waitForCondition(async () => (await soft(all, true)) > 8, name + ': its last line is cut');
+      must((await soft(all, false)) === 0, name + ': the short one fades');
+      await waitForCondition(async () => (await soft(all, true, true)) < 1, name + ': its end fades too');
     }
   });
 
