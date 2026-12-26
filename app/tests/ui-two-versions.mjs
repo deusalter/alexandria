@@ -240,12 +240,14 @@ try {
     await goTo(here); await offered('Not kept yet.'); await page.keyboard.press('Escape'); await page.waitForSelector('.tw-hand', { state: 'detached' });
   });
   await runner.check('words you change after it was settled elsewhere are the ones offered when the same second version comes back', async () => {
-    const away = async () => { await goTo(note('One')); await at('One'); await page.waitForSelector('.tw-head', { state: 'detached' }); }, copy = file(`Round.${COPY}.md`);
-    two('Round'); await open('Round'); const here = await page.evaluate(() => location.hash), same = fs.readFileSync(copy);
-    await button('Put together').press('Enter'); await page.fill('.tw-hand', 'As I had it.'); await page.keyboard.press('Escape'); await page.waitForSelector('.tw-fork'); await away();
-    fs.unlinkSync(copy); await page.waitForTimeout(1000); await goTo(here); await page.waitForSelector('.tw-hand'); await page.fill('.tw-hand', 'As I have it now.'); await away();
-    fs.writeFileSync(copy, same); await page.waitForTimeout(1000); await goTo(here); await page.waitForSelector('.tw-hand'); await button('Keep this').waitFor();
-    must((await page.inputValue('.tw-hand')) === 'As I have it now.', 'offered is: ' + await page.inputValue('.tw-hand')); await page.keyboard.press('Escape');
+    const away = async () => { await goTo(note('One')); await at('One'); await page.waitForSelector('.tw-head', { state: 'detached' }); };
+    for (const [name, took] of [['Round', false], ['Taken', true]]) {
+      const copy = file(`${name}.${COPY}.md`); two(name); await open(name); if (took) await page.locator('.tw-side').nth(1).press('Space'); const here = await page.evaluate(() => location.hash), same = fs.readFileSync(copy);
+      await button('Put together').press('Enter'); await page.fill('.tw-hand', 'As I had it.'); await page.keyboard.press('Escape'); await page.waitForSelector('.tw-fork'); await away();
+      fs.unlinkSync(copy); await page.waitForTimeout(1000); await goTo(here); await page.waitForSelector('.tw-hand'); await page.fill('.tw-hand', 'As I have it now.'); await away();
+      fs.writeFileSync(copy, same); await page.waitForTimeout(1000); await goTo(here); await page.waitForSelector('.tw-hand'); await button('Keep this').waitFor();
+      must((await page.inputValue('.tw-hand')) === 'As I have it now.', 'offered is: ' + await page.inputValue('.tw-hand')); await page.keyboard.press('Escape'); await page.waitForSelector('.tw-fork'); await away();
+    }
   });
   await runner.check('when the other version is again as it was, what you wrote in last is offered', async () => {
     const version = async words => { fs.writeFileSync(file(`Turned.${COPY}.md`), words); await open('Turned'); await page.waitForFunction(x => document.querySelector('.tw-text').textContent.includes(x), /\w+ feet/.exec(words)[0]); await button('Put together').press('Enter'); };
