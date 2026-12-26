@@ -16,9 +16,13 @@ export {
   deleteMemoryEntry,
   clearAgentMemory,
   selectRelevantMemory,
-  isAboutThePerson,
-  goesToAgents,
+  listAboutYou,
+  sameAboutYou,
+  saidAgain,
 } from './store.mjs';
+
+export { daySaid, isAboutThePerson, keptAboutYou, sameWords, speaksOfTheWriter, standsIn } from './about-you.mjs';
+export { around, MAY_BE_KEPT, noteForTheWork, saidOfTheDraft, thatStand } from './place.mjs';
 
 export {
   inferKindFromRef,
@@ -34,6 +38,7 @@ export {
   getExclusions,
   listAlike,
   noteIdsBefore,
+  setEntriesExcluded,
   setExclusion,
   setAllowance,
   setUnisolatedAgentAllowance,

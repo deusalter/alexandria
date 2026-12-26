@@ -19,6 +19,7 @@ import {
   deleteConversation,
   restoreConversation,
   previewConversationOutbound,
+  withMemory,
 } from './agents/threads.mjs';
 import { untilGone } from './http.mjs';
 
@@ -40,6 +41,7 @@ export {
   deleteConversation,
   restoreConversation,
   previewConversationOutbound,
+  withMemory,
 };
 
 function sendJson(res, statusCode, payload) {
@@ -192,10 +194,11 @@ export async function handleSummon(req, res, archiveDir, body, extraOpts = {}) {
       onEvent: (name, data) => sendSse(name, data),
     });
 
+    const thread = await withMemory(archiveDir, result.thread);
     sendSse('done', {
-      summon: result.thread,
-      thread: result.thread,
-      turn: result.turn,
+      summon: thread,
+      thread,
+      turn: thread.turns.find((t) => t.id === result.turn.id),
       do: result.do,
       refused: result.refused,
       arrangement: result.arrangement,

@@ -543,6 +543,54 @@ export function isStanzaContainer(node) {
   return classes.some((c) => /^(stanza|lg|linegroup|verse-stanza)$/.test(c));
 }
 
+// One line of a poem in a paragraph of its own, as the books of some makers have it: <p class="line">.
+const VERSE_LINE_RE = /^(?:(?:poem|poetry|verse|stanza)[-_]?(?:line|l)|line|verse|poem|poetry)(?:[-_]?(?:\d+|first|last|start|end|indent(?:ed)?))?$/;
+const VERSE_BEGINS_RE = /^(?:.*[-_])?(?:first|start|begin|top|new[-_]?stanza|stanza[-_]?(?:start|first|begin|break))$/;
+const BESIDE_POEM_RE = /^(?:title|dedication|epigraph|note|headnote|subtitle|author|attribution|source|cite|date|signature)$/;
+
+function isLineLong(node) {
+  if (tagName(node) !== 'p' || getClasses(node).some((c) => BESIDE_POEM_RE.test(c))) return false;
+  if (countElements(node, (el) => el !== node && (/^(?:br|img|svg)$/.test(tagName(el)) || BLOCK_DESCENDANT_TAGS.has(tagName(el)) || getClasses(el).some((c) => /^(?:line|l|i\d+)$/.test(c))))) return false;
+  const text = collapseProseWhitespace(extractPlainTextSimple(node));
+  return /\p{L}/u.test(text) && text.length <= 90 && !/^\d/.test(text);   // "3 And God said": a verse of the Bible is a paragraph
+}
+const isVerseLine = (node) => getClasses(node).some((c) => VERSE_LINE_RE.test(c)) && isLineLong(node);
+/** In a box that says it is a poem no paragraph needs to say so again, when each of them is one line long. */
+const isPoemOfLines = (box) => {
+  const all = (box.children || []).filter((ch) => tagName(ch) === 'p' && extractPlainTextSimple(ch).trim() && !getClasses(ch).some((c) => BESIDE_POEM_RE.test(c)));
+  return all.length > 2 && all.every(isLineLong);
+};
+
+/**
+ * The paragraphs from children[at] on that are lines of one poem, as a box of lines for each stanza, or null when they are
+ * fewer than three. An empty paragraph between two, or a class that says a stanza begins, parts the stanzas.
+ */
+function poemOfLines(children, at, belongs, isLine = isVerseLine) {
+  const stanzas = [];
+  let count = 0;
+  let end = at;
+  let gap = true;
+  for (let i = at; i < children.length; i++) {
+    const ch = children[i];
+    if (!isElement(ch)) { if (ch.type === 'text' && ch.data.trim()) break; continue; }
+    if (tagName(ch) === 'p' && belongs(ch) && !countElements(ch, (el) => el !== ch) && !extractPlainTextSimple(ch).trim()) { gap = true; continue; }
+    if (!belongs(ch) || !isLine(ch)) break;
+    if (gap || getClasses(ch).some((c) => VERSE_BEGINS_RE.test(c))) stanzas.push([]);
+    stanzas.at(-1).push(ch);
+    count++;
+    gap = false;
+    end = i;
+  }
+  if (count < 3) return null;
+  // A break stands between the lines now, so their own class must not end them a second time. How far one is set in stays.
+  const attribsOf = (ch) => ({ ...ch.attribs, class: getClasses(ch).flatMap((c) => (!VERSE_LINE_RE.test(c) ? [c] : /indent/.test(c) ? ['indent'] : [])).join(' ') });
+  const box = (lines) => ({ type: 'tag', name: 'div', attribs: {}, children: lines.flatMap((ch, i) => [
+    ...(i ? [{ type: 'tag', name: 'br', attribs: {}, children: [] }] : []),
+    { type: 'tag', name: 'span', attribs: attribsOf(ch), children: ch.children, parent: ch.parent },
+  ]) });
+  return { stanzas: stanzas.map(box), end };
+}
+
 export function isLetterElement(node) {
   if (!isElement(node)) return false;
   const tag = tagName(node);
@@ -2764,6 +2812,8 @@ export function extractHtmlDocument(html, {
     }
   }
 
+  const isOfTheText = (n) => !footnoteNodeSet.has(n) && !isPgBoilerplateNode(n) && !isTocNavNode(n);
+
   // Poem / verse container: preserves child headings, dedications, and separate stanza blocks!
   function emitVerseContainer(node, curDir, curLang) {
     const isPre = tagName(node) === 'pre';
@@ -2813,7 +2863,17 @@ export function extractHtmlDocument(html, {
       }
     };
 
-    for (const ch of node.children || []) {
+    const isLine = isPoemOfLines(node) ? isLineLong : isVerseLine;
+    let poemEnd = -1;
+    for (const [at, ch] of (node.children || []).entries()) {
+      if (at <= poemEnd) continue;
+      const poem = isElement(ch) && isLine(ch) && poemOfLines(node.children, at, isOfTheText, isLine);
+      if (poem) {
+        flushLoose();
+        for (const stanza of poem.stanzas) emitSingleVerseNode(stanza, false, curDir, curLang);
+        poemEnd = poem.end;
+        continue;
+      }
       if (ch.type === 'text') {
         if (ch.data && (ch.data.trim() || looseInline.length)) looseInline.push(ch);   // the space between two words that are set apart is kept
         continue;
@@ -2934,9 +2994,18 @@ export function extractHtmlDocument(html, {
           loose = [];
         }
       };
-      for (const ch of n.children) {
+      let poemEnd = -1;
+      for (const [at, ch] of n.children.entries()) {
+        if (at <= poemEnd) continue;
         if (ch.type === 'text') {
           if (ch.data && (ch.data.trim() || loose.length)) loose.push(ch);
+          continue;
+        }
+        const poem = isElement(ch) && isVerseLine(ch) && poemOfLines(n.children, at, isOfTheText);
+        if (poem) {
+          flushLoose();
+          childBlocks.push(...poem.stanzas.map((stanza) => ({ type: 'verse', node: stanza })));
+          poemEnd = poem.end;
           continue;
         }
         if (!isElement(ch)) continue;
@@ -3402,7 +3471,9 @@ export function extractHtmlDocument(html, {
       }
     };
 
+    let poemEnd = -1;
     for (const [at, ch] of container.children.entries()) {
+      if (at <= poemEnd) continue;   // read with the poem it stands in
       if (ch.type === 'text') {
         inlineBuf.push(ch);
         continue;
@@ -3410,6 +3481,13 @@ export function extractHtmlDocument(html, {
       if (!isElement(ch)) continue;
       const t = tagName(ch);
       if (FORBIDDEN_TAGS.has(t)) continue;
+      const poem = isVerseLine(ch) && poemOfLines(container.children, at, isOfTheText);
+      if (poem) {
+        flushInline();
+        for (const stanza of poem.stanzas) emitSingleVerseNode(stanza, false, curDir, curLang);
+        poemEnd = poem.end;
+        continue;
+      }
       // What follows it at once: words standing between would be the ones it begins,
       // but empty anchors and page-number markers do not stand in the way.
       const isSkipBetween = (c) => {

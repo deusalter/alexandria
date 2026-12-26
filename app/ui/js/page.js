@@ -104,9 +104,9 @@ export function agentGloss(agent, opts) {
   return el;
 }
 
-/** The conversations about any of these texts or blocks, as { agent, id, target, el } for the left margin.
+/** The conversations about any of these texts or blocks, as { agent, id, target, quote, el } for the left margin.
     find(anchor) returns the block one belongs to, or null. */
 export function answersFor(find) {
   return A.summons.map(s => ({ s, target: s.anchor && find(s.anchor) })).filter(x => x.target)
-    .map(({ s, target }) => ({ agent: s.agent, id: s.id, target, el: glossOf(s) }));
+    .map(({ s, target }) => ({ agent: s.agent, id: s.id, target, quote: s.anchor.quote, el: glossOf(s) }));
 }

@@ -91,7 +91,12 @@ try {
     must(there.every(b => !b[1]), 'One is left out already');
     must(String(here()) === String(before), 'Something was copied');
     const at = () => page.evaluate(() => Boolean(document.activeElement?.closest('.shelf'))); must(await at(), 'The shelf has not the keyboard');
-    await page.evaluate(async () => (await import('/ui/js/router.js')).redraw()); must(await at(), 'Drawn again, the shelf has lost the keyboard');
+    // Drawn again, for a theme that came or colours that did, it hears you at once: a moment later is too late for a key you press now.
+    const [kept, hears] = await page.evaluate(async () => {
+      const { redraw } = await import('/ui/js/router.js'), press = key => (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })), hand = () => document.querySelector('.lib-title')?.textContent;
+      redraw(); const kept = Boolean(document.activeElement?.closest('.shelf')); press('End'); const last = hand(); press('Home'); return [kept, `${last}, ${hand()}`];
+    });
+    must(kept, 'Drawn again, the shelf has lost the keyboard'); must(hears === 'Salt Notes, Harbour Light', 'Drawn again, End and Home lead to: ' + hears); must(await at(), 'The shelf has lost the keyboard a moment later');
   });
 
   await runner.check('what is here, and what cannot be read and why, are seen too', async () => {

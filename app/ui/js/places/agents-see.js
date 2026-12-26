@@ -2,6 +2,7 @@
 import { A, agentName, api, date, isChapter, known as knownOf } from '../archive.js';
 import { on, pressing } from '../bus.js';
 import { h } from '../dom.js';
+import { looseRef, sameName } from '../match.js';
 import { calledOf } from '../mind/dates.js';
 import { forget } from '../mind/folders.js';
 import { choice, markChoice, pick, roam, toast, unread } from '../pieces.js';
@@ -18,7 +19,9 @@ const FOLDER = 'note-folder:', NOTE = 'note:';
 const SCOPES = { 'all:memory': 'All your days and notes', 'all:notes': 'All your notes', 'all:linked-notes': 'All your folders', 'all:manuscripts': 'All your manuscripts' };
 const isFolder = ref => ref.startsWith(FOLDER), isFiled = ref => isFolder(ref) || ref.startsWith(NOTE);
 const pathOf = ref => (isFolder(ref) ? ref.slice(FOLDER.length) : ref.slice(NOTE.length));
-const low = ref => (isFiled(ref) ? ref.toLowerCase() : ref);
+const low = ref => (isFiled(ref) ? sameName(ref) : ref);
+const lowOpen = /mac/i.test(navigator.platform) ? low : ref => (isFiled(ref) && /win/i.test(navigator.platform) ? ref.toLowerCase() : ref); // elsewhere a permission is about the one it names
+const draftOf = ref => /^(ms-[^/]+)\/./i.exec(ref)?.[1]; // the manuscript that a chapter is of
 const last = path => path.split('/').pop();
 const above = path => path.split('/').slice(0, -1).join(' / ');
 
@@ -31,17 +34,18 @@ function over(ref) {
     if (ref !== FOLDER + '.') out.push(FOLDER + '.');
     out.push('all:linked-notes', 'all:notes', 'all:memory');
   } else if (A.typeOf(ref) === 'memory') out.push('all:memory');
-  else if (ref.startsWith('ms-')) out.push('all:manuscripts');
+  else if (ref.startsWith('ms-')) out.push(...(draftOf(ref) ? [draftOf(ref)] : []), 'all:manuscripts');
   else if (A.typeOf(ref) === 'annotation') out.push('all:notes');
   else if (/^(cl|cx|ag)-[uihr]-\d+$/i.test(ref)) out.push('all:agent-memory');
   return out;
 }
 /** The rules, asked the way the server asks them: the nearest one counts, and private counts first. */
 function reader(rules) {
-  const shut = new Set(rules.items.map(x => low(x.ref))), open = new Set(rules.allow.map(x => low(x.ref)));
-  const first = refs => { for (const ref of refs) { if (shut.has(low(ref))) return false; if (open.has(low(ref))) return true; } return true; };
+  const shut = new Set(rules.items.map(x => low(x.ref))), open = new Set(rules.allow.map(x => lowOpen(x.ref))), older = new Set(rules.items.map(x => x.ref).filter(isFiled).map(looseRef));
+  const isShut = ref => shut.has(low(ref)) || (isFiled(ref) && !open.has(lowOpen(ref)) && older.has(looseRef(ref)));
+  const first = refs => { for (const ref of refs) { if (isShut(ref)) return false; if (open.has(lowOpen(ref))) return true; } return true; };
   const alike = new Set(Object.keys(rules.alike || {}).map(low)); // private because of a page they may be a copy of
-  const own = ref => shut.has(low(ref)) || open.has(low(ref));
+  const own = ref => isShut(ref) || open.has(lowOpen(ref));
   return { may: ref => (!own(ref) && alike.has(low(ref)) ? false : first([ref, ...over(ref)])), mayAbove: ref => first(over(ref)) };
 }
 /** Opens one thing to agents, also where something over it is private. */
@@ -54,18 +58,20 @@ function named(ref, label, vaults) {
   if (isFiled(ref)) {
     const path = pathOf(ref);
     if (path === '.') return { ref, name: 'All your folders', under: '' };
-    return { ref, name: isFolder(ref) ? last(path) : last(path).replace(/\.md$/i, ''), under: (isFolder(ref) ? 'Folder' : 'Note') + (above(path) ? ' in ' + above(path) : '') + (isFolder(ref) && vaults.has(path.toLowerCase()) ? (above(path) ? ',' : '') + ' from Obsidian' : '') };
+    return { ref, name: isFolder(ref) ? last(path) : last(path).replace(/\.md$/i, ''), under: (isFolder(ref) ? 'Folder' : 'Note') + (above(path) ? ' in ' + above(path) : '') + (isFolder(ref) && vaults.has(sameName(path)) ? (above(path) ? ',' : '') + ' from Obsidian' : '') };
   }
-  const x = A.get(ref), kind = A.typeOf(ref);
+  const x = A.get(ref), kind = A.typeOf(ref), draft = A.get(draftOf(ref));
   if (/^[at]-/.test(ref)) {
     const { book, title } = called({ ref }), says = label && label !== ref ? label : '', chapter = A.get(ref.split(':')[0])?.title, sort = kind === 'annotation' ? 'Note' : ref.includes(':') ? 'Passage' : 'Chapter';
     return { ref, name: (kind === 'annotation' && (x.note || x.quote)) || (sort === 'Passage' && says) || chapter || says || title, under: book ? `${sort} in ${book}` : '' };
   }
+  if (draftOf(ref)) return { ref, name: label || x?.title || 'Chapter ' + Number.parseInt(last(ref), 10), under: 'Chapter' + (draft?.title ? ' in ' + draft.title : '') };
   if (kind === 'work') return { ref, name: x.title, under: 'Book' + (x.author ? ' by ' + x.author : '') };
   if (kind === 'manuscript') return { ref, name: x.title, under: 'Manuscript' };
   if (kind === 'memory') return { ref, name: calledOf(x) || date(x.date), under: ['Day', calledOf(x) ? date(x.date) : ''].filter(Boolean).join(', '), also: x.title };
   return { ref, name: x?.title || label || called({ ref }).title, under: '' };
 }
+const DAYS = 'days', MANY = 12; // so many of the days that came together stand on one line
 const LIMIT = 12, MORE = 200; // how many stand there at first, and how many come with a press when there are too many for one
 
 /** changed: called when something was made private, or opened. */
@@ -73,7 +79,7 @@ export function mayRead(host, changed = () => {}) {
   const list = h('div', { class: 'see-list' });
   const find = h('input', { type: 'search', class: 'see-find', placeholder: 'Find a book, a folder or a note', 'data-unsent': '', oninput: () => { upTo.found = LIMIT; draw(); } });
   host.append(find, list);
-  let rules = null, vaults = new Set(), files = null;
+  let rules = null, vaults = new Set(), files = null, days = [], daysMay = false; // days: those that came from Obsidian closed, which are opened and closed together
   const upTo = { all: LIMIT, found: LIMIT };
   const turned = new Set(); // what you changed here stays in the list, to be changed back
 
@@ -92,10 +98,14 @@ export function mayRead(host, changed = () => {}) {
     return (line = line.then(() => put(x, may)).catch(e => toast(e.message, 6000)).then(take).catch(e => toast(e.message, 6000)).then(() => { if (wanted.get(ref) === mine) wanted.delete(ref); }).then(draw).then(changed));
   };
   async function put({ ref, name }, may) {
+    if (ref === DAYS) {
+      await api('POST', '/api/privacy/exclusions', { entries: days.map(x => ({ ref: x, label: A.get(x)?.title || '' })), excluded: !may });
+      return take();
+    }
     const send = (method, body) => api(method, '/api/privacy/exclusions' + (method === 'DELETE' ? '?' + new URLSearchParams(body) : ''), method === 'DELETE' ? null : body);
     if (isFolder(ref)) {
       // A folder made private closes all that is in it. One that is opened leaves a private one in it private.
-      const inside = may ? [] : rules.allow.filter(x => isFiled(x.ref) && low(x.ref) !== low(ref) && (ref === FOLDER + '.' || pathOf(x.ref).toLowerCase().startsWith(pathOf(ref).toLowerCase() + '/'))).map(x => x.ref);
+      const inside = may ? [] : rules.allow.filter(x => isFiled(x.ref) && low(x.ref) !== low(ref) && (ref === FOLDER + '.' || sameName(pathOf(x.ref)).startsWith(sameName(pathOf(ref)) + '/'))).map(x => x.ref);
       const folder = r => (r === FOLDER + '.' ? '' : pathOf(r));
       await api('PUT', '/api/notes/privacy', { folders: [ref, ...inside.filter(isFolder)].map(r => ({ folder: folder(r), allowAgents: may })) });
       for (const r of inside.filter(x => !isFolder(x))) await send('DELETE', { ref: r, allow: '1' });
@@ -117,35 +127,44 @@ export function mayRead(host, changed = () => {}) {
   let turn = 0;
   async function draw() {
     if (!rules) return;
-    const mine = ++turn, words = find.value.toLowerCase().split(/\s+/).filter(Boolean);
+    const mine = ++turn, words = sameName(find.value).split(/\s+/).filter(Boolean);
     const said = new Map([...Object.keys(rules.alike || {}).map(ref => ({ ref, label: '' })), ...rules.items, ...rules.allow].map(x => [low(x.ref), x]));
     let refs;
     if (words.length) {
-      const fits = x => { const t = [x.name, x.under, x.also].join(' ').toLowerCase(); return words.every(w => t.includes(w)); };
+      const fits = x => { const t = sameName([x.name, x.under, x.also].join(' ')); return words.every(w => t.includes(w)); };
       refs = [...A.works.map(w => w.id), ...A.manuscripts.map(m => m.id), ...await filed(), ...A.memories.map(m => m.id)];
       if (mine !== turn) return;
       refs = refs.map(ref => named(ref, '', vaults)).filter(fits);
-      const starts = x => !x.name.toLowerCase().startsWith(words[0]);
+      const starts = x => !sameName(x.name).startsWith(words[0]);
       refs.sort((x, y) => starts(x) - starts(y));
     } else {
       // What stands in a private folder is private with it, and is not said again.
-      const now = reader(rules), seen = new Set(said.keys()); for (const r of turned) seen.add(r);
+      const now = reader(rules), seen = new Set(said.keys()); for (const r of turned) if (r !== DAYS) seen.add(r); // the days have a line of their own
+      // Years of days that were closed as they came are one line. While most of them stand alike, the others are lines of their own.
+      const here = brought.filter(r => A.get(r)), shut = here.filter(r => !now.may(r)), most = shut.length * 2 > here.length;
+      days = here.length > MANY ? here : [];
+      if (days.length && most) for (const r of shut) if (!turned.has(low(r))) seen.delete(low(r));
+      daysMay = !most;
       refs = [...seen].filter(r => !isIts({ ref: r })).filter(r => turned.has(r) || now.may(said.get(r).ref) !== now.mayAbove(said.get(r).ref)).map(r => named(said.get(r)?.ref || known.get(r) || r, said.get(r)?.label, vaults));
       const kind = x => (SCOPES[x.ref] ? 0 : isFiled(x.ref) ? 1 : 2);
-      refs.sort((x, y) => kind(x) - kind(y) || (kind(x) === 1 ? pathOf(x.ref).localeCompare(pathOf(y.ref), undefined, { numeric: true }) : x.name.localeCompare(y.name)));
+      refs.sort((x, y) => kind(x) - kind(y) || (kind(x) === 1 ? pathOf(x.ref).localeCompare(pathOf(y.ref), undefined, { numeric: true }) : (A.get(y.ref)?.date || '').localeCompare(A.get(x.ref)?.date || '') || x.name.localeCompare(y.name)));
+      const num = n => n.toLocaleString('en');
+      if (days.length) refs.unshift({ ref: DAYS, name: 'Days from Obsidian', under: most && shut.length < days.length ? `${num(shut.length)} of ${num(days.length)} days` : `${num(days.length)} days` });
     }
     for (const x of refs) known.set(low(x.ref), x.ref);
     const is = reader(rules), at = document.activeElement, held = list.contains(at) && [at.closest('.see-row')?.dataset.ref, at.matches('.see-row')];
     // A row that takes the keyboard itself: no key changes anything there, arrows scroll, and Tab goes on to its choice.
     const onto = (r, itself, how) => { const to = itself ? r : r?.querySelector('[aria-checked=true]'); if (itself && r) r.tabIndex = -1; to?.focus(how); };
     const which = words.length ? 'found' : 'all', some = refs.slice(0, upTo[which]), left = refs.length - some.length;
-    list.replaceChildren(...some.map(x => row(x, wanted.get(low(x.ref))?.may ?? is.may(x.ref))), ...(words.length && !refs.length ? [h('p', { class: 'see-none' }, 'Nothing found')] : []),
+    list.replaceChildren(...some.map(x => row(x, wanted.get(low(x.ref))?.may ?? (x.ref === DAYS ? daysMay : is.may(x.ref)))), ...(words.length && !refs.length ? [h('p', { class: 'see-none' }, 'Nothing found')] : []),
       ...(left ? [word(left > MORE ? `${MORE} more of ${refs.length.toLocaleString()}` : `All ${refs.length.toLocaleString()}`, async () => { upTo[which] += MORE; await draw(); onto(list.querySelectorAll('.see-row')[some.length], true); })] : [])); // the keyboard goes on with the first that came
     if (held) onto([...list.querySelectorAll('.see-row')].find(r => r.dataset.ref === held[0]), held[1], { preventScroll: true });
   }
+  let brought = [];
   const known = new Map(); // a name as it is written, by its name in small letters
   Promise.all([take(), api('GET', '/api/notes/import/obsidian/reports').then(({ reports }) => {
-    for (const r of reports) for (const f of [...(r.privacy?.excludedFolders || []), ...(r.privacy?.allowedFolders || [])]) vaults.add(f.toLowerCase());
+    brought = [...new Set(reports.flatMap(r => r.privacy?.excludedRefs || []))].filter(r => r.startsWith('h-'));
+    for (const r of reports) for (const f of [...(r.privacy?.excludedFolders || []), ...(r.privacy?.allowedFolders || [])]) vaults.add(sameName(f));
   }).catch(() => {})]).then(draw).catch(e => list.replaceChildren(h('p', { class: 'see-none' }, e.message)));
   // Closed or opened in another window, by the other computer or in Notes: it says so here, after what you chose here meanwhile.
   return on('elsewhere', ({ changes, own }) => {

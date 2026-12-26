@@ -8,6 +8,7 @@ import {
   deleteConversation,
   restoreConversation,
   previewConversationOutbound,
+  withMemory,
 } from '../agents.mjs';
 import {
   handleArrange,
@@ -28,6 +29,7 @@ import {
   deleteMemoryEntry,
   getExclusions,
   listAlike,
+  setEntriesExcluded,
   setExclusion,
   setAllowance,
   setUnisolatedAgentAllowance,
@@ -194,7 +196,7 @@ export const routes = [
     async handler(_req, res, { archiveDir, params, sendJson, httpError }) {
       const conversation = await getConversation(archiveDir, params.id);
       if (!conversation) throw httpError(404, `Conversation "${params.id}" not found.`);
-      sendJson(res, 200, { conversation });
+      sendJson(res, 200, { conversation: await withMemory(archiveDir, conversation) });
     },
   },
   {
@@ -453,6 +455,7 @@ export const routes = [
       if (!body || typeof body !== 'object' || Array.isArray(body)) {
         throw httpError(400, 'Request body must be a JSON object.');
       }
+      if (Array.isArray(body.entries)) return sendJson(res, 200, { exclusions: await setEntriesExcluded(archiveDir, body.entries, body.excluded !== false) });
       const ref = typeof body.ref === 'string' ? body.ref.trim() : '';
       if (!ref) throw httpError(400, 'ref is required.');
       if (body.allow === true || body.excluded !== false) await keepNumbersFor(archiveDir, ref);
