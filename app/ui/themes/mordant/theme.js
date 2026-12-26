@@ -38,4 +38,5 @@ kit.registerTheme({
     ornament(el, ctx) { if (!['graph', 'library'].includes(ctx.surface)) washes(el); },
     furniture: vine,
   },
+  decorate(main, { surface, light }) { if (surface === 'human-memory') import('./margin.js').then((m) => m.margin(main, light === 'night'), () => {}); },
 });
