@@ -1,6 +1,6 @@
 // Two texts of the same chapter, word by word: what was taken out and what was put in, as an editor marks a proof.
 // The signs behind italics are not shown; a word that only changed its dress counts as changed.
-import { LEAD, pieces } from './setting.js';
+import { item, LEAD, LI, pieces, UNDER } from './setting.js';
 import { pictureIn } from './picture.js';
 
 const MOST = 1200;                                   // more differences than this in one place: the old words, then the new
@@ -28,8 +28,9 @@ export function walk(a, b) {
 }
 
 const WORD = /\s+|[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*|[^\s\p{L}\p{N}]/gu, DEF = /^\[\^([^\]\s]+)\]:\s*/;
-// One line -> its kind, and its words, each with how it is dressed.
-function read(line) {
+// One line -> its kind, and its words, each with how it is dressed. An item of a list: its sign, and how far in it stands.
+function read(line, listed) {
+  if (listed) { const li = LI.exec(line)[0], sign = li.trim(), deep = Math.min(3, li.slice(0, li.search(/\S/)).replace(/\t/g, '  ').length >> 1), dot = !/\d/.test(sign); return [{ kind: 'li', sign: dot ? '•' : sign, deep, key: '\nli' + deep + dot }, ...read(line.slice(li.length)).slice(1)]; }
   const kind = /^\s*(\*\s?\*\s?\*|#)\s*$/.test(line) ? 'break' : LEAD.h.test(line) ? 'h' : LEAD.q.test(line) ? 'q' : DEF.test(line) ? 'def' : 'p', out = [{ kind, key: '\n' + kind }], put = (text, c) => out.push({ text, c, key: c + '\u0001' + text });
   if (kind === 'break') { put('* * *', ''); return out; }
   const picture = pictureIn(line); if (picture) put(picture.name + ' ', 'picture');
@@ -62,16 +63,16 @@ function calm(runs) {
 }
 // then, now: the words of a chapter -> [{ kind, op, parts: [{ op, text, c }] }], one for each paragraph. op: 0, -1 gone, 1 new.
 export function compare(then, now) {
-  const full = (t) => t.replace(/\r\n?/g, '\n').split('\n').filter((l) => l.trim()).map((l) => l.trimEnd()), A = full(then), B = full(now), ids = new Map(), id = (k) => ids.get(k) ?? (ids.set(k, ids.size), ids.size - 1);
+  const LISTED = '\u0002', full = (t) => { const out = []; let goesOn = false, within = false; for (const l of t.replace(/\r\n?/g, '\n').split('\n')) { if (!l.trim()) { goesOn = false; continue; } const li = item(l, goesOn && !within, within); within = li || (within && (goesOn || UNDER.test(l))); goesOn = true; out.push((li ? LISTED : '') + l.trimEnd()); } return out; }, set = (l) => (l[0] === LISTED ? read(l.slice(1), true) : read(l)), A = full(then), B = full(now), ids = new Map(), id = (k) => ids.get(k) ?? (ids.set(k, ids.size), ids.size - 1);
   const rough = walk(A.map(id), B.map(id)), runs = [];
   for (let i = 0; i < rough.length; i++) {
-    const [op, x, y] = rough[i]; if (!op) { runs.push({ op: 0, ts: A.slice(x, y).flatMap(read) }); continue; }
-    const n = rough[i + 1], both = op < 0 && n?.[0] > 0, a = op < 0 ? A.slice(x, y).flatMap(read) : [], b = both ? B.slice(n[1], n[2]).flatMap(read) : op > 0 ? B.slice(x, y).flatMap(read) : []; if (both) i++;
+    const [op, x, y] = rough[i]; if (!op) { runs.push({ op: 0, ts: A.slice(x, y).flatMap(set) }); continue; }
+    const n = rough[i + 1], both = op < 0 && n?.[0] > 0, a = op < 0 ? A.slice(x, y).flatMap(set) : [], b = both ? B.slice(n[1], n[2]).flatMap(set) : op > 0 ? B.slice(x, y).flatMap(set) : []; if (both) i++;
     runs.push(...calm(walk(a.map((t) => id(t.key)), b.map((t) => id(t.key))).map(([o, p, q]) => ({ op: o, ts: (o > 0 ? b : a).slice(p, q) }))));
   }
   const out = []; let last = null;
   for (const { op, ts } of runs) for (const t of ts) {
-    if (t.kind) { last = { kind: t.kind, op, parts: [] }; out.push(last); continue; }
+    if (t.kind) { last = { kind: t.kind, op, parts: [], ...(t.sign && { sign: t.sign, deep: t.deep }) }; out.push(last); continue; }
     if (!last) { last = { kind: 'p', op, parts: [] }; out.push(last); }
     const p = last.parts.at(-1); if (p && p.op === op && p.c === t.c && !/ref|note|cite/.test(t.c)) p.text += t.text; else last.parts.push({ op, text: t.text, c: t.c });
   }
