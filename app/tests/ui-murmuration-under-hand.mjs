@@ -46,6 +46,11 @@ await murmurationSuite(async ({ check, page }) => {
     must(!(await page.names()).some(n => n.name === one.name && on(n, at(one))), `${one.name} is still there`);
     const title = await press();
     must(title !== one.name, `${one.name} is opened, and it is no longer there`);
+    // And what was pressed is heard of here at all.
+    await page.mouse.move(...at((await page.names()).find(n => n.name === 'Lamplight')));
+    await page.rests();
+    const last = await press();
+    must(last === 'Lamplight', `pressing Lamplight chose ${last}`);
   });
 
   await check('whichever way you go on, there are birds in sight', async () => {

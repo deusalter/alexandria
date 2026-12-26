@@ -37,6 +37,15 @@ async function open(archiveDir) {
   page.on('pageerror', e => page.errors.push(e.message));
   await page.goto(`${srv.baseUrl}/ui/graphs/murmuration/index.html?embed=1&hosted=1&calm=0`, { waitUntil: 'commit' });
   await page.waitForFunction(() => window.graph?.resting?.());
+  // window.chosen: what was pressed.
+  await page.evaluate(() =>
+    addEventListener('message', e => {
+      if (e.data?.type !== 'graph.select') return;
+      window.chosen = e.data.node;
+      // As the app does it: its card opens on the right.
+      if (e.data.node) postMessage({ type: 'graph.control', op: 'room', right: 340, bottom: 60 }, location.origin);
+    }),
+  );
   // Two pictures later it rests again: what was pressed has been answered.
   page.rests = async () => {
     await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));

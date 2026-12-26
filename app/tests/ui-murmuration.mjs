@@ -43,15 +43,7 @@ await murmurationSuite(async ({ check, page, open }) => {
     const view = () => page.evaluate(() => JSON.stringify(window.graph.view())),
       before = await view(),
       { x, y, w, h } = (await page.names()).find(n => n.name === 'Lamplight');
-    await page.evaluate(() => {
-      window.chosen = null;
-      addEventListener('message', e => {
-        if (e.data?.type !== 'graph.select') return;
-        window.chosen = e.data.node;
-        // As the app does it: its card opens on the right.
-        if (e.data.node) postMessage({ type: 'graph.control', op: 'room', right: 340, bottom: 60 }, location.origin);
-      });
-    });
+    await page.evaluate(() => (window.chosen = null));
     await page.mouse.move(x + w / 2, y + h / 2);
     await page.rests();
     await page.evaluate(() => new Promise(done => setTimeout(done, 1500))); // resting on it brings the flock down, and it is still the name you mean
