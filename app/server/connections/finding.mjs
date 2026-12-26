@@ -7,6 +7,7 @@ import path from 'node:path';
 import { loadArchive } from '../archive.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
 import { todayIso } from '../fs-atomic.mjs';
+import { sameName } from '../notes/same-name.mjs';
 import { DAYS } from './candidates.mjs';
 import { NOT_ASKED, isBroadContainerRef, lookForDiscovery, withLook } from './index.mjs';
 import { assertIsolatedJudgeAgent, checkRefsPrivacy, normalizeAgentId } from './judge.mjs';
@@ -24,8 +25,8 @@ function within(ref) {
   if (ref.startsWith('t-')) return (p) => p.textId === ref;
   if (ref === DAYS) return (p) => p.kind === 'memory' && p.provenance === 'human';
   if (!ref.startsWith('note-folder:')) return null;
-  const folder = ref.slice('note-folder:'.length).replace(/^\.?\/*|\/+$/g, '').toLowerCase();
-  return (p) => p.kind === 'linked-note' && (!folder || p.relPath.toLowerCase().startsWith(`${folder}/`));
+  const folder = sameName(ref.slice('note-folder:'.length).replace(/^\.?\/*|\/+$/g, ''));
+  return (p) => p.kind === 'linked-note' && (!folder || sameName(p.relPath).startsWith(`${folder}/`));
 }
 
 const sideOf = (p) => ({

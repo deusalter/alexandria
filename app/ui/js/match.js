@@ -9,6 +9,11 @@ export const alike = c => ALIKE[c] || (c.length > 1 ? c.normalize('NFKC') : c > 
 const LATIN = /[\p{Script=Latin}\p{Script=Greek}\p{Script=Arabic}\p{Script=Hebrew}ёЁ]/u, folded = new Map();
 const foldOne = c => { let to = folded.get(c); if (to == null) folded.set(c, to = PLAIN[c] || alike(LATIN.test(c) ? c.normalize('NFD')[0] : c)); return to; };
 export const fold = s => String(s || '').replace(/[^\x00-\x7f]/g, foldOne).toLowerCase().replace(/ς/g, 'σ');
+/** A note's path, or a rule about it, as names are compared: in small letters, and each letter one sign with its accents. A Mac
+    and some sync programs write é as two signs; it is the same name. `e` is another letter here, unlike in what is searched. */
+export const sameName = path => path.normalize('NFC').toLowerCase();
+/** A rule without the spaces around the name it is about. It could lose them once: it still closes what it was about. */
+export const looseRef = ref => sameName(ref.replace(/^(note(?:-folder)?:)\s+/, '$1').trim());
 /** Scripts that put no spaces between words: there a word is found wherever it stands. */
 export const UNSPACED = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff]|[\ud840-\ud88d][\udc00-\udfff]/;
 /** Korean sets the small words after a noun against it: 학교 is found in 학교에서, though it was typed to its end. */
