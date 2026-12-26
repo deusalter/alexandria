@@ -5,6 +5,7 @@ import path from 'node:path';
 import { authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
 import { captureArchiveSnapshot } from '../server/history/engine.mjs';
 import { moveNoteOrFolder, trashPath } from '../server/notes/store.mjs';
+import { closeAllNoteIndexes } from '../server/notes/index-db.mjs';
 
 const runner = createRunner(), errors = [];
 const must = (ok, what) => { if (!ok) throw new Error(what); };
@@ -240,6 +241,7 @@ try {
   await runner.check('the page could be driven', () => { throw e; });
 } finally {
   if (browser) await browser.close();
+  closeAllNoteIndexes(); // opened here too, and Windows deletes no open file
   if (srv) await (srv.close ? srv.close() : srv.stop());
 }
 process.exit(runner.finish() ? 1 : 0);
