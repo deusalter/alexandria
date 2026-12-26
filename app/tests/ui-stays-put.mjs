@@ -23,6 +23,11 @@ try {
       await post('/api/memory', { date: today, title: today, body: 'Buy lamp oil.' });
       await waitInPage(page, () => /Buy lamp oil/.test(document.querySelector('.db.scroller')?.textContent || ''), null, 'the note does not come');
       await waitForCondition(async () => Math.abs(await top() - 1200) < 150, 'you are taken away'); await page.waitForTimeout(400); ok(Math.abs(await top() - 1200) < 150, 'and stay there: ' + await top()); await page.close();
+      // Now today has words: the app has put the caret at their end by itself, and you read on further down.
+      const again = await open(days, '#human-memory'); await waitInPage(again, () => document.activeElement?.matches('.today textarea'), null, 'the caret is not at the end of today');
+      const now = () => again.evaluate(() => document.querySelector('.db.scroller').scrollTop); await again.mouse.move(700, 500); await again.mouse.wheel(0, 1500); await waitForCondition(async () => await now() === 1500, 'the wheel does nothing');
+      await post('/api/memory', { date: today, title: today, body: 'And wicks.' }); await waitInPage(again, () => /And wicks/.test(document.querySelector('.db.scroller')?.textContent || ''), null, 'the second does not come');
+      await waitInPage(again, () => document.activeElement?.matches('.today textarea'), null, 'the caret is lost'); await again.waitForTimeout(500); ok(Math.abs(await now() - 1500) < 150, 'with the caret in today you are taken to ' + await now()); await again.close();
     }),
     runner.check('in an empty Reader one name has the line, also in another width; the ring is whole, and a low window shows every name', async () => {
       const page = await open(empty, '#reader'); await page.waitForSelector('.first-book.here'); const list = page.locator('.first-list'), lines = page.locator('.first-row i svg');
