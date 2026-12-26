@@ -52,7 +52,7 @@ import {
   closeAsBefore,
   rulesIn,
 } from './privacy.mjs';
-import { movedInApp } from './moved-outside.mjs';
+import { movedInApp, wroteHere } from './moved-outside.mjs';
 import { openingOf } from './opening.mjs';
 import { getMachineHistoryTag } from '../history/engine.mjs';
 import { wasRenamed } from '../history/renamed.mjs';
@@ -1174,6 +1174,7 @@ export async function createNote(archiveDir, { path: rawPath, folder = '', title
     taken();
 
     markInAppPath(archiveDir, relPath);
+    await wroteHere(archiveDir, relPath, content, { isNew: true }).catch(() => {});
     // Looked at again as the words go into place: another program may have made the file meanwhile.
     await atomicWriteFile(absPath, content, 'utf8', { lastLook: taken });
     const writtenMs = Math.round((await fsp.stat(absPath)).mtimeMs);
@@ -1295,6 +1296,7 @@ export async function saveNote(
 
     // Write the person's words verbatim, atomically.
     markInAppPath(archiveDir, normPath);
+    await wroteHere(archiveDir, normPath, content).catch(() => {});
     const write = () => atomicWriteFile(absPath, content, 'utf8', { lastLook });
     try {
       await (confirmed ? keepWhatGoes(archiveDir, absPath, existingDecoded.text, content, write) : write());
