@@ -136,7 +136,7 @@ try {
   const mixedImp = await importPdfBuffer(srv.archiveDir, buildMinimalPdf([typed('Before the plate'), { jbig2: jbig2Stream }, [], typed('After the plate')], { title: 'Report with a Plate' }), 'plate.pdf');
   const coveredImp = await importPdfBuffer(srv.archiveDir, buildMinimalPdf([{ jbig2: jbig2Stream }, [{ text: 'The Covered Report', size: 24 }, ...typed('After the cover')]], { title: 'The Covered Report' }), 'cover.pdf');
   const said = ['The boatman knew the river and the keeper knew the', 'bridge, and in the evening they sat on the wall.'];
-  const tableImp = await importPdfBuffer(srv.archiveDir, onTypewriter([lines(said), [rule(49), ...rows([['Name', 'Boats', 'Remarks']], [60, 170, 230], 60), rule(65), ...rows([['Aber', '12', ['Has a bridge', 'Closed']], ['Brill', '31', 'None'], ['Corran', '4', 'Deep water']], [60, 170, 230], 78), rule(135), ...lines(said, 170)]], { title: 'Harbours' }), 'harbours.pdf');
+  const tableImp = await importPdfBuffer(srv.archiveDir, onTypewriter([lines(said), [rule(49), ...rows([['Name', 'Boats', 'Remarks']], [60, 170, 230], 60), rule(65), ...rows([['Aber', '12', ['Open', 'Has a bridge']], ['Brill', '31', 'None'], ['Corran', '4', 'Deep water']], [60, 170, 230], 78), rule(135), ...lines(said, 170)]], { title: 'Harbours' }), 'harbours.pdf');
   await notifyArchiveChanged(srv.archiveDir, ['books']);
 
   browser = await launchBrowser();
@@ -218,7 +218,7 @@ try {
   await runner.check('a table stands as one, a line of a cell stays a line, and the page it begins is named at the words after it', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html#reader/${tableImp.texts[0]}`); await page.waitForSelector('.book .table');
     equal(await page.locator('.book .table th').allInnerTexts(), ['Name', 'Boats', 'Remarks'], 'its head');
-    equal(await page.locator('.book .table tbody tr').first().locator('td').allInnerTexts(), ['Aber', '12', 'Has a bridge\nClosed'], 'a row');
+    equal(await page.locator('.book .table tbody tr').first().locator('td').allInnerTexts(), ['Aber', '12', 'Open\nHas a bridge'], 'a row');
     equal(await page.locator('.leaf-no').allTextContents(), ['p. 1', 'p. 2'], 'pages named');
   });
 
