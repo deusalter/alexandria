@@ -113,4 +113,33 @@ await readsSuite(({ check, open }) => [
   await p.locator('.writing-page .ed-link', { hasText: 'Ilse' }).click({ modifiers: ['Control'] });
   await p.waitForFunction(() => document.querySelector('.desk-beside:not([hidden])')?.textContent.includes('Keeps the sluice'));
 }),
+
+() => check('what you write right behind the properties begins below them, and deleting never runs into them', async () => {
+  const { a, p } = await open(3);
+  await put(p, 'Nobody rang'); await p.keyboard.press('Control+Backspace'); await p.waitForTimeout(1200);
+  equal(a.files()['03'], DRAFT.chapters[2].text, 'nothing is deleted');
+  await p.evaluate(() => { const v = AX.state.page.view, d = v.state.doc.toString(), at = d.indexOf('\n---\n\n# The ferry') + 4; v.dispatch({ selection: { anchor: at }, userEvent: 'select' }); v.focus(); });
+  await p.keyboard.type('So.'); ok((await doc(p)).includes('\n---\n\nSo.\n\n# The ferry'), JSON.stringify(await doc(p)));
+  await p.keyboard.press('Control+z'); ok((await doc(p)).includes('\n---\n\n# The ferry'), 'one undo takes it back');
+}),
+
+...[true, false].map((key) => () => check('letters put together from several keys go below the properties too' + (key ? '' : ', also when no key said that they come'), async () => {
+  const { p } = await open(1, { title: 'The Salt Road', chapters: [{ n: 1, title: 'The harbour', text: '---\ntype: chapter\n---' }] });
+  const cdp = await p.context().newCDPSession(p); if (key) await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', windowsVirtualKeyCode: 229, key: 'Process' });
+  for (const text of ['に', 'にほ', 'にほん']) await cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
+  await cdp.send('Input.insertText', { text: '日本' });
+  await p.waitForFunction(() => AX.state.page.view.state.doc.toString().endsWith('\n---\n\n日本'), null, { timeout: 5000 }).catch(() => {});
+  ok((await doc(p)).endsWith('type: chapter\n---\n\n日本'), JSON.stringify(await doc(p)));
+})),
+
+() => check('a chapter that holds only properties and a remark opens behind the remark', async () => {
+  const text = '---\ntype: chapter\n---\n\n> [!note] Before\n> soon', { p } = await open(1, { title: 'The Salt Road', chapters: [{ n: 1, title: 'The harbour', text }] });
+  await p.keyboard.type(' enough'); ok((await doc(p)).endsWith('> soon enough'), JSON.stringify(await doc(p)));
+}),
+
+() => check('Alt Enter opens a chapter of this manuscript by its name', async () => {
+  const { p } = await open(1, { title: 'The Salt Road', chapters: [{ n: 1, title: 'The harbour', text: 'Told in [[The ferry]] again.' }, { n: 2, title: 'The ferry', text: 'Nobody rang for it.' }] });
+  await put(p, 'ferry]] again'); await p.keyboard.press('Alt+Enter');
+  await p.waitForFunction(() => document.querySelector('.desk-beside:not([hidden])')?.textContent.includes('Nobody rang'));
+}),
 ]);

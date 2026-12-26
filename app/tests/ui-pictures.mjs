@@ -18,6 +18,8 @@ await picturesSuite(async ({ check, srv, page, open, middle, painted, red, byNam
   });
 
   await painted();
+  await middle(MADE.title);
+  await page.waitForTimeout(760); // a key soon after another is taken for typing
 
   await check('Enter wears it: the graph is drawn so, says whose it is, and is so again after a restart', async () => {
     await page.keyboard.press('Enter');

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Planet: the names of the books stay where they are while the pointer goes over the land and to them, and pressing one opens the card of
-// that book, near the land and from afar.
+// Planet: near the land the names of the books stay where they are while the pointer goes over it and to them, and pressing one opens the
+// card of that book.
 import { must, planetBooksSuite } from './helpers/planet-books.mjs';
 
 await planetBooksSuite(async ({ check, page, graph, rest, names, down }) => {
@@ -33,23 +33,5 @@ await planetBooksSuite(async ({ check, page, graph, rest, names, down }) => {
     must((await page.locator('.gc').innerText()).includes(summit.text), `not the card of ${summit.text}`);
     await page.keyboard.press('Escape');
     await rest();
-  });
-
-  await check('pressing the name of a book opens its card', async () => {
-    await page.keyboard.press('0');
-    await rest();
-    await page.mouse.move(640, 20);
-    // beside the globe, where there is nothing but the name
-    const book = (await names()).filter(n => n.kind === 'massif' && n.book && n.x > 40).sort((a, b) => a.x - b.x)[0];
-    const at = [book.x + 12, book.y + book.h / 2];
-    await page.mouse.move(...at);
-    await graph.waitForFunction(() => document.querySelector('#gl').style.cursor === 'pointer');
-    await rest();
-    const after = (await names()).find(n => n.text === book.text);
-    must(after && Math.abs(after.x - book.x) < 1 && Math.abs(after.y - book.y) < 1, 'the name moved away from under the pointer');
-    await page.mouse.click(...at);
-    await page.waitForSelector('.gc');
-    const card = await page.locator('.gc').innerText();
-    must(card.includes(book.text), `${book.text}: ${card.slice(0, 80)}`);
   });
 });

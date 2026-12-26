@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // Planet: a book is found by its name. Each book is a summit (up to 24 on one land); its name is on the land once, also on the way down, and never
-// under the line at the foot of the app; and the nearer, the more names. Pressing one: -pressed.
+// under the line at the foot of the app; the nearer, the more names; and pressing a name opens the card of that book. Near the land: -pressed.
 import { must, planetBooksSuite } from './helpers/planet-books.mjs';
 
-await planetBooksSuite(async ({ check, page, graph, names, down }) => {
+await planetBooksSuite(async ({ check, page, graph, rest, names, down }) => {
   await check('every book is a summit', async () => {
     const { books, without, together } = await graph.evaluate(() => {
       const { W } = window.__planet,
@@ -33,5 +33,23 @@ await planetBooksSuite(async ({ check, page, graph, names, down }) => {
     const [, all] = seen.at(-1),
       chapters = all.filter(n => n.kind === 'record');
     must(all.length - chapters.length >= 4 && chapters.length >= 4, `${all.length} names, ${chapters.length} of chapters`);
+  });
+
+  await check('pressing the name of a book opens its card', async () => {
+    await page.keyboard.press('0');
+    await rest();
+    await page.mouse.move(640, 20);
+    // beside the globe, where there is nothing but the name
+    const book = (await names()).filter(n => n.kind === 'massif' && n.book && n.x > 40).sort((a, b) => a.x - b.x)[0];
+    const at = [book.x + 12, book.y + book.h / 2];
+    await page.mouse.move(...at);
+    await graph.waitForFunction(() => document.querySelector('#gl').style.cursor === 'pointer');
+    await rest();
+    const after = (await names()).find(n => n.text === book.text);
+    must(after && Math.abs(after.x - book.x) < 1 && Math.abs(after.y - book.y) < 1, 'the name moved away from under the pointer');
+    await page.mouse.click(...at);
+    await page.waitForSelector('.gc');
+    const card = await page.locator('.gc').innerText();
+    must(card.includes(book.text), `${book.text}: ${card.slice(0, 80)}`);
   });
 });

@@ -106,6 +106,7 @@ export async function picturesSuite(checks) {
     };
     /** One that Claude Code painted earlier hangs there, drawn as it is on your graph. */
     const painted = async (one = MADE, id = 'embers-under-glass') => {
+      await page.goto('about:blank'); // what is still being drawn for the page before is let go
       await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#library`);
       await page.waitForFunction(() => document.documentElement.dataset.surface === 'library');
       await page.evaluate(async made => {

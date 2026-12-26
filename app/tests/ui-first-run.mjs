@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // An empty archive: the Library offers the guide, ten classics in outline, and your own books and writing beside them. How they look in
-// every theme: -looks; all ten at once, while you close the window or stop them: -adding.
+// every theme: -looks; all ten at once, while you close the window or begin again: -adding; stopped: -stopping.
 import { authenticateContext, startRealServer, waitForCondition } from './ui-harness.mjs';
 import { act, firstRunSuite, ok, ten } from './helpers/first-run.mjs';
 

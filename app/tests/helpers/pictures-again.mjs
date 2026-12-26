@@ -1,4 +1,4 @@
-// What ui-pictures-again and -another share: painting one while you do something else, going away and coming back, and wearing it.
+// What ui-pictures-again, -another and -failed share: painting one while you do something else, going away and coming back, and wearing it.
 import { MADE, picturesSuite } from './pictures.mjs';
 
 export const LONG = {
