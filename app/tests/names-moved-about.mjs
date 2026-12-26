@@ -68,12 +68,21 @@ async function run(way, n) {
     const by = chance(2) ? at('z.tmp') : path.join(dir, 'z.md'), learn = async () => { if (!chance(3)) { said.push('learnt'); await learnNoteRules(dir); } };
     for (const [from, to] of [[at(a), by], [at(b), at(a)], [by, at(b)]]) { await fs.rename(from, to); if (to !== at(b)) await learn(); }
   };
+  /** They change what they hold: one is copied outside, the other over it, and the first over that. */
+  const exchange = async (a, b) => {
+    const isNew = chance(2), out = path.join(dir, 'held.md'), lay = async (from, to) => { if (isNew) await fs.rm(to, { force: true }); await fs.copyFile(from, to); };
+    await fs.copyFile(at(a), out);
+    await lay(at(b), at(a)); await aged(a);
+    if (chance(3)) { said.push('learnt'); await learnNoteRules(dir); }
+    await lay(out, at(b)); await aged(b);
+  };
+  const away = [];
   const other = (rel) => { const by = rel.split('/'), name = by.pop(); return [...by, name.normalize(name.normalize('NFC') === name ? 'NFD' : 'NFC')].join('/'); };
   const free = async (rel) => !(await all()).files.concat((await all()).folders).some((x) => x.normalize('NFC').toLowerCase() === rel.normalize('NFC').toLowerCase());
   for (let step = 0; step < STEPS; step++) {
     // One to three things at once, before anything is learnt.
     for (let k = 1 + chance(3); k > 0; k--) {
-      const { files, folders } = await all(), what = one(['move', 'copy', 'over', 'lay', 'respell', 'swap', 'swap', 'folder', 'folders']), a = one(files), b = one(files), f = one(folders), g = one(folders), to = `${one(['', 'Open/', 'New/'])}${file(one(['Cafe.md', 'Oil.md', 'Later.md', 'Senal.md']))}`;
+      const { files, folders } = await all(), what = one(['move', 'copy', 'over', 'lay', 'respell', 'swap', 'swap', 'folder', 'folders', 'away', 'back', 'exchange']), a = one(files), b = one(files), f = one(folders), g = one(folders), to = `${one(['', 'Open/', 'New/'])}${file(one(['Cafe.md', 'Oil.md', 'Later.md', 'Senal.md']))}`;
       if (what === 'move' || what === 'copy') {
         if (!(await free(to))) continue;
         await fs.mkdir(path.dirname(at(to)), { recursive: true });
@@ -83,6 +92,9 @@ async function run(way, n) {
       else if (what === 'lay' && a !== b) { await fs.copyFile(at(a), at(b)); await aged(b); said.push(`lay a copy of ${a} over ${b}`); }
       else if (what === 'respell' && other(a) !== a && !files.includes(other(a))) { await fs.rename(at(a), at(other(a))); said.push(`respell ${a}`); }
       else if (what === 'swap' && a !== b) { await swap(a, b); said.push(`swap ${a} <> ${b}`); }
+      else if (what === 'exchange' && a !== b) { await exchange(a, b); said.push(`exchange ${a} >< ${b}`); }
+      else if (what === 'away' && files.length > 2) { away.push(`out${step}-${k}.md`); await fs.rename(at(a), path.join(dir, away.at(-1))); said.push(`away ${a}`); }
+      else if (what === 'back' && away.length && (await free(to))) { await fs.mkdir(path.dirname(at(to)), { recursive: true }); await fs.rename(path.join(dir, away.shift()), at(to)); said.push(`back as ${to}`); }
       else if (what === 'folder' && f) { const there = file(one(['Moved', 'Open/Cafe'])); if (there.startsWith(`${f}/`) || !(await free(there))) continue; await fs.mkdir(path.dirname(at(there)), { recursive: true }); await fs.rename(at(f), at(there)); said.push(`folder ${f} > ${there}`); }
       else if (what === 'folders' && f && g && f !== g && !f.startsWith(`${g}/`) && !g.startsWith(`${f}/`)) { await swap(f, g); said.push(`folders ${f} <> ${g}`); }
     }
@@ -103,7 +115,7 @@ async function made(name, notes, { items, allow = [] }, act, { closed = false } 
   for (const [rel, text] of Object.entries(notes)) { await fs.mkdir(path.dirname(at(rel)), { recursive: true }); await fs.writeFile(at(rel), text); }
   await fs.mkdir(path.join(dir, 'privacy'), { recursive: true });
   await fs.writeFile(path.join(dir, 'privacy', 'exclusions.json'), JSON.stringify({ version: 1, items: items.map(rule), allow: allow.map(rule) }));
-  const cache = path.join(dir, '.alexandria', 'note-prints.json'), words = [...new Set(Object.values(notes).map((text) => /quince of (\w+)/.exec(text)[1]))];
+  const cache = path.join(dir, '.alexandria', 'note-prints.json'), words = [...new Set(Object.values(notes).map((text) => /quince (?:of )?(\w+)/i.exec(text)[1]))];
   let srv = await startServer({ archiveDir: dir, port: 0 });
   const mcp = createMcpDispatcher({ archiveDir: dir, agent: 'claude' });
   const come = async () => {
@@ -126,19 +138,29 @@ async function made(name, notes, { items, allow = [] }, act, { closed = false } 
       await new Promise((next) => setTimeout(next, 100));
     }
   };
+  /** Which of them an agent may read, once all is learnt. */
+  const may = async (want, when) => {
+    for (let i = 0; ; i++) {
+      await come(); // asked as an agent does, the rules are learnt first
+      const access = agentAccess(await readPrivacyDoc(dir)), now = Object.fromEntries(Object.keys(want).map((rel) => [rel, access(rel).allowed]));
+      if (JSON.stringify(now) === JSON.stringify(want)) return;
+      if (i > 20) assert.deepEqual(now, want, when);
+      await new Promise((next) => setTimeout(next, 100));
+    }
+  };
   const known = async () => { for (let i = 0; i < 100; i++) { const now = await fs.readFile(cache, 'utf8').then(JSON.parse, () => null); if (now && Object.keys(notes).every((rel) => now.seen.includes(rel))) return; await new Promise((next) => setTimeout(next, 50)); } throw new Error('The rules were not learnt'); };
   const swap = async (a, b) => { await fs.rename(at(a), at('z.tmp')); await fs.rename(at(b), at(a)); await fs.rename(at('z.tmp'), at(b)); };
   try {
     await known();
     if (closed) { await srv.close(); srv = null; }
-    await act({ at, swap, is });
+    await act({ at, swap, is, may });
   } finally {
     await mcp.close?.();
     await srv?.close();
     closeNoteIndex(dir); closeArchiveIndex(dir);
   }
 }
-const long = (word) => `The quince of ${word} stood by the wall for a very long time, and nobody ever asked whose it was.\n`, short = (word) => `quince of ${word}\n`;
+const long = (word) => `The quince of ${word} stood by the wall for a very long time, and nobody ever asked whose it was.\n`, short = (word) => `quince of ${word}\n`, few = (word) => `# Quince ${word}\n`;
 
 try {
   for (const closed of [false, true]) {
@@ -193,11 +215,46 @@ try {
       await is(['beryl', 'topaz'], 'One of two is gone');
       await fs.writeFile(at('Two.md'), short('beryl'));
       await is(['beryl', 'topaz'], 'Another begins with the same words');
-      // Saved as a new file, three times: only what it holds in the end is what an open one may not begin with.
+      // Saved as a new file, three times: what it held for a moment is remembered of a short one as of a long one.
       for (const word of ['topaz', 'opal', 'agate']) { await save('Harbour.md', short(word)); await is(['beryl', 'topaz'], `Saved with ${word}`); }
       await fs.writeFile(at('Three.md'), short('topaz'));
       await fs.rm(at('Sail.md'));
-      await is(['beryl', 'topaz'], 'An open one with what it held before');
+      await is(['beryl'], 'Another with what it held before');
+    }, { closed }));
+    await check(`away while its folder gets another name, ${when}`, () => made(`away-${closed}`, { 'Shut/One.md': short('agate'), 'Shut/Two.md': long('garnet'), 'Shut/Three.md': few('beryl'), 'Shut/Oil.md': short('coral'), 'Open/One.md': short('onyx'), 'Open/Three.md': few('topaz') }, { items: ['note-folder:Shut'] }, async ({ at, is }) => {
+      await is(['onyx', 'topaz'], 'At first');
+      for (const n of ['One', 'Two', 'Three']) await fs.rename(at(`Shut/${n}.md`), at(`../${n}.md`));
+      await is(['onyx', 'topaz'], 'Three are away');
+      await fs.rename(at('Shut'), at('Came'));
+      await is(['onyx', 'topaz'], 'Another name');
+      await fs.mkdir(at('Shut'));
+      await fs.writeFile(at('Shut/One.md'), short('jade'));
+      await is(['onyx', 'topaz'], 'Another folder has the old one');
+      for (const n of ['One', 'Two', 'Three']) await fs.rename(at(`../${n}.md`), at(`Sail ${n}.md`));
+      await is(['onyx', 'topaz'], 'And they are back');
+    }, { closed }));
+    await check(`two that change what they hold, one after the other, ${when}`, () => made(`held-${closed}`, { 'Shut/One.md': short('agate'), 'Shut/Two.md': long('garnet'), 'Open/One.md': short('onyx'), 'Open/Two.md': long('topaz'), 'Harbour.md': short('opal') }, { items: ['note-folder:Shut'] }, async ({ at, is }) => {
+      await is(['onyx', 'opal', 'topaz'], 'At first');
+      const copy = async (from, to, isNew) => { if (isNew) await fs.rm(at(to), { force: true }); await fs.copyFile(at(from), at(to)); };
+      for (const [n, isNew, left] of [['One', false, ['opal', 'topaz']], ['Two', true, ['opal']]]) {
+        await copy(`Shut/${n}.md`, '../z.md');
+        await copy(`Open/${n}.md`, `Shut/${n}.md`, isNew);
+        await is([...left, n === 'One' ? 'onyx' : 'topaz'], 'One holds what the other does');
+        await copy('../z.md', `Open/${n}.md`, isNew);
+        await is(left, 'And the other what this one did');
+      }
+    }, { closed }));
+    await check(`what says nothing is no sign, and an open one that only gets another name stays open, ${when}`, () => made(`nothing-${closed}`, { 'Shut/One.md': few('agate'), 'Shut/Two.md': short('garnet'), 'Shut/Three.md': long('coral'), 'Open/One.md': few('agate'), 'Open/Two.md': short('garnet'), 'Open/Three.md': long('coral'), 'Open/Four.md': long('topaz') }, { items: ['note-folder:Shut'] }, async ({ at, is, may }) => {
+      await is(['agate', 'coral', 'garnet', 'topaz'], 'At first');
+      await fs.mkdir(at('New'));
+      for (const n of ['One', 'Two', 'Three']) await fs.rename(at(`Open/${n}.md`), at(`New/${n} more.md`));
+      await fs.writeFile(at('Open/Five.md'), few('agate'));
+      await fs.writeFile(at('Open/Four.md'), few('agate'));
+      await may({ 'New/One more.md': true, 'New/Two more.md': true, 'New/Three more.md': true, 'Open/Five.md': true, 'Open/Four.md': true, 'Shut/One.md': false, 'Shut/Two.md': false, 'Shut/Three.md': false }, 'Another name, a new one, and one that is written in');
+      await fs.copyFile(at('Shut/Two.md'), at('Open/Six.md'));
+      await may({ 'Open/Six.md': false, 'New/Two more.md': true }, 'A copy of a private one');
+      await fs.rename(at('Shut/One.md'), at('Open/Seven.md'));
+      await may({ 'Open/Seven.md': false, 'Open/Five.md': true, 'New/One more.md': true }, 'The private one itself');
     }, { closed }));
     await check(`a copy laid over an open note, and two alike in size and time, ${when}`, () => made(`copy-${closed}`, { 'Café.md': long('agate'), 'Harbour.md': long('onyx'), 'Sail.md': long('topaz'), 'Plan.md': long('beryl'), 'Shut.md': long('coral') }, { items: ['note:Café.md', 'note:Shut.md'] }, async ({ at, swap, is }) => {
       await is(['beryl', 'onyx', 'topaz'], 'At first');
