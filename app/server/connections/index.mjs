@@ -5,19 +5,21 @@ import path from 'node:path';
 import { loadArchive } from '../archive.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
 import { todayIso } from '../fs-atomic.mjs';
-import { buildCandidateBetween, buildCandidatesBetween, generateCandidates, isStrongLocalCandidate } from './candidates.mjs';
+import { DAYS, buildCandidateBetween, buildCandidatesBetween, generateCandidates, isStrongLocalCandidate } from './candidates.mjs';
 import {
   areTwoNotesDirectlyLinkedSync,
   isLinkedNoteFolderRef,
   isLinkedNoteRef,
 } from './linked-notes.mjs';
 import {
+  UNREADABLE,
   answerContestedDiscovery,
   assertIsolatedContestAgent,
   assertIsolatedJudgeAgent,
   buildPrivacyChecker,
   checkRefsPrivacy,
   discoveryPrivacyCheckItems,
+  isAgentsTrouble,
   judgeCandidate,
   normalizeAgentId,
   verifyDiscoveryNodesInArchive,
@@ -55,6 +57,9 @@ export function isContestAnswerInFlight(archiveDir, discoveryId) {
 /**
  * Abort any active `lookForDiscovery` runs for an archive (for example when you turn mode Off).
  */
+/** Why nothing is sent before you have said yes to this agent, or when it has become more than you said yes to. */
+export const NOT_ASKED = 'You have not said yes to this yet.';
+
 export function abortActiveLooks(archiveDir, reason = 'Discoveries were turned off.') {
   const key = path.resolve(archiveDir);
   const set = activeLookControllers.get(key);
@@ -62,6 +67,25 @@ export function abortActiveLooks(archiveDir, reason = 'Discoveries were turned o
   for (const entry of [...set]) {
     entry.reason = reason;
     try { entry.ac.abort(); } catch {}
+  }
+}
+
+/** Runs `fn({ signal, reason })` as a look that `abortActiveLooks` can stop; `reason()` says why it did. */
+export async function withLook(archiveDir, signal, fn) {
+  const key = path.resolve(archiveDir);
+  const entry = { ac: new AbortController(), reason: null };
+  if (!activeLookControllers.has(key)) activeLookControllers.set(key, new Set());
+  activeLookControllers.get(key).add(entry);
+  const onAbort = () => entry.ac.abort();
+  if (signal?.aborted) onAbort();
+  else signal?.addEventListener('abort', onAbort, { once: true });
+  try {
+    return await fn({ signal: entry.ac.signal, reason: () => entry.reason });
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+    const all = activeLookControllers.get(key);
+    all?.delete(entry);
+    if (all?.size === 0) activeLookControllers.delete(key);
   }
 }
 
@@ -89,11 +113,11 @@ function markPairError(archiveDir, pairKey) {
   }
 }
 
-function isBroadContainerRef(ref) {
+export function isBroadContainerRef(ref) {
   if (typeof ref !== 'string') return false;
   const r = ref.trim();
   if (r.startsWith('w-')) return true;
-  if (r.startsWith('note-folder:')) return true;
+  if (r === DAYS || r.startsWith('note-folder:')) return true;
   if (r.startsWith('ms-') && !r.includes('/')) return true;
   if (r.startsWith('t-') && !r.includes(':') && !r.includes('#')) return true;
   return false;
@@ -398,7 +422,7 @@ export async function lookForDiscovery(
   if (candidates.length === 0) {
     return {
       status: 'none',
-      reason: 'No eligible unjudged passage pairs were found in the archive.',
+      reason: 'There is nothing new to compare here.',
       attempts: 0,
       ...(localOnly.length > 0 ? { localOnly } : {}),
     };
@@ -541,7 +565,7 @@ export async function lookForDiscovery(
           // Refund ONLY when the call never dispatched to an agent (pre-aborted / invalid / not installed).
           if (err?.dispatched === false) {
             await releaseUsageSlot(archiveDir, slot.slotId).catch(() => {});
-          } else {
+          } else if (!isAgentsTrouble(err)) {
             markPairError(archiveDir, cand.key);
           }
           if (lookEntry.reason && err?.aborted) {
@@ -582,7 +606,7 @@ export async function lookForDiscovery(
           return { status: 'found', discovery: saved, attempts };
         }
 
-        lastReason = res.reason || lastReason;
+        lastReason = (res.malformed ? UNREADABLE : res.reason) || lastReason;
         // Record ONLY genuine non-malformed refusals in judged.jsonl so transient garbled replies
         // never permanently ban a pair; put malformed glitches into temporary cooldown instead.
         if (!res.malformed) {
@@ -1004,6 +1028,8 @@ export async function updateDiscoverySettings(archiveDir, patch = {}, opts = {})
   const updated = await storeUpdateDiscoverySettings(archiveDir, patch, opts);
   if (updated.mode === 'off') {
     abortActiveLooks(archiveDir, 'Discoveries were turned off.');
+  } else if ('agent' in patch && updated.asks) {
+    abortActiveLooks(archiveDir, NOT_ASKED);
   }
   return updated;
 }

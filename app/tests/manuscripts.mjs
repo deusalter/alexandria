@@ -6,8 +6,10 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { performance } from 'node:perf_hooks';
 import { startServer } from '../server/index.mjs';
-import { loadArchive } from '../server/archive.mjs';
+import { loadArchive, withArchiveIndex } from '../server/archive.mjs';
+import { importDraftBuffer } from '../server/export/draft-import.mjs';
 import { contentRevision } from '../server/fs-atomic.mjs';
+import { wordsIn } from '../ui/studio/count.js';
 import { MAX_DRAFT_BYTES, MAX_JSON_BYTES } from '../server/http.mjs';
 import {
   clearSittingState,
@@ -209,6 +211,28 @@ async function run() {
       assert.equal(cleared.json.manuscript.beside, null);
     });
 
+    await check('a manuscript has as many words in the list, and in its versions, as the Studio says', async () => {
+      const id = (await api(srv.baseUrl, 'POST', '/api/manuscripts', { title: 'Counted' })).json.manuscript.id, dir = path.join(tmpArchive, 'manuscripts', id);
+      const text = '# Low Water\n\nThe tide — all of it — went out.[^1]\n\n***\n\n<!-- look this up -->\n\n- And in.\n\n[^1]: Twice a day.\n';
+      const save = await api(srv.baseUrl, 'PUT', `/api/manuscripts/${id}/draft`, { base: {}, order: [{ n: 1, title: 'Low Water' }], texts: { '01': text } });
+      assert.equal(wordsIn(text), 14); assert.equal(save.json.words, 14, 'as it is saved');
+      await fs.writeFile(path.join(dir, 'Found.md'), 'One — two.\n\n***\n\nThree.\n');
+      const v = await api(srv.baseUrl, 'POST', `/api/manuscripts/${id}/versions`, { name: 'First' }); assert.equal(v.json.version.words, 17, 'in a version');
+      const listed = (await readArchive()).manuscripts.find((m) => m.id === id); assert.equal(listed.words, 17, 'in the list, with a file of your own'); assert.deepEqual(listed.chapters.map((c) => c.words), [14, 3]);
+      const out = await fetch(`${srv.baseUrl}/api/export/manuscript/${id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ format: 'markdown', layout: 'single' }) });
+      assert.equal(out.headers.get('x-export-word-count'), '17', 'in what is sent out'); await out.arrayBuffer();
+      const saved = await api(srv.baseUrl, 'PUT', `/api/manuscripts/${id}/chapters/1`, { title: 'Low Water', text }); assert.equal(saved.json.chapter.words, 14, 'a chapter saved by itself');
+      const brought = (await importDraftBuffer(tmpArchive, Buffer.from(text.replace('# Low Water', '# Chapter 1: Low Water')), 'brought.md')).manuscript, kept = (await readArchive()).manuscripts.find((m) => m.id === brought.id);
+      assert.equal(brought.words, kept.words, 'brought in'); assert.equal(brought.words, wordsIn(kept.chapters[0].rawText));
+    });
+
+    await check('a list that was made when words were counted otherwise is made again once, though no file changed', async () => {
+      const { id } = (await readArchive()).manuscripts.find((m) => m.title === 'Counted'), listed = async () => (await readArchive()).manuscripts.find((m) => m.id === id).words;
+      const old = () => withArchiveIndex(tmpArchive, (idx) => idx.db.prepare("UPDATE manuscripts SET words = 99, data_json = json_set(data_json, '$.words', 99) WHERE id = ?").run(id)), look = () => withArchiveIndex(tmpArchive, (idx) => idx._doFullStatSync(performance.now()));
+      await old(); await look(); assert.equal(await listed(), 99, 'what did not change is read each time');
+      await withArchiveIndex(tmpArchive, (idx) => idx.setMeta('drafts_counted', '')); await look(); assert.equal(await listed(), 17);
+    });
+
     // 2. Verbatim bytes: CRLF, no final newline, trailing spaces, exact SHA-256 rev
     let mainMsId;
     await check('words are saved byte for byte (CRLF, no final newline, trailing spaces) with exact rev', async () => {
@@ -335,6 +359,26 @@ async function run() {
         texts: { '01': `${externalText}\r\nMerged cleanly.` },
       });
       assert.equal(retry.status, 200);
+    });
+
+    await check('a list of names from one who has not seen the latest is refused, and nothing is written', async () => {
+      const at = `/api/manuscripts/${(await api(srv.baseUrl, 'POST', '/api/manuscripts', { title: 'Names' })).json.manuscript.id}/draft`;
+      const save = (title, orderRev) => api(srv.baseUrl, 'PUT', at, { base: {}, orderRev, order: [{ part: 1, title: 'Out' }, { n: 1, title, summary: 'Salt marsh' }], texts: {} });
+      const begun = await save('Tide');
+      assert.equal(begun.status, 200, begun.text);
+      const seen = (await api(srv.baseUrl, 'GET', at)).json.orderRev;
+      assert.equal(seen, begun.json.orderRev);
+
+      const first = await save('The Tide Table', seen);
+      assert.equal(first.status, 200);
+      const late = await save('Tides', seen);
+      assert.deepEqual([late.status, late.json.reordered, late.json.changed], [409, true, {}]);
+      const now = (await api(srv.baseUrl, 'GET', at)).json;
+      assert.deepEqual([now.manuscript.chapters.map((c) => c.title), now.orderRev], [['The Tide Table'], first.json.orderRev]);
+
+      // The same list once more, because the answer was lost, is no quarrel. Without `orderRev` nothing is asked.
+      assert.equal((await save('The Tide Table', seen)).status, 200);
+      assert.equal((await save('Tide')).status, 200);
     });
 
     // 4. Permanent n, array order preserved everywhere (no sorting by n), trash & restore
@@ -531,6 +575,53 @@ async function run() {
       assert.equal(draft.json.manuscript.chapters[0].part, 1);
     });
 
+    await check('what is written over is kept as a version, however many other words take its place', async () => {
+      clearSittingState();
+      const id = (await api(srv.baseUrl, 'POST', '/api/manuscripts', { title: 'Written Over', kind: 'novel' })).json.manuscript.id;
+      const place = `/api/manuscripts/${id}`,
+        long = makeWords(300, 'alpha'),
+        short = makeWords(50, 'beta');
+      await api(srv.baseUrl, 'PUT', `${place}/chapters/1`, { title: 'One', text: long });
+      await api(srv.baseUrl, 'PUT', `${place}/chapters/2`, { title: 'Two', text: short });
+      // Saves a chapter, and answers what the version made before it says there.
+      const save = async (n, text) => {
+        const { texts } = (await api(srv.baseUrl, 'GET', `${place}/draft`)).json;
+        const saved = await api(srv.baseUrl, 'PUT', `${place}/draft`, {
+          base: { [n]: texts[n].rev },
+          order: [
+            { n: 1, title: 'One' },
+            { n: 2, title: 'Two' },
+          ],
+          texts: { [n]: text },
+        });
+        assert.equal(saved.status, 200);
+        return saved.json.version && (await api(srv.baseUrl, 'GET', `${place}/versions/${saved.json.version.id}`)).json.texts[n].text;
+      };
+      const kept = async (n, text, was, what) => assert.equal(await save(n, text), was, what);
+      const on = `${long} evening`;
+      await kept('01', on, long, 'the first change of a sitting');
+      await kept('01', makeWords(320, 'delta'), on, 'a chapter written over with more words was not kept');
+      await kept('01', `${makeWords(320, 'delta')} evening`, undefined, 'writing on is no reason for a version');
+      await kept('02', 'x', short, 'a short chapter typed over was not kept');
+      const verse = Array.from({ length: 300 }, (_, i) => String.fromCodePoint(0x4e00 + i * 7)).join('');
+      await kept('02', verse, undefined, 'a letter is no reason for a version');
+      await kept('02', '月', verse, 'a short chapter in Chinese typed over was not kept');
+      // A longer text has every sign of the one it takes the place of.
+      const other = [...verse].filter((_, i) => i % 2).join(''),
+        signs = [...other].reverse().join('');
+      await kept('02', other, undefined, 'a sign is no reason for a version');
+      await kept('02', signs + signs, other, 'the same signs in another order are another text');
+      const versions = async () => (await api(srv.baseUrl, 'GET', `${place}/versions`)).json.length;
+      const poem = 'The tide went out at four,\nand left the lamp, the net, the door,\nand one white shell upon the shore.';
+      await save('02', poem);
+      await kept('02', 'Tomorrow, then.', poem, 'four lines written over were not kept');
+      // Undo and Redo.
+      await save('02', poem);
+      const before = await versions();
+      for (let i = 0; i < 3; i++) await save('02', 'Tomorrow, then.'), await save('02', poem);
+      assert.equal(await versions(), before, 'the same texts are kept again and again');
+    });
+
     // 6. Automatic versions (sitting, 30-min idle, >200 word drop), deduplication, named versions, restore
     await check('automatic versions, deduplication, listing newest-first, and single/whole restore work', async () => {
       clearSittingState();
@@ -569,8 +660,8 @@ async function run() {
       assert.equal(s1.json.version.auto, true);
       assert.equal(s1.json.version.words, 350);
 
-      // Immediate second small edit (removing 150 words <= 200) -> NO automatic version.
-      const ch1v2 = makeWords(151, 'alpha'); // 301 - 151 = 150 words removed (<= 200)
+      // Immediate second small edit (removing 100 words <= 200) -> NO automatic version.
+      const ch1v2 = makeWords(201, 'alpha'); // 301 - 201 = 100 words removed (<= 200)
       const s2 = await api(srv.baseUrl, 'PUT', `/api/manuscripts/${vMsId}/draft`, {
         base: { '01': s1.json.revs['01'] },
         order: [
@@ -582,8 +673,8 @@ async function run() {
       assert.equal(s2.status, 200);
       assert.equal(s2.json.version, undefined, 'Small edit within sitting should not auto-version');
 
-      // Add 300 words back (no auto-version), then remove 210 words (> 200) -> MUST auto-version!
-      const ch1Big = makeWords(400, 'gamma');
+      // Add 199 words (no auto-version), then remove 220 words (> 200) -> MUST auto-version!
+      const ch1Big = `${ch1v2} ${makeWords(199, 'gamma')}`;
       const s3 = await api(srv.baseUrl, 'PUT', `/api/manuscripts/${vMsId}/draft`, {
         base: { '01': s2.json.revs['01'] },
         order: [
@@ -595,7 +686,7 @@ async function run() {
       assert.equal(s3.status, 200);
       assert.equal(s3.json.version, undefined);
 
-      const ch1Cut = makeWords(180, 'gamma'); // 400 - 180 = 220 words removed (> 200)
+      const ch1Cut = makeWords(180, 'alpha'); // 400 - 180 = 220 words removed (> 200)
       const s4 = await api(srv.baseUrl, 'PUT', `/api/manuscripts/${vMsId}/draft`, {
         base: { '01': s3.json.revs['01'] },
         order: [
@@ -809,7 +900,7 @@ async function run() {
       });
       assert.equal(init.status, 200);
 
-      // Crash A: fail right BEFORE writing manuscript.json (after chapter 1 rename file written & chapter 2 copied to trash).
+      // Crash A: fail right BEFORE writing manuscript.json (after chapter 1 has its new name and words).
       await assert.rejects(
         () =>
           saveDraft(
@@ -829,11 +920,12 @@ async function run() {
         /Simulated power loss/
       );
 
-      // Manuscript MUST still open with BOTH original chapters and ALL original words!
+      // Manuscript MUST still open with BOTH chapters, once each: what was written last, and what stood there in the trash!
       const afterCrashA = await api(srv.baseUrl, 'GET', `/api/manuscripts/${cMsId}/draft`);
       assert.equal(afterCrashA.status, 200);
       assert.deepEqual(afterCrashA.json.manuscript.chapters.map((c) => c.n), [1, 2]);
-      assert.equal(afterCrashA.json.texts['01'].text, 'Original alpha words.');
+      assert.equal(afterCrashA.json.texts['01'].text, 'New alpha words.');
+      assert.ok((await Promise.all((await fs.readdir(path.join(tmpArchive, '.trash'))).map((f) => fs.readFile(path.join(tmpArchive, '.trash', f), 'utf8')))).includes('Original alpha words.'));
       assert.equal(afterCrashA.json.texts['02'].text, 'Original beta words.');
       const archA = await readArchive();
       const msA = archA.manuscripts.find((m) => m.id === cMsId);
@@ -1121,7 +1213,7 @@ async function run() {
       const libWithLeftover = (await readArchive()).manuscripts.find((m) => m.id === m2.id);
       assert.deepEqual(libWithLeftover.chapters.map((c) => c.n), [1]);
 
-      // An unaccounted stray file sitting at a rename target (`01-renamed-target.md`) is moved to `.trash/` first!
+      // A file of yours that has the name a title would give the chapter's file stays: the chapter keeps its own name.
       const strayText = 'Stray unaccounted file bytes.';
       await fs.writeFile(path.join(m2Dir, '01-renamed-target.md'), strayText, 'utf8');
       const renameOverStray = await api(srv.baseUrl, 'PUT', `/api/manuscripts/${m2.id}/draft`, {
@@ -1130,10 +1222,10 @@ async function run() {
         texts: {},
       });
       assert.equal(renameOverStray.status, 200);
-      const trashEntries = await fs.readdir(path.join(tmpArchive, '.trash'));
-      const trashedStray = trashEntries.filter((f) => f.includes(`-manuscripts__${m2.id}__01-renamed-target.md`));
-      assert.ok(trashedStray.length >= 1, 'Unaccounted file at target path must be moved to .trash/ first');
-      assert.equal(await fs.readFile(path.join(tmpArchive, '.trash', trashedStray[0]), 'utf8'), strayText);
+      assert.equal(await fs.readFile(path.join(m2Dir, '01-renamed-target.md'), 'utf8'), strayText);
+      const [keptName] = renameOverStray.json.manuscript.chapters;
+      assert.equal(keptName.title, 'Renamed Target');
+      assert.notEqual(keptName.file, '01-renamed-target.md');
 
       // (c) Review #5: single-chapter restore returns a removed chapter to its original place (with and without parts)
       const m5 = (await api(srv.baseUrl, 'POST', '/api/manuscripts', { title: 'Restore Place', kind: 'novel' })).json.manuscript;

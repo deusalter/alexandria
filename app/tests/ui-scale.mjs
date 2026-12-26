@@ -3,7 +3,7 @@
 // window but not twice on the zoomed reading page, and every face of every theme is drawn at the same height.
 import fs from 'node:fs';
 import path from 'node:path';
-import { startRealServer, launchBrowser, authenticateContext, createRunner, REPO_ROOT } from './ui-harness.mjs';
+import { startRealServer, launchBrowser, authenticateContext, createRunner, REPO_ROOT, dressAll } from './ui-harness.mjs';
 
 const runner = createRunner();
 const doc = fs.readFileSync(path.join(REPO_ROOT, 'app', 'docs', 'design', 'frame.md'), 'utf8');
@@ -50,6 +50,15 @@ try {
   });
   await large.close();
 
+  // Before the pages below: they are drawn eight times as sharp, side by side, and where there is no graphics card
+  // another page does not answer until they are done.
+  await runner.check('a scrollbar has no track of its own, and none lies along the foot of what Search shows', async () => {
+    const page = await open(1280, 800); await page.waitForSelector('.page.library');
+    for (const light of ['day', 'night']) for (const hash of ['settings/keys', 'library', 'studio']) { await page.evaluate(([l, h]) => { document.documentElement.dataset.light = l; location.hash = h; }, [light, hash]); await page.waitForFunction((h) => document.documentElement.dataset.surface === h.split('/')[0], hash);
+      const bad = await page.evaluate(() => [...document.querySelectorAll('body *')].filter((e) => /auto|scroll/.test(getComputedStyle(e).overflowY) && !/rgba\(0, 0, 0, 0\)$/.test(getComputedStyle(e).scrollbarColor)).map((e) => e.className)); ok(!bad.length, `${light} ${hash}: ${bad.join(', ')}`); }
+    await page.keyboard.press('Control+k'); await page.waitForSelector('.fi-see', { state: 'attached' }); ok(await page.evaluate(() => getComputedStyle(document.querySelector('.fi-see')).overflowX) === 'hidden', 'Search scrolls sideways'); await page.close();
+  });
+
   /** How high the ink stands in the corner of the page, in pixels. */
   const inkHeight = async (page) => {
     const png = (await page.screenshot({ clip: { x: 0, y: 0, width: 60, height: 60 } })).toString('base64');
@@ -60,10 +69,11 @@ try {
       return (end - top + 1) / 8; }, png);
   };
   const page = await open(300, 200, 8);
+  await dressAll(page);
   // The theme's own face comes after those of other scripts (faces.js), which hold no x and are measured on their own below.
   const faces = await page.evaluate(async (list) => { const seen = {}, { wear } = await import('/ui/js/themes.js');
     for (const t of list) { wear(t, 'day'); const cs = getComputedStyle(document.documentElement);
-      for (const r of ['label', 'text', 'you', 'display', 'mono', 'claude', 'codex', 'antigravity']) { const f = cs.getPropertyValue(`--f-${r}`).trim(); if (!f && r === 'mono') continue; if (!f) throw new Error(`${t} sets no --f-${r}`); (seen[f.split(',').find((x) => !/^\s*"the /.test(x)).trim()] ||= `${t} ${r}`); } }
+      for (const r of ['label', 'text', 'you', 'display', 'mono', 'claude', 'codex', 'antigravity']) { const f = cs.getPropertyValue(`--f-${r}`).trim(); if (!f && r === 'mono') continue; if (!f) throw new Error(`${t} sets no --f-${r}`); (seen[f.split(',').find((x) => !/^\s*"(the |[^"]* signs")/.test(x)).trim()] ||= `${t} ${r}`); } }
     return Object.entries(seen); }, themes);
   const sameHeight = runner.check(`${faces.length} faces are drawn at the same height`, async () => {
     const wrong = [];
@@ -95,18 +105,13 @@ try {
   });
 
   const plain = await open(1600, 300, 2); // twice as sharp: at one pixel to a pixel, hairlines fade and look like gaps
+  await dressAll(plain);
   // One call per theme: how a label and a field come out, and the title face to try below.
   const inThemes = await plain.evaluate(async (list) => { const { wear } = await import('/ui/js/themes.js'); return list.map((t) => { wear(t, 'day');
     const d = document.createElement('div'); d.className = 'even'; d.innerHTML = '<b class="t2 caps">Books</b><input class="t2"><textarea class="t2"></textarea><select class="t2"></select><button class="t2">x</button>'; document.body.append(d);
     const [label, ...fields] = [...d.children].map((e) => getComputedStyle(e)); const root = getComputedStyle(document.documentElement);
     const out = { t, want: root.getPropertyValue('--label-case').trim(), case: label.textTransform, by: label.fontSizeAdjust, fields: fields.map((f) => f.fontSizeAdjust), display: root.getPropertyValue('--f-display').trim() };
     d.remove(); return out; }); }, themes);
-  await runner.check('a scrollbar has no track of its own, and none lies along the foot of what Search shows', async () => {
-    const page = await open(1280, 800); await page.waitForSelector('.page.library');
-    for (const light of ['day', 'night']) for (const hash of ['settings/keys', 'library', 'studio']) { await page.evaluate(([l, h]) => { document.documentElement.dataset.light = l; location.hash = h; }, [light, hash]); await page.waitForFunction((h) => document.documentElement.dataset.surface === h.split('/')[0], hash);
-      const bad = await page.evaluate(() => [...document.querySelectorAll('body *')].filter((e) => /auto|scroll/.test(getComputedStyle(e).overflowY) && !/rgba\(0, 0, 0, 0\)$/.test(getComputedStyle(e).scrollbarColor)).map((e) => e.className)); ok(!bad.length, `${light} ${hash}: ${bad.join(', ')}`); }
-    await page.keyboard.press('Control+k'); await page.waitForSelector('.fi-see', { state: 'attached' }); ok(await page.evaluate(() => getComputedStyle(document.querySelector('.fi-see')).overflowX) === 'hidden', 'Search scrolls sideways'); await page.close();
-  });
   await runner.check('labels are in capitals only in the themes that ask for it', () => {
     for (const x of inThemes) ok(x.case === x.want && x.by === (x.want === 'uppercase' ? 'cap-height 0.62' : '0.47'), `${x.t} asks for ${x.want}, gets ${x.case} sized by ${x.by}`);
     ok(new Set(inThemes.map((x) => x.want)).size === 2, 'both kinds of theme are tried');

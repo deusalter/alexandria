@@ -73,10 +73,21 @@ app.whenReady().then(async () => {
 
   try {
     await win.loadFile(htmlPath);
+    let debuggerAttached = false;
+    try {
+      win.webContents.debugger.attach('1.3');
+      debuggerAttached = true;
+      await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { media: 'print' });
+    } catch {
+      // Fall back to default media if CDP emulation is unavailable
+    }
     const stats = await win.webContents.executeJavaScript(
       '(async () => { await document.fonts.ready; return window.__ALEX_PAGINATE__ ? window.__ALEX_PAGINATE__() : null; })()',
       true
     );
+    if (debuggerAttached) {
+      try { win.webContents.debugger.detach(); } catch {}
+    }
     const pdfBuf = await win.webContents.printToPDF({
       preferCSSPageSize: true,
       printBackground: true,

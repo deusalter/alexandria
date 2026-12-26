@@ -18,7 +18,7 @@ export async function openBare(styles = []) {
         if (at === '/') return route.fulfill({ contentType: 'text/html', body: `<!doctype html><html lang="en" data-theme="none"><meta charset="utf-8">${styles.map((s) => `<link rel="stylesheet" href="/ui/${s}">`).join('')}<body style="margin:0">${body}` });
         return fs.existsSync(file) ? route.fulfill({ contentType: TYPES[path.extname(file)] || 'text/plain', body: fs.readFileSync(file) }) : route.fulfill({ status: 404, body: '' });
       });
-      await p.goto('http://alexandria.test/'); return p;
+      await p.goto('http://alexandria.localhost/'); return p;
     },
     async finish() { if (errors.length) console.log('FAIL the page raised errors: ' + [...new Set(errors)].slice(0, 3).join(' | ')); await browser.close(); process.exit(runner.finish() || errors.length ? 1 : 0); },
   };

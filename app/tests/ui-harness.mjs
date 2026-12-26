@@ -191,6 +191,7 @@ export async function authenticateContext(ctx, srv) {
   await ctx.addInitScript(({ token, origin }) => {
     if (window.location.origin === origin) {
       window.localStorage.setItem('alexandria.token', token);
+      window.__lastLetter = -1000; window.addEventListener('keydown', (e) => { if (e.key.length === 1) window.__lastLetter = performance.now(); }, true);
     }
   }, payload);
   for (const p of ctx.pages()) {
@@ -206,7 +207,7 @@ export async function authenticateContext(ctx, srv) {
 
 const serverTokensByBaseUrl = new Map();
 
-export async function startRealServer({ archiveDir, port = 0, keepArchive = false } = {}) {
+export async function startRealServer({ archiveDir, port = 0, keepArchive = false, env = process.env } = {}) {
   if (!fs.existsSync(SERVER_ENTRY)) {
     throw new Error('app/server/index.mjs does not exist yet');
   }
@@ -215,6 +216,7 @@ export async function startRealServer({ archiveDir, port = 0, keepArchive = fals
   let chosenPort = port;
   const proc = spawn(process.execPath, [SERVER_ENTRY, '--archive', dir, '--port', String(chosenPort)], {
     cwd: REPO_ROOT,
+    env,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let stderr = '';
@@ -228,7 +230,7 @@ export async function startRealServer({ archiveDir, port = 0, keepArchive = fals
   }));
   const started = await Promise.race([
     bound,
-    new Promise((r) => setTimeout(() => r(null), patient(20000)).unref()),
+    new Promise((r) => setTimeout(() => r(null), process.env.CI ? 60000 : 20000).unref()),
     new Promise((r) => proc.once('exit', () => r(null))),
   ]);
   if (!started || !started.port || !started.token) {
@@ -265,7 +267,7 @@ export async function startRealServer({ archiveDir, port = 0, keepArchive = fals
             proc.kill();
             await new Promise(r => proc.once('exit', r));
           }
-          return startRealServer({ archiveDir: dir, port: chosenPort, keepArchive: !ownsArchive });
+          return startRealServer({ archiveDir: dir, port: chosenPort, keepArchive: !ownsArchive, env });
         },
       };
     }
@@ -293,6 +295,27 @@ async function bePatient(browser) {
   return browser;
 }
 
+// A refusal set up while a page is open is in force only when the page's own process has heard of it, and a busy page hears
+// late: what it asks for at once still goes to the server, and the check then waits for something that never comes. So
+// page.route() returns when a question of ours no longer reaches the server.
+const inForce = new WeakSet(), PROBE = '/ui/index.html?is-it-in-force';
+async function routeInForce(browser) {
+  const page = await browser.newPage(), kind = Object.getPrototypeOf(page), plain = kind.route, all = kind.unrouteAll;
+  await page.close();
+  if (plain.inForce) return browser;
+  kind.route = async function (...args) {
+    const done = await plain.apply(this, args);
+    if (inForce.has(this) || !/^http/.test(this.url())) return done;
+    inForce.add(this);
+    await plain.call(this, (u) => u.href.endsWith(PROBE), (r) => r.fulfill({ status: 204 }));
+    await this.evaluate(async (probe) => { while ((await fetch(probe)).status !== 204) await new Promise((r) => setTimeout(r, 10)); }, PROBE);
+    return done;
+  };
+  kind.route.inForce = true;
+  kind.unrouteAll = function (...args) { inForce.delete(this); return all.apply(this, args); };   // ours goes with the rest
+  return browser;
+}
+
 export async function launchBrowser({ args = [] } = {}) {
   const browser = await chromium.launch({
     channel: process.env.GITHUB_ACTIONS ? undefined : 'msedge', // there, the small browser ci.yml installs
@@ -303,22 +326,39 @@ export async function launchBrowser({ args = [] } = {}) {
       '--disable-backgrounding-occluded-windows', '--hide-scrollbars', ...args,
     ],
   });
+  await routeInForce(browser);
   return process.env.CI ? bePatient(browser) : browser;
+}
+
+/** The same thing for each of these, in two browsers side by side. Where the processor draws, a browser draws all its pages
+    one after the other, on one core: two pages of the same one only keep each other waiting. do_(item, browser) */
+export async function inTwoBrowsers(browsers, items, do_) {
+  const queue = [...items];
+  await Promise.all(browsers.map(async (browser) => { while (queue.length) await do_(queue.shift(), browser); }));
 }
 
 export function createRunner() {
   let failed = 0;
+  const open = new Set(); // the checks begun and not ended
   return {
     async check(name, fn) {
+      const begun = { name };
+      open.add(begun);
       try {
         await fn();
         console.log(`PASS ${name}`);
       } catch (err) {
         failed++;
         console.log(`FAIL ${name} — ${err && err.message ? err.message : String(err)}`);
+      } finally {
+        open.delete(begun);
       }
     },
     finish() {
+      for (const { name } of open) {
+        failed++;
+        console.log(`FAIL ${name} — still running when the suite ended`);
+      }
       console.log(`failed: ${failed}`);
       return failed;
     },
@@ -364,7 +404,6 @@ export const ALL_PLACES = [
   '#reader',
   '#studio',
   '#human-memory',
-  '#agent-memory',
   '#discovery',
   '#graph',
 ];
@@ -424,11 +463,20 @@ export async function selectSubstringInBlock(page, blockSelector, needle) {
   if (!ok) throw new Error(`Could not select "${needle}" in ${blockSelector}`);
 }
 
-// The shell ignores printable keys pressed within 700ms of another printable key
-// (typing-burst guard). Wait out the guard before sending a single-letter shortcut.
+// The shell ignores printable keys pressed within 700ms of another printable key (typing-burst guard). Waits until that
+// long has gone by since the last one, which is often so already: authenticateContext() has the page note when it was. A page
+// that does not know waits all of it.
+export const lettersApart = (page) => page.waitForFunction(() => performance.now() - (window.__lastLetter ??= performance.now()) > 720, null, { polling: 20 });
 export async function pressShortcut(page, key, { waitGuard = true } = {}) {
-  if (waitGuard) await page.waitForTimeout(740);
+  if (waitGuard) await lettersApart(page);
   await page.keyboard.press(key);
+}
+
+/** Whether something that must not happen does so all the same, within so many ms. They are never made longer, as a wait
+    for something that must come is on a busy machine (patient): here every passing check waits all of them. */
+export async function within(page, ms, fn, arg) {
+  for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 20))) if (await page.evaluate(fn, arg)) return true;
+  return !!await page.evaluate(fn, arg);
 }
 
 // Wait for a condition with a clear error message on timeout.
@@ -446,3 +494,10 @@ export async function waitForCondition(fn, message, timeoutMs = 6000, intervalMs
   }
   throw new Error(lastErr ? `${message} (${lastErr.message})` : message);
 }
+
+/** Every sheet that waits to be wanted (ui/js/loader.js), themes and screens: for a test that reads at once what it puts on. */
+export const dressAll = (page) => page.evaluate(() => Promise.all([...document.querySelectorAll('link[data-lazy]')].map((link) => link.sheet || new Promise((done, fail) => {
+  link.addEventListener('load', done, { once: true });
+  link.addEventListener('error', () => fail(new Error(link.dataset.lazy + ' did not come')), { once: true });
+  if (!link.getAttribute('href')) link.href = link.dataset.lazy;
+}))).then(() => {}));

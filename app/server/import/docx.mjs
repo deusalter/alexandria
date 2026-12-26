@@ -441,9 +441,10 @@ function parseLvlElement(lvlEl) {
   };
 }
 
-function parseNumbering(zip) {
+function parseNumbering(zip, styles = null) {
   const abstractNums = new Map();
   const nums = new Map();
+  const styleLinkMap = new Map();
   const xml = readZipText(zip, 'word/numbering.xml');
   if (!xml) return { abstractNums, nums };
 
@@ -458,7 +459,12 @@ function parseNumbering(zip) {
       const info = parseLvlElement(lvlEl);
       levels.set(info.ilvl, info);
     }
-    abstractNums.set(absId, { levels });
+    const styleLinkEl = findFirstChild(absEl, 'stylelink');
+    const styleLink = styleLinkEl ? String(getXmlAttr(styleLinkEl, 'val') || '').trim() : '';
+    const numStyleLinkEl = findFirstChild(absEl, 'numstylelink');
+    const numStyleLink = numStyleLinkEl ? String(getXmlAttr(numStyleLinkEl, 'val') || '').trim() : '';
+    if (styleLink) styleLinkMap.set(styleLink, absId);
+    abstractNums.set(absId, { levels, numStyleLink });
   }
 
   for (const numEl of childElements(root, 'num')) {
@@ -479,6 +485,34 @@ function parseNumbering(zip) {
       });
     }
     nums.set(numId, { abstractNumId, lvlOverrides });
+  }
+
+  // Follow w:numStyleLink chains to the linked numbering style's abstractNum levels
+  for (const [absId, abs] of abstractNums) {
+    if (!abs.numStyleLink || abs.levels.size > 0) continue;
+    let cur = abs;
+    const seen = new Set([absId]);
+    for (let hop = 0; hop < 8 && cur?.numStyleLink; hop++) {
+      const linkName = cur.numStyleLink;
+      const linkedStyle = styles?.get(linkName);
+      let nextAbsId = '';
+      if (linkedStyle?.numId) {
+        const linkedNum = nums.get(linkedStyle.numId);
+        if (linkedNum?.abstractNumId) nextAbsId = linkedNum.abstractNumId;
+      }
+      if (!nextAbsId && styleLinkMap.has(linkName)) {
+        nextAbsId = styleLinkMap.get(linkName);
+      }
+      if (!nextAbsId || seen.has(nextAbsId)) break;
+      seen.add(nextAbsId);
+      const nextAbs = abstractNums.get(nextAbsId);
+      if (!nextAbs) break;
+      if (nextAbs.levels.size > 0) {
+        abs.levels = nextAbs.levels;
+        break;
+      }
+      cur = nextAbs;
+    }
   }
 
   return { abstractNums, nums };
@@ -569,12 +603,15 @@ function wrapMathPart(s) {
   return MATH_OP_RE.test(t) ? `(${t})` : t;
 }
 
+/** An equation in one line of plain text: `x^2/(2a)`. Its nodes are { type, name, attribs, children }, and { type: 'text', data }. */
+export const equationText = (node) => collapseProseWhitespace(formatOmmlNode(node)).replace(/^\| /, '|'); // a bar with a space after it begins a line of verse
+
 function formatOmmlNode(node, depth = 0) {
   if (!node || depth > 64) return '';
   if (node.type === 'text') return '';
   if (!isEl(node)) return '';
   const tag = localTag(node);
-  if (tag.endsWith('pr') || tag === 'rpr' || tag === 'ctrlpr') return '';
+  if (tag.endsWith('pr') || tag === 'rpr' || tag === 'ctrlpr' || tag === 'del' || tag === 'movefrom') return '';
   const fmt = (n) => formatOmmlNode(n, depth + 1);
 
   if (tag === 't') return textContentRaw(node);
@@ -656,13 +693,46 @@ function formatOmmlNode(node, depth = 0) {
     const lim = fmt(findFirstChild(node, 'lim')).trim();
     return lim ? `${e}^${wrapMathPart(lim)}` : e;
   }
+  if (tag === 'acc') {
+    const accPr = findFirstChild(node, 'accpr');
+    const chrEl = accPr ? findFirstChild(accPr, 'chr') : null;
+    const rawChr = chrEl ? getXmlAttr(chrEl, 'val') : '\u0302';
+    const e = fmt(findFirstChild(node, 'e')).trim();
+    if (!e) return '';
+    const ACCENT_MAP = {
+      '^': '\u0302', '~': '\u0303', '\u00AF': '\u0304', '\u02D9': '\u0307',
+      '\u00A8': '\u0308', '\u02C7': '\u030C', '\u2192': '\u20D7', '\u20D7': '\u20D7',
+    };
+    const mark = ACCENT_MAP[rawChr] || rawChr || '\u0302';
+    if (e.length === 1) return `${e}${mark}`;
+    const MULTI_NAME = { '\u0302': 'hat', '\u0303': 'tilde', '\u0304': 'bar', '\u20D7': 'vec' };
+    return MULTI_NAME[mark] ? `${MULTI_NAME[mark]}(${e})` : `${e}${mark}`;
+  }
+  if (tag === 'bar') {
+    const barPr = findFirstChild(node, 'barpr');
+    const posEl = barPr ? findFirstChild(barPr, 'pos') : null;
+    const pos = String(posEl ? getXmlAttr(posEl, 'val') || 'top' : 'top').toLowerCase();
+    const e = fmt(findFirstChild(node, 'e')).trim();
+    if (!e) return '';
+    const mark = pos === 'bot' ? '\u0332' : '\u0304';
+    return e.length === 1 ? `${e}${mark}` : (pos === 'bot' ? `underline(${e})` : `bar(${e})`);
+  }
   if (tag === 'm') {
     const rows = childElements(node, 'mr').map((mr) =>
       childElements(mr, 'e').map((e) => fmt(e).trim()).join(', ')
     );
     return `[${rows.join('; ')}]`;
   }
-  return (node.children || []).map(fmt).join('');
+  let out = '';
+  let prevWasFrac = false;
+  for (const ch of node.children || []) {
+    const piece = fmt(ch);
+    if (!piece) continue;
+    if (prevWasFrac && /^[\p{L}\p{N}(]/u.test(piece)) out += ' ';
+    out += piece;
+    prevWasFrac = isEl(ch) && localTag(ch) === 'f';
+  }
+  return out;
 }
 
 // ---------- Rich Run Segment Normalization (Exact UTF-16 Offsets) ----------
@@ -858,7 +928,7 @@ function extractParagraphData(pNode, { styles, rels, resolveRelImage, isInsideNo
   let totalRunChars = 0;
 
   function collectMathText(mathNode) {
-    return collapseProseWhitespace(formatOmmlNode(mathNode));
+    return equationText(mathNode);
   }
 
   function collectTextBoxes(node) {
@@ -1086,7 +1156,7 @@ function extractParagraphData(pNode, { styles, rels, resolveRelImage, isInsideNo
 
 // ---------- Footnotes & Endnotes Extraction ----------
 
-function parseNotesXml(zip, xmlPath, keyPrefix, styles) {
+function parseNotesXml(zip, xmlPath, keyPrefix, styles, numbering = null) {
   const map = new Map();
   const xml = readZipText(zip, xmlPath);
   if (!xml) return map;
@@ -1111,9 +1181,10 @@ function parseNotesXml(zip, xmlPath, keyPrefix, styles) {
     const emList = [];
     const strongList = [];
     const scList = [];
+    const noteNumState = { counters: new Map(), appliedOverrides: new Set() };
 
     for (const p of childElements(noteEl, 'p')) {
-      const pData = extractParagraphData(p, { styles, rels: null, resolveRelImage: null, isInsideNote: true });
+      const pData = extractParagraphData(p, { styles, rels: null, resolveRelImage: null, isInsideNote: true, numbering, numState: noteNumState });
       if (pData.text) {
         paragraphs.push(pData.text);
         emList.push(pData.em);
@@ -1315,11 +1386,11 @@ export async function importDocxBuffer(archiveDir, buffer, filename = 'document.
 
   const core = parseCoreMetadata(zip);
   const styles = parseStyles(zip);
-  const numbering = parseNumbering(zip);
+  const numbering = parseNumbering(zip, styles);
   const numState = { counters: new Map(), appliedOverrides: new Set() };
   const rels = parseRels(zip, 'word/_rels/document.xml.rels', 'word');
-  const footnotesMap = parseNotesXml(zip, 'word/footnotes.xml', 'fn', styles);
-  const endnotesMap = parseNotesXml(zip, 'word/endnotes.xml', 'en', styles);
+  const footnotesMap = parseNotesXml(zip, 'word/footnotes.xml', 'fn', styles, numbering);
+  const endnotesMap = parseNotesXml(zip, 'word/endnotes.xml', 'en', styles, numbering);
   const allNotes = new Map([...footnotesMap, ...endnotesMap]);
 
   const assetCache = new Map();

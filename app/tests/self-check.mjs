@@ -2,12 +2,14 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 
 import { closeArchiveIndex, loadArchive } from '../server/archive.mjs';
 import { archiveQueueKey, enqueueWrite } from '../server/writes.mjs';
-import { getCheck, resolveCheck, runCheck } from '../server/check/index.mjs';
+import { getCheck, keepWritten, resolveCheck, runCheck } from '../server/check/index.mjs';
+import { atomicWriteFile } from '../server/fs-atomic.mjs';
 import { isOnlineOnly, isSyncedFolder, weighUnfinished } from '../server/check/files.mjs';
 import { mend } from '../server/check/mend.mjs';
 import { readState, scanArchive } from '../server/check/scan.mjs';
@@ -251,7 +253,7 @@ await check('a broken file is called what you call it, and brought back from the
   await runCheck(dir, { retryMs: 0, synced: false });
   const { items } = await getCheck(dir);
   assert.deepEqual(items.map((i) => [i.name, i.day].filter(Boolean).join(' · ')).sort(), ['A conversation · 2026-01-12', 'Tides, in The Harbour', 'Your notes · 2026-03-04', '“Why does the whale matter so…”'].sort());
-  assert.deepEqual([...new Set(items.map((i) => `${i.fix.kind} ${i.fix.label}`))], ['restore Bring back yesterday’s']);
+  assert.ok(items.every((i) => i.fix.kind === 'restore' && /^Bring back, yesterday \d\d:\d\d$/.test(i.fix.label)), items.map((i) => i.fix.label).join());
   const back = await resolveCheck(dir, { ids: items.map((i) => i.id) });
   assert.equal(back.done, '4 files are back. The broken ones are in the trash.');
   assert.deepEqual(back.items, []);
@@ -292,7 +294,9 @@ await check('bringing back never takes away what can still be read', async () =>
   await runCheck(dir, { retryMs: 0, synced: false });
   const at = async () => Object.fromEntries((await getCheck(dir)).items.map((i) => [i.file, i]));
   let items = await at();
-  assert.deepEqual(items['notes/w.jsonl'].fix, { kind: 'restore', mend: true, label: 'Mend from yesterday’s' });
+  const { label, ...fix } = items['notes/w.jsonl'].fix;
+  assert.deepEqual(fix, { kind: 'restore', mend: true });
+  assert.match(label, /^Mend from yesterday \d\d:\d\d$/);
   assert.equal(items['manuscripts/m/01-a.md'].fix.kind, 'open', 'a page with words in it is not traded for an older one');
   const done = await resolveCheck(dir, { id: items['notes/w.jsonl'].id });
   assert.equal(done.done, 'Part of it is mended; the rest is still listed. The old file is in the trash.');
@@ -409,6 +413,15 @@ await check('mend does not duplicate id-less log lines or split nested records i
   assert.equal(withoutOld.left, 1);
   assert.equal(withoutOld.text.toString('utf8'), nestedTorn);
 
+  // When the record at the end may be a new one, and the earlier copy does not have it, nothing that can be read is taken away.
+  const unsure = '{"id":"p-1","replies":[{"id":"r-2","text":"newer"}\n';
+  const kept = mend(Buffer.from(unsure), Buffer.from(nestedFull));
+  assert.deepEqual([kept.left, kept.text.toString('utf8')], [1, unsure]);
+
+  // A list of what happened may name one thing twice: every whole line stays, whatever its id.
+  const twice = '{"id":"d-1","verdict":"kept"}\n{"id":"d-1","verdict":"new"}{"id":"d-1","verdict":"dismissed"}\n';
+  assert.equal(mend(Buffer.from(twice), Buffer.alloc(0)).text.toString('utf8').split('\n').filter(Boolean).length, 3);
+
   // Two complete records glued without a newline split cleanly without reverting the first to an older copy.
   const glued = '{"id":"a-1","note":"new"}{"id":"a-2","note":"two"}\n';
   const splitRes = mend(Buffer.from(glued), Buffer.from('{"id":"a-1","note":"old"}\n'));
@@ -419,7 +432,9 @@ await check('mend does not duplicate id-less log lines or split nested records i
 await check('unfinished saves under .alexandria/undo/ and history/ are listed and resolvable', async () => {
   const dir = await archive('undo-and-history', {
     'manuscripts/ms-sea/manuscript.json': '{"title":"The Sea"}',
-    'history/days/2026-03-04-a.json': '{"id":"2026-03-04-a","files":[]}',
+    'history/days/2026-03-04-a.json': '{"id":"2026-03-04-a","at":"2026-03-04T10:00:00.000Z","files":[]}',
+    // A copy the history keeps is looked after by the history.
+    [`history/objects/ab/${tmp('ab12', 3)}`]: 'words',
   });
   const undoTmp = await put(dir, `.alexandria/undo/${tmp('ms-sea.json', 1)}`, '{"revs":{},"state":{}}', DAY);
   const histTmp = await put(dir, `history/days/${tmp('2026-03-04-a.json', 2)}`, '{"id":"2026-03-04-a","files":[1]}', DAY);
@@ -429,8 +444,8 @@ await check('unfinished saves under .alexandria/undo/ and history/ are listed an
     `alone .alexandria/undo/${tmp('ms-sea.json', 1)}`,
     `differs history/days/${tmp('2026-03-04-a.json', 2)}`,
   ]);
-  assert.equal(items[0].name, 'Undo history of The Sea');
-  assert.equal(items[1].name, 'An earlier day');
+  assert.equal(items[0].name, 'The steps back of The Sea');
+  assert.equal(items[1].name, 'Earlier versions');
   assert.equal(items[1].day, '2026-03-04');
   assert.equal(items[1].fix.kind, 'keep');
 
@@ -479,18 +494,24 @@ await check('a file the system refuses to open is listed as unreadable', async (
       execFileSync('icacls', [locked, '/deny', `${os.userInfo().username}:(R)`], { stdio: 'ignore' });
     } else {
       await fs.chmod(locked, 0o000);
+      if (process.getuid() === 0) { // nothing is refused to root
+        for (const d of [root, dir]) await fs.chmod(d, 0o777);
+        process.seteuid(65534);
+      }
     }
   };
   const allow = async () => {
     if (process.platform === 'win32') {
       try { execFileSync('icacls', [locked, '/remove:d', os.userInfo().username], { stdio: 'ignore' }); } catch {}
     } else {
+      if (process.getuid() === 0) process.seteuid(0);
       await fs.chmod(locked, 0o644).catch(() => {});
     }
   };
   await deny();
   try {
     const canStillRead = await fs.readFile(locked).then(() => true, () => false);
+    assert.ok(!canStillRead || process.platform === 'win32', 'it is refused');
     if (!canStillRead) {
       const { items } = await look(dir, { full: true });
       assert.deepEqual(listed(items), ['unreadable manuscripts/m/01-locked.md']);
@@ -501,6 +522,46 @@ await check('a file the system refuses to open is listed as unreadable', async (
   } finally {
     await allow();
   }
+});
+
+await check('nothing is written any more once the app has closed', async () => {
+  const dir = await archive('closed');
+  const srv = await startServer({ archiveDir: dir, port: 0 });
+  await atomicWriteFile(path.join(dir, 'memory/notes/idea.md'), 'an idea');
+  await srv.close();
+  const state = path.join(dir, '.alexandria/check.json');
+  assert.ok((await readState(dir)).written['memory/notes/idea.md'], 'what the app wrote is known the next time');
+  await fs.rm(state);
+  await new Promise((r) => setTimeout(r, 150));
+  assert.ok(!(await there(state)));
+});
+
+await check('a start that finds its port taken writes nothing over what the other one knows', async () => {
+  const dir = await archive('taken'), state = path.join(dir, '.alexandria/check.json');
+  const other = http.createServer();
+  await new Promise((r) => other.listen(0, '127.0.0.1', r));
+  try {
+    await runCheck(dir, { retryMs: 0, synced: false });
+    const known = await fs.readFile(state, 'utf8');
+    await atomicWriteFile(path.join(dir, 'memory/notes/idea.md'), 'an idea'); // as a start does that puts marks of two computers together
+    await assert.rejects(startServer({ archiveDir: dir, port: other.address().port }), { code: 'EADDRINUSE' });
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(await fs.readFile(state, 'utf8'), known);
+  } finally {
+    await new Promise((r) => other.close(r));
+  }
+});
+
+await check('what you write while the archive is read is known the next time, though the app is stopped at once', async () => {
+  const dir = await archive('meanwhile');
+  const reading = runCheck(dir, { retryMs: 0, synced: false });
+  await new Promise((r) => setImmediate(r));
+  await atomicWriteFile(path.join(dir, 'memory/notes/idea.md'), 'an idea');
+  await keepWritten(dir); // as when a day is put back
+  await reading;
+  const { written, checkedAt } = await readState(dir);
+  assert.ok(written['memory/notes/idea.md']);
+  assert.ok(checkedAt, 'the reading itself is lost');
 });
 
 await fs.rm(root, { recursive: true, force: true }).catch(() => {});

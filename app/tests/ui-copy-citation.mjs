@@ -71,6 +71,7 @@ try {
     await p.waitForSelector('.book[data-text="t-moby-dick-1"] [data-block="t-moby-dick-1:2"]');
     await select(p, blockId, snippet);
     await p.waitForSelector('.selbar:not([hidden])');
+    await p.evaluate((id) => document.querySelector(`[data-block="${id}"]`).scrollIntoView({ block: 'center' }), blockId); // a key acts on words you can see
     await p.keyboard.press('m');
     await p.waitForSelector(`[data-block="${blockId}"] mark`);
     await p.click(`[data-block="${blockId}"] mark`);

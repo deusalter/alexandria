@@ -63,6 +63,7 @@ try {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
   await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
+  await page.route('**/api/agents', r => r.fulfill({ json: [{ id: 'claude', installed: true }] })); // on any computer
   page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
   page.on('pageerror', e => errors.push(e.message));
   const at = place => page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#${place}`).then(() => page.reload());
@@ -151,7 +152,7 @@ try {
     write('memory/notes/Reading/On keeping a pond.md', POND);
   });
 
-  await runner.check('in the index a note goes by its name, and no title is cut', async () => {
+  await runner.check('in the index a note goes by its name, and no title is cut; one alone stands there whole', async () => {
     await at('discovery/kept');
     await page.waitForSelector('.ix-row');
     must((await page.locator('.ix-book').allInnerTexts()).join('|') === 'On keeping a pond|Margins', 'the notes are not named');
@@ -163,8 +164,10 @@ try {
       return t.scrollWidth > t.clientWidth + 1 || r.top < row.top - 1 || r.bottom > row.bottom + 1;
     });
     must(!cut && (await page.innerText('.ix-title')) === LONG, 'the title is cut');
-    await page.fill('.ix-find', 'margins');
-    await page.waitForFunction(() => document.querySelectorAll('.ix-row').length === 1);
+    must(!(await page.isVisible('.ix-find')), 'there is nothing to find among one');
+    must((await page.innerText('.ix-words.l')).replace(/\s+/g, ' ') === 'I used to read this as thrift, and now I think again.', 'its words are not there');
+    const whole = await page.$$eval('.ix-words', all => all.map(e => e.scrollWidth <= e.clientWidth + 1 && e.scrollHeight <= e.clientHeight + 1));
+    must(whole.join() === 'true,true', 'its words are cut');
   });
 
   await runner.check('an agent answers what you said against it, when you let it', async () => {
@@ -205,7 +208,7 @@ try {
       second = page.locator('.pick').nth(1);
     await first.waitFor();
     must(
-      (await first.getByRole('radio').allInnerTexts()).join('|') === ['Anything', 'Your notes', 'Essays', 'Reading', book.name].join('|'),
+      (await first.getByRole('radio').allInnerTexts()).join('|') === ['All you wrote', 'Your notes', 'Essays', 'Reading'].join('|'),
       `offered: ${await first.getByRole('radio').allInnerTexts()}`,
     );
     await page.click('.th-acts [aria-haspopup=menu]');
@@ -222,8 +225,32 @@ try {
     must(!sent.length, 'one folder was looked at against itself');
     must((await call('GET', '/api/discoveries/settings')).mode === 'off', 'it was turned on for nothing');
     await second.getByRole('radio', { name: book.name }).click();
+    const question = page.locator('.fd-ask p'),
+      settings = () => call('GET', '/api/discoveries/settings');
     await page.click('text=Look between them');
+    await question.waitFor();
+    must(/^May Claude Code read up to \d+ passages from your books and your writing each time it looks\? Never private ones\.$/.test(await question.innerText()), 'it does not say what is sent');
+    await page.keyboard.press('Escape');
+    await first.waitFor();
+    must((await settings()).asks && !sent.length, 'leaving the question answered it');
+    const held = () => page.evaluate(() => document.activeElement.textContent);
+    must((await held()) === 'Look between them', `after Esc the keyboard is on: ${await held()}`);
+    await page.click('text=Look between them');
+    await page.locator('.fd-ask').getByRole('button', { name: 'No', exact: true }).click();
+    await first.waitFor();
+    must((await settings()).asks && (await settings()).mode === 'off' && !sent.length, 'a no was not kept to');
+    must((await held()) === 'Look between them', `after No the keyboard is on: ${await held()}`);
+    must(!(await page.locator('.fd-ask').count()), 'after No it asks again');
+    await page.locator('text=Look between them').focus();
+    await page.keyboard.press('Enter');
+    await question.waitFor();
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(200);
+    must((await settings()).asks && !sent.length, 'Enter alone answered it');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Enter');
     await page.waitForSelector('.th-working.ended');
+    must(!(await settings()).asks && sent.length === 1, 'a yes did not begin the look, once');
     must((await page.innerText('.th-working')) === 'Nothing worth your time.', 'it does not say how it ended');
     must(JSON.stringify(sent[0].between) === JSON.stringify(['note-folder:Reading', book.id]), `sent: ${JSON.stringify(sent[0])}`);
     must(sent[0].mode === 'ask', 'asking did not turn it on');
@@ -233,6 +260,88 @@ try {
     await page.click('text=Look between them');
     await page.waitForFunction(() => location.hash === '#discovery/d-002');
     await page.waitForSelector('.join .th-title');
+  });
+
+  await runner.check('a few a day without a yes to this much: you are asked once, by itself, and your finds stay', async () => {
+    const kept = JSON.parse(fs.readFileSync(file('discoveries/settings.json'), 'utf8'));
+    fs.writeFileSync(file('discoveries/settings.json'), JSON.stringify({ ...kept, mode: 'daily', yes: { agent: 'claude', passages: 2 } }));
+    await page.reload();
+    await at('discovery/d-001');
+    await page.waitForSelector('.fd-ask');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.finds:not(:has(.fd-ask)) .th-title');
+    const menu = page.locator('.fd-look [aria-haspopup=menu]'),
+      pick = async name => (await menu.click(), page.locator('.mind-menu').getByText(name, { exact: true }).click());
+    must(/^Off/.test(await menu.innerText()), 'it says it is on, and nothing is sent');
+    await pick('A few a day');
+    await page.waitForSelector('.fd-ask');
+    const saved = page.waitForResponse(res => res.request().method() === 'PUT' && res.url().endsWith('/api/discoveries/settings'));
+    await pick('Off');
+    await page.waitForSelector('.finds:not(:has(.fd-ask)) .th-title');
+    await saved;
+    must((await call('GET', '/api/discoveries/settings')).mode === 'off', 'Off was not kept');
+    await page.waitForFunction(() => document.activeElement?.closest('.fd-look, .th-acts'));
+    await pick('A few a day');
+    await page.click('.fd-ask >> text=Yes');
+    await page.waitForSelector('.finds:not(:has(.fd-ask)) .th-title');
+    const now = await call('GET', '/api/discoveries/settings');
+    must(!now.asks && now.mode === 'daily', 'the yes was not kept');
+    // Changed elsewhere, as in Settings: it stands here when you come back.
+    await page.waitForFunction(() => document.querySelector('.fd-look [aria-haspopup=menu]')?.innerText.startsWith('A few a day'));
+    await page.evaluate(() => (location.hash = '#library'));
+    await page.waitForFunction(() => document.documentElement.dataset.surface === 'library');
+    await call('PUT', '/api/discoveries/settings', { mode: 'off' });
+    await page.evaluate(() => (location.hash = '#discovery/d-001'));
+    await page.waitForFunction(() => document.querySelector('.fd-look [aria-haspopup=menu]')?.innerText.startsWith('Off'));
+    // An old "A few a day" without a yes, left with Esc: a look you press and allow does not turn it on again.
+    fs.writeFileSync(file('discoveries/settings.json'), JSON.stringify({ ...kept, mode: 'daily', yes: null }));
+    await page.reload();
+    await page.waitForSelector('.fd-ask');
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => (location.hash = '#discovery/look'));
+    await page.click('text=Look between them');
+    const said = page.waitForResponse(res => res.request().method() === 'PUT' && res.url().endsWith('/api/discoveries/settings'));
+    await page.click('.fd-ask >> text=Yes');
+    await said;
+    must((await call('GET', '/api/discoveries/settings')).mode === 'ask', 'looks nobody asked for were turned on');
+    await page.waitForSelector('.th-working.ended, .join:not(.choosing) .th-title');
+    await call('PUT', '/api/discoveries/settings', { mode: 'ask' });
+  });
+
+  await runner.check('a double click is no yes to a question you have not read', async () => {
+    const settings = () => call('GET', '/api/discoveries/settings'),
+      puts = [];
+    const kept = JSON.parse(fs.readFileSync(file('discoveries/settings.json'), 'utf8'));
+    fs.writeFileSync(file('discoveries/settings.json'), JSON.stringify({ ...kept, mode: 'ask', yes: null }));
+    await at('discovery/look');
+    await page.click('text=Look between them');
+    const yes = page.locator('.fd-ask').getByRole('button', { name: 'Yes', exact: true });
+    await yes.click({ trial: true }); // it can be pressed now
+    const box = await yes.boundingBox();
+    // The first yes is refused, as when another agent was chosen meanwhile, and the question stands there anew.
+    await page.route(/\/api\/discoveries\/settings$/, async route => {
+      if (route.request().method() !== 'PUT') return route.fallback();
+      puts.push(route.request().postDataJSON());
+      return puts.length === 1 ? route.fulfill({ status: 409, json: { error: 'Another agent has been chosen since you were asked.' } }) : route.fallback();
+    });
+    // What a click in the same place would meet, the moment each new question stands there.
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    await page.evaluate(([x, y]) => {
+      window.__met = [];
+      new MutationObserver(() => {
+        if (document.querySelector('.fd-ask')) window.__met.push(document.elementFromPoint(x, y)?.textContent);
+      }).observe(document.body, { childList: true, subtree: true });
+    }, [x, y]);
+    const again = page.waitForResponse(r => r.request().method() === 'GET' && r.url().endsWith('/api/discoveries/settings'));
+    await page.mouse.click(x, y);
+    await again;
+    await yes.click({ trial: true });
+    const met = await page.evaluate(() => window.__met);
+    must(met.length && !met.includes('Yes'), `the second click would say yes to a new question: ${met.map(t => String(t).slice(0, 20))}`);
+    must(puts.length === 1 && (await settings()).asks, 'the refused yes was kept');
+    await yes.click();
+    await page.waitForSelector('.th-working.ended, .join:not(.choosing) .th-title');
+    must(puts.length === 2 && !(await settings()).asks, 'the yes that was meant was not kept');
   });
 
   await runner.check('coming back from your notes, what you changed there is seen here', async () => {
@@ -249,15 +358,39 @@ try {
     await to('discovery/d-001');
     await page.waitForFunction(() => document.querySelector('.leaf.l .lf-text')?.innerText.includes('measures all of it'));
     write('memory/notes/Reading/On keeping a pond.md', POND);
+    write('memory/notes/Letters/Sent/To the harbour master.md', 'The slip is dry at low water.\n');
+    await call('GET', '/api/notes/tree?sync=1');
 
-    await to('discovery/look');
-    await page.waitForSelector('.pick');
+    await at('discovery/look');
+    await page.waitForFunction(() => document.querySelector('.pick')?.innerText.includes('Letters')); // it is there a moment after the page
     must((await offered()).includes('Reading'), 'the folder is not offered');
     await away();
     await call('PUT', '/api/notes/privacy', { folder: 'Reading', allowAgents: false });
+    await call('PUT', '/api/notes/privacy', { folder: 'Letters/Sent', allowAgents: false }); // all there is in Letters
     await to('discovery/look');
     await page.waitForFunction(() => document.querySelector('.pick') && !document.querySelector('.pick').innerText.includes('Reading'));
+    must(!(await offered()).includes('Letters'), 'a folder with nothing an agent may read is offered');
     must((await offered()).includes('Your notes'), 'your other notes are not offered');
+
+    // Of a private folder, the one in it that they may read.
+    await away();
+    write('memory/notes/Letters/Heard/From the harbour.md', 'She says the slip is dry.\n');
+    await call('GET', '/api/notes/tree?sync=1');
+    await call('PUT', '/api/notes/privacy', { folder: 'Letters', allowAgents: false });
+    await call('PUT', '/api/notes/privacy', { folder: 'Letters/Heard', allowAgents: true });
+    await to('discovery/look');
+    await page.waitForFunction(() => document.querySelector('.pick')?.innerText.includes('Heard')).catch(async () => must(false, 'a folder they may read, in one they may not, is not offered: ' + (await offered()).join(', ')));
+    must(!(await offered()).some(x => ['Letters', 'Sent'].includes(x)), 'what is private is offered');
+
+    // Another of the same name: both say where they are.
+    await away();
+    write('memory/notes/Garden/Heard/At the gate.md', 'The plums are in.\n');
+    await call('GET', '/api/notes/tree?sync=1');
+    await call('PUT', '/api/notes/privacy', { folder: 'Garden', allowAgents: false });
+    await call('PUT', '/api/notes/privacy', { folder: 'Garden/Heard', allowAgents: true });
+    await to('discovery/look');
+    await page.waitForFunction(() => /Garden \/ Heard/.test(document.querySelector('.pick')?.innerText)).catch(async () => must(false, 'two folders of one name look the same: ' + (await offered()).join(', ')));
+    must((await offered()).includes('Letters / Heard') && !(await offered()).includes('Heard'), 'two folders of one name look the same: ' + (await offered()).join(', '));
 
     // With the notes in no folder kept from the agents, all of them together cannot be read.
     await away();
@@ -318,6 +451,49 @@ try {
     await p.waitForSelector('.pick');
     must((await p.locator('.pick').nth(0).innerText()).includes('Essays'), 'your folder is not offered');
     await other.close();
+  });
+
+  await runner.check('one book and one draft are enough to look between', async () => {
+    const place = path.join(alone.archiveDir, 'memory/notes/Essays');
+    fs.rmSync(place, { recursive: true });
+    await fetch(alone.baseUrl + '/api/notes/tree?sync=1', { headers: alone.headers });
+    const send = (where, headers, body) => fetch(alone.baseUrl + where, { method: 'POST', headers: { ...alone.headers, ...headers }, body });
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    await authenticateContext(ctx, alone);
+    const p = await ctx.newPage();
+    await p.goto(`${alone.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#discovery`);
+    await p.waitForSelector('text=Add two books');
+    const lying = () => p.evaluate(() => [...document.querySelectorAll('.lying .leaf')].map(l => l.words?.textContent || ''));
+    must((await lying()).join('|') === '|' && (await p.locator('.threads path').count()) === 2, 'two empty pages do not lie there, joined');
+    const made = await (await send('/api/manuscripts', { 'Content-Type': 'application/json' }, JSON.stringify({ title: 'On counting', kind: 'essay' }))).json();
+    await p.reload();
+    await p.waitForSelector('text=Add two books'); // nothing is written in it yet
+    const write = async text => {
+      const at = `${alone.baseUrl}/api/manuscripts/${made.manuscript.id}/draft`,
+        sheet = await (await fetch(at, { headers: alone.headers })).json(),
+        [n] = Object.keys(sheet.texts).concat('01');
+      const kept = await fetch(at, {
+        method: 'PUT',
+        headers: { ...alone.headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ base: { [n]: sheet.texts[n]?.rev ?? null }, order: [{ n: Number(n), title: 'One' }], texts: { [n]: text } }),
+      });
+      must(kept.ok, 'the draft is not kept: ' + (await kept.text()));
+    };
+    await write('Counting is not a guard against anything.');
+    await p.reload();
+    await p.waitForSelector('text=Add a book');
+    must((await send('/api/import', { 'Content-Type': 'application/epub+zip', 'x-filename': 'one.epub' }, createSampleEpub())).ok, 'import failed');
+    await p.reload();
+    await p.waitForSelector('text=Look between them');
+    // With nothing in the draft, your only book lies open where it begins, and the page beside it is empty.
+    await write('');
+    await p.reload();
+    await p.waitForSelector('text=Add another book');
+    await p.waitForFunction(() => document.querySelector('.lying .leaf.l .lf-words')?.textContent.length > 20);
+    const [words, none] = await lying(),
+      works = await p.evaluate(() => fetch('/api/texts/' + window.ALEXANDRIA.works.find(w => !w.guide && w.anchorTexts?.length).anchorTexts[0]).then(r => r.text()));
+    must(works.includes(words) && none === '', `it shows “${words}” and “${none}”`);
+    await ctx.close();
   });
 
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));

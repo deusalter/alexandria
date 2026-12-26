@@ -12,22 +12,33 @@ export const KINDS = [['note', 'Notes', 'Every note'], ['day', 'Days', 'Every da
 const USED = 'templates.used'; // id → when you last used it
 const file = id => '/api/templates/file?id=' + encodeURIComponent(id);
 
+/** The name of a page that has none yet: a sign nobody writes comes back from the server in its place, and the page puts
+    the name there. */
+export const OPEN = { title: '\uE000', chapter: '\uE000' };
+export const SPOT = /\uE000/g;
+/** What a template says on a page of this name, and where to begin in it. */
+export const withName = ({ text, at }, name) => {
+  const put = s => s.replace(SPOT, () => name);
+  return { text: put(text), at: put(text.slice(0, at)).length };
+};
+
 /** The names of the templates of a kind, lying under an empty page.
-    empty()       nothing is written there
+    empty(which)  nothing is written there; which: the page fill() was asked for, when there are several
     vars()        what {{title}}, {{date}} and the rest stand for on this page
-    give(text, at, own) writes it in, the cursor at `at`; own when nobody pressed for it
+    give(text, at, own, which) writes it in, the cursor at `at`; own when nobody pressed for it
     back()        returns to the page
+    drawn()       the names have arrived, for a page that has to be measured again
     start         a page that has just been made: the one that starts every such page is written in by itself */
-export function offer(kind, { empty, vars = () => ({}), give, back, start = false }) {
+export function offer(kind, { empty, vars = () => ({}), give, back, drawn, start = false }) {
   const el = h('nav', { class: 'tp-names', 'aria-label': 'Templates', hidden: true });
   let some = false,
     every = null; // the one that starts every such page
   const sync = () => (el.hidden = !some || !empty());
-  const take = async (t, own) => {
+  const take = async (t, own, which) => {
     try {
       const r = await api('POST', '/api/templates/render', { id: t.id, vars: vars() });
       if (!own) store.set(USED, { ...store.get(USED, {}), [t.id]: Date.now() });
-      if (el.isConnected && empty()) give(r.text, r.cursorOffset ?? r.text.length, own);
+      if (el.isConnected && empty(which)) give(r.text, r.cursorOffset ?? r.text.length, own, which);
       sync();
     } catch (e) {
       toast('That template could not be read.');
@@ -36,15 +47,23 @@ export function offer(kind, { empty, vars = () => ({}), give, back, start = fals
   el.addEventListener('mousedown', e => e.preventDefault()); // the page keeps the cursor
   el.addEventListener('keydown', e => {
     const rows = [...el.children], at = rows.indexOf(document.activeElement);
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.key === 'ArrowDown') rows[Math.min(at + 1, rows.length - 1)].focus();
-    else if (e.key === 'ArrowUp' && at > 0) rows[at - 1].focus();
+    if (at < 0 || e.ctrlKey || e.metaKey || e.altKey) return;
+    // they stand one under the other, or side by side where there is little room
+    const edges = r => r.getBoundingClientRect(), { top, bottom } = edges(rows[at]);
+    const to = {
+      ArrowDown: () => rows.find(r => edges(r).top > bottom - 2),
+      ArrowUp: () => rows.findLast(r => edges(r).bottom < top + 2),
+      ArrowRight: () => rows[at + 1],
+      ArrowLeft: () => rows[at - 1],
+    }[e.key];
+    const next = to?.();
+    if (next) next.focus();
     else if (e.key === 'ArrowUp' || e.key === 'Escape') back();
-    else return void (e.key === 'Enter' && e.stopPropagation());
+    else if (!to) return void (e.key === 'Enter' && e.stopPropagation());
     e.preventDefault();
     e.stopPropagation();
   });
-  api('GET', '/api/templates?kind=' + kind).then(({ templates }) => {
+  const ready = api('GET', '/api/templates?kind=' + kind).then(({ templates }) => {
     const when = store.get(USED, {});
     const all = templates.sort((a, b) => (when[b.id] || 0) - (when[a.id] || 0) || a.name.localeCompare(b.name));
     some = all.length > 0;
@@ -53,11 +72,12 @@ export function offer(kind, { empty, vars = () => ({}), give, back, start = fals
       ...(all.length > 5 ? [h('a', { href: TEMPLATES }, 'All templates')] : []),
     );
     sync();
+    drawn?.();
     every = all.find(t => t.isDefault) || null;
-    if (start) fill();
-  }, () => {});
+  }).catch(() => {});
   /** Writes in the one that starts every such page, when there is one. */
-  const fill = () => every && empty() && take(every, true);
+  const fill = which => ready.then(() => every && empty(which) && take(every, true, which));
+  if (start) fill();
   /** Down from the empty page: to the first name, when there are names. */
   return Object.assign(el, { sync, fill, first: () => !el.hidden && (el.firstChild.focus(), true) });
 }

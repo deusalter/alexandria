@@ -3,9 +3,9 @@
 const rnd = (k, salt) => { const x = Math.sin(k * 12.9898 + salt * 78.233) * 43758.5453; return x - Math.floor(x); };
 const TAU = Math.PI * 2, HOME = Math.tan(19.5 * Math.PI / 180);
 
-/* sky(): { fwd, right, up, tanH, horizon } of the camera; home(): the same where all the flocks are in view. The water is
-   a plane one unit under the eye. corner: how much of the lower left the app keeps for itself, [w, h]. */
-export const lanterns = ({ sky, home, reduced, corner = [0, 0], dusk = () => ['46, 30, 66', '22, 16, 44'] }) => (notes) => {
+/* sky(): { fwd, right, up, tanH, horizon } of the camera; home(): the same where all the flocks are in view; there(): where it is going. The water is
+   a plane one unit under the eye. night(): from 0 to 1, how much farther the light of a lantern carries. corner: how much of the lower left the app keeps for itself, [w, h]. */
+export const lanterns = ({ sky, home, there = home, reduced, corner = [0, 0], night = () => 0, dusk = () => ['46, 30, 66', '22, 16, 44'] }) => (notes) => {
   const { count, folders, weight, x, y, r, seen } = notes;
   const px = new Float32Array(count), pd = new Float32Array(count), size = Math.max(1.9, Math.min(6.4, 24 / Math.pow(count, 0.33)));
   const share = folders.map((f) => Math.sqrt(f.notes.length) + 3), all = share.reduce((a, b) => a + b, 0);
@@ -21,12 +21,14 @@ export const lanterns = ({ sky, home, reduced, corner = [0, 0], dusk = () => ['4
     const h = home(), top = h.horizon + Math.max(Math.min(34, (H - h.horizon) * 0.3), H * 0.045), deep = H - 10 - top, letters = Math.round(Math.max(20, Math.min(30, H * 0.029)));
     names = []; let from = 18; measure.font = font(letters);
     folders.forEach((f, k) => {
-      const wide = (W - 36) * share[k] / all, mid = from + wide / 2, text = f.name, half = Math.min(wide / 2, measure.measureText(text).width / 2 + 10), at = top + deep * (k % 2 ? 0.62 : 0.4);
+      const wide = (W - 36) * share[k] / all, mid = from + wide / 2, text = f.name, half = Math.min(wide / 2, measure.measureText(text).width / 2 + 10);
+      const under = mid - half < corner[0] && top + deep * 0.62 + letters > H - corner[1], at = top + deep * (k % 2 && !under ? 0.62 : 0.4);
+      const held = Math.min(wide, 150 + 70 * f.notes.length), left = mid - held / 2;   // a few alone on a wide water keep near their name
       names.push({ text, px: letters, at: onWater(mid, at, h), fits: half < wide / 2 + 8 });
       let q = 0, n = 0;
       while (n < f.notes.length) {
         q++; const room = q < f.notes.length * 5 + 60;   // in a very small window they lie where they can
-        const u = (0.5 + q * 0.7548776662466927) % 1, v = ((0.5 + q * 0.5698402909980532) % 1) ** 1.18, away = Math.min(26, wide * 0.09), sx = from + away / 2 + u * (wide - away) + (rnd(q, 1) + rnd(q, 2) - 1) * away * (0.5 + v), sy = top + Math.max(0, Math.min(1, v + (rnd(q, 3) - 0.5) * 0.05)) * deep;
+        const u = (0.5 + q * 0.7548776662466927) % 1, v = ((0.5 + q * 0.5698402909980532) % 1) ** 1.18, away = Math.min(26, held * 0.09), sx = left + away / 2 + u * (held - away) + (rnd(q, 1) + rnd(q, 2) - 1) * away * (0.5 + v), sy = top + Math.max(0, Math.min(1, v + (rnd(q, 3) - 0.5) * 0.05)) * deep;
         if (room && Math.abs(sx - mid) < half && Math.abs(sy - at + letters * 0.12) < letters * 0.62) continue;   // calm water around its name
         if (room && sx < corner[0] && sy > H - corner[1]) continue;
         const [a, d] = onWater(sx, sy, h), i = f.notes[n++]; px[i] = a; pd[i] = d;
@@ -42,6 +44,16 @@ export const lanterns = ({ sky, home, reduced, corner = [0, 0], dusk = () => ['4
     for (const [at, wide, a] of [[69, 10, .5], [77, 7.5, .36], [86, 8.5, .24], [97, 5.5, .15], [109, 6.5, .08]]) { c.fillStyle = `rgba(255, 186, 104, ${a})`; c.beginPath(); c.ellipse(48, at, wide, 2.6, 0, 0, TAU); c.fill(); }   // its light on the ripples
     g = c.createLinearGradient(0, 34, 0, 62); g.addColorStop(0, '#fff6d8'); g.addColorStop(0.55, '#ffe09a'); g.addColorStop(1, '#ff9d45'); c.fillStyle = g; c.beginPath(); c.roundRect(37, 34, 22, 26, [7, 7, 3, 3]); c.fill();
   }
+  // by night its light carries: around it, and over the water before it
+  const shine = document.createElement('canvas'); shine.width = shine.height = 256;
+  {
+    const c = shine.getContext('2d'), pool = (y, wide, high, a) => {
+      c.save(); c.translate(128, y); c.scale(wide, high); const g = c.createRadialGradient(0, 0, 0, 0, 0, 1);
+      g.addColorStop(0, `rgba(255, 176, 88, ${a})`); g.addColorStop(0.35, `rgba(255, 146, 66, ${a * 0.42})`); g.addColorStop(1, 'rgba(255, 120, 56, 0)');
+      c.fillStyle = g; c.beginPath(); c.arc(0, 0, 1, 0, TAU); c.fill(); c.restore();
+    };
+    pool(112, 112, 104, .5); pool(150, 124, 26, .5); pool(178, 26, 74, .55);
+  }
   const project = (S, a, d, out) => {
     const f = a * S.fwd[0] - S.fwd[1] - d * S.fwd[2], q = a * S.right[0] - S.right[1] - d * S.right[2], u = a * S.up[0] - S.up[1] - d * S.up[2], k = H / 2 / S.tanH / Math.max(f, 1e-4);
     out[0] = W / 2 + q * k; out[1] = H / 2 - u * k; out[2] = k / (H / 2 / HOME); return f > 0.05;
@@ -55,7 +67,7 @@ export const lanterns = ({ sky, home, reduced, corner = [0, 0], dusk = () => ['4
       W = win.w; H = win.h; if (!reduced) swell += dt * wind;
       const go = reduced ? 1 : 1 - Math.exp(-dt / 0.3); off += (to.off - off) * go; near += (to.near - near) * go;
       if (Math.abs(to.off - off) < 0.3 && Math.abs(to.near - near) < 1e-3) { off = to.off; near = to.near; }
-      const S = sky(), now = [W, H, S.horizon.toFixed(1), S.tanH.toFixed(4), S.fwd[0].toFixed(4), swell.toFixed(2), off.toFixed(1), near.toFixed(4)].join(); if (now === last) return false; last = now;
+      const S = sky(), now = [W, H, S.horizon.toFixed(1), S.tanH.toFixed(4), S.fwd[0].toFixed(4), swell.toFixed(2), off.toFixed(1), near.toFixed(4), night().toFixed(2)].join(); if (now === last) return false; last = now;
       if (laid !== W + 'x' + H) { laid = W + 'x' + H; lay(this.font); }
       for (let k = 0; k < count; k++) {
         const ok = project(S, px[k], pd[k], o); x[k] = off + near * o[0] + Math.sin(swell * 0.5 + k * 2.4) * 1.5 * o[2]; y[k] = o[1] + Math.sin(swell * 0.8 + k) * 0.8 * o[2];
@@ -68,6 +80,11 @@ export const lanterns = ({ sky, home, reduced, corner = [0, 0], dusk = () => ['4
       const [far, by] = dusk(), g = pen.createLinearGradient(0, top, 0, H); g.addColorStop(0, `rgba(${far}, 0)`); g.addColorStop(0.22, `rgba(${far}, .3)`); g.addColorStop(1, `rgba(${by}, .8)`); pen.fillStyle = g; pen.fillRect(0, top, W, H - top);
     },
     dots(pen, shade) {
+      if (night() > 0) {
+        pen.globalCompositeOperation = 'lighter';
+        for (const k of order) { if (!seen[k]) continue; const q = r[k] * 6; pen.globalAlpha = shade(k) * night(); pen.drawImage(shine, x[k] - q, y[k] - q * 0.875, 2 * q, 2 * q); }
+        pen.globalCompositeOperation = 'source-over';
+      }
       for (const k of order) { if (!seen[k]) continue; const q = r[k] * 3.4; pen.globalAlpha = shade(k); pen.drawImage(lamp, x[k] - q, y[k] - q, 2 * q, 3 * q); }
       pen.globalAlpha = 1;
     },
@@ -80,7 +97,7 @@ export const lanterns = ({ sky, home, reduced, corner = [0, 0], dusk = () => ['4
       pen.textAlign = 'start'; pen.globalAlpha = 1;
     },
     bring(list, free) {
-      const at = list.map((k) => (project({ ...home() }, px[k], pd[k], o), o[0])), a = Math.min(...at), b = Math.max(...at), edge = Math.min(40, free.w * 0.12), wide = free.w - 2 * edge;
+      const going = there(), at = list.map((k) => (project(going, px[k], pd[k], o), o[0])), a = Math.min(...at), b = Math.max(...at), edge = Math.min(40, free.w * 0.12), wide = free.w - 2 * edge;
       const n = Math.min(1, wide / Math.max(1, b - a)), inside = (v) => Math.max(free.x + edge, Math.min(v, free.x + free.w - edge - (b - a) * n));
       to = { near: n, off: inside(a * n + W * (1 - n) / 2) - a * n };   // no further than it has to be
     },

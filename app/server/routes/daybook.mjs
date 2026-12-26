@@ -1,10 +1,10 @@
 /* One entry of your own memory: read exactly as its file has it, and saved when you change it. */
 import fs from 'node:fs/promises';
-import { atomicWriteFile, safeResolve } from '../fs-atomic.mjs';
+import { atomicWriteFile, holdsNow, safeResolve, untilKept } from '../fs-atomic.mjs';
 import { memoryEntries, parseFrontMatter, withArchiveIndex } from '../index-db.mjs';
-import { createMemoryEntry } from '../writes.mjs';
+import { archiveQueueKey, createMemoryEntry, enqueueWrite } from '../writes.mjs';
+import { keepWhatGoes } from '../written-over.mjs';
 
-const turns = new Map(); // file → the change to it that is under way: one at a time
 const HEAD = /^\uFEFF?---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)(?:[ \t]*\r?\n)?/;
 
 /** The file an entry is kept in, by the id the page knows it by. */
@@ -54,30 +54,27 @@ export const routes = [
       const { body, was, beside } = await readJsonBody(req);
       if (typeof body !== 'string') throw httpError(400, 'The text of the entry is missing.');
       const file = await fileOf(archiveDir, params.id);
+      // Gives the new entry that your words need, if they do: that one waits for its own turn.
       const change = async () => {
         const now = await read(file, httpError).catch(e => {
           if (e.statusCode !== 404 || !beside) throw e;
           return { body: null }; // its file went away: your words need another
         });
         if (now.voice && !['human', 'you', 'owner'].includes(now.voice)) throw httpError(403, 'Those are not your words to change.');
-        if (now.body === body) return;
+        if (now.body === body) return null;
         const known = [was].flat().filter(x => typeof x === 'string');
         if (now.body === null || (known.length && !known.some(x => x === now.body || (!x.trim() && !now.body.trim())))) {
           if (!beside || !body.trim()) throw httpError(409, 'This entry changed somewhere else.');
           const day = /^\d{4}-\d\d-\d\d/,
             date = (day.exec(String(now.date)) || day.exec(String(beside)))?.[0];
-          await createMemoryEntry(archiveDir, { date, title: String(now.title || date || 'Entry'), body });
-          return;
+          return { date, title: String(now.title || date || 'Entry'), body };
         }
-        await atomicWriteFile(file, now.head + body, 'utf8');
+        await keepWhatGoes(archiveDir, file, now.head + now.body, now.head + body, () => atomicWriteFile(file, now.head + body, 'utf8', { lastLook: () => holdsNow(file, now.head + now.body) }));
+        return null;
       };
-      const turn = (turns.get(file) || Promise.resolve()).catch(() => {}).then(change);
-      turns.set(file, turn);
-      try {
-        await turn;
-      } finally {
-        if (turns.get(file) === turn) turns.delete(file);
-      }
+      // In turn with whatever else writes your days, as an earlier one that is brought back.
+      const anew = await enqueueWrite(archiveQueueKey(archiveDir, 'memory::yours'), () => untilKept(change)); // another program may write in it too
+      if (anew) await createMemoryEntry(archiveDir, { ...anew, beside: params.id });
       sendJson(res, 200, { id: params.id, body });
     },
   },

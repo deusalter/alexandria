@@ -190,6 +190,7 @@ async function run() {
 
     // 1. Unified POST /api/import handles EPUB, DOCX, Markdown, HTML, plain text (and PDF when pdf.mjs is present)
     let epubWorkId = '';
+    let epubAddedAt = '';
     await check('POST /api/import imports all available supported formats synchronously', async () => {
       let hasPdf = false;
       try {
@@ -219,7 +220,8 @@ async function run() {
         assert.ok(data.work && data.work.id, `Missing work for ${s.name}`);
         assert.equal(data.work.sourceFormat, s.fmt);
         assert.ok(Array.isArray(data.texts) && data.texts.length >= 1);
-        if (s.fmt === 'epub') epubWorkId = data.work.id;
+        assert.ok(Math.abs(Date.now() - Date.parse(data.work.addedAt)) < 60000, `The moment it came is not kept: ${data.work.addedAt}`);
+        if (s.fmt === 'epub') { epubWorkId = data.work.id; epubAddedAt = data.work.addedAt; }
         if (s.fmt === 'md') {
           // Verify lone H1 followed directly by H3s (no H2 between) is preserved in TOC when frontmatter title differs!
           assert.ok(JSON.stringify(data.work.toc).includes('Spring Tides'), 'Lone H1 before H3s must not be dropped');
@@ -351,6 +353,7 @@ async function run() {
         assert.equal(replaced.work.id, epubWorkId);
         assert.equal(replaced.work.note, 'Keep this personal note during replace.');
         assert.deepEqual(replaced.work.tags, ['arctic']);
+        assert.equal(replaced.work.addedAt, epubAddedAt, 'A replaced book has a new place in the order they came');
 
         // Enqueue exact-file duplicate of Southern Reef and choose keep-both
         const dup2 = await enqueue('southern-reef-second.md', freshMd);

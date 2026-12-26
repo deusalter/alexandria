@@ -17,6 +17,7 @@ import {
   safeResolve,
 } from '../fs-atomic.mjs';
 import { parseConflictFilename } from '../sync/names.mjs';
+import { openingOf } from './opening.mjs';
 
 export const TEMPLATE_KINDS = Object.freeze(['note', 'day', 'book', 'chapter']);
 const KIND_SET = new Set(TEMPLATE_KINDS);
@@ -29,10 +30,11 @@ const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'S
 const DAYS_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const DAYS_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
-// The two front-matter lines that belong to a template rather than to the page: `for: <kind>` and
-// `default: true|false`. A page may carry its own `for:` or `default:` property with another value.
+// The two front-matter lines that belong to a template rather than to the page: `for: <kind>`
+// (only for flat files directly in `templates/`) and `default: true` (or hand-written `yes`/`1`).
+// A page's own `default: false`/`no`/`0` or `for: <kind>` inside a kind folder is left untouched.
 const FOR_LINE_RE = /^for[ \t]*:[ \t]*["']?(?:note|day|book|chapter)["']?[ \t]*$/i;
-const DEFAULT_LINE_RE = /^default[ \t]*:[ \t]*["']?(?:true|false|yes|no|1|0)["']?[ \t]*$/i;
+const DEFAULT_TRUE_RE = /^default[ \t]*:[ \t]*["']?(?:true|yes|1)["']?[ \t]*$/i;
 
 /**
  * The front matter a text opens with, or null. A page may open with a rule and have another further
@@ -53,12 +55,12 @@ const OF_ONE_PAGE = new Set([
 ]);
 const eolOf = text => (text.includes('\r\n') && !/(^|[^\r])\n/.test(text) ? '\r\n' : '\n');
 
-/** A template as the page a person writes: without its own `for:` and `default:` lines. */
-function withoutControlLines(text) {
+/** A template as the page a person writes: without its own control lines (`for:` on flat files, `default: true`). */
+function withoutControlLines(text, { stripFor = true } = {}) {
   const m = frontMatter(text);
   if (!m) return text;
   const lines = m[2].split(/\r?\n/);
-  const kept = lines.filter(l => !FOR_LINE_RE.test(l) && !DEFAULT_LINE_RE.test(l));
+  const kept = lines.filter(l => !(stripFor && FOR_LINE_RE.test(l)) && !DEFAULT_TRUE_RE.test(l));
   // Nothing of the template's own there: leave the text alone. A page may open with a heading
   // between two rules, which looks like front matter and is not.
   if (kept.length === lines.length) return text;
@@ -103,7 +105,7 @@ export function asTemplateText(content) {
 const writeQueues = new Map();
 
 /** One template write at a time per archive, so a check and the write after it cannot interleave. */
-function withTemplateLock(archiveDir, fn) {
+export function withTemplateLock(archiveDir, fn) {
   const key = path.resolve(archiveDir);
   const run = (writeQueues.get(key) || Promise.resolve()).then(fn);
   writeQueues.set(key, run.catch(() => {}));
@@ -159,6 +161,15 @@ function sanitizeTemplateFileName(name) {
   return some.join('').replace(/[. ]+$/, '');
 }
 
+/** A name for the file of a template, from one that was given elsewhere. */
+export function templateFileName(name) {
+  try {
+    return sanitizeTemplateFileName(name);
+  } catch {
+    return 'Template';
+  }
+}
+
 function normalizeKind(kind, fallback = 'note') {
   if (kind === undefined || kind === null || kind === '') return fallback;
   const k = String(kind).trim().toLowerCase();
@@ -188,8 +199,8 @@ function parseTemplateMeta(rawContent, relPath) {
       const val = m[2].trim().replace(/^["']|["']$/g, '').trim();
       if (key === 'for' && !fromFolder && KIND_SET.has(val.toLowerCase())) {
         kind = val.toLowerCase();
-      } else if (key === 'default' && DEFAULT_LINE_RE.test(line)) {
-        isDefault = /^(true|yes|1)$/i.test(val);
+      } else if (key === 'default' && DEFAULT_TRUE_RE.test(line)) {
+        isDefault = true;
       }
     }
   }
@@ -201,30 +212,45 @@ function pad2(n) {
   return String(n).padStart(2, '0');
 }
 
+function parseCalendarIsoDate(dateInput) {
+  if (typeof dateInput !== 'string') {
+    throw httpError(400, 'Date must be a valid YYYY-MM-DD date.');
+  }
+  const trimmed = dateInput.trim();
+  if (!trimmed) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    throw httpError(400, 'Date must be a valid YYYY-MM-DD date.');
+  }
+  const [y, m, d] = trimmed.split('-').map(Number);
+  const dt = new Date(0);
+  dt.setUTCFullYear(y, m - 1, d);
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) {
+    throw httpError(400, 'Date must be a valid YYYY-MM-DD date.');
+  }
+  return { year: y, month: m, day: d, weekdayIdx: dt.getUTCDay() };
+}
+
 function resolveDateParts(dateInput, now = new Date()) {
-  const iso = typeof dateInput === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateInput.trim()) ? dateInput.trim() : null;
+  const parsed = dateInput !== undefined && dateInput !== null ? parseCalendarIsoDate(dateInput) : null;
   let year, month, day, weekdayIdx;
-  if (iso) {
-    const [y, m, d] = iso.split('-').map(Number);
-    const dt = new Date(y, m - 1, d);
-    year = dt.getFullYear();
-    month = dt.getMonth() + 1;
-    day = dt.getDate();
-    weekdayIdx = dt.getDay();
+  if (parsed) {
+    ({ year, month, day, weekdayIdx } = parsed);
   } else {
     year = now.getFullYear();
     month = now.getMonth() + 1;
     day = now.getDate();
     weekdayIdx = now.getDay();
   }
+  const yearStr = String(year).padStart(4, '0');
   return {
     year,
+    yearStr,
     month,
     day,
     weekdayIdx,
     hours: now.getHours(),
     minutes: now.getMinutes(),
-    iso: `${year}-${pad2(month)}-${pad2(day)}`,
+    iso: `${yearStr}-${pad2(month)}-${pad2(day)}`,
   };
 }
 
@@ -232,8 +258,8 @@ const ordinal = n => `${n}${[11, 12, 13].includes(n % 100) ? 'th' : ['th', 'st',
 
 function formatDatePattern(pattern, parts) {
   const tokens = {
-    YYYY: String(parts.year),
-    YY: String(parts.year).slice(-2),
+    YYYY: parts.yearStr,
+    YY: parts.yearStr.slice(-2),
     MMMM: MONTHS_LONG[parts.month - 1],
     MMM: MONTHS_SHORT[parts.month - 1],
     MM: pad2(parts.month),
@@ -250,20 +276,27 @@ function formatDatePattern(pattern, parts) {
   return pattern.replace(/\[([^\]]*)\]|YYYY|YY|MMMM|MMM|MM|M|DD|Do|D|dddd|ddd|HH|mm/g, (tok, said) => said ?? tokens[tok] ?? tok);
 }
 
+/** `{{time:h:mm A}}`, written as in Obsidian. */
+function formatTimePattern(pattern, parts, seconds) {
+  const h = parts.hours % 12 || 12, noon = parts.hours < 12 ? 'AM' : 'PM';
+  const tokens = { HH: pad2(parts.hours), H: String(parts.hours), hh: pad2(h), h: String(h), mm: pad2(parts.minutes), m: String(parts.minutes), ss: pad2(seconds), s: String(seconds), A: noon, a: noon.toLowerCase() };
+  return pattern.replace(/\[([^\]]*)\]|HH|H|hh|h|mm|m|ss|s|A|a/g, (tok, said) => said ?? tokens[tok]);
+}
+
 /**
- * Strips the template-only front matter lines (`for`, `default`) while keeping all other user
+ * Strips the template-only front matter lines (`for` on flat files, `default: true`) while keeping all other user
  * front-matter properties intact, then performs single-pass token substitution and locates optional `{{cursor}}`.
  */
-export function renderTemplateText(rawContent, vars = {}, { now = new Date() } = {}) {
+export function renderTemplateText(rawContent, vars = {}, { now = new Date(), stripFor = true } = {}) {
   let body = rawContent.startsWith('\uFEFF') ? rawContent.slice(1) : rawContent;
 
-  body = withoutControlLines(body);
+  body = withoutControlLines(body, { stripFor });
 
   const parts = resolveDateParts(vars.date, now);
   const map = {
     date: parts.iso,
     time: `${pad2(parts.hours)}:${pad2(parts.minutes)}`,
-    year: String(parts.year),
+    year: parts.yearStr,
     month: pad2(parts.month),
     monthname: MONTHS_LONG[parts.month - 1],
     day: pad2(parts.day),
@@ -296,6 +329,10 @@ export function renderTemplateText(rawContent, vars = {}, { now = new Date() } =
       out += fmt ? formatDatePattern(fmt, parts) : parts.iso;
       continue;
     }
+    if (low.startsWith('time:')) {
+      out += formatTimePattern(rawKey.slice(5).trim(), parts, now.getSeconds()) || map.time;
+      continue;
+    }
     if (Object.prototype.hasOwnProperty.call(map, low)) {
       out += map[low];
       continue;
@@ -309,6 +346,7 @@ export function renderTemplateText(rawContent, vars = {}, { now = new Date() } =
 
 function buildTemplateRecord(relPath, content, stat, rev) {
   const meta = parseTemplateMeta(content, relPath);
+  const isFlat = !relPath.includes('/');
   return {
     id: relPath,
     path: relPath,
@@ -316,7 +354,7 @@ function buildTemplateRecord(relPath, content, stat, rev) {
     kind: meta.kind,
     isDefault: meta.isDefault,
     content,
-    page: withoutControlLines(content.replace(/^\uFEFF/, '')),
+    page: withoutControlLines(content.replace(/^\uFEFF/, ''), { stripFor: isFlat }),
     mtimeMs: Math.round(stat.mtimeMs),
     rev,
   };
@@ -389,30 +427,59 @@ export async function getTemplate(archiveDir, id) {
   return buildTemplateRecord(relPath, rawBuf.toString('utf8'), stat, contentRevision(rawBuf));
 }
 
-function setDefaultFrontMatter(content, isDefault) {
-  const text = content.startsWith('\uFEFF') ? content.slice(1) : content;
-  const eol = text.includes('\r\n') && !/(^|[^\r])\n/.test(text) ? '\r\n' : '\n';
+function setDefaultFrontMatter(content, isDefault, { flat = false } = {}) {
+  const bom = content.startsWith('\uFEFF') ? '\uFEFF' : '';
+  const text = content.slice(bom.length);
+  const eol = eolOf(text);
   const fmMatch = frontMatter(text);
   if (fmMatch) {
     const before = fmMatch[2].split(/\r?\n/);
-    const lines = before.filter(l => !DEFAULT_LINE_RE.test(l));
-    if (!isDefault && lines.length === before.length) return content;
-    if (isDefault) lines.push('default: true');
+    const lines = before.filter(l => !DEFAULT_TRUE_RE.test(l));
     const rest = text.slice(fmMatch[0].length);
-    if (lines.some(l => l.trim())) {
-      return (content.startsWith('\uFEFF') ? '\uFEFF' : '') + fmMatch[1] + lines.join(eol) + fmMatch[3] + rest;
+    if (!isDefault) {
+      if (lines.length === before.length) return content;
+      if (lines.some(l => l.trim())) {
+        return bom + fmMatch[1] + lines.join(eol) + fmMatch[3] + rest;
+      }
+      return bom + rest.replace(/^\r?\n/, '');
     }
-    return (content.startsWith('\uFEFF') ? '\uFEFF' : '') + rest.replace(/^\r?\n/, '');
+    const hasOtherDefault = lines.some(l => /^default[ \t]*:/i.test(l));
+    if (hasOtherDefault) {
+      const liftedFor = flat ? lines.filter(l => FOR_LINE_RE.test(l)) : [];
+      const pageLines = liftedFor.length ? lines.filter(l => !FOR_LINE_RE.test(l)) : lines;
+      const controlLines = [...liftedFor, 'default: true'];
+      const cleaned = pageLines.some(l => l.trim())
+        ? fmMatch[1] + pageLines.join(eol) + fmMatch[3] + rest
+        : rest.replace(/^\r?\n/, '');
+      return bom + `---${eol}${controlLines.join(eol)}${eol}---${eol}${eol}${cleaned}`;
+    }
+    lines.push('default: true');
+    return bom + fmMatch[1] + lines.join(eol) + fmMatch[3] + rest;
   }
   if (!isDefault) return content;
-  return (content.startsWith('\uFEFF') ? '\uFEFF' : '') + `---${eol}default: true${eol}---${eol}${eol}${text}`;
+  return bom + `---${eol}default: true${eol}---${eol}${eol}${text}`;
 }
 
-function withForLine(text, kind) {
-  const m = frontMatter(text);
+function applyControlFrontMatter(content, { forKind = null, isDefault = false } = {}) {
+  if (!forKind && !isDefault) return content;
+  const bom = content.startsWith('\uFEFF') ? '\uFEFF' : '';
+  const text = content.slice(bom.length);
   const eol = eolOf(text);
-  if (!m) return `---${eol}for: ${kind}${eol}---${eol}${text}`;
-  return m[1] + `for: ${kind}` + eol + text.slice(m[1].length);
+  const add = [];
+  if (forKind) add.push(`for: ${forKind}`);
+  if (isDefault) add.push('default: true');
+  const fmMatch = frontMatter(text);
+  if (fmMatch) {
+    const lines = fmMatch[2].split(/\r?\n/);
+    const clashesFor = Boolean(forKind) && lines.some(l => /^for[ \t]*:/i.test(l));
+    const clashesDefault = Boolean(isDefault) && lines.some(l => /^default[ \t]*:/i.test(l));
+    if (!clashesFor && !clashesDefault) {
+      const merged = forKind ? [`for: ${forKind}`, ...lines] : [...lines];
+      if (isDefault) merged.push('default: true');
+      return bom + fmMatch[1] + merged.join(eol) + fmMatch[3] + text.slice(fmMatch[0].length);
+    }
+  }
+  return bom + `---${eol}${add.join(eol)}${eol}---${eol}${eol}${text}`;
 }
 
 async function clearOtherDefaults(archiveDir, kind, keepRelPath) {
@@ -423,7 +490,7 @@ async function clearOtherDefaults(archiveDir, kind, keepRelPath) {
     const abs = safeResolve(root, t.path);
     // A file that is not UTF-8 would not survive being written back.
     if (!isUtf8(await fs.readFile(abs))) continue;
-    const next = setDefaultFrontMatter(t.content, false);
+    const next = setDefaultFrontMatter(t.content, false, { flat: !t.path.includes('/') });
     if (next !== t.content) {
       await atomicWriteFile(abs, next, 'utf8');
     }
@@ -512,12 +579,11 @@ async function saveTemplateUnlocked(
   if (content === undefined && page !== undefined) {
     // The page as written, under the lines that were the template's own.
     const meta = parseTemplateMeta(was, relPath);
-    next = page;
-    if (!relPath.includes('/') && meta.kind !== 'note') next = withForLine(next, meta.kind);
-    if (meta.isDefault) next = setDefaultFrontMatter(next, true);
-  }
-  if (typeof isDefault === 'boolean') {
-    next = setDefaultFrontMatter(next, isDefault);
+    const wantDefault = typeof isDefault === 'boolean' ? isDefault : meta.isDefault;
+    const forKind = !relPath.includes('/') && meta.kind !== 'note' ? meta.kind : null;
+    next = applyControlFrontMatter(page, { forKind, isDefault: wantDefault });
+  } else if (typeof isDefault === 'boolean') {
+    next = setDefaultFrontMatter(next, isDefault, { flat: !relPath.includes('/') });
   }
 
   if (name !== undefined) {
@@ -573,28 +639,40 @@ export async function listTrashedTemplates(archiveDir) {
   for (const file of await fs.readdir(dir).catch(err => (err.code === 'ENOENT' ? [] : Promise.reject(err)))) {
     const m = TRASHED_RE.exec(file);
     if (!m) continue;
-    items.push({ id: file, name: m[3].replace(/\.md$/i, ''), kind: (m[2] || 'note').toLowerCase(), trashedAt: Number(m[1]) });
+    items.push({ id: file, name: m[3].replace(/\.md$/i, ''), kind: (m[2] || 'note').toLowerCase(), trashedAt: Number(m[1]), opening: (await openingOf(path.join(dir, file), archiveDir)).opening });
   }
   return { items: items.sort((a, b) => b.trashedAt - a.trashedAt) };
 }
 
-/** Puts a trashed template back where it was. Never over another of the same name. */
+/** Puts a trashed template back where it was. When another has its name now, it stands beside that one ("Walk 2"). */
 export async function restoreTemplate(archiveDir, id) {
   return withTemplateLock(archiveDir, async () => {
     const file = String(id || '').replace(/^trash\/templates\//, '');
     const m = TRASHED_RE.exec(file);
     if (!m) throw httpError(400, 'Invalid trash id.');
-    const relPath = normalizeRelTemplatePath(m[2] ? `${m[2]}/${m[3]}` : m[3]);
-    const from = safeResolve(archiveDir, 'trash', 'templates', file);
-    const to = safeResolve(templatesRoot(archiveDir), relPath);
-    if (!(await fs.stat(from).then(() => true, () => false))) throw httpError(404, 'Template not found.');
-    if (await fs.stat(to).then(() => true, () => false)) throw httpError(409, 'A template with that name already exists.');
+    let relPath = normalizeRelTemplatePath(m[2] ? `${m[2]}/${m[3]}` : m[3]);
+    const from = safeResolve(archiveDir, 'trash', 'templates', file), isThere = p => fs.stat(p).then(() => true, () => false);
+    let to = safeResolve(templatesRoot(archiveDir), relPath);
+    if (!(await isThere(from))) throw httpError(404, 'Template not found.');
+    const taken = await isThere(to);
+    if (taken) {
+      const name = m[3].replace(/\.md$/i, ''), flat = !relPath.includes('/');
+      const [a, b] = [await fs.readFile(from), await fs.readFile(to)], words = x => setDefaultFrontMatter(x.toString('utf8'), false, { flat });
+      if (a.equals(b) || (isUtf8(a) && isUtf8(b) && words(a) === words(b))) throw httpError(409, `“${name}” is there already, word for word.`);
+      for (let n = 2; await isThere(to); n++) {
+        relPath = normalizeRelTemplatePath(`${m[2] ? m[2] + '/' : ''}${name} ${n}.md`);
+        to = safeResolve(templatesRoot(archiveDir), relPath);
+      }
+    }
     await ensureDir(path.dirname(to));
     await renameWithRetry(from, to);
     const back = await getTemplate(archiveDir, relPath);
-    // Another was chosen meanwhile: it stays the one.
-    if (back.isDefault) await clearOtherDefaults(archiveDir, back.kind, relPath);
-    return back;
+    if (!back.isDefault) return back;
+    // The one that took its name took "start every … with this" with it, and keeps it.
+    const other = taken && (await listTemplates(archiveDir, { kind: back.kind })).templates.some(t => t.isDefault && t.path !== relPath);
+    if (!other) await clearOtherDefaults(archiveDir, back.kind, relPath);
+    else if (isUtf8(await fs.readFile(to))) await atomicWriteFile(to, setDefaultFrontMatter(back.content, false, { flat: !relPath.includes('/') }), 'utf8');
+    return other ? getTemplate(archiveDir, relPath) : back;
   });
 }
 
@@ -610,6 +688,6 @@ export async function renderSavedTemplate(archiveDir, { id = null, kind = null, 
     throw httpError(400, 'Provide template id or kind.');
   }
   if (!tpl) return { template: null, text: '', cursorOffset: null };
-  const { text, cursorOffset } = renderTemplateText(tpl.content, vars || {}, { now });
+  const { text, cursorOffset } = renderTemplateText(tpl.content, vars || {}, { now, stripFor: !tpl.path.includes('/') });
   return { template: { id: tpl.id, name: tpl.name, kind: tpl.kind, isDefault: tpl.isDefault }, text, cursorOffset };
 }

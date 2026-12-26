@@ -5,10 +5,11 @@
    logged. window.alexandria is the same thing from outside. */
 import { A, agentName } from './archive.js';
 import { on } from './bus.js';
-import { command } from './commands.js';
+import { command, keyed } from './commands.js';
 import { h, twin } from './dom.js';
 import { graphLooks } from './graph-looks.js';
 import { computeLibraryPull } from './library-pull.js';
+import { PAINTED, known, making, worn } from './mind/compositions.js';
 import { lay } from './mind/desk.js';
 import { LAID } from './mind/laid.js';
 import { walk } from './mind/path.js';
@@ -18,9 +19,11 @@ import { GRAPHS, currentGraph, graphHost } from './places/graph.js';
 import { backTo, go, redraw } from './router.js';
 import { state } from './state.js';
 import { store } from './store.js';
-import { lightFor, themeOrder, themes, userSetTheme, wear } from './themes.js';
+import { dress } from './loader.js';
+import { followsComputer, lightFor, themeOrder, themes, userSetTheme, wear } from './themes.js';
 
 const AGENT_ALIAS = { 'claude-code': 'claude', claude: 'claude', codex: 'codex', antigravity: 'antigravity' };
+const whose = id => agentName(AGENT_ALIAS[id] || id || 'An agent'); // one with no hand here goes by the name it gave
 
 // The limits (docs/THEMES.md). An agent may move within these, never past them.
 const BOUNDS = {
@@ -36,17 +39,20 @@ const REGIONS = {
 };
 const TEXT_EDIT_VERBS = new Set(['text.edit', 'words.edit', 'memory.edit', 'note.edit', 'manuscript.edit']);
 const YOUR_WORD_REGIONS = new Set(['your-words', 'manuscript', 'text', 'words']);
+const OWN_LOOKS = {
+  planet: ['atmosphere', 'plate'],
+  cloisonne: ['refire', 'light'],
+  murmuration: ['light', 'weather', 'gild'],
+  celestial: ['ink', 'light'],
+  pixelfield: ['ink', 'screen', 'plate'],
+};
+const ownLook = e => e.d.verb === 'graph.direct' && (e.d.params?.list || []).some(x => OWN_LOOKS[e.graph]?.includes(x.verb));
 const LIBRARY_ORDERS = ['acquired', 'author', 'title', 'year', 'marked'];
 const LIST_SURFACE_ALIAS = { notes: 'human-memory' };
 const LIST_RULES = {
   'human-memory': {
     list: ['entries', 'notes'],
     order: ['chronological', 'reverse', 'kind', 'count', 'title'],
-  },
-  'agent-memory': {
-    agent: ['claude', 'codex', 'antigravity'],
-    group: ['all', 'understanding', 'hypotheses', 'interpretations', 'research'],
-    order: ['default', 'confidence', 'recent'],
   },
   discovery: {
     group: ['all', 'new', 'kept', 'contested', 'dismissed'],
@@ -109,7 +115,7 @@ function untouchedState(theme, light) {
     notes: null, glosses: null, chrome: null, graph: null, chapters: null,
     libraryOrder: null,
     libraryPull: null,
-    lists: { 'human-memory': null, 'agent-memory': null, discovery: null },
+    lists: { 'human-memory': null, discovery: null },
     laid: {}, // what an agent laid out for you, by its name in mind/laid.js
     by: {},
   };
@@ -120,7 +126,7 @@ export const hand = {
   layout: {
     notes: null, glosses: null, chrome: null, graph: null, chapters: null,
     libraryOrder: null, libraryPull: null,
-    lists: { 'human-memory': null, 'agent-memory': null, discovery: null },
+    lists: { 'human-memory': null, discovery: null },
     laid: {}, tune: {}, by: {},
   },
   base: null,   // { theme, light } before any agent touched anything
@@ -166,6 +172,9 @@ function saveState(drawn = true) {
       at: e.at || '',
       ...(e.graph ? { graph: e.graph } : {}),
       ...(e.from ? { from: e.from } : {}),
+      ...(e.chosen ? { chosen: true } : {}),
+      ...(e.gave ? { gave: true } : {}),
+      ...(e.light ? { light: e.light } : {}),
       ...(e.applied != null ? { applied: e.applied } : {}),
       ...(e.shellRefused ? { shellRefused: e.shellRefused } : {}),
       ...(e.graphRefused ? { graphRefused: e.graphRefused } : {}),
@@ -189,7 +198,7 @@ function check(d) {
       for (const k of Object.keys(p)) {
         if (!BOUNDS[k]) return refuse(d, `“${k}” is not a token an agent may tune. Tunable: size, leading, measure, warmth, contrast.`);
         const [lo, hi] = BOUNDS[k];
-        if (typeof p[k] !== 'number' || p[k] < lo || p[k] > hi) return refuse(d, `${k} ${p[k]} is outside the contract’s limits (${lo} to ${hi}).` + (k === 'size' && p[k] < lo ? ' Body text may not be set below 17 px.' : '') + (k === 'contrast' && p[k] < lo ? ' Lowering contrast that far would fail the 7:1 reading floor.' : ''));
+        if (typeof p[k] !== 'number' || p[k] < lo || p[k] > hi) return refuse(d, `${k} ${p[k]} is outside the limits (${lo} to ${hi}).` + (k === 'size' && p[k] < lo ? ' Body text may not be set below 17 px.' : '') + (k === 'contrast' && p[k] < lo ? ' Lowering contrast that far would fail the 7:1 reading floor.' : ''));
       }
       if (p.contrast != null || p.warmth != null) {
         const ratio = previewRatio(p);
@@ -240,8 +249,7 @@ function check(d) {
     case 'list.arrange': {
       const surf = normListSurface(t.surface);
       const rules = LIST_RULES[surf];
-      if (!rules) return refuse(d, `“${t.surface ?? ''}” is not a list an agent may arrange. Surfaces: human-memory, notes, agent-memory, discovery.`);
-      if (surf === 'agent-memory' && p.agent === 'claude-code') p.agent = 'claude';
+      if (!rules) return refuse(d, `“${t.surface ?? ''}” is not a list an agent may arrange. Surfaces: human-memory, notes, discovery.`);
       const keys = Object.keys(p).filter(k => !k.startsWith('_') && p[k] != null);
       if (!keys.length) return refuse(d, `Arranging ${surf} needs at least one option (${Object.keys(rules).join(', ')}).`);
       for (const k of keys) {
@@ -267,10 +275,16 @@ function check(d) {
       }
       return { ok: true };
     }
+    case 'graph.compose': {
+      p.graph = p.graph || graphHost.gid || currentGraph();
+      if (!PAINTED[p.graph]) return refuse(d, `${GRAPHS[p.graph]?.name || 'That'} cannot be painted. These can: ${Object.values(PAINTED).join(', ')}.`);
+      if (making && !making.failed) return refuse(d, `${agentName(making.agent)} is painting one just now.`);
+      return { ok: true };
+    }
     case 'view.keep': if (!p.name) return refuse(d, 'A kept view needs a name.'); return { ok: true };
     case 'view.revert': return { ok: true };
     default: {
-      if (!LAID[d.verb]) return refuse(d, `“${d.verb}” is not in the vocabulary. Verbs: theme.switch, tokens.tune, layout.arrange, library.order, library.pull, list.arrange, ${Object.keys(LAID).join(', ')}, graph.direct, view.keep, view.revert.`);
+      if (!LAID[d.verb]) return refuse(d, `“${d.verb}” is not in the vocabulary. Verbs: theme.switch, tokens.tune, layout.arrange, library.order, library.pull, list.arrange, ${Object.keys(LAID).join(', ')}, graph.direct, graph.compose, view.keep, view.revert.`);
       const why = LAID[d.verb].check(p);
       return why ? refuse(d, why) : { ok: true };
     }
@@ -310,12 +324,17 @@ hand.currentRatio = () => { const b = baseTokens(); return ratio(hex2rgb(b.ink),
 function derive(upto) {
   const st = untouchedState(hand.base ? hand.base.theme : state.theme, hand.base ? hand.base.light : state.light);
   for (const e of hand.log.slice(0, upto == null ? hand.log.length : upto)) {
-    if (e.status !== 'applied') continue;
+    if (e.status !== 'applied' && !(e.status === 'sent' && e.d.verb === 'graph.direct')) continue;
     const d = e.d, p = d.params || {}, t = d.target || {}, a = AGENT_ALIAS[d.agent];
-    if (d.verb === 'theme.switch') { st.theme = p.theme; if (p.light) st.light = p.light; else if (!themes[p.theme].conditions.includes(st.light)) st.light = themes[p.theme].conditions[0]; st.by.theme = a; }
+    if (d.verb === 'theme.switch') { st.theme = p.theme; const has = themes[p.theme].conditions; st.light = [e.light, p.light, st.light].find(x => has.includes(x)) || has[0]; st.by.theme = a; }
     if (d.verb === 'tokens.tune') { Object.assign(st.tune, p); st.by.page = a; }
+    // What is shown in the Graph: the last of these says it. A look out of the graph's own list takes the picture off.
+    if (d.verb === 'graph.wear') { st.graph = null; delete st.by.graph; }
+    if (d.verb === 'layout.arrange' && t.region === 'graph') delete st.laid.worn;
+    if (ownLook(e) && !e.chosen) st.laid.worn = { id: null, graph: e.graph, by: a };
     if (d.verb === 'layout.arrange') { const reg = t.region; const v = p.place || p.state || p.graph; st[reg] = v; st.by[reg] = a; }
-    if (LAID[d.verb]) { st.laid[LAID[d.verb].as] = { ...p, by: a }; st.by[LAID[d.verb].as] = a; }
+    if (d.verb === 'graph.wear' && !p.id) p.graph = (st.laid.worn || worn())?.graph; // it is the same graph, without
+    if (LAID[d.verb] && !isOver(e)) { st.laid[LAID[d.verb].as] = { ...p, by: a }; st.by[LAID[d.verb].as] = a; }
     if (d.verb === 'library.order') { delete st.laid.shelves; delete st.by.shelves; st.libraryOrder = p.by; st.by.libraryOrder = a; }
     if (d.verb === 'library.pull') {
       if (p.clear) { st.libraryPull = null; delete st.by.libraryPull; }
@@ -348,7 +367,7 @@ function derive(upto) {
 function apply(st, opts = {}) {
   const root = document.documentElement.style;
   ['--leaf', '--ground', '--ink', '--ink-you', '--text-size', '--leading', '--measure'].forEach(k => root.removeProperty(k));
-  const lists = Object.assign({ 'human-memory': null, 'agent-memory': null, discovery: null }, st.lists || {});
+  const lists = Object.assign({ 'human-memory': null, discovery: null }, st.lists || {});
   hand.layout = {
     notes: st.notes || null,
     glosses: st.glosses || null,
@@ -367,7 +386,15 @@ function apply(st, opts = {}) {
   if (t.size) root.setProperty('--text-size', t.size + 'px');
   if (t.leading) root.setProperty('--leading', t.leading);
   if (t.measure) root.setProperty('--measure', t.measure + 'ch');
-  if (t.warmth != null || t.contrast != null) { const c = tunedColours(t); root.setProperty('--leaf', c.leaf); root.setProperty('--ground', c.ground); root.setProperty('--ink', c.ink); root.setProperty('--ink-you', c.you); }
+  if (t.warmth != null || t.contrast != null) {
+    // Tuned colours start from the theme's own, so they are worked out once its sheet is on the page.
+    const laid = hand.layout, colours = () => {
+      if (laid !== hand.layout || !getComputedStyle(document.documentElement).getPropertyValue('--leaf') && coming) return; // overtaken, or the sheet never came
+      const c = tunedColours(t); root.setProperty('--leaf', c.leaf); root.setProperty('--ground', c.ground); root.setProperty('--ink', c.ink); root.setProperty('--ink-you', c.you);
+    };
+    const coming = dress(state.theme);
+    if (coming) coming.then(colours); else colours();
+  }
   if (!opts.noRender) redraw({ waits: true });
   drawStamp(); if (!opts.keepHand && !document.getElementById('hand').hidden) draw();
 }
@@ -382,11 +409,14 @@ hand.applyLayout = function () {
   drawStamp();
 };
 
-function active() { return hand.log.filter(e => e.status === 'applied'); }
+/** What was laid out for one day (LAID, over) is done with after it, and is signed and stepped back on its own page. */
+const isOver = e => !!LAID[e.d.verb]?.over?.(e.d.params || {});
+const isHere = e => !LAID[e.d.verb]?.over || (!isOver(e) && LAID[e.d.verb].in(e.d.params));
+function active() { return hand.log.filter(e => e.status === 'applied' && !isOver(e)); }
 function effectiveActive() { return active().filter(x => x.d.verb !== 'view.keep' && x.d.verb !== 'view.revert'); }
 
 function sentence(d) {
-  const p = d.params || {}, t = d.target || {}, a = agentName(AGENT_ALIAS[d.agent] || d.agent);
+  const p = d.params || {}, t = d.target || {}, a = whose(d.agent);
   if (TEXT_EDIT_VERBS.has(d.verb)) return `${a} asked to edit your own words`;
   switch (d.verb) {
     case 'theme.switch': return `${a} switched the theme to ${themes[p.theme] ? themes[p.theme].name : p.theme}${p.light ? ', ' + (themes[p.theme]?.conditionNames?.[p.light] || p.light) : ''}`;
@@ -403,8 +433,8 @@ function sentence(d) {
       }[r] || `asked to change “${r}”`);
     }
     case 'library.order': {
-      const ord = { acquired: 'when acquired', author: 'author', title: 'title', year: 'year', marked: 'most marked' }[p.by] || p.by;
-      return `${a} stood the Library by ${ord}`;
+      const ord = { acquired: 'as the books came', marked: 'with the most marked first' }[p.by] || 'by ' + p.by;
+      return `${a} stood the Library ${ord}`;
     }
     case 'library.pull': {
       if (p.clear) return `${a} cleared the pulled set in the Library`;
@@ -424,12 +454,6 @@ function sentence(d) {
         if (p.list === 'notes') return `${a} opened Your notes in books` + (ord ? `, ordered ${ord}` : '');
         if (p.list === 'entries') return `${a} opened Journals, letters, conversations` + (ord ? `, ordered ${ord}` : '');
         return `${a} arranged Notes` + (ord ? `: ${ord}` : '');
-      }
-      if (surf === 'agent-memory') {
-        const grp = { all: 'All', understanding: 'Believes', hypotheses: 'Testing', interpretations: 'Readings', research: 'Research' }[p.group] || p.group;
-        const ord = { default: 'default order', confidence: 'by confidence', recent: 'by recent' }[p.order] || p.order;
-        const parts = [p.agent ? agentName(AGENT_ALIAS[p.agent] || p.agent) : null, grp || null, ord || null].filter(Boolean);
-        return `${a} arranged Agents’ memory` + (parts.length ? `: ${parts.join(', ')}` : '');
       }
       if (surf === 'discovery') {
         const grp = { all: 'All', new: 'New', kept: 'Kept', contested: 'Contested', dismissed: 'Dismissed' }[p.group] || p.group;
@@ -454,18 +478,23 @@ function sentence(d) {
 hand.sentence = sentence;
 
 // ---------- the executor ----------
-hand.direct = function (list) {
+/** light: the one you chose in a view you kept, whatever the agent had asked for. stay: what is laid out elsewhere waits
+    there, and you are not taken to it. */
+hand.direct = function (list, { light, stay = false } = {}) {
   if (!Array.isArray(list)) list = [list];
   if (!hand.base) hand.base = { theme: state.theme, light: state.light };
   const batchId = nextBatch++;
   const results = [], was = hand.log.filter(x => x.status === 'applied');
+  let painting = false;
   for (const d0 of list) {
     const d = JSON.parse(JSON.stringify(d0)); d.target = d.target || {}; d.params = d.params || {};
+    if (d.verb === 'morning.compose') { delete d.why; delete d.reason; } // nothing says why there: docs/design/morning.md
     const c = check(d);
     const e = { n: nextN++, batch: batchId, d, status: c.ok ? 'applied' : 'refused', why: c.why || null, statusNote: null, at: new Date().toTimeString().slice(0, 5) };
+    if (light && d.verb === 'theme.switch') e.light = light;
     if (c.ok && d.verb === 'view.keep') {
       e.status = 'applied';
-      const v = { name: d.params.name, by: AGENT_ALIAS[d.agent], directives: effectiveActive().map(x => x.d) };
+      const v = { name: d.params.name, by: AGENT_ALIAS[d.agent], ...yourLight(effectiveActive()), directives: effectiveActive().map(x => x.d) };
       hand.views = hand.views.filter(x => x.name !== v.name).concat(v);
       store.set('views', hand.views);
     }
@@ -492,6 +521,18 @@ hand.direct = function (list) {
       const sendList = d.params._sendList || d.params.list;
       sendGraph(e, sendList.map(x => Object.assign({ agent: d.agent }, x)));
     }
+    if (c.ok && d.verb === 'graph.compose' && painting) Object.assign(e, { status: 'refused', why: 'It paints one at a time.' });
+    else if (c.ok && d.verb === 'graph.compose') { // it is painted while you look, and then put on by graph.wear, which can be stepped back
+      const had = d.params.change === true && known().find(c => c.id === (hand.layout.laid.worn || worn())?.id);
+      import('./mind/pictures.js').then(({ paintFor }) => paintFor({ agent: AGENT_ALIAS[d.agent], graph: d.params.graph, wish: String(d.params.wish || ''), from: had || null }, (id, from) => {
+        hand.direct([{ agent: d.agent, verb: 'graph.wear', params: { id }, reason: d.reason }]);
+        hand.log.at(-1).from = from; // Step back takes you to where you asked
+        saveState();
+      })).catch(err => toast(err.message, 6000));
+      results.push({ n: null, batch: null, status: 'applied', said: `${agentName(AGENT_ALIAS[d.agent])} paints your graph`, why: null, shellRefused: null });
+      painting = true;
+      continue;
+    }
     hand.log.push(e);
     results.push({ n: e.n, batch: batchId, status: e.status, said: sentence(d), why: e.why, shellRefused: e.shellRefused || null });
     if (!c.ok) console.info('[alexandria] refused:', sentence(d), '—', c.why);
@@ -499,12 +540,14 @@ hand.direct = function (list) {
   // What was laid out is shown: you are taken there, and Step back takes you back.
   const laid = hand.log.filter(x => x.batch === batchId && x.status === 'applied' && LAID[x.d.verb]).pop();
   const to = laid && LAID[laid.d.verb].goes(laid.d.params);
-  if (to) laid.from = state.route.hash;
+  if (to && !stay) laid.from = state.route.hash;
   if (laid && LAID[laid.d.verb].way?.(laid.d.params, false)) laid.gave = true;
-  const from = !to && whence(was.filter(x => x.status === 'stepped-back')); // an agent may take back what was laid out, too
-  apply(derive(), { noRender: !!(to || from) });
+  const from = !to && !stay && whence(was.filter(x => x.status === 'stepped-back')); // an agent may take back what was laid out, too
+  const only = painting && !hand.log.some(x => x.batch === batchId); // you are where it is painted already
+  const nothing = results.every(r => r.status === 'refused'); // then nothing has changed, and the place you are in is not drawn again: you may be writing in it
+  apply(derive(), { noRender: !!(to || from || only) || nothing });
   saveState();
-  if (to) go(to);
+  if (to && !stay) go(to);
   else if (from) backTo(from);
   const applied = hand.log.filter(x => x.batch === batchId && (x.status === 'applied' || x.status === 'sent'));
   if (applied.length) {
@@ -550,7 +593,7 @@ function stepBackEntries(entries, show = now) {
 }
 
 hand.stepBack = function (show) {
-  const candidates = hand.log.filter(x => (x.status === 'applied' || x.status === 'sent') && x.d.verb !== 'view.keep' && x.d.verb !== 'view.revert');
+  const candidates = hand.log.filter(x => (x.status === 'applied' || x.status === 'sent') && x.d.verb !== 'view.keep' && x.d.verb !== 'view.revert' && isHere(x));
   const last = candidates.pop();
   if (!last) { toast('No agent change to step back.'); return false; }
   const batchEntries = last.batch != null
@@ -567,30 +610,32 @@ hand.stepBackBatch = function (batchId, show) {
 };
 
 hand.revertAll = function (show = now) {
-  if (!hand.anyActive()) { toast('No agent change to revert.'); return; }
+  if (!hand.anyActive()) { toast('No agent change to undo.'); return; }
   const gids = [...new Set(hand.log.filter(x => x.d.verb === 'graph.direct' && x.graph && graphHost.frames[x.graph]).map(x => x.graph))]; /* every graph ever directed whose frame is alive, also after a Step back */
   const active = hand.log.filter(x => x.status === 'applied' || x.status === 'sent');
   active.forEach(x => { x.status = 'stepped-back'; });
   gids.forEach(gid => graphHost.post({ type: 'graph.control', op: 'revert' }, gid));
   return takeBack(active, show, () => {
     const hp = document.getElementById('hand'); if (hp) hp.scrollTop = 0; /* the panel opens on its heading again */
-    toast('Reverted: as it was before any agent touched it.');
+    toast('Undone: as it was before any agent touched it.');
   });
 };
 
+/** The light you chose over the one an agent asked for: a kept view keeps it beside what the agents did. */
+const yourLight = act => { const light = act.findLast(x => x.d.verb === 'theme.switch' && (x.light || x.d.params.light))?.light; return light ? { light } : {}; };
 /** Keeps what the agents have done, under its own name: Search offers it from then on. */
 hand.keep = function () {
-  const act = effectiveActive(), last = act.at(-1);
+  const act = effectiveActive().filter(e => !LAID[e.d.verb]?.over), last = act.at(-1);
   if (!last) return;
   const { title, lookName } = last.d.params, name = title || lookName || brief(last.d), by = AGENT_ALIAS[last.d.agent];
-  hand.views = hand.views.filter(x => x.name !== name).concat({ name, by, directives: act.map(x => structuredClone(x.d)) });
+  hand.views = hand.views.filter(x => x.name !== name).concat({ name, by, ...yourLight(act), directives: act.map(x => structuredClone(x.d)) });
   store.set('views', hand.views);
   offerViews();
   drawStamp();
   if (!document.getElementById('hand').hidden) draw();
   toast('Kept as “' + name + '”.');
 };
-const isKept = act => hand.views.some(v => v.directives.length === act.length && JSON.stringify(v.directives) === JSON.stringify(act.map(x => x.d)));
+const isKept = act => hand.views.some(v => v.directives.length === act.length && v.light === yourLight(act).light && JSON.stringify(v.directives) === JSON.stringify(act.map(x => x.d)));
 const offerViews = () => hand.views.forEach(v => command({ id: 'view.' + v.name, name: v.name, group: 'Kept', run: () => travel(() => hand.applyView(v.name)) }));
 
 const graphActiveAll = () => hand.log.filter(x => (x.status === 'applied' || x.status === 'sent') && x.d.verb === 'graph.direct');
@@ -663,7 +708,10 @@ window.addEventListener('message', ev => {
     e.refusedIdx = (m.refused || []).map(r => r.index);
     if (e.status === 'sent') {
       e.status = e.applied > 0 ? 'applied' : 'refused';
-      if (e.status === 'refused') e.why = (GRAPHS[gid] || {}).name + ' refused it.';
+      if (e.status === 'refused') {
+        e.why = (GRAPHS[gid] || {}).name + ' refused it.';
+        if (ownLook(e)) apply(derive()); // the picture it had taken off is put on again
+      }
     }
     saveState();
   } else {
@@ -691,7 +739,9 @@ hand.untouched = function (on) {
   document.body.classList.toggle('holding', on);
   if (on && graphActive().length) { graphControl({ op: 'untouched', on: true }); graphHeld = true; }
   else if (!on && graphHeld) { graphControl({ op: 'untouched', on: false }); graphHeld = false; }
-  apply(on ? untouchedState(hand.base.theme, hand.base.light) : derive(), { keepHand: true });
+  const was = on && untouchedState(hand.base.theme, hand.base.light);
+  if (was && state.route.surface === 'gathered') was.laid.gathered = hand.layout.laid.gathered; // that page is an agent's altogether: there is nothing it was before
+  apply(was || derive(), { keepHand: true });
   announce(on ? 'As it was.' : 'Agent changes back.');
 };
 const release = () => { if (hand.holding) hand.untouched(false); };
@@ -700,7 +750,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) relea
 document.addEventListener('pointerup', release, true);
 document.addEventListener('pointercancel', release, true);
 // A button held by the pointer (the stamp's and the hand's): down holds; any pointer release anywhere lets go.
-const holdBtn = (label, cls, disabled = false) => h('button', { type: 'button', class: cls || null, disabled, onpointerdown: e => { if (e.button !== 0 || disabled) return; e.preventDefault(); hand.untouched(true); }, // the frame lets the pointer through while held (shell.css), so the release is heard
+const holdBtn = (label, cls, disabled = false) => h('button', { type: 'button', class: cls || null, title: 'While held (U)', disabled, onpointerdown: e => { if (e.button !== 0 || disabled) return; e.preventDefault(); hand.untouched(true); }, // the frame lets the pointer through while held (shell.css), so the release is heard
   onkeydown: e => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat && !disabled) { e.preventDefault(); hand.untouched(true); } },
   onkeyup: e => { if (e.key === ' ' || e.key === 'Enter') release(); }, onblur: release }, label);
 hand.userChangedTheme = function (id) {
@@ -716,6 +766,8 @@ hand.userSuperseded = function (verb, surface, opts = {}) {
   hand.log.forEach(e => {
     if (e.status !== 'applied') return;
     if (verb && e.d.verb !== verb) return;
+    if (opts.of && !opts.of(e.d.params || {})) return;
+    if (opts.graph && e.graph !== opts.graph) return;
     if (normSurf) {
       const t = e.d.target || {};
       const tSurf = t.surface ? normListSurface(t.surface) : null;
@@ -727,10 +779,25 @@ hand.userSuperseded = function (verb, surface, opts = {}) {
   });
   if (any) { apply(derive(), opts); saveState(); }
 };
+/** You chose what the Graph shows. That comes before the pictures and the graphs agents chose; what one did to the look of a
+    graph stays on that graph, and no longer says which one is shown. */
+hand.graphChosen = function () {
+  let any = false;
+  for (const e of hand.log) {
+    if (e.status !== 'applied' && e.status !== 'sent') continue;
+    if (e.d.verb === 'graph.wear' || (e.d.verb === 'layout.arrange' && e.d.target?.region === 'graph')) {
+      e.status = 'superseded';
+      e.statusNote = STATUS.superseded;
+    } else if (ownLook(e) && !e.chosen) e.chosen = true;
+    else continue;
+    any = true;
+  }
+  if (any) { apply(derive(), { noRender: true }); saveState(); }
+};
 hand.applyView = function (name) {
   const v = hand.views.find(x => x.name === name); if (!v) return;
   effectiveActive().forEach(x => { x.status = 'stepped-back'; });
-  hand.direct(structuredClone(v.directives));
+  hand.direct(structuredClone(v.directives), { light: v.light });
   toast('View “' + name + '” restored.');
 };
 
@@ -754,9 +821,9 @@ hand.describe = function () {
 
 // ---------- drawing ----------
 /** What was done, beside the signature and under an answer: at most six words. */
-function brief({ verb, target: t, params: p }) {
+function brief({ agent, verb, target: t, params: p }) {
   t = t || {}; p = p || {};
-  if (LAID[verb]) return LAID[verb].short(p);
+  if (LAID[verb]) return LAID[verb].short(p, AGENT_ALIAS[agent] || agent);
   const page = { notes: 'your notes moved', glosses: 'glosses folded', chapters: 'chapters folded', chrome: 'a quieter bar', graph: 'another drawing' };
   const what = {
     'theme.switch': () => (themes[p.theme] || {}).name, 'tokens.tune': () => 'the page retuned', 'layout.arrange': () => page[t.region],
@@ -766,21 +833,27 @@ function brief({ verb, target: t, params: p }) {
   return (what && what()) || 'the list rearranged';
 }
 hand.brief = brief;
+let stampWas = null; // the button that had the keyboard when "As it was" took its place
 function drawStamp() {
-  const s = document.getElementById('stamp');
-  const act = effectiveActive();
-  if (!act.length) { s.hidden = true; s.replaceChildren(); document.body.removeAttribute('data-arranged'); return; }
+  const s = document.getElementById('stamp'), on = document.activeElement, at = s.contains(on) ? on.className : on === document.body && stampWas;
+  stampWas = null;
+  // A page made for the day takes the place of the one before it: only the last is signed.
+  const act = effectiveActive().filter(isHere).filter((e, i, all) => !LAID[e.d.verb]?.over || !all.slice(i + 1).some(x => x.d.verb === e.d.verb)), last = act.at(-1);
+  // What you pressed here is drawn again, or gone with the last change: then you are on the page.
+  const goOn = () => { if (at) (s.getElementsByClassName(at)[0] || document.getElementById('main')).focus({ preventScroll: true }); };
+  if (!act.length) { s.hidden = true; s.replaceChildren(); document.body.removeAttribute('data-arranged'); goOn(); return; }
   const agents = [...new Set(act.map(x => AGENT_ALIAS[x.d.agent]).reverse())]; // the latest first: it is the one you would step back
   document.body.dataset.arranged = agents[0];
   s.hidden = false; s.dataset.agent = agents[0]; s.innerHTML = '';
   // In the bar, on every place: whose it is (press it for the list), what was done, and the way back.
-  if (hand.holding) { s.append(h('span', null, 'As it was')); return; }
+  if (hand.holding) { s.append(h('span', null, 'As it was')); stampWas = at; return; }
   const pull = state.route && state.route.surface === 'library' && hand.layout.libraryPull;
-  s.append(h('button', { type: 'button', class: 'st-name', onclick: () => hand.toggle(true), title: 'What the agents changed (H)' }, agentName(agents[0]),
+  s.append(h('button', { type: 'button', class: 'st-name', onclick: () => hand.toggle(true), ...keyed('H', 'What the agents changed') }, agentName(agents[0]),
     agents.length > 1 ? [h('span', { class: 'st-rest' }, ', ' + agents.slice(1).map(agentName).join(', ')), h('span', { class: 'st-few' }, ' +' + (agents.length - 1))] : null),
-    h('span', { class: 'st-what', title: sentence(act.at(-1).d) }, pull && pull.label ? pull.label : brief(act.at(-1).d)),
+    h('span', { class: 'st-what', title: sentence(last.d) }, pull && pull.label ? pull.label : brief(last.d)),
     h('button', { type: 'button', class: 'st-back', onclick: () => hand.stepBack(travel) }, 'Step back'),
-    isKept(act) ? null : h('button', { type: 'button', class: 'st-keep', onclick: hand.keep }, 'Keep'));
+    isKept(act) || LAID[last.d.verb]?.over ? '' : h('button', { type: 'button', class: 'st-keep', onclick: hand.keep }, 'Keep'));
+  goOn();
 }
 const STATUS = {
   superseded: 'Superseded by your choice.',
@@ -791,34 +864,34 @@ const STATUS = {
   left: 'Gone with the graph you left.',
 };
 function draw() {
-  const el = document.getElementById('hand'); el.innerHTML = '';
-  const slim = document.body.classList.contains('hand-slim');
-  el.append(h('div', { class: 'hand-head' }, h('h2', null, slim ? 'Agents’ hand' : 'The agents’ hand'),
-    h('span', { class: 'hb' }, h('button', { type: 'button', class: 'slim-btn', onclick: () => hand.slim(!slim) }, slim ? 'Full' : 'Slim'), h('button', { type: 'button', class: 'x', 'aria-label': 'Close agents’ changes', onclick: () => hand.toggle(false) }, 'Esc ×'))));
-  const log = h('ol', { class: 'hlog' });
-  hand.log.forEach(e => {
-    const a = AGENT_ALIAS[e.d.agent] || 'claude';
-    const totalRefused = (e.graphRefused || []).length + (e.shellRefused || []).length;
-    log.append(h('li', { class: 'he st-' + e.status, 'data-agent': a },
-      h('div', { class: 'hs' }, h('span', { class: 'hn label' }, e.n + ' · ' + e.at), ' ', sentence(e.d)),
-      h('div', { class: 'hr mk-agent', 'data-agent': a }, '“' + (e.d.reason || '') + '”'),
-      // Part refused, part applied: say both, so "Refused" is not read as "nothing happened".
-      totalRefused && e.applied > 0 ? h('div', { class: 'hw label' }, e.applied + ' applied, ' + totalRefused + ' refused') : null,
-      (e.shellRefused || []).map(w => h('div', { class: 'hw label' }, 'Refused: ' + w)),
-      (e.graphRefused || []).map(w => h('div', { class: 'hw label' }, 'Refused by ' + (GRAPHS[e.graph] || {}).name + ': ' + w)),
-      e.status === 'refused' && !(e.graphRefused || []).length ? h('div', { class: 'hw label' }, 'Refused: ' + e.why) : e.status !== 'applied' && e.status !== 'refused' ? h('div', { class: 'hw label' }, e.statusNote || STATUS[e.status] || e.status) : null));
-  });
-  const idle = !hand.anyActive();
-  el.append(h('div', { class: 'label lh' }, 'What was done'), log,
+  const el = document.getElementById('hand'), idle = !hand.anyActive(), word = (words, more) => h('button', { type: 'button', class: 'word', ...more }, words);
+  const at = el.contains(document.activeElement) && document.activeElement !== el ? document.activeElement.textContent : null;
+  el.replaceChildren(h('div', { class: 'hand-head' }, h('h2', null, 'The agents’ hand'), word('Close', { title: 'Close (Esc)', onclick: () => hand.toggle(false) })));
+  if (!hand.log.length) el.append(h('p', { class: 'hand-none' }, 'Nothing yet'));
+  else el.append(
     h('div', { class: 'hand-ctl' },
-      h('button', { type: 'button', disabled: idle, onclick: () => hand.stepBack(travel) }, 'Step back one'),
-      h('button', { type: 'button', disabled: idle, onclick: () => hand.revertAll(travel) }, 'Revert all'),
-      holdBtn('Hold: as it was (U)', null, idle)));
-  if (hand.views.length) el.append(h('div', { class: 'label lh vh' }, 'Kept views'), h('div', { class: 'views' }, hand.views.map(v => h('button', { type: 'button', class: 'view', 'data-agent': v.by, onclick: () => hand.applyView(v.name) }, v.name, h('span', { class: 'label' }, ` · ${v.directives.length} changes`)))));
-  el.append(h('details', { class: 'given' }, h('summary', { class: 'label', title: 'What an agent is given, and the log as JSON' }, 'Data'),
-    h('pre', null, hand.describe()), h('pre', null, JSON.stringify(hand.log.map(e => Object.assign({ status: e.status }, e.d, e.why ? { refused: e.why } : {})), null, 1))));
+      word('Step back', { disabled: idle, onclick: () => hand.stepBack(travel) }),
+      word('Undo all', { disabled: idle, onclick: () => hand.revertAll(travel) }),
+      holdBtn('As it was', 'word hand-was', idle)),
+    // The latest first: it is the one you would step back.
+    h('ol', { class: 'hlog', reversed: true }, hand.log.map(e => {
+      const a = AGENT_ALIAS[e.d.agent], name = whose(e.d.agent), said = sentence(e.d);
+      const no = [...(e.shellRefused || []).map(w => 'Refused: ' + w), ...(e.graphRefused || []).map(w => 'Refused by ' + (GRAPHS[e.graph] || {}).name + ': ' + w)];
+      // Part refused, part applied: say both, so "Refused" is not read as "nothing happened".
+      if (no.length && e.applied > 0) no.unshift(e.applied + ' applied, ' + no.length + ' refused');
+      if (e.status === 'refused' && !(e.graphRefused || []).length) no.push('Refused: ' + e.why);
+      return h('li', { class: 'he st-' + e.status, 'data-agent': a },
+        h('p', { class: 'hs' }, h('b', { class: 'mk-name', 'data-agent': a }, name), said.startsWith(name) ? said.slice(name.length) : ' ' + said),
+        h('time', { class: 'he-at' }, e.at),
+        e.d.reason ? h('p', { class: 'hr', dir: 'auto' }, '“' + e.d.reason + '”') : null,
+        no.map(w => h('p', { class: 'hw' }, w)),
+        ['applied', 'refused'].includes(e.status) ? null : h('p', { class: 'ho' }, e.statusNote || STATUS[e.status] || e.status));
+    }).reverse()));
+  if (hand.views.length) el.append(h('h3', { class: 'hand-part caps' }, 'Kept views'),
+    h('div', { class: 'views' }, hand.views.map(v => word(v.name, { onclick: () => hand.applyView(v.name) }))));
+  // Drawn again under your fingers: the same word has the focus, so that you can step back once more.
+  if (at != null) ([...el.querySelectorAll('button:enabled')].find(b => b.textContent === at) || el.querySelector('button')).focus({ preventScroll: true });
 }
-hand.slim = function (on) { document.body.classList.toggle('hand-slim', on); store.set('hand.slim', on); draw(); if (state.route && ['reader', 'studio'].includes(state.route.surface)) redraw(); else if (graphHost.shown) dispatchEvent(new Event('resize')); };
 let handFrom = null;
 hand.toggle = function (show) {
   const el = document.getElementById('hand');
@@ -828,8 +901,7 @@ hand.toggle = function (show) {
     draw();
   }
   el.hidden = !show; document.body.classList.toggle('hand-open', show);
-  if (document.body.classList.contains('hand-slim') && state.route && ['reader', 'studio'].includes(state.route.surface)) redraw();
-  if (graphHost.shown) dispatchEvent(new Event('resize'));
+  dispatchEvent(new Event('resize')); // the place is narrower now, or as wide as it was
   if (show) (el.querySelector('button:not([disabled])') || el).focus({ preventScroll: true });
   else if (el.contains(document.activeElement) || document.activeElement === document.body) {
     const back = (handFrom && handFrom.isConnected && !handFrom.closest('[hidden]') && handFrom) || twin(handFrom) || document.getElementById('main');
@@ -841,11 +913,10 @@ hand.toggle = function (show) {
 hand.start = function () {
   hand.views = store.get('views', []);
   offerViews();
-  document.body.classList.toggle('hand-slim', store.get('hand.slim', false));
   const saved = store.get('hand.state', null);
   if (saved && Array.isArray(saved.log) && saved.log.length) {
     hand.log = saved.log
-      .filter(e => e && typeof e === 'object' && e.d && typeof e.d.verb === 'string')
+      .filter(e => e && typeof e === 'object' && e.d && typeof e.d.verb === 'string' && !isOver(e))
       .map((e, idx) => ({
         n: Number(e.n) || idx + 1,
         batch: Number(e.batch) || 1,
@@ -856,6 +927,9 @@ hand.start = function () {
         at: e.at || '',
         ...(e.graph ? { graph: e.graph } : {}),
         ...(e.from ? { from: e.from } : {}),
+        ...(e.chosen ? { chosen: true } : {}),
+        ...(e.gave ? { gave: true } : {}),
+        ...(e.light ? { light: e.light } : {}),
         ...(e.applied != null ? { applied: e.applied } : {}),
         ...(e.shellRefused ? { shellRefused: e.shellRefused } : {}),
         ...(e.graphRefused ? { graphRefused: e.graphRefused } : {}),
@@ -868,7 +942,7 @@ hand.start = function () {
     if (hasActive) {
       const b = saved.base;
       hand.base = b && themes[b.theme]
-        ? { theme: b.theme, light: themes[b.theme].conditions.includes(b.light) ? b.light : themes[b.theme].conditions[0] }
+        ? { theme: b.theme, light: followsComputer() ? lightFor(b.theme) : themes[b.theme].conditions.includes(b.light) ? b.light : themes[b.theme].conditions[0] }
         : { theme: state.theme, light: state.light };
       apply(derive(), { noRender: true });
     } else {
@@ -879,17 +953,11 @@ hand.start = function () {
   on('theme', ({ id, light, chosen }) => {
     if (chosen) hand.userChangedTheme(id);
     else if (hand.base && light) {
-      // Light toggled (D / Settings / OS appearance): keep any active agent theme and update only the light,
-      // cloning directive params so kept views retain their original light and Step back matches reload.
+      // Light toggled (D / Settings / OS appearance): the agent's theme stays, in your light. What the agent asked for
+      // stays as it was in the log and in a kept view, and Step back matches reload.
       if (themes[hand.base.theme]) hand.base.light = lightFor(hand.base.theme);
       hand.log.forEach(e => {
-        if (e.status === 'applied' && e.d.verb === 'theme.switch' && e.d.params) {
-          if (e.d.params.theme === id) e.d = { ...e.d, params: { ...e.d.params, light } };
-          else if (e.d.params.light) {
-            const { light: _drop, ...rest } = e.d.params;
-            e.d = { ...e.d, params: rest };
-          }
-        }
+        if (e.status === 'applied' && e.d.verb === 'theme.switch') e.light = e.d.params.light === light ? undefined : light;
       });
       saveState();
     }
@@ -898,7 +966,7 @@ hand.start = function () {
     if (hand.anyActive()) apply(derive(), { noRender: true });
   });
   window.alexandria = {
-    direct: hand.direct, describe: hand.describe,
+    direct: list => hand.direct(list), describe: hand.describe,
     get log() { return hand.log.map(e => ({ n: e.n, batch: e.batch, status: e.status, said: sentence(e.d), reason: e.d.reason, refused: e.why, shellRefused: e.shellRefused, graphRefused: e.graphRefused })); },
     stepBack: () => hand.stepBack(), stepBackBatch: id => hand.stepBackBatch(id), revert: () => hand.revertAll(), views: () => hand.views, bounds: BOUNDS,
     theme: id => userSetTheme(id), themes: () => themeOrder.slice(),

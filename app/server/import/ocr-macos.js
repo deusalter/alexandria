@@ -4,6 +4,7 @@
 //   osascript -l JavaScript ocr-macos.js page <pdfPath> <pageNum1Based> <bcp47Lang> [dpiScale]
 //   osascript -l JavaScript ocr-macos.js image <imagePath> <bcp47Lang>
 
+/* global ObjC, $, Ref */
 ObjC.import('Foundation');
 ObjC.import('AppKit');
 ObjC.import('CoreGraphics');

@@ -240,17 +240,17 @@ try {
     assert.equal(restored2.status, 200);
     assert.equal((await fs.readFile(richPath, 'utf8')).trim().split('\n').filter(Boolean).length, 1);
 
-    // Deleting a note and immediately creating another note reuses the id; restoring allocates a fresh id and never overwrites the newer note
+    // A note made right after another was removed has an id of its own; the removed one comes back under its own id and never overwrites the newer note
     const seq1 = await api(srv, 'POST', '/api/annotations', { textId: 't-harbour-1', block: 't-harbour-1:1', start: 0, end: 11, quote: 'Every stone', kind: 'note', note: 'First sequential note' });
     assert.equal(seq1.status, 201);
     const delSeq1 = await api(srv, 'DELETE', `/api/annotations/${seq1.json.annotation.id}`);
     assert.equal(delSeq1.status, 200);
     const seq2 = await api(srv, 'POST', '/api/annotations', { textId: 't-harbour-1', block: 't-harbour-1:2', start: 0, end: 11, quote: 'By midnight', kind: 'note', note: 'Second sequential note' });
     assert.equal(seq2.status, 201);
-    assert.equal(seq2.json.annotation.id, seq1.json.annotation.id, 'Next note after delete reuses the freed id');
+    assert.notEqual(seq2.json.annotation.id, seq1.json.annotation.id, 'The id of a removed note is not given again');
     const restoreSeq1 = await api(srv, 'POST', `/api/annotations/${seq1.json.annotation.id}/restore`, { trash: delSeq1.json.trash, workId: delSeq1.json.workId });
     assert.equal(restoreSeq1.status, 200);
-    assert.notEqual(restoreSeq1.json.annotation.id, seq2.json.annotation.id, 'Restoring into a reused id allocates a fresh id');
+    assert.equal(restoreSeq1.json.annotation.id, seq1.json.annotation.id, 'A removed note comes back under its own id');
     const rawAfterSeq = await fs.readFile(richPath, 'utf8');
     assert.ok(rawAfterSeq.includes('First sequential note') && rawAfterSeq.includes('Second sequential note'), 'Both notes must survive remove -> create -> restore');
 
@@ -335,7 +335,7 @@ try {
     const trashBeforeConfirmed = await listTrash(tmpArchive);
     const confirmed = await api(srv, 'PUT', '/api/notes/file', {
       path: 'journal/watch.md',
-      content: 'Confirmed next revision\n',
+      content: 'Unconfirmed overwrite, then the next line\n',
       expectedRev: unconfirmed.json.note.rev,
     });
     assert.equal(confirmed.status, 200);
@@ -569,6 +569,8 @@ try {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     await authenticateContext(ctx, srv);
     const page = await ctx.newPage();
+    // This window hears of no change, as when its line to the server is down: an open note follows its file, and only the revision may tell here.
+    await page.route('**/api/events*', (r) => r.abort());
     await page.goto(`${srv.baseUrl}/ui/index.html#human-memory`, { waitUntil: 'load' });
     await page.locator('.nc-dir', { hasText: 'field' }).first().click();
     await page.locator('.fp-row', { hasText: 'harbour-ui' }).first().click();

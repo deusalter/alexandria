@@ -7,6 +7,7 @@
 //   usage.jsonl      append-only log of agent calls for strict daily ceiling enforcement
 // Rebuildable index cache: <archive>/.alexandria/discoveries-index.json (safe to delete anytime).
 
+import { wrote } from '../writers.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -17,8 +18,10 @@ import {
   safeResolve,
   todayIso,
 } from '../fs-atomic.mjs';
+import { newId } from '../given-ids.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
-import { assertIsolatedJudgeAgent, JUDGE_AGENT_IDS, normalizeAgentId } from './judge.mjs';
+import { A_LOOK } from './reads.mjs';
+import { assertIsolatedJudgeAgent, JUDGE_AGENT_IDS, normalizeAgentId, WHILE_WRITING_AGENT_IDS } from './judge.mjs';
 
 export const VALID_MODES = ['off', 'ask', 'daily'];
 export const VALID_VERDICTS = ['new', 'kept', 'contested', 'dismissed'];
@@ -33,7 +36,7 @@ export const DEFAULT_DISCOVERY_SETTINGS = Object.freeze({
   localEmbeddings: { enabled: false, model: null },
   // "While you write" has its own yes and its own day. `allowed` is null until the person has answered.
   // A yes is given to one agent by name, since the words go to whoever makes it: `agent` is kept with it, and
-  // with another agent chosen nobody has answered yet. A no is a no to all of them.
+  // is no yes to another. It has nothing to do with `agent` above. A no is a no to all of them.
   whileWriting: Object.freeze({ allowed: null, ceiling: 60 }),
 });
 
@@ -43,9 +46,11 @@ const MAX_WHILE_WRITING_CEILING = 500;
 const MODE_SET = new Set(VALID_MODES);
 const VERDICT_SET = new Set(VALID_VERDICTS);
 const DISCOVERY_FILE_RE = /^d-(\d+)\.json$/;
-const VALID_ID_RE = /^d-\d{1,8}$/;
+const VALID_ID_RE = /^d-\d{1,16}$/;
 const INDEX_VERSION = 1;
+// A file changed in place leaves its folder's time as it was, so each file is looked at: with many, not for every question.
 const DIRECT_STAT_THRESHOLD = 250;
+const LOOKED_MS = 2000;
 
 const memoryCache = new Map();
 
@@ -92,20 +97,25 @@ function normalizeSettings(raw) {
   };
   const ww = s.whileWriting && typeof s.whileWriting === 'object' ? s.whileWriting : {};
   const whileWriting = {
-    ...yesOrNo(ww, agent),
+    ...yesOrNo(ww),
     ceiling: isWhileWritingCeiling(ww.ceiling) ? ww.ceiling : DEFAULT_DISCOVERY_SETTINGS.whileWriting.ceiling,
   };
-  return { mode, perDay, ceiling, agent, respectBattery, idleSeconds, localEmbeddings, whileWriting };
+  return { mode, perDay, ceiling, agent, respectBattery, idleSeconds, localEmbeddings, whileWriting, yes: yesTo(s.yes, agent) };
 }
 
-const yesOrNo = (ww, chosen) => (ww.allowed === true && ww.agent === chosen ? { allowed: true, agent: chosen } : { allowed: ww.allowed === false ? false : null });
+/** The yes to looking for discoveries: given to one agent, for so much in one look (reads.mjs). For another agent, or for more, there is none. */
+const yesTo = (yes, chosen) => (yes?.agent === chosen && yes.own >= A_LOOK.own && yes.others >= A_LOOK.others ? { agent: chosen, own: yes.own, others: yes.others } : null);
+
+const yesOrNo = (ww) => (ww.allowed === true && WHILE_WRITING_AGENT_IDS.includes(ww.agent) ? { allowed: true, agent: ww.agent } : { allowed: ww.allowed === false ? false : null });
 
 const isWhileWritingCeiling = (n) => Number.isInteger(n) && n >= 2 && n <= MAX_WHILE_WRITING_CEILING;
 
 function withUsage(settings, usage) {
-  const { whileWriting } = settings;
+  const { whileWriting, yes, ...rest } = settings;
   return {
-    ...settings,
+    ...rest,
+    asks: !yes,
+    reads: A_LOOK,
     whileWriting: {
       ...whileWriting,
       usedToday: usage.whileWritingToday,
@@ -264,7 +274,7 @@ async function loadIndexedEntries(archiveDir) {
     files = names.filter((n) => DISCOVERY_FILE_RE.test(n));
   } catch (err) {
     if (err && err.code === 'ENOENT') {
-      const empty = { sorted: [], counts: { new: 0, kept: 0, contested: 0, dismissed: 0 }, byFile: new Map(), dirMtimeMs: 0 };
+      const empty = { sorted: [], counts: { new: 0, kept: 0, contested: 0, dismissed: 0 }, byFile: new Map(), unreadable: new Map(), dirMtimeMs: 0, lookedAt: 0 };
       memoryCache.set(resolvedRoot, empty);
       return empty;
     }
@@ -275,25 +285,32 @@ async function loadIndexedEntries(archiveDir) {
   const fileSet = new Set(files);
   const cached = memoryCache.get(resolvedRoot);
 
-  // Fast path: warm in-memory cache matches directory mtime and file list
-  if (cached && cached.byFile.size === files.length && cached.dirMtimeMs === dirMtimeMs) {
+  let stats = null;
+  let lookedAt = 0;
+  // Fast path: warm in-memory cache matches directory mtime and file list. A file that can't be read is known too.
+  const known = (f) => cached.byFile.get(f) || cached.unreadable.get(f);
+  if (cached && cached.byFile.size + cached.unreadable.size === files.length && cached.dirMtimeMs === dirMtimeMs) {
     let allPresent = true;
     for (const f of files) {
-      if (!cached.byFile.has(f)) { allPresent = false; break; }
+      if (!known(f)) { allPresent = false; break; }
     }
     if (allPresent) {
-      if (files.length <= DIRECT_STAT_THRESHOLD) {
-        const stats = await statEntriesInBatches(discDir, files);
+      if (files.length <= DIRECT_STAT_THRESHOLD || performance.now() - cached.lookedAt > LOOKED_MS) {
+        lookedAt = performance.now();
+        stats = await statEntriesInBatches(discDir, files);
         let dirty = false;
         for (let i = 0; i < files.length; i++) {
           const st = stats[i];
-          const entry = cached.byFile.get(files[i]);
-          if (!st || st.mtimeMs !== entry.mtimeMs || st.size !== entry.size) {
+          const entry = known(files[i]); // gone when it was thrown away meanwhile
+          if (!st || !entry || st.mtimeMs !== entry.mtimeMs || st.size !== entry.size) {
             dirty = true;
             break;
           }
         }
-        if (!dirty) return cached;
+        if (!dirty) {
+          cached.lookedAt = lookedAt;
+          return cached;
+        }
       } else {
         return cached;
       }
@@ -325,17 +342,17 @@ async function loadIndexedEntries(archiveDir) {
   }
 
   let indexMutated = byFile.size !== files.length || diskDirMtimeMs !== dirMtimeMs;
-  // Stat all files if <= 250 OR if the directory mtime changed (e.g. an atomic rename by another process!)
-  const checkStats = files.length <= DIRECT_STAT_THRESHOLD || diskDirMtimeMs !== dirMtimeMs;
-  const stats = checkStats ? await statEntriesInBatches(discDir, files) : null;
+  if (!stats) {
+    lookedAt = performance.now();
+    stats = await statEntriesInBatches(discDir, files);
+  }
+  const unreadable = new Map();
 
   for (let i = 0; i < files.length; i++) {
     const f = files[i];
     const existing = byFile.get(f);
-    if (existing && !checkStats) continue;
-
     const fp = path.join(discDir, f);
-    const st = stats ? stats[i] : await fs.stat(fp).catch(() => null);
+    const st = stats[i];
     if (!st) {
       byFile.delete(f);
       indexMutated = true;
@@ -348,15 +365,18 @@ async function loadIndexedEntries(archiveDir) {
     if (isValidStoredDiscovery(doc)) {
       byFile.set(f, summarizeForIndex(doc, st.mtimeMs, st.size));
       indexMutated = true;
-    } else if (existing) {
-      byFile.delete(f);
-      indexMutated = true;
+    } else {
+      unreadable.set(f, { mtimeMs: st.mtimeMs, size: st.size });
+      if (existing) {
+        byFile.delete(f);
+        indexMutated = true;
+      }
     }
   }
 
   const sorted = [...byFile.values()].sort(compareSummaryDesc);
   const counts = computeCounts(sorted);
-  const state = { sorted, counts, byFile, dirMtimeMs };
+  const state = { sorted, counts, byFile, unreadable, dirMtimeMs, lookedAt };
   memoryCache.set(resolvedRoot, state);
 
   if (indexMutated && files.length > 0) {
@@ -433,8 +453,6 @@ async function syncDirMtimeOnly(archiveDir, beforeDirMtime = null) {
 export async function saveDiscovery(archiveDir, discoveryInput) {
   return withArchiveLock(archiveDir, 'connections', async () => {
     const discDir = safeResolve(archiveDir, 'discoveries');
-    const trashDir = safeResolve(archiveDir, 'trash', 'discoveries');
-    const counterPath = safeResolve(archiveDir, 'discoveries', '.counters.json');
     const beforeDirMtime = await readDirMtime(discDir);
     await ensureDir(discDir);
 
@@ -447,23 +465,7 @@ export async function saveDiscovery(archiveDir, discoveryInput) {
       }
     }
 
-    const [activeFiles, trashFiles, counters] = await Promise.all([
-      fs.readdir(discDir).catch(() => []),
-      fs.readdir(trashDir).catch(() => []),
-      readJsonIfExists(counterPath, {}).catch(() => ({})),
-    ]);
-
-    let maxNum = Number.isInteger(counters?.discovery) ? counters.discovery : 0;
-    for (const f of [...activeFiles, ...trashFiles]) {
-      const m = DISCOVERY_FILE_RE.exec(f);
-      if (m) {
-        const n = Number(m[1]);
-        if (n > maxNum) maxNum = n;
-      }
-    }
-
-    const nextNum = maxNum + 1;
-    const id = `d-${String(nextNum).padStart(3, '0')}`;
+    const id = await newId(archiveDir, 'd', 'discoveries');
     const record = {
       ...discoveryInput,
       id,
@@ -476,8 +478,6 @@ export async function saveDiscovery(archiveDir, discoveryInput) {
     const preWriteMtime = (await readDirMtime(discDir)) ?? beforeDirMtime;
     const filePath = safeResolve(discDir, `${id}.json`);
     await atomicWriteJson(filePath, record);
-    await atomicWriteJson(counterPath, { ...(counters || {}), discovery: nextNum });
-
     await applyCacheMutation(archiveDir, `${id}.json`, record, preWriteMtime);
     return record;
   });
@@ -534,6 +534,7 @@ export async function trashDiscovery(archiveDir, id) {
       }
     }
     const beforeDirMtime = await readDirMtime(discDir);
+    wrote(srcPath);
     await fs.rename(srcPath, destPath);
     await applyCacheMutation(archiveDir, `${id}.json`, null, beforeDirMtime);
     return { ok: true, id, trashedTo: `trash/discoveries/${destName}` };
@@ -648,7 +649,8 @@ export async function getDiscoverySettings(archiveDir, { date = todayIso() } = {
   return { ...withUsage(settings, usage), foundToday };
 }
 
-export async function updateDiscoverySettings(archiveDir, patch, { date = todayIso() } = {}) {
+/** `writingAgent`: who would be asked now while you write (whoIsAsked in while-writing.mjs), when that is known. */
+export async function updateDiscoverySettings(archiveDir, patch, { date = todayIso(), writingAgent = null } = {}) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
     throw httpError(400, 'Settings update must be a JSON object.');
   }
@@ -680,6 +682,15 @@ export async function updateDiscoverySettings(archiveDir, patch, { date = todayI
       if (!norm) throw httpError(400, 'agent must be claude, codex, or antigravity.');
       assertIsolatedJudgeAgent(norm);
       next.agent = norm;
+    }
+    if ('yes' in patch) {
+      const { agent, own, others } = patch.yes || {};
+      if (!normalizeAgentId(agent) || ![own, others].every((n) => Number.isInteger(n) && n > 0)) {
+        throw httpError(400, 'yes must name the agent and how much it may read in one look.');
+      }
+      if (normalizeAgentId(agent) !== next.agent) throw httpError(409, 'Another agent has been chosen since you were asked.');
+      if (own < A_LOOK.own || others < A_LOOK.others) throw httpError(409, 'More is sent now than you were asked about.');
+      next.yes = { agent: next.agent, ...A_LOOK };
     }
     if ('respectBattery' in patch) {
       if (typeof patch.respectBattery !== 'boolean') {
@@ -713,12 +724,14 @@ export async function updateDiscoverySettings(archiveDir, patch, { date = todayI
       }
       if ('allowed' in ww) {
         if (typeof ww.allowed !== 'boolean') throw httpError(400, 'whileWriting.allowed must be true or false.');
-        // The question named an agent: a yes to that one is no yes to the one chosen meanwhile.
-        if (ww.allowed && ww.agent !== undefined && normalizeAgentId(ww.agent) !== next.agent) {
+        // The question named an agent: a yes to that one is no yes to the one who would be asked by now.
+        const named = normalizeAgentId(ww.agent);
+        const asked = writingAgent || (WHILE_WRITING_AGENT_IDS.includes(named) ? named : prev.whileWriting.agent || WHILE_WRITING_AGENT_IDS[0]);
+        if (ww.allowed && ww.agent !== undefined && named !== asked) {
           throw httpError(409, 'Another agent has been chosen since you were asked.');
         }
         next.whileWriting.allowed = ww.allowed;
-        next.whileWriting.agent = next.agent;
+        next.whileWriting.agent = asked;
       }
       if ('ceiling' in ww) {
         if (!isWhileWritingCeiling(ww.ceiling)) {
@@ -728,7 +741,8 @@ export async function updateDiscoverySettings(archiveDir, patch, { date = todayI
       }
     }
 
-    next.whileWriting = { ...yesOrNo(next.whileWriting, next.agent), ceiling: next.whileWriting.ceiling };
+    next.yes = yesTo(next.yes, next.agent);
+    next.whileWriting = { ...yesOrNo(next.whileWriting), ceiling: next.whileWriting.ceiling };
 
     const beforeDirMtime = await readDirMtime(safeResolve(archiveDir, 'discoveries'));
     await atomicWriteJson(filePath, next);

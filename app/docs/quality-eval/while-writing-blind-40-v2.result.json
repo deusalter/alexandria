@@ -50,11 +50,11 @@
    "expected": "hit",
    "category": "topic-argument",
    "result": "right passage",
-   "ref": "t-essays-by-ralph-waldo-emerson-3:19",
+   "ref": "t-essays-by-ralph-waldo-emerson-5:19",
    "relation": "agrees",
    "fit": 96,
    "quote": "They are for nothing but to inspire. I had better never see a book than to be warped by its attraction clean out of my own orbit, and made a satellite instead of a system.",
-   "target": "t-essays-by-ralph-waldo-emerson-3:19",
+   "target": "t-essays-by-ralph-waldo-emerson-5:19",
    "tookMs": 16914.13
   },
   {
@@ -117,11 +117,11 @@
    "expected": "hit",
    "category": "counter-claim",
    "result": "right passage",
-   "ref": "t-leaves-of-grass-210:1",
+   "ref": "t-leaves-of-grass-211:1",
    "relation": "contradicts",
    "fit": 96,
    "quote": "Or sit at table at dinner with the rest,\nOr look at strangers opposite me riding in the car,",
-   "target": "t-leaves-of-grass-210:1",
+   "target": "t-leaves-of-grass-211:1",
    "tookMs": 15821.16
   },
   {
@@ -252,11 +252,11 @@
    "expected": "hit",
    "category": "counter-claim",
    "result": "right passage",
-   "ref": "t-essays-by-ralph-waldo-emerson-5:18",
+   "ref": "t-essays-by-ralph-waldo-emerson-7:18",
    "relation": "contradicts",
    "fit": 96,
    "quote": "Speak what you think now in hard words, and to-morrow speak what to-morrow thinks in hard words again, though it contradict everything you said to-day.",
-   "target": "t-essays-by-ralph-waldo-emerson-5:18",
+   "target": "t-essays-by-ralph-waldo-emerson-7:18",
    "tookMs": 12788.96
   },
   {

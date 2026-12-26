@@ -8,9 +8,9 @@
 //
 // Returns false when the computer has no WebGL2, having drawn nothing: the caller then fills its shapes flat.
 //
-//   Wash.away(what, done)                the same without holding the page still: making a context and drawing wait for
+//   Wash.away([what, …], done)           the same without holding the page still: making a context and drawing wait for
 //                                        the graphics card, which may be busy with something else for seconds.
-//                                        done(picture) comes later, or never without WebGL2. Returns how to call it off.
+//                                        done(pictures) comes later, or never without WebGL2. Returns how to call it off.
 
 const NOISE = `
 float hash(vec2 p){ uvec2 q=uvec2(ivec2(p))*uvec2(1597334673u,3812015801u); uint n=(q.x^q.y)*1597334673u; return float(n>>8)*(1./16777215.); }
@@ -122,30 +122,52 @@ void main(){
   if(uNight==1) o=vec4(acc,A); else o=vec4(exp(-absorb),1.);
 }`;
 
-let gl, cv, progBlob, progPaper, progComp, quadVAO, blobVAO, instBuf, fbo, fieldTex, fieldW = 0, fieldH = 0, floatOK = false;
+let gl, cv, beside = null, seen = 0, made = false, none = false, spoilt = false, progBlob, progPaper, progComp, quadVAO, blobVAO, instBuf, fbo, fieldTex, fieldW = 0, fieldH = 0, floatOK = false;
 const U = {};
 
 function compile(vs, fs) {
   const p = gl.createProgram();
   for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
-    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error('wash shader: ' + gl.getShaderInfoLog(s));
-    gl.attachShader(p, s);
+    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); gl.attachShader(p, s);
   }
-  gl.linkProgram(p);
-  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error('wash link: ' + gl.getProgramInfoLog(p));
-  return p;
+  gl.linkProgram(p); return p;
 }
+function check(p) { if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error('wash: ' + [gl.getProgramInfoLog(p), ...gl.getAttachedShaders(p).map((s) => gl.getShaderInfoLog(s))].filter(Boolean).join(' ')); }
 function loc(p, names) { const o = {}; for (const n of names) o[n] = gl.getUniformLocation(p, n); return o; }
 
-function init() {
-  if (gl && !gl.isContextLost()) return true;
-  fieldW = fieldH = 0;
+// The first time, the graphics card has to be told how the colours are mixed, which can take seconds. It does that beside the
+// page, as long as nobody asks whether it came out well: that waits for it. Where it cannot say that it is done, it does one
+// after another, with a breath for the page in between.
+const MAKE = [() => { progBlob = compile(VS_BLOB, FS_BLOB); }, () => { progPaper = compile(VS_QUAD, FS_PAPER); }, () => { progComp = compile(VS_QUAD, FS_COMP); }];
+function begin() {
+  if (spoilt) return false; if (gl && !gl.isContextLost()) return true;
+  fieldW = fieldH = seen = 0; made = false; progBlob = progPaper = progComp = null;
   cv = globalThis.document ? document.createElement('canvas') : new OffscreenCanvas(1, 1);
   gl = cv.getContext('webgl2', { alpha: false, antialias: false, preserveDrawingBuffer: true, premultipliedAlpha: false });
   if (!gl || gl.isContextLost()) { gl = null; return false; }
   floatOK = !!gl.getExtension('EXT_color_buffer_float') || !!gl.getExtension('EXT_color_buffer_half_float');
-  progBlob = compile(VS_BLOB, FS_BLOB); progPaper = compile(VS_QUAD, FS_PAPER); progComp = compile(VS_QUAD, FS_COMP);
+  beside = gl.getExtension('KHR_parallel_shader_compile');
+  for (const make of beside ? MAKE : MAKE.slice(0, 1)) make();
+  return true;
+}
+const all = () => [progBlob, progPaper, progComp], mixed = () => (beside ? all().every((p) => gl.getProgramParameter(p, beside.COMPLETION_STATUS_KHR)) : seen === 3);
+/** Whether a wash can be painted without a wait, or never. */
+const ready = () => none || (!!gl && !gl.isContextLost() && (made || mixed()));
+/** Whether these came out well. If not, nothing is painted with the card any more, and the boards are filled flat. */
+function sound(...programs) { try { programs.forEach(check); return true; } catch (e) { console.error(e); spoilt = true; return false; } }
+let waiting = null;
+/** Calls back when that is so. */
+function soon(fn) {
+  if (waiting) { waiting.push(fn); return; } waiting = [fn];
+  const look = () => {
+    const begun = gl && !gl.isContextLost(); none = !begin(); if (begun && !none && !made && !beside && seen < 3 && sound(all()[seen]) && ++seen < 3) MAKE[seen](); none ||= spoilt;
+    if (!ready()) { setTimeout(look, 40); return; } const now = waiting; waiting = null; for (const f of now) f();
+  };
+  if (globalThis.requestIdleCallback) globalThis.requestIdleCallback(look, { timeout: 500 }); else setTimeout(look);
+}
+function init() {
+  if (!begin()) return false; if (made) return true;
+  all().forEach((p, i) => { if (!p) MAKE[i](); }); if (!sound(...all())) return false;
   U.blob = loc(progBlob, ['uRes']);
   U.paper = loc(progPaper, ['uOrigin', 'uDpr', 'uH', 'uNight', 'uSheet', 'uPlate', 'uTone', 'uNP', 'uCalm', 'uNC']);
   U.comp = loc(progComp, ['uField', 'uRes', 'uOrigin', 'uDpr', 'uH', 'uK', 'uP', 'uQ', 'uSeed', 'uNight', 'uBurn', 'uNB']);
@@ -162,7 +184,7 @@ function init() {
   gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 4, gl.FLOAT, false, st, 24); gl.vertexAttribDivisor(3, 1);
   gl.bindVertexArray(null);
   fbo = gl.createFramebuffer(); fieldTex = gl.createTexture();
-  return true;
+  return made = true;
 }
 
 function ensureField(w, h) {
@@ -272,11 +294,24 @@ function paint(ctx, o) {
   return true;
 }
 const picture = (o) => (draw(o) ? cv.transferToImageBitmap() : null); // only in a worker
-function away(o, done) {
+function away(all, done) {
   const hand = new Worker(new URL('./wash-worker.js', import.meta.url), { type: 'module' });
-  hand.onmessage = ({ data }) => { hand.terminate(); if (data) done(data); };
+  hand.onmessage = ({ data }) => { hand.terminate(); if (data.every(Boolean)) done(data); };
   hand.onerror = (e) => { e.preventDefault(); hand.terminate(); };
-  hand.postMessage(o); return () => hand.terminate();
+  hand.postMessage(all); return () => hand.terminate();
 }
 
-export const Wash = { paint, picture, away };
+/** What was painted on a white sheet, or by night on a black one, without the sheet: it lies on the paper that is there. */
+export function glaze(canvas, picture, night) {
+  canvas.width = picture.width; canvas.height = picture.height;
+  const pen = canvas.getContext('2d', { willReadFrequently: true }); pen.drawImage(picture, 0, 0);
+  const img = pen.getImageData(0, 0, canvas.width, canvas.height), d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const a = night ? Math.max(d[i], d[i + 1], d[i + 2]) : 255 - Math.min(d[i], d[i + 1], d[i + 2]);
+    if (a) for (let k = 0; k < 3; k++) d[i + k] = night ? d[i + k] * 255 / a : 255 - (255 - d[i + k]) * 255 / a;
+    d[i + 3] = a;
+  }
+  pen.putImageData(img, 0, 0);
+}
+
+export const Wash = { paint, picture, away, ready, soon };

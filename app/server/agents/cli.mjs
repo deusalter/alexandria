@@ -3,8 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
-import { buildInvocationMcpConfig, prepareIsolatedMcpInvocation } from '../mcp/setup.mjs';
-import { getArchiveSensitivity } from '../memory/privacy.mjs';
+import { prepareIsolatedMcpInvocation } from '../mcp/setup.mjs';
+import { getArchiveSensitivity, markUnsent } from '../memory/privacy.mjs';
 import { hideClosedNames } from '../memory/closed-names.mjs';
 
 export const AGENT_IDS = ['claude', 'codex', 'antigravity'];
@@ -108,7 +108,30 @@ const INSTALL_HINT = {
 
 const PROBE_TIMEOUT_MS = 5_000;
 const PROBE_CACHE_TTL_MS = 30_000;
-const DEFAULT_TIMEOUT_MS = 120_000;
+const MISSING_TTL_MS = 2_000;
+/* A long answer is no broken one. So what is counted is how long nothing comes at all; a caller who cannot wait that long
+   says how long it waits for the whole. */
+const QUIET_MS = 300_000;
+const LONGEST_MS = 1_800_000;
+
+/**
+ * Calls `then` after `ms` of nothing, counted only while the computer is awake: a clock goes on while it sleeps, and what the
+ * agent said is read after the clock is looked at. So after a sleep the time begins anew. `again()` lets it begin anew too.
+ */
+export function whileAwake(ms, then) {
+  const step = Math.min(5_000, ms / 3);
+  let left = ms, at = performance.now(), timer;
+  const look = () => {
+    const gone = performance.now() - at;
+    at += gone;
+    left = gone > step * 2 ? ms : left - gone;
+    if (left <= 0) then();
+    else wait();
+  };
+  const wait = () => { timer = setTimeout(look, Math.min(step, left)); timer.unref(); };
+  wait();
+  return { again: () => { left = ms; }, end: () => clearTimeout(timer) };
+}
 
 let probeCache = null;
 let probeCacheAt = 0;
@@ -320,9 +343,9 @@ async function probeAgent(agentId) {
   const bin = await resolveAgentBinary(agentId);
   if (!bin) return { id: agentId, installed: false, version: null, bin: null };
   const res = await runQuick(bin.executable, [...bin.prefixArgs, '--version'], PROBE_TIMEOUT_MS);
-  if (res.code !== 0 || res.timedOut) {
-    return { id: agentId, installed: false, version: null, bin: null };
-  }
+  // It is there and only slow, as after a start of the computer: it can be asked.
+  if (res.timedOut) return { id: agentId, installed: true, version: null, bin };
+  if (res.code !== 0) return { id: agentId, installed: false, version: null, bin: null };
   const firstLine = (res.stdout || res.stderr || '')
     .split(/\r?\n/)
     .map((l) => l.trim())
@@ -357,9 +380,13 @@ export async function probeSingleAgent(agentId, force = false) {
 
 export async function probeAllAgents(force = false) {
   const now = Date.now();
-  if (!force && probeCache && now - probeCacheAt < PROBE_CACHE_TTL_MS) {
+  // With one missing you may just have installed it: they are looked for again as soon as you come back.
+  const missing = probeCache?.some((a) => !a.installed);
+  if (!force && probeCache && now - probeCacheAt < (missing ? MISSING_TTL_MS : PROBE_CACHE_TTL_MS)) {
     return probeCache;
   }
+  for (const [id, { at, result }] of singleProbeCache) if (!result.installed && now - at >= MISSING_TTL_MS) singleProbeCache.delete(id);
+  if (missing) probeCache = null;
   if (probeInFlight) return probeInFlight;
   probeInFlight = Promise.all(AGENT_IDS.map((id) => probeSingleAgent(id, force)))
     .then((results) => {
@@ -372,6 +399,11 @@ export async function probeAllAgents(force = false) {
     });
   return probeInFlight;
 }
+
+/** What the CLI of an agent warned of at its last call, although it answered: it may be that a flag of ours does nothing any more. */
+const warned = new Map();
+const warningsIn = (stderr) => String(stderr || '').split(/[\r\n]+/).map((line) => line.replace(/\x1b\[[0-9;]*m/g, '').trim())
+  .filter((line) => /^(?:\W|\d[\dT:.,-]*Z?\]?\s)*warn(?:ing)?\b/i.test(line)).join(' ').slice(0, 300) || null;
 
 export async function listAgents(archiveDir = null) {
   const [results, sensitivity] = await Promise.all([
@@ -388,6 +420,8 @@ export async function listAgents(archiveDir = null) {
       id,
       installed,
       version,
+      warning: warned.get(id) || null,
+      keepsCopy: id === 'antigravity' && !homeOfItsOwn,
       isolated: iso.isolated,
       canReadLocalFiles: iso.canReadLocalFiles,
       isolationNote: iso.isolationNote,
@@ -400,11 +434,24 @@ export async function listAgents(archiveDir = null) {
   });
 }
 
+/** When an agent that has reached its limit is there again, if it says so: " It is back at 8pm." */
+function backWhen(said) {
+  const stamp = /\blimit[^|\n]*\|(\d{10})\b/i.exec(said);
+  if (stamp) return ` It is back at ${new Date(Number(stamp[1]) * 1000).toLocaleString('en', { weekday: 'short', hour: 'numeric', minute: '2-digit' })}.`;
+  const [, how = '', when = ''] = /\b(?:resets?|(?:try|available) again)\b:?\s+(at |in |on |after )?([\w][\w:, ]{0,40})/i.exec(said) || [];
+  if (!/\d/.test(when)) return '';
+  const word = how.trim().toLowerCase() || (/^\d+(?::\d\d)?\s*(?:[ap]m\b|$)/i.test(when) ? 'at' : /^[a-z]/i.test(when) ? 'on' : 'in');
+  return ` It is back ${word} ${when.trim().replace(/[\s,:]+$/, '').replace(/^(?:(\d+)h)?(\d+)m(?:\d+s)?$/, (_, h, m) => (h ? `${h} h ${m} min` : `${m} min`))}.`;
+}
+
+/** Whether what a program says of its own failure can be shown as it is: words, and no path, code or place in a script. */
+const isPlain = (line) => line.length <= 200 && /\s/.test(line) && !/[{}\\<>]|\w\/\w|https?:|^\s*at\s|\b\w*(?:Error|Exception):|^\[|::|\bthrow\b/.test(line);
+
 /**
  * Turn raw CLI failures into clear, plain-English errors with actionable next steps
  * for missing CLI, signed out, out of quota, offline, timeout, or stop.
  */
-export function classifyCliError(agentId, { installed = true, code = null, cliError = '', stderr = '', timedOut = false, aborted = false } = {}) {
+export function classifyCliError(agentId, { installed = true, code = null, cliError = '', stderr = '', timedOut = false, aborted = false, brokeOff = false } = {}) {
   const name = AGENT_DISPLAY_NAME[agentId] || agentId;
 
   if (aborted) {
@@ -413,22 +460,29 @@ export function classifyCliError(agentId, { installed = true, code = null, cliEr
   if (!installed) {
     return {
       code: 'not_installed',
-      message: `${name} is not installed on this machine. ${INSTALL_HINT[agentId] || 'Install its command line tool and try again.'}`,
+      message: `${name} is not installed on this computer. ${INSTALL_HINT[agentId] || 'Install its command line tool and try again.'}`,
     };
   }
   if (timedOut) {
     return {
       code: 'timeout',
-      message: `${name} timed out before finishing. Try again or ask a shorter question.`,
+      message: `${name} timed out: it took too long to answer. Try again.`,
     };
   }
 
   const combined = `${cliError || ''}\n${stderr || ''}`.trim();
 
+  if (/^\s*(?:error:\s*)?(?:unknown (?:option|argument|feature)|unexpected argument|unrecognized (?:option|argument)|flags? provided but not defined)/im.test(combined)) {
+    return {
+      code: 'outdated',
+      message: `The version of ${name} on this computer does not work with Alexandria. Update ${name} and try again.`,
+    };
+  }
+
   if (/(enoent|not recognized as an internal or external command|command not found|no such file)/i.test(combined)) {
     return {
       code: 'not_installed',
-      message: `${name} could not be found on this machine. ${INSTALL_HINT[agentId] || 'Install its command line tool and try again.'}`,
+      message: `${name} could not be found on this computer. ${INSTALL_HINT[agentId] || 'Install its command line tool and try again.'}`,
     };
   }
 
@@ -439,14 +493,22 @@ export function classifyCliError(agentId, { installed = true, code = null, cliEr
     };
   }
 
-  if (/(quota|rate[\s_-]?limit|\b429\b|too many requests|insufficient[_\s]quota|credit|billing|usage limit|limit reached|out of capacity|overloaded|exhausted)/i.test(combined)) {
+  if (/(overloaded|out of capacity|\b(?:http|status|code|error):?\s*5\d\d\b|service unavailable|internal server error|bad gateway)/i.test(combined)) {
     return {
-      code: 'quota',
-      message: `${name} is out of quota or rate-limited. Wait a moment, check your account plan, or ask another agent.`,
+      code: 'busy',
+      message: `${name} has too much to do at the moment. Try again in a few minutes, or ask another agent.`,
     };
   }
 
-  if (/(enotfound|econnrefused|econnreset|etimedout|fetch failed|network error|offline|dns|socket hang up|getaddrinfo)/i.test(combined)) {
+  if (/(quota|rate[\s_-]?limit|\b429\b|too many requests|credit|billing|usage limit|limit reached|hit your [\w -]{0,20}limit|exhausted)/i.test(combined)) {
+    const back = backWhen(combined);
+    return {
+      code: 'quota',
+      message: `${name} has reached the limit of your plan.${back} ${back ? 'Try again then' : 'Try again later'}, or ask another agent.`,
+    };
+  }
+
+  if (/(enotfound|econnrefused|econnreset|etimedout|fetch failed|network error|offline|dns|socket hang up|getaddrinfo|stream disconnected|error sending request|reconnecting|connection (?:refused|reset|closed|error)|unable to connect)/i.test(combined)) {
     return {
       code: 'offline',
       message: `Could not reach ${name}. Check your internet connection and try again.`,
@@ -460,12 +522,17 @@ export function classifyCliError(agentId, { installed = true, code = null, cliEr
     };
   }
 
-  const cleanLine = (cliError && String(cliError).trim()) ||
+  if (brokeOff) {
+    return { code: 'broke_off', message: `${name} broke off before it had finished. Try again.` };
+  }
+
+  const said = String(cliError || '').trim();
+  const cleanLine = (said && isPlain(said) && said) ||
     String(stderr || '')
       .split(/\r?\n/)
       .map((l) => l.trim())
-      .find((l) => l && !l.toLowerCase().startsWith('warning:') && !l.startsWith('at ')) ||
-    (code && code !== 0 ? `${name} stopped with an error (exit code ${code}). Try again.` : `${name} returned an empty reply. Try again.`);
+      .find((l) => l && !l.toLowerCase().startsWith('warning:') && isPlain(l)) ||
+    (said || (code && code !== 0) ? `${name} stopped with an error. Try again, or ask another agent.` : `${name} returned an empty reply. Try again.`);
 
   return {
     code: 'cli_error',
@@ -478,6 +545,7 @@ const STRIPPED_ENV_KEYS = new Set([
   'ALEXANDRIA_ARCHIVE',
   'ALEX_ARCHIVE_DIR',
   'ALEXANDRIA_ARCHIVE_DIR',
+  'CODEX_EXEC_SERVER_URL',
 ]);
 
 /**
@@ -508,6 +576,25 @@ export function sanitizeChildEnv(baseEnv = process.env, archiveDir = null) {
   return out;
 }
 
+/* Antigravity keeps every question whole under the home folder, and has no flag against it as the others do. So it is given
+   an empty home folder that is thrown away with its answer. Where its sign-in does not come along (tried on Windows only),
+   it is called as it is, and Settings says that it keeps a copy. */
+let homeOfItsOwn = process.platform === 'win32';
+export function setAntigravityHome(own = process.platform === 'win32') { homeOfItsOwn = own; } // for the tests
+const withHome = (env, home) => ({
+  ...Object.fromEntries(Object.entries(env).filter(([k]) => !/^(?:HOME|USERPROFILE|HOMEDRIVE|HOMEPATH)$/i.test(k))),
+  HOME: home, USERPROFILE: home, ...(/^[a-z]:/i.test(home) ? { HOMEDRIVE: home.slice(0, 2), HOMEPATH: home.slice(2) } : {}),
+});
+/** The model the person chose in it, which stands in the home folder it does not see. */
+async function modelOfAntigravity() {
+  try {
+    const { model } = JSON.parse(await fs.readFile(path.join(os.homedir(), '.gemini', 'antigravity-cli', 'settings.json'), 'utf8'));
+    return typeof model === 'string' && /^\w[\w .()/-]{0,79}$/.test(model) ? model : null;
+  } catch {
+    return null;
+  }
+}
+
 export const CODEX_DISABLED_FEATURES = [
   'shell_tool',
   'unified_exec',
@@ -518,25 +605,26 @@ export const CODEX_DISABLED_FEATURES = [
   'computer_use',
   'browser_use',
   'image_generation',
+  // What only waits: nobody is there to end it.
+  'sleep_tool',
+  'goals',
 ];
+
+/* Codex is given no place to work in, and so none of its own tools has files, not even those that no switch above turns off:
+   none to read, to change or to look for. It then starts no servers either, so the archive's tools come over HTTP
+   (bridgeMcp). Tried with Codex 0.179.0. */
+const CODEX_WITHOUT_FILES = { CODEX_EXEC_SERVER_URL: 'none' };
 
 export function buildAgentInvocation(
   agentId,
   bin,
   workDir,
   fullPrompt,
-  { useMcp = true, mcpArgs = null, archiveDir = null, model = null } = {}
+  { useMcp = true, mcpArgs = [], model = null, picture = null, quick = false } = {}
 ) {
-  let effectiveMcpArgs = [];
-  if (Array.isArray(mcpArgs)) {
-    effectiveMcpArgs = mcpArgs;
-  } else if (useMcp) {
-    const mcp = buildInvocationMcpConfig(agentId, archiveDir || workDir);
-    effectiveMcpArgs = mcp.args;
-  }
 
   if (agentId === 'claude') {
-    const hasMcp = useMcp && effectiveMcpArgs.length > 0;
+    const hasMcp = useMcp && mcpArgs.length > 0;
     const args = [
       ...bin.prefixArgs,
       '-p',
@@ -552,8 +640,17 @@ export function buildAgentInvocation(
       '--restricted',
       // Without a model the CLI uses the one the person chose in it.
       ...(typeof model === 'string' && /^[a-z0-9][a-z0-9.-]{0,63}$/i.test(model) ? ['--model', model] : []),
-      ...(hasMcp ? effectiveMcpArgs : ['--strict-mcp-config']),
+      ...(hasMcp ? mcpArgs : ['--strict-mcp-config']),
     ];
+    if (picture) {
+      // A picture goes in one message with the words.
+      args.push('--input-format', 'stream-json');
+      const content = [
+        { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: picture.data.toString('base64') } },
+        { type: 'text', text: fullPrompt },
+      ];
+      return { executable: bin.executable, args, stdinText: JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n' };
+    }
     return { executable: bin.executable, args, stdinText: fullPrompt };
   }
 
@@ -576,22 +673,30 @@ export function buildAgentInvocation(
       '-c', 'approval_policy="never"',
       // Codex searches the web unless told not to, with words it takes from what it was sent.
       '-c', 'web_search="disabled"',
-      ...effectiveMcpArgs,
+      // A question to the person would reach nobody.
+      '-c', 'tools.experimental_request_user_input.enabled=false',
+      // It cannot open them, and their names are the person's own.
+      '-c', 'skills.include_instructions=false',
+      ...mcpArgs,
+      // Before another flag: it takes every word that follows for a picture.
+      ...(picture ? ['-i', picture.path] : []),
       '-C', workDir,
       '-',
     ];
-    return { executable: bin.executable, args, stdinText: fullPrompt };
+    return { executable: bin.executable, args, stdinText: fullPrompt, env: CODEX_WITHOUT_FILES };
   }
 
   if (agentId === 'antigravity') {
     const args = [
       ...bin.prefixArgs,
-      '--mode', 'plan',
+      // Not `--mode plan`: it does nothing beside --disable-slash-commands, and the CLI says so. What keeps the agent
+      // from reading and writing are the settings and the guard of prepareIsolatedMcpInvocation, each without the other.
       '--sandbox',
       '--disable-slash-commands',
       '--output-format', 'stream-json',
-      ...effectiveMcpArgs,
-      `-p=${fullPrompt}`,
+      ...(quick ? ['--effort', 'low'] : []),
+      ...mcpArgs,
+      `-p=${picture ? `The picture is the file ${path.basename(picture.path)} in this folder: look at it first, and open nothing else.\n` : ''}${fullPrompt}`,
     ];
     return { executable: bin.executable, args, stdinText: null };
   }
@@ -602,6 +707,7 @@ export function buildAgentInvocation(
 export function createStreamParser(agentId, onDelta, onCliError) {
   let sawDelta = false;
   let emittedText = '';
+  let end = null; // what the program itself says of its end: 'whole' or 'failed'
   const streamedItemIds = new Set();
 
   function emit(text) {
@@ -635,6 +741,7 @@ export function createStreamParser(agentId, onDelta, onCliError) {
           emit(ev.delta.text);
         }
       } else if (obj.type === 'result') {
+        end = obj.is_error ? 'failed' : 'whole';
         if (obj.is_error) {
           const msg =
             (typeof obj.result === 'string' && obj.result.trim()) ||
@@ -663,7 +770,10 @@ export function createStreamParser(agentId, onDelta, onCliError) {
             emit(obj.item.text);
           }
         }
+      } else if (obj.type === 'turn.completed') {
+        end = 'whole';
       } else if (obj.type === 'error' || obj.type === 'turn.failed') {
+        if (obj.type === 'turn.failed') end = 'failed';
         const msg =
           (typeof obj.message === 'string' && obj.message.trim()) ||
           (typeof obj.error?.message === 'string' && obj.error.message.trim()) ||
@@ -681,6 +791,7 @@ export function createStreamParser(agentId, onDelta, onCliError) {
         }
       } else if (obj.event === 'result' && obj.result && typeof obj.result === 'object') {
         const r = obj.result;
+        end = r.status && r.status !== 'SUCCESS' ? 'failed' : 'whole';
         if (r.status && r.status !== 'SUCCESS') {
           const msg =
             (typeof r.error === 'string' && r.error.trim()) ||
@@ -703,6 +814,7 @@ export function createStreamParser(agentId, onDelta, onCliError) {
   return {
     handleLine,
     getText: () => emittedText,
+    end: () => end,
   };
 }
 
@@ -713,20 +825,39 @@ export function createStreamParser(agentId, onDelta, onCliError) {
  * - Always runs inside a fresh empty temporary directory outside the archive, removed afterwards.
  * - Never passes the archive's path in cwd, CLI arguments, environment variables, or MCP flags.
  * - Disables all built-in filesystem/shell tools on Claude Code and Codex.
+ * - quick: somebody is writing and an answer after a minute is none. Antigravity, which would think for most of that
+ *   minute, is told to think less; the others are quick enough as they are.
+ * - It waits as long as something comes; after five minutes of nothing it ends. timeoutMs: how long the whole may take
+ *   instead, for what nobody waits for.
+ * - image: a JPEG (Buffer) the agent is shown with the prompt. It lies in that temporary directory and goes with it.
  */
-export async function streamAgentReply({
+export async function streamAgentReply(asked) {
+  const run = { started: false };
+  try {
+    return await reply(asked, run);
+  } catch (err) {
+    // `outboundId`: the record of what was to be sent. With no agent started, nothing was.
+    if (!run.started && asked.archiveDir && asked.outboundId) await markUnsent(asked.archiveDir, asked.outboundId, err?.message).catch(() => {});
+    throw err;
+  }
+}
+
+async function reply({
   agent,
   prompt,
   archiveDir = null,
   signal,
   onDelta,
   useMcp = true,
-  timeoutMs = DEFAULT_TIMEOUT_MS,
+  timeoutMs = null,
+  quietMs = QUIET_MS,
   runner = null,
   bin = null,
   model = null,
+  image = null,
   typed = '',
-}) {
+  quick = false,
+}, run) {
   if (archiveDir) {
     await assertAgentAllowedOnArchive(archiveDir, agent);
     // The one way a prompt leaves: what you closed is not named in it.
@@ -743,6 +874,7 @@ export async function streamAgentReply({
         if (typeof onDelta === 'function') onDelta(chunk);
       }
     };
+    run.started = true;
     try {
       const returned = await activeRunner({
         agent,
@@ -751,6 +883,8 @@ export async function streamAgentReply({
         signal,
         onDelta: emit,
         useMcp,
+        ...(image ? { image } : {}),
+        ...(quick ? { quick } : {}),
       });
       if (signal?.aborted) {
         const err = new Error('Stopped before the reply finished.');
@@ -778,6 +912,7 @@ export async function streamAgentReply({
         throw stopErr;
       }
       if (err?.errorCode) throw err;
+      if (err?.installed === false) run.started = false;
       const info = classifyCliError(agent, {
         installed: err?.installed !== false,
         code: err?.exitCode ?? 1,
@@ -820,47 +955,59 @@ export async function streamAgentReply({
     ? path.resolve(archiveDir)
     : null;
   const emptyWorkDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-agent-'));
+  const childEnv = sanitizeChildEnv(process.env, resolvedArchiveDir);
   let mcpSession = null;
+  let invocation = null;
+  let home = null;
 
   try {
-    if ((useMcp && resolvedArchiveDir) || agent === 'antigravity') {
-      mcpSession = await prepareIsolatedMcpInvocation(agent, resolvedArchiveDir, {
-        workDir: emptyWorkDir,
-        useMcp: Boolean(useMcp && resolvedArchiveDir),
-      });
-    }
-
-    const invocation = buildAgentInvocation(agent, resolvedBin, emptyWorkDir, prompt, {
-      useMcp: Boolean(mcpSession?.inlineSupported),
-      mcpArgs: mcpSession?.args || [],
-      model,
-    });
-
-    // Defensive invariant: the archive's path must NEVER appear in cwd or CLI arguments.
-    if (resolvedArchiveDir) {
-      const isWin = process.platform === 'win32';
-      const normArch = isWin ? resolvedArchiveDir.toLowerCase() : resolvedArchiveDir;
-      const normArchFwd = normArch.replace(/\\/g, '/');
-      const normWork = isWin ? path.resolve(emptyWorkDir).toLowerCase() : path.resolve(emptyWorkDir);
-      if (normWork === normArch || normWork.startsWith(normArch + path.sep)) {
-        throw new Error('Refusing to start agent inside the archive directory.');
+    const picture = image ? { path: path.join(emptyWorkDir, 'graph.jpg'), data: image } : null;
+    if (picture && agent !== 'claude') await fs.writeFile(picture.path, picture.data, { mode: 0o600 });
+    const prepare = async () => {
+      if ((useMcp && resolvedArchiveDir) || agent === 'antigravity') {
+        mcpSession = await prepareIsolatedMcpInvocation(agent, resolvedArchiveDir, {
+          workDir: emptyWorkDir,
+          useMcp: Boolean(useMcp && resolvedArchiveDir),
+          mayRead: picture?.path || null,
+          env: childEnv,
+        });
       }
-      for (const arg of invocation.args) {
-        // Antigravity passes the user prompt via -p=<prompt>; check only non-prompt CLI arguments.
-        if (agent === 'antigravity' && String(arg).startsWith('-p=')) continue;
-        const cmp = isWin ? String(arg).toLowerCase() : String(arg);
-        if (cmp.includes(normArch) || cmp.includes(normArchFwd)) {
-          throw new Error('Refusing to pass the archive path in agent CLI arguments.');
+
+      invocation = buildAgentInvocation(agent, resolvedBin, emptyWorkDir, prompt, {
+        useMcp: Boolean(mcpSession?.inlineSupported),
+        mcpArgs: mcpSession?.args || [],
+        model,
+        picture,
+        quick,
+      });
+
+      // Defensive invariant: the archive's path must NEVER appear in cwd or CLI arguments.
+      if (resolvedArchiveDir) {
+        const isWin = process.platform === 'win32';
+        const normArch = isWin ? resolvedArchiveDir.toLowerCase() : resolvedArchiveDir;
+        const normArchFwd = normArch.replace(/\\/g, '/');
+        const normWork = isWin ? path.resolve(emptyWorkDir).toLowerCase() : path.resolve(emptyWorkDir);
+        if (normWork === normArch || normWork.startsWith(normArch + path.sep)) {
+          throw new Error('Refusing to start agent inside the archive directory.');
+        }
+        for (const arg of invocation.args) {
+          // Antigravity passes the user prompt via -p=<prompt>; check only non-prompt CLI arguments.
+          if (agent === 'antigravity' && String(arg).startsWith('-p=')) continue;
+          const cmp = isWin ? String(arg).toLowerCase() : String(arg);
+          if (cmp.includes(normArch) || cmp.includes(normArchFwd)) {
+            throw new Error('Refusing to pass the archive path in agent CLI arguments.');
+          }
         }
       }
-    }
+    };
+    await prepare();
 
-    const childEnv = sanitizeChildEnv(process.env, resolvedArchiveDir);
+    Object.assign(childEnv, invocation.env, mcpSession?.env);
     if (isElectronExecPath(invocation.executable)) {
       childEnv.ELECTRON_RUN_AS_NODE = '1';
     }
 
-    return await new Promise((resolve, reject) => {
+    const call = (env, args = invocation.args) => new Promise((resolve, reject) => {
       if (signal?.aborted) {
         const err = new Error('Stopped before the reply finished.');
         err.errorCode = 'stopped';
@@ -872,9 +1019,9 @@ export async function streamAgentReply({
 
       let child;
       try {
-        child = spawn(invocation.executable, invocation.args, {
+        child = spawn(invocation.executable, args, {
           cwd: emptyWorkDir,
-          env: childEnv,
+          env,
           shell: false,
           windowsHide: true,
           stdio: ['pipe', 'pipe', 'pipe'],
@@ -887,8 +1034,9 @@ export async function streamAgentReply({
         return;
       }
 
+      run.started = child.pid !== undefined;
+
       let settled = false;
-      let timedOut = false;
       let cliError = '';
       let stderrBuf = '';
       let lineBuf = '';
@@ -898,10 +1046,13 @@ export async function streamAgentReply({
       const parser = createStreamParser(
         agent,
         (deltaText) => {
-          if (typeof onDelta === 'function') onDelta(deltaText);
+          if (settled || typeof onDelta !== 'function') return;
+          // What goes wrong with one answer ends that answer, and never the app.
+          try { onDelta(deltaText); } catch (err) { killProcessTree(child); detachChild(); finishReject(err); }
         },
         (errMsg) => {
-          if (!cliError) cliError = errMsg;
+          // The last says why: before it may stand that it tried again.
+          if (!cliError || !/^reconnecting/i.test(errMsg)) cliError = errMsg;
         }
       );
 
@@ -913,7 +1064,8 @@ export async function streamAgentReply({
       };
 
       const cleanup = () => {
-        clearTimeout(timer);
+        longest.end();
+        quiet?.end();
         if (signal) signal.removeEventListener('abort', onAbort);
       };
 
@@ -942,16 +1094,22 @@ export async function streamAgentReply({
       };
       if (signal) signal.addEventListener('abort', onAbort, { once: true });
 
-      const timer = setTimeout(() => {
+      const tooLong = () => {
         if (settled) return;
-        timedOut = true;
         killProcessTree(child);
         detachChild();
-      }, timeoutMs);
-      timer.unref();
+        const info = classifyCliError(agent, { timedOut: true });
+        const err = new Error(info.message);
+        err.errorCode = info.code;
+        err.partialText = parser.getText();
+        finishReject(err);
+      };
+      const longest = whileAwake(timeoutMs ?? LONGEST_MS, tooLong);
+      const quiet = timeoutMs ? null : whileAwake(quietMs, tooLong);
 
       child.stdout.on('data', (chunk) => {
         if (settled) return;
+        quiet?.again();
         lineBuf += stdoutDecoder.write(chunk);
         let nlIdx;
         while ((nlIdx = lineBuf.indexOf('\n')) !== -1) {
@@ -990,18 +1148,12 @@ export async function streamAgentReply({
           lineBuf = '';
         }
 
-        if (timedOut) {
-          const info = classifyCliError(agent, { timedOut: true });
-          const err = new Error(info.message);
-          err.errorCode = info.code;
-          err.partialText = parser.getText();
-          finishReject(err);
-          return;
-        }
-
         const fullText = parser.getText();
-        if (!fullText.trim() || (code && code !== 0 && cliError)) {
-          const info = classifyCliError(agent, { code, cliError, stderr: stderrBuf });
+        const ended = code === null; // from outside, before it could say why
+        // It says itself whether it came to its end. When it ends without a word of that, half an answer is not a whole one.
+        const brokeOff = parser.end() === 'failed' || (code !== 0 && parser.end() !== 'whole');
+        if (!fullText.trim() || brokeOff) {
+          const info = classifyCliError(agent, { code, cliError, stderr: fullText.trim() ? '' : stderrBuf, brokeOff: ended || Boolean(fullText.trim()) });
           const err = new Error(info.message);
           err.errorCode = info.code;
           err.partialText = fullText;
@@ -1009,11 +1161,28 @@ export async function streamAgentReply({
           return;
         }
 
+        const warning = warningsIn(stderrBuf);
+        if (warning && warning !== warned.get(agent)) console.warn(`${AGENT_DISPLAY_NAME[agent]}: ${warning}`);
+        warned.set(agent, warning);
         finishResolve(fullText);
       });
     });
+    if (agent !== 'antigravity' || !homeOfItsOwn) return await call(childEnv);
+    home = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-home-'));
+    const chosen = await modelOfAntigravity();
+    try {
+      return await call(withHome(childEnv, home), chosen ? [...invocation.args.slice(0, -1), '--model', chosen, invocation.args.at(-1)] : invocation.args);
+    } catch (err) {
+      if (err?.errorCode !== 'signed_out') throw err;
+      // Its tools open once: the token of the first call may be used up.
+      await mcpSession.cleanup();
+      await prepare();
+      const out = await call(childEnv);
+      homeOfItsOwn = false; // signed in after all, but only in the home folder
+      return out;
+    }
   } finally {
     if (mcpSession) await mcpSession.cleanup().catch(() => {});
-    await fs.rm(emptyWorkDir, { recursive: true, force: true, maxRetries: 6, retryDelay: 120 }).catch(() => {});
+    for (const dir of [emptyWorkDir, home]) if (dir) await fs.rm(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 120 }).catch(() => {});
   }
 }

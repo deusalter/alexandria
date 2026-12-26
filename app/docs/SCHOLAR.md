@@ -11,7 +11,7 @@ All endpoints live under `/api/scholar/*`, return JSON unless noted, and return 
 ```
 <archive>/
   scholar/
-    sources/<id>.json                  CSL-JSON source records (+ x-alexandria metadata)
+    sources/<id>.json                  CSL-JSON source records (+ x-alexandria metadata; `emptied` there names the parts you emptied, which no import fills again)
     files/<source-id>/<filename>       attached files imported from Zotero exports
     styles/<id>.csl                    user-added CSL 1.0.2 style files
     quotations/<id>.json               quotations copied from the Reader with provenance
@@ -106,10 +106,10 @@ curl "http://127.0.0.1:4180/api/scholar/sources?q=plato"
 ### 2. Import & export
 
 - `POST /api/scholar/import`
-  - **JSON text import**: `{ content, format?: "auto"|"bibtex"|"ris"|"csl-json", filename?, onDuplicate?: "rename"|"skip"|"overwrite" }`
+  - **JSON text import**: `{ content, format?: "auto"|"bibtex"|"ris"|"csl-json", filename?, onDuplicate?: "rename"|"skip"|"complete"|"overwrite" }` (`complete` leaves a source that is there as it is, and gives it only the details it lacks)
   - **Local Zotero export folder**: `{ dirPath, onDuplicate? }` (reads `.rdf`/`.bib`/`.ris`/`.json` and copies referenced files under `scholar/files/<id>/`)
-  - **Zotero export ZIP upload**: send raw ZIP bytes with `Content-Type: application/zip` (optional `?onDuplicate=rename|skip|overwrite`).
-  - Returns `200 { format, imported, skipped, errors, warnings }`.
+  - **Zotero export ZIP upload**: send raw ZIP bytes with `Content-Type: application/zip` (optional `?onDuplicate=rename|skip|complete|overwrite`).
+  - Returns `200 { format, imported, completed: [{ id, title, added }], skipped, errors, warnings }`.
 - `GET /api/scholar/export?format=bibtex|ris|csl-json&ids=&download=1`
   - Without `download=1`: returns `200 { format, mimeType, extension, count, content }`.
   - With `download=1`: streams the exported bibliography file as an attachment.
@@ -146,6 +146,7 @@ curl -X POST http://127.0.0.1:4180/api/scholar/citations/render \
   - `route` is `#reader/<textId>?at=<blockId>`, which opens the book and flashes the passage.
 - `POST /api/scholar/quotations/verify`
   - Body (optional): `{ markdown?, manuscriptId?, chapterId?, includeRecords?: true }`
+  - A quotation whose book was read in again since is looked for by the words that were copied: `shifted: true`, with `textId`, `blockId`, `foundStart` and `foundEnd` for where they stand now. Where the book says them otherwise now, `expected` is what stands there; where they are gone, the status is `source_missing` and `expected` is null.
   - Checks every quotation against its live book block and reports `{ ok, total, exact, whitespaceDiff, changed, sourceMissing, results, mismatches, warnings }`.
 - `DELETE /api/scholar/quotations/:id` — move quotation to trash (`200 { ok, id, trashedTo }`).
 
@@ -160,6 +161,7 @@ curl -X POST http://127.0.0.1:4180/api/scholar/citations/render \
 - `POST /api/scholar/projects/:projectId/notes` — create a `question`, `claim`, or `evidence` note with optional passage `links`, `tags`, `parentId`, `relatedIds`, and Markdown `body` (`201 { note }`).
 - `GET /api/scholar/projects/:projectId/notes/:noteId` — fetch one note (`200 { note }`).
 - `PATCH /api/scholar/projects/:projectId/notes/:noteId` — update only the patched fields while preserving hand-written YAML front matter and untouched body (`200 { note }`).
+- `POST /api/scholar/projects/:projectId/notes/:noteId/move` (`{ projectId }`) — a question goes to another project with everything under it: the same files in the other folder (`200 { ok, id, projectId, moved }`). A number that is taken there is given anew.
 - `DELETE /api/scholar/projects/:projectId/notes/:noteId` — move note to trash (`200 { ok, id, projectId, trashedTo }`).
 
 ### 6. Opt-in DOI & ISBN look-up
@@ -189,7 +191,7 @@ External test fixtures (`citation-style-language/test-suite`) and official style
 
 - **20 widely used official CSL styles (`20/20` clean on structural and semantic checks)**: `apa`, `modern-language-association`, `chicago-notes-bibliography`, `chicago-notes-bibliography-17th-edition`, `chicago-author-date`, `oscola`, `harvard-cite-them-right`, `elsevier-harvard`, `american-sociological-association`, `american-political-science-association`, `american-anthropological-association`, `ieee`, `association-for-computing-machinery`, `nature`, `science`, `cell`, `american-medical-association`, `elsevier-vancouver`, `american-chemical-society`, and `springer-basic-author-date`.
   - Checked against an 11-item corpus covering single-author books, 5- and 6-author `et al.` articles, same-author and same-team disambiguation (ensuring identical teams stay `et al.` with year suffixes or short titles), `Ibid.` and short subsequent notes, edited and translated works, book chapters, unsigned web pages, undated works (`n.d.`), and a French title (`language: "fr"`). These checks verify clean rendering (no crashes, empty fields, stray punctuation, duplicated titles, or mangled non-English casing) rather than byte-for-byte parity with `citeproc-js`.
-- **Public CSL processor test suite (`442/845` passing, `0` crashes)**: exact-output comparisons against `citation-style-language/test-suite` (`master`), with strong coverage in `etal` (4/4), `condition` (16/17), `nameattr` (88/97), `textcase` (23/31), `group` (5/7), `decorations` (5/7), `plural` (5/7), `position` (10/16), `disambiguate` (34/71), and `collapse` (10/21).
+- **Public CSL processor test suite (`443/845` passing, `0` crashes)**: exact-output comparisons against `citation-style-language/test-suite` (`master`), with strong coverage in `etal` (4/4), `condition` (16/17), `nameattr` (88/97), `textcase` (23/31), `group` (5/7), `decorations` (5/7), `plural` (5/7), `position` (10/16), `disambiguate` (34/71), and `collapse` (10/21).
 
 ### What stays unsupported
 

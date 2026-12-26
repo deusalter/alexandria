@@ -1,10 +1,12 @@
 /* What the app remembers between visits: the theme, where you were, what you kept. The server keeps it
    beside the archive, and hands it over in /api/start.js before the page is drawn. */
-import { api } from './archive.js';
+import { api, WINDOW } from './archive.js';
+import { areDeeds, between, laid, latest } from './laid.js';
 
 const META = window.ALEXANDRIA_STATE_META || {};
 const ARCHIVE = typeof META.archive === 'string' && META.archive ? META.archive : 'default';
 const PENDING_KEY = 'alexandria:state-pending:' + ARCHIVE;
+const DEEDS_KEY = PENDING_KEY + ' ';  // what one window did to one list: a record of its own, so that no other window writes over it
 const SEQ_KEY = 'alexandria:state-seq:' + ARCHIVE;
 const FRESH = new URLSearchParams(location.search).has('fresh');
 const FORBIDDEN = new Set(['__proto__', 'constructor', 'prototype', '_rev']);
@@ -17,6 +19,8 @@ const inFlight = new Set();         // keys currently being sent, so a closing t
 const keySeq = Object.create(null); // latest monotonic seq issued for each key in this window
 let seqFloor = typeof META.seq === 'number' && Number.isSafeInteger(META.seq) && META.seq > 0 ? META.seq : 0;
 let sending = Promise.resolve();    // one after the other, so that an older value never arrives last
+const deeds = Object.create(null);  // what was put into a list or taken out of it, and the server has not confirmed (laid.js)
+const found = Object.create(null);  // the records of other windows, or of this one before a reload, that are sent with them
 
 function readPending() {
   try {
@@ -64,6 +68,18 @@ function clearPending(key, seq) {
   }
 }
 
+function keepDeeds(key) {
+  const name = DEEDS_KEY + key + ' ' + WINDOW;
+  try { if (deeds[key]?.length) localStorage.setItem(name, JSON.stringify({ k: key, did: deeds[key] })); else localStorage.removeItem(name); } catch {}
+}
+// The server has these. A record of another window that has grown since stays for that window.
+function told(key, did) {
+  deeds[key] = (deeds[key] || []).filter(d => !did.includes(d));
+  keepDeeds(key);
+  try { for (const [name, was] of found[key] || []) if (localStorage.getItem(name) === was) localStorage.removeItem(name); } catch {}
+  delete found[key];
+}
+
 const canKeepalive = payload => {
   try {
     const s = JSON.stringify(payload);
@@ -90,6 +106,22 @@ async function send(key, opts) {
     throw err;
   } finally {
     inFlight.delete(key);
+  }
+}
+
+async function tell(key, opts) {
+  const did = [...(deeds[key] || [])], payload = { key, did };
+  if (!did.length) return;
+  try {
+    const now = await api('PUT', '/api/state', payload, opts || (canKeepalive(payload) ? { keepalive: true } : undefined));
+    if (!deeds[key]) return; // everything was forgotten meanwhile
+    told(key, did);
+    if (now?.seq > seqFloor) seqFloor = now.seq;
+    // What other windows did is in it now, and what you did here meanwhile goes on top.
+    if (Array.isArray(now?.state?.[key])) memory[key] = laid(now.state[key], null, deeds[key]).list;
+  } catch (err) {
+    if (err && (err.status === 400 || err.status === 413)) told(key, did);
+    throw err;
   }
 }
 
@@ -120,40 +152,85 @@ if (!FRESH) {
   }
   if (changed) writePending(pending);
   for (const k of replay) sending = sending.then(() => send(k)).catch(() => {});
+  try {
+    for (const name of Object.keys(localStorage).filter(n => n.startsWith(DEEDS_KEY))) {
+      const raw = localStorage.getItem(name);
+      let kept = null;
+      try { kept = JSON.parse(raw); } catch {}
+      if (typeof kept?.k !== 'string' || FORBIDDEN.has(kept.k) || !areDeeds(kept.did)) { localStorage.removeItem(name); continue; }
+      (deeds[kept.k] ||= []).push(...kept.did);
+      (found[kept.k] ||= []).push([name, raw]);
+    }
+  } catch {}
+  for (const k of Object.keys(deeds)) {
+    deeds[k] = latest(deeds[k]);
+    memory[k] = laid(memory[k], META.lists?.[k], deeds[k]).list; // what the server has already changes nothing
+    for (const d of deeds[k]) if (d.s > seqFloor) seqFloor = d.s;
+    sending = sending.then(() => tell(k)).catch(() => {});
+  }
 }
+
+// A new value, remembered here and kept in the browser until the server has it.
+function hold(key, value) {
+  const seq = nextSeq();
+  if (value === undefined) delete memory[key];
+  else memory[key] = value;
+  keySeq[key] = seq;
+  savePending(key, value, seq);
+  unsent.add(key);
+  clearTimeout(timers[key]);
+}
+
+/** Before the last of it is told: whoever notes something a moment late (where you are in a text) notes it now. */
+const closing = () => dispatchEvent(new Event('alexandria:closing'));
 
 export const store = {
   get(key, fallback) { return key in memory ? memory[key] : fallback; },
   /** When this was last set, in milliseconds, on this computer or another; 0 when it is not remembered. */
   when(key) { return key in memory ? Math.max(keySeq[key] || 0, (META.keys && META.keys[key]) || 0) / 1000 : 0; },
-  /** Whether a saved reading place exists for this chapter. */
-  hasPlace(textId) { return Object.entries(memory).some(([k, v]) => k.startsWith('place.') && v && v.textId === textId); },
+  /** Whether a saved reading place exists for this chapter, or you are at a passage in it that you came for. */
+  hasPlace(textId) { return Object.entries(memory).some(([k, v]) => (k === 'visiting' || k.startsWith('place.')) && v && v.textId === textId); },
   set(key, value, { immediate = false } = {}) {
     if (FORBIDDEN.has(key)) return;
-    const seq = nextSeq();
-    if (value === undefined) delete memory[key];
-    else memory[key] = value;
-    keySeq[key] = seq;
-    savePending(key, value, seq);
-    unsent.add(key);
-    clearTimeout(timers[key]);
+    hold(key, value);
     if (immediate) {
       sending = sending.then(() => send(key)).catch(() => {});
       return;
     }
     timers[key] = setTimeout(() => { sending = sending.then(() => send(key)).catch(() => {}); }, /^(scroll|place)\./.test(key) ? 300 : 80);
   },
+  /** Changes a list that another window may have changed too: change(old) gives the list with your own change. The
+      archive is told only what you put in and took out, and when. Resolves when it has been told. */
+  change(key, change) {
+    if (FORBIDDEN.has(key)) return Promise.resolve();
+    const old = Array.isArray(memory[key]) ? memory[key] : [], now = change(old);
+    deeds[key] = latest([...(deeds[key] || []), ...between(old, now, nextSeq)]);
+    memory[key] = now; // at once: for the screen, and for a window that closes now
+    keySeq[key] = seqFloor;
+    keepDeeds(key);
+    return (sending = sending.then(() => tell(key)).catch(() => {}));
+  },
+  /** Tells the archive now what it has not been told yet. Resolves when it has answered. */
+  settled() {
+    closing();
+    for (const key of unsent) clearTimeout(timers[key]);
+    const now = [...Object.keys(deeds).map(key => tell(key, {})), ...[...unsent].map(key => send(key, {}))]; // all at once: what stands in line does not wait its turn
+    return Promise.all([sending, ...now.map(one => one.catch(() => {}))]);
+  },
   /** Starts with nothing remembered. What is kept on disk stays until something new is set. */
   forget() {
     memory = {};
     for (const k of Object.keys(timers)) { clearTimeout(timers[k]); delete timers[k]; }
     unsent.clear();
+    for (const k of Object.keys(deeds)) { delete deeds[k]; delete found[k]; }
     for (const k of Object.keys(keySeq)) delete keySeq[k];
   },
 };
 
 // The window closes: whatever is still waiting or in flight goes now, and outlives the page.
 addEventListener('pagehide', () => {
+  closing();
+  for (const key of Object.keys(deeds)) tell(key).catch(() => {});
   for (const key of new Set([...unsent, ...inFlight])) {
     clearTimeout(timers[key]);
     unsent.add(key);

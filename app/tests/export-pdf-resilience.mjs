@@ -10,7 +10,7 @@ import path from 'node:path';
 import { startServer } from '../server/index.mjs';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { createManuscript, saveManuscriptChapter } from '../server/writes.mjs';
-import { choosePlaywrightLaunchCandidates, exportManuscriptPdf } from '../server/export/pdf.mjs';
+import { choosePlaywrightLaunchCandidates, exportManuscriptPdf, raceWithDeadline } from '../server/export/pdf.mjs';
 
 let failed = 0;
 
@@ -145,6 +145,21 @@ process.exit(0);
 );
 
 try {
+  await check('Work that fails after its time is up does not fail the whole process', async () => {
+    const unheard = [], hear = (reason) => unheard.push(reason);
+    process.on('unhandledRejection', hear);
+    try {
+      let fail;
+      const late = new Promise((_, reject) => { fail = reject; });
+      await assert.rejects(raceWithDeadline(late, { deadline: Date.now() - 1 }), { code: 'PDF_TIMEOUT' });
+      fail(new Error('the browser never came'));
+      await new Promise((done) => setTimeout(done, 20));
+      assert.deepEqual(unheard, []);
+    } finally {
+      process.off('unhandledRejection', hear);
+    }
+  });
+
   await check('Playwright prefers bundled Chromium over slow system browsers and disables /dev/shm', () => {
     const candidates = choosePlaywrightLaunchCandidates();
     assert.equal(candidates[0].channel, undefined, 'bundled Chromium should be tried first');

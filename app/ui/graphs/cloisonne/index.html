@@ -6,6 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/ui/fonts/fonts.css">
+<link rel="stylesheet" href="../key.css">
 <style>
 :root {
   --ground: #070606; --ivory: #f1e8d4; --ivory2: #d9cfbb; --muted: #9a907f; --faint: #6f675c; --lead: #1a1817; --rule: rgba(241, 232, 212, .22);
@@ -55,7 +56,7 @@ body.nodecor .bname:not(.yours) { background: #131211; border-color: rgba(212, 2
 .ins.on.hdim { opacity: .62; }
 .ins .ins-card { max-width: 100%; max-height: 100%; box-sizing: border-box; padding: 2px 6px 3px; border-radius: 4px; background: rgba(7, 6, 6, .82); border: 1px solid rgba(241, 232, 212, .12); box-shadow: 0 0 10px rgba(5, 4, 4, .48); display: flex; flex-direction: column; align-items: center; overflow: hidden; }
 .ins.has-q .ins-card { padding: 5px 9px 6px; background: rgba(7, 6, 6, .88); }
-.ins .tt { font-size: var(--tfs); line-height: 1.16; font-weight: 500; max-width: 100%; overflow-wrap: break-word; }
+.ins .tt { font-size: var(--tfs); line-height: 1.16; font-weight: 500; max-width: 100%; overflow-wrap: break-word; hyphens: manual; text-wrap: balance; }
 .ins.book .tt { font-style: italic; }
 .ins.yours .tt { font-style: normal; }
 .ins.agent .tt { font-family: var(--caps); font-style: normal; font-size: calc(var(--tfs) * .92); letter-spacing: .03em; }
@@ -65,14 +66,15 @@ body.nodecor .bname:not(.yours) { background: #131211; border-color: rgba(212, 2
 .ins.book .qq { font-style: italic; }
 
 .ins.pin { overflow: visible; width: auto !important; height: auto !important; transition: none; z-index: 3; }
-.ins.pin .ins-card { padding: 3px 8px 4px; background: rgba(8, 7, 6, .92); border-color: rgba(241, 232, 212, .28); box-shadow: 0 2px 12px rgba(0, 0, 0, .78); max-width: 260px; }
+.ins.pin .ins-card { padding: 3px 8px 4px; background: rgba(8, 7, 6, .92); border-color: rgba(241, 232, 212, .28); box-shadow: 0 2px 12px rgba(0, 0, 0, .78); max-width: 440px; }
 .ins.pin.focus .ins-card { border-color: rgba(242, 194, 90, .68); }
 .ins.pin .tt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---- hover tip */
-#tip { position: fixed; left: 0; top: 0; max-width: 340px; padding: 8px 12px 9px; background: rgba(9, 8, 8, .9); border: 1px solid rgba(241,232,212,.18); pointer-events: none; opacity: 0; transition: opacity .2s; z-index: 5; }
+#tip { position: fixed; left: 0; top: 0; max-width: 340px; padding: 8px 12px 9px; background: #0c0b0a; border: 1px solid rgba(241,232,212,.18); pointer-events: none; opacity: 0; transition: opacity .2s; z-index: 5; }
 #tip.on { opacity: 1; }
 #tip .tt { font-size: 15.5px; line-height: 1.2; font-style: italic; }
+#tip .tt.yours { font-style: normal; }
 #tip .tt.agent { font-family: var(--caps); font-style: normal; font-size: 14px; }
 #tip .mm { font-size: 13px; color: var(--muted); margin-top: 3px; }
 .pearl { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #fff, #e6dfcf 55%, #9d9583); vertical-align: 1px; margin-right: 4px; box-shadow: 0 0 0 1px rgba(0,0,0,.6); }
@@ -124,36 +126,19 @@ body.nodecor .bname:not(.yours) { background: #131211; border-color: rgba(212, 2
 #page .foot { font-size: 13px; font-style: italic; color: #7d7062; text-align: right; margin-top: 18px; }
 
 /* ---- legend */
-#legend { position: fixed; left: 26px; top: 56px; width: min(452px, calc(100vw - 32px)); max-height: calc(100vh - 116px); overflow: auto; background: rgba(10, 9, 9, .95); border: 1px solid rgba(241,232,212,.16); box-shadow: inset 0 0 0 4px #070606, inset 0 0 0 5px rgba(241,232,212,.08);
-  padding: 20px 22px 16px; opacity: 0; pointer-events: none; transform: translateX(-10px); transition: opacity .35s, transform .35s; scrollbar-width: thin; scrollbar-color: #3a3530 transparent; z-index: 6; }
+#legend { position: fixed; left: 26px; top: 56px; max-height: calc(100vh - 116px); overflow: auto; background: rgba(10, 9, 9, .95); border: 1px solid rgba(241,232,212,.16); box-shadow: inset 0 0 0 4px #070606, inset 0 0 0 5px rgba(241,232,212,.08);
+  padding: 20px 28px 20px 16px; color: var(--ivory2); opacity: 0; pointer-events: none; transform: translateX(-10px); transition: opacity .35s, transform .35s; scrollbar-width: thin; scrollbar-color: #3a3530 transparent; z-index: 6; }
 #legend.on { opacity: 1; pointer-events: auto; transform: none; }
-#legend h3 { font-family: var(--caps); font-weight: 500; letter-spacing: .2em; text-transform: uppercase; font-size: 13px; margin: 0 0 3px; }
-#legend .cnt { font-size: 13px; color: var(--muted); font-style: italic; margin-bottom: 10px; }
-#legend .rule { font-size: 14px; line-height: 1.45; font-style: italic; color: var(--ivory); border-left: 2px solid var(--gold); padding-left: 10px; margin: 6px 0 12px; }
-#legend .rule b { font-family: var(--caps); font-style: normal; }
-#legend table { border-collapse: collapse; width: 100%; font-size: 13px; line-height: 1.35; color: var(--ivory2); }
-#legend td { padding: 4px 0; vertical-align: middle; }
-#legend td:first-child { width: 96px; }
-#legend .sec { font-family: var(--caps); letter-spacing: .14em; text-transform: uppercase; font-size: 13px; color: var(--ivory); padding-top: 12px; border-bottom: 1px solid var(--rule); }
-#legend .sw { display: inline-block; width: 18px; height: 6px; margin-right: 4px; border-radius: 3px; }
-#legend .stud { display: inline-block; width: 11px; height: 11px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #fff3c8, #f2c25a 45%, #8a5a14); box-shadow: 0 0 0 2px #0b0a0a; margin-left: 4px; }
+#legend h2 { font: 500 15px var(--caps); letter-spacing: .14em; color: var(--ivory); }
+#legend .sw { width: 18px; height: 6px; border-radius: 3px; background: var(--wire); } #legend .sw.broken { border-radius: 0; background: repeating-linear-gradient(90deg, var(--wire) 0 5px, transparent 5px 6.5px); }
 #legend .chip { display: inline-block; width: 64px; height: 14px; border: 2px solid #0b0a0a; box-sizing: border-box; }
-#legend .chip.area { background: #2440b8; width: 24px; height: 24px; border-radius: 0; box-shadow: 30px 6px 0 -6px #2440b8; border-width: 2px; }
-#legend .chip.dark { background: #0d1a1b; }
-#legend .chip.unlit { background: #2e2a26; }
-#legend .chip.matt { background: radial-gradient(closest-side, #0b0908 55%, #c9a030 100%); }
-#legend .chip.deco { background: radial-gradient(circle at 70% 40%, #fff3c4 0, #e7a43c 18%, #7a2a10 60%, #1a0a06 100%); }
-#legend .leads { display: inline-flex; gap: 5px; align-items: center; }
-#legend .leads b { display: inline-block; width: 18px; height: 14px; background: #2440b8; }
-#legend .leads b:nth-child(1) { border-right: 1px solid #000; } #legend .leads b:nth-child(2) { border-right: 3px solid #000; } #legend .leads b:nth-child(3) { border-right: 6px solid #000; }
+#legend .chip.area { background: #2440b8; width: 22px; height: 22px; } #legend .chip.area + .chip.area { width: 12px; height: 12px; }
+#legend .chip.dark { background: #16314a; border-color: #40352c; }
 #legend .glassk { display: inline-block; width: 14px; height: 14px; margin-right: 3px; background: #c0246a; border: 1.5px solid #0b0a0a; box-sizing: border-box; }
 #legend .g1 { background: repeating-linear-gradient(0deg, #c0246a 0 3px, #7a1040 3px 4px); }
 #legend .g2 { background: radial-gradient(circle at 30% 35%, #7a1040 0 1.6px, transparent 2px), radial-gradient(circle at 70% 70%, #7a1040 0 1.4px, transparent 1.8px), #c0246a; }
 #legend .g3 { background: repeating-linear-gradient(60deg, #c0246a 0 2.5px, #7a1040 2.5px 3.5px); }
 #legend .g4 { background: linear-gradient(35deg, transparent 45%, #4a0a26 46% 52%, transparent 53%), linear-gradient(-60deg, transparent 60%, #4a0a26 61% 66%, transparent 67%), #c0246a; }
-#legend .changed p { margin: 0 0 8px; padding: 6px 8px 6px 10px; border-left: 3px solid; background: rgba(241,232,212,.04); font-size: 13.5px; line-height: 1.42; color: var(--ivory); }
-#legend .keys { margin-top: 14px; font-size: 13px; line-height: 1.6; color: var(--muted); font-style: italic; border-top: 1px solid var(--rule); padding-top: 10px; }
-#legend .keys b { font-family: var(--caps); font-style: normal; font-weight: 500; color: var(--ivory); }
 
 /* ---- search */
 #search { position: fixed; left: 50%; bottom: 82px; transform: translateX(-50%); width: 470px; z-index: 7; }
@@ -245,7 +230,7 @@ body.nodecor .bname:not(.yours) { background: #131211; border-color: rgba(212, 2
 #proposal .pb { display: flex; gap: 8px; margin-top: 10px; }
 #fade { position: fixed; inset: 0; background: #070606; opacity: 0; pointer-events: none; z-index: 1; transition: opacity .25s; }
 /* reduced motion: nothing glides; changes are cuts or short fades */
-html.rm *, html.rm *::before, html.rm *::after { transition-duration: .12s !important; transition-delay: 0s !important; animation: none !important; scroll-behavior: auto !important; }
+html.rm *, html.rm *::before, html.rm *::after { transition-property: opacity !important; transition-duration: .12s !important; transition-delay: 0s !important; animation: none !important; scroll-behavior: auto !important; }
 html.rm #detail, html.rm #legend, html.rm #proposal { transform: none !important; }
 /* ---- embed mode (?embed=1): edge-to-edge glass, no stone frame or title */
 body.embed #frame, body.embed #title { display: none; }
@@ -264,11 +249,14 @@ body.embed #hud { right: 12px; top: 44px; }
 /* ---- hosted mode (?embed=1&hosted=1): shell owns all chrome, log, stamp and commissioning */
 body.hosted #frame, body.hosted #loading, body.hosted #title, body.hosted #keybtn, body.hosted #plaque, body.hosted #scrub, body.hosted #flash, body.hosted #hud, body.hosted #record, body.hosted #proposal, body.hosted #loading, body.hosted #detail, body.hosted #search, body.hosted #page { display: none !important; }
 body.hosted #detail { right: 12px; top: 12px; bottom: 12px; }
-body.hosted #legend { left: 12px; top: 12px; max-height: calc(100vh - 24px); }
+body.hosted #legend { left: 12px; top: 12px; max-height: calc(100vh - 12px - max(12px, var(--foot, 0px))); }
 body.hosted #search { bottom: 20px; }
+body:not(.hosted) #legend .shut { display: none; }
+#legend .shut { position: sticky; top: 0; float: right; margin: -4px -6px 0 0; padding: 0 6px; border: 0; background: none; color: inherit; font-size: 20px; line-height: 1.2; cursor: pointer; }
+#legend .shut:hover { color: var(--gold); }
+#legend:focus { outline: none; }
 @media (max-width: 1050px) {
   #detail { width: 320px; }
-  #legend { width: 380px; }
   #record { width: 340px; }
   #proposal { width: 330px; }
 }

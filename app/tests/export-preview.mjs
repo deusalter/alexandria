@@ -1,4 +1,5 @@
 // The pages of an export, for a frame: every format, nothing of the manuscript able to run, and Word read back rightly.
+/* global stage */ // of the page that is looked at
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -69,6 +70,14 @@ await check('a book in Arabic opens from the right, and each paragraph stands on
       equal([got.ar, got.en, got.dir, got.style], [true, true, 'rtl ltr', 'normal 700'], format + ': ' + JSON.stringify(got)); if (what) equal([got.half, got.gutter], what, format + ': its place in the open book');
     };
     await see('pdf', {}, ['left', true]); await see('epub', {}); await see('docx', { preset: 'essay' });
+  } finally { await browser.close(); }
+});
+await check('a web address and a word longer than the line go on in the next one in the e-book too', async () => {
+  const to = path.join(dir, 'manuscripts', 'ms-long'), long = 'https://example.org/catalog/index.php?section=manuscripts&sort=chronological&order=descending&page=12&limit=50#top', word = '1234567890'.repeat(12); fs.mkdirSync(to); fs.writeFileSync(path.join(to, '01.md'), `It stands at ${long} there.[^1]\n\n${word}\n\n- ${long}\n\n> ${long}\n\n[^1]: At ${long}.`);
+  fs.writeFileSync(path.join(to, 'manuscript.json'), JSON.stringify({ id: 'ms-long', title: 'Addresses', byline: 'Ada', kind: 'novel', chapters: [{ n: 1, title: 'One', file: '01.md' }] }));
+  const browser = await launchBrowser(); try {
+    const page = await browser.newPage(), html = (await previewExport(dir, 'ms-long', 'epub', {})).html; await page.route('**/preview', (r) => r.fulfill({ contentType: 'text/html; charset=utf-8', body: html })); await page.goto('http://preview.test/preview'); const info = await page.evaluate(() => stage.ready); await page.evaluate((n) => stage.show(n), info.starts[0].page);
+    const seen = await page.evaluate(() => [...document.querySelectorAll('#open .doc p, #open .doc li')].map((p) => [p.scrollWidth - p.clientWidth, p.textContent.slice(0, 20)])); ok(seen.length >= 4 && !seen.some(([over]) => over > 1), JSON.stringify(seen));
   } finally { await browser.close(); }
 });
 await check('an English book is set in its own face alone, its quotation marks and apostrophes too', async () => {

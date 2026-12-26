@@ -14,7 +14,8 @@ and the interface leaves it out. The code that builds it is `server/archive.mjs`
 | `w-<slug>` | book |
 | `t-<slug>-<n>` | chapter of a book |
 | `t-…:<n>`, `t-…:fn<k>` | block (from 1) and footnote of a chapter |
-| `a-<n>` | mark or note |
+| `a-<n>-<tail>` | mark or note; the tail is random, so no id comes twice (older ones are `a-<n>`) |
+| `a-hl-<hash>` | mark or note from an imported highlight; made from the highlight and its place, so it is the same on every computer |
 | `ms-<slug>`, `ms-<slug>/<nn>` | manuscript and its chapters |
 | `h-<yyyy-mm-dd>` (`-<slug>` when a day has several) | entry in Your memory |
 | `s-<n>` | an agent asked, and its answer |
@@ -62,11 +63,7 @@ A chapter is `{ id, manuscriptId, n, title, words, status, lastEdited, summary, 
 `voice` is `human` or `correspondent`. A turn is `{ who, text, at? }`; `who` is `you`, an agent or a correspondent.
 
 ### `agents[]`
-`{ id, name, handle, short, since, memory { understanding[], interpretations[], hypotheses[], research[] } }`
-- understanding `{ id, title, text, updated, revisions[{ date, note }] }`
-- interpretation `{ id, target, title, text, date, confidence }`
-- hypothesis `{ id, claim, confidence, status, created, evidence[{ ref, note, weight }], history[{ date, confidence, note }], human? { date, text } }`
-- research `{ id, question, date, summary, findings[], sources[{ title, author, year, ref? }] }`
+`{ id, name, handle, short, since }`. What they remember is not sent to the page.
 
 ### `summons[]`
 `{ id, date, surface, agent, anchor { ref, quote }, prompt, response[], followups[], residue { gloss, crossrefs[], memory[] } }`.

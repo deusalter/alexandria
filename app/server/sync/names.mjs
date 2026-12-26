@@ -25,6 +25,9 @@ const GIT_ORIG_RE = /^(.+)\.orig$/;
 // Unambiguous OneDrive hostname suffix (case-SENSITIVE so ordinary titles like Shakespeare-Macbeth,
 // Essay-winter, or Intro-Machine-Learning never match!).
 const ONEDRIVE_HOST_CONFLICT_RE = /^(.+?)-((?:DESKTOP|LAPTOP|WIN)-[A-Z0-9]{4,16})(\.[^.]+)?$/;
+// What Windows itself calls a computer. A name that somebody gave one (`Guide-LAPTOP-GAMING.md`) may be a title too,
+// so any other is ambiguous.
+const ONEDRIVE_WINDOWS_CONFLICT_RE = /^(.+?)-(DESKTOP-[A-Z0-9]{7}|LAPTOP-[A-Z0-9]{8}|WIN-[A-Z0-9]{11})(\.[^.]+)?$/;
 // The model of a Mac is also a word in titles (`Setup-iMac.md` beside `Setup.md`), so it is ambiguous.
 const ONEDRIVE_MAC_CONFLICT_RE =
   /^(.+?)-((?:MacBook(?:-?(?:Pro|Air))?|iMac(?:-?Pro)?|Mac-?(?:Mini|Studio|Pro))(?:\d{0,2})?)(\.[^.]+)?$/;
@@ -142,7 +145,11 @@ export function isStructuredArchiveDir(relPrefix) {
     top === 'discoveries' ||
     top === 'proposals' ||
     top === 'privacy' ||
-    top === 'summons'
+    top === 'summons' ||
+    top === 'errands' ||
+    top === 'mornings' ||
+    top === 'compositions' ||
+    /^scholar\/(?:sources|projects)(?:\/|$)/.test(norm)
   );
 }
 
@@ -173,12 +180,13 @@ export function originalNameOf(fileName) {
  * By default (`allowAmbiguous = false`), only UNAMBIGUOUS conflict names match (Syncthing, Dropbox,
  * Alexandria, git, strict OneDrive hostnames) so ordinary user-named notes like `Meditations 2.md`,
  * `Standup 2.md`, `Trip (2).md`, or `Plan - Copy.md` are never hidden or touched.
- * Pass `{ allowAmbiguous: true }` only for structured archive directories (`isStructuredArchiveDir`).
+ * Pass `{ allowAmbiguous: true }` only for structured archive directories (`isStructuredArchiveDir`), and `anyStem`
+ * where the app gives every name itself, so that `page 2.json` can only be a copy.
  *
  * Returns `null` for ordinary files, or:
  * `{ provider, originalName, matchedSibling, device, timestamp, detail, unambiguous }`
  */
-export function parseConflictFilename(fileName, siblingNames = null, { allowAmbiguous = false } = {}) {
+export function parseConflictFilename(fileName, siblingNames = null, { allowAmbiguous = false, anyStem = false } = {}) {
   const base = path.posix.basename(String(fileName || '').replace(/\\/g, '/'));
   if (!base || base.startsWith('.')) return null;
 
@@ -277,9 +285,9 @@ export function parseConflictFilename(fileName, siblingNames = null, { allowAmbi
   // are never mistaken for conflict copies.
   if (!siblingNames) return null;
 
-  // 5a. Strict OneDrive hostname suffix: `<stem>-DESKTOP-XXXX<ext>`; a Mac's `<stem>-MacBook-Pro<ext>`
-  // in structured archive directories only
-  m = ONEDRIVE_HOST_CONFLICT_RE.exec(base) || (allowAmbiguous ? ONEDRIVE_MAC_CONFLICT_RE.exec(base) : null);
+  // 5a. Strict OneDrive hostname suffix: `<stem>-DESKTOP-XXXXXXX<ext>`; any other computer's name, and a Mac's
+  // `<stem>-MacBook-Pro<ext>`, in structured archive directories only
+  m = ONEDRIVE_WINDOWS_CONFLICT_RE.exec(base) || (allowAmbiguous ? ONEDRIVE_HOST_CONFLICT_RE.exec(base) || ONEDRIVE_MAC_CONFLICT_RE.exec(base) : null);
   if (m) {
     const candidate = `${m[1]}${m[3] || ''}`;
     const sib = findSibling(candidate);
@@ -290,7 +298,7 @@ export function parseConflictFilename(fileName, siblingNames = null, { allowAmbi
         matchedSibling: sib,
         device: m[2],
         timestamp: null,
-        unambiguous: ONEDRIVE_HOST_CONFLICT_RE.test(base),
+        unambiguous: ONEDRIVE_WINDOWS_CONFLICT_RE.test(base),
         detail: `OneDrive conflict copy from ${m[2]}`,
       };
     }
@@ -322,7 +330,7 @@ export function parseConflictFilename(fileName, siblingNames = null, { allowAmbi
     const stem = m[1];
     const candidate = `${stem}${m[3] || ''}`;
     const sib = findSibling(candidate);
-    if (sib && canonicalPathKey(sib) !== canonicalPathKey(base) && !GENERIC_NUMBERED_STEM_RE.test(stem.trim())) {
+    if (sib && canonicalPathKey(sib) !== canonicalPathKey(base) && (anyStem || !GENERIC_NUMBERED_STEM_RE.test(stem.trim()))) {
       return {
         provider: 'onedrive',
         originalName: sib,
@@ -341,7 +349,7 @@ export function parseConflictFilename(fileName, siblingNames = null, { allowAmbi
     const stem = m[1];
     const candidate = `${stem}${m[3] || ''}`;
     const sib = findSibling(candidate);
-    if (sib && canonicalPathKey(sib) !== canonicalPathKey(base) && !GENERIC_NUMBERED_STEM_RE.test(stem.trim())) {
+    if (sib && canonicalPathKey(sib) !== canonicalPathKey(base) && (anyStem || !GENERIC_NUMBERED_STEM_RE.test(stem.trim()))) {
       return {
         provider: 'icloud',
         originalName: sib,
@@ -366,7 +374,7 @@ export function detectGitConflictMarkers(text) {
   if (typeof text !== 'string' || !text.includes('<<<<<<<') || !text.includes('>>>>>>>')) {
     return null;
   }
-  const normalized = text.replace(/\r\n/g, '\n');
+  const normalized = text.replace(/^\uFEFF(?=<{7})/, '').replace(/\r\n/g, '\n');
   const lines = normalized.split('\n');
   const oursOut = [];
   const theirsOut = [];
@@ -458,6 +466,12 @@ export function checkPortableFilename(name) {
   return issues;
 }
 
+/** The number at the front of a chapter's file, as the app writes it there, or null. More than three digits are a year or a date. */
+export function numberInName(fileName) {
+  const m = /^(\d{1,3})(?:-.*)?\.md$/i.exec(fileName);
+  return m && Number(m[1]) >= 1 ? Number(m[1]) : null;
+}
+
 /**
  * Classify an archive-relative POSIX path into a semantic domain and UI route hint.
  */
@@ -482,12 +496,11 @@ export function classifyArchiveFile(relPath) {
     if (file.toLowerCase() === 'manuscript.json') {
       return { domain: 'manuscript-meta', isAppendOnlyJsonl: false, openRoute: `#studio/${msId}` };
     }
-    const chMatch = /^(\d+)/.exec(file);
-    const chKey = chMatch ? String(parseInt(chMatch[1], 10)).padStart(2, '0') : null;
+    const n = numberInName(file);
     return {
       domain: 'manuscript',
       isAppendOnlyJsonl: false,
-      openRoute: chKey ? `#studio/${msId}/${chKey}` : `#studio/${msId}`,
+      openRoute: n === null ? `#studio/${msId}` : `#studio/${msId}/${String(n).padStart(2, '0')}`,
     };
   }
   if (top === 'memory' && parts[1] === 'notes' && parts.length >= 3) {
@@ -495,6 +508,7 @@ export function classifyArchiveFile(relPath) {
     const encoded = noteRel.split('/').map(encodeURIComponent).join('/');
     return { domain: 'note', isAppendOnlyJsonl: false, openRoute: `#human-memory/n/${encoded}` };
   }
+  if (rel === 'memory/yours/words.jsonl') return { domain: 'words', isAppendOnlyJsonl: true, openRoute: '#human-memory/words' };
   if (top === 'memory' && parts[1] === 'yours') {
     const file = parts[2] || '';
     const dateM = /^(\d{4}-\d{2}-\d{2})/.exec(file);
@@ -502,11 +516,10 @@ export function classifyArchiveFile(relPath) {
     return { domain: 'memory', isAppendOnlyJsonl: false, openRoute: fallbackId ? `#human-memory/${fallbackId}` : '#human-memory' };
   }
   if (top === 'memory' && parts[1] === 'agents' && rel.toLowerCase().endsWith('.jsonl')) {
-    const agent = parts[2] || '';
-    return { domain: 'agent-memory', isAppendOnlyJsonl: true, openRoute: agent ? `#agent-memory/${encodeURIComponent(agent)}` : '#agent-memory' };
+    return { domain: 'agent-memory', isAppendOnlyJsonl: true, openRoute: null };
   }
   if (top === 'proposals' && rel.toLowerCase().endsWith('.jsonl')) {
-    return { domain: 'proposals', isAppendOnlyJsonl: true, openRoute: '#human-memory' };
+    return { domain: 'proposals', isAppendOnlyJsonl: true, openRoute: '#proposed' };
   }
   if (top === 'privacy' && rel.toLowerCase().endsWith('.jsonl')) {
     return { domain: 'privacy-log', isAppendOnlyJsonl: true, openRoute: '#settings' };
@@ -531,83 +544,11 @@ export function classifyArchiveFile(relPath) {
   if (top === 'scholar') {
     return { domain: 'scholar', isAppendOnlyJsonl: rel.toLowerCase().endsWith('.jsonl'), openRoute: '#sources' };
   }
+  if (top === 'errands') {
+    return { domain: 'errand', isAppendOnlyJsonl: false, openRoute: '#errands' };
+  }
   if (top === 'summons') {
     return { domain: 'summon', isAppendOnlyJsonl: false, openRoute: '#human-memory' };
   }
   return { domain: 'other', isAppendOnlyJsonl: rel.toLowerCase().endsWith('.jsonl'), openRoute: null };
-}
-
-/**
- * Compute a concise, bounded line-by-line diff between two text versions for side-by-side display.
- * Returns `[{ type: 'same'|'removed'|'added', text }]`.
- */
-export function computeLineDiff(currentText, otherText, { maxLcsLines = 400 } = {}) {
-  const a = String(currentText ?? '').replace(/\r\n/g, '\n').split('\n');
-  const b = String(otherText ?? '').replace(/\r\n/g, '\n').split('\n');
-
-  if (a.length === b.length && a.every((l, i) => l === b[i])) {
-    return a.map((text) => ({ type: 'same', text }));
-  }
-
-  // Strip matching prefix and suffix so even large chapters with small edits stay tiny for LCS.
-  let start = 0;
-  while (start < a.length && start < b.length && a[start] === b[start]) start++;
-  let endA = a.length - 1;
-  let endB = b.length - 1;
-  while (endA >= start && endB >= start && a[endA] === b[endB]) {
-    endA--;
-    endB--;
-  }
-
-  const out = [];
-  for (let i = 0; i < start; i++) out.push({ type: 'same', text: a[i] });
-
-  const midA = a.slice(start, endA + 1);
-  const midB = b.slice(start, endB + 1);
-
-  if (midA.length === 0) {
-    for (const text of midB) out.push({ type: 'added', text });
-  } else if (midB.length === 0) {
-    for (const text of midA) out.push({ type: 'removed', text });
-  } else if (midA.length <= maxLcsLines && midB.length <= maxLcsLines) {
-    const m = midA.length;
-    const n = midB.length;
-    const dp = new Uint32Array((m + 1) * (n + 1));
-    const stride = n + 1;
-    for (let i = m - 1; i >= 0; i--) {
-      for (let j = n - 1; j >= 0; j--) {
-        if (midA[i] === midB[j]) {
-          dp[i * stride + j] = dp[(i + 1) * stride + (j + 1)] + 1;
-        } else {
-          const down = dp[(i + 1) * stride + j];
-          const right = dp[i * stride + (j + 1)];
-          dp[i * stride + j] = down >= right ? down : right;
-        }
-      }
-    }
-    let i = 0;
-    let j = 0;
-    while (i < m && j < n) {
-      if (midA[i] === midB[j]) {
-        out.push({ type: 'same', text: midA[i] });
-        i++;
-        j++;
-      } else if (dp[(i + 1) * stride + j] >= dp[i * stride + (j + 1)]) {
-        out.push({ type: 'removed', text: midA[i] });
-        i++;
-      } else {
-        out.push({ type: 'added', text: midB[j] });
-        j++;
-      }
-    }
-    while (i < m) out.push({ type: 'removed', text: midA[i++] });
-    while (j < n) out.push({ type: 'added', text: midB[j++] });
-  } else {
-    // Bounded fallback for very large files with massive changes: show removed then added.
-    for (const text of midA) out.push({ type: 'removed', text });
-    for (const text of midB) out.push({ type: 'added', text });
-  }
-
-  for (let i = endA + 1; i < a.length; i++) out.push({ type: 'same', text: a[i] });
-  return out;
 }

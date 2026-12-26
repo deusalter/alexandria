@@ -1,10 +1,13 @@
 /* What you can do from every place, in the order it is shown. The keys of a single place are listed at the
    foot, for Settings; the place itself answers to them (ctx.onKey). */
+import { chooseFiles } from './adding.js';
 import { openAsk } from './ask.js';
+import { emit } from './bus.js';
 import { command } from './commands.js';
 import { searchFor } from './search.js';
+import { guideHere } from './guide.js';
 import { hand } from './hand.js';
-import { graphHost } from './places/graph.js';
+import { graphHost, readLegend } from './places/graph.js';
 import { PLACES, back, behind, go, lastText } from './router.js';
 import { state } from './state.js';
 import { travel } from './mind/travel.js';
@@ -20,11 +23,16 @@ export function addEverywhere() {
     { id: 'search', name: 'Search', keys: ['/', 'G', 'Ctrl K'], group: 'Go', run: () => searchFor(true) },
     { id: 'settings', name: 'Settings', keys: ['Ctrl ,'], group: 'Go', run: () => go('#settings') },
     { id: 'export', name: 'Export', keys: ['Ctrl E'], group: 'Everywhere', when: () => state.route?.surface === 'studio' && !!piece(), run: () => go('#export/' + piece()) },
+    { id: 'only-page', name: 'Only the page', keys: ['Alt P'], group: 'Everywhere', when: () => state.route?.surface === 'studio' && !!document.querySelector('.writing-page:not(.blank-sheet) .cm-content'), run: () => emit('studio:only') },
     { id: 'sources', name: 'Sources', group: 'Everywhere', run: () => go('#sources') },
+    { id: 'add-books', name: 'Add books', group: 'Everywhere', run: chooseFiles },
     { id: 'bring-in', name: 'Bring in a draft', group: 'Everywhere', run: () => go('#bring-in') },
     { id: 'questions', name: 'Questions', group: 'Everywhere', run: () => { const id = ((state.route?.surface === 'studio' ? state.route?.arg : lastText('studio')) || '').split('/')[0]; go(/^ms-[^/]+$/.test(id) ? '#questions/' + id : '#questions'); } },
+    { id: 'errands', name: 'Errands', group: 'Everywhere', run: () => go('#errands') },
+    { id: 'proposed', name: 'Proposed notes', group: 'Everywhere', run: () => go('#proposed') },
     { id: 'days', name: 'Earlier days', group: 'Everywhere', run: () => go('#days') },
     { id: 'classics', name: 'Ten classics', group: 'Go', run: () => go('#library/classics') },
+    { id: 'guide', name: 'The guide', also: 'help', keys: ['F1'], group: 'Go', run: guideHere },
     { id: 'back', name: 'Back', keys: ['Alt ←'], group: 'Go', when: () => !!behind(), run: back },
 
     { id: 'ask', name: 'Ask an agent', keys: ['@'], group: 'Everywhere', run: () => openAsk() },
@@ -32,21 +40,25 @@ export function addEverywhere() {
     { id: 'step-back', name: 'Step back', keys: ['⌫'], group: 'Everywhere', when: () => hand.anyActive(), run: () => hand.stepBack(travel) },
     { id: 'light', name: 'Day or night', keys: ['D'], group: 'Everywhere', slow: true, when: () => currentTheme().conditions.length > 1, run: toggleLight },
     { id: 'theme', name: 'Next theme', keys: ['T'], group: 'Everywhere', slow: true, run: nextTheme },
-    { id: 'legend', name: 'The graph’s legend', group: 'Everywhere', when: () => graphHost.shown && !!(graphHost.spec() || {}).embed, run: () => graphHost.post({ type: 'graph.control', op: 'legend' }) },
+    { id: 'pictures', name: 'Pictures of your graph', group: 'Everywhere', run: () => go('#graph/pictures') },
+    { id: 'graph-days', name: 'Your graph, day by day', group: 'Everywhere', run: () => go('#graph/days') },
+    { id: 'legend', name: 'The graph’s legend', group: 'Everywhere', when: () => graphHost.shown && !!(graphHost.spec() || {}).embed, run: () => readLegend() },
     { id: 'keys', name: 'Keys', keys: ['?'], group: 'Everywhere', run: () => go('#settings/keys') },
   ];
   all.forEach(command);
 }
 
 /** Held down, not pressed: the page as it was before any agent touched it. */
-export const HELD = { key: 'U', name: 'Without the agents' };
+export const HELD = { key: 'U', name: 'Without the agents’ changes' };
 
 export const PLACE_KEYS = {
   library: [['← → ↑ ↓', 'Choose a book'], ['Page ↑ ↓', 'Letter or year'], ['Enter', 'Open it'], ['E', 'Details']],
-  reader: [['C', 'Contents'], ['F', 'Search'], ['[ ]', 'Chapter'], ['Space', 'Page'], ['M', 'Mark'], ['N', 'Note'], ['A', 'Ask about the words'], ['B', 'Bookmark'], ['L', 'Listen'], ['O', 'The printed page of a PDF'], ['Y', 'Type']],
-  studio: [['Alt C', 'Contents'], ['Alt Page ↑ ↓', 'Chapter'], ['Ctrl Enter', 'New chapter here'], ['Ctrl F', 'Find'], ['Ctrl H', 'Replace'], ['Ctrl Alt M', 'Note to yourself'], ['Ctrl Alt F', 'Footnote'], ['Ctrl Alt P', 'Picture'], ['@', 'Cite'], ['Alt S', 'Sources'], ['Alt V', 'Versions'], ['Alt G', 'Edits'], ['Alt N', 'Next suggestion'], ['Alt T', 'Take it'], ['Alt L', 'Leave it'], ['Alt Shift T', 'Take all of its kind'], ['Alt W', 'What came beside it'], ['Alt B', 'A book beside it'], ['Alt R', 'Listen'], ['Alt Enter', 'Where a quotation is from'], ['Alt Y', 'Type']],
-  'human-memory': [['F', 'Find'], ['N', 'New note'], ['[ ]', 'Note']],
-  'agent-memory': [['[ ]', 'Agent'], ['← →', 'Claim'], ['K', 'That is right'], ['C', 'Not so'], ['X', 'Forget it']],
+  reader: [['C', 'Contents'], ['F', 'Search'], ['[ ]', 'Chapter'], ['Space ← →', 'Page'], ['J K', 'Sentence'], ['Shift J K', 'One more sentence with it'], ['M', 'Mark'], ['N', 'Note'], ['A', 'Ask about the words'], ['W', 'Look up a word'], ['B', 'Bookmark'], ['L', 'Listen'], ['Z', 'A picture, larger'], ['O', 'The printed page of a PDF'], ['Y', 'Type']],
+  studio: [['Alt C', 'Contents'], ['Alt O', 'People'], ['Alt Page ↑ ↓', 'Chapter'], ['Alt ↑ ↓', 'Move the paragraph'], ['Ctrl Enter', 'New chapter here'], ['Ctrl F', 'Find'], ['Ctrl H', 'Replace'], ['Alt Delete', 'Keep one place as it is'], ['Ctrl Alt M', 'Note to yourself'], ['Ctrl Alt F', 'Footnote'], ['Ctrl Alt P', 'Picture'], ['Alt Z', 'A picture, larger'], ['@', 'Cite'], ['Alt S', 'Sources'], ['Alt V', 'Versions'], ['Alt J', 'Days'], ['Alt G', 'Edits'], ['Alt K', 'Ask for work'], ['Alt N', 'Next suggestion'], ['Alt T', 'Take it'], ['Alt L', 'Leave it'], ['Alt Shift T', 'Take all of its kind'], ['Alt W', 'What came beside it'], ['Alt B', 'A book beside it'], ['Alt R', 'Listen'], ['Alt Enter', 'Where a quotation is from'], ['Alt Y', 'Type']],
+  'human-memory': [['F', 'Find'], ['N', 'New note'], ['[ ]', 'Note'], ['Alt ↑ ↓', 'Move a section'], ['F2', 'The signs of a table']],
   discovery: [['[ ]', 'Discovery'], ['K', 'Keep'], ['C', 'Contest'], ['X', 'Dismiss']],
-  graph: [['/', 'Find'], ['F', 'The whole window'], ['Shift D', 'Ornament'], ['Esc', 'Let go']],
+  errands: [['[ ]', 'Claim'], ['← →', 'Passage'], ['K', 'Take it'], ['X', 'Leave it']],
+  proposed: [['[ ]', 'Note'], ['K', 'Take it'], ['X', 'Leave it']],
+  two: [['[ ]', 'Point'], ['← →', 'Passage'], ['K', 'Take it'], ['X', 'Leave it']],
+  graph: [['/', 'Find'], ['P', 'Pictures'], ['Y', 'Days'], ['Space', 'Play the days'], ['F', 'The whole window'], ['L', 'What the marks mean'], ['Shift D', 'Without ornament']],
 };

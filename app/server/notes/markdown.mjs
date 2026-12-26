@@ -9,6 +9,9 @@
  *   callouts, footnotes, tables, comments, custom plugin blocks, and trailing bytes.
  */
 
+import { itemsOf, wholeLists } from '../../ui/js/mind/html.js';
+import { wordCount } from '../fs-atomic.mjs';
+
 const KNOWN_CODE_LANGS = new Set([
   '', 'text', 'txt', 'plain', 'markdown', 'md',
   'js', 'javascript', 'mjs', 'cjs', 'ts', 'typescript', 'jsx', 'tsx',
@@ -63,7 +66,7 @@ function lineSlice(text, lineOffsets, lineNum) {
   return text.slice(start, end).replace(/\r?\n$/, '');
 }
 
-const isStandaloneBlockId = (s) => /^(?:(?:>[ \t]*)*(?:(?:[-*+]|\d+[.)])[ \t]+)?)?\^[A-Za-z0-9-]+$/.test(s);
+const isStandaloneBlockId = (s) => /^(?:(?:>[ \t]*)*(?:(?:[-*+]|\d+[.)])[ \t]+(?:\[[^\]]\][ \t]+)?)?)?\^[A-Za-z0-9-]+$/.test(s);
 function stripTrailingBlockId(s) {
   let i = s.length - 1;
   while (i >= 0) {
@@ -85,6 +88,9 @@ function stripTrailingBlockId(s) {
 export function extractOpening(content, bodyOffset = 0, maxChars = 140) {
   const text = String(content || '').slice(bodyOffset);
   const lines = text.split(/\r?\n/);
+  // What says nothing by itself: a row of a table, a task still empty, a picture alone on its line, the text of a footnote.
+  const wordless = (s) => /^\|/.test(s) || /^(?:[-*+]|\d+[.)])(?:[ \t]+\[[^\]]\])?$/.test(s) || /^(?:!\[\[[^\]]*\.(?:png|jpe?g|gif|webp|avif|svg|bmp)(?:\|[^\]]*)?\]\]\s*|!\[[^\]]*\]\([^)]*\)\s*)+$/i.test(s) || /^\[\^[^\]\s]+\]:/.test(s);
+  const uncommented = (s) => (s.includes('`') ? s : s.replace(/ ?%%.*?%%/g, ''));
   let inFence = false;
   let fenceChar = '';
   let fenceLen = 0;
@@ -117,7 +123,24 @@ export function extractOpening(content, bodyOffset = 0, maxChars = 140) {
       continue;
     }
     if (isStandaloneBlockId(trimmed)) continue;
-    const first = stripTrailingBlockId(trimmed);
+    if (/^\[\^[^\]\s]+\]:/.test(trimmed)) {
+      // the text of a footnote goes on in the lines below it, and in those set in after an empty one
+      while (i + 1 < lines.length && (lines[i + 1].trim() ? !/^#{1,6}[ \t]|^(?:`{3}|~{3})|^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/.test(lines[i + 1]) : /^(?: {4}|\t)[ \t]*\S/.test(lines[i + 2] || ''))) i++;
+      continue;
+    }
+    if (wordless(trimmed)) continue;
+    if (/^(?:>[ \t]*)+(?:\[![\w-]+\][+-]?)?$/.test(trimmed)) continue; // a quotation, or a box, that has not begun to say anything
+    // A comment is not read on the page: %% … %%, on one line or over several.
+    if (trimmed.startsWith('%%')) {
+      const ends = trimmed.indexOf('%%', 2);
+      const last = ends < 0 ? lines.findIndex((l, k) => k > i && l.includes('%%')) : i;
+      if (last >= 0) {
+        lines[last] = last === i ? trimmed.slice(ends + 2) : lines[last].slice(lines[last].indexOf('%%') + 2); // what stands after it is read
+        i = last - 1;
+        continue;
+      }
+    }
+    const first = uncommented(stripTrailingBlockId(trimmed));
     if (!first) continue;
 
     const collected = [first];
@@ -127,13 +150,13 @@ export function extractOpening(content, bodyOffset = 0, maxChars = 140) {
       if (!nextRaw) break;
       if (/^#{1,6}(?:[ \t]+|$)/.test(nextRaw)) break;
       if (/^(`{3,}|~{3,})/.test(nextRaw)) break;
-      if (isStandaloneBlockId(nextRaw)) break;
-      const next = stripTrailingBlockId(nextRaw);
+      if (isStandaloneBlockId(nextRaw) || wordless(nextRaw)) break;
+      const next = uncommented(stripTrailingBlockId(nextRaw));
       if (!next) break;
       collected.push(next);
       totalLen += 1 + next.length;
     }
-    const joined = collected.join(' ');
+    const joined = collected.join('\n'); // a dash that begins a line is a mark, one between two words is theirs
     return joined.length <= maxChars ? joined : joined.slice(0, maxChars);
   }
   return '';
@@ -205,104 +228,24 @@ function parseYamlScalar(raw) {
       : inner.replace(/''/g, "'");
   }
   if (v.startsWith('[') && v.endsWith(']')) {
-    const inner = v.slice(1, -1).trim();
-    if (!inner) return [];
-    const items = [];
-    let cur = '';
-    let quote = null;
-    for (let i = 0; i < inner.length; i++) {
-      const ch = inner[i];
-      if (quote) {
-        if (ch === '\\' && quote === '"' && i + 1 < inner.length) {
-          cur += ch + inner[++i];
-        } else if (quote === "'" && ch === "'" && inner[i + 1] === "'") {
-          cur += ch + inner[++i]; // two of them are one apostrophe
-        } else if (ch === quote) {
-          cur += ch;
-          quote = null;
-        } else {
-          cur += ch;
-        }
-      } else if ((ch === '"' || ch === "'") && /(^|[{:,])\s*$/.test(cur)) {
-        quote = ch; // one inside an item is an apostrophe
-        cur += ch;
-      } else if (ch === ',') {
-        const parsed = parseYamlScalar(cur);
-        if (parsed !== null && parsed !== '') items.push(parsed);
-        cur = '';
-      } else {
-        cur += ch;
-      }
-    }
-    const last = parseYamlScalar(cur);
-    if (last !== null && last !== '') items.push(last);
-    return items;
+    return itemsOf(v.slice(1, -1)).map(parseYamlScalar).filter(item => item !== null && item !== '');
   }
   return v;
 }
 
-/** A list in brackets that goes on over several lines, brought onto one. (The page reads it the same way: ui/js/mind/markdown.js) */
-function wholeLists(lines) {
-  // How many brackets are open, which quote, and whether an item starts, after a piece of the list.
-  const read = (s, [depth, quote, starts]) => {
-    for (let i = 0; i < s.length; i++) {
-      const c = s[i];
-      if (quote) {
-        if (quote === '"' && c === '\\') i++;
-        else if (c === quote) quote = null;
-        continue;
-      }
-      if (/\s/.test(c)) continue;
-      if (starts && (c === '"' || c === "'")) quote = c; // one inside an item is an apostrophe
-      else if (c === '[') depth++;
-      else if (c === ']') depth--;
-      starts = '[,{:'.includes(c);
-    }
-    return [depth, quote, starts];
-  };
-  const bare = s => s.replace(/\s#\s[^'"]*$/, ''); // without a remark at its end
-  const deep = s => s.length - s.trimStart().length;
-  const out = [];
-  let prose = -1; // how far in the property stands whose lines are prose
-  for (let i = 0; i < lines.length; i++) {
-    let line = lines[i];
-    if (prose >= 0 && (!line.trim() || deep(line) > prose)) {
-      out.push(line);
-      continue;
-    }
-    prose = /:[ \t]*[|>][+-]?\d*[ \t]*$/.test(line) ? deep(line) : -1;
-    if (/^\s*[^\s:#-][^:]*:[ \t]*\[/.test(line)) {
-      const first = bare(line);
-      let z = i,
-        at = read(first.slice(first.indexOf('[', first.indexOf(':'))), [0, null, false]);
-      const pieces = [first],
-        next = s => deep(s) <= deep(line) && /^\s*[^\s#[\]'",:][^[\]",:]*:([ \t]|$)/.test(s);
-      // As far as the next property, and never so far that a list that has no end costs time.
-      while (at[0] > 0 && z - i < 1000 && z + 1 < lines.length && (at[1] || !next(lines[z + 1]))) {
-        const more = lines[++z].trim();
-        if (!more || more.startsWith('# ')) continue;
-        pieces.push(bare(more));
-        at = read(pieces.at(-1), at);
-      }
-      if (at[0] <= 0 && z > i) (line = pieces.join(' ')), (i = z); // one that never ends is read as it stands
-    }
-    out.push(line);
-  }
-  return out;
-}
+// Some old programs end a line with \r alone, and the page shows a line there. Read as \n it keeps every place in the text.
+const asLines = (text) => (/\r(?!\n)/.test(text) ? text.replace(/\r(?!\n)/g, '\n') : text);
 
 /**
  * Parse YAML front matter without ever mutating the original text.
  */
 export function parseFrontMatter(text) {
-  const src = String(text || '');
+  const src = asLines(String(text || ''));
   // Allow optional UTF-8 BOM at offset 0.
   const bomOffset = src.startsWith('\uFEFF') ? 1 : 0;
   const sub = bomOffset ? src.slice(1) : src;
-  const match = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(sub);
-  if (!match) {
-    // Also handle empty front matter `---\n---`
-    const emptyMatch = /^---[ \t]*\r?\n---[ \t]*(?:\r?\n|$)/.exec(sub);
+  // Nothing between its lines (`---\n---`): asked first, or it would go on to the next line across the page.
+  const emptyMatch = /^---[ \t]*\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(sub);
     if (emptyMatch) {
       return {
         hasFrontMatter: true,
@@ -313,6 +256,8 @@ export function parseFrontMatter(text) {
         bodyOffset: bomOffset + emptyMatch[0].length,
       };
     }
+  const match = /^---[ \t]*\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(sub);
+  if (!match) {
     return {
       hasFrontMatter: false,
       raw: '',
@@ -328,6 +273,7 @@ export function parseFrontMatter(text) {
   let currentListKey = null;
   let nestedKey = null;
   let nestedAt = 0;
+  let hangs = null; // how far in an item stands that has a list of its own
   let currentBlockKey = null;
   let currentBlockLines = [];
   let blockIndent = 0;
@@ -360,9 +306,12 @@ export function parseFrontMatter(text) {
     const trimmed = line.trim();
     if (!trimmed || trimmed.startsWith('#')) continue;
 
-    const listMatch = /^\s*-\s+(.*)$/.exec(line);
+    const listMatch = /^(\s*)-\s+(.*)$/.exec(line);
     if (listMatch && currentListKey) {
-      const val = parseYamlScalar(listMatch[1]);
+      const deep = listMatch[1].length;
+      if (hangs !== null && deep > hangs) continue; // it is that item's, not one of this list
+      hangs = /:$/.test(listMatch[2].trim()) ? deep : null;
+      const val = parseYamlScalar(listMatch[2]);
       const held = data[currentListKey];
       if (held && !Array.isArray(held) && nestedKey) {
         // A list inside a property inside this one
@@ -375,10 +324,11 @@ export function parseFrontMatter(text) {
       continue;
     }
 
-    const kvMatch = /^([A-Za-z0-9_.-]+)\s*:\s*(.*)$/.exec(line);
+    const kvMatch = /^([A-Za-z0-9_.-]+)\s*:\s*(.*)$/.exec(line) || /^([^\s:#"'[\]{},&*!|>%@`-][^:]*?|"[^"]+"|'[^']+')\s*:(?:\s+(.*))?$/.exec(line); // a name can have spaces and any letters
     if (kvMatch) {
-      const key = kvMatch[1];
-      const rest = kvMatch[2].trim();
+      hangs = null;
+      const key = kvMatch[1].replace(/^(["'])(.*)\1$/, '$2');
+      const rest = (kvMatch[2] || '').trim();
       if (rest === '' || rest === '|' || rest === '>' || rest === '|-' || rest === '>-') {
         if (rest === '') {
           data[key] = [];
@@ -391,7 +341,8 @@ export function parseFrontMatter(text) {
           blockIndent = 0;
         }
       } else {
-        data[key] = parseYamlScalar(rest);
+        const value = parseYamlScalar(rest);
+        data[key] = key === 'title' && /^(?:number|boolean)$/.test(typeof value) ? rest : value; // a note called 1984, or True
         currentListKey = null;
       }
     } else if (/^\s+/.test(line) && currentListKey && typeof data[currentListKey] === 'object') {
@@ -404,6 +355,7 @@ export function parseFrontMatter(text) {
         const deep = line.length - line.trimStart().length;
         if (subKv && !(Array.isArray(data[currentListKey][nestedKey]) && deep > nestedAt)) { // not what goes on under an item of its list
           nestedAt = deep;
+          hangs = null;
           data[currentListKey][subKv[1]] = parseYamlScalar(subKv[2]);
           nestedKey = subKv[2].trim() ? null : subKv[1];
         }
@@ -1201,8 +1153,25 @@ export function parseWikiInner(inner) {
 /**
  * Parse a Markdown file completely without altering any bytes.
  */
-export function parseMarkdown(content, { fallbackTitle = 'Untitled' } = {}) {
-  const text = String(content || '');
+/** The stretches of a note no link stands in or may be made in: front matter, code and comments. */
+export function unlinkable(said) {
+  const content = asLines(said);
+  return scanProtectedRanges(content, parseFrontMatter(content).bodyOffset, buildLineOffsets(content)).protectedRanges;
+}
+
+/**
+ * What a note is called, on its page and everywhere else: the `title` in its front matter, else the name of its file
+ * (without the ending, also that of a drawing), whatever its first heading says. Only a name nobody gave (Untitled, a row of digits) stands back
+ * behind that heading. `otherwise` is said of one that has neither.
+ */
+export function nameOfNote(title, file, heading, otherwise = file) {
+  const fileName = typeof file === 'string' ? file.replace(/\.excalidraw$/i, '') : file;
+  const given = fileName && !/^(?:Untitled(?: \d+)?|\d{8,14})$/i.test(fileName);
+  return (typeof title === 'string' && title.trim()) || (given && fileName) || heading || otherwise || '';
+}
+
+export function parseMarkdown(content, { fallbackTitle = 'Untitled', fileName = '' } = {}) {
+  const text = asLines(String(content || ''));
   const lineOffsets = buildLineOffsets(text);
   const frontMatter = parseFrontMatter(text);
   const fm = frontMatter.data;
@@ -1762,15 +1731,10 @@ export function parseMarkdown(content, { fallbackTitle = 'Untitled' } = {}) {
     });
   }
 
-  // Title resolution: front matter `title`, else first H1 heading, else filename stem
-  const firstH1 = headings.find((h) => h.level === 1);
-  const title =
-    (typeof fm.title === 'string' && fm.title.trim()) ||
-    (firstH1 && firstH1.text) ||
-    fallbackTitle;
+  const title = nameOfNote(fm.title, fileName, headings.find((h) => h.level === 1)?.text, fallbackTitle);
 
   const bodyText = text.slice(frontMatter.bodyOffset);
-  const words = (bodyText.match(/\S+/g) || []).length;
+  const words = wordCount(bodyText);
   const opening = extractOpening(text, frontMatter.bodyOffset, 140);
 
   const pluginBlocks = codeBlocks
@@ -1786,6 +1750,7 @@ export function parseMarkdown(content, { fallbackTitle = 'Untitled' } = {}) {
       data: fm,
       startOffset: frontMatter.startOffset,
       endOffset: frontMatter.endOffset,
+      bodyOffset: frontMatter.bodyOffset,
     },
     aliases,
     tags: [...tagMap.values()],
@@ -1819,12 +1784,33 @@ export function parseMarkdown(content, { fallbackTitle = 'Untitled' } = {}) {
   };
 }
 
+const decoded = (url) => {
+  try {
+    return decodeURIComponent(url);
+  } catch {
+    return url;
+  }
+};
+/** An address in a Markdown link that leads to `target`, written the way the one before it was: folders that stay keep
+ *  their letters, and signs are written as %20 only where they were or have to be. */
+function addressLike(was, target, angled) {
+  const every = (seg) => encodeURIComponent(seg).replace(/\(/g, '%28').replace(/\)/g, '%29'),
+    few = (seg) => seg.replace(angled ? /[%<>]/g : /[\s%()<>#?[\]\\"`]/g, (c) => encodeURIComponent(c).replace('(', '%28').replace(')', '%29')),
+    all = !angled && /%(?!2[023589]|3[CEF]|5[BCD]|60)[\dA-F]{2}/i.test(was), // more signs than had to be
+    kept = new Map(was.split('/').map((seg) => [decoded(seg), seg])),
+    write = (each) => target.split('/').map(each).join('/');
+  if (angled && !/[<>]/.test(target) && decoded(target) === target) return target;
+  const like = write((seg) => kept.get(seg) ?? (all ? every : few)(seg));
+  return decoded(like) === target ? like : write(angled ? few : every);
+}
+
 /**
  * Surgically rewrite link targets inside a Markdown document without altering
  * any surrounding bytes, front matter, code blocks, line endings, or unknown syntax.
  *
  * `rewriter(link)` returns `null | undefined` to leave unchanged, or
  * `{ target: string }` to replace ONLY the link's target path portion.
+ * `edits` says what went where: [{ start, end, replacement }], the last first.
  */
 export function rewriteLinksInMarkdown(content, rewriter) {
   const text = String(content || '');
@@ -1855,27 +1841,19 @@ export function rewriteLinksInMarkdown(content, rewriter) {
         replacement: leadWs + nextTarget + trailWs,
       });
     } else if (link.kind === 'markdown' || link.kind === 'md-embed' || link.kind === 'md-refdef') {
-      // Encode spaces, parens, and special chars if not wrapped in `<...>`
-      let encodedPath = result.target;
-      if (!link.angled) {
-        encodedPath = result.target
-          .split('/')
-          .map((seg) => encodeURIComponent(seg).replace(/\(/g, '%28').replace(/\)/g, '%29'))
-          .join('/');
-      }
       const origUrl = text.slice(link.targetStart, link.targetEnd);
       const hashIdx = origUrl.indexOf('#');
       const suffix = hashIdx === -1 ? '' : origUrl.slice(hashIdx);
       edits.push({
         start: link.targetStart,
         end: link.targetEnd,
-        replacement: encodedPath + suffix,
+        replacement: addressLike(hashIdx === -1 ? origUrl : origUrl.slice(0, hashIdx), result.target, link.angled) + suffix,
       });
     }
   }
 
   if (edits.length === 0) {
-    return { content: text, changes: 0 };
+    return { content: text, changes: 0, edits };
   }
 
   // Apply edits in descending offset order so earlier offsets stay valid
@@ -1884,5 +1862,5 @@ export function rewriteLinksInMarkdown(content, rewriter) {
   for (const edit of edits) {
     out = out.slice(0, edit.start) + edit.replacement + out.slice(edit.end);
   }
-  return { content: out, changes: edits.length };
+  return { content: out, changes: edits.length, edits };
 }

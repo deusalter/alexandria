@@ -43,6 +43,9 @@ export function printOf(draft, text) {
   return { draft, words, negations: (text.match(NEGATION_RE) || []).length };
 }
 
+/** All its words, each as it stands: one more or one less ("hardly", "less", "helpless") is another print. */
+export const wordForWord = (draft, text) => crypto.createHash('sha256').update(`${draft}\n${wordsOf(text).join(' ')}`).digest('hex').slice(0, 16);
+
 /** A little more or a little less is the same paragraph. A word put in another's place can turn it round. */
 function sameSubstance(a, b) {
   if (a.draft !== b.draft || a.negations !== b.negations) return false;

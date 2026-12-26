@@ -6,8 +6,10 @@ import { loadArchive, withArchiveIndex } from './archive.mjs';
 import { loadAllDiscoveries } from './connections/store.mjs';
 import { todayIso, wordCount } from './fs-atomic.mjs';
 import { buildClientGraphSource } from './graph-real.mjs';
+import { lastArchiveEvent } from './events.mjs';
 import { getCachedGraph, loadGraphLinkedNotes, loadGraphNodeTexts } from './graph-cache.mjs';
 import { VERSION } from './version.mjs';
+import { WORDS } from './sync/removed.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const RUNTIME_PATH = path.resolve(HERE, 'client-runtime.js');
@@ -144,8 +146,7 @@ function resolveDefaults(archive) {
   };
 }
 
-function buildAgents(agentMemory, since) {
-  const emptyMem = () => ({ understanding: [], interpretations: [], hypotheses: [], research: [] });
+function buildAgents(since) {
   return [
     {
       id: 'claude',
@@ -153,7 +154,6 @@ function buildAgents(agentMemory, since) {
       handle: '@claude',
       short: 'Claude',
       since,
-      memory: (agentMemory && agentMemory.claude) || emptyMem(),
     },
     {
       id: 'codex',
@@ -161,7 +161,6 @@ function buildAgents(agentMemory, since) {
       handle: '@codex',
       short: 'Codex',
       since,
-      memory: (agentMemory && agentMemory.codex) || emptyMem(),
     },
     {
       id: 'antigravity',
@@ -169,7 +168,6 @@ function buildAgents(agentMemory, since) {
       handle: '@antigravity',
       short: 'Antigravity',
       since,
-      memory: (agentMemory && agentMemory.antigravity) || emptyMem(),
     },
   ];
 }
@@ -180,15 +178,16 @@ function buildAgents(agentMemory, since) {
 export async function buildCorpusData(archiveDir, opts = {}) {
   const includeBlocks = opts.includeBlocks !== false;
   const includeTexts = opts.includeTexts !== undefined ? Boolean(opts.includeTexts) : includeBlocks;
+  const heard = lastArchiveEvent(archiveDir); // asked before anything is read: a change made meanwhile is told of again
   const archive = await loadArchive(archiveDir, { includeBlocks, includeTexts });
-  const { works, texts, annotations, manuscripts, memories, agentMemory, summons } = archive;
+  const { works, texts, annotations, manuscripts, memories, summons } = archive;
 
   const today = todayIso();
   const discoveries = await loadAllDiscoveries(archiveDir);
   const earliest = collectEarliestDate({ ...archive, discoveries }, today);
-  const defaults = resolveDefaults(archive);
+  const defaults = resolveDefaults(archive), words = await fs.promises.stat(path.join(archiveDir, WORDS)).then((s) => s.size > 0, () => false); // their page is offered to nobody who has none
   const motifs = [];
-  const agents = buildAgents(agentMemory, earliest);
+  const agents = buildAgents(earliest);
 
   const allChapters = manuscripts.flatMap((ms) => ms.chapters || []);
   const totalTexts = typeof archive.totalTextCount === 'number' ? archive.totalTextCount : texts.length;
@@ -228,13 +227,6 @@ export async function buildCorpusData(archiveDir, opts = {}) {
     memoriesByKind: countBy(memories, (h) => h.kind),
     memoryWords: sum(memories, (h) => h.words || 0),
     agents: agents.length,
-    agentMemory: Object.fromEntries(agents.map((a) => [a.id, {
-      understanding: a.memory.understanding.length,
-      interpretations: a.memory.interpretations.length,
-      hypotheses: a.memory.hypotheses.length,
-      research: a.memory.research.length,
-    }])),
-    hypotheses: sum(agents, (a) => a.memory.hypotheses.length),
     summons: summons.length,
     summonsByAgent: countBy(summons, (s) => s.agent),
     discoveries: discoveries.length,
@@ -248,10 +240,12 @@ export async function buildCorpusData(archiveDir, opts = {}) {
       name: 'Alexandria',
       version: VERSION,
       live: true,
+      ...(heard ? { heard } : {}),
       textOnDemand: !includeBlocks,
       chaptersOnDemand: !includeTexts,
       graphOnDemand: !includeBlocks,
       ...(archive.indexing && archive.indexing.active ? { indexing: archive.indexing } : {}),
+      ...(words ? { words } : {}),
       today,
       earliest,
       alexandriaSince: earliest,
