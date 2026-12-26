@@ -240,7 +240,8 @@ try {
     for (const secret of ['w-letters', 't-letters-1:1']) {
       await setExclusion(at.dir, secret, true, { label: 'Letters' });
       seen.length = 0;
-      assert.equal((await ask(about)).status, 403, 'quoted');
+      const refused = await ask(about);
+      assert.deepEqual([refused.status, refused.body.private], [403, secret], 'quoted, and what to open');
       assert.ok(await plan(about), 'The plan has to say so');
       assert.equal((await ask({ prompt: `Is this true: "${WIND}"` })).status, 403, 'in the question');
       assert.equal((await ask({ prompt: `Is this true: ${WIND.replace('harbour', 'har\u00adbour').replace('night', 'ni\u00adght')}` })).status, 403, 'copied from the page');
