@@ -22,7 +22,7 @@ import { readRules, withRules } from '../sync/rules.mjs';
 import { filesFor, filesOfRule, heldByOthers, idsTaken, learnFiles, ruleOfTwin, rulesOfOthers, withIdOfFile } from './entry-rules.mjs';
 import { formerRefs } from '../notes/moved-outside.mjs';
 import { withoutHidden } from '../notes/privacy.mjs';
-import { closedToo, openWith, sayingOf, withShown } from '../manuscripts/chapter-names.mjs';
+import { beside as closedBeside, closedToo, openWith, sayingOf, withShown } from '../manuscripts/chapter-names.mjs';
 import { chaptersOfTwo, isChapterRef, isOpenedAs } from '../manuscripts/shared-numbers.mjs';
 import { findRenamed, readPrints, rememberPrints, withDoubted, withRenamed } from './entry-prints.mjs';
 
@@ -438,6 +438,7 @@ async function rulesBesideChapter(archiveDir, current, ref, marking) {
   const others = (rules) => rules.filter((x) => x.ref !== ref);
   const items = others(current.items);
   const its = chapters.get(ref);
+  if (!marking && !/[:#]/.test(ref)) items.push(...closedBeside(current, ref));
   if (!marking && items.length < current.items.length) {
     for (const [id, chapter] of chapters) {
       const said = items.some((x) => x.ref === id) || current.allow.some((x) => x.ref === id && isOpenedAs(x, chapter));

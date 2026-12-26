@@ -8,7 +8,7 @@
 // anywhere, is closed until you open it.
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
-import { safeResolve } from '../fs-atomic.mjs';
+import { safeResolve, todayIso } from '../fs-atomic.mjs';
 import { hashOf } from '../given-ids.mjs';
 import { discoverUnlistedChapters, fileNameKey, formatChapterKey, hashBytes, numberInName } from './paths.mjs';
 import { isChapterRef, listsOf } from './shared-numbers.mjs';
@@ -137,6 +137,13 @@ export function closedToo(rules, ref) {
 export const allClosedToo = (rules) => {
   const said = new Set(rules.items.map((x) => x.ref)), refs = [...(rules.shown?.values() || [])].flatMap((d) => d.rows.map((r) => r.ref));
   return [...new Set(refs)].filter((ref) => !said.has(ref)).map((ref) => closedToo(rules, ref)).filter(Boolean);
+};
+
+/** Before you open the chapter `ref`: a rule for each other one of its draft that is closed only beside a closed one. They stay so when that was the last. */
+export const beside = (rules, ref) => {
+  const draft = draftIn(rules, ref), at = ref.split(/[:#]/)[0], shut = rules.items.filter(isOfDraft(partsOf(ref)[1])).map(nameInRule);
+  return (draft?.rows || []).filter((r) => r.ref !== at && !draft.known(r.names) && !r.names.some((x) => shut.includes(x)))
+    .map((r) => ({ ref: r.ref, kind: 'chapter', label: r.title || r.ref, added: todayIso(), ...(r.names[0] === partsOf(r.ref)[2] ? {} : { own: r.names[0] }) }));
 };
 
 const without = (list, names) => list.filter((x) => !names.includes(x));

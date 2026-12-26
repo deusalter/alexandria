@@ -2024,9 +2024,9 @@ export async function importObsidianVault(
       // A chapter that you put into a folder that agents may not read comes from there as a new one. What came of it here
       // before, also when it was divided since, is closed with it.
       if (grp.allowAgents && grp.closed.size > 0) {
-        const there = new Set(readChapters.map((ch) => ch.relPath)), nameIn = (rel) => path.posix.basename(rel).toLowerCase();
-        const left = Object.entries(vaultEntry.files).filter(([rel, r]) => r?.manuscriptId === msId && !there.has(rel));
-        const moved = readChapters.filter((ch) => grp.closed.has(ch.file) && left.some(([rel, r]) => r.sourceSha256 === ch.srcHash || nameIn(rel) === nameIn(ch.relPath)));
+        const there = new Map(readChapters.map((ch) => [ch.relPath, ch.srcHash])), nameIn = (rel) => path.posix.basename(rel).toLowerCase();
+        const left = Object.entries(vaultEntry.files).filter(([rel, r]) => r?.manuscriptId === msId && there.get(rel) !== r.sourceSha256);
+        const moved = readChapters.filter((ch) => grp.closed.has(ch.file) && left.some(([rel, r]) => r.sourceSha256 === ch.srcHash || (!there.has(rel) && nameIn(rel) === nameIn(ch.relPath))));
         const isOfThem = sharesWith(moved.map((ch) => ch.buf.toString('utf8')));
         if (moved.length) for (const c of chapterMetaEntries) if (isOfThem(await fsp.readFile(safeResolve(msDir, c.file), 'utf8').catch(() => ''))) toClose.add(c);
       }

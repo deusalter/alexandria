@@ -340,6 +340,16 @@ try {
     assert.deepEqual([await a.read(), await a.may()], [[], { Public: 'closed' }]);
   });
 
+  await check('the last chapter with a rule of its own is opened, and the others stay as they are', async () => {
+    const a = await begin('last', ['Novel/01 One.md', 'Novel/02 Two.md'], [{ path: 'Novel', action: 'manuscript', allowAgents: true }]);
+    await setExclusion(a.own, `${ID}/01`, true);
+    await fsp.writeFile(path.join(path.dirname(a.file), '05-beside.md'), 'Kept words.\n');
+    await none(a, 'it lies there');
+    await setExclusion(a.own, `${ID}/01`, false);
+    await none(a, 'and still');
+    assert.deepEqual(await a.may(), { One: 'open', Two: 'open' });
+  });
+
   await check('a chapter that goes into the other folder in the vault', async () => {
     const a = await begin('other folder', ['Novel/01 One.md', ...TWO]);
     await a.rename('Novel/02 Public.md', 'Novel/Secret/02 Public.md');

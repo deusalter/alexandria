@@ -34,6 +34,7 @@ async function row(seed) {
   await fsp.mkdir(own);
   await fsp.mkdir(path.join(vault, 'Novel', 'Secret'), { recursive: true });
   const mcp = createMcpDispatcher({ archiveDir: own, agent: 'claude' }), hidden = new Set(), days = [], versions = [], gone = [], opened = new Set(); // by you, whatever the vault says
+  const everIn = new Map(); // the name of a chapter -> the marks it ever had: one that you open is open with its earlier words
   let count = 0;
   const at = (f) => path.join(vault, ...f.split('/'));
   const words = (isPrivate, long = '') => { const mark = `mark${seed}x${++count}x`; if (isPrivate) hidden.add(mark); return `The lantern of ${mark} was lit again that night.\n\n${long}`; };
@@ -146,7 +147,8 @@ async function row(seed) {
       const { c } = await one();
       await keepNumbersFor(own, c.id);
       await setExclusion(own, c.id, false);
-      for (const m of marksIn((await draft()).texts[nn(c)].text)) { hidden.delete(m); opened.add(m); }
+      const d = await draft(), its = d.manuscript.chapters.find((x) => x.n === c.n);
+      for (const m of [...marksIn(d.texts[nn(c)].text), ...(everIn.get(its?.own) || [])]) { hidden.delete(m); opened.add(m); }
       return c.id;
     },
     async 'a version back, by the page'() {
@@ -168,6 +170,7 @@ async function row(seed) {
     const said = new Map([['search', await ask('search_archive', { query: 'lantern', limit: 25 })]]);
     for (const ref of refs) said.set(ref, await ask('read_passage', { ref }));
     for (const [what, text] of said) for (const m of marksIn(text)) assert.ok(!hidden.has(m), `${what} says ${m}, which is private`);
+    for (const c of d.manuscript.chapters) if (c.own) everIn.set(c.own, new Set([...(everIn.get(c.own) || []), ...marksIn(d.texts[nn(c)].text)]));
     seen.steps += 1;
     for (const c of d.manuscript.chapters) if (!marksIn(d.texts[nn(c)].text).some((m) => hidden.has(m))) seen[said.get(c.id).includes('lantern') ? 'open' : 'shut'] += 1;
   }

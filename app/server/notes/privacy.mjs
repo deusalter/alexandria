@@ -5,7 +5,7 @@ import {
   atomicWriteJson,
   todayIso,
 } from '../fs-atomic.mjs';
-import { isGuarded, isOfDraft, nameInRule, openWith, sayingOf, withShown } from '../manuscripts/chapter-names.mjs';
+import { beside, isGuarded, isOfDraft, nameInRule, openWith, sayingOf, withShown } from '../manuscripts/chapter-names.mjs';
 import { isChapterRef } from '../manuscripts/shared-numbers.mjs';
 import { filesOfRule } from '../memory/entry-rules.mjs';
 import { rulesChanged } from '../memory/rules-changed.mjs';
@@ -393,6 +393,7 @@ export async function setEntityAgentAccess(archiveDir, entries) {
       const prevItem = itemsMap.get(refLower);
       const prevAllow = allowMap.get(refLower);
       if (allowAgents) {
+        if (isChapterRef(ref)) for (const x of beside(withShown({ ...doc, items: [...itemsMap.values()], open }, doc), ref)) itemsMap.set(x.ref.toLowerCase(), x);
         // A rule that names its files was made by you, for an entry that is there.
         if (prevItem && !prevItem.files) {
           itemsMap.delete(refLower);
