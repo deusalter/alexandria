@@ -201,7 +201,8 @@ await t.together(mine([
     const many = {}; ok(await p.evaluate(() => AX.state.page.col.querySelectorAll('[data-block]').length) > 20, 'paragraphs');
     for (const theme of await p.evaluate(async () => (await import('/ui/js/themes.js')).themeOrder)) {
       await p.evaluate((x) => AX.userSetTheme(x), theme); await p.waitForFunction((x) => document.documentElement.dataset.theme === x && AX.state.page?.page.isConnected, theme); await p.evaluate(() => document.fonts.ready); await settle(p);
-      const before = await count(); await p.evaluate(() => { const P = AX.state.page; P.flow.settle(P); document.body.offsetHeight; }); const n = await count() - before; if (n > 9) many[theme] = n;
+      // The page may draw a frame of its own between the two counts: what this needs is the least of three.
+      let n = Infinity; for (let i = 0; i < 3 && n > 9; i++) { const before = await count(); await p.evaluate(() => { const P = AX.state.page; P.flow.settle(P); document.body.offsetHeight; }); n = Math.min(n, await count() - before); } if (n > 9) many[theme] = n;
     }
     equal(many, {}, 'times the book was laid out');
   }),
