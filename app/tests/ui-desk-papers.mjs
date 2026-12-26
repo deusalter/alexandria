@@ -66,6 +66,18 @@ try {
       await page.goto('about:blank');
     }
   });
+  await runner.check('a paper that prints no numbers has the pages of its journal when it has as many, and else its own', async () => {
+    const sheet = (n) => lines(['The buoys were counted once more', ...Array.from({ length: 12 }, (_, i) => `on day ${n}, and the sum was the same as before, line ${i}`)]);
+    const buoys = (title) => typed([sheet('one'), sheet('two'), sheet('three')], { title }), z = new AdmZip(), said = { 'Three Buoys': 'pp. 304-6', 'Three Buoys More': '10--19', 'Three Buoys Numbered': '304--306' };
+    const headed = typed(['one', 'two', 'three'].map((n, i) => [...sheet(n), [i % 2 ? `${12 + i} The Buoys` : `Counted Again ${12 + i}`, 60, 30]]), { title: 'Three Buoys Numbered' });
+    z.addFile('l/l.bib', Buffer.from(Object.entries(said).map(([t, p], i) => entry('buoy' + i, t, 'Orne, Jo', `${i}/b.pdf`).replace('41--58', p)).join(''))); Object.keys(said).forEach((t, i) => z.addFile(`l/files/${i}/b.pdf`, i === 2 ? headed : buoys(t)));
+    await call('POST', '/api/scholar/import?onDuplicate=complete', z.toBuffer(), { 'Content-Type': 'application/zip' });
+    for (const [key, page] of [['buoy0', '305'], ['buoy1', '2'], ['buoy2', '2']]) {
+      const { workId } = await call('POST', `/api/scholar/sources/${key}/read`, {}), dir = path.join(srv.archiveDir, 'books', workId, 'text'), blocks = fs.readdirSync(dir).flatMap((f) => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')).blocks);
+      const block = blocks.find((b) => b.text.includes('on day two')), at = block.text.indexOf('on day two');
+      equal((block.pageBreaks || []).filter((x) => x.offset <= at).at(-1)?.pageLabel ?? block.pageLabel, page); // what a quotation from there is cited by
+    }
+  });
   await runner.check('a paper whose book you took out of the Library is put there again by Read', async () => {
     const [salty] = await titled('Salt'); await call('DELETE', `/api/works/${salty['x-alexandria'].workId}`);
     await page.goto(`${srv.baseUrl}/ui/index.html?nohint#sources/${salty.id}`); await page.click('.src-open button:text-is("Read")'); await page.waitForSelector('.book .blk >> text=The salt was weighed again'); await page.goto('about:blank');
