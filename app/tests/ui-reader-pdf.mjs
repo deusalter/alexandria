@@ -209,6 +209,7 @@ try {
     await page.keyboard.press('Control+f'); ok(await page.isHidden('.page-panel'), 'there are no words to find');
     await page.keyboard.press('ArrowRight'); await drawn(2); equal(await page.locator('.scanned button[aria-current]').textContent(), '2', 'marked'); await page.locator('.scanned button').first().click(); await drawn(1); await page.keyboard.press('End'); await drawn(2);
     await kept(page, `"leaf.${scannedImp.work.id}":2`); await page.reload(); await drawn(2);
+    await page.evaluate((id) => window.AX.go('#library/' + id), scannedImp.work.id); const again = page.locator('.lib-go .primary'); await again.waitFor(); equal(await again.innerText(), 'Read again', 'at its last page'); await again.click(); await drawn(1); await page.keyboard.press('ArrowRight'); await drawn(2);
   });
 
   await runner.check('a page that is only a picture stands among the words where it was, drawn when you come near, and opens the original; an empty one does not', async () => {

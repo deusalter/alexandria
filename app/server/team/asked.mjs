@@ -124,19 +124,20 @@ function promptFor(r, reach, novel, { text, nonce, earlier }) {
 }
 
 // ---- at work ----
-const works = new Map();       // archive -> { closing, at: Map(ms/id -> { controller, done }) }
-const theirs = (archiveDir) => { const key = path.resolve(archiveDir); if (!works.has(key)) works.set(key, { closing: false, at: new Map() }); return works.get(key); };
+const works = new Map();       // archive -> { closing, at: Map(ms/id -> { controller, done }), begins: Set(ms/id) }
+const theirs = (archiveDir) => { const key = path.resolve(archiveDir); if (!works.has(key)) works.set(key, { closing: false, at: new Map(), begins: new Set() }); return works.get(key); };
 const ours = (archiveDir, ms, id) => theirs(archiveDir).at.get(`${ms}/${id}`);
 
 export async function askFor(archiveDir, ms, body) {
   const ask = typeof body?.ask === 'string' ? body.ask.trim() : ''; if (!ask) throw httpError(400, 'Say what you want.'); if (ask.length > MOST_ASKED) throw httpError(413, `At most ${MOST_ASKED} characters.`);
   const free = () => { const room = theirs(archiveDir); if (room.closing) throw httpError(503, 'Alexandria is closing.'); if (room.at.size >= AT_ONCE) throw httpError(409, `${AT_ONCE} are at work already.`); return room; }; free();
   const prior = body.after ? await getAsked(archiveDir, ms, body.after) : null, p = await prepared(archiveDir, ms, prior ? { agent: prior.agent, about: prior.about, reads: prior.reads, ...body } : body);
-  const r = await locked(archiveDir, ms, async () => {
+  const { begins } = theirs(archiveDir); let key; const r = await locked(archiveDir, ms, async () => {
     const last = Math.max(0, ...(await fs.readdir(dirOf(archiveDir, ms)).catch(() => [])).map((f) => Number(/^a-(\d+)\.json$/.exec(f)?.[1]) || 0));
-    return keep(archiveDir, ms, { id: `a-${String(last + 1).padStart(4, '0')}`, agent: p.agent, asked: now(), ask, about: p.about, ...(p.reach.name && { name: p.reach.name }), reads: p.reads, ...(prior && { after: prior.id }), state: 'stopped', calls: 0, changes: [], pages: [], gone: [] });
-  });
-  await begin(archiveDir, ms, r.id); return getAsked(archiveDir, ms, r.id);
+    const id = `a-${String(last + 1).padStart(4, '0')}`; begins.add(key = `${ms}/${id}`);       // whoever reads it before the agent is called sees it at work, not stopped
+    return keep(archiveDir, ms, { id, agent: p.agent, asked: now(), ask, about: p.about, ...(p.reach.name && { name: p.reach.name }), reads: p.reads, ...(prior && { after: prior.id }), state: 'running', calls: 0, changes: [], pages: [], gone: [] });
+  }).catch((e) => { begins.delete(key); throw e; });
+  try { await begin(archiveDir, ms, r.id); } catch (e) { begins.delete(key); await change(archiveDir, ms, r.id, (x) => { x.state = 'stopped'; }).catch(() => {}); throw e; } begins.delete(key); return getAsked(archiveDir, ms, r.id);
 }
 async function begin(archiveDir, ms, id) {
   const room = theirs(archiveDir); if (room.closing) throw httpError(503, 'Alexandria is closing.'); if (ours(archiveDir, ms, id)) return; if (room.at.size >= AT_ONCE) throw httpError(409, `${AT_ONCE} are at work already.`);
@@ -293,7 +294,7 @@ export async function renamedInAsked(archiveDir, from, to) {
 // ---- what is seen of it ----
 /** The record as things stand: what you took or left in the Studio, and what was being done when the light went out. */
 async function shown(archiveDir, ms, r, known = {}) {
-  if (r.state === 'running' && !ours(archiveDir, ms, r.id)) r.state = 'stopped';
+  if (r.state === 'running' && !ours(archiveDir, ms, r.id) && !theirs(archiveDir).begins.has(`${ms}/${r.id}`)) r.state = 'stopped';
   if (r.changes.some((c) => c.suggestion)) { const said = await (known.said ||= listSuggestions(archiveDir, ms, { all: true })); for (const c of r.changes) if (c.suggestion) { const s = said.find((x) => x.id === c.suggestion)?.state; if (s && !(c.state === 'back' && s === 'left')) c.state = s === 'open' ? 'waiting' : s === 'taken' ? 'made' : 'left'; } }
   if (r.changes.some((c) => c.state === 'making') && !ours(archiveDir, ms, r.id)) { const { texts } = await (known.draft ||= getDraft(archiveDir, ms)); for (const c of r.changes) if (c.state === 'making') { const text = plain((c.path ? (await getNote(archiveDir, c.path).catch(() => null))?.content : texts[formatChapterKey(c.n)]?.text) || ''); c.state = takeOut(text, [c]).done.length ? 'made' : 'waiting'; } }
   if (r.state === 'stopped' && [r.changes, r.pages, r.gone].some((l) => l.length)) { r.state = 'done'; r.problem ||= 'Alexandria was closed while this was put in.'; }       // its answer was here: nobody is asked again, and what is not in waits

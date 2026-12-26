@@ -6,17 +6,19 @@ import { h } from '../dom.js';
 import { noteActions } from '../notes.js';
 import { nothing, toast } from '../pieces.js';
 import { go, hrefFor, redraw } from '../router.js';
-import { inDay } from './embed.js';
+import { inDay, writtenBase } from './embed.js';
 import { keeps, patience } from './keeping.js';
 import { counted, finder, light } from './marks.js';
 import { wroteIn } from './folders.js';
 import { direct, runs } from '../script.js';
 import { blocksOf, draw, inline } from './markdown.js';
 import { MONTHS, DAYS, calledOf, dayOf, iso, longDate, onlyDate } from './dates.js';
+import { dayCalled } from './day-names.js';
 import { sheet } from './sheet.js';
 import { daysHref } from '../edge.js';
 import { arrow, openMenu } from '../menu.js';
 import { offer, takesBack, useAsTemplate } from './templates.js';
+import { coming as fetched } from '../themes.js';
 import { dayLate, twoOfDay, versionHref } from '../versions.js';
 
 export { calledOf, iso, longDate, onlyDate };
@@ -84,7 +86,7 @@ async function beside(k, gone) {
     m = A.get(old) || {},
     date = m.date || iso(),
     text = k.text;
-  const { entry } = await api('POST', '/api/memory', { date, title: m.title || longDate(date), body: text });
+  const { entry } = await api('POST', '/api/memory', { date, title: m.title || longDate(date), body: text, beside: old });
   k.id = entry.id; // what you go on writing goes there
   k.was = text;
   kept.set(entry.id, k);
@@ -234,7 +236,18 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   };
   if (only === 'marks' && days.length) narrow(P.find.value.trim());
   else fill(days);
-  scroll.classList.toggle('is-first', writing && at.length === 1); // your first day is a page of its own
+  const alone = writing && at.length === 1; // your first day is a page of its own, and the theme makes its number
+  scroll.classList.toggle('is-first', alone);
+  if (alone) {
+    const b = scroll.querySelector('.db-date b'), num = h('div', { class: 'db-num' });
+    b.replaceWith(num);
+    num.append(b);
+    const made = () => Promise.all([import('./first-day.js'), fetched('day'), document.fonts.ready])
+      .then(([{ drawNumber }]) => num.isConnected && drawNumber(num, dayOf(today), parseFloat(getComputedStyle(num).getPropertyValue('--ax-scale')) || 1))
+      .catch(() => { /* then it is set, as on every day */ });
+    requestAnimationFrame(made);
+    P.stop.push(on('theme', () => requestAnimationFrame(made)));
+  }
   if (!writing && !days.length)
     P.page.append(nothing(only === 'marks' ? 'No marks yet' : 'No notes yet', h('a', { class: 'primary', href: '#library' }, 'Go to the Library')));
   // A day two computers wrote on leads to both, and one that has not come whole says so.
@@ -381,8 +394,10 @@ export const wordsOf = m => {
 /** The day that [[2026-12-22]], [[Daily/2026-12-22 Tuesday]] or a path written for the web means: your days stand here, and not
     among the notes. server/notes/days-here.mjs asks the same of the files. */
 export function dayAt(target) {
-  const [, date, rest] = /(?:^|\/)(\d{4}-\d\d-\d\d)(?:[\s._-]+([^/]+))?$/.exec(written(target.split('#')[0].trim().replace(/\.markdown$/i, ''))) || [],
+  const path = written(target.split('#')[0].trim().replace(/\.markdown$/i, '')),
+    [, date, rest] = /(?:^|\/)(\d{4}-\d\d-\d\d)(?:[\s._-]+([^/]+))?$/.exec(path) || [],
     days = date ? A.memories.filter(m => m.date === date && isYours(m)) : [];
+  if (!date) return dayCalled(path, A.memories.filter(isYours));
   if (rest && !/^[a-z]+day$/i.test(rest)) return days.find(m => m.title === rest) || null;
   return days.find(m => m.title !== longDate(date)) || days[0] || null;
 }
@@ -416,11 +431,14 @@ export const plain = {
 /** Your own words on a day: a page until you press it, then the same page under your hands. */
 function yours(P, m) {
   const text = wordsOf(m),
-    label = 'Your words, ' + longDate(m.date || iso());
+    label = 'Your words, ' + longDate(m.date || iso()),
+    // What a day asks of your notes is asked by a page with the day for its name.
+    asks = { path: (m.date || iso()) + '.md', props: {}, tags: [], links: [], embeds: [], size: 0, mtime: 0 },
+    ctx = { ...plain, base: (words, how) => writtenBase(words, asks, plain, how) };
   const still = h('div', { class: 'sheet', tabindex: '0', role: 'group', 'aria-label': label });
   still.append(
     ...blocksOf(text).map(b => {
-      const el = draw(b, text, plain);
+      const el = draw(b, text, ctx);
       el.classList.add('md-block');
       return el;
     }),
@@ -428,7 +446,7 @@ function yours(P, m) {
   direct(still.children);
   still.append(h('div', { class: 'sheet-end' }));
   let now = null; // the same day under your hands
-  const boxes = el => [...el.querySelectorAll('.md-box')];
+  const boxes = el => [...el.querySelectorAll('.md-box:not(:disabled)')]; // of what is only shown none can be ticked
   const open = async (at, box = -1, wanted = () => true) => {
     // What you pressed, and how high it stood then: the day may stand elsewhere by the time its file is here.
     const pressed = at ? [...still.children].findLastIndex(x => (at.target === still ? !x.hidden && x.getBoundingClientRect().top <= at.clientY : x.contains(at.target))) : -1,
@@ -442,7 +460,7 @@ function yours(P, m) {
     }
     if (now) return boxes(now)[box]?.click(); // one more box, while it was on its way
     if (!still.isConnected || !wanted()) return;
-    const s = sheet({ text: k.text, ctx: plain, onChange: t => write(k, t) });
+    const s = sheet({ text: k.text, ctx, onChange: t => write(k, t) });
     k.open = true;
     P.stop.push(() => {
       s.close();
@@ -460,7 +478,7 @@ function yours(P, m) {
     });
     const top = still.children[pressed]?.getBoundingClientRect().top;
     // Pictures and diagrams that are drawn already are taken along, and what you pressed stays where it is.
-    const drawn = el => [...el.querySelectorAll('pre[data-lang="mermaid"], .md-math, .md-embed[data-kind="image"]')],
+    const drawn = el => [...el.querySelectorAll('pre[data-lang="mermaid"], .md-math, .md-embed:is([data-kind="image"], [data-kind="shown"])')],
       same = s => s.replace(/\s+/g, ' ').trim(),
       had = same(k.text) === same(text) ? drawn(still) : [];
     drawn(s.el).forEach((el, i, all) => {
@@ -718,6 +736,7 @@ function foreEdge(P, scroll, days) {
         const size = Math.max(...some.map(x => x.size)),
           line = h('i', {
             class: starts && each === 1 && !named ? 'first' : null,
+            'data-days': some.map(x => x.row.dataset.id).join(' '), // for what a theme draws there
             style: { width: 14 + 86 * Math.sqrt(size / most) + '%' },
           });
         mo = d.slice(0, 7);

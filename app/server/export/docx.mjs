@@ -1,4 +1,4 @@
-import { slugify } from '../fs-atomic.mjs';
+import { fileNameFor } from '../fs-atomic.mjs';
 import {
   escapeXml,
   inlinesToPlainText,
@@ -862,6 +862,9 @@ function buildPageFieldRuns() {
   );
 }
 
+/** Greek capitals carry no accents. */
+const capitals = (s) => s.toLocaleUpperCase(/\p{Script=Greek}/u.test(s) ? 'el' : 'en');
+
 function buildHeaderXml({ preset, ms, citationStyle = '' }) {
   if (preset === 'paper') { // the page, and before it your surname where MLA is asked for
     const surname = /^(mla|modern-language)/i.test(citationStyle) ? surnameOf(ms.author) : '';
@@ -869,8 +872,8 @@ function buildHeaderXml({ preset, ms, citationStyle = '' }) {
   }
   if (preset === 'manuscript') {
     const surname = surnameOf(ms.author);
-    const shortUpper = ms.shortTitle.toUpperCase();
-    const prefix = surname ? `${surname.toUpperCase()} / ${shortUpper} / ` : `${shortUpper} / `;
+    const shortUpper = capitals(ms.shortTitle);
+    const prefix = surname ? `${capitals(surname)} / ${shortUpper} / ` : `${shortUpper} / `;
     const runs = renderTextRun(prefix) + buildPageFieldRuns();
     return `${XML_HEADER}<w:hdr xmlns:w="${W_NS}">${renderParagraph(runs, { pStyle: 'Header', jc: 'right', way: lineWay(ms.shortTitle) })}</w:hdr>\n`;
   }
@@ -1428,7 +1431,7 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
   ];
 
   const buffer = buildZip(entries);
-  const slug = slugify(ms.title, ms.id);
+  const slug = fileNameFor(ms.title, ms.id);
 
   return {
     filename: `${slug}.docx`,

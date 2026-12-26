@@ -6,6 +6,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { atomicWriteFile, atomicWriteJson, copyToTrash, moveToTrash, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import { DEFAULT_DISCOVERY_SETTINGS } from '../connections/store.mjs';
+import { putWord, wordsOn } from '../../ui/js/mind/words-on.js';
 import { hashOf, otherId } from '../given-ids.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { withManuscriptLock } from '../manuscripts/paths.mjs';
@@ -82,8 +83,8 @@ function decide(to, from) {
   if (from.proposalId) to.proposalId = from.proposalId;
 }
 
-/** One answer of two agents as two computers have it, or null when something else was said on each. */
-function oneTurn(a, b) {
+/** One answer of several agents as two computers have it, or null when something else was said on each. */
+function oneTurn(a, b, agents) {
   const [x, y] = [String(a?.text || ''), String(b?.text || '')];
   if (a?.by !== b?.by || (a?.by === 'you' ? x !== y : !x.startsWith(y) && !y.startsWith(x))) return null;
   const far = (t) => [String(t.text || '').length, t.status === 'done' ? 1 : 0], [f, g] = [far(a), far(b)], i = f.findIndex((n, k) => n !== g[k]);
@@ -91,19 +92,23 @@ function oneTurn(a, b) {
   for (const claim of Array.isArray(out.claims) ? out.claims : []) {
     const its = (Array.isArray(second.claims) ? second.claims : []).find((c) => c.id === claim.id && c.text === claim.text);
     decide(claim, its);
-    // What the other agent said of it may have come on one computer only, or something else on each: then what you decided about stays.
-    if (!its?.said) continue;
-    if (!claim.said || (claim.said.why !== its.said.why && claim.said.state === 'open' && its.said.state !== 'open')) claim.said = structuredClone(its.said);
-    else if (claim.said.why === its.said.why) decide(claim.said, its.said);
+    // What another agent said of it may have come on one computer only, or something else on each: then what you decided about stays.
+    for (const word of wordsOn(its)) {
+      const mine = wordsOn(claim).find((w) => w.by === word.by);
+      if (!mine || (mine.why !== word.why && mine.state === 'open' && word.state !== 'open')) putWord(claim, structuredClone(word), agents);
+      else if (mine.why === word.why) decide(mine, word);
+    }
   }
+  const of = agents.filter((agent) => [first, second].some((t) => t.read?.of?.includes(agent))); // where three were asked: whose answers it has read
   if (second.read?.status === 'done' && out.read?.status !== 'done') out.read = structuredClone(second.read);
+  if (of.length) out.read = { ...(out.read || second.read), of };
   return out;
 }
 
 /** Two agents answer at the same time, and what you take of their answers is kept in them: turn by turn. */
 function oneOfTwo(a, b) {
   const last = (c) => `${String(c.turns.length).padStart(6, '0')} ${c.updatedAt || ''} ${JSON.stringify(c)}`, [first, second] = last(a) >= last(b) ? [a, b] : [b, a];
-  const turns = first.turns.map((t, i) => (i < second.turns.length ? oneTurn(t, second.turns[i]) : t));
+  const turns = first.turns.map((t, i) => (i < second.turns.length ? oneTurn(t, second.turns[i], first.two) : t));
   return turns.includes(null) ? null : { ...first, turns };
 }
 

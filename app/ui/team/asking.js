@@ -3,6 +3,7 @@
 import { addressee, withoutHandle } from '../js/card.js';
 import { h } from '../js/dom.js';
 import { quoted } from './back.js';
+import { comingBack, getOne, NO_AGENT } from '../js/no-agent.js';
 import { makeThread } from './thread.js';
 
 let unsent = '';                        // words you wrote and did not send, until a line has them
@@ -17,11 +18,11 @@ export function makeAsking(o) {
   const line = h('textarea', { class: 'thr-ask', rows: 1, 'aria-label': o.after ? 'Your answer' : 'What you want done', placeholder: o.after ? 'Answer' : 'What do you want done?', maxlength: 4000 }), go = h('button', { type: 'button', class: 'thr-go', onclick: () => send() }, 'Ask');
   const who = h('div', { class: 'thr-who', role: 'radiogroup', 'aria-label': 'Who does it' }), told = h('div', { class: 'thr-with' }), picker = h('div', { class: 'thr-pick', hidden: true }), notice = h('p', { class: 'thr-notice', role: 'status', hidden: true }), before = h('div', { class: 'thr-before', role: 'group', 'aria-label': 'Asked before' });
   const el = h('section', { class: 'thr thr-asking even', role: 'group', 'aria-label': 'Ask for work' }, h('button', { type: 'button', class: 'thr-close', 'aria-label': 'Close', title: 'Close (Esc)', onclick: () => o.close() }), h('div', { class: 'thr-head' }, name), could, thread.el, h('div', { class: 'thr-form' }, line, go), who, told, picker, notice, before);
-  const say = (t) => { notice.textContent = t || ''; notice.hidden = !t; o.grown(); }, grow = () => { line.style.height = 'auto'; line.style.height = line.scrollHeight + 'px'; before.hidden = !!line.value.trim() || !before.childElementCount; o.grown(); };
+  const say = (t) => { notice.replaceChildren(...(t === NO_AGENT ? [t, ' ', getOne()] : [t || ''])); notice.hidden = !t; o.grown(); }, grow = () => { line.style.height = 'auto'; line.style.height = line.scrollHeight + 'px'; before.hidden = !!line.value.trim() || !before.childElementCount; o.grown(); };
 
   // ---- what it is about ----
   async function look(body = {}) {
-    const mine = ++turn; try { await o.ready?.(); const got = await o.api('POST', url + '/asked/plan', { about, near: o.near || '', ...(reads && { reads }), ...body }); if (mine !== turn || dead) return; plan = got; about = got.about.novel ? {} : got.about; for (const c of got.could) if (!wide.some((x) => x.kind === c.kind && x.title === c.title)) wide.push(c); say(''); draw(); } catch (e) { if (mine === turn && !dead) say(e.message || 'The novel could not be read.'); }
+    const mine = ++turn; try { await o.ready?.(); const got = await o.api('POST', url + '/asked/plan', { about, near: o.near || '', ...(reads && { reads }), ...body }); if (mine !== turn || dead) return; plan = got; about = got.about.novel ? {} : got.about; for (const c of got.could) if (!wide.some((x) => x.kind === c.kind && x.title === c.title)) wide.push(c); if (agents?.length !== 0) say(''); draw(); } catch (e) { if (mine === turn && !dead) say(e.message || 'The novel could not be read.'); }
   }
   const no = (n) => plan.chapters.findIndex((c) => c.n === n) + 1, kindOf = () => (about.name ? 'name' : about.part ? 'words' : about.n ? 'chapter' : about.path ? 'note' : 'novel'), here = () => wide.find((c) => c.kind === kindOf() && (c.kind !== 'name' || c.title === (plan.name || about.name)));
   function choose(what) { pick = pick === what ? '' : what; draw(); if (pick) (pick === 'could' ? could : picker).querySelector('[aria-checked=true]:not(:disabled), button:not(:disabled)')?.focus({ preventScroll: true }); }
@@ -46,9 +47,10 @@ export function makeAsking(o) {
   }
 
   // ---- who ----
-  async function find() { try { agents = await o.agents(); } catch { agents = []; } if (dead) return; const last = o.store.get('lastAgent', null); agent = agents.includes(agent) ? agent : agents.includes(last) ? last : agents[0] || null; if (!agents.length) say('No agent is installed on this computer.'); whom(); }
+  async function find() { try { agents = await o.agents(); } catch { agents = []; } if (dead) return; const last = o.store.get('lastAgent', null); agent = agents.includes(agent) ? agent : agents.includes(last) ? last : agents[0] || null; if (!agents.length) say(NO_AGENT); else if (notice.querySelector('.get-one')) say(''); whom(); }
+  const back = comingBack(() => { if (agents && !agents.length) find(); });
   function whom() { who.replaceChildren(...(agents || []).map((a) => h('button', { type: 'button', role: 'radio', class: 'mk-name', 'data-agent': a, 'aria-checked': String(a === agent), tabindex: a === agent ? '0' : '-1', onclick: () => { agent = a; if (addressee(line.value)) { line.value = withoutHandle(line.value); grow(); } whom(); who.querySelector('[aria-checked=true]').focus({ preventScroll: true }); } }, o.agentName(a).replace(/ Code$/, '')))); el.dataset.agent = agent || ''; }
-  line.addEventListener('input', () => { grow(); const named = addressee(line.value); if (named && agents?.includes(named) && named !== agent) { agent = named; whom(); } say(named && agents && !agents.includes(named) ? o.agentName(named) + ' is not installed on this computer.' : ''); });
+  line.addEventListener('input', () => { grow(); const named = addressee(line.value); if (named && agents?.includes(named) && named !== agent) { agent = named; whom(); } say(named && agents && !agents.includes(named) ? o.agentName(named) + ' is not installed on this computer.' : agents && !agents.length ? NO_AGENT : ''); });
   async function send() {
     const ask = withoutHandle(line.value); if (!ask) return line.focus(); if (busy) return; const named = addressee(line.value); if (!agent || !agents) { await find(); if (!agent) return; if (agents.includes(named)) agent = named; } if (named && !agents.includes(named)) return;
     busy = go.disabled = line.readOnly = true; say(''); let wrote = false; const on = () => { wrote = true; }; o.back(); addEventListener('keydown', on, true);      // you write on at once: no letter falls into a line that has gone
@@ -59,5 +61,5 @@ export function makeAsking(o) {
   });
   before.append(...(o.before || []).slice(0, 4).map((r) => h('button', { type: 'button', 'data-agent': r.agent, onclick: () => o.open(r.id) }, r.ask)));
   look({ guess: !o.after }); find();
-  return { el, name: () => name.textContent, about: () => about, plan: () => plan, focus() { if (unsent && !line.value) line.value = unsent; line.focus({ preventScroll: true }); line.setSelectionRange(line.value.length, line.value.length); grow(); }, redraw: draw, get typed() { return !!line.value.trim(); }, destroy() { dead = true; unsent = line.value; el.remove(); }, sent() { line.value = ''; unsent = ''; } };
+  return { el, name: () => name.textContent, about: () => about, plan: () => plan, focus() { if (unsent && !line.value) line.value = unsent; line.focus({ preventScroll: true }); line.setSelectionRange(line.value.length, line.value.length); grow(); }, redraw: draw, get typed() { return !!line.value.trim(); }, destroy() { dead = true; back(); unsent = line.value; el.remove(); }, sent() { line.value = ''; unsent = ''; } };
 }

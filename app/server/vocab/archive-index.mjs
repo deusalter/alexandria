@@ -379,11 +379,20 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
   );
   if (visibleManuscripts.length > 0) {
     push('Manuscripts & chapters:');
-    for (const ms of visibleManuscripts.slice(0, 15)) {
+    // The draft you are in, or were in last, comes first and with every chapter; of the others only how they begin.
+    const openId = String(openTextId || '').split('/')[0], lastId = state?.lastOpen?.manuscript?.id;
+    const mine = visibleManuscripts.find((ms) => ms.id === openId) || visibleManuscripts.find((ms) => ms.id === lastId) || null;
+    for (const ms of [...(mine ? [mine] : []), ...visibleManuscripts.filter((x) => x !== mine)].slice(0, 15)) {
       if (!push(`- ${ms.id}: ${clipText(ms.title, 60)}`)) break;
-      for (const ch of (ms.chapters || []).slice(0, 10)) {
-        if (isExcluded(ch.id, { manuscriptId: ms.id, kind: 'chapter' })) continue;
-        if (!push(`  - ${ch.id}: ${clipText(ch.title, 60)}`)) break;
+      // Counted as the person counts them: a chapter that was moved keeps its id, and is another number on the page.
+      const chapters = (ms.chapters || []).map((ch, i) => ({ ch, no: i + 1 }));
+      const told = (ms === mine ? chapters : chapters.slice(0, 10)).filter(({ ch }) => !isExcluded(ch.id, { manuscriptId: ms.id, kind: 'chapter' }));
+      for (const [i, { ch, no }] of told.entries()) {
+        // Beyond the first ten the notes after them keep some room; what is left out is said.
+        const name = clipText(ch.title, 60);
+        if (push(`  - ${ch.id}: chapter ${no}${name ? `, ${name}` : ''}`, i < 10 ? maxChars : Math.floor(maxChars * 0.8))) continue;
+        if (ms === mine) push(`  - and ${told.length - i} more chapters, not listed here`);
+        break;
       }
     }
   }

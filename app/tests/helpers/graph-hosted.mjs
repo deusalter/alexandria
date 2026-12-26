@@ -1,7 +1,7 @@
 // What ui-graph-hosted-a and -b check: inside the app the five graphs behave alike (ui/graphs/hosted.js): choosing, following a link to both of
 // its ends, going back to exactly where you were, letting some stand out, and the keys. With your own notes as with the books.
 /* global last, graph, heard, send, G */ // what the page of the check has
-import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner } from '../ui-harness.mjs';
+import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, inTwoBrowsers } from '../ui-harness.mjs';
 import { seedNotesGraphFixture } from './notes-graph-fixture.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -14,9 +14,9 @@ const SIZE = { width: 420, height: 280 },
 
 const runner = createRunner();
 let srv = null,
-  browser = null;
+  browsers = [];
 
-async function open(name) {
+async function open(name, browser) {
   const context = await browser.newContext({ viewport: SIZE, deviceScaleFactor: 1, reducedMotion: SLOW ? 'reduce' : 'no-preference' });
   await authenticateContext(context, srv);
   const page = await context.newPage();
@@ -78,8 +78,8 @@ const must = (ok, what) => {
   if (!ok) throw new Error(what);
 };
 
-async function behaves(name) {
-  const { page, context, errors, until, still, ask } = await open(name);
+async function behaves(name, browser) {
+  const { page, context, errors, until, still, ask } = await open(name, browser);
   const view = () => page.evaluate(() => graph().graph.view());
   const inFree = ids =>
     page.evaluate(
@@ -225,9 +225,15 @@ async function behaves(name) {
           const light = graph().__pf?.light || graph().MURM.light;
           return Math.max(...G.nodes.flatMap((n, i) => (n.id.startsWith('note:') ? [] : [light(n.ref || n.id)])));
         });
-      const before = await books();
+      const before = await books(),
+        high = () => page.evaluate(() => graph().__pf?.high());
+      if (name === 'pixelfield') must((await high()) > 0, 'the land lies flat, seen from afar');
       await ask({ op: 'go', id: mine.id });
       const behind = await books();
+      if (name === 'pixelfield') {
+        await still();
+        must((await high()) === 0, 'the land still stands up behind what is chosen');
+      }
       await ask({ op: 'clear', back: true });
       await still();
       must(behind < before && (await books()) === before, `the books behind a note without any: ${behind}, before: ${before}`);
@@ -236,6 +242,15 @@ async function behaves(name) {
       must((await page.evaluate(() => graph().__pf.R.dustCount)) > 0, 'the dust is not drawn');
       const over = await page.evaluate(() => graph().__pf.overNotes());
       must(over?.length === 0, `${over} on the page of your notes`);
+      const lost = await page.evaluate(() => {
+        const [x0, y0, x1, y1] = graph().__pf.notes(),
+          on = ([a, b], [c, d]) => Math.min(a, c) < x1 && Math.max(a, c) > x0 && Math.min(b, d) < y1 && Math.max(b, d) > y0;
+        return graph()
+          .__pf.ways()
+          .filter(w => w.way?.some((q, i, all) => i > 0 && on(all[i - 1], q)))
+          .map(w => w.of.join(' and '));
+      });
+      must(!lost.length, `the ways between these run over the page of your notes: ${lost.join(', ')}`);
       // What a chapter is tied to beyond the window is named inside the part the app leaves free.
       await ask({ op: 'go', id: link.source.id });
       for (let i = 0; i < 8 && !(await page.evaluate(() => graph().__pf.atEdge().length)); i++) {
@@ -399,8 +414,8 @@ async function behaves(name) {
 }
 
 /** Notes and no book yet: the drawing is made of them, and they are found, followed and let go as they are beside books. */
-async function alone(name) {
-  const { page, context, errors, until, still, ask } = await open(name);
+async function alone(name, browser) {
+  const { page, context, errors, until, still, ask } = await open(name, browser);
   const seen = ids => page.evaluate(({ ids, size }) => (ids || G.nodes.map(n => n.id)).filter(id => {
     const at = graph().graph.at(G.nodes.findIndex(n => n.id === id));
     return !!at && at[0] > 0 && at[0] < size.width && at[1] > 0 && at[1] < size.height;
@@ -434,7 +449,7 @@ async function alone(name) {
 
 /** The part all drawings share (yours.js), with a drawing that only writes down what it is told. */
 async function letsGo() {
-  const page = await (await browser.newContext()).newPage();
+  const page = await (await browsers[0].newContext()).newPage();
   await page.goto(`${srv.baseUrl}/ui/graphs/yours.js?hosted=1`);
   const told = await page.evaluate(async () => {
     const { yours } = await import('/ui/graphs/yours.js');
@@ -511,7 +526,7 @@ async function letsGo() {
 
 /** Pixelfield's page for your notes, given folders of any names: none runs into the next one, or out of the page. */
 async function folderNames() {
-  const page = await (await browser.newContext()).newPage();
+  const page = await (await browsers[0].newContext()).newPage();
   await page.goto(`${srv.baseUrl}/ui/graphs/yours.js?hosted=1`);
   const wrong = await page.evaluate(async () => {
     const sheet = (await import('/ui/graphs/pixelfield/js/yours.js')).page;
@@ -539,7 +554,7 @@ async function folderNames() {
           y: Math.sin(i * 0.698) * h * 0.4,
           r: h * 0.1,
         }));
-        const painter = sheet({ eye: () => size, clouds: () => clouds, ink: () => ({ id: 1, ink: '#123', paper: '#fff' }), bring() {} })({
+        const painter = sheet({ eye: () => size, clouds: () => clouds, sea: () => ({ x: 0, y: 0, w: size.w / size.home, h: size.h / size.home }), ink: () => ({ id: 1, ink: '#123', paper: '#fff' }), bring() {} })({
           count,
           folders: list,
           weight: many(),
@@ -589,8 +604,8 @@ export async function hostedSuite(graphs) {
       path.join(srv.archiveDir, 'memory', 'notes', 'Fieldnotes', 'Benchmarks.md'),
       '# Benchmarks\n\nThe hydrographer cut a benchmark into the stone above the highest tide. A conscientious one draws no shoal he has not sounded, and leaves the doubt visible.\n',
     );
-    browser = await launchBrowser();
-    for (const name of graphs) await runner.check(`${name}: notes and no book yet`, () => alone(name));
+    browsers = await Promise.all(graphs.slice(0, 2).map(() => launchBrowser()));
+    await inTwoBrowsers(browsers, graphs, (name, browser) => runner.check(`${name}: notes and no book yet`, () => alone(name, browser)));
     const second = {
       title: 'Letters from the Salt Marsh',
       author: 'Thomas Aldridge',
@@ -619,14 +634,9 @@ export async function hostedSuite(graphs) {
     }
     await runner.check('what a note lights among the books goes out with it', letsGo);
     if (graphs.includes('pixelfield')) await runner.check('the name of a folder stands over its own notes alone', folderNames);
-    // One at a time where the processor draws: two would only keep each other waiting.
-    const queue = [...graphs];
-    const lane = async () => {
-      for (let name; (name = queue.shift());) await runner.check(`${name}: choosing, following, coming back, keys`, () => behaves(name));
-    };
-    await Promise.all(SLOW ? [lane()] : [lane(), lane()]);
+    await inTwoBrowsers(browsers, graphs, (name, browser) => runner.check(`${name}: choosing, following, coming back, keys`, () => behaves(name, browser)));
   } finally {
-    if (browser) await browser.close();
+    for (const browser of browsers) await browser.close();
     if (srv) await srv.stop();
   }
   process.exit(runner.finish() ? 1 : 0);

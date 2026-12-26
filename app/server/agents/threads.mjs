@@ -1061,7 +1061,7 @@ export async function computeCrux(archiveDir, threadId, { agent = null, runner =
   const resolvedArchiveDir = path.resolve(archiveDir);
   const thread = await getConversation(resolvedArchiveDir, threadId);
   if (!thread) throw httpError(404, `Conversation "${threadId}" not found.`);
-  if (Array.isArray(thread.two)) throw httpError(409, TWO_ANSWER);
+  if (Array.isArray(thread.two)) throw httpError(409, severalAnswer(thread));
 
   const turns = Array.isArray(thread.turns) ? thread.turns : [];
   let lastHumanIdx = -1;
@@ -1366,7 +1366,7 @@ async function saveUnifiedArrangement(archiveDir, { agent, place, graph, scope, 
  * and persists the thread atomically as a plain JSON file under <archive>/summons/.
  */
 /** Its turns have claims and a word on each of them: only two.mjs writes them. */
-const TWO_ANSWER = 'Two agents answer in this conversation. Reply to both.';
+const severalAnswer = (thread) => (thread.two.length > 2 ? 'Three agents answer in this conversation. Reply to all of them.' : 'Two agents answer in this conversation. Reply to both.');
 
 export async function runConversationTurn(
   archiveDir,
@@ -1424,7 +1424,7 @@ export async function runConversationTurn(
     if (!existingThread) {
       throw httpError(404, `Conversation "${cleanThreadId}" not found.`);
     }
-    if (Array.isArray(existingThread.two)) throw httpError(409, TWO_ANSWER);
+    if (Array.isArray(existingThread.two)) throw httpError(409, severalAnswer(existingThread));
   }
 
   // Determine the user prompt text (explicit, or from retrying / inviting a second agent on the last reader question).

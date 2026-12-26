@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { slugify, todayIso } from '../fs-atomic.mjs';
 import { parseFrontMatter } from '../front-matter.mjs';
-import { buildSiblingLookup, isStructuredArchiveDir, numberInName, originalNameOf, parseConflictFilename } from './names.mjs';
+import { buildSiblingLookup, canonicalPathKey, isStructuredArchiveDir, numberInName, originalNameOf, parseConflictFilename } from './names.mjs';
 
 const HEAD_BYTES = 16 * 1024;
 
@@ -20,6 +20,30 @@ export function naturalSort(a, b) {
 export function copyOfNote(name, siblingNames) {
   const copy = parseConflictFilename(name, siblingNames);
   return copy && copy.matchedSibling ? copy : null;
+}
+
+/**
+ * The names that the other versions of the note `from` get when it is called `to`: `[[name, its new name]]`, a version
+ * after the one it was made from. `names` is what lies in the folder of `from`. One that would not be known by its new
+ * name as a version of `to` is left out.
+ */
+export function versionsGoAlong(from, to, names) {
+  const start = path.posix.parse(from.normalize('NFC')), end = path.posix.parse(to), out = new Map([[from, to]]);
+  const alike = (a, b) => canonicalPathKey(a) === canonicalPathKey(b);
+  const left = names.filter((name) => name !== from).map((name) => [name, copyOfNote(name, names)?.matchedSibling]).filter(([, of]) => of);
+  for (let more = true; more;) {
+    more = false;
+    for (const [name, of] of left) {
+      const its = path.posix.parse(name.normalize('NFC')), stem = its.name.slice(0, start.name.length);
+      if (out.has(name) || !out.has(of) || !alike(stem, start.name) || !alike(its.ext, start.ext)) continue;
+      const now = end.name + its.name.slice(stem.length) + end.ext;
+      if (copyOfNote(now, [now, out.get(of)])?.matchedSibling !== out.get(of)) continue;
+      out.set(name, now);
+      more = true;
+    }
+  }
+  out.delete(from);
+  return [...out];
 }
 
 /**
@@ -213,8 +237,10 @@ export async function copyIn(rel, dirAbs, name, siblingNames) {
  */
 export async function copiesLeftAlone(rootAbs, rels) {
   const gone = new Map(); // folder -> names that are no longer there
+  const here = new Set();
+  for (let i = 0; i < rels.length; i += 32) await Promise.all(rels.slice(i, i + 32).map(async (rel) => await fs.stat(path.join(rootAbs, ...rel.split('/'))).catch(() => null) && here.add(rel)));
   for (const rel of rels) {
-    if (await fs.stat(path.join(rootAbs, ...rel.split('/'))).catch(() => null)) continue;
+    if (here.has(rel)) continue;
     const dir = path.posix.dirname(rel);
     if (!gone.has(dir)) gone.set(dir, []);
     gone.get(dir).push(path.posix.basename(rel));
