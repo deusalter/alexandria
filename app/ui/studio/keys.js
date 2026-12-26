@@ -3,9 +3,9 @@ import { ended } from '../js/mind/markdown.js';
 import { EditorSelection, Facet, Prec } from '../vendor/codemirror/state.js';
 import { EditorView, keymap } from '../vendor/codemirror/view.js';
 import { historyKeymap, isolateHistory, standardKeymap } from '../vendor/codemirror/commands.js';
-import { indexAt, places, propsEnd, section } from './text.js';
+import { indexAt, places, propsEnd, section, unseen } from './text.js';
 import { opened } from './caret.js';
-import { LEAD, lines, pieces } from './setting.js';
+import { DEF, LEAD, lines, pieces } from './setting.js';
 import { shift } from './shift.js';
 
 // How much of a line's beginning is a sign a key may take away. A number is words ("1986. That was the year."), and so is a plus.
@@ -13,8 +13,8 @@ const signOf = (x) => { const m = LEAD[x.kind]?.exec(x.line.text); return !m || 
 const caret = (pos) => ({ selection: { anchor: pos }, scrollIntoView: true, userEvent: 'select' });
 // The line the caret is in, the one that shows before it, and whether footnotes are hidden between the two.
 function around(st, pos) {
-  const all = lines(st, pos, pos), here = all.at(-1); let i = all.length - 2, notes = false; for (; i >= 0 && all[i].hidden; i--) if (all[i].kind === 'def') notes = true;
-  return { here, before: all[i] || null, notes, lead: signOf(here) };
+  const all = lines(st, pos, pos), here = all.at(-1); let i = all.length - 2, notes = false, unseen = false; for (; i >= 0 && all[i].hidden; i--) if (all[i].kind === 'def') notes = true; else if (all[i].kind === 'again') unseen = true;
+  return { here, before: all[i] || null, notes, unseen, lead: signOf(here) };
 }
 const start = (x) => x.line.from + (x.e?.len || 0);
 
@@ -63,6 +63,9 @@ export function enter({ state: st, dispatch }) {
     dispatch(st.update(gap ? { changes: { from: at, insert: gap }, ...caret(at), userEvent: 'input' } : caret(at))); return true;
   }
   if (r.empty && here.kind === 'q' && !here.line.text.slice(lead).trim()) { dispatch(st.update({ changes: { from: here.line.from, to: here.line.to }, userEvent: 'delete', scrollIntoView: true })); return true; }
+  // After the properties of a chapter you go on in its words, not above the heading nobody sees.
+  const s = section(st, indexAt(st, r.from)), u = s && unseen(st, s);
+  if (r.empty && u && r.from === here.line.to && r.from < u.from && !st.doc.sliceString(r.from, u.from).trim()) { const gap = DEF.test(st.doc.lineAt(u.to).text) ? '\n\n' : ''; dispatch(st.update({ changes: gap ? { from: u.to, insert: gap } : [], ...caret(u.to), userEvent: 'input' })); return true; }
   let from = r.from, to = r.to; const ch = (p) => st.doc.sliceString(p, p + 1);
   while (from > here.line.from + lead && ch(from - 1) === ' ') from--; while (ch(to) === ' ') to++;
   const insert = '\n\n' + (here.kind === 'q' ? '> ' : ''); dispatch(st.update({ changes: { from, to, insert }, selection: { anchor: from + insert.length }, userEvent: 'input', scrollIntoView: true })); return true;
@@ -77,14 +80,15 @@ function sign({ state: st, dispatch }, side) {
   const p = pieces(l.text, l.from).find((x) => (x.kind === 'ref' || (x.kind === 'note' && !x.text.startsWith('ax-'))) && x[side] === head); if (!p) return false;
   dispatch(st.update({ selection: side === 'to' ? { anchor: p.from, head: p.to } : { anchor: p.to, head: p.from }, userEvent: 'select' })); return true;
 }
-// Backspace where a paragraph begins runs it on from the one before. It never takes a chapter's opening, or a footnote. The
+// Backspace where a paragraph begins runs it on from the one before. It never takes a chapter's opening, a footnote, or a heading
+// that is not shown. The
 // number of an item goes whole, as a dash does, and those below count back.
 function back({ state: st, dispatch }) {
-  if (sign({ state: st, dispatch }, 'to')) return true; const r = st.selection.main; if (!r.empty) return false; const { here, before, notes, lead } = around(st, r.head), l = here.line;
+  if (sign({ state: st, dispatch }, 'to')) return true; const r = st.selection.main; if (!r.empty) return false; const { here, before, notes, unseen, lead } = around(st, r.head), l = here.line;
   const it = here.li && inList(st, r.head)?.it; if (it?.n && it.x.line.from === l.from && r.head === l.from + it.m[0].length) { dispatch(st.update({ changes: [{ from: l.from, to: r.head }, ...countOn(st, it, l, it.n - 1)], userEvent: 'delete.backward', scrollIntoView: true })); return true; }
   if (r.head > start(here) + lead) return false;
   if (lead) { dispatch(st.update({ changes: { from: l.from, to: l.from + lead }, userEvent: 'delete.backward', scrollIntoView: true })); return true; }
-  if (!before || here.e || before.e) return true;
+  if (!before || here.e || before.e || unseen) return true;
   if (before.kind === 'props') { dispatch(st.update(caret(before.line.to))); return true; }   // into them, never run on from their last line
   if (notes) { dispatch(st.update(caret(before.line.to))); return true; }
   dispatch(st.update({ changes: { from: before.kind === 'break' ? before.line.from : before.line.to, to: l.from }, userEvent: 'delete.backward', scrollIntoView: true })); return true;
@@ -92,7 +96,7 @@ function back({ state: st, dispatch }) {
 function ahead({ state: st, dispatch }) {
   if (sign({ state: st, dispatch }, 'from')) return true; const r = st.selection.main; if (!r.empty) return false; const l = st.doc.lineAt(r.head); if (r.head < l.to) return false;
   let n = l.number + 1, notes = false, next = null;
-  for (; n <= st.doc.lines; n++) { const x = lines(st, st.doc.line(n).from, st.doc.line(n).from).at(-1); if (!x.hidden) { next = x; break; } notes ||= x.kind === 'def'; }
+  for (; n <= st.doc.lines; n++) { const x = lines(st, st.doc.line(n).from, st.doc.line(n).from).at(-1); if (!x.hidden) { next = x; break; } notes ||= x.kind === 'def' || x.kind === 'again'; }
   if (!next || next.e || notes || around(st, r.head).here.e) return true;
   const lead = signOf(next);
   dispatch(st.update({ changes: { from: r.head, to: next.kind === 'break' ? next.line.to : next.line.from + lead }, userEvent: 'delete.forward', scrollIntoView: true })); return true;
@@ -106,8 +110,8 @@ const up = (more) => (view) => {
 };
 // Everything means this chapter first, and the whole manuscript when pressed again.
 function all({ state: st, dispatch }) {
-  const r = st.selection.main, s = section(st, indexAt(st, r.head)); if (!s) return true; const whole = section(st, st.field(places).findIndex((e) => e.kind === 'chapter'));
-  const a = r.head >= s.name && r.head <= s.head && !(r.from === s.name && r.to === s.head) && s.head > s.name ? [s.name, s.head] : !(r.from === s.body && r.to === s.end) && s.end > s.body ? [s.body, s.end] : whole ? [whole.body, st.doc.length] : [s.name, s.head];
+  const r = st.selection.main, s = section(st, indexAt(st, r.head)); if (!s) return true; const whole = section(st, st.field(places).findIndex((e) => e.kind === 'chapter')), words = (x) => unseen(st, x)?.to ?? x.body, on = words(s);
+  const a = r.head >= s.name && r.head <= s.head && !(r.from === s.name && r.to === s.head) && s.head > s.name ? [s.name, s.head] : !(r.from === on && r.to === s.end) && s.end > on ? [on, s.end] : whole ? [words(whole), st.doc.length] : [s.name, s.head];
   dispatch(st.update({ selection: EditorSelection.range(a[0], a[1]), userEvent: 'select' })); return true;
 }
 // Italics and bold: on for the words chosen (or the word at the caret), off when they have it already.

@@ -56,7 +56,7 @@ body.nodecor .bname:not(.yours) { background: #131211; border-color: rgba(212, 2
 .ins.on.hdim { opacity: .62; }
 .ins .ins-card { max-width: 100%; max-height: 100%; box-sizing: border-box; padding: 2px 6px 3px; border-radius: 4px; background: rgba(7, 6, 6, .82); border: 1px solid rgba(241, 232, 212, .12); box-shadow: 0 0 10px rgba(5, 4, 4, .48); display: flex; flex-direction: column; align-items: center; overflow: hidden; }
 .ins.has-q .ins-card { padding: 5px 9px 6px; background: rgba(7, 6, 6, .88); }
-.ins .tt { font-size: var(--tfs); line-height: 1.16; font-weight: 500; max-width: 100%; overflow-wrap: break-word; hyphens: manual; }
+.ins .tt { font-size: var(--tfs); line-height: 1.16; font-weight: 500; max-width: 100%; overflow-wrap: break-word; hyphens: manual; text-wrap: balance; }
 .ins.book .tt { font-style: italic; }
 .ins.yours .tt { font-style: normal; }
 .ins.agent .tt { font-family: var(--caps); font-style: normal; font-size: calc(var(--tfs) * .92); letter-spacing: .03em; }
@@ -71,9 +71,10 @@ body.nodecor .bname:not(.yours) { background: #131211; border-color: rgba(212, 2
 .ins.pin .tt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---- hover tip */
-#tip { position: fixed; left: 0; top: 0; max-width: 340px; padding: 8px 12px 9px; background: rgba(9, 8, 8, .9); border: 1px solid rgba(241,232,212,.18); pointer-events: none; opacity: 0; transition: opacity .2s; z-index: 5; }
+#tip { position: fixed; left: 0; top: 0; max-width: 340px; padding: 8px 12px 9px; background: #0c0b0a; border: 1px solid rgba(241,232,212,.18); pointer-events: none; opacity: 0; transition: opacity .2s; z-index: 5; }
 #tip.on { opacity: 1; }
 #tip .tt { font-size: 15.5px; line-height: 1.2; font-style: italic; }
+#tip .tt.yours { font-style: normal; }
 #tip .tt.agent { font-family: var(--caps); font-style: normal; font-size: 14px; }
 #tip .mm { font-size: 13px; color: var(--muted); margin-top: 3px; }
 .pearl { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #fff, #e6dfcf 55%, #9d9583); vertical-align: 1px; margin-right: 4px; box-shadow: 0 0 0 1px rgba(0,0,0,.6); }
@@ -229,7 +230,7 @@ body.nodecor .bname:not(.yours) { background: #131211; border-color: rgba(212, 2
 #proposal .pb { display: flex; gap: 8px; margin-top: 10px; }
 #fade { position: fixed; inset: 0; background: #070606; opacity: 0; pointer-events: none; z-index: 1; transition: opacity .25s; }
 /* reduced motion: nothing glides; changes are cuts or short fades */
-html.rm *, html.rm *::before, html.rm *::after { transition-duration: .12s !important; transition-delay: 0s !important; animation: none !important; scroll-behavior: auto !important; }
+html.rm *, html.rm *::before, html.rm *::after { transition-property: opacity !important; transition-duration: .12s !important; transition-delay: 0s !important; animation: none !important; scroll-behavior: auto !important; }
 html.rm #detail, html.rm #legend, html.rm #proposal { transform: none !important; }
 /* ---- embed mode (?embed=1): edge-to-edge glass, no stone frame or title */
 body.embed #frame, body.embed #title { display: none; }

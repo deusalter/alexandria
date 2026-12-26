@@ -100,7 +100,7 @@ html[data-theme=engine][data-light=night] {
   --pe-wght: 455;
 }
 
-@media (max-width: 1500px) {
+@media (max-width: 93.75em) {
   html[data-theme=engine] {
     --margin-w: 242px;
     --gutter: 32px;
@@ -232,30 +232,30 @@ html[data-theme=engine] .place-title .ep {
 html[data-theme=engine] .shelf {
   margin-top: 4px;
 }
-@media (max-width: 1360px) {
+@media (max-width: 85em) {
   html[data-theme=engine] .where { padding: 14px 40px 0; }
 }
-@media (max-width: 1120px) {
+@media (max-width: 70em) {
   html[data-theme=engine] .shelf { margin-top: 2px; }
 }
 
 /* Shelf slot: books in outline on a graduated arc */
 html[data-theme=engine] .page.library .shelf.stand { --side: calc(var(--edge) + 14 * var(--u)); }
-html[data-theme=engine] .st-book { box-sizing: border-box; --wash: color-mix(in oklab, var(--cloth, var(--leaf)) 20%, var(--leaf)); border: 1px solid var(--ink); background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--ink) 13%, transparent) 0 .7px, transparent .7px 3px), var(--wash); color: var(--ink); backface-visibility: hidden; transition: translate var(--m-2); }
+html[data-theme=engine] .st-book { box-sizing: border-box; --wash: color-mix(in oklab, var(--cloth, var(--leaf)) 20%, var(--leaf)); border: 1px solid var(--ink); background: repeating-linear-gradient(90deg, transparent, color-mix(in srgb, var(--ink) 15%, transparent) 1px, transparent 2px 3px), var(--wash); color: var(--ink); backface-visibility: hidden; transition: translate var(--m-2); }
 html[data-theme=engine] .stand.live .st-stage > .st-book { transition: transform var(--m-3) cubic-bezier(.3, .7, .2, 1), translate var(--m-2); }
 html[data-theme=engine] .st-book::before, html[data-theme=engine] .st-book::after { content: ""; position: absolute; left: 0; right: 0; height: calc(3 * var(--u)); border: solid var(--ink); border-width: .7px 0; opacity: .55; } html[data-theme=engine] .st-book::before { top: calc(3 * var(--u)); } html[data-theme=engine] .st-book::after { bottom: calc(3 * var(--u)); }
 html[data-theme=engine] .st-book.face::before { inset: calc(9 * var(--u)); height: auto; border-width: .8px; } html[data-theme=engine] .st-book.face::after { inset: calc(12 * var(--u)); height: auto; border-width: .5px; } html[data-theme=engine] .st-book:has(img)::before, html[data-theme=engine] .st-book:has(img)::after { display: none; }
-html[data-theme=engine] .st-spine { inset: calc(5 * var(--u) - 1px) 0; font-family: var(--f-text); } html[data-theme=engine] .st-spine > span { padding: calc(4 * var(--u)) 0; background: var(--wash); }
+html[data-theme=engine] .st-spine { inset: calc(5 * var(--u) - 1px) 0; font-family: var(--f-text); } html[data-theme=engine] .st-spine > span { padding: calc(4 * var(--u)) 0; background: color-mix(in srgb, var(--ink) 4%, var(--wash)); }
 html[data-theme=engine] .st-title { font-family: var(--f-display); font-style: italic; } html[data-theme=engine] .st-author { font-family: var(--f-text); }
 html[data-theme=engine] .st-book img { filter: grayscale(1) sepia(.35) contrast(1.12); } html[data-theme=engine][data-light=night] .st-book img { filter: grayscale(1) sepia(.3) brightness(.78); }
-.pe-ruled { position: absolute; inset: auto 0 0; background: repeating-linear-gradient(0deg, color-mix(in srgb, var(--ink) 34%, transparent) 0 .7px, transparent .7px 4px); } html[data-theme=engine] .st-book:has(img) .pe-ruled { display: none; }
+.pe-ruled { position: absolute; inset: auto 0 0; background: repeating-linear-gradient(0deg, color-mix(in srgb, var(--ink) 40%, transparent), transparent 1.2px 2.8px, color-mix(in srgb, var(--ink) 40%, transparent) 4px); } html[data-theme=engine] .st-book:has(img) .pe-ruled { display: none; }
 .pe-ray { position: absolute; left: 50%; bottom: calc(100% + 3 * var(--u)); width: 1.4px; background: var(--accent); }
 .pe-rule { position: absolute; left: 0; top: 0; overflow: visible; fill: none; stroke: var(--ink); }
 html[data-theme=engine] .st-group { margin-top: calc(4 * var(--u)); font-family: var(--f-text); font-style: italic; }
 html[data-theme=engine] .st-book:hover { translate: 0 calc(-5 * var(--u)); }
-html[data-theme=engine] .st-book[aria-selected=true] { translate: 0 calc(-14 * var(--u)); z-index: 2; border-color: var(--accent); color: var(--accent); outline: calc(2.5 * var(--u)) solid var(--accent); outline-offset: calc(1.5 * var(--u)); }
+html[data-theme=engine] .st-book[aria-selected=true] { translate: 0 calc(-14 * var(--u)); z-index: 2; border-color: var(--accent); outline: calc(2.5 * var(--u)) solid var(--accent); outline-offset: calc(1.5 * var(--u)); }
 html[data-theme=engine] .st-book.yours { border-color: var(--p-you); } html[data-theme=engine] .st-book.yours .st-spine { font-style: italic; color: var(--p-you); }
-html[data-theme=engine] .st-book.offered { --wash: transparent; border-style: dashed; background: none; }
+html[data-theme=engine] .st-book.offered:not([aria-selected=true], :hover) { --wash: color-mix(in oklab, var(--cloth, var(--leaf)) 9%, var(--leaf)); border-color: color-mix(in srgb, var(--ink) 45%, transparent); } html[data-theme=engine] .st-book.unknown { --wash: transparent !important; border-style: dashed; background: none; }
 
 /* ---------- Reading Page: The Leaf (Reader) & Fair Sheet (Studio) ---------- */
 html[data-theme=engine] .page.reading {
@@ -445,7 +445,7 @@ html[data-theme=engine] .studio .chl.st-unwritten {
 html[data-theme=engine] .studio .chl.st-unwritten {
   border-bottom-style: dashed;
 }
-@media (max-width: 1500px) {
+@media (max-width: 93.75em) {
   html[data-theme=engine] .studio .chl {
     font-size: 13.8px;
     line-height: 1.32;
@@ -931,7 +931,7 @@ html[data-theme=engine] .your-verdict .label {
   font-style: normal;
   color: var(--ink-you);
 }
-@media (max-width: 1120px) {
+@media (max-width: 70em) {
   html[data-theme=engine] .yr,
   html[data-theme=engine] .dl-h { padding-left: 24px; padding-right: 14px; }
   html[data-theme=engine] .mi,
@@ -943,7 +943,25 @@ html[data-theme=engine] .your-verdict .label {
   html[data-theme=engine] .page.discovery .where { padding: 14px 24px 0; }
 }
 
+@media (min-height: 760px) { html[data-theme=engine] .ix.few:not(.snug) .ix-row { min-height: calc(112 * var(--u)); } } /* room for a large wheel */
+/* An index of discoveries: each book is a wheel of its chapters (kept.js). A large one stands around its name, a small one before it, at the edge. */
+html[data-theme=engine] .ix-book { position: relative; }
+.pe-book { position: absolute; fill: none; pointer-events: none; }
+.ix.few .ix-book.in-wheel { isolation: isolate; display: grid; place-content: center; padding-inline: calc(13 * var(--u)); text-align: center; } .pe-book:not(.small) { z-index: -1; left: 50%; top: 50%; translate: -50% -50%; }
+html[data-theme=engine] .ix-view { display: grid; grid-template-columns: minmax(0, 1fr); } html[data-theme=engine] .ix:not(.few) .ix-view { align-content: start; } .ix-view > :is(.ix-body, .pe-beside) { grid-area: 1 / 1; } .pe-beside { position: relative; align-self: start; height: 0; } /* in one cell with the rows: wherever they are laid, the wheels are */ .pe-book.small { left: calc(var(--edge) - 30 * var(--u)); } .pe-book.small.far { left: auto; right: calc(var(--edge) - 30 * var(--u)); }
+.pe-book .k-disc { fill: var(--leaf); stroke: var(--ink); stroke-width: 1.1; stroke-linejoin: round; }
+.pe-book .k-ln { stroke: var(--ink); stroke-width: .8; stroke-opacity: .75; } .pe-book .k-hair { stroke: var(--ink); stroke-width: .7; stroke-opacity: .55; }
+.pe-book .k-here { fill: var(--k, var(--accent)); } .pe-book[data-agent=claude] { --k: var(--p-claude); } .pe-book[data-agent=codex] { --k: var(--p-codex); } .pe-book[data-agent=antigravity] { --k: var(--p-antigravity); }
+
 /* ---------- Graph — The Planisphere ---------- */
+
+/* A month of your days lies under its table of the moon (moons.js), as wide as the leaf. The heading keeps its room from the first. */
+html[data-theme=engine] .nts.days .db:not(.is-first) > .db-month { position: relative; margin-bottom: calc(18 * var(--u)); padding-bottom: calc(76 * var(--u)); }
+html[data-theme=engine] .nts.days .db:not(.is-first) > .db-month[data-moons=no] { padding-bottom: 0; }
+.pe-moons { position: absolute; bottom: 0; left: calc(-116 * var(--u)); fill: none; overflow: visible; pointer-events: none; --lit: var(--leaf); --dark: var(--ink); } html[data-light=night] .pe-moons { --lit: var(--ink); --dark: var(--leaf); }
+.pe-moons .m-round { fill: var(--lit); stroke: var(--ink); stroke-width: .7; } .pe-moons .m-dark { fill: var(--dark); } .pe-moons .m-ln { stroke: var(--ink); stroke-width: .9; stroke-opacity: .7; }
+.pe-moons .m-ticks { stroke: var(--ink); stroke-width: .6; stroke-opacity: .55; } .pe-moons .m-long { stroke: var(--ink); stroke-width: .9; stroke-opacity: .8; } .pe-moons .m-cut { stroke: var(--p-you); stroke-width: calc(3 * var(--u)); } .pe-moons .m-now { fill: var(--p-you); } .pe-moons .m-go { pointer-events: fill; cursor: pointer; }
+@media (max-width: 859px) { .pe-moons { left: calc(-1 * var(--s-4)); } }
 
 /* ---------- Agent-Arranged Stamp & Banner ---------- */
 html[data-theme=engine] .reading-body[data-arranged-by]::before {
@@ -955,76 +973,55 @@ html[data-theme=engine] .reading-body[data-arranged-by]::before {
   background: var(--leaf);
 }
 
-/* ---------- Ornament Slot (plate-mark frame & corner reticles) ---------- */
-.pe-orn {
-  position: fixed;
-  top: var(--bar-h);
-  left: 0;
-  right: 0;
-  bottom: 0;
-  width: 100%;
-  height: calc(100% - var(--bar-h));
-  pointer-events: none;
+/* ---------- The rule at either edge of the window, graduated as the shelf is ---------- */
+.pe-stave {
+  position: fixed; top: var(--bar-h); bottom: 0; left: calc(10 * var(--u)); box-sizing: border-box; width: calc(8 * var(--u));
+  pointer-events: none; opacity: .4; border: solid var(--ink); border-width: 0 .8px 0 1.4px;
+  background:
+    repeating-linear-gradient(var(--ink) 0 1px, transparent 1px calc(80 * var(--u))),
+    repeating-linear-gradient(var(--ink) 0 1px, transparent 1px calc(8 * var(--u))) 0 0 / 50% 100% no-repeat;
 }
-.pe-orn .pe-o-ln { fill: none; stroke: var(--ink); stroke-width: 0.7; opacity: .28; }
-.pe-orn .pe-o-hair { fill: none; stroke: var(--ink); stroke-width: 0.5; opacity: .22; }
-.pe-orn .pe-o-red { fill: none; stroke: var(--p-you); stroke-width: 0.9; opacity: .55; }
+.pe-stave.far { left: auto; right: calc(10 * var(--u)); transform: scaleX(-1); }
+@media (max-width: 56.25em) { .pe-stave { display: none; } }
 
-/* ---------- Furniture Slot: The Great Wheel (quiet architectural engraving behind the leaf) ---------- */
-.pe-wheel-wrap {
-  position: fixed;
-  top: var(--bar-h);
-  left: 0;
-  right: 0;
-  bottom: 0;
-  pointer-events: none;
-  overflow: hidden;
-}
-.pe-wheel {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-.pe-wheel .w-bg { opacity: .42; }
-.pe-wheel .w-ln { fill: none; stroke: var(--w-ink); stroke-width: 0.9; }
-.pe-wheel .w-rim { fill: none; stroke: var(--w-ink); stroke-width: 1.3; }
-.pe-wheel .w-hair { fill: none; stroke: var(--w-ink); stroke-width: 0.55; opacity: .68; }
-.pe-wheel .w-hx { fill: none; stroke: var(--w-ink); stroke-width: 0.5; opacity: .52; }
-.pe-wheel .w-sw { fill: var(--w-ink); stroke: none; opacity: .65; }
-.pe-wheel .w-datum { fill: none; stroke: var(--w-ink); stroke-width: 0.7; opacity: .46; }
-.pe-wheel .w-datum-pip { fill: var(--ground); stroke: var(--w-idx); stroke-width: 1; opacity: .72; }
-.pe-wheel .w-cut-you { fill: none; stroke: var(--p-you); stroke-width: 1.15; opacity: .82; }
-.pe-wheel .w-cut-ag { fill: none; stroke-width: 1.05; stroke-dasharray: 3 2; opacity: .78; }
-.pe-wheel .w-leaf { fill: var(--leaf); stroke: none; }
-.pe-wheel .w-ground { fill: var(--ground); stroke: none; }
-.pe-wheel .w-ap-rule { fill: none; stroke: var(--w-ink); stroke-width: 0.9; opacity: .58; }
-.pe-wheel .w-ap-hair { fill: none; stroke: var(--w-ink); stroke-width: 0.5; opacity: .34; }
-.pe-wheel .w-ap-hx { fill: none; stroke: var(--w-ink); stroke-width: 0.5; opacity: .38; }
-.pe-wheel .w-rot,
-.pe-wheel .w-let {
-  transition: transform var(--dur) var(--ease);
-}
+/* ---------- The wheel under the leaf ---------- */
+.pe-wheel-wrap { position: fixed; top: var(--bar-h); bottom: 0; pointer-events: none; overflow: hidden; --w-ink: var(--ink); }
+.pe-wheel-wrap[data-surface=studio] { --w-ink: var(--ink-you); }
+.pe-wheel { display: block; fill: none; }
+.pe-wheel .w-disc { fill: var(--leaf); stroke: var(--w-ink); stroke-width: 1.1; stroke-linejoin: round; stroke-opacity: .7; }
+.pe-wheel .w-ln { stroke: var(--w-ink); stroke-width: .9; stroke-opacity: .6; }
+.pe-wheel .w-hair { stroke: var(--w-ink); stroke-width: .6; stroke-opacity: .5; }
+.pe-wheel .w-cut-you { stroke: var(--p-you); stroke-width: 2; }
+.pe-wheel .w-cut-ag { stroke-width: 2; stroke-dasharray: 3 2; }
+.pe-wheel .w-hand { fill: var(--accent); }
+.pe-wheel .w-leaf { fill: var(--leaf); }
+.pe-wheel .w-edge { stroke: var(--w-ink); stroke-width: 1; stroke-opacity: .5; }
+.pe-wheel .w-rot { transition: transform var(--dur) var(--ease); }
 
-.pe-wheel-wrap[data-surface=reader] {
-  --w-ink: var(--ink);
-  --w-idx: var(--p-you);
-}
-.pe-wheel-wrap[data-surface=studio] {
-  --w-ink: var(--ink-you);
-  --w-idx: var(--p-you);
-}
-html[data-theme=engine][data-light=night] .pe-wheel-wrap[data-surface=studio] {
-  --w-ink: var(--p-you);
-  --w-idx: var(--p-you);
-}
-html[data-theme=engine][data-light=night] .pe-wheel .w-bg {
-  opacity: .38;
-}
-html[data-theme=engine][data-light=night] .pe-wheel .w-hx {
-  opacity: .44;
-}
+/* A folder of notes: the wheel under its leaf (folder.js), as large as the room beside it. */
+.pe-folder-wrap { position: absolute; pointer-events: none; }
+.pe-folder { display: block; fill: none; overflow: visible; } .pe-folder:has(+ .pe-over) { will-change: transform; } .pe-over { position: absolute; inset: 0 auto auto 0; will-change: transform; }
+.pe-folder .w-disc { fill: var(--leaf); stroke: var(--ink); stroke-width: 1.2; stroke-linejoin: round; }
+.pe-folder .w-ln { stroke: var(--ink); stroke-width: .9; stroke-opacity: .8; }
+.pe-folder .w-hair { stroke: var(--ink); stroke-width: .6; stroke-opacity: .5; }
+.pe-folder .f-room { pointer-events: fill; cursor: pointer; }
+.pe-folder .f-lit { fill: var(--accent); } .pe-folder .f-cut.on .f-room { fill: var(--accent); fill-opacity: .16; } .pe-folder .f-cut.on .w-hair { stroke: var(--accent); stroke-opacity: 1; }
+.pe-folder :is(.f-tie, .f-out) { stroke: var(--ink); stroke-width: .8; stroke-opacity: var(--sewn); } .pe-folder .f-out { stroke-dasharray: 1.5 3.5; }
+.pe-folder :is(.f-tie, .f-out).on { stroke: var(--accent); stroke-width: 1.8; stroke-opacity: 1; }
+.pe-folder .f-eyes { fill: var(--leaf); stroke: var(--ink); stroke-width: .8; } .pe-folder .f-pins { fill: var(--ink); }
+.pe-folder .f-hand { fill: var(--accent); transition: transform var(--m-3) var(--ease); } .pe-folder .f-hub { fill: var(--accent); }
+.pe-name { position: absolute; box-sizing: border-box; width: max-content; padding: calc(3 * var(--u)) calc(9 * var(--u)) calc(4 * var(--u)); font: italic 400 var(--t-3)/1.25 var(--f-you); color: var(--ink); background: var(--leaf); border: 1px solid var(--ink); overflow-wrap: anywhere; unicode-bidi: plaintext; } .pe-name[hidden] { display: none; }
+html[data-theme=engine] a.fp-row.pe-at b { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+
+/* The wheel needs its room at the window's edge; a book beside your page takes that room. */
 html[data-theme=engine] { --rail-l: 14; --rail-r: 10; }
+@media (min-width: 78.75em) { html[data-theme=engine] .reader-place:not(:has(> .desk-beside:not([hidden]))) :is(.page-run, .writing-page) { --rail-l: 58; --rail-r: 58; } }
+
+/* The blank sheet lies on the wheel, whole, and what stands beside it can be read */
+html[data-theme=engine] .blank-table { isolation: isolate; } html[data-theme=engine] .blank-sheet .furniture { z-index: -1; } html[data-theme=engine] .blank-sheet .pe-wheel :is(.w-leaf, .w-ground, .w-ap-rule, .w-ap-hair, .w-ap-hx) { display: none; } html[data-theme=engine] .blank-beside { background: var(--ground); box-shadow: 0 0 calc(10 * var(--u)) calc(14 * var(--u)) var(--ground); }
 
 /* People: one plate as wide as the lines on it, without the wheel */
 html[data-theme=engine] .writing-page.names .pe-wheel-wrap { display: none; }
 html[data-theme=engine] .people-page::before { content: ""; position: absolute; inset: 0 calc(12 * var(--u)); background: var(--leaf); border-inline: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); }
+/* How another place, or another light, comes: two wings part. */
+html[data-theme=engine] .comes, html[data-theme=engine][data-moves=light]::view-transition-old(root) { --comes: linear-gradient(90deg, transparent calc(50% - var(--laid) * 51%), #000 0 calc(50% + var(--laid) * 51%), transparent 0); }

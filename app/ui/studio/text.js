@@ -66,12 +66,37 @@ export const bodyOf = (state, s, ending = '\n') => { const t = unguard(state.doc
 // The heading at the head of a chapter that says its name once more, as in a file from Obsidian: its line, or null. It stays in the
 // file and is not shown, as it is not exported. One you write yourself shows for as long as the caret is in it.
 const plainly = (t) => t.replace(/[*_]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+// line: (i) -> the i-th line of the chapter, or null after its last. -> which one it is, or -1.
+function twice(line, title) {
+  let i = 0, t = line(0); if (!title.trim()) return -1; const down = () => { t = line(++i); };
+  if (t === '---') { do { if (i > 80) return -1; down(); } while (t != null && !/^---\s*$/.test(t)); down(); }   // its properties
+  while (t != null && !t.trim()) down();
+  const m = t == null ? null : /^#\s+(\S.*?)\s*#*\s*$/.exec(t); return m && line(i + 1) != null && plainly(m[1]) === plainly(title) ? i : -1;
+}
 export function again(state, s) {
-  const doc = state.doc; if (!s || s.kind !== 'chapter' || !s.title.trim() || s.end <= s.body) return null; let l = doc.lineAt(s.body);
-  const down = () => (l.to < s.end && l.number < doc.lines ? (l = doc.line(l.number + 1)) : null);
-  if (l.text === '---') { let most = 80; do { if (!down() || !most--) return null; } while (!/^---\s*$/.test(l.text)); if (!down()) return null; }   // its properties
-  while (!l.text.trim()) if (!down()) return null;
-  const m = /^#\s+(\S.*?)\s*#*\s*$/.exec(l.text); return m && l.to < s.end && plainly(m[1]) === plainly(s.title) ? l : null;
+  const doc = state.doc; if (!s || s.kind !== 'chapter' || s.end <= s.body) return null; const n = doc.lineAt(s.body).number, last = doc.lineAt(s.end).number;
+  const i = twice((k) => (n + k > last ? null : doc.line(n + k).text), s.title); return i < 0 ? null : doc.line(n + i);
+}
+// Where the words of a chapter begin in its file: after that heading, if there is one. Where only footnotes follow it, that is
+// the line left for words above them, once there is one.
+export function onset(state, s) {
+  const named = again(state, s); if (!named) { const p = propsEnd(state, s); return p && p < s.end ? p + 1 : p || s.body; }   // below its properties
+  let l = named; do l = state.doc.line(l.number + 1); while (!l.text.trim() && l.to < s.end);
+  return (l.number - named.number > 2 && /^\[\^[^\]\s]+\]:(\s|$)/.test(l.text) ? state.doc.line(l.number - 2) : l).from;
+}
+// The heading and the empty lines after it, while they are not shown: { from, to }, or null.
+export function unseen(state, s) {
+  const l = again(state, s); return l && !state.selection.ranges.some((r) => [r.anchor, r.head].some((p) => p >= l.from && p <= l.to)) ? { from: l.from, to: onset(state, s) } : null;
+}
+// The same in the words of one chapter: how far in they begin.
+export function onsetIn(text, title) {
+  const l = text.split('\n'), i = twice((k) => l[k] ?? null, title); if (i < 0) return 0;
+  let k = i + 1; while (k < l.length - 1 && !l[k].trim()) k++; return l.slice(0, k).reduce((n, x) => n + x.length + 1, 0);
+}
+// The words of a chapter by themselves, without that heading and the empty lines after it.
+export function unheaded(text, title) {
+  const l = text.split(/\r?\n/), i = twice((k) => l[k] ?? null, title); if (i < 0) return text;
+  let k = i + 1; while (k < l.length - 1 && !l[k].trim()) k++; return [...l.slice(0, i), ...l.slice(k)].join('\n');
 }
 
 // The properties at the head of a chapter that came from Obsidian (`---`, lines of `key: value`, `---`): where the last
@@ -102,8 +127,9 @@ function kept(tr) {
 function shield(st, from, to, out, last = -1) {
   const l = st.field(places);
   for (let i = Math.max(0, indexAt(st, from)); i < l.length && l[i].pos - 1 <= to; i++) {
-      if (i <= last) continue; const e = l[i], head = st.doc.lineAt(e.pos).to, start = Math.max(0, e.pos - 1), after = Math.min(st.doc.length, head + 1); last = i;
+      if (i <= last) continue; const e = l[i], head = st.doc.lineAt(e.pos).to, start = Math.max(0, e.pos - 1), u = e.kind === 'chapter' ? unseen(st, section(st, i)) : null, next = Math.min(st.doc.length, head + 1), bare = u && !st.doc.sliceString(next, u.from).trim() && !(st.selection.main.head >= next && st.selection.main.head < u.from), after = bare ? u.to : next; last = i;
       if (from <= start && to >= head) out.push(start, after); else { out.push(start, e.pos + e.len); if (e.kind === 'chapter') out.push(head, after); }
+      if (u && !bare) out.push(u.from - 1, u.to);   // below its properties, which are yours to change, and so is the line above it that you have just emptied
     }
   return last;
 }
@@ -127,8 +153,8 @@ function parted(was, empty) {
   return [name ? first : '', l.join('\n')];
 }
 function instead(tr, { from, to, ins, edge }) {
-  const st = tr.startState, at = edge ? from : clear(st.doc, from + 1), e = section(st, indexAt(st, at)), was = ins.toString(), out = [], cuts = []; shield(st, from, to, out); let pos = at;
-  const two = at <= e.head && e.kind === 'chapter' && e.body > e.head && parted(was, false), text = st.toText(two ? two[1] : at <= e.head ? oneLine(was) : unmarked(was)), put = two ? e.body : at, gap = two && st.doc.sliceString(Math.min(e.end, Math.max(e.body, to)), e.end).trim() ? '\n\n' : '';
+  const st = tr.startState, first = edge ? from : clear(st.doc, from + 1), e = section(st, indexAt(st, first)), at = first === e.body && first > e.head ? unseen(st, e)?.to ?? first : first, was = ins.toString(), out = [], cuts = []; shield(st, from, to, out); let pos = at;
+  const two = at <= e.head && e.kind === 'chapter' && e.body > e.head && parted(was, false), text = st.toText(two ? two[1] : at <= e.head ? oneLine(was) : unmarked(was)), put = two ? onset(st, e) : at, gap = two && st.doc.sliceString(Math.min(e.end, Math.max(put, to)), e.end).trim() ? '\n\n' : '';
   for (let i = 0; i < out.length; i += 2) { if (Math.min(to, out[i]) > pos) cuts.push({ from: pos, to: Math.min(to, out[i]) }); pos = Math.max(pos, out[i + 1]); } if (to > pos) cuts.push({ from: pos, to });
   const changes = st.changes([...cuts, { from: put, insert: text.append(st.toText(gap)) }]); return { changes, selection: { anchor: changes.mapPos(put, -1) + text.length }, userEvent: tr.annotation(Transaction.userEvent) || 'input', scrollIntoView: true };
 }
@@ -142,7 +168,7 @@ const tidy = EditorState.transactionFilter.of((tr) => {
       const before = named && st.doc.sliceString(e.name, at).trim(), behind = named && st.doc.sliceString(Math.min(Math.max(at, to), e.head), e.head).trim();
       const home = named && ins.lines > 1 && (e.kind === 'chapter' ? e : section(st, e.i + 1)), has = home?.kind === 'chapter', two = named && ins.lines > 1 && (!has || home.body > home.head) && parted(was, !before && !behind);
       const now = two ? two[0] : named ? oneLine(was.replace(before ? /^$/ : /^\s*\n\s*/, '').replace(behind ? /^$/ : /\s*\n\s*$/, '')) : unmarked(was);
-      if (two && has) { const gap = tr.newDoc.sliceString(tr.changes.mapPos(home.body, -1), tr.changes.mapPos(home.end, 1)).trim() ? '\n\n' : ''; into = { pos: home.body, gap: gap.length }; specs.push({ from: home.body, insert: st.toText(two[1] + gap) }); }
+      if (two && has) { const gap = tr.newDoc.sliceString(tr.changes.mapPos(home.body, -1), tr.changes.mapPos(home.end, 1)).trim() ? '\n\n' : ''; const pos = onset(st, home); into = { pos, gap: gap.length }; specs.push({ from: pos, insert: st.toText(two[1] + gap) }); }
       odd ||= now !== was || at !== from; specs.push({ from: at, to: Math.max(at, to), insert: st.toText(now) });
       if (two && !has) { into = { pos: e.end, gap: 0 }; specs.push({ from: e.end, insert: st.toText('\n' + markOf('chapter', newChapter(st)) + '\n' + two[1]) }); }
     });
@@ -186,18 +212,18 @@ const IDS = /\[\^([^\]\s]+)\]/g, idsIn = (t) => new Set([...t.matchAll(IDS)].map
 export function split(state, n, pos = state.selection.main.head) {
   const s = section(state, indexAt(state, pos)); if (!s || s.kind !== 'chapter' || pos < s.body) return null;
   const line = state.doc.lineAt(pos), pic = pictureIn(line.text); if (pic) pos = pos <= line.from + pic.a && pic.b > pic.a ? line.from : line.to;   // a picture is never cut in two
-  let a = pos, b = pos; const ch = (p) => state.doc.sliceString(p, p + 1); while (a > s.body && ch(a - 1) === '\n') a--; while (b < s.end && ch(b) === '\n') b++;
+  const on = onset(state, s), top = pos < on ? s.body : on; let a = pos, b = pos; const ch = (p) => state.doc.sliceString(p, p + 1); while (a > top && ch(a - 1) === '\n') a--; while (b < s.end && ch(b) === '\n') b++;
   const mark = markOf('chapter', n), first = idsIn(state.doc.sliceString(s.body, a).replace(/^\[\^[^\]\s]+\]:/gm, '')), stay = [], gone = [];
   if (first.size) for (let l = state.doc.lineAt(b); l.from < s.end; l = state.doc.line(l.number + 1)) { const d = /^\[\^([^\]\s]+)\]:/.exec(l.text); if (d && l.from >= b && first.has(d[1])) { stay.push(l.text); if (!idsIn(state.doc.sliceString(b, s.end).replace(/^\[\^[^\]\s]+\]:/gm, '')).has(d[1])) gone.push({ from: Math.max(b, l.from - 1), to: l.to }); } if (l.number === state.doc.lines) break; }
   const notes = stay.length ? '\n\n' + stay.join('\n') : ''; return change(state, [{ from: a, to: b, insert: notes + '\n' + mark + '\n' }, ...gone], { selection: { anchor: a + notes.length + 1 + mark.length }, scrollIntoView: true });
 }
-// A chapter runs on from the one before it: only its name goes.
+// A chapter runs on from the one before it: only its name goes, also where it is said once more below.
 export function joinUp(state, i) {
   const s = section(state, i), before = i > 0 && section(state, i - 1); if (!s || s.kind !== 'chapter' || !before || before.kind !== 'chapter') return null;
-  const gap = before.body === before.end || s.body === s.end ? '' : '\n\n', a = idsIn(state.doc.sliceString(before.body, before.end)), text = state.doc.sliceString(s.body, s.end), b = idsIn(text), other = new Map(); let k = 1;
+  const l = again(state, s), on = onset(state, s), first = l && l.from === s.body ? on : s.body, gap = before.body === before.end || first === s.end ? '' : '\n\n', a = idsIn(state.doc.sliceString(before.body, before.end)), text = state.doc.sliceString(s.body, s.end), b = idsIn(text), other = new Map(); let k = 1;
   for (const id of b) if (a.has(id)) { while (a.has(String(k)) || b.has(String(k))) k++; other.set(id, String(k++)); }
   const renamed = other.size ? [...text.matchAll(IDS)].filter((m) => other.has(m[1])).map((m) => ({ from: s.body + m.index + 2, to: s.body + m.index + 2 + m[1].length, insert: other.get(m[1]) })) : [];
-  return change(state, [{ from: before.end, to: s.body, insert: gap }, ...renamed], { selection: { anchor: before.end + gap.length }, scrollIntoView: true });
+  return change(state, [{ from: before.end, to: first, insert: gap }, ...(l && first < l.from ? [{ from: l.from, to: on }] : []), ...renamed], { selection: { anchor: before.end + gap.length }, scrollIntoView: true });
 }
 export function rename(state, i, title) { const s = section(state, i); return s && { changes: { from: s.name, to: s.head, insert: oneLine(title) }, userEvent: 'input.name' }; }
 
@@ -205,8 +231,15 @@ export function rename(state, i, title) { const s = section(state, i); return s 
 // Only what differs is changed, so a caret elsewhere in the chapter stays where it is.
 export function rewrite(state, i, text) {
   const s = section(state, i); if (!s || s.kind !== 'chapter') return null; const now = guard(text).replace(/\r\n?/g, '\n'), was = state.doc.sliceString(s.body, s.end, '\n'); if (now === was) return null;
+  return change(state, pieces(was, now).map((p) => ({ from: s.body + p.from, to: s.body + p.to, insert: state.toText(p.insert) })));
+}
+// What is different, line by line where that can be told: a caret between two changes stays where it is.
+function pieces(was, now) {
   let a = 0, b = 0; const most = Math.min(now.length, was.length); while (a < most && now[a] === was[a]) a++; while (b < most - a && now.at(-1 - b) === was.at(-1 - b)) b++;
-  return change(state, { from: s.body + a, to: s.end - b, insert: state.toText(now.slice(a, now.length - b)) });
+  const whole = { from: a, to: was.length - b, insert: now.slice(a, now.length - b) }, lines = (t) => t.match(/[^\n]*\n|[^\n]+$/g) || [], A = lines(was.slice(whole.from, whole.to)), B = lines(whole.insert); if (A.length < 2 || B.length < 2 || A.length * B.length > 4e5) return [whole];
+  const L = Array.from({ length: A.length + 1 }, () => new Uint16Array(B.length + 1)); for (let i = A.length - 1; i >= 0; i--) for (let j = B.length - 1; j >= 0; j--) L[i][j] = A[i] === B[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  const out = []; let i = 0, j = 0, at = a, p = null; while (i < A.length || j < B.length) { if (i < A.length && j < B.length && A[i] === B[j]) { at += A[i].length; i++; j++; p = null; continue; } if (!p) out.push(p = { from: at, to: at, insert: '' }); if (i < A.length && (j >= B.length || L[i + 1][j] >= L[i][j + 1])) { at += A[i++].length; p.to = at; } else p.insert += B[j++]; }
+  return out;
 }
 // One chapter as it was, name and words, in one change. If it is gone it stands again after the first of the chapters in
 // "after" that is still here (nearest first), or at the end.

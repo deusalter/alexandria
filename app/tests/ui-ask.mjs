@@ -307,6 +307,7 @@ try {
     await page.waitForSelector('.dl-failed');
     must(asked.at(-1).retry === true && asked.at(-1).retryTurnId, `retry: ${JSON.stringify(asked.at(-1))}`);
     must((await page.textContent('.dl-failed')) === 'Codex is signed out.', 'the reason is not said');
+    must(/It goes out/.test(await page.innerText('.dl-said')), 'what it had said before is gone');
     // The archive is slow to be read again: that must not matter when you open it again at once.
     const slowly = new Promise(done => (letCome = done)), wait = async r => { await slowly; await r.continue().catch(() => {}); };
     for (const url of ['**/api/corpus.js*', '**/api/conversations/*']) await page.route(url, wait);
@@ -893,6 +894,172 @@ try {
     };
     must((await about(68)) === 1, 'it took the one of which only the end is in sight');
     must((await about(0.8)) === 0, 'it passed over the one you are in');
+  });
+
+  await runner.check('from a note it is about the note; a private one is opened to agents where you ask, and nothing beside it', async () => {
+    const send = (method, url, body) => fetch(srv.baseUrl + url, { method, headers: { ...srv.headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json().then(j => (must(r.ok, url + ': ' + JSON.stringify(j)), j)));
+    for (const [name, words] of [['Boredom', 'It has no object.'], ['Letters', 'To nobody.']]) await send('POST', '/api/notes/file', { path: `Harbour/${name}.md`, content: words + '\n' });
+    await send('PUT', '/api/notes/privacy', { folders: [{ folder: 'Harbour', allowAgents: false }] });
+    here = ['claude'];
+    await at('human-memory/n/Harbour/Boredom.md');
+    await page.waitForFunction(() => document.body.innerText.includes('It has no object.'));
+    await page.locator('.tool', { hasText: 'Ask' }).click();
+    must((await page.locator('.dlg').innerText()).includes('Boredom'), 'it does not say what it is about');
+    next = { text: 'It is about waiting.' };
+    await ask('What is this about?');
+    await page.waitForSelector('.dl-failed');
+    must((await page.locator('.dl-failed').innerText()) === 'Boredom is private.', await page.locator('.dl-failed').innerText());
+    must((await page.locator('.dl-again button').allInnerTexts()).join() === 'Agents may read it', 'the way out');
+    await page.locator('.dl-again button').click();
+    await page.waitForFunction(() => document.querySelector('.dl-a .ans-body')?.innerText.includes('about waiting'));
+    must(asked.at(-1).anchor.ref === 'note:Harbour/Boredom.md' && asked.at(-1).prompt === 'What is this about?', JSON.stringify(asked.at(-1)));
+    must((await page.locator('.dl-q, .dl-you').allInnerTexts()).filter(t => t.includes('What is this about?')).length <= 1, 'the question stands there twice');
+    const rules = await fetch(srv.baseUrl + '/api/privacy/exclusions', { headers: srv.headers }).then(r => r.json());
+    must(rules.items.some(x => /^note-folder:harbour$/i.test(x.ref)) && rules.allow.map(x => x.ref).join() === 'note:Harbour/Boredom.md', 'more was opened: ' + JSON.stringify(rules));
+    // The note you go to next is what a question is about there, not the one you came from.
+    await page.evaluate(() => { location.hash = '#human-memory/n/Harbour/Letters.md'; });
+    await page.waitForFunction(() => document.body.innerText.includes('To nobody.'));
+    await page.waitForSelector('.dlg', { state: 'detached' });
+    await page.locator('.tool', { hasText: 'Ask' }).click();
+    must((await page.locator('.dlg').innerText()).includes('Letters'), 'it is still about the note before');
+    // Elsewhere among your notes it is about nothing in particular again.
+    await page.keyboard.press('Escape');
+    await at('human-memory');
+    must(await page.evaluate(async () => !(await import('/ui/js/state.js')).state.about?.ref), 'it is still about the note');
+  });
+
+  await runner.check('with all your manuscripts private, the one you ask in is opened where you ask, by its title, and once however often you press', async () => {
+    const send = (method, url, body) => fetch(srv.baseUrl + url, { method, headers: { ...srv.headers, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) }).then(r => r.json().then(j => (must(r.ok, url + ': ' + JSON.stringify(j)), j)));
+    const { manuscript: m } = await send('POST', '/api/manuscripts', { title: 'Winter Notebook' });
+    await send('PUT', `/api/manuscripts/${m.id}/chapters/1`, { title: 'First Light', text: 'The lamp was out before the ship was in, and nobody said so.\n' });
+    await send('POST', '/api/privacy/exclusions', { ref: 'all:manuscripts' });
+    here = ['claude'];
+    await at('studio/' + m.id + '/01');
+    await page.waitForFunction(() => document.querySelector('.cm-content')?.innerText.includes('The lamp was out'));
+    await page.locator('.tool', { hasText: 'Ask' }).click();
+    next = { text: 'Nobody says so.' };
+    await ask('Who put it out?');
+    await page.waitForSelector('.dl-failed');
+    must((await page.locator('.dl-failed').innerText()) === 'Winter Notebook is private.', await page.locator('.dl-failed').innerText());
+    const before = asked.length;
+    await page.locator('.dl-again button').dblclick();
+    await page.waitForFunction(() => [...document.querySelectorAll('.dl-a .ans-body')].some(x => x.innerText.includes('Nobody says so')));
+    await page.waitForTimeout(300);
+    must(asked.length === before + 1, 'it was asked ' + (asked.length - before) + ' times');
+    const rules = await send('GET', '/api/privacy/exclusions');
+    must(rules.allow.some(x => x.ref === m.id) && rules.items.some(x => x.ref === 'all:manuscripts'), 'more or less was opened: ' + JSON.stringify(rules));
+    await send('DELETE', '/api/privacy/exclusions?ref=all:manuscripts');
+  });
+
+  await runner.check('words that go over italics and on into the next paragraph are marked whole, in the colour of who answers, and found again another day', async () => {
+    here = ['claude', 'codex'];
+    const body = ['Nobody wrote it down.', 'The pilot said it <em>twice</em>, and nobody wrote it down.', 'So it was lost until the thaw, and <em>then</em> it was too late.', 'He went home.'];
+    const came = await fetch(`${srv.baseUrl}/api/import`, { method: 'POST', headers: { ...srv.headers, 'Content-Type': 'application/epub+zip', 'x-filename': 'The-Thaw.epub' }, body: createSampleEpub({ title: 'The Thaw', author: 'Ada Wick', chapters: [{ title: 'Ice', body }] }) });
+    must(came.ok, 'the book did not come');
+    await at('library');
+    await page.waitForFunction(() => window.ALEXANDRIA?.works.some(w => w.title === 'The Thaw'));
+    const text = await page.evaluate(async () => {
+      const { api } = await import('/ui/js/archive.js'), got = await api('GET', `/api/works/${ALEXANDRIA.works.find(w => w.title === 'The Thaw').id}/texts?include=blocks`);
+      return (got.texts || got).find(t => t.blocks.some(b => /pilot/.test(b.text))).id;
+    });
+    const clean = s => s.replaceAll('\u00AD', '').replaceAll('\u00A0', ' '), marks = () => page.evaluate(() => [...document.querySelectorAll('.book .asked')].map(m => [m.dataset.agent, m.textContent]));
+    const marked = async (agent, when) => {
+      const got = await marks();
+      must(clean(got.map(m => m[1]).join('')) === 'twice, and nobody wrote it down.So it was lost until the thaw', `${when}: marked is ${JSON.stringify(got)}`);
+      must(got.every(m => m[0] === agent), `${when}: not all of it is in one colour: ${JSON.stringify(got)}`);
+    };
+    const open = async () => { await at('reader/' + text); await page.waitForSelector('p[data-block]'); };
+    await open();
+    await page.evaluate(() => {
+      const [from, to] = [/pilot said/, /until the/].map(x => [...document.querySelectorAll('p[data-block]')].find(b => x.test(b.textContent.replaceAll('\u00AD', ''))));
+      const walk = document.createTreeWalker(to, NodeFilter.SHOW_TEXT);
+      while (walk.nextNode() && !walk.currentNode.data.includes('thaw'));
+      getSelection().setBaseAndExtent(from.querySelector('em').firstChild, 0, walk.currentNode, walk.currentNode.data.indexOf('thaw') + 4);
+    });
+    await page.waitForTimeout(760);
+    await page.keyboard.press('@');
+    await slip.waitFor();
+    await page.waitForFunction(() => document.querySelector('.book .asked')?.dataset.agent); // once the server has said who is here to answer
+    await marked('claude', 'asked');
+    await page.locator('.dl-who button', { hasText: /^Codex$/ }).click();
+    await page.waitForFunction(() => document.querySelector('.book .asked').dataset.agent === 'codex');
+    await marked('codex', 'another agent chosen');
+    next = { text: 'The pilot did.' };
+    await ask('Who said it?');
+    await page.waitForFunction(() => document.querySelector('.dl-a .ans-body')?.innerText.includes('The pilot did.'));
+    await rests();
+    must(asked.at(-1).anchor.quote === 'twice, and nobody wrote it down.\n\nSo it was lost until the thaw', `sent: ${JSON.stringify(asked.at(-1).anchor)}`);
+    await open();
+    await page.locator('.margin.left .gloss button').first().click();
+    await slip.waitFor();
+    await marked('codex', 'opened again');
+    const near = await page.evaluate(() => Math.abs(document.querySelector('.dlg').getBoundingClientRect().top - document.querySelector('.book .asked').getBoundingClientRect().top));
+    must(near < 40, `it stands ${near} px from the words`);
+  });
+  await runner.check('all that is chosen is sent: a table on the way, and into the next chapter, also when it is drawn from the end', async () => {
+    here = ['claude'];
+    const chapters = [
+      { title: 'The Lamp', body: ['Ice lay on it.', 'At nine the lamp went out.</p><table><tr><td>Oil</td><td>two <em>jars</em></td></tr><tr><td>Wick</td><td>one</td></tr></table><p>No one came.'] },
+      { title: 'The Tide', body: ['Then it was day, and the tide ran.', 'It was so. It was so. It was so.', 'It was so for a year.', 'He went home.'] },
+    ];
+    const came = await fetch(`${srv.baseUrl}/api/import`, { method: 'POST', headers: { ...srv.headers, 'Content-Type': 'application/epub+zip', 'x-filename': 'The-Weir.epub' }, body: createSampleEpub({ title: 'A Year at the Weir', author: 'Ada Fenn', chapters }) });
+    must(came.ok, 'the book did not come');
+    await at('library');
+    await page.waitForFunction(() => window.ALEXANDRIA?.works.some(w => w.title === 'A Year at the Weir'));
+    const [lamp, tide] = await page.evaluate(async () => {
+      const { api } = await import('/ui/js/archive.js'), got = await api('GET', `/api/works/${ALEXANDRIA.works.find(w => w.title === 'A Year at the Weir').id}/texts?include=blocks`);
+      return [/lamp went/, /tide ran/].map(x => (got.texts || got).find(t => t.blocks.some(b => x.test(b.text))).id);
+    });
+    const open = async (text, words) => {
+      await at('reader/' + text);
+      await page.waitForFunction(words => [...document.querySelectorAll('p[data-block]')].some(b => b.textContent.replaceAll('\u00A0', ' ').includes(words)), words);
+    };
+    /** From the last time a word stands in one paragraph to the first time another does in one after it. */
+    const choose = (from, to, backwards) =>
+      page.evaluate(([from, to, backwards]) => {
+        const says = node => node.textContent.replaceAll('\u00A0', ' ');
+        const point = ([paragraph, word], last) => {
+          const walk = document.createTreeWalker([...document.querySelectorAll('p[data-block]')].find(b => says(b).includes(paragraph)), NodeFilter.SHOW_TEXT);
+          while (walk.nextNode() && !says(walk.currentNode).includes(word));
+          const { currentNode: node } = walk;
+          return [node, last ? says(node).lastIndexOf(word) : says(node).indexOf(word) + word.length];
+        };
+        const ends = [point(from, true), point(to, false)];
+        getSelection().setBaseAndExtent(...(backwards ? ends.reverse() : ends).flat());
+      }, [from, to, backwards]);
+    const asks = async words => {
+      await page.waitForTimeout(760);
+      await page.keyboard.press('@');
+      await slip.waitFor();
+      next = { text: 'So it was.' };
+      await ask(words);
+      await page.waitForFunction(() => document.querySelector('.dl-a .ans-body')?.innerText.includes('So it was.'));
+      await rests();
+      return asked.at(-1).anchor;
+    };
+    for (const backwards of [false, true]) {
+      await open(lamp, 'the tide ran');
+      await choose(['lamp went', 'lamp'], ['the tide ran', 'day'], backwards);
+      const { quote, textId } = await asks('What was it?');
+      must(quote === 'lamp went out.\n\nOil\ttwo jars\nWick\tone\n\nNo one came.\n\nThen it was day', `sent${backwards ? ', drawn from the end' : ''}: ${JSON.stringify(quote)}`);
+      must(textId === lamp, 'it is kept in the chapter where it ends');
+    }
+    // Words that stand there three times are marked, another day, where they go on into the next paragraph.
+    await open(tide, 'for a year');
+    await choose(['so. It was', 'It was so.'], ['for a year', 'It was']);
+    await asks('And in winter?');
+    await open(tide, 'for a year');
+    await page.locator('.margin.left .gloss', { hasText: 'And in winter?' }).locator('button').first().click();
+    await slip.waitFor();
+    const marks = await page.evaluate(() =>
+      [...document.querySelectorAll('.book .asked')].map(m => {
+        const before = document.createRange();
+        before.setStart(m.closest('[data-block]'), 0);
+        before.setEndBefore(m);
+        return [before, m.textContent].map(x => String(x).replaceAll('\u00A0', ' ').replace(/^\d+/, ''));
+      }),
+    );
+    must(JSON.stringify(marks) === JSON.stringify([['It was so. It was so. ', 'It was so.'], ['', 'It was']]), `marked is ${JSON.stringify(marks)}`);
   });
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
 } finally {

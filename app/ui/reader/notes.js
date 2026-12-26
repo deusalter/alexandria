@@ -357,10 +357,17 @@ export function makeNotes(o) {
   const third = (sel) => ctx.quote ? word('Quote', 'Q', () => quote(sel?.())) : word('Ask', 'A', () => ask(sel?.()));   // beside a manuscript, words are quoted into it
   const extra = (selFn, page, rect) => (ctx.selectionActions?.({ page, sel: selFn, rect, host, say: o.say, hide }) || [])
     .map((a) => word(a.label, a.key || null, () => { const s = selFn(); if (s) a.run({ sel: s, page, rect, host, say: o.say, hide }); }));
-  function show(rect, words) {
+  function show([rect, end = rect], words) {
     bar.replaceChildren(...words); bar.hidden = false;
-    const r = host.getBoundingClientRect(), w = bar.offsetWidth, x = Math.max(8 + w / 2, Math.min(r.width - w / 2 - 8, rect.left - r.left + rect.width / 2)), above = rect.top - r.top - bar.offsetHeight - 8;
-    bar.style.left = x + 'px'; bar.style.top = (above > 4 ? above : rect.bottom - r.top + 8) + 'px';
+    const r = host.getBoundingClientRect(), w = bar.offsetWidth, tall = bar.offsetHeight + 8, above = rect.top - r.top - tall, below = end.bottom - r.top + 8, floor = o.scroller.getBoundingClientRect().bottom - r.top - tall;
+    const under = above <= 4 && below <= floor, by = under ? end : rect, x = Math.max(8 + w / 2, Math.min(r.width - w / 2 - 8, by.left - r.left + by.width / 2));
+    bar.style.left = x + 'px'; bar.style.top = (under ? below : Math.max(8, Math.min(floor, above))) + 'px';
+  }
+  // The first line of these words that is in sight, and the last one under it: the bar stands over the one or under the other, never on the words.
+  function linesOf(parts) {
+    const s = o.scroller.getBoundingClientRect(), g = flow().geo, c = pageOf(parts[0].el).col.getBoundingClientRect(), middle = c.left + g.measure + g.fold / 2, side = (q) => (g.spread && q.left > middle ? 1 : 0);
+    const seen = parts.flatMap((p) => [...rangeOf(p.el, p.start, p.end)?.getClientRects() || []]).filter((q) => q.width && q.bottom > s.top && q.top < s.bottom && (!flow().type.turned || (q.left >= c.left - 9 && q.left < c.right)));
+    const first = seen[0]; return first ? [first, seen.filter((q) => side(q) === side(first)).reduce((a, q) => (q.bottom > a.bottom ? q : a))] : [];
   }
   function hide() { bar.hidden = true; held = null; }
   function current() { const p = P(); if (!p) return null; return selected(o.scroller); }
@@ -370,7 +377,7 @@ export function makeNotes(o) {
     if (!s.rangeCount || s.isCollapsed || n?.closest(EDIT) || !n?.closest('.column')) { if (!held) hide(); return; }
     const sel = current(); if (!sel || o.byKey?.()) return hide();   // the keyboard has its keys for these
     held = null; const part = sel.parts[0], page = pageOf(part.el), old = sel.parts.length === 1 && same(page, part);
-    const first = rangeOf(part.el, part.start, part.end).getClientRects()[0], rect = first || sel.range.getBoundingClientRect(); show(rect, [
+    const lines = linesOf(sel.parts), rect = lines[0] || sel.range.getBoundingClientRect(); show(lines[0] ? lines : [rect], [
       old ? word('Unmark', 'M', () => remove(page, old)) : word('Mark', 'M', () => mark()), word('Note', 'N', () => note()), third(), word('Copy', null, () => copy()), ...look(sel, current), ...extra(() => current(), page, rect)]);
   }
   let letting = false;                               // this press lets go of what was selected, and does nothing else
@@ -390,11 +397,11 @@ export function makeNotes(o) {
     const s = getSelection(); if (s && !s.isCollapsed) return;
     const el = e.target.closest?.('mark.hl[data-a]'); if (!el || e.target.closest('.fnref')) return;
     const page = pageOf(el), ids = el.dataset.a.split(' '), ms = page.chapter.marks.filter((m) => ids.includes(m.id)), noted = ms.find((m) => m.note);
-    if (noted) { const it = page.items.right.find((x) => x.id === noted.id); if (it) { it.open = true; flow().settle(page); bring(it.el); it.el.classList.remove('flash'); void it.el.offsetWidth; it.el.classList.add('flash'); } return; }
+    if (noted) { const it = page.items.right.find((x) => x.id === noted.id); if (it) { it.open = true; flow().settle(page); if (it.el.classList.contains('under')) toSight(page, it.el); else bring(it.el); it.el.classList.remove('flash'); void it.el.offsetWidth; it.el.classList.add('flash'); } return; }
     const m = ms[0]; if (!m) return; held = m;
     const sel = () => { const b = page.blocks.get(m.block).el; return { parts: [{ block: m.block, el: b, start: m.start, end: m.end, quote: m.quote || b._text.slice(m.start, m.end) }], range: rangeOf(b, m.start, m.end), quote: b._text.slice(m.start, m.end) }; };
-    const rect = el.getClientRects()[0];
-    show(rect, [cameFrom(m) || '', word('Note', 'N', () => { hide(); begin(page, m); }), third(sel), word('Copy', null, () => copy(sel())), ...look(sel(), sel), ...extra(sel, page, rect), word('Remove', null, () => { hide(); remove(page, m); })]);
+    const lines = linesOf(sel().parts), rect = lines[0] || el.getClientRects()[0];
+    show(lines[0] ? lines : [rect], [cameFrom(m) || '', word('Note', 'N', () => { hide(); begin(page, m); }), third(sel), word('Copy', null, () => copy(sel())), ...look(sel(), sel), ...extra(sel, page, rect), word('Remove', null, () => { hide(); remove(page, m); })]);
   });
 
   // ---- the empty margin: right begins a note on that line's sentence, left asks about it ----

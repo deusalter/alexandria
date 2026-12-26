@@ -4,6 +4,7 @@
      #human-memory/notes           what you wrote beside your books
      #human-memory/notes/w-…       what you wrote in that book
      #human-memory/marks           every place you marked in your books, the newest first
+     #human-memory/marks/w-…       those in that book. ?find=… looks for these words among them, or with nothing for none
      #human-memory/words           the words you looked up in your books (mind/words.js)
      #human-memory/f/<folder>      a folder
      #human-memory/n/<path>        a note (mind/note.js)
@@ -11,12 +12,18 @@
      #human-memory/templates       your templates, and templates/<kind>/<name>.md one of them (mind/template-page.js)
      #human-memory/trash           what you threw away
      #human-memory/movein          moving in from Obsidian (mind/movein.js) */
+import { askOpen } from '../ask.js';
 import { h, looks } from '../dom.js';
 import { hand } from '../hand.js';
 import { daybook } from '../mind/daybook.js';
-import { column, contents, newNote, nowOpen, parent, setOpen, trash } from '../mind/folders.js';
+import { column, contents, lookFor, newNote, nowOpen, parent, setOpen, trash } from '../mind/folders.js';
 import { note } from '../mind/note.js';
 import { placeName } from '../router.js';
+import { searching } from '../search.js';
+
+let came = null; // the way here that was drawn last: drawn again, the page leaves the caret where it is
+
+let moving = null; // mind/movein.js, once it is fetched
 
 export function mount(main, r, ctx) {
   const [kind, ...rest] = (r.arg || '').split('/'),
@@ -30,16 +37,17 @@ export function mount(main, r, ctx) {
   // Pages you only go to now and then are fetched when you do, so opening the app stays light.
   const fetched = (module, run) => module.then(m => page.isConnected && run(m));
   if (kind === 'movein') {
-    let back = null;
-    fetched(import('../mind/movein.js'), m => {
-      m.moveIn({ page });
-      back = m.backOut;
-    });
-    ctx.onKey(['Escape'], () => back?.());
+    const draw = m => (moving = m).moveIn({ page, app: ctx });
+    ctx.onKey(['Escape'], () => moving?.backOut());
+    // Drawn again it is there at once: a key you press right after a choice is not lost.
+    if (moving) draw(moving);
+    else fetched(import('../mind/movein.js'), draw);
     return {};
   }
   const folder = kind === 'f' || kind === 'new' ? path : kind === 'n' ? parent(path) : '';
+  let settling = null; // until the caret is on today's page
   const P = setOpen({ page, col, leaf, side, folder, path: kind === 'n' ? path : null, stop: [] });
+  if (r.query.has('find')) { if (!r.restored) lookFor(r.query.get('find')); r.query.delete('find'); } // once: what you type after that stays
   column(P);
   if (kind === 'n' || kind === 'new') note(P, r.query.get('at'));
   else if (kind === 'trash') trash(P);
@@ -51,12 +59,14 @@ export function mount(main, r, ctx) {
       beside = kind === 'notes' || kind === 'marks';
     P.days = true;
     page.classList.add('days');
-    daybook(P, {
+    const days = daybook(P, {
       entry: beside ? null : kind,
       book: (beside && path) || null,
       only: beside ? kind : (kind ? null : asked.list || null),
       order: kind === 'marks' ? null : asked.order, // an agent puts your days in order, not your marks
     });
+    // You go to your days to write, unless you came for an earlier one, or back to where you were, or are putting a note in its place.
+    if (!kind && came !== r && !r.restored && !searching() && !askOpen() && !col.contains(document.activeElement)) settling = days.begin();
   }
   ctx.onKey(['n', 'N'], () => newNote(P));
   ctx.onKey(['f', 'F'], () => P.find.focus());
@@ -67,7 +77,9 @@ export function mount(main, r, ctx) {
   };
   ctx.onKey([']'], () => turn(1));
   ctx.onKey(['['], () => turn(-1));
+  came = r;
   return {
+    settling,
     leaf: own ? leaf : null,
     destroy() {
       for (const f of P.stop) f();
