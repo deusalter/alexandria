@@ -85,14 +85,22 @@ try {
     await send('DELETE', '/api/notes/file?path=' + encodeURIComponent(third.note.path));
     await at('graph');
     await page.getByText('Add a book').waitFor();
+    // While you look, one comes from outside, and goes again.
+    await ready();
+    const came = await send('POST', '/api/notes/file', { folder: 'Garden', title: 'Rain', content: 'All week.\n' });
+    await page.locator('.gfoot').getByText('Pictures').waitFor();
+    must(!(await page.getByText('Add a book').count()), 'it still asks for a book');
+    await key('/');
+    await page.waitForFunction(() => document.querySelector('.gfoot').contains(document.activeElement));
+    await send('DELETE', '/api/notes/file?path=' + encodeURIComponent(came.note.path));
+    await page.getByText('Add a book').waitFor();
+    must(!(await page.locator('.gfoot').getByText('Pictures').count()), 'there are pictures of nothing');
+    // So does a first book, which another window adds.
+    const added = await fetch(`${srv.baseUrl}/api/import`, { method: 'POST', headers: { ...srv.headers, 'Content-Type': 'application/epub+zip', 'x-filename': 'one.epub' }, body: createSampleEpub() });
+    must(added.ok, 'the book was not added');
+    await page.locator('.gfoot').getByText('Pictures').waitFor();
   });
 
-  const res = await fetch(`${srv.baseUrl}/api/import`, {
-    method: 'POST',
-    headers: { ...srv.headers, 'Content-Type': 'application/epub+zip', 'x-filename': 'one.epub' },
-    body: createSampleEpub(),
-  });
-  if (!res.ok) throw new Error(`import failed: ${await res.text()}`);
   await at('graph');
   await page.click('.gfoot-which');
   await page.click('.mind-menu >> text=Uranographia');
@@ -324,16 +332,15 @@ try {
     for (const size of [{ width: 1920, height: 1080 }, was]) {
       await page.setViewportSize(size);
       await page.waitForFunction(w => innerWidth === w, size.width);
-      await page.waitForTimeout(400); // the graph is told
-      const [ends, foot] = await page.evaluate(() => {
+      const below = () => {
         const frame = document.querySelector('#graph-host iframe'),
           l = frame.contentDocument.getElementById('legend');
-        return [
-          frame.getBoundingClientRect().top + l.getBoundingClientRect().bottom,
-          document.querySelector('.gfoot').getBoundingClientRect().top,
-        ];
+        return frame.getBoundingClientRect().top + l.getBoundingClientRect().bottom - document.querySelector('.gfoot').getBoundingClientRect().top;
+      };
+      await page.waitForTimeout(400); // the graph is told
+      await page.waitForFunction(`(${below})() <= 0`).catch(async () => {
+        throw new Error(`at ${size.width} it ends ${Math.round(await page.evaluate(below))} px below the top of the line at the foot`);
       });
-      must(ends <= foot, `at ${size.width} it ends ${Math.round(ends - foot)} px below the top of the line at the foot`);
     }
     await key('Escape');
     await opens(false);
@@ -369,6 +376,25 @@ try {
     await key('Escape');
     await opens(false);
     await page.waitForFunction(() => document.activeElement.classList.contains('gfoot-which'));
+    // Asked for in Search, it gives the keyboard to the Graph; and what agents changed lies before it, and closes first.
+    const sees = (what, it) =>
+      page.waitForFunction(it).catch(async () => {
+        throw new Error(`${what}; the keyboard is on ${await page.evaluate(() => document.activeElement.outerHTML.slice(0, 120))}`);
+      });
+    await page.keyboard.press('Control+k');
+    await sees('Search did not open', () => document.activeElement?.closest('#finder'));
+    await page.keyboard.type('graph’s legend');
+    await sees('Search does not offer it', () => /legend/.test(document.querySelector('#finder [role=option][aria-selected=true]')?.textContent || ''));
+    await page.keyboard.press('Enter');
+    await opens(true);
+    await key('h');
+    await sees('the changes did not open', () => !document.getElementById('hand').hidden);
+    await key('Escape');
+    await sees('the changes did not close', () => document.getElementById('hand').hidden);
+    await opens(true);
+    await key('Escape');
+    await opens(false);
+    await sees('the keyboard did not come back', () => document.activeElement.classList.contains('gfoot-which'));
     // Left open, it is closed when you come back.
     await key('l');
     await opens(true);

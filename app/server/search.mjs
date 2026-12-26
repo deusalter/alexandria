@@ -1,7 +1,7 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { withArchiveIndex } from './archive.mjs';
-import { alike, ASKING, begunDotted, bestIn, COMMON, dotted, enough, fold, GOES_ON, holdsWhole, HOW, inHebrew, isPhrase, isSmall, leads, loosely, nearly, outgrown, seek, telling, telltale, termsOf, UNSPACED } from '../ui/js/match.js';
+import { alike, ASKING, begunDotted, bestIn, COMMON, dotted, enough, fold, GOES_ON, holdsWhole, HOW, HYPHEN, inHebrew, isPhrase, isSmall, leads, loosely, mayPart, nearly, outgrown, PARTED, seek, telling, telltale, termsOf, UNSPACED } from '../ui/js/match.js';
 import { anyForm, apart, bare, forIndex, nearForIndex } from './bare.mjs';
 import { definitionsIn } from './memory/closed-names.mjs';
 import { splitParagraphs } from './index-db.mjs';
@@ -61,12 +61,14 @@ export const CJK_RE = UNSPACED;
 
 const IN_WORD = '[\\p{L}\\p{N}\\p{M}]';
 const NASAL = /^[ङञणनम]्$/;
+const parted = (word) => [...word].join(HYPHEN);
 /** These words one after another in normalized text, with `between` between them. grows: the last may go on. Where a
  *  script has no spaces they stand anywhere; in Arabic and Hebrew the small words set against the first are part of it. */
 function saying(words, { between = '[^\\p{L}\\p{N}\\p{M}]+', grows = false } = {}) {
   const said = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), begun = grows && begunDotted(words.at(-1));
   if (begun) said.push(`(?:${said.pop()}|${begun})`);
   if (words.some((w) => UNSPACED.test(w))) return `(${said.join('[^\\p{L}\\p{N}\\p{M}]*')})`;
+  if (words.length === 1 && mayPart(words[0])) said[0] = parted(words[0]);
   const before = leads(words.join(' ')), open = grows || GOES_ON.test(words.at(-1));
   return `(?<!${IN_WORD})(${before.length ? `(?:${before.join('|')})?` : ''}${said.join(between)}${open ? `${IN_WORD}*` : `(?!${IN_WORD})`})`;
 }
@@ -329,7 +331,7 @@ function textMatchesAllParsed(rawText, parsed) {
   const norm = normalizeSimple(rawText);
   if (!norm) return false;
   for (const ph of parsed.phrases) {
-    if (!ph.term && norm.indexOf(ph.words[0]) === -1) return false;
+    if (!ph.term && norm.indexOf(ph.words[0]) === -1 && !(ph.words.length === 1 && mayPart(ph.words[0]) && PARTED.test(norm))) return false;
     ph.re.lastIndex = 0;
     if (!ph.re.test(norm)) return false;
   }
@@ -375,7 +377,7 @@ function findMatchRangesInText(rawText, parsed, met = null) {
   // 1. Exact phrases (words separated by non-word runs)
   for (const ph of parsed.phrases) {
     // Fast pre-check: first word must appear in norm
-    if (!ph.term && norm.indexOf(ph.words[0]) === -1) continue;
+    if (!ph.term && norm.indexOf(ph.words[0]) === -1 && !(ph.words.length === 1 && mayPart(ph.words[0]) && PARTED.test(norm))) continue;
     const re = ph.re, isPhrase = ph.words.length > 1, small = isSmall(ph.text); // Search sends every finished word in quotes
     re.lastIndex = 0;
     let m, some = 0;
@@ -418,6 +420,15 @@ function findMatchRangesInText(rawText, parsed, met = null) {
       }
       pos += w.length;
       if (some >= 400) break;
+    }
+    if (isCjk || !mayPart(w) || !PARTED.test(norm)) continue;
+    for (const m of norm.matchAll(new RegExp(saying([w], { grows: t.prefix }), 'gu'))) {
+      if (!PARTED.test(m[0])) continue; // it was found above
+      const last = m.index + m[0].length - 1;
+      met?.add(t);
+      if (ascii) spans.push({ start: m.index, end: last + 1, isPhrase: false, small });
+      else spans.push({ start: mapStart[m.index], end: mapEnd[last], isPhrase: false, small });
+      if (++some >= 400) break;
     }
   }
 

@@ -31,6 +31,7 @@ import {
 } from '../notes/privacy.mjs';
 import { noteThatWas } from '../history/engine.mjs';
 import { openNoteIndex, syncNoteIndex } from '../notes/index-db.mjs';
+import { renamedInAsked } from '../team/asked.mjs';
 import { inTurn } from '../turns.mjs';
 import {
   validateObsidianVaultPath,
@@ -236,7 +237,8 @@ export const routes = [
       }
       const updateLinks = body.updateLinks !== false;
       const result = await moveNoteOrFolder(archiveDir, body.from, body.to, { updateLinks });
-      // Discoveries and conversations about it go along. The note is in its new place by now, whatever comes of that.
+      // Discoveries and conversations about it go along, and the work asked of agents on it. The note is in its new place by now, whatever comes of that.
+      await renamedInAsked(archiveDir, result.moved.from, result.moved.to).catch(() => {});
       const followed = await refsFollow(archiveDir, result.moved).catch(() => []);
       const told = [...followed, ...(result.updatedBeyond || []).map((f) => f.path)];
       if (told.length) await notifyArchiveChanged(archiveDir, told).catch(() => {});

@@ -42,7 +42,7 @@ try {
   });
   await runner.check('drawn afresh it is still one arm, and another theme has its lines as before', async () => {
     await page.setViewportSize({ width: 1500, height: 900 }); await page.waitForFunction(() => document.querySelectorAll('.hb-arm').length === 1 && [...document.querySelectorAll('.fe i')].every((i) => i.childElementCount === 1)); await page.setViewportSize({ width: 1280, height: 800 });
-    await open('mordant'); await page.waitForSelector('.fe i', { state: 'attached' }); ok(!(await page.locator('.hb-arm, .hb-barb').count()), 'in Mordant'); ok((await lines()).every((l) => !/, 0\)|transparent/.test(l.bare)), 'lines are gone in Mordant');
+    await open('mordant'); await page.waitForSelector('.fe i', { state: 'attached' }); ok(!(await page.locator('.hb-arm, .hb-barb').count()), 'in Mordant'); ok(await page.evaluate(() => (() => { const fe = document.createElement('div'), i = document.createElement('i'); fe.className = 'fe'; fe.append(i); document.querySelector('.nt-side').append(fe); const c = getComputedStyle(i), seen = parseFloat(c.height) >= 1 && !/, 0\)|transparent/.test(c.backgroundColor); fe.remove(); return seen; })()), 'a plain line is not seen in Mordant');
   });
   await runner.check('no page threw an error', async () => ok(!errors.length, errors.join('; ')));
 } finally { await browser.close(); await srv.stop(); }

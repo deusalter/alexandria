@@ -148,11 +148,11 @@ export async function still(app, name, hash) {
   let left = (await app.quiet(name)).armed;
   const long = left.filter((t) => (t.what !== 'setTimeout' || t.ms > SOON) && !ONCE.test(name1(t))).map(name1);
   assert.deepEqual(long, [], `${name} goes on: ${long.join('; ')}`);
-  const soon = left.filter((t) => t.ms <= SOON);
-  if (soon.length) {
-    await new Promise((r) => setTimeout(r, Math.max(...soon.map((t) => t.ms))));
+  // What comes once is waited for. On a slow machine a picture can still be painted meanwhile, and leaves one of its own: only what comes again and again goes on.
+  for (let i = 0; i < 4 && left.some((t) => t.ms <= SOON); i++) {
+    await new Promise((r) => setTimeout(r, Math.max(...left.filter((t) => t.ms <= SOON).map((t) => t.ms))));
     left = (await app.quiet(name)).armed.filter((t) => !ONCE.test(name1(t)));
-    assert.deepEqual(left.map(name1), [], `${name} goes on: ${left.map(name1).join('; ')}`);
   }
+  if (left.some((t) => t.ms <= SOON || t.what !== 'setTimeout')) assert.deepEqual(left.map(name1), [], `${name} goes on: ${left.map(name1).join('; ')}`);
   assert.ok(await app.undrawn(1100), `${name} is drawn again and again`);
 }

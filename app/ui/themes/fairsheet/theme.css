@@ -305,7 +305,7 @@ html[data-theme=fairsheet] .chap {
   color: var(--ink-soft);
   margin-bottom: 6px;
 }
-html[data-theme=fairsheet] .text-title {
+html[data-theme=fairsheet] :is(.text-title, .book-title) {
   font-family: var(--f-text);
   font-style: italic;
   font-weight: 400;
@@ -892,3 +892,8 @@ html[data-theme=fairsheet] .fs-years .lit .ring { stroke: var(--accent); stroke-
 
 /* How another place, or another light, comes: the sheet is unrolled. */
 html[data-theme=fairsheet] .comes, html[data-theme=fairsheet][data-moves=light]::view-transition-old(root) { --comes: linear-gradient(90deg, #000 calc(var(--laid) * 101%), transparent 0); }
+
+/* Where a chapter begins (opening.js). */
+html[data-theme=fairsheet] { --title-face: .5; --title-most: calc(138 * var(--u, 1px)); --title-air: 5; }
+html[data-theme=fairsheet] .book .text-head { padding-bottom: 0; margin-bottom: calc(var(--line) * 3); }
+html[data-theme=fairsheet] .book p.drop { --initial: 5; }
