@@ -39,12 +39,14 @@ import {
 import { ensureBackupScheduler, stopBackupScheduler } from './routes/export.mjs';
 import { closeErrands, forgetErrands } from './agents/errands.mjs';
 import { closeTwo, forgetTwo } from './agents/two.mjs';
+import { closeAsked, forgetAsked } from './team/asked.mjs';
 import {
   recordHistoryActivity,
   startHistoryScheduler,
   stopHistoryScheduler,
 } from './history/engine.mjs';
 import { recoverInterruptedHistoryRestore } from './history/restore.mjs';
+import { recoverOwnRestore } from './export/backup.mjs';
 import { recoverInterruptedReplaces } from './import/common.mjs';
 import { finishAllRenames } from './manuscripts/draft.mjs';
 import { noted } from './manuscripts/days.mjs';
@@ -82,6 +84,10 @@ function resolveServerToken(explicitToken) {
   }
   return generateToken();
 }
+
+// These tell the index which files they changed (safeNotifyDataIndex in notes/store.mjs): with thousands of notes, looking
+// through all of them again after each would keep everybody waiting.
+const NAMES_ITS_FILES = new Set(['file', 'attachment', 'move', 'trash', 'trash/restore'].map((what) => `/api/notes/${what}`));
 
 function mutationScopeForPath(pathname) {
   if (pathname === '/api/arrange' || pathname.startsWith('/api/arrange/')) return [];
@@ -238,12 +244,13 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
               recordHistoryActivity(resolvedArchiveDir);
             }
           }
+          const said = isMutation && NAMES_ITS_FILES.has(parsedUrl.pathname);
           const tracksIndexMutation = isMutation && !(Array.isArray(scope) && scope.length === 0);
           const isAgentRoute = isMutation && isLongRunningAgentRoute(parsedUrl.pathname);
           const mutationPool = isAgentRoute ? inFlightAgentMutations : inFlightMutations;
           if (tracksIndexMutation) {
             await flushArchiveWatchChanges(resolvedArchiveDir).catch(() => {});
-            beginArchiveMutation(resolvedArchiveDir, scope);
+            beginArchiveMutation(resolvedArchiveDir, scope, { said });
           }
           let settleMutation = null;
           let mutationToken = null;
@@ -253,7 +260,7 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
           }
           try {
             const answer = () => dispatchApi(activeRoutes, req, res, parsedUrl, resolvedArchiveDir);
-            const tell = (wrote) => endArchiveMutation(resolvedArchiveDir, scope, { clientId, wrote }).catch(() => {});
+            const tell = (wrote) => endArchiveMutation(resolvedArchiveDir, scope, { clientId, wrote, said }).catch(() => {});
             // These are in no index, but the other windows want to hear of them.
             const isTold = isMutation && /^\/api\/(?:compositions|templates)(?:\/|$)/.test(parsedUrl.pathname);
             const tellOnly = (wrote) => tellOfFiles(resolvedArchiveDir, wrote).catch(() => {});
@@ -330,6 +337,7 @@ export async function startServer({
 
   const serverToken = resolveServerToken(token);
   const routesPromise = loadRoutes(routesDir);
+  await recoverOwnRestore(resolvedArchiveDir).catch(() => {});
   await ensureArchiveLayout(resolvedArchiveDir, { tempCleanup: false });
   await recoverInterruptedHistoryRestore(resolvedArchiveDir).catch(() => {});
   await recoverInterruptedReplaces(resolvedArchiveDir).catch(() => {});
@@ -416,7 +424,7 @@ export async function startServer({
   const close = () =>
     new Promise((resolve, reject) => {
       closeEventStreams(resolvedArchiveDir);
-      const errandsClosed = Promise.all([closeErrands(resolvedArchiveDir), closeTwo(resolvedArchiveDir)]).catch(() => {});
+      const errandsClosed = Promise.all([closeErrands(resolvedArchiveDir), closeTwo(resolvedArchiveDir), closeAsked(resolvedArchiveDir)]).catch(() => {});
       const queueClosed = closeImportQueue(resolvedArchiveDir).catch(() => {});
       server.close(async (err) => {
         try {
@@ -435,6 +443,7 @@ export async function startServer({
         } finally {
           forgetErrands(resolvedArchiveDir);
           forgetTwo(resolvedArchiveDir);
+          forgetAsked(resolvedArchiveDir);
           releaseIndexOnce();
         }
         if (err) reject(err);

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// An empty archive: the Library offers the guide, ten classics in outline, and your own books and writing beside them.
-import { authenticateContext, startRealServer, launchBrowser, createRunner, waitForCondition } from './ui-harness.mjs';
+// An empty archive: the Library offers the guide, ten classics, and your own books and writing beside them.
+import { ALL_THEMES, authenticateContext, startRealServer, launchBrowser, createRunner, waitForCondition } from './ui-harness.mjs';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 const srv = await startRealServer(), browser = await launchBrowser(), pageErrors = [];
@@ -14,13 +14,37 @@ const ten = async (page) => { await page.waitForSelector('.shelf [role=option][a
 const act = (page) => page.locator('.lib-act');
 
 try {
-  for (const [theme, size] of [['mordant', [1280, 800]], ['proof', [1280, 800]], ['tacet', [1920, 1080]]]) await runner.check(`the guide and ten books in outline, all in sight, in ${theme} at ${size.join('×')}`, async () => {
+  for (const [theme, size] of [['mordant', [1280, 800]], ['proof', [1280, 800]], ['tacet', [1920, 1080]]]) await runner.check(`the guide and ten books, all in sight, in ${theme} at ${size.join('×')}`, async () => {
     const page = await open(theme, size), books = await ten(page); ok(await books.count() === 11, `${await books.count()} books`); ok(/^The Guide/.test(await page.locator('.lib-title').innerText()) && await act(page).innerText() === 'Read', 'the guide does not come first');
     const bad = await page.evaluate(() => { const S = document.querySelector('.shelf').getBoundingClientRect(), out = [];
       for (const b of document.querySelectorAll('.shelf [role=option]')) { const r = b.getBoundingClientRect(); if (r.top < S.top - 1 || r.bottom > S.bottom + 1 || r.right > innerWidth) out.push(b.textContent); if (b.scrollWidth > b.clientWidth + 2 && !b.querySelector('.m-spine')) out.push('cut: ' + b.textContent); }
       for (const b of document.querySelectorAll('.lib-hand button, .lib-hand a')) if (b.getBoundingClientRect().bottom > innerHeight) out.push('out of sight: ' + b.textContent);
       return out; });
     ok(!bad.length, bad.join('; ')); ok(await page.locator('.primary').count() === 1 && await page.locator('.primary').innerText() === 'Add your own', 'one thing stands out: your own books'); await page.close();
+  });
+
+  await runner.check('in every theme they are drawn as they would stand there, faint, and the chosen one in full', async () => {
+    const page = await open('mordant', [1280, 800]), wrong = [], one = { habitus: '.hb-body svg', proof: '.p-plate', fairsheet: '.fs-isle', selvedge: '.sv-silk', tacet: '.t-note' }; await ten(page);
+    for (const theme of ALL_THEMES.filter((t) => !['mordant', 'glossa'].includes(t))) {
+      await page.evaluate((t) => window.AX.userSetTheme(t, { quiet: true }), theme); await page.waitForFunction((t) => document.documentElement.dataset.theme === t && document.querySelector('.shelf .st-book[aria-selected=true]'), theme); await page.waitForTimeout(600);
+      const s = await page.evaluate((sel) => { const all = [...document.querySelectorAll('.shelf .st-book')], look = (b) => { const c = getComputedStyle(b); return c.backgroundColor + c.backgroundImage; }; return { bare: document.querySelectorAll('.shelf .unknown').length, drawn: sel ? all.filter((b) => b.querySelector(sel)).length : all.length, full: sel ? all.map((b) => +getComputedStyle(b.querySelector(sel) || b).opacity).filter((o) => o > .6).length : 1, kinds: new Set(all.map(look)).size }; }, one[theme]);
+      if (s.bare || s.drawn !== 11 || s.full !== 1 || (!one[theme] && s.kinds < 4)) wrong.push(theme + ' ' + JSON.stringify(s));
+    }
+    ok(!wrong.length, wrong.join('; ')); await page.close();
+  });
+
+  await runner.check('the title on a light cloth can be read, faint, looked at and chosen, by day and by night; a book nobody knows has an outline', async () => {
+    const page = await open('mordant', [1280, 800]), wrong = []; await ten(page);
+    // The colour of the letters against what is most of the spine.
+    const reads = async (el) => { const shot = (await el.screenshot()).toString('base64'); return el.evaluate(async (el, shot) => { const m = await createImageBitmap(new Blob([Uint8Array.from(atob(shot), (x) => x.charCodeAt(0))])), c = new OffscreenCanvas(m.width, m.height).getContext('2d'), light = (r, g, b) => [r, g, b].map((v) => ((v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4)).reduce((s, v, i) => s + v * [.2126, .7152, .0722][i], 0); c.drawImage(m, 0, 0);
+      const d = c.getImageData(m.width * .2, m.height * .1, m.width * .6, m.height * .8).data, all = []; for (let i = 0; i < d.length; i += 4) all.push(light(d[i], d[i + 1], d[i + 2])); const ink = light(...getComputedStyle(el.querySelector('.st-spine') || el).color.match(/[\d.]+/g).slice(0, 3).map(Number)), ground = all.sort((a, b) => a - b)[all.length >> 1]; return (Math.max(ink, ground) + .05) / (Math.min(ink, ground) + .05); }, shot); };
+    for (const theme of ['lucubration', 'zwischenraum', 'engine']) for (const light of ['night', 'day']) {
+      await page.evaluate((t) => { window.AX.userSetTheme(t, { quiet: true }); }, theme); await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme); // a look comes when it is chosen
+      await page.evaluate((l) => { if (document.documentElement.dataset.light !== l) window.AX.toggleLight(); }, light); await page.waitForFunction((l) => document.documentElement.dataset.light === l, light);
+      for (const title of ['Walden', 'Phaedrus']) { const el = page.locator('.shelf .st-book').filter({ hasText: title }), at = {}; await page.locator('.shelf .st-book').first().click(); await page.mouse.move(2, 2); await page.waitForTimeout(500); at.faint = await reads(el); await el.hover(); await page.waitForTimeout(500); at.hovered = await reads(el); await el.click(); await page.mouse.move(2, 2); await page.waitForTimeout(500); at.chosen = await reads(el); for (const [k, v] of Object.entries(at)) if (v < 4.4) wrong.push(`${theme} by ${light}: ${title} ${k} ${v.toFixed(2)}`); }
+    }
+    await page.evaluate(() => window.AX.userSetTheme('proof', { quiet: true })); await page.waitForSelector('.shelf .p-plate'); const line = await page.evaluate(() => { const b = document.querySelector('.shelf .st-book:not([aria-selected=true])'); b.classList.add('unknown'); const s = getComputedStyle(b.querySelector('.p-plate')); return s.outlineStyle + s.opacity; }); if (line !== 'dashed1') wrong.push('proof: a book nobody knows ' + line);
+    ok(!wrong.length, wrong.join('; ')); await page.close();
   });
 
   let words = '';
@@ -44,10 +68,10 @@ try {
   });
   await runner.check('Library is now your own shelf, and Search finds the ten again', async () => {
     await page.keyboard.press('1'); await waitForCondition(async () => await page.locator('.shelf [role=option]').count() === 1, 'not one book');
-    await page.keyboard.press('/'); await page.keyboard.type('ten classics'); await page.keyboard.press('Enter'); await page.waitForFunction(() => location.hash === '#library/classics'); await ten(page);
+    await page.keyboard.press('/'); await page.keyboard.type('ten classics'); await page.keyboard.press('Enter'); await page.waitForFunction(() => /^#library\/classics(\?|$)/.test(location.hash)); await ten(page);
   });
   await runner.check('Add the rest goes on when you leave, and adds each once', async () => {
-    await page.getByRole('button', { name: 'Add the rest' }).click(); await page.keyboard.press('6'); await page.waitForSelector('.page.discovery, [data-place=discovery], #main');
+    await page.getByRole('button', { name: 'Add the rest' }).click(); await page.keyboard.press('5'); await page.waitForSelector('.page.discovery, [data-place=discovery], #main');
     const have = async () => (await (await fetch(srv.baseUrl + '/api/starters', { headers: srv.headers })).json()).books.filter((b) => b.workId).length;
     await waitForCondition(async () => await have() === 10, 'not all ten were added', 60000);
     await page.keyboard.press('1'); await waitForCondition(async () => await page.locator('.shelf [role=option]').count() === 10, 'they are not on the shelf', 30000);

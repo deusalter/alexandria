@@ -6,7 +6,7 @@ import { h } from '../dom.js';
 import { arrow, openMenu } from '../menu.js';
 import { toast } from '../pieces.js';
 import { go } from '../router.js';
-import { extractBlockSlice, extractHeadingSlice, onlyShown, parseEmbedTarget } from './embed.js';
+import { awaits, extractBlockSlice, extractHeadingSlice, onlyShown, parseEmbedTarget } from './embed.js';
 import { ask, asRead, b, isNote, startMoving, stem, throwAway, toFolder, toNote } from './folders.js';
 import { keeps } from './keeping.js';
 import { blocksOf, draw, opensPage } from './markdown.js';
@@ -304,6 +304,7 @@ export function makeReadOnlyCtx(P, currentPath, picture) {
               .then(res => {
                 const resolved = res && res.resolvedPath;
                 if (resolved) go(toNote(resolved) + hash);
+                else if (res?.chapter) go('#studio/' + res.chapter.id); // what you link to is in the Studio now
                 else go(toNote(fallbackPath) + hash);
               })
               .catch(() => go(toNote(fallbackPath) + hash));
@@ -333,12 +334,13 @@ export function makeReadOnlyCtx(P, currentPath, picture) {
     embed: (target, alt) => {
       const it = parseEmbedTarget(target, alt), file = plain(it.filePart), name = it.alt || plain(it.targetPart);
       if (web(it.targetPart) || !PICTURE.test(file)) return ctx.address(it.targetPart, [name]);
-      const el = ctx.link(file, name);
-      ask('/api/notes/resolve', { target: file, from: currentPath || '' }).then(
-        res => res?.resolvedPath && el.replaceWith(picture(res.resolvedPath, { alt: it.alt, class: 'cv-img', width: it.width, height: it.height })),
-        () => {}, // its name stays
-      );
-      return el;
+      const waits = now => awaits(ctx.link(file, name), file, currentPath, shown, now),
+        shown = x => {
+          const pic = picture(x.resolvedPath, { alt: it.alt, class: 'cv-img', width: it.width, height: it.height });
+          pic.addEventListener('error', () => !pic.src && pic.replaceWith(waits(false)), { once: true }); // it has just been taken away
+          return pic;
+        };
+      return waits(true);
     },
     tick: () => {},
   };
@@ -804,7 +806,13 @@ export async function canvasView(P, n, tools, before = null) {
       el.append(...(isPicture ? [body, head] : [head, body])); // under a picture its name, as under one in a book
       el.classList.toggle('is-picture', isPicture);
       if (isPicture) {
-        body.append(picture(cleanPath, { alt: stem(cleanPath), class: 'cv-img' }));
+        // Not there yet: its card keeps its name, and shows it when it comes. Just after it was taken away it can still be said to be there: that is believed once.
+        const shown = (path, again = false) => {
+          const pic = picture(path, { alt: stem(path), class: 'cv-img' });
+          pic.addEventListener('error', () => pic.replaceWith(awaits(h('span'), cleanPath, P.path, x => shown(x.resolvedPath), again)), { once: true });
+          return pic;
+        };
+        body.append(shown(cleanPath, true));
       } else if (cleanPath && isNote(cleanPath)) {
         let shown = null,
           asked = 0;
@@ -829,6 +837,7 @@ export async function canvasView(P, n, tools, before = null) {
             if (err?.status !== 404 || turn !== asked) return;
             shown = null;
             body.replaceChildren(); // the note is gone, its words too
+            ask('/api/notes/resolve', { target: cleanPath, from: P.path }).then(r => r?.chapter && (head.firstChild.href = '#studio/' + r.chapter.id), () => {}); // or it is a chapter now
           });
         el.again();
       }
@@ -1072,6 +1081,8 @@ export async function canvasView(P, n, tools, before = null) {
       type: 'button',
       class: 'nc-more',
       'aria-label': 'This canvas',
+      'aria-haspopup': 'menu',
+      'aria-expanded': 'false',
       onclick: e => {
         const items = [
           { label: 'Save a copy', act: saveCopy },

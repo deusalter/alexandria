@@ -75,6 +75,7 @@ function shadeSpine(baseHex, dx, day) {
   return { bg: `linear-gradient(90deg, ${stops.join(', ')})`, ink, titleAlpha };
 }
 
+const morning = () => Promise.all([import('./morning.js'), document.fonts.load('600 100px "Cormorant Garamond"', '0123456789')]).then(([m]) => m);
 kit.registerTheme({
   id: 'lucubration',
   name: 'Lucubration',
@@ -88,7 +89,6 @@ kit.registerTheme({
     reader: 'Desk',
     studio: 'Desk',
     'human-memory': 'Exposure',
-    'agent-memory': 'Borrowed',
     discovery: 'Rays',
     graph: 'Night',
   },
@@ -97,6 +97,8 @@ kit.registerTheme({
   graph: 'celestial',
   reading: 'Light is ink: the book sits in warm Literata inside a lamp-black shadow well, your notes stand on the right under a warm flame, and agents speak on the left in borrowed light — moon phase for Claude Code (Newsreader), shuttered slit for Codex (Commit Mono), phosphor grains for Antigravity (Archivo). Under each book spine, the hairline’s ember colour marks how long since you last opened it.',
   slots: {
+    nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
+    day: kit.later(() => morning().then((m) => m.day)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     /* ---------- 1. The Lamplit Stacks: the lamp follows your hand, else it stands before the chosen book ---------- */
     shelf(el, ctx) {
@@ -110,7 +112,7 @@ kit.registerTheme({
           if (s.w.id.startsWith('ms-')) continue; // your own sheets give their own light
           const far = s.w.id === chosen ? 0 : Math.hypot(x - from.x, (y - from.y) * .8) / kit.scale;
           const c = shadeSpine(s.w.spineColor || '#555555', far, day);
-          s.el.style.background = c.bg; s.el.style.color = c.ink; s.el.style.setProperty('--lit', (day ? 1 : clamp(1.12 - far / 900, .5, 1.05)).toFixed(2));
+          s.el.style.background = s.w.offered ? `linear-gradient(var(--veil) 0 0), ${c.bg}` : c.bg; if (s.w.offered) s.el.style.setProperty('--own', c.ink); else s.el.style.color = c.ink; s.el.style.setProperty('--lit', (day ? 1 : clamp(1.12 - far / 900, .5, 1.05)).toFixed(2));
         }
       }
       const relight = () => { if (!soon) soon = requestAnimationFrame(light); };
@@ -225,7 +227,7 @@ kit.registerTheme({
     },
   },
 
-  /* Presentation-only pass: blackbody date temperatures & agent-memory plate hue */
+  /* Presentation-only pass: blackbody date temperatures */
   decorate(main, ctx) {
     const isDay = ctx.light === 'day';
     if (ctx.surface === 'reader') {

@@ -2,18 +2,25 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { bare, bareWithPlaces, plain } from '../bare.mjs';
-import { WORD } from '../../ui/js/match.js';
+import { isMainThread, Worker } from 'node:worker_threads';
+import { apart, bare, bareWithPlaces, forIndex, plain } from '../bare.mjs';
+import { isSmall, spelled, WORD } from '../../ui/js/match.js';
 import { safeResolve, ensureDir } from '../fs-atomic.mjs';
 import { parseFrontMatter, parseMarkdown, normalizeHeading, slugifyHeading, extractOpening } from './markdown.mjs';
 import { farFrom, nameWords } from './near.mjs';
 import { watchTree } from '../watch-tree.mjs';
 import { detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
 import { copyOfNote } from '../sync/pages.mjs';
+import { lookForYours } from '../written-over.mjs';
 
-const SCHEMA_VERSION = 8;
+const SCHEMA_VERSION = 10;
 const MAX_FTS_TEXT_BYTES = 8 * 1024 * 1024; // Safety guard per single file for FTS
+const MAX_INDEX_TEXT_BYTES = 16 * 1024 * 1024; // Skip in-memory parsing for huge text/markdown files
 const MAX_READ_CONCURRENCY = 32;
+const APART = 200; // more files than this are read by a worker
+const SLICE_MS = 150; // how long one stretch of writing lasts, before everybody else has their turn
+const BUSY_MS = 3000; // how long a write waits for the other one that writes here
+const OPEN_MS = 30_000; // and how long the opening does
 
 const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.avif', '.bmp', '.ico']);
 const AUDIO_EXTS = new Set(['.mp3', '.wav', '.ogg', '.m4a', '.flac', '.aac']);
@@ -22,6 +29,7 @@ const WORD_EXTS = new Set(['.docx', '.doc']);
 const TABLE_EXTS = new Set(['.csv', '.tsv']);
 
 const dbCache = new Map(); // resolvedArchiveDir -> { db, dbPath, lastSyncMs, bgSync }
+const openings = new Map(); // resolvedArchiveDir -> the opening that is under way
 const archiveQueues = new Map(); // resolvedArchiveDir -> Promise chain (shared with store.mjs)
 const archiveWriteGen = new Map(); // resolvedArchiveDir -> monotonic mutation counter
 
@@ -74,7 +82,7 @@ export function noteIndexDbPath(archiveDir) {
   return safeResolve(archiveDir, '.alexandria', 'notes.db');
 }
 
-function initSchema(db) {
+function initSchema(db, version) {
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA synchronous = NORMAL;
@@ -178,50 +186,30 @@ function initSchema(db) {
     CREATE INDEX IF NOT EXISTS idx_tasks_done ON tasks(done);
   `);
 
+  // Nothing is written when nothing is new: while somebody else writes, that would have to wait.
+  if (version === SCHEMA_VERSION) return;
   db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(
     'schema_version',
     String(SCHEMA_VERSION)
   );
 }
 
-/**
- * Open or reuse the disposable SQLite cache at `<archive>/.alexandria/notes.db`.
- * If the database file was deleted on disk, transparently recreates it.
- */
-export async function openNoteIndex(archiveDir) {
-  const key = path.resolve(archiveDir);
-  const dbPath = noteIndexDbPath(archiveDir);
-  const cached = dbCache.get(key);
+/** The worker has the same file open, and writes in it just now. That passes; the file is whole. */
+const isBusy = (err) => (err?.errcode & 0xff) === 5 || (err?.errcode & 0xff) === 6; // SQLITE_BUSY, SQLITE_LOCKED
 
-  if (cached) {
-    if (fs.existsSync(dbPath)) {
-      return cached.db;
-    }
-    try {
-      cached.db.close();
-    } catch {}
-    dbCache.delete(key);
-  }
-
-  await ensureDir(path.dirname(dbPath));
-
-  // Re-check after awaiting ensureDir so concurrent callers never leak an orphan DatabaseSync handle.
-  const raced = dbCache.get(key);
-  if (raced && fs.existsSync(dbPath)) {
-    return raced.db;
-  }
-
+/** One try at opening the file, with an index from another version made anew. */
+async function openFile(dbPath) {
   let db;
   try {
     db = new DatabaseSync(dbPath);
-    const verRow = (() => {
-      try {
-        return db.prepare('SELECT value FROM meta WHERE key = ?').get('schema_version');
-      } catch {
-        return null;
-      }
-    })();
-    if (verRow && Number(verRow.value) !== SCHEMA_VERSION) {
+    db.exec('PRAGMA busy_timeout = 100');
+    let version = null;
+    try {
+      version = Number(db.prepare('SELECT value FROM meta WHERE key = ?').get('schema_version')?.value) || null;
+    } catch (err) {
+      if (isBusy(err)) throw err; // not an empty file, only one that says nothing yet
+    }
+    if (version && version !== SCHEMA_VERSION) {
       db.close();
       let removed = true;
       try {
@@ -232,6 +220,7 @@ export async function openNoteIndex(archiveDir) {
         removed = false;
       }
       db = new DatabaseSync(dbPath);
+      db.exec('PRAGMA busy_timeout = 100');
       if (!removed) {
         // Another handle held the old file open on Windows; reset schema cleanly in-place
         db.exec(`
@@ -246,14 +235,59 @@ export async function openNoteIndex(archiveDir) {
         `);
       }
     }
-    initSchema(db);
-  } catch {
-    // Corrupted cache: recreate cleanly because cache is strictly disposable.
+    initSchema(db, version);
+    db.exec(`PRAGMA busy_timeout = ${BUSY_MS}`);
+    return db;
+  } catch (err) {
     try { db?.close(); } catch {}
-    // Set aside, not deleted: the archive check removes the copy once the new cache is whole.
-    for (const suffix of ['', '-wal', '-shm']) await fsp.rename(dbPath + suffix, `${dbPath}${suffix}.aside`).catch(() => {});
-    db = new DatabaseSync(dbPath);
-    initSchema(db);
+    throw err;
+  }
+}
+
+/**
+ * Open or reuse the disposable SQLite cache at `<archive>/.alexandria/notes.db`.
+ * If the database file was deleted on disk, transparently recreates it.
+ */
+export async function openNoteIndex(archiveDir) {
+  const key = path.resolve(archiveDir);
+  if (openings.has(key)) return openings.get(key);
+  const dbPath = noteIndexDbPath(archiveDir);
+  const cached = dbCache.get(key);
+
+  if (cached) {
+    if (fs.existsSync(dbPath)) {
+      return cached.db;
+    }
+    try {
+      cached.db.close();
+    } catch {}
+    dbCache.delete(key);
+  }
+
+  // Whoever asks meanwhile waits for the same handle.
+  const opening = openAnew(archiveDir, key, dbPath).finally(() => openings.delete(key));
+  openings.set(key, opening);
+  return opening;
+}
+
+async function openAnew(archiveDir, key, dbPath) {
+  await ensureDir(path.dirname(dbPath));
+
+  let db;
+  for (const until = Date.now() + OPEN_MS; !db; ) {
+    try {
+      db = await openFile(dbPath);
+    } catch (err) {
+      if (isBusy(err)) {
+        if (Date.now() > until) throw err;
+        await new Promise((done) => setTimeout(done, 100));
+        continue;
+      }
+      // Corrupted cache: recreate cleanly because cache is strictly disposable.
+      // Set aside, not deleted: the archive check removes the copy once the new cache is whole.
+      for (const suffix of ['', '-wal', '-shm']) await fsp.rename(dbPath + suffix, `${dbPath}${suffix}.aside`).catch(() => {});
+      db = await openFile(dbPath);
+    }
   }
 
   const entry = {
@@ -264,6 +298,7 @@ export async function openNoteIndex(archiveDir) {
     watcher: null,
     watchTimer: null,
     watchDirty: false,
+    awaited: null,
     pendingWatchFiles: new Set(),
     pendingWatchUnknown: false,
     recentInAppPaths: new Map(),
@@ -282,8 +317,12 @@ export function invalidateCachedLookup(archiveDir) {
 export function getCachedLookup(archiveDir, db) {
   const entry = dbCache.get(path.resolve(archiveDir));
   if (entry && entry.db === db) {
-    if (!entry.lookup) {
+    // Another number means that the worker has written in the file since.
+    entry.version ??= db.prepare('PRAGMA data_version');
+    const { data_version: version } = entry.version.get();
+    if (!entry.lookup || entry.lookupVersion !== version) {
       entry.lookup = buildLookupFromDb(db);
+      entry.lookupVersion = version;
     }
     return entry.lookup;
   }
@@ -309,7 +348,9 @@ export function markInAppPath(archiveDir, relPath) {
 async function isBatchSelfEcho(archiveDir, entry, pendingFiles) {
   const root = notesRootDir(archiveDir);
   const now = Date.now();
-  const lookupStmt = entry.db.prepare('SELECT mtime_ms, size FROM files WHERE path = ? OR lower(path) = ? LIMIT 1');
+  const exact = entry.db.prepare('SELECT mtime_ms, size FROM files WHERE path = ?');
+  const anyCase = entry.db.prepare('SELECT mtime_ms, size FROM files WHERE lower(path) = ? LIMIT 1');
+  const lookup = (rel) => exact.get(rel) || anyCase.get(rel.toLowerCase()); // the second reads every row: only when the first finds nothing
   for (const rel of pendingFiles) {
     const keyLower = rel.toLowerCase();
     const exp = entry.recentInAppPaths?.get(keyLower);
@@ -328,7 +369,7 @@ async function isBatchSelfEcho(archiveDir, entry, pendingFiles) {
     }
     if (!st) {
       // File removed on disk: self-echo only if already removed from index
-      const row = lookupStmt.get(rel, keyLower);
+      const row = lookup(rel);
       if (row) return false;
       continue;
     }
@@ -345,7 +386,7 @@ async function isBatchSelfEcho(archiveDir, entry, pendingFiles) {
         if (!ent.isFile()) continue;
         if (ent.name.startsWith('.') || ent.name.endsWith('.tmp')) continue;
         const childRel = rel ? `${rel}/${ent.name}` : ent.name;
-        const childRow = lookupStmt.get(childRel, childRel.toLowerCase());
+        const childRow = lookup(childRel);
         if (!childRow) return false;
         let childSt;
         try {
@@ -360,7 +401,7 @@ async function isBatchSelfEcho(archiveDir, entry, pendingFiles) {
       continue;
     }
     if (!st.isFile()) return false;
-    const row = lookupStmt.get(rel, keyLower);
+    const row = lookup(rel);
     if (!row) return false;
     if (Math.round(st.mtimeMs) !== row.mtime_ms || st.size !== row.size) {
       return false;
@@ -390,11 +431,41 @@ function triggerWatcherSync(archiveDir, key, entry) {
     });
 }
 
+/** There are no notes yet, and no folder for them: the folder above is watched until somebody puts one there. */
+function awaitNotesRoot(archiveDir, key, entry) {
+  if (entry.awaited) return;
+  const root = notesRootDir(archiveDir);
+  let above = path.dirname(root);
+  while (!fs.existsSync(above) && path.dirname(above) !== above && above !== key) above = path.dirname(above);
+  const done = () => {
+    try { entry.awaited?.close(); } catch {}
+    entry.awaited = null;
+  };
+  const look = () => {
+    if (dbCache.get(key) !== entry) return done();
+    // Closer by a folder, or there.
+    if (!fs.existsSync(root) && !(above !== path.dirname(root) && fs.existsSync(path.dirname(root)))) return;
+    done();
+    attachNotesWatcher(archiveDir, entry);
+    if (entry.watcher) triggerWatcherSync(archiveDir, key, entry); // what came with it
+  };
+  try {
+    const w = (entry.awaited = fs.watch(above, { persistent: false }, look));
+    w.unref?.();
+    w.on('error', done);
+    if (fs.existsSync(root)) look(); // it came while we began
+  } catch {
+    // Non-fatal: the next look at the notes finds them
+  }
+}
+
 function attachNotesWatcher(archiveDir, entry) {
   if (!entry || entry.watcher) return;
   const root = notesRootDir(archiveDir);
-  if (!fs.existsSync(root)) return;
   const key = path.resolve(archiveDir);
+  if (!fs.existsSync(root)) return awaitNotesRoot(archiveDir, key, entry);
+  try { entry.awaited?.close(); } catch {}
+  entry.awaited = null;
   const onWatchEvent = (_eventType, filename) => {
     const cur = dbCache.get(key);
     if (!cur || cur !== entry) return;
@@ -477,7 +548,9 @@ export function closeNoteIndex(archiveDir) {
   if (cached.watchRestartTimer) clearTimeout(cached.watchRestartTimer);
   try {
     cached.watcher?.close();
+    cached.awaited?.close();
   } catch {}
+  cached.apart?.terminate();
   try {
     cached.db.close();
   } catch {}
@@ -504,6 +577,7 @@ export function closeAllNoteIndexes() {
     if (cached?.watchRestartTimer) clearTimeout(cached.watchRestartTimer);
     try {
       cached?.watcher?.close();
+      cached?.awaited?.close();
     } catch {}
     try {
       cached?.db?.close();
@@ -629,10 +703,10 @@ async function parseFileForIndex(relPath, absPath, mtimeMs, size) {
     ftsBody: '',
   };
 
-  if (kind === 'markdown') {
+  if (kind === 'markdown' && size <= MAX_INDEX_TEXT_BYTES) {
     const raw = await fsp.readFile(absPath, 'utf8');
     const isUntitledEmpty = /^Untitled(?: \d+)?$/i.test(stem) && raw.trim() === '';
-    const parsed = parseMarkdown(raw, { fallbackTitle: isUntitledEmpty ? '' : (stem || name) });
+    const parsed = parseMarkdown(raw, { fallbackTitle: isUntitledEmpty ? '' : (stem || name), fileName: stem });
     baseRecord.title = parsed.title;
     baseRecord.opening = parsed.opening || '';
     baseRecord.words = parsed.words;
@@ -649,7 +723,7 @@ async function parseFileForIndex(relPath, absPath, mtimeMs, size) {
     return baseRecord;
   }
 
-  if (kind === 'text') {
+  if (kind === 'text' && size <= MAX_INDEX_TEXT_BYTES) {
     const raw = await fsp.readFile(absPath, 'utf8');
     const words = (raw.match(/\S+/g) || []).length;
     baseRecord.words = words;
@@ -658,7 +732,7 @@ async function parseFileForIndex(relPath, absPath, mtimeMs, size) {
     return baseRecord;
   }
 
-  if (kind === 'canvas') {
+  if (kind === 'canvas' && size <= MAX_INDEX_TEXT_BYTES) {
     const raw = await fsp.readFile(absPath, 'utf8');
     const info = extractCanvasText(raw);
     baseRecord.words = (info.text.match(/\S+/g) || []).length;
@@ -680,11 +754,14 @@ async function parseFileForIndex(relPath, absPath, mtimeMs, size) {
 /**
  * Build in-memory lookup maps from the `files` table for O(1) Obsidian link resolution.
  */
-export function buildLookupFromDb(db) {
-  const rows = db.prepare(
-    'SELECT path, folder, name, name_lower, stem_lower, ext, kind, aliases_json, headings_json, blocks_json FROM files'
-  ).all();
+const LOOKUP_ROWS = 'SELECT path, folder, name, name_lower, stem_lower, ext, kind, aliases_json, headings_json, blocks_json FROM files';
 
+export function buildLookupFromDb(db) {
+  return lookupOf(db.prepare(LOOKUP_ROWS).all());
+}
+
+/** What a link can lead to. A row is one of the index, or a file as parseFileForIndex() reads it. */
+function lookupOf(rows) {
   const byPath = new Map();
   const byPathLower = new Map();
   const byPathNoExtLower = new Map();
@@ -699,8 +776,8 @@ export function buildLookupFromDb(db) {
       name: r.name,
       ext: r.ext,
       kind: r.kind,
-      headings: null,
-      blocks: null,
+      headings: r.headings || null,
+      blocks: r.blocks || null,
       _headingsJson: r.headings_json,
       _blocksJson: r.blocks_json,
     };
@@ -714,9 +791,9 @@ export function buildLookupFromDb(db) {
       if (!byStemLower.has(r.stem_lower)) byStemLower.set(r.stem_lower, []);
       byStemLower.get(r.stem_lower).push(r.path);
 
-      if (r.aliases_json && r.aliases_json !== '[]') {
+      if (r.aliases?.length || (r.aliases_json && r.aliases_json !== '[]')) {
         try {
-          const aliases = JSON.parse(r.aliases_json);
+          const aliases = r.aliases || JSON.parse(r.aliases_json);
           for (const a of aliases) {
             const al = String(a).trim().toLowerCase();
             if (!al) continue;
@@ -975,7 +1052,8 @@ function recordAncestorsInDb(stmts, folderPath) {
   }
 }
 
-function writeFileRecordToDb(db, stmts, rec) {
+/** leads: where a link of it leads, when that is known already. */
+function writeFileRecordToDb(db, stmts, rec, leads = null) {
   recordAncestorsInDb(stmts, rec.folder);
 
   stmts.upsertFile.run(
@@ -1004,6 +1082,7 @@ function writeFileRecordToDb(db, stmts, rec) {
 
   stmts.deleteLinksForSource.run(rec.path);
   for (const link of rec.links) {
+    const to = leads?.(link);
     stmts.insertLink.run(
       rec.path,
       link.raw,
@@ -1019,9 +1098,9 @@ function writeFileRecordToDb(db, stmts, rec) {
       link.sentence || link.snippet || '',
       typeof link.sentenceStart === 'number' ? link.sentenceStart : 0,
       typeof link.sentenceEnd === 'number' ? link.sentenceEnd : 0,
-      null,
-      null,
-      link.external ? 'external' : 'unresolved'
+      to?.resolvedPath ?? null,
+      to?.matchedBy ?? null,
+      to?.status ?? (link.external ? 'external' : 'unresolved')
     );
   }
 
@@ -1082,8 +1161,7 @@ function prepareStatements(db) {
   };
 }
 
-function resolveLinksInDb(archiveDir, db, stmts, onlySources = null) {
-  const lookup = getCachedLookup(archiveDir, db);
+function resolveLinksInDb(archiveDir, db, stmts, onlySources = null, lookup = getCachedLookup(archiveDir, db)) {
   const linkRows = onlySources
     ? onlySources.flatMap((src) =>
         db.prepare(
@@ -1153,6 +1231,85 @@ function resolveLinksForAffected(archiveDir, db, stmts, { sourcePaths = [], reso
   }
 }
 
+/** Writes one after the other in short stretches: in between the app answers, and the other one that writes here can write. */
+async function inSlices(db, items, write) {
+  for (let i = 0; i < items.length; ) {
+    const until = performance.now() + SLICE_MS;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      do write(items[i++]);
+      while (i < items.length && performance.now() < until);
+      db.exec('COMMIT');
+    } catch (err) {
+      try { db.exec('ROLLBACK'); } catch {}
+      throw err;
+    }
+    await new Promise(setImmediate);
+  }
+}
+
+function deleteFileFromDb(stmts, relPath) {
+  stmts.deleteFile.run(relPath);
+  stmts.deleteLinksForSource.run(relPath);
+  stmts.deleteTagsForSource.run(relPath);
+  stmts.deleteTasksForSource.run(relPath);
+  const mapped = stmts.getFtsRowid.get(relPath);
+  if (mapped) {
+    stmts.deleteFtsByRowid.run(mapped.fts_rowid);
+    stmts.deleteFtsMap.run(relPath);
+  }
+}
+
+/**
+ * Many files at once. What each link leads to is worked out from all of them before the first is written, so that every
+ * file stands there with its links right. Then the files that were here before are asked whether theirs lead elsewhere now.
+ * `links_due` stands in the index until that is done: if this is cut short, the next reading does it.
+ */
+async function writeMany(archiveDir, db, { folders, toDelete, parsed }) {
+  const stmts = prepareStatements(db);
+  const set = db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)');
+  const replaced = new Set([...toDelete, ...parsed.map((rec) => rec.path)]);
+  const staying = db.prepare(LOOKUP_ROWS).all().filter((row) => !replaced.has(row.path));
+  const lookup = lookupOf([...staying, ...parsed]);
+  try {
+    await inSlices(db, [folders], () => {
+      set.run('links_due', '1');
+      stmts.clearFolders.run();
+      for (const fl of folders) stmts.upsertFolder.run(fl);
+    });
+    await inSlices(db, toDelete, (p) => deleteFileFromDb(stmts, p));
+    await inSlices(db, parsed, (rec) =>
+      writeFileRecordToDb(db, stmts, rec, (link) =>
+        resolveLinkTarget(lookup, { target: link.target, heading: link.heading, blockId: link.blockId, external: link.external }, rec.path)));
+    await inSlices(db, staying, (row) => resolveLinksInDb(archiveDir, db, stmts, [row.path], lookup));
+    await inSlices(db, [lookup], () => {
+      set.run('full_sync_done', '1');
+      db.prepare("DELETE FROM meta WHERE key = 'links_due'").run();
+    });
+  } finally {
+    invalidateCachedLookup(archiveDir);
+  }
+}
+
+/** The same reading, done by a worker, while the app goes on. Resolves to what it did, or to null when it could not. */
+function readApart(archiveDir, entry) {
+  return new Promise((resolve) => {
+    let did = null;
+    try {
+      const worker = new Worker(new URL('./read-many.mjs', import.meta.url), { execArgv: ['--no-warnings'], workerData: archiveDir });
+      entry.apart = worker;
+      worker.on('message', (m) => (did = m));
+      worker.on('error', (err) => console.error('The notes are read here, for the worker could not:', err.message));
+      worker.on('exit', () => {
+        entry.apart = null;
+        resolve(did);
+      });
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
 async function mapConcurrent(items, limit, fn) {
   const results = new Array(items.length);
   let idx = 0;
@@ -1186,28 +1343,24 @@ export async function syncNoteIndex(archiveDir, { alreadyQueued = false } = {}) 
 
     const seenPaths = new Set();
     const toParse = [];
-    let structuralChange = false;
 
     for (const f of files) {
       seenPaths.add(f.path);
       const prev = existing.get(f.path);
-      if (!prev) {
-        structuralChange = true;
-        toParse.push(f);
-      } else if (prev.mtimeMs !== f.mtimeMs || prev.size !== f.size) {
+      if (!prev || prev.mtimeMs !== f.mtimeMs || prev.size !== f.size) {
         toParse.push(f);
       }
     }
 
     const toDelete = [];
     for (const p of existing.keys()) {
-      if (!seenPaths.has(p)) {
-        structuralChange = true;
-        toDelete.push(p);
-      }
+      if (!seenPaths.has(p)) toDelete.push(p);
     }
 
-    if (toParse.length === 0 && toDelete.length === 0) {
+    await lookForYours(archiveDir, notesRootDir(archiveDir), toParse.filter((f) => !existing.has(f.path)));
+
+    const linksDue = Boolean(db.prepare("SELECT 1 FROM meta WHERE key = 'links_due'").get());
+    if (toParse.length === 0 && toDelete.length === 0 && !linksDue) {
       const existingFolders = db.prepare('SELECT path FROM folders ORDER BY path ASC').all().map((r) => r.path);
       const foldersUnchanged =
         existingFolders.length === folders.length &&
@@ -1233,32 +1386,60 @@ export async function syncNoteIndex(archiveDir, { alreadyQueued = false } = {}) 
       return { db, folders, addedOrUpdated: 0, deleted: 0 };
     }
 
+    const read = (did) => {
+      const entry = dbCache.get(path.resolve(archiveDir));
+      if (entry) {
+        entry.lastSyncMs = Date.now();
+        attachNotesWatcher(archiveDir, entry);
+      }
+      return { db, folders, ...did };
+    };
+    if (isMainThread && toParse.length + toDelete.length > APART) {
+      const entry = dbCache.get(path.resolve(archiveDir));
+      const did = entry && (await readApart(archiveDir, entry));
+      if (!entry || dbCache.get(path.resolve(archiveDir)) !== entry) throw new Error('The archive was closed while its notes were being read.');
+      invalidateCachedLookup(archiveDir);
+      if (did) return read(did);
+    }
+
     const parsedRaw = await mapConcurrent(toParse, MAX_READ_CONCURRENCY, async (f) => {
       try {
         return await parseFileForIndex(f.path, f.absPath, f.mtimeMs, f.size);
       } catch (err) {
-        if (err && err.code === 'ENOENT') return null; // File vanished concurrently during scan
+        if (
+          err &&
+          (err.code === 'ENOENT' ||
+            err.code === 'EBUSY' ||
+            err.code === 'EACCES' ||
+            err.code === 'EPERM' ||
+            err.code === 'ERR_FS_FILE_TOO_LARGE')
+        ) {
+          return null;
+        }
         throw err;
       }
     });
     const parsed = parsedRaw.filter(Boolean);
 
-    const useTargetedResolve = existing.size > 0 && parsed.length + toDelete.length <= 50;
+    const did = { addedOrUpdated: parsed.length, deleted: toDelete.length };
+    if (existing.size === 0 || linksDue || parsed.length + toDelete.length > 50) {
+      await writeMany(archiveDir, db, { folders, toDelete, parsed });
+      return read(did);
+    }
+
     const affectedLeafKeys = new Set();
     const affectedResolved = new Set();
     const affectedSources = new Set();
-    if (useTargetedResolve) {
-      const prevMetaStmt = db.prepare('SELECT stem_lower, name_lower, aliases_json FROM files WHERE path = ?');
-      for (const delPath of toDelete) {
-        affectedResolved.add(delPath);
-        collectLeafKeysForRow(prevMetaStmt.get(delPath), affectedLeafKeys);
-      }
-      for (const rec of parsed) {
-        affectedSources.add(rec.path);
-        affectedResolved.add(rec.path);
-        collectLeafKeysForRow(prevMetaStmt.get(rec.path), affectedLeafKeys);
-        collectLeafKeysForRow(rec, affectedLeafKeys);
-      }
+    const prevMetaStmt = db.prepare('SELECT stem_lower, name_lower, aliases_json FROM files WHERE path = ?');
+    for (const delPath of toDelete) {
+      affectedResolved.add(delPath);
+      collectLeafKeysForRow(prevMetaStmt.get(delPath), affectedLeafKeys);
+    }
+    for (const rec of parsed) {
+      affectedSources.add(rec.path);
+      affectedResolved.add(rec.path);
+      collectLeafKeysForRow(prevMetaStmt.get(rec.path), affectedLeafKeys);
+      collectLeafKeysForRow(rec, affectedLeafKeys);
     }
 
     const stmts = prepareStatements(db);
@@ -1267,33 +1448,17 @@ export async function syncNoteIndex(archiveDir, { alreadyQueued = false } = {}) 
       stmts.clearFolders.run();
       for (const fl of folders) stmts.upsertFolder.run(fl);
 
-      for (const delPath of toDelete) {
-        stmts.deleteFile.run(delPath);
-        stmts.deleteLinksForSource.run(delPath);
-        stmts.deleteTagsForSource.run(delPath);
-        stmts.deleteTasksForSource.run(delPath);
-        const mapped = stmts.getFtsRowid.get(delPath);
-        if (mapped) {
-          stmts.deleteFtsByRowid.run(mapped.fts_rowid);
-          stmts.deleteFtsMap.run(delPath);
-        }
-      }
+      for (const delPath of toDelete) deleteFileFromDb(stmts, delPath);
       for (const rec of parsed) {
         writeFileRecordToDb(db, stmts, rec);
       }
 
       invalidateCachedLookup(archiveDir);
-      if (structuralChange || parsed.length > 0) {
-        if (useTargetedResolve) {
-          resolveLinksForAffected(archiveDir, db, stmts, {
-            sourcePaths: [...affectedSources],
-            resolvedPaths: [...affectedResolved],
-            leafKeys: [...affectedLeafKeys],
-          });
-        } else {
-          resolveLinksInDb(archiveDir, db, stmts, null);
-        }
-      }
+      resolveLinksForAffected(archiveDir, db, stmts, {
+        sourcePaths: [...affectedSources],
+        resolvedPaths: [...affectedResolved],
+        leafKeys: [...affectedLeafKeys],
+      });
       db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run('full_sync_done', '1');
       db.exec('COMMIT');
     } catch (err) {
@@ -1301,13 +1466,7 @@ export async function syncNoteIndex(archiveDir, { alreadyQueued = false } = {}) 
       try { db.exec('ROLLBACK'); } catch {}
       throw err;
     }
-
-    const entry = dbCache.get(path.resolve(archiveDir));
-    if (entry) {
-      entry.lastSyncMs = Date.now();
-      attachNotesWatcher(archiveDir, entry);
-    }
-    return { db, folders, addedOrUpdated: parsed.length, deleted: toDelete.length };
+    return read(did);
   };
 
   if (alreadyQueued) return runSync();
@@ -1324,7 +1483,9 @@ export function isFullSyncDone(db) {
  * avoiding a full filesystem walk on every folder open or search keystroke.
  * On first open of an existing saved index after startup, triggers one coalesced
  * background sync so external edits are picked up without blocking the first screen.
- * `upToDate` waits for that sync: for what must know every note, not only those of the last time.
+ * The first answers wait for it, but not longer than PATIENCE_MS: with very many notes they are as of the last time, and
+ * the pages are told once the rest is known.
+ * `upToDate` waits for that sync, and for one that is due: for what must know every note, not only those of the last time.
  */
 export async function ensureNoteIndexReady(archiveDir, { force = false, upToDate = false } = {}) {
   const db = await openNoteIndex(archiveDir);
@@ -1335,13 +1496,39 @@ export async function ensureNoteIndexReady(archiveDir, { force = false, upToDate
 
   const key = path.resolve(archiveDir);
   const cached = dbCache.get(key);
-  if (cached && cached.lastSyncMs === 0 && !cached.bgSync) {
-    triggerWatcherSync(archiveDir, key, cached);
+  if (cached && cached.lastSyncMs === 0) {
+    if (!cached.bgSync) triggerWatcherSync(archiveDir, key, cached);
+    if (cached.bgSync) cached.firstLook ||= firstLook(archiveDir, cached.bgSync);
+    if (!upToDate) await cached.firstLook;
   }
-  if (upToDate) await cached?.bgSync;
+  if (upToDate && cached) {
+    if (cached.watchTimer) {
+      // Files were written a moment ago: they are read now, and not when all has been quiet for a while.
+      clearTimeout(cached.watchTimer);
+      cached.watchTimer = null;
+      cached.pendingWatchFiles.clear();
+      cached.pendingWatchUnknown = false;
+      triggerWatcherSync(archiveDir, key, cached);
+    }
+    while (cached.bgSync) await cached.bgSync;
+  }
 
   const folders = db.prepare('SELECT path FROM folders ORDER BY path ASC').all().map((r) => r.path);
   return { db, folders };
+}
+
+const PATIENCE_MS = 400;
+/** Resolves when what changed while nothing ran is known, or when that takes too long for somebody who waits. */
+async function firstLook(archiveDir, sync) {
+  let timer = null, late = false;
+  const patience = new Promise((done) => { timer = setTimeout(() => { late = true; done(); }, PATIENCE_MS); });
+  const known = sync.then(async (found) => {
+    clearTimeout(timer);
+    if (!late || !(found?.addedOrUpdated || found?.deleted)) return;
+    const { broadcastArchiveChange } = await import('../events.mjs');
+    broadcastArchiveChange(archiveDir, [{ kind: 'note-doc', action: 'updated', id: '' }]);
+  }).catch(() => {});
+  await Promise.race([known, patience]);
 }
 
 export async function recordIndexedFolder(archiveDir, folderPath) {
@@ -1760,19 +1947,20 @@ function buildFtsMatchExpr(rawQuery) {
   while ((m = phraseRe.exec(rawQuery)) !== null) {
     if (m[1]) {
       const clean = m[1].replace(/"/g, '""').trim();
-      if (clean) tokens.push(`"${clean}"`);
+      if (clean) tokens.push(forIndex(clean));
     } else if (m[2]) {
       const clean = m[2].replace(/["*():^]/g, '').trim();
-      if (clean) tokens.push(`"${clean}"*`);
+      if (clean) tokens.push(forIndex(clean, true));
     }
   }
   return tokens.join(' AND ');
 }
 
-/** All the words of a query one after another, for FTS5; null where that says no more than the query itself. */
-function asTypedExpr(rawQuery) {
-  const parts = bare(rawQuery).match(/"[^"]+"|\S+/g) || [], words = parts.join(' ').match(/[\p{L}\p{N}]+/gu) || [];
-  return parts.length > 1 && words.length > 1 ? `"${words.join(' ')}"${/"$/.test(parts.at(-1)) ? '' : '*'}` : null;
+/** All the words of a query one after another, for FTS5: to the letter, and then with the last of them still growing.
+ *  What says no more than the query itself is left out. */
+function asTypedExprs(rawQuery) {
+  const parts = bare(rawQuery).match(/"[^"]+"|\S+/g) || [], words = parts.join(' ').match(/[\p{L}\p{N}]+/gu) || [], phrase = words.join(' '), grows = !/"$/.test(parts.at(-1) || '"'), many = parts.length > 1 && words.length > 1;
+  return [words.length && (many || grows) && forIndex(phrase, false), many && grows && forIndex(phrase, true)].filter(Boolean);
 }
 
 const WORDS = new RegExp(`[${WORD}]+`, 'gu');
@@ -1790,19 +1978,21 @@ function placeIn(said, index) {
 const AROUND = 160; // letters of a note that are shown
 const NEAR = 100, MANY = 300; // words so close stand together; of a word that is everywhere only so many are looked at
 
-/** What a note says where the words asked for stand as typed, or else where most of them are together, from the text as it was written. */
+/** What a note says where the words asked for stand as typed, or else where most of those that tell are together ("the" and its like say nothing of a place), from the text as it was written. */
 function saidAround(all, rawQuery) {
   const said = all.slice(0, 200_000), text = plain(said);
   const asked = [...plain(rawQuery).matchAll(/"([^"]+)"|(\S+)/g)].map((m) => (m[1] || m[2]).match(WORDS)).filter(Boolean);
-  const where = (words) => new RegExp(`(?<![${WORD}])${words.join(`[^${WORD}]+`)}`, 'gu');
-  let first = asked.length > 1 ? where(asked.flat()).exec(text) : null;
+  const where = (words) => new RegExp(`(?<![${WORD}])${words.map((w, i) => spelled(w, i === words.length - 1)).join(`[^${WORD}]+`)}`, 'gu');
+  const inARow = asked.length > 0 && where(asked.flat()), toTheLetter = inARow && new RegExp(`${inARow.source}(?![${WORD}])`, 'gu').exec(text);
+  let first = toTheLetter || (asked.length > 1 ? inARow.exec(text) : null);
   if (!first) {
-    const all = asked.map((words, which) => { const some = []; for (const m of text.matchAll(where(words))) { m.which = which; some.push(m); if (some.length >= MANY) break; } return some; }), found = all.flat();
+    const tell = asked.filter((words) => words.length > 1 || !isSmall(words[0])), sought = tell.length ? tell : asked;
+    const all = sought.map((words, which) => { const some = []; for (const m of text.matchAll(where(words))) { m.which = which; some.push(m); if (some.length >= MANY) break; } return some; }), found = all.flat();
     // Where a word is everywhere, those beside the rarer ones count, however far down they stand.
     const rare = all.filter((some) => some.length < MANY).flat().sort((a, b) => a.index - b.index);
     all.forEach((some, which) => {
       if (some.length < MANY) return;
-      const rx = where(asked[which]); let next = null;
+      const rx = where(sought[which]); let next = null;
       for (const m of rare) {
         if (next && next.index > m.index + NEAR) continue;
         rx.lastIndex = Math.max(0, m.index - NEAR);
@@ -1812,7 +2002,7 @@ function saidAround(all, rawQuery) {
     });
     found.sort((a, b) => a.index - b.index);
     let most = 0, apart = 0; // the most of the words, and among those places the one where they are closest
-    for (let i = 0; i < found.length && (most < asked.length || apart); i++) {
+    for (let i = 0; i < found.length && (most < sought.length || apart); i++) {
       const near = new Set(); let to = 0;
       for (let j = i; j < found.length && found[j].index - found[i].index < NEAR; j++) if (!near.has(found[j].which)) { near.add(found[j].which); to = found[j].index - found[i].index; }
       if (near.size > most || (near.size === most && to < apart)) { most = near.size; apart = to; first = found[i]; }
@@ -1874,7 +2064,7 @@ export function queryListSearch(
   { folder = '', recursive = true, tag = null, kind = null, limit = 100, offset = 0 } = {}
 ) {
   const q = String(rawQuery || '').trim();
-  const qLower = q.toLowerCase();
+  const qLower = apart(q.toLowerCase());
   const cap = Math.max(1, Math.min(500, Number(limit) || 100));
   const off = Math.max(0, Number(offset) || 0);
 
@@ -1905,17 +2095,19 @@ export function queryListSearch(
   // 1. Title matches first (exact, prefix, then substring)
   const likeSub = `%${qLower.replace(/[%_\\]/g, '\\$&')}%`;
   const likePre = `${qLower.replace(/[%_\\]/g, '\\$&')}%`;
+  // As apart() has it; lower() of SQLite knows only a to z.
+  const named = (column) => [['æ', 'ae'], ['Æ', 'ae'], ['œ', 'oe'], ['Œ', 'oe'], ['ß', 'ss']].reduce((x, [one, two]) => `replace(${x}, '${one}', '${two}')`, `lower(${column})`);
   const titleRows = db.prepare(`
     SELECT
       f.path, f.folder, f.name, f.ext, f.kind, f.title, f.opening, f.words,
       f.mtime_ms, f.size, f.has_frontmatter, f.tags_json, f.aliases_json,
       CASE
-        WHEN lower(f.title) = ? THEN 0
-        WHEN lower(f.title) LIKE ? ESCAPE '\\' THEN 1
+        WHEN ${named('f.title')} = ? THEN 0
+        WHEN ${named('f.title')} LIKE ? ESCAPE '\\' THEN 1
         ELSE 2
       END AS title_rank
     FROM files f
-    WHERE (lower(f.title) LIKE ? ESCAPE '\\' OR f.stem_lower LIKE ? ESCAPE '\\')
+    WHERE (${named('f.title')} LIKE ? ESCAPE '\\' OR ${named('f.stem_lower')} LIKE ? ESCAPE '\\')
       ${scopeSql}
     ORDER BY title_rank ASC, f.mtime_ms DESC, f.path ASC
     LIMIT 500
@@ -1948,9 +2140,9 @@ export function queryListSearch(
         ORDER BY rank
         LIMIT 500
       `);
-      const typed = asTypedExpr(q);
-      for (const r of [...(typed ? ranked.all(typed, ...scopeParams) : []), ...ranked.all(matchExpr, ...scopeParams)].slice(0, 500)) {
-        if (seen.has(r.path)) continue;
+      const most = combined.length + 500;
+      for (const r of [...asTypedExprs(q), matchExpr].flatMap((expr) => ranked.all(expr, ...scopeParams))) { // one that is in two of them counts once
+        if (seen.has(r.path) || combined.length >= most) continue;
         seen.add(r.path);
         combined.push({ path: r.path, _ftsRowid: r.fts_rowid });
       }
