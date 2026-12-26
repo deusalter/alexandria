@@ -21,6 +21,11 @@ kit.registerTheme({
   swatch: { ground: '#0e0e0d', leaf: '#ebe5d6', ink: '#1e1c19', accent: '#c9432a', chips: ['#0e0e0d', '#ebe5d6', '#c9432a'] },
   graph: 'murmuration',
   reading: 'The book and your memory are lit prints on black cloth; your notes are graphite on the same leaf, and chinagraph red is yours alone. Agents speak on negative film with notch codes cut in the top edge: Claude Code with one V-notch (selenium, Spectral), Codex with two square notches (cyan, Commit Mono), Antigravity with three round notches (gold, Bricolage Grotesque). A dashed film edge is an inference. On the shelf, each print is a run in the order you chose.',
+  // Beside a folder of notes hangs what is in it (wall.js).
+  decorate(main) {
+    const { surface, arg } = kit.state.route || {}, page = main.querySelector('.nts');
+    if (page && surface === 'human-memory' && /^f\//.test(arg || '')) import('./wall.js').then((m) => page.isConnected && m.wall(page, arg.slice(2).split('/').map(decodeURIComponent).join('/')), (e) => console.error('wall', e));
+  },
   slots: {
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     month: kit.later(() => import('./month.js').then((m) => m.month)),
@@ -47,6 +52,9 @@ kit.registerTheme({
     // The room: a lamp's falloff on the cloth and a little grain. Never under the leaf.
     ornament(el, ctx) {
       if (ctx.surface === 'graph') return;
+      // Beside what you threw away is the wall it hung on (bare.js). The room is drawn after the place that stands in it.
+      const trash = kit.state.route?.arg === 'trash' && ctx.surface === 'human-memory' && document.querySelector('#main .nts');
+      if (trash) import('./bare.js').then((m) => trash.isConnected && m.bare(trash), (e) => console.error('bare', e));
       const d = document.createElement('div'); d.className = 'z-lamp'; el.append(d);
     },
     // The leaf: the print the book lies on, spanning the text and your margin, pinned.
@@ -66,3 +74,8 @@ kit.registerTheme({
     },
   },
 });
+
+// Under the chapters of a book lie their strips of film (strip.js): fetched when its contents are opened for the first time, or are open when this theme is put on.
+const strips = (panel) => { if (panel && kit.state.theme === 'zwischenraum') import('./strip.js').then((m) => m.strip(panel), (e) => console.error('strip', e)); };
+document.addEventListener('focusin', (e) => { if (e.target.matches?.('.pp-find')) strips(e.target.closest('.reading-host > .page-panel')); });
+new MutationObserver(() => strips(document.querySelector('.reading-host > .page-panel:not([hidden])'))).observe(document.documentElement, { attributeFilter: ['data-theme'] });

@@ -1,6 +1,6 @@
-// A word looked up: what the dictionaries say of it, and where else it stands in your own books. It stands where the
-// contents do, over the left margin, and covers none of the text. Everything in it comes from a dictionary or from
-// your archive, so it is all set as text.
+// A word looked up: what the dictionaries say of it, and where else it stands in your own books. Of a name in the book it
+// shows where you have met it so far, and nothing of what comes later. It stands where the contents do, over the left
+// margin, and covers none of the text. Everything in it comes from a dictionary or from your archive, so it is all set as text.
 import { h } from './set.js';
 import { announce } from '../js/pieces.js';
 
@@ -45,9 +45,9 @@ export function fold(article, turned = null) {
   article.querySelector('.lw-foot').prepend(more);
 }
 
-// o: { host, api(method, url), width(), go(hit), light(word), found() when a meaning is shown of the word you came with, yours() whether you have words of your own, onClose(from) }
+// o: { host, api(method, url), width(), go(hit), light(word), met(word, chosen) where you have met it when it is a name (book.js), chosen being whether it is the one you chose on the page, found() when a meaning is shown of the word you came with, yours() whether you have words of your own, onClose(from) }
 export function makeWord(o) {
-  let open = false, asked = 0, passage = {}, from = null, came = '';
+  let open = false, asked = 0, passage = {}, from = null, came = '', chosen = '', name = null;
   const field = h('input', { type: 'text', class: 'pp-find lw-word', 'aria-label': 'Word to look up', placeholder: 'A word', maxlength: '80', autocomplete: 'off', spellcheck: 'false' });
   const language = h('span', { class: 'pp-count', role: 'status' });
   const list = h('div', { class: 'pp-list lw-list', tabindex: '-1', role: 'group', 'aria-label': 'Meanings' });
@@ -75,24 +75,38 @@ export function makeWord(o) {
     return answer.found ? [] : [line('lw-none', name === 'English' ? 'Not in the dictionary.' : `Not in your ${name} dictionaries.`)];
   }
 
+  // A name, up to where you are in the book.
+  function soFar(all = false) {
+    if (!name.before.length) return [line('lw-none', chosen || name.here ? 'First met here.' : 'Not met yet.')];
+    const rows = all ? name.before : name.few;
+    return [h('h3', { class: 'pp-head lw-elsewhere' }, 'So far'), ...rows.map(place), rows.length < name.before.length ? h('button', { type: 'button', class: 'word lw-all', onclick(e) {
+      const part = e.target.parentNode; part.replaceChildren(...soFar(true)); part.querySelectorAll('.pp-row')[1].focus({ preventScroll: true });
+    } }, `All ${name.before.length}`) : null].filter(Boolean);
+  }
+
   function draw(answer, all) {
-    language.textContent = answer.language.name === 'English' ? '' : answer.language.name;
+    language.textContent = answer.language.name === 'English' || (name && !answer.entries.length) ? '' : answer.language.name;
     const entries = answer.entries.map(meaning), places = answer.places || [];
     const skipped = (answer.skipped || []).map((s) => line('lw-how', `${s.file}: ${s.reason}`));
     const elsewhere = places.length ? [h('h3', { class: 'pp-head lw-elsewhere' }, 'Elsewhere'), ...places.map(place),
       !answer.more ? null : all ? line('lw-how', 'There are more.') : h('button', { type: 'button', class: 'word lw-all', onclick: () => ask(true) }, 'All places')] : [];
-    const held = all ? list.scrollTop : 0;
+    const held = all ? list.scrollTop : 0, far = name && ((all && list.querySelector('.lw-far')) || h('div', { class: 'lw-far' }, soFar()));
     const yours = o.yours() ? h('a', { class: 'word lw-yours', href: '#human-memory/words' }, 'Your words') : null;
-    list.replaceChildren(...[...none(answer), ...entries, ...skipped, ...elsewhere, yours].filter(Boolean));
+    list.replaceChildren(...[...(far ? [...entries, far] : [...none(answer), ...entries]), ...skipped, ...elsewhere, yours].filter(Boolean));
     if (answer.found && came && field.value.trim() === came) { came = ''; o.found(); }
     for (const article of entries) fold(article);
     list.scrollTop = held;
-    if (all) list.querySelectorAll('.pp-row')[5]?.focus({ preventScroll: true });
+    if (all) list.querySelectorAll(':scope > .pp-row')[5]?.focus({ preventScroll: true });
     else announce(told(answer));
   }
 
-  // The first meaning and how many there are; the whole of it is in the panel.
-  function told(answer) {
+  // The first meaning and how many there are, and of a name where it was met first; the whole of it is in the panel.
+  const told = (answer) => [name && !answer.entries.length ? '' : meant(answer), name && metAt()].filter(Boolean).join(' ');
+  function metAt() {
+    const [first] = name.few; if (!first) return list.querySelector('.lw-far .lw-none')?.textContent;
+    return `${name.name}, ${name.before.length === 1 ? 'one place' : `${name.before.length} places`} so far. ${first.title}: ${first.snippet.map(([text]) => text).join('')}`;
+  }
+  function meant(answer) {
     const [first] = answer.entries, meanings = answer.entries.flatMap((e) => (e.groups ? e.groups.flatMap((g) => g.senses) : e.texts));
     if (!first) return [...list.querySelectorAll('.lw-none, .lw-how')].map((x) => x.textContent).join(' ');
     const what = first.groups ? `${first.groups[0].pos}, ${first.groups[0].senses[0].definition}` : list.querySelector('.lw-text')?.textContent;
@@ -102,11 +116,12 @@ export function makeWord(o) {
 
   async function ask(all = false) {
     const word = field.value.trim(), turn = ++asked;
-    if (!all) { language.textContent = ''; list.replaceChildren(); o.light(word); }
+    if (!all) { language.textContent = ''; list.replaceChildren(); o.light(word); name = null; if (word !== chosen) chosen = ''; }
     if (!word) return;
     const slow = setTimeout(() => { if (turn === asked) language.replaceChildren(h('span', { 'aria-hidden': 'true' }, '…')); }, 300);
-    const query = new URLSearchParams({ word, ...passage, ...(all && { places: 'all' }) });
     try {
+      if (!all) { const it = await Promise.resolve(o.met?.(word, word === chosen)).catch(() => null); if (turn !== asked || !open) return; name = it; if (name) o.light(name.name); }
+      const query = new URLSearchParams({ word: name?.name || word, ...passage, ...(name && { outside: passage.workId }), ...(all && { places: 'all' }) });
       const answer = await o.api('GET', '/api/dictionary/lookup?' + query);
       if (turn === asked && open) draw(answer, all);
     } catch (e) {
@@ -129,7 +144,7 @@ export function makeWord(o) {
     passage = Object.fromEntries(Object.entries(where).filter(([, v]) => v));
     open = true; el.style.width = o.width() + 'px'; el.hidden = false;
     field.value = word.replace(/\s+/g, ' ').trim().replace(/^[^\p{L}\p{N}'’]+|[^\p{L}\p{M}\p{N}'’.]+$/gu, '').replace(/\.$/, '');
-    came = field.value;
+    came = chosen = field.value;
     // With a word, the keyboard is at what is said of it (arrows scroll, Escape closes); without one, at the line to type in.
     (field.value ? list : field).focus({ preventScroll: true });
     ask();
