@@ -8,7 +8,8 @@ import path from 'node:path';
 
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { startServer } from '../server/index.mjs';
-import { namesOfNote } from '../server/history/renamed.mjs';
+import { livesOf } from '../server/history/lives.mjs';
+import { readLines } from '../server/history/renamed.mjs';
 import { withArchiveLock } from '../server/memory/lock.mjs';
 import { closeAllNoteIndexes, closeNoteIndex } from '../server/notes/index-db.mjs';
 import { isNoteAllowedForAgents, readPrivacyDoc, setEntityAgentAccess, setFolderAgentAccess } from '../server/notes/privacy.mjs';
@@ -50,6 +51,8 @@ const started = async (dir, look) => {
 };
 const store = (fn, ...args) => ({ module: 'server/notes/store.mjs', fn, args });
 const changed = (names, texts) => Object.fromEntries(Object.entries(NOTES).map(([rel, text]) => [names(rel), texts(text)]));
+/** The names this note had, as far as what was written down of names says it. */
+const namesOf = async (dir, rel) => (await livesOf({ lines: await readLines(dir), trash: [], restores: [], forgotten: [], gone: () => false, days: [], there: async () => true, print: async () => null }).of(rel)).names;
 /** Either all as it was, or all as it should be. */
 const oneOf = async (dir, before, after) => assert.deepEqual(await notesIn(dir), await fs.stat(at(dir, Object.keys(before).find((k) => !(k in after)))).then(() => before, () => after));
 
@@ -66,7 +69,7 @@ try {
     const steps = await everyStep({ seed, call: store('moveNoteOrFolder', 'Quay.md', 'Harbour.md'), look: (dir) => started(dir, async () => {
       await oneOf(dir, NOTES, after);
       // Its earlier days are under the name it had, and that is known once.
-      const names = await namesOfNote(dir, 'memory/notes/Harbour.md', async () => true);
+      const names = await namesOf(dir, 'memory/notes/Harbour.md');
       if ('Harbour.md' in await notesIn(dir)) assert.deepEqual(names?.map((n) => n.name), ['memory/notes/Harbour.md', 'memory/notes/Quay.md']);
       const renamed = path.join(dir, 'history', 'renamed'), [file] = await fs.readdir(renamed).catch(() => []);
       const told = file ? (await fs.readFile(path.join(renamed, file), 'utf8')).trim().split('\n') : [];
@@ -108,7 +111,7 @@ try {
     assert.deepEqual(now, { ...Object.fromEntries(others), ...versionsOf(name) });
     for (const rel of Object.keys(now)) assert.equal(await isNoteAllowedForAgents(dir, rel), !(rel.startsWith('Letters/') || rel.startsWith(name)), rel);
     assert.deepEqual(await refsIn(dir), rulesOf(name));
-    if (name !== 'Quay') for (const end of ENDS) assert.deepEqual((await namesOfNote(dir, `memory/notes/${name}${end}`, async () => true))?.map((n) => n.name), [`memory/notes/${name}${end}`, `memory/notes/Quay${end}`]);
+    if (name !== 'Quay') for (const end of ENDS) assert.deepEqual((await namesOf(dir, `memory/notes/${name}${end}`))?.map((n) => n.name), [`memory/notes/${name}${end}`, `memory/notes/Quay${end}`]);
     await assert.rejects(fs.stat(path.join(dir, '.alexandria', 'note-move.json')), { code: 'ENOENT' });
   };
   /** No private words are open where they lie now, before anything starts again. */
