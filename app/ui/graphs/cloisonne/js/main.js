@@ -985,7 +985,7 @@ function titleLines(i, title, px, room) {
   }
   return lines;
 }
-if (document.fonts) document.fonts.addEventListener('loadingdone', () => { textWCache.clear(); if (sched) sched.nudge(); });
+if (document.fonts) document.fonts.addEventListener('loadingdone', () => { textWCache.clear(); nameRef.length = 0; if (sched) sched.nudge(); });
 
 // the names of the blooms at far zoom, never colliding or clipping: a folder of yours has a label, every other name stands on the enamel
 const nameEls = [], nameA = [], nameGoal = [], nameBox = [], nameWrap = [], nameRef = [];
@@ -1088,34 +1088,25 @@ function placeNames(occupied, alpha, panels = []) {
     for (const [dx, dy] of [[0, -0.52], [0, 0.52], [-0.45, 0], [0.45, 0], [-0.42, -0.45], [0.42, -0.45], [-0.42, 0.45], [0.42, 0.45], [0, -0.92], [0, 0.92], [-0.82, -0.35], [0.82, -0.35], [-0.82, 0.35], [0.82, 0.35]]) {
       anchors.push([bx + dx * stepR, by + dy * stepR]);
     }
+    const sizes = Array.from({ length: 5 }, (_, step) => Math.max(minFs, baseFs * Math.pow(0.87, step)));
+    const form = (fs, wrap) => ({ fs, wrap, w: Math.ceil((wrap ? ref.w2 : ref.w1) * (fs / 20) * 1.03), h: Math.ceil((wrap ? ref.h2 : ref.h1) * (fs / 20)) });
+    const placeAt = (m, ax, ay) => {
+      // nudge cleanly inside viewport bounds if near an edge (never clip)
+      const x = Math.max(boundL, Math.min(boundR - m.w, Math.round(ax - m.w / 2))), y = Math.max(boundT, Math.min(boundB - m.h, Math.round(ay - m.h / 2)));
+      const r = [x - gutter, y - gutter, x + m.w + gutter, y + m.h + gutter];
+      return overlaps(r, placed) || overlaps(r, chromeRects) || overlaps(r, occupied) || overlaps(r, panels) ? null : { ...m, x, y, r };
+    };
     let ok = null;
-    // try graceful sizing steps, preferring two-line wrap when a long name exceeds its bloom width
-    for (let step = 0; step < 5 && !ok; step++) {
-      const fs = Math.max(minFs, baseFs * Math.pow(0.87, step));
-      const w1 = Math.ceil(ref.w1 * (fs / 20) * 1.03);
-      const h1 = Math.ceil(ref.h1 * (fs / 20));
-      const modes = [];
-      if (ref.two && w1 > Rpx * 1.55) {
-        modes.push({ wrap: true, w: Math.ceil(ref.w2 * (fs / 20) * 1.03), h: Math.ceil(ref.h2 * (fs / 20)) });
-        modes.push({ wrap: false, w: w1, h: h1 });
-      } else {
-        modes.push({ wrap: false, w: w1, h: h1 });
-        if (ref.two) modes.push({ wrap: true, w: Math.ceil(ref.w2 * (fs / 20) * 1.03), h: Math.ceil(ref.h2 * (fs / 20)) });
-      }
-      for (const m of modes) {
-        for (const [ax, ay] of anchors) {
-          let x = Math.round(ax - m.w / 2), y = Math.round(ay - m.h / 2);
-          // nudge cleanly inside viewport bounds if near an edge (never clip)
-          x = Math.max(boundL, Math.min(boundR - m.w, x));
-          y = Math.max(boundT, Math.min(boundB - m.h, y));
-          const r = [x - gutter, y - gutter, x + m.w + gutter, y + m.h + gutter];
-          if (overlaps(r, placed) || overlaps(r, chromeRects) || overlaps(r, occupied) || overlaps(r, panels)) continue;
-          ok = { x, y, w: m.w, h: m.h, r, fs, wrap: m.wrap };
-          break;
-        }
-        if (ok) break;
-      }
-      if (fs <= minFs + 0.05) break;
+    // in the round pane of the book itself, where it has room there without getting small
+    const room = hub >= 0 && W.isHead[hub] ? W.incR[hub] * state.zoom * 0.94 : 0;
+    for (const fs of sizes) for (const wrap of ref.two ? [false, true] : [false]) {
+      const m = form(fs, wrap);
+      if (!ok && fs > baseFs * 0.65 && Math.hypot(m.w, m.h) / 2 < room) ok = placeAt(m, hx, hy);
+    }
+    // else over the panes, in graceful sizing steps, on two lines first when a long name exceeds its bloom
+    for (const fs of sizes) {
+      const one = form(fs, false), modes = !ref.two ? [one] : one.w > Rpx * 1.55 ? [form(fs, true), one] : [one, form(fs, true)];
+      for (const m of modes) for (const [ax, ay] of anchors) ok ||= placeAt(m, ax, ay);
     }
     if (!ok) { nameGoal[c] = 0; continue; }
     placed.push(ok.r);
@@ -3157,9 +3148,9 @@ function frame(now, dt, wind) {
   }
   // labels
   const panels = openPanelRects();
-  const nameAlpha = 1 - smooth(1.6, 2.15, zf);
+  const nameAlpha = zf < 1.9 ? 1 : 0; // they come and go in a moment, and never stay half there
   const occ = placeInscriptions(nameAlpha, panels);
-  if (!(nameAlpha > 0.01)) nameGoal.fill(0);
+  if (!nameAlpha) nameGoal.fill(0);
   const placedNames = placeNames(occ, (state.ambient ? 0.9 : state.link >= 0 || state.lit ? 0.5 : 1) * nameAlpha, panels) || [];
   fireUnderNames();
   positionTip();
