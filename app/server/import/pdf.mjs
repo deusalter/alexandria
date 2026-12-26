@@ -1711,7 +1711,7 @@ function looksLikeNonFootnoteContent(fullText, restText) {
 // Extract bottom-of-page smaller-font footnotes from each page.
 // Requires either a matching superscript reference in body text on the page, a symbol/small leading superscript,
 // or a clear vertical footnote separation with prose text (never extracts citations, addresses, table rows, or chart axes).
-function extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords, prevPageLastFn = null) {
+function extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords, prevPageLastFn = null, owed = new Set()) { // owed: numbers called on the page before, whose notes had no room there
   const lowerY = pg.height * 0.72;
   const maxFnSize = bodyFontSize * 0.88;
   const maxSupFnSize = bodyFontSize * 0.92;
@@ -1757,6 +1757,14 @@ function extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords, prevPag
     // LibreOffice writes them. A long note begins well above the foot of the page.
     const close = line.height <= maxSupFnSize && line.y > pg.height * 0.3 && /^(\d{1,3})[.)]?\s*(?=["“”‘’«„(\p{L}])/u.exec(line.text);
     if (close && !/^\d+(?:st|nd|rd|th)\b/.test(line.text) && smallToTheFoot(pg.lines.indexOf(line)) && calledAbove(close[1], line)) return { mark: close[1], bodyStartOffset: close[0].length, hasLeadingSuper: false };
+
+    // Case 0b: notes as large as the text, as pandoc and some Word files have them: a raised number begins the line, and
+    // the same number is raised after a word further up.
+    const raised = line.supers[0]?.atStart && line.height > maxSupFnSize && line.height <= bodyFontSize * 1.05 && line.y > pg.height * 0.45 ? line.supers[0] : null;
+    if (raised && /^\d{1,3}$/.test(raised.mark) && (owed.has(raised.mark) || pg.lines.slice(0, pg.lines.indexOf(line)).some((l) => l.supers.some((s) => s.mark === raised.mark && !s.atStart)))) {
+      const rest = line.text.slice(raised.end).trim();
+      if (rest.length >= 2) return { mark: raised.mark, bodyStartOffset: line.text.indexOf(rest, raised.end), hasLeadingSuper: true };
+    }
 
     if (line.y < lowerY) return null;
 
@@ -2526,6 +2534,25 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
     line.x1 - line.x0 < margin.width * 0.75 && !/[.!?,;:]["'”’)\]»]*$/.test(line.text) && /^["'“‘«(\[]*[\p{Lu}\p{Lo}]/u.test(next.text) &&
     (next.y - line.y > normalLeading * 1.2 || next.x0 - margin.left >= bodyFontSize * 0.7);
 
+  // Works cited, an index, the parts of a play: each entry begins at the edge, and what has no room in its line goes on
+  // further in. There the lines that stand in go on, and those at the edge begin, the other way about than in prose.
+  const hangs = new Map(); // line -> whether an entry begins with it
+  for (let from = 0, to; from < allLines.length; from = to) {
+    const first = allLines[from];
+    to = from + 1;
+    if (first.headingLevel > 0) continue;
+    while (to < allLines.length && !(allLines[to].headingLevel > 0) && allLines[to].page === first.page && allLines[to].col === first.col
+      && Math.abs(allLines[to].height - first.height) <= bodyFontSize * 0.14 && allLines[to].y - allLines[to - 1].y < normalLeading * 2.6) to++;
+    const run = allLines.slice(from, to), edge = Math.min(...run.map((l) => l.x0)), step = bodyFontSize * 0.7;
+    const inner = run.map((l) => l.x0 - edge).filter((x) => x > 1.5), further = inner.length ? Math.min(...inner) : 0;
+    if (run.length < 3 || further < step || inner.some((x) => x - further > 1.5) || run.length - inner.length < 2 || run.some((l) => l.verse)) continue;
+    const end = Math.max(...run.map((l) => l.x1)), full = (i) => run[i - 1].x0 + roomNeeded(run[i - 1], run[i], 1) > end - bodyFontSize * 0.2;
+    const at = run.map((l, i) => i).slice(1), goOn = at.filter((i) => run[i].x0 - edge > 1.5), begin = at.filter((i) => run[i].x0 - edge <= 1.5);
+    if (goOn.filter(full).length < goOn.length * 0.85 || begin.filter((i) => !full(i)).length < begin.length * 0.7) continue;
+    if (run.some((l) => l.x0 - edge <= 1.5 && !/^[\p{Lu}\p{N}\p{Pd}["'“‘«(*_]/u.test(l.text))) continue;
+    for (const l of run) hangs.set(l, l.x0 - edge <= 1.5);
+  }
+
   for (let i = 0; i < allLines.length; i++) {
     const line = allLines[i];
     const margin = colMargins.get(`${line.page}:${line.col}`) || {
@@ -2581,6 +2608,8 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
 
     if (line.standsAlone || prev.standsAlone) {
       startNewParagraph = !(line.standsAlone && prev.boldHeading === 'runs on');
+    } else if (samePageAndCol && hangs.has(line) && hangs.has(prev)) {
+      startNewParagraph = hangs.get(line);
     } else if (isBullet || isCaption) {
       startNewParagraph = true;
     } else if (samePageAndCol) {
@@ -3276,11 +3305,16 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
     } else {
       const documentHyphenWords = collectDocumentHyphenWords(pages);
       const footnotesByPage = new Map();
-      let prevPageLastFn = null;
+      let prevPageLastFn = null, owed = new Set(), before = null;
       for (const pg of pages) {
-        extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords, prevPageLastFn);
+        const called = pg.lines.flatMap((l) => l.supers.filter((s) => !s.atStart).map((s) => s.mark));
+        extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords, prevPageLastFn, owed);
+        const late = pg.footnotes.filter((f) => owed.has(f.mark) && !called.includes(f.mark)), here = pg.footnotes.filter((f) => !late.includes(f)); // these belong to the page before
+        if (late.length) footnotesByPage.set(before, [...(footnotesByPage.get(before) || []), ...late]);
+        owed = new Set(called.filter((mark) => !here.some((f) => f.mark === mark)));
+        before = pg.page;
         if (pg.footnotes.length) {
-          footnotesByPage.set(pg.page, pg.footnotes);
+          if (here.length) footnotesByPage.set(pg.page, here);
           prevPageLastFn = pg.footnotes[pg.footnotes.length - 1];
         } else {
           prevPageLastFn = null;
