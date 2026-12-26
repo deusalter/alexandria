@@ -375,6 +375,30 @@ try {
     await page.unroute('**/api/notes/import/obsidian/run*');
     await page.waitForSelector('.mv-error');
   });
+  await runner.check('a folder in a manuscript that agents may read is still a part of it, and so is one you send there', async () => {
+    await lookAt();
+    await hold('Life');
+    await page.click('.nb-hand [data-key=to]');
+    await page.click('.mind-menu >> text="Studio"');
+    await stands('Attic,Life / Daily,Life', 'the manuscript');
+    await hold('Life');
+    await page.keyboard.press('Enter');
+    await stands('Daily,Loose notes,Names', 'inside it');
+    await hold('Names');
+    await page.click('.nb-hand [data-key=may]');
+    await send('Names', 'Notes');
+    await stands('Names,Daily,Loose notes', 'a part of it among the notes');
+    await send('Names', 'Studio');
+    await stands('Daily,Loose notes,Names', 'and back');
+    let sent = null;
+    await page.route('**/api/notes/import/obsidian/run*', r => ((sent = r.request().postDataJSON()), r.abort()));
+    await page.click('text=Copy them in');
+    await waitForCondition(() => sent, 'nothing was sent');
+    const said = sent.folders.map(x => [x.path, x.action || '', x.allowAgents].join()).sort();
+    must(JSON.stringify(said) === JSON.stringify([',notes,false', 'Life,manuscript,false', 'Life/Daily,daybook,false', 'Life/Names,,true']), JSON.stringify(said));
+    await page.unroute('**/api/notes/import/obsidian/run*');
+    await page.waitForSelector('.mv-error');
+  });
   await runner.check('a folder left out and taken along again is as it was: what you left out in it stays out, and your days go where they went', async () => {
     await lookAt();
     await hold('Life');
