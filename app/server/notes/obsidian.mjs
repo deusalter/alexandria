@@ -27,6 +27,7 @@ import { withTemplateLock } from './templates.mjs';
 import { agentAccess, chaptersNumbered, closeNotesToCome, readPrivacyDoc, setFoldersAgentAccess, setEntityAgentAccess } from './privacy.mjs';
 import { placeAmongNotes } from './safe-names.mjs';
 import { onDisk, sameName } from './same-name.mjs';
+import { besideChapters, isPart } from './novel-folders.mjs';
 import { homesOf, inOrder, inParts, movedFolder, whereTheyWere } from './chapters-moved.mjs';
 import { daysHere } from './days-here.mjs';
 import { wordsIn } from '../../ui/studio/count.js';
@@ -1004,6 +1005,17 @@ export async function importObsidianVault(
     const sourcesBucket = [];
     const templatesBucket = [];
 
+    // An outline in the folder of a novel is a note, not a chapter, unless it came as one before or says which it is.
+    const noChapters = new Set();
+    for (const [owner, files] of Map.groupBy(discoveredFiles.filter((f) => f.isNote && resolveChoice(f.folder).action === 'manuscript'), (f) => resolveChoice(f.folder).actionOwner)) {
+      if (resolveChoice(owner).actionConfig?.chapterOrder) continue;
+      for (const file of besideChapters(owner, files)) {
+        if (vaultEntry.files[file.relPath]?.action === 'manuscript') continue;
+        const text = file.isMarkdown && file.size <= MAX_TEXT_IMPORT_BYTES ? await fsp.readFile(file.absPath, 'utf8').catch(() => '') : '';
+        if (extractChapterOrder(file, parseMarkdown(text, { fallbackTitle: file.stem }).frontMatter?.data) === null) noChapters.add(file);
+      }
+    }
+
     for (const file of discoveredFiles) {
       if (isStopping()) break;
       const choice = resolveChoice(file.folder);
@@ -1036,7 +1048,7 @@ export async function importObsidianVault(
           });
         }
         const grp = manuscriptGroups.get(owner);
-        if (file.isNote) {
+        if (file.isNote && !noChapters.has(file)) {
           grp.chapters.push(file);
           if (choice.allowAgents) grp.allowAgents = true;
           else grp.closed.add(file);
@@ -1693,6 +1705,12 @@ export async function importObsidianVault(
     }
 
     // ----- 3. Process `manuscript` groups -----
+    // Parts at the top of the vault are those of one book: the vault is the novel.
+    const topParts = [...manuscriptGroups.values()].filter((grp) => !grp.ownerFolder.includes('/') && isPart(grp.ownerFolder));
+    if (topParts.length >= 2 && !manuscriptGroups.has('')) {
+      for (const { ownerFolder } of topParts) manuscriptGroups.delete(ownerFolder);
+      manuscriptGroups.set('', { ownerFolder: '', config: null, allowAgents: topParts.some((grp) => grp.allowAgents), closed: new Set(topParts.flatMap((grp) => [...grp.closed])), chapters: topParts.flatMap((grp) => grp.chapters), extras: [] });
+    }
     for (const [owner, grp] of [...manuscriptGroups]) {
       const homes = await homesOf(archiveDir, vaultEntry, owner, grp.chapters);
       const away = grp.chapters.filter((file) => homes.get(file.relPath) !== owner);
@@ -1807,15 +1825,28 @@ export async function importObsidianVault(
       // The parts the book has are kept; a book that is new takes them from its folders.
       const partsBefore = Array.isArray(existingMeta?.parts) ? existingMeta.parts : [];
       const nowInParts = Boolean(existingMeta) && !partsBefore.length && folderParts.length > 0 && ordered.some(leftFolder); // you made folders for them since
-      const parts = existingMeta && !nowInParts ? partsBefore : folderParts;
+      const parts = existingMeta && !nowInParts ? [...partsBefore] : folderParts;
+      const partOfNow = (ch) => {
+        const rec = vaultEntry.files[ch.relPath];
+        return rec?.chapterId && numberingOf(rec) === numberingOf(existingMeta) ? existingMeta.chapters?.find((c) => c?.id === rec.chapterId)?.part : newParts.get(partOf(ch));
+      };
       // There, a chapter that is new stands where those of its folder stand by now, or in the part called as the folder is.
       const partFor = (ch) => {
         const n = partOf(ch), title = n && folderParts[n - 1].title;
         if (!n || !existingMeta || nowInParts) return n || null;
         const others = ordered.filter((c) => partOf(c) === n && !leftFolder(c)).map((c) => vaultEntry.files[c.relPath]).filter((rec) => rec && numberingOf(rec) === numberingOf(existingMeta)).map((rec) => rec.chapterId).filter(Boolean);
         const beside = (existingMeta.chapters || []).find((c) => c?.part != null && others.includes(c.id))?.part;
-        return beside ?? (title ? parts.find((p) => p.title === title)?.n : null) ?? null;
+        return beside ?? (title ? parts.find((p) => p.title === title)?.n : null) ?? newParts.get(n) ?? null;
       };
+      // A folder that nothing came from so far is a new part, behind the one before it.
+      const newParts = new Map();
+      if (partsBefore.length && !nowInParts) folderParts.forEach(({ n, title }, i) => {
+        const its = ordered.filter((c) => partOf(c) === n);
+        if (its.some((c) => wasAt.has(c.relPath)) || partFor(its[0]) != null) return;
+        const last = i ? ordered.filter((c) => partOf(c) === i).map(partOfNow).findLast((p) => p != null) : null, at = parts.findIndex((p) => p.n === last);
+        newParts.set(n, Math.max(0, ...parts.map((p) => Number(p.n) || 0)) + 1);
+        parts.splice(last == null ? (i ? parts.length : 0) : at + 1, 0, { n: newParts.get(n), title });
+      });
 
       // B5: write manuscript exclusion BEFORE creating/writing any chapter files
       if (!grp.allowAgents) {
