@@ -52,6 +52,14 @@ fs.mkdirSync(archive);
 const said = async () => (await dryRunObsidianVault(archive, { vaultPath: vault })).folders.map(({ path: p, suggest }) => ({ path: p, action: suggest }));
 
 try {
+  await check('a day whose title is its date, in whatever words, has no other name; one that says more keeps it', () => {
+    const only = {
+      '9 June 2024': '2024-06-09T10:30:00', 'Sunday, June 9th, 2024': '2024-06-09 10:30', 'The 5th of May 2024': '2024-05-05', 20240505: '2024-05-05', '05.05.24': '2024-05-05', '5/14/24': '2024-05-14',
+      'Montag, 13. Mai 2024': '2024-05-13', 'lundi 13 mai 2024': '2024-05-13', '13 de mayo de 2024': '2024-05-13', '3. März 2024': '2024-03-03', '2024-05-14T09:00': '2024-05-14', '2024-05-14 09:00:12': '2024-05-14', '2024-05-14T09:00:12.120Z': '2024-05-14',
+    };
+    for (const [title, date] of Object.entries(only)) assert.equal(calledOf({ title, date }), '', title);
+    for (const title of ['May 2024', '13. Mai 2024: am See', 'Lamps/13 May 2024', '14. Mai 2024', '13.05.23', '13 lamps, 2024', '20240514', '2024-05-13 at 09:00', 'Das 13. Kapitel 2024', 'Winter']) assert.equal(calledOf({ title, date: '2024-05-13T08:00' }), title);
+  });
   await check('names in many hands and languages, and what is no day', () => {
     const all = { '1er mars 2024': '2024-03-01', '1 de marzo de 2024': '2024-03-01', '2024_03_01': '2024-03-01', '2024年3月1日': '2024-03-01', 'Sat 2 Nov 2024': '2024-11-02', '2023/03-March/5 Sunday': '2023-03-05', '2023-03/05': '2023-03-05', '2023-03 March/05': '2023-03-05', '2023/3月/05': '2023-03-05', '2023-03月/05': '2023-03-05' };
     for (const [name, day] of Object.entries(all)) assert.deepEqual(daysNamed(name), [day], name);
