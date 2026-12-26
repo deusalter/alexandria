@@ -63,11 +63,11 @@ const toQuestion = (part, nonce, fence, room) => ({ kind: 'questions', work: pie
   `- ${part.by === part.asks ? 'This was done in another call' : `${name(part.by)} did this`}, and nothing of it is in the novel yet. You decide with what you find whether it can go in.`,
   '- Look for what is wrong with it: it contradicts a place in the novel or the notes; it does more, or something else, than was asked, and is not marked as only proposed; a person knows or does what they cannot; it breaks with the writer’s voice.',
   '- Go to the chapters before and after and read them. Do not go by what the reason given says.',
-  '- A doubt counts only with exact words that show it. What you cannot show, leave out. A matter of taste is no doubt. Say nothing in its favour.'], more: [fence('work', laidOut(part, room))], form: doubtForm(nonce, (part.got.changes[0] || part.got.pages[0] || part.got.gone[0]).id) });
+  '- A doubt counts only with exact words that show it. What you cannot show, leave out. A matter of taste is no doubt. Say nothing in its favour.'], more: [fence('work', laidOut(part, room))], form: doubtForm(nonce, (part.got.changes[0] || part.got.pages[0] || part.got.gone[0]).id), bare: doubtForm(nonce, 's1c1') });
 const toAnswer = (part, nonce, fence, room) => { const all = part.doubts.map((d) => ({ ref: d.ref === d.of || d.ref === 'request' ? '' : d.ref, text: `(${d.of}) ${d.why}\nIt points to these words${d.ref === d.of ? ' of yours' : d.ref === 'request' ? ' of the request' : ` in [${d.ref}]`}: ${d.words}` })), said = all.map((d) => d.text).join('\n\n'); return { kind: 'answers', work: [...piecesOf(part, room), ...all], how: [
   `- You did this share, and ${part.by === part.asks ? 'another call of yours' : name(part.asks)} has questioned it. Look at each place it points to before you answer.`,
   '- Let go of what is wrong, or do it differently. Keep what is right and say why: the writer sees both sides. Do not give in to be agreeable, and do not hold on to be right.',
-  '- Only the signs that were questioned are open. Nothing new is added now.'], more: [fence('yours', laidOut(part, room)), fence('doubts', said)], form: answerForm(nonce, part.doubts[0].of) }; };
+  '- Only the signs that were questioned are open. Nothing new is added now.'], more: [fence('yours', laidOut(part, room)), fence('doubts', said)], form: answerForm(nonce, part.doubts[0].of), bare: answerForm(nonce, 's1c1') }; };
 
 // ---- what they answer ----
 const agentIn = (said, agents) => agents.find((a) => a === normalizeAgentId(said)) || agents.find((a) => said.toLowerCase().includes(name(a).toLowerCase()) || said.toLowerCase().includes(a));

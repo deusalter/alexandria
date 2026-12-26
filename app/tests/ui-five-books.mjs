@@ -1,5 +1,6 @@
 // An evening with five books at once: when the app has been closed, each goes on at the words you stopped at.
 import { openReader, equal, ok, at } from './helpers/reader.mjs';
+import { waitInPage } from './ui-harness.mjs';
 
 const BOOKS = [['w-moby-dick', 41], ['w-frankenstein', 7], ['w-walden-and-on-the-duty-of-civil-disobedience', 5], ['w-heart-of-darkness', 2], ['w-phaedrus', 1]];
 const t = await openReader(BOOKS.map(([id]) => id)), check = t.runner.check, turn = (p, on) => p.evaluate((on) => AX.state.page.flow.setType({ turned: on }), on);
@@ -13,7 +14,7 @@ for (const turned of [false, true]) await check('five books, each a little furth
     else { const was = await at(p); await p.mouse.move(640, 400); await p.mouse.wheel(0, 700 + 90 * nth); await p.waitForFunction((b) => AX.state.page.flow.place().book !== b, was.book); }
     await p.evaluate(() => new Promise((r) => setTimeout(r, 400))); const x = { work, ...(await at(p)) }; ok(x.block || turned, 'at a paragraph of ' + work); /* two pages on may be the opening of the next chapter */ await rest(p, x); left.push(x);
   }
-  await p.waitForFunction(async (n) => { const s = JSON.stringify(await (await fetch('/api/state')).json()); return n.every((x) => s.includes(x)); }, left.map((x) => x.block || x.textId)); await p.close(); await t.restart();
+  await waitInPage(p, async (n) => { const s = JSON.stringify(await (await fetch('/api/state')).json()); return n.every((x) => s.includes(x)); }, left.map((x) => x.block || x.textId)); await p.close(); await t.restart();
   const q = await t.page('#library', { ready: '.shelf [role=option]' });
   for (const x of left) {
     await q.evaluate((id) => { location.hash = '#library/' + id; }, x.work); await q.waitForFunction((id) => ALEXANDRIA.get(id) && /^Continue|^Read/.test(document.querySelector('.lib-hand .primary')?.textContent || '') && location.hash.endsWith(id), x.work); await q.click('.lib-hand .primary'); await here(q, x.work); if (turned) await turn(q, true); if (x.block) await q.waitForFunction(() => AX.state.page.flow.place().block); // a chapter opens at its title and goes to the words from there
