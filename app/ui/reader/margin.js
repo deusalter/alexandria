@@ -4,6 +4,11 @@ const NS = 'http://www.w3.org/2000/svg';
 const GAP = 14, FAR = 200, LONG = 500, FEW = 5, ROW = 12;   // as they are at 1280; on a large screen they grow with what stands there
 const tall = (it) => it.el.getBoundingClientRect().height;
 // How large things stand there. One that belongs to another sheet is hidden, and says 1 whatever the screen.
+/** What stands beside the page is brought into sight, where its margin holds more than the page and scrolls. */
+export function bring(el) {
+  const m = el.parentElement; if (!m?.classList.contains('brim')) return; const z = m.currentCSSZoom || 1 /* of the margin that is scrolled, not of the note in it, which is drawn larger on a large screen */, r = el.getBoundingClientRect(), b = m.getBoundingClientRect(), over = Math.min(0, r.top - b.top), under = Math.max(0, r.bottom - b.bottom);
+  m.scrollTop += (over || Math.min(under, r.top - b.top)) / z;   // the whole of it, or as much as there is room for from its first line
+}
 const grown = (items) => items.find((it) => it._shown)?.el.currentCSSZoom || 1;
 
 const placeOf = (it) => { const a = it.anchor?.startContainer || it.anchor; return a?.nodeType === 3 ? a.parentElement : a; };
@@ -31,7 +36,7 @@ export function layoutMargins(P, { view = null, tethers = true } = {}) {
     if (it.el.classList.contains('under')) continue;
     const r = topOf(it); it._ar = r;
     it._shown = !!r && (!view || (r.left >= view.left - 2 && r.left < view.right - 2 && r.top < view.bottom && r.bottom > view.top));
-    it._y = r ? r.top - body.top : 0; if (!it._shown) it._top = null;   // what stands on another sheet has no place here
+    it._y = r ? (it.rise ? it.rise(r.top) : r.top) - body.top : 0; if (!it._shown) it._top = null;   // rise: one that keeps in sight as long as its words are; what stands on another sheet has no place here
     all[it.kind === 'book' && it._shown && view?.spread && r.left < view.middle ? 'left' : side].push(it);
   }
   for (const side of ['left', 'right']) for (const it of all[side]) if (it.el.parentNode !== P[side]) move(P[side], it.el);

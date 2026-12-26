@@ -295,7 +295,11 @@ function readThemeTokens(host) {
   const leaf = pick('--leaf', '#f3eddd');
   const fontSize = getComputedStyle(probe).fontSize || '14px';
   const styles = getComputedStyle(root);
-  const fontFamily = styles.getPropertyValue('--f-label').trim() || styles.fontFamily || 'serif';
+  // Mermaid takes a list as long as ours, with a face for each script of the world, for none, and writes in Arial. It is
+  // told the face of the theme to measure with, and the whole list is put back in what it drew (polishDiagramSvg).
+  const letters = styles.getPropertyValue('--f-label').trim() || styles.fontFamily || 'serif';
+  const faces = letters.split(',').map(f => f.trim());
+  const fontFamily = [...new Set([faces.find(f => !/^["']the /.test(f)), faces.at(-1)])].join(', ');
   probe.remove();
 
   // Derive secondary surfaces and group rules strictly from --ink mixed into --leaf
@@ -314,7 +318,7 @@ function readThemeTokens(host) {
   const key = `${document.documentElement.dataset.theme || ''}:${document.documentElement.dataset.light || ''}:${ink}:${leaf}:${accent}:${fontSize}`;
   return {
     key,
-    palette: { ink, inkSoft, accent, leaf, tint, groupRule },
+    palette: { ink, inkSoft, accent, leaf, tint, groupRule, letters },
     themeVariables: {
       darkMode,
       fontFamily,
@@ -393,10 +397,18 @@ function readThemeTokens(host) {
       git1: inkSoft,
       git2: groupRule,
       git3: ink,
-      gitBranchLabel0: ink,
-      gitBranchLabel1: ink,
+      git4: tint62,
+      git5: tint38,
+      git6: tint28,
+      git7: tint48,
+      gitBranchLabel0: leaf,
+      gitBranchLabel1: leaf,
       gitBranchLabel2: ink,
-      gitBranchLabel3: ink,
+      gitBranchLabel3: leaf,
+      gitBranchLabel4: leaf,
+      gitBranchLabel5: ink,
+      gitBranchLabel6: ink,
+      gitBranchLabel7: ink,
       commitLabelColor: ink,
       commitLabelBackground: leaf,
       tagLabelColor: ink,
@@ -415,33 +427,35 @@ function readThemeTokens(host) {
         yAxisLineColor: inkSoft,
         plotColorPalette: `${inkSoft},${accent},${tint38},${tint62},${groupRule}`,
       },
-      cScale0: leaf,
-      cScale1: leaf,
-      cScale2: leaf,
-      cScale3: leaf,
-      cScale4: leaf,
-      cScale5: leaf,
-      cScale6: leaf,
-      cScale7: leaf,
-      cScalePeer0: inkSoft,
-      cScalePeer1: inkSoft,
-      cScalePeer2: inkSoft,
-      cScalePeer3: inkSoft,
-      cScalePeer4: inkSoft,
-      cScalePeer5: inkSoft,
-      cScalePeer6: inkSoft,
-      cScalePeer7: inkSoft,
-      cScaleLabel0: ink,
-      cScaleLabel1: ink,
-      cScaleLabel2: ink,
-      cScaleLabel3: ink,
-      cScaleLabel4: ink,
-      cScaleLabel5: ink,
-      cScaleLabel6: ink,
-      cScaleLabel7: ink,
+      ...each('cScale', 12, leaf),
+      ...each('cScalePeer', 12, inkSoft),
+      ...each('cScaleInv', 12, inkSoft),
+      ...each('cScaleLabel', 12, ink),
+      // A journey: its sections, its tasks and who is in them.
+      ...each('fillType', 8, tint),
+      actor0: accent,
+      actor1: inkSoft,
+      actor2: tint38,
+      actor3: ink,
+      actor4: tint20,
+      actor5: tint62,
+      faceColor: leaf,
+      ...each('quadrant', 4, leaf, 'Fill', 1),
+      quadrant1Fill: tint,
+      ...each('quadrant', 4, ink, 'TextFill', 1),
+      quadrantPointFill: accent,
+      quadrantPointTextFill: ink,
+      quadrantXAxisTextFill: inkSoft,
+      quadrantYAxisTextFill: inkSoft,
+      quadrantTitleFill: ink,
+      quadrantInternalBorderStrokeFill: groupRule,
+      quadrantExternalBorderStrokeFill: inkSoft,
     },
   };
 }
+
+/** name0, name1 … of one colour. */
+const each = (name, many, colour, end = '', from = 0) => Object.fromEntries(Array.from({ length: many }, (_, i) => [name + (i + from) + end, colour]));
 
 function sanitizeSvgStyleText(cssText) {
   return String(cssText || '')
@@ -566,6 +580,11 @@ function squareBoxFromPath(pathEl) {
 }
 
 function polishDiagramSvg(svg, palette, hostWidth, ownDates) {
+  svg.style.setProperty('--_ff', palette.letters);
+  // The app has styles of its own for these names: an arrow of a menu is turned, a label is set in small letters.
+  for (const el of svg.querySelectorAll('.arrow, .label, .note')) el.classList.remove('arrow', 'label', 'note');
+  // What happened at a time is on white paper otherwise.
+  if (svg.classList.contains('mermaid-timeline')) for (const el of svg.querySelectorAll('.eventWrapper .node-bkg')) el.setAttribute('fill', palette.tint);
   const vb = (svg.getAttribute('viewBox') || '').trim().split(/[\s,]+/);
   const vbW = vb.length === 4 ? Number(vb[2]) : 0;
   svg.removeAttribute('width');

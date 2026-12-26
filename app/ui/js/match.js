@@ -1,6 +1,6 @@
 /* Words found in text. Accents, capitals and curly quotes do not count, nor the vowel signs of Arabic and Hebrew; the original
    keeps its length, so that what is found can be marked in it. "quoted words" are a phrase, whatever stands between them; the last word may still be growing. */
-const PLAIN = { '’': "'", '‘': "'", '“': '"', '”': '"', '–': '-', '—': '-', 'ß': 's', 'ø': 'o', 'Ø': 'O', 'ł': 'l', 'Ł': 'L', 'đ': 'd', 'æ': 'a', 'Æ': 'A', 'œ': 'o', 'Œ': 'O' };
+const PLAIN = { '’': "'", '‘': "'", '“': '"', '”': '"', '–': '-', '—': '-', 'ø': 'o', 'Ø': 'O', 'ł': 'l', 'Ł': 'L', 'đ': 'd' };
 const LATIN = /[\p{Script=Latin}\p{Script=Greek}\p{Script=Arabic}\p{Script=Hebrew}ёЁ]/u, CJK = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/u;
 export const fold = s => String(s || '').replace(/[^\x00-\x7f]/g, c => PLAIN[c] || (LATIN.test(c) ? c.normalize('NFD')[0] : c)).toLowerCase().replace(/ς/g, 'σ');
 /** What a word is made of, for a class in a regular expression: letters, digits, and in the scripts of India the signs that
@@ -10,12 +10,33 @@ const LETTER = new RegExp(`[${WORD}]`, 'u'), BETWEEN = new RegExp(`[^${WORD}]+`,
 // Signs over and under letters, and the stroke that lengthens a word: they stay in the text, and a term is found through them.
 const SIGN = '[\\u0300-\\u036f\\u0591-\\u05bd\\u05bf\\u05c1\\u05c2\\u05c4\\u05c5\\u05c7\\u0610-\\u061a\\u0640\\u064b-\\u065f\\u0670\\u06d6-\\u06ed]', SIGNS = new RegExp(SIGN, 'g'), SIGNED = new RegExp(SIGN);
 
+/** Letters that are printed as one: Cæsar is found as Caesar, and the other way about. */
+const JOINED = /([æœß]|ae|oe|ss)/, ONE = /[æœß]/, OTHER = { 'æ': 'ae', 'œ': 'oe', 'ß': 'ss', ae: 'æ', oe: 'œ', ss: 'ß' };
+const HALF = /[aos]$/, GROWN = { a: 'æ', o: 'œ', s: 'ß' }; // vertebra, on the way to vertebræ
+/** A word as a regular expression finds it, however those letters are printed. grows: it may be half typed. sign: what may
+    stand between its letters. */
+export const spelled = (w, grows, sign = '') => {
+  const as = s => [...s].map(c => c.replace(/[.*+?^${}()|[\]\\]/, '\\$&')).join(sign);
+  return w.split(JOINED).filter(Boolean).map((x, i, all) => OTHER[x] ? `(?:${as(x)}|${as(OTHER[x])})`
+    : grows && i === all.length - 1 && HALF.test(x) ? as(x.slice(0, -1)) + (x.length > 1 ? sign : '') + `(?:${x.at(-1)}|${GROWN[x.at(-1)]})` : as(x)).join(sign);
+};
+
 /** Words that say nothing of a passage by themselves, when a book is looked for by its title. */
 export const COMMON = new Set('a an and as at by for from in is it of on or the to with de del la le les des du el los las un une der das und il lo'.split(' '));
+/** And those that say little of a passage when others were typed beside them. */
+const SMALL = new Set([...COMMON, ...'i me my we us our you your he him his she her its they them their this that was were be been am are has have had do did not no but so if'.split(' ')]);
+export const isSmall = word => SMALL.has(word);
+/** What tells among the words that were typed: all but the small ones, or all of them when there are no others. */
+export const telling = terms => { const some = terms.filter(t => !SMALL.has(t.s)); return some.length ? some : terms; };
 
-/** What was typed, as terms: { s, whole }. whole: the word ends where the term ends. */
+const PIECES = /[\u0400-\u052f][\u0300-\u036f]|[\u1100-\u11ff\u3099\u309a\u0958-\u095f\u09dc-\u09df\u0a33-\u0a5e\u0b5c\u0b5d]/;
+/** A letter can come in pieces from another computer, й as и and its bow, 한 as three signs: here it is one again. The
+    dotted letters of India (ड़) are written as one sign or as two: here always as two. */
+export const unbroken = s => (PIECES.test(s = String(s || '')) ? s.normalize('NFC') : s);
+/** What was typed, as terms: { s, whole }. whole: the word ends where the term ends. The text to look through
+    is to be `unbroken` before it is folded, as what was typed is. */
 export function termsOf(typed) {
-  const out = [], q = fold(typed).replace(SIGNS, ''), rx = /"([^"]*)("?)|([^\s"]+)/g; let m;
+  const out = [], q = fold(String(typed || '').normalize('NFC')).replace(SIGNS, ''), rx = /"([^"]*)("?)|([^\s"]+)/g; let m;
   while ((m = rx.exec(q))) {
     const quoted = m[3] == null, s = (quoted ? m[1].replace(/\s+/g, ' ') : m[3]).replace(ENDS, '');
     if (s) out.push({ s, whole: quoted ? !!m[2] : rx.lastIndex < q.length });
@@ -25,10 +46,11 @@ export function termsOf(typed) {
 /** Where a term next stands in folded text: [from, to], or null. */
 function span(text, { s, whole }, from = 0) {
   if (SIGNED.test(text) && !CJK.test(s)) {
-    const letters = s.split(BETWEEN).map(w => [...w].join(SIGN + '*')).join(`(?:[^${WORD}]|${SIGN})+`), rx = new RegExp(`(?<![${WORD}]${SIGN}*)${letters}${SIGN}*${whole ? `(?!${SIGN}*[${WORD}])` : ''}`, 'gu');
+    const letters = s.split(BETWEEN).map((w, i, all) => spelled(w, !whole && i === all.length - 1, SIGN + '*')).join(`(?:[^${WORD}]|${SIGN})+`), rx = new RegExp(`(?<![${WORD}]${SIGN}*)${letters}${SIGN}*${whole ? `(?!${SIGN}*[${WORD}])` : ''}`, 'gu');
     rx.lastIndex = from; const m = rx.exec(text); return m && [m.index, m.index + m[0].length];
   }
-  if (s.includes(' ')) { const rx = new RegExp(`(?<![${WORD}])${s.split(BETWEEN).join(`[^${WORD}]+`)}${whole ? `(?![${WORD}])` : ''}`, 'gu'); rx.lastIndex = from; const m = rx.exec(text); return m && [m.index, m.index + m[0].length]; }
+  const phrase = s.includes(' ');
+  if (phrase || ((s.search(JOINED) >= 0 || (!whole && HALF.test(s))) && (ONE.test(text) || ONE.test(s)))) { const rx = new RegExp(`(?<![${WORD}])${(phrase ? s.split(BETWEEN) : [s]).map((w, i, all) => spelled(w, !whole && i === all.length - 1)).join(`[^${WORD}]+`)}${whole ? `(?![${WORD}])` : ''}`, 'gu'); rx.lastIndex = from; const m = rx.exec(text); return m && [m.index, m.index + m[0].length]; }
   const cjk = CJK.test(s);
   for (let i = text.indexOf(s, from); i >= 0; i = text.indexOf(s, i + 1)) {
     if (!cjk && i && LETTER.test(text[i - 1])) continue;
@@ -39,27 +61,128 @@ function span(text, { s, whole }, from = 0) {
 }
 export const seek = (text, term, from) => { const at = span(text, term, from); return at ? at[0] : -1; };
 export const holds = (text, terms) => terms.length > 0 && terms.every(t => seek(text, t) >= 0);
+/** The same, each word to its end. */
+export const holdsWhole = (text, terms) => holds(text, terms.map(t => (t.whole ? t : { ...t, whole: true })));
 
-/** The text in pieces, [[text, isMatch], …], cut to about `most` characters from a few words before the first match,
-    or from at most `ahead` characters before it, however short the text is. */
+/** All the words in a row, as they were typed, looked for as one: to the letter, and with the last of them still growing. */
+const inARow = (terms, whole = terms.at(-1)?.whole) => (terms.length ? { s: terms.map(t => t.s).join(' '), whole } : null);
+const everyOne = (text, term) => { const out = []; for (let x = term && span(text, term); x; x = span(text, term, x[1])) out.push(x); return out; };
+/** Which of these folded paragraphs says it: the first that has the words in a row, to the letter before one where the last of them grows ("of the
+    sea" is in "of the season" too), or else the first that has them all. { at, how }: how is 0, 1 or 2, in that order; at is -1 when none has. */
+export function saysIt(paragraphs, terms) {
+  const row = inARow(terms), whole = inARow(terms, true), first = [-1, -1, -1];
+  for (let i = 0; i < paragraphs.length; i++) {
+    const p = paragraphs[i]; if (!holds(p, terms)) continue;
+    if (span(p, whole)) return { at: i, how: 0 };
+    const how = terms.length < 2 || (first[1] < 0 && !row.whole && span(p, row)) ? 1 : 2; if (first[how] < 0) first[how] = i;
+  }
+  const how = first.findIndex(i => i >= 0); return { at: first[how] ?? -1, how: how < 0 ? 2 : how };
+}
+/** Where a folded text says it best: where the words stand in a row, or else where those that tell stand closest together. [from, to] of the first of them, or null. */
+export function bestIn(text, terms) {
+  if (!terms.length) return null;
+  const row = span(text, inARow(terms, true)) || span(text, inARow(terms)); if (row) return row;
+  const found = telling(terms).flatMap((t, which) => everyOne(text, t).map(x => [...x, which])).sort((a, b) => a[0] - b[0]), near = new Map();
+  let best = null, most = 0, wide = Infinity;
+  for (let i = 0, j = 0; j < found.length; j++) {
+    near.set(found[j][2], (near.get(found[j][2]) || 0) + 1);
+    for (; near.get(found[i][2]) > 1; i++) near.set(found[i][2], near.get(found[i][2]) - 1);
+    const over = found[j][1] - found[i][0]; if (near.size > most || (near.size === most && over < wide)) { best = found[i]; most = near.size; wide = over; }
+  }
+  return best && best.slice(0, 2);
+}
+
+/** The text in pieces, [[text, isMatch], …], cut to about `most` characters from a few words before the place that says it best,
+    or from at most `ahead` characters before it, however short the text is. "the" and its like are marked in a row with the others, not wherever they stand. */
 export function marked(text, terms, most = Infinity, ahead = 0) {
-  text = String(text || ''); const folded = fold(text);
-  const found = [], at = [], gap = /^[^\p{L}\p{N}]{0,3}$/u;
-  for (const t of terms) for (let x = span(folded, t); x; x = span(folded, t, x[1])) found.push(x);
+  text = unbroken(text); const folded = fold(text);
+  const at = [], gap = /^[^\p{L}\p{N}]{0,3}$/u, rows = terms.length > 1 ? everyOne(folded, inARow(terms)) : [];
+  const found = rows.length && terms.every(t => SMALL.has(t.s)) ? rows : [...rows, ...telling(terms).flatMap(t => everyOne(folded, t))];
   // The whole word is marked, and words that stand side by side as one.
   for (let [a, b] of found.sort((x, y) => x[0] - y[0])) {
     if (!CJK.test(text.slice(a, b))) while (b < text.length && (LETTER.test(text[b]) || /\p{M}/u.test(text[b]))) b++;
     const last = at.at(-1); if (last && gap.test(text.slice(last[1], a))) last[1] = Math.max(last[1], b); else at.push([a, b]);
   }
   let from = 0, to = text.length;
-  if (to > most || ahead) {
+  const [first] = bestIn(folded, terms) || [0], best = Math.max(0, at.findIndex(x => x[0] <= first && first < x[1])), on = at[best];
+  if (to > most || ahead || best) {
     const near = ahead || Math.round(most / 4);
-    if (at.length && at[0][0] > near) { const start = at[0][0] - near, cut = CJK.test(text[start]) || /[\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u.test(text[start]) ? -1 : text.indexOf(' ', start); from = cut >= 0 ? cut + 1 : start; while (/[\uDC00-\uDFFF]|\p{M}/u.test(text[from])) from++; } // where words have no spaces, it begins anywhere
-    if (from > (at[0] || [0])[0]) from = at[0][0];
+    if (on && on[0] > near) { const start = on[0] - near, cut = CJK.test(text[start]) || /[\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u.test(text[start]) ? -1 : text.indexOf(' ', start); from = cut >= 0 ? cut + 1 : start; while (/[\uDC00-\uDFFF]|\p{M}/u.test(text[from])) from++; } // where words have no spaces, it begins anywhere
+    if (from > (on || [0])[0]) from = on[0];
+    if (from && best && at[best - 1][1] > from) { from = at[best - 1][1]; while (from < on[0] && !LETTER.test(text[from])) from++; } // it is the first that is marked in what is shown
     if (from + most < to) { const cut = text.lastIndexOf(' ', from + most); to = cut > from ? cut : from + most; }
   }
   const out = []; let x = from;
   for (const [a, b] of at) { if (a < x || a >= to) continue; if (a > x) out.push([text.slice(x, a), false]); out.push([text.slice(a, Math.min(b, to)), true]); x = b; }
   if (x < to) out.push([text.slice(x, to), false]);
   return out;
+}
+
+// ---------- what nearly says it ----------
+/** Words that say how a question is put, not what it is about. */
+export const ASKING = new Set(('a about after all also am an and any are as ask asked asks at be been before being but by can could did do does find for from ' +
+  'he her him his she ' +
+  'had has have here how i if in into is it its just like me more most my no not of on one or other our out over ' +
+  'passage passages quote quotes say said says show so some such tell text than that the their them then there these they ' +
+  'think thinks this those thought through to up us was we were what when where which who whom whose why will with would you your').split(' '));
+/** An English word without its ending, so that what it finds has any: clothes and clothing, quarrel and quarrelled. */
+function root(w) {
+  if (!/^[a-z]{4,}$/.test(w)) return w;
+  const cut = w.replace(/^(.{4,})ies$/, '$1y').replace(/^(.{4,}?)(?:ing|ed)$/, '$1').replace(/([^aeiouls])\1$/, '$1').replace(/^(.{5,})ll$/, '$1l').replace(/([^s])s$/, '$1');
+  return cut.length > 5 ? cut.replace(/[ey]$/, '') : cut;
+}
+/** Verbs that change in the middle: who types one form may have written, or read, another. */
+const FORMS = new Map('begin began begun|bring brought|build built|buy bought|catch caught|choose chose|die died dying|draw drew|drink drank|drive drove|eat ate|fall fell|feel felt|fight fought|find found|fly flew|forget forgot|give gave|go goes going went gone|grow grew|hear heard|hide hid|hold held|keep kept|know knew|leave left|lose lost|make made making|meet met|pay paid|ring rang|rise rose|run ran|see saw|sell sold|sing sang|sleep slept|speak spoke|stand stood|steal stole|swim swam|take took|teach taught|tell told|throw threw|wake woke|wear wore|win won|write wrote'
+  .split('|').flatMap(all => { const some = all.split(' '); return some.map(w => [w, some]); }));
+/** What was typed as a question: the words it is about, [{ s, forms, rx }], any of which may be missing from what answers it. Null where every
+    word is meant as it stands: in quotes, one alone, or in a script that has no spaces. */
+export function loosely(typed) {
+  const terms = termsOf(typed), last = terms.at(-1), out = new Map();
+  if (terms.length < 2 || /["“”„]/.test(typed) || CJK.test(typed) || /[\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u.test(typed)) return null;
+  for (const t of terms) {
+    if (ASKING.has(t.s) || SMALL.has(t.s)) continue;
+    for (const w of t.s.split(BETWEEN)) {
+      const grows = t === last && !t.whole, r = root(w), forms = FORMS.get(w) || FORMS.get(r) || [r], s = forms[0]; if (r.length < 2 || out.has(s) || out.size > 7) continue;
+      const short = x => x.length < 4 && (forms.length > 1 || x === w); // it is found as it is, and not in every word that begins so
+      const spelt = x => spelled(x, false, x.length > 3 && x.length < 9 ? '-?' : '') + (grows && x === r ? '' : short(x) ? `(?![${WORD}])` : x.length < 4 ? `(?:[${x.at(-1)}]?(?:ed|ing|er|ers)|e?s)?(?![${WORD}])` : `[${WORD}]{0,5}(?![${WORD}])`); // wi-fi for wifi; and only an ending may follow, or "end" is in "endeavouring"
+      out.set(s, { s, forms: forms.map(x => ({ s: x, whole: short(x) && !(grows && x === r) })), rx: new RegExp(`(?<![${WORD}])(?:${forms.map(spelt).join('|')})`, 'gu') });
+    }
+  }
+  return out.size ? [...out.values()] : null;
+}
+/** How much each of those words tells, where `counts` says how many of `all` things have it: the rarer the more. One that nothing has
+    tells nothing, and then the others must be rare to answer without it. Null when nothing can. */
+export function telltale(words, counts, all) {
+  const weight = counts.map(n => (n ? Math.log(1 + all / n) : 0)), total = weight.reduce((a, b) => a + b, 0), most = Math.max(5, all / 100);
+  if (!total || (counts.includes(0) && !counts.some(n => n && n <= most))) return null;
+  return { words, weight, total, rare: counts.includes(0) ? counts.map(n => n > 0 && n <= most) : null };
+}
+/** Whether so many of the words are enough to be an answer: half of them, and most of what they tell. */
+export const enough = ({ weight, total, rare }, has) => {
+  let n = 0, w = 0, one = !rare; has.forEach((is, i) => { if (is) { n++; w += weight[i]; one ||= rare[i]; } });
+  return one && n * 2 >= has.length && w >= total * .55;
+};
+const inIt = (rx, text) => { rx.lastIndex = 0; return rx.test(text); };
+/** How well a thing answers: { at, score }, at the paragraph that says it best, or -1 when only its name does; or null. name: what it is called,
+    and by whom. title: when all that tells in it was typed, it is what was meant. All of them folded. */
+export function nearly(tale, name, paragraphs, title = '') {
+  const { words, weight } = tale, named = words.map(w => inIt(w.rx, name)), own = title.split(BETWEEN).filter(w => w && !ASKING.has(w) && !SMALL.has(w));
+  const called = own.length > 0 && own.every(w => words.some(x => inIt(x.rx, w)));
+  let best = null, before = words.map(() => false), here = null, after = paragraphs.length ? words.map(w => inIt(w.rx, paragraphs[0])) : null;
+  for (let i = 0; i < paragraphs.length; i++) {
+    here = after; after = i + 1 < paragraphs.length ? words.map(w => inIt(w.rx, paragraphs[i + 1])) : words.map(() => false);
+    if (here.includes(true) && (called || enough(tale, words.map((_, k) => here[k] || named[k] || before[k] || after[k])))) {
+      const p = paragraphs[i]; let score = 0, last = null;
+      words.forEach((w, k) => {
+        if (!here[k]) { score += weight[k] * (named[k] ? .5 : before[k] || after[k] ? .3 : 0); last = null; return; }
+        const at = []; w.rx.lastIndex = 0; for (let m; at.length < 6 && (m = w.rx.exec(p));) at.push(m.index);
+        score += weight[k] * (1 + .12 * (at.length - 1) + (last?.some(a => at.some(b => b > a && b - a < 24)) ? .5 : 0)); last = at;
+      });
+      score -= Math.min(1, p.length / 4000) * .3;
+      if (!best || score > best.score) best = { at: i, score };
+    }
+    before = here;
+  }
+  const byName = called || enough(tale, named) ? words.reduce((n, _, k) => n + (named[k] ? weight[k] * 1.5 : 0), 0) + (called ? tale.total : 0) : 0;
+  return best ? { ...best, score: best.score + byName } : byName ? { at: -1, score: byName } : null;
 }

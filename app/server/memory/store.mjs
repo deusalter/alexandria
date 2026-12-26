@@ -133,6 +133,13 @@ function normalizeAbout(rawAbout, kind) {
   throw httpError(400, 'About must be "you" or "work".');
 }
 
+/** Agents keep what the work needs, and nothing about you. */
+export const isAboutThePerson = (input) => typeof input?.about === 'string' && /^(?:you|person|reader)$/i.test(input.about.trim());
+
+/** What agents kept about you before stays in its files and goes to no agent. true, and it goes along again. */
+const WHAT_IS_ABOUT_YOU_GOES = false;
+export const goesToAgents = (entry) => WHAT_IS_ABOUT_YOU_GOES || entry.about !== 'you';
+
 function bucketForKind(kind) {
   return KIND_TO_BUCKET[kind] || 'understanding';
 }
@@ -661,14 +668,14 @@ export async function addMemoryEntry(archiveDir, rawAgent, input) {
     throw httpError(400, 'Memory entry must be a JSON object.');
   }
 
+  const about = normalizeAbout(input.about, null); // the work, when nothing is said
   const inferredKind = input.kind
     ? normalizeMemoryKind(input.kind)
-    : (input.about === 'work' ? 'hypothesis' : 'understanding');
+    : (about === 'you' ? 'understanding' : 'hypothesis');
   if (!inferredKind) {
     throw httpError(400, 'Invalid memory kind. Expected understanding, interpretation, hypothesis, or research.');
   }
 
-  const about = normalizeAbout(input.about, inferredKind);
   const sure = validateSure(input.sure, input.confidence, 0.6);
   const evidence = normalizeEvidence(input.evidence);
   const today = todayIso();
@@ -752,8 +759,9 @@ export async function addMemoryEntry(archiveDir, rawAgent, input) {
  * - Only the owning agent may revise its entry.
  * - An agent can never overturn a person's contest, rejection, or confirmation.
  * - Preserves existing on-disk status and confidence history without lossy rewriting.
+ * byAgent: an entry that goes to no agent (goesToAgents) is not there for it, and the answer does not say otherwise.
  */
-export async function reviseMemoryEntry(archiveDir, rawAgent, id, patch) {
+export async function reviseMemoryEntry(archiveDir, rawAgent, id, patch, { byAgent = false } = {}) {
   const agent = normalizeAgentId(rawAgent);
   if (!agent) {
     throw httpError(400, 'Invalid agent. Expected claude, codex, or antigravity.');
@@ -765,7 +773,7 @@ export async function reviseMemoryEntry(archiveDir, rawAgent, id, patch) {
   return withArchiveLock(archiveDir, 'agent-memory', async () => {
     const foundInitial = await locateEntry(archiveDir, id);
     if (!foundInitial) {
-      throw httpError(404, 'Memory entry not found.');
+      throw httpError(404, `Memory entry "${id}" not found.`);
     }
     await materializeMissingIds(archiveDir, foundInitial.agent);
     const found = await locateEntry(archiveDir, id);
@@ -775,6 +783,15 @@ export async function reviseMemoryEntry(archiveDir, rawAgent, id, patch) {
 
     const raw = found.rawEntry;
     const prevHydrated = found.entry;
+
+    if (byAgent && !goesToAgents(prevHydrated)) {
+      throw httpError(404, `Memory entry "${id}" not found.`);
+    }
+
+    // It would stay withdrawn, while the agent believes that it keeps this.
+    if (prevHydrated.status === 'withdrawn') {
+      throw httpError(403, 'This entry was withdrawn. Add what is so as a new entry.');
+    }
 
     if (isContestedOrRejected(raw)) {
       throw httpError(
@@ -819,7 +836,7 @@ export async function reviseMemoryEntry(archiveDir, rawAgent, id, patch) {
       next.confidence = nextSure;
     }
 
-    if (patch.about !== undefined) {
+    if (patch.about) { // nothing said, and it stays what it was
       next.about = normalizeAbout(patch.about, prevHydrated.kind);
     }
 
@@ -894,7 +911,7 @@ export async function retractMemoryEntry(archiveDir, rawAgent, id, reason = '') 
   return withArchiveLock(archiveDir, 'agent-memory', async () => {
     const foundInitial = await locateEntry(archiveDir, id);
     if (!foundInitial) {
-      throw httpError(404, 'Memory entry not found.');
+      throw httpError(404, `Memory entry "${id}" not found.`);
     }
     await materializeMissingIds(archiveDir, foundInitial.agent);
     const found = await locateEntry(archiveDir, id);
@@ -966,7 +983,7 @@ export async function contestMemoryEntry(archiveDir, id, { text = '', status = '
   return withArchiveLock(archiveDir, 'agent-memory', async () => {
     const foundInitial = await locateEntry(archiveDir, id);
     if (!foundInitial) {
-      throw httpError(404, 'Memory entry not found.');
+      throw httpError(404, `Memory entry "${id}" not found.`);
     }
     await materializeMissingIds(archiveDir, foundInitial.agent);
     const found = await locateEntry(archiveDir, id);
@@ -1117,7 +1134,7 @@ export async function restoreMemoryEntry(archiveDir, id, { clearReply = false, n
     if (!foundInitial) {
       const fromTrash = await restoreFromTrashUnlocked(archiveDir, id, note);
       if (fromTrash) return fromTrash;
-      throw httpError(404, 'Memory entry not found.');
+      throw httpError(404, `Memory entry "${id}" not found.`);
     }
     await materializeMissingIds(archiveDir, foundInitial.agent);
     const found = await locateEntry(archiveDir, id);
@@ -1255,7 +1272,7 @@ export async function deleteMemoryEntry(archiveDir, id) {
   return withArchiveLock(archiveDir, 'agent-memory', async () => {
     const foundInitial = await locateEntry(archiveDir, id);
     if (!foundInitial) {
-      throw httpError(404, 'Memory entry not found.');
+      throw httpError(404, `Memory entry "${id}" not found.`);
     }
     await materializeMissingIds(archiveDir, foundInitial.agent);
     const found = await locateEntry(archiveDir, id);
@@ -1350,7 +1367,9 @@ function refMatches(entryRef, wantedRef) {
 
 /**
  * Select the most relevant slice of an agent's own memory to seed a conversation.
- * - Excludes withdrawn entries by default.
+ * - Excludes withdrawn entries, and those that go to no agent (goesToAgents).
+ * - "Forget that" names nothing by itself: what the last turns spoke of (`lately`) or changed (`changed`, ids) goes along
+ *   too, so that the agent has the id of what is meant.
  * - Respects privacy exclusions: skips any memory entry that is itself excluded OR
  *   whose target, evidence, or sources reference an excluded book, memory, or note.
  */
@@ -1362,6 +1381,8 @@ export async function selectRelevantMemory(
     anchorRef = null,
     anchorWorkId = null,
     targetRefs = [],
+    lately = '',
+    changed = [],
     limit = 6,
     respectExclusions = true,
   } = {}
@@ -1385,9 +1406,11 @@ export async function selectRelevantMemory(
     .filter((r) => typeof r === 'string' && r.trim())
     .map((r) => r.trim());
   const promptTokens = tokenize(prompt);
+  const latelyTokens = tokenize(lately);
 
   const scored = [];
   for (const entry of all) {
+    if (!goesToAgents(entry)) continue;
     if (respectExclusions && exclusions && exclusions.items.length > 0) {
       if (isMemoryEntryExcluded(exclusions, entry, archiveMap)) {
         continue;
@@ -1414,14 +1437,18 @@ export async function selectRelevantMemory(
       tokenScore = Math.min(8, overlap * 2);
     }
 
-    if (entry.status === 'contested' && refScore === 0 && tokenScore === 0) {
+    let latelyScore = changed.includes(entry.id) ? 12 : 0;
+    if (!latelyScore && latelyTokens.size > 0) {
+      const claimTokens = [...tokenize(entry.claim)];
+      const share = claimTokens.filter((tok) => latelyTokens.has(tok)).length / (claimTokens.length || 1);
+      if (share >= 0.5) latelyScore = 6 * share;
+    }
+
+    if (entry.status === 'contested' && refScore === 0 && tokenScore === 0 && latelyScore === 0) {
       continue;
     }
 
-    let score = refScore + tokenScore;
-    if (entry.about === 'you' && entry.status === 'held') {
-      score += 1.5;
-    }
+    let score = refScore + tokenScore + latelyScore;
     score += (typeof entry.sure === 'number' ? entry.sure : 0.5) * 1.2;
 
     if (score > 0) {

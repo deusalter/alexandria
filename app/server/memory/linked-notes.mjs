@@ -205,9 +205,6 @@ async function scrubLinksInText(
   return out;
 }
 
-/** The folder a note lies in: '' for one that lies in none. */
-const folderOf = (rel) => String(rel || '').split('/').slice(0, -1).join('/');
-
 /** The closed names, worked out once for all the notes one answer reads. */
 async function namesFor(archiveDir, sharedLookup) {
   if (sharedLookup.closed === undefined) sharedLookup.closed = await closedNames(archiveDir);
@@ -224,9 +221,9 @@ async function scrubCanvasContent(
   lookupCtx = null
 ) {
   const sharedLookup = lookupCtx || { lookup: null };
-  const names = await namesFor(archiveDir, sharedLookup), folder = folderOf(sourcePath);
+  const names = await namesFor(archiveDir, sharedLookup);
   /** A text of its own, as it may leave: by name first, for what a definition in it says. */
-  const sent = (text) => scrubLinksInText(archiveDir, withoutNames(names, text, { whole: true, folder }), sourcePath, [], exclusions, privacyDoc, archiveMap, sharedLookup);
+  const sent = (text) => scrubLinksInText(archiveDir, withoutNames(names, text, { whole: true }), sourcePath, [], exclusions, privacyDoc, archiveMap, sharedLookup);
   const hasBom = rawContent.startsWith('\uFEFF');
   const clean = hasBom ? rawContent.slice(1) : rawContent;
   let parsed;
@@ -246,9 +243,8 @@ async function scrubCanvasContent(
     const from = String(sourcePath || '').split('/').slice(0, -1);
     const there = from.concat('').map((_, i) => names.page([...from.slice(0, from.length - i), file].join('/')));
     if (there.includes('closed')) return true;
-    return !there.includes('open') && namesClosed(names, file, folder);
+    return !there.includes('open') && namesClosed(names, file);
   };
-
 
   const droppedIds = new Set();
   const safeNodes = [];
@@ -285,7 +281,7 @@ async function scrubCanvasContent(
       const { background: _hidden, ...rest } = node;
       nextNode = rest;
     }
-    if (typeof node.url === 'string' && names && namesClosed(names, node.url, folder)) nextNode = { ...nextNode, url: '…' };
+    if (typeof node.url === 'string' && names && namesClosed(names, node.url)) nextNode = { ...nextNode, url: '…' };
     if (node.type === 'text' && typeof node.text === 'string') nextNode = { ...nextNode, text: await sent(node.text) };
     if (typeof nextNode.label === 'string') nextNode = { ...nextNode, label: await sent(nextNode.label) };
     safeNodes.push(nextNode);
@@ -480,7 +476,7 @@ export async function readAllowedLinkedNote(archiveDir, rawRefOrPath, exclusions
 
   const sharedLookup = lookupCtx || { lookup: null };
   // By name first: a definition says there what its label is called, and where it is used.
-  const names = await namesFor(archiveDir, sharedLookup), folder = folderOf(loaded.path);
+  const names = await namesFor(archiveDir, sharedLookup);
   let safeContent;
   if (loaded.kind === 'canvas') {
     safeContent = await scrubCanvasContent(
@@ -493,7 +489,7 @@ export async function readAllowedLinkedNote(archiveDir, rawRefOrPath, exclusions
       sharedLookup
     );
   } else if (loaded.kind === 'markdown') {
-    safeContent = scrubExcludedLinksInText(withoutNames(names, loaded.content, { whole: true, folder }), allOutgoing, exclusions, privacyDoc, archiveMap, loaded.path);
+    safeContent = scrubExcludedLinksInText(withoutNames(names, loaded.content, { whole: true }), allOutgoing, exclusions, privacyDoc, archiveMap, loaded.path);
     // Also scrub any wrapped multi-line wiki/Markdown links in the body (parseMarkdown only matches single-line links).
     if (safeContent.includes('](') && /[\r\n]/.test(safeContent)) {
       safeContent = await scrubLinksInText(
@@ -527,7 +523,7 @@ export async function readAllowedLinkedNote(archiveDir, rawRefOrPath, exclusions
     // `.txt`, `.csv`, `.tsv`
     safeContent = await scrubLinksInText(
       archiveDir,
-      withoutNames(names, loaded.content, { whole: true, folder }),
+      withoutNames(names, loaded.content, { whole: true }),
       loaded.path,
       allOutgoing,
       exclusions,
@@ -538,16 +534,16 @@ export async function readAllowedLinkedNote(archiveDir, rawRefOrPath, exclusions
   }
 
   // The gate hides what is left of a closed name when the answer leaves. Hidden here already, a search does not find it.
-  safeContent = withoutNames(names, safeContent, { whole: true, folder });
+  safeContent = withoutNames(names, safeContent, { whole: true });
 
   // Derive opening AFTER scrubbing links from the full content so a link cut off at 140 chars can never leak.
   const safeOpening = loaded.kind === 'markdown'
     ? (parseMarkdown(safeContent).opening || '')
     : safeContent.replace(/\s+/g, ' ').trim().slice(0, 140);
-  const safeTags = (Array.isArray(loaded.tags) ? loaded.tags : []).map((tag) => withoutNames(names, tag, { beside: loaded.content, whole: true, folder }));
+  const safeTags = (Array.isArray(loaded.tags) ? loaded.tags : []).map((tag) => withoutNames(names, tag, { beside: loaded.content, whole: true }));
   const safeTitle = withoutNames(names, await scrubLinksInText(
     archiveDir,
-    withoutNames(names, loaded.title || loaded.name, { beside: loaded.content, whole: true, folder }),
+    withoutNames(names, loaded.title || loaded.name, { beside: loaded.content, whole: true }),
     loaded.path,
     allOutgoing,
     exclusions,

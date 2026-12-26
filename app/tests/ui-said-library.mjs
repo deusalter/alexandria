@@ -2,7 +2,7 @@
 // The Library, Search and Settings by ear: each book of the shelf is said once as you go along it, in every theme and
 // on a shelf of several rows; a hit in Search is not said again when more of them come in.
 import { EAR, listen, twice } from './ear.mjs';
-import { ALL_THEMES, authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, startRealServer } from './ui-harness.mjs';
+import { ALL_THEMES, authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, startRealServer, dressAll } from './ui-harness.mjs';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 const srv = await startRealServer(), browser = await launchBrowser({ args: EAR }), pageErrors = [];
@@ -19,6 +19,7 @@ const open = async (n) => {
   await page.route('**/api/corpus.js*', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: shelve(n) }));
   await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' });
   await page.waitForSelector('.shelf[aria-activedescendant]');
+  await dressAll(page);   // a theme put on below is read at once
   return { page, ear };
 };
 const once = (heard, like, what) => ok(heard.length === 1 && like.test(heard[0]) && !twice(heard).length, `${what}: ${JSON.stringify(heard)}`);
