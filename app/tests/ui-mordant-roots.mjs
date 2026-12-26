@@ -5,10 +5,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { equal, ok, openStudio } from './helpers/studio.mjs';
 
-const t = await openStudio(), check = t.runner.check, a = await t.archive(), now = await t.archive(), many = await t.archive();
+const t = await openStudio(), check = t.runner.check, a = await t.archive(), now = await t.archive(), many = await t.archive(), two = await t.archive();
 const day = (dir, date, letters) => { const f = path.join(dir, 'memory/yours', date + '-entry.md'); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, `---\nid: h-${date}\ndate: ${date}\ntitle: ${date}\nkind: journal\n---\n\n${'stone ice '.repeat(Math.ceil(letters / 10)).slice(0, letters - 1)}.\n`); };
 const DAYS = [['2025-11-20', 400], ['2025-08-11', 100], ['2025-08-10', 1600], ['2025-05-02', 25], ['2024-11-14', 900]];
-for (const [date, letters] of DAYS) for (const x of [a, now]) day(x.dir, date, letters);
+for (const [date, letters] of DAYS) for (const x of [a, now, two]) day(x.dir, date, letters);
 for (let i = 0; i < 500; i++) day(many.dir, new Date(Date.UTC(2025, 10, 30) - i * 864e5).toISOString().slice(0, 10), 40 + (i * 37) % 300);
 
 const open = async (from, { light = 'day', theme = 'mordant', size = [1280, 800], more = {} } = {}) => { const p = t.watch(await (await t.context({ viewport: { width: size[0], height: size[1] }, ...more })).newPage()); await p.goto(`${from.base}/ui/index.html?fresh&nohint&theme=${theme}&light=${light}#human-memory`); await p.waitForSelector('.fe i', { state: 'attached' }); return p; };
@@ -39,6 +39,9 @@ await Promise.all([
   check('today is a bud until you write, then a flower with a root of its own', async () => {
     const p = await open(now, { size: [1280, 560] }); await rooted(p); equal(await p.locator('.m-taproot .m-bud').count(), 1); await p.locator('.today .db-write').first().fill('stone ice '.repeat(30)); await p.waitForFunction((n) => document.querySelectorAll('.fe i').length === n, DAYS.length + 1); await rooted(p); equal([await p.locator('.m-taproot .m-open').count(), await p.locator('.m-taproot .m-bud').count()], [1, 0]);
     await p.context().close();
+  }),
+  check('what you wrote today in another window opens the bud too', async () => {
+    const p = await open(two), date = await p.locator('.db-day.today').getAttribute('data-date'); await rooted(p); equal(await p.locator('.m-taproot .m-bud').count(), 1); await two.api('POST', '/api/memory', { date, title: 'From elsewhere', body: 'Stone and ice.' }); await p.waitForSelector('.m-taproot .m-open', { state: 'attached' }); equal(await p.locator('.db-day.today textarea').first().inputValue(), ''); await p.context().close();
   }),
   check('scrolling draws nothing', async () => {
     const p = await open(a, { size: [1280, 560] }); await rooted(p); await p.waitForTimeout(400);
