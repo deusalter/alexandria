@@ -1,3 +1,4 @@
+import { given } from '../../ui/desk/withheld.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -4258,7 +4259,7 @@ async function allocateManuscriptDir(archiveDir, title) {
   const manuscriptsRoot = safeResolve(archiveDir, 'manuscripts');
   await fs.mkdir(manuscriptsRoot, { recursive: true });
 
-  const baseSlug = slugify(title, 'manuscript');
+  const baseSlug = slugify(given(title), 'manuscript');
   let msId = `ms-${baseSlug}`;
   let msDir = safeResolve(manuscriptsRoot, msId);
   let suffix = 2;
