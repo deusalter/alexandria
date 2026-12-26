@@ -123,21 +123,27 @@ kit.registerTheme({
         top: Math.round(T) + 'px',
         height: Math.round(bodyR.height + 48 * z) + 'px',
       });
-      el.append(leaf);
-
       // The chapter as a chain of cells down the outside right edge, a cell for a paragraph or, in a long chapter, for a few:
       // as long as their words, carmine hairs for your marks, a bud for an agent's slip, and red where you are.
       const blocks = [...P.col.querySelectorAll('[data-block]')];
-      if (!blocks.length) return;
+      if (!blocks.length) { el.append(leaf); return; }
       const cw = 9, gap = 2.5, minH = 5, long = b => Math.max(40, b.textContent.length), all = blocks.reduce((sum, b) => sum + long(b), 0), count = Math.min(blocks.length, 36);
       const cells = []; let read = 0;
       blocks.forEach((b, i) => {
         const cell = cells.at(-1), own = long(b);
         // On to the next when this one has its share, or when only as many paragraphs are left as there are cells to fill.
-        if (!cell || read >= all * cells.length / count || blocks.length - i <= count - cells.length) cells.push({ blocks: [b], from: read, to: read + own }); else { cell.blocks.push(b); cell.to += own; }
+        if (!cell || read >= all * cells.length / count || blocks.length - i <= count - cells.length) cells.push({ blocks: [b], long: own }); else { cell.blocks.push(b); cell.long += own; }
         read += own;
       });
       const Hh = Math.max(24, Math.min(innerHeight - 146, 680 * kit.scale, all / 7 + (minH + gap) * cells.length)), avail = Math.max(0, Hh - (gap + minH) * cells.length);
+
+      // A cell is red when one of its paragraphs stands in the window, or on the open page. Asked before anything is drawn, so that the page is laid out once.
+      const foot = document.querySelector('.read-foot'), inSight = () => {
+        const top = document.getElementById('head').getBoundingClientRect().bottom + 10, bottom = (foot?.offsetHeight ? foot.getBoundingClientRect().top : innerHeight) - 10;
+        return cells.map(({ blocks }) => { if (P.page.classList.contains('turned')) return blocks.some(b => P.seen(b)); const a = P.seen(blocks[0]), z = P.seen(blocks.at(-1)); return !!a && !!z && z.bottom > top && a.top < bottom; });
+      };
+      const first = inSight();
+      el.append(leaf);
 
       // Which blocks carry agent glosses (left)?
       const agentBlocks = new Set();
@@ -150,8 +156,8 @@ kit.registerTheme({
       const cellEls = [];
       let y = 2;
       cells.forEach(cell => {
-        const h = minH + avail * (cell.to - cell.from) / all;
-        const g = svgEl('g', { class: 'cell' });
+        const h = minH + avail * cell.long / all;
+        const g = svgEl('g', { class: 'cell', 'data-from': cell.blocks[0].dataset.block });
         const rect = svgEl('rect', { class: 'cb', x: -cw / 2, y: r1(y), width: cw, height: r1(h), rx: 2 });
         g.append(rect);
 
@@ -175,14 +181,9 @@ kit.registerTheme({
       });
       el.append(chain);
 
-      // What stands in the window, or on the open page.
-      const seen = P.sheets > 1 ? 1 / P.sheets : Math.min(1, innerHeight / Math.max(1, P.page.offsetHeight));
-      const markActive = p => {
-        const from = clamp(p || 0, 0, 1) * (1 - seen) * all, to = from + seen * all;
-        cellEls.forEach((g, i) => g.classList.toggle('on', cells[i].to > from && cells[i].from < to));
-      };
-      markActive(P.progress || 0);
-      P.onProgress = p => markActive(p);
+      const show = on => cellEls.forEach((g, i) => g.classList.toggle('on', on[i]));
+      show(first);
+      P.onProgress = () => show(inSight());
     },
   },
 
