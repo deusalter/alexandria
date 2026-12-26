@@ -71,7 +71,7 @@ export function pipes(page) {
   const edge = page?.querySelector('.nt-side > .fe'); if (!edge || edge.dataset.pipes != null) return; edge.dataset.pipes = '';
   const el = kit.h('div', { class: 'pe-pipes', 'aria-hidden': 'true' }), red = kit.h('div', { class: 'pe-seen' }); edge.before(el); let was = '', soon = 0, lines = [], half = 2;
   // Which days you see changes as you move: all pipes are there in red too, and only those beside them are shown.
-  const seen = () => { const on = lines.filter(([i]) => i.classList.contains('on')).map(([, y]) => y); red.hidden = !on.length; if (on.length) red.style.clipPath = `inset(${on[0] + .5 - half}px -99px ${edge.clientHeight - on.at(-1) - .5 - half}px -99px)`; };
+  const seen = () => { const all = lines.filter(([i]) => i.classList.contains('on')), on = all.map(([, y]) => y), [up, down] = [all[0], all.at(-1)].map((l) => l && l[0].previousElementSibling?.tagName !== 'I' && l[0].nextElementSibling?.tagName !== 'I' ? Math.max(half, 5 * kit.scale) : half); /* a day alone under its name is drawn larger */ red.hidden = !on.length; if (on.length) red.style.clipPath = `inset(${on[0] + .5 - up}px -99px ${edge.clientHeight - on.at(-1) - .5 - down}px -99px)`; };
   const key = () => [kit.scale, edge.clientWidth, edge.clientHeight, ...[...edge.children].map((x) => x.dataset.days ? x.dataset.days + x.style.width : x.textContent)].join();
   const now = () => {
     if (!edge.isConnected || document.documentElement.dataset.theme !== 'engine') { watch.disconnect(); sized.disconnect(); moved.disconnect(); el.remove(); delete edge.dataset.pipes; return; }
