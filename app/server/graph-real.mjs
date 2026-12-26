@@ -1502,12 +1502,12 @@ export function buildRealGraph(corpusData, opts = {}) {
     }
   }
 
-  // 4. Manuscripts, chapters, and characters (one cluster "Manuscripts" when present)
+  // 4. Manuscripts, chapters, and characters (one cluster: with the name of the only one, or "Manuscripts")
   for (const ms of manuscripts) {
     let ci = clusterForMotifs(ms.motifs);
     if (ci === null) {
       const msKws = manuscripts.map((m) => m.title).slice(0, 8);
-      ci = ensureCluster('c-manuscripts', 'Manuscripts', null, msKws);
+      ci = ensureCluster('c-manuscripts', (manuscripts.length === 1 && cleanShortTitle(ms.title)) || 'Manuscripts', null, msKws);
     }
     const msYr = yearFrom(ms.started, todayYear);
     const mi = addNode(ms.id, ms.title, 'work', ci, msYr, 'human');
@@ -1529,12 +1529,12 @@ export function buildRealGraph(corpusData, opts = {}) {
     }
   }
 
-  // 5. Human memories (one cluster "Your notes" when present)
+  // 5. Your days (one cluster, called as in Notes; "Your notes" is the group of the marks below)
   for (const h of memories) {
     let ci = clusterForMotifs(h.motifs);
     if (ci === null) {
       const memKws = memories.slice(-8).map((m) => m.title).filter(Boolean);
-      ci = ensureCluster('c-memory', 'Your notes', null, memKws);
+      ci = ensureCluster('c-memory', 'Daybook', null, memKws);
     }
     addNode(h.id, h.title || h.id, 'memory', ci, yearFrom(h.date, todayYear), 'human');
   }

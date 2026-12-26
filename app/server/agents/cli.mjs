@@ -108,10 +108,30 @@ const INSTALL_HINT = {
 
 const PROBE_TIMEOUT_MS = 5_000;
 const PROBE_CACHE_TTL_MS = 30_000;
+const MISSING_TTL_MS = 2_000;
 /* A long answer is no broken one. So what is counted is how long nothing comes at all; a caller who cannot wait that long
    says how long it waits for the whole. */
 const QUIET_MS = 300_000;
 const LONGEST_MS = 1_800_000;
+
+/**
+ * Calls `then` after `ms` of nothing, counted only while the computer is awake: a clock goes on while it sleeps, and what the
+ * agent said is read after the clock is looked at. So after a sleep the time begins anew. `again()` lets it begin anew too.
+ */
+export function whileAwake(ms, then) {
+  const step = Math.min(5_000, ms / 3);
+  let left = ms, at = performance.now(), timer;
+  const look = () => {
+    const gone = performance.now() - at;
+    at += gone;
+    left = gone > step * 2 ? ms : left - gone;
+    if (left <= 0) then();
+    else wait();
+  };
+  const wait = () => { timer = setTimeout(look, Math.min(step, left)); timer.unref(); };
+  wait();
+  return { again: () => { left = ms; }, end: () => clearTimeout(timer) };
+}
 
 let probeCache = null;
 let probeCacheAt = 0;
@@ -323,9 +343,9 @@ async function probeAgent(agentId) {
   const bin = await resolveAgentBinary(agentId);
   if (!bin) return { id: agentId, installed: false, version: null, bin: null };
   const res = await runQuick(bin.executable, [...bin.prefixArgs, '--version'], PROBE_TIMEOUT_MS);
-  if (res.code !== 0 || res.timedOut) {
-    return { id: agentId, installed: false, version: null, bin: null };
-  }
+  // It is there and only slow, as after a start of the computer: it can be asked.
+  if (res.timedOut) return { id: agentId, installed: true, version: null, bin };
+  if (res.code !== 0) return { id: agentId, installed: false, version: null, bin: null };
   const firstLine = (res.stdout || res.stderr || '')
     .split(/\r?\n/)
     .map((l) => l.trim())
@@ -360,9 +380,13 @@ export async function probeSingleAgent(agentId, force = false) {
 
 export async function probeAllAgents(force = false) {
   const now = Date.now();
-  if (!force && probeCache && now - probeCacheAt < PROBE_CACHE_TTL_MS) {
+  // With one missing you may just have installed it: they are looked for again as soon as you come back.
+  const missing = probeCache?.some((a) => !a.installed);
+  if (!force && probeCache && now - probeCacheAt < (missing ? MISSING_TTL_MS : PROBE_CACHE_TTL_MS)) {
     return probeCache;
   }
+  for (const [id, { at, result }] of singleProbeCache) if (!result.installed && now - at >= MISSING_TTL_MS) singleProbeCache.delete(id);
+  if (missing) probeCache = null;
   if (probeInFlight) return probeInFlight;
   probeInFlight = Promise.all(AGENT_IDS.map((id) => probeSingleAgent(id, force)))
     .then((results) => {
@@ -447,6 +471,13 @@ export function classifyCliError(agentId, { installed = true, code = null, cliEr
   }
 
   const combined = `${cliError || ''}\n${stderr || ''}`.trim();
+
+  if (/^\s*(?:error:\s*)?(?:unknown (?:option|argument|feature)|unexpected argument|unrecognized (?:option|argument)|flags? provided but not defined)/im.test(combined)) {
+    return {
+      code: 'outdated',
+      message: `The version of ${name} on this computer does not work with Alexandria. Update ${name} and try again.`,
+    };
+  }
 
   if (/(enoent|not recognized as an internal or external command|command not found|no such file)/i.test(combined)) {
     return {
@@ -1036,7 +1067,9 @@ async function reply({
       const parser = createStreamParser(
         agent,
         (deltaText) => {
-          if (typeof onDelta === 'function') onDelta(deltaText);
+          if (settled || typeof onDelta !== 'function') return;
+          // What goes wrong with one answer ends that answer, and never the app.
+          try { onDelta(deltaText); } catch (err) { killProcessTree(child); detachChild(); finishReject(err); }
         },
         (errMsg) => {
           // The last says why: before it may stand that it tried again.
@@ -1052,8 +1085,8 @@ async function reply({
       };
 
       const cleanup = () => {
-        clearTimeout(timer);
-        clearTimeout(quiet);
+        longest.end();
+        quiet?.end();
         if (signal) signal.removeEventListener('abort', onAbort);
       };
 
@@ -1092,14 +1125,12 @@ async function reply({
         err.partialText = parser.getText();
         finishReject(err);
       };
-      const timer = setTimeout(tooLong, timeoutMs ?? LONGEST_MS);
-      timer.unref();
-      const quiet = timeoutMs ? null : setTimeout(tooLong, quietMs);
-      quiet?.unref();
+      const longest = whileAwake(timeoutMs ?? LONGEST_MS, tooLong);
+      const quiet = timeoutMs ? null : whileAwake(quietMs, tooLong);
 
       child.stdout.on('data', (chunk) => {
         if (settled) return;
-        quiet?.refresh();
+        quiet?.again();
         lineBuf += stdoutDecoder.write(chunk);
         let nlIdx;
         while ((nlIdx = lineBuf.indexOf('\n')) !== -1) {
@@ -1139,10 +1170,11 @@ async function reply({
         }
 
         const fullText = parser.getText();
+        const ended = code === null; // from outside, before it could say why
         // It says itself whether it came to its end. When it ends without a word of that, half an answer is not a whole one.
         const brokeOff = parser.end() === 'failed' || (code !== 0 && parser.end() !== 'whole');
         if (!fullText.trim() || brokeOff) {
-          const info = classifyCliError(agent, { code, cliError, stderr: fullText.trim() ? '' : stderrBuf, brokeOff: Boolean(fullText.trim()) });
+          const info = classifyCliError(agent, { code, cliError, stderr: fullText.trim() ? '' : stderrBuf, brokeOff: ended || Boolean(fullText.trim()) });
           const err = new Error(info.message);
           err.errorCode = info.code;
           err.partialText = fullText;

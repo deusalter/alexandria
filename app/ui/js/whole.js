@@ -28,7 +28,7 @@ export function wholeLine({ name, words, hits, chapters, here, go }) {
     slot('strand', g, { from: X(0), to: X(1), hits: xs, half: x => Math.min(6.4 * u, gain * Math.pow(dens(x), .62)), seed: seedOf(name + words), unit: u, kind: 'words', scale: u }, hand.yarn);
     const lit = own.cloneNode(true), cut = shape('clipPath', { id }), rest = shape('clipPath', { id: id + 'r' }), cuts = [shape('rect'), shape('rect'), shape('rect')]; lit.setAttribute('class', 'whole-here');
     cut.append(cuts[0]); rest.append(cuts[1], cuts[2]); lit.setAttribute('clip-path', `url(#${id})`); own.setAttribute('clip-path', `url(#${id}r)`);
-    svg.replaceChildren(cut, rest, own, lit); drawn = { X, pad, u, H, W, cuts }; place();
+    svg.replaceChildren(cut, rest, own, lit); handMark(mark, H + 2 * u); drawn = { X, pad, u, H, W, cuts }; place();
   }
   /** The chapter you are at has the colour, and a line stands where you are in it. */
   function place() {
@@ -51,6 +51,13 @@ export function wholeLine({ name, words, hits, chapters, here, go }) {
   });
   tell(); new ResizeObserver(() => { if (el.clientWidth && el.clientWidth !== wide) draw(); }).observe(el);
   return { el, again: () => draw(), at(next) { here = next; tell(); place(); } };
+}
+
+/** Where you are on such a line, in the same hand: a bud, a needle, a bar. `el` stands in the middle of the line, and has no width. */
+export function handMark(el, height, plain = false) {
+  const wait = !plain && coming('here'); if (wait) { wait.then(() => handMark(el, height), () => handMark(el, height, true)); return; }
+  const unit = parseFloat(getComputedStyle(el).getPropertyValue('--ax-scale')) || 1, g = shape('g'), bar = () => g.append(shape('path', { d: `M0 ${-height / 2}V${height / 2}`, stroke: 'currentColor', 'stroke-width': 1.5 * unit }));
+  if (plain) bar(); else slot('here', g, { height, unit }, bar); const svg = shape('svg', { 'aria-hidden': 'true', width: 1, height: 1 }); svg.append(g); el.replaceChildren(svg);
 }
 
 const laid = new WeakMap(); let sized = null; // a line is drawn for one width: where it stands gets another, it is drawn again

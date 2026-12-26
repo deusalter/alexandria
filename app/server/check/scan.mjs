@@ -35,6 +35,8 @@ const TEXT = new Set(['.md', '.markdown', '.txt']);
 const UTF8 = new TextDecoder('utf-8', { fatal: true });
 const BLANK = Buffer.alloc(4);
 const CACHES = ['connections-cache.json', 'connections-notes-cache.json', 'discoveries-index.json'];
+// It may be read the next time: gone meanwhile, held by another program, too many files open, a slow disk.
+const PASSING = new Set(['ENOENT', 'ENOTDIR', 'EBUSY', 'EAGAIN', 'EMFILE', 'ENFILE', 'ETIMEDOUT']);
 
 // Sorted so that what may be lost comes first.
 export const KINDS = {
@@ -346,7 +348,7 @@ export async function scanArchive(archiveDir, { full = false, databases = [], re
   };
   const restoring = Boolean(await statOrNull(path.join(base, ...RESTORE_MARKER)));
 
-  async function walk(dir, prefix) {
+  async function walk(dir, prefix, onlyUnfinished = false) {
     let entries;
     try {
       entries = await fs.readdir(dir, { withFileTypes: true });
@@ -361,9 +363,10 @@ export async function scanArchive(archiveDir, { full = false, databases = [], re
       const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
       const abs = path.join(dir, entry.name);
       if (entry.isDirectory()) {
-        if (!entry.name.startsWith('.') && !(!prefix && SKIP_TOP.has(entry.name))) await walk(abs, rel);
+        if (!entry.name.startsWith('.') && !(!prefix && SKIP_TOP.has(entry.name)) && rel !== 'history/objects') await walk(abs, rel, onlyUnfinished);
         continue;
       }
+      if (onlyUnfinished && !UNFINISHED_RE.test(entry.name)) continue;
       if (!entry.isFile()) {
         unread.push(rel); // a link to somewhere else
         continue;
@@ -381,7 +384,9 @@ export async function scanArchive(archiveDir, { full = false, databases = [], re
             const target = prefix ? `${prefix}/${unfinished[1]}` : unfinished[1];
             const item = makeItem(it.kind, rel, { target, stamp: [it.stat.size, it.stat.mtimeMs] });
             // A page of words can be read side by side (the two-versions page); anything else is kept beside its file.
-            if (it.kind === 'differs' && TEXT.has(path.extname(target).toLowerCase())) item.fix = { kind: 'open', label: 'See both', href: '#versions/' + item.id };
+            if (it.kind === 'differs' && !onlyUnfinished && TEXT.has(path.extname(target).toLowerCase())) {
+              item.fix = { kind: 'open', label: 'See both', href: '#versions/' + item.id };
+            }
             found.push(item);
           }
           continue;
@@ -399,23 +404,30 @@ export async function scanArchive(archiveDir, { full = false, databases = [], re
         const { fault, buf } = await lookAt(abs, rel, stat);
         if (fault) doubtful.push({ abs, rel });
         else seen(rel, stat, null, buf);
-      } catch {
-        // Busy, or gone while being read: the next reading sees it.
+      } catch (err) {
+        // Busy, or gone while being read: the next reading sees it. What the system will not open is asked once more.
+        if (isRead(rel) && !PASSING.has(err?.code)) doubtful.push({ abs, rel });
       }
     }
   }
   await walk(base, '');
+  // The steps back of a draft and the days of the history are read elsewhere; only their unfinished saves are not.
+  await walk(path.join(base, '.alexandria', 'undo'), '.alexandria/undo', true);
+  await walk(path.join(base, 'history'), 'history', true);
 
   // Somebody may have been saving it: what failed is read once more.
   if (doubtful.length && retryMs > 0) await new Promise((done) => setTimeout(done, retryMs));
   for (const { abs, rel } of doubtful) {
     try {
       const stat = await fs.lstat(abs);
-      const { fault, buf } = await lookAt(abs, rel, stat);
+      const { fault, buf } = await lookAt(abs, rel, stat).catch((err) => {
+        if (PASSING.has(err?.code)) throw err;
+        return { fault: ['unreadable', err.message], buf: null }; // refused by the system
+      });
       if (fault && inCloud && now - stat.mtimeMs < ARRIVING_MS) continue; // still on its way; read again next time
       seen(rel, stat, fault, buf);
       if (fault) found.push(makeItem(fault[0], rel, { stamp: [stat.size, stat.mtimeMs], ...(fault[1] ? { detail: fault[1] } : {}) }));
-    } catch { /* gone */ }
+    } catch { /* gone, or busy */ }
   }
 
   if (restoring) found.push(makeItem('restore', RESTORE_MARKER.join('/'), { name: 'Your archive', href: '#settings/backup' }));
