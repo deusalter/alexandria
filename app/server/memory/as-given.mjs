@@ -41,7 +41,9 @@ function onCards(raw) {
   try { const { nodes, edges } = JSON.parse(raw.replace(/^\uFEFF/, '')); return [...(nodes || []), ...(edges || [])].flatMap((x) => [x?.text, x?.label]).filter((s) => typeof s === 'string'); } catch { return [raw]; }
 }
 
-const flat = (s) => String(s || '').replace(/<!--|-->|%{2,}|[*_~`#>\\[\]]/g, '').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, ' ').replace(/ ?…$/, '').trim();
+// A link is read by its words: on the page its address is not seen.
+const byItsWords = (s) => s.replace(/\[\[(?:[^[\]|]*\|)?([^[\]|]*)\]\]/g, '$1').replace(/\[\^[^[\]]*\]/g, '').replace(/!?\[([^[\]]*)\](?:\((?:[^()]|\([^()]*\))*\)|\[[^[\]]*\])/g, '$1');
+const flat = (s) => byItsWords(String(s || '').replace(/<!--|-->|%{2,}/g, '')).replace(/[*_~`#>\\[\]]/g, '').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, ' ').replace(/ ?…$/, '').trim();
 const paragraphs = (x) => [].concat(x || []).filter((p) => typeof p === 'string').join('\n\n');
 /** Your own words under a reference, as they stand in the file and as they are given, or null when nothing can be looked up there. */
 async function under(archiveDir, ref, load) {
