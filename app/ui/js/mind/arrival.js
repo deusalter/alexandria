@@ -169,11 +169,12 @@ function listsOf(R) {
   return [
     ...some('file could not be read', 'files could not be read', R.errors, x => from(x, x.error)),
     ...some(`${forms ? 'template' : 'note'} is kept twice`, `${forms ? 'templates' : 'notes'} are kept twice`, R.conflicts, kept),
+    ...some('name had to change', 'names had to change', R.renamed, x => [isNote(x.kept) ? kept(x) : h('span', null, x.path), h('i', null, last(x.kept))]),
     ...some(notes ? 'note stays private' : 'file stays private', notes ? 'notes stay private' : 'files stay private', R.staysPrivate, closed),
     ...some('file is a sync program’s copy', 'files are sync programs’ copies', R.syncCopies, x => from(x, last(x.of))),
     // Of a copy that was stopped nobody knows yet: what a link leads to may still come.
     ...some('link leads nowhere', 'links lead nowhere', R.stopped ? null : R.unresolved, x => [h('a', { href: toNote(x.path) }, x.link), h('i', null, x.path)]),
-    ...some('file has parts only Obsidian can show', 'files have parts only Obsidian can show', (R.notUnderstood || []).filter(x => x.kind !== 'canvas'), x => from(x, x.kind)),
+    ...some('file has parts only Obsidian can show', 'files have parts only Obsidian can show', (R.notUnderstood || []).filter(x => !['canvas', 'dataview'].includes(x.kind)), x => from(x, x.kind)),
     ...some('file was left where it is', 'files were left where they are', R.skipped, x => from(x, x.why)),
   ];
 }

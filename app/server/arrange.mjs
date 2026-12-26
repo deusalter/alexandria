@@ -22,6 +22,7 @@ import {
   buildArchivePromptContext,
 } from './vocab/archive-index.mjs';
 import {
+  AGENT_DISPLAY_NAME,
   AGENT_IDS,
   probeSingleAgent,
   assertAgentAllowedOnArchive,
@@ -1260,7 +1261,6 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
     const ms = Date.now() - startedAt;
 
     if (!extracted.ok) {
-      const errorMessage = `Agent ${agent} did not return valid arrangement JSON: ${extracted.error}`;
       await saveArrangementRecord(resolvedArchiveDir, {
         date: todayIso(),
         at: new Date().toISOString(),
@@ -1277,7 +1277,7 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
         error: extracted.error,
         ms,
       });
-      sendSse('error', { message: errorMessage });
+      sendSse('error', { message: `${AGENT_DISPLAY_NAME[agent] || agent} gave no answer that can be read. Try again.` });
       endSse();
       return;
     }

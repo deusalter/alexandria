@@ -16,10 +16,11 @@
    Books are .st-book, .face when they face you; .st-title, .st-author and .st-spine hold their words. */
 import { coverOf } from './archive.js';
 import { h, picture } from './dom.js';
+import { scale, textZoom } from './scale.js';
 import { beside, layGrid, linesOf, longest, plan, restOnRows, seenAt, spineTitle, standAgain, standAt } from './shelf-plan.js';
 
 const pen = document.createElement('canvas').getContext('2d');
-const units = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')) || 1;
+const units = () => scale * textZoom();
 /** Measures words in a face. A canvas knows neither `even` nor a face's optical sizes, so a line of the page at three sizes says how far it is off;
     where letters are set to whole pixels, the smallest are the widest. */
 export function ruler({ font, caps = false, track = 0 }, el) {
@@ -42,6 +43,8 @@ export function ruler({ font, caps = false, track = 0 }, el) {
 const titleOf = w => w.short || w.title || 'Untitled';
 /** A book you do not have, of which nothing is known but what it is called. The theme draws its place, and not the book. */
 export const unknown = w => !!w.offered && !w.pages;
+/** One you may add, as it would look were it yours: that is drawn, and is faint until it is chosen. */
+export const asYours = w => (w.offered && !unknown(w) ? { ...w, offered: false } : w);
 export const hasPicture = w => !!w.cover && !w.coverLost && w.binding !== 'cloth' && !w.offered;
 
 /** Sizes for a title in a cell this many units wide: near one another, so that a page of them is even. */

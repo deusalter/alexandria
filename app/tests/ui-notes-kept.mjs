@@ -3,17 +3,18 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { authenticateContext, createRunner, launchBrowser, startRealServer, waitForCondition } from './ui-harness.mjs';
+import { inLanes } from './helpers/lanes.mjs';
 
 const runner = createRunner();
 const errors = [];
 const must = (ok, what) => {
   if (!ok) throw new Error(what);
 };
-let srv = null,
-  browser = null;
+const browser = await launchBrowser();
 
-try {
-  srv = await startRealServer();
+await inLanes(runner.check, [/^(a note you|words typed|the window asks|before the window)/], async (check, after) => {
+  const srv = await startRealServer();
+  after(() => srv.stop());
   const root = path.join(srv.archiveDir, 'memory', 'notes');
   fs.mkdirSync(path.join(root, 'Garden', 'Beds'), { recursive: true });
   const put = (name, text) => fs.writeFileSync(path.join(root, name), text);
@@ -24,7 +25,6 @@ try {
   put('Garden/Seen.md', 'Once.\n');
 
   must((await fetch(`${srv.baseUrl}/api/notes/tree`, { headers: srv.headers })).ok, 'the folders cannot be read');
-  browser = await launchBrowser();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
   await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
@@ -41,7 +41,7 @@ try {
   const open = name => page.waitForFunction(n => decodeURIComponent(location.hash) === '#human-memory/n/' + n, name);
   const row = (kind, words) => page.locator(kind, { hasText: words }).first();
 
-  await runner.check('a picture named a moment ago is shown at once', async () => {
+  await check('a picture named a moment ago is shown at once', async () => {
     await at('/new/Garden');
     await page.waitForSelector('.ns-title:focus');
     await page.keyboard.type('Dots');
@@ -51,7 +51,7 @@ try {
     await page.waitForFunction(() => document.querySelector('.sheet img')?.naturalWidth === 1);
   });
 
-  await runner.check('a new page left by Escape is no file, and a note whose name is wiped keeps it', async () => {
+  await check('a new page left by Escape is no file, and a note whose name is wiped keeps it', async () => {
     await at('/new/Garden');
     await page.waitForSelector('.ns-title:focus');
     await page.keyboard.type('Never mind');
@@ -66,7 +66,7 @@ try {
     must(has('Garden/Seen.md'), 'the file lost its name');
   });
 
-  await runner.check('the name on the page is the one its file has', async () => {
+  await check('the name on the page is the one its file has', async () => {
     put('Garden/Low.md', 'Once.\n');
     await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
     await at('/n/Garden/Low.md');
@@ -84,7 +84,7 @@ try {
     await says('Low water');
   });
 
-  await runner.check('a name you give while an earlier one, or the first words, are on their way is the one it gets', async () => {
+  await check('a name you give while an earlier one, or the first words, are on their way is the one it gets', async () => {
     const hold = async url => {
       let go, asked;
       const until = new Promise(r => (go = r)),
@@ -120,7 +120,7 @@ try {
   });
 
   let releaseRestore = null;
-  await runner.check('a folder is made on the first page, and renamed or thrown away with the last words in it', async () => {
+  await check('a folder is made on the first page, and renamed or thrown away with the last words in it', async () => {
     await at('');
     await page.click('.nc-make >> text=New folder');
     await page.keyboard.type('Shed 1.0');
@@ -170,7 +170,7 @@ try {
     must(read('Garden/Barn 1.0/Tools.md').includes('Spade. Fork. Rake.'), read('Garden/Barn 1.0/Tools.md'));
   });
 
-  await runner.check('all that leads to a short note can be reached, by wheel and by keyboard', async () => {
+  await check('all that leads to a short note can be reached, by wheel and by keyboard', async () => {
     put('Garden/Hub.md', 'Short.\n');
     for (let i = 10; i < 25; i++) put(`Garden/Spoke ${i}.md`, `Number ${i} [[Hub]] and [[Seen|others]] [too](Seen.md).\n`);
     await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
@@ -228,7 +228,7 @@ try {
     await waitForCondition(() => page.evaluate(() => /translateY\(-?0px\)/.test(document.querySelector('.mg').style.transform)), 'the margin stayed behind');
   });
 
-  await runner.check('a file that begins with a sign nobody sees shows its properties, and keeps the sign', async () => {
+  await check('a file that begins with a sign nobody sees shows its properties, and keeps the sign', async () => {
     put('Garden/Signed.md', '\uFEFF---\nstatus: draft\n---\n\nIts words.\n');
     put('Garden/Headed.md', '\uFEFF## At the wall\n\nWarm.\n');
     await at('/n/Garden/Signed.md');
@@ -242,7 +242,7 @@ try {
     await page.locator('.sheet h3', { hasText: /^At the wall$/ }).waitFor();
   });
 
-  await runner.check('what a line leads to stays beside it while you write in it, and can be pressed from there', async () => {
+  await check('what a line leads to stays beside it while you write in it, and can be pressed from there', async () => {
     const long = 'Words that fill the line before the link comes, so that it is in the second one. ';
     put('Garden/Path.md', long + 'See [[Garden/Seen|what was seen]] there.\n\nThen [[Seen]] again.\n');
     await at('/n/Garden/Path.md');
@@ -303,7 +303,7 @@ try {
     must(deep.y + deep.height / 2 < tall.y + tall.height && deep.y + deep.height / 2 > tall.y + tall.height / 2, 'it is not beside the last line of the cell: ' + JSON.stringify([deep, tall]));
   });
 
-  await runner.check('it stands by the link you see: not by one that is folded away, and not by one that is code', async () => {
+  await check('it stands by the link you see: not by one that is folded away, and not by one that is code', async () => {
     put('Garden/Buoy.md', 'It rocks.\n');
     put('Garden/Folds.md', '> [!note]- Folded\n> [[Seen]] is in here.\n\nThen the [[Buoy]].\n\n' + 'Words between them.\n\n'.repeat(12) + 'And [[Seen]].\n');
     put('Garden/Coded.md', '---\nrelated: "[[Buoy]]"\n---\n\nOne writes `[[Seen]]` or $[[Seen]]$ for it.\n\n' + 'Words between them.\n\n'.repeat(6) + 'And [[Seen]].\n\n' + 'Words after them.\n\n'.repeat(6) + 'A \\` then the [[Path]] and \\` too.\n');
@@ -330,7 +330,7 @@ try {
     must((await page.locator('.mg-to:not([hidden])').count()) === 3, 'what the properties lead to went while you write in them');
   });
 
-  await runner.check('what a line leads to stands beside it as soon as it is saved, however the link is written', async () => {
+  await check('what a line leads to stands beside it as soon as it is saved, however the link is written', async () => {
     await at('/new/Garden');
     await page.waitForSelector('.ns-title:focus');
     await page.keyboard.press('Enter');
@@ -370,7 +370,7 @@ try {
     await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
   });
 
-  await runner.check('a link says which of two notes it means, and one not written yet goes where it says', async () => {
+  await check('a link says which of two notes it means, and one not written yet goes where it says', async () => {
     fs.mkdirSync(path.join(root, 'Kitchen'), { recursive: true });
     put('Garden/Twin.md', 'One.\n');
     put('Kitchen/Twin.md', 'Two.\n');
@@ -392,7 +392,7 @@ try {
     must(has('Kitchen/Jam.md') && !has('Garden/Jam.md'), 'it was made in the wrong folder');
   });
 
-  await runner.check('words written elsewhere while a note gets a new name, or in another encoding, are never written over', async () => {
+  await check('words written elsewhere while a note gets a new name, or in another encoding, are never written over', async () => {
     const kept = said => fs.readdirSync(path.join(root, 'Garden')).some(n => /\(yours/.test(n) && read('Garden/' + n).includes(said));
     put('Garden/Pond.md', 'Mine.\n');
     await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
@@ -425,7 +425,7 @@ try {
     await page.waitForFunction(() => decodeURIComponent(location.hash).includes('(yours')); // it goes to what it kept
   });
 
-  await runner.check('while your words are on their way slowly, the menu opens where you pressed and a name you write stays', async () => {
+  await check('while your words are on their way slowly, the menu opens where you pressed and a name you write stays', async () => {
     put('Garden/Slow.md', 'Once.\n');
     await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
     await at('/new/Garden');
@@ -448,7 +448,7 @@ try {
     await page.unroute('**/api/notes/**');
   });
 
-  await runner.check('a note you leave and open again before its last words are saved has them', async () => {
+  await check('a note you leave and open again before its last words are saved has them', async () => {
     put('Garden/Held.md', 'Once.\n');
     put('Garden/Ashore.md', 'Dry.\n');
     await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
@@ -509,7 +509,7 @@ try {
     await page.unroute('**/api/notes/file');
   });
 
-  await runner.check('a note you open while its folder is being renamed is saved under the new name, and Undo leaves you where you are', async () => {
+  await check('a note you open while its folder is being renamed is saved under the new name, and Undo leaves you where you are', async () => {
     fs.mkdirSync(path.join(root, 'Loft'));
     put('Loft/One.md', 'One.\n');
     put('Loft/Two.md', 'Two.\n');
@@ -582,7 +582,7 @@ try {
     await page.keyboard.type(words);
   };
 
-  await runner.check('words typed in the open note just before its folder has its new name go into the renamed folder', async () => {
+  await check('words typed in the open note just before its folder has its new name go into the renamed folder', async () => {
     fs.mkdirSync(path.join(root, 'Cellar'));
     put('Cellar/One.md', 'One.\n');
     await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
@@ -603,7 +603,7 @@ try {
     must(fs.readdirSync(path.join(root, 'Vault')).length === 1, 'a copy was made: ' + fs.readdirSync(path.join(root, 'Vault')));
   });
 
-  await runner.check('a note opened while it is moved to another folder stays there, also when you rename it', async () => {
+  await check('a note opened while it is moved to another folder stays there, also when you rename it', async () => {
     fs.mkdirSync(path.join(root, 'Porch'));
     fs.mkdirSync(path.join(root, 'Yard'));
     put('Porch/Step.md', 'Step.\n');
@@ -638,7 +638,7 @@ try {
     page.route('**/api/notes/file', r => (refuse && r.request().method() === 'PUT' ? r.fulfill({ status: 507, json: { error: 'full' } }) : r.continue()));
   const asks = () => page.evaluate(() => !dispatchEvent(new Event('beforeunload', { cancelable: true })));
 
-  await runner.check('a note you left takes its waiting words along when it, or its folder, gets another name', async () => {
+  await check('a note you left takes its waiting words along when it, or its folder, gets another name', async () => {
     fs.mkdirSync(path.join(root, 'Reeds'));
     put('Reeds/Start.md', 'Start.\n');
     put('Reeds/Dry.md', 'Dry.\n');
@@ -704,7 +704,7 @@ try {
     await page.unroute('**/api/notes/file');
   });
 
-  await runner.check('the window asks while words you took back are on their way, and after what could not be saved', async () => {
+  await check('the window asks while words you took back are on their way, and after what could not be saved', async () => {
     put('Garden/Ghost.md', 'Once.\n');
     await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
     await at('/n/Garden/Ghost.md');
@@ -742,7 +742,7 @@ try {
     await page.unroute('**/api/notes/file');
   });
 
-  await runner.check('before the window closes: a cursor alone changes no file, and what cannot be saved is asked about once', async () => {
+  await check('before the window closes: a cursor alone changes no file, and what cannot be saved is asked about once', async () => {
     const keep = () => page.evaluate(async () => {
       dispatchEvent(new CustomEvent('alexandria:keep'));
       while (document.documentElement.dataset.keeping === 'yes') await new Promise(r => setTimeout(r, 20));
@@ -779,10 +779,7 @@ try {
     await page.unroute('**/api/memory');
     must((await keep()) === 'kept', 'today was not kept');
   });
-
-  await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
-} finally {
-  if (browser) await browser.close();
-  if (srv) await srv.stop();
-}
+});
+await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
+await browser.close();
 process.exit(runner.finish() ? 1 : 0);

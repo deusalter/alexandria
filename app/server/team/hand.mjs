@@ -114,6 +114,12 @@ export function against(was, now, asked, kind) {
   return { waits: { ...then, place: false } };
 }
 
+/** The same change over what you made of its words, when they are not there any more and what stood on both sides of them still is; else null. */
+export function standing(text, c, kind) {
+  const l = c.before.slice(-24), r = c.after.slice(0, 24), i = l.trim() ? once(text, l) : 0, from = i + l.length, j = r.trim() ? text.indexOf(r, from) : text.trimEnd().length; if (i < 0 || j <= from || j - from > c.words.length * 2 + 200 || !has(text.slice(from, j))) return null;
+  const now = changeIn(text, { words: text.slice(from, j), instead: c.instead }, kind); return now.problem ? null : now;
+}
+
 // ---- in and out ----
 const swap = (text, c, from, to) => { const i = placeOf(text, c, from); return i < 0 ? null : text.slice(0, i) + to + text.slice(i + from.length); };
 /** All that can be done, in whatever order it can: one change may stand in what is known of its neighbour. -> { text, done: [ids] } */
