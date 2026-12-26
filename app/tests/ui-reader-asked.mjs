@@ -6,7 +6,7 @@ import { equal, ok, openReader } from './helpers/reader.mjs';
 
 const T = 't-moby-dick-41', t = await openReader(), { check } = t.runner, date = '2026-12-20T10:00:00.000Z';
 const settle = (p) => p.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 60))));
-const open = async (o) => { const p = await t.page('#reader/' + T, o); await p.evaluate(async (turned) => { const { flow } = AX.state.page; await flow.setType({ ...flow.type, turned }); }, o.turned); await settle(p); return p; };
+const open = async (o) => { const p = await t.page('#reader/' + T, o); await p.evaluate(async (turned) => { const { flow } = AX.state.page; await flow.setType({ ...flow.type, turned }); await flow.edge(false); }, o.turned); await settle(p); return p; };       // at its first page, wherever the check before it left the book
 function asked(all) {
   const dir = path.join(t.dir, 'summons'); fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true });
   for (const [id, { block, quote }] of Object.entries(all)) fs.writeFileSync(path.join(dir, `s-${id}.json`), JSON.stringify({ id: 's-' + id, agent: 'claude', date, prompt: 'Which?', anchor: { textId: T, block, quote }, response: ['An answer.'], turns: [{ id: 't1', by: 'you', text: 'Which?', date, status: 'done' }, { id: 't2', by: 'claude', text: 'An answer.', date, status: 'done' }] }));
