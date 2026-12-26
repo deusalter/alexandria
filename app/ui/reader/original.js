@@ -119,12 +119,26 @@ export function makeOriginal(o) {
     return job;
   }
 
+  /** A picture on a printed page, as sharp as it is wide on the screen. box: left, top, right and bottom, in points. */
+  async function part(pageNum, [x0, y0, x1, y1], width) {
+    const d = await bring(); if (dead || !d) return null;
+    const page = await d.getPage(clamp(pageNum, 1, d.numPages || count)); if (dead) return null;
+    const scale = clamp(width * Math.min(globalThis.devicePixelRatio || 1, 2) / (x1 - x0), 1, 6), c = h('canvas', { width: Math.ceil((x1 - x0) * scale), height: Math.ceil((y1 - y0) * scale) });
+    await page.render({ canvasContext: c.getContext('2d', { alpha: false }), viewport: page.getViewport({ scale, offsetX: -x0 * scale, offsetY: -y0 * scale }) }).promise; page.cleanup();
+    // Its white is let through, so that by day it stands on whatever the leaf is; behind it there is white by night (page.css)
+    const all = c.getContext('2d').getImageData(0, 0, c.width, c.height), px = all.data, own = h('canvas', { class: 'orig-page', width: c.width, height: c.height });
+    for (let i = 0; i < px.length; i += 4) { const a = 255 - Math.min(px[i], px[i + 1], px[i + 2]); for (let k = 0; a && k < 3; k++) px[i + k] = 255 - (255 - px[i + k]) * 255 / a; px[i + 3] = a; }
+    own.getContext('2d').putImageData(all, 0, 0); return own;
+  }
+
   /** Draws a printed page into a leaf among the words while it is near, and lets it go when it is far. */
   const near = new IntersectionObserver((all) => { for (const { target, isIntersecting } of all) {
     if (!target.isConnected) { near.unobserve(target); continue; }
     if (!isIntersecting) { target.replaceChildren(); continue; }
-    renderPageCanvas(+target.dataset.leaf).then((c) => {
+    const box = target.dataset.part?.split(' ').map(Number);
+    (box ? part(+target.dataset.leaf, box, target.clientWidth) : renderPageCanvas(+target.dataset.leaf)).then((c) => {
       if (dead || !c || !target.isConnected || target.firstChild) return;
+      if (box) { target.replaceChildren(c); return; }
       const own = h('canvas', { class: 'orig-page', width: c.width, height: c.height }); own.getContext('2d', { alpha: false }).drawImage(c, 0, 0); target.replaceChildren(own);
     }).catch((e) => { if (dead) return; console.warn('The printed page could not be drawn:', e?.message); target.textContent = 'This page could not be shown.'; });
   } }, { root: host.querySelector('.page-run'), rootMargin: '60%' });
