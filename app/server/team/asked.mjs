@@ -51,8 +51,8 @@ const change = (archiveDir, ms, id, fn) => apart(archiveDir, ms, async () => { c
 /** What you pointed at, as it is kept and as it is shown. */
 function pointed(raw) {
   const a = raw && typeof raw === 'object' ? raw : {}, out = {};
-  if (Number.isInteger(a.n)) { out.n = a.n; const p = a.part; if (p && typeof p.words === 'string' && p.words.trim()) out.part = { before: plain(String(p.before || '')).slice(-200), words: plain(p.words).slice(0, 20_000), after: plain(String(p.after || '')).slice(0, 200), at: Number(p.at) || 0 }; }
-  else if (typeof a.path === 'string' && a.path) out.path = validateRelPath(a.path); if (typeof a.name === 'string' && a.name.trim()) out.name = short(a.name, 120);
+  if (Number.isInteger(a.n)) out.n = a.n; else if (typeof a.path === 'string' && a.path) out.path = validateRelPath(a.path);
+  const p = a.part; if ((out.n || out.path) && p && typeof p.words === 'string' && p.words.trim()) out.part = { before: plain(String(p.before || '')).slice(-200), words: plain(p.words).slice(0, 20_000), after: plain(String(p.after || '')).slice(0, 200), at: Number(p.at) || 0 }; if (typeof a.name === 'string' && a.name.trim()) out.name = short(a.name, 120);
   if (!Object.keys(out).length) out.novel = true; return out;
 }
 async function prepared(archiveDir, ms, body, looking = false) {
@@ -60,7 +60,7 @@ async function prepared(archiveDir, ms, body, looking = false) {
   const novel = await novelOf(archiveDir, ms), about = pointed(body.about), reach = await reachOf(archiveDir, novel, about); if (agent) await assertAgentAllowedOnArchive(archiveDir, agent);
   if (!reach.chapters.some((c) => c.open) && (reach.chapters.length || (await filterOutboundItems(archiveDir, [{ ref: ms, manuscriptId: ms, kind: 'manuscript', text: '' }])).excluded.length)) throw httpError(403, 'This novel is marked never to be sent to agents.');
   if (about.n !== undefined) { const c = reach.chapters.find((x) => x.n === about.n); if (!c) throw httpError(404, 'That chapter is not in the manuscript.'); if (!c.open) throw httpError(403, 'This chapter is marked never to be sent to agents.'); if (about.part && locate(plain(reach.draft.texts[formatChapterKey(about.n)]?.text || ''), about.part) < 0) throw httpError(409, 'These words are not in the archive yet.'); }
-  if (about.path) { const n = reach.notes.find((x) => x.path.toLowerCase() === about.path.toLowerCase()); if (!n) throw httpError(404, 'That page is not among the notes of this novel.'); if (!n.open) throw httpError(403, 'This page is marked never to be sent to agents.'); about.path = n.path; }
+  if (about.path) { const n = reach.notes.find((x) => x.path.toLowerCase() === about.path.toLowerCase()); if (!n) throw httpError(404, 'That page is not among the notes of this novel.'); if (!n.open) throw httpError(403, 'This page is marked never to be sent to agents.'); about.path = n.path; if (about.part && locate(plain((await getNote(archiveDir, n.path)).content || ''), about.part) < 0) throw httpError(409, 'These words are not in the archive yet.'); }
   const said = body.reads, chapters = Array.isArray(said?.chapters) ? said.chapters.filter((n) => reach.chapters.some((c) => c.n === n && c.open)) : reach.where;
   const notes = Array.isArray(said?.notes) ? said.notes.filter((p) => reach.notes.some((x) => x.path === p && x.open)) : reach.page ? [reach.page] : [];
   return { agent, novel, about, reach, reads: { chapters, notes } };
@@ -86,7 +86,9 @@ function material(r, reach, novel, was, room) {
     if (all.length > room) { from = Math.max(0, all.lastIndexOf('\n\n', Math.max(0, from - room / 3))); to = Math.min(all.length, from + room); } else { from = 0; to = all.length; }
     const text = closed(all.slice(from, to)).trim(); out.push(`## [${c.ref}] ${c.title}${to - from < all.length ? ' (a part of it)' : ''}\n${text}`); items.push({ ref: c.ref, manuscriptId: novel.id, kind: 'chapter', title: c.title, text });
   }
-  if (page) { const ref = `note:${page}`, all = forAgents(was.get(ref) || ''), text = all.slice(0, room); out.push(`## [${ref}], which the writer pointed at${text.length < all.length ? ' (its beginning)' : ''}\n${text}`); items.push({ ref, kind: 'note', title: page, text }); }
+  if (page) {
+    const ref = `note:${page}`, all = forAgents(was.get(ref) || ''), text = all.slice(0, room), i = part ? locate(was.get(ref) || '', part) : -1; if (part && i < 0) throw httpError(409, 'These words are not in the archive yet.'); if (part) { const words = closed(struck(was.get(ref) || '').slice(i, i + part.words.length)); out.push(`## What the writer pointed at, in [${ref}]\n${words}`); items.push({ ref, kind: 'note', title: page, text: words }); }
+    out.push(`## [${ref}]${part ? '' : ', which the writer pointed at'}${text.length < all.length ? ' (its beginning)' : ''}\n${text}`); items.push({ ref, kind: 'note', title: page, text }); }
   return { text: out.join('\n\n'), items };
 }
 const listed = (r, reach) => [...r.reads.notes.map((p) => `note:${p}`), ...r.reads.chapters.map((n) => reach.chapters.find((c) => c.n === n)?.ref).filter(Boolean)].join(', ');
@@ -295,9 +297,9 @@ export async function besideAsked(archiveDir, ms, id, only) {
   await settled(archiveDir, ms, id);
   return locked(archiveDir, ms, async () => {
     const r = await read(archiveDir, ms, id), { texts } = await getDraft(archiveDir, ms), gone = [];
-    for (const c of r.changes) if (c.n && c.state === 'made' && only.includes(c.id)) { const text = plain(texts[formatChapterKey(c.n)]?.text || ''); if (standsAs(text, c, c.instead)) continue; c.state = 'waiting'; delete c.seen; const at = locate(text, c); if (at >= 0 && c.words.trim()) { gone.push([c, { ...c, at }]); continue; }
-      const now = standing(text, c); if (now) { Object.assign(c, now); gone.push([c, c]); } else c.problem = 'lost'; }       // you changed the very words: it is laid over what you made of them, or told as not put in
-    const ids = gone.length ? await addSuggestions(archiveDir, ms, gone.map(([, c]) => ({ agent: r.agent, asked: r.ask, chapter: c.n, before: c.before, words: c.words, after: c.after, instead: c.instead, why: c.why, ...further(c), at: c.at, from: id }))) : []; gone.forEach(([c], i) => { c.suggestion = ids[i]; });
+    for (const c of r.changes) if (c.state === 'made' && only.includes(c.id)) { const text = plain((c.n ? texts[formatChapterKey(c.n)]?.text : (await getNote(archiveDir, c.path).catch(() => null))?.content) || ''); if (standsAs(text, c, c.instead)) continue; c.state = 'waiting'; delete c.seen; const at = placeOf(text, c, c.words), now = at >= 0 ? { at } : standing(text, c, { note: !c.n });
+      if (!now) c.problem = 'lost'; else { Object.assign(c, now); if (c.n && c.words.trim()) gone.push(c); } }       // you changed the very words: it is laid over what you made of them, or told as not put in
+    const ids = gone.length ? await addSuggestions(archiveDir, ms, gone.map((c) => ({ agent: r.agent, asked: r.ask, chapter: c.n, before: c.before, words: c.words, after: c.after, instead: c.instead, why: c.why, ...further(c), at: c.at, from: id }))) : []; gone.forEach((c, i) => { c.suggestion = ids[i]; });
     return keep(archiveDir, ms, r);
   });
 }

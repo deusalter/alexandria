@@ -102,11 +102,11 @@ export function threadOf(cast, line, about) {
   return { hits: round(about.part ? Array(5).fill(f(about.n, about.part.at)) : about.n ? spread(about.n) : (cast.chapters || []).map((c) => f(c.n, c.size / 2))), from: 0, to: 1 };
 }
 
-/** What you may have meant, the likeliest first: [{ kind: name | words | chapter | novel, title, about }]. near: the paragraph you are in. */
+/** What you may have meant, the likeliest first: [{ kind: name | words | chapter | note | novel, title, about }]. near: the paragraph you are in. */
 export function couldBe({ cast, chapters }, novel, about, near = '') {
-  const said = about.part?.words.trim() || '', named = (l, text) => [l.name, ...l.also].some((s) => { const i = text.indexOf(s); return i >= 0 && !/[\p{L}\p{N}]/u.test((text[i - 1] || '') + (text[i + s.length] || '')); }), exact = cast.lines.filter((l) => [l.name, ...l.also].some((s) => keyOf(s) === keyOf(said)));
-  const much = (l) => Object.values(l.at).reduce((n, x) => n + x.length, 0), people = (text) => cast.lines.filter((l) => l.kind !== 'threads' && !exact.includes(l) && text && named(l, text)).sort((a, b) => much(b) - much(a)), names = [...exact, ...new Set([...people(said), ...people(near)])].slice(0, 4).map((l) => ({ kind: 'name', title: l.name, about: { ...about, name: l.name } }));
-  const { name: _, ...bare } = about, words = about.part && !exact.length ? [{ kind: 'words', title: short(said, 60), about: bare }] : [], c = chapters.find((x) => x.n === about.n), chapter = c ? [{ kind: 'chapter', title: c.title || `Chapter ${chapters.indexOf(c) + 1}`, about: { n: c.n } }] : [];
+  const said = about.part?.words.trim() || '', named = (l, text) => [l.name, ...l.also].some((s) => { const i = text.indexOf(s); return i >= 0 && !/[\p{L}\p{N}]/u.test((text[i - 1] || '') + (text[i + s.length] || '')); }), is = (l, text) => [l.name, ...l.also].some((s) => keyOf(s) === keyOf(text)), exact = cast.lines.filter((l) => is(l, said)), page = about.path?.split('/').at(-1).replace(/\.md$/i, '');
+  const much = (l) => Object.values(l.at).reduce((n, x) => n + x.length, 0), people = (text) => cast.lines.filter((l) => l.kind !== 'threads' && !exact.includes(l) && !(page && is(l, page)) && text && named(l, text)).sort((a, b) => much(b) - much(a)), names = [...exact, ...new Set([...people(said), ...people(near)])].slice(0, 4).map((l) => ({ kind: 'name', title: l.name, about: { ...about, name: l.name } }));
+  const { name: _, ...bare } = about, words = about.part && !exact.length ? [{ kind: 'words', title: short(said, 60), about: bare }] : [], c = chapters.find((x) => x.n === about.n), chapter = c ? [{ kind: 'chapter', title: c.title || `Chapter ${chapters.indexOf(c) + 1}`, about: { n: c.n } }] : page ? [{ kind: 'note', title: page, about: { path: about.path } }] : [];
   return [...(exact.length ? names : [...words, ...(words.length ? names : [])]), ...chapter, ...(exact.length || words.length ? [] : names), { kind: 'novel', title: novel.title, about: {} }];
 }
 const short = (s, n) => { const t = s.replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t; };
