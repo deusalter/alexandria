@@ -6,7 +6,11 @@ import { readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import {
   addMemoryEntry,
   listAgentMemory,
-  goesToAgents,
+  around,
+  isAboutThePerson,
+  speaksOfTheWriter,
+  standsIn,
+  thatStand,
   getExclusions,
   loadArchiveExclusionMap,
   matchExclusion,
@@ -17,6 +21,7 @@ import {
   listAllowedLinkedNotes,
   readAllowedLinkedNote,
 } from '../memory/linked-notes.mjs';
+import { withoutPlace } from '../notes/same-name.mjs';
 import {
   AGENT_DISPLAY_NAME,
   normalizeAgentId,
@@ -92,7 +97,7 @@ async function yourWordsAt(archiveDir, ref, { annotationById, memoryById, manusc
     return inYourVoice((its.length ? its : ref.includes('/') ? [] : chapters).map((c) => c.rawText || (c.text || []).join('\n')).join('\n')) || null;
   }
   if (ref.startsWith('note:')) {
-    const file = safeResolve(path.join(archiveDir, 'memory', 'notes'), ref.slice('note:'.length).split('#')[0]);
+    const file = safeResolve(path.join(archiveDir, 'memory', 'notes'), withoutPlace(ref.slice('note:'.length)));
     return inYourVoice((await fs.readFile(file, 'utf8')).replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, '')) || null; // what stands above a note is about it
   }
   if (ref.startsWith('s-')) {
@@ -374,7 +379,7 @@ export async function handleAgentMemoryRead(req, res, archiveDir, body, extraOpt
 
     // Load agent's existing memory and filter out excluded entries BEFORE building the prompt or ledger.
     const everyEntry = await listAgentMemory(resolvedArchiveDir, { agent });
-    const existingEntries = everyEntry.filter((e) => e.status !== 'withdrawn' && goesToAgents(e));
+    const existingEntries = await thatStand(resolvedArchiveDir, everyEntry.filter((e) => e.status !== 'withdrawn' && e.about !== 'you'), { exclusions, archiveMap }); // nothing about you is learnt from what you wrote
     const visibleExisting = [];
     for (const e of existingEntries) {
       const ex = exclusions.items.length > 0 ? isMemoryEntryExcluded(exclusions, e, archiveMap) : null;
@@ -423,7 +428,7 @@ export async function handleAgentMemoryRead(req, res, archiveDir, body, extraOpt
       `You are ${agentName} (@${agent}), reading what the person wrote so that you can work on it with them.`,
       'RULES FOR EACH CLAIM:',
       '- A claim must be ONE sentence, under 120 characters.',
-      '- Keep: the people of the book being written and how they stand to each other; what is true in its world; how the person has written that it is to be written; what was decided, and why.',
+      '- Keep: the people of the book being written and how they stand to each other; what is true in its world; what was decided, and why. Say it in the words of the passage.',
       '- Never keep anything about the person: no habits, moods, health, opinions of them, or people in their life. Keep no guesses.',
       '- Each claim must rest on at least one real passage below (use its exact ref and a verbatim quote from it).',
       '- Do not repeat claims you already hold. If nothing genuinely new stands out, return {"claims": [], "reason": "<one sentence>"}.',
@@ -464,7 +469,7 @@ export async function handleAgentMemoryRead(req, res, archiveDir, body, extraOpt
       if (existingLower.has(claim.toLowerCase())) continue;
 
       const rawEv = Array.isArray(candidate.evidence) ? candidate.evidence : [];
-      const validEvidence = [];
+      const validEvidence = [], passages = [];
       for (const ev of rawEv) {
         if (!ev || typeof ev !== 'object') continue;
         const ref = typeof ev.ref === 'string' ? ev.ref.trim() : '';
@@ -473,6 +478,7 @@ export async function handleAgentMemoryRead(req, res, archiveDir, body, extraOpt
         const said = typeof ev.quote === 'string' ? ev.quote.trim() : '';
         const quote = said.length < 4 ? null : realQuote(src.rawText, said);
         if (quote === null) continue;
+        passages.push([src.title || '', ...around(src.rawText, quote)].join('\n\n'));
         validEvidence.push({
           ref: src.ref,
           ...(src.workId ? { workId: src.workId } : {}),
@@ -481,20 +487,19 @@ export async function handleAgentMemoryRead(req, res, archiveDir, body, extraOpt
           for: ev.for !== false,
         });
       }
-      if (validEvidence.length === 0) continue;
+      if (validEvidence.length === 0 || isAboutThePerson(candidate) || speaksOfTheWriter(claim) || !passages.some((x) => standsIn(claim, x))) continue;
 
       const sure = typeof candidate.sure === 'number' && Number.isFinite(candidate.sure)
         ? Math.max(0.1, Math.min(0.95, candidate.sure))
         : 0.65;
-      const about = candidate.about === 'you' ? 'you' : 'work';
 
       const saved = await addMemoryEntry(resolvedArchiveDir, agent, {
         claim,
-        about,
-        kind: about === 'you' ? 'understanding' : 'hypothesis',
+        about: 'work',
+        kind: 'hypothesis',
         sure,
         evidence: validEvidence,
-      });
+      }, { stands: true });
       const [enriched] = await enrichMemoryEvidenceTitles(resolvedArchiveDir, [saved]);
       existingLower.add(claim.toLowerCase());
       added.push(enriched);

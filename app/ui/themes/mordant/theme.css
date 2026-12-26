@@ -35,7 +35,7 @@ html[data-theme=mordant] body {
 }
 html[data-theme=mordant] .label { font-style: italic; }
 html[data-theme=mordant] .place-title { letter-spacing: -.015em; }
-html[data-theme=mordant] .text-title { font-size: 58px; }
+html[data-theme=mordant] :is(.text-title, .book-title) { font-size: 58px; }
 html[data-theme=mordant] .column { background: transparent; }
 /* Studio sets your manuscript in Alegreya (narrower than Caslon), so measure in Alegreya's own ch to hold 60-75 cpl. */
 html[data-theme=mordant] .page.studio .reading-body { font-family: var(--f-you); }
@@ -45,7 +45,7 @@ html[data-theme=mordant] .pn { opacity: 1; left: -2em; width: 1.6em; }
 html[data-theme=mordant] .chl.st-stalled, html[data-theme=mordant] .chl.st-unwritten { opacity: 1; font-style: italic; }
 html[data-theme=mordant] .reading-body::after { /* the plate-mark: a bitten edge pressed into the sheet around the text */
   content: ""; position: absolute; z-index: -1; top: 0; bottom: -60px; left: calc(50% - var(--open-w, var(--measure)) / 2 - var(--gutter) - var(--margin-w) - 22px); right: calc(50% - var(--open-w, var(--measure)) / 2 - var(--gutter) - var(--margin-w) - 22px);
-  border: 1px solid color-mix(in srgb, var(--ink) 16%, transparent); box-shadow: inset 1px 1px 0 color-mix(in srgb, #fff 50%, transparent), 1px 1px 0 color-mix(in srgb, var(--ink) 8%, transparent); background: color-mix(in srgb, var(--ground-2) 55%, transparent); }
+  border: 1px solid color-mix(in srgb, var(--ink) 16%, transparent); box-shadow: inset 1px 1px 0 color-mix(in srgb, #fff 50%, transparent), 1px 1px 0 color-mix(in srgb, var(--ink) 8%, transparent); background: color-mix(in srgb, var(--ground-2) 55%, var(--ground)) var(--paper, none); } /* a sheet of its own: no colour runs through it */
 /* Night is the plate itself: a copper plate inked and wiped, lying on the dark bench. The text column
    is the plate's face, brushed and faintly lit from the left; the bench around it falls away. */
 html[data-theme=mordant][data-light=night] body { background-image: none; }
@@ -56,14 +56,14 @@ html[data-theme=mordant][data-light=night] .reading-body::after {
     #1C1512;
   border: 1.5px solid #6d4a33; box-shadow: 0 0 0 5px #100C0A, 0 0 0 6px rgba(109, 74, 51, .45), 0 30px 80px rgba(0, 0, 0, .55); }
 /* where the vine climbs, the vine is the edge */
-html[data-theme=mordant] .page:has(.m-vine) .reading-body::after { border-right-color: transparent; }
-html[data-theme=mordant][data-light=night] .text-title { color: #E8DCC4; text-shadow: 0 1px 0 rgba(0, 0, 0, .6); }
+html[data-theme=mordant] .page:has(.m-vine) .reading-body::after { border-right-color: transparent; clip-path: inset(-140px 0 -140px -140px); }
+html[data-theme=mordant][data-light=night] :is(.text-title, .book-title) { color: #E8DCC4; text-shadow: 0 1px 0 rgba(0, 0, 0, .6); }
 html[data-theme=mordant][data-light=night] .para, html[data-theme=mordant][data-light=night] .column { color: #DDCDB1; }
 html[data-theme=mordant][data-light=night] mark.hl { color: #F0E2C6; }
 html[data-theme=mordant][data-light=night] .mk-agent::before { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .25); }
 /* What Search found lies on the same plate, cut by the edges of the window. */
-html[data-theme=mordant][data-light=day] .fi-see { --leaf: #F0E9D5; } html[data-theme=mordant] .fi-see:not(:empty) { background: var(--leaf) var(--paper, none); box-shadow: inset 1px 1px 0 color-mix(in srgb, var(--ink) 16%, transparent), inset 2px 2px 0 color-mix(in srgb, #fff 50%, transparent); }
-html[data-theme=mordant][data-light=night] .fi-see:not(:empty) { background: var(--leaf); box-shadow: inset 1.5px 1.5px 0 #6d4a33; }
+html[data-theme=mordant][data-light=day] :is(.fi-see, .bring-view) { --leaf: #F0E9D5; } html[data-theme=mordant] :is(.fi-see:not(:empty), .bring-view) { background: var(--leaf) var(--paper, none); box-shadow: inset 1px 1px 0 color-mix(in srgb, var(--ink) 16%, transparent), inset 2px 2px 0 color-mix(in srgb, #fff 50%, transparent); }
+html[data-theme=mordant][data-light=night] :is(.fi-see:not(:empty), .bring-view) { background: var(--leaf); box-shadow: inset 1.5px 1.5px 0 #6d4a33; }
 html[data-theme=mordant] mark.hl { background: transparent var(--md-hl-wash) 0 0 / 100% 100% no-repeat; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 html[data-theme=mordant] mark.hl.k-objection { background-image: var(--md-hl-objection); }
 html[data-theme=mordant] .note .nt { font-size: 15.5px; }
@@ -177,6 +177,9 @@ html[data-theme=mordant][data-light=night] #ornament, html[data-light=night] .pa
 .m-shelf canvas { position: absolute; pointer-events: none; } .m-line, .m-paint { left: 0; top: 0; }
 .m-book { position: absolute; left: 0; top: 0; color: #F6F0E2; cursor: pointer; }
 .m-book.dark { color: #1D1814; } .m-book.bare { color: var(--ground-ink); }
+/* While a board has no colour yet, what stands on it is ink too, and it changes with the board. */
+.m-shelf :is([data-dry=""] + .m-book, .m-row > [data-dry=""] ~ .m-book) { color: var(--ground-ink); }
+.m-shelf :is([data-dry=wet] + .m-book, .m-row > [data-dry=wet] ~ .m-book) :is(.m-title, .m-author, .m-spine) { transition: color .5s ease-out; }
 /* A layer that fades as a whole would lose its paper, so only single books move or fade, and only once all are there. */
 .m-shelf.live .m-stage > .m-book, .m-shelf.live .m-paint { transition: transform var(--m-3) cubic-bezier(.3, .7, .2, 1); } .m-shelf.live .turned { animation: m-turn var(--m-3) cubic-bezier(.3, .7, .2, 1); }
 @keyframes m-turn { from { opacity: .35; } }
@@ -195,3 +198,28 @@ html[data-theme=mordant] .writing-page.names .m-vine { display: none; }
 
 /* Nothing here yet (nothing.js): the seed's colour, laid on when it is dry. */
 .no-colour { opacity: 0; transition: opacity .7s ease-out; } .no-colour.is-dry { opacity: 1; } @media (prefers-reduced-motion: reduce) { .no-colour { transition: none; } }
+
+/* A folder of notes is a plant in the margin of its list (margin.js): each row holds its own piece of the stem, however tall it is. */
+.m-grown { display: none; } html[data-theme=mordant] .fp-row:has(> .m-grown), html[data-theme=mordant] .m-foot { position: relative; }
+@media (min-width: 860px) { html[data-theme=mordant] .m-grown { display: block; position: absolute; left: 0; pointer-events: none; overflow: visible; color: #3B2416; } html[data-theme=mordant][data-light=night] .m-grown { color: #cdb48e; } }
+.m-up { top: 0; width: calc(116 * var(--u)); height: calc(84 * var(--u)); } .m-on { top: calc(var(--knee) * var(--u)); width: calc(24 * var(--u)); height: calc(100% - var(--knee) * var(--u)); } .m-fallen { top: calc(46 * var(--u)); width: calc(104 * var(--u)); height: min(calc(56 * var(--u)), calc(100% - 46 * var(--u))); } @container trash (max-width: 30rem) { html[data-theme=mordant] .m-fallen { display: none; } } .m-foot { height: 0; } .m-roots { top: 0; width: calc(116 * var(--u)); height: calc(56 * var(--u)); }
+/* The Daybook (days.js). A stem goes on over the air between two rows of a day: a row may draw that far below itself. */
+html[data-theme=mordant] .db-day:has(> .m-grown) { position: relative; } .m-day { top: 0; width: calc(116 * var(--u)); height: calc(60 * var(--u)); } html[data-theme=mordant] .is-first .m-grown { display: none; }
+html[data-theme=mordant] .db-day { --air: var(--s-5); } html[data-theme=mordant] .marks > .db-day { --air: 0px; } html[data-theme=mordant] .marks > .db-day:has(+ .db-day .db-note > .db-from) { --air: var(--s-4); }
+html[data-theme=mordant] .db-day:has(> .m-on) { overflow-clip-margin: 64px; /* no calc() here: a browser takes it for nothing */ } html[data-theme=mordant] .db-day > .m-on { height: calc(100% - var(--knee) * var(--u) + var(--air)); }
+
+/* Beside them, the root of it (roots.js): every line of a day holds its own. */
+.m-taproot, .m-rootlet { display: none; } html[data-theme=mordant] :is(.m-taproot, .m-rootlet) { display: block; position: absolute; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
+html[data-theme=mordant] .m-taproot { left: 0; top: calc(28 * var(--u)); color: #5a4632; } html[data-theme=mordant] .fe.m-rooted i { background: none; opacity: 1; color: #7d6850; } html[data-theme=mordant] .fe.m-rooted i.on { color: var(--accent); }
+html[data-theme=mordant] .m-rootlet { left: var(--at); }
+html[data-theme=mordant][data-light=night] .m-taproot { color: #b39c7a; } html[data-theme=mordant][data-light=night] .fe.m-rooted i:not(.on) { color: #8f7c62; }
+@media (forced-colors: active) { html[data-theme=mordant] :is(.m-taproot, .fe.m-rooted i:not(.on)) { color: CanvasText !important; } }
+
+/* How another place, or another light, comes: a wash runs over the paper, wet at its edge. */
+html[data-theme=mordant] .comes, html[data-theme=mordant][data-moves=light]::view-transition-old(root) { --comes: linear-gradient(112deg, #000 calc(var(--laid) * 165% - 65%), transparent calc(var(--laid) * 165%)); }
+/* Where a chapter begins (opening.js). */
+html[data-theme=mordant] { --title-face: .475; --title-air: 4; --title-most: calc(148 * var(--u, 1px)); }
+html[data-theme=mordant] .book p.drop { --initial: 5; }
+html[data-theme=mordant] .book p.drop::first-letter { color: #8E2F12; margin-inline-end: .1em; }
+html[data-theme=mordant][data-light=night] .book p.drop::first-letter { color: var(--accent); } html[data-theme=mordant][data-light=night] .book p.drop.on-colour::first-letter { color: #8E2F12; }
+.m-colour { opacity: 0; transition: opacity .5s ease-out; } .m-colour.is-wet { opacity: 1; }

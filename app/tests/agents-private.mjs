@@ -72,7 +72,7 @@ async function archive() {
   await createMemoryEntry(dir, { title: 'Open day', body: `A lantern day. More in [[Shut/${word('note name')}]] and [[${word('alias')}|there]], and in [[${word('vault note name')}]].`, date: '2026-03-01' });
   await createMemoryEntry(dir, { title: `Day ${word('day title')}`, body: `The lantern ${word('day')}.`, date: '2026-03-02' });
   const quoting = { claim: `You kept the lantern for ${word('own memory')}.`, about: 'you', kind: 'understanding', evidence: [{ ref: 't-shut-1:1', quote: `The lantern ${word('book')}`, for: true }] };
-  const mine = await addMemoryEntry(dir, 'claude', quoting), other = await addMemoryEntry(dir, 'codex', { claim: `Codex thinks of the lantern: ${word('memory of another agent')}.`, about: 'you', kind: 'understanding' });
+  const mine = await addMemoryEntry(dir, 'claude', quoting, { stands: true }), other = await addMemoryEntry(dir, 'codex', { claim: `Codex thinks of the lantern: ${word('memory of another agent')}.`, about: 'work', kind: 'understanding' }, { stands: true });
 
   await setFoldersAgentAccess(dir, [{ folder: 'Shut', allowAgents: false }, { folder: 'Shut/Fine', allowAgents: true }, { folder: 'Vault/Diary', allowAgents: false }]);
   for (const ref of ['w-shut', 't-open-2', 't-open-1:2', 't-open-1:4', 'p-open-2', own.id, `note:Open/${word('sealed name')}.md`, `note:${word('root name')}.md`, kept.id, 'h-2026-03-02']) await setExclusion(dir, ref, true, { label: ref });
@@ -118,11 +118,19 @@ try {
   const shutRefs = ['w-shut', 't-shut-1', 't-shut-1:1', 't-shut-1:fn1', 'preface-odd', 'preface-odd:1', 'p-shut-1', 'p-open-2', 't-open-2', 't-open-2:1', 't-open-2:fn1', 't-open-1:2', 't-open-1:4', 't-open-1:fn1', 't-open-1#fn2', ids.own, ...ids.shut, ids.kept, `${ids.kept}/01`, 'h-2026-03-02', ids.mine, ids.other];
   const pages = ['Shut', `Shut/${word('note name')}.md`, `Shut/Deep/${word('deep name')}.txt`, 'Shut/Table.csv', `Open/${word('sealed name')}.md`, `${word('root name')}.md`, `Vault/Diary/${word('vault note name')}.md`, `Open/Door/${word('note name')}.md`, 'Open/Door/Table.csv'];
   const written = (p) => [p, p.replace(/\.md$/, ''), p.toUpperCase(), p.toLowerCase(), p.replace(/\//g, '\\'), `/${p}`, `./${p}`, `Open/../${p}`, `Open\\..\\${p}`, p.replace('/', '//'), p.replace('/', './'), p.replace('/', ' /'), `${p}.`, `${p} `, `${p}::$DATA`, `${p}#zz`, `${p}^b`, `${p}?x`, encodeURI(p).replace('/', '%2F'), p.replace('Shut', 'SHUT~1'), p.replace('Shut', 'Shut\u200b'), p.replace('S', '\uff33'), `../notes/${p}`, `../../memory/notes/${p}`, `${p}\0`];
-  await check('reading: every private thing by its name, and by every other way to write that name', () => everyOf([
+  const everyWay = [
     ...shutRefs.flatMap((r) => [r, r.toUpperCase(), ` ${r} `, `${r}:`, `${r}#`, `${r}:1`, `${r}#fn1`, `${r}/01`, `${r}\0`, `${r}?`, `note:${r}`, r.replace(/-/g, '\u2011')]),
     ...pages.flatMap((p) => written(p).flatMap((x) => [`note:${x}`, `NOTE:${x}`, `note: ${x}`, x])),
     'note:../exclusions.json', 'note:../../privacy/exclusions.json', '../privacy/exclusions.json', 'privacy/outbound.jsonl', 'note-folder:Shut', 'all:memory', 'w-', 't-', 'h-', 'a-', 'ms-', 'w-shut/meta.json', 'w-../w-shut', 't-open-1/../t-open-2',
-  ], (ref) => ask('read_passage', { ref })));
+  ];
+  await check('reading: every private thing by its name, and by every other way to write that name', () => everyOf(everyWay, (ref) => ask('read_passage', { ref })));
+
+  // Several at once: beside what is open, a private one is told as one that is nowhere, to the letter.
+  await check('reading several at once: a private one among them answers as one that is not there, under every name', async () => {
+    const among = async (l) => (await ask('read_passage', { refs: ['p-open-1', ...l, 'note:Open/Lamp.md'] })).text, none = await among(Array.from({ length: 22 }, (_, i) => `zqnowhere${i}`)); if (!none.includes('An open quotation') || !none.includes('lantern of mine') || !none.includes('number 23')) throw new Error(none);
+    const shut = [...new Set([...shutRefs, ...pages.map((p) => `note:${p}`)])]; await everyOf(shut, async (r) => { const got = await among([r, ...Array.from({ length: 21 }, (_, i) => `zqnowhere${i}`)]); if (got !== none) throw new Error(`${r}: ${got}`); });
+    await everyOf(Array.from({ length: Math.ceil(everyWay.length / 24) }, (_, i) => everyWay.slice(i * 24, i * 24 + 24)), (refs) => ask('read_passage', { refs }));
+  });
 
   await check('reading what is open says nothing of what stands beside it, above it or behind its links', () => everyOf(
     ['w-open', 't-open-1', 't-open-1:1', 't-open-1:3', 't-open-3', 'p-open-1', ids.seen, ids.draft, `${ids.draft}/01`, 'h-2026-03-01', 'note:Open/Lamp.md', 'note:Open/Board.canvas', 'note:Shut/Fine/Shown.md', 'note:Vault/Board.canvas', 'note:Vault/Shown too.md'], async (ref) => { for (const includeNeighbors of [true, false]) { const got = await ask('read_passage', { ref, includeNeighbors }); if (got.refused) throw new Error(`${ref} is refused: ${got.text}`); } }));

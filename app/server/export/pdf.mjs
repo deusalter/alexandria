@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { slugify } from '../fs-atomic.mjs';
+import { fileNameFor } from '../fs-atomic.mjs';
 import {
   escapeXml,
   inlinesToPlainText,
@@ -17,6 +17,7 @@ import {
   verseEms,
   smartenText,
 } from './markdown-ast.mjs';
+import { isPartHeading } from './draft-import.mjs';
 import { cslRunsToInlines, prepareManuscriptCitations, runsInto } from './scholar-citations.mjs';
 import { hyphenateIn } from './hyphenate.mjs';
 import { around, facesFor } from '../../ui/js/faces.js';
@@ -2375,6 +2376,7 @@ ul.flow-block, ol.flow-block {
   margin-inline-start: 1.5em;
   padding: 0;
 }
+li > ul.flow-block, li > ol.flow-block { margin-block: 0.25em; }
 ul.flow-block li, ol.flow-block li {
   margin: 0 0 ${(fontSizePt * 0.25).toFixed(1)}pt 0;
 }
@@ -3038,7 +3040,7 @@ export async function buildBook(archiveDir, msId, options = {}) {
   // 2. Parts and chapters (strictly in manuscript.json array order)
   const partTitles = new Map();
   for (const p of ms.parts || []) {
-    if (p && p.n != null) partTitles.set(String(p.n), p.title || `Part ${p.n}`);
+    if (p && p.n != null) partTitles.set(String(p.n), p.title || '');
   }
 
   let currentPartKey = null;
@@ -3053,12 +3055,12 @@ export async function buildBook(archiveDir, msId, options = {}) {
       currentPartKey = null;
     } else if (partKey !== currentPartKey) {
       currentPartKey = partKey;
-      const partName = smartTypography ? smartenText(partTitles.get(partKey)) : partTitles.get(partKey);
-      const partNum = /^[1-9]\d*$/.test(partKey) ? toRoman(Number(partKey)) : partKey;
+      const partNum = /^[1-9]\d*$/.test(partKey) ? toRoman(Number(partKey)) : partKey, given = partTitles.get(partKey) || `Part ${partNum.toUpperCase()}`;
+      const partName = smartTypography ? smartenText(given) : given, numbered = isPartHeading(given, { asHeading: true }); // "Part One: Out" says its number itself
       sections.push(
-        `<section data-kind="part"><div class="part-opener"><p class="part-num">Part ${escapeXml(partNum)}</p><h1${line(partName)}>${escapeXml(partName)}</h1></div></section>`
+        `<section data-kind="part"><div class="part-opener">${numbered ? '' : `<p class="part-num">Part ${escapeXml(partNum)}</p>`}<h1${line(partName)}>${escapeXml(partName)}</h1></div></section>`
       );
-      contents.push({ part: partNum, title: escapeXml(partName), said: partName });
+      contents.push({ part: partNum, numbered, title: escapeXml(partName), said: partName });
     }
 
     const chPlan = citePlan.chapterPlans.get(ch);
@@ -3181,7 +3183,7 @@ export async function buildBook(archiveDir, msId, options = {}) {
     const longest = Math.max(0, ...contents.map((c) => c.num?.length || 0)); // XXXVIII wants more room than XII
     const numCell = (num) => (longest ? `<span class="toc-num" style="width:${Math.max(2.6, longest * 0.68).toFixed(2)}em">${num}</span>` : '');
     const rows = contents.map((c, i) => (c.part
-      ? `<div class="toc-line toc-part" data-again><span class="toc-part-num">Part ${escapeXml(c.part)}</span> <span${line(c.said)}>${c.title}</span></div>`
+      ? `<div class="toc-line toc-part" data-again>${c.numbered ? '' : `<span class="toc-part-num">Part ${escapeXml(c.part)}</span> `}<span${line(c.said)}>${c.title}</span></div>`
       : `<div class="toc-line" data-again>${numCell(c.num)}<span class="toc-title"${line(c.said)}>${c.title}</span><span class="toc-folio" data-toc="${i}"></span></div>`));
     sections.splice(frontCount, 0, `<section data-kind="contents"><header class="chapter-opener contents-opener" data-again><h1>Contents</h1><div class="ch-rule"></div></header>${rows.join('')}</section>`);
   }
@@ -3289,7 +3291,7 @@ export async function exportManuscriptPdf(archiveDir, msId, options = {}) {
       stats = null;
     }
 
-    const slug = slugify(ms.title, ms.id);
+    const slug = fileNameFor(ms.title, ms.id);
     return {
       filename: `${slug}.pdf`,
       contentType: 'application/pdf',

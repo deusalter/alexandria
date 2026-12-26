@@ -14,7 +14,7 @@ const vault = fs.mkdtempSync(path.join(os.tmpdir(), 'alexandria-vault-'));
 const files = {
   '.obsidian/templates.json': '{"folder":"Forms"}',
   '.obsidian/daily-notes.json': '{"template":"Forms/Every day"}',
-  'Garden/Beans.md': 'Sow in May.\n',
+  'Garden/Beans.md': 'Sow in May.\n\n```dataview\nLIST\n```\n', // answered here too, so nothing is said of it
   'Forms/Every day.md': '## Weather\n',
   'Forms/Meeting.md': '## Who was there\n\nOn {{date:YYYY}}, by the harbour\n',
   'Forms/Week.md': 'Week <% tp.date.now("WW") %>\n',
@@ -43,6 +43,9 @@ try {
     await at('movein');
     await page.fill('.mv-where', vault);
     await page.keyboard.press('Enter');
+    await page.locator('.nb [role=option][aria-label^="Garden"]').click();
+    await page.locator('.nb-hand h2', { hasText: 'Garden' }).waitFor();
+    must(!/Only Obsidian/.test(await strip()), await strip());
     await forms.click();
     await page.locator('.nb-hand h2', { hasText: 'Forms' }).waitFor();
     must(/3 notes/.test(await strip()) && /Templates/.test(await strip()), await strip());
@@ -70,11 +73,11 @@ try {
     await page.click('text=Copy them in');
     await page.waitForSelector('.ar-lead');
     const said = await page.innerText('.ar-foot');
-    must(/1 note/.test(said) && /3 templates/.test(said), said);
+    must(/1 note/.test(said) && /3 templates/.test(said) && /1 file has parts only Obsidian can show/.test(said), said); // the week’s, and not the beans’
     must(/Beans\s+Sow in May\./.test(await page.innerText('.ar-lead')), 'the only note there is does not stand on the page');
     await at('templates');
     await page.waitForSelector('text=Every day');
-    const all = (await page.locator('.nt-leaf, .page').first().innerText()).replace(/\s+/g, ' ');
+    const all = (await page.locator('.nt-leaf, .page').first().textContent()).replace(/\s+/g, ' '); // a row not painted yet has no innerText
     must(/Notes.*Meeting.*Week.*Days.*Every day/.test(all), all);
     await at('new');
     await page.getByRole('navigation', { name: 'Templates' }).getByRole('button', { name: 'Meeting' }).click();

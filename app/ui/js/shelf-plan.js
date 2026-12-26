@@ -60,7 +60,7 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, air = 1
         const face = mode === 'faces' || facing.has(b.id);
         let h = Math.min(top, tall(b.mm || 200) * k), px = (mode === 'row' ? Math.max(15, Math.min(18, (b.thick || 20) * .34)) : Math.max(13, Math.min(17, 13 + (top / u - 150) * .04)) * big) * u, lines = 1, w = h * FACE;
         if (!face) {
-          const fit = () => { lines = linesOf(b.title, px, h - 18 * u, measure); };
+          const fit = () => { lines = linesOf(b.title, px, (h - 18 * u) / 1.029, measure); }; // letters are cut a little differently at every size, and a word that just fits stays whole
           // A word that does not fit makes the book taller, then its letters smaller; only then is it broken.
           const long = Math.max(...b.title.split(/\s+/).map((word) => measure(word, px))) * 1.03;
           if (long > h - 18 * u) h = Math.min(top, long + 18 * u);
@@ -151,8 +151,11 @@ export function standAgain(p, was, s) {
 /** The first book of the row that stands at the top, in a shelf that scrolls and has been moved. */
 const topOf = (p, s) => (p.scrolls && s >= 2 ? p.rows[Math.min(p.rows.length - 1, Math.max(0, Math.round((s - p.over) / p.rowH)))].books[0]?.id : null);
 let left = null;
-/** You leave this shelf: it stands the same when you come back. Without one that is forgotten, for books in another order. */
-export const leaveShelf = (el) => { const at = el?._rows?.(); left = at ? topOf(at.p, el.scrollTop) : null; };
+/** You leave this shelf: it stands the same when you come back. Without one that is forgotten, for books in another order; one that
+    was not laid out yet has nothing newer to say. */
+export const leaveShelf = (el) => { if (el && !el.dataset.mode) return; const at = el?._rows?.(); left = at ? topOf(at.p, el.scrollTop) : null; };
+/** Whether you had moved a shelf on from the chosen book, so that it is not seen. */
+export const movedOn = (el, id) => { const at = el._rows?.(); return !!at && !seenAt(at.p, id, el.scrollTop); };
 
 /** Let go between two rows, a shelf that scrolls glides on to the next whole one, the way you were going. (The browser's own
     snapping pulls a single notch of the wheel back, and its own gliding swallows the next one.) plan(): how the books lie now.

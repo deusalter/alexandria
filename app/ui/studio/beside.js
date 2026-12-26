@@ -17,7 +17,7 @@ export function makeBeside(o) {
   const place = h('div', { class: 'beside-place' }), el = h('aside', { class: 'desk-beside even', 'aria-label': 'Beside the manuscript', hidden: true }, h('div', { class: 'beside-head' }, name, kinds, here, shut), place); o.host.append(el);
 
   // In the pane the book has type and a place of its own; its marks and bookmarks are the book's.
-  const own = { type: 'type.beside', 'last.reader': 'last.beside', visiting: 'visiting.beside' }, store = { get: (k, d) => k === 'type' ? { ...o.store.get('type', {}), size: 18, chars: 60, turned: false, ...o.store.get(own.type, {}) } : o.store.get(own[k] || k, d), set: (k, v) => o.store.set(own[k] || k, v) };
+  const own = { type: 'type.beside', 'last.reader': 'last.beside', visiting: 'visiting.beside' }, store = { get: (k, d) => k === 'type' ? { ...o.store.get('type', {}), size: 18, chars: 60, turned: false, ...o.store.get(own.type, {}) } : o.store.get(own[k] || k, d), set: (k, v) => o.store.set(own[k] || k, v), change: (k, to) => o.store.change(own[k] || k, to) };
   async function read(id, to) {
     leave(); const work = o.ctx.A.get(id); if (!work) return choose(); name.textContent = work.title; const mine = last = ++asked;
     for (let i = 0; i < 2 && !o.ctx.A.isWorkTextsLoaded(work.id); i++) try { await o.ctx.A.loadWorkTexts(work.id); }   // twice: the archive may have been read again meanwhile
@@ -92,6 +92,8 @@ export function makeBeside(o) {
     open = true; el.hidden = false; resize(); if (o.get()?.work !== id) o.set({ work: id }); await read(id, to); focus(); if (!to?.end) return;
     const it = reader; await it?.ready; const b = it === reader && place.querySelector(`[data-block="${CSS.escape(to.block)}"]`), r = b && rangeOf(b, to.start, Math.min(to.end, b._text?.length ?? to.end)); if (r) CSS.highlights?.set('quoted', new Highlight(r));
   }
+  // One of your notes, or a chapter, whatever stood here before.
+  function bring(what) { open = true; el.hidden = false; resize(); o.set(what); (what.note ? note(what.note) : chapter(what.chapter)).then(focus); }
   function close() { if (!open) return; open = false; leave(); el.hidden = true; resize(); o.onClose(from); }
   function focus() { if (second) return second.focus(); if (leaf) return leaf.focus(); reader ? Promise.resolve(reader.ready).then(() => reader?.focus()) : place.querySelector('input')?.focus(); }
   // A key pressed in the pane is the book's first. Esc goes back to the writing.
@@ -99,5 +101,5 @@ export function makeBeside(o) {
   function key(e) { if (!open || !el.contains(e.target)) return false; if (altKey(e) === 'b') return false; if (reader?.key(e)) return true; if (leaf && place.contains(e.target)) { if (enter(e) && leaf.reads(e.target)) { leaf.write(); return true; } if (e.key !== 'Escape' || leaf.busy()) return false; leaf.close(); } if (second && enter(e) && e.target === second.view.contentDOM) { change(); return true; } if (second && e.altKey && /^Page(Up|Down)$/.test(e.key)) return second.step(e.key === 'PageUp' ? -1 : 1); if (e.key === 'Escape') { if (el.classList.contains('whole')) close(); else o.onClose(null); return true; } return false; }
   /** A note has keys of its own, as in Notes. */
   const holds = (e) => !!leaf && !leaf.asked && place.contains(e.target) && altKey(e) !== 'b';
-  return { el, show, at, close, prepare, resize, key, holds, get open() { return open; }, get reader() { return reader; }, again() { if (reader?.flow) reader.again(); second?.dress(); leaf?.look?.(); }, dress() { second?.dress(); }, follow(u) { second?.follow(u); leaf?.follow?.(u); }, destroy() { leave(); el.remove(); o.root.style.marginInlineEnd = ''; } };
+  return { el, show, at, bring, close, prepare, resize, key, holds, get open() { return open; }, get reader() { return reader; }, again() { if (reader?.flow) reader.again(); second?.dress(); leaf?.look?.(); }, dress() { second?.dress(); }, follow(u) { second?.follow(u); leaf?.follow?.(u); }, destroy() { leave(); el.remove(); o.root.style.marginInlineEnd = ''; } };
 }

@@ -11,6 +11,7 @@ const PICTURE = /\.(png|jpe?g|gif|webp|avif|svg|bmp)$/i;
 const PDF = /\.pdf$/i;
 const CANVAS = /\.canvas$/i;
 const BASE = /\.base$/i;
+const DRAWN = /\.excalidraw$/i;
 const MAX_DEPTH = 4;
 const SIZE_RE = /^(\d+)(?:x(\d+))?$/i;
 const PDF_PLACE_RE = /^(?:page|height)=\d+(?:&\w+=[^&]*)*$/i;
@@ -331,14 +332,17 @@ const pictureOf = (path, size) => h('span', { class: 'md-embed', 'data-kind': 'i
 
 /* A picture in the daybook is asked for when its place comes on the page: years of days are drawn at once. */
 let near = null;
+/** The picture that is meant, or nothing. `Map #2.png` has its `#` in the name. */
+export const pictureIn = ({ targetPart, filePart }) => [targetPart, filePart].map(plain).find(x => PICTURE.test(x));
 /** What a day of the daybook shows of another file: a picture itself, anything else as a link. */
 export function inDay(target, alt, link) {
   const parsed = parseEmbedTarget(target, alt);
   if (/^[a-z]+:/i.test(parsed.targetPart) || !parsed.filePart) return h('span', null, parsed.alt || parsed.targetPart);
-  if (!PICTURE.test(parsed.filePart)) return link(parsed.targetPart, parsed.alt || parsed.targetPart.split('/').pop().replace(/#\^?/, ' › '));
+  const file = pictureIn(parsed);
+  if (!file) return link(parsed.targetPart, parsed.alt || parsed.targetPart.split('/').pop().replace(/#\^?/, ' › '));
   const el = h('span', { class: 'md-embed', 'data-kind': 'image' }, parsed.alt || parsed.filePart);
   el.come = () =>
-    ask('/api/notes/resolve', { target: plain(parsed.filePart).replace(/^(\.\.?\/)+/, '') }).then(
+    ask('/api/notes/resolve', { target: file.replace(/^(\.\.?\/)+/, '') }).then(
       x => PICTURE.test(x?.resolvedPath || '') && el.replaceChildren(makePicture(x.resolvedPath, parsed)),
       () => {},
     );
@@ -365,15 +369,39 @@ const plain = s => {
 
 /** The links of a note. [[Beds]] and Beds.md#Soil are one note, however the link is written; ./Beds.md is the one in the same folder, and can be another. */
 export function linksOf(links) {
-  const found = new Map(),
-    written = t => plain(t).split('#')[0].replace(/\.md$/i, '');
-  const learn = all => (all || []).forEach(l => found.set(written(l.target), l));
+  const found = new Map();
+  const learn = all => {
+    // The words as they are written come last, so that they count more than what a % in them could mean.
+    for (const read of [plain, t => t])
+      for (const l of all || []) {
+        if (l.subpath) found.set(bare(read(`${l.target}#${l.subpath}`)), l);
+        if (l.matchedBy !== 'whole') found.set(bare(read(l.target)), l);
+      }
+  };
   learn(links);
-  return { learn, find: t => found.get(written(t)) };
+  const find = target => {
+    for (const t of [target, plain(target)])
+      for (let left = t; ; left = left.slice(0, left.lastIndexOf('#'))) {
+        const l = found.get(bare(left)); // a `#` can be part of a name: the longest that is known is the note
+        if (l) return l;
+        if (!left.includes('#')) break;
+      }
+  };
+  return { learn, find };
+}
+const bare = t => t.replace(/\.md$/i, '').replace(/\s*#\s*/g, '#').trim();
+/** That place, as it stands behind the address of a note. */
+export const spotAt = place => (place ? '?at=' + encodeURIComponent(place) : '');
+/** What a link says after the name of the note at `path`: a heading or a ^block, or nothing. */
+export function placeAfter(target, path) {
+  // Signs that Windows does not take are not in the name of a note that came from Obsidian: [[What? #1]] is called What #1 here.
+  const name = t => bare(bare(t.replace(/^(?:\.{0,2}\/)+/, '')).replace(/[<>:"|?*]+/g, ' ').replace(/\s+/g, ' ')).normalize('NFC').toLowerCase(), whole = '/' + name(path);
+  for (let i = target.length; i > target.indexOf('#') && i > 0; i = target.lastIndexOf('#', i - 1)) if (whole.endsWith('/' + name(target.slice(0, i)))) return target.slice(i + 1);
+  return target.split('#').slice(1).join('#');
 }
 
 /** Render a block list read-only inside an embed container. */
-function renderReadOnlyMarkdown(src, { basePath, noteData, P, baseCtx, trail, skipLeadingTitle }) {
+export function renderReadOnlyMarkdown(src, { basePath, noteData, P, baseCtx, trail, skipLeadingTitle }) {
   const cleanSrc = src.replace(/\r\n/g, '\n');
   let blocks = blocksOf(cleanSrc).filter(b => b.kind !== 'front');
   if (skipLeadingTitle && blocks[0]?.kind === 'head') {
@@ -389,7 +417,7 @@ function renderReadOnlyMarkdown(src, { basePath, noteData, P, baseCtx, trail, sk
   const innerCtx = {
     ...baseCtx,
     links: linksByName(noteData?.content || cleanSrc),
-    base: text => writtenBase(text, basePath, innerCtx),
+    base: (text, how) => writtenBase(text, basePath, innerCtx, how),
     tick: () => {}, // read-only inside embeds: never rewrite the embedded note from here
     link: (target, shown) => {
       const l = known.find(target);
@@ -399,7 +427,7 @@ function renderReadOnlyMarkdown(src, { basePath, noteData, P, baseCtx, trail, sk
           'a',
           {
             class: 'wl',
-            href: toNote(resolvedPath) + (target.includes('#') ? '?at=' + encodeURIComponent(target.slice(target.indexOf('#') + 1)) : ''),
+            href: toNote(resolvedPath) + spotAt(placeAfter(target, resolvedPath)),
           },
           shown,
         );
@@ -422,11 +450,34 @@ function renderReadOnlyMarkdown(src, { basePath, noteData, P, baseCtx, trail, sk
   return onlyShown(blocks.map(b => draw({ ...b, start: 0, end: b.end - b.start }, cleanSrc.slice(b.start, b.end), innerCtx)));
 }
 
-/** A base written into a note itself, between two fences. */
-export function writtenBase(text, self, ctx) {
+/** What a drawing shows and leads to, by the links of its note or by asking. (drawing.js, drawing-page.js) */
+export function drawingWays(path, links) {
+  const known = linksOf(links);
+  return {
+    picture: p => makePicture(p),
+    find: target => known.find(target)?.resolvedPath || ask('/api/notes/resolve', { target, from: path }).then(x => x?.resolvedPath || null, () => null),
+    to: target => {
+      if (/^[a-z]+:/i.test(target)) return /^(https?|mailto):/i.test(target) ? { href: target, away: true } : null;
+      const found = target[0] === '#' ? path : known.find(target)?.resolvedPath;
+      return found ? { href: toNote(found) + spotAt(placeAfter(target, found)) } : null;
+    },
+  };
+}
+/** A drawing in a note, as wide as it was made or as you said. */
+async function drawingIn(text, path, { subpath, width, height }, links) {
+  const { drawing } = await import('./drawing.js'),
+    it = drawing(text, { ...drawingWays(path, links), part: subpath });
+  if (!it) return h('p', { class: 'md-embed-lost' }, 'This drawing could not be read.');
+  if (width) it.el.style.width = `min(100%, ${width}px)`;
+  if (width && height) it.el.style.aspectRatio = `${width} / ${height}`;
+  return it.el;
+}
+
+/** A base written into a note itself, between two fences; or, how: 'dataview', what the note asks in those words. */
+export function writtenBase(text, self, ctx, how = 'base') {
   const wrap = h('div', { class: 'md-embed', 'data-kind': 'shown' });
-  import('./base.js').then(m => {
-    const el = m.base(text, { self, ctx });
+  (how === 'base' ? import('./base.js') : import('./query.js')).then(m => {
+    const el = m[how](text, { self, ctx });
     wrap.append(el);
     wrap.again = el.again;
   });
@@ -460,7 +511,7 @@ function ofDay(parsed) {
 }
 
 /** Build the clean named `.md-embed` DOM element for any Obsidian embed target. */
-export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList, resolveLocal, baseCtx, trail = new Set() }) {
+export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList, resolveLocal, baseCtx, trail = new Set(), again = false }) {
   const parsed = parseEmbedTarget(rawTarget, explicitAlt);
   const web = s => /^(https?|mailto):/i.test(s);
   if (web(parsed.targetPart)) {
@@ -473,21 +524,20 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
   if (!parsed.filePart && parsed.subpath && currentPath) {
     resolvedPath = currentPath;
   } else {
-    const match =
-      (embedsList || []).find(
-        x =>
-          x.raw === '![[' + rawTarget + ']]' ||
-          x.target === parsed.filePart ||
-          x.target === parsed.targetPart,
-      ) ||
-      resolveLocal(parsed.filePart || parsed.targetPart) ||
-      null;
+    const all = embedsList || [],
+      match =
+        all.find(x => x.raw === '![[' + rawTarget + ']]') ||
+        all.find(x => x.matchedBy !== 'whole' && (x.target === parsed.filePart || x.target === parsed.targetPart)) ||
+        resolveLocal(parsed.targetPart) ||
+        null;
     resolvedPath = match?.resolvedPath || null;
+    if (match?.matchedBy === 'whole') Object.assign(parsed, { filePart: parsed.targetPart, subpath: '', heading: null, blockId: null });
     known = !!match;
   }
 
   if (known && !resolvedPath && dayAt(parsed.filePart)) return ofDay(parsed);
-  if (!resolvedPath) {
+  /* Its name. It may have been written a moment ago, or come later. now: whether that is asked at once. */
+  const missing = now => {
     const lost = h(
       'span',
       {
@@ -498,13 +548,17 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
       },
       parsed.alt || parsed.targetPart,
     );
-    // It may have been written a moment ago, or come later.
-    return parsed.filePart ? awaits(lost, plain(parsed.filePart), currentPath, x => renderEmbed(rawTarget, explicitAlt, { P, currentPath, resolveLocal: () => x, baseCtx, trail })) : lost;
-  }
+    const found = x => renderEmbed(rawTarget, explicitAlt, { P, currentPath, resolveLocal: () => x, baseCtx, trail, again: true });
+    return parsed.filePart ? awaits(lost, plain(parsed.targetPart), currentPath, found, now) : lost;
+  };
+  if (!resolvedPath) return missing(true);
 
   // Image embed
   if (PICTURE.test(resolvedPath)) {
-    return pictureOf(resolvedPath, parsed);
+    const el = pictureOf(resolvedPath, parsed);
+    // Just after it was taken away it can still be said to be there: that is believed once. One that is there and cannot be drawn stays as it is.
+    el.firstChild.addEventListener('error', e => !e.target.src && el.replaceWith(missing(!again)), { once: true });
+    return el;
   }
 
   // PDF embed (reuses existing lazy pdf.js viewer)
@@ -565,6 +619,7 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
         body.remove();
         return;
       }
+      if (targetNote.frontMatter?.['excalidraw-plugin']) return void drawn(targetNote.content, targetNote.outgoingLinks);
       let slice = targetNote.content;
       if (parsed.heading) {
         slice = extractHeadingSlice(targetNote.content, parsed.heading);
@@ -591,6 +646,13 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
         }
       } else body.remove();
     };
+    const drawn = (text, links) =>
+      drawingIn(text, resolvedPath, parsed, links).then(el => {
+        if (text !== shown) return;
+        wrap.dataset.kind = 'shown';
+        if (!parsed.alt) wrap.firstChild.textContent = called(resolvedPath);
+        body.replaceChildren(el);
+      });
     let asked = null; // an older answer may come after a newer one
     wrap.again = () => {
       const now = (asked = fetchEmbeddedNote(resolvedPath));
@@ -604,8 +666,8 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
   const named = body => h('div', { class: 'md-embed', 'data-kind': 'shown' }, h('a', { class: 'md-embed-from wl', href: toNote(resolvedPath) }, parsed.alt || called(resolvedPath)), body);
   if (SOUND.test(resolvedPath) || FILM.test(resolvedPath)) return named(player(rawUrl(resolvedPath), resolvedPath, P?.stop));
 
-  // A list of values, and a canvas. Both are read again when their file changes.
-  if (VALUES.test(resolvedPath) || CANVAS.test(resolvedPath)) {
+  // A list of values, a canvas, and a drawing in a file of its own. They are read again when their file changes.
+  if (VALUES.test(resolvedPath) || CANVAS.test(resolvedPath) || DRAWN.test(resolvedPath)) {
     const body = h('div', { class: 'md-embed-body' }),
       wrap = named(body),
       put = el => body.replaceChildren(el || h('p', { class: 'md-embed-lost' }, 'This file could not be read.'));
@@ -616,7 +678,7 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
         const got = await fetch(rawUrl(resolvedPath));
         if (!got.ok) throw new Error();
         const text = await got.text(),
-          el = VALUES.test(resolvedPath) ? tableOf(text, stem(resolvedPath)) : (await import('./canvas-still.js')).canvasStill(P, resolvedPath, text, path => makePicture(path));
+          el = VALUES.test(resolvedPath) ? tableOf(text, stem(resolvedPath)) : DRAWN.test(resolvedPath) ? await drawingIn(text, resolvedPath, parsed) : (await import('./canvas-still.js')).canvasStill(P, resolvedPath, text, path => makePicture(path));
         if (mine === turn) put(el);
       } catch {
         if (mine === turn) put(null);

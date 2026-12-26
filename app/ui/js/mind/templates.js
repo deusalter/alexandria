@@ -1,5 +1,6 @@
 /* Your templates, from the pages that use them: the names that lie under an empty page, and "Use as a template".
    The list of them and their own writing page are mind/template-page.js. */
+import { enc } from '../address.js';
 import { api } from '../archive.js';
 import { h } from '../dom.js';
 import { toast } from '../pieces.js';
@@ -7,7 +8,7 @@ import { go, redraw } from '../router.js';
 import { store } from '../store.js';
 
 export const TEMPLATES = '#human-memory/templates';
-export const toTemplate = id => `${TEMPLATES}/${id.split('/').map(encodeURIComponent).join('/')}`;
+export const toTemplate = id => `${TEMPLATES}/${enc(id)}`;
 export const KINDS = [['note', 'Notes', 'Every note'], ['day', 'Days', 'Every day'], ['book', 'Books', null], ['chapter', 'Chapters', 'Every chapter']];
 const USED = 'templates.used'; // id → when you last used it
 const file = id => '/api/templates/file?id=' + encodeURIComponent(id);

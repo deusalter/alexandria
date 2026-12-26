@@ -76,7 +76,7 @@ async function seedArchive(archiveDir) {
     JSON.stringify({
       id: 't-private-1',
       title: 'Private Chapter',
-      blocks: [{ id: 't-private-1:1', n: 1, text: 'SECRET-ROUTE-CANARY-8822' }],
+      blocks: [{ id: 't-private-1:1', n: 1, text: 'SECRET-ROUTE-CANARY-8822 stands beside SECRET-CLAIM-9944' }],
     }),
     'utf8'
   );
@@ -187,7 +187,7 @@ async function main() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           agent: 'claude',
-          claim: 'You compare dawn openings across books before drafting.',
+          claim: 'The dawn openings differ from book to book.',
           about: 'you',
           sure: 0.78,
           evidence: [{ ref: 't-sea-log-1:1', quote: 'harbor mist rose at dawn', for: true }],
@@ -341,8 +341,8 @@ async function main() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           agent: 'codex',
-          claim: 'You study SECRET-CLAIM-9944 inside the private book.',
-          evidence: [{ ref: 't-private-1:1', workId: 'w-private', quote: 'SECRET-ROUTE-CANARY-8822', for: true }],
+          claim: 'SECRET-CLAIM-9944 stands beside it.',
+          evidence: [{ ref: 't-private-1:1', workId: 'w-private', quote: 'SECRET-ROUTE-CANARY-8822 stands beside', for: true }],
         }),
       });
       await fetch(`${base}/api/agent-memory`, {
@@ -350,7 +350,7 @@ async function main() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           agent: 'codex',
-          claim: 'You keep brief morning notes before long drafts.',
+          claim: 'The harbor mist rose at dawn.',
           evidence: [{ ref: 't-sea-log-1:1', quote: 'harbor mist rose at dawn', for: true }],
         }),
       });
@@ -371,9 +371,15 @@ async function main() {
         onDelta(JSON.stringify({
           claims: [
             {
-              claim: 'You return to dawn water scenes when framing new openings.',
-              about: 'you',
+              claim: 'The openings return to dawn water scenes.',
+              about: 'work',
               sure: 0.72,
+              evidence: [{ ref: 'a-001', quote: 'dawn water scenes whenever drafting', for: true }],
+            },
+            {
+              claim: 'You are at your best before dawn.',
+              about: 'you',
+              sure: 0.9,
               evidence: [{ ref: 'a-001', quote: 'dawn water scenes whenever drafting', for: true }],
             },
             {
@@ -402,21 +408,21 @@ async function main() {
         const events = parseSseEvents(await resp.text());
         assert.ok(events.some((e) => e.event === 'reading' && typeof e.data.title === 'string'));
         const claimEvents = events.filter((e) => e.event === 'claim');
-        assert.equal(claimEvents.length, 1, 'Only grounded claim with real ref and real quote should be kept');
+        assert.equal(claimEvents.length, 1, 'Only the claim about the work, with real ref and real quote, should be kept');
         assert.equal(claimEvents[0].data.item.agent, 'codex');
         assert.equal(claimEvents[0].data.item.evidence[0].yours, true, 'Streamed Read me claim must carry yours flag');
         assert.ok(events.some((e) => e.event === 'done' && e.data.added === 1));
         assert.ok(!capturedPrompt.includes('SECRET-ROUTE-CANARY-8822'));
         assert.ok(capturedPrompt.includes('lit at dusk. Nobody waits') && !capturedPrompt.includes('SELF-NOTE'), 'Your draft goes without your notes to yourself');
         assert.ok(!capturedPrompt.includes('SECRET-CLAIM-9944'), 'Excluded prior memory claim must not enter Read me prompt');
-        assert.ok(capturedPrompt.includes('You keep brief morning notes before long drafts.'));
+        assert.ok(capturedPrompt.includes('The harbor mist rose at dawn.'));
 
         // Outbound ledger must include the visible prior claim sent and omit the excluded one.
         const outJson = await (await fetch(`${base}/api/privacy/outbound`)).json();
         const readMeRec = outJson.records.find((r) => r.purpose === 'agent-memory:read');
         assert.ok(readMeRec, 'Expected agent-memory:read outbound record');
         assert.ok(
-          readMeRec.items.some((it) => it.text.includes('You keep brief morning notes')),
+          readMeRec.items.some((it) => it.text.includes('The harbor mist rose at dawn.')),
           'Visible prior claim sent to Read me must be logged in outbound ledger'
         );
         assert.ok(

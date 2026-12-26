@@ -1,7 +1,8 @@
 /* Settings, Agents: what one may be asked while you write, what they may read, and what was sent to them. */
-import { A, agentName, api, chapterOf, date, known as knownOf } from '../archive.js';
+import { A, agentName, api, date, isChapter, known as knownOf } from '../archive.js';
 import { on, pressing } from '../bus.js';
 import { h } from '../dom.js';
+import { calledOf } from '../mind/dates.js';
 import { forget } from '../mind/folders.js';
 import { choice, markChoice, pick, roam, toast, unread } from '../pieces.js';
 import { hrefFor } from '../router.js';
@@ -17,7 +18,8 @@ const FOLDER = 'note-folder:', NOTE = 'note:';
 const SCOPES = { 'all:memory': 'All your days and notes', 'all:notes': 'All your notes', 'all:linked-notes': 'All your folders', 'all:manuscripts': 'All your manuscripts' };
 const isFolder = ref => ref.startsWith(FOLDER), isFiled = ref => isFolder(ref) || ref.startsWith(NOTE);
 const pathOf = ref => (isFolder(ref) ? ref.slice(FOLDER.length) : ref.slice(NOTE.length));
-const low = ref => (isFiled(ref) ? ref.toLowerCase() : ref);
+const small = text => text.normalize('NFC').toLowerCase(), low = ref => (isFiled(ref) ? small(ref) : ref); // é can be one sign or two
+const lowOpen = /mac/i.test(navigator.platform) ? low : ref => (isFiled(ref) && /win/i.test(navigator.platform) ? ref.toLowerCase() : ref); // elsewhere a permission is about the one it names
 const draftOf = ref => /^(ms-[^/]+)\/./i.exec(ref)?.[1]; // the manuscript that a chapter is of
 const last = path => path.split('/').pop();
 const above = path => path.split('/').slice(0, -1).join(' / ');
@@ -38,10 +40,10 @@ function over(ref) {
 }
 /** The rules, asked the way the server asks them: the nearest one counts, and private counts first. */
 function reader(rules) {
-  const shut = new Set(rules.items.map(x => low(x.ref))), open = new Set(rules.allow.map(x => low(x.ref)));
-  const first = refs => { for (const ref of refs) { if (shut.has(low(ref))) return false; if (open.has(low(ref))) return true; } return true; };
+  const shut = new Set(rules.items.map(x => low(x.ref))), open = new Set(rules.allow.map(x => lowOpen(x.ref)));
+  const first = refs => { for (const ref of refs) { if (shut.has(low(ref))) return false; if (open.has(lowOpen(ref))) return true; } return true; };
   const alike = new Set(Object.keys(rules.alike || {}).map(low)); // private because of a page they may be a copy of
-  const own = ref => shut.has(low(ref)) || open.has(low(ref));
+  const own = ref => shut.has(low(ref)) || open.has(lowOpen(ref));
   return { may: ref => (!own(ref) && alike.has(low(ref)) ? false : first([ref, ...over(ref)])), mayAbove: ref => first(over(ref)) };
 }
 /** Opens one thing to agents, also where something over it is private. */
@@ -54,7 +56,7 @@ function named(ref, label, vaults) {
   if (isFiled(ref)) {
     const path = pathOf(ref);
     if (path === '.') return { ref, name: 'All your folders', under: '' };
-    return { ref, name: isFolder(ref) ? last(path) : last(path).replace(/\.md$/i, ''), under: (isFolder(ref) ? 'Folder' : 'Note') + (above(path) ? ' in ' + above(path) : '') + (isFolder(ref) && vaults.has(path.toLowerCase()) ? (above(path) ? ',' : '') + ' from Obsidian' : '') };
+    return { ref, name: isFolder(ref) ? last(path) : last(path).replace(/\.md$/i, ''), under: (isFolder(ref) ? 'Folder' : 'Note') + (above(path) ? ' in ' + above(path) : '') + (isFolder(ref) && vaults.has(small(path)) ? (above(path) ? ',' : '') + ' from Obsidian' : '') };
   }
   const x = A.get(ref), kind = A.typeOf(ref), draft = A.get(draftOf(ref));
   if (/^[at]-/.test(ref)) {
@@ -64,7 +66,7 @@ function named(ref, label, vaults) {
   if (draftOf(ref)) return { ref, name: label || x?.title || 'Chapter ' + Number.parseInt(last(ref), 10), under: 'Chapter' + (draft?.title ? ' in ' + draft.title : '') };
   if (kind === 'work') return { ref, name: x.title, under: 'Book' + (x.author ? ' by ' + x.author : '') };
   if (kind === 'manuscript') return { ref, name: x.title, under: 'Manuscript' };
-  if (kind === 'memory') return { ref, name: x.title || date(x.date), under: ['Day', x.title && x.title !== date(x.date) ? date(x.date) : ''].filter(Boolean).join(', ') };
+  if (kind === 'memory') return { ref, name: calledOf(x) || date(x.date), under: ['Day', calledOf(x) ? date(x.date) : ''].filter(Boolean).join(', '), also: x.title };
   return { ref, name: x?.title || label || called({ ref }).title, under: '' };
 }
 const LIMIT = 12, MORE = 200; // how many stand there at first, and how many come with a press when there are too many for one
@@ -87,12 +89,16 @@ export function mayRead(host, changed = () => {}) {
   }).catch(e => { files = null; toast(e.message); return []; }));
 
   let line = Promise.resolve(); // one after the other, in the order you chose them
-  const set = (x, may) => { turned.add(low(x.ref)); return (line = line.then(() => put(x, may)).catch(e => toast(e.message, 6000)).then(take).catch(e => toast(e.message, 6000)).then(draw).then(changed)); };
+  const wanted = new Map(); // what you chose and is still being kept: a list drawn meanwhile says that, not what was
+  const set = (x, may) => {
+    const ref = low(x.ref), mine = { may }; turned.add(ref); wanted.set(ref, mine);
+    return (line = line.then(() => put(x, may)).catch(e => toast(e.message, 6000)).then(take).catch(e => toast(e.message, 6000)).then(() => { if (wanted.get(ref) === mine) wanted.delete(ref); }).then(draw).then(changed));
+  };
   async function put({ ref, name }, may) {
     const send = (method, body) => api(method, '/api/privacy/exclusions' + (method === 'DELETE' ? '?' + new URLSearchParams(body) : ''), method === 'DELETE' ? null : body);
     if (isFolder(ref)) {
       // A folder made private closes all that is in it. One that is opened leaves a private one in it private.
-      const inside = may ? [] : rules.allow.filter(x => isFiled(x.ref) && low(x.ref) !== low(ref) && (ref === FOLDER + '.' || pathOf(x.ref).toLowerCase().startsWith(pathOf(ref).toLowerCase() + '/'))).map(x => x.ref);
+      const inside = may ? [] : rules.allow.filter(x => isFiled(x.ref) && low(x.ref) !== low(ref) && (ref === FOLDER + '.' || small(pathOf(x.ref)).startsWith(small(pathOf(ref)) + '/'))).map(x => x.ref);
       const folder = r => (r === FOLDER + '.' ? '' : pathOf(r));
       await api('PUT', '/api/notes/privacy', { folders: [ref, ...inside.filter(isFolder)].map(r => ({ folder: folder(r), allowAgents: may })) });
       for (const r of inside.filter(x => !isFolder(x))) await send('DELETE', { ref: r, allow: '1' });
@@ -114,15 +120,15 @@ export function mayRead(host, changed = () => {}) {
   let turn = 0;
   async function draw() {
     if (!rules) return;
-    const mine = ++turn, words = find.value.toLowerCase().split(/\s+/).filter(Boolean);
+    const mine = ++turn, words = small(find.value).split(/\s+/).filter(Boolean);
     const said = new Map([...Object.keys(rules.alike || {}).map(ref => ({ ref, label: '' })), ...rules.items, ...rules.allow].map(x => [low(x.ref), x]));
     let refs;
     if (words.length) {
-      const fits = x => { const t = (x.name + ' ' + x.under).toLowerCase(); return words.every(w => t.includes(w)); };
+      const fits = x => { const t = small([x.name, x.under, x.also].join(' ')); return words.every(w => t.includes(w)); };
       refs = [...A.works.map(w => w.id), ...A.manuscripts.map(m => m.id), ...await filed(), ...A.memories.map(m => m.id)];
       if (mine !== turn) return;
       refs = refs.map(ref => named(ref, '', vaults)).filter(fits);
-      const starts = x => !x.name.toLowerCase().startsWith(words[0]);
+      const starts = x => !small(x.name).startsWith(words[0]);
       refs.sort((x, y) => starts(x) - starts(y));
     } else {
       // What stands in a private folder is private with it, and is not said again.
@@ -136,13 +142,13 @@ export function mayRead(host, changed = () => {}) {
     // A row that takes the keyboard itself: no key changes anything there, arrows scroll, and Tab goes on to its choice.
     const onto = (r, itself, how) => { const to = itself ? r : r?.querySelector('[aria-checked=true]'); if (itself && r) r.tabIndex = -1; to?.focus(how); };
     const which = words.length ? 'found' : 'all', some = refs.slice(0, upTo[which]), left = refs.length - some.length;
-    list.replaceChildren(...some.map(x => row(x, is.may(x.ref))), ...(words.length && !refs.length ? [h('p', { class: 'see-none' }, 'Nothing found')] : []),
+    list.replaceChildren(...some.map(x => row(x, wanted.get(low(x.ref))?.may ?? is.may(x.ref))), ...(words.length && !refs.length ? [h('p', { class: 'see-none' }, 'Nothing found')] : []),
       ...(left ? [word(left > MORE ? `${MORE} more of ${refs.length.toLocaleString()}` : `All ${refs.length.toLocaleString()}`, async () => { upTo[which] += MORE; await draw(); onto(list.querySelectorAll('.see-row')[some.length], true); })] : [])); // the keyboard goes on with the first that came
     if (held) onto([...list.querySelectorAll('.see-row')].find(r => r.dataset.ref === held[0]), held[1], { preventScroll: true });
   }
   const known = new Map(); // a name as it is written, by its name in small letters
   Promise.all([take(), api('GET', '/api/notes/import/obsidian/reports').then(({ reports }) => {
-    for (const r of reports) for (const f of [...(r.privacy?.excludedFolders || []), ...(r.privacy?.allowedFolders || [])]) vaults.add(f.toLowerCase());
+    for (const r of reports) for (const f of [...(r.privacy?.excludedFolders || []), ...(r.privacy?.allowedFolders || [])]) vaults.add(small(f));
   }).catch(() => {})]).then(draw).catch(e => list.replaceChildren(h('p', { class: 'see-none' }, e.message)));
   // Closed or opened in another window, by the other computer or in Notes: it says so here, after what you chose here meanwhile.
   return on('elsewhere', ({ changes, own }) => {
@@ -159,6 +165,7 @@ export function writing(host) {
       h('button', { type: 'button', role: 'radio', 'data-id': may ? 'yes' : 'no', 'aria-checked': String(now.allowed === may), tabindex: (now.allowed ?? false) === may ? 0 : -1, onclick: () => { if (wanted !== may) set(may ? { allowed: may, agent: now.agent } : { allowed: may }); } }, label)));
     roam(answer, () => {});
     const days = [...new Set([...A_DAY, now.ceiling])].sort((a, b) => a - b).map(n => [n, `${n} a day`]);
+    host.dataset.asks = now.agent;
     host.replaceChildren(h('div', { class: 'see-writing' }, h('p', null, (now.allowed ? says : asks)(now.agent)), answer),
       ...(now.allowed ? [h('div', { class: 'see-day' }, pick('While you write', days, now.ceiling, n => set({ ceiling: n })), h('span', { class: 'set-soft' }, `${now.usedToday} today`), now.trouble ? h('span', { class: 'set-soft' }, now.trouble) : null)] : []));
     if (held) host.querySelector(held)?.focus({ preventScroll: true });
@@ -186,6 +193,7 @@ export function discoveries(host) {
     const answer = h('div', { class: 'choice', role: 'radiogroup', 'aria-label': 'Discoveries' }, MODES.map(([id, label]) =>
       h('button', { type: 'button', role: 'radio', 'data-id': id, 'aria-checked': String(mode === id), tabindex: mode === id ? 0 : -1, onclick: () => { if (mode !== id || s.mode !== id) set(id); } }, label)));
     roam(answer, () => {});
+    host.dataset.asks = s.agent;
     host.replaceChildren(h('div', { class: 'see-finding' }, h('p', null, s.asks ? looks.question(s) : looks.statement(s)), answer));
     if (held) host.querySelector(`[data-id=${held}]`)?.focus({ preventScroll: true });
   };
@@ -201,15 +209,17 @@ export function discoveries(host) {
 const clock = at => { const d = new Date(at); return isNaN(d) ? '' : `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 const dayOf = r => { const d = new Date(r.at); return isNaN(d) ? r.date : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const SORTS = [[/^[tp]-/, 'A passage'], [/^a-/, 'Your note'], [/^h-/, 'A day'], [/^ms-/, 'A manuscript'], [/^w-/, 'A book'], [/^s-/, 'What was said before']];
+/** The chapter that something sent is, or is in: also for a footnote, and for a chapter sent whole. */
+const within = ref => { const id = String(ref || '').split(/[:#]/)[0]; return isChapter(id) ? id : null; };
 /** What something that was sent is called, and the book it is in. Our own numbers for it say nothing to you. */
 function called(x) {
-  const ref = x.ref || '', it = A.get(ref), text = A.get(ref.split(/[:#]/)[0]) || (x.title && x.title !== ref ? null : knownOf(chapterOf(ref))), book = (A.get(x.workId) || A.get(it?.workId) || A.get(text?.workId) || {}).title || '';
+  const ref = x.ref || '', it = A.get(ref), text = A.get(ref.split(/[:#]/)[0]) || (x.title && x.title !== ref ? null : knownOf(within(ref))), book = (A.get(x.workId) || A.get(it?.workId) || A.get(text?.workId) || {}).title || '';
   const sort = SORTS.find(([is]) => is.test(ref))?.[1] || '', by = x.kind === 'conversation-turn' && /^(\w[\w-]*) \(turn-/.exec(x.title || '')?.[1];
   const title = /^a-/.test(ref) ? sort + (book ? ' in ' + book : '')
     : x.kind === 'archive-context' ? 'From your archive' : /-question$/.test(x.kind || '') ? 'Your question'
     : x.kind === 'anchor' && book ? [book, text?.title].filter(Boolean).join(' · ')
     : by ? (/^(reader|you)$/i.test(by) ? 'You' : agentName(agentOf(by)))
-    : x.title && x.title !== ref ? x.title : it?.title || [book, text?.title, text && /:\d+$/.test(ref) ? '¶' + ref.split(':')[1] : ''].filter(Boolean).join(' · ') || sort || ref;
+    : x.title && x.title !== ref ? x.title : (it !== text && it?.title) || [book, text?.title, text && /:\d+$/.test(ref) ? '¶' + ref.split(':')[1] : ''].filter(Boolean).join(' · ') || sort || ref;
   return { title, book };
 }
 /** What was kept back: the book you closed, or what was in the way of a rule. */
@@ -298,9 +308,9 @@ export function sent(host) {
     return h('div', { class: 'see-entry' }, say, body);
   }
   const passages = items => together(items.flatMap(x => (isIts(x) ? yoursIn(x) : [x])), called).map(({ name, items: its }) => {
-    const href = its[0].ref && hrefFor(its[0].ref), of = h(href ? 'a' : 'span', { class: 'see-of', href }, name);
+    const href = its[0].ref && hrefFor(within(its[0].ref) ? its[0].ref.replace('#', ':') : its[0].ref), of = h(href ? 'a' : 'span', { class: 'see-of', href }, name);
     // The chapter may still be on its way.
-    const chapter = chapterOf(its[0].ref), off = chapter && !A.get(chapter) && on('archive:named', ({ id }) => { if (id === chapter) { of.textContent = together(its, called)[0].name; off(); } });
+    const chapter = within(its[0].ref), off = chapter && !A.get(chapter) && on('archive:named', ({ id }) => { if (id === chapter) { of.textContent = together(its, called)[0].name; off(); } });
     return h('div', { class: 'see-passage' }, of, its.map(x => h('p', null, x.text || x.excerpt || '')));
   });
   going = load();

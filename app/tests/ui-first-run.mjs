@@ -1,36 +1,18 @@
 #!/usr/bin/env node
-// An empty archive: the Library offers the guide, ten classics in outline, and your own books and writing beside them.
-import { authenticateContext, startRealServer, launchBrowser, createRunner, waitForCondition } from './ui-harness.mjs';
+// An empty archive: the Library offers the guide, ten classics in outline, and your own books and writing beside them. How they look in
+// every theme: -looks; all ten at once, while you close the window or begin again: -adding; stopped: -stopping.
+import { authenticateContext, startRealServer, waitForCondition } from './ui-harness.mjs';
+import { act, firstRunSuite, ok, ten } from './helpers/first-run.mjs';
 
-const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
-const srv = await startRealServer(), browser = await launchBrowser(), pageErrors = [];
-const open = async (theme, size, hash = '') => {
-  const page = await browser.newPage({ viewport: { width: size[0], height: size[1] } }); await authenticateContext(page.context(), srv);
-  page.setDefaultTimeout(8000); page.on('pageerror', (e) => pageErrors.push(`${theme}: ${e.message}`));
-  await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=day&nohint${hash}`, { waitUntil: 'load' });
-  return page;
-};
-const ten = async (page) => { await page.waitForSelector('.shelf [role=option][aria-selected=true]'); return page.locator('.shelf [role=option]'); };
-const act = (page) => page.locator('.lib-act');
-
-try {
-  for (const [theme, size] of [['mordant', [1280, 800]], ['proof', [1280, 800]], ['tacet', [1920, 1080]]]) await runner.check(`the guide and ten books in outline, all in sight, in ${theme} at ${size.join('×')}`, async () => {
-    const page = await open(theme, size), books = await ten(page); ok(await books.count() === 11, `${await books.count()} books`); ok(/^The Guide/.test(await page.locator('.lib-title').innerText()) && await act(page).innerText() === 'Read', 'the guide does not come first');
-    const bad = await page.evaluate(() => { const S = document.querySelector('.shelf').getBoundingClientRect(), out = [];
-      for (const b of document.querySelectorAll('.shelf [role=option]')) { const r = b.getBoundingClientRect(); if (r.top < S.top - 1 || r.bottom > S.bottom + 1 || r.right > innerWidth) out.push(b.textContent); if (b.scrollWidth > b.clientWidth + 2 && !b.querySelector('.m-spine')) out.push('cut: ' + b.textContent); }
-      for (const b of document.querySelectorAll('.lib-hand button, .lib-hand a')) if (b.getBoundingClientRect().bottom > innerHeight) out.push('out of sight: ' + b.textContent);
-      return out; });
-    ok(!bad.length, bad.join('; ')); ok(await page.locator('.primary').count() === 1 && await page.locator('.primary').innerText() === 'Add your own', 'one thing stands out: your own books'); await page.close();
-  });
-
+await firstRunSuite(async ({ check, srv, browser, pageErrors, open }) => {
   let words = '';
-  await runner.check('with no book yet, every look is still shown with words set in it', async () => {
+  await check('with no book yet, every look is still shown with words set in it', async () => {
     const page = await open('glossa', [1280, 800], '#settings'); await page.waitForSelector('.look[aria-checked=true] .look-words'); words = (await page.locator('.look[aria-checked=true] .look-words > span').allTextContents()).join('\n');
     ok(await page.locator('.look').count() === await page.locator('.look .look-words').count(), 'some have none');
     ok(await page.evaluate(() => { const b = document.querySelector('.look[aria-checked=true]'), w = b.querySelector('.look-words'), r = w.getBoundingClientRect(), R = b.getBoundingClientRect(); return r.height > 60 && r.bottom < R.bottom && w.scrollWidth <= w.clientWidth; }), 'they are cut'); await page.close();
   });
   const page = await open('mordant', [1280, 800]); await ten(page);
-  await runner.check('the arrows choose and Enter adds; the book is then there to be read, and the others stay', async () => {
+  await check('the arrows choose and Enter adds; the book is then there to be read, and the others stay', async () => {
     await page.locator('.shelf').focus(); await page.keyboard.press('ArrowLeft'); // from the guide round to the last
     const title = await page.locator('.lib-title').innerText(); ok(title === 'Heart of Darkness', title);
     await page.keyboard.press('Enter'); await waitForCondition(async () => await act(page).innerText() === 'Read', 'it was not added');
@@ -38,26 +20,28 @@ try {
     ok(await page.locator('.lib-title').innerText() === title, 'another book is chosen');
     ok(await page.locator('.lib-do .lib-import').innerText() === 'Add books' && await page.locator('.lib-hand .lib-own').count() === 0 && await page.locator('.primary').count() === 1, 'not where they stand in the Library');
   });
-  await runner.check('Read opens it, and Back returns to the ten', async () => {
+  await check('Read opens it, and Back returns to the ten', async () => {
     await act(page).click(); await page.waitForSelector('.page.reader .blk'); await waitForCondition(() => page.evaluate(() => /^#reader\/t-heart/.test(location.hash)), 'another page is open'); // the Reader names the chapter once the page has settled
     await page.keyboard.press('Alt+ArrowLeft'); await ten(page); ok(await page.locator('.m-book.offered').count() === 10, 'not the ten');
   });
-  await runner.check('Library is now your own shelf, and Search finds the ten again', async () => {
+  await check('Library is now your own shelf, and Search finds the ten again', async () => {
     await page.keyboard.press('1'); await waitForCondition(async () => await page.locator('.shelf [role=option]').count() === 1, 'not one book');
-    await page.keyboard.press('/'); await page.keyboard.type('ten classics'); await page.keyboard.press('Enter'); await page.waitForFunction(() => location.hash === '#library/classics'); await ten(page);
+    const came = page.waitForResponse('**/api/starters'); await page.keyboard.press('/'); await page.keyboard.type('ten classics'); await came; await page.waitForSelector('#hits[aria-busy=false]');
+    if (!/^Ten classics/.test((await page.locator('#hits .fi-hit').first().innerText()).trim())) throw new Error('one of the ten stands before their page: ' + await page.locator('#hits .fi-hit').first().innerText()); // also when Search knows the ten by now
+    await page.keyboard.press('Enter'); await page.waitForFunction(() => /^#library\/classics(\?|$)/.test(location.hash)); await ten(page);
   });
-  await runner.check('Add the rest goes on when you leave, and adds each once', async () => {
+  await check('Add the rest goes on when you leave, and adds each once', async () => {
     await page.getByRole('button', { name: 'Add the rest' }).click(); await page.keyboard.press('5'); await page.waitForSelector('.page.discovery, [data-place=discovery], #main');
     const have = async () => (await (await fetch(srv.baseUrl + '/api/starters', { headers: srv.headers })).json()).books.filter((b) => b.workId).length;
     await waitForCondition(async () => await have() === 10, 'not all ten were added', 60000);
     await page.keyboard.press('1'); await waitForCondition(async () => await page.locator('.shelf [role=option]').count() === 10, 'they are not on the shelf', 30000);
   });
-  await runner.check('those words are the book\'s own', async () => {
+  await check('those words are the book\'s own', async () => {
     const get = async (at) => (await fetch(srv.baseUrl + at, { headers: srv.headers })).json(), { workId } = (await get('/api/starters')).books.find((b) => b.title === 'The Divine Comedy');
     const its = (await get(`/api/works/${workId}/texts?include=blocks`)).texts.flatMap((t) => (t.blocks || []).map((b) => b.text)).join('\n').split('\n').map((l) => l.trim()).filter(Boolean), at = its.indexOf(words.split('\n')[0]);
     ok(words && at >= 0 && its.slice(at, at + 6).join('\n') === words, at < 0 ? 'the first line is not in the book' : its.slice(at, at + 6).join(' / '));
   });
-  await Promise.all(['habitus', 'glossa', 'proof'].map((theme) => runner.check(`one you add is drawn as yours where it stands, and the arrows go every way, in ${theme}`, async () => {
+  await Promise.all(['habitus', 'glossa', 'proof'].map((theme) => check(`one you add is drawn as yours where it stands, and the arrows go every way, in ${theme}`, async () => {
     const one = await startRealServer(), other = await browser.newPage({ viewport: { width: 1280, height: 800 } }); let last = '';
     try {
       await authenticateContext(other.context(), one); await other.route('**/api/starters', async (r) => { try { const { books, guide } = await (await r.fetch()).json(); last = books[5].title; await r.fulfill({ json: { books: books.slice(0, 6), guide } }); } catch (e) { if (!other.isClosed()) throw e; } }); // two rows are enough here
@@ -71,18 +55,18 @@ try {
       await waitForCondition(async () => await act(other).innerText() === 'Read' && !await other.getByRole('button', { name: 'Add the rest' }).isVisible(), 'they are there, and it still offers to add them', 30000);
     } finally { await other.close(); await one.stop(); }
   })));
-  await runner.check('an empty Reader sends you to them', async () => {
+  await check('an empty Reader has them too', async () => {
     const one = await startRealServer(), other = await browser.newPage();
-    try { await authenticateContext(other.context(), one); await other.goto(`${one.baseUrl}/ui/index.html?theme=mordant&nohint#reader`); await other.getByRole('button', { name: 'Choose a book' }).click(); await ten(other); } finally { await other.close(); await one.stop(); }
+    try { await authenticateContext(other.context(), one); await other.goto(`${one.baseUrl}/ui/index.html?theme=mordant&nohint#reader`); await other.waitForSelector('.first-row'); ok(await other.locator('.first-row').count() === 11, 'not all of them'); } finally { await other.close(); await one.stop(); }
   });
-  await runner.check('a book that cannot be added says so and can be tried again', async () => {
+  await check('a book that cannot be added says so and can be tried again', async () => {
     const other = await browser.newPage(); await authenticateContext(other.context(), srv); let refuse = true;
     await other.route('**/api/starters', (r) => r.fulfill({ json: { books: [{ name: 'phaedrus', title: 'Phaedrus', short: 'Phaedrus', author: 'Plato', authorSort: 'Plato', yearLabel: 'c. 370 BC', heightMm: 196, spineMm: 12, spineColor: '#D0AE45', workId: null }] } }));
     await other.route('**/api/starters/phaedrus', (r) => (refuse ? r.fulfill({ status: 507, json: { error: 'There is no room left on this disk.' } }) : r.continue()));
     await other.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#library/classics`); await ten(other); await act(other).click();
     await waitForCondition(async () => /no room left/.test(await other.locator('#toast').innerText()), 'it does not say why'); ok(await act(other).innerText() === 'Add' && await act(other).isEnabled(), 'it cannot be tried again'); await other.close();
   });
-  await runner.check('the guide opens from the first shelf, and the ten are still offered after it', async () => {
+  await check('the guide opens from the first shelf, and the ten are still offered after it', async () => {
     const one = await startRealServer(), other = await browser.newPage({ viewport: { width: 1280, height: 800 } }); other.on('pageerror', (e) => pageErrors.push(e.message));
     try {
       await authenticateContext(other.context(), one); await other.goto(`${one.baseUrl}/ui/index.html?theme=mordant&nohint#library`); await ten(other); await act(other).click(); await other.waitForSelector('.page.reader .blk'); ok(await other.evaluate(() => /^#reader\/t-the-guide/.test(location.hash)), await other.evaluate(() => location.hash));
@@ -90,6 +74,9 @@ try {
       await other.keyboard.press('/'); await other.keyboard.type('the guide'); await other.keyboard.press('Enter'); await other.waitForSelector('.page.reader .blk'); ok(await other.evaluate(() => /^#reader\/t-the-guide/.test(location.hash)), 'Search does not open it');
     } finally { await other.close(); await one.stop(); }
   });
-  await runner.check('no page errors', () => ok(!pageErrors.length, pageErrors.join('; ')));
-} finally { await browser.close(); await srv.stop(); }
-process.exit(runner.finish() ? 1 : 0);
+  await check('while the list of the ten is on its way there is no button without words', async () => {
+    const page = await browser.newPage(); await authenticateContext(page.context(), srv); let go; const come = new Promise((r) => { go = r; }); await page.route('**/api/starters', async (r) => { await come; await r.continue(); });
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library/classics`, { waitUntil: 'load' }); await page.waitForSelector('.lib-lead h1');
+    const bare = await page.$$eval('#main button', (all) => all.filter((e) => e.checkVisibility() && !(e.getAttribute('aria-label') || e.textContent).trim()).map((e) => e.outerHTML)); go(); ok(!bare.length, bare.join()); await ten(page); await page.close();
+  });
+});

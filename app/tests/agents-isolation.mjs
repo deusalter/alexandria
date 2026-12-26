@@ -149,6 +149,35 @@ async function main() {
       assert.equal(seen[seen.indexOf('-i') + 2], '-C', 'only the picture is taken for one');
     });
 
+    await check('Codex is asked with the model and the effort you set in it, and with nothing else of its settings', async () => {
+      const home = path.join(fakeCliDir, 'codex-home'), script = path.join(fakeCliDir, 'codex-model.mjs'), was = process.env.CODEX_HOME;
+      const bin = { executable: process.execPath, prefixArgs: [script] };
+      await fs.mkdir(home);
+      await fs.writeFile(script, `console.log(JSON.stringify({ type: 'item.completed', item: { id: 'i', type: 'agent_message', text: JSON.stringify(process.argv.slice(2)) } }));
+        console.log(JSON.stringify({ type: 'turn.completed', usage: {} }));`);
+      const asked = async (settings, more) => {
+        await fs.rm(path.join(home, 'config.toml'), { force: true });
+        if (settings !== null) await fs.writeFile(path.join(home, 'config.toml'), settings);
+        const args = JSON.parse(await streamAgentReply({ agent: 'codex', prompt: 'Hello', useMcp: false, bin, ...more }));
+        assert.ok(args.includes('--ignore-user-config'));
+        return args.filter((a) => /^(?:model|notify|sandbox|approval)/.test(a));
+      };
+      try {
+        process.env.CODEX_HOME = home;
+        const none = await asked(null);
+        assert.deepEqual(none, ['approval_policy="never"'], 'without settings Codex chooses');
+        const mine = 'approval_policy = "on-request"\r\nmodel = "gpt-of-mine" # the good one\r\nmodel_reasoning_effort = \'high\'\r\nnotify = ["x"]\r\n\r\n[profiles.other]\r\nmodel = "not-this"\r\n';
+        assert.deepEqual(await asked(mine), [...none, 'model="gpt-of-mine"', 'model_reasoning_effort="high"']);
+        assert.deepEqual(await asked(mine, { quick: true }), none, 'an answer that is wanted at once does not wait for long thinking');
+        assert.deepEqual(await asked('[profiles.other]\nmodel = "not-this"\n'), none, 'only what counts for every question');
+        assert.deepEqual(await asked('model = "a\\" b"\nmodel_reasoning_effort = 3\n'), none, 'only plain names');
+        assert.deepEqual(await asked('model = "llama"\nmodel_provider = "at-home"\n'), none, 'a model from elsewhere needs more than its name');
+        assert.deepEqual(await asked('model_provider = "openai"\nmodel = "gpt-of-mine"\n'), [...none, 'model="gpt-of-mine"']);
+      } finally {
+        if (was === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = was;
+      }
+    });
+
     await check('sanitizeChildEnv strips explicit archive env keys and any env var referencing archiveDir', () => {
       const fakeEnv = {
         PATH: process.env.PATH || '',
@@ -765,8 +794,8 @@ if (agent === 'claude') {
             readMePrompt = prompt;
             return JSON.stringify({
               claims: [{
-                claim: 'You keep seasonal observations in short garden notes.',
-                about: 'you',
+                claim: 'In April the pear tree flowers.',
+                about: 'work',
                 sure: 0.7,
                 evidence: [{ ref: 'note:Garden/Pears.md', quote: 'The pear tree flowers in April.', for: true }],
               }],

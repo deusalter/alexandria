@@ -5,6 +5,7 @@ import { afterYou } from '../js/bus.js';
 import { h, shape } from '../js/dom.js';
 import { pick } from '../js/pieces.js';
 import { match, rowsFrom } from './find-source.js';
+import { familyOf, peopleIn, spoken } from './names.js';
 import { KINDS, kindOf, makeEntry, missingIn, wordsOf } from './entry.js';
 import { drawAxis } from './axis.js';
 import { loadSourceQuotations, renderSourceQuotations } from './copy-quote.js';
@@ -75,7 +76,7 @@ export function makeSources(given) {
   const leave = () => { entry?.commit(); const l = entry?.left() || []; if (l.length) unsent.set(entry.id, l); entry = null; };
 
   // The books of your Library that are not sources yet, set as the sources are.
-  const unread = (all) => rowsFrom(all, o.A.works).filter((b) => !b.key && b.title).map((b) => { const names = b.author.split(', ').filter(Boolean); return { shelf: true, s: { id: 'library ' + b.workId }, names, by: b.author, author: names[0]?.trim().split(/\s+/).at(-1) || '', year: b.year, title: b.title, workId: b.workId }; })
+  const unread = (all) => rowsFrom(all, o.A.works).filter((b) => !b.key && b.title).map((b) => { const people = peopleIn(b.author); return { shelf: true, s: { id: 'library ' + b.workId }, names: people.map(spoken), by: b.author, author: familyOf(people[0] || ''), year: b.year, title: b.title, workId: b.workId }; })
     .sort((a, b) => (a.author || a.title).localeCompare(b.author || b.title) || a.title.localeCompare(b.title));
 
   // ---- the list ----
@@ -95,7 +96,7 @@ export function makeSources(given) {
       group(mine); if (mine.length && others.length) out.push(h('div', { class: 'src-rest', role: 'presentation' })); group(others);
       if (books.length) { out.push(h('h2', { class: 'src-shelf', role: 'presentation' }, 'In your Library')); for (const r of books) put({ id: r.s.id, r, go: () => take(r.workId) }, 'one', ...set(r)); }
       // A book in your Library that is not a source yet is made one when it is chosen.
-      if (q && o.page && !unfinished) for (const b of match(rowsFrom(all, o.A.works), q).filter((x) => !x.key).slice(0, 6)) put({ go: () => take(b.workId) }, 'one shelf', h('span', { class: 'src-who' }, who(b.author.split(', '))), h('span', { class: 'src-when' }, years(b.year)), h('span', { class: 'src-what' }, b.title), h('span', { class: 'src-from' }, 'Library'));
+      if (q && !unfinished) for (const b of match(rowsFrom(all, o.A.works), q).filter((x) => !x.key).slice(0, 6)) put({ go: () => take(b.workId) }, 'one shelf', h('span', { class: 'src-who' }, who(peopleIn(b.author).map(spoken))), h('span', { class: 'src-when' }, o.page ? years(b.year) : String(b.year)), h('span', { class: 'src-what' }, b.title), h('span', { class: 'src-from' }, 'Library'));
       if (q && !unfinished && !byKey.has(q)) put({ go: () => fresh({ title: q }) }, 'new', h('span', { class: 'pp-t' }, 'New: ', h('i', null, q)));
     }
     rows.replaceChildren(...out); same(); let i = shown.findIndex((x) => x.id && x.id === (keep || chosen)); if (keep && i >= 0) { select(i); expand(keep, false); } else { chosen = null; select(q && shown.length ? 0 : -1); }
@@ -201,13 +202,20 @@ export function makeSources(given) {
     const it = shown[on]; it?.el.classList.add('working'); try { const r = await o.api('POST', '/api/scholar/lookup', { ...what, confirm: true, save: true, onDuplicate: 'skip' }), s = r.saved?.source || r.saved || r.source; await load(); field.value = ''; await o.changed(); draw(s?.id); }
     catch (e) { it?.el.classList.remove('working'); it?.el.querySelector('.pp-t')?.replaceChildren(e.status === 404 ? `${service} does not have it.` : e.message); }
   });
-  const told = (r) => { const n = r.imported?.length ?? 0, had = r.skipped?.length ?? 0, bad = r.errors?.length ?? 0; o.say([n || !had ? count(n, 'source', 'sources') + ' added' : '', had ? count(had, 'was', 'were') + ' here already' : '', bad ? count(bad, 'could not be read', 'could not be read') : ''].filter(Boolean).join(', ') + '.'); };
-  async function paste(content, filename) { const r = await o.api('POST', '/api/scholar/import', { content, filename, onDuplicate: 'skip' }); await load(); await o.changed(); field.value = ''; draw(r.imported?.[0]?.id); told(r); }
+  const told = (r) => { const n = r.imported?.length ?? 0, had = r.skipped?.length ?? 0, bad = r.errors?.length ?? 0, more = r.completed || []; o.say([n || (!had && !more.length) ? count(n, 'source', 'sources') + ' added' : '', more.length ? more.length + ' completed' : '', had ? count(had, 'was', 'were') + ' here already' : '', bad ? count(bad, 'could not be read', 'could not be read') : ''].filter(Boolean).join(', ') + '.', more.length ? undoing(more) : undefined); };
+  // What a list added to sources that were here is taken out again, but for what you have changed since.
+  const undoing = (more) => ({ word: 'Undo', fn: once(async () => {
+    try {
+      await load(); for (const { id, added } of more) { const s = list.find((x) => x.id === id), out = s ? Object.keys(added).filter((k) => JSON.stringify(s[k]) === JSON.stringify(added[k])) : []; if (out.length) await keep(() => o.api('PATCH', STORE + '/' + encodeURIComponent(id), Object.fromEntries(out.map((k) => [k, null])))); }
+    } catch (e) { o.say('It could not be undone. ' + e.message, undoing(more)); return; }
+    await load(); await o.changed(); if (dead) return; draw(chosen); o.say(count(more.length, 'source is', 'sources are') + ' as before.');
+  }) });
+  async function paste(content, filename) { const r = await o.api('POST', '/api/scholar/import', { content, filename, onDuplicate: 'complete' }); await load(); await o.changed(); field.value = ''; draw(r.imported?.[0]?.id); told(r); }
   async function bring(files) {
     for (const f of files) try {
       if (/\.(pdf|epub|docx?|html?|md)$/i.test(f.name)) { o.say(`${f.name} is not a list of sources. Add it to the Library, and it can be cited from there.`); continue; }
       if (/\.csl$/i.test(f.name)) { const { style } = await o.api('POST', '/api/scholar/styles', { xml: await f.text(), filename: f.name }); await o.restyled?.(style.id); draw(chosen); if (!o.restyled || o.page) o.say((style.title || style.name || f.name) + ' added.'); }
-      else if (/\.zip$/i.test(f.name)) { const r = await o.api('POST', '/api/scholar/import?onDuplicate=skip', f, { raw: true, headers: { 'Content-Type': 'application/zip' } }); await load(); await o.changed(); draw(); told(r); }
+      else if (/\.zip$/i.test(f.name)) { const r = await o.api('POST', '/api/scholar/import?onDuplicate=complete', f, { raw: true, headers: { 'Content-Type': 'application/zip' } }); await load(); await o.changed(); draw(); told(r); }
       else await paste(await f.text(), f.name);
     } catch (e) { o.say(`${f.name} could not be read. ${e.message}`); }
   }

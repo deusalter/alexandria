@@ -12,7 +12,7 @@ import { resetConversationRunner, setConversationRunner } from '../server/agents
 import { setTwoFreeMemory } from '../server/agents/two.mjs';
 import { byline } from '../ui/js/byline.js';
 import { marksOnWords } from './helpers/marks.mjs';
-import { authenticateContext, createRunner, launchBrowser, waitForCondition } from './ui-harness.mjs';
+import { ALL_THEMES, authenticateContext, createRunner, launchBrowser, waitForCondition } from './ui-harness.mjs';
 
 const { check, finish } = createRunner(), errors = [];
 const ok = (cond, msg) => { if (!cond) throw new Error(msg); };
@@ -37,7 +37,7 @@ setConversationRunner(async ({ agent, prompt, signal }) => {
   const read = prompt.includes('"say":"agree"'), wait = read ? mood.reads : mood[agent];
   if (wait && !signal.aborted) await Promise.race([wait, new Promise(r => signal.addEventListener('abort', r))]);
   if (signal.aborted) return '';
-  if (mood.fails === agent) throw new Error('Codex is out of quota. Wait a moment, or ask another agent.');
+  if (mood.fails === agent) throw new Error('You’ve hit your limit · resets 8pm');
   const lamp = { ref: 't-harbour-1:2', quote: 'put out by the keeper’s own hand' };
   if (prompt.includes('== Their draft: ')) {
     const own = { ref: 'ms-room/01:3', quote: 'She turned the lamp down before the boat came in' };
@@ -71,15 +71,10 @@ try {
   await check('two can be chosen where you ask, only when there are two, and it says first what that means', async () => {
     here = ['claude'];
     await ask();
-    ok(!(await names()).includes('Both'), 'With one agent there is nothing to choose');
-    here = ['claude', 'codex', 'antigravity'];
-    await ask();
-    await page.locator('.dl-two', { hasText: 'Two' }).click();
-    await page.locator('.dl-who button', { hasText: 'Antigravity' }).click();
-    equal(await page.locator('.dl-who [aria-pressed=true]').allInnerTexts(), ['Codex', 'Antigravity', 'Two'], 'The third takes the place of the first');
+    ok(!(await names()).includes('At the same time'), 'With one agent there is nothing to choose');
     here = ['claude', 'codex'];
     await ask();
-    equal(await names(), ['Claude Code', 'Codex', 'Both'], 'Who answers');
+    equal(await names(), ['Claude Code', 'Codex', 'At the same time'], 'Who answers');
     ok(!(await text('.dl-who')).includes('calls'), 'One agent costs one call, as always');
     await page.locator('.dl-errand').click();
     await page.locator('.et-calls').waitFor();
@@ -87,7 +82,7 @@ try {
     equal(await page.locator('.et-calls').count(), 0, 'An errand goes with one');
     await page.locator('.dl-two').click();
     await page.locator('.dl-two').click();
-    equal(await text('.dl-who'), 'Claude Code Codex Both 4 calls', 'What it means');
+    equal(await text('.dl-who'), 'Claude Code Codex At the same time 4 calls', 'What it means');
     equal(calls, 0, 'Calls before you ask');
   });
 
@@ -159,6 +154,24 @@ try {
     await key('[');
     equal(await text('.du-point.on .du-side:not(.said) .du-say'), 'The keeper put the lamp out.', 'The point before');
     ok((await page.evaluate(() => location.hash)).endsWith('?claim=turn-2/c2'), 'The address says which');
+  });
+
+  await check('in every theme the question keeps the tails of its letters', async () => {
+    const cut = [];
+    for (const theme of ALL_THEMES) {
+      await open('#two/' + id, theme);
+      await page.locator('.du-q').waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      const past = await page.locator('.du-q').evaluate(q => {
+        const words = document.createRange(), ctx = document.createElement('canvas').getContext('2d'), s = getComputedStyle(q);
+        words.selectNodeContents(q);
+        ctx.font = `${s.fontStyle} ${s.fontWeight} ${s.fontSize} ${s.fontFamily}`;
+        const m = ctx.measureText('gpqy'), last = [...words.getClientRects()].at(-1);
+        return last.top + m.fontBoundingBoxAscent + m.actualBoundingBoxDescent - q.getBoundingClientRect().bottom;
+      });
+      if (past > 0.5) cut.push(`${theme}: ${past.toFixed(1)} px`);
+    }
+    equal(cut, [], 'Cut off');
   });
 
   await check('in every theme the marks before the chosen claim keep clear of its words', async () => {
@@ -305,14 +318,14 @@ try {
     mood = {};
   });
 
-  await check('when one gives no answer the other’s stands, and the empty side says why in a line and asks again', async () => {
+  await check('when one gives no answer the other’s stands, and the empty side says why and when it is back, and asks again', async () => {
     mood = { fails: 'codex' };
     await ask();
     await page.locator('.dl-two').click();
     await page.locator('.dl-line').press('Enter');
     await page.locator('.du-none.empty').waitFor();
     await settled();
-    equal(await text('.du-who.r'), 'Codex Codex has reached the limit of your plan. Ask again 3 calls', 'The empty side');
+    equal(await text('.du-who.r'), 'Codex Codex has reached the limit of your plan. It is back at 8pm. Ask again 3 calls', 'The empty side');
     equal([await page.locator('.du-who.l .du-none').count(), (await points()).length], [0, 3], 'The other stands alone');
     const side = await page.locator('.du-none').evaluate(x => x.getBoundingClientRect().left), book = await page.locator('.du-book').evaluate(x => x.getBoundingClientRect().right);
     ok(side > book, 'It stands on its own side');
@@ -466,7 +479,7 @@ try {
     await settled();
     equal([await text('.du-about'), await page.locator('.du-about').evaluate(a => [a.classList.contains('mk-you'), a.classList.contains('mk-book'), a.getAttribute('href')])], [`“${words}”`, [true, false, '#studio/ms-room/01']], 'The words it is about are yours');
     await page.locator('.du-book .leaf.own .lf-words').waitFor();
-    equal([await text('.du-book .lf-words'), await text('.du-book .lf-book'), await page.locator('.du-book .lf-p').count(), await page.locator('.du-book .lf-head').getAttribute('href')], ['She turned the lamp down before the boat came in,', 'The Lamp Room', 5, '#studio/ms-room/01'], 'The draft lies between them, open where the words are, and leads back to them');
+    equal([await text('.du-book .lf-words'), await text('.du-book .lf-book'), await page.locator('.du-book .lf-p').count(), await page.getByRole('link', { name: 'Open in the Studio' }).getAttribute('href')], ['She turned the lamp down before the boat came in,', 'The Lamp Room', 5, '#studio/ms-room/01?at=' + encodeURIComponent('She turned the lamp down before the boat came in')], 'The draft lies between them, open where the words are, and leads back to them');
     equal(await page.locator('.du-about').evaluate(a => getComputedStyle(a).fontFamily === getComputedStyle(document.querySelector('.du-q')).fontFamily), true, 'Your words are in your typeface');
     equal(await page.locator('.du-point.on .ec-acts').count(), 0, 'Take where nothing can be kept');
     await page.keyboard.press('k');
@@ -493,11 +506,11 @@ try {
       const { A } = await import('/ui/js/archive.js'), { leaf } = await import('/ui/js/mind/join.js'), chapter = A.get('ms-room/01'), was = chapter.text;
       chapter.text = ['Before.', '<!-- Is this', '', 'too much? -->', 'Clara **lowered** the wick[^1] <!-- too abrupt? --> while the ferry hung off the jetty.', 'After it.', '<!-- never ended', 'To the end.'];
       try {
-        const of = (n) => { const el = leaf(n, 'l'); return [el.querySelector('.lf-words').textContent.replace(/\s+/g, ' '), el.querySelectorAll('.lf-p').length, /too|ended|<!|-->/.test(el.textContent), el.querySelector('.lf-head').getAttribute('href')]; };
+        const of = (n) => { const el = leaf(n, 'l'); return [el.querySelector('.lf-words').textContent.replace(/\s+/g, ' '), el.querySelectorAll('.lf-p').length, /too|ended|<!|-->/.test(el.textContent), decodeURIComponent(el.querySelector('.lf-head').getAttribute('href'))]; };
         return [of({ ref: 'ms-room/01', quote: 'Clara lowered the wick while the ferry hung off the jetty.' }), of({ ref: 'ms-room/01:5', quote: 'the wick while the ferry' })];
       } finally { chapter.text = was; }
     });
-    equal(leaves.map(([words, ...rest]) => [words.replace(/\[?\^?1\]?(?= )/, ''), ...rest]), [['Clara lowered the wick while the ferry hung off the jetty.', 3, false, '#studio/ms-room/01'], ['the wick while the ferry', 3, false, '#studio/ms-room/01']], 'The leaf');
+    equal(leaves.map(([words, ...rest]) => [words.replace(/\[?\^?1\]?(?= )/, ''), ...rest]), [['Clara lowered the wick while the ferry hung off the jetty.', 3, false, '#studio/ms-room/01?at=Clara **lowered** the wick[^1] <!-- too abrupt? --> while the ferry hung off the jetty'], ['the wick while the ferry', 3, false, '#studio/ms-room/01?at=the wick[^1] <!-- too abrupt? --> while the ferry']], 'The leaf, and the way to the words as they are written');
   });
 
   await check('two who agree in everything: it stands once between their names, and is still heard at every point', async () => {
@@ -518,6 +531,34 @@ try {
     ok((await seen()).length >= 3, 'In a narrow window it stands at the points');
     await page.setViewportSize({ width: 1280, height: 800 });
     mood = {};
+  });
+
+  await check('about a private note: it says which, one press lets agents read it, and they are asked with the words you wrote', async () => {
+    const send = async (method, url, body) => { const r = await fetch(srv.baseUrl + url, { method, headers: { 'X-Alexandria-Token': srv.token, 'content-type': 'application/json' }, body: body && JSON.stringify(body) }); ok(r.ok, `${url} ${r.status}`); return r.json(); };
+    for (const [name, words] of [['The keeper', 'The keeper put the lamp out.'], ['Letters', 'To nobody.']]) await send('POST', '/api/notes/file', { path: `Harbour/${name}.md`, content: words + '\n' });
+    await send('PUT', '/api/notes/privacy', { folders: [{ folder: 'Harbour', allowAgents: false }] });
+    const before = calls;
+    await open('#human-memory/n/Harbour/The%20keeper.md');
+    await page.locator('#ask').click();
+    await page.locator('.dl-two').click();
+    await page.locator('.dl-line').fill('Who put the lamp out?');
+    await page.keyboard.press('Enter');
+    await page.locator('.dl-notice', { hasText: 'is private' }).waitFor();
+    equal([await text('.dl-notice'), await page.locator('.dlg .dl-again button:visible').allInnerTexts(), calls - before], ['The keeper is private.', ['Agents may read it'], 0], 'What it says');
+    await page.locator('.dl-line').press('End');
+    await page.keyboard.type('!');
+    equal(await page.locator('.dl-notice:visible, .dl-again:visible').count(), 0, 'While you write on');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Enter');
+    await page.getByRole('button', { name: 'Agents may read it' }).waitFor(); // refused in earnest first: the next refusal is made up
+    await page.route('**/api/two', r => r.fulfill({ status: 403, json: { error: 'Your question holds words marked never to be sent to agents.' } }), { times: 1 });
+    await page.getByRole('button', { name: 'Agents may read it' }).click();
+    await page.locator('.dl-notice', { hasText: 'holds words' }).waitFor();
+    equal([await page.evaluate(() => document.activeElement.className), await page.locator('.dl-again:visible').count()], ['dl-line mk-you', 0], 'Refused once more, the keyboard');
+    await page.keyboard.press('Enter');
+    await page.locator('.du-q', { hasText: 'Who put the lamp out?' }).waitFor();
+    await settled();
+    equal((await send('GET', '/api/privacy/exclusions')).allow.map(x => x.ref), ['note:Harbour/The keeper.md'], 'What was opened');
   });
 
   await check('nothing broke on the way', async () => equal(errors, [], 'Errors'));

@@ -12,6 +12,7 @@
      #human-memory/templates       your templates, and templates/<kind>/<name>.md one of them (mind/template-page.js)
      #human-memory/trash           what you threw away
      #human-memory/movein          moving in from Obsidian (mind/movein.js) */
+import { dec } from '../address.js';
 import { askOpen } from '../ask.js';
 import { h, looks } from '../dom.js';
 import { hand } from '../hand.js';
@@ -27,7 +28,7 @@ let moving = null; // mind/movein.js, once it is fetched
 
 export function mount(main, r, ctx) {
   const [kind, ...rest] = (r.arg || '').split('/'),
-    path = rest.map(decodeURIComponent).join('/');
+    path = dec(rest.join('/'));
   const col = h('nav', { class: 'nt-col', 'aria-label': 'Folders' }),
     own = kind === 'n' || (kind === 'templates' && rest.length > 0), // a page with a name of its own
     leaf = h('article', { class: 'nt-leaf', ...(own && { tabindex: '-1', 'aria-label': placeName(r) }) }),

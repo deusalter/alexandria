@@ -65,7 +65,11 @@ Your own words. It holds your days and your folders. In the bar it takes the pla
 
 ## What agents remember
 
-Has no page. An agent keeps notes for itself about the work: the people of the novel, what holds in its world, how you want it written, what was decided. You never see them listed. Told *forget that* or *that is not so*, it does, and says so in a sentence.
+Has no page. An agent keeps notes for itself about the work, each with its passage: what it reads in a book, and what stands in your drafts and notes, in the words that stand there. What you tell it of the people in them it keeps in your words. You never see them listed. Told *forget that* or *that is not so*, it does, and says so in a sentence. One Step back brings it back; nothing else does, not even *Undo all*.
+
+About you it keeps what you say to it yourself about how you want answers, and how you read and write. Anything else it keeps when you ask: *remember that*, *from now on*, *you should always*, *call me*. All agents have that list, and any of them tells it to you when you ask. Each line is a sentence of yours, word for word, with its day. Nothing is concluded, and nothing is taken from what you wrote, from a text you give it to work on, or from what is private. When you say the opposite later, both stay and the later one counts.
+
+Nothing is kept silently: under the answer stands a short line with the words that were kept, and *Step back* beside it. It stands there as long as they are kept, in every window. What was forgotten has the same line, without the words.
 
 ## Asking
 
@@ -75,6 +79,7 @@ A question is asked beside the thing it is about, and the answer comes back ther
 - It is set as a dialogue in print: names run in, no bubbles, no portraits, no times.
 - As it grows, all but the last exchange fold to one line each. Pressing a line opens it. The line to write on is always at the end.
 - *Ask Codex too* puts the same question to a second agent, which does not see the first answer. If they differ, what divides them stands under both answers. Opened out, the two answers become the leaves of a join.
+- *At the same time* takes every agent that is on this computer; each name lets go of its own, and what it costs stands beside them before you ask. Their answers have a page of their own, with the book or your draft in the middle. **Two** have a side each. **Three** have none: at the left stands a claim with whoever agrees, at the right whoever does not, each by name, so that two against one is seen before a word is read. Such a claim comes first; what all agree on comes last.
 - *Open out* sets the dialogue beside the page it is about. The last answer begins level with the words, tied to them by a thread, and grows downwards, so nothing you are reading moves.
 - An answer appears as it is written. It can always be stopped, and what had arrived is kept.
 
@@ -84,7 +89,9 @@ A question that needs whole books read goes off with an agent, and you go on.
 
 - **Sending.** *Errand* stands under the line you write on, for a first question. The slip says what is read (this book, one of your shelves, or *Some books…*, chosen from the pile), then in one line how many calls, whose, and how many at most. Nothing goes before *Send off*. You stay where you are.
 - **While it reads**, its page has a stroke for every chapter of every book: faint, then in the agent's colour once read, and the one it is at is tall. Beside it where it is, in words you can check: *Walden, 7 of 20 chapters*. Never a share of a hundred. What it finds comes in at the top, with its passage open. *Stop* is one press.
-- **When it is back**, the claims stand under your question, one after the other, in the agent's hand. The chosen one is set as a thought is in a discovery, and a thread runs from it to its words, lifted out of the page of the book. The strokes of the chapters it rests on stand up. `[` and `]` go from claim to claim, the arrows from passage to passage.
+- **When it is back**, the claims stand under your question, one after the other, in the agent's hand. The chosen one is set as a thought is in a discovery, and a thread runs from it to its words, lifted out of the page of the book. `[` and `]` go from claim to claim, the arrows from passage to passage.
+- **Where it stands**, to the right of the page, is a table of contents: the book, and the chapters with words for the claim. The open chapter shows them, the others say how many they have. There are no strokes any more: what is not in it does not stand there.
+- **A draft of yours** is read as a book is. Its page has a hairline in your ink round it and no cloth, for it is not bound yet. *Open in the Studio*, at its foot, goes to the very words, chosen, and the way back leads to the same place. Nothing of it can be taken into a margin.
 - *Take* (`K`) puts the claim into the margin of the book, signed, with the way back to the errand. *Leave* (`X`) strikes it through. *Undo* takes back either.
 - **A claim without a passage** has a dotted line under it and the words *No passage*. It is not hidden, and it cannot be taken.
 - Below the claims: what else it noted, which chapters it did not read, and what reading them would cost.

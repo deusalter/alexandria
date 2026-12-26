@@ -2,6 +2,7 @@
    the one you choose: one text where they agree, two where they do not. Bring the earlier one back, keep it beside
    today's, or press the passages you want again and make one page of them. What stood there goes to the trash.
    Of a book it shows your marks and notes in it, one by one (../marks.js). */
+import { dec } from '../address.js';
 import { A, api, refresh } from '../archive.js';
 import { clock, inside, none, same, when } from '../beside.js';
 import { h } from '../dom.js';
@@ -9,7 +10,7 @@ import { edge } from '../edge.js';
 import { fold, holds, seek, termsOf } from '../match.js';
 import { marksApart } from '../marks.js';
 import { mount as allDays, named } from './all-days.js';
-import { iso, isYours, longDate } from '../mind/daybook.js';
+import { calledOf, iso, isYours, longDate } from '../mind/daybook.js';
 import { nothing, toast } from '../pieces.js';
 import { go, replace } from '../router.js';
 import { changes, forks, together, words } from '../two.js';
@@ -22,7 +23,7 @@ const written = new Map(); // what you made by hand and have not kept yet, by th
 
 export function mount(main, route, ctx) {
   if (!route.arg) return allDays(main, route, ctx); // every page at once
-  const asked = (route.arg || '').split('/').map(decodeURIComponent).join('/');
+  const asked = dec(route.arg || '');
   let path = asked.includes('/') ? asked : null, yours = null; // a day of the daybook is asked for by its id
   const head = h('header', { class: 'tw-head' }), tops = h('div', { class: 'tw-tops' }), text = h('div', { class: 'tw-text' });
   const scroll = h('div', { class: 'tw scroller', tabindex: '0', role: 'group', 'aria-label': 'Now, and the day you chose' }, text);
@@ -31,6 +32,8 @@ export function mount(main, route, ctx) {
   let all = null, list = [], strip = null, open = null, parts = [], chapters = [], picks = [], back = null, gone = false, busy = false, turn = 0;
   const kept = new Map(), taken = new Map(); // version → what the archive said of it, and what you pressed in it
 
+  let on = route.query.get('on'); // the day that says whose name it is: another page may have it now
+  const onDay = () => (on ? '&on=' + encodeURIComponent(on) : '');
   const press = (label, act, cls = '') => h('button', { type: 'button', class: 'mbt ' + cls, onclick: act }, label);
   const ofBook = () => all?.domain === 'annotations';
   const away = () => ofBook() && !A.get(all.path.split('/').pop().replace(/\.jsonl$/, '')); // the book itself is not in the Library any more
@@ -40,7 +43,7 @@ export function mount(main, route, ctx) {
     if (all.domain === 'manuscript' || ofBook()) return named({ ...all, path: path || all.path })[0];
     if (all.domain !== 'memory') return all.title.split('/').pop();
     const day = /\d{4}-\d\d-\d\d/.exec(path)?.[0], m = A.get(decodeURIComponent((all.openRoute || '').split('/')[1] || ''));
-    return (m?.title !== day && m?.title) || (day ? longDate(day) : all.title);
+    return calledOf(m) || (day ? longDate(day) : all.title);
   }
   const fresh = () => refresh([{ kind: 'notes' }]).catch(e => console.error(e));
 
@@ -54,11 +57,11 @@ export function mount(main, route, ctx) {
     }
     busy = false;
   }
-  const restore = (versionId, rev, mode = 'replace') => api('POST', '/api/history/page/restore', { path, versionId, mode, expectedCurrentRev: rev });
+  const restore = (versionId, rev, mode = 'replace') => api('POST', '/api/history/page/restore', { path, on, versionId, mode, expectedCurrentRev: rev });
   const bringBack = () => act(async () => {
     const done = await restore(open.version.id, open.currentRev);
     await fresh();
-    if (!gone) go(there(), { replace: true });
+    if (!gone) go(done.openRoute || there(), { replace: true });
     toast('Brought back.', 8000, done.checkpointId ? { label: 'Undo', run: async () => {
       try { await restore('snap:' + done.checkpointId, done.newRev); await fresh(); go(there()); toast('As it was.'); }
       catch (e) { toast(e.status === 409 ? 'You have written on it since. It stays.' : 'Not saved. Try again.'); }
@@ -166,11 +169,14 @@ export function mount(main, route, ctx) {
     fit(); box.focus({ preventScroll: true }); box.setSelectionRange(0, 0); scroll.scrollTop = 0;
   }
 
-  /** How a page of yours is written: a note, or a day of the daybook. Before anything else, that it is still the one you see. */
-  const unchanged = async () => { if ((await api('GET', '/api/history/page?path=' + encodeURIComponent(path))).currentRev !== open.currentRev) throw Object.assign(new Error('changed'), { status: 409 }); };
+  /** How a page of yours is written: a note, a chapter, or a day of the daybook. Before anything else, that it is still the one you see. */
+  const unchanged = async () => { if ((await api('GET', '/api/history/page?path=' + encodeURIComponent(path) + onDay())).currentRev !== open.currentRev) throw Object.assign(new Error('changed'), { status: 409 }); };
   function writer() {
     if (/^memory\/notes\/.+\.(md|markdown|txt)$/i.test(path))
       return { was: unchanged, put: content => api('PUT', '/api/notes/file', { path: path.slice('memory/notes/'.length), content, expectedRev: open.currentRev }) };
+    const [, draft, n] = (all.domain === 'manuscript' && /^#studio\/([^/]+)\/(\d+)$/.exec(all.openRoute || '')) || [];
+    if (draft && A.manuscripts.find(m => m.id === draft)?.chapters.some(c => c.n === +n)) // of two files with one number, only the one in the list has the words that are here
+      return { was: unchanged, put: text => api('PUT', `/api/manuscripts/${draft}/chapters/${+n}`, { text, expectedRevision: open.currentRev }) };
     const id = all.domain === 'memory' && decodeURIComponent((all.openRoute || '').split('/')[1] || ''), m = id && A.get(id);
     if (!m || !isYours(m)) return null;
     const at = '/api/memory/' + encodeURIComponent(id);
@@ -179,10 +185,10 @@ export function mount(main, route, ctx) {
       put: (body, was) => api('PUT', at, { body, was }),
     };
   }
-  const get = id => { if (!kept.has(id)) kept.set(id, api('GET', '/api/history/page/version?path=' + encodeURIComponent(path) + '&versionId=' + encodeURIComponent(id))); return kept.get(id); };
+  const get = id => { if (!kept.has(id)) kept.set(id, api('GET', '/api/history/page/version?path=' + encodeURIComponent(path) + '&versionId=' + encodeURIComponent(id) + onDay())); return kept.get(id); };
   async function choose(id, given) {
     const mine = ++turn;
-    replace(route.hash.split('?')[0] + '?v=' + encodeURIComponent(id)); // so that a reload, and Back, find this day
+    replace(route.hash.split('?')[0] + '?v=' + encodeURIComponent(id) + onDay()); // so that a reload, and Back, find this day
     let got;
     try { got = await get(id); } catch (e) { kept.delete(id); if (mine === turn && !gone) toast('It could not be read.'); return; }
     if (mine !== turn || gone) return;
@@ -202,8 +208,8 @@ export function mount(main, route, ctx) {
       const no = press('Keep them', () => { box.replaceWith(ask); ask.focus(); });
       const box = h('div', { class: 'dy-ask', role: 'group', 'aria-label': 'Forget these days' }, h('p', null, 'Every earlier day of this page goes, for good.' + (all.currentExists ? ' The page itself stays.' : '') + ' This cannot be undone.'),
         press('Forget them', () => act(async () => {
-          const { unreadableDays, stuck } = await api('POST', '/api/history/forget', { path });
-          toast(stuck ? 'Forgotten from your days, but a kept copy could not be removed from the disk.' : unreadableDays ? 'Forgotten, except in a day that cannot be read.' : 'Forgotten.', stuck ? 10000 : 5000); kept.clear(); taken.clear(); open = null; await read();
+          const { unreadableDays, stuck } = await api('POST', '/api/history/forget', { path, on });
+          toast(stuck ? 'Forgotten from your days, but a kept copy could not be removed from the disk.' : unreadableDays ? 'Forgotten, except in a day that cannot be read.' : 'Forgotten.', stuck ? 10000 : 5000); kept.clear(); taken.clear(); open = null; if (on) go('#days', { replace: true }); else await read();
         })), no);
       ask.replaceWith(box); no.focus();
       box.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); no.click(); } });
@@ -212,10 +218,10 @@ export function mount(main, route, ctx) {
   }
   const empty = (line, ...more) => { strip?.destroy(); strip = null; page.replaceChildren(nothing(line, ...more)); };
   async function read(want = route.query.get('v'), given) {
-    try { all = await api('GET', '/api/history/page?' + (path ? 'path=' : 'ref=') + encodeURIComponent(path || asked)); }
+    try { all = await api('GET', '/api/history/page?' + (path ? 'path=' : 'ref=') + encodeURIComponent(path || asked) + onDay()); }
     catch (e) { if (!gone) empty('It could not be read', h('button', { type: 'button', class: 'primary', onclick: () => { page.replaceChildren(head, tops, scroll, side); read(); } }, 'Try again')); return; }
     if (gone) return;
-    path = all.path; yours = writer();
+    path = all.path; on = all.on || null; yours = writer();
     if (all.domain === 'memory' && yours && asked.includes('/')) { // two files of one day may go by the same id: only the one it leads to is written from here
       const leads = await api('GET', '/api/history/page?ref=' + encodeURIComponent(decodeURIComponent(all.openRoute.split('/')[1]))).catch(() => null);
       if (gone) return;

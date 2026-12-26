@@ -264,7 +264,7 @@ void main(){
   float focus = st.r;
   float recede = mix(1.0, 0.22, clamp((0.5 - focus) * 2.0, 0.0, 1.0));
   float lift = clamp((focus - 0.5) * 2.0, 0.0, 1.0);
-  float ink = st.g;   // inscription ground: deepen glass under text
+  float ink = st.g, under = st.b;   // a name stands in this pane; the name of a book lies over it
 
   vec3 colFlat, colLit;
   {
@@ -551,14 +551,25 @@ void main(){
       col = mix(col, vec3(wLum) * vec3(0.975, 0.995, 1.035), 0.92 * decor);
     }
   }
-  // focus
-  { float k = 1.0 - recede; float lum = dot(col, vec3(0.3, 0.55, 0.15)); col = mix(col, vec3(lum) * vec3(0.9, 0.95, 1.0), k * 0.7) * mix(1.0, 0.3, k); }
-  col *= 1.0 + 0.45 * lift;
-  // gentle HDR highlight taming behind inscribed panes (no circular dark smudge — crisp text backing is on the inscription itself)
-  if (ink > 0.01){
-    vec3 cc = col / (1.0 + col * 0.7);
-    col = mix(col, cc, ink * 0.32);
+  // white glass takes the sun without burning out: at any hour the lead, the ties and the pearls on it can be seen
+  if (paleCell > 0.5 && !plain){
+    float wl = dot(col, vec3(0.3, 0.55, 0.15));
+    if (wl > 0.35) col *= (0.35 + (wl - 0.35) / (1.0 + (wl - 0.35) * 1.8)) / wl * mix(1.0, 0.66 + 0.34 * smoothstep(0.0, 0.9, hgt), clamp(wl - 0.35, 0.0, 1.0) * decor);
   }
+  // focus
+  { float k = 1.0 - recede; float lum = dot(col, vec3(0.3, 0.55, 0.15)); col = mix(col, vec3(lum) * vec3(0.9, 0.95, 1.0), k * 0.7) * mix(1.0, paleCell > 0.5 ? 0.10 : 0.3, k); }   // the white glass is so bright that it has further to go
+  col *= 1.0 + 0.45 * lift;
+  // where a name stands the enamel is fired deeper, in its own colour, but for a light edge along the wire: it is read on the glass itself.
+  // However bright the light is, it stays so deep that ivory letters stand 4.5:1 on it. White glass is fired deeper only under the name of a book:
+  // the names in it are dark, and however little light there is, it stays so light that they can be read. A colour that is nearly grey is
+  // fired longest: deep, it would look black beside the others.
+  float deep = paleCell > 0.5 && ink > 0.01 ? 0.0 : max(under, ink), named = dot(col, vec3(0.2126, 0.7152, 0.0722));
+  if (deep > 0.01){
+    vec3 hue = max(col, 0.0) / max(max(col.r, max(col.g, col.b)), 1e-4);
+    hue = pow(hue, vec3(mix(2.6, 1.2, smoothstep(0.25, 0.7, 1.0 - min(hue.r, min(hue.g, hue.b))))));
+    float edge = mix(1.0, smoothstep(0.02, 0.13, gD / max(inPx, 1.0)), smoothstep(12.0, 26.0, inPx) * (1.0 - under));
+    col = mix(col, hue * 0.055 * (1.0 - exp(-named / 0.055)) / max(dot(hue, vec3(0.2126, 0.7152, 0.0722)), 1e-3), min(deep * 1.25, 1.0) * edge);
+  } else if (ink > 0.01) col += max(0.3 * recede - named, 0.0) * min(ink * 1.25, 1.0);
   // animated glazier's sweep frontier: warm kiln / foil gleam along the wave as panes are restored
   float sweepFront = 0.0;
   vec3 sweepFoil = vec3(0.0);
@@ -575,7 +586,7 @@ void main(){
     float pr = clamp(inPx * 0.10, 1.1, 5.5);
     vec2 pc = inc + vec2(0.0, inR * (ink > 0.01 ? 0.78 : 0.0));
     float pd = length(vW - pc) * uZoom;
-    float pa = 1.0 - smoothstep(pr - 0.6, pr + 0.6, pd);
+    float pa = (1.0 - smoothstep(pr - 0.6, pr + 0.6, pd)) * (1.0 - under);
     if (pa > 0.0){
       float z = sqrt(max(0.0, 1.0 - (pd / pr) * (pd / pr)));
       vec3 pearlLit = vec3(0.92, 0.9, 0.84) * (0.55 + 0.6 * z) + pow(z, 18.0) * 0.6;
@@ -660,6 +671,7 @@ void main(){
       if (ar.g > 0.0) mixK *= mix(1.0, 0.26, ar.g);
       lc = mix(lc, fl, mixK);
     }
+    lc *= 1.0 - 0.6 * under;
     if (sweepFront > 0.01) lc += sweepFoil * sweepFront * (0.45 + 0.55 * z) * decor;
     float aa = smoothstep(0.65, -0.55, gD);
     col = mix(col, lc, aa);
@@ -699,7 +711,7 @@ ${TIES}
 out vec4 o;
 
 uniform vec4 uNameR[32]; uniform float uNameA[32]; uniform int uNameN;
-// crisp rectangular cutout matching each soldered pewter nameplate (no soft halos)
+// wires and glow end softly before a name
 float nameMask(vec2 fc){
   float m = 0.0;
   for (int k = 0; k < 32; k++){
@@ -707,7 +719,7 @@ float nameMask(vec2 fc){
     vec4 r = uNameR[k];
     vec2 q = abs(fc - r.xy) - r.zw;
     float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
-    m = max(m, (1.0 - smoothstep(-0.5, 1.5, d)) * uNameA[k]);
+    m = max(m, (1.0 - smoothstep(-1.0, 6.0, d)) * uNameA[k]);
   }
   return m;
 }
@@ -798,7 +810,7 @@ uniform vec4 uCraft;
 out vec4 o;
 
 uniform vec4 uNameR[32]; uniform float uNameA[32]; uniform int uNameN;
-// crisp rectangular cutout matching each soldered pewter nameplate (no soft halos)
+// wires and glow end softly before a name
 float nameMask(vec2 fc){
   float m = 0.0;
   for (int k = 0; k < 32; k++){
@@ -806,7 +818,7 @@ float nameMask(vec2 fc){
     vec4 r = uNameR[k];
     vec2 q = abs(fc - r.xy) - r.zw;
     float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
-    m = max(m, (1.0 - smoothstep(-0.5, 1.5, d)) * uNameA[k]);
+    m = max(m, (1.0 - smoothstep(-1.0, 6.0, d)) * uNameA[k]);
   }
   return m;
 }
@@ -843,7 +855,7 @@ void main(){ vec3 s = texture(uTex, vUv).rgb * 0.227;
 const COMP_FS = `#version 300 es
 precision highp float; in vec2 vUv; uniform sampler2D uScene, uBloom1, uBloom2; uniform float uBloomK, uExposure, uDecor; uniform vec4 uCraft; out vec4 o;
 uniform vec4 uNameR[32]; uniform float uNameA[32]; uniform int uNameN;
-// crisp rectangular cutout matching each soldered pewter nameplate (no soft halos)
+// wires and glow end softly before a name
 float nameMask(vec2 fc){
   float m = 0.0;
   for (int k = 0; k < 32; k++){
@@ -851,7 +863,7 @@ float nameMask(vec2 fc){
     vec4 r = uNameR[k];
     vec2 q = abs(fc - r.xy) - r.zw;
     float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
-    m = max(m, (1.0 - smoothstep(-0.5, 1.5, d)) * uNameA[k]);
+    m = max(m, (1.0 - smoothstep(-1.0, 6.0, d)) * uNameA[k]);
   }
   return m;
 }
