@@ -87,6 +87,16 @@ const checks = [
     const first = async (q) => { await p.keyboard.press('Control+k'); await p.keyboard.type(q); await p.waitForSelector('.fi-list[aria-busy=false]'); const x = await p.$$eval('#finder .fi-hit', (l) => l.map((r) => r.innerText.replace(/\s+/g, ' ').trim())); return x; };
     ok((await first('chapter 3')).some((x) => x === 'The Auction Chapter 3, Harbours'), 'in Search'); await p.keyboard.press('Enter'); await p.waitForFunction(() => location.hash.endsWith('/03'));
   }),
+  () => check('a word that stands in a long book forty thousand times is replaced without a wait, and one undo takes it back', async () => {
+    const { p } = await open(Array.from({ length: 40 }, (_, i) => ['Night ' + i, Array.from({ length: 100 }, () => 'the tide '.repeat(10).trim() + '.').join('\n\n')])), was = await doc(p);
+    await put(p, 'the', false); await p.keyboard.press('Control+h'); await p.fill(PANEL + ' [aria-label="Find"]', 'the'); await until(() => p.textContent(PANEL + ' .pp-do'), (x) => /40,000$/.test(x), 'found'); await p.fill(PANEL + ' [aria-label="Replace with"]', 'that');
+    // Beside the same replacement made without Find, so that a slow computer is not taken for a slow page.
+    const [ms, bare] = await p.evaluate((s) => {
+      const v = AX.state.page.view, text = v.state.doc.toString(), changes = [...text.matchAll(/the /g)].map((m) => ({ from: m.index, to: m.index + 3, insert: 'that' })), time = (f) => { const from = performance.now(); f(); return performance.now() - from; };
+      const ms = time(() => document.querySelector(s).click()), now = v.state.doc.toString(); [...document.querySelectorAll('.read-status button')].find((b) => b.textContent === 'Undo').click(); const bare = time(() => v.dispatch({ changes, userEvent: 'input.replace' })); if (v.state.doc.toString() !== now) throw new Error('not the same replacement'); return [ms, bare];
+    }, PANEL + ' .pp-do'); ok(ms < 6 * bare + 500, `${Math.round(ms)} ms, and ${Math.round(bare)} without Find`);
+    equal(await doc(p), was.replaceAll('the ', 'that '), 'replaced'); await p.evaluate(() => AX.state.page.view.focus()); await p.keyboard.press('Control+z'); await within(async () => (await doc(p)) === was, 'undone');
+  }),
   () => check('the numbers at the foot are whole in every window, and those of today stay longest', async () => {
     const { p } = await open([['The Weighbridge at the End of the Road', Array.from({ length: 1200 }, (_, i) => 'word' + i).join(' ')]]); await contents(p); const field = '.pp-goal[aria-label="Words you want in a day"]'; await p.fill(field, '1500'); await p.locator(field).blur(); await p.keyboard.press('Escape'); await p.waitForFunction(() => /today$/.test(document.querySelector('.read-n').textContent));
     let less = 0; for (const width of [1600, 1360, 1280, 1200, 1140, 1080, 1020, 960, 900]) {

@@ -46,6 +46,8 @@ import {
   stopHistoryScheduler,
 } from './history/engine.mjs';
 import { recoverInterruptedHistoryRestore } from './history/restore.mjs';
+import { recoverOwnRestore } from './export/backup.mjs';
+import { finishMove } from './notes/half-moved.mjs';
 import { recoverInterruptedReplaces } from './import/common.mjs';
 import { finishAllRenames } from './manuscripts/draft.mjs';
 import { noted } from './manuscripts/days.mjs';
@@ -85,6 +87,10 @@ function resolveServerToken(explicitToken) {
   }
   return generateToken();
 }
+
+// These tell the index which files they changed (safeNotifyDataIndex in notes/store.mjs): with thousands of notes, looking
+// through all of them again after each would keep everybody waiting.
+const NAMES_ITS_FILES = new Set(['file', 'attachment', 'move', 'trash', 'trash/restore'].map((what) => `/api/notes/${what}`));
 
 function mutationScopeForPath(pathname) {
   if (pathname === '/api/arrange' || pathname.startsWith('/api/arrange/')) return [];
@@ -242,12 +248,13 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
               recordHistoryActivity(resolvedArchiveDir);
             }
           }
+          const said = isMutation && NAMES_ITS_FILES.has(parsedUrl.pathname);
           const tracksIndexMutation = isMutation && !(Array.isArray(scope) && scope.length === 0);
           const isAgentRoute = isMutation && isLongRunningAgentRoute(parsedUrl.pathname);
           const mutationPool = isAgentRoute ? inFlightAgentMutations : inFlightMutations;
           if (tracksIndexMutation) {
             await flushArchiveWatchChanges(resolvedArchiveDir).catch(() => {});
-            beginArchiveMutation(resolvedArchiveDir, scope);
+            beginArchiveMutation(resolvedArchiveDir, scope, { said });
           }
           let settleMutation = null;
           let mutationToken = null;
@@ -257,7 +264,6 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
           }
           try {
             const answer = () => dispatchApi(activeRoutes, req, res, parsedUrl, resolvedArchiveDir);
-            const said = method === 'PUT' && parsedUrl.pathname === '/api/notes/file'; // you are writing: one note, again and again
             const tell = (wrote) => endArchiveMutation(resolvedArchiveDir, scope, { clientId, wrote, said }).catch(() => {});
             // These are in no index, but the other windows want to hear of them.
             const isTold = isMutation && /^\/api\/(?:compositions|templates)(?:\/|$)/.test(parsedUrl.pathname);
@@ -336,10 +342,12 @@ export async function startServer({
 
   const serverToken = resolveServerToken(token);
   const routesPromise = loadRoutes(routesDir);
+  await recoverOwnRestore(resolvedArchiveDir).catch(() => {});
   await ensureArchiveLayout(resolvedArchiveDir, { tempCleanup: false });
   await recoverInterruptedHistoryRestore(resolvedArchiveDir).catch(() => {});
   await recoverInterruptedReplaces(resolvedArchiveDir).catch(() => {});
   await finishAllRenames(resolvedArchiveDir).catch(() => {});
+  await finishMove(resolvedArchiveDir).catch(() => {});
   const archiveIndex = retainArchiveIndex(resolvedArchiveDir, { watch: true });
   let routes;
   try {
@@ -368,7 +376,7 @@ export async function startServer({
   ensureBackupScheduler(resolvedArchiveDir);
   ensureDiscoveryScheduler(resolvedArchiveDir);
   startHistoryScheduler(resolvedArchiveDir, { isBusy: () => archiveIndex.isColdIndexing() });
-  keepNear(resolvedArchiveDir);
+  keepNear(resolvedArchiveDir, archiveIndex);
   startCheckScheduler(resolvedArchiveDir, { isBusy: () => archiveIndex.isColdIndexing() });
   let releasedIndex = false;
   const releaseIndexOnce = () => {

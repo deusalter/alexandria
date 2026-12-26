@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getImportQueue } from '../server/import/queue.mjs';
 import { closeAllArchiveIndexes, loadArchive, withArchiveIndex } from '../server/archive.mjs';
-import { nearYours } from '../server/connections/near.mjs';
+import { keepNear, nearYours } from '../server/connections/near.mjs';
 import { getIndexCache } from '../server/connections/passages.mjs';
 import { giveWay, readOn, roomOf, sawPair, stopReading, thoughtsOf } from '../server/connections/thoughts-kept.mjs';
 import { cuts, isList, nearOf, placeOf, weights, wordsOf } from '../server/connections/thoughts.mjs';
@@ -77,6 +77,27 @@ await check('what was kept of a note or a book that is gone goes with it', async
   again(); const read = [], kept = () => Object.keys(JSON.parse(fs.readFileSync(file('yours.json'), 'utf8')).said).length; assert.equal(kept(), 2); put('.alexandria/thoughts/w-gone.json', { made: 1, at: '', list: [] });
   fs.rmSync(path.join(dir, 'memory/notes/Watching.md')); const all = await gather(); assert.deepEqual([all.yours.length, kept()], [1, 1]); assert.ok(!fs.existsSync(file('w-gone.json')) && fs.existsSync(file('w-pond.json')));
   put('memory/notes/Watching.md', NOTE + '\n'); await readOn(dir, await gather(), { patient: false, open: reader(read) }); assert.equal(read.length, 1);
+});
+
+await check('on battery it rests without a clock, and goes on once you are back and it is plugged in', async () => {
+  const { setPowerSource } = await import('../server/connections/power.mjs'), now = Date.now, read = []; let battery = true;
+  again(); fs.rmSync(file('yours.json'), { force: true }); setPowerSource(() => battery);
+  try {
+    let end = readOn(dir, await gather(), { quietFor: 0, open: reader(read) }); await new Promise((r) => { setTimeout(r, 80); }); assert.equal(read.length, 0); stopReading(dir); assert.equal(await end, false, 'it does not end with the app');
+    end = readOn(dir, await gather(), { quietFor: 0, open: reader(read) }); await new Promise((r) => { setTimeout(r, 80); }); battery = false; giveWay(dir); await new Promise((r) => { setTimeout(r, 40); }); assert.equal(read.length, 0, 'it asks again at every key');
+    Date.now = () => now() + 16 * 60_000; giveWay(dir); await new Promise((r) => { setTimeout(r, 40); }); Date.now = now; roomOf(dir).active = 0; await end; assert.ok(read.length > 0);
+  } finally { Date.now = now; setPowerSource(null); }
+});
+
+await check('it looks a while after the start and after something was written, and on a quiet day not at all', async () => {
+  const { EventEmitter } = await import('node:events'), idx = new EventEmitter(), model = path.join(dir, '.alexandria/models/all-MiniLM-L6-v2.alxsen'), was = process.env.ALEXANDRIA_SENTENCE_MODEL, late = (ms) => new Promise((r) => { setTimeout(r, ms); });
+  again(); put('.alexandria/models/all-MiniLM-L6-v2.alxsen', 'none'); process.env.ALEXANDRIA_SENTENCE_MODEL = '';
+  try {
+    keepNear(dir, idx, { after: 40 }); const room = roomOf(dir); room.without = true; const looked = async () => { for (let i = 0; i < 200 && !(room.key && !room.going); i += 1) await late(25); const had = Boolean(room.key); room.key = ''; return had; };
+    assert.ok(await looked(), 'not after the start'); assert.equal(room.timer, null, 'a clock goes on'); await late(200); assert.equal(room.key, '', 'it looks again though nothing is new');
+    idx.emit('change', {}); idx.emit('change', {}); assert.ok(room.timer); assert.ok(await looked(), 'not after a change'); assert.equal(room.timer, null);
+    stopReading(dir); idx.emit('change', {}); assert.equal(room.timer, null); assert.equal(idx.listenerCount('change'), 0);
+  } finally { if (was === undefined) delete process.env.ALEXANDRIA_SENTENCE_MODEL; else process.env.ALEXANDRIA_SENTENCE_MODEL = was; fs.rmSync(model, { force: true }); again(); }
 });
 
 await check('when the app closes nothing more is read', async () => {

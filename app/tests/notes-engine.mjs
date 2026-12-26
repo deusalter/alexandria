@@ -422,6 +422,18 @@ async function run() {
       assert.equal(await fileExists(path.join(tmpArchive, 'memory', 'notes', 'Other', 'lamp.md')), true);
     });
 
+    await check('the trash says what a note begins with, what a folder holds, and nothing of a file it cannot read', async () => {
+      const put = async (rel, words) => { const abs = path.join(tmpArchive, 'memory', 'notes', ...rel.split('/')); await fsp.mkdir(path.dirname(abs), { recursive: true }); await fsp.writeFile(abs, words); };
+      await put('Gone/Untitled.md', '---\ntags: [errand]\n---\nMilk, and a pump.\n'); await put('Gone/Quay.md', '# The long quay\n\nIt ends in fog.\n'); await put('Gone/Long.md', 'é'.repeat(30000)); await put('Gone/Bare.md', ''); await put('Gone/Lost.md', 'Taken by hand.\n'); await put('Gone/Map.png', 'x'); await put('Gone/List.txt', 'Rope and pegs.\n'); await put('Holds/Two.markdown', '2'); await put('Holds/One.md', '1');
+      const ids = {}; for (const rel of ['Gone/Untitled.md', 'Gone/Quay.md', 'Gone/Long.md', 'Gone/Bare.md', 'Gone/Lost.md', 'Gone/Map.png', 'Gone/List.txt', 'Holds']) ids[rel] = (await trashPath(tmpArchive, rel)).trashed.id;
+      const bare = path.join(tmpArchive, 'trash', 'notes', ids['Gone/Bare.md'], 'Bare.md'); await fsp.rm(bare); await fsp.mkdir(bare); // there, and not to be read
+      await fsp.rm(path.join(tmpArchive, 'trash', 'notes', ids['Gone/Lost.md']), { recursive: true });
+      const { items } = await listTrash(tmpArchive), of = (rel) => items.find((x) => x.id === ids[rel]);
+      assert.deepEqual([of('Gone/Untitled.md').title, of('Gone/Untitled.md').opening], ['Untitled', 'Milk, and a pump.']); assert.deepEqual([of('Gone/Quay.md').title, of('Gone/Quay.md').opening], ['Quay', 'It ends in fog.'], 'named as in its folder');
+      assert.match(of('Gone/Long.md').opening, /^é+$/); assert.deepEqual(of('Holds').holds, ['One', 'Two']); assert.equal(of('Gone/List.txt').opening, 'Rope and pegs.'); assert.equal(of('Gone/Map.png').opening, undefined); assert.equal(of('Gone/Bare.md').opening, undefined); assert.equal(of('Gone/Lost.md'), undefined, 'what is not there is not in the trash');
+      assert.ok(!/opening|holds|Milk/.test(await fsp.readFile(path.join(tmpArchive, 'trash', 'notes', 'manifest.jsonl'), 'utf8')), 'it is only said, not written down'); await restoreTrash(tmpArchive, ids['Gone/Quay.md']); assert.ok(!/opening/.test(await fsp.readFile(path.join(tmpArchive, 'trash', 'notes', 'manifest.jsonl'), 'utf8')));
+    });
+
     // 8. Disposable SQLite cache rebuilds seamlessly after deletion
     await check('deleting .alexandria/notes.db transparently rebuilds index, backlinks, tags, and search', async () => {
       const dbFile = noteIndexDbPath(tmpArchive);
