@@ -31,7 +31,7 @@ export function makePeople(o) {
 
   // ---- what there is ----
   async function load() {
-    const mine = ++asked, alike = (a, b) => a?.fresh && ['rev', 'chapters', 'lines', 'perhaps', 'offered'].every((k) => JSON.stringify(a[k]) === JSON.stringify(b[k])), fits = (d) => { if (mine !== asked || !open) return false; const drawn = rows.length && alike(data, d); data = d; meet(); if (d.unread && !told) { told = true; o.say(d.unread === 'part' ? 'Part of people.json could not be read.' : 'people.json could not be read.'); } if (!drawn) draw(); return true; };
+    const mine = ++asked, alike = (a, b) => a?.fresh && ['rev', 'chapters', 'lines', 'perhaps', 'offered'].every((k) => JSON.stringify(a[k]) === JSON.stringify(b[k])), fits = (d) => { if (mine !== asked || !open) return false; const drawn = rows.length && alike(data, d); data = d; meet(); if (d.unread && !told) { told = true; o.say(d.unread === 'part' ? 'Part of people.json could not be read.' : 'people.json could not be read.'); } if (!drawn) draw(); meetAgain(); return true; };
     try { const kept = await o.api('GET', url), all = odd.load().then(() => { if (open && data && data.lines.some((l) => odd.of(l).length)) draw(); }); if (!fits(kept)) return; await o.draft.save(); if (mine === asked && open) fits(await o.api('GET', url + '?now=1')); await all; } catch { if (mine === asked && open && !data) { list.replaceChildren(h('p', { class: 'pl-none' }, 'The names could not be read.')); } }
   }
   // people.json was written elsewhere: it is read again, but not while you write in a line here or press something.
@@ -165,7 +165,10 @@ export function makePeople(o) {
   // Asking somebody to look for it, about this one name.
   const asking = (l) => { const run = odd.run; if (run) return run.name === l.name ? h('div', { class: 'pl-ask' }, h('span', { role: 'status' }, run.text), h('button', { type: 'button', onclick: () => { run.stop(); list.focus({ preventScroll: true }); } }, 'Stop')) : null; return h('div', { class: 'pl-ask', role: 'group', 'aria-label': 'Look for contradictions' }, h('span', null, 'Look for contradictions'), ...odd.who.map((id) => h('button', { type: 'button', 'data-agent': id, 'aria-label': `${o.agents.nameOf(id)}: look for contradictions about ${l.name}`, onclick: () => { odd.ask(l.name, id); list.focus({ preventScroll: true }); } }, o.agents.nameOf(id)))); };
   function joined(l, name) { const other = data.lines.find((x) => x !== l && [x.name, ...x.also].some((n) => same(n, name))); on = l.name; drawn.add(on); if (other) tell((said) => areOne(said, l, other), `${other.name} is ${l.name}.`); else tell((said) => alsoCalled(said, l, name), ''); list.focus({ preventScroll: true }); }
-  function leave(p) { close(true); o.go(p.pos, { to: p.pos + p.long }); }
+  // Open at whom you ask for: the name chosen in the text, or the one you went from to a place in it.
+  let left = null, wanted = null; const picked = () => { const { from, to } = st().selection.main; return to > from && to - from < 80 ? bare(st().sliceDoc(from, to).trim()) : ''; };
+  function meetAgain() { if (!wanted || !data) return; if (on || small) { wanted = null; return; } const l = wanted.map((w) => w && data.lines.find((x) => [x.name, ...x.also].some((n) => same(bare(n), w)))).find(Boolean); if (l) { wanted = null; openOne(l.name); } }
+  function leave(p) { left = on; close(true); o.go(p.pos, { to: p.pos + p.long }); }
   // The same in words: “Ahab, from chapter 28 to the end, most in 36 to 48”.
   function inWords(r) {
     const all = geo.chapters.length, word = o.essay ? 'section' : 'chapter', a = no(r.hits[0].n), b = no(r.hits.at(-1).n), n = r.hits.length, times = n === 1 ? 'once' : o.num(n) + ' times', odds = r.pairs.length ? `, ${r.pairs.length === 1 ? 'one contradiction' : r.pairs.length + ' contradictions'}` : ''; if (all < 2) return `${r.l.name}, ${times}${odds}`; if (a === b) return `${r.l.name}, ${times}, in ${word} ${a}${odds}`;
@@ -196,7 +199,7 @@ export function makePeople(o) {
     const x = e.clientX - o.page.getBoundingClientRect().left; let near = 0; r.x.forEach((v, i) => { if (Math.abs(v - x) < Math.abs(r.x[near] - x)) near = i; }); const p = r.pairs.find((q) => Math.min(Math.abs(q.x - x), Math.abs(q.far - x)) < 7 * geo.u), to = p || (x < r.x[0] - 4 ? null : near); if (typeof to === 'number') into(r, r.hits[to].n); point(null); openOne(r.l.name, to === null ? null : r.stops.indexOf(to)); list.focus({ preventScroll: true });
   });
   function resize() { if (open) draw(); }
-  function show(by) { from = by || null; open = true; told = false; typed = ''; lettered = false; el.hidden = false; o.page.classList.add('names'); on = making = null; whole = null; small = null; list.replaceChildren(); rule.replaceChildren(); tie.replaceChildren(); more.hidden = true; if (data) draw(); load(); list.focus({ preventScroll: true }); }
+  function show(by) { from = by || null; open = true; told = false; typed = ''; lettered = false; el.hidden = false; o.page.classList.add('names'); on = making = null; whole = null; small = null; list.replaceChildren(); rule.replaceChildren(); tie.replaceChildren(); more.hidden = true; wanted = [picked(), left && bare(left)]; left = null; if (data) { draw(); meetAgain(); } load(); list.focus({ preventScroll: true }); }
   function close(quiet) { if (!open) return; open = false; asked++; clearTimeout(typing); el.hidden = true; o.page.classList.remove('names'); o.onClose(quiet ? null : from); }
   return { el, show, close, resize, get open() { return open; }, destroy() { asked++; heard(); odd.destroy(); clearTimeout(typing); el.remove(); } };
 }
