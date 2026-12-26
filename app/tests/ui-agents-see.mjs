@@ -317,6 +317,16 @@ try {
     await stand([[one, 'Private'], ['Lac', 'Private']], 'Closed again with what is in it');
   });
 
+  await check('what an older rule closes, written down without the space before its name, stands there as private and can be opened', async () => {
+    for (const name of [' Reeds.md', ' Loft/Chest.md']) { const at = path.join(dir, 'memory', 'notes', name); fs.mkdirSync(path.dirname(at), { recursive: true }); fs.writeFileSync(at, 'Words.\n'); }
+    await setExclusion(dir, 'note:Reeds.md'); await setExclusion(dir, 'note-folder:Loft');
+    await start(); const its = ref => page.locator(`.see-row[data-ref="${ref}"]`), says = (ref, what) => its(ref).getByRole('radio', { name: what, checked: true }).waitFor();
+    for (const [word, ref] of [['reeds', 'note: Reeds.md'], ['chest', 'note: Loft/Chest.md'], ['loft', 'note-folder: Loft']]) { await page.fill('.see-find', word); await says(ref, 'Private'); }
+    await its('note-folder: Loft').getByRole('radio', { name: 'Agents may read' }).click(); await reads(' Loft/Chest.md', true); await says('note-folder: Loft', 'Agents may read');
+    await page.fill('.see-find', 'chest'); await says('note: Loft/Chest.md', 'Agents may read');
+    await page.fill('.see-find', 'reeds'); await its('note: Reeds.md').getByRole('radio', { name: 'Agents may read' }).click(); await reads(' Reeds.md', true); await says('note: Reeds.md', 'Agents may read');
+  });
+
   await check('in a small window every name stands together, clear of what is beside it, and the line under the open part is as long as the part', async () => {
     await start();
     const wrong = () => page.evaluate(async () => {

@@ -15,8 +15,8 @@ import { filterPriorTurnsForPrivacy } from '../server/agents/threads.mjs';
 import { forgetRestoreRules, notesToKeepPrivate } from '../server/history/restore-privacy.mjs';
 import { learnNoteRules } from '../server/notes/moved-outside.mjs';
 import { importObsidianVault } from '../server/notes/obsidian.mjs';
-import { evaluateAgentAccess, movedRules, readPrivacyDoc, setEntityAgentAccess, setFoldersAgentAccess, updatePrivacyForMove } from '../server/notes/privacy.mjs';
-import { onDisk, openedName, sameName } from '../server/notes/same-name.mjs';
+import { evaluateAgentAccess, getNotesPrivacy, movedRules, readPrivacyDoc, setEntityAgentAccess, setFoldersAgentAccess, updatePrivacyForMove } from '../server/notes/privacy.mjs';
+import { byName, onDisk, openedName, sameName } from '../server/notes/same-name.mjs';
 import { restoreTrash, trashPath } from '../server/notes/store.mjs';
 import { joinRules } from '../server/sync/rules.mjs';
 
@@ -316,6 +316,28 @@ try {
     assert.deepEqual(await all(), [false, true, false, true]);
     await setFoldersAgentAccess(dir, [{ folder: ' Lent', allowAgents: false }]); await setFoldersAgentAccess(dir, [{ folder: 'Lent', allowAgents: true }]);
     assert.deepEqual(await all(), [true, false, false, true], 'each has a rule of its own');
+  });
+  await check('an older rule about two that differ in a space: earlier answers are held against the words of both, and the list has both', async () => {
+    for (const [name, notes] of [['both', SPACED], ['one', Object.fromEntries(Object.entries(SPACED).filter(([rel]) => rel.startsWith(' ')))]]) {
+      const { dir } = await plain(`space-turns-${name}`, { ...notes, 'Harbour.md': LINE('cup') }, OLDER);
+      const turns = Object.values({ ...notes, h: LINE('cup') }).map((line, i) => ({ id: /The (\w+)/.exec(line)[1], by: 'claude', at: `2026-05-01T10:0${i}:00Z`, text: `It says: "${line.trim()}"` }));
+      const left = async () => (await filterPriorTurnsForPrivacy(dir, { id: 'c-1', turns }, turns)).allowed.map((x) => x.id).sort().join(' ');
+      const listed = async () => { const { folders, notes: some } = await getNotesPrivacy(dir); return [...folders, ...some].map((x) => `${x.ref} ${x.allowAgents ? 'open' : 'private'}`).sort(); };
+      assert.equal(await left(), 'cup', name);
+      assert.deepEqual(await listed(), ['note-folder: Lent private', 'note-folder:Lent private', 'note: Tide.md private', 'note:Tide.md private'], name);
+      await setFoldersAgentAccess(dir, [{ folder: ' Lent', allowAgents: true }]); await setAllowance(dir, 'note: Tide.md');
+      assert.equal(await left(), 'bell cup map', `${name}, the other one opened`);
+      assert.deepEqual(await listed(), ['note-folder: Lent open', 'note-folder:Lent private', 'note: Tide.md open', 'note:Tide.md private'], name);
+    }
+  });
+  await check('a list of rules is prepared once, and anew when it holds other rules than it did', () => {
+    const items = [rule('note:Tide.md'), rule('note-folder:Lent')], asked = byName(items), may = (rel) => evaluateAgentAccess({ items }, rel).allowed && !matchExclusion({ items }, `note:${rel}`);
+    assert.equal(may('Lent/Plan.md'), false);
+    assert.equal(byName(items), asked);
+    items.push(rule('note:Harbour.md')); assert.equal(may('Harbour.md'), false, 'one more');
+    items[2] = rule('note:Cup.md'); assert.deepEqual([may('Harbour.md'), may('Cup.md')], [true, false], 'another one in its place');
+    items[2].ref = 'note:Mug.md'; assert.deepEqual([may('Cup.md'), may('Mug.md')], [true, false], 'the same one about something else');
+    items.length = 1; assert.deepEqual([may('Mug.md'), may('Lent/Plan.md'), may('Tide.md')], [true, true, false], 'fewer');
   });
   for (const outside of [false, true]) for (const [gone, stays] of [['', ' '], [' ', '']]) await check(`an older rule about two that differ in a space: ${outside ? 'another program' : 'the app'} moves the one with${gone ? '' : 'out'} it`, async () => {
     const { dir, root, may } = await plain(`space-${outside}${gone.length}`, SPACED, OLDER), moves = [[`${gone}Lent`, 'Spring', true], [`${gone}Tide.md`, 'Ebb.md', false]];

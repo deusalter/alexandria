@@ -10,7 +10,7 @@ import {
 import { newId } from '../given-ids.mjs';
 import { stateForAgents } from '../graph-private.mjs';
 import { discoverUnlistedChapters, findChapterFileOnDisk, numberInName } from '../manuscripts/paths.mjs';
-import { onDisk } from '../notes/same-name.mjs';
+import { closedBy, wholeRef } from '../notes/same-name.mjs';
 import { originalNameOf } from '../sync/names.mjs';
 import { besideWhichKept, copyOfChapter, isKeptFromObsidian } from '../sync/pages.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
@@ -788,7 +788,7 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
   const allItems = Array.isArray(exclusions?.items) ? exclusions.items : [];
   for (const ex of allItems) {
     if (remaining.size === 0) return;
-    const ref = typeof ex?.ref === 'string' ? ex.ref.trim() : '';
+    const ref = typeof ex?.ref === 'string' ? wholeRef(ex.ref) : '';
     if (!ref) continue;
 
     try {
@@ -847,17 +847,15 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
           if (await scanBookAnnotations(ex, { targetWorkId: workId, targetTextId: textId })) return;
         }
       } else if (ref.startsWith('note:')) {
-        const rel = ref.slice('note:'.length);
         const hit = matchExclusion(exclusions, ref, { kind: 'linked-note' }, archiveMap);
         if (hit) {
-          for (const its of await onDisk(notesRoot, rel, notesRead)) {
+          for (const its of await closedBy(archiveDir, ref, exclusions, notesRead)) {
             const content = stripFrontMatter(await fs.readFile(safeResolve(notesRoot, its), 'utf8').catch(() => ''));
             if (content && testRawChunks(ref, hit, content.split(/\n+/))) return;
           }
         }
       } else if (ref.startsWith('note-folder:')) {
-        const folderRel = ref.slice('note-folder:'.length);
-        for (const its of await onDisk(notesRoot, folderRel, notesRead)) if (await scanLinkedNotesDir(its, ex)) return;
+        for (const its of await closedBy(archiveDir, ref, exclusions, notesRead)) if (await scanLinkedNotesDir(its, ex)) return;
       } else if (ref.startsWith('h-')) {
         if (await scanHumanMemories(ex, ref)) return;
       } else if (ref.startsWith('ms-')) {

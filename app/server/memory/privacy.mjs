@@ -22,7 +22,7 @@ import { readRules, withRules } from '../sync/rules.mjs';
 import { filesFor, filesOfRule, heldByOthers, idsTaken, learnFiles, ruleOfTwin, rulesOfOthers, withIdOfFile } from './entry-rules.mjs';
 import { formerRefs } from '../notes/moved-outside.mjs';
 import { withoutHidden } from '../notes/privacy.mjs';
-import { isOfTwo, looseRef, onDisk, openedName, renameFirst, sameName, wholeRef, withoutPlace } from '../notes/same-name.mjs';
+import { byName, isOfTwo, looseRef, onDisk, openedName, renameFirst, sameName, wholeRef, withoutPlace } from '../notes/same-name.mjs';
 import { chaptersOfTwo, isChapterRef, isOpenedAs } from '../manuscripts/shared-numbers.mjs';
 import { findRenamed, readPrints, rememberPrints, withDoubted, withRenamed } from './entry-prints.mjs';
 
@@ -480,7 +480,7 @@ async function rulesBeside(archiveDir, current, ref, marking) {
       allow: others(current.allow, !isFiled ? same : marking ? sameName : openedName),
       its: () => ({}),
       held: noteIdsBefore(ref).some((old) => items.some((x) => x.ref === old)) && {},
-      ofTwo: isFiled && !marking && items.length < current.items.length && (await isOfTwo(archiveDir, ref, current.items)),
+      ofTwo: isFiled && !marking && items.length < current.items.length && (await isOfTwo(archiveDir, ref, current)),
     };
   }
   const ids = await idsOfEntries(safeResolve(archiveDir, 'memory', 'yours'));
@@ -929,24 +929,7 @@ export function matchExclusion(exclusionsData, ref, meta = {}, archiveMap = null
   const items = Array.isArray(exclusionsData?.items) ? exclusionsData.items : [];
   if (items.length === 0) return null;
 
-  const byExcluded = new Map();
-  const byExcludedNote = new Map(), loose = new Map();
-  for (const x of items) {
-    byExcluded.set(x.ref, x);
-    if (x.ref.startsWith('note:') || x.ref.startsWith('note-folder:')) {
-      byExcludedNote.set(sameName(x.ref), x);
-      loose.set(looseRef(x.ref), x);
-    }
-  }
-
-  const byAllowed = new Map();
-  const byAllowedNote = new Map();
-  for (const x of Array.isArray(exclusionsData?.allow) ? exclusionsData.allow : []) {
-    byAllowed.set(x.ref, x);
-    if (x.ref.startsWith('note:') || x.ref.startsWith('note-folder:')) {
-      byAllowedNote.set(openedName(x.ref), x);
-    }
-  }
+  const shut = byName(items), open = byName(Array.isArray(exclusionsData?.allow) ? exclusionsData.allow : []);
 
   // A rule that names its files is about that entry, whatever id it has now.
   const fileOf = (candidate) => archiveMap?.entries?.given.get(candidate)?.file;
@@ -960,28 +943,27 @@ export function matchExclusion(exclusionsData, ref, meta = {}, archiveMap = null
       const its = naming(items, candidate);
       if (its || naming(exclusionsData.allow, candidate)) return its;
     }
-    if (byExcluded.has(candidate)) return byExcluded.get(candidate);
+    if (shut.ref.has(candidate)) return shut.ref.get(candidate);
     if (candidate.startsWith('note:') || candidate.startsWith('note-folder:')) {
-      return byExcludedNote.get(sameName(candidate)) || (!findAllowed(candidate) && loose.get(looseRef(candidate))) || null;
+      return shut.same.get(sameName(candidate)) || (!findAllowed(candidate) && shut.loose.get(looseRef(candidate))) || null;
     }
     return null;
   };
   const findAllowed = (candidate) => {
-    if (byAllowed.has(candidate)) {
-      const rule = byAllowed.get(candidate);
+    if (open.ref.has(candidate)) {
+      const rule = open.ref.get(candidate);
       // An entry without an `id` may have come by the id of the one that was opened.
       const now = (rule.files || rule.id) && fileOf(candidate);
       if ((!now || (rule.files ? rule.files.includes(now) : archiveMap.entries.wrote.get(now) === rule.id)) && isOpenedAs(rule, archiveMap?.chapters?.get(candidate))) return rule;
     }
     if (candidate.startsWith('h-')) return naming(exclusionsData.allow, candidate);
     if (candidate.startsWith('note:') || candidate.startsWith('note-folder:')) {
-      return byAllowedNote.get(openedName(candidate)) || null;
+      return open.opened.get(openedName(candidate)) || null;
     }
     return null;
   };
 
-  const excludedWorkIds = items.filter((x) => x.ref.startsWith('w-')).map((x) => x.ref);
-
+  const excludedWorkIds = shut.works;
   const chain = ancestorChainOf(ref, meta, archiveMap, excludedWorkIds);
   // Closing a passage closes the margin note beside it, also one on a footnote of that passage. Opening one passage
   // does not open the note: that passage is asked only whether it is closed.
