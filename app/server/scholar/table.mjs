@@ -20,7 +20,9 @@ import {
 import { loadSourceBlock } from './quotations.mjs';
 import { getStyleXml } from './styles.mjs';
 import { createCslProcessor } from './csl-engine.mjs';
-import { assertSafeId, isNameless, peopleOf, shortTitleAlone } from './util.mjs';
+import { assertSafeId, authorsOf, isNameless, peopleOf, shortTitleAlone } from './util.mjs';
+import { getWorkTexts } from '../archive.mjs';
+import { chapterOf } from '../../ui/desk/chapter-place.js';
 import { escapeXml, smartenText } from '../export/markdown-ast.mjs';
 import { buildZip } from '../export/zip.mjs';
 import {
@@ -115,7 +117,7 @@ function syntheticCslFromWorkMeta(workId, meta) {
     type: meta?.kind === 'article' ? 'article-journal' : 'book',
     title: meta?.title || workId,
   };
-  const authors = peopleOf(meta?.author);
+  const authors = authorsOf(meta);
   if (authors.length) item.author = authors;
   const short = shortTitleAlone(meta?.short, meta?.title, authors);
   if (short && short !== meta.title) item['title-short'] = short;
@@ -272,6 +274,20 @@ function buildQuestionColumns(notes) {
   return { columns, claimToQuestion, questionIds: new Set(questions.map((q) => q.id)) };
 }
 
+/** Where a passage stands in a book without pages: its chapter, as the Studio cites it. Each book is looked at once. */
+function chapterPlaces(archiveDir) {
+  const books = new Map();
+  return async ({ workId, textId }) => {
+    if (!workId || !textId) return '';
+    if (!books.has(workId)) {
+      books.set(workId, Promise.all([getWorkTexts(archiveDir, workId), readWorkMeta(archiveDir, workId)]).catch(() => [[], null]));
+    }
+    const [texts, meta] = await books.get(workId);
+    const text = texts.find((t) => t.id === textId);
+    return text ? chapterOf(text, texts, [meta?.title, meta?.short]) : '';
+  };
+}
+
 function pageLabelOfBlock(block, start = 0) {
   if (!block) return '';
   if (Array.isArray(block.pageBreaks) && block.pageBreaks.length) {
@@ -331,6 +347,7 @@ export async function getReadingTable(archiveDir, projectId, { style: requestedS
   // Gather evidence notes and map each to (rowKey, questionId)
   const cells = {};
   const evidenceNotes = notes.filter((n) => n.kind === 'evidence');
+  const chapterPlace = chapterPlaces(archiveDir);
   for (const note of evidenceNotes) {
     const qId = questionIds.has(note.parentId)
       ? note.parentId
@@ -358,6 +375,7 @@ export async function getReadingTable(archiveDir, projectId, { style: requestedS
       cells[key] = { rowKey: row.rowKey, questionId: qId, entries: [], notFound: null };
     }
     const page = primaryLink.page ? String(primaryLink.page) : '';
+    const place = page || await chapterPlace({ workId: primaryLink.workId || row.workId, textId: primaryLink.textId });
     const entry = {
       noteId: note.id,
       title: note.title,
@@ -376,8 +394,8 @@ export async function getReadingTable(archiveDir, projectId, { style: requestedS
       end: typeof primaryLink.end === 'number' ? primaryLink.end : null,
       ...(primaryLink.endBlockId ? { endBlockId: primaryLink.endBlockId } : {}),
       page,
-      shortCitation: buildShortCitationText(row.cslItem, page),
-      shortCitationRuns: buildShortCitationRuns(row.cslItem, page),
+      shortCitation: buildShortCitationText(row.cslItem, place),
+      shortCitationRuns: buildShortCitationRuns(row.cslItem, place),
       updated: note.updated || note.created || null,
     };
     // What the files say of it: its own words, whose side it is on, and who found it.
@@ -726,6 +744,7 @@ export async function fillTableCell(archiveDir, projectId, input) {
 
   await clearNotFoundCheck(archiveDir, projectId, row.rowKey, questionId);
 
+  const place = page || await chapterPlaces(archiveDir)({ workId, textId });
   return {
     note,
     entry: {
@@ -744,8 +763,8 @@ export async function fillTableCell(archiveDir, projectId, input) {
       start,
       end,
       page,
-      shortCitation: buildShortCitationText(row.cslItem, page),
-      shortCitationRuns: buildShortCitationRuns(row.cslItem, page),
+      shortCitation: buildShortCitationText(row.cslItem, place),
+      shortCitationRuns: buildShortCitationRuns(row.cslItem, place),
       updated: note.updated,
     },
   };

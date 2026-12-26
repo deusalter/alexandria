@@ -53,7 +53,7 @@ function runsInto(parent, text, from, to, spans, points, soften, readings = []) 
   }
 }
 
-const STYLES = [['em', 'em', null, 1], ['strong', 'strong', null, 2], ['sc', 'span', 'sc', 3]];
+const STYLES = [['em', 'em', null, 1], ['strong', 'strong', null, 2], ['sc', 'span', 'sc', 3], ['strike', 's', null, 3]];
 
 function spansFor(b, marks, textLen = 0, keys = null) {
   const out = [];
@@ -117,7 +117,7 @@ export function setBlock(b, o = {}) {
   let el;
   if (kind === 'h') el = put(h('h' + Math.min(6, Math.max(2, (b.level || 2))), { class: 'blk blk-h' + (capitals(text) ? ' capitals' : ''), 'aria-level': Math.min(6, Math.max(2, (b.level || 2)) + 1), ...legible(text) }));
   else if (kind === 'verse') {
-    el = h('div', { class: 'blk stanza' });
+    el = h('div', { class: 'blk stanza' + (text.split('\n').length > 11 ? ' long' : '') });
     let from = 0;
     text.split('\n').forEach((line, i) => {
       const src = Array.isArray(b.lines) ? b.lines[i] : null, own = /^[ \u00A0\t]*/.exec(line)[0].length;
@@ -246,6 +246,7 @@ function lead(el) {
 // stands alone (no quotation mark before it, no comma after it, which would grow with it).
 export function markOpening(blocks) {
   let first = blocks.find((el) => el.matches('p.blk:not(.speech), .stanza')); if (!first) return;
+  if (first.childElementCount > 5 && first.matches('.stanza')) first.classList.add('long');   // else the name would stand alone on its page
   // What stands over it, a motto or a few verses, is not where it begins.
   const at = blocks.indexOf(first), i = blocks.findIndex((el, i) => i >= at && el.matches('p.blk:not(.speech)') && el._text.length > 220), above = i < 0 ? [] : blocks.slice(at, i);
   if (above.length && above.length < 9 && above.some((el) => el.matches('.stanza, .blk-quote')) && above.every((el) => el.matches('.stanza, .blk-quote, .attribution, .break') || (el._text?.length || 0) < 90)) first = blocks[i];
@@ -262,7 +263,7 @@ export function setNote(f, o = {}) {
       if (i === 0) el.append(h('span', { class: 'fnmark', 'data-x': '' }, (f.mark || '*') + ' '));
       const pick = (k) => { const v = f[k]; return v && Array.isArray(v[i]) && Array.isArray(v[i][0]) ? v[i] : i === 0 && v && typeof v[0]?.[0] === 'number' ? v : []; };
       const shown = as(p, ways[i]?.lang || own.lang);
-      runsInto(el, shown, 0, p.length, [...spansFor({ em: pick('em'), strong: pick('strong'), sc: pick('sc') }, []), ...dashes(shown, NAMED)], [], o.soften || ((t) => t), pick('ruby'));
+      runsInto(el, shown, 0, p.length, [...spansFor({ em: pick('em'), strong: pick('strong'), sc: pick('sc'), strike: pick('strike') }, []), ...dashes(shown, NAMED)], [], o.soften || ((t) => t), pick('ruby'));
       return el; }));
 }
 
