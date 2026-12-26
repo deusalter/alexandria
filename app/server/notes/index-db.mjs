@@ -3,20 +3,21 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { isMainThread, Worker } from 'node:worker_threads';
-import { anyForm, apart, bare, bareWithPlaces, forIndex, plain } from '../bare.mjs';
-import { dotted, enough, fold, GOES_ON, inHebrew, isSmall, leads, loosely, nearly, spelled, telltale, UNSPACED, WORD } from '../../ui/js/match.js';
+import { anyForm, apart, bare, bareWithPlaces, forIndex, nearForIndex, plain } from '../bare.mjs';
+import { dotted, enough, fold, GOES_ON, hasLast, HOW, inHebrew, isPhrase, isSmall, leads, loosely, nearly, spelled, telltale, termsOf, unbroken, UNSPACED, WORD } from '../../ui/js/match.js';
 import { safeResolve, ensureDir } from '../fs-atomic.mjs';
 import { drawnWords, isDrawing, sayings, wordsOnly } from '../../ui/js/mind/drawing-read.js';
 import { parseFrontMatter, parseMarkdown, normalizeHeading, slugifyHeading, extractOpening } from './markdown.mjs';
+import { safePath } from './safe-names.mjs';
 import { farFrom, nameWords } from './near.mjs';
 import { noticeRenames } from './renamed-outside.mjs';
-import { watchTree } from '../watch-tree.mjs';
+import { watchFolder, watchTree } from '../watch-tree.mjs';
 import { wordCount } from '../fs-atomic.mjs';
 import { detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
 import { copyOfNote } from '../sync/pages.mjs';
 import { lookForYours } from '../written-over.mjs';
 
-const SCHEMA_VERSION = 12;
+const SCHEMA_VERSION = 15;
 const MAX_FTS_TEXT_BYTES = 8 * 1024 * 1024; // Safety guard per single file for FTS
 const MAX_INDEX_TEXT_BYTES = 16 * 1024 * 1024; // Skip in-memory parsing for huge text/markdown files
 const MAX_READ_CONCURRENCY = 32;
@@ -34,17 +35,18 @@ const TABLE_EXTS = new Set(['.csv', '.tsv']);
 const dbCache = new Map(); // resolvedArchiveDir -> { db, dbPath, lastSyncMs, bgSync }
 const openings = new Map(); // resolvedArchiveDir -> the opening that is under way
 const archiveQueues = new Map(); // resolvedArchiveDir -> Promise chain (shared with store.mjs)
+const lookQueues = new Map(); // the same for those that look through all notes: they do not stand in the way of a write
 const archiveWriteGen = new Map(); // resolvedArchiveDir -> monotonic mutation counter
 
 /**
  * Serialize archive note index and filesystem mutations per archive so background
  * syncs and concurrent writes can never race or drop newly created notes.
  */
-export function enqueueArchiveOp(archiveDir, fn) {
+export function enqueueArchiveOp(archiveDir, fn, line = archiveQueues) {
   const key = path.resolve(archiveDir);
-  const prev = archiveQueues.get(key) || Promise.resolve();
+  const prev = line.get(key) || Promise.resolve();
   const next = prev.then(fn, fn);
-  archiveQueues.set(key, next.catch(() => {}));
+  line.set(key, next.catch(() => {}));
   return next;
 }
 
@@ -302,10 +304,11 @@ async function openAnew(archiveDir, key, dbPath) {
     watchTimer: null,
     watchDirty: false,
     awaited: null,
+    restUntil: 0, // see lookSoon
     pendingWatchFiles: new Set(),
     pendingWatchUnknown: false,
-    recentInAppPaths: new Map(),
     lookup: null,
+    apart: new Set(), // the workers that read many notes now: { worker, meanwhile }
   };
   dbCache.set(key, entry);
   attachNotesWatcher(archiveDir, entry);
@@ -331,89 +334,42 @@ export function getCachedLookup(archiveDir, db) {
   }
   return buildLookupFromDb(db);
 }
-export function markInAppPath(archiveDir, relPath) {
-  const entry = dbCache.get(path.resolve(archiveDir));
-  if (!entry || !relPath) return;
-  const now = Date.now();
-  const norm = String(relPath).replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
-  entry.recentInAppPaths.set(norm, now + 600);
-  const parent = path.posix.dirname(norm);
-  if (parent && parent !== '.') {
-    entry.recentInAppPaths.set(parent, now + 600);
-  }
-  if (entry.recentInAppPaths.size > 256) {
-    for (const [k, exp] of entry.recentInAppPaths) {
-      if (exp <= now) entry.recentInAppPaths.delete(k);
-    }
-  }
-}
 
-async function isBatchSelfEcho(archiveDir, entry, pendingFiles) {
+/**
+ * Whether the index holds these files as they are on the disk: then there is nothing to look for, as after each save in
+ * the app. Runs in the line of the writes, so no save is caught half done. What changes inside a folder is told under
+ * its own name; of the folder itself only its names are compared.
+ */
+async function isTakenIn(archiveDir, entry, pendingFiles) {
   const root = notesRootDir(archiveDir);
-  const now = Date.now();
-  const exact = entry.db.prepare('SELECT mtime_ms, size FROM files WHERE path = ?');
-  const anyCase = entry.db.prepare('SELECT mtime_ms, size FROM files WHERE lower(path) = ? LIMIT 1');
-  const lookup = (rel) => exact.get(rel) || anyCase.get(rel.toLowerCase()); // the second reads every row: only when the first finds nothing
+  const byPath = entry.db.prepare('SELECT mtime_ms, size FROM files WHERE path = ?');
+  const names = entry.db.prepare('SELECT name FROM files WHERE folder = ?');
+  const isFolder = entry.db.prepare('SELECT 1 FROM folders WHERE path = ?');
   for (const rel of pendingFiles) {
-    const keyLower = rel.toLowerCase();
-    const exp = entry.recentInAppPaths?.get(keyLower);
-    if (!exp || exp <= now) return false;
-    let absPath;
-    try {
-      absPath = safeResolve(root, rel);
-    } catch {
-      return false;
-    }
+    const row = byPath.get(rel);
     let st = null;
     try {
-      st = await fsp.lstat(absPath);
+      st = await fsp.lstat(safeResolve(root, rel));
     } catch (err) {
-      if (!err || err.code !== 'ENOENT') return false;
+      if (err?.code !== 'ENOENT') return false;
     }
     if (!st) {
-      // File removed on disk: self-echo only if already removed from index
-      const row = lookup(rel);
-      if (row) return false;
-      continue;
-    }
-    if (st.isDirectory()) {
-      // Parent directory mtime notification from atomicWriteFile on Windows: still check
-      // whether an external file appeared or changed inside this folder.
-      let dirEntries;
-      try {
-        dirEntries = await fsp.readdir(absPath, { withFileTypes: true });
-      } catch {
-        return false;
-      }
-      for (const ent of dirEntries) {
-        if (!ent.isFile()) continue;
+      if (row || isFolder.get(rel)) return false;
+    } else if (st.isDirectory()) {
+      if (rel && !isFolder.get(rel)) return false;
+      const known = new Set(names.all(rel).map((x) => x.name));
+      for (const ent of await fsp.readdir(safeResolve(root, rel), { withFileTypes: true })) {
         if (ent.name.startsWith('.') || ent.name.endsWith('.tmp')) continue;
-        const childRel = rel ? `${rel}/${ent.name}` : ent.name;
-        const childRow = lookup(childRel);
-        if (!childRow) return false;
-        let childSt;
-        try {
-          childSt = await fsp.lstat(path.join(absPath, ent.name));
-        } catch {
-          return false;
-        }
-        if (Math.round(childSt.mtimeMs) !== childRow.mtime_ms || childSt.size !== childRow.size) {
-          return false;
-        }
-      }
-      continue;
+        if (ent.isDirectory() ? !isFolder.get(rel ? `${rel}/${ent.name}` : ent.name) : ent.isFile() && !known.delete(ent.name)) return false;
     }
-    if (!st.isFile()) return false;
-    const row = lookup(rel);
-    if (!row) return false;
-    if (Math.round(st.mtimeMs) !== row.mtime_ms || st.size !== row.size) {
-      return false;
-    }
+      if (known.size > 0) return false;
+    } else if (!row || Math.round(st.mtimeMs) !== row.mtime_ms || st.size !== row.size) return false;
   }
   return true;
 }
 
-function triggerWatcherSync(archiveDir, key, entry) {
+/** Looks through all notes, or, given a few `files`, only when one of them is not in the index yet. */
+function triggerWatcherSync(archiveDir, key, entry, files = null) {
   const latest = dbCache.get(key);
   if (!latest || latest !== entry) return;
   if (latest.bgSync) {
@@ -421,17 +377,50 @@ function triggerWatcherSync(archiveDir, key, entry) {
     return;
   }
   latest.watchDirty = false;
-  latest.bgSync = syncNoteIndex(archiveDir)
+  latest.bgSync = (async () => {
+    if (files && latest.lastSyncMs && await enqueueArchiveOp(archiveDir, () => isTakenIn(archiveDir, latest, files)).catch(() => false)) return null;
+    const began = Date.now();
+    try {
+      return await syncNoteIndex(archiveDir);
+    } finally {
+      latest.restUntil = Date.now() + Math.min((Date.now() - began) * 4, 5_000);
+    }
+  })()
     .catch(() => {})
     .finally(() => {
-      const c = dbCache.get(key);
-      if (!c || c !== entry) return;
-      c.bgSync = null;
-      if (c.watchDirty) {
-        c.watchDirty = false;
+      entry.bgSync = null; // also when the index was closed meanwhile: somebody may be waiting for this
+      if (dbCache.get(key) !== entry) return;
+      if (entry.watchDirty) {
+        entry.watchDirty = false;
         triggerWatcherSync(archiveDir, key, entry);
       }
     });
+}
+
+const MANY_FILES = 20;
+const cameByTheDozen = (entry) => entry.pendingWatchUnknown || entry.pendingWatchFiles.size > MANY_FILES;
+
+/**
+ * What the watcher told of is looked at when no more has come for a moment. For many files all are looked through, with a
+ * rest between while they go on coming.
+ */
+function lookSoon(archiveDir, key, entry) {
+  if (entry.watchTimer) clearTimeout(entry.watchTimer);
+  const soon = cameByTheDozen(entry) ? Math.max(120, entry.restUntil - Date.now()) : 120;
+  entry.watchTimer = setTimeout(() => {
+    const latest = dbCache.get(key);
+    if (!latest || latest !== entry) return;
+    latest.watchTimer = null;
+    if (latest.bgSync) {
+      latest.bgSync.finally(() => lookSoon(archiveDir, key, entry));
+      return;
+    }
+    const files = cameByTheDozen(latest) ? null : [...latest.pendingWatchFiles];
+    latest.pendingWatchFiles.clear();
+    latest.pendingWatchUnknown = false;
+    triggerWatcherSync(archiveDir, key, entry, files);
+  }, soon);
+  if (typeof entry.watchTimer.unref === 'function') entry.watchTimer.unref();
 }
 
 /** There are no notes yet, and no folder for them: the folder above is watched until somebody puts one there. */
@@ -453,9 +442,17 @@ function awaitNotesRoot(archiveDir, key, entry) {
     if (entry.watcher) triggerWatcherSync(archiveDir, key, entry); // what came with it
   };
   try {
-    const w = (entry.awaited = fs.watch(above, { persistent: false }, look));
+    const w = (entry.awaited = watchFolder(above, { persistent: false }, look));
     w.unref?.();
-    w.on('error', done);
+    w.on('error', () => {
+      done();
+      // That folder went too: the next one above it is watched.
+      setTimeout(() => {
+        if (dbCache.get(key) !== entry) return;
+        attachNotesWatcher(archiveDir, entry);
+        if (entry.watcher) triggerWatcherSync(archiveDir, key, entry);
+      }, 500).unref();
+    });
     if (fs.existsSync(root)) look(); // it came while we began
   } catch {
     // Non-fatal: the next look at the notes finds them
@@ -463,7 +460,7 @@ function awaitNotesRoot(archiveDir, key, entry) {
 }
 
 function attachNotesWatcher(archiveDir, entry) {
-  if (!entry || entry.watcher) return;
+  if (!entry || entry.watcher || !isMainThread) return; // a worker reads once, and the app is told of what comes
   const root = notesRootDir(archiveDir);
   const key = path.resolve(archiveDir);
   if (!fs.existsSync(root)) return awaitNotesRoot(archiveDir, key, entry);
@@ -480,29 +477,7 @@ function attachNotesWatcher(archiveDir, entry) {
     } else {
       cur.pendingWatchUnknown = true;
     }
-    if (cur.watchTimer) clearTimeout(cur.watchTimer);
-    cur.watchTimer = setTimeout(() => {
-      const latest = dbCache.get(key);
-      if (!latest || latest !== entry) return;
-      latest.watchTimer = null;
-      const pendingFiles = [...latest.pendingWatchFiles];
-      const pendingUnknown = latest.pendingWatchUnknown;
-      latest.pendingWatchFiles.clear();
-      latest.pendingWatchUnknown = false;
-
-      if (!pendingUnknown && pendingFiles.length > 0) {
-        isBatchSelfEcho(archiveDir, latest, pendingFiles)
-          .then((selfEcho) => {
-            if (!selfEcho) triggerWatcherSync(archiveDir, key, entry);
-          })
-          .catch(() => {
-            triggerWatcherSync(archiveDir, key, entry);
-          });
-      } else {
-        triggerWatcherSync(archiveDir, key, entry);
-      }
-    }, 120);
-    if (typeof cur.watchTimer.unref === 'function') cur.watchTimer.unref();
+    lookSoon(archiveDir, key, cur);
   };
 
   try {
@@ -511,7 +486,7 @@ function attachNotesWatcher(archiveDir, entry) {
       watcher = watchTree(root, onWatchEvent, { skip: (rel) => path.basename(rel).startsWith('.') });
     } catch (err) {
       if (err && (err.code === 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM' || err.code === 'ENOSYS')) {
-        watcher = fs.watch(root, { recursive: false, persistent: false }, onWatchEvent);
+        watcher = watchFolder(root, { recursive: false, persistent: false }, onWatchEvent);
       } else {
         throw err;
       }
@@ -553,7 +528,7 @@ export function closeNoteIndex(archiveDir) {
     cached.watcher?.close();
     cached.awaited?.close();
   } catch {}
-  cached.apart?.terminate();
+  for (const { worker } of cached.apart) worker.terminate();
   try {
     cached.db.close();
   } catch {}
@@ -574,19 +549,7 @@ export async function flushAndCloseNoteIndex(archiveDir) {
 }
 
 export function closeAllNoteIndexes() {
-  for (const key of [...dbCache.keys()]) {
-    const cached = dbCache.get(key);
-    if (cached?.watchTimer) clearTimeout(cached.watchTimer);
-    if (cached?.watchRestartTimer) clearTimeout(cached.watchRestartTimer);
-    try {
-      cached?.watcher?.close();
-      cached?.awaited?.close();
-    } catch {}
-    try {
-      cached?.db?.close();
-    } catch {}
-    dbCache.delete(key);
-  }
+  for (const key of [...dbCache.keys()]) closeNoteIndex(key);
 }
 
 process.once('beforeExit', closeAllNoteIndexes);
@@ -685,8 +648,8 @@ async function parseFileForIndex(relPath, absPath, mtimeMs, size) {
     folder,
     name,
     stem,
-    stem_lower: stem.toLowerCase(),
-    name_lower: name.toLowerCase(),
+    stem_lower: asKey(stem),
+    name_lower: asKey(name),
     ext,
     kind,
     title: stem || name,
@@ -795,11 +758,11 @@ function lookupOf(rows) {
       _blocksJson: r.blocks_json,
     };
     byPath.set(r.path, info);
-    byPathLower.set(r.path.toLowerCase(), r.path);
+    byPathLower.set(asKey(r.path), r.path);
 
     if (r.kind === 'markdown') {
       const noExt = r.ext ? r.path.slice(0, -r.ext.length) : r.path;
-      if (r.ext === '.md' || !byPathNoExtLower.has(noExt.toLowerCase())) byPathNoExtLower.set(noExt.toLowerCase(), r.path); // Plan.md goes before Plan.markdown
+      if (r.ext === '.md' || !byPathNoExtLower.has(asKey(noExt))) byPathNoExtLower.set(asKey(noExt), r.path); // Plan.md goes before Plan.markdown
 
       if (!byStemLower.has(r.stem_lower)) byStemLower.set(r.stem_lower, []);
       byStemLower.get(r.stem_lower).push(r.path);
@@ -808,7 +771,7 @@ function lookupOf(rows) {
         try {
           const aliases = r.aliases || JSON.parse(r.aliases_json);
           for (const a of aliases) {
-            const al = String(a).trim().toLowerCase();
+            const al = asKey(String(a).trim());
             if (!al) continue;
             if (!byAliasLower.has(al)) byAliasLower.set(al, []);
             byAliasLower.get(al).push(r.path);
@@ -847,6 +810,9 @@ function lookupOf(rows) {
   };
 }
 
+/** One spelling for a name: a Mac may keep an é in two parts, and a link has it in one. */
+export const asKey = (name) => name.normalize('NFC').toLowerCase();
+
 function commonPrefixDepth(folderA, folderB) {
   if (!folderA && !folderB) return 1;
   const a = folderA ? folderA.split('/') : [];
@@ -854,6 +820,16 @@ function commonPrefixDepth(folderA, folderB) {
   let i = 0;
   while (i < a.length && i < b.length && a[i].toLowerCase() === b[i].toLowerCase()) i++;
   return i;
+}
+
+const MD_END = /\.(?:md|markdown)$/i;
+/** The file at exactly this path, with or without the ending of a note. */
+const named = (lookup, rel) => (lookup.byPath.get(rel) || lookup.byPath.get(`${rel}.md`))?.path;
+/** Where two names in one folder differ only in their capitals, a link means the one that is written like it. */
+function inTheseLetters(paths, name, end) {
+  if (paths.length < 2) return paths;
+  const { dirname, basename } = path.posix, own = paths.filter((p) => basename(p).replace(end, '') === name);
+  return paths.filter((p) => own.includes(p) || !own.some((o) => dirname(o) === dirname(p)));
 }
 
 function disambiguateCandidates(candidates, sourcePath) {
@@ -924,7 +900,29 @@ function verifySubpath(lookup, resolvedPath, heading, blockId) {
 /**
  * Resolve a raw Obsidian wiki-link or local Markdown link target against the lookup table.
  */
-export function resolveLinkTarget(lookup, { target, heading = null, blockId = null, external = false }, sourcePath) {
+/** Where a link leads. A name as it is written goes first, then the nearest one that every computer takes, as notes from Obsidian are called here. */
+export function resolveLinkTarget(lookup, link, sourcePath) {
+  const found = namedOrWhole(lookup, link, sourcePath);
+  if (found.status !== 'unresolved' || !link.target) return found;
+  // [[What is time?]]: there is no file of that name, and the note is called What is time.
+  const raw = link.target.replace(/\\/g, '/').trim(), whole = link.heading ? `${raw}#${link.heading}` : raw;
+  return safePath(raw) === raw && safePath(whole) === whole ? found : namedOrWhole(lookup, link, sourcePath, safePath);
+}
+
+/** `as`: how the name is spelled. */
+function namedOrWhole(lookup, link, sourcePath, as = (name) => name) {
+  const found = leadsTo(lookup, { ...link, target: link.target && as(link.target.replace(/\\/g, '/').trim()) }, sourcePath);
+  if (found.status !== 'unresolved' || !link.target || !link.heading) return found;
+  // There is no such note. A note may have a `#` in its name: then what looks like a heading is the rest of it.
+  // The spaces beside the `#` are not in the link any more.
+  for (const sign of ['#', ' #', '# ', ' # ']) {
+    const whole = leadsTo(lookup, { target: as(link.target.replace(/\\/g, '/') + sign + link.heading) }, sourcePath);
+    if (whole.resolvedPath) return { ...whole, matchedBy: 'whole' };
+  }
+  return found;
+}
+
+function leadsTo(lookup, { target, heading = null, blockId = null, external = false }, sourcePath) {
   if (external) {
     return { resolvedPath: null, status: 'external', matchedBy: null, candidates: [] };
   }
@@ -946,9 +944,9 @@ export function resolveLinkTarget(lookup, { target, heading = null, blockId = nu
   if (clean.startsWith('./') || clean.startsWith('../')) {
     const joined = path.posix.normalize(srcFolder ? `${srcFolder}/${clean}` : clean);
     if (!joined.startsWith('..')) {
-      const exact = lookup.byPath.get(joined)?.path
-        || lookup.byPathLower.get(joined.toLowerCase())
-        || lookup.byPathNoExtLower.get(joined.toLowerCase());
+      const exact = named(lookup, joined)
+        || lookup.byPathLower.get(asKey(joined))
+        || lookup.byPathNoExtLower.get(asKey(joined));
       if (exact) {
         const check = verifySubpath(lookup, exact, heading, blockId);
         return { resolvedPath: exact, status: check.status, matchedBy: 'relative', candidates: [exact] };
@@ -958,11 +956,11 @@ export function resolveLinkTarget(lookup, { target, heading = null, blockId = nu
   }
 
   const noLead = clean.replace(/^\/+/, '');
-  const lower = noLead.toLowerCase();
+  const lower = asKey(noLead);
 
   // 3. Exact or case-insensitive path from notes root
   const directPath =
-    lookup.byPath.get(noLead)?.path ||
+    named(lookup, noLead) ||
     lookup.byPathLower.get(lower) ||
     lookup.byPathNoExtLower.get(lower);
   if (directPath) {
@@ -973,9 +971,9 @@ export function resolveLinkTarget(lookup, { target, heading = null, blockId = nu
   // 4. Relative to source note's folder (for Markdown links like `[x](sub/Note.md)` without `./`)
   if (srcFolder) {
     const relJoined = `${srcFolder}/${noLead}`;
-    const relLower = relJoined.toLowerCase();
+    const relLower = asKey(relJoined);
     const relPath =
-      lookup.byPath.get(relJoined)?.path ||
+      named(lookup, relJoined) ||
       lookup.byPathLower.get(relLower) ||
       lookup.byPathNoExtLower.get(relLower);
     if (relPath) {
@@ -992,7 +990,7 @@ export function resolveLinkTarget(lookup, { target, heading = null, blockId = nu
     // Try exact filename first (covers attachments like `photo.png`, `doc.pdf`, `board.canvas`, and `Note.md`)
     const byName = lookup.byNameLower.get(lower);
     if (byName && byName.length > 0) {
-      const pick = disambiguateCandidates(byName, sourcePath);
+      const pick = disambiguateCandidates(inTheseLetters(byName, noLead, /$/), sourcePath);
       if (pick.ambiguous) {
         return { resolvedPath: null, status: 'ambiguous', matchedBy: 'name', candidates: pick.candidates };
       }
@@ -1003,7 +1001,7 @@ export function resolveLinkTarget(lookup, { target, heading = null, blockId = nu
     // Try Markdown note stem
     const byStem = lookup.byStemLower.get(stemKey);
     if (byStem && byStem.length > 0) {
-      const pick = disambiguateCandidates(byStem, sourcePath);
+      const pick = disambiguateCandidates(inTheseLetters(byStem, noLead.replace(MD_END, ''), MD_END), sourcePath);
       if (pick.ambiguous) {
         return { resolvedPath: null, status: 'ambiguous', matchedBy: 'stem', candidates: pick.candidates };
       }
@@ -1030,13 +1028,17 @@ function extractTargetLeafLower(targetRaw) {
   const clean = String(targetRaw || '').replace(/\\/g, '/').trim();
   if (!clean) return '';
   const lastSlash = clean.lastIndexOf('/');
-  const leaf = (lastSlash === -1 ? clean : clean.slice(lastSlash + 1)).toLowerCase();
+  const leaf = asKey(safePath(lastSlash === -1 ? clean : clean.slice(lastSlash + 1)));
   return leaf.replace(/\.(?:md|markdown)$/i, '');
 }
 
 function collectLeafKeysForRow(row, targetSet) {
   if (!row) return;
-  if (row.stem_lower) targetSet.add(row.stem_lower);
+  if (row.stem_lower) {
+    targetSet.add(row.stem_lower);
+    targetSet.add(extractTargetLeafLower(row.stem_lower)); // as it is kept of a link to it
+    if (row.stem_lower.includes('#')) targetSet.add(extractTargetLeafLower(row.stem_lower.split('#')[0])); // [[Week #1]] is kept as a link to Week
+  }
   if (row.name_lower) {
     targetSet.add(row.name_lower);
     const stripped = row.name_lower.replace(/\.(?:md|markdown)$/i, '');
@@ -1049,7 +1051,7 @@ function collectLeafKeysForRow(row, targetSet) {
         try { return JSON.parse(row.aliases_json); } catch { return []; }
       })();
   for (const a of aliases) {
-    const al = String(a || '').trim().toLowerCase();
+    const al = asKey(String(a || '').trim());
     if (!al) continue;
     targetSet.add(al);
     const leaf = extractTargetLeafLower(al);
@@ -1174,7 +1176,13 @@ function prepareStatements(db) {
   };
 }
 
+/** What the app writes while a worker reads: the worker does not know of it, and the links it touches are looked at again after that. */
+function meanwhile(archiveDir, what) {
+  for (const x of dbCache.get(path.resolve(archiveDir))?.apart || []) x.meanwhile.push(what);
+}
+
 function resolveLinksInDb(archiveDir, db, stmts, onlySources = null, lookup = getCachedLookup(archiveDir, db)) {
+  meanwhile(archiveDir, onlySources ? { sourcePaths: onlySources } : { all: true });
   const linkRows = onlySources
     ? onlySources.flatMap((src) =>
         db.prepare(
@@ -1203,6 +1211,7 @@ function resolveLinksInDb(archiveDir, db, stmts, onlySources = null, lookup = ge
  * creating, modifying, renaming, or deleting a small set of notes.
  */
 function resolveLinksForAffected(archiveDir, db, stmts, { sourcePaths = [], resolvedPaths = [], leafKeys = [] } = {}) {
+  meanwhile(archiveDir, { sourcePaths, resolvedPaths, leafKeys });
   const lookup = getCachedLookup(archiveDir, db);
   const seen = new Map();
   const addRows = (rows) => {
@@ -1244,9 +1253,10 @@ function resolveLinksForAffected(archiveDir, db, stmts, { sourcePaths = [], reso
   }
 }
 
-/** Writes one after the other in short stretches: in between the app answers, and the other one that writes here can write. */
-async function inSlices(db, items, write) {
-  for (let i = 0; i < items.length; ) {
+/** Writes one after the other in short stretches, each when it is its `turn`: what you save comes in between. */
+async function inSlices(db, items, turn, write) {
+  for (let i = 0; i < items.length; )
+    await turn(() => {
     const until = performance.now() + SLICE_MS;
     db.exec('BEGIN IMMEDIATE');
     try {
@@ -1257,8 +1267,7 @@ async function inSlices(db, items, write) {
       try { db.exec('ROLLBACK'); } catch {}
       throw err;
     }
-    await new Promise(setImmediate);
-  }
+    });
 }
 
 function deleteFileFromDb(stmts, relPath) {
@@ -1274,53 +1283,126 @@ function deleteFileFromDb(stmts, relPath) {
 }
 
 /**
- * Many files at once. What each link leads to is worked out from all of them before the first is written, so that every
- * file stands there with its links right. Then the files that were here before are asked whether theirs lead elsewhere now.
- * `links_due` stands in the index until that is done: if this is cut short, the next reading does it.
+ * In the worker (read-many.mjs): everything that is new or changed is read, and written in short stretches. `turn` gives
+ * each of them its place in the line of the writes. What each link leads to is worked out from all files before the first is
+ * written, so that every file stands there with its links right. Then the files that were here before are asked whether
+ * theirs lead elsewhere now. `links_due` stands in the index until the app has taken it up: if this is cut short, the next
+ * reading does it all again.
  */
-async function writeMany(archiveDir, db, { folders, toDelete, parsed }) {
+export async function readMany(archiveDir, turn) {
+  const db = await openNoteIndex(archiveDir);
+  const { existing, folders, foldersCame, foldersWent, toParse, toDelete } = await compare(archiveDir, db);
+  const parsed = await parseAll(toParse, MAX_READ_CONCURRENCY);
   const stmts = prepareStatements(db);
-  const set = db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)');
   const replaced = new Set([...toDelete, ...parsed.map((rec) => rec.path)]);
   const staying = db.prepare(LOOKUP_ROWS).all().filter((row) => !replaced.has(row.path));
   const lookup = lookupOf([...staying, ...parsed]);
+
+  const root = notesRootDir(archiveDir);
+  const onDisk = (rel, known) => {
   try {
-    await inSlices(db, [folders], () => {
-      set.run('links_due', '1');
-      stmts.clearFolders.run();
-      for (const fl of folders) stmts.upsertFolder.run(fl);
-    });
-    await inSlices(db, toDelete, (p) => deleteFileFromDb(stmts, p));
-    await inSlices(db, parsed, (rec) =>
-      writeFileRecordToDb(db, stmts, rec, (link) =>
-        resolveLinkTarget(lookup, { target: link.target, heading: link.heading, blockId: link.blockId, external: link.external }, rec.path)));
-    await inSlices(db, staying, (row) => resolveLinksInDb(archiveDir, db, stmts, [row.path], lookup));
-    await inSlices(db, [lookup], () => {
-      set.run('full_sync_done', '1');
-      db.prepare("DELETE FROM meta WHERE key = 'links_due'").run();
-    });
-  } finally {
-    invalidateCachedLookup(archiveDir);
+      const at = safeResolve(root, rel);
+      const st = fs.lstatSync(at);
+      return known || isCalled(fs.realpathSync.native(at), rel) ? st : null;
+    } catch {
+      return null;
   }
+  };
+  const rowOf = db.prepare('SELECT mtime_ms, size FROM files WHERE path = ?');
+  const left = { resolvedPaths: [], leafKeys: new Set() };
+  /** What was written, moved or removed since it was read stays as it is in the index, and what leads to it is asked again. */
+  const isStill = (rel, rec) => {
+    const now = rowOf.get(rel);
+    const was = existing.get(rel);
+    if (now?.mtime_ms === was?.mtimeMs && now?.size === was?.size) {
+      const st = onDisk(rel, rec);
+      if (rec ? st && Math.round(st.mtimeMs) === rec.mtime_ms && st.size === rec.size : !st) return true;
+    }
+    left.resolvedPaths.push(rel);
+    if (rec) collectLeafKeysForRow(rec, left.leafKeys);
+    return false;
+  };
+  let addedOrUpdated = 0;
+  let deleted = 0;
+  await inSlices(db, [folders], turn, () => {
+    db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('links_due', '1')").run();
+    for (const p of foldersWent) if (!onDisk(p)?.isDirectory()) db.prepare('DELETE FROM folders WHERE path = ?').run(p);
+    for (const p of foldersCame) if (onDisk(p)?.isDirectory()) stmts.upsertFolder.run(p);
+  });
+  await inSlices(db, toDelete, turn, (p) => {
+    if (!isStill(p)) return;
+    deleteFileFromDb(stmts, p);
+    deleted++;
+  });
+  await inSlices(db, parsed, turn, (rec) => {
+    if (!isStill(rec.path, rec)) return;
+    writeFileRecordToDb(db, stmts, rec, (link) =>
+      resolveLinkTarget(lookup, { target: link.target, heading: link.heading, blockId: link.blockId, external: link.external }, rec.path));
+    addedOrUpdated++;
+  });
+  await inSlices(db, staying, turn, (row) => resolveLinksInDb(archiveDir, db, stmts, [row.path], lookup));
+  return { folders, addedOrUpdated, deleted, left: { resolvedPaths: left.resolvedPaths, leafKeys: [...left.leafKeys] } };
 }
 
-/** The same reading, done by a worker, while the app goes on. Resolves to what it did, or to null when it could not. */
-function readApart(archiveDir, entry) {
-  return new Promise((resolve) => {
-    let did = null;
+/** Has a worker read what is new, while the app goes on. Resolves to what it did, or to null when it could not. */
+async function readApart(archiveDir, inLine) {
+  const { apart } = indexOf(archiveDir);
+  const told = [];
+  const did = await new Promise((resolve) => {
+    let worker;
     try {
-      const worker = new Worker(new URL('./read-many.mjs', import.meta.url), { execArgv: ['--no-warnings'], workerData: archiveDir });
-      entry.apart = worker;
-      worker.on('message', (m) => (did = m));
+      worker = new Worker(new URL('./read-many.mjs', import.meta.url), { execArgv: ['--no-warnings'], workerData: archiveDir });
+    } catch {
+      return resolve(null);
+    }
+    const one = { worker, meanwhile: told };
+    let result = null;
+    let gone = false;
+    let ends = () => {}; // of the stretch it writes just now
+    apart.add(one);
+    worker.on('message', (m) => {
+      if (m === 'done') ends();
+      else if (m !== 'turn') result = m;
+      else
+        inLine(() => new Promise((done) => {
+          if (gone) return done();
+          ends = done;
+          worker.postMessage('go');
+        }));
+    });
       worker.on('error', (err) => console.error('The notes are read here, for the worker could not:', err.message));
       worker.on('exit', () => {
-        entry.apart = null;
-        resolve(did);
+      gone = true;
+      apart.delete(one);
+      for (const other of apart) other.meanwhile.push({ all: true }); // one that reads beside the line does not know what this one wrote in it
+      ends();
+      resolve(result);
       });
-    } catch {
-      resolve(null);
+  });
+  if (!did) return null;
+  await inLine(() => {
+    const { db } = indexOf(archiveDir);
+    const stmts = prepareStatements(db);
+    const all = [...told, did.left];
+    const each = (key) => [...new Set(all.flatMap((x) => x[key] || []))];
+    invalidateCachedLookup(archiveDir);
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if (all.some((x) => x.all)) resolveLinksInDb(archiveDir, db, stmts);
+      else resolveLinksForAffected(archiveDir, db, stmts, { sourcePaths: each('sourcePaths'), resolvedPaths: each('resolvedPaths'), leafKeys: each('leafKeys') });
+      linksDone(db);
+      db.exec('COMMIT');
+    } catch (err) {
+      try { db.exec('ROLLBACK'); } catch {}
+      throw err;
     }
   });
+  return did;
+}
+
+/** The index is whole. */
+function linksDone(db) {
+  db.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('full_sync_done', '1'); DELETE FROM meta WHERE key = 'links_due'");
 }
 
 async function mapConcurrent(items, limit, fn) {
@@ -1340,153 +1422,192 @@ async function mapConcurrent(items, limit, fn) {
 /**
  * Incrementally sync `<archive>/.alexandria/notes.db` with `<archive>/memory/notes/`.
  * Only reads & parses files whose `(mtimeMs, size)` changed since the last sync.
- * Uses the per-archive write generation and queue so concurrent creates/saves can
- * never be deleted or overwritten by a stale walk.
+ * The folder is looked through and read beside the writes, which wait only while a few files are taken in; a great many
+ * files are read by a worker. Whatever was written meanwhile is left as it is in the index, so that a create or save is
+ * never deleted or overwritten by a stale walk.
  */
 export async function syncNoteIndex(archiveDir, { alreadyQueued = false } = {}) {
-  const runSync = async () => {
-    const db = await openNoteIndex(archiveDir);
-    const { files, folders } = await walkNotesRoot(archiveDir);
+  return alreadyQueued ? lookThrough(archiveDir, true) : enqueueArchiveOp(archiveDir, () => lookThrough(archiveDir, false), lookQueues);
+}
 
-    const existingRows = db.prepare('SELECT path, mtime_ms, size FROM files').all();
+/** What the folder has and the index has not, and the other way round. */
+async function compare(archiveDir, db) {
     const existing = new Map();
-    for (const r of existingRows) {
-      existing.set(r.path, { mtimeMs: r.mtime_ms, size: r.size });
-    }
-
+  for (const r of db.prepare('SELECT path, mtime_ms, size FROM files').all()) existing.set(r.path, { mtimeMs: r.mtime_ms, size: r.size });
+  const foldersBefore = new Set(db.prepare('SELECT path FROM folders').all().map((r) => r.path));
+  const { files, folders } = await walkNotesRoot(archiveDir);
     const seenPaths = new Set();
     const toParse = [];
-
     for (const f of files) {
       seenPaths.add(f.path);
       const prev = existing.get(f.path);
-      if (!prev || prev.mtimeMs !== f.mtimeMs || prev.size !== f.size) {
-        toParse.push(f);
+    if (!prev || prev.mtimeMs !== f.mtimeMs || prev.size !== f.size) toParse.push(f);
       }
-    }
-
-    const toDelete = [];
-    for (const p of existing.keys()) {
-      if (!seenPaths.has(p)) toDelete.push(p);
-    }
-
-    await lookForYours(archiveDir, notesRootDir(archiveDir), toParse.filter((f) => !existing.has(f.path)));
-
-    const linksDue = Boolean(db.prepare("SELECT 1 FROM meta WHERE key = 'links_due'").get());
-    if (toParse.length === 0 && toDelete.length === 0 && !linksDue) {
-      const existingFolders = db.prepare('SELECT path FROM folders ORDER BY path ASC').all().map((r) => r.path);
-      const foldersUnchanged =
-        existingFolders.length === folders.length &&
-        existingFolders.every((p, idx) => p === folders[idx]);
-      if (!foldersUnchanged || !isFullSyncDone(db)) {
-        const stmts = prepareStatements(db);
-        db.exec('BEGIN IMMEDIATE');
-        try {
-          stmts.clearFolders.run();
-          for (const fl of folders) stmts.upsertFolder.run(fl);
-          db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run('full_sync_done', '1');
-          db.exec('COMMIT');
-        } catch (err) {
-          try { db.exec('ROLLBACK'); } catch {}
-          throw err;
-        }
-      }
-      const entry = dbCache.get(path.resolve(archiveDir));
-      if (entry) {
-        entry.lastSyncMs = Date.now();
-        attachNotesWatcher(archiveDir, entry);
-      }
-      return { db, folders, addedOrUpdated: 0, deleted: 0 };
-    }
-
-    // Before the worker is sent out: what it notices stays with the worker.
-    if (toDelete.length && isMainThread) noticeRenames(archiveDir, existing, files);
-
-    const read = (did) => {
-      const entry = dbCache.get(path.resolve(archiveDir));
-      if (entry) {
-        entry.lastSyncMs = Date.now();
-        attachNotesWatcher(archiveDir, entry);
-      }
-      return { db, folders, ...did };
+  const onDisk = new Set(folders);
+  return {
+    existing,
+    files,
+    folders,
+    foldersCame: folders.filter((p) => !foldersBefore.has(p)),
+    foldersWent: [...foldersBefore].filter((p) => !onDisk.has(p)),
+    toParse,
+    toDelete: [...existing.keys()].filter((p) => !seenPaths.has(p)),
     };
-    if (isMainThread && toParse.length + toDelete.length > APART) {
-      const entry = dbCache.get(path.resolve(archiveDir));
-      const did = entry && (await readApart(archiveDir, entry));
-      if (!entry || dbCache.get(path.resolve(archiveDir)) !== entry) throw new Error('The archive was closed while its notes were being read.');
-      invalidateCachedLookup(archiveDir);
-      if (did) return read(did);
-    }
+}
 
-    const parsedRaw = await mapConcurrent(toParse, MAX_READ_CONCURRENCY, async (f) => {
+/** Reads these files, so many at a time. One that has just gone, or cannot be read now, is left out. */
+async function parseAll(files, readers) {
+  const parsed = await mapConcurrent(files, readers, async (f) => {
       try {
         return await parseFileForIndex(f.path, f.absPath, f.mtimeMs, f.size);
       } catch (err) {
-        if (
-          err &&
-          (err.code === 'ENOENT' ||
-            err.code === 'EBUSY' ||
-            err.code === 'EACCES' ||
-            err.code === 'EPERM' ||
-            err.code === 'ERR_FS_FILE_TOO_LARGE')
-        ) {
-          return null;
-        }
+      if (err && ['ENOENT', 'EBUSY', 'EACCES', 'EPERM', 'ERR_FS_FILE_TOO_LARGE'].includes(err.code)) return null;
         throw err;
       }
     });
-    const parsed = parsedRaw.filter(Boolean);
+  return parsed.filter(Boolean);
+}
 
-    const did = { addedOrUpdated: parsed.length, deleted: toDelete.length };
-    if (existing.size === 0 || linksDue || parsed.length + toDelete.length > 50) {
-      await writeMany(archiveDir, db, { folders, toDelete, parsed });
-      return read(did);
+/** Whether the file or folder found there has exactly this name: Windows and macOS find `Town` under `town` too. */
+const isCalled = (real, rel) => real.split(path.sep).join('/').endsWith('/' + rel);
+
+/**
+ * What other programs did to the files since the last look: a copy of your words is kept where one wrote over them, and a note
+ * that one renamed is known by both names. In the line of the writes, so that no save is caught half done, and in the app
+ * itself before a worker is sent out: what a worker notices stays with it. What the app moved, made or removed since the look
+ * is in the index already, and nobody else did it.
+ */
+async function whatOthersDid(archiveDir, db, { existing, files, toParse, toDelete }) {
+  await lookForYours(archiveDir, notesRootDir(archiveDir), toParse.filter((f) => !existing.has(f.path)));
+  if (toDelete.length === 0) return;
+  const inIndex = db.prepare('SELECT 1 FROM files WHERE path = ?');
+  const byUs = new Set(toDelete.filter((p) => !inIndex.get(p)));
+  const before = byUs.size ? new Map([...existing].filter(([p]) => !byUs.has(p))) : existing;
+  noticeRenames(archiveDir, before, files.filter((f) => existing.has(f.path) || !inIndex.get(f.path)));
+}
+
+async function lookThrough(archiveDir, alreadyQueued, mayApart = isMainThread) {
+  const inLine = alreadyQueued ? async (act) => act() : (act) => enqueueArchiveOp(archiveDir, act);
+  const db = await openNoteIndex(archiveDir);
+  const gen = getArchiveWriteGen(archiveDir);
+  const { existing, files, folders, foldersCame, foldersWent, toParse, toDelete } = await compare(archiveDir, db);
+  if (isMainThread) {
+    const same = await inLine(async () => indexOf(archiveDir).db === db && (await whatOthersDid(archiveDir, db, { existing, files, toParse, toDelete }), true));
+    if (!same) return lookThrough(archiveDir, alreadyQueued, mayApart); // another index was opened meanwhile
+  }
+  const linksDue = Boolean(db.prepare("SELECT 1 FROM meta WHERE key = 'links_due'").get());
+  if (mayApart && (linksDue || toParse.length + toDelete.length > APART)) {
+    const did = await readApart(archiveDir, inLine);
+    const entry = indexOf(archiveDir);
+    if (!did || entry.db !== db) return lookThrough(archiveDir, alreadyQueued, Boolean(did)); // it could not, or another index was opened meanwhile
+    entry.lastSyncMs = Date.now();
+    attachNotesWatcher(archiveDir, entry);
+    return { db, folders: did.folders, addedOrUpdated: did.addedOrUpdated, deleted: did.deleted };
     }
 
-    const affectedLeafKeys = new Set();
-    const affectedResolved = new Set();
-    const affectedSources = new Set();
-    const prevMetaStmt = db.prepare('SELECT stem_lower, name_lower, aliases_json FROM files WHERE path = ?');
-    for (const delPath of toDelete) {
-      affectedResolved.add(delPath);
-      collectLeafKeysForRow(prevMetaStmt.get(delPath), affectedLeafKeys);
-    }
-    for (const rec of parsed) {
-      affectedSources.add(rec.path);
-      affectedResolved.add(rec.path);
-      collectLeafKeysForRow(prevMetaStmt.get(rec.path), affectedLeafKeys);
-      collectLeafKeysForRow(rec, affectedLeafKeys);
+  // Beside what you do, a few at a time are read; nobody writes yet when the index is made.
+  const parsed = await parseAll(toParse, alreadyQueued || existing.size === 0 ? MAX_READ_CONCURRENCY : 4);
+
+  const root = notesRootDir(archiveDir);
+  const rowOf = (path) => db.prepare('SELECT mtime_ms, size FROM files WHERE path = ?').get(path);
+  const onDisk = async (rel, known) => {
+    const at = safeResolve(root, rel);
+    const st = await fsp.lstat(at).catch(() => null);
+    return st && (known || isCalled(await fsp.realpath(at).catch(() => ''), rel)) ? st : null;
+  };
+  /** What the app wrote, moved or removed since the look is in the index already, and stays as it is there. */
+  const isStill = async (rel, rec) => {
+    const now = rowOf(rel);
+    const was = existing.get(rel);
+    if (now?.mtime_ms !== was?.mtimeMs || now?.size !== was?.size) return false;
+    if (gen === getArchiveWriteGen(archiveDir)) return true;
+    const st = await onDisk(rel, rec);
+    return rec ? Boolean(st) && Math.round(st.mtimeMs) === rec.mtime_ms && st.size === rec.size : !st;
+  };
+  const all = existing.size === 0 ? parsed.length || 1 : TAKEN_AT_ONCE;
+  const todo = [...toDelete.map((path) => ({ path })), ...parsed.map((rec) => ({ path: rec.path, rec }))];
+  let addedOrUpdated = 0;
+  let deleted = 0;
+  for (let i = 0; i < todo.length; i += all) {
+    const some = todo.slice(i, i + all);
+    const taken = await inLine(async () => {
+      if (indexOf(archiveDir).db !== db) return null;
+      const still = await mapConcurrent(some, MAX_READ_CONCURRENCY, ({ path, rec }) => isStill(path, rec));
+      const now = some.filter((_, k) => still[k]);
+      takeIn(archiveDir, db, { recs: now.filter((x) => x.rec).map((x) => x.rec), gone: now.filter((x) => !x.rec).map((x) => x.path), every: existing.size === 0 });
+      return now;
+    });
+    if (!taken) return lookThrough(archiveDir, alreadyQueued, mayApart); // another index was opened meanwhile
+    for (const x of taken) x.rec ? addedOrUpdated++ : deleted++;
     }
 
+  const seen = new Set(folders);
+  const done = await inLine(async () => {
+    const entry = indexOf(archiveDir);
+    if (entry.db !== db) return false;
+    const isFolder = async (p) => gen === getArchiveWriteGen(archiveDir) ? seen.has(p) : Boolean((await onDisk(p))?.isDirectory());
+    const came = [];
+    const went = [];
+    for (const p of foldersCame) if (await isFolder(p)) came.push(p);
+    for (const p of foldersWent) if (!(await isFolder(p))) went.push(p);
+    if (came.length || went.length || linksDue || !isFullSyncDone(db)) {
     const stmts = prepareStatements(db);
     db.exec('BEGIN IMMEDIATE');
     try {
-      stmts.clearFolders.run();
-      for (const fl of folders) stmts.upsertFolder.run(fl);
-
-      for (const delPath of toDelete) deleteFileFromDb(stmts, delPath);
-      for (const rec of parsed) {
-        writeFileRecordToDb(db, stmts, rec);
+        for (const p of went) db.prepare('DELETE FROM folders WHERE path = ?').run(p);
+        for (const p of came) stmts.upsertFolder.run(p);
+        if (linksDue) resolveLinksInDb(archiveDir, db, stmts);
+        linksDone(db);
+        db.exec('COMMIT');
+      } catch (err) {
+        try { db.exec('ROLLBACK'); } catch {}
+        throw err;
       }
-
-      invalidateCachedLookup(archiveDir);
-      resolveLinksForAffected(archiveDir, db, stmts, {
-        sourcePaths: [...affectedSources],
-        resolvedPaths: [...affectedResolved],
-        leafKeys: [...affectedLeafKeys],
+    }
+    entry.lastSyncMs = Date.now();
+    attachNotesWatcher(archiveDir, entry);
+    return true;
       });
-      db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run('full_sync_done', '1');
+  return done ? { db, folders, addedOrUpdated, deleted } : lookThrough(archiveDir, alreadyQueued, mayApart);
+}
+
+function indexOf(archiveDir) {
+  const entry = dbCache.get(path.resolve(archiveDir));
+  if (!entry) throw new Error('The index of the notes was closed.');
+  return entry;
+}
+
+const TAKEN_AT_ONCE = 50; // so many files at a time, and what you write comes in between
+
+/** Takes files that were read into the index, and those that are gone out of it. `every`: all links are looked at. */
+function takeIn(archiveDir, db, { recs, gone, every }) {
+  if (recs.length === 0 && gone.length === 0) return;
+  const leafKeys = new Set();
+  const prevMetaStmt = db.prepare('SELECT stem_lower, name_lower, aliases_json FROM files WHERE path = ?');
+  if (!every) {
+    for (const p of gone) collectLeafKeysForRow(prevMetaStmt.get(p), leafKeys);
+    for (const rec of recs) {
+      collectLeafKeysForRow(prevMetaStmt.get(rec.path), leafKeys);
+      collectLeafKeysForRow(rec, leafKeys);
+    }
+  }
+  const stmts = prepareStatements(db);
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    for (const p of gone) deleteFileFromDb(stmts, p);
+    for (const rec of recs) writeFileRecordToDb(db, stmts, rec);
+    invalidateCachedLookup(archiveDir);
+    if (every) resolveLinksInDb(archiveDir, db, stmts, null);
+    else {
+      const sources = recs.map((rec) => rec.path);
+      resolveLinksForAffected(archiveDir, db, stmts, { sourcePaths: sources, resolvedPaths: [...gone, ...sources], leafKeys: [...leafKeys] });
+    }
       db.exec('COMMIT');
     } catch (err) {
       invalidateCachedLookup(archiveDir);
       try { db.exec('ROLLBACK'); } catch {}
       throw err;
     }
-    return read(did);
-  };
-
-  if (alreadyQueued) return runSync();
-  return enqueueArchiveOp(archiveDir, runSync);
 }
 
 export function isFullSyncDone(db) {
@@ -1518,7 +1639,7 @@ export async function ensureNoteIndexReady(archiveDir, { force = false, upToDate
     if (!upToDate) await cached.firstLook;
   }
   if (upToDate && cached) {
-    if (cached.watchTimer) {
+    if (cached.watchTimer || cached.pendingWatchFiles.size || cached.pendingWatchUnknown) {
       // Files were written a moment ago: they are read now, and not when all has been quiet for a while.
       clearTimeout(cached.watchTimer);
       cached.watchTimer = null;
@@ -1531,6 +1652,17 @@ export async function ensureNoteIndexReady(archiveDir, { force = false, upToDate
 
   const folders = db.prepare('SELECT path FROM folders ORDER BY path ASC').all().map((r) => r.path);
   return { db, folders };
+}
+
+/**
+ * Before something that looks through all notes in the line of the writes: when many files are just coming, they are read
+ * here first, beside the line, and little is left to read there.
+ */
+export async function settleNotes(archiveDir) {
+  const key = path.resolve(archiveDir);
+  await lookQueues.get(key);
+  const entry = dbCache.get(key);
+  if (!entry?.lastSyncMs || entry.bgSync || cameByTheDozen(entry)) await ensureNoteIndexReady(archiveDir, { upToDate: true }).catch(() => {});
 }
 
 const PATIENCE_MS = 400;
@@ -1595,15 +1727,15 @@ function patchCachedLookup(archiveDir, prevRow, rec) {
   if (prevRow) {
     const oldPath = rec.path;
     lookup.byPath.delete(oldPath);
-    lookup.byPathLower.delete(oldPath.toLowerCase());
+    lookup.byPathLower.delete(asKey(oldPath));
     if (prevRow.kind === 'markdown') {
       const oldNoExt = prevRow.ext ? oldPath.slice(0, -prevRow.ext.length) : oldPath;
-      lookup.byPathNoExtLower.delete(oldNoExt.toLowerCase());
+      lookup.byPathNoExtLower.delete(asKey(oldNoExt));
       removeFromLookupMap(lookup.byStemLower, prevRow.stem_lower, oldPath);
       if (prevRow.aliases_json && prevRow.aliases_json !== '[]') {
         try {
           for (const a of JSON.parse(prevRow.aliases_json)) {
-            const al = String(a || '').trim().toLowerCase();
+            const al = asKey(String(a || '').trim());
             if (al) removeFromLookupMap(lookup.byAliasLower, al, oldPath);
           }
         } catch {}
@@ -1624,13 +1756,13 @@ function patchCachedLookup(archiveDir, prevRow, rec) {
     _blocksJson: null,
   };
   lookup.byPath.set(rec.path, info);
-  lookup.byPathLower.set(rec.path.toLowerCase(), rec.path);
+  lookup.byPathLower.set(asKey(rec.path), rec.path);
   if (rec.kind === 'markdown') {
     const noExt = rec.ext ? rec.path.slice(0, -rec.ext.length) : rec.path;
-    lookup.byPathNoExtLower.set(noExt.toLowerCase(), rec.path);
+    lookup.byPathNoExtLower.set(asKey(noExt), rec.path);
     addToLookupMap(lookup.byStemLower, rec.stem_lower, rec.path);
     for (const a of rec.aliases || []) {
-      const al = String(a || '').trim().toLowerCase();
+      const al = asKey(String(a || '').trim());
       if (al) addToLookupMap(lookup.byAliasLower, al, rec.path);
     }
   }
@@ -1639,7 +1771,6 @@ function patchCachedLookup(archiveDir, prevRow, rec) {
 
 export async function indexSingleFile(archiveDir, relPath, { reResolveAll = false } = {}) {
   const db = await openNoteIndex(archiveDir);
-  markInAppPath(archiveDir, relPath);
   const absPath = safeResolve(notesRootDir(archiveDir), relPath);
   const st = await fsp.stat(absPath);
   const rec = await parseFileForIndex(relPath, absPath, Math.round(st.mtimeMs), st.size);
@@ -1699,8 +1830,6 @@ export async function applyMoveIndexUpdate(
   } = {}
 ) {
   const db = await openNoteIndex(archiveDir);
-  for (const p of deletedPaths) markInAppPath(archiveDir, p);
-  for (const p of updatedPaths) markInAppPath(archiveDir, p);
 
   const root = notesRootDir(archiveDir);
   const uniqueUpdated = [...new Set(updatedPaths)];
@@ -1799,7 +1928,6 @@ export async function applyMoveIndexUpdate(
  */
 export async function removeIndexedPaths(archiveDir, relPaths) {
   const db = await openNoteIndex(archiveDir);
-  for (const p of relPaths) markInAppPath(archiveDir, p);
   const prevMetaStmt = db.prepare('SELECT stem_lower, name_lower, aliases_json FROM files WHERE path = ?');
   const leafKeys = new Set();
   for (const p of relPaths) {
@@ -1987,11 +2115,21 @@ function unspacedRows(db, q, scopeSql, scopeParams) {
   return found;
 }
 
-/** All the words of a query one after another, for FTS5: to the letter, and then with the last of them still growing.
- *  What says no more than the query itself is left out. */
-function asTypedExprs(rawQuery) {
-  const parts = bare(inHebrew(rawQuery)).match(/"[^"]+"|\S+/g) || [], words = parts.join(' ').match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu) || [], phrase = words.join(' '), grows = !/"$/.test(parts.at(-1) || '"'), many = parts.length > 1 && words.length > 1;
-  return [words.length && (many || grows || leads(phrase).length) && forIndex(phrase, false, true), many && grows && forIndex(phrase, true, true)].filter(Boolean);
+/** What FTS5 is asked for a query, what answers it best first: { expr, how }, how as HOW of match.js counts it. The words to
+ *  the letter, one after another, close together, or anywhere; and then the same where they are still growing.
+ *  What says no more than one before it is left out. In a row is without the small words that Korean, Arabic and Hebrew set against a word: those come after. */
+function exprsOf(rawQuery) {
+  const asked = [...bare(inHebrew(rawQuery)).matchAll(/"([^"]+)"|(\S+)/g)].map((m) => [((m[1] || m[2]).match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu) || []).join(' '), !m[1]]).filter(([words]) => words);
+  if (!asked.length) return [];
+  const words = asked.map(([w]) => w.toLowerCase()), tell = asked.filter((x, i) => !isSmall(words[i])), last = asked.at(-1)[1];
+  const row = (grows) => forIndex(words.join(' '), grows && last, true), sought = tell.length > 1 ? tell : asked;
+  const near = (grows) => { // the small words may stand anywhere, and are there. Null where the others can be printed in too many ways to ask for
+    const close = nearForIndex(sought.map(([w, open]) => [w, grows && open]), CLOSE);
+    return close && [close, ...asked.filter((x) => !sought.includes(x)).map(([w, open]) => forIndex(w, grows && open))].join(' AND ');
+  };
+  const all = [[row(false), HOW.row], [isPhrase(words) && row(true), HOW.phrase], [near(false), HOW.near], [asked.map(([w]) => forIndex(w)).join(' AND '), HOW.apart],
+    [row(true), HOW.rowGrows], [near(true), HOW.nearGrows], [buildFtsMatchExpr(rawQuery), HOW.apartGrows]];
+  return all.filter(([expr], i) => expr && all.findIndex((x) => x[0] === expr) === i).map(([expr, how]) => ({ expr, how }));
 }
 
 const WORDS = new RegExp(`[${WORD}]+`, 'gu');
@@ -2007,16 +2145,20 @@ function placeIn(said, index) {
 }
 
 const AROUND = 160; // letters of a note that are shown
-const NEAR = 100, MANY = 300; // words so close stand together; of a word that is everywhere only so many are looked at
+const CLOSE = 15, NEAR = 100, MANY = 300; // so many words or letters apart at most, words stand together: words so close stand together; of a word that is everywhere only so many are looked at
 
 /** What a note says where the words asked for stand as typed, or else where most of those that tell are together ("the" and its like say nothing of a place), from the text as it was written. */
 function saidAround(all, rawQuery) {
   const said = all.slice(0, 200_000), text = plain(said);
-  const asked = [...dotted(inHebrew(plain(rawQuery))).matchAll(/"([^"]+)"|(\S+)/g)].map((m) => (m[1] || m[2]).match(WORDS)).filter(Boolean);
+  const asked = [...dotted(inHebrew(plain(rawQuery))).matchAll(/"([^"]+)"|(\S+)/g)].map((m) => { const words = (m[1] || m[2]).match(WORDS); return words && Object.assign(words, { open: !m[1] }); }).filter(Boolean);
   const spaced = (words) => !words.some((w) => UNSPACED.test(w)), before = (words) => (leads(words.join(' ')).length ? `(?:${leads(words.join(' ')).join('|')})?` : '');
-  const where = (words) => { const say = words.map((w, i) => spelled(w, i === words.length - 1)); return new RegExp(spaced(words) ? `(?<![${WORD}])${before(words)}${say.join(`[^${WORD}]+`)}` : say.join(`[^${WORD}]*`), 'gu'); };
-  const inARow = asked.length > 0 && where(asked.flat()), toTheLetter = inARow && new RegExp(`${inARow.source}${spaced(asked.flat()) && !GOES_ON.test(asked.flat().at(-1)) ? `(?![${WORD}])` : ''}`, 'gu').exec(text);
-  let first = toTheLetter || (asked.length > 1 ? inARow.exec(text) : null);
+  const as = (words, grows) => {
+    const say = words.map((w, i) => spelled(w, grows && i === words.length - 1)), open = grows || GOES_ON.test(words.at(-1));
+    return new RegExp(spaced(words) ? `(?<![${WORD}])${before(words)}${say.join(`[^${WORD}]+`)}${open ? '' : `(?![${WORD}])`}` : say.join(`[^${WORD}]*`), 'gu');
+  };
+  // A word that stands whole in it is not looked for in longer ones. One that does not may still be growing, if it is not in quotation marks.
+  const grown = new Map(asked.map((words) => [words, words.open && text.search(as(words, false)) < 0])), where = (words) => as(words, grown.get(words));
+  const row = asked.flat(); let first = asked.length > 1 ? as(row, false).exec(text) || ((grown.get(asked.at(-1)) || (asked.at(-1).open && isPhrase(row))) && as(row, true).exec(text)) : null;
   if (!first) {
     const tell = asked.filter((words) => words.length > 1 || !isSmall(words[0])), sought = tell.length ? tell : asked;
     const all = sought.map((words, which) => { const some = []; for (const m of text.matchAll(where(words))) { m.which = which; some.push(m); if (some.length >= MANY) break; } return some; }), found = all.flat();
@@ -2033,11 +2175,11 @@ function saidAround(all, rawQuery) {
       }
     });
     found.sort((a, b) => a.index - b.index);
-    let most = 0, apart = 0; // the most of the words, and among those places the one where they are closest
+    let most = 0, apart = 0; // the most of the words, and among those places the one where they are closest, or one alone that is rarer here
     for (let i = 0; i < found.length && (most < sought.length || apart); i++) {
       const near = new Set(); let to = 0;
       for (let j = i; j < found.length && found[j].index - found[i].index < NEAR; j++) if (!near.has(found[j].which)) { near.add(found[j].which); to = found[j].index - found[i].index; }
-      if (near.size > most || (near.size === most && to < apart)) { most = near.size; apart = to; first = found[i]; }
+      if (near.size > most || (near.size === most && (to < apart || (most === 1 && all[found[i].which].length < all[first.which].length)))) { most = near.size; apart = to; first = found[i]; }
     }
   }
   if (!first) return { text: said.slice(0, AROUND).trim(), start: 0, end: 0 };
@@ -2195,7 +2337,7 @@ export function queryListSearch(
   add(near.filter((r) => r.far < 2));
 
   // 2. Words (body/tags) matches via FTS5 (rank without snippet first; compute snippets only for the returned page)
-  // Those that say it as it was typed come before those that have the words somewhere.
+  // Those that say it as it was typed come before those that have the words somewhere, and a whole word before the beginning of a longer one.
   const matchExpr = buildFtsMatchExpr(q);
   if (matchExpr) {
     try {
@@ -2209,10 +2351,14 @@ export function queryListSearch(
         LIMIT 500
       `);
       const most = combined.length + 500;
-      for (const r of [...asTypedExprs(q), matchExpr].flatMap((expr) => ranked.all(expr, ...scopeParams))) { // one that is in two of them counts once
+      for (const { expr, how } of exprsOf(q)) {
+        if (combined.length >= most) break;
+        let rows = []; try { rows = ranked.all(expr, ...scopeParams); } catch { /* one that cannot be asked for does not take the others with it */ }
+        for (const r of rows) { // one that is in two of them counts once
         if (seen.has(r.path) || combined.length >= most) continue;
         seen.add(r.path);
-        combined.push({ path: r.path, _ftsRowid: r.fts_rowid });
+          combined.push({ path: r.path, _ftsRowid: r.fts_rowid, _how: how });
+        }
       }
     } catch {
       // Malformed FTS syntax falls back cleanly to title matches
@@ -2236,11 +2382,13 @@ export function queryListSearch(
     // SQLite's snippet() takes a second or more for a hundred long notes and a word of one letter; reading them does not.
     const file = db.prepare(`SELECT path, folder, name, ext, kind, title, opening, words, mtime_ms, size, has_frontmatter, tags_json, aliases_json FROM files WHERE path = ?`);
     const body = db.prepare('SELECT coalesce(said, body) AS text FROM notes_fts WHERE rowid = ?');
+    const terms = termsOf(q);
     for (const r of ftsPageRows) {
-      const id = r._ftsRowid;
-      delete r._ftsRowid;
-      Object.assign(r, file.get(r.path), { match: { text: '', start: 0, end: 0 } });
-      try { r.match = (r.has_frontmatter ? saidInside : saidAround)(body.get(id)?.text || '', q); } catch {}
+      const id = r._ftsRowid, how = r._how;
+      delete r._ftsRowid; delete r._how;
+      Object.assign(r, file.get(r.path), { match: { text: '', start: 0, end: 0, how } });
+      const said = body.get(id)?.text || ''; if (how >= HOW.rowGrows && terms.length && !hasLast(fold(unbroken(said.slice(0, 200_000))), terms)) r.match.longer = true;
+      try { Object.assign(r.match, (r.has_frontmatter ? saidInside : saidAround)(said, q)); } catch {}
     }
   }
 

@@ -18,6 +18,7 @@ import {
   listAllowedLinkedNotes,
   readAllowedLinkedNote,
 } from '../memory/linked-notes.mjs';
+import { withoutPlace } from '../notes/same-name.mjs';
 import {
   AGENT_DISPLAY_NAME,
   normalizeAgentId,
@@ -93,7 +94,7 @@ async function yourWordsAt(archiveDir, ref, { annotationById, memoryById, manusc
     return inYourVoice((its.length ? its : ref.includes('/') ? [] : chapters).map((c) => c.rawText || (c.text || []).join('\n')).join('\n')) || null;
   }
   if (ref.startsWith('note:')) {
-    const file = safeResolve(path.join(archiveDir, 'memory', 'notes'), ref.slice('note:'.length).split('#')[0]);
+    const file = safeResolve(path.join(archiveDir, 'memory', 'notes'), withoutPlace(ref.slice('note:'.length)));
     return inYourVoice((await fs.readFile(file, 'utf8')).replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, '')) || null; // what stands above a note is about it
   }
   if (ref.startsWith('s-')) {

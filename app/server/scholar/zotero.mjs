@@ -508,6 +508,7 @@ function takeAttachmentName(rel, takenNames) {
 
 async function persistZoteroItems(archiveDir, parsedItems, readAttachmentFn, { onDuplicate = 'rename', sourceFormat = 'zotero' } = {}) {
   const imported = [];
+  const completed = [];
   const skipped = [];
   const errors = [];
   const warnings = [];
@@ -536,8 +537,12 @@ async function persistZoteroItems(archiveDir, parsedItems, readAttachmentFn, { o
       );
       saved = res.source;
       replacedId = res.replacedId;
+      if (res.added) {
+        completed.push({ id: saved.id, title: saved.title, added: res.added });
+        continue;
+      }
     } catch (err) {
-      if (err && err.statusCode === 409 && onDuplicate === 'skip') {
+      if (err && err.statusCode === 409 && (onDuplicate === 'skip' || onDuplicate === 'complete')) {
         skipped.push({ id: rawItem.id || null, title: rawItem.title || '', reason: err.message });
       } else {
         errors.push({ id: rawItem.id || null, title: rawItem.title || '', error: err?.message || String(err) });
@@ -643,7 +648,7 @@ async function persistZoteroItems(archiveDir, parsedItems, readAttachmentFn, { o
     imported.push(saved);
   }
 
-  return { imported, skipped, errors, warnings };
+  return { imported, completed, skipped, errors, warnings };
 }
 
 /**

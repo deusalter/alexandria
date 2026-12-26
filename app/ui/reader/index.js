@@ -3,6 +3,7 @@
 import { makeFlow } from './flow.js';
 import { capitals, h, printed } from './set.js';
 import { capitals as legible } from '../js/script.js';
+import { endsWith } from '../js/how-far.js';
 import { headOf, rangeOf } from './offsets.js';
 import { openBook, nameOf, pattern } from './book.js';
 import { UNSPACED } from '../js/match.js';
@@ -100,14 +101,14 @@ export function mount(host, route, ctx) {
   const tuned = () => { const t = ctx.tuned?.() || {}; return fit({ ...type, ...Object.fromEntries(Object.entries(t).filter(([, v]) => v != null)), ...(scan && { turned: false }) }); };
   const flow = makeFlow(scroller, {
     said: ctx.announce,
-    chapters: book.chapters, load: book.load, type: tuned(), scale: ctx.scale, asset: ctx.asset && ((src) => ctx.asset(book.work.id, src)), colophon, keys: book.work.guide ? keyLabel : null,
+    chapters: book.chapters, load: book.load, book: ctx.quote || scan ? null : book.work, type: tuned(), scale: ctx.scale, asset: ctx.asset && ((src) => ctx.asset(book.work.id, src)), colophon, keys: book.work.guide ? keyLabel : null,
     notesUnder: () => ctx.notesUnder?.(), foldLeft: () => ctx.foldLeft?.(),
     items(P) { notes.items(P); voices(P); },
-    furniture: (P) => ctx.furniture?.(P), onProgress() {},
+    furniture: (P) => ctx.furniture?.(P), opens: (P) => ctx.opens?.(P, book.work, { n: book.chapters.findIndex((c) => c.id === P.id), of: book.chapters.length }), onProgress() {},
     onChapter(P) { P.flow = flow; setTimeout(() => { if (!dead) original?.leaves(P.col); }); setTimeout(notes.left); returns.then((r) => r?.opened(P)); quoting.then((q) => q?.opened(P)); for (const b of file ? P.chapter.blocks : []) for (const x of [b, ...(b.pageBreaks || [])]) if (x.page && x.pageLabel) leaves.set(x.page, x.pageLabel); ctx.opened?.(P); if (visit.on) late = true; else opened(P.id); if (trail.length && trail.at(-1).to !== P.id) { if (visit.on) trail.at(-1).to = P.id; else trail = []; } paint(); },
     // Reading on puts the app's bar out of the way; turning back brings it. Being put somewhere is neither.
-    onPlace(p) { if (p.read && at && p.book !== at.book) ctx.quiet?.(p.block != null && p.book > at.book); at = p; passage.moved(); tellPlace(); }, onTrouble: (e, again) => trouble(e, again),
-    onSet() { panel.resize(); passage.draw(); },   // a face that came late moves the margin the panel stands on
+    onPlace(p, went) { if (p.read && at && p.book !== at.book) ctx.quiet?.(p.block != null && p.book > at.book); at = p; passage.moved(went); tellPlace(); }, onTrouble: (e, again) => trouble(e, again),
+    onSet(gone) { panel.resize(); passage.set(gone); },   // a face that came late moves the margin the panel stands on
   });
   const notes = makeNotes({ host: root, scroller, flow: () => flow, ctx, byKey: () => passage.on, say, hush, lookUp: ctx.api && ((sel) => lookUp(sel)) }), returns = import('./returns.js').then((m) => dead ? null : m.makeReturns({ ctx, flow: () => flow, book, say }), () => null), quoting = import('./quoting.js').then((m) => dead || !ctx.api ? null : m.makeQuoting({ ctx, flow: () => flow }), () => null);   // they come a while after the chapter does
   const passage = makePassage({ root, scroller, foot, flow: () => flow, notes: () => notes, go, announce: ctx.announce });
@@ -143,17 +144,18 @@ export function mount(host, route, ctx) {
   }
 
   // ---- where you are ----
-  let placed = null, marked = null;
+  let placed = null, marked = null; const count = h('span', { class: 'read-n' });
   function tellPlace() {
     if (!at) return; const c = book.chapter(at.textId), top = at.block == null; original?.follow(leafOf(at));
     if (scan) { at.book = original.page / original.count; for (const b of flow.active?.col.querySelectorAll('.scanned button') || []) { const yes = +b.dataset.leaf === original.page; if (yes !== b.hasAttribute('aria-current')) { b.toggleAttribute('aria-current', yes); if (yes) b.scrollIntoView({ block: 'nearest' }); } } }
     thread.style.setProperty('--at', at.book.toFixed(4));
     keep(); const where = scan ? Math.round(at.book * 100) + '%' : `${at.sheet} of ${at.sheets}`;
     const name = top ? '' : c.title || c.label;
-    const from = trail.at(-1), to = from && 'Back to ' + (from.textId === from.to ? 'where you were' : printed(book.chapter(from.textId).label || book.chapter(from.textId).title, book.lang)), says = to || name + '\n' + where;
+    const from = trail.at(-1), to = from && 'Back to ' + (from.textId === from.to ? 'where you were' : printed(book.chapter(from.textId).label || book.chapter(from.textId).title, book.lang)), says = to || name;
     // Set only when it says something else: each word put on the page is work for all of it, and a button you stand on stays.
-    if (says !== placed && to) place.replaceChildren(h('button', { type: 'button', class: 'way-back', ...keyed('Alt ←'), onclick: back }, to));
-    else if (says !== placed) place.replaceChildren(...(name ? [h('bdi', { class: 'read-name' + (capitals(name) ? ' capitals' : '') }, printed(name, book.lang))] : []), h('span', { class: 'read-n' }, where));
+    if (says !== placed && to) place.replaceChildren(h('button', { type: 'button', class: 'way-back', ...keyed('Alt ←'), onclick: back }, to), count);
+    else if (says !== placed) place.replaceChildren(...(name ? [h('bdi', { class: 'read-name' + (capitals(name) ? ' capitals' : '') }, printed(name, book.lang))] : []), count);
+    if (count.textContent !== where) count.textContent = where;
     placed = says; const m = !!here(); if (m !== marked) { marked = m; buttons.mark.textContent = m ? 'Bookmarked' : 'Bookmark'; buttons.mark.setAttribute('aria-pressed', String(m)); ribbon.hidden = !m; }
     clearTimeout(sheetKept); rested = null;
     // The address you came by stays while its chapter is on its way; one that names a passage, until you read on.
@@ -162,8 +164,9 @@ export function mount(host, route, ctx) {
     if (named !== at.textId) address(); else sheetKept = setTimeout(rested = address, 250);   // the chapter at once, the words when you rest
   }
   const closing = () => { clearTimeout(sheetKept); rested?.(); }; addEventListener('alexandria:closing', closing);   // or when the window closes: the app opens at the address
+  const final = endsWith(book.chapters), atEnd = () => { const i = book.chapters.findIndex((c) => c.id === at.textId); return i > final || (i === final && at.sheet >= at.sheets); };
   function keep() {   // at once: the window may close
-    const it = { textId: at.textId, block: at.block, at: at.at, book: Math.round(at.book * 1e4) / 1e4 };
+    const it = { textId: at.textId, block: at.block, at: at.at, book: Math.round(at.book * 1e4) / 1e4, ...(!scan && atEnd() && { end: true }) };   // end: on the last page of its last chapter, or behind it
     const was = visit.on; if (visit.holds(at)) { if (!book.work.guide) store.set('visiting', { ...it, work: book.work.id, began: visit.began, sought }); return; }
     if (was && visit.met) trail = [];   // you have read up to it
     if (store.get('visiting', null)) store.set('visiting', null); if (late) { late = false; opened(at.textId); } store.set(KEY.place, it); ctx.readOn?.(book.work);
@@ -253,7 +256,7 @@ export function mount(host, route, ctx) {
   // A looked-up word lit where you went to it: until you take hold of the page, press Escape or go elsewhere.
   let atPlace = false; const putOut = () => { if (!atPlace) return false; atPlace = false; words?.clear(); return true; };
   scroller.addEventListener('pointerdown', putOut);
-  function highlight(q) { if (!words) return; atPlace = false; words.clear(); const re = q && (q.length > 1 || UNSPACED.test(q)) && pattern(q); if (!re) return; for (const b of flow.active?.blocks.values() || []) { const t = b.el._text; if (!t) continue; re.lastIndex = 0; for (let m; (m = re.exec(t));) { const r = rangeOf(b.el, m.index, m.index + m[0].length); if (r) words.add(r); if (!m[0].length) re.lastIndex++; } } }
+  function highlight(q) { if (!words) return; atPlace = false; words.clear(); const re = q && (q.length > 1 || UNSPACED.test(q)) && pattern(q, { parted: true }); if (!re) return; for (const b of flow.active?.blocks.values() || []) { const t = b.el._text; if (!t) continue; re.lastIndex = 0; for (let m; (m = re.exec(t));) { const r = rangeOf(b.el, m.index, m.index + m[0].length); if (r) words.add(r); if (!m[0].length) re.lastIndex++; } } }
   let looking = '', returning = null;   // returning: on the way back from what you looked at in Contents or Search
   // What opens over the left margin is as wide as the margin allows.
   function sideWidth() { const g = flow.geo, col = flow.active ? flow.active.col.getBoundingClientRect().left - root.getBoundingClientRect().left : 0; return Math.round(col > 228 * g.scale ? Math.min(360 * g.scale, col - 18 * g.scale) : 320 * g.scale); }
@@ -396,9 +399,10 @@ export function mount(host, route, ctx) {
   const yours = (r) => { const st = r.state; return r.query?.get?.('at') || r.visit || (st && 'visit' in st) ? false : st ? 'block' in st : !!r.restored; };
   async function show(r, again = () => show(r)) {
     named = r.arg; const mine = asked = { coming: true, passage: null };   // the address you came by says it already
-    const q = r.query?.get?.('at'), st = r.state, kept = store.get(KEY.place, null) || { textId: store.get(KEY.last, null) }; let id = r.arg && book.chapter(r.arg) ? r.arg : null, p = null; const voice = !!id && r.restored && kept.left === id && !!book.chapter(kept.textId), own = yours(r);
-    const visited = visit.comes(!!id && !voice && !!(q || r.visit || (st && 'visit' in st)), voice || own ? null : id, q ? null : st?.visit);
-    if (voice) p = { ...kept, was: true };   // you go Back to the page you left, and the voice has read on
+    const q = r.query?.get?.('at'), anew = r.query?.get?.('from') === 'start', st = r.state, kept = store.get(KEY.place, null) || { textId: store.get(KEY.last, null) }; let id = r.arg && book.chapter(r.arg) ? r.arg : null, p = null; const voice = !!id && r.restored && kept.left === id && !!book.chapter(kept.textId), own = yours(r);
+    const visited = visit.comes(anew || !!id && !voice && !!(q || r.visit || (st && 'visit' in st)), voice || own ? null : id, q ? null : st?.visit);
+    if (anew) p = { textId: book.chapters[0].id };   // read again from its beginning: until you have read on, the place you had stays, as on a visit
+    else if (voice) p = { ...kept, was: true };   // you go Back to the page you left, and the voice has read on
     else if (id && q) { mine.passage = id; const a = ctx.A.annotations?.find((x) => x.id === q) || ctx.A.get(q), s = Number(r.query.get('start')) || 0, e = Number(r.query.get('end')) || 0, to = r.query.get('to');   // a mark made just now is not in the index yet
        p = a?.target ? { textId: id, block: a.target, ...(a.quote ? { start: a.start, end: a.end, flash: a.id } : { flash: a.target }) } : { textId: id, block: q, start: s, ...(to ? { to, until: e } : e > s ? { end: e } : {}), flash: q }; p.sought = [p.block, p.to || p.block]; }
     else if (id && st && 'block' in st) p = { textId: id, block: st.block, at: st.at || 0, was: true, sought: st.sought };
@@ -409,8 +413,8 @@ export function mount(host, route, ctx) {
     const said = q && r.query.get('words'), gone = said && !p.was && await itsWords(p, said); if (said && (dead || asked !== mine)) { coming?.remove(); return false; }
     const there = await go(p, again); coming?.remove(); if (dead) return false;
     mine.coming = false; if (!there && asked === mine) asked = null; const now = flow.place(); if (!there) visit.failed();
-    if (now) { at = now; const from = there && visit.arrived(now); if (from && !trail.length && book.chapter(from.textId)) trail = [{ textId: from.textId, block: from.block, at: from.at, to: now.textId }]; if (there && !id) trail = []; tellPlace(); } if (!there) return false;
-    if (scan) { const b = flow.active.blocks.get(p.block)?.b; if (b?.kind === 'pdf-page') original.go(b.page); }
+    if (now) { at = now; const from = there && visit.arrived(now); if (from && !trail.length && book.chapter(from.textId)) trail = [{ textId: from.textId, block: from.block, at: from.at, to: now.textId }]; if (there && !id && !anew) trail = []; tellPlace(); } if (!there) return false;
+    if (scan) { const b = flow.active.blocks.get(p.block)?.b; if (anew) original.go(1); else if (b?.kind === 'pdf-page') original.go(b.page); }
     if (p.flash && !light(p)) { const x = flow.active.items.right.find((i) => i.id === p.flash)?.el || flow.active.col.querySelector(`mark[data-a~="${CSS.escape(p.flash)}"]`) || flow.active.blocks.get(p.flash)?.el; x?.classList.add('flash'); }
     if (gone) say('These words are not in the book any more.');
     aloud?.start(); wake(); return true;

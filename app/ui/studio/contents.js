@@ -5,7 +5,7 @@ import { EditorSelection } from '../vendor/codemirror/state.js';
 import { h } from '../reader/set.js';
 import { lay, mark as only } from './rows.js';
 import { beginIn, writeIn } from './blank.js';
-import { add, bodyOf, headings, indexAt, joinUp, kin, move, moveHeading, moveScene, places, reach, remove, rename, scenes, section, sectionOf, sections, UNTITLED } from './text.js';
+import { add, bodyOf, headings, indexAt, joinUp, kin, move, moveHeading, moveScene, places, propsEnd, reach, remove, rename, scenes, section, sectionOf, sections, UNTITLED } from './text.js';
 import { carryScene } from './carry.js';
 import { shownName, spoken, unnoted } from './setting.js';
 
@@ -50,13 +50,13 @@ export function makeContents(o) {
   const called = (x) => spoken(x.text.replace(/\s+#+\s*$/, '')) || x.text;
   // What does not end in a sign, like a caption, a date or a table, stands alone.
   const opening = (t) => { let out = ''; for (const x of t.replace(/<!--[\s\S]*?(?:-->|$)/g, '').split(/\n[ \t]*\n/)) { const w = spoken(x); if (w) out += (out && ' ') + w; if (w && !/[.!?…,;:–—。！？-]["'”’»)」』]*$/.test(w)) break; } return out; };
-  const first = (sc) => { const t = unnoted(st().sliceDoc(sc.from, Math.min(sc.to, sc.from + 4000))).slice(0, 400); return (opening(t.replace(/^(?:#{1,3}[ \t].*(?:\n+|$))+/, '').split(/\n#{1,3}[ \t]/)[0]) || spoken(t)).split(' ').slice(0, 8).join(' '); };
+  const first = (sc) => { const t = unnoted(st().sliceDoc(sc.from, Math.min(sc.to, sc.from + 4000))).slice(0, 400); return (opening(t.replace(/^(?:(?:#{1,3}[ \t].*|>[ \t]?\[![\w-]+\].*(?:\n>.*)*)(?:\n+|$))+/, '').split(/\n#{1,3}[ \t]/)[0]) || spoken(t)).split(' ').slice(0, 8).join(' '); };
   const rule = (n, most, goal) => h('i', { class: 'pp-rule', style: `--long:${(n / most * 100).toFixed(2)}%${goal ? `;--goal:${(Math.min(goal, most) / most * 100).toFixed(2)}%` : ''}`, 'data-goal': goal ? '' : null });
   function draw(keep) {
     const state = st(), all = sections(state), cur = indexAt(state, state.selection.main.head), key = keep || (rows[on] && rows[on].key), most = Math.max(1, ...all.map((s) => s.kind === 'chapter' ? Math.max(o.words(s), draft.more.get(s.n)?.target || 0) : 0)); rows = []; let no = 0; const out = [];
     const put = (r, cls, said, ...kids) => { r.el = h('div', { class: 'pp-row ' + cls, role: 'option', id: 'dk-' + r.key, 'aria-label': said, 'aria-selected': 'false' }, ...kids); r.el._r = r; rows.push(r); out.push(r.el); };
     for (const s of all) {
-      const bare = !s.title.trim(), words = bare && s.kind === 'chapter' ? first({ from: s.body, to: s.end }) : '', text = shownName(s.title) || o.generic(s.i, state);   // one without a name is known by its first words
+      const bare = !s.title.trim(), words = bare && s.kind === 'chapter' ? first({ from: propsEnd(st(), s) || s.body, to: s.end }) : '', text = shownName(s.title) || o.generic(s.i, state);   // one without a name is known by its first words
       if (s.kind === 'part') { put({ key: 'p' + s.n, s, i: s.i }, 'part' + (bare ? ' bare' : '') + (s.i === cur ? ' here' : ''), /^part\b/i.test(text) ? text : 'Part: ' + text, h('span', { class: 'pp-t' }, text)); continue; }
       no++; const n = o.words(s), more = draft.more.get(s.n) || {}; put({ key: 'c' + s.n, s, i: s.i }, 'chapter' + (bare ? ' bare' : '') + (s.i === cur ? ' here' : ''), [(o.essay || (bare && !words) ? '' : no + ' ') + (words || text), more.summary, n ? `${o.num(n)} ${n === 1 ? 'word' : 'words'}` : 'empty'].filter(Boolean).join(', '), o.essay || (bare && !words) ? null : h('span', { class: 'pp-n' }, String(no)), h('span', { class: 'pp-t' }, words ? h('span', { class: 'pp-first' }, words) : text, more.summary ? h('span', { class: 'pp-what' }, more.summary) : null, rule(n, most, more.target)), h('span', { class: 'pp-w' }, n ? o.num(n) : ''));
       if (s.i === cur) {
@@ -124,11 +124,13 @@ export function makeContents(o) {
   // ---- by keyboard, by mouse ----
   // Its number, or the letters its name begins with, or a word in it. The same letter again: the next one.
   let typed = '', since = 0; const plain = (t) => t.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  // A chapter without a name is known by its first words, as its row shows them.
+  const known = (r) => plain(r.s.title.trim() || r.el.querySelector('.pp-first')?.textContent || o.generic(r.i, st()));
   function seek(letter) {
     typed = Date.now() - since > 1000 ? letter : typed + letter; since = Date.now(); const q = plain(typed), main = rows.filter((r) => !r.inner);
-    if (/^\d+$/.test(q)) { const r = main.filter((x) => x.s.kind === 'chapter')[q - 1]; if (r) step(rows.indexOf(r)); return; }
-    const once = [...q].every((c) => c === q[0]) ? q[0] : q, here = main.findIndex((r) => r.i === rows[on]?.i) + (once.length === 1 ? 1 : 0), round = [...main.slice(here), ...main.slice(0, here)], name = (r) => plain(r.s.title.trim() || o.generic(r.i, st()));
-    const r = round.find((x) => name(x).startsWith(q)) || round.find((x) => name(x).startsWith(once)) || round.find((x) => name(x).split(/[^\p{L}\p{N}]+/u).some((w) => w.startsWith(once)) || name(x).includes(' ' + once)); if (r) step(rows.indexOf(r));
+    if (/^\d+$/.test(q)) { const r = main.filter((x) => x.s.kind === 'chapter')[q - 1] || main.find((x) => known(x).startsWith(q)); if (r) step(rows.indexOf(r)); return; }   // a number no chapter has may be a name: 1986
+    const once = [...q].every((c) => c === q[0]) ? q[0] : q, here = main.findIndex((r) => r.i === rows[on]?.i) + (once.length === 1 ? 1 : 0), round = [...main.slice(here), ...main.slice(0, here)];
+    const r = round.find((x) => known(x).startsWith(q)) || round.find((x) => known(x).startsWith(once)) || round.find((x) => known(x).split(/[^\p{L}\p{N}]+/u).some((w) => w.startsWith(once)) || known(x).includes(' ' + once)); if (r) step(rows.indexOf(r));
   }
   el.addEventListener('keydown', (e) => {
     const k = e.key, inList = e.target === list, done = () => { e.preventDefault(); e.stopPropagation(); };
@@ -167,7 +169,7 @@ export function makeContents(o) {
   list.addEventListener('focus', () => { gap.hidden = true; });
 
   function resize() { if (open) el.style.width = o.width() + 'px'; }
-  function show(by) { from = by || null; was = o.spot(); trail = []; open = true; el.hidden = false; resize(); rows = []; draw(); o.noteDay(); rows[on]?.el.scrollIntoView({ block: 'center' }); list.focus({ preventScroll: true }); }
+  function show(by, at) { from = by || null; was = o.spot(); trail = []; open = true; el.hidden = false; resize(); rows = []; draw(); o.noteDay(); rows[on]?.el.scrollIntoView({ block: 'center' }); (at === 'title' ? title : list).focus({ preventScroll: true }); }
   function close(quiet) { if (!open) return; if (el.contains(document.activeElement) && document.activeElement.matches('input, textarea')) document.activeElement.blur(); open = false; clearTimeout(wait); el.hidden = true; if (!quiet) o.onClose(from); else o.onClose(null); }
   // A chapter begun where you were writing starts with your template too.
   const started = (n) => { draw('c' + n); names.fill(n); };

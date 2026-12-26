@@ -1617,6 +1617,21 @@ try {
       fs.readdir = readdir;
     }
   });
+
+  await check('two notes, or two folders, whose names differ only in their capitals are both in a backup, and come back', async () => {
+    const [from, to] = ['capitals', 'capitals-back'].map((n) => path.join(rootTmp, n)), rels = ['Case.md', 'case.md', 'CASE/One.md', 'Case/One.md'], at = (dir, rel) => path.join(dir, 'memory', 'notes', rel);
+    await fs.mkdir(to, { recursive: true });
+    for (const rel of rels) { await fs.mkdir(path.dirname(at(from, rel)), { recursive: true }); await fs.writeFile(at(from, rel), rel); }
+    if ((await fs.readFile(at(from, 'Case.md'), 'utf8')) !== 'Case.md') return; // on this disk the two are one
+    const zip = path.join(rootTmp, 'capitals.zip'), made = await createArchiveBackup(from, {}); await fs.writeFile(zip, made.buffer);
+    assert.deepEqual(made.manifest.files.map((f) => f.path).filter((p) => p.startsWith('memory/notes/')).sort(), rels.map((r) => `memory/notes/${r}`).sort());
+    await restoreArchiveBackup(to, zip); for (const rel of rels) assert.equal(await fs.readFile(at(to, rel), 'utf8'), rel);
+    // A disk that takes the two for one, as a stick or a Windows share does: nothing is written over, and what is there stays.
+    const lstat = fs.lstat, stat = fs.stat, access = fs.access, small = (p) => (String(p).includes('.staging-restore-') ? String(p).replace(/case(?=[^/]*(?:\/|$))/gi, 'Case') : p);
+    Object.assign(fs, { lstat: (p, ...r) => lstat.call(fs, small(p), ...r), stat: (p, ...r) => stat.call(fs, small(p), ...r), access: (p, ...r) => access.call(fs, small(p), ...r) });
+    try { await assert.rejects(restoreArchiveBackup(to, zip), /differ only in their capitals/); } finally { Object.assign(fs, { lstat, stat, access }); }
+    for (const rel of rels) assert.equal(await fs.readFile(at(to, rel), 'utf8'), rel);
+  });
 } finally {
   await fs.rm(rootTmp, { recursive: true, force: true });
 }

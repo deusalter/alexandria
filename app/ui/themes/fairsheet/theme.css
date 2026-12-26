@@ -305,7 +305,7 @@ html[data-theme=fairsheet] .chap {
   color: var(--ink-soft);
   margin-bottom: 6px;
 }
-html[data-theme=fairsheet] .text-title {
+html[data-theme=fairsheet] :is(.text-title, .book-title) {
   font-family: var(--f-text);
   font-style: italic;
   font-weight: 400;
@@ -846,9 +846,54 @@ html[data-theme=fairsheet] #toast {
   font-style: italic;
 }
 
+/* ── The contents as coastal views (views.js) ────────────────────────────── */
+html[data-theme=fairsheet] { --fs-view: block; }
+.fs-view { display: var(--fs-view, none); }
+html[data-theme=fairsheet] .pp-row > .fs-view { position: absolute; left: var(--edge, 52px); right: var(--s-4); bottom: 1px; width: calc(100% - var(--edge, 52px) - var(--s-4)); }
+html[data-theme=fairsheet] .fs-view { height: calc(10 * var(--u)); overflow: visible; pointer-events: none; fill: none; stroke: var(--ink); stroke-width: 1px; }
+html[data-theme=fairsheet] .fs-view * { vector-effect: non-scaling-stroke; }
+html[data-theme=fairsheet] .fs-view .land { fill: var(--fs-land); stroke: none; }
+html[data-theme=fairsheet] .fs-view .pecked { stroke: var(--ink-soft); stroke-dasharray: 2.5 2; }
+html[data-theme=fairsheet] .fs-view .beacon { stroke: var(--accent); stroke-width: 2px; }
+html[data-theme=fairsheet] .pp-rule > .fs-view { position: absolute; left: 0; bottom: -4px; width: 100%; }
+html[data-theme=fairsheet] .pp-rule:has(> .fs-view)::before { display: none; }
+
 /* ── Graph bar ───────────────────────────────────────────────────────────── */
+
+/* ── Your days as a coast (days.js) ──────────────────────────────────────── */
+html[data-theme=fairsheet] { --fs-days: block; }
+.fs-days { display: var(--fs-days, none); }
+html[data-theme=fairsheet] .fs-days { position: absolute; top: calc(28 * var(--u)); left: 0; pointer-events: none; }
+html[data-theme=fairsheet] .fs-days path { fill: none; stroke-linejoin: round; }
+html[data-theme=fairsheet] .fs-days .sh1 { stroke: var(--fs-shoal2); stroke-width: calc(14 * var(--u)); }
+html[data-theme=fairsheet] .fs-days .sh2 { stroke: var(--fs-shoal); stroke-width: calc(7 * var(--u)); }
+html[data-theme=fairsheet] .fs-days .land { fill: var(--fs-land); }
+html[data-theme=fairsheet] .fs-days .line { stroke: var(--ink); stroke-width: 1px; }
+html[data-theme=fairsheet] .fs-days + .fe i:not(.on) { background: none; }
 
 /* The page: a face with real small capitals beside the text's, and what is drawn at the window's edge (docs/design/page.md). */
 html[data-theme=fairsheet] { --rail-l: 22; }
+/* What you cite as a coast of years, under the names beside the list (years.js). */
+html[data-theme=fairsheet] { --fs-years: block; }
+.fs-years { display: var(--fs-years, none); }
+html[data-theme=fairsheet] .page.sources { position: relative; }
+html[data-theme=fairsheet] .fs-years { position: absolute; pointer-events: none; fill: none; stroke-linejoin: round; }
+html[data-theme=fairsheet] .fs-years .sh1 { stroke: var(--fs-shoal2); stroke-width: calc(26 * var(--u)); }
+html[data-theme=fairsheet] .fs-years .sh2 { stroke: var(--fs-shoal); stroke-width: calc(12 * var(--u)); }
+html[data-theme=fairsheet] .fs-years .land { fill: var(--fs-land); }
+html[data-theme=fairsheet] .fs-years .coast { stroke: var(--ink); stroke-width: 1.2px; }
+html[data-theme=fairsheet] .fs-years .round { stroke: var(--fs-hair2); }
+html[data-theme=fairsheet] .fs-years text { font: 400 var(--t-1)/1 var(--f-label); fill: var(--ground-soft); text-anchor: end; }
+html[data-theme=fairsheet] .fs-years .ring { stroke: var(--ink); stroke-width: 1.2px; }
+html[data-theme=fairsheet] .fs-years.many .light:not(.lit) .ring { display: none; }   /* among so many a ring could not be read */
+html[data-theme=fairsheet] .fs-years .lamp { fill: var(--ink); }
+html[data-theme=fairsheet] .fs-years .lit .glow { fill: var(--fs-lamp); fill-opacity: .55; }
+html[data-theme=fairsheet] .fs-years .lit .ring { stroke: var(--accent); stroke-width: 2.4px; }
+
 /* How another place, or another light, comes: the sheet is unrolled. */
 html[data-theme=fairsheet] .comes, html[data-theme=fairsheet][data-moves=light]::view-transition-old(root) { --comes: linear-gradient(90deg, #000 calc(var(--laid) * 101%), transparent 0); }
+
+/* Where a chapter begins (opening.js). */
+html[data-theme=fairsheet] { --title-face: .5; --title-most: calc(138 * var(--u, 1px)); --title-air: 5; }
+html[data-theme=fairsheet] .book .text-head { padding-bottom: 0; margin-bottom: calc(var(--line) * 3); }
+html[data-theme=fairsheet] .book p.drop { --initial: 5; }

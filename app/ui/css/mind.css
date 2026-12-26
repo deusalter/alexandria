@@ -204,6 +204,11 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .nts .is-first .db-day { grid-template-columns: minmax(0, 1fr); margin-inline: calc(116 * var(--u)) var(--s-6); }
 .nts .is-first .db-date { display: block; padding: var(--s-4) 0 var(--s-5); text-align: start; }
 .nts .db.is-first .db-date b { font-size: calc(176 * var(--u)); line-height: .86; letter-spacing: -.03em; }
+/* What a theme adds to its number may stand a third of it past its edge. */
+.nts .is-first .db-day { content-visibility: visible; } .nts .is-first .db-num.is-drawn + span { margin-top: calc(var(--s-3) + var(--s-5)); }
+.db-num { --tall: 228; position: relative; width: fit-content; height: calc(var(--tall) * var(--u)); color: var(--accent-ink); font: var(--title-style) var(--title-weight, 400) 1em/1 var(--f-display); } .db-num :is(canvas, svg) { position: absolute; pointer-events: none; } .nts .db.is-first .db-num.is-drawn b { position: absolute; inset: 0; font-size: .5em; opacity: 0; }
+@media (max-height: 720px) { .db-num { --tall: 148; } }
+.db-num:not(.is-drawn) { height: auto; }
 .nts .is-first .db-date span { display: block; margin-top: var(--s-3); font-size: var(--t-4); }
 @media (max-width: 74.9375em) { .mind.nts .is-first .db-month { margin-left: var(--s-5); } .nts .is-first .db-day { margin-inline: var(--s-5); } }
 .db-date { text-align: right; padding-right: var(--s-4); }
@@ -217,7 +222,9 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .db-day:has(+ .today) :is(.db-write, .db-text) { min-height: calc(56 * var(--u)); }
 .db-text { font: var(--t-3)/1.55 var(--f-you); }
 .mind .db-text h3 { font: var(--title-weight, 400) var(--t-4)/1.3 var(--f-display); font-style: var(--title-style); margin: 0 0 var(--s-1); }
-.mind .db-text .sheet > * + *, .mind .db-text p + p { margin-top: .7em; }
+/* What follows something has room above it. Said as :not(:first-child), or from a class (.md-h): "* + *", "p + p" or "h2 + *" are
+   asked of every element there is, and one paragraph set again in a book would have all of the chapter styled anew. */
+.mind .db-text .sheet > :where(:not(:first-child)), html .mind .db-text p:where(:not(:first-child, .db-text > .db-who)) { margin-top: .7em; }
 .mind .db-text .sheet > .md-block[hidden] + * { margin-top: 0; }
 .db-note .mk-you { font-size: var(--t-3); line-height: 1.55; }
 .db-quote { display: block; text-decoration: none; color: inherit; margin-bottom: var(--s-1); }
@@ -252,7 +259,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .fe-tip { position: absolute; right: 100%; margin-right: var(--s-2); transform: translateY(-50%); font: var(--t-1)/1 var(--f-label); color: var(--ground-ink); background: var(--ground); padding: var(--s-1); white-space: nowrap; pointer-events: none; }
 /* a page you write on */
 .sheet:focus { outline: none; }
-.mind .sheet > * + * { margin-top: var(--s-4); }
+.mind .sheet > :where(:not(:first-child)) { margin-top: var(--s-4); }
 .sheet > .md-block { overflow-clip-margin: 6px; content-visibility: auto; contain-intrinsic-size: auto calc(90 * var(--u)); cursor: text; overflow-wrap: anywhere; }
 .sheet-end { display: block; width: 100%; min-height: calc(120 * var(--u)); cursor: text; }
 .db-text .sheet > .md-block { content-visibility: visible; }
@@ -265,7 +272,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .mind .sheet :is(h4, h5, h6), .md-edit:is(.n3, .n4, .n5, .n6) { font: 600 1em/1.5 var(--f-you); margin: 0; }
 .mind .sheet > :is(h2, h3, .n1, .n2):not(:first-child) { margin-top: var(--s-5); }
 .mind .sheet > :is(h4, h5, h6, .n3, .n4, .n5, .n6):not(:first-child) { margin-top: calc(26 * var(--u)); } /* nearer to its own words than to those above it */
-.mind .sheet > :is(h2, h3, h4, h5, h6, .md-edit.is-head) + * { margin-top: var(--s-2); }
+.mind .sheet > .md-block.md-h + *, .mind .sheet > .md-edit.is-head + * { margin-top: var(--s-2); }
 .wl { color: inherit; text-decoration: underline; text-decoration-color: var(--p-you); text-underline-offset: 3px; text-decoration-thickness: 1px; }
 .wl.new, .md-embed[data-kind="missing"] > .wl { text-decoration-style: dotted; }
 .wl:hover { text-decoration-thickness: 2px; }
@@ -286,7 +293,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .md-task[data-task="-"] > .md-box { background: linear-gradient(var(--ink-soft) 0 0) center / 60% 1.5px no-repeat; }
 .sheet blockquote { margin: 0; padding-inline-start: var(--s-4); border-inline-start: 1px solid var(--ink-soft); }
 .sheet > blockquote { margin-top: var(--s-4); }
-.mind .sheet blockquote > * + * { margin-top: .6em; }
+.mind .sheet blockquote > :where(:not(:first-child)) { margin-top: .6em; }
 .mind .md-call-name { font: 600 var(--t-2)/1.4 var(--f-label); }
 /* What a callout is for: its rule at the left and its name. The colours are mixed into the ink of the theme, so they hold by day and by night; each rule has its own shape too. */
 .md-call { --tone: var(--ink-soft); }
@@ -305,9 +312,9 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .md-call-chev { font-size: .85em; color: var(--ink-soft); }
 .md-call-chev::after { content: ""; display: inline-block; width: .42em; height: .42em; margin-inline-end: .2em; border: solid currentColor; border-width: 0 1.25px 1.25px 0; transform: translateY(-.12em) rotate(-45deg); }
 .md-call-toggle[aria-expanded="true"] .md-call-chev::after { transform: translateY(-.2em) rotate(45deg); }
-.sheet .md-call-body > * + * { margin-top: .6em; }
-.mind .sheet :is(.md-call-body, .md-embed-body, blockquote) > * + :is(h2, h3, h4, h5, h6) { margin-top: 1em; }
-.mind .sheet :is(.md-call-body, .md-embed-body, blockquote) > :is(h2, h3, h4, h5, h6) + * { margin-top: .3em; }
+.sheet .md-call-body > :where(:not(:first-child)) { margin-top: .6em; }
+.mind .sheet :is(.md-call-body, .md-embed-body, blockquote) > :is(h2, h3, h4, h5, h6):where(:not(:first-child)) { margin-top: 1em; }
+.mind .sheet :is(.md-call-body, .md-embed-body, blockquote) > .md-h + * { margin-top: .3em; }
 .mind .sheet :is(.md-call-body, .md-embed-body, blockquote) > h3:first-child { margin-top: 0; }
 :is(.md-call, .md-details).is-folded > .md-call-body { display: none; }
 .sheet pre { margin: 0; font: var(--t-2)/1.55 var(--f-mono); overflow-x: auto; padding: var(--s-3) 0; border-block: 1px solid var(--rule); }
@@ -337,7 +344,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .sheet .md-embed:where([data-kind="note"], [data-kind="heading"], [data-kind="block"]) > .md-embed-from { display: inline-block; font: var(--title-weight, 400) var(--t-4)/1.3 var(--f-display); font-style: var(--title-style); color: inherit; text-decoration: none; border: 0; margin-bottom: var(--s-2); }
 .md-embed[data-kind="missing"] { display: inline; }
 .md-embed-from:hover { text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: .2em; }
-.mind .md-embed-body > * + * { margin-top: .5em; } .md-embed-lost { color: var(--ink-soft); }
+.mind .md-embed-body > :where(:not(:first-child)) { margin-top: .5em; } .md-embed-lost { color: var(--ink-soft); }
 .md-embed-body .md-embed:is([data-kind="note"], [data-kind="heading"], [data-kind="block"], [data-kind="pdf"]) { margin-inline-start: var(--s-4); }
 .md-embed[data-kind="pdf"] > .md-embed-body { max-height: 520px; overflow-y: auto; }
 .md-embed:is([data-kind="shown"], [data-kind="pdf"]) { display: block; margin: var(--s-3) 0; } .md-embed[hidden] { display: none; }
@@ -350,7 +357,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .md-base-views { display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-4); margin-bottom: var(--s-3); font: var(--t-2)/1.6 var(--f-label); color: var(--ink-soft); }
 .md-base-views button { min-height: calc(28 * var(--u)); border-bottom: 2px solid transparent; } .md-base-views button:hover { color: var(--ink); } .md-base-views [aria-pressed="true"] { color: var(--ink); border-bottom-color: var(--accent); }
 .mind .sheet .md-base-group { margin: var(--s-4) 0 var(--s-1); font: 600 var(--t-3)/1.4 var(--f-you); } .mind .sheet .md-base-group:first-child { margin-top: 0; } .md-base .md-table table { min-width: 100%; border-collapse: separate; border-spacing: 0; } .md-base .wide .own { position: sticky; inset-inline-start: 0; max-width: calc(180 * var(--u)); background: var(--leaf); box-shadow: 1px 0 var(--rule); }
-.md-base-day { white-space: nowrap; } .md-base-own { text-decoration-color: transparent; } .md-base-own:is(:hover, :focus-visible) { text-decoration-color: var(--p-you); } .md-base-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(180 * var(--u)), 1fr)); gap: var(--s-4) var(--s-4); }
+.md-base-day { white-space: nowrap; } .mind .sheet .md-base-lines { list-style: none; margin: 0; padding: 0; } .mind .sheet .md-base-lines li { margin: 0; line-height: inherit; } .md-base-own { text-decoration-color: transparent; } .md-base-own:is(:hover, :focus-visible) { text-decoration-color: var(--p-you); } .md-base-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(180 * var(--u)), 1fr)); gap: var(--s-4) var(--s-4); }
 .md-base-cards.stacked { grid-auto-flow: row dense; grid-auto-rows: 4px; row-gap: 0; align-items: start; }
 .md-base-card { padding-top: var(--s-2); border-top: 1px solid var(--ink-soft); } .mind .md-base-card p { margin: 0; font: var(--t-2)/1.5 var(--f-you); } .md-base-card i { font-style: normal; color: var(--ink-soft); } .mind .md-base-card .md-base-name { font: var(--title-weight, 400) var(--t-4)/1.3 var(--f-display); font-style: var(--title-style); margin-bottom: var(--s-1); } .md-base-name a { text-decoration: none; } .md-base-name a:hover { text-decoration: underline; }
 .md-base-pic { margin-bottom: var(--s-2); } .md-base-pic :is(.md-embed, img) { display: block; width: 100%; } .md-base-pic img { aspect-ratio: 3 / 2; object-fit: cover; }
@@ -381,7 +388,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .mind .md-foot { font-size: var(--t-2); display: flex; gap: var(--s-2); align-items: baseline; }
 .mind .md-foot:focus { outline: 1px solid var(--ink-soft); outline-offset: 2px; }
 .md-foot-body { flex: 1; min-width: 0; }
-.md-foot-body > * + * { margin-top: .4em; }
+.md-foot-body > :where(:not(:first-child)) { margin-top: .4em; }
 .md-fn-ref, .md-fn-back { text-decoration: none; color: var(--ink-soft); border: 0; background: none; padding: 0; font: inherit; cursor: pointer; }
 .md-fn-ref:hover, .md-fn-back:hover { color: inherit; }
 .md-fn-inline { display: inline; padding: 0 2px; border: 0; background: none; color: var(--ink-soft); cursor: pointer; font: inherit; }
@@ -465,9 +472,9 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .cv-node-head + .cv-body > :is(h1, h2):first-child { display: none; } /* it only repeats the name above it */
 .cv-body { flex: 1; min-height: 0; overflow: auto; font: var(--t-3)/1.45 var(--f-you); user-select: text; cursor: default; } .cv-node.is-read .cv-body { cursor: text; }
 .mind .cv-body :is(h1, h2, h3, h4, h5, h6) { font: 600 var(--t-3)/1.3 var(--f-you); margin: 0 0 var(--s-1); }
-.mind .cv-body > * + * { margin-top: .5em; }
-.mind .cv-body > * + :is(h1, h2, h3, h4, h5, h6) { margin-top: .8em; }
-.cv-body > :first-child, .mind .cv-node-head + .cv-body > :is(h1, h2):first-child + * { margin-top: 0; }
+.mind .cv-body > :where(:not(:first-child)) { margin-top: .5em; }
+.mind .cv-body > :is(h1, h2, h3, h4, h5, h6):where(:not(:first-child)) { margin-top: .8em; }
+.cv-body > :first-child, :where(.mind) .cv-node-head + .cv-body > h2.md-h:first-child + * { margin-top: 0; }
 .cv-body > :last-child { margin-bottom: 0; }
 .cv-img { max-width: 100%; display: block; object-fit: contain; }
 .cv-img:not([width][height]) { height: auto; }
@@ -767,7 +774,7 @@ html[data-surface=graph]:has(.pictures) #toast { --clear: var(--s-3); } /* under
 .gc { position: absolute; right: var(--s-5); top: var(--s-5); bottom: calc(72 * var(--u)); height: fit-content; max-height: calc(100% - 96 * var(--u)); width: calc(344 * var(--u)); display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); background: var(--leaf); color: var(--ink); --soft: var(--ink-soft); z-index: 2; box-shadow: inset calc(-8 * var(--u)) 0 0 var(--cloth, transparent); overflow: auto; }
 .gc[hidden] { display: none; }
 .gc-in { display: contents; }
-body.asking :is(.gc, .gc-over) { visibility: hidden; }
+body.asking :is(.gc, .gc-over, .gdays) { visibility: hidden; }
 .gc-head { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: var(--s-2); padding: var(--s-5) var(--s-5) var(--s-4); }
 .mind .gc-head h2 { justify-self: stretch; font: var(--title-weight, 400) var(--t-6)/1.12 var(--f-display); font-style: var(--title-style); text-wrap: balance; }
 .mind .gc-head h2[data-size=long] { font-size: var(--t-5); } .mind .gc-head h2[data-size=longer], .gc-name[data-size=long] { font-size: var(--t-4); } .gc-name[data-size=longer] { font-size: var(--t-3); }
@@ -806,7 +813,7 @@ body.graph-wide:has(#stamp:not([hidden])) .gc { top: calc(72 * var(--u)); max-he
 .gd-date span { display: block; }
 .gd-month { font: var(--t-3)/1.6 var(--f-label); font-style: normal; color: var(--ground-soft); }
 .gd-edge { flex: 1; min-height: 0; display: flex; }
-.gd-edge .edge { flex: 1; --eg-names: calc(34 * var(--u)); }
+.gd-edge .edge { flex: 1; --eg-names: calc(42 * var(--u)); }
 .gdays .eg-beneath { inset-inline: var(--eg-names) 0; }
 .gd-names { display: grid; padding-bottom: var(--s-3); }
 .gd-names button { text-align: start; color: inherit; padding: calc(4 * var(--u)) 0; font: var(--t-2)/1.3 var(--f-text); text-wrap: pretty; color: var(--ground-ink); }
@@ -912,7 +919,7 @@ html[data-light=night] .sh-wash { mix-blend-mode: normal; opacity: .85; }
 .dl-fold:hover { opacity: 1; }
 .dl-a { position: relative; min-width: 0; overflow-wrap: anywhere; }
 .dl-a .ans-body p:last-child { margin-bottom: 0; }
-:is(.dl-a, .dl-side) .ans-body p + p { margin-top: .6em; }
+html :is(.dl-a, .dl-side) .ans-body p:where(:not(:first-child)) { margin-top: .6em; }
 :is(.dl-again, .dl-unforgotten) { margin-top: var(--s-2); }
 .dl-again .mbt { border: 1px solid currentColor; }
 .dl-crux { font: var(--title-weight, 400) var(--t-4)/1.25 var(--f-display); font-style: var(--title-style); text-wrap: balance; padding: var(--s-1) 0; }
@@ -931,6 +938,7 @@ html .dlg .dl-line:is(:focus, :focus-visible) { outline: none !important; box-sh
 .dl-foot .mbt:hover { background: none; text-decoration: underline; text-underline-offset: 4px; }
 .dl-foot .dl-open { margin-left: auto; }
 .dl-notice { font: var(--t-2)/1.4 var(--f-label); }
+.dl-get { font: var(--t-2)/1.4 var(--f-label); margin-top: calc(-1 * var(--s-2)); } .dlg:has(> .dl-form[hidden]) > :is(.dl-notice, .dl-get) { margin-right: var(--control-h); } .dlg:has(> .dl-said:empty):has(> .dl-title[hidden]):has(> .dl-form[hidden]) > .dl-close { height: calc(var(--t-2) * 1.4); } .get-one a { text-decoration: underline; text-underline-offset: 3px; }
 .gloss .mk-asked { font-family: var(--f-you); font-size: var(--t-2); }
 /* Where there is no margin: a slip at the right edge. */
 .dl-dock { position: absolute; z-index: 5; right: var(--s-5); top: var(--s-5); width: calc(344 * var(--u)); max-height: calc(100% - 2 * var(--s-5)); overflow: auto; box-sizing: border-box; padding: var(--s-4); border: 1px solid color-mix(in srgb, var(--ink) 45%, transparent); background: var(--leaf); pointer-events: auto; }

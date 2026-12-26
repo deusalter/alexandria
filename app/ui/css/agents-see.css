@@ -7,6 +7,11 @@
 .set-agents .set-wide .set-what { display: block; padding-bottom: var(--s-4); }
 .set-agents .set-wide:has(.see-entry) > .set-name { padding-block: calc((var(--row-h) - 1lh) / 2); }
 
+/* Nothing is asked for an agent that is not here; a yes from before stays, to be taken back. */
+.set-agents [data-here]:not([data-here~=claude]) > .set-asks:has([data-asks=claude]):not(:has([aria-checked=true]:not([data-id=no], [data-id=off]))),
+.set-agents [data-here]:not([data-here~=codex]) > .set-asks:has([data-asks=codex]):not(:has([aria-checked=true]:not([data-id=no], [data-id=off]))),
+.set-agents [data-here]:not([data-here~=antigravity]) > .set-asks:has([data-asks=antigravity]):not(:has([aria-checked=true]:not([data-id=no], [data-id=off]))) { display: none; }
+
 .own-reads { margin: 0; max-width: 62ch; box-sizing: border-box; min-height: calc(52 * var(--u)); line-height: calc(24 * var(--u)); padding: calc(14 * var(--u)) 0; }
 .own-reads span { display: block; min-height: calc(24 * var(--u)); color: var(--ground-soft); }
 .set-agents .set-agent .set-what { display: block; } .own-row { display: flex; align-items: center; gap: var(--s-4); box-sizing: border-box; min-height: calc(60 * var(--u)); padding: var(--s-2) 0; } .own-row .set-soft { min-width: 0; overflow-wrap: anywhere; line-height: calc(24 * var(--u)); padding: calc(10 * var(--u)) 0; } .own-row .choice { flex-shrink: 0; margin: 0 calc(var(--s-3) * -1) 0 auto; } .own-said { flex: 1; text-align: right; }
@@ -18,7 +23,7 @@
 .see-find { display: block; width: 100%; height: calc(52 * var(--u)); padding: 0; border: 0; background: none; color: inherit; font: inherit; }
 .set-agents .see-find:focus-visible { outline: none !important; box-shadow: inset 0 calc(-2 * var(--u)) 0 0 var(--focus, var(--accent)) !important; }
 .see-find::placeholder { color: var(--ground-soft); opacity: 1; } .see-find::-webkit-search-cancel-button { display: none; }
-.see-list > * + *, .see-find + .see-list > :first-child { border-top: 1px solid var(--rule); }
+.see-list > :where(:not(:first-child)), .see-find + .see-list > :first-child { border-top: 1px solid var(--rule); }
 .see-fills { overflow-anchor: none; } /* agents-see.js holds what you read where it is */
 .see-list > .word { border-top: 0; margin-top: var(--s-2); }
 .see-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); min-height: var(--row-h); width: 100%; }

@@ -101,10 +101,12 @@ try {
     must(!fs.existsSync(path.join(srv.archiveDir, 'memory', 'notes', '20 Writing', '01 The wall.md')), 'an empty note was made');
   });
 
-  await runner.check('the properties are set apart from the words, no scene begins in them, and they are not read aloud', async () => {
+  await runner.check('the properties are one small line until you open them, no scene begins in them, and they are not read aloud', async () => {
     await at(`studio/${ms}/01`);
     await page.reload(); // the draft came by the route, not through this page
-    await page.waitForSelector('.writing-page .ed-props');
+    await page.waitForSelector('.writing-page .ed-says');
+    await page.locator('.writing-page .ed-says').click(); // open
+    await page.waitForFunction(() => [...document.querySelectorAll('.writing-page .ed-props')].some((l) => !l.matches('.ed-hidden') && l.textContent === 'type: chapter'));
     const set = await page.evaluate(() => {
       const size = (sel) => parseFloat(getComputedStyle(document.querySelector(sel)).fontSize);
       return { props: [...document.querySelectorAll('.writing-page .ed-props')].map((l) => l.textContent), small: size('.writing-page .ed-props') < size('.writing-page .ed-p') };

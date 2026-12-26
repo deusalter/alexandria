@@ -1,5 +1,6 @@
 // The shelf knows what you are reading, and how far you are: from the place the Reader keeps, and from what you say in the details.
 import { openReader, equal, ok } from './helpers/reader.mjs';
+import { waitInPage } from './ui-harness.mjs';
 
 const t = await openReader(['w-moby-dick', 'w-phaedrus']), check = t.runner.check, BOOK = 'w-moby-dick';
 const go = (p, hash) => p.evaluate((h) => { location.hash = h; }, hash), says = (p) => p.evaluate((id) => { const w = ALEXANDRIA.works.find((x) => x.id === id); return [w.status, Math.round(w.progress * 100)]; }, BOOK);
@@ -18,7 +19,7 @@ await check('the themes draw it: a ribbon in Legenda, as far as you are in Gloss
   await wear('glossa'); await p.waitForFunction((far) => [...document.querySelectorAll('.gl-far')].some((x) => Math.round(parseFloat(x.style.width)) === far), far); await wear('tacet'); await p.waitForFunction(() => document.querySelectorAll('.t-note .now').length === 1); await wear('mordant'); await p.close();
 });
 await check('what you say in the details stands until you read on, also when the books are read again and after the window was closed', async () => {
-  const p = await t.page(`#library/${BOOK}/details`, { ready: '.det-fields' }), chosen = () => p.evaluate(() => document.querySelector('.det-row [role=radiogroup][aria-label=Reading] [aria-checked=true]')?.textContent.trim()), choose = async (name) => { await p.getByRole('radio', { name, exact: true }).click(); await p.waitForFunction(async () => { const s = await (await fetch('/api/state')).json(); return JSON.stringify(s).includes('said.'); }); };
+  const p = await t.page(`#library/${BOOK}/details`, { ready: '.det-fields' }), chosen = () => p.evaluate(() => document.querySelector('.det-row [role=radiogroup][aria-label=Reading] [aria-checked=true]')?.textContent.trim()), choose = async (name) => { await p.getByRole('radio', { name, exact: true }).click(); await waitInPage(p, async () => { const s = await (await fetch('/api/state')).json(); return JSON.stringify(s).includes('said.'); }); };
   equal(await chosen(), 'Reading', 'what it says before'); await choose('Read'); await p.waitForFunction((id) => ALEXANDRIA.works.find((x) => x.id === id).progress === 1, BOOK); equal(await says(p), ['read', 100], 'read');
   await p.evaluate(async () => { await (await import('/ui/js/archive.js')).refresh(); }); equal(await says(p), ['read', 100], 'read again from the disk'); await p.fill('#det-short', 'The Whale'); await p.waitForFunction(() => /Saved/.test(document.querySelector('.det-fields').textContent)); equal([await says(p), await chosen()], [['read', 100], 'Read'], 'another field written');
   await p.reload(); await p.waitForSelector('.det-fields'); equal([await says(p), await chosen()], [['read', 100], 'Read'], 'opened again');

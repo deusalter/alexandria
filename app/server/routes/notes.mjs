@@ -23,6 +23,7 @@ import {
   listTasks,
   searchNotes,
 } from '../notes/store.mjs';
+import { safePath } from '../notes/safe-names.mjs';
 import {
   getNotesPrivacy,
   setFolderAgentAccess,
@@ -30,6 +31,7 @@ import {
 } from '../notes/privacy.mjs';
 import { noteThatWas } from '../history/engine.mjs';
 import { openNoteIndex, syncNoteIndex } from '../notes/index-db.mjs';
+import { renamedInAsked } from '../team/asked.mjs';
 import { inTurn } from '../turns.mjs';
 import {
   validateObsidianVaultPath,
@@ -78,6 +80,17 @@ async function notHere(archiveDir, relPath, err, res, sendJson) {
   sendJson(res, 404, { error: err.message, now });
 }
 
+/** A card of a canvas names a note as it is called in the vault it came from: What is time?.md is What is time.md here. One that is called so here is that one. */
+async function asKept(relPath, read) {
+  const kept = /^[A-Za-z]:[\\/]/.test(relPath) ? relPath : safePath(relPath.replace(/\\/g, '/'));
+  try {
+    return await read(relPath);
+  } catch (err) {
+    if (kept === relPath || ![400, 404].includes(err.statusCode)) throw err; // 400: no file of this computer can have that name
+    return read(kept);
+  }
+}
+
 export const routes = [
   // One-level folder tree + trail + counts
   {
@@ -122,7 +135,7 @@ export const routes = [
       const relPath = query.get('path');
       if (!relPath) throw httpError(400, 'Query parameter "path" is required.');
       try {
-        sendJson(res, 200, { note: await getNote(archiveDir, relPath) });
+        sendJson(res, 200, { note: await asKept(relPath, (p) => getNote(archiveDir, p)) });
       } catch (err) {
         await notHere(archiveDir, relPath, err, res, sendJson);
       }
@@ -232,9 +245,11 @@ export const routes = [
       }
       const updateLinks = body.updateLinks !== false;
       const result = await moveNoteOrFolder(archiveDir, body.from, body.to, { updateLinks });
-      // Discoveries and conversations about it go along. The note is in its new place by now, whatever comes of that.
+      // Discoveries and conversations about it go along, and the work asked of agents on it. The note is in its new place by now, whatever comes of that.
+      await renamedInAsked(archiveDir, result.moved.from, result.moved.to).catch(() => {});
       const followed = await refsFollow(archiveDir, result.moved).catch(() => []);
-      if (followed.length) await notifyArchiveChanged(archiveDir, followed).catch(() => {});
+      const told = [...followed, ...(result.updatedBeyond || []).map((f) => f.path)];
+      if (told.length) await notifyArchiveChanged(archiveDir, told).catch(() => {});
       sendJson(res, 200, { ...result, ...(followed.length ? { followed: followed.length } : {}) });
     },
   },
@@ -352,7 +367,7 @@ export const routes = [
     method: 'GET',
     path: '/api/notes/rows',
     async handler(_req, res, { archiveDir, query, sendJson }) {
-      sendJson(res, 200, await listRows(archiveDir, { made: parseBoolParam(query.get('made'), false) }));
+      sendJson(res, 200, await listRows(archiveDir, { made: parseBoolParam(query.get('made'), false), said: parseBoolParam(query.get('said'), false) }));
     },
   },
   {
@@ -397,7 +412,7 @@ export const routes = [
     async handler(_req, res, { archiveDir, query, httpError }) {
       const relPath = query.get('path');
       if (!relPath) throw httpError(400, 'Query parameter "path" is required.');
-      const file = await readAttachment(archiveDir, relPath);
+      const file = await asKept(relPath, (p) => readAttachment(archiveDir, p));
       const headers = {
         'Content-Type': file.mimeType,
         'Content-Length': String(file.data.length),

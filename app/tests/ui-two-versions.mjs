@@ -176,6 +176,14 @@ try {
     fs.writeFileSync(file(`One.${COPY}.md`), 'Somebody else did.\n'); await page.waitForSelector('a#two');
     fs.unlinkSync(file(`One.${COPY}.md`)); await page.waitForSelector('a#two', { state: 'detached' });
   });
+  await runner.check('a note that you give another name keeps its tab, which leads to both versions', async () => {
+    two('Called'); await goTo(note('Called')); await page.waitForSelector('a#two');
+    await page.click('textarea.ns-title'); await page.keyboard.press('ControlOrMeta+A'); await page.keyboard.type('Called otherwise'); await page.keyboard.press('Enter'); await at('Called otherwise');
+    const its = () => page.evaluate(() => fetch('/api/sync/conflicts', { headers: window.AX?.token ? { 'X-Alexandria-Token': window.AX.token } : {} }).then(r => r.json()).then(r => '#versions/' + encodeURIComponent(r.conflicts.find(c => c.relPath.endsWith('/Called otherwise.md'))?.id)));
+    await page.waitForFunction(x => document.querySelector('a#two')?.getAttribute('href') === x, await its());
+    await page.press('a#two', 'Enter'); await page.waitForSelector('.tw-fork');
+    must(read(`Called otherwise.${COPY}.md`) === theirs, 'the other version'); must((await page.textContent('.page')).includes('Seven feet'), 'the words of the other version');
+  });
   await runner.check('both versions follow what is written elsewhere, but not while you have taken something', async () => {
     two('Live'); await open('Live');
     // Words you have selected stay; the page follows when you let them go.

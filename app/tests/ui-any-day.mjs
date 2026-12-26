@@ -2,8 +2,10 @@
 // A note on an earlier day: found from the note, chosen along the edge by keys and by pointer, brought back, undone, kept beside, put together, forgotten.
 import fs from 'node:fs';
 import path from 'node:path';
-import { authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
+import { authenticateContext, createRunner, launchBrowser, startRealServer, waitInPage } from './ui-harness.mjs';
 import { captureArchiveSnapshot } from '../server/history/engine.mjs';
+import { moveNoteOrFolder, trashPath } from '../server/notes/store.mjs';
+import { closeAllNoteIndexes } from '../server/notes/index-db.mjs';
 
 const runner = createRunner(), errors = [];
 const must = (ok, what) => { if (!ok) throw new Error(what); };
@@ -16,12 +18,16 @@ try {
   fs.mkdirSync(path.dirname(yours), { recursive: true });
   const day = n => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
   const text = (post, more = '') => `The bar has moved.\n\n${post} feet at the post.\n\nThe pilot laughed.\n${more}`;
+  const draft = path.join(srv.archiveDir, 'manuscripts', 'ms-bar'), flood = path.join(draft, '01-chapter.md'), chapter = words => fs.writeFileSync(flood, words + '\n');
+  fs.mkdirSync(draft, { recursive: true }); fs.writeFileSync(path.join(draft, 'manuscript.json'), JSON.stringify({ id: 'ms-bar', title: 'The Bar', kind: 'novel', chapters: [{ id: 'ms-bar/01', n: 1, title: '', file: '01-chapter.md' }] }));
   const NAMES = ['Back', 'Beside', 'Hand', 'Late', 'Forget', 'Gone'];
   for (const [n, post] of [[40, 'Five'], [9, 'Six'], [8, 'Six'], [2, 'Seven']]) {
     for (const x of NAMES) fs.writeFileSync(file(x), text(post));
     fs.writeFileSync(yours, fog(post + ' boats went out.'));
+    chapter(n === 40 ? 'It came at noon.' : `It came at ${n === 9 ? 'dusk' : 'dawn'}.\n\nThe widow counted ninety steps.\n\nNobody asked.`);
     await captureArchiveSnapshot(srv.archiveDir, { auto: true, day: day(n) });
   }
+  chapter('It came at midnight.\n\nNobody asked.\n\nThe lamp was out.');
   for (const x of NAMES) fs.writeFileSync(file(x), text('Nine', '\nBox 14.\n'));
   fs.writeFileSync(yours, fog('Nine boats went out.'));
   fs.unlinkSync(file('Gone')); fs.writeFileSync(file('New'), 'Written today.\n');
@@ -89,6 +95,15 @@ try {
     await button('Keep this').press('Enter'); await at('Hand');
     must(read('Hand') === text('Seven', '\nBox 14.\n') + 'Ask the clerk.', read('Hand'));
   });
+  await runner.check('one passage you cut goes back into its chapter, and what you wrote since stays; not when the chapter has just changed', async () => {
+    const taken = async () => { await goTo('#library'); await goTo('#days/manuscripts/ms-bar/01-chapter.md'); await shows('ninety'); const fork = page.locator('.tw-fork', { hasText: 'ninety' }); await fork.locator('.tw-side').last().press('Enter'); await button('Put together').press('Enter'); };
+    const made = 'It came at midnight.\n\nThe widow counted ninety steps.\n\nNobody asked.\n\nThe lamp was out.\n', now = fs.readFileSync(flood, 'utf8');
+    await taken(); must((await page.inputValue('.tw-hand')) === made, 'made: ' + JSON.stringify(await page.inputValue('.tw-hand')));
+    chapter('Written meanwhile.'); await button('Keep this').press('Enter'); await page.waitForFunction(() => /just changed/.test(document.body.textContent));
+    must(fs.readFileSync(flood, 'utf8') === 'Written meanwhile.\n', 'it was written over'); must((await page.inputValue('.tw-hand')) === made, 'what you put together is gone');
+    fs.writeFileSync(flood, now); await taken(); await button('Keep this').press('Enter'); await page.waitForFunction(() => location.hash === '#studio/ms-bar/01' && document.querySelector('#main')?.textContent.includes('ninety steps'));
+    must(fs.readFileSync(flood, 'utf8') === made, 'the file: ' + fs.readFileSync(flood, 'utf8')); const [its] = JSON.parse(fs.readFileSync(path.join(draft, 'manuscript.json'), 'utf8')).chapters; must(its.title === '' && its.file === '01-chapter.md', 'it had no title: ' + JSON.stringify(its));
+  });
   await runner.check('when the page changed meanwhile nothing is brought back, and what you wrote stays', async () => {
     await open('Late'); await button('Put together').press('Enter'); await page.fill('.tw-hand', 'Mine by hand.');
     fs.writeFileSync(file('Late'), text('Ten'));
@@ -135,7 +150,7 @@ try {
     const two = ['alpha', 'beta'].map(x => path.join(path.dirname(yours), '2026-12-08-' + x + '.md'));
     fs.writeFileSync(two[0], 'old.\n'); fs.writeFileSync(two[1], 'Beta old.\n'); await captureArchiveSnapshot(srv.archiveDir, { auto: true, day: day(3) });
     fs.writeFileSync(two[0], 'new.\n'); fs.writeFileSync(two[1], 'Beta new.\n');
-    await goTo('#library'); await page.waitForFunction(async () => { const { A, refresh } = await import('/ui/js/archive.js'); if (!A.get('h-2026-12-08')) await refresh([{ kind: 'notes' }]); return !!A.get('h-2026-12-08'); }, null, { polling: 300 });
+    await goTo('#library'); await waitInPage(page, async () => { const { A, refresh } = await import('/ui/js/archive.js'); if (!A.get('h-2026-12-08')) await refresh([{ kind: 'notes' }]); return !!A.get('h-2026-12-08'); });
     let may = 0;
     for (const [i, x] of ['alpha', 'beta'].entries()) {
       await goTo('#library'); await goTo('#days/memory/yours/2026-12-08-' + x + '.md'); await page.waitForSelector('.tw-fork');
@@ -168,6 +183,15 @@ try {
     await button('Forget these days').press('Enter'); await button('Forget them').press('Enter');
     await page.waitForFunction(() => /No earlier days yet/.test(document.querySelector('#main').textContent));
     must(read('Forget') === now && kept() === 0 && copies() === 0, 'left: ' + kept() + ', ' + copies());
+  });
+  await runner.check('from a day you open the page that had the name then, and it comes back beside the one that has it now', async () => {
+    fs.writeFileSync(file('Twice'), 'A bell.\n'); const { id } = await captureArchiveSnapshot(srv.archiveDir, { name: 'Bell', checkpoint: true }); await trashPath(srv.archiveDir, 'Bar/Twice.md');
+    fs.writeFileSync(file('Twice'), 'A lamp.\n'); await captureArchiveSnapshot(srv.archiveDir, { name: 'Lamp', checkpoint: true }); await moveNoteOrFolder(srv.archiveDir, 'Bar/Twice.md', 'Bar/Lamp.md');
+    fs.writeFileSync(file('Twice'), 'A rope.\n');
+    await goTo('#days?v=' + encodeURIComponent(id)); await page.locator('a.ad-row', { hasText: 'Twice' }).first().press('Enter'); await shows('A bell.');
+    await page.reload(); await shows('A bell.'); must((await page.locator('.eg-row').count()) === 1, 'lines: ' + await page.locator('.eg-row').count());
+    await button('Bring back').press('Enter'); await at('Twice 2');
+    must(read('Twice') === 'A rope.\n' && read('Twice 2') === 'A bell.\n' && read('Lamp') === 'A lamp.\n', 'the three of them');
   });
   await runner.check('a page with no earlier days says so, and leads back', async () => {
     await goTo('#days/memory/notes/Bar/New.md'); await page.waitForFunction(() => /No earlier days yet/.test(document.querySelector('#main').textContent) && location.hash.includes('New'));
@@ -217,6 +241,7 @@ try {
   await runner.check('the page could be driven', () => { throw e; });
 } finally {
   if (browser) await browser.close();
+  closeAllNoteIndexes(); // opened here too, and Windows deletes no open file
   if (srv) await (srv.close ? srv.close() : srv.stop());
 }
 process.exit(runner.finish() ? 1 : 0);

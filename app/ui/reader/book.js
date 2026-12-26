@@ -1,5 +1,5 @@
 // A book as the Reader needs it: its chapters in order, their text, what you marked, and finding words in it.
-import { SIGN, SIGNS, dotted, fold, inHebrew } from '../js/match.js';
+import { HYPHEN, SIGN, SIGNS, dotted, fold, inHebrew, mayPart } from '../js/match.js';
 
 const FOLD = { "'": "['’‘ʼ׳]", '’': "['’‘ʼ]", '‘': "['’‘ʼ]", '"': '["“”„״]', '“': '["“”„]', '”': '["“”„]', '״': '["“”״]', '-': '[-‐‑–—־]', '–': '[-‐‑–—]', '־': '[-‐‑–—־]', '…': '(?:…|\\.\\.\\.)', 'ं': '(?:[ंँ]|[ङञणनम]्)', '्': '्[\\u200c\\u200d]?' };
 // Every letter, sign and digit that is another one with something over, under or through it: a -> àáâ…, α -> άὰᾶ…, ا -> أإآ, 1 -> ١१.
@@ -16,14 +16,17 @@ function likes(c) {
 
 // Words typed plainly find the same words with curly quotes, accents, vowel signs, long dashes or a line break between
 // them. A Latin letter typed with its accent finds only itself.
-export function pattern(q) {
+// parted: a word of four letters or more is found with a hyphen in it too, from its beginning: to-day, for today. That is
+// for finding only. The Studio replaces what this finds, and there it is never asked for: "re-admit" is not "read".
+export function pattern(q, { parted = false } = {}) {
   const s = dotted(inHebrew(q.trim().replace(/\s+/g, ' ').normalize('NFC'))).replace(SIGNS, ''); if (!s) return null;
-  let out = '';
+  const out = [];
   for (const c of s) {
     const plain = fold(c), itself = /\p{Script=Latin}/u.test(c) && plain !== c.toLowerCase(), more = itself ? '' : likes(plain);
-    out += c === ' ' ? '\\s+' : FOLD[c] || ((more ? `[${(plain + more).replace(/[\]\\^-]/g, '\\$&')}]` : (itself ? c : plain).replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')) + (/\p{L}/u.test(c) ? SIGN + '*' : ''));
+    out.push(c === ' ' ? '\\s+' : FOLD[c] || ((more ? `[${(plain + more).replace(/[\]\\^-]/g, '\\$&')}]` : (itself ? c : plain).replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')) + (/\p{L}/u.test(c) ? SIGN + '*' : '')));
   }
-  return new RegExp(out, 'giu');
+  const typed = out.join('');
+  return new RegExp(parted && mayPart(s) ? `${typed}|(?<![\\p{L}\\p{M}\\p{N}-])${out.join(HYPHEN)}` : typed, 'giu');
 }
 
 // Where the sentence begins that the nth letter is in. A short name with a point, as in "Mr. Starbuck", ends none.
@@ -64,7 +67,7 @@ export function openBook(ctx, id) {
     chars: t.chars || (t.blocks || []).reduce((n, b) => n + linesOf(b).length, 0) || (t.words || 1) * 6 }));
 
   // The chapters whose name has these words. "Chapter 4" finds the one that is printed "CHAPTER IV", though only that is shown.
-  const names = new Map(texts.map((t) => [t.id, [t.label, t.title || t.short].filter(Boolean).join(' ')])), named = (q) => { const re = pattern(q); return chapters.filter((c) => !re || names.get(c.id).search(re) >= 0); };
+  const names = new Map(texts.map((t) => [t.id, [t.label, t.title || t.short].filter(Boolean).join(' ')])), named = (q) => { const re = pattern(q, { parted: true }); return chapters.filter((c) => !re || names.get(c.id).search(re) >= 0); };
 
   function shapeChapter(textId, t) {
     const blocks = t.blocks || [], notes = t.footnotes || [];
@@ -77,7 +80,7 @@ export function openBook(ctx, id) {
     }
     const language = written(t.lang || work.lang || lang(work.language)), dir = t.dir || direction(blocks.map(linesOf), work.dir, language);
     const machineReading = Boolean(t.machineReading || work.machineReading);
-    return { id: textId, title: t.title, label: label(t), lang: language, dir, scan: !!work.scanned && !machineReading, machineReading, ocr: t.ocr || work.ocr || null, blocks: blocks.map((b) => own.has(b.id) ? { ...b, own: own.get(b.id) } : b), footnotes: notes, marks: marks(textId, blocks) };
+    return { id: textId, title: t.title, label: label(t), lang: language, dir, scan: !!work.scanned && !machineReading, machineReading, ocr: t.ocr || work.ocr || null, blocks: blocks.map((b) => own.has(b.id) || (b.lang && written(b.lang) !== b.lang) ? { ...b, own: own.get(b.id), ...(b.lang && { lang: written(b.lang) }) } : b), footnotes: notes, marks: marks(textId, blocks) };
   }
 
   async function load(textId, { fresh = false } = {}) {
@@ -115,7 +118,7 @@ export function openBook(ctx, id) {
 
   // Every place the words stand, in reading order. A hit carries the line around it. Null while the words are on their way.
   function find(q, most = 400) {
-    const re = pattern(q); if (!re) return []; if (!whole) return null;
+    const re = pattern(q, { parted: true }); if (!re) return []; if (!whole) return null;
     const out = [];
     for (const t of texts) for (const b of whole.get(t.id) || []) {
       const text = linesOf(b); re.lastIndex = 0;
@@ -208,6 +211,6 @@ export function openBook(ctx, id) {
   return { work, lang: written(work.lang || lang(work.language)), chapters, first: hit.workId ? hit.id : null, load, marks, named, find, met, further, share, page, words, chapter: (tid) => chapters.find((c) => c.id === tid) };
 }
 // AR, ar and iw_IL, he-IL are the same languages.
-const written = (code) => { try { return code && Intl.getCanonicalLocales(String(code).replaceAll('_', '-'))[0]; } catch { return code; } };
+const written = (code) => { try { return code && Intl.getCanonicalLocales(String(code).trim().replaceAll('_', '-'))[0]; } catch { return code; } };
 const lang = (name) => ({ english: 'en', french: 'fr', german: 'de', italian: 'it', spanish: 'es', latin: 'la', greek: 'el', arabic: 'ar', hebrew: 'he', persian: 'fa', urdu: 'ur', yiddish: 'yi', japanese: 'ja', chinese: 'zh', korean: 'ko', russian: 'ru', ukrainian: 'uk', bulgarian: 'bg', serbian: 'sr', hindi: 'hi', sanskrit: 'sa', thai: 'th', portuguese: 'pt', dutch: 'nl', polish: 'pl', czech: 'cs', turkish: 'tr', swedish: 'sv', danish: 'da', norwegian: 'no', finnish: 'fi', hungarian: 'hu', romanian: 'ro', croatian: 'hr', vietnamese: 'vi', indonesian: 'id', malay: 'ms', swahili: 'sw', irish: 'ga', welsh: 'cy', 'scottish gaelic': 'gd', 'ancient greek': 'grc', bengali: 'bn', tamil: 'ta', syriac: 'syr', pashto: 'ps', sindhi: 'sd', uyghur: 'ug' })[String(name || '').toLowerCase()] || name || 'en';
 export const nameOf = (c) => c ? [c.label, c.title].filter(Boolean).join('. ') : '';

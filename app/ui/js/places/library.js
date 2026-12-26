@@ -10,7 +10,7 @@ import { tellAll } from '../read.js';
 import { opens } from '../mind/travel.js';
 import { chapterCount, go, openLabel, openTarget, redraw, replace } from '../router.js';
 import { capitals } from '../script.js';
-import { leaveShelf } from '../shelf-plan.js';
+import { leaveShelf, movedOn } from '../shelf-plan.js';
 import { shelfSaid } from '../shelf-said.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
@@ -86,6 +86,8 @@ function linesOf(w) {
     : joined([w.yearLabel || w.year, chapterCount(w) > 1 ? count(chapterCount(w), 'chapter') : '', w.scanned && !w.machineReading ? 'Pictures only' : '']);
   return { by, of };
 }
+/** What you began without a title gets one in the Studio. */
+const naming = w => (w.title === 'Untitled' ? h('a', { class: 'word', href: `#studio/${w.id}?name` }, 'Name it') : null);
 /** Who it is by in parts, each of which is there as a whole or not at all where the strip is narrow: "Dante Alighieri" and ", translated by …". */
 const wholes = by => by.split(/(?=, translated by )/).map(x => h('span', { class: 'lib-who' }, x));
 /** The strip below the shelf: what the book is, and the way in, with one more thing to do under it. */
@@ -177,6 +179,7 @@ function later(page, load) {
 }
 
 let closed = null; // the book whose details you are just leaving
+let unseen = null; // drawn again where you are: the chosen book, when you had moved the shelf on from it
 export function mount(main, r, app) {
   tellAll();
   const page = h('div', { class: 'page library even' });
@@ -225,9 +228,9 @@ export function mount(main, r, app) {
   page.append(lead, web.el, shelf, strip);
 
   // ----- the shelf -----
-  const as = [show[0], sort, shelves?.title, pulled && libraryPull.label].join('|'); if (as !== laid) { leaveShelf(); laid = as; }
+  const as = [show[0], sort, shelves?.title, pulled && libraryPull.label].join('|'); if (as !== laid) { leaveShelf(); laid = as; unseen = null; }
   const ctx = {
-    all, groups, works: all.filter(w => !isManuscript(w)), sort, selected, matches: pulled,
+    all, groups, works: all.filter(w => !isManuscript(w)), sort, selected, unseen, matches: pulled,
     select(id) { if (!A.get(id)) return; if (id !== named) unname(); const other = id !== ctx.selected; ctx.selected = id; store.set('libSel', id); draw(); const w = A.get(id); if (other) told(w.title || w.id, linesOf(w).by); },
     open(id) { const to = openTarget(id); if (to) opens(document.getElementById('book-' + id), () => app.go(to)); },
   };
@@ -235,7 +238,7 @@ export function mount(main, r, app) {
   const hold = () => {
     state.about = { ref: ctx.selected, title: A.label(ctx.selected) }; // Ask is about the book in hand
     const at = document.activeElement, on = strip.contains(at) && (at.matches('.primary') ? '.primary' : '.lib-go .word');
-    strip.replaceChildren(...inHand(A.get(ctx.selected), ctx.open, isManuscript(A.get(ctx.selected)) ? null : h('a', { class: 'word', href: `#library/${ctx.selected}/details` }, 'Details')).filter(Boolean)); fitTitle(strip);
+    strip.replaceChildren(...inHand(A.get(ctx.selected), ctx.open, isManuscript(A.get(ctx.selected)) ? naming(A.get(ctx.selected)) : h('a', { class: 'word', href: `#library/${ctx.selected}/details` }, 'Details')).filter(Boolean)); fitTitle(strip);
     if (on) strip.querySelector(on)?.focus({ preventScroll: true }); // drawn again under your hand
   };
   const { draw, told, leave } = shelve(page, shelf, app, ctx, hold, 'Your books', w => { const { by, of } = linesOf(w); return isManuscript(w) ? joined([by, of]) : of; });
@@ -245,7 +248,7 @@ export function mount(main, r, app) {
   // ----- keys -----
   app.onKey(['e', 'E'], () => { if (!isManuscript(A.get(ctx.selected))) app.go(`#library/${ctx.selected}/details`); });
   return {
-    destroy: () => { adding.leave(); leave(); unhear(); },
+    destroy: () => { unseen = !shelf.dataset.mode ? ctx.unseen : movedOn(shelf, ctx.selected) ? ctx.selected : null; setTimeout(() => { unseen = null; }); adding.leave(); leave(); unhear(); },
     focus: () => strip.querySelector('.primary'),
   };
 }

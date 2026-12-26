@@ -252,9 +252,10 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
           const tracksIndexMutation = isMutation && !(Array.isArray(scope) && scope.length === 0);
           const isAgentRoute = isMutation && isLongRunningAgentRoute(parsedUrl.pathname);
           const mutationPool = isAgentRoute ? inFlightAgentMutations : inFlightMutations;
+          const begun = !((method === 'PUT' || method === 'POST') && parsedUrl.pathname === '/api/notes/file'); // you are writing: one note, again and again
           if (tracksIndexMutation) {
             await flushArchiveWatchChanges(resolvedArchiveDir).catch(() => {});
-            beginArchiveMutation(resolvedArchiveDir, scope, { said });
+            if (begun) beginArchiveMutation(resolvedArchiveDir, scope, { said });
           }
           let settleMutation = null;
           let mutationToken = null;
@@ -264,7 +265,7 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
           }
           try {
             const answer = () => dispatchApi(activeRoutes, req, res, parsedUrl, resolvedArchiveDir);
-            const tell = (wrote) => endArchiveMutation(resolvedArchiveDir, scope, { clientId, wrote, said }).catch(() => {});
+            const tell = (wrote) => endArchiveMutation(resolvedArchiveDir, scope, { clientId, wrote, said, begun }).catch(() => {});
             // These are in no index, but the other windows want to hear of them.
             const isTold = isMutation && /^\/api\/(?:compositions|templates)(?:\/|$)/.test(parsedUrl.pathname);
             const tellOnly = (wrote) => tellOfFiles(resolvedArchiveDir, wrote).catch(() => {});
@@ -297,7 +298,7 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
           : 'Internal server error.';
 
       if (!res.headersSent) {
-        sendJson(res, statusCode, { error: message });
+        sendJson(res, statusCode, { error: message, ...(err?.private ? { private: err.private } : {}) }); // what can be opened to agents where you asked
       } else if (!res.writableEnded) {
         res.end();
       }

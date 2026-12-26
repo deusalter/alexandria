@@ -200,7 +200,7 @@ html[data-theme=glossa] .chap {
   color: var(--ink-soft);
   letter-spacing: .2em;
 }
-html[data-theme=glossa] .text-title {
+html[data-theme=glossa] :is(.text-title, .book-title) {
   font-family: var(--f-display);
   font-weight: 300;
   font-style: normal;
@@ -436,6 +436,12 @@ html[data-theme=glossa] .glosses-folded .gloss {
   padding: 4px 0 4px 10px;
 }
 
+/* Contents: close under each chapter a hairline as long as the chapter is, with a printer's swell in its middle, red as far as you have read (contents.js). */
+html[data-theme=glossa] .page-panel .pp-row.chapter { padding-bottom: calc(var(--s-2) + 3 * var(--u)); }
+.gl-long { position: absolute; left: var(--edge, 52px); bottom: calc(3 * var(--u)); width: calc((100% - var(--edge, 52px) - var(--s-4)) * var(--long)); min-width: calc(5 * var(--u)); height: calc(3 * var(--u) + 3 * var(--u) * var(--long)); pointer-events: none;
+  background: linear-gradient(90deg, var(--p-you) var(--read), color-mix(in srgb, var(--ink-soft) 62%, var(--leaf)) 0);
+  mask: linear-gradient(#000, #000) 0 50% / 100% max(1px, calc(1 * var(--u))) no-repeat, url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 20' preserveAspectRatio='none'%3E%3Cpath d='M20 10C60 9 76 0 100 0S140 9 180 10C140 11 124 20 100 20S60 11 20 10Z'/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat; }
+
 /* Buttons and the bar over chosen words */
 html[data-theme=glossa] .vb {
   font-family: var(--f-text);
@@ -502,7 +508,7 @@ html[data-theme=glossa] .mind .ns-title { padding-top: .16em; margin-top: -.16em
 
 /* A folder: the text, the rules, and across them its commentary (commentary.js). The text stands where it stood; the page goes on to the window's edge. */
 @media (min-width: 860px) {
-  html[data-theme=glossa] .nts:has(> .nt-leaf > .fp:not(.cs) > a.fp-row[href^="#human-memory/n/"]) {
+  html[data-theme=glossa] .nts.gl-noted {
     --text: min(calc(800 * var(--u)), calc(100% - 244 * var(--u) - var(--s-6)));
     & > .nt-side { display: none; }
     & > .nt-leaf { grid-column: 2 / -1; box-shadow: -1px 0 0 var(--rule), -3px 0 0 var(--ground), -4px 0 0 var(--gl-faint); }
@@ -516,7 +522,7 @@ html[data-theme=glossa] .mind .ns-title { padding-top: .16em; margin-top: -.16em
 }
 /* While the agents' hand takes the place of the commentary, it stands under its note, as in a small window. */
 @media (min-width: 1200px) and (max-width: 1539px) {
-  html[data-theme=glossa] body.hand-open .nts:has(> .nt-leaf > .fp:not(.cs) > a.fp-row[href^="#human-memory/n/"]) {
+  html[data-theme=glossa] body.hand-open .nts.gl-noted {
     & > .nt-leaf::after { content: none; }
     & .fp { display: block; padding-right: var(--s-6); } & .fp > * { margin-right: 0; } & .fp > .gl-from { margin: 0 0 var(--s-3) calc(116 * var(--u)); }
   }
@@ -547,5 +553,31 @@ html[data-theme=glossa] :is(.mv, .proposed) > .mind-empty::after { content: ""; 
   html[data-theme=glossa] :is(.mv, .proposed) > .mind-empty::before { top: calc(350 * var(--u)); transform: none; }
 }
 
+/* The daybook and your marks: the number of a day is set as large as its margin allows, the heavier the more you wrote on it (days.js). */
+html[data-theme=glossa] .db:not(.is-first) .db-date b { font-size: calc(68 * var(--u)); line-height: 1.02; letter-spacing: -.045em; }
+html[data-theme=glossa] .db-date b { font-weight: var(--gl-heavy, 200); font-variation-settings: "opsz" 72; }
+html[data-theme=glossa] .db:not(.is-first) .db-date span { display: block; }
+
 /* Pages of yours in Search are read, so they are in ink, as in the Studio; your face says whose they are. */
 html[data-theme=glossa] .fi-text.mk-you:not(.fi-beside) { color: var(--ink); }
+
+/* The days beside your pages are verses (verses.js). */
+.gl-verses { display: none; }
+html[data-theme=glossa] .gl-verses { display: block; position: absolute; inset: calc(28 * var(--u)) 0 0 0; pointer-events: none; }
+html[data-theme=glossa] .gl-verses canvas { position: absolute; top: 0; left: calc(-34 * var(--u)); }
+html[data-theme=glossa] .gl-verses > canvas:not(.gl-leaf) { clip-path: var(--gl-out); }
+html[data-theme=glossa] .gl-seen { position: absolute; inset: 0; }
+html[data-theme=glossa] .fe[data-verses] { gap: var(--gl-gap, 2px); }
+html[data-theme=glossa] .fe[data-verses] .fe-year { margin-bottom: calc(5 * var(--u) - var(--gl-gap, 2px) / 2); } /* a name stands nearer to its own stanza than to the one above it */
+html[data-theme=glossa] .fe[data-verses] i { opacity: 0; }
+html[data-theme=glossa] .fe[data-verses] + .fe-tip { margin-right: calc(34 * var(--u)); }
+@media (forced-colors: active) { html[data-theme=glossa] .gl-verses { display: none; } html[data-theme=glossa] .fe[data-verses] i { opacity: 1; } }
+
+/* Where a chapter begins (opening.js). */
+html[data-theme=glossa] { --title-face: .59; --title-most: calc(140 * var(--u, 1px)); --title-air: 5; }
+html[data-theme=glossa] .book :is(.text-title, .book-title), html[data-theme=glossa] .writing-page .cm-content .ed-opening { line-height: 1; text-align: center; }
+html[data-theme=glossa] .writing-page .cm-content .ed-opening { font-style: normal; font-weight: 300; }
+html[data-theme=glossa] .book .text-head { border-bottom: 0; padding-bottom: 0; margin-bottom: calc(var(--line) * 2.4); }
+html[data-theme=glossa] .writing-page .cm-content .ed-opening[data-label]::before { text-align: center; }
+html[data-theme=glossa] .book p.drop { --initial: 5; }
+html[data-theme=glossa] .book p.drop::first-letter { color: var(--accent); font-weight: 300; }

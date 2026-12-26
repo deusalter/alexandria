@@ -9,10 +9,11 @@ import { A_LOOK } from './connections/reads.mjs';
 import { getUsageForDate, loadAllDiscoveries, releaseUsageSlot, reserveUsageSlot } from './connections/store.mjs';
 import { parseSingleQuotationMarker } from './scholar/quotations.mjs';
 import { closed, NOTES, struck } from '../ui/desk/withheld.js';
+import { finished, howFar } from '../ui/js/how-far.js';
 import { besideWords, number } from './morning-words.mjs';
 import { buildArchiveRefIndex } from './vocab/archive-index.mjs';
 import { validateDirectives } from './vocab/validate.mjs';
-import { getState } from './writes.mjs';
+import { getState, getStateWithMeta } from './writes.mjs';
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const HOURS = 3_600_000;
@@ -95,6 +96,14 @@ export async function unreadIn(archiveDir, directives) {
 /** Whether you stopped at a place mornings ago and have not been there since: the page has let it rest (ui/js/morning.js), and so does one made ahead. */
 const rests = (state, kind, ...keys) => state.morning?.page?.rests?.[kind] === JSON.stringify(keys.map((k) => state[k] ?? null));
 
+/** The book you are in: the one you were last in, or, when you have read that to its end, the one you were in before it that you have not (ui/js/morning.js). Without any, the last one still. */
+async function stillReading(archiveDir, archive, state, was) {
+  const through = (w) => { const at = state[`place.${w.id}`] || null, said = state[`said.${w.id}`] || null; return finished(howFar(w, at?.book, said), at, said); };
+  if (!through(was)) return was;
+  const { keys } = (await getStateWithMeta(archiveDir)).meta, been = (w) => keys[`place.${w.id}`] || 0, marked = new Set((archive.annotations || []).map((a) => a.workId));   // the guide is one of your books once you have marked something in it
+  return archive.works.filter((w) => state[`place.${w.id}`] && (!w.guide || marked.has(w.id)) && !through(w)).sort((a, b) => been(b) - been(a))[0] || was;
+}
+
 /** Everything the page can be made of, as { kind, ref, title, text }, with the same text as `runs`, which say where its words stand (morning-words.mjs): nothing you keep from agents is in it. asked: you asked for the page, so what rests is there too. */
 async function gather(archiveDir, archive, state, day, { asked = false } = {}) {
   const privacy = await buildPrivacyChecker(archiveDir, archive), all = await loadAllDiscoveries(archiveDir);
@@ -114,7 +123,8 @@ async function gather(archiveDir, archive, state, day, { asked = false } = {}) {
       if (text) put({ kind: 'writing', ref: c.id, title: `${ms.title}, ${c.title || c.n}`, what: 'What they are writing, up to where they stopped' }, [{ ref: c.id, text: to > 2400 ? `[…] ${text}` : text }]);
     }
   }
-  const last = String(state['last.reader'] || ''), inHand = (archive.texts || []).find((t) => t.id === last), work = archive.works.find((w) => w.id === (inHand?.workId || last));
+  const last = String(state['last.reader'] || ''), lastIn = (archive.texts || []).find((t) => t.id === last), was = archive.works.find((w) => w.id === (lastIn?.workId || last));
+  const work = was && await stillReading(archiveDir, archive, state, was), inHand = work === was ? lastIn : null;
   const place = work && state[`place.${work.id}`], text = work && ((archive.texts || []).find((t) => t.id === place?.textId) || inHand || archive.texts.find((t) => t.workId === work.id));
   if (text && (asked || !rests(state, 'reading', 'last.reader', `place.${work.id}`))) {
     kinds.push('reading');

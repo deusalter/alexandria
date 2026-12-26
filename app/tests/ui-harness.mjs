@@ -191,6 +191,7 @@ export async function authenticateContext(ctx, srv) {
   await ctx.addInitScript(({ token, origin }) => {
     if (window.location.origin === origin) {
       window.localStorage.setItem('alexandria.token', token);
+      window.__lastLetter = -1000; window.addEventListener('keydown', (e) => { if (e.key.length === 1) window.__lastLetter = performance.now(); }, true);
     }
   }, payload);
   for (const p of ctx.pages()) {
@@ -321,12 +322,20 @@ export async function launchBrowser({ args = [] } = {}) {
     headless: true,
     args: [
       ...(process.platform === 'win32' && !process.env.ALEX_TEST_NO_GPU ? ['--enable-gpu', '--use-angle=d3d11'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']), '--ignore-gpu-blocklist',
+      ...(process.platform === 'linux' ? ['--disable-gpu-rasterization', '--disable-accelerated-2d-canvas'] : []), // no graphics card at GitHub: the processor draws a page twice as fast by itself as through a pretend card
       '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
       '--disable-backgrounding-occluded-windows', '--hide-scrollbars', ...args,
     ],
   });
   await routeInForce(browser);
   return process.env.CI ? bePatient(browser) : browser;
+}
+
+/** The same thing for each of these, in two browsers side by side. Where the processor draws, a browser draws all its pages
+    one after the other, on one core: two pages of the same one only keep each other waiting. do_(item, browser) */
+export async function inTwoBrowsers(browsers, items, do_) {
+  const queue = [...items];
+  await Promise.all(browsers.map(async (browser) => { while (queue.length) await do_(queue.shift(), browser); }));
 }
 
 export function createRunner() {
@@ -455,14 +464,26 @@ export async function selectSubstringInBlock(page, blockSelector, needle) {
   if (!ok) throw new Error(`Could not select "${needle}" in ${blockSelector}`);
 }
 
-// The shell ignores printable keys pressed within 700ms of another printable key
-// (typing-burst guard). Wait out the guard before sending a single-letter shortcut.
+// The shell ignores printable keys pressed within 700ms of another printable key (typing-burst guard). Waits until that
+// long has gone by since the last one, which is often so already: authenticateContext() has the page note when it was. A page
+// that does not know waits all of it.
+export const lettersApart = (page) => page.waitForFunction(() => performance.now() - (window.__lastLetter ??= performance.now()) > 720, null, { polling: 20 });
 export async function pressShortcut(page, key, { waitGuard = true } = {}) {
-  if (waitGuard) await page.waitForTimeout(740);
+  if (waitGuard) await lettersApart(page);
   await page.keyboard.press(key);
 }
 
+/** Whether something that must not happen does so all the same, within so many ms. They are never made longer, as a wait
+    for something that must come is on a busy machine (patient): here every passing check waits all of them. */
+export async function within(page, ms, fn, arg) {
+  for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 20))) if (await page.evaluate(fn, arg)) return true;
+  return !!await page.evaluate(fn, arg);
+}
+
 // Wait for a condition with a clear error message on timeout.
+/** As page.waitForFunction, for a function that has to wait itself: that one takes the promise of an async function for a yes. */
+export const waitInPage = (page, fn, arg, what = 'it does not come about in the page') => waitForCondition(() => page.evaluate(fn, arg), what, 15000);
+
 export async function waitForCondition(fn, message, timeoutMs = 6000, intervalMs = 50) {
   const deadline = Date.now() + patient(timeoutMs);
   let lastErr = null;
