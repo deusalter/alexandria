@@ -55,7 +55,7 @@ export function makeAsking(o) {
   }
 
   // ---- who ----
-  async function find() { try { agents = await o.agents(); } catch { agents = []; } if (dead) return; const last = o.store.get('lastAgent', null); agent = agents.includes(agent) ? agent : agents.includes(last) ? last : agents[0] || null; if (!agents.length) say(NO_AGENT); else if (notice.querySelector('.get-one')) say(''); if (team) { team = team.filter((a) => agents.includes(a)); if (!team.length) team = null; } else if (!o.after && !addressee(line.value) && o.store.get('askedTogether', false) === true && agents.length) team = [...agents]; if (team && plan) look(); whom(); }
+  async function find() { try { agents = await o.agents(); } catch { agents = []; } if (dead) return; const last = o.store.get('lastAgent', null); agent = agents.includes(agent) ? agent : agents.includes(last) ? last : agents[0] || null; if (!agents.length) say(NO_AGENT); else if (notice.querySelector('.get-one')) say(''); if (team) { team = team.filter((a) => agents.includes(a)); if (!team.length) team = null; } else if (!o.after && !addressee(line.value) && o.store.get('askedTogether', false) === true && agents.length) team = [...agents]; if (team) look(plan ? {} : begins); whom(); }
   const back = comingBack(() => { if (agents && !agents.length) find(); });
   /** One of them; or together, where they divide it and question one another. Then a name takes one in or leaves it out. */
   const pickWho = (id) => { if (team) { const next = team.includes(id) ? team.filter((x) => x !== id) : agents.filter((x) => x === id || team.includes(x)); if (next.length) { team = next; look(); } } else agent = id; if (addressee(line.value)) { line.value = withoutHandle(line.value); grow(); } whom(); who.querySelector(`[data-agent=${id}]`).focus({ preventScroll: true }); };
@@ -76,6 +76,6 @@ export function makeAsking(o) {
   });
   /** What you asked before and does not stand here. */
   function earlier(l) { before.replaceChildren(...l.slice(0, 4).map((r) => h('button', { type: 'button', 'data-agent': r.agent, onclick: () => o.open(r.id) }, r.ask))); before.hidden = !!line.value.trim() || !l.length; o.grown(); }
-  if (o.words) line.value = o.words; look({ guess: !o.after && !o.words }); find();
+  if (o.words) line.value = o.words; const begins = { guess: !o.after && !o.words }; look(begins); find();
   return { el, earlier, name: () => name.textContent, about: () => about, plan: () => plan, focus() { resume(); line.focus({ preventScroll: true }); line.setSelectionRange(line.value.length, line.value.length); grow(); }, redraw: draw, get typed() { return !!line.value.trim(); }, get busy() { return busy; }, destroy() { dead = true; back(); if (!busy) keep(); el.remove(); }, sent() { line.value = ''; } };
 }
