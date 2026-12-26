@@ -9,7 +9,7 @@ import { edge } from '../edge.js';
 import { fold, holds, seek, termsOf } from '../match.js';
 import { marksApart } from '../marks.js';
 import { mount as allDays, named } from './all-days.js';
-import { iso, isYours, longDate } from '../mind/daybook.js';
+import { calledOf, iso, isYours, longDate } from '../mind/daybook.js';
 import { nothing, toast } from '../pieces.js';
 import { go, replace } from '../router.js';
 import { changes, forks, together, words } from '../two.js';
@@ -40,7 +40,7 @@ export function mount(main, route, ctx) {
     if (all.domain === 'manuscript' || ofBook()) return named({ ...all, path: path || all.path })[0];
     if (all.domain !== 'memory') return all.title.split('/').pop();
     const day = /\d{4}-\d\d-\d\d/.exec(path)?.[0], m = A.get(decodeURIComponent((all.openRoute || '').split('/')[1] || ''));
-    return (m?.title !== day && m?.title) || (day ? longDate(day) : all.title);
+    return calledOf(m) || (day ? longDate(day) : all.title);
   }
   const fresh = () => refresh([{ kind: 'notes' }]).catch(e => console.error(e));
 
@@ -166,11 +166,14 @@ export function mount(main, route, ctx) {
     fit(); box.focus({ preventScroll: true }); box.setSelectionRange(0, 0); scroll.scrollTop = 0;
   }
 
-  /** How a page of yours is written: a note, or a day of the daybook. Before anything else, that it is still the one you see. */
+  /** How a page of yours is written: a note, a chapter, or a day of the daybook. Before anything else, that it is still the one you see. */
   const unchanged = async () => { if ((await api('GET', '/api/history/page?path=' + encodeURIComponent(path))).currentRev !== open.currentRev) throw Object.assign(new Error('changed'), { status: 409 }); };
   function writer() {
     if (/^memory\/notes\/.+\.(md|markdown|txt)$/i.test(path))
       return { was: unchanged, put: content => api('PUT', '/api/notes/file', { path: path.slice('memory/notes/'.length), content, expectedRev: open.currentRev }) };
+    const [, draft, n] = (all.domain === 'manuscript' && /^#studio\/([^/]+)\/(\d+)$/.exec(all.openRoute || '')) || [];
+    if (draft && A.manuscripts.find(m => m.id === draft)?.chapters.some(c => c.n === +n)) // of two files with one number, only the one in the list has the words that are here
+      return { was: unchanged, put: text => api('PUT', `/api/manuscripts/${draft}/chapters/${+n}`, { text, expectedRevision: open.currentRev }) };
     const id = all.domain === 'memory' && decodeURIComponent((all.openRoute || '').split('/')[1] || ''), m = id && A.get(id);
     if (!m || !isYours(m)) return null;
     const at = '/api/memory/' + encodeURIComponent(id);

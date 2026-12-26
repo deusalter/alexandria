@@ -16,6 +16,7 @@ import {
   wordCount,
 } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
+import { computeLineDiff } from '../line-diff.mjs';
 import { createVersionSnapshot } from '../manuscripts/versions.mjs';
 import { manuscriptMetaPath, stemBesideChapter, withManuscriptLock } from '../manuscripts/paths.mjs';
 import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
@@ -23,7 +24,6 @@ import {
   canonicalPathKey,
   checkPortableFilename,
   classifyArchiveFile,
-  computeLineDiff,
   detectCloudPlaceholder,
   detectGitConflictMarkers,
   isSyncTempFile,
@@ -1173,7 +1173,7 @@ async function snapshotManuscriptBeforeReplace(archiveDir, relPath) {
       const meta = JSON.parse(raw);
       await createVersionSnapshot(archiveDir, msId, {
         meta,
-        name: 'Before conflict resolution',
+        name: 'Before two versions became one',
         auto: true,
       });
     });

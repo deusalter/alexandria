@@ -22,7 +22,7 @@ export const paragraphs = text =>
     .filter(Boolean)
     .map(p => h('p', { html: md(p).replace(/\n/g, '<br>') }));
 
-/* act: { two (whether a first question can go to two at once), errand() (may be missing: a first question can be sent off to be read for), send(words, agent), stop(), again(turn), too(agent), lay(turn), out(), close() }. What it shows is given to draw():
+/* act: { two (whether a first question can go to two at once), errand() (may be missing: a first question can be sent off to be read for), send(words, agent), stop(), again(turn), too(agent), lay(turn), out(), close(), chosen() (another agent is to answer) }. What it shows is given to draw():
    { turns, crux, agents, agent, title, notice, out, opens }. opens: whether there is something to open it out beside; agents: the ones on this computer, or null while that is being found out. */
 export function dialogue(act) {
   const unfolded = new Set(),
@@ -34,7 +34,8 @@ export function dialogue(act) {
   const send = h('button', { type: 'submit', class: 'mbt dl-send' }, 'Ask');
   const who = h('div', { class: 'dl-who', role: 'group', 'aria-label': 'Who answers' }),
     foot = h('div', { class: 'dl-foot' }),
-    notice = h('p', { class: 'dl-notice', hidden: true });
+    notice = h('p', { class: 'dl-notice', hidden: true }),
+    get = h('p', { class: 'dl-get', hidden: true });
   /** Two of them at once: both names are pressed, and what it costs stands beside them. Choosing a third lets go of the first. */
   const pressed = id => (now.two ? now.two.includes(id) : id === now.agent);
   const pick = id => {
@@ -60,6 +61,7 @@ export function dialogue(act) {
     beside,
     foot,
     notice,
+    get,
   );
 
   const running = () => now.turns.some(t => t.status === 'streaming');
@@ -186,6 +188,7 @@ export function dialogue(act) {
             onmousedown: e => e.preventDefault(), // the question keeps the focus
             onclick: () => {
               draw(pick(id));
+              act.chosen?.();
               if (now.slip) now.slip.look();
               line.focus();
             },
@@ -214,11 +217,14 @@ export function dialogue(act) {
           ].filter(Boolean)
         : []),
     );
-    form.hidden = busy;
+    const none = !!now.agents && !have.length; // nobody to ask: where to get one stands in place of an empty line
+    form.hidden = busy || (none && !line.value.trim());
+    get.hidden = !none;
+    if (none && !get.firstChild) import('../no-agent.js').then(m => { if (!get.firstChild) { get.append(m.getOne()); act.grown?.(); } });
     beside.hidden = !now.slip;
     const turned = now.slip ? beside.firstChild !== now.slip.el : !!beside.firstChild;
     if (turned) beside.replaceChildren(...(now.slip ? [now.slip.el] : []));
-    line.disabled = !!now.agents && !have.length;
+    line.disabled = none;
     send.disabled = line.disabled;
     if (writing && (busy || line.disabled)) hold();
     line.placeholder = now.turns.length ? 'Reply' : 'Ask';

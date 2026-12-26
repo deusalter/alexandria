@@ -261,15 +261,15 @@ export function edgeGeometry(from, to, edge, cards = [], wide = 0, tall = 26) {
   const d = `M ${a.x} ${a.y} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${b.x} ${b.y}`;
   const at = (t, p, q, r, s) => (1 - t) ** 3 * p + 3 * (1 - t) ** 2 * t * q + 3 * (1 - t) * t * t * r + t ** 3 * s;
   const on = t => [at(t, a.x, c1x, c2x, b.x), at(t, a.y, c1y, c2y, b.y)];
-  const free = ([x, y]) => !cards.some(c => x + wide / 2 > c.x && x - wide / 2 < c.x + c.width && y + tall / 2 > c.y && y - tall / 2 < c.y + c.height);
-  let mid = on(0.5);
-  if (wide && !free(mid))
-    for (let i = 1; i < 96; i++) {
-      const next = [0.5 + i / 200, 0.5 - i / 200].map(on).find(free);
-      if (next) {
-        mid = next;
-        break;
-      }
+  const over = (a, b, c, d) => Math.max(0, Math.min(b, d) - Math.max(a, c)),
+    covered = ([x, y]) => cards.reduce((n, c) => n + over(x - wide / 2, x + wide / 2, c.x, c.x + c.width) * over(y - tall / 2, y + tall / 2, c.y, c.y + c.height), 0);
+  // The words stand in the middle of the line, or as near to it as they lie on no card; where there is no such place, on as little as can be.
+  let mid = on(0.5),
+    least = wide && covered(mid);
+  for (let i = 1; least && i < 96; i++)
+    for (const next of [0.5 + i / 200, 0.5 - i / 200].map(on)) {
+      const c = covered(next);
+      if (c < least) [mid, least] = [next, c];
     }
   return { d, midX: mid[0], midY: mid[1] };
 }
@@ -334,7 +334,13 @@ export function makeReadOnlyCtx(P, currentPath, picture) {
     embed: (target, alt) => {
       const it = parseEmbedTarget(target, alt), file = plain(it.filePart), name = it.alt || plain(it.targetPart);
       if (web(it.targetPart) || !PICTURE.test(file)) return ctx.address(it.targetPart, [name]);
-      return awaits(ctx.link(file, name), file, currentPath, x => picture(x.resolvedPath, { alt: it.alt, class: 'cv-img', width: it.width, height: it.height }));
+      const waits = now => awaits(ctx.link(file, name), file, currentPath, shown, now),
+        shown = x => {
+          const pic = picture(x.resolvedPath, { alt: it.alt, class: 'cv-img', width: it.width, height: it.height });
+          pic.addEventListener('error', () => !pic.src && pic.replaceWith(waits(false)), { once: true }); // it has just been taken away
+          return pic;
+        };
+      return waits(true);
     },
     tick: () => {},
   };
@@ -816,6 +822,7 @@ export async function canvasView(P, n, tools, before = null) {
             if (!el.isConnected || turn !== asked) return; // an older answer may come after a newer one
             const noteObj = res && res.note;
             if (!noteObj || typeof noteObj.content !== 'string' || noteObj.content === shown) return;
+            if (noteObj.path && noteObj.path !== cleanPath) head.firstChild.href = href.replace(toNote(cleanPath), toNote(noteObj.path));
             shown = noteObj.content;
             let slice = noteObj.content;
             if (subpath.startsWith('#^')) {
@@ -987,6 +994,9 @@ export async function canvasView(P, n, tools, before = null) {
   stage.append(labelSvg);
   updateEdges();
   document.fonts.ready.then(() => P.page.isConnected && updateEdges()); // the words are as wide as their typeface makes them
+  const resized = () => requestAnimationFrame(() => P.page.isConnected && updateEdges()); // and grow with a large window
+  addEventListener('resize', resized);
+  P.stop.push(() => removeEventListener('resize', resized));
 
   // Pan by dragging empty background.
   viewport.addEventListener('pointerdown', e => {

@@ -16,6 +16,9 @@ function makeRunner() {
   return { ...runner, check: (name, fn) => runner.check(name, async () => { const mine = []; try { await own.run(mine, fn); } finally { await Promise.allSettled(mine.map((c) => c.close())); } }) };
 }
 
+// In the page itself: what it sends as it closes goes past the routes of a whole browser.
+const keepsNothing = () => { const real = window.fetch; window.fetch = (u, o) => String(u?.url ?? u).includes('/api/state') && (o?.method ?? u?.method) === 'PUT' ? Promise.resolve(Response.json({ ok: true })) : real.call(window, u, o); };
+
 // `beside` is another of these whose browser and count of failures are shared; only the first is finished.
 export async function openReader(books = ['w-moby-dick'], beside = null) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-reader-'));
@@ -27,7 +30,7 @@ export async function openReader(books = ['w-moby-dick'], beside = null) {
     dir, browser, runner, errors, also, get base() { return srv.baseUrl; },
     async page(hash, { w = 1280, h = 800, query = '', reduced = true, ready = '.book .blk', init = null } = {}) {
       const c = await browser.newContext({ viewport: { width: w, height: h }, reducedMotion: reduced ? 'reduce' : 'no-preference', permissions: ['clipboard-read', 'clipboard-write'] });
-      own.getStore()?.push(c); if (init) await c.addInitScript(init); await authenticateContext(c, srv); if (aside) await c.route('**/api/state', (r) => r.request().method() === 'PUT' ? r.fulfill({ json: { ok: true } }) : r.fallback()); const p = await c.newPage(); p.setDefaultTimeout(patient(15000)); p.on('pageerror', (e) => errors.push(e.message));
+      own.getStore()?.push(c); if (init) await c.addInitScript(init); await authenticateContext(c, srv); if (aside) await c.addInitScript(keepsNothing); const p = await c.newPage(); p.setDefaultTimeout(patient(15000)); p.on('pageerror', (e) => errors.push(e.message));
       await p.goto(`${srv.baseUrl}/ui/index.html${query}${hash}`, { timeout: 30000 }); await p.waitForSelector(ready); await p.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
       return p;
     },

@@ -21,7 +21,7 @@ try {
 
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await authenticateContext(page.context(), srv);
   page.setDefaultTimeout(10000); page.on('pageerror', e => errors.push(e.message));
-  await page.route('**/api/agents', r => r.fulfill({ json: [{ id: 'claude', installed: false }, { id: 'codex', installed: false }, { id: 'antigravity', installed: false }] })); // their own windows: ui-agents-own
+  await page.route('**/api/agents', r => r.fulfill({ json: [{ id: 'claude', installed: true }, { id: 'codex', installed: false }, { id: 'antigravity', installed: false }] })); // their own windows: ui-agents-own
   const start = async () => { await page.goto('about:blank'); await page.goto(srv.baseUrl + '/ui/index.html?theme=mordant&light=day&nohint#settings/agents'); await page.waitForSelector('.see-list .choice, .see-list .see-none'); };
   const row = name => page.locator('.see-row:not(.see-open)').filter({ has: page.locator('.see-name', { hasText: new RegExp(`^${name}$`) }) });
   const turn = (name, to) => row(name).getByRole('radio', { name: to }).click();
@@ -104,7 +104,7 @@ try {
 
   await check('Discoveries: what goes out is said, nothing is on before you choose it, and choosing it is a yes to that', async () => {
     const now = () => getDiscoverySettings(dir), line = page.locator('.set-line').filter({ has: page.locator('.see-finding') }), on = () => line.locator('[aria-checked=true]').allInnerTexts();
-    await start(); await line.waitFor(); const much = 'read up to \\d+ things you wrote or marked, and up to \\d+ short passages from your books, notes and drafts, each time it looks or makes your morning page';
+    await start(); await line.waitFor(); const much = 'read up to \\d+ passages you wrote or marked and \\d+ from your books, notes and drafts, for each look and each morning page';
     const says = async (words, when) => waitForCondition(async () => new RegExp(words).test(await line.innerText()), `${when}: it does not say what goes out`), asks = `May Claude Code ${much}\\? Never private ones\\.`, may = `Claude Code may ${much}\\. Never private ones\\.`;
     await says(asks, 'Before a yes');
     equal(await on(), ['Off'], 'At first'); await line.getByRole('radio', { name: 'Off' }).focus(); await page.keyboard.press('ArrowRight'); await page.waitForTimeout(200); equal((await now()).mode, 'off', 'An arrow answered');
@@ -146,6 +146,11 @@ try {
     await page.keyboard.press('Enter'); ok(!await page.locator('.see-passage').isVisible(), 'it does not close');
   });
 
+  await check('a note with # in its name is opened from what was sent', async () => {
+    await recordOutbound(dir, { agent: 'codex', items: [{ ref: 'note:Music/C# Minor.md', title: 'C# Minor', text: 'A key for rain.' }] });
+    await start(); await page.locator('.see-open').first().click(); equal(await page.locator('a.see-of').first().getAttribute('href'), '#human-memory/n/Music/C%23%20Minor.md', 'Where it leads');
+  });
+
   await check('what was refused and what never left are said as that', async () => {
     const never = await recordOutbound(dir, { agent: 'codex', items: [{ ref: 't-x:1', workId: work.id, title: 'The Northern Soundings', text: 'Twelve fathoms.' }] });
     await markUnsent(dir, never.id, 'Codex is not installed on this computer.');
@@ -162,7 +167,8 @@ try {
     const at = path.join(dir, 'memory', 'notes', 'Soundings'), name = i => `Sounding ${String(i).padStart(3, '0')} taken off the northern shoal between the two lights at slack water by lead and line`;
     fs.mkdirSync(at); for (let i = 1; i <= 230; i++) fs.writeFileSync(path.join(at, name(i) + '.md'), 'Words.\n');
     const rows = page.locator('.see-row:not(.see-open)'), on = () => page.evaluate(() => document.activeElement.closest('.see-row')?.querySelector('.see-name').textContent);
-    await start(); await page.fill('.see-find', 'taken shoal'); await waitForCondition(async () => await rows.count() === 12, 'not twelve at first');
+    // They come from outside: the page is opened again until the archive has them all.
+    await waitForCondition(async () => { await start(); await page.fill('.see-find', 'taken shoal'); return page.getByRole('button', { name: '200 more of 230' }).waitFor({ timeout: 2500 }).then(() => true, () => false); }, 'not all are found', 30000); await waitForCondition(async () => await rows.count() === 12, 'not twelve at first');
     await page.getByRole('button', { name: '200 more of 230' }).focus(); await page.keyboard.press('Enter'); await waitForCondition(async () => await rows.count() === 212, 'not 200 more'); equal(await on(), name(13), 'After the first press');
     await page.getByRole('button', { name: 'All 230' }).focus(); await page.keyboard.press('Enter'); await waitForCondition(async () => await rows.count() === 230, 'not all'); equal(await on(), name(213), 'After the second');
     const rules = async () => (await fetch(srv.baseUrl + '/api/privacy/exclusions', { headers: srv.headers })).text(), before = await rules(), top = () => page.evaluate(() => [...document.querySelectorAll('*')].reduce((n, e) => n + e.scrollTop, 0)), was = await top();
@@ -177,13 +183,18 @@ try {
     await start(); await waitForCondition(async () => await page.locator('.see-open').count() === 50, 'not fifty at first');
     await page.getByRole('button', { name: 'Earlier' }).focus(); await page.keyboard.press('Enter'); await waitForCondition(async () => await page.locator('.see-open').count() > 60, 'no more came');
     equal(await page.evaluate(() => [...document.querySelectorAll('.see-open')].indexOf(document.activeElement)), 50, 'The keyboard');
-    await page.setViewportSize({ width: 640, height: 800 }); const wide = await page.locator('.see-open').first().evaluate(e => e.querySelector('.see-name').clientWidth / e.clientWidth); await page.setViewportSize({ width: 1280, height: 800 }); ok(wide > .9, 'in a very narrow window a title has no line of its own: ' + wide);
+    await page.setViewportSize({ width: 640, height: 800 }); const [wide, out] = await page.locator('.see-open').first().evaluate(e => [e.querySelector('.see-name').clientWidth / e.clientWidth, e.parentElement.getBoundingClientRect().left - e.children[0].getBoundingClientRect().left]); await page.setViewportSize({ width: 1280, height: 800 }); ok(wide > .9, 'in a very narrow window a title has no line of its own: ' + wide); ok(Math.abs(out) < 1, `and the row begins ${out} px beside the words around it`);
   });
 
   await check('an agent that keeps a copy of what it is asked says so, and a warning it gave stands beside it', async () => {
     const stands = async agents => { await page.unroute('**/api/agents'); await page.route('**/api/agents', r => r.fulfill({ json: agents })); await start(); await page.waitForFunction(() => [...document.querySelectorAll('.set-agent .set-soft')].every(x => x.textContent)); return page.locator('.set-agent .set-soft').allTextContents(); };
     const here = { installed: true, version: '1.6.3', warning: null, keepsCopy: false };
     equal(await stands([{ id: 'claude', ...here }, { id: 'codex', ...here, warning: 'Warning: a setting is old.' }, { id: 'antigravity', ...here, keepsCopy: true }]), ['1.6.3', '1.6.3. Warning: a setting is old.', '1.6.3. It keeps its own copy of what it is asked.'], 'The rows');
+    // However long a warning is and however narrow the window, it begins beside the name, and its lines stand close.
+    await stands([{ id: 'claude', ...here }, { id: 'codex', ...here, warning: 'A setting is old, and the one before it too. '.repeat(6) }, { id: 'antigravity', ...here, installed: false }]);
+    for (const width of [1280, 640]) { await page.setViewportSize({ width, height: 800 }); const off = await page.locator('.set-agents .set-agent').evaluateAll(all => all.map(row => { const lines = el => { const r = document.createRange(); r.selectNodeContents(el); return [...new Set([...r.getClientRects()].map(b => Math.round((b.top + b.bottom) / 2)))]; }, said = lines(row.querySelector('.set-soft')); return [said[0] - lines(row.querySelector('.set-name'))[0], said.length > 1 ? said[1] - said[0] : 0, said.length]; }));
+      ok(off.every(x => Math.abs(x[0]) < 5 && x[1] < 34) && off[1][2] > 1, `${width} wide, how far from the name, from line to line, lines: ${JSON.stringify(off)}`); }
+    await page.setViewportSize({ width: 1280, height: 800 });
   });
 
   await check('one visit from an agent\'s own window is one row: what it asked, in which folder, and step by step what it got', async () => {
@@ -242,7 +253,7 @@ try {
 
   await check('what an agent notes for itself is named nowhere, and what it quotes of yours is still shown', async () => {
     const texts = path.join(dir, 'books', work.id, 'text'), chapter = JSON.parse(fs.readFileSync(path.join(texts, fs.readdirSync(texts).sort()[0]), 'utf8'));
-    const its = { ref: 'cl-u-07', kind: 'agent-memory', title: 'claude memory (understanding)', text: 'The book turns on the bay.\nQuote (' + chapter.id + ':1): Twelve fathoms, over mud.\nThe bar moves.\nReader reply: Not the bay, the bar.' };
+    const its = { ref: 'cl-u-07', kind: 'agent-memory', title: 'claude memory (understanding)', text: 'The book turns on the bay.\nQuote (' + chapter.id + ':1): Twelve fathoms, over mud.\nThe bar moves.\nQuote (' + chapter.id + '): The bay is deep.\nQuote (' + chapter.id + '#fn1): Sounded twice.\nReader reply: Not the bay, the bar.' };
     await setExclusion(dir, 'all:agent-memory'); await setExclusion(dir, 'cl-u-07');
     await recordOutbound(dir, { agent: 'claude', items: [{ ref: 'h-1', kind: 'memory', title: 'The pier', text: 'Slate water.' }, { ...its, kind: 'agent-memory:understanding', title: 'The book turns on the bay.', text: 'The book turns on the bay.' }], excluded: [{ ref: 'cl-u-08', matchedExclusion: 'note-folder:Garden', title: 'The beds are a map.' }], promptChars: 12 });
     await recordOutbound(dir, { agent: 'codex', purpose: 'conversation', items: [{ ...its, kind: 'agent-memory:understanding' }], promptChars: 12 });
@@ -251,9 +262,10 @@ try {
     await start(); const sent = page.locator('.see-open'), first = i => page.locator('.see-entry').nth(i).locator('.see-sent').evaluate(b => [...b.children].map(x => x.innerText.replace(/\s*\n\s*/g, ' | '))); await sent.first().waitFor();
     equal(await sent.evaluateAll(all => all.slice(0, 3).map(x => [...x.children].slice(0, 2).map(y => y.textContent))), [['Antigravity', 'Its own notes'], ['Codex', 'Its own notes'], ['Claude Code', 'The pier']], 'Sent');
     for (const i of [0, 1, 2]) await sent.nth(i).click();
-    const quoted = [`The Northern Soundings · ${chapter.title} · ¶1 | Twelve fathoms, over mud.`, 'What you answered | Not the bay, the bar.'];
+    const quoted = [`The Northern Soundings · ${chapter.title} · ¶1 | Twelve fathoms, over mud.`, `The Northern Soundings · ${chapter.title} | The bay is deep.`, `The Northern Soundings · ${chapter.title} | Sounded twice.`, 'What you answered | Not the bay, the bar.'];
     await page.locator('.see-of', { hasText: '¶1' }).nth(1).waitFor();
     equal([await first(0), await first(1), await first(2)], [['Its own notes', ...quoted], quoted, ['The pier | Slate water.', 'Its own notes']], 'What went');
+    equal(await page.locator('.see-entry').nth(1).locator('a.see-of').evaluateAll(all => all.map(x => x.getAttribute('href'))), [`#reader/${chapter.id}?at=${chapter.id}:1`, `#reader/${chapter.id}`, `#reader/${chapter.id}?at=${chapter.id}:fn1`], 'Where they lead');
     ok(!/remember|memory|cl-u-0/i.test(await page.locator('#main').innerText()), 'the page names what an agent keeps: ' + /.*(remember|memory|cl-u-0).*/i.exec(await page.locator('#main').innerText()));
   });
 
