@@ -19,7 +19,7 @@ try {
   await check('who never looked a word up sees nothing of it', async () => {
     const p = await page(''); await p.waitForSelector('.nc-day');
     equal((await p.locator('.nc-day').allTextContents()).includes('Words'), false);
-    await p.goto(`${t.base}/ui/index.html#human-memory/words`); await p.waitForSelector('.mind-empty h1'); equal(await p.locator('.mind-empty h1').textContent(), 'No words yet'); await p.keyboard.press('ArrowRight'); await p.keyboard.press('PageUp'); equal(await p.locator('.mind-empty h1').textContent(), 'No words yet');
+    await p.goto(`${t.base}/ui/index.html#human-memory/words`); await p.waitForSelector('.nothing h1'); equal(await p.locator('.nothing h1').textContent(), 'No words yet'); await p.keyboard.press('ArrowRight'); await p.keyboard.press('PageUp'); equal(await p.locator('.nothing h1').textContent(), 'No words yet');
   });
 
   await check('a word whose meaning was shown is there, with its sentence and its book; one you typed is not', async () => {
