@@ -6,6 +6,6 @@ Choose some words and press `A`, or press `@` anywhere. The slip opens level wit
 
 What an agent writes stays in its margin. *Edits*, in the Studio, has one look over a chapter of yours, and there it can only suggest: each change stands in its place, signed, until you take it or leave it.
 
-An agent remembers what the next conversation needs: who is who in your novel, and what you tell it of them there. How you like answers, and how you read and write, it remembers in your words, and so do the others. Anything else about you it keeps when you say “remember that”. When it has something wrong, say “forget that”, and it does. What was kept stands under the answer, with *Step back* beside it; ask any of them what they remember about you, and say “forget that” to what should go.
+An agent remembers what the next conversation needs: who is who in your novel, and what you tell it of them there. When it has something wrong, say so, or say “forget that”, and it does. Of you it keeps, in your words and for all agents, how you like answers and how you read and write, and anything else when you say “remember that”; what was kept stands under the answer, with *Step back* beside it.
 
 *Settings*, *Agents* has two lists worth knowing. *Private* names what no agent may be given: a draft, a book, a folder of notes, a single page. *Sent* shows every passage that has gone to one, word for word, with the day and the reason.
