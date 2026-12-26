@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import AdmZip from 'adm-zip';
@@ -8,6 +9,7 @@ import {
   safeResolve,
   slugify,
 } from '../fs-atomic.mjs';
+import { buildDuplicateWorkIndex } from '../import/works.mjs';
 import { createImportBatchIndex, importSingleSource, updateSource } from './sources.mjs';
 import { parseBibtex, parseCslJson, parseRis } from './formats.mjs';
 import { httpError, moveToTrash, normalizeDate, normalizeName, pathExists } from './util.mjs';
@@ -514,6 +516,16 @@ async function persistZoteroItems(archiveDir, parsedItems, readAttachmentFn, { o
   const warnings = [];
   const batchIndex = await createImportBatchIndex(archiveDir);
   let totalCopiedBytes = 0;
+  // A paper that stands in your Library already is one with its entry here.
+  const books = parsedItems.some((x) => x._attachments?.length) ? await buildDuplicateWorkIndex(archiveDir) : null;
+  const bookOf = async (attachments) => {
+    for (const att of attachments) {
+      const rel = normalizeRelativeAttachmentPath(att.path), buf = rel && /\.(pdf|epub|docx)$/i.test(rel) ? await readAttachmentFn(rel).catch(() => null) : null;
+      const same = buf && books.find({ sourceHash: createHash('sha256').update(buf).digest('hex') });
+      if (same?.match) return same.match.id;
+    }
+    return null;
+  };
 
   for (const rawItem of parsedItems) {
     const rawAttachments = Array.isArray(rawItem._attachments) ? rawItem._attachments : [];
@@ -533,7 +545,7 @@ async function persistZoteroItems(archiveDir, parsedItems, readAttachmentFn, { o
             importedFrom: `zotero:${sourceFormat}`,
           },
         },
-        { onDuplicate, batchIndex, replaceAttachments: false, withFiles: rawAttachments.length > 0 }
+        { onDuplicate, batchIndex, replaceAttachments: false, withFiles: rawAttachments.length > 0, book: books && rawAttachments.length ? await bookOf(rawAttachments) : null }
       );
       saved = res.source;
       replacedId = res.replacedId;

@@ -16,6 +16,9 @@ import {
   sourceFromWork,
   updateSource,
 } from '../scholar/sources.mjs';
+import { readFileOf } from '../scholar/files.mjs';
+import { notifyArchiveChanged } from '../archive.mjs';
+import { placesOf } from '../import/queue.mjs';
 import { exportSources, importSourcesFromText } from '../scholar/formats.mjs';
 import { importZoteroDirectory, importZoteroZip } from '../scholar/zotero.mjs';
 import { deleteCustomStyle, getStyleXml, listStyles, saveCustomStyle } from '../scholar/styles.mjs';
@@ -521,6 +524,16 @@ export const routes = [
     async handler(req, res, { archiveDir, params, sendJson }) {
       const result = await deleteSource(archiveDir, params.id);
       sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/scholar/sources/:id/read',
+    paramLabels: { id: 'source id' },
+    async handler(req, res, { archiveDir, params, sendJson }) {
+      const got = await readFileOf(archiveDir, params.id);
+      if (got.created) await notifyArchiveChanged(archiveDir, placesOf(got.work)).catch(() => {});
+      sendJson(res, got.created ? 201 : 200, { source: got.source, workId: got.work.id });
     },
   },
   {

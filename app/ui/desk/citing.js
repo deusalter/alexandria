@@ -12,6 +12,7 @@ import { footnotes } from '../studio/sides.js';
 import { pictureIn } from '../studio/picture.js';
 import { citation, headingFor, match, rowsFrom, typed } from './find-source.js';
 import { along } from './quoting.js';
+import { readSource } from './sources.js';
 
 const nn = (n) => String(n).padStart(2, '0'), url = (id) => '/api/manuscripts/' + encodeURIComponent(id) + '/citations';
 const HAS = /@[\p{L}\p{N}_{]/u, MOST = 60;
@@ -147,11 +148,16 @@ export function makeCiting(room) {
   }
   // How the one chosen will be printed, with its place.
   function preview() {
-    const r = list[on], mark = r?.key && citation(r.key, at.place), key = room.style() + mark, can = [r?.key, r?.workId, at.inside].join();
+    const r = list[on], mark = r?.key && citation(r.key, at.place), key = room.style() + mark, can = [r?.key, r?.workId, r?.file, at.inside].join();
     // Only when it is another one: a button you are pressing, or have gone to, must stay.
-    if (can !== drew) { drew = can; acts.replaceChildren(...(r?.workId && at.inside ? [h('button', { type: 'button', class: 'word', onclick: () => { const end = at?.end; hide(); room.openBook(r.workId, end); } }, 'Read')] : []), ...(r?.key && at.inside ? [h('button', { type: 'button', class: 'word', onclick: () => { const k = r.id; hide(); room.mend(k); } }, 'Change')] : [])); }
+    if (can !== drew) { drew = can; acts.replaceChildren(...((r?.workId || r?.file) && at.inside ? [h('button', { type: 'button', class: 'word', onclick: () => { const end = at?.end; hide(); read(r, end); } }, 'Read')] : []), ...(r?.key && at.inside ? [h('button', { type: 'button', class: 'word', onclick: () => { const k = r.id; hide(); room.mend(k); } }, 'Change')] : [])); }
     if (stood) return; if (!mark) { print1.replaceChildren(); foot.hidden = true; return; } foot.hidden = false; if (TRY.has(key)) { print1.innerHTML = TRY.get(key); return; }
     clearTimeout(sample); sample = setTimeout(async () => { try { const x = await room.api('POST', '/api/scholar/citations/render', { markdown: mark, style: room.style() }); TRY.set(key, x.citations[0].noteHtml || x.citations[0].html); if (!box.hidden && list[on] === r) { print1.innerHTML = TRY.get(key); place(room.view()); } } catch { /* the row says enough */ } }, 60);
+  }
+  // A paper that came with its source is put among your books when you first read it.
+  async function read(r, end) {
+    let work = r.workId; if (!work) { try { work = r.workId = await readSource(room.api, r.id, room.arrived); } catch (e) { if (!dead) room.say('It could not be opened. ' + e.message); return; } if (dead) return; }
+    room.openBook(work, end);
   }
   // Under the line, or over it near the foot of the page. It stays on the side it opened on.
   function side(view) { const c = view.coordsAtPos(at.from), r = room.root.getBoundingClientRect(), row = 44 * (room.scale?.() || 1); if (!c) return; const below = r.bottom - c.bottom - 60, over = c.top - r.top; above = below < 240 && over > below; options.style.maxHeight = `calc(var(--row-h) * ${Math.max(2, Math.min(6, Math.floor(((above ? over : below) - 76) / row)))})`; }

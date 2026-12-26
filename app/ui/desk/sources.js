@@ -31,6 +31,10 @@ const count = (n, one, many) => n + ' ' + (n === 1 ? one : many);
 
 // On a page of its own: { host, A, api, page: true, read(workId), bound(workId) -> the book as the theme draws it, slot, coming }. Beside a piece, also:
 // { width(), style(), styles(), restyle(id), works() -> [{ id }], missing() -> [key], uses(key) -> [{ from, to }], see(place), cite(key), read(workId), changed(), say(text, act), onClose(from) }
+const READS = /\.(pdf|epub|docx|md|txt|html?)$/i;
+/** The book that a source's own file is, put in your Library if it is not there. */
+export async function readSource(api, id, arrived) { const { workId } = await api('POST', STORE + '/' + encodeURIComponent(id) + '/read'); await arrived?.(); return workId; }
+
 export function makeSources(given) {
   const o = { works: () => [], missing: () => [], uses: () => [], changed: async () => {}, onClose() {}, say: tell, ...given };
   let open = false, unfinished = false, from = null, list = [], shown = [], on = -1, entry = null, chosen = null, dead = false, turn = 0, shelf = null; // shelf: there were none when you came, so the books of your Library stand below until you leave
@@ -141,7 +145,7 @@ export function makeSources(given) {
     let own = null;
     own = entry = makeEntry(s, { change: (f, v, urgent) => mend(it.id, { [f]: v }, urgent, own), done: () => field.focus({ preventScroll: true }) }); entry.id = id;
     for (const [f, text] of unsent.get(id) || []) entry.write(f, text); unsent.delete(id);
-    const acts = h('div', { class: 'src-acts' }, o.cite ? act('Cite', () => { close(); o.cite(it.r.key); }) : null, uses.length ? act('Find', () => { at = (at + 1) % uses.length; o.see(o.uses(it.r.key)[at]); }) : null, work ? act('Read', () => { close(); o.read(work); }) : null, h('span', { class: 'src-end' }, h('span', { class: 'src-kind' }, pick('Kind', Object.entries(KINDS).map(([k, x]) => [k, x.name]), kindOf(s), async (type) => { if (await mend(it.id, { type }) !== false) draw(it.id); })), act('Remove', () => remove(it.id))));
+    const acts = h('div', { class: 'src-acts' }, o.cite ? act('Cite', () => { close(); o.cite(it.r.key); }) : null, uses.length ? act('Find', () => { at = (at + 1) % uses.length; o.see(o.uses(it.r.key)[at]); }) : null, work || canRead(s) ? reads(it, work) : null, h('span', { class: 'src-end' }, h('span', { class: 'src-kind' }, pick('Kind', Object.entries(KINDS).map(([k, x]) => [k, x.name]), kindOf(s), async (type) => { if (await mend(it.id, { type }) !== false) draw(it.id); })), act('Remove', () => remove(it.id))));
     acts.querySelector('.src-kind').addEventListener('focusin', () => { const l = acts.querySelector('.menu-list'); if (l) near(l); });
     const box = h('div', { class: 'src-open' }, entry.el, acts);
     it.el.classList.add('open'); it.el.append(box); axis(); near(it.el); if (focus && missingIn(s).length) entry.open(); near(it.el);
@@ -155,6 +159,14 @@ export function makeSources(given) {
       });
       quoted();
     }
+  }
+  // A paper that came with its source is put among your books when you first read it.
+  const canRead = (s) => (s['x-alexandria']?.attachments || []).some((f) => READS.test(f.filename));
+  function reads(it, work) {
+    const b = act('Read', once(async () => {
+      if (!work) { b.classList.add('working'); b.setAttribute('aria-busy', 'true'); try { work = await readSource(o.api, it.id, o.arrived); await load(); } catch (e) { o.say('It could not be opened. ' + e.message); return; } finally { b.classList.remove('working'); b.removeAttribute('aria-busy'); } if (dead || !b.isConnected) return; }
+      close(); o.read(work);
+    })); return b;
   }
   // A part that is kept changes its own row and nothing else: the list is not drawn anew under your hands.
   async function mend(id, what, urgent = false, owner = null) {
