@@ -55,7 +55,7 @@ function formatOcrError(msg) {
 export function mount(host, route, ctx) {
   const { store } = ctx, last = store.get('last.reader', null);
   const book = openBook(ctx, route.arg) || openBook(ctx, last) || openBook(ctx, ctx.A.works?.[0]?.id);
-  if (!book) { ctx.empty(host); return { destroy() { host.replaceChildren(); }, focus() { host.querySelector('a, button')?.focus(); }, show: () => false }; }
+  if (!book) { const left = ctx.empty(host); return { destroy() { left?.(); host.replaceChildren(); }, focus() { host.querySelector('a, button')?.focus(); }, show: () => false }; }
   const KEY = { place: 'place.' + book.work.id, last: 'last.' + book.work.id, marks: 'bookmarks.' + book.work.id, leaf: 'leaf.' + book.work.id, original: 'original.' + book.work.id };
   let type = fit(store.get('type', {})), at = null, trail = [], dead = false, sheetKept = 0, rested = null, named = null, asked = null, late = false;
   const visit = makeVisit({ store, work: book.work.id, place: KEY.place, last: KEY.last, all: () => all, upTo: (id) => upTo(id) });

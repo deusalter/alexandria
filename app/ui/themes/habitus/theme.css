@@ -1098,6 +1098,7 @@ html[data-theme=habitus] { --f-sc: "STIX Two Text", serif; --rail-r: 30; }
 
 /* The hairlines of Bodoni are cut for small sizes, or they break up on a screen. */
 html[data-theme=habitus] .even { font-variation-settings: "opsz" 13; }
+html[data-theme=habitus] .page.sources .src-when { font-variation-settings: "opsz" 18; }   /* a year is read stroke by stroke: 1658 is not 1638 */
 
 /* The leaf runs on under your margin: what stands there keeps off its edge. */
 html[data-theme=habitus] :is(.book, .writing-page) .margin.right > * { right: 16px; }

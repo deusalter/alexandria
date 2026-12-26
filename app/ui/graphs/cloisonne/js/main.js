@@ -8,6 +8,7 @@ import { HOSTED, hosted } from '../../hosted.js';
 import { writeKey } from '../../key.js';
 import { fitName, ownName } from '../../title.js';
 import { composeFor, facts, strength } from '../../composed.js';
+import { plainWords } from './words.js';
 
 const A = window.ALEXANDRIA;
 const Q = new URLSearchParams(location.search);
@@ -601,8 +602,9 @@ function quoteOf(i) {
       else if (ty === 'work') q = it.note || [it.author, it.yearLabel || it.year].filter(Boolean).join(', ');
       else if (ty === 'character') q = it.note || it.role;
       else if (ty === 'manuscript') q = it.premise;
-      else q = A.textOf(ref);
+      else q = ref.startsWith('note:') ? plainWords(A.textOf(ref), W.g.nodes[i].label) : A.textOf(ref);
     } catch (e) { q = null; }
+    if (q && ref.startsWith('note:')) return (W.realText[i] = q);
     if (q) q = String(q).replace(/\*(.+?)\*/g, '$1').replace(/\s+/g, ' ').trim();
   }
   W.realText[i] = q || null;
@@ -982,10 +984,15 @@ function titleLines(i, title, px, room) {
   }
   return lines;
 }
-if (document.fonts) document.fonts.addEventListener('loadingdone', () => { textWCache.clear(); if (sched) sched.nudge(); });
+/** How wide a title is when it is set in that room. */
+function widestLine(i, title, px, room) {
+  const w = titleW(i, title, px);
+  return w <= room ? w : room;
+}
+if (document.fonts) document.fonts.addEventListener('loadingdone', () => { textWCache.clear(); nameRef.length = 0; if (sched) sched.nudge(); });
 
 // bloom nameplates at far zoom: engraved pewter tablets soldered into the leading, never colliding or clipping
-const nameEls = [], nameA = [], nameGoal = [], nameBox = [], nameWrap = [], nameRef = [];
+const nameEls = [], nameA = [], nameGoal = [], nameBox = [], nameWrap = [], nameRef = [], nameAt = [];
 let nameFontsReady = false, namesFading = false;
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { nameFontsReady = true; nameRef.length = 0; textWCache.clear(); if (sched) sched.nudge(); });
 
@@ -1001,18 +1008,46 @@ function splitTwoLines(s) {
   return best;
 }
 function vpScale() { return state.W < 1100 ? 0.88 : Math.max(1, Math.min(2.0, state.W / 1600)); }
-const nameClass = (c) => (W.g.clusters[c].kind === 'folder' ? 'bname yours' : 'bname');
+/** What has a nameplate: every bloom, and each book that stands in the bloom of another (there are more books than blooms in a
+    large library). x, y: its middle; r: how far it reaches; hub: the pane that is the thing itself. */
+let plates = [], platesOf = null;
+function setPlates() {
+  if (platesOf === W) return;
+  platesOf = W;
+  const rims = Array.from({ length: W.C }, () => [[0, -Infinity], [0, Infinity], [Infinity, 0], [-Infinity, 0]]), hubs = W.motifNode.slice();
+  for (let i = 0; i < W.N; i++) {
+    const c = W.cl[i], x = W.incX[i], y = W.incY[i], r = W.incR[i], rim = rims[c];
+    if (y + r > rim[0][1]) rim[0] = [x, y + r];
+    if (y - r < rim[1][1]) rim[1] = [x, y - r];
+    if (x - r < rim[2][0]) rim[2] = [x - r, y];
+    if (x + r > rim[3][0]) rim[3] = [x + r, y];
+    if (W.type[i] === 0 && cellLabel(i) === W.g.clusters[c].name) hubs[c] = i;   // the book the bloom is called after
+  }
+  const was = plates.map((p) => p.key).join();
+  plates = Array.from({ length: W.C }, (_, c) => ({ key: 'c' + c, c, name: W.g.clusters[c].name, yours: W.g.clusters[c].kind === 'folder', x: W.cx[c], y: W.cy[c], r: W.clR[c], hub: hubs[c], rim: rims[c] }));
+  for (let l = 0; l < W.L; l++) {
+    const i = W.lotHead[l];
+    if (i === undefined || W.type[i] !== 0 || hubs[W.cl[i]] === i) continue;
+    plates.push({ key: 'i' + i, c: W.cl[i], name: cellLabel(i), x: W.incX[i], y: W.incY[i], r: W.lotR[l], hub: i, rim: [], within: true });
+  }
+  if (nameEls.length && was !== plates.map((p) => p.key).join()) { $('#names').replaceChildren(); for (const a of [nameEls, nameA, nameGoal, nameBox, nameWrap, nameAt]) a.length = 0; }
+  nameRef.length = 0;
+}
+/** The pane of a book's own bloom: its nameplate says what the pane would, until the pane is large enough to say more. */
+const SPEAKS = 78;
+const plateSpeaks = (i) => W.isHead[i] && ((W.motifNode[W.cl[i]] === i && (W.type[i] === 0 || cellLabel(i).toLowerCase() === W.g.clusters[W.cl[i]].name.toLowerCase())) || (W.motifNode[W.cl[i]] !== i && W.type[i] === 0));
+const nameClass = (p) => (p.yours ? 'bname yours' : 'bname');
 function ensureNameRefs() {
-  if (nameRef.length === W.C) return;
+  if (nameRef.length === plates.length) return;
   nameRef.length = 0;
   // measure exact DOM rendered dimensions (including proportional em padding) at 20px for 1-line and 2-line forms
   const probe = document.createElement('div');
   probe.className = 'bname';
   probe.style.cssText = 'position:fixed;left:-9999px;top:-9999px;opacity:1;visibility:hidden;font-size:20px;transform:none;';
   document.body.appendChild(probe);
-  for (let c = 0; c < W.C; c++) {
-    const one = W.g.clusters[c].name;
-    probe.className = nameClass(c); probe.textContent = one;
+  for (const p of plates) {
+    const one = p.name;
+    probe.className = nameClass(p); probe.textContent = one;
     const r1 = probe.getBoundingClientRect();
     const two = splitTwoLines(one);
     let w2 = null, h2 = null;
@@ -1022,88 +1057,79 @@ function ensureNameRefs() {
   probe.remove();
 }
 function placeNames(occupied, alpha, panels = []) {
-  const host = $('#names');
-  if (!nameEls.length) {
-    for (let c = 0; c < W.C; c++) {
-      const el = document.createElement('div'); el.className = nameClass(c);
-      el.innerHTML = `<span class="n">${esc(W.g.clusters[c].name)}</span>`;
-      host.appendChild(el); nameEls.push(el); nameA.push(0); nameGoal.push(0); nameBox.push(null); nameWrap.push(false);
+  setPlates();
+  const host = $('#names'), P = plates.length;
+  if (nameEls.length !== P) {
+    for (const p of plates) {
+      const el = document.createElement('div'); el.className = nameClass(p);
+      el.innerHTML = `<span class="n">${esc(p.name)}</span>`;
+      host.appendChild(el); nameEls.push(el); nameA.push(0); nameGoal.push(0); nameBox.push(null); nameWrap.push(false); nameAt.push(0);
     }
   }
   const k = reduced ? 1 : 1 - Math.exp(-frameDt / 0.16);
-  if (alpha <= 0.01) {
-    state.nameRects = [];
-    namesFading = false;
-    for (let c = 0; c < W.C; c++) {
-      if (nameA[c] > 0) {
-        nameA[c] += (0 - nameA[c]) * k;
-        if (nameA[c] < 0.01) nameA[c] = 0;
-        else namesFading = true;
-      }
-      const op = nameA[c] < 0.01 ? '0' : nameA[c].toFixed(3);
-      if (nameEls[c]._op !== op) { nameEls[c].style.opacity = op; nameEls[c]._op = op; }
-      if (nameA[c] > 0.01 && nameBox[c] && !state.ambient) state.nameRects.push([...nameBox[c], Math.min(1, nameA[c] * 1.25)]);
-    }
-    return [];
-  }
   ensureNameRefs();
-  const order = Array.from({ length: W.C }, (_, c) => c).sort((a, b) => W.clR[b] - W.clR[a]);
+  const order = plates.map((_, c) => c).sort((a, b) => !!plates[a].within - !!plates[b].within || plates[b].r - plates[a].r);
   const placed = [];
   const vps = vpScale();
   const minFs = Math.max(10, 10 * vps), maxFs = 21 * vps;
   const boundL = FRAME.side + 8, boundR = state.W - FRAME.side - 8;
-  const boundT = FRAME.top + 8, boundB = state.H - FRAME.bottom - 8;
+  const boundT = FRAME.top + 8, boundB = state.H - (HOSTED ? foot : FRAME.bottom + 8);   // above the line at the foot
   const gutter = Math.round(5 * vps);
+  const far = state.zoom / fitZoom < 1.02;
   for (const c of order) {
-    const el = nameEls[c];
-    const ref = nameRef[c];
-    const hub = W.motifNode[c];
-    if (pinShown.has(hub) || (state.lit && state.lit.has(hub)) || (hub >= 0 && !isThere(hub))) { nameGoal[c] = 0; continue; }
-    const [bx, by] = toScreen(W.cx[c], W.cy[c]);
-    const [hx, hy] = hub >= 0 ? toScreen(W.incX[hub], W.incY[hub]) : [bx, by];
-    const Rpx = W.clR[c] * state.zoom;
-    if (bx < boundL - Rpx * 0.2 || bx > boundR + Rpx * 0.2 || by < boundT - Rpx * 0.2 || by > boundB + Rpx * 0.2) {
-      nameGoal[c] = 0;
-      continue;
-    }
+    const el = nameEls[c], ref = nameRef[c], p = plates[c], hub = p.hub;
+    const Rpx = p.r * state.zoom;
+    nameGoal[c] = 0;
+    if (far) nameAt[c] = 0;
+    if (alpha <= 0.01 || pinShown.has(hub) || (insShown.has(hub) && plateSpeaks(hub)) || (state.lit && state.lit.has(hub)) || (hub >= 0 && !isThere(hub))) continue;
+    if (p.within && Rpx < 58 * vps) continue;   // it has its name as soon as there is room for one
+    const [bx, by] = toScreen(p.x, p.y);
+    const seenL = Math.max(boundL, bx - Rpx), seenR = Math.min(boundR, bx + Rpx), seenT = Math.max(boundT, by - Rpx), seenB = Math.min(boundB, by + Rpx);
+    if (seenR - seenL < Rpx * 0.12 || seenB - seenT < Rpx * 0.12) { nameAt[c] = 0; continue; }
+    const knot = p.within ? hub : W.motifNode[p.c], [hx, hy] = knot >= 0 ? toScreen(W.incX[knot], W.incY[knot]) : [bx, by];   // where its ties meet
+    // the middle of it lies outside the window: its name stands where it is seen, on its own glass
+    const away = bx < boundL || bx > boundR || by < boundT || by > boundB;
+    const mx = away ? (seenL + seenR) / 2 : bx, my = away ? (seenT + seenB) / 2 : by;
     const baseFs = Math.max(11 * vps, Math.min(maxFs, Rpx * 0.118));
-    // anchor points inside the bloom: hub first, then centroid, then inner rings inside bloom radius
-    const anchors = [[hx, hy]];
-    if (Math.hypot(bx - hx, by - hy) > 6) anchors.push([bx, by]);
+    // where it may stand: at the hub first, then the middle, then around it, then on the leading of its rim
+    const anchors = away ? [[mx, my]] : [[hx, hy], [bx, by]];
     const stepR = Math.max(14, Math.min(Rpx * 0.52, 62 * vps));
-    for (const [dx, dy] of [[0, -0.52], [0, 0.52], [-0.45, 0], [0.45, 0], [-0.42, -0.45], [0.42, -0.45], [-0.42, 0.45], [0.42, 0.45], [0, -0.92], [0, 0.92], [-0.82, -0.35], [0.82, -0.35], [-0.82, 0.35], [0.82, 0.35]]) {
-      anchors.push([bx + dx * stepR, by + dy * stepR]);
+    for (const far of Rpx > 150 * vps ? [1, 2] : [1]) for (const [dx, dy] of [[0, -0.52], [0, 0.52], [-0.45, 0], [0.45, 0], [-0.42, -0.45], [0.42, -0.45], [-0.42, 0.45], [0.42, 0.45], [0, -0.92], [0, 0.92], [-0.82, -0.35], [0.82, -0.35], [-0.82, 0.35], [0.82, 0.35]]) {
+      anchors.push([mx + dx * stepR * far, my + dy * stepR * far]);
     }
+    const inside = anchors.length;
+    if (!away) for (const [x, y] of p.rim) anchors.push(toScreen(x, y));
+    const glassAt = (x, y) => { const s = pickSite(W, ...toWorld(x, y)); return s < 0 || s >= W.N ? 0 : W.cl[s] === p.c ? 1 : -1; };   // its own, nobody's, or another's
+    const fits = (a, m) => {
+      let x = Math.round(anchors[a][0] - m.w / 2), y = Math.round(anchors[a][1] - m.h / 2);
+      // nudge cleanly inside viewport bounds if near an edge (never clip)
+      x = Math.max(boundL, Math.min(boundR - m.w, x));
+      y = Math.max(boundT, Math.min(boundB - m.h, y));
+      const r = [x - gutter, y - gutter, x + m.w + gutter, y + m.h + gutter];
+      if (overlaps(r, placed) || overlaps(r, chromeRects) || overlaps(r, occupied) || overlaps(r, panels)) return null;
+      if (away ? glassAt(x + m.w / 2, y + m.h / 2) < 1 : a >= inside ? [0.1, 0.5, 0.9].some((u) => glassAt(x + m.w * u, y + m.h / 2) < 0) : a > 0 && glassAt(x + m.w / 2, y + m.h / 2) < 0) return null;
+      return { x, y, w: m.w, h: m.h, r, fs: m.fs, wrap: m.wrap, a };
+    };
+    const last = nameAt[c] < anchors.length ? nameAt[c] : 0;   // it stays where it stands while that is free
     let ok = null;
     // try graceful sizing steps, preferring two-line wrap when a long name exceeds its bloom width
     for (let step = 0; step < 5 && !ok; step++) {
       const fs = Math.max(minFs, baseFs * Math.pow(0.87, step));
-      const w1 = Math.ceil(ref.w1 * (fs / 20) * 1.03);
-      const h1 = Math.ceil(ref.h1 * (fs / 20));
-      const modes = [];
-      if (ref.two && w1 > Rpx * 1.55) {
-        modes.push({ wrap: true, w: Math.ceil(ref.w2 * (fs / 20) * 1.03), h: Math.ceil(ref.h2 * (fs / 20)) });
-        modes.push({ wrap: false, w: w1, h: h1 });
-      } else {
-        modes.push({ wrap: false, w: w1, h: h1 });
-        if (ref.two) modes.push({ wrap: true, w: Math.ceil(ref.w2 * (fs / 20) * 1.03), h: Math.ceil(ref.h2 * (fs / 20)) });
-      }
-      for (const m of modes) {
-        for (const [ax, ay] of anchors) {
-          let x = Math.round(ax - m.w / 2), y = Math.round(ay - m.h / 2);
-          // nudge cleanly inside viewport bounds if near an edge (never clip)
-          x = Math.max(boundL, Math.min(boundR - m.w, x));
-          y = Math.max(boundT, Math.min(boundB - m.h, y));
-          const r = [x - gutter, y - gutter, x + m.w + gutter, y + m.h + gutter];
-          if (overlaps(r, placed) || overlaps(r, chromeRects) || overlaps(r, occupied) || overlaps(r, panels)) continue;
-          ok = { x, y, w: m.w, h: m.h, r, fs, wrap: m.wrap };
-          break;
-        }
-        if (ok) break;
-      }
+      const one = { wrap: false, fs, w: Math.ceil(ref.w1 * (fs / 20) * 1.03), h: Math.ceil(ref.h1 * (fs / 20)) };
+      const two = ref.two && { wrap: true, fs, w: Math.ceil(ref.w2 * (fs / 20) * 1.03), h: Math.ceil(ref.h2 * (fs / 20)) };
+      const modes = !two ? [one] : one.w > Rpx * 1.55 ? [two, one] : [one, two];
+      for (const m of modes) if ((ok = fits(last, m))) break;
+      for (const m of modes) for (let a = 0; a < inside && !ok; a++) if (a !== last) ok = fits(a, m);
       if (fs <= minFs + 0.05) break;
     }
-    if (!ok) { nameGoal[c] = 0; continue; }
+    // every pane in it says its own name: this one stands on the rim, a little smaller
+    for (let a = inside; a < anchors.length && !ok; a++) {
+      const fs = Math.max(minFs, baseFs * 0.87);
+      const two = ref.two && ref.w1 * (fs / 20) > Rpx * 1.55;
+      ok = fits(a, { wrap: !!two, fs, w: Math.ceil((two ? ref.w2 : ref.w1) * (fs / 20) * 1.03), h: Math.ceil((two ? ref.h2 : ref.h1) * (fs / 20)) });
+    }
+    if (!ok) { nameAt[c] = 0; continue; }
+    nameAt[c] = ok.a;
     placed.push(ok.r);
     nameGoal[c] = alpha;
     if (nameWrap[c] !== ok.wrap) {
@@ -1119,10 +1145,11 @@ function placeNames(occupied, alpha, panels = []) {
   }
   state.nameRects = [];
   namesFading = false;
-  for (let c = 0; c < W.C; c++) {
+  for (let c = 0; c < P; c++) {
     const goal = nameGoal[c] || 0;
     if (nameA[c] !== goal) {
       nameA[c] += (goal - nameA[c]) * k;
+      if (!goal && placed.length && nameBox[c] && overlaps(nameBox[c], placed)) nameA[c] = 0;   // another stands there now
       if (Math.abs(goal - nameA[c]) < 0.006 || (!goal && nameA[c] < 0.01)) nameA[c] = goal;
       else namesFading = true;
     }
@@ -1143,7 +1170,7 @@ function hideInsInstant(el) {
   el._hdim = false;
   insPool.push(el);
 }
-function placeInscriptions(nameAlpha, panels = []) {
+function placeInscriptions(panels = []) {
   const host = $('#ins');
   const [x0, y1] = toWorld(0, 0), [x1, y0] = toWorld(state.W, state.H);
   const z = state.zoom;
@@ -1162,8 +1189,7 @@ function placeInscriptions(nameAlpha, panels = []) {
     if (!isThere(i)) continue;
     const x = W.incX[i], y = W.incY[i], r = W.incR[i];
     if (x + r < x0 || x - r > x1 || y + r < y0 || y - r > y1) continue;
-    if (nameAlpha > 0.4 && W.isHead[i] && W.motifNode[W.cl[i]] === i) continue;
-    if (nameAlpha > 0.5 && cellLabel(i).toLowerCase() === W.g.clusters[W.cl[i]].name.toLowerCase()) continue;
+    if (r * z < SPEAKS * vps && !alone() && plateSpeaks(i)) continue;
     if (hideReceding && W.fT && W.fT[i] < 0.45) continue; // only hide receding words on explicit selection or ambient pair, never on hover
     cand.push(i);
     if (cand.length >= inscriptionCaps()) break;
@@ -1172,16 +1198,18 @@ function placeInscriptions(nameAlpha, panels = []) {
   let quotes = 0;
   for (const i of cand) {
     const rpx = W.incR[i] * z;
-    const [sx, sy] = toScreen(W.incX[i], W.incY[i]);
-    const boxW = rpx * 1.56, boxH = rpx * 1.36;
+    let [sx, sy] = toScreen(W.incX[i], W.incY[i]);
+    let boxW = rpx * 1.56;
+    const boxH = rpx * 1.36;
+    const whole = sx - boxW / 2 >= 4 && sy - boxH / 2 >= 4 && sx + boxW / 2 <= state.W - 4 && sy + boxH / 2 <= state.H - 4;
     const real = W.real[i];
     const title = nameThere(i);
     const availW = Math.max(12, boxW - 14 * vps);
-    const mayQuote = !!(real && rpx >= 78 * vps && quotes < 30 && quoteOf(i));
+    const mayQuote = !!(whole && real && rpx >= SPEAKS * vps && quotes < 30 && quoteOf(i));
     const maxHFrac = mayQuote ? 0.58 : 0.86;
     const baseTfs = Math.max(12.5 * vps, Math.min((rpx > 110 * vps ? 19.5 : 17) * vps, rpx * 0.155));
     const minTfs = Math.max(10.5, 10.5 * vps);
-    const roomW = Math.min(availW, boxW - (mayQuote ? 20 : 14)) - 1; // inside the card's own edges
+    let roomW = Math.min(availW, boxW - (mayQuote ? 20 : 14)) - 1; // inside the card's own edges
     let tfs = baseTfs, lines = 99, fitsTitle = false;
     for (let step = 0; step < 3 && !fitsTitle; step++) {
       tfs = Math.max(minTfs, baseTfs * Math.pow(0.88, step));
@@ -1190,10 +1218,23 @@ function placeInscriptions(nameAlpha, panels = []) {
       if (lines <= maxLines) fitsTitle = true;
       if (tfs <= minTfs + 0.05) break;
     }
+    // a long word goes nearly from edge to edge through the middle of the pane, where it is widest
+    if (!fitsTitle && !mayQuote) {
+      const across = 2 * Math.sqrt(Math.max(0, rpx * rpx - (minTfs * 1.18 + 4) ** 2));
+      lines = titleLines(i, title, (tfs = minTfs), across - 15);
+      if (lines <= 2) { fitsTitle = true; boxW = across; roomW = across - 15; }
+    }
     if (!fitsTitle) continue;
+    const low = mayQuote ? rpx * 0.12 : real ? Math.min(rpx * 0.16, 14 * vps) : 0;   // room above it for the pearl
+    // what is written, without the glass around it; a pane that the window cuts has its name in the part that is seen
+    const halfW = mayQuote ? boxW / 2 : Math.min(boxW, widestLine(i, title, tfs, roomW) + 16) / 2, halfH = mayQuote ? boxH / 2 : (lines * tfs * 1.18 + 7) / 2;
+    if (!whole) {
+      const tx = Math.max(4 + halfW, Math.min(state.W - 4 - halfW, sx)), ty = Math.max(4 + halfH - low / 2, Math.min(state.H - 4 - halfH - low / 2, sy));
+      if (Math.hypot(Math.abs(tx - sx) + halfW, Math.abs(ty - sy) + halfH) > rpx) continue;
+      sx = tx; sy = ty;
+    }
     const rect = [sx - boxW / 2, sy - boxH / 2, sx + boxW / 2, sy + boxH / 2];
-    const tight = rect;
-    if (tight[0] < 4 || tight[1] < 4 || tight[2] > state.W - 4 || tight[3] > state.H - 4) continue;
+    const tight = [sx - halfW, sy - halfH + low / 2, sx + halfW, sy + halfH + low / 2];
     if (overlaps(tight, chromeRects) || overlaps(tight, panels) || overlaps(tight, occupied)) continue;
     let q = null;
     if (mayQuote) { q = quoteOf(i); if (q) quotes++; }
@@ -1218,7 +1259,7 @@ function placeInscriptions(nameAlpha, panels = []) {
     if (el._tfs !== tfsStr) { el.style.setProperty('--tfs', tfsStr); el._tfs = tfsStr; }
     if (q) {
       const qfs = Math.max(13 * vps, Math.min(16 * vps, rpx * 0.088));
-      const avail = boxH - (lines * tfs * 1.18) - 10 - (real ? rpx * 0.12 : 0);
+      const avail = boxH - (lines * tfs * 1.18) - 13 - qfs * 0.45 - (real ? rpx * 0.12 : 0);
       const ql = Math.max(1, Math.floor(avail / (qfs * 1.36)));
       const qfsStr = qfs.toFixed(1) + 'px', ptStr = (real ? rpx * 0.12 : 0).toFixed(1) + 'px';
       if (el._qfs !== qfsStr) { el.style.setProperty('--qfs', qfsStr); el._qfs = qfsStr; }
@@ -1230,9 +1271,10 @@ function placeInscriptions(nameAlpha, panels = []) {
     }
     const trStr = `translate3d(${(sx - boxW / 2).toFixed(1)}px, ${(sy - boxH / 2).toFixed(1)}px, 0)`;
     if (el._tr !== trStr) { el.style.transform = trStr; el._tr = trStr; }
-    el._rect = rect;
+    el._rect = tight;
+    el._at = [sx - toScreen(W.incX[i], W.incY[i])[0], sy - toScreen(W.incX[i], W.incY[i])[1]];
     keep.add(i);
-    occupied.push(rect);
+    occupied.push(tight);
     W.inkT[i] = q ? 0.95 : 0.8;
   }
   for (const [i, el] of insShown) if (!keep.has(i)) {
@@ -1247,7 +1289,7 @@ function placeInscriptions(nameAlpha, panels = []) {
   }
   for (const [i, f] of insFading) {
     const rpx = W.incR[i] * z;
-    const [sx, sy] = toScreen(W.incX[i], W.incY[i]);
+    const [cx, cy] = toScreen(W.incX[i], W.incY[i]), [ax, ay] = f.el._at || [0, 0], sx = cx + ax, sy = cy + ay;
     const boxW = rpx * 1.56, boxH = rpx * 1.36;
     const r = [sx - boxW / 2, sy - boxH / 2, sx + boxW / 2, sy + boxH / 2];
     if (moving || now >= f.until || overlaps(r, occupied) || overlaps(r, panels)) {
@@ -1268,14 +1310,17 @@ function placeInscriptions(nameAlpha, panels = []) {
 const pinPool = []; const pinShown = new Map();
 function placePins(keep, occupied, panels) {
   const host = $('#ins'), al = alone();
-  const list = state.link >= 0 ? [W.src[state.link], W.dst[state.link]] : state.selected >= 0 ? [state.selected, ...focusSeams.list.map((s) => s.to).slice(0, 15)] : al ? [...al].sort((a, b) => W.deg[b] - W.deg[a]).slice(0, 24) : [];
+  // A book that is lit or chosen says its name once: its chapters are called by their own.
+  const books = (al ? [...al] : state.selected >= 0 ? [state.selected] : []).filter((i) => W.type[i] === 0).map(cellLabel);
+  const own = (i) => { const label = cellLabel(i); for (const b of books) { const n = ownName(label, b); if (n !== label) return n; } return null; };
+  const list = state.link >= 0 ? [W.src[state.link], W.dst[state.link]] : state.selected >= 0 ? [state.selected, ...focusSeams.list.map((s) => s.to).slice(0, 15)] : al ? [...al].filter((i) => own(i) === null).sort((a, b) => W.deg[b] - W.deg[a]).slice(0, 24) : [];
   const next = new Set(), vps = vpScale(), fs = Math.round(13.5 * vps), font = `${fs}px "EB Garamond"`, bh = Math.ceil(fs * 1.32) + 8;
   const lim = hostFree && (state.selected >= 0 || state.link >= 0) ? [Math.max(8, hostFree.x + 8), Math.max(8, hostFree.y + 8), Math.min(state.W - 8, hostFree.x + hostFree.w - 8), Math.min(state.H - 8, hostFree.y + hostFree.h - 8)] : [FRAME.side + 8, FRAME.top + 8, state.W - FRAME.side - 8, state.H - FRAME.bottom - 8];
   for (const i of list) {
     if (i < 0 || i >= W.N || keep.has(i) || next.has(i) || !isThere(i)) continue;
     const [sx, sy] = toScreen(W.incX[i], W.incY[i]); if (sx < -20 || sx > state.W + 20 || sy < -20 || sy > state.H + 20) continue;
     const force = state.link >= 0 || i === state.selected || (al && al.size <= 2), isFocus = state.link >= 0 || i === state.selected || !!al;
-    const title = fitName(nameThere(i), state.link >= 0 ? 60 : al ? 48 : 38), bw = Math.min(state.link >= 0 ? 440 : al ? 360 : 260, lim[2] - lim[0], Math.ceil(textW(title, font)) + 20), off = Math.max(10, Math.min(24, W.incR[i] * state.zoom * 0.65 + 8));
+    const title = fitName((state.selected >= 0 && own(i)) || nameThere(i), state.link >= 0 ? 60 : al ? 48 : 38), bw = Math.min(state.link >= 0 ? 440 : al ? 360 : 260, lim[2] - lim[0], Math.ceil(textW(title, font)) + 20), off = Math.max(10, Math.min(24, W.incR[i] * state.zoom * 0.65 + 8));
     const cands = [[sx - bw / 2, sy - off - bh], [sx - bw / 2, sy + off], [sx + off, sy - bh / 2], [sx - off - bw, sy - bh / 2], [sx + off, sy - off - bh], [sx - off - bw, sy - off - bh], [sx + off, sy + off], [sx - off - bw, sy + off]];
     let pos = null;
     for (const [cx, cy] of cands) { const r = [cx - 4, cy - 4, cx + bw + 4, cy + bh + 4]; if (cx >= lim[0] && cx + bw <= lim[2] && cy >= lim[1] && cy + bh <= lim[3] && !overlaps(r, occupied) && !overlaps(r, chromeRects) && !overlaps(r, panels)) { pos = [cx, cy, r]; break; } }
@@ -1299,9 +1344,10 @@ function updateTip() {
   const nd = W.g.nodes[i]; const pv = W.prov[i];
   const yr = realYearLabel(i);
   const clName = W.g.clusters[W.cl[i]].name;
-  const lotHeadNm = cellLabel(W.lotHead[W.lot[i]]);
-  const crumb = lotHeadNm.toLowerCase() !== clName.toLowerCase() ? `${esc(clName)} › ${esc(lotHeadNm)}` : esc(clName);
-  el.innerHTML = `<div class="tt ${pv >= 2 ? 'agent a' + pv : ''}">${esc(nd.label)}</div><div class="mm">${realTypeName(i)} · ${PROV_LONG[pv]}${yr ? ' · ' + esc(yr) : ''}</div><div class="mm">${crumb} · ${W.deg[i]} relation${W.deg[i] === 1 ? '' : 's'}</div>`;
+  // where it is, unless its name says so; whose it is, unless it is a book's
+  const where = nd.label.startsWith(clName) || plateSpeaks(i) ? '' : clName;
+  const line = [where, realTypeName(i), pv ? PROV_LONG[pv] : '', yr].filter(Boolean).map(esc).join(' · ');
+  el.innerHTML = `<div class="tt ${pv >= 2 ? 'agent a' + pv : pv === 1 ? 'yours' : ''}">${esc(nd.label)}</div><div class="mm">${line}</div>`;
   el.classList.add('on');
   const r = el.getBoundingClientRect();
   el._tw = r.width; el._th = r.height; el._tr = '';
@@ -3141,9 +3187,8 @@ function frame(now, dt, wind) {
   }
   // labels
   const panels = openPanelRects();
-  const nameAlpha = 1 - smooth(1.6, 2.15, zf);
-  const occ = placeInscriptions(nameAlpha, panels);
-  const placedNames = placeNames(occ, (state.ambient ? 0.9 : state.link >= 0 || state.lit ? 0.5 : 1) * nameAlpha, panels) || [];
+  const occ = placeInscriptions(panels);
+  const placedNames = placeNames(occ, state.ambient ? 0.9 * (1 - smooth(1.6, 2.15, zf)) : state.link >= 0 || state.lit ? 0.5 : 1, panels);
   positionTip();
   updateStateTex(dt);
   updateSweep(dt);
