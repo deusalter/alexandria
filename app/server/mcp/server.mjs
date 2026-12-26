@@ -45,7 +45,11 @@ const PROTOCOL_VERSIONS = ['2025-03-26', '2024-11-05'];
 /** It does not repeat what was asked for: a private name would be hidden in it, and that tells that there is one. */
 const NOT_FOUND = 'That reference was not found in this archive.';
 const MOST_AT_ONCE = 24; // references in one read_passage
-const LONGEST_AT_ONCE = 60_000; // bytes in one answer to them: a client cuts off, or throws away, what is much longer
+/* Bytes in one answer to them. Codex cuts the middle out of what is longer than 10,000 tokens, which it counts as 40,000 bytes,
+   and says nothing of it. Claude Code puts what is longer than 50,000 characters into a file, which it cannot open here,
+   unless the tool names a limit of its own. Of the others it is not known, so they get what is safe. */
+const LONGEST_AT_ONCE = { claude: 150_000, others: 36_000 };
+const LONGEST_FOR_CLAUDE = 200_000; // characters: also for one long chapter
 
 const SERVER_INFO = { name: 'alexandria', version: VERSION };
 const SERVER_INSTRUCTIONS = [
@@ -136,6 +140,7 @@ export const MCP_TOOLS = [
       },
       additionalProperties: false,
     },
+    _meta: { 'anthropic/maxResultSizeChars': LONGEST_FOR_CLAUDE },
   },
   {
     name: 'list_notes',
@@ -597,7 +602,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
     const parts = [];
     const refused = [];
     const leftOut = [];
-    let room = LONGEST_AT_ONCE;
+    let room = LONGEST_AT_ONCE[canonicalAgent] || LONGEST_AT_ONCE.others;
     for (const ref of new Set(asked)) {
       const out = [];
       let got = null;

@@ -24,7 +24,7 @@ put('memory/notes/Garden/Pears.md', 'Pears ripen late.\n');
 put('memory/notes/Garden/Plums.md', 'Plums, see [[Shut/Cellar]].\n');
 put('memory/notes/Shut/Cellar.md', 'What is in the cellar.\n');
 put('memory/notes/Shut/Pears.md', 'Other pears.\n');
-for (const n of ['A', 'B', 'C']) put(`memory/notes/Long/${n}.md`, `${n} begins.\n\n${`${n} goes on and on. `.repeat(2_100)}\n`);
+for (const n of ['A', 'B', 'C']) put(`memory/notes/Long/${n}.md`, `${n} begins.\n\n${`${n} goes on and on. `.repeat(1_600)}\n`);
 put('memory/notes/Long/Whole.md', `Whole begins.\n\n${'It does not end. '.repeat(5_000)}\n\nWhole ends.\n`);
 const { manuscript: draft } = await createManuscript(dir, { title: 'A Draft', kind: 'novel' });
 await saveManuscriptChapter(dir, draft.id, 1, { title: 'One', text: 'The carts stood ready. <!-- mine -->' });
@@ -33,8 +33,8 @@ await setFoldersAgentAccess(dir, [{ folder: 'Shut', allowAgents: false }]);
 await setExclusion(dir, 't-open-2', true);
 await setExclusion(dir, `${draft.id}/02`, true);
 
-const agent = createMcpDispatcher({ archiveDir: dir, agent: 'claude' }); let id = 0;
-const read = async (args) => { const { result } = await agent.handleMessage({ jsonrpc: '2.0', id: ++id, method: 'tools/call', params: { name: 'read_passage', arguments: args } }); assert.equal(result.content.length, 1, 'one text'); return { text: result.content[0].text, refused: !!result.isError }; };
+const agent = createMcpDispatcher({ archiveDir: dir, agent: 'claude' }), codex = createMcpDispatcher({ archiveDir: dir, agent: 'codex' }); let id = 0;
+const read = async (args, by = agent) => { const { result } = await by.handleMessage({ jsonrpc: '2.0', id: ++id, method: 'tools/call', params: { name: 'read_passage', arguments: args } }); assert.equal(result.content.length, 1, 'one text'); return { text: result.content[0].text, refused: !!result.isError }; };
 /** What was written down since: newest last, without its number and time. */
 let from = 0;
 const down = async () => { const all = (await listOutbound(dir, { limit: 1000 })).toReversed(), out = all.slice(from); from = all.length; return out.map(({ id: _id, at: _at, date: _date, time: _time, ts: _ts, ...x }) => x); };
@@ -60,11 +60,14 @@ try {
   });
 
   await check('what the answer has no room for is named and not written down; what is private is not among it', async () => {
-    const { text } = await read({ refs: ['note:Long/A.md', 'note:Shut/Pears.md', 'note:Long/B.md', 'note:Long/C.md', 'note:Garden/Pears.md', 'note:Garden/Nothing.md'] }), was = await down();
+    const { text } = await read({ refs: ['note:Long/A.md', 'note:Shut/Pears.md', 'note:Long/B.md', 'note:Long/C.md', 'note:Garden/Pears.md', 'note:Garden/Nothing.md'] }, codex), was = await down();
     assert.deepEqual([...text.matchAll(/<archive-material ref="([^"]*)"/g)].map((m) => m[1]), ['note:Long/A.md', 'note:Garden/Pears.md'], 'what comes later and is short still fits');
     assert.ok(text.endsWith(`${NOT_FOUND} (number 2 of your list, number 6 of your list)\n\nNot here, because the answer would be too long. Ask for them again: note:Long/B.md, note:Long/C.md`), text.slice(-400));
     assert.deepEqual(was.flatMap((x) => x.items.map((i) => i.ref)), ['note:Long/A.md', 'note:Garden/Pears.md'], 'only what went out');
-    const one = await read({ refs: ['note:Long/Whole.md', 'note:Garden/Pears.md'] }); assert.equal(one.text, `${(await read({ ref: 'note:Long/Whole.md' })).text}\n\nNot here, because the answer would be too long. Ask for them again: note:Garden/Pears.md`, 'the first is given whole, as it is alone'); await down();
+    const one = await read({ refs: ['note:Long/Whole.md', 'note:Garden/Pears.md'] }, codex); assert.equal(one.text, `${(await read({ ref: 'note:Long/Whole.md' }, codex)).text}\n\nNot here, because the answer would be too long. Ask for them again: note:Garden/Pears.md`, 'the first is given whole, as it is alone'); await down();
+    // Claude Code takes more, and is told so: otherwise it puts a long answer into a file that it cannot open here.
+    const much = (await read({ refs: ['note:Long/A.md', 'note:Long/B.md', 'note:Long/C.md'] })).text; assert.equal(much.match(/<archive-material /g).length, 3); assert.ok(much.length > 50_000 && !much.includes('Not here')); await down();
+    const { result: { tools } } = await agent.handleMessage({ jsonrpc: '2.0', id: 'tools', method: 'tools/list' }), limit = tools.find((t) => t.name === 'read_passage')._meta['anthropic/maxResultSizeChars']; assert.ok(limit > 150_000 && limit <= 500_000, String(limit));
   });
 
   await check('a list that is none, or too long, is said to be so, and nothing is read', async () => {
@@ -73,6 +76,6 @@ try {
     assert.equal((await read({ ref: '', refs: ['w-open', 7, null, ''] })).text, `${(await read({ ref: 'w-open' })).text}\n\n${NOT_FOUND} (number 2 of your list, number 3 of your list, number 4 of your list)`, 'what is no reference is not found'); await down();
     assert.equal((await read({ refs: Array.from({ length: 24 }, (_, i) => (i ? `x${i}` : 'w-open')) })).refused, false, 'twenty-four are not too many');
   });
-} finally { agent.close(); closeAllNoteIndexes(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
+} finally { agent.close(); codex.close(); closeAllNoteIndexes(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 console.log(`failed: ${failed}`);
 process.exit(failed ? 1 : 0);
