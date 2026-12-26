@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { equal, ok } from './helpers/bare.mjs';
-import { change, held, INES, MS, PAGE, stage, within } from './helpers/team.mjs';
+import { change, held, INES, MS, ONE, PAGE, stage, within } from './helpers/team.mjs';
 
 const { open: opened, run, check } = await stage('alex-ui-noted-'), REL = 'The Salt Assize/People/Ines.md', KNOWN = change(REL, 'I do not know yet.', 'She knows it by the summer.', 'Chapter 2 says so.'), DRAFT = change(1, 'Ines counted the baskets.', 'Ines counted the baskets, forty and six.', 'The number.');
 const ready = (p) => p.waitForSelector('.sheet .md-block'), open = async (more = {}) => {
@@ -14,7 +14,7 @@ const ready = (p) => p.waitForSelector('.sheet .md-block'), open = async (more =
 
 const checks = [
   () => check('asked from a note, the folders step aside; what comes back is on the page in its ink, and beside it what else was done', async () => {
-    const h = held(), a = await open({ wait: h.wait }), { p } = a; await p.keyboard.press('Alt+k'); await p.waitForSelector('.nc-work .thr-with button'); equal(await p.textContent('.thr-asking .thr-name'), 'Ines', 'what it is about'); equal(await p.textContent('.thr-with'), 'Ines, chapters 1, 2The Salt AssizeShow me first', 'what it begins with'); equal(await p.isVisible('.nc-list'), false, 'the folders make room');
+    const h = held(), a = await open({ wait: h.wait }), { p } = a; await p.keyboard.press('Alt+k'); await p.waitForSelector('.nc-work .thr-with button'); equal(await p.textContent('.thr-asking .thr-name'), 'Ines', 'what it is about'); equal(await p.textContent('.thr-with'), 'Ines, chapters 1, 2Show me first', 'what it begins with'); equal(await p.isVisible('.nc-list'), false, 'the folders make room');
     await p.fill('.thr-ask', 'What does she know?'); await p.press('.thr-ask', 'Enter'); await p.waitForSelector('.nc-work .thr[data-state=running]'); await within(() => a.said.seen.length === 1, 'asked once'); ok(await p.evaluate(() => document.activeElement.matches('.ns-work')), 'the keyboard is at the word, no frame round the page'); ok(a.said.seen[0].prompt.includes('a page of their notes') && a.said.seen[0].prompt.includes('What does she know?'), 'your words'); equal(a.record().about, { path: REL }, 'about this note'); h.go(); await a.done();
     await within(async () => (await a.inInk()).includes('She knows it by the summer'), 'in its ink'); ok(await p.evaluate(() => { const at = document.documentElement.dataset, was = [at.theme, at.light], el = document.querySelector('.sheet'); at.theme = 'zwischenraum'; at.light = 'day'; const ink = getComputedStyle(el).getPropertyValue('--in-codex').trim(); [at.theme, at.light] = was; return ink; }), 'on the white leaf of Zwischenraum too'); ok(a.ines().includes('She knows it by the summer.') && a.text(1).includes('forty and six'), 'in the files'); equal(await p.locator('.nc-work .thr-knot').count(), 1, 'what it did in the draft is on the thread'); equal(await p.locator('.nc-work .thr-sheet .thr-title').allTextContents(), ['What Ines knows'], 'its page hangs from it, this one does not'); await within(() => a.record().changes[0].seen, 'seen');
     await p.click('.thr-own .thr-act >> text=Take this back'); await within(() => a.ines() === PAGE, 'one goes back'); ok(a.text(1).includes('forty and six'), 'the other stands'); await within(async () => !(await a.inInk()), 'no ink'); await p.click('.nc-work .thr-act >> text=Step back'); await within(() => !a.text(1).includes('forty'), 'and then all of it'); await p.waitForSelector('.nc-work .thr[data-state=back]');
@@ -59,6 +59,11 @@ const checks = [
   }),
   () => check('a note of no novel: you say once which one it is for', async () => {
     const a = await open({ at: '#human-memory/n/Diary/Today.md', answer: [...change('Diary/Today.md', 'Rain.', 'Rain, and the assize.'), 'end'] }), { p } = a; await within(async () => { await p.click('.ns-head .nc-more'); if (await p.locator('text=Ask for work').count()) return true; await p.keyboard.press('Escape'); return false; }, 'the note knows that there is a novel'); await p.click('text=Ask for work'); await p.click('.nc-which >> text=The Salt Assize'); await p.waitForSelector('.thr-with button'); equal(await p.textContent('.thr-asking .thr-name'), 'Today', 'then you ask'); ok(JSON.parse(fs.readFileSync(path.join(a.dir, 'manuscripts', MS, 'belongs.json'), 'utf8')).folders.includes('Diary'), 'it is kept'); await p.fill('.thr-ask', 'More.'); await p.press('.thr-ask', 'Enter'); await within(() => fs.readFileSync(a.note('../Diary/Today.md'), 'utf8') === 'Rain, and the assize.\n', 'and it is done');
+  }),
+  () => check('your question stands over what came back; when you answer it, what it wrote stays as a line under the new one', async () => {
+    const a = await open(), { p } = a, over = () => p.textContent('.nc-work .thr:not(.short) .thr-said'); await p.keyboard.press('Alt+k'); await p.waitForSelector('.thr-with button'); await p.fill('.thr-ask', 'What does she know?'); await p.press('.thr-ask', 'Enter'); await a.done(); equal(await over(), 'What does she know?', 'yours');
+    a.said.answer = ['say', 'Since the boat.', 'end']; await p.click('.thr-act >> text=Answer'); await p.waitForSelector('.thr-ask[aria-label="Your answer"]'); await p.fill('.thr-ask', 'Since when?'); await p.press('.thr-ask', 'Enter'); await p.waitForSelector('.nc-work .thr:not(.short) .gloss:has-text("Since the boat.")'); equal([await over(), ...await p.locator('.nc-work .thr.short .thr-asked').allTextContents()], ['Since when?', 'What does she know?'], 'the new one is open');
+    await p.click('.nc-work .thr.short .thr-asked'); await p.waitForSelector('.nc-work .thr:not(.short) .thr-said:has-text("What does she know?")'); await p.click('.thr-act >> text=Step back'); await within(() => a.ines() === PAGE && a.text(1) === ONE, 'all of it back');
   }),
 ];
 await run(checks);

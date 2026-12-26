@@ -9,6 +9,13 @@ function inItsLines(text, c, words) {
   const l = c.before.slice(c.before.lastIndexOf('\n') + 1), r = c.after.split('\n')[0], own = l + words + r; if (letters(own) < 12 || (l === c.before && l.length >= NEAR) || (r === c.after && r.length >= NEAR)) return -1;
   const all = []; for (let i = text.indexOf(own); i >= 0; i = text.indexOf(own, i + 1)) if ((!i || text[i - 1] === '\n') && /^(?:\n|\s*$)/.test(text.slice(i + own.length))) all.push(i); return all.length === 1 ? all[0] + l.length : -1;
 }
+const OVER = /(?<=[.!?…]["”’»)*_]*\s)|\n/, DONE = /[.!?…]["”’»)*_]*\s*$/;
+/** The rest of the sentence a change stands in, on both sides and as far as it is remembered: [before, after]. Nobody reads half a sentence. */
+export function sentenceOf(c) {
+  const before = c.before || '', after = c.after || '', own = c.instead || c.words || ''; let l = before.split(OVER).at(-1).trimStart(), r = after.split('\n')[0].split(OVER)[0].trimEnd();
+  if (l === before.trimStart() && before.length >= NEAR) l = '…' + l.replace(/^\S*\s+/, '').replace(/^[^[\]]*\]\]/, ''); if (r === after.trimEnd() && after.length >= NEAR && !DONE.test(r)) r = r.replace(/\s+\S*$/, '').replace(/\s*\[\[[^\]]*$/, '') + '…';
+  return [DONE.test(before) && (/\s$/.test(before) || /^\s/.test(own)) ? '' : l.replace(/^\s*(?:[-*+>]|\d+[.)])\s+/, ''), DONE.test(own) || (!own.trim() && !l) ? '' : r];
+}
 /** Where these words (its own, or those it took the place of) stand; -1 when they do not. Where no word is left, the place is known by what stands on both sides of it, or on one side by enough of it: but not when the other words, those of before or those it put there, are there already. */
 export function placeOf(text, c, words) {
   const other = (words === c.instead ? c.words : c.instead) || '';
