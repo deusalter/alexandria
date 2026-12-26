@@ -81,7 +81,9 @@ export function buildWorld(A, { n = 5000, seed = 1 } = {}) {
     const m = members[c];
     if (!m.length) continue;
     const hs = [];
-    if (m.length >= 16) {
+    const works = m.filter((i) => type[i] === 0), several = works.length > 1;   // m has the best tied first
+    if (works.length) { m.splice(m.indexOf(works[0]), 1); m.unshift(works[0]); }   // a book before its chapters, however well tied they are
+    if (m.length >= 16 && !several) {
       // Real works have one high-degree work hub plus sequential chapters (degree 2-6);
       // divide larger works into natural sections so each continent forms ridges and spurs rather than a single cone.
       const k = Math.max(2, Math.min(8, Math.round(Math.sqrt(m.length) * 0.42)));
@@ -110,7 +112,8 @@ export function buildWorld(A, { n = 5000, seed = 1 } = {}) {
       continue;
     }
     const k = Math.max(1, Math.min(22, Math.round(m.length / 48)));
-    for (const i of m) { if (hs.length >= k) break; if (hs.length === 0 || deg[i] >= 9) hs.push(i); }
+    if (several) hs.push(...works.slice(0, 24));   // a summit for each book, and its chapters round it
+    else for (const i of m) { if (hs.length >= k) break; if (hs.length === 0 || deg[i] >= 9) hs.push(i); }
     for (const h of hs) { head[h] = h; }
     // level 1: direct relations, preferring containment and the more specific summit
     const best = new Map();

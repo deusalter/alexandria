@@ -1,3 +1,5 @@
+import { notifyArchiveChanged } from '../archive.mjs';
+import { refsFollow } from '../notes/followed.mjs';
 import path from 'node:path';
 import {
   getNotesTree,
@@ -5,6 +7,7 @@ import {
   getNote,
   createNote,
   saveNote,
+  keepBeside,
   createFolder,
   saveAttachment,
   readAttachment,
@@ -93,7 +96,7 @@ export const routes = [
       const offset = query.get('offset') ? Number(query.get('offset')) : 0;
       const sync = parseBoolParam(query.get('sync'), false);
       const among = query.getAll('path'); // these notes and no others, in this order
-      const list = () => listNotes(archiveDir, { folder, recursive, tag, kind, q, sort, limit, offset, sync, among });
+      const list = () => listNotes(archiveDir, { folder, recursive, tag, kind, q, sort, limit, offset, sync, among, near: parseBoolParam(query.get('near'), false) });
       const result = await (q ? inTurn(res, list) : list());
       if (result) sendJson(res, 200, result);
     },
@@ -147,6 +150,10 @@ export const routes = [
         });
         sendJson(res, 200, { note });
       } catch (err) {
+        if (body.beside === true && (err?.conflict || [404, 422].includes(err?.statusCode)) && typeof body.content === 'string' && body.content.trim()) {
+          sendJson(res, 200, { note: await keepBeside(archiveDir, body.path, body.content, { closed: body.closed === true }), beside: true });
+          return;
+        }
         if (err && err.statusCode === 409 && err.conflict) {
           sendJson(res, 409, {
             error: err.message || 'This note changed on disk since you opened it.',
@@ -159,6 +166,17 @@ export const routes = [
         }
         throw err;
       }
+    },
+  },
+
+  // Your words in a note that changed somewhere else, as a note of its own next to it
+  {
+    method: 'POST',
+    path: '/api/notes/beside',
+    async handler(req, res, { archiveDir, readJsonBody, httpError, sendJson }) {
+      const body = await readJsonBody(req);
+      if (typeof body.path !== 'string' || typeof body.content !== 'string') throw httpError(400, 'Both "path" and "content" are required.');
+      sendJson(res, 201, { note: await keepBeside(archiveDir, body.path, body.content, { closed: body.closed === true }) });
     },
   },
 
@@ -199,7 +217,10 @@ export const routes = [
       }
       const updateLinks = body.updateLinks !== false;
       const result = await moveNoteOrFolder(archiveDir, body.from, body.to, { updateLinks });
-      sendJson(res, 200, result);
+      // Discoveries and conversations about it go along. The note is in its new place by now, whatever comes of that.
+      const followed = await refsFollow(archiveDir, result.moved).catch(() => []);
+      if (followed.length) await notifyArchiveChanged(archiveDir, followed).catch(() => {});
+      sendJson(res, 200, { ...result, ...(followed.length ? { followed: followed.length } : {}) });
     },
   },
 
