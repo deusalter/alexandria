@@ -10,7 +10,7 @@ const FIRST = ['Narrative', 'Estuary', 'Print', 'Shorebird', 'Ocean', 'Whaling',
   LONG = ['Harbour lanterns counting shorebirds', 'Distant lanterns between harbours', 'Winter currents against driftwood', 'Evening whalers without instruments', 'Morning soundings before breakfast', 'Northern stations without keepers', 'Written letters between stations', 'Does injustice correct itself'];
 // Two words held together by the space between them, and names that have no spaces at all.
 const HELD = ['Lanterns of\u00a0Harbourmaster', 'Soundings\u00a0XIV off Ostend', 'Letters from Mrs\u00a0Winterbourne'];
-export const HAN = ['港の灯台と渡り鳥の観察記録', '冬の海流について書いた手紙', '北方灯塔守望者的航海日志'];
+export const HAN = ['港の灯台と渡り鳥の観察記録', '冬の海流について書いた手紙', '北方灯塔守望者的航海日志', '港のコーヒーとチョコレート', 'ロッキー・ショアのノート'];
 const runner = createRunner();
 export const must = (ok, what) => {
   if (!ok) throw new Error(what);
