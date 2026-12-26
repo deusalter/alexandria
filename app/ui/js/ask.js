@@ -147,7 +147,7 @@ const openTextId = blockId => state.route.arg || lastText(state.route.surface) |
 /** Where there is no page to stand beside: the thing you chose there, or the one in the address. */
 function thing() {
   const chosen = state.about || (state.route.arg && A.get(state.route.arg) ? { ref: state.route.arg } : null);
-  return chosen ? { ref: chosen.ref || null, refs: chosen.refs || null, title: chosen.title || A.label(chosen.ref) || '' } : {};
+  return chosen ? { ref: chosen.ref || null, refs: chosen.refs || null, title: chosen.title || (chosen.ref && A.label(chosen.ref)) || '', of: chosen } : {};
 }
 
 /** Read on from chapter to chapter, several stand on the page at once: the one these words are in. */
@@ -417,6 +417,8 @@ function wear(o) {
 const lastOf = o => [...o.turns].reverse().find(t => t.by !== 'you');
 const canOpen = about => !!(about.P && about.blockId && about.quote);
 function draw(o, notice) {
+  const { about } = o; // asked beside a new note: once it has a file, that is what the question is about
+  if (!about.P && !about.ref && !about.refs && about.of?.ref) { Object.assign(about, { ref: about.of.ref, title: about.of.title }); o.hash = whereOf(about); }
   o.view.draw({ turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice }) });
   wear(o);
   // Asked on, two answers that faced each other make room for the next one.

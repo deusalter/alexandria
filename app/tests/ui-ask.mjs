@@ -931,6 +931,23 @@ try {
     await page.waitForSelector('.dlg', { state: 'detached' });
     await page.locator('.tool', { hasText: 'Ask' }).click();
     must((await page.locator('.dlg').innerText()).includes('Letters'), 'it is still about the note before');
+    // A new note has no name and no file yet; what you ask once it has is about it.
+    await page.keyboard.press('Escape');
+    await at('human-memory/new');
+    await page.locator('textarea.ns-title').waitFor();
+    await page.locator('.tool', { hasText: 'Ask' }).click();
+    await page.locator('.dl-line').waitFor();
+    must(!(await page.locator('.dlg').innerText()).includes('null'), 'a new note is called null');
+    await page.locator('textarea.ns-title').fill('Tides');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('Twice a day.');
+    await page.waitForFunction(() => location.hash.endsWith('/Tides.md'));
+    next = { text: 'It is about the sea.' };
+    await page.locator('.dl-line').fill('What now?');
+    await page.waitForFunction(() => document.querySelector('.dlg .dl-title')?.textContent === 'Tides');
+    await page.locator('.dl-line').press('Enter');
+    await page.waitForFunction(() => [...document.querySelectorAll('.dl-a .ans-body')].some(x => x.innerText.includes('about the sea')));
+    must(asked.at(-1).anchor?.ref === 'note:Tides.md', JSON.stringify(asked.at(-1).anchor));
     // Elsewhere among your notes it is about nothing in particular again.
     await page.keyboard.press('Escape');
     await at('human-memory');
