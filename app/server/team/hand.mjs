@@ -81,8 +81,9 @@ export function changeIn(text, { words, instead }, { note = false } = {}) {
   if (/[‘’“”]/.test(text) && !/['"]/.test(there)) put = curled(put);
   const kept = note ? guardedNote(text) : guarded(text), free = (from, to) => !kept.some(([x, y]) => from < y && to > x);
   if (!put) {      // whole paragraphs leave no hole, a line of a list or a verse no empty one, and a sentence no second space
+    if (b > a && !(text.slice(first, a) + text.slice(b, last)).trim() && free(first, last)) { a = first; b = last; }      // with what sets it in, and the spaces that end a verse
     const line = a === first && b === last, top = !a || text.slice(a - 2, a) === '\n\n';
-    if (top && text.slice(b, b + 2) === '\n\n') b += 2; else if (a && top && !text.slice(b).trim() && free(a - 2, a)) a -= 2; else if (line && /^\n[^\n]/.test(text.slice(b, b + 2)) && free(b, b + 1)) b += 1; else if (line && !top && free(a - 1, a)) a -= 1; else if (text[b] === ' ' && (!a || /\s/.test(text[a - 1])) && free(b, b + 1)) b += 1; else if (text[a - 1] === ' ' && (b === text.length || text[b] === '\n') && free(a - 1, a)) a -= 1;
+    if (top && text.slice(b, b + 2) === '\n\n') b += 2; else if (a && top && !text.slice(b).trim() && free(a - 2, a)) a -= 2; else if (line && /^\n[^\n]/.test(text.slice(b, b + 2)) && free(b, b + 1)) b += 1; else if (line && !top && free(a - 1, a)) a -= 1; else if (line && text.slice(b, b + 2) === '\n\n' && free(b, b + 2)) b += 2; else if (text[b] === ' ' && (!a || /\s/.test(text[a - 1])) && free(b, b + 1)) b += 1; else if (text[a - 1] === ' ' && (b === text.length || text[b] === '\n') && free(a - 1, a)) a -= 1;
   }
   const list = runs(text.slice(a, b), put); if (!list.length || flat(there) === flat(put)) return { problem: 'same' };
   if (list.some((r) => kept.some(([x, y]) => (r.from === r.to ? a + r.from > x && a + r.from < y : a + r.from < y && a + r.to > x)))) return { problem: 'held' };
