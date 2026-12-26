@@ -631,6 +631,8 @@ html[data-theme=selvedge][data-light=night] .sv-iron-rod { background: var(--ink
 html[data-theme=selvedge] .st-book.yours .sv-title { font-family: var(--f-you); color: var(--p-you); }
 .sv-title span { display: inline-block; width: var(--wide); box-sizing: content-box; } html[data-theme=selvedge] .st-book[aria-selected=true] .sv-title span { margin: calc(-5 * var(--u)) 0; padding: calc(5 * var(--u)) calc(10 * var(--u)) calc(6 * var(--u)); background: var(--sv-marigold, #F2A71B); color: #1b1a2b; } /* its ticket */
 html[data-theme=selvedge] .st-book[aria-selected=true]::before { content: ""; position: absolute; z-index: 1; left: 50%; top: calc(3 * var(--u)); width: calc(34 * var(--u)); margin-left: calc(-17 * var(--u)); height: calc(14 * var(--u)); background: var(--sv-marigold, #F2A71B); border: 1px solid #1b1a2b; box-sizing: border-box; }
+/* Silk you may have is not dyed yet; it takes its colour when you choose it. */
+html[data-theme=selvedge] .st-book.offered .sv-silk { transition: transform var(--m-3), filter var(--m-2), opacity var(--m-2); } html[data-theme=selvedge] .st-book.offered:not([aria-selected=true], :hover) .sv-silk { filter: grayscale(1) brightness(1.25); opacity: .5; }
 .sv-empty { position: absolute; left: 22%; right: 22%; top: calc(12 * var(--u)); bottom: calc(74 * var(--u)); border: 1px dashed var(--ground-soft); border-radius: 0 0 50% 50% / 0 0 40% 40%; }
 html[data-theme=selvedge] .st-group { margin-top: calc(-4 * var(--u)); }
 
@@ -962,9 +964,11 @@ html[data-theme=selvedge] .your-verdict {
 /* ── Graph place ─────────────────────────────────────────────────────────── */
 
 /* Blackletter is for names set large: what you wrote, and names as small as text, are in your own face. */
-html[data-theme=selvedge] :is(.mg-title, .cv-node-head, .db-text h3, .sheet h2, .md-embed-from, .md-edit.n1, .ask-q, .ask-new, .ask-words.big) { font-family: var(--f-you); }
+html[data-theme=selvedge] :is(.mg-title, .cv-node-head, .db-text h3, .sheet h2, .md-embed-from, .md-edit.n1, .ask-q, .ask-new, .ask-words.big, .rt-corner h1, .rt-q, .ev-new, .ev-row.ev-q) { font-family: var(--f-you); }
+html[data-theme=selvedge] :is(.rt-book, .rt-add, .gd-names button[data-kind=work]:not([data-by=human]), .mn-day) { font-family: var(--f-text); }
+html[data-theme=selvedge] .desk-days { --f-display: var(--f-you); } /* the months around the book of your days: its own drawing asks for the face by this name */
 /* Nor is it for capitals alone, which cannot be told apart in it: a name printed so stands in the book's face. */
-html[data-theme=selvedge] :is(.book .text-title, .book .blk-h, .lib-title, .fi-title:not([data-agent]), .det-book b)[data-capitals] { font-family: var(--f-text); letter-spacing: .03em; }
+html[data-theme=selvedge] :is(.book .text-title, .book .blk-h, .lib-title, .fi-title:not([data-agent]), .det-book b, .gc-head h2, .gc-name, .wait-name)[data-capitals] { font-family: var(--f-text); letter-spacing: .03em; }
 html[data-theme=selvedge] .db-date b { font-size: calc(var(--t-5) * 1.3); }
 html[data-theme=selvedge] .today .db-date b { font-size: calc(var(--t-6) * 1.2); }
 
@@ -976,6 +980,7 @@ html[data-theme=selvedge] .set-sheet dd.one, html[data-theme=selvedge] .set-name
 
 /* The names of places, before you type, are read at a glance: not in blackletter. */
 html[data-theme=selvedge] .alone .fi-name { font-family: var(--f-text); }
+html[data-theme=selvedge] .bring-row input { font-family: var(--f-text); }
 
 /* Nothing here yet (nothing.js): the words stand where the threads part, and what you press is the shuttle. */
 html[data-theme=selvedge] .nothing { --no-x: 21%; --no-y: 40%; } html[data-theme=selvedge] .no-ways { flex-direction: column; align-items: flex-start; margin-left: calc(38 * var(--u)); }
