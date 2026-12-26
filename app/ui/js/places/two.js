@@ -15,9 +15,8 @@ import { endOf, keepSettled, midLeaf, readFor, settleLeaf, thread, threads, whol
 import { closed, spine } from '../mind/pile.js';
 import { wordsOn } from '../mind/words-on.js';
 import { newest } from '../newest.js';
-import { nothing, toast } from '../pieces.js';
+import { nothing, toast, whyNow } from '../pieces.js';
 import { hrefFor, replace } from '../router.js';
-import { whyNow } from '../why-now.js';
 
 const b = (label, act, cls = '', more = {}) => h('button', { type: 'button', class: 'mbt ' + cls, onclick: act, ...more }, label);
 const name = agent => h('span', { class: 'mk-name', 'data-agent': agent }, agentName(agent));
