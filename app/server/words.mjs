@@ -53,12 +53,16 @@ export async function keepWord(archiveDir, { workId, textId, block, start, end }
   start += /^[^\p{L}\p{N}]*/u.exec(taken)[0].length; end -= /[^\p{L}\p{M}\p{N}]*$/u.exec(taken)[0].length; // a space or a quotation mark taken along
   const met = words.slice(start, end);
   if (met.length > 80) throw httpError(400, 'That is more than a word or a short phrase.');
-  const said = await lookUp(archiveDir, { word: met, workId, textId, blockId: block, places: false });
+  const { code } = await passageLanguage(archiveDir, { workId, textId, blockId: block }), quote = sentenceAround(words, start, end, code || 'en'), look = (word) => lookUp(archiveDir, { word, workId, textId, blockId: block, places: false });
+  let said = await look(met), asked = met;
   if (!said.found) return { word: null };
+  // The first word of a sentence has its capital from there: "Were" is looked up as "were". A name keeps it.
+  const small = met.toLowerCase(), first = /^[^\p{L}\p{N}]*/u.exec(quote)[0].length;
+  if (/^\p{Lu}[^\p{Lu}]*$/u.test(met) && quote.startsWith(met, first) && !said.entries.some((e) => e.word === met && !/^Webster/.test(e.source))) { const plain = await look(small); if (plain.found) { said = plain; asked = small; } }
   // The word it stands under in a dictionary: the one it is a form of. Webster's writes all of its own with a capital, and so does a sentence its first word.
-  const form = said.entries.find((e) => e.form), as = (word) => said.entries.find((e) => e.word === word && !/^Webster/.test(e.source)), entry = as(met) || as(met.toLowerCase()) || said.entries.find((e) => e.word === met) || form || said.entries[0], head = /^Webster/.test(entry.source) && met === met.toLowerCase() ? entry.word.toLowerCase() : entry.word;
-  const { code } = await passageLanguage(archiveDir, { workId, textId, blockId: block }), book = await readJsonIfExists(safeResolve(archiveDir, 'books', workId, 'meta.json'), {}).catch(() => ({}));
-  const word = { id: 'word-' + crypto.randomBytes(5).toString('hex'), word: head, met: met.replace(/\s+/g, ' ').trim(), quote: sentenceAround(words, start, end, code || 'en'), workId, textId, target: block, start, end, title: book.title || '', date: new Date().toISOString() };
+  const form = said.entries.find((e) => e.form), as = (word) => said.entries.find((e) => e.word === word && !/^Webster/.test(e.source)), entry = as(asked) || as(asked.toLowerCase()) || said.entries.find((e) => e.word === asked) || form || said.entries[0], head = /^Webster/.test(entry.source) && asked === asked.toLowerCase() ? entry.word.toLowerCase() : entry.word;
+  const book = await readJsonIfExists(safeResolve(archiveDir, 'books', workId, 'meta.json'), {}).catch(() => ({}));
+  const word = { id: 'word-' + crypto.randomBytes(5).toString('hex'), word: head, met: met.replace(/\s+/g, ' ').trim(), quote, workId, textId, target: block, start, end, title: book.title || '', date: new Date().toISOString() };
   return change(archiveDir, async (file, raw, lines) => {
     const same = lines.find(({ it }) => it?.target === block && it.start === start && it.end === end)?.it; if (same) return { word: same };
     await write(file, raw, [...lines.map((l) => l.line), JSON.stringify(word)]); return { word };
