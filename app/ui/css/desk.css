@@ -44,6 +44,9 @@ html[data-light=day] .writing-page .ed-plate { position: relative; isolation: is
 .writing-page .cm-content .cm-line:first-child:is(.ed-opening, .ed-part) { padding-top: calc(var(--line) * max(0, var(--title-air, 5) - 3)); }   /* the page has three empty lines of its own */
 .writing-page .cm-content [data-label]::before { margin-bottom: var(--s-2); }
 .ed-opens { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
+/* What a theme draws at a chapter's head reaches into the margin. Where something stands there, it withdraws to the text (openings.js). */
+@property --withdrawn { syntax: "<number>"; inherits: false; initial-value: 0; }
+.ed-opens > .gives > * { mask: linear-gradient(to right, transparent calc((var(--text-at, 0px) - 16px) * var(--withdrawn) - 20px * (1 - var(--withdrawn))), #000 calc((var(--text-at, 0px) + 4px) * var(--withdrawn))); transition: --withdrawn .5s ease-out; } .ed-opens > .beside > * { --withdrawn: 1; } @media (prefers-reduced-motion: reduce) { .ed-opens > .gives > * { transition: none; } }
 .writing-page .unnamed[data-name]::after { content: attr(data-name); color: var(--ink-soft); opacity: .75; } .writing-page .unnamed.titled[data-name]::after { color: inherit; opacity: 1; } .writing-page :is(.ed-opening, .ed-part) .cm-widgetBuffer { height: .6em; vertical-align: baseline; }
 .writing-page :is(.ed-keep, .cite-year) { white-space: nowrap; }
 .writing-page .ed-keep .cite-early { white-space: normal; } /* the words of a citation may part, only the last of them stays with what stands after it */
@@ -180,7 +183,7 @@ html[data-theme=lucubration][data-light=night] .blank-paper { background-image: 
 .desk-then { position: absolute; inset: 0; z-index: 5; overflow: hidden auto; scrollbar-width: thin; background: var(--leaf); color: var(--ink); font-family: var(--f-you); font-size: var(--write); line-height: var(--line); outline-offset: -4px; } .desk-then[hidden] { display: none; }
 .then-in { width: calc(var(--measure) + 12px); margin: 0 auto; padding: calc(var(--line) * 3) 0 40vh; font-variant-numeric: oldstyle-nums; } .desk-then .ed-opening { padding-inline: 6px; padding-top: calc(var(--line) * 1); }
 .desk-then del { color: var(--ink-soft); text-decoration: line-through; text-decoration-thickness: 1px; text-decoration-color: var(--accent); } .desk-then ins { text-decoration: none; background: color-mix(in srgb, var(--accent) 17%, transparent); box-shadow: 0 1px 0 color-mix(in srgb, var(--accent) 60%, transparent); } .then-par { margin-inline-start: .15em; font-family: var(--f-label); font-size: .8em; }
-.desk-then.plain ins { display: none; } .desk-then.plain del { color: inherit; text-decoration: none; } .desk-then.plain .then-par { display: none; } .desk-then .ed-def { font-size: .84em; line-height: 1.5; } .desk-then .ed-def .ed-ref { margin-inline-end: .4em; } .then-in.order .cm-line { padding-block: calc(var(--line) * .15); } .then-in.order .ed-h { padding-top: calc(var(--line) * .6); }
+.desk-then.plain :is(ins, .come) { display: none; } .desk-then.plain del { color: inherit; text-decoration: none; } .desk-then.plain .then-par { display: none; } .desk-then .ed-def { font-size: .84em; line-height: 1.5; } .desk-then .ed-def .ed-ref { margin-inline-end: .4em; } .then-in.order .cm-line { padding-block: calc(var(--line) * .15); } .then-in.order .ed-h { padding-top: calc(var(--line) * .6); }
 .desk-then del + ins { margin-inline-start: .18em; }
 
 /* A book beside the manuscript: the same leaf as the page, with a seam between them. */

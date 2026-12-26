@@ -9,9 +9,10 @@ import { commands, keyed, keyLabel } from './commands.js';
 import { h, twin } from './dom.js';
 import { daysHref } from './edge.js';
 import { COMMON, HOW, beginsAt, bestIn, fold, grownIn, holds, holdsWhole, isSmall, loosely, marked, nearly, outgrown, saysIt, seek, telling, telltale, termsOf, unbroken } from './match.js';
-import { calledOf, iso, longDate } from './mind/dates.js';
+import { calledOf, iso, longDate, onlyDate } from './mind/dates.js';
 import { asRead, fileName, forget, isNote, lastNotes, nowMade, stem, toNote, wasIn } from './mind/folders.js';
 import { blocksOf, draw } from './mind/markdown.js';
+import { hasTag, tagsAsked } from './mind/tags.js';
 import { capitals, languageOf, runs } from './script.js';
 import { choice, toast } from './pieces.js';
 import { PLACES, go, lastText, openLabel, openTarget, parse, placeName, trail } from './router.js';
@@ -31,6 +32,9 @@ const msParas = x => (Array.isArray(x) ? x.join('\n\n') : String(x || ''))
   .replace(/[ \t]+\n|\n[ \t]+/g, '\n')
   .split(/\n\n+/).map(s => s.trim()).filter(Boolean);
 
+/** What a chapter of yours is called: without a title by its place, as the Studio counts them. Its own number stays when others are moved or removed. */
+const chapterCalled = (m, c) => c.title || (m.kind === 'essay' ? 'Untitled' : 'Chapter ' + (m.chapters.findIndex(x => x.id === c.id) + 1));
+
 // ---------- what there is ----------
 /* A thing: { group, name, also?, under, hash, work?, agent?, you?, text: [paragraphs] }. Its name is searched, and its text;
    also: the title in the file of a day that is shown by its date alone. */
@@ -46,7 +50,7 @@ function gather() {
   const out = [], add = x => out.push({ under: '', text: [], ...x });
   for (const m of A.manuscripts) {
     add({ group: 'books', name: m.title, under: 'Yours', hash: openTarget(m.id), you: true, text: msParas(m.premise), quiet: true, piece: m });
-    for (const [i, c] of m.chapters.entries()) add({ group: 'yours', nth: i + 1, name: c.title || 'Chapter ' + c.n, under: m.title, hash: '#studio/' + c.id, you: true, text: msParas(c.text) });
+    for (const [i, c] of m.chapters.entries()) add({ group: 'yours', nth: i + 1, name: chapterCalled(m, c), numbered: !c.title && m.kind !== 'essay', under: m.title, hash: '#studio/' + c.id, you: true, text: msParas(c.text) });
   }
   for (const w of A.works) add({ group: 'books', name: w.title, short: w.short, under: joined([w.author, w.yearLabel || w.year]), hash: openTarget(w.id), work: w, text: paras(w.note), quiet: true, shelf: '#library/' + w.id });
   for (const b of theTen()) if (!A.works.some(w => w.id === b.workId || (w.title === b.title && w.author === b.author))) add({ group: 'books', name: b.title, short: b.short, under: joined([b.author, 'Ten classics']), called: b.author, hash: '#library/classics?book=' + b.name, last: true }); // their page is found by its own name, not each of them by it
@@ -55,7 +59,7 @@ function gather() {
     const w = A.get(a.workId), t = a.textId ? A.get(a.textId) : null, book = w && (w.short || w.title), chapter = t && (t.title || t.label), note = paras(a.note);
     add({ group: 'marked', name: '', under: joined([book, chapter !== (w && w.title) && chapter]), hash: a.textId ? `#reader/${a.textId}?at=${a.id}` : '#library/' + a.workId, work: w, kept: a, block: a.target, chapter: t ? { id: a.textId, title: chapter || book } : null, text: [...note, ...paras(a.quote)], yours: note.length });
   }
-  for (const m of A.memories) add({ group: 'notes', name: calledOf(m), also: !calledOf(m) && (m.date?.length > 10 || m.title !== longDate(m.date || iso())) && m.title, under: date(m.date), hash: '#human-memory/' + m.id, you: true, text: paras(m.text).map(asRead) });
+  for (const m of A.memories) add({ group: 'notes', name: calledOf(m), also: !calledOf(m) && (m.date?.length > 10 || m.title !== longDate(m.date || iso())) && m.title, under: date(m.date), day: m.date && foldAll(longDate(m.date) + ' \n ' + m.date.slice(0, 10)), date: m.date, hash: '#human-memory/' + m.id, you: true, text: paras(m.text).map(asRead) });
   for (const d of A.discoveries) add({ group: 'agents', name: d.title, under: joined([agentName(d.agent), 'discovery']), hash: '#discovery/' + d.id, agent: d.agent, text: [...paras(d.thesis), ...paras(d.explanation)] });
   for (const s of A.summons) add({ group: 'agents', is: s.id, name: s.prompt, under: joined([(s.two || [s.agent]).map(agentName).join(', '), date(s.date)]), hash: s.two ? '#two/' + s.id : s.anchor && /^t-/.test(s.anchor.ref || '') ? `#reader/${s.anchor.ref.split(':')[0]}?at=${s.anchor.ref}` : null, run: () => showQuestion(s.id), asked: true, agent: s.two ? null : s.agent, text: paras(s.response) });
   for (const x of out) { x.folded = foldAll([x.name, x.short, x.group === 'yours' || x.group === 'notes' || x.group === 'marked' ? '' : x.called ?? x.under, x.also].filter(Boolean).join(' ')); x.inside = x.text.map(foldAll); }
@@ -91,6 +95,9 @@ const inside = () => [
 /** Whether words mean a part of a place by its name and the name of the place together. "The" is no name of either. */
 const inPlace = (x, loose) => { const some = x.within ? loose.filter(t => !isSmall(t.s)) : [], own = some.filter(t => seek(x.folded, t) >= 0); return own.length > 0 && own.length < some.length && holds(x.folded + ' \n ' + x.within, loose); };
 
+/** Whether words are the date of a day of yours, or its month and year: 2 June 2024, June 2, 2024-06-02. A year or a month by itself is a word like any other. */
+const onDay = (x, terms, typed) => !!x.day && /\d/.test(typed) && (onlyDate(typed, x.date) || (terms.length > 1 || /\d\D+\d/.test(terms[0].s)) && holds(x.day, terms.map(t => ({ ...t, whole: /^\d+$/.test(t.s) }))));
+
 /* Chapters, notes, and the words in books, are too many for the page to hold: the server finds them, the best passage of
    each chapter. They come a moment after the rest, and the last forty are kept while the archive stays as it is. */
 const FIRST_PART = 60, PART = 200, asked = new Map(); let wanted = false, asking = 0, late = null, inflight = null, inflightMore = null, sofar = null; // wanted: Enter was pressed before they came. sofar: what is here while the rest is on its way
@@ -106,7 +113,7 @@ const asTyped = new Set(); // words you have asked for as they are, though hardl
 /** Whether something the page holds is called your words, or says them: then no others are looked for. */
 function onPage(words) {
   const terms = termsOf(words), loose = terms.map(t => ({ ...t, whole: false }));
-  return [...(things ||= gather()), ...studies(), ...doable(), ...inside()].some(x => holds(x.folded, loose) || inPlace(x, loose) || (!x.quiet && x.inside?.some(p => holds(p, terms))));
+  return [...(things ||= gather()), ...studies(), ...doable(), ...inside()].some(x => holds(x.folded, loose) || inPlace(x, loose) || onDay(x, terms, words) || (!x.quiet && x.inside?.some(p => holds(p, terms))));
 }
 async function chapters(words, signal) {
   const terms = termsOf(words).map(t => ({ ...t, whole: false })), telling = terms.filter(t => !COMMON.has(t.s)), tells = telling.length ? telling : terms, { texts } = await api('GET', '/api/texts?limit=100&q=' + encodeURIComponent(terms.map(t => t.s).join(' ')), null, signal ? { signal } : {});
@@ -120,14 +127,14 @@ async function chapters(words, signal) {
 const nameRank = (name, loose) => { const whole = holdsWhole(name, loose); return (whole && !isSmall(loose.at(-1).s) ? 0 : 1) + (seek(name, loose[0]) ? .5 : 0) + (whole ? 0 : .25); };
 /** Your notes, those called so before those that say so, and files that are no notes after them. */
 async function notes(words, signal) {
-  const { notes: some, total } = await api('GET', '/api/notes/list?limit=100&q=' + encodeURIComponent(fold(words).includes('"') ? asQuery(words) : words.trim()) + (asTyped.has(words) ? '' : '&near=1'), null, signal ? { signal } : {});
+  const { notes: some, total, tagged } = await api('GET', '/api/notes/list?limit=100&q=' + encodeURIComponent(fold(words).includes('"') ? asQuery(words) : words.trim()) + (asTyped.has(words) ? '' : '&near=1'), null, signal ? { signal } : {});
   const terms = termsOf(words), loose = terms.map(t => ({ ...t, whole: false }));
   const all = some.map(n => {
     const how = n.match && (n.match.how ?? saysIt([foldAll(n.match.text)], terms).how), title = foldAll(n.title || stem(n.path));
-    const name = n.title || stem(n.path), mine = isNote(n.path), called = !n.match || (!n.near && holds(title, loose)), said = asRead(n.match ? n.match.text : n.opening || '');
-    return { group: 'notes', name, under: n.folder, hash: toNote(n.path), note: mine ? n.path : null, you: true, text: mine ? paras(said) : [], line: called || !mine ? '' : said, near: n.near, less: n.near, rank: !mine ? 3 : n.near ? 4 : called ? (holds(title, loose) ? nameRank(title, loose) : 1.9) : 2 + how / 8, longer: !called && !!n.match.longer }; // as your days are ranked beside them
+    const name = n.title || stem(n.path), mine = isNote(n.path), page = mine || /\.(?:canvas|base)$/i.test(n.path), called = !n.match || (!n.near && holds(title, loose)), said = asRead(n.match ? n.match.text : n.opening || '');
+    return { group: 'notes', name, under: n.folder, hash: toNote(n.path), note: mine ? n.path : null, you: true, text: mine ? paras(said) : [], line: called || !mine ? '' : said, near: n.near, less: n.near, rank: !page ? 3 : n.near ? 4 : called ? (holds(title, loose) ? nameRank(title, loose) : 1.9) : 2 + how / 8, longer: !called && !!n.match.longer }; // as your days are ranked beside them
   });
-  all.more = total > all.length; return all;
+  all.more = total > all.length; all.tagged = !!tagged; return all;
 }
 /** A note as it is on its page, from the first part that says it. Its links are words here. */
 async function readNote(x, was) {
@@ -227,27 +234,32 @@ function find(typed) {
   if (!termsOf(typed).length) { cancelAsking(); return { terms: [], hits, count: () => 0 }; }
   if (!things) things = gather();
   const nth = Number(/^\s*ch(?:apter|\.)?\s*(\d{1,4})\s*$/i.exec(typed)?.[1]); // a chapter of yours by its number, as Contents counts them
-  const got = askFor(typed), { instead } = got, terms = termsOf(instead || typed), loose = terms.map(t => ({ ...t, whole: false })); // instead: what was looked for, where your words found hardly anything
+  const got = askFor(typed), here = !!asked.get(typed) || stood?.words === typed, { instead } = got, terms = termsOf(instead || typed), loose = terms.map(t => ({ ...t, whole: false })); let dated = false; // dated: your words are the date of a day, and other days do not answer it. instead: what was looked for, where your words found hardly anything
+  // A tag is looked for as a tag: the days that have it, not those that only say the word.
+  const { tags, rest } = tagsAsked(typed), wordsToo = termsOf(rest), hasThem = x => x.group === 'notes' && tags.every(t => x.text.some(p => hasTag(p, t))) && (!rest || holds(x.inside.join(' \n '), wordsToo));
+  const isTag = tags.length > 0 && (got.notes.tagged || things.some(hasThem));
   for (const x of [...things, ...studies(), ...doable(), ...inside()]) {
-    if (nth && x.nth === nth) { hits[x.group].push({ ...x, under: joined(['Chapter ' + nth, x.under]), rank: -1 }); continue; }
+    if (isTag && x.group === 'notes') { const from = hasThem(x) ? x.text.findIndex(p => hasTag(p, tags[0])) : -1; if (from >= 0) hits.notes.push({ ...x, line: x.text[from], from, rank: 2 }); continue; }
+    if (nth && x.nth === nth) { hits[x.group].push({ ...x, under: joined([!x.numbered && 'Chapter ' + nth, x.under]), rank: -1 }); continue; }
     if (holds(x.folded, loose)) { hits[x.group].push({ ...x, rank: nameRank(x.folded, loose) }); continue; }
     if (inPlace(x, loose)) { hits[x.group].push({ ...x, rank: 1 }); continue; }
+    if (onDay(x, terms, instead || typed)) { dated = true; hits[x.group].push({ ...x, rank: 1, ...(!x.name && x.text.length && { line: x.text[0], from: 0 }) }); continue; }
     let { at: i, how = HOW.apart } = x.quiet || !x.inside ? { at: -1 } : saysIt(x.inside, terms), all = x.inside?.[i];
     if (i < 0 && x.yours && holds(all = x.whole ??= x.inside.join(' \n '), terms)) i = x.inside.findIndex(p => terms.some(t => !COMMON.has(t.s) && seek(p, t) >= 0)); // some of it in your note, some in the words beside it
     if (i >= 0) hits[x.group].push({ ...x, line: x.text[i], from: i, rank: 2 + how / 8, longer: how >= HOW.rowGrows && outgrown(all, terms), ...(i < x.yours && { you: true, under: joined(['Your note', x.under]) }), ...(i >= x.own && { you: false, agent: null, by: x.agent }) }); // yours: how many of its paragraphs are your note. own: how many are no book's
   }
   // Then what answers it as a question, though not each of the words is in it.
   const words = asTyped.has(typed) ? null : loosely(instead || typed);
-  if (words && got.told && asked.get(typed)) { // once all has come: until then an Enter waits, and a guess would take it
-    const left = [...things, ...studies()].filter(x => !x.quiet && x.inside && !hits[x.group].some(y => y.hash === x.hash && y.is === x.is && y.name === x.name)), tale = telltale(words, got.told.counts, got.told.all);
+  if (words && got.told && here) { // once all has come, or while it stands and is asked for again: until then an Enter waits, and a guess would take it
+    const left = [...things, ...studies()].filter(x => !x.quiet && x.inside && !(dated && x.day) && !hits[x.group].some(y => y.hash === x.hash && y.is === x.is && y.name === x.name)), tale = telltale(words, got.told.counts, got.told.all);
     if (tale) left.forEach(x => { const best = nearly(tale, foldAll(x.name + ' ' + x.under), x.inside, foldAll(x.name)); if (best) hits[x.group].push({ ...x, near: true, less: true, line: best.at < 0 ? '' : x.text[best.at], from: Math.max(0, best.at), rank: 3 + 1 / (1 + best.score), ...(best.at < x.yours && { you: true }), ...(best.at >= x.own && { you: false, agent: null, by: x.agent }) }); });
   }
   for (const id in hits) hits[id].sort((a, b) => !!(a.last || a.work?.guide) - !!(b.last || b.work?.guide) || a.rank - b.rank); // what came with Alexandria after your own
-  const { chapters, notes, words: all, total: every, why, earlier: cut = [] } = got;
+  const { chapters, words: all, total: every, why, earlier: cut = [] } = got, notes = isTag && !got.notes.tagged ? [] : got.notes; // only your days have the tag
   hits.earlier = cut;
   // A book found by its title stands under Books, once: not again among the words in it.
   const inBooks = all.filter(x => x.chapter || !hits.books.some(b => b.work === x.work)); let total = every - (all.length - inBooks.length);
-  hits.chapters = chapters; hits.notes = [...hits.notes, ...notes.filter(x => !x.near || asked.get(typed))].sort((a, b) => (a.rank ?? 2) - (b.rank ?? 2)); if (notes.more) hits.notes.count = '100+'; hits.words = inBooks;
+  hits.chapters = chapters; hits.notes = [...hits.notes, ...notes.filter(x => !x.near || here)].sort((a, b) => (a.rank ?? 2) - (b.rank ?? 2)); if (notes.more) hits.notes.count = '100+'; hits.words = inBooks;
   const said = ([id, all]) => id !== 'words' && all.some(x => !x.near); // it is called so, or has all your words
   if (got.guess && Object.entries(hits).some(said)) { hits.words = inBooks.filter(x => !x.near); total -= inBooks.length - hits.words.length; } // one of your words stands in no book, and something of yours has them all
   const tells = [...telling(terms), terms.at(-1)], exact = Object.values(hits).some(all => all.some(x => x.line && !x.longer && (x.group === 'words' || x.group === 'earlier' ? holdsWhole(foldAll(x.line), tells) : !x.less))); // your words stand somewhere to the letter
@@ -293,7 +305,7 @@ function thingAt(hash) {
   }
   if (surface === 'studio') {
     const last = String(store.get('last.studio', '')), c = A.get(/\//.test(arg || '') ? arg : !arg || last.startsWith(arg + '/') ? last : arg + '/01'), m = c && A.get(c.manuscriptId || c.id.split('/')[0]);
-    return m ? { is: m.id, name: c.title || 'Chapter ' + c.n, under: m.title, hash: '#studio/' + c.id, you: true, text: msParas(c.text) } : null;
+    return m ? { is: m.id, name: chapterCalled(m, c), under: m.title, hash: '#studio/' + c.id, you: true, text: msParas(c.text) } : null;
   }
   return null;
 }
@@ -493,7 +505,7 @@ const whereOf = new Map(); let line = null, lineSoon = 0, sought = ''; // sought
 function inPiece(m) {
   const parts = m.chapters.map(c => ({ c, text: foldAll(c.text) })), whole = parts.reduce((n, p) => n + p.text.length + 1, 0), tell = telling(terms), at = [], loose = [], chapters = []; let before = 0;
   parts.forEach(({ c, text }, i) => {
-    chapters.push([before / whole, c.id, c.title || 'Chapter ' + c.n]); let past = 0;
+    chapters.push([before / whole, c.id, chapterCalled(m, c)]); let past = 0;
     msParas(c.text).forEach((p, k) => {
       const folded = foldAll(p), from = Math.max(past, text.indexOf(folded, past)), all = holds(folded, terms), some = all || tell.some(t => seek(folded, t) >= 0); past = from + folded.length;
       if (!some) return; let n = Infinity; for (const t of all ? terms : []) { let times = 0; for (let x = seek(folded, t); x >= 0; x = seek(folded, t, x + t.s.length)) times++; n = Math.min(n, times); }

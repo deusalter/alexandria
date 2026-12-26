@@ -21,7 +21,7 @@ await onTheShelf(async () => {
       const there = async (what) => { let got; await waitForCondition(async () => { got = await now(); return got.inSight && got.atEnd; }, '').catch(() => { throw new Error(`${theme}, ${what}: ${JSON.stringify(got)}`); }); };
       await shelf.focus(); await at.keyboard.press('End'); await there('the end');
       await at.locator('.lib-index button').last().click(); await there('the last letter');
-      await shelf.focus(); for (let i = 0; i < up; i++) await at.keyboard.press('ArrowUp'); await there(`${up} up`);
+      await shelf.focus(); for (let i = 0, s; i < up && (s = await now()).top > s.row * 1.4; i++) { await at.keyboard.press('ArrowUp'); await there(`${i + 1} up`); } // as far up as the shelf need not move
       await at.evaluate(() => { window.before = document.querySelector('.shelf')._rows().p; }); await at.setViewportSize({ width: 1280, height: less }); await at.waitForFunction(() => { const r = document.querySelector('.shelf')._rows(); return r && r.p !== window.before; }, null, { timeout: 5000 });
       if (!(await now()).inSight) lost.push(theme); await at.close();
     }

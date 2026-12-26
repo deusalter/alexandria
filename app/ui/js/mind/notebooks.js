@@ -63,7 +63,7 @@ export function shelfOf(S) {
       bulk, heightMm: 196 + Math.min(44, Math.log2(1 + notes + files) * 5),
       offered: to === 'exclude',
       latest: of.flatMap(x => x.latest || []).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 4),
-      odd: S.odd.filter(x => !['canvas', 'dataview'].includes(x.kind) && (x.kind !== 'templater' || to === 'templates') && of.some(o => o.path === (up(x.path) || ''))).map(x => ({ ...x, name: last(x.path).replace(/\.(?:md|markdown)$/i, '') })),
+      odd: S.odd.filter(x => !['canvas', 'dataview', 'tasks'].includes(x.kind) && (x.kind !== 'templater' || to === 'templates') && of.some(o => o.path === (up(x.path) || ''))).map(x => ({ ...x, name: last(x.path).replace(/\.(?:md|markdown)$/i, '') })),
       state: { new: sum('new'), changed: sum('changed'), same: sum('same'), conflict: sum('conflict') },
     });
   }
@@ -155,7 +155,7 @@ export function notebooks(page, app, S, { redraw, copy, close, open }) {
       mine = new Set(b.of),
       to = new Map(all.map(p => [p, mine.has(p) ? value(p) : chosen(map, p, otherwise)]));
     for (const p of all) map.delete(p);
-    for (const p of all) if (p === b.path || chosen(map, p, otherwise) !== to.get(p)) map.set(p, to.get(p));
+    for (const p of all) if (chosen(map, p, otherwise) !== to.get(p)) map.set(p, to.get(p));
     S.touched = true;
   }
   function send(b, to, key = null, value = () => to) {

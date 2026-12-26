@@ -3,8 +3,8 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { isMainThread, Worker } from 'node:worker_threads';
-import { anyForm, apart, bare, bareWithPlaces, forIndex, nearForIndex, plain } from '../bare.mjs';
-import { dotted, enough, fold, GOES_ON, hasLast, HOW, inHebrew, isPhrase, isSmall, leads, loosely, nearly, spelled, telltale, termsOf, unbroken, UNSPACED, WORD } from '../../ui/js/match.js';
+import { anyForm, apart, bare, bareWithPlaces, forIndex, nearForIndex, plain, withJoined } from '../bare.mjs';
+import { asPrinted, dotted, enough, fold, GOES_ON, hasLast, HOW, inHebrew, isPhrase, isSmall, leads, loosely, nearly, spelled, telltale, termsOf, unbroken, UNSPACED, WORD } from '../../ui/js/match.js';
 import { safeResolve, ensureDir } from '../fs-atomic.mjs';
 import { drawnWords, isDrawing, sayings, wordsOnly } from '../../ui/js/mind/drawing-read.js';
 import { parseFrontMatter, parseMarkdown, normalizeHeading, slugifyHeading, extractOpening } from './markdown.mjs';
@@ -17,7 +17,7 @@ import { detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
 import { copyOfNote } from '../sync/pages.mjs';
 import { lookForYours } from '../written-over.mjs';
 
-const SCHEMA_VERSION = 15;
+const SCHEMA_VERSION = 16;
 const MAX_FTS_TEXT_BYTES = 8 * 1024 * 1024; // Safety guard per single file for FTS
 const MAX_INDEX_TEXT_BYTES = 16 * 1024 * 1024; // Skip in-memory parsing for huge text/markdown files
 const MAX_READ_CONCURRENCY = 32;
@@ -1136,8 +1136,8 @@ function writeFileRecordToDb(db, stmts, rec, leads = null) {
   }
   if (rec.ftsBody || rec.title) {
     // The words as they are stand beside those that are searched, only where the two differ.
-    const body = bare(rec.ftsBody);
-    const res = stmts.insertFts.run(rec.path, bare(rec.title), bare(rec.tags.join(' ')), body, body === rec.ftsBody ? null : rec.ftsBody);
+    const body = withJoined(bare(rec.ftsBody));
+    const res = stmts.insertFts.run(rec.path, withJoined(bare(rec.title)), bare(rec.tags.join(' ')), body, body === rec.ftsBody ? null : rec.ftsBody);
     stmts.upsertFtsMap.run(rec.path, Number(res.lastInsertRowid));
   }
 }
@@ -2119,7 +2119,7 @@ function unspacedRows(db, q, scopeSql, scopeParams) {
  *  the letter, one after another, close together, or anywhere; and then the same where they are still growing.
  *  What says no more than one before it is left out. In a row is without the small words that Korean, Arabic and Hebrew set against a word: those come after. */
 function exprsOf(rawQuery) {
-  const asked = [...bare(inHebrew(rawQuery)).matchAll(/"([^"]+)"|(\S+)/g)].map((m) => [((m[1] || m[2]).match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu) || []).join(' '), !m[1]]).filter(([words]) => words);
+  const asked = [...bare(inHebrew(rawQuery)).matchAll(/"([^"]+)"|(\S+)/g)].map((m) => [((m[1] || m[2]).match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*(?:[-\u2010\u2011](?=\p{L}))?/gu) || []).join(' ').replace(/([-\u2010\u2011]) /g, '$1'), !m[1]]).filter(([words]) => words);
   if (!asked.length) return [];
   const words = asked.map(([w]) => w.toLowerCase()), tell = asked.filter((x, i) => !isSmall(words[i])), last = asked.at(-1)[1];
   const row = (grows) => forIndex(words.join(' '), grows && last, true), sought = tell.length > 1 ? tell : asked;
@@ -2150,10 +2150,10 @@ const CLOSE = 15, NEAR = 100, MANY = 300; // so many words or letters apart at m
 /** What a note says where the words asked for stand as typed, or else where most of those that tell are together ("the" and its like say nothing of a place), from the text as it was written. */
 function saidAround(all, rawQuery) {
   const said = all.slice(0, 200_000), text = plain(said);
-  const asked = [...dotted(inHebrew(plain(rawQuery))).matchAll(/"([^"]+)"|(\S+)/g)].map((m) => { const words = (m[1] || m[2]).match(WORDS); return words && Object.assign(words, { open: !m[1] }); }).filter(Boolean);
+  const asked = [...dotted(inHebrew(plain(rawQuery))).matchAll(/"([^"]+)"|(\S+)/g)].map((m) => { const words = (m[1] || m[2]).match(WORDS); return words && Object.assign(words, { open: !m[1], one: !/\s/.test(m[1] || m[2]) && words.join('-') === (m[1] || m[2]).replace(/[\u2010\u2011]/g, '-').replace(/^-+|-+$/g, '') && words.join('-') }); }).filter(Boolean);
   const spaced = (words) => !words.some((w) => UNSPACED.test(w)), before = (words) => (leads(words.join(' ')).length ? `(?:${leads(words.join(' ')).join('|')})?` : '');
   const as = (words, grows) => {
-    const say = words.map((w, i) => spelled(w, grows && i === words.length - 1)), open = grows || GOES_ON.test(words.at(-1));
+    const say = words.one && spaced(words) ? [asPrinted(words.one, grows)] : words.map((w, i) => spelled(w, grows && i === words.length - 1)), open = grows || GOES_ON.test(words.at(-1));
     return new RegExp(spaced(words) ? `(?<![${WORD}])${before(words)}${say.join(`[^${WORD}]+`)}${open ? '' : `(?![${WORD}])`}` : say.join(`[^${WORD}]*`), 'gu');
   };
   // A word that stands whole in it is not looked for in longer ones. One that does not may still be growing, if it is not in quotation marks.
@@ -2265,13 +2265,26 @@ function nearlyRows(db, q, scopeSql, scopeParams, seen) {
 }
 
 /**
+ * The files `f` that have each of these tags, or one under it, as { sql, params }: the last of them may still be typed, so where no
+ * note has it, those that begin so. Null when no note has them; then they are words like any other.
+ */
+export function filesTagged(db, tags) {
+  const one = (tag, begins) => ({ sql: "EXISTS (SELECT 1 FROM tags t WHERE t.source_path = f.path AND (t.tag_lower = ? OR t.tag_lower LIKE ? ESCAPE '\\'))", params: [tag, `${escapeSqlLike(tag)}${begins ? '' : '/'}%`] });
+  for (const begins of [false, true]) {
+    const all = tags.map((t, i) => one(t, begins && i === tags.length - 1)), sql = all.map((x) => x.sql).join(' AND '), params = all.flatMap((x) => x.params);
+    if (db.prepare(`SELECT 1 FROM files f WHERE ${sql} LIMIT 1`).get(...params)) return { sql, params };
+  }
+  return null;
+}
+
+/**
  * Fast title-first then body-words search for `GET /api/notes/list?q=...`.
  * Returns `{ total, rows }` where body-only matches include `match: { text, start, end }`.
  */
 export function queryListSearch(
   db,
   rawQuery,
-  { folder = '', recursive = true, tag = null, kind = null, limit = 100, offset = 0, nearlyToo = false } = {}
+  { folder = '', recursive = true, tag = null, tagged = null, kind = null, limit = 100, offset = 0, nearlyToo = false } = {}
 ) {
   const q = String(rawQuery || '').trim();
   const qLower = apart(q.toLowerCase());
@@ -2299,6 +2312,10 @@ export function queryListSearch(
     const tLower = String(tag).trim().replace(/^#/, '').toLowerCase();
     scopeConds.push('EXISTS (SELECT 1 FROM tags t WHERE t.source_path = f.path AND t.tag_lower = ?)');
     scopeParams.push(tLower);
+  }
+  if (tagged) {
+    scopeConds.push(tagged.sql);
+    scopeParams.push(...tagged.params);
   }
   const scopeSql = scopeConds.length ? `AND ${scopeConds.join(' AND ')}` : '';
 
