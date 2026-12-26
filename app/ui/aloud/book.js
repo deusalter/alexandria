@@ -18,6 +18,8 @@ export function bookText(book, store) {
     const sum = (l) => l.reduce((a, c) => a + size(c), 0); return Math.round((sum(chapters.slice(0, n)) + size(chapters[n]) * (all ? Math.min(1, here / all) : 0)) / sum(chapters) * 1e4) / 1e4;
   }
   return {
+    /** The book has more words than before: they are read again when they are wanted. */
+    anew() { held.clear(); open.clear(); },
     key: work.id, title: work.title, lang: work.lang || work.language,
     href: (p) => `#reader/${p.textId}${p.block ? '?at=' + encodeURIComponent(p.block) : ''}`,
     async get(p) {

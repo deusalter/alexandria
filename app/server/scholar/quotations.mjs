@@ -1,3 +1,4 @@
+import { wrote } from '../writers.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -8,6 +9,7 @@ import {
   safeResolve,
   slugify,
 } from '../fs-atomic.mjs';
+import { momentNumber } from '../given-ids.mjs';
 import { chapterFilesOf } from '../manuscripts/paths.mjs';
 
 const ARCHIVE_LOCKS = new Map();
@@ -84,6 +86,7 @@ async function moveFileToTrash(archiveDir, targetPath, category) {
   const dest = safeResolve(trashDir, `${stamp}-${suffix}-${path.basename(targetPath)}`);
   for (let attempt = 0; attempt < 6; attempt++) {
     try {
+      wrote(targetPath);
       await fs.rename(targetPath, dest);
       return path.relative(path.resolve(archiveDir), dest).replaceAll('\\', '/');
     } catch (err) {
@@ -282,6 +285,9 @@ export function parseSingleQuotationMarker(markerStr) {
   };
 }
 
+// A citation may name a chapter in quotation marks of its own: those are not the ones around the words.
+const unquoted = (text) => text.replace(/\[[^[\]]*@[^[\]]*\]/g, (x) => x.replace(/[“”«»"]/g, ' '));
+
 /**
  * Extract the last balanced quoted span (“...”, «...», or "...") from `segment`,
  * supporting nested inner curly quotes/guillemets, trailing citations, trailing prose, and line wraps.
@@ -440,7 +446,7 @@ export function parseQuotationMarkers(markdown) {
       placement = 'inline';
       const paraStart = Math.max(prevMarkerEnd, findParagraphStart(text, lineStart));
       const paraSegment = text.slice(paraStart, start);
-      extractedQuote = extractLastQuotedSpan(paraSegment);
+      extractedQuote = extractLastQuotedSpan(unquoted(paraSegment));
     } else {
       // Marker is alone on its own line: must immediately follow a blockquote or quoted paragraph (no blank line!)
       placement = 'after-block';
@@ -473,7 +479,7 @@ export function parseQuotationMarkers(markdown) {
           } else {
             const paraStart = Math.max(prevMarkerEnd, findParagraphStart(text, prevLineStart));
             const paraSegment = text.slice(paraStart, prevLineEnd);
-            extractedQuote = extractLastQuotedSpan(paraSegment);
+            extractedQuote = extractLastQuotedSpan(unquoted(paraSegment));
           }
         }
       }
@@ -531,7 +537,7 @@ async function nextQuotationId(archiveDir) {
     }
   }
 
-  let next = maxNum + 1;
+  let next = Math.max(maxNum + 1, Number(momentNumber())); // not the next one, which another computer would give too
   let candidate = `q-${String(next).padStart(3, '0')}`;
   while (seen.has(candidate.toLowerCase())) {
     next += 1;

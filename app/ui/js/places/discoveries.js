@@ -7,8 +7,8 @@
 import { A, AGENTS, agentName, api } from '../archive.js';
 import { inShort, modeNow, yes } from '../discoveries-yes.js';
 import { on } from '../bus.js';
-import { h } from '../dom.js';
-import { errandsLink } from '../errands.js';
+import { curly, h } from '../dom.js';
+import { errandsLink, proposedLink } from '../errands.js';
 import { hand } from '../hand.js';
 import { onKey } from '../keys.js';
 import { slashTo } from '../mind/find-key.js';
@@ -17,7 +17,7 @@ import { isNote, noteLine, noteTitle, readAgain } from '../mind/note-leaf.js';
 import { pile } from '../mind/pile.js';
 import { passageOf } from '../mind/things.js';
 import { arrow, closeMenu, openMenu } from '../menu.js';
-import { toast, unread } from '../pieces.js';
+import { announce, nothing, nowhere, toast, unread } from '../pieces.js';
 import { go, redraw, replace } from '../router.js';
 import { runs } from '../script.js';
 import { state } from '../state.js';
@@ -105,15 +105,19 @@ function load() {
     });
   return known.loading;
 }
+const may = x => x.allowAgents !== false;
+const notesIn = folder => api('GET', `/api/notes/tree?sync=0&includeAttachments=false&forAgents=1&folder=${encodeURIComponent(folder)}`);
+/** The folders with notes an agent may read; of one that is private, those in it that are not. */
+const openIn = async tree => (await Promise.all((tree.folders || []).filter(f => f.open).map(async f => (may(f) ? [f] : openIn(await notesIn(f.path)))))).flat();
 /** All your notes as one, and each folder of them: those an agent may read. True when they are others than before. */
 async function readFolders() {
-  const tree = await api('GET', '/api/notes/tree?sync=0&includeAttachments=false').catch(() => null);
-  if (!tree) return false;
-  const was = JSON.stringify([known.notes, known.folders]),
-    may = x => x.allowAgents !== false;
-  const open = (tree.folders || []).filter(f => f.notes && may(f));
-  known.notes = open.reduce((n, f) => n + f.notes, (tree.files || []).filter(may).length);
-  known.folders = open.map(f => ({ id: 'note-folder:' + f.path, title: f.name }));
+  const tree = await notesIn('').catch(() => null),
+    open = tree && (await openIn(tree).catch(() => null));
+  if (!open) return false;
+  const was = JSON.stringify([known.notes, known.folders]);
+  known.notes = (tree.folders || []).reduce((n, f) => n + f.open, (tree.files || []).filter(may).length);
+  // Two of one name say where they are.
+  known.folders = open.map(f => ({ id: 'note-folder:' + f.path, title: open.some(o => o !== f && o.name === f.name) ? f.path.split('/').join(' / ') : f.name }));
   if (known.notes && may(tree)) known.folders.unshift({ id: 'note-folder:.', title: 'Your notes' });
   return was !== JSON.stringify([known.notes, known.folders]);
 }
@@ -173,29 +177,55 @@ on('elsewhere', ({ changes }) => {
 
 const current = d => known.items?.find(x => x.id === d.id) || d;
 
+/** Why you contest them, as far as you have written it, until the archive has it. refused: it was sent, and not kept. */
+const whys = new Map(); // id → { words, refused }
+const newest = new Map(); // id → what you said to it last
+
 async function answer(d, verdict, reason) {
   d = current(d);
-  const was = { status: d.status, response: d.response };
+  const was = { status: d.status, response: d.response },
+    mine = {},
+    last = () => newest.get(d.id) === mine;
+  newest.set(d.id, mine);
   d.status = verdict;
   d.response = reason ? { text: reason } : verdict === 'new' ? null : d.response;
-  redraw();
+  // The button you pressed is gone: the keyboard goes to what stands in its place.
+  // One you have gone to since stays yours when this is drawn again.
+  const said = x => (x.getAttribute('aria-label') || x.textContent).trim();
+  let page = '';
+  const drawn = () => {
+    const shows = JSON.stringify([d.status, d.response?.text, d.answers]);
+    if (shows === page && document.querySelector('.thought')) return; // the lists are put in order anew
+    page = shows;
+    const at = document.querySelector('.page')?.contains(document.activeElement) && document.activeElement,
+      name = at && said(at);
+    redraw();
+    if (!at || !nowhere()) return;
+    const same = [...document.querySelectorAll('.page :is(a, button)')].find(x => x.localName === at.localName && said(x) === name);
+    (same || [...document.querySelectorAll('.thought .th-acts button')].find(x => x.checkVisibility()))?.focus({ preventScroll: true });
+  };
+  drawn();
+  announce(KINDS[verdict]);
   answered += 1;
   const req = api('POST', `/api/discoveries/${encodeURIComponent(d.id)}/verdict`, reason ? { verdict, reason } : { verdict });
   saving = saving.then(() => req).catch(() => {});
   try {
     const saved = await req;
+    if (last()) whys.delete(d.id);
     if (saved && saved.discovery) {
       Object.assign(d, saved.discovery);
       const cur = current(d);
       if (cur !== d) Object.assign(cur, saved.discovery);
     }
   } catch (e) {
+    if (reason) whys.set(d.id, { words: reason, refused: last() }); // they stand in the field again
+    if (!last()) return; // you have said something else to it since
     Object.assign(d, was);
     const cur = current(d);
     if (cur !== d) Object.assign(cur, was);
     toast('Could not save that. Try again.');
   }
-  if (here()) redraw();
+  if (here() && !writingHere()) drawn(); // you may be writing about another one by now
 }
 /** An agent answers what you said against its thought. Only when you ask it to. */
 let answering = null; // { id, agent, text, ctrl }
@@ -230,7 +260,7 @@ async function hear(d) {
               if (onThis()) {
                 const live = document.querySelector('.th-answer-live');
                 if (live) {
-                  live.textContent = run.text;
+                  live.textContent = curly(run.text);
                   const box = live.closest('.th-talk');
                   if (box) {
                     box.style.setProperty('--all', box.scrollHeight + 'px');
@@ -353,7 +383,7 @@ function show(main, r) {
     return;
   }
   if (known.absent) {
-    page.append(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('h1', null, 'No discoveries yet')));
+    page.append(nothing('No discoveries yet'));
     return;
   }
   // A few a day, for an agent you haven't said yes to: nothing is sent, and you are asked once.
@@ -391,7 +421,7 @@ const failed = () =>
   h(
     'div',
     { class: 'mind-empty', 'data-empty': 'true' },
-    h('p', null, 'Your discoveries could not be read.'),
+    h('p', { role: 'heading', 'aria-level': '1' }, 'Your discoveries could not be read.'),
     b('Try again', () => redraw(), 'main big'),
   );
 
@@ -455,6 +485,7 @@ function foot(kind, middle, offered = false) {
     h(
       'div',
       { class: 'fd-look' },
+      proposedLink(),
       errandsLink(),
       mode ? h('span', { class: 'fd-what', id: 'fd-what' }, 'New discoveries') : null,
       mode || null,
@@ -478,20 +509,29 @@ function one(page, d) {
   let acts;
   if (d.status === 'new') {
     const why = h('textarea', { class: 'mk-you', rows: 3, placeholder: 'Why not?', 'data-unsent': '' });
+    const kept = whys.get(d.id),
+      refused = Boolean(kept?.refused);
+    why.value = kept?.words || '';
+    why.addEventListener('input', () => whys.set(d.id, { words: why.value }));
     const contest = () => why.value.trim() && answer(d, 'contested', why.value.trim());
     why.addEventListener('keydown', e => {
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
         contest();
-      } else if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        swap(false);
       }
     });
     const slip = h(
       'div',
-      { class: 'th-slip', hidden: true },
+      {
+        class: 'th-slip',
+        hidden: !refused,
+        onkeydown: e => {
+          if (e.key !== 'Escape') return;
+          e.preventDefault();
+          e.stopPropagation();
+          swap(false);
+        },
+      },
       why,
       h(
         'div',
@@ -502,12 +542,13 @@ function one(page, d) {
     );
     const row = h(
       'div',
-      { class: 'th-acts' },
+      { class: 'th-acts', hidden: refused },
       b('Keep', () => answer(d, 'kept'), 'main'),
       b('Contest', () => swap(true)),
       b('Dismiss', () => answer(d, 'dismissed')),
     );
     const swap = on => {
+      if (!on && whys.has(d.id)) whys.set(d.id, { words: why.value });
       slip.hidden = !on;
       row.hidden = on;
       el.settle();
@@ -532,7 +573,7 @@ function one(page, d) {
               redraw();
             }),
           ]
-        : [h('span', { class: 'th-verdict', role: 'status' }, KINDS[d.status]), b('Undo', () => answer(d, 'new'))],
+        : [h('span', { class: 'th-verdict' }, KINDS[d.status]), b('Undo', () => answer(d, 'new'))],
       fresh.length ? b('Next', () => go('#discovery/' + fresh[0].id), 'main') : null,
     );
   }
@@ -545,14 +586,14 @@ function one(page, d) {
             h(
               'div',
               { class: 'th-answer mk-agent', 'data-agent': a.agent },
-              h('p', null, h('b', { class: 'mk-name' }, agentName(a.agent)), ' ', a.text),
+              h('p', null, h('b', { class: 'mk-name' }, agentName(a.agent)), ' ', curly(a.text)),
             ),
           ),
           answering?.id === d.id && answering.text
             ? h(
                 'div',
                 { class: 'th-answer mk-agent', 'data-agent': d.agent, 'aria-live': 'polite' },
-                h('p', null, h('b', { class: 'mk-name' }, agentName(d.agent)), ' ', h('span', { class: 'th-answer-live' }, answering.text)),
+                h('p', null, h('b', { class: 'mk-name' }, agentName(d.agent)), ' ', h('span', { class: 'th-answer-live' }, curly(answering.text))),
               )
             : null,
         ]
@@ -740,7 +781,7 @@ function index(page, kind) {
       { class: 'ix-row', href: '#discovery/' + d.id, 'data-id': d.id, style: { top: i * height + 'px', height: height + 'px' } },
       h('span', { class: 'ix-book l' }, about.get(d)[0]),
       words(d.nodes[0], 'l'),
-      h('span', { class: 'ix-title', 'data-agent': d.agent }, d.title),
+      h('span', { class: 'ix-title', 'data-agent': d.agent }, curly(d.title)),
       words(d.nodes[1], 'r'),
       h('span', { class: 'ix-book' }, about.get(d)[1]),
     );
@@ -805,7 +846,7 @@ function index(page, kind) {
       find.dispatchEvent(new Event('input'));
     }
   });
-  const ix = h('div', { class: 'ix' }, find, view);
+  const ix = h('div', { class: 'ix' }, h('h1', { class: 'sr-only' }, KINDS[kind]), find, view);
   page.append(ix, foot(kind));
   measure();
   if (was?.caret) {

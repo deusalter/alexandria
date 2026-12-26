@@ -5,6 +5,7 @@ import { beginPrograms, withConstants } from '../../programs.js';
 import { MARGIN, FACES } from './sphere.js';
 import { LAST_YEAR } from '../../years.js';
 import { wardrobe, dress } from '../../composed.js';
+import { ALWAYS, CAME, EVER } from '../../came.js';
 
 const VS_FULL = `#version 300 es
 void main(){ vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`;
@@ -25,12 +26,14 @@ layout(location=0) in vec2 aCorner;
 layout(location=1) in vec3 aDir;
 layout(location=2) in float aW;
 layout(location=3) in float aYear;
-uniform vec3 uN, uS, uT; uniform float uSigma, uYear, uRecent;
+layout(location=4) in float aCame;
+uniform vec3 uN, uS, uT; uniform float uSigma, uYear, uRecent, uAt;
 out vec2 vUV; flat out vec3 vDir; flat out float vW, vRec;
+${CAME}
 void main(){
   float f = clamp(uYear - aYear + 1.0, 0.0, 1.0);
-  vW = aW * f * f * (3.0 - 2.0 * f);
-  vRec = aYear >= uRecent ? 1.0 : 0.0;
+  vW = aW * f * f * (3.0 - 2.0 * f) * hasCome(aCame, uAt);
+  vRec = uAt < 1e8 ? 2.0 * isNew(aCame, uAt) : aYear >= uRecent ? 1.0 : 0.0;
   float dn = dot(aDir, uN);
   vec2 uv = vec2(dot(aDir, uS), dot(aDir, uT)) / max(dn, 1e-3);
   float h = uSigma * 3.0 * (1.0 + dot(uv, uv)) * 1.15 / max(dn, 0.3);
@@ -61,22 +64,24 @@ uniform highp sampler2DArray uL, uF, uC; uniform float uLayer; uniform vec2 uRes
 void main(){ vec2 tc = gl_FragCoord.xy / uRes; o = vec4(texture(uL, vec3(tc, uLayer)).r + texture(uF, vec3(tc, uLayer)).r, texture(uC, vec3(tc, uLayer)).r, 0.0, 1.0); }`;
 
 // cubic B-spline of one layer of a texture array, with derivatives (by texelFetch: no float filtering needed)
+// No arrays, here and in the land: a small graphics card keeps those outside its registers when a loop reads them.
 const BSPLINE = `
 uniform int uOne;   // always 1 (../../programs.js)
+vec4 only(int k){ return vec4(equal(ivec4(0, 1, 2, 3), ivec4(k))); }
 vec3 bspline(highp sampler2DArray T, vec2 tc, int layer){
-  ivec3 sz3 = textureSize(T, 0); ivec2 sz = sz3.xy;
+  ivec2 sz = textureSize(T, 0).xy;
   vec2 st = tc * vec2(sz) - 0.5; vec2 i = floor(st); vec2 t = st - i;
   vec2 t2 = t * t, t3 = t2 * t, s = 1.0 - t;
   vec2 w0 = s * s * s / 6.0, w1 = (3.0 * t3 - 6.0 * t2 + 4.0) / 6.0, w2 = (-3.0 * t3 + 3.0 * t2 + 3.0 * t + 1.0) / 6.0, w3 = t3 / 6.0;
   vec2 d0 = -s * s * 0.5, d1 = (3.0 * t2 - 4.0 * t) * 0.5, d2 = (-3.0 * t2 + 2.0 * t + 1.0) * 0.5, d3 = t2 * 0.5;
-  float W[4] = float[4](w0.x, w1.x, w2.x, w3.x); float D[4] = float[4](d0.x, d1.x, d2.x, d3.x);
-  float WY[4] = float[4](w0.y, w1.y, w2.y, w3.y); float DY[4] = float[4](d0.y, d1.y, d2.y, d3.y);
+  vec4 W = vec4(w0.x, w1.x, w2.x, w3.x), D = vec4(d0.x, d1.x, d2.x, d3.x), WY = vec4(w0.y, w1.y, w2.y, w3.y), DY = vec4(d0.y, d1.y, d2.y, d3.y);
+  ivec4 xx = clamp(int(i.x) + ivec4(-1, 0, 1, 2), 0, sz.x - 1);
   vec3 r = vec3(0.0);
   for (int y = 0; y < 4 * uOne; y++) {
     int yy = clamp(int(i.y) - 1 + y, 0, sz.y - 1);
-    float rv = 0.0, rd = 0.0;
-    for (int x = 0; x < 4 * uOne; x++) { int xx = clamp(int(i.x) - 1 + x, 0, sz.x - 1); float f = texelFetch(T, ivec3(xx, yy, layer), 0).r; rv += W[x] * f; rd += D[x] * f; }
-    r.x += WY[y] * rv; r.y += WY[y] * rd; r.z += DY[y] * rv;
+    vec4 f = vec4(texelFetch(T, ivec3(xx.x, yy, layer), 0).r, texelFetch(T, ivec3(xx.y, yy, layer), 0).r, texelFetch(T, ivec3(xx.z, yy, layer), 0).r, texelFetch(T, ivec3(xx.w, yy, layer), 0).r);
+    float rv = dot(W, f), wy = dot(WY, only(y));
+    r += vec3(wy * rv, wy * dot(D, f), dot(DY, only(y)) * rv);
   }
   return vec3(r.x, r.y * float(sz.x), r.z * float(sz.y)); // value, d/dtc
 }`;
@@ -122,7 +127,7 @@ precision highp float; out vec4 o;
 in vec3 vD; in float vZc;
 uniform highp sampler2DArray uH, uF;
 uniform highp sampler2D uSyT;
-uniform vec4 uMC[48]; uniform vec4 uMF[12]; uniform int uNC;
+uniform vec4 uMC[48]; uniform vec4 uMF[12]; uniform vec4 uMR[12]; uniform int uNC;   // uMR: how near a place has to be to a massif to have any of its ground (reachOf in sphere.js)
 uniform vec3 uStrata[16];
 uniform vec3 uE2;
 uniform vec2 uRes; uniform float uDpr, uSea, uHref, uZS, uShadeZ, uTime, uDecor, uI0, uDim, uHach, uLift, uSigF, uDist, uGrat, uNight, uPaper;
@@ -141,6 +146,8 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
 float h3(vec3 p){ p = fract(p * 0.3183099 + vec3(0.71, 0.113, 0.419)); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 float n3(vec3 x){ vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(mix(h3(i), h3(i + vec3(1,0,0)), f.x), mix(h3(i + vec3(0,1,0)), h3(i + vec3(1,1,0)), f.x), f.y), mix(mix(h3(i + vec3(0,0,1)), h3(i + vec3(1,0,1)), f.x), mix(h3(i + vec3(0,1,1)), h3(i + vec3(1,1,1)), f.x), f.y), f.z); }
+// the last of four heights that lies under this one, counted from 1 and on from how many come before; 0: none does
+int lastUnder(vec4 T, float e, int before){ return T.w < e ? before + 4 : T.z < e ? before + 3 : T.y < e ? before + 2 : T.x < e ? before + 1 : 0; }
 float cline(float v, float fw, float w){ float d = abs(fract(v + 0.5) - 0.5) / max(fw, 1e-6); return 1.0 - smoothstep(w - 0.6, w + 0.6, d); }
 void main(){
   vec3 d = normalize(vD);
@@ -181,20 +188,23 @@ void main(){
   day = mix(day, smoothstep(-0.04, 0.24, dot(d, uSun)) * 0.92, ecl);
 
   // the strata: each massif's year heights, blended by its share of the ground
-  float T[16]; for (int k = 0; k < 16; k++) T[k] = 0.0;
+  vec4 Ta = vec4(0.0), Tb = Ta, Tc = Ta, Td = Ta;   // sixteen of them
   float tw = 0.0, fold = 0.0;
   for (int c = 0; c < 48; c++) {
     if (c >= uNC) break;
-    float th = acos(clamp(dot(d, uMC[c].xyz), -1.0, 1.0)) / uMC[c].w;
+    float cd = dot(d, uMC[c].xyz); if (cd < uMR[c / 4][c % 4]) continue;   // most are far away, and to say how far takes long
+    float th = acos(clamp(cd, -1.0, 1.0)) / uMC[c].w;
     float w = exp(-2.0 * th * th); w *= w; if (w < 1e-6) continue;
     tw += w; fold += w * uMF[c / 4][c % 4];
-    for (int q = 0; q < 4; q++) { vec4 s = texelFetch(uSyT, ivec2(q, c), 0); T[q * 4] += w * s.x; T[q * 4 + 1] += w * s.y; T[q * 4 + 2] += w * s.z; T[q * 4 + 3] += w * s.w; }
+    Ta += w * texelFetch(uSyT, ivec2(0, c), 0); Tb += w * texelFetch(uSyT, ivec2(1, c), 0); Tc += w * texelFetch(uSyT, ivec2(2, c), 0); Td += w * texelFetch(uSyT, ivec2(3, c), 0);
   }
   float itw = 1.0 / max(tw, 1e-12); fold *= itw;
-  int k = 0; float dmin = 1e9;
-  for (int i = 0; i < 16; i++) { T[i] *= itw; if (T[i] < e) k = i + 1; dmin = min(dmin, abs(e - T[i])); }
+  Ta *= itw; Tb *= itw; Tc *= itw; Td *= itw;
+  int k = lastUnder(Td, e, 12); if (k == 0) k = lastUnder(Tc, e, 8); if (k == 0) k = lastUnder(Tb, e, 4); if (k == 0) k = lastUnder(Ta, e, 0);
   k = min(k, 15);
-  float below = k > 0 ? T[k - 1] : uSea, above = max(T[k], below + 1e-4);
+  vec4 near4 = min(min(abs(e - Ta), abs(e - Tb)), min(abs(e - Tc), abs(e - Td))); float dmin = min(min(near4.x, near4.y), min(near4.z, near4.w));
+  #define YEAR(j) dot((j) < 4 ? Ta : (j) < 8 ? Tb : (j) < 12 ? Tc : Td, only((j) & 3))
+  float below = k > 0 ? YEAR(k - 1) : uSea, above = max(YEAR(k), below + 1e-4);
   float fr = clamp((e - below) / (above - below), 0.0, 1.0);
 
 #ifdef MADE
@@ -225,13 +235,12 @@ void main(){
   }
 #endif
   // form lines: equal steps of e, finer as you come closer
-  float I[4] = float[4](uI0, uI0 * 0.5, uI0 * 0.25, uI0 * 0.125);
-  float lines = 0.0;
-  for (int Lv = 0; Lv < 4 * uOne; Lv++) {
-    float wL = uLevelW[Lv] * smoothstep(3.0, 7.0, I[Lv] / fwE);
+  float lines = 0.0, I = uI0;
+  for (int Lv = 0; Lv < 4 * uOne; Lv++, I *= 0.5) {
+    float wL = uLevelW[Lv] * smoothstep(3.0, 7.0, I / fwE);
     if (wL <= 0.001) continue;
-    float v = e / I[Lv]; float wid = Lv == 0 ? (mod(floor(v + 0.5), 4.0) < 0.5 ? 1.1 : 0.6) : 0.5;
-    lines = max(lines, cline(v, fwE / I[Lv], wid) * wL * (Lv == 0 ? 1.0 : 0.75));
+    float v = e / I; float wid = Lv == 0 ? (mod(floor(v + 0.5), 4.0) < 0.5 ? 1.1 : 0.6) : 0.5;
+    lines = max(lines, cline(v, fwE / I, wid) * wL * (Lv == 0 ? 1.0 : 0.75));
   }
   vec3 inkC = mix(vec3(0.16, 0.08, 0.07), vec3(0.22, 0.15, 0.10), prt);
   inkC = mix(inkC, vec3(0.08, 0.07, 0.08), cop);
@@ -644,7 +653,8 @@ layout(location=2) in vec4 aP;        // d0 (css px along the polyline), width p
 layout(location=3) in vec4 aCol;
 layout(location=4) in vec2 aZ;        // ndc depth at a and b
 uniform vec2 uRes; uniform float uDpr;
-out vec2 vLocal, vCss; out float vLen, vHW, vS0, vStyle, vParam; out vec4 vCol;
+uniform vec4 uMask[48]; uniform highp int uNMask;   // where the names stand (css px)
+out vec2 vLocal, vCss; out float vLen, vHW, vS0, vStyle, vParam; out vec4 vCol; flat out int vNamed;
 void main(){
   vec2 res = uRes / uDpr;
   vec2 a = aAB.xy, b = aAB.zw;
@@ -655,15 +665,18 @@ void main(){
   vec2 p = a + t * s + nn * aCorner.y * across;
   vLocal = vec2(s, aCorner.y * across); vCss = p; vLen = L; vHW = hw;
   vS0 = aP.x; vStyle = aP.z; vParam = aP.w; vCol = aCol;
+  // whether a name may break this piece: only then every point of it is asked how far the names are
+  vNamed = 0; float reach = ext + across + 3.5; vec2 lo = min(a, b) - reach, hi = max(a, b) + reach;
+  for (int i = 0; i < 48; i++) { if (i >= uNMask) break; if (all(lessThan(lo, uMask[i].zw)) && all(greaterThan(hi, uMask[i].xy))) { vNamed = 1; break; } }
   float z = mix(aZ.x, aZ.y, clamp(s / max(L, 1e-4), 0.0, 1.0));
   gl_Position = vec4(p / res * 2.0 - 1.0, z, 1.0); gl_Position.y = -gl_Position.y;
 }`;
 const FS_LINE = `#version 300 es
 precision highp float;
-in vec2 vLocal, vCss; in float vLen, vHW, vS0, vStyle, vParam; in vec4 vCol; out vec4 o;
+in vec2 vLocal, vCss; in float vLen, vHW, vS0, vStyle, vParam; in vec4 vCol; flat in int vNamed; out vec4 o;
 uniform float uTime;
 uniform vec4 uMask[48];
-uniform int uNMask;
+uniform highp int uNMask;
 uniform vec4 uVp;
 uniform float uPortBorder;
 float band(float x, float on, float period){ float m = mod(x, period); return 1.0 - smoothstep(on - 0.6, on + 0.6, m) ; }
@@ -711,7 +724,8 @@ void main(){
   }
   if (hollow > 0.5) { float rim = smoothstep(hw - 1.6, hw - 0.9, dCap); a *= max(rim, 0.0); }
   // engraved map knockout: break roads, expeditions, and relation threads cleanly around label letters so the ground beneath shows through
-  if (uNMask > 0) {
+  if (a <= 0.003) discard;
+  if (vNamed > 0) {
     float kMin = 1.0;
     for (int i = 0; i < 48; i++) {
       if (i >= uNMask) break;
@@ -886,6 +900,7 @@ export async function createRenderer() {
     const inst = new Float32Array(Math.max(1, N) * 5);
     for (let i = 0; i < N; i++) { inst[5 * i] = dirs[3 * i]; inst[5 * i + 1] = dirs[3 * i + 1]; inst[5 * i + 2] = dirs[3 * i + 2]; inst[5 * i + 3] = nw[i]; inst[5 * i + 4] = year[i]; }
     R.splatQ = quadVAO(SQ, () => { gl.bufferData(gl.ARRAY_BUFFER, inst, gl.STATIC_DRAW); attr(1, 3, 20, 0); attr(2, 1, 20, 12); attr(3, 1, 20, 16); });
+    R.came = gl.createBuffer(); gl.bindVertexArray(R.splatQ.vao); R.comes(new Float32Array(Math.max(1, N)).fill(ALWAYS)); attr(4, 1, 0, 0); gl.bindVertexArray(null);
     R.L = arr(RES.L, fmt2); R.F = arr(budget.resF, fmt2); R.C = arr(budget.resC, fmt1);
     R.readT = tex2(RES.READ, RES.READ, gl.RGBA32F, gl.RGBA, gl.FLOAT, gl.NEAREST); R.readF = fbo(R.readT);
     // the strata table: sixteen year heights per massif, four texels to a massif
@@ -924,11 +939,13 @@ export async function createRenderer() {
   };
 
   // splat the three scales onto the six faces, read back if asked, then add league and furlong into the chain layer
+  R.comes = (came) => { gl.bindBuffer(gl.ARRAY_BUFFER, R.came); gl.bufferData(gl.ARRAY_BUFFER, came, gl.STATIC_DRAW); };   // the day of each record (../../came.js)
+  R.at = EVER;
   R.splat = function (year, readBack) {
     const w = R.world;
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.blendEquation(gl.FUNC_ADD);
     gl.useProgram(P.splat.p); gl.bindVertexArray(R.splatQ.vao);
-    gl.uniform1f(P.splat.u.uYear, year); gl.uniform1f(P.splat.u.uRecent, LAST_YEAR - 1);
+    gl.uniform1f(P.splat.u.uYear, year); gl.uniform1f(P.splat.u.uRecent, LAST_YEAR - 1); gl.uniform1f(P.splat.u.uAt, R.at);
     [R.L, R.F, R.C].forEach((K, k) => {
       gl.uniform1f(P.splat.u.uSigma, w.sig[k]);
       for (let f = 0; f < 6; f++) {
@@ -977,21 +994,15 @@ export async function createRenderer() {
   function drawWorld(S, C, w, h, dpr) {
     const W0 = R.world;
     gl.viewport(0, 0, w, h);
-    gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST); gl.depthMask(true);
+    gl.disable(gl.BLEND); gl.depthMask(true);
     gl.clearColor(0.065, 0.07, 0.1, 1); gl.clearDepth(1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    const K = R.made ? R.made.space : P.space; gl.useProgram(K.p); gl.bindVertexArray(emptyVAO); if (R.made) madeUniforms(K, S);
-    gl.uniform2f(K.u.uRes, w, h); gl.uniform1f(K.u.uDpr, dpr); gl.uniform1f(K.u.uFpx, C.fpx); gl.uniform2f(K.u.uVc, S.vcx, S.vcy);
-    gl.uniform3fv(K.u.uF, C.F); gl.uniform3fv(K.u.uU, C.U); gl.uniform3fv(K.u.uR, C.R); gl.uniform3fv(K.u.uEyeW, C.Ew); gl.uniform3fv(K.u.uSun, S.sun); gl.uniform3fv(K.u.uT, C.T);
-    gl.uniform1f(K.u.uDecor, S.decor ? 1 : 0); gl.uniform1f(K.u.uZS, C.ZS); gl.uniform1f(K.u.uSea, W0.seaLevel);
-    gl.uniform1f(K.u.uMorph, S.morph); gl.uniform4fv(K.u.uMood, S.mood); gl.uniform4fv(K.u.uMood2, S.mood2);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
     gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); gl.frontFace(gl.CCW);
     const T = R.made ? R.made.land : programs.pick('land', !S.mood.some(Boolean) && !S.mood2.some(Boolean) && !S.hach); gl.useProgram(T.p); if (R.made) madeUniforms(T, S);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, R.C.t); gl.uniform1i(T.u.uH, 0);
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D_ARRAY, R.F.t); gl.uniform1i(T.u.uF, 1);
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, R.syT); gl.uniform1i(T.u.uSyT, 2);
-    gl.uniform4fv(T.u.uMC, S.mc); gl.uniform4fv(T.u.uMF, S.mf); gl.uniform1i(T.u.uNC, W0.C);
+    gl.uniform4fv(T.u.uMC, S.mc); gl.uniform4fv(T.u.uMR, S.mr); gl.uniform4fv(T.u.uMF, S.mf); gl.uniform1i(T.u.uNC, W0.C);
     gl.uniform3fv(T.u.uStrata, S.strataCols);
     gl.uniformMatrix4fv(T.u.uVP, false, C.VP); gl.uniform3fv(T.u.uO, C.O);
     gl.uniform3fv(T.u.uT, C.T); gl.uniform3fv(T.u.uE1, C.E1); gl.uniform3fv(T.u.uE2, C.E2); gl.uniform1f(T.u.uMorph, S.morph);
@@ -1012,6 +1023,13 @@ export async function createRenderer() {
     if (sub) { gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(2, 16); }
     const { globe } = R.meshes(); gl.uniform1i(T.u.uMode, 0); gl.bindVertexArray(globe.vao); gl.drawElements(gl.TRIANGLES, globe.n, gl.UNSIGNED_INT, 0);
     gl.disable(gl.POLYGON_OFFSET_FILL); gl.disable(gl.CULL_FACE);
+    // the space and the air last, as far away as there is: they are worked out only where no land stands before them
+    const K = R.made ? R.made.space : P.space; gl.useProgram(K.p); gl.bindVertexArray(emptyVAO); if (R.made) madeUniforms(K, S);
+    gl.uniform2f(K.u.uRes, w, h); gl.uniform1f(K.u.uDpr, dpr); gl.uniform1f(K.u.uFpx, C.fpx); gl.uniform2f(K.u.uVc, S.vcx, S.vcy);
+    gl.uniform3fv(K.u.uF, C.F); gl.uniform3fv(K.u.uU, C.U); gl.uniform3fv(K.u.uR, C.R); gl.uniform3fv(K.u.uEyeW, C.Ew); gl.uniform3fv(K.u.uSun, S.sun); gl.uniform3fv(K.u.uT, C.T);
+    gl.uniform1f(K.u.uDecor, S.decor ? 1 : 0); gl.uniform1f(K.u.uZS, C.ZS); gl.uniform1f(K.u.uSea, W0.seaLevel);
+    gl.uniform1f(K.u.uMorph, S.morph); gl.uniform4fv(K.u.uMood, S.mood); gl.uniform4fv(K.u.uMood2, S.mood2);
+    gl.depthMask(false); gl.depthRange(1, 1); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.depthRange(0, 1);
   }
 
   R.draw = function (S, C) {
@@ -1064,7 +1082,7 @@ export async function createRenderer() {
       return pr;
     }
     let foldSum = 0; for (let i = 0; i < 48; i++) foldSum += S.mf[i];
-    const key = `${R.made ? R.made.n : 0}|${C.T[0].toFixed(3)},${C.T[1].toFixed(3)},${C.T[2].toFixed(3)}|${C.N[0].toFixed(2)},${C.N[1].toFixed(2)}|${C.D.toFixed(4)}|${S.morph.toFixed(2)}|${S.exag.toFixed(2)}|${S.yearShown.toFixed(2)}|${S.sun[0].toFixed(2)},${S.sun[1].toFixed(2)},${S.sun[2].toFixed(2)}|${S.decor ? 1 : 0}|${S.dim.toFixed(2)}|${foldSum.toFixed(1)}|${S.mood[0].toFixed(2)},${S.mood[1].toFixed(2)},${S.mood[2].toFixed(2)},${S.mood[3].toFixed(2)}|${S.mood2[0].toFixed(2)},${S.mood2[1].toFixed(2)},${S.mood2[2].toFixed(2)}`;
+    const key = `${R.made ? R.made.n + ':' + Math.floor((S.decoTime || 0) / 2) : 0}|${C.T[0].toFixed(3)},${C.T[1].toFixed(3)},${C.T[2].toFixed(3)}|${C.N[0].toFixed(2)},${C.N[1].toFixed(2)}|${C.D.toFixed(4)}|${S.morph.toFixed(2)}|${S.exag.toFixed(2)}|${S.yearShown.toFixed(2)},${R.at.toFixed(3)}|${S.sun[0].toFixed(2)},${S.sun[1].toFixed(2)},${S.sun[2].toFixed(2)}|${S.decor ? 1 : 0}|${S.dim.toFixed(2)}|${foldSum.toFixed(1)}|${S.mood[0].toFixed(2)},${S.mood[1].toFixed(2)},${S.mood[2].toFixed(2)},${S.mood[3].toFixed(2)}|${S.mood2[0].toFixed(2)},${S.mood2[1].toFixed(2)},${S.mood2[2].toFixed(2)}`;
     if (pr.ready && pr.key === key) return pr;
     pr.pendKey = key;
     gl.bindFramebuffer(gl.FRAMEBUFFER, pr.f);

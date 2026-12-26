@@ -4,6 +4,7 @@ import { A, agentName, chapterOf, isChapter, provLabel } from '../archive.js';
 import { h } from '../dom.js';
 import { announce } from '../pieces.js';
 import { go, hrefFor, openTarget } from '../router.js';
+import { capitals } from '../script.js';
 import { join, readFor } from './join.js';
 
 const THING = {
@@ -148,7 +149,7 @@ export function graphCard(stage, tell, opts = {}) {
       'button',
       { type: 'button', class: 'gc-end', 'data-id': n.id, style: { '--cloth': cloth(n.id) || 'transparent' }, onclick: () => visitNode(n.id, { record: false, key: true }) },
       h('span', { class: 'gc-kind' }, above(n)),
-      h('span', { class: 'gc-name' }, split(n)[1]),
+      h('span', { class: 'gc-name', ...capitals(split(n)[1]) }, split(n)[1]),
     );
 
   /* What it is tied to: other books first, then what stands inside it, in its own order. The word for
@@ -289,7 +290,7 @@ export function graphCard(stage, tell, opts = {}) {
     node(n) {
       from = n.id;
       cur = { type: 'node', id: n.id, node: n };
-      const head = h('header', { class: 'gc-head' }, h('span', { class: 'gc-kind' }, above(n)), h('h2', null, split(n)[1]), open(n.id));
+      const head = h('header', { class: 'gc-head' }, h('span', { class: 'gc-kind' }, above(n)), h('h2', capitals(split(n)[1]), split(n)[1]), open(n.id));
       card.style.setProperty('--cloth', cloth(n.id) || 'transparent');
       const tied = n.tied || (n.ties || []).length;
       show([head, tiesOf(n)], '.main', [split(n)[1], above(n), tied ? `${tied} ${tied === 1 ? 'tie' : 'ties'}` : 'no ties'].join(', '));
@@ -399,7 +400,8 @@ export function graphFind(foot, tell) {
     focus: () => box.focus(),
     found(m) {
       if (m.text !== q || !q) return;
-      const had = rows.length || list.hidden;
+      const had = rows.length || list.hidden,
+        at = rows[[...list.querySelectorAll('button')].indexOf(document.activeElement)]; // the keyboard is on it already
       rows = m.nodes;
       const shown = rows.slice(0, 9);
       if (had && !shown.length) announce('Nothing by that name');
@@ -420,6 +422,7 @@ export function graphFind(foot, tell) {
           : [h('li', { class: 'gc-kind' }, 'Nothing by that name')]),
       );
       list.hidden = false;
+      if (at) (list.querySelectorAll('button')[shown.findIndex(n => n.id === at.id)] || box).focus();
     },
     /** Puts the drawing back as it was. True if there was anything to put back. */
     close() {

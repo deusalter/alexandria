@@ -25,6 +25,7 @@ import {
   buildPrivacyChecker,
   CONTEST_ANSWER_AGENT_IDS,
   JUDGE_AGENT_IDS,
+  WHILE_WRITING_AGENT_IDS,
   normalizeAgentId,
 } from '../connections/judge.mjs';
 import { getConversationRunner } from '../agents/cli.mjs';
@@ -55,6 +56,7 @@ import {
   findWhileWriting,
   forgetWhileWritingTrouble,
   whileWritingTrouble,
+  whoIsAsked,
 } from '../connections/while-writing.mjs';
 import { lookForOne } from '../connections/finding.mjs';
 import { nearYours } from '../connections/near.mjs';
@@ -92,7 +94,11 @@ async function readOptionalJsonBody(req, readRawBody, httpError) {
 
 async function buildSettingsPayload(archiveDir) {
   const payload = await discoverySettingsPayload(archiveDir);
-  payload.whileWriting = { ...payload.whileWriting, trouble: whileWritingTrouble(archiveDir) };
+  const may = payload.whileWriting;
+  const agent = await whoIsAsked(may, testRunner) || may.agent || WHILE_WRITING_AGENT_IDS[0];
+  // A yes is given to one agent: with that one gone, nobody has answered for the next.
+  const allowed = may.allowed && may.agent !== agent ? null : may.allowed;
+  payload.whileWriting = { ...may, allowed, agent, trouble: whileWritingTrouble(archiveDir) };
   return payload;
 }
 
@@ -165,7 +171,10 @@ export const routes = [
     path: '/api/discoveries/settings',
     async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
       const body = await readJsonBody(req);
-      const updated = await updateDiscoverySettings(archiveDir, body);
+      const writingAgent = body?.whileWriting?.allowed === true
+        ? await whoIsAsked((await getDiscoverySettings(archiveDir)).whileWriting, testRunner)
+        : null;
+      const updated = await updateDiscoverySettings(archiveDir, body, { writingAgent });
       if (updated.mode === 'off') {
         abortActiveLooks(archiveDir, 'Discoveries were turned off.');
       } else if ('agent' in body && updated.asks) {

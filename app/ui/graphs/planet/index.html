@@ -6,6 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/ui/fonts/fonts.css">
+<link rel="stylesheet" href="../key.css">
 <style>
 [hidden] { display: none !important; }
 :root {
@@ -133,27 +134,13 @@ body.ambient #tip { display: none; }
 svg.ls, svg.ms { flex: none; vertical-align: middle; }
 
 /* ---- legend: a leaf laid over the left of the sheet */
-#legend { position: fixed; left: var(--ml); top: var(--mt); bottom: var(--mb); width: min(440px, calc(100vw - 24px)); box-sizing: border-box; overflow: auto; padding: 18px 22px 14px; background: var(--paper2); border-right: 1px solid rgba(30,20,14,.85); box-shadow: 4px 0 0 var(--paper2), 4.6px 0 0 rgba(30,20,14,.55), 14px 0 24px rgba(20,12,10,.18);
-  opacity: 0; transform: translateX(-12px); transition: opacity .3s, transform .3s; pointer-events: none; font-size: 13.5px; line-height: 1.42; color: var(--ink2); scrollbar-width: thin; z-index: 7; }
+#legend { position: fixed; left: var(--ml); top: var(--mt); max-height: calc(100vh - var(--mt) - var(--mb)); overflow: auto; padding: 18px 26px 18px 14px; background: var(--paper2); border-right: 1px solid rgba(30,20,14,.85); box-shadow: 4px 0 0 var(--paper2), 4.6px 0 0 rgba(30,20,14,.55), 14px 0 24px rgba(20,12,10,.18);
+  opacity: 0; transform: translateX(-12px); transition: opacity .3s, transform .3s; pointer-events: none; color: var(--ink2); scrollbar-width: thin; z-index: 7; }
 #legend.on { opacity: 1; transform: none; pointer-events: auto; }
-#legend h3 { font-family: var(--caps); font-weight: 700; letter-spacing: .14em; text-transform: uppercase; font-size: 14px; margin: 0 0 6px; color: var(--ink); }
-#legend h4 { font-weight: 500; font-style: italic; font-size: 14px; margin: 10px 0 3px; color: var(--ink); }
-#legend p { margin: 0 0 6px; } #legend .small { font-size: 13px; color: var(--umber); }
-#legend .stats { font-size: 13px; color: var(--umber); font-variant-numeric: lining-nums; margin-bottom: 8px; }
-#legend .honesty { font-style: italic; color: var(--ink); border-left: 2px solid rgba(30,20,14,.35); padding-left: 10px; margin: 6px 0 10px; }
-#legend .honesty b { font-style: normal; font-family: var(--caps); font-weight: 700; }
-#legend .keygrid { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; font-size: 13px; margin: 4px 0 8px; }
-#legend .keygrid dt { font-family: var(--caps); font-weight: 700; color: var(--ink); letter-spacing: .06em; }
-#legend .keygrid dd { margin: 0; color: var(--ink2); }
-#legend .row { display: flex; align-items: center; gap: 8px; margin: 2px 0; }
-#legend .kinds { display: grid; grid-template-columns: 1fr 1fr; column-gap: 8px; }
-#legend .kinds .row span, #legend .hands .row span { font-style: italic; }
-#legend .marks { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 2px 8px; font-size: 13px; }
-#legend .marks span { display: flex; align-items: center; gap: 5px; }
-#legend .tri { font-style: normal; }
-#legend .strata { display: flex; height: 16px; margin: 4px 0 2px; border: .6px solid rgba(30,20,14,.7); }
-#legend .strata i { flex: 1; }
-#legend .sy { display: flex; justify-content: space-between; font-size: 13px; color: var(--umber); font-variant-numeric: lining-nums; }
+[data-light=night] #legend { --paper2: #171a26; --ink: #f4eedc; --ink2: #ddd3bd; border-right-color: rgba(244,238,220,.45); box-shadow: 4px 0 0 var(--paper2), 4.6px 0 0 rgba(244,238,220,.26), 14px 0 24px rgba(0,0,0,.3); scrollbar-color: rgba(244,238,220,.4) transparent; }
+[data-light=night] #legend .ms path[stroke-width] { stroke: #f4eedc; } /* those that are lines only */
+#legend h2 { font: 700 15px var(--caps); letter-spacing: .14em; text-transform: uppercase; color: var(--ink); }
+#legend .strata { display: flex; width: 54px; height: 14px; outline: .6px solid rgba(30,20,14,.7); } #legend .strata i { flex: 1; }
 
 /* ---- search */
 #search { position: fixed; left: 50%; top: 18%; width: min(480px, calc(100vw - 32px)); transform: translateX(-50%); padding: 14px 18px 12px; background: var(--paper2); border: .8px solid rgba(30,20,14,.8); box-shadow: 0 0 0 4px var(--paper2), 0 0 0 4.6px rgba(30,20,14,.5); z-index: 8; }
@@ -294,7 +281,6 @@ button:hover { background: #e6dcc4; }
 #proposal .btns { display: flex; align-items: center; gap: 8px; }
 #proposal .n { font-size: 12.5px; color: var(--faint); font-style: italic; margin-left: auto; }
 body.ambient #proposal.on { pointer-events: auto; }
-#legend p.changed { border-left: 3px solid var(--ac); padding-left: 8px; }
 
 /* ======== embed mode (?embed=1): edge-to-edge drawing, no title block or paper frame ======== */
 body.embed { background: #10121a; }
@@ -336,6 +322,11 @@ body.hosted #vscale,
 body.hosted #loading,
 body.hosted #cartouche { display: none !important; }
 body.hosted #labels { clip-path: none; }
+body:not(.hosted) #legend .shut { display: none; }
+#legend .shut { position: sticky; top: 0; float: right; margin: -6px -10px 0 0; padding: 0 6px; border: 0; background: none; color: inherit; font-size: 20px; line-height: 1.2; cursor: pointer; }
+#legend .shut:hover { color: var(--road); } [data-light=night] #legend .shut:hover { color: #fff; }
+#legend:focus { outline: none; }
+body.hosted #legend { max-height: calc(100vh - var(--mt) - max(var(--mb), var(--foot, 0px))); }
 @media (prefers-reduced-motion: reduce) { #proposal, #errata, #legend, #commission, #book, .lb { transition-duration: .01s !important; } }
 </style>
 </head>

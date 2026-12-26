@@ -2,16 +2,18 @@
 // the project, and the words, notes and summaries of its pieces. Its pictures, papers and older states stay where they are.
 const LIST = /\.scrivx$/i, PIECE = /^Files\/(?:Data\/[^/]+\/(?:content\.(?:rtf|txt|comments)|synopsis\.txt)|Docs\/[^/]+\.(?:rtf|txt|comments))$/i;
 const clean = (path) => path.replace(/^\/+/, ''), nameOf = (path) => path.split('/').pop(), isList = (path) => LIST.test(path) && !nameOf(path).startsWith('._');
+/** Older states and pictures of the project, which have lists and pieces of their own. */
+const ASIDE = /^(?:Snapshots|QuickLook)$/i;
 export const isProjectFile = (name) => LIST.test(name);
 
 /** Everything in a folder that was dropped: [{ path, file() }] */
 export async function inFolder(entry) {
   const out = [];
-  const walk = async (dir, path) => { const reader = dir.createReader(); for (let some; (some = await new Promise((ok, no) => reader.readEntries(ok, no))).length;) for (const x of some) { const at = path + '/' + x.name; if (x.isFile) out.push({ path: at, file: () => new Promise((ok, no) => x.file(ok, no)) }); else if (!/^(Snapshots|QuickLook)$/i.test(x.name)) await walk(x, at); } };
+  const walk = async (dir, path) => { const reader = dir.createReader(); for (let some; (some = await new Promise((ok, no) => reader.readEntries(ok, no))).length;) for (const x of some) { const at = path + '/' + x.name; if (x.isFile) out.push({ path: at, file: () => new Promise((ok, no) => x.file(ok, no)) }); else if (!ASIDE.test(x.name)) await walk(x, at); } };
   await walk(entry, entry.name); return out;
 }
 /** The same of a folder that was chosen. */
-export const chosen = (files) => [...files].map((f) => ({ path: f.webkitRelativePath || f.name, file: () => f }));
+export const chosen = (files) => [...files].map((f) => ({ path: f.webkitRelativePath || f.name, file: () => f })).filter((x) => !x.path.split('/').slice(1, -1).some((folder) => ASIDE.test(folder)));
 
 /** all: [{ path, file() }] of one folder -> the project in it as a file, zipped, under its own name. */
 export async function projectIn(all) {

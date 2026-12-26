@@ -17,6 +17,7 @@ import {
   safeResolve,
 } from '../fs-atomic.mjs';
 import { parseConflictFilename } from '../sync/names.mjs';
+import { openingOf } from './opening.mjs';
 
 export const TEMPLATE_KINDS = Object.freeze(['note', 'day', 'book', 'chapter']);
 const KIND_SET = new Set(TEMPLATE_KINDS);
@@ -104,7 +105,7 @@ export function asTemplateText(content) {
 const writeQueues = new Map();
 
 /** One template write at a time per archive, so a check and the write after it cannot interleave. */
-function withTemplateLock(archiveDir, fn) {
+export function withTemplateLock(archiveDir, fn) {
   const key = path.resolve(archiveDir);
   const run = (writeQueues.get(key) || Promise.resolve()).then(fn);
   writeQueues.set(key, run.catch(() => {}));
@@ -158,6 +159,15 @@ function sanitizeTemplateFileName(name) {
   const some = Array.from(clean).slice(0, 100);
   while (Buffer.byteLength(some.join('')) > 180) some.pop();
   return some.join('').replace(/[. ]+$/, '');
+}
+
+/** A name for the file of a template, from one that was given elsewhere. */
+export function templateFileName(name) {
+  try {
+    return sanitizeTemplateFileName(name);
+  } catch {
+    return 'Template';
+  }
 }
 
 function normalizeKind(kind, fallback = 'note') {
@@ -266,6 +276,13 @@ function formatDatePattern(pattern, parts) {
   return pattern.replace(/\[([^\]]*)\]|YYYY|YY|MMMM|MMM|MM|M|DD|Do|D|dddd|ddd|HH|mm/g, (tok, said) => said ?? tokens[tok] ?? tok);
 }
 
+/** `{{time:h:mm A}}`, written as in Obsidian. */
+function formatTimePattern(pattern, parts, seconds) {
+  const h = parts.hours % 12 || 12, noon = parts.hours < 12 ? 'AM' : 'PM';
+  const tokens = { HH: pad2(parts.hours), H: String(parts.hours), hh: pad2(h), h: String(h), mm: pad2(parts.minutes), m: String(parts.minutes), ss: pad2(seconds), s: String(seconds), A: noon, a: noon.toLowerCase() };
+  return pattern.replace(/\[([^\]]*)\]|HH|H|hh|h|mm|m|ss|s|A|a/g, (tok, said) => said ?? tokens[tok]);
+}
+
 /**
  * Strips the template-only front matter lines (`for` on flat files, `default: true`) while keeping all other user
  * front-matter properties intact, then performs single-pass token substitution and locates optional `{{cursor}}`.
@@ -310,6 +327,10 @@ export function renderTemplateText(rawContent, vars = {}, { now = new Date(), st
     if (low.startsWith('date:')) {
       const fmt = rawKey.slice(5).trim();
       out += fmt ? formatDatePattern(fmt, parts) : parts.iso;
+      continue;
+    }
+    if (low.startsWith('time:')) {
+      out += formatTimePattern(rawKey.slice(5).trim(), parts, now.getSeconds()) || map.time;
       continue;
     }
     if (Object.prototype.hasOwnProperty.call(map, low)) {
@@ -618,28 +639,40 @@ export async function listTrashedTemplates(archiveDir) {
   for (const file of await fs.readdir(dir).catch(err => (err.code === 'ENOENT' ? [] : Promise.reject(err)))) {
     const m = TRASHED_RE.exec(file);
     if (!m) continue;
-    items.push({ id: file, name: m[3].replace(/\.md$/i, ''), kind: (m[2] || 'note').toLowerCase(), trashedAt: Number(m[1]) });
+    items.push({ id: file, name: m[3].replace(/\.md$/i, ''), kind: (m[2] || 'note').toLowerCase(), trashedAt: Number(m[1]), opening: (await openingOf(path.join(dir, file), archiveDir)).opening });
   }
   return { items: items.sort((a, b) => b.trashedAt - a.trashedAt) };
 }
 
-/** Puts a trashed template back where it was. Never over another of the same name. */
+/** Puts a trashed template back where it was. When another has its name now, it stands beside that one ("Walk 2"). */
 export async function restoreTemplate(archiveDir, id) {
   return withTemplateLock(archiveDir, async () => {
     const file = String(id || '').replace(/^trash\/templates\//, '');
     const m = TRASHED_RE.exec(file);
     if (!m) throw httpError(400, 'Invalid trash id.');
-    const relPath = normalizeRelTemplatePath(m[2] ? `${m[2]}/${m[3]}` : m[3]);
-    const from = safeResolve(archiveDir, 'trash', 'templates', file);
-    const to = safeResolve(templatesRoot(archiveDir), relPath);
-    if (!(await fs.stat(from).then(() => true, () => false))) throw httpError(404, 'Template not found.');
-    if (await fs.stat(to).then(() => true, () => false)) throw httpError(409, 'A template with that name already exists.');
+    let relPath = normalizeRelTemplatePath(m[2] ? `${m[2]}/${m[3]}` : m[3]);
+    const from = safeResolve(archiveDir, 'trash', 'templates', file), isThere = p => fs.stat(p).then(() => true, () => false);
+    let to = safeResolve(templatesRoot(archiveDir), relPath);
+    if (!(await isThere(from))) throw httpError(404, 'Template not found.');
+    const taken = await isThere(to);
+    if (taken) {
+      const name = m[3].replace(/\.md$/i, ''), flat = !relPath.includes('/');
+      const [a, b] = [await fs.readFile(from), await fs.readFile(to)], words = x => setDefaultFrontMatter(x.toString('utf8'), false, { flat });
+      if (a.equals(b) || (isUtf8(a) && isUtf8(b) && words(a) === words(b))) throw httpError(409, `“${name}” is there already, word for word.`);
+      for (let n = 2; await isThere(to); n++) {
+        relPath = normalizeRelTemplatePath(`${m[2] ? m[2] + '/' : ''}${name} ${n}.md`);
+        to = safeResolve(templatesRoot(archiveDir), relPath);
+      }
+    }
     await ensureDir(path.dirname(to));
     await renameWithRetry(from, to);
     const back = await getTemplate(archiveDir, relPath);
-    // Another was chosen meanwhile: it stays the one.
-    if (back.isDefault) await clearOtherDefaults(archiveDir, back.kind, relPath);
-    return back;
+    if (!back.isDefault) return back;
+    // The one that took its name took "start every … with this" with it, and keeps it.
+    const other = taken && (await listTemplates(archiveDir, { kind: back.kind })).templates.some(t => t.isDefault && t.path !== relPath);
+    if (!other) await clearOtherDefaults(archiveDir, back.kind, relPath);
+    else if (isUtf8(await fs.readFile(to))) await atomicWriteFile(to, setDefaultFrontMatter(back.content, false, { flat: !relPath.includes('/') }), 'utf8');
+    return other ? getTemplate(archiveDir, relPath) : back;
   });
 }
 

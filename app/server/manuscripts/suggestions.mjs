@@ -21,7 +21,7 @@ async function read(archiveDir, id) {
   return { list: [], broken: true };
 }
 const exists = async (archiveDir, id) => { assertManuscriptId(id); try { await fs.access(manuscriptMetaPath(archiveDir, id)); } catch { throw fail(404, `Manuscript "${id}" not found.`); } };
-export async function listSuggestions(archiveDir, id) { await exists(archiveDir, id); return (await read(archiveDir, id)).list.filter((s) => s.state === 'open'); }
+export async function listSuggestions(archiveDir, id, { all = false } = {}) { await exists(archiveDir, id); return (await read(archiveDir, id)).list.filter((s) => all || s.state === 'open'); }
 function change(archiveDir, id, fn) {
   return withManuscriptLock(archiveDir, id, async () => {
     const { list, broken } = await read(archiveDir, id), out = fn(list);
@@ -29,19 +29,28 @@ function change(archiveDir, id, fn) {
     await atomicWriteJson(filePath(archiveDir, id), list); return out;
   });
 }
+const nextNo = (list) => 1 + list.reduce((m, o) => Math.max(m, Number(/^s-(\d+)$/.exec(o.id)?.[1]) || 0), 0), idOf = (n) => 's-' + String(n).padStart(4, '0');
+/** Changes that wait beside your words, from work you asked for (`from`). -> their ids */
+export async function addSuggestions(archiveDir, id, items) {
+  await exists(archiveDir, id); const date = new Date().toISOString(); return change(archiveDir, id, (list) => items.map((s) => { const it = { id: idOf(nextNo(list)), date, kind: '', ...s, state: 'open' }; list.push(it); return it.id; }));
+}
 // states: { "<id>": "taken" | "left" | "open" }
 export async function settleSuggestions(archiveDir, id, states) {
   await exists(archiveDir, id); if (!states || typeof states !== 'object' || Array.isArray(states) || !Object.values(states).every((s) => STATES.has(s))) throw fail(400, 'states must say "taken", "left" or "open" for each suggestion.');
   return change(archiveDir, id, (list) => { const now = new Date().toISOString(); let settled = 0; for (const s of list) if (Object.hasOwn(states, s.id)) { s.state = states[s.id]; if (s.state === 'open') delete s.settled; else s.settled = now; settled++; } return { settled }; });
 }
+/** What stands beside these now, when words near them have changed: Map(id -> { before, after, at }). */
+export async function placeSuggestions(archiveDir, id, by) { if (by.size) await change(archiveDir, id, (list) => { for (const s of list) if (by.has(s.id)) Object.assign(s, by.get(s.id)); }); }
 
 // ---- what is sent ----
 const plain = (t) => t.replace(/\r\n?/g, '\n');
 // Whose words are not the writer's own, or are signs with a meaning: no change may touch these.
-function guarded(text) {
+// Words in quotation marks, whichever, right before their source; a stop may stand between the two.
+const QUOTED = /(?:“[^”\n]*”|„[^“”\n]*[“”]|«[^»\n]*»|»[^«\n]*«|"[^"\n]*")[*_]{0,3}[.,;:!?…]{0,3}(?=\s*(?:\[[^[\]\n]*@|<!--\s*ax-quote))/g;
+export function guarded(text) {
   const out = []; const add = (re, from = () => 0) => { for (const m of text.matchAll(re)) out.push([m.index + from(m), m.index + m[0].length]); };
   out.push(...hiddenIn(text));   // a picture stays; its caption is words
-  add(HELD); add(/^[ \t]*>.*$/gm); add(/\[\^[^\]\s]+\]|\[[^[\]\n]*@[^[\]\n]*\]/g); add(/“[^”\n]*”(?=\s*(?:\[[^[\]\n]*@|<!--\s*ax-quote))/g); add(/[\uE000-\uE0FF]/g); return out;
+  add(HELD); add(/^[ \t]*>.*$/gm); add(/\[\^[^\]\s]+\]|\[[^[\]\n]*@[^[\]\n]*\]/g); add(QUOTED); add(/[\uE000-\uE0FF]/g); return out;
 }
 // Pieces of whole paragraphs, each short enough to be answered soon: [[from, to]].
 export function piecesOf(text, from = 0, to = text.length) {
@@ -71,8 +80,8 @@ export function objectsIn(take) {
     }
   };
 }
-const flat = (s) => s.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, '-').replace(/\u00A0/g, ' ');   // sign for sign, so that places stay
-const curled = (s) => s.replace(/(^|[\s([{—–“‘])"/g, '$1“').replace(/"/g, '”').replace(/(^|[\s([{—–“])'/g, '$1‘').replace(/'/g, '’');
+export const flat = (s) => s.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, '-').replace(/\u00A0/g, ' ');   // sign for sign, so that places stay
+export const curled = (s) => s.replace(/(^|[\s([{—–“‘])"/g, '$1“').replace(/"/g, '”').replace(/(^|[\s([{—–“])'/g, '$1‘').replace(/'/g, '’');
 const tidy = (s, most) => (typeof s === 'string' ? s.replace(/\s+/g, ' ').trim().slice(0, most) : '');
 // One proposal as it will be kept, or null: its words have to stand in the text once, exactly, and the change must keep to them.
 export function proposal(raw, text, from, to) {
@@ -85,7 +94,9 @@ export function proposal(raw, text, from, to) {
   if (list.some((r) => /\[\^|\[[^\]]*@/.test(r.insert))) return null;                 // no source and no footnote is made up
   // Only as much as changes is kept, so that two changes in a sentence do not stand in each other's way.
   let x = list[0].from, y = list.at(-1).to; const wide = (n) => /[\p{L}\p{N}]/u.test(mine[n] || '');
-  if (x === y) { while (x > 0 && !wide(x - 1)) x--; while (x > 0 && wide(x - 1)) x--; if (x === y) { while (y < mine.length && !wide(y)) y++; while (y < mine.length && wide(y)) y++; } }
+  // Something new holds on to the word before it, or to the whole of a footnote's number or a source, never to a part of one.
+  const whole = () => held.find(([p, q]) => p < a + x && a + x <= q);
+  if (x === y) { while (x > 0 && !wide(x - 1) && !whole()) x--; if (whole()) x = Math.max(0, whole()[0] - a); else while (x > 0 && wide(x - 1)) x--; if (x === y) { while (y < mine.length && !wide(y)) y++; while (y < mine.length && wide(y)) y++; } }
   const cut = list.map((r) => ({ ...r, from: r.from - x, to: r.to - x })), kept = anchor(text, a + x, a + y); if (!kept.words) return null;
   return { kind: tidy(raw.kind, 24).toLowerCase(), why: tidy(raw.why, 140), ...kept, instead: reworded(kept.words, cut) };
 }
@@ -114,7 +125,7 @@ export async function askForSuggestions(archiveDir, id, { agent: rawAgent, ask, 
       const others = mine.get(j.c.n) || [], a = p.at, b = p.at + p.words.length; if (others.some(([x, y]) => a < y && b > x)) { dropped++; return; } others.push([a, b]); mine.set(j.c.n, others);
       const { s, gone } = await change(archiveDir, id, (list) => {
         const gone = list.filter((o) => { if (o.state !== 'open' || o.chapter !== j.c.n) return false; const i = locate(j.text, o); return i >= 0 && i < b && i + o.words.length > a; }); for (const o of gone) { o.state = 'replaced'; o.settled = at; }
-        const n = 1 + list.reduce((m, o) => Math.max(m, Number(/^s-(\d+)$/.exec(o.id)?.[1]) || 0), 0), s = { id: 's-' + String(n).padStart(4, '0'), agent, date: at, asked: ask, chapter: j.c.n, kind: p.kind, before: p.before, words: p.words, after: p.after, instead: p.instead, why: p.why, at: p.at, state: 'open' }; list.push(s); return { s, gone: gone.map((o) => o.id) };
+        const s = { id: idOf(nextNo(list)), agent, date: at, asked: ask, chapter: j.c.n, kind: p.kind, before: p.before, words: p.words, after: p.after, instead: p.instead, why: p.why, at: p.at, state: 'open' }; list.push(s); return { s, gone: gone.map((o) => o.id) };
       }); added++; tell('suggestion', { suggestion: s, gone });
     };
     const one = async (j) => {

@@ -39,18 +39,22 @@ The letters of the Reader are held with `Alt` here, because a screen reader keep
 
 | You press | NVDA says | The page gives |
 | --- | --- | --- |
-| `Alt 3` | Studio / form landmark / Title, edit, blank | Studio / Title, textbox |
+| `Alt 3` | (not heard yet) | Studio / Text, textbox |
+| `↑` | (not heard yet) | Title, textbox |
 | “Low water” | (each letter) | (nothing) |
+| `Tab` | (not heard yet) | Text, textbox |
 | `Tab` | Kind, grouping / Novel, radio button, checked, 1 of 2 | Kind, radiogroup › Novel, radio, chosen |
 | `→` | Essay, radio button, checked, 2 of 2 | Essay, radio, chosen |
 | `←` | Novel, radio button, checked, 1 of 2 | Novel, radio, chosen |
-| `Shift Tab` | Title, edit, selected Low water | Title, textbox, Low water |
-| `Enter` | Studio · Low water / Studio · Low water — Alexandria, document / The name of Chapter 1 / main landmark / The manuscript, edit, multi line, heading, level 2, Chapter 1 | Studio · Low water / The manuscript, textbox / The name of Chapter 1 |
+| `Shift Tab` | (not heard yet) | Text, textbox |
+| `Shift Tab` | (not heard yet) | Title, textbox, Low water |
+| `Enter` | (not heard yet) | Text, textbox / The manuscript, textbox |
 
 ## Writing a paragraph
 
 | You press | NVDA says | The page gives |
 | --- | --- | --- |
+| `Ctrl Home` | (not heard yet) | The name of Chapter 1 |
 | “Benchmarks” | (each letter) | (nothing) |
 | `Enter` | (nothing) | (nothing) |
 | “The mark stands clear for an hour.” | (each letter) | (nothing) |

@@ -10,7 +10,7 @@ const CHAPTER = /^books\/[^/]+\/text\/[^/]+\.json$/i;
 const PICTURE = /^assets\/([^/\\]+)$/;
 const MOST_NAMES = 12;
 const SOURCE = /^books\/[^/]+\/source\.[a-z0-9]+$/i;
-const SOURCE_NAMES = { epub: 'epub', pdf: 'pdf', docx: 'docx', md: 'md', txt: 'txt', html: 'html', web: 'html' };
+const SOURCE_NAMES = { epub: 'epub', mobi: 'mobi', azw3: 'azw3', pdf: 'pdf', docx: 'docx', md: 'md', txt: 'txt', html: 'html', web: 'html' };
 const PAGE_ENDING = /\.(html?|xhtml)$/i;
 // The files books came from are large. Each full reading goes on with those that were read longest ago.
 const MOST_PROVED = 4 * 1024 * 1024 * 1024;
@@ -65,15 +65,18 @@ export function tocOf(meta) {
   return of;
 }
 
+/** What came into the book after it was made (../import/left-out.mjs), with the file each is in, between the numbers of the others. */
+export const addedTo = (meta) => new Map((Array.isArray(meta?.addedLater?.texts) ? meta.addedLater.texts : []).filter((t) => typeof t?.id === 'string' && /^\d+[a-z]\.json$/.test(t.file)).map((t) => [t.id, t.file]));
+
 /** Which file each chapter should be in. The number in its name counts from 1, unless most of the ones here say otherwise. */
-export function chapterPlaces(ids, here) {
-  const count = new Map();
+export function chapterPlaces(all, here, added = new Map()) {
+  const count = new Map(), ids = all.filter((id) => !added.has(id));
   for (const [name, id] of here) {
     const n = /^(\d+)\.json$/i.exec(name)?.[1];
     if (n && ids.includes(id)) count.set(n - ids.indexOf(id), (count.get(n - ids.indexOf(id)) || 0) + 1);
   }
   const from = [...count].find(([, n]) => n * 2 > here.size)?.[0] ?? 1;
-  return new Map(ids.map((id, i) => [id, `${String(i + from).padStart(3, '0')}.json`]));
+  return new Map(all.map((id) => [id, added.get(id) || `${String(ids.indexOf(id) + from).padStart(3, '0')}.json`]));
 }
 
 const many = (n, one, more) => (n === 1 ? one : `${n.toLocaleString('en')} ${more}`);
@@ -140,7 +143,7 @@ async function partsOf(base, dir, meta, own, { states, read, inCloud, proof }) {
   const here = new Map(); // file name -> chapter id, null for one that cannot be read, undefined for one not looked into
   for (const rel of own) if (isChapter(rel)) here.set(path.posix.basename(rel), states[rel] ? states[rel][3] ?? null : undefined);
   const placed = new Map([...here].filter(([, id]) => ids.includes(id)).map(([name, id]) => [id, name]));
-  const place = chapterPlaces(ids, here);
+  const place = chapterPlaces(ids, here, addedTo(meta));
   const atHome = (id) => here.get(place.get(id)) === id;
   for (const id of placed.keys()) if (atHome(id)) placed.set(id, place.get(id)); // whatever other copy there is of it
   const wanting = new Set(ids.filter((id) => !placed.has(id)));

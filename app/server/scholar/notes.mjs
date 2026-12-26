@@ -1,3 +1,4 @@
+import { wrote } from '../writers.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -9,6 +10,7 @@ import {
   safeResolve,
   slugify,
 } from '../fs-atomic.mjs';
+import { momentNumber } from '../given-ids.mjs';
 
 export const NOTE_KINDS = new Set(['question', 'claim', 'evidence']);
 export const LINK_RELATIONS = new Set(['supports', 'contradicts', 'answers', 'context', 'cites']);
@@ -37,7 +39,7 @@ const MANAGED_FM_KEYS = new Set([
 
 const ARCHIVE_LOCKS = new Map();
 
-async function withLock(archiveDir, fn) {
+export async function withLock(archiveDir, fn) {
   const key = path.resolve(archiveDir).toLowerCase();
   const prev = ARCHIVE_LOCKS.get(key) || Promise.resolve();
   let release;
@@ -113,6 +115,7 @@ async function moveToTrash(archiveDir, targetPath, category) {
   const dest = safeResolve(trashDir, `${stamp}-${suffix}-${path.basename(targetPath)}`);
   for (let attempt = 0; attempt < 6; attempt++) {
     try {
+      wrote(targetPath);
       await fs.rename(targetPath, dest);
       return path.relative(path.resolve(archiveDir), dest).replaceAll('\\', '/');
     } catch (err) {
@@ -647,7 +650,8 @@ async function nextNoteId(archiveDir, notesDir) {
     }
   }
 
-  let next = maxNum + 1;
+  // After every other one, for they stand in the order of their numbers; and not the next one, which another computer would give too.
+  let next = Math.max(maxNum + 1, Number(momentNumber()));
   let candidate = `rn-${String(next).padStart(3, '0')}`;
   while (seen.has(candidate.toLowerCase())) {
     next += 1;
@@ -778,7 +782,7 @@ export async function createResearchNote(archiveDir, projectId, input) {
 }
 
 function serializeFieldLines(key, note) {
-  if (key === 'kind' || key === 'title' || key === 'status' || key === 'updated') {
+  if (key === 'id' || key === 'projectId' || key === 'kind' || key === 'title' || key === 'status' || key === 'updated') {
     return [`${key}: ${yamlScalar(note[key])}`];
   }
   if (key === 'proposedBy') {
@@ -889,7 +893,7 @@ function patchNoteMarkdown(rawText, patch, updatedNote) {
   }
 
   const keysToRewrite = new Set(['updated']);
-  for (const k of ['kind', 'title', 'status', 'proposedBy', 'proposedTitle', 'parentId', 'relatedIds', 'tags', 'links']) {
+  for (const k of ['id', 'projectId', 'kind', 'title', 'status', 'proposedBy', 'proposedTitle', 'parentId', 'relatedIds', 'tags', 'links']) {
     if (patch[k] !== undefined) keysToRewrite.add(k);
   }
 
@@ -983,6 +987,83 @@ export async function updateResearchNote(archiveDir, projectId, noteId, patch) {
 
     await atomicWriteFile(filePath, patchNoteMarkdown(raw, { ...patch, proposedTitle: proposedTitle === existing.proposedTitle ? undefined : proposedTitle }, updated), 'utf8');
     return updated;
+  });
+}
+
+/**
+ * A question goes to another project with everything that stands under it: the same files, in the other folder. One whose
+ * number is taken there gets a new one, and what points at it follows. If a file cannot go, those that went come back.
+ */
+export async function moveResearchQuestion(archiveDir, projectId, noteId, toProjectId) {
+  assertSafeId(projectId, 'projectId');
+  assertSafeId(noteId, 'noteId');
+  assertSafeId(toProjectId, 'projectId');
+  if (projectId.toLowerCase() === toProjectId.toLowerCase()) throw httpError(400, 'The question is there already.');
+
+  return withLock(archiveDir, async () => {
+    const at = (id, ...rest) => safeResolve(projectsRoot(archiveDir), id, ...rest);
+    const [from, to] = await Promise.all([projectId, toProjectId].map((id) => readJsonIfExists(at(id, 'project.json'), null)));
+    if (!from || !to) throw httpError(404, `Research project "${from ? toProjectId : projectId}" not found.`);
+
+    const names = async (id) => (await safeReadDir(at(id, 'notes'))).filter((d) => d.isFile() && /\.md$/i.test(d.name)).map((d) => d.name);
+    const files = await Promise.all((await names(projectId)).map(async (name) => {
+      const raw = await fs.readFile(at(projectId, 'notes', name), 'utf8');
+      const bare = path.basename(name, path.extname(name));
+      return { name, bare, raw, note: parseNoteMarkdownWithMeta(raw, bare, projectId).note };
+    }));
+    const first = files.find((f) => f.note.id === noteId);
+    if (!first) throw httpError(404, `Research note "${noteId}" not found in project "${projectId}".`);
+    if (first.note.kind !== 'question') throw httpError(400, 'Only a question can go to another project.');
+    const going = [first];
+    for (const f of going) going.push(...files.filter((x) => x.note.parentId === f.note.id && !going.includes(x)));
+
+    if (new Set(going.map((f) => f.note.id.toLowerCase())).size < going.length) throw httpError(409, 'Two notes under this question have the same number.');
+
+    const taken = new Set((await names(toProjectId)).map((name) => path.basename(name, path.extname(name)).toLowerCase()));
+    const ids = new Map();
+    let next = Number(/\d+$/.exec(await nextNoteId(archiveDir, at(toProjectId, 'notes')))[0]);
+    for (const { note, bare } of going) if (taken.has(note.id.toLowerCase()) || taken.has(bare.toLowerCase())) ids.set(note.id, `rn-${next++}`);
+    const now = (id) => ids.get(id) || id;
+
+    const moved = [];
+    const go = async (src, dest, tries = 5) => {
+      try {
+        wrote(src, dest);
+        await fs.rename(src, dest);
+      } catch (err) {
+        if (!tries || !['EPERM', 'EACCES', 'EBUSY'].includes(err?.code)) throw err;
+        await new Promise((r) => setTimeout(r, 25 * (6 - tries)));
+        await go(src, dest, tries - 1);
+      }
+    };
+    await ensureDir(at(toProjectId, 'notes'));
+    try {
+      for (const { name, raw, note } of going) {
+        const patch = { projectId: toProjectId };
+        if (ids.has(note.id)) patch.id = now(note.id);
+        if (ids.has(note.parentId)) patch.parentId = now(note.parentId);
+        if (note.relatedIds?.some((id) => ids.has(id))) patch.relatedIds = note.relatedIds.map(now);
+        if (note.links?.some((l) => ids.has(l.ref))) patch.links = note.links.map((l) => (ids.has(l.ref) ? { ...l, ref: now(l.ref) } : l));
+        const src = at(projectId, 'notes', name), dest = at(toProjectId, 'notes', ids.has(note.id) ? `${now(note.id)}.md` : name);
+        await go(src, dest);
+        moved.push({ src, dest, raw });
+        await atomicWriteFile(dest, patchNoteMarkdown(raw, patch, { ...note, ...patch }), 'utf8');
+      }
+    } catch (err) {
+      for (const { src, dest, raw } of moved.reverse()) {
+        await go(dest, src).then(() => atomicWriteFile(src, raw, 'utf8')).catch(() => {});
+      }
+      throw err;
+    }
+
+    // Where an agent found nothing for this question in a book, that goes along.
+    const checks = (from.tableChecks || []).filter((c) => c && going.some((f) => f.note.id === c.questionId));
+    if (checks.length) {
+      const updated = new Date().toISOString();
+      await atomicWriteJson(at(toProjectId, 'project.json'), { ...to, tableChecks: [...(to.tableChecks || []), ...checks.map((c) => ({ ...c, questionId: now(c.questionId) }))], updated });
+      await atomicWriteJson(at(projectId, 'project.json'), { ...from, tableChecks: from.tableChecks.filter((c) => !checks.includes(c)), updated });
+    }
+    return { ok: true, id: now(noteId), projectId: toProjectId, moved: going.length };
   });
 }
 

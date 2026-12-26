@@ -10,6 +10,7 @@ import {
   beginArchiveMutation,
   flushArchiveWatchChanges,
   endArchiveMutation,
+  tellOfFiles,
 } from './archive.mjs';
 import { attachArchiveEvents, broadcastArchiveChange, closeEventStreams } from './events.mjs';
 import { answerFor } from './writers.mjs';
@@ -38,13 +39,16 @@ import {
 import { ensureBackupScheduler, stopBackupScheduler } from './routes/export.mjs';
 import { closeErrands, forgetErrands } from './agents/errands.mjs';
 import { closeTwo, forgetTwo } from './agents/two.mjs';
+import { closeAsked, forgetAsked } from './team/asked.mjs';
 import {
   recordHistoryActivity,
   startHistoryScheduler,
   stopHistoryScheduler,
 } from './history/engine.mjs';
 import { recoverInterruptedHistoryRestore } from './history/restore.mjs';
+import { recoverOwnRestore } from './export/backup.mjs';
 import { recoverInterruptedReplaces } from './import/common.mjs';
+import { finishAllRenames } from './manuscripts/draft.mjs';
 import { noted } from './manuscripts/days.mjs';
 import {
   ensureDiscoveryScheduler,
@@ -83,10 +87,15 @@ function resolveServerToken(explicitToken) {
   return generateToken();
 }
 
+// These tell the index which files they changed (safeNotifyDataIndex in notes/store.mjs): with thousands of notes, looking
+// through all of them again after each would keep everybody waiting.
+const NAMES_ITS_FILES = new Set(['file', 'attachment', 'move', 'trash', 'trash/restore'].map((what) => `/api/notes/${what}`));
+
 function mutationScopeForPath(pathname) {
   if (pathname === '/api/arrange' || pathname.startsWith('/api/arrange/')) return [];
   if (pathname === '/api/connections/while-writing') return [];
   if (pathname === '/api/dictionary/folder') return [];
+  if (pathname === '/api/words' || pathname.startsWith('/api/words/')) return []; // the index does not have them
   if (pathname === '/api/history' || pathname.startsWith('/api/history/')) return [];
   if (pathname === '/api/sync' || pathname.startsWith('/api/sync/')) return [];
   if (pathname === '/api/errands' || pathname.startsWith('/api/errands/')) return [];
@@ -238,12 +247,13 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
               recordHistoryActivity(resolvedArchiveDir);
             }
           }
+          const said = isMutation && NAMES_ITS_FILES.has(parsedUrl.pathname);
           const tracksIndexMutation = isMutation && !(Array.isArray(scope) && scope.length === 0);
           const isAgentRoute = isMutation && isLongRunningAgentRoute(parsedUrl.pathname);
           const mutationPool = isAgentRoute ? inFlightAgentMutations : inFlightMutations;
           if (tracksIndexMutation) {
             await flushArchiveWatchChanges(resolvedArchiveDir).catch(() => {});
-            beginArchiveMutation(resolvedArchiveDir, scope);
+            beginArchiveMutation(resolvedArchiveDir, scope, { said });
           }
           let settleMutation = null;
           let mutationToken = null;
@@ -253,8 +263,11 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
           }
           try {
             const answer = () => dispatchApi(activeRoutes, req, res, parsedUrl, resolvedArchiveDir);
-            const tell = () => endArchiveMutation(resolvedArchiveDir, scope, { clientId }).catch(() => {});
-            await (tracksIndexMutation ? answerFor(clientId, answer, tell) : answer());
+            const tell = (wrote) => endArchiveMutation(resolvedArchiveDir, scope, { clientId, wrote, said }).catch(() => {});
+            // These are in no index, but the other windows want to hear of them.
+            const isTold = isMutation && /^\/api\/(?:compositions|templates)(?:\/|$)/.test(parsedUrl.pathname);
+            const tellOnly = (wrote) => tellOfFiles(resolvedArchiveDir, wrote).catch(() => {});
+            await (tracksIndexMutation ? answerFor(clientId, answer, tell) : isTold ? answerFor(clientId, answer, tellOnly) : answer());
             if (isMutation && /^\/api\/(?:notes\/privacy|privacy\/exclusions)$/.test(parsedUrl.pathname)) broadcastArchiveChange(resolvedArchiveDir, [{ kind: 'privacy' }], { clientId }); // what is open anywhere follows at once
           } finally {
             if (isMutation) {
@@ -328,9 +341,11 @@ export async function startServer({
 
   const serverToken = resolveServerToken(token);
   const routesPromise = loadRoutes(routesDir);
+  await recoverOwnRestore(resolvedArchiveDir).catch(() => {});
   await ensureArchiveLayout(resolvedArchiveDir, { tempCleanup: false });
   await recoverInterruptedHistoryRestore(resolvedArchiveDir).catch(() => {});
   await recoverInterruptedReplaces(resolvedArchiveDir).catch(() => {});
+  await finishAllRenames(resolvedArchiveDir).catch(() => {});
   const archiveIndex = retainArchiveIndex(resolvedArchiveDir, { watch: true });
   let routes;
   try {
@@ -401,6 +416,8 @@ export async function startServer({
       server.listen(port, bindHost);
     });
   } catch (err) {
+    // Another Alexandria may have this archive open at that port: what its check found is not written over.
+    await stopCheckScheduler(resolvedArchiveDir, { keep: false }).catch(() => {});
     releaseIndexOnce();
     throw err;
   }
@@ -413,7 +430,7 @@ export async function startServer({
   const close = () =>
     new Promise((resolve, reject) => {
       closeEventStreams(resolvedArchiveDir);
-      const errandsClosed = Promise.all([closeErrands(resolvedArchiveDir), closeTwo(resolvedArchiveDir)]).catch(() => {});
+      const errandsClosed = Promise.all([closeErrands(resolvedArchiveDir), closeTwo(resolvedArchiveDir), closeAsked(resolvedArchiveDir)]).catch(() => {});
       const queueClosed = closeImportQueue(resolvedArchiveDir).catch(() => {});
       server.close(async (err) => {
         try {
@@ -432,6 +449,7 @@ export async function startServer({
         } finally {
           forgetErrands(resolvedArchiveDir);
           forgetTwo(resolvedArchiveDir);
+          forgetAsked(resolvedArchiveDir);
           releaseIndexOnce();
         }
         if (err) reject(err);

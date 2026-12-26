@@ -136,11 +136,46 @@ try {
       must((await page.textContent(`${side} .lf-words`)).trim() === words[k].quote, `${side} does not carry the words of the book`);
       must((await page.getAttribute(`${side} a.lf-head`, 'href')).startsWith('#'), `${side} does not lead to its book`);
     }
+    // Named by its chapter alone, a passage is still one you come to look at: the address says which, so your own place in the book stays.
+    const led = await page.evaluate(async ({ ref, quote }) => {
+      const { leaf } = await import('/ui/js/mind/join.js'), id = ref.split(':')[0], to = q => leaf({ ref: id, quote: q }, 'l').querySelector('.lf-head').getAttribute('href');
+      return [to(quote), to('words that are not there'), `#reader/${id}?at=${ref}`, `#reader/${id}?at=`];
+    }, words[0]);
+    must(led[0] === led[2] && led[1].startsWith(led[3]), `a chapter with words in it leads to them: ${led}`);
     must((await page.textContent('.th-say')).includes('What joins them, 1.'), 'the thought is missing');
     const level = await page.evaluate(() =>
       [...document.querySelectorAll('.lf-words')].map(w => w.getBoundingClientRect()).map(r => (r.top + r.bottom) / 2),
     );
     must(Math.abs(level[0] - level[1]) < 40, `the two passages should stand level: ${level}`);
+    // A page that goes on from above begins with a whole line, so two of them begin at the same height, whatever the size.
+    await page.evaluate(() =>
+      document.querySelectorAll('.lf-text').forEach((text, k) => {
+        for (const n of [6, 7, 8]) {
+          const p = document.createElement('p');
+          p.className = 'lf-p';
+          p.textContent = 'It goes on from the page before, and ends on this one. '.repeat(n + 5 * k);
+          text.prepend(p);
+        }
+      }),
+    );
+    for (const height of [811, 823, 1080, 800]) {
+      await page.setViewportSize({ width: 1280, height });
+      await page.waitForFunction(
+        () => {
+          const starts = [...document.querySelectorAll('.lf-view')].map(v => {
+            const text = v.firstElementChild,
+              edge = v.getBoundingClientRect().top;
+            const all = document.createRange();
+            all.selectNodeContents(text);
+            const tops = [...all.getClientRects()].filter(l => l.width && l.height < 60).map(l => l.top - edge);
+            return tops[0] < -40 && v.style.clipPath.startsWith('inset(0px') && Math.min(...tops.filter(t => t > -1.5));
+          });
+          return starts.every(s => s !== false && s < 8) && Math.abs(starts[0] - starts[1]) <= 1.5;
+        },
+        null,
+        { timeout: 5000 },
+      );
+    }
     must((await page.locator('.threads path').count()) >= 2, 'no thread joins them');
     // A name too long for one line still ends where the page's words end, on every line it takes.
     const short = await page.evaluate(() => {
@@ -374,7 +409,7 @@ try {
     await page.click('#places a[href="#discovery"]');
     await page.waitForSelector('text=Nothing new');
     const foot = await page.locator('.fd-foot').boundingBox();
-    must(foot.y + foot.height > 790 && foot.height < 80, `the foot is at ${foot.y}, ${foot.height} high`);
+    must(foot.y + foot.height <= 800 && foot.height < 80, `the foot is at ${foot.y}, ${foot.height} high`);
     must(/\bNew discoveries\s*When you ask/.test(await page.locator('.fd-look').innerText()), 'the choice does not say what it is about');
     await page.click('.fd-look >> text=When you ask');
     await page.waitForSelector('.mind-menu');
@@ -492,6 +527,52 @@ try {
     await at('discovery/kept');
     await page.waitForSelector('.ix-row');
     must((await find())[0] === '', 'coming back later, an old word stands in Find');
+  });
+
+  await runner.check('an agent’s straight quotation marks are set as in a book, and yours stand as you typed them', async () => {
+    const answers = [{ agent: 'claude', text: "It's twelve fathoms." }];
+    items = [make(1, { title: "The bay's \"other\" shore", thesis: "It's a coast.", wrongIf: "If it isn't.", status: 'contested', response: { text: "It isn't." }, answers })];
+    await at('discovery/d-1');
+    await page.waitForSelector('.th-answer');
+    const said = await page.evaluate(() => ['.th-title', '.th-say p', '.th-doubt', '.th-reply', '.th-answer p'].map(s => document.querySelector(s).textContent));
+    const set = ['The bay’s “other” shore', 'It’s a coast.', 'If it isn’t.', "It isn't.", 'It’s twelve fathoms.'];
+    must(said.every((x, i) => x.endsWith(set[i])), `quotation marks: ${JSON.stringify(said)}`);
+  });
+
+  await runner.check('the points a thread ends in can be seen on both sheets, in every theme, by day and by night', async () => {
+    const faint = await page.evaluate(async () => {
+      const { wear, themeOrder } = await import('/ui/js/themes.js'), found = [];
+      const pen = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
+      const light = colour => {
+        pen.fillStyle = colour;
+        pen.fillRect(0, 0, 1, 1);
+        const [r, g, b] = [...pen.getImageData(0, 0, 1, 1).data].map(v => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05;
+      };
+      for (const theme of themeOrder)
+        for (const by of ['day', 'night']) {
+          wear(theme, by);
+          const sheet = light(getComputedStyle(document.querySelector('.leaf.l')).backgroundColor);
+          for (const agent of ['claude', 'codex', 'antigravity']) {
+            document.querySelector('.join').dataset.agent = agent;
+            const point = light(getComputedStyle(document.querySelector('.threads circle')).fill);
+            const apart = Math.max(point, sheet) / Math.min(point, sheet);
+            if (apart < 3) found.push(`${theme} ${by} ${agent} ${apart.toFixed(2)}`);
+          }
+        }
+      return found;
+    });
+    must(!faint.length, faint.join(', '));
+  });
+
+  await runner.check('two pages side by side begin on one line, however long the name of a chapter is', async () => {
+    const begin = () => page.evaluate(() => ['.leaf.l', '.leaf.r'].map(x => Math.round(document.querySelector(`${x} .lf-view`).getBoundingClientRect().top)));
+    const before = await begin();
+    await page.evaluate(() => {
+      document.querySelector('.leaf.r .lf-chapter').textContent = 'Of the many ways in which a name may be too long to stand on a single line beside a book';
+    });
+    const after = await begin();
+    must(before[0] === before[1] && after[0] === after[1] && after[1] > before[1] + 8, `they begin at ${before}, and with a long name at ${after}`);
   });
 
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));

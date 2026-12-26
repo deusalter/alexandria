@@ -371,9 +371,15 @@ async function main() {
         onDelta(JSON.stringify({
           claims: [
             {
-              claim: 'You return to dawn water scenes when framing new openings.',
-              about: 'you',
+              claim: 'New openings are framed by dawn water scenes.',
+              about: 'work',
               sure: 0.72,
+              evidence: [{ ref: 'a-001', quote: 'dawn water scenes whenever drafting', for: true }],
+            },
+            {
+              claim: 'You are at your best before dawn.',
+              about: 'you',
+              sure: 0.9,
               evidence: [{ ref: 'a-001', quote: 'dawn water scenes whenever drafting', for: true }],
             },
             {
@@ -402,7 +408,7 @@ async function main() {
         const events = parseSseEvents(await resp.text());
         assert.ok(events.some((e) => e.event === 'reading' && typeof e.data.title === 'string'));
         const claimEvents = events.filter((e) => e.event === 'claim');
-        assert.equal(claimEvents.length, 1, 'Only grounded claim with real ref and real quote should be kept');
+        assert.equal(claimEvents.length, 1, 'Only the claim about the work, with real ref and real quote, should be kept');
         assert.equal(claimEvents[0].data.item.agent, 'codex');
         assert.equal(claimEvents[0].data.item.evidence[0].yours, true, 'Streamed Read me claim must carry yours flag');
         assert.ok(events.some((e) => e.event === 'done' && e.data.added === 1));
@@ -458,10 +464,11 @@ async function main() {
         assert.equal(startResp.status, 200);
         const startEvents = parseSseEvents(await startResp.text());
         const doneEv = startEvents.find((e) => e.event === 'done');
-        assert.ok(doneEv && doneEv.data.thread.id === 's-01');
+        assert.ok(doneEv && /^s-\d+$/.test(doneEv.data.thread.id));
+        const talk = doneEv.data.thread.id;
 
         // Follow-up turn
-        const turnResp = await fetch(`${base}/api/conversations/s-01/turns`, {
+        const turnResp = await fetch(`${base}/api/conversations/${talk}/turns`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ agent: 'claude', prompt: 'What about soundings?' }),
@@ -470,7 +477,7 @@ async function main() {
         await turnResp.text();
 
         // Blind invite second agent + automatic crux
-        const inviteResp = await fetch(`${base}/api/conversations/s-01/invite`, {
+        const inviteResp = await fetch(`${base}/api/conversations/${talk}/invite`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ agent: 'codex', blind: true }),
@@ -481,24 +488,24 @@ async function main() {
         assert.ok(invDone && invDone.data.thread.crux && invDone.data.thread.crux.by === 'codex');
 
         // GET /api/conversations and GET /api/conversations/:id
-        const getResp = await fetch(`${base}/api/conversations/s-01`);
+        const getResp = await fetch(`${base}/api/conversations/${talk}`);
         assert.equal(getResp.status, 200);
         const conv = (await getResp.json()).conversation;
         assert.equal(conv.turns.length, 5);
         assert.deepEqual(conv.participants.sort(), ['claude', 'codex']);
 
         // An answer that was coming when the app was closed is broken off, and is not said to be coming for ever
-        const convFile = path.join(archiveDir, 'summons', 's-01.json'), asKept = await fs.readFile(convFile, 'utf8'), broken = JSON.parse(asKept);
+        const convFile = path.join(archiveDir, 'summons', `${talk}.json`), asKept = await fs.readFile(convFile, 'utf8'), broken = JSON.parse(asKept);
         broken.turns.at(-1).status = 'streaming';
         await fs.writeFile(convFile, JSON.stringify(broken));
-        const read = async () => (await (await fetch(`${base}/api/conversations/s-01`)).json()).conversation, listed = async () => (await (await fetch(`${base}/api/conversations`)).json()).conversations.find((x) => x.id === 's-01');
+        const read = async () => (await (await fetch(`${base}/api/conversations/${talk}`)).json()).conversation, listed = async () => (await (await fetch(`${base}/api/conversations`)).json()).conversations.find((x) => x.id === talk);
         assert.equal((await read()).turns.at(-1).status, 'stopped');
         assert.equal((await listed()).turns.at(-1).status, 'stopped');
         // You go on with it: while the next answer comes, and after it, only that one is said to be coming
         let goOn, begun;
         const held = new Promise((resolve) => { goOn = resolve; }), began = new Promise((resolve) => { begun = resolve; });
         setConversationRunner(async ({ onDelta }) => { begun(); await held; onDelta('And here it goes on.'); });
-        const next = fetch(`${base}/api/conversations/s-01/turns`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ agent: 'claude', prompt: 'Go on.' }) });
+        const next = fetch(`${base}/api/conversations/${talk}/turns`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ agent: 'claude', prompt: 'Go on.' }) });
         await began;
         const at = broken.turns.length - 1, statuses = (x) => x.turns.slice(at).map((t) => t.status);
         assert.deepEqual(statuses(await read()), ['stopped', 'done', 'streaming']);
@@ -510,7 +517,7 @@ async function main() {
         await fs.writeFile(convFile, asKept);
 
         // Stop on idle conversation returns stopped: false cleanly
-        const stopResp = await fetch(`${base}/api/conversations/s-01/stop`, { method: 'POST' });
+        const stopResp = await fetch(`${base}/api/conversations/${talk}/stop`, { method: 'POST' });
         assert.equal(stopResp.status, 200);
         assert.equal((await stopResp.json()).stopped, false);
 
@@ -524,25 +531,25 @@ async function main() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ ref: 'w-sea-log', label: 'Sea Log' }),
         });
-        const blockedCrux = await fetch(`${base}/api/conversations/s-01/crux`, { method: 'POST' });
+        const blockedCrux = await fetch(`${base}/api/conversations/${talk}/crux`, { method: 'POST' });
         assert.equal(blockedCrux.status, 403);
         await fetch(`${base}/api/privacy/exclusions?ref=w-sea-log`, { method: 'DELETE' });
 
         // DELETE /api/conversations/:id moves to trash; GET returns 404; POST /api/conversations/restore brings it back
         await fs.writeFile(convFile, JSON.stringify(broken));
-        const delConv = await fetch(`${base}/api/conversations/s-01`, { method: 'DELETE' });
+        const delConv = await fetch(`${base}/api/conversations/${talk}`, { method: 'DELETE' });
         assert.equal(delConv.status, 200);
-        assert.equal((await delConv.json()).trashed.id, 's-01');
-        assert.equal((await fetch(`${base}/api/conversations/s-01`)).status, 404);
+        assert.equal((await delConv.json()).trashed.id, talk);
+        assert.equal((await fetch(`${base}/api/conversations/${talk}`)).status, 404);
 
         const restoreConv = await fetch(`${base}/api/conversations/restore`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id: 's-01' }),
+          body: JSON.stringify({ id: talk }),
         });
         assert.equal(restoreConv.status, 200);
         const restoredConv = (await restoreConv.json()).conversation;
-        assert.equal(restoredConv.id, 's-01');
+        assert.equal(restoredConv.id, talk);
         assert.equal(restoredConv.turns.at(-1).status, 'stopped');
         await fs.writeFile(convFile, asKept);
         assert.equal(restoredConv.turns.length, 5);
@@ -557,13 +564,13 @@ async function main() {
           await streamGate;
           onDelta('Finished streaming reply.');
         });
-        const inFlight = fetch(`${base}/api/conversations/s-01/turns`, {
+        const inFlight = fetch(`${base}/api/conversations/${talk}/turns`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ agent: 'claude', prompt: 'Streaming now.' }),
         });
         await streamStarted;
-        const delBusy = await fetch(`${base}/api/conversations/s-01`, { method: 'DELETE' });
+        const delBusy = await fetch(`${base}/api/conversations/${talk}`, { method: 'DELETE' });
         assert.equal(delBusy.status, 409, 'Deleting a conversation while streaming must return 409');
         releaseStream();
         await (await inFlight).text();

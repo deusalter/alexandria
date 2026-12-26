@@ -50,14 +50,26 @@ try {
     };
   });
   const open = async () => {
-    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#graph/pictures`).then(() => page.reload());
+    await page.goto('about:blank'); // opened once: a second loading can wait a minute for the drawings of the first
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#graph/pictures`);
     await page.waitForSelector('.pictures[data-ready]');
   };
   /** Waits for something, and says what the pictures say if it does not come. */
   const until = (what, is, arg) =>
     page.waitForFunction(is, arg).catch(async () => {
-      const [n, words] = await page.evaluate(() => [window.asked.length, document.querySelector('.pictures, #toast')?.innerText]);
-      must(false, `${what} does not come, after ${n} questions: ${words}`);
+      const seen = await page.evaluate(() => {
+        const strip = document.querySelector('.sheets');
+        return {
+          asked: window.asked.length,
+          theme: document.documentElement.dataset.theme,
+          here: document.querySelector('.sh[data-here]')?.dataset.id,
+          sheets: strip && [...strip.children].map(e => [e.dataset.id, e.offsetLeft, e.offsetWidth].join(' ')),
+          at: strip && [strip.scrollLeft, strip.clientWidth],
+          on: document.activeElement?.className,
+          toast: document.getElementById('toast')?.textContent,
+        };
+      });
+      must(false, `${what} does not come: ${JSON.stringify(seen)}`);
     });
   const asked = n => until(`question ${n}`, n => window.asked.length === n, n);
   const says = (kind, data) => page.evaluate(([k, d]) => window.says(k, d), [kind, data]);

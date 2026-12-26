@@ -1,9 +1,11 @@
+import path from 'node:path';
 import {
   getNotesTree,
   listNotes,
   getNote,
   createNote,
   saveNote,
+  keepBeside,
   createFolder,
   saveAttachment,
   readAttachment,
@@ -14,6 +16,7 @@ import {
   getBacklinks,
   getOutgoingLinks,
   resolveLink,
+  listRows,
   listTags,
   listTasks,
   searchNotes,
@@ -35,7 +38,9 @@ import {
   registerPendingObsidianImport,
   releasePendingObsidianImport,
   recordObsidianImportFailure,
+  movedChapter,
 } from '../notes/obsidian.mjs';
+import { whatArrived } from '../notes/arrival.mjs';
 import {
   listTemplates,
   getTemplate,
@@ -46,7 +51,9 @@ import {
   listTrashedTemplates,
   restoreTemplate,
 } from '../notes/templates.mjs';
+import { getCast } from '../notes/cast.mjs';
 import { getMentions } from '../notes/mentions.mjs';
+import { getQuotedPassages, getQuotingNotes } from '../notes/quoted.mjs';
 import { MAX_UPLOAD_BYTES } from '../http.mjs';
 
 function parseBoolParam(val, fallback) {
@@ -66,7 +73,8 @@ export const routes = [
       const folder = query.get('folder') || '';
       const includeAttachments = parseBoolParam(query.get('includeAttachments'), true);
       const sync = parseBoolParam(query.get('sync'), false);
-      const result = await getNotesTree(archiveDir, { folder, includeAttachments, sync });
+      const forAgents = parseBoolParam(query.get('forAgents'), false);
+      const result = await getNotesTree(archiveDir, { folder, includeAttachments, sync, forAgents });
       sendJson(res, 200, result);
     },
   },
@@ -140,6 +148,10 @@ export const routes = [
         });
         sendJson(res, 200, { note });
       } catch (err) {
+        if (body.beside === true && (err?.conflict || [404, 422].includes(err?.statusCode)) && typeof body.content === 'string' && body.content.trim()) {
+          sendJson(res, 200, { note: await keepBeside(archiveDir, body.path, body.content, { closed: body.closed === true }), beside: true });
+          return;
+        }
         if (err && err.statusCode === 409 && err.conflict) {
           sendJson(res, 409, {
             error: err.message || 'This note changed on disk since you opened it.',
@@ -152,6 +164,17 @@ export const routes = [
         }
         throw err;
       }
+    },
+  },
+
+  // Your words in a note that changed somewhere else, as a note of its own next to it
+  {
+    method: 'POST',
+    path: '/api/notes/beside',
+    async handler(req, res, { archiveDir, readJsonBody, httpError, sendJson }) {
+      const body = await readJsonBody(req);
+      if (typeof body.path !== 'string' || typeof body.content !== 'string') throw httpError(400, 'Both "path" and "content" are required.');
+      sendJson(res, 201, { note: await keepBeside(archiveDir, body.path, body.content, { closed: body.closed === true }) });
     },
   },
 
@@ -255,6 +278,33 @@ export const routes = [
   },
   {
     method: 'GET',
+    path: '/api/notes/passages',
+    async handler(_req, res, { archiveDir, query, httpError, sendJson }) {
+      const relPath = query.get('path');
+      if (!relPath) throw httpError(400, 'Query parameter "path" is required.');
+      sendJson(res, 200, await getQuotedPassages(archiveDir, relPath));
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/notes/cast',
+    async handler(_req, res, { archiveDir, query, httpError, sendJson }) {
+      const folder = query.get('folder');
+      if (!folder) throw httpError(400, 'Query parameter "folder" is required.');
+      sendJson(res, 200, await getCast(archiveDir, folder, { all: parseBoolParam(query.get('all'), false) }));
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/notes/quoting',
+    async handler(_req, res, { archiveDir, query, httpError, sendJson }) {
+      const textId = query.get('textId');
+      if (!textId) throw httpError(400, 'Query parameter "textId" is required.');
+      sendJson(res, 200, await getQuotingNotes(archiveDir, textId));
+    },
+  },
+  {
+    method: 'GET',
     path: '/api/notes/links',
     async handler(_req, res, { archiveDir, query, httpError, sendJson }) {
       const relPath = query.get('path');
@@ -273,7 +323,16 @@ export const routes = [
       const from = query.get('from') || '';
       const sync = parseBoolParam(query.get('sync'), false);
       const result = await resolveLink(archiveDir, target, from, { sync });
-      sendJson(res, 200, result);
+      const meant = /^\.\.?\//.test(target) ? path.posix.join(path.posix.dirname(from), target) : target; // from where the link stands
+      const chapter = result.resolvedPath ? null : await movedChapter(archiveDir, meant).catch(() => null);
+      sendJson(res, 200, chapter ? { ...result, chapter } : result);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/notes/rows',
+    async handler(_req, res, { archiveDir, query, sendJson }) {
+      sendJson(res, 200, await listRows(archiveDir, { made: parseBoolParam(query.get('made'), false) }));
     },
   },
   {
@@ -478,6 +537,13 @@ export const routes = [
     async handler(_req, res, { archiveDir, sendJson }) {
       const progress = getObsidianImportProgress(archiveDir);
       sendJson(res, 200, progress);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/notes/import/obsidian/arrival',
+    async handler(_req, res, { archiveDir, sendJson }) {
+      sendJson(res, 200, await whatArrived(archiveDir));
     },
   },
   {

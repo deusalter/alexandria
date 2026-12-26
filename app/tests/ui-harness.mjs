@@ -396,7 +396,6 @@ export const ALL_PLACES = [
   '#reader',
   '#studio',
   '#human-memory',
-  '#agent-memory',
   '#discovery',
   '#graph',
 ];
@@ -478,3 +477,10 @@ export async function waitForCondition(fn, message, timeoutMs = 6000, intervalMs
   }
   throw new Error(lastErr ? `${message} (${lastErr.message})` : message);
 }
+
+/** Every sheet that waits to be wanted (ui/js/loader.js), themes and screens: for a test that reads at once what it puts on. */
+export const dressAll = (page) => page.evaluate(() => Promise.all([...document.querySelectorAll('link[data-lazy]')].map((link) => link.sheet || new Promise((done, fail) => {
+  link.addEventListener('load', done, { once: true });
+  link.addEventListener('error', () => fail(new Error(link.dataset.lazy + ' did not come')), { once: true });
+  if (!link.getAttribute('href')) link.href = link.dataset.lazy;
+}))).then(() => {}));
