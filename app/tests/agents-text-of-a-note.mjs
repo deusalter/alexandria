@@ -14,7 +14,7 @@ import { createMcpDispatcher } from '../server/mcp/server.mjs';
 import { listAllowedLinkedNotes, readAllowedLinkedNote } from '../server/memory/linked-notes.mjs';
 import { closeAllNoteIndexes, ensureNoteIndexReady } from '../server/notes/index-db.mjs';
 import { changeIn } from '../server/team/hand.mjs';
-import { asGiven, pointedAt, withoutNotes } from '../server/memory/as-given.mjs';
+import { asGiven, pointedAt, pointedAtNow, withoutNotes } from '../server/memory/as-given.mjs';
 import { buildArchivePromptContext } from '../server/vocab/archive-index.mjs';
 import { createAnnotation, createManuscript, createMemoryEntry, saveManuscriptChapter } from '../server/writes.mjs';
 import { apart, blank, closed, given, HELD, NOTES, placeOfWords, placesOf, struck } from '../ui/desk/withheld.js';
@@ -170,6 +170,11 @@ try {
   await check('a comment that is still in a prompt or an answer goes, and what a book prints or you type stays', async () => {
     const note = both('note'), typed = `What of ${note}?`; assert.equal(await withoutNotes(dir, `One ${note} two`), 'One   two'); assert.equal(await withoutNotes(dir, JSON.stringify({ a: `One %%\nzqtwo` })), JSON.stringify({ a: 'One %%\nzqtwo' }));
     const book = 'The lantern stood %% in the window <!-- as printed -->.'; assert.equal(await withoutNotes(dir, book), book); assert.equal(await withoutNotes(dir, `${note} ${typed}`, { typed }), `  ${typed}`);
+  });
+  await check('words chosen across a link are known again, also when they stand in a comment since', async () => {
+    const lines = ['The lamp by [the old pier](https://example.org/a_(b)) burns late.', 'The lamp by [[Shore|the old pier]] burns late.', 'The lamp by [the old pier][p] burns[^1] late.', 'The *lamp* by ![the old pier](pier.png "The pier") burns late.'], quote = 'The lamp by the old pier burns late.', anchor = { ref: 'note:Pier.md', quote };
+    for (const line of lines) for (const [file, want] of [[line, quote], [`%%${line}%%`, ''], [`<!-- ${line} -->`, ''], ['Other words.', quote]]) { put(`${N}Pier.md`, `Before it.\n\n${file}\n`); assert.equal((await pointedAtNow(dir, anchor)).quote, want, file); }
+    const at = Date.now(); put(`${N}Pier.md`, `${'[a]('.repeat(20_000)}\n${'[['.repeat(20_000)}\n${'[a(b)](('.repeat(10_000)}`); await pointedAtNow(dir, anchor); assert.ok(Date.now() - at < 3000, `${Date.now() - at} ms`); fs.rmSync(path.join(dir, N, 'Pier.md'));
   });
   await check('what is new is named by its title as it is given; what is there keeps its name', async () => {
     const { manuscript: m } = await createManuscript(dir, { title: 'New <!-- zqid --> draft %%zqid%%', kind: 'essay' }); assert.equal(m.id, 'ms-new-draft'); assert.ok(m.title.includes('zqid'), 'your title is kept as you wrote it');
