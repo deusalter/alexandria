@@ -1377,6 +1377,9 @@ export function getImportQueue(archiveDir) {
   return q;
 }
 
+/** Books are being read in. */
+export const isImporting = (archiveDir) => Boolean(activeQueues.get(path.resolve(archiveDir))?.processing);
+
 /**
  * Resume persisted waiting/interrupted items in `.alexandria/import-queue.json` on server boot
  * without instantiating a queue when no pending work exists on disk.

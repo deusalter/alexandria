@@ -7,7 +7,7 @@
 import { A, AGENTS, agentName, api } from '../archive.js';
 import { inShort, modeNow, yes } from '../discoveries-yes.js';
 import { on } from '../bus.js';
-import { h } from '../dom.js';
+import { curly, h } from '../dom.js';
 import { errandsLink, proposedLink } from '../errands.js';
 import { hand } from '../hand.js';
 import { onKey } from '../keys.js';
@@ -32,7 +32,7 @@ const PAGE = 200;
 // ---------- what the server knows ----------
 let asking = null; // { at, mode, then }: the question before anything of yours is sent
 let askedOf = null; // the agent you were asked about by itself, once in a sitting
-const known = { near: null, nearOld: false, items: null, settings: null, folders: [], notes: 0, failed: false, absent: false, loading: null };
+const known = { near: null, nearOld: false, nearMore: false, nearFrom: null, nearSaid: false, items: null, settings: null, folders: [], notes: 0, failed: false, absent: false, loading: null };
 let looking = null; // { ctrl, left, right, say, ended }
 
 async function readAll() {
@@ -52,16 +52,29 @@ function readNear() {
   if (nearing?.from === changes) return nearing.done;
   const mine = (nearing = { from: changes });
   known.nearOld = false;
-  return (mine.done = api('GET', '/api/discoveries/near').then(x => x.pairs, () => known.near || []).then(pairs => {
+  return (mine.done = api('GET', `/api/discoveries/near${nearAt ? '?open=' + encodeURIComponent(nearAt) : ''}`).catch(() => ({ pairs: known.near || [] })).then(({ pairs = [], more, late, byThought, open: now }) => {
     if (nearing !== mine) return nearing ? nearing.done : false;
     nearing = null;
-    const shown = l => JSON.stringify(l?.map(p => ({ ...p, shares: 0 }))), // their words too, and whether an agent may read them
-      other = shown(pairs) !== shown(known.near);
-    known.near = pairs;
-    return other;
+    if (now?.closed && asking && !asking.at && asking.mode !== 'daily') asking = null; // what was asked about is private now
+    const was = known.near,
+      open = known.nearFrom === mine.from && was?.find(p => p.key === nearAt), // nothing was written since: what lies open stays
+      shown = l => JSON.stringify(l?.map(p => ({ ...p, worth: 0 }))); // their words too, and whether an agent may read them
+    known.nearFrom = late ? null : mine.from;
+    known.nearMore = Boolean(more);
+    known.nearSaid = Boolean(byThought);
+    known.near = !open || pairs.some(p => p.key === nearAt) ? pairs : [{ ...open, closed: now ? now.closed : open.closed }, ...pairs];
+    return shown(known.near) !== shown(was);
   }));
 }
+/** As long as the server has more to read there may be better ones: asked for now and then while you are here. */
+function keepNear(page) {
+  readNear().then(other => {
+    if (other && here() && !asking) redraw({ waits: true }); // this page may have been drawn again meanwhile
+    else if (known.nearMore) setTimeout(() => page.isConnected && keepNear(page), 4000);
+  });
+}
 let nearAt = null; // the one that lies open
+let shownNow = null; // the last one the server was told of: on another day it comes after what never lay open
 let answered = 0; // how often you answered one: a list read meanwhile may not know of it
 /** All of it, as it stands once what you answered is kept. */
 async function readNow() {
@@ -92,15 +105,19 @@ function load() {
     });
   return known.loading;
 }
+const may = x => x.allowAgents !== false;
+const notesIn = folder => api('GET', `/api/notes/tree?sync=0&includeAttachments=false&forAgents=1&folder=${encodeURIComponent(folder)}`);
+/** The folders with notes an agent may read; of one that is private, those in it that are not. */
+const openIn = async tree => (await Promise.all((tree.folders || []).filter(f => f.open).map(async f => (may(f) ? [f] : openIn(await notesIn(f.path)))))).flat();
 /** All your notes as one, and each folder of them: those an agent may read. True when they are others than before. */
 async function readFolders() {
-  const tree = await api('GET', '/api/notes/tree?sync=0&includeAttachments=false&forAgents=1').catch(() => null);
-  if (!tree) return false;
-  const was = JSON.stringify([known.notes, known.folders]),
-    may = x => x.allowAgents !== false;
-  const open = (tree.folders || []).filter(f => f.open && may(f));
-  known.notes = open.reduce((n, f) => n + f.open, (tree.files || []).filter(may).length);
-  known.folders = open.map(f => ({ id: 'note-folder:' + f.path, title: f.name }));
+  const tree = await notesIn('').catch(() => null),
+    open = tree && (await openIn(tree).catch(() => null));
+  if (!open) return false;
+  const was = JSON.stringify([known.notes, known.folders]);
+  known.notes = (tree.folders || []).reduce((n, f) => n + f.open, (tree.files || []).filter(may).length);
+  // Two of one name say where they are.
+  known.folders = open.map(f => ({ id: 'note-folder:' + f.path, title: open.some(o => o !== f && o.name === f.name) ? f.path.split('/').join(' / ') : f.name }));
   if (known.notes && may(tree)) known.folders.unshift({ id: 'note-folder:.', title: 'Your notes' });
   return was !== JSON.stringify([known.notes, known.folders]);
 }
@@ -148,7 +165,14 @@ function nearChanged() {
 on('archive:changed', () => {
   nearChanged();
   // What lies open is read again first, so that no words stand there that you have just taken out.
-  if (known.items) load().then(() => here() && known.near && !known.items.length && readNear()).then(() => here() && !(looking && onLook()) && !writingHere() && redraw({ waits: true })); // the keyboard stays where it is
+  if (known.items) load().then(() => here() && known.near && readNear()).then(() => here() && !(looking && onLook()) && !writingHere() && redraw({ waits: true })); // the keyboard stays where it is
+});
+
+// A note written elsewhere, or made private or open there: what lies open here is so at once.
+on('elsewhere', ({ changes }) => {
+  if (changes && !changes.some(c => ['privacy', 'note-doc', 'note-file'].includes(c.kind))) return;
+  nearChanged();
+  if (here() && known.near) readNear().then(other => other && here() && !writingHere() && redraw({ waits: true }));
 });
 
 const current = d => known.items?.find(x => x.id === d.id) || d;
@@ -236,7 +260,7 @@ async function hear(d) {
               if (onThis()) {
                 const live = document.querySelector('.th-answer-live');
                 if (live) {
-                  live.textContent = run.text;
+                  live.textContent = curly(run.text);
                   const box = live.closest('.th-talk');
                   if (box) {
                     box.style.setProperty('--all', box.scrollHeight + 'px');
@@ -386,10 +410,10 @@ function draw(page, r) {
     }
     return one(page, d);
   } // it stays when it is answered
-  if (known.items.length) return none(page);
-  if (!known.near || known.nearOld) {
-    readNear().then(other => other && here() && !asking && redraw({ waits: true })); // this page may have been drawn again meanwhile
-  }
+  if (!known.near || known.nearOld) keepNear(page);
+  else if (known.nearMore) setTimeout(() => page.isConnected && keepNear(page), 4000);
+  // When you have answered all of them, what was found here by what it says goes on.
+  if (known.items.length) return known.near?.length && known.nearSaid ? nearby(page) : none(page);
   if (!known.near) return page.append(h('div', { class: 'mind-empty' }, h('h1', null, 'Discoveries')), foot(null));
   return known.near.length ? nearby(page) : choose(page);
 }
@@ -562,14 +586,14 @@ function one(page, d) {
             h(
               'div',
               { class: 'th-answer mk-agent', 'data-agent': a.agent },
-              h('p', null, h('b', { class: 'mk-name' }, agentName(a.agent)), ' ', a.text),
+              h('p', null, h('b', { class: 'mk-name' }, agentName(a.agent)), ' ', curly(a.text)),
             ),
           ),
           answering?.id === d.id && answering.text
             ? h(
                 'div',
                 { class: 'th-answer mk-agent', 'data-agent': d.agent, 'aria-live': 'polite' },
-                h('p', null, h('b', { class: 'mk-name' }, agentName(d.agent)), ' ', h('span', { class: 'th-answer-live' }, answering.text)),
+                h('p', null, h('b', { class: 'mk-name' }, agentName(d.agent)), ' ', h('span', { class: 'th-answer-live' }, curly(answering.text))),
               )
             : null,
         ]
@@ -610,20 +634,21 @@ function keepLevel(el, nodes) {
 /** Draws again once a page that was not in memory has been read. A page that cannot be read changes nothing. */
 const fetchPages = (el, nodes) => readFor(nodes).then(came => came && el.isConnected && redraw({ waits: true }));
 
-/** Your own words and what stands near them. Nobody claims anything of the two: the title is the words they share. */
+/** Your own words and what stands near them. Nobody claims anything of the two: the title is the words they share, if there are any. */
 function nearby(page) {
   const all = known.near,
     i = Math.max(0, all.findIndex(p => p.key === nearAt)),
     pair = all[i],
     agent = known.settings?.agent;
   nearAt = pair.key;
+  if (shownNow !== pair.key) api('POST', '/api/discoveries/near/shown', { key: (shownNow = pair.key) }).catch(() => {});
   const step = k => {
     nearAt = all[(i + k + all.length) % all.length].key;
     redraw();
     if (document.activeElement === document.body) document.querySelector(`.fd-step [aria-label=${k < 0 ? 'Previous' : 'Next'}]`)?.focus({ preventScroll: true });
   };
   const nodes = [pair.left, pair.right].map(n => ({ ...n, title: n.workTitle })),
-    el = join({ title: pair.words.join('\u00a0· '), nodes }, {
+    el = join({ title: pair.words.slice(0, 4).join('\u00a0· ') || null, nodes }, {
       below: [
         h(
           'div',
@@ -636,7 +661,7 @@ function nearby(page) {
   page.append(
     el,
     foot(
-      null,
+      known.items.length ? 'new' : null,
       all.length > 1
         ? h(
             'div',
@@ -756,7 +781,7 @@ function index(page, kind) {
       { class: 'ix-row', href: '#discovery/' + d.id, 'data-id': d.id, style: { top: i * height + 'px', height: height + 'px' } },
       h('span', { class: 'ix-book l' }, about.get(d)[0]),
       words(d.nodes[0], 'l'),
-      h('span', { class: 'ix-title', 'data-agent': d.agent }, d.title),
+      h('span', { class: 'ix-title', 'data-agent': d.agent }, curly(d.title)),
       words(d.nodes[1], 'r'),
       h('span', { class: 'ix-book' }, about.get(d)[1]),
     );
@@ -969,7 +994,8 @@ function choose(page) {
     tie();
   };
   settle();
-  for (const p of [left, right]) if (p.chosen()) p.chosen().scrollIntoView({ block: 'nearest' });
+  left.show();
+  right.show();
   keepSettled(canvas.parentElement, settle);
   if (known.items.length) onKey(['Escape'], leaveBy);
 }

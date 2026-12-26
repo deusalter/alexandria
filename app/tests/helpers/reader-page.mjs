@@ -1,17 +1,17 @@
 // The Reader as a book: opening, moving, two pages, contents, finding, going back, bookmarks, type.
-// Two suites share these checks, so that they can run side by side: ui-reader-page-a and -b, each every second one.
+// Four suites share these checks, so that they can run side by side: ui-reader-page-a, -b and -c, each every third one, and -d.
 import fs from 'node:fs';
 import path from 'node:path';
 import { openReader, equal, ok, at, kept, select } from './reader.mjs';
 import { besideThePage } from './beside.mjs';
 
-const t = await openReader(['w-moby-dick', 'w-phaedrus']), check = t.runner.check, second = new URL(import.meta.url).searchParams.get('half') === 'b', M = '#reader/t-moby-dick-';
+const t = await openReader(['w-moby-dick', 'w-phaedrus']), check = t.runner.check, part = 'abcd'.indexOf(new URL(import.meta.url).searchParams.get('part')), M = '#reader/t-moby-dick-';
 const settle = (p) => p.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 60))));
 const active = (p, id) => p.waitForFunction((id) => window.AX.state.page?.id === id, id);
 const press = async (p, ...keys) => { for (const k of keys) { await p.keyboard.press(k); await settle(p); } };
 
-const half = (checks) => checks.filter((_, i) => i % 2 === +second);
-await t.together(half([
+const mine = (checks) => checks.filter((_, i) => i % 3 === part);
+await t.together(mine([
   () => check('a chapter opens at its name, with nothing before the text', async () => {
     const p = await t.page(M + '42'), r = await p.evaluate(() => { const b = document.querySelector('.book[data-text="t-moby-dick-42"]'), c = b.querySelector('.column'); return [c.firstElementChild.className, c.querySelector('h1').textContent, c.children[1].className.includes('first'), c.querySelector('h1').getBoundingClientRect().top > 60]; });
     equal(r, ['text-head', 'The Whiteness of the Whale', true, true], 'opening');
@@ -53,9 +53,11 @@ await t.together(half([
     const first = () => p.evaluate(() => { const s = document.querySelector('.book[data-text="t-moby-dick-42"] .blk.first').textContent; return [s.slice(0, 80).includes('\u00ad'), s.includes('\u00ad')]; }); equal(await first(), [false, true], 'as it opens');
   }),
   () => check('→ and ← turn a page while the text scrolls, as Page Down and Page Up do', async () => {
-    const p = await t.page(M + '37'), top = () => p.evaluate(() => Math.round(document.querySelector('.page-run').scrollTop)); await press(p, 'PageDown'); await settle(p); const one = await top(); await press(p, 'PageUp'); await settle(p); const none = await top(); ok(one > none + 200, 'a page: ' + [none, one]);
+    const p = await t.page(M + '37'), top = () => p.evaluate(() => new Promise((r) => { const s = document.querySelector('.page-run'); let was = -1, n = 0; const f = () => { n = s.scrollTop === was ? n + 1 : 0; was = s.scrollTop; n > 8 ? r(Math.round(was)) : requestAnimationFrame(f); }; f(); })); await press(p, 'PageDown'); await settle(p); const one = await top(); await press(p, 'PageUp'); await settle(p); const none = await top(); ok(one > none + 200, 'a page: ' + [none, one]);
     await press(p, 'ArrowRight'); await settle(p); equal(await top(), one, 'on'); await press(p, 'ArrowLeft'); await settle(p); equal(await top(), none, 'and back'); await press(p, 'Shift+ArrowRight'); await settle(p); equal(await top(), none, 'with Shift it is for choosing words');
     for (const [wide, goes] of [[100, one], [900, none]]) { await p.evaluate((w) => { document.querySelector('.try-table')?.remove(); const f = Object.assign(document.createElement('figure'), { className: 'blk table try-table', tabIndex: 0 }); f.style.cssText = 'position: fixed; top: 200px; left: 100px; width: 300px'; f.innerHTML = `<div style="width: ${w}px">1</div>`; AX.state.page.col.append(f); f.focus({ preventScroll: true }); }, wide); await press(p, 'ArrowRight'); await settle(p); equal(await top(), goes, 'in a table ' + wide + ' wide'); if (goes) { await press(p, 'ArrowLeft'); await settle(p); } }
+    // Lines half cut at the top stay as they are when a face arrives.
+    for (const by of [137, 11, 240]) { await p.evaluate((by) => document.querySelector('.page-run').scrollBy({ top: by }), by); const was = await top(); await settle(p); await p.evaluate(() => document.fonts.dispatchEvent(new Event('loadingdone'))); await settle(p); ok(Math.abs(await top() - was) <= 1, `a face arrives, and the page goes from ${was} to ${await top()}`); }
     await p.close();
   }),
   () => check('while the text scrolls, the foot says which page of the chapter you are at, and the last one is its end', async () => {
@@ -390,11 +392,11 @@ await t.together(half([
     }
   }),
 ]));
-// What comes now is asked for one after the other, and by the second half alone.
-if (second) {
-await check('an address that leads nowhere opens the book you were in; an empty archive says so', async () => {
+// What comes now is asked for one after the other, and by the last suite alone.
+if (part === 3) {
+await check('an address that leads nowhere opens the book you were in; an empty archive whose first books cannot be told says so', async () => {
   for (const to of ['#reader/t-nothing-99', M + '42?at=nope']) { const p = await t.page(to); ok(await p.isVisible('.book .blk'), to); await p.close(); }
-  const none = await openReader([], t), p = await none.page('#reader', { ready: '.page.reader' }); ok((await p.innerText('.page.reader')).includes('No book open'), 'empty'); await p.keyboard.press('c'); await p.keyboard.press('f'); await settle(p); equal(await p.locator('.page-panel').count(), 0, 'no keys for a book that is not there');
+  const none = await openReader([], t), p = await none.page('#reader', { ready: '.nothing', init: () => { const ask = window.fetch; window.fetch = (at, ...how) => (/\/api\/starters$/.test(String(at?.url || at)) ? Promise.resolve(new Response('{}', { status: 500 })) : ask(at, ...how)); } }); ok((await p.innerText('.page.reader')).includes('No book open'), 'empty'); await p.keyboard.press('c'); await p.keyboard.press('f'); await settle(p); equal(await p.locator('.page-panel').count(), 0, 'no keys for a book that is not there');
   equal(await p.evaluate((themes) => { const html = document.documentElement, line = document.querySelector('.nothing h1'), c = document.createElement('canvas').getContext('2d', { willReadFrequently: true }), was = [html.dataset.theme, html.dataset.light], faint = [];
     const light = (v) => { c.fillStyle = v; c.fillRect(0, 0, 1, 1); return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3).map((x) => ((x /= 255) <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4)).reduce((n, x, i) => n + x * [.2126, .7152, .0722][i], .05); };
     for (const theme of themes) for (const by of ['day', 'night']) { html.dataset.theme = theme; html.dataset.light = by; const two = [light(getComputedStyle(line).color), light(getComputedStyle(html).getPropertyValue('--ground').trim())], at = Math.max(...two) / Math.min(...two); if (at < 7) faint.push(theme + ' by ' + by + ': ' + at.toFixed(1)); }

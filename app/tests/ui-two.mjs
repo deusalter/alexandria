@@ -37,7 +37,7 @@ setConversationRunner(async ({ agent, prompt, signal }) => {
   const read = prompt.includes('"say":"agree"'), wait = read ? mood.reads : mood[agent];
   if (wait && !signal.aborted) await Promise.race([wait, new Promise(r => signal.addEventListener('abort', r))]);
   if (signal.aborted) return '';
-  if (mood.fails === agent) throw new Error('Codex is out of quota. Wait a moment, or ask another agent.');
+  if (mood.fails === agent) throw new Error('You’ve hit your limit · resets 8pm');
   const lamp = { ref: 't-harbour-1:2', quote: 'put out by the keeper’s own hand' };
   if (prompt.includes('== Their draft: ')) {
     const own = { ref: 'ms-room/01:3', quote: 'She turned the lamp down before the boat came in' };
@@ -305,14 +305,14 @@ try {
     mood = {};
   });
 
-  await check('when one gives no answer the other’s stands, and the empty side says why in a line and asks again', async () => {
+  await check('when one gives no answer the other’s stands, and the empty side says why and when it is back, and asks again', async () => {
     mood = { fails: 'codex' };
     await ask();
     await page.locator('.dl-two').click();
     await page.locator('.dl-line').press('Enter');
     await page.locator('.du-none.empty').waitFor();
     await settled();
-    equal(await text('.du-who.r'), 'Codex Codex has reached the limit of your plan. Ask again 3 calls', 'The empty side');
+    equal(await text('.du-who.r'), 'Codex Codex has reached the limit of your plan. It is back at 8pm. Ask again 3 calls', 'The empty side');
     equal([await page.locator('.du-who.l .du-none').count(), (await points()).length], [0, 3], 'The other stands alone');
     const side = await page.locator('.du-none').evaluate(x => x.getBoundingClientRect().left), book = await page.locator('.du-book').evaluate(x => x.getBoundingClientRect().right);
     ok(side > book, 'It stands on its own side');
@@ -466,7 +466,7 @@ try {
     await settled();
     equal([await text('.du-about'), await page.locator('.du-about').evaluate(a => [a.classList.contains('mk-you'), a.classList.contains('mk-book'), a.getAttribute('href')])], [`“${words}”`, [true, false, '#studio/ms-room/01']], 'The words it is about are yours');
     await page.locator('.du-book .leaf.own .lf-words').waitFor();
-    equal([await text('.du-book .lf-words'), await text('.du-book .lf-book'), await page.locator('.du-book .lf-p').count(), await page.locator('.du-book .lf-head').getAttribute('href')], ['She turned the lamp down before the boat came in,', 'The Lamp Room', 5, '#studio/ms-room/01'], 'The draft lies between them, open where the words are, and leads back to them');
+    equal([await text('.du-book .lf-words'), await text('.du-book .lf-book'), await page.locator('.du-book .lf-p').count(), await page.getByRole('link', { name: 'Open in the Studio' }).getAttribute('href')], ['She turned the lamp down before the boat came in,', 'The Lamp Room', 5, '#studio/ms-room/01?at=' + encodeURIComponent('She turned the lamp down before the boat came in')], 'The draft lies between them, open where the words are, and leads back to them');
     equal(await page.locator('.du-about').evaluate(a => getComputedStyle(a).fontFamily === getComputedStyle(document.querySelector('.du-q')).fontFamily), true, 'Your words are in your typeface');
     equal(await page.locator('.du-point.on .ec-acts').count(), 0, 'Take where nothing can be kept');
     await page.keyboard.press('k');
@@ -493,11 +493,11 @@ try {
       const { A } = await import('/ui/js/archive.js'), { leaf } = await import('/ui/js/mind/join.js'), chapter = A.get('ms-room/01'), was = chapter.text;
       chapter.text = ['Before.', '<!-- Is this', '', 'too much? -->', 'Clara **lowered** the wick[^1] <!-- too abrupt? --> while the ferry hung off the jetty.', 'After it.', '<!-- never ended', 'To the end.'];
       try {
-        const of = (n) => { const el = leaf(n, 'l'); return [el.querySelector('.lf-words').textContent.replace(/\s+/g, ' '), el.querySelectorAll('.lf-p').length, /too|ended|<!|-->/.test(el.textContent), el.querySelector('.lf-head').getAttribute('href')]; };
+        const of = (n) => { const el = leaf(n, 'l'); return [el.querySelector('.lf-words').textContent.replace(/\s+/g, ' '), el.querySelectorAll('.lf-p').length, /too|ended|<!|-->/.test(el.textContent), decodeURIComponent(el.querySelector('.lf-head').getAttribute('href'))]; };
         return [of({ ref: 'ms-room/01', quote: 'Clara lowered the wick while the ferry hung off the jetty.' }), of({ ref: 'ms-room/01:5', quote: 'the wick while the ferry' })];
       } finally { chapter.text = was; }
     });
-    equal(leaves.map(([words, ...rest]) => [words.replace(/\[?\^?1\]?(?= )/, ''), ...rest]), [['Clara lowered the wick while the ferry hung off the jetty.', 3, false, '#studio/ms-room/01'], ['the wick while the ferry', 3, false, '#studio/ms-room/01']], 'The leaf');
+    equal(leaves.map(([words, ...rest]) => [words.replace(/\[?\^?1\]?(?= )/, ''), ...rest]), [['Clara lowered the wick while the ferry hung off the jetty.', 3, false, '#studio/ms-room/01?at=Clara **lowered** the wick[^1] <!-- too abrupt? --> while the ferry hung off the jetty'], ['the wick while the ferry', 3, false, '#studio/ms-room/01?at=the wick[^1] <!-- too abrupt? --> while the ferry']], 'The leaf, and the way to the words as they are written');
   });
 
   await check('two who agree in everything: it stands once between their names, and is still heard at every point', async () => {
