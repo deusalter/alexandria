@@ -26,6 +26,7 @@ function alike(a, b) {
 const nameOf = (rel) => posix.basename(rel, extname(rel)).normalize('NFC').toLowerCase()
   .replace(/^(?:(?:ch(?:apter)?|part|section|scene|act|canto|letter)[\s._-]*)?\d+(?:\.\d+)*(?![\p{L}\p{N}])[\s._:-]*/u, '').trim();
 
+const textOf = async (c) => String(c.buf ?? (await fs.readFile(c.absPath).catch(() => '')));
 const isOf = (rec, msId) => rec?.action === 'manuscript' && rec.manuscriptId === msId;
 
 /** The words of a chapter as they are here, with those of the vault that were kept beside them. Nothing for one you took away. */
@@ -45,7 +46,7 @@ async function wordsHere(archiveDir, msId, rec) {
 export async function whereTheyWere(archiveDir, msId, files, chapters, there, { byWords = false } = {}) {
   const now = new Set(chapters.map((c) => c.relPath));
   const known = Object.fromEntries(Object.entries(files).filter(([rel, rec]) => isOf(rec, msId) && (now.has(rel) || !there.has(rel))));
-  const wordsNow = async (c) => String(c.buf ?? (await fs.readFile(c.absPath).catch(() => ''))), wordsThen = (rel) => wordsHere(archiveDir, msId, known[rel]);
+  const wordsNow = textOf, wordsThen = (rel) => wordsHere(archiveDir, msId, known[rel]);
   const was = new Map(), free = new Set(Object.keys(known)), left = new Set(chapters);
   const pair = (c, rel) => (was.set(c.relPath, rel), free.delete(rel), left.delete(c));
   for (const c of chapters) if (known[c.relPath]?.sourceSha256 === c.srcHash) pair(c, c.relPath);
@@ -114,15 +115,21 @@ export async function homesOf(archiveDir, vaultEntry, folder, files) {
 
 /**
  * The folder whose manuscript lies in another one by now, or null: none of its chapters is where it was, and at least half
- * of them (or of those here now) are among `chapters`, by their words.
+ * of them (or of those here now) are among `chapters`, by their words. An empty Epilogue or a short dedication, which may be
+ * the same in two novels, says nothing.
  */
 export async function movedFolder(archiveDir, vaultEntry, chapters, { folders, there }) {
-  let best = null;
+  let best = null, telling = null;
   for (const [folder, msId] of Object.entries(vaultEntry.manuscriptsByFolder || {})) {
     const its = Object.keys(vaultEntry.files).filter((rel) => isOf(vaultEntry.files[rel], msId));
     if (folders.has(folder) || !its.length || its.some((rel) => there.has(rel))) continue;
-    const met = (await whereTheyWere(archiveDir, msId, vaultEntry.files, chapters, there, { byWords: true })).size;
-    if (met * 2 >= Math.min(its.length, chapters.length) && met > (best?.met || 0)) best = { folder, met };
+    if (!telling) {
+      telling = new Set();
+      for (const c of chapters) if (runsOf(await textOf(c)).size >= ENOUGH) telling.add(c.relPath);
+    }
+    const was = await whereTheyWere(archiveDir, msId, vaultEntry.files, chapters, there, { byWords: true });
+    const met = [...was.keys()].filter((rel) => telling.has(rel)).length;
+    if (met * 2 >= Math.min(its.length, telling.size) && met > (best?.met || 0)) best = { folder, met };
   }
   return best?.folder ?? null;
 }

@@ -1817,7 +1817,7 @@ export async function importObsidianVault(
       }
 
       // What is known of a chapter goes with it to the name that it has in the vault by now.
-      const wasAt = await whereTheyWere(archiveDir, msId, vaultEntry.files, readChapters, inVault);
+      const wasAt = await whereTheyWere(archiveDir, msId, vaultEntry.files, readChapters, inVault, { byWords: Boolean(renamed) }); // in another folder a name alone says nothing
       const leftFolder = (ch) => wasAt.has(ch.relPath) && path.posix.dirname(wasAt.get(ch.relPath)) !== path.posix.dirname(ch.relPath);
       const moves = [...wasAt].filter(([rel, was]) => rel !== was);
       if (moves.length || renamed) {

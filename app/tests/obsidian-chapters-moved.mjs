@@ -179,6 +179,19 @@ try {
     await b.now({ 'Other/Prologue.md': words('Elsewhere'), 'Other/Chapter 1.md': words('Another') });
     assert.deepEqual(b.counts(await b.move('Other')), [2, 0, 0, 0]);
     assert.deepEqual([(await b.books()).length, await b.order()], [2, ['One', 'Two', 'Prologue']]);
+    for (const stub of ['', '# Epilogue\n', 'For my mother, who read it first.\n']) {
+      const n = await novel({ 'Novel/Prologue.md': words('Prologue'), 'Novel/Chapter 1.md': words('One'), 'Novel/Epilogue.md': stub });
+      await n.now({ 'Other/Prologue.md': words('Elsewhere'), 'Other/Epilogue.md': stub });
+      assert.deepEqual(n.counts(await n.move('Other')), [2, 0, 0, 0], JSON.stringify(stub));
+      assert.ok((await n.order()).includes('Prologue'), 'its prologue is gone');
+    }
+  });
+
+  await check('a young novel with one chapter written is known in another folder, and a chapter written anew there lies beside the old one', async () => {
+    const b = await novel({ 'Novel/01 Quay.md': words('Quay'), 'Novel/02 Boat.md': words('Boat'), 'Novel/03 Inn.md': '', 'Novel/04 Mole.md': '' });
+    await b.now({ 'Other/01 Quay.md': words('Quay'), 'Other/02 Boat.md': words('Anew'), 'Other/03 Inn.md': '', 'Other/04 Mole.md': '' });
+    await b.move('Other');
+    assert.deepEqual([(await b.books()).length, (await b.order()).filter(Boolean).sort()], [1, ['Anew', 'Boat', 'Quay']]);
   });
 
   await check('choosing the folder round the chapters this time, or one within it, makes no second book of them', async () => {
