@@ -975,30 +975,5 @@ html[data-theme=selvedge] .today .db-date b { font-size: calc(var(--t-6) * 1.2);
 /* The page: a face with real small capitals beside the text's, and what is drawn at the window's edge (docs/design/page.md). */
 html[data-theme=selvedge] { --f-sc: "EB Garamond", serif; --rail-l: 14; }
 
-/* A key must be told from every other: not in blackletter. */
-html[data-theme=selvedge] .set-sheet dd.one, html[data-theme=selvedge] .set-name:not(.voice) { font-family: var(--f-text); }
-
-/* The names of places, before you type, are read at a glance: not in blackletter. */
-html[data-theme=selvedge] .alone .fi-name { font-family: var(--f-text); }
-html[data-theme=selvedge] .bring-row input { font-family: var(--f-text); }
-
 /* Nothing here yet (nothing.js): the words stand where the threads part, and what you press is the shuttle. */
 html[data-theme=selvedge] .nothing { --no-x: 21%; --no-y: 40%; } html[data-theme=selvedge] .no-ways { flex-direction: column; align-items: flex-start; margin-left: calc(38 * var(--u)); }
-
-/* Blackletter is for names set large. Smaller than that its O is read as V and its T as U: names in lists, over groups and
-   on small labels stand in the book's face, and yours in your own. */
-html[data-theme=selvedge] :is(.gd-names button[data-kind=work], .fi-group, .mn-day, .days-names, .src-when small, .dl-crux, .ar-one h3, .cs-one b, .rt-book, .ix-title, .ix-find, .lib-title:is(.long, .longer, .longest), .book h3.blk-h) { font-family: var(--f-text); letter-spacing: 0; }
-html[data-theme=selvedge] :is(.pp-row.part, .pp-book, .rt-corner h1, .rt-q, .rt-add, .rt.large .rt-ends, .ev-new, .ev-row.ev-q) { font-family: var(--f-you); }
-html[data-theme=selvedge] :is(.fi-group, .mn-day, .pp-row.part, .pp-book, .lib-title.long, .lib-title.longer, .lib-title.longest, .book h3.blk-h) { font-weight: 600; }
-html[data-theme=selvedge] .page.library[data-shelf=case] .lib-title:is(.long, .longer, .longest) { font-weight: 600; }
-
-/* What you asked, under the answer: your words, in your face, not in capitals. */
-html[data-theme=selvedge] .gloss .gf.label { font: italic 400 1em/1.45 var(--f-you); letter-spacing: 0; text-transform: none; color: var(--ink-you); }
-/* Under the text, where there are no margins, the thread is the edge: no second line beside it, and the words keep clear of it. */
-html[data-theme=selvedge] .book.narrow .under { border-inline-start: 0; }
-html[data-theme=selvedge] .book.narrow .under:is(.mk-agent, .note) { padding-inline-start: 22px; }
-
-/* Where the great warp hangs there is no second one beside it. Over your days and people nothing runs along the band. */
-body:has(#main .nothing:not([hidden])) .sv-orn-warp { visibility: hidden; }
-html[data-theme=selvedge] .page:is(.reading, .studio):has(> .nothing:not([hidden])) { margin-left: 0; }
-.page:has(.desk-days:not([hidden])) .sv-shuttle, .page.names .sv-shuttle { visibility: hidden; }

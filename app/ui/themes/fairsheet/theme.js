@@ -78,7 +78,9 @@ function island(w, W, H, u) {
     const line = even.map((v, i) => { const [c, t] = SIXTY[i], d = (even[(i + 1) % 60] - even[(i + 59) % 60]) / (2 * TURN); return [(v + off) * c - d * t, (v + off) * t + d * c]; }), ys = line.map(p => p[1]), up = Math.min(1, (cy - 1.5 * u) / -Math.min(...ys)), down = Math.min(1, (H - 4 * u - cy) / Math.max(...ys));
     ring.setAttribute('d', round(line.map(([x, y]) => [clamp(cx + x, 1.5 * u, W - 1.5 * u), cy + y * (y < 0 ? up : down)]))); // flatter where the title or the row above is near
   };
-
+  const g = svgEl('svg', { class: 'fs-isle', width: W, height: H, 'aria-hidden': 'true' }), far = clamp(w.progress || 0, 0, 1), dx = (r() - .5) * rx * .3, dy = (r() - .5) * ry * .3;
+  const from = r() * 6.28, islets = Array.from({ length: more }, (_, i) => { const a = from + i * (.55 + r() * .75), k = 1.42 + r() * .3, s = ry * (.1 + r() * .13); return [cx + Math.cos(a) * rx * k, cy + Math.sin(a) * ry * k, s * (1.1 + r() * .7), s, r() * 180]; });
+  const blob = (cls, grow) => islets.map(([x, y, a, b, t]) => svgEl('ellipse', { class: cls, cx: f1(x), cy: f1(y), rx: f1(a + grow), ry: f1(b + grow), transform: `rotate(${f1(t)} ${f1(x)} ${f1(y)})` }));
   const high = 1 + clamp(Math.round((w.pages || 260) / 190), 1, 4), hills = Array.from({ length: high }, (_, i) => { const q = (i + 1) / (high + .4); return svgEl('path', { class: 'hill', d: edge(1 - q * .86, .8, dx * q * 1.6, dy * q * 1.6) }); });
   g.append(...blob('sh1', 7 * u), svgEl('path', { class: 'sh1', d: edge(1.5, .55) }), ...blob('sh2', 3.4 * u), svgEl('path', { class: 'sh2', d: edge(1.24, .8) }), ...blob('land islet', 0), svgEl('path', { class: 'land', d: shore }), ...(w.offered ? [] : hills), ring, svgEl('path', { class: 'coast pecked', d: shore }));
   if (far) g.append(svgEl('path', { class: 'coast', d: shore, pathLength: 100, 'stroke-dasharray': far >= .99 ? 'none' : far * 100 + ' 100' }));
@@ -139,7 +141,7 @@ kit.registerTheme({
 
   slots: {
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
-    day: kit.later(() => morning().then((m) => m.day)),
+    month: kit.later(() => import('./month.js').then((m) => m.month)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     // ── Library: an archipelago. A book is an island, larger for a longer one; its coast is drawn as far as you have read
     //    and pecked where you have not been, and the soundings off it are your notes. One nobody knows is only guessed at.

@@ -81,8 +81,8 @@ export function makeBringIn(o) {
   /** Another theme. */
   const respin = () => { spun = new WeakMap(); for (const el of list.querySelectorAll('.bring-long')) { spun.set(el._piece, el); near.unobserve(el); near.observe(el); } };
   function draw() {
-    if (!d) { root.className = 'page bringin even empty'; root.replaceChildren(h('div', { class: 'bring-none' }, h('h1', null, 'Your draft'), thread, h('div', { class: 'bring-ways' }, h('button', { type: 'button', class: 'primary', onclick: choose }, 'Choose a file'), h('button', { type: 'button', class: 'word', onclick: chooseProject }, 'Choose a Scrivener project')), said), file); lay(); return; }
-    root.className = 'page bringin even'; title.value = d.title; fit(); by.value = d.byline || ''; kind();
+    if (!d) { root.className = 'page bringin even empty'; root.replaceChildren(h('div', { class: 'bring-none' }, o.nothing('Your draft', h('button', { type: 'button', class: 'primary', onclick: choose }, 'Choose a file'), h('button', { type: 'button', class: 'word', onclick: chooseProject }, 'Choose a Scrivener project'), said)), file); return; }
+    root.className = 'page bringin even'; title.value = d.title; by.value = d.byline || ''; kind();
     root.replaceChildren(h('aside', { class: 'bring-side', 'aria-label': 'Chapters' }, h('div', { class: 'bring-head' }, title, by, h('div', { class: 'bring-kind' }, kinds, h('button', { type: 'button', class: 'word', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onkeydown: (e) => { if (e.key === 'ArrowDown') { e.preventDefault(); e.currentTarget.click(); } }, onclick: (e) => o.menu(e.currentTarget, [{ label: 'A file', act: choose }, { label: 'A Scrivener project', act: chooseProject }]) }, 'Another draft'))), list, h('div', { class: 'bring-foot' }, d.warnings.length ? h('div', { class: 'bring-warn' }, d.warnings.map((w) => h('p', null, w))) : null, h('div', { class: 'bring-do' }, go, undo), said)), h('div', { class: 'bring-view' }, text, mark), file); pieces(); if (at) show(at);
   }
   function pieces(focus) {

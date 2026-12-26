@@ -5,7 +5,7 @@ import { agentsHere, askOpen, closeAsk, openAsk } from '../ask.js';
 import { emit, on } from '../bus.js';
 import { h } from '../dom.js';
 import { announce, below } from '../pieces.js';
-import { searchFor, searching } from '../search.js';
+import { searching } from '../search.js';
 import { hand } from '../hand.js';
 import { toast } from '../pieces.js';
 import { agentGloss, answersFor, drawFurniture } from '../page.js';

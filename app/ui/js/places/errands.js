@@ -17,7 +17,7 @@ import { sayUndo } from '../mind/undo.js';
 import { dayOf } from '../morning.js';
 import { newest } from '../newest.js';
 import { count, nothing, toast } from '../pieces.js';
-import { go, hrefFor, replace } from '../router.js';
+import { go, replace } from '../router.js';
 import { store } from '../store.js';
 
 const b = (label, act, cls = '', more = {}) => h('button', { type: 'button', class: 'mbt ' + cls, onclick: act, ...more }, label);
@@ -433,11 +433,9 @@ function one(page, id, chosenId, note, place = 1) {
 
 // ---------- a new one ----------
 function compose(page) {
-  const drafts = A.manuscripts.filter(m => (m.chapters || []).length),
-    books = A.works.filter(w => (w.anchorTexts || []).length),
-    sets = shelves(),
-    all = [...drafts, ...books];
-  if (!all.length) {
+  const books = A.works.filter(w => (w.anchorTexts || []).length),
+    sets = shelves();
+  if (!books.length) {
     page.append(nothing('Errands', h('a', { class: 'primary', href: '#library' }, 'Add a book')));
     return;
   }

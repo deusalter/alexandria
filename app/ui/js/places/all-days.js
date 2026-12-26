@@ -5,7 +5,7 @@ import { A, api, refresh } from '../archive.js';
 import { clock } from '../beside.js';
 import { h } from '../dom.js';
 import { daysHref, edge } from '../edge.js';
-import { calledOf, iso, longDate } from '../mind/daybook.js';
+import { iso, longDate } from '../mind/daybook.js';
 import { nothing, toast } from '../pieces.js';
 import { go, replace } from '../router.js';
 

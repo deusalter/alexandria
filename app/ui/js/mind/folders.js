@@ -8,9 +8,7 @@ import { hand } from '../hand.js';
 import { go, hrefFor, redraw } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
-import { fold } from '../match.js';
-import { iso, longDate } from './dates.js';
-import { allMarks, booksOf, finder, pieces } from './marks.js';
+import { iso, longDate } from './daybook.js';
 import { announce, nothing, nowhere, toast } from '../pieces.js';
 import { arrow, openMenu } from '../menu.js';
 import { failed, sayUndo } from './undo.js';
@@ -781,19 +779,13 @@ export async function trash(P) {
     ...gone.items.map(t => ({ ...t, from: 'Templates', back: '/api/templates/restore', at: t.trashedAt })),
   ].sort((a, b) => b.at - a.at);
   if (!items.length) return void P.page.append(nothing('The trash is empty'));
-  let last = '';
   P.leaf.append(
     h(
       'div',
-      { class: 'fp tr scroller' },
-      h('h1', { class: 'ns-title' }, 'Trash'),
-      items.map((t, i) => {
-        const day = t.at ? when(t.at) : '',
-          say = day === last ? '' : day,
-          words = t.isDir ? (t.holds || []).join(', ') : beginning(t.opening),
-          days = t.originalPath && !t.isDir && isNote(t.originalPath) && h('a', { class: 'word', href: daysHref('memory/notes/' + t.originalPath) }, 'Earlier days');
-        last = day;
-        return h(
+      { class: 'ns scroller' },
+      h('h1', { class: 'ns-title tr-title' }, 'Trash'),
+      items.map(t =>
+        h(
           'div',
           { class: 'fp-row tr-row' },
           h('span', { class: 'fp-when' }, say),

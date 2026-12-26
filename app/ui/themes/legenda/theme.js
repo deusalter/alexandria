@@ -195,7 +195,7 @@ kit.registerTheme({
 
   slots: {
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
-    day: kit.later(() => morning().then((m) => m.day)),
+    month: kit.later(() => import('./month.js').then((m) => m.month)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     // Corpus Libri: every book wears the skin of its beast in pen, and coloured pencil as far up as you have read. The head of
     // each is coloured in any case: it says the kind. One that faces you shows the whole beast.

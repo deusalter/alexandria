@@ -100,7 +100,7 @@ try {
     // Lazy startup (ui/js/loader.js): the shell, the worn theme and the opening screen, and every theme's small script.
     // 137 on GitHub when it landed (some of the start’s own questions of the server are counted there): the limit is that plus two. A new file that comes with the start counts; fetch it where it is used.
     // What you open now and then comes when you first do.
-    const early = requests.filter((r) => /\/(studio\/(people|days|versions|second)|reader\/lines|desk\/(press|bringin)|themes\/\w+\/(strand|nothing)|js\/(caret|nothing))\.js|\/css\/people\.css/.test(r));
+    const early = requests.filter((r) => /\/(studio\/(people|days|versions|second)|reader\/lines|desk\/(press|bringin)|themes\/\w+\/(strand|nothing|month)|js\/(caret|nothing|month))\.js|\/css\/people\.css/.test(r));
     assert.deepEqual(early, [], 'fetched before anybody opened it');
     assert.ok(requests.length <= 141, `Open made ${requests.length} requests (limit 141): ${requests.map((r) => r.split('?')[0]).join(' ')}`);
     assert.ok(openScriptMs < 3500, `Open ran ${Math.round(openScriptMs)} ms of renderer script work (limit 3500 ms)`);

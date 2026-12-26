@@ -7,8 +7,6 @@ import { go } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { nothing } from '../pieces.js';
-import { coming, slot } from '../themes.js';
-import { plate } from './plate.js';
 
 export function mount(main, route, ctx) {
   let styles = [...BUILTIN_STYLES];
@@ -23,7 +21,7 @@ export function mount(main, route, ctx) {
   const near = new IntersectionObserver(l => { for (const x of l) if (x.isIntersecting) { near.unobserve(x.target); x.target._draw(); } }, { rootMargin: '300px' });
   const bound = (id) => { const w = (A.works || []).find(x => x.id === id); if (!w) return null; const el = plate(w); near.observe(el); return el; };
   const page = makeSources({
-    host: main, A, api, store, page: true, bound, slot, coming, nothing,
+    host: main, A, api, store, page: true, nothing,
     style: () => chosenCitationStyle(store, A),
     styles: () => styles,
     restyle: (id) => { store.set('citation.style', id); },

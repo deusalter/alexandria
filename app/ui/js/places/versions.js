@@ -5,7 +5,7 @@ import { A, agentName, api, known, refresh } from '../archive.js';
 import { inside, none, same, when } from '../beside.js';
 import { afterYou, on } from '../bus.js';
 import { h } from '../dom.js';
-import { calledOf, longDate } from '../mind/daybook.js';
+import { longDate } from '../mind/daybook.js';
 import { nothing, toast } from '../pieces.js';
 import { go } from '../router.js';
 import { forks, together } from '../two.js';

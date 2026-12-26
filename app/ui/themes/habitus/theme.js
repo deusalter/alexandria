@@ -68,7 +68,7 @@ kit.registerTheme({
 
   slots: {
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
-    day: kit.later(() => morning().then((m) => m.day)),
+    month: kit.later(() => import('./month.js').then((m) => m.month)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     /* ---------- 1. SHELF: THE CABINET ---------- */
     shelf(el, ctx) {
@@ -78,8 +78,8 @@ kit.registerTheme({
         least: 124, most: 620, across: 14, down: 8, tall: w => w * .76 + 74,
         title: w => ({ wide: w - 16, high: 47, leading: 1.18, lines: 2 }),
         draw(w, b, { u, size: sizeOf, name }) {
-          const mine = kit.A.manuscripts.find(m => m.id === w.id);
-          const body = h('span', { class: 'hb-body', 'data-picture': true, style: { height: b.w * .76 + 'px' } }); body.innerHTML = drawing(kit.asYours(w), mine, Math.round(b.w * .7));
+          const mine = kit.A.manuscripts.find(m => m.id === w.id), size = Math.round(b.w * .7);
+          const body = h('span', { class: 'hb-body', style: { height: b.w * .78 + 'px' } }); if (!w.offered) body.innerHTML = mine ? colonySVG(mine, size) : workSVG(w, today, size);
           return [body, h('span', { class: 'hb-title', style: { fontSize: sizeOf(w) + 'px' } }, name(w)), h('span', { class: 'hb-author' }, mine ? '' : (w.authorSort || w.author || '').split(',')[0])];
         },
       });

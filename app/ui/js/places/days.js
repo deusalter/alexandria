@@ -9,7 +9,7 @@ import { edge } from '../edge.js';
 import { fold, holds, seek, termsOf } from '../match.js';
 import { marksApart } from '../marks.js';
 import { mount as allDays, named } from './all-days.js';
-import { calledOf, iso, isYours, longDate } from '../mind/daybook.js';
+import { iso, isYours, longDate } from '../mind/daybook.js';
 import { nothing, toast } from '../pieces.js';
 import { go, replace } from '../router.js';
 import { changes, forks, together, words } from '../two.js';

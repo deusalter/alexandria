@@ -33,7 +33,7 @@ try {
   const headings = () => page.evaluate(() => [...document.querySelectorAll('h1')].filter((e) => e.getClientRects().length).map((e) => e.textContent));
 
   await runner.check('Each of them says once where you are, and has one heading', async () => {
-    for (const [hash, sel, name] of [['#human-memory', '.db', 'Notes'], ['#human-memory/notes', '.nothing', 'No notes yet'], ['#human-memory/n/' + encodeURIComponent(note.path), '.ns textarea.ns-title', 'Low water']]) {
+    for (const [hash, sel, name] of [['#human-memory', '.db', 'Notes'], ['#human-memory/notes', '.nothing', 'No notes yet'], ['#human-memory/n/' + encodeURIComponent(note.path), '.ns textarea.ns-title', 'Low water'], ['#agent-memory', '.vc', 'Agents’ memory']]) {
       const heard = (await go(hash, sel)).filter((l) => !stillReading(l)), found = await headings();
       ok(heard.length && !twice(heard).length, `${hash} says ${JSON.stringify(heard)}`);
       ok(found.length === 1 && found[0] === name, `${hash} has ${JSON.stringify(found)}`);

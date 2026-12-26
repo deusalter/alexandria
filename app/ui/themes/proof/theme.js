@@ -141,7 +141,7 @@ kit.registerTheme({
   reading: 'The book is printed in carbon. Your hand is pen blue — continuous tone, never dithered, including your memory. Each machine prints in its own risograph spot ink, screen, and typeface: Claude Code in vermilion halftone dots and Redaction serif, Codex in teal diagonal lines and Commit Mono, Antigravity in plum cross-dither and Space Grotesk. Inferred lines carry each machine’s own underscore (dotted, dashed, doubled). The colour bar at the right edge prints itself as you read.',
   slots: {
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
-    day: kit.later(() => morning().then((m) => m.day)),
+    month: kit.later(() => import('./month.js').then((m) => m.month)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     // A press sheet: every cover pulled in two inks, its title beside it in what the plate leaves of the cell.
     shelf(el, ctx) {
@@ -151,14 +151,13 @@ kit.registerTheme({
         least: 176, most: 560, across: 22, down: 14, head: 7, grow: 1.25, tall: w => (w - beside) * 1.2, good: plate, // the larger pictures, then the wider words
         title: (w, high) => ({ wide: w - plate(w, high) - 18, high: high * .72, leading: 1.1, lines: 5 }),
         draw(w, b, { u, night, size, name: nameOf }) {
-          const mine = w.id.startsWith('ms-'), name = nameOf(w), dot = b.h > 260 * u ? 2 : 1, wide = plate(b.w / u, b.h / u) * u;
-          const c = h('canvas', { class: 'p-plate', 'data-picture': true, width: Math.round(wide / dot), height: Math.round(wide * 1.5 / dot) }); Object.assign(c.style, { width: c.width * dot + 'px', height: c.height * dot + 'px' });
-          const own = sheet(w.offered ? w.id + ' pull' : w.id, c.width, c.height);
-          // A book you may add is a first pull, thin and in one ink. The one you choose is printed. Of one nobody knows there is only the plate.
-          if (w.offered && !kit.unknown(w)) { let was = null; c.pull = (full) => { if (full !== was) print(c, (was = full) ? own : (x, y) => [own(x, y)[0] * .42, 0], night); }; }
-          else if (!w.offered) print(c, own, night);
-          if (kit.hasPicture(w)) { const img = kit.picture(kit.coverOf(w), { onload: () => print(c, tonesOf(img, c.width, c.height, night), night) }); }
-          return bare ? c : [c, h('span', { class: 'p-words' }, h('span', { class: 'p-title', style: { fontSize: size(w) + 'px' } }, name), mine ? null : h('span', { class: 'p-author' }, (w.authorSort || w.author || '').split(',')[0]))];
+          const mine = w.id.startsWith('ms-'), name = nameOf(w), dot = b.h > 260 * u ? 2 : 1;
+          const c = h('canvas', { class: 'p-plate', width: Math.round((b.w - beside * u) / dot), height: Math.round(b.h / dot) }); Object.assign(c.style, { width: c.width * dot + 'px', height: c.height * dot + 'px' });
+          if (!w.offered) {
+            print(c, sheet(w.id, c.width, c.height), night);
+            if (kit.hasPicture(w)) { const img = kit.picture(kit.coverOf(w), { onload: () => print(c, tonesOf(img, c.width, c.height), night) }); }
+          }
+          return [c, h('span', { class: 'p-words' }, h('span', { class: 'p-title', style: { fontSize: size(w) + 'px' } }, name), mine ? null : h('span', { class: 'p-author' }, (w.authorSort || w.author || '').split(',')[0]))];
         },
         lit: (books, look, chosen) => { for (const { el: it, w } of books) it.querySelector('.p-plate').pull?.(w.id === chosen); },
       });
