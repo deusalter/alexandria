@@ -39,9 +39,10 @@ async function wordsHere(archiveDir, msId, rec) {
 /**
  * Which chapter of the last move each file is: `Map(relPath -> the relPath it had)`, for those that were there under any name.
  * `files`: what is known of the vault's files. `chapters`: `[{ relPath, srcHash, buf or absPath }]`, those of the manuscript
- * `msId` now. `there`: the names of all files in the vault: one that is no chapter now is still itself.
+ * `msId` now. `there`: the names of all files in the vault: one that is no chapter now is still itself. `byWords`: only those
+ * that have the same words, or most of them: every novel may have a Prologue.
  */
-export async function whereTheyWere(archiveDir, msId, files, chapters, there) {
+export async function whereTheyWere(archiveDir, msId, files, chapters, there, { byWords = false } = {}) {
   const now = new Set(chapters.map((c) => c.relPath));
   const known = Object.fromEntries(Object.entries(files).filter(([rel, rec]) => isOf(rec, msId) && (now.has(rel) || !there.has(rel))));
   const wordsNow = async (c) => String(c.buf ?? (await fs.readFile(c.absPath).catch(() => ''))), wordsThen = (rel) => wordsHere(archiveDir, msId, known[rel]);
@@ -75,6 +76,8 @@ export async function whereTheyWere(archiveDir, msId, files, chapters, there) {
     if (n >= ALIKE) near.push({ c, rel, n });
   }
   for (const { c, rel } of near.sort((a, b) => b.n - a.n)) if (left.has(c) && free.has(rel)) pair(c, rel);
+
+  if (byWords) return was;
 
   // Written anew: the one that was at that place, else the only one of that name whose file is gone.
   // But when others got new numbers, a "Chapter 4" with other words is another chapter: the one that was there stays here.
@@ -111,14 +114,14 @@ export async function homesOf(archiveDir, vaultEntry, folder, files) {
 
 /**
  * The folder whose manuscript lies in another one by now, or null: none of its chapters is where it was, and at least half
- * of them (or of those here now) are among `chapters`.
+ * of them (or of those here now) are among `chapters`, by their words.
  */
 export async function movedFolder(archiveDir, vaultEntry, chapters, { folders, there }) {
   let best = null;
   for (const [folder, msId] of Object.entries(vaultEntry.manuscriptsByFolder || {})) {
     const its = Object.keys(vaultEntry.files).filter((rel) => isOf(vaultEntry.files[rel], msId));
     if (folders.has(folder) || !its.length || its.some((rel) => there.has(rel))) continue;
-    const met = (await whereTheyWere(archiveDir, msId, vaultEntry.files, chapters, there)).size;
+    const met = (await whereTheyWere(archiveDir, msId, vaultEntry.files, chapters, there, { byWords: true })).size;
     if (met * 2 >= Math.min(its.length, chapters.length) && met > (best?.met || 0)) best = { folder, met };
   }
   return best?.folder ?? null;
