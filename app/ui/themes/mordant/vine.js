@@ -5,6 +5,7 @@ import * as kit from '../../js/theme-kit.js';
 import { Grow as G } from './grow.js';
 import { glaze, Wash } from './wash.js';
 
+export const dyeOf = (book) => FLOWERS[G.hashStr(book) % FLOWERS.length]; // every book has its own
 const PIG = ['#E0A92E', '#B8324A', '#2D5FA8', '#2F7F62', '#C2491F'], GREEN = 3, FLOWERS = [1, 0, 4, 2];
 const rgb = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16) / 255), n = (v) => +v.toFixed(1);
 const PETALS = [0, 1, 2, 3, 4].map((k) => -Math.PI / 2 + k * Math.PI * .4);
@@ -12,7 +13,7 @@ const PETALS = [0, 1, 2, 3, 4].map((k) => -Math.PI / 2 + k * Math.PI * .4);
 // ---------- the colour: every blossom, bud and leaf is painted once for a scale and a light, away from the page ----------
 const CELL = 44, ACROSS = 5, CELLS = [...PIG.map((_, i) => 'leaf' + i), ...FLOWERS.map((i) => 'open' + i), ...FLOWERS.map((i) => 'bud' + i)];
 let coat = null;
-function painted(z, night) {
+export function painted(z, night) {
   const key = [n(z), night].join(); if (coat?.key === key) return coat.cells; coat?.stop();
   const pots = PIG.map(() => []), hearts = [], mine = coat = { key, cells: null, stop() {} };
   CELLS.forEach((name, c) => {
@@ -41,7 +42,7 @@ const SHAPES = {
   open: [PETALS.map(petal).join(''), PETALS.map((a) => `M${n(Math.cos(a) * 3.4)} ${n(Math.sin(a) * 3.4)}L${n(Math.cos(a + .1) * 8)} ${n(Math.sin(a + .1) * 8)}`).join('')],
   bud: ['M0 8C-6.4 5 -6 -5 0 -11.5C6 -5 6.4 5 0 8', 'M0 8C-1.6 3 -1.4 -4 0 -11.5M0 8C-5.4 7 -6 3 -5 .4C-3 2 -1 5 0 8C1 5 3 2 5 .4C6 3 5.4 7 0 8'],
 };
-function piece(kind, pig, x, y, turn, size, { z, ink, cells }) {
+export function piece(kind, pig, x, y, turn, size, { z, ink, cells }) {
   const g = kit.shape('g', { class: 'm-' + kind, transform: `translate(${n(x)} ${n(y)}) rotate(${n(turn)}) scale(${+(size * z).toFixed(3)})` }), [edge, veins] = SHAPES[kind];
   const tint = kit.shape('image', { class: 'm-tint', x: -CELL / 2, y: -CELL / 2, width: CELL, height: CELL }); tint.dataset.cell = kind + pig;
   if (pig != null) { g.append(kit.shape('path', { d: edge, fill: PIG[pig], opacity: .55 }), tint); if (cells) colour(tint, cells); }
@@ -108,7 +109,7 @@ export function vine(el, ctx) {
   } else leaves(g, notes, top);
 
   if (flowers) {
-    const pig = FLOWERS[G.hashStr(book) % FLOWERS.length], wide = Math.min(1, (P.right.offsetWidth - 16) / 134), at = (x, y) => [x0 + x * wide * z, top + y * z], twigs = [], heads = [];
+    const pig = dyeOf(book), wide = Math.min(1, (P.right.offsetWidth - 16) / 134), at = (x, y) => [x0 + x * wide * z, top + y * z], twigs = [], heads = [];
     const twig = (x, y, x1, y1) => twigs.push(`M${n(x0)} ${n(head)}C${n(x0)} ${n(head - 34 * z)} ${n(x1)} ${n(y1)} ${n(x)} ${n(y)}`);
     for (let i = 0; i < marks; i++) { const [dx, dy, size] = SPRAY[i], [x, y] = at(dx, dy); twig(x, y, x + 5 * z, y + (TALL - dy) * .55 * z); heads.push(piece('open', pig, x, y, (r() - .5) * 50, size, look)); }
     if (!marks) { const [x, y] = at(-30, 66); twigs.push(`M${n(x0)} ${n(head)}C${n(x0 + 2 * z)} ${n(top + 46 * z)} ${n(x + 8 * z)} ${n(top + 14 * z)} ${n(x + 1 * z)} ${n(y - 10 * z)}`); heads.push(piece('bud', pig, x, y, 188, 1.35, look)); }

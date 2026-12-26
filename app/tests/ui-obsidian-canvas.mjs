@@ -398,6 +398,7 @@ try {
     await open('Shared.canvas');
     await says('a', 'Ebb.');
     // Nothing of yours is unsaved: it is simply there, at the size you had, with the focus on its card.
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))); // it is fitted in the frame after it came
     await page.locator('.cv').focus();
     for (const k of ['-', '-']) await page.keyboard.press(k);
     await page.locator('.cv-node[data-node-id="b"]').focus();
@@ -549,16 +550,14 @@ try {
     const card = (id, x, text) => ({ id, type: 'text', x, y: 0, width: 260, height: 160, text });
     fs.writeFileSync(path.join(root, 'Full.canvas'), JSON.stringify({ nodes: [card('long', 0, 'The harbour lay under grey rain. '.repeat(30)), card('short', 320, 'Rain.')], edges: [] }));
     fs.writeFileSync(path.join(root, 'Shows.md'), '![[Full.canvas]]\n');
-    const soft = (sel) => page.evaluate((s) => parseFloat(getComputedStyle(document.querySelector(s)).getPropertyValue('--cv-more')), sel);
+    const soft = (all, long, down) => page.evaluate(([s, l, d]) => { const el = [...document.querySelectorAll(s + ' .cv-body')].find((x) => x.textContent.length > 100 === l); if (!el) return NaN; if (d) el.scrollTop = el.scrollHeight; return parseFloat(getComputedStyle(el).getPropertyValue('--cv-more')); }, [all, long, down]); // looked for each time, for a page may be drawn once more
     await page.emulateMedia({ reducedMotion: 'reduce' });
     for (const [name, all, theme] of [['Full.canvas', '.cv', 'mordant'], ['Shows.md', '.cv-still', 'mordant'], ['Full.canvas', '.cv', 'tacet']]) {
       await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=${theme}#human-memory/n/${name}`);
       await page.waitForSelector(all + ' .cv-node:nth-of-type(2) .cv-body, ' + all + ' [data-node-id=short] .cv-body', { state: 'attached' });
-      const [long, short] = await page.evaluate((s) => { const b = [...document.querySelectorAll(s + ' .cv-body')], at = b.findIndex((x) => x.textContent.length > 100); b[at].id = 'long-one'; b[1 - at].id = 'short-one'; return ['#long-one', '#short-one']; }, all);
-      await waitForCondition(async () => (await soft(long)) > 8, name + ': its last line is cut');
-      must((await soft(short)) === 0, name + ': the short one fades');
-      await page.evaluate((s) => { const b = document.querySelector(s); b.scrollTop = b.scrollHeight; }, long);
-      await waitForCondition(async () => (await soft(long)) < 1, name + ': its end fades too');
+      await waitForCondition(async () => (await soft(all, true)) > 8, name + ': its last line is cut');
+      must((await soft(all, false)) === 0, name + ': the short one fades');
+      await waitForCondition(async () => (await soft(all, true, true)) < 1, name + ': its end fades too');
     }
   });
 
