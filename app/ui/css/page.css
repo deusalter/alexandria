@@ -323,3 +323,15 @@ html[data-theme] .scan .text-title { font-size: calc(var(--t-5) * .84); line-hei
 .dial { display: flex; align-items: center; white-space: nowrap; } .dial-n { margin-inline-end: var(--s-1); color: var(--ink-soft); } .dial-v { min-width: 2.2em; text-align: center; font-variant-numeric: lining-nums tabular-nums; }
 .picks { display: flex; } .type-line [aria-checked=true], .type-line [aria-pressed=true] { background: var(--wash-2); box-shadow: inset 0 -2px 0 var(--accent); }
 @media print { .original, .leaf-no, .read-foot, .read-thread, .page-panel, .type-line, .selbar, .ocr-notice, .ocr-crop { display: none; } }
+
+/* After the last words: what to read next, bound as the theme binds it (js/places/book-end.js). */
+.book .book-end { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 calc(var(--line) * .8); margin-top: calc(var(--line) * 3); break-inside: avoid; text-indent: 0; text-align: start; }
+.book.scrolled .book-end { margin-bottom: calc(var(--line) * 2); }
+.book .book-end a { display: block; color: inherit; text-decoration: none; } .book .book-end span { display: block; }
+:is([data-theme=tacet], [data-theme=fairsheet]) .book .be-book { --next: 1; } [data-theme=glossa] .book .be-book { --next: 5 / 6; }
+[data-theme=glossa] .book .be-title { position: absolute; clip-path: inset(50%); }   /* there the drawing is its name */
+.book.turned .book-end.alone { padding-top: calc(var(--line) * 3); }   /* on a page of its own */
+.book .be-book { aspect-ratio: var(--next, 2 / 3); max-height: 56vh; margin-bottom: calc(var(--line) * .5); } .book .be-book > .mn-plate { --stands: yes; height: 100%; }
+.book .be-title { font-family: var(--f-text); font-size: calc(var(--read) * .9); line-height: calc(var(--line) * .8); text-wrap: balance; } .book .be-by { font-size: var(--t-2); line-height: var(--l-2); font-style: italic; color: var(--ink-soft); }
+.be-book [data-name] { visibility: hidden; }   /* its name stands under it */
+.book .book-end a:is(:hover, :focus-visible) .be-title { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .2em; }
