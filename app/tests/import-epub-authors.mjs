@@ -42,4 +42,5 @@ try {
     assert.deepEqual(said(await book('')), ['Unknown', 'Unknown', '']);
   });
 } finally { await fs.rm(dir, { recursive: true, force: true }); }
+console.log(`failed: ${failed}`);
 if (failed) process.exit(1);
