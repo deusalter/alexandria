@@ -337,8 +337,8 @@ html[data-theme] .scan .text-title { font-size: calc(var(--t-5) * .84); line-hei
 .book .book-end a { display: block; color: inherit; text-decoration: none; } .book .book-end span { display: block; }
 :is([data-theme=tacet], [data-theme=fairsheet]) .book .be-book { --next: 1; } [data-theme=glossa] .book .be-book { --next: 5 / 6; }
 [data-theme=glossa] .book .be-title { position: absolute; clip-path: inset(50%); }   /* there the drawing is its name */
-.book.turned .book-end.alone { padding-top: calc(var(--line) * 3); }   /* on a page of its own */
-.book .be-book { aspect-ratio: var(--next, 2 / 3); max-height: 56vh; margin-bottom: calc(var(--line) * .5); } .book .be-book > .mn-plate { --stands: yes; height: 100%; }
-.book .be-title { font-family: var(--f-text); font-size: calc(var(--read) * .9); line-height: calc(var(--line) * .8); text-wrap: balance; } .book .be-by { font-size: var(--t-2); line-height: var(--l-2); font-style: italic; color: var(--ink-soft); }
+.book.turned .book-end.alone { padding-top: min(calc(var(--line) * 3), calc(var(--page-h) * .12)); } .book.turned .be-book { max-height: max(calc(var(--line) * 3), min(56vh, calc(var(--page-h) * .88 - var(--line) * 4.5))); }   /* on a page of its own */
+.book .be-book { aspect-ratio: var(--next, 2 / 3); max-height: 56vh; min-width: 0; margin-bottom: calc(var(--line) * .5); } .book .be-book > .mn-plate { --stands: yes; height: 100%; }
+.book .be-title { font-family: var(--f-text); font-size: calc(var(--read) * .9); line-height: calc(var(--line) * .8); text-wrap: balance; overflow-wrap: anywhere; } .book .be-by { font-size: var(--t-2); line-height: var(--l-2); font-style: italic; color: var(--ink-soft); }
 .be-book [data-name] { visibility: hidden; }   /* its name stands under it */
 .book .book-end a:is(:hover, :focus-visible) .be-title { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .2em; }

@@ -90,6 +90,9 @@ export function makeFlow(scroller, o) {
   // After the last words of the book: what the app offers to read next (o.end). It is no page of the chapter: P.tail says how many sheets it takes by itself.
   function syncEnd(P) { if (P.id !== o.endsAt) return; P.end ??= o.end?.() || null; if (P.end && P.col.lastElementChild !== P.end) P.col.append(P.end); }
 
+  // When the books come after the page, as at a first start, they are put there without moving you.
+  function ending() { const P = pages.get(o.endsAt); if (!P?.page || P.end) return; const put = () => { syncEnd(P); if (P.end && type.turned && P === active) P.sheets = count(P); }; if (P === active) stay(put); else put(); if (P.end && P.page.isConnected) settle(P); }
+
   // ---- a chapter as a page ----
   const ownOf = (chapter) => ({ lang: chapter.lang || 'en', dir: chapter.dir || 'ltr' });
   function makePage(chapter, soften) {
@@ -617,6 +620,6 @@ export function makeFlow(scroller, o) {
   let size = 0; const ro = new ResizeObserver(() => { resized(); });
   scroller.parentElement.classList.toggle('turning', type.turned); geo = geometry(); size = scroller.clientWidth * 1e5 + scroller.clientHeight; lie(); ro.observe(scroller);
 
-  return { go, turn, edge, place, rejoin, settle, unfold, stay, setType, reflow, reveal, add, drop, swap, replaceBlock, updateChapter, get active() { return active; }, get type() { return type; }, get geo() { return geo; }, get rtl() { return !!active && rtl(active); }, near, order, pageOf: (id) => { const P = pages.get(id); return P?.page ? P : null; },
+  return { go, turn, ending, edge, place, rejoin, settle, unfold, stay, setType, reflow, reveal, add, drop, swap, replaceBlock, updateChapter, get active() { return active; }, get type() { return type; }, get geo() { return geo; }, get rtl() { return !!active && rtl(active); }, near, order, pageOf: (id) => { const P = pages.get(id); return P?.page ? P : null; },
     destroy() { dead = true; endCarry(); clearTimeout(wheelTimer); ro.disconnect(); above.disconnect(); document.fonts.removeEventListener('loadingdone', faces); scroller.removeEventListener('scroll', onScroll); scroller.removeEventListener('focusin', onFocus); scroller.removeEventListener('wheel', onWheel); scroller.removeEventListener('scrollend', onScrollEnd); for (const ev of ['pointerdown', 'touchstart']) scroller.removeEventListener(ev, endCarry); window.removeEventListener('keydown', endCarry); cancelAnimationFrame(told); if (sliding) cancelAnimationFrame(sliding.frame); pages.clear(); } };
 }

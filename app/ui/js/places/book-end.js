@@ -19,7 +19,7 @@ export function nextAfter(work) {
 /** Its words are there at once, with room over them; the drawings come when that page is near. */
 export function bookEnd(work) {
   const books = nextAfter(work); if (!books.length) return null;
-  const el = h('nav', { class: 'book-end', 'aria-label': 'Read next', 'data-x': '' }, books.map(w => { const title = w.short || w.title || w.id;
+  const el = h('nav', { class: 'book-end', 'aria-label': 'Read next', 'data-x': '', inert: true }, books.map(w => { const title = w.short || w.title || w.id;
     return h('a', { href: openTarget(w.id) }, h('span', { class: 'be-book' }), h('span', { class: 'be-title', ...capitals(title) }, title), w.author ? h('span', { class: 'be-by' }, w.author) : null); }));
   const rooms = [...el.querySelectorAll('.be-book')]; let worn = '', near = false, plate = null;
   const draw = () => {
@@ -31,5 +31,7 @@ export function bookEnd(work) {
     if (!seen.some(x => x.isIntersecting)) return; near = true; watch.disconnect();
     Promise.all([import('./plate.js'), import('../loader.js').then(m => m.fetchScreen('morning'))]).then(([m]) => { plate = m.plate; draw(); }).catch(e => console.error('next books', e));   // the names are there without them
   }, { rootMargin: '600px' }); watch.observe(el);
+  // The keyboard finds them when you are there: Tab in the middle of the chapter would carry you to its end.
+  new IntersectionObserver(seen => { el.inert = !seen.at(-1).isIntersecting; }).observe(el);
   el.placed = draw; return el;
 }
