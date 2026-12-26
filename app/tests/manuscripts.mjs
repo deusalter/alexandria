@@ -6,8 +6,10 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { performance } from 'node:perf_hooks';
 import { startServer } from '../server/index.mjs';
-import { loadArchive } from '../server/archive.mjs';
+import { loadArchive, withArchiveIndex } from '../server/archive.mjs';
+import { importDraftBuffer } from '../server/export/draft-import.mjs';
 import { contentRevision } from '../server/fs-atomic.mjs';
+import { wordsIn } from '../ui/studio/count.js';
 import { MAX_DRAFT_BYTES, MAX_JSON_BYTES } from '../server/http.mjs';
 import {
   clearSittingState,
@@ -207,6 +209,28 @@ async function run() {
       assert.equal(cleared.json.manuscript.targetWords, null);
       assert.equal(cleared.json.manuscript.dayTarget, null);
       assert.equal(cleared.json.manuscript.beside, null);
+    });
+
+    await check('a manuscript has as many words in the list, and in its versions, as the Studio says', async () => {
+      const id = (await api(srv.baseUrl, 'POST', '/api/manuscripts', { title: 'Counted' })).json.manuscript.id, dir = path.join(tmpArchive, 'manuscripts', id);
+      const text = '# Low Water\n\nThe tide — all of it — went out.[^1]\n\n***\n\n<!-- look this up -->\n\n- And in.\n\n[^1]: Twice a day.\n';
+      const save = await api(srv.baseUrl, 'PUT', `/api/manuscripts/${id}/draft`, { base: {}, order: [{ n: 1, title: 'Low Water' }], texts: { '01': text } });
+      assert.equal(wordsIn(text), 14); assert.equal(save.json.words, 14, 'as it is saved');
+      await fs.writeFile(path.join(dir, 'Found.md'), 'One — two.\n\n***\n\nThree.\n');
+      const v = await api(srv.baseUrl, 'POST', `/api/manuscripts/${id}/versions`, { name: 'First' }); assert.equal(v.json.version.words, 17, 'in a version');
+      const listed = (await readArchive()).manuscripts.find((m) => m.id === id); assert.equal(listed.words, 17, 'in the list, with a file of your own'); assert.deepEqual(listed.chapters.map((c) => c.words), [14, 3]);
+      const out = await fetch(`${srv.baseUrl}/api/export/manuscript/${id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ format: 'markdown', layout: 'single' }) });
+      assert.equal(out.headers.get('x-export-word-count'), '17', 'in what is sent out'); await out.arrayBuffer();
+      const saved = await api(srv.baseUrl, 'PUT', `/api/manuscripts/${id}/chapters/1`, { title: 'Low Water', text }); assert.equal(saved.json.chapter.words, 14, 'a chapter saved by itself');
+      const brought = (await importDraftBuffer(tmpArchive, Buffer.from(text.replace('# Low Water', '# Chapter 1: Low Water')), 'brought.md')).manuscript, kept = (await readArchive()).manuscripts.find((m) => m.id === brought.id);
+      assert.equal(brought.words, kept.words, 'brought in'); assert.equal(brought.words, wordsIn(kept.chapters[0].rawText));
+    });
+
+    await check('a list that was made when words were counted otherwise is made again once, though no file changed', async () => {
+      const { id } = (await readArchive()).manuscripts.find((m) => m.title === 'Counted'), listed = async () => (await readArchive()).manuscripts.find((m) => m.id === id).words;
+      const old = () => withArchiveIndex(tmpArchive, (idx) => idx.db.prepare("UPDATE manuscripts SET words = 99, data_json = json_set(data_json, '$.words', 99) WHERE id = ?").run(id)), look = () => withArchiveIndex(tmpArchive, (idx) => idx._doFullStatSync(performance.now()));
+      await old(); await look(); assert.equal(await listed(), 99, 'what did not change is read each time');
+      await withArchiveIndex(tmpArchive, (idx) => idx.setMeta('drafts_counted', '')); await look(); assert.equal(await listed(), 17);
     });
 
     // 2. Verbatim bytes: CRLF, no final newline, trailing spaces, exact SHA-256 rev
@@ -876,7 +900,7 @@ async function run() {
       });
       assert.equal(init.status, 200);
 
-      // Crash A: fail right BEFORE writing manuscript.json (after chapter 1 rename file written & chapter 2 copied to trash).
+      // Crash A: fail right BEFORE writing manuscript.json (after chapter 1 has its new name and words).
       await assert.rejects(
         () =>
           saveDraft(
@@ -896,11 +920,12 @@ async function run() {
         /Simulated power loss/
       );
 
-      // Manuscript MUST still open with BOTH original chapters and ALL original words!
+      // Manuscript MUST still open with BOTH chapters, once each: what was written last, and what stood there in the trash!
       const afterCrashA = await api(srv.baseUrl, 'GET', `/api/manuscripts/${cMsId}/draft`);
       assert.equal(afterCrashA.status, 200);
       assert.deepEqual(afterCrashA.json.manuscript.chapters.map((c) => c.n), [1, 2]);
-      assert.equal(afterCrashA.json.texts['01'].text, 'Original alpha words.');
+      assert.equal(afterCrashA.json.texts['01'].text, 'New alpha words.');
+      assert.ok((await Promise.all((await fs.readdir(path.join(tmpArchive, '.trash'))).map((f) => fs.readFile(path.join(tmpArchive, '.trash', f), 'utf8')))).includes('Original alpha words.'));
       assert.equal(afterCrashA.json.texts['02'].text, 'Original beta words.');
       const archA = await readArchive();
       const msA = archA.manuscripts.find((m) => m.id === cMsId);

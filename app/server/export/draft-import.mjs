@@ -9,12 +9,12 @@ import {
   safeResolve,
   slugify,
   todayIso,
-  wordCount,
 } from '../fs-atomic.mjs';
 import { equationText } from '../import/docx.mjs';
 import { keepPictures } from '../manuscripts/pictures.mjs';
 import { captioned, FOLDER, pictureIn } from '../../ui/studio/picture.js';
 import { picturesFrom, toldOf, wanted } from './draft-pictures.mjs';
+import { wordsIn } from '../../ui/studio/count.js';
 
 const MAX_ZIP_ENTRIES = 2000;
 const MAX_ZIP_UNCOMPRESSED_BYTES = 100 * 1024 * 1024; // 100 MB
@@ -580,6 +580,16 @@ function escapeMarkdownBlockStart(text) {
     .join('\n');
 }
 
+/** A line that was ended in the middle of a paragraph stays ended there: Markdown reads a bare line end as a space. */
+const endedLines = (text) => text.replace(/[ \t]*\n(?=[^\n])/g, (m, at) => (at === 0 || text[at - 1] === '\n' ? '\n' : '  \n'));
+
+/** Words set as code, between as many backticks as they need. */
+function wrapCode(text) {
+  if (!text.trim() || text.includes('\n')) return text;
+  const ticks = '`'.repeat(Math.max(0, ...(text.match(/`+/g) || []).map((x) => x.length)) + 1), room = /^`|`$/.test(text) ? ' ' : '';
+  return ticks + room + text + room + ticks;
+}
+
 function wrapStyledText(text, bold, italic, strike = false, escapeInline = false) {
   if (!text) return '';
   const body = escapeInline ? escapeMarkdownInlineLiteral(text) : text;
@@ -617,7 +627,8 @@ function renderInlineTokens(tokens, footnoteHandler = null, { escapeInline = fal
         prev.type === 'text' &&
         prev.bold === Boolean(tok.bold) &&
         prev.italic === Boolean(tok.italic) &&
-        prev.strike === Boolean(tok.strike)
+        prev.strike === Boolean(tok.strike) &&
+        Boolean(prev.code) === Boolean(tok.code)
       ) {
         prev.text += tok.text;
       } else {
@@ -627,6 +638,7 @@ function renderInlineTokens(tokens, footnoteHandler = null, { escapeInline = fal
           bold: Boolean(tok.bold),
           italic: Boolean(tok.italic),
           strike: Boolean(tok.strike),
+          code: Boolean(tok.code),
         });
       }
     } else {
@@ -637,7 +649,7 @@ function renderInlineTokens(tokens, footnoteHandler = null, { escapeInline = fal
   let out = '';
   for (const tok of merged) {
     if (tok.type === 'text') {
-      out += wrapStyledText(tok.text, tok.bold, tok.italic, tok.strike, escapeInline);
+      out += tok.code ? wrapStyledText(wrapCode(tok.text), tok.bold, tok.italic, tok.strike) : wrapStyledText(tok.text, tok.bold, tok.italic, tok.strike, escapeInline);
     } else if (tok.type === 'link') {
       const inner = renderInlineTokens(tok.children || [], footnoteHandler, { escapeInline });
       const label = inner.trim();
@@ -773,7 +785,7 @@ function finalizeChapters(rawChapters, fallbackTitle) {
       title,
       part,
       text,
-      words: wordCount(captioned(text)),
+      words: wordsIn(text),
     };
     if (ch.summary) {
       entry.summary = String(ch.summary).trim();
@@ -921,6 +933,8 @@ function parseDocxStyles(zip) {
     const isQuote =
       /(?:^|\b)(?:quote|blockquote|block\s*text|intense\s*quote|epigraph)(?:\b|$)/i.test(label) ||
       Boolean(parent && parent.isQuote);
+    const quoteLevel = Number(/^quote ([2-9])$/i.exec(raw.name)?.[1] || (isQuote ? 1 : 0));
+    const isVerse = /(?:^|\b)(?:verse|poem|poetry)(?:\b|$)/i.test(label) || Boolean(parent && parent.isVerse);
     const isSceneBreak =
       /scene\s*break|scenebreak/i.test(label) || Boolean(parent && parent.isSceneBreak);
     const isList =
@@ -937,6 +951,8 @@ function parseDocxStyles(zip) {
       isTitle,
       isSubtitle,
       isQuote,
+      quoteLevel,
+      isVerse,
       isSceneBreak,
       isList,
       isOrderedList,
@@ -975,6 +991,7 @@ function parseDocxNumbering(zip) {
       const fmt = (numFmtEl ? getAttr(numFmtEl, 'val') : '') || '';
       const ordered = /^(?:decimal|lowerLetter|upperLetter|lowerRoman|upperRoman|ordinal)/i.test(fmt);
       lvls.set(ilvl, ordered ? 'ordered' : 'unordered');
+      if (ordered) lvls.set(`${ilvl}:from`, Number(getAttr(findChild(nodeChildren(lvl), 'start'), 'val') ?? 1));
     }
     abstractMap.set(absId, lvls);
   }
@@ -988,6 +1005,13 @@ function parseDocxNumbering(zip) {
     if (!lvls) continue;
     for (const [ilvl, kind] of lvls.entries()) {
       numFormats.set(`${numId}:${ilvl}`, kind);
+    }
+    numFormats.set(`${numId}:of`, absId);
+    for (const own of findChildren(nodeChildren(num), 'lvlOverride')) {
+      const from = getAttr(findChild(nodeChildren(own), 'startOverride'), 'val');
+      if (from == null) continue;
+      numFormats.set(`${numId}:${getAttr(own, 'ilvl') ?? '0'}:from`, Number(from));
+      numFormats.set(`${numId}:${getAttr(own, 'ilvl') ?? '0'}:anew`, true);
     }
   }
   return numFormats;
@@ -1021,6 +1045,7 @@ function extractRunTokens(runNode, styles, context, sideEffects) {
   let bold = Boolean(context.baseBold);
   let italic = Boolean(context.baseItalic);
   let strike = false;
+  let code = false;
 
   if (rPr) {
     const rPrKids = nodeChildren(rPr);
@@ -1040,6 +1065,11 @@ function extractRunTokens(runNode, styles, context, sideEffects) {
     if (bEl) bold = parseXmlFlag(bEl);
     if (iEl) italic = parseXmlFlag(iEl);
     if (strikeEl) strike = parseXmlFlag(strikeEl);
+    // Scripts without a slant: a dot at each letter in the East, and the app's own heavier words in the others.
+    const dots = getAttr(findChild(rPrKids, 'em'), 'val');
+    if (dots && dots !== 'none') italic = true;
+    if (getAttr(rStyleEl, 'val') === 'SetApart') { italic = true; bold = false; }
+    code = getAttr(rStyleEl, 'val') === 'InlineCode';
   }
 
   const tokens = [];
@@ -1054,7 +1084,7 @@ function extractRunTokens(runNode, styles, context, sideEffects) {
     if (lname === 't') {
       const text = collectPlainText(nodeChildren(child));
       if (text) {
-        tokens.push({ type: 'text', text, bold, italic, strike });
+        tokens.push({ type: 'text', text, bold, italic, strike, code });
       }
     } else if (lname === 'tab') {
       tokens.push({ type: 'text', text: '\t', bold: false, italic: false, strike: false });
@@ -1217,7 +1247,7 @@ function parseDocxParagraph(pNode, styles, numbering, rels, warnings = null) {
       const numId = numIdEl ? (getAttr(numIdEl, 'val') ?? '') : '';
       if (numId && numId !== '0') {
         const kind = numbering.get(`${numId}:${ilvl}`) || 'unordered';
-        listInfo = { level: Math.max(0, Number(ilvl) || 0), ordered: kind === 'ordered', numId };
+        listInfo = { level: Math.max(0, Number(ilvl) || 0), ordered: kind === 'ordered', numId, of: numbering.get(`${numId}:of`) ?? numId, from: numbering.get(`${numId}:${ilvl}:from`), anew: numbering.has(`${numId}:${ilvl}:anew`) };
       }
     }
 
@@ -1301,6 +1331,9 @@ function parseDocxParagraph(pNode, styles, numbering, rels, warnings = null) {
     isSceneBreakStyle,
     endsSection,
     isQuote,
+    quoteLevel: (isQuote && style?.quoteLevel) || 1,
+    isVerse: Boolean(style?.isVerse) && !headingLevel && !listInfo,
+    isCode: styleId === 'CodeBlock' && !listInfo,
     listInfo,
     jc: jc || (style ? style.jc : null),
     isAllBold,
@@ -1310,6 +1343,7 @@ function parseDocxParagraph(pNode, styles, numbering, rels, warnings = null) {
     tokens,
     plainText,
     pictures,
+    quoted: Boolean(listInfo && style?.isQuote),
     textBoxNodes: sideEffects.textBoxNodes,
   };
 }
@@ -1348,8 +1382,8 @@ function parseDocxNotePart(zip, partPath, relsPath, rootTag, itemTag, prefix, st
       if (kind !== 'p') continue;
       const p = parseDocxParagraph(node, styles, numbering, noteRels, null);
       if (p.pictures.length) addWarning(warnings, NOTE_PICTURES);
-      const rendered = renderInlineTokens(p.tokens, null, { escapeInline: true }).trim();
-      if (rendered) paras.push(rendered);
+      const rendered = endedLines(renderInlineTokens(p.tokens, null, { escapeInline: true }).trim());
+      if (rendered) paras.push(rendered.replace(/\n(?=[^\n])/g, '\n    '));
     }
     if (paras.length) {
       outMap.set(`${prefix}:${id}`, paras.join('\n\n    '));
@@ -1557,7 +1591,8 @@ function renderDocxChapterBlocks(paras, notesMap, headingFootnoteIds = [], warni
   }
 
   const chunks = [];
-  let counters = new Map();
+  const counters = new Map();
+  const begun = new Set();
   let i = 0;
   while (i < paras.length) {
     const p = paras[i];
@@ -1566,7 +1601,7 @@ function renderDocxChapterBlocks(paras, notesMap, headingFootnoteIds = [], warni
       i++;
       continue;
     }
-    if (!p.listInfo) counters = new Map(); // a picture between two steps of a list does not begin it again
+    if (!p.listInfo) counters.clear(); // a picture between two steps of a list does not begin it again
     if (!p.plainText && !p.tokens.some((t) => t.type === 'footnote')) {
       i++;
       continue;
@@ -1574,19 +1609,36 @@ function renderDocxChapterBlocks(paras, notesMap, headingFootnoteIds = [], warni
 
     if (p.listInfo) {
       const listLines = [];
-      while (i < paras.length && paras[i].listInfo) {
+      const room = []; // the room each number or point takes: what stands inside its item begins after it
+      const before = p.quoted ? '> ' : '';
+      let shown = null;
+      while (i < paras.length && paras[i].listInfo && paras[i].quoted === p.quoted) {
         const item = paras[i];
         const lineText = renderInlineTokens(item.tokens, footnoteHandler, { escapeInline: true }).trim();
         if (lineText) {
-          const indent = '  '.repeat(item.listInfo.level);
-          if (item.listInfo.ordered) {
-            const key = `${item.listInfo.numId}:${item.listInfo.level}`;
-            const num = (counters.get(key) || 0) + 1;
+          const { level, ordered, numId, of = numId, from, anew } = item.listInfo;
+          // Two numberings of one kind are one list, unless the second says that it begins anew: other programs write them so.
+          const fresh = anew && !begun.has(`${numId}:${level}`);
+          begun.add(`${numId}:${level}`);
+          const key = `${of}:${level}`;
+          if (fresh) counters.delete(key);
+          // A list inside an item begins again under the next one, and another list after this one stands apart from it.
+          for (const k of counters.keys()) if (k.startsWith(`${of}:`) && Number(k.slice(of.length + 1)) > level) counters.delete(k);
+          if (shown && level === 0 && shown.ordered && ordered && (fresh || shown.of !== of)) listLines.push(before.trimEnd());
+          if (level === 0) shown = { ordered, of };
+          let mark = '-';
+          if (ordered) {
+            const num = counters.has(key) ? counters.get(key) + 1 : from ?? 1;
             counters.set(key, num);
-            listLines.push(`${indent}${num}. ${lineText}`);
-          } else {
-            listLines.push(`${indent}- ${lineText}`);
+            mark = `${num}.`;
           }
+          room.length = Math.min(room.length, level);
+          const indent = ' '.repeat(room.reduce((sum, w) => sum + (w || 0), 0));
+          while (room.length < level) room.push(0);
+          room[level] = mark.length + 1;
+          // A line ended inside an item goes on under its words.
+          const lines = lineText.split(/\s*\n\s*/).join(`  \n${before}${indent}${' '.repeat(room[level])}`);
+          listLines.push(`${before}${indent}${mark} ${lines}`);
         }
         i++;
       }
@@ -1606,6 +1658,28 @@ function renderDocxChapterBlocks(paras, notesMap, headingFootnoteIds = [], warni
       continue;
     }
 
+    if (p.isVerse) {
+      // The lines of a poem, each where it stands. A program that makes a paragraph of every line has them one after the other.
+      const poem = [];
+      const own = (x) => x?.isVerse && x.isQuote === p.isQuote;
+      const oneLine = (x) => !x.tokens.some((t) => t.type === 'br');
+      do {
+        if (poem.length && paras[i].afterGap) poem.push('');
+        poem.push(...renderInlineTokens(paras[i].tokens, footnoteHandler, { escapeInline: true }).split('\n').map((l) => l.trimEnd()));
+        i++;
+      } while (own(paras[i]) && oneLine(paras[i]) && oneLine(paras[i - 1]));
+      chunks.push(poem.map((l) => `${p.isQuote ? '> ' : ''}|${l ? ` ${l}` : ''}`).join('\n'));
+      continue;
+    }
+
+    if (p.isCode) {
+      const code = p.tokens.map((t) => (t.type === 'br' ? '\n' : t.text || '')).join('');
+      const fence = '`'.repeat(Math.max(3, ...(code.match(/`+/g) || []).map((x) => x.length + 1)));
+      chunks.push(`${fence}\n${code}\n${fence}`);
+      i++;
+      continue;
+    }
+
     const rendered = renderInlineTokens(p.tokens, footnoteHandler, { escapeInline: true }).trim();
     if (!rendered) {
       i++;
@@ -1614,15 +1688,18 @@ function renderDocxChapterBlocks(paras, notesMap, headingFootnoteIds = [], warni
 
     if (p.headingLevel !== null) {
       const level = Math.max(1, Math.min(6, p.headingLevel));
-      chunks.push(`${'#'.repeat(level)} ${rendered}`);
+      chunks.push(`${'#'.repeat(level)} ${rendered.replace(/\s*\n\s*/g, ' ')}`);
     } else if (p.isQuote) {
-      const quoted = rendered
+      const quoted = endedLines(rendered)
         .split('\n')
-        .map((line) => (line.trim() ? `> ${line.trim()}` : '>'))
+        .map((line) => (line.trim() ? `${'> '.repeat(p.quoteLevel)}${line.trimStart()}` : '> '.repeat(p.quoteLevel).trimEnd()))
         .join('\n');
-      chunks.push(quoted);
+      const before = paras[i - 1];
+      // Inside one quotation the empty line is part of it, or what is deeper in would go on with the words above.
+      if (before?.isQuote && !before.isVerse && Math.max(before.quoteLevel, p.quoteLevel) > 1 && chunks.length) chunks.push(`${chunks.pop()}\n>\n${quoted}`);
+      else chunks.push(quoted);
     } else {
-      chunks.push(escapeMarkdownBlockStart(rendered));
+      chunks.push(endedLines(escapeMarkdownBlockStart(rendered)));
     }
     i++;
   }
@@ -1777,6 +1854,7 @@ function parseDocxBuffer(buffer, filename, options = {}) {
   // Propagate trailing page breaks, and section ends, onto the next non-empty paragraph.
   let pendingBreak = false;
   let pendingSection = false;
+  let gap = false; // an empty paragraph: between two lines of a poem it parts the stanzas
   let waiting = []; // pictures: they wait for the next words, so that chapters are found by the words alone
   const paras = [];
   for (const p of allParas) {
@@ -1786,11 +1864,14 @@ function parseDocxBuffer(buffer, filename, options = {}) {
     const own = p.pictures.filter((x) => hasContent && !x.after).flatMap((x) => stand({ ...x, newPage: true }));
     const loose = p.pictures.filter((x) => !hasContent || x.after).flatMap((x) => stand({ ...x, newPage: !hasContent && (x.newPage || pendingBreak) }));
     if (!hasContent) {
+      gap = true;
       waiting.push(...loose);
       if (p.leadingPageBreak || p.trailingPageBreak) pendingBreak = true;
       pendingSection ||= Boolean(p.newSection);
       continue;
     }
+    p.afterGap = gap;
+    gap = false;
     if (pendingBreak) {
       p.leadingPageBreak = true;
       pendingBreak = false;
@@ -1900,7 +1981,7 @@ function parseDocxBuffer(buffer, filename, options = {}) {
           title: finalTitle,
           part: 1,
           text,
-          words: wordCount(captioned(text)),
+          words: wordsIn(text),
         },
       ],
       pictures: found.all,
@@ -4224,7 +4305,7 @@ async function writeImportedManuscript(archiveDir, parsed, options = {}) {
     const chTitle = String(ch.title || '').trim() || `Chapter ${n}`;
     const chFile = `${nn}-${slugify(chTitle, 'chapter')}.md`;
     const chText = String(ch.text ?? '');
-    const chWords = wordCount(captioned(chText));
+    const chWords = wordsIn(chText);
     const chPart = Number.isInteger(ch.part) && ch.part >= 1 ? ch.part : 1;
 
     // Preserve the person's prose verbatim, atomically.

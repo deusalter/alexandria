@@ -1,0 +1,21 @@
+/* A day as its file names it, and as you read it. Apart from the daybook: Find and your folders need these as soon as the app opens. */
+export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+export const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+export const iso = (d = new Date()) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+export const dayOf = s => new Date(s.slice(0, 10) + 'T12:00:00');
+export const longDate = s => {
+  const d = dayOf(s);
+  return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+};
+/** Whether these words are the date of a day and no more, whatever way it is written: 2026-12-23, Wednesday 23 December 2026, 23.12.2026. */
+export function onlyDate(words, date) {
+  const [y, m, d] = date.split('-').map(Number), month = MONTHS[m - 1]?.toLowerCase();
+  if (!month || !d) return false;
+  const left = (words.toLowerCase().match(/\p{L}+|\d+/gu) || []).filter(w => !/^((mon|tues?|wed(nes)?|thu(rs?)?|fri|sat(ur)?|sun)(day)?|st|nd|rd|th|of)$/.test(w));
+  const take = is => { const i = left.findIndex(is); return i >= 0 && !!left.splice(i, 1); };
+  // its name first: the 12 of 12 December is the day
+  return take(w => +w === y) && (take(w => w.length > 2 && month.startsWith(w)) || take(w => +w === m)) && take(w => +w === d) && !left.length;
+}
+/** What a day is called besides its date, or nothing: a note called 2026-12-23 Wednesday has only the name of its weekday left. */
+export const calledOf = m => (m?.title && !(m.date && (onlyDate(m.title, m.date) || m.title === DAYS[dayOf(m.date).getDay()])) ? m.title : '');
