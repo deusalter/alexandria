@@ -2375,6 +2375,7 @@ ul.flow-block, ol.flow-block {
   margin-inline-start: 1.5em;
   padding: 0;
 }
+li > ul.flow-block, li > ol.flow-block { margin-block: 0.25em; }
 ul.flow-block li, ol.flow-block li {
   margin: 0 0 ${(fontSizePt * 0.25).toFixed(1)}pt 0;
 }

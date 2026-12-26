@@ -62,7 +62,7 @@ export function blankSheet(host, { ctx, open, table }) {
   // The Studio stands under the sheet, with the same line at the same place: your words go into it, the caret too, and only the edge of the sheet goes.
   function handed() {
     const { view } = under, at = made.id + '/' + nn(1); if (!view) throw new Error('');
-    dead = true; handing = false; off(); ctx.store.set(WORDS, null); root.classList.remove('blank-over'); root.classList.add('blank-gone'); root.setAttribute('inert', ''); ctx.became?.(under); view.focus(); if (late()) under.entitle(late()); inText(view);
+    dead = true; handing = false; off(); ctx.store.set(WORDS, null); root.classList.remove('blank-over'); root.classList.add('blank-gone'); root.setAttribute('inert', ''); ctx.became?.(under); inText(view); view.focus(); if (late()) under.entitle(late());   // in this order: the name of the chapter is said when the keyboard comes to it
     const parts = all(), last = parts.at(-1), to = text.value.startsWith(shown) ? text.selectionStart - shown.length : -1; if (to < 0 || to >= last.length) for (const x of parts) write(view, x); else { for (const x of [...parts.slice(0, -1), last.slice(0, to)]) write(view, x); const { head } = view.state.selection.main; write(view, last.slice(to)); view.dispatch({ selection: { anchor: head } }); }   // the caret where you had put it
     ctx.store.set('last.studio', at); ctx.replace?.('#studio/' + at); setTimeout(() => root.remove(), 260);
   }

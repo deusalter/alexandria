@@ -7,7 +7,7 @@ import { h } from '../dom.js';
 import { loadProposed, nameOf, proposed, takenAgain } from '../errands.js';
 import { onKey } from '../keys.js';
 import { endOf, keepSettled, leaf, readFor, settleLeaf, thread, threads } from '../mind/join.js';
-import { nothing, toast } from '../pieces.js';
+import { announce, nothing, toast } from '../pieces.js';
 import { replace } from '../router.js';
 import { besideABook, chapterOfNote, placeOf } from '../../desk/proposed-place.js';
 
@@ -72,6 +72,7 @@ export function mount(main, r) {
     deciding = true;
     try {
       put(p, (await api('PATCH', '/api/proposals/' + encodeURIComponent(p.id), { status, was: { status: p.status, note: p.note } })).proposal);
+      announce({ accepted: 'Taken', dismissed: 'Left' }[status]);
     } catch (e) {
       if (e.data?.gone) gone.add(key(p));
       if (e.data?.proposal) put(p, e.data.proposal); // decided in another window: as it is now
@@ -107,7 +108,7 @@ export function mount(main, r) {
             { class: 'ec-acts' },
             waits(p)
               ? [takeable(p) ? b('Take', () => decide('accepted'), 'main') : null, b('Leave', () => decide('dismissed'))]
-              : [h('span', { class: 'th-verdict', role: 'status' }, p.status === 'accepted' ? 'Taken' : 'Left'), b('Undo', () => decide('pending'))],
+              : [h('span', { class: 'th-verdict' }, p.status === 'accepted' ? 'Taken' : 'Left'), b('Undo', () => decide('pending'))],
           )
         : null,
     );
