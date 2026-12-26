@@ -43,7 +43,7 @@ try {
 
   await runner.check('the chapters of a draft, a book beside it and the type can be used in a low window', async () => {
     const wrong = await Promise.all(pages.slice(1).map(async (p, i) => {
-      const found = []; await go(p, DRAFT);
+      const found = []; await go(p, DRAFT); await p.waitForSelector('.desk-host .cm-content'); await still(p);   // before the draft is there a press in the foot opens nothing
       for (const [word, shown] of [['Contents', '.desk-panel:not([hidden]) .pp-all'], ['Beside', '.beside-book'], ['Type', '.type-line:not([hidden]) .dial']]) {
         await p.locator('.read-foot').getByRole('button', { name: word, exact: true }).click(); await p.waitForSelector(shown); await still(p);
         const foot = await p.evaluate(() => { const b = document.querySelector('.desk-panel:not([hidden]) .pp-all')?.getBoundingClientRect(), f = document.querySelector('.read-foot').getBoundingClientRect(); return !b || b.bottom <= f.top + 1; });
