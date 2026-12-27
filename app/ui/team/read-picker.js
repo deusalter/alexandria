@@ -4,24 +4,40 @@ import { h } from '../js/dom.js';
 import { fold } from '../js/match.js';
 
 const count = n => n.toLocaleString() + (n === 1 ? ' note' : ' notes');
-const parent = path => path.slice(0, path.lastIndexOf('/'));
+const parent = path => path.split('/').slice(0, -1).join('/');
+const trail = path => path.replaceAll('/', ' › ');
 const pageSize = 32;
 
 export function makeChoices(change, grown) {
   const find = h('input', { class: 'thr-find', type: 'text', placeholder: 'Find', 'aria-label': 'Find a chapter, folder or note', autocomplete: 'off' });
   const chosen = h('div', { class: 'thr-chosen', role: 'group', 'aria-label': 'Chosen' });
   const list = h('div', { class: 'thr-options' });
-  let plan, offset = 0, extra;
+  let plan, offset = 0, extra, previous = new Set();
+  const expanded = new Set();
   function draw() {
     const { chapters, notes, novel, reads } = plan;
     const word = fold(find.value.trim()), has = s => fold(s).includes(word);
-    const selected = new Set(reads.notes), folders = new Map();
-    for (const x of notes) {
-      const path = parent(x.path);
-      if (!folders.has(path)) folders.set(path, []);
-      folders.get(path).push(x);
+    const selected = new Set(reads.notes), folders = new Map(), roots = [];
+    // One work folder is implicit, unless it has pages of its own. Include empty ancestors too.
+    const home = novel.folders.length === 1 ? novel.folders[0] : '';
+    function group(path) {
+      if (folders.has(path)) return folders.get(path);
+      const up = parent(path), over = up && up !== home && path !== home ? group(up) : null;
+      const row = { path, over, depth: over ? over.depth + 1 : 0, children: [], open: [] };
+      (over ? over.children : roots).push(row);
+      folders.set(path, row);
+      return row;
     }
-    const label = path => (novel.folders.length === 1 && path.startsWith(novel.folders[0] + '/') ? path.slice(novel.folders[0].length + 1) : path).replaceAll('/', ' › ');
+    for (const x of notes) {
+      const row = group(parent(x.path));
+      if (!x.open) continue;
+      row.open.push(x);
+      if (selected.has(x.path) && !previous.has(x.path)) {
+        for (let at = row; at; at = at.over) expanded.add(at.path);
+      }
+    }
+    previous = selected;
+    const label = path => trail(home && path.startsWith(home + '/') ? path.slice(home.length + 1) : path);
     const rows = [], picks = [], numbers = [];
     const remove = (name, fn) => picks.push(h('button', { type: 'button', 'aria-label': 'Remove ' + name, onclick: () => { fn(); find.focus({ preventScroll: true }); } }, name));
     const tick = (key, name, state, closed, set, ...children) => h('button', { type: 'button', 'data-k': key, role: 'checkbox', 'aria-checked': String(state), 'aria-label': name, title: name, disabled: closed, onclick: set }, children);
@@ -31,17 +47,45 @@ export function makeChoices(change, grown) {
       if (has(name)) numbers.push(tick('chapter ' + c.n, name, on, !c.open, set, n));
     });
     if (numbers.length) rows.push(h('div', { class: 'thr-nums', role: 'group', 'aria-label': 'Chapters' }, numbers));
-    for (const path of [...folders.keys()].sort((a, b) => a.localeCompare(b))) {
-      const all = folders.get(path), open = all.filter(x => x.open), kept = open.filter(x => selected.has(x.path));
+    const focus = row => row.button.focus();
+    function show(row, on) {
+      if (on) expanded.add(row.path); else expanded.delete(row.path);
+      draw();
+      [...list.querySelectorAll('[data-k]:not(:disabled)')].find(b => b.dataset.k === 'folder ' + row.path)?.focus();
+      grown();
+    }
+    function branch(row, visible) {
+      const { path, open, children, depth } = row, kept = open.filter(x => selected.has(x.path));
       const full = open.length > 0 && kept.length === open.length, name = label(path);
       if (kept.length > 3 || (full && kept.length > 1)) {
         remove(name + ' · ' + count(kept.length), () => change('notes', kept.map(x => x.path), true));
       } else for (const x of kept) remove(x.title, () => change('notes', [x.path], true));
-      if (!has(name)) continue;
-      const number = kept.length && !full ? kept.length + ' of ' + count(open.length) : count(open.length);
-      rows.push(tick('folder ' + path, name + ', ' + number, full || (kept.length ? 'mixed' : false), !open.length,
-        () => change('notes', open.map(x => x.path), full), h('span', null, name), h('i'), h('span', null, number)));
+      const on = expanded.has(path), canOpen = !word && children.length > 0;
+      if (word ? has(path) || has(trail(path)) : visible) {
+        const number = (kept.length && !full ? kept.length + ' of ' : '') + open.length.toLocaleString();
+        const title = word ? trail(path) : path.split('/').at(-1);
+        const button = tick('folder ' + path, (word ? trail(path) : name) + ', ' + number + (open.length === 1 ? ' note' : ' notes'),
+          full || (kept.length ? 'mixed' : false), !open.length,
+          () => change('notes', open.map(x => x.path), full), h('span', null, title), h('i'), h('span', null, number));
+        const arrow = canOpen ? h('button', { type: 'button', class: 'thr-open', 'data-k': (open.length ? 'open ' : 'folder ') + path, 'aria-expanded': String(on),
+          'aria-label': (on ? 'Close ' : 'Open ') + name, onclick: () => show(row, !on) }) : null;
+        row.button = !open.length && arrow ? arrow : button;
+        const line = h('div', { class: 'thr-folder' + (word ? ' found' : ''), style: { '--level': word ? 0 : depth } }, arrow, button);
+        line.addEventListener('keydown', e => {
+          if (word || !['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+          e.preventDefault(); e.stopPropagation();
+          if (e.key === 'ArrowRight') {
+            if (canOpen && !on) show(row, true);
+            else if (canOpen) focus(children[0]);
+          } else if (canOpen && on) show(row, false);
+          else if (row.over) focus(row.over);
+        });
+        rows.push(line);
+      }
+      for (const child of children.sort(byName)) branch(child, visible && on);
     }
+    const byName = (a, b) => a.path.localeCompare(b.path);
+    for (const root of roots.sort(byName)) branch(root, true);
     if (word) {
       const matches = notes.filter(x => has(x.title) || has(x.path.split('/').at(-1)));
       const turn = (name, by) => h('button', { type: 'button', onclick: () => {
@@ -49,7 +93,7 @@ export function makeChoices(change, grown) {
       } }, name);
       if (offset > 0) rows.push(turn('Previous', -pageSize));
       for (const x of matches.slice(offset, offset + pageSize)) {
-        const on = selected.has(x.path), title = x.title + ' · ' + label(parent(x.path));
+        const on = selected.has(x.path), title = x.title + ' · ' + trail(parent(x.path));
         const btn = tick('note ' + x.path, title, on, !x.open, () => change('notes', [x.path], on), title);
         btn.dataset.note = x.path;
         rows.push(btn);
@@ -64,11 +108,11 @@ export function makeChoices(change, grown) {
   find.addEventListener('keydown', e => {
     if (e.isComposing || !['Enter', 'ArrowDown'].includes(e.key)) return;
     e.preventDefault(); e.stopPropagation();
-    const first = list.querySelector('button:not(:disabled)');
+    const first = list.querySelector('[role=checkbox]:not(:disabled)');
     if (e.key === 'Enter') first?.click(); else first?.focus();
   });
   return (next, more) => {
-    if (plan !== next) { find.value = ''; offset = 0; }
+    if (plan !== next) { find.value = ''; offset = 0; expanded.clear(); previous.clear(); }
     plan = next; extra = more;
     draw();
     return [chosen, find, list];

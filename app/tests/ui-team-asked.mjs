@@ -129,7 +129,7 @@ const checks = [
   }),
   () => check('a folder of notes has one line and Find shows individual pages without overlap', async () => {
     const a = await open({ more: Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`People/Neighbour ${i + 1}.md`, 'A name.\n'])) }), { p } = a; await a.choose('Ines'); await p.keyboard.press('Alt+k'); await p.waitForSelector('.thr-with button'); await a.press('.thr-with button >> nth=0'); await p.waitForSelector('.thr-options [data-k^="folder "]');
-    equal(await p.locator('.thr-options > [role=checkbox]').count(), 1, 'one folder');
+    equal(await p.locator('.thr-folder [role=checkbox]').count(), 1, 'one folder');
     await p.fill('.thr-find', 'Neighbour');
     equal(await p.locator('.thr-options [data-note]').count(), 32, 'one page of notes');
     const rows = await p.evaluate(() => [...document.querySelectorAll('.thr-options > [role=checkbox]')].map((x) => { const r = x.getBoundingClientRect(); return [r.top, r.bottom]; })), thin = rows.filter(([from, to], i) => to - from < 16 || (i && from < rows[i - 1][1] - .5)); equal(thin.length, 0, 'none lies on another: ' + JSON.stringify(rows.slice(0, 3)));
