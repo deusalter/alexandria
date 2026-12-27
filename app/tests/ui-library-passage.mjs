@@ -22,6 +22,19 @@ await check('a book and a manuscript share the shelf with their own words', asyn
   ok(line.includes(end.trim().split(/\s+/).slice(0, 3).join(' ')), 'draft opened on another line: ' + line.slice(0, 70));
 });
 
+await check('the cover and passage use plain words from the original numbered lines', async () => {
+  const p = await t.page('#library', { ready: '.shelf' });
+  const result = await p.evaluate(async () => {
+    const { firstLine, passage, shelfAccess } = await import('/ui/js/library-passage.js');
+    const rawText = '# Tides\n<!-- skip\nthis -->\n> *The gulls went first,* and then **Ada**.\n- [[Soundings|The tide]] was `low` at [dawn](shore.md).[^1]\n[^1]: a note';
+    const draft = { id: 'ms-tide', chapters: [{ id: 'ms-tide/01', rawText }] }, may = await shelfAccess();
+    const end = await passage(draft, may);
+    return [firstLine(draft, may), end.text, end.href, rawText === draft.chapters[0].rawText];
+  });
+  const first = 'The gulls went first, and then Ada.';
+  equal(result, [first, first + '\nThe tide was low at dawn.', '#studio/ms-tide/01?line=4', true], 'draft words');
+});
+
 await check('the sentence where you stopped links to its paragraph and offset', async () => {
   const p = await t.page('#library/w-moby-dick', { ready: '.lib-passage' });
   const at = await p.evaluate(async () => {

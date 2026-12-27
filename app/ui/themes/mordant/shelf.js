@@ -214,7 +214,7 @@ export function shelf(el, ctx) {
   el.classList.add('m-shelf', 'even');
   const line = h('canvas', { class: 'm-line' }), under = h('i', { class: 'm-under' }), stage = h('div', { class: 'm-stage' });
   el.append(stage);
-  let now = ctx, p = null, look = null, size = '', rows = [], shown = new Map(), watch = null;
+  let now = { ...ctx }, p = null, look = null, size = '', rows = [], shown = new Map(), watch = null;
   const night = () => document.documentElement.dataset.light === 'night';
   const unit = () => scale * textZoom();
 
@@ -337,9 +337,10 @@ export function shelf(el, ctx) {
   // A cover whose file has gone: the book is drawn again without one.
   function lost(w) { w.coverLost = true; const r = p.mode === 'case' && rowOf(w.id); if (r) paintCase(r); else if (el.isConnected) draw(); }
   el._update = (c) => {
-    const was = now, same = c.all === was.all && c.groups === was.groups; const before = el._chosen;
+    const was = now, same = c.all === was.all && c.groups === was.groups && c.preview === was.preview; const before = el._chosen;
     now = c; el._chosen = c.selected;
     if (!p) return;
+    if (same && before === c.selected && c.bind && !c.first && sizeNow() === size) return;
     if (p.mode === 'case' && same) { for (const id of new Set([before, c.selected])) { const r = rowOf(id); if (r && (r.done || id === c.selected)) paintCase(r); } /* the chosen book is there at once, to be said, whether or not its row has been come to */ bringIn(c.selected, true, c.first); } else draw();
   };
   el._chosen = ctx.selected;

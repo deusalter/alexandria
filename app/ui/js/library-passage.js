@@ -4,6 +4,7 @@ import { closed, struck } from '../desk/withheld.js';
 import { A, api } from './archive.js';
 import { endsWith, finished } from './how-far.js';
 import { h } from './dom.js';
+import { asRead } from './mind/folders.js';
 import { store } from './store.js';
 
 // One local read per shelf. Until it succeeds there are no excerpts. A hidden
@@ -24,7 +25,7 @@ export async function shelfAccess() {
   } catch { return () => false; }
 }
 
-function draftLines(c) {
+function draftLines(c, firstOnly = false) {
   const raw = String(c.rawText ?? (c.text || []).join('\n\n')).replace(/\r\n?/g, '\n');
   const masked = struck(raw);
   const lines = raw.split('\n');
@@ -34,14 +35,21 @@ function draftLines(c) {
     at += line.length + 1;
   }
   const first = lines[0]?.trim() === '---' ? lines.findIndex((s, i) => i && /^(---|\.\.\.)\s*$/.test(s)) + 1 : 0;
-  return lines.map((s, i) => ({ text: closed(s).trim(), line: i + 1 })).filter(({ text, line }) =>
-    line > first && /\p{L}/u.test(text) && !/^(?:#|>|!?\[\[|!\[|---|\x60)/.test(text) && text !== c.title);
+  const words = [];
+  for (let i = first; i < lines.length; i++) {
+    const source = closed(lines[i]).trim();
+    if (!source || /^(?:#|!\[|---|`{3}|~{3})/.test(source)) continue;
+    const text = asRead(source).trim();
+    if (/\p{L}/u.test(text) && text !== c.title) words.push({ text, line: i + 1 });
+    if (firstOnly && words.length) break;
+  }
+  return words;
 }
 
 export function firstLine(w, may) {
   for (const c of w.chapters || []) {
     if (!may(c.id, w.id, 'all:manuscripts')) continue;
-    const [line] = draftLines(c);
+    const [line] = draftLines(c, true);
     if (line) return line.text.slice(0, 240);
   }
   return '';
