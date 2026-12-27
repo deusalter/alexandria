@@ -29,8 +29,8 @@ html:has(.studio-home) {
 }
 
 html[data-light=night] .page.studio-home {
-  --sh-draft-paper: color-mix(in srgb, var(--leaf) 82%, var(--ink) 10%);
-  --sh-draft-edge: color-mix(in srgb, var(--ink) 24%, var(--rule));
+  --sh-draft-paper: var(--leaf);
+  --sh-draft-edge: color-mix(in srgb, var(--sh-leaf-ink) 28%, var(--rule));
   --sh-draft-shadow: rgba(0, 0, 0, .42);
 }
 

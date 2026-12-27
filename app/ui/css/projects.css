@@ -12,8 +12,8 @@ html:has(.studio-projects) { --sp-leaf-ink: var(--ink); --sp-leaf-soft: var(--in
 }
 .page.studio-projects.is-many { --sp-sheet-h: 188px; gap: 12px; }
 html[data-light=night] .page.studio-projects {
-  --sp-draft-paper: color-mix(in srgb, var(--leaf) 82%, var(--ink) 10%);
-  --sp-draft-edge: color-mix(in srgb, var(--ink) 24%, var(--rule));
+  --sp-draft-paper: var(--leaf);
+  --sp-draft-edge: color-mix(in srgb, var(--sp-leaf-ink) 28%, var(--rule));
   --sp-draft-shadow: rgba(0, 0, 0, .44);
 }
 .studio-projects :where(button, a, input, select):focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 2px; }
