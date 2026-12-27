@@ -276,7 +276,7 @@ export async function exportManuscriptMarkdown(archiveDir, msId, options = {}) {
   const includeFootnotes = options.includeFootnotes !== false;
   const includeBibliography = options.includeBibliography !== false;
   const keepScholar = options.preserveQuoteMarkers === true;
-  const slug = fileNameFor(ms.title, ms.id);
+  const slug = fileNameFor(ms.fileTitle, ms.id);
 
   const citePlan = includeBibliography
     ? await prepareManuscriptCitations(archiveDir, ms, options)

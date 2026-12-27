@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import { createServer } from 'node:http';
 import path from 'node:path';
 import { getConversation, handleSummon, withMemory } from '../server/agents.mjs';
+import { hearAnswer, stopAnswer } from '../server/agents/going-on.mjs';
 import { addMemoryEntry, getMemoryEntry } from '../server/memory/index.mjs';
 import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, waitForCondition } from './ui-harness.mjs';
 
@@ -38,6 +39,9 @@ const start = () =>
     agents = createServer((req, res) => {
       res.setHeader('Access-Control-Allow-Origin', '*').setHeader('Access-Control-Allow-Headers', '*');
       if (req.method === 'OPTIONS') return res.writeHead(204).end();
+      const [, name, stops] = /\/api\/answers\/([\w-]+)(\/stop)?$/.exec(req.url) || [];
+      if (stops) return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(stopAnswer(srv.archiveDir, name)));
+      if (name) return hearAnswer(srv.archiveDir, name, res) || res.writeHead(404, { 'Content-Type': 'application/json' }).end('{"error":"That answer is not being given now."}');
       // Only who writes an answer knows that it is still coming.
       if (req.method === 'GET')
         return getConversation(srv.archiveDir, path.basename(req.url)).then(c => withMemory(srv.archiveDir, c)).then(conversation =>
@@ -82,7 +86,7 @@ try {
   await ctx.addInitScript(port => {
     const real = window.fetch;
     window.fetch = (url, o) => {
-      const [, kept] = (!o?.method || o.method === 'GET') && /(\/api\/conversations\/s-\d+)$/.exec(url) || [];
+      const [, kept] = ((!o?.method || o.method === 'GET') && /(\/api\/conversations\/s-\d+)$/.exec(url)) || /(\/api\/answers\/(?!left$).+)$/.exec(url) || [];
       return real(kept ? `http://127.0.0.1:${port}${kept}` : String(url).endsWith('/api/summon') ? `http://127.0.0.1:${port}/` : url, o);
     };
   }, port);

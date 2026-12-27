@@ -1235,7 +1235,7 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
       ? true
       : options.includeTitlePage === 'no' || options.includeTitlePage === false
         ? false
-        : preset === 'manuscript';
+        : preset === 'manuscript' && !ms.only;
   const includeEndMark = options.includeEndMark !== undefined
     ? Boolean(options.includeEndMark)
     : preset === 'manuscript';
@@ -1433,7 +1433,7 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
   ];
 
   const buffer = buildZip(entries);
-  const slug = fileNameFor(ms.title, ms.id);
+  const slug = fileNameFor(ms.fileTitle, ms.id);
 
   return {
     filename: `${slug}.docx`,
