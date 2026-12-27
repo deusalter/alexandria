@@ -348,10 +348,50 @@ await check('whole screen button, Shift+F, F11, and Escape work in both modes an
     readerFull: document.documentElement.classList.contains('reader-full'),
   })), { firstTwo: [false, true], deskFull: true, readerFull: true }, 'starting fullscreen, F11 then Shift+F sends false then true and restores fullscreen after delayed leave-full-screen');
   await waitInPage(d, async () => (await (await fetch('/api/state')).json()).state?.['reader.full'] === true, null, 'reader.full stays true after delayed desktop exit/re-enter');
-  // Exit desktop fullscreen cleanly before child-element fullscreen check.
+  // Exit desktop fullscreen cleanly before View-menu completion-signal checks.
   await d.keyboard.press('Escape');
   await waitStep(d, () => !document.documentElement.classList.contains('desktop-fullscreen') && !document.documentElement.classList.contains('reader-full'), 'clean exit after delayed desktop exit/re-enter');
   await waitInPage(d, async () => (await (await fetch('/api/state')).json()).state?.['reader.full'] === false, null, 'reader.full reset to false');
+
+  // View-menu fullscreen toggle within 4s after a suppressed rapid F11 -> Shift+F works in BOTH directions via alexandria:fullscreen-settled.
+  await d.evaluate(() => {
+    window.__suppressedCalls = [];
+    window.alexandriaDesktop = {
+      async setFullScreen(v) {
+        window.__suppressedCalls.push(Boolean(v));
+        return { fullScreen: document.documentElement.classList.contains('desktop-fullscreen'), settled: false };
+      },
+    };
+  });
+  // Direction 1: starting windowed -> F11 then Shift+F suppressed by main -> settled(false) without class change -> View -> Full Screen immediately adopts fullscreen.
+  await d.keyboard.press('F11');
+  await d.keyboard.press('Shift+F');
+  await waitStep(d, () => window.__suppressedCalls.length >= 2, 'suppressed windowed rapid toggle sent');
+  await d.evaluate(() => {
+    window.dispatchEvent(new CustomEvent('alexandria:fullscreen-settled', { detail: { active: false } }));
+  });
+  await d.evaluate(() => {
+    document.documentElement.classList.toggle('desktop-fullscreen', true);
+    window.dispatchEvent(new CustomEvent('alexandria:fullscreen-settled', { detail: { active: true } }));
+  });
+  await waitStep(d, () => document.documentElement.classList.contains('reader-full') && document.documentElement.classList.contains('desktop-fullscreen'), 'View Full Screen adopted right after suppressed windowed toggle');
+  equal(await d.evaluate(() => window.__suppressedCalls.length), 2, 'View Full Screen was not rejected as stale transition');
+  await waitInPage(d, async () => (await (await fetch('/api/state')).json()).state?.['reader.full'] === true, null, 'reader.full saved true after immediate View Full Screen');
+
+  // Direction 2: starting fullscreen -> F11 then Shift+F suppressed by main -> settled(true) without class change -> View -> Leave Full Screen immediately leaves fullscreen.
+  await d.keyboard.press('F11');
+  await d.keyboard.press('Shift+F');
+  await waitStep(d, () => window.__suppressedCalls.length >= 4, 'suppressed fullscreen rapid toggle sent');
+  await d.evaluate(() => {
+    window.dispatchEvent(new CustomEvent('alexandria:fullscreen-settled', { detail: { active: true } }));
+  });
+  await d.evaluate(() => {
+    document.documentElement.classList.toggle('desktop-fullscreen', false);
+    window.dispatchEvent(new CustomEvent('alexandria:fullscreen-settled', { detail: { active: false } }));
+  });
+  await waitStep(d, () => !document.documentElement.classList.contains('reader-full') && !document.documentElement.classList.contains('desktop-fullscreen'), 'View Leave Full Screen adopted right after suppressed fullscreen toggle');
+  equal(await d.evaluate(() => window.__suppressedCalls.length), 4, 'View Leave Full Screen was not rejected as stale transition');
+  await waitInPage(d, async () => (await (await fetch('/api/state')).json()).state?.['reader.full'] === false, null, 'reader.full saved false after immediate View Leave Full Screen');
 
   // Fullscreen on a child element (e.g. an embedded film in Notes) is never exited by the Reader fullscreen listener.
   const filmKept = await d.evaluate(async () => {
