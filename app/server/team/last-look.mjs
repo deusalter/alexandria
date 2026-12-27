@@ -9,7 +9,7 @@ import path from 'node:path';
 import { plain as even } from '../bare.mjs';
 import { getDraft } from '../manuscripts/draft.mjs';
 import { formatChapterId, formatChapterKey } from '../manuscripts/paths.mjs';
-import { filterOutboundItems, getExclusions, matchExclusion } from '../memory/privacy.mjs';
+import { filterOutboundItems, exclusionsForAgents, matchExclusion } from '../memory/privacy.mjs';
 import { ensureNoteIndexReady } from '../notes/index-db.mjs';
 import { agentAccess } from '../notes/privacy.mjs';
 import { placesOf } from '../../ui/desk/withheld.js';
@@ -37,7 +37,7 @@ function cut(text, whole) {
  * signs that you wrote yourself when they were closed already.
  */
 export async function closedNow(archiveDir, ms, notes) {
-  const [draft, { db }, rules] = await Promise.all([getDraft(archiveDir, ms), ensureNoteIndexReady(archiveDir, { upToDate: true }), getExclusions(archiveDir)]), at = `${path.resolve(archiveDir)}\n${ms}`, was = kept.get(at) || new Map(), now = new Map();
+  const [draft, { db }, rules] = await Promise.all([getDraft(archiveDir, ms), ensureNoteIndexReady(archiveDir, { upToDate: true }), exclusionsForAgents(archiveDir)]), at = `${path.resolve(archiveDir)}\n${ms}`, was = kept.get(at) || new Map(), now = new Map();
   const put = (ref, sign, text, whole) => { const it = was.get(ref); now.set(ref, it?.sign === sign && it.whole === whole ? Object.assign(it, { text }) : { sign, whole, text, ...cut(text(), whole) }); };
   const chapters = draft.manuscript.chapters.map((c) => ({ ref: formatChapterId(ms, c.n), manuscriptId: ms, kind: 'chapter', text: '', is: draft.texts[formatChapterKey(c.n)] })).filter((c) => c.is), open = new Set((await filterOutboundItems(archiveDir, chapters)).allowed.map((c) => c.ref));
   for (const c of chapters) { const text = plain(c.is.text); put(c.ref, c.is.rev, () => text, !open.has(c.ref)); }
