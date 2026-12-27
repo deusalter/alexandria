@@ -12,7 +12,8 @@ html[data-theme] .page.nts > .nt-leaf:has(> .pa) { grid-column:1/-1; box-shadow:
 .pa button:not(.mbt),.pa input { color:inherit; font:inherit; border:0; padding:0; text-align:start; background:none; overflow-wrap:anywhere; }
 .pa h2:has(input) { gap:0; }
 .pa h2 input { margin-right:var(--s-2); width:55%; border-bottom:1px dotted var(--ground-soft); }
-.pa .pa-row { display:flex; align-items:baseline; gap:var(--s-2); font:var(--t-4)/1.35 var(--f-you); padding:calc(4 * var(--u)) 0; cursor:grab; }
+.pa .pa-row { display:flex; align-items:baseline; gap:var(--s-2); font:var(--t-4)/1.35 var(--f-you); padding:calc(4 * var(--u)) 0; overflow-wrap:anywhere; }
+.pa .pa-row[draggable] { cursor:grab; }
 .pa .pa-row button:first-child { flex:1; padding-inline-start:calc(1.6 * var(--t-4)); text-indent:calc(-1.6 * var(--t-4)); cursor:grab; }
 .pa [aria-checked]::before,.pa [aria-expanded]:not([aria-haspopup])::before { display:inline-block; width:calc(1.6 * var(--t-4)); font:var(--t-4)/1 var(--f-label); text-indent:0; color:var(--ground-soft); content:'–'; }
 .pa [aria-checked=true]::before { content:'✓'; }

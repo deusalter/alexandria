@@ -1,4 +1,6 @@
-# What the app finds by itself
+# How Discoveries paired passages
+
+This evaluation is historical. The app no longer starts this search or serves the pairs.
 
 `server/connections/near.mjs` sets two passages beside each other without asking an agent. Nothing leaves the computer. This page says how it chooses, how good that is, and where it is weak.
 

@@ -22,6 +22,16 @@ let S = null;
 const again = () => here() && redraw();
 
 export function moveIn(P) {
+  let autoPath = '';
+  try { autoPath = sessionStorage.getItem('movein.auto') || ''; if (autoPath) sessionStorage.removeItem('movein.auto'); } catch {}
+  if (autoPath && !S?.run) {
+    S = { path: autoPath };
+    P.page.classList.add('mv');
+    P.page.replaceChildren();
+    where(P.page);
+    look({ value: autoPath, focus() {} });
+    return;
+  }
   S ||= { path: store.get('movein.path', '') };
   P.page.classList.add('mv');
   P.page.replaceChildren();

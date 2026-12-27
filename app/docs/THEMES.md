@@ -22,6 +22,7 @@ import * as kit from '../../js/theme-kit.js';
 | `kit.A`, `kit.AGENTS`, `kit.agentName(id)`, `kit.date(iso)` | the archive in memory, the three agents, a date in words |
 | `kit.h(tag, attrs, ...children)`, `kit.esc`, `kit.md`, `kit.lead(text, words)` | an element; escaped text; text with `*italics*`; the first sentences of a longer text. `style` objects take custom properties |
 | `kit.picture(address, attrs)`, `kit.hasPicture(work)` | a picture out of the archive, as an `img`; its address wants the secret of this run, so never write it into a `src` yourself. Whether a book wears one |
+| `kit.onRoute(fn)` | Called on navigation and redraw. Returns a function to stop listening. |
 | `kit.state` | `theme`, `light`, `route`: read only |
 | `kit.scale` | 1 up to 1600 px wide, then larger, to 1.5 at 2560×1440; the same number as `--ax-scale` |
 | `kit.textZoom()` | how much larger you have set the letters in the browser: 1, or 2 at 200%. A shelf's unit is `kit.scale * kit.textZoom()` |
