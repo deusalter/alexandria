@@ -65,6 +65,7 @@ html[data-theme=zwischenraum] .reading-body { padding-top: 70px; }
 html[data-theme=zwischenraum]:not([style*="--measure"]) .page.studio { --measure: 59ch; }
 html[data-theme=zwischenraum] .reading-body[data-arranged-by]::before { color: var(--red-dark); border-color: var(--red-dark); }
 html[data-theme=zwischenraum] .column { background: transparent; }
+html[data-theme=zwischenraum] .writing-page .nearby-note { --ground-ink: var(--ink); --ground-soft: var(--ink-soft); --ground-you: var(--ink-you); }
 /* The leaf's inner margin: the agents' film lies on the cloth, clear of it. */
 html[data-theme=zwischenraum] :is(.book, .writing-page):not(.narrow) .margin.left { margin-right: clamp(0px, calc(var(--margin-w, 300px) - 236px * var(--ax-scale, 1)), 52px * var(--ax-scale, 1)); }
 html[data-theme=zwischenraum] .desk-beside .book { background: var(--leaf); } /* a book beside a manuscript is on a lit leaf too */
