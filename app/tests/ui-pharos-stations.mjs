@@ -24,7 +24,7 @@ try {
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=legenda&light=night#library`);
     await page.waitForSelector('.page.library');
 
-    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=legenda&light=night#pharos?step=2`);
+    await page.evaluate(() => window.AX.go('#pharos?step=2'));
     await page.waitForSelector('.page.pharos .ph-canvas');
     await page.keyboard.press('ArrowRight');
 
