@@ -31,6 +31,8 @@ const desktopApi = Object.freeze({
   isDesktop: true,
   platform: process.platform,
   getState: () => ipcRenderer.invoke('desktop:get-state'),
+  keepFace: (name, data) => ipcRenderer.invoke('desktop:keep-face', name, data),
+  getFace: id => ipcRenderer.invoke('desktop:get-face', id),
   toggleFocusMode: () => ipcRenderer.invoke('desktop:toggle-focus-mode'),
   setFullScreen: (active) => ipcRenderer.invoke('desktop:set-fullscreen', Boolean(active)),
   openBookDialog: () => ipcRenderer.invoke('desktop:open-book-dialog'),

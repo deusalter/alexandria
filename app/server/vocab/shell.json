@@ -149,6 +149,9 @@
       },
       "requiresAnyParam": true,
       "params": {
+        "reading": { "type": "enum", "values": ["theme","EB Garamond","Source Serif 4","Literata","Alegreya","Source Sans 3","Courier Prime","Atkinson Hyperlegible","OpenDyslexic"], "description": "Bundled face for reading, or theme to restore the theme face." },
+        "writing": { "type": "enum", "values": ["theme","EB Garamond","Source Serif 4","Literata","Alegreya","Source Sans 3","Courier Prime","Atkinson Hyperlegible","OpenDyslexic"], "description": "Bundled face for writing, or theme to restore the theme face." },
+        "interface": { "type": "enum", "values": ["theme","EB Garamond","Source Serif 4","Literata","Alegreya","Source Sans 3","Courier Prime","Atkinson Hyperlegible","OpenDyslexic"], "description": "Bundled face for names and buttons, or theme to restore the theme face." },
         "size": {
           "type": "number",
           "min": 17,
