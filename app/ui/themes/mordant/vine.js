@@ -56,7 +56,7 @@ const TALL = 132, SPRAY = [[-20, 48, 1.5], [-62, 62, 1.3], [-46, 22, 1.05], [-88
 
 const drawn = new WeakMap(); // the page laid out again with nothing moved in it keeps its vine: a long chapter has a long one
 export function vine(el, ctx) {
-  const P = ctx.page; if (!P || !P.items || !P.right.offsetWidth) return; // no margin, no vine
+  const P = ctx.page; if (!P || !P.items || (!P.right.offsetWidth && !P.page.classList.contains('full-book'))) return; // no margin, no vine
   const pageR = P.page.getBoundingClientRect(), bodyR = P.body.getBoundingClientRect(), rightR = P.right.getBoundingClientRect();
   // the page may be drawn zoomed on a large monitor (--ax-scale): rects come back zoomed, offsets do not
   const z = parseFloat(getComputedStyle(P.body).zoom) || 1, marginRight = rightR.right - pageR.left;
@@ -109,7 +109,7 @@ export function vine(el, ctx) {
   } else leaves(g, notes, top);
 
   if (flowers) {
-    const pig = dyeOf(book), wide = Math.min(1, (P.right.offsetWidth - 16) / 134), at = (x, y) => [x0 + x * wide * z, top + y * z], twigs = [], heads = [];
+    const pig = dyeOf(book), wide = Math.min(1, ((P.right.offsetWidth || 150) - 16) / 134), at = (x, y) => [x0 + x * wide * z, top + y * z], twigs = [], heads = [];
     const twig = (x, y, x1, y1) => twigs.push(`M${n(x0)} ${n(head)}C${n(x0)} ${n(head - 34 * z)} ${n(x1)} ${n(y1)} ${n(x)} ${n(y)}`);
     for (let i = 0; i < marks; i++) { const [dx, dy, size] = SPRAY[i], [x, y] = at(dx, dy); twig(x, y, x + 5 * z, y + (TALL - dy) * .55 * z); heads.push(piece('open', pig, x, y, (r() - .5) * 50, size, look)); }
     if (!marks) { const [x, y] = at(-30, 66); twigs.push(`M${n(x0)} ${n(head)}C${n(x0 + 2 * z)} ${n(top + 46 * z)} ${n(x + 8 * z)} ${n(top + 14 * z)} ${n(x + 1 * z)} ${n(y - 10 * z)}`); heads.push(piece('bud', pig, x, y, 188, 1.35, look)); }

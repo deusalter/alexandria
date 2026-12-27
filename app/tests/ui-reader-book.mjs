@@ -223,7 +223,7 @@ await check('whole screen button, Shift+F, F11, and Escape work in both modes an
     return true;
   });
   ok(deskRes, 'simulated desktop fullscreen entry');
-  await p.waitForFunction(() => document.querySelector('.read-foot button[title^="Full"]')?.getAttribute('aria-pressed') === 'true');
+  await p.waitForFunction(() => [...document.querySelectorAll('.read-foot button')].find((b) => b.textContent === 'Full')?.getAttribute('aria-pressed') === 'true');
   await p.keyboard.press('Escape');
   await p.waitForFunction(() => window.__deskCalls.includes(false) && !document.documentElement.classList.contains('desktop-fullscreen'));
 
@@ -238,7 +238,7 @@ await check('whole screen button, Shift+F, F11, and Escape work in both modes an
   const stayedWindowed = await p.evaluate(() => ({
     readerFull: document.documentElement.classList.contains('reader-full'),
     deskFull: document.documentElement.classList.contains('desktop-fullscreen'),
-    pressed: document.querySelector('.read-foot button[title^="Full"]')?.getAttribute('aria-pressed'),
+    pressed: [...document.querySelectorAll('.read-foot button')].find((b) => b.textContent === 'Full')?.getAttribute('aria-pressed'),
   }));
   equal(stayedWindowed, { readerFull: false, deskFull: false, pressed: 'false' }, 'Reader stays windowed after exiting fullscreen in Library');
   await waitInPage(p, async () => (await (await fetch('/api/state')).json()).state?.['reader.full'] === false, null, 'reader.full stays false after Library exit');
