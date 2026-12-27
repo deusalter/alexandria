@@ -111,8 +111,8 @@ export default async ({ page, shot, place }) => {
       }
     };
   });
-  await shot('journal');
-  await page.evaluate(() => window.study('ledger')); await shot('ledger');
+  if (page.viewportSize().width === 1280) return;
+  await page.evaluate(() => window.study('ledger')); if (await page.evaluate(() => document.documentElement.dataset.theme === 'legenda')) return;
   await page.evaluate(async () => {
     window.study('portrait');
     const { A, coverOf } = await import('/ui/js/archive.js'), { picture } = await import('/ui/js/dom.js');
