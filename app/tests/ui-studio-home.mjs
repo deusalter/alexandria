@@ -129,10 +129,18 @@ await check('Studio Home distinguishes draft/plan/thought/empty forms, uses Cont
   await p.click('.sh-note-full .sh-wikilink:has-text("Duplicate Ledger")');
   await p.waitForFunction(() => document.querySelector('.sh-note-card.is-open .sh-note-title')?.textContent === 'Duplicate Ledger');
 
-  // One step into writing page and one step back out via Home button
+  // One step into the writing page. From another place the Studio is where you left it; pressed once more it is its home.
   await p.click('.sh-write-btn-sub');
   await p.waitForSelector('.writing-page .cm-content');
-  await p.click('.read-foot button:text-is("Home")');
+  await p.click('#places >> text=Library');
+  await p.waitForSelector('.page.library');
+  await p.click('#places >> text=Studio');
+  await p.waitForSelector('.writing-page .cm-content');
+  await p.click('#places >> text=Studio');
+  await p.waitForSelector('.page.studio.studio-home .sh-chapter');
+  await p.click('#places >> text=Library');
+  await p.waitForSelector('.page.library');
+  await p.click('#places >> text=Studio');
   await p.waitForSelector('.page.studio.studio-home .sh-chapter');
 
   // Alt+H from writing page also returns to Home
@@ -297,6 +305,34 @@ await check('single thought alone centers on waiting cords and offers plain fold
   await p.click('.sh-folder-line:has-text("Winter Notes")');
   await p.waitForFunction(() => document.querySelector('.sh-notes-head-title')?.textContent === 'The notes of this book · 1');
   await p.close();
+});
+
+await check('scenes written quickly one after the other all arrive, and what you are typing stays while an earlier one is saved', async () => {
+  const a = await t.archive({ title: 'Quick Hands', chapters: [{ n: 1, title: 'One', text: '' }, { n: 2, title: 'Two', text: '' }] });
+  await a.api('PUT', `/api/manuscripts/${t.MS}/plans/1`, { status: 'planned', plan: 'The bell.', scenes: ['Old one', 'Old two'] });
+  const p = await open(a, '#studio'); let slow = 350, fail = false;
+  await p.route('**/plans/**', async (r) => {
+    if (r.request().method() === 'GET') return r.fallback();
+    if (fail) return r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"The disk is full."}' });
+    await new Promise((x) => setTimeout(x, slow)); return r.fallback();
+  });
+  const plan = async () => (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans['01'], rows = () => p.evaluate(() => [...document.querySelectorAll('.sh-scene-input')].map((i) => i.value)), add = '.sh-add-inline[placeholder="Add a scene"]';
+  const shows = (want) => p.waitForFunction((w) => [...document.querySelectorAll('.sh-scene-input')].map((i) => i.value).join('|') === w, want);
+  await p.click('.sh-chapter[data-n="1"]'); await p.waitForSelector('.sh-scene-input'); await p.click(add);
+  for (const w of ['Salt', 'Lamps', 'Tide']) { await p.keyboard.type(w, { delay: 12 }); await p.keyboard.press('Enter'); }
+  await p.keyboard.type('Half a th'); await shows('Old one|Old two|Salt|Lamps|Tide'); await p.keyboard.type('ought');
+  equal(await p.inputValue(add), 'Half a thought', 'the words in hand, and the caret behind them'); equal((await plan()).scenes, ['Old one', 'Old two', 'Salt', 'Lamps', 'Tide'], 'all of them, in their order');
+  ok(!await p.locator('.sh-plan-conflict').count(), 'your own changes are nobody else’s'); await p.keyboard.press('Enter'); await shows('Old one|Old two|Salt|Lamps|Tide|Half a thought');
+  // Written anew and moved at once: the one it passes stays as it was.
+  await p.locator('.sh-scene-input').first().fill('Old one, longer'); await p.locator('.sh-scene-input').first().press('Alt+ArrowDown'); await shows('Old two|Old one, longer|Salt|Lamps|Tide|Half a thought'); await p.waitForTimeout(900);
+  equal(await rows(), ['Old two', 'Old one, longer', 'Salt', 'Lamps', 'Tide', 'Half a thought'], 'and it stays so'); equal((await plan()).scenes, await rows(), 'on the disk too');
+  // Two taken away at once, while the first is still on its way.
+  slow = 200; await p.locator('.sh-scene-row .sh-row-del').nth(0).click(); await p.locator('.sh-scene-row .sh-row-del').nth(1).click(); await shows('Salt|Lamps|Tide|Half a thought');
+  // Nothing can be saved for a while: the words stay, and go along with the next.
+  fail = true; await p.fill('.sh-plan-text', 'The bell, and after it the sea.'); await p.locator('.sh-plan-text').blur(); await p.waitForFunction(() => document.querySelector('.sh-undo-msg')?.textContent.includes('disk'));
+  await p.click('.sh-chapter[data-n="2"]'); await p.click('.sh-chapter[data-n="1"]'); equal(await p.inputValue('.sh-plan-text'), 'The bell, and after it the sea.', 'they are still there when you come back');
+  fail = false; slow = 0; await p.click(add); await p.keyboard.type('Last'); await p.keyboard.press('Enter'); await shows('Salt|Lamps|Tide|Half a thought|Last');
+  const end = await plan(); equal([end.plan, end.scenes], ['The bell, and after it the sea.', ['Salt', 'Lamps', 'Tide', 'Half a thought', 'Last']], 'both are saved');
 });
 
 await check('words being typed are never lost across Step back, Alt+move, folder lookup, or concurrent edits', async () => {

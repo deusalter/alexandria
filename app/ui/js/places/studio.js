@@ -19,6 +19,7 @@ import { drawn } from '../live.js';
 import { askServer } from '../stream.js';
 import { mount as openStudio } from '../../studio/index.js';
 import { mountHome } from '../../studio/home.js';
+import { awaited } from '../../studio/sheet.js';
 import '../project-rules.js';
 import { bodyOf, nn, sections } from '../../studio/text.js';
 import { makeDesk } from '../../desk/index.js';
@@ -111,16 +112,20 @@ const context = shell => ({
   kept(m) { wrote = true; if (now) here(); const x = A.manuscripts.find(y => y.id === m.id); if (x) Object.assign(x, { title: m.title, words: m.words, targetWords: m.targetWords }); syncLive(true); },
 });
 
+let writing = false; // you went to another place from the page you were writing: the Studio is where you left it
 function isHomeRoute(route, manuscripts) {
   const arg = String(route.arg || '');
   if (arg === 'new') return false;
   if (arg.endsWith('/home')) return true;
-  return !arg && Array.isArray(manuscripts) && manuscripts.length > 0;
+  return !arg && !writing && Array.isArray(manuscripts) && manuscripts.length > 0;
 }
 
 export function mount(main, route, shell) {
   let settling = null; // until the writing, or the title of a new piece, has the caret
-  const wantHome = isHomeRoute(route, A.manuscripts);
+  // The window was closed before your first words were in the archive: the piece they began opens, and they go into it.
+  const begun = route.arg ? null : awaited(A.manuscripts, store);
+  if (begun) store.set('last.studio', begun.id + '/' + nn(1));
+  const wantHome = !begun && isHomeRoute(route, A.manuscripts);
   if (now) { clearTimeout(now.leaving); main.append(now.host); }
   const at = route.query.get('at');
   if (!wantHome && now && now.studio.view && !at && (now.arg === route.arg || (!route.arg && now.studio.id))) now.studio.again();
@@ -154,7 +159,7 @@ export function mount(main, route, shell) {
     focus: () => it.studio.view?.contentDOM || it.host.querySelector('.sh-chapter[tabindex="0"], .blank-text') || it.host.querySelector('input, a, button'),
     /** Another light, theme or arrangement, and the same manuscript: drawn again where it stands. Whether it could be. */
     again() { const { surface, arg } = state.route; if (now !== it || surface !== 'studio' || !(it.studio.view || it.studio.beginning || it.studio.home) || (arg && arg !== it.arg)) return false; it.studio.again(); return true; },
-    destroy() { it.studio.leave?.(); if (it.studio.draft && !it.studio.draft.settled()) here(); syncLive(); document.body.classList.remove('only-page'); it.leaving = setTimeout(() => { if (now === it) close(); }); },
+    destroy() { writing = state.route.surface !== 'studio' && !it.studio.home && !it.studio.beginning; it.studio.leave?.(); if (it.studio.draft && !it.studio.draft.settled()) here(); syncLive(); document.body.classList.remove('only-page'); it.leaving = setTimeout(() => { if (now === it) close(); }); },
   };
 }
 function close() {
