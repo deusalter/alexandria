@@ -69,7 +69,7 @@ try {
     try { await fn(); } finally { await c.close(); }
   });
   const line = (q) => q.locator('.dl-line');
-  const ask = async (q, words) => { hold = held(); calls = []; await q.click('#ask'); await line(q).waitFor(); await line(q).fill(words); await line(q).press('Enter'); await said(q, FIRST); return hold; };
+  const ask = async (q, words, { direct = false } = {}) => { hold = held(); calls = []; if (direct) await q.keyboard.press('Alt+a'); else await q.click('#ask'); await line(q).waitFor(); await line(q).fill(words); await line(q).press('Enter'); await said(q, FIRST); return hold; };
 
   await check('loaded again while it is being said, the answer is there from where it is and goes on, beside the same words', async () => {
     p = await open(c, reader, page);
@@ -160,7 +160,7 @@ try {
   await check('beside a draft and beside a note it is there again too, and is not in the way of what you write', async () => {
     for (const [at, there] of [[`#studio/${MS}/02`, '.cm-content'], ['#human-memory/n/Lamps.md', '.ns-body'], ['#human-memory/n/' + encodeURIComponent('Café lamps, 100%.md'), '.ns-body']]) {
       p = await open(c, at, there);
-      const go = await ask(p, 'What does the lamp do?' + at.length);
+      const go = await ask(p, 'What does the lamp do?' + at.length, { direct: at.startsWith('#studio/') });
       await p.reload();
       await said(p, FIRST);
       go.go();
