@@ -366,19 +366,62 @@ export function makeNotes(o) {
   const third = (sel) => ctx.quote ? word('Quote', 'Q', () => quote(sel?.())) : word('Ask', 'A', () => ask(sel?.()));   // beside a manuscript, words are quoted into it
   const extra = (selFn, page, rect) => (ctx.selectionActions?.({ page, sel: selFn, rect, host, say: o.say, hide }) || [])
     .map((a) => word(a.label, a.key || null, () => { const s = selFn(); if (s) a.run({ sel: s, page, rect, host, say: o.say, hide }); }));
-  function show([rect, end = rect], words) {
-    bar.replaceChildren(...words); bar.hidden = false;
-    const r = host.getBoundingClientRect(), w = bar.offsetWidth, tall = bar.offsetHeight + 8, above = rect.top - r.top - tall, below = end.bottom - r.top + 8, floor = o.scroller.getBoundingClientRect().bottom - r.top - tall;
-    const under = above <= 4 && below <= floor, by = under ? end : rect, x = Math.max(8 + w / 2, Math.min(r.width - w / 2 - 8, by.left - r.left + by.width / 2));
-    bar.style.left = x + 'px'; bar.style.top = (under ? below : Math.max(8, Math.min(floor, above))) + 'px';
+  function show([rect, end = rect], words, others, page) {
+    bar.replaceChildren(...words);
+    bar.hidden = false;
+    function place() {
+      const r = host.getBoundingClientRect(), w = bar.offsetWidth, tall = bar.offsetHeight;
+      const top = Math.max(r.top, document.getElementById('head')?.getBoundingClientRect().bottom || 0);
+      const floor = o.scroller.getBoundingClientRect().bottom - tall - 6;
+      const x = Math.max(w / 2 + 8, Math.min(r.width - w / 2 - 8, rect.left + rect.width / 2 - r.left));
+      const above = rect.top - tall - 8;
+      const title = page.col.querySelector('.text-title')?.getBoundingClientRect();
+      const overTitle = title && title.bottom > above - 4 && title.top < rect.top &&
+        title.right > r.left + x - w / 2 && title.left < r.left + x + w / 2;
+      const y = overTitle || above < top + 4 ? end.bottom + 8 : above;
+      bar.style.left = x + 'px';
+      bar.style.top = Math.max(top + 4, Math.min(floor, y)) - r.top + 'px';
+    }
+    if (others.length) {
+      const more = word('', null, () => reveal(more.ariaExpanded !== 'true'));
+      more.className = 'sel-more'; more.ariaLabel = 'More'; more.ariaExpanded = 'false';
+      const rest = h('div', { class: 'sel-rest', hidden: true }, others);
+      const reveal = yes => {
+        more.ariaExpanded = String(yes);
+        rest.hidden = !yes;
+        for (const item of words) if (item) item.hidden = yes;
+        place();
+        if (bar.contains(document.activeElement)) (yes ? others[0] : more).focus({ preventScroll: true });
+      };
+      bar.onkeydown = e => {
+        if (e.key === 'Escape' && !rest.hidden) { e.preventDefault(); e.stopPropagation(); reveal(false); }
+      };
+      bar.append(rest, more);
+    }
+    place();
   }
-  // The first line of these words that is in sight, and the last one under it: the bar stands over the one or under the other, never on the words.
+  // The initial, small capitals and italic runs can each have a box of their own.
+  // Centre the bar on all the selected words on the first visible page.
   function linesOf(parts) {
     const s = o.scroller.getBoundingClientRect(), g = flow().geo, c = pageOf(parts[0].el).col.getBoundingClientRect(), middle = c.left + g.measure + g.fold / 2, side = (q) => (g.spread && q.left > middle ? 1 : 0);
     const seen = parts.flatMap((p) => [...rangeOf(p.el, p.start, p.end)?.getClientRects() || []]).filter((q) => q.width && q.bottom > s.top && q.top < s.bottom && (!flow().type.turned || (q.left >= c.left - 9 && q.left < c.right)));
-    const first = seen[0]; return first ? [first, seen.filter((q) => side(q) === side(first)).reduce((a, q) => (q.bottom > a.bottom ? q : a))] : [];
+    if (!seen.length) return [];
+    const rects = seen.filter(q => side(q) === side(seen[0]));
+    let { left, right, top, bottom } = rects[0];
+    for (const q of rects) {
+      left = Math.min(left, q.left); right = Math.max(right, q.right);
+      top = Math.min(top, q.top); bottom = Math.max(bottom, q.bottom);
+    }
+    return [{ left, top, bottom, width: right - left }];
   }
-  function hide() { bar.hidden = true; held = null; }
+  let initial;
+  function light(el) {
+    if (el === initial) return;
+    initial?.classList.remove('chosen-initial');
+    initial = el;
+    initial?.classList.add('chosen-initial');
+  }
+  function hide() { bar.hidden = true; held = null; light(null); }
   function current() { const p = P(); if (!p) return null; return selected(o.scroller); }
   function over() {
     if (dead || dragging) return;
@@ -386,8 +429,9 @@ export function makeNotes(o) {
     if (!s.rangeCount || s.isCollapsed || n?.closest(EDIT) || !n?.closest('.column')) { if (!held) hide(); return; }
     const sel = current(); if (!sel || o.byKey?.()) return hide();   // the keyboard has its keys for these
     held = null; const part = sel.parts[0], page = pageOf(part.el), old = sel.parts.length === 1 && same(page, part);
+    light(!part.start && part.el.matches('p.drop') ? part.el : null);
     const lines = linesOf(sel.parts), rect = lines[0] || sel.range.getBoundingClientRect(); show(lines[0] ? lines : [rect], [
-      old ? word('Unmark', 'M', () => remove(page, old)) : word('Mark', 'M', () => mark()), word('Note', 'N', () => note()), third(), word('Copy', null, () => copy()), ...look(sel, current), ...extra(() => current(), page, rect)]);
+      old ? word('Unmark', 'M', () => remove(page, old)) : word('Mark', 'M', () => mark()), word('Note', 'N', () => note()), third(), word('Copy', null, () => copy())], [...extra(current, page, rect), ...look(sel, current)], page);
   }
   let letting = false;                               // this press lets go of what was selected, and does nothing else
   on(host, 'pointerdown', (e) => { if (!bar.contains(e.target)) { const s = getSelection(); letting = !bar.hidden || (!!s && !s.isCollapsed); hide(); dragging = !!e.target.closest?.('.column'); } });
@@ -410,7 +454,7 @@ export function makeNotes(o) {
     const m = ms[0]; if (!m) return; held = m;
     const sel = () => { const b = page.blocks.get(m.block).el; return { parts: [{ block: m.block, el: b, start: m.start, end: m.end, quote: m.quote || b._text.slice(m.start, m.end) }], range: rangeOf(b, m.start, m.end), quote: b._text.slice(m.start, m.end) }; };
     const lines = linesOf(sel().parts), rect = lines[0] || el.getClientRects()[0];
-    show(lines[0] ? lines : [rect], [cameFrom(m) || '', word('Note', 'N', () => { hide(); begin(page, m); }), third(sel), word('Copy', null, () => copy(sel())), ...look(sel(), sel), ...extra(sel, page, rect), word('Remove', null, () => { hide(); remove(page, m); })]);
+    show(lines[0] ? lines : [rect], [cameFrom(m) || '', word('Note', 'N', () => { hide(); begin(page, m); }), third(sel), word('Copy', null, () => copy(sel())), word('Remove', null, () => { hide(); remove(page, m); })], [...extra(sel, page, rect), ...look(sel(), sel)], page);
   });
 
   // ---- the empty margin: right begins a note on that line's sentence, left asks about it ----

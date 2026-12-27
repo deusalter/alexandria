@@ -21,13 +21,24 @@ export function makePanel(o) {
 
   function draw() {
     rows = []; on = -1; coming = ''; const q = drawn = field.value.trim(), here = o.here(); list.replaceChildren(); count.textContent = '';
-    const kinds = ['contents', ...(o.bookmarks().length ? ['bookmarks'] : []), ...(o.notes().length ? ['notes'] : [])]; if (!kinds.includes(tab)) tab = 'contents';
+    const notes = o.notes();
+    const kinds = ['contents', ...(o.bookmarks().length ? ['bookmarks'] : []), ...(notes.length ? ['notes'] : [])]; if (!kinds.includes(tab)) tab = 'contents';
     list.setAttribute('aria-label', q ? 'Found' : tab === 'contents' ? 'Chapters' : NAMES[tab]);
     tabs.hidden = !!q || kinds.length < 2; if (foot) foot.hidden = !!q || tab !== 'notes';
     tabs.replaceChildren(...kinds.map((k) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === tab), tabindex: k === tab ? '0' : '-1', onclick: () => { tab = k; draw(); field.focus(); } }, NAMES[k])));
     if (q) find(q);
-    else if (tab === 'contents') { list.append(...o.book.chapters.map(chapterRow)); const i = o.book.chapters.findIndex((c) => c.id === here?.textId); if (i >= 0) { rows[i].classList.add('here'); rows[i].setAttribute('aria-current', 'location'); select(i, false); } }
-    else { for (const g of grouped(tab === 'notes' ? o.notes() : o.bookmarks())) list.append(...g.map((x, i) => i ? row(x, 'words', ...noted(x)) : head(x))); if (here) nearest(here); }
+    else if (tab === 'contents') {
+      list.append(...o.book.chapters.map(chapterRow));
+      const marks = notes.filter(x => x.quote?.trim());
+      if (marks.length) list.append(h('div', { class: 'pp-head pp-marks', role: 'presentation' }, 'Your marks'));
+      for (const mark of marks) {
+        const chapter = o.book.chapter(mark.textId), label = [chapter?.label, chapter?.title].filter(Boolean).join('  ');
+        list.append(row(mark, 'words pp-mark', ...noted({ quote: mark.quote }), h('span', { class: 'pp-from' }, printed(label, o.book.lang))));
+      }
+      const i = o.book.chapters.findIndex((c) => c.id === here?.textId);
+      if (i >= 0) { rows[i].classList.add('here'); rows[i].setAttribute('aria-current', 'location'); select(i, false); }
+    }
+    else { for (const g of grouped(tab === 'notes' ? notes : o.bookmarks())) list.append(...g.map((x, i) => i ? row(x, 'words', ...noted(x)) : head(x))); if (here) nearest(here); }
     o.highlight(q);
   }
   const noted = (x, painted = [x.note]) => [x.note ? h('span', { class: 'pp-note', ...runs(x.note) }, painted) : null, x.quote || !x.note ? h('span', { class: 'pp-q', ...runs(x.quote) }, printed(x.quote || '', o.book.lang)) : null];
