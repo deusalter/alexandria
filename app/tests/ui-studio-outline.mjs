@@ -107,8 +107,12 @@ await check('From a note previews without # signs or Matched tag, lays out chapt
 
   // 6. External outline change shows quiet drift bar; reload preserves persistent Step back
   const curNote = (await a.api('GET', '/api/notes/file?path=' + encodeURIComponent('The Salt Assize/Plot/Book Outline.md'))).note;
-  await a.api('PUT', '/api/notes/file', { path: curNote.path, content: curNote.content + '\n## 9. Epilogue\nClear water at dawn.\n', expectedRev: curNote.rev });
+  const putRes = await a.api('PUT', '/api/notes/file', { path: curNote.path, content: curNote.content + '\n## 9. Epilogue\nClear water at dawn.\n', expectedRev: curNote.rev });
+  ok(putRes?.note?.content?.includes('9. Epilogue'), `external note update succeeded: ${JSON.stringify(putRes)}`);
+  const driftCheck = await a.api('GET', `/api/manuscripts/${t.MS}/plans`);
+  ok(driftCheck?.outline?.drift?.changed, `GET /plans reports outline drift: ${JSON.stringify(driftCheck?.outline)}`);
   await p.reload({ waitUntil: 'domcontentloaded' });
+  await p.waitForSelector('.page.studio-home');
   await p.waitForSelector('.sh-outline-drift');
   ok((await p.locator('.sh-outline-drift').textContent()).includes('1 new'), 'drift bar quietly reports new outline chapter');
 
