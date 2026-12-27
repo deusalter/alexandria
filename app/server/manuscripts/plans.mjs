@@ -14,6 +14,7 @@ import { httpError } from '../http.mjs';
 import { wordsIn } from '../../ui/studio/count.js';
 import { FIRST, numberingOf } from './chapter-numbers.mjs';
 import { recoverPendingPlanRenames } from './chapter-ties.mjs';
+import { readOutlineOverlay, writeLinkedOutlinePlan } from './outline.mjs';
 import {
   assertManuscriptId,
   assertPlainObject,
@@ -464,29 +465,72 @@ async function rollbackPlanWrite(dir, prevCur, writtenFile, writtenRev) {
   }
 }
 
+function compositeOutlineRev(localRev, noteRev) {
+  return hashBytes(Buffer.from(`${localRev || EMPTY_REV}|${noteRev || ''}`, 'utf8'));
+}
+
+function mergeOutlineIntoPlan(n, basePlan, overlay) {
+  const live = overlay?.liveByN?.get(Number(n));
+  if (!live) return basePlan;
+  const scenes = basePlan.scenes || [];
+  const lines = basePlan.lines || [];
+  const questions = basePlan.questions || [];
+  return {
+    ...basePlan,
+    plan: live.plan,
+    words: wordsIn([live.plan, ...scenes, ...lines, ...questions].filter(Boolean).join('\n')),
+    rev: compositeOutlineRev(basePlan.rev, overlay.noteRev),
+    source: {
+      notePath: overlay.notePath,
+      noteTitle: overlay.noteTitle,
+      heading: live.heading,
+      noteRev: overlay.noteRev,
+    },
+  };
+}
+
 export async function listPlans(archiveDir, msId) {
   assertManuscriptId(msId);
   await requireMeta(archiveDir, msId);
   const dir = plansDir(archiveDir, msId);
-  if (!(await ensureSafePlansDir(dir))) return { plans: {}, emptyRev: EMPTY_REV };
-  await recoverPendingPlanRenames(dir);
-  const entries = await listDirSafe(dir);
   const out = {};
-  const files = entries
-    .filter((e) => !e.isSymbolicLink() && e.isFile() && planNumberOf(e.name) !== null)
-    .map((e) => ({ name: e.name, n: planNumberOf(e.name) }))
-    .sort((a, b) => a.n - b.n || comparePlanNames(a.name, b.name));
+  if (await ensureSafePlansDir(dir)) {
+    await recoverPendingPlanRenames(dir);
+    const entries = await listDirSafe(dir);
+    const files = entries
+      .filter((e) => !e.isSymbolicLink() && e.isFile() && planNumberOf(e.name) !== null)
+      .map((e) => ({ name: e.name, n: planNumberOf(e.name) }))
+      .sort((a, b) => a.n - b.n || comparePlanNames(a.name, b.name));
 
-  for (const { name, n } of files) {
-    const key = formatChapterKey(n);
-    if (out[key]) continue;
-    const fullPath = safeResolve(dir, name);
-    if (!(await isRegularFileNoLink(fullPath))) continue;
-    const buf = await fs.readFile(fullPath);
-    const parsed = parsePlan(buf.toString('utf8'));
-    out[key] = summarizePlan(n, parsed, name, hashBytes(buf));
+    for (const { name, n } of files) {
+      const key = formatChapterKey(n);
+      if (out[key]) continue;
+      const fullPath = safeResolve(dir, name);
+      if (!(await isRegularFileNoLink(fullPath))) continue;
+      const buf = await fs.readFile(fullPath);
+      const parsed = parsePlan(buf.toString('utf8'));
+      out[key] = summarizePlan(n, parsed, name, hashBytes(buf));
+    }
   }
-  return { plans: out, emptyRev: EMPTY_REV };
+  const overlay = await readOutlineOverlay(archiveDir, msId).catch(() => null);
+  if (overlay?.liveByN) {
+    for (const [n] of overlay.liveByN) {
+      const key = formatChapterKey(n);
+      const base = out[key] || summarizePlan(n, parsePlan(''), null, EMPTY_REV);
+      out[key] = mergeOutlineIntoPlan(n, base, overlay);
+    }
+  }
+  const outline = overlay
+    ? {
+        notePath: overlay.notePath,
+        noteTitle: overlay.noteTitle,
+        level: overlay.level,
+        missing: Boolean(overlay.missing),
+        canStepBack: Boolean(overlay.canStepBack),
+        drift: overlay.drift,
+      }
+    : null;
+  return { plans: out, emptyRev: EMPTY_REV, outline };
 }
 
 export async function savePlan(archiveDir, msId, rawN, body) {
@@ -512,6 +556,58 @@ export async function savePlan(archiveDir, msId, rawN, body) {
     const meta = await requireMeta(archiveDir, msId);
     const dir = plansDir(archiveDir, msId);
     const cur = await readPlanUnlocked(dir, n);
+    const overlay = await readOutlineOverlay(archiveDir, msId).catch(() => null);
+    const live = overlay?.liveByN?.get(n) || null;
+
+    if (live) {
+      const curComposite = compositeOutlineRev(cur.rev, overlay.noteRev);
+      if (expectedRev && expectedRev !== curComposite) {
+        const err = httpError(409, 'This chapter plan changed elsewhere.');
+        err.payload = {
+          error: err.message,
+          conflict: true,
+          plan: mergeOutlineIntoPlan(n, summarizePlan(n, cur.parsed, cur.file, cur.rev), overlay),
+        };
+        throw err;
+      }
+      if (body.plan !== undefined && String(body.plan || '') !== String(live.plan || '')) {
+        try {
+          await writeLinkedOutlinePlan(archiveDir, msId, n, body.plan || '', { expectedNoteRev: overlay.noteRev });
+        } catch (err) {
+          if (err?.statusCode === 409) {
+            const latestOverlay = await readOutlineOverlay(archiveDir, msId).catch(() => overlay);
+            err.payload = {
+              error: err.message || 'This chapter plan changed elsewhere.',
+              conflict: true,
+              plan: mergeOutlineIntoPlan(n, summarizePlan(n, cur.parsed, cur.file, cur.rev), latestOverlay),
+            };
+          }
+          throw err;
+        }
+      }
+      let localPlan = summarizePlan(n, cur.parsed, cur.file, cur.rev);
+      const hasLocalPatch = body.status !== undefined || scenes !== undefined || lines !== undefined || questions !== undefined;
+      if (hasLocalPatch) {
+        const statusProvided = body.status !== undefined;
+        const nextFrontLines = statusProvided
+          ? cur.parsed.frontLines.filter((entry) => entry.kind !== 'custom-status')
+          : cur.parsed.frontLines;
+        const merged = {
+          status: statusProvided ? (body.status || '') : cur.parsed.status,
+          frontLines: nextFrontLines,
+          plan: cur.parsed.plan, // never copy outline note prose into plans/<nn>.md
+          scenes: scenes !== undefined ? scenes : cur.parsed.scenes,
+          lines: lines !== undefined ? lines : cur.parsed.lines,
+          questions: questions !== undefined ? questions : cur.parsed.questions,
+          extraFront: cur.parsed.extraFront,
+          extraSections: cur.parsed.extraSections,
+        };
+        localPlan = (await writePlanUnlocked(archiveDir, meta, dir, n, merged, cur)).plan;
+      }
+      const freshOverlay = await readOutlineOverlay(archiveDir, msId).catch(() => overlay);
+      return { n, plan: mergeOutlineIntoPlan(n, localPlan, freshOverlay) };
+    }
+
     if (expectedRev && cur.rev !== expectedRev) {
       throw planConflict(n, cur.buf, cur.rev, cur.file);
     }
