@@ -853,7 +853,11 @@ html[data-surface=graph] #main .pictures { pointer-events: auto; }
 .mind.pictures { overflow: hidden; container-type: size; }
 .sheets { --foot: calc(176 * var(--u)); --w: min(74cqw, (100cqh - var(--foot) - var(--s-5)) * 1.6); --gap: calc(36 * var(--u)); display: flex; gap: var(--gap); height: 100%; margin: 0; padding: var(--s-4) calc((100% - var(--w)) / 2) 0; list-style: none; box-sizing: border-box; overflow: auto hidden; scroll-snap-type: x mandatory; scrollbar-width: none; outline: none; position: relative; visibility: hidden; }
 .pictures[data-ready] .sheets { visibility: visible; }
-.sh { flex: none; position: relative; width: var(--w); scroll-snap-align: center; scroll-snap-stop: always; view-timeline: --sheet inline; }
+.sh { flex: none; position: relative; width: var(--w); scroll-snap-align: center; scroll-snap-stop: always; view-timeline: --sheet inline; contain: layout style; }
+.sh[data-far] { content-visibility: hidden; contain-intrinsic-size: var(--w) calc(var(--w) * 0.625 + var(--foot)); }
+.sh[data-far] :is(.sh-pic, .sh-foot) { animation: none; will-change: auto; }
+.sh:not([data-far]) .sh-pic { will-change: transform; }
+.sh:not([data-far]) .sh-foot { will-change: opacity; }
 .sh-pic { display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; background: var(--wash-1); cursor: pointer; animation: sh-pass linear both; animation-timeline: --sheet; }
 .sh-was { position: absolute; inset: 0 0 auto; pointer-events: none; }
 .sh-foot { display: grid; grid-template: "title acts" auto "say say" auto / minmax(0, 1fr) auto; column-gap: var(--s-5); padding-top: var(--s-3); animation: sh-foot linear both; animation-timeline: --sheet; }
@@ -899,16 +903,19 @@ html[data-theme=habitus] .sh-say.mk-agent { padding: var(--s-4) var(--s-4) var(-
 html[data-light=night] .sh-under { filter: grayscale(1) invert(1) contrast(1.2); mix-blend-mode: screen; opacity: .4; }
 html[data-light=night] .sh-under[data-dark] { filter: grayscale(1) contrast(1.2); }
 .sh-blank[data-over] .sh-under { filter: saturate(.6) contrast(.85); mix-blend-mode: normal; opacity: .5; }
-html[data-light=night] .sh-blank[data-over] .sh-under { filter: saturate(1.1) brightness(.5) blur(.6px); opacity: 1; }
-.sh-blank .sh-under:not([src]) { opacity: 0; }
-/* Each colour it mixes runs into the drawing as a wash of it. */
-.sh-wash { mix-blend-mode: multiply; filter: url(#sh-water); }
+html[data-light=night] .sh-blank[data-over] .sh-under { filter: saturate(1.1) brightness(.5); opacity: 1; }
+.sh-blank .sh-under:not([src]) { display: none; }
+/* Each colour it mixes runs into the drawing as a wash of it: baked once onto a small blot canvas, never filtered live over the whole sheet. */
+.sh-wash { mix-blend-mode: multiply; }
+.sh-wash:empty { display: none; }
 html[data-light=night] .sh-wash { mix-blend-mode: normal; opacity: .85; }
-.sh-wash i { position: absolute; left: var(--x); top: var(--y); width: 27%; aspect-ratio: 1; margin: -13.5%; border-radius: 50%; mix-blend-mode: multiply; background: radial-gradient(closest-side, color-mix(in oklab, var(--c) 48%, transparent) 40%, color-mix(in oklab, var(--c) 66%, transparent) 82%, var(--c) 95%, transparent); animation: sh-wash 1.8s cubic-bezier(.1, .7, .2, 1) both; }
+.sh-wash i { position: absolute; left: var(--x); top: var(--y); width: 44%; aspect-ratio: 1; margin: -22%; mix-blend-mode: multiply; will-change: transform, opacity; animation: sh-wash 1.8s cubic-bezier(.1, .7, .2, 1) both; }
+.sh-wash i canvas { display: block; width: 100%; height: 100%; }
+.sh-wash i:empty { width: 27%; margin: -13.5%; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in oklab, var(--c) 48%, transparent) 40%, color-mix(in oklab, var(--c) 66%, transparent) 82%, var(--c) 95%, transparent); }
 @keyframes sh-wash { from { scale: .1; opacity: 0; } }
-.sh-draft { filter: blur(calc(22 * var(--u))); scale: 1.06; transition: filter 1.2s, scale 1.2s; animation: mind-come 1.2s both; }
-.sh-draft[data-look=whole] { filter: none; scale: 1; }
-.sh-draft[data-look="2"] { filter: blur(calc(7 * var(--u))); scale: 1.02; }
+.sh-draft { scale: 1.06; transition: scale 1.2s; animation: mind-come 1.2s both; will-change: transform, opacity; }
+.sh-draft[data-look=whole] { scale: 1; }
+.sh-draft[data-look="2"] { scale: 1.02; }
 .gfoot-which { gap: var(--s-2); }
 .gfoot .gn-by { font-size: var(--t-1); }
 @media (prefers-reduced-motion: reduce) { .sh-pic, .sh-foot { animation: none; } .sh-draft { transition: none; animation: none; } .sh-wash i { animation: none; } }
