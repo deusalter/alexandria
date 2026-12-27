@@ -144,6 +144,30 @@ for (const event of ['blur', 'end']) {
   see('focus', page(0)); read(30); see('move', page(0, 480)); read(90); see('end');
   truth('widening the window', 120, 480, 240);
 }
+{
+  // Shared spread: ending chapter on the left (100 words), opening next chapter on the right (200 words),
+  // turning forward to page 2 of the next chapter splits elapsed time proportionally to each chapter.
+  const rows = new Map();
+  let t = Date.parse('2026-04-06T20:00:00Z');
+  const clock = readingClock({ now: () => t, save: (r, drop) => drop ? rows.delete(r.id) : rows.set(r.id, r) });
+  const pass = (s) => { t += s * 1000; };
+  const read = (s) => { for (let i = 0; i < s; i += 10) { pass(Math.min(10, s - i)); clock('one', 'pulse'); } };
+  const shared = { book: 'b1', chapter: 'c1', from: 500, to: 600, also: { book: 'b1', chapter: 'c2', from: 0, to: 200 } };
+  clock('one', 'focus', shared);
+  read(60);
+  clock('one', 'move', { book: 'b1', chapter: 'c2', from: 200, to: 440 });
+  read(60);
+  clock('one', 'end');
+  const saved = [...rows.values()];
+  const c1 = saved.find((r) => r.chapter === 'c1');
+  const c2 = saved.find((r) => r.chapter === 'c2');
+  assert.ok(c1 && c2, 'both chapters recorded');
+  assert.equal(c1.words, 100);
+  assert.equal(Math.round(c1.seconds), 20);
+  assert.equal(c2.words, 440);
+  assert.equal(Math.round(c2.seconds), 100);
+  console.log('PASS shared spread splits reading time across both chapters and continues into the next');
+}
 const root = await fs.mkdtemp(path.join(os.tmpdir(), 'reading-'));
 try {
   const { now, pass } = reader('2026-04-30T23:59:30Z');

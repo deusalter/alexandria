@@ -22,7 +22,7 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
   function left(which) {
     if (!shown || !rate || shown.kind !== 'read') return '';
     let words = shown.length - shown.from;
-    if (which === 'page') words = shown.to - shown.from;
+    if (which === 'page') words = (shown.to - shown.from) + (shown.also ? shown.also.to - shown.also.from : 0);
     if (which === 'book') {
       const after = book.chapters.slice(book.chapters.findIndex(c => c.id === shown.chapter) + 1);
       for (const c of after) {
@@ -67,9 +67,11 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
     const voice = ctx.voice?.now, speaking = voice?.on && voice.text.key === id ? voice : null;
     const part = inSight(flow, sight(), speaking);
     if (!part) return pause();
-    shown = { book: id, ...part, kind: speaking ? 'listen' : aside() ? 'aside' : 'read' };
-    const changed = !sent || sent.from !== shown.from || sent.to !== shown.to || sent.chapter !== shown.chapter || sent.kind !== shown.kind;
-    if (!skip && sent && sent.chapter !== shown.chapter && sent.to === sent.length && !shown.from && flow.near(sent.chapter, 1) === shown.chapter) {
+    const kind = speaking ? 'listen' : aside() ? 'aside' : 'read';
+    shown = { book: id, ...part, kind, ...(part.also ? { also: { book: id, ...part.also, kind } } : {}) };
+    const sameAlso = (!sent?.also && !shown.also) || (sent?.also?.chapter === shown.also?.chapter && sent?.also?.from === shown.also?.from && sent?.also?.to === shown.also?.to);
+    const changed = !sent || sent.from !== shown.from || sent.to !== shown.to || sent.chapter !== shown.chapter || sent.kind !== shown.kind || !sameAlso;
+    if (!skip && sent && !sent.also && sent.chapter !== shown.chapter && sent.to === sent.length && !shown.from && flow.near(sent.chapter, 1) === shown.chapter) {
       tell('end');
       sent = null;
     }

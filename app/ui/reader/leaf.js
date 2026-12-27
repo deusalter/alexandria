@@ -102,14 +102,28 @@ function cloneColumn(col) {
 
 function folioPair(P, sheetIdx, spread, rtl) {
   const total = P.pages || 1;
+  // Printed books leave the folio off the opening page of a chapter (page 1 has no number anywhere).
   if (spread) {
-    const a = sheetIdx * 2 + 1, c = sheetIdx * 2 + 2;
-    const first = a <= total ? String(a) : '';
-    const second = c <= total ? String(c) : '';
+    let first = '', second = '';
+    if (P.rectoStart) {
+      if (sheetIdx === 0) {
+        first = P.prevLastPage > 1 ? String(P.prevLastPage) : '';
+        second = '';
+      } else {
+        const a = sheetIdx * 2, c = sheetIdx * 2 + 1;
+        first = a > 1 && a <= total ? String(a) : '';
+        second = c > 1 && c <= total ? String(c) : '';
+      }
+    } else {
+      const a = sheetIdx * 2 + 1, c = sheetIdx * 2 + 2;
+      first = a > 1 && a <= total ? String(a) : '';
+      second = c > 1 && c <= total ? String(c) : '';
+    }
     return rtl ? [second, first] : [first, second];
   }
-  const n = String(Math.min(sheetIdx + 1, total));
-  return rtl ? [n, ''] : ['', n];
+  const n = Math.min(sheetIdx + 1, total);
+  const label = n > 1 ? String(n) : '';
+  return rtl ? [label, ''] : ['', label];
 }
 
 // o: { active(), geo(), rtl(), turned(), sheet(), setSheet(n), to(P, n), calm(), bookProgress(), onStart(P), onFinish(P) }
