@@ -121,7 +121,7 @@ export function makeNear(room) {
   function later() { counts(question.whom); room.hush(); question = null; }
   // A rest at the end of the paragraph you are writing, not in the middle of a thought.
   function wait(state) { clearTimeout(timer); if (here?.mine && !quiet && !/[\p{L}\p{N}]/u.test(state.sliceDoc(state.selection.main.head, here.to))) timer = setTimeout(() => ask(here), REST); }
-  const local = nearbyNote(room.root, () => {
+  const local = nearbyNote(room, room.root, () => {
     const view = room.view(), p = view && paragraph(view.state);
     if (!p || !on() || !view.hasFocus) return null;
     return { ref: room.id + '/' + String(p.n).padStart(2, '0'), text: p.text, at: p.from };

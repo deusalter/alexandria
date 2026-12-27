@@ -1,9 +1,6 @@
 // A private reading aid. Never add the result to the editor, its selection or a request to an agent.
 import { on } from './bus.js';
-import { api } from './archive.js';
 import { h } from './dom.js';
-import { toast } from './pieces.js';
-import { store } from './store.js';
 
 const PAUSE = 3200, GAP = 12;
 
@@ -31,7 +28,7 @@ export function shortMatch({ excerpt, terms }) {
 
 // space() gives the margin, the line of the text and everything already beside the page.
 // The note lives outside the scrolling text. Only it moves when space becomes scarce.
-export function nearbyNote(root, source, space) {
+export function nearbyNote({ api, store, toast }, root, source, space) {
   let timer, pending, current, button, page, frame, before, margin, left = false;
   const events = new AbortController(), listen = (el, name, fn, capture = false) => el.addEventListener(name, fn, { capture, signal: events.signal });
   function release() {
