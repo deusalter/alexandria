@@ -33,7 +33,7 @@ import {
   recordOutbound,
   listOutbound,
   resolveAnchorRef,
-  getExclusions,
+  exclusionsForAgents,
   loadArchiveExclusionMap,
   matchExclusion,
   isMemoryEntryExcluded,
@@ -54,6 +54,7 @@ import {
 } from './cli.mjs';
 import { createActionStreamSplitter } from './stream-splitter.mjs';
 import { wrote } from '../writers.mjs';
+import { projectRules, namedSkills } from './project-rules.mjs';
 import { buildConversationPrompt, buildCruxPrompt, givenAs, givenIn } from './prompt.mjs';
 
 const VALID_SURFACES = new Set(['reader', 'studio', 'note', 'memory', 'discovery', 'library', 'graph', 'questions', 'sources', 'morning']);
@@ -145,7 +146,7 @@ export async function loadAnchorContextBlocks(archiveDir, anchor) {
 
   if (ref.startsWith('note:')) {
     try {
-      const exclusions = await getExclusions(archiveDir);
+      const exclusions = await exclusionsForAgents(archiveDir);
       const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(archiveDir) : null;
       const loaded = await readAllowedLinkedNote(archiveDir, ref, exclusions, archiveMap);
       if (loaded.note && loaded.note.content.trim()) {
@@ -902,7 +903,7 @@ export async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
   const list = Array.isArray(turns) ? turns : [];
   if (list.length === 0) return { allowed: [], excluded: [], excludedIds: new Set() };
 
-  const exclusions = await getExclusions(archiveDir);
+  const exclusions = await exclusionsForAgents(archiveDir);
   if (exclusions.items.length === 0) {
     return { allowed: list.slice(), excluded: [], excludedIds: new Set() };
   }
@@ -1145,12 +1146,14 @@ export async function computeCrux(archiveDir, threadId, { agent = null, runner =
     );
   }
 
+  const rules = await projectRules(resolvedArchiveDir, judgeAgent, thread.anchor, question + first.text + second.text, question, turns[lastHumanIdx]?.skills || []);
   const sent = await recordOutbound(resolvedArchiveDir, {
     agent: judgeAgent,
     purpose: 'conversation:crux',
     threadId: thread.id,
     place: thread.place || 'reader',
     items: [
+      ...rules.items,
       ...(question ? [{ ref: `${thread.id}:question`, kind: 'conversation-question', title: 'Reader question', text: question }] : []),
       { ref: `${thread.id}:${first.id}`, kind: 'conversation-turn', title: `${first.by} (${first.id})`, text: first.text },
       { ref: `${thread.id}:${second.id}`, kind: 'conversation-turn', title: `${second.by} (${second.id})`, text: second.text },
@@ -1169,7 +1172,7 @@ export async function computeCrux(archiveDir, threadId, { agent = null, runner =
 
   const raw = await streamAgentReply({
     agent: judgeAgent,
-    prompt: cruxPrompt,
+    prompt: cruxPrompt, rules,
     archiveDir: resolvedArchiveDir,
     outboundId: sent.id,
     signal,
@@ -1235,7 +1238,7 @@ export async function previewConversationOutbound(
     place,
     anchor: anchorForPreview,
     keptAnchor: existing ? existing.createdAt || 'before' : null,
-    contextItems: ctx.blocks,
+    contextItems: [...ctx.blocks, ...(await projectRules(archiveDir, canonicalAgent, anchorForPreview, prompt, prompt)).items],
     memoryEntries,
   });
   if (existing && Array.isArray(existing.turns) && existing.turns.length > 0) {
@@ -1586,7 +1589,7 @@ export async function runConversationTurn(
   let safeState = saidByPage(state);
   let keptOfPage = [];
   if (state && typeof state === 'object') {
-    const exclusionsForState = await getExclusions(resolvedArchiveDir);
+    const exclusionsForState = await exclusionsForAgents(resolvedArchiveDir);
     if (exclusionsForState.items.length > 0) {
       const exclMap = await loadArchiveExclusionMap(resolvedArchiveDir);
       const nextState = { ...state };
@@ -1636,6 +1639,7 @@ export async function runConversationTurn(
     }
   }
 
+  const named = reusedPromptTurn ? { skills: reusedPromptTurn.skills || [] } : await namedSkills(resolvedArchiveDir, anchorForPreview, effectivePrompt);
   // Reserve/create thread + turns atomically before streaming starts.
   const nowIso = new Date().toISOString();
   let thread;
@@ -1647,7 +1651,7 @@ export async function runConversationTurn(
   await withArchiveLock(resolvedArchiveDir, 'summons', async () => {
     if (!existingThread) {
       const id = await nextThreadId(resolvedArchiveDir);
-      const humanTurn = { id: 'turn-1', by: 'you', text: effectivePrompt, at: nowIso, status: 'done' };
+      const humanTurn = { id: 'turn-1', by: 'you', text: effectivePrompt, ...named, at: nowIso, status: 'done' };
       agentTurn = { id: 'turn-2', by: agent, text: '', at: nowIso, status: 'streaming' };
       thread = {
         id,
@@ -1741,6 +1745,7 @@ export async function runConversationTurn(
           id: `turn-${turns.length + 1}`,
           by: 'you',
           text: effectivePrompt,
+          ...named,
           at: nowIso,
           status: 'done',
           ...(replyToTurn ? { replyTo: replyToTurn.id } : {}),
@@ -1810,6 +1815,14 @@ export async function runConversationTurn(
     if (controller.signal.aborted) {
       throw Object.assign(new Error('Stopped before the reply finished.'), { errorCode: 'stopped', aborted: true });
     }
+    const question = {
+      agent, prompt: effectivePrompt, place: resolvedPlace, graph: resolvedGraph, anchor: anchorForPreview,
+      contextBlocks: safeContextBlocks, relevantMemory: safeMemory, keptBack, priorTurns: priorTurnsForPrompt,
+      replyToTurn, askForCrux, allowRearrange, state: safeState, archiveContext, useMcp,
+    };
+    const basePrompt = buildConversationPrompt(question);
+    const rules = await projectRules(resolvedArchiveDir, agent, anchorForPreview, basePrompt, effectivePrompt, named.skills);
+    ledgerItems.push(...rules.items);
     outboundRecord = await recordOutbound(resolvedArchiveDir, {
       agent,
       purpose: 'conversation',
@@ -1829,28 +1842,11 @@ export async function runConversationTurn(
       });
     }
 
-    const question = {
-      agent,
-      prompt: effectivePrompt,
-      place: resolvedPlace,
-      graph: resolvedGraph,
-      anchor: anchorForPreview,
-      contextBlocks: safeContextBlocks,
-      relevantMemory: safeMemory,
-      keptBack,
-      priorTurns: priorTurnsForPrompt,
-      replyToTurn,
-      askForCrux,
-      allowRearrange,
-      state: safeState,
-      archiveContext,
-      useMcp,
-    };
-    const fullPrompt = buildConversationPrompt(question);
+    const fullPrompt = rules.grant ? buildConversationPrompt({ ...question, project: true }) : basePrompt;
 
     await streamAgentReply({
       agent,
-      prompt: fullPrompt,
+      prompt: fullPrompt, rules,
       typed: effectivePrompt,
       archiveDir: resolvedArchiveDir,
       outboundId: outboundRecord.id,
@@ -1943,14 +1939,14 @@ export async function runConversationTurn(
     // Apply any optional agent-own-memory actions (strictly scoped to `agent`, respecting privacy).
     let memoryResult = { applied: [], refused: [] };
     if (parsed.memory.length > 0) {
-      const exclusions = await getExclusions(resolvedArchiveDir);
+      const exclusions = await exclusionsForAgents(resolvedArchiveDir);
       const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(resolvedArchiveDir) : null;
       const said = await yourWords(resolvedArchiveDir, thread, agentTurn);
       const where = [resolvedAnchor, ...(resolvedAnchor?.refs || []).slice(0, 12).map((ref) => ({ ref }))].filter((x) => typeof x?.ref === 'string' && x.ref);
       // All that the agent was given and has read, and all you said here: of that nothing goes into a note about a book.
-      const read = useMcp ? await readWithTools(resolvedArchiveDir, agent, outboundRecord.id) : [];
+      const read = useMcp || rules.grant ? await readWithTools(resolvedArchiveDir, agent, outboundRecord.id) : [];
       const told = !read || getAgentIsolation(agent).canReadLocalFiles ? null : [
-        ...givenIn({ ...question, archiveLines }), ...read, givenAs([thread.turns.filter((t) => t.by === 'you').map((t) => t.text), (await listAboutYou(resolvedArchiveDir)).goes.map((e) => e.claim)]),
+        ...givenIn({ ...question, archiveLines }), givenAs(rules.text), ...read, givenAs([thread.turns.filter((t) => t.by === 'you').map((t) => t.text), (await listAboutYou(resolvedArchiveDir)).goes.map((e) => e.claim)]),
       ];
       memoryResult = await applyAgentMemoryActions(resolvedArchiveDir, agent, parsed.memory, exclusions, archiveMap, { said, where, told });
     } else if (parsed.parseError && /"memory"\s*:\s*\[\s*\{/.test(parsed.raw)) {

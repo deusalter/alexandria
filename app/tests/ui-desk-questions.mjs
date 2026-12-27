@@ -144,7 +144,7 @@ try {
     await p.focus('.new-question'); await write('Who crossed?'); await focused('.new-claim'); await write('The miller.'); await focused('.new-supports'); await write('He was wet.'); await focused('.new-supports'); await write('So was his mule.'); await p.waitForFunction(() => document.querySelectorAll('.ask-supports li').length === 2); await p.unrouteAll({ behavior: 'wait' });
   });
   await check('it is found from the page you write on', async () => {
-    await p.evaluate(() => { location.hash = '#studio'; }); await p.waitForSelector('.writing-page .cm-content'); await p.keyboard.press('Alt+c'); await p.click('.pp-out >> text=Questions'); await p.waitForSelector('.asking'); equal(await p.evaluate(() => location.hash.split('/')[0]), '#questions', 'from the contents'); await p.keyboard.press('Escape'); await p.waitForSelector('.writing-page .cm-content'); await p.keyboard.press('Control+k'); await p.keyboard.type('questions'); await p.locator('[role=option]:has-text("Questions")').first().click(); await p.waitForSelector('.asking');
+    await p.evaluate(() => { location.hash = '#studio/ms-d/01'; }); await p.waitForSelector('.writing-page .cm-content'); await p.keyboard.press('Alt+c'); await p.click('.pp-out >> text=Questions'); await p.waitForSelector('.asking'); equal(await p.evaluate(() => location.hash.split('/')[0]), '#questions', 'from the contents'); await p.keyboard.press('Escape'); await p.waitForSelector('.writing-page .cm-content'); await p.keyboard.press('Control+k'); await p.keyboard.type('questions'); await p.locator('[role=option]:has-text("Questions")').first().click(); await p.waitForSelector('.asking');
   });
   await check('the claim is weighed: the heavier side hangs lower, on a thicker cord, and by ear it is a claim, For, Against', async () => {
     const m = await c.newPage(); m.setDefaultTimeout(15000); m.on('pageerror', (e) => errors.push(e.message)); await m.emulateMedia({ reducedMotion: 'no-preference' }); await m.goto(`${server.baseUrl}/ui/index.html?theme=mordant&nohint#questions/ms-e`, { timeout: 45000 }); await m.waitForSelector('.ask-new'); const say = async (sel, words) => { await m.focus(sel); await m.keyboard.type(words); await m.keyboard.press('Enter'); };
@@ -186,6 +186,29 @@ try {
     await goes(); await m.waitForTimeout(300); equal([await name.inputValue(), (await titles(at.id)).length], ['What is a ferry good for?', 3], 'words that are not kept yet hold it here'); ok(/could not be kept/.test(await m.textContent('.ask-say')), 'and it is said'); await m.unrouteAll({ behavior: 'wait' });
     await api('DELETE', P + '/' + id + '/notes/' + (await api('GET', `${P}/${id}/notes`)).notes[0].id); await name.fill('What is a ferry good for? '); await name.press('Enter'); await until(async () => (await titles(at.id)).includes('What is a ferry good for?'), 'kept');
     await m.click('.ask-side .ask-c:has-text("For crossing.")'); await m.waitForFunction(() => document.querySelector('.ask-claim textarea').value === 'For crossing.'); await name.first().fill('For crossing it. '); await m.click('.ask-side .ask-q:has-text("What is a ferry good for?")'); await until(async () => (await titles(at.id)).includes('For crossing it.'), 'the claim too'); /* a space at the end of a line is nothing that could not be kept */ await goes(); await until(async () => (await titles(id)).length === 3, 'and back to questions of no piece, also when there were none left'); await m.close();
+  });
+  await check('a project restored while writing keeps a description changed elsewhere', async () => {
+    const m = await c.newPage(), base = '/api/scholar/projects';
+    try {
+      const create = await m.request.post(server.baseUrl + base, { headers: server.headers, data: { title: 'The harbour', description: 'First' } });
+      const { project } = await create.json(), url = base + '/' + project.id;
+      await m.goto(server.baseUrl + '/ui/index.html?theme=mordant&nohint#questions/' + project.id);
+      await m.waitForSelector('.new-question');
+      const field = await m.locator('.new-question').first().elementHandle();
+      const read = m.waitForResponse(r => r.url().endsWith(url + '/notes') && r.request().method() === 'GET');
+      await m.request.patch(server.baseUrl + url, { headers: server.headers, data: { description: 'Changed elsewhere' } });
+      await (await read).finished();
+      // The next write finds the project gone. Observe the recovery without removing anything.
+      await m.route('**' + url + '/notes', r => r.request().method() === 'POST'
+        ? r.fulfill({ status: 404, json: { error: 'Gone' } }) : r.continue(), { times: 1 });
+      await m.route('**' + base, r => r.request().method() === 'POST' ? r.fulfill({ status: 201, json: { project } }) : r.continue());
+      const restored = m.waitForRequest(r => r.url().endsWith(base) && r.method() === 'POST');
+      await m.fill('.new-question', 'When is high water?');
+      ok(await field.evaluate(el => el.isConnected), 'the same field while writing');
+      await m.press('.new-question', 'Enter');
+      equal((await restored).postDataJSON().description, 'Changed elsewhere', 'the new description');
+      await m.waitForSelector('.new-claim');
+    } finally { await m.close(); }
   });
   await check('no errors on the page', () => equal(errors, [], 'errors'));
 } finally { await browser.close(); await server.stop(false); fs.rmSync(root, { recursive: true, force: true }); }

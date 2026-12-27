@@ -11,6 +11,7 @@ import { state } from '../state.js';
 import { store } from '../store.js';
 import { coming, slot } from '../themes.js';
 import { dayAt, iso, toDay } from './daybook.js';
+import { noteRule } from '../project-rules.js';
 import { HOME, ask, b, called, enc, fileName, forget, isNote, linksFollowed, movesAhead, newName, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote, lastWroteMoved, wasIn, wroteIn, justMade } from './folders.js';
 import { comeBack, keeps, leaves, patience, renamed, sayIn } from './keeping.js';
 import { margin, sameName } from './margin.js';
@@ -420,6 +421,7 @@ export async function note(P, at) {
     const was = drawn;
     drawn = drawnOf(now);
     closed = now.allowAgents === false;
+    rule?.refresh();
     emit('notes:changed', { words: drawn === was });
     P.relink(now);
   }
@@ -551,6 +553,7 @@ export async function note(P, at) {
         if (!same) body.set(now.content);
         saved = now.content;
       }
+      await rule?.refresh();
       aside.say(now);
     } catch (e) {
       if (title.value === asked) {
@@ -582,6 +585,7 @@ export async function note(P, at) {
     }
   });
   title.addEventListener('blur', () => inTurn(() => rename(true)));
+  const rule = P.beside ? null : noteRule(P, () => rev);
   const worked = h('button', { type: 'button', class: 'ns-work', hidden: true, onmousedown: e => e.preventDefault(), onclick: () => P.work?.begin(), ...keyed('Alt K', 'Ask for work') }, 'Work');
   const scroll = h(
     'div',
@@ -591,6 +595,7 @@ export async function note(P, at) {
       { class: 'ns-head' },
       heading,
       title,
+      rule?.mark,
       !P.beside && worked,
       !P.beside && h(
         'button',
@@ -612,6 +617,7 @@ export async function note(P, at) {
                 label: 'Move',
                 act: () => P.save().then(() => P.path && startMoving(P.path)),
               },
+              ...rule.action(),
               ...(P.path ? [{ label: 'Earlier days', act: () => P.save().then(() => go(daysHref('memory/notes/' + P.path))) }] : []),
               {
                 label: 'Use as a template',
