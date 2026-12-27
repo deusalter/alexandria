@@ -16,7 +16,7 @@ export function makeTypeLine(o) {
   const el = h('div', { class: 'type-line even', role: 'group', 'aria-label': 'Type', hidden: true }); o.host.append(el);
   const change = (patch) => { o.set(fit({ ...o.get(), ...patch })); draw(); };
   function dial(name, key, show) {
-    const [lo, hi, by] = STEP[key], v = o.get()[key], to = (d) => change({ [key]: Math.round((v + d * by) * 100) / 100 });
+    const [lo, hi, by] = STEP[key], v = o.get()[key], to = (d) => change({ [key]: Math.round((v + d * by) * 100) / 100, ...(key === 'size' && { ownSize: true }) });
     return h('div', { class: 'dial', role: 'spinbutton', tabindex: '0', 'data-k': key, 'aria-label': name, 'aria-valuemin': lo, 'aria-valuemax': hi, 'aria-valuenow': v, 'aria-valuetext': show(v), onkeydown: (e) => { const d = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key]; if (d) { e.preventDefault(); e.stopPropagation(); to(d); } } },
       h('span', { class: 'dial-n' }, name),
       h('button', { type: 'button', tabindex: '-1', 'aria-hidden': 'true', disabled: v <= lo, onclick: () => to(-1) }, '−'), h('span', { class: 'dial-v' }, show(v)), h('button', { type: 'button', tabindex: '-1', 'aria-hidden': 'true', disabled: v >= hi, onclick: () => to(1) }, '+'));
