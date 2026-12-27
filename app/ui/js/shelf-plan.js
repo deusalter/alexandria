@@ -46,12 +46,12 @@ export function linesIn(parts, room) {
     measure(text, px): its width on a spine; nameWide(name): the width of a group's name, where it is set in another face.
     Returns { mode: 'faces' | 'row' | 'case', rows: [{ books: [{ id, x, w, h, px, lines, face }], names: [{ x, name }], runs: [{ x, end }] }],
     rowH, growth (room for plants), base (room under the line), width, scrolls }. */
-export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, journal, air = 130, apart = 16, measure, nameWide = (t) => measure(t, 15 * u) }) {
+export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, journal, preview, air = 130, apart = 16, measure, nameWide = (t) => measure(t, 15 * u) }) {
   const by = new Map(books.map((b) => [b.id, b]));
   const sets = groups.map((g) => ({ name: g.name, books: g.ids.map((id) => by.get(id)).filter(Boolean) })).filter((g) => g.books.length);
 
-  function lay(mode, rowH, growth, base, facing = new Set(), big = 1) {
-    const top = Math.min((air < 100 ? 560 : 420) * u, rowH - growth - base), k = top / 250;
+  function lay(mode, rowH, growth, base, facing = new Set(), big = 1, limit = (air < 100 ? 560 : 420) * u) {
+    const top = Math.min(limit, rowH - growth - base), k = top / 250;
     let row = { books: [], names: [], runs: [] }, x = 0, named = -Infinity;
     const rows = [row], wide = (mode === 'faces' ? 28 : 12) * u;
     for (const g of sets) {
@@ -111,6 +111,21 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
   }
 
   const low = caseH > H && H - (air + 40) * u < 110 * u; // so low a window leaves the books no height in a row: a case has the smaller strip below it
+  // With a handful of books the passage and the covers share a single shelf.
+  if (preview != null && books.length <= 6 && !low && H >= 350 * u && W >= 820 * u) {
+    const paired = preview && W >= 880 * u, room = W * (paired ? .49 : 1), growth = Math.min(air, 108) * u;
+    const high = Math.min(650 * u, H - growth - 40 * u);
+    const attempt = (height, mode = 'faces') => {
+      const p = lay(mode, H, growth, 40 * u, new Set([chosen]), 1, height), r = p.rows[0];
+      if (p.rows.length > 1 || p.width > room || r.books.some(b => b.face && b.w < by.get(b.id).least)) return;
+      const shift = (room - r.end) / 2;
+      for (const item of [...r.books, ...r.runs]) { item.x += shift; if (item.end) item.end += shift; }
+      r.names = []; r.end += shift; p.width = W; p.paired = paired;
+      return p;
+    };
+    for (let h = high; h >= Math.min(high, 278 * u); h -= 18 * u) { const p = attempt(h); if (p) return p; }
+    if (books.length > 3) { const p = attempt(Math.min(high, room * .75), 'row'); if (p) return p; }
+  }
   if (journal && books.length === 1 && !low) {
     const p = lay('faces', H, Math.min(air, 70) * u, 40 * u), r = p.rows[0], b = r.books[0];
     if (b && b.w <= W && b.w >= (books[0].least || 0)) {

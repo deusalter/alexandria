@@ -349,6 +349,11 @@ export function mount(host, route, ctx) {
   // the place that says whether the keyboard comes here (focus()).
   function landing(r, focus = true) {
     const n = Number(String(r.arg || '').split('/')[1]) || 0, kept = store.get(PLACE, null), k = kept && sectionOf(st(), kept.kind || 'chapter', kept.n), s = n && sectionOf(st(), 'chapter', n); let pos = null, words = r.query?.get?.('at');
+    const line = Number(r.query?.get('line'));
+    if (s && Number.isSafeInteger(line) && line > 0) {
+      const n = st().doc.lineAt(s.body).number + line - 1;
+      if (n <= st().doc.lineAt(s.end).number) return go(st().doc.line(n).from, { focus });
+    }
     if (words && s) { const all = bodyOf(st(), s), open = struck(all), body = open.includes(words) ? open : all; let i = body.indexOf(words); for (let k = Number(r.query.get('nth')) || 0, j = i; k > 0 && (j = body.indexOf(words, j + 1)) >= 0; k--) i = j; if (i >= 0) return go(s.body + i, { focus, to: s.body + i + words.length }); }
     if (k && (!n || (n === kept.n && store.get('last.studio', '') === r.arg))) pos = Math.min(k.end, k.pos + Math.max(0, kept.at || 0)); else if (s) pos = s.body; else { const x = sections(st()).find((x) => x.kind === 'chapter'); pos = !essay && !x.title.trim() && !st().sliceDoc(x.body, x.end).trim() ? x.head : x.body; }   // you begin with the chapter's name, and Enter goes on into the text
     const inside = section(st(), indexAt(st(), pos)); go(pos, { focus, y: inside && pos <= inside.body + 1 ? air(inside) : geo.H * .42 });

@@ -205,3 +205,22 @@ html[data-theme=zwischenraum] .page.library .lib-journal { --ink: var(--ground-i
 .library .m-book:is([data-board=label],[data-board=marble]) .m-title { background: var(--leaf) var(--paper, none); box-shadow: 0 0 0 5px var(--leaf),0 0 0 6px var(--ink-soft); color: var(--ink); }
 .library .lib-cover[data-board=marble] > div, .library .lib-cover[data-board=label] > div { inset: 17% 12% auto; }
 .library .lib-cover[data-board=stamp] > div,.library .lib-cover[data-board=series] > div { inset: 10%; border: none; }
+
+/* On a short shelf, the sentence at your place stands beside the volumes. */
+.page.library:has(.lib-passage) { position: relative; }
+.lib-passage { display: none; }
+.lib-paired ~ .lib-passage:not([hidden]) { display: flex; flex-direction: column; justify-content: center; position: absolute; left: 54%; width: 38%; box-sizing: border-box; padding-block: 2% 5%; text-decoration: none; color: var(--ground-ink); overflow-wrap: anywhere; }
+.lib-passage strong { font: var(--title-style) var(--title-weight) min(4.2vw, 7.6vh)/1.1 var(--f-display); text-wrap: balance; }
+.lib-passage i { flex: none; width: 82%; height: 2.2vw; color: var(--accent-ink); }
+.lib-passage svg { width: 100%; height: 100%; overflow: visible; }
+.lib-passage span { font: 400 min(1.6vw, 3.1vh)/1.42 var(--f-text); text-wrap: pretty; margin-top: var(--s-3); }
+.lib-passage span:empty { display: none; }
+.lib-passage span, .lib-passage strong { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 7; }
+.lib-passage strong { -webkit-line-clamp: 3; }
+.lib-passage:hover { color: var(--accent-ink); }
+.shelf .face:has(.lib-ink) { container-type: size; }
+.shelf .face:has(.lib-ink) :is(.m-author,.st-author) { order: 1; }
+.shelf .lib-ink { position: relative; font: italic 400 clamp(14px, 9cqw, 27px)/1.34 var(--f-you); margin: auto 0; text-wrap: pretty; transform: rotate(-2deg); color: inherit; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
+html[data-theme=legenda] .shelf .lib-ink { font-size: clamp(16px, 10cqw, 32px); color: var(--ink-you); }
+@container (height < 210px) { .shelf .lib-ink { display: none; } }
+@media (prefers-reduced-motion: no-preference) { .lib-passage:not([hidden]) { animation: lib-arrive var(--m-2) ease-out; } @keyframes lib-arrive { from { opacity: 0; } } }

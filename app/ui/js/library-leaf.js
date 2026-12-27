@@ -2,6 +2,7 @@
 import { A, agentName, coverOf } from './archive.js';
 import { h, picture, shape } from './dom.js';
 import { fold } from './match.js';
+import { firstLine } from './library-passage.js';
 import { count } from './pieces.js';
 import { hrefFor } from './router.js';
 
@@ -227,7 +228,15 @@ const dies = [leaf, 'M16 0L25 8L16 16L7 8ZM2 8H30M16 0V16', 'M2 7Q9 -5 16 7T30 7
 const raised = [9, 38, 161, 197].map(rules).join('');
 /** Draw on the working book itself, only when its row comes into sight. */
 export function bind(it, w, b) {
-  if (w.offered || w.id.startsWith('ms-')) return;
+  if (w.offered) return;
+  if (w.id.startsWith('ms-')) {
+    if (b.face && !w.private && !w.closed && !it.querySelector('img')) {
+      const words = firstLine(w);
+      it.querySelector('.lg-beast')?.remove();
+      if (words) it.append(h('span', { class: 'lib-ink', dir: 'auto', 'aria-hidden': 'true' }, words));
+    }
+    return;
+  }
   if (b.face) {
     if (!it.querySelector('img')) it.dataset.board = board(w);
     if (b.pocket) it.classList.add('lib-pocket');
