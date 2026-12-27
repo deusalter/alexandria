@@ -44,7 +44,8 @@
 .yr-trace button:is(:focus-visible,:hover) { z-index: 1; }
 .yr-trace button:is(:focus-visible,:hover)::after { content: attr(aria-label); position: absolute; bottom: 100%; right: 0; padding: .25em .6em; white-space: nowrap; color: var(--ground-ink); background: var(--ground); font: max(14px, 1vw) var(--f-you); }
 .yr-axis, .yr-axis .yr-trace { border: none; }
-.yr-axis { position: sticky; bottom: 0; background: var(--ground); }
+.yr-bindings { min-height: 0; display: flex; flex-direction: column; margin-block: 3vh 0; }
+.yr-list { overflow: auto; padding-inline: .4em; margin-inline: -.4em; }
 .yr-bindings .yr-row { padding-block: .65vh; }
 .yr-bindings .yr-row > :first-child { display: flex; align-items: baseline; justify-content: space-between; gap: .5em; }
 .yr-bindings .yr-title { font-size: max(18px, 1.54vw); }

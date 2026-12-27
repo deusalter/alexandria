@@ -116,8 +116,9 @@ export function mount(main, route, ctx) {
     select(selected);
   }
   function books(days) {
-    const list = h('div', { class: 'yr-books yr-bindings' });
-    page.append(list);
+    const list = h('div', { class: 'scroller yr-list' });
+    const axis = h('div', { class: 'yr-row yr-axis' }, h('span'), h('div', { class: 'yr-trace' }, months.map(m => h('span', null, m))));
+    page.append(h('div', { class: 'yr-books yr-bindings' }, list, axis));
     const first = Date.UTC(+year, 0, 1), span = Date.UTC(+year + 1, 0, 1) - first;
     for (const b of data.books.values()) {
       const found = days.filter(d => d.books.has(b.id));
@@ -141,7 +142,6 @@ export function mount(main, route, ctx) {
         trace.append(mark);
       }
     }
-    list.append(h('div', { class: 'yr-row yr-axis' }, h('span'), h('div', { class: 'yr-trace' }, months.map(m => h('span', null, m)))));
   }
   function speeds() {
     const list = h('div', { class: 'yr-books' });
