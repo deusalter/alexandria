@@ -1,0 +1,136 @@
+// All Projects page (#studio/projects):
+// - 1 project passes directly into Studio Home (and ungrouped prologue aligns with named Part 1)
+// - 3 projects: full-width hero sheets, no "Studio · N projects" bar, thread names at each tail,
+//   works in project order with live tab switching, active leaves with no micro-bars, pinned thought slip
+// - 10 projects: resting and finished projects appear in the calm hairline ledger with micro strips
+import { openStudio, equal, ok } from './helpers/studio.mjs';
+
+const t = await openStudio();
+const { check } = t.runner;
+
+async function open(a, hash = '#studio/projects', theme = 'mordant') {
+  const p = t.watch(await (await t.context()).newPage());
+  await p.setViewportSize({ width: 1920, height: 1080 });
+  await p.goto(`${a.base}/ui/index.html?theme=${theme}&nohint${hash}`, { timeout: 45000 });
+  await p.evaluate(() => document.fonts.ready);
+  return p;
+}
+
+await check('1 project opens Studio Home directly and aligns an ungrouped prologue with Part 1', async () => {
+  const a = await t.archive({
+    title: 'Volume I · Low Water',
+    parts: [{ n: 1, title: 'Low Water' }],
+    chapters: [
+      { n: 1, title: 'Prologue', part: null, text: 'Before the first tide.' },
+      { n: 2, title: 'White Ground', part: 1, text: 'Ines stood beside the low-water stake.' },
+    ],
+  });
+  for (let i = 1; i <= 40; i++) {
+    await a.api('POST', '/api/notes/file', { folder: 'Volume I · Low Water/Research', title: `Roll ${i}`, content: `Marsh tally record ${i}.` });
+  }
+  await a.api('PUT', `/api/manuscripts/${t.MS}/belongs`, { folders: ['Volume I · Low Water'], showFirst: false });
+
+  const p = await open(a, '#studio/projects');
+  await p.waitForSelector('.page.studio.studio-home .sh-chapter');
+  equal(await p.locator('.page.studio.studio-projects').count(), 0, '1 project skips All Projects page');
+
+  const ys = await p.evaluate(() => [...document.querySelectorAll('.sh-chapter .sh-sheet')].map((el) => Math.round(el.getBoundingClientRect().top)));
+  equal(ys.length, 2, 'two chapter sheets rendered');
+  ok(Math.abs(ys[0] - ys[1]) <= 1, `prologue sheet aligns with Part 1 sheet (${ys[0]} vs ${ys[1]})`);
+
+  // Folder pagination: 40 notes shows 30 + "10 more" in place; Find with 40 matches shows 24 + "16 more" in place
+  await p.click('.sh-folder-line:has-text("Research")');
+  equal(await p.locator('.sh-folder-contents .sh-note-card').count(), 30, 'folder initially shows 30 notes');
+  equal((await p.locator('.sh-folder-contents .sh-more-notes').textContent()).trim(), '10 more', 'folder shows exact remaining count');
+  await p.click('.sh-folder-contents .sh-more-notes');
+  equal(await p.locator('.sh-folder-contents .sh-note-card').count(), 40, 'clicking more reveals remaining notes in place');
+  equal(await p.locator('.sh-folder-contents .sh-more-notes').count(), 0, 'more line disappears when all shown');
+
+  await p.fill('.sh-note-find', 'Roll');
+  equal(await p.locator('.sh-notes-list .sh-note-card').count(), 24, 'Find initially shows 24 matches');
+  equal((await p.locator('.sh-notes-list .sh-more-notes').textContent()).trim(), '16 more', 'Find shows exact remaining match count');
+  await p.click('.sh-notes-list .sh-more-notes');
+  equal(await p.locator('.sh-notes-list .sh-note-card').count(), 40, 'clicking more reveals remaining Find matches in place');
+  const stickyPos = await p.evaluate(() => ({
+    plan: getComputedStyle(document.querySelector('.sh-pane-plan')).position,
+    findWrap: getComputedStyle(document.querySelector('.sh-notes-sticky')).position,
+  }));
+  equal(stickyPos.plan, 'sticky', 'chapter pane stays in sight while notes scroll');
+  equal(stickyPos.findWrap, 'sticky', 'Find stays in sight while notes scroll');
+  await p.close();
+});
+
+await check('3 and 10 projects render hero sheets with tail thread labels, ordered work tabs, active leaves, thought slip, and quiet ledger', async () => {
+  const a = await t.archive({
+    title: 'Volume I · Low Water',
+    chapters: [
+      { n: 1, title: 'The Quay', text: 'Ines stood at the quay while Hale tallied the barrels beside Corviston.' },
+      { n: 2, title: 'White Ground', text: 'White ground stretched to the low-water stake where Ines measured the ditch.' },
+      { n: 3, title: 'The Tally', text: '' },
+    ],
+  });
+  await a.api('POST', '/api/notes/file', { folder: 'The Salt Assize', title: 'Ines', content: '# Ines\n\nDeputy assessor.' });
+  await a.api('PUT', `/api/manuscripts/${t.MS}/belongs`, { folders: ['The Salt Assize'], showFirst: false });
+  await a.api('PUT', `/api/manuscripts/${t.MS}/plans/3`, { status: 'planned', plan: 'Ines opens the locked press.' });
+
+  async function addWork({ title, kind = 'novel', folder = null, stage = 'active', chTitle = 'One', text = '', plan = null }) {
+    const id = (await a.api('POST', '/api/manuscripts', { title, kind })).manuscript.id;
+    const d0 = await a.api('GET', `/api/manuscripts/${id}/draft`);
+    const base = Object.fromEntries(Object.entries(d0.texts || {}).map(([k, v]) => [k, v.rev]));
+    await a.api('PUT', `/api/manuscripts/${id}/draft`, { base, orderRev: d0.orderRev, order: [{ n: 1, title: chTitle }], texts: { '01': text } });
+    if (plan) await a.api('PUT', `/api/manuscripts/${id}/plans/1`, plan);
+    if (folder) await a.api('PUT', `/api/manuscripts/${id}/belongs`, { folders: [folder], showFirst: false });
+    if (stage !== 'active') await a.api('PATCH', `/api/manuscripts/${id}`, { stage });
+    return id;
+  }
+
+  await addWork({ title: 'Volume II · Spring Tide', kind: 'novel', folder: 'The Salt Assize', chTitle: 'The Melt', plan: { status: 'planned', plan: 'Ines returns.' } });
+  await addWork({ title: 'The Salt Assize (Film)', kind: 'screenplay', folder: 'The Salt Assize', chTitle: 'Act I', text: 'EXT. QUAY. Ines watches the barge.' });
+  await addWork({ title: 'Against Frictionless Reading', kind: 'essay', chTitle: 'Memory as Geography', text: 'So the notebooks that lasted were rooms you could walk back into in the dark' });
+  await addWork({ title: 'Winter Ferry', kind: 'novel', chTitle: '', plan: { status: 'thought', questions: ['What stays on the pier when the last winter ferry leaves?'] } });
+
+  // Touch Volume I last so The Salt Assize is the leading project and its threads are built
+  const v1 = await a.api('GET', `/api/manuscripts/${t.MS}/draft`);
+  const v1Base = Object.fromEntries(Object.entries(v1.texts || {}).map(([k, v]) => [k, v.rev]));
+  await a.api('PUT', `/api/manuscripts/${t.MS}/draft`, {
+    base: v1Base,
+    orderRev: v1.orderRev,
+    order: v1.manuscript.chapters.map((c) => ({ n: c.n, title: c.title })),
+    texts: { '02': 'White ground stretched to the low-water stake where Ines and Hale measured the ditch beside Corviston.' },
+  });
+  await a.api('GET', `/api/manuscripts/${t.MS}/people?now=1`);
+
+  const p = await open(a, '#studio/projects');
+  await p.waitForSelector('.page.studio.studio-projects .sp-hero');
+  await p.waitForSelector('.sp-sew-name');
+
+  equal(await p.locator('.sp-head').count(), 0, 'no redundant Studio · N projects header');
+  equal(await p.locator('.sp-hero-threads-key').count(), 0, 'no separate thread key');
+  ok((await p.locator('.sp-divider-new').textContent()).includes('New project'), 'New project sits on divider line');
+  ok((await p.locator('.sp-sew-name').count()) >= 1, 'thread names stand at the end of their own threads');
+
+  const tabs = await p.locator('.sp-work-tab').allTextContents();
+  equal(tabs.length, 3, 'all 3 works of shared project shown');
+  ok(tabs[0].includes('Volume I') && tabs[1].includes('Volume II') && tabs[1].includes('planned') && tabs[2].includes('Film'), `works keep project order with honest labels: ${tabs.join(' | ')}`);
+
+  // Clicking Volume II switches the hero sheets live
+  await p.locator('.sp-work-tab').nth(1).click();
+  ok((await p.locator('.sp-hero-strip').textContent()).includes('The Melt'), 'clicking a work tab switches hero sheets');
+
+  // Active projects below: no micro-bars, real leaf prose, pinned thought slip
+  equal(await p.locator('.sp-active-grid .sp-micro').count(), 0, 'no tiny micro-bars under active project titles');
+  ok((await p.locator('.sp-leaf-prose').textContent()).includes('walk back into'), 'active leaf shows real last sentences');
+  ok((await p.locator('.sp-thought-text').textContent()).includes('winter ferry'), 'thought-only project shows pinned thought slip');
+
+  // Add 7 resting/finished projects to verify 10-project quiet ledger
+  for (let i = 1; i <= 7; i++) {
+    await addWork({ title: `Archive Piece ${i}`, kind: 'essay', stage: i <= 3 ? 'resting' : 'finished', text: 'Quiet archive text.' });
+  }
+  await p.evaluate(() => { location.hash = '#studio/projects?s=10'; });
+  await p.waitForSelector('.sp-quiet-row');
+  equal(await p.locator('.sp-quiet-row').count(), 7, '7 resting and finished rows in quiet ledger');
+  equal(await p.locator('.sp-quiet-row .sp-micro').count(), 7, 'micro strips stay in Resting and finished ledger');
+  await p.close();
+});
+
+await t.finish();

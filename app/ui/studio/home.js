@@ -290,6 +290,9 @@ export function mountHome(host, route, ctx) {
   let activeStrand = null;
   let noteQuery = '';
   const openFolders = new Set();
+  const folderShown = new Map();
+  let findShown = 24;
+  let forChapterShown = 8;
   let expandedNotePath = null;
   const noteBodyCache = new Map();
   let newNoteDraft = { title: '', body: '', expanded: false };
@@ -614,10 +617,11 @@ export function mountHome(host, route, ctx) {
       const list = h(
         'div',
         { class: 'sh-works-menu', hidden: true, role: 'menu' },
+        h('a', { class: 'sh-works-item sh-works-all', role: 'menuitem', href: '#studio/projects' }, 'All projects'),
         ...others.map((o) =>
           h('a', { class: 'sh-works-item', role: 'menuitem', href: `#studio/${o.id}/home` }, o.title || UNTITLED)
         ),
-        h('a', { class: 'sh-works-item sh-works-new', role: 'menuitem', href: '#studio/new' }, 'New work')
+        h('a', { class: 'sh-works-item sh-works-new', role: 'menuitem', href: '#studio/new' }, 'New project')
       );
       const toggleBtn = h(
         'button',
@@ -784,6 +788,8 @@ export function mountHome(host, route, ctx) {
         { type: 'button', class: 'sh-add-chapter-head', onclick: () => addNewChapter() },
         essay ? '+ Section' : '+ Chapter'
       );
+
+    const anyHasHead = groups.some((g, idx) => g.part !== null || idx === addHostIdx);
 
     for (let gi = 0; gi < groups.length; gi++) {
       const group = groups[gi];
@@ -973,7 +979,9 @@ export function mountHome(host, route, ctx) {
           )
         : showAddHere
           ? h('div', { class: 'sh-act-head sh-act-head-solo' }, makeAddBtn())
-          : null;
+          : anyHasHead
+            ? h('div', { class: 'sh-act-head sh-act-head-spacer', 'aria-hidden': 'true' })
+            : null;
 
       const actWrap = h(
         'div',
@@ -1001,6 +1009,7 @@ export function mountHome(host, route, ctx) {
     }
     flushPendingPlanSave();
     selectedN = Number(n);
+    forChapterShown = 8;
     const ch = chapterByN(selectedN);
     if (ch?.part != null && foldedParts.has(Number(ch.part))) {
       foldedParts.delete(Number(ch.part));
@@ -1900,7 +1909,12 @@ export function mountHome(host, route, ctx) {
       );
     };
 
-    // Quiet find field to search across 1,000 notes of the book
+    const moreLine = (left, onMore) =>
+      left > 0
+        ? h('button', { type: 'button', class: 'sh-more-notes', onclick: onMore }, `${num(left)} more`)
+        : null;
+
+    // Quiet find field to search across 1,000+ notes of the book
     const findInput = h('input', {
       type: 'search',
       class: 'sh-note-find',
@@ -1909,12 +1923,14 @@ export function mountHome(host, route, ctx) {
       'aria-label': 'Find a note',
       oninput: () => {
         noteQuery = findInput.value;
+        findShown = 24;
         renderNotesPane({ keepFindFocus: true });
       },
       onkeydown: (e) => {
         if (e.key === 'Escape' && noteQuery) {
           e.preventDefault();
           noteQuery = '';
+          findShown = 24;
           renderNotesPane({ keepFindFocus: true });
         }
       },
@@ -1924,27 +1940,43 @@ export function mountHome(host, route, ctx) {
     let bodyNodes = [];
 
     if (q) {
-      const found = pool
-        .filter(
-          (n) =>
-            String(n.title || '').toLowerCase().includes(q) ||
-            String(n.opening || '').toLowerCase().includes(q) ||
-            String(n.folder || '').toLowerCase().includes(q)
-        )
-        .slice(0, 24);
+      const allFound = pool.filter(
+        (n) =>
+          String(n.title || '').toLowerCase().includes(q) ||
+          String(n.opening || '').toLowerCase().includes(q) ||
+          String(n.folder || '').toLowerCase().includes(q)
+      );
+      const shown = allFound.slice(0, findShown);
       bodyNodes = [
-        found.length
-          ? h('div', { class: 'sh-notes-list' }, ...found.map(renderNoteRow))
+        shown.length
+          ? h(
+              'div',
+              { class: 'sh-notes-list' },
+              ...shown.map(renderNoteRow),
+              moreLine(allFound.length - shown.length, () => {
+                findShown += 48;
+                renderNotesPane();
+              })
+            )
           : h('p', { class: 'sh-notes-none' }, 'Nothing matches.'),
       ];
     } else {
       // 1. For this chapter (notes named in its plan or prose)
-      const forChapterEl = matched.length
+      const shownCh = matched.slice(0, forChapterShown);
+      const forChapterEl = shownCh.length
         ? h(
             'div',
             { class: 'sh-notes-section' },
             h('h3', { class: 'sh-subhead' }, 'For this chapter'),
-            h('div', { class: 'sh-notes-list' }, ...matched.slice(0, 8).map(renderNoteRow))
+            h(
+              'div',
+              { class: 'sh-notes-list' },
+              ...shownCh.map(renderNoteRow),
+              moreLine(matched.length - shownCh.length, () => {
+                forChapterShown += 16;
+                renderNotesPane();
+              })
+            )
           )
         : null;
 
@@ -1959,6 +1991,8 @@ export function mountHome(host, route, ctx) {
               { class: 'sh-folder-lines' },
               ...subFolders.map((fg) => {
                 const isOpen = openFolders.has(fg.key);
+                const limit = folderShown.get(fg.key) || 30;
+                const visible = isOpen ? fg.notes.slice(0, limit) : [];
                 return h(
                   'li',
                   { class: 'sh-folder-line-item' + (isOpen ? ' is-open' : '') },
@@ -1978,7 +2012,15 @@ export function mountHome(host, route, ctx) {
                     h('span', { class: 'sh-folder-count' }, num(fg.notes.length))
                   ),
                   isOpen
-                    ? h('div', { class: 'sh-folder-contents' }, ...fg.notes.slice(0, 30).map(renderNoteRow))
+                    ? h(
+                        'div',
+                        { class: 'sh-folder-contents' },
+                        ...visible.map(renderNoteRow),
+                        moreLine(fg.notes.length - visible.length, () => {
+                          folderShown.set(fg.key, limit + 60);
+                          renderNotesPane();
+                        })
+                      )
                     : null
                 );
               })
@@ -1989,8 +2031,9 @@ export function mountHome(host, route, ctx) {
       bodyNodes = [forChapterEl, foldersEl].filter(Boolean);
     }
 
-    // One-line "New note" always stands at the bottom, never before the notes
-    rightPane.replaceChildren(...[rulesMount, head, findInput, ...bodyNodes, makeOneLineNewNote(primaryFolder)].filter(Boolean));
+    // Keep heading and Find in sight while the notes scroll; one-line "New note" stands at the bottom
+    const stickyTop = h('div', { class: 'sh-notes-sticky' }, rulesMount, head, findInput);
+    rightPane.replaceChildren(...[stickyTop, ...bodyNodes, makeOneLineNewNote(primaryFolder)].filter(Boolean));
     window.renderProjectRules?.(rulesMount, msId, { folders: belongs?.folders || [] });
 
     if (keepFindFocus) {
