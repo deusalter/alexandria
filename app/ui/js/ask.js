@@ -746,7 +746,7 @@ function openThread(s, el, { quietly = false } = {}) {
 async function whole(o, times = 10) {
   clearTimeout(o.later);
   const later = (ms, left) => { o.later = setTimeout(() => { if (open === o && !o.run) whole(o, left); }, ms); };
-  const why = t => (t.status === 'failed' && t.error) || '', seen = x => JSON.stringify([x.turns.map(t => [t.by, t.text, t.status, why(t), t.directives || [], t.kept || [], t.forgot || []]), x.crux || null]), had = seen(o);
+  const why = t => (t.status === 'failed' && t.error) || '', seen = x => JSON.stringify([x.turns.map(t => [t.by, t.text, t.status, why(t), t.directives || [], t.kept || [], t.forgot || [], t.skills || []]), x.crux || null]), had = seen(o);
   try {
     const { conversation: c } = await api('GET', '/api/conversations/' + encodeURIComponent(o.id));
     if (o.run || o.id !== c.id || seen(o) !== had) return; // you have gone on with it here meanwhile

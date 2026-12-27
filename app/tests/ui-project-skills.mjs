@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { setConversationRunner } from '../server/agents/cli.mjs';
-import { check, end, open } from './helpers/novel.mjs';
+import { check, end, open, MS } from './helpers/novel.mjs';
 import { authenticateContext, launchBrowser } from './ui-harness.mjs';
 import show, { prepare } from './looks/skills.mjs';
 
 await check('Choose skills from the folder and name one in a question by keyboard', async () => {
-  const a = await open(), browser = await launchBrowser();
+  const a = await open({ notes: { 'The Salt Assize/skills/letters/SKILL.md': '---\nname: letters\ndescription: Edit correspondence.\n---\nRead it out loud.' } }), browser = await launchBrowser();
   try {
     prepare(a.dir);
     setConversationRunner(async () => 'I read the opening.');
@@ -14,7 +14,8 @@ await check('Choose skills from the folder and name one in a question by keyboar
     const page = await ctx.newPage(), errors = [];
     page.on('pageerror', e => errors.push(e.message));
     await page.route('**/api/agents', r => r.fulfill({ json: [{ id: 'codex', installed: true }] }));
-    await page.goto(baseUrl + '/ui/index.html?nohint#human-memory/n/The%20Estuary/Style.md');
+    const url = baseUrl + '/ui/index.html?nohint#';
+    await page.goto(url + 'human-memory/n/The%20Estuary/Style.md');
     await show({ page });
     const line = page.locator('.dl-line');
     assert.equal(await page.locator('.dl-errand').isVisible(), false);
@@ -59,6 +60,25 @@ await check('Choose skills from the folder and name one in a question by keyboar
     await page.locator('.ns-rule').press('Enter');
     await page.getByText('Remove rule', { exact: true }).press('Enter');
     await page.locator('.ns-rule').waitFor({ state: 'hidden' });
+    const pick = async selector => {
+      const field = page.locator(selector);
+      await field.fill('/let');
+      await page.locator('.skill-list:visible [role=option]').waitFor();
+      await field.press('Enter');
+      assert.equal(await field.inputValue(), '/letters ');
+      await field.press('Escape');
+    };
+    await page.goto(url + 'studio/' + MS + '/01');
+    await page.waitForFunction(() => window.AX?.state.page?.view);
+    await page.evaluate(() => AX.state.page.view.focus());
+    await page.keyboard.press('Alt+g');
+    await pick('.sug-ask input');
+    await page.evaluate(() => AX.state.page.view.focus());
+    await page.keyboard.press('Alt+k');
+    await pick('.thr-ask');
+    await page.goto(url + 'errands/new');
+    await page.locator('.pick button', { hasText: 'The Salt Assize' }).first().click();
+    await pick('.en-q');
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }
 });

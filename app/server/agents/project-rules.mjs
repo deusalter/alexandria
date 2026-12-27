@@ -8,6 +8,7 @@ import { httpError } from '../http.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { setExclusion, getExclusions, loadArchiveExclusionMap, matchExclusion } from '../memory/privacy.mjs';
 import { readAllowedLinkedNote } from '../memory/linked-notes.mjs';
+import { ensureNoteIndexReady } from '../notes/index-db.mjs';
 import { getNote, validateRelPath } from '../notes/store.mjs';
 import { folderRenamed, inFolders, novelOf, novelOfNote, renamed, everyNote } from '../team/novel.mjs';
 
@@ -165,8 +166,10 @@ async function applicable(dir, anchor, discover = false) {
   if (!discover || (!path && !novel)) return chosen;
   // A picker on a loose note belongs to its folder tree. A work has its own bound folders.
   const top = path && path.includes('/') ? path.split('/')[0] : '';
-  for (const n of await everyNote(dir)) {
-    if (!skillFile(n.path) || !n.allowAgents || chosen.some(r => r.path === n.path)) continue;
+  const { db } = await ensureNoteIndexReady(dir);
+  const files = db.prepare("SELECT path FROM files WHERE kind = 'markdown' AND path LIKE '%/SKILL.md' ORDER BY path").all();
+  for (const n of files) {
+    if (!skillFile(n.path) || chosen.some(r => r.path === n.path)) continue;
     if (novel ? !inFolders(n.path, novel.folders) : top ? !within(n.path, top) : !beside(n.path)) continue;
     chosen.push({ path: n.path, skill: true, once: true });
   }
