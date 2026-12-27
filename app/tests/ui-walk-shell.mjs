@@ -103,6 +103,8 @@ try {
     const from = await page.evaluate(() => location.hash);
     await pressShortcut(page, '?', { waitGuard: true });
     await page.waitForSelector('.set-keys', { timeout: 4000 });
+    if (await page.innerText('.set-find h2') !== 'Reader') throw new Error('Reader keys are not first');
+    await page.locator('.set-places').getByText('Everywhere').click();
     if (!/Day or night/.test(await page.locator('.set-keys').innerText())) throw new Error('The keys are not listed');
     await page.keyboard.press('Escape');
     await page.waitForFunction((hash) => location.hash === hash, from, { timeout: 4000 });

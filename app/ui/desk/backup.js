@@ -25,7 +25,7 @@ export function backup(host, o) {
   const days = h('div', { class: 'choice', role: 'radiogroup', 'aria-label': 'Daily' }, [[true, 'On'], [false, 'Off']].map(([v, name]) => h('button', { type: 'button', role: 'radio', 'data-on': String(v), onclick: () => daily(v) }, name)));
   days.addEventListener('keydown', (e) => { if (!/^Arrow/.test(e.key)) return; e.preventDefault(); daily(!set.enabled); days.querySelector('[tabindex="0"]').focus(); });
   const line = (name, ...what) => h('div', { class: 'set-line' }, h('span', { class: 'set-name' }, name), h('div', { class: 'set-what' }, what)), kept = h('ol', { class: 'back-list', 'aria-label': 'Backups' }), place = line('Folder', path, pick, form), every = line('Daily', days), restore = line('Restore', kept); restore.classList.add('back-restore');
-  const root = h('div', { class: 'back set-lines', hidden: true }, line('Last', h('div', { class: 'back-do' }, when, go)), say, place, every, restore); host.append(root);
+  const root = h('div', { class: 'back set-lines', hidden: true }, line('Last backup', h('div', { class: 'back-do' }, when, go)), say, place, every, restore); host.append(root);
 
   const shut = () => { form.hidden = true; path.hidden = pick.hidden = false; pick.focus(); };
   async function ask() { if (busy) return; if (chooser) { const to = await chooser(set?.folder || ''); if (to && !dead) use(to); return; } typed.value = set?.folder || ''; form.hidden = false; path.hidden = pick.hidden = true; typed.focus(); typed.select(); }
