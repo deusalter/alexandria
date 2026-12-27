@@ -197,10 +197,12 @@ async function run() {
       assert.equal(g.stats.byType.scene, 1, 'Expected 1 manuscript chapter scene');
       assert.equal(g.stats.byType.memory, 1, 'Expected 1 memory node');
       assert.equal(g.clusters.length, 3, 'Expected 3 clusters: book + manuscript + daybook');
-      // A group of one manuscript has its name; the days are called as in Notes.
+      // Each manuscript stands as its own work cluster (ordered by recency at the centre); the days are called as in Notes.
       const called = (graph) => ['c-manuscripts', 'c-memory'].map((id) => graph.clusters.find((c) => c.id === id)?.name), data = await buildCorpusData(tmpOne), [novel] = data.manuscripts;
       assert.deepEqual(called(g), [novel.title, 'Daybook']);
-      assert.deepEqual(called(buildRealGraph({ ...data, manuscripts: [novel, { ...novel, id: 'ms-second', title: 'Second', chapters: [], characters: [] }] }, { seed: 1 })), ['Manuscripts', 'Daybook']);
+      const twoMs = buildRealGraph({ ...data, manuscripts: [novel, { ...novel, id: 'ms-second', title: 'Second', chapters: [], characters: [] }] }, { seed: 1 });
+      assert.deepEqual(called(twoMs), [novel.title, 'Daybook']);
+      assert.deepEqual(twoMs.clusters.filter((c) => c.ownWork).map((c) => c.name), [novel.title, 'Second']);
       assert.ok(g.edges.some((e) => e.kind === 'annotates'), 'Missing annotates edge');
       assert.ok(g.edges.some((e) => e.kind === 'contains'), 'Missing contains edge');
     });

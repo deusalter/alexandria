@@ -27,26 +27,25 @@ function round(g, pts) {
     g.save(); g.translate(dx, dy); g.stroke(way); g.restore();
   }
 }
-/** A tile as the address of a picture: a short one, for every book is styled with it. */
-const tile = (k, draw) => new Promise((done, fail) => {
+// Tiny 60 by 66 tiles. Finish each visible genus once, before its first paint.
+const tile = (k, draw) => {
   const c = document.createElement('canvas'), g = c.getContext('2d'); c.width = Math.round(W * k); c.height = Math.round(H * k); g.scale(c.width / W, c.height / H); g.lineCap = g.lineJoin = 'round'; draw(g);
-  c.toBlob((blob) => (blob ? done(`url(${URL.createObjectURL(blob)})`) : fail(new Error('no picture of a skin'))));
-});
+  try {
+    const image = c.toDataURL();
+    return image.startsWith('data:image/') ? 'url(' + image + ')' : null;
+  } catch { return null; }
+};
 
-const seen = new Map(), here = new Map(); let turn = new Promise((go) => setTimeout(go));
-/** Gives the two tiles of a kind to `give`: at once when they are there, and otherwise one kind after another when the shelf stands. */
+const here = new Map();
 export function skin(kind, colours, night, give) {
   const u = kit.scale, k = Math.max(1, Math.min(2, devicePixelRatio || 1)) * u, key = [kind, night, k].join();
-  if (here.has(key)) { give(here.get(key)); return; }
-  if (!seen.has(key)) {
+  if (!here.has(key)) {
     const css = getComputedStyle(document.documentElement), ink = (name) => css.getPropertyValue(name).trim(), r = dice(kind.charCodeAt(0) * 97 + kind.length), line = ink(kind === 'ms' ? '--p-you' : '--ink-soft'), wax = colours.map(ink);
-    const made = turn.then(async () => {
-      const pen = tile(k, (g) => { g.strokeStyle = line; SKINS[kind]((pts, wide) => { g.lineWidth = wide * (.8 + .4 * r()); g.globalAlpha = .5 + .35 * r(); round(g, pts); }, r); });
-      // Pencil: strokes that all lean one way and leave the paper showing; a second colour goes over the first.
-      const pencil = tile(k, (g) => wax.forEach((colour, over) => { g.strokeStyle = colour; for (let i = 0, n = over ? 60 : 210; i < n; i++) { const x = r() * W, y = r() * H, long = 9 + r() * 13, lean = (over ? -.5 : -.92) + (r() - .5) * .12; g.globalAlpha = .28 + .5 * r(); g.lineWidth = .8 + r() * 1.1; round(g, [[x, y], [x + Math.cos(lean) * long, y + Math.sin(lean) * long]]); } }));
-      const made = { pen: await pen, pencil: await pencil }; here.set(key, made); return made;
-    });
-    seen.set(key, made); turn = made.catch(() => seen.delete(key)); // one that fails is tried again with the next shelf, and keeps no other waiting
+    const pen = tile(k, (g) => { g.strokeStyle = line; SKINS[kind]((pts, wide) => { g.lineWidth = wide * (.8 + .4 * r()); g.globalAlpha = .5 + .35 * r(); round(g, pts); }, r); });
+    // Pencil: strokes that all lean one way and leave the paper showing; a second colour goes over the first.
+    const pencil = tile(k, (g) => wax.forEach((colour, over) => { g.strokeStyle = colour; for (let i = 0, n = over ? 60 : 210; i < n; i++) { const x = r() * W, y = r() * H, long = 9 + r() * 13, lean = (over ? -.5 : -.92) + (r() - .5) * .12; g.globalAlpha = .28 + .5 * r(); g.lineWidth = .8 + r() * 1.1; round(g, [[x, y], [x + Math.cos(lean) * long, y + Math.sin(lean) * long]]); } }));
+    if (!pen || !pencil) return; // leave this pair uncached for the next shelf to retry
+    here.set(key, { pen, pencil });
   }
-  seen.get(key).then(give, () => {});
+  give(here.get(key));
 }

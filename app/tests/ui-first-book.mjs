@@ -66,8 +66,8 @@ try {
       const { page } = await empty(), one = await held(page, '**/api/starters/*'), from = () => page.evaluate(() => Math.round(document.querySelector('.lib-from').getBoundingClientRect().left)), words = () => page.locator('.lib-do').innerText();
       await page.locator('.shelf').focus(); await page.keyboard.press('ArrowRight'); await page.locator('.lib-act').click(); await one.seen; await page.locator('.lib-from').click(); await page.waitForSelector('[role=menu]'); const stood = await from();
       one.free(); await waitForCondition(async () => (await page.locator('.lib-act').innerText()) === 'Read', 'it was not added', 15000); await page.waitForTimeout(300);
-      ok(await page.locator('[role=menu]').isVisible(), 'the menu was taken away'); ok(await from() === stood && !/Add books/.test(await words()), `the word of the menu went from ${stood} to ${await from()}`);
-      await page.keyboard.press('Escape'); await waitForCondition(async () => /Add books/.test(await words()), 'the words of the Library do not come', 6000); const at = await stands(page); ok(at.hash === '#library/classics' && /lib-from/.test(at.on), JSON.stringify(at));
+      ok(await page.locator('[role=menu]').isVisible(), 'the menu was taken away'); ok(await from() === stood && !/Start writing/.test(await words()), `the word of the menu went from ${stood} to ${await from()}`);
+      await page.keyboard.press('Escape'); await waitForCondition(async () => /Start writing/.test(await words()), 'the words of the Library do not come', 6000); const at = await stands(page); ok(at.hash === '#library/classics' && /lib-from/.test(at.on), JSON.stringify(at));
     }],
     ['a press that closes the menu does what it is on, also when one of the ten has come meanwhile', async () => {
       const { page } = await empty(), one = await held(page, '**/api/starters/*');

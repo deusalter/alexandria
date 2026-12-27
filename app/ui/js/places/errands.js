@@ -4,6 +4,7 @@
      #errands/<id>       one: how far it is, then what it brought, each claim beside its passage;
                          ?claim=<id> opens it at that claim, with &place=<n> at that of its places, and ?note=<id> at the
                          claim a note in a margin was taken from */
+import { offerSkills, questionWords } from '../project-rules.js';
 import { A, AGENTS, agentName, api, date } from '../archive.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
@@ -322,7 +323,7 @@ function one(page, id, chosenId, note, place = 1) {
     if (headed !== (headed = e.question + wholeQuestion)) {
       const read = head.querySelector('.du-q')?.scrollTop || 0, held = head.contains(document.activeElement) && document.activeElement.classList.contains('du-more');
       head.replaceChildren(...[
-        h('h1', { class: 'du-q eo-q mk-you' + (e.question.length > 90 ? ' long' : '') + (wholeQuestion ? ' all' : ''), tabindex: wholeQuestion ? 0 : null }, e.question),
+        h('h1', { class: 'du-q eo-q mk-you' + (e.question.length > 90 ? ' long' : '') + (wholeQuestion ? ' all' : ''), tabindex: wholeQuestion ? 0 : null }, questionWords(e.question, e.skills)),
         b('Whole question', () => { wholeQuestion = !wholeQuestion; drawHead(); settle(); }, 'du-more', { 'aria-pressed': String(wholeQuestion), hidden: true }),
         e.about ? aboutWords(e.about) : null,
       ].filter(Boolean));
@@ -526,6 +527,10 @@ function compose(page) {
   const about = h('p', { class: 'en-about' });
   if (carried.anchor) about.append(aboutWords(carried.anchor), b('×', () => ((carried.anchor = null), about.replaceChildren(), line.look(), q.focus(), tie()), '', { 'aria-label': 'Without these words' }));
   const spread = h('section', { class: 'join choosing en', 'data-agent': carried.agent || '' }, h('h1', { class: 'sr-only' }, 'New errand'), stack, h('div', { class: 'en-ask' }, q, about, line, h('div', { class: 'en-acts' }, send, who)), canvas);
+  offerSkills(q, () => {
+    const drafts = carried.works.filter(isDraft);
+    return drafts.length === 1 ? drafts[0] : carried.anchor?.ref || carried.anchor?.textId;
+  }, tie, q);
   page.append(spread);
   function tie() {
     canvas.replaceChildren();

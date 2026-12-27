@@ -599,6 +599,9 @@ try {
     const at = path.join(a.dir, 'manuscripts', 'ms-room'), chapter = (n, title) => ({ n, title, file: `0${n}.md` });
     const write = (n, ...paragraphs) => fs.writeFile(path.join(at, `0${n}.md`), paragraphs.join('\n\n') + '\n');
     await fs.mkdir(at, { recursive: true });
+    const skill = path.join(a.dir, 'memory/notes/The Lamp Room/skills/voice');
+    await fs.mkdir(skill, { recursive: true });
+    await fs.writeFile(path.join(skill, 'SKILL.md'), 'Listen to the keeper.');
     await write(1, filler(1), 'Mara had her father’s *hands*, and hid them.', '<!-- she must never say so\n\nnot even to Tom -->', 'Nobody asked.');
     await write(2, filler(2), 'Mara let the lamp go out on the third night.');
     await write(3, filler(3), 'Mara told the whole of it to a stranger.');
@@ -626,6 +629,11 @@ try {
       assert.deepEqual([[...new Set(sent.map((i) => i.kind))], sent.some((i) => i.workId), sent.some((i) => i.text.includes('stranger'))], [['chapter'], false, false], 'What stands in Sent');
       assert.equal((await a.call('PUT', `/api/errands/${e.id}/claims/c1`, { state: 'taken' })).status, 409, 'A draft has no margin for it');
       assert.equal((await listProposedNotes(a.dir, {})).length, 0);
+      const mixed = [];
+      setConversationRunner(goodAgent(mixed));
+      await a.until(await a.send({ works: [...works, 'w-harbour'], question: '/voice Who put the lamp out?' }), 'done');
+      assert.ok(mixed.some(m => m.nights.length) && mixed.some(m => !m.reading));
+      for (const m of mixed) assert.match(m.prompt, /skill \/voice, requested/);
       await setExclusion(a.dir, 'ms-room', true, {});
       assert.equal((await a.call('POST', '/api/errands', { agent: 'claude', question: 'x', works })).status, 400, 'A draft that is private as a whole');
       assert.equal((await a.call('POST', '/api/errands', { agent: 'claude', question: 'x', works: ['ms-none'] })).status, 404);
