@@ -112,7 +112,7 @@ function drawHeroThreads(stripEl, svgWrap, svgEl, strands, compact) {
 
 function renderHeroPanorama(work, { compact = false, registerObserver } = {}) {
   const gatherings = (work.gatherings || []).slice(0, 8), more = Math.max(0, (work.gatherings || []).length - gatherings.length);
-  if (gatherings.length === 1 && gatherings[0].form !== 'draft') {
+  if (gatherings.length === 1 && gatherings[0].form === 'thought') {
     return h('a', { class: 'sp-hero-solo-wrap', href: `#studio/${work.id}/home` }, renderThoughtFrame(gatherings[0].preview || work.lastPage?.[0] || ''));
   }
   const sheetCols = gatherings.map((g) => {
