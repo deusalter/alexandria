@@ -42,7 +42,7 @@ try {
   });
 
   // 2. Empty states on other places do not throw
-  await runner.check('empty archive renders Your memory and Discoveries without errors', async () => {
+  await runner.check('empty archive renders Your memory without errors', async () => {
     for (const hash of ['#human-memory', '#human-memory/notes']) {
       await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint${hash}`, { waitUntil: 'load' });
       await page.waitForSelector('#main .page', { timeout: 6000 });

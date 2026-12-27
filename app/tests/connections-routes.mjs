@@ -116,6 +116,15 @@ async function run() {
       assert.equal(setBody.mode, 'off');
       assert.deepEqual(setBody.supportedAgents, ['claude']);
 
+      // An installation that used to look daily must stay quiet. Reading it leaves the original file alone.
+      const settings = path.join(tmpEmpty, 'discoveries', 'settings.json');
+      const legacy = JSON.stringify({ mode: 'daily', yes: { agent: 'claude', ...A_LOOK } });
+      await fs.mkdir(path.dirname(settings), { recursive: true });
+      await fs.writeFile(settings, legacy);
+      assert.equal((await (await authedFetch(srv, base + '/api/discoveries/settings')).json()).mode, 'off');
+      assert.equal(await fs.readFile(settings, 'utf8'), legacy);
+      await assert.rejects(updateDiscoverySettings(tmpEmpty, { mode: 'daily' }), { statusCode: 400 });
+
       await srv.close();
       srv = null;
     });

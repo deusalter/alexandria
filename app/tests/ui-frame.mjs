@@ -23,7 +23,7 @@ try {
   page.on('pageerror', (e) => pageErrors.push(e.message));
   await open(page, '#library', '&theme=mordant&light=day');
 
-  await runner.check('the bar says the same nine words in every theme, whole and on one line, from 900 to 2560 wide', async () => {
+  await runner.check('the bar says the same eight words in every theme, whole and on one line, from 900 to 2560 wide', async () => {
     await dressAll(page);
     for (const width of [900, 1024, 1280, 1920, 2560]) {
       await page.setViewportSize({ width, height: 800 });

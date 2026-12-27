@@ -157,7 +157,7 @@ try {
 
     // Reload same tab
     await page.reload({ waitUntil: 'load' });
-    await page.waitForSelector('.page.finds', { timeout: 6000 });
+    await page.waitForSelector('.page.graph', { timeout: 6000 });
     const reloaded = await page.evaluate(() => ({
       theme: document.documentElement.dataset.theme,
       light: document.documentElement.dataset.light,

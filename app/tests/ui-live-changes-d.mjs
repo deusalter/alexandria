@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Manuscripts, notes, Discoveries and Settings, open while something is written elsewhere.
+// Manuscripts, notes and Settings, open while something is written elsewhere.
 import fs from 'node:fs';
 import path from 'node:path';
 import { authenticateContext, startRealServer, waitForCondition } from './ui-harness.mjs';

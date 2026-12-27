@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Something comes into a list while you read further down in it. The row you look at stays where it is on the screen: in Sources,
-// Questions, Discoveries, Errands, Search, the column of your notes, a folder, a long note, and the contents of a manuscript.
+// Questions, Errands, Search, the column of your notes, a folder, a long note, and the contents of a manuscript.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

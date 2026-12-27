@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Behaviour walk: remaining 5 themes draw all 7 places without page errors.
+// Behaviour walk: remaining 5 themes draw all places without page errors.
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -73,7 +73,7 @@ try {
   };
 
   for (const theme of THEMES) {
-    await runner.check(`Theme "${theme}" draws all 6 places without errors`, async () => {
+    await runner.check(`Theme "${theme}" draws all places without errors`, async () => {
       const errors = [];
       const onErr = e => errors.push(e.message);
       page.on('pageerror', onErr);

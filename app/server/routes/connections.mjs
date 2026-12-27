@@ -98,7 +98,6 @@ async function discoverySettingsPayload(archiveDir) {
   const settings = await getDiscoverySettings(archiveDir);
   return {
     ...settings,
-    mode: settings.mode === 'daily' ? 'off' : settings.mode,
     supportedAgents: [...JUDGE_AGENT_IDS],
     answerAgents: [...CONTEST_ANSWER_AGENT_IDS],
     busy: false,

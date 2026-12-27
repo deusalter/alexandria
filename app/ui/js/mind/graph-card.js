@@ -320,7 +320,7 @@ export function graphCard(stage, tell, opts = {}) {
       // Its two pages may have to be brought first; meanwhile the card says why.
       pages.then(() => {
         if (!why.isConnected || card.hidden) return;
-        const href = hrefFor(foot.id) || hrefFor(top.id);
+        const href = addressOf(foot.id) || addressOf(top.id);
         const open = href ? h('a', { class: 'mbt main', href }, 'Open') : h('span', { tabindex: -1 }, found.title);
         const here = lost() || card.contains(document.activeElement);
         over = join(found, { below: [h('div', { class: 'th-acts' }, open)] });
