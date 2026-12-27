@@ -458,7 +458,7 @@ export function createPharosScene(canvas, opts = {}) {
   }
 
   function drawFireAndFlicker(t, firePower, drawBeamFn) {
-    const { scale: s, towerX, fireX, fireY, colTop, colH, colR, t3PlinthTop, domeBaseY, domeTopY, t1H, podTop, t2Top, t2H, baseW } = L;
+    const { scale: s, towerX, fireX, fireY, colTop, colH, colR, t3PlinthTop, domeBaseY, domeTopY, t1H, podTop, t2Top, t2Bottom, t2H, baseW } = L;
     const flicker = firePower < 0.22
       ? 0.92 + 0.08 * Math.sin(t * 4.7)
       : 0.86 + 0.07 * Math.sin(t * 5.13 + 0.4) + 0.05 * Math.sin(t * 8.41 + 1.9) + 0.04 * (vnoise(t * 3.1, 1.7) - 0.5);
@@ -524,8 +524,20 @@ export function createPharosScene(canvas, opts = {}) {
     // Beam originates INSIDE the lantern right at the fire heart, BEFORE foreground columns so it passes between them!
     if (drawBeamFn) drawBeamFn();
 
-    // Foreground peristyle columns silhouetted in front of the fire & emerging beam (with live flickering fire rims)
+    // Repaint lantern plinth & cornice stone from layers.fg over the beam so light never spills onto masonry below the rightmost column
     ctx.globalCompositeOperation = 'source-over';
+    if (layers?.fg) {
+      const mx = Math.max(0, Math.floor((towerX - baseW * 0.5) * dpr));
+      const mw = Math.min(layers.fg.width - mx, Math.ceil(baseW * dpr));
+      const py = Math.max(0, Math.floor(t3PlinthTop * dpr));
+      const ph = Math.min(layers.fg.height - py, Math.ceil((t2Bottom - t3PlinthTop) * dpr));
+      if (mw > 0 && ph > 0) ctx.drawImage(layers.fg, mx, py, mw, ph, mx / dpr, py / dpr, mw / dpr, ph / dpr);
+      const cyTop = Math.max(0, Math.floor((domeTopY - 4 * s) * dpr));
+      const chTop = Math.min(layers.fg.height - cyTop, Math.ceil((colTop + 2 * s - (domeTopY - 4 * s)) * dpr));
+      if (mw > 0 && chTop > 0) ctx.drawImage(layers.fg, mx, cyTop, mw, chTop, mx / dpr, cyTop / dpr, mw / dpr, chTop / dpr);
+    }
+
+    // Foreground peristyle columns silhouetted in front of the fire & emerging beam (with live flickering fire rims)
     [-0.96, -0.66, -0.26, 0.26, 0.66, 0.96].forEach((fl, idx) => {
       const cx = towerX + colR * fl, cw = (idx === 0 || idx === 5 ? 5.2 : 4.2) * s;
       ctx.fillStyle = idx === 0 || idx === 5 ? '#150F0B' : 'rgba(20,14,10,0.84)';
@@ -584,19 +596,43 @@ export function createPharosScene(canvas, opts = {}) {
     ctx.restore();
   }
 
+  // Station lighting targets: 0 = arrival, 1 = open book, 2 = sky stones, 3 = writing sheet
+  const STATION_TARGETS = [
+    null,
+    { angle: 0.34, lenMul: 1.24, spread: 1.46, beamA: 0.86, waterA: 0.52 },
+    { angle: 0.14, lenMul: 1.18, spread: 1.32, beamA: 0.72, waterA: 0.38 },
+    { angle: 0.31, lenMul: 1.22, spread: 1.42, beamA: 0.82, waterA: 0.44 },
+  ];
+  let station = 0, curPose = { angle: 0.46, lenMul: 1.18, spread: 1.38, beamA: 0.98, waterA: 1.0 };
+
   function renderAt(t) {
     if (!L || !layers) resize();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const firePower = mix(0.14, 1.0, smoothstep(1.3, 3.6, t));
-    const beamAlpha = smoothstep(2.0, 4.4, t), sweep = smoothstep(4.8, 8.8, t);
+    const tgt = STATION_TARGETS[station];
+    const firePower = tgt ? 1.0 : mix(0.14, 1.0, smoothstep(1.3, 3.6, t));
+    const beamAlpha = tgt ? tgt.beamA : smoothstep(2.0, 4.4, t), sweep = smoothstep(4.8, 8.8, t);
+    const arrivalPose = { angle: mix(0.28, 0.46, sweep), lenMul: mix(0.92, 1.18, sweep), spread: mix(1.0, 1.38, sweep), beamA: beamAlpha * 0.98, waterA: 1.0 };
+    if (!tgt) {
+      // Arrival follows the exact deterministic ignition curve with zero initial beam flash.
+      Object.assign(curPose, arrivalPose);
+    } else {
+      const k = reduced || !running ? 1 : 0.08;
+      curPose.angle = mix(curPose.angle, tgt.angle, k);
+      curPose.lenMul = mix(curPose.lenMul, tgt.lenMul, k);
+      curPose.spread = mix(curPose.spread, tgt.spread, k);
+      curPose.beamA = mix(curPose.beamA, tgt.beamA, k);
+      curPose.waterA = mix(curPose.waterA, tgt.waterA, k);
+    }
     ctx.drawImage(layers.sky, 0, 0, L.W, L.H);
-    drawOrganicWater(t, firePower, L.W * mix(0.74, 0.58, sweep), L.W * mix(0.24, 0.36, sweep), beamAlpha * 0.92, smoothstep(5.2, 8.8, t) * 1.08);
+    const wPower = (tgt ? 0.85 : beamAlpha * 0.92) * curPose.waterA;
+    const fSweep = (tgt ? 0.65 : smoothstep(5.2, 8.8, t) * 1.08) * curPose.waterA;
+    drawOrganicWater(t, firePower, L.W * mix(0.74, 0.58, tgt ? 1 : sweep), L.W * mix(0.24, 0.36, tgt ? 1 : sweep), wPower, fSweep);
     ctx.drawImage(layers.fg, 0, 0, L.W, L.H);
     drawHarbourBoat(t, firePower);
     drawFireAndFlicker(t, firePower, () => {
-      drawBeamAndDust(t, mix(0.28, 0.46, sweep), L.W * mix(0.92, 1.18, sweep), mix(1.0, 1.38, sweep), beamAlpha * 0.98);
+      drawBeamAndDust(t, curPose.angle, L.W * curPose.lenMul, curPose.spread, curPose.beamA);
     });
-    return { nameAlpha: smoothstep(6.2, 8.6, t), ready: t >= 8.2 };
+    return { nameAlpha: tgt ? 0 : smoothstep(6.2, 8.6, t), ready: t >= 8.2 };
   }
 
   let raf = 0, running = false, startMs = 0, elapsed = 0, lastFrameMs = 0;
@@ -628,6 +664,11 @@ export function createPharosScene(canvas, opts = {}) {
   return {
     start,
     renderAt: (t) => { elapsed = t; const info = renderAt(t); if (onTick) onTick(t, info); return info; },
+    setStation: (idx) => {
+      station = idx || 0;
+      if (STATION_TARGETS[station] && (reduced || !running)) Object.assign(curPose, STATION_TARGETS[station]);
+      if (!running) { const info = renderAt(Math.max(elapsed, 9.5)); if (onTick) onTick(elapsed, info); }
+    },
     pause,
     resume,
     setReduced: (v) => { reduced = Boolean(v); if (reduced) pause(); },

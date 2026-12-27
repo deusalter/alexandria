@@ -2290,7 +2290,7 @@ export function filesTagged(db, tags) {
 export function queryListSearch(
   db,
   rawQuery,
-  { folder = '', recursive = true, tag = null, tagged = null, kind = null, limit = 100, offset = 0, nearlyToo = false } = {}
+  { folder = '', recursive = true, tag = null, tagged = null, kind = null, limit = 100, offset = 0, nearlyToo = false, finder = null } = {}
 ) {
   const q = String(rawQuery || '').trim();
   const qLower = apart(q.toLowerCase());
@@ -2330,27 +2330,31 @@ export function queryListSearch(
   const likePre = `${qLower.replace(/[%_\\]/g, '\\$&')}%`;
   // As apart() has it; lower() of SQLite knows only a to z.
   const named = (column) => [['æ', 'ae'], ['Æ', 'ae'], ['œ', 'oe'], ['Œ', 'oe'], ['ß', 'ss']].reduce((x, [one, two]) => `replace(${x}, '${one}', '${two}')`, `lower(${column})`);
+  const pages = "(f.kind IN ('markdown','text','canvas') OR f.ext = '.base')";
+  const names = `(${named('f.title')} LIKE ? ESCAPE '\\' OR ${named('f.stem_lower')} LIKE ? ESCAPE '\\')`;
+  // The finder opens matching files separately. Even a thousand plates must not displace one written page.
+  const fileCount = finder && (!off || finder === 'files') ? db.prepare(`SELECT COUNT(*) AS n FROM files f WHERE NOT ${pages} AND ${names} ${scopeSql}`).get(likeSub, likeSub, ...scopeParams).n : 0;
+  const where = scopeSql + (finder ? ' AND ' + (finder === 'files' ? 'NOT ' : '') + pages : '');
   const titleRows = db.prepare(`
-    SELECT
-      f.path, f.folder, f.name, f.ext, f.kind, f.title, f.opening, f.words,
-      f.mtime_ms, f.size, f.has_frontmatter, f.tags_json, f.aliases_json,
+    SELECT f.path,
       CASE
         WHEN ${named('f.title')} = ? THEN 0
         WHEN ${named('f.title')} LIKE ? ESCAPE '\\' THEN 1
         ELSE 2
       END AS title_rank
     FROM files f
-    WHERE (${named('f.title')} LIKE ? ESCAPE '\\' OR ${named('f.stem_lower')} LIKE ? ESCAPE '\\')
-      ${scopeSql}
+    WHERE ${names} ${where}
     ORDER BY title_rank ASC, f.mtime_ms DESC, f.path ASC
-    LIMIT 500
-  `).all(qLower, likePre, likeSub, likeSub, ...scopeParams);
+    LIMIT ? OFFSET ?
+  `).all(qLower, likePre, likeSub, likeSub, ...scopeParams, finder === 'files' ? cap : finder ? -1 : 500, finder === 'files' ? off : 0);
+  const byPath = db.prepare('SELECT path, folder, name, ext, kind, title, opening, words, mtime_ms, size, has_frontmatter, tags_json, aliases_json FROM files WHERE path = ?');
+  if (finder === 'files') return { rows: titleRows.map(r => byPath.get(r.path)), total: fileCount };
 
   const seen = new Set(titleRows.map((r) => r.path));
   const combined = titleRows.map((r) => ({ ...r, match: null }));
 
   // Then names that have it with letters left out, or by their first letters: before the words in notes.
-  const near = nearRows(db, q, scopeSql, scopeParams, seen);
+  const near = nearRows(db, q, where, scopeParams, seen);
   const add = (rows) => {
     for (const r of rows) {
       seen.add(r.path);
@@ -2367,13 +2371,13 @@ export function queryListSearch(
       const ranked = db.prepare(`
         SELECT notes_fts.rowid AS fts_rowid, notes_fts.path AS path
         FROM notes_fts
-        ${scopeSql ? 'JOIN files f ON f.path = notes_fts.path' : ''}
+        ${where ? 'JOIN files f ON f.path = notes_fts.path' : ''}
         WHERE notes_fts MATCH ? AND rank MATCH 'bm25(0.0, 10.0, 5.0, 1.0)'
-          ${scopeSql}
+          ${where}
         ORDER BY rank
-        LIMIT 500
+        LIMIT ${finder ? -1 : 500}
       `);
-      const most = combined.length + 500;
+      const most = finder ? Infinity : combined.length + 500;
       for (const { expr, how } of exprsOf(q)) {
         if (combined.length >= most) break;
         let rows = []; try { rows = ranked.all(expr, ...scopeParams); } catch { /* one that cannot be asked for does not take the others with it */ }
@@ -2388,28 +2392,28 @@ export function queryListSearch(
     }
   }
 
-  for (const r of unspacedRows(db, q, scopeSql, scopeParams)) {
+  for (const r of unspacedRows(db, q, where, scopeParams)) {
     if (seen.has(r.path)) continue;
     seen.add(r.path);
     combined.push({ path: r.path, _ftsRowid: r.fts_rowid });
   }
 
-  if (nearlyToo) for (const r of nearlyRows(db, q, scopeSql, scopeParams, seen)) { seen.add(r.path); combined.push(r); }
+  if (nearlyToo) for (const r of nearlyRows(db, q, where, scopeParams, seen)) { seen.add(r.path); combined.push(r); }
 
   // A slip is forgiven only when nothing is called what you typed, or says it.
   if (!combined.length) add(near);
 
   const page = combined.slice(off, off + cap);
+  for (const r of page) if (r.title_rank !== undefined || r._ftsRowid !== undefined) Object.assign(r, byPath.get(r.path));
   const ftsPageRows = page.filter((r) => r._ftsRowid !== undefined);
   if (matchExpr && ftsPageRows.length > 0) {
     // SQLite's snippet() takes a second or more for a hundred long notes and a word of one letter; reading them does not.
-    const file = db.prepare(`SELECT path, folder, name, ext, kind, title, opening, words, mtime_ms, size, has_frontmatter, tags_json, aliases_json FROM files WHERE path = ?`);
     const body = db.prepare('SELECT coalesce(said, body) AS text FROM notes_fts WHERE rowid = ?');
     const terms = termsOf(q);
     for (const r of ftsPageRows) {
       const id = r._ftsRowid, how = r._how;
       delete r._ftsRowid; delete r._how;
-      Object.assign(r, file.get(r.path), { match: { text: '', start: 0, end: 0, how } });
+      r.match = { text: '', start: 0, end: 0, how };
       const said = body.get(id)?.text || ''; if (how >= HOW.rowGrows && terms.length && !hasLast(fold(unbroken(said.slice(0, 200_000))), terms)) r.match.longer = true;
       try { Object.assign(r.match, (r.has_frontmatter ? saidInside : saidAround)(said, q)); } catch {}
     }
@@ -2417,6 +2421,7 @@ export function queryListSearch(
 
   return {
     total: combined.length,
+    ...(finder ? { fileCount } : {}),
     rows: page,
   };
 }
