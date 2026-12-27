@@ -50,6 +50,7 @@ export function paintFor(what, wear) {
 const DRAWN = Object.entries(PAINTED).map(([graph, title]) => ({ id: `plain-${graph}`, graph, title, plain: true }));
 let today = new Map(); // id of a painting → the address of it on your graph as it is now
 let drawn = new Map(); // `graph light` → { src?, pencil?, dark?, srcP?, pencilP? }
+let sights = new Map(); // `graph light` → Promise<string | null> (cached still JPEG on server, if any)
 let made = [], // the addresses of all that was drawn here of your things as they are now
   old = []; // and as they were, which an open page may still show
 const addressOf = blob => (made.push(URL.createObjectURL(blob)), made.at(-1));
@@ -61,9 +62,10 @@ function letGo() {
   setTimeout(() => all.forEach(x => URL.revokeObjectURL(x)), 10_000);
 }
 on('archive:changed', () => {
-  [drawn, today, old, made] = [new Map(), new Map(), [...old, ...made], []];
+  [drawn, sights, today, old, made] = [new Map(), new Map(), new Map(), [...old, ...made], []];
   letGo();
 });
+const sightLight = () => (document.documentElement.dataset.light === 'night' ? 'night' : 'day');
 const keyOf = graph => `${graph} ${graph === 'pixelfield' && document.documentElement.dataset.light}`;
 async function isDark(blob) {
   const img = await createImageBitmap(blob, { resizeWidth: 8, resizeHeight: 5 }),
@@ -203,13 +205,21 @@ export function picturesPlace(main, graph) {
     seekEnd = 0,
     scrollRaf = 0,
     prefetchT = 0,
-    hangCtrl = null; // AbortController for the one background (hangs: true) easel job, aborted immediately when scrolling starts
+    peekT = 0,
+    hangCtrl = null; // AbortController for background (hangs: true) easel work, aborted immediately when scrolling starts
 
   const dwellPlain = () => (still() ? 60 : 450); // wait until scrolling is genuinely over before spawning a WebGL easel
+  const dwellPeek = () => (still() ? 80 : 520); // peeking neighbours get a still picture right after scroll settles, never during leafing
   const dwellAgain = () => (still() ? 700 : 1400);
 
+  function ensureHangSignal() {
+    if (!hangCtrl) hangCtrl = new AbortController();
+    return hangCtrl.signal;
+  }
   function stopHang() {
     clearTimeout(stopped);
+    clearTimeout(peekT);
+    wanted.clear();
     if (hangCtrl) {
       hangCtrl.abort();
       hangCtrl = null;
@@ -244,6 +254,25 @@ export function picturesPlace(main, graph) {
     loadImg(s.img, s.wantSrc);
     if (!eager) s.img.decode?.().catch(() => {});
   }
+  function peekSight(s) {
+    const g = s.c.graph,
+      light = sightLight(),
+      key = `${g} ${light}`;
+    let p = sights.get(key);
+    if (!p) {
+      p = fetch(`/api/graph/sight?graph=${g}&light=${light}`, { cache: 'no-store' })
+        .then(r => (r.status === 200 ? r.blob() : null))
+        .then(b => (b ? addressOf(b) : null))
+        .catch(() => null);
+      sights.set(key, p);
+    }
+    p.then(src => {
+      if (gone || !src || s.developed || s.img.src) return;
+      s.img.decoding = 'async';
+      s.img.src = src;
+      s.img.decode?.().catch(() => {});
+    });
+  }
   /** Keeps only sheets near the middle live (painted & animated) and decodes only what is on screen or one step away. */
   function syncWindow(centerIdx, { idle = false, force = false } = {}) {
     if (!force && !idle && centerIdx === lastCenter) return;
@@ -263,6 +292,17 @@ export function picturesPlace(main, graph) {
           s.img.removeAttribute('src');
           s.loadedSrc = null;
         }
+      } else if (s && s.c?.plain && dist <= 1 && !s.developed) {
+        const cached = drawn.get(keyOf(s.c.graph));
+        if (cached?.src) {
+          s.developed = true;
+          s.img.decoding = dist === 0 ? 'sync' : 'async';
+          s.img.src = cached.src;
+        } else if (dist === 1 && !s.img.src) {
+          peekSight(s);
+        }
+      } else if (id === BLANK && dist <= 1) {
+        blank.applyCached();
       }
     }
   }
@@ -296,26 +336,50 @@ export function picturesPlace(main, graph) {
     const s = sheets.get(id);
     if (!s) return;
     if (id === BLANK) {
-      blank.ensurePencil();
-      return;
-    }
-    if (s.c?.plain) {
-      if (s.img.src) return;
+      if (!blank.hasPencil() && (!making || making.failed)) {
+        stopped = setTimeout(() => {
+          if (gone || at !== BLANK || blank.hasPencil() || (making && !making.failed)) return;
+          want(BLANK, () => blank.drawPencil(ensureHangSignal()));
+        }, dwellPlain());
+      }
+    } else if (s.c?.plain) {
       const cached = drawn.get(keyOf(s.c.graph));
-      if (cached?.src) return void develop(s);
-      stopped = setTimeout(() => {
-        if (gone || at !== id || s.img.src) return;
-        hangCtrl = new AbortController();
-        want(id, () => develop(s, hangCtrl.signal));
-      }, dwellPlain());
-      return;
-    }
-    if (s.c && !s.c.plain && !today.has(id)) {
+      if (cached?.src && !s.developed) {
+        develop(s);
+      } else if (!s.developed) {
+        stopped = setTimeout(() => {
+          if (gone || at !== id || s.developed) return;
+          want(id, () => develop(s, ensureHangSignal()));
+        }, dwellPlain());
+      }
+    } else if (s.c && !s.c.plain && !today.has(id)) {
       stopped = setTimeout(() => {
         if (gone || at !== id || today.has(id)) return;
-        hangCtrl = new AbortController();
-        want(id, () => again(s, hangCtrl.signal));
+        want(id, () => again(s, ensureHangSignal()));
       }, dwellAgain());
+    }
+    // Every sheet visible in the viewport, even by a strip (dist === 1), carries its picture once settled: right first, then left.
+    const peeks = [ids[idx + 1], ids[idx - 1]].filter(nid => {
+      if (!nid) return false;
+      const ns = sheets.get(nid);
+      if (!ns) return false;
+      if (nid === BLANK) return !blank.hasPencil();
+      return !!(ns.c?.plain && !ns.developed && !ns.img.src);
+    });
+    if (peeks.length) {
+      peekT = setTimeout(() => {
+        if (gone || at !== id || (making && !making.failed)) return;
+        const signal = ensureHangSignal();
+        for (const nid of peeks) {
+          const ns = sheets.get(nid);
+          if (!ns) continue;
+          if (nid === BLANK) {
+            if (!blank.hasPencil()) want(BLANK, () => blank.drawPencil(signal));
+          } else if (ns.c?.plain && !ns.developed && !ns.img.src) {
+            want(nid, () => develop(ns, signal));
+          }
+        }
+      }, dwellPeek());
     }
   }
   function settle(id, { moving = false } = {}) {
@@ -439,7 +503,7 @@ export function picturesPlace(main, graph) {
       foot = h('div', { class: 'sh-foot' });
     img.addEventListener('click', () => (at === c.id ? put(c) : bring(c.id)));
     el.append(foot);
-    const s = { el, foot, c, img, wantSrc, loadedSrc: null };
+    const s = { el, foot, c, img, wantSrc, loadedSrc: null, developed: false };
     fill(s);
     return s;
   }
@@ -466,14 +530,16 @@ export function picturesPlace(main, graph) {
     }
     drawing = false;
   }
-  async function develop({ c, el, img }, signal = null) {
+  async function develop(s, signal = null) {
+    const { c, el, img } = s;
     const { src } = await draws(c.graph, { signal });
     if (gone || signal?.aborted) return;
     const pre = Object.assign(new Image(), { decoding: 'async', src });
     await pre.decode().catch(() => {});
     if (gone || signal?.aborted) return;
-    const veil = !still() && pre.naturalWidth ? softVeil(pre) : null;
-    img.decoding = 'sync';
+    s.developed = true;
+    const veil = !still() && at === c.id && pre.naturalWidth ? softVeil(pre) : null;
+    img.decoding = at === c.id ? 'sync' : 'async';
     img.src = src;
     if (!veil) return;
     el.append(veil);
@@ -625,6 +691,36 @@ export function picturesPlace(main, graph) {
       if (next !== under) under.replaceWith((under = next));
       if (!c) lay(g);
     };
+    const activeGraph = () => (making && !making.failed ? making.graph : graph);
+    const applyCached = (g = activeGraph()) => {
+      if (over) return false;
+      const key = keyOf(g),
+        cached = drawn.get(key);
+      if (!cached?.pencil) return false;
+      pencilled.dataset.of = key;
+      pencilled.src = cached.pencil;
+      pencilled.toggleAttribute('data-dark', cached.dark);
+      return true;
+    };
+    const hasPencil = () => !!over || (pencilled.dataset.of === keyOf(activeGraph()) && !!pencilled.src);
+    async function drawPencil(signal = null) {
+      if (over) return;
+      const g = activeGraph(),
+        key = keyOf(g);
+      if (pencilled.dataset.of !== key) {
+        pencilled.dataset.of = key;
+        pencilled.removeAttribute('src');
+      }
+      if (applyCached(g)) return;
+      const p = await draws(g, { pencil: true, signal });
+      if (gone || signal?.aborted || over || pencilled.dataset.of !== key) return;
+      const pre = Object.assign(new Image(), { decoding: 'async', src: p.pencil });
+      await pre.decode().catch(() => {});
+      if (gone || signal?.aborted || over || pencilled.dataset.of !== key) return;
+      pencilled.decoding = at === BLANK ? 'sync' : 'async';
+      pencilled.src = p.pencil;
+      pencilled.toggleAttribute('data-dark', p.dark);
+    }
     const lay = g => {
       const key = keyOf(g);
       if (pencilled.dataset.of === key && pencilled.src) return;
@@ -632,30 +728,8 @@ export function picturesPlace(main, graph) {
         pencilled.dataset.of = key;
         pencilled.removeAttribute('src');
       }
-      const cached = drawn.get(key);
-      if (cached?.pencil) {
-        pencilled.src = cached.pencil;
-        pencilled.toggleAttribute('data-dark', cached.dark);
-        return;
-      }
-      // Only spin up the hidden WebGL easel for the pencil under-drawing while the blank sheet is actually before you.
-      if (at !== BLANK || (making && !making.failed)) return;
-      stopHang();
-      stopped = setTimeout(() => {
-        if (gone || at !== BLANK || pencilled.dataset.of !== key || pencilled.src) return;
-        hangCtrl = new AbortController();
-        const signal = hangCtrl.signal;
-        want(BLANK, async () => {
-          const p = await draws(g, { pencil: true, signal });
-          if (gone || signal.aborted || pencilled.dataset.of !== key) return;
-          const pre = Object.assign(new Image(), { decoding: 'async', src: p.pencil });
-          await pre.decode().catch(() => {});
-          if (gone || signal.aborted || pencilled.dataset.of !== key) return;
-          pencilled.decoding = 'sync';
-          pencilled.src = p.pencil;
-          pencilled.toggleAttribute('data-dark', p.dark);
-        });
-      }, dwellPlain());
+      if (applyCached(g)) return;
+      if (at === BLANK && (!making || making.failed)) scheduleCurrent(BLANK);
     };
     const say = words => who.replaceChildren(h('p', { class: 'sh-failed', role: 'alert' }, words), ...(agents?.length ? names() : []));
     const names = () => [
@@ -790,7 +864,7 @@ export function picturesPlace(main, graph) {
         toast(e.message, 6000);
       }
     }
-    return { el, foot, draw: draw_, over: lie, ensurePencil: () => !over && lay(making && !making.failed ? making.graph : graph) };
+    return { el, foot, draw: draw_, over: lie, hasPencil, drawPencil, applyCached };
   }
 
   // ---------- all of them ----------

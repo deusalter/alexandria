@@ -215,6 +215,27 @@ try {
       await page.waitForTimeout(350);
     });
 
+    // Once settled on a plain graph, both the centered sheet and its visible peeking neighbours (dist === 1) must carry pictures (no empty grey strip).
+    await page.waitForFunction(() => {
+      const here = document.querySelector('.sh[data-here]');
+      const imgOf = el => el?.querySelector('.sh-pic[src], .sh-under[src]');
+      const ok = el => !el || (imgOf(el)?.complete && imgOf(el)?.naturalWidth > 0);
+      return !!here && ok(here) && ok(here.previousElementSibling) && ok(here.nextElementSibling);
+    });
+    const settled = await page.evaluate(() => {
+      const here = document.querySelector('.sh[data-here]');
+      const wOf = el => el?.querySelector('.sh-pic[src], .sh-under[src]')?.naturalWidth || 0;
+      return {
+        hereId: here?.dataset.id,
+        hereW: wOf(here),
+        prevId: here?.previousElementSibling?.dataset.id,
+        prevW: wOf(here?.previousElementSibling),
+        nextId: here?.nextElementSibling?.dataset.id,
+        nextW: wOf(here?.nextElementSibling),
+      };
+    });
+    must(settled.hereW > 0 && settled.prevW > 0 && settled.nextW > 0, `settled peeking neighbour missing picture: ${JSON.stringify(settled)}`);
+
     // Scenario C: While one is drawn (washes blooming on blank sheet + blurred draft reveal)
     await page.keyboard.press('Home');
     await page.waitForSelector('.sh-blank[data-here]');

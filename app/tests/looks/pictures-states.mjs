@@ -23,7 +23,14 @@ export default async ({ page, shot }) => {
     location.hash = '#graph/pictures';
   });
   await page.waitForSelector('.pictures[data-ready]');
-  await page.waitForFunction(() => document.querySelector('.sh[data-here] img')?.naturalWidth > 0);
+  await page.waitForFunction(() => {
+    const here = document.querySelector('.sh[data-here]');
+    const ok = el => {
+      const img = el?.querySelector('.sh-pic[src], .sh-under[src]');
+      return !el || (img?.complete && img.naturalWidth > 0);
+    };
+    return !!here && ok(here) && ok(here.previousElementSibling) && ok(here.nextElementSibling);
+  });
   await shot('painting');
   await page.keyboard.press('Home');
   await page.waitForSelector('.sh-blank[data-here]');
@@ -58,5 +65,12 @@ export default async ({ page, shot }) => {
   await page.keyboard.press('ArrowRight');
   await page.waitForTimeout(200);
   await page.keyboard.press('ArrowRight');
-  await page.waitForFunction(() => document.querySelector('.sh[data-here][data-id^=plain-] img')?.naturalWidth > 0);
+  await page.waitForFunction(() => {
+    const here = document.querySelector('.sh[data-here][data-id^=plain-]');
+    const ok = el => {
+      const img = el?.querySelector('.sh-pic[src], .sh-under[src]');
+      return !el || (img?.complete && img.naturalWidth > 0);
+    };
+    return !!here && ok(here) && ok(here.previousElementSibling) && ok(here.nextElementSibling);
+  });
 };
