@@ -6,9 +6,10 @@ const open = () => t.page('#reader/' + last);
 async function absent(p) {
   await p.keyboard.press('Home');
   await p.waitForSelector('.book-end[inert]', { state: 'attached' });
-  const response = p.waitForResponse(r => r.url().includes('/api/reading/sessions?book=' + book));
-  await finish(p);
-  equal(await (await response).json(), { rows: [] });
+  const [response] = await Promise.all([
+    p.waitForResponse(r => r.url().includes('/api/reading/sessions?book=' + book)), finish(p),
+  ]);
+  equal(await response.json(), { rows: [] });
   equal(await p.locator('.be-time:not(:empty)').count(), 0);
 }
 await t.runner.check('no reading time is inferred from opening the end', async () => {
@@ -27,8 +28,7 @@ await t.runner.check('the last line counts only this book and leaves the suggest
 });
 await t.runner.check('turning to the suggestions keeps the line on their page and above their bindings', async () => {
   const p = await open();
-  await p.evaluate(() => AX.store.set('type', { turned: true, size: 20 }));
-  await p.reload();
+  await p.evaluate(() => AX.state.page.flow.setType({ turned: true, size: 20 }));
   await p.waitForSelector('.book.turned .blk');
   await p.evaluate(() => document.fonts.ready);
   await p.waitForFunction(() => AX.state.page.flow?.place());
@@ -44,7 +44,6 @@ await t.runner.check('turning to the suggestions keeps the line on their page an
     const r = el.getBoundingClientRect(), next = el.parentNode.querySelector('.be-book').getBoundingClientRect();
     return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= next.top + 1;
   }), 'together on the page');
-  await p.evaluate(() => AX.store.set('type', { turned: false, size: 20 }));
 });
 await t.runner.check('the private line stays away when recording is off', async () => {
   const p = await open();
