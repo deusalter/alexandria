@@ -20,6 +20,22 @@ try {
   const c = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }); await authenticateContext(c, srv);
   page = await c.newPage(); page.setDefaultTimeout(patient(9000)); page.on('pageerror', (e) => errors.push(e.message)); await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#library`); await page.waitForSelector('.page');
 
+  await runner.check('an untouched archive opens on the field, commands have their own page, and Back keeps the query', async () => {
+    await search();
+    assert.equal(await page.locator('.fi-hit').count(), 0);
+    assert.equal(await page.locator('.fi-none').count(), 0);
+    await page.keyboard.press('F2');
+    assert.ok((await page.locator('.fi-name').allTextContents()).includes('Sources'));
+    await page.keyboard.type('quay'); await settled();
+    await page.waitForSelector('.fi-sample mark');
+    assert.match(await page.locator('.fi-sample').innerText(), /lantern hung/i);
+    await page.locator('.fi-browse').click();
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator(field).inputValue(), 'quay');
+    await page.locator('.fi-sample').click();
+    await page.waitForFunction(() => location.hash.startsWith('#reader/') && location.hash.includes('at='));
+    await page.goBack(); await page.waitForSelector('.page.library');
+  });
   await runner.check('a part of a place is found with the name of its place or its piece, and not by that name alone', async () => {
     await search();
     for (const [words, row] of [['settings backup', 'Backup, Settings'], ['backup settings', 'Backup, Settings'], ['notes trash', 'Trash, Notes'], ['export tidal', 'Export, Tidal'], ['tidal exp', 'Export, Tidal']]) { const got = await find(words); assert.ok(got.some((x) => x === 'Go and do: ' + row), `${words}: ${got.join(' | ')}`); }

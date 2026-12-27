@@ -229,7 +229,7 @@ try {
     ok(!fs.existsSync(path.join(srv.archiveDir, 'memory', 'notes', 'paraffin.md')), 'a note was made'); await page.unroute('**/api/scholar/for-search');
   });
   await runner.check('a part of Settings, moving in from Obsidian, a way to add and an export are found by name, and listed only then', async () => {
-    const list = await type(''); ok(list.includes('Sources') && !list.some((r) => /^(Backup|Trash|Kindle)/.test(r)), 'before you type: ' + list.join(' / '));
+    const list = await type(''); ok(list.length <= 3 && !list.includes('Sources') && !list.some((r) => /^(Backup|Trash|Kindle)/.test(r)), 'before you type: ' + list.join(' / '));
     for (const [name, row, to] of [['backup', /^Backup Settings$/, '#settings/backup'], ['obsidian', /^Move in from Obsidian Notes$/, '#human-memory/movein'], ['trash', /^Trash Notes$/, '#human-memory/trash'], ['export', /^Export Field Notes on Ice$/, '#export/' + manuscript.id], ['codex', /^Agents Settings$/, '#settings/agents']]) {
       const first = (await type(name))[0]; ok(row.test(first), `${name}: ${(await rows()).join(' / ')}`); await page.keyboard.press('Enter'); await page.waitForFunction((to) => location.hash === to, to).catch(async () => { throw new Error(`${name} leads to ${await at()}`); });
     }

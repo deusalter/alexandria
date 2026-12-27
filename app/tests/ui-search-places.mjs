@@ -90,15 +90,18 @@ await searchSuite(async ({ check, srv, browser, page, pageErrors, post, book, ro
     await page.evaluate((id) => { location.hash = '#reader/' + id; }, book.texts[0]); await page.waitForSelector('.book');
     await open('Kedging');
     await page.evaluate(() => { location.hash = '#library'; }); await page.waitForSelector('.page.library');
-    await type(''); await waitForCondition(async () => (await rows()).some((r) => /^Low water/.test(r)), 'the notes are not offered: ' + (await rows()).join(' / '));
+    await type(''); await waitForCondition(async () => (await rows())[0]?.startsWith('Kedging'), 'the last note is not offered');
+    ok((await rows()).length === 3 && !(await page.locator('.fi-see').isVisible()), 'too much on opening');
     ok((await rows())[0].startsWith('Kedging'), 'the last one is not where Enter goes: ' + (await rows()).join(' / '));
     ok((await type('lwo watr')).some((r) => /^Low water/.test(r)), 'a slip loses it: ' + (await rows()).join(' / '));
     // Another day, in another window: nothing is behind you, and they are still offered.
     const later = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await authenticateContext(later.context(), srv); later.on('pageerror', (e) => pageErrors.push(e.message));
     await later.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await later.waitForSelector('.page.library'); await later.keyboard.press('Control+k');
-    await later.waitForFunction(() => [...document.querySelectorAll('#finder .fi-name')].some((n) => n.textContent === 'Low water'));
-    const offered = await later.locator('#finder .fi-hit').evaluateAll((all) => all.slice(0, 4).map((r) => r.innerText.replace(/\s+/g, ' ').trim()));
-    ok(offered[0] === 'Kedging Last' && /^The Northern Soundings/.test(offered[1]) && offered[2] === 'Low water Last' && /Field Notes on Ice$/.test(offered[3]), 'not the note, the book, the note and your chapter as you left them: ' + offered.join(' / '));
+    await later.waitForFunction(() => [...document.querySelectorAll('#finder .fi-name')].some((n) => n.textContent === 'Kedging'));
+    const offered = await later.locator('#finder .fi-hit').evaluateAll((all) => all.map((r) => r.innerText.replace(/\s+/g, ' ').trim()));
+    ok(offered[0] === 'Kedging Last' && /^The Northern Soundings/.test(offered[1]) && offered.length === 3 && /Field Notes on Ice$/.test(offered[2]), 'not the note, the book and your chapter as you left them: ' + offered.join(' / '));
+    await later.keyboard.press('F2');
+    await later.locator('.fi-hit', { hasText: 'Low water' }).first().waitFor();
     await later.close();
     await page.keyboard.press('Escape');
     await open('Kedging');
@@ -118,7 +121,7 @@ await searchSuite(async ({ check, srv, browser, page, pageErrors, post, book, ro
     await after.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await after.waitForSelector('.page.library'); await after.keyboard.press('Control+k');
     await after.waitForFunction(() => [...document.querySelectorAll('#finder .fi-name')].some((n) => n.textContent === 'Post 10'));
     const still = await after.locator('#finder .fi-hit').evaluateAll((all) => all.map((r) => r.innerText.replace(/\s+/g, ' ').trim()));
-    ok(still.some((r) => /^The Northern Soundings/.test(r)) && still.some((r) => /Field Notes on Ice$/.test(r)) && still.filter((r) => /^Post \d+ Last$/.test(r)).length === 6, 'the book or the chapter was pushed out: ' + still.join(' / '));
+    ok(still.some((r) => /^The Northern Soundings/.test(r)) && still.some((r) => /Field Notes on Ice$/.test(r)) && still.length === 3 && still[0] === 'Post 10 Last', 'the book or the chapter was pushed out: ' + still.join(' / '));
     await after.close();
     // A book's own address is not a chapter's: its words are not asked for under that name.
     const missed = []; page.on('response', (r) => { if (r.url().includes('/api/texts/') && r.status() === 404) missed.push(r.url()); });
