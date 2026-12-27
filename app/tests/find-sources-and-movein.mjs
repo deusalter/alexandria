@@ -134,6 +134,13 @@ try {
       assert.deepEqual(body.calibre.map((c) => c.name), ['Calibre Library', 'Archive Books']);
       assert.deepEqual(body.zotero.map((z) => z.name), ['ZoteroCustom', 'Zotero']);
       assert.equal(body.books[0].name, 'Books');
+      const resOnly = await fetch(`http://${srv.host}:${srv.port}/api/import/found?only=obsidian`, {
+        headers: { 'X-Alexandria-Token': srv.token },
+      });
+      assert.equal(resOnly.status, 200);
+      const bodyOnly = await resOnly.json();
+      assert.deepEqual(bodyOnly.obsidian.map((v) => v.name), ['Marrow Sound', 'Field Notes']);
+      assert.deepEqual([bodyOnly.calibre, bodyOnly.zotero, bodyOnly.books], [[], [], []]);
     } finally {
       await srv.close();
       for (const [k, v] of Object.entries(prevEnv)) {
@@ -141,6 +148,40 @@ try {
         else process.env[k] = v;
       }
     }
+  });
+
+  await check('discovery never reads inside unselected vaults/descendants or archive symlinks/junctions', async () => {
+    const privHome = path.join(root, 'priv-home');
+    const realArchive = path.join(root, 'real-archive');
+    const archiveLink = path.join(privHome, 'ArchiveLink');
+    const docsVault = path.join(privHome, 'Documents');
+    const downloadsLink = path.join(privHome, 'Downloads');
+    fs.mkdirSync(realArchive, { recursive: true });
+    fs.mkdirSync(path.join(docsVault, 'Books'), { recursive: true });
+    fs.mkdirSync(path.join(docsVault, 'eBooks'), { recursive: true });
+    writeSync(docsVault, 'Books/Inside.pdf', 'inside unselected vault');
+    writeSync(docsVault, 'eBooks/Inside.epub', 'inside unselected vault');
+    writeSync(realArchive, 'Book.epub', 'inside archive');
+    const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+    await fsp.symlink(realArchive, archiveLink, linkType);
+    await fsp.symlink(realArchive, downloadsLink, linkType);
+
+    const cfg = writeSync(privHome, 'obsidian.json', JSON.stringify({
+      vaults: {
+        docs: { path: docsVault, ts: 1700000001000 },
+        arch: { path: realArchive, ts: 1700000002000 },
+      },
+    }));
+
+    const found = await findAllSources(archiveLink, {
+      platform: process.platform,
+      homedir: privHome,
+      obsidianConfigPath: cfg,
+      calibreConfigDir: path.join(privHome, 'no-calibre'),
+      zoteroProfileRoot: path.join(privHome, 'no-zotero'),
+    });
+    assert.deepEqual(found.obsidian.map((v) => v.name), ['Documents'], 'archive real target must be excluded even when archiveDir is a link');
+    assert.deepEqual(found.books, [], 'descendants of an unselected vault and links to the archive must never be enumerated');
   });
 
   // ---------- 2. Realistic ~2,300-note / ~190-folder student-novelist vault ----------
@@ -196,6 +237,31 @@ try {
     for (let v = 1; v <= 40; v += 1) {
       add(`Applications/Drafts/College Essay draft ${v}.md`, `Application essay ${v}.\n`);
     }
+    // Ordinary planning/tool/essay folders under Novel or Writing (no chapters) -> MUST stay Notes
+    for (const f of ['Novel/Editor memory/How we work.md', 'Novel/Editor memory/Notes.md', 'Novel/Editor memory/Rules.md']) add(f);
+    for (const f of ['Novel/Old world/Essay one.md', 'Novel/Old world/Essay two.md', 'Novel/Old world/Essay three.md']) add(f);
+    add('Novel/Prose tool/Settings.md');
+    add('Novel/Prose tool/Prompt.md');
+    add('Writing/Ideas for essays/Questions.md');
+    add('Writing/Ideas for essays/Schedule.md');
+    // Saved articles with a date before their title + dated reports in Logs -> MUST stay Notes
+    add('raw/2025-01-24-some-article.md', 'Saved web article.\n');
+    add('raw/2025-02-11-another-article.md', 'Another saved article.\n');
+    add('Logs/2026-11-12-pacing-audit.md', 'Pacing audit.\n');
+    add('Logs/2026-11-13-pacing-audit.md', 'Pacing audit.\n');
+    // Folders with zero notes and only attachments -> MUST stay Notes, never Sources
+    writeSync(vault, 'Attachments/receipt.pdf', '%PDF-1.4\n%%EOF\n');
+    writeSync(vault, 'Sources/Images/fig1.png', 'png');
+    // Parent folder "Novels" with a loose Index.md over two separate works -> Novels stays Notes, Sky and Field stay separate
+    add('Novels/Index.md', '# Novels\n');
+    for (const n of ['01 Lake.md', '02 River.md', '03 Sea.md']) add(`Novels/Sky/Draft/${n}`);
+    for (const n of ['01 Meadow.md', '02 Ridge.md', '03 Valley.md']) add(`Novels/Field/Draft/${n}`);
+    // Bare "Book" folder under novel name -> titled after novel ("Dusk"), not "Book"
+    for (const n of ['01 Dawn.md', '02 Night.md', '03 Noon.md']) add(`Dusk/Book/${n}`);
+    // "01 - Chapter 1.md" .. "12 - Chapter 12.md" in Draft -> real chapters, not a version pile
+    for (let ch = 1; ch <= 12; ch += 1) {
+      add(`New Shore/Draft/${String(ch).padStart(2, '0')} - Chapter ${ch}.md`, `Chapter ${ch} text.\n`);
+    }
 
     // (C) 300 dated agent reports across 30 folders -> MUST be Notes, not Daybook
     for (let f = 1; f <= 30; f += 1) {
@@ -248,11 +314,22 @@ try {
     // 1. Folder with 1,000 notes in 20 subfolders + 2 loose dated notes -> Notes
     assert.equal(byPath.get('Study')?.suggest, 'notes', 'Study with 1,000 subfolder notes and 2 dated files must be notes');
 
-    // 2. Dated reports -> Notes (never daybook)
+    // 2. Dated reports, saved articles, and Logs -> Notes (never daybook)
     const daybookFolders = dry.folders.filter((f) => f.suggest === 'daybook').map((f) => f.path);
     assert.deepEqual(daybookFolders, ['Journal'], `only Journal should be daybook, got: ${daybookFolders.join(', ')}`);
 
-    // 3. Only the four genuine works become manuscripts (never review rounds, research, superseded plans, or 80 drafts)
+    // 2b. Attachment-only folders stay Notes, never Sources
+    assert.equal(byPath.get('Attachments')?.suggest, 'notes');
+    assert.equal(byPath.get('Sources/Images')?.suggest, 'notes');
+    assert.equal(byPath.get('raw')?.suggest, 'notes');
+    assert.equal(byPath.get('Logs')?.suggest, 'notes');
+    assert.equal(byPath.get('Novels')?.suggest, 'notes', 'Novels with Index.md must not merge child works');
+    assert.equal(byPath.get('Novel/Editor memory')?.suggest, 'notes');
+    assert.equal(byPath.get('Novel/Old world')?.suggest, 'notes');
+    assert.equal(byPath.get('Novel/Prose tool')?.suggest, 'notes');
+    assert.equal(byPath.get('Writing/Ideas for essays')?.suggest, 'notes');
+
+    // 3. Only the genuine works become manuscripts (never review rounds, research, superseded plans, planning notes, or 80 drafts)
     const msFolders = dry.folders.filter((f) => f.suggest === 'manuscript').map((f) => f.path).sort();
     assert.deepEqual(
       msFolders,
@@ -260,17 +337,25 @@ try {
         'Copper Lantern',
         'Copper Lantern/Part 1',
         'Copper Lantern/Part 2',
+        'Dusk/Book',
         'Glass Kiln',
         'Harbour Fog/Act 1 - Volume 1',
+        'New Shore/Draft',
+        'Novels/Field/Draft',
+        'Novels/Sky/Draft',
         'The Salt Assize/Draft',
       ],
       `unexpected manuscript folders: ${msFolders.join(', ')}`
     );
 
-    // 4. Work titles are the novels' names, never "Draft" or "Act 1 - Volume 1"
-    const titled = manuscriptTitles(['The Salt Assize/Draft', 'Harbour Fog/Act 1 - Volume 1', 'Copper Lantern'], 'Student Vault');
+    // 4. Work titles are the novels' names, never "Draft", "Book", or "Act 1 - Volume 1"
+    const titled = manuscriptTitles(['The Salt Assize/Draft', 'Harbour Fog/Act 1 - Volume 1', 'Dusk/Book', 'New Shore/Draft', 'Novels/Sky/Draft', 'Novels/Field/Draft', 'Copper Lantern'], 'Student Vault');
     assert.equal(titled.get('The Salt Assize/Draft'), 'The Salt Assize');
     assert.equal(titled.get('Harbour Fog/Act 1 - Volume 1'), 'Harbour Fog');
+    assert.equal(titled.get('Dusk/Book'), 'Dusk');
+    assert.equal(titled.get('New Shore/Draft'), 'New Shore');
+    assert.equal(titled.get('Novels/Sky/Draft'), 'Sky');
+    assert.equal(titled.get('Novels/Field/Draft'), 'Field');
     assert.equal(titled.get('Copper Lantern'), 'Copper Lantern');
 
     // 5. Hand override works AND prior choices are preserved on a second dry-run

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// UI test: Move in shows found Obsidian vaults as pressable lines instead of only an empty path field.
+// UI test: Move in shows found Obsidian vaults prominently, Enter opens a single found vault,
+// and the manual path field steps back behind "Another folder" without a fake example path.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -28,11 +29,24 @@ try {
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
 
-  await runner.check('found Obsidian vault stands as a line to press and opens the vault directly', async () => {
+  await runner.check('found Obsidian vault stands first, manual path steps back behind Another folder, and Enter takes the only vault', async () => {
+    const requested = [];
+    page.on('request', (req) => { if (req.url().includes('/api/import/found')) requested.push(req.url()); });
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/movein`);
     const row = page.locator('.mv-found-row', { hasText: 'Marrow Sound' });
     await row.waitFor();
-    await row.click();
+    if (!requested.some((u) => u.includes('only=obsidian'))) throw new Error('Move in should ask only for Obsidian: ' + requested.join(', '));
+    const manualHidden = await page.locator('.mv-manual').isHidden();
+    if (!manualHidden) throw new Error('manual path field should be tucked behind Another folder when vaults are found');
+    await page.locator('.mv-other', { hasText: 'Another folder' }).click();
+    await page.locator('.mv-where').waitFor({ state: 'visible' });
+    const ph = await page.locator('.mv-where').getAttribute('placeholder');
+    if (ph) throw new Error('path field should not show a fake example path: ' + ph);
+
+    // Reload: pressing Enter with one found vault opens it directly
+    await page.reload();
+    await row.waitFor();
+    await page.keyboard.press('Enter');
     await page.waitForSelector('.nb [role=option][aria-label^="Tides"]');
     if (errors.length) throw new Error('page errors: ' + errors.join('; '));
   });

@@ -254,8 +254,10 @@ export const routes = [
   {
     method: 'GET',
     path: '/api/import/found',
-    async handler(_req, res, { archiveDir, sendJson }) {
-      const result = await findAllSources(archiveDir);
+    async handler(_req, res, { archiveDir, query, sendJson }) {
+      const onlyParam = (query.get('only') || '').trim();
+      const only = onlyParam ? onlyParam.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean) : undefined;
+      const result = await findAllSources(archiveDir, { only });
       sendJson(res, 200, result);
     },
   },

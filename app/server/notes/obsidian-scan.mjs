@@ -54,12 +54,12 @@ const SOURCE_BINARY_EXTS = new Set(['.pdf', '.epub', '.docx', '.doc']);
 
 const VALID_ACTIONS = new Set(['notes', 'daybook', 'manuscript', 'sources', 'templates', 'exclude']);
 
-const DAYBOOK_FOLDER_RE = /^(?:daily|daybook|journal|journals|diary|diaries|log|logs|daily[-_\s]?notes)$/i;
+const DAYBOOK_FOLDER_RE = /^(?:daily|daybook|journal|journals|diary|diaries|daily[-_\s]?notes)$/i;
 const MANUSCRIPT_FOLDER_RE = /^(?:manuscripts?|novels?|drafts?|chapters?|fiction|thesis|dissertation|book)$/i;
 const WORK_PARENT_RE = /^(?:my\s+)?(?:novels?|manuscripts?|fiction|books?|works|writing|writings|stories)$/i;
 const REPORT_WORD_RE = /\b(?:audit|report|review|analysis|critique|summary|check|brief|memo|spec|meeting|session|eval(?:uation)?|feedback|assessment|pacing|continuity|outline|plan|notes?|draft|round|pass|log)\b/i;
 const VERSION_MARKER_RE = /(?:^|[\s._(-])(?:v\d+|ver(?:sion)?[\s._-]*\d+|draft[\s._-]*\d+|rev(?:ision)?[\s._-]*\d+|copy[\s._-]*\d*|final[\s._-]*\d*|edited|backup|old|alt)(?:$|[\s._)-])/i;
-const PLAIN_CHAPTER_STEM_RE = /^(?:(?:(?:ch(?:apter)?|part|scene|act|canto|letter)[\s._-]*)?(?:\d{1,3}|[ivxl]+)|(?:\d{1,3}|[ivxl]+)[\s._-]+(?:ch(?:apter)?|part|scene|act|canto|letter))$/i;
+const PLAIN_CHAPTER_STEM_RE = /^(?:(?:(?:\d{1,3}[\s._-]+)?(?:ch(?:apter)?|part|scene|act|canto|letter)[\s._-]*)?(?:\d{1,3}|[ivxl]+)|(?:\d{1,3}|[ivxl]+)[\s._-]+(?:ch(?:apter)?|part|scene|act|canto|letter))$/i;
 const SOURCES_FOLDER_RE = /^(?:sources?|references?|bibliography|bib|books?|library|readings?|papers?|articles?|clippings?|pdfs?)$/i;
 
 /** Folders of what you read: a "Novels" or "Essays" in one holds notes about other people's books, not drafts of yours. */
@@ -901,7 +901,10 @@ function chaptersOf(folder, files, order = null) {
 
 function isDatedReport(stem, day) {
   if (!day || onlyDate(stem, day)) return false;
-  if (/^\d{4}-\d{2}-\d{2}[-_]\p{L}/u.test(stem)) return true;
+  // "2026-11-12-pacing-audit" or "2025-01-24-some-article" (hyphen/underscore slug after ISO date)
+  if (/^\d{4}-\d{2}-\d{2}[-_]\S/u.test(stem)) return true;
+  // "2025-01-24 Some Saved Article" (two or more words after date)
+  if (/^\d{4}-\d{2}-\d{2}\s+\S+\s+\S+/u.test(stem)) return true;
   return REPORT_WORD_RE.test(stem);
 }
 
@@ -943,8 +946,12 @@ function suggestFolderAction(folderPath, directFiles, subtreeFiles, keepsDays = 
   const noteFiles = sample.filter((f) => f.isNote);
   const binarySourceFiles = sample.filter((f) => SOURCE_BINARY_EXTS.has(f.ext));
 
-  // 1. Mostly PDF / EPUB / DOCX -> sources
-  if (binarySourceFiles.length > 0 && binarySourceFiles.length / sample.length > 0.5) {
+  // 1. Mostly PDF / EPUB / DOCX -> sources (never a folder with zero notes and only attachments unless named as a book/source folder)
+  if (
+    binarySourceFiles.length > 0 &&
+    binarySourceFiles.length / sample.length > 0.5 &&
+    (noteFiles.length > 0 || SOURCES_FOLDER_RE.test(leafName))
+  ) {
     return { suggest: 'sources', chapters: null };
   }
 
@@ -959,8 +966,10 @@ function suggestFolderAction(folderPath, directFiles, subtreeFiles, keepsDays = 
       const day = f.day || (m && isValidIsoDate(m[1]) ? m[1] : null);
       if (day) {
         datedFilenameCount += 1;
-        explicitDateCount += 1;
-        if (isDayFolder || !isDatedReport(f.stem, day)) dayNoteCount += 1;
+        if (!isDatedReport(f.stem, day)) {
+          dayNoteCount += 1;
+          explicitDateCount += 1;
+        }
       } else if (f.fmDate) {
         explicitDateCount += 1;
       }
@@ -978,28 +987,26 @@ function suggestFolderAction(folderPath, directFiles, subtreeFiles, keepsDays = 
     }
   }
 
-  // 3. Manuscript: only explicit work folders holding chapters (never version piles, reviews, research, or archived plans)
+  // 3. Manuscript: only explicit work folders holding chapters directly (multi-part novels are handled by booksInParts)
   if (noteFiles.length > 0) {
     const blocked = segments.some((part) => READING_FOLDER_RE.test(unnumbered(part)) || isAside(part) || DAYBOOK_FOLDER_RE.test(part));
     if (!blocked) {
-      const prefix = `${folderPath}/`;
-      const ownNotes = noteFiles.filter((f) => {
-        if (f.folder === folderPath) return true;
-        const relSub = f.folder.startsWith(prefix) ? f.folder.slice(prefix.length) : '';
-        return !relSub.split('/').some((seg) => seg && isAside(seg));
-      });
+      // Only consider notes standing directly in this folder so a parent folder like "Novels" with an Index.md
+      // never swallows separate works inside its subfolders.
+      const ownNotes = directFiles.filter((f) => f.isNote);
       if (ownNotes.length > 0 && !looksLikeVersionPile(ownNotes)) {
         const numbered = ownNotes.filter((f) => f.chapterOrder !== null);
         const explicitNamed = ownNotes.filter((f) => isExplicitChapterName(f.stem));
         const parentName = segments.length > 1 ? segments.at(-2) : '';
         const underWorks = Boolean(parentName && WORK_PARENT_RE.test(unnumbered(parentName)));
-        const isMsName = MANUSCRIPT_FOLDER_RE.test(unnumbered(leafName)) || ONLY_STRUCTURE.test(leafName.trim()) || underWorks;
+        const isSelfMsName = MANUSCRIPT_FOLDER_RE.test(unnumbered(leafName)) || ONLY_STRUCTURE.test(leafName.trim());
         const isGenericDrafts = /^drafts$/i.test(unnumbered(leafName));
         const chapterRatio = numbered.length / ownNotes.length;
         const hasChapters =
-          (isMsName && numbered.length >= 1 && (chapterRatio >= 0.4 || ownNotes.length <= 25)) ||
-          (isMsName && !isGenericDrafts && ownNotes.length >= 2 && ownNotes.length <= 25) ||
-          (!isMsName && numbered.length >= 3 && chapterRatio >= 0.5 && explicitNamed.length >= 1);
+          (isSelfMsName && numbered.length >= 1 && (chapterRatio >= 0.4 || ownNotes.length <= 25)) ||
+          (isSelfMsName && !isGenericDrafts && ownNotes.length >= 2 && ownNotes.length <= 25) ||
+          (underWorks && numbered.length >= 2 && chapterRatio >= 0.5) ||
+          (!isSelfMsName && !underWorks && numbered.length >= 3 && chapterRatio >= 0.5 && explicitNamed.length >= 1);
         if (hasChapters) {
           return { suggest: 'manuscript', chapters: chaptersOf(folderPath, ownNotes) };
         }
@@ -1007,10 +1014,10 @@ function suggestFolderAction(folderPath, directFiles, subtreeFiles, keepsDays = 
     }
   }
 
-  // 4. Explicit Sources / References / Bibliography / Books folder name
-  if (SOURCES_FOLDER_RE.test(leafName)) {
+  // 4. Explicit Sources / References / Bibliography / Books folder name (never a folder with only non-document attachments)
+  if (SOURCES_FOLDER_RE.test(leafName) && (noteFiles.length > 0 || binarySourceFiles.length > 0)) {
     const asNotes = noteFiles.filter((f) => f.hasProperties || f.linked).length, words = noteFiles.reduce((n, f) => n + f.words, 0);
-    const onBooks = BOOK_NOTES_FOLDER_RE.test(leafName) && !binarySourceFiles.length && asNotes / noteFiles.length > 0.5 && words / noteFiles.length < A_TEXT;
+    const onBooks = noteFiles.length > 0 && BOOK_NOTES_FOLDER_RE.test(leafName) && !binarySourceFiles.length && asNotes / noteFiles.length > 0.5 && words / noteFiles.length < A_TEXT;
     return { suggest: onBooks ? 'notes' : 'sources', chapters: null };
   }
 

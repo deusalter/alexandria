@@ -1,7 +1,7 @@
 // Shows Move in with found Obsidian vaults standing as pressable lines above the path field.
 // From app/: node scripts/look-on-github.mjs human-memory/movein mordant legenda zwischenraum day night 1280x800 1920x1080 empty do=tests/looks/movein-found.mjs
 export default async ({ page }) => {
-  await page.route('**/api/import/found', (route) =>
+  await page.route('**/api/import/found*', (route) =>
     route.fulfill({
       status: 200,
       contentType: 'application/json',
