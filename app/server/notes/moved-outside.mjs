@@ -716,6 +716,6 @@ export async function learnNoteRules(archiveDir) {
     // One that could not be read counts as new the next time.
     const now = JSON.stringify(asJson({ files, open, rest, words, seen: all.names.filter((rel) => !unread.has(rel)), folders: all.folders, was, foldersWas, rules: saidBy(next), dirs: dirsNow, away }));
     if (!prints || now !== before) await atomicWriteJson(cache, JSON.parse(now));
-    return !unread.size;
+    return !unread.size && stamps.size === all.names.length && [...held.values()].every(Boolean);
   });
 }

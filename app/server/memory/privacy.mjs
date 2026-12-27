@@ -623,13 +623,17 @@ function finished(snapshot, learn) {
   let last;
   return async (dir) => {
     const from = await snapshot(dir);
-    if (from === null) return true;
+    if (from === null) { last = null; return true; }
     if (last?.dir === dir && last.from === from && Date.now() < last.until) return last.done;
     const now = { dir, from, until: Infinity };
-    now.done = learn(dir).then((whole) => {
-      if (whole === false) now.until = 0;
-      return whole !== false;
-    }, () => {
+    now.done = learn(dir).then(async (whole) => {
+      if (whole === false) { now.until = 0; return false; }
+      // A move can itself change the rules. Check the new set before using it.
+      const after = await snapshot(dir);
+      if (after === from) return true;
+      now.until = 0;
+      return after === null || ((await learn(dir)) !== false && (await snapshot(dir)) === after);
+    }).catch(() => {
       now.until = Date.now() + 5_000; // do not wait on the same lock at every question
       return false;
     });

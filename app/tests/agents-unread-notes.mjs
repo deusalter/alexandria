@@ -14,6 +14,7 @@ import { privateGroups } from '../server/graph-private.mjs';
 const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'notes-reading-'));
 const root = path.join(dir, 'memory', 'notes');
 const stat = fs.stat;
+const readdir = fs.readdir;
 try {
   await fs.mkdir(path.join(root, 'Coast'), { recursive: true });
   await setFoldersAgentAccess(dir, [{ folder: '', allowAgents: false }, { folder: 'Coast', allowAgents: true }]);
@@ -61,9 +62,18 @@ try {
     assert.ok(/sandpipers/i.test(result) && !/logbook/i.test(result), how.name);
   }
   await outgoing(true);
+  // The directory itself may still be coming, even after one successful visit.
+  fs.readdir = (at, opts) => at === path.dirname(file)
+    ? Promise.reject(Object.assign(new Error('busy'), { code: 'EBUSY' }))
+    : readdir(at, opts);
+  assert.ok(!/sandpipers/i.test(await read()));
+  assert.equal((await filterOutboundItems(dir, [item])).allowed.length, 0);
+  fs.readdir = readdir;
+  await outgoing(true);
   console.log('PASS agents wait for a finished read of the archive');
 } finally {
   fs.stat = stat;
+  fs.readdir = readdir;
   closeNoteIndex(dir);
   closeArchiveIndex(dir);
   await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 });
