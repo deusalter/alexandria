@@ -33,6 +33,11 @@ async function open(how, media = 'no-preference') {
     window.__go = () => messages.postMessage('ready');
     window.__asked = window.__half = window.__contexts = 0;
     window.__painted = window.__behindSearch = 0;
+    const observe = MutationObserver.prototype.observe;
+    MutationObserver.prototype.observe = function (target, options) {
+      if (target.id === 'main' && target.inert && options?.attributeFilter?.includes('inert')) window.__held = true;
+      return observe.call(this, target, options);
+    };
     const post = Worker.prototype.postMessage;
     Worker.prototype.postMessage = function (job, ...more) {
       if (job?.all && job.n) {
@@ -64,6 +69,7 @@ await Promise.all([
     await p.waitForSelector('#finder .fi-hit mark');
     await p.evaluate(() => window.__go());
     await p.waitForFunction(() => window.__painted > 0);
+    await p.waitForFunction(() => window.__held || window.__behindSearch);
     equal(await p.evaluate(() => window.__behindSearch), 0, 'no new washes while Search is open');
     await p.keyboard.press('Escape');
     await within(async () => (await colour(p)) > COLOUR, 'the colour comes'); equal(await p.evaluate(() => window.__waits), [], 'nor afterwards'); await p.waitForFunction(() => !document.querySelector('[data-dry]')); ok(await p.evaluate(() => window.__half > 0), 'softly'); equal(await pale(), true, 'and pale on its colour');

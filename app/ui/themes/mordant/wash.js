@@ -305,7 +305,10 @@ async function draw(o) {
       for (let top = y; top < end; top += rows) {
         gl.scissor(x, top, w, Math.min(rows, end - top));
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-        if (rows < end - y) await finishStrip();
+        if (rows < end - y) {
+          await finishStrip();
+          if (gl.isContextLost()) return false;
+        }
       }
     }
     gl.disable(gl.SCISSOR_TEST);
@@ -313,7 +316,7 @@ async function draw(o) {
   gl.disable(gl.BLEND); gl.bindVertexArray(null);
   return true;
 }
-const picture = async (o) => (await draw(o) ? cv.transferToImageBitmap() : null); // only in a worker
+const picture = async (o) => (await draw(o) ? cv.transferToImageBitmap() : null); // worker or offline icon maker
 // One hand paints for all, one thing after the other: each new one would need a context of its own, and the same paints mixed again.
 // What is called off before its turn is never begun. When there has been nothing to do for a while, the hand goes.
 const asked = new Map(); let hand = null, busy = 0, count = 0, idle = 0;
