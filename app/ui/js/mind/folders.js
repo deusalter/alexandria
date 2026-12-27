@@ -7,6 +7,7 @@ import { keyed } from '../commands.js';
 import { h } from '../dom.js';
 import { putAway } from '../formula.js';
 import { hand } from '../hand.js';
+import { putBack as toSight } from '../in-sight.js';
 import { go, hrefFor, redraw } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
@@ -643,7 +644,7 @@ const withoutMarks = s =>
 const PART = 200, // so many notes of a folder at a time
   come = new Map(); // folder → how many of them you had come to
 let back = 0; // where you were in the page that Back has brought you to
-on('route', o => (back = o?.restore || 0));
+on('route', o => (back = (o?.restore?.top ?? o?.restore) ? o.restore : 0)); // at its top there is nothing to go back to
 /* A row's height is only guessed until it is seen, so a place in a long folder is a row and how far down it stood. */
 const ROWS = 'a:is(.fp-row, .cs-one, .fp-file, .fp-print)';
 const opened = new Map(), // folder → the row you opened
@@ -775,7 +776,7 @@ export async function contents(P) {
       shown || some.length || files.length ? null : b('New note', () => newNote(P), 'main big'),
     ),
   );
-  if (back && P.leaf.children.length === 1) putBack(P.leaf.firstElementChild, opened.get(P.folder)) || (P.leaf.firstElementChild.scrollTop = back);
+  if (back && P.leaf.children.length === 1) putBack(P.leaf.firstElementChild, opened.get(P.folder)) || toSight(P.leaf.firstElementChild, back);
   back = 0;
 }
 

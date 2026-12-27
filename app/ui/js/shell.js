@@ -11,6 +11,7 @@ import { facesHere } from './faces.js';
 import { hand } from './hand.js';
 import { clearPlaceKeys, onKey } from './keys.js';
 import { renewGuide } from './guide.js';
+import { putBack } from './in-sight.js';
 import { menuOpen } from './menu.js';
 import { dress, fetchRest, fetchScreen, screen } from './loader.js';
 import { comes } from './mind/travel.js';
@@ -18,7 +19,7 @@ import { drawFurniture } from './page.js';
 import { announce, breathing, nothing } from './pieces.js';
 import { places } from './places/index.js';
 import { dayOf, opensHere } from './morning.js';
-import { PLACES, back, behind, go, parse, placeName, replace, savedScroll, scrollTop, startRouter } from './router.js';
+import { PLACES, back, behind, go, parse, placeName, replace, savedScroll, standing, startRouter } from './router.js';
 import { fitScale, textZoom } from './scale.js';
 import { state } from './state.js';
 import { store } from './store.js';
@@ -195,7 +196,7 @@ function render(options = {}) {
     if (!asked) { drawOrnament(); fitHead(); hand.applyLayout(); }
     return;
   }
-  const began = performance.now(), from = document.documentElement.dataset.surface, keep = !keepScroll ? null : state.place && state.place.arriving || landed && landed() ? landing : scrollTop();
+  const began = performance.now(), from = document.documentElement.dataset.surface, keep = !keepScroll ? null : state.place && state.place.arriving || landed && landed() ? landing : standing();
   document.documentElement.dataset.surface = r.surface;
   askOnRedraw(stays);
   if (!stays) {
@@ -221,11 +222,11 @@ function render(options = {}) {
   const scroller = main.querySelector('.scroller');
   // Drawn again where you are, it stands there at once: what you scroll next goes on from there. Once more when the margins are laid out; on a
   // slow computer that can be a while, and if you have moved by then you stay where you are.
-  if (scroller) scroller.scrollTop = keep || 0;
+  if (scroller) putBack(scroller, keep);
   landed = null;
   if (scroll != null && scroller && !state.place.arriving) {
     const at = scroller.scrollTop, mine = landed = () => scroller.isConnected && scroller.scrollTop === at;
-    requestAnimationFrame(() => { if (landed === mine) landed = null; if (scroller.scrollTop === at) { scroller.scrollTop = scroll; scroller._placed = scroller.scrollTop; } });
+    requestAnimationFrame(() => { if (landed === mine) landed = null; if (scroller.scrollTop === at) { putBack(scroller, scroll); scroller._placed = scroller.scrollTop; } });
   }
   document.body.classList.remove('quiet');
   // A place that is still being fetched is said, and takes the keyboard, when it is there.
