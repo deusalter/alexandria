@@ -276,7 +276,7 @@ export const routes = [
       for (const item of Array.isArray(found[kind]) ? found[kind] : []) if ((await norm(item.path)) === targetKey) { matched = item; break; }
       if (!matched) throw httpError(403, 'This folder was not found among your discovered sources.');
       const queue = getImportQueue(archiveDir), matchedReal = await fs.realpath(matched.path).catch(() => path.resolve(matched.path));
-      const inside = (root, cand) => { const r = path.relative(root, cand); return Boolean(cand && !r.startsWith('..') && !path.isAbsolute(r)); };
+      const inside = (root, cand) => { if (!root || !cand) return false; const r = path.relative(root, cand); return !r.startsWith('..') && !path.isAbsolute(r); };
       const queueDirect = async (dir, boundary, collection) => {
         const out = [];
         for (const ent of await fs.readdir(dir, { withFileTypes: true }).catch(() => [])) {
