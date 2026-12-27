@@ -76,8 +76,8 @@ function sketchUrl(graph, { plain = false } = {}) {
   if (!plain && !books.length) return null;
   const svg = sketch(graph, books, 1280, 800);
   svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-  svg.setAttribute('width', '1280');
-  svg.setAttribute('height', '800');
+  svg.setAttribute('width', '640');
+  svg.setAttribute('height', '400');
   const style = !plain ? 'background:#fff;color:#222' : light === 'night' ? 'background:#131620;color:#9aa7be' : 'background:#efe9dc;color:#3d342b';
   svg.setAttribute('style', style);
   const url = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg.outerHTML);
@@ -326,21 +326,26 @@ export function picturesPlace(main, graph) {
     if (!force && !idle && viewLeft === null && centerIdx === lastCenter) return;
     lastCenter = centerIdx;
     const kids = strip.children;
-    const [visLo, visHi] = visibleRange(centerIdx, viewLeft);
-    const liveRadius = Math.max(LIVE_RADIUS, Math.max(centerIdx - visLo, visHi - centerIdx) + 1);
+    const curIdx = indexAtScroll();
+    const [curLo, curHi] = visibleRange(curIdx, strip.scrollLeft);
+    const [dstLo, dstHi] = viewLeft !== null ? visibleRange(centerIdx, viewLeft) : [curLo, curHi];
+    const visLo = Math.min(curLo, dstLo),
+      visHi = Math.max(curHi, dstHi);
+    const liveRadius = Math.max(LIVE_RADIUS, Math.max(centerIdx - dstLo, dstHi - centerIdx, curIdx - curLo, curHi - curIdx) + 1);
     const unloadRadius = Math.max(UNLOAD_RADIUS, liveRadius + 2);
     for (let i = 0; i < kids.length; i++) {
       const el = kids[i],
         id = el.dataset.id,
         s = sheets.get(id),
         dist = Math.abs(i - centerIdx),
+        nearDist = Math.min(dist, Math.abs(i - curIdx)),
         inSight = i >= visLo && i <= visHi;
-      const far = dist > liveRadius;
+      const far = !inSight && nearDist > liveRadius;
       if (el.hasAttribute('data-far') !== far) el.toggleAttribute('data-far', far);
       if (s && s.wantSrc) {
-        if (inSight || dist <= 1) ensureImg(s, { eager: dist === 0 });
-        else if (dist <= liveRadius && idle) ensureImg(s);
-        else if (dist > unloadRadius && s.loadedSrc) {
+        if (inSight || nearDist <= 1) ensureImg(s, { eager: dist === 0 });
+        else if (nearDist <= liveRadius && idle) ensureImg(s);
+        else if (!inSight && nearDist > unloadRadius && s.loadedSrc) {
           s.img.alexandriaAsked = null; // invalidate any in-flight security.mjs blob load before unloading
           s.img.removeAttribute('src');
           s.loadedSrc = null;

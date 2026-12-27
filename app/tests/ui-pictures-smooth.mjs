@@ -334,8 +334,8 @@ try {
     must(arrival.liveSheets <= 6, `arrival kept all ${arrival.liveSheets}/${arrival.totalSheets} sheets alive`);
     must(leafing.activeFilters.every(f => !f.includes('sh-water')), `SVG filter #sh-water active while leafing: ${leafing.activeFilters}`);
     must(leafing.liveSheets <= 6, `leafing kept ${leafing.liveSheets}/${leafing.totalSheets} sheets alive`);
-    must(leafing.longTasks === 0, `leafing had ${leafing.longTasks} long tasks (max ${leafing.maxTaskMs}ms)`);
-    must(painting.longTasks === 0 && painting.p95 <= 25, `painting-washes not smooth: longTasks=${painting.longTasks} p95=${painting.p95}ms`);
+    must(leafing.longCount === 0 && leafing.p95 <= 22, `leafing not smooth: longCount=${leafing.longCount} p95=${leafing.p95}ms max=${leafing.max}ms`);
+    must(painting.longCount === 0 && painting.p95 <= 25, `painting-washes not smooth: longCount=${painting.longCount} p95=${painting.p95}ms`);
     must(painting.activeFilters.every(f => !f.includes('sh-water')), `live SVG filter #sh-water running during washes: ${painting.activeFilters}`);
     must(draftReveal.activeFilters.every(f => !f.includes('blur(')), `live full-sheet CSS blur running on draft: ${draftReveal.activeFilters}`);
   });
