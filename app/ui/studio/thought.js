@@ -1,6 +1,6 @@
 // Shared quick cross-project thought ("for: <Project>") used on #studio/projects and inside Studio Home.
 // Uses POST /api/notes/file with { folder, title, content, project } when the project has a note folder
-// (automatically meshing with folder auto-filing), falling back to a chapter plan question if folderless.
+// (automatically meshing with folder auto-filing), falling back to a chapter plan question only when confirmed folderless.
 import { h } from '../js/dom.js';
 import { nn, UNTITLED } from './text.js';
 
@@ -14,9 +14,14 @@ function shortTitle(text) {
 export async function keepThoughtForProject(api, target, text) {
   const trimmed = String(text || '').trim();
   if (!trimmed || !target) throw new Error('Write a thought first.');
-  if (target.folder) {
+  let folder = target.folder || '';
+  if (!folder && target.id) {
+    const belongs = await api('GET', `/api/manuscripts/${encodeURIComponent(target.id)}/belongs`);
+    folder = belongs?.folders?.[0] || '';
+  }
+  if (folder) {
     const body = {
-      folder: target.folder,
+      folder,
       title: shortTitle(trimmed),
       content: `${trimmed}\n`,
       ...(target.id ? { project: target.id } : {}),
@@ -26,35 +31,53 @@ export async function keepThoughtForProject(api, target, text) {
   }
   if (!target.id) throw new Error('This project has no work or note folder yet.');
   const chN = Number(target.leadWork?.stoppedN || 1);
-  const cur = await api('GET', `/api/manuscripts/${encodeURIComponent(target.id)}/plans`).catch(() => ({ plans: {} }));
-  const prev = cur?.plans?.[nn(chN)] || {};
-  const qs = [...(prev.questions || []), trimmed];
+  const cur = await api('GET', `/api/manuscripts/${encodeURIComponent(target.id)}/plans`);
+  const prev = cur?.plans?.[nn(chN)] || null;
+  const expectedRev = prev?.rev || cur?.emptyRev;
+  if (!expectedRev) throw new Error('Could not verify the current chapter plan.');
+  const qs = [...(prev?.questions || []), trimmed];
   await api('PUT', `/api/manuscripts/${encodeURIComponent(target.id)}/plans/${chN}`, {
     questions: qs,
-    ...(prev.rev ? { expectedRev: prev.rev } : cur?.emptyRev ? { expectedRev: cur.emptyRev } : {}),
+    expectedRev,
   });
   return { kind: 'plan', path: null, title: target.title || UNTITLED };
 }
 
 export function makeQuickThoughtBar({ api, projects, defaultKey = '', onKept, onClose }) {
-  const list = (projects || []).filter(Boolean);
+  let list = (projects || []).filter(Boolean);
   let targetKey = list.some((p) => p.key === defaultKey) ? defaultKey : (list[0]?.key || '');
   let busy = false;
 
-  const selectEl = h(
-    'select',
-    {
-      class: 'sp-quick-select',
-      'aria-label': 'Project for this thought',
-      onchange: (e) => { targetKey = e.target.value; },
-    },
-    ...list.map((p) => h('option', { value: p.key, selected: p.key === targetKey }, p.title || UNTITLED))
-  );
+  const selectEl = h('select', {
+    class: 'sp-quick-select',
+    'aria-label': 'Project for this thought',
+    onchange: (e) => { targetKey = e.target.value; },
+  });
+  const errEl = h('p', { class: 'sp-quick-err', role: 'alert', hidden: true });
+  const setError = (msg) => {
+    errEl.textContent = msg || '';
+    errEl.hidden = !msg;
+  };
+  const setProjects = (nextProjects) => {
+    const prevTarget = list.find((p) => p.key === targetKey);
+    list = (nextProjects || []).filter(Boolean);
+    if (!list.some((p) => p.key === targetKey)) {
+      const byWork = prevTarget?.id ? list.find((p) => p.id === prevTarget.id || p.works?.some((w) => w.id === prevTarget.id)) : null;
+      targetKey = byWork?.key || list[0]?.key || '';
+    }
+    selectEl.replaceChildren(
+      ...list.map((p) => h('option', { value: p.key, selected: p.key === targetKey }, p.title || UNTITLED))
+    );
+    selectEl.value = targetKey;
+  };
+  setProjects(list);
+
   const inputEl = h('input', {
     type: 'text',
     class: 'sp-quick-input',
     placeholder: 'A line, a thought, a question',
     'aria-label': 'Quick thought',
+    oninput: () => setError(''),
     onkeydown: (e) => {
       if (e.key === 'Escape') { e.preventDefault(); onClose?.(); }
     },
@@ -74,12 +97,15 @@ export function makeQuickThoughtBar({ api, projects, defaultKey = '', onKept, on
         if (!text || !target) return;
         busy = true;
         saveBtn.disabled = true;
+        setError('');
         try {
           const kept = await keepThoughtForProject(api, target, text);
           inputEl.value = '';
           onKept?.(kept, target);
         } catch (err) {
-          onKept?.({ error: err?.message || 'Could not keep thought.' }, target);
+          const msg = err?.message || 'Could not keep thought.';
+          setError(msg);
+          onKept?.({ error: msg }, target);
         } finally {
           busy = false;
           saveBtn.disabled = false;
@@ -89,7 +115,8 @@ export function makeQuickThoughtBar({ api, projects, defaultKey = '', onKept, on
     h('label', { class: 'sp-quick-for' }, 'for: ', selectEl),
     inputEl,
     saveBtn,
-    closeBtn
+    closeBtn,
+    errEl
   );
-  return { form, input: inputEl };
+  return { form, input: inputEl, setProjects, setError };
 }

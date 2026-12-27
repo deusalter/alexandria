@@ -166,7 +166,7 @@ function renderHeroPanorama(work, { compact = false, registerObserver, href } = 
 }
 
 export function mountProjects(host, route, ctx) {
-  let dead = false, delegatedHome = null, projects = [], chosenHeroWorkId = null, stripObserver = null, lastCap = maxHeroSheets(), quickOpen = false, notice = '';
+  let dead = false, delegatedHome = null, projects = [], chosenHeroWorkId = null, stripObserver = null, lastCap = maxHeroSheets(), quickBar = null, notice = '';
   const root = h('div', { class: 'page studio studio-projects even' });
   host.append(root);
   const clearObserver = () => { stripObserver?.disconnect(); stripObserver = null; };
@@ -224,23 +224,33 @@ export function mountProjects(host, route, ctx) {
     const dividerEl = h('div', { class: 'sp-divider' },
       h('span', { class: 'sp-divider-rule', 'aria-hidden': 'true' }),
       h('div', { class: 'sp-divider-acts' },
-        h('button', { type: 'button', class: 'sp-divider-btn sp-divider-thought', 'aria-expanded': String(quickOpen), onclick: () => { quickOpen = !quickOpen; render(); if (quickOpen) root.querySelector('.sp-quick-input')?.focus(); } }, 'Note a thought'),
+        h('button', {
+          type: 'button', class: 'sp-divider-btn sp-divider-thought', 'aria-expanded': String(Boolean(quickBar)),
+          onclick: () => {
+            if (quickBar) { quickBar = null; render(); return; }
+            notice = '';
+            quickBar = makeQuickThoughtBar({
+              api: ctx.api, projects, defaultKey: (activeRest[0] || hero).key,
+              onClose: () => { quickBar = null; render(); },
+              onKept: (res, target) => {
+                if (res?.error) return;
+                quickBar = null;
+                notice = `Kept for ${target.title || UNTITLED}.`;
+                ctx.announce?.(notice);
+                load().catch(() => render());
+              },
+            });
+            render();
+            quickBar.input.focus();
+          },
+        }, 'Note a thought'),
         h('a', { class: 'sp-divider-btn sp-divider-new', href: '#studio/new' }, 'New project')
       )
     );
 
-    const quickEl = quickOpen
-      ? makeQuickThoughtBar({
-          api: ctx.api, projects, defaultKey: (activeRest[0] || hero).key,
-          onClose: () => { quickOpen = false; render(); },
-          onKept: (res, target) => {
-            if (res?.error) { notice = res.error; render(); return; }
-            quickOpen = false;
-            notice = `Kept for ${target.title || UNTITLED}.`;
-            ctx.announce?.(notice);
-            load().catch(() => render());
-          },
-        }).form
+    if (quickBar) quickBar.setProjects(projects);
+    const quickEl = quickBar
+      ? quickBar.form
       : notice
         ? h('div', { class: 'sp-notice', role: 'status', 'aria-live': 'polite' }, notice)
         : null;

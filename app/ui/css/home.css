@@ -135,8 +135,8 @@ html[data-light=night] .page.studio-home {
   border-bottom-color: transparent;
 }
 .sh-quick-host[hidden] { display: none; }
-.sh-desk-folder { grid-template-columns: minmax(0, 720px); justify-content: center; }
-.sh-folder-pane { border-left: 0; padding-left: 0; }
+.page.studio-home .sh-desk.sh-desk-folder { grid-template-columns: minmax(0, 720px); justify-content: center; }
+.page.studio-home .sh-pane-notes.sh-folder-pane { border-left: 0; padding-left: 0; }
 .sh-folder-line-item.is-old .sh-folder-name { color: var(--ink-soft); font-style: italic; }
 .sh-works-btn {
   font-family: var(--f-label);

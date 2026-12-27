@@ -268,6 +268,13 @@ function projectHref(p) {
   return p.notesOnly ? `#studio/folder/${enc(p.folder)}` : `#studio/${p.chosenWorkId || p.id}/home`;
 }
 
+const unsavedPlansByMs = new Map();
+function unsavedMapFor(msId) {
+  if (!unsavedPlansByMs.has(msId)) unsavedPlansByMs.set(msId, new Map());
+  return unsavedPlansByMs.get(msId);
+}
+export const hasUnsavedPlans = () => [...unsavedPlansByMs.values()].some((m) => m.size > 0);
+
 export function mountHome(host, route, ctx) {
   const allMs = ctx.A.manuscripts || [];
   const wantedId = String(route.arg || '').split('/')[0] || String(ctx.store.get('last.studio', '') || '').split('/')[0];
@@ -308,6 +315,7 @@ export function mountHome(host, route, ctx) {
   let activeStrand = null;
   let noteQuery = '';
   let quickThoughtOpen = false;
+  let quickBar = null;
   let switcherOpen = false;
   const openFolders = new Set();
   const folderShown = new Map();
@@ -590,6 +598,7 @@ export function mountHome(host, route, ctx) {
   function toggleQuickThought(open = !quickThoughtOpen) {
     quickThoughtOpen = open;
     if (!open) {
+      quickBar = null;
       quickThoughtHost.hidden = true;
       quickThoughtHost.replaceChildren();
       return;
@@ -597,7 +606,7 @@ export function mountHome(host, route, ctx) {
     closeSwitcher();
     const list = knownProjects();
     const other = list.find((p) => !p.works?.some((w) => w.id === msId));
-    const { form, input } = makeQuickThoughtBar({
+    quickBar = makeQuickThoughtBar({
       api: ctx.api,
       projects: list,
       defaultKey: other?.key || list[0]?.key || '',
@@ -613,9 +622,9 @@ export function mountHome(host, route, ctx) {
         }
       },
     });
-    quickThoughtHost.replaceChildren(form);
+    quickThoughtHost.replaceChildren(quickBar.form);
     quickThoughtHost.hidden = false;
-    input.focus();
+    quickBar.input.focus();
   }
 
   function renderHeader() {
@@ -1069,6 +1078,10 @@ export function mountHome(host, route, ctx) {
     renderHeader();
     renderPanorama();
     renderDesk();
+    if (unsavedByN.size) {
+      setStatus('An earlier plan change could not be saved yet. Your text is still here.');
+      for (const n of [...unsavedByN.keys()]) saveChapterPlan(n, null);
+    }
 
     if (!people || people.fresh === false) {
       refreshPeopleNow();
@@ -1254,8 +1267,8 @@ export function mountHome(host, route, ctx) {
     planLine = p.catch(() => {});
     return p;
   };
-  // What could not be saved yet goes along with the next change of that plan, and shows until then.
-  const unsavedByN = new Map();
+  // What could not be saved yet is kept per manuscript across departure so returning never loses it.
+  const unsavedByN = unsavedMapFor(msId);
   const planNow = (n) => ({ ...planOf(Number(n)), ...unsavedByN.get(Number(n)), ...planConflictByN.get(Number(n))?.localPatch });
   const spot = (list, i, text) => (list[i] === text ? i : list.indexOf(text));
 
@@ -2014,8 +2027,9 @@ export function mountHome(host, route, ctx) {
       } else rightPane.replaceChildren(...items.filter(Boolean), makeOneLineNewNote(primaryFolder));
     };
     const primaryFolder = belongs.folders?.[0] || '';
-    const isSharedProject = studioProjects.some((p) => !p.notesOnly && p.works?.length > 1 && p.works.some((w) => w.id === msId));
-    const mountRules = (el) => window.renderProjectRules?.(el, msId, isSharedProject && primaryFolder ? { folder: primaryFolder } : undefined);
+    const curProj = studioProjects.find((p) => !p.notesOnly && p.works?.some((w) => w.id === msId));
+    const sharedFolder = curProj && curProj.works.length > 1 ? (curProj.folder || primaryFolder) : '';
+    const mountRules = (el) => window.renderProjectRules?.(el, msId, sharedFolder ? { folder: sharedFolder } : undefined);
 
     const rulesMount = h('div', { class: 'sh-project-rules', 'data-project-rules': msId });
 
@@ -2261,6 +2275,10 @@ export function mountHome(host, route, ctx) {
     renderHeader();
     renderPanorama();
     renderDesk();
+    if (unsavedByN.size) {
+      setStatus('An earlier plan change could not be saved yet. Your text is still here.');
+      for (const n of [...unsavedByN.keys()]) saveChapterPlan(n, null);
+    }
 
     if (!people || people.fresh === false) {
       refreshPeopleNow();
@@ -2366,6 +2384,10 @@ export function mountHome(host, route, ctx) {
     renderPanorama();
     renderPlanPane();
     renderNotesPane();
+    if (unsavedByN.size) {
+      setStatus('An earlier plan change could not be saved yet. Your text is still here.');
+      for (const n of [...unsavedByN.keys()]) saveChapterPlan(n, null);
+    }
 
     requestAnimationFrame(() => {
       if (dead) return;
@@ -2402,6 +2424,7 @@ export function mountHome(host, route, ctx) {
     read('/api/studio/projects').catch(() => ({ projects: [] })).then(projRes => {
       if (dead) return;
       studioProjects = projRes?.projects || [];
+      quickBar?.setProjects(studioProjects);
       if (!headerEl.contains(document.activeElement)) renderHeader();
       if (!rightPane.contains(document.activeElement)) renderNotesPane();
     });
@@ -2463,6 +2486,11 @@ export function mountHome(host, route, ctx) {
     );
   });
 
+  const settleSaved = () => {
+    flushPendingPlanSave();
+    return planLine.then(() => unsavedByN.size === 0 && planConflictByN.size === 0);
+  };
+
   return {
     home: true,
     id: msId,
@@ -2480,13 +2508,12 @@ export function mountHome(host, route, ctx) {
       el?.focus({ preventScroll: true });
     },
     save() {
-      flushPendingPlanSave();
-      return planLine.then(() => unsavedByN.size === 0 && planConflictByN.size === 0);
+      return settleSaved();
     },
     leave() { reads.abort(); },
     destroy() {
       reads.abort();
-      flushPendingPlanSave();
+      const done = settleSaved();
       dead = true;
       clearTimeout(statusTimer);
       cancelAnimationFrame(redrawStrandsRaf);
@@ -2494,7 +2521,7 @@ export function mountHome(host, route, ctx) {
       document.removeEventListener('keydown', onKey);
       ro.disconnect();
       root.remove();
-      return planLine;
+      return done;
     },
   };
 }

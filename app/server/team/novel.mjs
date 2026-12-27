@@ -98,7 +98,8 @@ export async function reachOf(archiveDir, novel, about) {
   const its = notes.filter((n) => inFolders(n.path, novel.folders)).map((n) => ({ path: n.path, title: n.title || nameOf(n.path).replace(/\.md$/i, ''), also: n.aliases || [], words: n.words, open: n.allowAgents && access(n.path).allowed }));
   const page = about.path && its.find((n) => n.path.toLowerCase() === about.path.toLowerCase()), called = about.name || page?.title || '';
   const texts = new Map(draft.manuscript.chapters.map((c) => [c.n, plain(draft.texts[formatChapterKey(c.n)]?.text || '')])), line = lineOf(cast, called, texts);
-  const own = page || (called && (its.find((n) => [n.title, ...n.also].some((s) => keyOf(s) === keyOf(called))) || its.find((n) => alike(n.title, called)))) || null;
+  const ranked = [...its].sort((a, b) => folderTier(a.path, novel.folders) - folderTier(b.path, novel.folders));
+  const own = page || (called && (ranked.find((n) => [n.title, ...n.also].some((s) => keyOf(s) === keyOf(called))) || ranked.find((n) => alike(n.title, called)))) || null;
   const thread = threadOf(cast, line, about);
   const where = line ? Object.keys(line.at).map(Number).sort((a, b) => a - b).filter((n) => chapters.some((c) => c.n === n && c.open)) : [];
   return { draft, cast, texts, thread, folders: novel.folders || [], much: (n) => line?.at[n]?.length || 0, chapters, notes: its, name: line?.name || about.name || null, names: [about.name, line?.name, ...(line?.also || []), ...(called && own ? [own.title, ...own.also] : [])].filter(Boolean), page: own?.open ? own.path : null, where: about.n && !where.includes(about.n) ? [about.n, ...where] : where };
