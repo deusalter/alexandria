@@ -191,19 +191,25 @@ await check('project-name switcher, Alt+P from Home and writing page, quick cros
   });
   equal(okState, 'yes', 'returning preserves and retries failed plan so ax:save reports yes');
 
-  // 7. Retrying a failed question does not overwrite a newer question saved from elsewhere (surfaces 409 conflict)
+  // 7. Retrying a failed plan edit does not overwrite a newer edit saved from elsewhere (surfaces 409 conflict)
   failPut = true;
+  await p.fill('.sh-plan-text', 'Local plan');
   await p.fill('.sh-add-inline[aria-label="An open question"]', 'Local Q');
   await p.press('.sh-add-inline[aria-label="An open question"]', 'Enter');
   await p.evaluate((id) => { location.hash = `#studio/${id}/home`; }, vol2);
   await p.waitForFunction((id) => document.querySelector('.page.studio-home')?.dataset.ms === id, vol2);
-  // Save a newer question directly on server while away
+  // Save a newer plan + question directly on server while away
   const curPlan = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans['02'];
-  await a.api('PUT', `/api/manuscripts/${t.MS}/plans/2`, { questions: [...(curPlan?.questions || []), 'Remote Q'], expectedRev: curPlan.rev });
+  await a.api('PUT', `/api/manuscripts/${t.MS}/plans/2`, {
+    plan: 'Remote plan',
+    questions: [...(curPlan?.questions || []), 'Remote Q'],
+    expectedRev: curPlan.rev,
+  });
   failPut = false;
   await p.evaluate((id) => { location.hash = `#studio/${id}/home?ch=2`; }, t.MS);
   await p.waitForSelector('.sh-plan-conflict');
   const afterConflict = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans['02'];
+  equal(afterConflict?.plan, 'Remote plan', 'retry uses original baseRev so newer remote plan text is never overwritten');
   ok((afterConflict?.questions || []).includes('Remote Q'), 'retry uses original baseRev so newer remote question is never overwritten');
   // Conflict survives departure and keeps ax:save failing until resolved
   await p.evaluate((id) => { location.hash = `#studio/${id}/home`; }, essayId);
@@ -220,50 +226,115 @@ await check('project-name switcher, Alt+P from Home and writing page, quick cros
   equal(conflictSaved, 'error', 'unresolved departure conflict keeps ax:save returning error');
   await p.evaluate((id) => { location.hash = `#studio/${id}/home?ch=2`; }, t.MS);
   await p.waitForSelector('.sh-plan-conflict');
-  // Delayed "Keep mine" (held PUT returning 500) while editing to "Local revised" AND while clicking "Use other version"
-  let releaseHeldPut = null;
-  let heldPutStarted = null;
-  const heldReady = () => new Promise((r) => { heldPutStarted = r; });
+  // Sub-case A: plan-text conflict — delayed "Keep mine" (held PUT returning 500) while editing to "Local revised"
+  let releaseCh1Put = null;
+  let ch1PutStarted = null;
+  let holdCh1 = false;
+  let releaseCh2Put = null;
+  let ch2PutStarted = null;
+  let lastCh2Body = null;
+  const ch1Ready = () => new Promise((r) => { ch1PutStarted = r; });
+  const ch2Ready = () => new Promise((r) => { ch2PutStarted = r; });
   await p.unroute(`**/api/manuscripts/${t.MS}/plans/**`);
   await p.route(`**/api/manuscripts/${t.MS}/plans/**`, async (r) => {
-    if (r.request().method() === 'PUT' && failPut) {
-      if (heldPutStarted) {
-        const notify = heldPutStarted; heldPutStarted = null;
-        notify();
-        await new Promise((res) => { releaseHeldPut = res; });
+    if (r.request().method() === 'PUT') {
+      const url = r.request().url();
+      if (url.endsWith('/plans/1') && holdCh1) {
+        if (ch1PutStarted) {
+          const notify = ch1PutStarted; ch1PutStarted = null;
+          notify();
+          await new Promise((res) => { releaseCh1Put = res; });
+        }
+        return r.continue();
       }
-      return r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"Disk full"}' });
+      if (url.endsWith('/plans/2')) {
+        try { lastCh2Body = JSON.parse(r.request().postData() || '{}'); } catch {}
+        if (failPut) {
+          if (ch2PutStarted) {
+            const notify = ch2PutStarted; ch2PutStarted = null;
+            notify();
+            await new Promise((res) => { releaseCh2Put = res; });
+          }
+          return r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"Disk full"}' });
+        }
+      }
     }
     return r.continue();
   });
-  // Sub-case A: edit plan while Keep mine PUT is pending -> 500 must NOT overwrite "Local revised" with older "Local"
   failPut = true;
-  let waitA = heldReady();
+  let waitA = ch2Ready();
   await p.click('.sh-plan-conflict-btn:has-text("Keep mine")');
   await waitA;
+  ok(await p.locator('.sh-plan-conflict-btn:has-text("Use other version")').isDisabled(), 'Use other version is disabled while Keep mine is in flight');
   await p.fill('.sh-plan-text', 'Local revised');
-  releaseHeldPut?.(); releaseHeldPut = null;
-  await p.waitForSelector('.sh-undo-msg');
+  releaseCh2Put?.(); releaseCh2Put = null;
+  await p.waitForFunction(() => !document.querySelector('.sh-plan-conflict-btn')?.disabled);
   await p.evaluate((id) => { location.hash = `#studio/${id}/home`; }, vol2);
   await p.waitForFunction((id) => document.querySelector('.page.studio-home')?.dataset.ms === id, vol2);
   await p.evaluate((id) => { location.hash = `#studio/${id}/home?ch=2`; }, t.MS);
   await p.waitForSelector('.sh-plan-conflict');
-  equal(await p.locator('.sh-plan-text').inputValue(), 'Local revised', 'delayed Keep mine 500 preserves newer edit made while request was pending');
-
-  // Sub-case B: click "Use other version" while Keep mine PUT is pending -> 500 must NOT re-queue stale retry
-  let waitB = heldReady();
+  equal(await p.locator('.sh-plan-text').inputValue(), 'Local revised', 'delayed Keep mine 500 preserves newer plan edit made while request was pending');
+  // Next Keep mine with writes working must write "Local revised" to server
+  failPut = false;
   await p.click('.sh-plan-conflict-btn:has-text("Keep mine")');
-  await waitB;
+  await p.waitForFunction(() => !document.querySelector('.sh-plan-conflict'));
+  const afterKeepRevised = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans['02'];
+  equal(afterKeepRevised?.plan, 'Local revised', 'next Keep mine after delayed 500 writes the revised plan text');
+
+  // Sub-case B: "Keep mine" queued behind another chapter's held PUT — Use other version stays disabled while queued,
+  // edits made while queued are carried on the PUT, and after 500 choosing Use other version never replays stale local text.
+  failPut = true;
+  await p.fill('.sh-plan-text', 'Local queued');
+  await p.evaluate((id) => { location.hash = `#studio/${id}/home`; }, vol2);
+  await p.waitForFunction((id) => document.querySelector('.page.studio-home')?.dataset.ms === id, vol2);
+  const preB = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans['02'];
+  await a.api('PUT', `/api/manuscripts/${t.MS}/plans/2`, { plan: 'Remote kept', expectedRev: preB.rev });
+  failPut = false;
+  await p.evaluate((id) => { location.hash = `#studio/${id}/home?ch=2`; }, t.MS);
+  await p.waitForSelector('.sh-plan-conflict');
+  // Edit chapter 1 and hold its PUT open so chapter 2's Keep mine sits queued behind chapter 1
+  holdCh1 = true;
+  const waitCh1 = ch1Ready();
+  await p.click('.sh-chapter[data-n="1"]');
+  await p.waitForFunction(() => Number(document.querySelector('.sh-pane-plan')?.dataset.n) === 1);
+  await p.fill('.sh-plan-text', 'Chapter one held');
+  await p.locator('.sh-plan-text').blur();
+  await waitCh1;
+  // Switch to chapter 2 while chapter 1 PUT is still held, click Keep mine (queued behind ch 1)
+  await p.click('.sh-chapter[data-n="2"]');
+  await p.waitForSelector('.sh-plan-conflict');
+  failPut = true;
+  lastCh2Body = null;
+  const waitCh2 = ch2Ready();
+  await p.click('.sh-plan-conflict-btn:has-text("Keep mine")');
+  ok(await p.locator('.sh-plan-conflict-btn:has-text("Use other version")').isDisabled(), 'Use other version is disabled while Keep mine is queued behind another chapter');
+  await p.fill('.sh-plan-text', 'Local edited while queued');
+  // Release chapter 1; chapter 2 PUT runs next with the updated local text and fails with 500
+  holdCh1 = false;
+  releaseCh1Put?.(); releaseCh1Put = null;
+  await waitCh2;
+  equal(lastCh2Body?.plan, 'Local edited while queued', 'queued Keep mine carries edits made while waiting behind another chapter');
+  releaseCh2Put?.(); releaseCh2Put = null;
+  await p.waitForFunction(() => !document.querySelector('.sh-plan-conflict-btn')?.disabled);
   await p.click('.sh-plan-conflict-btn:has-text("Use other version")');
   await p.waitForFunction(() => !document.querySelector('.sh-plan-conflict'));
-  releaseHeldPut?.(); releaseHeldPut = null;
   failPut = false;
   await p.evaluate((id) => { location.hash = `#studio/${id}/home`; }, vol2);
   await p.waitForFunction((id) => document.querySelector('.page.studio-home')?.dataset.ms === id, vol2);
   await p.evaluate((id) => { location.hash = `#studio/${id}/home?ch=2`; }, t.MS);
-  await p.waitForFunction((id) => document.querySelector('.page.studio-home')?.dataset.ms === id, t.MS);
+  await p.waitForFunction((id) => document.querySelector('.page.studio-home')?.dataset.ms === id && Number(document.querySelector('.sh-pane-plan')?.dataset.n) === 2, t.MS);
+  const settledB = await p.evaluate(async () => {
+    delete document.documentElement.dataset.saved;
+    window.dispatchEvent(new Event('ax:save'));
+    for (let i = 0; i < 60; i++) {
+      if (document.documentElement.dataset.saved === 'yes') return 'yes';
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    return document.documentElement.dataset.saved || '';
+  });
+  equal(settledB, 'yes', 'returning Home settles cleanly after Use other version');
   const afterUseOther = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans['02'];
-  ok((afterUseOther?.questions || []).includes('Remote Q'), 'delayed Keep mine 500 after Use other version never replays stale local patch');
+  equal(afterUseOther?.plan, 'Remote kept', 'queued Keep mine 500 followed by Use other version never replays stale local patch');
 
   // 8. Unknown original revision (failed initial GET /plans) promotes to conflict on return instead of overwriting remote questions
   let failGetPlans = true;

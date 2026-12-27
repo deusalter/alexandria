@@ -1644,14 +1644,22 @@ export function mountHome(host, route, ctx) {
   /** patch: what changes, or (plan) => what changes, null for nothing. */
   const saveChapterPlan = (n, patch, more) => inTurn(() => savePlanNow(n, patch, more));
 
-  async function savePlanNow(n, given, { undoLabel = null, prevSnapshot = null, undoFn = null, expectedRevOverride = null } = {}) {
+  async function savePlanNow(n, given, { undoLabel = null, prevSnapshot = null, undoFn = null, expectedRevOverride = null, conflictRef = null } = {}) {
     const numN = Number(n);
+    if (conflictRef && planConflictByN.get(numN) !== conflictRef) {
+      conflictRef.resolving = false;
+      conflictRef.resolvingPromise = null;
+      return null;
+    }
     const cur = planOf(numN);
     const prevEntry = unsavedByN.get(numN) || null;
     const wanted = typeof given === 'function' ? given(planNow(numN)) : given;
-    if (!wanted && !prevEntry) return cur;
-    const patch = { ...(prevEntry?.patch || {}), ...wanted };
-    if (expectedRevOverride === null && planConflictByN.has(numN)) {
+    const startedConflict = conflictRef || null;
+    if (!wanted && !prevEntry && !startedConflict) return cur;
+    const patch = startedConflict
+      ? { ...(prevEntry?.patch || {}), ...(wanted || {}), ...(startedConflict.localPatch || {}) }
+      : { ...(prevEntry?.patch || {}), ...wanted };
+    if (!startedConflict && expectedRevOverride === null && planConflictByN.has(numN)) {
       const activeConflict = planConflictByN.get(numN);
       activeConflict.localPatch = { ...activeConflict.localPatch, ...patch };
       unsavedByN.delete(numN);
@@ -1660,7 +1668,14 @@ export function mountHome(host, route, ctx) {
     }
     const useRev = expectedRevOverride !== null ? expectedRevOverride : (prevEntry ? prevEntry.baseRev : cur.rev);
     if (!useRev) {
-      if (planConflictByN.has(numN)) {
+      if (startedConflict) {
+        startedConflict.resolving = false;
+        startedConflict.resolvingPromise = null;
+        if (planConflictByN.get(numN) === startedConflict) {
+          startedConflict.localPatch = { ...patch, ...(startedConflict.localPatch || {}) };
+          unsavedByN.delete(numN);
+        }
+      } else if (planConflictByN.has(numN)) {
         const activeConflict = planConflictByN.get(numN);
         activeConflict.localPatch = { ...activeConflict.localPatch, ...patch };
         unsavedByN.delete(numN);
@@ -1670,13 +1685,16 @@ export function mountHome(host, route, ctx) {
       if (!dead) setStatus('Could not verify the current chapter plan.');
       return null;
     }
-    const startedConflict = expectedRevOverride !== null ? (planConflictByN.get(numN) || null) : null;
     const sentLocalSnap = startedConflict ? JSON.stringify(startedConflict.localPatch || {}) : null;
     plansEpoch++;
     const payload = { ...patch, expectedRev: useRev };
     try {
       const res = await ctx.api('PUT', `/api/manuscripts/${encodeURIComponent(msId)}/plans/${numN}`, payload);
       plansEpoch++;
+      if (startedConflict) {
+        startedConflict.resolving = false;
+        startedConflict.resolvingPromise = null;
+      }
       const newerWhilePending =
         startedConflict &&
         planConflictByN.get(numN) === startedConflict &&
@@ -1698,11 +1716,16 @@ export function mountHome(host, route, ctx) {
         pushUndo({ label: undoLabel, undo: () => saveChapterPlan(numN, prevSnapshot) });
       }
       renderPanorama();
-      if (numN === Number(selectedN) && !leftPane.contains(document.activeElement)) {
-        renderDesk();
+      if (numN === Number(selectedN)) {
+        if (!leftPane.contains(document.activeElement)) renderDesk();
+        else showPlanConflictBanner(numN);
       }
       return res.plan;
     } catch (err) {
+      if (startedConflict) {
+        startedConflict.resolving = false;
+        startedConflict.resolvingPromise = null;
+      }
       if (err.status === 409 && err.data?.plan) {
         if (startedConflict && planConflictByN.get(numN) !== startedConflict) return null;
         const prevLocal = planConflictByN.get(numN)?.localPatch || {};
@@ -1717,10 +1740,11 @@ export function mountHome(host, route, ctx) {
           if (planConflictByN.get(numN) === startedConflict) {
             startedConflict.localPatch = { ...patch, ...(startedConflict.localPatch || {}) };
             unsavedByN.delete(numN);
+            if (!dead && numN === Number(selectedN)) showPlanConflictBanner(numN);
           }
         } else if (planConflictByN.has(numN)) {
           const activeConflict = planConflictByN.get(numN);
-          activeConflict.localPatch = { ...patch, ...(activeConflict.localPatch || {}) };
+          activeConflict.localPatch = { ...activeConflict.localPatch, ...patch };
           unsavedByN.delete(numN);
         } else {
           unsavedByN.set(numN, { patch, baseRev: useRev });
@@ -1752,6 +1776,7 @@ export function mountHome(host, route, ctx) {
     const otherSummary = [sp.plan, ...(sp.scenes || []), ...(sp.lines || []), ...(sp.questions || [])]
       .filter(Boolean)
       .join(' · ');
+    const isBusy = Boolean(conflict.resolving);
     const banner = h(
       'div',
       { class: 'sh-plan-conflict', role: 'alert' },
@@ -1765,23 +1790,29 @@ export function mountHome(host, route, ctx) {
           {
             type: 'button',
             class: 'sh-plan-conflict-btn',
+            disabled: isBusy,
             onclick: async (e) => {
               const btn = e.currentTarget;
               if (btn.disabled) return;
               clearTimeout(savePlanTimer);
               pendingPlanSave = null;
               const c = planConflictByN.get(Number(n));
-              if (!c) return;
+              if (!c || c.resolving) return;
               const liveText = leftPane.querySelector('.sh-plan-text')?.value?.trim();
-              const nextPatch = c.localPatch.plan !== undefined && liveText !== undefined
-                ? { ...c.localPatch, plan: liveText }
-                : { ...c.localPatch };
-              btn.disabled = true;
-              try {
-                const saved = await saveChapterPlan(n, nextPatch, { expectedRevOverride: c.serverPlan.rev || emptyPlanRev || '' });
-                if (saved) renderDesk();
-              } finally {
-                btn.disabled = false;
+              if (c.localPatch.plan !== undefined && liveText !== undefined) {
+                c.localPatch = { ...c.localPatch, plan: liveText };
+              }
+              c.resolving = true;
+              const p = saveChapterPlan(n, null, {
+                expectedRevOverride: c.serverPlan.rev || emptyPlanRev || '',
+                conflictRef: c,
+              });
+              c.resolvingPromise = p;
+              showPlanConflictBanner(n);
+              const saved = await p;
+              if (!dead && Number(selectedN) === Number(n)) {
+                if (saved && !leftPane.contains(document.activeElement)) renderDesk();
+                else showPlanConflictBanner(n);
               }
             },
           },
@@ -1792,9 +1823,10 @@ export function mountHome(host, route, ctx) {
           {
             type: 'button',
             class: 'sh-plan-conflict-btn',
+            disabled: isBusy,
             onclick: () => {
               const c = planConflictByN.get(Number(n));
-              if (!c) return;
+              if (!c || c.resolving) return;
               planConflictByN.delete(Number(n));
               unsavedByN.delete(Number(n));
               if (c.serverPlan?.file || c.serverPlan?.source) plansByN.set(Number(n), c.serverPlan);
@@ -1811,6 +1843,15 @@ export function mountHome(host, route, ctx) {
     );
     if (existing) existing.replaceWith(banner);
     else leftPane.prepend(banner);
+    if (conflict.resolving && conflict.resolvingPromise) {
+      const myBanner = banner;
+      conflict.resolvingPromise.finally(() => {
+        if (!dead && myBanner.isConnected && Number(selectedN) === Number(n)) {
+          if (!planConflictByN.has(Number(n))) reloadPlans();
+          else showPlanConflictBanner(n);
+        }
+      });
+    }
   }
 
   function flushPendingPlanSave() {
