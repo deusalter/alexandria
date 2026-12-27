@@ -8,10 +8,11 @@
 //
 // Returns false when the computer has no WebGL2, having drawn nothing: the caller then fills its shapes flat.
 //
-//   Wash.away([what, …], done)           the same without holding the page still: making a context and drawing wait for
+//   Wash.away([what, …], done, options)  the same without holding the page still: making a context and drawing wait for
 //                                        the graphics card, which may be busy with something else for seconds.
 //                                        done(pictures) comes later, or never without WebGL2. Returns how to call it off.
 //                                        With bare: true only the colour comes, without the sheet it was laid on.
+//                                        options.wanted() skips obsolete work. options.failed() can draw a flat fill.
 
 const NOISE = `
 float hash(vec2 p){ uvec2 q=uvec2(ivec2(p))*uvec2(1597334673u,3812015801u); uint n=(q.x^q.y)*1597334673u; return float(n>>8)*(1./16777215.); }
@@ -305,12 +306,35 @@ const picture = (o) => (draw(o) ? cv.transferToImageBitmap() : null); // only in
 // What is called off before its turn is never begun. When there has been nothing to do for a while, the hand goes.
 const asked = new Map(); let hand = null, busy = 0, count = 0, idle = 0;
 function next() {
-  const [n, job] = asked.entries().next().value || []; clearTimeout(idle); if (busy) return; if (!n) { idle = setTimeout(rest, 4000); return; }
-  if (!hand) { hand = new Worker(new URL('./wash-worker.js', import.meta.url), { type: 'module' }); hand.onmessage = ({ data }) => { busy = 0; const it = asked.get(data.n); asked.delete(data.n); next(); if (it && data.pictures.every(Boolean)) it.done(data.pictures); else data.pictures.forEach((p) => p?.close()); }; hand.onerror = (e) => { e.preventDefault(); asked.clear(); rest(); }; }
-  busy = n; hand.postMessage({ n, all: job.all });
+  clearTimeout(idle);
+  if (busy) return;
+  for (const [n, job] of asked) {
+    if (job.wanted && !job.wanted()) { asked.delete(n); continue; }
+    if (!hand) {
+      try { hand = new Worker(new URL('./wash-worker.js', import.meta.url), { type: 'module' }); }
+      catch { failed(); return; }
+      hand.onmessage = ({ data }) => {
+        busy = 0;
+        const it = asked.get(data.n);
+        asked.delete(data.n);
+        next();
+        if (it && data.pictures.every(Boolean)) it.done(data.pictures);
+        else { data.pictures.forEach((p) => p?.close()); it?.failed?.(); }
+      };
+      hand.onerror = (e) => { e.preventDefault(); failed(); };
+    }
+    busy = n; hand.postMessage({ n, all: job.all });
+    return;
+  }
+  idle = setTimeout(rest, 4000);
+}
+function failed() {
+  const pending = [...asked.values()];
+  asked.clear(); rest();
+  for (const it of pending) it.failed?.();
 }
 function rest() { hand?.terminate(); hand = null; busy = 0; }
-function away(all, done) { const n = ++count; asked.set(n, { all, done }); next(); return () => { asked.delete(n); }; }
+function away(all, done, { wanted, failed } = {}) { const n = ++count; asked.set(n, { all, done, wanted, failed }); next(); return () => { asked.delete(n); }; }
 
 /** What was painted on a white sheet, or by night on a black one, without the sheet: it lies on the paper that is there. */
 export function glaze(canvas, picture, night) {

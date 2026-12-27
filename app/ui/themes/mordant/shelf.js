@@ -142,22 +142,37 @@ function paint(canvas, what) {
   const { x, y, w, h: height, strokes, blobs, look, seed } = what, dpr = Math.min(2, devicePixelRatio || 1), { night } = look;
   canvas.width = Math.max(1, Math.round(w * dpr)); canvas.height = Math.max(1, Math.round(height * dpr));
   Object.assign(canvas.style, { width: w + 'px', height: height + 'px' });
-  const g = canvas.getContext('2d'), plain = () => { g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = night ? '#000' : '#fff'; g.fillRect(0, 0, w, height); }, ink = (inks = INK) => { g.setTransform(dpr, 0, 0, dpr, 0, 0); G.draw(g, strokes, { inks: inks[night ? 'night' : 'day'], ox: x, oy: y, h: height }); };
-  const mine = canvas._paint = {}; canvas.toggleAttribute('data-dry', !Wash.ready()); if (canvas.dataset.dry === '') { mine.from = performance.now(); plain(); ink(DRY); Wash.soon(() => { if (canvas._paint === mine) soak(canvas, what); }); return; }
-  if (!Wash.paint(g, { x, y, w, h: height, dpr, night, seed, sheet: night ? [0, 0, 0] : [1, 1, 1], layers: layersOf(blobs, look) })) {
+  const g = canvas.getContext('2d'), plain = () => { g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = night ? '#000' : '#fff'; g.fillRect(0, 0, w, height); };
+  const ink = (pen, inks) => { pen.setTransform(dpr, 0, 0, dpr, 0, 0); G.draw(pen, strokes, { inks: inks[night ? 'night' : 'day'], ox: x, oy: y, h: height }); };
+  const mine = canvas._paint = { from: performance.now() };
+  canvas.dataset.dry = ''; plain(); ink(g, DRY);
+  const wanted = () => canvas._paint === mine && canvas.isConnected;
+  const failed = () => {
+    if (!wanted()) return;
     plain(); g.translate(-x, -y);
     for (const b of blobs) {
       const c = typeof b[7] === 'string' ? PIGMENT[b[7][0]] : b[7]; g.fillStyle = `rgb(${c.map((v) => Math.round(v * 255))})`;
       if (typeof b[7] !== 'string') g.fillRect(b[0] - b[2] - 2 * look.u, b[1] - b[3] - 2 * look.u, 2 * b[2] + 4 * look.u, 2 * b[3] + 4 * look.u);
       else { g.save(); g.translate(b[0], b[1]); g.rotate(b[5]); g.beginPath(); g.ellipse(0, 0, b[2] + b[4] * .6, b[3] + b[4] * .5, 0, 0, 7); g.fill(); g.restore(); }
     }
-  }
-  ink();
+    ink(g, INK); canvas.removeAttribute('data-dry');
+  };
+  // A row is assembled before it is put on the shelf.
+  queueMicrotask(() => {
+    if (!wanted()) return;
+    Wash.away([{ x, y, w, h: height, dpr, night, seed, sheet: night ? [0, 0, 0] : [1, 1, 1], layers: layersOf(blobs, look) }], ([picture]) => {
+      if (!wanted()) { picture.close(); return; }
+      const wet = h('canvas', { width: canvas.width, height: canvas.height }), pen = wet.getContext('2d');
+      pen.drawImage(picture, 0, 0); picture.close(); ink(pen, INK);
+      soak(canvas, wet);
+    }, { wanted, failed });
+  });
 }
 /** The colour spreads in the drawing that already stands there: softly when it was long in coming, quickly when it was all but there. */
-function soak(canvas, what) {
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) { paint(canvas, what); return; }
-  const wet = h('canvas'), dry = h('canvas', { width: canvas.width, height: canvas.height }), g = canvas.getContext('2d'), from = performance.now(), mine = canvas._paint, long = from - mine.from > 400 ? 700 : 240; canvas.dataset.dry = long > 400 ? 'wet' : 'damp'; paint(wet, what); dry.getContext('2d').drawImage(canvas, 0, 0);
+function soak(canvas, wet) {
+  const g = canvas.getContext('2d');
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) { g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(wet, 0, 0); canvas.removeAttribute('data-dry'); return; }
+  const dry = h('canvas', { width: canvas.width, height: canvas.height }), from = performance.now(), mine = canvas._paint, long = from - mine.from > 400 ? 700 : 240; canvas.dataset.dry = long > 400 ? 'wet' : 'damp'; dry.getContext('2d').drawImage(canvas, 0, 0);
   const step = (now) => { if (canvas._paint !== mine) return; const t = Math.max(0, Math.min(1, (now - from) / long)); g.setTransform(1, 0, 0, 1, 0, 0); if (t < 1) g.drawImage(dry, 0, 0); g.globalAlpha = t * (2 - t); g.drawImage(wet, 0, 0); g.globalAlpha = 1; if (t < 1) requestAnimationFrame(step); else canvas.removeAttribute('data-dry'); }; requestAnimationFrame(step);
 }
 
