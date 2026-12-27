@@ -209,7 +209,14 @@ export async function makeQuestions(o) {
       // From here on nothing is waited for: what is on the page, and what you write in it, belongs to one project all the time.
       if (underWay) return void follow(); /* it is kept first, where you wrote it, and leads you on to the next line */ const other = Boolean(project) && p?.id !== project.id; // the open one is gone: these are the questions of another
       if (lacks(now, other)) { if (!waiting) { waiting = true; afterYou(700, () => { waiting = false; follow(); }); } return; }
-      if (JSON.stringify([p, more, now]) === JSON.stringify([project, others, notes])) return; if (other) { open = {}; gone = null; tell(); } project = p; others = more; notes = now; own(p);
+      // The list adds a note count to the project we just saved. Replacing
+      // the scale for that alone can stop a swing before its first frame.
+      const shown = (p, rest, rows) => JSON.stringify([p?.id, p?.manuscriptId, p?.title, rest, rows]);
+      if (shown(p, more, now) === shown(project, others, notes)) {
+        project = p; // A recovery after a 404 also needs the latest description.
+        return;
+      }
+      if (other) { open = {}; gone = null; tell(); } project = p; others = more; notes = now; own(p);
       const at = document.activeElement, name = (x) => side.contains(x) + (x.dataset.id ?? x.className + x.textContent), was = root.contains(at) && at.matches('button, a') && name(at), at_ = [main, '[data-one], [data-id]', (x) => x.dataset.one || x.dataset.id], top = inSight(...at_); draw(); putBack(main, top, ...at_.slice(1));
       if (was) ([...root.querySelectorAll('button, a')].find((x) => name(x) === was) || side.querySelector('.on'))?.focus({ preventScroll: true });
     }).catch(() => {}); // with the next news

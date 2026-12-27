@@ -114,7 +114,7 @@ export function makeQuoting(room) {
   }
   function place(view) { view.requestMeasure({ key: box, read: () => { const w = on && wordsBefore(view.state, on); return { c: w && view.coordsAtPos(w.to), t: w && view.coordsAtPos(w.from), r: room.root.getBoundingClientRect(), s: view.contentDOM.getBoundingClientRect(), H: box.offsetHeight }; }, write: ({ c, t, r, s, H }) => { if (box.hidden || !c || !t) return; const over = c.bottom + 6 + H > r.bottom - 60; box.style.visibility = c.bottom < r.top || t.top > r.bottom ? 'hidden' : ''; box.style.left = s.left - r.left + 'px'; box.style.top = (over ? t.top - H - 6 : c.bottom + 6) - r.top + 'px'; } }); }
   function right(m) { const view = room.view(), now = view.state.field(marks).find((x) => x.from === m.from && x.raw === m.raw), w = now && wordsBefore(view.state, now); if (!w) return; const yours = view.state.sliceDoc(w.from, w.to).replace(/^\s*>\s?/gm, ''), stop = w.block && !/[.,]$/.test(yours) && STOPPED.test(view.state.sliceDoc(w.to, view.state.doc.lineAt(w.to).to)), book = fitted(yours, m.book).replace(stop ? /[.,]$/ : /$^/, ''), insert = w.block ? book.split('\n').map((l) => (l.trim() ? '> ' + l : '>')).join('\n') : book; view.dispatch({ changes: { from: w.from, to: w.to, insert }, selection: { anchor: w.from + insert.length }, annotations: isolateHistory.of('full'), userEvent: 'input.quote' }); view.focus(); ask(0); }
-  function read(m) { if (!title(m)) return room.say('The book is not in your Library.'); box.hidden = true; room.readAt(m.work, { ...m, ...m.now }); }   // where they stand now: the book may have been read in again
+  function read(m, opts) { if (!title(m)) return room.say('The book is not in your Library.'); box.hidden = true; room.readAt(m.work, { ...m, ...m.now }, opts); }   // where they stand now: the book may have been read in again
 
   // ---- taking one in ----
   // Within the line when it is short, on its own when it is long or verse. The book becomes a source by being quoted.
@@ -162,7 +162,7 @@ export function makeQuoting(room) {
   return {
     extensions: [marks, shown, keys, press, paste, watch], start: () => ask(0), take, get open() { return !box.hidden; },
     // The quotation a citation belongs to, which ends where its mark begins.
-    after: (pos) => { const m = room.view()?.state.field(marks).find((x) => x.from === pos); if (m && title(m)) { read(m); return true; } return false; },
+    after: (pos, opts) => { const m = room.view()?.state.field(marks).find((x) => x.from === pos); if (m && title(m)) { read(m, opts); return true; } return false; },
     destroy() { dead = true; clearTimeout(timer); box.remove(); },
   };
 }
