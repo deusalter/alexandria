@@ -1718,6 +1718,7 @@ export class ArchiveIndex extends EventEmitter {
   }
 
   importing(done, total) {
+    if (total && this._incoming?.totalNotes) return; // the final report repeats the number copied
     this._incoming = total ? { files: done, total } : null;
     this.emit('reading', this.readingNow());
     if (!total && this._watchDirtyPaths.size) this._scheduleWatchSync();
@@ -1731,7 +1732,7 @@ export class ArchiveIndex extends EventEmitter {
     this.folderList = sync().then(() => {
       if (!this.closed) this.setMeta('notes_list_pending', '');
     }).catch(err => {
-      if (!this.closed && this.listenerCount('error')) this.emit('error', err);
+      if (!this.closed && err.name !== 'AbortError' && this.listenerCount('error')) this.emit('error', err);
     }).finally(() => {
       this.folderList = null;
       if (!this.closed) this.emit('reading', this.readingNow());
