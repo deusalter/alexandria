@@ -111,6 +111,12 @@ try {
     await page.waitForFunction(() => location.hash.startsWith('#human-memory/movein'));
     const savedPath = await page.evaluate(() => window.AX?.store?.get('movein.path', ''));
     if (savedPath !== '/tmp/field-notes') throw new Error('Bring in did not prefill movein.path: ' + savedPath);
+    // The former Discoveries shortcut belongs to Graph, also from setup.
+    await page.goto(srv.baseUrl + '/ui/index.html?nohint#pharos?station=5');
+    await page.waitForSelector('.ph-setup .ph-open-lib');
+    await page.locator('.ph-open-lib').focus();
+    await page.keyboard.press('5');
+    await page.waitForSelector('.page.graph');
     if (errors.length) throw new Error('Page errors: ' + errors.join(' | '));
     await ctx.close();
   });

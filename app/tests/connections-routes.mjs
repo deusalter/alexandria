@@ -53,3 +53,4 @@ try {
   await fs.rm(dir, { recursive: true, force: true });
 }
 console.log('PASS: retired routes leave earlier answers and writing consent intact');
+console.log('failed: 0');
