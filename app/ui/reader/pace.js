@@ -45,6 +45,7 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
     sending = sending.then(() => ctx.api('POST', '/api/reading/clock', { event, view }, { keepalive: true }))
       .then(answer => {
         if (dead) return;
+        if (event === 'blur') flow.active?.end?.refreshTime?.();
         if (answer.off || answer.paused) { sent = null; off = answer.off; rate = null; }
         else if (answer.pace) rate = answer.pace;
         draw();

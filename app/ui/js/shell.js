@@ -294,6 +294,7 @@ function wireHead() {
   new MutationObserver(fitHead).observe(id('stamp'), { childList: true }); // an agent's name came, or went
   new MutationObserver(fitHead).observe(id('unsent'), { attributeFilter: ['hidden'], childList: true });
   new MutationObserver(fitHead).observe(id('heard'), { attributeFilter: ['hidden'], childList: true });
+  new MutationObserver(fitHead).observe(id('reading-files'), { attributeFilter: ['hidden', 'aria-valuemax'] });
   // The server is told while you type, read or turn pages, so that nothing it does unasked goes on until you pause.
   let lastTypingPing = 0;
   const noteTyping = (e, looking) => {

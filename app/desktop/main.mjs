@@ -1422,6 +1422,13 @@ function registerIpcHandlers() {
     return { focusMode };
   });
 
+  ipcMain.handle('desktop:set-fullscreen', (event, active) => {
+    if (!isMainSender(event) || !mainWindow || mainWindow.isDestroyed()) return { fullScreen: false };
+    const want = Boolean(active);
+    if (mainWindow.isFullScreen() !== want) mainWindow.setFullScreen(want);
+    return { fullScreen: mainWindow.isFullScreen() };
+  });
+
   ipcMain.handle('desktop:open-book-dialog', async (event) => {
     if (!isMainSender(event)) return { ok: false };
     await openBookPickerDialog();

@@ -21,13 +21,13 @@ const checks = [
       ['[!note] ' + HE, 'rtl'], ['[' + AR + '](http://a.example/b)', 'rtl'], ['`code` ' + AR, 'rtl'], ['- [x] ' + AR, 'rtl'], ['![[map.png]] ' + AR, 'rtl'], ['[[Folder/Page|' + AR + ']]', 'rtl'], ['[[' + EN + ']] ' + AR, 'ltr'], ['&nbsp;' + AR, 'rtl'], ['www.a.example ' + AR, 'rtl'], ['www.a.example/long/way', null], ['https://a.example ' + AR, 'rtl'], ['3 < 4 ' + AR, 'rtl'], ['\u200Fabc', 'rtl'], ['#idea ' + AR, 'rtl'], ['#فكرة and more', 'ltr'], ['#فكرة #idea', 'rtl'], ['![cat](a.png) ' + AR, 'rtl'], ['$x$ ' + AR, 'rtl'], ['$5 and $6 ' + AR, 'ltr'], ['𞤀𞤣𞤤𞤢𞤥', 'rtl']]) equal(directionOf(text), way, JSON.stringify(text));
   }),
   () => check('in the Studio every paragraph runs its own way, one without letters as the one before, and its notes with their words', async () => {
-    const a = await t.archive({ title: 'Between', chapters: [{ n: 1, title: 'المترجم', text: TEXT }] }), p = await open(a, '#studio', '.writing-page .cm-line');
+    const a = await t.archive({ title: 'Between', chapters: [{ n: 1, title: 'المترجم', text: TEXT }] }), p = await open(a, `#studio/${t.MS}/01`, '.writing-page .cm-line');
     const got = (await ways(p, '.writing-page .cm-line:not(.ed-hidden)')).map((x) => x[1]).join(' '); equal(got, 'rtl rtl ltr rtl rtl rtl ltr rtl', 'chapter name, Arabic, English, Hebrew quotation, a number, mixed, English, a picture with a Hebrew caption');
     await p.waitForSelector('.fnote'); equal((await ways(p, '.desk-sides .fnote'))[0][1], 'rtl', 'the footnote'); const notes = Object.fromEntries(await ways(p, '.desk-sides .note')); equal(JSON.stringify(notes), JSON.stringify({ 'see page 4': 'ltr', 'انظر الفصل': 'rtl' }), 'notes to self');
     await p.waitForSelector('.read-place .read-n'); const foot = await p.evaluate(() => ['.read-name', '.read-n'].map((s) => document.querySelector('.read-place ' + s).getBoundingClientRect())); ok(foot[1].left - foot[0].right > 6, 'the number stands clear of the title');
   }),
   () => check('in the Studio the caret goes where the arrows point, Home and End are the ends of the line, and a new paragraph runs on', async () => {
-    const a = await t.archive({ title: 'Between', chapters: [{ n: 1, title: 'One', text: TEXT }] }), p = await open(a, '#studio', '.writing-page .cm-line');
+    const a = await t.archive({ title: 'Between', chapters: [{ n: 1, title: 'One', text: TEXT }] }), p = await open(a, `#studio/${t.MS}/01`, '.writing-page .cm-line');
     await put(p, MIXED, false); let was = await at(p); equal(was.dir, 'rtl', 'the line'); const right = was.x;
     for (let i = 0; i < MIXED.length; i++) { await p.keyboard.press('ArrowLeft'); const now = await at(p); ok(now.x <= was.x + 1, `ArrowLeft goes left: ${was.x} to ${now.x} after ${i + 1}`); was = now; }
     equal(was.off, MIXED.length, 'the end of the line, at its left'); const left = was.x;

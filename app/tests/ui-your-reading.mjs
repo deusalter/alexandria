@@ -34,6 +34,8 @@ for (const theme of ['legenda', 'mordant', 'tacet']) {
     await p.getByRole('button', { name: 'Books', exact: true }).click();
     equal(await p.locator('.yr-axis .yr-trace span').count(), 12, 'month names');
     await p.locator('.yr-trace button').first().focus();
+    const hit = await p.locator('.yr-trace button').first().boundingBox();
+    ok(hit.width >= 28 && hit.height >= 28, 'comfortable target');
     await p.keyboard.press('ArrowRight');
     await p.keyboard.press('Enter');
     await p.waitForSelector('.yr-detail');
@@ -61,5 +63,30 @@ await check('Search finds the page by pace', async () => {
   await p.locator('#finder input').fill('pace');
   await p.locator('.fi-hit').filter({ hasText: 'Your reading' }).first().click();
   await p.waitForSelector('.yr-detail');
+});
+await check('the best run survives a break and a past year has its own name on dark ground by day', async () => {
+  const p = await t.page('#library', { ready: '.lib-lead', query: '?theme=zwischenraum&light=day' });
+  await p.clock.setFixedTime(new Date('2027-01-06T12:00:00Z'));
+  await p.click('.lib-lead a[href="#your-reading"]');
+  await p.waitForSelector('.yr-mark');
+  ok((await p.innerText('.yr-stats')).includes('Longest'), 'longest run remains');
+  ok((await p.textContent('.yr-art')).includes('days in 2026'), 'past year');
+  const lines = p.locator('.yr-mark [data-book]').first().locator('path');
+  ok((await lines.first().getAttribute('stroke')).includes('color-mix'), 'book colour on dark ground');
+  equal(await lines.last().getAttribute('stroke'), 'var(--ground-ink)', 'midrib');
+});
+readings(t.dir, 70, 120);
+await check('two hours today and distinct targets for consecutive days', async () => {
+  const p = await t.page('#library', { ready: '.lib-lead' });
+  await p.clock.setFixedTime(new Date('2026-12-26T23:00:00Z'));
+  await p.click('.lib-lead a[href="#your-reading"]');
+  await p.waitForSelector('.yr-mark');
+  ok(/2\s+h today/.test(await p.innerText('.yr-stats')), 'hours today');
+  await p.getByRole('button', { name: 'Books', exact: true }).click();
+  const penultimate = p.locator('.yr-trace button').nth(-2);
+  const rect = await penultimate.boundingBox();
+  await p.mouse.click(rect.x + rect.width / 2, rect.y + rect.height / 2);
+  await p.waitForSelector('.yr-detail');
+  equal(await p.innerText('.yr-date'), '25 December', 'nearest mark wins');
 });
 await t.finish();

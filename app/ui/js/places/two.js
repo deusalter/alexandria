@@ -5,6 +5,7 @@
   in the order it is heard: the claim, who made it, its passage, what the other says.
   Of three, a side is not somebody's: at the left stands a claim with whoever agrees, at the right whoever does not, each by
   name. Where one of the others agrees and the other does not comes before all else. */
+import { offerSkills, questionWords } from '../project-rules.js';
 import { A, agentName } from '../archive.js';
 import { on } from '../bus.js';
 import { commandOf, heldKey, keyName } from '../commands.js';
@@ -238,6 +239,7 @@ function one(page, id, chosenId, note, place = 1) {
   const toAll = () => (c.two.length > 2 ? 'Reply to all three' : 'Reply to both');
   const cost = h('span'),
     form = h('form', { class: 'du-reply', onsubmit: e => { e.preventDefault(); reply(); } }, line, cost, h('button', { type: 'submit', class: 'mbt main' }, 'Send'), b('Cancel', () => writing(false)));
+  const skills = offerSkills(line, () => c.anchor?.ref || c.anchor?.textId || c.anchor?.refs?.[0], null, null);
   let isWriting = false,
     sending = false;
   form.addEventListener('keydown', e => {
@@ -275,7 +277,7 @@ function one(page, id, chosenId, note, place = 1) {
       earlier = t => t && h('button', { type: 'button', class: 'du-earlier mk-you', onclick: () => show(t.id) }, t.text);
     const asks = [
       h('div', { class: 'du-ask' }, earlier(round.before),
-        h('h1', { class: 'du-q mk-you' + (round.asked.text.length > 90 ? ' long' : '') + (wholeQuestion ? ' all' : ''), tabindex: wholeQuestion ? 0 : -1 }, round.asked.text),
+        h('h1', { class: 'du-q mk-you' + (round.asked.text.length > 90 ? ' long' : '') + (wholeQuestion ? ' all' : ''), tabindex: wholeQuestion ? 0 : -1 }, questionWords(round.asked.text, round.asked.skills)),
         b('Whole question', () => { wholeQuestion = !wholeQuestion; draw(); }, 'du-more', { 'aria-pressed': String(wholeQuestion), hidden: true }),
         a.quote ? h('a', { class: 'du-about ' + (/^(?:ms-|note:)/.test(a.ref || '') ? 'mk-you' : 'mk-book'), href: (a.ref && hrefFor(a.ref)) || '#library' }, `“${a.quote}”`) : null,
         earlier(round.after)),
@@ -325,7 +327,7 @@ function one(page, id, chosenId, note, place = 1) {
       line.placeholder = toAll();
       line.setAttribute('aria-label', toAll());
       cost.replaceChildren(calls(2 * c.two.length));
-      foot.replaceChildren(form);
+      foot.replaceChildren(form, skills);
       return grow();
     }
     const { points } = round,

@@ -3,7 +3,7 @@
 import fs from 'node:fs/promises';
 import { atomicWriteJson, moveToTrash, safeResolve } from '../fs-atomic.mjs';
 import { AGENT_DISPLAY_NAME, assertAgentAllowedOnArchive, normalizeAgentId, streamAgentReply } from '../agents/cli.mjs';
-import { projectRules } from '../agents/project-rules.mjs';
+import { namedSkills, projectRules } from '../agents/project-rules.mjs';
 import { previewOutbound, recordOutbound } from '../memory/privacy.mjs';
 import { anchor, locate, reworded, runs } from '../../ui/desk/passage.js';
 import { closed, given, HELD, placesOf, struck } from '../../ui/desk/withheld.js';
@@ -122,6 +122,7 @@ export async function askForSuggestions(archiveDir, id, { agent: rawAgent, ask, 
     if (!jobs.length) throw fail(400, 'There are no words here yet.');
     const items = jobs.map((j) => { const send = (a, b) => closed(j.open.slice(a, b)).trim(), item = { ref: formatChapterId(id, j.c.n), manuscriptId: id, kind: 'chapter', title: given(j.c.title) || given(manuscript.title), text: send(j.from, j.to) }; if (j.part) { j.before = send(Math.max(0, j.open.lastIndexOf('\n\n', j.from - 1)), j.from); const end = j.open.indexOf('\n\n', j.to); j.after = send(j.to, end < 0 ? j.open.length : end); } j.item = item; return item; });
     const seen = await previewOutbound(archiveDir, { agent, prompt: ask, place: 'studio', contextItems: items }), held = new Set(seen.excluded.map((x) => x.ref)), todo = jobs.filter((j) => !held.has(j.item.ref)); if (!todo.length) throw fail(403, seen.excluded[0]?.reason || 'This is marked never to be sent to agents.');
+    const { skills = [] } = await namedSkills(archiveDir, { ref: id }, ask);
     const total = todo.length; let row = 0; open(); tell('started', { pieces: total, held: held.size }); let done = 0, added = 0, dropped = 0, unread = 0, went = 0, left = 0, shut = 'This is marked never to be sent to agents.', failed = null; const mine = new Map(), at = new Date().toISOString(), stop = new AbortController(), off = () => stop.abort(); signal?.addEventListener('abort', off); if (signal?.aborted) off();
     // Kept before it is shown. What an agent said earlier about the same words makes way for what you asked now.
     const keep = async (j, p) => {
@@ -135,7 +136,7 @@ export async function askForSuggestions(archiveDir, id, { agent: rawAgent, ask, 
       const prompt = promptFor({ agent, ask, title: given(manuscript.title), chapter: given(j.c.title), text: j.item.text, before: j.before, after: j.after }); let last = Promise.resolve(), wrong = null, said = false;
       // It may read for minutes: what you have closed since it began does not go out.
       const now = await previewOutbound(archiveDir, { agent, prompt: ask, place: 'studio', contextItems: [j.item] }); if (now.excluded.length || !now.allowed) { shut = now.excluded[0]?.reason || now.blockedReason || shut; left++; return; } await assertAgentAllowedOnArchive(archiveDir, agent); went++;
-      const rules = await projectRules(archiveDir, agent, { ref: id }, prompt);
+      const rules = await projectRules(archiveDir, agent, { ref: id }, prompt, ask, skills);
       const sent = await recordOutbound(archiveDir, { agent, purpose: 'suggestions', place: 'studio', items: [...rules.items, { ...j.item, text: [j.before, j.item.text, j.after].filter(Boolean).join('\n\n') }], promptChars: ask.length });
       const take = objectsIn((o) => { if (Array.isArray(o.suggestions)) said = true; for (const x of Array.isArray(o.suggestions) ? o.suggestions : [o]) { if (x?.none) { said = true; continue; } if (typeof x?.words !== 'string') continue; said = true; const p = proposal(x, j.text, j.from, j.to); if (!p) { dropped++; continue; } last = last.then(() => keep(j, p)).catch((e) => { wrong ||= e; }); } });
       try { await streamAgentReply({ agent, prompt, rules, typed: ask, archiveDir, outboundId: sent.id, signal: stop.signal, onDelta: take, useMcp: false, timeoutMs: PATIENCE, runner }); } finally { await last; } if (wrong) throw wrong; if (!said) unread++;       // that nothing should change is said, never silence
