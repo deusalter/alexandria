@@ -1,0 +1,24 @@
+.nts:has(.pa) > :is(.nt-col,.nt-side) { display:none; }
+.nts:has(.pa) > .nt-leaf { grid-column:1/-1; box-shadow:none; background:none; color:var(--ground-ink,inherit); margin-top:0; }
+.pa { overflow:auto; min-height:0; padding-inline:var(--s-4); color:inherit; }
+.pa header { display:flex; gap:var(--s-4); align-items:baseline; flex-wrap:wrap; position:sticky; top:0; z-index:2; padding:var(--s-5) 0 var(--s-4); background:var(--ground); border-bottom:1px solid color-mix(in srgb,currentColor 22%,transparent); }
+.pa h1,.pa h2 { font:var(--t-6)/1.2 var(--f-display); font-style:var(--title-style); margin:0; }
+.pa header span { flex:1; color:var(--ground-soft); font:var(--t-3)/1.3 var(--f-label); }
+.pa-index { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,calc(330 * var(--u))),1fr)); gap:var(--s-6) 4%; padding:var(--s-5) 0 var(--s-6); }
+.pa section { min-width:0; }
+.pa h2 { display:flex; gap:var(--s-2); align-items:baseline; font-size:var(--t-5); margin-bottom:var(--s-3); }
+.pa button:not(.mbt),.pa input { color:inherit; font:inherit; border:0; padding:0; text-align:start; background:none; overflow-wrap:anywhere; }
+.pa h2 input { width:55%; border-bottom:1px dotted var(--ground-soft); }
+.pa .pa-row { display:flex; align-items:baseline; gap:var(--s-2); font:var(--t-4)/1.35 var(--f-you); padding:calc(4 * var(--u)) 0; cursor:grab; }
+.pa .pa-row button:first-child { flex:1; padding-inline-start:calc(1.6 * var(--t-4)); text-indent:calc(-1.6 * var(--t-4)); cursor:grab; }
+.pa [aria-checked]::before,.pa [aria-expanded]:not([aria-haspopup])::before { display:inline-block; width:calc(1.6 * var(--t-4)); font:var(--t-4)/1 var(--f-label); text-indent:0; color:var(--ground-soft); content:'–'; }
+.pa [aria-checked=true]::before { content:'✓'; }
+.pa [aria-checked=false] { color:var(--ground-soft); }
+.pa [aria-checked=false]::before { content:''; }
+.pa [aria-expanded=false]:not([aria-haspopup])::before { content:'›'; }
+.pa .pa-row button:last-child,.pa small,.pa .pa-more { color:var(--ground-soft); font:var(--t-2)/1.4 var(--f-label); }
+.pa .pa-more { margin:var(--s-2) 0 0 calc(1.6 * var(--t-4)); }
+.pa .pa-row:not(:hover,:focus-within) button:last-child { opacity:0; }
+.pa button:not(.mbt):hover,.pa section.receives h2 { color:var(--accent-ink); text-decoration:underline; }
+.pa section.receives { outline:1px dotted var(--accent-ink); }
+.pa button { scroll-margin-top:calc(120 * var(--u)); }
