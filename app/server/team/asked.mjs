@@ -22,7 +22,7 @@ import { withArchiveLock } from '../memory/lock.mjs';
 import { filterOutboundItems, listOutbound, previewOutbound, recordOutbound } from '../memory/privacy.mjs';
 import { castFor } from '../people/index.mjs';
 import { listDisagreements } from '../people/disagree.mjs';
-import { isNoteAllowedForAgents } from './novel.mjs';
+import { isNoteAllowedForAgents } from '../notes/privacy.mjs';
 import { withoutPlace } from '../notes/same-name.mjs';
 import { createNote, getNote, restoreTrash, saveNote, trashPath, validateRelPath } from '../notes/store.mjs';
 import { anchor, locate } from '../../ui/desk/passage.js';

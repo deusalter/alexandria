@@ -8,7 +8,7 @@ import { safeResolve } from '../fs-atomic.mjs';
 import { getDraft } from '../manuscripts/draft.mjs';
 import { formatChapterKey } from '../manuscripts/paths.mjs';
 import { filterOutboundItems, listOutbound } from '../memory/privacy.mjs';
-import { isNoteAllowedForAgents } from './novel.mjs';
+import { isNoteAllowedForAgents } from '../notes/privacy.mjs';
 import { withoutPlace } from '../notes/same-name.mjs';
 import { getNote, listTrash } from '../notes/store.mjs';
 import { closed, HELD, placesOf, struck } from '../../ui/desk/withheld.js';

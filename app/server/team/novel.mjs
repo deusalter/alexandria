@@ -7,7 +7,7 @@ import { httpError } from '../http.mjs';
 import { getDraft } from '../manuscripts/draft.mjs';
 import { assertManuscriptId, formatChapterId, formatChapterKey, manuscriptDir, manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
 import { agentAccess } from '../notes/privacy.mjs';
-import { exclusionsForAgents, filterOutboundItems } from '../memory/privacy.mjs';
+import { filterOutboundItems } from '../memory/privacy.mjs';
 import { listNotes, validateRelPath } from '../notes/store.mjs';
 import { castFor } from '../people/index.mjs';
 import { keyOf } from '../people/cast.mjs';
@@ -20,9 +20,6 @@ export const inFolders = (path, folders) => folders.some((f) => under(path, f));
 
 async function metaOf(archiveDir, id) {
   assertManuscriptId(id); try { return JSON.parse(await fs.readFile(manuscriptMetaPath(archiveDir, id), 'utf8')); } catch (e) { if (e.code === 'ENOENT') throw httpError(404, `Manuscript "${id}" not found.`); throw e; }
-}
-export async function isNoteAllowedForAgents(archiveDir, path) {
-  return agentAccess(await exclusionsForAgents(archiveDir))(path).allowed;
 }
 export const everyNote = async (archiveDir) => (await listNotes(archiveDir, { limit: 5000 })).notes.filter((n) => n.kind === 'markdown');
 export const foldersOf = (notes) => { const all = new Set(); for (const n of notes) { const p = (n.folder || '').split('/').filter(Boolean); p.forEach((_, i) => all.add(p.slice(0, i + 1).join('/'))); } return [...all]; };
@@ -93,9 +90,9 @@ function nameFor(said, { cast, notes: all, texts }) {
  */
 export async function reachOf(archiveDir, novel, about) {
   const [draft, notes, cast] = await Promise.all([getDraft(archiveDir, novel.id), everyNote(archiveDir), castFor(archiveDir, novel.id, { now: true }).catch(() => ({ lines: [] }))]);
-  const { allowed } = await filterOutboundItems(archiveDir, draft.manuscript.chapters.map((c) => ({ ref: formatChapterId(novel.id, c.n), manuscriptId: novel.id, kind: 'chapter', text: '' })));
+  const { allowed, exclusions } = await filterOutboundItems(archiveDir, draft.manuscript.chapters.map((c) => ({ ref: formatChapterId(novel.id, c.n), manuscriptId: novel.id, kind: 'chapter', text: '' })));
   const open = new Set(allowed.map((x) => x.ref)), chapters = draft.manuscript.chapters.map((c) => ({ n: c.n, ref: formatChapterId(novel.id, c.n), title: c.title || '', summary: c.summary || '', words: c.words, open: open.has(formatChapterId(novel.id, c.n)) }));
-  const access = agentAccess(await exclusionsForAgents(archiveDir));
+  const access = agentAccess(exclusions);
   const its = notes.filter((n) => inFolders(n.path, novel.folders)).map((n) => ({ path: n.path, title: n.title || nameOf(n.path).replace(/\.md$/i, ''), also: n.aliases || [], words: n.words, open: n.allowAgents && access(n.path).allowed }));
   const page = about.path && its.find((n) => n.path.toLowerCase() === about.path.toLowerCase()), called = about.name || page?.title || '';
   const texts = new Map(draft.manuscript.chapters.map((c) => [c.n, plain(draft.texts[formatChapterKey(c.n)]?.text || '')])), line = lineOf(cast, called, texts);

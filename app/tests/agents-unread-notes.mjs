@@ -51,14 +51,26 @@ try {
     const hidden = await privateGroups(dir, { clusters: [{}, {}], nodes: [{ cluster: 1, ref: item.ref }] });
     assert.deepEqual([...hidden], open ? [] : [1]);
   }
+  // Hold the first read until the team has asked. Only a completed answer
+  // can leave, and the first answer in this case is a failed read.
+  const began = Promise.withResolvers(), release = Promise.withResolvers();
   let waiting = 0;
   fs.stat = (at, opts) => {
     if (at === file && opts?.bigint) {
       waiting++;
-      return Promise.reject(Object.assign(new Error('busy'), { code: 'EBUSY' }));
+      began.resolve();
+      return release.promise.then(() => { throw Object.assign(new Error('busy'), { code: 'EBUSY' }); });
     }
     return stat(at, opts);
   };
+  const firstList = reachOf(dir, novel, { n: 1 });
+  await Promise.race([began.promise, firstList.then(() => assert.fail('answered before the first read'))]);
+  let answered = false;
+  firstList.then(() => { answered = true; });
+  await new Promise(setImmediate);
+  assert.equal(answered, false);
+  release.resolve();
+  assert.equal((await firstList).notes.find(n => n.path === 'Coast/Visit.md').open, false);
   for (const how of [read, list, search]) {
     const before = waiting;
     const result = await how();
