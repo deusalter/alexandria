@@ -14,8 +14,8 @@ const put = async (rule, mode) => {
   } catch (err) { toast(err.message); }
 };
 const menu = (button, rule) => openMenu(button, rule.skill ? [
-  { label: 'Use as a skill', act: () => put(rule, 'skill') },
-  { label: 'Remove skill', act: () => put(rule, 'remove') },
+  ...(rule.changed ? [{ label: 'Use this version', act: () => put(rule, 'skill') }] : []),
+  { label: 'Remove rule', act: () => put(rule, 'remove') },
 ] : [
   { label: 'Always read', on: rule.always, act: () => put(rule, 'always') },
   { label: 'When needed', on: !rule.always, act: () => put(rule, 'when') },
@@ -46,13 +46,9 @@ export function noteRule(P, revision) {
     const skill = /\/skill\.md$/i.test(P.path);
     const folder = folderOf(P);
     const selected = own && own.folder === folder;
-    if (skill) return [{ label: selected ? 'Remove skill' : 'Use as a skill', act: async () => {
-      await P.save();
-      if (P.path) await put({ folder, path: P.path, rev: revision() }, selected ? 'remove' : 'skill');
-    } }];
     return [{ label: selected ? 'Remove folder rule' : 'Make a folder rule', act: async () => {
       await P.save();
-      if (P.path) await put({ folder, path: P.path, rev: revision() }, selected ? 'remove' : 'always');
+      if (P.path) await put({ folder, path: P.path, rev: revision() }, selected ? 'remove' : skill ? 'skill' : 'always');
     } }];
   } };
 }
@@ -89,8 +85,8 @@ export function ruleLine(scope) {
       const q = find.value.toLowerCase().trim();
       const found = unused.filter(c => q ? (c.path + ' /' + (c.name || '')).toLowerCase().includes(q) : c.suggested);
       more.replaceChildren(...found.slice(0, 12).map(({ path, rev, skill }) => row(path,
-        h('button', { type: 'button', 'aria-label': 'Add ' + label(path) + (skill ? ' as a skill' : ' as a rule'),
-          onclick: () => put({ ...scope, path, rev }, skill ? 'skill' : 'when') }, skill ? 'Add skill' : 'Add'))));
+        h('button', { type: 'button', 'aria-label': 'Add ' + label(path) + ' as a rule',
+          onclick: () => put({ ...scope, path, rev }, skill ? 'skill' : 'when') }, 'Add'))));
     }
     body.replaceChildren(...rules.map(r => {
       const shared = scope.work && !r.work, here = candidates.find(c => c.path === r.path);
@@ -107,13 +103,27 @@ export function ruleLine(scope) {
 }
 
 on('rules', () => document.querySelectorAll('.project-rules').forEach(el => el.dispatchEvent(new Event('rules'))));
+// Link only the names recorded with this question, preserving every character the writer typed.
+export function questionWords(text, skills) {
+  if (!skills?.length) return [text];
+  const out = [];
+  let at = 0;
+  for (const m of text.matchAll(/(?:^|(?<=\s))\/([\p{L}\p{M}\p{N}_-]+)(?=$|[\s.,!?;:)])/gu)) {
+    const skill = skills.find(s => s.name === m[1].toLowerCase());
+    if (!skill) continue;
+    out.push(text.slice(at, m.index), h('a', { class: 'skill-link', href: '#human-memory/n/' + enc(skill.path) }, m[0]));
+    at = m.index + m[0].length;
+  }
+  return [...out, text.slice(at)];
+}
+
 // The slash stays in the writer's words. Offer completion only while they are typing one.
 let serial = 0;
-export function offerSkills(line, ref, grown) {
-  if (!/^(ms-|note:)/.test(ref)) return;
+export function offerSkills(line, source, grown, after = line.parentElement) {
+  if (typeof source !== 'function' && !/^(ms-|note:)/.test(source)) return;
   const id = 'skill-list-' + ++serial;
   const list = h('div', { id, class: 'skill-list', role: 'listbox', 'aria-label': 'Skills', hidden: true });
-  line.parentElement.after(list);
+  after?.after(list);
   let turn = 0, at = 0, reading;
   // Remember only completed names. Ordinary text, including a slash you typed, edits normally.
   let previous = line.value, picked = [];
@@ -152,21 +162,27 @@ export function offerSkills(line, ref, grown) {
   const highlight = i => {
     at = (i + list.childElementCount) % list.childElementCount;
     for (const item of list.children) item.setAttribute('aria-selected', String(item === list.children[at]));
-    line.setAttribute('aria-activedescendant', list.children[at].id);
+    const active = list.children[at];
+    line.setAttribute('aria-activedescendant', active.id);
+    const dy = active.getBoundingClientRect().top - list.getBoundingClientRect().top;
+    if (dy < 0) list.scrollTop += dy;
+    else if (dy + active.offsetHeight > list.clientHeight) list.scrollTop += dy + active.offsetHeight - list.clientHeight;
   };
   const prefix = () => line.selectionStart === line.selectionEnd && line.value.slice(0, line.selectionStart).match(/(?:^|\s)\/([\p{L}\p{M}\p{N}_-]*)$/u);
   line.addEventListener('input', async () => {
     hide();
     const m = prefix(), mine = turn;
     if (!m) { reading = null; return; }
+    const ref = typeof source === 'function' ? source() : source;
+    if (!/^(ms-|note:)/.test(ref)) return;
     reading ||= api('GET', '/api/project-skills?' + new URLSearchParams({ ref })).catch(() => []);
     const skills = await reading;
     if (turn !== mine || !line.isConnected || document.activeElement !== line) return;
     const found = skills.filter(s => s.name.startsWith(m[1].toLowerCase()));
     if (!found.length || found.some(s => s.name === m[1])) return;
-    list.replaceChildren(...found.slice(0, 4).map(({ name, description }, i) => h('button', {
+    list.replaceChildren(...found.map(({ name, description }, i) => h('button', {
       id: id + '-' + i, type: 'button', tabindex: -1, role: 'option', title: description,
-      onmousedown: e => e.preventDefault(), onclick: () => {
+      onpointermove: () => { if (at !== i) highlight(i); }, onmousedown: e => e.preventDefault(), onclick: () => {
         if (prefix()?.[1] !== m[1]) return hide();
         const end = line.selectionEnd;
         line.setRangeText(name + ' ', end - m[1].length, end, 'end');
@@ -185,11 +201,12 @@ export function offerSkills(line, ref, grown) {
     if (list.hidden || e.isComposing || e.shiftKey) return;
     if (!['ArrowDown', 'ArrowUp', 'Escape', 'Enter', 'Tab'].includes(e.key)) return;
     e.preventDefault();
-    e.stopPropagation();
+    e.stopImmediatePropagation();
     if (e.key === 'Escape') hide();
     else if (e.key.startsWith('Arrow')) highlight(at + (e.key === 'ArrowDown' ? 1 : -1));
     else list.children[at].click();
-  });
+  }, true);
+  return list;
 }
 
 window.renderProjectRules = (container, work, { folder } = {}) => container.replaceChildren(ruleLine(folder ? { folder } : { work }));

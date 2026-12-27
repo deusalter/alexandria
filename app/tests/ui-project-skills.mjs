@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { setConversationRunner } from '../server/agents/cli.mjs';
 import { check, end, open } from './helpers/novel.mjs';
 import { authenticateContext, launchBrowser } from './ui-harness.mjs';
 import show, { prepare } from './looks/skills.mjs';
@@ -7,6 +8,7 @@ await check('Choose skills from the folder and name one in a question by keyboar
   const a = await open(), browser = await launchBrowser();
   try {
     prepare(a.dir);
+    setConversationRunner(async () => 'I read the opening.');
     const ctx = await browser.newContext(), baseUrl = 'http://' + a.srv.host + ':' + a.srv.port;
     await authenticateContext(ctx, { baseUrl, token: a.srv.token });
     const page = await ctx.newPage(), errors = [];
@@ -16,13 +18,25 @@ await check('Choose skills from the folder and name one in a question by keyboar
     await show({ page });
     const line = page.locator('.dl-line');
     assert.equal(await page.locator('.dl-errand').isVisible(), false);
+    const list = page.locator('.skill-list:visible');
+    assert.equal(await list.locator('[role=option]').count(), 10);
+    await line.press('ArrowUp');
+    assert.ok(await list.evaluate(e => e.scrollTop > 0));
     await line.press('ArrowDown');
+    const first = await list.locator('[aria-selected=true] span').first().textContent();
     await line.press('Tab');
-    assert.equal(await line.inputValue(), 'Read the opening with /arrivals ');
+    assert.equal(await line.inputValue(), 'Read the opening with ' + first + ' ');
     assert.ok(await page.locator('.dl-errand').isVisible());
     await line.press('Backspace');
     assert.equal(await line.inputValue(), 'Read the opening with ');
+    await line.fill('and/or');
+    assert.equal(await list.count(), 0);
     await line.fill('/vo');
+    await list.waitFor();
+    await line.press('Escape');
+    assert.equal(await line.inputValue(), '/vo');
+    assert.equal(await list.count(), 0);
+    await line.fill('/voi');
     await page.locator('.skill-list [role=option]').waitFor();
     await line.press('Enter');
     assert.equal(await line.inputValue(), '/voice ');
@@ -32,15 +46,19 @@ await check('Choose skills from the folder and name one in a question by keyboar
     await line.fill('and /voice');
     await line.press('Backspace');
     assert.equal(await line.inputValue(), 'and /voic');
-    await line.fill('');
-    await line.press('Escape');
-    await page.goto(baseUrl + '/ui/index.html?nohint#human-memory/n/The%20Estuary/skills/voice/SKILL.md');
-    await page.getByRole('button', { name: 'Skill', exact: true }).first().press('Enter');
-    await page.getByText('Remove skill', { exact: true }).press('Enter');
-    await page.locator('.ns-rule').waitFor({ state: 'hidden' });
+    await line.fill('Try /voice please');
+    await line.press('Enter');
+    const link = page.locator('.dl-q .skill-link');
+    await link.waitFor();
+    assert.equal(await page.locator('.dl-q').textContent(), 'Try /voice please');
+    await link.click();
+    await page.waitForFunction(() => location.hash.endsWith('/skills/voice/SKILL.md'));
     await page.locator('.ns-head [aria-label="This note"]').click();
-    await page.getByText('Use as a skill', { exact: true }).press('Enter');
+    await page.getByText('Make a folder rule', { exact: true }).press('Enter');
     await page.locator('.ns-rule').waitFor();
+    await page.locator('.ns-rule').press('Enter');
+    await page.getByText('Remove rule', { exact: true }).press('Enter');
+    await page.locator('.ns-rule').waitFor({ state: 'hidden' });
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }
 });

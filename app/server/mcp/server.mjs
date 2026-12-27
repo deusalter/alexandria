@@ -1251,8 +1251,8 @@ export function createMcpDispatcher({ archiveDir, instructions, agent = 'claude'
       if (grant && name === 'read_instruction') {
         const { number, offset = 0, file } = args;
         const rule = Number.isInteger(number) && grant[number - 1];
-        if (!rule || !Number.isSafeInteger(offset) || offset < 0 || !(await choices(resolvedArchiveDir)).some(r =>
-          r.rev === rule.rev && r.path === rule.path && r.work === rule.work && r.folder === rule.folder && r.skill === rule.skill)) return toolResult(NOT_FOUND, { isError: true });
+        if (!rule || !Number.isSafeInteger(offset) || offset < 0 || (!rule.once && !(await choices(resolvedArchiveDir)).some(r =>
+          r.rev === rule.rev && r.path === rule.path && r.work === rule.work && r.folder === rule.folder && r.skill === rule.skill))) return toolResult(NOT_FOUND, { isError: true });
         const { exclusions, archiveMap } = await loadPrivacyContext();
         const note = !matchExclusion(exclusions, 'note:' + rule.path, { kind: 'linked-note' }, archiveMap)
           && await (await ruleReader(resolvedArchiveDir))(rule, file);

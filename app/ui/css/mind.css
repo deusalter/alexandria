@@ -528,11 +528,16 @@ html[data-light=night] .ns-page { filter: brightness(.82); }
 .ns-file img { max-width: 100%; max-height: 100%; object-fit: contain; }
 /* Rules chosen in a folder or a work */
 .skill-list:not([hidden]) ~ .dl-foot .dl-errand { display: none; }
-.skill-list { margin-block: var(--s-1); border-block: 1px solid var(--rule); min-width: 0; }
+.skill-link { color: inherit; font-weight: 600; white-space: nowrap; text-underline-offset: 0.16em; }
+.duo .fd-foot > .skill-list { grid-column: 1 / -1; justify-self: center; width: min(100%, 46em); }
+.skill-list { max-height: calc(8 * (1.4 * var(--t-2) + 2 * var(--s-1))); overflow-y: auto; scrollbar-width: thin; margin-block: var(--s-1); border-block: 1px solid var(--rule); min-width: 0; }
 .skill-list button { display: flex; gap: var(--s-2); width: 100%; padding: var(--s-1) 0; color: inherit; background: none; border: none; cursor: pointer; text-align: start; font: var(--t-2)/1.4 var(--f-label); }
 .skill-list span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .skill-list span:first-child { flex: none; max-width: 55%; font-family: var(--f-you); }
-.skill-list button:is(:hover, [aria-selected=true]) { color: var(--accent-ink); }
+html[data-theme=legenda] .skill-list button, html[data-theme=legenda] .skill-list span { font-family: var(--f-text); }
+html[data-theme=legenda] .skill-list span:first-child { font-weight: 600; }
+html[data-theme=legenda] .skill-list button:not([aria-selected=true]) span:last-child { color: var(--ground-soft); }
+.skill-list button[aria-selected=true] { color: var(--accent-ink); }
 .project-rules { margin-block: var(--s-1); font: var(--t-2)/1.4 var(--f-label); color: inherit; }
 .project-rules > div { max-height: calc(248 * var(--u)); overflow: auto; scrollbar-width: thin; }
 .project-rules button, .ns-rule { font: inherit; color: inherit; cursor: pointer; background: none; border: 0; padding: var(--s-1) 0; }

@@ -403,8 +403,10 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
     chosen: () => wear(o),
     typed: () => { if (!o.slip || heed(o)) draw(o, ''); },
   });
-  const anchor = anchorOf(about);
-  offerSkills(o.view.el.querySelector('.dl-line'), anchor?.ref || anchor?.textId || anchor?.refs?.[0]);
+  offerSkills(o.view.el.querySelector('.dl-line'), () => {
+    const anchor = anchorOf(o.about);
+    return anchor?.ref || anchor?.textId || anchor?.refs?.[0];
+  });
   // However it grows, with an answer, a slip or a line that came late, the page beside it grows too.
   new ResizeObserver(() => { if (open === o && !o.out && o.view.el.isConnected) { settleCard(o.at); keepInView(o, true); } }).observe(o.view.el);
   o.back = () => openOut(o, false);
