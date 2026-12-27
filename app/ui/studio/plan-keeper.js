@@ -165,11 +165,17 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout 
         while (e.draft && Object.keys(e.draft).length) {
           clearTimer(e, 'debounceTimer');
           const sentGen = e.draftGen;
-          const payload = { ...clonePatch(e.draft), expectedRev: curExpectedRev };
+          const sentDraft = clonePatch(e.draft);
+          const sentKeys = new Set(Object.keys(sentDraft));
+          const prevBase = e.basePlan ? clonePlan(e.basePlan, e.n, emptyRevOf(e.msId)) : null;
+          const payload = { ...sentDraft, expectedRev: curExpectedRev };
           try {
             const res = await send(e.msId, e.n, payload);
-            const savedPlan = clonePlan(res?.plan || null, e.n, emptyRevOf(e.msId));
-            const savedRev = savedPlan.rev || emptyRevOf(e.msId) || '';
+            if (!res?.plan || typeof res.plan !== 'object' || !res.plan.rev) {
+              throw new Error('Could not confirm saved chapter plan.');
+            }
+            const savedPlan = clonePlan(res.plan, e.n, emptyRevOf(e.msId));
+            const savedRev = savedPlan.rev;
             e.basePlan = savedPlan;
             e.baseRev = savedRev;
             e.revEpoch++;
@@ -181,6 +187,22 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout 
               e.draft = null;
               emit({ msId: e.msId, n: e.n, kind: 'saved', plan: savedPlan, resolvedConflict: isResolve });
               break;
+            }
+            // If edits arrived during this PUT for a field that was NOT in this PUT and the server
+            // changed that field compared to what the user saw (e.g. typing during a stage-only Keep mine),
+            // preserve both versions as a fresh conflict instead of silently overwriting the server field.
+            const staleTouch = Object.keys(e.draft || {}).some(
+              (k) => !sentKeys.has(k) && prevBase && JSON.stringify(savedPlan[k]) !== JSON.stringify(prevBase[k])
+            );
+            if (staleTouch) {
+              const nextDraft = {};
+              for (const [k, v] of Object.entries(e.draft || {})) {
+                if (!sentKeys.has(k) || JSON.stringify(v) !== JSON.stringify(savedPlan[k])) nextDraft[k] = v;
+              }
+              e.draft = Object.keys(nextDraft).length ? nextDraft : null;
+              e.conflict = { serverPlan: savedPlan, serverRev: savedRev };
+              emit({ msId: e.msId, n: e.n, kind: 'conflict', serverPlan: savedPlan });
+              return null;
             }
             emit({ msId: e.msId, n: e.n, kind: 'saved', plan: savedPlan, resolvedConflict: isResolve });
             curExpectedRev = savedRev;
@@ -277,7 +299,9 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout 
     if (!wanted || typeof wanted !== 'object' || !Object.keys(wanted).length) return false;
     e.draft = { ...(e.draft || {}), ...clonePatch(wanted) };
     e.draftGen++;
-    if (!e.inFlight && !e.conflict && e.basePlan) {
+    // Only discard a draft matching basePlan when no previous write failed (a failed write may have
+    // committed on disk with a lost response, so restoring old text must still confirm with the server).
+    if (!e.inFlight && !e.conflict && e.basePlan && e.failCount === 0) {
       const sameAsBase = Object.entries(e.draft).every(([k, v]) => JSON.stringify(v) === JSON.stringify(e.basePlan[k]));
       if (sameAsBase) e.draft = null;
     }
@@ -399,16 +423,23 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout 
         if (send) e.lastSend = send;
         const hadDebounce = e.debounceTimer != null;
         clearTimer(e, 'debounceTimer');
-        clearTimer(e, 'retryTimer');
         if (e.inFlight) {
           pending.push(e.inFlight);
         } else if (e.draft && !e.conflict && e.baseRev && e.lastSend && (hadDebounce || (send && !tried.has(e)))) {
+          clearTimer(e, 'retryTimer');
           tried.add(e);
           pending.push(startPump(e, e.lastSend, e.baseRev, false));
         }
       }
       if (!pending.length) break;
       await Promise.all(pending.map((p) => p.catch(() => null)));
+    }
+    // Preserve scheduled background retry for any chapter that remains unsaved after settle returns false
+    for (const e of entries.values()) {
+      if (msId !== null && e.msId !== msId) continue;
+      if (e.draft && !e.inFlight && !e.conflict && e.baseRev && !e.retryTimer && e.failCount > 0) {
+        scheduleBackoff(e, send);
+      }
     }
     return !hasUnsaved(msId);
   }
