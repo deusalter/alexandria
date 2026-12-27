@@ -18,7 +18,7 @@ import { voice } from '../aloud.js';
 import { drawn } from '../live.js';
 import { askServer } from '../stream.js';
 import { mount as openStudio } from '../../studio/index.js';
-import { hasUnsavedPlans, mountHome } from '../../studio/home.js';
+import { hasUnsavedPlans, mountFolderHome, mountHome } from '../../studio/home.js';
 import { mountProjects } from '../../studio/projects.js';
 import { awaited } from '../../studio/sheet.js';
 import '../project-rules.js';
@@ -115,9 +115,10 @@ const context = shell => ({
 
 let writing = false; // you went to another place from the page you were writing: the Studio is where you left it
 const isProjectsRoute = (route) => String(route.arg || '') === 'projects';
+const isFolderRoute = (route) => String(route.arg || '').startsWith('folder/');
 function isHomeRoute(route, manuscripts) {
   const arg = String(route.arg || '');
-  if (arg === 'new' || arg === 'projects') return false;
+  if (arg === 'new' || arg === 'projects' || arg.startsWith('folder/')) return false;
   if (arg.endsWith('/home')) return true;
   return !arg && !writing && Array.isArray(manuscripts) && manuscripts.length > 0;
 }
@@ -125,14 +126,15 @@ function isHomeRoute(route, manuscripts) {
 export function mount(main, route, shell) {
   let settling = null; // until the writing, or the title of a new piece, has the caret
   const wantProjects = isProjectsRoute(route);
+  const wantFolder = isFolderRoute(route);
   // The window was closed before your first words were in the archive: the piece they began opens, and they go into it.
   const begun = route.arg ? null : awaited(A.manuscripts, store);
   if (begun) store.set('last.studio', begun.id + '/' + nn(1));
-  const wantHome = !wantProjects && !begun && isHomeRoute(route, A.manuscripts);
+  const wantHome = !wantProjects && !wantFolder && !begun && isHomeRoute(route, A.manuscripts);
   if (now) { clearTimeout(now.leaving); main.append(now.host); }
   const at = route.query.get('at') || route.query.get('line');
-  if (!wantHome && !wantProjects && now && now.studio.view && !at && (now.arg === route.arg || (!route.arg && now.studio.id))) now.studio.again();
-  else if (!wantHome && !wantProjects && now && now.studio.view && now.studio.show(route)) now.arg = route.arg;
+  if (!wantHome && !wantProjects && !wantFolder && now && now.studio.view && !at && (now.arg === route.arg || (!route.arg && now.studio.id))) now.studio.again();
+  else if (!wantHome && !wantProjects && !wantFolder && now && now.studio.view && now.studio.show(route)) now.arg = route.arg;
   else {
     if (now) close();
     const it = now = { host: h('div', { class: 'reader-place' }), arg: route.arg, studio: null, page: null, leaving: 0 };
@@ -140,16 +142,18 @@ export function mount(main, route, shell) {
     const from = shell.from || document.activeElement;
     it.studio = wantProjects
       ? mountProjects(it.host, route, context(shell))
-      : wantHome
-        ? mountHome(it.host, route, context(shell))
-        : openStudio(it.host, route, context(shell));
+      : wantFolder
+        ? mountFolderHome(it.host, route, context(shell))
+        : wantHome
+          ? mountHome(it.host, route, context(shell))
+          : openStudio(it.host, route, context(shell));
     // It takes the keyboard when it is ready, unless you have gone to something else meanwhile, in the bar or at its own foot: what you press is meant for that.
     const gone = (e) => e && e !== from && !e.contains(it.host);
     settling = it.studio.ready.then(() => { if (now === it && !searching() && !askOpen() && !gone(document.activeElement)) it.studio.focus(); });
   }
   const it = now;
   // Come to give it a name: the contents open with the caret in its title, once the writing has settled.
-  if (!wantHome && !wantProjects && route.query.has('name')) settling = Promise.resolve(settling).then(() => it.studio.ready).then(() => { if (now !== it || !it.studio.view) return; shell.replace('#studio/' + it.studio.id); it.studio.name(); });
+  if (!wantHome && !wantProjects && !wantFolder && route.query.has('name')) settling = Promise.resolve(settling).then(() => it.studio.ready).then(() => { if (now !== it || !it.studio.view) return; shell.replace('#studio/' + it.studio.id); it.studio.name(); });
   return {
     settling,
     get page() { return it.page; },
