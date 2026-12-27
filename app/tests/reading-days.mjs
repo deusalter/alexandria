@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict';
+import { readingDays, pace, sum } from '../ui/reading/days.js';
+
+process.env.TZ = 'America/New_York';
+function read(date, minutes = 15, kind = 'read') {
+  const t = Date.parse(date.length === 10 ? date + 'T19:00:00' : date);
+  const seconds = minutes * 60, words = kind === 'aside' ? 0 : minutes * 200;
+  return { id: date, book: 'w-walden', kind, from: 0, to: words, start: new Date(t).toISOString(), end: new Date(t + seconds * 1000).toISOString(),
+    seconds, words, pages: words / 250, paceWords: words, paceSeconds: words ? seconds : 0 };
+}
+
+const rows = [read('2026-01-02'), read('2026-01-03', 4), read('2026-01-05'), read('2026-01-07'), read('2026-01-09')];
+const now = Date.parse('2026-01-10T14:00:00');
+const tally = opts => readingDays(rows, opts, now);
+assert.equal(tally().run, 1);
+assert.equal(tally({ rest: [0], forgive: true }).longest, 3);
+assert.equal(tally({ rest: [0], forgive: true }).run, 1);
+assert.equal(tally({ rest: [0, 2, 4], minutes: 4 }).run, 5);
+assert.equal(tally({ rest: [0, 2, 4], minutes: 4 }).thisWeek, 45 * 60);
+assert.equal(tally().thisYear, 64 * 60);
+assert.equal(readingDays([], {}, now).run, 0);
+console.log('PASS rest, one missed day per week, no penalty for today');
+for (const [date, seconds] of [['2026-03-08T01:30:00-05:00', 5400], ['2026-11-01T01:30:00-04:00', 12600]]) {
+  const row = read(date, 240), { days, hours } = readingDays([row], {}, Date.parse(row.end));
+  assert.equal(days.size, 2);
+  assert.equal([...days.values()][0].seconds, seconds);
+  const [a, b] = [...days.values()].map(d => d.rows[0]);
+  assert.equal(a.to, b.from);
+  assert.equal(b.to, row.to);
+  assert.equal(a.words + b.words, row.words);
+  assert.equal(sum([...hours.values()].flat(), 'seconds'), row.seconds);
+}
+const night = readingDays([read('2026-01-01T01:00:00')], {}, now);
+assert.deepEqual([...night.days.keys()], ['2025-12-31']);
+assert.equal(night.thisYear, 0);
+assert.deepEqual(pace([read('2026-01-01'), read('2026-01-02', 30, 'aside')]), { wpm: 200, pph: 48, printed: false });
+assert.equal(pace([read('2026-01-01', 12, 'listen')]), null);
+console.log('Reading days: all passed');

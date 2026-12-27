@@ -11,6 +11,7 @@ export const places = {
   morning: opening(() => import('./morning.js'), 'morning', 'library', 'stand', 'details'), // the page a day can open on: your shelf lies behind it
   library: opening(() => import('./library.js'), 'library', 'stand', 'details'),
   reader: whenOpened(() => import('./reader.js')),
+  'your-reading': whenOpened(() => import('./your-reading.js'), 'your-reading'),
   studio: whenOpened(() => import('./studio.js')),
   'human-memory': whenOpened(() => import('./your-memory.js')),
   discovery: whenOpened(() => import('./discoveries.js')),

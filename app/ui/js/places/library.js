@@ -273,6 +273,7 @@ export function mount(main, r, app) {
   const lead = h('div', { class: 'lib-lead' },
     h('h1', null, books, ' ', pick('Order', [...(shelves ? [['laid', shelves.title]] : []), ...orders.map(id => [id, ORDERS[id][0]])], shelves ? 'laid' : sort, choose('libSort', ['library.order', 'library.group']))),
     h('div', { class: 'lib-do' }, adding.el, addFrom(web.open, { files: true })));
+  lead.querySelector('h1').after(h('a', { class: 'word', href: '#your-reading' }, 'Your reading'));
   const shelf = h('div', { class: 'shelf' }), strip = h('section', { class: 'lib-hand' });
   page.append(lead, web.el, shelf, strip);
 
