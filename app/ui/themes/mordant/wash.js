@@ -324,17 +324,17 @@ const picture = async (o) => (await draw(o) ? cv.transferToImageBitmap() : null)
 // What is called off before its turn is never begun. When there has been nothing to do for a while, the hand goes.
 const asked = new Map(); let hand = null, busy = 0, count = 0, idle = 0;
 let held, scheduled = false;
-// Keep the first draw clear of shader compilation. After that, yield to
-// interaction only when the page missed a frame. No timer follows a key.
+// Keep shader compilation clear of the first draw and a change of page.
+// Typing or clicking only delays colour if the page missed a frame.
 let quietAt = 0, checking = false;
 function usingPage(event) {
-  if (checking || held || (!asked.size && event.type !== 'hashchange')) return;
+  if (event.type === 'hashchange') { quietAt = performance.now() + 250; return; }
+  if (checking || held || !asked.size) return;
   checking = true;
   const start = performance.now();
   requestAnimationFrame(() => {
     checking = false;
     if (performance.now() - start > 24) quietAt = Math.max(quietAt, performance.now() + 200);
-    if (asked.size) next();
   });
 }
 if (globalThis.document) {
@@ -364,7 +364,6 @@ function paintNext() {
     held.observe(main, { attributes: true, attributeFilter: ['inert'] });
     return;
   }
-  if (checking) return; // the pending frame calls next()
   if (asked.size && quietAt > performance.now()) {
     scheduled = true;
     setTimeout(paintNext, quietAt - performance.now());
