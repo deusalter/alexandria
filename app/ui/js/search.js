@@ -181,7 +181,6 @@ async function extendNotes(got, files) {
   } catch (e) { if (searching() && typed === words) toast(e.message); }
   finally { got.loadingNotes = false; }
 }
-}
 /** A note as it is on its page, from the first part that says it. Its links are words here. */
 async function readNote(x, was) {
   const by = typed, src = (await api('GET', '/api/notes/file?path=' + encodeURIComponent(x.note))).note.content || '', all = blocksOf(src).filter(b => b.kind !== 'front');
