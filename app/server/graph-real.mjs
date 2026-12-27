@@ -2095,11 +2095,14 @@ export function buildClientGraphSource(corpusData, opts = {}) {
 
   function cloneRealGraph(src, seed) {
     var nodes = src.nodes.map(function (n) {
-      return {
+      var o = {
         id: n.id, index: n.index, label: n.label, type: n.type, cluster: n.cluster,
         weight: n.weight, year: n.year, provenance: n.provenance, ref: n.ref,
         degree: n.degree, x: n.x, y: n.y,
       };
+      if (n.folder) o.folder = n.folder;
+      if (n.subName) o.subName = n.subName;
+      return o;
     });
     var edges = src.edges.map(function (e) {
       var o = {
@@ -2119,6 +2122,7 @@ export function buildClientGraphSource(corpusData, opts = {}) {
       if (c.kind) o.kind = c.kind;
       if (c.folder !== undefined) o.folder = c.folder;
       if (Array.isArray(c.folders)) o.folders = c.folders.slice();
+      if (Array.isArray(c.subfolders)) o.subfolders = c.subfolders.map(function (sf) { return { name: sf.name, path: sf.path, count: sf.count }; });
       return o;
     });
     // Deterministic rotation when a caller asks for a seed other than 1.
@@ -2143,6 +2147,13 @@ export function buildClientGraphSource(corpusData, opts = {}) {
       byKind: Object.assign({}, src.stats.byKind),
       byProvenance: Object.assign({}, src.stats.byProvenance),
     });
+    var ground = src.ground
+      ? {
+          unopenedBooks: src.ground.unopenedBooks || 0,
+          unopenedChapters: src.ground.unopenedChapters || 0,
+          books: Array.isArray(src.ground.books) ? src.ground.books.map(function (b) { return { id: b.id, title: b.title, year: b.year, chapters: b.chapters }; }) : [],
+        }
+      : { unopenedBooks: 0, unopenedChapters: 0, books: [] };
     return {
       nodes: nodes,
       edges: edges,
@@ -2150,8 +2161,10 @@ export function buildClientGraphSource(corpusData, opts = {}) {
       types: GRAPH_TYPES.slice(),
       edgeKinds: GRAPH_EDGE_KINDS.slice(),
       provenances: GRAPH_PROVENANCES.slice(),
+      ground: ground,
+      workChapters: src.workChapters || {},
       rule: src.rule || null,
-      left: src.left ? { chapters: src.left.chapters || 0, notes: src.left.notes || 0 } : { chapters: 0, notes: 0 },
+      left: src.left ? { chapters: src.left.chapters || 0, notes: src.left.notes || 0, unopenedBooks: src.left.unopenedBooks || 0 } : { chapters: 0, notes: 0, unopenedBooks: 0 },
       stats: stats,
     };
   }
