@@ -36,6 +36,7 @@ export {
   loadArchiveExclusionMap,
   ancestorChainOf,
   getExclusions,
+  exclusionsForAgents,
   listAlike,
   noteIdsBefore,
   setEntriesExcluded,
