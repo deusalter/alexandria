@@ -16,7 +16,7 @@ const inside = (path, root) => path === root || path.startsWith(root + '/');
 export async function projectAt(dir, folder, project) {
   if (!folder && !isManuscriptId(project)) return null;
   if (folder) folder = validateRelPath(folder);
-  const ids = (await fs.readdir(safeResolve(dir, 'manuscripts'), { withFileTypes: true }))
+  const ids = (await fs.readdir(safeResolve(dir, 'manuscripts'), { withFileTypes: true }).catch(e => { if (e.code === 'ENOENT') return []; throw e; }))
     .filter(d => d.isDirectory() && isManuscriptId(d.name)).map(d => d.name).sort();
   const found = [];
   for (const id of ids) {
@@ -77,9 +77,10 @@ export async function learnFolder(dir, from, to, hints) {
   if (!p || !inside(folder, p.root) || p.separate.some(f => inside(folder, f))) return;
   const result = await evaluate(dir, p, { source: to, learnFrom: to, template: hints.template, cast: hints.cast });
   if (!result?.learn) return;
-  await withManuscriptLock(dir, p.id, async () => {
+  return withManuscriptLock(dir, p.id, async () => {
     const file = binding(dir, p.id), now = await readJsonIfExists(file, { folders: p.roots, showFirst: false });
     if (!now?.folders?.includes(p.root)) return;
     await atomicWriteJson(file, { ...now, filing: { ...now.filing, [result.learn]: folder } });
+    return true;
   });
 }

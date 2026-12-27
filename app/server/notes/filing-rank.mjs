@@ -13,9 +13,11 @@ function kind(text) {
 }
 const values = v => [v].flat().filter(s => typeof s === 'string' && s.trim() && s.length <= 80);
 function clues(props, tags, template, cast) {
+  props = Object.fromEntries(Object.entries(props).map(([k, v]) => [k.toLowerCase(), v]));
   return [values(props.type ?? props.kind ?? props.category), values(tags), values(template || props.template), values(cast)].map(list => [...new Set(list.map(kind))].filter(Boolean));
 }
-const words = text => new Set(fold(text).match(/\p{L}{4,}/gu)?.slice(0, 64) || []);
+const common = new Set('that this with from were they there their what when where would could should about after before into have been more some only each then than another over under will which your just them these those other also very'.split(' '));
+const words = text => new Set(fold(text).match(/\p{L}{4,}/gu)?.filter(w => !common.has(w)).slice(0, 64) || []);
 function count(table, key, folder) {
   if (!table.has(key)) table.set(key, new Map());
   const inEach = table.get(key);
