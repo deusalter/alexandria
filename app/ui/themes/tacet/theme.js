@@ -60,6 +60,8 @@ function note(w, W, H, pitch) {
 drawn.push((main) => { if (main.querySelector('.nts.days > .nt-side')) import('./staves.js').then((m) => kit.state.theme === 'tacet' && m.score(main), () => {}); });
 
 // A folder of notes: those that lead to one another are tied. The rows come later than the page, and may come again.
+// Under your sources, the years between them as they are counted in a part: in bars of rest.
+drawn.push((main) => { if (kit.state.route?.surface === 'sources') import('./tacet.js').then((m) => m.tacet(main.querySelector('.page.sources')), () => {}); });
 drawn.push((main) => { if (kit.state.route?.surface === 'human-memory' && /^f\//.test(kit.state.route.arg || '')) { const leaf = main.querySelector('.nt-leaf'); import('./ties.js').then((m) => leaf?.isConnected && m.ties(leaf)); } });
 
 kit.registerTheme({

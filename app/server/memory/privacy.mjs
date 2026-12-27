@@ -460,7 +460,7 @@ async function rulesBesideChapter(archiveDir, current, ref, marking) {
  * The rules without those for `ref`, and what a new one for it says about its files. The id of an entry can have
  * passed to another file since: what you said about that other one stays with it.
  */
-async function rulesBeside(archiveDir, current, ref, marking) {
+async function rulesBeside(archiveDir, current, ref, marking, known = null) {
   if (isChapterRef(ref)) return rulesBesideChapter(archiveDir, current, ref, marking);
   if (!ref.startsWith('h-')) {
     const same = (x) => x, isFiled = /^note(-folder)?:/.test(ref);
@@ -486,7 +486,7 @@ async function rulesBeside(archiveDir, current, ref, marking) {
       ofTwo: isFiled && !marking && items.length < current.items.length && (await isOfTwo(archiveDir, ref, current)),
     };
   }
-  const ids = await idsOfEntries(safeResolve(archiveDir, 'memory', 'yours'));
+  const ids = known || await idsOfEntries(safeResolve(archiveDir, 'memory', 'yours'));
   let items = rulesOfOthers(current.items, ref, ids, { strip: !marking, wait: true });
   const written = ids.given.get(ref)?.says;
   if (!marking && written) {
@@ -617,11 +617,30 @@ export async function getExclusions(archiveDir) {
   };
 }
 
-/**
- * Mark or unmark a book, text, manuscript, memory, note, linked note/folder, agent memory entry,
- * or scope as never to be sent.
- */
-export async function setExclusion(archiveDir, rawRef, excluded = true, { label = '', kind = null } = {}) {
+/** The rules as they are once this one thing is closed, or no longer closed: { items, allow }. */
+async function withOne(archiveDir, current, ref, excluded, { label = '', kind = null } = {}, ids = null) {
+  const beside = await rulesBeside(archiveDir, current, ref, excluded, ids);
+  if (!excluded && (beside.held || beside.ofTwo || current.items.some((x) => x.ref === ref))) mustBeSure(beside);
+  const { items } = beside;
+  const allow = excluded || beside.held?.shared ? beside.allow : current.allow;
+  if (!excluded && beside.held) {
+    allow.push({ ref, kind: inferKindFromRef(ref), label: '', added: todayIso(), ...beside.held });
+    allow.sort((a, b) => a.ref.localeCompare(b.ref));
+  }
+  if (excluded) {
+    items.push({
+      ref,
+      kind: typeof kind === 'string' && kind.trim() ? kind.trim() : inferKindFromRef(ref),
+      label: typeof label === 'string' ? label.trim() : '',
+      added: todayIso(),
+      ...beside.its(current.items, true),
+    });
+  }
+  items.sort((a, b) => a.ref.localeCompare(b.ref));
+  return { items, allow };
+}
+
+function refOf(rawRef) {
   const ref = normalizeRef(rawRef);
   if (!ref) {
     throw httpError(400, 'A non-empty ref is required.');
@@ -629,31 +648,36 @@ export async function setExclusion(archiveDir, rawRef, excluded = true, { label 
   if (!plainRef(ref)) {
     throw httpError(400, 'Invalid ref.');
   }
+  return ref;
+}
 
+/**
+ * Mark or unmark a book, text, manuscript, memory, note, linked note/folder, agent memory entry,
+ * or scope as never to be sent.
+ */
+export async function setExclusion(archiveDir, rawRef, excluded = true, { label = '', kind = null } = {}) {
+  return changeExclusions(archiveDir, [{ ref: refOf(rawRef), label, kind }], excluded);
+}
+
+/** The same for many entries of your days at once, `[{ ref, label? }]`: all of them, or none. */
+export async function setEntriesExcluded(archiveDir, entries, excluded = true) {
+  const all = entries.map((x) => ({ ref: refOf(x?.ref), label: x?.label }));
+  if (!all.length || !all.every((x) => x.ref.startsWith('h-'))) throw httpError(400, 'Only entries can be changed together.');
+  return changeExclusions(archiveDir, [...new Map(all.map((x) => [x.ref, x])).values()], excluded);
+}
+
+async function changeExclusions(archiveDir, all, excluded) {
   const done = await withRules(archiveDir, async () => {
     const current = withoutHidden(await getExclusions(archiveDir));
-    const beside = await rulesBeside(archiveDir, current, ref, excluded);
-    if (!excluded && (beside.held || beside.ofTwo || current.items.some((x) => x.ref === ref))) mustBeSure(beside);
-    const { items } = beside;
-    const allow = excluded || beside.held?.shared ? beside.allow : current.allow;
-    if (!excluded && beside.held) {
-      allow.push({ ref, kind: inferKindFromRef(ref), label: '', added: todayIso(), ...beside.held });
-      allow.sort((a, b) => a.ref.localeCompare(b.ref));
-    }
-    if (excluded) {
-      items.push({
-        ref,
-        kind: typeof kind === 'string' && kind.trim() ? kind.trim() : inferKindFromRef(ref),
-        label: typeof label === 'string' ? label.trim() : '',
-        added: todayIso(),
-        ...beside.its(current.items, true),
-      });
-    }
-    items.sort((a, b) => a.ref.localeCompare(b.ref));
+    // They would stay closed, and lose what says so of each of them.
+    if (!excluded && all.length > 1 && current.items.some((x) => x.ref === 'all:memory')) throw httpError(409, 'All your days and notes are private. Open those first.');
+    let rules = { items: current.items, allow: current.allow };
+    const ids = all.length > 1 ? await idsOfEntries(safeResolve(archiveDir, 'memory', 'yours')) : null; // read once for all of them
+    for (const { ref, ...said } of all) rules = await withOne(archiveDir, rules, ref, excluded, said, ids);
     const next = {
       version: 1,
       updated: new Date().toISOString(),
-      ...withoutHidden({ items, allow }),
+      ...withoutHidden(rules),
       allowedUnisolatedAgents: current.allowedUnisolatedAgents || [],
     };
     const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
@@ -662,7 +686,7 @@ export async function setExclusion(archiveDir, rawRef, excluded = true, { label 
     return next;
   });
   // So that the file is known again when it is renamed.
-  if (ref.startsWith('h-')) await learnEntryRules(archiveDir).catch(() => {});
+  if (all.some((x) => x.ref.startsWith('h-'))) await learnEntryRules(archiveDir).catch(() => {});
   return done;
 }
 

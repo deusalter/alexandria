@@ -257,7 +257,7 @@ const FILE = {
   day: r => { const m = /(?<!\d)(\d{4})-?(\d{2})-?(\d{2})(?!\d)/.exec(stemOf(r.path)); return (m && dayOf(m.slice(1).join('-'))) || dayOf(propOf(r.props, 'date')); },
 };
 /* ---- what is to be done ---- */
-const SIGNS = { due: '📅🗓📆', scheduled: '⏳⌛', start: '🛫', created: '➕', completion: '✅' };
+export const SIGNS = { due: '📅🗓📆', scheduled: '⏳⌛', start: '🛫', created: '➕', completion: '✅' };
 /** The tasks of a note, each with what it says of itself. */
 const tasksOf = row => (row.tasks || []).map(t => {
   const own = {};
