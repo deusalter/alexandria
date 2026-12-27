@@ -209,7 +209,7 @@ export function picturesPlace(main, graph) {
     hangCtrl = null; // AbortController for background (hangs: true) easel work, aborted immediately when scrolling starts
 
   const dwellPlain = () => (still() ? 60 : 450); // wait until scrolling is genuinely over before spawning a WebGL easel
-  const dwellPeek = () => (still() ? 80 : 520); // peeking neighbours get a still picture right after scroll settles, never during leafing
+  const dwellPeek = () => (still() ? 80 : 650); // peeking neighbours get a still picture once settled, never during arrival or leafing
   const dwellAgain = () => (still() ? 700 : 1400);
 
   function ensureHangSignal() {

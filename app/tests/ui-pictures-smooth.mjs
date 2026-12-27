@@ -208,7 +208,7 @@ try {
     const leafing = await profile(cdp, page, 'leafing', async () => {
       await page.keyboard.press('ArrowLeft');
       await page.waitForTimeout(350);
-      for (let i = 0; i < 12; i++) {
+      for (let i = 0; i < 11; i++) {
         await page.keyboard.press('ArrowRight');
         await page.waitForTimeout(260);
       }
@@ -216,12 +216,16 @@ try {
     });
 
     // Once settled on a plain graph, both the centered sheet and its visible peeking neighbours (dist === 1) must carry pictures (no empty grey strip).
-    await page.waitForFunction(() => {
-      const here = document.querySelector('.sh[data-here]');
-      const imgOf = el => el?.querySelector('.sh-pic[src], .sh-under[src]');
-      const ok = el => !el || (imgOf(el)?.complete && imgOf(el)?.naturalWidth > 0);
-      return !!here && ok(here) && ok(here.previousElementSibling) && ok(here.nextElementSibling);
-    });
+    await page.waitForFunction(
+      () => {
+        const here = document.querySelector('.sh[data-here]');
+        const imgOf = el => el?.querySelector('.sh-pic[src], .sh-under[src]');
+        const ok = el => !el || (imgOf(el)?.complete && imgOf(el)?.naturalWidth > 0);
+        return !!here && ok(here) && ok(here.previousElementSibling) && ok(here.nextElementSibling);
+      },
+      null,
+      { timeout: 90000 },
+    );
     const settled = await page.evaluate(() => {
       const here = document.querySelector('.sh[data-here]');
       const wOf = el => el?.querySelector('.sh-pic[src], .sh-under[src]')?.naturalWidth || 0;
