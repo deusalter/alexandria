@@ -1,3 +1,4 @@
+import { makeNote, evaluate, learnFolder, projectAt } from '../notes/filing.mjs';
 import { followRules } from '../agents/project-rules.mjs';
 import { notifyArchiveChanged } from '../archive.mjs';
 import { refsFollow } from '../notes/followed.mjs';
@@ -6,7 +7,6 @@ import {
   getNotesTree,
   listNotes,
   getNote,
-  createNote,
   saveNote,
   keepBeside,
   createFolder,
@@ -144,13 +144,22 @@ export const routes = [
     },
   },
 
+  {
+    method: 'GET',
+    path: '/api/notes/filing',
+    async handler(_req, res, { archiveDir, query, sendJson }) {
+      const project = await projectAt(archiveDir, query.get('folder') || '', query.get('project'));
+      const result = project && (query.has('choices') ? await evaluate(archiveDir, project, { choices: true, source: query.get('path') }) : {});
+      sendJson(res, 200, result ? { root: project.root, ...result } : {});
+    },
+  },
   // Create note (or untitled note when called with only `{ folder }`)
   {
     method: 'POST',
     path: '/api/notes/file',
     async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
       const body = await readJsonBody(req);
-      const note = await createNote(archiveDir, body);
+      const note = await makeNote(archiveDir, body);
       sendJson(res, 201, { note });
     },
   },
@@ -249,6 +258,7 @@ export const routes = [
       const updateLinks = body.updateLinks !== false;
       const linkRevisions = new Map();
       const result = await moveNoteOrFolder(archiveDir, body.from, body.to, { updateLinks, linkRevisions });
+      if (body.filing && !result.moved.isFolder) await learnFolder(archiveDir, result.moved.from, result.moved.to, body.filing).catch(() => {});
       // Discoveries and conversations about it go along, and the work asked of agents on it. The note is in its new place by now, whatever comes of that.
       await followRules(archiveDir, result.moved.from, result.moved.to, null, null, linkRevisions).catch(() => {});
       await renamedInAsked(archiveDir, result.moved.from, result.moved.to).catch(() => {});

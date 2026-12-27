@@ -1,0 +1,92 @@
+import fs from 'node:fs/promises';
+import { Worker } from 'node:worker_threads';
+import { atomicWriteJson, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
+import { isManuscriptId, manuscriptDir, manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
+import { exclusionsForAgents } from '../memory/privacy.mjs';
+import { keyOf } from '../people/cast.mjs';
+import { agentAccess } from './privacy.mjs';
+import { getArchiveWriteGen, noteIndexDbPath, openNoteIndex } from './index-db.mjs';
+import { createNote, validateRelPath } from './store.mjs';
+
+const binding = (dir, id) => safeResolve(manuscriptDir(dir, id), 'belongs.json');
+const inside = (path, root) => path === root || path.startsWith(root + '/');
+
+// Works in the same folder share the first binding in manuscript order. Explicit roots
+// win over a title, and an inner project always wins over an outer one.
+export async function projectAt(dir, folder, project) {
+  if (!folder && !isManuscriptId(project)) return null;
+  const ids = (await fs.readdir(safeResolve(dir, 'manuscripts'), { withFileTypes: true }))
+    .filter(d => d.isDirectory() && isManuscriptId(d.name)).map(d => d.name).sort();
+  const found = [];
+  for (const id of ids) {
+    const said = await readJsonIfExists(binding(dir, id)).catch(() => ({}));
+    if (said && !Array.isArray(said.folders)) continue;
+    let roots = said?.folders;
+    if (!roots) {
+      const title = (await readJsonIfExists(manuscriptMetaPath(dir, id)).catch(() => null))?.title;
+      if (!title) continue;
+      const parts = folder.split('/'), at = parts.findIndex(p => p && keyOf(p) === keyOf(title));
+      roots = at >= 0 ? [parts.slice(0, at + 1).join('/')] : [];
+      if (!folder && id === project && !title.includes('/') && await fs.stat(safeResolve(dir, 'memory', 'notes', title)).then(s => s.isDirectory(), () => false)) roots = [title];
+    }
+    for (const root of roots) if (typeof root === 'string' && root) found.push({ id, root, roots, explicit: !!said, filing: said?.filing || {} });
+  }
+  const here = folder || found.find(x => x.id === project)?.root;
+  if (!here) return null;
+  const match = found.filter(x => inside(here, x.root)).sort((a, b) => b.root.length - a.root.length || b.explicit - a.explicit)[0];
+  if (!match) return null;
+  validateRelPath(match.root);
+  const separate = found.filter(x => x.root !== match.root && inside(x.root, match.root)).map(x => x.root);
+  return { ...match, separate };
+}
+
+let tail = Promise.resolve();
+export function evaluate(dir, project, input) {
+  // Serialize large reads. A worker owns its model and read handle only for this job.
+  const read = async () => {
+    await openNoteIndex(dir);
+    const rules = await exclusionsForAgents(dir), access = agentAccess(rules);
+    if (!access(project.root, { isFolder: true }).allowed || (input.source && !access(input.source).allowed)) return null;
+    const gen = getArchiveWriteGen(dir);
+    const result = await new Promise((resolve, reject) => {
+      const w = new Worker(new URL('./filing-worker.mjs', import.meta.url), { execArgv: ['--no-warnings'],
+        workerData: { ...project, ...input, file: noteIndexDbPath(dir), archiveDir: dir, rules } });
+      w.once('message', resolve).once('error', reject).once('exit', () => reject(new Error('Filing stopped.')));
+    });
+    if (gen !== getArchiveWriteGen(dir) || JSON.stringify(rules) !== JSON.stringify(await exclusionsForAgents(dir))) return null;
+    if (result.folder && input.source && !access(result.folder + '/' + input.source.split('/').at(-1)).allowed) return null;
+    return result;
+  };
+  const next = tail.then(read);
+  tail = next.catch(() => {});
+  return next;
+}
+
+export async function destination(dir, body) {
+  const { title = '', folder = '', content = '', project, template, cast } = body;
+  const p = await projectAt(dir, folder, project);
+  if (!p || (folder && folder !== p.root)) return folder;
+  if (!content && !template && !cast) return p.root;
+  const source = p.root + '/' + (title || 'Untitled').replace(/[<>:"/\\|?*#^\[\]\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim() + '.md';
+  const result = await evaluate(dir, p, { source, note: { title, content: content.slice(0, 32768), template, cast } }).catch(() => null);
+  return result?.folder || p.root;
+}
+
+export async function makeNote(dir, body) {
+  if (body.path != null || !(body.project || body.sortInto)) return createNote(dir, body);
+  const folder = await destination(dir, body);
+  return createNote(dir, { ...body, folder });
+}
+
+export async function learnFolder(dir, from, to, hints) {
+  const p = await projectAt(dir, from);
+  const folder = to.split('/').slice(0, -1).join('/');
+  if (!p || !inside(folder, p.root) || p.separate.some(f => inside(folder, f))) return;
+  const result = await evaluate(dir, p, { source: to, learnFrom: to, template: hints.template, cast: hints.cast });
+  if (!result?.learn) return;
+  await withManuscriptLock(dir, p.id, async () => {
+    const file = binding(dir, p.id), now = await readJsonIfExists(file, { folders: p.roots, showFirst: false });
+    if (!now?.folders?.includes(p.root)) return;
+    await atomicWriteJson(file, { ...now, filing: { ...now.filing, [result.learn]: folder } });
+  });
+}
