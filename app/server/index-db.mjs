@@ -15,7 +15,7 @@ import { safePath } from './notes/safe-names.mjs';
 import { discoverUnlistedChapters, fileNameKey, fileOwners, numberInName } from './manuscripts/paths.mjs';
 import { parsePlan } from './manuscripts/plans.mjs';
 import { FIRST, numberingOf } from './manuscripts/chapter-numbers.mjs';
-import { inspectOwnPlansDir, listSafePlanFiles } from './manuscripts/chapter-ties.mjs';
+import { inspectPlansDirAt, listSafePlanFiles, recoverPendingPlanRenames } from './manuscripts/chapter-ties.mjs';
 import { wordsIn } from '../ui/studio/count.js';
 import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { AGENT_DISPLAY_NAME } from './agents/cli.mjs';
@@ -4241,8 +4241,11 @@ export class ArchiveIndex extends EventEmitter {
       .filter((name) => !isSyncTempFile(name) && !detectCloudPlaceholder(name) && copyOfChapter(name, allMdNames) === null)
       .sort(naturalSort);
 
-    const plansInfo = await inspectOwnPlansDir(this.archiveDir, dirName);
+    const plansInfo = await inspectPlansDirAt(msDir);
     const plansDir = plansInfo.dir;
+    if (plansInfo.exists && plansInfo.safe) {
+      await recoverPendingPlanRenames(plansDir);
+    }
     const rawPlanFiles = plansInfo.exists && plansInfo.safe ? await listSafePlanFiles(plansDir) : [];
     const allPlanNames = rawPlanFiles.map((f) => f.name);
     const safePlanByName = new Map(rawPlanFiles.map((f) => [f.name, f.st]));

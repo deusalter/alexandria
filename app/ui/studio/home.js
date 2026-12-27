@@ -278,6 +278,7 @@ export function mountHome(host, route, ctx) {
   // Live state
   let draft = null;
   let plansByN = new Map();
+  let emptyPlanRev = null;
   let people = null;
   let peopleNotes = {};
   let belongs = { folders: [], showFirst: false, guessed: true };
@@ -345,7 +346,7 @@ export function mountHome(host, route, ctx) {
       questions: [],
       words: 0,
       file: null,
-      rev: null,
+      rev: emptyPlanRev,
     };
 
   function setStatus(text, undoAction = null) {
@@ -1389,24 +1390,35 @@ export function mountHome(host, route, ctx) {
       showLowerWrite ? h('a', { class: 'sh-write-btn sh-write-btn-sub', href: `#studio/${msId}/${nn(n)}` }, 'Write') : null
     );
 
+    const conflict = planConflictByN.get(n);
     const planArea = h('textarea', {
       class: 'sh-plan-text',
       rows: '2',
       placeholder: 'What happens in this chapter',
       'aria-label': 'Chapter plan',
     });
-    planArea.value = plan.plan || '';
+    planArea.value = conflict?.localPatch?.plan !== undefined ? conflict.localPatch.plan : (plan.plan || '');
     const autoGrow = () => {
       planArea.style.height = 'auto';
       planArea.style.height = Math.max(44, planArea.scrollHeight) + 'px';
     };
     const commitPlanText = () => {
       const next = planArea.value.trim();
+      const activeConflict = planConflictByN.get(n);
+      if (activeConflict) {
+        activeConflict.localPatch = { ...activeConflict.localPatch, plan: next };
+        return;
+      }
       if (next === (planOf(n).plan || '')) return;
       saveChapterPlan(n, { plan: next });
     };
     planArea.addEventListener('input', () => {
       autoGrow();
+      const activeConflict = planConflictByN.get(n);
+      if (activeConflict) {
+        activeConflict.localPatch = { ...activeConflict.localPatch, plan: planArea.value.trim() };
+        return;
+      }
       clearTimeout(savePlanTimer);
       pendingPlanSave = commitPlanText;
       savePlanTimer = setTimeout(() => {
@@ -2026,6 +2038,7 @@ export function mountHome(host, route, ctx) {
   async function reloadPlans() {
     const res = await ctx.api('GET', `/api/manuscripts/${encodeURIComponent(msId)}/plans`).catch(() => ({ plans: {} }));
     if (dead) return;
+    if (res?.emptyRev) emptyPlanRev = res.emptyRev;
     const active = document.activeElement;
     const editingSelected = Boolean(
       selectedN != null && leftPane.contains(active) && (active?.tagName === 'INPUT' || active?.tagName === 'TEXTAREA')
@@ -2069,6 +2082,7 @@ export function mountHome(host, route, ctx) {
     if (dead) return;
 
     draft = draftRes;
+    if (plansRes?.emptyRev) emptyPlanRev = plansRes.emptyRev;
     plansByN = new Map();
     for (const [k, p] of Object.entries(plansRes?.plans || {})) plansByN.set(Number(k), p);
     people = peopleRes;

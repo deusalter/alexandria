@@ -13,6 +13,7 @@ import {
 import { httpError } from '../http.mjs';
 import { wordsIn } from '../../ui/studio/count.js';
 import { FIRST, numberingOf } from './chapter-numbers.mjs';
+import { recoverPendingPlanRenames } from './chapter-ties.mjs';
 import {
   assertManuscriptId,
   assertPlainObject,
@@ -331,6 +332,7 @@ function planConflict(n, buf, rev, file, extra = {}) {
 
 async function findPlanFile(dir, n) {
   if (!(await ensureSafePlansDir(dir))) return null;
+  await recoverPendingPlanRenames(dir);
   const entries = await listDirSafe(dir);
   const candidates = entries
     .filter((e) => !e.isSymbolicLink() && e.isFile() && planNumberOf(e.name) === n)
@@ -400,7 +402,21 @@ async function writePlanUnlocked(
 ) {
   await ensureSafePlansDir(dir, { forWrite: true });
   const msNum = numberingOf(meta);
-  const stamped = msNum !== FIRST ? { ...nextParsed, numbering: msNum } : nextParsed;
+  let nextNumbering = '';
+  if (!cur.file) {
+    // Brand-new plan created under the current numbering is tied to it.
+    nextNumbering = msNum !== FIRST ? msNum : '';
+  } else {
+    const curNum = cur.parsed?.numbering || FIRST;
+    // Preserve untied status: editing an existing plan whose numbering disagrees with the manuscript
+    // must never silently promote it to match the current numbering.
+    if (curNum === msNum) {
+      nextNumbering = msNum !== FIRST ? msNum : '';
+    } else {
+      nextNumbering = cur.parsed?.numbering || 'untied';
+    }
+  }
+  const stamped = { ...nextParsed, numbering: nextNumbering };
   // Synchronous lastLook: verifies target (and any companion file) with zero async gap before renameSync.
   const preCommitSync = () => {
     if (lastLookExtra) lastLookExtra();
@@ -452,7 +468,8 @@ export async function listPlans(archiveDir, msId) {
   assertManuscriptId(msId);
   await requireMeta(archiveDir, msId);
   const dir = plansDir(archiveDir, msId);
-  if (!(await ensureSafePlansDir(dir))) return { plans: {} };
+  if (!(await ensureSafePlansDir(dir))) return { plans: {}, emptyRev: EMPTY_REV };
+  await recoverPendingPlanRenames(dir);
   const entries = await listDirSafe(dir);
   const out = {};
   const files = entries
@@ -469,7 +486,7 @@ export async function listPlans(archiveDir, msId) {
     const parsed = parsePlan(buf.toString('utf8'));
     out[key] = summarizePlan(n, parsed, name, hashBytes(buf));
   }
-  return { plans: out };
+  return { plans: out, emptyRev: EMPTY_REV };
 }
 
 export async function savePlan(archiveDir, msId, rawN, body) {

@@ -303,8 +303,40 @@ try {
       });
       const out2 = (resp2?.result?.content || []).map((c) => c.text || '').join('\n');
       assert.ok(!out2.includes(untiedWord), 'untied plan fails closed to MCP');
+
+      // An ordinary stage edit on an untied plan must NOT silently tie it or open it to MCP
+      const stageEdit = await api('PUT', `/api/manuscripts/${storyId}/plans/1`, { status: 'revised' });
+      assert.equal(stageEdit.status, 200);
+      await api('GET', `/api/search?q=${encodeURIComponent(untiedWord)}`);
+      const resp3 = await mcp.handleMessage({
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: { name: 'search_archive', arguments: { query: untiedWord, kind: 'manuscript', limit: 10 } },
+      });
+      const out3 = (resp3?.result?.content || []).map((c) => c.text || '').join('\n');
+      assert.ok(!out3.includes(untiedWord), 'editing stage on an untied plan keeps it closed to MCP');
+
+      // A stale-numbering plan is NOT remapped during a subsequent renumbering
+      fs.writeFileSync(path.join(vaultDir, 'Story', '00 Preface.md'), 'Another new front chapter.\n', 'utf8');
+      const r3 = await importObsidianVault(archiveDir, { vaultPath: vaultDir, folders: foldersCfg });
+      assert.deepEqual(r3.errors, []);
+      const plansAfterR3 = await api('GET', `/api/manuscripts/${storyId}/plans`);
+      assert.ok(plansAfterR3.json.plans['01']?.plan?.includes(untiedWord), 'stale plan stays unremapped at 01');
+      assert.ok(plansAfterR3.json.plans['04']?.plan?.includes(tokenWord), 'matching plan shifted again from 03 to 04');
     } finally {
       mcp.close();
+    }
+  });
+
+  await check('an unrelated non-manuscript folder under manuscripts/ does not abort indexing', async () => {
+    const scratchDir = path.join(archiveDir, 'manuscripts', 'Scratch');
+    fs.mkdirSync(scratchDir, { recursive: true });
+    try {
+      const searchRes = await api('GET', `/api/search?q=${encodeURIComponent('barge')}`);
+      assert.equal(searchRes.status, 200, 'search and indexing succeed despite unrelated folder in manuscripts/');
+    } finally {
+      fs.rmSync(scratchDir, { recursive: true, force: true });
     }
   });
 

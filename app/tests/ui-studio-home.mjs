@@ -355,7 +355,8 @@ await check('words being typed are never lost across Step back, Alt+move, folder
   equal(await p.locator('.sh-newnote-line').inputValue(), 'Draft Note Title', 'new note title preserved across lookup');
   equal(await p.locator('.sh-newnote-body').inputValue(), 'Important unsaved note words.', 'new note body preserved across lookup');
 
-  // 5. Concurrent external edit while plan textarea is focused triggers conflict notice keeping both versions (no silent overwrite)
+  // 5. Concurrent external edit while plan textarea is focused triggers conflict notice keeping both versions (no silent overwrite),
+  //    AND switching to another chapter and returning preserves local text so "Keep mine" saves it cleanly!
   await p.locator('.sh-plan-text').focus();
   await a.api('PUT', `/api/manuscripts/${t.MS}/plans/2`, {
     status: 'planned',
@@ -369,6 +370,27 @@ await check('words being typed are never lost across Step back, Alt+move, folder
   const conflictText = await p.locator('.sh-plan-conflict').textContent();
   ok(conflictText.includes('Edited in another window.'), 'other version shown in conflict banner');
   equal(await p.locator('.sh-plan-text').inputValue(), 'Edited in this window.', 'this window draft preserved intact');
+
+  // Switch away to ch 1 and return to ch 2 -> local draft must STILL be in the field, and Keep mine must save it
+  await p.click('.sh-chapter[data-n="1"]');
+  await p.click('.sh-chapter[data-n="2"]');
+  await p.waitForSelector('.sh-plan-conflict');
+  equal(await p.locator('.sh-plan-text').inputValue(), 'Edited in this window.', 'local conflicted draft survives chapter switch');
+  await p.click('.sh-plan-conflict-btn:has-text("Keep mine")');
+  await p.waitForFunction(() => !document.querySelector('.sh-plan-conflict'));
+  const keptPlans = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans;
+  equal(keptPlans['02'].plan, 'Edited in this window.', 'Keep mine saves the preserved local draft');
+
+  // 6. Concurrent first saves on a chapter with no plan file yet also detect conflict via emptyRev
+  await p.click('.sh-chapter[data-n="1"]');
+  await p.locator('.sh-plan-text').focus();
+  await a.api('PUT', `/api/manuscripts/${t.MS}/plans/1`, { status: 'planned', plan: 'First save from window B.' });
+  await p.waitForTimeout(300);
+  await p.fill('.sh-plan-text', 'First save from window A.');
+  await p.locator('.sh-plan-text').blur();
+  await p.waitForSelector('.sh-plan-conflict');
+  const firstConflict = await p.locator('.sh-plan-conflict').textContent();
+  ok(firstConflict.includes('First save from window B.'), 'concurrent first save detects window B creation');
   await p.close();
 });
 

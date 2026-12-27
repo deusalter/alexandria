@@ -5,8 +5,10 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
   atomicWriteFile,
+  atomicWriteJson,
   ensureDir,
   moveToTrash,
+  readJsonIfExists,
   renameWithRetry,
   safeResolve,
 } from '../fs-atomic.mjs';
@@ -16,6 +18,7 @@ import { formatPlan, parsePlan } from './plans.mjs';
 import { findLatestTrashedPlan } from './trash.mjs';
 
 const PLANS_DIR = 'plans';
+const RENUM_JOURNAL = '.renum-plan.json';
 const PLAN_MD_RE = /^(\d+)(?:-[^.]+)?\.md$/i;
 const comparePlanNames = (a, b) => a.localeCompare(b, undefined, { numeric: true });
 
@@ -27,11 +30,11 @@ export function planNumberFromName(fileName) {
 }
 
 /**
- * Inspect `manuscripts/<msId>/plans` using `lstat` (never following symlinks or Windows junctions).
- * Returns `{ dir, exists, safe }`. `safe` is false when a symlink/junction or non-directory sits at `plans`.
+ * Inspect `<msDir>/plans` using `lstat` (never following symlinks or Windows junctions).
+ * Safe to call for any folder under `manuscripts/` without throwing on unrelated folder names.
  */
-export async function inspectOwnPlansDir(archiveDir, msId) {
-  const dir = safeResolve(manuscriptDir(archiveDir, msId), PLANS_DIR);
+export async function inspectPlansDirAt(msDir) {
+  const dir = path.join(msDir, PLANS_DIR);
   try {
     const st = await fs.lstat(dir);
     if (st.isSymbolicLink() || !st.isDirectory()) {
@@ -47,6 +50,43 @@ export async function inspectOwnPlansDir(archiveDir, msId) {
 }
 
 /**
+ * Inspect `manuscripts/<msId>/plans` using `lstat` (validates `msId` first).
+ */
+export async function inspectOwnPlansDir(archiveDir, msId) {
+  return inspectPlansDirAt(manuscriptDir(archiveDir, msId));
+}
+
+/**
+ * Finish any interrupted plan renumbering recorded in `<plansDir>/.renum-plan.json`
+ * so no plan file can stay stranded in a `.renum-*.md.tmp` temporary file after a crash.
+ */
+export async function recoverPendingPlanRenames(plansDir) {
+  const journalPath = safeResolve(plansDir, RENUM_JOURNAL);
+  const journal = await readJsonIfExists(journalPath, null);
+  if (!journal || !Array.isArray(journal.moves)) return;
+
+  for (const m of journal.moves) {
+    if (!m || typeof m.tmpName !== 'string' || typeof m.targetName !== 'string' || typeof m.nextText !== 'string') continue;
+    const tmpFull = safeResolve(plansDir, m.tmpName);
+    const oldFull = typeof m.oldName === 'string' ? safeResolve(plansDir, m.oldName) : null;
+    const targetFull = safeResolve(plansDir, m.targetName);
+    const tmpExists = await fs.lstat(tmpFull).then((st) => !st.isSymbolicLink() && st.isFile()).catch(() => false);
+    const oldExists = oldFull
+      ? await fs.lstat(oldFull).then((st) => !st.isSymbolicLink() && st.isFile()).catch(() => false)
+      : false;
+
+    if (tmpExists || oldExists) {
+      await atomicWriteFile(targetFull, Buffer.from(m.nextText, 'utf8'));
+      if (tmpExists) await fs.rm(tmpFull, { force: true }).catch(() => {});
+      if (oldExists && m.oldName !== m.targetName) {
+        await fs.rm(oldFull, { force: true }).catch(() => {});
+      }
+    }
+  }
+  await fs.rm(journalPath, { force: true }).catch(() => {});
+}
+
+/**
  * List regular, non-symlinked `.md` files directly inside a verified `plans/` directory.
  */
 export async function listSafePlanFiles(plansDir) {
@@ -59,7 +99,7 @@ export async function listSafePlanFiles(plansDir) {
   }
   const out = [];
   for (const name of names) {
-    if (!name.toLowerCase().endsWith('.md')) continue;
+    if (name.startsWith('.') || !name.toLowerCase().endsWith('.md')) continue;
     const full = safeResolve(plansDir, name);
     try {
       const st = await fs.lstat(full);
@@ -83,9 +123,9 @@ function withNumberingFront(raw, numbering) {
 
 /**
  * Unified handler that moves, trashes, or restores chapter plans whenever chapter numbers change:
- * - Renumbering (`from !== to` + `chapters`): moves plans from each old number (`was`) to its new number (`ref`),
- *   stamping `numbering: <to>` via two-phase rename so shifts/swaps never collide; trashes any unmapped plan whose
- *   old number was claimed by a different chapter so it can never silently attach to another chapter.
+ * - Renumbering (`from !== to` + `chapters`): moves only plans whose numbering matches `from` from each old
+ *   number (`was`) to its new number (`ref`), stamping `numbering: <to>` with a crash-safe rename journal.
+ *   Stale plans from other numberings are never promoted or remapped.
  * - Removal (`removedNs`): moves real regular plan files for removed chapters to `.trash/`.
  * - Restoration (`restoredNs`): restores the latest trashed plan for each restored chapter when no live plan exists.
  */
@@ -97,6 +137,9 @@ export async function syncPlansForChapters(
   const dirInfo = await inspectOwnPlansDir(archiveDir, msId);
   if (!dirInfo.safe) return;
   const dir = dirInfo.dir;
+  if (dirInfo.exists) {
+    await recoverPendingPlanRenames(dir);
+  }
 
   // 1. Renumbering (e.g. Obsidian re-import shifting chapter numbers)
   if (from && to && from !== to && Array.isArray(chapters) && chapters.length > 0 && dirInfo.exists) {
@@ -124,8 +167,8 @@ export async function syncPlansForChapters(
         if (raw === null) continue;
         const parsed = parsePlan(raw);
         const planNum = parsed.numbering || FIRST;
-        // If this plan was already stamped with the target numbering, leave it untouched.
-        if (planNum === to) continue;
+        // Only remap plans that provably belong to the `from` numbering; stale/unknown plans stay untied.
+        if (planNum !== from) continue;
 
         if (oldToNew.has(oldN)) {
           const { newN, label } = oldToNew.get(oldN);
@@ -135,7 +178,15 @@ export async function syncPlansForChapters(
             : chapterFileName(newN, label || `Chapter ${newN}`);
           const nextText = withNumberingFront(raw, to);
           const tmpName = `.renum-${process.pid}-${crypto.randomBytes(4).toString('hex')}.md.tmp`;
-          moves.push({ oldFull: f.full, targetFull: safeResolve(dir, targetName), tmpFull: safeResolve(dir, tmpName), nextText });
+          moves.push({
+            oldName: f.name,
+            oldFull: f.full,
+            targetName,
+            targetFull: safeResolve(dir, targetName),
+            tmpName,
+            tmpFull: safeResolve(dir, tmpName),
+            nextText,
+          });
         } else if (takenNewNs.has(oldN)) {
           // Another chapter now occupies this old number; retire the orphaned plan to .trash/ so it cannot attach to the new chapter.
           toTrash.push(f.full);
@@ -146,16 +197,29 @@ export async function syncPlansForChapters(
         await moveToTrash(archiveDir, abs).catch(() => {});
       }
 
-      // Phase A: move all shifting plans to unique temp files first so swaps/shifts never collide
-      const movedTmp = [];
-      for (const m of moves) {
-        await renameWithRetry(m.oldFull, m.tmpFull);
-        movedTmp.push(m);
-      }
-      // Phase B: write updated numbering atomically to each final target and clean up temp files
-      for (const m of movedTmp) {
-        await atomicWriteFile(m.targetFull, Buffer.from(m.nextText, 'utf8'));
-        await fs.rm(m.tmpFull, { force: true }).catch(() => {});
+      if (moves.length > 0) {
+        const journalPath = safeResolve(dir, RENUM_JOURNAL);
+        // Write journal before Phase A so an interrupted renumbering recovers cleanly on next read/sync
+        await atomicWriteJson(journalPath, {
+          from,
+          to,
+          moves: moves.map((m) => ({
+            oldName: m.oldName,
+            tmpName: m.tmpName,
+            targetName: m.targetName,
+            nextText: m.nextText,
+          })),
+        });
+        // Phase A: move all shifting plans to unique temp files so swaps/shifts never collide
+        for (const m of moves) {
+          await renameWithRetry(m.oldFull, m.tmpFull);
+        }
+        // Phase B: write updated numbering atomically to each final target and clean up temp files
+        for (const m of moves) {
+          await atomicWriteFile(m.targetFull, Buffer.from(m.nextText, 'utf8'));
+          await fs.rm(m.tmpFull, { force: true }).catch(() => {});
+        }
+        await fs.rm(journalPath, { force: true }).catch(() => {});
       }
     }
   }
