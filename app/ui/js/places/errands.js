@@ -7,6 +7,7 @@
 import { A, AGENTS, agentName, api, date } from '../archive.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
+import { inSight, putBack } from '../in-sight.js';
 import { aboutWords, carried, errands, few, loadErrands, nameOf, sendOff, shelves, stretch, takenAgain, terms, whereItIs } from '../errands.js';
 import { onKey } from '../keys.js';
 import { arrow, closeMenu, openMenu } from '../menu.js';
@@ -124,7 +125,7 @@ function all(page) {
       return;
     }
     const held = document.activeElement?.closest?.('.ea-row')?.dataset.id,
-      top = page.querySelector('.ea')?.scrollTop || 0;
+      was_ = page.querySelector('.ea'), top = was_ && inSight(was_);
     const rows = [...errands.list].sort((a, b) => rank(a) - rank(b));
     page.replaceChildren(
       h(
@@ -144,7 +145,7 @@ function all(page) {
         ),
       ),
     );
-    page.querySelector('.ea').scrollTop = top;
+    putBack(page.querySelector('.ea'), top);
     if (held) page.querySelector(`[data-id="${held}"] a`)?.focus({ preventScroll: true });
   };
   leave.push(on('errands', draw));
@@ -338,8 +339,8 @@ function one(page, id, chosenId, note, place = 1) {
   }
   function draw() {
     const mine = left.querySelector('.ec.on'),
-      stood = !follows && mine?.dataset.id === chosen?.id ? mine.getBoundingClientRect().top : null,
-      top = left.scrollTop,
+      top = inSight(left),
+      stood = !follows && mine?.dataset.id === chosen?.id && (!top.top || top.seen.some(x => x[0] === chosen.id)) ? mine.getBoundingClientRect().top : null,
       held = [by, left].some(x => x.contains(document.activeElement)) && document.activeElement.textContent,
       onPlace = where.contains(document.activeElement),
       deciding = !!document.activeElement?.closest('.ec-acts');
@@ -358,7 +359,7 @@ function one(page, id, chosenId, note, place = 1) {
         rest(),
       ].filter(Boolean),
     );
-    left.scrollTop = top;
+    putBack(left, top);
     if (stood != null && busy(e)) left.scrollTop += (left.querySelector('.ec.on')?.getBoundingClientRect().top ?? stood) - stood;
     // A button that has done its work is gone: the keyboard goes on from what stands in its place.
     if (held)

@@ -146,14 +146,15 @@ export function mountDetails(page, app, w) {
   const set = async (patch, mark) => { mark(); try { await write(patch); } catch (e) { toast(e.message, 6000); draw(); } };
   const status = choice('Reading', [['unread', 'Not begun'], ['reading', 'Reading'], ['read', 'Read']], reading(w), id => set({ status: id }, () => markChoice(status, id)));
   const bound = () => (w.binding === 'cloth' ? 'cloth' : 'picture');
-  const binding = choice('Cover', [['picture', 'Picture'], ['cloth', 'Cloth']], bound(), id => set({ binding: id }, () => markChoice(binding, id)));
+  let wished = 0; // what you choose while a picture is still coming counts, and not the picture
+  const binding = choice('Cover', [['picture', 'Picture'], ['cloth', 'Cloth']], bound(), id => { wished++; return set({ binding: id }, () => markChoice(binding, id)); });
   const pictures = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', hidden: true, onchange: () => { const [file] = pictures.files; pictures.value = ''; if (file) wearPicture(file); } });
   const another = h('button', { type: 'button', class: 'word', onclick: () => pictures.click() });
   async function wearPicture(file) {
-    another.disabled = true;
+    another.disabled = true; const mine = ++wished;
     try {
       const { work } = await api('PUT', `/api/works/${encodeURIComponent(w.id)}/cover`, file, { raw: true, headers: { 'Content-Type': file.type || 'application/octet-stream' } });
-      for (const x of everyCopy()) Object.assign(x, { cover: work.cover, spineColor: work.spineColor, coverLost: false }); newCover(w); await write({ binding: 'picture' });
+      for (const x of everyCopy()) Object.assign(x, { cover: work.cover, spineColor: work.spineColor, coverLost: false }); newCover(w); if (mine === wished) await write({ binding: 'picture' });
     } catch (e) { toast(e.message, 6000); }
     another.disabled = false; if (document.activeElement === document.body) another.focus({ preventScroll: true }); draw();
   }

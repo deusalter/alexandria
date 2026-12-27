@@ -20,7 +20,7 @@ drawn.push((main) => {
   // Today stands at the top of the page, wherever its day would come, so it does not say which way the others go.
   const today = rows.find((r) => r.now)?.on, ways = new Set(dated.slice(1).map((r, i) => Math.sign(r.on - dated[i].on)).filter(Boolean)), way = ways.size ? [...ways][0] : -1; if (ways.size > 1) return;
   const quiet = rows.filter((r, i) => {
-    const to = rows[i + 1], apart = to && (to.on - r.on) * way; if (!(apart > 1)) return false;
+    const to = rows.slice(i + 1).find((x) => x.on), apart = to && (to.on - r.on) * way; if (!(apart > 1)) return false;
     const n = apart - 1 - (Math.min(r.on, to.on) < today && today < Math.max(r.on, to.on)); if (n) r.el.dataset.silence = n; return n;
   }).map((r) => r.el);
   if (quiet.length) import('./silence.js').then((m) => quiet.forEach((r) => m.silence(r)));
@@ -60,6 +60,8 @@ function note(w, W, H, pitch) {
 drawn.push((main) => { if (main.querySelector('.nts.days > .nt-side')) import('./staves.js').then((m) => kit.state.theme === 'tacet' && m.score(main), () => {}); });
 
 // A folder of notes: those that lead to one another are tied. The rows come later than the page, and may come again.
+// Under your sources, the years between them as they are counted in a part: in bars of rest.
+drawn.push((main) => { if (kit.state.route?.surface === 'sources') import('./tacet.js').then((m) => m.tacet(main.querySelector('.page.sources')), () => {}); });
 drawn.push((main) => { if (kit.state.route?.surface === 'human-memory' && /^f\//.test(kit.state.route.arg || '')) { const leaf = main.querySelector('.nt-leaf'); import('./ties.js').then((m) => leaf?.isConnected && m.ties(leaf)); } });
 
 kit.registerTheme({

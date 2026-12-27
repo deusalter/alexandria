@@ -1270,6 +1270,12 @@ export class ImportQueue extends EventEmitter {
         if (updated) finalWork = updated;
       }
 
+      // A paper that came with a list of sources before is one with its entry there.
+      if (finalWork?.id && rec.mode !== 'replace' && res?.kind !== 'highlights') {
+        const { sourceFromWork } = await import('../scholar/sources.mjs');
+        await sourceFromWork(this.archiveDir, finalWork.id, { create: false }).catch(() => {});
+      }
+
       // Update in-memory duplicate index incrementally without masking concurrent imports from other routes
       if (finalWork && finalWork.id) {
         this._recordWorkInDupIndex(finalWork, { isNewDir: rec.mode !== 'replace' });

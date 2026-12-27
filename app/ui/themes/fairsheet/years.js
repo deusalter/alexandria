@@ -1,15 +1,13 @@
 /* Fair Sheet — what you cite as a coast of years. Beside the list runs a coast from your oldest source to the newest, north
    to south, and the land comes out where many of them lie. At its own year each has a light: its ring is closed when nothing
    is missing in the entry, and open by one bearing for each thing that is. The one you chose is lit. */
+import { yearOf } from '../../js/cited.js';
 import * as kit from '../../js/theme-kit.js';
+export { yearOf };
 
 const NS = 'http://www.w3.org/2000/svg', f = (n) => +n.toFixed(1);
 const make = (tag, attrs, ...kids) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); e.append(...kids); return e; };
 
-/** The first year in what the list says of when: "1658", "370 BC", "c. 1321". One without a year has no place on the coast. */
-export function yearOf(words) { // a day may stand before it, and a century is no year
-  const y = /century|cent\.|\d{5}/i.test(words) ? null : /(?<!\d)\d{4}(?!\d)/.exec(words)?.[0] || words.match(/\d{1,4}/g)?.at(-1); return y ? (/\bB\.?C/.test(words) ? -y : +y) : null;
-}
 /** The round years between two, five or six at most. There was no year 0. */
 export function rounds(from, to) {
   const step = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000].find((s) => (to - from) / s <= 6) || 5000, out = [];

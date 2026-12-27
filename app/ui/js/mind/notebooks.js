@@ -63,7 +63,7 @@ export function shelfOf(S) {
       bulk, heightMm: 196 + Math.min(44, Math.log2(1 + notes + files) * 5),
       offered: to === 'exclude',
       latest: of.flatMap(x => x.latest || []).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 4),
-      odd: S.odd.filter(x => !['canvas', 'dataview'].includes(x.kind) && (x.kind !== 'templater' || to === 'templates') && of.some(o => o.path === (up(x.path) || ''))).map(x => ({ ...x, name: last(x.path).replace(/\.(?:md|markdown)$/i, '') })),
+      odd: S.odd.filter(x => !['canvas', 'dataview', 'tasks'].includes(x.kind) && (x.kind !== 'templater' || to === 'templates') && of.some(o => o.path === (up(x.path) || ''))).map(x => ({ ...x, name: last(x.path).replace(/\.(?:md|markdown)$/i, '') })),
       state: { new: sum('new'), changed: sum('changed'), same: sum('same'), conflict: sum('conflict') },
     });
   }
@@ -205,7 +205,7 @@ export function notebooks(page, app, S, { redraw, copy, close, open }) {
   page.append(lead, shelf, strip);
 
   // ----- the shelf -----
-  const first = books.find(b => !b.offered && !b.loose) || books[0];
+  const first = books.find(b => !b.offered && !b.loose && b.notes) || books.find(b => !b.offered && !b.loose) || books[0];
   const ctx = {
     all: books, groups, works: books, bare: true, close: true, above: 50, sort: 'where', selected: books.some(b => b.id === S.hand) ? S.hand : first.id, matches: null,
     select(id) {

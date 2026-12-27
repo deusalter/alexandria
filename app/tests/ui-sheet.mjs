@@ -142,8 +142,9 @@ try {
       ['[see [[Harb', ']', 'To [see [[Harbour]]]'],
       ['[[Harb', ' ]]', 'To [[Harbour]] ]]'],
     ]) {
-      const got = await links('To ', 0, async () => (await page.keyboard.type(' '), await choose(words, then)));
-      must(got.replace(/ +/g, ' ') === is, `${words} and ${then}: ${got}`);
+      await links('To ', 0, async () => (await page.keyboard.type(' '), await choose(words, then)));
+      // Enter may be faster than the names: then the link holds what you typed until they are there.
+      await page.waitForFunction(is => document.activeElement.value.replace(/ +/g, ' ') === is, is, { timeout: 5000 }).catch(async () => must(false, `${words} and ${then}: ${await now()}`));
     }
     must((await links('A [[Harbour]] b', 4, () => page.keyboard.type(']] c'))) === 'A [[Harbour]] c b', 'stepped over: ' + (await now()));
     must((await links('A list', 0, () => page.keyboard.type(' x]] [[Harbour is mine]]'))) === 'A list x]] [[Harbour is mine]]', 'typed: ' + (await now()));
