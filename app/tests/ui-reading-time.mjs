@@ -44,11 +44,20 @@ for (const [w, turned] of [[1150, false], [960, true], [2200, true]]) {
         if (x >= s.left && x <= s.right && y >= s.top && y <= s.bottom) { from ??= length; to = length + 1; }
         length++;
       }
-      return { actual, expected: { chapter: P.id, from, to, length }, spread: f.geo.spread };
+      // Making a mark sets a paragraph anew, keeping the same entry in the map.
+      const middle = [...P.blocks].find(([, x]) => x.el._text && [...x.el.getClientRects()].some(r =>
+        r.top > s.top && r.bottom < s.bottom && r.left >= s.left - 1 && r.right <= s.right + 1));
+      if (middle) {
+        const [key, item] = middle, old = item.el;
+        f.replaceBlock(P, key);
+        if (item.el === old) throw new Error('Expected a new paragraph');
+      }
+      return { actual, after: middle && inSight(f, s), expected: { chapter: P.id, from, to, length }, spread: f.geo.spread };
     }, turned);
     equal(result.spread, w === 2200, 'facing pages');
     ok(result.expected.from > 0 && result.expected.to < result.expected.length, JSON.stringify(result));
     equal(result.actual, result.expected, 'word range');
+    if (result.after !== undefined || !turned) equal(result.after, result.expected, 'word range after marking');
   });
 }
 await check('one choice stops the clock across windows', async () => {
