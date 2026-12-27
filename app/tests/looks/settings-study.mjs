@@ -52,8 +52,8 @@ export default async function ({ page, shot, theme }) {
         const [light, read, write, names, opens] = host.querySelectorAll('.set-line');
         const sample = host.querySelector('.look[aria-checked=true] .look-in'), flourish = h('i');
         sample.firstChild.after(flourish); handLine(flourish,'look');
-        for (const [row,key] of [[read,'text'],[write,'you'],[names,'display']]) {
-          const face = getComputedStyle(host).getPropertyValue('--f-' + key).split(',')[0].trim().replaceAll('"','');
+        for (const [row,key] of [[read,'text'],[write,'you'],[names,'label']]) {
+          const face = getComputedStyle(host).getPropertyValue('--f-' + key).split(',').map(x=>x.trim().replaceAll('"','')).find(x=>!x.startsWith('the ') && !x.endsWith(' signs'));
           const btn = row.querySelector('button'); btn.style.setProperty('--cut','var(--f-'+key+')'); btn.textContent = face;
         }
         const mode = line('Read',choice('Read',[['turn','Pages'],['scroll','Scroll']],'scroll',()=>{}));
