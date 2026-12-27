@@ -12,13 +12,15 @@ const unnumbered = (name) => name.replace(/^\d+(?:\.\d+)*[\s._-]+/, '').trim();
 
 /** What is beside a book, and not in it. */
 const ABOUT = /^(?:(?:story|book|novel|plot|world|character|chapter|scene|series) ?)?(?:characters?|people|cast|persons|world(?:[\s-]?building)?|places|locations?|settings?|lore|magic|maps?|research|references|sources|notes?|ideas?|brainstorm(?:ing)?|outlines?|synopsis|summary|summaries|plot|timeline|chronology|structure|beats?|beat sheet|themes?|moodboard|images|pictures|attachments|assets|media|templates?|snippets|fragments|scraps|feedback|beta ?readers?|submissions?|query(?: letters?)?|marketing|to ?do|tasks|index|readme|overview|style ?sheet|glossary|bible|log|journal|figuren|personen|orte|recherche|notizen|personnages|lieux|personajes|lugares|investigaci[oó]n|personaggi|luoghi)$/i;
-const OLDER = /^(?:old|older|archived?|previous|former|backups?|cuts?|deleted|discarded|unused|alte|vieux|viejos)(?:[\s_-]+(?:drafts?|versions?|chapters?|scenes?|stuff|material|files|texts?|novel|fassung(?:en)?|entwürfe|kapitel|szenen))?$/iu;
+const OLDER = /^(?:old|older|archived?|superseded|replaced|obsolete|deprecated|previous|former|backups?|cuts?|deleted|discarded|unused|alte|vieux|viejos)(?:$|[\s._-])/iu;
+const REVIEW_OR_ADMIN = /^(?:(?:essay|chapter|book|novel|draft|peer|agent|editorial|line|copy|dev(?:elopmental)?|writing|story)[\s._-]+)?(?:reviews?|feedback|critiques?|audits?|reports?|evaluations?|assessments?|rounds?|beta[\s._-]?readers?|applications?|admissions?|coursework|classes?|lectures?|seminars?|homework|assignments?|exams?|syllab(?:us|i)|meetings?|admin|finance|personal|health)(?:[\s._-]*\d+)?$/i;
 const DRAFT = /^(?:\d+[\s._-]+)?(?:(?:first|second|third|fourth|\d(?:st|nd|rd|th)|final|rough|new|latest)[\s_-]+(?:drafts?|version)|(?:draft|version|v)[\s._-]*\d+)$/i;
-/** A folder in a book that holds none of its chapters: people, places, old drafts. */
-export const isAside = (name) => ABOUT.test(unnumbered(name)) || OLDER.test(unnumbered(name));
+/** A folder in a book that holds none of its chapters: people, places, old drafts, review rounds. */
+export const isAside = (name) => ABOUT.test(unnumbered(name)) || OLDER.test(unnumbered(name)) || REVIEW_OR_ADMIN.test(unnumbered(name));
 
 /** What a book begins or ends with, or has between its parts. */
-const OF_THE_BOOK = /^(?:prologue?|prolog|preface|vorwort|foreword|avant-propos|introduction|einleitung|epigraphs?|dedication|widmung|title page|front ?matter|back ?matter|interludes?|intermezzo|intermission|epilogue?|epilog|afterword|nachwort|coda|postscript|appendix|appendices|acknowledge?ments|author.s note|about the author)(?![\p{L}])/iu;
+export const OF_THE_BOOK = /^(?:prologue?|prolog|preface|vorwort|foreword|avant-propos|introduction|einleitung|epigraphs?|dedication|widmung|title page|front ?matter|back ?matter|interludes?|intermezzo|intermission|epilogue?|epilog|afterword|nachwort|coda|postscript|appendix|appendices|acknowledge?ments|author.s note|about the author)(?![\p{L}])/iu;
+export const isExplicitChapterName = (stem) => OF_THE_BOOK.test(unnumbered(stem)) || CHAPTER.test(stem);
 const isNamedChapter = (stem) => OF_THE_BOOK.test(unnumbered(stem)) || CHAPTER.test(stem) || PART.test(stem) || /^scene[\s._-]*\d/i.test(stem) || COUNTED.test(stem);
 
 const leaf = (folder) => posix.basename(folder);

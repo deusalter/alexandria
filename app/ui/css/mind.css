@@ -634,6 +634,13 @@ a.fp-row:hover b { text-decoration: underline; text-underline-offset: 3px; text-
 .mind.mv { padding: 0 var(--edge); display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr) calc(300 * var(--u)); gap: 0 var(--s-6); }
 .mv > .mind-empty { grid-area: 1 / 1 / -1 / -1; }
 .mv-acts { display: flex; align-items: center; gap: var(--s-3); }
+.mv-found { width: var(--dialog-w); max-width: 100%; display: flex; flex-direction: column; border-top: 1px solid var(--rule); margin-bottom: var(--s-2); }
+.mv-found[hidden] { display: none; }
+.mv-found-row { width: 100%; min-height: var(--row-h); padding: var(--s-2) var(--s-3); display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-4); text-align: left; border-bottom: 1px solid var(--rule); transition: background var(--m-1) var(--ease, ease); }
+.mv-found-row:hover:not(:disabled) { background: var(--wash-1); }
+.mv-found-row:active:not(:disabled) { background: var(--wash-2); }
+.mv-found-name { font: var(--t-4)/var(--l-4) var(--f-display); color: var(--ground-ink); flex-shrink: 0; }
+.mv-found-path { font: var(--t-1)/var(--l-1) var(--f-mono); color: var(--ground-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .mv-where { width: var(--dialog-w); max-width: 100%; border: 0; border-bottom: 1px solid var(--rule); background: none; color: inherit; font: var(--t-4)/1 var(--f-label); height: var(--action-h); text-align: center; }
 .mind .mv-where:is(:focus, :focus-visible) { outline: none !important; border-color: var(--focus, var(--accent)); box-shadow: 0 1px 0 var(--focus, var(--accent)) !important; }
 .mv-where::placeholder { color: var(--ground-soft); opacity: 1; }

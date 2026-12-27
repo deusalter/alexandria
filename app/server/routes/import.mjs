@@ -25,6 +25,7 @@ import {
   readCalibreColours,
   findCalibreLibraryPath,
 } from '../import/calibre.mjs';
+import { findAllSources } from '../find-sources.mjs';
 
 const ASSET_MIME = {
   '.png': 'image/png',
@@ -247,6 +248,14 @@ export const routes = [
     paramLabels: { id: 'waiting highlight id' },
     async handler(_req, res, { archiveDir, params, sendJson }) {
       const result = await restoreWaitingHighlight(archiveDir, params.id);
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/import/found',
+    async handler(_req, res, { archiveDir, sendJson }) {
+      const result = await findAllSources(archiveDir);
       sendJson(res, 200, result);
     },
   },

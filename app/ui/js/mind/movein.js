@@ -58,6 +58,7 @@ export function backOut() {
 // ---------- where it is ----------
 const chooser = window.alexandriaDesktop?.chooseFolder; // the desktop app can show you your folders
 function where(page) {
+  const at = S;
   const box = h('input', {
     class: 'mv-where',
     value: S.path,
@@ -67,10 +68,34 @@ function where(page) {
     spellcheck: 'false',
     autocomplete: 'off',
   });
+  const foundHost = h('div', { class: 'mv-found', hidden: true });
+  const renderFound = vaults => {
+    if (!vaults.length || !foundHost.isConnected) return;
+    foundHost.hidden = false;
+    foundHost.replaceChildren(
+      ...vaults.map(v =>
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'mv-found-row',
+            disabled: !!S.busy,
+            onclick: () => {
+              box.value = v.path;
+              look(box);
+            },
+          },
+          h('span', { class: 'mv-found-name' }, v.name),
+          h('span', { class: 'mv-found-path' }, v.path),
+        ),
+      ),
+    );
+  };
   const form = h(
     'form',
     { class: 'mind-empty' },
     h('h1', null, 'Move in from Obsidian'),
+    foundHost,
     box,
     S.error ? h('p', { class: 'mv-error', role: 'alert' }, S.error) : null,
     S.busy
@@ -89,6 +114,18 @@ function where(page) {
   box.addEventListener('keydown', e => e.key === 'Escape' && (e.stopPropagation(), backOut()));
   page.append(form);
   box.disabled = !!S.busy;
+  if (Array.isArray(at.found)) renderFound(at.found);
+  else if (!at.busy) {
+    api('GET', '/api/import/found')
+      .then(got => {
+        const vaults = Array.isArray(got?.obsidian) ? got.obsidian : [];
+        at.found = vaults;
+        if (S === at) renderFound(vaults);
+      })
+      .catch(() => {
+        at.found = [];
+      });
+  }
   box.focus();
 }
 async function look(box) {

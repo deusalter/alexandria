@@ -11,8 +11,8 @@ import {
   wordCount,
 } from '../fs-atomic.mjs';
 import { FIRST, numberingOf } from '../manuscripts/chapter-numbers.mjs';
-import { ONLY_CHAPTERS } from './chapter-names.mjs';
-import { besideChapters, booksInParts, holdsBooks, isAside } from './novel-folders.mjs';
+import { ONLY_CHAPTERS, ONLY_STRUCTURE } from './chapter-names.mjs';
+import { besideChapters, booksInParts, holdsBooks, isAside, isExplicitChapterName } from './novel-folders.mjs';
 import { byFolder, longformOf, notListed } from './longform.mjs';
 import { parseMarkdown } from './markdown.mjs';
 import { placeAmongNotes } from './safe-names.mjs';
@@ -55,7 +55,11 @@ const SOURCE_BINARY_EXTS = new Set(['.pdf', '.epub', '.docx', '.doc']);
 const VALID_ACTIONS = new Set(['notes', 'daybook', 'manuscript', 'sources', 'templates', 'exclude']);
 
 const DAYBOOK_FOLDER_RE = /^(?:daily|daybook|journal|journals|diary|diaries|log|logs|daily[-_\s]?notes)$/i;
-const MANUSCRIPT_FOLDER_RE = /^(?:manuscripts?|novels?|drafts?|chapters?|fiction|essays?|thesis|dissertation|book)$/i;
+const MANUSCRIPT_FOLDER_RE = /^(?:manuscripts?|novels?|drafts?|chapters?|fiction|thesis|dissertation|book)$/i;
+const WORK_PARENT_RE = /^(?:my\s+)?(?:novels|manuscripts|fiction|books|works|writing|writings|stories)$/i;
+const REPORT_WORD_RE = /\b(?:audit|report|review|analysis|critique|summary|check|brief|memo|spec|meeting|session|eval(?:uation)?|feedback|assessment|pacing|continuity|outline|plan|notes?|draft|round|pass|log)\b/i;
+const VERSION_MARKER_RE = /(?:^|[\s._(-])(?:v\d+|ver(?:sion)?[\s._-]*\d+|draft[\s._-]*\d+|rev(?:ision)?[\s._-]*\d+|copy[\s._-]*\d*|final[\s._-]*\d*|edited|backup|old|alt)(?:$|[\s._)-])/i;
+const PLAIN_CHAPTER_STEM_RE = /^(?:(?:ch(?:apter)?|part|scene|act|canto|letter)[\s._-]*)?(?:\d{1,3}|[ivxl]+)$/i;
 const SOURCES_FOLDER_RE = /^(?:sources?|references?|bibliography|bib|books?|library|readings?|papers?|articles?|clippings?|pdfs?)$/i;
 
 /** Folders of what you read: a "Novels" or "Essays" in one holds notes about other people's books, not drafts of yours. */
@@ -789,7 +793,7 @@ const ONLY_A_VAULT = /^(?:my |the )?(?:obsidian(?:[\s._-]*vault)?|vault|notes|no
 export function manuscriptTitles(folders, vaultName = '') {
   const leaf = (folder) => folder.split('/').at(-1), low = (name) => name?.toLowerCase();
   const called = folders.map((folder) => {
-    const own = folder.split('/').findLast((name) => name && !ONLY_CHAPTERS.test(name.trim()));
+    const own = folder.split('/').findLast((name) => name && !ONLY_STRUCTURE.test(name.trim()));
     return own || (vaultName && !ONLY_A_VAULT.test(vaultName.trim()) ? vaultName : leaf(folder) || vaultName);
   });
   // Of the folders of twins only the names in which they differ, and no more of these than it takes.
@@ -895,12 +899,41 @@ function chaptersOf(folder, files, order = null) {
   return ordered.map((c, i) => ({ n: i + 1, path: c.relPath, name: c.name, title: c.title, order: c.order }));
 }
 
+function isDatedReport(stem, day) {
+  if (!day || onlyDate(stem, day)) return false;
+  if (/^\d{4}-\d{2}-\d{2}[-_]\p{L}/u.test(stem)) return true;
+  return REPORT_WORD_RE.test(stem);
+}
+
+function versionStemKey(stem) {
+  return stem
+    .toLowerCase()
+    .replace(/\b\d{4}[-_.]\d{2}[-_.]\d{2}\b/g, ' ')
+    .replace(/(?:^|[\s._(-])(?:v\d+|ver(?:sion)?[\s._-]*\d+|draft[\s._-]*\d+|rev(?:ision)?[\s._-]*\d+|copy[\s._-]*\d*|final[\s._-]*\d*|edited|backup|old|alt)(?:$|[\s._)-])/gi, ' ')
+    .replace(/\b\d+\b/g, ' ')
+    .replace(/[^a-z0-9\p{L}]+/gu, ' ')
+    .trim();
+}
+
+/** True when a folder looks like many versions of one text (e.g. 80 application essay drafts) rather than sequential chapters. */
+function looksLikeVersionPile(noteFiles) {
+  if (noteFiles.length < 6) return false;
+  const nonPlain = noteFiles.filter((f) => !PLAIN_CHAPTER_STEM_RE.test(f.stem.trim()));
+  if (nonPlain.length < 6) return false;
+  const withVersion = nonPlain.filter((f) => VERSION_MARKER_RE.test(f.stem)).length;
+  if (withVersion / nonPlain.length >= 0.35) return true;
+  const keys = new Set(nonPlain.map((f) => versionStemKey(f.stem)).filter(Boolean));
+  if (nonPlain.length >= 8 && keys.size / nonPlain.length < 0.4) return true;
+  return false;
+}
+
 /** keepsDays: Obsidian itself keeps the days of this vault in another folder than this one. */
 function suggestFolderAction(folderPath, directFiles, subtreeFiles, keepsDays = false) {
   if (!folderPath) return { suggest: 'notes', chapters: null };
 
   const leafName = path.posix.basename(folderPath);
-  const sample = directFiles.length > 0 ? directFiles : subtreeFiles;
+  const segments = folderPath.split('/');
+  const sample = subtreeFiles.length > 0 ? subtreeFiles : directFiles;
   if (sample.length === 0) {
     if (SOURCES_FOLDER_RE.test(leafName)) return { suggest: 'sources', chapters: null };
     if (DAYBOOK_FOLDER_RE.test(leafName)) return { suggest: 'daybook', chapters: null };
@@ -915,15 +948,19 @@ function suggestFolderAction(folderPath, directFiles, subtreeFiles, keepsDays = 
     return { suggest: 'sources', chapters: null };
   }
 
-  // 2. Daybook: names that are a day, however it is written (>= 60%) OR explicit journal/daily folder name with dated notes
+  // 2. Daybook: evaluated over the folder as a whole (subtree), excluding dated reports like 2026-11-12-pacing-audit
   if (noteFiles.length > 0) {
+    const isDayFolder = DAYBOOK_FOLDER_RE.test(leafName);
     let datedFilenameCount = 0;
+    let dayNoteCount = 0;
     let explicitDateCount = 0;
     for (const f of noteFiles) {
       const m = DATED_FILENAME_RE.exec(f.stem);
-      if (f.day || (m && isValidIsoDate(m[1]))) {
+      const day = f.day || (m && isValidIsoDate(m[1]) ? m[1] : null);
+      if (day) {
         datedFilenameCount += 1;
         explicitDateCount += 1;
+        if (isDayFolder || !isDatedReport(f.stem, day)) dayNoteCount += 1;
       } else if (f.fmDate) {
         explicitDateCount += 1;
       }
@@ -932,26 +969,41 @@ function suggestFolderAction(folderPath, directFiles, subtreeFiles, keepsDays = 
     const datedChapters = MANUSCRIPT_FOLDER_RE.test(leafName) && noteFiles.filter((f) => /^\d{4}-\d{2}-\d{2}[\s._-]+.*\p{L}/u.test(f.stem)).length * 2 > noteFiles.length;
     // "2026-03-02 Budget with Ana" beside a folder of daily notes is a note on a meeting.
     const called = noteFiles.filter((f) => { const day = f.day || DATED_FILENAME_RE.exec(f.stem)?.[1]; return day && /\p{L}/u.test(f.stem) && !onlyDate(f.stem, day); }).length;
-    if (keepsDays && !datedChapters && !DAYBOOK_FOLDER_RE.test(leafName) && datedFilenameCount && called / noteFiles.length >= 0.6) return { suggest: 'notes', chapters: null };
+    if (keepsDays && !datedChapters && !isDayFolder && datedFilenameCount && called / noteFiles.length >= 0.6) return { suggest: 'notes', chapters: null };
     if (
-      (datedFilenameCount / noteFiles.length >= 0.6 && !datedChapters) ||
-      (DAYBOOK_FOLDER_RE.test(leafName) && explicitDateCount >= 1)
+      (dayNoteCount / noteFiles.length >= 0.6 && !datedChapters) ||
+      (isDayFolder && (noteFiles.length < 3 ? explicitDateCount >= 1 : explicitDateCount / noteFiles.length >= 0.5))
     ) {
       return { suggest: 'daybook', chapters: null };
     }
   }
 
-  // 3. Manuscript: 3+ numbered chapter .md/.txt files OR manuscript folder name with ordered chapters
+  // 3. Manuscript: only explicit work folders holding chapters (never version piles, reviews, research, or archived plans)
   if (noteFiles.length > 0) {
-    const numbered = noteFiles.filter((f) => f.chapterOrder !== null);
-    const inReading = folderPath.split('/').slice(0, -1).some((part) => READING_FOLDER_RE.test(unnumbered(part)));
-    const isMsName = MANUSCRIPT_FOLDER_RE.test(leafName) && !inReading;
-    if (
-      (numbered.length >= 3 && numbered.length / noteFiles.length >= 0.5) ||
-      (isMsName && numbered.length >= 1) ||
-      (isMsName && noteFiles.length >= 2)
-    ) {
-      return { suggest: 'manuscript', chapters: chaptersOf(folderPath, noteFiles) };
+    const blocked = segments.some((part) => READING_FOLDER_RE.test(unnumbered(part)) || isAside(part) || DAYBOOK_FOLDER_RE.test(part));
+    if (!blocked) {
+      const prefix = `${folderPath}/`;
+      const ownNotes = noteFiles.filter((f) => {
+        if (f.folder === folderPath) return true;
+        const relSub = f.folder.startsWith(prefix) ? f.folder.slice(prefix.length) : '';
+        return !relSub.split('/').some((seg) => seg && isAside(seg));
+      });
+      if (ownNotes.length > 0 && !looksLikeVersionPile(ownNotes)) {
+        const numbered = ownNotes.filter((f) => f.chapterOrder !== null);
+        const explicitNamed = ownNotes.filter((f) => isExplicitChapterName(f.stem));
+        const parentName = segments.length > 1 ? segments.at(-2) : '';
+        const underWorks = Boolean(parentName && WORK_PARENT_RE.test(unnumbered(parentName)));
+        const isMsName = MANUSCRIPT_FOLDER_RE.test(unnumbered(leafName)) || ONLY_STRUCTURE.test(leafName.trim()) || underWorks;
+        const isGenericDrafts = /^drafts$/i.test(unnumbered(leafName));
+        const chapterRatio = numbered.length / ownNotes.length;
+        const hasChapters =
+          (isMsName && numbered.length >= 1 && (chapterRatio >= 0.4 || ownNotes.length <= 25)) ||
+          (isMsName && !isGenericDrafts && ownNotes.length >= 2 && ownNotes.length <= 25) ||
+          (!isMsName && numbered.length >= 3 && chapterRatio >= 0.5 && explicitNamed.length >= 1);
+        if (hasChapters) {
+          return { suggest: 'manuscript', chapters: chaptersOf(folderPath, ownNotes) };
+        }
+      }
     }
   }
 
