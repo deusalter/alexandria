@@ -665,7 +665,7 @@ function buildOpenRoute(hit) {
     case 'manuscript':
       if (hit.block === 'plan') {
         const parts = String(hit.textId || hit.id || '').split('/');
-        const n = Number(parts[1]) || 1;
+        const n = Number(String(parts[1] || '').split('@')[0]) || 1;
         return `#studio/${hit.workId || parts[0]}/home?ch=${n}`;
       }
       return `#studio/${hit.textId || hit.id}`;

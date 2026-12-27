@@ -291,6 +291,9 @@ export function mountHome(host, route, ctx) {
   const openFolders = new Set();
   let expandedNotePath = null;
   const noteBodyCache = new Map();
+  let newNoteDraft = { title: '', body: '', expanded: false };
+  const planConflictByN = new Map();
+  let peopleRefreshInFlight = false;
   let foldedParts = new Set();
   let foldInitialized = false;
   let undoStack = [];
@@ -910,7 +913,7 @@ export function mountHome(host, route, ctx) {
               }
             },
             ondragleave: () => col.classList.remove('is-drop', 'is-drop-scene'),
-            ondrop: (e) => {
+            ondrop: async (e) => {
               e.preventDefault();
               col.classList.remove('is-drop', 'is-drop-scene');
               if (dragChapterN != null && dragChapterN !== n) {
@@ -920,7 +923,9 @@ export function mountHome(host, route, ctx) {
               } else if (dragScene != null && dragScene.fromN !== n) {
                 const sc = dragScene;
                 dragScene = null;
-                moveSceneAcross(sc.fromN, sc.index, n);
+                if (!sc.saveDirty || (await sc.saveDirty())) {
+                  await moveSceneAcross(sc.fromN, sc.index, n);
+                }
               }
             },
           },
@@ -991,6 +996,10 @@ export function mountHome(host, route, ctx) {
     renderHeader();
     renderPanorama();
     renderDesk();
+
+    if (!people || people.fresh === false) {
+      refreshPeopleNow();
+    }
     if (focusSheet) {
       stripEl.querySelector(`.sh-chapter[data-n="${selectedN}"]`)?.focus({ preventScroll: true });
     }
@@ -1024,6 +1033,43 @@ export function mountHome(host, route, ctx) {
     }
   }
 
+  /** Merge a saved previous order with the live chapter list so Step back never deletes a newly added chapter. */
+  function reconcileOrderForUndo(prevOrder) {
+    const liveChs = chapters();
+    const liveParts = parts();
+    const liveByN = new Map(liveChs.map((c) => [Number(c.n), c]));
+    const livePartByN = new Map(liveParts.map((p) => [Number(p.n), p]));
+    const restoredChs = [];
+    const seen = new Set();
+    let curPart = null;
+
+    for (const item of prevOrder || []) {
+      if (item && item.part !== undefined && item.n === undefined) {
+        curPart = Number(item.part);
+      } else if (item && item.n !== undefined) {
+        const n = Number(item.n);
+        const live = liveByN.get(n);
+        if (!live || seen.has(n)) continue;
+        seen.add(n);
+        restoredChs.push({
+          ...live,
+          title: item.title !== undefined ? item.title : live.title,
+          part: curPart,
+        });
+      }
+    }
+    // Keep any chapter added after prevOrder was recorded — Step back must never delete new chapters.
+    for (const live of liveChs) {
+      const n = Number(live.n);
+      if (!seen.has(n)) {
+        seen.add(n);
+        restoredChs.push({ ...live });
+      }
+    }
+    const mergedParts = liveParts.map((p) => ({ ...livePartByN.get(Number(p.n)) }));
+    return buildOrderPayload(mergedParts, restoredChs);
+  }
+
   async function saveOrder(nextOrder, prevOrder, label, focusN = selectedN) {
     const baseRevs = Object.fromEntries(Object.entries(draft.texts || {}).map(([k, v]) => [k, v.rev]));
     try {
@@ -1040,7 +1086,7 @@ export function mountHome(host, route, ctx) {
       }
       ctx.kept?.(draft.manuscript);
       if (prevOrder) {
-        pushUndo({ label, undo: () => saveOrder(prevOrder, null, '', focusN) });
+        pushUndo({ label, undo: () => saveOrder(reconcileOrderForUndo(prevOrder), null, '', focusN) });
       }
       renderHeader();
       renderPanorama();
@@ -1128,33 +1174,109 @@ export function mountHome(host, route, ctx) {
     }
   }
 
-  async function saveChapterPlan(n, patch, { undoLabel = null, prevSnapshot = null } = {}) {
-    const cur = planOf(n);
-    const payload = { ...patch, ...(cur.rev ? { expectedRev: cur.rev } : {}) };
+  async function saveChapterPlan(n, patch, { undoLabel = null, prevSnapshot = null, undoFn = null, expectedRevOverride = null } = {}) {
+    const numN = Number(n);
+    const cur = planOf(numN);
+    const useRev = expectedRevOverride !== null ? expectedRevOverride : cur.rev;
+    const payload = { ...patch, ...(useRev ? { expectedRev: useRev } : {}) };
     try {
-      const res = await ctx.api('PUT', `/api/manuscripts/${encodeURIComponent(msId)}/plans/${n}`, payload);
-      if (res.plan?.file) plansByN.set(Number(n), res.plan);
-      else plansByN.delete(Number(n));
-      if (undoLabel && prevSnapshot) {
-        pushUndo({ label: undoLabel, undo: () => saveChapterPlan(n, prevSnapshot) });
+      const res = await ctx.api('PUT', `/api/manuscripts/${encodeURIComponent(msId)}/plans/${numN}`, payload);
+      planConflictByN.delete(numN);
+      if (res.plan?.file) plansByN.set(numN, res.plan);
+      else plansByN.delete(numN);
+      if (undoLabel && undoFn) {
+        pushUndo({ label: undoLabel, undo: undoFn });
+      } else if (undoLabel && prevSnapshot) {
+        pushUndo({ label: undoLabel, undo: () => saveChapterPlan(numN, prevSnapshot) });
       }
       renderPanorama();
-      if (Number(n) === Number(selectedN) && !leftPane.contains(document.activeElement)) {
+      if (numN === Number(selectedN) && !leftPane.contains(document.activeElement)) {
         renderDesk();
       }
       return res.plan;
     } catch (err) {
       if (err.status === 409 && err.data?.plan) {
-        if (err.data.plan.file) plansByN.set(Number(n), err.data.plan);
-        else plansByN.delete(Number(n));
-        renderPanorama();
-        renderDesk();
-        setStatus('This plan changed elsewhere. Refreshed.');
+        // Keep both versions intact: never overwrite the user's displayed draft on conflict.
+        planConflictByN.set(numN, { serverPlan: err.data.plan, localPatch: patch });
+        if (numN === Number(selectedN)) {
+          showPlanConflictBanner(numN);
+        }
+        setStatus('This plan changed elsewhere. Both versions are kept here.');
       } else {
         setStatus(err.message || 'Could not save plan.');
       }
       return null;
     }
+  }
+
+  /** Re-insert a removed list item into the live list so later edits are never overwritten by Step back. */
+  async function restoreRemovedListItem(n, fieldKey, removedText, removedIdx) {
+    const cur = [...(planOf(n)[fieldKey] || [])];
+    const at = Math.max(0, Math.min(Number(removedIdx) || 0, cur.length));
+    cur.splice(at, 0, removedText);
+    const saved = await saveChapterPlan(n, { [fieldKey]: cur });
+    if (saved) renderDesk();
+  }
+
+  function showPlanConflictBanner(n) {
+    const conflict = planConflictByN.get(Number(n));
+    const existing = leftPane.querySelector('.sh-plan-conflict');
+    if (!conflict) {
+      existing?.remove();
+      return;
+    }
+    const sp = conflict.serverPlan;
+    const otherSummary = [sp.plan, ...(sp.scenes || []), ...(sp.lines || []), ...(sp.questions || [])]
+      .filter(Boolean)
+      .join(' · ');
+    const banner = h(
+      'div',
+      { class: 'sh-plan-conflict', role: 'alert' },
+      h('p', { class: 'sh-plan-conflict-msg' }, 'This plan changed elsewhere. Your text is still here.'),
+      otherSummary ? h('p', { class: 'sh-plan-conflict-other' }, `Other version: ${otherSummary}`) : null,
+      h(
+        'div',
+        { class: 'sh-plan-conflict-acts' },
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'sh-plan-conflict-btn',
+            onclick: async () => {
+              const c = planConflictByN.get(Number(n));
+              if (!c) return;
+              const liveText = leftPane.querySelector('.sh-plan-text')?.value?.trim();
+              const nextPatch = c.localPatch.plan !== undefined && liveText !== undefined
+                ? { ...c.localPatch, plan: liveText }
+                : c.localPatch;
+              const saved = await saveChapterPlan(n, nextPatch, { expectedRevOverride: c.serverPlan.rev || '' });
+              if (saved) renderDesk();
+            },
+          },
+          'Keep mine'
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'sh-plan-conflict-btn',
+            onclick: () => {
+              const c = planConflictByN.get(Number(n));
+              if (!c) return;
+              planConflictByN.delete(Number(n));
+              if (c.serverPlan?.file) plansByN.set(Number(n), c.serverPlan);
+              else plansByN.delete(Number(n));
+              renderPanorama();
+              renderDesk();
+              setStatus('Loaded the other version.');
+            },
+          },
+          'Use other version'
+        )
+      )
+    );
+    if (existing) existing.replaceWith(banner);
+    else leftPane.prepend(banner);
   }
 
   function flushPendingPlanSave() {
@@ -1297,6 +1419,17 @@ export function mountHome(host, route, ctx) {
 
     const scenes = plan.scenes || [];
     const sceneRows = scenes.map((scText, si) => {
+      const saveSceneEditIfDirty = async () => {
+        const v = input.value.trim();
+        const curScenes = [...(planOf(n).scenes || [])];
+        if (si >= curScenes.length) return true;
+        if (!v) return true;
+        if (v === curScenes[si]) return true;
+        curScenes[si] = v;
+        const saved = await saveChapterPlan(n, { scenes: curScenes });
+        return Boolean(saved);
+      };
+
       const input = h('input', {
         type: 'text',
         class: 'sh-scene-input',
@@ -1306,9 +1439,12 @@ export function mountHome(host, route, ctx) {
           const v = input.value.trim();
           const curScenes = [...(planOf(n).scenes || [])];
           if (!v) {
-            const prev = { scenes: [...curScenes] };
+            const removed = curScenes[si];
             curScenes.splice(si, 1);
-            await saveChapterPlan(n, { scenes: curScenes }, { undoLabel: 'Removed scene.', prevSnapshot: prev });
+            await saveChapterPlan(n, { scenes: curScenes }, {
+              undoLabel: 'Removed scene.',
+              undoFn: () => restoreRemovedListItem(n, 'scenes', removed, si),
+            });
             renderDesk();
             return;
           }
@@ -1316,15 +1452,19 @@ export function mountHome(host, route, ctx) {
           curScenes[si] = v;
           await saveChapterPlan(n, { scenes: curScenes });
         },
-        onkeydown: (e) => {
+        onkeydown: async (e) => {
           if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
             e.preventDefault();
             const to = si + (e.key === 'ArrowUp' ? -1 : 1);
-            if (to >= 0 && to < scenes.length) moveSceneAcross(n, si, n, to);
+            if (to >= 0 && to < scenes.length) {
+              if (await saveSceneEditIfDirty()) await moveSceneAcross(n, si, n, to);
+            }
           } else if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
             e.preventDefault();
             const targetCh = chs[idx + (e.key === 'ArrowLeft' ? -1 : 1)];
-            if (targetCh) moveSceneAcross(n, si, Number(targetCh.n));
+            if (targetCh) {
+              if (await saveSceneEditIfDirty()) await moveSceneAcross(n, si, Number(targetCh.n));
+            }
           } else if (e.key === 'Enter') {
             e.preventDefault();
             input.blur();
@@ -1339,7 +1479,7 @@ export function mountHome(host, route, ctx) {
           draggable: 'true',
           'data-scene-index': String(si),
           ondragstart: (e) => {
-            dragScene = { fromN: n, index: si };
+            dragScene = { fromN: n, index: si, saveDirty: saveSceneEditIfDirty };
             dragChapterN = null;
             row.classList.add('is-dragging');
             e.dataTransfer?.setData('text/plain', `scene:${n}:${si}`);
@@ -1357,13 +1497,15 @@ export function mountHome(host, route, ctx) {
             row.classList.add('is-drop');
           },
           ondragleave: () => row.classList.remove('is-drop'),
-          ondrop: (e) => {
+          ondrop: async (e) => {
             e.preventDefault();
             row.classList.remove('is-drop');
             if (dragScene && dragScene.fromN === n && dragScene.index !== si) {
-              const fromIdx = dragScene.index;
+              const sc = dragScene;
               dragScene = null;
-              moveSceneAcross(n, fromIdx, n, si);
+              if (!sc.saveDirty || (await sc.saveDirty())) {
+                await moveSceneAcross(n, sc.index, n, si);
+              }
             }
           },
         },
@@ -1377,9 +1519,12 @@ export function mountHome(host, route, ctx) {
             'aria-label': `Remove scene ${si + 1}`,
             onclick: async () => {
               const curScenes = [...(planOf(n).scenes || [])];
-              const prev = { scenes: [...curScenes] };
+              const removed = curScenes[si];
               curScenes.splice(si, 1);
-              await saveChapterPlan(n, { scenes: curScenes }, { undoLabel: 'Removed scene.', prevSnapshot: prev });
+              await saveChapterPlan(n, { scenes: curScenes }, {
+                undoLabel: 'Removed scene.',
+                undoFn: () => restoreRemovedListItem(n, 'scenes', removed, si),
+              });
               renderDesk();
             },
           },
@@ -1430,9 +1575,12 @@ export function mountHome(host, route, ctx) {
               'aria-label': `Remove ${heading.toLowerCase()} item`,
               onclick: async () => {
                 const cur = [...(planOf(n)[fieldKey] || [])];
-                const prev = { [fieldKey]: [...cur] };
+                const removed = cur[ii];
                 cur.splice(ii, 1);
-                await saveChapterPlan(n, { [fieldKey]: cur }, { undoLabel: 'Removed line.', prevSnapshot: prev });
+                await saveChapterPlan(n, { [fieldKey]: cur }, {
+                  undoLabel: 'Removed line.',
+                  undoFn: () => restoreRemovedListItem(n, fieldKey, removed, ii),
+                });
                 renderDesk();
               },
             },
@@ -1492,6 +1640,7 @@ export function mountHome(host, route, ctx) {
         agentEl,
       ].filter(Boolean)
     );
+    if (planConflictByN.has(n)) showPlanConflictBanner(n);
   }
 
   async function openNoteInline(notePath) {
@@ -1548,23 +1697,31 @@ export function mountHome(host, route, ctx) {
     }
   }
 
-  /** One quiet line that unfolds into a body + Save button only when you start typing. */
+  /** One quiet line that unfolds into a body + Save button only when you start typing; preserves draft across re-renders. */
   function makeOneLineNewNote(defaultFolder) {
-    const bodyWrap = h('div', { class: 'sh-newnote-more', hidden: true });
+    const showMore = Boolean(newNoteDraft.expanded || newNoteDraft.title || newNoteDraft.body);
+    const bodyWrap = h('div', { class: 'sh-newnote-more', hidden: !showMore });
     const titleField = h('input', {
       type: 'text',
       class: 'sh-newnote-line',
+      value: newNoteDraft.title,
       placeholder: 'New note',
       'aria-label': 'New note',
       oninput: () => {
-        if (titleField.value.trim()) bodyWrap.hidden = false;
+        newNoteDraft.title = titleField.value;
+        if (titleField.value.trim()) {
+          newNoteDraft.expanded = true;
+          bodyWrap.hidden = false;
+        }
       },
       onkeydown: (e) => {
         if (e.key === 'Enter' && titleField.value.trim()) {
           e.preventDefault();
+          newNoteDraft.expanded = true;
           bodyWrap.hidden = false;
           bodyField.focus();
-        } else if (e.key === 'Escape' && !titleField.value.trim()) {
+        } else if (e.key === 'Escape' && !titleField.value.trim() && !bodyField.value.trim()) {
+          newNoteDraft.expanded = false;
           bodyWrap.hidden = true;
         }
       },
@@ -1574,7 +1731,11 @@ export function mountHome(host, route, ctx) {
       rows: '3',
       placeholder: 'Write what you know',
       'aria-label': 'Note text',
+      oninput: () => {
+        newNoteDraft.body = bodyField.value;
+      },
     });
+    bodyField.value = newNoteDraft.body;
     const saveBtn = h(
       'button',
       {
@@ -1596,6 +1757,7 @@ export function mountHome(host, route, ctx) {
               content: content ? content + '\n' : '',
             });
             const note = created?.note;
+            newNoteDraft = { title: '', body: '', expanded: false };
             if (!belongs.folders.some((f) => f.toLowerCase() === folder.toLowerCase())) {
               belongs = await ctx.api('PUT', `/api/manuscripts/${encodeURIComponent(msId)}/belongs`, {
                 folders: [...belongs.folders, folder],
@@ -1834,18 +1996,58 @@ export function mountHome(host, route, ctx) {
     renderHeader();
     renderPanorama();
     renderDesk();
+
+    if (!people || people.fresh === false) {
+      refreshPeopleNow();
+    }
+  }
+
+  async function refreshPeopleNow() {
+    if (peopleRefreshInFlight || dead) return;
+    peopleRefreshInFlight = true;
+    const encId = encodeURIComponent(msId);
+    try {
+      const [freshPeople, freshNotes] = await Promise.all([
+        ctx.api('GET', `/api/manuscripts/${encId}/people?now=1`).catch(() => null),
+        ctx.api('GET', `/api/manuscripts/${encId}/people/notes`).catch(() => null),
+      ]);
+      if (dead) return;
+      if (freshPeople) people = freshPeople;
+      if (freshNotes?.notes) peopleNotes = freshNotes.notes;
+      renderPanorama();
+      if (!rightPane.contains(document.activeElement)) {
+        renderNotesPane();
+      }
+    } finally {
+      peopleRefreshInFlight = false;
+    }
   }
 
   async function reloadPlans() {
     const res = await ctx.api('GET', `/api/manuscripts/${encodeURIComponent(msId)}/plans`).catch(() => ({ plans: {} }));
     if (dead) return;
-    plansByN = new Map();
-    for (const [k, p] of Object.entries(res?.plans || {})) plansByN.set(Number(k), p);
-    renderPanorama();
     const active = document.activeElement;
-    if (!(leftPane.contains(active) && (active?.tagName === 'INPUT' || active?.tagName === 'TEXTAREA'))) {
+    const editingSelected = Boolean(
+      selectedN != null && leftPane.contains(active) && (active?.tagName === 'INPUT' || active?.tagName === 'TEXTAREA')
+    );
+    const heldSelected = editingSelected ? plansByN.get(Number(selectedN)) : null;
+
+    const nextMap = new Map();
+    for (const [k, p] of Object.entries(res?.plans || {})) nextMap.set(Number(k), p);
+
+    if (editingSelected) {
+      // Preserve the displayed chapter's revision while the user is actively editing it,
+      // so the next save checks against what they saw instead of silently overwriting the other edit.
+      if (heldSelected) nextMap.set(Number(selectedN), heldSelected);
+      else nextMap.delete(Number(selectedN));
+    }
+
+    plansByN = nextMap;
+    renderPanorama();
+    if (!editingSelected) {
       renderDesk();
     }
+    refreshPeopleNow();
   }
 
   async function loadAll() {
@@ -1897,6 +2099,10 @@ export function mountHome(host, route, ctx) {
     renderHeader();
     renderPanorama();
     renderDesk();
+
+    if (!people || people.fresh === false) {
+      refreshPeopleNow();
+    }
 
     requestAnimationFrame(() => {
       if (dead) return;

@@ -228,7 +228,7 @@ await check('110-chapter 4-act novel folds inactive acts and aligns every sewn s
     }
   }
   const a = await t.archive({ title: 'The Great Assize', parts, chapters });
-  await a.api('GET', `/api/manuscripts/${t.MS}/people?now=1`);
+  // No manual /people?now=1 warm-up: Studio Home must fetch fresh threads automatically on first open!
 
   const p = await open(a, `#studio/${t.MS}/home?ch=35`);
   equal(await p.locator('.sh-act-spine').count(), 3, '3 inactive acts folded into spines');
@@ -296,6 +296,79 @@ await check('single thought alone centers on waiting cords and offers plain fold
   // Attach folder in one click
   await p.click('.sh-folder-line:has-text("Winter Notes")');
   await p.waitForFunction(() => document.querySelector('.sh-notes-head-title')?.textContent === 'The notes of this book · 1');
+  await p.close();
+});
+
+await check('words being typed are never lost across Step back, Alt+move, folder lookup, or concurrent edits', async () => {
+  const a = await t.archive({
+    title: 'Never Lose Words',
+    parts: [{ n: 1, title: 'Act I' }],
+    chapters: [
+      { n: 1, title: 'One', part: 1, text: 'Ines waited at the quay.\n' },
+      { n: 2, title: 'Two', part: 1, text: '' },
+    ],
+  });
+  await a.api('PUT', `/api/manuscripts/${t.MS}/plans/2`, {
+    status: 'planned',
+    plan: 'Initial plan text.',
+    scenes: ['Scene A', 'Scene B'],
+  });
+  writeFile(a.dir, 'memory/notes/Never Lose Words/Places/Quay.md', '# Quay\n\nTimber pier.\n');
+
+  const p = await open(a, '#studio');
+
+  // 1. Move a chapter, click + Chapter, write a plan for the new chapter, then Step back on "Moved chapter." -> new chapter stays!
+  await p.locator('.sh-chapter[data-n="1"]').focus();
+  await p.keyboard.press('Alt+ArrowRight');
+  await p.waitForFunction(() => [...document.querySelectorAll('.sh-chapter')].map((e) => Number(e.dataset.n)).join(',') === '2,1');
+  await p.click('.sh-add-chapter-head');
+  await p.waitForFunction(() => document.querySelectorAll('.sh-chapter').length === 3);
+  await p.fill('.sh-plan-text', 'Brand new chapter three plan.');
+  await p.locator('.sh-plan-text').blur();
+  await p.waitForTimeout(150);
+  await p.click('.sh-undo-btn');
+  await p.waitForFunction(() => [...document.querySelectorAll('.sh-chapter')].map((e) => Number(e.dataset.n)).join(',') === '1,2,3');
+  const plansAfterUndo = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans;
+  ok(plansAfterUndo['03']?.plan?.includes('Brand new chapter three plan.'), 'Step back on earlier move never deletes new chapter or its plan');
+
+  // 2. Remove Scene A, add Scene C, then Step back -> [Scene A, Scene B, Scene C] (C preserved!)
+  await p.click('.sh-chapter[data-n="2"]');
+  await p.waitForSelector('.sh-scene-input');
+  await p.locator('.sh-scene-row .sh-row-del').first().click();
+  await p.waitForFunction(() => [...document.querySelectorAll('.sh-scene-input')].map((i) => i.value).join('|') === 'Scene B');
+  await p.fill('.sh-add-inline[placeholder="Add a scene"]', 'Scene C');
+  await p.locator('.sh-add-inline[placeholder="Add a scene"]').press('Enter');
+  await p.waitForFunction(() => [...document.querySelectorAll('.sh-scene-input')].map((i) => i.value).join('|') === 'Scene B|Scene C');
+  await p.click('.sh-undo-btn');
+  await p.waitForFunction(() => [...document.querySelectorAll('.sh-scene-input')].map((i) => i.value).join('|') === 'Scene A|Scene B|Scene C');
+
+  // 3. Edit first scene and immediately press Alt+ArrowDown without blurring -> edited text is saved and moved!
+  await p.locator('.sh-scene-input').first().fill('Scene A Edited');
+  await p.locator('.sh-scene-input').first().press('Alt+ArrowDown');
+  await p.waitForFunction(() => [...document.querySelectorAll('.sh-scene-input')].map((i) => i.value).join('|') === 'Scene B|Scene A Edited|Scene C');
+
+  // 4. Typing a New note title + body, then opening a folder and typing into Find a note preserves the unsaved note draft!
+  await p.fill('.sh-newnote-line', 'Draft Note Title');
+  await p.fill('.sh-newnote-body', 'Important unsaved note words.');
+  await p.click('.sh-folder-line:has-text("Places")');
+  await p.fill('.sh-note-find', 'Quay');
+  equal(await p.locator('.sh-newnote-line').inputValue(), 'Draft Note Title', 'new note title preserved across lookup');
+  equal(await p.locator('.sh-newnote-body').inputValue(), 'Important unsaved note words.', 'new note body preserved across lookup');
+
+  // 5. Concurrent external edit while plan textarea is focused triggers conflict notice keeping both versions (no silent overwrite)
+  await p.locator('.sh-plan-text').focus();
+  await a.api('PUT', `/api/manuscripts/${t.MS}/plans/2`, {
+    status: 'planned',
+    plan: 'Edited in another window.',
+    scenes: ['Scene B', 'Scene A Edited', 'Scene C'],
+  });
+  await p.waitForTimeout(300);
+  await p.fill('.sh-plan-text', 'Edited in this window.');
+  await p.locator('.sh-plan-text').blur();
+  await p.waitForSelector('.sh-plan-conflict');
+  const conflictText = await p.locator('.sh-plan-conflict').textContent();
+  ok(conflictText.includes('Edited in another window.'), 'other version shown in conflict banner');
+  equal(await p.locator('.sh-plan-text').inputValue(), 'Edited in this window.', 'this window draft preserved intact');
   await p.close();
 });
 

@@ -945,6 +945,43 @@ html[data-light=night] .sh-solo-col .sh-sheet.sh-solo-sheet {
   min-width: 0;
 }
 
+.sh-plan-conflict {
+  padding: 10px 12px;
+  border: 1px solid var(--accent);
+  background: var(--wash-1);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.sh-plan-conflict-msg {
+  margin: 0;
+  font-family: var(--f-label);
+  font-size: max(13.5px, var(--t-2));
+  color: var(--ink);
+}
+.sh-plan-conflict-other {
+  margin: 0;
+  font-family: var(--f-you);
+  font-style: italic;
+  font-size: max(14px, var(--t-2));
+  color: var(--ink-soft);
+}
+.sh-plan-conflict-acts {
+  display: flex;
+  gap: 10px;
+}
+.sh-plan-conflict-btn {
+  font-family: var(--f-label);
+  font-size: max(13.5px, var(--t-1));
+  color: var(--ink);
+  border: 1px solid var(--rule);
+  padding: 4px 10px;
+}
+.sh-plan-conflict-btn:hover {
+  border-color: var(--ink);
+  background: var(--ground);
+}
+
 .sh-ch-head {
   display: flex;
   align-items: baseline;

@@ -14,6 +14,8 @@ import { wordsOnly } from '../ui/js/mind/drawing-read.js';
 import { safePath } from './notes/safe-names.mjs';
 import { discoverUnlistedChapters, fileNameKey, fileOwners, numberInName } from './manuscripts/paths.mjs';
 import { parsePlan } from './manuscripts/plans.mjs';
+import { FIRST, numberingOf } from './manuscripts/chapter-numbers.mjs';
+import { inspectOwnPlansDir, listSafePlanFiles } from './manuscripts/chapter-ties.mjs';
 import { wordsIn } from '../ui/studio/count.js';
 import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { AGENT_DISPLAY_NAME } from './agents/cli.mjs';
@@ -4239,10 +4241,11 @@ export class ArchiveIndex extends EventEmitter {
       .filter((name) => !isSyncTempFile(name) && !detectCloudPlaceholder(name) && copyOfChapter(name, allMdNames) === null)
       .sort(naturalSort);
 
-    const plansDir = path.join(msDir, 'plans');
-    const allPlanNames = (await safeReadDir(plansDir))
-      .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.md'))
-      .map((d) => d.name);
+    const plansInfo = await inspectOwnPlansDir(this.archiveDir, dirName);
+    const plansDir = plansInfo.dir;
+    const rawPlanFiles = plansInfo.exists && plansInfo.safe ? await listSafePlanFiles(plansDir) : [];
+    const allPlanNames = rawPlanFiles.map((f) => f.name);
+    const safePlanByName = new Map(rawPlanFiles.map((f) => [f.name, f.st]));
     const planEntries = allPlanNames
       .filter((name) => !isSyncTempFile(name) && !detectCloudPlaceholder(name) && parseConflictFilename(name, allPlanNames, { allowAmbiguous: true }) === null)
       .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
@@ -4256,7 +4259,7 @@ export class ArchiveIndex extends EventEmitter {
     }
     const planStats = [];
     for (const fn of planEntries) {
-      const st = await safeStat(path.join(plansDir, fn));
+      const st = safePlanByName.get(fn);
       scanned++;
       if (st && st.isFile()) planStats.push({ fileName: fn, rel: `manuscripts/${dirName}/plans/${fn}`, st });
     }
@@ -4442,9 +4445,21 @@ export class ArchiveIndex extends EventEmitter {
     };
 
     // Read chapter plans for search indexing without adding plan words to manuscript word counts.
+    // A plan that cannot be tied to its chapter under the current numbering with certainty stays searchable
+    // by the person, while being marked uncertain (`@uncertain`) so it stays closed to agents.
     const planDocs = [];
     const seenPlanN = new Set();
+    const msNumbering = numberingOf(ms);
     const chByN = new Map(chapters.map((c) => [Number(c.n), c]));
+    const declaredMissingFileNs = new Set();
+    for (let i = 0; i < declaredChapters.length; i++) {
+      const dc = declaredChapters[i];
+      if (!dc || typeof dc !== 'object' || typeof dc.file !== 'string' || !dc.file) continue;
+      const dn = dc.n != null && !Number.isNaN(Number(dc.n)) ? Number(dc.n) : i + 1;
+      if (!mdByName.has(dc.file) && !mdByKey.has(fileNameKey(dc.file)) && !mdByNum.has(dn)) {
+        declaredMissingFileNs.add(dn);
+      }
+    }
     for (const p of planStats) {
       const m = /^(\d+)(?:-[^.]+)?\.md$/i.exec(p.fileName);
       if (!m) continue;
@@ -4460,9 +4475,11 @@ export class ArchiveIndex extends EventEmitter {
       if (!planText) continue;
       const nn = String(n).padStart(2, '0');
       const ch = chByN.get(n);
+      const planNumbering = parsed.numbering || FIRST;
+      const tied = Boolean(ch) && !declaredMissingFileNs.has(n) && planNumbering === msNumbering;
       planDocs.push({
         nn,
-        chId: ch?.id || `${msMetaObj.id}/${nn}`,
+        chId: tied ? (ch.id || `${msMetaObj.id}/${nn}`) : `${msMetaObj.id}/${nn}@uncertain`,
         chTitle: ch?.title || `Chapter ${n}`,
         lastEdited: ch?.lastEdited || msStarted,
         text: planText,

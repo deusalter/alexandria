@@ -13,6 +13,7 @@ import { captureArchiveSnapshot, classifyHistoryPath, getHistoryDay } from '../s
 import { startServer } from '../server/index.mjs';
 import { createMcpDispatcher } from '../server/mcp/server.mjs';
 import { setExclusion } from '../server/memory/privacy.mjs';
+import { importObsidianVault } from '../server/notes/obsidian.mjs';
 import { listSyncConflicts } from '../server/sync/engine.mjs';
 
 let passed = 0;
@@ -217,6 +218,130 @@ try {
     assert.equal(plansAfterDelete.json.plans['03'], undefined, 'deleted chapter plan is no longer live');
     const trashed = fs.readdirSync(path.join(archiveDir, '.trash')).filter((f) => f.includes('03-the-tally.md'));
     assert.ok(trashed.length >= 2, 'both chapter prose and chapter plan were moved to .trash');
+
+    // Restore chapter 3 (as Undo in Contents does) -> its plan comes back too
+    const d3 = await api('GET', `/api/manuscripts/${msId}/draft`);
+    const revs3 = Object.fromEntries(Object.entries(d3.json.texts).map(([k, v]) => [k, v.rev]));
+    const restored = await api('PUT', `/api/manuscripts/${msId}/draft`, {
+      base: revs3,
+      orderRev: d3.json.orderRev,
+      order: [
+        { part: 1, title: 'Low Water' },
+        { n: 1, title: 'The Barge' },
+        { n: 2, title: 'White Ground' },
+        { n: 3, title: 'The Tally' },
+      ],
+      texts: { '03': '' },
+    });
+    assert.equal(restored.status, 200);
+    const plansAfterRestore = await api('GET', `/api/manuscripts/${msId}/plans`);
+    assert.ok(plansAfterRestore.json.plans['03']?.plan?.includes(secretPlanWord), 'restoring a removed chapter restores its plan');
+  });
+
+  await check('chapter renumbering on vault import moves plans with their chapters and keeps closed plans closed', async () => {
+    const vaultDir = path.join(root, 'vault-renum');
+    fs.mkdirSync(path.join(vaultDir, 'Story', 'Closed'), { recursive: true });
+    fs.writeFileSync(path.join(vaultDir, 'Story', '02 Open.md'), 'Public opening prose.\n', 'utf8');
+    fs.writeFileSync(path.join(vaultDir, 'Story', 'Closed', '03 Kept.md'), 'Closed chapter prose.\n', 'utf8');
+
+    const foldersCfg = [
+      { path: '', action: 'notes' },
+      { path: 'Story', action: 'manuscript', allowAgents: true },
+      { path: 'Story/Closed', allowAgents: false },
+    ];
+    const r1 = await importObsidianVault(archiveDir, { vaultPath: vaultDir, folders: foldersCfg });
+    assert.deepEqual(r1.errors, []);
+
+    const storyId = 'ms-story';
+    const tokenWord = 'ambercompassplan';
+    const saved = await api('PUT', `/api/manuscripts/${storyId}/plans/2`, {
+      status: 'planned',
+      plan: `Notes for kept chapter containing ${tokenWord}.`,
+    });
+    assert.equal(saved.status, 200);
+
+    // Import a new first chapter so old chapter 02 shifts to 03
+    fs.writeFileSync(path.join(vaultDir, 'Story', '01 Prologue.md'), 'Brand new opening.\n', 'utf8');
+    const r2 = await importObsidianVault(archiveDir, { vaultPath: vaultDir, folders: foldersCfg });
+    assert.deepEqual(r2.errors, []);
+
+    // Plan moved with its chapter from 02 to 03
+    const plansAfter = await api('GET', `/api/manuscripts/${storyId}/plans`);
+    assert.equal(plansAfter.json.plans['02'], undefined, 'old number 02 no longer holds the shifted plan');
+    assert.ok(plansAfter.json.plans['03']?.plan?.includes(tokenWord), 'plan followed its chapter to 03');
+
+    // Wait for search index sync and verify user search still finds it while MCP stays closed
+    await api('GET', `/api/search?q=${encodeURIComponent(tokenWord)}`);
+    const mcp = createMcpDispatcher({ archiveDir, agent: 'claude', external: false });
+    try {
+      const resp = await mcp.handleMessage({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: 'search_archive', arguments: { query: tokenWord, kind: 'manuscript', limit: 10 } },
+      });
+      const out = (resp?.result?.content || []).map((c) => c.text || '').join('\n');
+      assert.ok(!out.includes(tokenWord), 'shifted closed chapter plan stays closed in MCP');
+
+      // Also verify an untied/mismatched-numbering plan stays visible to user search and closed to MCP
+      const untiedWord = 'untiedlanternword';
+      fs.writeFileSync(
+        path.join(archiveDir, 'manuscripts', storyId, 'plans', '01-prologue.md'),
+        `---\nstatus: planned\nnumbering: stale-old\n---\n\nPlan with ${untiedWord}.\n`,
+        'utf8'
+      );
+      const userSearch = await api('GET', `/api/search?q=${encodeURIComponent(untiedWord)}`);
+      assert.ok(
+        (userSearch.json.hits || []).some((h) => h.kind === 'manuscript' && h.block === 'plan'),
+        'untied plan remains visible to the person in Search'
+      );
+      const resp2 = await mcp.handleMessage({
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: { name: 'search_archive', arguments: { query: untiedWord, kind: 'manuscript', limit: 10 } },
+      });
+      const out2 = (resp2?.result?.content || []).map((c) => c.text || '').join('\n');
+      assert.ok(!out2.includes(untiedWord), 'untied plan fails closed to MCP');
+    } finally {
+      mcp.close();
+    }
+  });
+
+  await check('linked plans directory outside archive boundaries is ignored by indexer, API, and deletion', async () => {
+    const outsideDir = path.join(root, 'outside-plans');
+    fs.mkdirSync(outsideDir, { recursive: true });
+    const outsideFile = path.join(outsideDir, '01-external.md');
+    const outsideToken = 'outsideboundarysentinel';
+    fs.writeFileSync(outsideFile, `---\nstatus: planned\n---\n\n${outsideToken}\n`, 'utf8');
+
+    const created2 = await api('POST', '/api/manuscripts', { title: 'Boundary Check', kind: 'novel' });
+    assert.equal(created2.status, 201);
+    const ms2 = created2.json.manuscript.id;
+    const linkedPlans = path.join(archiveDir, 'manuscripts', ms2, 'plans');
+    fs.symlinkSync(outsideDir, linkedPlans, process.platform === 'win32' ? 'junction' : 'dir');
+
+    const listed = await api('GET', `/api/manuscripts/${ms2}/plans`);
+    assert.equal(listed.status, 200);
+    assert.deepEqual(listed.json.plans, {}, 'linked plans directory is ignored by listPlans');
+
+    const writeAttempt = await api('PUT', `/api/manuscripts/${ms2}/plans/1`, { status: 'planned', plan: 'Nope' });
+    assert.equal(writeAttempt.status, 400, 'savePlan refuses linked plans directory');
+
+    const searchRes = await api('GET', `/api/search?q=${encodeURIComponent(outsideToken)}`);
+    assert.equal((searchRes.json.hits || []).length, 0, 'linked plans directory is never indexed');
+
+    // Deleting chapter 1 must never move files from the linked external directory into .trash
+    const d0 = await api('GET', `/api/manuscripts/${ms2}/draft`);
+    const revs0 = Object.fromEntries(Object.entries(d0.json.texts).map(([k, v]) => [k, v.rev]));
+    const dNext = await api('PUT', `/api/manuscripts/${ms2}/draft`, {
+      base: revs0,
+      orderRev: d0.json.orderRev,
+      order: [{ n: 2, title: 'Second' }],
+      texts: { '02': '' },
+    });
+    assert.equal(dNext.status, 200);
+    assert.ok(fs.existsSync(outsideFile), 'external file behind linked plans directory stays untouched');
   });
 } finally {
   await srv.close();
