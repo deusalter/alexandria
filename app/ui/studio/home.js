@@ -2438,7 +2438,7 @@ export function mountHome(host, route, ctx) {
       const next = askedRes?.asked || [];
       if (!next.length) return;
       askedList = next;
-      renderPlanPane();
+      if (chapterAgentRemark(selectedN)) renderPlanPane();
     });
   }
 

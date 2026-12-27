@@ -87,7 +87,7 @@ await check('project-name switcher, Alt+P from Home and writing page, quick cros
   const folderNames = await p.locator('.sh-folder-lines .sh-folder-name').allTextContents();
   equal(folderNames[0], 'Characters', 'living core Characters folder comes first');
   equal(folderNames.at(-1), 'Old paper', 'old paper collapses to one quiet row at bottom');
-  const forChTitles = await p.locator('.sh-notes-section:first-of-type .sh-note-title').allTextContents();
+  const forChTitles = await p.locator('.sh-notes-section').first().locator('.sh-note-title').allTextContents();
   equal(forChTitles.length, 1, 'For this chapter picks only living Ines and excludes old-paper copy');
 
   // 3. Alt+P opens project switcher menu; Note a thought keeps a thought for The Essay without leaving Volume I
@@ -157,4 +157,4 @@ await check('project-name switcher, Alt+P from Home and writing page, quick cros
   await p.close();
 });
 
-await t.close();
+await t.finish();
