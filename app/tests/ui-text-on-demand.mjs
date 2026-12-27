@@ -30,11 +30,12 @@ try {
   // Holds back a chapter's words until let go.
   const hold = async id => { let go; const wait = new Promise(r => { go = r; }); await page.route('**/api/texts/' + id, async r => { await wait; await r.continue(); }); return async () => { go(); await words(id); await page.unroute('**/api/texts/' + id); }; };
 
-  await check('the Library opens without the words of any book', async () => {
+  // A short shelf shows the passage where you stopped, or the first one: that chapter may come, and no other.
+  await check('the Library opens without the words of the books', async () => {
     await start('#library');
     await page.waitForSelector('.page.library');
     if (corpus.length !== 1 || !corpus[0].includes('mode=lean')) throw new Error('Asked for ' + corpus);
-    equal(await inPage(() => window.ALEXANDRIA.texts.reduce((n, t) => n + t.blocks.length, 0)), 0, 'Blocks on the page');
+    equal(await inPage(here => window.ALEXANDRIA.texts.filter(t => t.blocks.length && t.id !== here).length, one), 0, 'Chapters brought that nobody sees');
   });
 
   await check('a chapter still on its way shows its book, its title and the other chapters', async () => {

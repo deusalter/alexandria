@@ -128,7 +128,7 @@ await check('(1) no agent ever gets such a pair, its words, its existence or a n
   assert.ok(got.length > 0, 'nobody was asked'); assert.ok(!got.some((x) => TELLS.test(x)), got.find((x) => TELLS.test(x))?.slice(0, 600));
   const log = path.join(dir, 'privacy/outbound.jsonl'); assert.ok(!fs.existsSync(log) || !/miller calls|orchard|ladder has/.test(fs.readFileSync(log, 'utf8'))); assert.equal((await listDiscoveries(dir)).total ?? 0, 0);
   // Only the app itself knows of these pairs: nothing that speaks to an agent reads them.
-  const server = new URL('../server/', import.meta.url), who = files(fileURLToPath(server)).filter((f) => /\.mjs$/.test(f) && !/[\\/]server[\\/]notes[\\/]/.test(f) && /from '[^']*(?:connections\/near|\.\/near|thoughts-kept)\.mjs'/.test(fs.readFileSync(f, 'utf8'))).map((f) => path.relative(fileURLToPath(server), f).split(path.sep).join('/')).sort();
+  const server = new URL('../server/', import.meta.url), who = files(fileURLToPath(server)).filter((f) => /\.mjs$/.test(f) && !/[\\/]server[\\/]notes[\\/]/.test(f) && /(?:from|import\()\s*'[^']*(?:connections\/near|\.\/near|thoughts-kept)\.mjs'/.test(fs.readFileSync(f, 'utf8'))).map((f) => path.relative(fileURLToPath(server), f).split(path.sep).join('/')).sort();
   assert.deepEqual(who, ['connections/near.mjs', 'index.mjs', 'routes/connections.mjs']);
 });
 

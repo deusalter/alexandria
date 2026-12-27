@@ -336,6 +336,49 @@ await check('project-name switcher, Alt+P from Home and writing page, quick cros
   const afterUseOther = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans['02'];
   equal(afterUseOther?.plan, 'Remote kept', 'queued Keep mine 500 followed by Use other version never replays stale local patch');
 
+  // Sub-case C: older delayed ordinary PUT failing with 500 across two visits must NOT overwrite newer conflict edit
+  let releaseOlder = null;
+  let olderStarted = null;
+  const waitOlder = new Promise((r) => { olderStarted = r; });
+  let olderHeld = true;
+  await p.unroute(`**/api/manuscripts/${t.MS}/plans/**`);
+  await p.route(`**/api/manuscripts/${t.MS}/plans/**`, async (r) => {
+    if (r.request().method() === 'PUT' && r.request().url().endsWith('/plans/2')) {
+      const body = JSON.parse(r.request().postData() || '{}');
+      if (olderHeld && body.plan === 'Older') {
+        olderHeld = false;
+        olderStarted?.();
+        await new Promise((res) => { releaseOlder = res; });
+        return r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"Slow failure"}' });
+      }
+    }
+    return r.continue();
+  });
+  await p.fill('.sh-plan-text', 'Older');
+  await p.evaluate((id) => { location.hash = `#studio/${id}/home`; }, vol2);
+  await p.waitForFunction((id) => document.querySelector('.page.studio-home')?.dataset.ms === id, vol2);
+  await waitOlder;
+  // Return while visit 1's PUT is still held; advance server plan, type "Newer" to hit 409, then edit to "Local revised"
+  await p.evaluate((id) => { location.hash = `#studio/${id}/home?ch=2`; }, t.MS);
+  await p.waitForFunction((id) => document.querySelector('.page.studio-home')?.dataset.ms === id && Number(document.querySelector('.sh-pane-plan')?.dataset.n) === 2, t.MS);
+  const preC = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans['02'];
+  await a.api('PUT', `/api/manuscripts/${t.MS}/plans/2`, { plan: 'Other C', expectedRev: preC.rev });
+  await p.fill('.sh-plan-text', 'Newer');
+  await p.locator('.sh-plan-text').blur();
+  await p.waitForSelector('.sh-plan-conflict');
+  await p.fill('.sh-plan-text', 'Local revised');
+  // Now let visit 1's older PUT fail with 500, leave and return, and Keep mine -> must keep "Local revised", never "Older"
+  releaseOlder?.(); releaseOlder = null;
+  await p.evaluate((id) => { location.hash = `#studio/${id}/home`; }, vol2);
+  await p.waitForFunction((id) => document.querySelector('.page.studio-home')?.dataset.ms === id, vol2);
+  await p.evaluate((id) => { location.hash = `#studio/${id}/home?ch=2`; }, t.MS);
+  await p.waitForSelector('.sh-plan-conflict');
+  equal(await p.locator('.sh-plan-text').inputValue(), 'Local revised', 'delayed older 500 never replaces newer conflict edit across visits');
+  await p.click('.sh-plan-conflict-btn:has-text("Keep mine")');
+  await p.waitForFunction(() => !document.querySelector('.sh-plan-conflict'));
+  const afterC = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans['02'];
+  equal(afterC?.plan, 'Local revised', 'Keep mine after delayed older 500 saves newer Local revised text');
+
   // 8. Unknown original revision (failed initial GET /plans) promotes to conflict on return instead of overwriting remote questions
   let failGetPlans = true;
   await p.route(`**/api/manuscripts/${soloId}/plans`, (r) => {

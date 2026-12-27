@@ -2,7 +2,7 @@
 // against the chapter and plan on the screen, including changes just made.
 import { setImmediate } from 'node:timers/promises';
 import { folderTier } from '../../ui/studio/living.js';
-import { mentionsName } from '../../ui/studio/mentions.js';
+import { mentionsIn, mentionsName } from '../../ui/studio/mentions.js';
 import { httpError } from '../http.mjs';
 import { exclusionsForAgents } from '../memory/privacy.mjs';
 import { agentAccess } from '../notes/privacy.mjs';
@@ -49,6 +49,7 @@ export async function homeNotes(archiveDir, request, res) {
     for (const b of books) for (const f of b?.folders || []) used.push(f.split('/')[0].toLowerCase());
   }
   const matchedPaths = new Set(paths);
+  const mentions = pool.length >= 64 ? mentionsIn(haystack) : name => mentionsName(haystack, name);
   const scored = [];
   for (const note of pool) {
     if (performance.now() >= next) {
@@ -57,8 +58,8 @@ export async function homeNotes(archiveDir, request, res) {
       next = performance.now() + 8;
     }
     let score = matchedPaths.has(note.path.toLowerCase()) ? 10 : 0;
-    if (mentionsName(haystack, note.title)) score += 6;
-    if (JSON.parse(note.aliases_json || '[]').some(alias => mentionsName(haystack, alias))) score += 4;
+    if (mentions(note.title)) score += 6;
+    if (JSON.parse(note.aliases_json || '[]').some(mentions)) score += 4;
     if (!score && title.trim().length >= 4 && mentionsName(note.opening, title)) score += 2;
     if (score) scored.push({ note, score, tier: folderTier(note.path, belongs.folders) });
   }
