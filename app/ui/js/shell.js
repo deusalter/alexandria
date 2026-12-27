@@ -1,7 +1,7 @@
 /* The frame around every place: the head, drawing the open place, and starting the app.
    What a place must provide, and what it is given, is in docs/PLACES.md. */
 import { goOnAdding } from './adding.js';
-import { askOnRedraw, askOpen } from './ask.js';
+import { askOnRedraw, askOpen, takeUp } from './ask.js';
 import { on } from './bus.js';
 import { commands, run, keyed } from './commands.js';
 import { h, twin } from './dom.js';
@@ -16,7 +16,7 @@ import { menuOpen } from './menu.js';
 import { dress, fetchRest, fetchScreen, screen } from './loader.js';
 import { comes } from './mind/travel.js';
 import { drawFurniture } from './page.js';
-import { announce, breathing } from './pieces.js';
+import { announce, breathing, nothing } from './pieces.js';
 import { places } from './places/index.js';
 import { dayOf, opensHere } from './morning.js';
 import { PLACES, back, behind, go, parse, placeName, replace, savedScroll, standing, startRouter } from './router.js';
@@ -135,14 +135,21 @@ function whenHere(main, name, coming, options) {
     if (mine !== drawing) return;
     render({ ...options, waited: true, from, said });
     return state.place.arriving;
-  }, e => {
+  }, async e => {
     console.error(e);
+    // Whether the server is away or only this page did not come.
+    const there = await fetch('icon.png', { method: 'HEAD', cache: 'no-store', signal: AbortSignal.timeout(800) }).then(r => r.ok, () => false);
     if (mine !== drawing) return;
     delete document.documentElement.dataset.first; // what went wrong is seen
     const asking = main.querySelector(':scope > .dl-dock'); // a question beside the place stays, with what you have typed in it
-    for (const x of [...main.childNodes]) if (x !== asking) x.remove();
-    main.prepend(h('p', { class: 'err' }, 'This place failed to load: ' + e.message));
-    setTimeout(() => { if (mine === drawing) render({ ...options, retrying: true, from, said }); }, 2000); // the server may only have been away; what it says stays meanwhile
+    const says = there ? 'This page could not be opened.' : 'Could not reach the local server.', again = () => { render({ ...options, retrying: true, from, said }); };
+    const stood = main.querySelector(':scope > .err');
+    if (stood?.querySelector('h1')?.textContent !== says) {
+      for (const x of [...main.childNodes]) if (x !== asking) x.remove();
+      const el = nothing(says, h('button', { type: 'button', class: 'primary', onclick: again }, 'Try again'));
+      el.classList.add('err'); main.prepend(el); announce(says);
+    }
+    setTimeout(() => { if (mine === drawing) again(); }, 2000); // the server may only have been away; what it says stays meanwhile
   });
   if (drawn !== name) { if (!options.retrying) leave(main); drawn = null; state.place = { late: true, arriving: done }; drawHead(); }
   return done;
@@ -250,7 +257,7 @@ function render(options = {}) {
 
 function rememberPlace() {
   const r = state.route;
-  if (r.surface === 'settings' || r.surface === 'morning') return; // neither is where you stopped
+  if (['settings', 'morning', 'nowhere'].includes(r.surface)) return; // none of them is where you stopped
   if (store.get('lastPlace', null) !== r.hash) store.set('lastPlace', r.hash);
   if (store.get('lastPlaceState', null) !== r.state) store.set('lastPlaceState', r.state);
 }
@@ -345,6 +352,7 @@ export async function start() {
   on('theme', () => { if (state.route.surface === 'settings') { drawOrnament(); fitHead(); } else drawAgain(); }); // Settings shows a theme by wearing it
   startRouter({ fresh, first });
   startUnsent();
+  takeUp().catch(e => console.error(e));
   goOnAdding();
   if (store.get('ten.coming', []).length) import('./places/classics.js').then(m => m.goOnWithTheTen()).catch(() => { /* at the next start */ }); // those of the ten that had not come when the window closed
   look();

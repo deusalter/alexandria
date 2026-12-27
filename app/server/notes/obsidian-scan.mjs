@@ -11,8 +11,12 @@ import {
   wordCount,
 } from '../fs-atomic.mjs';
 import { FIRST, numberingOf } from '../manuscripts/chapter-numbers.mjs';
+import { ONLY_CHAPTERS } from './chapter-names.mjs';
+import { besideChapters, booksInParts, holdsBooks, isAside } from './novel-folders.mjs';
+import { byFolder, longformOf, notListed } from './longform.mjs';
 import { parseMarkdown } from './markdown.mjs';
 import { placeAmongNotes } from './safe-names.mjs';
+import { homesOf, movedFolder, whereTheyWere } from './chapters-moved.mjs';
 import {
   classifyExtension,
   notesRootDir,
@@ -20,6 +24,7 @@ import {
 import { templateFileName } from './templates.mjs';
 import { agesOf } from './vault-look.mjs';
 import { byFormat, daysNamed } from '../../ui/js/mind/day-names.js';
+import { onlyDate } from '../../ui/js/mind/dates.js';
 
 const MANIFEST_REL = ['imports', 'obsidian.json'];
 const JOURNAL_REL = ['imports', 'obsidian-journal.jsonl'];
@@ -55,6 +60,9 @@ const SOURCES_FOLDER_RE = /^(?:sources?|references?|bibliography|bib|books?|libr
 
 /** Folders of what you read: a "Novels" or "Essays" in one holds notes about other people's books, not drafts of yours. */
 const READING_FOLDER_RE = /^(?:readings?|reading notes|read|books|library|sources|references|research|clippings)$/i;
+/** And here the notes on them lie, one for each book, when they are written as notes are. */
+const BOOK_NOTES_FOLDER_RE = /^(?:books?|library|readings?)$/i;
+const A_TEXT = 3000; // words: longer than this on the average, they are the texts themselves
 const unnumbered = (name) => name.replace(/^\d+(?:\.\d+)?[\s._-]+/, ''); // "40 Reading" is Reading
 const DATED_FILENAME_RE = /^(\d{4}-\d{2}-\d{2})(?:[\s._-].*)?$/;
 export const ANY_DATE_IN_NAME_RE = /(\d{4}-\d{2}-\d{2})/;
@@ -555,6 +563,16 @@ export function recordImportedFile(vaultEntry, relPath, entry) {
   vaultEntry.files[relPath] = entry;
 }
 
+/** Chapters that have other names in the vault by now: `files` and `folders` say what is known under each name, null for nothing. */
+export function recordMoved(vaultEntry, { files, folders }) {
+  for (const [now, said] of [[vaultEntry.files, files], [vaultEntry.manuscriptsByFolder, folders]]) {
+    for (const [name, what] of Object.entries(said || {})) {
+      if (what) now[name] = what;
+      else delete now[name];
+    }
+  }
+}
+
 export async function readManifest(archiveDir) {
   const filePath = safeResolve(archiveDir, ...MANIFEST_REL);
   let raw;
@@ -609,6 +627,8 @@ export async function readManifest(archiveDir) {
 
       if (rec.type === 'file' && typeof rec.relPath === 'string' && rec.entry && typeof rec.entry === 'object') {
         recordImportedFile(ve, rec.relPath, rec.entry);
+      } else if (rec.type === 'moved') {
+        recordMoved(ve, rec);
       } else if (rec.type === 'manuscript' && typeof rec.folder === 'string' && typeof rec.msId === 'string') {
         ve.manuscriptsByFolder[rec.folder] = rec.msId;
       } else if (rec.type === 'vaultMeta') {
@@ -760,7 +780,6 @@ export function extractChapterOrder(file, fmData = null) {
   return null;
 }
 
-const ONLY_CHAPTERS = /^(?:\d{1,3}[\s._-]+)?(?:(?:first|second|third|final|rough)\s+)?(?:chapters?|drafts?|manuscripts?|scenes?|text|kapitel|entwurf|chapitres|cap[ií]tulos|capitoli)(?:[\s._-]*\d{1,3})?$/i;
 const ONLY_A_VAULT = /^(?:my |the )?(?:obsidian(?:[\s._-]*vault)?|vault|notes|notizen|documents)$/i;
 
 /**
@@ -788,7 +807,8 @@ export function manuscriptTitles(folders, vaultName = '') {
 export function cleanChapterTitle(stem, parsedTitle) {
   if (parsedTitle && parsedTitle !== stem) return parsedTitle;
   const stripped = stem
-    .replace(/^(?:(?:ch(?:apter)?|part|section)[\s._-]*)?\d{1,3}[\s._:-]+/i, '')
+    .replace(/^\d{4}-\d{2}-\d{2}[\s._-]+(?=.*\p{L})/u, '')
+    .replace(/^(?:(?:ch(?:apter)?|part|section)[\s._-]*)?\d{1,3}(?:\.\d{1,3})*[\s._:-]+/i, '') // "1.2 Quay" is Quay
     .trim();
   if (stripped) {
     return stripped.replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
@@ -800,7 +820,7 @@ export function orderManuscriptChapters(chapterItems, explicitOrder = null) {
   const orderMap = new Map();
   if (Array.isArray(explicitOrder) && explicitOrder.length > 0) {
     explicitOrder.forEach((raw, idx) => {
-      const norm = String(raw).replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
+      const norm = String(raw).replace(/\\/g, '/').replace(/^\/+/, '').normalize('NFC').toLowerCase();
       if (!orderMap.has(norm)) orderMap.set(norm, idx);
     });
   }
@@ -808,10 +828,10 @@ export function orderManuscriptChapters(chapterItems, explicitOrder = null) {
   const getExplicitIdx = (item) => {
     if (orderMap.size === 0) return null;
     const checks = [
-      item.relPath.toLowerCase(),
-      item.name.toLowerCase(),
-      item.stem.toLowerCase(),
-    ];
+      item.relPath,
+      item.name,
+      item.stem,
+    ].map((k) => k.normalize('NFC').toLowerCase());
     for (const k of checks) {
       if (orderMap.has(k)) return orderMap.get(k);
     }
@@ -855,14 +875,28 @@ export function orderWithParts(chapters, ownerFolder, explicitOrder = null) {
   const rank = folders.map((f) => partName(f).n), byNumber = rank.every((n) => n !== null) && new Set(rank).size === rank.length;
   const throughout = sorted.every((c) => c.order !== null) && new Set(sorted.map((c) => c.order)).size === sorted.length;
   const inOrder = [...folders].sort((a, b) => (byNumber ? partName(a).n - partName(b).n : naturalCompare(a, b)));
+  /** Of one part, the chapters that are folders with scenes in them, one after the other. */
+  const within = (list, depth) => {
+    const at = (c) => inside(c).split('/'), dirs = [...new Set(list.filter((c) => at(c).length > depth + 1).map((c) => at(c)[depth]))];
+    if (!dirs.length) return list;
+    const numbers = dirs.map((d) => partName(d).n), loose = list.filter((c) => at(c).length === depth + 1);
+    dirs.sort((a, b) => (numbers.includes(null) ? 0 : partName(a).n - partName(b).n) || naturalCompare(a, b));
+    return [...loose.filter((c) => !ends(c)), ...dirs.flatMap((d) => within(list.filter((c) => at(c).length > depth + 1 && at(c)[depth] === d), depth + 1)), ...loose.filter(ends)];
+  };
   const beside = sorted.filter((c) => folderOf(c) === null), ends = (c) => LAST.test(c.stem);
-  const ordered = explicitOrder?.length || throughout ? sorted : [...beside.filter((c) => !ends(c)), ...inOrder.flatMap((f) => sorted.filter((c) => folderOf(c) === f)), ...beside.filter(ends)];
+  const ordered = explicitOrder?.length || throughout ? sorted : [...beside.filter((c) => !ends(c)), ...inOrder.flatMap((f) => within(sorted.filter((c) => folderOf(c) === f), 1)), ...beside.filter(ends)];
   const runs = ordered.map(folderOf).filter((f, i, all) => i === 0 || f !== all[i - 1]), parted = runs.filter((f, i) => f !== null || (i > 0 && i < runs.length - 1));
   if (parted.length !== folders.length || parted.includes(null)) return none(ordered);   // they are not parts if one is within another's run
   return { ordered, parts: parted.map((f, i) => ({ n: i + 1, title: partName(f).title })), partOf: (c) => parted.indexOf(folderOf(c)) + 1 };
 }
 
-function suggestFolderAction(folderPath, directFiles, subtreeFiles) {
+function chaptersOf(folder, files, order = null) {
+  const { ordered } = orderWithParts(files.map((f) => ({ relPath: f.relPath, name: f.name, stem: f.stem, title: cleanChapterTitle(f.stem, f.title), order: f.chapterOrder })), folder, order);
+  return ordered.map((c, i) => ({ n: i + 1, path: c.relPath, name: c.name, title: c.title, order: c.order }));
+}
+
+/** keepsDays: Obsidian itself keeps the days of this vault in another folder than this one. */
+function suggestFolderAction(folderPath, directFiles, subtreeFiles, keepsDays = false) {
   if (!folderPath) return { suggest: 'notes', chapters: null };
 
   const leafName = path.posix.basename(folderPath);
@@ -894,8 +928,13 @@ function suggestFolderAction(folderPath, directFiles, subtreeFiles) {
         explicitDateCount += 1;
       }
     }
+    // "2025-03-01 The quay" in a folder called Novel is a chapter that says when it was begun.
+    const datedChapters = MANUSCRIPT_FOLDER_RE.test(leafName) && noteFiles.filter((f) => /^\d{4}-\d{2}-\d{2}[\s._-]+.*\p{L}/u.test(f.stem)).length * 2 > noteFiles.length;
+    // "2026-03-02 Budget with Ana" beside a folder of daily notes is a note on a meeting.
+    const called = noteFiles.filter((f) => { const day = f.day || DATED_FILENAME_RE.exec(f.stem)?.[1]; return day && /\p{L}/u.test(f.stem) && !onlyDate(f.stem, day); }).length;
+    if (keepsDays && !datedChapters && !DAYBOOK_FOLDER_RE.test(leafName) && datedFilenameCount && called / noteFiles.length >= 0.6) return { suggest: 'notes', chapters: null };
     if (
-      datedFilenameCount / noteFiles.length >= 0.6 ||
+      (datedFilenameCount / noteFiles.length >= 0.6 && !datedChapters) ||
       (DAYBOOK_FOLDER_RE.test(leafName) && explicitDateCount >= 1)
     ) {
       return { suggest: 'daybook', chapters: null };
@@ -912,32 +951,15 @@ function suggestFolderAction(folderPath, directFiles, subtreeFiles) {
       (isMsName && numbered.length >= 1) ||
       (isMsName && noteFiles.length >= 2)
     ) {
-      const { ordered } = orderWithParts(
-        noteFiles.map((f) => ({
-          relPath: f.relPath,
-          name: f.name,
-          stem: f.stem,
-          title: cleanChapterTitle(f.stem, f.title),
-          order: f.chapterOrder,
-        })),
-        folderPath
-      );
-      return {
-        suggest: 'manuscript',
-        chapters: ordered.map((c, idx) => ({
-          n: idx + 1,
-          path: c.relPath,
-          name: c.name,
-          title: c.title,
-          order: c.order,
-        })),
-      };
+      return { suggest: 'manuscript', chapters: chaptersOf(folderPath, noteFiles) };
     }
   }
 
   // 4. Explicit Sources / References / Bibliography / Books folder name
   if (SOURCES_FOLDER_RE.test(leafName)) {
-    return { suggest: 'sources', chapters: null };
+    const asNotes = noteFiles.filter((f) => f.hasProperties || f.linked).length, words = noteFiles.reduce((n, f) => n + f.words, 0);
+    const onBooks = BOOK_NOTES_FOLDER_RE.test(leafName) && !binarySourceFiles.length && asNotes / noteFiles.length > 0.5 && words / noteFiles.length < A_TEXT;
+    return { suggest: onBooks ? 'notes' : 'sources', chapters: null };
   }
 
   return { suggest: 'notes', chapters: null };
@@ -1019,6 +1041,17 @@ export async function nameDays(vaultPath, files) {
     if (order) f.day = daysNamed(way, [...order][0])[0];
     else if (days.length === 1) f.day = days[0];
   }
+}
+
+/** The folders in which Obsidian keeps the days of the vault, as its settings name them and where days do lie. */
+export async function folderOfDays(vaultPath, files) {
+  const [own, periodic] = await Promise.all([
+    readVaultSettings(vaultPath, '.obsidian', 'daily-notes.json'),
+    readVaultSettings(vaultPath, '.obsidian', 'plugins', 'periodic-notes', 'data.json'),
+  ]);
+  const within = (f, folder) => pathKey(f) === folder || pathKey(f).startsWith(`${folder}/`);
+  const named = [own?.folder, periodic?.daily?.folder].map(pathKey).filter(Boolean).filter((folder) => files.some((f) => f.isNote && within(f.folder, folder) && (f.day || DATED_FILENAME_RE.test(f.stem))));
+  return { none: !named.length, holds: (f) => named.some((folder) => within(f, folder)) };
 }
 
 /** Commands of Templater, which only Obsidian can carry out. */
@@ -1262,6 +1295,8 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
       let chapterOrder = extractChapterOrder(f, null);
       let templater = false;
       let hasProperties = false;
+      let longform = null;
+      let linked = false;
 
       const useStreamOnly = !f.isNote || f.size > STREAM_THRESHOLD_BYTES;
       if (useStreamOnly) {
@@ -1295,11 +1330,13 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
             const parsed = parseMarkdown(decoded.text, { fallbackTitle: f.stem || f.name });
             words = parsed.words;
             hasProperties = parsed.frontMatter.hasFrontMatter;
+            linked = parsed.links.some((l) => !l.external);
             templater = hasTemplaterCommands(decoded.text);
             title = parsed.title;
             opening = parsed.opening;
             fmDate = parseIsoDateCandidate(parsed.frontMatter?.data?.date);
             chapterOrder = extractChapterOrder(f, parsed.frontMatter?.data);
+            longform = longformOf(f.relPath, parsed.frontMatter?.data);
           } else {
             notUnderstood.push({
               path: f.relPath,
@@ -1331,6 +1368,8 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
         chapterOrder,
         templater,
         hasProperties,
+        longform,
+        linked,
       };
     } catch (err) {
       skipped.push({
@@ -1392,14 +1431,22 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
     }
   }
 
+  // A manuscript whose folder has another name or place by now is still one.
+  const vaultEntry = manifest.vaults[vaultKey], there = new Set(files.map((f) => f.relPath)), gone = new Map();
+  for (const msId of new Set(Object.values(vaultEntry?.manuscriptsByFolder || {}))) {
+    const its = Object.entries(vaultManifest).filter(([, rec]) => rec?.action === 'manuscript' && rec.manuscriptId === msId);
+    if (!its.some(([rel]) => there.has(rel))) for (const [, rec] of its) gone.set(rec.sourceSha256, rec);
+  }
+  const recordOf = (f) => vaultManifest[f.relPath] || gone.get(f.srcHash);
+
   /**
    * Where most of these files went in an earlier move. What is no note goes to the notes from beside days and chapters too,
    * and says nothing then; only where nothing else says anything does a paper among the notes.
    */
   const wentTo = (files) => {
-    const count = new Map(), came = files.filter((f) => vaultManifest[f.relPath]?.action && vaultManifest[f.relPath].action !== 'exclude');
+    const count = new Map(), came = files.filter((f) => recordOf(f)?.action && recordOf(f).action !== 'exclude');
     for (const f of came) {
-      const to = vaultManifest[f.relPath].action;
+      const to = recordOf(f).action;
       if (f.isNote || to !== 'notes') count.set(to, (count.get(to) || 0) + 1);
     }
     return [...count].sort((a, b) => b[1] - a[1])[0]?.[0] || (came.some((f) => SOURCE_DOC_EXTS.has(f.ext)) ? 'notes' : null);
@@ -1407,27 +1454,78 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
   /** What you said of this very folder, when a copy was stopped before it came to it. One you left behind is offered again. */
   const explicit = (folder) => (said.get(folder) !== 'exclude' && folder ? said.get(folder) : null);
 
+  const made = vaultEntry?.manuscriptsByFolder || {}, notesIn = (fp) => (subtreeByFolder.get(fp) || []).filter((f) => f.isNote);
+  const isReading = (fp) => fp.split('/').some((name) => READING_FOLDER_RE.test(unnumbered(name)) || DAYBOOK_FOLDER_RE.test(name)) || holdsTemplates(fp);
+  const books = booksInParts(orderedFolders.filter(Boolean), { notesIn, isReading, isBook: (fp) => MANUSCRIPT_FOLDER_RE.test(path.posix.basename(fp)) });
+  const isIn = (fp, folder) => fp === folder || !folder || fp.startsWith(`${folder}/`);
+  /** What a folder is in a book kept in folders, when its files by themselves do not say it. */
+  const longforms = byFolder(inspected.map((f) => f.longform).filter((x) => x?.folder && x.order.some((rel) => there.has(rel))));
+  const inBook = (fp, its) => {
+    if (longforms.some((x) => x.folder === fp)) return { suggest: 'manuscript', chapters: null };
+    const up = [...suggestionByFolder].filter(([f, x]) => f && f !== fp && isIn(fp, f) && x.suggest === 'manuscript').map(([f]) => f)[0], book = [...books.keys()].find((b) => isIn(fp, b));
+    if (its.suggest === 'manuscript' && !fp.split('/').every((name) => !isAside(name)) && (book || up !== undefined)) return { suggest: 'notes', chapters: null };
+    if (book !== undefined && fp !== '' && (fp === book || (books.get(book).some((part) => isIn(fp, part)) && !fp.slice(book.length).split('/').some((name) => name && isAside(name))))) return { ...its, suggest: 'manuscript' };
+    const kidsOf = (folder) => orderedFolders.filter((f) => f && path.posix.dirname(f) === folder && notesIn(f).length);
+    const onlyFolders = (folder) => !(directByFolder.get(folder) || []).some((f) => f.isNote);
+    if (its.suggest === 'manuscript' && onlyFolders(fp) && ([...books.keys()].some((b) => isIn(b, fp)) || holdsBooks(fp, kidsOf(fp)))) return { suggest: 'notes', chapters: null };
+    // "Thaw" and "Flood" in a novel that is nothing but these two are its parts.
+    const round = path.posix.dirname(fp);
+    if (its.suggest === 'notes' && notesIn(fp).length && !isAside(path.posix.basename(fp)) && suggestionByFolder.get(round)?.suggest === 'manuscript' && onlyFolders(round) && !kidsOf(round).some((f) => ONLY_CHAPTERS.test(path.posix.basename(f)))) return { suggest: 'manuscript', chapters: null };
+    return its;
+  };
+
   // Determine suggested action per folder
+  const days = await folderOfDays(resolvedVault, inspected);
   const suggestionByFolder = new Map();
   for (const fp of orderedFolders) {
     const direct = directByFolder.get(fp) || [];
     const subtree = subtreeByFolder.get(fp) || [];
-    let its = holdsTemplates(fp) ? { suggest: 'templates', chapters: null } : suggestFolderAction(fp, direct, subtree);
+    let its = holdsTemplates(fp) ? { suggest: 'templates', chapters: null } : inBook(fp, suggestFolderAction(fp, direct, subtree, !days.none && !days.holds(fp)));
     // A folder goes where what is in it went before: notes would come a second time as days.
-    const before = its.suggest === 'templates' ? null : wentTo(direct.some((f) => f.isNote || SOURCE_DOC_EXTS.has(f.ext)) ? direct : subtree) || (subtree.some((f) => vaultManifest[f.relPath]) ? null : explicit(fp));
+    const cameAsParts = !made[fp] && (its.suggest === 'manuscript' || !direct.some((f) => f.isNote)) && Object.keys(made).some((f) => f && f !== fp && isIn(f, fp)); // what came as several stays so
+    const before = its.suggest === 'templates' ? null : made[fp] && [undefined, 'manuscript'].includes(said.get(fp)) ? 'manuscript' : cameAsParts ? 'notes' : wentTo(direct.some((f) => f.isNote || SOURCE_DOC_EXTS.has(f.ext)) ? direct : subtree) || (subtree.some((f) => vaultManifest[f.relPath]) ? null : explicit(fp));
     if (before && before !== its.suggest) its = { suggest: before, chapters: null };
     suggestionByFolder.set(fp, its);
+  }
+  const noChapters = new Set();
+  for (const [fp, its] of suggestionByFolder) {
+    if (!fp || its.suggest !== 'manuscript' || suggestionByFolder.get(path.posix.dirname(fp))?.suggest === 'manuscript') continue;
+    const all = notesIn(fp).filter((f) => { for (let at = f.folder; at !== fp; at = path.posix.dirname(at)) if (suggestionByFolder.get(at)?.suggest !== 'manuscript') return false; return true; });
+    const longform = longforms.find((x) => isIn(x.folder, fp));
+    for (const f of longform ? notListed(longform, all) : besideChapters(fp, all)) if ((longform || f.chapterOrder === null) && recordOf(f)?.action !== 'manuscript') noChapters.add(f);
+    its.chapters = chaptersOf(fp, all.filter((f) => !noChapters.has(f)), longform?.order);
+  }
+
+  // A chapter is known under the name it has by now.
+  const known = { ...vaultManifest }, drafts = new Map();
+  if (vaultEntry) for (const f of inspected) {
+    if (!f.isNote || noChapters.has(f) || suggestionByFolder.get(f.folder)?.suggest !== 'manuscript') continue;
+    let owner = f.folder;
+    for (let up = owner; up.includes('/'); ) if (suggestionByFolder.get((up = up.slice(0, up.lastIndexOf('/'))))?.suggest === 'manuscript') owner = up; else break;
+    drafts.set(owner, [...(drafts.get(owner) || []), f]);
+  }
+  const chosen = [...drafts];
+  drafts.clear();
+  for (const [owner, chapters] of chosen) {
+    const homes = await homesOf(archiveDir, vaultEntry, owner, chapters);
+    for (const f of chapters) drafts.set(homes.get(f.relPath), [...(drafts.get(homes.get(f.relPath)) || []), f]);
+  }
+  for (const [owner, chapters] of drafts) {
+    const folder = vaultEntry.manuscriptsByFolder?.[owner] ? owner : await movedFolder(archiveDir, vaultEntry, chapters, { folders: drafts, there });
+    const was = folder === null ? [] : await whereTheyWere(archiveDir, vaultEntry.manuscriptsByFolder[folder], vaultManifest, chapters, there, { byWords: folder !== owner });
+    if (folder !== null) for (const f of chapters) if (known[f.relPath]?.action === 'manuscript') delete known[f.relPath];
+    for (const [now, then] of was) known[now] = vaultManifest[then];
   }
 
   // Classify each file against manifest + current archive state
   const statusByPath = new Map();
   await mapConcurrent(inspected, READ_CONCURRENCY, async (f) => {
     try {
-      const prev = vaultManifest[f.relPath];
+      const prev = known[f.relPath];
       const suggested = suggestionByFolder.get(f.folder)?.suggest || 'notes';
       // Notes of an earlier move that are templates now come as templates; what is not Markdown beside them is a file among the notes.
-      const targetAction = places.has(f.relPath) ? 'templates' : prev?.action || (suggested === 'templates' ? 'notes' : suggested);
-      const cls = await classifyFileAgainstArchive(archiveDir, vaultManifest, f, f.srcHash, targetAction, places.get(f.relPath));
+      const targetAction = places.has(f.relPath) ? 'templates' : prev?.action || (suggested === 'templates' || noChapters.has(f) ? 'notes' : suggested);
+      const cls = await classifyFileAgainstArchive(archiveDir, known, f, f.srcHash, targetAction, places.get(f.relPath));
       statusByPath.set(f.relPath, (await cameWithoutProperties(archiveDir, cls, f.hasProperties)) ? 'changed' : cls.status);
     } catch (err) {
       skipped.push({
