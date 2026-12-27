@@ -1526,9 +1526,9 @@ function click(sx, sy) {
     const i = pickNode(sx, sy);
     if (i >= 0) { app.pressed(i, sx, sy); return; }
     if (mine.held || selected >= 0 || linkEdge >= 0 || pickLink(sx, sy) >= 0) { app.pressed(-1, sx, sy); return; }
-    const tc = titleAt(sx, sy); if (tc >= 0 && ratio() < 2.2) { flyCluster(tc); return; }
-    const c = clusterAt(sx, sy); if (c >= 0 && ratio() < 2.2) { flyCluster(c); return; }
-    if (c < 0 && ratio() > 1.25 && ratio() < 2.6) resetView();   // pressing land brings you there; pressing the sea around it takes you back
+    const tc = titleAt(sx, sy); if (tc >= 0 && ratio() < 2.2) { app.went(); flyCluster(tc); return; }
+    const c = clusterAt(sx, sy); if (c >= 0 && ratio() < 2.2) { app.went(); flyCluster(c); return; }
+    if (c < 0 && ratio() > 1.25 && ratio() < 2.6) { resetView(); app.home(); }   // pressing land brings you there; pressing the sea around it takes you back
     return;
   }
   const tc = titleAt(sx, sy);
@@ -1615,7 +1615,7 @@ addEventListener('keydown', (e) => {
   }
 });
 // In the app, Escape lets go of what you chose (hosted.js); with nothing chosen it takes you back to the whole sheet. The app's own come first.
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && app && !mine.held && linkEdge < 0 && isAwayFromHome() && selected < 0 && !e.target.closest?.('#legend')) { cam.brought = false; resetView(); } });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && app && !mine.held && linkEdge < 0 && isAwayFromHome() && selected < 0 && !e.target.closest?.('#legend')) { cam.brought = false; resetView(); app.home(); } });
 addEventListener('keyup', (e) => {
   cam.keys.delete(e.key); cam.keys.delete(e.key.toLowerCase());
   if (e.key === 'Shift') state.loupe = false;
