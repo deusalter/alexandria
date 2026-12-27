@@ -249,7 +249,7 @@ await check('another agent sees who made a change and both versions, only while 
     return seen[0].prompt;
   };
   const prompt = await compare();
-  ok(prompt.includes('Claude Code answered') && !prompt.includes('You answered') && !prompt.includes('your change'), 'the answer belongs to Claude');
+  ok(prompt.includes('Claude Code answered') && !prompt.includes('You answered') && !prompt.includes('your change') && !prompt.includes('work you did'), 'the answer belongs to Claude');
   const sent = (await listOutbound(a.dir, { agent: 'codex' }))[0];
   for (const c of prior.changes) {
     const pair = 'Before: ' + JSON.stringify(c.words) + '\nAfter: ' + JSON.stringify(c.instead);

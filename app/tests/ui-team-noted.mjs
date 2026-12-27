@@ -14,9 +14,10 @@ const ready = (p) => p.waitForSelector('.sheet .md-block'), open = async (more =
 
 const checks = [
   () => check('Ask another carries the signed edit to a different agent', async () => {
-    const a = await open({ answer: [...KNOWN, 'say', 'Now it holds.', 'end'] }), { p } = a;
+    const a = await open({ w: 1920, more: { 'Style guide.md': 'Keep Ines close.' }, answer: [...KNOWN, 'say', 'Now it holds.', 'end'] }), { p } = a;
     await a.ask('@codex deepen this character');
     await a.done();
+    await p.locator('.mg-named .mg-by', { hasText: 'Style guide' }).waitFor();
     await p.locator('.nc-work .thr-act', { hasText: 'Ask another' }).press('Enter');
     await p.waitForSelector('.thr-who [data-agent=claude][aria-checked=true]');
     a.said.answer = ['say', 'It holds.', 'end'];

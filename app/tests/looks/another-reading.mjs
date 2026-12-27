@@ -20,6 +20,7 @@ export default async function show({ page, dir, theme, light }) {
   await ensureArchiveLayout(root);
   fs.mkdirSync(draft, { recursive: true });
   fs.mkdirSync(path.dirname(note), { recursive: true });
+  fs.writeFileSync(path.join(root, 'memory/notes', title, 'Style guide.md'), 'Stay close to what Alma can hear.');
   fs.writeFileSync(note, thin + '\n\n## At the counter\n\nShe turns the bell round so the dent faces her. Emil is the only one who turns it back.\n\n## What she wants\n\nA crossing before the ice comes.\n');
   fs.writeFileSync(path.join(draft, '01.md'), '“Your name is on the list,” Alma said.\n');
   fs.writeFileSync(path.join(draft, 'manuscript.json'), JSON.stringify({ id, title, kind: 'novel',
@@ -37,5 +38,6 @@ export default async function show({ page, dir, theme, light }) {
     await page.press('.thr-ask', 'Enter');
     await page.waitForSelector('.nc-work .thr-own');
     await page.waitForFunction(() => CSS.highlights.get('hand-codex')?.size);
+    if (page.viewportSize().width >= 1920) await page.locator('.mg-named .mg-by', { hasText: 'Style guide' }).waitFor();
   } finally { await srv.close(); }
 }
