@@ -97,10 +97,12 @@ export function makeQuickThoughtBar({ api, projects, defaultKey = '', onKept, on
         if (!text || !target) return;
         busy = true;
         saveBtn.disabled = true;
+        inputEl.disabled = true;
+        selectEl.disabled = true;
         setError('');
         try {
           const kept = await keepThoughtForProject(api, target, text);
-          inputEl.value = '';
+          if (inputEl.value.trim() === text) inputEl.value = '';
           onKept?.(kept, target);
         } catch (err) {
           const msg = err?.message || 'Could not keep thought.';
@@ -109,6 +111,8 @@ export function makeQuickThoughtBar({ api, projects, defaultKey = '', onKept, on
         } finally {
           busy = false;
           saveBtn.disabled = false;
+          inputEl.disabled = false;
+          selectEl.disabled = false;
         }
       },
     },

@@ -279,11 +279,14 @@ function projectHref(p) {
 }
 
 const unsavedPlansByMs = new Map();
-function unsavedMapFor(msId) {
-  if (!unsavedPlansByMs.has(msId)) unsavedPlansByMs.set(msId, new Map());
-  return unsavedPlansByMs.get(msId);
+const planConflictsByMs = new Map();
+function mapForMs(store, msId) {
+  if (!store.has(msId)) store.set(msId, new Map());
+  return store.get(msId);
 }
-export const hasUnsavedPlans = () => [...unsavedPlansByMs.values()].some((m) => m.size > 0);
+export const hasUnsavedPlans = () =>
+  [...unsavedPlansByMs.values()].some((m) => m.size > 0) ||
+  [...planConflictsByMs.values()].some((m) => m.size > 0);
 
 export function mountHome(host, route, ctx) {
   const allMs = ctx.A.manuscripts || [];
@@ -333,7 +336,7 @@ export function mountHome(host, route, ctx) {
   let expandedNotePath = null;
   const noteBodyCache = new Map();
   let newNoteDraft = { title: '', body: '', expanded: false };
-  const planConflictByN = new Map();
+  const planConflictByN = mapForMs(planConflictsByMs, msId);
   let plansEpoch = 0;
   let peopleRefreshInFlight = false;
   let foldedParts = new Set();
@@ -1319,9 +1322,13 @@ export function mountHome(host, route, ctx) {
     planLine = p.catch(() => {});
     return p;
   };
-  // What could not be saved yet is kept per manuscript across departure so returning never loses it.
-  const unsavedByN = unsavedMapFor(msId);
-  const planNow = (n) => ({ ...planOf(Number(n)), ...unsavedByN.get(Number(n)), ...planConflictByN.get(Number(n))?.localPatch });
+  // What could not be saved yet is kept per manuscript across departure with its original baseRev so retries never overwrite newer edits.
+  const unsavedByN = mapForMs(unsavedPlansByMs, msId);
+  const planNow = (n) => ({
+    ...planOf(Number(n)),
+    ...(unsavedByN.get(Number(n))?.patch || {}),
+    ...(planConflictByN.get(Number(n))?.localPatch || {}),
+  });
   const spot = (list, i, text) => (list[i] === text ? i : list.indexOf(text));
 
   /** patch: what changes, or (plan) => what changes, null for nothing. */
@@ -1330,9 +1337,10 @@ export function mountHome(host, route, ctx) {
   async function savePlanNow(n, given, { undoLabel = null, prevSnapshot = null, undoFn = null, expectedRevOverride = null } = {}) {
     const numN = Number(n);
     const cur = planOf(numN);
+    const prevEntry = unsavedByN.get(numN) || null;
     const wanted = typeof given === 'function' ? given(planNow(numN)) : given;
-    if (!wanted && !unsavedByN.has(numN)) return cur;
-    const patch = { ...unsavedByN.get(numN), ...wanted };
+    if (!wanted && !prevEntry) return cur;
+    const patch = { ...(prevEntry?.patch || {}), ...wanted };
     if (expectedRevOverride === null && planConflictByN.has(numN)) {
       const activeConflict = planConflictByN.get(numN);
       activeConflict.localPatch = { ...activeConflict.localPatch, ...patch };
@@ -1340,9 +1348,14 @@ export function mountHome(host, route, ctx) {
       if (!dead && numN === Number(selectedN)) renderPlanPane();
       return null;
     }
+    const useRev = expectedRevOverride !== null ? expectedRevOverride : (prevEntry?.baseRev || cur.rev);
+    if (!useRev) {
+      unsavedByN.set(numN, { patch, baseRev: '' });
+      if (!dead) setStatus('Could not verify the current chapter plan.');
+      return null;
+    }
     plansEpoch++;
-    const useRev = expectedRevOverride !== null ? expectedRevOverride : cur.rev;
-    const payload = { ...patch, ...(useRev ? { expectedRev: useRev } : {}) };
+    const payload = { ...patch, expectedRev: useRev };
     try {
       const res = await ctx.api('PUT', `/api/manuscripts/${encodeURIComponent(msId)}/plans/${numN}`, payload);
       plansEpoch++;
@@ -1371,7 +1384,7 @@ export function mountHome(host, route, ctx) {
           setStatus('This plan changed elsewhere. Both versions are kept here.');
         }
       } else {
-        unsavedByN.set(numN, patch);
+        unsavedByN.set(numN, { patch, baseRev: useRev });
         if (!dead) setStatus(err.message || 'Could not save plan.');
       }
       return null;
@@ -1421,7 +1434,7 @@ export function mountHome(host, route, ctx) {
               const nextPatch = c.localPatch.plan !== undefined && liveText !== undefined
                 ? { ...c.localPatch, plan: liveText }
                 : c.localPatch;
-              const saved = await saveChapterPlan(n, nextPatch, { expectedRevOverride: c.serverPlan.rev || '' });
+              const saved = await saveChapterPlan(n, nextPatch, { expectedRevOverride: c.serverPlan.rev || emptyPlanRev || '' });
               if (saved) renderDesk();
             },
           },
@@ -2654,6 +2667,9 @@ export function mountFolderHome(host, route, ctx) {
 
   function openQuick(open) {
     switcherOpen = false;
+    const menu = headerEl.querySelector('.sh-works-menu');
+    if (menu) menu.hidden = true;
+    headerEl.querySelector('.sh-works-toggle')?.setAttribute('aria-expanded', 'false');
     if (!open) { quickThoughtHost.hidden = true; quickThoughtHost.replaceChildren(); return; }
     const { form, input } = makeQuickThoughtBar({
       api: ctx.api, projects: studioProjects, defaultKey: studioProjects.find((p) => !p.notesOnly)?.key || studioProjects[0]?.key || '',

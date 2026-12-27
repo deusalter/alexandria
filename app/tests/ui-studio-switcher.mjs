@@ -187,6 +187,38 @@ await check('project-name switcher, Alt+P from Home and writing page, quick cros
     return document.documentElement.dataset.saved || '';
   });
   equal(okState, 'yes', 'returning preserves and retries failed plan so ax:save reports yes');
+
+  // 7. Retrying a failed question does not overwrite a newer question saved from elsewhere (surfaces 409 conflict)
+  failPut = true;
+  await p.fill('.sh-add-inline[aria-label="An open question"]', 'Local Q');
+  await p.press('.sh-add-inline[aria-label="An open question"]', 'Enter');
+  await p.evaluate((id) => { location.hash = `#studio/${id}/home`; }, vol2);
+  await p.waitForFunction((id) => document.querySelector('.page.studio-home')?.dataset.ms === id, vol2);
+  // Save a newer question directly on server while away
+  const curPlan = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans['02'];
+  await a.api('PUT', `/api/manuscripts/${t.MS}/plans/2`, { questions: [...(curPlan?.questions || []), 'Remote Q'], expectedRev: curPlan.rev });
+  failPut = false;
+  await p.evaluate((id) => { location.hash = `#studio/${id}/home?ch=2`; }, t.MS);
+  await p.waitForSelector('.sh-plan-conflict');
+  const afterConflict = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans['02'];
+  ok((afterConflict?.questions || []).includes('Remote Q'), 'retry uses original baseRev so newer remote question is never overwritten');
+  // Conflict survives departure and keeps ax:save failing until resolved
+  await p.evaluate((id) => { location.hash = `#studio/${id}/home`; }, essayId);
+  await p.waitForFunction((id) => document.querySelector('.page.studio-home')?.dataset.ms === id, essayId);
+  const conflictSaved = await p.evaluate(async () => {
+    delete document.documentElement.dataset.saved;
+    window.dispatchEvent(new Event('ax:save'));
+    for (let i = 0; i < 60; i++) {
+      if (document.documentElement.dataset.saved === 'error' || document.documentElement.dataset.saved === 'yes') return document.documentElement.dataset.saved;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    return document.documentElement.dataset.saved || '';
+  });
+  equal(conflictSaved, 'error', 'unresolved departure conflict keeps ax:save returning error');
+  await p.evaluate((id) => { location.hash = `#studio/${id}/home?ch=2`; }, t.MS);
+  await p.waitForSelector('.sh-plan-conflict');
+  await p.click('.sh-plan-conflict-btn:has-text("Use other version")');
+  await p.waitForFunction(() => !document.querySelector('.sh-plan-conflict'));
   await p.close();
 });
 
