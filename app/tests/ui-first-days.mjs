@@ -36,7 +36,7 @@ await t.runner.check('two days apart, two books one evening and two passages wit
   equal(await volume.locator('.yr-band').count(), 2, 'the unread gap is left blank');
   ok(/4 minutes\s+with Walden/.test(await sentence.innerText()), 'only time in this book');
   equal(await p.locator('.yr-dates [aria-pressed=true] span').innerText(), '6 min', 'whole evening');
-  ok((await p.innerText('.yr-stats')).includes('200 words a minute'), 'pace');
+  ok(!(await p.innerText('.yr-detail')).includes('words a minute'), 'four minutes do not establish pace');
   equal(await p.locator('.yr-detail .yr-dates button').count(), 2, 'only reading days, separate from the shelf');
   const other = p.locator('button.yr-volume');
   await other.press('Enter');

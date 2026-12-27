@@ -77,6 +77,9 @@ html[data-light=night] .yr-volume img { filter: brightness(.82); }
 .yr-books { margin: 4vh 0; }
 .yr-books h2 { font: italic 2.5vw var(--f-display); }
 .yr-books em { font-size: 2vw; }
+.yr-brief { padding-bottom: 4vh; }
+.yr-brief .yr-row { align-items: center; flex-wrap: wrap; overflow-wrap: anywhere; }
+.yr-brief .word { font: max(16px, 1.2vw)/1.4 var(--f-you); }
 .yr-row { align-items: center; border-top: 1px solid var(--rule); padding-block: 1vh; font-size: max(17px, 1.25vw); }
 .yr-row > :first-child { width: 29%; }
 .yr-trace { position: relative; flex: 1; margin-right: max(14px, 1vw); height: max(30px, 3vw); border-bottom: 1px solid var(--rule); }

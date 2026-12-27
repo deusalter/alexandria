@@ -205,7 +205,7 @@ async function run() {
         { name: 'voyage.epub', fmt: 'epub', buf: buildEpub({ title: 'Northern Voyage', author: 'Clara North', body: 'The compass needle settled toward magnetic north at dusk.' }) },
         ...(hasPdf ? [{ name: 'report.pdf', fmt: 'pdf', buf: buildMinimalPdf('Arctic Paper', 'Glacial ice shelves advance slowly across the coastal plain.') }] : []),
         { name: 'memoir.docx', fmt: 'docx', buf: buildDocx({ title: 'Harbour Memoir', author: 'Tomas Bell', body: 'Lanterns hung from every bollard along the stone quay.' }) },
-        { name: 'notes.md', fmt: 'md', buf: Buffer.from('---\ntitle: Tidal Notes\nauthor: Maya Lin\n---\n\n# Spring Tides\n\n### Neap\n\nLow water at dusk.\n\n### Spring\n\nHigh water reached the upper wall before noon.\n', 'utf8') },
+        { name: 'notes.md', fmt: 'md', buf: Buffer.from('---\ntitle: Tidal Notes - Maya Lin\nauthor: Maya Lin\n---\n\n# Spring Tides\n\n### Neap\n\nLow water at dusk.\n\n### Spring\n\nHigh water reached the upper wall before noon.\n', 'utf8') },
         { name: 'essay.html', fmt: 'html', buf: Buffer.from('<!doctype html><html><head><title>Soundings</title><meta name="author" content="Jules Verne"></head><body><h1>Soundings</h1><p>Lead weights struck chalk at forty fathoms.</p></body></html>', 'utf8') },
         { name: 'journal.txt', fmt: 'txt', buf: Buffer.from('Chapter 1: Departure\n\nWe weighed anchor as the fog lifted from the outer bar.\n', 'utf8') },
       ];
@@ -224,6 +224,7 @@ async function run() {
         assert.ok(Math.abs(Date.now() - Date.parse(data.work.addedAt)) < 60000, `The moment it came is not kept: ${data.work.addedAt}`);
         if (s.fmt === 'epub') { epubWorkId = data.work.id; epubAddedAt = data.work.addedAt; }
         if (s.fmt === 'md') {
+          assert.equal(data.work.title, 'Tidal Notes');
           // Verify lone H1 followed directly by H3s (no H2 between) is preserved in TOC when frontmatter title differs!
           assert.ok(JSON.stringify(data.work.toc).includes('Spring Tides'), 'Lone H1 before H3s must not be dropped');
         }
@@ -277,7 +278,7 @@ async function run() {
       try {
         // Enqueue: (a) duplicate by title+author, (b) bad unsupported file, (c) corrupt epub, (d) valid new book
         const dupMd = Buffer.from('---\ntitle: Northern Voyage\nauthor: Clara North\n---\n\n# Revised Chapter\n\nUpdated text for the voyage.\n', 'utf8');
-        const freshMd = Buffer.from('---\ntitle: Southern Reef\nauthor: Elena Cruz\n---\n\n# Atoll\n\nCoral heads glowed amber beneath clear water.\n', 'utf8');
+        const freshMd = Buffer.from('---\ntitle: Southern Reef (Cruz, Elena)\nauthor: Elena Cruz\n---\n\n# Atoll\n\nCoral heads glowed amber beneath clear water.\n', 'utf8');
 
         const enqueue = async (filename, buf) => {
           const r = await fetch(`${srv.baseUrl}/api/import/queue`, {

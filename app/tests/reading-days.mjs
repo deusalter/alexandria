@@ -43,4 +43,16 @@ assert.equal(lastLine(late), '1 hour · 31 December 2025');
 assert.equal(lastLine(late, { boundary: 0 }), '1 hour over 2 days · 31 December 2025 – 1 January 2026');
 assert.equal(lastLine([read('2026-02-28'), read('2026-03-01T12:00:00')]), '30 min over 2 days · 28 February–1 March 2026');
 console.log('PASS the last line observes the chosen day boundary and recorded hours');
+// Estimates, leafing and time with notes cannot establish a reading pace.
+const five = read('2026-02-03', 5);
+const enough = { wpm: 200, pph: 48, printed: false };
+assert.equal(pace([{ ...five, paceWords: 999 }]), null);
+assert.equal(pace([{ ...five, paceSeconds: 299 }]), null);
+assert.equal(pace([{ ...five, paceSeconds: 0, paceWords: 0 }]), null);
+assert.deepEqual(pace([read('2026-02-03', 2), read('2026-02-04', 3)]), enough);
+const fast = { ...five, words: 5001, to: 5001, paceWords: 5001, pages: 5001 / 250 };
+assert.equal(pace([fast]), null);
+assert.deepEqual(pace([five, fast]), enough);
+assert.equal(pace([{ ...fast, paceWords: 5000 }]).wpm, 1000);
+assert.equal(pace([{ ...five, from: 1000, to: 0 }]), null);
 console.log('Reading days: all passed');
