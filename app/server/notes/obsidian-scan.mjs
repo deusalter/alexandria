@@ -793,7 +793,17 @@ const ONLY_A_VAULT = /^(?:my |the )?(?:obsidian(?:[\s._-]*vault)?|vault|notes|no
 export function manuscriptTitles(folders, vaultName = '') {
   const leaf = (folder) => folder.split('/').at(-1), low = (name) => name?.toLowerCase();
   const called = folders.map((folder) => {
-    const own = folder.split('/').findLast((name) => name && !ONLY_STRUCTURE.test(name.trim()));
+    const parts = folder.split('/').filter(Boolean);
+    const own = parts.findLast((name, idx) => {
+      const trimmed = name.trim();
+      if (ONLY_STRUCTURE.test(trimmed)) return false;
+      // A trailing "Book" or "Novel" inside a named folder (e.g. "Dusk/Book") gives way to its parent,
+      // while top-level "Book" or "Novel/Draft 1" keeps its own name.
+      if (/^(?:book|novel)$/i.test(trimmed) && idx > 0 && parts.slice(0, idx).some((p) => !ONLY_STRUCTURE.test(p.trim()) && !WORK_PARENT_RE.test(unnumbered(p.trim())))) {
+        return false;
+      }
+      return true;
+    });
     return own || (vaultName && !ONLY_A_VAULT.test(vaultName.trim()) ? vaultName : leaf(folder) || vaultName);
   });
   // Of the folders of twins only the names in which they differ, and no more of these than it takes.
@@ -958,8 +968,10 @@ function suggestFolderAction(folderPath, directFiles, subtreeFiles, keepsDays = 
   // 2. Daybook: evaluated over the folder as a whole (subtree), excluding dated reports like 2026-11-12-pacing-audit
   if (noteFiles.length > 0) {
     const isDayFolder = DAYBOOK_FOLDER_RE.test(leafName);
+    const directNotes = directFiles.filter((f) => f.isNote);
     let datedFilenameCount = 0;
     let dayNoteCount = 0;
+    let directDayNoteCount = 0;
     let explicitDateCount = 0;
     for (const f of noteFiles) {
       const m = DATED_FILENAME_RE.exec(f.stem);
@@ -969,6 +981,7 @@ function suggestFolderAction(folderPath, directFiles, subtreeFiles, keepsDays = 
         if (!isDatedReport(f.stem, day)) {
           dayNoteCount += 1;
           explicitDateCount += 1;
+          if (f.folder === folderPath) directDayNoteCount += 1;
         }
       } else if (f.fmDate) {
         explicitDateCount += 1;
@@ -979,8 +992,9 @@ function suggestFolderAction(folderPath, directFiles, subtreeFiles, keepsDays = 
     // "2026-03-02 Budget with Ana" beside a folder of daily notes is a note on a meeting.
     const called = noteFiles.filter((f) => { const day = f.day || DATED_FILENAME_RE.exec(f.stem)?.[1]; return day && /\p{L}/u.test(f.stem) && !onlyDate(f.stem, day); }).length;
     if (keepsDays && !datedChapters && !isDayFolder && datedFilenameCount && called / noteFiles.length >= 0.6) return { suggest: 'notes', chapters: null };
+    const directFitsDaybook = directNotes.length === 0 || directDayNoteCount / directNotes.length >= 0.6;
     if (
-      (dayNoteCount / noteFiles.length >= 0.6 && !datedChapters) ||
+      (dayNoteCount / noteFiles.length >= 0.6 && directFitsDaybook && !datedChapters) ||
       (isDayFolder && (noteFiles.length < 3 ? explicitDateCount >= 1 : explicitDateCount / noteFiles.length >= 0.5))
     ) {
       return { suggest: 'daybook', chapters: null };
