@@ -16,13 +16,16 @@ async function mark({ ref, text }, other) {
 // The few words nearest the strongest cluster, cut only at word boundaries.
 export function shortMatch({ excerpt, terms }) {
   const plain = excerpt.replace(/\s+/g, ' ').trim(), parts = plain.split(' ');
+  if (parts.length <= 17) return plain;
   const shared = new Set(terms), hits = parts.map(s => shared.has(s.toLowerCase().normalize('NFD').replace(/[^\p{L}]/gu, '')));
   let at = 0, best = -1;
   for (let i = 0; i <= Math.max(0, parts.length - 13); i++) {
     const count = hits.slice(i, i + 13).filter(Boolean).length;
     if (count > best) { at = i; best = count; }
   }
-  return (at ? '… ' : '') + parts.slice(at, at + 13).join(' ') + (at + 13 < parts.length ? ' …' : '');
+  let end = at + 13;
+  while (end > at + 8 && /^(?:the|a|an|of|to|on|in|and|or|with|for)$/i.test(parts[end - 1])) end--;
+  return (at ? '… ' : '') + parts.slice(at, end).join(' ') + (end < parts.length ? ' …' : '');
 }
 
 // space() gives the margin, the line of the text and everything already beside the page.

@@ -54,7 +54,19 @@ export default async function show({ page, dir, theme, light, place }) {
     await page.route('**/api/connections/nearby-note', r => r.fulfill({ json: { item: { title: 'The crossing', ref: 'note:The Winter Post/The crossing.md', excerpt, terms: ['brass', 'key', 'scarlet', 'wool', 'ferry', 'office'] } } }));
     const studio = place === 'studio';
     await page.goto(baseUrl + '/ui/index.html?nohint&fresh&theme=' + theme + '&light=' + light + (studio ? '#studio/' + id + '/01' : '#human-memory/n/' + encodeURI(rel)));
-    if (studio) await page.locator('.cm-line').filter({ hasText: 'Inside was the brass key' }).first().click();
-    await page.locator('.nearby-note').waitFor({ timeout: 12000 });
+    if (studio) {
+      await page.waitForFunction(() => window.AX?.state.page?.view?.state.doc.toString().includes('Inside was'));
+      await page.evaluate(() => {
+        const v = AX.state.page.view, pos = v.state.doc.toString().indexOf('Inside was');
+        v.dispatch({ selection: { anchor: pos + 10 }, scrollIntoView: true }); v.focus();
+      });
+    }
+    try { await page.locator('.nearby-note').waitFor({ timeout: 9000 }); }
+    catch (e) {
+      throw new Error(await page.evaluate(async () => {
+        const v = AX.state.page.view, p = v && (await import('/ui/desk/near.js')).paragraph(v.state);
+        return JSON.stringify([document.activeElement.className, v?.hasFocus, p, p && v.coordsAtPos(p.from), document.querySelector('.margin.right')?.clientWidth, document.querySelector('.nearby-note')?.outerHTML]);
+      }) + e.message);
+    }
   } finally { await srv.close(); }
 }
