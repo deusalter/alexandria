@@ -103,29 +103,79 @@ function disambiguateRegionNames(regions) {
   for (const group of byLeaf.values()) {
     if (group.length <= 1) continue;
     // Give each colliding region the folder name directly above it ("Essays · Drafts").
-    // If two still share that immediate parent, walk up symmetrically to the nearest distinguishing ancestor.
-    const initial = group.map(({ segs }) => (segs.length >= 2 ? segs[segs.length - 2] : ''));
+    // If two share that immediate parent, first try a single distinguishing ancestor ("Work · Notes"),
+    // and if even single ancestors repeat across a grid (e.g. Essays/2025 vs Novel/2025 & Essays/2026 vs Novel/2026),
+    // fall back to the shortest unique ancestor path suffix ("Essays/2025 · Drafts").
+    const parentsOf = group.map(({ segs }) => segs.slice(0, Math.max(0, segs.length - 1)));
+    const initial = parentsOf.map((ps) => (ps.length ? ps[ps.length - 1] : ''));
     const chosen = initial.slice();
+    const initialCounts = new Map();
+    for (const p of initial) initialCounts.set(p.toLowerCase(), (initialCounts.get(p.toLowerCase()) || 0) + 1);
+
+    // Step A: for regions whose immediate parent collided, try a single higher ancestor that is unique across the whole group.
+    const singleCand = new Array(group.length).fill(null);
     for (let i = 0; i < group.length; i++) {
-      const segs = group[i].segs;
-      if (segs.length < 3) continue;
-      const dup = initial.some((p, j) => j !== i && p.toLowerCase() === initial[i].toLowerCase());
-      if (!dup) continue;
-      for (let up = segs.length - 3; up >= 0; up--) {
-        const cand = segs[up];
-        const depth = segs.length - 1 - up;
-        const unique = group.every((other, j) => {
-          if (j === i) return true;
-          const oParent = initial[j];
-          const oSame = other.segs.length > depth ? other.segs[other.segs.length - 1 - depth] : oParent;
-          return cand.toLowerCase() !== oSame.toLowerCase() && cand.toLowerCase() !== oParent.toLowerCase();
+      if ((initialCounts.get(initial[i].toLowerCase()) || 0) <= 1) continue;
+      const ps = parentsOf[i];
+      for (let up = ps.length - 2; up >= 0; up--) {
+        const cand = ps[up];
+        const low = cand.toLowerCase();
+        const depthFromLeaf = ps.length - up;
+        const collides = group.some((_, j) => {
+          if (j === i) return false;
+          const ops = parentsOf[j];
+          const oSame = ops.length >= depthFromLeaf ? ops[ops.length - depthFromLeaf] : '';
+          return low === oSame.toLowerCase() || low === initial[j].toLowerCase();
         });
-        if (unique) {
-          chosen[i] = cand;
+        if (!collides) {
+          singleCand[i] = cand;
           break;
         }
       }
     }
+    for (let i = 0; i < group.length; i++) {
+      if (singleCand[i]) chosen[i] = singleCand[i];
+    }
+
+    // Step B: if any labels still collide (e.g. 2x2 year/project matrix), expand colliding entries to the shortest unique parent suffix.
+    const countChosen = () => {
+      const m = new Map();
+      for (const p of chosen) m.set(p.toLowerCase(), (m.get(p.toLowerCase()) || 0) + 1);
+      return m;
+    };
+    let counts = countChosen();
+    if ([...counts.values()].some((v) => v > 1)) {
+      const stillDup = new Set();
+      for (let i = 0; i < group.length; i++) {
+        if ((counts.get(chosen[i].toLowerCase()) || 0) > 1) stillDup.add(i);
+      }
+      const maxLen = Math.max(0, ...parentsOf.map((ps) => ps.length));
+      for (let len = 2; len <= maxLen && stillDup.size > 0; len++) {
+        const nextTrial = new Map();
+        for (const i of stillDup) {
+          const ps = parentsOf[i];
+          nextTrial.set(i, ps.slice(Math.max(0, ps.length - len)).join('/'));
+        }
+        for (const i of [...stillDup]) {
+          const cand = nextTrial.get(i);
+          const low = cand.toLowerCase();
+          const dup = group.some((_, j) => {
+            if (j === i) return false;
+            const other = nextTrial.has(j) ? nextTrial.get(j) : chosen[j];
+            return other.toLowerCase() === low;
+          });
+          if (!dup) {
+            chosen[i] = cand;
+            stillDup.delete(i);
+          }
+        }
+      }
+      // Final safety fallback: full parent path for any entry still colliding.
+      for (const i of stillDup) {
+        if (parentsOf[i].length) chosen[i] = parentsOf[i].join('/');
+      }
+    }
+
     for (let i = 0; i < group.length; i++) {
       const parent = chosen[i];
       const { r } = group[i];
@@ -354,22 +404,33 @@ export function partitionFolderRegions(linkedNotes, opts = {}) {
             .map(([fp, list]) => ({ path: fp, name: fp ? fp.split('/').pop() : 'Notes', notes: list }))
             .sort((a, b) => b.notes.length - a.notes.length || (a.path < b.path ? -1 : 1));
           const smallFloor = totalNotes >= 120 ? Math.max(8, Math.floor(totalNotes * 0.018)) : 0;
+          const quietFolders = new Set(
+            quietSpec && Array.isArray(quietSpec.folders) ? quietSpec.folders.map(cleanPath) : [],
+          );
+          const alreadyQuiet = [];
+          const newcomers = [];
+          for (const g of groups) {
+            if (quietSpec && quietFolders.has(g.path)) alreadyQuiet.push(g);
+            else newcomers.push(g);
+          }
           const promoted = [];
-          const leftover = [];
-          if (!quietSpec) {
-            for (const g of groups) {
-              const free = maxRegions - out.length - promoted.length;
-              const moreAfter = groups.length - promoted.length - leftover.length - 1;
-              const reserveQuiet = moreAfter >= 1 && (leftover.length > 0 || g.notes.length < smallFloor) ? 1 : 0;
-              const canPromote = free - reserveQuiet >= 1 && (groups.length === 1 || g.notes.length >= smallFloor || groups.length <= free);
-              if (canPromote) promoted.push(g);
-              else leftover.push(g);
-            }
-            if (leftover.length === 1 && out.length + promoted.length < maxRegions) {
-              promoted.push(leftover.pop());
-            }
-          } else {
-            leftover.push(...groups);
+          const leftover = alreadyQuiet.slice();
+          for (let idx = 0; idx < newcomers.length; idx++) {
+            const g = newcomers[idx];
+            const remainingNew = newcomers.length - idx - 1;
+            const free = maxRegions - out.length - promoted.length;
+            // Reserve 1 slot whenever a quiet group already exists or remaining folders won't all fit individually.
+            const needsQuietSlot = leftover.length > 0 || remainingNew + 1 > free;
+            const reserveQuiet = needsQuietSlot ? 1 : 0;
+            const substantial = g.notes.length >= Math.max(smallFloor, 8);
+            const canPromote =
+              free - reserveQuiet >= 1 &&
+              (substantial || (!quietSpec && leftover.length === 0 && newcomers.length <= free));
+            if (canPromote) promoted.push(g);
+            else leftover.push(g);
+          }
+          if (!quietSpec && leftover.length === 1 && out.length + promoted.length < maxRegions) {
+            promoted.push(leftover.pop());
           }
           for (const g of promoted) {
             out.push({
@@ -401,7 +462,9 @@ export function partitionFolderRegions(linkedNotes, opts = {}) {
             });
           }
         }
-        return { regions: disambiguateRegionNames(out), foldedCount };
+        if (out.length <= maxRegions) {
+          return { regions: disambiguateRegionNames(out), foldedCount };
+        }
       }
     }
   }

@@ -535,6 +535,52 @@ await check('duplicate region names carry their parent folder while unique regio
     addedNames.includes('Essays · Drafts') && addedNames.includes('Novel · Drafts'),
     `Expected both Essays · Drafts and Novel · Drafts after adding second Drafts folder; got ${addedNames.join(', ')}`,
   );
+
+  // Same 7 folders + an existing quiet group of 2 tiny 1-note folders -> adding 20 notes in Novel/Drafts must STILL promote Novel/Drafts
+  const withQuietBase = baseSeven.concat([
+    { id: 'tiny-a', folder: 'TinyA', title: 'Tiny A' },
+    { id: 'tiny-b', folder: 'TinyB', title: 'Tiny B' },
+  ]);
+  const rQuietBase = partitionFolderRegions(withQuietBase, { minRegions: 7, maxRegions: 12 });
+  assert.equal(rQuietBase.regions.filter((r) => !r.unnamed).length, 7);
+  assert.equal(rQuietBase.regions.filter((r) => r.unnamed).length, 1);
+  const prevWithQuiet = rQuietBase.regions.map((r) => ({ path: r.path, name: r.name, folders: r.folders, quiet: r.quiet }));
+  const rQuietAdded = partitionFolderRegions(
+    withQuietBase.concat(Array.from({ length: 20 }, (_, i) => ({ id: `nq-${i}`, folder: 'Novel/Drafts', title: `NQ ${i}` }))),
+    { minRegions: 7, maxRegions: 12, prevRegions: prevWithQuiet },
+  );
+  const quietAddedNames = rQuietAdded.regions.filter((r) => !r.unnamed).map((r) => r.name).sort();
+  assert.ok(
+    quietAddedNames.includes('Essays · Drafts') && quietAddedNames.includes('Novel · Drafts'),
+    `Existing quiet group must not hide newly added Novel/Drafts; got ${quietAddedNames.join(', ')}`,
+  );
+  assert.equal(rQuietAdded.regions.filter((r) => r.unnamed).length, 1, 'The two tiny folders remain together in one quiet group');
+
+  // 2x2 repeated project/year matrix must yield 4 distinct names (no duplicate "2025 · Drafts" or "2026 · Drafts")
+  const matrix = [];
+  for (const rel of ['Essays/2025/Drafts', 'Essays/2026/Drafts', 'Novel/2025/Drafts', 'Novel/2026/Drafts']) {
+    for (let i = 0; i < 20; i++) matrix.push({ id: `${rel}-${i}`, folder: rel, title: `M ${i}` });
+  }
+  const rMatrix = partitionFolderRegions(matrix, { minRegions: 7, maxRegions: 12 });
+  const matrixNames = rMatrix.regions.filter((r) => !r.unnamed).map((r) => r.name).sort();
+  assert.equal(new Set(matrixNames).size, 4, `Expected 4 distinct labels for 2x2 matrix, got ${matrixNames.join(', ')}`);
+  assert.deepEqual(
+    matrixNames,
+    ['Essays/2025 · Drafts', 'Essays/2026 · Drafts', 'Novel/2025 · Drafts', 'Novel/2026 · Drafts'],
+    `Unexpected 2x2 matrix labels: ${matrixNames.join(', ')}`,
+  );
+
+  // 11 20-note folders + 2 new 20-note folders added at once must never exceed maxRegions (12)
+  const eleven = [];
+  for (let k = 1; k <= 11; k++) for (let i = 0; i < 20; i++) eleven.push({ id: `e-${k}-${i}`, folder: `Topic${String(k).padStart(2, '0')}`, title: `E ${i}` });
+  const r11 = partitionFolderRegions(eleven, { minRegions: 7, maxRegions: 12 });
+  const prev11 = r11.regions.map((r) => ({ path: r.path, name: r.name, folders: r.folders, quiet: r.quiet }));
+  const elevenPlusTwo = eleven.concat(
+    Array.from({ length: 20 }, (_, i) => ({ id: `x1-${i}`, folder: 'ExtraOne', title: `X1 ${i}` })),
+    Array.from({ length: 20 }, (_, i) => ({ id: `x2-${i}`, folder: 'ExtraTwo', title: `X2 ${i}` })),
+  );
+  const r11Plus2 = partitionFolderRegions(elevenPlusTwo, { minRegions: 7, maxRegions: 12, prevRegions: prev11 });
+  assert.ok(r11Plus2.regions.length <= 12, `11 + 2 new folders exceeded maxRegions: ${r11Plus2.regions.length}`);
 });
 
 await check('graph cache version bump invalidates stale v17 duplicate folder names on unchanged archive', async () => {
