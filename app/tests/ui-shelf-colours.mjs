@@ -33,6 +33,7 @@ async function open(how, media = 'no-preference') {
     window.__go = () => messages.postMessage('ready');
     window.__asked = window.__half = window.__contexts = 0;
     window.__sheets = window.__painted = window.__behindSearch = 0;
+    window.__edges = [];
     const observe = MutationObserver.prototype.observe;
     MutationObserver.prototype.observe = function (target, options) {
       if (target.id === 'main' && target.inert && options?.attributeFilter?.includes('inert')) window.__held = true;
@@ -41,6 +42,7 @@ async function open(how, media = 'no-preference') {
     const post = Worker.prototype.postMessage;
     Worker.prototype.postMessage = function (job, ...more) {
       if (job?.all && job.n) {
+        if (job.all[0].w === 126 && job.all[0].h === 400) window.__edges.push(job.all.length);
         if (job.all.some(o => o.shelf)) window.__sheets++;
         if (document.getElementById('main')?.inert) window.__behindSearch++;
         this.addEventListener('message', () => window.__painted++, { once: true });
@@ -72,6 +74,7 @@ await Promise.all([
     await p.waitForFunction(() => window.__painted > 0);
     await p.waitForFunction(() => window.__held || window.__behindSearch);
     equal(await p.evaluate(() => window.__behindSearch), 0, 'no new washes while Search is open');
+    equal(await p.evaluate(() => window.__edges), [1], 'Search can come between the first and second edges');
     await p.keyboard.press('Escape');
     await within(async () => (await colour(p)) > COLOUR, 'the colour comes'); equal(await p.evaluate(() => window.__waits), [], 'nor afterwards'); await p.waitForFunction(() => !document.querySelector('[data-dry]')); ok(await p.evaluate(() => window.__half > 0), 'softly'); equal(await pale(), true, 'and pale on its colour');
     equal(await p.evaluate(() => window.__contexts), 0, 'no shader work on the page');
