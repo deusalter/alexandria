@@ -41,7 +41,7 @@ try {
     const at = document.querySelector('#finder .fi-field');
     new MutationObserver(() => {
       const progress = at.querySelector('[role=progressbar]');
-      if (progress) window.counts.push([progress.getAttribute('aria-label'), Number(progress.getAttribute('aria-valuenow')), Number(progress.getAttribute('aria-valuemax'))]);
+      if (progress) window.counts.push([progress.getAttribute('aria-label'), Number(progress.getAttribute('aria-valuenow')), Number(progress.getAttribute('aria-valuemax')), progress.textContent]);
     }).observe(at, { childList: true, subtree: true, attributes: true });
   });
   const res = await fetch(url + '/api/notes/import/obsidian/run', {
@@ -53,6 +53,7 @@ try {
   const counts = await page.evaluate(() => window.counts);
   for (const label of ['Reading files', 'Reading notes']) {
     const steps = counts.filter(([what]) => what === label);
+    for (const [, n, total, text] of steps) assert.equal(text, n + ' of ' + total + (label === 'Reading files' ? ' files' : ' notes'));
     assert.ok(steps.some(([,n,total]) => n > 0 && n < total && total === (label === 'Reading files' ? 240 : 241)), label);
   }
   assert.equal(getActiveArchiveIndex(archiveDir).readingNow(), null);

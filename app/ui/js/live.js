@@ -123,7 +123,7 @@ function reading(count) {
   slot.setAttribute('aria-label', name);
   slot.setAttribute('aria-valuenow', done);
   if (slot.getAttribute('aria-valuemax') !== String(total)) slot.setAttribute('aria-valuemax', total);
-  slot.textContent = name + ' ' + done + ' / ' + total;
+  slot.textContent = done.toLocaleString('en-US') + ' of ' + total.toLocaleString('en-US') + (count.files != null ? ' files' : ' notes');
   if (searching()) showReading();
 }
 
