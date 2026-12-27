@@ -548,4 +548,93 @@ await check('when the notes cannot be read, a new note goes to the folder of the
   await p.close();
 });
 
+await check('early book (up to 4 chapters) sets open leaf large without scrollbars, keeps empty chapters small, hides strands under 3 written chapters, uses one focus mark, and opens on Enter/double-click', async () => {
+  const longOpening = [
+    'White ground stretched from the timber slipway to the outer stake where Ines knelt with her brass rule.',
+    'She checked the notch Corviston had cut at Candlemas, half a hand lower than the winter register.',
+    'Down by the drying pans, Hale lifted the shutter on the third sluice while the bell rang.',
+  ].join('\n\n');
+  const a = await t.archive({
+    title: 'The Salt Assize',
+    parts: [],
+    chapters: [
+      { n: 1, title: 'White Ground', text: longOpening },
+      { n: 2, title: 'The Salt Tally', text: '' },
+    ],
+  });
+  const p = await open(a, `#studio/${t.MS}/home`);
+  await p.waitForSelector('.sh-panorama.is-early .sh-chapter.is-early-lead');
+
+  // Keyboard focus on the already-open chapter shows ONE mark (no outer outline on .sh-chapter or double outline on .sh-sheet)
+  await p.keyboard.press('Tab');
+  await p.locator('.sh-chapter[data-n="1"]').focus();
+  const initial = await p.evaluate(() => {
+    const col1 = document.querySelector('.sh-chapter[data-n="1"]');
+    const col2 = document.querySelector('.sh-chapter[data-n="2"]');
+    const sheet1 = col1.querySelector('.sh-sheet');
+    const track = document.querySelector('.sh-track');
+    const strandsWrap = document.querySelector('.sh-strands-wrap');
+    const paras = [...col1.querySelectorAll('.sh-leaf-p')].map((e) => e.textContent);
+    return {
+      lead1: col1.classList.contains('is-early-lead'),
+      lead2: col2.classList.contains('is-early-lead'),
+      w1: Math.round(col1.getBoundingClientRect().width),
+      w2: Math.round(col2.getBoundingClientRect().width),
+      noScroll: track.scrollWidth <= track.clientWidth + 1,
+      strandsHidden: strandsWrap.hidden,
+      colOutline: getComputedStyle(col1).outlineStyle,
+      sheetOutline: getComputedStyle(sheet1).outlineStyle,
+      paras,
+    };
+  });
+  ok(initial.lead1 && !initial.lead2, 'written chapter 1 leads the early-book row');
+  ok(initial.w1 > initial.w2 * 1.4, `written leaf (${initial.w1}px) is substantially wider than empty companion (${initial.w2}px)`);
+  ok(initial.noScroll, 'no horizontal overflow or scrollbar with two chapters');
+  ok(initial.strandsHidden, 'strands stay hidden until three chapters have words');
+  equal(initial.colOutline, 'none', 'no outer focus box around the chapter wrapper');
+  equal(initial.sheetOutline, 'none', 'selected focused sheet uses a single border mark instead of a second outline');
+  equal(initial.paras.length, 3, 'all real opening paragraphs appear intact on the leaf');
+  ok(initial.paras[2].endsWith('bell rang.'), 'opening words are never shortened mid-word');
+
+  // Selecting the empty chapter moves only the mark and plan desk; chapter 1 keeps the large leaf (no jump)
+  await p.click('.sh-chapter[data-n="2"]');
+  await p.waitForFunction(() => document.querySelector('.sh-chapter[data-n="2"]')?.classList.contains('is-selected'));
+  const afterEmptyClick = await p.evaluate(() => {
+    const col1 = document.querySelector('.sh-chapter[data-n="1"]');
+    const col2 = document.querySelector('.sh-chapter[data-n="2"]');
+    return {
+      lead1: col1.classList.contains('is-early-lead'),
+      lead2: col2.classList.contains('is-early-lead'),
+      w1: Math.round(col1.getBoundingClientRect().width),
+      w2: Math.round(col2.getBoundingClientRect().width),
+    };
+  });
+  ok(afterEmptyClick.lead1 && !afterEmptyClick.lead2, 'empty chapter never takes the large room');
+  equal(afterEmptyClick.w1, initial.w1, 'chapter 1 width does not jump when selecting empty chapter');
+  equal(afterEmptyClick.w2, initial.w2, 'chapter 2 width does not jump when selected');
+
+  // Enter on the large leaf opens the chapter writing page
+  await p.click('.sh-chapter[data-n="1"]');
+  await p.locator('.sh-chapter[data-n="1"]').focus();
+  await p.keyboard.press('Enter');
+  await p.waitForFunction(() => location.hash.includes(`#studio/${t.MS}/01`));
+
+  // Return to Home and double-click the large leaf -> opens writing page too
+  await p.evaluate((id) => { location.hash = `#studio/${id}/home`; }, t.MS);
+  await p.waitForSelector('.sh-chapter[data-n="1"].is-early-lead');
+  await p.dblclick('.sh-chapter[data-n="1"]');
+  await p.waitForFunction(() => location.hash.includes(`#studio/${t.MS}/01`));
+
+  // Five chapters stay in the standard panorama row (not early-book mode)
+  await p.evaluate((id) => { location.hash = `#studio/${id}/home`; }, t.MS);
+  await p.waitForSelector('.sh-add-chapter-head');
+  for (let i = 0; i < 3; i++) {
+    await p.click('.sh-add-chapter-head');
+    const want = 3 + i;
+    await p.waitForFunction((n) => document.querySelectorAll('.sh-chapter').length === n, want);
+  }
+  equal(await p.locator('.sh-panorama.is-early').count(), 0, 'five chapters leave early-book mode');
+  await p.close();
+});
+
 await t.finish();
