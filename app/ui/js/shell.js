@@ -297,20 +297,6 @@ function wireHead() {
   new MutationObserver(fitHead).observe(id('unsent'), { attributeFilter: ['hidden'], childList: true });
   new MutationObserver(fitHead).observe(id('heard'), { attributeFilter: ['hidden'], childList: true });
   new MutationObserver(fitHead).observe(id('reading-files'), { attributeFilter: ['hidden', 'aria-valuemax'] });
-  // The server is told while you type, read or turn pages, so that nothing it does unasked goes on until you pause.
-  let lastTypingPing = 0;
-  const noteTyping = (e, looking) => {
-    if (!location.protocol.startsWith('http')) return;
-    const now = Date.now();
-    if (now - lastTypingPing < 5000) return;
-    lastTypingPing = now;
-    fetch('/api/discoveries/activity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(looking ? { looking } : {}) }).catch(() => {});
-  };
-  // A graph moves by itself, and says so as long as it does (graphs/rest.js).
-  window.addEventListener('message', e => { if (e.data?.type === 'graph.moving' && e.origin === location.origin && document.documentElement.dataset.surface === 'graph') noteTyping(null, true); });
-  document.addEventListener('input', noteTyping, true);
-  for (const kind of ['wheel', 'pointerdown']) document.addEventListener(kind, noteTyping, { capture: true, passive: true }); // you read, or turn a page
-  document.addEventListener('keydown', noteTyping, true);
 }
 
 /** Left open over night, the app opens the day when you come back to it, as a start does. What you are in the middle of is not taken from you:

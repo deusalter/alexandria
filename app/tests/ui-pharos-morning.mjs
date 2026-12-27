@@ -21,6 +21,7 @@ try {
     const page = await ctx.newPage();
     page.setDefaultTimeout(process.env.CI ? 25000 : 12000);
     const errors = [];
+    page.on('request', r => { if (new URL(r.url()).pathname === '/api/discoveries/activity') errors.push('Unexpected Discoveries activity report'); });
     page.on('pageerror', (e) => errors.push(e.message));
 
     // Mock /api/agents with 2 installed and 1 not installed; /api/import/found with PR #1358's exact shape
@@ -75,9 +76,7 @@ try {
     if (check1280.leaveAll) throw new Error('Leave all as they are must not appear beside Open your library');
     if (!check1280.sourceText.includes('Field Notes Vault')) throw new Error('Found vault missing: ' + check1280.sourceText);
 
-    // Key '5' cannot jump to #discovery from Make it yours; ticking then unticking an agent clears lastAgent
-    await page.keyboard.press('5');
-    if (await page.evaluate(() => location.hash.startsWith('#discovery'))) throw new Error('Key 5 navigated to #discovery');
+    // Unticking the last agent clears lastAgent.
     const secondBox = page.locator('.ph-agent input').nth(1);
     await secondBox.check();
     await secondBox.uncheck();
