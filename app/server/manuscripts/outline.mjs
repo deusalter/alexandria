@@ -242,9 +242,17 @@ export function replaceHeadingBody(raw, { level, heading, occurrence = 0 }, next
   const text = String(raw || '');
   const eol = text.includes('\r\n') ? '\r\n' : '\n';
   const headings = parseOutlineMarkdown(text);
-  const target = headings.find(
-    (h) => h.level === Number(level) && h.rawText.toLowerCase() === String(heading || '').toLowerCase() && h.occurrence === Number(occurrence || 0)
+  const lvl = Number(level);
+  let target = headings.find(
+    (h) => h.level === lvl && h.rawText.toLowerCase() === String(heading || '').toLowerCase() && h.occurrence === Number(occurrence || 0)
   );
+  if (!target) {
+    const nt = normalizeTitle(heading);
+    if (nt) {
+      const sameNorm = headings.filter((h) => h.level === lvl && normalizeTitle(h.rawText) === nt);
+      if (sameNorm.length === 1) target = sameNorm[0];
+    }
+  }
   if (!target) throw httpError(404, `Heading "${heading}" is no longer in the outline note.`);
   const clean = String(nextBody || '').replace(/\r\n?/g, '\n').trim();
   const prefix = text.slice(0, target.bodyStart);
@@ -267,6 +275,7 @@ function matchOutlineChapters(existingChapters, outlineChapters, existingLinks =
       outlineByKey.set(`${oh.level}:${oh.heading.toLowerCase()}#${oh.occurrence}`, oh);
     }
     const sortedLinks = Object.entries(existingLinks).sort((a, b) => Number(a[0]) - Number(b[0]));
+    const unmatchedLinks = [];
     for (const [k, link] of sortedLinks) {
       const ch = existingByN.get(Number(k));
       if (!ch || usedExisting.has(ch.n) || !link?.heading) continue;
@@ -275,6 +284,35 @@ function matchOutlineChapters(existingChapters, outlineChapters, existingLinks =
       if (oh && !pinnedByOutlineIdx.has(oh.index)) {
         pinnedByOutlineIdx.set(oh.index, ch);
         usedExisting.add(ch.n);
+      } else {
+        unmatchedLinks.push({ ch, link });
+      }
+    }
+    // 1b. If a linked heading was renumbered in the note (e.g. "2. Noon" -> "3. Noon"), preserve the link when its normalized title is unique
+    if (unmatchedLinks.length) {
+      const linkNormCounts = new Map();
+      for (const { link } of unmatchedLinks) {
+        const nt = normalizeTitle(link.heading);
+        if (nt) linkNormCounts.set(nt, (linkNormCounts.get(nt) || 0) + 1);
+      }
+      const remOhNormCounts = new Map();
+      const remOhByNorm = new Map();
+      for (const oh of outlineChapters) {
+        if (pinnedByOutlineIdx.has(oh.index)) continue;
+        const nt = normalizeTitle(oh.heading);
+        if (!nt) continue;
+        remOhNormCounts.set(nt, (remOhNormCounts.get(nt) || 0) + 1);
+        remOhByNorm.set(nt, oh);
+      }
+      for (const { ch, link } of unmatchedLinks) {
+        const nt = normalizeTitle(link.heading);
+        if (nt && linkNormCounts.get(nt) === 1 && remOhNormCounts.get(nt) === 1) {
+          const oh = remOhByNorm.get(nt);
+          if (oh && !pinnedByOutlineIdx.has(oh.index) && !usedExisting.has(ch.n)) {
+            pinnedByOutlineIdx.set(oh.index, ch);
+            usedExisting.add(ch.n);
+          }
+        }
       }
     }
   }
@@ -793,13 +831,52 @@ export async function readOutlineOverlay(archiveDir, msId) {
     return oa - ob || na - nb;
   });
 
+  // Match exact (heading, occurrence) first; then unique non-empty normalized title (handles renumbered swaps like "2. Noon" -> "3. Noon")
+  const hitByN = new Map();
+  const unmatchedLinks = [];
   for (const [k, link] of linkEntries) {
     const n = Number(k);
     const exactKey = `${String(link.heading || '').toLowerCase()}#${Number(link.occurrence || 0)}`;
     const hit = byKey.get(exactKey);
     if (hit) {
-      const hitKey = `${hit.heading.toLowerCase()}#${hit.occurrence}`;
-      matchedOutlineKeys.add(hitKey);
+      matchedOutlineKeys.add(`${hit.heading.toLowerCase()}#${hit.occurrence}`);
+      hitByN.set(n, hit);
+    } else {
+      unmatchedLinks.push([n, link]);
+    }
+  }
+  if (unmatchedLinks.length) {
+    const linkNormCounts = new Map();
+    for (const [, link] of unmatchedLinks) {
+      const nt = normalizeTitle(link.heading);
+      if (nt) linkNormCounts.set(nt, (linkNormCounts.get(nt) || 0) + 1);
+    }
+    const remOutlineNormCounts = new Map();
+    const remOutlineByNorm = new Map();
+    for (const c of ext.chapters) {
+      const ck = `${c.heading.toLowerCase()}#${c.occurrence}`;
+      if (matchedOutlineKeys.has(ck)) continue;
+      const nt = normalizeTitle(c.heading);
+      if (!nt) continue;
+      remOutlineNormCounts.set(nt, (remOutlineNormCounts.get(nt) || 0) + 1);
+      remOutlineByNorm.set(nt, c);
+    }
+    for (const [n, link] of unmatchedLinks) {
+      const nt = normalizeTitle(link.heading);
+      if (nt && linkNormCounts.get(nt) === 1 && remOutlineNormCounts.get(nt) === 1) {
+        const hit = remOutlineByNorm.get(nt);
+        if (hit) {
+          matchedOutlineKeys.add(`${hit.heading.toLowerCase()}#${hit.occurrence}`);
+          hitByN.set(n, hit);
+        }
+      }
+    }
+  }
+
+  for (const [k] of linkEntries) {
+    const n = Number(k);
+    const hit = hitByN.get(n);
+    if (hit) {
       if ((metaChByN.get(n)?.words || 0) === 0) unwrittenOrder.push(hit.index);
       liveByN.set(n, {
         plan: hit.body,
