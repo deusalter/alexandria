@@ -462,6 +462,7 @@ await check('a book asks for counts and its own matches, then releases the conne
   writeFile(a.dir, 'memory/notes/Ferry/Places/Orchard.md', 'On the hill.');
   writeFile(a.dir, 'memory/notes/Another/Orchard.md', 'Elsewhere.');
   await a.api('GET', '/api/notes/tree?sync=1');
+  await a.api('PUT', '/api/notes/privacy', { folders: [{ folder: 'Ferry/Places', allowAgents: false }] });
   const p = t.watch(await (await t.context()).newPage());
   const lists = [], cards = [];
   p.on('request', r => { if (r.url().includes('/api/notes/list?')) lists.push(r.url()); });
@@ -473,10 +474,13 @@ await check('a book asks for counts and its own matches, then releases the conne
   ok(first.length < 1500, 'no excerpts for closed folders: ' + first.length);
   const data = JSON.parse(first);
   equal(data.notes.map(n => n.path), ['Ferry/Places/Orchard.md'], 'the chapter match belongs to this book');
+  equal(data.notes[0].allowAgents, false, 'a matching note stays closed');
   equal(data.total, 81, 'the other titles are counted');
   await p.click('.sh-folder-line:has-text("Places")');
   await p.waitForSelector('.sh-folder-contents .sh-note-card');
-  equal((await cards.at(-1).json()).notes.length, 81, 'the folder is brought on demand');
+  const folder = await cards.find(r => r.request().postDataJSON().folder).json();
+  equal(folder.notes.length, 81, 'the folder is brought on demand');
+  ok(folder.notes.every(n => n.allowAgents === false), 'the folder keeps the same privacy');
 
   await p.evaluate(() => {
     const get = window.fetch;

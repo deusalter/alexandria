@@ -437,6 +437,7 @@ export function mountHome(host, route, ctx) {
   }
 
   async function chapterNotes() {
+    if (reads.signal.aborted) return false;
     const mine = ++requested;
     const others = allMs.map(m => m.id).filter(id => id !== msId).slice(0, 12);
     const next = await requestNotes({ ...forChapter(chapterByN(selectedN)), others });
@@ -2171,7 +2172,7 @@ export function mountHome(host, route, ctx) {
         read(`/api/manuscripts/${encId}/people?now=1`).catch(() => null),
         read(`/api/manuscripts/${encId}/people/notes`).catch(() => null),
       ]);
-      if (dead) return;
+      if (reads.signal.aborted) return;
       if (freshPeople) people = freshPeople;
       if (freshNotes?.notes) peopleNotes = freshNotes.notes;
       const chs = chapters();
@@ -2197,7 +2198,7 @@ export function mountHome(host, route, ctx) {
   async function reloadPlans() {
     const epoch = ++plansEpoch;
     const res = await read(`/api/manuscripts/${encodeURIComponent(msId)}/plans`).catch(() => ({ plans: {} }));
-    if (dead || epoch !== plansEpoch) return;
+    if (dead || reads.signal.aborted || epoch !== plansEpoch) return;
     if (res?.emptyRev) emptyPlanRev = res.emptyRev;
     const active = document.activeElement;
     const editingSelected = Boolean(
@@ -2259,7 +2260,10 @@ export function mountHome(host, route, ctx) {
     stoppedN = resolveStoppedChapter();
     const qCh = Number(route.query?.get?.('ch'));
     selectedN = qCh && chapterByN(qCh) ? qCh : stoppedN;
-    if (!await chapterNotes()) return;
+    // The book and plan still open if its notes cannot be read.
+    try { await chapterNotes(); }
+    catch { if (!reads.signal.aborted) setStatus('Could not read your notes.'); }
+    if (reads.signal.aborted) return;
 
     const chs = chapters();
     const ps = parts();
@@ -2332,7 +2336,7 @@ export function mountHome(host, route, ctx) {
       scheduleStrandsRedraw();
     },
     follow() {
-      if (dead) return;
+      if (!draft || reads.signal.aborted) return;
       reloadPlans();
     },
     focus() {
