@@ -54,7 +54,7 @@ try {
       await stays(page, '.ea', '.ea-q', async () => { list = [{ ...one(90, 'done'), isNew: true }, ...list]; await page.evaluate(async () => (await import('/ui/js/errands.js')).loadErrands()); }, says('.ea', 'lamp 090'));
     }],
     ['Search: notes that have your words too', async (open) => {
-      const page = await open('#library', '.page.library'); await page.keyboard.press('Control+k'); await page.keyboard.type('mole'); await page.waitForSelector('.fi-hit'); await page.getByRole('radio', { name: /^Notes/ }).click(); await waitInPage(page, () => document.querySelectorAll('.fi-hit').length > 40);
+      const page = await open('#library', '.page.library'); await page.keyboard.press('Control+k'); await page.keyboard.type('mole'); await page.waitForSelector('.fi-hit'); await page.locator('button.fi-group[data-kind=notes]').click(); await waitInPage(page, () => document.querySelectorAll('.fi-hit').length > 40);
       await stays(page, '.fi-list', '.fi-name, .fi-line', () => put('memory/notes/Mole.md', 'A mole.\n'), [() => [...document.querySelectorAll('.fi-hit')].some((x) => /^Mole(?! \d)/.test(x.textContent))]);
     }],
     ['the column of your notes: another in the folder', async (open) => {
