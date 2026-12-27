@@ -17,6 +17,7 @@ await check('Look names the actual faces and the open page follows the Reader', 
     return range.getBoundingClientRect().height < el.clientHeight;
   }));
   ok(await aligned(), 'two lines of choices in Legenda at 1280');
+  ok(await p.locator('.set-look .choice button').first().evaluate(el => parseFloat(getComputedStyle(el).fontSize) >= 17), 'the size of other settings');
   await p.click('.look[data-id=mordant]');
   await p.waitForSelector('.look[data-id=mordant][aria-checked=true]');
   equal(await faces.allTextContents(), ['Libre Caslon Text', 'Alegreya', 'Alegreya'], 'Mordant');

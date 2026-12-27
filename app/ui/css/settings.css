@@ -6,19 +6,22 @@
 .set-together { display: flex; align-items: baseline; flex-wrap: wrap; column-gap: clamp(var(--s-4), 4vw, var(--s-6)); }
 .set-together .set-line { display: flex; gap: var(--s-3); align-items: baseline; min-width: 0; max-width: 100%; }
 .set-together .set-name { padding: 0; font-size: var(--t-4); }
-.set-look { padding-bottom: var(--s-4); }
+.set-look.set-part { padding-bottom: var(--s-4); }
 .set-look .set-lines { display: grid; gap: var(--s-3); }
+@media (min-width: 90.0625em) {
+  .set-look .set-name { font-size: var(--t-5); }
+  .set-look .choice { font-size: var(--t-4); }
+}
 @media (max-width: 90em) {
   .set-together { column-gap: var(--s-4); }
-  .set-look .choice { font-size: var(--t-2); }
   .set-look .look[aria-checked=true] { flex-grow: 12; }
   .set-look .look-in { padding-inline: var(--s-4); }
-  .set-together .set-name, .set-look .set-face { font-size: var(--t-3); }
   .set-together .choice button { padding-inline: var(--s-2); }
   .set-together .choice { margin-left: calc(-1 * var(--s-2)); }
   .set-together .choice [aria-checked=true]::after { inset-inline: var(--s-2); }
 }
 @media (max-width: 68.6875em) {
+  .set-together .set-name, .set-look .set-face { font-size: var(--t-3); }
   .set-together .set-line { flex-wrap: wrap; row-gap: 0; min-height: var(--control-h); }
   .set-together .choice { flex-wrap: wrap; }
 }
