@@ -35,6 +35,15 @@ export {
 export { forgetSitting, noted, writingDays } from './days.mjs';
 
 export {
+  PLAN_STATUSES,
+  parsePlan,
+  formatPlan,
+  listPlans,
+  savePlan,
+  movePlanScene,
+} from './plans.mjs';
+
+export {
   getDraft,
   saveDraft,
   patchManuscript,

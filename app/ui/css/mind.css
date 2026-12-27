@@ -634,6 +634,16 @@ a.fp-row:hover b { text-decoration: underline; text-underline-offset: 3px; text-
 .mind.mv { padding: 0 var(--edge); display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr) calc(300 * var(--u)); gap: 0 var(--s-6); }
 .mv > .mind-empty { grid-area: 1 / 1 / -1 / -1; }
 .mv-acts { display: flex; align-items: center; gap: var(--s-3); }
+.mv-found { width: var(--dialog-w); max-width: 100%; max-height: min(46vh, calc(420 * var(--u))); overflow-y: auto; display: flex; flex-direction: column; border-top: 1px solid var(--rule); }
+.mv-found[hidden], .mv-manual[hidden], .mv-other[hidden] { display: none; }
+.mv-found-row { flex: 0 0 auto; width: 100%; min-height: var(--row-h); padding: var(--s-3) var(--s-3); display: flex; flex-direction: column; align-items: flex-start; gap: var(--s-1); text-align: left; border-bottom: 1px solid var(--rule); transition: background var(--m-1) var(--ease, ease); }
+.mv-found-row:hover:not(:disabled) { background: var(--wash-1); }
+.mv-found-row:active:not(:disabled) { background: var(--wash-2); }
+.mv-found-name { font: var(--title-weight, 400) var(--t-5)/var(--l-5) var(--f-display); font-style: var(--title-style, normal); color: var(--ground-ink); }
+.mv-found-path { font: var(--t-1)/var(--l-1) var(--f-mono); color: var(--ground-soft); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mv-manual { display: flex; flex-direction: column; align-items: center; gap: var(--s-4); width: 100%; }
+.mv-other { color: var(--ground-soft); font-size: var(--t-2); }
+.mv-other:hover { color: var(--ground-ink); }
 .mv-where { width: var(--dialog-w); max-width: 100%; border: 0; border-bottom: 1px solid var(--rule); background: none; color: inherit; font: var(--t-4)/1 var(--f-label); height: var(--action-h); text-align: center; }
 .mind .mv-where:is(:focus, :focus-visible) { outline: none !important; border-color: var(--focus, var(--accent)); box-shadow: 0 1px 0 var(--focus, var(--accent)) !important; }
 .mv-where::placeholder { color: var(--ground-soft); opacity: 1; }

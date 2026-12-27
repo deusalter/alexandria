@@ -82,7 +82,10 @@ export async function filesOf(archiveDir) {
   const names = [];
   const folders = [];
   const walk = async (dir, rel) => {
-    const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
+    const entries = await fs.readdir(dir, { withFileTypes: true }).catch((e) => {
+      if (e.code === 'ENOENT') return [];
+      throw e;
+    });
     await Promise.all(entries.map(async (e) => {
       if (e.name.startsWith('.') || (e.isFile() && isSyncTempFile(e.name))) return;
       const its = rel ? `${rel}/${e.name}` : e.name;
@@ -101,7 +104,9 @@ export async function notesNow(archiveDir) {
   const rules = await readPrivacyDoc(archiveDir);
   if (!isAbout(rules)) return null;
   const all = await filesOf(archiveDir);
-  return hash(JSON.stringify([saidBy(rules), all, [...stampsOf(archiveDir, all.names).values()]]));
+  const stamps = stampsOf(archiveDir, all.names);
+  if (stamps.size !== all.names.length || stampsOf(archiveDir, all.folders).size !== all.folders.length) throw new Error('The notes are still being read.');
+  return hash(JSON.stringify([saidBy(rules), all, [...stamps.values()]]));
 }
 
 /** `Map(path -> stamp)` of those that are there. One after another, which for thousands is much quicker than side by side. */
@@ -309,8 +314,11 @@ function followed(rules, come, { names, folders }, prints) {
   const shut = Object.keys(prints.files).filter((rel) => !before(rel).allowed);
   const opened = new Set(); // new names of what you opened; when a private one with the same words went too, nobody can say
   for (const [was, print] of Object.entries(prints.open)) {
-    const doubt = shut.some((rel) => gone(rel) && same(prints.files[rel], print) && (speaks(print) || seen.has(low(rel))));
-    const now = gone(was) && (come.find((c) => c.was === was) || (!doubt && come.find((c) => c.isNew && !c.was && !opened.has(c.rel) && same(c.print, print))));
+    // Only a missing name needs a match. An import can leave thousands of open
+    // notes in place beside thousands of private ones.
+    if (!gone(was)) continue;
+    const doubt = shut.some((rel) => same(prints.files[rel], print) && gone(rel) && (speaks(print) || seen.has(low(rel))));
+    const now = come.find((c) => c.was === was) || (!doubt && come.find((c) => c.isNew && !c.was && !opened.has(c.rel) && same(c.print, print)));
     if (now) opened.add(now.rel);
   }
   const found = new Set();
@@ -542,7 +550,9 @@ export async function learnNoteRules(archiveDir) {
     const all = await filesOf(archiveDir);
     const stamps = stampsOf(archiveDir, all.names);
     const prints = await readPrints(archiveDir);
-    const dirsAt = new Map([...stampsOf(archiveDir, all.folders)].map(([rel, stamp]) => [fileOf(stamp), rel]).filter(([file]) => file));
+    const folders = stampsOf(archiveDir, all.folders);
+    if (stamps.size !== all.names.length || folders.size !== all.folders.length) return false;
+    const dirsAt = new Map([...folders].map(([rel, stamp]) => [fileOf(stamp), rel]).filter(([file]) => file));
     const rules = foldersAlong(withoutHidden(asWritten), prints?.dirs || {}, dirsAt);
     const before = prints && JSON.stringify(asJson(prints));
     const known = new Map(Object.entries({ ...prints?.rest, ...prints?.open, ...prints?.files })
@@ -563,6 +573,7 @@ export async function learnNoteRules(archiveDir) {
     Object.values(prints?.files || {}).forEach(remember);
     const shut = all.names.filter(isShut);
     await each(shut, read);
+    if (shut.some(rel => !held.get(rel))) return false;
     // One that was closed just now had its words by itself; so had one that was private when the open notes were not written down yet.
     const isOwn = (rel) => !prints?.rest || (known.has(rel) && !prints.files[rel]);
     const closed = new Map([...Object.entries(prints?.files || {}).filter(([rel]) => !stamps.has(rel)), ...shut.filter((rel) => held.get(rel)).map((rel) => [rel, held.get(rel)])]);
@@ -633,6 +644,7 @@ export async function learnNoteRules(archiveDir) {
       })).filter(Boolean);
       ({ next, found, opened, moves } = followed(rules, come, all, { ...prints, words }));
     }
+    if (unread.size || ![...held.values()].every(Boolean)) return false;
     next = withoutHidden(next);
     if (next !== asWritten) {
       for (const list of [next.items, next.allow]) list.sort((a, b) => a.ref.localeCompare(b.ref));
@@ -708,9 +720,10 @@ export async function learnNoteRules(archiveDir) {
     // A folder that is on its way is known until its rule goes.
     const withRule = lowSet(foldersIn(next));
     const dirsNow = Object.fromEntries([...Object.entries(prints?.dirs || {}).filter(([file]) => !dirsAt.has(file)), ...dirsAt].filter(([, rel]) => withRule.has(low(rel))));
-    // One that could not be read counts as new the next time.
-    const now = JSON.stringify(asJson({ files, open, rest, words, seen: all.names.filter((rel) => !unread.has(rel)), folders: all.folders, was, foldersWas, rules: saidBy(next), dirs: dirsNow, away }));
+    // A later reading must start from the last completed set.
+    if (![...held.values()].every(Boolean)) return false;
+    const now = JSON.stringify(asJson({ files, open, rest, words, seen: all.names, folders: all.folders, was, foldersWas, rules: saidBy(next), dirs: dirsNow, away }));
     if (!prints || now !== before) await atomicWriteJson(cache, JSON.parse(now));
-    return !unread.size;
+    return true;
   });
 }

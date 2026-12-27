@@ -87,6 +87,152 @@ try {
     const { manuscript } = await call('POST', '/api/manuscripts', { title: 'Brine', kind: 'essay' }); await call('PUT', `/api/manuscripts/${manuscript.id}/chapters/1`, { title: 'Brine', text: `It was weighed twice [@${salty.id}, 41].` });
     await page.goto(`${srv.baseUrl}/ui/index.html?nohint#studio/${manuscript.id}/01`); await page.click('.ed-cite'); await page.click('.cite-acts button:text-is("Read"), .cite-foot button:text-is("Read")');
     await page.waitForSelector('text=The salt was weighed again'); ok((await page.locator('.cm-content').innerText()).includes('It was weighed twice'), 'the writing is gone'); ok((await titled('Salt'))[0]['x-alexandria'].workId);
+    // Waiting without moving elsewhere puts focus in the book, and Esc goes back to the writing.
+    await page.waitForFunction(() => !!document.activeElement?.closest('.desk-beside'));
+    await page.keyboard.press('Escape'); await page.waitForFunction(() => !!document.activeElement?.closest('.desk-host .cm-content'));
+    await page.goto('about:blank');
+  });
+  await runner.check('Read at a citation never takes the caret when you have gone on writing', async () => {
+    const [salty] = await titled('Salt'); await call('DELETE', `/api/works/${salty['x-alexandria'].workId}`); await call('PATCH', `/api/scholar/sources/${salty.id}`, { workId: null });
+    const { manuscript } = await call('POST', '/api/manuscripts', { title: 'Tide Notes', kind: 'essay' }); await call('PUT', `/api/manuscripts/${manuscript.id}/chapters/1`, { title: 'Tide Notes', text: `It was weighed twice [@${salty.id}, 41].` });
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint#studio/${manuscript.id}/01`); await page.waitForSelector('.ed-cite');
+    let releaseRead; const holdRead = new Promise((r) => { releaseRead = r; });
+    await page.route(`**/api/scholar/sources/${salty.id}/read`, async (route) => { await holdRead; await route.continue(); });
+    await page.click('.ed-cite'); await Promise.all([page.waitForRequest(`**/api/scholar/sources/${salty.id}/read`), page.click('.cite-acts button:text-is("Read"), .cite-foot button:text-is("Read")')]);
+    // Go back to writing while the paper is still being imported; "f" would open Search in the Reader if focus moved.
+    await page.evaluate(() => { const v = AX.state.page.view; v.dispatch({ selection: { anchor: v.state.doc.length } }); v.focus(); });
+    await page.keyboard.type(' Fine fabric');
+    releaseRead(); await page.waitForSelector('.desk-beside .book .blk >> text=The salt was weighed again');
+    await page.waitForTimeout(150);
+    ok(await page.evaluate(() => AX.state.page.view.hasFocus), 'caret stayed in the Studio after import');
+    await page.keyboard.type(' for sails.');
+    ok((await page.evaluate(() => AX.state.page.view.state.doc.toString())).includes('Fine fabric for sails.'), 'every letter stayed in the manuscript');
+    equal(await page.locator('.desk-beside .page-panel:not([hidden])').count(), 0, 'Reader Search did not open');
+    await page.unroute(`**/api/scholar/sources/${salty.id}/read`);
+
+    const reloadReady = async () => {
+      await page.reload();
+      await page.waitForFunction(() => window.AX?.state.page?.view);
+      await page.evaluate(() => { const v = AX.state.page.view; v.dispatch({ selection: { anchor: v.state.doc.length } }); });
+      await page.waitForSelector('.ed-cite');
+    };
+
+    // Also when the book is already in the Library, while its chapter is still loading.
+    await page.keyboard.press('Alt+b'); await page.waitForSelector('.desk-beside', { state: 'hidden' });
+    await reloadReady();
+    let releaseText; const holdText = new Promise((r) => { releaseText = r; });
+    await page.route('**/api/texts/*', async (route) => { await holdText; await route.continue(); });
+    await page.click('.ed-cite'); await Promise.all([page.waitForRequest('**/api/texts/*'), page.click('.cite-acts button:text-is("Read"), .cite-foot button:text-is("Read")')]);
+    await page.evaluate(() => { const v = AX.state.page.view; v.dispatch({ selection: { anchor: v.state.doc.length } }); v.focus(); });
+    await page.keyboard.type(' Fast');
+    releaseText(); await page.waitForSelector('.desk-beside .book .blk >> text=The salt was weighed again');
+    await page.waitForTimeout(150);
+    ok(await page.evaluate(() => AX.state.page.view.hasFocus), 'caret stayed in the Studio after chapter load');
+    await page.keyboard.type(' foam.');
+    ok((await page.evaluate(() => AX.state.page.view.state.doc.toString())).includes('Fast foam.'), 'every letter after chapter load stayed in the manuscript');
+    equal(await page.locator('.desk-beside .page-panel:not([hidden])').count(), 0, 'Reader Search did not open after chapter load');
+    await page.unroute('**/api/texts/*');
+
+    // Typing in Find in this book while the chapter is still loading keeps the caret in the search input.
+    await page.keyboard.press('Alt+b'); await page.waitForSelector('.desk-beside', { state: 'hidden' });
+    await reloadReady();
+    let releaseFind; const holdFind = new Promise((r) => { releaseFind = r; });
+    await page.route('**/api/texts/*', async (route) => { await holdFind; await route.continue(); });
+    await page.click('.ed-cite'); await Promise.all([page.waitForRequest('**/api/texts/*'), page.click('.cite-acts button:text-is("Read"), .cite-foot button:text-is("Read")')]);
+    await page.click('.desk-beside .read-foot button:text-is("Search")');
+    await page.waitForSelector('.desk-beside .pp-find:not(.lw-word):focus');
+    await page.keyboard.type('weigh');
+    releaseFind(); await page.waitForSelector('.desk-beside .book .blk >> text=The salt was weighed again');
+    await page.waitForTimeout(150);
+    ok(await page.evaluate(() => !!document.activeElement?.matches('.desk-beside .pp-find:not(.lw-word)')), 'caret stayed in Find in this book after chapter load');
+    await page.keyboard.type('ed');
+    equal(await page.locator('.desk-beside .pp-find:not(.lw-word)').inputValue(), 'weighed', 'every letter stayed in Find in this book');
+    await page.unroute('**/api/texts/*');
+
+    // Also from Sources panel beside the manuscript while the paper is still importing.
+    await page.keyboard.press('Alt+b'); await page.waitForSelector('.desk-beside', { state: 'hidden' });
+    const [salty2] = await titled('Salt'); await call('DELETE', `/api/works/${salty2['x-alexandria'].workId}`); await call('PATCH', `/api/scholar/sources/${salty2.id}`, { workId: null });
+    await reloadReady();
+    let releasePanel; const holdPanel = new Promise((r) => { releasePanel = r; });
+    await page.route(`**/api/scholar/sources/${salty2.id}/read`, async (route) => { await holdPanel; await route.continue(); });
+    await page.keyboard.press('Alt+s'); await page.click('.src-panel .src.one:has-text("Salt and Memory")');
+    await Promise.all([page.waitForRequest(`**/api/scholar/sources/${salty2.id}/read`), page.click('.src-panel .src-open button:text-is("Read")')]);
+    await page.evaluate(() => { const v = AX.state.page.view; v.dispatch({ selection: { anchor: v.state.doc.length } }); v.focus(); });
+    await page.keyboard.type(' Fresh');
+    releasePanel(); await page.waitForSelector('.desk-beside .book .blk >> text=The salt was weighed again');
+    await page.waitForTimeout(150);
+    ok(await page.evaluate(() => AX.state.page.view.hasFocus), 'caret stayed in the Studio after Sources panel Read');
+    await page.keyboard.type(' flour.');
+    ok((await page.evaluate(() => AX.state.page.view.state.doc.toString())).includes('Fresh flour.'), 'every letter after Sources panel Read stayed in the manuscript');
+    await page.unroute(`**/api/scholar/sources/${salty2.id}/read`);
+
+    // Editing a source field in the Sources panel while Read is pending keeps the panel open and focused.
+    await page.keyboard.press('Alt+b'); await page.waitForSelector('.desk-beside', { state: 'hidden' });
+    const [salty3] = await titled('Salt'); await call('DELETE', `/api/works/${salty3['x-alexandria'].workId}`); await call('PATCH', `/api/scholar/sources/${salty3.id}`, { workId: null });
+    await reloadReady();
+    let releaseEdit; const holdEdit = new Promise((r) => { releaseEdit = r; });
+    await page.route(`**/api/scholar/sources/${salty3.id}/read`, async (route) => { await holdEdit; await route.continue(); });
+    await page.keyboard.press('Alt+s'); await page.click('.src-panel .src.one:has-text("Salt and Memory")');
+    await Promise.all([page.waitForRequest(`**/api/scholar/sources/${salty3.id}/read`), page.click('.src-panel .src-open button:text-is("Read")')]);
+    await page.click('.src-panel .src-open [data-field="title"]');
+    await page.keyboard.press('End'); await page.keyboard.type(' Fresh');
+    releaseEdit(); await page.waitForSelector('.desk-beside .book .blk >> text=The salt was weighed again');
+    await page.waitForTimeout(150);
+    ok(await page.evaluate(() => !!document.activeElement?.closest('.src-panel [data-field="title"]')), 'focus stayed in source title field');
+    await page.keyboard.type(' foam.');
+    ok((await page.locator('.src-panel .src-open [data-field="title"]').innerText()).includes('Fresh foam.'), 'full title edit stayed intact');
+    equal(await page.locator('.desk-beside .page-panel:not([hidden])').count(), 0, 'Reader Search did not open during source edit');
+    await page.unroute(`**/api/scholar/sources/${salty3.id}/read`);
+    await call('PATCH', `/api/scholar/sources/${salty3.id}`, { title: 'Salt and Memory' });
+
+    // Editing a note beside the draft while Read at a citation is pending does not destroy the note editor.
+    await page.keyboard.press('Alt+b'); await page.waitForSelector('.desk-beside', { state: 'hidden' });
+    const [salty4] = await titled('Salt'); await call('DELETE', `/api/works/${salty4['x-alexandria'].workId}`); await call('PATCH', `/api/scholar/sources/${salty4.id}`, { workId: null });
+    await call('POST', '/api/notes/file', { folder: 'Coast', title: 'Salt Note', content: 'Initial.' });
+    await reloadReady();
+    await page.keyboard.press('Alt+b'); await page.waitForSelector('.beside-kinds');
+    await page.click('.beside-kinds button:text-is("Notes")');
+    await page.waitForSelector('.beside-book:has-text("Salt Note")');
+    await page.click('.beside-book:has-text("Salt Note")');
+    await page.waitForSelector('.note-beside .ns');
+    let releaseNote; const holdNote = new Promise((r) => { releaseNote = r; });
+    await page.route(`**/api/scholar/sources/${salty4.id}/read`, async (route) => { await holdNote; await route.continue(); });
+    await page.click('.ed-cite'); await Promise.all([page.waitForRequest(`**/api/scholar/sources/${salty4.id}/read`), page.click('.cite-acts button:text-is("Read"), .cite-foot button:text-is("Read")')]);
+    await page.click('.note-beside .ns'); await page.keyboard.press('Enter');
+    await page.waitForSelector('.note-beside .md-edit:focus');
+    await page.keyboard.press('End'); await page.keyboard.type(' Fresh');
+    const noteRes = page.waitForResponse(`**/api/scholar/sources/${salty4.id}/read`);
+    const noteCorpus = page.waitForResponse((r) => r.url().includes('/api/corpus.js'));
+    releaseNote();
+    await noteRes; await noteCorpus;
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    ok(await page.evaluate(() => !!document.activeElement?.matches('.note-beside .md-edit')), 'note editor stayed open and focused');
+    await page.keyboard.type(' foam.');
+    ok((await page.locator('.note-beside .md-edit').inputValue()).includes('Fresh foam.'), 'every letter landed in the note');
+    await page.unroute(`**/api/scholar/sources/${salty4.id}/read`);
+
+    // In a narrow window, returning to type in the draft while Read is pending does not cover the draft with a full-width pane.
+    await page.keyboard.press('Alt+b'); await page.waitForSelector('.desk-beside', { state: 'hidden' });
+    const [salty5] = await titled('Salt'); if (salty5['x-alexandria'].workId) { await call('DELETE', `/api/works/${salty5['x-alexandria'].workId}`); await call('PATCH', `/api/scholar/sources/${salty5.id}`, { workId: null }); }
+    await page.setViewportSize({ width: 900, height: 800 });
+    await reloadReady();
+    let releaseNarrow; const holdNarrow = new Promise((r) => { releaseNarrow = r; });
+    await page.route(`**/api/scholar/sources/${salty5.id}/read`, async (route) => { await holdNarrow; await route.continue(); });
+    await page.click('.ed-cite'); await Promise.all([page.waitForRequest(`**/api/scholar/sources/${salty5.id}/read`), page.click('.cite-acts button:text-is("Read"), .cite-foot button:text-is("Read")')]);
+    await page.evaluate(() => { const v = AX.state.page.view; v.dispatch({ selection: { anchor: v.state.doc.length } }); v.focus(); });
+    await page.keyboard.type(' Narrow');
+    const narrowRes = page.waitForResponse(`**/api/scholar/sources/${salty5.id}/read`);
+    const narrowCorpus = page.waitForResponse((r) => r.url().includes('/api/corpus.js'));
+    releaseNarrow();
+    await narrowRes; await narrowCorpus;
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    ok(await page.evaluate(() => AX.state.page.view.hasFocus), 'caret stayed in the draft at narrow width');
+    ok(await page.isHidden('.desk-beside'), 'full-width beside pane did not cover the draft while typing');
+    await page.keyboard.type(' bay.');
+    ok((await page.evaluate(() => AX.state.page.view.state.doc.toString())).includes('Narrow bay.'), 'every letter stayed in the draft at narrow width');
+    await page.unroute(`**/api/scholar/sources/${salty5.id}/read`);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('about:blank');
   });
   await runner.check('a file that cannot be read is said, and changes nothing', async () => {
     const { source } = await call('POST', '/api/scholar/sources', { type: 'book', title: 'No File' });
