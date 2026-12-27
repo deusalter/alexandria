@@ -15,7 +15,7 @@ export const ring = ({ S, C, reduced, names = () => null }) => (notes) => {   //
   let from = FRONT - (TAU * share[0] / all) / 2;
   folders.forEach((f, k) => {
     const span = TAU * share[k] / all - GAP, lines = Array.from({ length: lanes }, () => []);
-    arcs.push({ from, span, mid: from + span / 2, name: f.name });
+    arcs.push({ from, span, mid: from + span / 2, name: f.name, unnamed: Boolean(f.unnamed) });
     f.notes.forEach((n, q) => lines[(q * 5 + Math.floor(q / lanes) * 2) % lanes].push(n));
     lines.forEach((line, l) => {
       // spaced as words are, wide and narrow, from one end of the line to the other
@@ -103,11 +103,23 @@ export const ring = ({ S, C, reduced, names = () => null }) => (notes) => {   //
     names(pen, shade) {
       S.ringed = []; // where these stand in the window: the names on the land keep clear of them (labels.js)
       if (shown <= 0) return;
-      const px = Math.round(21 * S.uiScale); pen.font = this.font(px); pen.textBaseline = 'alphabetic'; pen.lineJoin = 'round';
+      const px = Math.round(21 * S.uiScale), prePx = Math.max(12, Math.round(px * 0.78));
+      const mainFont = this.font(px), preFont = this.font(prePx);
+      pen.textBaseline = 'alphabetic'; pen.lineJoin = 'round';
       arcs.forEach((a, f) => {
+        if (a.unnamed) return;
         const R = OUTER + 0.055;
         // along the edge of the ring, letter by letter, the way it is read from here
-        const letters = [...a.name], widths = letters.map((c) => pen.measureText(c).width), full = widths.reduce((s, w) => s + w, 0);
+        const atSep = a.name.indexOf(' · '), preEnd = atSep > 0 ? atSep + 3 : 0;
+        const letters = [...a.name], widths = [], isPre = [];
+        let seenChars = 0;
+        for (let i = 0; i < letters.length; i++) {
+          const pre = preEnd > 0 && seenChars < preEnd;
+          isPre.push(pre); pen.font = pre ? preFont : mainFont;
+          widths.push(pen.measureText(letters[i]).width);
+          seenChars += letters[i].length;
+        }
+        const full = widths.reduce((s, w) => s + w, 0);
         const q = [0, 0, 0, 0]; place(a.mid, R, q); const near = [0, 0, 0, 0]; place(a.mid + 0.01, R, near);
         const speed = Math.hypot(near[0] - q[0], near[1] - q[1]) / 0.01, dir = near[0] < q[0] ? -1 : 1, above = q[1] < S.vcy - cy * C.fpx / cz; if (speed < 1) return;
         let t = a.mid - dir * full / speed / 2; const glyphs = []; let whole = true;
@@ -115,14 +127,15 @@ export const ring = ({ S, C, reduced, names = () => null }) => (notes) => {   //
           place(t, R, q); place(t + dir * 0.004, R, near); const v = Math.hypot(near[0] - q[0], near[1] - q[1]) / 0.004;
           const step = dir * widths[k] / Math.max(1, v); place(t + step / 2, R, q); place(t + step / 2 + dir * 0.004, R, near);
           if (!q[3]) { whole = false; break; }
-          glyphs.push([letters[k], q[0], q[1], Math.atan2(near[1] - q[1], near[0] - q[0]), widths[k]]); t += step;
+          glyphs.push([letters[k], q[0], q[1], Math.atan2(near[1] - q[1], near[0] - q[0]), widths[k], isPre[k]]); t += step;
         }
         if (!whole) return;
         const drop = above ? 0 : px * 0.72;
         if (shown > 0.3) for (const [, gx, gy, rot, w] of glyphs) { const cx = gx - Math.sin(rot) * drop, cy = gy + Math.cos(rot) * drop; S.ringed.push([cx - w / 2 - 5, cy - px * 0.8, cx + w / 2 + 5, cy + px * 0.4]); }
-        for (const pass of [0, 1]) for (const [c, gx, gy, rot, w] of glyphs) {
-          pen.save(); pen.translate(gx, gy); pen.rotate(rot); pen.globalAlpha = shown * shade(f);
-          if (pass) { pen.fillStyle = '#fff4d8'; pen.fillText(c, -w / 2, drop); } else { pen.strokeStyle = 'rgba(12, 10, 18, .7)'; pen.lineWidth = 4; pen.strokeText(c, -w / 2, drop); }
+        for (const pass of [0, 1]) for (const [c, gx, gy, rot, w, pre] of glyphs) {
+          pen.save(); pen.translate(gx, gy); pen.rotate(rot); pen.globalAlpha = shown * shade(f) * (pre ? 0.86 : 1);
+          pen.font = pre ? preFont : mainFont;
+          if (pass) { pen.fillStyle = '#fff4d8'; pen.fillText(c, -w / 2, drop); } else { pen.strokeStyle = 'rgba(12, 10, 18, .7)'; pen.lineWidth = pre ? 3.5 : 4; pen.strokeText(c, -w / 2, drop); }
           pen.restore();
         }
       });

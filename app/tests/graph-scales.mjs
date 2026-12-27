@@ -6,7 +6,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
-import { ensureArchiveLayout, closeArchiveIndex } from '../server/archive.mjs';
+import { ensureArchiveLayout, closeArchiveIndex, withArchiveIndex } from '../server/archive.mjs';
 import { getCachedGraph } from '../server/graph-cache.mjs';
 import { partitionFolderRegions } from '../server/graph-regions.mjs';
 import { buildClientGraphSource, buildRealGraph, graphToTyped } from '../server/graph-real.mjs';
@@ -478,6 +478,150 @@ await check('end-to-end cache: reading state lights a book, Scholar citations li
         await fs.rm(dirFold, { recursive: true, force: true }).catch(() => {});
       }
     }
+  } finally {
+    try { await closeArchiveIndex(dir); } catch {}
+    await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+await check('duplicate region names carry their parent folder while unique regions keep short names', () => {
+  const notes = [];
+  const add = (folder, n) => {
+    for (let i = 0; i < n; i++) notes.push({ id: `${folder}-${i}`, folder, title: `Note ${i}` });
+  };
+  add('Essays/Drafts', 40);
+  add('Novel/Drafts', 38);
+  add('Letters/Drafts', 36);
+  add('Atlas/Harbours', 35);
+  add('Atlas/Coasts', 34);
+  add('Work/2025/Notes', 33);
+  add('Archive/2025/Notes', 32);
+
+  const r1 = partitionFolderRegions(notes, { minRegions: 7, maxRegions: 12 });
+  const names1 = r1.regions.filter((r) => !r.unnamed).map((r) => r.name).sort();
+  assert.ok(names1.includes('Essays · Drafts'), `Expected Essays · Drafts in ${names1.join(', ')}`);
+  assert.ok(names1.includes('Novel · Drafts'), `Expected Novel · Drafts in ${names1.join(', ')}`);
+  assert.ok(names1.includes('Letters · Drafts'), `Expected Letters · Drafts in ${names1.join(', ')}`);
+  assert.ok(names1.includes('Harbours'), `Unique folder must keep short name Harbours (${names1.join(', ')})`);
+  assert.ok(names1.includes('Coasts'), `Unique folder must keep short name Coasts (${names1.join(', ')})`);
+  assert.ok(names1.includes('Work · Notes') && names1.includes('Archive · Notes'), `Shared immediate parent must step up to distinguishing ancestor (${names1.join(', ')})`);
+
+  // Adding one more note with prevRegions hysteresis must NOT double-prefix ("Essays · Essays · Drafts")
+  const prev = r1.regions.map((r) => ({ path: r.path, name: r.name, folders: r.folders, quiet: r.quiet }));
+  const r2 = partitionFolderRegions(notes.concat([{ id: 'extra', folder: 'Essays/Drafts', title: 'Extra' }]), {
+    minRegions: 7,
+    maxRegions: 12,
+    prevRegions: prev,
+  });
+  const names2 = r2.regions.filter((r) => !r.unnamed).map((r) => r.name).sort();
+  assert.deepEqual(names2, names1, 'Disambiguated names must stay identical and never double-prefix on note add');
+
+  // Adding a second "Drafts" folder when prevRegions already has 7 regions must promote it and disambiguate both (never hide it as unnamed)
+  const baseSeven = [];
+  for (let i = 0; i < 20; i++) baseSeven.push({ id: `ed-${i}`, folder: 'Essays/Drafts', title: `ED ${i}` });
+  for (const f of ['Coasts', 'Harbours', 'Weather', 'Vessels', 'Surveyors', 'Instruments']) {
+    for (let i = 0; i < 20; i++) baseSeven.push({ id: `${f}-${i}`, folder: f, title: `${f} ${i}` });
+  }
+  const rBase = partitionFolderRegions(baseSeven, { minRegions: 7, maxRegions: 12 });
+  assert.equal(rBase.regions.length, 7);
+  const prevSeven = rBase.regions.map((r) => ({ path: r.path, name: r.name, folders: r.folders, quiet: r.quiet }));
+  const withSecondDrafts = baseSeven.concat(
+    Array.from({ length: 20 }, (_, i) => ({ id: `nd-${i}`, folder: 'Novel/Drafts', title: `ND ${i}` })),
+  );
+  const rAdded = partitionFolderRegions(withSecondDrafts, { minRegions: 7, maxRegions: 12, prevRegions: prevSeven });
+  const addedNames = rAdded.regions.filter((r) => !r.unnamed).map((r) => r.name).sort();
+  assert.equal(rAdded.regions.filter((r) => r.unnamed).length, 0, 'Newly added Novel/Drafts must not be hidden as unnamed');
+  assert.ok(
+    addedNames.includes('Essays · Drafts') && addedNames.includes('Novel · Drafts'),
+    `Expected both Essays · Drafts and Novel · Drafts after adding second Drafts folder; got ${addedNames.join(', ')}`,
+  );
+
+  // Same 7 folders + an existing quiet group of 2 tiny 1-note folders -> adding 20 notes in Novel/Drafts must STILL promote Novel/Drafts
+  const withQuietBase = baseSeven.concat([
+    { id: 'tiny-a', folder: 'TinyA', title: 'Tiny A' },
+    { id: 'tiny-b', folder: 'TinyB', title: 'Tiny B' },
+  ]);
+  const rQuietBase = partitionFolderRegions(withQuietBase, { minRegions: 7, maxRegions: 12 });
+  assert.equal(rQuietBase.regions.filter((r) => !r.unnamed).length, 7);
+  assert.equal(rQuietBase.regions.filter((r) => r.unnamed).length, 1);
+  const prevWithQuiet = rQuietBase.regions.map((r) => ({ path: r.path, name: r.name, folders: r.folders, quiet: r.quiet }));
+  const rQuietAdded = partitionFolderRegions(
+    withQuietBase.concat(Array.from({ length: 20 }, (_, i) => ({ id: `nq-${i}`, folder: 'Novel/Drafts', title: `NQ ${i}` }))),
+    { minRegions: 7, maxRegions: 12, prevRegions: prevWithQuiet },
+  );
+  const quietAddedNames = rQuietAdded.regions.filter((r) => !r.unnamed).map((r) => r.name).sort();
+  assert.ok(
+    quietAddedNames.includes('Essays · Drafts') && quietAddedNames.includes('Novel · Drafts'),
+    `Existing quiet group must not hide newly added Novel/Drafts; got ${quietAddedNames.join(', ')}`,
+  );
+  assert.equal(rQuietAdded.regions.filter((r) => r.unnamed).length, 1, 'The two tiny folders remain together in one quiet group');
+
+  // 2x2 repeated project/year matrix must yield 4 distinct names (no duplicate "2025 · Drafts" or "2026 · Drafts")
+  const matrix = [];
+  for (const rel of ['Essays/2025/Drafts', 'Essays/2026/Drafts', 'Novel/2025/Drafts', 'Novel/2026/Drafts']) {
+    for (let i = 0; i < 20; i++) matrix.push({ id: `${rel}-${i}`, folder: rel, title: `M ${i}` });
+  }
+  const rMatrix = partitionFolderRegions(matrix, { minRegions: 7, maxRegions: 12 });
+  const matrixNames = rMatrix.regions.filter((r) => !r.unnamed).map((r) => r.name).sort();
+  assert.equal(new Set(matrixNames).size, 4, `Expected 4 distinct labels for 2x2 matrix, got ${matrixNames.join(', ')}`);
+  assert.deepEqual(
+    matrixNames,
+    ['Essays/2025 · Drafts', 'Essays/2026 · Drafts', 'Novel/2025 · Drafts', 'Novel/2026 · Drafts'],
+    `Unexpected 2x2 matrix labels: ${matrixNames.join(', ')}`,
+  );
+
+  // 11 20-note folders + 2 new 20-note folders added at once must never exceed maxRegions (12)
+  const eleven = [];
+  for (let k = 1; k <= 11; k++) for (let i = 0; i < 20; i++) eleven.push({ id: `e-${k}-${i}`, folder: `Topic${String(k).padStart(2, '0')}`, title: `E ${i}` });
+  const r11 = partitionFolderRegions(eleven, { minRegions: 7, maxRegions: 12 });
+  const prev11 = r11.regions.map((r) => ({ path: r.path, name: r.name, folders: r.folders, quiet: r.quiet }));
+  const elevenPlusTwo = eleven.concat(
+    Array.from({ length: 20 }, (_, i) => ({ id: `x1-${i}`, folder: 'ExtraOne', title: `X1 ${i}` })),
+    Array.from({ length: 20 }, (_, i) => ({ id: `x2-${i}`, folder: 'ExtraTwo', title: `X2 ${i}` })),
+  );
+  const r11Plus2 = partitionFolderRegions(elevenPlusTwo, { minRegions: 7, maxRegions: 12, prevRegions: prev11 });
+  assert.ok(r11Plus2.regions.length <= 12, `11 + 2 new folders exceeded maxRegions: ${r11Plus2.regions.length}`);
+});
+
+await check('graph cache version bump invalidates stale v17 duplicate folder names on unchanged archive', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-graph-v17-upgrade-'));
+  try {
+    await ensureArchiveLayout(dir);
+    for (const rel of ['Essays/Drafts', 'Novel/Drafts']) {
+      const abs = path.join(dir, 'memory', 'notes', ...rel.split('/'));
+      await fs.mkdir(abs, { recursive: true });
+      for (let i = 0; i < 12; i++) {
+        await fs.writeFile(path.join(abs, `n-${i}.md`), `# ${rel} note ${i}\n\nHarbour tide ${i}.\n`, 'utf8');
+      }
+    }
+    // Build initial cache, then simulate a stale v17 cache entry holding bare "Drafts" names without changing archive files.
+    await getCachedGraph(dir, { seed: 1 });
+    await withArchiveIndex(dir, (idx) => {
+      const rows = idx.db.prepare('SELECT cache_key, revision, value_json FROM graph_cache').all();
+      for (const row of rows) {
+        const parsed = JSON.parse(row.value_json);
+        if (parsed && Array.isArray(parsed.clusters)) {
+          for (const c of parsed.clusters) {
+            if (c.kind === 'folder' && typeof c.name === 'string' && c.name.endsWith('Drafts')) {
+              c.name = 'Drafts';
+              delete c.parentName;
+            }
+          }
+          idx.db.prepare('INSERT OR REPLACE INTO graph_cache (cache_key, revision, value_json) VALUES (?, ?, CAST(? AS TEXT))').run(
+            row.cache_key,
+            row.revision,
+            JSON.stringify(parsed),
+          );
+        }
+      }
+      idx.setMeta('graph_cache_version', '17');
+    });
+    await closeArchiveIndex(dir);
+
+    // Reopen unchanged archive: v18 must invalidate the stale v17 entry and rebuild disambiguated region names.
+    const upgraded = await getCachedGraph(dir, { seed: 1 });
+    const names = upgraded.clusters.filter((c) => c.kind === 'folder' && !c.unnamed).map((c) => c.name).sort();
+    assert.deepEqual(names, ['Essays · Drafts', 'Novel · Drafts'], `Stale v17 cache was not upgraded: ${names.join(', ')}`);
   } finally {
     try { await closeArchiveIndex(dir); } catch {}
     await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
