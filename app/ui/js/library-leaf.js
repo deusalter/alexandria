@@ -79,6 +79,7 @@ export function journal() {
     const facts = [progress && Math.round(100 * progress) + '% read', n && count(n, 'mark')].filter(Boolean);
     const line = h('div', { class: 'lib-thread', 'aria-hidden': 'true' });
     const thread = h('div', { class: 'lib-trace' }, line, facts.length ? h('span', null, facts.join(' · ')) : null);
+    if (progress) line.style.setProperty('--read-to', progress * 100 + '%');
     const ink = async () => {
       if (!line.isConnected || !line.clientWidth) return;
       const { handLine, handMark } = await import('./whole.js');
@@ -98,9 +99,12 @@ export function journal() {
     const margin = best && h('div', { class: 'lib-margin' }, full ? all.map(note) : note(best));
     links ||= related();
     const withThese = [...(links.get(w.id)?.values() || [])];
-    const credited = new Set();
-    const ties = withThese.length ? h('div', { class: 'lib-ties' }, (full ? withThese : withThese.slice(0, 2)).map(({ other, d }) =>
-      h('a', { href: '#discovery/' + d.id, title: d.title }, !credited.has(d.agent) && credited.add(d.agent) && h('small', null, 'With · ' + agentName(d.agent)), h('span', null, name(other))))) : null;
+    let previous;
+    const ties = withThese.length ? h('div', { class: 'lib-ties' }, (full ? withThese : withThese.slice(0, 2)).map(({ other, d }) => {
+      const credit = agentName(d.agent), show = previous !== credit;
+      previous = credit;
+      return h('a', { href: '#discovery/' + d.id, title: d.title }, show && h('small', null, 'With \u00b7 ' + credit), h('span', null, name(other)));
+    })) : null;
     return { thread, draw, margin, ties };
   };
 }
@@ -111,6 +115,8 @@ export function takeDown(page, shelf, ctx, leaf, details) {
   const back = h('button', { class: 'word lib-put', type: 'button', onclick: () => panel.close() }, 'Put back');
   const neighbours = h('div', { class: 'lib-near' }), cover = h('div', { class: 'lib-cover' }), side = h('div', { class: 'lib-side' });
   const enter = h('button', { type: 'button', class: 'primary', onclick: () => ctx.open(ctx.selected) });
+  side.addEventListener('scroll', () => side.classList.add('scrolling'), { passive: true });
+  side.addEventListener('scrollend', () => side.classList.remove('scrolling'));
   panel.append(neighbours, cover, h('section', { class: 'lib-page' }, side, enter), back); page.append(panel);
   const show = id => {
     if (id !== ctx.selected) ctx.select(id);
@@ -186,12 +192,11 @@ export function bind(it, w, b) {
   it.dataset.bound = type;
   if (b.label) it.classList.add('lib-label');
   if (old || modern) it.dataset.era = old ? 'old' : 'new';
-  const gold = type === 'calf' || type === 'gilt', vellum = type === 'vellum';
   const thread = shape('svg', { class: 'lib-tool', viewBox: '0 0 32 220', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
   const line = (d, width, other) => thread.append(shape('path', { d, fill: 'none', stroke: 'currentColor', 'stroke-width': width, ...other }));
   if (faded) thread.classList.add('faded');
-  line(b.label && (gold || vellum) ? raised : rules(3) + rules(214), 1);
-  if (b.label && (gold || vellum)) line(dies[die % dies.length], 1, { transform: 'translate(0 169)' });
-  if (b.label && type === 'calf') line(dies[die >> 3 & 3], .9, { transform: 'translate(0 17)' });
+  line(b.label ? raised : rules(3) + rules(214), 1);
+  if (b.label) line(dies[die % dies.length], 1, { transform: 'translate(0 169)' });
+  if (b.label && (type === 'calf' || type === 'gilt')) line(dies[die >> 3 & 3], .9, { transform: 'translate(0 17)' });
   it.prepend(thread);
 }

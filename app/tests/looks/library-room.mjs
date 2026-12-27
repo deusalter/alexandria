@@ -31,7 +31,9 @@ export default async ({ page, shot }) => {
   if (!await page.locator('.lib-find input').count()) throw Error((await page.locator('#main').innerText()).slice(0,140));
   await page.fill('.lib-find input', 'walden');
   await page.keyboard.press('Escape');
+  await page.waitForSelector('.lib-thread svg');
   await shot('room');
   await page.locator('.shelf').focus();
   await page.keyboard.press('Enter');
+  await page.waitForSelector('.lib-down[open] .lib-thread svg');
 };

@@ -64,7 +64,7 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
         const caseBook = room && mode === 'case' && top >= 145 * u && W > 620 * u;
         const flat = caseBook && g.name === 'Waiting' && i < 3 && g.books.length >= 3;
         const face = mode === 'faces' || facing.has(b.id) || (caseBook && !flat && (g.name === 'Reading' && i < 4 || i % 19 === feature && top * FACE >= b.least));
-        let h = Math.min(top, tall(b.mm || 200) * k), px = (mode === 'row' ? Math.max(15, Math.min(18, (b.thick || 20) * .34)) : Math.max(13, Math.min(17, 13 + (top / u - 150) * .04)) * big) * u, lines = 1, w = h * FACE;
+        let label = false, h = Math.min(top, tall(b.mm || 200) * k), px = (mode === 'row' ? Math.max(15, Math.min(18, (b.thick || 20) * .34)) : Math.max(13, Math.min(17, 13 + (top / u - 150) * .04)) * big) * u, lines = 1, w = h * FACE;
         if (flat) {
           h = Math.min(top / 3 - 4 * u, (36 + (b.thick || 20) / 3) * u);
           w = span - i * 7 * u;
@@ -83,6 +83,11 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
           fit();
           if (lines > 2) { h = top; fit(); }                    // a long title makes a tall book
           if (lines > 3 && px > 13 * u) { px = 13 * u; fit(); }
+          // Room above and below a pasted label for the two bands and the binder's stamp.
+          if (journal && !b.id.startsWith('ms-') && (b.title.length + b.id.charCodeAt(b.id.length - 1)) % 4 === 0 && long < h * .46) {
+            const inField = linesOf(b.title, px, h * .46, measure);
+            if (inField <= 3) { label = true; lines = inField; }
+          }
           lines = Math.min(12, lines);
           w = Math.max((b.thick || 20) * k * 1.02 * big, px * (.62 + 1.12 * lines) + (journal ? 5 : 3) * u);
         }
@@ -96,7 +101,7 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
         if (first) row.runs.push({ x });
         first = false;
         if (flat) stack = { x, rise: h + 2 * u };
-        row.books.push({ id: b.id, x, w, h, px, lines, face, flat, label: journal && !face && !flat && lines === 1 && measure(b.title, px) * 1.08 < h * .50, lean: lean && x > 0, pocket: face && caseBook && w < b.least });
+        row.books.push({ id: b.id, x, w, h, px, lines, face, flat, label, lean: lean && x > 0, pocket: face && caseBook && w < b.least });
         x += w; row.end = row.runs.at(-1).end = x;
       }
     }
@@ -105,6 +110,13 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
   }
 
   const low = caseH > H && H - (air + 40) * u < 110 * u; // so low a window leaves the books no height in a row: a case has the smaller strip below it
+  if (journal && books.length === 1 && !low) {
+    const p = lay('faces', H, Math.min(air, 70) * u, 40 * u), r = p.rows[0], b = r.books[0];
+    if (b && b.w <= W && b.w >= (books[0].least || 0)) {
+      b.x = r.runs[0].x = (W - b.w) / 2; r.end = r.runs[0].end = b.x + b.w; p.width = W;
+      return p;
+    }
+  }
   if (books.length <= 6 && !low) { const p = lay('faces', H, Math.min(air, 120) * u, 40 * u); if (p.rows.length === 1 && p.rows[0].books.every((b) => b.w >= (by.get(b.id).least || 0))) return p; } // a word in pieces: that book shows its spine
   /** In one row: the books that face you, the ones being read and the most used first, for as long as there is room. */
   const facing = (at, still) => {

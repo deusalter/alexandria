@@ -66,7 +66,7 @@ function eras(books) {
   for (const g of groups) {
     const until = g.end === 0 ? 500 : g.end === 500 ? 1500 : g.end === 1500 ? 1700 : g.end + step;
     g.name = g.start === 0 ? until === 500 ? 'Antiquity' : 'Before ' + until : g.start === 500 && until === 1500 ? 'Middle Ages' :
-      g.start + 100 === until ? g.start + 's' : g.start + '–' + (until - 1);
+      until > new Date().getFullYear() + 1 ? 'Since ' + g.start : g.start + 100 === until ? g.start + 's' : g.start + '–' + (until - 1);
   }
   if (rest.length) groups.push({ name: 'No year', ids: rest.map(w => w.id) });
   return groups;
