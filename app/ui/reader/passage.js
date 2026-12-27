@@ -98,8 +98,11 @@ export function makePassage(o) {
 
   // The browser pushes a page that turns sideways to show where the words end now: it is put straight, and turned to there.
   function follow() {
-    if (!flow().type.turned) return; flow().rejoin(); const s = getSelection(), el = s.rangeCount && blockAt(s.focusNode); if (!el?._text) return;
-    const at = offsetAt(el, s.focusNode, s.focusOffset), first = s.getRangeAt(0).startContainer === s.focusNode && s.getRangeAt(0).startOffset === s.focusOffset, a = first ? at : at - 1; if (a < 0 || a >= el._text.length) return;   // the last letter that is chosen, or the first when it grows upwards
+    if (!flow().type.turned) return; flow().rejoin(); const s = getSelection(); if (!s.rangeCount) return;
+    let el = blockAt(s.focusNode), at = el?._text ? offsetAt(el, s.focusNode, s.focusOffset) : -1;
+    const first = s.direction ? s.direction === 'backward' : (s.getRangeAt(0).startContainer === s.focusNode && s.getRangeAt(0).startOffset === s.focusOffset);
+    if (!el?._text) { const parts = notes().current()?.parts, x = parts?.at(first ? 0 : -1); if (!x?.el?._text) return; el = x.el; at = first ? x.start : x.end; }
+    const a = first ? Math.min(at, el._text.length - 1) : Math.max(0, at - 1); if (a < 0 || a >= el._text.length) return;
     const r = rangeOf(el, a, a + 1), q = r && [...r.getClientRects()].at(-1), P = pageAt(el), c = P.col.getBoundingClientRect(); if (q && (q.left < c.left - 9 || q.left >= c.right)) o.go({ textId: P.id, block: el.dataset.block, start: a, end: a + 1 });   // held there, whatever is set anew
   }
   // Up from the first line of a column into the one before it, inside a paragraph, the browser does not go: the words end one line higher then, as far along it.

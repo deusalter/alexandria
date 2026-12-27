@@ -29,7 +29,7 @@ const arPara = 'كان البحر هادئا تحت ضوء القمر الساط
 makeBook(t.dir, 'w-recto-en', 'The Shared Spread', [
   {
     id: 't-recto-en-1', title: 'First Landing',
-    blocks: Array.from({ length: 2 }, (_, i) => ({ id: `t-recto-en-1:${i + 1}`, n: i + 1, kind: 'p', text: `Opening chapter paragraph ${i + 1}. ` + enPara })),
+    blocks: [{ id: 't-recto-en-1:1', n: 1, kind: 'p', text: 'Opening chapter ends cleanly on the left leaf. ' + enPara }],
   },
   {
     id: 't-recto-en-2', title: 'Second Harbor',
@@ -50,7 +50,7 @@ makeBook(t.dir, 'w-recto-en', 'The Shared Spread', [
 makeBook(t.dir, 'w-recto-ar', 'الكتاب المفتوح', [
   {
     id: 't-recto-ar-1', title: 'الفصل الأول', label: '١',
-    blocks: Array.from({ length: 2 }, (_, i) => ({ id: `t-recto-ar-1:${i + 1}`, n: i + 1, kind: 'p', text: arPara })),
+    blocks: [{ id: 't-recto-ar-1:1', n: 1, kind: 'p', text: arPara }],
   },
   {
     id: 't-recto-ar-2', title: 'الفصل الثاني', label: '٢',
@@ -66,8 +66,10 @@ await check('opening pages omit folio numbers, next chapter opens live on the ri
   await p.waitForSelector('.book.turned.spread');
   await p.evaluate(() => document.fonts.ready);
 
-  // Wait until Ch 2 is preloaded and turn forward/back or go to Ch 1 so Ch 2 is already in cache when arriving at Ch 1's last spread.
+  // Wait until Ch 2 is preloaded and confirm Ch 1 is a 1-page (odd) chapter ending on the left.
   await p.waitForFunction(() => Boolean(AX.state.page.flow.pageOf('t-recto-en-2')));
+  const ch1Info = await p.evaluate(() => ({ pages: AX.state.page.pages, endsLeft: AX.state.page.endsLeft }));
+  equal(ch1Info, { pages: 1, endsLeft: true }, 'chapter 1 fits on 1 page and ends on the left');
   await p.evaluate(() => AX.state.page.flow.settle());
   await p.waitForSelector('.book.turned.recto-pair[data-text="t-recto-en-2"]');
 
