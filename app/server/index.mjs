@@ -30,6 +30,10 @@ import { saidAtStart } from './vectors-fetch.mjs';
 // agents and background work in separate turns. The same dependencies
 // are ready before either a desktop or a command-line server can start.
 await nextTurn();
+// Importers are reachable through draft recovery. Let their parsers
+// finish loading before the archive's own modules start compiling.
+await Promise.all([import('htmlparser2'), import('fast-xml-parser'), import('adm-zip')]);
+await nextTurn();
 const {
   ensureArchiveLayout,
   retainArchiveIndex,
