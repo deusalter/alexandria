@@ -11,7 +11,10 @@ export default async function ({ page, shot }) {
   await page.click('.set-nav [href="#settings/archive"]');
   await page.waitForSelector('.back:not([hidden])');
   await page.waitForSelector('[aria-label="Reading time"]');
-  await page.waitForSelector('.nothing.bare[hidden], .nothing.bare .is-drawn', { state: 'attached' });
+  if (page.viewportSize().width >= 1920) await page.waitForFunction(() => {
+    const art = document.querySelector('.nothing.bare:not([hidden]) .is-drawn');
+    return art?.querySelector('canvas') && [...art.querySelectorAll('.no-colour')].every(el => el.classList.contains('is-dry'));
+  });
   await shot('archive');
   await page.click('.set-nav [href="#settings/about"]');
   await page.waitForSelector('.set-title');
