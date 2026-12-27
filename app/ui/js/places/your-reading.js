@@ -57,6 +57,44 @@ export function mount(main, route, ctx) {
   const page = h('div', { class: 'page even scroller yr-page' });
   main.append(page);
   let selected, year, rows, data, leaf, tab = 'Year';
+  let editing = false, busy = false, trash;
+  function undo() {
+    return trash && action('Step back', () => change('restore', { trash }));
+  }
+  async function change(op, body) {
+    if (busy) return;
+    busy = true;
+    try {
+      const result = await api('POST', '/api/reading/sessions/' + op, body);
+      trash = result.trash;
+      if (result.incomplete) toast('Some readings could not be moved. Step back to restore the others.', 10000);
+      else if (trash) toast('Moved to the trash.');
+      else toast('Reading restored.');
+      if (!page.isConnected) return;
+      editing = false;
+      await retry();
+      (page.querySelector('.yr-edit button, .nothing button') || page.querySelector('.yr-nav button'))?.focus();
+    } catch (e) { toast(e.message); }
+    finally { busy = false; }
+  }
+  function editDay(day) {
+    const controls = h('div', { class: 'yr-edit' });
+    function toggle() {
+      editing = !editing;
+      selected = day;
+      show(tab);
+      page.querySelector('.yr-edit button')?.focus();
+    }
+    function confirm() {
+      const cancel = action('Cancel', () => { controls.replaceWith(editDay(day)); page.querySelector('.yr-edit button')?.focus(); });
+      controls.replaceChildren('Move all reading time to the trash?', cancel, action('Move all', () => change('remove', { all: true })));
+      cancel.focus();
+    }
+    controls.append(action(editing ? 'Done' : 'Edit', toggle));
+    if (editing) controls.append(action('Remove all reading time', confirm));
+    if (trash) controls.append(undo());
+    return controls;
+  }
   const orbit = (currentTheme().readingShape || (['legenda', 'lucubration', 'zwischenraum', 'engine'].includes(state.theme) ? 'orbit' : 'garden')) === 'orbit';
   const named = d => new Date(d + 'T12:00').toLocaleDateString('en-GB', { weekday: 'long' }) + ' ' + date(d);
   const describe = day => named(day.date) + ' · ' + [...day.books.keys()].map(title).join(', ') + ' · ' + time(day.seconds);
@@ -70,13 +108,14 @@ export function mount(main, route, ctx) {
   function detail(day) {
     const el = h('div', { class: 'yr-detail' });
     el.append(h('div', null, h('div', { class: 'yr-date' }, date(day.date)), quiet(new Date(day.date + 'T12:00').toLocaleDateString('en', { weekday: 'long' }) + (day.rows.length > 1 ? ' · ' + time(day.seconds) : ''))));
+    el.firstElementChild.append(editDay(day));
     for (const row of day.rows) {
       const where = quiet();
       reached(row, where).catch(() => {});
       const link = h('a', { href: '#reader/' + encodeURIComponent(row.chapter) }, name(row.book));
       el.append(h('div', null, A.get(row.book) ? link : name(row.book),
         quiet(hour(row.start), data.days.size === 1 && day.date === data.today && day.rows.length === 1 ? '' : ' · ' + time(row.seconds), row.kind === 'read' ? '' : row.kind === 'listen' ? ' listening' : ' with notes'),
-        where));
+        where, editing && action('Remove this sitting', () => change('remove', { id: row.id }))));
     }
     return el;
   }
@@ -94,6 +133,7 @@ export function mount(main, route, ctx) {
     page.append(body);
     let hovered;
     function preview(day) {
+      if (editing) return;
       clearTimeout(hovered);
       hovered = setTimeout(() => showDay(day || selected, !!day && day !== selected), day ? 60 : 0);
     }
@@ -169,6 +209,7 @@ export function mount(main, route, ctx) {
   }
   function show(name) {
     const focus = page.contains(document.activeElement) && document.activeElement;
+    if (name !== tab) editing = false;
     tab = name;
     const years = [...new Set([...data.days.keys()].map(k => k.slice(0, 4)))];
     if (!years.includes(year)) year = years.at(-1);
@@ -188,15 +229,15 @@ export function mount(main, route, ctx) {
   }
   async function start() {
     ({ rows } = await api('GET', '/api/reading/sessions'));
-    if (!rows.length) return page.append(nothing('Your reading', h('a', { class: 'word', href: '#library' }, 'Choose a book')));
+    if (!rows.length) return page.append(nothing('Your reading', undo(), h('a', { class: 'word', href: '#library' }, 'Choose a book')));
     data = readingDays(rows, store.get('reading.days', {}));
-    year = [...data.days.keys()].at(-1).slice(0, 4);
+    year ??= [...data.days.keys()].at(-1).slice(0, 4);
     if (state.theme === 'mordant') ({ leaf } = await import('../../themes/mordant/leaf.js'));
     show(tab);
   }
   function retry() {
     page.replaceChildren();
-    start().catch(e => { page.append(nothing('Your reading', action('Try again', retry))); toast(e.message); });
+    return start().catch(e => { page.append(nothing('Your reading', action('Try again', retry), undo())); toast(e.message); });
   }
   retry();
   ctx.onKey(['Escape'], () => ctx.back());
