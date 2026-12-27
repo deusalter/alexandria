@@ -465,7 +465,7 @@ async function startBenchServer(appDir, archiveDir) {
   };
 }
 
-async function launchBenchBrowser() {
+export async function launchBenchBrowser() {
   return chromium.launch({
     channel: process.env.GITHUB_ACTIONS ? undefined : 'msedge',
     headless: true,
@@ -1102,10 +1102,12 @@ async function runBenchmarkOnce(appDir, archiveDir, opts) {
       await safeRun('chapter', () => measureNextChapter(srv, page, corpus, opts.runs, opts.theme));
     }
     if (want.has('place')) {
-      await safeRun('place', () => measurePlaces(srv, page, opts.runs, opts.theme));
+      const { profile } = await import('../tests/helpers/bench-profile.mjs');
+      await safeRun('place', () => profile(page, () => measurePlaces(srv, page, opts.runs, opts.theme)));
     }
     if (want.has('search')) {
-      await safeRun('search', () => measureSearch(srv, page, corpus, opts.runs, opts.theme));
+      const { profile } = await import('../tests/helpers/bench-profile.mjs');
+      await safeRun('search', () => profile(page, () => measureSearch(srv, page, corpus, opts.runs, opts.theme)));
     }
     if (want.has('graph')) {
       await safeRun('graph', () => measureGraphs(srv, browser, opts.graphs));
