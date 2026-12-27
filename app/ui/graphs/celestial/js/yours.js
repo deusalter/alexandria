@@ -88,33 +88,56 @@ export const milkyWay = ({ sky, project, edge, view, bring, light = () => null, 
         }
         return { letters, widths, isPre, px, prePx, mainFont, preFont };
       };
-      /** Written along the river, letter by letter, the way it is read from here: stays strictly on or against its own cloud. */
-      const written = (arc, run, on, off) => {
+      const writtenLine = (arc, run, on, off, maxSpanMul = 1.08) => {
         const { letters, widths, isPre, px, prePx } = run;
         const all = widths.reduce((s, w) => s + w, 0), pace = (at) => { curve(at, off, a0); curve(at + 0.02, off, a1); return Math.hypot(a1.x - a0.x, a1.y - a0.y) / 0.02; };
         const mid = arc.mid + on * Math.max(0, arc.span - all / Math.max(1, pace(arc.mid))) / 2;
         const speed = pace(mid); if (speed < 1 || a0.th > edge() - 0.1) return null;
-        const way = a1.x < a0.x ? -1 : 1; if (all > speed * arc.span * 1.05) return null;
+        const way = a1.x < a0.x ? -1 : 1; if (all > speed * arc.span * maxSpanMul) return null;
         let t = mid - way * all / speed / 2; const glyphs = [], boxes = [];
         for (let k = 0; k < letters.length; k++) {
           const step = way * widths[k] / speed; curve(t + step / 2, off, a0); curve(t + step / 2 + way * 0.01, off, a1);
-          const lpx = isPre[k] ? prePx : px, h = lpx * 0.42;
+          const lpx = isPre[k] ? prePx : px, h = lpx * 0.36;
           glyphs.push([letters[k], a0.x, a0.y, Math.atan2(a1.y - a0.y, a1.x - a0.x), widths[k], isPre[k], lpx]);
           boxes.push([a0.x - h, a0.y - h, a0.x + h, a0.y + h]); t += step;
         }
         return { glyphs, boxes, run };
       };
+      const writtenStacked = (arc, preText, mainText, px, on, off) => {
+        const prePx = Math.max(11, Math.round(px * 0.78));
+        const r1 = measureRun(preText, prePx);
+        r1.isPre.fill(true);
+        const r2 = measureRun(mainText, px);
+        const topOff = Math.max(-0.82, Math.min(0.82, off - 0.32));
+        const botOff = Math.max(-0.82, Math.min(0.82, off + 0.32));
+        // Order inner/outer so the parent line reads above the main line in screen space
+        curve(arc.mid, topOff, a0); curve(arc.mid, botOff, a1);
+        const firstOff = a0.y <= a1.y ? topOff : botOff;
+        const secondOff = a0.y <= a1.y ? botOff : topOff;
+        const w1 = writtenLine(arc, r1, on, firstOff, 1.12);
+        const w2 = writtenLine(arc, r2, on, secondOff, 1.12);
+        if (!w1 || !w2) return null;
+        return { glyphs: [...w1.glyphs, ...w2.glyphs], boxes: [...w1.boxes, ...w2.boxes], run: { preFont: this.font(prePx), mainFont: this.font(px) } };
+      };
       const books = taken(), on = (boxes, others) => boxes.reduce((many, a) => many + others.some((b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1]), 0);
       arcs.forEach((arc, f) => {
         if (arc.unnamed) return;
+        const atSep = arc.name.indexOf(' · ');
+        const prePart = atSep > 0 ? `${arc.name.slice(0, atSep).trim()} ·` : '';
+        const mainPart = atSep > 0 ? arc.name.slice(atSep + 3).trim() : arc.name;
         let best = null, least = Infinity;
-        for (const kSize of [1, 0.9, 0.82]) {
-          const run = measureRun(arc.name, Math.max(14, Math.round(basePx * kSize)));
+        for (const kSize of [1, 0.88, 0.76, 0.66]) {
+          const tryPx = Math.max(13, Math.round(basePx * kSize));
+          const run = measureRun(arc.name, tryPx);
           for (const at of [arc.at || PLACES[0], ...PLACES]) {
-            const w = written(arc, run, ...at); if (!w) continue;
-            const cost = on(w.boxes, books) + on(w.boxes, full) * 4;
-            if (cost < least) { least = cost; best = w; arc.at = at; }
-            if (!cost) break;
+            const cands = prePart ? [writtenLine(arc, run, ...at), writtenStacked(arc, prePart, mainPart, tryPx, ...at)] : [writtenLine(arc, run, ...at)];
+            for (const w of cands) {
+              if (!w) continue;
+              const cost = on(w.boxes, books) + on(w.boxes, full) * 4;
+              if (cost < least) { least = cost; best = w; arc.at = at; }
+              if (!cost) break;
+            }
+            if (least === 0) break;
           }
           if (best && least === 0) break;
         }

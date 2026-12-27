@@ -128,7 +128,7 @@ export const page = ({ eye, clouds, sea, ink, bring, lies, plot = () => null }) 
         // nearer, a name grows less than its column; in a window that has become smaller it shrinks with it
         const [a, b] = at(h.x, h.y), near = view.z / laid, px = Math.min(46, h.px * (near > 1 ? Math.pow(near, 0.7) : near)), k = 1.5;
         h.lines.forEach((line, i) => {
-          const yLine = b + i * px * 0.92;
+          const yLine = b + i * px * 1.06;
           if (line.pre) {
             const pPx = Math.max(6, Math.floor(px * 0.78)), mPx = Math.max(6, Math.floor(px));
             const c1 = plate(line.pre, pPx, ink().ink), c2 = plate(line.main, mPx, ink().ink);

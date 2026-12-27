@@ -2208,7 +2208,7 @@ function clearHillsForNotePlot() {
       for (let j = i + 1; j < C; j++) {
         let dx = pos[j].x - pos[i].x, dy = pos[j].y - pos[i].y;
         const dist = Math.hypot(dx, dy) || 1e-4;
-        const minD = rims[i] + rims[j] + FS2 * 0.45;
+        const minD = rims[i] + rims[j] + FS2 * 0.95;
         if (dist >= minD) continue;
         const push = (minD - dist) * 0.52;
         const ux = dx / dist, uy = dy / dist;
