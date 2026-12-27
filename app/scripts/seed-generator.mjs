@@ -2208,11 +2208,12 @@ export async function generateSyntheticArchive(options) {
   });
 
   const msBaseMs = Date.UTC(2025, 0, 1);
+  const msCount = plan.manuscriptPlans.length;
   const indexedMsPlans = plan.manuscriptPlans.map((msPlan, msIdx) => ({ msPlan, msIdx }));
   await runPool(indexedMsPlans, concurrency, async ({ msPlan, msIdx }) => {
     const msDir = safeResolve(archiveDir, 'manuscripts', msPlan.msId);
     await ensureDir(msDir);
-    const dirBaseMs = msBaseMs + msIdx * 86400_000;
+    const dirBaseMs = msBaseMs + (msCount - 1 - msIdx) * 86400_000;
     let latestMs = dirBaseMs;
     for (let idx = 0; idx < msPlan.chFiles.length; idx++) {
       const cf = msPlan.chFiles[idx];
