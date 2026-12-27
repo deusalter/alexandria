@@ -73,14 +73,14 @@ try {
   await runner.check('document.title updates per place and route changes announce politely without dropping focus to body', async () => {
     ok((await page.title()) === 'Library — Alexandria', 'Library title was: ' + await page.title());
     await pressShortcut(page, '5', { waitGuard: true });
-    await page.waitForSelector('.page.finds, .mind-empty');
-    ok((await page.title()) === 'Discoveries — Alexandria', 'Discoveries title was: ' + await page.title());
+    await page.waitForSelector('.page.graph');
+    ok((await page.title()) === 'Graph — Alexandria', 'Graph title was: ' + await page.title());
     const state = await page.evaluate(() => ({
       said: document.getElementById('say')?.textContent || '',
       activeTag: document.activeElement?.tagName,
       activeId: document.activeElement?.id,
     }));
-    ok(state.said === 'Discoveries', 'Expected #say to announce Discoveries, got: ' + JSON.stringify(state));
+    ok(state.said === 'Graph', 'Expected #say to announce Graph, got: ' + JSON.stringify(state));
     ok(state.activeTag !== 'BODY', 'Focus dropped to BODY after route change: ' + JSON.stringify(state));
   });
 

@@ -1,3 +1,4 @@
+import { sendJsonBytes } from '../http.mjs';
 import { getCachedGraph, getLinksForRef } from '../graph-cache.mjs';
 import { getGraphTimeline } from '../graph-days.mjs';
 import { keepSight, lastSight, MOST_BYTES } from '../graph-sight.mjs';
@@ -16,12 +17,13 @@ export const routes = [
       const rawNotesLimit = url.searchParams.get('notesLimit');
       const notesOffset = rawNotesOffset !== null && rawNotesOffset !== '' ? Number(rawNotesOffset) : null;
       const notesLimit = rawNotesLimit !== null && rawNotesLimit !== '' ? Number(rawNotesLimit) : null;
-      const graph = await getCachedGraph(archiveDir, { seed, group, notesOffset, notesLimit });
+      const graph = await getCachedGraph(archiveDir, { encoded: true, seed, group, notesOffset, notesLimit });
       if (!graph) {
         sendJson(res, 404, { error: 'Graph group not found.' });
         return;
       }
-      sendJson(res, 200, graph);
+      if (Buffer.isBuffer(graph)) sendJsonBytes(res, 200, graph);
+      else sendJson(res, 200, graph);
     },
   },
   {

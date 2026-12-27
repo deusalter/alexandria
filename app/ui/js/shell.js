@@ -56,9 +56,9 @@ function fitHead() {
   }
 }
 
-const WITHIN = { export: 'studio', 'bring-in': 'studio', questions: 'studio', sources: 'studio', days: 'human-memory', errands: 'discovery', proposed: 'discovery' }; // screens of a place, marked in the bar as that place
+const WITHIN = { export: 'studio', 'bring-in': 'studio', questions: 'studio', sources: 'studio', days: 'human-memory', errands: 'human-memory', proposed: 'human-memory' }; // screens of a place, marked in the bar as that place
 const DAYS_OF = { notes: 'reader', manuscripts: 'studio' }; // an earlier day of a page is marked as the place of that page
-const FOUND = 'discovery'; // a space before it: what you read, write and note, and what is found in it
+const FOUND = 'graph'; // a space before it: what you read, write and note, and what is found in it
 const put = (el, given) => { for (const k in given) el.setAttribute(k, given[k]); };
 function drawHead() {
   const surface = state.route.surface, prev = behind(), b = document.getElementById('back'), bar = document.getElementById('places');
