@@ -136,6 +136,23 @@ function layersOf(blobs, { u, night, small }) {
     ? { color: PIGMENT[pig[0]], night: PIGMENT[pig[0]].map((v) => v * .88 + .06), blobs: list, dens: pig[1] ? .95 : .72, edge: .5, gran: .55, bloom: .25, wob: small ? 4 : 8, soft: .035, seed: pig.charCodeAt(0) }
     : { color: pig.map((v) => Math.min(.97, v)), night: pig, blobs: list, dens: 1, edge: .3, gran: .5, bloom: .12, wob: 1.6 * u, soft: .03, seed: 3 }));
 }
+// The coloured sheet only, before the pen. A remounted shelf can reuse it
+// even if its lettering has changed. Bound the retained pixels in this window.
+const sheets = new Map();
+let pixels = 0;
+function remember(key, picture) {
+  const area = picture.width * picture.height, limit = 4 * 1024 * 1024;
+  if (area > limit || sheets.has(key)) return;
+  while (pixels + area > limit) {
+    const [old, sheet] = sheets.entries().next().value;
+    sheets.delete(old);
+    pixels -= sheet.width * sheet.height;
+    sheet.close();
+  }
+  sheets.set(key, picture);
+  pixels += area;
+}
+
 /** Paints on a canvas whose top left corner is at x, y of the drawing. Without WebGL2 the shapes are filled flat.
     While the colours are still being made, the first time, the drawing stands there in ink alone and they come to it. */
 function paint(canvas, what) {
@@ -145,6 +162,15 @@ function paint(canvas, what) {
   const g = canvas.getContext('2d'), plain = () => { g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = night ? '#000' : '#fff'; g.fillRect(0, 0, w, height); };
   const ink = (pen, inks) => { pen.setTransform(dpr, 0, 0, dpr, 0, 0); G.draw(pen, strokes, { inks: inks[night ? 'night' : 'day'], ox: x, oy: y, h: height }); };
   const mine = canvas._paint = { from: performance.now() };
+  if (!blobs.length) { plain(); ink(g, INK); canvas.removeAttribute('data-dry'); return; }
+  const job = { x, y, w, h: height, dpr, night, seed, shelf: true, sheet: night ? [0, 0, 0] : [1, 1, 1], layers: layersOf(blobs, look) };
+  const key = JSON.stringify(job);
+  if (sheets.has(key)) {
+    g.drawImage(sheets.get(key), 0, 0);
+    ink(g, INK);
+    canvas.removeAttribute('data-dry');
+    return;
+  }
   canvas.dataset.dry = ''; plain(); ink(g, DRY);
   const wanted = () => canvas._paint === mine && canvas.isConnected;
   const failed = () => {
@@ -157,16 +183,24 @@ function paint(canvas, what) {
     }
     ink(g, INK); canvas.removeAttribute('data-dry');
   };
-  // Let the ink and the controls reach the screen before asking for colour.
-  requestAnimationFrame(() => requestAnimationFrame(() => {
-    if (!wanted()) return;
-    Wash.away([{ x, y, w, h: height, dpr, night, seed, sheet: night ? [0, 0, 0] : [1, 1, 1], layers: layersOf(blobs, look) }], ([picture]) => {
-      if (!wanted()) { picture.close(); return; }
+  // The shared queue checks this again just before sending a job.
+  Wash.away([job], ([picture]) => {
+    remember(key, picture);
+    if (wanted()) {
       const wet = h('canvas', { width: canvas.width, height: canvas.height }), pen = wet.getContext('2d');
-      pen.drawImage(picture, 0, 0); picture.close(); ink(pen, INK);
+      pen.drawImage(picture, 0, 0); ink(pen, INK);
       soak(canvas, wet);
-    }, { wanted, failed });
-  }));
+    }
+    if (sheets.get(key) !== picture) picture.close();
+  }, { wanted: () => {
+    if (!wanted()) return false;
+    const sheet = sheets.get(key);
+    if (!sheet) return true;
+    g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(sheet, 0, 0);
+    ink(g, INK);
+    canvas.removeAttribute('data-dry');
+    return false;
+  }, failed });
 }
 /** The colour spreads in the drawing that already stands there: softly when it was long in coming, quickly when it was all but there. */
 function soak(canvas, wet) {

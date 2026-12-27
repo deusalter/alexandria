@@ -231,8 +231,8 @@ function apart(boxes) {
   return out;
 }
 
-// A command flush alone can still leave a whole row ahead of the next
-// frame. Keep at most one strip in flight, waiting in the worker.
+// Measure a strip on the card, not the time it takes to submit it.
+// Only a slow, large shelf needs to stop between strips.
 async function finishStrip() {
   const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
   if (!fence) return;
@@ -301,30 +301,41 @@ async function draw(o) {
       const x = Math.floor(box[0] * dpr), y = Math.floor(H - box[3] * dpr), w = Math.ceil(box[2] * dpr) - x, end = Math.ceil(H - box[1] * dpr);
       gl.uniform4fv(U.comp.uP, P.map((v, i) => (has.has(i >> 2) ? v : 0)));
       // Give the compositor a turn between strips of a large wash.
-      const rows = Math.max(1, Math.floor(65536 / (w * has.size)));
-      for (let top = y; top < end; top += rows) {
+      let rows = o.shelf ? Math.max(1, Math.floor(65536 / (w * has.size))) : end - y;
+      for (let top = y; top < end;) {
+        const start = performance.now();
         gl.scissor(x, top, w, Math.min(rows, end - top));
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-        if (rows < end - y) {
+        top += rows;
+        if (top < end) {
           await finishStrip();
           if (gl.isContextLost()) return false;
+          if (performance.now() - start < 8) rows = end - top;
         }
       }
     }
     gl.disable(gl.SCISSOR_TEST);
   }
   gl.disable(gl.BLEND); gl.bindVertexArray(null);
-  return true;
+  return !gl.isContextLost();
 }
 const picture = async (o) => (await draw(o) ? cv.transferToImageBitmap() : null); // worker or offline icon maker
 // One hand paints for all, one thing after the other: each new one would need a context of its own, and the same paints mixed again.
 // What is called off before its turn is never begun. When there has been nothing to do for a while, the hand goes.
 const asked = new Map(); let hand = null, busy = 0, count = 0, idle = 0;
 let held, scheduled = false;
-// While you are typing or going from one place to another, leave the card
-// to the page. The pen is already there and the colour can wait for a pause.
-let quietAt = 0;
-function usingPage() { quietAt = performance.now() + 250; }
+// Keep the first draw clear of shader compilation. After that, yield to
+// interaction only when the page missed a frame. No timer follows a key.
+let quietAt = 0, checking = false;
+function usingPage() {
+  if (checking || !asked.size || held) return;
+  checking = true;
+  const start = performance.now();
+  requestAnimationFrame(() => {
+    checking = false;
+    if (performance.now() - start > 24) quietAt = performance.now() + 120;
+  });
+}
 if (globalThis.document) {
   for (const event of ['input', 'keydown', 'click', 'hashchange']) addEventListener(event, usingPage, true);
 }
@@ -332,9 +343,11 @@ function next() {
   clearTimeout(idle);
   if (busy || held || scheduled) return;
   if (!asked.size) { idle = setTimeout(rest, 4000); return; }
-  if (!hand) usingPage(); // The first page has yet to appear.
   scheduled = true;
-  requestAnimationFrame(() => requestAnimationFrame(paintNext));
+  if (!hand) {
+    quietAt = performance.now() + 250;
+    requestAnimationFrame(() => requestAnimationFrame(paintNext));
+  } else queueMicrotask(paintNext);
 }
 function paintNext() {
   scheduled = false;
@@ -345,7 +358,7 @@ function paintNext() {
     held = new MutationObserver(() => {
       if (main.inert) return;
       held.disconnect();
-      held = null; usingPage(); next();
+      held = null; next();
     });
     held.observe(main, { attributes: true, attributeFilter: ['inert'] });
     return;
