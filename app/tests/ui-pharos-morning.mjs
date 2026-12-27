@@ -45,7 +45,12 @@ try {
     await page.waitForSelector('.ph-setup .ph-win-frame');
     await page.waitForSelector('.ph-setup .ph-agent input');
     const check1280 = await page.evaluate(() => {
-      const head = getComputedStyle(document.getElementById('head')).display;
+      const headEl = document.getElementById('head');
+      const head = getComputedStyle(headEl).display;
+      const headRect = headEl.getBoundingClientRect();
+      const brand = headEl.querySelector('.brand, #brand, a[href="#library"]');
+      const brandW = brand ? brand.getBoundingClientRect().width : 0;
+      const bareHead = document.documentElement.dataset.lines === 'bare';
       const disc = document.querySelector('#places a[href="#discovery"]');
       const discHidden = !disc || getComputedStyle(disc).display === 'none';
       const wins = [...document.querySelectorAll('.ph-win')];
@@ -60,11 +65,13 @@ try {
       const leaveAll = [...document.querySelectorAll('button')].some((b) => /leave all/i.test(b.textContent || ''));
       const sourceText = document.querySelector('.ph-sources')?.textContent || '';
       return {
-        head, discHidden, winCount: wins.length, winH, frames, agents, leaveAll, sourceText,
+        head, headH: headRect.height, brandW, bareHead, discHidden, winCount: wins.length, winH, frames, agents, leaveAll, sourceText,
         openInView: r.bottom <= window.innerHeight + 1 && r.top >= 0 && r.height >= 28,
       };
     });
-    if (check1280.head === 'none') throw new Error('Top bar must return on Make it yours');
+    if (check1280.head === 'none' || check1280.bareHead || check1280.headH > 70 || check1280.brandW < 40) {
+      throw new Error('Top bar collapsed after Sunrise -> Make it yours: ' + JSON.stringify(check1280));
+    }
     if (!check1280.discHidden) throw new Error('Discoveries link must be hidden on Make it yours');
     if (check1280.winCount !== 6 || !check1280.frames.every((u) => u.includes('preview=1'))) {
       throw new Error('Expected 6 live preview windows: ' + JSON.stringify(check1280));
@@ -84,28 +91,36 @@ try {
       throw new Error('Unticking the last agent left lastAgent set');
     }
 
-    // At 1920x1080 windows expand to fill the screen while keeping Open your library in view
+    // At 1920x1080 windows expand to fill the screen while keeping Open your library in view with breathing room below
     await page.setViewportSize({ width: 1920, height: 1080 });
     const check1920 = await page.evaluate(() => {
       const r = document.querySelector('.ph-open-lib').getBoundingClientRect();
-      return { winH: document.querySelector('.ph-win-view').getBoundingClientRect().height, openInView: r.bottom <= window.innerHeight + 1 };
+      return { winH: document.querySelector('.ph-win-view').getBoundingClientRect().height, openInView: r.bottom <= window.innerHeight + 1, bottomAir: window.innerHeight - r.bottom };
     });
-    if (!(check1920.winH > check1280.winH + 35 && check1920.openInView)) {
-      throw new Error('1920x1080 look windows did not expand cleanly: ' + JSON.stringify({ check1280: check1280.winH, check1920 }));
+    if (!(check1920.winH > check1280.winH + 35 && check1920.openInView && check1920.bottomAir >= 24)) {
+      throw new Error('1920x1080 look windows or bottom air off: ' + JSON.stringify({ check1280: check1280.winH, check1920 }));
     }
 
     // Clicking a look changes the whole page theme immediately without remounting setup
-    await page.locator('.ph-win[data-theme-id="tacet"]').click();
-    await page.waitForFunction(() => document.documentElement.dataset.theme === 'tacet');
+    await page.locator('.ph-win[data-theme-id="legenda"]').click();
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'legenda');
     if (!(await page.locator('.ph-setup').isVisible())) throw new Error('Theme click tore down Make it yours');
 
-    // Switching to night turns BOTH the page and ALL six preview windows to night
+    // Switching to night turns BOTH the page and ALL six preview windows to night, with strong button contrast in Legenda night
     await page.evaluate(() => window.AX.setLight('night'));
     await page.waitForFunction(() => document.documentElement.dataset.light === 'night');
-    const nightSrcs = await page.evaluate(() => [...document.querySelectorAll('.ph-win-frame')].map((f) => f.getAttribute('src') || ''));
-    if (!nightSrcs.every((u) => u.includes('light=night'))) {
-      throw new Error('At night all six windows must switch to night: ' + JSON.stringify(nightSrcs));
+    const nightCheck = await page.evaluate(() => {
+      const srcs = [...document.querySelectorAll('.ph-win-frame')].map((f) => f.getAttribute('src') || '');
+      const rgb = (s) => (s.match(/\d+/g) || [0, 0, 0]).slice(0, 3).map(Number);
+      const lum = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      const btnBg = lum(rgb(getComputedStyle(document.querySelector('.ph-open-lib')).backgroundColor));
+      const pageBg = lum(rgb(getComputedStyle(document.querySelector('.page.pharos.is-setup')).backgroundColor));
+      return { srcs, diff: Math.abs(btnBg - pageBg), btnBg, pageBg };
+    });
+    if (!nightCheck.srcs.every((u) => u.includes('light=night'))) {
+      throw new Error('At night all six windows must switch to night: ' + JSON.stringify(nightCheck.srcs));
     }
+    if (nightCheck.diff < 100) throw new Error('Open your library has weak contrast in Legenda night: ' + JSON.stringify(nightCheck));
 
     await page.locator('.ph-source-row', { hasText: 'Field Notes Vault' }).locator('.ph-bring').click();
     await page.waitForFunction(() => location.hash.startsWith('#human-memory/movein'));
