@@ -496,14 +496,6 @@ export function classifyArchiveFile(relPath) {
     if (file.toLowerCase() === 'manuscript.json') {
       return { domain: 'manuscript-meta', isAppendOnlyJsonl: false, openRoute: `#studio/${msId}` };
     }
-    if (file.toLowerCase() === 'plans' && parts.length >= 4) {
-      const pn = numberInName(parts[3]);
-      return {
-        domain: 'manuscript',
-        isAppendOnlyJsonl: false,
-        openRoute: pn === null ? `#studio/${msId}/home` : `#studio/${msId}/home?ch=${pn}`,
-      };
-    }
     const n = numberInName(file);
     return {
       domain: 'manuscript',

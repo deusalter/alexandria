@@ -11,7 +11,7 @@ import {
   speaksOfTheWriter,
   standsIn,
   thatStand,
-  exclusionsForAgents,
+  getExclusions,
   loadArchiveExclusionMap,
   matchExclusion,
   isMemoryEntryExcluded,
@@ -254,7 +254,7 @@ export async function handleAgentMemoryRead(req, res, archiveDir, body, extraOpt
   }
   const [archive, exclusions] = await Promise.all([
     loadArchive(resolvedArchiveDir).then(asGiven),
-    exclusionsForAgents(resolvedArchiveDir),
+    getExclusions(resolvedArchiveDir),
   ]);
   if (controller.signal.aborted) return;
   const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(resolvedArchiveDir) : null;

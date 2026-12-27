@@ -9,7 +9,7 @@ import { ensureNoteIndexReady } from '../notes/index-db.mjs';
 import { formerNames } from '../notes/moved-outside.mjs';
 import { evaluateAgentAccess } from '../notes/privacy.mjs';
 import { decoded, leadToOpen, netOf, unsigned } from './names-net.mjs';
-import { exclusionsForAgents, matchExclusion } from './privacy.mjs';
+import { getExclusions, matchExclusion } from './privacy.mjs';
 
 /** Names are compared without regard to case, accents, spacing, signs that show nothing, or the way the accents are written. */
 const fold = (s) => lettersOf(s).toLowerCase().replace(/\s+/g, ' ').trim();
@@ -648,7 +648,7 @@ function hideIn(text, names, { within = false, beside = '', said = null, whole =
 
 /** Every way a link can name something closed: a set with `has`, or null when nothing is closed. */
 export async function closedNames(archiveDir) {
-  const exclusions = await exclusionsForAgents(archiveDir);
+  const exclusions = await getExclusions(archiveDir);
   if (!exclusions.items.length) return null;
 
   const names = new Set();

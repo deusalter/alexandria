@@ -20,8 +20,6 @@
 .place.apart { margin-left: var(--bar-gap, var(--s-4)); }
 #unsent { color: var(--accent-ink); } #unsent[hidden] { display: none; } /* words the archive does not have yet */
 #tools { display: flex; margin: 0 calc(var(--bar-pad, var(--s-3)) * -1) 0 auto; }
-.reading-files { align-self: center; margin-inline: var(--s-3); font: italic var(--t-2)/1.2 var(--f-text); font-variant-numeric: tabular-nums; white-space: nowrap; }
-@media (max-width: 700px) { .reading-files { font-size: var(--t-1); margin-inline: 0; white-space: normal; } }
 
 #back { position: absolute; left: 0; width: var(--edge); height: 100%; display: grid; place-items: center; }
 #back:hover { background: var(--wash-1); } #back:disabled { visibility: hidden; }

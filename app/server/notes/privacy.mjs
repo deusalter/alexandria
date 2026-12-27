@@ -195,19 +195,13 @@ export function closedWhereItIs(rules, fromRel, toRel) {
   return rules.allow.some(its) ? { ...rules, allow: rules.allow.filter((x) => !its(x)) } : rules;
 }
 
-// The rules reader itself uses the pure functions above.
-async function forAgents(archiveDir) {
-  const { exclusionsForAgents } = await import('../memory/privacy.mjs');
-  return exclusionsForAgents(archiveDir);
-}
-
 export async function isNoteAllowedForAgents(archiveDir, relPath) {
-  const doc = await forAgents(archiveDir);
+  const doc = await readPrivacyDoc(archiveDir);
   return evaluateAgentAccess(doc, relPath, { isFolder: false }).allowed;
 }
 
 export async function isFolderAllowedForAgents(archiveDir, folderPath) {
-  const doc = await forAgents(archiveDir);
+  const doc = await readPrivacyDoc(archiveDir);
   return evaluateAgentAccess(doc, folderPath, { isFolder: true }).allowed;
 }
 
@@ -465,10 +459,6 @@ export async function chaptersNumbered(archiveDir, msId, { from = FIRST, to = fr
     const shut = chapters.filter((c) => c.closed || (c.shared && from !== to));
     const again = allowed && doc.items.some((x) => x.ref === lift) ? [allowed] : []; // not when you said something of it meanwhile
     await writeRules(archiveDir, doc, items, [...doc.allow.map(along).filter((x) => !shut.some((c) => is(c)(x))), ...again]);
-    if (from !== to && chapters.length > 0) {
-      const { syncPlansForChapters } = await import('../manuscripts/chapter-ties.mjs'); // it leads back here, by way of the index
-      await syncPlansForChapters(archiveDir, msId, { from, to, chapters });
-    }
   });
 }
 

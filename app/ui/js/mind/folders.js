@@ -1,5 +1,4 @@
 /* Your folders: one at a time, like a page of contents, with what you look for in place of it. */
-import { ruleLine } from '../project-rules.js';
 import { hasTag, tagsAsked } from './tags.js';
 import { enc } from '../address.js';
 import { A, api, refresh } from '../archive.js';
@@ -70,15 +69,14 @@ let heard = null,
   drawing = false,
   more = false; // something came while the last was still being drawn
 /** One at a time: two at once would leave an older page beside the newer. */
-async function afresh(ready = false) {
+async function afresh() {
   more = true;
   if (drawing) return;
   drawing = true;
   while (more) {
     more = false;
     // The change is told of before the list of notes has it: asked this way, the list is brought up to date first.
-    if (!ready) await ask('/api/notes/tree', { sync: 1 }).catch(() => {});
-    ready = false;
+    await ask('/api/notes/tree', { sync: 1 }).catch(() => {});
     forget();
     await Promise.all([openPage?.redrawColumn?.(), openPage?.redrawFolder?.(), openPage?.redrawAside?.()]).catch(() => {});
   }
@@ -86,7 +84,6 @@ async function afresh(ready = false) {
 }
 /** A change of a note, or of another file among them (a canvas); without a name when some news was missed. */
 export const ofNotes = c => c.kind === 'note-doc' || c.kind === 'note-file';
-on('reading:done', () => { if (openPage) { clearTimeout(heard); void afresh(true); } });
 on('elsewhere', ({ changes, own }) => {
   const notes = changes && changes.filter(ofNotes);
   if (notes && !notes.length) return;
@@ -314,7 +311,6 @@ export function column(P) {
                   ),
             )
           : null,
-        !moving ? ruleLine({ folder: P.folder || '' }) : null,
         ...at.folders.map(f =>
           h(
             'a',

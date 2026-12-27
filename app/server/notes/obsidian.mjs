@@ -19,7 +19,7 @@ import { importEpubBuffer } from '../epub.mjs';
 import { importBuffer } from '../import/index.mjs';
 import { findDuplicateWork } from '../import/works.mjs';
 import { mergePreservedUserMeta } from '../import/common.mjs';
-import { getActiveArchiveIndex, notifyArchiveChanged } from '../index-db.mjs';
+import { notifyArchiveChanged } from '../index-db.mjs';
 import { parseMarkdown } from './markdown.mjs';
 import { notesRootDir, syncNoteIndex } from './index-db.mjs';
 import { filesOf } from './moved-outside.mjs';
@@ -886,7 +886,6 @@ export async function importObsidianVault(
     activeImports.set(runKey, runState);
 
     const isStopping = () => runState.stopping || runToken.stopping;
-    let reading = null;
 
     try {
     const manifest = await readManifest(archiveDir);
@@ -928,7 +927,6 @@ export async function importObsidianVault(
     const { files: discoveredFiles, skipped } = await walkVaultReadOnly(resolvedVault);
     await nameDays(resolvedVault, discoveredFiles);
     const totalWork = discoveredFiles.length;
-    if (totalWork > 200) reading = getActiveArchiveIndex(archiveDir);
     const totalDiscovered = totalWork + skipped.length;
     runState.total = totalWork;
 
@@ -958,7 +956,6 @@ export async function importObsidianVault(
       runState.done = doneCount;
       runState.total = totalWork;
       runState.folder = folder || '';
-      if (reading && (force || doneCount % Math.ceil(totalWork / 100) === 0)) reading.importing(doneCount, totalWork);
       if (typeof onProgress !== 'function') return;
       const now = Date.now();
       const step = totalWork <= 50 ? 1 : Math.max(1, Math.floor(totalWork / 100));
@@ -1011,7 +1008,7 @@ export async function importObsidianVault(
 
     // An outline in the folder of a novel is a note, not a chapter, unless it came as one before or says which it is.
     const noChapters = new Set(), longforms = new Map(); // folder -> what Longform says of the novel in it
-    for (const [owner, files] of Map.groupBy(discoveredFiles.filter((f) => !f.skill && f.isNote && resolveChoice(f.folder).action === 'manuscript'), (f) => resolveChoice(f.folder).actionOwner)) {
+    for (const [owner, files] of Map.groupBy(discoveredFiles.filter((f) => f.isNote && resolveChoice(f.folder).action === 'manuscript'), (f) => resolveChoice(f.folder).actionOwner)) {
       if (resolveChoice(owner).actionConfig?.chapterOrder) continue;
       const longform = await longformFor(owner, discoveredFiles);
       if (longform) longforms.set(owner, longform);
@@ -1036,7 +1033,7 @@ export async function importObsidianVault(
         continue;
       }
 
-      if (file.skill || choice.action === 'notes') {
+      if (choice.action === 'notes') {
         notesBucket.push({ file, allowAgents: choice.allowAgents });
       } else if (choice.action === 'daybook') {
         if (file.isNote) {
@@ -3187,9 +3184,7 @@ export async function importObsidianVault(
     };
 
     // ----- 7. Single final index sync + archive change notification -----
-    // Once copying is over, both indexes can read beside one another. The report
-    // still waits for its links and a change during the read is reconciled below.
-    const [syncRes] = await Promise.all([syncNoteIndex(archiveDir), reading?.indexImportedNotes()]);
+    const syncRes = await syncNoteIndex(archiveDir);
     safeNotifyArchive(archiveDir);
 
     // Query resolved & unresolved links across imported `notes` files from SQLite cache
@@ -3334,7 +3329,6 @@ export async function importObsidianVault(
       runState.lastError = err?.message || String(err);
       throw err;
     } finally {
-      reading?.importing(0, 0);
       runState.running = false;
       runState.stopping = false;
       cleanupToken();

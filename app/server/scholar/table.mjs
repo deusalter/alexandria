@@ -33,7 +33,7 @@ import {
   streamAgentReply,
 } from '../agents/cli.mjs';
 import {
-  exclusionsForAgents,
+  getExclusions,
   loadArchiveExclusionMap,
   matchExclusion,
   recordOutbound,
@@ -1063,7 +1063,7 @@ async function prepareProposalPlan(archiveDir, projectId, { agent: rawAgent, cel
     if (wId && !sourcesByWorkId.has(wId)) sourcesByWorkId.set(wId, s);
   }
 
-  const exclusions = await exclusionsForAgents(archiveDir);
+  const exclusions = await getExclusions(archiveDir);
   const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(archiveDir) : null;
 
   const seenPairs = new Set();

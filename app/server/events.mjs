@@ -37,10 +37,6 @@ class ArchiveEventHub {
     this.retainedByHub = false;
     this.pinnedByServer = false;
     this._onChange = (result) => this._handleArchiveChange(result);
-    this._onReading = count => {
-      const frame = `event: reading\ndata: ${JSON.stringify(count)}\n\n`;
-      for (const client of this.clients) this._writeToClient(client, frame);
-    };
   }
 
   attach({ pin = false } = {}) {
@@ -56,7 +52,6 @@ class ArchiveEventHub {
       this.retainedByHub = true;
     }
     this.idx.on('change', this._onChange);
-    this.idx.on('reading', this._onReading);
     return this.idx;
   }
 
@@ -132,7 +127,6 @@ class ArchiveEventHub {
       seq: this.seq,
       revision,
       watching: Boolean(idx && idx.watching),
-      reading: idx.readingNow(),
     };
     this._writeToClient(client, `event: ready\nid: ${this.epoch}:${this.seq}\ndata: ${JSON.stringify(readyPayload)}\n\n`);
 
@@ -203,7 +197,6 @@ class ArchiveEventHub {
   _detachIndex() {
     if (this.idx) {
       this.idx.off('change', this._onChange);
-      this.idx.off('reading', this._onReading);
       if (this.retainedByHub) {
         releaseArchiveIndex(this.archiveDir);
         this.retainedByHub = false;

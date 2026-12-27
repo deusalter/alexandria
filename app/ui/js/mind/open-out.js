@@ -1,6 +1,5 @@
 /* A conversation opened out over the page: beside what it is about, or, when two agents answered the same question,
    their answers facing each other with what divides them between. */
-import { questionWords } from '../project-rules.js';
 import { agentName } from '../archive.js';
 import { keyed } from '../commands.js';
 import { h } from '../dom.js';
@@ -106,8 +105,7 @@ export function apart(o) {
     draw() {
       const answers = settled(o).slice(-2);
       if (answers.length < 2) return;
-      const q = exchanges(o.turns).at(-1).asked;
-      asked.replaceChildren(...questionWords(q.text, q.skills));
+      asked.textContent = exchanges(o.turns).at(-1).asked.text;
       crux.hidden = !o.crux;
       crux.textContent = o.crux ? o.crux.text : '';
       const now = JSON.stringify(answers.map(t => [t.by, t.text]));

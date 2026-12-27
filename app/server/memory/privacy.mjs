@@ -20,7 +20,7 @@ import { entryTitle, parseFrontMatter } from '../front-matter.mjs';
 import { copyOfNote, idsOfEntries, originalsOfNote } from '../sync/pages.mjs';
 import { readRules, withRules } from '../sync/rules.mjs';
 import { filesFor, filesOfRule, heldByOthers, idsTaken, learnFiles, ruleOfTwin, rulesOfOthers, withIdOfFile } from './entry-rules.mjs';
-import { formerRefs, learnNoteRules, notesNow } from '../notes/moved-outside.mjs';
+import { formerRefs } from '../notes/moved-outside.mjs';
 import { withoutHidden } from '../notes/privacy.mjs';
 import { numberedNow } from '../manuscripts/chapter-numbers.mjs';
 import { byName, isOfTwo, looseRef, onDisk, openedName, renameFirst, sameName, wholeRef, withoutPlace } from '../notes/same-name.mjs';
@@ -527,7 +527,7 @@ export async function learnEntryRules(archiveDir) {
   await withRules(archiveDir, async () => {
     const current = await getExclusions(archiveDir);
     const dirAbs = safeResolve(archiveDir, 'memory', 'yours');
-    const ids = await idsOfEntries(dirAbs, { strict: true });
+    const ids = await idsOfEntries(dirAbs);
     const prints = await readPrints(archiveDir);
     const renamed = await findRenamed(dirAbs, current, ids.names, prints);
     const doubted = await withDoubted(dirAbs, withRenamed(current, renamed), ids.names, prints);
@@ -537,7 +537,7 @@ export async function learnEntryRules(archiveDir) {
       for (const rules of [learnt.items, learnt.allow]) rules.sort((a, b) => a.ref.localeCompare(b.ref));
       await atomicWriteJson(safeResolve(archiveDir, ...EXCLUSIONS_REL), { ...current, ...learnt });
     }
-    await rememberPrints(archiveDir, dirAbs, learnt || current, ids.names, prints, renamed);
+    await rememberPrints(archiveDir, dirAbs, learnt || current, ids.names, prints, renamed).catch(() => {});
   });
 }
 
@@ -546,13 +546,10 @@ export async function entriesNow(archiveDir) {
   const rules = await getExclusions(archiveDir);
   if (![...rules.items, ...rules.allow].some((x) => x.ref.startsWith('h-'))) return null;
   const dirAbs = safeResolve(archiveDir, 'memory', 'yours');
-  const names = (await fs.readdir(dirAbs).catch(err => {
-    if (err.code === 'ENOENT') return [];
-    throw err;
-  })).filter((n) => /\.md$/i.test(n)).sort();
+  const names = (await fs.readdir(dirAbs).catch(() => [])).filter((n) => /\.md$/i.test(n)).sort();
   const hash = crypto.createHash('sha256').update(JSON.stringify([rules.items, rules.allow]));
   for (let i = 0; i < names.length; i += 64) {
-    const stats = await Promise.all(names.slice(i, i + 64).map((n) => fs.stat(path.join(dirAbs, n))));
+    const stats = await Promise.all(names.slice(i, i + 64).map((n) => fs.stat(path.join(dirAbs, n)).catch(() => null)));
     stats.forEach((st, k) => hash.update(`\n${names[i + k]} ${st?.size} ${st?.mtimeMs}`));
   }
   return hash.digest('hex');
@@ -618,48 +615,6 @@ export async function getExclusions(archiveDir) {
     allow: normalizeExclusionList(raw?.allow),
     allowedUnisolatedAgents: normalizeAllowedAgents(raw?.allowedUnisolatedAgents),
   };
-}
-
-// Each question checks the files and rules. Share only the work of learning the same
-// set, including a read still in progress. A partial read is due again next question.
-function finished(snapshot, learn) {
-  let last;
-  return async (dir) => {
-    const from = await snapshot(dir);
-    if (from === null) { last = null; return true; }
-    if (last?.dir === dir && last.from === from && Date.now() < last.until) return last.done;
-    const now = { dir, from, until: Infinity };
-    now.done = learn(dir).then(async (whole) => {
-      if (whole === false) { now.until = 0; return false; }
-      // A move can itself change the rules. Check the new set before using it.
-      const after = await snapshot(dir);
-      if (after === from) return true;
-      now.until = 0;
-      return after === null || ((await learn(dir)) !== false && (await snapshot(dir)) === after);
-    }).catch(() => {
-      now.until = Date.now() + 5_000; // do not wait on the same lock at every question
-      return false;
-    });
-    last = now;
-    return now.done;
-  };
-}
-const entriesReady = finished(entriesNow, learnEntryRules);
-const notesRead = finished(notesNow, learnNoteRules);
-
-/** Only for outgoing material. The temporary scopes never go into Settings or the rules on disk. */
-export async function exclusionsForAgents(archiveDir) {
-  const dir = path.resolve(archiveDir);
-  const entries = await entriesReady(dir).catch(() => false);
-  const notes = await notesRead(dir).catch(() => false);
-  const rules = await getExclusions(dir);
-  const hold = (ref, prefix) => {
-    rules.items.push({ ref, kind: 'scope', label: '', added: '' });
-    rules.allow = rules.allow.filter(x => !x.ref.startsWith(prefix));
-  };
-  if (!entries) hold('all:memory', 'h-');
-  if (!notes) hold('all:linked-notes', 'note');
-  return rules;
 }
 
 /** The rules as they are once this one thing is closed, or no longer closed: { items, allow }. */
@@ -1214,7 +1169,7 @@ export function isMemoryEntryExcluded(exclusionsData, mem, archiveMap = null) {
 }
 
 export async function isExcluded(archiveDir, ref, meta = {}) {
-  const exclusions = await exclusionsForAgents(archiveDir);
+  const exclusions = await getExclusions(archiveDir);
   if (exclusions.items.length === 0) return false;
   const archiveMap = await loadArchiveExclusionMap(archiveDir);
   return Boolean(matchExclusion(exclusions, ref, meta, archiveMap));
@@ -1224,7 +1179,7 @@ export async function isExcluded(archiveDir, ref, meta = {}) {
  * Partition candidate outbound items into { allowed, excluded } using privacy/exclusions.json.
  */
 export async function filterOutboundItems(archiveDir, items = []) {
-  const exclusions = await exclusionsForAgents(archiveDir);
+  const exclusions = await getExclusions(archiveDir);
   const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(archiveDir) : null;
   const allowed = [];
   const excluded = [];
@@ -1283,7 +1238,7 @@ export async function previewOutbound(
     memoryEntries = [],
   } = {}
 ) {
-  const exclusions = await exclusionsForAgents(archiveDir);
+  const exclusions = await getExclusions(archiveDir);
   const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(archiveDir) : null;
   const willSend = [];
   const excluded = [];

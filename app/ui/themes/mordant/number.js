@@ -2,7 +2,7 @@
 import { figure, inked } from '../../js/figure.js';
 import { h, state } from '../../js/theme-kit.js';
 import { Grow as G } from './grow.js';
-import { glaze, Wash } from './wash.js';
+import { Wash } from './wash.js';
 
 const EARTH = { day: '#4a2412', night: '#cdb48e' };
 const PIGMENT = { a: [.93, .66, .12], b: [.86, .24, .12], c: [.62, .28, .1], d: [.95, .5, .08], e: [.5, .42, .12], g: [.42, .55, .3], k: [.36, .5, .68] };
@@ -20,11 +20,12 @@ function layers(blobs, u, night) {
   return [...by.values()].map((list, i) => { const c = typeof list[0][7] === 'string' ? PIGMENT[list[0][7]] : list[0][7]; return { color: c, night: c.map((v) => v * .8 + .05), blobs: list, dens: .74, edge: .55, gran: .55, bloom: .3, wob: 7 * u, soft: .035, seed: 5 + i * 7, ...list[0][8] }; });
 }
 function wash(el, box, blobs, u, seed) {
-  const night = state.light === 'night', c = sheet(el, box, 'm-wash');
-  requestAnimationFrame(() => Wash.away([{ ...box, dpr: dprOf(), night, seed, sheet: night ? [0, 0, 0] : [1, 1, 1], layers: layers(blobs, u, night) }], ([picture]) => {
-    if (c.isConnected) glaze(c, picture, night);
-    picture.close();
-  }, { wanted: () => c.isConnected, failed: () => c.remove() }));
+  const night = state.light === 'night', c = sheet(el, box, 'm-wash'), g = c.getContext('2d', { willReadFrequently: true });
+  if (!Wash.paint(g, { ...box, dpr: dprOf(), night, seed, sheet: night ? [0, 0, 0] : [1, 1, 1], layers: layers(blobs, u, night) })) { c.remove(); return; }
+  // It comes painted on white, or on black: the paper is taken away again, and the colour lies on the page itself.
+  const px = g.getImageData(0, 0, c.width, c.height), p = px.data;
+  for (let i = 0; i < p.length; i += 4) { const a = night ? Math.max(p[i], p[i + 1], p[i + 2]) / 255 : 1 - Math.min(p[i], p[i + 1], p[i + 2]) / 255; for (let k = 0; k < 3; k++) p[i + k] = a ? (p[i + k] - (night ? 0 : 255 * (1 - a))) / a : 0; p[i + 3] = a * 255; }
+  g.putImageData(px, 0, 0);
 }
 
 /** A vine along points: its stem, a leaf now and then on either side, a curl here and there. up: only on the upper side. */

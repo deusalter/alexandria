@@ -6,7 +6,6 @@ import { atomicWriteJson, moveToTrash, safeResolve } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
 import { getDraft } from '../manuscripts/draft.mjs';
 import { assertManuscriptId, formatChapterId, formatChapterKey, manuscriptDir, manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
-import { agentAccess } from '../notes/privacy.mjs';
 import { filterOutboundItems } from '../memory/privacy.mjs';
 import { listNotes, validateRelPath } from '../notes/store.mjs';
 import { castFor } from '../people/index.mjs';
@@ -90,10 +89,9 @@ function nameFor(said, { cast, notes: all, texts }) {
  */
 export async function reachOf(archiveDir, novel, about) {
   const [draft, notes, cast] = await Promise.all([getDraft(archiveDir, novel.id), everyNote(archiveDir), castFor(archiveDir, novel.id, { now: true }).catch(() => ({ lines: [] }))]);
-  const { allowed, exclusions } = await filterOutboundItems(archiveDir, draft.manuscript.chapters.map((c) => ({ ref: formatChapterId(novel.id, c.n), manuscriptId: novel.id, kind: 'chapter', text: '' })));
+  const { allowed } = await filterOutboundItems(archiveDir, draft.manuscript.chapters.map((c) => ({ ref: formatChapterId(novel.id, c.n), manuscriptId: novel.id, kind: 'chapter', text: '' })));
   const open = new Set(allowed.map((x) => x.ref)), chapters = draft.manuscript.chapters.map((c) => ({ n: c.n, ref: formatChapterId(novel.id, c.n), title: c.title || '', summary: c.summary || '', words: c.words, open: open.has(formatChapterId(novel.id, c.n)) }));
-  const access = agentAccess(exclusions);
-  const its = notes.filter((n) => inFolders(n.path, novel.folders)).map((n) => ({ path: n.path, title: n.title || nameOf(n.path).replace(/\.md$/i, ''), also: n.aliases || [], words: n.words, open: n.allowAgents && access(n.path).allowed }));
+  const its = notes.filter((n) => inFolders(n.path, novel.folders)).map((n) => ({ path: n.path, title: n.title || nameOf(n.path).replace(/\.md$/i, ''), also: n.aliases || [], words: n.words, open: n.allowAgents }));
   const page = about.path && its.find((n) => n.path.toLowerCase() === about.path.toLowerCase()), called = about.name || page?.title || '';
   const texts = new Map(draft.manuscript.chapters.map((c) => [c.n, plain(draft.texts[formatChapterKey(c.n)]?.text || '')])), line = lineOf(cast, called, texts);
   const own = page || (called && (its.find((n) => [n.title, ...n.also].some((s) => keyOf(s) === keyOf(called))) || its.find((n) => alike(n.title, called)))) || null;

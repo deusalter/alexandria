@@ -11,7 +11,6 @@ export const places = {
   morning: opening(() => import('./morning.js'), 'morning', 'library', 'stand', 'details'), // the page a day can open on: your shelf lies behind it
   library: opening(() => import('./library.js'), 'library', 'stand', 'details'),
   reader: whenOpened(() => import('./reader.js')),
-  'your-reading': whenOpened(() => import('./your-reading.js'), 'your-reading'),
   studio: whenOpened(() => import('./studio.js')),
   'human-memory': whenOpened(() => import('./your-memory.js')),
   discovery: whenOpened(() => import('./discoveries.js')),
@@ -27,6 +26,5 @@ export const places = {
   two: whenOpened(() => import('./two.js'), 'errands', 'two'), // two agents on one question
   versions: whenOpened(() => import('./versions.js')), // two versions of one page: no place of its own in the bar
   days: whenOpened(() => import('./days.js')), // one page on an earlier day: no place of its own in the bar
-  pharos: whenOpened(() => import('./pharos.js'), 'pharos'), // the Pharos arrival scene: full-bleed, opened from Settings or first visit
   nowhere: whenOpened(() => import('./nowhere.js')), // where the server sends you from an address that is none (server/static.mjs)
 };

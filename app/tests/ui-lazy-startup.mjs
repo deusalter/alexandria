@@ -169,14 +169,14 @@ try {
       new MutationObserver(() => {
         if (!document.querySelector(`link[data-lazy="themes/${root.dataset.theme}/theme.css"]`).sheet) window.bare.push(root.dataset.theme);
       }).observe(root, { attributeFilter: ['data-theme'] });
-      document.querySelector('#main .lib-import').focus();
+      [...document.querySelectorAll('#main button')].find(b => b.textContent.trim() === 'Add books').focus();
       window.AX.userSetTheme('glossa');
       window.AX.userSetTheme('tacet');
     });
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'tacet');
     await settle(page);
     assert.deepEqual(await page.evaluate(() => window.bare), []);
-    assert.equal(await page.evaluate(() => document.activeElement.textContent.trim()), 'Add', 'the keyboard stays where it was');
+    assert.equal(await page.evaluate(() => document.activeElement.textContent.trim()), 'Add books', 'the keyboard stays where it was');
     await ctx.close();
   });
 

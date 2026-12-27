@@ -1,6 +1,6 @@
 import { realQuote } from '../agents/quotes.mjs';
 import { loadArchive } from '../archive.mjs';
-import { exclusionsForAgents, loadArchiveExclusionMap, matchExclusion } from '../memory/privacy.mjs';
+import { getExclusions, loadArchiveExclusionMap, matchExclusion } from '../memory/privacy.mjs';
 import { listAllowedLinkedNotes, readAllowedLinkedNote } from '../memory/linked-notes.mjs';
 import { asGiven } from '../memory/as-given.mjs';
 import { given as bare } from '../../ui/desk/withheld.js';
@@ -298,7 +298,7 @@ function createIndexApi(byRef, textBlocks, workAndManuscriptIds, chapterIds, tex
 export async function buildArchivePromptContext(archiveDir, { place = 'reader', state = null, maxChars = 14500, given = null } = {}) {
   const [archive, exclusions] = await Promise.all([
     loadArchive(archiveDir).then(asGiven),
-    exclusionsForAgents(archiveDir),
+    getExclusions(archiveDir),
   ]);
   const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(archiveDir) : null;
   const isExcluded = (ref, meta) =>
@@ -475,7 +475,7 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
 export async function loadArchiveRefIndex(archiveDir) {
   const [archive, exclusions] = await Promise.all([
     loadArchive(archiveDir),
-    exclusionsForAgents(archiveDir),
+    getExclusions(archiveDir),
   ]);
   const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(archiveDir) : null;
   const linkedNotes = [];

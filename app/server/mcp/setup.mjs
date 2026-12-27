@@ -74,7 +74,7 @@ function normalizeAgent(raw) {
 export async function prepareIsolatedMcpInvocation(
   rawAgent,
   archiveDir,
-  { nodeBin = process.execPath, workDir = null, instructions, useMcp = true, mayRead = null, env = process.env } = {}
+  { nodeBin = process.execPath, workDir = null, useMcp = true, mayRead = null, env = process.env } = {}
 ) {
   const agent = normalizeAgent(rawAgent);
   const resolvedArchive = typeof archiveDir === 'string' && archiveDir.trim()
@@ -225,7 +225,7 @@ export async function prepareIsolatedMcpInvocation(
           tempPaths.push(tokenPath);
           await fs.writeFile(
             tokenPath,
-            JSON.stringify({ archiveDir: resolvedArchive, agent, instructions }),
+            JSON.stringify({ archiveDir: resolvedArchive, agent }),
             { encoding: 'utf8', mode: 0o600 }
           );
           serverArgs = [entrypoint, '--token', token];
@@ -276,7 +276,7 @@ export async function prepareIsolatedMcpInvocation(
   const tempPaths = [tokenPath];
   await fs.writeFile(
     tokenPath,
-    JSON.stringify({ archiveDir: resolvedArchive, agent, instructions }),
+    JSON.stringify({ archiveDir: resolvedArchive, agent }),
     { encoding: 'utf8', mode: 0o600 }
   );
 
@@ -310,7 +310,7 @@ export async function prepareIsolatedMcpInvocation(
       args: [
         '--strict-mcp-config',
         '--mcp-config', cfgPath,
-        '--allowedTools', [...(instructions?.only ? [] : ALEXANDRIA_MCP_CLAUDE_ALLOWED_TOOLS), ...(instructions ? ['mcp__alexandria__read_instruction'] : [])].join(','),
+        '--allowedTools', ALEXANDRIA_MCP_CLAUDE_ALLOWED_TOOLS.join(','),
       ],
       serverArgs,
       inlineSupported: true,

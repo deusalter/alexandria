@@ -351,15 +351,7 @@ async function probeAgent(agentId) {
     .split(/\r?\n/)
     .map((l) => l.trim())
     .find(Boolean) || null;
-  if (agentId === 'codex') bin.flags = await codexFlags(bin);
   return { id: agentId, installed: true, version: firstLine, bin };
-}
-
-// Check the exec subcommand itself. Some releases know only one of the new switches.
-export async function codexFlags(bin) {
-  const help = await runQuick(bin.executable, [...bin.prefixArgs, 'exec', '--help']);
-  const flags = help.code === 0 ? help.stdout + '\n' + help.stderr : '';
-  return { web: /^\s*--web-search[ =]/m.test(flags), effort: /^\s*--effort[ =]/m.test(flags) };
 }
 
 export async function probeSingleAgent(agentId, force = false) {
@@ -606,7 +598,7 @@ async function modelOfAntigravity() {
 
 /** The model the person chose in Codex and how long it may think, as `-c` takes them. Its settings as a whole stay out of a
  *  question. A model from elsewhere than OpenAI needs more of them than its name, so then it is as if none was chosen. */
-async function chosenInCodex(flags) {
+async function chosenInCodex() {
   try {
     const file = path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'config.toml');
     const top = (await fs.readFile(file, 'utf8')).split(/^\s*\[/m)[0];
@@ -614,7 +606,6 @@ async function chosenInCodex(flags) {
     if (from && !/^(["'])openai\1\s*(?:#.*)?$/.test(from.trim())) return [];
     return ['model', 'model_reasoning_effort'].flatMap((key) => {
       const value = new RegExp(`^\\s*${key}\\s*=\\s*(["'])([\\w.:/-]{1,80})\\1\\s*(?:#.*)?$`, 'm').exec(top)?.[2];
-      if (value && key === 'model_reasoning_effort' && flags?.effort) return ['--effort', value];
       return value ? ['-c', `${key}="${value}"`] : [];
     });
   } catch {
@@ -699,7 +690,7 @@ export function buildAgentInvocation(
       ...disableArgs,
       '-c', 'approval_policy="never"',
       // Codex searches the web unless told not to, with words it takes from what it was sent.
-      ...(bin.flags?.web ? ['--web-search', 'disabled'] : ['-c', 'web_search="disabled"']),
+      '-c', 'web_search="disabled"',
       // A question to the person would reach nobody.
       '-c', 'tools.experimental_request_user_input.enabled=false',
       // It cannot open them, and their names are the person's own.
@@ -877,7 +868,6 @@ async function reply({
   signal,
   onDelta,
   useMcp = true,
-  rules = null,
   timeoutMs = null,
   quietMs = QUIET_MS,
   runner = null,
@@ -887,11 +877,6 @@ async function reply({
   typed = '',
   quick = false,
 }, run) {
-  const instructions = rules?.grant && { grant: rules.grant, only: !useMcp };
-  if (instructions) {
-    prompt = rules.text + prompt;
-    useMcp = true;
-  }
   if (archiveDir) {
     await assertAgentAllowedOnArchive(archiveDir, agent);
     // The one way a prompt leaves: what you closed is not named in it.
@@ -918,7 +903,6 @@ async function reply({
         signal,
         onDelta: emit,
         useMcp,
-        ...(instructions && { instructions }),
         ...(image ? { image } : {}),
         ...(quick ? { quick } : {}),
       });
@@ -993,7 +977,7 @@ async function reply({
   const emptyWorkDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-agent-'));
   const childEnv = sanitizeChildEnv(process.env, resolvedArchiveDir);
   // What is wanted quickly is left to the model Codex comes with, which answers at once.
-  const theirs = agent === 'codex' && !quick ? await chosenInCodex(resolvedBin.flags) : [];
+  const theirs = agent === 'codex' && !quick ? await chosenInCodex() : [];
   let mcpSession = null;
   let invocation = null;
   let home = null;
@@ -1005,7 +989,6 @@ async function reply({
       if ((useMcp && resolvedArchiveDir) || agent === 'antigravity') {
         mcpSession = await prepareIsolatedMcpInvocation(agent, resolvedArchiveDir, {
           workDir: emptyWorkDir,
-          instructions,
           useMcp: Boolean(useMcp && resolvedArchiveDir),
           mayRead: picture?.path || null,
           env: childEnv,

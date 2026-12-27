@@ -16,7 +16,6 @@ import { makeWord } from './word.js';
 import { makeTypeLine, fit, fits } from './type.js';
 import { makeOriginal } from './original.js';
 import { makeVisit } from './visit.js';
-import { readingTime } from './pace.js';
 import { makePlate, plateAt } from './plate.js';
 import { bookPage, bookText } from '../aloud/book.js';
 import { makeReading } from '../aloud/reading.js';
@@ -25,7 +24,7 @@ import { altKey, ariaKeys, keyLabel, macsPress, keyed, optionWrites } from '../j
 // What stands on the paper while the words are on their way: seen only when that takes a while.
 export const waiting = (name, whose) => h('div', { class: 'reader-wait', 'aria-hidden': 'true' }, h('span', { class: 'wait-name', ...legible(name) }, name || ''), h('span', { class: 'wait-whose' }, whose || ''));
 
-const REST = 2400, REST_BOOK = 4000, EDITING = 'input, textarea, select, [contenteditable]';
+const REST = 2400, EDITING = 'input, textarea, select, [contenteditable]';
 
 function ocrLanguageLabel(raw) {
   const s = String(raw || '').trim();
@@ -67,12 +66,11 @@ export function mount(host, route, ctx) {
   // ---- the parts ----
   const scroller = h('div', { class: 'page-run', tabindex: '-1' }), place = h('div', { class: 'read-place' }), status = h('div', { class: 'read-status', role: 'status' });
   const word = (name, key, fn) => h('button', { type: 'button', title: `${name} (${key})`, 'aria-description': '', 'aria-keyshortcuts': ariaKeys('Alt ' + key), onclick: (e) => fn(e.currentTarget) }, name);
-  const buttons = { contents: word('Contents', 'C', (b) => togglePanel('contents', b)), search: word('Search', 'F', (b) => togglePanel('search', b)), mark: word('Bookmark', 'B', () => bookmark()), pages: word('Pages', 'P', () => togglePages()), ...(!ctx.quote && { full: word('Full', 'F11', () => toggleFull()) }), type: word('Type', 'Y', (b) => toggleType(b)) };
+  const buttons = { contents: word('Contents', 'C', (b) => togglePanel('contents', b)), search: word('Search', 'F', (b) => togglePanel('search', b)), mark: word('Bookmark', 'B', () => bookmark()), pages: word('Pages', 'P', () => togglePages()), type: word('Type', 'Y', (b) => toggleType(b)) };
   const file = ctx.original?.(book.work) || null;
   let scan = !!file?.scan;
   buttons.pages.classList.add('foot-pages');
-  buttons.full?.classList.add('foot-pages');
-  const actsFar = h('div', { class: 'acts far' }, buttons.mark, buttons.pages, buttons.full, buttons.type);
+  const actsFar = h('div', { class: 'acts far' }, buttons.mark, buttons.pages, buttons.type);
   const ensureOriginalButton = () => {
     if (!file || scan || buttons.original) return;
     buttons.original = word('Original', 'O', (b) => original.toggle(b, leafOf(at)));
@@ -85,13 +83,13 @@ export function mount(host, route, ctx) {
   const ocrCrop = h('div', { class: 'ocr-crop', role: 'tooltip', hidden: true });
   const foot = h('div', { class: 'read-foot even' }, h('div', { class: 'acts' }, buttons.contents, buttons.search, ocrFoot), h('div', { class: 'middle' }, place, status), actsFar);
   const label = h('div', { class: 'thread-label', hidden: true }), thread = h('div', { class: 'read-thread', 'aria-hidden': 'true' }), ribbon = h('div', { class: 'ribbon', 'aria-hidden': 'true', hidden: true });
-  const turns = [-1, 1].map((d) => h('button', { type: 'button', class: 'turner ' + (d < 0 ? 'prev' : 'next'), tabindex: '-1', 'aria-label': d < 0 ? 'Page back' : 'Page on', onclick: () => { if (flow.type.turned) away(true); flow.turn(flow.rtl ? -d : d); } }, d < 0 ? '‹' : '›'));
+  const turns = [-1, 1].map((d) => h('button', { type: 'button', class: 'turner ' + (d < 0 ? 'prev' : 'next'), tabindex: '-1', 'aria-label': d < 0 ? 'Page back' : 'Page on', onclick: () => flow.turn(flow.rtl ? -d : d) }, d < 0 ? '‹' : '›'));
   const root = h('div', { class: 'reading-host' }, h('h1', { class: 'sr-only', 'aria-level': ctx.quote ? 2 : null }, book.work.title), scroller, ...turns, ribbon, ocrNotice, foot, thread, label, ocrCrop); host.append(root);
 
   // ---- the page as it was printed: beside its words, or in place of them when it was only scanned ----
   const leaves = new Map();   // what a printed page calls itself
   const original = file && makeOriginal({ host: root, file, scale: ctx.scale, page: scan ? store.get(KEY.leaf, 1) : 1, open: scan || !!store.get(KEY.original, false), label: (n) => leaves.get(n),
-    onPage(n) { if (scan) { store.set(KEY.leaf, n); tellPlace(); } }, onOpen(yes) { store.set(KEY.original, yes); pressed(); if (flow.type.turned) flow.reflow(); }, onClose: (from) => refocus(from) });
+    onPage(n) { if (scan) { store.set(KEY.leaf, n); tellPlace(); } }, onOpen(yes) { store.set(KEY.original, yes); pressed(); }, onClose: (from) => refocus(from) });
   function pressed() { buttons.original?.setAttribute('aria-pressed', String(original.open)); }
   const leafOf = (p) => { const P = flow.active; if (!P || !p) return 0; const b = p.block ? P.blocks.get(p.block)?.b : P.chapter.blocks[0]; return (b?.pageBreaks || []).findLast((x) => x.offset <= (p.at || 0))?.page || b?.page || 0; };
 
@@ -103,14 +101,14 @@ export function mount(host, route, ctx) {
   };
   const tuned = () => { const t = ctx.tuned?.() || {}; return fit({ ...type, ...Object.fromEntries(Object.entries(t).filter(([, v]) => v != null)), ...(scan && { turned: false }) }); };
   const flow = makeFlow(scroller, {
-    said: ctx.announce, beside: Boolean(ctx.quote),
+    said: ctx.announce,
     chapters: book.chapters, load: book.load, book: ctx.quote || scan ? null : book.work, type: tuned(), scale: ctx.scale, asset: ctx.asset && ((src) => ctx.asset(book.work.id, src)), colophon, endsAt: ctx.quote || scan || book.work.guide ? null : book.chapters[endsWith(book.chapters)]?.id, end: () => ctx.end?.(book.work), keys: book.work.guide ? keyLabel : null,
     notesUnder: () => ctx.notesUnder?.(), foldLeft: () => ctx.foldLeft?.(),
     items(P) { notes.items(P); voices(P); },
     furniture: (P) => ctx.furniture?.(P), opens: (P) => ctx.opens?.(P, book.work, { n: book.chapters.findIndex((c) => c.id === P.id), of: book.chapters.length }), onProgress() {},
     onChapter(P) { P.flow = flow; setTimeout(() => { if (!dead) original?.leaves(P.col); }); setTimeout(notes.left); returns.then((r) => r?.opened(P)); quoting.then((q) => q?.opened(P)); for (const b of file ? P.chapter.blocks : []) for (const x of [b, ...(b.pageBreaks || [])]) if (x.page && x.pageLabel) leaves.set(x.page, x.pageLabel); ctx.opened?.(P); if (visit.on) late = true; else opened(P.id); if (trail.length && trail.at(-1).to !== P.id) { if (visit.on) trail.at(-1).to = P.id; else trail = []; } paint(); },
     // Reading on puts the app's bar out of the way; turning back brings it. Being put somewhere is neither.
-    onPlace(p, went) { if (p.read && at && p.book !== at.book && !flow.type.turned) ctx.quiet?.(p.block != null && p.book > at.book); at = p; passage.moved(went); tellPlace(); }, onTrouble: (e, again) => trouble(e, again),
+    onPlace(p, went) { if (p.read && at && p.book !== at.book) ctx.quiet?.(p.block != null && p.book > at.book); at = p; passage.moved(went); tellPlace(); }, onTrouble: (e, again) => trouble(e, again),
     onSet(gone) { panel.resize(); passage.set(gone); },   // a face that came late moves the margin the panel stands on
   });
   const notes = makeNotes({ host: root, scroller, flow: () => flow, ctx, byKey: () => passage.on, say, hush, lookUp: ctx.api && ((sel) => lookUp(sel)) }), returns = import('./returns.js').then((m) => dead ? null : m.makeReturns({ ctx, flow: () => flow, book, say }), () => null), quoting = import('./quoting.js').then((m) => dead || !ctx.api ? null : m.makeQuoting({ ctx, flow: () => flow }), () => null);   // they come a while after the chapter does
@@ -147,7 +145,7 @@ export function mount(host, route, ctx) {
   }
 
   // ---- where you are ----
-  let pace, placed = null, marked = null; const count = h('span', { class: 'read-n' });
+  let placed = null, marked = null; const count = h('span', { class: 'read-n' });
   function tellPlace() {
     if (!at) return; const c = book.chapter(at.textId), top = at.block == null; original?.follow(leafOf(at));
     if (scan) { at.book = original.page / original.count; for (const b of flow.active?.col.querySelectorAll('.scanned button') || []) { const yes = +b.dataset.leaf === original.page; if (yes !== b.hasAttribute('aria-current')) { b.toggleAttribute('aria-current', yes); if (yes) b.scrollIntoView({ block: 'nearest' }); } } }
@@ -159,7 +157,7 @@ export function mount(host, route, ctx) {
     if (says !== placed && to) place.replaceChildren(h('button', { type: 'button', class: 'way-back', ...keyed('Alt ←'), onclick: back }, to), count);
     else if (says !== placed) place.replaceChildren(...(name ? [h('bdi', { class: 'read-name' + (capitals(name) ? ' capitals' : '') }, printed(name, book.lang))] : []), count);
     if (count.textContent !== where) count.textContent = where;
-    pace?.moved(); placed = says; const m = !!here(); if (m !== marked) { marked = m; buttons.mark.textContent = m ? 'Bookmarked' : 'Bookmark'; buttons.mark.setAttribute('aria-pressed', String(m)); ribbon.hidden = !m; }
+    placed = says; const m = !!here(); if (m !== marked) { marked = m; buttons.mark.textContent = m ? 'Bookmarked' : 'Bookmark'; buttons.mark.setAttribute('aria-pressed', String(m)); ribbon.hidden = !m; }
     clearTimeout(sheetKept); rested = null;
     // The address you came by stays while its chapter is on its way; one that names a passage, until you read on.
     if (asked && (asked.coming || (asked.passage === at.textId && !at.read))) return; asked = null;
@@ -192,7 +190,7 @@ export function mount(host, route, ctx) {
   let cameFor = null;   // the words the address asked for when you came to where you are
   function leave(to) { const p = spot(); if (p) trail.push({ ...p, to, q: cameFor }); cameFor = null; if (trail.length > 20) trail.shift(); }
   // False when the chapter could not be brought: you stay where you are, and can try again.
-  async function go(p, again = () => go(p)) { const resume = pace?.leaving(); putOut(); plate.close(true); try { await flow.go(p.textId, { block: p.block, at: p.at ?? p.start ?? 0, end: p.end, top: p.at != null ? .02 : .3, come: p.sought || (!p.was && [p.block, p.to || p.block]) }); return true; } catch (e) { if (!dead) trouble(e, again); return false; } finally { resume?.(); } }
+  async function go(p, again = () => go(p)) { putOut(); plate.close(true); try { await flow.go(p.textId, { block: p.block, at: p.at ?? p.start ?? 0, end: p.end, top: p.at != null ? .02 : .3, come: p.sought || (!p.was && [p.block, p.to || p.block]) }); return true; } catch (e) { if (!dead) trouble(e, again); return false; } }
   let stuck = null; function trouble(e, again) { if (flow.active) say(e.message, { word: 'Try again', fn: again }); else { stuck?.remove(); stuck = ctx.stuck(e.message, () => { stuck.remove(); stuck = null; again(); }); scroller.append(stuck); } }
   const landed = () => { visit.ends(); at = flow.place() || at; tellPlace(); };   // where you went yourself, or came back to your own place, is where you are
   async function jump(p) { aloud?.away(); leave(p.textId); if (await go(p, () => jump(p))) landed(); else trail.pop(); }
@@ -273,65 +271,9 @@ export function mount(host, route, ctx) {
       else { const there = returning; returning = null; if (foot.contains(from)) from.focus({ preventScroll: true }); there.then(() => { const on = document.activeElement; if (!dead && !panel.open && (on === document.body || panel.el.contains(on))) refocus(from); }); } } });   // the page you were on may have gone from the paper meanwhile: the keyboard waits for it. What was just hidden still counts as having it
   const refocus = (from) => { if (from?.isConnected && root.contains(from)) from.focus({ preventScroll: true }); else home(); };
   function togglePanel(what, by) { if (panel.open) return panel.close(); look?.close(); line.close(); notes.hide(); panel.from = null; panel.show(what, by); press(buttons[what], true); }
-  const syncPages = () => { if (!buttons.pages) return; buttons.pages.hidden = scan; buttons.pages.setAttribute('aria-pressed', String(!!flow.type.turned)); if (!flow.type.turned) { document.body.classList.remove('book-away'); ctx.quiet?.(false); } };
-  function togglePages() { if (scan) return; type = fit({ ...type, turned: !flow.type.turned }); store.set('type', type); flow.setType(tuned()); syncPages(); if (line.open) line.draw(); panel.resize(); look?.resize(); tellPlace(); ctx.announce?.(flow.type.turned ? 'Pages.' : 'Scrolling.'); if (flow.type.turned) wake(); }
-  // Whole screen: fills the display itself (desktop fullscreen or browser Fullscreen API) in both Pages and scrolling, remembered until left.
-  let fullOn = false, fullWanted = !ctx.quote && Boolean(store.get('reader.full', false));
-  const nativeFull = () => Boolean(document.fullscreenElement || document.documentElement.classList.contains('desktop-fullscreen'));
-  const syncFull = () => {
-    fullOn = Boolean(fullWanted || nativeFull());
-    if (!ctx.quote) document.documentElement.classList.toggle('reader-full', fullOn);
-    buttons.full?.setAttribute('aria-pressed', String(fullOn));
-  };
-  async function setFull(want, { remember = true } = {}) {
-    if (ctx.quote) return;
-    fullWanted = Boolean(want);
-    if (remember) store.set('reader.full', fullWanted);
-    syncFull();
-    const desk = window.alexandriaDesktop;
-    if (desk?.setFullScreen) {
-      try { await desk.setFullScreen(fullWanted); } catch {}
-    } else if (fullWanted && !document.fullscreenElement) {
-      try { await document.documentElement.requestFullscreen?.(); } catch {}
-    } else if (!fullWanted && document.fullscreenElement) {
-      try { await document.exitFullscreen?.(); } catch {}
-    }
-    syncFull();
-  }
-  const toggleFull = () => { const next = !fullOn; setFull(next); ctx.announce?.(next ? 'Whole screen.' : 'Window.'); };
-  let unloading = false, fsExitTimer = 0, deskFullPrev = document.documentElement.classList.contains('desktop-fullscreen');
-  const onPageHide = () => { unloading = true; clearTimeout(fsExitTimer); };
-  addEventListener('beforeunload', onPageHide);
-  addEventListener('pagehide', onPageHide);
-  const onFsChange = () => {
-    if (dead || unloading || ctx.quote) return;
-    clearTimeout(fsExitTimer);
-    const isNow = nativeFull();
-    if (!isNow && fullWanted && document.fullscreenEnabled !== false) {
-      // Defer clearing remembered fullscreen briefly so a browser reload/tab close (which exits fullscreen before beforeunload) never wipes the preference.
-      fsExitTimer = setTimeout(() => {
-        if (dead || unloading || nativeFull() || document.visibilityState !== 'visible') return;
-        fullWanted = false; store.set('reader.full', false); syncFull();
-      }, 180);
-    } else if (isNow && !fullWanted) {
-      fullWanted = true; store.set('reader.full', true);
-    }
-    syncFull();
-  };
-  document.addEventListener('fullscreenchange', onFsChange);
-  const deskFsObs = !ctx.quote && typeof MutationObserver === 'function' ? new MutationObserver(() => {
-    const nowDesk = document.documentElement.classList.contains('desktop-fullscreen');
-    if (nowDesk === deskFullPrev) return;
-    deskFullPrev = nowDesk;
-    onFsChange();
-  }) : null;
-  deskFsObs?.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
-  const armFullGesture = () => {
-    if (dead || ctx.quote || !fullWanted || window.alexandriaDesktop?.setFullScreen || document.fullscreenElement) return;
-    document.documentElement.requestFullscreen?.().catch(() => {});
-  };
-  if (fullWanted) setFull(true, { remember: false });
-  const line = makeTypeLine({ host: root, more: () => [...(aloud?.choice() || []), ...(pace ? [pace.choice()] : [])], get: () => type, set: (t) => { type = t; store.set('type', t); flow.setType(tuned()); syncPages(); panel.resize(); look?.resize(); tellPlace(); }, onClose: (from) => { press(buttons.type, false); refocus(from); } });
+  const syncPages = () => { if (!buttons.pages) return; buttons.pages.hidden = scan; buttons.pages.setAttribute('aria-pressed', String(!!flow.type.turned)); };
+  function togglePages() { if (scan) return; type = fit({ ...type, turned: !flow.type.turned }); store.set('type', type); flow.setType(tuned()); syncPages(); if (line.open) line.draw(); panel.resize(); look?.resize(); tellPlace(); ctx.announce?.(flow.type.turned ? 'Pages.' : 'Scrolling.'); }
+  const line = makeTypeLine({ host: root, more: () => aloud?.choice(), get: () => type, set: (t) => { type = t; store.set('type', t); flow.setType(tuned()); syncPages(); panel.resize(); look?.resize(); tellPlace(); }, onClose: (from) => { press(buttons.type, false); refocus(from); } });
   const near = foot.firstElementChild; let spoken = null, aloud = null;
   // Pictures of pages say nothing: a scan is read aloud from when its text has been read.
   function hear() {
@@ -382,57 +324,15 @@ export function mount(host, route, ctx) {
   root.addEventListener('click', (e) => {
     const a = e.target.closest?.('.fnref'); if (!a) return; e.preventDefault();
     const P = flow.active, it = P?.items.right.find((x) => x.kind === 'book' && x.id === a.dataset.note), el = it?.el || P?.notes.get(a.dataset.note); if (!el) return;
-    if (it) { if (flow.geo.fullBook && flow.geo.narrow) for (const x of P.items.right) if (x.kind === 'book' && x !== it) x.open = false; it.open = true; flow.settle(P); bring(it.el); } else el.scrollIntoView({ block: 'nearest' }); el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
+    if (it) { it.open = true; flow.settle(P); bring(it.el); } else el.scrollIntoView({ block: 'nearest' }); el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
     ctx.announce?.('Note ' + ([...el.querySelectorAll('.fpara')].map((p) => p.textContent).join(' ') || el.textContent));   // the flash says nothing to who does not see it
   });
 
   // ---- what stays while you read ----
-  let resting = 0;
-  const away = (yes) => {
-    root.classList.toggle('away', yes);
-    if (!ctx.quote && flow.type.turned) {
-      const hide = Boolean(yes && !panel.open && !look?.open && !line.open);
-      document.body.classList.toggle('book-away', hide);
-      ctx.quiet?.(hide);
-    }
-  };
-  function wake() { away(false); clearTimeout(resting); resting = setTimeout(() => { if (!dead && !panel.open && !look?.open && !line.open && !foot.matches(':hover') && !foot.querySelector(':focus-visible') && !document.getElementById('head')?.matches(':hover') && !document.getElementById('head')?.querySelector(':focus-visible')) away(true); }, flow.type.turned ? REST_BOOK : REST); }
-  let px = 0, py = 0;
-  const onMove = (e) => {
-    if (Math.abs(e.clientX - px) + Math.abs(e.clientY - py) <= 3) return;
-    px = e.clientX; py = e.clientY;
-    if (flow.type.turned && !ctx.quote) {
-      const edge = e.clientY <= 68 || e.clientY >= innerHeight - 68;
-      if (edge || !document.body.classList.contains('book-away')) wake();
-    } else wake();
-  };
+  let resting = 0; const away = (yes) => root.classList.toggle('away', yes);
+  function wake() { away(false); clearTimeout(resting); resting = setTimeout(() => { if (!dead && !panel.open && !look?.open && !line.open && !foot.matches(':hover') && !foot.contains(document.activeElement)) away(true); }, REST); }
+  let px = 0, py = 0; const onMove = (e) => { if (Math.abs(e.clientX - px) + Math.abs(e.clientY - py) > 3) { px = e.clientX; py = e.clientY; wake(); } };
   document.addEventListener('pointermove', onMove, { passive: true });
-  // Tap in the middle of an open book toggles the overlaid bars without moving the page.
-  let tapAt = null;
-  const onBookDown = (e) => {
-    armFullGesture();
-    if (flow.geo.fullBook && flow.geo.narrow && !e.target.closest?.('.fnote, .fnref')) {
-      const openFn = flow.active?.items.right.filter((x) => x.kind === 'book' && x.open);
-      if (openFn?.length) { for (const x of openFn) x.open = false; flow.settle(flow.active); }
-    }
-    if (!flow.type.turned || ctx.quote || e.button !== 0 || e.target.closest?.('a, button, mark, .note, .gloss, .fnote, .fnref, .plate, .selbar, .page-panel, .type-line, .read-foot, [contenteditable]')) { tapAt = null; return; }
-    tapAt = { x: e.clientX, y: e.clientY, t: performance.now() };
-  };
-  const onBookUp = (e) => {
-    if (!tapAt) return;
-    const d = tapAt; tapAt = null;
-    if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 6 || performance.now() - d.t > 450) return;
-    if (!getSelection()?.isCollapsed) return;
-    const r = scroller.getBoundingClientRect();
-    const rx = (e.clientX - r.left) / Math.max(1, r.width);
-    if (rx < 0.22 || rx > 0.78) return;
-    if (document.body.classList.contains('book-away')) wake();
-    else { clearTimeout(resting); away(true); }
-  };
-  scroller.addEventListener('pointerdown', onBookDown, { passive: true });
-  scroller.addEventListener('pointerup', onBookUp, { passive: true });
-  const onFocusChrome = (e) => { if (flow.type.turned && !ctx.quote && (foot.contains(e.target) || document.getElementById('head')?.contains(e.target))) wake(); };
-  document.addEventListener('focusin', onFocusChrome);
 
   // ---- keys ----
   const letters = { c: () => togglePanel('contents'), f: () => togglePanel('search'), b: bookmark, p: togglePages, y: () => toggleType(), get l() { return aloud && (() => aloud.press()); }, j: () => passage.choose(1), k: () => passage.choose(-1), m: () => { if (!notes.held) passage.mark(); }, n: () => notes.note(chosen() || sentence()), [ctx.quote ? 'q' : 'a']: () => notes[ctx.quote ? 'quote' : 'ask'](chosen() || sentence()), w: () => lookUp(chosen()), '[': () => step(-1), ']': () => step(1), ...(buttons.original && { o: () => original.toggle(buttons.original, leafOf(at)) }) };
@@ -454,12 +354,8 @@ export function mount(host, route, ctx) {
   function key(e) { if (plate.open && !e.ctrlKey && !e.metaKey && !e.altKey && !ctx.over?.(e)) { if (!plate.key(e)) return false; e.preventDefault(); return true; } let mine = false, from = null; keys(e, () => { mine = true; from = plate.close(true); e.preventDefault(); }); if (from && document.activeElement === document.body) refocus(from); /* what you asked for did not take the keyboard */ return mine; }
   function keys(e, done) {
     if (dead || e.defaultPrevented || macsPress(e)) return;
-    armFullGesture();
     const alt = altKey(e), k = alt || e.key, low = k.length === 1 ? k.toLowerCase() : k, typing = e.target.closest?.(EDITING);
-    if (k === 'F11' && !ctx.quote && !e.ctrlKey && !e.metaKey && !e.altKey) { done(); toggleFull(); return; }
-    if (k === 'Tab' && flow.type.turned && !ctx.quote && document.body.classList.contains('book-away')) wake();
     if (k === 'Tab' && !typing && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && offered && (e.target === document.body || e.target.matches('.blk'))) { offered = false; const undo = status.querySelector('button'); if (undo) { done(); undo.focus(); return; } }
-    if (!typing && e.shiftKey && low === 'f' && !e.ctrlKey && !e.metaKey && !e.altKey && !ctx.quote) { done(); toggleFull(); return; }
     if (!typing && e.shiftKey && /^(Arrow|Page|Home|End)/.test(k)) passage.grow(k === 'ArrowUp' && !e.altKey && !e.ctrlKey && !e.metaKey);
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !alt) {
       if (!typing && (low === 'z' || low === 'y')) { done(); if (!ctx.over?.(e) && low === 'z' && !e.shiftKey) notes.undo(); return; }
@@ -472,7 +368,7 @@ export function mount(host, route, ctx) {
     if (e.ctrlKey && e.altKey) return;   // AltGr: a sign is being typed
     if (e.altKey && k === 'ArrowLeft' && trail.length && !(typing && optionWrites(e))) { done(); back(); return; }
     if (typing && !((alt || e.altKey && !e.ctrlKey && !optionWrites(e)) && letters[low])) return;
-    if (k === 'Escape') { const openFn = flow.geo.fullBook && flow.geo.narrow && flow.active?.items.right.find((x) => x.kind === 'book' && x.open); if (!ocrCrop.hidden) { done(); hideCrop(); } else if (!ocrNotice.hidden) { done(); hideOcrNotice(); } else if (openFn) { done(); openFn.open = false; flow.settle(flow.active); } else if (passage.letGo()) done(); else if (notes.showing) { done(); notes.hide(); getSelection().removeAllRanges(); } else if (line.open) { done(); line.close(); } else if (look?.open) { done(); look.close(); } else if (panel.open) { done(); panel.close(); } else if (putOut()) done(); else if (original?.key(e)) done(); else if ((fullOn || nativeFull()) && !ctx.quote) { done(); setFull(false); wake(); } else if (flow.type.turned && !ctx.quote && document.body.classList.contains('book-away')) { done(); wake(); } return; }
+    if (k === 'Escape') { if (!ocrCrop.hidden) { done(); hideCrop(); } else if (!ocrNotice.hidden) { done(); hideOcrNotice(); } else if (passage.letGo()) done(); else if (notes.showing) { done(); notes.hide(); getSelection().removeAllRanges(); } else if (line.open) { done(); line.close(); } else if (look?.open) { done(); look.close(); } else if (panel.open) { done(); panel.close(); } else if (putOut()) done(); else if (original?.key(e)) done(); return; }
     if (root.contains(e.target) && e.target.closest('.page-panel, .type-line') && !e.altKey && !alt) return;
     if (e.target.closest?.('button, a, summary') && (k === ' ' || k === 'Enter')) return;
     const img = !e.altKey && ((k === ' ' || k === 'Enter') ? plateAt(e.target) : /^z$/i.test(k) && !scan && plate.inSight(scroller, undefined, flow.type.turned && flow.active?.seen)); if (img) { done(); plate.show(img); return; }
@@ -481,7 +377,7 @@ export function mount(host, route, ctx) {
     const wide = (t) => t && t.scrollWidth > t.clientWidth + 1, mv = flow.type.turned ? { ' ': e.shiftKey ? -1 : 1, PageDown: 1, PageUp: -1, ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[k] : { ' ': e.shiftKey ? -1 : 1, PageDown: 1, PageUp: -1, ...(!wide(e.target.closest?.('.table')) && { ArrowRight: 1, ArrowLeft: -1 }) }[k];   // a wide table goes sideways itself
     if (mv && !e.altKey) { if (e.shiftKey && k !== ' ') return; done(); away(true); if (flow.type.turned) passage.letGo(); return turned(flow.rtl && /^Arrow(Left|Right)$/.test(k) ? -mv : mv); }
     if (!flow.type.turned && !e.shiftKey && !e.altKey && (k === 'ArrowDown' || k === 'ArrowUp')) { done(); away(true); scroller.scrollBy({ top: (k === 'ArrowDown' ? 2 : -2) * flow.geo.line }); return; }
-    if ((k === 'Home' || k === 'End') && !e.shiftKey) { done(); if (flow.type.turned) passage.letGo(); pace?.moved(true); flow.edge(k === 'End'); return; }
+    if ((k === 'Home' || k === 'End') && !e.shiftKey) { done(); if (flow.type.turned) passage.letGo(); flow.edge(k === 'End'); return; }
     if (e.shiftKey && (low === 'j' || low === 'k')) { done(); passage.choose(low === 'j' ? 1 : -1, true); return; }
     if (letters[low] && !e.shiftKey) { done(); if (!e.repeat || low === 'j' || low === 'k') letters[low](); }   // a key held down goes through sentences, and marks one once
   }
@@ -761,9 +657,6 @@ export function mount(host, route, ctx) {
   ensureOriginalButton();
   syncPages();
   if (ocrFoot && !book.work.machineReading) renderOcrFoot('ready');
-  pace = readingTime({ ctx, book, flow, root, sight, place,
-    choosing: () => line.open, blocked: () => scan || panel.open || plate.open || visit.on || ctx.over?.({ key: 'k' }),
-    aside: () => look?.open || notes.showing || root.contains(document.activeElement) && document.activeElement.matches(EDITING) });
   const ready = show(route); paint(); pressed(); if (original?.open) original.draw(); notes.recover();   // words that a closed window left behind
   if (ocrFoot) ready.then(() => { if (!dead) pollOcr(); });
 
@@ -780,6 +673,6 @@ export function mount(host, route, ctx) {
     follow() { flow.stay(() => { for (const c of book.chapters) { const P = flow.pageOf(c.id); if (P) { notes.follow(P, book.marks(P.id, P.chapter.blocks)); if (voices(P)) flow.settle(P); } } }); aloud?.draw(); },
     retune() { flow.setType(tuned()); }, relayout() { flow.reflow(); },
     focus() { (flow.active?.col || scroller).focus({ preventScroll: true }); },
-    destroy() { dead = true; pace?.destroy(); clearTimeout(fsExitTimer); deskFsObs?.disconnect(); removeEventListener('alexandria:closing', closing); removeEventListener('beforeunload', onPageHide); removeEventListener('pagehide', onPageHide); document.removeEventListener('fullscreenchange', onFsChange); document.removeEventListener('focusin', onFocusChrome); scroller.removeEventListener('pointerdown', onBookDown); scroller.removeEventListener('pointerup', onBookUp); if (!ctx.quote) { document.body.classList.remove('book-away'); document.documentElement.classList.remove('reader-full'); } for (const b of bars) b.removeEventListener('wheel', overBar); clearTimeout(resting); clearTimeout(sheetKept); clearTimeout(sayTimer); clearTimeout(ocrPollTimer); hideCrop(); if (at) keep(); document.removeEventListener('pointermove', onMove); ro.disconnect(); clearTimeout(dimmed); if (words) CSS.highlights.delete('page-find'); if (came) CSS.highlights.delete('page-came'); passage.destroy(); notes.destroy(); returns.then((r) => r?.destroy()); quoting.then((q) => q?.destroy()); aloud?.destroy(); panel.destroy(); look?.destroy(); line.destroy(); plate.destroy(); original?.destroy(); flow.destroy(); ctx.quiet?.(false); root.remove(); },
+    destroy() { dead = true; removeEventListener('alexandria:closing', closing); for (const b of bars) b.removeEventListener('wheel', overBar); clearTimeout(resting); clearTimeout(sheetKept); clearTimeout(sayTimer); clearTimeout(ocrPollTimer); hideCrop(); if (at) keep(); document.removeEventListener('pointermove', onMove); ro.disconnect(); clearTimeout(dimmed); if (words) CSS.highlights.delete('page-find'); if (came) CSS.highlights.delete('page-came'); passage.destroy(); notes.destroy(); returns.then((r) => r?.destroy()); quoting.then((q) => q?.destroy()); aloud?.destroy(); panel.destroy(); look?.destroy(); line.destroy(); plate.destroy(); original?.destroy(); flow.destroy(); ctx.quiet?.(false); root.remove(); },
   };
 }

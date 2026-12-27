@@ -215,7 +215,7 @@ await searchSuite(async ({ check, srv, browser, page, pageErrors, post, book, ro
   await check('first passage search asks for 60 hits and rapid typing settles cleanly on the final query', async () => {
     const limits = [];
     const onReq = (req) => {
-      if (req.url().includes('/api/search?kind=passage')) {
+      if (req.url().includes('/api/search?')) {
         const u = new URL(req.url());
         limits.push({ q: u.searchParams.get('q'), limit: Number(u.searchParams.get('limit')), offset: Number(u.searchParams.get('offset')) });
       }

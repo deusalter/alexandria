@@ -3,7 +3,7 @@
    soon as that cannot take anything from under your hands. What this window writes, it already knows. */
 import { askOpen } from './ask.js';
 import { A, WINDOW, api, refresh } from './archive.js';
-import { afterYou, emit, on, pressing } from './bus.js';
+import { afterYou, emit, pressing } from './bus.js';
 import { redraw } from './router.js';
 import { searching } from './search.js';
 import { state } from './state.js';
@@ -99,42 +99,6 @@ const soon = () => { if (!timer) timer = setTimeout(read, GATHER); };
 let heard = window.ALEXANDRIA?.meta?.heard || null;  // the last change told of, first the last one before this page was made: which run of the server, and its number there
 let pause = 1000;
 
-// A count from a completed batch, also sent on joining the stream. Refresh
-// results and links in place when it ends, without replacing an editor.
-function reading(count) {
-  const slot = document.getElementById('reading-files');
-  if (!slot) return;
-  const done = count?.indexedNotes ?? count?.files, total = count?.totalNotes ?? count?.total;
-  if (!total) {
-    if (slot.hidden) return;
-    slot.hidden = true;
-    slot.textContent = '';
-    document.querySelector('#finder .reading-files')?.remove();
-    emit('notes:changed', { words: false });
-    emit('reading:done');
-    return;
-  }
-  const name = count.files != null ? 'Reading files' : 'Reading notes';
-  slot.hidden = false;
-  slot.setAttribute('role', 'progressbar');
-  slot.setAttribute('aria-label', name);
-  slot.setAttribute('aria-valuenow', done);
-  if (slot.getAttribute('aria-valuemax') !== String(total)) slot.setAttribute('aria-valuemax', total);
-  slot.textContent = done.toLocaleString('en-US') + ' of ' + total.toLocaleString('en-US') + (count.files != null ? ' files' : ' notes');
-  if (searching()) showReading();
-}
-
-on('search:open', () => queueMicrotask(showReading));
-function showReading() {
-  const field = document.querySelector('#finder .fi-field'), slot = document.getElementById('reading-files');
-  if (!field || !slot || slot.hidden) return;
-  const copy = field.querySelector('.reading-files') || slot.cloneNode(false);
-  copy.removeAttribute('id');
-  for (const key of ['aria-label', 'aria-valuenow', 'aria-valuemax']) copy.setAttribute(key, slot.getAttribute(key));
-  copy.textContent = slot.textContent;
-  if (!copy.isConnected) field.querySelector('input').after(copy);
-}
-
 /** Listens, and goes on listening: each ticket opens the stream once, so a new one is asked for when it breaks off,
     and the server is told what was heard last, to tell what was missed. */
 export async function listen() {
@@ -147,14 +111,12 @@ export async function listen() {
   stream.onerror = () => { reached = false; stream.close(); again(); };
   const told = (name, fn) => stream.addEventListener(name, e => fn(JSON.parse(e.data), e.lastEventId));
   told('ready', (r, id) => {
-    reading(r.reading);
     pause = 1000; reached = true;
     if (heard === null) heard = id;
     if (all || (revision !== null && r.revision !== revision)) { all = true; soon(); emit('elsewhere', { changes: null }); }
     revision = r.revision;
     if (indexing()) soon(); // it may end before anything more is told
   });
-  told('reading', reading);
   told('change', (c, id) => {
     heard = id; revision = c.revision;
     const own = c.clientId === WINDOW;

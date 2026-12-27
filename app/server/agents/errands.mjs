@@ -6,7 +6,6 @@
 // passages, marked as data. An errand starts because somebody pressed for it, never by itself: what
 // was running or waiting when the app closed stands as stopped until the person lets it go on.
 
-import { projectRules, namedSkills } from './project-rules.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -20,7 +19,7 @@ import { newId } from '../given-ids.mjs';
 import { getMachineHistoryTag } from '../history/engine.mjs';
 import {
   deleteProposedNote,
-  exclusionsForAgents,
+  getExclusions,
   loadArchiveExclusionMap,
   matchExclusion,
   previewOutbound,
@@ -140,7 +139,7 @@ function piecesOf(text, limit) {
 const markOf = (pieces) => digest(JSON.stringify(pieces.map((p) => p.words)));
 
 export async function privacyOf(archiveDir) {
-  const exclusions = await exclusionsForAgents(archiveDir);
+  const exclusions = await getExclusions(archiveDir);
   const map = exclusions.items.length > 0 ? await loadArchiveExclusionMap(archiveDir) : null;
   return (ref, meta) => (map ? matchExclusion(exclusions, ref, meta, map) : null);
 }
@@ -169,10 +168,6 @@ const withAbout = (rec, body) => (rec.about ? `== The words it is asked about ==
 
 // A draft of yours is read as a book is: `workId` is its id then, and `textId` its chapter's.
 const isDraft = (id) => String(id || '').startsWith('ms-');
-function projectOf(books, about) {
-  const drafts = books.filter(b => isDraft(b.id));
-  return drafts.length === 1 ? { ref: drafts[0].id } : about;
-}
 const workOf = async (archiveDir, id) => (isDraft(id) ? (await draftAsBook(archiveDir, id))?.work || null : getWorkById(archiveDir, id));
 const textsOf = async (archiveDir, id) => (isDraft(id) ? (await draftAsBook(archiveDir, id))?.texts || [] : getWorkTexts(archiveDir, id, { includeBlocks: true }));
 const isPrivateWork = (hidden, id) => hidden(id, isDraft(id) ? { manuscriptId: id, kind: 'manuscript' } : { workId: id, kind: 'work' });
@@ -484,21 +479,19 @@ async function ask(archiveDir, id, controller, { prompt, items, excluded, key })
   await mayGo(archiveDir, (await readErrand(archiveDir, id))?.about);
   const rec = await change(archiveDir, id, (r) => { r.calls.made += 1; });
   if (!rec || controller.signal.aborted) throw Object.assign(new Error('Stopped.'), { aborted: true });
-  const ref = items.find(i => isDraft(i.ref))?.ref;
-  const rules = await projectRules(archiveDir, rec.agent, ref ? { ref } : projectOf(rec.books, rec.about), prompt, rec.question, rec.skills || []);
   const sent = await recordOutbound(archiveDir, {
     agent: rec.agent,
     purpose: 'errand',
     place: 'errand',
     threadId: id,
-    items: [...rules.items, { ref: `${id}:question`, kind: 'errand-question', title: 'Your question', text: rec.question },
+    items: [{ ref: `${id}:question`, kind: 'errand-question', title: 'Your question', text: rec.question },
       ...(rec.about ? [{ ref: rec.about.ref, workId: rec.about.workId || undefined, kind: 'anchor', title: 'The words it is asked about', text: pointedAt(rec.about).quote }] : []), ...items],
     excluded: (excluded || []).slice(0, 30),
   });
   const raw = await streamAgentReply({
     agent: rec.agent,
     prompt,
-    typed: rec.question, rules,
+    typed: rec.question,
     archiveDir,
     outboundId: sent.id,
     signal: controller.signal,
@@ -778,7 +771,6 @@ async function summaryOf(archiveDir, rec) {
     id: rec.id,
     agent: rec.agent,
     question: rec.question,
-    ...(rec.skills && { skills: rec.skills }),
     asked: rec.asked,
     at: rec.at,
     endedAt: rec.endedAt || null,
@@ -857,14 +849,12 @@ export async function sendErrand(archiveDir, body) {
   const { books, parts, skipped, cut } = await planParts(archiveDir, agent, works);
   if (parts.length === 0) throw httpError(400, 'There is nothing in these books that may be read.');
   if (rt.closing) throw httpError(503, CLOSING);
-  const named = await namedSkills(archiveDir, projectOf(books, about), question);
   const rec = await withArchiveLock(archiveDir, 'errands', async () => {
     const now = new Date().toISOString();
     const fresh = {
       id: await newId(archiveDir, 'e', 'errands'),
       agent,
       question,
-      ...named,
       ...(about ? { about } : {}),
       asked: now,
       at: now,

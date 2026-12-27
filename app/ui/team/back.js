@@ -1,6 +1,5 @@
 // What came back of work you asked for, as it stands beside the words: new pages and changed notes hang from the thread, under
 // them what the agent says, and what you can do with it. The Studio and your notes show it alike.
-import { questionWords } from '../js/project-rules.js';
 import { enc } from '../js/address.js';
 import { h, md } from '../js/dom.js';
 import { runs } from '../desk/passage.js';
@@ -76,7 +75,7 @@ export function makeBack(room) {
   function findings(r) { const l = still(r), rest = some.has(r.id) || l.length <= FEW + 1 ? [] : l.slice(FEW), more = rest.length && word(`${rest.length} more`, () => { some.add(r.id); more.replaceWith(...rest.map((f) => finding(r, f))); room.grown?.(r); }); return l.length ? [h('div', { class: 'thr-finds', role: 'group', 'aria-label': r.against ? r.ask : 'Seen on the way' }, r.against ? '' : h('p', { class: 'thr-how' }, 'Seen on the way'), l.slice(0, l.length - rest.length).map((f) => finding(r, f)), more || '')] : []; }
   /** cur: the id of the change you are at. */
   body.open = (id, f) => { on = id + '/' + f; }; return body; function body(r, cur) {
-    const c = cur && r.changes.find((x) => x.id === cur), several = !!r.agents, asked = h('p', { class: 'thr-asked' }, questionWords(r.ask, r.skills)), out = [];
+    const c = cur && r.changes.find((x) => x.id === cur), several = !!r.agents, asked = h('p', { class: 'thr-asked' }, r.ask), out = [];
     if (r.state === 'running' && r.parts?.length) return [plies(r, asked, room.agentName, room.wide(), (a) => atNow(r.eyes?.[a])), h('div', { class: 'thr-acts' }, word('Stop', () => room.act(r, 'stop')))];
     if (r.state === 'running' && r.reading) return [asked, h('div', { class: 'thr-acts' }, r.agents.map((a) => h('span', { class: 'thr-now' }, named(a), ...(r.found || r.reading.done === r.reading.of ? atNow(r.eyes?.[a]) : []))), r.found || r.reading.done === r.reading.of ? '' : h('span', null, `${r.reading.done} of ${r.reading.of}`), word('Stop', () => room.act(r, 'stop')))];
     if (r.state === 'running') return [asked, h('div', { class: 'thr-acts' }, doing(r, room.agentName), word('Stop', () => room.act(r, 'stop')))];

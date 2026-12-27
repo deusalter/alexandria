@@ -1,6 +1,5 @@
 /* A dialogue set as in print: what you asked in your hand, each answer in its agent's, one under the other, and a
    line to write on at the end. All but the last exchange fold to a line, and what nobody took. docs/design/mind.md says why. */
-import { questionWords } from '../project-rules.js';
 import { AGENTS, agentName } from '../archive.js';
 import { commandOf, heldKey, keyName, keyed } from '../commands.js';
 import { h, md } from '../dom.js';
@@ -167,7 +166,7 @@ export function dialogue(act) {
       );
     const crux = i === all.length - 1 && x.answers.length > 1 && now.crux;
     return [
-      x.asked ? h('p', { class: 'dl-q mk-you' }, questionWords(x.asked.text, x.asked.skills)) : null,
+      x.asked ? h('p', { class: 'dl-q mk-you' }, x.asked.text) : null,
       x.answers.map(answer),
       crux ? h('p', { class: 'dl-crux', 'data-agent': crux.by }, crux.text) : null,
     ];

@@ -27,7 +27,7 @@ export const wrong = (page) => page.evaluate(() => {
   const out = [], box = (el) => el.getBoundingClientRect(), shelf = document.querySelector('.shelf'), S = box(shelf), hand = box(document.querySelector('.lib-hand')), act = box(document.querySelector('.lib-go .primary'));
   if (hand.bottom > innerHeight + 1 || act.bottom > innerHeight || act.right > innerWidth || act.height < 40) out.push('the way in is out of sight');
   if (S.bottom > hand.top + 1) out.push('the shelf runs into the book in hand');
-  if (document.documentElement.scrollWidth > innerWidth || shelf.scrollWidth > shelf.clientWidth + 1) out.push('wider than the window ' + [document.documentElement.scrollWidth, shelf.scrollWidth, shelf.clientWidth] + ': ' + [...document.querySelectorAll('.library *')].filter(el => box(el).right > innerWidth + 1).map(el => el.className).slice(0, 5));
+  if (document.documentElement.scrollWidth > innerWidth || shelf.scrollWidth > shelf.clientWidth + 1) out.push('wider than the window');
   for (const el of document.querySelectorAll('.lib-hand p, .lib-hand h2, .lib-lead button')) { const r = box(el); if (r.bottom > innerHeight || r.top < 0) out.push('cut off: ' + el.textContent.slice(0, 40)); }
   const chosen = box(shelf.querySelector('[aria-selected=true]')); if (chosen.top < S.top - 1 || chosen.bottom > S.bottom + 1) out.push('the chosen book is out of sight');
   const rows = new Map(); for (const b of shelf.querySelectorAll('[role=option]')) { const r = box(b), k = Math.round(r.bottom / 12); if (!rows.has(k)) rows.set(k, []); rows.get(k).push(r); }

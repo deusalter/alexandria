@@ -16,17 +16,10 @@ function washes(host) {
   if (pools?.key === key) { host.prepend(pools.el); return; }
   pools?.stop();
   const strips = EDGES.map(([, side, y]) => kit.h('canvas', { class: side, style: `top: calc(${y * 100}% - ${ABOVE} * var(--u))` })), el = kit.h('div', { class: 'm-washes', 'aria-hidden': 'true' }, ...strips);
-  const edges = EDGES.map(([k, side, , r, seed, reach], i) => ({ x: side === 'left' ? reach + PAST - WIDE : -reach - PAST, y: -ABOVE, w: WIDE, h: HIGH, dpr: u, night, seed: 4, sheet: night ? [0, 0, 0] : [1, 1, 1], calm: [{ x0: -999, y0: -999, x1: 999, y1: 999 }],
-    layers: [{ color: POOLS[k], dens: night ? .5 : .36, edge: .22, gran: .5, bloom: .3, wob: 30, soft: .03, seed, blobs: [[0, 0, r * .35, r * .7, r * .6, .2 * i, 1], [0, r * .8, r * .2, r * .4, r * .4, 1, .9]] }] }));
-  // Between edges the queue can yield to Search. Reveal the four together.
-  let left = edges.length;
-  const stops = edges.map((edge, i) => Wash.away([edge], ([picture]) => {
-    const strip = strips[i];
-    strip.width = picture.width; strip.height = picture.height;
-    strip.getContext('bitmaprenderer').transferFromImageBitmap(picture);
-    if (!--left) el.classList.add('is-wet');
-  }));
-  pools = { key, el, stop: () => stops.forEach(stop => stop()) }; host.prepend(el);
+  const stop = Wash.away(EDGES.map(([k, side, , r, seed, reach], i) => ({ x: side === 'left' ? reach + PAST - WIDE : -reach - PAST, y: -ABOVE, w: WIDE, h: HIGH, dpr: u, night, seed: 4, sheet: night ? [0, 0, 0] : [1, 1, 1], calm: [{ x0: -999, y0: -999, x1: 999, y1: 999 }],
+    layers: [{ color: POOLS[k], dens: night ? .5 : .36, edge: .22, gran: .5, bloom: .3, wob: 30, soft: .03, seed, blobs: [[0, 0, r * .35, r * .7, r * .6, .2 * i, 1], [0, r * .8, r * .2, r * .4, r * .4, 1, .9]] }] })),
+  (pictures) => { pictures.forEach((picture, i) => { strips[i].width = picture.width; strips[i].height = picture.height; strips[i].getContext('bitmaprenderer').transferFromImageBitmap(picture); }); el.classList.add('is-wet'); });
+  pools = { key, el, stop }; host.prepend(el);
 }
 
 kit.registerTheme({

@@ -49,9 +49,7 @@ for (const [rel, text] of [['Capitals/one/Sea.md', 'One sea.\n'], ['Capitals/two
   pages.set(rel, text);
 }
 const inFolder = (f) => [...pages].filter(([rel]) => rel.startsWith(`${f}/`));
-const aDay = 'Novel/2025-05-01.md'; // a day's note beside the chapters is no chapter: it stays a note
-const notesIn = [...pages].filter(([rel]) => rel === aDay || !/^(Daily|Novel)\//.test(rel));
-const chaptersIn = inFolder('Novel').filter(([rel]) => rel !== aDay);
+const notesIn = [...pages].filter(([rel]) => !/^(Daily|Novel)\//.test(rel));
 
 let srv = null;
 let base = '';
@@ -102,7 +100,7 @@ async function everyPageOpens() {
   assert.equal(drafts.length, 1);
   const draft = await ask('GET', `/api/manuscripts/${drafts[0]}/draft`);
   const texts = Object.values(draft.texts).map((t) => (typeof t === 'string' ? t : t.text).trim());
-  assert.deepEqual(sorted(texts), sorted(chaptersIn.map(([, text]) => text.trim())), 'The chapters');
+  assert.deepEqual(sorted(texts), sorted(inFolder('Novel').map(([, text]) => text.trim())), 'The chapters');
   const parts = draft.manuscript.chapters.map((c) => c.title).filter((t) => /^Part/.test(t));
   assert.deepEqual(parts, ['Part 1', 'Part 2', 'Part 10'], 'In their order');
   assert.deepEqual(wrong, []);

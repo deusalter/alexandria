@@ -56,7 +56,7 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
   () => check('the Studio opens at the upper edge of the first page, with a part before it too, and at the name of any other chapter', async () => {
     const long = Array(40).fill('The tide came in over the flats and nobody went down to look.').join('\n\n'), chapters = [{ n: 1, title: 'One', text: long }, { n: 2, title: 'Two', text: long }];
     for (const ms of [{ title: 'Ebb', chapters }, { title: 'Ebb', parts: [{ n: 1, title: 'Out' }], chapters: chapters.map((c) => ({ ...c, part: 1 })) }]) {
-      const a = await t.archive(ms), p = await open(a, '/' + t.MS); await here(p); await settle(p); equal(await p.evaluate(() => AX.state.page.view.scrollDOM.scrollTop), 0, 'the first page'); await p.close();
+      const a = await t.archive(ms), p = await open(a); await here(p); await settle(p); equal(await p.evaluate(() => AX.state.page.view.scrollDOM.scrollTop), 0, 'the first page'); await p.close();
       const q = await open(a, `/${t.MS}/02`); await here(q); await settle(q); const at = await q.evaluate(() => { const v = AX.state.page.view; return [v.scrollDOM.scrollTop, v.coordsAtPos(v.state.doc.toString().indexOf('Two')).top - v.scrollDOM.getBoundingClientRect().top]; });
       ok(at[0] > 400 && at[1] > 0 && at[1] < 200, 'the second chapter: ' + at);
       if (ms.parts) { await q.keyboard.press('Alt+c'); await q.locator('.desk-panel .pp-row.part').first().click(); await q.waitForFunction(() => !AX.state.page.view.scrollDOM.scrollTop, null, { timeout: 5000 }).catch(async () => ok(false, 'the part chosen in Contents: ' + await q.evaluate(() => AX.state.page.view.scrollDOM.scrollTop))); }

@@ -8,7 +8,6 @@
 import crypto from 'node:crypto';
 import os from 'node:os';
 
-import { projectRules, namedSkills } from './project-rules.mjs';
 import { getTextById, getWorkById, getWorkTexts } from '../archive.mjs';
 import { enterArchiveRequest } from '../archive-gate.mjs';
 import { extractJsonObjectWithPredicate } from '../connections/judge.mjs';
@@ -290,11 +289,10 @@ async function call(archiveDir, { agent, prompt, question, items, excluded, thre
   unlessStopped(signal);
   // It may have been switched off for this archive since the first of them.
   await assertAgentAllowedOnArchive(archiveDir, agent);
-  const rules = await projectRules(archiveDir, agent, thread.anchor, prompt, question, lastRound(thread).question.skills || []);
-  const sent = await recordOutbound(archiveDir, { agent, purpose, threadId: thread.id, place: thread.place, items: [...items, ...rules.items], excluded, promptChars: prompt.length });
+  const sent = await recordOutbound(archiveDir, { agent, purpose, threadId: thread.id, place: thread.place, items, excluded, promptChars: prompt.length });
   if (signal.aborted) await markUnsent(archiveDir, sent.id, 'Stopped.').catch(() => {});
   unlessStopped(signal);
-  const raw = await streamAgentReply({ agent, prompt, rules, typed: asks(question), archiveDir, outboundId: sent.id, signal, useMcp: false });
+  const raw = await streamAgentReply({ agent, prompt, typed: asks(question), archiveDir, outboundId: sent.id, signal, useMcp: false });
   unlessStopped(signal);
   const parsed = extractJsonObjectWithPredicate(raw, (o) => Array.isArray(o.claims));
   if (!parsed.ok) throw new Error(`${AGENT_DISPLAY_NAME[agent]} did not answer in a form that can be shown. Try again.`);
@@ -462,14 +460,13 @@ export async function askTwo(archiveDir, body = {}) {
   if (!passages.length) throw httpError(409, 'Nothing in your books bears on this.');
   if (closing.has(archiveDir)) throw httpError(503, 'Alexandria is closing.');
   const place = typeof body.place === 'string' && body.place.trim() ? body.place.trim() : 'reader';
-  const named = await namedSkills(archiveDir, anchor, prompt);
   const thread = await withArchiveLock(archiveDir, 'summons', async () => {
     const at = new Date().toISOString();
     return saveThreadRecord(archiveDir, {
       id: await nextThreadId(archiveDir), date: todayIso(), createdAt: at, updatedAt: at,
       surface: normalizeSurface(place), place, agent: agents[0], participants: agents, two: agents,
       anchor: anchor || { ref: place, quote: '' }, prompt, response: [],
-      turns: [{ id: 'turn-1', by: 'you', text: prompt, ...named, at, status: 'done', passages: passages.map(placeOf) }, ...agents.map((agent, i) => waitingTurn(i + 2, agent))],
+      turns: [{ id: 'turn-1', by: 'you', text: prompt, at, status: 'done', passages: passages.map(placeOf) }, ...agents.map((agent, i) => waitingTurn(i + 2, agent))],
       crux: null, followups: [], residue: { gloss: '', crossrefs: [], memory: [] },
     });
   });
@@ -493,7 +490,6 @@ export async function goOnTwo(archiveDir, rawId, body = {}) {
   await allOf(archiveDir, thread.two);
   const prompt = body.prompt === undefined ? null : questionOf(body.prompt);
   await mayBeSent(archiveDir, { prompt: prompt || lastRound(thread).question.text, anchor: thread.anchor, place: thread.place });
-  const named = await namedSkills(archiveDir, thread.anchor, prompt);
   const passages = prompt ? await gather(archiveDir, { prompt: `${prompt} ${thread.prompt}`, anchor: thread.anchor }) : null;
   if (closing.has(archiveDir)) throw httpError(503, 'Alexandria is closing.');
   if (activeRuns.has(runKey(archiveDir, id))) throw httpError(409, 'They are still answering. Stop them first.');
@@ -505,7 +501,7 @@ export async function goOnTwo(archiveDir, rawId, body = {}) {
         // What was cut off when the app ended stays cut off: nobody is writing it now.
         for (const turn of t.turns) for (const x of [turn, turn.read]) if (x?.status === 'streaming') x.status = 'stopped';
         const n = t.turns.length;
-        t.turns.push({ id: `turn-${n + 1}`, by: 'you', text: prompt, ...named, at: new Date().toISOString(), status: 'done', passages: passages.map(placeOf) }, ...t.two.map((agent, i) => waitingTurn(n + 2 + i, agent)));
+        t.turns.push({ id: `turn-${n + 1}`, by: 'you', text: prompt, at: new Date().toISOString(), status: 'done', passages: passages.map(placeOf) }, ...t.two.map((agent, i) => waitingTurn(n + 2 + i, agent)));
       } else {
         for (const turn of lastRound(t).answers) if (turn.status !== 'done') { Object.assign(turn, { status: 'streaming', text: '' }); delete turn.error; }
       }

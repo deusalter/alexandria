@@ -1404,13 +1404,6 @@ function registerIpcHandlers() {
     return { focusMode };
   });
 
-  ipcMain.handle('desktop:set-fullscreen', (event, active) => {
-    if (!isMainSender(event) || !mainWindow || mainWindow.isDestroyed()) return { fullScreen: false };
-    const want = Boolean(active);
-    if (mainWindow.isFullScreen() !== want) mainWindow.setFullScreen(want);
-    return { fullScreen: mainWindow.isFullScreen() };
-  });
-
   ipcMain.handle('desktop:open-book-dialog', async (event) => {
     if (!isMainSender(event)) return { ok: false };
     await openBookPickerDialog();
@@ -2450,8 +2443,6 @@ function registerInProcessPdfPrinter() {
       registerIpcHandlers();
       const { setPowerSource } = await import('../server/connections/power.mjs');
       setPowerSource(() => powerMonitor.onBatteryPower);
-      const { powerForReading } = await import('../server/routes/reading.mjs');
-      powerForReading(powerMonitor);
 
       const boot = await earlyBootPromise;
       if (!boot.ok) {

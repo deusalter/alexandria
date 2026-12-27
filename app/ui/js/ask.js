@@ -13,7 +13,6 @@ import { travel } from './mind/travel.js';
 import { agentGloss, said } from './page.js';
 import { announce, inOneBreath, toast } from './pieces.js';
 import { go, hrefFor, lastText } from './router.js';
-import { offerSkills } from './project-rules.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { askServer, newRun, stopRun } from './stream.js';
@@ -403,10 +402,6 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
     chosen: () => wear(o),
     typed: () => { if (!o.slip || heed(o)) draw(o, ''); },
   });
-  offerSkills(o.view.el.querySelector('.dl-line'), () => {
-    const anchor = anchorOf(o.about);
-    return anchor?.ref || anchor?.textId || anchor?.refs?.[0];
-  });
   // However it grows, with an answer, a slip or a line that came late, the page beside it grows too.
   new ResizeObserver(() => { if (open === o && !o.out && o.view.el.isConnected) { settleCard(o.at); keepInView(o, true); } }).observe(o.view.el);
   o.back = () => openOut(o, false);
@@ -746,7 +741,7 @@ function openThread(s, el, { quietly = false } = {}) {
 async function whole(o, times = 10) {
   clearTimeout(o.later);
   const later = (ms, left) => { o.later = setTimeout(() => { if (open === o && !o.run) whole(o, left); }, ms); };
-  const why = t => (t.status === 'failed' && t.error) || '', seen = x => JSON.stringify([x.turns.map(t => [t.by, t.text, t.status, why(t), t.directives || [], t.kept || [], t.forgot || [], t.skills || []]), x.crux || null]), had = seen(o);
+  const why = t => (t.status === 'failed' && t.error) || '', seen = x => JSON.stringify([x.turns.map(t => [t.by, t.text, t.status, why(t), t.directives || [], t.kept || [], t.forgot || []]), x.crux || null]), had = seen(o);
   try {
     const { conversation: c } = await api('GET', '/api/conversations/' + encodeURIComponent(o.id));
     if (o.run || o.id !== c.id || seen(o) !== had) return; // you have gone on with it here meanwhile

@@ -2,18 +2,17 @@
 import { getCachedGraph } from './graph-cache.mjs';
 import { filesOf } from './notes/moved-outside.mjs';
 import { saidByPage } from './memory/as-given.mjs';
-import { exclusionsForAgents, loadArchiveExclusionMap, matchExclusion } from './memory/index.mjs';
+import { getExclusions, loadArchiveExclusionMap, matchExclusion } from './memory/index.mjs';
 
 /** The groups of the graph that nothing is said of, by their place: one of their things is kept from agents. */
 export async function privateGroups(archiveDir, graph) {
-  const exclusions = await exclusionsForAgents(archiveDir),
+  const exclusions = await getExclusions(archiveDir),
     out = new Set();
   if (!exclusions.items.length) return out;
   const map = await loadArchiveExclusionMap(archiveDir),
-    notes = await filesOf(archiveDir).catch(() => null),
-    there = new Set(notes?.names),
+    there = new Set((await filesOf(archiveDir)).names),
     // A note that is not there any more: what was private under that name may be so under another one by now.
-    gone = ref => (!notes && ref.startsWith('note-folder:')) || ref.startsWith('note:') && !there.has(ref.slice('note:'.length)),
+    gone = ref => ref.startsWith('note:') && !there.has(ref.slice('note:'.length)),
     shut = ref => Boolean(ref && (gone(ref) || matchExclusion(exclusions, ref, {}, map)));
   graph.clusters.forEach((c, i) => {
     if ((c.workIds || []).some(shut) || (c.folders || []).some(f => shut(`note-folder:${f || '.'}`))) out.add(i);
@@ -34,7 +33,7 @@ export async function stateForAgents(archiveDir, its) {
   return { state: saidByPage(state), excluded };
 }
 async function openState(archiveDir, state) {
-  if (!state || typeof state !== 'object' || !(await exclusionsForAgents(archiveDir)).items.length) return { state, excluded: [] };
+  if (!state || typeof state !== 'object' || !(await getExclusions(archiveDir)).items.length) return { state, excluded: [] };
   const { motifs, graphDescription: _, handDescription, ...out } = state;
   if (typeof handDescription === 'string') out.handDescription = handDescription.replace(/^(place: \S+) \(.*\)$/m, '$1');
   if (!Array.isArray(motifs)) return { state: out, excluded: [] };

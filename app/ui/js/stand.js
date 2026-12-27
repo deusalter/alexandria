@@ -109,7 +109,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
 
   // On a bent shelf x is measured along the arc.
   const bent = x => { const W = look.width, r = bend * W, a = (x - W / 2) / r; return { x: W / 2 + r * Math.sin(a), y: r * (1 - Math.cos(a)), deg: a * 180 / Math.PI }; };
-  const place = (b, floor) => { if (!bend) return `translate(${b.x}px, ${floor - b.h - (b.rise || 0)}px)`; const q = bent(b.x + b.w / 2); return `translate(${q.x - b.w / 2}px, ${floor - b.h - (b.rise || 0) + q.y}px) rotate(${q.deg}deg)`; };
+  const place = (b, floor) => { if (!bend) return `translate(${b.x}px, ${floor - b.h}px)`; const q = bent(b.x + b.w / 2); return `translate(${q.x - b.w / 2}px, ${floor - b.h + q.y}px) rotate(${q.deg}deg)`; };
   const arcOf = floor => (below, from = 0, to = look.width) => { const a = bent(from), b = bent(to), r = bend * look.width - below, at = q => `${(q.x - below * Math.sin(-q.deg * Math.PI / 180) * -1).toFixed(1)} ${(floor + q.y + below * Math.cos(q.deg * Math.PI / 180)).toFixed(1)}`; return `M${at(a)}A${r} ${r} 0 0 1 ${at(b)}`; };
 
   // A bent shelf that scrolls is seen through a window with the same bend, so that no other row looks in above or below.
@@ -126,7 +126,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     known.clear();
     const u = units(), W = width(), room = roomNow(), sag = bend ? bend * W * (1 - Math.cos(.5 / bend)) : 0;
     const books = now.all.map(w => ({ id: w.id, title: spineTitle(titleOf(w)), mm: w.heightMm || (w.id.startsWith('ms-') ? 240 : 0), thick: w.spineMm || (w.id.startsWith('ms-') ? 30 : 0), reading: /reading/i.test(w.status || ''), marks: w.annotationCount, times: w.timesRead, came: w.lastOpened || w.acquired, least: inside || hasPicture(w) ? 0 : 48 * u + Math.max(longest(titleOf(w), word => onCover(word, 16 * u)), longest(w.author || '', word => Math.max(onCover(word, 15 * u), inSmall(word, 15 * u)))) }));
-    const at = wide => lay({ books, groups: now.groups || [{ name: '', ids: books.map(b => b.id) }], W: wide, H: room.row - sag, caseH: room.case - sag, u, room: now.roomOrder, journal: !!now.bind, chosen: now.selected, still: now.still, air, apart, measure: onSpine, nameWide, partsOf });
+    const at = wide => lay({ books, groups: now.groups || [{ name: '', ids: books.map(b => b.id) }], W: wide, H: room.row - sag, caseH: room.case - sag, u, chosen: now.selected, still: now.still, air, apart, measure: onSpine, nameWide, partsOf });
     let across = W; p = at(W);
     if (now.index) { const wide = now.index(!!p.scrolls); if (wide) p = at(across = W - wide); }
     if (bend && p.rows.length === 1) { const r = p.rows[0], by = Math.max(0, Math.min((across - r.end) / 2, across - p.width)); for (const x of [...r.books, ...r.names, ...r.runs]) { x.x += by; if (x.end) x.end += by; } r.end += by; } // in the middle of its arc
@@ -140,7 +140,6 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     const { u } = look, it = h('div', { class: 'st-book' + (b.face ? ' face' : '') + (w.offered ? ' offered' : '') + (unknown(w) ? ' unknown' : '') + (w.id.startsWith('ms-') ? ' yours' : ''), id: 'book-' + w.id, role: 'option', 'aria-label': [w.title, w.author].filter(Boolean).join(', '),
       style: { width: b.w + 'px', height: b.h + 'px' }, onclick: () => now.select(w.id), ondblclick: () => now.open(w.id) });
     if (inside) it.append(...[inside(w, b, look)].flat());
-    else if (b.flat) it.append(h('span', { class: 'lib-flat' }, titleOf(w)));
     else if (b.face && hasPicture(w)) it.append(picture(coverOf(w), { draggable: 'false', onerror: () => lost(w) }));
     else if (b.face) {
       const room = b.w - 48 * u, high = b.h - 110 * u, px = fitTitle(titleOf(w), room, high, u, onCover);
@@ -148,7 +147,6 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     }
     else it.append(h('span', { class: 'st-spine', style: { fontSize: b.px + 'px', whiteSpace: b.lines === 1 ? 'nowrap' : '' } }, h('span', {}, spineTitle(titleOf(w)))));
     dress(it, w, b, look);
-    if (!inside) now.bind?.(it, w, b);
     return it;
   }
   const names = (r, under) => {
@@ -176,7 +174,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
   function fill(row) {
     const floor = p.rowH - p.base, back = h('div', { class: 'st-behind', style: { width: look.width + 'px', height: p.rowH + 'px' } });
     behind(back, { ...look, arc: arcOf(floor), floor, top: floor - Math.max(...row.plan.books.map(b => b.h)), wide: row.plan.end, runs: row.plan.runs, last: row.i === rows.length - 1 });
-    row.el.replaceChildren(back, ...row.plan.books.map(b => { const w = workOf(b.id), it = book(w, b); it.style.transform = place(b, floor) + (b.lean && !bend ? ' skewX(2.5deg)' : ''); shown.set(b.id, { el: it, w, b }); return it; }), ...names(row.plan, floor + 7 * look.u));
+    row.el.replaceChildren(back, ...row.plan.books.map(b => { const w = workOf(b.id), it = book(w, b); it.style.transform = place(b, floor); shown.set(b.id, { el: it, w, b }); return it; }), ...names(row.plan, floor + 7 * look.u));
     row.done = true;
   }
   function drawCase(was, s) {

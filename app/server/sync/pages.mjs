@@ -50,7 +50,7 @@ export function versionsGoAlong(from, to, names) {
  * The `id`, `date` and `title` at the head of an entry's file, each null where there is none, and the `day` the
  * file was last changed: an entry that says no date has that one, here and in the index.
  */
-async function entryHead(filePath, strict) {
+async function entryHead(filePath) {
   let file = null;
   try {
     file = await fs.open(filePath, 'r');
@@ -67,8 +67,7 @@ async function entryHead(filePath, strict) {
       title: typeof fm.title === 'string' ? fm.title : null,
       day: todayIso((await file.stat()).mtime),
     };
-  } catch (err) {
-    if (strict) throw err;
+  } catch {
     return { id: null, date: null, title: null, day: null };
   } finally {
     await file?.close().catch(() => {});
@@ -138,15 +137,12 @@ export function giveIds(entries) {
  * date, the day it has, and the id that is written in it: `{ file, long, undated, date, says }`;
  * `names`, the names of all the files, and `dir`, where they are.
  */
-export async function idsOfEntries(dirAbs, { strict = false } = {}) {
-  const names = (await fs.readdir(dirAbs).catch(err => {
-    if (strict && err.code !== 'ENOENT') throw err;
-    return [];
-  })).filter((n) => n.toLowerCase().endsWith('.md'));
+export async function idsOfEntries(dirAbs) {
+  const names = (await fs.readdir(dirAbs).catch(() => [])).filter((n) => n.toLowerCase().endsWith('.md'));
   const siblings = buildSiblingLookup(names);
   const heads = new Map();
   for (let i = 0; i < names.length; i += 32) {
-    await Promise.all(names.slice(i, i + 32).map(async (n) => heads.set(n, await entryHead(path.join(dirAbs, n), strict))));
+    await Promise.all(names.slice(i, i + 32).map(async (n) => heads.set(n, await entryHead(path.join(dirAbs, n)))));
   }
   const stem = (name) => name.replace(/\.md$/i, '');
   const written = (name) => heads.get(name)?.id || null;

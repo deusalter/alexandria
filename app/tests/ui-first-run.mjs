@@ -18,7 +18,7 @@ await firstRunSuite(async ({ check, srv, browser, pageErrors, open }) => {
     await page.keyboard.press('Enter'); await waitForCondition(async () => await act(page).innerText() === 'Read', 'it was not added');
     ok(await page.locator('.shelf [role=option]').count() === 11 && await page.locator('.m-book.offered').count() === 10, 'the others have gone'); ok(await page.evaluate(() => location.hash) === '#library/classics', 'the address does not say where you are');
     ok(await page.locator('.lib-title').innerText() === title, 'another book is chosen');
-    ok(await page.locator('.lib-do .lib-import').innerText() === 'Add' && await page.locator('.lib-hand .lib-own').count() === 0 && await page.locator('.primary').count() === 1, 'not where they stand in the Library');
+    ok(await page.locator('.lib-do .lib-import').innerText() === 'Add books' && await page.locator('.lib-hand .lib-own').count() === 0 && await page.locator('.primary').count() === 1, 'not where they stand in the Library');
   });
   await check('Read opens it, and Back returns to the ten', async () => {
     await act(page).click(); await page.waitForSelector('.page.reader .blk'); await waitForCondition(() => page.evaluate(() => /^#reader\/t-heart/.test(location.hash)), 'another page is open'); // the Reader names the chapter once the page has settled

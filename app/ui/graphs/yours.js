@@ -46,7 +46,7 @@ export function split(whole) {
     clusters = [],
     folders = [];
   whole.clusters.forEach((c, i) => {
-    if (own[i]) return folders.push({ name: c.name, id: c.id, notes: [], at: i, quiet: Boolean(c.quiet), unnamed: Boolean(c.unnamed) });
+    if (own[i]) return folders.push({ name: c.name, id: c.id, notes: [], at: i });
     cluster[i] = clusters.length;
     clusters.push({ ...c, index: clusters.length });
   });
@@ -134,7 +134,6 @@ export function yours(archive) {
         folders,
         weight: Float32Array.from(wholeOfNote, i => (whole.nodes[i].weight || 0) / most),
         title: k => whole.nodes[wholeOfNote[k]].label,
-        subName: k => whole.nodes[wholeOfNote[k]].subName || '',
         x: new Float32Array(count),
         y: new Float32Array(count),
         r: new Float32Array(count),

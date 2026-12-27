@@ -1,6 +1,6 @@
 // Plain-file chapter plans beside the draft: manuscripts/<ms-id>/plans/<nn>-<slug>.md.
 // A person can read and edit them without the app; moving a chapter keeps its number and its plan.
-import { lstatSync, readdirSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import {
   atomicWriteFile,
@@ -12,8 +12,6 @@ import {
 } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
 import { wordsIn } from '../../ui/studio/count.js';
-import { FIRST, numberingOf } from './chapter-numbers.mjs';
-import { recoverPendingPlanRenames } from './chapter-ties.mjs';
 import {
   assertManuscriptId,
   assertPlainObject,
@@ -43,38 +41,6 @@ const ESCAPED_FM_START = /^\\(\\*---[ \t]*)$/;
 
 const plansDir = (archiveDir, msId) => safeResolve(manuscriptDir(archiveDir, msId), PLANS_DIR);
 const comparePlanNames = (a, b) => a.localeCompare(b, undefined, { numeric: true });
-
-async function ensureSafePlansDir(dir, { forWrite = false } = {}) {
-  try {
-    const st = await fs.lstat(dir);
-    if (st.isSymbolicLink() || !st.isDirectory()) {
-      if (forWrite) throw httpError(400, 'Chapter plans folder must be a regular directory inside this archive.');
-      return false;
-    }
-    return true;
-  } catch (err) {
-    if (err && err.code === 'ENOENT') return true;
-    throw err;
-  }
-}
-
-async function isRegularFileNoLink(fullPath) {
-  try {
-    const st = await fs.lstat(fullPath);
-    return !st.isSymbolicLink() && st.isFile();
-  } catch {
-    return false;
-  }
-}
-
-function isRegularFileNoLinkSync(fullPath) {
-  try {
-    const st = lstatSync(fullPath);
-    return !st.isSymbolicLink() && st.isFile();
-  } catch {
-    return false;
-  }
-}
 
 function headingMatch(line) {
   return /^##[ \t]+(.+?)[ \t]*#*[ \t]*$/.exec(line);
@@ -125,7 +91,6 @@ export function parsePlan(raw) {
   const text = String(raw || '').replace(/\r\n?/g, '\n');
   let body = text;
   let status = '';
-  let numbering = '';
   let hasRecognizedStatus = false;
   const frontLines = [];
   const extraFront = [];
@@ -136,9 +101,8 @@ export function parsePlan(raw) {
     hasFrontMatter = true;
     body = text.slice(fm[0].length);
     for (const line of fm[1].split('\n')) {
-      // Only interpret unindented top-level `status:` / `numbering:` lines; nested YAML stays verbatim.
+      // Only interpret unindented top-level `status:` lines; nested YAML stays verbatim.
       const m = /^status[ \t]*:[ \t]*(.*)$/i.exec(line);
-      const nm = !m && /^numbering[ \t]*:[ \t]*(.*)$/i.exec(line);
       if (m) {
         const val = m[1].trim().toLowerCase();
         if (STATUS_SET.has(val) && !hasRecognizedStatus) {
@@ -148,9 +112,6 @@ export function parsePlan(raw) {
         } else {
           frontLines.push({ kind: 'custom-status', raw: line });
         }
-      } else if (nm && !numbering) {
-        numbering = nm[1].trim();
-        frontLines.push({ kind: 'numbering', raw: line });
       } else {
         frontLines.push({ kind: 'raw', raw: line });
         if (line.trim()) extraFront.push(line);
@@ -202,7 +163,6 @@ export function parsePlan(raw) {
 
   return {
     status,
-    numbering,
     frontLines,
     plan: parts.plan.join('\n').trim(),
     scenes: parts.scenes.filter(Boolean),
@@ -216,7 +176,6 @@ export function parsePlan(raw) {
 /** Formats a chapter plan as clean, readable Markdown. Returns '' when everything is empty. */
 export function formatPlan({
   status = '',
-  numbering = '',
   frontLines = null,
   plan = '',
   scenes = [],
@@ -228,21 +187,14 @@ export function formatPlan({
   const blocks = [];
   const front = [];
   const validStatus = status && STATUS_SET.has(status) ? status : '';
-  const validNumbering = typeof numbering === 'string' && numbering.trim() && numbering.trim() !== FIRST ? numbering.trim() : '';
 
   if (Array.isArray(frontLines)) {
     let emittedStatus = false;
-    let emittedNumbering = false;
     for (const entry of frontLines) {
       if (entry.kind === 'status') {
         if (validStatus && !emittedStatus) {
           front.push(`status: ${validStatus}`);
           emittedStatus = true;
-        }
-      } else if (entry.kind === 'numbering') {
-        if (validNumbering && !emittedNumbering) {
-          front.push(`numbering: ${validNumbering}`);
-          emittedNumbering = true;
         }
       } else if (typeof entry.raw === 'string') {
         front.push(entry.raw);
@@ -251,24 +203,10 @@ export function formatPlan({
     if (validStatus && !emittedStatus) {
       front.unshift(`status: ${validStatus}`);
     }
-    if (validNumbering && !emittedNumbering) {
-      front.push(`numbering: ${validNumbering}`);
-    }
   } else {
     if (validStatus) front.push(`status: ${validStatus}`);
-    if (validNumbering) front.push(`numbering: ${validNumbering}`);
     for (const f of extraFront) if (f.trim()) front.push(f);
   }
-  const hasContent = Boolean(
-    validStatus ||
-    String(plan || '').trim() ||
-    scenes.some((s) => String(s || '').trim()) ||
-    lines.some((s) => String(s || '').trim()) ||
-    questions.some((s) => String(s || '').trim()) ||
-    extraFront.some((f) => String(f || '').trim()) ||
-    extraSections.length
-  );
-  if (!hasContent) return '';
   const hasFront = front.some((line) => line.trim());
   if (hasFront) blocks.push(`---\n${front.join('\n')}\n---`);
 
@@ -331,17 +269,12 @@ function planConflict(n, buf, rev, file, extra = {}) {
 }
 
 async function findPlanFile(dir, n) {
-  if (!(await ensureSafePlansDir(dir))) return null;
-  await recoverPendingPlanRenames(dir);
   const entries = await listDirSafe(dir);
-  const candidates = entries
-    .filter((e) => !e.isSymbolicLink() && e.isFile() && planNumberOf(e.name) === n)
+  const matches = entries
+    .filter((e) => e.isFile() && planNumberOf(e.name) === n)
     .map((e) => e.name)
     .sort(comparePlanNames);
-  for (const name of candidates) {
-    if (await isRegularFileNoLink(safeResolve(dir, name))) return name;
-  }
-  return null;
+  return matches[0] || null;
 }
 
 async function readPlanUnlocked(dir, n) {
@@ -355,21 +288,16 @@ async function readPlanUnlocked(dir, n) {
 function findPlanFileSync(dir, n) {
   let entries;
   try {
-    const st = lstatSync(dir);
-    if (st.isSymbolicLink() || !st.isDirectory()) return null;
     entries = readdirSync(dir, { withFileTypes: true });
   } catch (err) {
     if (err && err.code === 'ENOENT') return null;
     throw err;
   }
   const matches = entries
-    .filter((e) => !e.isSymbolicLink() && e.isFile() && planNumberOf(e.name) === n)
+    .filter((e) => e.isFile() && planNumberOf(e.name) === n)
     .map((e) => e.name)
     .sort(comparePlanNames);
-  for (const name of matches) {
-    if (isRegularFileNoLinkSync(safeResolve(dir, name))) return name;
-  }
-  return null;
+  return matches[0] || null;
 }
 
 function verifyDiskUnchangedSync(dir, n, existingFile, expectedDiskRev, conflictExtra = {}) {
@@ -400,30 +328,13 @@ async function writePlanUnlocked(
   cur,
   { conflictExtra = {}, lastLookExtra = null } = {}
 ) {
-  await ensureSafePlansDir(dir, { forWrite: true });
-  const msNum = numberingOf(meta);
-  let nextNumbering = '';
-  if (!cur.file) {
-    // Brand-new plan created under the current numbering is tied to it.
-    nextNumbering = msNum !== FIRST ? msNum : '';
-  } else {
-    const curNum = cur.parsed?.numbering || FIRST;
-    // Preserve untied status: editing an existing plan whose numbering disagrees with the manuscript
-    // must never silently promote it to match the current numbering.
-    if (curNum === msNum) {
-      nextNumbering = msNum !== FIRST ? msNum : '';
-    } else {
-      nextNumbering = cur.parsed?.numbering || 'untied';
-    }
-  }
-  const stamped = { ...nextParsed, numbering: nextNumbering };
   // Synchronous lastLook: verifies target (and any companion file) with zero async gap before renameSync.
   const preCommitSync = () => {
     if (lastLookExtra) lastLookExtra();
     verifyDiskUnchangedSync(dir, n, cur.file, cur.rev, conflictExtra);
   };
 
-  const formatted = formatPlan(stamped);
+  const formatted = formatPlan(nextParsed);
   if (!formatted) {
     if (cur.file) {
       await moveToTrash(archiveDir, safeResolve(dir, cur.file), { lastLook: preCommitSync });
@@ -431,7 +342,6 @@ async function writePlanUnlocked(
     return { plan: summarizePlan(n, parsePlan(''), null, EMPTY_REV), file: null };
   }
   await ensureDir(dir);
-  await ensureSafePlansDir(dir, { forWrite: true });
   const ch = (meta.chapters || []).find((c) => Number(c.n) === n);
   const file = cur.file || chapterFileName(n, ch?.title || `Chapter ${n}`);
   const fullPath = safeResolve(dir, file);
@@ -468,25 +378,21 @@ export async function listPlans(archiveDir, msId) {
   assertManuscriptId(msId);
   await requireMeta(archiveDir, msId);
   const dir = plansDir(archiveDir, msId);
-  if (!(await ensureSafePlansDir(dir))) return { plans: {}, emptyRev: EMPTY_REV };
-  await recoverPendingPlanRenames(dir);
   const entries = await listDirSafe(dir);
   const out = {};
   const files = entries
-    .filter((e) => !e.isSymbolicLink() && e.isFile() && planNumberOf(e.name) !== null)
+    .filter((e) => e.isFile() && planNumberOf(e.name) !== null)
     .map((e) => ({ name: e.name, n: planNumberOf(e.name) }))
     .sort((a, b) => a.n - b.n || comparePlanNames(a.name, b.name));
 
   for (const { name, n } of files) {
     const key = formatChapterKey(n);
     if (out[key]) continue;
-    const fullPath = safeResolve(dir, name);
-    if (!(await isRegularFileNoLink(fullPath))) continue;
-    const buf = await fs.readFile(fullPath);
+    const buf = await fs.readFile(safeResolve(dir, name));
     const parsed = parsePlan(buf.toString('utf8'));
     out[key] = summarizePlan(n, parsed, name, hashBytes(buf));
   }
-  return { plans: out, emptyRev: EMPTY_REV };
+  return { plans: out };
 }
 
 export async function savePlan(archiveDir, msId, rawN, body) {

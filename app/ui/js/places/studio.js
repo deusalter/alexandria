@@ -18,8 +18,6 @@ import { voice } from '../aloud.js';
 import { drawn } from '../live.js';
 import { askServer } from '../stream.js';
 import { mount as openStudio } from '../../studio/index.js';
-import { mountHome } from '../../studio/home.js';
-import '../project-rules.js';
 import { bodyOf, nn, sections } from '../../studio/text.js';
 import { makeDesk } from '../../desk/index.js';
 import { READY } from '../../desk/near.js';
@@ -63,10 +61,7 @@ on('archive:changed', () => { if (left) put(left); syncLive(true); });
 // Its words changed elsewhere: what you have not touched follows, and what you are writing meets it when it is saved.
 on('elsewhere', ({ changes, own }) => {
   const id = now?.studio.id;
-  if (id && (!changes || changes.some(c => c.kind === 'manuscript' && c.id === id))) {
-    now.studio.draft?.follow(own);
-    if (now.studio.home && !own) now.studio.follow?.();
-  }
+  if (id && (!changes || changes.some(c => c.kind === 'manuscript' && c.id === id))) now.studio.draft?.follow(own);
   if (id && (!changes || changes.some(c => c.kind === 'asked' && c.id === id))) deskNow?.asked.load();
 });
 
@@ -93,7 +88,6 @@ const context = shell => ({
   opens: (P, what) => { if (state.route.surface === 'studio') drawOpeningAt(P, what); },
   near: READY,
   agents: { ids: AGENTS, nameOf: agentName, hear: askServer },
-  agentGloss,
   desk: room => (deskNow = makeDesk({ ...room, A, api, go, store, arrived: () => refresh(), toast, hear: askServer, gloss: agentGloss, agentName, agents: AGENTS, agentsHere, slot, coming, scale: () => scale * textZoom() })),
   ask: () => openAsk(),
   everywhere: words => searchFor(true, false, words),
@@ -111,34 +105,25 @@ const context = shell => ({
   kept(m) { wrote = true; if (now) here(); const x = A.manuscripts.find(y => y.id === m.id); if (x) Object.assign(x, { title: m.title, words: m.words, targetWords: m.targetWords }); syncLive(true); },
 });
 
-let writing = false; // you went to another place from the page you were writing: the Studio is where you left it
-function isHomeRoute(route, manuscripts) {
-  const arg = String(route.arg || '');
-  if (arg === 'new') return false;
-  if (arg.endsWith('/home')) return true;
-  return !arg && !writing && Array.isArray(manuscripts) && manuscripts.length > 0;
-}
-
 export function mount(main, route, shell) {
   let settling = null; // until the writing, or the title of a new piece, has the caret
-  const wantHome = isHomeRoute(route, A.manuscripts);
   if (now) { clearTimeout(now.leaving); main.append(now.host); }
   const at = route.query.get('at');
-  if (!wantHome && now && now.studio.view && !at && (now.arg === route.arg || (!route.arg && now.studio.id))) now.studio.again();
-  else if (!wantHome && now && now.studio.view && now.studio.show(route)) now.arg = route.arg;
+  if (now && now.studio.view && !at && (now.arg === route.arg || (!route.arg && now.studio.id))) now.studio.again();
+  else if (now && now.studio.view && now.studio.show(route)) now.arg = route.arg;
   else {
     if (now) close();
     const it = now = { host: h('div', { class: 'reader-place' }), arg: route.arg, studio: null, page: null, leaving: 0 };
     main.append(it.host);
     const from = shell.from || document.activeElement;
-    it.studio = wantHome ? mountHome(it.host, route, context(shell)) : openStudio(it.host, route, context(shell));
+    it.studio = openStudio(it.host, route, context(shell));
     // It takes the keyboard when it is ready, unless you have gone to something else meanwhile, in the bar or at its own foot: what you press is meant for that.
     const gone = (e) => e && e !== from && !e.contains(it.host);
     settling = it.studio.ready.then(() => { if (now === it && !searching() && !askOpen() && !gone(document.activeElement)) it.studio.focus(); });
   }
   const it = now;
   // Come to give it a name: the contents open with the caret in its title, once the writing has settled.
-  if (!wantHome && route.query.has('name')) settling = Promise.resolve(settling).then(() => it.studio.ready).then(() => { if (now !== it || !it.studio.view) return; shell.replace('#studio/' + it.studio.id); it.studio.name(); });
+  if (route.query.has('name')) settling = Promise.resolve(settling).then(() => it.studio.ready).then(() => { if (now !== it || !it.studio.view) return; shell.replace('#studio/' + it.studio.id); it.studio.name(); });
   return {
     settling,
     get page() { return it.page; },
@@ -146,16 +131,15 @@ export function mount(main, route, shell) {
     // An answer that came from elsewhere stands beside its words, and a mark in the book beside the manuscript.
     follow() {
       if (it.studio.beginning) { it.studio.follow(A.manuscripts); return; }
-      if (it.studio.home) { it.studio.follow(); return; }
       it.studio.book?.reader?.follow?.();
       const said = it.studio.sides && JSON.stringify(remarks(it.studio.id).map(r => [r.id, r.n, r.quote, r.el.textContent]));
       if (said && said !== it.said) { it.said = said; it.studio.sides.remarks(); }
     },
     get arriving() { return it.studio.view ? null : it.studio.ready; },
-    focus: () => it.studio.view?.contentDOM || it.host.querySelector('.sh-chapter[tabindex="0"], .blank-text') || it.host.querySelector('input, a, button'),
+    focus: () => it.studio.view?.contentDOM || it.host.querySelector('.blank-text') || it.host.querySelector('input, a, button'),
     /** Another light, theme or arrangement, and the same manuscript: drawn again where it stands. Whether it could be. */
-    again() { const { surface, arg } = state.route; if (now !== it || surface !== 'studio' || !(it.studio.view || it.studio.beginning || it.studio.home) || (arg && arg !== it.arg)) return false; it.studio.again(); return true; },
-    destroy() { writing = state.route.surface !== 'studio' && !it.studio.home && !it.studio.beginning; it.studio.leave?.(); if (it.studio.draft && !it.studio.draft.settled()) here(); syncLive(); document.body.classList.remove('only-page'); it.leaving = setTimeout(() => { if (now === it) close(); }); },
+    again() { const { surface, arg } = state.route; if (now !== it || surface !== 'studio' || !(it.studio.view || it.studio.beginning) || (arg && arg !== it.arg)) return false; it.studio.again(); return true; },
+    destroy() { it.studio.leave?.(); if (it.studio.draft && !it.studio.draft.settled()) here(); syncLive(); document.body.classList.remove('only-page'); it.leaving = setTimeout(() => { if (now === it) close(); }); },
   };
 }
 function close() {

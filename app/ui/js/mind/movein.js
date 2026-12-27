@@ -58,109 +58,38 @@ export function backOut() {
 // ---------- where it is ----------
 const chooser = window.alexandriaDesktop?.chooseFolder; // the desktop app can show you your folders
 function where(page) {
-  const at = S;
   const box = h('input', {
     class: 'mv-where',
     value: S.path,
+    placeholder: 'C:\\Users\\you\\Documents\\Vault',
     'aria-label': 'Where your vault is',
     'data-unsent': '',
     spellcheck: 'false',
     autocomplete: 'off',
   });
-  const foundHost = h('div', { class: 'mv-found', hidden: true });
-  const acts = S.busy
-    ? h('span', { class: 'mv-wait', role: 'status' }, 'Reading your vault')
-    : h(
-        'div',
-        { class: 'mv-acts' },
-        chooser ? b('Choose', () => chooser(box.value).then(path => path && ((box.value = path), look(box)))) : null,
-        b('Look inside', null, 'main big', { type: 'submit' }),
-      );
-  const manualHost = h('div', { class: 'mv-manual' }, box, acts);
-  const otherBtn = h(
-    'button',
-    {
-      type: 'button',
-      class: 'mbt mv-other',
-      hidden: true,
-      onclick: () => {
-        at.manual = true;
-        manualHost.hidden = false;
-        otherBtn.hidden = true;
-        box.focus();
-      },
-    },
-    'Another folder',
-  );
-  const renderFound = vaults => {
-    if (!vaults.length || !foundHost.isConnected) return;
-    foundHost.hidden = false;
-    foundHost.replaceChildren(
-      ...vaults.map(v =>
-        h(
-          'button',
-          {
-            type: 'button',
-            class: 'mv-found-row',
-            disabled: !!S.busy,
-            onclick: () => {
-              box.value = v.path;
-              look(box);
-            },
-          },
-          h('span', { class: 'mv-found-name' }, v.name),
-          h('span', { class: 'mv-found-path' }, v.path),
-        ),
-      ),
-    );
-    const hideManual = !at.manual && !S.error && !S.busy;
-    manualHost.hidden = hideManual;
-    otherBtn.hidden = !hideManual;
-    if (hideManual && (!document.activeElement || document.activeElement === document.body || document.activeElement === box)) {
-      foundHost.querySelector('.mv-found-row')?.focus({ preventScroll: true });
-    }
-  };
   const form = h(
     'form',
     { class: 'mind-empty' },
     h('h1', null, 'Move in from Obsidian'),
-    foundHost,
-    otherBtn,
-    manualHost,
+    box,
     S.error ? h('p', { class: 'mv-error', role: 'alert' }, S.error) : null,
+    S.busy
+      ? h('span', { class: 'mv-wait', role: 'status' }, 'Reading your vault')
+      : h(
+          'div',
+          { class: 'mv-acts' },
+          chooser ? b('Choose', () => chooser(box.value).then(path => path && ((box.value = path), look(box)))) : null,
+          b('Look inside', null, 'main big', { type: 'submit' }),
+        ),
   );
   form.addEventListener('submit', e => {
     e.preventDefault();
-    if (manualHost.hidden && Array.isArray(at.found) && at.found.length === 1) {
-      box.value = at.found[0].path;
-    }
     look(box);
   });
-  form.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && e.target === box) {
-      e.stopPropagation();
-      backOut();
-    } else if (e.key === 'Enter' && manualHost.hidden && Array.isArray(at.found) && at.found.length === 1 && !e.target.closest('button')) {
-      e.preventDefault();
-      box.value = at.found[0].path;
-      look(box);
-    }
-  });
+  box.addEventListener('keydown', e => e.key === 'Escape' && (e.stopPropagation(), backOut()));
   page.append(form);
   box.disabled = !!S.busy;
-  if (Array.isArray(at.found)) renderFound(at.found);
-  else if (!at.busy) {
-    api('GET', '/api/import/found?only=obsidian')
-      .then(got => {
-        const vaults = Array.isArray(got?.obsidian) ? got.obsidian : [];
-        at.found = vaults;
-        if (S === at) renderFound(vaults);
-      })
-      .catch(() => {
-        at.found = [];
-      });
-  }
-  if (!manualHost.hidden) box.focus();
+  box.focus();
 }
 async function look(box) {
   const at = { path: box.value.trim().replace(/^"|"$/g, ''), busy: true };

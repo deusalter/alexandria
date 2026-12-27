@@ -5,18 +5,15 @@ import { openStudio, equal, ok } from './helpers/studio.mjs';
 
 const t = await openStudio(), a = await t.archive(), p = t.watch(await (await t.context()).newPage());
 await p.goto(`${a.base}/ui/index.html?fresh&nohint&theme=legenda&light=day#library`); await p.waitForSelector('.st-book');
-/** A shelf of made-up books, drawn by the theme; how each looks on the first draw. */
+/** A shelf of made-up books, drawn by the theme; how each looks, before its tiles are there and after. */
 const shelf = (works, chosen) => p.evaluate(async ([works, chosen]) => {
   const { currentTheme } = await import('/ui/js/themes.js'), el = document.createElement('div'); document.getElementById('try')?.remove(); el.id = 'try'; el.style.cssText = 'position:fixed;inset:100px 40px 100px;z-index:99;background:var(--leaf)'; document.body.append(el);
   const noop = () => {}, room = () => ({ row: 560, case: 560 });
   currentTheme().slots.shelf(el, { all: works, works, groups: [{ name: '', ids: works.map((w) => w.id) }], selected: chosen, matches: null, select: noop, open: noop, onMode: noop, room });
-  // Wait only for the shelf to mount. Its visible books must already have their ink.
-  const asked = performance.now();
-  while (!el.querySelector('.st-book') && performance.now() - asked < 8000) await new Promise(requestAnimationFrame);
-  if (el.querySelectorAll('.st-book').length !== works.length) throw Error('The books did not stand together');
+  const asked = performance.now(), drawn = () => el.querySelectorAll('.st-book').length === works.length && [...el.querySelectorAll('.st-book')].every((b) => /blob:/.test(getComputedStyle(b).backgroundImage)); while (!drawn() && performance.now() - asked < 8000) await new Promise((r) => setTimeout(r, 20));
   return Object.fromEntries([...el.querySelectorAll('.st-book')].map((b) => {
     const B = b.getBoundingClientRect(), part = (s) => { const x = b.querySelector(s)?.getBoundingClientRect(); return x ? { wide: Math.round(x.width / B.width * 100), high: Math.round(x.height / B.height * 100) } : null; };
-    return [b.id.slice(5), { hatch: part('.lg-hatch'), head: part('.lg-head'), wash: part('.lg-wash'), label: part('.st-spine > span'), far: part('.lg-far'), pen: getComputedStyle(b).backgroundImage.startsWith('url("data:image/png'), face: b.classList.contains('face') }];
+    return [b.id.slice(5), { hatch: part('.lg-hatch'), head: part('.lg-head'), wash: part('.lg-wash'), label: part('.st-spine > span'), far: part('.lg-far'), pen: getComputedStyle(b).backgroundImage.startsWith('url("blob:'), face: b.classList.contains('face') }];
   }));
 }, [works, chosen]);
 const book = (id, more) => ({ id, title: 'The ' + id, short: 'The ' + id, author: 'Somebody', kind: 'novel', progress: 0, status: 'unread', heightMm: 220, spineMm: 30, ...more }), near = (x, n) => Math.abs(x - n) <= 2;
@@ -29,8 +26,8 @@ await t.runner.check('pencil goes as far up a spine as you have read, also over 
 await t.runner.check('a book you do not have yet is drawn in pen alone', async () => { const got = await shelf([book('offered', { offered: true }), book('mine')], 'mine'); equal([got.offered.pen, got.offered.hatch, got.offered.head, !!got.mine.head], [true, null, null, true], 'offered, and yours'); });
 await t.runner.check('a skin that cannot be made keeps no other waiting, and is made with the next shelf', async () => {
   const [first, second, again] = await p.evaluate(async () => {
-    const { skin } = await import('/ui/themes/legenda/skins.js'), to = HTMLCanvasElement.prototype.toDataURL, ask = (kind) => new Promise((r) => { skin(kind, ['--lg-tomato', '--lg-yolk'], 'a third light', () => r('made')); setTimeout(() => r('none'), 1500); });
-    HTMLCanvasElement.prototype.toDataURL = function () { HTMLCanvasElement.prototype.toDataURL = to; return 'data:,'; }; const both = await Promise.all([ask('chart'), ask('mem')]); return [...both, await ask('chart')];
+    const { skin } = await import('/ui/themes/legenda/skins.js'), to = HTMLCanvasElement.prototype.toBlob, ask = (kind) => new Promise((r) => { skin(kind, ['--lg-tomato', '--lg-yolk'], 'a third light', () => r('made')); setTimeout(() => r('none'), 1500); });
+    HTMLCanvasElement.prototype.toBlob = function (give) { HTMLCanvasElement.prototype.toBlob = to; give(null); }; const both = await Promise.all([ask('chart'), ask('mem')]); return [...both, await ask('chart')];
   });
   equal([first, second, again], ['none', 'made', 'made'], 'the one that failed, the next, and the first again');
 });
