@@ -246,6 +246,10 @@ export function partitionFolderRegions(linkedNotes, opts = {}) {
         majors = materialized.slice(0, 1);
         smalls = materialized.slice(1);
       }
+      // A single small folder when room remains keeps its own real name; only multiple small folders fold into an unnamed quiet region.
+      if (smalls.length === 1 && majors.length < maxRegions) {
+        majors.push(smalls.pop());
+      }
     } else if (materialized.length > maxRegions) {
       majors = materialized.slice(0, maxRegions - 1);
       smalls = materialized.slice(maxRegions - 1);
