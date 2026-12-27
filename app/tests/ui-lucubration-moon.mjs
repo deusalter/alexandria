@@ -62,7 +62,8 @@ try {
   });
   await runner.check('in a small window the moons stand after the dates, and the large one has no room; on other pages there are none', async () => {
     const p = await open('night', 700); await p.waitForSelector('.luc-moon'); assert.equal(await p.locator('.luc-tonight').isVisible(), false);
-    assert.equal(await p.evaluate(() => [...document.querySelectorAll('.db-date')].every((d) => { const m = d.querySelector('.luc-moon').getBoundingClientRect(); return m.width > 10 && [...d.querySelectorAll('b, span')].every((w) => w.getBoundingClientRect().right <= m.left); })), true);
+    // The days are drawn once more when it has been seen that the many are gone: what counts is the page that stays.
+    await p.waitForFunction(() => { const all = [...document.querySelectorAll('.db-date')]; return all.length > 0 && all.length < 25 && all.every((d) => { const m = d.querySelector('.luc-moon')?.getBoundingClientRect(); return m?.width > 10 && [...d.querySelectorAll('b, span')].every((w) => w.getBoundingClientRect().right <= m.left); }); });
     for (const at of ['marks', 'trash']) { await p.evaluate((at) => { location.hash = '#human-memory/' + at; }, at); await p.getByText(/No marks yet|trash is empty/i).waitFor(); assert.equal(await p.locator('.luc-moon, .luc-tonight').count(), 0, at); } await p.context().close();
   });
   await runner.check('no page had an error', () => assert.deepEqual(errors, []));

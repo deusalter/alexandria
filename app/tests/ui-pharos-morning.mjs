@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
+import { authenticateContext, createRunner, launchBrowser, startRealServer, waitInPage } from './ui-harness.mjs';
 
 const runner = createRunner();
 let srv = null;
@@ -218,12 +218,12 @@ try {
       // Stopping/failing queued Books bring-in before any book succeeds must NOT mark pharos.done
       await page.locator('.ph-source-row', { hasText: 'Documents / Books' }).locator('.ph-bring').click();
       await page.waitForSelector('.page.library', { timeout: 10000 });
-      await page.waitForFunction(async () => {
+      await waitInPage(page, async () => {
         const data = await (await fetch('/api/import')).json();
         const active = (data.items || []).filter((x) => x.state === 'waiting' || x.state === 'reading');
         for (const it of active) await fetch(`/api/import/${it.id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"action":"cancel"}' });
         return active.length === 0;
-      }, null, { timeout: 8000 });
+      }, null, 'the books still wait to be brought in');
       if (await page.evaluate(() => window.AX?.store?.get('pharos.done', false))) throw new Error('Stopped/failed bring-in must not mark pharos.done');
 
       // Real native Zotero sqlite library -> unattached reference arrives in Scholar & marks done

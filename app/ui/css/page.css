@@ -150,23 +150,23 @@ html[data-theme] .book:not(.numbered) .blk.told:hover > .pn { opacity: 0; } .boo
 /* Pages that turn: the column becomes a row of pages and is moved one page (or two) at a time. */
 .book.turned { height: 100%; min-height: 0; overflow: hidden; }
 .book.turned .reading-body { height: 100%; align-content: start; }
-.book.turned .column { column-width: var(--measure); column-gap: var(--fold, 0px); column-fill: auto; overflow: hidden; width: var(--open-w); padding: 0; }
+.book:is(.turned, .leaf-turned) .column { column-width: var(--measure); column-gap: var(--fold, 0px); column-fill: auto; overflow: hidden; width: var(--open-w); padding: 0; }
 .book.turned .reading-body { grid-template-columns: var(--margin-w) var(--open-w) var(--margin-w); }
 .book.turned .margin.brim { height: var(--page-h); overflow: hidden auto; scrollbar-width: thin; }
-.book.turned .text-head { padding-top: calc(min(var(--line) * 3, var(--page-h) * .16) + var(--line) * var(--sink, 0)); --title-low: calc(var(--page-h) * .19); }   /* --sink: so many lines lower, or higher, that it ends level with the page facing it (flow.js) */
+.book:is(.turned, .leaf-turned) .text-head { padding-top: calc(min(var(--line) * 3, var(--page-h) * .16) + var(--line) * var(--sink, 0)); --title-low: calc(var(--page-h) * .19); }   /* --sink: so many lines lower, or higher, that it ends level with the page facing it (flow.js) */
 /* Nor does it stand alone on its page when closer together it need not (flow.js). */
-.book.turned.close .text-head { margin-bottom: var(--line); --title-low: calc(var(--page-h) * .15); }
-html[data-theme] .book.turned.close .book-title ~ :is(.chap, .text-title) { margin-top: calc(var(--line) * 1.7); } html[data-theme] .book.turned.close .book-title ~ .chap ~ .text-title { margin-top: 0; } html[data-theme] .book.turned.close p.drop { --initial: 3; }
+.book:is(.turned, .leaf-turned).close .text-head { margin-bottom: var(--line); --title-low: calc(var(--page-h) * .15); }
+html[data-theme] .book:is(.turned, .leaf-turned).close .book-title ~ :is(.chap, .text-title) { margin-top: calc(var(--line) * 1.7); } html[data-theme] .book:is(.turned, .leaf-turned).close .book-title ~ .chap ~ .text-title { margin-top: 0; } html[data-theme] .book:is(.turned, .leaf-turned).close p.drop { --initial: 3; }
 /* On a low page the name leaves room for the first words. */
-@media (max-height: 560px) { html[data-theme] .book.turned .text-head { --title-low: calc(34 * var(--u, 1px)); margin-bottom: var(--line); } html[data-theme] .book.turned p.drop { --initial: 3; } }
+@media (max-height: 560px) { html[data-theme] .book:is(.turned, .leaf-turned) .text-head { --title-low: calc(34 * var(--u, 1px)); margin-bottom: var(--line); } html[data-theme] .book:is(.turned, .leaf-turned) p.drop { --initial: 3; } }
 /* It reaches a little to the left, or it would cut off the numbers that stand there. */
 .book.turned .margin.right.brim { position: relative; left: calc(-22px * var(--ax-scale, 1)); margin-right: calc(-22px * var(--ax-scale, 1)); } .book.turned .margin.right.brim > * { left: 22px; }
-.book.turned .first.quoted, .book.turned .break + .quoted { text-indent: 0; } .book.turned .stanza .line.quoted { text-indent: -2.4em; } .book.turned.verse .stanza .line.quoted { text-indent: calc(-2.4em - min(var(--hang, .34em), var(--verse, 0px))); }   /* a hanging quotation mark would be cut at the edge */
-.book.turned .plate { --pic-h: calc(var(--page-h) - var(--line) * 3); }
-.book.turned .blank { break-before: column; height: 1px; }
+.book:is(.turned, .leaf-turned) .first.quoted, .book:is(.turned, .leaf-turned) .break + .quoted { text-indent: 0; } .book:is(.turned, .leaf-turned) .stanza .line.quoted { text-indent: -2.4em; } .book:is(.turned, .leaf-turned).verse .stanza .line.quoted { text-indent: calc(-2.4em - min(var(--hang, .34em), var(--verse, 0px))); }   /* a hanging quotation mark would be cut at the edge */
+.book:is(.turned, .leaf-turned) .plate { --pic-h: calc(var(--page-h) - var(--line) * 3); }
+.book:is(.turned, .leaf-turned) .blank { break-before: column; height: 1px; }
 
 /* Open book: edge-to-edge full-window book (or centered on ultrawide > 2.2:1), overlaid bars, spine fold, stacks, and outer-foot folios. */
-.reading-host.turning { --leaf-paper: var(--leaf); }
+.reading-host.turning { --leaf-paper: var(--leaf); overflow: clip; }
 html[data-light=day] .reading-host.turning { --leaf-paper: color-mix(in srgb, var(--leaf) 76%, #fff); }
 html[data-theme].book-pages #main { top: 0; left: 0; right: 0; bottom: 0; }
 html.book-pages .pe-wheel-wrap { top: 0; }
@@ -183,9 +183,13 @@ body.book-away .reading-host.turning.full-book > :is(.read-foot, .read-thread) {
 html[data-theme] .book.turned { padding: 0; margin: 0; background: transparent; }
 .book.turned .reading-body { z-index: 2; }
 html[data-theme] .book.turned .reading-body::after { display: none; }
-html[data-theme] .book.turned .column { background: transparent !important; box-shadow: none !important; border: 0 !important; }
-html[data-light=day] .book.turned .plate { background: var(--leaf-paper); }
-html .book.turned.full-book .reading-body { grid-template-columns: var(--open-w); column-gap: 0; }
+html[data-theme] .book:is(.turned, .leaf-turned) .column { background: transparent !important; box-shadow: none !important; border: 0 !important; }
+html[data-light=day] .book:is(.turned, .leaf-turned) .plate { background: var(--leaf-paper); }
+html .book.turned.full-book .reading-body { grid-template-columns: var(--open-w); column-gap: 0; z-index: auto; }
+.book.turned.full-book .column { position: relative; z-index: 4; }
+.reading-host.turning.full-book > .turner { top: 0; bottom: 0; z-index: 3; color: transparent; }
+.reading-host.turning.full-book > .turner:hover { opacity: 0; background: none; }
+.reading-host.turning.full-book > .turner.edge-off { pointer-events: none; cursor: default !important; }
 .book.turned.full-book:not(.narrow) .margin { position: absolute; top: var(--book-top, 0px); width: var(--overlay-m, 180px); z-index: 5; pointer-events: none; }
 .book.turned.full-book:not(.narrow) .margin.left { left: calc(var(--book-x, 0px) + 36 * var(--ax-scale, 1) * 1px); }
 .book.turned.full-book:not(.narrow) .margin.right { right: calc(var(--book-x, 0px) + 36 * var(--ax-scale, 1) * 1px); left: auto; margin-right: 0; }
@@ -225,6 +229,47 @@ html[data-light=night] .leaf-stack { background: repeating-linear-gradient(90deg
 .leaf-folio.right { right: var(--folio-x, 60px); }
 @media (max-width: 440px) { .foot-pages { display: none; } }   /* Type has the same choice */
 
+/* Turning leaf stage: GPU-composited bend, reverse page, and soft feathered shadows (reader/leaf.js). */
+.leaf-stage { position: absolute; z-index: 6; pointer-events: none; overflow: visible; opacity: 0; contain: layout style; height: auto; min-height: 0; padding: 0; --leaf-back: color-mix(in srgb, var(--leaf-paper) 95%, var(--ink)); }
+html[data-light=night] .leaf-stage { --leaf-back: color-mix(in srgb, var(--leaf-paper) 94%, #fff); }
+.leaf-stage.active { opacity: 1; }
+.leaf-layer { position: absolute; inset: 0; pointer-events: none; }
+.leaf-under { z-index: 1; background: var(--leaf-paper); overflow: hidden; will-change: clip-path; }
+.leaf-front { z-index: 2; background: transparent; overflow: hidden; will-change: clip-path; }
+.leaf-front.single-back { background: var(--leaf-paper); }
+.leaf-cast { z-index: 3; overflow: hidden; }
+.leaf-shadow-svg { position: absolute; z-index: 3; overflow: visible; pointer-events: none; filter: blur(3.5px); will-change: opacity; }
+.leaf-shadow-poly { fill: #000; }
+.leaf-back { z-index: 4; overflow: visible; will-change: clip-path; }
+.leaf-back-leaf { position: absolute; top: 0; left: 0; background: var(--leaf-back); overflow: hidden; transform-origin: 0 0; will-change: transform; }
+.leaf-stage .leaf-col { position: absolute; margin: 0; }
+.leaf-stage .leaf-col .pn { opacity: 0 !important; }
+.leaf-back-leaf .leaf-col { opacity: .74; }
+html[data-light=night] .leaf-back-leaf .leaf-col { opacity: .78; }
+.leaf-back-leaf .leaf-col.leaf-bleed-through { opacity: .13; transform: scaleX(-1); }
+html[data-light=night] .leaf-back-leaf .leaf-col.leaf-bleed-through { opacity: .07; }
+.leaf-stage.spread .leaf-under-fold { position: absolute; top: 0; bottom: 0; left: calc(50% - var(--fold-w, 70px) / 2); width: var(--fold-w, 70px);
+  background: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, .014) 18%, rgba(0, 0, 0, .05) 39%, rgba(0, 0, 0, .12) 48.5%, rgba(0, 0, 0, .19) 50%, rgba(255, 255, 255, .24) 51.6%, rgba(0, 0, 0, .075) 56%, rgba(0, 0, 0, .024) 76%, transparent 100%); }
+html[data-light=night] .leaf-stage.spread .leaf-under-fold {
+  background: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, .10) 16%, rgba(0, 0, 0, .28) 38%, rgba(0, 0, 0, .54) 48.5%, rgba(0, 0, 0, .72) 50%, rgba(255, 244, 226, .055) 52%, rgba(0, 0, 0, .34) 57%, rgba(0, 0, 0, .12) 78%, transparent 100%); }
+.leaf-stage.single .leaf-under-fold { display: none; }
+.leaf-shade { position: absolute; top: 0; left: 0; transform-origin: 0 50%; pointer-events: none; will-change: transform, opacity; }
+.leaf-under-shadow { background: linear-gradient(90deg, rgba(0, 0, 0, .42) 0%, rgba(0, 0, 0, .24) 18%, rgba(0, 0, 0, .08) 46%, rgba(0, 0, 0, .016) 76%, transparent 100%); }
+html[data-light=night] .leaf-under-shadow { background: linear-gradient(90deg, rgba(0, 0, 0, .84) 0%, rgba(0, 0, 0, .54) 20%, rgba(0, 0, 0, .18) 50%, rgba(0, 0, 0, .035) 78%, transparent 100%); }
+.leaf-front-shadow { background: linear-gradient(90deg, rgba(0, 0, 0, .12) 0%, rgba(0, 0, 0, .035) 48%, rgba(0, 0, 0, .008) 78%, transparent 100%); }
+html[data-light=night] .leaf-front-shadow { background: linear-gradient(90deg, rgba(0, 0, 0, .36) 0%, rgba(0, 0, 0, .10) 48%, rgba(0, 0, 0, .02) 78%, transparent 100%); }
+.leaf-back-curl { background: linear-gradient(90deg, rgba(0, 0, 0, .34) 0%, rgba(0, 0, 0, .12) 5%, rgba(255, 252, 244, .36) 17%, rgba(255, 252, 244, .16) 30%, rgba(0, 0, 0, .03) 50%, rgba(0, 0, 0, .055) 70%, rgba(0, 0, 0, .012) 86%, transparent 100%); }
+html[data-light=night] .leaf-back-curl { background: linear-gradient(90deg, rgba(0, 0, 0, .64) 0%, rgba(0, 0, 0, .24) 6%, rgba(255, 244, 226, .11) 18%, rgba(255, 244, 226, .04) 32%, rgba(0, 0, 0, .06) 54%, rgba(0, 0, 0, .12) 74%, rgba(0, 0, 0, .025) 88%, transparent 100%); }
+.leaf-spine-boost { position: absolute; top: 0; bottom: 0; left: calc(50% - var(--fold-w, 70px) / 2); width: var(--fold-w, 70px); opacity: 0;
+  background: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, .10) 32%, rgba(0, 0, 0, .22) 50%, rgba(0, 0, 0, .09) 68%, transparent 100%); }
+html[data-light=night] .leaf-spine-boost { background: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, .28) 32%, rgba(0, 0, 0, .54) 50%, rgba(0, 0, 0, .24) 68%, transparent 100%); }
+.leaf-edge-svg { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 5; overflow: visible; pointer-events: none; }
+.leaf-aa-poly { fill: none; stroke: var(--leaf-back); stroke-width: 2.2px; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.leaf-edge-poly { fill: none; stroke: color-mix(in srgb, var(--ink) 16%, transparent); stroke-width: 1px; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+html[data-light=night] .leaf-edge-poly { stroke: color-mix(in srgb, var(--ink) 20%, transparent); }
+.leaf-crease-line { fill: none; stroke: color-mix(in srgb, var(--leaf-back) 68%, #000); stroke-width: 2.6px; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+html[data-light=night] .leaf-crease-line { stroke: color-mix(in srgb, var(--leaf-back) 38%, #000); }
+
 /* The next chapter follows on. Its opening is as tall as when it stands alone, or it would move when the one above arrives. */
 .book.scrolled { padding-bottom: calc(var(--line) * 2); }
 
@@ -241,7 +286,8 @@ html[data-light=night] .leaf-stack { background: repeating-linear-gradient(90deg
 @property --fade-end { syntax: '<length>'; inherits: false; initial-value: 0px; }
 .reading-host.telling > .page-run { --fade-end: calc(26 * var(--u, 1px)); }   /* the words over the line stand on their own paper: the page ends above them */
 .reading-host > .page-run.cut, .desk-host > .page.writing-page.cut, body.quiet .reading-host > .page-run { --fade-top: var(--page-fade, 30px); }   /* SOFT in ui/studio/index.js keeps the line you write clear of it */
-body .reading-host.turning > .page-run { overflow: hidden; height: 100%; -webkit-mask-image: none; mask-image: none; }
+body .reading-host.turning > .page-run { overflow: hidden; height: 100%; -webkit-mask-image: none; mask-image: none; touch-action: none; }
+.book.turned .margin.brim { touch-action: pan-y; }
 .read-foot { position: absolute; inset: auto 0 0 0; z-index: 20; height: calc(48 * var(--u, 1px)); display: grid; grid-template-columns: 1fr minmax(0, auto) 1fr; column-gap: var(--s-3); align-items: center; padding: 0 var(--edge, 52px); color: var(--ground-soft); pointer-events: none; }
 .read-foot > * { pointer-events: auto; } .read-foot .acts { display: flex; gap: var(--s-1); margin-inline-start: calc(-1 * var(--s-2)); transition: opacity var(--m-2, 240ms) var(--ease); } .read-foot .acts.far { justify-content: flex-end; margin: 0 calc(-1 * var(--s-2)) 0 0; }
 .read-foot button { font-family: var(--f-label); font-size: var(--t-2); line-height: var(--l-2); min-height: var(--control-h, 36px); padding: 0 var(--s-2); color: var(--ground-ink); white-space: nowrap; }
@@ -396,9 +442,28 @@ html[data-theme] .scan .text-title { font-size: calc(var(--t-5) * .84); line-hei
 
 /* The setting of the type, on one line. */
 .type-line { position: absolute; z-index: 23; left: 50%; transform: translateX(-50%); bottom: calc(48 * var(--u, 1px)); display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: var(--s-1) var(--s-5); max-width: calc(100% - 2 * var(--s-3)); max-height: calc(100% - 48 * var(--u, 1px)); box-sizing: border-box; overflow: hidden auto; scrollbar-width: thin; width: max-content; padding: var(--s-2) var(--s-4); background: var(--leaf); color: var(--ink); border: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); font-family: var(--f-label); font-size: var(--t-2); }
-.type-line button { min-height: var(--control-h, 36px); min-width: calc(30 * var(--u, 1px)); padding: 0 var(--s-2); font: inherit; font-size-adjust: inherit; } .type-line button:hover:not(:disabled) { background: var(--wash-1); } .type-line button:disabled { color: var(--ink-soft); opacity: .5; cursor: default; }
+.type-line button:where(:not(.faces *)) { min-height: var(--control-h, 36px); min-width: calc(30 * var(--u, 1px)); padding: 0 var(--s-2); font: inherit; font-size-adjust: inherit; } .type-line button:hover:not(:disabled) { background: var(--wash-1); } .type-line button:disabled { color: var(--ink-soft); opacity: .5; cursor: default; }
 .dial { display: flex; align-items: center; white-space: nowrap; } .dial-n { margin-inline-end: var(--s-1); color: var(--ink-soft); } .dial-v { min-width: 2.2em; text-align: center; font-variant-numeric: lining-nums tabular-nums; }
-.picks { display: flex; } .type-line [aria-checked=true], .type-line [aria-pressed=true] { background: var(--wash-2); box-shadow: inset 0 -2px 0 var(--accent); }
+.picks { display: flex; } .type-line [aria-checked=true], .type-line [aria-pressed=true]:where(:not(.faces *)) { background: var(--wash-2); box-shadow: inset 0 -2px 0 var(--accent); }
+/* Reading type. The open book keeps its measure while you adjust it. */
+.reading-host > .type-sheet:not([hidden]) {
+  display: flex; flex-flow: column nowrap; align-items: stretch; justify-content: center;
+  inset: 0 0 calc(48 * var(--u)) auto; transform: none; width: max(41%, 450px);
+  max-width: 100%; border: 0; border-left: 1px solid var(--rule); background: var(--leaf) var(--paper, none);
+  padding: var(--s-3) 3.3%; gap: var(--s-3); overflow: auto; justify-content: safe center;
+}
+.reading-host.full-book > .type-sheet:not([hidden]) { top: var(--bar-h); }
+.type-sheet .faces { min-height: calc(200 * var(--u)); }
+.type-dials, .type-choices { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.type-dials .dial { display: grid; grid-template-columns: auto auto auto; justify-items: center; }
+.type-dials .dial-n { grid-column: 1/-1; margin-inline: 0; }
+.type-dials .dial-v { font: var(--t-4)/1 var(--f-text); }
+.type-choices { padding-top: var(--s-2); border-top: 1px solid var(--rule); color: var(--ink-soft); gap: var(--s-1); }
+.type-choices button { padding-inline: var(--s-1); }
+.type-choices button:is([aria-checked=true],[aria-pressed=true]) { background: none; box-shadow: none; color: var(--accent-ink); text-decoration: underline; text-underline-offset: .24em; }
+@media (min-width: 62em) {
+  .reading-host:not(.turning,.beside):has(> .type-sheet:not([hidden])) > .page-run { width: min(59%, 100% - 450px); }
+}
 @media print { .original, .leaf-no, .read-foot, .read-thread, .page-panel, .type-line, .selbar, .ocr-notice, .ocr-crop { display: none; } }
 
 /* After the last words: what to read next, bound as the theme binds it (js/places/book-end.js). */

@@ -73,7 +73,7 @@ export function mount(host, route, ctx) {
   const file = ctx.original?.(book.work) || null;
   let scan = !!file?.scan;
   buttons.pages.classList.add('foot-pages');
-  buttons.full?.classList.add('foot-pages');
+  buttons.full?.classList.add('foot-pages', 'foot-full');
   const actsFar = h('div', { class: 'acts far' }, buttons.mark, buttons.pages, buttons.full, buttons.type);
   const ensureOriginalButton = () => {
     if (!file || scan || buttons.original) return;
@@ -126,6 +126,7 @@ export function mount(host, route, ctx) {
     onChapter(P) { P.flow = flow; setTimeout(() => { if (!dead) original?.leaves(P.col); }); setTimeout(notes.left); returns.then((r) => r?.opened(P)); quoting.then((q) => q?.opened(P)); for (const b of file ? P.chapter.blocks : []) for (const x of [b, ...(b.pageBreaks || [])]) if (x.page && x.pageLabel) leaves.set(x.page, x.pageLabel); ctx.opened?.(P); if (visit.on) late = true; else opened(P.id); if (trail.length && trail.at(-1).to !== P.id) { if (visit.on) trail.at(-1).to = P.id; else trail = []; } paint(); },
     // Reading on puts the app's bar out of the way; turning back brings it. Being put somewhere is neither.
     onPlace(p, went) { if (p.read && at && p.book !== at.book && !flow.type.turned) ctx.quiet?.(p.block != null && p.book > at.book); at = p; passage.moved(went); tellPlace(); }, onTrouble: (e, again) => trouble(e, again),
+    onTurn() { if (flow.type.turned) away(true); },
     onSet(gone) { panel.resize(); passage.set(gone); },   // a face that came late moves the margin the panel stands on
   });
   const notes = makeNotes({ host: root, scroller, flow: () => flow, ctx, byKey: () => passage.on, say, hush, lookUp: ctx.api && ((sel) => lookUp(sel)) }), returns = import('./returns.js').then((m) => dead ? null : m.makeReturns({ ctx, flow: () => flow, book, say }), () => null), quoting = import('./quoting.js').then((m) => dead || !ctx.api ? null : m.makeQuoting({ ctx, flow: () => flow }), () => null);   // they come a while after the chapter does
@@ -285,6 +286,7 @@ export function mount(host, route, ctx) {
   }
   let panelWoke = false, switchingPanel = false;
   function withBars(fn) {
+    flow.arrive?.();
     if (!panel.open && !look?.open && !line.open) panelWoke = document.body.classList.contains('book-away');
     switchingPanel = true;
     try { fn(); } finally { switchingPanel = false; }
@@ -306,18 +308,33 @@ export function mount(host, route, ctx) {
   const refocus = (from) => { if (from?.isConnected && root.contains(from)) from.focus({ preventScroll: true }); else home(); };
   function togglePanel(what, by) { if (panel.open) return panel.close(); withBars(() => { look?.close(); line.close(); notes.hide(); panel.from = null; panel.show(what, by); press(buttons[what], true); }); }
   const syncPages = () => { if (!buttons.pages) return; buttons.pages.hidden = scan; buttons.pages.setAttribute('aria-pressed', String(!!flow.type.turned)); if (!flow.type.turned) { document.body.classList.remove('book-away'); ctx.quiet?.(false); } };
-  function togglePages() { if (scan) return; type = fit({ ...type, turned: !flow.type.turned }); store.set('type', type); flow.setType(tuned()); syncPages(); if (line.open) line.draw(); panel.resize(); look?.resize(); tellPlace(); ctx.announce?.(flow.type.turned ? 'Pages.' : 'Scrolling.'); if (flow.type.turned) wake(); }
+  function togglePages() { if (scan) return; type = fit({ ...type, turned: !flow.type.turned }); store.set('type', type); flow.setType(tuned()); syncPages(); if (line.open) line.draw(); panel.resize(); look?.resize(); tellPlace(); ctx.announce?.(flow.type.turned ? 'Pages.' : 'Scrolling.'); if (flow.type.turned) settleAway(1100); }
   // Whole screen: single serialized owner in js/fullscreen.js across all screens (desktop fullscreen or browser Fullscreen API).
-  const syncFull = (on) => { buttons.full?.setAttribute('aria-pressed', String(Boolean(on))); };
+  const syncFull = (on) => {
+    if (!buttons.full) return;
+    const active = Boolean(on);
+    buttons.full.setAttribute('aria-pressed', String(active));
+    buttons.full.textContent = active ? 'Leave full' : 'Full';
+    buttons.full.title = active ? 'Leave whole screen (Esc)' : 'Whole screen (Shift+F / F11)';
+  };
   const leaveFullReader = ctx.quote ? null : fullscreen.enterReader(syncFull);
-  const toggleFull = () => { if (ctx.quote) return; const next = fullscreen.toggle(); ctx.announce?.(next ? 'Whole screen.' : 'Window.'); };
+  const toggleFull = () => {
+    if (ctx.quote) return;
+    const next = fullscreen.toggle();
+    ctx.announce?.(next ? 'Whole screen.' : 'Window.');
+    if (flow.type.turned) settleAway(900);
+  };
   const setFull = (want) => { if (!ctx.quote) fullscreen.set(want); };
   const armFullGesture = () => { if (!dead && !ctx.quote) fullscreen.arm(); };
 
   function faceOptions() {
     const anchor = flow.place(), blocks = [...(flow.active?.blocks.values() || [])].map(x => x.el);
     const start = Math.max(0, blocks.findIndex(el => el.dataset.block === anchor?.block));
-    let words = (blocks[start]?._text || '').slice(anchor?.at || 0);
+    const text = blocks[start]?._text || '', at = anchor?.at || 0;
+    // A caret beside a drawn initial may also have passed an opening quote
+    // or the space after a one-letter word. Only rewind the sample.
+    const initial = /^[\s\p{P}]*[\p{L}\p{N}]\p{M}*\s*/u.exec(text)?.[0].length || 1;
+    let words = text.slice(at <= initial ? 0 : at);
     for (let i = start + 1; i < blocks.length && words.length < 220; i++) words += ' ' + (blocks[i]._text || '');
     return { store, book: book.work.id, voice: 'reading', words, size: flow.geo.read,
       preview(id, cut) { specimen = id ?? ''; setFace(id, cut); flow.setType(tuned(), anchor); },
@@ -326,7 +343,7 @@ export function mount(host, route, ctx) {
   }
   const line = makeTypeLine({
     host: root,
-    face: faceOptions,
+    face: faceOptions, sheet: true, sampleSize: () => flow.geo.read,
     more: () => [...(aloud?.choice() || []), ...(pace ? [pace.choice()] : [])],
     get: () => ({ ...(!type.ownChars && flow.geo?.fullBook && flow.geo.shownChars ? { ...type, chars: flow.geo.shownChars } : type), edge: edge() }),
     set: (t, patch) => {
@@ -393,7 +410,7 @@ export function mount(host, route, ctx) {
   });
 
   // ---- what stays while you read ----
-  let resting = 0;
+  let resting = 0, ignoreBarRest = false, restOrigin = null, settleUntil = 0;
   const away = (yes) => {
     root.classList.toggle('away', yes);
     if (!ctx.quote && flow.type.turned) {
@@ -402,13 +419,39 @@ export function mount(host, route, ctx) {
       ctx.quiet?.(hide);
     }
   };
-  function wake() { away(false); clearTimeout(resting); resting = setTimeout(() => { if (!dead && !panel.open && !look?.open && !line.open && !foot.matches(':hover') && !foot.querySelector(':focus-visible') && !document.getElementById('head')?.matches(':hover') && !document.getElementById('head')?.querySelector(':focus-visible')) away(true); }, flow.type.turned ? REST_BOOK : REST); }
+  // After pressing Full or Pages, let both bars leave within ~1s even if the mouse still rests where the button was.
+  function settleAway(ms = 900) {
+    if (ctx.quote || !flow.type.turned) return;
+    if (document.activeElement === buttons.full || document.activeElement === buttons.pages) document.activeElement.blur();
+    ignoreBarRest = true;
+    restOrigin = { x: px, y: py };
+    settleUntil = performance.now() + 350;
+    clearTimeout(resting);
+    resting = setTimeout(() => {
+      if (!dead && flow.type.turned && !panel.open && !look?.open && !line.open) away(true);
+    }, ms);
+  }
+  function wake() {
+    ignoreBarRest = false;
+    away(false);
+    clearTimeout(resting);
+    resting = setTimeout(() => {
+      if (!dead && !panel.open && !look?.open && !line.open && !foot.matches(':hover') && !foot.querySelector(':focus-visible') && !document.getElementById('head')?.matches(':hover') && !document.getElementById('head')?.querySelector(':focus-visible')) away(true);
+    }, flow.type.turned ? REST_BOOK : REST);
+  }
   let px = 0, py = 0;
   const onMove = (e) => {
     if (Math.abs(e.clientX - px) + Math.abs(e.clientY - py) <= 3) return;
     px = e.clientX; py = e.clientY;
     if (flow.type.turned && !ctx.quote) {
-      const edge = e.clientY <= 68 || e.clientY >= innerHeight - 68;
+      const edge = e.clientY <= 18 || e.clientY >= innerHeight - 12;
+      if (ignoreBarRest) {
+        // Ignore synthetic resize moves or tiny jitter on the clicked button until the pointer moves cleanly away or to the very top/bottom edge.
+        if (performance.now() < settleUntil) return;
+        if (restOrigin && Math.hypot(e.clientX - restOrigin.x, e.clientY - restOrigin.y) < 12) return;
+        if (e.clientY < innerHeight - 52) ignoreBarRest = false;
+        if (!edge) return;
+      }
       if (edge || !document.body.classList.contains('book-away')) wake();
     } else wake();
   };
@@ -493,8 +536,13 @@ export function mount(host, route, ctx) {
   }
   let rolled = 0, rolledAt = 0;
   const roll = (e) => {
-    if (!flow.type.turned || e.ctrlKey || e.target.closest?.('.brim')) return; e.preventDefault(); const t = performance.now(); if (t - rolledAt > 400) rolled = 0;
-    rolled += Math.abs(e.deltaY) > Math.abs(e.deltaX) ? e.deltaY : e.deltaX; if (Math.abs(rolled) >= 60 && t - rolledAt > 260) { flow.turn(rolled > 0 ? 1 : -1); rolled = 0; rolledAt = t; away(true); } else if (!rolledAt) rolledAt = t - 300;
+    if (!flow.type.turned || e.ctrlKey || e.target.closest?.('.brim')) return;
+    const horiz = Math.abs(e.deltaX) > Math.abs(e.deltaY);
+    const tbl = horiz && e.target.closest?.('.table');
+    if (tbl && tbl.scrollWidth > tbl.clientWidth + 1) return;
+    e.preventDefault(); const t = performance.now(); if (t - rolledAt > 400) rolled = 0;
+    rolled += horiz ? (flow.rtl ? -e.deltaX : e.deltaX) : e.deltaY;
+    if (Math.abs(rolled) >= 60 && t - rolledAt > 260) { flow.turn(rolled > 0 ? 1 : -1); rolled = 0; rolledAt = t; away(true); } else if (!rolledAt) rolledAt = t - 300;
   };
   scroller.addEventListener('wheel', roll, { passive: false });
   // The hand often rests on a bar while you read: the page goes on all the same.
