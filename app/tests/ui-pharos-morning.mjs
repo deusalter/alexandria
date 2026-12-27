@@ -134,7 +134,7 @@ try {
     const zdb = new DatabaseSync(path.join(zoteroDir, 'zotero.sqlite'));
     zdb.exec("CREATE TABLE itemTypes(itemTypeID INTEGER PRIMARY KEY,typeName TEXT);CREATE TABLE items(itemID INTEGER PRIMARY KEY,itemTypeID INTEGER,key TEXT);CREATE TABLE fields(fieldID INTEGER PRIMARY KEY,fieldName TEXT);CREATE TABLE itemDataValues(valueID INTEGER PRIMARY KEY,value TEXT);CREATE TABLE itemData(itemID INTEGER,fieldID INTEGER,valueID INTEGER);CREATE TABLE creatorTypes(creatorTypeID INTEGER PRIMARY KEY,creatorType TEXT);CREATE TABLE creators(creatorID INTEGER PRIMARY KEY,firstName TEXT,lastName TEXT,fieldMode INTEGER);CREATE TABLE itemCreators(itemID INTEGER,creatorID INTEGER,creatorTypeID INTEGER,orderIndex INTEGER);INSERT INTO itemTypes VALUES(1,'book');INSERT INTO items VALUES(1,1,'PHAROS01');INSERT INTO fields VALUES(1,'title'),(2,'date');INSERT INTO itemDataValues VALUES(1,'The Alexandrian Pharos'),(2,'2024');INSERT INTO itemData VALUES(1,1,1),(1,2,2);INSERT INTO creatorTypes VALUES(1,'author');INSERT INTO creators VALUES(1,'Eratosthenes','of Cyrene',0);INSERT INTO itemCreators VALUES(1,1,1,0);");
     zdb.close();
-    const env = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome, ALEXANDRIA_OBSIDIAN_CONFIG: obsCfg, ALEXANDRIA_ZOTERO_PROFILE_DIR: path.join(fakeHome, 'no-zot'), ALEXANDRIA_CALIBRE_CONFIG: path.join(fakeHome, 'no-cal.json') };
+    const env = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome, ALEXANDRIA_FIND_HOME: fakeHome, ALEXANDRIA_OBSIDIAN_CONFIG: obsCfg, ALEXANDRIA_ZOTERO_PROFILE_DIR: path.join(fakeHome, 'no-zot'), ALEXANDRIA_CALIBRE_CONFIG: path.join(fakeHome, 'no-cal.json') };
     const foundSrv = await startRealServer({ env });
     try {
       const postBring = (body) => fetch(`${foundSrv.baseUrl}/api/import/found/bring`, { method: 'POST', headers: { ...foundSrv.headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -177,9 +177,14 @@ try {
 
       // Real native Zotero sqlite library -> unattached reference arrives in Scholar & marks done
       await page.goto(`${foundSrv.baseUrl}/ui/index.html?nohint&theme=mordant&light=day#pharos?station=5`);
-      await page.waitForSelector('.ph-source-row');
-      await page.locator('.ph-source-row', { hasText: 'Zotero' }).locator('.ph-bring').click();
-      await page.waitForFunction(() => location.hash.startsWith('#sources'), { timeout: 10000 });
+      const zotBtn = page.locator('.ph-source-row', { hasText: 'Zotero' }).locator('.ph-bring');
+      await zotBtn.waitFor({ state: 'visible', timeout: 10000 });
+      const [zotResp] = await Promise.all([
+        page.waitForResponse((r) => r.url().includes('/api/import/found/bring') && r.request().method() === 'POST', { timeout: 10000 }),
+        zotBtn.click(),
+      ]);
+      if (!zotResp.ok()) throw new Error(`Zotero bring-in HTTP ${zotResp.status()}: ${await zotResp.text()}`);
+      await page.waitForFunction(() => location.hash.startsWith('#sources'), null, { timeout: 10000 });
       const sourcesJson = await (await fetch(`${foundSrv.baseUrl}/api/scholar/sources`, { headers: foundSrv.headers })).json();
       if (!(sourcesJson.sources || []).some((s) => s.title === 'The Alexandrian Pharos')) throw new Error('Zotero sqlite reference missing: ' + JSON.stringify(sourcesJson));
       if (!(await page.evaluate(() => window.AX?.store?.get('pharos.done', false)))) throw new Error('Zotero reference import should mark pharos.done');
