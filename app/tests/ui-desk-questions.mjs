@@ -200,13 +200,14 @@ try {
       await (await read).finished();
       // The next write finds the project gone. Observe the recovery without removing anything.
       await m.route('**' + url + '/notes', r => r.request().method() === 'POST'
-        ? r.fulfill({ status: 404, json: { error: 'Gone' } }) : r.continue());
+        ? r.fulfill({ status: 404, json: { error: 'Gone' } }) : r.continue(), { times: 1 });
       await m.route('**' + base, r => r.request().method() === 'POST' ? r.fulfill({ status: 201, json: { project } }) : r.continue());
       const restored = m.waitForRequest(r => r.url().endsWith(base) && r.method() === 'POST');
       await m.fill('.new-question', 'When is high water?');
+      ok(await field.evaluate(el => el.isConnected), 'the same field while writing');
       await m.press('.new-question', 'Enter');
       equal((await restored).postDataJSON().description, 'Changed elsewhere', 'the new description');
-      ok(await field.evaluate(el => el.isConnected), 'the same field while writing');
+      await m.waitForSelector('.new-claim');
     } finally { await m.close(); }
   });
   await check('no errors on the page', () => equal(errors, [], 'errors'));

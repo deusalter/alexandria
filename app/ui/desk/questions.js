@@ -212,7 +212,10 @@ export async function makeQuestions(o) {
       // The list adds a note count to the project we just saved. Replacing
       // the scale for that alone can stop a swing before its first frame.
       const shown = (p, rest, rows) => JSON.stringify([p?.id, p?.manuscriptId, p?.title, rest, rows]);
-      if (shown(p, more, now) === shown(project, others, notes)) return;
+      if (shown(p, more, now) === shown(project, others, notes)) {
+        project = p; // A recovery after a 404 also needs the latest description.
+        return;
+      }
       if (other) { open = {}; gone = null; tell(); } project = p; others = more; notes = now; own(p);
       const at = document.activeElement, name = (x) => side.contains(x) + (x.dataset.id ?? x.className + x.textContent), was = root.contains(at) && at.matches('button, a') && name(at), at_ = [main, '[data-one], [data-id]', (x) => x.dataset.one || x.dataset.id], top = inSight(...at_); draw(); putBack(main, top, ...at_.slice(1));
       if (was) ([...root.querySelectorAll('button, a')].find((x) => name(x) === was) || side.querySelector('.on'))?.focus({ preventScroll: true });
