@@ -153,7 +153,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .nc-list hr { border: 0; border-top: 1px solid var(--rule); margin: var(--s-3) 0 var(--s-3) var(--s-3); }
 .nc-list a.on::before { content: ""; position: absolute; left: 0; top: var(--s-2); bottom: var(--s-2); width: 2px; background: var(--accent); }
 .nc-day, .nc-dir, .nc-note { font: var(--t-3)/1.35 var(--f-label); padding: var(--s-2) 0 var(--s-2) var(--s-3); }
-.nc-list .nc-note { font-family: var(--f-you); overflow-wrap: anywhere; text-wrap: pretty; content-visibility: auto; contain-intrinsic-height: calc(39 * var(--u)); }
+.nc-list .nc-note { font-family: var(--f-you); overflow-wrap: anywhere; text-wrap: pretty; content-visibility: auto; contain-intrinsic-height: auto calc(39 * var(--u)); }
 .nc-list .nc-note.file { font: var(--t-2)/1.5 var(--f-label); color: var(--ground-soft); }
 .nc-day { margin-bottom: var(--s-2); }
 .nc-recent { margin-top: var(--s-4); }
