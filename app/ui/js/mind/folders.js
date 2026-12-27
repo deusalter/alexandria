@@ -230,7 +230,8 @@ export function column(P) {
       );
   const here = (state.route.arg || '').split('/')[0],
     foot = (to, name) => h('a', { class: 'mbt', href: HOME + '/' + to, 'aria-current': here === to ? 'page' : null }, name);
-  P.col.append(top, list, h('div', { class: 'nc-foot' }, foot('templates', 'Templates'), foot('trash', 'Trash')));
+  const path = h('div', { class: 'nc-path' });
+  P.col.append(top, path, list, h('div', { class: 'nc-foot' }, foot('templates', 'Templates'), foot('trash', 'Trash')));
   if (moving) top.querySelector('button').focus({ preventScroll: true }); // you are putting it somewhere: here, or in a folder of the list under this
   let brought = '', shownFor = ''; // the page the list has brought you to, and the words it was last looked through for
   const entry = n =>
@@ -253,7 +254,10 @@ export function column(P) {
   async function draw() {
     const mine = ++turn;
     P.narrow?.(moving ? '' : P.find.value.trim());
-    if (P.find.value.trim() && !moving) return results(P.find.value.trim(), mine);
+    if (P.find.value.trim() && !moving) {
+      path.replaceChildren();
+      return results(P.find.value.trim(), mine);
+    }
     clearTimeout(telling);
     told = shownFor = '';
     let at;
@@ -276,6 +280,13 @@ export function column(P) {
     const up = P.folder ? P.folder.split('/') : [],
       day = state.route.arg || '';
     P.at = at;
+    const links = up.slice(0, -1).map((n, i) => h('a', { href: toFolder(up.slice(0, i + 1).join('/')) }, n));
+    if (moving) links.unshift(h('a', { href: HOME }, 'Notes'));
+    settle(path, up.length ? [
+      h('div', { class: 'nc-up' }, links),
+      h('h2', { class: 'nc-here' }, up.at(-1), moving ? null :
+        h('button', { type: 'button', class: 'nc-more', 'aria-label': 'This folder', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: e => folderMenu(P, e.currentTarget) }, arrow())),
+    ] : []);
     settle(
       list,
       [
@@ -289,30 +300,9 @@ export function column(P) {
         moving || !A.annotations.some(a => a.date && (a.quote || a.note)) ? null : h('a', { class: 'nc-day' + (day === 'marks' ? ' on' : ''), href: HOME + '/marks', 'aria-current': day === 'marks' ? 'page' : null }, 'Marks'),
         ...(moving || !inMarks() ? [] : booksOf(allMarks()).map(bookRow)),
         moving || !A.meta.words ? null : h('a', { class: 'nc-day' + (day === 'words' ? ' on' : ''), href: HOME + '/words', 'aria-current': day === 'words' ? 'page' : null }, 'Words'),
-        up.length
-          ? h(
-              'div',
-              { class: 'nc-up' },
-              (moving ? [['', 'Notes']] : [])
-                .concat(up.slice(0, -1).map((n, i) => [up.slice(0, i + 1).join('/'), n]))
-                .map(([p, n]) => h('a', { href: toFolder(p) }, n)),
-            )
-          : null,
-        up.length
-          ? h(
-              'h2',
-              { class: 'nc-here' },
-              up.at(-1),
-              moving
-                ? null
-                : h(
-                    'button',
-                    { type: 'button', class: 'nc-more', 'aria-label': 'This folder', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: e => folderMenu(P, e.currentTarget) },
-                    arrow(),
-                  ),
-            )
-          : null,
         !moving ? ruleLine({ folder: P.folder || '' }) : null,
+        ...(P.folder && !moving ? at.notes.map(entry) : []),
+        P.folder && !moving && at.folders.length && at.notes.length ? h('hr') : null,
         ...at.folders.map(f =>
           h(
             'a',
@@ -324,8 +314,8 @@ export function column(P) {
         ),
         P.folder || moving ? null : b('New folder', () => newFolder(P), 'nc-make'),
         P.folder || moving ? null : h('a', { class: 'mbt nc-make', href: HOME + '/movein', 'aria-current': day === 'movein' ? 'page' : null }, 'From Obsidian'),
-        at.folders.length && at.notes.length ? h('hr') : null,
-        ...at.notes.map(entry),
+        (!P.folder || moving) && at.folders.length && at.notes.length ? h('hr') : null,
+        ...(!P.folder || moving ? at.notes.map(entry) : []),
         P.folder || moving ? null : h('div', { class: 'nc-recent' }),
         ...at.files.map(f =>
           h(
@@ -654,7 +644,7 @@ const PART = 200, // so many notes of a folder at a time
 let back = 0; // where you were in the page that Back has brought you to
 on('route', o => (back = (o?.restore?.top ?? o?.restore) ? o.restore : 0)); // at its top there is nothing to go back to
 /* A row's height is only guessed until it is seen, so a place in a long folder is a row and how far down it stood. */
-const ROWS = 'a:is(.fp-row, .cs-one, .fp-file, .fp-print)';
+const ROWS = 'a:is(.fp-row, .fp-dir, .cs-one, .fp-file, .fp-print)';
 const opened = new Map(), // folder → the row you opened
   spot = (list, row) => row && { href: row.getAttribute('href'), top: row.getBoundingClientRect().top - list.getBoundingClientRect().top },
   inSight = list => [...list.querySelectorAll(ROWS)].find(a => a.getBoundingClientRect().bottom > list.getBoundingClientRect().top);
@@ -688,7 +678,7 @@ export async function contents(P) {
   };
   const portraits = cast().then(m => m.castOf(P.folder)).catch(() => null), prints = import('./prints.js').catch(() => null);
   // As many as you had come to: you may be back from one of them, or something in the folder has changed.
-  const part = offset => ask('/api/notes/list', { folder: P.folder, sort: 'updated', limit: PART, offset }),
+  const part = offset => ask('/api/notes/list', { folder: P.folder, recursive: false, sort: 'updated', limit: PART, offset }),
     parts = [];
   let at;
   // Asked again when you press "more" while this is on its way.
@@ -699,7 +689,8 @@ export async function contents(P) {
     parts.push(...next);
   }
   const deep = { notes: parts.flatMap(p => p.notes), total: parts[0].total },
-    who = await portraits, lying = await prints;
+    direct = (await portraits)?.filter(n => parent(n.path) === P.folder),
+    who = direct?.length ? direct : null, lying = await prints;
   if (!P.page.isConnected) return;
   if (!at || !at.trail.length) {
     P.page.append(nothing('This folder is not here any more', h('a', { class: 'primary', href: HOME }, 'Notes')));
@@ -729,7 +720,6 @@ export async function contents(P) {
               null,
               h('b', null, n.title || stem(n.path)),
               begins ? h('span', { class: 'fp-opening' }, begins) : null,
-              n.folder !== P.folder ? h('span', { class: 'fp-in' }, n.folder.slice(P.folder.length + 1).split('/').join(' › ')) : null,
             ),
           );
         }),
@@ -760,7 +750,7 @@ export async function contents(P) {
   const shown = who && casts.plates(P.folder, who),
     some = rows(shown ? { notes: shown.rest.map(r => deep.notes.find(n => n.path === r.path) || { ...r, folder: parent(r.path) }) } : deep), here = new Set(deep.notes.map(n => n.path));
   // What the other computer has and this one has not got yet.
-  const missing = () => awaited('memory/notes/' + P.folder).map(x => x.slice('memory/notes/'.length)).filter(x => isNote(x) && !here.has(x))
+  const missing = () => awaited('memory/notes/' + P.folder).map(x => x.slice('memory/notes/'.length)).filter(x => isNote(x) && parent(x) === P.folder && !here.has(x))
     .map(x => h('p', { class: 'fp-row fp-late' }, h('span', { class: 'fp-when' }), h('span', null, h('b', null, stem(x)), h('span', { class: 'fp-opening' }, 'Not downloaded yet'))));
   const late = h('div', { class: 'fp-lates' }, missing()),
     faces = new Set(who?.map(n => n.picture)), // they hang above already
@@ -781,8 +771,11 @@ export async function contents(P) {
       shown?.el,
       some,
       late,
+      at.folders.map(f => h('a', { class: 'fp-dir', href: toFolder(f.path) },
+        h('span', null, f.name), h('i'), h('span', null, f.notes ? f.notes.toLocaleString() + (f.notes === 1 ? ' note' : ' notes') :
+          f.attachments ? f.attachments.toLocaleString() + (f.attachments === 1 ? ' file' : ' files') : '0 notes'))),
       files,
-      shown || some.length || files.length ? null : b('New note', () => newNote(P), 'main big'),
+      shown || some.length || at.folders.length || files.length ? null : b('New note', () => newNote(P), 'main big'),
     ),
   );
   if (back && P.leaf.children.length === 1) putBack(P.leaf.firstElementChild, opened.get(P.folder)) || toSight(P.leaf.firstElementChild, back);

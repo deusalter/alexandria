@@ -35,7 +35,7 @@ try {
         'Every coast begins with a hydrographer benchmark cut into granite skerries above the highest spring tide, where salt cannot blur the plumbline.',
         'Surveyors logged every sounding lead mark and shoal fathom beside the tide table in pencil.',
       ],
-    }],
+    }, { title: 'The Return', body: ['The lighthouse keeper put away the lanterns.'] }],
   }), 'northern-soundings.epub');
   const imp2 = await importEpubApi(srv.baseUrl, createSampleEpub({
     title: 'Letters from the Salt Marsh',
@@ -47,7 +47,7 @@ try {
         'A conscientious hydrographer checks the granite skerries benchmark and plumbline before measuring each shoal fathom at low water.',
         'Our tide table held white paper and a pencil sounding beside the outer shoal.',
       ],
-    }],
+    }, { title: 'New Year', body: ['The boats came home laden with the first herring of January.'] }],
   }), 'salt-marsh.epub');
 
   // Add a real discovery tying paragraph 1 of each chapter so the graph carries a discovery edge (.gc-over).
@@ -116,7 +116,8 @@ try {
   const another = (was, what) => waitForCondition(async () => { const now = await name(); return now && now !== was; }, what, PATIENCE);
 
   /** Walks from the thing whose card is open to one that has an `echoes` tie: into what a thing holds, or on to the next hub. */
-  const findEcho = () => page.evaluate(() => [...document.querySelectorAll('.gc-ties button')].map((b, i) => ({ i, inside: b.dataset.inside, label: b.getAttribute('aria-label') || '' })).find(t => !t.inside && t.label.startsWith('echoes:')));
+  // Archived pairs also say echoes, but open the two pages. Here we need an ordinary tie.
+  const findEcho = () => page.evaluate(() => [...document.querySelectorAll('.gc-ties button')].map((b, i) => ({ i, inside: b.dataset.inside || b.dataset.discovery, label: b.getAttribute('aria-label') || '' })).find(t => !t.inside && t.label.startsWith('echoes:')));
   const toEcho = async () => {
     let cross = await findEcho();
     for (let h = 0; h < 6 && !cross; h++) {

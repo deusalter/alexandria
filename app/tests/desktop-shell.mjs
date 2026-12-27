@@ -666,7 +666,7 @@ try {
         });
         for (const width of [1280, 960]) {
           await electronApp.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setSize(w, 720), width);
-          for (const place of ['#library', '#reader', '#studio', '#human-memory', '#discovery', '#graph', '#settings/archive']) {
+          for (const place of ['#library', '#reader', '#studio', '#human-memory', '#graph', '#settings/archive']) {
             await page.evaluate((to) => { location.hash = to; }, place);
             await page.waitForFunction((to) => location.hash.startsWith(to) && document.querySelector('#main > *'), place);
             assert.deepEqual(await under(), { out: [], bar: 'drag' }, `${place} at ${width}`);
