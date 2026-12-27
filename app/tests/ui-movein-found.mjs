@@ -44,4 +44,4 @@ try {
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
 }
 
-runner.done();
+process.exit(runner.finish() ? 1 : 0);

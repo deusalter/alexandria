@@ -302,8 +302,8 @@ try {
   });
 } finally {
   for (const dir of archives) {
-    await closeNoteIndex(dir).catch(() => {});
-    await closeArchiveIndex(dir).catch(() => {});
+    try { closeNoteIndex(dir); } catch {}
+    await Promise.resolve(closeArchiveIndex(dir)).catch(() => {});
   }
   await fsp.rm(root, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
 }

@@ -56,10 +56,10 @@ const VALID_ACTIONS = new Set(['notes', 'daybook', 'manuscript', 'sources', 'tem
 
 const DAYBOOK_FOLDER_RE = /^(?:daily|daybook|journal|journals|diary|diaries|log|logs|daily[-_\s]?notes)$/i;
 const MANUSCRIPT_FOLDER_RE = /^(?:manuscripts?|novels?|drafts?|chapters?|fiction|thesis|dissertation|book)$/i;
-const WORK_PARENT_RE = /^(?:my\s+)?(?:novels|manuscripts|fiction|books|works|writing|writings|stories)$/i;
+const WORK_PARENT_RE = /^(?:my\s+)?(?:novels?|manuscripts?|fiction|books?|works|writing|writings|stories)$/i;
 const REPORT_WORD_RE = /\b(?:audit|report|review|analysis|critique|summary|check|brief|memo|spec|meeting|session|eval(?:uation)?|feedback|assessment|pacing|continuity|outline|plan|notes?|draft|round|pass|log)\b/i;
 const VERSION_MARKER_RE = /(?:^|[\s._(-])(?:v\d+|ver(?:sion)?[\s._-]*\d+|draft[\s._-]*\d+|rev(?:ision)?[\s._-]*\d+|copy[\s._-]*\d*|final[\s._-]*\d*|edited|backup|old|alt)(?:$|[\s._)-])/i;
-const PLAIN_CHAPTER_STEM_RE = /^(?:(?:ch(?:apter)?|part|scene|act|canto|letter)[\s._-]*)?(?:\d{1,3}|[ivxl]+)$/i;
+const PLAIN_CHAPTER_STEM_RE = /^(?:(?:(?:ch(?:apter)?|part|scene|act|canto|letter)[\s._-]*)?(?:\d{1,3}|[ivxl]+)|(?:\d{1,3}|[ivxl]+)[\s._-]+(?:ch(?:apter)?|part|scene|act|canto|letter))$/i;
 const SOURCES_FOLDER_RE = /^(?:sources?|references?|bibliography|bib|books?|library|readings?|papers?|articles?|clippings?|pdfs?)$/i;
 
 /** Folders of what you read: a "Novels" or "Essays" in one holds notes about other people's books, not drafts of yours. */
