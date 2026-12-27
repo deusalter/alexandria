@@ -22,3 +22,7 @@
 .pa button:not(.mbt):hover,.pa section.receives h2 { color:var(--accent-ink); text-decoration:underline; }
 .pa section.receives { outline:1px dotted var(--accent-ink); }
 .pa button { scroll-margin-top:calc(120 * var(--u)); }
+
+.pa-actions { display:flex; flex-wrap:wrap; align-items:baseline; gap:var(--s-3); margin:calc(-1 * var(--s-4)) 0 var(--s-4) calc(116 * var(--u) - var(--s-3)); font:var(--t-2)/1.4 var(--f-label); color:var(--ink-soft); }
+.pa-actions span { margin-left:var(--s-3); }
+@media (max-width:53.6875em) { .pa-actions { margin-left:calc(-1 * var(--s-3)); } }

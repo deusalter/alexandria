@@ -1,7 +1,38 @@
+import { api } from '../archive.js';
+import { redraw } from '../router.js';
+import { toast } from '../pieces.js';
+import { ask, b, forget } from './folders.js';
+import { failed } from './undo.js';
 import { h } from '../dom.js';
 import { openMenu } from '../menu.js';
 
-export function putAwayPage({ root, folders, notes, proposed }, leave, move) {
+export function filingActions(P, sheet, { root, back }, loose) {
+  const route = '/api/notes/put-away';
+  const leave = () => { if (P.page.isConnected) redraw(); };
+  const send = async data => {
+    await api('POST', route, { root, ...data });
+    forget(); leave();
+  };
+  const open = b('Put away', async () => {
+    open.disabled = true;
+    try {
+      const plan = await ask(route, { folder: root });
+      if (!open.isConnected) return;
+      if (!plan.notes?.length) return toast('There are no open notes to put away.');
+      const page = putAwayPage(plan, leave, notes => send({ notes }));
+      P.leaf.replaceChildren(page);
+      page.querySelector('header button').focus({ preventScroll: true });
+    } catch (e) { failed(e); } finally { open.disabled = false; }
+  }, 'pa-open');
+  const undo = b('Step back', async () => {
+    undo.disabled = true;
+    try { await send({ back: back.id }); } catch (e) { failed(e); undo.disabled = false; }
+  });
+  sheet.querySelector('h1').after(h('div', { class: 'pa-actions' }, loose && open,
+    back && h('span', null, 'Alexandria moved ' + back.count.toLocaleString() + (back.count === 1 ? ' note' : ' notes'), undo)));
+}
+
+function putAwayPage({ root, folders, notes, proposed }, leave, move) {
   const button = (name, act, attrs) => h('button', { type: 'button', onclick: act, ...attrs }, name);
   const page = h('div', { class: 'pa scroller' }), index = h('div', { class: 'pa-index' });
   const opened = new Set(), names = new Map(proposed.map(f => [f, f.slice(root.length + 1)]));
@@ -14,7 +45,7 @@ export function putAwayPage({ root, folders, notes, proposed }, leave, move) {
     if (busy) return;
     busy = true; page.inert = true;
     try {
-      await move(notes.filter(checked).map(n => ({ path: n.path, folder: names.has(n.folder) ? root + '/' + names.get(n.folder).trim() : n.folder, rev: n.rev })));
+      await move(notes.filter(checked).map(n => ({ path: n.path, proposed: names.has(n.folder) ? n.folder : undefined, folder: names.has(n.folder) ? root + '/' + names.get(n.folder).trim() : n.folder, rev: n.rev })));
     } catch (e) { status.textContent = e.message; } finally { busy = false; page.inert = false; }
   }, { class: 'mbt main' });
   const update = () => {
