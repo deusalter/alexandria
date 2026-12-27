@@ -32,7 +32,7 @@
 .qbox { box-sizing: border-box; width: min(calc(540 * var(--u)), calc(100vw - 2 * var(--s-4))); max-height: calc(100vh - 2 * var(--s-4)); overflow: auto; padding: var(--s-5) var(--s-5) var(--s-4); border: 1px solid color-mix(in srgb, currentColor 45%, transparent); background: var(--ground) var(--paper, none); color: var(--ground-ink); -webkit-app-region: no-drag; }
 .qbox::backdrop { background: color-mix(in srgb, var(--ground) 74%, transparent); }
 .qbox-kind { margin: 0 0 var(--s-2); font-family: var(--f-label); font-size: var(--t-2); color: var(--ground-soft); }
-.qbox h2 { margin: 0; font: var(--title-style) var(--title-weight) var(--t-4)/var(--l-4) var(--f-display); }
+.qbox h2 { margin: 0; overflow-wrap: anywhere; font: var(--title-style) var(--title-weight) var(--t-4)/var(--l-4) var(--f-display); }
 .qbox-detail { margin: var(--s-3) 0 0; font-family: var(--f-text); white-space: pre-line; overflow-wrap: anywhere; }
 .qbox-do { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: var(--s-3) var(--s-5); margin-top: var(--s-5); }
 .menu-word .menu-list { background: var(--ground) var(--paper, none); color: var(--ground-ink); border-color: color-mix(in srgb, currentColor 45%, transparent); font-size: var(--t-3); line-height: var(--l-3); }
