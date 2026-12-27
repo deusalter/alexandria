@@ -25,11 +25,16 @@ export function readings(dir, count) {
 }
 export default async function ({ page, shot, dir }) {
   await page.clock.setFixedTime(new Date('2026-12-26T23:00:00Z'));
+  await shot('library');
   for (const count of [1, 7, 360]) {
     readings(dir, count);
     await page.evaluate(() => { location.hash = '#your-reading'; });
     await page.waitForSelector('.yr-mark');
     await page.waitForFunction(() => document.querySelector('.yr-detail > div:nth-child(2) > :last-child')?.textContent);
+    if (await page.locator('.yr-orbit').count()) {
+      const over = await page.locator('.yr-page').evaluate(el => el.scrollHeight - el.clientHeight);
+      if (over > 1) throw new Error('Orbit overflows by ' + over);
+    }
     await shot(count === 1 ? 'first-evening' : count === 7 ? 'first-week' : 'year');
     if (count < 360) {
       await page.evaluate(() => { location.hash = '#library'; });
@@ -38,4 +43,7 @@ export default async function ({ page, shot, dir }) {
   }
   await page.getByRole('button', { name: 'Books', exact: true }).click();
   await page.waitForSelector('.yr-trace');
+  await shot('books');
+  await page.locator('.yr-bindings a').filter({ hasText: 'Walden' }).click();
+  await page.waitForSelector('.read-year');
 }

@@ -2,9 +2,10 @@ import { shape, wander } from '../js/dom.js';
 import { shift } from './days.js';
 
 export const months = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
-export function draw(svg, { days, colour, orbit, night, select, preview, describe, active, leaf }) {
+export function draw(svg, { days, today, colour, orbit, night, select, preview, describe, active, leaf }) {
   const single = days.length === 1, first = days[0].date, last = days.at(-1).date;
   const short = last <= shift(first, 6), year = +first.slice(0, 4);
+  const until = last > today ? last : today;
   const key = new Map(days.map(day => [day.date, day]));
   const dates = short ? Array.from({ length: single ? 1 : 7 }, (_, i) => shift(first, i)) : [];
   const rnd = wander(614);
@@ -61,14 +62,14 @@ export function draw(svg, { days, colour, orbit, night, select, preview, describ
     const pos = (t, r) => [Math.sin(t * 2 * Math.PI) * r, -Math.cos(t * 2 * Math.PI) * r];
     const total = new Date(year, 1, 29).getMonth() === 1 ? 366 : 365;
     for (const [i, day] of days.entries()) {
-      const a = single ? 0 : short ? dates.indexOf(day.date) / 7 : (Date.parse(day.date) - Date.UTC(year, 0, 1)) / 86400000 / total;
-      const l = single ? 314 : short ? 90 + Math.min(130, day.seconds / 30) : 22 + Math.min(109, day.seconds / 35);
-      mark(...pos(a, single ? 14 : short ? 160 : 247), a * 360 - 90 + (single ? 0 : short ? 13 : 5 * rnd(i)), l, day, i);
+      const a = short ? dates.indexOf(day.date) / 7 : (Date.parse(day.date) - Date.UTC(year, 0, 1)) / 86400000 / total;
+      const l = short ? 90 + Math.min(130, day.seconds / 30) : 22 + Math.min(109, day.seconds / 35);
+      mark(...pos(a, short ? 160 : 247), a * 360 - 90 + (short ? 0 : 5 * rnd(i)), l, day, i);
     }
     if (!single) (short ? dates.map(d => new Date(d + 'T12:00').toLocaleDateString('en', { weekday: 'short' })) : months)
       .forEach((s, i, list) => label(...pos(i / list.length, 413), s));
-    label(0, single ? 131 : 8, String(days.length), 114);
-    if (!single) label(0, 59, short ? 'days' : 'days this year', 29);
+    label(0, 8, String(days.length), 114);
+    label(0, 59, single ? 'day' : short ? 'days' : 'days this year', 29);
   } else if (short) {
     const p = line(single ? 'M525 387 Q780 335 852 303 T1155 249' : 'M20 278 C390 165 540 398 875 270 S1360 229 1680 271', 'var(--ground-ink)', 2);
     for (const [i, date] of dates.entries()) {
@@ -82,9 +83,11 @@ export function draw(svg, { days, colour, orbit, night, select, preview, describ
   } else {
     months.forEach((name, j) => {
       const x = 70 + j * 141.5, b = 14 * Math.sin(j * 9), date = year + '-' + String(j + 1).padStart(2, '0') + '-01';
-      const n = new Date(year, j + 1, 0).getDate();
       label(x, 484, name);
-      const p = line(`M${x} 450 c${b * 3} -126 ${-b * 3} -233 ${b} ${-n * 11.8 - 19}`);
+      if (date > until) return;
+      const n = until.slice(0, 7) === date.slice(0, 7) ? +until.slice(-2) : new Date(year, j + 1, 0).getDate();
+      const height = n * 11.8 + 19, bend = b * n / 30;
+      const p = line(`M${x} 450 c${bend * 3} ${-height / 3} ${-bend * 3} ${-height * .63} ${bend} ${-height}`);
       for (let d = 0; d < n; d++) {
         const pt = p.getPointAtLength(13 + 11.8 * d), day = key.get(shift(date, d));
         if (day) mark(pt.x, pt.y, (d % 2 ? -151 : -29) + 6 * rnd(d + j), 17 + Math.min(48, day.seconds / 80), day, d + j * 31);

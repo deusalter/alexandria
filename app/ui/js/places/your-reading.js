@@ -11,7 +11,10 @@ import { draw, months } from '../../reading/drawing.js';
 import { wordsAt } from '../../studio/count.js';
 import { textOf } from '../../reader/set.js';
 
-const colour = id => A.get(id)?.spineColor || '#80674c';
+function colour(id) {
+  const cloth = A.get(id)?.spineColor || '#80674c';
+  return state.light === 'night' ? 'color-mix(in oklab, ' + cloth + ' 72%, white)' : cloth;
+}
 const title = id => A.get(id)?.short || A.get(id)?.title || 'A book no longer here';
 const date = key => new Date(key + 'T12:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
 const hour = iso => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).toLowerCase();
@@ -55,7 +58,8 @@ export function mount(main, route, ctx) {
   main.append(page);
   let selected, year, rows, data, leaf, tab = 'Year';
   const orbit = (currentTheme().readingShape || (['legenda', 'lucubration', 'zwischenraum', 'engine'].includes(state.theme) ? 'orbit' : 'garden')) === 'orbit';
-  const describe = day => date(day.date) + ' · ' + [...day.books.keys()].map(title).join(', ') + ' · ' + time(day.seconds);
+  const named = d => new Date(d + 'T12:00').toLocaleDateString('en-GB', { weekday: 'long' }) + ' ' + date(d);
+  const describe = day => named(day.date) + ' · ' + [...day.books.keys()].map(title).join(', ') + ' · ' + time(day.seconds);
   function light(id) {
     for (const g of page.querySelectorAll('.yr-mark')) {
       g.classList.toggle('yr-dim', !!id && !data.days.get(g.dataset.date).books.has(id));
@@ -82,8 +86,8 @@ export function mount(main, route, ctx) {
     const today = data.days.get(data.today)?.seconds || 0, first = data.days.size === 1;
     const stats = h('div', { class: 'yr-stats' },
       !first && data.run > 1 && h('div', null, big(data.run), ' days in a row', quiet('Longest · ' + data.longest)),
-      (today || !first) && h('div', null, big(Math.round(today / 60) || (today ? '<1' : 0)), first ? ' min' : ' min today',
-        !first && quiet(time(data.thisWeek), ' this week', data.thisWeek !== data.thisYear && [' · ', time(data.thisYear), ' this year'])),
+      h('div', null, today ? [big(Math.round(today / 60) || '<1'), first ? ' min' : ' min today'] : first ? time(selected.seconds) : [big(time(data.thisWeek)), ' this week'],
+        !first && quiet(today ? [time(data.thisWeek), ' this week'] : '', data.thisWeek !== data.thisYear && [today ? ' · ' : '', time(data.thisYear), ' this year'])),
       h('div', null, rate(pace(rows))));
     const body = h('div', { class: 'yr-body' + (orbit ? ' yr-orbit' : '') }, art, aside);
     if (orbit) aside.append(stats); else body.prepend(stats);
@@ -108,11 +112,11 @@ export function mount(main, route, ctx) {
         if (on && focus) g.focus();
       }
     }
-    draw(svg, { days, colour, orbit, night: state.light === 'night', leaf, preview, select, describe, active: selected });
+    draw(svg, { days, today: data.today, colour, orbit, night: state.light === 'night', leaf, preview, select, describe, active: selected });
     select(selected);
   }
   function books(days) {
-    const list = h('div', { class: 'yr-books' });
+    const list = h('div', { class: 'yr-books yr-bindings' });
     page.append(list);
     const first = Date.UTC(+year, 0, 1), span = Date.UTC(+year + 1, 0, 1) - first;
     for (const b of data.books.values()) {
@@ -123,7 +127,7 @@ export function mount(main, route, ctx) {
       list.append(h('div', { class: 'yr-row' }, h('div', null, link, quiet(time(found.reduce((n, d) => n + d.books.get(b.id), 0)))), trace));
       for (const [i, d] of found.entries()) {
         const pos = (Date.parse(d.date) + 43200000 - first) / span;
-        const mark = h('button', { type: 'button', 'aria-label': date(d.date) + ' · ' + title(b.id) + ' · ' + time(d.books.get(b.id)),
+        const mark = h('button', { type: 'button', 'aria-label': named(d.date) + ' · ' + title(b.id) + ' · ' + time(d.books.get(b.id)),
           class: orbit ? 'yr-stroke' : 'yr-leaf', tabindex: i === 0 ? 0 : -1,
           style: { color: colour(b.id), left: pos * 100 + '%', height: Math.min(90, 20 + d.books.get(b.id) / 45) + '%' },
           onkeydown(e) {

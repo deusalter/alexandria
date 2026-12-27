@@ -23,7 +23,7 @@
 .yr-page .yr-date { font: italic 2.32vw/1.26 var(--f-display); }
 .yr-page .yr-title { font: italic 1.88vw/1.38 var(--f-display); }
 .yr-title i { display: inline-block; width: .55em; height: .29em; border-radius: 100% 0; margin-right: .42em; transform: rotate(-22deg); vertical-align: .16em; }
-.yr-orbit { flex-direction: row; align-items: center; gap: 4vw; margin: 1vh 0 4vh; }
+.yr-orbit { min-height: 0; flex-direction: row; align-items: center; gap: 4vw; margin: 1vh 0 4vh; }
 .yr-orbit .yr-art { height: 100%; min-height: 38vw; flex: 1.2; }
 .yr-orbit .yr-aside { flex: 1; }
 .yr-orbit .yr-detail { display: block; }
@@ -44,6 +44,13 @@
 .yr-trace button:is(:focus-visible,:hover) { z-index: 1; }
 .yr-trace button:is(:focus-visible,:hover)::after { content: attr(aria-label); position: absolute; bottom: 100%; right: 0; padding: .25em .6em; white-space: nowrap; color: var(--ground-ink); background: var(--ground); font: max(14px, 1vw) var(--f-you); }
 .yr-axis, .yr-axis .yr-trace { border: none; }
+.yr-axis { position: sticky; bottom: 0; background: var(--ground); }
+.yr-bindings .yr-row { padding-block: .65vh; }
+.yr-bindings .yr-row > :first-child { display: flex; align-items: baseline; justify-content: space-between; gap: .5em; }
+.yr-bindings .yr-title { font-size: max(18px, 1.54vw); }
+.yr-bindings .yr-quiet { white-space: nowrap; }
+html[data-theme=tacet] .yr-page em { -webkit-text-stroke: .018em; }
+@media (max-width: 1100px) { .yr-bindings .yr-row > :first-child { display: block; } }
 .yr-axis .yr-trace { display: flex; color: var(--ground-soft); }
 .yr-axis .yr-trace span { flex: 1; text-align: center; }
 @media (max-width: 1000px), (max-height: 650px) {

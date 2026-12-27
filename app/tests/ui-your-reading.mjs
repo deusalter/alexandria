@@ -24,6 +24,7 @@ for (const theme of ['legenda', 'mordant', 'tacet']) {
     const p = await t.page('#your-reading', { ready: '.yr-mark', query: '?theme=' + theme });
     equal(await p.locator('.yr-mark').count(), 6, 'one mark per reading day');
     const active = p.locator('.yr-mark[tabindex="0"]');
+    ok((await active.getAttribute('aria-label')).includes('Saturday 26 December'), 'date read aloud');
     await active.focus();
     await p.keyboard.press('ArrowLeft');
     equal(await active.getAttribute('data-date'), '2026-12-25', 'previous evening');
