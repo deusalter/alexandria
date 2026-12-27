@@ -366,17 +366,18 @@ export function createPharosScene(canvas, opts = {}) {
       return yBase + (Math.sin(wx * rw.k1 + warp + drift * 0.48 + rw.p1) + Math.sin(wx * 2.17 * rw.k2 - drift * 0.31 + rw.p2) * 0.42 + Math.cos(wx * 0.53 + drift * 0.19 + rw.p3) * 0.35) * 0.58 * amp;
     };
     const lightAt = (xm, tRow, tp) => {
-      const fd = Math.abs(xm - towerX) / mix(22, 165, Math.pow(tRow, 1.3));
-      let lit = Math.exp(-fd * fd * 1.45) * firePower * 0.82;
+      // Narrow broken reflection column straight under the lantern's fire
+      const fd = Math.abs(xm - towerX) / mix(14, 58, Math.pow(tRow, 1.12));
+      let lit = Math.exp(-fd * fd * 1.85) * firePower * 1.18;
       if (beamFootX != null && beamFootPower > 0.02) {
-        const bd = (xm - beamFootX) / (beamFootW * mix(0.62, 1.55, tp));
-        lit += Math.exp(-bd * bd * 1.12) * beamFootPower * (0.45 + 0.55 * (1 - tp * 0.32));
+        const bd = (xm - beamFootX) / (beamFootW * mix(0.68, 1.65, tp));
+        lit += Math.exp(-bd * bd * 1.05) * beamFootPower * (0.58 + 0.52 * (1 - tp * 0.25));
       }
       if (forwardSweep > 0.02) {
-        const pd = (xm - mix(towerX + W * 0.16, W * 0.56, Math.pow(tRow, 0.72))) / mix(52, W * 0.36, Math.pow(tRow, 0.85));
-        lit += Math.exp(-pd * pd * 1.18) * forwardSweep * (0.52 + 0.65 * Math.pow(tRow, 0.45));
+        const pd = (xm - mix(towerX + W * 0.16, W * 0.56, Math.pow(tRow, 0.72))) / mix(64, W * 0.42, Math.pow(tRow, 0.85));
+        lit += Math.exp(-pd * pd * 1.08) * forwardSweep * (0.68 + 0.72 * Math.pow(tRow, 0.42));
       }
-      return clamp(lit, 0, 1.4);
+      return clamp(lit, 0, 1.65);
     };
 
     for (let i = 1; i <= rowCount; i++) {
@@ -393,42 +394,39 @@ export function createPharosScene(canvas, opts = {}) {
       }
       ctx.stroke();
 
-      // Long broken glitter in drifting patches where the light falls, with deep dark water between
-      let x = -((rw.seedX * 2.1 + t * 7 * rw.speed) % 210), segIdx = 0;
+      // Long broken glitter in drifting patches where the light falls (fanning toward viewer + fire column under tower)
+      let x = -((rw.seedX * 2.1) % 140), segIdx = 0;
       while (x < W) {
         const shape = hash2(segIdx * 3.7 + rw.seedX, i * 4.1);
-        // Widely varied lengths: occasional small glints + long sweeping liquid-gold ribbons (never uniform dashes)
-        const seg = shape > 0.58
-          ? mix(44, 195, tp) * (0.65 + hash2(i * 1.9, segIdx * 2.9) * 0.75)
-          : mix(10, 48, tp) * (0.55 + hash2(segIdx * 2.3, i * 3.3) * 0.85);
+        const seg = shape > 0.54
+          ? mix(40, 185, tp) * (0.65 + hash2(i * 1.9, segIdx * 2.9) * 0.75)
+          : mix(10, 46, tp) * (0.55 + hash2(segIdx * 2.3, i * 3.3) * 0.85);
         const xm = x + seg * 0.5;
         const lit = lightAt(xm, tRow, tp);
-        if (lit > 0.14) {
-          // Drifting patch field creates broad pools of bright glitter separated by dark water
-          const patch = fbm(xm * 0.0026 - t * 0.055, tp * 4.2 + 1.3);
-          const ripple = vnoise(xm * 0.007 - t * 0.16 * rw.speed, i * 0.52 + rw.p2);
-          if (patch > 0.44 && ripple > 0.38) {
-            const gAmt = clamp((lit - 0.10) * 1.15 * smoothstep(0.43, 0.76, patch) * smoothstep(0.36, 0.78, ripple), 0, 1);
-            if (gAmt > 0.06) {
-              const r = Math.round(mix(192, 255, gAmt)), g = Math.round(mix(128, 240, gAmt)), b = Math.round(mix(64, 196, gAmt));
-              const a = clamp(0.14 + gAmt * 0.82, 0.12, 0.94).toFixed(3);
-              const gx = ctx.createLinearGradient(x, 0, x + seg, 0);
-              gx.addColorStop(0, `rgba(${r},${g},${b},0)`); gx.addColorStop(0.22, `rgba(${r},${g},${b},${a})`);
-              gx.addColorStop(0.78, `rgba(${r},${g},${b},${a})`); gx.addColorStop(1, `rgba(${r},${g},${b},0)`);
-              ctx.strokeStyle = gx; ctx.lineWidth = mix(0.65, 2.35, tp) * (0.65 + gAmt * 0.55);
-              ctx.beginPath();
-              const steps = seg > 70 ? 4 : 2;
-              for (let k = 0; k <= steps; k++) {
-                const px = x + (seg * k) / steps;
-                const py = swellY(px, yBase, tp, rw);
-                if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-              }
-              ctx.stroke();
+        if (lit > 0.12) {
+          const patch = fbm(xm * 0.0028 - t * 0.055, tp * 4.2 + 1.3);
+          const ripple = vnoise(xm * 0.0075 - t * 0.16 * rw.speed, i * 0.52 + rw.p2);
+          const pMask = smoothstep(0.28, 0.68, patch + lit * 0.14);
+          const rMask = smoothstep(0.22, 0.68, ripple + lit * 0.12);
+          const gAmt = clamp((lit - 0.08) * 1.32 * pMask * rMask, 0, 1);
+          if (gAmt > 0.04) {
+            const r = Math.round(mix(196, 255, gAmt)), g = Math.round(mix(132, 242, gAmt)), b = Math.round(mix(66, 200, gAmt));
+            const a = clamp(0.16 + gAmt * 0.82, 0.14, 0.96).toFixed(3);
+            const gx = ctx.createLinearGradient(x, 0, x + seg, 0);
+            gx.addColorStop(0, `rgba(${r},${g},${b},0)`); gx.addColorStop(0.20, `rgba(${r},${g},${b},${a})`);
+            gx.addColorStop(0.80, `rgba(${r},${g},${b},${a})`); gx.addColorStop(1, `rgba(${r},${g},${b},0)`);
+            ctx.strokeStyle = gx; ctx.lineWidth = mix(0.75, 2.65, tp) * (0.68 + gAmt * 0.62);
+            ctx.beginPath();
+            const steps = seg > 70 ? 4 : 2;
+            for (let k = 0; k <= steps; k++) {
+              const px = x + (seg * k) / steps;
+              const py = swellY(px, yBase, tp, rw);
+              if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
             }
+            ctx.stroke();
           }
         }
-        // Wide irregular dark gaps between glitter strokes so water never looks like a net
-        x += seg + mix(18, 128, tp) * (0.32 + hash2(i * 5.3, segIdx * 2.7) * 1.15);
+        x += seg + mix(10, 56, tp) * (0.30 + hash2(i * 5.3, segIdx * 2.7) * 1.05);
         segIdx++;
       }
     }
