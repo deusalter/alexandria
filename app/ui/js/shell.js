@@ -337,11 +337,13 @@ function turnDays() {
 async function pharosFirst(q, fresh) {
   if (fresh || q.has('nohint') || q.has('preview') || location.hash.length >= 2) return null;
   if (store.get('pharos.done', false) || store.get('pharos.skipped', false)) return null;
-  const hasInMemory = A.works.some(w => !w.guide) || A.manuscripts.length || A.annotations.length || A.memory.length;
+  const hasInMemory = (A.works || []).some(w => !w.guide) || (A.manuscripts || []).length || (A.annotations || []).length || (A.humanMemory || []).length;
   if (hasInMemory) return null;
-  const health = await api('GET', '/api/health').catch(() => null);
-  const c = health?.counts || {};
-  if ((c.manuscripts || 0) + (c.annotations || 0) + (c.memory || 0) + (c.notes || 0) > 0) return null;
+  const noteCheck = await Promise.race([
+    api('GET', '/api/notes/list?limit=1').catch(() => null),
+    new Promise(r => setTimeout(() => r(null), 800)),
+  ]);
+  if ((noteCheck?.notes || []).length > 0) return null;
   const at = store.get('pharos.at', null);
   if (at) {
     if (store.get('pharos.resumed', false)) return null;

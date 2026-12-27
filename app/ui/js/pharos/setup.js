@@ -33,7 +33,7 @@ function previewUrl(look, isNight, hasBooks) {
 }
 
 export function mountPharosSetup(host, { onOpenLibrary, onBringIn } = {}) {
-  const hasBooks = () => A.works.some((w) => !w.guide);
+  const hasBooks = () => (A.works || []).some((w) => !w.guide) || (A.manuscripts || []).length > 0;
   const sourcesBox = h('div', { class: 'ph-sources' });
   const agentsBox = h('div', { class: 'ph-agents' });
   const agentsBand = h('div', { class: 'ph-band', hidden: true },
