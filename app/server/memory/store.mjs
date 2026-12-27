@@ -12,7 +12,7 @@ import { withArchiveLock } from './lock.mjs';
 import { linePrint } from '../sync/merge.mjs';
 import { isSyncTempFile, parseConflictFilename } from '../sync/names.mjs';
 import {
-  getExclusions,
+  exclusionsForAgents,
   loadArchiveExclusionMap,
   isMemoryEntryExcluded,
   resolveAnchorRef,
@@ -1397,7 +1397,7 @@ export async function selectRelevantMemory(
   let exclusions = null;
   let archiveMap = null;
   if (respectExclusions) {
-    exclusions = await getExclusions(archiveDir);
+    exclusions = await exclusionsForAgents(archiveDir);
     if (exclusions.items.length > 0) {
       archiveMap = await loadArchiveExclusionMap(archiveDir);
     }

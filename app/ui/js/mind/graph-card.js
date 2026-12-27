@@ -155,15 +155,16 @@ export function graphCard(stage, tell, opts = {}) {
   /* What it is tied to: other books first, then what stands inside it, in its own order. The word for
      a tie is said once, as in an index. A thing it holds or lies in is simply gone to; any other tie is shown whole. */
   function tiesOf(n) {
-    const inside = t => t.kind === 'contains';
+    const inside = t => t.kind === 'contains' && !t.marked;
     const at = new Map(n.ties.map(t => [t, addressOf(t.to.id) || '']));
     const ties = [
-      ...n.ties.filter(t => !inside(t)).sort((a, b) => Object.keys(TIE).indexOf(a.kind) - Object.keys(TIE).indexOf(b.kind)),
+      ...n.ties.filter(t => !inside(t) && !t.marked).sort((a, b) => Object.keys(TIE).indexOf(a.kind) - Object.keys(TIE).indexOf(b.kind)),
+      ...n.ties.filter(t => t.marked).sort((a, b) => at.get(a).localeCompare(at.get(b), 'en', { numeric: true })),
       ...n.ties.filter(inside).sort((a, b) => at.get(a).localeCompare(at.get(b), 'en', { numeric: true })),
     ];
     const book = (split(n)[0] || n.title) + ' · ';
     const short = title => (title.startsWith(book) ? title.slice(book.length) : title);
-    const word = t => (!inside(t) ? TIE[t.kind] || t.kind : n.kind === 'work' || n.kind === 'author' ? 'holds' : 'in');
+    const word = t => (t.marked ? 'marked' : !inside(t) ? TIE[t.kind] || t.kind : n.kind === 'work' || n.kind === 'author' ? 'holds' : 'in');
     let last = '';
     const more = n.tied > ties.length ? `and ${n.tied - ties.length} more` : null;
     const row = (t, i) => {
@@ -183,7 +184,7 @@ export function graphCard(stage, tell, opts = {}) {
             'data-tie-id': t.id,
             'data-to-id': t.to.id,
             'data-inside': inside(t) ? '1' : '',
-            onclick: () => (inside(t) ? visitNode(t.to.id, { key: true }) : visitLink(t.id, { key: true })),
+            onclick: () => (inside(t) || t.marked ? visitNode(t.to.id, { key: true }) : visitLink(t.id, { key: true })),
           },
           h('span', { class: 'gc-tie' + (first ? '' : ' same'), 'aria-hidden': 'true' }, w),
           h('span', { class: 'gc-to', 'aria-hidden': 'true' }, toShort),
