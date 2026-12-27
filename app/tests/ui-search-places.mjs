@@ -85,7 +85,11 @@ await searchSuite(async ({ check, srv, browser, page, pageErrors, post, book, ro
     await post('/api/notes/file', { path: 'Last/Low water.md', content: 'The slip is bare.\n' });
     await post('/api/notes/file', { path: 'Last/Kedging.md', content: 'An anchor laid out ahead.\n' });
     const open = async (name) => { await page.evaluate((n) => { location.hash = '#human-memory/n/Last/' + n + '.md'; }, encodeURIComponent(name)); await waitForCondition(async () => (await page.locator('.ns-title').inputValue().catch(() => '')) === name, name + ' does not open'); };
-    await page.evaluate(() => { location.hash = '#studio/' + ALEXANDRIA.manuscripts.find((m) => m.title === 'Field Notes on Ice').id; }); await page.waitForSelector('.cm-content');
+    const draft = await page.evaluate(() => ALEXANDRIA.manuscripts.find(m => m.title === 'Field Notes on Ice').id);
+    const put = await fetch(srv.baseUrl + '/api/manuscripts/' + draft + '/chapters/1', { method: 'PUT', headers: { 'Content-Type': 'application/json', ...srv.headers }, body: JSON.stringify({ title: 'Ice', text: 'The snow fell.' }) });
+    ok(put.ok, 'could not write the chapter');
+    await page.reload(); await page.waitForSelector('.page.library');
+    await page.evaluate(id => { location.hash = '#studio/' + id; }, draft); await page.waitForSelector('.cm-content');
     await open('Low water');
     await page.evaluate((id) => { location.hash = '#reader/' + id; }, book.texts[0]); await page.waitForSelector('.book');
     await open('Kedging');
@@ -104,7 +108,7 @@ await searchSuite(async ({ check, srv, browser, page, pageErrors, post, book, ro
     await later.waitForSelector('.fi-resume + .fi-text:not(:empty)');
     ok(await later.locator('.fi-go .primary').innerText() === 'Read', 'the selected book is ready to read');
     await later.keyboard.press('ArrowDown');
-    await later.waitForSelector('.fi-resume + .mk-you:not(:empty)');
+    await later.waitForSelector('.fi-resume + .mk-you:has-text("The snow fell.")');
     ok(await later.locator('.fi-go .primary').innerText() === 'Write', 'the selected chapter is ready to write');
     await later.keyboard.press('F2');
     await later.locator('.fi-hit', { hasText: 'Low water' }).first().waitFor();

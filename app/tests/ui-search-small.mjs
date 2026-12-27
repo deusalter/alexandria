@@ -82,6 +82,17 @@ try {
       await find('tr');
     }
   });
+  await runner.check('the first local answer appears within 60 ms of typing', async () => {
+    const times = await page.locator(field).evaluate(input => ['lo', 'lon', 'long', 'long q', 'long qu'].map(q => {
+      const start = performance.now();
+      input.value = q;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      const first = document.querySelector('#hits .fi-hit');
+      if (!first?.innerText.includes('Long Quay')) throw Error('No immediate book for ' + q);
+      return performance.now() - start;
+    }));
+    assert.ok(times.sort((a, b) => a - b)[2] < 60, times.join(', ') + ' ms');
+  });
   await runner.check('no script error', async () => { assert.deepEqual(errors, []); });
 } finally { await browser?.close(); await srv?.stop(); }
 process.exitCode = runner.finish() ? 1 : 0;

@@ -105,7 +105,7 @@ try {
     const aside = await page.evaluate(() => { const see = document.querySelector('.fi-see'); see.style.borderRight = '15px solid transparent'; see.scrollLeft = 50; const by = see.scrollLeft; see.style.borderRight = ''; see.scrollLeft = 0; return by; });
     ok(aside === 0, 'it goes ' + aside + ' px sideways');
   });
-  const found = () => page.locator('#finder .fi-hit').evaluateAll((all) => all.filter((r) => r.querySelector('.fi-line')).map((r) => ({ all: r.innerText.replace(/\s+/g, ' '), marks: [...r.querySelectorAll('.fi-line mark')].map((m) => m.textContent).join('|') })));
+  const found = () => page.locator('#finder .fi-hit').evaluateAll((all) => all.filter((r) => r.querySelector('.fi-line')).map((r) => ({ source: r.querySelector('.fi-under')?.textContent, all: r.innerText.replace(/\s+/g, ' '), marks: [...r.querySelectorAll('.fi-line mark')].map((m) => m.textContent).join('|') })));
   await runner.check('the last word may still be growing, but where it stands whole comes first: in your chapters, in notes and in books', async () => {
     const only = async (name) => { const back = page.locator('.fi-back .word'); if (await back.count()) await back.click(); if (name !== 'Everything') await page.locator('button.fi-group', { hasText: name }).click(); return found(); };
     for (const [typed, whole, grows] of [['the bosk', 'the bosk', 'the bosket'], ['bosk', 'bosk', 'bosket']]) {
@@ -115,7 +115,7 @@ try {
         ok(at(first) >= 0 && at(first) < at(then), `${typed}: ${first} is not before ${then}: ${said}`); ok(lines[at(first)].marks === whole && lines[at(then)].marks.split('|')[0] === grows, `${typed}: ${said}`);
         // What only has the longer word does not stand above a book that says it: it is in the list of its kind.
         const there = (name) => all.some((l) => l.all.includes(name));
-        ok(there(lines[0].all) && (chip === 'In books' || !there(then)), `${typed}, everything: ${names(all)}`);
+        ok(all.some(l => l.source === lines[0].source) && (chip === 'In books' || !there(then)), `${typed}, everything: ${names(all)}`);
       }
       // Beside the list, too: the other places of its chapter are those that say it.
       await page.waitForSelector('.fi-see .fi-text mark'); const beside = await page.locator('.fi-see mark').allInnerTexts(); ok(beside.length === 1 && beside[0] === whole, `${typed}, beside the list: ${beside.join('|')}`);
@@ -131,7 +131,9 @@ try {
     ok((await type('tarn')).some((r) => /Two, Hills/.test(r)), 'the same word with an ending is kept back: ' + (await rows()).join(' / '));
     // The same for names, and for your days among your notes.
     const before = (all, ...names) => { const at = names.map((n) => all.findIndex((r) => r.includes(n))); ok(at.every((x, i) => x >= 0 && (!i || x > at[i - 1])), `not ${names.join(', ')}: ${all.join(' / ')}`); };
-    before(await type('bosk'), 'The Whole Bosk', 'Growing Bosket'); before(await type('bosk'), 'A Bosk of Trees Wood and Bush', 'Boskets Wood and Bush'); const notes = async (typed) => { await type(typed); const all = page.locator('.fi-group[data-kind=notes][aria-pressed=false]'); if (await all.count()) await all.click(); return rows(); }; // the row that leads to all of them; once pressed, the next word is looked for there
+    await type('bosk'); await only('Books'); before(await rows(), 'The Whole Bosk', 'Growing Bosket');
+    await only('Chapters'); before(await rows(), 'A Bosk of Trees Wood and Bush', 'Boskets Wood and Bush'); await only('Everything');
+    const notes = async (typed) => { await type(typed); const all = page.locator('.fi-group[data-kind=notes][aria-pressed=false]'); if (await all.count()) await all.click(); return rows(); }; // the row that leads to all of them; once pressed, the next word is looked for there
     before(await notes('the bosk'), 'Whole, Woods', 'Apart, Woods', 'Sunday walk', 'Grown, Woods'); before(await notes('the tarn'), 'Beside, Hills', 'Wide, Hills', 'Near, Hills'); await type('the bosk'); await only('Everything'); // Wide: so far apart that its line has only one of them
     await page.keyboard.press('Escape');
   });

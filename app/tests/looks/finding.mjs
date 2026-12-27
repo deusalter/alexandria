@@ -20,6 +20,7 @@ export default async ({ page, shot }) => {
     await page.waitForSelector('#hits[aria-busy=false] .fi-hit');
   };
   await type('wh');
+  await page.waitForFunction(() => [...document.querySelectorAll('.fi-verse')].some(el => el.textContent.startsWith('the Form complete') && parseFloat(getComputedStyle(el).marginInlineStart) > 0));
   await shot('wh');
   await type('whale');
 };

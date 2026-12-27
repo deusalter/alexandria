@@ -475,11 +475,16 @@ function heading({ id, name, count }) {
   return id !== only ? button : h('div', { class: 'fi-back' }, button, h('button', { type: 'button', class: 'word', onclick: () => narrow('all') }, 'Everything'));
 }
 
-/** Where you stopped, with the same band as a search result, before there are words to find. */
+/** As in the reader, retain the poet's indent as well as hanging a line that wraps. */
 function passageText(s, block, by = terms) {
   const paint = line => by.length ? text(line, Infinity, by) : line;
-  return block?.kind === 'verse' ? s.split('\n').map(line => h('span', { class: 'fi-verse' }, paint(line))) : paint(s);
+  if (block?.kind !== 'verse') return paint(s);
+  return s.split('\n').map((line, i) => {
+    const indent = block.lines?.[i]?.indent ?? Math.min(6, /^[ \u00A0\t]*/.exec(line)[0].length / 2);
+    return h('span', { class: 'fi-verse', style: { marginInlineStart: indent + 'em' } }, paint(line));
+  });
 }
+/** Where you stopped, with the same band as a search result, before there are words to find. */
 function resume(x, read) {
   const saved = store.get('place.' + x.is, null);
   let words, fraction;
