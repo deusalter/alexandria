@@ -65,14 +65,14 @@ const OUTLINE_MD = [
 try {
   let msId = '';
   const outlinePath = 'The Salt Assize/Plot/Book Outline.md';
-  const secretPath = 'The Salt Assize/Plot/Private Outline.md';
+  const secretPath = 'The Salt Assize/Plot/Private/Private Outline.md';
 
   await check('detects outline notes, excludes closed notes, matches only certain chapters, and leaves drafted chapters untouched', async () => {
     assert.equal((await api('POST', '/api/notes/file', { folder: 'The Salt Assize/Plot', title: 'Book Outline', content: OUTLINE_MD })).status, 201);
-    assert.equal((await api('POST', '/api/notes/file', { folder: 'The Salt Assize/Plot', title: 'Private Outline', content: OUTLINE_MD })).status, 201);
+    assert.equal((await api('POST', '/api/notes/file', { folder: 'The Salt Assize/Plot/Private', title: 'Private Outline', content: OUTLINE_MD })).status, 201);
     assert.equal((await api('POST', '/api/notes/file', { folder: 'The Salt Assize/Plot', title: 'Short Note', content: '# Just a note\n\nTwo lines of prose.' })).status, 201);
-    // Close Private Outline to agents
-    assert.equal((await api('PUT', '/api/notes/privacy', { path: secretPath, allowAgents: false })).status, 200);
+    // Close Private folder to agents
+    assert.equal((await api('PUT', '/api/notes/privacy', { folder: 'The Salt Assize/Plot/Private', allowAgents: false })).status, 200);
 
     const ms = (await api('POST', '/api/manuscripts', { title: 'The Salt Assize', kind: 'novel' })).json.manuscript;
     msId = ms.id;
@@ -180,7 +180,7 @@ try {
       lines.push(`# Part ${p} · Tide ${p}`, '');
       for (let i = 1; i <= 15; i++) {
         const chNo = (p - 1) * 15 + i;
-        lines.push(`## ${chNo}. Lantern Watch ${chNo}`, '', para.repeat(11).trim(), '');
+        lines.push(`## ${chNo}. Lantern Watch ${chNo}`, '', para.repeat(12).trim(), '');
       }
     }
     const bigMd = lines.join('\n');

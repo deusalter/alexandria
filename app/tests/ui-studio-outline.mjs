@@ -54,8 +54,8 @@ await check('From a note previews without # signs or Matched tag, lays out chapt
     ],
   });
   await a.api('POST', '/api/notes/file', { folder: 'The Salt Assize/Plot', title: 'Book Outline', content: OUTLINE_MD });
-  await a.api('POST', '/api/notes/file', { folder: 'The Salt Assize/Plot', title: 'Closed Outline', content: OUTLINE_MD });
-  await a.api('PUT', '/api/notes/privacy', { path: 'The Salt Assize/Plot/Closed Outline.md', allowAgents: false });
+  await a.api('POST', '/api/notes/file', { folder: 'The Salt Assize/Plot/Private', title: 'Closed Outline', content: OUTLINE_MD });
+  await a.api('PUT', '/api/notes/privacy', { folder: 'The Salt Assize/Plot/Private', allowAgents: false });
   await a.api('PUT', `/api/manuscripts/${t.MS}/belongs`, { folders: ['The Salt Assize'], showFirst: false });
 
   const p = t.watch(await (await t.context()).newPage());
