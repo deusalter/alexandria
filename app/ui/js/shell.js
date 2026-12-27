@@ -48,7 +48,7 @@ function fitHead() {
   if (some()) return;
   if (!html.dataset.lines && textZoom() <= 1.25) { delete html.dataset.hangs; html.dataset.lines = 2; if (some()) return; } // more than one line can hold
   if (html.dataset.lines) { html.dataset.lines = 'bare'; if (fits()) return; } // its name gives way to what you can do
-  if (textZoom() > 1.25) {
+  if (textZoom() > 1.25 || document.body.style.getPropertyValue('--f-label')) {
     delete html.dataset.hangs; delete html.dataset.lines;
     html.dataset.bar = 6;
     html.style.setProperty('--bar-h', head.offsetHeight + 'px');
@@ -344,7 +344,6 @@ export async function start() {
   wear(theme, themes[theme].conditions.includes(q.get('light')) ? q.get('light') : lightFor(theme));
   hand.start();
   wireHead();
-  startFullscreen();
   on('face:bar', fitHead);
   on('route', o => {
     fullscreen.flushExit();
