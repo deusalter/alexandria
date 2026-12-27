@@ -81,7 +81,7 @@ export function makeFlow(scroller, o) {
       }
       open = spread ? measure * 2 + fold : measure;
       // Keep margin notes >= 32px from the text and >= 40px from the outer paper edge; tuck inline when narrower.
-      const outerEdge = Math.round(35 * scale);
+      const outerEdge = Math.round(36 * scale);
       const textGap = Math.round(30 * scale);
       const roomSide = padOut - outerEdge - textGap;
       narrow = roomSide < Math.round(120 * scale);
@@ -418,7 +418,7 @@ export function makeFlow(scroller, o) {
   function keepWhole(P) {
     if (P.kept?.length) compose(P); if (rtl(P)) return;
     const all = [...P.blocks.values()].map((x) => x.el); let start = 0;   // what stands before the first change stays as it is
-    for (let pass = 0; pass < 8; pass++) {
+    for (let pass = 0; pass < 16; pass++) {
       const from = P.col.getBoundingClientRect().left - P.col.scrollLeft, leafOf = (r) => Math.floor((r.left - from + geo.fold / 2) / (geo.measure + geo.fold)), turns = (a, b) => !geo.spread || a >> 1 !== b >> 1, found = [];
       for (let i = start; i < all.length; i++) {
         const el = all[i], boxes = el._text && el.dataset.shy !== 'own' ? [...el.getClientRects()] : [], parts = boxes.map(leafOf), led = P.setting && el._held; if (parts.length < 2) continue;
