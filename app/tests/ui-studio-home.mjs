@@ -106,6 +106,8 @@ await check('Studio Home distinguishes draft/plan/thought/empty forms, uses Cont
   // Selecting chapter 2 reveals lower "Write" button, Codex remark in theme hand, and structured right pane
   await p.click('.sh-chapter[data-n="2"]');
   await p.waitForSelector('.sh-write-btn-sub');
+  await p.waitForSelector('.sh-agent-spot .gloss.mk-agent[data-agent="codex"]');
+  await p.waitForSelector('.sh-folder-line:has-text("Places")');
   equal(await p.locator('.sh-write-btn-sub').textContent(), 'Write', 'lower button says Write');
   ok(await p.locator('.sh-agent-spot .gloss.mk-agent[data-agent="codex"]').isVisible(), 'agent remark uses theme mk-agent hand');
 
@@ -298,6 +300,7 @@ await check('single thought alone centers on waiting cords and offers plain fold
   ok(await p.locator('.sh-solo-stage .sh-waiting-cords').isVisible(), 'solo thought shows waiting sewing cords');
   ok(await p.locator('.sh-solo-sheet').isVisible(), 'solo thought shows generous centered slip');
 
+  await p.waitForSelector('.sh-folder-line:has-text("Winter Notes")');
   const paneText = await p.locator('.sh-pane-notes').textContent();
   ok(!/No notes attached yet/i.test(paneText), 'never shows "No notes attached yet."');
   ok(await p.locator('.sh-folder-line:has-text("Winter Notes")').isVisible(), 'offers archive folder as plain line');
