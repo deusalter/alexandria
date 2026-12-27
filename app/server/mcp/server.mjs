@@ -1210,7 +1210,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
     // Of another agent, or gone: the store says so.
     const note = existing?.agent !== canonicalAgent ? { entry: {} } : await noteForTheWork(resolvedArchiveDir, args, { exclusions, archiveMap, before: existing });
     if (note.no) return toolResult(note.no, { isError: true });
-    const [revised] = await stillQuoted(resolvedArchiveDir, [sanitizeMemoryForAgent(await reviseMemoryEntry(resolvedArchiveDir, canonicalAgent, id, note.entry, { byAgent: true, stands: true }))]);
+    const [revised = { id, agent: canonicalAgent }] = await stillQuoted(resolvedArchiveDir, [sanitizeMemoryForAgent(await reviseMemoryEntry(resolvedArchiveDir, canonicalAgent, id, note.entry, { byAgent: true, stands: true }))]);
     await recordOutbound(resolvedArchiveDir, {
       agent: canonicalAgent,
       purpose: 'mcp:revise_own_memory',

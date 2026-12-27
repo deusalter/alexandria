@@ -387,3 +387,4 @@ html[data-theme=zwischenraum] .book.turned .text-head { isolation: isolate; back
 html[data-theme=zwischenraum] .book.turned :is(.text-title, .book-title) { color: #efe8d8; } html[data-theme=zwischenraum] .book.turned .text-head :is(.chap, .book-rest) { color: #98958d; }
 html[data-theme=zwischenraum] .book p.drop { --initial: 5; }
 html[data-theme=zwischenraum] .book p.drop::first-letter { margin-inline-end: .3em; } html[data-theme=zwischenraum] .book p.drop.own-letter::first-letter { color: transparent; }
+/* the night on a cover without a picture (trails.js) */ html[data-theme=zwischenraum] .z-trails { position: absolute; inset: 0; width: 100%; height: 100%; } html[data-theme=zwischenraum] .st-book:has(> .z-trails) .st-author { font-weight: 500; }
