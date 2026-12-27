@@ -126,6 +126,7 @@ export function mount(host, route, ctx) {
     onChapter(P) { P.flow = flow; setTimeout(() => { if (!dead) original?.leaves(P.col); }); setTimeout(notes.left); returns.then((r) => r?.opened(P)); quoting.then((q) => q?.opened(P)); for (const b of file ? P.chapter.blocks : []) for (const x of [b, ...(b.pageBreaks || [])]) if (x.page && x.pageLabel) leaves.set(x.page, x.pageLabel); ctx.opened?.(P); if (visit.on) late = true; else opened(P.id); if (trail.length && trail.at(-1).to !== P.id) { if (visit.on) trail.at(-1).to = P.id; else trail = []; } paint(); },
     // Reading on puts the app's bar out of the way; turning back brings it. Being put somewhere is neither.
     onPlace(p, went) { if (p.read && at && p.book !== at.book && !flow.type.turned) ctx.quiet?.(p.block != null && p.book > at.book); at = p; passage.moved(went); tellPlace(); }, onTrouble: (e, again) => trouble(e, again),
+    onTurn() { if (flow.type.turned) away(true); },
     onSet(gone) { panel.resize(); passage.set(gone); },   // a face that came late moves the margin the panel stands on
   });
   const notes = makeNotes({ host: root, scroller, flow: () => flow, ctx, byKey: () => passage.on, say, hush, lookUp: ctx.api && ((sel) => lookUp(sel)) }), returns = import('./returns.js').then((m) => dead ? null : m.makeReturns({ ctx, flow: () => flow, book, say }), () => null), quoting = import('./quoting.js').then((m) => dead || !ctx.api ? null : m.makeQuoting({ ctx, flow: () => flow }), () => null);   // they come a while after the chapter does
@@ -493,8 +494,13 @@ export function mount(host, route, ctx) {
   }
   let rolled = 0, rolledAt = 0;
   const roll = (e) => {
-    if (!flow.type.turned || e.ctrlKey || e.target.closest?.('.brim')) return; e.preventDefault(); const t = performance.now(); if (t - rolledAt > 400) rolled = 0;
-    rolled += Math.abs(e.deltaY) > Math.abs(e.deltaX) ? e.deltaY : e.deltaX; if (Math.abs(rolled) >= 60 && t - rolledAt > 260) { flow.turn(rolled > 0 ? 1 : -1); rolled = 0; rolledAt = t; away(true); } else if (!rolledAt) rolledAt = t - 300;
+    if (!flow.type.turned || e.ctrlKey || e.target.closest?.('.brim')) return;
+    const horiz = Math.abs(e.deltaX) > Math.abs(e.deltaY);
+    const tbl = horiz && e.target.closest?.('.table');
+    if (tbl && tbl.scrollWidth > tbl.clientWidth + 1) return;
+    e.preventDefault(); const t = performance.now(); if (t - rolledAt > 400) rolled = 0;
+    rolled += horiz ? (flow.rtl ? -e.deltaX : e.deltaX) : e.deltaY;
+    if (Math.abs(rolled) >= 60 && t - rolledAt > 260) { flow.turn(rolled > 0 ? 1 : -1); rolled = 0; rolledAt = t; away(true); } else if (!rolledAt) rolledAt = t - 300;
   };
   scroller.addEventListener('wheel', roll, { passive: false });
   // The hand often rests on a bar while you read: the page goes on all the same.

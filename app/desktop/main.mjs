@@ -1427,7 +1427,7 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('desktop:set-fullscreen', (event, active) => {
-    if (!isMainSender(event) || !mainWindow || mainWindow.isDestroyed()) return { fullScreen: false };
+    if (!isMainSender(event) || !mainWindow || mainWindow.isDestroyed()) return { fullScreen: false, settled: true };
     const want = Boolean(active);
     if (mainWindow.isFullScreen() !== want) {
       desiredFullScreen = want;
@@ -1438,7 +1438,7 @@ function registerIpcHandlers() {
     } else {
       desiredFullScreen = null;
     }
-    return { fullScreen: mainWindow.isFullScreen() };
+    return { fullScreen: mainWindow.isFullScreen(), settled: !fullScreenTransition };
   });
 
   ipcMain.handle('desktop:open-book-dialog', async (event) => {
