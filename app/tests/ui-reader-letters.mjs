@@ -10,7 +10,7 @@ for (const file of fs.readdirSync(dir).filter(f => f.endsWith('.json'))) {
   const where = path.join(dir, file), chapter = JSON.parse(fs.readFileSync(where, 'utf8'));
   const first = Number(chapter.id.match(/^t-moby-dick-([2-5])$/)?.[1] || 0) - 1;
   if (first <= 0) continue;
-  chapter.blocks = [{ id: chapter.id + ':1', kind: 'p', text: starts[first] + ' The tide had taken the boats down to the harbour.'.repeat(10) }];
+  chapter.blocks = [{ id: chapter.id + ':1', kind: 'p', text: starts[first] + ' The tide had taken the boats down to the harbour.'.repeat(50) }];
   fs.writeFileSync(where, JSON.stringify(chapter));
 }
 await t.restart();
@@ -20,8 +20,13 @@ async function sample(theme, n) {
   const block = p.locator('.book[data-text="' + id + '"] p.first').first();
   const key = await block.getAttribute('data-block');
   if (n === 1) ok(await block.evaluate(el => el.classList.contains('drop')), 'expected an initial');
-  await p.keyboard.press('Home');
+  // Scroll the title away so the browser measures the caret on the first line.
+  await block.evaluate(el => {
+    const run = el.closest('.page-run');
+    run.scrollTop += el.getBoundingClientRect().top - run.getBoundingClientRect().top;
+  });
   const was = await at(p);
+  equal(was.block, key, 'the opening paragraph at the top');
   await p.keyboard.press('Alt+y');
   equal(await p.locator('.type-line [data-k=face]').count(), 0, 'Type opens the list directly');
   await p.waitForSelector('.faces-rule svg');
