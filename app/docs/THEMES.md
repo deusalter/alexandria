@@ -157,7 +157,7 @@ Another place, another light and another theme are laid over what you saw in the
 | Verb | Does | Limits (refused and logged past them) |
 |---|---|---|
 | `theme.switch` | `params: { theme, light? }` | A theme that exists, a condition it has. If the person later picks a theme, the agent's choice is marked superseded. |
-| `tokens.tune` | `params:` any of `size` 17–24, `leading` 1.45–1.8, `measure` 56–72, `warmth` −1…1, `contrast` 0.85–1 | And the result must keep body text at 7:1 or above; the check is computed on the live colours. |
+| `tokens.tune` | `params:` any of `size` 17–24, `leading` 1.45–1.8, `measure` 56–72, `warmth` −1…1, `contrast` 0.85–1, or `reading`, `writing`, `interface` set to a bundled family in `server/vocab/shell.json` or `theme` | Body text must stay at 7:1 or above, checked on the live colours. Only the person can choose a private face. |
 | `layout.arrange` | `target: { region }`: `notes` `{place: margin \| inline}`, `glosses` `{state: margin \| folded}`, `chrome` `{state: normal \| quiet}`, `chapters` `{state: open \| folded}`, `graph` `{graph: id}` | Your notes never to the left; glosses and chapters folded, never hidden; regions `marks`/`provenance` always refused. |
 | `library.order`, `library.pull` | `{ by: acquired \| author \| title \| year \| marked }`; `{ query }`, `{ ids, label? }`, or `{ clear: true }` | The pulled books are lit on the shelf the way Find lights them. |
 | `list.arrange` | `target: { surface }`: `human-memory` (or `notes`) or `discovery`; which list or group is open, and in what order | |
