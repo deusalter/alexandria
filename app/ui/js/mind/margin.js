@@ -320,7 +320,7 @@ export function margin(P, n, scroll, body, written = () => null) {
     for (const over of LET_GO) addEventListener(over, free);
   });
   scroll.addEventListener('scroll', follow, { passive: true });
-  P.side.addEventListener('wheel', e => move(e.deltaY), { passive: true });
+  P.side.addEventListener('wheel', e => !e.target.closest('.nearby-open') && move(e.deltaY), { passive: true });
   P.leaf.addEventListener('wheel', e => (e.deltaY > 0 ? left() < 1 : scroll.scrollTop < 1) && turn(e.deltaY), { passive: true });
   // What has the focus is in sight.
   box.addEventListener('focusin', e => {

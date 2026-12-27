@@ -11,11 +11,13 @@
 //   POST /api/discoveries/:id/verdict           ({ verdict: kept|contested|dismissed|new, reason?, answer?, agent? })
 //   POST /api/discoveries/:id/answer            ({ agent?, reason? })
 //   DELETE /api/discoveries/:id                 (moves to trash/discoveries/, never deletes)
+//   POST /api/connections/nearby-note           ({ text, ref })
 //   POST /api/connections/while-writing         ({ paragraph, manuscriptId?, chapterId?, dismissedRefs? })
 
 import { loadArchive } from '../archive.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
 import { todayIso } from '../fs-atomic.mjs';
+import { marginNote } from '../connections/margin.mjs';
 import { untilGone } from '../http.mjs';
 import { API_SECURITY_HEADERS } from '../security.mjs';
 import { generateCandidates, isStrongLocalCandidate } from '../connections/candidates.mjs';
@@ -523,6 +525,20 @@ export const routes = [
       const clientId = typeof rawClientId === 'string' && rawClientId.trim() ? rawClientId.trim().slice(0, 128) : null;
       broadcastArchiveChange(archiveDir, [{ kind: 'discovery', action: 'remove', id: params.id }], { clientId });
       sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/connections/nearby-note',
+    async handler(req, res, { archiveDir, readJsonBody, sendJson, httpError }) {
+      const { signal } = untilGone(res);
+      const { text, ref, open } = await readJsonBody(req) || {};
+      if (typeof text !== 'string' || typeof ref !== 'string' || !/^(?:note:.+|ms-[^/]+\/\d+)$/.test(ref)) {
+        throw httpError(400, 'Expected the words of a note or paragraph and its reference.');
+      }
+      // Strictly local. In particular, never pass this result to the while-writing judge.
+      const item = await marginNote(archiveDir, { text, ref, open, signal });
+      sendJson(res, 200, { item });
     },
   },
   {
