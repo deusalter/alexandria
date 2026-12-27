@@ -135,6 +135,19 @@ await check('what goes further than you asked stands by itself: proposed, it wai
   const [s] = (await a.call('GET', '/suggestions')).suggestions; equal([s.chapter, a.chapter(2).includes(s.before + s.words + s.after)], [2, true], 'it lies beside your words as they are now'); await a.call('POST', `/asked/${r.id}/back`, { only: ['c3'] }); equal([a.note('The Salt Assize/World/The salt law.md'), a.chapter(2).includes('measured short')], [LAW, true], 'one goes back alone'); await a.call('POST', `/asked/${r.id}/take`, { only: ['c2'] }); ok(a.chapter(2).includes('Tobit had read the count'), 'one goes in alone');
   equal((await a.call('POST', `/asked/${r.id}/back`, {})).asked.state, 'back', 'and all of it'); equal(a.all(), before, 'as it was'); says(HORSE); const { id } = await a.ask({ ask: 'What does Tobit know?' }); equal((await a.call('GET', '/asked/' + id)).asked.changes[0].beyond, 'more', 'a proposal always'); says({ ...HORSE, more: false }); equal(of(await a.ask({ ask: 'Let Tobit help her.' })), [['made', undefined]], 'you named him');
 });
+await check('the selection bar changes only the chosen words even when everything proposed lies elsewhere', async () => {
+  const about = { n: 2, selectionOnly: true, part: { before: 'The ', words: 'carts', after: ' stood ready.', at: 4 } };
+  const a = await open(), before = a.all();
+  says({ ...WHY, words: 'The carts stood ready.', instead: 'The carts stood empty.' }, WHY, COUNT, HERS, KNOWS,
+    { gone: 'note:The Salt Assize/World/The salt law.md' });
+  const answer = await a.ask({ about });
+  equal(answer.changes.map(c => c.state), Array(4).fill('waiting'), 'same sentence, another paragraph, another chapter and a note');
+  equal([answer.pages[0].state, answer.gone[0].state], ['waiting', 'waiting'], 'no pages made or removed');
+  equal(a.all(), before, 'the files stand');
+  says({ ...WHY, words: 'The carts stood ready.', instead: 'The wagons stood ready.' });
+  equal((await a.ask({ about })).changes[0].state, 'made', 'the sentence as context for the selected change');
+});
+
 await check('a change elsewhere than you pointed at says so, unless all of it stands there', async () => {
   const at = async (about, ...l) => { const a = await open(); says(...l); return (await a.ask({ about })).changes.map((c) => c.beyond || ''); }, part = { before: '', words: 'The carts stood ready.', after: '', at: 0 }, CART = { ref: `${MS}/02`, words: 'The carts stood ready.', instead: 'The carts stood waiting.' };
   equal(await at({ n: 2 }, WHY, COUNT, HERS), ['', 'chapter', 'chapter'], 'a chapter'); equal(await at({ n: 2 }, COUNT, HERS), ['', ''], 'all of it elsewhere'); equal(await at({ n: 2, part }, CART, WHY, COUNT), ['', 'words', 'words'], 'words'); equal(await at({ path: 'The Salt Assize/World/The salt law.md' }, { ref: 'note:The Salt Assize/World/The salt law.md', words: 'hanging', instead: 'grave' }, WHY), ['', 'page'], 'a page'); equal(await at({}, WHY, COUNT, HERS), ['', '', ''], 'the whole novel');

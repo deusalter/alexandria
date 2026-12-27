@@ -96,6 +96,7 @@ export function selectionBar({ root, view, ask, note, say }) {
     if (bar.hidden || e.ctrlKey || e.altKey || e.metaKey) return false;
     const buttons = [...bar.children], at = buttons.indexOf(e.target);
     if (at < 0 && !view.hasFocus) return false;
+    if (at < 0 && e.key === 'Escape') { hide(); return false; }
     if (e.key === 'Escape' || (at >= 0 && e.key === 'Tab' && (e.shiftKey ? at === 0 : at === buttons.length - 1))) {
       hide(); view.focus(); return true;
     }
