@@ -143,7 +143,7 @@ export default async function walk({ page: p, dir, theme, light, shot, report = 
         await p.fill('.sh-note-find', 'Alma');
         await click('.sh-note-title:text-is("Alma")');
         await wait('.sh-note-full .sh-note-p');
-        await find('.sh-note-edit-link').scrollIntoViewIfNeeded();
+        await find('.sh-note-edit-link').hover();
         await snap('home');
         await click('.sh-note-edit-link');
         await wait('.sheet .md-block');
@@ -230,25 +230,18 @@ export default async function walk({ page: p, dir, theme, light, shot, report = 
         await p.fill('.dl-line', question);
         await p.press('.dl-line', 'Enter');
         await within(() => state.seen.length, 'receiving Ask');
-        await snap('asking');
-        const line = find('.writing-page .cm-line:has-text("Where did you get this")');
-        await line.click({ timeout: 3000 }).catch(e => report('Click ' + e.message.slice(0, 240)));
-        report('Focus ' + await p.evaluate(() => document.activeElement.className));
-        if (await p.evaluate(() => document.activeElement.matches('.cm-content[contenteditable=true]'))) {
-          await key('End');
-          await p.keyboard.type(privateLine);
-          report('After typing ' + await p.evaluate(() => document.activeElement.className + ' ' + AX.state.page.view.state.doc.toString().split('\n').filter(s => s.includes('Where did')).join(' ')));
-          if (await p.evaluate(s => AX.state.page.view.state.doc.toString().includes(s), privateLine)) {
-            await within(() => texts()['01.md'].includes(privateLine), 'writing during Ask');
-            expected = texts();
-          }
-        }
+        await click('.writing-page .cm-line:has-text("Inside was")');
+        await key('Home');
+        await p.keyboard.type('She kept the receipt. ');
+        await within(() => texts()['01.md'].includes('She kept the receipt.'), 'writing during Ask');
+        expected = texts();
         report('Ask writing=' + (expected !== original) + ' still open=' + await find('.dlg').isVisible());
         state.gate.go();
         await within(() => state.seen[0].prompt.includes('next chapter'), 'plan question');
         if (!await find('.dl-line').count()) await click('#ask');
         await wait('.dl-a .ans-body');
         await wait('.dl-foot button[data-agent]');
+        await find('.dl-foot button[data-agent]').hover();
         report('Ask files ' + JSON.stringify(updated()) + ' ' + await summary());
         await snap('ask');
         await click('.dl-foot button[data-agent]');
