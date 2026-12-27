@@ -185,9 +185,10 @@ html[data-theme] .book.turned .reading-body::after { display: none; }
 html[data-theme] .book.turned .column { background: transparent !important; box-shadow: none !important; border: 0 !important; }
 html[data-light=day] .book.turned .plate { background: var(--leaf-paper); }
 .book.turned.full-book:not(.narrow) .reading-body { grid-template-columns: var(--open-w); }
+html .book.turned.full-book.narrow .reading-body { column-gap: calc(44 * var(--u, 1px)); }
 .book.turned.full-book:not(.narrow) .margin { position: absolute; top: var(--book-top, 0px); width: var(--overlay-m, 180px); z-index: 5; pointer-events: none; }
-.book.turned.full-book:not(.narrow) .margin.left { left: calc(16 * var(--u, 1px)); }
-.book.turned.full-book:not(.narrow) .margin.right { right: calc(16 * var(--u, 1px)); left: auto; margin-right: 0; }
+.book.turned.full-book:not(.narrow) .margin.left { left: calc(35 * var(--u, 1px)); }
+.book.turned.full-book:not(.narrow) .margin.right { right: calc(35 * var(--u, 1px)); left: auto; margin-right: 0; }
 .book.turned.full-book:not(.narrow) .margin > * { pointer-events: auto; }
 .book.turned.full-book .page-panel, .reading-host.turning.full-book > .page-panel { top: 0; bottom: 0; box-shadow: 8px 0 30px color-mix(in srgb, #000 14%, transparent); }
 .leaf-bed { position: absolute; z-index: 0; pointer-events: none; background: var(--leaf-paper); border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent); box-shadow: 0 calc(8 * var(--u, 1px)) calc(26 * var(--u, 1px)) color-mix(in srgb, #000 10%, transparent); }

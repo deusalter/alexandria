@@ -36,6 +36,9 @@ await check('paper fills the window edge-to-edge with classical margins, one gro
       const bed = bedEl.getBoundingClientRect();
       const col = f.active.col.getBoundingClientRect();
       const folios = [document.querySelector('.leaf-folio.left')?.textContent, document.querySelector('.leaf-folio.right')?.textContent];
+      const folioL = document.querySelector('.leaf-folio.left').getBoundingClientRect();
+      const footBar = document.querySelector('.read-foot').getBoundingClientRect();
+      const marginR = f.active.right.getBoundingClientRect();
       return {
         edge: Math.round(bed.left) === 0 && Math.round(bed.top) === 0 && Math.round(bed.width) === innerWidth && Math.round(bed.height) === innerHeight,
         bedRect: [Math.round(bed.left), Math.round(bed.top), Math.round(bed.width), Math.round(bed.height)],
@@ -44,6 +47,9 @@ await check('paper fills the window edge-to-edge with classical margins, one gro
         innerHalf: g.fold / 2,
         head: col.top - bed.top,
         foot: bed.bottom - col.bottom,
+        noteGapText: Math.round(marginR.left - col.right),
+        noteGapEdge: Math.round(bed.right - marginR.right),
+        folioAboveBar: Math.round(footBar.top - folioL.bottom),
         colBg: getComputedStyle(f.active.col).backgroundColor,
         bedBg: getComputedStyle(bedEl).backgroundColor,
         folios,
@@ -55,6 +61,8 @@ await check('paper fills the window edge-to-edge with classical margins, one gro
     ok(m.outerLeft > m.innerHalf + 20, `${theme}/${light}: outer left (${m.outerLeft}) wider than inside fold (${m.innerHalf})`);
     ok(m.outerRight > m.innerHalf + 20, `${theme}/${light}: outer right (${m.outerRight}) wider than inside fold (${m.innerHalf})`);
     ok(m.foot > m.head + 15, `${theme}/${light}: foot margin (${m.foot}) deeper than head (${m.head})`);
+    ok(m.noteGapText >= 32 && m.noteGapEdge >= 40, `${theme}/${light}: right margin note keeps >=32px from text (${m.noteGapText}) and >=40px from edge (${m.noteGapEdge})`);
+    ok(m.folioAboveBar >= 8, `${theme}/${light}: outer-foot folio clears the lower bar by ${m.folioAboveBar}px`);
     equal(m.colBg, 'rgba(0, 0, 0, 0)', `${theme}/${light}: column is transparent over the single sheet ground`);
     equal(m.folios, ['1', '2'], `${theme}/${light}: outer-foot folio numbers show 1 and 2`);
     ok(m.read >= 23, `${theme}/${light}: type grew into the 1920 room (${m.read}px)`);
@@ -119,10 +127,10 @@ await check('1280x800 fits two facing pages at default size, keeps manual size, 
   await p.keyboard.press('y');
   await p.waitForSelector('.type-line:not([hidden])');
   const plus = p.locator('.type-line .dial[data-k="size"] button').last();
-  for (let i = 0; i < 6; i++) await plus.click();
+  for (let i = 0; i < 4; i++) await plus.click();
   await p.waitForSelector('.book.turned:not(.spread)');
   const one = await p.evaluate(() => ({ size: AX.state.page.flow.type.size, ownSize: AX.state.page.flow.type.ownSize, single: document.querySelector('.leaf-bed').classList.contains('single'), w: Math.round(document.querySelector('.leaf-bed').getBoundingClientRect().width) }));
-  equal(one.size, 26, 'manual size 26 is kept');
+  equal(one.size, 24, 'manual size 24 is kept');
   ok(one.ownSize && one.single && one.w === 1280, 'switches to one full-bleed page filling 1280px');
 });
 

@@ -50,8 +50,8 @@ export function makeFlow(scroller, o) {
       bookW = W / Math.max(1, H) > 2.2 ? Math.round(H * 2.2) : W;
       edgeBook = bookW >= W - 2;
       const leafW = bookW / 2;
-      const minInner = Math.round(clamp(leafW * 0.072, 36 * scale, 68 * scale));
-      const minOuter = Math.round(clamp(leafW * 0.12, 56 * scale, 120 * scale));
+      const minInner = Math.round(clamp(leafW * 0.075, 36 * scale, 72 * scale));
+      const minOuter = Math.round(clamp(leafW * 0.135, 58 * scale, 130 * scale));
       const availCol = leafW - minInner - minOuter;
       if (availCol >= avg * 50) {
         spread = true;
@@ -59,16 +59,17 @@ export function makeFlow(scroller, o) {
         const manualSize = Boolean(type.ownSize) || type.size !== 20;
         if (!manualSize) {
           const targetChars = clamp(type.chars, 60, 62);
-          const grown = clamp(Math.round(((leafW * 0.65) / (targetChars * avgRatio)) * 2) / 2, read, Math.round(28 * scale));
+          const grown = clamp(Math.round(((leafW * 0.64) / (targetChars * avgRatio)) * 2) / 2, read, Math.round(28 * scale));
           if (grown > read + 0.25) {
             read = grown;
             line = Math.round(read * type.leading);
             avg = avgRatio * read;
           }
         }
-        measure = Math.round(Math.min(avg * clamp(type.chars, 56, 62), availCol));
+        const cap = W >= 1500 ? Math.round(leafW * 0.69) : availCol;
+        measure = Math.round(Math.min(avg * clamp(type.chars, 56, 60), cap, availCol));
         const slack = Math.max(0, leafW - measure);
-        const inner = Math.round(clamp(slack * 0.28, minInner, 98 * scale));
+        const inner = Math.round(clamp(slack * 0.24, minInner, 84 * scale));
         fold = inner * 2;
         padOut = Math.round(leafW - measure - inner);
       } else {
@@ -79,10 +80,12 @@ export function makeFlow(scroller, o) {
         fold = Math.round(48 * scale);
       }
       open = spread ? measure * 2 + fold : measure;
-      // Keep margin items strictly inside the outer paper margin; when the outer margin is tighter (e.g. 1280 spread), tuck notes/footnotes inline so prose is never covered.
-      const roomSide = padOut - Math.round(28 * scale);
+      // Keep margin notes >= 32px from the text and >= 40px from the outer paper edge; tuck inline when narrower.
+      const outerEdge = Math.round(35 * scale);
+      const textGap = Math.round(30 * scale);
+      const roomSide = padOut - outerEdge - textGap;
       narrow = roomSide < Math.round(120 * scale);
-      overlayMargin = narrow ? 0 : Math.min(roomSide, Math.round(240 * scale));
+      overlayMargin = narrow ? 0 : Math.min(roomSide, Math.round(220 * scale));
       margin = overlayMargin;
       gutter = Math.round(14 * scale);
       // Classical vertical margins: deeper foot than head, clearing overlaid bars cleanly.

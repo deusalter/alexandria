@@ -72,7 +72,7 @@ export function makeLeaf(scroller, o) {
     }
     el.style.setProperty('--fold-w', `${o.geo().fold}px`);
     el.style.setProperty('--folio-x', `${Math.round(b.padOut)}px`);
-    el.style.setProperty('--folio-y', `${Math.round(Math.max(16 * b.scale, b.padBot * 0.42))}px`);
+    el.style.setProperty('--folio-y', `${Math.round(Math.max(58 * b.scale, b.padBot * 0.48))}px`);
 
     // Left and right fore-edge stacks tell where you are: thin on the left at start, thin on the right at end.
     const frac = clamp(o.bookProgress?.() ?? 0, 0, 1);
