@@ -75,8 +75,6 @@ async function fixture() {
 // twice that. Only these measured overruns on the current release have
 // temporary higher limits. Lower them as the work leaves the main thread.
 const limits = new Map([
-  ['first start', 550],
-  ['reopen', 500],
   ['GET /api/discoveries/near', 500],
   ['GET /api/graph', 700],
 ]);
