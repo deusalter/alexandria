@@ -611,13 +611,18 @@ export function createPharosScene(canvas, opts = {}) {
     const tgt = STATION_TARGETS[station];
     const firePower = tgt ? 1.0 : mix(0.14, 1.0, smoothstep(1.3, 3.6, t));
     const beamAlpha = tgt ? tgt.beamA : smoothstep(2.0, 4.4, t), sweep = smoothstep(4.8, 8.8, t);
-    const targetPose = tgt || { angle: mix(0.28, 0.46, sweep), lenMul: mix(0.92, 1.18, sweep), spread: mix(1.0, 1.38, sweep), beamA: beamAlpha * 0.98, waterA: 1.0 };
-    const k = reduced || !running ? 1 : 0.08;
-    curPose.angle = mix(curPose.angle, targetPose.angle, k);
-    curPose.lenMul = mix(curPose.lenMul, targetPose.lenMul, k);
-    curPose.spread = mix(curPose.spread, targetPose.spread, k);
-    curPose.beamA = mix(curPose.beamA, targetPose.beamA, k);
-    curPose.waterA = mix(curPose.waterA, targetPose.waterA, k);
+    const arrivalPose = { angle: mix(0.28, 0.46, sweep), lenMul: mix(0.92, 1.18, sweep), spread: mix(1.0, 1.38, sweep), beamA: beamAlpha * 0.98, waterA: 1.0 };
+    if (!tgt) {
+      // Arrival follows the exact deterministic ignition curve with zero initial beam flash.
+      Object.assign(curPose, arrivalPose);
+    } else {
+      const k = reduced || !running ? 1 : 0.08;
+      curPose.angle = mix(curPose.angle, tgt.angle, k);
+      curPose.lenMul = mix(curPose.lenMul, tgt.lenMul, k);
+      curPose.spread = mix(curPose.spread, tgt.spread, k);
+      curPose.beamA = mix(curPose.beamA, tgt.beamA, k);
+      curPose.waterA = mix(curPose.waterA, tgt.waterA, k);
+    }
     ctx.drawImage(layers.sky, 0, 0, L.W, L.H);
     const wPower = (tgt ? 0.85 : beamAlpha * 0.92) * curPose.waterA;
     const fSweep = (tgt ? 0.65 : smoothstep(5.2, 8.8, t) * 1.08) * curPose.waterA;

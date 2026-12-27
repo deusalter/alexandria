@@ -4,7 +4,7 @@
 import { h } from '../dom.js';
 import { createPharosScene } from '../pharos/scene.js';
 import { createPharosStations } from '../pharos/stations.js';
-import { behind } from '../router.js';
+import { behind, leftOff } from '../router.js';
 
 const STILL_TIMES = [0.9, 4.2, 9.5]; // 0: dark + spark, 1: fire + light on sea, 2: light + Alexandria
 
@@ -19,7 +19,7 @@ export function mount(main, route, ctx) {
 
   const leave = () => {
     if (behind()) ctx.back();
-    else ctx.go('#library', { replace: true });
+    else ctx.go(leftOff() || '#library', { replace: true });
   };
 
   const mq = window.matchMedia?.('(prefers-reduced-motion: reduce)');

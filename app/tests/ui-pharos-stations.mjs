@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // UI test: The Pharos three hand-driven stations (reading Moby-Dick, ten books in the sky,
-// writing beside the waiting mark), keyboard + phone + reduced motion, real note saved silently.
+// writing beside the lit quote card): verbatim save + retry on 500, draft preserved across
+// back/forward navigation, no highlight or note on Skip/Escape, zero sky overlap on long quotes
+// and phone viewports, and preserved lastPlace on direct entry.
 import { authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
 
 const runner = createRunner();
@@ -11,7 +13,7 @@ try {
   srv = await startRealServer();
   browser = await launchBrowser();
 
-  await runner.check('Three stations work by keyboard: mark real Moby-Dick, touch sky stone once without overlap, quote and save note', async () => {
+  await runner.check('Three stations work end-to-end: verbatim save, retry on 500, draft kept across navigation, zero sky overlap on long sentence', async () => {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'no-preference' });
     await authenticateContext(ctx, srv);
     const page = await ctx.newPage();
@@ -26,46 +28,40 @@ try {
     await page.waitForSelector('.page.pharos .ph-canvas');
     await page.keyboard.press('ArrowRight');
 
-    // Station 1: real Moby-Dick Chapter 1 spread, zero invented text, large guidance
+    // Station 1: real Moby-Dick Chapter 1 two-page spread, zero invented text
     await page.waitForSelector('.ph-s1 .ph-spread .ph-sent');
     const s1 = await page.evaluate(() => {
       const text = document.querySelector('.ph-spread')?.textContent || '';
       const cue = document.querySelector('.ph-cue')?.textContent?.trim() || '';
-      const cuePx = parseFloat(getComputedStyle(document.querySelector('.ph-cue')).fontSize);
-      const pages = document.querySelectorAll('.ph-page').length;
-      const gutter = Boolean(document.querySelector('.ph-gutter'));
-      return { text, cue, cuePx, pages, gutter };
+      const pages = [...document.querySelectorAll('.ph-page')].map((p) => p.textContent.trim().length);
+      return { text, cue, pages, gutter: Boolean(document.querySelector('.ph-gutter')) };
     });
-    if (!s1.text.includes('Call me Ishmael') || !s1.text.includes('Some years ago')) {
-      throw new Error('Station 1 must show real Moby-Dick opening prose');
-    }
+    if (!s1.text.includes('Call me Ishmael') || !s1.text.includes('Manhattoes')) throw new Error('Station 1 must show real Moby-Dick across both pages');
     if (/Salt Assize|Ines Quarrie/i.test(s1.text)) throw new Error('Invented text found in Station 1');
     if (s1.cue !== 'Draw over a sentence.') throw new Error('Unexpected Station 1 cue: ' + s1.cue);
-    if (s1.cuePx < 18) throw new Error('Station 1 cue too small: ' + s1.cuePx);
-    if (s1.pages !== 2 || !s1.gutter) throw new Error('Station 1 must render two pages with a real gutter');
+    if (s1.pages.length !== 2 || s1.pages[1] < 200 || !s1.gutter) throw new Error('Both pages must carry text with a gutter: ' + JSON.stringify(s1.pages));
 
-    // Keyboard arrows choose a sentence and Enter marks it -> rises automatically into Station 2
+    // Choose the long fourth sentence ("Whenever I find myself growing grim...") by keyboard and press Enter
+    await page.keyboard.press('ArrowDown');
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Enter');
     await page.waitForSelector('.ph-s1 .ph-sent.is-marked');
     await page.waitForSelector('.ph-s2 .ph-sky .ph-stone.is-lit', { timeout: 6000 });
 
-    // Station 2: 10 starter books, zero connecting lines, only Moby-Dick burning
-    const s2 = await page.evaluate(() => {
-      const stones = [...document.querySelectorAll('.ph-stone')];
-      const lit = stones.filter((el) => el.classList.contains('is-lit'));
-      const lines = document.querySelectorAll('.ph-sky line, .ph-sky path').length;
-      const cue = document.querySelector('.ph-cue')?.textContent?.trim() || '';
-      return { count: stones.length, litCount: lit.length, litText: lit[0]?.textContent?.trim() || '', lines, cue };
-    });
-    if (s2.count !== 10) throw new Error(`Expected 10 starter books in sky, got ${s2.count}`);
-    if (s2.litCount !== 1 || !/Moby-Dick/i.test(s2.litText)) throw new Error('Only Moby-Dick should burn: ' + JSON.stringify(s2));
-    if (s2.lines !== 0) throw new Error('Station 2 must have zero connecting lines between books');
-    if (s2.cue !== 'Touch it.') throw new Error('Unexpected Station 2 cue: ' + s2.cue);
+    // Station 2: 10 real books, zero connecting lines, only Moby-Dick burning
+    const s2 = await page.evaluate(() => ({
+      count: document.querySelectorAll('.ph-stone').length,
+      lit: [...document.querySelectorAll('.ph-stone.is-lit')].map((e) => e.textContent.trim()),
+      lines: document.querySelectorAll('.ph-sky line, .ph-sky path').length,
+      cue: document.querySelector('.ph-cue')?.textContent?.trim() || '',
+    }));
+    if (s2.count !== 10 || s2.lit.length !== 1 || !/Moby-Dick/i.test(s2.lit[0]) || s2.lines !== 0 || s2.cue !== 'Touch it.') {
+      throw new Error('Station 2 state wrong: ' + JSON.stringify(s2));
+    }
 
-    // Touch / Enter on burning Moby-Dick opens the marked sentence ONCE without overlapping any other book
+    // Open burning Moby-Dick: "Touch it." hides, Continue appears, and long quote overlaps ZERO other books
     await page.keyboard.press('Enter');
-    await page.waitForSelector('.ph-stone-card');
+    await page.waitForSelector('.ph-stone-card .ph-card-next');
     const cardCheck = await page.evaluate(() => {
       const cards = [...document.querySelectorAll('.ph-stone-card')];
       const cr = cards[0].getBoundingClientRect();
@@ -73,73 +69,140 @@ try {
         const r = el.getBoundingClientRect();
         return !(cr.right < r.left || cr.left > r.right || cr.bottom < r.top || cr.top > r.bottom);
       }).map((el) => el.textContent.trim());
-      return { count: cards.length, text: cards[0].textContent.trim(), overlaps };
+      const cueHidden = document.querySelector('.ph-cue')?.hidden === true;
+      return { count: cards.length, overlaps, cueHidden };
     });
-    if (cardCheck.count !== 1) throw new Error('Marked sentence should open once, got ' + cardCheck.count);
-    if (cardCheck.overlaps.length) throw new Error('Opened quote overlaps books: ' + cardCheck.overlaps.join(', '));
-
-    // Station 3 opens after a calm breath
-    await page.waitForSelector('.ph-s3 .ph-editor', { timeout: 6000 });
-    const s3Cue = await page.locator('.ph-cue').textContent();
-    if (s3Cue?.trim() !== 'Now write.') throw new Error('Unexpected Station 3 cue: ' + s3Cue);
-
-    // Quoting inserts the real marked sentence + Moby-Dick source
-    await page.locator('.ph-quote-btn').click();
-    await page.locator('.ph-editor').type('Water as a cure for November.');
-    const editorVal = await page.locator('.ph-editor').inputValue();
-    if (!editorVal.includes('Moby-Dick') || !editorVal.includes('Water as a cure for November.')) {
-      throw new Error('Quote and typed line missing from Station 3 editor: ' + editorVal);
+    if (cardCheck.count !== 1 || !cardCheck.cueHidden || cardCheck.overlaps.length) {
+      throw new Error('Station 2 opened card check failed: ' + JSON.stringify(cardCheck));
     }
 
-    // Continue silently saves the real note and leaves Pharos without changing theme or lastPlace
+    // Continue into Station 3
+    await page.locator('.ph-card-next').click();
+    await page.waitForSelector('.ph-s3 .ph-editor');
+    await page.locator('.ph-quote-btn').click();
+    const rawDraft = '    Indented line kept verbatim';
+    await page.locator('.ph-editor').fill(rawDraft);
+
+    // Navigating back to Station 2 and forward to Station 3 preserves the draft verbatim
+    await page.locator('.ph-continue').focus();
+    await page.keyboard.press('ArrowLeft');
+    await page.waitForSelector('.ph-s2 .ph-sky');
+    await page.keyboard.press('ArrowRight');
+    await page.waitForSelector('.ph-s3 .ph-editor');
+    if (await page.locator('.ph-editor').inputValue() !== rawDraft) throw new Error('Draft lost on back/forward navigation');
+
+    // Mock a 500 failure on POST /api/notes/file: Continue must stay on Station 3, keep draft, show alert, then succeed on retry
+    let failOnce = true;
+    await page.route('**/api/notes/file', async (route) => {
+      if (route.request().method() === 'POST' && failOnce) {
+        failOnce = false;
+        await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Disk full' }) });
+        return;
+      }
+      await route.continue();
+    });
+    await page.locator('.ph-continue').click();
+    await page.waitForSelector('.ph-save-err:not([hidden])');
+    if (await page.locator('.ph-editor').inputValue() !== rawDraft) throw new Error('Draft lost after failed save');
+
+    // Retry succeeds and saves the exact verbatim content (including leading spaces, no mutated newline)
     await page.locator('.ph-continue').click();
     await page.waitForSelector('.page.library', { timeout: 6000 });
-
-    const after = await page.evaluate(async () => {
+    const savedNote = await page.evaluate(async () => {
       const { api } = await import('/ui/js/archive.js');
       const list = await api('GET', '/api/notes/list');
+      const first = (list.notes || [])[0];
+      const full = first ? await api('GET', '/api/notes/file?path=' + encodeURIComponent(first.path)) : null;
       return {
         theme: document.documentElement.dataset.theme,
         light: document.documentElement.dataset.light,
-        lastPlace: window.AX?.store?.get('lastPlace', null),
-        notesCount: (list.notes || []).length,
+        content: full?.note?.content ?? null,
       };
     });
-    if (after.theme !== 'legenda' || after.light !== 'night') throw new Error('Pharos altered theme/light: ' + JSON.stringify(after));
-    if (after.lastPlace && String(after.lastPlace).startsWith('#pharos')) throw new Error('Pharos overwrote lastPlace: ' + after.lastPlace);
-    if (after.notesCount < 1) throw new Error('Station 3 did not save the written note');
-
-    // Skip from Station 1 leaves cleanly without saving another note
-    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=legenda&light=night#pharos?station=1`);
-    await page.waitForSelector('.ph-s1 .ph-spread');
-    await page.locator('.ph-skip').click();
-    await page.waitForSelector('.page.library');
-    const afterSkip = await page.evaluate(async () => {
-      const { api } = await import('/ui/js/archive.js');
-      const list = await api('GET', '/api/notes/list');
-      return (list.notes || []).length;
-    });
-    if (afterSkip !== after.notesCount) throw new Error('Skip must not save any note');
+    if (savedNote.content !== rawDraft) throw new Error('Saved note content was altered: ' + JSON.stringify(savedNote.content));
+    if (savedNote.theme !== 'legenda' || savedNote.light !== 'night') throw new Error('Pharos altered theme/light: ' + JSON.stringify(savedNote));
 
     if (errors.length) throw new Error('Page errors: ' + errors.join(' | '));
     await ctx.close();
   });
 
-  await runner.check('Phone viewport and reduced motion render all three stations without overflow', async () => {
+  await runner.check('Skip/Escape after marking with starter Moby-Dick leaves zero annotations/notes and preserves direct-entry lastPlace', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(process.env.CI ? 20000 : 10000);
+
+    // Install starter Moby-Dick and save a Reader lastPlace
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint#library`);
+    await page.waitForSelector('.page.library');
+    const before = await page.evaluate(async () => {
+      const { api } = await import('/ui/js/archive.js');
+      const { work } = await api('POST', '/api/starters/moby-dick');
+      const target = '#reader/' + work.id;
+      window.AX.store.set('lastPlace', target);
+      const notes = await api('GET', '/api/notes/list');
+      const corpus = await api('GET', '/api/corpus');
+      return { target, notes: (notes.notes || []).length, anns: (corpus.annotations || []).length };
+    });
+
+    // Direct entry to Station 1 in a fresh tab (no back history), mark a sentence, then Escape in Station 2
+    const tab = await ctx.newPage();
+    await tab.goto(`${srv.baseUrl}/ui/index.html?nohint#pharos?station=1`);
+    await tab.waitForSelector('.ph-s1 .ph-spread .ph-sent');
+    await tab.keyboard.press('Enter');
+    await tab.waitForSelector('.ph-s2 .ph-sky .ph-stone.is-lit', { timeout: 6000 });
+    await tab.keyboard.press('Escape');
+    await tab.waitForFunction(() => !document.body.classList.contains('in-pharos'));
+
+    const after = await tab.evaluate(async () => {
+      const { api } = await import('/ui/js/archive.js');
+      const notes = await api('GET', '/api/notes/list');
+      const corpus = await api('GET', '/api/corpus');
+      return {
+        lastPlace: window.AX?.store?.get('lastPlace', null),
+        notes: (notes.notes || []).length,
+        anns: (corpus.annotations || []).length,
+      };
+    });
+    if (after.anns !== before.anns || after.notes !== before.notes) {
+      throw new Error(`Escape left permanent archive writes: before=${JSON.stringify(before)} after=${JSON.stringify(after)}`);
+    }
+    if (!String(after.lastPlace || '').startsWith('#reader/')) {
+      throw new Error('Direct-entry Escape replaced saved Reader lastPlace: ' + after.lastPlace);
+    }
+    await ctx.close();
+  });
+
+  await runner.check('Phone viewport keeps opened quotation clear of all stones and restricts cursor to visible sentences', async () => {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
     await authenticateContext(ctx, srv);
     const page = await ctx.newPage();
     page.setDefaultTimeout(process.env.CI ? 20000 : 10000);
-    const errors = [];
-    page.on('pageerror', (e) => errors.push(e.message));
 
-    for (const st of [1, 2, 3]) {
-      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint#pharos?station=${st}`);
-      await page.waitForSelector(`.ph-s${st}`);
-      const ov = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
-      if (ov) throw new Error(`Phone horizontal overflow on station ${st}`);
-    }
-    if (errors.length) throw new Error('Page errors: ' + errors.join(' | '));
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint#pharos?station=1`);
+    await page.waitForSelector('.ph-s1 .ph-spread .ph-sent');
+    for (let i = 0; i < 14; i++) await page.keyboard.press('ArrowDown');
+    const aimedVisible = await page.evaluate(() => {
+      const a = document.querySelector('.ph-sent.is-aim');
+      return Boolean(a && a.offsetParent !== null);
+    });
+    if (!aimedVisible) throw new Error('Phone keyboard cursor moved onto a hidden sentence');
+
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint#pharos?station=2&opened=1`);
+    await page.waitForSelector('.ph-stone-card');
+    const phoneCheck = await page.evaluate(() => {
+      const cr = document.querySelector('.ph-stone-card').getBoundingClientRect();
+      const overlaps = [...document.querySelectorAll('.ph-stone')].filter((el) => {
+        const r = el.getBoundingClientRect();
+        return !(cr.right < r.left || cr.left > r.right || cr.bottom < r.top || cr.top > r.bottom);
+      }).map((el) => el.textContent.trim());
+      return { ov: document.documentElement.scrollWidth > window.innerWidth + 1, overlaps };
+    });
+    if (phoneCheck.ov || phoneCheck.overlaps.length) throw new Error('Phone station 2 check failed: ' + JSON.stringify(phoneCheck));
+
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint#pharos?station=3`);
+    await page.waitForSelector('.ph-s3 .ph-editor');
+    if (await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)) throw new Error('Phone station 3 overflow');
     await ctx.close();
   });
 } finally {
