@@ -35,6 +35,7 @@ assert.equal(sent.length, 0, 'typing again keeps the queue quiet');
 advance(400);
 assert.deepEqual(sent.map(x => x.job.all), [['edge']]);
 const first = sent[0];
+assert.equal(first.job.writing, true, 'resume the wash in smaller pieces');
 const cancel = Wash.away(['old page'], () => {});
 Wash.away(['new page'], () => {});
 input();
