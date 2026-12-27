@@ -235,4 +235,5 @@ await check('scales cleanly across 10, 150, and 500 books + 5,000 notes and pres
   assert.ok(Object.keys(cloned.workChapters).length === 18, 'cloneRealGraph must preserve workChapters');
 });
 
+console.log(`failed: ${failed}`);
 process.exit(failed ? 1 : 0);

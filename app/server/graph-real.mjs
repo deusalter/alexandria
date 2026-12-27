@@ -1599,7 +1599,7 @@ export function buildRealGraph(corpusData, opts = {}) {
     if (ci === null) {
       const cid = msRank === 0 ? 'c-manuscripts' : `c-ms-${folderSlug(ms.id || ms.title)}`;
       const msName = cleanShortTitle(ms.title) || 'Manuscripts';
-      ci = ensureCluster(cid, msName, null, [ms.title].slice(0, 8), null, { kind: 'work', ownWork: msRank + 1 });
+      ci = ensureCluster(cid, msName, null, [ms.title].slice(0, 8), [ms.id], { kind: 'work', ownWork: msRank + 1 });
     }
     const msYr = yearFrom(ms.started, todayYear);
     const mi = addNode(ms.id, ms.title, 'work', ci, msYr, 'human');

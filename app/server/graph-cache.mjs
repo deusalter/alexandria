@@ -1302,8 +1302,10 @@ export async function getCachedGraph(archiveDir, { seed = 1, group = null, notes
         discoveries: subDiscoveries,
         agents: [],
       };
-    } else if (targetCluster.id === 'c-manuscripts') {
-      subCorpus = { ...fullCorpus, works: [], texts: [], linkedNotes: [], noteLinks: [], memories: [], annotations: [], summons: [], discoveries: [], agents: [] };
+    } else if (targetCluster.id === 'c-manuscripts' || targetCluster.id.startsWith('c-ms-')) {
+      const wantIds = new Set(targetCluster.workIds || []);
+      const subMs = wantIds.size ? fullCorpus.manuscripts.filter((m) => wantIds.has(m.id)) : fullCorpus.manuscripts;
+      subCorpus = { ...fullCorpus, works: [], texts: [], linkedNotes: [], noteLinks: [], manuscripts: subMs, memories: [], annotations: [], summons: [], discoveries: [], agents: [] };
     } else if (targetCluster.id === 'c-memory') {
       subCorpus = { ...fullCorpus, works: [], texts: [], linkedNotes: [], noteLinks: [], manuscripts: [], annotations: [], summons: [], discoveries: [], agents: [] };
     } else {
