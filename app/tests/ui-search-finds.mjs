@@ -105,23 +105,24 @@ try {
     const aside = await page.evaluate(() => { const see = document.querySelector('.fi-see'); see.style.borderRight = '15px solid transparent'; see.scrollLeft = 50; const by = see.scrollLeft; see.style.borderRight = ''; see.scrollLeft = 0; return by; });
     ok(aside === 0, 'it goes ' + aside + ' px sideways');
   });
-  const found = () => page.locator('#finder .fi-hit').evaluateAll((all) => all.filter((r) => r.querySelector('.fi-line')).map((r) => ({ source: r.querySelector('.fi-under')?.textContent, all: r.innerText.replace(/\s+/g, ' '), marks: [...r.querySelectorAll('.fi-line mark')].map((m) => m.textContent).join('|') })));
+  const found = () => page.locator('#finder .fi-hit').evaluateAll((all) => all.filter((r) => r.querySelector('.fi-line')).map((r) => ({ all: r.innerText.replace(/\s+/g, ' '), marks: [...r.querySelectorAll('.fi-line mark')].map((m) => m.textContent).join('|') })));
   await runner.check('the last word may still be growing, but where it stands whole comes first: in your chapters, in notes and in books', async () => {
     const only = async (name) => { const back = page.locator('.fi-back .word'); if (await back.count()) await back.click(); if (name !== 'Everything') await page.locator('button.fi-group', { hasText: name }).click(); return found(); };
     for (const [typed, whole, grows] of [['the bosk', 'the bosk', 'the bosket'], ['bosk', 'bosk', 'bosket']]) {
-      await type(typed); const all = await found(), names = (lines) => lines.map((l) => `${l.all} [${l.marks}]`).join(' / ');
+      await type(typed); const top = () => page.locator('#hits .fi-hit').evaluateAll(els => Object.fromEntries(els.reverse().map(el => [el.getAttribute('aria-description'), el.dataset.id])));
+      const firstByGroup = await top(), all = await found(), names = (lines) => lines.map((l) => `${l.all} [${l.marks}]`).join(' / ');
       for (const [chip, first, then] of [['Yours', 'Fifth, ', 'Fourth, '], ['Notes', 'Whole, Woods', 'Grown, Woods'], ['In books', 'Bush, Trees', 'Bush, Shrubs']]) {
         const lines = await only(chip), at = (name) => lines.findIndex((l) => l.all.includes(name)), said = names(lines);
         ok(at(first) >= 0 && at(first) < at(then), `${typed}: ${first} is not before ${then}: ${said}`); ok(lines[at(first)].marks === whole && lines[at(then)].marks.split('|')[0] === grows, `${typed}: ${said}`);
         // What only has the longer word does not stand above a book that says it: it is in the list of its kind.
         const there = (name) => all.some((l) => l.all.includes(name));
-        ok(all.some(l => l.source === lines[0].source) && (chip === 'In books' || !there(then)), `${typed}, everything: ${names(all)}`);
+        ok(firstByGroup[chip] === (await top())[chip] && (chip === 'In books' || !there(then)), `${typed}, everything, ${chip}: ${names(all)}`);
       }
       // Beside the list, too: the other places of its chapter are those that say it.
       await page.waitForSelector('.fi-see .fi-text mark'); const beside = await page.locator('.fi-see mark').allInnerTexts(); ok(beside.length === 1 && beside[0] === whole, `${typed}, beside the list: ${beside.join('|')}`);
       await only('Everything');
     }
-    ok((await type('boske')).some((r) => /Fourth, /.test(r)), 'typing on does not find it: ' + (await rows()).join(' / ')); ok(/^“?The skerryman/.test((await type('skerrym'))[0]), (await rows()).join(' / '));
+    await type('boske'); await only('Yours'); ok((await rows()).some((r) => /Fourth, /.test(r)), 'typing on does not find it: ' + (await rows()).join(' / ')); await only('Everything'); ok(/^“?The skerryman/.test((await type('skerrym'))[0]), (await rows()).join(' / '));
     ok(!(await type('bosk ')).some((r) => /Grown, Woods/.test(r)), 'a space after it brings them back: ' + (await rows()).join(' / '));
     // Where it stands whole nowhere, none is kept back for another, whatever their lines show.
     const both = await type('watchman zinn'); ok(['Dock', 'Pier'].every((name) => both.some((r) => r.includes(name + ', Hills'))), both.join(' / '));
@@ -131,7 +132,7 @@ try {
     ok((await type('tarn')).some((r) => /Two, Hills/.test(r)), 'the same word with an ending is kept back: ' + (await rows()).join(' / '));
     // The same for names, and for your days among your notes.
     const before = (all, ...names) => { const at = names.map((n) => all.findIndex((r) => r.includes(n))); ok(at.every((x, i) => x >= 0 && (!i || x > at[i - 1])), `not ${names.join(', ')}: ${all.join(' / ')}`); };
-    await type('bosk'); await only('Books'); before(await rows(), 'The Whole Bosk', 'Growing Bosket');
+    await type('bosk'); await only('Yours'); before(await rows(), 'The Whole Bosk', 'Growing Bosket');
     await only('Chapters'); before(await rows(), 'A Bosk of Trees Wood and Bush', 'Boskets Wood and Bush'); await only('Everything');
     const notes = async (typed) => { await type(typed); const all = page.locator('.fi-group[data-kind=notes][aria-pressed=false]'); if (await all.count()) await all.click(); return rows(); }; // the row that leads to all of them; once pressed, the next word is looked for there
     before(await notes('the bosk'), 'Whole, Woods', 'Apart, Woods', 'Sunday walk', 'Grown, Woods'); before(await notes('the tarn'), 'Beside, Hills', 'Wide, Hills', 'Near, Hills'); await type('the bosk'); await only('Everything'); // Wide: so far apart that its line has only one of them
