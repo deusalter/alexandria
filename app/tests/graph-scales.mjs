@@ -271,7 +271,7 @@ await check('region hysteresis re-splits flat growth, caps at maxRegions, and ca
   const rSix = partitionFolderRegions(sixFlat, { minRegions: 7, maxRegions: 12 });
   assert.equal(rSix.regions.length, 6);
   const prevSix = rSix.regions.map((r) => ({ path: r.path, name: r.name, quiet: r.quiet }));
-  const sixSplit = sixFlat.map((n, idx) => (n.folder === 'F1' ? { ...n, folder: idx % 2 === 0 ? 'F1/Left' : 'F1/Right' } : n));
+  const sixSplit = sixFlat.map((n, idx) => (n.folder === 'F1' ? { ...n, folder: Math.floor(idx / 6) % 2 === 0 ? 'F1/Left' : 'F1/Right' } : n));
   const rSeven = partitionFolderRegions(sixSplit, { minRegions: 7, maxRegions: 12, prevRegions: prevSix });
   assert.equal(rSeven.regions.length, 7, `Expected 7 regions when a flat folder split into two children, got ${rSeven.regions.length}`);
 
@@ -359,12 +359,12 @@ await check('end-to-end cache: reading state lights a book, Scholar citations li
     });
 
     // Add nested notes so we can test ?group= on a nested folder region `Vault/Coast`
-    const notesDir = path.join(dir, 'notes', 'Vault', 'Coast');
+    const notesDir = path.join(dir, 'memory', 'notes', 'Vault', 'Coast');
     await fs.mkdir(notesDir, { recursive: true });
     for (let i = 0; i < 20; i++) {
       await fs.writeFile(path.join(notesDir, `c-${i}.md`), `# Coast ${i}\n\nNote on coast ${i}.\n`, 'utf8');
     }
-    const notesDir2 = path.join(dir, 'notes', 'Vault', 'Ports');
+    const notesDir2 = path.join(dir, 'memory', 'notes', 'Vault', 'Ports');
     await fs.mkdir(notesDir2, { recursive: true });
     for (let i = 0; i < 20; i++) {
       await fs.writeFile(path.join(notesDir2, `p-${i}.md`), `# Port ${i}\n\nNote on port ${i}.\n`, 'utf8');
@@ -427,7 +427,7 @@ await check('end-to-end cache: reading state lights a book, Scholar citations li
     try {
       await ensureArchiveLayout(dirSplit);
       const mkNotes = async (rel, count, prefix) => {
-        const abs = path.join(dirSplit, 'notes', ...rel.split('/'));
+        const abs = path.join(dirSplit, 'memory', 'notes', ...rel.split('/'));
         await fs.mkdir(abs, { recursive: true });
         for (let i = 0; i < count; i++) await fs.writeFile(path.join(abs, `${prefix}-${i}.md`), `# ${prefix} ${i}\n\nText ${i}.\n`, 'utf8');
       };
@@ -442,7 +442,7 @@ await check('end-to-end cache: reading state lights a book, Scholar citations li
       assert.equal(drillANotes.length, 10, `Drilldown on direct A must return 10 notes, got ${drillANotes.length}`);
 
       // Now remove 9 direct notes in A so only 1 remains (folded into child A/B)
-      for (let i = 1; i < 10; i++) await fs.unlink(path.join(dirSplit, 'notes', 'A', `direct-${i}.md`));
+      for (let i = 1; i < 10; i++) await fs.unlink(path.join(dirSplit, 'memory', 'notes', 'A', `direct-${i}.md`));
       const gFolded = await getCachedGraph(dirSplit, { seed: 1 });
       const clAB = gFolded.clusters.find((c) => c.kind === 'folder' && c.folder === 'A/B');
       assert.ok(clAB, 'A/B region exists');
