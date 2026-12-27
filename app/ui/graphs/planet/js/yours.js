@@ -15,7 +15,7 @@ export const ring = ({ S, C, reduced, names = () => null }) => (notes) => {   //
   let from = FRONT - (TAU * share[0] / all) / 2;
   folders.forEach((f, k) => {
     const span = TAU * share[k] / all - GAP, lines = Array.from({ length: lanes }, () => []);
-    arcs.push({ from, span, mid: from + span / 2, name: f.name });
+    arcs.push({ from, span, mid: from + span / 2, name: f.name, unnamed: Boolean(f.unnamed) });
     f.notes.forEach((n, q) => lines[(q * 5 + Math.floor(q / lanes) * 2) % lanes].push(n));
     lines.forEach((line, l) => {
       // spaced as words are, wide and narrow, from one end of the line to the other
@@ -104,7 +104,10 @@ export const ring = ({ S, C, reduced, names = () => null }) => (notes) => {   //
       S.ringed = []; // where these stand in the window: the names on the land keep clear of them (labels.js)
       if (shown <= 0) return;
       const px = Math.round(21 * S.uiScale); pen.font = this.font(px); pen.textBaseline = 'alphabetic'; pen.lineJoin = 'round';
+      const usedBoxes = [];
+      const overlapsBox = (b) => usedBoxes.some((o) => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]);
       arcs.forEach((a, f) => {
+        if (a.unnamed || !a.name) return;
         const R = OUTER + 0.055;
         // along the edge of the ring, letter by letter, the way it is read from here
         const letters = [...a.name], widths = letters.map((c) => pen.measureText(c).width), full = widths.reduce((s, w) => s + w, 0);
@@ -119,7 +122,10 @@ export const ring = ({ S, C, reduced, names = () => null }) => (notes) => {   //
         }
         if (!whole) return;
         const drop = above ? 0 : px * 0.72;
-        if (shown > 0.3) for (const [, gx, gy, rot, w] of glyphs) { const cx = gx - Math.sin(rot) * drop, cy = gy + Math.cos(rot) * drop; S.ringed.push([cx - w / 2 - 5, cy - px * 0.8, cx + w / 2 + 5, cy + px * 0.4]); }
+        const gBoxes = glyphs.map(([, gx, gy, rot, w]) => { const cx2 = gx - Math.sin(rot) * drop, cy2 = gy + Math.cos(rot) * drop; return [cx2 - w / 2 - 5, cy2 - px * 0.8, cx2 + w / 2 + 5, cy2 + px * 0.4]; });
+        if (gBoxes.some(overlapsBox)) return;
+        usedBoxes.push(...gBoxes);
+        if (shown > 0.3) S.ringed.push(...gBoxes);
         for (const pass of [0, 1]) for (const [c, gx, gy, rot, w] of glyphs) {
           pen.save(); pen.translate(gx, gy); pen.rotate(rot); pen.globalAlpha = shown * shade(f);
           if (pass) { pen.fillStyle = '#fff4d8'; pen.fillText(c, -w / 2, drop); } else { pen.strokeStyle = 'rgba(12, 10, 18, .7)'; pen.lineWidth = 4; pen.strokeText(c, -w / 2, drop); }

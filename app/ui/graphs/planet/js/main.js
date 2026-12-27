@@ -189,6 +189,14 @@ async function boot() {
   window.__planet = { W, S, R, C, AG, get L() { return L; }, pickAt: (x, y) => pickAt(x, y), recP: (i) => recP(i), timings: W.timings, buildMs: performance.now() - tb };
   console.log(`[planet] n=${W.N} edges=${W.E} massifs=${W.C} summits=${W.heads.length} routes=${W.routes.length} seas=${W.seas.length} land=${(W.landShare * 100).toFixed(0)}% build ${(performance.now() - tb).toFixed(0)} ms`, JSON.stringify(W.timings));
   mine.place(ring({ S, C, reduced: REDUCED, names: () => L.knockoutBoxes() }), { after: canvas, sched });
+  const uCount = W.g.ground?.unopenedBooks || 0;
+  if (uCount > 0) {
+    const gNote = document.createElement('div');
+    gNote.id = 'ground-count';
+    gNote.style.cssText = 'position:fixed;right:26px;bottom:18px;pointer-events:none;font:italic 14px/1.2 "EB Garamond",Georgia,serif;letter-spacing:0.03em;color:rgba(244,238,220,0.82);text-shadow:0 1px 6px rgba(0,0,0,0.92);z-index:4';
+    gNote.textContent = `${uCount} unopened ${uCount === 1 ? 'book' : 'books'}`;
+    document.body.appendChild(gNote);
+  }
   if (HOSTED) app = joinApp();
   writeChrome(); buildLegend(); buildColumn();
   home(true);
@@ -258,10 +266,13 @@ function resize() {
   if (S.unsized) { S.unsized = false; home(true); if (PARAM.zoom || PARAM.focus || PARAM.select) applyViewParams(); }   // it began without a window to fit
 }
 const north = (T) => { let n = add([0, 0, 1], T, -T[2]); if (Math.hypot(...n) < 1e-3) n = add([1, 0, 0], T, -T[0]); return norm(n); };
-// the presented hemisphere: centred on the land's own weight, north up
+// the presented hemisphere: centred on the person's own work when present, else on the land's own weight, north up
 function homeT() {
   let T;
-  if (!W.massifs.length) {
+  const own = W.massifs.find((m) => m.ownWork === 1);
+  if (own) {
+    T = norm(add(own.dir, north(own.dir), -0.08));
+  } else if (!W.massifs.length) {
     T = [1, 0, 0];
   } else {
     let c = [0, 0, 0];
@@ -857,7 +868,7 @@ function buildScene() {
     const r = W.routes[k]; const mine = focusMassif >= 0 && (r.a === focusMassif || r.b === focusMassif); const hot = S.hoverRoute === k || amb === k;
     if (!top.has(k) && !mine && !hot) continue;
     if (a.fold[r.a] && a.fold[r.b]) continue;
-    let al = routeA * (focusMassif >= 0 && !mine ? 0.3 : 1) * (focus >= 0 || alone() ? 0.35 : 1) * (amb >= 0 && !hot ? 0.3 : 1) * (a.fold[r.a] || a.fold[r.b] ? 0.35 : 1);
+    let al = routeA * (focusMassif >= 0 && !mine ? 0.25 : 1) * (focus >= 0 || alone() ? 0.12 : 1) * (amb >= 0 && !hot ? 0.3 : 1) * (a.fold[r.a] || a.fold[r.b] ? 0.35 : 1);
     if (hot) al = 1;
     const cnt = manyOf(r);
     const w = (1.35 + 0.55 * Math.log2(1 + cnt)) * (1 - 0.25 * S.wRegion - 0.35 * S.wGround) * (hot ? 1.3 : 1) * (S.mode === 'orbit' ? 0.85 : 1);
@@ -887,8 +898,8 @@ function buildScene() {
     for (const [e] of cand.slice(0, 48)) pushEdge(e, S.wGround * 0.85);
   }
   const some = focus >= 0 || !!alone();
-  if (S.link >= 0) pushEdge(S.link, 1, 1.4);
-  else if (focus >= 0) { const list = relationsOf(focus).slice(0, 40); for (const [, e] of list) pushEdge(e, 1, 0.4); gatherPorts(focus, list); }
+  if (S.link >= 0) pushEdge(S.link, 1, 1.8);
+  else if (focus >= 0) { const list = relationsOf(focus).slice(0, 40); for (const [, e] of list) pushEdge(e, 1, 0.9); gatherPorts(focus, list); }
   // ---- marks: records in view (region: summits and the well-related; ground: all)
   const markA = Math.max(S.wRegion * 0.6, S.wGround);
   S.visRecs = []; S.pick = [];
@@ -1163,15 +1174,24 @@ function labelSet() {
   // orbit: the continents named; record counts appear only on hover, selection or year scrub
   // the same name goes on nearer the land when its summit is a book of that name; from the ground on it is a record as any other
   const kept = new Set();
+  const focusMassifs = new Set();
+  if (S.selected >= 0) {
+    focusMassifs.add(W.cl[S.selected]);
+    for (const j of S.neigh) focusMassifs.add(W.cl[j]);
+  } else if (alone()) {
+    for (const j of S.neigh) focusMassifs.add(W.cl[j]);
+  }
   for (const m of W.massifs) {
+    if (m.unnamed) continue;
     const cnt = manyOf(m); if (!cnt || a.fold[m.c]) continue;
+    if ((S.selected >= 0 || alone()) && !focusMassifs.has(m.c)) continue;
     if (S.mode !== 'orbit' && (!m.book || S.wGround > 0.35 || focus === m.top.node || alone())) continue;
     if (!seen(m.top.top, m.top.e)) continue;
     if (S.mode !== 'orbit') { const p = toScreen(m.top.top, 0, m.top.e); if (!inInner(p[0], p[1], -10)) continue; kept.add(m.c); }
     const showCnt = showAllCounts || (!HOSTED && (S.hoverMassif === m.c || (S.selected >= 0 && W.cl[S.selected] === m.c)));   // there a name stays where it is under the pointer
-    const fsMax = 19;
-    const fs = Math.round(Math.max(12, Math.min(fsMax, 10 + 1.5 * Math.sqrt(m.count / 10))) * (a.promote === m.c ? 1.3 : 1) * (S.uiScale || 1));
-    out.push({ id: 'm' + m.c, kind: 'massif', c: m.c, x: m.top.top, e: m.top.e, html: [esc(m.name), showCnt ? fmt(cnt) : ''], fs, pri: 1e6 + m.count + (a.promote === m.c ? 1e7 : 0), alpha: (S.portolanInk ? 1 : (a.promote >= 0 && a.promote !== m.c ? 0.72 : 1)) });
+    const fsMax = m.ownWork === 1 ? 21 : 19;
+    const fs = Math.round(Math.max(m.ownWork === 1 ? 15 : 12, Math.min(fsMax, 10 + 1.5 * Math.sqrt(m.count / 10) + (m.ownWork === 1 ? 3 : 0))) * (a.promote === m.c ? 1.3 : 1) * (S.uiScale || 1));
+    out.push({ id: 'm' + m.c, kind: 'massif', c: m.c, own: Boolean(m.ownWork), x: m.top.top, e: m.top.e, html: [esc(m.name), showCnt ? fmt(cnt) : ''], fs, pri: 1e6 + m.count + (m.ownWork === 1 ? 5e6 : m.ownWork ? 2e6 : 0) + (a.promote === m.c ? 1e7 : 0), alpha: (S.portolanInk ? 1 : (a.promote >= 0 && a.promote !== m.c ? 0.72 : 1)) });
   }
   // region: the range named across its ground, the summits (counts on hover/selection), the passes on the main roads
   // when a summit is itself a record at ground level (or focused), merge its summit & record labels into one
@@ -1185,7 +1205,7 @@ function labelSet() {
     const curM = nearestMassifTo(C.T);
     const curC = curM ? curM.c : -1;
     for (const m of W.massifs) {
-      if (!manyOf(m) || a.fold[m.c] || kept.has(m.c) || (m.book && m.several)) continue;   // land with several books is not one of them
+      if (m.unnamed || !manyOf(m) || a.fold[m.c] || kept.has(m.c) || (m.book && m.several)) continue;   // land with several books is not one of them
       const isCur = m.c === curC;
       const alpha = isCur ? Math.max(arA, 0.58) : arA;
       if (alpha <= 0.03) continue;
@@ -1889,7 +1909,7 @@ function frame(now, dt, wind, real = dt) {
   ease(dtWall);
   updateCamera(dt, dtWall);
   bands(); updateLight(); updateHover();
-  const dimT = S.selected >= 0 || alone() ? 0.3 : 0;
+  const dimT = S.selected >= 0 || alone() ? 0.56 : 0;
   if (Math.abs(dimT - S.dim) < 1e-3 || REDUCED) S.dim = dimT;
   else S.dim += (dimT - S.dim) * (1 - Math.exp(-dtWall / 0.25));
   const camMoving = !!(S.fly || S.drag || S.spin || S.keys.size > 0 || Math.abs(S.tLogD - S.logD) > 0.005 || (S.ambient && S.amb && S.amb.walking));
@@ -1928,7 +1948,7 @@ function isBusy() {
   if (S.ambient || easeBusy || dirty || S.hoverDirty || (S.forceLabel || 0) > 0) return true;
   if (S.fly || S.drag || S.spin || S.keys.size > 0 || S.anchor || Math.abs(S.tLogD - S.logD) > 1e-5) return true;
   if (Math.abs(C.groundR(C.T) - C.rT) > 1e-4) return true;
-  if (Math.abs((S.selected >= 0 || alone() ? 0.3 : 0) - S.dim) > 1e-3) return true;
+  if (Math.abs((S.selected >= 0 || alone() ? 0.56 : 0) - S.dim) > 1e-3) return true;
   if (!labelSettled || (R.pr && R.pr.fence)) return true;
   return false;
 }

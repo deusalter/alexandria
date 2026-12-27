@@ -77,6 +77,8 @@ export function placeOnSphere(W) {
   }
   const sepK = small ? 1.16 : 1.32;
   const homeDir = [1, 0, 0];
+  const ownPrimary = W.g.clusters.findIndex((c) => c.ownWork === 1);
+  if (ownPrimary >= 0) M[ownPrimary] = homeDir.slice();
   for (let it = 0; it < 420; it++) {
     const alpha = 1 - it / 420;
     for (let a = 0; a < C; a++) for (let b = a + 1; b < C; b++) {
@@ -86,13 +88,16 @@ export function placeOnSphere(W) {
       else f = alpha * 0.0012 * Math.min(Wm[a * C + b], 60) * (th - min) * 30 / (30 + Math.min(size[a], size[b]));
       if (!f) continue;
       const denomS = (size[a] + size[b]) || 1;
-      const ma = size[b] / denomS, mb = 1 - ma;
+      const ma = a === ownPrimary ? 0 : b === ownPrimary ? 1 : size[b] / denomS;
+      const mb = a === ownPrimary ? 1 : b === ownPrimary ? 0 : 1 - ma;
       const ta = toward(M[a], M[b]), tb = toward(M[b], M[a]);
       M[a] = norm(add(M[a], ta, f * ma)); M[b] = norm(add(M[b], tb, f * mb));
     }
+    if (ownPrimary >= 0) M[ownPrimary] = homeDir.slice();
     if (small && C > 1) {
       const maxArc = C <= 3 ? 0.62 : 0.96;
       for (let c = 0; c < C; c++) {
+        if (c === ownPrimary) continue;
         const thH = angle(M[c], homeDir);
         const lim = Math.max(0.25, maxArc - rho[c] * 0.45);
         if (thH > lim) M[c] = norm(add(M[c], toward(M[c], homeDir), (thH - lim) * 0.18));
@@ -210,7 +215,19 @@ export function analyse(W) {
     let high = W.headsOf[c][0]; for (const h of W.headsOf[c]) if (h.e > high.e) high = h;
     // where the land has the name of a book, its summit is that book, though a chapter of it may stand a little higher
     if (book && !book.peak) { book.top = W.dir(book.node); book.e = eExact(W, book.top); book.peak = true; }
-    W.massifs.push({ c, top: book || high, book: !!book, several: W.headsOf[c].filter((h) => W.type[h.node] === 0).length > 1, high: high.e, name, count: W.size[c], dir: W.M[c], rho: W.rho[c] });
+    W.massifs.push({
+      c,
+      top: book || high,
+      book: !!book,
+      several: W.headsOf[c].filter((h) => W.type[h.node] === 0).length > 1,
+      high: high.e,
+      name,
+      count: W.size[c],
+      dir: W.M[c],
+      rho: W.rho[c],
+      ownWork: W.g.clusters[c].ownWork || 0,
+      unnamed: Boolean(W.g.clusters[c].unnamed),
+    });
   }
   // Ensure even tiny real-archive works (e.g. 3-node Phaedrus) stand cleanly above the sea as visible islands.
   if (W.massifs.length) {
