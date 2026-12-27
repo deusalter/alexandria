@@ -112,7 +112,7 @@ try {
 
     // Also when the book is already in the Library, while its chapter is still loading.
     await page.keyboard.press('Alt+b'); await page.waitForSelector('.desk-beside', { state: 'hidden' });
-    await page.reload(); await page.waitForSelector('.ed-cite');
+    await reloadReady();
     let releaseText; const holdText = new Promise((r) => { releaseText = r; });
     await page.route('**/api/texts/*', async (route) => { await holdText; await route.continue(); });
     await page.click('.ed-cite'); await Promise.all([page.waitForRequest('**/api/texts/*'), page.click('.cite-acts button:text-is("Read"), .cite-foot button:text-is("Read")')]);
@@ -152,7 +152,7 @@ try {
     // Also from Sources panel beside the manuscript while the paper is still importing.
     await page.keyboard.press('Alt+b'); await page.waitForSelector('.desk-beside', { state: 'hidden' });
     const [salty2] = await titled('Salt'); await call('DELETE', `/api/works/${salty2['x-alexandria'].workId}`); await call('PATCH', `/api/scholar/sources/${salty2.id}`, { workId: null });
-    await page.reload(); await page.waitForSelector('.ed-cite');
+    await reloadReady();
     let releasePanel; const holdPanel = new Promise((r) => { releasePanel = r; });
     await page.route(`**/api/scholar/sources/${salty2.id}/read`, async (route) => { await holdPanel; await route.continue(); });
     await page.keyboard.press('Alt+s'); await page.click('.src-panel .src.one:has-text("Salt and Memory")');
@@ -169,7 +169,7 @@ try {
     // Editing a source field in the Sources panel while Read is pending keeps the panel open and focused.
     await page.keyboard.press('Alt+b'); await page.waitForSelector('.desk-beside', { state: 'hidden' });
     const [salty3] = await titled('Salt'); await call('DELETE', `/api/works/${salty3['x-alexandria'].workId}`); await call('PATCH', `/api/scholar/sources/${salty3.id}`, { workId: null });
-    await page.reload(); await page.waitForSelector('.ed-cite');
+    await reloadReady();
     let releaseEdit; const holdEdit = new Promise((r) => { releaseEdit = r; });
     await page.route(`**/api/scholar/sources/${salty3.id}/read`, async (route) => { await holdEdit; await route.continue(); });
     await page.keyboard.press('Alt+s'); await page.click('.src-panel .src.one:has-text("Salt and Memory")');
