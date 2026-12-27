@@ -91,6 +91,7 @@ async function run() {
           for (const name of names) await fs.writeFile(path.join(dir, name + '.jsonl'),
             JSON.stringify({ id: 'a-' + name, workId: name, note: name + suffix }) + '\n');
         };
+        await idx.sync({ force: true }); // allow a targeted scan on the next call
         const read = fs.readdir;
         const watch = mock.method(fs, 'readdir', read);
         try {
