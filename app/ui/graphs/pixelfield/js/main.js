@@ -210,7 +210,7 @@ function refreshGeometry() {
   { let mx0 = Infinity, my0 = Infinity, mx1 = -Infinity, my1 = -Infinity;
     const liveMargin = Math.max(38, FS2 * 1.85);
     for (const c of CL) {
-      const r = Math.max(c.r * 1.12, c.core * 1.55, 28) + liveMargin;
+      const r = Math.max(c.contourR || 0, c.r * 1.12, c.core * 1.55, 28) + liveMargin;
       mx0 = Math.min(mx0, c.x - r); mx1 = Math.max(mx1, c.x + r);
       my0 = Math.min(my0, c.y - r); my1 = Math.max(my1, c.y + r);
     }
@@ -535,10 +535,13 @@ function fit(snap) {
   const x0 = Math.min(world.fx0, world.mx0 ?? world.fx0), x1 = Math.max(world.fx1, world.mx1 ?? world.fx1);
   const y0 = Math.min(world.fy0, world.my0 ?? world.fy0), y1 = Math.max(world.fy1, world.my1 ?? world.fy1);
   const w = Math.max(1, x1 - x0), h = Math.max(1, y1 - y0);
+  const padX = EMBED ? (C <= 8 ? 56 : 24) : 40;
+  const padY = EMBED ? (C <= 8 ? 44 : 28) : 52;
+  const footGap = foot() + (EMBED && C <= 8 ? 14 : 0);
   z0 = EMBED
-    ? Math.min((Wc - 20) / (w * 1.04), (Hc - 24 - foot()) / (h * 1.06))
-    : Math.min((Wc - 40) / (w * 1.04), (Hc - 52) / (h * 1.05));
-  home = { x: (x0 + x1) / 2 + (EMBED ? 0 : 8 / z0), y: (y0 + y1) / 2 - (EMBED ? 0 : 4 / z0) + foot() / 2 / z0, z: z0 };
+    ? Math.min((Wc - padX) / (w * 1.05), (Hc - padY - footGap) / (h * 1.07))
+    : Math.min((Wc - padX) / (w * 1.04), (Hc - padY) / (h * 1.05));
+  home = { x: (x0 + x1) / 2 + (EMBED ? 0 : 8 / z0), y: (y0 + y1) / 2 - (EMBED ? 0 : 4 / z0) + footGap / 2 / z0, z: z0 };
   if (snap) { cam.x = home.x; cam.y = home.y; cam.logZ = cam.tLogZ = Math.log(z0); }
 }
 const ratio = () => zoom() / z0;
@@ -2189,25 +2192,36 @@ function clearHillsForNotePlot() {
     return maxR + FS2 * 1.25;
   };
   const rims = CL.map(contourRim);
+  CL.forEach((c, idx) => { c.contourR = rims[idx]; });
   const sortedRims = rims.slice().sort((a, b) => a - b);
   const rimMargin = sortedRims[Math.floor(sortedRims.length * 0.5)] || (FS2 * 2.5);
   const spanX = Math.max(400, world.mx1 - world.mx0), spanY = Math.max(300, world.my1 - world.my0);
   const zEst = Math.max(0.05, Math.min((Wc - 40) / (spanX * 1.25), (Hc - 52) / (spanY * 1.25)));
   const paperPad = 24 / zEst; // covers under(pen)'s 15px paper border plus breathing room so no hill edge is ever clipped
   const countK = clamp((Math.log10(Math.max(10, mine.count)) - 1) / 2.7, 0, 1);
+  const smallNotes = mine.count > 0 && mine.count <= 20;
   const targetW = C === 1
     ? rimMargin * 1.95
-    : clamp(Math.max(spanX * (0.20 + 0.16 * countK), rimMargin * (2.4 + 1.5 * countK)), rimMargin * 2.2, Math.max(rimMargin * 2.2, spanX * 0.44));
+    : smallNotes
+      ? clamp(Math.max(spanX * 0.36, rimMargin * 3.4), rimMargin * 3.0, Math.max(rimMargin * 3.2, spanX * 0.48))
+      : clamp(Math.max(spanX * (0.20 + 0.16 * countK), rimMargin * (2.4 + 1.5 * countK)), rimMargin * 2.2, Math.max(rimMargin * 2.2, spanX * 0.44));
   const targetH = C === 1
     ? rimMargin * 1.35
-    : clamp(Math.max(spanY * (0.26 + 0.22 * countK), targetW / 1.35), rimMargin * 2.1, Math.max(rimMargin * 2.1, spanY * 0.56));
+    : smallNotes
+      ? clamp(Math.max(spanY * 0.44, rimMargin * 2.7, targetW * 0.68), rimMargin * 2.5, Math.max(rimMargin * 2.6, spanY * 0.60))
+      : clamp(Math.max(spanY * (0.26 + 0.22 * countK), targetW / 1.35), rimMargin * 2.1, Math.max(rimMargin * 2.1, spanY * 0.56));
 
   let ownIdx = g.clusters.findIndex((c) => c && c.ownWork === 1);
   if (ownIdx < 0) ownIdx = g.clusters.findIndex((c) => c && c.ownWork);
   const mapCx = (world.mx0 + world.mx1) / 2, mapCy = (world.my0 + world.my1) / 2;
 
   let plotX = mapCx, plotY = mapCy, side = 1;
-  if (ownIdx >= 0) {
+  if (ownIdx >= 0 && smallNotes) {
+    // Keep own work and small notebook together right near the middle of the sheet.
+    side = 1;
+    plotX = mapCx + targetW * 0.16;
+    plotY = mapCy;
+  } else if (ownIdx >= 0) {
     const own = CL[ownIdx];
     side = own.x <= mapCx ? 1 : -1;
     const gapOwn = paperPad + rims[ownIdx] + rimMargin * 0.6;

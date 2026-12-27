@@ -2350,12 +2350,14 @@ function drawOverlay() {
     const text = nameText(c);
     const lenScale = (alongParallels && text.length > 18) ? 0.88 : 1;
     const plateScale = alongParallels ? Math.max(0.84, Math.min(1, Math.min(W, H) / 900)) : 1;
-    const fs = Math.round(Math.max(alongParallels ? 9.5 : 11, Math.min(32, (alongParallels ? (7.5 + 8 * big) * lenScale * plateScale : 9 + 11.5 * big) * us * Math.min(2.15, 1 + 0.30 * Math.max(0, zl)))));
+    const compactPole = alongParallels && c === sky.pole && (C <= 2 || sky.rho[c] < 0.30);
+    const fs = Math.round(Math.max(compactPole ? 15 : alongParallels ? 9.5 : 11, Math.min(32, (alongParallels ? (7.5 + 8 * big) * lenScale * plateScale : 9 + 11.5 * big) * us * Math.min(2.15, 1 + 0.30 * Math.max(0, zl)))));
     let alpha = nameA * (st.focusClusterOn > 0.01 ? (c === st.focusCluster ? 1 : 1 - 0.55 * st.focusClusterOn) : 1);
     if (al) alpha *= alC.has(c) ? 0.85 : 0.35;
     else if (st.focusOn > 0.01 && focusNode() >= 0) alpha *= c === comm[focusNode()] ? 1 : 0.45;
     if (R > Math.max(W, H) * 1.45) alpha = 0;
     alpha *= Math.max(0, Math.min(1, (st.epochShown - sinceNow[c] + 0.1) / 0.6));
+    if (compactPole && alpha > 0.02) alpha = Math.max(alpha, 0.96);
     if (alpha < 0.02) continue;
     const font = `${fs}px "IM Fell English SC"`;
     const arN = aCur.names[c];
@@ -2364,7 +2366,8 @@ function drawOverlay() {
       const pl = namePlan.plan.get(c);
       const m = arcMeasure(text, font, nameTrack(text, fs, true));
       const maxRr = Math.max(fs * 3.5, plateR - fs * 1.15);
-      const rr = Math.min(maxRr, R * pl.poleRm + fs * 0.45);
+      const minCompactRr = compactPole ? Math.max(R * 1.28 + fs * 0.65, fs * 3.2) : 0;
+      const rr = Math.min(maxRr, Math.max(minCompactRr, R * pl.poleRm + fs * 0.45));
       const cand = arcLayoutPre(m, p.x, p.y, rr, pl.poleMid, pl.poleFlp);
       const gb = arcGlyphBoxes(cand, fs, 6, true);
       const tb = arcGlyphBoxes(cand, fs, Math.max(16, Math.round(fs * 0.95)), true);
@@ -2441,8 +2444,8 @@ function drawOverlay() {
     if (!L) continue;
     arcClaim(gBoxes); titles.boxes.push(...gBoxes);
     if (tBoxes) titleClaim(tBoxes);
-    const haloN = cl.halo + (alongParallels && !arN ? '0.82)' : '0.88)');
-    const fgN = arN ? agentCss(arN.agent, 1) : nameInk(cl, c) + '1)';
+    const haloN = cl.halo + (alongParallels && !arN ? (compactPole ? '0.94)' : '0.82)') : '0.88)');
+    const fgN = arN ? agentCss(arN.agent, 1) : (compactPole ? cl.name : nameInk(cl, c)) + '1)';
     arcDraw(L, haloN, fgN, arN ? Math.min(1, alpha * 1.1) : alpha);
     // Subtitle first (so the rename seal never crowds it)
     if (zl > 1.0 && zl < 4.5 && !alongParallels && bestRr > 0) {

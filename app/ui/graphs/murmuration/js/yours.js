@@ -18,9 +18,10 @@ export const lanterns = ({ sky, home, there = home, reduced, corner = [0, 0], ni
   };
   const measure = document.createElement('canvas').getContext('2d');
   function lay(font) {
-    const h = home(), top = h.horizon + Math.max(Math.min(34, (H - h.horizon) * 0.3), H * 0.045), deep = H - 10 - top, letters = Math.round(Math.max(20, Math.min(30, H * 0.029)));
+    const h = home(), top = h.horizon + Math.max(46, H * 0.064), deep = Math.max(60, H - 14 - top), letters = Math.round(Math.max(20, Math.min(30, H * 0.029)));
     names = []; let from = 18;
-    const rows = folders.length > 8 ? [0.30, 0.54, 0.76] : [0.40, 0.62];
+    const rows = folders.length > 8 ? [0.30, 0.54, 0.76] : count <= 16 ? [0.22, 0.54, 0.78] : [0.40, 0.62];
+    const smallDepths = [0.16, 0.44, 0.72, 0.90];
     folders.forEach((f, k) => {
       const wide = (W - 36) * share[k] / all, mid = from + wide / 2, text = f.name, atSep = text.indexOf(' · ');
       const pre = atSep > 0 ? text.slice(0, atSep).trim() : '', main = atSep > 0 ? text.slice(atSep + 3).trim() : text;
@@ -43,19 +44,20 @@ export const lanterns = ({ sky, home, there = home, reduced, corner = [0, 0], ni
         if (textW <= roomW) break;
       }
       const half = Math.min(roomW / 2, textW / 2 + 8);
-      const rowFrac = count <= 6 && folders.length === 1 ? 0.16 : rows[k % rows.length];
+      const rowFrac = count <= 6 && folders.length === 1 ? 0.18 : rows[k % rows.length];
       const under = mid - half < corner[0] && top + deep * rowFrac + fpx > H - corner[1];
-      const at = top + deep * (under ? 0.26 : rowFrac);
+      const at = top + deep * (under ? 0.22 : rowFrac);
       const held = Math.min(wide, count <= 6 ? Math.min(wide * 0.72, 220 * f.notes.length) : 150 + 70 * f.notes.length), left = mid - held / 2;
       names.push({ text, pre, main, prePx, twoLines, wide, unnamed: Boolean(f.unnamed), px: fpx, at: onWater(mid, at, h) });
       let q = 0, n = 0;
       if (f.notes.length <= 6 && count <= 16) {
-        // With few notes, place each glowing lantern cleanly in calm foreground water, always clear of the footer corner.
+        // With few notes, use the full depth of the water so lanterns and names breathe cleanly and stay off the tide marks and footer bar.
         f.notes.forEach((i, idx) => {
           const frac = (idx + 0.5) / f.notes.length;
-          const sx = left + held * (0.14 + 0.72 * frac);
-          let sy = top + deep * (0.36 + 0.34 * ((idx + k) % 2 ? 0.85 : 0.22));
-          if (sx < corner[0] + 64 && sy > H - corner[1] - 34) sy = top + deep * (0.28 + 0.12 * (idx % 2));
+          const sx = left + held * (0.12 + 0.76 * frac);
+          const depthFrac = smallDepths[(idx + k * 2) % smallDepths.length];
+          let sy = top + deep * depthFrac;
+          if (sx < corner[0] + 76 && sy > H - corner[1] - 42) sy = top + deep * (0.14 + 0.20 * (idx % 2));
           const [a, d] = onWater(sx, sy, h); px[i] = a; pd[i] = d;
         });
       } else while (n < f.notes.length) {
@@ -92,7 +94,7 @@ export const lanterns = ({ sky, home, there = home, reduced, corner = [0, 0], ni
   };
   const o = [0, 0, 1];
   return {
-    ink: '#fff6e2', halo: 'rgba(34, 20, 44, .8)', thread: '#ffd79a', titleSize: 22,
+    ink: '#fffaf0', halo: 'rgba(48, 28, 62, .36)', haloWidth: 1.5, shadow: { color: 'rgba(34, 18, 48, .62)', blur: 8 }, thread: '#ffe3ad', titleSize: 20,
     font: (n) => `500 ${n}px "Caveat", cursive`,
     moving: () => off !== to.off || near !== to.near,
     step(dt, wind, win) {
@@ -131,7 +133,9 @@ export const lanterns = ({ sky, home, there = home, reduced, corner = [0, 0], ni
         if (o[0] < -40 || o[0] > W + 40) return;
         const slotW = Math.max(48, n.wide * near * 1.65);
         const cx = Math.max(12 + Math.min(slotW / 2, 60), Math.min(W - 12 - Math.min(slotW / 2, 60), o[0]));
-        pen.strokeStyle = 'rgba(34, 20, 44, .6)'; pen.fillStyle = '#fff3d8';
+        pen.save();
+        pen.shadowColor = 'rgba(34, 18, 48, .58)'; pen.shadowBlur = 8; pen.shadowOffsetY = 1;
+        pen.strokeStyle = 'rgba(48, 28, 62, .36)'; pen.fillStyle = '#fff9eb';
         const lpx = near > 1.15 ? Math.min(30, Math.round(n.px * Math.min(1.25, near))) : n.px;
         const ppx = Math.max(10, Math.round(lpx * 0.78));
         if (n.pre && n.twoLines) {
@@ -140,10 +144,10 @@ export const lanterns = ({ sky, home, there = home, reduced, corner = [0, 0], ni
           pen.font = this.font(ppx); const w1 = Math.min(slotW, pen.measureText(`${n.pre} ·`).width);
           pen.font = this.font(lpx); const w2 = Math.min(slotW, pen.measureText(n.main).width);
           const half = Math.max(w1, w2) / 2, box = [cx - half, y1 - ppx * 0.55, cx + half, y2 + lpx * 0.55];
-          if (hits(box)) return;
-          pen.font = this.font(ppx); pen.globalAlpha = shade(f) * 0.86; pen.lineWidth = 4;
+          if (hits(box)) { pen.restore(); return; }
+          pen.font = this.font(ppx); pen.globalAlpha = shade(f) * 0.88; pen.lineWidth = 1.4;
           pen.strokeText(`${n.pre} ·`, cx, y1, slotW); pen.fillText(`${n.pre} ·`, cx, y1, slotW);
-          pen.font = this.font(lpx); pen.globalAlpha = shade(f); pen.lineWidth = 5;
+          pen.font = this.font(lpx); pen.globalAlpha = shade(f); pen.lineWidth = 1.6;
           pen.strokeText(n.main, cx, y2, slotW); pen.fillText(n.main, cx, y2, slotW);
           named.push(box); drawnNames.push(n.text);
         } else if (n.pre) {
@@ -151,20 +155,21 @@ export const lanterns = ({ sky, home, there = home, reduced, corner = [0, 0], ni
           pen.font = this.font(ppx); const w1 = pen.measureText(`${n.pre} · `).width;
           pen.font = this.font(lpx); const w2 = pen.measureText(n.main).width;
           const x0 = cx - (w1 + w2) / 2, box = [x0, o[1] - lpx * 0.6, x0 + w1 + w2, o[1] + lpx * 0.6];
-          if (hits(box)) return;
-          pen.font = this.font(ppx); pen.globalAlpha = shade(f) * 0.86; pen.lineWidth = 4;
+          if (hits(box)) { pen.restore(); return; }
+          pen.font = this.font(ppx); pen.globalAlpha = shade(f) * 0.88; pen.lineWidth = 1.4;
           pen.strokeText(`${n.pre} · `, x0, o[1] + lpx * 0.04); pen.fillText(`${n.pre} · `, x0, o[1] + lpx * 0.04);
-          pen.font = this.font(lpx); pen.globalAlpha = shade(f); pen.lineWidth = 5;
+          pen.font = this.font(lpx); pen.globalAlpha = shade(f); pen.lineWidth = 1.6;
           pen.strokeText(n.main, x0 + w1, o[1]); pen.fillText(n.main, x0 + w1, o[1]);
           named.push(box); drawnNames.push(n.text);
         } else {
           pen.textAlign = 'center'; pen.font = this.font(lpx);
           const half = Math.min(slotW, pen.measureText(n.text).width) / 2, box = [cx - half, o[1] - lpx * 0.6, cx + half, o[1] + lpx * 0.6];
-          if (hits(box)) return;
-          pen.globalAlpha = shade(f); pen.lineWidth = 5;
+          if (hits(box)) { pen.restore(); return; }
+          pen.globalAlpha = shade(f); pen.lineWidth = 1.6;
           pen.strokeText(n.text, cx, o[1], slotW); pen.fillText(n.text, cx, o[1], slotW);
           named.push(box); drawnNames.push(n.text);
         }
+        pen.restore();
       });
       pen.textAlign = 'start'; pen.globalAlpha = 1;
     },

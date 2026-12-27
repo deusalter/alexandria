@@ -380,9 +380,14 @@ export function yours(archive) {
     if (!list.length) return spots.clear();
     const free = mine.held && app?.free(),
       foot = free && [0, free.y + free.h, free.line, size.h],
+      noteDots = ambientSmall
+        ? Array.from({ length: notes.count }, (_, m) => notes.seen[m] >= 0.3 && [notes.x[m] - notes.r[m] - 5, notes.y[m] - notes.r[m] - 5, notes.x[m] + notes.r[m] + 5, notes.y[m] + notes.r[m] + 5]).filter(Boolean)
+        : [],
       taken = [...(painter.others?.() ?? []), ...(foot ? [foot] : [])],
       px = painter.titleSize ?? 17,
-      high = px * 1.25,
+      high = px * 1.28,
+      padX = ambientSmall ? 10 : 6,
+      padY = ambientSmall ? 5 : 0,
       maxTitles = ambientSmall ? Math.min(notes.count, 16) : TITLES + 1;
     pen.font = painter.font(px);
     pen.textBaseline = 'middle';
@@ -393,31 +398,36 @@ export function yours(archive) {
       const first = k === hover || k === mineChosen,
         text = notes.title(k),
         wide = pen.measureText(text).width,
-        gap = notes.r[k] + 7,
-        up = gap + px / 2,
+        gap = notes.r[k] + (ambientSmall ? 9 : 7),
+        up = gap + px * 0.62,
         places = [
           [gap, 0],
           [-gap - wide, 0],
           [-wide / 2, -up],
           [-wide / 2, up],
-          [gap, -px],
-          [gap, px],
-          [-gap - wide, -px],
-          [-gap - wide, px],
+          [gap, -px * 0.95],
+          [gap, px * 0.95],
+          [-gap - wide, -px * 0.95],
+          [-gap - wide, px * 0.95],
           [-wide / 2, -up - high],
           [-wide / 2, up + high],
+          ...(ambientSmall ? [[gap + 14, -up], [gap + 14, up], [-gap - wide - 14, -up], [-gap - wide - 14, up]] : []),
         ];
       let box = null,
         least = first ? Infinity : 1; // only the one you chose or point at is written over something, where it is least
       const had = spots.get(k) ?? 0;
+      const otherDots = ambientSmall ? noteDots.filter((_, m) => m !== k) : [];
       for (const p of [had, ...places.keys()]) {
+        if (p >= places.length) continue;
         const [dx, dy] = places[p];
         const x = notes.x[k] + dx,
           y = notes.y[k] + dy,
           b = [x, y - high / 2, x + wide, y + high / 2];
-        if (x < 6 || x + wide > size.w - 6 || y < px || y > size.h - px) continue;
+        if (x < 8 || x + wide > size.w - 8 || y < px + 4 || y > size.h - px - 4) continue;
         // beside the card rather than under it, though it may end above
-        const cost = taken.filter(t => b[0] < t[2] + 6 && t[0] < b[2] + 6 && b[1] < t[3] && t[1] < b[3]).length + (free && b[2] > free.x + free.w ? 0.5 : 0);
+        const hitTaken = taken.filter(t => b[0] < t[2] + padX && t[0] < b[2] + padX && b[1] < t[3] + padY && t[1] < b[3] + padY).length;
+        const hitDots = otherDots.filter(t => b[0] < t[2] && t[0] < b[2] && b[1] < t[3] && t[1] < b[3]).length;
+        const cost = hitTaken + hitDots + (free && b[2] > free.x + free.w ? 0.5 : 0);
         if (cost >= least) continue;
         least = cost;
         box = b;
@@ -427,12 +437,27 @@ export function yours(archive) {
       if (!box) continue;
       taken.push(box);
       written++;
-      pen.globalAlpha = first ? 1 : ambientSmall ? 0.94 : dim;
-      pen.strokeStyle = painter.halo;
-      pen.lineWidth = 5;
-      pen.strokeText(text, box[0], (box[1] + box[3]) / 2);
-      pen.fillStyle = painter.ink;
-      pen.fillText(text, box[0], (box[1] + box[3]) / 2);
+      pen.globalAlpha = first ? 1 : ambientSmall ? 0.95 : dim;
+      if (painter.shadow) {
+        pen.save();
+        pen.shadowColor = painter.shadow.color;
+        pen.shadowBlur = painter.shadow.blur;
+        pen.shadowOffsetY = 1;
+        if (painter.haloWidth > 0) {
+          pen.strokeStyle = painter.halo;
+          pen.lineWidth = painter.haloWidth;
+          pen.strokeText(text, box[0], (box[1] + box[3]) / 2);
+        }
+        pen.fillStyle = painter.ink;
+        pen.fillText(text, box[0], (box[1] + box[3]) / 2);
+        pen.restore();
+      } else {
+        pen.strokeStyle = painter.halo;
+        pen.lineWidth = painter.haloWidth ?? 5;
+        pen.strokeText(text, box[0], (box[1] + box[3]) / 2);
+        pen.fillStyle = painter.ink;
+        pen.fillText(text, box[0], (box[1] + box[3]) / 2);
+      }
       names.push({ name: text, first, box });
     }
     pen.globalAlpha = 1;

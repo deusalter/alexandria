@@ -68,11 +68,16 @@ export function placeOnSphere(W) {
   for (let c = 0; c < C; c++) { mnx = Math.min(mnx, cx[c]); mxx = Math.max(mxx, cx[c]); mny = Math.min(mny, cy[c]); mxy = Math.max(mxy, cy[c]); }
   const lonSpan = small ? (C === 2 ? 0.76 : Math.min(2 * Math.PI * 0.85, 0.92 + (C - 1) * 0.115)) : 2 * Math.PI * 0.92;
   const latSpan = small ? (C === 2 ? 0.24 : Math.min(1.80, 0.72 + (C - 1) * 0.08)) : 2.0;
+  // With few books (C <= 8), keep massifs on the upper/equatorial visible hemisphere so books and names stay clear of the front orbital ring.
+  const clearRingK = C <= 8 ? 1 : C < 14 ? (14 - C) / 6 : 0;
+  const minZ = clearRingK > 0 ? -1 + 1.08 * clearRingK : -1;
   const M = [];
   for (let c = 0; c < C; c++) {
     const nx = mxx - mnx > 1e-6 ? (cx[c] - mnx) / (mxx - mnx) - 0.5 : 0;
     const ny = mxy - mny > 1e-6 ? (cy[c] - mny) / (mxy - mny) - 0.5 : 0;
-    const lon = nx * lonSpan, lat = -ny * latSpan;
+    const lon = nx * lonSpan;
+    const rawLat = -ny * latSpan;
+    const lat = clearRingK > 0 ? rawLat * (1 - 0.45 * clearRingK) + 0.24 * clearRingK : rawLat;
     M.push([Math.cos(lat) * Math.cos(lon), Math.cos(lat) * Math.sin(lon), Math.sin(lat)]);
   }
   const sepK = small ? 1.16 : 1.32;
@@ -96,6 +101,10 @@ export function placeOnSphere(W) {
         const thH = angle(M[c], homeDir);
         const lim = Math.max(0.25, maxArc - rho[c] * 0.45);
         if (thH > lim) M[c] = norm(add(M[c], toward(M[c], homeDir), (thH - lim) * 0.18));
+        if (clearRingK > 0 && M[c][2] < minZ) {
+          M[c][2] = minZ;
+          M[c] = norm(M[c]);
+        }
       }
     }
   }
