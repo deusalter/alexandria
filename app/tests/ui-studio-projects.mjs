@@ -147,9 +147,10 @@ await check('saved chapter drives Continue/Here, stays visible in long strips at
   await a.api('PUT', `/api/manuscripts/${t.MS}/draft`, { base: v1Base, orderRev: v1.orderRev, order: chs.map((c) => ({ n: c.n, title: c.title })), texts: { '01': 'Updated chapter 1 prose.' } });
 
   const p = await open(a, '#studio/projects');
-  await p.evaluate((msId) => {
-    localStorage.setItem('alexandria.place.' + msId, JSON.stringify({ n: 9, kind: 'chapter', at: 0 }));
-    localStorage.setItem('alexandria.last.studio', `${msId}/09`);
+  await p.evaluate(async (msId) => {
+    const { store } = await import('/ui/js/store.js');
+    store.set('place.' + msId, { n: 9, kind: 'chapter', at: 0 });
+    store.set('last.studio', `${msId}/09`);
     location.hash = '#studio/projects?p=9';
   }, t.MS);
   await p.waitForFunction(() => document.querySelector('.sp-continue-btn')?.textContent?.includes('Chapter 9'));
