@@ -401,8 +401,9 @@ export async function startServer({
     entryRules.stop();
     noteRules.stop();
     closeEventStreams(resolvedArchiveDir);
-    closeNoteIndex(resolvedArchiveDir);
+    const stopped = closeNoteIndex(resolvedArchiveDir);
     releaseArchiveIndex(resolvedArchiveDir);
+    return stopped;
   };
 
   const server = createAppServer({
@@ -428,7 +429,7 @@ export async function startServer({
   } catch (err) {
     // Another Alexandria may have this archive open at that port: what its check found is not written over.
     await stopCheckScheduler(resolvedArchiveDir, { keep: false }).catch(() => {});
-    releaseIndexOnce();
+    await releaseIndexOnce();
     throw err;
   }
 
@@ -463,7 +464,7 @@ export async function startServer({
           forgetErrands(resolvedArchiveDir);
           forgetTwo(resolvedArchiveDir);
           forgetAsked(resolvedArchiveDir);
-          releaseIndexOnce();
+          await releaseIndexOnce();
         }
         if (err) reject(err);
         else resolve();
