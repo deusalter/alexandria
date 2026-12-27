@@ -377,9 +377,11 @@ export function hosted(g) {
       }
       const f = folderById.get(m.id);
       if (!f || !f.members.length) return false;
+      const had = chosen >= 0 || chosenLink >= 0;
       if (chosenLink >= 0) g.chooseLink((chosenLink = -1));
       if (chosen >= 0) g.choose((chosen = -1));
       beside();
+      if (had) say({ type: 'graph.select', node: null });
       regionLit = true;
       g.light(new Set(f.members));
       bring(f.members);

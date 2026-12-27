@@ -6,7 +6,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
-import { ensureArchiveLayout, closeArchiveIndex } from '../server/archive.mjs';
+import { ensureArchiveLayout, closeArchiveIndex, withArchiveIndex } from '../server/archive.mjs';
 import { getCachedGraph } from '../server/graph-cache.mjs';
 import { partitionFolderRegions } from '../server/graph-regions.mjs';
 import { buildClientGraphSource, buildRealGraph, graphToTyped } from '../server/graph-real.mjs';
@@ -515,6 +515,71 @@ await check('duplicate region names carry their parent folder while unique regio
   });
   const names2 = r2.regions.filter((r) => !r.unnamed).map((r) => r.name).sort();
   assert.deepEqual(names2, names1, 'Disambiguated names must stay identical and never double-prefix on note add');
+
+  // Adding a second "Drafts" folder when prevRegions already has 7 regions must promote it and disambiguate both (never hide it as unnamed)
+  const baseSeven = [];
+  for (let i = 0; i < 20; i++) baseSeven.push({ id: `ed-${i}`, folder: 'Essays/Drafts', title: `ED ${i}` });
+  for (const f of ['Coasts', 'Harbours', 'Weather', 'Vessels', 'Surveyors', 'Instruments']) {
+    for (let i = 0; i < 20; i++) baseSeven.push({ id: `${f}-${i}`, folder: f, title: `${f} ${i}` });
+  }
+  const rBase = partitionFolderRegions(baseSeven, { minRegions: 7, maxRegions: 12 });
+  assert.equal(rBase.regions.length, 7);
+  const prevSeven = rBase.regions.map((r) => ({ path: r.path, name: r.name, folders: r.folders, quiet: r.quiet }));
+  const withSecondDrafts = baseSeven.concat(
+    Array.from({ length: 20 }, (_, i) => ({ id: `nd-${i}`, folder: 'Novel/Drafts', title: `ND ${i}` })),
+  );
+  const rAdded = partitionFolderRegions(withSecondDrafts, { minRegions: 7, maxRegions: 12, prevRegions: prevSeven });
+  const addedNames = rAdded.regions.filter((r) => !r.unnamed).map((r) => r.name).sort();
+  assert.equal(rAdded.regions.filter((r) => r.unnamed).length, 0, 'Newly added Novel/Drafts must not be hidden as unnamed');
+  assert.ok(
+    addedNames.includes('Essays · Drafts') && addedNames.includes('Novel · Drafts'),
+    `Expected both Essays · Drafts and Novel · Drafts after adding second Drafts folder; got ${addedNames.join(', ')}`,
+  );
+});
+
+await check('graph cache version bump invalidates stale v17 duplicate folder names on unchanged archive', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-graph-v17-upgrade-'));
+  try {
+    await ensureArchiveLayout(dir);
+    for (const rel of ['Essays/Drafts', 'Novel/Drafts']) {
+      const abs = path.join(dir, 'memory', 'notes', ...rel.split('/'));
+      await fs.mkdir(abs, { recursive: true });
+      for (let i = 0; i < 12; i++) {
+        await fs.writeFile(path.join(abs, `n-${i}.md`), `# ${rel} note ${i}\n\nHarbour tide ${i}.\n`, 'utf8');
+      }
+    }
+    // Build initial cache, then simulate a stale v17 cache entry holding bare "Drafts" names without changing archive files.
+    await getCachedGraph(dir, { seed: 1 });
+    await withArchiveIndex(dir, (idx) => {
+      const rows = idx.db.prepare('SELECT cache_key, revision, value_json FROM graph_cache').all();
+      for (const row of rows) {
+        const parsed = JSON.parse(row.value_json);
+        if (parsed && Array.isArray(parsed.clusters)) {
+          for (const c of parsed.clusters) {
+            if (c.kind === 'folder' && typeof c.name === 'string' && c.name.endsWith('Drafts')) {
+              c.name = 'Drafts';
+              delete c.parentName;
+            }
+          }
+          idx.db.prepare('INSERT OR REPLACE INTO graph_cache (cache_key, revision, value_json) VALUES (?, ?, CAST(? AS TEXT))').run(
+            row.cache_key,
+            row.revision,
+            JSON.stringify(parsed),
+          );
+        }
+      }
+      idx.setMeta('graph_cache_version', '17');
+    });
+    await closeArchiveIndex(dir);
+
+    // Reopen unchanged archive: v18 must invalidate the stale v17 entry and rebuild disambiguated region names.
+    const upgraded = await getCachedGraph(dir, { seed: 1 });
+    const names = upgraded.clusters.filter((c) => c.kind === 'folder' && !c.unnamed).map((c) => c.name).sort();
+    assert.deepEqual(names, ['Essays · Drafts', 'Novel · Drafts'], `Stale v17 cache was not upgraded: ${names.join(', ')}`);
+  } finally {
+    try { await closeArchiveIndex(dir); } catch {}
+    await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
 });
 
 console.log(`failed: ${failed}`);

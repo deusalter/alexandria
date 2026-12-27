@@ -9,7 +9,7 @@ export const lanterns = ({ sky, home, there = home, reduced, corner = [0, 0], ni
   const { count, folders, weight, x, y, r, seen } = notes;
   const px = new Float32Array(count), pd = new Float32Array(count), size = Math.max(1.9, Math.min(6.4, 24 / Math.pow(count, 0.33)));
   const share = folders.map((f) => Math.sqrt(f.notes.length) + 3), all = share.reduce((a, b) => a + b, 0);
-  let order = [], names = [], named = [], laid = '', last = '', swell = 0, W = 0, H = 0;
+  let order = [], names = [], named = [], drawnNames = [], laid = '', last = '', swell = 0, W = 0, H = 0;
   let off = 0, near = 1, to = { off: 0, near: 1 };   // the current: it carries them all aside, and closer together, so that what you follow comes into sight
   // where a place in the window lies on the water when all the flocks are in view
   const onWater = (sx, sy, h) => {
@@ -19,29 +19,40 @@ export const lanterns = ({ sky, home, there = home, reduced, corner = [0, 0], ni
   const measure = document.createElement('canvas').getContext('2d');
   function lay(font) {
     const h = home(), top = h.horizon + Math.max(Math.min(34, (H - h.horizon) * 0.3), H * 0.045), deep = H - 10 - top, letters = Math.round(Math.max(20, Math.min(30, H * 0.029)));
-    names = []; let from = 18; measure.font = font(letters);
+    names = []; let from = 18;
+    const rows = folders.length > 8 ? [0.30, 0.54, 0.76] : [0.40, 0.62];
     folders.forEach((f, k) => {
       const wide = (W - 36) * share[k] / all, mid = from + wide / 2, text = f.name, atSep = text.indexOf(' · ');
       const pre = atSep > 0 ? text.slice(0, atSep).trim() : '', main = atSep > 0 ? text.slice(atSep + 3).trim() : text;
-      const prePx = Math.max(13, Math.round(letters * 0.78));
-      let textW = 0, twoLines = false;
-      if (pre) {
-        measure.font = font(prePx); const pw = measure.measureText(`${pre} · `).width, pw2 = measure.measureText(`${pre} ·`).width;
-        measure.font = font(letters); const mw = measure.measureText(main).width;
-        if (pw + mw <= wide * 0.94) { textW = pw + mw; twoLines = false; }
-        else { textW = Math.max(pw2, mw); twoLines = true; }
-      } else {
-        measure.font = font(letters); textW = measure.measureText(text).width;
+      const roomW = Math.max(wide * 1.18, Math.min(W * 0.16, wide * 1.65));
+      let px = letters, prePx = Math.max(11, Math.round(px * 0.78)), textW = 0, twoLines = false;
+      const measureAt = (sz) => {
+        const ps = Math.max(10, Math.round(sz * 0.78));
+        if (pre) {
+          measure.font = font(ps); const pw = measure.measureText(`${pre} · `).width, pw2 = measure.measureText(`${pre} ·`).width;
+          measure.font = font(sz); const mw = measure.measureText(main).width;
+          if (pw + mw <= wide * 0.94) return { w: pw + mw, two: false, ps };
+          return { w: Math.max(pw2, mw), two: true, ps };
+        }
+        measure.font = font(sz);
+        return { w: measure.measureText(text).width, two: false, ps };
+      };
+      for (let sz = letters; sz >= 13; sz -= 2) {
+        const m = measureAt(sz);
+        px = sz; prePx = m.ps; textW = m.w; twoLines = m.two;
+        if (textW <= roomW) break;
       }
-      const half = Math.min(wide / 2, textW / 2 + 10);
-      const under = mid - half < corner[0] && top + deep * 0.62 + letters > H - corner[1], at = top + deep * (k % 2 && !under ? 0.62 : 0.4);
+      const half = Math.min(roomW / 2, textW / 2 + 8);
+      const rowFrac = rows[k % rows.length];
+      const under = mid - half < corner[0] && top + deep * rowFrac + px > H - corner[1];
+      const at = top + deep * (under ? 0.30 : rowFrac);
       const held = Math.min(wide, 150 + 70 * f.notes.length), left = mid - held / 2;   // a few alone on a wide water keep near their name
-      names.push({ text, pre, main, prePx, twoLines, unnamed: Boolean(f.unnamed), px: letters, at: onWater(mid, at, h), fits: !f.unnamed && textW / 2 + 6 < wide / 2 + 8 });
+      names.push({ text, pre, main, prePx, twoLines, wide, unnamed: Boolean(f.unnamed), px, at: onWater(mid, at, h) });
       let q = 0, n = 0;
       while (n < f.notes.length) {
         q++; const room = q < f.notes.length * 5 + 60;   // in a very small window they lie where they can
         const u = (0.5 + q * 0.7548776662466927) % 1, v = ((0.5 + q * 0.5698402909980532) % 1) ** 1.18, away = Math.min(26, held * 0.09), sx = left + away / 2 + u * (held - away) + (rnd(q, 1) + rnd(q, 2) - 1) * away * (0.5 + v), sy = top + Math.max(0, Math.min(1, v + (rnd(q, 3) - 0.5) * 0.05)) * deep;
-        if (room && Math.abs(sx - mid) < half && Math.abs(sy - at + letters * 0.12) < letters * 0.62) continue;   // calm water around its name
+        if (room && Math.abs(sx - mid) < half && Math.abs(sy - at + px * 0.12) < px * 0.62) continue;   // calm water around its name
         if (room && sx < corner[0] && sy > H - corner[1]) continue;
         const [a, d] = onWater(sx, sy, h), i = f.notes[n++]; px[i] = a; pd[i] = d;
       }
@@ -101,35 +112,49 @@ export const lanterns = ({ sky, home, there = home, reduced, corner = [0, 0], ni
       pen.globalAlpha = 1;
     },
     others: () => [...named, ...years()],
+    drawn: () => drawnNames.slice(),
     names(pen, shade) {
-      named = []; const S = sky(); pen.textBaseline = 'middle'; pen.lineJoin = 'round';
+      named = []; drawnNames = []; const S = sky(); pen.textBaseline = 'middle'; pen.lineJoin = 'round';
+      const hits = (b) => named.some((a) => b[0] < a[2] + 4 && a[0] < b[2] + 4 && b[1] < a[3] + 2 && a[1] < b[3] + 2);
       names.forEach((n, f) => {
-        if (n.unnamed || !n.fits || !project(S, n.at[0], n.at[1], o) || o[1] > H - 8) return;
-        o[0] = off + near * o[0]; pen.strokeStyle = 'rgba(34, 20, 44, .6)'; pen.fillStyle = '#fff3d8';
+        if (n.unnamed || !project(S, n.at[0], n.at[1], o) || o[1] > H - 8) return;
+        o[0] = off + near * o[0];
+        if (o[0] < -40 || o[0] > W + 40) return;
+        const slotW = Math.max(48, n.wide * near * 1.65);
+        const cx = Math.max(12 + Math.min(slotW / 2, 60), Math.min(W - 12 - Math.min(slotW / 2, 60), o[0]));
+        pen.strokeStyle = 'rgba(34, 20, 44, .6)'; pen.fillStyle = '#fff3d8';
+        const lpx = near > 1.15 ? Math.min(30, Math.round(n.px * Math.min(1.25, near))) : n.px;
+        const ppx = Math.max(10, Math.round(lpx * 0.78));
         if (n.pre && n.twoLines) {
           pen.textAlign = 'center';
-          const y1 = o[1] - n.px * 0.46, y2 = o[1] + n.px * 0.44;
-          pen.font = this.font(n.prePx); pen.globalAlpha = shade(f) * 0.86; pen.lineWidth = 4;
-          pen.strokeText(`${n.pre} ·`, o[0], y1); pen.fillText(`${n.pre} ·`, o[0], y1);
-          const w1 = pen.measureText(`${n.pre} ·`).width;
-          pen.font = this.font(n.px); pen.globalAlpha = shade(f); pen.lineWidth = 5;
-          pen.strokeText(n.main, o[0], y2); pen.fillText(n.main, o[0], y2);
-          const half = Math.max(w1, pen.measureText(n.main).width) / 2;
-          named.push([o[0] - half, y1 - n.prePx * 0.55, o[0] + half, y2 + n.px * 0.55]);
+          const y1 = o[1] - lpx * 0.46, y2 = o[1] + lpx * 0.44;
+          pen.font = this.font(ppx); const w1 = Math.min(slotW, pen.measureText(`${n.pre} ·`).width);
+          pen.font = this.font(lpx); const w2 = Math.min(slotW, pen.measureText(n.main).width);
+          const half = Math.max(w1, w2) / 2, box = [cx - half, y1 - ppx * 0.55, cx + half, y2 + lpx * 0.55];
+          if (hits(box)) return;
+          pen.font = this.font(ppx); pen.globalAlpha = shade(f) * 0.86; pen.lineWidth = 4;
+          pen.strokeText(`${n.pre} ·`, cx, y1, slotW); pen.fillText(`${n.pre} ·`, cx, y1, slotW);
+          pen.font = this.font(lpx); pen.globalAlpha = shade(f); pen.lineWidth = 5;
+          pen.strokeText(n.main, cx, y2, slotW); pen.fillText(n.main, cx, y2, slotW);
+          named.push(box); drawnNames.push(n.text);
         } else if (n.pre) {
           pen.textAlign = 'left';
-          pen.font = this.font(n.prePx); const w1 = pen.measureText(`${n.pre} · `).width;
-          pen.font = this.font(n.px); const w2 = pen.measureText(n.main).width;
-          const x0 = o[0] - (w1 + w2) / 2;
-          pen.font = this.font(n.prePx); pen.globalAlpha = shade(f) * 0.86; pen.lineWidth = 4;
-          pen.strokeText(`${n.pre} · `, x0, o[1] + n.px * 0.04); pen.fillText(`${n.pre} · `, x0, o[1] + n.px * 0.04);
-          pen.font = this.font(n.px); pen.globalAlpha = shade(f); pen.lineWidth = 5;
+          pen.font = this.font(ppx); const w1 = pen.measureText(`${n.pre} · `).width;
+          pen.font = this.font(lpx); const w2 = pen.measureText(n.main).width;
+          const x0 = cx - (w1 + w2) / 2, box = [x0, o[1] - lpx * 0.6, x0 + w1 + w2, o[1] + lpx * 0.6];
+          if (hits(box)) return;
+          pen.font = this.font(ppx); pen.globalAlpha = shade(f) * 0.86; pen.lineWidth = 4;
+          pen.strokeText(`${n.pre} · `, x0, o[1] + lpx * 0.04); pen.fillText(`${n.pre} · `, x0, o[1] + lpx * 0.04);
+          pen.font = this.font(lpx); pen.globalAlpha = shade(f); pen.lineWidth = 5;
           pen.strokeText(n.main, x0 + w1, o[1]); pen.fillText(n.main, x0 + w1, o[1]);
-          named.push([x0, o[1] - n.px * 0.6, x0 + w1 + w2, o[1] + n.px * 0.6]);
+          named.push(box); drawnNames.push(n.text);
         } else {
-          pen.textAlign = 'center'; pen.font = this.font(n.px); pen.globalAlpha = shade(f); pen.lineWidth = 5;
-          pen.strokeText(n.text, o[0], o[1]); pen.fillText(n.text, o[0], o[1]);
-          const half = pen.measureText(n.text).width / 2; named.push([o[0] - half, o[1] - n.px * 0.6, o[0] + half, o[1] + n.px * 0.6]);
+          pen.textAlign = 'center'; pen.font = this.font(lpx);
+          const half = Math.min(slotW, pen.measureText(n.text).width) / 2, box = [cx - half, o[1] - lpx * 0.6, cx + half, o[1] + lpx * 0.6];
+          if (hits(box)) return;
+          pen.globalAlpha = shade(f); pen.lineWidth = 5;
+          pen.strokeText(n.text, cx, o[1], slotW); pen.fillText(n.text, cx, o[1], slotW);
+          named.push(box); drawnNames.push(n.text);
         }
       });
       pen.textAlign = 'start'; pen.globalAlpha = 1;

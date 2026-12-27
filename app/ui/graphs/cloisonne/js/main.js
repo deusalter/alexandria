@@ -1116,7 +1116,7 @@ function placeNames(occupied, alpha, panels = []) {
     const Rpx = p.r * state.zoom;
     nameGoal[c] = 0;
     if (far) nameAt[c] = 0;
-    if (alpha <= 0.01 || pinShown.has(hub) || (insShown.has(hub) && plateSpeaks(hub)) || (state.lit && state.lit.has(hub)) || (hub >= 0 && !isThere(hub))) continue;
+    if (alpha <= 0.01 || pinShown.has(hub) || (insShown.has(hub) && plateSpeaks(hub)) || (!p.yours && state.lit && state.lit.has(hub)) || (hub >= 0 && !isThere(hub))) continue;
     if (p.within && Rpx < 58 * vps) continue;   // it has its name as soon as there is room for one
     const [bx, by] = toScreen(p.x, p.y);
     const seenL = Math.max(boundL, bx - Rpx), seenR = Math.min(boundR, bx + Rpx), seenT = Math.max(boundT, by - Rpx), seenB = Math.min(boundB, by + Rpx);

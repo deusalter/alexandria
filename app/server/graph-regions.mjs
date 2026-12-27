@@ -343,17 +343,59 @@ export function partitionFolderRegions(linkedNotes, opts = {}) {
         });
         let foldedCount = 0;
         if (unmatched.length > 0) {
-          const subFolders = [...new Set(unmatched.map((n) => cleanPath(n.folder)))].sort();
-          foldedCount = subFolders.length;
-          const leadName = (quietSpec && quietSpec.name) || (subFolders[0] ? subFolders[0].split('/').pop() : 'Notes');
-          out.push({
-            path: (quietSpec && quietSpec.path) || subFolders[0] || '',
-            name: leadName || 'Notes',
-            folders: subFolders,
-            notes: unmatched,
-            quiet: true,
-            unnamed: true,
-          });
+          const byFolder = new Map();
+          for (const n of unmatched) {
+            const fp = cleanPath(n.folder);
+            let arr = byFolder.get(fp);
+            if (!arr) { arr = []; byFolder.set(fp, arr); }
+            arr.push(n);
+          }
+          const groups = [...byFolder.entries()]
+            .map(([fp, list]) => ({ path: fp, name: fp ? fp.split('/').pop() : 'Notes', notes: list }))
+            .sort((a, b) => b.notes.length - a.notes.length || (a.path < b.path ? -1 : 1));
+          const smallFloor = totalNotes >= 120 ? Math.max(8, Math.floor(totalNotes * 0.018)) : 0;
+          const promoted = [];
+          const leftover = [];
+          for (const g of groups) {
+            const free = maxRegions - out.length - promoted.length;
+            const moreAfter = groups.length - promoted.length - leftover.length - 1;
+            const reserveQuiet = moreAfter >= 1 && (leftover.length > 0 || g.notes.length < smallFloor) ? 1 : 0;
+            const canPromote = free - reserveQuiet >= 1 && (groups.length === 1 || g.notes.length >= smallFloor || (!quietSpec && groups.length <= free));
+            if (canPromote) promoted.push(g);
+            else leftover.push(g);
+          }
+          if (leftover.length === 1 && out.length + promoted.length < maxRegions) {
+            promoted.push(leftover.pop());
+          }
+          for (const g of promoted) {
+            out.push({
+              path: g.path,
+              name: g.name || 'Notes',
+              folders: [g.path],
+              notes: g.notes,
+              quiet: false,
+              unnamed: false,
+            });
+          }
+          if (leftover.length > 0) {
+            const quietNotes = [];
+            const subFolders = [];
+            for (const g of leftover) {
+              subFolders.push(g.path);
+              for (let i = 0; i < g.notes.length; i++) quietNotes.push(g.notes[i]);
+            }
+            subFolders.sort();
+            foldedCount = subFolders.length;
+            const leadName = (quietSpec && quietSpec.name) || (subFolders[0] ? subFolders[0].split('/').pop() : 'Notes');
+            out.push({
+              path: (quietSpec && quietSpec.path) || subFolders[0] || '',
+              name: leadName || 'Notes',
+              folders: subFolders,
+              notes: quietNotes,
+              quiet: true,
+              unnamed: true,
+            });
+          }
         }
         return { regions: disambiguateRegionNames(out), foldedCount };
       }

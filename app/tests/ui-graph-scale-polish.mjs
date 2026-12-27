@@ -47,15 +47,18 @@ try {
     body: 'The tide left salt along the harbour wall and lanterns along the jetty.',
   });
 
-  // Seed 7 regions including 3 duplicate "Drafts" folders and 2 unique folders directly on disk.
+  // Seed 10 regions including 3 duplicate "Drafts" folders with longer parent names and unique folders directly on disk.
   const folderSpecs = [
-    ['Essays/Drafts', 18],
-    ['Novel/Drafts', 17],
-    ['Letters/Drafts', 16],
+    ['Research Papers/Drafts', 18],
+    ['Travel Journals/Drafts', 17],
+    ['Personal Essays/Drafts', 16],
     ['Atlas/Harbours', 15],
     ['Atlas/Coasts', 15],
     ['Fieldwork/Soundings', 14],
     ['Fieldwork/Instruments', 14],
+    ['Archive/Chronicles', 14],
+    ['Archive/Weather', 14],
+    ['Archive/Vessels', 14],
   ];
   for (const [rel, count] of folderSpecs) {
     const dir = path.join(srv.archiveDir, 'memory', 'notes', ...rel.split('/'));
@@ -112,11 +115,18 @@ try {
         };
       }),
     );
-    for (const want of ['Essays · Drafts', 'Novel · Drafts', 'Letters · Drafts']) {
+    for (const want of ['Research Papers · Drafts', 'Travel Journals · Drafts', 'Personal Essays · Drafts']) {
       const hit = draftHits.find((h) => h.text === want);
       must(hit, `Find missing ${want}; got ${JSON.stringify(draftHits.map((h) => h.text))}`);
       must(hit.preText && hit.preSize < hit.mainSize, `Expected smaller parent prefix for ${want}: ${JSON.stringify(hit)}`);
     }
+
+    // Cloisonne keeps matching folder plates visible during a Find region search.
+    const platesDuringFind = await page.evaluate(() => {
+      const doc = document.querySelector('#graph-host iframe:not([hidden])').contentDocument;
+      return [...doc.querySelectorAll('.bname.yours')].filter((el) => parseFloat(getComputedStyle(el).opacity) > 0.1).map((el) => el.querySelector('.n').textContent.replace(/\s+/g, ' ').trim());
+    });
+    must(platesDuringFind.some((t) => t.includes('Drafts')), `Cloisonne hid folder plates during Find: ${JSON.stringify(platesDuringFind)}`);
 
     await page.locator('.gfoot-find').fill('Harbours');
     await waitForCondition(async () => (await page.locator('.gfoot-hits button').count()) >= 1, 'Find hit for Harbours', 12000);
@@ -155,7 +165,7 @@ try {
         };
       });
     });
-    for (const want of ['Essays · Drafts', 'Novel · Drafts', 'Letters · Drafts']) {
+    for (const want of ['Research Papers · Drafts', 'Travel Journals · Drafts', 'Personal Essays · Drafts']) {
       const p = plates.find((x) => x.text === want);
       must(p, `Cloisonne missing plate ${want}; got ${JSON.stringify(plates.map((x) => x.text))}`);
       must(p.hasPre && p.preSize < p.mainSize, `Cloisonne plate ${want} must render first word smaller: ${JSON.stringify(p)}`);
@@ -199,7 +209,7 @@ try {
       };
     });
     must(info.pole === 'The Salt Assize', `Expected Uranographia pole to be own work The Salt Assize, got ${info.pole}`);
-    must(info.folderNames.includes('Essays · Drafts') && info.folderNames.includes('Harbours'), `Unexpected folder names: ${JSON.stringify(info.folderNames)}`);
+    must(info.folderNames.includes('Research Papers · Drafts') && info.folderNames.includes('Harbours'), `Unexpected folder names: ${JSON.stringify(info.folderNames)}`);
   });
 
   await runner.check('Pixelfield gives the note block dedicated ground beside own work and clear of every book hill', async () => {
@@ -247,7 +257,16 @@ try {
         `${slug} settled`,
         20000,
       );
-      await page.waitForTimeout(250);
+      await page.waitForTimeout(300);
+      if (slug === 'murmuration') {
+        const drawn = await page.evaluate(() => {
+          const w = document.querySelector('#graph-host iframe:not([hidden])').contentWindow;
+          return w.graph.written().folders || [];
+        });
+        for (const want of ['Research Papers · Drafts', 'Travel Journals · Drafts', 'Personal Essays · Drafts', 'Harbours']) {
+          must(drawn.includes(want), `Murmuration dropped folder label ${want}; drawn=${JSON.stringify(drawn)}`);
+        }
+      }
     }
   });
 
