@@ -1158,6 +1158,7 @@ export function mountHome(host, route, ctx) {
       draft.orderRev = res.orderRev;
       draft.nextN = newN + 1;
       draft.texts[nn(newN)] = { text: '', rev: res.revs?.[nn(newN)] || '' };
+      planKeeper.adoptServer(msId, newN, null);
       ctx.kept?.(draft.manuscript);
       selectedN = newN;
       renderHeader();
