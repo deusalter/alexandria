@@ -1,4 +1,5 @@
 // The setting of the type, on one line above the foot. The page changes as you do, and none of it is covered.
+import { faceList } from '../js/face-list.js';
 import { h } from './set.js';
 
 export const TYPE = { size: 20, leading: 1.56, chars: 66, edge: 'even', turned: false, numbers: false };
@@ -12,9 +13,9 @@ export function fit(t) {
 export const READING = [['edge', ['even', 'Even'], ['ragged', 'Ragged']], ['turned', [false, 'Scroll'], [true, 'Turn']], ['numbers', 'Numbers']];
 // o: { host, get(), set(type), onClose(from), choices: [[key, [value, name], …] or [key, name]], more(): what else stands on it }
 export function makeTypeLine(o) {
-  let open = false, from = null;
+  let open = false, from = null, list;
   const el = h('div', { class: 'type-line even', role: 'group', 'aria-label': 'Type', hidden: true }); o.host.append(el);
-  const change = (patch) => { o.set(fit({ ...o.get(), ...patch })); draw(); };
+  const change = (patch) => { o.set(fit({ ...o.get(), ...patch }), patch); draw(); };
   function dial(name, key, show) {
     const [lo, hi, by] = STEP[key], v = o.get()[key], to = (d) => change({ [key]: Math.round((v + d * by) * 100) / 100 });
     return h('div', { class: 'dial', role: 'spinbutton', tabindex: '0', 'data-k': key, 'aria-label': name, 'aria-valuemin': lo, 'aria-valuemax': hi, 'aria-valuenow': v, 'aria-valuetext': show(v), onkeydown: (e) => { const d = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key]; if (d) { e.preventDefault(); e.stopPropagation(); to(d); } } },
@@ -22,15 +23,31 @@ export function makeTypeLine(o) {
       h('button', { type: 'button', tabindex: '-1', 'aria-hidden': 'true', disabled: v <= lo, onclick: () => to(-1) }, '−'), h('span', { class: 'dial-v' }, show(v)), h('button', { type: 'button', tabindex: '-1', 'aria-hidden': 'true', disabled: v >= hi, onclick: () => to(1) }, '+'));
   }
   const pick = (key, ...opts) => h('div', { class: 'picks', role: 'radiogroup', 'data-k': key }, opts.map(([v, name]) => { const yes = o.get()[key] === v; return h('button', { type: 'button', role: 'radio', 'aria-checked': String(yes), tabindex: yes ? '0' : '-1', onclick: () => change({ [key]: v }), onkeydown: (e) => { if (!/^Arrow/.test(e.key)) return; e.preventDefault(); e.stopPropagation(); const i = opts.findIndex((x) => x[0] === o.get()[key]); change({ [key]: opts[(i + 1) % opts.length][0] }); } }, name); }));
+
+  const face = h('button', { type: 'button', 'data-k': 'face', 'aria-expanded': 'false', onclick: () => {
+    if (list) return list.close();
+    const opts = o.face();
+    face.ariaExpanded = 'true';
+    list = faceList({ ...opts, host: o.host, done(keep) {
+      list = null;
+      face.ariaExpanded = 'false';
+      opts.done(keep); draw(); face.focus({ preventScroll: true });
+    } });
+    foot.observe(el); fitList();
+  } }, 'Face');
+  function fitList() {
+    list?.el.style.setProperty('--foot', o.host.getBoundingClientRect().bottom - el.getBoundingClientRect().top + 'px');
+  }
+  const foot = new ResizeObserver(fitList);
   function draw() {
     const f = el.contains(document.activeElement) && document.activeElement.closest('[data-k]')?.dataset.k;
-    el.replaceChildren(dial('Size', 'size', String), dial('Lines', 'leading', (v) => v.toFixed(2)), dial('Width', 'chars', String), ...(o.choices || READING).map(([key, ...opts]) => Array.isArray(opts[0]) ? pick(key, ...opts) : h('button', { type: 'button', class: 'one', 'data-k': key, 'aria-pressed': String(!!o.get()[key]), onclick: () => change({ [key]: !o.get()[key] }) }, opts[0])), ...(o.more?.() || []));
+    el.replaceChildren(o.face ? face : document.createTextNode(''), dial('Size', 'size', String), dial('Lines', 'leading', (v) => v.toFixed(2)), dial('Width', 'chars', String), ...(o.choices || READING).map(([key, ...opts]) => Array.isArray(opts[0]) ? pick(key, ...opts) : h('button', { type: 'button', class: 'one', 'data-k': key, 'aria-pressed': String(!!o.get()[key]), onclick: () => change({ [key]: !o.get()[key] }) }, opts[0])), ...(o.more?.() || []));
     if (f) { const x = el.querySelector(`[data-k="${f}"]`) || el.querySelector('.dial'); (x.matches('[tabindex],button') ? x : x.querySelector('[tabindex="0"]')).focus({ preventScroll: true }); }
   }
   function show(by) { from = by || document.activeElement; open = true; el.hidden = false; draw(); el.querySelector('.dial').focus({ preventScroll: true }); }
-  function close() { if (!open) return; open = false; el.hidden = true; o.onClose(from); }
+  function close() { if (!open) return; list?.close(); open = false; el.hidden = true; o.onClose(from); }
   el.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } });
-  return { el, show, close, draw, get open() { return open; }, destroy() { el.remove(); } };
+  return { el, show, close, draw, get open() { return open; }, destroy() { list?.destroy(); foot.disconnect(); el.remove(); } };
 }
 
 // A message that is wider than the room between the buttons stands on a line of its own above them.

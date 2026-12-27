@@ -7,6 +7,7 @@ import { A, agentName, api } from './archive.js';
 import { emit, on } from './bus.js';
 import { command, keyed } from './commands.js';
 import { h, twin } from './dom.js';
+import { families, names, voices } from './typefaces.js';
 import { graphLooks } from './graph-looks.js';
 import { computeLibraryPull } from './library-pull.js';
 import { PAINTED, known, making, worn } from './mind/compositions.js';
@@ -201,6 +202,10 @@ function check(d) {
       return { ok: true };
     case 'tokens.tune':
       for (const k of Object.keys(p)) {
+        if (Object.hasOwn(voices, k)) {
+          if (p[k] !== 'theme' && !families.includes(p[k])) return refuse(d, 'Choose a bundled face or the theme.');
+          continue;
+        }
         if (!BOUNDS[k]) return refuse(d, `“${k}” is not a token an agent may tune. Tunable: size, leading, measure, warmth, contrast.`);
         const [lo, hi] = BOUNDS[k];
         if (typeof p[k] !== 'number' || p[k] < lo || p[k] > hi) return refuse(d, `${k} ${p[k]} is outside the limits (${lo} to ${hi}).` + (k === 'size' && p[k] < lo ? ' Body text may not be set below 17 px.' : '') + (k === 'contrast' && p[k] < lo ? ' Lowering contrast that far would fail the 7:1 reading floor.' : ''));
@@ -388,6 +393,7 @@ function apply(st, opts = {}) {
   };
   if (st.theme !== state.theme || st.light !== state.light) wear(st.theme, st.light);
   const t = st.tune || {};
+  names(store, t);
   if (t.size) root.setProperty('--text-size', t.size + 'px');
   if (t.leading) root.setProperty('--leading', t.leading);
   if (t.measure) root.setProperty('--measure', t.measure + 'ch');
@@ -937,6 +943,8 @@ hand.toggle = function (show) {
 };
 /** Once, when the app starts: the views and active arrangements you kept, and the way in from outside. */
 hand.start = function () {
+  names(store, {});
+  on('face:chosen', voice => hand.userSuperseded('tokens.tune', null, { of: p => Object.hasOwn(p, voice), noRender: true }));
   hand.views = store.get('views', []);
   offerViews();
   const saved = store.get('hand.state', null);

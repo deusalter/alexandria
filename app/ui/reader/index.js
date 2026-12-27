@@ -1,3 +1,4 @@
+import { chosen, easier, family, own, resolveFace } from '../js/typefaces.js';
 // The Reader: one book, open where you left it. mount(host, route, ctx) puts it in a place and returns
 // { destroy, focus, show(route) }. Everything it needs from the app comes in ctx; it knows no theme and no server.
 import { makeFlow } from './flow.js';
@@ -100,7 +101,22 @@ export function mount(host, route, ctx) {
     const lang = P.chapter.ocr?.language || book.work.ocr?.language || book.work.language || 'en';
     return `Read by a machine · ${ocrLanguageLabel(lang)}`;
   };
-  const tuned = () => { const t = ctx.tuned?.() || {}; return fit({ ...type, ...Object.fromEntries(Object.entries(t).filter(([, v]) => v != null)), ...(scan && { turned: false }) }); };
+
+  const faceId = () => chosen(store, 'reading', book.work.id);
+  let specimen;
+  const edge = () => easier(specimen ?? faceId()) ? store.get('face.alignment.' + (specimen ?? faceId()), 'ragged') : type.edge;
+  function setFace(id = faceId(), cut = family(id)) {
+    if (cut) {
+      scroller.style.setProperty('--reader-face', cut + ', var(--f-text)');
+      scroller.style.setProperty('--reader-adjust', own(id) || !id ? '.47' : 'none');
+    } else {
+      scroller.style.removeProperty('--reader-face');
+      scroller.style.removeProperty('--reader-adjust');
+      resolveFace(id, () => { if (!dead && specimen === undefined && faceId() === id) { setFace(); flow.setType(tuned(), at); } });
+    }
+  }
+  setFace();
+  const tuned = () => { const t = ctx.tuned?.() || {}; return fit({ ...type, edge: edge(), ...Object.fromEntries(Object.entries(t).filter(([, v]) => v != null)), ...(scan && { turned: false }) }); };
   const flow = makeFlow(scroller, {
     said: ctx.announce,
     chapters: book.chapters, load: book.load, book: ctx.quote || scan ? null : book.work, type: tuned(), scale: ctx.scale, asset: ctx.asset && ((src) => ctx.asset(book.work.id, src)), colophon, endsAt: ctx.quote || scan || book.work.guide ? null : book.chapters[endsWith(book.chapters)]?.id, end: () => ctx.end?.(book.work), keys: book.work.guide ? keyLabel : null,
@@ -274,7 +290,18 @@ export function mount(host, route, ctx) {
   function togglePanel(what, by) { if (panel.open) return panel.close(); look?.close(); line.close(); notes.hide(); panel.from = null; panel.show(what, by); press(buttons[what], true); }
   const syncPages = () => { if (!buttons.pages) return; buttons.pages.hidden = scan; buttons.pages.setAttribute('aria-pressed', String(!!flow.type.turned)); };
   function togglePages() { if (scan) return; type = fit({ ...type, turned: !flow.type.turned }); store.set('type', type); flow.setType(tuned()); syncPages(); if (line.open) line.draw(); panel.resize(); look?.resize(); tellPlace(); ctx.announce?.(flow.type.turned ? 'Pages.' : 'Scrolling.'); }
-  const line = makeTypeLine({ host: root, more: () => [...(aloud?.choice() || []), ...(pace ? [pace.choice()] : [])], get: () => type, set: (t) => { type = t; store.set('type', t); flow.setType(tuned()); syncPages(); panel.resize(); look?.resize(); tellPlace(); }, onClose: (from) => { press(buttons.type, false); refocus(from); } });
+
+  function faceOptions() {
+    const anchor = flow.place(), blocks = [...(flow.active?.blocks.values() || [])].map(x => x.el);
+    const start = Math.max(0, blocks.findIndex(el => el.dataset.block === anchor?.block));
+    let words = (blocks[start]?._text || '').slice(anchor?.at || 0);
+    for (let i = start + 1; i < blocks.length && words.length < 220; i++) words += ' ' + (blocks[i]._text || '');
+    return { store, book: book.work.id, voice: 'reading', words, size: flow.geo.read,
+      preview(id, cut) { specimen = id; setFace(id, cut); flow.setType(tuned(), anchor); },
+      done() { specimen = undefined; setFace(); flow.setType(tuned(), anchor); tellPlace(); },
+    };
+  }
+  const line = makeTypeLine({ host: root, face: faceOptions, more: () => [...(aloud?.choice() || []), ...(pace ? [pace.choice()] : [])], get: () => ({ ...type, edge: edge() }), set: (t, patch) => { if (easier(faceId())) { if (patch.edge) store.set('face.alignment.' + faceId(), patch.edge); t.edge = type.edge; } type = t; store.set('type', t); flow.setType(tuned()); syncPages(); panel.resize(); look?.resize(); tellPlace(); }, onClose: (from) => { press(buttons.type, false); refocus(from); } });
   const near = foot.firstElementChild; let spoken = null, aloud = null;
   // Pictures of pages say nothing: a scan is read aloud from when its text has been read.
   function hear() {
@@ -354,7 +381,7 @@ export function mount(host, route, ctx) {
   // True when the key was the Reader's.
   function key(e) { if (plate.open && !e.ctrlKey && !e.metaKey && !e.altKey && !ctx.over?.(e)) { if (!plate.key(e)) return false; e.preventDefault(); return true; } let mine = false, from = null; keys(e, () => { mine = true; from = plate.close(true); e.preventDefault(); }); if (from && document.activeElement === document.body) refocus(from); /* what you asked for did not take the keyboard */ return mine; }
   function keys(e, done) {
-    if (dead || e.defaultPrevented || macsPress(e)) return;
+    if (dead || e.defaultPrevented || e.target.closest?.('.faces') || macsPress(e)) return;
     const alt = altKey(e), k = alt || e.key, low = k.length === 1 ? k.toLowerCase() : k, typing = e.target.closest?.(EDITING);
     if (k === 'Tab' && !typing && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && offered && (e.target === document.body || e.target.matches('.blk'))) { offered = false; const undo = status.querySelector('button'); if (undo) { done(); undo.focus(); return; } }
     if (!typing && e.shiftKey && /^(Arrow|Page|Home|End)/.test(k)) passage.grow(k === 'ArrowUp' && !e.altKey && !e.ctrlKey && !e.metaKey);
@@ -672,10 +699,10 @@ export function mount(host, route, ctx) {
       const q = r.query?.get?.('at'), top = trail.at(-1), first = !!top && 'visit' in top && (q ? top.q === q : !!r.state?.block && top.block === r.state.block);
       const same = r.restored && r.arg === flow.active?.id && (yours(r) || first), hop = () => { let step = null; if (!same) leave(r.arg); else if (trail.at(-1)?.textId === r.arg && trail.at(-1).to === r.arg) step = trail.pop(); show(r, hop).then((there) => { if (there || dead) return; if (!same) trail.pop(); else if (step) trail.push(step); }); }; hop(); } return true; },
     // Drawn again in the same place (another theme, a window opened over it): the same words stay under the eye.
-    again() { plate.close(true); const p = at; flow.setType(tuned(), p); if (p && p.block == null && !flow.type.turned) flow.edge(false); panel.again(); passage.again(); tellPlace(); paint(); aloud?.draw(); if (flow.active) ctx.opened?.(flow.active); },
+    again() { plate.close(true); const p = at; setFace(); flow.setType(tuned(), p); if (p && p.block == null && !flow.type.turned) flow.edge(false); panel.again(); passage.again(); tellPlace(); paint(); aloud?.draw(); if (flow.active) ctx.opened?.(flow.active); },
     // The archive was read again: marks made, changed or taken away elsewhere, and what agents say, are followed on the pages that are here.
     follow() { flow.stay(() => { for (const c of book.chapters) { const P = flow.pageOf(c.id); if (P) { notes.follow(P, book.marks(P.id, P.chapter.blocks)); if (voices(P)) flow.settle(P); } } }); aloud?.draw(); },
-    retune() { flow.setType(tuned()); }, relayout() { flow.reflow(); },
+    retune() { setFace(); flow.setType(tuned(), at); }, relayout() { flow.reflow(); },
     focus() { (flow.active?.col || scroller).focus({ preventScroll: true }); },
     destroy() { dead = true; pace?.destroy(); removeEventListener('alexandria:closing', closing); for (const b of bars) b.removeEventListener('wheel', overBar); clearTimeout(resting); clearTimeout(sheetKept); clearTimeout(sayTimer); clearTimeout(ocrPollTimer); hideCrop(); if (at) keep(); document.removeEventListener('pointermove', onMove); ro.disconnect(); clearTimeout(dimmed); if (words) CSS.highlights.delete('page-find'); if (came) CSS.highlights.delete('page-came'); passage.destroy(); notes.destroy(); returns.then((r) => r?.destroy()); quoting.then((q) => q?.destroy()); aloud?.destroy(); panel.destroy(); look?.destroy(); line.destroy(); plate.destroy(); original?.destroy(); flow.destroy(); ctx.quiet?.(false); root.remove(); },
   };

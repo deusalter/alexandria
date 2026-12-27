@@ -1,4 +1,7 @@
 /* Settings: the parts at the left as a page of contents, one of them open. */
+.set-look .looks[hidden] { display: none; }
+.set-look .set-face { max-width: 100%; overflow-wrap: anywhere; font-family: var(--cut, var(--f-label)); font-size: var(--t-3); }
+.set-look .set-what { min-width: 0; }
 .page.settings { --names: calc(268 * var(--u)); display: grid; grid-template-columns: calc(212 * var(--u)) minmax(0, 1fr); gap: var(--s-6); height: 100%; padding: var(--s-5) var(--edge) 0; box-sizing: border-box; font-family: var(--f-label); color: var(--ground-ink); }
 .set-nav { display: flex; flex-direction: column; margin-left: calc(var(--s-3) * -1); }
 .set-nav a { position: relative; height: calc(58 * var(--u)); display: flex; align-items: center; padding: 0 var(--s-3); text-decoration: none; font: var(--title-style) var(--title-weight) var(--t-6)/1 var(--f-display); letter-spacing: -.015em; color: var(--ground-soft); transition: color var(--m-1); }
