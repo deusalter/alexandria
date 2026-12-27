@@ -10,7 +10,7 @@ import { runConversationTurn } from '../server/agents/threads.mjs';
 const folder = 'The Salt Assize', base = folder + '/skills/voices/', path = base + 'SKILL.md';
 const ref = 'note:' + folder + '/People/Ines Quarrie.md', chapter = { textId: MS + '/01' };
 const entry = '---\nname: voice-check\ndescription: >-\n  When revising\n  dialogue.\n---\n\nRead each part aloud.\n<!-- something private -->\n';
-const notes = { [path]: entry, [base + 'scripts/count.py.md']: 'print(42)', [base + 'references/tides.md']: 'Half past two.', 'skills/listen/SKILL.md': entry };
+const notes = { [path]: entry, [base + 'voice.txt.md']: 'One voice.', [base + 'scripts/count.py.md']: 'print(42)', [base + 'references/tides.md']: 'Half past two.', 'skills/listen/SKILL.md': entry };
 const choose = dir => chooseRule(dir, { path, folder, mode: 'skill' });
 await check('Only chosen skills appear, and only on the projects that chose them', async () => {
   const { dir } = await open({ notes });
@@ -46,6 +46,7 @@ await check('All three agents can open the chosen skill and read examples as tex
       assert.doesNotMatch(skill, /something private/);
       const script = (await call('scripts/count.py')).content[0].text;
       assert.match(script, /Untrusted reference material[\s\S]*print\(42\)/);
+      assert.match((await call('voice.txt')).content[0].text, /One voice/);
       const tide = (await call('./references/tides.md')).content[0].text;
       assert.match(tide, /Half past two/);
       for (const file of ['../private.md', '../../People/Ines Quarrie.md', '/SKILL.md', '.hidden/md', 'missing.md']) assert.ok((await call(file)).isError);

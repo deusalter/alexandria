@@ -73,9 +73,11 @@ export async function ruleList(dir, { work, folder, path, summary }) {
   }
   const notes = (await everyNote(dir)).filter(n => beside(n.path) || (novel ? inFolders(n.path, novel.folders) : within(n.path, folder)));
   const candidates = notes.map(({ path, rev, allowAgents }) => ({ path, rev, open: allowAgents, skill: skillFile(path), suggested: suggestion(path) || /(^|\/)skills\/[^/]+\/skill\.md$/i.test(path) }));
-  for (const c of candidates) if (c.skill && c.open) {
+  const taken = new Set(), order = new Map(rules.map((r, i) => [r.path, i]));
+  const rank = c => order.get(c.path) ?? Infinity;
+  for (const c of candidates.filter(c => c.skill && c.open).sort((a, b) => rank(a) - rank(b))) {
     const note = await getNote(dir, c.path).catch(() => null);
-    if (note) Object.assign(c, describeSkill(note, new Set()), { rev: note.rev });
+    if (note) Object.assign(c, describeSkill(note, taken), { rev: note.rev });
   }
   return { rules, candidates };
 }
@@ -156,23 +158,31 @@ export async function ruleReader(dir) {
     const path = rule.skill && companion(rule.path, file);
     if (!path) return null;
     const other = await readAllowedLinkedNote(dir, path, exclusions, map, { lookupCtx });
+    if (other.notFound && /\.txt$/i.test(path)) {
+      const copy = await readAllowedLinkedNote(dir, path + '.md', exclusions, map, { lookupCtx });
+      return copy.note?.path === path + '.md' ? copy.note : null;
+    }
     return other.note?.path === path ? other.note : null;
   };
 }
 
-export async function projectSkills(dir, ref) {
-  const rules = (await applicable(dir, { ref })).filter(r => r.skill);
+async function available(dir, rules) {
   if (!rules.length) return [];
-  const read = await ruleReader(dir), seen = new Set(), names = new Set(), skills = [];
+  const read = await ruleReader(dir), seen = new Set(), names = new Set(), open = [];
   for (const rule of rules) {
     if (seen.has(rule.path)) continue;
     const note = await read(rule);
     if (note) {
-      skills.push(describeSkill(note, names));
+      open.push({ rule, note, skill: rule.skill && describeSkill(note, names) });
       seen.add(rule.path);
     }
   }
-  return skills;
+  return open;
+}
+
+export async function projectSkills(dir, ref) {
+  const rules = (await applicable(dir, { ref })).filter(r => r.skill);
+  return (await available(dir, rules)).map(r => r.skill);
 }
 
 const skillUse = 'Read a matching skill in full with read_instruction before working. Always use skills marked requested. '
@@ -184,19 +194,15 @@ const intro = 'Project rules selected by the writer. Apply them to the request, 
 // Reserve the index first, then spend the remaining space on whole notes in the chosen order.
 export async function projectRules(dir, agent, anchor, prompt = '', typed = '') {
   const none = { items: [], text: '' };
-  const rules = await applicable(dir, anchor);
+  const all = await applicable(dir, anchor);
+  const rules = await available(dir, all.sort((a, b) => Number(b.always) - Number(a.always)));
   if (!rules.length) return none;
-  const read = await ruleReader(dir), seen = new Set(), rows = [];
-  const names = new Set(), requested = requestedSkills(typed);
+  const requested = requestedSkills(typed), rows = [];
+  const priority = r => requested.has(r.skill?.name) ? 2 : Number(r.rule.always);
   const start = intro + (rules.some(r => r.skill) ? ' ' + skillUse : '');
   let room = (agent === 'antigravity' ? Math.min(8000, 29500 - JSON.stringify(prompt).length) : 48000) - start.length - 32;
-  for (const r of rules.sort((a, b) => Number(b.always) - Number(a.always))) {
-    if (seen.has(r.path)) continue;
-    const n = await read(r);
-    if (!n) continue;
-    seen.add(r.path);
+  for (const { rule: r, note: n, skill } of rules.sort((a, b) => priority(b) - priority(a))) {
     const head = (rows.length + 1) + '. ' + n.ref;
-    const skill = r.skill && describeSkill(n, names);
     const text = skill ? head + ' (skill /' + skill.name + (requested.has(skill.name) ? ', requested' : '') + ') ' + skill.description
       : head + ' (summary) ' + n.opening.replace(/\s+/g, ' ').slice(0, 140);
     if (text.length + 2 > room) continue;

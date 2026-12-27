@@ -29,6 +29,6 @@ export function companion(path, file) {
   try {
     if (validateRelPath(rel) !== rel) return null;
     const target = path.slice(0, path.lastIndexOf('/') + 1) + rel;
-    return /\.md$/i.test(target) ? target : target + '.md';
+    return /\.(?:md|markdown|txt)$/i.test(target) ? target : target + '.md';
   } catch { return null; }
 }

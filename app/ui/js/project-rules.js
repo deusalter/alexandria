@@ -109,7 +109,7 @@ export function offerSkills(line, ref, grown) {
   const id = 'skill-list-' + ++serial;
   const list = h('div', { id, class: 'skill-list', role: 'listbox', 'aria-label': 'Skills', hidden: true });
   line.parentElement.after(list);
-  let turn = 0, at = 0;
+  let turn = 0, at = 0, reading;
   const hide = () => {
     turn++;
     list.hidden = true;
@@ -126,8 +126,9 @@ export function offerSkills(line, ref, grown) {
   line.addEventListener('input', async () => {
     hide();
     const m = prefix(), mine = turn;
-    if (!m) return;
-    const skills = await api('GET', '/api/project-skills?' + new URLSearchParams({ ref })).catch(() => []);
+    if (!m) { reading = null; return; }
+    reading ||= api('GET', '/api/project-skills?' + new URLSearchParams({ ref })).catch(() => []);
+    const skills = await reading;
     if (turn !== mine || !line.isConnected || document.activeElement !== line) return;
     const found = skills.filter(s => s.name.startsWith(m[1].toLowerCase()));
     if (!found.length || found.some(s => s.name === m[1])) return;
@@ -145,7 +146,7 @@ export function offerSkills(line, ref, grown) {
     highlight(0);
     grown?.();
   });
-  line.addEventListener('blur', hide);
+  line.addEventListener('blur', () => { reading = null; hide(); });
   line.addEventListener('click', hide);
   line.addEventListener('keydown', e => {
     if (list.hidden || e.isComposing || e.shiftKey) return;
