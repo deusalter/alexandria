@@ -1067,6 +1067,7 @@ function drawOverlay(v, sem, now) {
     const finalRise = land && land.up ? CL.map((cl) => stepOf(toneOn(cl.x, cl.y)) / 6 * land.up * land.cell * v.scale) : null;
     const maxFinalAway = 115 / bufToCss(v, 1);
     const farFromBox = (q, cx, cy, tall = 0) => Math.hypot(Math.max(q[0] - cx, 0, cx - q[2]), Math.max(q[1] - cy, 0, cy - tall - q[3]));
+    const dropFrom = (arr, item) => { const idx = arr.indexOf(item); if (idx >= 0) arr.splice(idx, 1); };
     for (const [i, { c, placed, bx, by, rr }] of laid.entries()) {
       const q = placed.q;
       const onSheet = bx >= 0 && by >= 0 && bx <= v.w && by <= v.h;
@@ -1074,6 +1075,11 @@ function drawOverlay(v, sem, now) {
         const ownD = farFromBox(q, bx, by, finalRise ? finalRise[c.k] : 0);
         if (ownD > maxFinalAway && centers.some(([ox, oy], m) => m !== c.k && farFromBox(q, ox, oy, finalRise ? finalRise[m] : 0) < ownD)) {
           c.lastPlace = null;
+          c.lastStep = null;
+          placedMotifs.delete(c.k);
+          placedMotifNames.delete(c.name.trim().toLowerCase());
+          dropFrom(occ, q);
+          dropFrom(letterOcc, q);
           continue;
         }
       }

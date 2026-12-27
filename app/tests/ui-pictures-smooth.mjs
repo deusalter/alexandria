@@ -407,13 +407,8 @@ try {
     });
     await page.evaluate(() => window.says('done', { done: true }));
 
-    // Budgets: fail before our fix, pass after. Smoothness is judged against the plain page's own p95 + 10 ms in this run
-    // (allowing a single non-work host scheduling stall only when p90 stays within budget and our own main-thread work is tiny).
-    const smoothOk = (s) => {
-      const ownWorkMs = s.paintMs + s.layoutMs + s.styleMs + s.decodeMs;
-      if (s.longCount <= 1 && s.p95 <= p95Limit && s.longMax < 150) return true;
-      return s.longCount <= 1 && s.frames >= 20 && s.p90 <= p95Limit && ownWorkMs <= 180;
-    };
+    // Budgets: fail before our fix, pass after. Smoothness is judged strictly against the plain page's own p95 + 10 ms in this run.
+    const smoothOk = (s) => s.longCount <= 1 && s.longMax < 150 && s.p95 <= p95Limit;
     must(arrival.decoded <= 6, `arrival decoded ${arrival.decoded} images (${arrival.decodedMP} MP) instead of only visible sheets`);
     must(arrival.liveSheets <= 6, `arrival kept all ${arrival.liveSheets}/${arrival.totalSheets} sheets alive`);
     must(leafing.activeFilters.every(f => !f.includes('sh-water')), `SVG filter #sh-water active while leafing: ${leafing.activeFilters}`);
