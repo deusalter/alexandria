@@ -324,18 +324,19 @@ await check('words being typed are never lost across Step back, Alt+move, folder
   writeFile(a.dir, 'memory/notes/Never Lose Words/Places/Quay.md', '# Quay\n\nTimber pier.\n');
 
   const p = await open(a, '#studio');
+  const wait = (step, fn) => p.waitForFunction(fn).catch((e) => { throw new Error(`${step}: ${e.message}`); });
 
   // 1. Move a chapter, click + Chapter, write a plan for the new chapter, then Step back on "Moved chapter." -> new chapter stays!
   await p.locator('.sh-chapter[data-n="1"]').focus();
   await p.keyboard.press('Alt+ArrowRight');
-  await p.waitForFunction(() => [...document.querySelectorAll('.sh-chapter')].map((e) => Number(e.dataset.n)).join(',') === '2,1');
+  await wait('step1-move', () => [...document.querySelectorAll('.sh-chapter')].map((e) => Number(e.dataset.n)).join(',') === '2,1');
   await p.click('.sh-add-chapter-head');
-  await p.waitForFunction(() => document.querySelectorAll('.sh-chapter').length === 3);
+  await wait('step1-add', () => document.querySelectorAll('.sh-chapter').length === 3);
   await p.fill('.sh-plan-text', 'Brand new chapter three plan.');
   await p.locator('.sh-plan-text').blur();
   await p.waitForTimeout(150);
   await p.click('.sh-undo-btn');
-  await p.waitForFunction(() => [...document.querySelectorAll('.sh-chapter')].map((e) => Number(e.dataset.n)).join(',') === '1,2,3');
+  await wait('step1-undo', () => [...document.querySelectorAll('.sh-chapter')].map((e) => Number(e.dataset.n)).join(',') === '1,2,3');
   const plansAfterUndo = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans;
   ok(plansAfterUndo['03']?.plan?.includes('Brand new chapter three plan.'), 'Step back on earlier move never deletes new chapter or its plan');
 
@@ -343,17 +344,17 @@ await check('words being typed are never lost across Step back, Alt+move, folder
   await p.click('.sh-chapter[data-n="2"]');
   await p.waitForSelector('.sh-scene-input');
   await p.locator('.sh-scene-row .sh-row-del').first().click();
-  await p.waitForFunction(() => [...document.querySelectorAll('.sh-scene-input')].map((i) => i.value).join('|') === 'Scene B');
+  await wait('step2-del', () => [...document.querySelectorAll('.sh-scene-input')].map((i) => i.value).join('|') === 'Scene B');
   await p.fill('.sh-add-inline[placeholder="Add a scene"]', 'Scene C');
   await p.locator('.sh-add-inline[placeholder="Add a scene"]').press('Enter');
-  await p.waitForFunction(() => [...document.querySelectorAll('.sh-scene-input')].map((i) => i.value).join('|') === 'Scene B|Scene C');
+  await wait('step2-add', () => [...document.querySelectorAll('.sh-scene-input')].map((i) => i.value).join('|') === 'Scene B|Scene C');
   await p.click('.sh-undo-btn');
-  await p.waitForFunction(() => [...document.querySelectorAll('.sh-scene-input')].map((i) => i.value).join('|') === 'Scene A|Scene B|Scene C');
+  await wait('step2-undo', () => [...document.querySelectorAll('.sh-scene-input')].map((i) => i.value).join('|') === 'Scene A|Scene B|Scene C');
 
   // 3. Edit first scene and immediately press Alt+ArrowDown without blurring -> edited text is saved and moved!
   await p.locator('.sh-scene-input').first().fill('Scene A Edited');
   await p.locator('.sh-scene-input').first().press('Alt+ArrowDown');
-  await p.waitForFunction(() => [...document.querySelectorAll('.sh-scene-input')].map((i) => i.value).join('|') === 'Scene B|Scene A Edited|Scene C');
+  await wait('step3-move', () => [...document.querySelectorAll('.sh-scene-input')].map((i) => i.value).join('|') === 'Scene B|Scene A Edited|Scene C');
 
   // 4. Typing a New note title + body, then opening a folder and typing into Find a note preserves the unsaved note draft!
   await p.fill('.sh-newnote-line', 'Draft Note Title');
@@ -385,7 +386,7 @@ await check('words being typed are never lost across Step back, Alt+move, folder
   await p.waitForSelector('.sh-plan-conflict');
   equal(await p.locator('.sh-plan-text').inputValue(), 'Edited in this window.', 'local conflicted draft survives chapter switch');
   await p.click('.sh-plan-conflict-btn:has-text("Keep mine")');
-  await p.waitForFunction(() => !document.querySelector('.sh-plan-conflict'));
+  await wait('step5-keep', () => !document.querySelector('.sh-plan-conflict'));
   const keptPlans = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans;
   equal(keptPlans['02'].plan, 'Edited in this window.', 'Keep mine saves the preserved local draft');
 
@@ -405,14 +406,14 @@ await check('words being typed are never lost across Step back, Alt+move, folder
   await p.click('.sh-status-btn:has-text("Drafted")');
   equal(await p.locator('.sh-plan-text').inputValue(), 'First save from window A with extra words.', 'stage click during conflict keeps local text');
   await p.click('.sh-plan-conflict-btn:has-text("Keep mine")');
-  await p.waitForFunction(() => !document.querySelector('.sh-plan-conflict'));
+  await wait('step6-keep', () => !document.querySelector('.sh-plan-conflict'));
   const ch1Plans = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans;
   equal(ch1Plans['01'].plan, 'First save from window A with extra words.', 'Keep mine saves extra words typed during conflict');
   equal(ch1Plans['01'].status, 'drafted', 'Keep mine also saves stage changed during conflict');
 
   // 7. Stage-only conflict without touching the empty textarea preserves the other window's untouched plan text!
   await p.click('.sh-add-chapter-head');
-  await p.waitForFunction(() => document.querySelectorAll('.sh-chapter').length === 4);
+  await wait('step7-add', () => document.querySelectorAll('.sh-chapter').length === 4);
   await p.locator('.sh-plan-text').focus();
   await a.api('PUT', `/api/manuscripts/${t.MS}/plans/4`, { status: 'thought', plan: 'Remote words kept intact.' });
   await p.waitForTimeout(300);
@@ -420,7 +421,7 @@ await check('words being typed are never lost across Step back, Alt+move, folder
   await p.waitForSelector('.sh-plan-conflict');
   await p.click('.sh-status-btn:has-text("Drafted")');
   await p.click('.sh-plan-conflict-btn:has-text("Keep mine")');
-  await p.waitForFunction(() => !document.querySelector('.sh-plan-conflict'));
+  await wait('step7-keep', () => !document.querySelector('.sh-plan-conflict'));
   const ch4Plans = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans;
   equal(ch4Plans['04'].status, 'drafted', 'stage-only Keep mine saves chosen stage');
   equal(ch4Plans['04'].plan, 'Remote words kept intact.', 'stage-only Keep mine never erases other window plan text');
