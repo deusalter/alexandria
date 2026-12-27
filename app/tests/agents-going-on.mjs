@@ -136,6 +136,27 @@ await check('when the app ends, the program ends with it, and what had come is k
   assert.equal(programs().length, 1, 'nothing is asked again');
 });
 
+await check('what you close while an agent reads your draft without you does not go out any more', async (a) => {
+  const id = 'ms-the-lamp', dir = path.join(a.dir, 'manuscripts', id), six = [1, 2, 3, 4, 5, 6];
+  fs.mkdirSync(dir, { recursive: true });
+  for (const k of six) fs.writeFileSync(path.join(dir, `0${k}-c.md`), `Night ${k}: nobody lit the lamp.\n`);
+  fs.writeFileSync(path.join(dir, 'manuscript.json'), JSON.stringify({ id, title: 'The Lamp', kind: 'novel', chapters: six.map((k) => ({ id: `${id}/0${k}`, n: k, title: `Chapter ${k}`, file: `0${k}-c.md` })) }));
+  const url = `/api/manuscripts/${id}/suggestions`, reads = async (run, close) => {
+    fs.rmSync(path.join(home, 'claude.asked.jsonl'), { force: true });
+    does(home, 'claude', { says: '{"none":true}', between: 700 });
+    const gone = new AbortController(), res = await a.ask('POST', `${url}/ask`, { agent: 'claude', ask: 'Tighten it.', where: null, run }, gone.signal);
+    assert.equal(res.status, 200);
+    await until(() => programs().length === 2, 'two are read at once');
+    gone.abort();
+    await a.json('POST', '/api/privacy/exclusions', { ref: close });
+    await until(async () => !(await a.json('GET', url)).asked, 'it has read');
+    return six.filter((k) => programs().some((p) => p.asked.includes(`Night ${k}:`)));
+  };
+  assert.deepEqual(await reads('r-reads-0001', `${id}/05`), [1, 2, 3, 4, 6], 'one chapter');
+  assert.deepEqual(await reads('r-reads-0002', id), [1, 2], 'the whole draft');
+  assert.equal(JSON.parse(JSON.stringify(await a.json('GET', '/api/privacy/outbound'))).records.filter((r) => r.purpose === 'suggestions').length, 7, 'and nothing else is said to have gone');
+});
+
 if (process.platform !== 'win32') await check('a server that is told to end takes the program along, and keeps what had come', async (a) => {
   does(home, 'claude', { says: SEA, between: 60_000 });
   const dir = path.join(home, 'told'), proc = spawn(process.execPath, [fileURLToPath(new URL('../server/index.mjs', import.meta.url)), '--archive', dir, '--port', '0'], { env: process.env, stdio: ['ignore', 'pipe', 'ignore'] });

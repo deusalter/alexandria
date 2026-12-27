@@ -18,21 +18,22 @@ function at(archiveDir) {
   return archives.get(key);
 }
 const refuse = (statusCode, message) => Object.assign(new Error(message), { statusCode });
-const named = (room, name) => [...room.runs].find((r) => r.name === name || (r.threadId && r.threadId === name));
+const named = (room, name) => [...room.runs].find((r) => r.name === name || (r.threadId && r.threadId === name) || (r.draft && r.draft === name));
 const frame = (event, data) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 
 /**
  * An answer begins. Take it before the first thing you wait for, and call end() when nothing more is said.
- * about: { name, threadId } of a conversation, or { name, morning: { agent, request, worn } } of the morning page.
+ * about: { name, threadId } of a conversation, { name, morning: { agent, request, worn } } of the morning page, or { name, draft }
+ * of the manuscript it is about: that one shows what came of it by itself, and is not brought to anybody.
  */
-export function goOn(archiveDir, res, { name = null, threadId = null, morning = null } = {}) {
+export function goOn(archiveDir, res, { name = null, threadId = null, morning = null, draft = null } = {}) {
   const room = at(archiveDir);
   if (typeof name !== 'string' || !NAME.test(name)) name = null;
   if (name && named(room, name)) throw refuse(409, 'This was asked already.');
   const controller = name ? new AbortController() : untilGone(res), hears = new Set();
   let known, over;
   const run = {
-    name, threadId, morning, controller, signal: controller.signal, turn: null, text: '', stopped: false, taken: false,
+    name, threadId, morning, draft, controller, signal: controller.signal, turn: null, text: '', stopped: false, taken: false,
     known: new Promise((ok) => { known = ok; }), done: new Promise((ok) => { over = ok; }),
     get heard() { return hears.size > 0; },
     /** Whoever asked, or came back, hears it from now on. */
@@ -46,7 +47,7 @@ export function goOn(archiveDir, res, { name = null, threadId = null, morning = 
     },
     /** Says something to all who listen. False when nobody does. */
     tell(event, data) {
-      if (event === 'started') { run.turn = data; run.threadId = data.threadId; known(); }
+      if (event === 'started') { run.turn = data; run.threadId = data.threadId || threadId; known(); }
       if (event === 'delta') run.text += data.text;
       if (event === 'done' || event === 'error') run.last = { event, unheard: !hears.size };
       for (const who of hears) if (!who.writableEnded) who.write(frame(event, data));
@@ -87,9 +88,12 @@ export function hearAnswer(archiveDir, name, res) {
 /** Whether an answer is being given in this conversation now. */
 export const isAnswering = (archiveDir, threadId) => [...(archives.get(path.resolve(archiveDir))?.runs || [])].some((r) => r.threadId === threadId);
 
+/** What is being asked about a manuscript now, as it was said when it began, or null. */
+export const askedOf = (archiveDir, draft) => [...(archives.get(path.resolve(archiveDir))?.runs || [])].find((r) => r.draft === draft && r.turn)?.turn || null;
+
 /** What went on while its window was gone, each told once when it is over: { conversations: [id], morning: { run, agent, request, worn } | { failed } | null }. */
 export async function takeLeft(archiveDir) {
-  const room = at(archiveDir), alone = () => [...room.runs].filter((r) => r.name && !r.heard && !r.stopped && !r.taken);
+  const room = at(archiveDir), alone = () => [...room.runs].filter((r) => r.name && !r.draft && !r.heard && !r.stopped && !r.taken);
   await Promise.all(alone().filter((r) => !r.morning && !r.threadId).map((r) => r.known)); // asked a moment ago, it has no number yet
   const going = alone(), page = going.findLast((r) => r.morning), { left, morning } = room;
   Object.assign(room, { left: [], morning: null });
