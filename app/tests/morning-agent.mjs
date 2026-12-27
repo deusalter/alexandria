@@ -106,7 +106,7 @@ try {
     const seen = (re) => new Set(sent.flatMap((p) => p.match(re) || [])), own = seen(/YOURS-\d+/g), others = seen(/THEIRS-\d+/g);
     assert.equal(sent.length, 2); assert.ok(own.has('YOURS-300') && [...own].some((x) => /-2\d\d$/.test(x)) && [...own].some((x) => /-1\d\d$/.test(x)), 'a draft, a note and what stands beside a mark are not all there');
     assert.ok(own.size > 20 && own.size <= A_LOOK.own, `${own.size} things of yours, where the question says ${A_LOOK.own}`);
-    assert.ok(others.size > 40 && others.size <= A_LOOK.others, `${others.size} passages, where the question says ${A_LOOK.others}`);
+    assert.ok(others.size === 35 && others.size <= A_LOOK.others && !sent.join('').includes('They meet.'), `${others.size} passages, where the question says ${A_LOOK.others}`);
   });
 
   await check('of your draft and your marks nothing private is in it, however it came to be private', async () => {
@@ -244,8 +244,8 @@ try {
     for (const [q, about, why] of [['What is left?', '3-4', /follow one another/], ['What is left?', '9', /no sentence 9/], ['What is left?', 't-1:1', /number of the sentence/], ['It is over. What is left?', '4', /one sentence/]]) assert.match(ask(q, about).wrong, why);
     const verse = []; number([{ ref: 'h-2', text: `${'one more word and then, '.repeat(6)}so it goes; `.repeat(3) + 'end.' }, { ref: 'h-3', text: 'word '.repeat(60) + 'end.' }], verse); assert.ok(verse.length > 1 && verse.every((p) => p.run.ref === 'h-2'), 'a long sentence is not cut at its clauses, or one without them is offered');
     // Many words take the room of one thing under the rule, never of the question.
-    const order = async (words, given) => { const { valid } = await validateDirectives([{ agent: 'claude', verb: 'morning.compose', params: { lead: 'reading', order: given, question: { text: 'Is it?', about: '1' } } }], { scope: 'shell', beside: (q) => { const one = []; number([{ ref: 'h-1', text: 'word '.repeat(words) + 'end.' }], one); return besideWords(q, one); } }); return valid[0].params.order; };
-    assert.deepEqual([await order(20, ['writing', 'found', 'question']), await order(30, ['writing', 'found', 'question']), await order(30, ['question', 'found', 'writing']), await order(30, ['writing', 'question'])], [['writing', 'found', 'question'], ['writing', 'question'], ['question', 'found'], ['writing', 'question']]);
+    const order = async (words, given) => { const { valid } = await validateDirectives([{ agent: 'claude', verb: 'morning.compose', params: { lead: 'reading', order: given, passage: { ref: 't-shore-1:1', quote: MARKED }, question: { text: 'Is it?', about: '1' } } }], { scope: 'shell', beside: (q) => { const one = []; number([{ ref: 'h-1', text: 'word '.repeat(words) + 'end.' }], one); return besideWords(q, one); } }); return valid[0].params.order; };
+    assert.deepEqual([await order(20, ['writing', 'passage', 'question']), await order(30, ['writing', 'passage', 'question']), await order(30, ['question', 'passage', 'writing']), await order(30, ['writing', 'question'])], [['writing', 'passage', 'question'], ['writing', 'question'], ['question', 'passage'], ['writing', 'question']]);
     // The whole way: a question that names something else is asked for once more, and then the page is the app's own.
     const { dir, put } = archive(), told2 = [], wrong = () => reply({ lead: 'writing', order: ['question'], question: { text: 'What would Ruth say to that?', about: '@They ran over into' } });
     const got = await made(dir, '2026-12-23', async ({ prompt }) => { told2.push(prompt); return wrong(); }); assert.equal(got.status, 'none'); assert.equal(told2.length, 2); assert.match(told2[1], /“Ruth” is in the question/); assert.equal(await readMorning(dir, '2026-12-23'), null);
