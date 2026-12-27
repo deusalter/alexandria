@@ -20,6 +20,7 @@ const ms = 'manuscripts/ms-estuary', first = 'Estuary/Day 0/Station20.md';
 const novel = path.join(dir, ms), chapter = path.join(novel, '01.md');
 const order = Array.from({ length: 30 }, (_, i) => ({ n: i + 1, title: 'Tide ' + (i + 1) }));
 const file = i => 'Station' + i + '.md';
+const savedChapter = () => path.join(novel, JSON.parse(read(path.join(novel, 'manuscript.json'))).chapters.find(c => c.n === 1).file);
 const read = at => fs.readFileSync(at, 'utf8');
 const put = (at, words) => { fs.mkdirSync(path.dirname(at), { recursive: true }); fs.writeFileSync(at, words); };
 
@@ -30,7 +31,7 @@ async function fixture() {
   const names = ['Coast', 'Estuary', ...Array.from({ length: 88 }, (_, i) => 'Port ' + i)];
   const folders = [...Array.from({ length: 86 }, (_, i) => 'Estuary/Day ' + i),
     ...names.slice(2), ...Array.from({ length: 154 }, (_, i) => names[2 + i % 88] + '/Watch ' + i)];
-  const pool = 'the tide came in at noon and lifted every small boat off the sand a pale tern circled the outer pier when we came home from our walk along the cliffs the lighthouse shone again across the water'.split(' ');
+  const pool = 'I remember the day at sea when the tide came in at noon and lifted every small boat off the sand a pale tern circled the outer pier when we came home from our walk along the cliffs the lighthouse shone again across the water'.split(' ');
   // Each link names a different note. One unusually large note, the rest
   // spread over the remaining folders. Count the links and quotes too.
   let left = 9000000;
@@ -113,7 +114,7 @@ async function run({ work, text }, cold) {
     // Requests from a linked library, reading a chapter, Studio Home, a
     // note, Discovery, the graph and Search. No browser or agent runs here.
     for (const url of [
-      'start.js', 'corpus.js?mode=lean', 'state', 'health', 'answers/left', 'import', 'import/highlights/waiting',
+      'start.js', 'corpus.js?mode=lean', 'state', 'health', 'import', 'import/highlights/waiting',
       'compositions', 'proposals?status=accepted', 'sync/status', 'sync/conflicts', 'archive/check',
       'works/' + work + '/texts', 'texts/' + text, 'notes/quoting?textId=' + text,
       ...['draft', 'plans', 'people', 'people/notes', 'belongs', 'asked', 'days', 'versions'].map(p => ms + '/' + p),
@@ -128,18 +129,20 @@ async function run({ work, text }, cold) {
       'search?kind=passage&limit=60&offset=0&q=the&near=the', 'search?kind=plan&limit=20&q=the',
       'texts?limit=100&q=the', 'history/cut?q=the', 'notes/list?limit=100&q=the&near=1',
       'search/places?work=' + work + '&q=the', 'history/days',
+      'notes/list?limit=100&q=I+remember&near=1', 'notes/list?limit=100&q=the+day+at&near=1',
     ]) await request(url);
 
+    await request('answers/left', 'POST', {});
     const old = read(path.join(notes, first)), content = old + '\n\nLow water.';
     await request('notes/file', 'PUT', { path: first, expectedRev: contentRevision(old), content });
     assert.ok(read(path.join(notes, first)) === content);
     const before = read(chapter), after = before + 'Evening.';
     await request(ms + '/draft', 'PUT', { order, texts: { '01': after }, base: { '01': contentRevision(before) } });
-    assert.ok(read(chapter) === after);
+    assert.ok(read(savedChapter()) === after);
     const moved = await request('notes/import/obsidian/run', 'POST', bring);
     assert.equal(JSON.parse(moved).report?.updated, 20);
     await request('history/snapshot', 'POST', { name: 'After the tide' });
-    assert.ok(read(path.join(notes, first)) === content && read(chapter) === after);
+    assert.ok(read(path.join(notes, first)) === content && read(savedChapter()) === after);
   } finally {
     if (child.connected) child.send('close');
     assert.equal(await exit, 0);
