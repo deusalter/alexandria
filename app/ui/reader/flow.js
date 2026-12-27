@@ -401,7 +401,16 @@ export function makeFlow(scroller, o) {
     for (const it of P.items.right) if ((!geo.fullBook && geo.narrow) || it.el.classList.contains('under')) { delete it.el.dataset.no; const m = it.last?.(); if (m) delete m.dataset.no; }   // under its line it needs no number
     for (const it of P.items.left) if ((!geo.fullBook && geo.narrow) || it.el.classList.contains('under')) it.el.querySelector('.who-no')?.remove();
     if (!geo.narrow) layoutMargins(P, { view: view(P) });
-    else if (geo.fullBook) { layoutMargins(P, { view: view(P), tethers: false, skipBook: true }); P.tethers.replaceChildren(); }
+    else if (geo.fullBook) {
+      layoutMargins(P, { view: view(P), tethers: false, skipBook: true });
+      // On narrow full-book pages, keep closed saved notes out of the text overlay until their mark is clicked (preserving _shown/_top for themes).
+      for (const it of P.items.right) {
+        if (it.kind !== 'yours' || it.el.classList.contains('under')) continue;
+        if (!it._shown && !it.el.contains(document.activeElement)) it.open = false;
+        if (!it.open && !it.el.contains(document.activeElement) && !it.el.querySelector('.note-conflict')) it.el.hidden = true;
+      }
+      P.tethers.replaceChildren();
+    }
     else P.tethers.replaceChildren();
     P.furniture.replaceChildren(); P.progress = progress(P); o.furniture?.(P); outside(P); o.opens?.(P); P.end?.placed();
     // What a theme fixes to the window's edge is there for one chapter at a time: the one you read.

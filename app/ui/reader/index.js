@@ -417,9 +417,9 @@ export function mount(host, route, ctx) {
   let tapAt = null;
   const onBookDown = (e) => {
     armFullGesture();
-    if (flow.geo.fullBook && flow.geo.narrow && !e.target.closest?.('.fnote, .fnref')) {
-      const openFn = flow.active?.items.right.filter((x) => x.kind === 'book' && x.open);
-      if (openFn?.length) { for (const x of openFn) x.open = false; flow.settle(flow.active); }
+    if (flow.geo.fullBook && flow.geo.narrow && !e.target.closest?.('.fnote, .fnref, .note, mark.hl')) {
+      const openOverlay = flow.active?.items.right.filter((x) => (x.kind === 'book' || x.kind === 'yours') && x.open);
+      if (openOverlay?.length) { for (const x of openOverlay) x.open = false; flow.settle(flow.active); }
     }
     if (!flow.type.turned || ctx.quote || e.button !== 0 || e.target.closest?.('a, button, mark, .note, .gloss, .fnote, .fnref, .plate, .selbar, .page-panel, .type-line, .read-foot, [contenteditable]')) { tapAt = null; return; }
     tapAt = { x: e.clientX, y: e.clientY, t: performance.now() };
@@ -478,7 +478,7 @@ export function mount(host, route, ctx) {
     if (e.ctrlKey && e.altKey) return;   // AltGr: a sign is being typed
     if (e.altKey && k === 'ArrowLeft' && trail.length && !(typing && optionWrites(e))) { done(); back(); return; }
     if (typing && !((alt || e.altKey && !e.ctrlKey && !optionWrites(e)) && letters[low])) return;
-    if (k === 'Escape') { const openFn = flow.geo.fullBook && flow.geo.narrow && flow.active?.items.right.find((x) => x.kind === 'book' && x.open); if (!ocrCrop.hidden) { done(); hideCrop(); } else if (!ocrNotice.hidden) { done(); hideOcrNotice(); } else if (openFn) { done(); openFn.open = false; flow.settle(flow.active); } else if (passage.letGo()) done(); else if (notes.showing) { done(); notes.hide(); getSelection().removeAllRanges(); } else if (line.open) { done(); line.close(); } else if (look?.open) { done(); look.close(); } else if (panel.open) { done(); panel.close(); } else if (putOut()) done(); else if (original?.key(e)) done(); else if (fullscreen.on && !ctx.quote) { done(); setFull(false); wake(); } else if (flow.type.turned && !ctx.quote && document.body.classList.contains('book-away')) { done(); wake(); } return; }
+    if (k === 'Escape') { const openRight = flow.geo.fullBook && flow.geo.narrow && flow.active?.items.right.find((x) => (x.kind === 'book' || x.kind === 'yours') && x.open); if (!ocrCrop.hidden) { done(); hideCrop(); } else if (!ocrNotice.hidden) { done(); hideOcrNotice(); } else if (openRight) { done(); openRight.open = false; flow.settle(flow.active); } else if (passage.letGo()) done(); else if (notes.showing) { done(); notes.hide(); getSelection().removeAllRanges(); } else if (line.open) { done(); line.close(); } else if (look?.open) { done(); look.close(); } else if (panel.open) { done(); panel.close(); } else if (putOut()) done(); else if (original?.key(e)) done(); else if (fullscreen.on && !ctx.quote) { done(); setFull(false); wake(); } else if (flow.type.turned && !ctx.quote && document.body.classList.contains('book-away')) { done(); wake(); } return; }
     if (root.contains(e.target) && e.target.closest('.page-panel, .type-line') && !e.altKey && !alt) return;
     if (e.target.closest?.('button, a, summary') && (k === ' ' || k === 'Enter')) return;
     const img = !e.altKey && ((k === ' ' || k === 'Enter') ? plateAt(e.target) : /^z$/i.test(k) && !scan && plate.inSight(scroller, undefined, flow.type.turned && flow.active?.seen)); if (img) { done(); plate.show(img); return; }

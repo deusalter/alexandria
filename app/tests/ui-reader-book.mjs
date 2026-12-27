@@ -198,6 +198,33 @@ await check('1280x800 fits two facing pages at default size, keeps manual size, 
   await p.waitForSelector('.book.turned.spread');
   ok(await p.locator('.leaf-bed.spread.leaf-bleed:not([hidden])').count() === 1, '1280x800 shows two full-bleed pages at default size');
 
+  // Saved notes on a narrow spread stay hidden after Escape (and across turns) so they never cover book text, and reopen on mark click.
+  const colPos = () => p.evaluate(() => { const r = AX.state.page.col.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.width)]; });
+  const beforeNote = await colPos();
+  await p.evaluate(() => {
+    const P = AX.state.page, c = P.col.getBoundingClientRect();
+    const blk = [...P.col.querySelectorAll('.blk')].find((b) => { const r = b.getBoundingClientRect(); return b._text?.length > 30 && r.left >= c.left && r.left < c.right; });
+    const w = document.createTreeWalker(blk, NodeFilter.SHOW_TEXT), n = w.nextNode(), r = document.createRange();
+    r.setStart(n, 0); r.setEnd(n, Math.min(14, n.length));
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+  });
+  await p.keyboard.press('n');
+  await p.waitForFunction(() => document.activeElement?.classList.contains('nt'));
+  await p.keyboard.type('Narrow spread note.');
+  await p.keyboard.press('Escape');
+  await p.waitForFunction(() => !document.querySelector('.margin.right .note:not([hidden])'));
+  equal(await p.evaluate(() => Math.round(document.querySelector('.margin.right').getBoundingClientRect().width)), 0, 'closed note leaves right overlay zero-width over 1280 spread');
+  // Turning away and back keeps the note dismissed.
+  await p.keyboard.press('ArrowRight');
+  await p.keyboard.press('ArrowLeft');
+  equal(await p.locator('.margin.right .note:not([hidden])').count(), 0, 'turning away and back does not restore note obstruction');
+  // Clicking the mark reopens the saved note cleanly without moving the text; Escape dismisses it again.
+  await p.locator('.book mark.hl[data-a]').first().click();
+  await p.waitForSelector('.margin.right .note:not([hidden])');
+  equal(await colPos(), beforeNote, 'reopening saved note overlay does not shift book text');
+  await p.keyboard.press('Escape');
+  await p.waitForFunction(() => !document.querySelector('.margin.right .note:not([hidden])'));
+
   // Choosing a larger font size by hand keeps it and switches to one page when 50 letters no longer fit on two.
   await p.keyboard.press('y');
   await p.waitForSelector('.type-line:not([hidden])');
@@ -278,6 +305,77 @@ await check('whole screen button, Shift+F, F11, and Escape work in both modes an
   }));
   equal(stayedWindowed, { readerFull: false, deskFull: false, pressed: 'false' }, 'Reader stays windowed after exiting fullscreen in Library');
   await waitInPage(p, async () => (await (await fetch('/api/state')).json()).state?.['reader.full'] === false, null, 'reader.full stays false after Library exit');
+
+  // Delayed desktop fullscreen entry after rapid F11 -> Shift+F does not overwrite reader.full=false.
+  await p.evaluate(() => {
+    window.__asyncDeskCalls = [];
+    window.alexandriaDesktop = {
+      async setFullScreen(v) {
+        window.__asyncDeskCalls.push(Boolean(v));
+        setTimeout(() => document.documentElement.classList.toggle('desktop-fullscreen', Boolean(v)), v ? 60 : 10);
+      },
+    };
+  });
+  await p.keyboard.press('F11');
+  await p.keyboard.press('Shift+F');
+  await waitStep(() => window.__asyncDeskCalls.length >= 3 && !document.documentElement.classList.contains('desktop-fullscreen') && !document.documentElement.classList.contains('reader-full'), 'delayed desktop entry after F11 -> Shift+F');
+  equal(await p.evaluate(() => ({
+    deskFull: document.documentElement.classList.contains('desktop-fullscreen'),
+    readerFull: document.documentElement.classList.contains('reader-full'),
+  })), { deskFull: false, readerFull: false }, 'delayed desktop enter-full-screen is exited without restoring reader-full');
+  await waitInPage(p, async () => (await (await fetch('/api/state')).json()).state?.['reader.full'] === false, null, 'reader.full stays false after delayed desktop entry');
+
+  // Fullscreen on a child element (e.g. an embedded film in Notes) is never exited by the Reader fullscreen listener.
+  const filmKept = await p.evaluate(async () => {
+    delete window.alexandriaDesktop;
+    const film = document.createElement('div');
+    film.className = 'md-film';
+    document.body.append(film);
+    let exited = 0;
+    const origExit = document.exitFullscreen;
+    document.exitFullscreen = () => { exited++; return Promise.resolve(); };
+    Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => film });
+    document.dispatchEvent(new Event('fullscreenchange'));
+    await new Promise((r) => setTimeout(r, 30));
+    delete document.fullscreenElement;
+    document.exitFullscreen = origExit;
+    film.remove();
+    return exited === 0;
+  });
+  ok(filmKept, 'Reader fullscreen listener leaves child-element (film) fullscreen untouched');
+
+  // Browser fullscreen exit in Library while tab becomes hidden still clears reader.full once visible again.
+  const hiddenExitCleared = await p.evaluate(async () => {
+    let fsEl = null;
+    let vis = 'visible';
+    const origReq = document.documentElement.requestFullscreen;
+    const origExit = document.exitFullscreen;
+    Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => fsEl });
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => vis });
+    document.documentElement.requestFullscreen = () => { fsEl = document.documentElement; document.dispatchEvent(new Event('fullscreenchange')); return Promise.resolve(); };
+    document.exitFullscreen = () => { fsEl = null; document.dispatchEvent(new Event('fullscreenchange')); return Promise.resolve(); };
+    try {
+      const btn = [...document.querySelectorAll('.read-foot button')].find((b) => b.textContent === 'Full');
+      btn.click();
+      await new Promise((r) => setTimeout(r, 40));
+      location.hash = '#library';
+      await new Promise((r) => setTimeout(r, 120));
+      vis = 'hidden';
+      fsEl = null;
+      document.dispatchEvent(new Event('fullscreenchange'));
+      // Even after returning visible, the pending Library exit clears reader.full.
+      vis = 'visible';
+      document.dispatchEvent(new Event('visibilitychange'));
+      await new Promise((r) => setTimeout(r, 40));
+      return (await (await fetch('/api/state')).json()).state?.['reader.full'] === false;
+    } finally {
+      delete document.fullscreenElement;
+      delete document.visibilityState;
+      document.documentElement.requestFullscreen = origReq;
+      document.exitFullscreen = origExit;
+    }
+  });
+  ok(hiddenExitCleared, 'Library fullscreen exit while tab is hidden clears reader.full upon returning visible');
 });
 
 await check('fore-edge page stacks reflect book progress and onFocus reveals off-sheet focus', async () => {

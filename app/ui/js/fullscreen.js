@@ -10,13 +10,16 @@ let busy = false;
 let pending = null;
 let unloading = false;
 let exitTimer = 0;
+let exitPending = false;
 let wasDesk = false;
 let wasDoc = false;
 let exitAttempts = 0;
 let retryTimer = 0;
+let deskInFlight = 0;
 const listeners = new Set();
 
-const nativeFull = () => Boolean(document.fullscreenElement || document.documentElement.classList.contains('desktop-fullscreen'));
+const docFull = () => document.fullscreenElement === document.documentElement;
+const nativeFull = () => Boolean(docFull() || document.documentElement.classList.contains('desktop-fullscreen'));
 const isOn = () => (busy ? wanted : Boolean(wanted || nativeFull()));
 const settle = (p) => Promise.race([Promise.resolve(p).catch(() => {}), new Promise((r) => setTimeout(r, 1200))]);
 
@@ -31,6 +34,7 @@ function sync() {
 function clearExitTimer() {
   if (exitTimer) { clearTimeout(exitTimer); exitTimer = 0; }
   if (retryTimer) { clearTimeout(retryTimer); retryTimer = 0; }
+  exitPending = false;
 }
 
 function clearRemembered() {
@@ -43,16 +47,18 @@ function clearRemembered() {
 async function applyOnce(target) {
   const desk = window.alexandriaDesktop;
   if (desk?.setFullScreen) {
+    if (target) deskInFlight = Date.now();
     await settle(desk.setFullScreen(target));
     wasDesk = document.documentElement.classList.contains('desktop-fullscreen');
+    if (target && wasDesk) deskInFlight = 0;
     return;
   }
   if (target && !document.fullscreenElement) {
     await settle(document.documentElement.requestFullscreen?.());
-  } else if (!target && document.fullscreenElement) {
+  } else if (!target && docFull()) {
     await settle(document.exitFullscreen?.());
   }
-  wasDoc = Boolean(document.fullscreenElement);
+  wasDoc = docFull();
 }
 
 async function drain() {
@@ -69,7 +75,7 @@ async function drain() {
   } finally {
     busy = false;
     wasDesk = document.documentElement.classList.contains('desktop-fullscreen');
-    wasDoc = Boolean(document.fullscreenElement);
+    wasDoc = docFull();
     sync();
     // If Chromium was mid-transition when exitFullscreen ran, retry once after a short frame delay (bounded).
     if (!unloading && !wanted && nativeFull() && exitAttempts < 3) {
@@ -88,28 +94,31 @@ export function startFullscreen() {
   started = true;
   wanted = Boolean(store.get('reader.full', false));
   wasDesk = document.documentElement.classList.contains('desktop-fullscreen');
-  wasDoc = Boolean(document.fullscreenElement);
+  wasDoc = docFull();
 
   const onUnload = () => { unloading = true; clearExitTimer(); };
   addEventListener('beforeunload', onUnload);
   addEventListener('pagehide', onUnload);
 
-  // Any real user input while an external browser-fullscreen exit is pending confirms the page is not reloading.
+  // Any real user input or return to visibility while a browser-fullscreen exit is pending confirms the page survived (not reloading).
   const onUserActivity = () => {
-    if (exitTimer && !busy && !nativeFull()) clearRemembered();
+    if ((exitTimer || exitPending) && !busy && !nativeFull()) clearRemembered();
   };
   addEventListener('pointerdown', onUserActivity, { capture: true, passive: true });
   addEventListener('keydown', onUserActivity, { capture: true, passive: true });
+  document.addEventListener('visibilitychange', () => {
+    if (!unloading && document.visibilityState === 'visible' && exitPending && !busy && !nativeFull()) clearRemembered();
+  });
 
   document.addEventListener('fullscreenchange', () => {
     if (unloading) return;
-    const nowDoc = Boolean(document.fullscreenElement);
+    const nowDoc = docFull();
     const prevDoc = wasDoc;
     wasDoc = nowDoc;
     if (busy) return;
-    clearExitTimer();
+    if (nowDoc) clearExitTimer();
     if (nowDoc && !wanted) {
-      // A delayed requestFullscreen() settled after the user already left whole-screen mode: exit it cleanly (bounded).
+      // A delayed requestFullscreen() on the document root settled after the user already left whole-screen mode: exit it cleanly (bounded).
       if (exitAttempts < 2) {
         exitAttempts++;
         pending = false;
@@ -119,11 +128,13 @@ export function startFullscreen() {
     }
     if (!nowDoc) exitAttempts = 0;
     if (prevDoc && !nowDoc && !document.documentElement.classList.contains('desktop-fullscreen')) {
-      // Wait for reload unload (Chromium exits fullscreen before beforeunload on reload); real interaction flushes immediately.
+      // Wait for reload unload (Chromium exits fullscreen before beforeunload on reload); visibility or real interaction flushes immediately.
+      clearExitTimer();
+      exitPending = true;
       exitTimer = setTimeout(() => {
         exitTimer = 0;
-        if (unloading || busy || document.visibilityState !== 'visible' || nativeFull()) return;
-        clearRemembered();
+        if (unloading || busy || nativeFull()) return;
+        if (document.visibilityState === 'visible') clearRemembered();
       }, 1500);
     } else {
       sync();
@@ -136,15 +147,30 @@ export function startFullscreen() {
       const nowDesk = document.documentElement.classList.contains('desktop-fullscreen');
       if (nowDesk === wasDesk) return;
       wasDesk = nowDesk;
-      if (busy) return;
+      if (busy) {
+        if (nowDesk) deskInFlight = 0;
+        return;
+      }
       clearExitTimer();
-      if (!nowDesk && !document.fullscreenElement) {
+      if (!nowDesk && !docFull()) {
+        exitAttempts = 0;
         clearRemembered();
       } else if (nowDesk && !wanted) {
+        const staleEntry = deskInFlight && Date.now() - deskInFlight < 4000;
+        deskInFlight = 0;
+        if (staleEntry) {
+          if (exitAttempts < 3) {
+            exitAttempts++;
+            pending = false;
+            drain();
+          }
+          return;
+        }
         wanted = true;
         store.set('reader.full', true, { immediate: true });
         sync();
       } else {
+        if (nowDesk) deskInFlight = 0;
         sync();
       }
     }).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
@@ -157,7 +183,7 @@ export const fullscreen = {
   native: nativeFull,
   /** Flushes any pending browser-fullscreen exit before the next in-app screen mounts. */
   flushExit() {
-    if (exitTimer && !busy && !nativeFull()) clearRemembered();
+    if ((exitTimer || exitPending) && !busy && !nativeFull()) clearRemembered();
   },
   /** Called when the Reader mounts (returns cleanup function). */
   enterReader(onChange) {
