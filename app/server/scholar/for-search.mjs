@@ -11,17 +11,19 @@ const words = (...all) => all.filter((x) => typeof x === 'string' && x.trim()).m
  * the line, null when you did, or wrote it anew since.
  */
 export async function listForSearch(archiveDir) {
-  const lines = [];
+  const lines = [], projects = [];
   for (const { id, title, manuscriptId } of await listProjects(archiveDir)) {
     const project = { id, title, manuscriptId };
-    for (const n of await listResearchNotes(archiveDir, id).catch(() => [])) {
+    const notes = await listResearchNotes(archiveDir, id).catch(() => []);
+    projects.push({ ...project, count: notes.length });
+    for (const n of notes) {
       const title = n.title.trim(), quotes = words(...n.links.map((l) => l.quote));
       lines.push({ id: n.id, kind: n.kind, title: n.title, quoted: quotes.includes(title), text: words(n.body).filter((x) => x !== title), quotes: quotes.filter((x) => x !== title), parentId: n.parentId, project, agent: isReworded(n) ? null : n.proposedBy });
     }
   }
   const { sources, picker } = await listSourcesWithPicker(archiveDir);
   return {
-    lines,
+    lines, projects,
     sources: picker.map(({ id, title, author, year, workId }, i) => {
       const s = sources[i];
       return { id, title: title || s['title-short'] || id, short: s['title-short'] || '', author, year, text: words(words(s['container-title'], s.publisher).join(', '), s.abstract, s.note), workId };
