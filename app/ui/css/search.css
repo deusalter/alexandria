@@ -13,7 +13,8 @@
 .fi-short .fi-hit { padding-block: var(--s-1) var(--s-2); min-height: var(--row-h); }
 .fi-short .fi-group { padding-top: var(--s-3); }
 .fi-resume { position: relative; height: var(--s-5); margin-block: var(--s-3) var(--s-5); color: var(--accent); }
-.fi-resume > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.fi-strand, .fi-strand > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.fi-short.fi-many .fi-group { padding-block: var(--s-1); font-size: var(--t-3); }
 .fi-browse kbd { margin-left: var(--s-2); font: var(--t-1) var(--f-label); color: var(--ground-soft); }
 .fi-sample { display: block; max-width: 100%; text-align: start; color: inherit; }
 .fi-sample span { display: block; }
@@ -23,7 +24,8 @@
 @media (min-width: 48em) {
   #finder:not(.fi-start) .fi-body:not(.alone) .fi-hit[data-i="0"]:not(.new) .fi-name { font: var(--title-style) var(--title-weight) var(--t-5)/1.2 var(--f-display); overflow-wrap: anywhere; }
   .fi-hit[data-i="0"] .fi-line { font-size: var(--t-4); }
-  .fi-hit[data-i="0"] .fi-under { margin-top: var(--s-1); }
+  #finder:not(.fi-start) .fi-body:not(.alone) .fi-hit[data-i="0"] .fi-under { margin-top: var(--s-1); }
+  .fi-short .fi-hit[data-i="0"] .fi-name { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 }
 @media (max-width: 47.4375em) {
   #finder .fi-field { gap: var(--s-2); }

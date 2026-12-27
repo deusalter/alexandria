@@ -374,17 +374,18 @@ const rowOf = el => rows[el.closest('.fi-hit').dataset.i], lineOf = el => rowOf(
 
 /** A complete title wins over a word inside another name, across kinds as well as within one. */
 function prioritize(found, some) {
-  const name = nameAs(found.instead || typed), best = new Set();
+  const name = nameAs(found.instead || typed), best = new Map();
   if (!name) return;
   for (const [id] of some) {
     const all = found.hits[id];
     if (id === 'words') continue;
     const i = all.findIndex(x => !x.near && !x.line && [x.name, x.short, x.chapter?.title].some(s => s && nameAs(s) === name));
-    if (i < 0) continue;
-    if (i) all.unshift(...all.splice(i, 1));
-    best.add(id);
+    if (i > 0) all.unshift(...all.splice(i, 1));
+    const first = all[0];
+    if (i >= 0) best.set(id, -2);
+    else if (!first.near && !first.line && first.name) best.set(id, first.rank ?? 1);
   }
-  some.sort(([a], [b]) => best.has(b) - best.has(a));
+  some.sort(([a], [b]) => (best.get(a) ?? 2) - (best.get(b) ?? 2));
 }
 
 /** Shorten the deepest groups first. Keep their headings even when only the name and count will fit. */
@@ -441,6 +442,7 @@ function look(afresh = true) {
   host.classList.toggle('fi-start', !terms.length && !directory);
   list.parentNode.classList.toggle('alone', !!directory);
   list.classList.toggle('fi-short', !!terms.length && only === 'all' && !none);
+  list.classList.toggle('fi-many', only === 'all' && groups.length >= 8);
   list.setAttribute('aria-label', directory ? 'Commands and recent pages' : terms.length ? 'Found' : 'Lately');
   chosen = Math.max(0, Math.min(chosen, rows.length - 1)); shown = 0;
   make.textContent = newName();
@@ -479,8 +481,10 @@ function heading({ id, name, count }) {
 function passageText(s, block, by = terms) {
   const paint = line => by.length ? text(line, Infinity, by) : line;
   if (block?.kind !== 'verse') return paint(s);
+  const from = s === block.text ? 0 : Math.max(0, block.text.indexOf(s.replace(/^…\s*|\s*…$/g, '')));
+  const start = block.text.slice(0, from).split('\n').length - 1;
   return s.split('\n').map((line, i) => {
-    const indent = block.lines?.[i]?.indent ?? Math.min(6, /^[ \u00A0\t]*/.exec(line)[0].length / 2);
+    const indent = block.lines?.[start + i]?.indent ?? Math.min(6, /^[ \u00A0\t]*/.exec(line)[0].length / 2);
     return h('span', { class: 'fi-verse', style: { marginInlineStart: indent + 'em' } }, paint(line));
   });
 }
@@ -489,21 +493,21 @@ function resume(x, read) {
   const saved = store.get('place.' + x.is, null);
   let words, fraction;
   if (x.work) {
-    const block = read?.find(b => b.id === saved?.block) || read?.find(b => b.text?.length > 50) || read?.[0];
+    const block = read?.find(b => b.id === saved?.block && b.text?.trim()) || read?.find(b => b.text?.length > 50) || read?.find(b => b.text?.trim());
     if (block?.text) words = passageText(block.text, block);
     fraction = saved?.book ?? x.work.progress;
   } else {
     const c = A.get(x.hash.slice(8)), ms = A.get(x.is), raw = String(c?.rawText ?? x.text.join('\n\n'));
     const at = saved?.kind === 'chapter' && saved.n === c?.n ? saved.at - String(c.n).length - 4 - (c.title || '').length : 0;
-    const end = at > 0 ? raw.indexOf('\n\n', at) : -1;
-    words = asSpoken(msParas(end < 0 ? raw : raw.slice(0, end)).at(-1) || '');
+    const end = at > 0 ? /\r?\n\r?\n/g.exec(raw.slice(at))?.index + at : -1;
+    words = asSpoken(msParas(end > 0 ? raw.slice(0, end) : raw).at(-1) || '');
     if (ms?.chapters.length) fraction = (ms.chapters.indexOf(c) + (at > 0 && raw.length ? at / raw.length : 1)) / ms.chapters.length;
   }
-  const band = h('div', { class: 'fi-resume', 'aria-hidden': 'true' });
+  const line = h('div', { class: 'fi-strand' }), band = h('div', { class: 'fi-resume', 'aria-hidden': 'true' }, line);
   queueMicrotask(() => inHand(m => {
     if (!band.isConnected) return;
     const f = Math.min(1, Math.max(0, fraction || 0));
-    m.handLine(band, x.name, { at: [f, f, f], size: 3 });
+    m.handLine(line, x.name, { at: [f, f, f], size: 3 });
     const mark = h('i', { class: 'whole-at', style: { left: f * 100 + '%' } });
     band.append(mark); m.handMark(mark, 44);
   }));
@@ -518,6 +522,10 @@ function sampleOf(w, match) {
 function sample(p) {
   const t = A.get(p.chapter.id), block = t?.blocks?.find(b => b.id === p.block);
   if (!block?.text && p.match) return sample(p.match);
+  if (!block?.text && p.saved) {
+    const first = t?.blocks?.find(b => b.text?.length > 50) || t?.blocks?.find(b => b.text?.trim());
+    if (first) return h('p', { class: 'fi-text' }, passageText(first.text, first));
+  }
   if (!block?.text && !p.line) return null;
   return h('button', { type: 'button', class: 'fi-sample', onclick: () => open(p) },
     h('span', { class: 'fi-over' }, p.saved ? joined(['Where you stopped', t.title]) : p.chapter.title),
@@ -770,7 +778,7 @@ export function searchFor(show = host.hidden, keepFocus = false, words = null) {
   field.value = typed;
   make = h('button', { type: 'button', class: 'fi-make', 'aria-label': 'New note', hidden: true, ...keyed('Shift Enter'), onclick: toNamed });
   chips = h('div', { class: 'fi-chips' }); list = h('div', { class: 'fi-list', id: 'hits', role: 'listbox', 'aria-label': 'Found' }); see = h('div', { class: 'fi-see', tabindex: -1 });
-  browse = h('button', { type: 'button', class: 'word fi-browse', ...keyed('F2'), onclick: commandsPage }, 'Commands', h('kbd', null, 'F2'));
+  browse = h('button', { type: 'button', class: 'word fi-browse', ...keyed('F2'), onclick: commandsPage }, 'Commands', h('kbd', { 'aria-hidden': 'true' }, 'F2'));
   host.append(h('div', { class: 'fi-field' }, field, browse, h('button', { type: 'button', class: 'word', onclick: () => searchFor(false) }, 'Close')), chips, h('div', { class: 'fi-body' }, list, see));
   const got = asked.get(typed); asked.clear(); if (got) stood = { words: typed, got }; // since you closed it, something may have been written or taken out
   study(); look(); field.focus(); field.select();
@@ -798,13 +806,14 @@ export function searchFor(show = host.hidden, keepFocus = false, words = null) {
 const staying = () => { if (!host.contains(document.activeElement)) field.focus({ preventScroll: true }); };
 export const searching = () => !host.hidden;
 
+host.addEventListener('click', () => { if (searching() && document.activeElement === document.body) field.focus(); });
 host.addEventListener('keydown', e => {
   if (e.key.length > 1 && e.key !== 'Escape') upToDate();
   const inField = e.target === field, place = e.target.closest('.fi-place'), page = Math.max(1, Math.floor(list.clientHeight / 60)), by = { ArrowDown: 1, ArrowUp: -1, PageDown: page, PageUp: -page }[e.key];
   if ((e.key === 'F2' && !e.altKey && !e.ctrlKey && !e.metaKey) || (directory && e.key === 'Escape')) { if (!e.repeat) commandsPage(); }
   else if (e.key === 'Escape') searchFor(false);
   else if (e.target.matches('.fi-group') && /^Arrow/.test(e.key)) {
-    const all = ['all', ...groups.map(g => g.id)], by = /Right|Down/.test(e.key) ? 1 : -1;
+    const all = groups.map(g => g.id), by = /Right|Down/.test(e.key) ? 1 : -1;
     narrow(all[(all.indexOf(e.target.dataset.kind) + by + all.length) % all.length], true);
   }
   else if (by && place) {

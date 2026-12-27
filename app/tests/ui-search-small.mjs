@@ -50,6 +50,7 @@ try {
   });
   await runner.check('the pointer that comes to rest on another row leaves the keyboard where you can type', async () => {
     await find('lantern'); await page.locator('#finder .fi-back button', { hasText: 'Everything' }).click(); await settled(); const rows = page.locator('#hits .fi-hit'), all = await rows.evaluateAll((r) => r.map((x) => x.textContent));
+    assert.match(all[0], /^Lantern oil/, 'a title should come before words inside a draft');
     const book = await rows.evaluateAll((r) => r.findIndex((x) => x.querySelector('.fi-cloth') && x.querySelector('.fi-line'))), note = all.findIndex((x) => /Lantern oil/.test(x)); assert.ok(book >= 0 && note >= 0, all.join(' | '));
     await rows.nth(book).hover(); await page.waitForSelector('#finder .whole-book'); await page.focus('#finder .whole-book'); await rows.nth(note).hover(); await page.waitForFunction((n) => document.querySelector(`#hits [data-i="${n}"]`)?.getAttribute('aria-selected') === 'true', note);
     assert.equal(await page.evaluate(() => document.activeElement.tagName), 'INPUT'); await page.keyboard.press('End'); await page.keyboard.type(' o'); assert.equal(await page.inputValue(field), 'lantern o');

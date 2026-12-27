@@ -106,6 +106,9 @@ await searchSuite(async ({ check, srv, browser, page, pageErrors, post, book, ro
     ok(offered[0].startsWith('Kedging Last') && /^The Northern Soundings/.test(offered[1]) && offered.length === 3 && /Field Notes on Ice/.test(offered[2]), 'not the note, the book and your chapter as you left them: ' + offered.join(' / '));
     await later.keyboard.press('ArrowDown');
     await later.waitForSelector('.fi-resume + .fi-text:not(:empty)');
+    await later.waitForSelector('.fi-strand > svg');
+    await later.setViewportSize({ width: 1500, height: 900 });
+    await later.waitForFunction(() => document.querySelectorAll('.fi-strand > svg').length === 1 && document.querySelector('.fi-resume .whole-at svg'));
     ok(await later.locator('.fi-go .primary').innerText() === 'Read', 'the selected book is ready to read');
     await later.keyboard.press('ArrowDown');
     await later.waitForSelector('.fi-resume + .mk-you:has-text("The snow fell.")');
