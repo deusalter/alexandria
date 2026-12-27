@@ -106,7 +106,8 @@ export default async function walk({ page: p, dir, shot }) {
     await p.route('**/api/agents', r => r.fulfill({ json: ['claude', 'codex'].map(id => ({ id, installed: true })) }));
     for (const isNote of [false, true]) {
       const name = isNote ? 'character' : 'chapter', agent = isNote ? 'codex' : 'claude', other = isNote ? 'claude' : 'codex';
-      const where = isNote ? note : file, was = isNote ? character : chapter, made = isNote ? deep : cold;
+      const current = () => isNote ? read(note) : read(path.join(path.dirname(file), JSON.parse(read(path.join(path.dirname(file), 'manuscript.json'))).chapters[0].file));
+      const was = isNote ? character : chapter, made = isNote ? deep : cold;
       const at = calls.length;
       await p.goto(baseUrl + '/ui/index.html?nohint&fresh&' + (isNote
         ? 'theme=legenda&light=night#human-memory/n/' + encodeURI(rel)
@@ -127,13 +128,13 @@ export default async function walk({ page: p, dir, shot }) {
       await done(agent);
       if (isNote) await p.waitForFunction(() => CSS.highlights.get('hand-codex')?.size);
       else await p.waitForSelector('.ed-hand[data-agent=claude]');
-      check(read(where).includes(made), name + ' in Markdown');
+      check(current().includes(made), name + ' in Markdown');
       check(asked(at + 1).agent === agent && asked(at + 1).changes[0]?.state === 'made', name + ' signed');
       await p.mouse.move(510, 325);
       await shot(name);
       await press('Step back');
       await p.waitForSelector('.thr[data-state=back]');
-      check(read(where) === was, name + ' restored exactly');
+      check(current() === was, name + ' restored exactly');
       await press('Put it in again');
       await done(agent);
       await press('Answer');
@@ -159,6 +160,7 @@ export default async function walk({ page: p, dir, shot }) {
     console.log('Investigate ' + problems.join(', '));
   } catch (e) {
     await shot('stopped');
+    console.log('INFO: ' + e.message.split('\n').slice(0, 3).join(' '));
     console.log('Calls ' + calls.length + ', ' + report.join(', ') + ', ' + problems.join(', '));
     throw e;
   } finally { await srv.close(); }
