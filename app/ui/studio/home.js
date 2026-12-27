@@ -276,7 +276,8 @@ export function mountHome(host, route, ctx) {
   const reads = new AbortController();
   const read = url => ctx.api('GET', url, null, { signal: reads.signal });
   const requestNotes = body => ctx.api('POST', '/api/studio/notes', { id: msId, ...body }, { signal: reads.signal });
-  let summary = { notes: [], folders: [], total: 0, used: [] }, requested = 0, noted = false;
+  let summary = { notes: [], folders: [], total: 0, used: [] }, requested = 0;
+  let noted = false, known = false; // the notes were asked for and answered; the folders of the book are known
   let forFind = null;
   const contents = new Map();
   let askedList = [];
@@ -441,8 +442,10 @@ export function mountHome(host, route, ctx) {
     if (reads.signal.aborted) return false;
     const mine = ++requested;
     const others = allMs.map(m => m.id).filter(id => id !== msId).slice(0, 12);
-    const next = await requestNotes({ ...forChapter(chapterByN(selectedN)), others });
-    if (dead || mine !== requested || reads.signal.aborted) return false;
+    const next = await requestNotes({ ...forChapter(chapterByN(selectedN)), others }).catch(err => {
+      if (mine === requested) throw err;
+    });
+    if (!next || dead || mine !== requested || reads.signal.aborted) return false;
     if (JSON.stringify(belongs.folders) !== JSON.stringify(next.belongs.folders)) {
       contents.clear();
       forFind = null;
@@ -451,12 +454,12 @@ export function mountHome(host, route, ctx) {
     }
     belongs = next.belongs;
     summary = next;
-    noted = true;
+    noted = known = true;
     return true;
   }
 
   function refreshChapterNotes() {
-    chapterNotes().then(current => {
+    return chapterNotes().then(current => {
       if (current) renderNotesPane();
     }).catch(() => {
       if (reads.signal.aborted) return;
@@ -504,6 +507,12 @@ export function mountHome(host, route, ctx) {
       }
     }
     return null;
+  }
+
+  function agentSpot(n) {
+    const remark = chapterAgentRemark(n);
+    const said = remark?.el || (remark && ctx.agentGloss?.(remark.agent, { kind: remark.kind, title: remark.title, text: remark.text }));
+    return said ? h('div', { class: 'sh-agent-spot' }, said) : null;
   }
 
   function updateTrackFade() {
@@ -1708,20 +1717,6 @@ export function mountHome(host, route, ctx) {
     const linesBlock = makeSimpleList('Lines', 'lines', 'A line of dialogue or phrase', 'is-line');
     const openBlock = makeSimpleList('Open', 'questions', 'An open question', 'is-open');
 
-    let agentEl = null;
-    const remark = chapterAgentRemark(n);
-    if (remark) {
-      if (remark.el) {
-        agentEl = h('div', { class: 'sh-agent-spot' }, remark.el);
-      } else if (ctx.agentGloss) {
-        agentEl = h(
-          'div',
-          { class: 'sh-agent-spot' },
-          ctx.agentGloss(remark.agent, { kind: remark.kind, title: remark.title, text: remark.text })
-        );
-      }
-    }
-
     putInPane(
       n,
       ...[
@@ -1730,7 +1725,7 @@ export function mountHome(host, route, ctx) {
         planArea,
         scenesBlock,
         h('div', { class: 'sh-two-lists' }, linesBlock, openBlock),
-        agentEl,
+        agentSpot(n),
       ].filter(Boolean)
     );
     if (planConflictByN.has(n)) showPlanConflictBanner(n);
@@ -1841,9 +1836,14 @@ export function mountHome(host, route, ctx) {
             titleField.focus();
             return;
           }
-          const folder = defaultFolder || (draft?.manuscript?.title || msMeta.title || 'Notes').trim();
           saveBtn.disabled = true;
           try {
+            // Its folders are added to, so they have to be known first.
+            if (!known) {
+              belongs = await ctx.api('GET', `/api/manuscripts/${encodeURIComponent(msId)}/belongs`);
+              known = true;
+            }
+            const folder = defaultFolder || belongs.folders[0] || (draft?.manuscript?.title || msMeta.title || 'Notes').trim();
             const created = await inTurn(() => ctx.api('POST', '/api/notes/file', {
               project: msId, folder,
               title: title || 'Untitled',
@@ -2254,20 +2254,30 @@ export function mountHome(host, route, ctx) {
     refreshPeopleNow();
   }
 
+  /** What may have to wait until the notes of the archive are read. The chapters and the plan stand meanwhile. */
+  function readWithNotes(at) {
+    read(at + '/asked').then(res => {
+      if (dead) return;
+      askedList = res?.asked || [];
+      const spot = leftPane.childElementCount && !leftPane.querySelector('.sh-agent-spot') && agentSpot(selectedN);
+      if (spot) leftPane.append(spot);
+    }).catch(() => {});
+    read(at + '/people/notes').then(res => { peopleNotes = res?.notes || {}; }).catch(() => {}).then(async () => {
+      if (reads.signal.aborted) return;
+      await refreshChapterNotes();
+      if (!reads.signal.aborted && (!people || people.fresh === false)) refreshPeopleNow();
+    });
+  }
+
   async function loadAll() {
     const encId = encodeURIComponent(msId);
     // Leave connections for the page you go to. Do not start the
     // second set of reads if you have already left this one.
     const at = '/api/manuscripts/' + encId;
-    const [draftRes, plansRes, askedRes] = await Promise.all([
+    const [draftRes, plansRes, peopleRes] = await Promise.all([
       read(at + '/draft'),
       read(at + '/plans').catch(() => ({ plans: {} })),
-      read(at + '/asked').catch(() => ({ asked: [] })),
-    ]);
-    if (reads.signal.aborted) return;
-    const [peopleRes, peopleNotesRes] = await Promise.all([
       read(at + '/people').catch(() => null),
-      read(at + '/people/notes').catch(() => ({ notes: {} })),
     ]);
     if (reads.signal.aborted) return;
     draft = draftRes;
@@ -2275,15 +2285,10 @@ export function mountHome(host, route, ctx) {
     plansByN = new Map();
     for (const [k, p] of Object.entries(plansRes?.plans || {})) plansByN.set(Number(k), p);
     people = peopleRes;
-    peopleNotes = peopleNotesRes?.notes || {};
-    askedList = askedRes?.asked || [];
 
     stoppedN = resolveStoppedChapter();
     const qCh = Number(route.query?.get?.('ch'));
     selectedN = qCh && chapterByN(qCh) ? qCh : stoppedN;
-    // The first look at a large folder takes a while. The chapters and the plan do not wait for it.
-    refreshChapterNotes();
-
     const chs = chapters();
     const ps = parts();
     if (ps.length > 1 && chs.length > AUTO_FOLD_THRESHOLD) {
@@ -2295,10 +2300,7 @@ export function mountHome(host, route, ctx) {
     renderHeader();
     renderPanorama();
     renderPlanPane();
-
-    if (!people || people.fresh === false) {
-      refreshPeopleNow();
-    }
+    readWithNotes(at);
 
     requestAnimationFrame(() => {
       if (dead) return;

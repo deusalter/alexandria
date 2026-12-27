@@ -500,31 +500,49 @@ await check('a book asks for counts and its own matches, then releases the conne
   await p.close();
 });
 
-await check('the chapters and the plan stand while the notes of the book are still being read, also when they cannot be', async () => {
+await check('the chapters and the plan stand before anything that reads the notes has answered', async () => {
   const a = await t.archive({ title: 'Ferry', parts: [], chapters: [{ n: 1, title: 'The crossing', text: 'Orchard beside the river.' }, { n: 2, title: 'The far bank', text: 'Nobody waited.' }] });
   writeFile(a.dir, 'memory/notes/Ferry/Orchard.md', 'On the hill.');
   writeFile(a.dir, 'memory/notes/Ferry/Bank.md', 'The far bank is steep.');
-  await a.api('GET', '/api/notes/tree?sync=1');
-  for (const fails of [false, true]) {
-    const p = t.watch(await (await t.context()).newPage()), held = []; let holds = true;
-    await p.route('**/api/studio/notes', r => { if (holds) held.push(r); else r.continue(); });
-    await p.goto(a.base + '/ui/index.html?nohint#studio');
-    await p.waitForSelector('.sh-chapter[data-n="2"]');
-    await p.waitForSelector('.sh-pane-plan .sh-stage, .sh-pane-plan textarea, .sh-pane-plan input');
-    equal(await p.locator('.sh-pane-notes > *').count(), 0, 'nothing is said of the notes yet');
-    // Another chapter chosen meanwhile: only its answer counts.
-    await p.click('.sh-chapter[data-n="1"]');
-    await p.waitForFunction(() => document.querySelector('.sh-chapter[data-n="1"]').matches('.is-selected, [aria-selected="true"]'));
-    while (held.length < 2) await new Promise(r => setTimeout(r, 20));
-    equal(await p.locator('.sh-pane-notes > *').count(), 0, 'nor after another chapter is chosen');
-    holds = false;
-    for (const r of held.reverse()) await (fails ? r.abort() : r.continue());
-    await p.waitForSelector('.sh-pane-notes .sh-notes-head');
-    if (fails) await p.waitForSelector('.sh-newnote-one');
-    else await p.waitForSelector('.sh-note-title:has-text("Orchard")');
-    ok(await p.locator('.sh-chapter').count() === 2, 'and the chapters stay');
-    await p.close();
-  }
+  const p = t.watch(await (await t.context()).newPage()), held = { notes: [], asked: [], names: [] };
+  await p.route('**/api/studio/notes', r => held.notes.push(r));
+  await p.route('**/api/manuscripts/*/asked', r => held.asked.push(r));
+  await p.route('**/api/manuscripts/*/people/notes', r => held.names.push(r));
+  const until = async (what, n) => { while (held[what].length < n) await new Promise(r => setTimeout(r, 20)); };
+  const beside = () => p.locator('.sh-pane-notes > *').count();
+  await p.goto(a.base + '/ui/index.html?nohint#studio');
+  await p.waitForSelector('.sh-chapter[data-n="2"]');
+  await p.waitForSelector('.sh-pane-plan .sh-status-row');
+  await until('names', 1); equal(await beside(), 0, 'nothing is said of the notes yet');
+  await held.names[0].continue(); await until('notes', 1);
+  // Another chapter is chosen meanwhile. Only its answer counts, and not that the first one failed.
+  await p.click('.sh-chapter[data-n="1"]'); await until('notes', 2);
+  await held.notes[0].abort(); await p.waitForTimeout(100);
+  equal(await beside(), 0, 'what is not asked any more has no say');
+  await held.notes[1].continue();
+  await p.waitForSelector('.sh-note-title:has-text("Orchard")');
+  equal(await p.locator('.sh-pane-plan .sh-agent-spot').count(), 0, 'nobody has answered yet');
+  await held.asked[0].fulfill({ json: { asked: [{ state: 'done', agent: 'claude', about: { n: 1 }, ask: 'Does the river come first?', say: 'It stands in the second line.' }] } });
+  await p.waitForSelector('.sh-pane-plan .sh-agent-spot:has-text("second line")');
+  await p.close();
+});
+
+await check('when the notes cannot be read, a new note goes to the folder of the book, which keeps it', async () => {
+  const a = await t.archive({ title: 'Ferry', parts: [], chapters: [{ n: 1, title: 'The crossing', text: 'Orchard beside the river.' }] });
+  writeFile(a.dir, 'memory/notes/Research/Orchard.md', 'On the hill.');
+  await a.api('PUT', `/api/manuscripts/${t.MS}/belongs`, { folders: ['Research'], showFirst: false });
+  const p = t.watch(await (await t.context()).newPage());
+  await p.route('**/api/studio/notes', r => r.abort());
+  await p.goto(a.base + '/ui/index.html?nohint#studio');
+  await p.waitForSelector('.sh-newnote-one');
+  await p.fill('.sh-newnote-one input', 'The bell');
+  await p.focus('.sh-newnote-one textarea'); await p.keyboard.type('It rings twice.');
+  await p.click('.sh-newnote-save');
+  const at = path.join(a.dir, 'memory/notes/Research/The bell.md');
+  for (let i = 0; i < 200 && !fs.existsSync(at); i++) await new Promise(r => setTimeout(r, 25));
+  equal(fs.readFileSync(at, 'utf8').trim(), 'It rings twice.');
+  equal((await a.api('GET', `/api/manuscripts/${t.MS}/belongs`)).folders, ['Research']);
+  await p.close();
 });
 
 await t.finish();
