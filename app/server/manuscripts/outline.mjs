@@ -650,6 +650,7 @@ export async function applyOutline(archiveDir, msId, { notePath, level = null, a
       }
     }
 
+    const outlinePartNs = new Set([...partNByIndex.values()].map(Number));
     const occTotals = new Map();
     for (const oc of prev.chapters) {
       const hk = `${Number(oc.level)}:${String(oc.heading).toLowerCase()}`;
@@ -667,8 +668,10 @@ export async function applyOutline(archiveDir, msId, { notePath, level = null, a
       if (oc.matchedN != null && existingByN.has(oc.matchedN)) {
         const ex = existingByN.get(oc.matchedN);
         const exHasProse = Number(ex.words || 0) > 0;
-        // Drafted chapters only get a part if unparted; unwritten linked chapters follow part moves too
-        const shouldSetPart = partN != null && (ex.part == null || (!exHasProse && Number(ex.part) !== Number(partN)));
+        // Drafted chapters only get a part if unparted; unwritten linked chapters follow outline part swaps,
+        // but a user's manual move to a non-outline part is never overwritten by drift.
+        const inOutlinePart = ex.part != null && outlinePartNs.has(Number(ex.part));
+        const shouldSetPart = partN != null && (ex.part == null || (!exHasProse && inOutlinePart && Number(ex.part) !== Number(partN)));
         if (shouldSetPart) {
           const prevRecorded = Object.prototype.hasOwnProperty.call(assignedChapterParts, String(ex.n))
             ? assignedChapterParts[String(ex.n)].prev
