@@ -60,10 +60,14 @@ export function mount(host, route, ctx) {
   }
   setFace();
   function faceOptions() {
-    const where = stood(), state = st(), pos = state.selection.main.head, part = section(state, indexAt(state, pos));
-    const start = Math.max(part?.body ?? 0, state.doc.lineAt(pos).from);
+    const where = stood(), state = st(), caret = state.selection.main.head;
+    const at = view.coordsAtPos(caret), box = page.getBoundingClientRect();
+    const pos = at && at.top >= box.top && at.bottom <= box.bottom ? caret : where.from;
+    const part = section(state, indexAt(state, pos)), props = part && propsEnd(state, part);
+    const first = props ? wordsFrom(props, part) : (part?.body ?? 0);
+    const start = Math.max(first, state.doc.lineAt(pos).from);
     const passage = at => state.doc.sliceString(at, Math.min(at + 240, part?.end ?? state.doc.length)).trim();
-    const words = passage(start) || passage(part?.body ?? 0) || part?.title;
+    const words = passage(start) || passage(first) || part?.title;
     return { store, voice: 'writing', words, size: geo.write,
       preview(id, cut) { setFace(id, cut); dress(where); },
       done() { setFace(); dress(where); },
