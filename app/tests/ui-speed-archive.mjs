@@ -121,7 +121,7 @@ try{
       const saved=page.waitForResponse(r=>r.url().endsWith(api+'draft')&&r.request().method()==='PUT'&&r.request().postData().includes('watch '+n+'.'));
       await page.keyboard.type(pre,{delay:18});
       await page.keyboard.insertText(rest);
-      await page.keyboard.press('Enter');await page.keyboard.press('Enter');
+      await page.keyboard.press('Enter'); // one paragraph break in Studio
       const finish=now();
       const response=await saved;await response.finished();
       assert.ok(response.ok(),String(response.status()));
