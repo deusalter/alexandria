@@ -1,5 +1,6 @@
 // A chapter and just the notes that bear on it. The model may point to a pair,
 // but never supplies a line of prose for the page or chooses a file to change.
+import { formatChapterId } from '../manuscripts/paths.mjs';
 import { anchor } from '../../ui/desk/passage.js';
 import { forAgents, standsOpen } from './since.mjs';
 
@@ -40,7 +41,7 @@ const overlaps = (s, t) => s && t && s.ref === t.ref &&
 
 export async function checkChapter({ r, ms, reach, was, pairs, fence, call }) {
   const c = reach.chapters.find(x => x.n === r.about.n && x.open);
-  const text = forAgents(was.get(c.ref));
+  const text = forAgents(was.get(c.ref) || '');
   const notes = rank(text, reach.notes.filter(n => n.open && was.has('note:' + n.path))
     .map(n => ({ path: n.path, ref: 'note:' + n.path, kind: 'note', title: n.title, text: forAgents(was.get('note:' + n.path)) }))
     .filter(n => n.text.trim()));
@@ -50,6 +51,7 @@ export async function checkChapter({ r, ms, reach, was, pairs, fence, call }) {
   while (start < text.length) {
     let items;
     const raw = await call(r.agent, room => {
+      if (room < 1000) throw new Error('There is no room for a note with this chapter.');
       const end = Math.min(text.length, start + Math.floor(room * .6));
       const chapter = { ref: c.ref, kind: 'chapter', manuscriptId: ms, title: c.title, text: text.slice(Math.max(0, start - 400), end) };
       items = [chapter];
@@ -86,7 +88,8 @@ export async function mendPair({ r, ms, was, prior, call, fence }) {
   const old = prior.find(x => x.id === r.mends && x.checkNotes);
   const pair = old?.found?.find(f => f.id === r.correct.id && f.state === 'open');
   const target = pair?.[r.correct.side], both = [pair?.first, pair?.second];
-  if (!target || both.some(s => !s || standsOpen(was.get(s.ref), s) < 0)) throw new Error('Those words are no longer there or open.');
+  const chosen = r.about.path ? 'note:' + r.about.path : r.about.n && formatChapterId(ms, r.about.n);
+  if (!target || chosen !== target.ref || target.words !== r.about.part?.words || both.some(s => !s || standsOpen(was.get(s.ref), s) < 0)) throw new Error('Those words are no longer there or open.');
   const items = both.map(s => ({ ref: s.ref, ...(s === pair.first ? { kind: 'chapter', manuscriptId: ms } : { kind: 'note' }),
     title: s === target ? 'Change this' : 'Keep this', text: s.words }));
   const raw = await call(r.agent, () => ({ given: true, items, how: ['Resolve this one contradiction. Change only the quoted words marked Change this. Keep the voice and language of the original.'],

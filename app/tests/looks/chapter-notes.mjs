@@ -1,6 +1,7 @@
 // The novelist, the chapter and the quotations are invented.
 import fs from 'node:fs';
 import path from 'node:path';
+import { chapterFileName } from '../../server/manuscripts/paths.mjs';
 
 const id = 'ms-the-winter-post', title = 'The Winter Post', head = 'The letter';
 const chapter = `By four o’clock the river had been closed for an hour. A strip of black water lay between the ice and the bank. It was as wide as a doorstep and it was the only thing moving in the town.
@@ -26,9 +27,11 @@ const notes = {
 export function prepare(dir) {
   const ms = path.join(dir, 'manuscripts', id), folder = path.join(dir, 'memory/notes', title);
   fs.mkdirSync(ms, { recursive: true }); fs.mkdirSync(folder, { recursive: true });
-  fs.writeFileSync(path.join(ms, '01.md'), chapter + '\n');
-  fs.writeFileSync(path.join(ms, 'manuscript.json'), JSON.stringify({ id, title, kind: 'novel', chapters: [{ id: id + '/01', n: 1, title: head, file: '01.md' }] }));
+  const file = chapterFileName(1, head);
+  fs.writeFileSync(path.join(ms, file), chapter + '\n');
+  fs.writeFileSync(path.join(ms, 'manuscript.json'), JSON.stringify({ id, title, kind: 'novel', chapters: [{ id: id + '/01', n: 1, title: head, file }] }));
   for (const [name, text] of Object.entries(notes)) fs.writeFileSync(path.join(folder, name + '.md'), text);
+  return path.join(ms, file);
 }
 export default async function show({ page, shot }) {
   const file = key => title + '/' + key + '.md';

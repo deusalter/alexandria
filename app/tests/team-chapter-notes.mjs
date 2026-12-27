@@ -10,9 +10,9 @@ import { prepare } from './looks/chapter-notes.mjs';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chapter-notes-')), ms = 'ms-the-winter-post';
 const note = 'The Winter Post/The crossing.md', sentence = 'Inside was the brass key to the ferry office.', words = 'The ferry office has no lock.';
-const chapterFile = path.join(dir, 'manuscripts', ms, '01.md'), file = name => path.join(dir, 'memory/notes', name);
+const file = name => path.join(dir, 'memory/notes', name);
 await ensureArchiveLayout(dir);
-prepare(dir);
+const chapterFile = prepare(dir);
 const original = fs.readFileSync(chapterFile, 'utf8'), crossing = fs.readFileSync(file(note), 'utf8');
 fs.appendFileSync(file('The Winter Post/Alma.md'), '\n\n[[The crossing]]\n');
 for (let i = 0; i < 210; i++) fs.writeFileSync(file('The Winter Post/Account ' + i + '.md'), 'The old post office was on the river bank.');
