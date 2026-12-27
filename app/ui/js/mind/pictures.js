@@ -302,18 +302,24 @@ export function picturesPlace(main, graph) {
   function ensureImg(s) {
     if (!s || !s.wantSrc || s.loadedSrc === s.wantSrc) return;
     s.loadedSrc = s.wantSrc;
-    if (!s.img.getAttribute('src') && s.c?.graph) {
-      const sk = sketchUrl(s.c.graph, { plain: true });
-      if (sk) {
-        s.sketch = true;
-        s.img.dataset.sketch = '1';
-        s.img.decoding = 'async';
-        s.img.src = sk;
-      }
-    }
-    // Always decode JPEGs off the main thread so leafing never blocks a frame on synchronous decode.
+    // Always decode JPEGs off the main thread; only fall back to a light sketch if the JPEG hasn't arrived within 45 ms
+    // so rapid leafing never double-decodes an SVG before a 2 ms local JPEG lands.
     s.img.decoding = 'async';
     loadImg(s.img, s.wantSrc);
+    if (s.c?.graph && (!s.img.complete || s.img.naturalWidth === 0)) {
+      const want = s.wantSrc;
+      setTimeout(() => {
+        if (gone || s.loadedSrc !== want || !isNear(s.c.id)) return;
+        if (s.img.getAttribute('src') && s.img.complete && s.img.naturalWidth > 0) return;
+        if (s.img.getAttribute('src')) return;
+        const sk = sketchUrl(s.c.graph, { plain: true });
+        if (sk) {
+          s.sketch = true;
+          s.img.dataset.sketch = '1';
+          s.img.src = sk;
+        }
+      }, 45);
+    }
     if (s.img.src && !s.sketch) s.img.decode?.().catch(() => {});
   }
   function peekSight(s) {
