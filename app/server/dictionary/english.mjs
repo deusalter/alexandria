@@ -117,8 +117,8 @@ const rank = (key, [, text, pos]) => (SIDE.test(text) ? 3 : VERBS.has(key) ? (/^
  * unless it ends as a plural or a comparison does, or is one of the old plurals.
  */
 const ADJECTIVES = new Set(['hale', 'scant', 'weary']);
-const PLURAL = /(?:s|er|est|men|feet|geese|teeth|mice|lice|dice|oxen|children|brethren|pence|kine|hosen|shoon|ly)$/i;   // and an adverb
-const formOf = (word, form) => { const last = form.split(/[-\s]/).pop(), begins = (w) => w.slice(0, 2).toLowerCase().replace('y', 'i'); return /(?:ed|ing)$/i.test(last) ? begins(last) === begins(word) : last === form && last[0].toLowerCase() === word[0].toLowerCase() && !PLURAL.test(last); }; // of "whale-fishing", "fish" and not "whale"
+const PLURAL = /(?:s|er|est|men|feet|geese|teeth|mice|lice|dice|oxen|children|brethren|pence|kine|hosen|shoon|ly|i)$/i;   // and an adverb
+const formOf = (word, form) => { const last = form.split(/[-\s]/).pop(), begins = (w) => w.slice(0, 2).toLowerCase().replace('y', 'i'); return /(?:ed|ing)$/i.test(last) ? begins(last) === begins(word) : last === form && last.replace('our', 'or') !== word && last[0].toLowerCase() === word[0].toLowerCase() && !PLURAL.test(last); }; // of "whale-fishing", "fish" and not "whale"
 const much = (word, form) => ([kind, { length }]) => (kind === 'n' ? length : kind !== 'v' ? length / 1.5
   : form && formOf(word, form) ? 1e3 : length > 7 ? length / 2.4 : length > 1 && !ADJECTIVES.has(word) ? .8 : 0);
 
