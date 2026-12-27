@@ -90,6 +90,23 @@ await check('A rule follows changes of name in the app and outside, with privacy
   assert.equal((await projectRules(a.dir, 'claude', here)).text, '');
 });
 
+await check('A link follows a move without putting an unrelated revision in charge', async () => {
+  const at = folder + '/Tide.md';
+  const a = await open({ notes: { [style]: 'Read [[Tide]].', [at]: 'A list.' } });
+  await chooseRule(a.dir, { path: style, folder, mode: 'always' });
+  const move = (from, to) => a.call('POST', '/../../notes/move', { from, to, updateLinks: true });
+  assert.equal((await move(at, folder + '/Ebb.md')).status, 200);
+  assert.match((await projectRules(a.dir, 'claude', here)).text, /Read \[\[Ebb/);
+  assert.equal((await ruleList(a.dir, { folder: folder + '/' })).rules.length, 1);
+  assert.equal((await projectRules(a.dir, 'claude', { ref: 'note:' })).text, '');
+  await saveNote(a.dir, style, 'Other words [[Ebb]].');
+  assert.equal((await move(folder + '/Ebb.md', at)).status, 200);
+  assert.equal((await projectRules(a.dir, 'claude', here)).text, '');
+  assert.equal((await move(style, 'Diary/Style.md')).status, 200);
+  assert.equal((await ruleList(a.dir, { folder, summary: true })).rules.length, 0);
+  assert.equal((await ruleList(a.dir, { path: 'Diary/Style.md' })).rules.length, 0);
+});
+
 await check('A new rule waits as a signed page and needs a separate choice to instruct anyone', async () => {
   const a = await open();
   setConversationRunner(async ({ prompt }) => {

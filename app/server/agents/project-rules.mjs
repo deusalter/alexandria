@@ -61,10 +61,16 @@ const suggestion = path => /(^|\/)(agents|claude|constitution|rules|style)( guid
 
 // Only the person's settings surface gets the list of candidates, including ones still closed.
 export async function ruleList(dir, { work, folder, path, summary }) {
-  const all = await choices(dir);
-  if (path) return { rules: all.filter(r => r.path === path) };
+  const saved = await choices(dir);
+  const present = noteFileIds(dir, saved.map(r => r.path));
+  const all = saved.filter(r => present.has(r.path) && (r.work || within(r.path, r.folder)));
+  if (path) {
+    const rules = [];
+    for (const r of all) if (r.path === path && (!r.work || await novelOf(dir, r.work).then(n => forWork(r, n), () => false))) rules.push(r);
+    return { rules };
+  }
   const novel = work && await novelOf(dir, work);
-  if (!novel) validateRelPath(folder, { allowEmpty: true });
+  if (!novel) folder = validateRelPath(folder, { allowEmpty: true });
   const rules = all.filter(r => novel ? forWork(r, novel) : r.folder === folder);
   if (summary) return { rules };
   for (const r of rules) {
@@ -114,13 +120,19 @@ export async function chooseRule(dir, { work, folder, path, mode, rev }) {
   });
 }
 
-export async function followRules(dir, from, to, was, now) {
+export async function followRules(dir, from, to, was, now, linkRevisions) {
   if (!(await saved(dir)).length) return;
   await change(dir, list => {
     let changed = false;
     for (const rule of list) {
       if (to) {
         const path = renamed(rule.path, from, to);
+        const link = linkRevisions?.get(path);
+        if (link && rule.rev === link.was) {
+          rule.rev = link.rev;
+          rule.ids = identity(dir, path);
+          changed = true;
+        }
         if (path !== rule.path) {
           rule.path = path;
           rule.ids = identity(dir, path);
@@ -142,7 +154,10 @@ async function applicable(dir, anchor) {
   if (!/^(ms-|note:)/.test(ref)) return [];
   const list = await choices(dir);
   if (!list.length) return [];
-  const path = ref.startsWith('note:') && ref.slice(5);
+  let path;
+  if (ref.startsWith('note:')) {
+    try { path = validateRelPath(ref.slice(5)); } catch { return []; }
+  }
   const novel = path ? (await novelOfNote(dir, path)).novel : await novelOf(dir, ref.split(/[/:]/)[0]).catch(() => null);
   return list.filter(r => (path && !r.work && within(path, r.folder) && inScope(r)) || (novel && forWork(r, novel)));
 }

@@ -16,9 +16,13 @@ await check('Set a rule from its note, add a suggested one by keyboard and remov
     await show({ page });
     await page.getByRole('button', { name: 'Add Constitution as a rule' }).press('Enter');
     await page.locator('.project-rules').getByText('When needed').waitFor();
+    await page.locator('textarea.ns-title').fill('Voice');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => location.hash.endsWith('/Voice.md'));
     await page.locator('.ns-rule').press('Enter');
     await page.getByText('Remove rule', { exact: true }).press('Enter');
     await page.locator('.ns-rule').waitFor({ state: 'hidden' });
+    await page.waitForFunction(() => document.querySelector('.project-rules > button')?.textContent === 'Rules · 1');
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }
 });

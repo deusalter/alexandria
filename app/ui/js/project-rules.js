@@ -28,9 +28,11 @@ export function noteRule(P, revision) {
   const mark = h('button', { type: 'button', class: 'ns-rule', hidden: true, 'aria-haspopup': 'menu', onclick: () => menu(mark, own) }, 'Rule');
   async function refresh() {
     const path = P.path;
+    if (own && own.path !== path) { own = null; mark.hidden = true; }
     const data = path && await read({ path }).catch(() => null);
     if (path !== P.path) return;
-    own = data?.rules?.find(r => r.rev === revision());
+    const matches = data?.rules?.filter(r => r.rev === revision()) || [];
+    own = matches.find(r => r.folder === (P.folder || '')) || matches[0];
     mark.hidden = !own;
     mark.textContent = own?.skill ? 'Skill' : 'Rule';
     mark.title = own?.work || own?.folder || 'Notes';
@@ -60,7 +62,7 @@ export function ruleLine(scope) {
     expanded = !expanded;
     draw();
   } }, 'Rules');
-  const root = h('div', { class: 'project-rules' }, heading, body);
+  const root = h('div', { class: 'project-rules', hidden: scope.folder === '' }, heading, body);
   async function draw() {
     const mine = ++turn, focused = root.contains(document.activeElement);
     heading.setAttribute('aria-expanded', String(expanded));
@@ -69,6 +71,7 @@ export function ruleLine(scope) {
     if (mine !== turn) return;
     if (!data) { if (expanded) body.textContent = 'Could not read the rules.'; return; }
     const { rules, candidates } = data;
+    root.hidden = scope.folder === '' && !rules.length;
     heading.textContent = rules.length ? 'Rules · ' + rules.length : 'Rules';
     if (!expanded) return;
     const unused = candidates.filter(c => c.open && !rules.some(r => r.path === c.path));
