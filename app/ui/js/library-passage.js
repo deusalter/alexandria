@@ -13,7 +13,8 @@ export async function shelfAccess() {
   try {
     const { items, allow, alike } = await api('GET', '/api/privacy/exclusions');
     const shut = new Set(items.map(x => x.ref)), open = new Set(allow.map(x => x.ref));
-    for (const ref of Object.keys(alike || {})) if (!open.has(ref)) shut.add(ref);
+    // The server has already matched shared numbers to the files they belong to.
+    for (const ref of Object.keys(alike || {})) shut.add(ref);
     for (const ref of shut) if (/^ms-[^/]+\/[^:]+:/.test(ref)) shut.add(ref.split(':')[0]);
     return (...refs) => {
       for (const ref of refs) {
@@ -35,7 +36,16 @@ function draftLines(c, firstOnly = false) {
     at += line.length + 1;
   }
   const first = lines[0]?.trim() === '---' ? lines.findIndex((s, i) => i && /^(---|\.\.\.)\s*$/.test(s)) + 1 : 0;
-  const words = [], prose = line => line && !/^(?:#|!\[|---|`{3}|~{3})/.test(line);
+  // Skip a whole code block without renumbering the lines that follow it.
+  let fence;
+  for (let i = first; i < lines.length; i++) {
+    const mark = /^(\x60{3,}|~{3,})/.exec(lines[i])?.[0];
+    if (!fence && !mark) continue;
+    if (!fence) fence = mark;
+    else if (mark?.startsWith(fence) && mark === lines[i]) fence = null;
+    lines[i] = '';
+  }
+  const words = [], prose = line => line && !/^(?:#|!\[|---)/.test(line);
   for (let i = first; i < lines.length;) {
     if (!prose(lines[i])) { i++; continue; }
     const start = i++;
@@ -86,9 +96,18 @@ export async function passage(w, may) {
   // The Library rounds up near the end. Keep the Reader's place until the last page.
   const done = kept ? finished(w, kept, store.get('said.' + w.id, null)) : w.status === 'read' || w.progress >= 1;
   if (done) {
-    const mark = A.annotations.findLast(a => a.workId === w.id && !a.waits && a.quote?.trim() && a.textId &&
-      may(a.id, 'all:notes') && may(a.textId) && may(a.target || a.block));
-    if (mark) {
+    for (let i = A.annotations.length - 1; i >= 0; i--) {
+      const mark = A.annotations[i], target = mark.target || mark.block;
+      if (mark.workId !== w.id || mark.waits || !mark.quote?.trim() || !mark.textId ||
+          !may(mark.id, 'all:notes') || !may(mark.textId) || !may(target)) continue;
+      if (mark.targetType === 'footnote' || (typeof target === 'string' && (!mark.targetType || target.startsWith(mark.textId + ':fn')))) {
+        const chapter = await A.loadText?.(mark.textId, { prefetch: false });
+        const foot = chapter?.footnotes?.find(f => f.id === target);
+        if (chapter?.workId !== w.id) continue;
+        if (foot) {
+          if (!foot.block || !may(foot.block)) continue;
+        } else if (mark.targetType === 'footnote' || !chapter.blocks?.some(b => b.id === target)) continue;
+      }
       const quote = mark.quote.trim(), last = sentences(quote).at(-1);
       return { text: last ? quote.slice(...last) : quote, href: '#reader/' + mark.textId + '?at=' + encodeURIComponent(mark.id) };
     }

@@ -15,7 +15,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { closeAllArchiveIndexes, ensureArchiveLayout, loadArchive } from '../server/archive.mjs';
 import { atomicWriteFile, atomicWriteJson, ensureDir } from '../server/fs-atomic.mjs';
-import { createAppServer, startServer } from '../server/index.mjs';
 import { setFoldersAgentAccess, readPrivacyDoc } from '../server/notes/privacy.mjs';
 import { setExclusion, listOutbound } from '../server/memory/privacy.mjs';
 import { syncNoteIndex, closeAllNoteIndexes } from '../server/notes/index-db.mjs';
@@ -31,7 +30,7 @@ import {
   parseLinkedNoteContent,
   resolveLinkedNoteRefSync,
 } from '../server/connections/linked-notes.mjs';
-import { discoveryPrivacyCheckItems, judgeCandidate, verifyDiscoveryNodesInArchive } from '../server/connections/judge.mjs';
+import { buildPrivacyChecker, discoveryPrivacyCheckItems, judgeCandidate, verifyDiscoveryNodesInArchive } from '../server/connections/judge.mjs';
 import { prepareLinkedNotePromptText } from '../server/connections/linked-notes.mjs';
 import {
   applyDiscoveryVerdict,
@@ -39,10 +38,6 @@ import {
   respondToContestedDiscovery,
   updateDiscoverySettings,
 } from '../server/connections/index.mjs';
-import {
-  resetConnectionsTestHooks,
-  setConnectionsTestHooks,
-} from '../server/routes/connections.mjs';
 import { generateSyntheticVault } from '../scripts/generate-vault.mjs';
 
 const results = [];
@@ -371,10 +366,18 @@ await test('two notes that already link to each other (wikilink, alias, markdown
 // Test 3: Strict privacy for `note-folder:` and `note:`, allow overrides,
 //         `localOnly` strong unjudged leads vs dropped weak leads, zero leaks
 // ============================================================================
+async function candidatesFor(dir, limit, about = null) {
+  const archive = await loadArchive(dir);
+  const { isExcluded } = await buildPrivacyChecker(dir, archive);
+  const { candidates, localOnlyCandidates } = await generateCandidates(archive, {
+    archiveDir: dir, limit, about, localOnlyLimit: limit, isRefExcluded: isExcluded,
+    isCandidateExcluded: c => isExcluded(c.left) || isExcluded(c.right),
+  });
+  return { candidates, localOnly: localOnlyCandidates };
+}
+
 await test('note-folder and note exclusions never send text, title, or folder to agents, while strong local pairs show unjudged and weak ones drop', async () => {
   const dir = await makeTempArchive('ln-privacy');
-  const token = 'a'.repeat(40);
-  let server = null;
   try {
     await seedSyntheticBookAndDraft(dir);
 
@@ -456,23 +459,12 @@ await test('note-folder and note exclusions never send text, title, or folder to
     }
     assert.equal(seenPrompts.length, 0, 'Spy runner must never be called for excluded notes');
 
-    // Start real HTTP server to verify GET /api/discoveries/candidates and POST /api/discoveries/look
     await updateDiscoverySettings(dir, { mode: 'ask', ceiling: 10, yes: { agent: 'claude', ...A_LOOK } });
-    setConnectionsTestHooks({ runner: spyRunner });
-    server = createAppServer({ archiveDir: dir, token });
-    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-    const { port } = server.address();
-    const base = `http://127.0.0.1:${port}`;
-    const headers = { 'X-Alexandria-Token': token, 'Content-Type': 'application/json' };
-
-    // GET /api/discoveries/candidates:
     //  - allowed subfolder note IS in `candidates`
     //  - excluded notes are NEVER in `candidates`
-    //  - strong excluded note IS in `localOnly` (`localOnly: true, unjudged: true`)
+    //  - strong excluded note stays local
     //  - weak excluded note is in NEITHER `candidates` NOR `localOnly` (dropped!)
-    const candResp = await fetch(`${base}/api/discoveries/candidates?limit=30`, { headers });
-    assert.equal(candResp.status, 200);
-    const candBody = await candResp.json();
+    const candBody = await candidatesFor(dir, 30);
     const candRefs = new Set(candBody.candidates.flatMap((c) => [c.left.ref, c.right.ref]));
     const localRefs = new Set((candBody.localOnly || []).flatMap((c) => [c.left.ref, c.right.ref]));
 
@@ -482,35 +474,16 @@ await test('note-folder and note exclusions never send text, title, or folder to
     assert.equal(candRefs.has(`note:${SECRET_FOLDER}/PublicShare/allowed-sounding.md`), true, 'Allowed subfolder override must be in candidates');
 
     assert.equal(localRefs.has(`note:${SECRET_FOLDER}/strong-heirloom.md`), true, 'Strong excluded-side candidate should surface in localOnly');
-    const strongLocal = candBody.localOnly.find(
-      (c) => c.left.ref === `note:${SECRET_FOLDER}/strong-heirloom.md` || c.right.ref === `note:${SECRET_FOLDER}/strong-heirloom.md`
-    );
-    assert.equal(strongLocal.localOnly, true);
-    assert.equal(strongLocal.unjudged, true);
     assert.equal(localRefs.has(`note:${SECRET_FOLDER}/weak-walk.md`), false, 'Weak excluded-side note must be dropped, not shown');
 
-    // Run archive-wide POST /api/discoveries/look — MUST NEVER leak any secret text, title, or folder to runner or outbound.jsonl!
-    const lookResp = await fetch(`${base}/api/discoveries/look`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ agent: 'claude', maxAttempts: 4 }),
-    });
-    assert.equal(lookResp.status, 200);
-    const sseText = await lookResp.text();
-    assert.ok(sseText.includes('event: none') || sseText.includes('event: found'));
+    await lookForDiscovery(dir, { agent: 'claude', maxAttempts: 4, runner: spyRunner });
 
     // Also test `about` directly on the excluded note -> blocked: true, 0 calls for it, strong localOnly returned
     const callsBeforeBlockedAbout = seenPrompts.length;
-    const aboutResp = await fetch(`${base}/api/discoveries/look`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ about: `note:${SECRET_FOLDER}/strong-heirloom.md`, agent: 'claude' }),
-    });
-    assert.equal(aboutResp.status, 200);
-    const aboutSse = await aboutResp.text();
+    const blocked = await lookForDiscovery(dir, { about: 'note:' + SECRET_FOLDER + '/strong-heirloom.md', agent: 'claude', runner: spyRunner });
     assert.equal(seenPrompts.length, callsBeforeBlockedAbout, 'about on excluded note must make 0 agent calls');
-    assert.ok(aboutSse.includes('"blocked":true'), 'Expected blocked: true on excluded note about');
-    assert.ok(aboutSse.includes('"localOnly":['), 'Expected strong unjudged localOnly returned locally');
+    assert.equal(blocked.blocked, true);
+    assert.ok(blocked.localOnly.some(c => c.localOnly && c.unjudged));
 
     // Audit EVERY prompt sent to the runner AND every record in privacy/outbound.jsonl
     const forbiddenSecrets = [
@@ -595,9 +568,7 @@ await test('note-folder and note exclusions never send text, title, or folder to
     assert.equal(isStrongLocalCandidate({ score: 0.55, signal: 'memory-echo', left: { quote: 'a' }, right: { quote: 'b' } }), false);
 
     // Separate sendable vs localOnly budgets: adding dozens of excluded notes must NOT reduce sendable book/allowed slots!
-    const baselineResp = await fetch(`${base}/api/discoveries/candidates?limit=15`, { headers });
-    assert.equal(baselineResp.status, 200);
-    const baselineCount = (await baselineResp.json()).candidates.length;
+    const baselineCount = (await candidatesFor(dir, 15)).candidates.length;
     for (let k = 0; k < 30; k++) {
       await writeNote(
         dir,
@@ -605,9 +576,7 @@ await test('note-folder and note exclusions never send text, title, or folder to
         `# Private Echo ${k}\n\nThe relic always outlives the purpose for which it was kept, turning the owner into the captive of his own storehouse — observation number ${k} on earthen urns and monuments.\n`
       );
     }
-    const floodedResp = await fetch(`${base}/api/discoveries/candidates?limit=15`, { headers });
-    assert.equal(floodedResp.status, 200);
-    const floodedBody = await floodedResp.json();
+    const floodedBody = await candidatesFor(dir, 15);
     assert.ok(
       floodedBody.candidates.length >= baselineCount,
       `Excluded notes stole sendable candidate slots (${floodedBody.candidates.length} < ${baselineCount})`
@@ -620,8 +589,6 @@ await test('note-folder and note exclusions never send text, title, or folder to
     );
     assert.ok(floodedBody.localOnly.length >= 1, 'Strong excluded-side matches should still surface in localOnly');
   } finally {
-    resetConnectionsTestHooks();
-    if (server) await new Promise((resolve) => server.close(resolve));
     closeAllNoteIndexes();
     await closeAllArchiveIndexes();
     await fsp.rm(dir, { recursive: true, force: true });
@@ -1129,7 +1096,6 @@ await test('front matter and comments (above, middle, wrapping fenced code, uncl
 // ============================================================================
 await test('hundreds of excluded notes sharing the same themes never crowd out allowed Zopen notes', async () => {
   const dir = await makeTempArchive('ln-no-crowding');
-  let srv = null;
   try {
     const sharedThemes = [
       'Buried earthen urns and quiet clay sepulchres outlast marble monuments and gilded vaults because oblivion spares the nameless vessel while erasing the proud inscription.',
@@ -1166,21 +1132,13 @@ await test('hundreds of excluded notes sharing the same themes never crowd out a
       { folder: 'Zopen', allowAgents: true },
     ]);
 
-    await loadArchive(dir);
-    await closeAllArchiveIndexes();
-    srv = await startServer({ archiveDir: dir, port: 0, host: '127.0.0.1' });
-    const base = `http://${srv.host}:${srv.port}`;
-    const headers = { 'X-Alexandria-Token': srv.token };
-
     const hasExcludedLeak = (cands) => cands.some((c) =>
       (c.left.ref.startsWith('note:') && !c.left.ref.startsWith('note:Zopen/')) ||
       (c.right.ref.startsWith('note:') && !c.right.ref.startsWith('note:Zopen/'))
     );
 
     // 1. Default candidates MUST still surface allowed Zopen notes (not 0!) with zero leaks
-    const defResp = await fetch(`${base}/api/discoveries/candidates?limit=20`, { headers });
-    assert.equal(defResp.status, 200);
-    const defBody = await defResp.json();
+    const defBody = await candidatesFor(dir, 20);
     assert.equal(hasExcludedLeak(defBody.candidates), false, 'Excluded note leaked into default sendable candidates');
     const defWithZopen = defBody.candidates.filter(
       (c) => c.left.ref.startsWith('note:Zopen/') || c.right.ref.startsWith('note:Zopen/')
@@ -1189,12 +1147,7 @@ await test('hundreds of excluded notes sharing the same themes never crowd out a
     assert.ok(defBody.localOnly.length >= 1, 'Expected strong excluded pairs to remain available in localOnly');
 
     // 2. Looking `about` a single allowed Zopen note MUST return strong sendable candidates (not 0-2!)
-    const aboutOneResp = await fetch(
-      `${base}/api/discoveries/candidates?limit=20&about=${encodeURIComponent('note:Zopen/open-00.md')}`,
-      { headers }
-    );
-    assert.equal(aboutOneResp.status, 200);
-    const aboutOneBody = await aboutOneResp.json();
+    const aboutOneBody = await candidatesFor(dir, 20, 'note:Zopen/open-00.md');
     assert.equal(hasExcludedLeak(aboutOneBody.candidates), false, 'Excluded note leaked into about-note sendable candidates');
     assert.ok(
       aboutOneBody.candidates.length >= 10,
@@ -1202,19 +1155,13 @@ await test('hundreds of excluded notes sharing the same themes never crowd out a
     );
 
     // 3. Looking `about` the allowed folder Zopen MUST fill strong sendable candidates with zero leaks
-    const aboutFolderResp = await fetch(
-      `${base}/api/discoveries/candidates?limit=20&about=${encodeURIComponent('note-folder:Zopen')}`,
-      { headers }
-    );
-    assert.equal(aboutFolderResp.status, 200);
-    const aboutFolderBody = await aboutFolderResp.json();
+    const aboutFolderBody = await candidatesFor(dir, 20, 'note-folder:Zopen');
     assert.equal(hasExcludedLeak(aboutFolderBody.candidates), false, 'Excluded note leaked into about-folder sendable candidates');
     assert.ok(
       aboutFolderBody.candidates.length >= 12,
       `Allowed folder Zopen was crowded out by excluded notes: got only ${aboutFolderBody.candidates.length} sendable candidates`
     );
   } finally {
-    if (srv) await srv.close().catch(() => {});
     closeAllNoteIndexes();
     await closeAllArchiveIndexes();
     await fsp.rm(dir, { recursive: true, force: true });

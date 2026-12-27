@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { displayBook } from '../book-title.mjs';
 import { safeResolve, readJsonIfExists } from '../fs-atomic.mjs';
 import { MAX_UPLOAD_BYTES } from '../http.mjs';
 import { notifyArchiveChanged } from '../archive.mjs';
@@ -26,6 +27,7 @@ import {
   findCalibreLibraryPath,
 } from '../import/calibre.mjs';
 import { findAllSources } from '../find-sources.mjs';
+import { importZoteroDataDirectory } from '../scholar/zotero.mjs';
 
 const ASSET_MIME = {
   '.png': 'image/png',
@@ -262,6 +264,49 @@ export const routes = [
     },
   },
   {
+    method: 'POST',
+    path: '/api/import/found/bring',
+    async handler(req, res, { archiveDir, httpError, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req);
+      const kind = typeof body?.kind === 'string' ? body.kind.trim().toLowerCase() : '';
+      const rawPath = typeof body?.path === 'string' ? body.path.trim() : '';
+      if (!['books', 'zotero'].includes(kind) || !rawPath) throw httpError(400, 'Choose a discovered books folder or Zotero library to bring in.');
+      const norm = async (p) => { const r = await fs.realpath(p).catch(() => path.resolve(p)); return process.platform === 'win32' ? r.toLowerCase() : r; };
+      const targetKey = await norm(rawPath), found = await findAllSources(archiveDir, { only: [kind] });
+      let matched = null;
+      for (const item of Array.isArray(found[kind]) ? found[kind] : []) if ((await norm(item.path)) === targetKey) { matched = item; break; }
+      if (!matched) throw httpError(403, 'This folder was not found among your discovered sources.');
+      const queue = getImportQueue(archiveDir), matchedReal = await fs.realpath(matched.path).catch(() => path.resolve(matched.path));
+      const inside = (root, cand) => { if (!root || !cand) return false; const r = path.relative(root, cand); return !r.startsWith('..') && !path.isAbsolute(r); };
+      const queueDirect = async (dir, boundary, collection) => {
+        const out = [];
+        for (const ent of await fs.readdir(dir, { withFileTypes: true }).catch(() => [])) {
+          if (!ent.isFile() || !/\.(?:epub|pdf)$/i.test(ent.name)) continue;
+          const fileReal = await fs.realpath(path.join(dir, ent.name)).catch(() => null);
+          if (inside(boundary, fileReal)) out.push(...(await queue.enqueuePath(fileReal, { collections: [collection], allowOutsideArchive: true })));
+        }
+        return out;
+      };
+      if (kind === 'books') {
+        const items = await queueDirect(matchedReal, matchedReal, matched.name);
+        if (!items.length) throw httpError(400, 'No readable books were found in this folder.');
+        sendJson(res, 202, { kind: 'books', total: items.length, items });
+        return;
+      }
+      const sources = await importZoteroDataDirectory(archiveDir, matchedReal);
+      if (!sources) throw httpError(400, 'Could not read zotero.sqlite in this Zotero library.');
+      const items = [];
+      const liveFiles = Array.isArray(sources.liveStorageFiles) ? sources.liveStorageFiles : [];
+      delete sources.liveStorageFiles;
+      for (const fileReal of liveFiles) {
+        items.push(...(await queue.enqueuePath(fileReal, { collections: [matched.name || 'Zotero'], allowOutsideArchive: true })));
+      }
+      const refCount = (sources.imported?.length || 0) + (sources.completed?.length || 0) + (sources.skipped?.length || 0);
+      if (!refCount && !items.length) throw httpError(400, 'No references or readable books were found in this Zotero library.');
+      sendJson(res, items.length ? 202 : 200, { kind: 'zotero', total: items.length, items, sources });
+    },
+  },
+  {
     method: 'GET',
     path: '/api/import/calibre/where',
     async handler(_req, res, { archiveDir, sendJson }) {
@@ -438,7 +483,7 @@ export const routes = [
             allowOutsideArchive: false,
           });
           await notifyArchiveChanged(archiveDir, changedBy(result)).catch(() => {});
-          sendJson(res, 200, result);
+          sendJson(res, 200, result.work ? { ...result, work: displayBook(result.work) } : result);
           return;
         } catch (err) {
           const status = err && typeof err.statusCode === 'number' ? err.statusCode : 400;
@@ -461,7 +506,7 @@ export const routes = [
           ...(collections.length ? { collections } : {}),
         });
         await notifyArchiveChanged(archiveDir, changedBy(result)).catch(() => {});
-        sendJson(res, 200, result);
+        sendJson(res, 200, result.work ? { ...result, work: displayBook(result.work) } : result);
       } catch (err) {
         const status = err && typeof err.statusCode === 'number' ? err.statusCode : 400;
         throw httpError(status, formatImportError(err, filename));

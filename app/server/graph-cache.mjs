@@ -1,4 +1,3 @@
-import { displayBook } from './book-title.mjs';
 import crypto from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -26,7 +25,7 @@ const LARGE_SAMPLE_PER_WORK = 5;
 const LARGE_MAX_TERMS_PER_CHAPTER = 50;
 const MAX_NOTE_TERM_DOCS = 800;
 const MAX_LINKS_PER_NOTE_TERM = 3;
-const GRAPH_CACHE_VERSION = 17;
+const GRAPH_CACHE_VERSION = 18;
 const MAX_LINKS_LIMIT = 100;
 const DEFAULT_LINKS_LIMIT = 50;
 const GRAPH_OPENING_CHARS = 400;
@@ -937,8 +936,7 @@ function loadGraphArchiveInputs(idx, discoveries, sourceMap = null) {
     let opened = openedWorkIds.has(r.id);
     if (r.meta_json) {
       try {
-        const m = JSON.parse(r.meta_json), shown = displayBook(m);
-        if (shown !== m) { r.title = shown.title; r.short = shown.short; }
+        const m = JSON.parse(r.meta_json);
         if (m.guide && !marked.get(r.id)) { aside.add(r.id); continue; }
         if (Array.isArray(m.subjects)) subjects = m.subjects;
         if (Array.isArray(m.motifs)) motifs = m.motifs;

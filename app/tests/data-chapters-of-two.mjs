@@ -83,6 +83,8 @@ try {
     for (const [opened, other] of [['Zebra', 'Alpha'], ['Alpha', 'Zebra']]) {
       const t = await two(['The Quay'], [], setExclusion); await t.write(t.a, add(opened)); await setAllowance(t.a, `${t.id}/02`); await t.write(t.b, add(other)); assert.equal(await isExcluded(t.b, `${t.id}/02`), true);
       await t.settled(await t.meet()); assert.deepEqual(await shut(t), ['Alpha', 'The Quay', 'Zebra'], opened + ' was opened');
+      const rules = await getExclusions(t.a);
+      assert.equal((await listAlike(t.a, rules))[t.id + '/02'], t.id, 'same chapter reference on the shelf');
       for (const title of [opened, other]) { const ref = await refOf(t, title); await onBoth(t, (dir) => setAllowance(dir, ref)); assert.ok(!(await shut(t)).includes(title), title + ' opened again'); if (title === opened) assert.ok((await shut(t)).includes(other), 'and only that one'); }
     }
   });

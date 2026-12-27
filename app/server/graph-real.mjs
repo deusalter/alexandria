@@ -1013,6 +1013,7 @@ export function buildRealGraph(corpusData, opts = {}) {
       if (extra.folder !== undefined) cl.folder = extra.folder;
       if (Array.isArray(extra.folders) && extra.folders.length > 0) cl.folders = extra.folders.slice();
       if (extra.ownWork) cl.ownWork = extra.ownWork;
+      if (extra.parentName) cl.parentName = extra.parentName;
       if (extra.quiet) cl.quiet = true;
       if (extra.unnamed) cl.unnamed = true;
     }
@@ -1151,6 +1152,7 @@ export function buildRealGraph(corpusData, opts = {}) {
         kind: 'folder',
         folder: reg.path,
         folders: reg.folders,
+        ...(reg.parentName ? { parentName: reg.parentName } : {}),
         ...(reg.quiet ? { quiet: true } : {}),
         ...(reg.unnamed ? { unnamed: true } : {}),
       });
@@ -2202,6 +2204,7 @@ export function buildClientGraphSource(corpusData, opts = {}) {
       if (c.folder !== undefined) o.folder = c.folder;
       if (Array.isArray(c.folders)) o.folders = c.folders.slice();
       if (c.ownWork) o.ownWork = c.ownWork;
+      if (c.parentName) o.parentName = c.parentName;
       if (c.quiet) o.quiet = true;
       if (c.unnamed) o.unnamed = true;
       if (Array.isArray(c.subfolders)) o.subfolders = c.subfolders.map(function (sf) { return { name: sf.name, path: sf.path, count: sf.count }; });
