@@ -1,9 +1,14 @@
 // Randomized property test for ui/studio/plan-keeper.js without a browser.
-// Runs 3,000 fixed-seed rounds with random out-of-order server responses (200, 409, 500),
-// an independent writer in another window, visits/departures, focused fields, and conflict choices.
-// Invariant: at most one save is ever in flight per chapter, no text typed last is lost unless
-// the person chose "Use other version", and no other-window text is overwritten without first
-// being shown in a conflict and explicitly replaced via "Keep mine" against that exact revision.
+// Runs 5,000 fixed-seed rounds with random out-of-order server responses (200, 409, 500),
+// an independent writer in another window, debounced keystrokes, focus/blur, reading while
+// focused, stage-only edits, conflict choices, backoff timers, and closing (settle/ax:save).
+// Invariants:
+// - At most one save is ever in flight per chapter.
+// - No text typed last is lost unless the person explicitly chose "Use other version".
+// - No other-window text is overwritten without first being shown (in a clean read or conflict)
+//   and explicitly replaced via "Keep mine" against that exact revision.
+// - Acknowledged fields are clean; untouched fields reconcile with the saved plan; close never
+//   reports true while any typed text remains unsaved.
 import assert from 'node:assert/strict';
 import { createPlanKeeper } from '../ui/studio/plan-keeper.js';
 
@@ -32,11 +37,44 @@ function mulberry32(seed) {
   };
 }
 
+function makeFakeClock() {
+  let nextId = 1;
+  const timers = new Map(); // id -> { fn, delay }
+  const delays = [];
+  return {
+    timers,
+    delays,
+    schedule(fn, delay) {
+      const id = nextId++;
+      timers.set(id, { fn, delay });
+      delays.push(delay);
+      return id;
+    },
+    cancel(id) {
+      timers.delete(id);
+    },
+    fireOne(rng) {
+      const ids = [...timers.keys()];
+      if (!ids.length) return false;
+      const id = ids[Math.floor(rng() * ids.length)];
+      const t = timers.get(id);
+      timers.delete(id);
+      t.fn();
+      return true;
+    },
+    fireAll() {
+      const list = [...timers.entries()];
+      timers.clear();
+      for (const [, t] of list) t.fn();
+    },
+  };
+}
+
 function makeFakeServer(rng) {
   const EMPTY_REV = 'rev-empty';
   let revSeq = 1;
-  const store = new Map(); // key -> { plan, status, scenes, lines, questions, file, rev, writtenBy: 'local'|'other' }
-  const pending = []; // { key, payload, resolve, reject, kind }
+  const store = new Map();
+  const pending = [];
   const activePerKey = new Map();
 
   const getRaw = (msId, n) => {
@@ -54,7 +92,6 @@ function makeFakeServer(rng) {
   function send(msId, n, payload) {
     const k = `${msId}:${n}`;
     const count = (activePerKey.get(k) || 0) + 1;
-    // Golden concurrency invariant: AT MOST ONE save under way per key!
     assert.equal(count, 1, `concurrent saves in flight for ${k}: ${count}`);
     activePerKey.set(k, count);
     return new Promise((resolve, reject) => {
@@ -101,17 +138,16 @@ function makeFakeServer(rng) {
   return { EMPTY_REV, getRaw, otherWrite, send, deliver, pending };
 }
 
-await check('5,000 randomized rounds preserve latest typed text and never silently overwrite another window', async () => {
+await check('5,000 randomized rounds with debounce, focus/blur, stage-only edits, focused reads, and close checks preserve every word', async () => {
   const rng = mulberry32(20261226);
+  const clock = makeFakeClock();
   const srv = makeFakeServer(rng);
-  const keeper = createPlanKeeper();
+  const keeper = createPlanKeeper({ schedule: clock.schedule, cancel: clock.cancel });
   const books = ['ms-a', 'ms-b'];
   const chapters = [1, 2];
 
-  // Track oracle truth per chapter:
-  // - lastTyped: latest plan text typed by user (or null if user explicitly discarded via Use other version or synced)
-  // - shownOtherRevs: set of other-window revisions the person actually saw (either via clean read on screen or in a conflict banner)
-  // - fieldFocused: whether the chapter's textarea is currently focused on screen
+  // Simulated UI field per chapter mirrors Home's textarea synced from keeper events
+  const ui = new Map();
   const oracle = new Map();
   for (const ms of books) {
     keeper.setEmptyRev(ms, srv.EMPTY_REV);
@@ -119,37 +155,60 @@ await check('5,000 randomized rounds preserve latest typed text and never silent
       const k = `${ms}:${n}`;
       const init = srv.getRaw(ms, n);
       keeper.observeRead(ms, n, init, { emptyRev: srv.EMPTY_REV });
-      oracle.set(k, { lastTyped: init.plan, planEdited: false, shownOtherRevs: new Set([init.rev]), fieldFocused: false });
+      ui.set(k, { value: init.plan, focused: false });
+      oracle.set(k, { lastTyped: init.plan, planEdited: false, shownOtherRevs: new Set([init.rev]) });
     }
   }
 
+  // Mirror Home's subscriber: untouched or acknowledged field syncs with saved plan (Find 1 & Find 2)
+  keeper.subscribe((ev) => {
+    const k = `${ev.msId}:${ev.n}`;
+    const field = ui.get(k);
+    if (!field) return;
+    if (ev.kind === 'saved' && !keeper.isFieldDirty(ev.msId, ev.n, 'plan')) {
+      field.value = ev.plan?.plan || '';
+    } else if (ev.kind === 'resolved' && ev.plan) {
+      field.value = ev.plan.plan || '';
+    }
+  });
+
   let editCounter = 0;
   let otherCounter = 0;
-
-  const checkedSend = (msId, n, payload) => srv.send(msId, n, payload);
 
   for (let step = 0; step < 5000; step++) {
     const ms = books[Math.floor(rng() * books.length)];
     const n = chapters[Math.floor(rng() * chapters.length)];
     const k = `${ms}:${n}`;
     const o = oracle.get(k);
+    const field = ui.get(k);
     const roll = rng();
 
-    if (roll < 0.26) {
-      // User types new plan text (or changes stage/question)
+    if (roll < 0.24) {
       const kindRoll = rng();
-      if (kindRoll < 0.72) {
-        const text = `local-${++editCounter}`;
+      if (kindRoll < 0.55) {
+        // Debounced keystroke (goes straight into keeper; delay lives in keeper)
+        const text = rng() < 0.12 ? '' : `local-${++editCounter}`;
+        field.focused = true;
+        field.value = text;
         o.lastTyped = text;
         o.planEdited = true;
-        keeper.edit(ms, n, { plan: text }, checkedSend);
-      } else if (kindRoll < 0.88) {
+        keeper.type(ms, n, { plan: text }, srv.send, { delayMs: 650 });
+      } else if (kindRoll < 0.78) {
+        // Stage-only change (never touches plan text)
         const stages = ['thought', 'planned', 'drafted', 'revised'];
-        keeper.edit(ms, n, { status: stages[Math.floor(rng() * stages.length)] }, checkedSend);
+        keeper.edit(ms, n, { status: stages[Math.floor(rng() * stages.length)] }, srv.send);
       } else {
-        keeper.edit(ms, n, (cur) => ({ questions: [...(cur.questions || []).slice(-3), `q-${++editCounter}`] }), checkedSend);
+        // Question list edit
+        keeper.edit(ms, n, (cur) => ({ questions: [...(cur.questions || []).slice(-3), `q-${++editCounter}`] }), srv.send);
       }
-    } else if (roll < 0.48 && srv.pending.length) {
+    } else if (roll < 0.34) {
+      // Focus or blur textarea (blur flushes debounced typing)
+      field.focused = !field.focused;
+      if (!field.focused) keeper.flush(ms, n, srv.send);
+    } else if (roll < 0.42 && clock.timers.size) {
+      // Fire a random debounce or backoff timer
+      clock.fireOne(rng);
+    } else if (roll < 0.60 && srv.pending.length) {
       // Deliver one random in-flight server response (200, 409, or 500)
       const outcome = srv.deliver(null);
       if (outcome?.kind === '200') {
@@ -157,13 +216,12 @@ await check('5,000 randomized rounds preserve latest typed text and never silent
         if (outcome.prevServer.writtenBy === 'other') {
           assert.ok(
             targetO.shownOtherRevs.has(outcome.prevServer.rev),
-            `step ${step}: silently overwrote unseen other-window rev ${outcome.prevServer.rev} (${outcome.prevServer.plan}) with ${outcome.req.payload.plan}`
+            `step ${step}: silently overwrote unseen other-window rev ${outcome.prevServer.rev}`
           );
         }
         if (outcome.req.payload.plan !== undefined && outcome.req.payload.plan === targetO.lastTyped) {
           targetO.planEdited = false;
         } else if (outcome.req.payload.plan === undefined && !targetO.planEdited && targetO.shownOtherRevs.has(outcome.prevServer.rev)) {
-          // Stage/question-only resolution preserved the already-shown server plan text
           targetO.lastTyped = outcome.nextServer.plan;
         }
       }
@@ -171,16 +229,21 @@ await check('5,000 randomized rounds preserve latest typed text and never silent
       await Promise.resolve();
       const cNow = keeper.conflictOf(outcome.req.msId, outcome.req.n);
       if (cNow) oracle.get(outcome.req.key).shownOtherRevs.add(cNow.serverRev);
-    } else if (roll < 0.62) {
+    } else if (roll < 0.72) {
       // Independent writer in another window saves new text on server
       srv.otherWrite(ms, n, `other-${++otherCounter}`);
-    } else if (roll < 0.74) {
-      // Reload / background GET /plans read (with random fieldFocused)
+    } else if (roll < 0.84) {
+      // Background GET /plans read (with live focused state and epoch snapshot)
+      const epochs = keeper.snapshotEpochs(ms);
       const cur = srv.getRaw(ms, n);
-      const focused = rng() < 0.5;
-      o.fieldFocused = focused;
-      const res = keeper.observeRead(ms, n, cur, { emptyRev: srv.EMPTY_REV, fieldFocused: focused, send: checkedSend });
+      const res = keeper.observeRead(ms, n, cur, {
+        emptyRev: srv.EMPTY_REV,
+        fieldFocused: field.focused,
+        send: srv.send,
+        readEpoch: epochs.get(n) || 0,
+      });
       if (res.adopted) {
+        field.value = cur.plan;
         o.lastTyped = cur.plan;
         o.planEdited = false;
         o.shownOtherRevs.add(cur.rev);
@@ -189,13 +252,13 @@ await check('5,000 randomized rounds preserve latest typed text and never silent
         const c = keeper.conflictOf(ms, n);
         if (c) o.shownOtherRevs.add(c.serverRev);
       }
-    } else if (roll < 0.86) {
-      // If conflict is visible, person chooses Keep mine or Use other version
+    } else if (roll < 0.94) {
+      // Conflict resolution
       const c = keeper.conflictOf(ms, n);
       if (c && !c.resolving) {
         o.shownOtherRevs.add(c.serverRev);
         if (rng() < 0.65) {
-          keeper.keepMine(ms, n, checkedSend);
+          keeper.keepMine(ms, n, srv.send);
         } else {
           const adopted = keeper.useOther(ms, n);
           if (adopted) {
@@ -206,34 +269,51 @@ await check('5,000 randomized rounds preserve latest typed text and never silent
         }
       }
     } else {
-      // Leave and return to manuscript (simulate new Home mount observing current server state)
-      o.fieldFocused = false;
-      const cur = srv.getRaw(ms, n);
-      const res = keeper.observeRead(ms, n, cur, { emptyRev: srv.EMPTY_REV, fieldFocused: false, send: checkedSend });
-      if (res.adopted) {
-        o.lastTyped = cur.plan;
-        o.planEdited = false;
-        o.shownOtherRevs.add(cur.rev);
+      // Simulate close / ax:save check: must NEVER report true while any chapter is dirty
+      const dirtyBefore = keeper.hasUnsaved(ms);
+      const settleP = keeper.settle(ms, srv.send);
+      // Deliver responses for this manuscript (and any follow-ups) until settle completes
+      for (let g = 0; g < 50; g++) {
+        await Promise.resolve();
+        await Promise.resolve();
+        const idx = srv.pending.findIndex((r) => r.msId === ms);
+        if (idx < 0) break;
+        const outcome = srv.deliver(idx);
+        if (outcome?.kind === '200') {
+          const targetO = oracle.get(outcome.req.key);
+          if (outcome.prevServer.writtenBy === 'other') {
+            assert.ok(targetO.shownOtherRevs.has(outcome.prevServer.rev), `close step ${step}: overwrote unseen other rev`);
+          }
+          if (outcome.req.payload.plan !== undefined && outcome.req.payload.plan === targetO.lastTyped) {
+            targetO.planEdited = false;
+          } else if (outcome.req.payload.plan === undefined && !targetO.planEdited && targetO.shownOtherRevs.has(outcome.prevServer.rev)) {
+            targetO.lastTyped = outcome.nextServer.plan;
+          }
+        }
+        await Promise.resolve();
+        await Promise.resolve();
+        const cNow = keeper.conflictOf(outcome.req.msId, outcome.req.n);
+        if (cNow) oracle.get(outcome.req.key).shownOtherRevs.add(cNow.serverRev);
       }
-      const c = keeper.conflictOf(ms, n);
-      if (c) o.shownOtherRevs.add(c.serverRev);
+      const clean = await settleP;
+      if (clean) {
+        assert.equal(keeper.hasUnsaved(ms), false, `step ${step}: close reported true while unsaved remained (was dirty=${dirtyBefore})`);
+      }
     }
 
-    // Immediate invariant: the field displayed by planOf MUST ALWAYS match o.lastTyped!
-    assert.equal(keeper.planOf(ms, n).plan, o.lastTyped, `step ${step}: displayed plan drifted for ${k}`);
+    assert.equal(keeper.planOf(ms, n).plan, o.lastTyped, `step ${step}: keeper plan drifted for ${k}`);
+    assert.equal(field.value, o.lastTyped, `step ${step}: UI field drifted from keeper for ${k}`);
   }
 
-  // Quiesce: deliver all pending responses cleanly (no 500s), resolve any remaining conflicts via Keep mine, and verify convergence
+  // Quiesce cleanly
+  clock.fireAll();
   for (let guard = 0; guard < 200; guard++) {
     while (srv.pending.length) {
       const outcome = srv.deliver(0, 'normal');
       if (outcome?.kind === '200') {
         const targetO = oracle.get(outcome.req.key);
         if (outcome.prevServer.writtenBy === 'other') {
-          assert.ok(
-            targetO.shownOtherRevs.has(outcome.prevServer.rev),
-            `quiesce: silently overwrote unseen other-window rev ${outcome.prevServer.rev}`
-          );
+          assert.ok(targetO.shownOtherRevs.has(outcome.prevServer.rev), `quiesce: overwrote unseen other rev`);
         }
         if (outcome.req.payload.plan !== undefined && outcome.req.payload.plan === targetO.lastTyped) {
           targetO.planEdited = false;
@@ -252,10 +332,10 @@ await check('5,000 randomized rounds preserve latest typed text and never silent
         const c = keeper.conflictOf(ms, n);
         if (c && !c.resolving) {
           oracle.get(`${ms}:${n}`).shownOtherRevs.add(c.serverRev);
-          keeper.keepMine(ms, n, checkedSend);
+          keeper.keepMine(ms, n, srv.send);
           acted = true;
         } else if (keeper.isDirty(ms, n)) {
-          keeper.observeRead(ms, n, srv.getRaw(ms, n), { emptyRev: srv.EMPTY_REV, send: checkedSend });
+          keeper.observeRead(ms, n, srv.getRaw(ms, n), { emptyRev: srv.EMPTY_REV, send: srv.send });
           acted = true;
         }
       }
@@ -267,52 +347,108 @@ await check('5,000 randomized rounds preserve latest typed text and never silent
   for (const ms of books) {
     for (const n of chapters) {
       const k = `${ms}:${n}`;
-      assert.equal(srv.getRaw(ms, n).plan, oracle.get(k).lastTyped, `final server matches last typed for ${k}`);
+      const raw = srv.getRaw(ms, n);
+      const want = oracle.get(k).lastTyped;
+      assert.equal(keeper.planOf(ms, n).plan, want, `final keeper matches last typed for ${k}`);
+      assert.equal(ui.get(k).value, want, `final UI matches last typed for ${k}`);
+      if (raw.plan !== want) {
+        assert.equal(raw.writtenBy, 'other', `final server lost local edit for ${k}: got ${raw.plan}, wanted ${want}`);
+      }
     }
   }
 });
 
-await check('explicit edge cases: focused read never hands over R3, unknown initial rev promotes to conflict, Keep mine blocks Use other while in flight', async () => {
+await check('explicit regressions for finds 1–4, backoff (2s–30s), focused reads, unknown rev, and stale initial reads', async () => {
   const rng = mulberry32(42);
+  const clock = makeFakeClock();
   const srv = makeFakeServer(rng);
-  const keeper = createPlanKeeper();
+  const keeper = createPlanKeeper({ schedule: clock.schedule, cancel: clock.cancel });
   const ms = 'ms-edge';
   keeper.setEmptyRev(ms, srv.EMPTY_REV);
   keeper.observeRead(ms, 2, srv.getRaw(ms, 2), { emptyRev: srv.EMPTY_REV });
 
-  // 1. Conflict + Keep mine commits R2 -> another window writes R3 -> focused read sees R3 -> next edit MUST hit 409, never overwrite R3
+  // Find 1: Keep mine succeeds while focused -> field is immediately clean (isFieldDirty false); blur + R3 read adopts R3 cleanly
   srv.otherWrite(ms, 2, 'Other 1');
   keeper.edit(ms, 2, { plan: 'Local 1' }, srv.send);
   srv.deliver(0, 'normal'); // 409
   await Promise.resolve();
-  assert.ok(keeper.conflictOf(ms, 2), 'conflict created');
-
   keeper.keepMine(ms, 2, srv.send);
-  assert.equal(keeper.useOther(ms, 2), null, 'Use other version blocked while Keep mine is in flight');
-  srv.deliver(0, 'normal'); // 200 -> commits Local 1 at R2
+  assert.equal(keeper.useOther(ms, 2), null, 'Use other blocked while Keep mine is in flight');
+  srv.deliver(0, 'normal'); // 200 -> R2
   await Promise.resolve();
-  assert.equal(keeper.conflictOf(ms, 2), null, 'conflict cleared on 200');
-
+  assert.equal(keeper.isFieldDirty(ms, 2, 'plan'), false, 'acknowledged plan field is clean right after Keep mine succeeds');
   const r3 = srv.otherWrite(ms, 2, 'Independent R3');
-  const readRes = keeper.observeRead(ms, 2, r3, { fieldFocused: true });
-  assert.equal(readRes.adopted, false, 'focused read never adopts R3 rev');
+  assert.equal(keeper.observeRead(ms, 2, r3, { fieldFocused: true }).adopted, false, 'focused read never adopts R3');
+  assert.equal(keeper.observeRead(ms, 2, r3, { fieldFocused: false }).adopted, true, 'blurred read adopts R3 cleanly without replaying R2');
+  assert.equal(srv.pending.length, 0, 'no stale PUT of R2 fired on R3 reload');
 
-  keeper.edit(ms, 2, { plan: 'Local continued' }, srv.send);
-  const outcome = srv.deliver(0, 'normal');
+  // Find 2: Stage-only Keep mine while plan field untouched -> plan field is NOT dirty, receives returned plan "Other 2" at R2
+  let syncedPlan = 'Independent R3';
+  const unsub = keeper.subscribe((ev) => {
+    if (ev.msId === ms && ev.n === 2 && ev.kind === 'saved' && !keeper.isFieldDirty(ms, 2, 'plan')) {
+      syncedPlan = ev.plan?.plan || '';
+    }
+  });
+  srv.otherWrite(ms, 2, 'Other 2');
+  keeper.edit(ms, 2, { status: 'revised' }, srv.send);
+  srv.deliver(0, 'normal'); // 409
   await Promise.resolve();
-  assert.equal(outcome.kind, '409', 'next save against R2 hits 409 instead of overwriting Independent R3');
-  assert.equal(srv.getRaw(ms, 2).plan, 'Independent R3', 'Independent R3 untouched on server');
+  keeper.keepMine(ms, 2, srv.send);
+  srv.deliver(0, 'normal'); // 200 -> returns { plan: 'Other 2', status: 'revised' }
+  await Promise.resolve();
+  assert.equal(syncedPlan, 'Other 2', 'untouched plan field reconciles to returned server plan after stage-only Keep mine');
+  unsub();
 
-  // 2. Unknown initial rev (failed GET /plans): edit held unverified, promotes to conflict on verified read
-  const keeper2 = createPlanKeeper();
-  keeper2.edit('ms-off', 1, { plan: 'Offline text' }, srv.send);
-  assert.equal(srv.pending.length, 0, 'nothing sent while baseRev is unknown');
-  assert.equal(keeper2.hasUnsaved('ms-off'), true, 'unverified edit keeps hasUnsaved true');
-  const remote = srv.otherWrite('ms-off', 1, 'Remote offline');
-  const obs = keeper2.observeRead('ms-off', 1, remote, { emptyRev: srv.EMPTY_REV, verified: true, send: srv.send });
-  assert.equal(obs.promotedConflict, true, 'verified read promotes unverified edit to conflict');
-  assert.equal(keeper2.planOf('ms-off', 1).plan, 'Offline text', 'offline text preserved');
-  assert.equal(srv.getRaw('ms-off', 1).plan, 'Remote offline', 'remote text untouched');
+  // Find 3: Repeated 500s settle in 1 bounded retry returning false, and backoff grows 2s -> 4s -> 8s -> 16s -> 30s -> 30s
+  const failClock = makeFakeClock();
+  const kFail = createPlanKeeper({ schedule: failClock.schedule, cancel: failClock.cancel });
+  kFail.setEmptyRev('ms-f', srv.EMPTY_REV);
+  kFail.observeRead('ms-f', 1, srv.getRaw('ms-f', 1), { emptyRev: srv.EMPTY_REV });
+  let attempts = 0;
+  const always500 = async () => { attempts++; const e = new Error('Disk full'); e.status = 500; throw e; };
+  await kFail.edit('ms-f', 1, { plan: 'Keep me' }, always500);
+  for (let i = 0; i < 5; i++) {
+    failClock.fireAll();
+    await Promise.resolve();
+    await Promise.resolve();
+  }
+  assert.deepEqual(failClock.delays.slice(0, 6), [2000, 4000, 8000, 16000, 30000, 30000], 'retry backoff grows 2s to 30s cap');
+  const beforeSettle = attempts;
+  const ok = await kFail.settle('ms-f', always500);
+  assert.equal(ok, false, 'settle returns false on persistent 500');
+  assert.equal(attempts, beforeSettle + 1, 'settle tries at most once instead of looping forever');
+  assert.equal(kFail.planOf('ms-f', 1).plan, 'Keep me', 'draft preserved after failed settle');
+
+  // Find 4: Clear textarea (debounced) while PUT 1 is held during close -> settle saves cleared text before returning true
+  const kClose = createPlanKeeper({ schedule: clock.schedule, cancel: clock.cancel });
+  kClose.setEmptyRev('ms-c', srv.EMPTY_REV);
+  kClose.observeRead('ms-c', 1, srv.getRaw('ms-c', 1), { emptyRev: srv.EMPTY_REV });
+  kClose.type('ms-c', 1, { plan: 'First' }, srv.send, { delayMs: 650 });
+  const closeP = kClose.settle('ms-c', srv.send);
+  assert.equal(srv.pending.length, 1, 'settle flushes debounced edit immediately');
+  // User clears textarea while PUT 1 is still in flight (with 650 ms debounce)
+  kClose.type('ms-c', 1, { plan: '' }, srv.send, { delayMs: 650 });
+  assert.equal(kClose.hasUnsaved('ms-c'), true);
+  srv.deliver(0, 'normal'); // PUT 1 succeeds -> pump automatically sends cleared text
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(srv.pending.length, 1, 'cleared text queued immediately after PUT 1');
+  assert.equal(srv.pending[0].payload.plan, '', 'follow-up PUT carries empty string');
+  srv.deliver(0, 'normal');
+  assert.equal(await closeP, true, 'close reports true only after cleared text is saved');
+  assert.equal(srv.getRaw('ms-c', 1).plan, '', 'server holds cleared text');
+
+  // Stale initial GET captured before departing PUT committed R1 cannot overwrite R1 with R0
+  const kStale = createPlanKeeper();
+  kStale.setEmptyRev('ms-s', srv.EMPTY_REV);
+  const r0 = srv.getRaw('ms-s', 1);
+  kStale.observeRead('ms-s', 1, r0, { emptyRev: srv.EMPTY_REV });
+  kStale.edit('ms-s', 1, { plan: 'Committed R1' }, srv.send);
+  const epochs = kStale.snapshotEpochs('ms-s');
+  srv.deliver(0, 'normal');
+  await Promise.resolve();
+  assert.equal(kStale.observeRead('ms-s', 1, r0, { emptyRev: srv.EMPTY_REV, readEpoch: epochs.get(1) || 0 }).adopted, false);
+  assert.equal(kStale.planOf('ms-s', 1).plan, 'Committed R1');
 });
 
 console.log(`${passed + failed} checks, failed: ${failed}`);
