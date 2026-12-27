@@ -187,12 +187,12 @@ export function direction1(moment) {
         .ob-floor { position: absolute; inset: 54% 0 0 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px; padding: 0 80px; }
         .ob-name { margin: 0; font-family: "IM Fell Double Pica", serif; font-style: italic; font-weight: 400; font-size: 98px; line-height: 1; color: var(--ink); letter-spacing: -0.01em; }
         .ob-bar { display: flex; align-items: center; gap: 36px; }
-        .ob-spines { position: absolute; left: 0; right: 0; bottom: 0; width: 100%; height: 185px; pointer-events: none; }
+        .ob-spines { position: absolute; left: 0; right: 0; bottom: 0; width: 100%; height: 148px; pointer-events: none; background: linear-gradient(180deg, transparent 0%, rgba(12, 9, 8, 0.55) 65%, rgba(12, 9, 8, 0.85) 100%); }
       `,
       body: `
         <div class="ob-sky">
           <canvas id="sky" width="1920" height="584"></canvas>
-          <canvas id="spines" class="ob-spines" width="1920" height="185"></canvas>
+          <canvas id="spines" class="ob-spines" width="1920" height="148"></canvas>
         </div>
         <section class="ob-floor">
           <h1 class="ob-name">Alexandria</h1>
@@ -204,7 +204,7 @@ export function direction1(moment) {
       `,
       draws: [
         { id: 'sky', op: 'cloisonne', opts: { seed: 4129, progress: 1, noLabels: true, warmGround: true } },
-        { id: 'spines', op: 'spines', books: CLASSICS, opts: { night: true, outlinesAfter: 10, scale: 0.96, floorPad: 6 } },
+        { id: 'spines', op: 'spines', books: CLASSICS, opts: { night: true, outlinesAfter: 10, scale: 0.68, gap: 8, floorPad: 6 } },
       ],
     });
   }
@@ -221,9 +221,8 @@ export function direction1(moment) {
       theme, light,
       css: `
         ${SPECIMEN_CSS}
-        .ob-world-sky { position: absolute; top: 0; right: 0; width: 64%; height: calc(100% - 88px); }
+        .ob-world-sky { position: absolute; top: 0; right: 0; width: 54%; height: calc(100% - 88px); border-left: 1.5px solid var(--rule); }
         .ob-world-sky canvas { width: 100%; height: 100%; display: block; }
-        .ob-world-sky::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, var(--ground) 0%, color-mix(in srgb, var(--ground) 55%, transparent) 18%, transparent 45%); }
         .ob-stage { position: relative; z-index: 2; width: 100%; height: calc(100% - 88px); padding: 46px 72px; display: flex; flex-direction: column; justify-content: space-between; }
         .ob-top { display: flex; align-items: baseline; justify-content: space-between; }
         .ob-theme-title { margin: 0; font-family: var(--f-display); font-style: var(--title-style, normal); font-weight: var(--title-weight, 400); font-size: 64px; line-height: 1; color: var(--ground-ink, var(--ink)); }
@@ -499,7 +498,7 @@ export function direction2(moment) {
     return shell({
       theme: 'mordant', light: 'day',
       css: `
-        .pr-wrap { display: grid; grid-template-columns: ${done ? '0px' : '468px'} minmax(0, 1fr); width: 100%; height: 100%; }
+        .pr-wrap { display: grid; grid-template-columns: ${done ? 'minmax(0, 1fr)' : '468px minmax(0, 1fr)'}; width: 100%; height: 100%; }
         .pr-led { background: var(--ground); border-right: 1.5px solid var(--ink); padding: 48px 40px; display: ${done ? 'none' : 'flex'}; flex-direction: column; justify-content: space-between; }
         .pr-led h1 { margin: 0 0 28px; font-family: var(--f-display); font-style: italic; font-weight: 400; font-size: 50px; color: var(--ink); }
         .pr-lrow { display: grid; grid-template-columns: 32px 1fr auto; gap: 14px; align-items: center; padding: 18px 0; border-top: 1px solid var(--rule); }
@@ -617,7 +616,7 @@ export function direction3(moment) {
       ? { id: 'sky', op: 'murmuration', opts: { seed: 9031 } }
       : theme === 'legenda'
       ? { id: 'sky', op: 'uranographia', opts: { seed: 7711, stage: 'full', legenda: true } }
-      : { id: 'sky', op: 'cloisonne', opts: { seed: 4129, progress: 1 } };
+      : { id: 'sky', op: 'cloisonne', opts: { seed: 4129, progress: 1, offsetX: -0.16 } };
 
     return shell({
       theme, light,
@@ -625,17 +624,23 @@ export function direction3(moment) {
         ${SPECIMEN_CSS}
         canvas#sky { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
         .pl-veil { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(10, 9, 12, 0.72) 0%, rgba(10, 9, 12, 0.25) 26%, rgba(10, 9, 12, 0.10) 100%); }
-        .pl-scale { position: absolute; left: 54px; top: 76px; bottom: 76px; width: 300px; z-index: 3; border-left: 1px solid rgba(244, 234, 212, 0.34); display: flex; flex-direction: column; justify-content: space-between; padding: 12px 0; }
-        .pl-deg { display: flex; align-items: center; gap: 14px; color: rgba(244, 234, 212, 0.62); }
+        .pl-scale { position: absolute; left: clamp(28px, 2.8vw, 54px); top: clamp(36px, 7vh, 76px); bottom: clamp(36px, 7vh, 76px); width: clamp(210px, 16vw, 300px); z-index: 3; border-left: 1px solid rgba(244, 234, 212, 0.34); display: flex; flex-direction: column; justify-content: space-between; padding: 12px 0; }
+        .pl-deg { display: flex; align-items: center; gap: 12px; color: rgba(244, 234, 212, 0.62); }
         .pl-deg.on { color: #FFF8EB; }
         .pl-tick { width: 14px; height: 1px; background: currentColor; }
-        .pl-deg.on .pl-tick { width: 38px; height: 2px; background: var(--accent); }
+        .pl-deg.on .pl-tick { width: 32px; height: 2px; background: var(--accent); }
         .pl-dnum { font-family: "IBM Plex Mono", monospace; font-size: 11px; opacity: 0.72; }
-        .pl-dname { font-size: 21px; }
-        .pl-deg.on .pl-dname { font-size: 32px; }
-        .pl-plate-frame { position: absolute; right: 76px; top: 50%; transform: translateY(-50%); width: 1020px; z-index: 3; padding: 14px; border: 1px solid rgba(244, 234, 212, 0.42); background: color-mix(in srgb, var(--ground) 18%, transparent); }
+        .pl-dname { font-size: clamp(16px, 1.15vw, 21px); }
+        .pl-deg.on .pl-dname { font-size: clamp(24px, 1.7vw, 32px); }
+        .pl-plate-frame { position: absolute; right: clamp(32px, 4vw, 76px); top: 50%; transform: translateY(-50%); width: min(1020px, calc(100vw - 340px)); z-index: 3; padding: 14px; border: 1px solid rgba(244, 234, 212, 0.42); background: color-mix(in srgb, var(--ground) 18%, transparent); }
         .pl-plate-foot { display: flex; align-items: center; justify-content: space-between; background: var(--ground); color: var(--ground-ink, var(--ink)); padding: 16px 28px; border: 1px solid var(--rule); border-top: 0; }
         .pl-pf-l { font-family: var(--f-label); font-size: 13px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--ground-soft, var(--ink-soft)); }
+        @media (max-width: 1400px) {
+          .sp-leaf { padding: 24px 26px; }
+          .sp-grid { grid-template-columns: 146px minmax(0, 1fr) 138px; gap: 18px; }
+          .sp-ch { font-size: 30px; }
+          .sp-p { font-size: 14.5px; }
+        }
       `,
       body: `
         <canvas id="sky" width="1920" height="1080"></canvas>
@@ -663,13 +668,13 @@ export function direction3(moment) {
       theme: 'legenda', light: 'night',
       css: `
         canvas#sky { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-        .pl-hud-top { position: absolute; left: 72px; top: 54px; right: 72px; display: flex; justify-content: space-between; align-items: baseline; color: #ECE7F8; text-shadow: 0 2px 18px rgba(0,0,0,0.85); }
-        .pl-hud-top h1 { margin: 0; font-family: "Bodoni Moda", serif; font-style: italic; font-weight: 400; font-size: 56px; }
+        .pl-hud-top { position: absolute; left: clamp(32px, 3.8vw, 72px); top: clamp(28px, 5vh, 54px); right: clamp(32px, 3.8vw, 72px); display: flex; justify-content: space-between; align-items: baseline; color: #ECE7F8; text-shadow: 0 2px 18px rgba(0,0,0,0.85); }
+        .pl-hud-top h1 { margin: 0; font-family: "Bodoni Moda", serif; font-style: italic; font-weight: 400; font-size: clamp(36px, 3vw, 56px); }
         .pl-counter { text-align: right; font-family: "IBM Plex Mono", monospace; }
-        .pl-counter b { display: block; font-size: 32px; font-weight: 400; color: #8D9CFF; }
+        .pl-counter b { display: block; font-size: clamp(22px, 1.7vw, 32px); font-weight: 400; color: #8D9CFF; }
         .pl-counter span { font-size: 13px; color: rgba(211, 204, 189, 0.72); }
-        .pl-dock { position: absolute; left: 72px; right: 72px; bottom: 44px; border-top: 1px solid rgba(141, 156, 255, 0.34); display: flex; align-items: center; justify-content: space-between; gap: 36px; background: linear-gradient(180deg, rgba(16, 14, 24, 0.65), rgba(16, 14, 24, 0.92)); padding: 20px 28px; }
-        .pl-vessels { display: flex; gap: 52px; }
+        .pl-dock { position: absolute; left: clamp(32px, 3.8vw, 72px); right: clamp(32px, 3.8vw, 72px); bottom: clamp(24px, 4vh, 44px); border-top: 1px solid rgba(141, 156, 255, 0.34); display: flex; align-items: center; justify-content: space-between; gap: 24px; background: linear-gradient(180deg, rgba(16, 14, 24, 0.65), rgba(16, 14, 24, 0.92)); padding: 18px 24px; }
+        .pl-vessels { display: flex; gap: clamp(22px, 2.8vw, 52px); }
         .pl-vessel { display: flex; align-items: flex-start; gap: 14px; color: rgba(211, 204, 189, 0.68); }
         .pl-vessel.on { color: #F4F0FA; }
         .pl-dot { width: 9px; height: 9px; margin-top: 6px; border: 1.5px solid #8D9CFF; border-radius: 50%; flex-shrink: 0; }
@@ -697,16 +702,16 @@ export function direction3(moment) {
     theme: 'legenda', light: 'night',
     css: `
       canvas#sky { position: absolute; inset: 0; width: 100%; height: 100%; display: block; opacity: 0.52; }
-      .pl-top { position: absolute; left: 88px; right: 88px; top: 68px; display: flex; justify-content: space-between; align-items: baseline; }
-      .pl-top h1 { margin: 0; font-family: "Bodoni Moda", serif; font-style: italic; font-weight: 400; font-size: 62px; color: #ECE6F6; }
+      .pl-top { position: absolute; left: clamp(36px, 4.6vw, 88px); right: clamp(36px, 4.6vw, 88px); top: clamp(34px, 6vh, 68px); display: flex; justify-content: space-between; align-items: baseline; }
+      .pl-top h1 { margin: 0; font-family: "Bodoni Moda", serif; font-style: italic; font-weight: 400; font-size: clamp(42px, 3.3vw, 62px); color: #ECE6F6; }
       .pl-top span { font-family: "IBM Plex Mono", monospace; font-size: 12px; letter-spacing: 0.14em; color: #9D98A8; }
-      .pl-doors { position: absolute; left: 88px; right: 88px; top: 210px; bottom: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px; }
-      .pl-door { background: rgba(23, 21, 28, 0.92); border: 1px solid #37333F; border-bottom: 0; padding: 52px 46px 54px; display: flex; flex-direction: column; justify-content: space-between; }
+      .pl-doors { position: absolute; left: clamp(36px, 4.6vw, 88px); right: clamp(36px, 4.6vw, 88px); top: clamp(138px, 19vh, 210px); bottom: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(18px, 1.8vw, 32px); }
+      .pl-door { background: rgba(23, 21, 28, 0.92); border: 1px solid #37333F; border-bottom: 0; padding: clamp(28px, 3vw, 52px) clamp(24px, 2.4vw, 46px) clamp(28px, 3vw, 54px); display: flex; flex-direction: column; justify-content: space-between; }
       .pl-door.is-hi { border-top: 2px solid #8D9CFF; background: rgba(29, 26, 38, 0.96); }
-      .pl-dk { font-family: "IBM Plex Mono", monospace; font-size: 11px; letter-spacing: 0.18em; color: #8D9CFF; margin-bottom: 18px; }
-      .pl-dh { margin: 0 0 8px; font-family: "Bodoni Moda", serif; font-style: italic; font-weight: 400; font-size: 42px; line-height: 1.06; color: #ECE6F6; }
-      .pl-dby { margin: 0 0 28px; font-family: "IBM Plex Mono", monospace; font-size: 12.5px; color: #9D98A8; }
-      .pl-dp { font-family: "Junicode", serif; font-size: 19px; line-height: 1.62; color: #D3CCBD; }
+      .pl-dk { font-family: "IBM Plex Mono", monospace; font-size: 11px; letter-spacing: 0.18em; color: #8D9CFF; margin-bottom: 14px; }
+      .pl-dh { margin: 0 0 8px; font-family: "Bodoni Moda", serif; font-style: italic; font-weight: 400; font-size: clamp(30px, 2.2vw, 42px); line-height: 1.06; color: #ECE6F6; }
+      .pl-dby { margin: 0 0 22px; font-family: "IBM Plex Mono", monospace; font-size: 12.5px; color: #9D98A8; }
+      .pl-dp { font-family: "Junicode", serif; font-size: clamp(15.5px, 1.05vw, 19px); line-height: 1.58; color: #D3CCBD; }
       .pl-dp.yours { font-family: "Alegreya", serif; color: #CFD5F8; }
       .pl-caret { display: inline-block; width: 2px; height: 1.15em; background: #8D9CFF; vertical-align: -0.18em; margin-left: 3px; }
       .pl-write { border-bottom: 1px solid #4A4458; padding-bottom: 14px; font-family: "Alegreya", serif; font-size: 22px; color: #9D98A8; margin-top: 22px; }

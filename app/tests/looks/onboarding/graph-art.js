@@ -102,10 +102,11 @@ export function runCanvasDraws(draws) {
       { name: 'Religio Medici', kind: 'book', x: 0.42, y: 0.18, r: 0.075, hue: '#4A315A', count: 16, bornAt: 0.92 },
     ];
 
+    const ox = (opts.offsetX || 0) * W;
     const allCells = [];
     for (let ci = 0; ci < clusters.length; ci++) {
       const c = clusters[ci];
-      c.cx = c.x * W; c.cy = c.y * H;
+      c.cx = ox + c.x * W; c.cy = c.y * H;
       const R = c.r * Math.min(W, H);
       c.R = R; c.cells = [];
       for (let i = 0; i < c.count; i++) {
@@ -377,11 +378,15 @@ export function runCanvasDraws(draws) {
         }
       }
       if (progress >= c.bornAt && !opts.noLabels) {
+        ctx.save();
         ctx.beginPath(); ctx.arc(c.cx, c.cy, 4.2, 0, Math.PI * 2); ctx.fillStyle = '#FFFDF5'; ctx.fill();
-        ctx.font = c.yours ? 'italic 400 22px "Cormorant Garamond", serif' : '400 13px "Bodoni Moda", serif';
-        ctx.fillStyle = c.yours ? '#F5EFE2' : rgba(c.col, 0.92);
+        ctx.font = c.yours ? 'italic 400 22px "Cormorant Garamond", serif' : '500 13px "Bodoni Moda", serif';
+        ctx.fillStyle = c.yours ? '#FFFBF0' : '#F4EFE4';
+        ctx.shadowColor = 'rgba(7, 6, 14, 0.96)';
+        ctx.shadowBlur = 10;
         ctx.textAlign = 'center'; ctx.textBaseline = 'top';
         ctx.fillText(c.yours ? c.name : c.name.toUpperCase(), c.cx, c.cy + 14);
+        ctx.restore();
       }
     }
   }
