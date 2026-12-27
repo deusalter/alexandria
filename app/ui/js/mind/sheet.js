@@ -815,6 +815,8 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
     },
     /** Where a stretch of the source stands on the page: ranges, none in the block you write in. */
     shown: chosen.shown,
+    /** The paragraph at a source offset, including the one being edited. */
+    blockAt(at) { return el.children[blocks.findLastIndex(b => moved(b.start) <= at)]; },
     start() {
       const begin = next?.src === src ? next.to : null;
       next = null;

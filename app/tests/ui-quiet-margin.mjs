@@ -7,7 +7,10 @@ import { authenticateContext, launchBrowser } from './ui-harness.mjs';
 import { winter } from './looks/quiet-margin.mjs';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-quiet-margin-'));
-const { root, id, rel } = await winter(dir);
+const { root, id, rel, note, excerpt } = await winter(dir);
+fs.writeFileSync(path.join(root, 'memory/notes', rel), 'All the letters were in order.\n\n'.repeat(23) + note + '\n\nThe water was still.'.repeat(12));
+const crossing = path.join(root, 'memory/notes', 'The Winter Post/The crossing.md');
+fs.writeFileSync(crossing, 'She waits. The river is still. ' + fs.readFileSync(crossing, 'utf8'));
 const srv = await startServer({ archiveDir: root, port: 0 });
 const browser = await launchBrowser();
 try {
@@ -41,7 +44,8 @@ try {
   assert.deepEqual(await position(), before);
   await line.click({ timeout: 4000 });
   await opened.waitFor({ timeout: 5000 });
-  assert.match(await opened.textContent(), /The brass key/);
+  assert.equal(await opened.locator('mark').textContent(), excerpt, 'only the sentence, never the next paragraph');
+  assert.match(await opened.textContent(), /There is no lock/);
   assert.ok(await page.isEnabled('#back'));
   await page.evaluate(async () => (await import('./js/router.js')).replace(location.hash));
   assert.ok(await page.evaluate(() => history.state.besideNote));
@@ -61,11 +65,30 @@ try {
   await query;
   await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
   assert.equal(await line.count(), 0, 'same paragraph after a small edit');
+  await page.setViewportSize({ width: 1280, height: 800 });
   await go('human-memory/n/' + encodeURI(rel));
+  const key = page.locator('.sheet .md-block').filter({ hasText: 'She tied scarlet' });
+  await line.waitFor({ state: 'attached', timeout: 14000 });
+  assert.equal(await line.isVisible(), false, 'the match is further down the note');
+  await key.evaluate(el => el.scrollIntoView({ block: 'center' }));
   await shown();
+  assert.ok(Math.abs((await key.boundingBox()).y - (await line.boundingBox()).y) < 3, 'beside its paragraph');
+  // Give another line the same place in the margin.
+  await line.evaluate(el => {
+    const other = document.createElement('div');
+    other.id = 'also-here';
+    Object.assign(other.style, { position: 'absolute', top: el.style.top, width: el.style.width, height: '40px' });
+    el.parentElement.append(other);
+  });
+  await page.waitForFunction(() => {
+    const other = document.querySelector('#also-here'), match = document.querySelector('button.nearby-note');
+    return !match.hidden && match.getBoundingClientRect().top > other.getBoundingClientRect().bottom;
+  }, null, { timeout: 3000 });
+  await page.locator('#also-here').evaluate(el => el.remove());
   assert.equal(await line.locator('.nearby-title').textContent(), 'The crossing');
   await page.keyboard.press('Alt+w');
   await opened.waitFor({ timeout: 4500 });
+  assert.equal(await opened.locator('mark').textContent(), excerpt);
   await page.goBack();
   await opened.waitFor({ state: 'detached' });
   await shown();
