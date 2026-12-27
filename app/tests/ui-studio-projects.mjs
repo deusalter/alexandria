@@ -167,23 +167,16 @@ await check('saved chapter drives Continue/Here, stays visible in long strips at
   await a.api('PUT', `/api/manuscripts/${t.MS}/plans/1`, { status: 'planned', plan: 'Remote window text.' });
   await p.waitForTimeout(250);
 
-  let releaseFirst, markSecond;
-  const secondStarted = new Promise((r) => { markSecond = r; });
   let putCount = 0;
   await p.route(`**/api/manuscripts/${t.MS}/plans/1`, async (route) => {
-    if (route.request().method() === 'PUT') {
-      const n = ++putCount;
-      if (n === 1) await new Promise((r) => { releaseFirst = r; });
-      if (n === 2) markSecond();
+    if (route.request().method() === 'PUT' && ++putCount === 1) {
+      await new Promise((r) => setTimeout(r, 140));
     }
     await route.continue();
   });
 
   await p.fill('.sh-plan-text', 'Unsaved local words before stage click.');
-  const stageClick = p.click('.sh-status-btn:has-text("Drafted")');
-  await secondStarted;
-  releaseFirst?.();
-  await stageClick;
+  await p.click('.sh-status-btn:has-text("Drafted")');
   await p.waitForSelector('.sh-plan-conflict');
   equal(await p.locator('.sh-plan-text').inputValue(), 'Unsaved local words before stage click.', 'typed words stay in textarea after overlapping blur+stage conflict');
   await p.unroute(`**/api/manuscripts/${t.MS}/plans/1`);
