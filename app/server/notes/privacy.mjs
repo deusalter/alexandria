@@ -607,14 +607,28 @@ function rulesAfter(was, fromRel, toRel, isFolder, left, stays) {
   return same ? was : { ...doc, items, allow: moved.allow };
 }
 
+// Put away moves open files only, never a folder. Rules on their ancestors stay
+// where they are. Only a rule naming a file at either address can travel or end.
+export function filingRules(doc, moves) {
+  const refs = new Set([...doc.items, ...doc.allow].filter(x => x.ref.startsWith('note:')).map(x => looseRef(x.ref)));
+  return refs.size ? moves.filter(([from, to]) => refs.has(looseRef(noteRef(from))) || refs.has(looseRef(noteRef(to)))) : [];
+}
+
 /** The rules of `doc` after all of `moves`. `areDone`: what still has an old name then is another one, spelled another way. */
 async function rulesAfterAll(archiveDir, doc, moves, areDone = false) {
-  const root = safeResolve(archiveDir, 'memory', 'notes'), going = new Set(moves.flatMap(([from, to]) => [from, to])), left = [], stays = new Set();
+  if (!moves.length || (!doc.items.length && !doc.allow.length)) return doc;
+  const root = safeResolve(archiveDir, 'memory', 'notes'), going = new Set(moves.flatMap(([from, to]) => [from, to])), left = [];
   for (const folder of moves[0][2] ? [] : await onDisk(root, path.posix.dirname(moves[0][0]))) {
     left.push(...(await fs.readdir(path.join(root, folder)).catch(() => [])).map((name) => (folder ? `${folder}/${name}` : name)).filter((rel) => !going.has(rel)));
   }
-  for (const [from, to, isFolder] of areDone ? moves : []) if (sameName(from) !== sameName(to) && (await closedBy(archiveDir, (isFolder ? 'note-folder:' : 'note:') + from, doc)).length) stays.add(from);
-  return moves.reduce((rules, [from, to, isFolder]) => rulesAfter(rules, from, to, isFolder, left, stays.has(from)), doc);
+  const read = new Map();
+  let rules = doc, count = 0;
+  for (const [from, to, isFolder] of moves) {
+    const stays = areDone && sameName(from) !== sameName(to) && (await closedBy(archiveDir, (isFolder ? 'note-folder:' : 'note:') + from, doc, read)).length;
+    rules = rulesAfter(rules, from, to, isFolder, left, stays);
+    if (++count % 64 === 0) await new Promise(resolve => setImmediate(resolve));
+  }
+  return rules;
 }
 
 async function writeMoved(archiveDir, { items, allow, ...rest }) {

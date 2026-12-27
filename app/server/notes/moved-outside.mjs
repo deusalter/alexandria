@@ -104,7 +104,7 @@ export async function notesNow(archiveDir) {
   const rules = await readPrivacyDoc(archiveDir);
   if (!isAbout(rules)) return null;
   const all = await filesOf(archiveDir);
-  const stamps = stampsOf(archiveDir, all.names);
+  const stamps = await readStamps(archiveDir, all.names);
   if (stamps.size !== all.names.length || stampsOf(archiveDir, all.folders).size !== all.folders.length) throw new Error('The notes are still being read.');
   return hash(JSON.stringify([saidBy(rules), all, [...stamps.values()]]));
 }
@@ -114,8 +114,17 @@ export function noteFileIds(archiveDir, names) {
   return new Map([...stampsOf(archiveDir, names)].map(([rel, stamp]) => [rel, fileOf(stamp)]));
 }
 
-function stampsOf(archiveDir, names) {
-  const top = safeResolve(archiveDir, 'memory', 'notes'), out = new Map();
+async function readStamps(archiveDir, names) {
+  const out = new Map();
+  for (let i = 0; i < names.length; i += 512) {
+    if (i) await new Promise(resolve => setImmediate(resolve));
+    stampsOf(archiveDir, names.slice(i, i + 512), out);
+  }
+  return out;
+}
+
+function stampsOf(archiveDir, names, out = new Map()) {
+  const top = safeResolve(archiveDir, 'memory', 'notes');
   for (const rel of names) {
     let st = null;
     try { st = statSync(path.join(top, rel), { throwIfNoEntry: false, ...EXACT }); } catch { /* held by another program: not as it was */ }
@@ -262,7 +271,10 @@ function groupsOf(list, key) {
 
 async function each(list, fn) {
   const out = [];
-  for (let i = 0; i < list.length; i += 32) out.push(...await Promise.all(list.slice(i, i + 32).map(fn)));
+  for (let i = 0; i < list.length; i += 32) {
+    if (i && i % 512 === 0) await new Promise(resolve => setImmediate(resolve));
+    out.push(...await Promise.all(list.slice(i, i + 32).map(fn)));
+  }
   return out;
 }
 
@@ -408,7 +420,8 @@ export async function movedInApp(archiveDir, from, to, isFolder, versions = []) 
     await atomicWriteJson(safeResolve(archiveDir, ...CACHE), asJson({ ...prints, files: moved(prints.files), open: moved(prints.open), rest: moved(prints.rest), seen: next(prints.seen), folders: next(prints.folders) }));
     // Every way that leads to where it is now.
     const isNew = lowSet([...notes, ...folders].map((rel) => now(rel)));
-    const along = (list) => Object.entries(moved(list)).filter(([rel]) => moves.some(([, is]) => low(rel) === low(is)) || low(rel).startsWith(`${low(to)}/`));
+    const targets = lowSet(moves.map(([, is]) => is));
+    const along = (list) => Object.entries(moved(list)).filter(([rel]) => targets.has(low(rel)) || low(rel).startsWith(`${low(to)}/`));
     return { at, now, ways: [was, foldersWas].map((ways) => [...ways].filter(([, { rel }]) => cameOf(ways, rel).some(([end]) => isNew.has(low(end))))), files: along(prints.files), open: along(prints.open), moved, next };
   }).catch(() => null);
   return async () => {
@@ -552,7 +565,7 @@ export async function learnNoteRules(archiveDir) {
   return withArchiveLock(archiveDir, 'privacy', async () => {
     const asWritten = await readPrivacyDoc(archiveDir);
     const all = await filesOf(archiveDir);
-    const stamps = stampsOf(archiveDir, all.names);
+    const stamps = await readStamps(archiveDir, all.names);
     const prints = await readPrints(archiveDir);
     const folders = stampsOf(archiveDir, all.folders);
     if (stamps.size !== all.names.length || folders.size !== all.folders.length) return false;
@@ -575,7 +588,8 @@ export async function learnNoteRules(archiveDir) {
     const words = new Map(prints?.words);
     const remember = (print) => { if (speaks(print) && !print.common && !words.has(wordsOf(print))) words.set(wordsOf(print), print.size); };
     Object.values(prints?.files || {}).forEach(remember);
-    const shut = all.names.filter(isShut);
+    const shut = (await each(all.names, rel => isShut(rel) ? rel : null)).filter(Boolean);
+    const closedNames = new Set(shut);
     await each(shut, read);
     if (shut.some(rel => !held.get(rel))) return false;
     // One that was closed just now had its words by itself; so had one that was private when the open notes were not written down yet.
@@ -590,7 +604,7 @@ export async function learnNoteRules(archiveDir) {
     /** Which of these words an open note has now, and had before. */
     async function heldByOpen(list) {
       const sizes = new Set(list.map((print) => print.size));
-      const old = sizes.size ? all.names.filter((rel) => !isShut(rel) && stamps.has(rel) && sizes.has(sizeOf(stamps.get(rel))) && (isUntouched(rel) || known.get(rel)?.hash)) : [];
+      const old = sizes.size ? all.names.filter((rel) => !closedNames.has(rel) && stamps.has(rel) && sizes.has(sizeOf(stamps.get(rel))) && (isUntouched(rel) || known.get(rel)?.hash)) : [];
       return new Set((await each(old, async (rel) => { const was = known.get(rel), print = isUntouched(rel) && was.hash ? was : await read(rel); return print && (isUntouched(rel) || same(was, print)) ? wordsOf(print) : null; })).filter(Boolean));
     }
     for (const print of closed.values()) remember(asPrivate(print));
@@ -625,7 +639,7 @@ export async function learnNoteRules(archiveDir) {
       const isWhereItWas = ([rel, print]) => { const [size, when] = (stamps.get(rel) || '0 0').split(' '); return Number(size) === print.size && Number(BigInt(when) / 1_000_000n) === Math.floor(print.time); };
       const sizes = new Set(prints.rest ? words.values() : Object.entries(prints.files).filter((x) => !isWhereItWas(x)).map(([, print]) => print.size));
       const files = new Set(Object.entries(prints.files).filter(([rel]) => isShut(rel)).map(([, print]) => fileOf(print.stamp)).filter(Boolean));
-      const others = all.names.filter((rel) => !isShut(rel) || !seen.has(rel));
+      const others = all.names.filter((rel) => !closedNames.has(rel) || !seen.has(rel));
       const awayFiles = new Set([...prints.away.keys()].map((key) => awayOf(key)[1])), places = placesLeft();
       for (const file of awayFiles) files.add(file);
       /** What an open note was called that only got another name: it is the same file, and holds what it held. '' for any other. */

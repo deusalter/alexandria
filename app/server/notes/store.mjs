@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { signFiling } from './filed-links.mjs';
 import { fold } from '../../ui/js/match.js';
 import { tagsAsked } from '../../ui/js/mind/tags.js';
 import fsp from 'node:fs/promises';
@@ -39,6 +40,7 @@ import {
   isFullSyncDone,
   indexSingleFile,
   applyMoveIndexUpdate,
+  indexFiling,
   removeIndexedPaths,
   settleNotes,
   getCachedLookup,
@@ -59,6 +61,7 @@ import {
   readPrivacyDoc,
   agentAccess,
   evaluateAgentAccess,
+  filingRules,
   rulesAlong,
   rulesAtBothNames,
   rulesBack,
@@ -68,7 +71,7 @@ import {
 import { fieldsIn } from './fields.mjs';
 import { getMachineHistoryTag, hadName } from '../history/engine.mjs';
 import { wasRenamed } from '../history/renamed.mjs';
-import { beginMove, endMove, finishMove, nameChanged } from './half-moved.mjs';
+import { beginMove, endMove, finishMove, namesChanged } from './half-moved.mjs';
 import { comesBack, movedInApp, wroteHere } from './moved-outside.mjs';
 import { cannotBeHere, notForWindows } from './same-name.mjs';
 import { versionsGoAlong } from '../sync/pages.mjs';
@@ -1608,6 +1611,63 @@ function buildPostMoveLookup(preLookup, movedMap) {
   };
 }
 
+async function carry(archiveDir, plan, free) {
+    const { from: fromPath, to: toPath, isDir, versions } = plan, root = notesRootDir(archiveDir);
+    const moves = [[fromPath, toPath, isDir], ...versions.map(([from, to]) => [from, to, false])];
+    const at = await beginMove(archiveDir, plan);
+
+    const moveIt = async (from, to, look) => {
+      const [src, dest] = [from, to].map((rel) => safeResolve(root, rel));
+      if (from.toLowerCase() !== to.toLowerCase()) await moveFileOrDirAtomic(src, dest, () => look(src, dest));
+      else {
+        await ensureDir(path.dirname(dest));
+        await renameLetters(src, dest, () => look(src, dest)).catch(async (err) => {
+          if (err?.code === 'ENOENT') throw httpError(404, 'It is not here any more.');
+          // It has its name also when the disk was not sure to have written that.
+          if (err?.statusCode === 409 || !(await statHere(dest)) || (await statHere(src))) throw err;
+        });
+      }
+      wentTo(src, dest);
+    };
+    const notTaken = (src, dest) => { if (otherAt(src, dest)) throw httpError(409, `There is already a file called ${path.basename(dest)}.`); };
+    const rulesMoved = await movedInApp(archiveDir, fromPath, toPath, isDir, versions);
+    await withRules(archiveDir, async () => {
+      const gone = [];
+      let closed = null;
+      try {
+        let ruleMoves = moves;
+        if (plan.filing) {
+          const doc = await readPrivacyDoc(archiveDir), access = agentAccess(doc);
+          ruleMoves = filingRules(doc, moves);
+          if (moves.some(([from, to]) => !access(from).allowed || !access(to).allowed)) throw httpError(409, 'One of these notes is closed.');
+        }
+        // What is private is so under both names before anything moves. Of each a second try finds nothing to do when the
+        // rules were written all the same.
+        const atBoth = () => rulesAtBothNames(archiveDir, ruleMoves, async (rules) => { closed = rules; await beginMove(archiveDir, { ...plan, at, rules }); });
+        await atBoth().catch(atBoth);
+        for (const move of moves) {
+          await moveIt(move[0], move[1], move === moves[0] && free ? free : notTaken);
+          gone.push(move);
+        }
+        const along = () => rulesAlong(archiveDir, ruleMoves);
+        await along().catch(along);
+      } catch (err) {
+        // All of it goes back, the note itself last. When that cannot be, what is written down stays, and is ended later.
+        try {
+          for (const [from, to] of gone.reverse()) await moveIt(to, from, notTaken);
+          // What is at a new name still is of another program, or a part of what is private here.
+          const isLeft = err?.statusCode !== 409 && moves.some(([from, to]) => otherAt(safeResolve(root, from), safeResolve(root, to)));
+          if (closed && !isLeft) await rulesBack(archiveDir, closed);
+          await endMove(archiveDir);
+        } catch {}
+        throw err;
+      }
+    });
+    await rulesMoved();
+    // Its earlier days are under the name it had. Without this line they are still in the copies, so the move stands.
+    await namesChanged(archiveDir, moves, at).catch(() => {});
+}
+
 /**
  * Rename or move a note, attachment, or folder, surgically updating all wiki-links,
  * embeds, local Markdown links, and Obsidian `.canvas` file nodes across the archive.
@@ -1902,54 +1962,8 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     const lead = following('.beyond.md', () => {}), inOthers = (text, isOwn) => rewriteLinksInMarkdown(text, (link) => (link.target && isOwn(link.target) ? null : lead(link)));
     const beyond = updateLinks ? await pagesBeyond(archiveDir, inOthers) : [];
     const versions = isDir ? [] : await versionsBeside(root, fromPath, toPath);
-    const moves = [[fromPath, toPath, isDir], ...versions.map(([from, to]) => [from, to, false])];
     const plan = { from: fromPath, to: toPath, isDir, versions, writes: pages.filter((p) => p.changes > 0).map((p) => ({ path: p.path, was: p.was, text: p.text })), beyond };
-    const at = await beginMove(archiveDir, plan);
-
-    const moveIt = async (from, to, look) => {
-      const [src, dest] = [from, to].map((rel) => safeResolve(root, rel));
-      if (from.toLowerCase() !== to.toLowerCase()) await moveFileOrDirAtomic(src, dest, () => look(src, dest));
-      else {
-        await ensureDir(path.dirname(dest));
-        await renameLetters(src, dest, () => look(src, dest)).catch(async (err) => {
-          if (err?.code === 'ENOENT') throw httpError(404, 'It is not here any more.');
-          // It has its name also when the disk was not sure to have written that.
-          if (err?.statusCode === 409 || !(await statHere(dest)) || (await statHere(src))) throw err;
-        });
-      }
-      wentTo(src, dest);
-    };
-    const notTaken = (src, dest) => { if (otherAt(src, dest)) throw httpError(409, `There is already a file called ${path.basename(dest)}.`); };
-    const rulesMoved = await movedInApp(archiveDir, fromPath, toPath, isDir, versions);
-    await withRules(archiveDir, async () => {
-      const gone = [];
-      let closed = null;
-      try {
-        // What is private is so under both names before anything moves. Of each a second try finds nothing to do when the
-        // rules were written all the same.
-        const atBoth = () => rulesAtBothNames(archiveDir, moves, async (rules) => { closed = rules; await beginMove(archiveDir, { ...plan, at, rules }); });
-        await atBoth().catch(atBoth);
-        for (const move of moves) {
-          await moveIt(move[0], move[1], move === moves[0] ? free : notTaken);
-          gone.push(move);
-        }
-        const along = () => rulesAlong(archiveDir, moves);
-        await along().catch(along);
-      } catch (err) {
-        // All of it goes back, the note itself last. When that cannot be, what is written down stays, and is ended later.
-        try {
-          for (const [from, to] of gone.reverse()) await moveIt(to, from, notTaken);
-          // What is at a new name still is of another program, or a part of what is private here.
-          const isLeft = err?.statusCode !== 409 && moves.some(([from, to]) => otherAt(safeResolve(root, from), safeResolve(root, to)));
-          if (closed && !isLeft) await rulesBack(archiveDir, closed);
-          await endMove(archiveDir);
-        } catch {}
-        throw err;
-      }
-    });
-    await rulesMoved();
-    // Its earlier days are under the name it had. Without this line they are still in the copies, so the move stands.
-    for (const [from, to] of moves) await nameChanged(archiveDir, { from, to, at }).catch(() => {});
+    await carry(archiveDir, plan, free);
 
     const updatedFiles = [];
     const skippedFiles = [];
@@ -2328,3 +2342,46 @@ export async function getUnresolvedLinks(archiveDir, opts = {}) {
 }
 
 export { readJsonIfExists };
+
+// All the notes have one journal. The first goes first and returns last, just
+// as a single note does when it takes its other versions along.
+export async function moveTogether(archiveDir, prepare) {
+  await settleNotes(archiveDir);
+  return enqueueWrite(archiveDir, async () => {
+    await finishMove(archiveDir, { letGo: true });
+    const root = notesRootDir(archiveDir), { moves, filing } = await prepare();
+    const { step } = filing, made = new Set(step.created), seen = new Set(), checked = new Set();
+    // Before movedInApp records where private names went, and again under the rules lock.
+    const access = agentAccess(await readPrivacyDoc(archiveDir));
+    if (moves.some(m => !access(m.from).allowed || !access(m.to).allowed)) throw httpError(409, 'One of these notes is closed.');
+    const stale = () => httpError(409, 'The notes have changed. Open Put away again.');
+    for (const { from, to, rev } of moves) {
+      if (seen.has(from) || !isMarkdownPath(from) || validateRelPath(from) !== from || validateRelPath(to) !== to ||
+          path.posix.basename(from) !== path.posix.basename(to)) throw stale();
+      seen.add(from);
+      const src = await assertNoSymlinkEscape(root, from), dest = await assertNoSymlinkEscape(root, to);
+      await assertGoodNewSegments(root, to, path.posix.basename(from));
+      const st = await fsp.lstat(src).catch(() => null);
+      if (!st?.isFile() || (!step.back && Math.round(st.mtimeMs) + '/' + st.size !== rev) || otherAt(src, dest)) throw stale();
+      const folder = path.posix.dirname(to);
+      if (!checked.has(folder)) {
+        checked.add(folder);
+        const dir = await fsp.lstat(path.dirname(dest)).catch(e => { if (e.code !== 'ENOENT') throw e; });
+        if (made.has(folder) ? dir : !dir?.isDirectory()) throw stale();
+      }
+    }
+    const [first, ...others] = moves;
+    await carry(archiveDir, { from: first.from, to: first.to, isDir: false, versions: others.map(m => [m.from, m.to]), writes: [], filing });
+    await signFiling(archiveDir, filing);
+    const removed = [];
+    if (step.back) for (const folder of made) {
+      if (moves.some(m => path.posix.dirname(m.from) === folder)) {
+        await fsp.rmdir(safeResolve(root, folder)).then(() => removed.push(folder), () => {});
+      }
+    }
+    await endMove(archiveDir);
+    await indexFiling(archiveDir, moves, removed);
+    safeNotifyDataIndex(archiveDir, moves.flatMap(m => [m.from, m.to]));
+    return moves;
+  });
+}
