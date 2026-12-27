@@ -55,4 +55,17 @@ await check('last mark, last words, withheld draft lines, and no invented openin
   });
   equal(found, ['A door closed.', 'A door opened.', 'At dawn.', 'At dawn.\nAt dusk.', false], 'shelf words');
 });
+await check('the large line ends at a sentence or a phrase, also without spaces', async () => {
+  const p = await t.page('#library/w-moby-dick', { ready: '.lib-passage' });
+  const got = await p.evaluate(async () => {
+    const { setPassage } = await import('/ui/js/library-passage.js');
+    const head = document.querySelector('.lib-passage strong'), rest = document.querySelector('.lib-passage span');
+    return ['At dawn. A door opened.', 'At dawn, in May; ' + 'the river rose '.repeat(10) + '.',
+      '?????' + '???????'.repeat(10) + '?', '?'.repeat(64) + '?', 'A very long phrase '.repeat(12) + '.'].map(text => {
+      setPassage(head, rest, text);
+      return [head.textContent, rest.textContent === text.slice(head.textContent.length).trim()];
+    });
+  });
+  equal(got, [['At dawn.', true], ['At dawn, in May;', true], ['?????', true], ['', true], ['', true]], 'complete phrases');
+});
 await t.finish();

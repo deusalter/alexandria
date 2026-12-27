@@ -5,9 +5,9 @@ import { A } from './archive.js';
 import { endsWith } from './how-far.js';
 import { h } from './dom.js';
 import { store } from './store.js';
-import { handLine } from './whole.js';
 
 function draftLines(c) {
+  if (c.private || c.closed) return [];
   const raw = String(c.rawText ?? (c.text || []).join('\n\n')).replace(/\r\n?/g, '\n');
   const lines = struck(raw).split('\n'), first = lines[0]?.trim() === '---' ? lines.findIndex((s, i) => i && /^(---|\.\.\.)\s*$/.test(s)) + 1 : 0;
   return lines.map((s, i) => ({ text: closed(s).trim(), line: i + 1 })).filter(({ text, line }) =>
@@ -15,6 +15,7 @@ function draftLines(c) {
 }
 
 export function firstLine(w) {
+  if (w.private || w.closed) return '';
   for (const c of w.chapters || []) {
     const [line] = draftLines(c);
     if (line) return line.text.slice(0, 240);
@@ -37,7 +38,8 @@ function ending(w) {
   }
 }
 
-const usable = b => !/^(h|heading|image|break|table|epigraph|motto|quote|chapter-marker|pdf-page|attribution)$/.test(b.kind) &&
+const skip = /^(h|heading|image|break|table|epigraph|motto|quote|chapter-marker|pdf-page|attribution)$/;
+const usable = b => !b.duplicateTitle && !skip.test(b.kind) && !skip.test(b.type) &&
   b.text && /\p{L}/u.test(b.text) && !/^(?:(?:chapter|book|part)\s+)?(?:\d+|[ivxlcdm]+)[.:\s]*$/i.test(b.text.trim());
 
 export async function passage(w) {
@@ -61,7 +63,8 @@ export async function passage(w) {
   if (!id || !A.loadText) return;
   const t = await A.loadText(id, { prefetch: false });
   if (t?.workId !== w.id) return;
-  const blocks = t.blocks.filter(usable);
+  const hereAt = !done && kept?.block ? t.blocks.findIndex(b => b.id === kept.block) : 0;
+  const blocks = t.blocks.slice(Math.max(0, hereAt)).filter(usable);
   const here = !done && blocks.find(b => b.id === kept?.block);
   const b = done ? blocks.at(-1) : here || blocks.find(b => b.text !== t.title && b.text !== w.title &&
     (b.kind === 'verse' || /[.!?。！？।]/u.test(b.text)));
@@ -83,13 +86,35 @@ export async function passage(w) {
   return { text, href: '#reader/' + id + '?at=' + encodeURIComponent(b.id) + '&start=' + at + '&end=' + end };
 }
 
+// Try the whole first sentence, then complete phrases. Measure in the theme's own face.
+export function setPassage(head, rest, text) {
+  const sentence = text.slice(...sentences(text)[0]).trim();
+  const ends = [0, ...Array.from(sentence.matchAll(/[,;???????]|(?<=\s)-(?=\s)/gu), m => m.index + 1), sentence.length];
+  const line = parseFloat(getComputedStyle(head).lineHeight);
+  let left = 0, right = ends.length;
+  while (left + 1 < right) {
+    const i = (left + right) >> 1;
+    head.textContent = sentence.slice(0, ends[i]);
+    if (head.scrollHeight <= 2 * line + 1) left = i;
+    else right = i;
+  }
+  head.textContent = sentence.slice(0, ends[left]);
+  rest.textContent = text.slice(ends[left]).trim();
+}
+
 export function besideBooks(page, shelf, ctx) {
   const link = h('a', { class: 'lib-passage', hidden: true });
   page.append(link);
   page.classList.add('lib-few');
-  const fit = () => { link.style.top = shelf.offsetTop + 'px'; link.style.height = shelf.offsetHeight + 'px'; };
+  const head = h('strong', { dir: 'auto' }), rest = h('span', { dir: 'auto' });
+  let text;
+  const fit = () => {
+    link.style.top = shelf.offsetTop + 'px'; link.style.height = shelf.offsetHeight + 'px';
+    if (text && link.clientWidth) setPassage(head, rest, text);
+  };
   const size = new ResizeObserver(fit);
-  size.observe(shelf);
+  size.observe(shelf); size.observe(link);
+  document.fonts.ready.then(fit);
   let shown;
   ctx.preview = true;
   return {
@@ -104,13 +129,18 @@ export function besideBooks(page, shelf, ctx) {
           shelf._update?.({ ...ctx });
         }
         if (!p) return;
-        const text = p.text.trim(), end = sentences(text)[0]?.[1] || text.length;
+        text = p.text.trim();
         const line = h('i', { 'aria-hidden': 'true' });
-        const cut = end <= 54 ? end : text.slice(0, 39).lastIndexOf(' ');
-        const head = cut > 0 ? text.slice(0, cut).trim() : '';
         link.href = p.href;
-        link.replaceChildren(...[head && h('strong', { dir: 'auto' }, head), line, h('span', { dir: 'auto' }, text.slice(head.length).trim())].filter(Boolean));
-        fit(); link.hidden = false; handLine(line, w.id);
+        link.replaceChildren(head, line, rest);
+        link.hidden = false; fit();
+        const draw = async () => {
+          if (!line.isConnected || !line.clientWidth) return;
+          const { handLine } = await import('./whole.js');
+          if (line.isConnected) handLine(line, w.id);
+        };
+        if (window.requestIdleCallback) window.requestIdleCallback(draw, { timeout: 600 });
+        else requestAnimationFrame(draw);
       });
     },
     leave() { shown = null; size.disconnect(); },

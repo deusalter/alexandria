@@ -221,7 +221,10 @@ html[data-theme=zwischenraum] .page.library .lib-journal { --ink: var(--ground-i
 .lib-passage span { font: 400 min(1.6vw, 2.9vh)/1.42 var(--f-text); text-wrap: pretty; margin-top: var(--s-3); }
 .lib-passage span:empty { display: none; }
 .lib-passage span, .lib-passage strong { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 7; }
-.lib-passage strong { -webkit-line-clamp: 3; }
+.lib-passage strong { flex: none; -webkit-line-clamp: 3; }
+.lib-passage strong:empty { display: none; }
+.lib-passage strong:empty ~ span { font-size: min(2vw, 3.4vh); margin-top: 0; }
+.lib-passage strong:empty + i { order: 1; }
 .lib-passage:hover { color: var(--accent-ink); }
 .shelf .face:has(.lib-ink) { container-type: size; }
 .shelf .face:has(.lib-ink) :is(.m-author,.st-author) { order: 1; }
