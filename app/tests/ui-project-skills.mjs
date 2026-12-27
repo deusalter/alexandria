@@ -25,6 +25,8 @@ await check('Choose skills from the folder and name one in a question by keyboar
     assert.ok(await list.evaluate(e => e.scrollTop > 0));
     await line.press('ArrowDown');
     const first = await list.locator('[aria-selected=true] span').first().textContent();
+    // The borders must leave eight full rows before the list needs to scroll.
+    assert.ok(await list.evaluate(e => e.clientHeight >= Math.floor(e.children[7].getBoundingClientRect().bottom - e.children[0].getBoundingClientRect().top)));
     await line.press('Tab');
     assert.equal(await line.inputValue(), 'Read the opening with ' + first + ' ');
     assert.ok(await page.locator('.dl-errand').isVisible());
@@ -37,8 +39,13 @@ await check('Choose skills from the folder and name one in a question by keyboar
     await line.press('Escape');
     assert.equal(await line.inputValue(), '/vo');
     assert.equal(await list.count(), 0);
+    await line.fill('/voice');
+    await list.locator('[role=option]').nth(1).waitFor();
+    await line.press('ArrowDown');
+    await line.press('Enter');
+    assert.equal(await line.inputValue(), '/voice-check ');
     await line.fill('/voi');
-    await page.locator('.skill-list [role=option]').waitFor();
+    await list.locator('[role=option]').first().waitFor();
     await line.press('Enter');
     assert.equal(await line.inputValue(), '/voice ');
     await line.press('ArrowLeft');

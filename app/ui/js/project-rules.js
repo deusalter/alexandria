@@ -179,7 +179,7 @@ export function offerSkills(line, source, grown, after = line.parentElement) {
     const skills = await reading;
     if (turn !== mine || !line.isConnected || document.activeElement !== line) return;
     const found = skills.filter(s => s.name.startsWith(m[1].toLowerCase()));
-    if (!found.length || found.some(s => s.name === m[1])) return;
+    if (!found.length || (found.length === 1 && found[0].name === m[1].toLowerCase())) return;
     list.replaceChildren(...found.map(({ name, description }, i) => h('button', {
       id: id + '-' + i, type: 'button', tabindex: -1, role: 'option', title: description,
       onpointermove: () => { if (at !== i) highlight(i); }, onmousedown: e => e.preventDefault(), onclick: () => {
