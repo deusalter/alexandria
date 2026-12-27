@@ -397,6 +397,54 @@ try {
     assert.equal(dCUndo.manuscript.chapters.find((c) => c.title === 'Dawn').part, 9, 'user manual part move survives Step back');
     const pNoonUndo = (await api('GET', `/api/manuscripts/${msC}/plans`)).json.plans['01'];
     assert.deepEqual(pNoonUndo.scenes, ['Preexisting noon scene'], 'pre-existing chapter local scenes survive drift and Step back');
+
+    // 5. Reserved ambiguous duplicate headings cannot be claimed by removed chapters via fallback, and drift refuses ambiguous duplicate deletion
+    const msD = (await api('POST', '/api/manuscripts', { title: 'Amb Fallback', kind: 'novel' })).json.manuscript.id;
+    await api('PUT', `/api/manuscripts/${msD}/belongs`, { folders: ['Harbor Watch'], showFirst: false });
+    const ambPath = 'Harbor Watch/AmbFallback.md';
+    await api('POST', '/api/notes/file', {
+      folder: 'Harbor Watch', title: 'AmbFallback',
+      content: '## 1. Dawn\nFirst.\n\n## 2. Noon\nSecond.\n\n## 1. Dawn\nThird.\n\n## 4. Dawn\nFourth.\n',
+    });
+    assert.equal((await api('POST', `/api/manuscripts/${msD}/outline/apply`, { notePath: ambPath })).status, 200);
+    const dD = (await api('GET', `/api/manuscripts/${msD}/draft`)).json;
+    const chFirstDawn = dD.manuscript.chapters.filter((c) => c.title === 'Dawn')[0];
+    const chFourthDawn = dD.manuscript.chapters.filter((c) => c.title === 'Dawn')[2];
+    await api('PUT', `/api/manuscripts/${msD}/plans/${chFirstDawn.n}`, { status: 'planned', scenes: ['Kept scene'] });
+    const ambAbs = path.join(archiveDir, 'memory/notes', ambPath);
+    fs.writeFileSync(ambAbs, '## 1. Dawn\nFirst.\n\n## 2. Noon\nSecond.\n', 'utf8');
+    const ambPlans = (await api('GET', `/api/manuscripts/${msD}/plans`)).json;
+    assert.equal(ambPlans.plans[String(chFourthDawn.n).padStart(2, '0')]?.plan || '', '', 'removed chapter does not claim surviving ambiguous duplicate');
+    const ambDrift = await api('POST', `/api/manuscripts/${msD}/outline/apply`, { applyDrift: true });
+    assert.equal(ambDrift.status, 409, 'drift refuses ambiguous duplicate deletion so local scenes stay safe');
+    assert.deepEqual((await api('GET', `/api/manuscripts/${msD}/plans`)).json.plans[String(chFirstDawn.n).padStart(2, '0')].scenes, ['Kept scene']);
+
+    // 6. Step back never undoes a manual reorder of written chapters when layout did not move them
+    const msE = (await api('POST', '/api/manuscripts', { title: 'Manual Order', kind: 'novel' })).json.manuscript.id;
+    const dE0 = (await api('GET', `/api/manuscripts/${msE}/draft`)).json;
+    await api('PUT', `/api/manuscripts/${msE}/draft`, {
+      base: Object.fromEntries(Object.entries(dE0.texts).map(([k, v]) => [k, v.rev])),
+      orderRev: dE0.orderRev,
+      order: [{ n: 1, title: 'Dawn' }, { n: 2, title: 'Noon' }, { n: 3, title: 'Dusk' }],
+      texts: { '01': 'Dawn words.', '02': 'Noon words.', '03': 'Dusk words.' },
+    });
+    await api('PUT', `/api/manuscripts/${msE}/belongs`, { folders: ['Harbor Watch'], showFirst: false });
+    const manPath = 'Harbor Watch/ManOrd.md';
+    await api('POST', '/api/notes/file', {
+      folder: 'Harbor Watch', title: 'ManOrd',
+      content: '## 1. Dawn\nD.\n\n## 2. Noon\nN.\n\n## 3. Dusk\nK.\n',
+    });
+    assert.equal((await api('POST', `/api/manuscripts/${msE}/outline/apply`, { notePath: manPath })).status, 200);
+    const dE1 = (await api('GET', `/api/manuscripts/${msE}/draft`)).json;
+    await api('PUT', `/api/manuscripts/${msE}/draft`, {
+      base: Object.fromEntries(Object.entries(dE1.texts).map(([k, v]) => [k, v.rev])),
+      orderRev: dE1.orderRev,
+      order: [{ n: 2, title: 'Noon' }, { n: 3, title: 'Dusk' }, { part: 9, title: 'Later' }, { n: 1, title: 'Dawn' }],
+      texts: {},
+    });
+    assert.equal((await api('POST', `/api/manuscripts/${msE}/outline/undo`)).status, 200);
+    const dEUndo = (await api('GET', `/api/manuscripts/${msE}/draft`)).json;
+    assert.deepEqual(dEUndo.manuscript.chapters.map((c) => c.title), ['Noon', 'Dusk', 'Dawn'], 'manual reorder of written chapters survives Step back');
   });
 } finally {
   await srv.close();

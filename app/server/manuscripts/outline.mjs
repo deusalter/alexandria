@@ -262,14 +262,16 @@ function resolveOutlineLinks(linkEntries, outlineChapters) {
 
   const hitByKey = new Map();
   const matchedOutlineKeys = new Set();
+  const ambiguousHeadingKeys = new Set();
   const unmatched = [];
   for (const [k, link] of linkEntries) {
     if (!link?.heading) { unmatched.push([k, link, false]); continue; }
     const hk = `${Number(link.level)}:${String(link.heading).toLowerCase()}`;
     const expectedOcc = Math.max(Number(link.occCount || 1), linkGroupCounts.get(hk) || 1);
     const actualOcc = noteOccCounts.get(hk) || 0;
-    if (expectedOcc > 1 && actualOcc !== expectedOcc) {
-      // Duplicate count shifted (one added or removed) -> occurrence indices are ambiguous; leave unresolved
+    if (actualOcc !== expectedOcc && (expectedOcc > 1 || actualOcc > 1)) {
+      // Duplicate count shifted (added or removed) -> occurrence indices are ambiguous; reserve heading group
+      ambiguousHeadingKeys.add(hk);
       unmatched.push([k, link, true]);
       continue;
     }
@@ -295,7 +297,9 @@ function resolveOutlineLinks(linkEntries, outlineChapters) {
     const remOhNormCounts = new Map();
     const remOhByNorm = new Map();
     for (const oh of outlineChapters) {
-      const ck = `${Number(oh.level)}:${oh.heading.toLowerCase()}#${oh.occurrence}`;
+      const hk = `${Number(oh.level)}:${oh.heading.toLowerCase()}`;
+      if (ambiguousHeadingKeys.has(hk)) continue; // never offer a surviving ambiguous duplicate to another link
+      const ck = `${hk}#${oh.occurrence}`;
       if (matchedOutlineKeys.has(ck)) continue;
       const nt = normalizeTitle(oh.heading);
       if (!nt) continue;
@@ -313,7 +317,7 @@ function resolveOutlineLinks(linkEntries, outlineChapters) {
       }
     }
   }
-  return { hitByKey, matchedOutlineKeys };
+  return { hitByKey, matchedOutlineKeys, ambiguousHeadingKeys };
 }
 
 /** Splice ONLY one heading's body in the original Markdown, preserving all other text, headings, and line endings verbatim. */
@@ -626,6 +630,15 @@ export async function applyOutline(archiveDir, msId, { notePath, level = null, a
     const targetLevel = level != null ? Number(level) : existingOutline?.level ?? null;
     const prev = await previewOutline(archiveDir, msId, targetPath, targetLevel, { allowLinkedLevel: Boolean(applyDrift && existingOutline) });
 
+    // Refuse drift if duplicate headings changed count so ambiguous chapters and their local scenes are never trashed
+    if (applyDrift && existingOutline?.links) {
+      const linkEntries = Object.entries(existingOutline.links).sort((a, b) => Number(a[0]) - Number(b[0]));
+      const { ambiguousHeadingKeys } = resolveOutlineLinks(linkEntries, prev.chapters);
+      if (ambiguousHeadingKeys.size > 0) {
+        throw httpError(409, 'Duplicate headings changed in the outline note; make them distinct before updating the layout.');
+      }
+    }
+
     const { chapters: liveChapters, maxN } = await loadLiveChapters(archiveDir, msId, meta);
     const prevLayout = existingOutline?.layout || null;
     const prevParts = Array.isArray(meta.parts) ? meta.parts.map((p) => ({ ...p })) : [];
@@ -725,6 +738,7 @@ export async function applyOutline(archiveDir, msId, { notePath, level = null, a
     }
 
     // Align reading order of unwritten linked chapters to the outline while keeping every written chapter fixed in place
+    const preExistingOrderBefore = liveChapters.map((c) => Number(c.n));
     const unwrittenLinkedSet = new Set();
     for (const ch of chapters) {
       const n = Number(ch.n);
@@ -747,6 +761,15 @@ export async function applyOutline(archiveDir, msId, { notePath, level = null, a
       }
     }
 
+    // Track relative order change ONLY when layout actually reordered pre-existing chapters (so Step back never undoes later manual moves)
+    const preExistingSet = new Set(preExistingOrderBefore);
+    const preExistingOrderAfter = chapters.map((c) => Number(c.n)).filter((n) => preExistingSet.has(n));
+    let nextReorderedOrder = prevLayout?.reorderedOrder || null;
+    if (preExistingOrderBefore.join(',') !== preExistingOrderAfter.join(',')) {
+      const origPrev = nextReorderedOrder ? nextReorderedOrder.prev : preExistingOrderBefore;
+      nextReorderedOrder = { prev: origPrev, set: preExistingOrderAfter };
+    }
+
     meta.chapters = chapters;
     meta.nextN = Math.max(Number(meta.nextN || 1), nextChN);
     if (parts.length) meta.parts = parts;
@@ -758,7 +781,7 @@ export async function applyOutline(archiveDir, msId, { notePath, level = null, a
           addedChapters: [...new Set([...(prevLayout.addedChapters || []), ...addedChapters])].filter((n) => !removedChapters.includes(n)),
           addedParts: [...new Set([...(prevLayout.addedParts || []), ...addedParts])],
           assignedChapterParts,
-          prevOrder: Array.isArray(prevLayout.prevOrder) ? prevLayout.prevOrder : liveChapters.map((c) => Number(c.n)),
+          ...(nextReorderedOrder ? { reorderedOrder: nextReorderedOrder } : {}),
         }
       : {
           appliedAt: new Date().toISOString(),
@@ -766,7 +789,7 @@ export async function applyOutline(archiveDir, msId, { notePath, level = null, a
           addedParts,
           prevParts,
           assignedChapterParts,
-          prevOrder: liveChapters.map((c) => Number(c.n)),
+          ...(nextReorderedOrder ? { reorderedOrder: nextReorderedOrder } : {}),
         };
 
     const outlineDoc = {
@@ -829,9 +852,10 @@ export async function undoOutline(archiveDir, msId) {
       }
     }
 
-    // Restore original relative order for pre-existing chapters while keeping later/written chapters in place
-    if (Array.isArray(outlineDoc.layout.prevOrder) && outlineDoc.layout.prevOrder.length) {
-      const origRank = new Map(outlineDoc.layout.prevOrder.map((num, idx) => [Number(num), idx]));
+    // Reverse a layout-performed reorder ONLY if that exact reorder is still in effect (never undo a user's later manual move)
+    const reord = outlineDoc.layout.reorderedOrder;
+    if (reord && Array.isArray(reord.prev) && Array.isArray(reord.set) && reord.prev.length) {
+      const origRank = new Map(reord.prev.map((num, idx) => [Number(num), idx]));
       const origSlots = [];
       const origItems = [];
       for (let i = 0; i < keptChapters.length; i++) {
@@ -840,8 +864,12 @@ export async function undoOutline(archiveDir, msId) {
           origItems.push(keptChapters[i]);
         }
       }
-      origItems.sort((a, b) => origRank.get(Number(a.n)) - origRank.get(Number(b.n)));
-      origSlots.forEach((slot, idx) => { keptChapters[slot] = origItems[idx]; });
+      const curRel = origItems.map((c) => Number(c.n));
+      const expectedSet = reord.set.map(Number).filter((n) => curRel.includes(n));
+      if (curRel.length === expectedSet.length && curRel.every((n, i) => n === expectedSet[i])) {
+        origItems.sort((a, b) => origRank.get(Number(a.n)) - origRank.get(Number(b.n)));
+        origSlots.forEach((slot, idx) => { keptChapters[slot] = origItems[idx]; });
+      }
     }
 
     const usedPartNs = new Set(keptChapters.map((c) => c.part).filter((p) => p != null).map(Number));
@@ -998,7 +1026,12 @@ export async function remapOutlineLinks(archiveDir, msId, oldToNew, removedNs = 
     return out;
   };
   if (doc.layout?.addedChapters) doc.layout.addedChapters = remapNumList(doc.layout.addedChapters);
-  if (doc.layout?.prevOrder) doc.layout.prevOrder = remapNumList(doc.layout.prevOrder);
+  if (doc.layout?.reorderedOrder) {
+    doc.layout.reorderedOrder = {
+      prev: remapNumList(doc.layout.reorderedOrder.prev || []),
+      set: remapNumList(doc.layout.reorderedOrder.set || []),
+    };
+  }
   if (doc.layout?.assignedChapterParts) {
     const nextParts = {};
     for (const [k, v] of Object.entries(doc.layout.assignedChapterParts)) {
