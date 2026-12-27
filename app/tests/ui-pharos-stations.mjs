@@ -91,22 +91,32 @@ try {
     await page.waitForSelector('.ph-s3 .ph-editor');
     if (await page.locator('.ph-editor').inputValue() !== rawDraft) throw new Error('Draft lost on back/forward navigation');
 
-    // Mock a 500 failure on POST /api/notes/file: Continue must stay on Station 3, keep draft, show alert, then succeed on retry
-    let failOnce = true;
+    // Mock a delayed 500 failure on POST /api/notes/file: while pending, Left/Escape are blocked; on 500, draft stays intact for retry
+    let failOnce = true, releaseSave = null;
     await page.route('**/api/notes/file', async (route) => {
       if (route.request().method() === 'POST' && failOnce) {
         failOnce = false;
+        await new Promise((r) => { releaseSave = r; });
         await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Disk full' }) });
         return;
       }
       await route.continue();
     });
     await page.locator('.ph-continue').click();
+    await page.waitForFunction(() => document.querySelector('.ph-continue')?.disabled === true);
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('Escape');
+    if (!(await page.locator('.ph-s3 .ph-editor').isVisible())) throw new Error('Navigation or Escape bypassed pending save guard');
+    if (releaseSave) releaseSave();
     await page.waitForSelector('.ph-save-err:not([hidden])');
     if (await page.locator('.ph-editor').inputValue() !== rawDraft) throw new Error('Draft lost after failed save');
 
-    // Retry succeeds and saves the exact verbatim content (including leading spaces, no mutated newline)
+    // Retry succeeds, saves verbatim content, and glides into Sunrise -> Make it yours -> Library
     await page.locator('.ph-continue').click();
+    await page.waitForSelector('.ph-sunrise .ph-sunrise-next', { timeout: 6000 });
+    await page.locator('.ph-sunrise-next').click();
+    await page.waitForSelector('.ph-setup .ph-open-lib', { timeout: 6000 });
+    await page.locator('.ph-open-lib').click();
     await page.waitForSelector('.page.library', { timeout: 6000 });
     const savedNote = await page.evaluate(async () => {
       const { api } = await import('/ui/js/archive.js');
@@ -138,7 +148,7 @@ try {
     const before = await page.evaluate(async () => {
       const { api } = await import('/ui/js/archive.js');
       const { work } = await api('POST', '/api/starters/moby-dick');
-      const target = '#reader/' + work.id;
+      const target = '#reader/t-' + work.id.slice(2) + '-1';
       window.AX.store.set('lastPlace', target);
       const notes = await api('GET', '/api/notes/list');
       const health = await api('GET', '/api/health');
@@ -170,26 +180,44 @@ try {
     if (!String(after.lastPlace || '').startsWith('#reader/')) {
       throw new Error('Direct-entry Escape replaced saved Reader lastPlace: ' + after.lastPlace);
     }
+
+    // Complete all three stations with starter Moby-Dick installed: highlight must appear on the exact sentence in Reader after reload
+    await tab.goto(`${srv.baseUrl}/ui/index.html?nohint#pharos?station=1`);
+    await tab.waitForSelector('.ph-s1 .ph-spread .ph-sent');
+    await tab.keyboard.press('Enter'); // marks sentence 1 ("Some years ago...")
+    await tab.waitForSelector('.ph-s2 .ph-sky .ph-stone.is-lit', { timeout: 6000 });
+    await tab.keyboard.press('Enter');
+    await tab.waitForSelector('.ph-stone-card .ph-card-next');
+    await tab.locator('.ph-card-next').click();
+    await tab.waitForSelector('.ph-s3 .ph-editor');
+    await tab.locator('.ph-continue').click();
+    await tab.waitForSelector('.ph-sunrise .ph-sunrise-next', { timeout: 6000 });
+    await tab.locator('.ph-sunrise-next').click();
+    await tab.waitForSelector('.ph-setup .ph-open-lib', { timeout: 6000 });
+    await tab.locator('.ph-open-lib').click();
+    await tab.waitForFunction(() => !document.body.classList.contains('in-pharos'), { timeout: 6000 });
+
+    await tab.goto(`${srv.baseUrl}/ui/index.html?nohint${before.target}`);
+    await tab.reload();
+    await tab.waitForSelector('mark.hl', { timeout: 10000 });
+    const hlText = await tab.evaluate(() => [...document.querySelectorAll('mark.hl')].map((m) => m.textContent).join('').replace(/\u00AD/g, ''));
+    if (!hlText.includes('Some years ago') || !hlText.includes('watery part of the world')) {
+      throw new Error('Completed mark did not appear in Reader: ' + hlText);
+    }
     await ctx.close();
   });
 
-  await runner.check('Phone viewport keeps opened quotation clear of all stones and restricts cursor to visible sentences', async () => {
-    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
+  await runner.check('Phone viewport and desktop-to-phone resize keep opened quotation clear of all stones and cursor visible', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
     await authenticateContext(ctx, srv);
     const page = await ctx.newPage();
     page.setDefaultTimeout(process.env.CI ? 20000 : 10000);
 
-    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint#pharos?station=1`);
-    await page.waitForSelector('.ph-s1 .ph-spread .ph-sent');
-    for (let i = 0; i < 14; i++) await page.keyboard.press('ArrowDown');
-    const aimedVisible = await page.evaluate(() => {
-      const a = document.querySelector('.ph-sent.is-aim');
-      return Boolean(a && a.offsetParent !== null);
-    });
-    if (!aimedVisible) throw new Error('Phone keyboard cursor moved onto a hidden sentence');
-
-    await page.goto(`${srv.baseUrl}/ui/index.html?nohint#pharos?station=2&opened=1`);
+    // Open Station 2 card at desktop width, then resize to phone width without reloading
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint#pharos?station=2&opened=1`);
     await page.waitForSelector('.ph-stone-card');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForTimeout(150);
     const phoneCheck = await page.evaluate(() => {
       const cr = document.querySelector('.ph-stone-card').getBoundingClientRect();
       const overlaps = [...document.querySelectorAll('.ph-stone')].filter((el) => {
@@ -198,7 +226,16 @@ try {
       }).map((el) => el.textContent.trim());
       return { ov: document.documentElement.scrollWidth > window.innerWidth + 1, overlaps };
     });
-    if (phoneCheck.ov || phoneCheck.overlaps.length) throw new Error('Phone station 2 check failed: ' + JSON.stringify(phoneCheck));
+    if (phoneCheck.ov || phoneCheck.overlaps.length) throw new Error('Resized phone station 2 check failed: ' + JSON.stringify(phoneCheck));
+
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint#pharos?station=1`);
+    await page.waitForSelector('.ph-s1 .ph-spread .ph-sent');
+    for (let i = 0; i < 14; i++) await page.keyboard.press('ArrowDown');
+    const aimedVisible = await page.evaluate(() => {
+      const a = document.querySelector('.ph-sent.is-aim');
+      return Boolean(a && a.offsetParent !== null);
+    });
+    if (!aimedVisible) throw new Error('Phone keyboard cursor moved onto a hidden sentence');
 
     await page.goto(`${srv.baseUrl}/ui/index.html?nohint#pharos?station=3`);
     await page.waitForSelector('.ph-s3 .ph-editor');

@@ -33,6 +33,7 @@ export function mount(main, route, ctx) {
   };
 
   const leave = ({ skipped = false, toLibrary = false } = {}) => {
+    if (stations?.saving) return;
     if (skipped && !fromSettings && !store.get('pharos.done', false)) {
       store.set('pharos.skipped', true);
       store.set('pharos.at', null);
