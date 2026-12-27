@@ -3,6 +3,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { ensureArchiveLayout, getTextById, getWorkById } from '../server/archive.mjs';
+import { formatPassageCitation } from '../server/export/markdown.mjs';
+import { mergePreservedUserMeta } from '../server/import/common.mjs';
 import { getIndexCache } from '../server/connections/passages.mjs';
 import { loadFallbackSourcesMap } from '../server/export/scholar-citations.mjs';
 import { withArchiveIndex } from '../server/index-db.mjs';
@@ -56,6 +58,10 @@ try {
     assert.equal(idx.db.prepare("SELECT count(*) AS n FROM search_docs WHERE title LIKE '%North%'").get().n, 0);
   });
   assert.equal((await loadFallbackSourcesMap(archive)).get(work.id).title, 'The Lamps');
+  for (const style of ['plain', 'chicago-note-bibliography']) {
+    const cited = await formatPassageCitation(archive, { workId: work.id, textId: 't-lamps-1', quote: 'The first lamp.', style });
+    assert.ok(cited.citation.includes('The Lamps') && !cited.citation.includes(title), cited.citation);
+  }
   const { source } = await sourceFromWork(archive, work.id, { save: false });
   assert.equal(source.title, 'The Lamps');
   assert.equal(await fs.readFile(file, 'utf8'), JSON.stringify(work));
@@ -63,6 +69,9 @@ try {
   await updateWorkMeta(archive, work.id, { title });
   const edited = JSON.parse(await fs.readFile(file, 'utf8'));
   assert.equal(displayBook(edited).title, title);
+  const replaced = mergePreservedUserMeta({ ...edited, shortEdited: true }, work);
+  assert.equal(displayBook(replaced).title, title);
+  assert.equal(replaced.shortEdited, true);
   assert.equal((await sourceFromWork(archive, work.id, { save: false })).source.title, title);
   console.log('PASS imported titles in the catalogue and citations, including an explicit edit');
 } finally { await fs.rm(archive, { recursive: true, force: true }); }

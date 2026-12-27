@@ -1,4 +1,4 @@
-import { displayBook } from './book-title.mjs';
+import { displayBook, displayChapter } from './book-title.mjs';
 import { splitParagraphs } from './paragraphs.mjs';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -512,14 +512,7 @@ function normalizeTextRecord(workMeta, dirName, fileName, seq, ch) {
 
   const form = (typeof ch.form === 'string' && ch.form) || (stanzas > 0 && paragraphs === 0 ? 'verse' : speeches > 0 && paragraphs === 0 ? 'dialogue' : 'prose');
   const workShort = (typeof workMeta.short === 'string' && workMeta.short) || computeShortTitle(title);
-  // A one-chapter import can repeat the filename as the chapter name, too.
-  if (ch.title && (ch.title === workMeta.title || ch.title === workMeta.short)) {
-    const shown = displayBook(workMeta);
-    if (shown !== workMeta) {
-      const name = ch.title === workMeta.title ? shown.title : shown.short;
-      ch = { ...ch, title: name, label: ch.label === ch.title ? name : ch.label, short: ch.short === ch.title ? name : ch.short };
-    }
-  }
+  ch = displayChapter(ch, workMeta);
   const textTitle = (typeof ch.title === 'string' && ch.title) || `Chapter ${chNum}`;
   const textLabel = (typeof ch.label === 'string' && ch.label) || textTitle;
   let textShort = (typeof ch.short === 'string' && ch.short) || `ch. ${chNum}`;

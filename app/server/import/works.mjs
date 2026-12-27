@@ -586,7 +586,7 @@ export async function trashWork(archiveDir, workId) {
       if (!(await pathExists(trashDir))) break;
     }
 
-    const title = meta && typeof meta.title === 'string' && meta.title.trim() ? meta.title.trim() : safeId;
+    const title = meta && typeof meta.title === 'string' && meta.title.trim() ? displayBook(meta).title.trim() : safeId;
     const author = meta && typeof meta.author === 'string' && meta.author.trim() ? meta.author.trim() : 'Unknown';
     const trashMeta = {
       id: trashId,
@@ -640,7 +640,7 @@ export async function listTrash(archiveDir) {
     const meta = await readJsonIfExists(safeResolve(trashBooksDir, entry.name, 'meta.json'), null).catch(() => null);
     const when = Number(/-(\d{13})-[0-9a-f]{4}$/.exec(entry.name)?.[1]);
     if (typeof meta?.id === 'string' && when) {
-      items.push({ id: entry.name, originalId: meta.id, title: meta.title || meta.id, author: meta.author || 'Unknown', trashedAt: new Date(when).toISOString(), notesPreserved: true });
+      items.push({ id: entry.name, originalId: meta.id, title: displayBook(meta).title || meta.id, author: meta.author || 'Unknown', trashedAt: new Date(when).toISOString(), notesPreserved: true });
     }
   }
 
@@ -1032,5 +1032,5 @@ export async function restoreWork(archiveDir, trashId) {
   }
 
   if (!renamed) await placeMarksIn(archiveDir, targetWorkId).catch(() => {});
-  return { ok: true, work: restoredMeta };
+  return { ok: true, work: displayBook(restoredMeta) };
 }

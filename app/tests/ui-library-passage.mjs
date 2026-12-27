@@ -147,10 +147,11 @@ await check('the shelf follows the catalogue’s chapter and footnote references
     const { firstLine, passage, shelfAccess } = await import('/ui/js/library-passage.js'), A = window.ALEXANDRIA;
     const may = await shelfAccess(), book = { id: 'w-wave', status: 'read' };
     const draft = { id: 'ms-wave', chapters: [{ id: 'ms-wave/01', rawText: 'First.' }, { id: 'ms-wave/03', rawText: 'Third.' }] };
-    A.loadText = async () => ({ workId: book.id, footnotes: [{ id: 't-wave:fn1', block: 't-wave:1' }, { id: 'custom', block: 't-wave:2' }, { id: 'loose' }] });
+    A.loadText = async () => ({ workId: book.id, footnotes: [{ id: 't-wave:fn1', block: 't-wave:1' }, { id: 'custom', block: 't-wave:2' }, { id: 'loose' }, { id: 'other', block: 't-wave:1' }] });
     const note = { textId: 't-wave', workId: book.id, targetType: 'footnote' };
     A.annotations.push({ ...note, id: 'a-blue', target: 'custom', quote: 'Blue.' },
-      { ...note, id: 'a-grey', target: 't-wave:fn1', quote: 'Grey.' }, { ...note, id: 'a-loose', target: 'loose', quote: 'Loose.' });
+      { ...note, id: 'a-grey', target: 't-wave:fn1', quote: 'Grey.' }, { ...note, id: 'a-loose', target: 'loose', quote: 'Loose.' },
+      { ...note, targetType: undefined, id: 'a-other', target: 'other', quote: 'Other.' });
     const mark = await passage(book, may);
     return [firstLine(draft, may), mark.text, mark.href];
   });

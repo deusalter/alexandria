@@ -78,7 +78,7 @@ try {
     }, bytes);
     await page.waitForFunction(() => {
       const el = document.querySelector('.lib-title');
-      return el && el.textContent.includes('Second Voyage');
+      return el && el.textContent.trim() === 'The Second Voyage';
     }, undefined, { timeout: 10000 });
   });
 

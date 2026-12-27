@@ -63,6 +63,15 @@ export function displayBook(work) {
   return shown;
 }
 
+// Single-chapter imports sometimes use the book's title for the chapter too.
+export function displayChapter(ch, work) {
+  if (!ch.title || (ch.title !== work?.title && ch.title !== work?.short)) return ch;
+  const shown = displayBook(work);
+  if (shown === work) return ch;
+  const title = ch.title === work.title ? shown.title : shown.short;
+  return { ...ch, title, label: ch.label === ch.title ? title : ch.label, short: ch.short === ch.title ? title : ch.short };
+}
+
 export function computeShortTitle(title) {
   const s = String(title || '').replace(/\s+/g, ' ').trim();
   if (!s) return 'Untitled';

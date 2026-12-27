@@ -100,10 +100,13 @@ export async function passage(w, may) {
       const mark = A.annotations[i], target = mark.target || mark.block;
       if (mark.workId !== w.id || mark.waits || !mark.quote?.trim() || !mark.textId ||
           !may(mark.id, 'all:notes') || !may(mark.textId) || !may(target)) continue;
-      if (mark.targetType === 'footnote' || (typeof target === 'string' && target.startsWith(mark.textId + ':fn'))) {
+      if (mark.targetType === 'footnote' || (typeof target === 'string' && (!mark.targetType || target.startsWith(mark.textId + ':fn')))) {
         const chapter = await A.loadText?.(mark.textId, { prefetch: false });
         const foot = chapter?.footnotes?.find(f => f.id === target);
-        if (chapter?.workId !== w.id || !foot?.block || !may(foot.block)) continue;
+        if (chapter?.workId !== w.id) continue;
+        if (foot) {
+          if (!foot.block || !may(foot.block)) continue;
+        } else if (mark.targetType === 'footnote' || !chapter.blocks?.some(b => b.id === target)) continue;
       }
       const quote = mark.quote.trim(), last = sentences(quote).at(-1);
       return { text: last ? quote.slice(...last) : quote, href: '#reader/' + mark.textId + '?at=' + encodeURIComponent(mark.id) };
