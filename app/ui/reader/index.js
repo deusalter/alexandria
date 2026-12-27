@@ -324,18 +324,51 @@ export function mount(host, route, ctx) {
       done() { specimen = undefined; setFace(); flow.setType(tuned(), anchor); tellPlace(); },
     };
   }
-  const line = makeTypeLine({
-    host: root,
-    face: faceOptions,
-    more: () => [...(aloud?.choice() || []), ...(pace ? [pace.choice()] : [])],
-    get: () => ({ ...(!type.ownChars && flow.geo?.fullBook && flow.geo.shownChars ? { ...type, chars: flow.geo.shownChars } : type), edge: edge() }),
-    set: (t, patch) => {
-      if (easier(faceId())) { if (patch?.edge) store.set('face.alignment.' + faceId(), patch.edge); t.edge = type.edge; }
-      type = t.ownChars ? t : { ...t, chars: type.chars };
-      store.set('type', type); flow.setType(tuned()); syncPages(); panel.resize(); look?.resize(); tellPlace();
-    },
-    onClose: (from) => { press(buttons.type, false); closeRestoreBars(); refocus(from); },
-  });
+  const toggleFull = () => { const next = !fullOn; setFull(next); ctx.announce?.(next ? 'Whole screen.' : 'Window.'); };
+  let unloading = false, fsExitTimer = 0, deskFullPrev = document.documentElement.classList.contains('desktop-fullscreen');
+  const onPageHide = () => { unloading = true; clearTimeout(fsExitTimer); };
+  addEventListener('beforeunload', onPageHide);
+  addEventListener('pagehide', onPageHide);
+  const onFsChange = () => {
+    if (dead || unloading || ctx.quote) return;
+    clearTimeout(fsExitTimer);
+    const isNow = nativeFull();
+    if (!isNow && fullWanted && document.fullscreenEnabled !== false) {
+      // Defer clearing remembered fullscreen briefly so a browser reload/tab close (which exits fullscreen before beforeunload) never wipes the preference.
+      fsExitTimer = setTimeout(() => {
+        if (dead || unloading || nativeFull() || document.visibilityState !== 'visible') return;
+        fullWanted = false; store.set('reader.full', false); syncFull();
+      }, 180);
+    } else if (isNow && !fullWanted) {
+      fullWanted = true; store.set('reader.full', true);
+    }
+    syncFull();
+  };
+  document.addEventListener('fullscreenchange', onFsChange);
+  const deskFsObs = !ctx.quote && typeof MutationObserver === 'function' ? new MutationObserver(() => {
+    const nowDesk = document.documentElement.classList.contains('desktop-fullscreen');
+    if (nowDesk === deskFullPrev) return;
+    deskFullPrev = nowDesk;
+    onFsChange();
+  }) : null;
+  deskFsObs?.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+  const armFullGesture = () => {
+    if (dead || ctx.quote || !fullWanted || window.alexandriaDesktop?.setFullScreen || document.fullscreenElement) return;
+    document.documentElement.requestFullscreen?.().catch(() => {});
+  };
+  if (fullWanted) setFull(true, { remember: false });
+
+  function faceOptions() {
+    const anchor = flow.place(), blocks = [...(flow.active?.blocks.values() || [])].map(x => x.el);
+    const start = Math.max(0, blocks.findIndex(el => el.dataset.block === anchor?.block));
+    let words = (blocks[start]?._text || '').slice(anchor?.at || 0);
+    for (let i = start + 1; i < blocks.length && words.length < 220; i++) words += ' ' + (blocks[i]._text || '');
+    return { store, book: book.work.id, voice: 'reading', words, size: flow.geo.read,
+      preview(id, cut) { specimen = id ?? ''; setFace(id, cut); flow.setType(tuned(), anchor); },
+      done() { specimen = undefined; setFace(); flow.setType(tuned(), anchor); tellPlace(); },
+    };
+  }
+  const line = makeTypeLine({ host: root, face: faceOptions, more: () => [...(aloud?.choice() || []), ...(pace ? [pace.choice()] : [])], get: () => ({ ...type, edge: edge() }), set: (t, patch) => { if (easier(faceId())) { if (patch.edge) store.set('face.alignment.' + faceId(), patch.edge); t.edge = type.edge; } type = t; store.set('type', t); flow.setType(tuned()); syncPages(); panel.resize(); look?.resize(); tellPlace(); }, onClose: (from) => { press(buttons.type, false); refocus(from); } });
   const near = foot.firstElementChild; let spoken = null, aloud = null;
   // Pictures of pages say nothing: a scan is read aloud from when its text has been read.
   function hear() {
@@ -460,6 +493,7 @@ export function mount(host, route, ctx) {
   function key(e) { if (plate.open && !e.ctrlKey && !e.metaKey && !e.altKey && !ctx.over?.(e)) { if (!plate.key(e)) return false; e.preventDefault(); return true; } let mine = false, from = null; keys(e, () => { mine = true; from = plate.close(true); e.preventDefault(); }); if (from && document.activeElement === document.body) refocus(from); /* what you asked for did not take the keyboard */ return mine; }
   function keys(e, done) {
     if (dead || e.defaultPrevented || e.target.closest?.('.faces') || macsPress(e)) return;
+    armFullGesture();
     const alt = altKey(e), k = alt || e.key, low = k.length === 1 ? k.toLowerCase() : k, typing = e.target.closest?.(EDITING);
     if (k === 'F11' && !ctx.quote && !e.ctrlKey && !e.metaKey && !e.altKey) { done(); toggleFull(); return; }
     if (!typing && e.shiftKey && low === 'f' && !e.ctrlKey && !e.metaKey && !e.altKey && !ctx.quote) { done(); toggleFull(); return; }
