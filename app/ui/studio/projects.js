@@ -229,17 +229,21 @@ export function mountProjects(host, route, ctx) {
           onclick: () => {
             if (quickBar) { quickBar = null; render(); return; }
             notice = '';
-            quickBar = makeQuickThoughtBar({
+            const bar = makeQuickThoughtBar({
               api: ctx.api, projects, defaultKey: (activeRest[0] || hero).key,
-              onClose: () => { quickBar = null; render(); },
+              onClose: () => { if (quickBar === bar) { quickBar = null; render(); } },
               onKept: (res, target) => {
                 if (res?.error) return;
-                quickBar = null;
-                notice = `Kept for ${target.title || UNTITLED}.`;
-                ctx.announce?.(notice);
-                load().catch(() => render());
+                if (quickBar === bar) {
+                  quickBar = null;
+                  notice = `Kept for ${target.title || UNTITLED}.`;
+                  ctx.announce?.(notice);
+                  render();
+                }
+                load().catch(() => { if (!dead) render(); });
               },
             });
+            quickBar = bar;
             render();
             quickBar.input.focus();
           },

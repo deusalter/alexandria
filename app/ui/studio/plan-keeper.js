@@ -1,14 +1,15 @@
-// Module-level keeper for chapter plan saves, retries, and conflicts.
-// Outlives leaving and returning to Studio Home.
+// Module-level keeper for chapter plan saves, debounce, retries, and conflicts.
+// Outlives leaving and returning to Studio Home; Home keeps no separate pending-save state.
 //
 // Invariants:
 // 1. At most ONE save is in flight per (msId, n) across all visits and departures.
-// 2. Typing or leaving only updates the chapter's latest draft; if a save is already
-//    in flight, nothing else is sent until it answers, then the newest draft goes out.
-// 3. A chapter's baseRev comes ONLY from (a) the answer to our own save, or (b) a read
-//    whose text is actually put on screen (never while the field holds other words).
-// 4. On 409, both versions are kept and nothing more is sent until the person chooses.
-// 5. On 500 or network failure, the newest draft and original baseRev stay and retry on return.
+// 2. Every keystroke goes into the keeper at once (debounce lives here), so closing always
+//    asks one place and waits for nothing typed that is not saved.
+// 3. For each chapter the keeper holds the shown plan + revision (from our own save answer or
+//    a read actually put on screen) and the typed draft; a field is dirty iff it is in draft.
+// 4. On 409, both versions stay and nothing further is sent until Keep mine or Use other version.
+// 5. On 500/network failure, the newest draft and original baseRev stay, settle() tries at most
+//    once and returns false, and backoff grows from 2 s to 30 s unless triggered earlier.
 
 function clonePlan(p, n, emptyRev = '') {
   if (!p) {
@@ -45,7 +46,7 @@ function clonePatch(patch) {
 
 const keyOf = (msId, n) => `${msId}:${Number(n)}`;
 
-export function createPlanKeeper() {
+export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout } = {}) {
   const entries = new Map();
   const emptyRevs = new Map();
   const listeners = new Set();
@@ -53,6 +54,13 @@ export function createPlanKeeper() {
   function emit(ev) {
     for (const fn of [...listeners]) {
       try { fn(ev); } catch {}
+    }
+  }
+
+  function clearTimer(e, prop) {
+    if (e[prop] != null) {
+      cancel(e[prop]);
+      e[prop] = null;
     }
   }
 
@@ -67,9 +75,14 @@ export function createPlanKeeper() {
         basePlan: null,
         draft: null,
         draftGen: 0,
+        revEpoch: 0,
         inFlight: null,
         conflict: null,
         resolving: false,
+        debounceTimer: null,
+        retryTimer: null,
+        failCount: 0,
+        lastSend: null,
       };
       entries.set(k, e);
     }
@@ -108,6 +121,11 @@ export function createPlanKeeper() {
     };
   }
 
+  function isFieldDirty(msId, n, field) {
+    const e = entries.get(keyOf(msId, n));
+    return Boolean(e?.draft && Object.prototype.hasOwnProperty.call(e.draft, field));
+  }
+
   function isDirty(msId, n) {
     const e = entries.get(keyOf(msId, n));
     return Boolean(e && (e.inFlight || e.draft || e.conflict));
@@ -121,7 +139,23 @@ export function createPlanKeeper() {
     return false;
   }
 
+  function scheduleBackoff(e, send) {
+    clearTimer(e, 'retryTimer');
+    const fn = send || e.lastSend;
+    if (!fn || !e.draft || e.conflict || !e.baseRev) return;
+    const wait = Math.min(30000, 2000 * (2 ** Math.max(0, e.failCount - 1)));
+    e.retryTimer = schedule(() => {
+      e.retryTimer = null;
+      if (e.draft && !e.inFlight && !e.conflict && e.baseRev) {
+        startPump(e, fn, e.baseRev, false);
+      }
+    }, wait);
+  }
+
   function startPump(e, send, expectedRev, fromConflict) {
+    if (send) e.lastSend = send;
+    clearTimer(e, 'debounceTimer');
+    clearTimer(e, 'retryTimer');
     if (e.inFlight) return e.inFlight;
     const run = (async () => {
       let curExpectedRev = expectedRev;
@@ -129,6 +163,7 @@ export function createPlanKeeper() {
       let lastSaved = null;
       try {
         while (e.draft && Object.keys(e.draft).length) {
+          clearTimer(e, 'debounceTimer');
           const sentGen = e.draftGen;
           const payload = { ...clonePatch(e.draft), expectedRev: curExpectedRev };
           try {
@@ -137,8 +172,10 @@ export function createPlanKeeper() {
             const savedRev = savedPlan.rev || emptyRevOf(e.msId) || '';
             e.basePlan = savedPlan;
             e.baseRev = savedRev;
+            e.revEpoch++;
             e.conflict = null;
             e.resolving = false;
+            e.failCount = 0;
             lastSaved = savedPlan;
             if (e.draftGen === sentGen) {
               e.draft = null;
@@ -152,11 +189,14 @@ export function createPlanKeeper() {
           } catch (err) {
             e.resolving = false;
             if (err?.status === 409 && err?.data?.plan) {
+              e.failCount = 0;
               const sp = clonePlan(err.data.plan, e.n, emptyRevOf(e.msId));
               e.conflict = { serverPlan: sp, serverRev: sp.rev || emptyRevOf(e.msId) || '' };
               emit({ msId: e.msId, n: e.n, kind: 'conflict', serverPlan: sp, error: err });
             } else {
+              e.failCount++;
               emit({ msId: e.msId, n: e.n, kind: 'error', error: err });
+              if (!e.conflict) scheduleBackoff(e, send);
             }
             return null;
           }
@@ -172,18 +212,29 @@ export function createPlanKeeper() {
     return run;
   }
 
+  function snapshotEpochs(msId) {
+    const out = new Map();
+    for (const e of entries.values()) {
+      if (e.msId === msId) out.set(e.n, e.revEpoch);
+    }
+    return out;
+  }
+
   /**
    * Observe a chapter plan read from GET /plans.
    * Only adopts baseRev/basePlan when no save is in flight, no local draft or conflict exists,
-   * and the field is not actively focused with other words.
-   * Returns { adopted, promotedConflict, retried }.
+   * the read did not start before a newer save settled (readEpoch), and the field is not focused.
    */
-  function observeRead(msId, n, serverPlan, { emptyRev = null, fieldFocused = false, verified = true, send = null } = {}) {
+  function observeRead(msId, n, serverPlan, { emptyRev = null, fieldFocused = false, verified = true, send = null, readEpoch = undefined } = {}) {
     if (!verified) {
       return { adopted: false, promotedConflict: false, retried: false };
     }
     if (emptyRev) setEmptyRev(msId, emptyRev);
     const e = entryOf(msId, n);
+    if (send) e.lastSend = send;
+    if (readEpoch !== undefined && e.revEpoch !== readEpoch) {
+      return { adopted: false, promotedConflict: false, retried: false };
+    }
     const normalized = clonePlan(serverPlan || null, n, emptyRev || emptyRevOf(msId));
     const serverRev = normalized.rev || emptyRev || emptyRevOf(msId) || '';
 
@@ -192,14 +243,11 @@ export function createPlanKeeper() {
     }
     if (e.draft) {
       if (!e.baseRev) {
-        if (verified) {
-          e.conflict = { serverPlan: normalized, serverRev };
-          emit({ msId: e.msId, n: e.n, kind: 'conflict', serverPlan: normalized });
-          return { adopted: false, promotedConflict: true, retried: false };
-        }
-        return { adopted: false, promotedConflict: false, retried: false };
+        e.conflict = { serverPlan: normalized, serverRev };
+        emit({ msId: e.msId, n: e.n, kind: 'conflict', serverPlan: normalized });
+        return { adopted: false, promotedConflict: true, retried: false };
       }
-      if (send) {
+      if (send && !e.debounceTimer) {
         startPump(e, send, e.baseRev, false);
         return { adopted: false, promotedConflict: false, retried: true };
       }
@@ -213,27 +261,40 @@ export function createPlanKeeper() {
     return { adopted: true, promotedConflict: false, retried: false };
   }
 
-  /** Adopt the result of our own direct server mutation (e.g. move-scene) when no draft/save is active. */
+  /** Adopt the result of our own direct server mutation (e.g. move-scene, addNewChapter). */
   function adoptServer(msId, n, serverPlan) {
     const e = entryOf(msId, n);
     if (e.inFlight || e.draft || e.conflict) return false;
     const normalized = clonePlan(serverPlan || null, n, emptyRevOf(msId));
     e.basePlan = normalized;
     e.baseRev = normalized.rev || emptyRevOf(msId) || '';
+    e.revEpoch++;
     return true;
   }
 
-  /** Record a user edit. Never starts a second concurrent save for the same chapter. */
-  function edit(msId, n, patchOrFn, send) {
+  function applyDraft(e, patchOrFn) {
+    const wanted = typeof patchOrFn === 'function' ? patchOrFn(planOf(e.msId, e.n)) : patchOrFn;
+    if (!wanted || typeof wanted !== 'object' || !Object.keys(wanted).length) return false;
+    e.draft = { ...(e.draft || {}), ...clonePatch(wanted) };
+    e.draftGen++;
+    if (!e.inFlight && !e.conflict && e.basePlan) {
+      const sameAsBase = Object.entries(e.draft).every(([k, v]) => JSON.stringify(v) === JSON.stringify(e.basePlan[k]));
+      if (sameAsBase) e.draft = null;
+    }
+    return true;
+  }
+
+  /** Record a keystroke immediately with optional debounce delay; Home holds no separate timer. */
+  function type(msId, n, patchOrFn, send, { delayMs = 650 } = {}) {
     const e = entryOf(msId, n);
-    const wanted = typeof patchOrFn === 'function' ? patchOrFn(planOf(msId, n)) : patchOrFn;
-    if (wanted && typeof wanted === 'object' && Object.keys(wanted).length) {
-      e.draft = { ...(e.draft || {}), ...clonePatch(wanted) };
-      e.draftGen++;
-    } else if (!e.draft) {
+    if (send) e.lastSend = send;
+    clearTimer(e, 'debounceTimer');
+    clearTimer(e, 'retryTimer');
+    applyDraft(e, patchOrFn);
+    if (!e.draft) {
+      emit({ msId: e.msId, n: e.n, kind: 'state' });
       return Promise.resolve(e.basePlan ? clonePlan(e.basePlan, n, emptyRevOf(msId)) : null);
     }
-
     if (e.conflict) {
       emit({ msId: e.msId, n: e.n, kind: 'state' });
       return Promise.resolve(null);
@@ -246,52 +307,104 @@ export function createPlanKeeper() {
       emit({ msId: e.msId, n: e.n, kind: 'unverified' });
       return Promise.resolve(null);
     }
-    if (!send) return Promise.resolve(null);
-    return startPump(e, send, e.baseRev, false);
+    if (delayMs > 0) {
+      const fn = send || e.lastSend;
+      e.debounceTimer = schedule(() => {
+        e.debounceTimer = null;
+        if (e.draft && !e.inFlight && !e.conflict && e.baseRev && fn) {
+          startPump(e, fn, e.baseRev, false);
+        }
+      }, delayMs);
+      emit({ msId: e.msId, n: e.n, kind: 'state' });
+      return Promise.resolve(null);
+    }
+    const fn = send || e.lastSend;
+    if (!fn) return Promise.resolve(null);
+    return startPump(e, fn, e.baseRev, false);
+  }
+
+  /** Record an immediate edit (e.g. stage toggle, scene add/remove, blur commit). */
+  function edit(msId, n, patchOrFn, send) {
+    return type(msId, n, patchOrFn, send, { delayMs: 0 });
+  }
+
+  /** Flush any debounced typing for one chapter (or all chapters of a manuscript) immediately. */
+  function flush(msId, n = null, send = null) {
+    const started = [];
+    for (const e of entries.values()) {
+      if (e.msId !== msId) continue;
+      if (n !== null && e.n !== Number(n)) continue;
+      if (send) e.lastSend = send;
+      const hadDebounce = e.debounceTimer != null;
+      clearTimer(e, 'debounceTimer');
+      if (hadDebounce && e.draft && !e.inFlight && !e.conflict && e.baseRev && e.lastSend) {
+        started.push(startPump(e, e.lastSend, e.baseRev, false));
+      } else if (e.inFlight) {
+        started.push(e.inFlight);
+      }
+    }
+    return started.length ? Promise.all(started.map((p) => p.catch(() => null))) : Promise.resolve();
   }
 
   /** Resolve a conflict by keeping the newest local draft against the shown server revision. */
   function keepMine(msId, n, send, { livePlanText } = {}) {
     const e = entryOf(msId, n);
+    if (send) e.lastSend = send;
+    clearTimer(e, 'debounceTimer');
+    clearTimer(e, 'retryTimer');
     if (!e.conflict || e.inFlight || e.resolving) return Promise.resolve(null);
     if (livePlanText !== undefined && e.draft && e.draft.plan !== undefined && livePlanText !== e.draft.plan) {
       e.draft = { ...e.draft, plan: livePlanText };
       e.draftGen++;
     }
     const useRev = e.conflict.serverRev || emptyRevOf(msId) || '';
-    if (!useRev || !send) {
+    const fn = send || e.lastSend;
+    if (!useRev || !fn) {
       emit({ msId: e.msId, n: e.n, kind: 'unverified' });
       return Promise.resolve(null);
     }
     e.resolving = true;
     emit({ msId: e.msId, n: e.n, kind: 'state' });
-    return startPump(e, send, useRev, true);
+    return startPump(e, fn, useRev, true);
   }
 
   /** Resolve a conflict by discarding the local draft and adopting the shown server plan. */
   function useOther(msId, n) {
     const e = entryOf(msId, n);
     if (!e.conflict || e.inFlight || e.resolving) return null;
+    clearTimer(e, 'debounceTimer');
+    clearTimer(e, 'retryTimer');
     const adopted = clonePlan(e.conflict.serverPlan, n, emptyRevOf(msId));
     e.basePlan = adopted;
     e.baseRev = e.conflict.serverRev || adopted.rev || emptyRevOf(msId) || '';
+    e.revEpoch++;
     e.draft = null;
     e.conflict = null;
     e.resolving = false;
+    e.failCount = 0;
     emit({ msId: e.msId, n: e.n, kind: 'resolved', plan: adopted });
     return adopted;
   }
 
-  /** Wait for all in-flight saves (optionally for one manuscript) and report whether everything is clean. */
+  /**
+   * Wait until nothing typed is left unsaved (flushing debounced typing and retrying each idle
+   * failed chapter at most once). Returns true iff every chapter is clean, false otherwise.
+   */
   async function settle(msId = null, send = null) {
+    const tried = new Set();
     while (true) {
       const pending = [];
       for (const e of entries.values()) {
         if (msId !== null && e.msId !== msId) continue;
+        if (send) e.lastSend = send;
+        const hadDebounce = e.debounceTimer != null;
+        clearTimer(e, 'debounceTimer');
+        clearTimer(e, 'retryTimer');
         if (e.inFlight) {
           pending.push(e.inFlight);
-        } else if (send && e.draft && !e.conflict && e.baseRev) {
-          pending.push(startPump(e, send, e.baseRev, false));
+        } else if (e.draft && !e.conflict && e.baseRev && e.lastSend && (hadDebounce || (send && !tried.has(e)))) {
+          tried.add(e);
+          pending.push(startPump(e, e.lastSend, e.baseRev, false));
         }
       }
       if (!pending.length) break;
@@ -306,6 +419,10 @@ export function createPlanKeeper() {
   }
 
   function clearForTest() {
+    for (const e of entries.values()) {
+      clearTimer(e, 'debounceTimer');
+      clearTimer(e, 'retryTimer');
+    }
     entries.clear();
     emptyRevs.clear();
     listeners.clear();
@@ -317,11 +434,15 @@ export function createPlanKeeper() {
     baseOf,
     planOf,
     conflictOf,
+    isFieldDirty,
     isDirty,
     hasUnsaved,
     observeRead,
+    snapshotEpochs,
     adoptServer,
+    type,
     edit,
+    flush,
     keepMine,
     useOther,
     settle,

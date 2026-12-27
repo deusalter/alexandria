@@ -2,6 +2,7 @@
 // Uses POST /api/notes/file with { folder, title, content, project } when the project has a note folder
 // (automatically meshing with folder auto-filing), falling back to a chapter plan question only when confirmed folderless.
 import { h } from '../js/dom.js';
+import { planKeeper } from './plan-keeper.js';
 import { nn, UNTITLED } from './text.js';
 
 function shortTitle(text) {
@@ -30,17 +31,35 @@ export async function keepThoughtForProject(api, target, text) {
     return { kind: 'note', path: res?.note?.path || null, title: target.title || UNTITLED };
   }
   if (!target.id) throw new Error('This project has no work or note folder yet.');
-  const chN = Number(target.leadWork?.stoppedN || 1);
-  const cur = await api('GET', `/api/manuscripts/${encodeURIComponent(target.id)}/plans`);
+  const encId = encodeURIComponent(target.id);
+  const [draftRes, cur] = await Promise.all([
+    api('GET', `/api/manuscripts/${encId}/draft`),
+    api('GET', `/api/manuscripts/${encId}/plans`),
+  ]);
+  const chs = draftRes?.manuscript?.chapters || [];
+  if (!chs.length) throw new Error('This project has no chapter or note folder yet.');
+  const preferredN = Number(target.leadWork?.stoppedN || 0);
+  const liveCh = chs.find((c) => Number(c.n) === preferredN) || chs[0];
+  const chN = Number(liveCh.n);
   const prev = cur?.plans?.[nn(chN)] || null;
   const expectedRev = prev?.rev || cur?.emptyRev;
   if (!expectedRev) throw new Error('Could not verify the current chapter plan.');
-  const qs = [...(prev?.questions || []), trimmed];
-  await api('PUT', `/api/manuscripts/${encodeURIComponent(target.id)}/plans/${chN}`, {
-    questions: qs,
-    expectedRev,
-  });
-  return { kind: 'plan', path: null, title: target.title || UNTITLED };
+
+  planKeeper.observeRead(target.id, chN, prev, { emptyRev: cur?.emptyRev || null, verified: true });
+  if (planKeeper.conflictOf(target.id, chN)) {
+    throw new Error('This chapter plan has an unresolved conflict. Open it to resolve first.');
+  }
+  const sendPlan = (id, numN, payload) => api('PUT', `/api/manuscripts/${encodeURIComponent(id)}/plans/${numN}`, payload);
+  const saved = await planKeeper.edit(
+    target.id,
+    chN,
+    (plan) => ({ questions: [...(plan.questions || []), trimmed] }),
+    sendPlan
+  );
+  if (!saved) {
+    throw new Error(planKeeper.conflictOf(target.id, chN) ? 'This chapter plan changed elsewhere.' : 'Could not keep thought.');
+  }
+  return { kind: 'plan', path: null, chN, plan: saved, title: target.title || UNTITLED };
 }
 
 export function makeQuickThoughtBar({ api, projects, defaultKey = '', onKept, onClose }) {

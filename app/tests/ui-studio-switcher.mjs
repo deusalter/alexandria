@@ -250,6 +250,52 @@ await check('project-name switcher, Alt+P from Home and writing page, quick cros
   await p.waitForSelector('.sh-plan-conflict');
   const soloPreserved = (await a.api('GET', `/api/manuscripts/${soloId}/plans`)).plans['01'];
   ok((soloPreserved?.questions || []).includes('Existing Q1'), 'unverified local edit surfaces conflict on return instead of erasing existing questions');
+  await p.click('.sh-plan-conflict-btn:has-text("Use other version")');
+  await p.waitForFunction(() => !document.querySelector('.sh-plan-conflict'));
+
+  // 9. Folderless quick thought for the open work coordinates with planKeeper (no conflict when adding another Open question right after)
+  await p.click('.sh-works-toggle');
+  await p.click('.sh-works-item:has-text("Note a thought")');
+  await p.waitForSelector('.sp-quick-select');
+  await p.selectOption('.sp-quick-select', { label: 'Folderless Solo' });
+  await p.fill('.sp-quick-input', 'Thought A via quick bar');
+  await p.click('.sp-quick-save');
+  await p.waitForFunction(() => !document.querySelector('.sp-quick-form'));
+  await p.fill('.sh-add-inline[aria-label="An open question"]', 'Thought B via open list');
+  const putBDone = p.waitForResponse((res) => res.request().method() === 'PUT' && res.url().includes(`/api/manuscripts/${soloId}/plans/1`) && res.ok());
+  await p.press('.sh-add-inline[aria-label="An open question"]', 'Enter');
+  await putBDone;
+  const bothQs = (await a.api('GET', `/api/manuscripts/${soloId}/plans`)).plans['01']?.questions || [];
+  ok(bothQs.includes('Thought A via quick bar') && bothQs.includes('Thought B via open list'), `both folderless quick thought and Open question saved: ${JSON.stringify(bothQs)}`);
+  equal(await p.locator('.sh-plan-conflict').count(), 0, 'folderless quick thought + immediate Open question never causes self-conflict');
+
+  // 10. Closing and reopening Note a thought while a first quick-thought POST is still in flight does not dismiss the second form
+  let relQuick = null, startQuick = null;
+  const waitQuick = new Promise((r) => { startQuick = r; });
+  let holdQuick = true;
+  await p.route('**/api/notes/file', async (r) => {
+    if (r.request().method() === 'POST' && holdQuick) {
+      holdQuick = false;
+      startQuick?.();
+      await new Promise((res) => { relQuick = res; });
+    }
+    return r.continue();
+  });
+  await p.click('.sh-works-toggle');
+  await p.click('.sh-works-item:has-text("Note a thought")');
+  await p.selectOption('.sp-quick-select', { label: 'Sea Essay' });
+  await p.fill('.sp-quick-input', 'First delayed thought');
+  await p.click('.sp-quick-save');
+  await waitQuick;
+  await p.click('.sp-quick-cancel');
+  await p.click('.sh-works-toggle');
+  await p.click('.sh-works-item:has-text("Note a thought")');
+  await p.fill('.sp-quick-input', 'Second thought in new form');
+  const firstPostDone = p.waitForResponse((res) => res.request().method() === 'POST' && res.url().includes('/api/notes/file') && res.ok());
+  relQuick?.(); relQuick = null;
+  await firstPostDone;
+  equal(await p.locator('.sp-quick-input').inputValue(), 'Second thought in new form', 'first completed quick thought never dismisses or clears a newly opened form');
+  await p.unroute('**/api/notes/file');
   await p.close();
 });
 
