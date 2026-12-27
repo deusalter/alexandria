@@ -16,7 +16,16 @@ const offered = (c) => c.proposed && c.state === 'waiting', cutTo = (s, n) => (s
 export const FURTHER = { out: 'Taken out', more: 'More than you asked', chapter: 'Beyond this chapter', words: 'Beyond these words', page: 'Beyond this page' };
 /** What it saw and was not asked about, as far as you have not said that it is meant. */
 const still = (r) => (r.found || []).filter((f) => f.state === 'open');
-export const counted = (r) => [[live(r.changes).filter((c) => !offered(c)).length, 'change'], [r.changes.filter(offered).length, 'proposal'], [live(r.pages).length, 'page'], [still(r).length, 'finding']].filter(([n]) => n).map(([n, one]) => many(n, one)).join(', ');
+const disputed = e => e.disputed && e.state === 'waiting';
+const settled = r => [[live(r.changes).filter(c => !offered(c) && !disputed(c)).length, 'change'],
+  [r.changes.filter(c => offered(c) && !disputed(c)).length, 'proposal'],
+  [live(r.pages).filter(p => !disputed(p)).length, 'page'], [still(r).length, 'finding']]
+  .filter(([n]) => n).map(([n, one]) => many(n, one)).join(', ');
+const toDecide = r => {
+  const n = entries(r).filter(disputed).length;
+  return n ? n + ' to decide' : '';
+};
+export const counted = r => [settled(r), toDecide(r)].filter(Boolean).join(' · ');
 /** Who did it, and whose a change or a page is when several did. */
 export const handOf = (r, e) => e?.by || r.agent, whoDid = (r, agentName) => (r.agents || [r.agent]).map(agentName).join(', ');
 /** Words you pointed at, as the name of what is done about them. */
@@ -35,7 +44,26 @@ export const eyeOf = (r) => (r.state === 'running' && r.eyes ? { has: [...new Ma
 /** For the thread, when the whole of it was read against itself: which places hang together, and how much is read. */
 export const drawnOf = (r) => (!r.against ? {} : { found: still(r).filter((f) => f.first.f != null || f.second?.f != null).map((f) => { const l = [f.first.f, f.second?.f].filter((x) => x != null); return { id: f.id, by: f.by, disputed: f.disputed, first: l[0], second: f.second && l.length > 1 ? l[1] : null }; }), ink: r.agent, done: r.state === 'running' && r.reading && !r.found && r.reading.done < r.reading.of ? r.reading.done / Math.max(1, r.reading.of) : null });
 /** One of several at the same place: what you asked for, who does it, and what came of it. open() shows all of it. */
-export const inShort = (r, agentName, open, act) => [h('button', { type: 'button', class: 'thr-asked', onclick: open }, r.ask), h('div', { class: 'thr-acts' }, doing(r, agentName), r.state === 'running' ? h('button', { type: 'button', class: 'thr-act', onclick: () => act(r, 'stop') }, 'Stop') : h('button', { type: 'button', class: 'thr-act', onclick: open }, r.state === 'done' ? counted(r) || 'Answered' : r.state === 'back' ? 'Taken back' : 'Stopped'))];
+export function inShort(r, agentName, open, act) {
+  const button = (label, onclick, cls = 'thr-act') => h('button', { type: 'button', class: cls, onclick }, label);
+  function result() {
+    if (r.state === 'running') return button('Stop', () => act(r, 'stop'));
+    if (r.state !== 'done') return button(r.state === 'back' ? 'Taken back' : 'Stopped', open);
+    const summary = settled(r), pending = toDecide(r);
+    if (!pending) return button(summary || 'Answered', open);
+    return h('span', { class: 'thr-count' }, summary ? [button(summary, open), ' · '] : '',
+      button(pending, event => {
+        const section = event.currentTarget.closest('.thr');
+        open();
+        requestAnimationFrame(() => {
+          const first = section.querySelector('.thr-dispute');
+          first?.querySelector('button')?.focus({ preventScroll: true });
+          first?.scrollIntoView({ block: 'nearest' });
+        });
+      }, 'thr-act thr-decide'));
+  }
+  return [button(r.ask, open, 'thr-asked'), h('div', { class: 'thr-acts' }, doing(r, agentName), result())];
+}
 
 const read = (t) => t.replace(/^#+ /gm, '').replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1'), few = (s, first, last) => (s.length < 110 ? s : `${first ? '' : s.slice(0, 50).replace(/\S*$/, '')}… ${last ? '' : s.slice(-50).replace(/^\S*/, '')}`);
 /** A change as one reads it, in its sentence: the words that went struck through, the new ones beside them, of the rest only what is near. What is new never begins with the comma or the full stop before it, and a blank that went is not drawn. */
@@ -116,7 +144,7 @@ export function makeBack(room) {
           r.reads.notes.map(path => h('div', null, base(path))))];
     }
     if (r.against) { const l = findings(r); return [...(l.length ? l : [h('p', { class: 'thr-notice' }, r.brought ? 'Nothing is left.' : 'Nothing was found.')]), ...[r.problem, r.unasked].filter(Boolean).map((t) => h('p', { class: 'thr-notice' }, t))]; }
-    const open = !c && entries(r).filter((e) => e.disputed && e.state === 'waiting'), pages = live(r.pages).filter((p) => p.path !== room.here && !open?.includes?.(p)), notes = live(r.changes).filter((x) => !open?.includes?.(x) && x.path && !x.beyond && (x.path !== room.here || x.state === 'waiting')), lost = r.changes.filter(lostOne).concat(r.dropped || []), homeless = r.pages.filter((p) => p.state === 'lost'), waits = [...pages, ...notes, ...r.changes.filter((x) => x.n && !x.beyond && !x.disputed && !x.suggestion && !x.problem)].filter((x) => x.state === 'waiting');       // cut off while it was put in
+    const open = !c && entries(r).filter(disputed), pages = live(r.pages).filter((p) => p.path !== room.here && !open?.includes?.(p)), notes = live(r.changes).filter((x) => !open?.includes?.(x) && x.path && !x.beyond && (x.path !== room.here || x.state === 'waiting')), lost = r.changes.filter(lostOne).concat(r.dropped || []), homeless = r.pages.filter((p) => p.state === 'lost'), waits = [...pages, ...notes, ...r.changes.filter((x) => x.n && !x.beyond && !x.disputed && !x.suggestion && !x.problem)].filter((x) => x.state === 'waiting');       // cut off while it was put in
     if (!c && pages.length + notes.length) {
       const all = [...pages.map((p) => page(r, p)), ...[...Map.groupBy(notes, (x) => x.path)].map(([path, l]) => note(r, path, l))], rest = all.length > MOST + 1 ? all.slice(MOST) : [], more = rest.length && word(`${rest.length} more`, () => more.replaceWith(...rest)); out.push(h('div', { class: 'thr-sheets', 'data-many': Math.min(4, all.length + (all.length > 1 && Math.min(2, beyond(r).length))) }, rest.length ? [...all.slice(0, MOST), more] : all));
     }

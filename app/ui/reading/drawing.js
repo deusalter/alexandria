@@ -2,7 +2,7 @@ import { shape, wander } from '../js/dom.js';
 import { shift } from './days.js';
 
 export const months = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
-export function draw(svg, { days, today, colour, orbit, night, select, preview, describe, time, active, leaf }) {
+export function draw(svg, { days, today, colour, orbit, night, select, preview, describe, time, active, leaf, ribbon }) {
   const single = days.length === 1, first = days[0].date, last = days.at(-1).date;
   const short = last <= shift(first, 6), year = +first.slice(0, 4);
   const until = last > today ? last : today;
@@ -13,12 +13,14 @@ export function draw(svg, { days, today, colour, orbit, night, select, preview, 
   function add(type, attrs, parent = svg) { const el = shape(type, attrs); parent.append(el); return el; }
   function label(x, y, s, size = 23) { add('text', { x, y, 'text-anchor': 'middle', 'font-size': size }).textContent = s; }
   const line = (d, stroke = 'var(--ground-soft)', w = 1.5, parent, opacity = 1) => add('path', { d, fill: 'none', stroke, 'stroke-width': w, opacity, 'stroke-linecap': 'round' }, parent);
+  function flower(parent) {
+    for (let j = 0; j < 5; j++) add('path', { d: 'M0 0Q-5 -9 0 -10Q5 -9 0 0', fill: 'var(--accent)', transform: 'rotate(' + j * 72 + ')' }, parent);
+  }
   function mark(x, y, angle, length, day, n) {
     const ink = colour(day.main);
-    const g = add('g', { transform: `translate(${x} ${y}) rotate(${angle})`, role: 'button', tabindex: day === active ? 0 : -1,
-      'aria-label': describe(day), 'aria-pressed': String(day === active), 'data-date': day.date, class: 'yr-mark' });
-    g.addEventListener('pointerenter', () => preview(day));
-    g.addEventListener('pointerleave', () => preview(null));
+    const g = add('g', { transform: `translate(${x} ${y}) rotate(${angle})`,
+      ...(!ribbon && { role: 'button', tabindex: day === active ? 0 : -1, 'aria-label': describe(day),
+        'aria-pressed': String(day === active), 'data-date': day.date, class: 'yr-mark' }) });
     add('rect', { x: 0, y: -10, width: length, height: 20, fill: 'transparent' }, g);
     const body = add('g', { 'data-book': day.main }, g);
     if (orbit) {
@@ -39,13 +41,16 @@ export function draw(svg, { days, today, colour, orbit, night, select, preview, 
       add('path', { d: `M0 0 Q${l * .43} ${-l * .28} ${l} 0 Q${l * .56} ${l * .3} 0 0`, fill: ink, stroke: 'currentColor' }, body);
       line('M0 0L' + l + ' 0', 'currentColor', 1, body);
     }
+    if (ribbon) return;
+    g.addEventListener('pointerenter', () => preview(day));
+    g.addEventListener('pointerleave', () => preview(null));
     let at = 0;
     for (const id of day.books.keys()) if (id !== day.main) {
       add('circle', { cx: at, r: short ? 6 : 2.5, fill: colour(id), 'data-book': id }, g);
       at += short ? 14 : 6;
     }
     const tip = add('g', { class: 'yr-tip', transform: 'translate(' + (length + 9) + ' 0)' }, g);
-    for (let j = 0; j < 5; j++) add('path', { d: 'M0 0Q-5 -9 0 -10Q5 -9 0 0', fill: 'var(--accent)', transform: 'rotate(' + j * 72 + ')' }, tip);
+    flower(tip);
     g.addEventListener('click', () => select(day));
     g.addEventListener('keydown', e => {
       const a = days.indexOf(day), k = e.key;
@@ -57,6 +62,17 @@ export function draw(svg, { days, today, colour, orbit, night, select, preview, 
       e.preventDefault(); e.stopPropagation();
       select(days[Math.max(0, Math.min(days.length - 1, to))], true);
     });
+  }
+  if (ribbon) {
+    svg.setAttribute('viewBox', '-5 -12 142 255');
+    const ink = colour(active.main);
+    const thread = ribbon === 'high' ? 'M0 0 C84 -14 73 35 83 80 Q86 101 83 113' : 'M0 0 C40 -26 53 -24 83 -106';
+    line(thread, 'var(--ground-ink)', 3.5);
+    line(thread, ink, 2.4);
+    const y = ribbon === 'high' ? 113 : -106;
+    mark(83, y, orbit ? 85 : 68, 95, active, 0);
+    flower(add('g', { transform: 'translate(83 ' + y + ')' }));
+    return;
   }
   if (orbit) {
     const pos = (t, r) => [Math.sin(t * 2 * Math.PI) * r, -Math.cos(t * 2 * Math.PI) * r];
