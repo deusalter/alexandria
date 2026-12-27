@@ -20,7 +20,8 @@ export default async ({ page, shot }) => {
     await page.waitForSelector('#hits[aria-busy=false] .fi-hit');
   };
   await type('wh');
-  if ((await page.locator('.fi-hit').first().innerText()).includes('Leaves of Grass')) await page.waitForFunction(() => [...document.querySelectorAll('.fi-verse')].some(el => el.textContent.startsWith('the Form complete') && parseFloat(getComputedStyle(el).marginInlineStart) > 0));
+  await page.waitForSelector('.fi-see .fi-text');
+  if (await page.locator('.fi-verse').evaluateAll(lines => lines.some(line => parseFloat(getComputedStyle(line).textIndent) >= 0))) throw Error('A verse continuation is not indented');
   await shot('wh');
   await type('whale');
 };
