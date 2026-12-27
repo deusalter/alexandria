@@ -97,7 +97,7 @@ const checks = [
     }
   }),
   () => check('a note, a footnote and the next place found are made where you see them: the text comes back first', async () => {
-    const [a, p] = await open(), gone = () => p.waitForFunction(() => document.querySelector('.people-page').hidden); await people(p); await has(p, 'Will'); await p.click('.read-foot button:has-text("Note")'); await gone(); await p.keyboard.type('mine'); await p.keyboard.press('Enter'); await within(() => a.files()['01'].includes('<!-- mine -->'), 'in the text');
+    const [a, p] = await open(), gone = () => p.waitForFunction(() => document.querySelector('.people-page').hidden); await people(p); await has(p, 'Will'); await p.click('.read-foot button:has-text("Insert")'); await p.click('[role="menuitem"]:has-text("Margin note")'); await gone(); await p.keyboard.type('mine'); await p.keyboard.press('Enter'); await within(() => a.files()['01'].includes('<!-- mine -->'), 'in the text');
     await people(p); await p.keyboard.press('Control+Alt+f'); await gone(); await p.keyboard.type('Below.'); await p.keyboard.press('Enter'); await within(() => a.files()['01'].includes(']: Below.'), 'the footnote'); await people(p); await p.keyboard.press('Alt+PageDown'); await gone();
   }),
   () => check('a long name that is open is read whole, inside the page, also with a book beside', async () => {

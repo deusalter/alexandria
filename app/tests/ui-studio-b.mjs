@@ -96,7 +96,7 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
     await p.keyboard.press('Alt+c'); await at(panel('Contents')); await p.keyboard.press('ArrowDown'); await p.locator(panel('Contents') + ' button', { hasText: 'Join' }).focus(); await p.keyboard.press('Enter'); await chapters(2); await at(panel('Contents')); await p.click(panel('Contents') + ' .pp-foot', { position: { x: 2, y: 2 } }); await p.keyboard.press('Tab'); await at(panel('Contents')); await p.click(panel('Contents') + ' .pp-foot', { position: { x: 2, y: 2 } }); await p.keyboard.press('Escape'); await p.waitForSelector(panel('Contents'), { state: 'hidden' });
   }),
   () => check('a note to self and a footnote stand beside the line, and are written in the text', async () => {
-    const a = await t.archive(), p = await open(a, `/${t.MS}/01`); await here(p); await put(p, 'before light'); await p.click('.read-foot button:has-text("Note")'); await p.keyboard.type('what time was it?'); await p.keyboard.press('Enter'); await put(p, 'Nobody spoke'); await p.keyboard.press('Control+Alt+f'); await p.keyboard.type('They were tired.'); await p.keyboard.press('Enter');
+    const a = await t.archive(), p = await open(a, `/${t.MS}/01`); await here(p); await put(p, 'before light'); await p.click('.read-foot button:has-text("Insert")'); await p.click('[role="menuitem"]:has-text("Margin note")'); await p.keyboard.type('what time was it?'); await p.keyboard.press('Enter'); await put(p, 'Nobody spoke'); await p.keyboard.press('Control+Alt+f'); await p.keyboard.type('They were tired.'); await p.keyboard.press('Enter');
     await within(() => a.files()['01'] === 'The lorries came down before light<!-- what time was it? -->.\n\nNobody spoke[^1].\n\n[^1]: They were tired.', 'the file'); equal(await p.evaluate(() => [...document.querySelectorAll('.writing-page .margin.right > *')].map((x) => x.textContent.trim())), ['what time was it?', '1 They were tired.'], 'beside it');
     ok(await p.evaluate(() => { const [x, y] = [...document.querySelectorAll('.writing-page .margin.right > *')].map((e) => e.getBoundingClientRect()); return y.top >= x.bottom && x.left > document.querySelector('.writing-page .cm-content').getBoundingClientRect().right - 8; }), 'and not over it');
   }),
@@ -108,10 +108,43 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
     for (const name of ['Toll', 'Sea']) { await put(p, name); await p.keyboard.press('Control+Alt+m'); await p.keyboard.type('Why?'); await p.keyboard.press('Enter'); }
     await within(() => a.files()['01'] === '<!-- Why? -->\n\n' + NOTE && a.files()['02'] === NOTE + '\n\n<!-- Why? -->Nobody spoke[^1].\n', 'the footnotes'); await p.reload(); await here(p); equal((await words(p)).at(-1).trim().split('\n\n').at(-1), 'Ines counted them twice. Then she slept.', 'opened again');
   }),
-  () => check('beside the page: with no book in the library the chapters are there to choose from, and the same key closes it', async () => {
-    const a = await t.archive(), p = await open(a, `/${t.MS}/01`); await here(p); await p.keyboard.press('Alt+b'); await p.waitForSelector('.desk-beside:not([hidden]) .beside-book'); equal(await p.$$eval('.beside-kinds button, .beside-book .begin-name', (l) => l.map((x) => x.textContent)), ['Chapters', 'Notes', 'The Weighbridge', 'Toll', 'Sea'], 'what there is');
+  () => check('beside the page: opens on Notes, with Chapters to choose from, and the same key closes it', async () => {
+    const a = await t.archive(), p = await open(a, `/${t.MS}/01`); await here(p); await p.keyboard.press('Alt+b'); await p.waitForSelector('.desk-beside:not([hidden]) .beside-book'); equal(await p.$$eval('.beside-kinds button', (l) => l.map((x) => x.textContent)), ['Notes', 'Chapters'], 'Notes first'); await p.click('.beside-kinds button:text-is("Chapters")'); equal(await p.$$eval('.beside-book .begin-name', (l) => l.map((x) => x.textContent)), ['The Weighbridge', 'Toll', 'Sea'], 'what there is');
     for (const [theme, paper] of [['zwischenraum', '.z-leaf'], ['habitus', '.hb-leaf']]) { await p.evaluate((x) => AX.userSetTheme(x), theme); await p.waitForFunction((s) => { const l = document.querySelector('.writing-page ' + s)?.getBoundingClientRect(), c = document.querySelector('.writing-page .cm-content').getBoundingClientRect(); return document.querySelector('.writing-page.narrow') && l && l.left < c.left && l.right > c.right - 1; }, paper); }   // the paper of a theme lies under all of the text
     await p.keyboard.press('Alt+b'); await p.waitForSelector('.desk-beside', { state: 'hidden' });
+  }),
+  () => check('the writing foot has Contents, Notes, Ask, Insert and Type; Notes keeps words and chapter title in view; top-bar Ask uses the same panel', async () => {
+    const a = await t.archive();
+    await a.api('POST', '/api/notes/file', { folder: 'Fieldnotes', title: 'Weighbridge Note', content: 'For The Weighbridge: check the scales.\n' });
+    const p = await open(a, `/${t.MS}/01`, await t.context({ viewport: { width: 1280, height: 800 } })); await here(p);
+    equal(await p.evaluate(() => [...document.querySelectorAll('.desk-host > .read-foot .acts')].map((g) => [...g.children].filter((b) => !b.hidden).map((b) => b.textContent))), [['Contents', 'Notes', 'Ask'], ['Insert', 'Type']], 'foot controls with no edits');
+    // Contents layout: New chapter + plan above chapters, quiet tools line at foot
+    await p.click('.read-foot button:text-is("Contents")'); await p.waitForSelector('.desk-panel[aria-label="Contents"]:not([hidden])');
+    equal(await p.evaluate(() => {
+      const panel = document.querySelector('.desk-panel[aria-label="Contents"]');
+      const [create, card, list, tools] = ['.pp-create', '.pp-card', '.pp-list', '.pp-tools'].map((s) => panel.querySelector(s).getBoundingClientRect());
+      const toolBtns = [...panel.querySelectorAll('.pp-tools button')];
+      return { order: create.bottom <= card.top + 2 && card.bottom <= list.top + 2 && list.bottom <= tools.top + 2, tools: toolBtns.map((b) => b.textContent), oneLine: new Set(toolBtns.map((b) => Math.round(b.getBoundingClientRect().top))).size === 1 };
+    }), { order: true, tools: ['People', 'Versions', 'Days', 'Sources', 'Find'], oneLine: true }, 'Contents structure and quiet tools line');
+    // Notes opens on chapter notes first, keeps word count in middle and chapter heading uncut at 1280
+    await p.click('.read-foot button:text-is("Notes")'); await p.waitForSelector('.desk-beside:not([hidden]) .beside-book');
+    await p.waitForFunction(() => document.querySelector('.beside-book')?.textContent.includes('Weighbridge Note'));
+    equal(await p.evaluate(() => {
+      const row = document.querySelector('.beside-book');
+      const n = document.querySelector('.desk-host > .read-foot .read-n');
+      const head = document.querySelector('.writing-page .ed-opening');
+      const scroller = document.querySelector('.writing-page .cm-scroller').getBoundingClientRect();
+      return { first: row.querySelector('.begin-name').textContent, tag: row.querySelector('.begin-n').textContent, wordsVisible: !!n && n.getBoundingClientRect().width > 0 && /\d+ words?/.test(n.textContent), headingUncut: !head || head.getBoundingClientRect().top >= scroller.top - 2 };
+    }), { first: 'Weighbridge Note', tag: 'This chapter', wordsVisible: true, headingUncut: true }, 'Notes opens on chapter notes, keeps words and chapter heading');
+    await p.keyboard.press('Alt+b'); await p.waitForSelector('.desk-beside', { state: 'hidden' });
+    // Insert menu offers Margin note, Footnote, Picture
+    await p.click('.read-foot button:text-is("Insert")');
+    equal(await p.$$eval('[role="menuitem"]', (l) => l.map((x) => x.textContent.trim())), ['Margin note', 'Footnote', 'Picture'], 'Insert menu items');
+    await p.keyboard.press('Escape');
+    // Top-bar Ask opens the same Studio Ask panel beside the text
+    await p.click('#ask'); await p.waitForSelector('.thr-ask');
+    equal(await p.locator('.dlg').count(), 0, 'one Ask while writing');
+    await p.keyboard.press('Escape');
   }),
   () => check('with something beside the page the words at the foot keep clear of what a theme draws along the edge, and no more of them step aside than must', async () => {
     const a = await t.archive(), c = await t.context({ viewport: { width: 1280, height: 800 } }); await c.addInitScript(voices()); const p = await open(a, `/${t.MS}/01`, c), wrong = [], listen = (yes) => p.evaluate((yes) => { [...document.querySelectorAll('.desk-host > .read-foot button')].find((b) => b.textContent === 'Listen').hidden = !yes; }, yes); await here(p); await p.waitForFunction(() => [...document.querySelectorAll('.desk-host > .read-foot button')].some((b) => b.textContent === 'Listen' && b.offsetWidth)); await p.keyboard.press('Alt+b'); await p.waitForSelector('.desk-beside:not([hidden]) .beside-book');
@@ -119,7 +152,7 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
       await p.evaluate((x) => AX.userSetTheme(x), theme); await p.waitForFunction((x) => document.documentElement.dataset.theme === x && document.querySelector('.desk-host.tight .read-foot button'), theme); await p.evaluate(() => document.fonts.ready); await settle(p);
       wrong.push(...await p.evaluate((theme) => { const r = document.createRange(); r.selectNodeContents(document.querySelector('.desk-host > .read-foot button')); const word = r.getBoundingClientRect(); return [...document.querySelectorAll('#ornament *, .desk-host .furniture *')].filter((el) => { const b = el.getBoundingClientRect(); return !el.ownerSVGElement && b.height > innerHeight / 2 && b.bottom > word.top && b.width && b.width < 70 && b.left < word.left && b.right + 4 > word.left && getComputedStyle(el).visibility === 'visible'; }).map((el) => `${theme}: ${el.getAttribute('class')} ends at ${Math.round(el.getBoundingClientRect().right)}, the words begin at ${Math.round(word.left)}`); }, theme));
       const foot = () => p.evaluate(() => { const all = [...document.querySelectorAll('.desk-host > .read-foot .acts button')].filter((b) => !b.hidden), there = all.filter((b) => b.offsetWidth), far = there.findIndex((b) => b.closest('.far')); return { gone: all.filter((b) => !b.offsetWidth).map((b) => b.textContent).join(), room: there[far].getBoundingClientRect().left - there[far - 1].getBoundingClientRect().right }; });
-      const all = await foot(); if (!['', 'Picture', 'Footnote,Picture'].includes(all.gone) || all.room < 0) wrong.push(`${theme}, with Listen: ${JSON.stringify(all)}`); await listen(false); await settle(p); const less = await foot(); if (!(less.gone === 'Picture' ? less.room < 70 : !less.gone) || less.room < 0) wrong.push(`${theme}: ${JSON.stringify(less)}`); await listen(true); await settle(p);
+      const all = await foot(); if (all.gone || all.room < 0) wrong.push(`${theme}, with Listen: ${JSON.stringify(all)}`); await listen(false); await settle(p); const less = await foot(); if (less.gone || less.room < 0) wrong.push(`${theme}: ${JSON.stringify(less)}`); await listen(true); await settle(p);
     }
     equal(wrong, [], 'What stands on an edge, or is gone');
   }),

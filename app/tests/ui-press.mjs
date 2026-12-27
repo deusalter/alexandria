@@ -92,7 +92,7 @@ await Promise.all([
     await named(); await p.mouse.move(560, y.over); await p.mouse.down(); await p.mouse.up(); await p.keyboard.type(' It stayed.'); ok(/The water went\.\[\^1\] It stayed\.\n+\[\^1\]: Further than anybody had seen\.\n/.test(await text()), 'the chapter before: ' + (await text()).slice(0, 200));
   }),
   check('beside the page it is the same', async () => {
-    const p = await open({ w: 1500, chapter: '02' }); await p.keyboard.press('Alt+b'); await p.waitForSelector('.beside-book'); await p.locator('.beside-book', { hasText: 'Spring' }).click(); await p.waitForSelector('.second .cm-line'); await settle(p);
+    const p = await open({ w: 1500, chapter: '02' }); await p.keyboard.press('Alt+b'); await p.click('.beside-kinds button:text-is("Chapters")'); await p.waitForSelector('.beside-book'); await p.locator('.beside-book', { hasText: 'Spring' }).click(); await p.waitForSelector('.second .cm-line'); await settle(p);
     const line = 'Mornings 1 ', mine = () => p.evaluate(() => getSelection().toString()); const at = await spot(p, line, 'ferry', '.second');
     for (let i = 0; i < 4; i++) { await press(p, at.x + i * 3, at.y); equal(await mine(), '', 'a click in the pane'); await settle(p); } await new Promise((r) => setTimeout(r, 600));
     const now = await spot(p, line, 'ferry', '.second'), to = await spot(p, line, 'before', '.second'); await down(p, now.x, now.y); await p.mouse.move(to.x, to.y, { steps: 5 }); await p.mouse.up(); equal((await mine()).trim(), 'ferry crossed', 'dragged over in the pane');
