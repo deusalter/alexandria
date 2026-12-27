@@ -136,6 +136,11 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
       const scroller = document.querySelector('.writing-page .cm-scroller').getBoundingClientRect();
       return { first: row.querySelector('.begin-name').textContent, tag: row.querySelector('.begin-n').textContent, wordsVisible: !!n && n.getBoundingClientRect().width > 0 && /\d+ words?/.test(n.textContent), headingUncut: !head || head.getBoundingClientRect().top >= scroller.top - 2 };
     }), { first: 'Weighbridge Note', tag: 'This chapter', wordsVisible: true, headingUncut: true }, 'Notes opens on chapter notes, keeps words and chapter heading');
+    // After choosing a chapter in Beside and closing, clicking Notes reopens on this chapter's notes
+    await p.click('.beside-kinds button:text-is("Chapters")'); await p.locator('.beside-book', { hasText: 'Toll' }).click(); await p.waitForSelector('.second .cm-line');
+    await p.click('.read-foot button:text-is("Notes")'); await p.waitForSelector('.desk-beside', { state: 'hidden' });
+    await p.click('.read-foot button:text-is("Notes")'); await p.waitForSelector('.desk-beside:not([hidden]) .beside-book');
+    await p.waitForFunction(() => document.querySelector('.beside-kinds [aria-pressed=true]')?.textContent === 'Notes' && document.querySelector('.beside-book')?.textContent.includes('Weighbridge Note'));
     await p.keyboard.press('Alt+b'); await p.waitForSelector('.desk-beside', { state: 'hidden' });
     // Insert menu offers Margin note, Footnote, Picture
     await p.click('.read-foot button:text-is("Insert")');

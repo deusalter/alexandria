@@ -105,7 +105,7 @@ export function makeBeside(o) {
     };
   }
   // It takes the keyboard when you open it, not when it opens with the manuscript.
-  function show(by, to = true) { from = by || null; const still = to ? watch() : () => false; open = true; el.hidden = false; resize(); const it = o.get(); const n = it?.chapter != null && [o.store.get(P.kept, null)?.n, it.chapter].find((k) => k != null && sectionOf(P.of(), 'chapter', k)); const then = () => { if (to) focus(still); }; if (n || n === 0) { chapter(n).then(then); } else if (it?.note) note(it.note, { quiet: !to }).then(then); else if (it?.question) question(it.question, to).then(then); else if (it?.work && o.ctx.A.get(it.work)) read(it.work, null, still).then((ok) => ok && then()); else choose(to); }
+  function show(by, to = true, { fresh = false } = {}) { from = by || null; const still = to ? watch() : () => false; open = true; el.hidden = false; resize(); if (fresh) { choose(to, { kind: 'notes' }); return; } const it = o.get(); const n = it?.chapter != null && [o.store.get(P.kept, null)?.n, it.chapter].find((k) => k != null && sectionOf(P.of(), 'chapter', k)); const then = () => { if (to) focus(still); }; if (n || n === 0) { chapter(n).then(then); } else if (it?.note) note(it.note, { quiet: !to }).then(then); else if (it?.question) question(it.question, to).then(then); else if (it?.work && o.ctx.A.get(it.work)) read(it.work, null, still).then((ok) => ok && then()); else choose(to); }
   // At one line of one book, whatever stood here before.
   async function at(id, to, { focus: takeFocus = true } = {}) {
     if (editing() || (takeFocus === false && whole())) return false;
