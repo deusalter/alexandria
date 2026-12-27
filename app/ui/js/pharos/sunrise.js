@@ -1,7 +1,9 @@
-// The Pharos Sunrise: exact same Pharos of Alexandria tower, full dark statue, causeway, harbour,
-// and horizon height (0.74 * H) as night. Sky painted once in Mordant watercolour washes (black ->
+// The Pharos Sunrise: exact same shared layoutOf geometry as scene.js (Pharos tower, full dark statue,
+// causeway, harbour, and horizon height). Sky painted once in Mordant watercolour washes (black ->
 // violet -> rose -> gold over damp laid paper); fire extinguished with faint smoke. While one watches,
 // only the sun climbs gently over the sea and the water glitter warms and widens.
+import { layoutOf as sceneLayout } from './scene.js';
+
 const mix = (a, b, t) => a + (b - a) * t;
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 const smoothstep = (e0, e1, x) => { const t = clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); };
@@ -28,17 +30,11 @@ function skyAt(u) {
 }
 
 function layoutOf(W, H) {
-  const narrow = W < 720, horizonY = Math.round(H * 0.74), scale = (H * 0.695) / 788;
-  const towerX = Math.round(W * (narrow ? 0.26 : 0.255)), quayY = horizonY + 11 * scale;
-  const baseW = 190 * scale, podH = 66 * scale, t1H = 382 * scale, t2H = 160 * scale;
-  const t3BaseH = 26 * scale, colH = 54 * scale, domeH = 44 * scale;
-  const podBottom = quayY, podTop = podBottom - podH, t1Top = podTop - t1H, t2Bottom = t1Top - 2 * scale;
-  const t2Top = t2Bottom - t2H, t3Bottom = t2Top - 2 * scale, t3PlinthTop = t3Bottom - t3BaseH;
-  const colTop = t3PlinthTop - colH, colR = 29 * scale, domeBaseY = colTop - 4 * scale, domeTopY = domeBaseY - domeH;
+  const base = sceneLayout(W, H);
   return {
-    W, H, horizonY, scale, towerX, quayY, baseW, podH, t1H, t2H, t3BaseH, colH, domeH,
-    podBottom, podTop, t1Top, t2Bottom, t2Top, t3PlinthTop, colTop, colR, domeBaseY, domeTopY,
-    fireX: towerX, fireY: t3PlinthTop - 8 * scale, sunX: Math.round(W * (narrow ? 0.68 : 0.645)), sunR: 72 * scale,
+    ...base,
+    sunX: Math.round(W * (base.narrow ? 0.68 : 0.645)),
+    sunR: 72 * base.scale,
   };
 }
 

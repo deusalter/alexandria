@@ -89,6 +89,7 @@ export function mount(main, route, ctx) {
     title.hidden = true;
     skip.hidden = true;
     document.body.classList.remove('in-pharos');
+    document.body.classList.add('in-pharos-setup');
     root.classList.add('is-setup');
     root.dataset.station = '5';
     noteProgress(5);
@@ -184,7 +185,11 @@ export function mount(main, route, ctx) {
   });
 
   const key = (e) => {
-    if (phase === 'setup') return false;
+    if (e.key === '5' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.target?.closest?.('input, textarea')) return true;
+    if (phase === 'setup') {
+      if (e.key === 'Escape') { leave({ skipped: true }); return true; }
+      return false;
+    }
     if (e.key === 'Escape') { leave({ skipped: true }); return true; }
     if (phase === 'sunrise') {
       if ((e.key === 'Enter' || e.key === ' ') && e.target?.closest?.('button')) return false;
@@ -212,7 +217,7 @@ export function mount(main, route, ctx) {
       sunrise?.destroy();
       stations.destroy();
       scene.destroy();
-      document.body.classList.remove('in-pharos');
+      document.body.classList.remove('in-pharos', 'in-pharos-setup');
     },
   };
 }

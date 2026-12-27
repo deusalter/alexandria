@@ -63,6 +63,7 @@ export function mountPharosSetup(host, { onOpenLibrary, onBringIn } = {}) {
       store.set('movein.path', src.path);
       go('#human-memory/movein');
     } else if (src.kind === 'calibre') {
+      store.set('calibre.folder', src.path);
       go('#library/calibre');
     } else {
       chooseFiles();
@@ -88,7 +89,7 @@ export function mountPharosSetup(host, { onOpenLibrary, onBringIn } = {}) {
         h('button', {
           type: 'button', class: 'ph-bring',
           onclick: () => { if (onBringIn) onBringIn(); go('#library/classics'); },
-        }, 'Open'),
+        }, 'Bring them in'),
       ));
     }
     sourcesBox.append(h('div', { class: 'ph-source-row ph-source-other' },
@@ -100,11 +101,30 @@ export function mountPharosSetup(host, { onOpenLibrary, onBringIn } = {}) {
   };
 
   renderSources([]);
+  const flattenFound = (res) => {
+    if (!res) return [];
+    if (Array.isArray(res)) return res;
+    if (Array.isArray(res.sources)) return res.sources;
+    const out = [];
+    for (const kind of ['obsidian', 'calibre', 'zotero', 'books']) {
+      for (const item of Array.isArray(res[kind]) ? res[kind] : []) {
+        out.push({ ...item, kind: item.kind || kind });
+      }
+    }
+    return out;
+  };
   api('GET', '/api/import/found').then((res) => {
     if (!page.isConnected) return;
-    const found = Array.isArray(res) ? res : res?.sources || res?.found || [];
+    const found = flattenFound(res);
     if (found.length) renderSources(found);
-  }).catch(() => {});
+  }).catch(() => {
+    // Fallback to existing Calibre discovery endpoint when /api/import/found (#1358) is not yet mounted.
+    api('GET', '/api/import/calibre/where').then((cal) => {
+      const folder = cal?.folder || cal?.path;
+      if (!page.isConnected || !folder) return;
+      renderSources([{ kind: 'calibre', name: 'Calibre Library', path: folder }]);
+    }).catch(() => {});
+  });
 
   // ---- Band 2: Who may help (installed agents only, unticked by default) ----
   const allowed = new Set(store.get('agents.allowed', []) || []);
@@ -122,6 +142,7 @@ export function mountPharosSetup(host, { onOpenLibrary, onBringIn } = {}) {
           const next = [...allowed];
           store.set('agents.allowed', next);
           if (next.length) store.set('lastAgent', next[0]);
+          else if (store.get('lastAgent', null) === id) store.set('lastAgent', null);
         },
       });
       return h('label', { class: 'ph-agent' }, box, h('span', null, agentName(id)));

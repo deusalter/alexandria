@@ -208,7 +208,7 @@ body.in-pharos #main { top: 0; background: #040404; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ph-station, .ph-stone-card, .ph-stone.is-lit .ph-gem { animation: none; }
+  .ph-station, .ph-stone-card, .ph-stone.is-lit .ph-gem, .ph-sunrise { animation: none; }
   .ph-s1, .ph-spark { transition: none; }
 }
 
@@ -292,6 +292,15 @@ body.in-pharos #main { top: 0; background: #040404; }
   font-family: var(--f-text, "Newsreader", Georgia, serif); font-size: clamp(16px, 1vw, 18px); cursor: pointer;
 }
 .ph-open-lib:hover { filter: brightness(1.08); }
+
+body.in-pharos-setup #places a[href="#discovery"] { display: none; }
+
+@media (min-width: 1500px) and (min-height: 900px) {
+  .ph-setup { max-width: 1760px; padding: 24px 72px 26px; }
+  .ph-looks { gap: 20px 26px; }
+  .ph-win-view { aspect-ratio: 16 / 8.8; }
+  .ph-win-frame { height: 710px; }
+}
 
 @media (max-width: 760px) {
   .ph-band { grid-template-columns: 1fr; gap: 8px; }

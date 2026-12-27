@@ -21,38 +21,30 @@ try {
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
 
-    // Mock /api/agents with 2 installed and 1 not installed; /api/import/found with a synthetic test vault
-    await page.route('**/api/agents', async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify([
-          { id: 'claude', name: 'Claude Code', installed: true },
-          { id: 'codex', name: 'Codex', installed: true },
-          { id: 'antigravity', name: 'Antigravity', installed: false },
-        ]),
-      });
-    });
-    await page.route('**/api/import/found', async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          sources: [{ kind: 'obsidian', name: 'Field Notes Vault', path: '/tmp/field-notes' }],
-        }),
-      });
-    });
+    // Mock /api/agents with 2 installed and 1 not installed; /api/import/found with PR #1358's exact shape
+    const jsonOk = (body) => (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+    await page.route('**/api/agents', jsonOk([
+      { id: 'claude', name: 'Claude Code', installed: true },
+      { id: 'codex', name: 'Codex', installed: true },
+      { id: 'antigravity', name: 'Antigravity', installed: false },
+    ]));
+    await page.route('**/api/import/found', jsonOk({
+      obsidian: [{ kind: 'obsidian', name: 'Field Notes Vault', path: '/tmp/field-notes' }],
+      calibre: [], zotero: [], books: [],
+    }));
 
     // Sunrise renders full-bleed canvas cleanly and continues to Make it yours
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant&light=day#pharos?station=4`);
     await page.waitForSelector('.ph-sunrise .ph-sunrise-canvas');
     await page.locator('.ph-sunrise-next').click();
 
-    // Make it yours: real top bar visible, 6 windows, installed agents unticked (not-installed hidden), Open your library in view
+    // Make it yours: real top bar visible (Discoveries hidden), 6 windows, installed agents unticked, Open your library in view
     await page.waitForSelector('.ph-setup .ph-win-frame');
     await page.waitForSelector('.ph-setup .ph-agent input');
     const check1280 = await page.evaluate(() => {
       const head = getComputedStyle(document.getElementById('head')).display;
+      const disc = document.querySelector('#places a[href="#discovery"]');
+      const discHidden = !disc || getComputedStyle(disc).display === 'none';
       const wins = [...document.querySelectorAll('.ph-win')];
       const frames = [...document.querySelectorAll('.ph-win-frame')].map((f) => f.getAttribute('src') || '');
       const agents = [...document.querySelectorAll('.ph-agent')].map((el) => ({
@@ -61,19 +53,16 @@ try {
       }));
       const openBtn = document.querySelector('.ph-open-lib');
       const r = openBtn.getBoundingClientRect();
+      const winH = document.querySelector('.ph-win-view').getBoundingClientRect().height;
       const leaveAll = [...document.querySelectorAll('button')].some((b) => /leave all/i.test(b.textContent || ''));
       const sourceText = document.querySelector('.ph-sources')?.textContent || '';
       return {
-        head,
-        winCount: wins.length,
-        frames,
-        agents,
+        head, discHidden, winCount: wins.length, winH, frames, agents, leaveAll, sourceText,
         openInView: r.bottom <= window.innerHeight + 1 && r.top >= 0 && r.height >= 28,
-        leaveAll,
-        sourceText,
       };
     });
     if (check1280.head === 'none') throw new Error('Top bar must return on Make it yours');
+    if (!check1280.discHidden) throw new Error('Discoveries link must be hidden on Make it yours');
     if (check1280.winCount !== 6 || !check1280.frames.every((u) => u.includes('preview=1'))) {
       throw new Error('Expected 6 live preview windows: ' + JSON.stringify(check1280));
     }
@@ -83,6 +72,26 @@ try {
     if (!check1280.openInView) throw new Error('Open your library must fit inside 1280x800 without scrolling');
     if (check1280.leaveAll) throw new Error('Leave all as they are must not appear beside Open your library');
     if (!check1280.sourceText.includes('Field Notes Vault')) throw new Error('Found vault missing: ' + check1280.sourceText);
+
+    // Key '5' cannot jump to #discovery from Make it yours; ticking then unticking an agent clears lastAgent
+    await page.keyboard.press('5');
+    if (await page.evaluate(() => location.hash.startsWith('#discovery'))) throw new Error('Key 5 navigated to #discovery');
+    const secondBox = page.locator('.ph-agent input').nth(1);
+    await secondBox.check();
+    await secondBox.uncheck();
+    if (await page.evaluate(() => window.AX?.store?.get('lastAgent', null)) !== null) {
+      throw new Error('Unticking the last agent left lastAgent set');
+    }
+
+    // At 1920x1080 windows expand to fill the screen while keeping Open your library in view
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    const check1920 = await page.evaluate(() => {
+      const r = document.querySelector('.ph-open-lib').getBoundingClientRect();
+      return { winH: document.querySelector('.ph-win-view').getBoundingClientRect().height, openInView: r.bottom <= window.innerHeight + 1 };
+    });
+    if (!(check1920.winH > check1280.winH + 35 && check1920.openInView)) {
+      throw new Error('1920x1080 look windows did not expand cleanly: ' + JSON.stringify({ check1280: check1280.winH, check1920 }));
+    }
 
     // Clicking a look changes the whole page theme immediately without remounting setup
     await page.locator('.ph-win[data-theme-id="tacet"]').click();
@@ -107,19 +116,26 @@ try {
     await ctx.close();
   });
 
-  await runner.check('Empty archive auto-opens Pharos, resumes half-way once, Skip never returns, and existing archive never auto-opens', async () => {
+  await runner.check('Desktop URL (?nohint) auto-opens Pharos, resumes once, Escape/Skip never return, existing daybook/notes/errors never auto-open', async () => {
     const emptySrv = await startRealServer();
     try {
       const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
       await authenticateContext(ctx, emptySrv);
       const page = await ctx.newPage();
       page.setDefaultTimeout(process.env.CI ? 25000 : 12000);
+      const desktopUrl = `${emptySrv.baseUrl}/ui/index.html?nohint`;
+      const resetFlags = () => page.evaluate(async () => {
+        for (const [k, v] of [['pharos.at', null], ['pharos.resumed', false], ['pharos.done', false], ['pharos.skipped', false]]) {
+          window.AX.store.set(k, v);
+        }
+        await window.AX.store.settled();
+      });
 
-      // Brand-new empty archive with bare index.html -> auto-opens #pharos
-      await page.goto(`${emptySrv.baseUrl}/ui/index.html`);
+      // Brand-new empty archive with desktop launch URL (?nohint) -> auto-opens #pharos
+      await page.goto(desktopUrl);
       await page.waitForSelector('.page.pharos .ph-canvas');
 
-      // Advance to Station 2, then reload bare URL -> resumes at Station 2 ONCE
+      // Advance to Station 2, then reload desktop URL -> resumes at Station 2 ONCE
       await page.keyboard.press('ArrowRight');
       await page.keyboard.press('ArrowRight');
       await page.keyboard.press('ArrowRight');
@@ -128,41 +144,59 @@ try {
       await page.waitForSelector('.ph-s2 .ph-sky .ph-stone.is-lit', { timeout: 6000 });
       await page.evaluate(() => window.AX.store.settled());
 
-      await page.goto(`${emptySrv.baseUrl}/ui/index.html`);
+      await page.goto(desktopUrl);
       await page.waitForSelector('.ph-s2 .ph-sky .ph-stone.is-lit', { timeout: 8000 });
 
       // Close half-way a second time -> does NOT trap; opens Library directly
-      await page.goto(`${emptySrv.baseUrl}/ui/index.html`);
+      await page.goto(desktopUrl);
       await page.waitForSelector('.page.library', { timeout: 8000 });
 
-      // Reset flags (without ?fresh so server persists them) and press Skip -> never returns automatically
-      await page.evaluate(async () => {
-        window.AX.store.set('pharos.at', null);
-        window.AX.store.set('pharos.resumed', false);
-        window.AX.store.set('pharos.done', false);
-        window.AX.store.set('pharos.skipped', false);
-        await window.AX.store.settled();
-      });
-      await page.goto(`${emptySrv.baseUrl}/ui/index.html`);
+      // Escape on Station 5 ("Make it yours") marks skipped (and verifies "Bring them in" label when empty)
+      await resetFlags();
+      await page.goto(`${emptySrv.baseUrl}/ui/index.html?nohint#pharos?station=5`);
+      await page.waitForSelector('.ph-setup .ph-bring');
+      const fallbackBtn = (await page.locator('.ph-setup .ph-bring').first().textContent()).trim();
+      if (fallbackBtn !== 'Bring them in') throw new Error('Expected Bring them in fallback label, got: ' + fallbackBtn);
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.page.library', { timeout: 8000 });
+      await page.evaluate(() => window.AX.store.settled());
+      await page.goto(desktopUrl);
+      await page.waitForSelector('.page.library', { timeout: 8000 });
+
+      // Skip button on arrival -> never returns automatically
+      await resetFlags();
+      await page.goto(desktopUrl);
       await page.waitForSelector('.page.pharos .ph-skip');
       await page.locator('.ph-skip').click();
       await page.waitForSelector('.page.library');
       await page.evaluate(() => window.AX.store.settled());
-
-      await page.goto(`${emptySrv.baseUrl}/ui/index.html`);
+      await page.goto(desktopUrl);
       await page.waitForSelector('.page.library', { timeout: 8000 });
 
-      // Existing archive (even with cleared flags) never auto-opens Pharos
+      // Failed /api/notes/list?limit=1 (unknown emptiness) -> never auto-opens Pharos
+      await resetFlags();
+      await page.route('**/api/notes/list?limit=1', (r) => r.fulfill({ status: 500, body: '{}' }));
+      await page.goto(desktopUrl);
+      await page.waitForSelector('.page.library', { timeout: 8000 });
+      await page.unroute('**/api/notes/list?limit=1');
+
+      // Existing notes-only archive never auto-opens Pharos
       await page.evaluate(async () => {
         const { api } = await import('/ui/js/archive.js');
         await api('POST', '/api/notes/file', { content: 'Existing archive note' });
-        window.AX.store.set('pharos.skipped', false);
-        window.AX.store.set('pharos.done', false);
-        window.AX.store.set('pharos.at', null);
-        window.AX.store.set('pharos.resumed', false);
-        await window.AX.store.settled();
       });
-      await page.goto(`${emptySrv.baseUrl}/ui/index.html`);
+      await resetFlags();
+      await page.goto(desktopUrl);
+      await page.waitForSelector('.page.library', { timeout: 8000 });
+
+      // Existing daybook-only archive (A.memories, even if notes list is empty) never auto-opens Pharos
+      await page.route('**/api/notes/list?limit=1', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{"notes":[]}' }));
+      await page.evaluate(async () => {
+        const { api } = await import('/ui/js/archive.js');
+        await api('POST', '/api/memory', { date: '2026-12-20', title: 'Harbour', body: 'Existing daybook entry.' });
+      });
+      await resetFlags();
+      await page.goto(desktopUrl);
       await page.waitForSelector('.page.library', { timeout: 8000 });
 
       await ctx.close();

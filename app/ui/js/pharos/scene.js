@@ -66,7 +66,7 @@ function buildBeamTexture() {
 }
 
 // Monument geometry (~3/4 window height, generous dark sky above statue crown, responsive on phones).
-function layoutOf(W, H) {
+export function layoutOf(W, H) {
   const narrow = W < 640;
   const horizonY = Math.round(H * (narrow ? 0.68 : 0.74));
   const scale = (H * (narrow ? 0.55 : 0.695)) / 788;

@@ -335,15 +335,16 @@ function turnDays() {
 
 /** Whether a brand-new empty archive should open The Pharos (once, or resume half-way once; never after Skip). */
 async function pharosFirst(q, fresh) {
-  if (fresh || q.has('nohint') || q.has('preview') || location.hash.length >= 2) return null;
+  if (fresh || q.has('preview') || q.has('theme') || q.has('nopharos') || location.hash.length >= 2) return null;
   if (store.get('pharos.done', false) || store.get('pharos.skipped', false)) return null;
-  const hasInMemory = (A.works || []).some(w => !w.guide) || (A.manuscripts || []).length || (A.annotations || []).length || (A.humanMemory || []).length;
+  const hasInMemory = (A.works || []).some(w => !w.guide) || (A.manuscripts || []).length || (A.annotations || []).length || (A.memories || []).length;
   if (hasInMemory) return null;
+  // Require positive evidence that memory/notes is empty; on error or slow archive, leave normal startup untouched.
   const noteCheck = await Promise.race([
     api('GET', '/api/notes/list?limit=1').catch(() => null),
     new Promise(r => setTimeout(() => r(null), 800)),
   ]);
-  if ((noteCheck?.notes || []).length > 0) return null;
+  if (!noteCheck || !Array.isArray(noteCheck.notes) || noteCheck.notes.length > 0) return null;
   const at = store.get('pharos.at', null);
   if (at) {
     if (store.get('pharos.resumed', false)) return null;
