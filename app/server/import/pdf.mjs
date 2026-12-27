@@ -26,7 +26,8 @@ import {
 } from './common.mjs';
 import { isScan, readScan, partsOfScan } from './pdf-scan.mjs';
 import { drawnOn } from './pdf-drawn.mjs';
-import { findTables, goOnOverPages, mayHoldTable, partedByLines, raised, wordsOf as wordsOfTable } from './pdf-tables.mjs';
+import { findTables, goOnOverPages, mayHoldTable, partedByLines, raised, ruler, wordsOf as wordsOfTable } from './pdf-tables.mjs';
+import { findFigures, isFigureCaption } from './pdf-figures.mjs';
 
 const require = createRequire(import.meta.url);
 const { hyphenateSync } = hyphenEnUs;
@@ -1474,12 +1475,13 @@ function extractOrderedPageLines(pageItems, fontStyles, pageNum, pageW, pageH) {
 }
 
 /**
- * The lines of a page, each of its tables as one. mixed: those that cannot be parted from words that stand level with them,
+ * The lines of a page, each of its tables and pictures as one. mixed: those that cannot be parted from words that stand level with them,
  * and so have to stay lines.
  */
 function linesWithTables(items, tables, fontStyles, pg) {
   const held = new Set(tables.flatMap((t) => [...t.items, ...(t.left || [])]));
-  const rows = tables.filter((t) => !t.gone).flatMap((t) => t.bands.map((b) => ({ str: '\uE000', x: t.x0, x1: t.x1, width: t.x1 - t.x0, y: b.y, height: t.height, fontName: '', dir: 'ltr', table: t })));
+  const edge = (t) => (t.figure ? 8 : 0);   // a picture may be as wide as its column: it does not touch the next one
+  const rows = tables.filter((t) => !t.gone).flatMap((t) => t.bands.map((b) => ({ str: '\uE000', x: t.x0 + edge(t), x1: t.x1 - edge(t), width: t.x1 - t.x0 - 2 * edge(t), y: b.y, height: t.height, fontName: '', dir: 'ltr', table: t })));
   const { lines } = extractOrderedPageLines([...items.filter((it) => !held.has(it)), ...rows], fontStyles, pg.page, pg.width, pg.height);
   const mixed = tables.filter((t) => !t.gone && (lines.some((l) => l.table === t && l.mixed) || new Set(lines.filter((l) => l.table === t).map((l) => l.col)).size !== 1));
   const seen = new Set();
@@ -2268,6 +2270,9 @@ export function joinLinesIntoParagraph(lines, documentHyphenWords, trackPageBrea
 const endedInCell = (line, next, room) => !/\p{L}[-\u00AD\u2010\u2011]$/u.test(line.text) && !line.endsWithSoftHyphen &&
   line.x1 - line.x0 + ((CJK_NO_SPACE_START_RE.test(next.text) ? 1 : next.text.search(/\s|$/)) + 1.5) * ((next.x1 - next.x0) / Math.max(1, next.text.length)) < room;
 
+/** A picture among the words: the part of the printed page where it stands. The words drawn into it are found, and not read as text. */
+const figureBlock = ({ table: { x0, y0, x1, y1, words }, page, pageLabel }) => ({ kind: 'pdf-page', page, pageLabel, crop: [x0, y0, x1, y1].map((v) => Math.round(v * 10) / 10), width: Math.round(x1 - x0), height: Math.round(y1 - y0), text: '', ...(words ? { alt: words } : {}) });
+
 /** A table as it is kept: its cells are text, and a line that was ended by hand stays a line. */
 function tableBlock({ table, page, pageLabel }, pages, documentHyphenWords) {
   const words = wordsOfTable(table, (lines, room) => {
@@ -2579,7 +2584,7 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
 
     if (line.table) {
       flushBlock();
-      rawBlocks.push(tableBlock(line, pages, documentHyphenWords));
+      rawBlocks.push(line.table.figure ? figureBlock(line) : tableBlock(line, pages, documentHyphenWords));
       continue;
     }
 
@@ -3084,20 +3089,29 @@ async function putLines(pages, doc, fontStyles, tables) {
       for (const s of line.supers.sort((a, b) => b.start - a.start)) if (!s.atStart) line.text = line.text.slice(0, s.start).trimEnd() + raised(line.text.slice(s.start, s.end)) + line.text.slice(s.end);
       return { ...line, em: [], strong: [], supers: [], bold: line.allBold };
     };
-    const o = { drawn, bandsOf, textOf, gutters: (bands) => detectColumnGutters(bands, pg.width, pg.height), sameHand: endedInCell, height: pg.height, apart: (all) => !linesWithTables(pg.items, all, fontStyles, pg).mixed.length };
+    const o = { drawn, bandsOf, textOf, gutters: (bands) => detectColumnGutters(bands, pg.width, pg.height), sameHand: endedInCell, height: pg.height, apart: (all) => !linesWithTables(pg.items, [...all, ...found[pg.page].figures], fontStyles, pg).mixed.length };
     const supers = pg.items.map((it) => it.isSuper);
-    let own = findTables(pg.items, o);
+    const size = median(pg.items.map((it) => it.height), 10), asked = { ...o, width: pg.width, runsOf: (items) => bandsOf(items).map((b) => ruler(b, size)).filter((b) => b.runs.length).map((b) => ({ ...b, runs: b.runs.map((r) => ({ ...r, y: b.y, height: Math.max(...r.items.map((it) => it.height)) })) })) };
+    let figures = findFigures(pg.items, asked, { size });
+    let own = findTables(pg.items.filter((it) => !figures.some((f) => f.items.includes(it))), o);
+    figures.push(...findFigures(pg.items, asked, { size, rulesToo: true, not: [...own, ...figures] }));
+    for (const f of figures) {
+      f.bands = Array.from({ length: Math.ceil((f.y1 - f.y0) / 40) }, (_, i) => ({ y: Math.min(f.y1 - 1, f.y0 + size + i * 40) }));
+      if (over) [f.x0, f.x1] = [pg.width - f.x1, pg.width - f.x0];
+    }
     pg.items.forEach((it, i) => { it.isSuper = supers[i]; });   // what is raised was told by the whole page
-    for (let mixed = [1]; own.length && mixed.length;) { ({ mixed } = linesWithTables(pg.items, own, fontStyles, pg)); own = own.filter((t) => !mixed.includes(t)); }
-    found[pg.page] = { o, items: pg.items, tables: own };
+    const alone = (t) => !mixed.includes(t);
+    let mixed = own.concat(figures);
+    while (mixed.length && own.length + figures.length) { ({ mixed } = linesWithTables(pg.items, [...own, ...figures], fontStyles, pg)); own = own.filter(alone); figures = figures.filter(alone); }
+    found[pg.page] = { o, items: pg.items, tables: own, figures };
   };
   if (tables) {
-    for (const pg of pages) if (mayHoldTable(bandsOf(pg.items))) await lookAt(pg);
+    for (const pg of pages) { const bands = bandsOf(pg.items); if (mayHoldTable(bands) || bands.some((b) => b.segments.some((s) => isFigureCaption(s.items.map((it) => it.str).join('').trim())))) await lookAt(pg); }
     // One row of a table may stand alone on the page before or after it
     for (const pg of pages) if (!found[pg.page] && [pg.page - 1, pg.page + 1].some((p) => found[p]?.tables.length)) await lookAt(pg);
   }
   goOnOverPages(found);
-  const read = pages.map((pg) => linesWithTables(pg.items, found[pg.page]?.tables || [], fontStyles, pg));
+  const read = pages.map((pg) => linesWithTables(pg.items, [...(found[pg.page]?.tables || []), ...(found[pg.page]?.figures || [])], fontStyles, pg));
   if (read.some((r) => r.mixed.length)) return putLines(pages, doc, fontStyles, false);   // no word may be lost with a part of a table
   for (const [i, pg] of pages.entries()) {
     pg.lines = read[i].lines;
@@ -3276,9 +3290,10 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
     const scan = await isScan(doc, pdfjsLib);
     await putLines(pages, doc, fontStyles, !scan);
 
+    const cellsOf = (l) => (l.table.rows || []).flatMap((r) => r.cells.flat());
     // Normalize Windows ToUnicode Arabic look-alike glyphs (ھ/ی/ک -> ه/ي/ك) on pure Arabic documents
-    normalizeArabicLookalikesInPages(pages.map((pg) => ({ lines: pg.lines.flatMap((l) => (l.table ? l.table.rows.flatMap((r) => r.cells.flat()) : [l])) })), parsedMeta.language);
-    for (const l of pages.flatMap((pg) => pg.lines)) if (l.table) l.text = l.table.rows.flatMap((r) => r.cells.flat()).map((c) => c.text).join(' ');
+    normalizeArabicLookalikesInPages(pages.map((pg) => ({ lines: pg.lines.flatMap((l) => (l.table ? cellsOf(l) : [l])) })), parsedMeta.language);
+    for (const l of pages.flatMap((pg) => pg.lines)) if (l.table) l.text = l.table.words ?? cellsOf(l).map((c) => c.text).join(' ');
 
     // Determine running headers/footers and page labels.
     const scanParts = scan ? readScan(pages, pdfPageLabels) : null;
@@ -3435,7 +3450,7 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
             pageLabel: rb.pageLabel,
             ...(rb.endPage && rb.endPage !== rb.page ? { pages: [rb.page, rb.endPage] } : {}),
             ...(rb.pageBreaks && rb.pageBreaks.length ? { pageBreaks: rb.pageBreaks } : {}),
-            ...(rb.kind === 'pdf-page' ? { type: 'pdf-page', picture: true, width: rb.width, height: rb.height } : {}),
+            ...(rb.kind === 'pdf-page' ? { type: 'pdf-page', picture: true, width: rb.width, height: rb.height, ...(rb.crop ? { crop: rb.crop } : {}), ...(rb.alt ? { alt: rb.alt } : {}) } : {}),
             ...(rb.kind === 'table' ? { headers: rb.headers, rows: rb.rows } : {}),
             text: rb.text,
             ...(rb.em && rb.em.length ? { em: rb.em } : {}),
