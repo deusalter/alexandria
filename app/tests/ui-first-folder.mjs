@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
+import { mock } from 'node:test';
 import path from 'node:path';
 import { startServer } from '../server/index.mjs';
 import { getActiveArchiveIndex } from '../server/index-db.mjs';
@@ -21,6 +22,19 @@ try {
   }
   srv = await startServer({ archiveDir, port: 0 });
   const url = 'http://127.0.0.1:' + srv.port;
+  // A resting graph keeps a preview while a folder may be arriving. A full
+  // scan here can finish indexing the folder before its first worker batch.
+  const begin = mock.method(getActiveArchiveIndex(archiveDir), 'beginMutation');
+  try {
+    const picture = await fetch(url + '/api/graph/sight?graph=planet&light=night', {
+      method: 'POST', headers: { 'Content-Type': 'image/jpeg', 'X-Alexandria-Token': srv.token },
+      body: new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]),
+    });
+    assert.equal(picture.status, 201);
+    assert.equal(begin.mock.callCount(), 0, 'keeping a graph preview must not reindex the archive');
+  } finally {
+    begin.mock.restore();
+  }
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
   const page = await context.newPage();
   await page.goto(url + '/?token=' + srv.token + '&theme=mordant&fresh=1&nohint#library');
