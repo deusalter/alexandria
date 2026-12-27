@@ -1,0 +1,38 @@
+import { equal, ok, openReader } from './helpers/reader.mjs';
+import { readings } from './looks/reading-year.mjs';
+
+const t = await openReader(), { check } = t.runner;
+await check('the Library opens an empty history without guessing reading days', async () => {
+  const p = await t.page('#library', { ready: '.lib-lead' });
+  await p.click('.lib-do a[href="#your-reading"]');
+  await p.waitForSelector('.yr-page .nothing');
+  equal(await p.locator('.yr-mark').count(), 0, 'no marks');
+});
+readings(t.dir, 7);
+for (const theme of ['legenda', 'mordant', 'tacet']) {
+  await check('open a reading day with the keyboard in ' + theme, async () => {
+    const p = await t.page('#your-reading', { ready: '.yr-mark', query: '?theme=' + theme });
+    equal(await p.locator('.yr-mark').count(), 6, 'one mark per reading day');
+    const active = p.locator('.yr-mark[tabindex="0"]');
+    await active.focus();
+    await p.keyboard.press('ArrowLeft');
+    equal(await active.getAttribute('data-date'), '2026-12-25', 'previous evening');
+    ok((await p.innerText('.yr-detail')).includes('25 December'), 'detail');
+    await p.getByRole('button', { name: 'Pace', exact: true }).click();
+    ok((await p.innerText('.yr-books')).includes('By hour'), 'pace');
+    await p.getByRole('button', { name: 'Books', exact: true }).click();
+    await p.locator('.yr-trace button').first().click();
+    await p.waitForSelector('.yr-detail');
+    await p.getByRole('button', { name: 'Days in a row', exact: true }).click();
+    await p.getByRole('button', { name: 'Midnight' }).click();
+    equal(await p.getByRole('button', { name: 'Midnight' }).getAttribute('aria-pressed'), 'true', 'midnight');
+  });
+}
+await check('Search finds the page by pace', async () => {
+  const p = await t.page('#library', { ready: '.lib-lead' });
+  await p.keyboard.press('Control+k');
+  await p.locator('#finder input').fill('pace');
+  await p.locator('.fi-hit').filter({ hasText: 'Your reading' }).first().click();
+  await p.waitForSelector('.yr-detail');
+});
+await t.finish();
