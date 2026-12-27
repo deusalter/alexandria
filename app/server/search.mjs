@@ -989,19 +989,10 @@ function hydrateHit(row, parsed, chapterMap, idx, near = null, lacking = null) {
 }
 
 /** What says it so (`fts`): in its text, or, if it is no chapter of a book, in its name. */
-function saidSo(idx, fts, kindOf, firstOnly = false) {
+function saidSo(idx, fts, kindOf) {
   if (!fts) return new Set();
   try {
-    const stmt = idx.db.prepare('SELECT rowid FROM search_fts WHERE search_fts MATCH ?');
-    if (firstOnly) {
-      const first = stmt.get(`{content} : (${fts})`);
-      if (first) return new Set([first.rowid]);
-      for (const { rowid } of stmt.iterate(`{content title} : (${fts})`)) {
-        if (kindOf(rowid) !== 1) return new Set([rowid]);
-      }
-      return new Set();
-    }
-    const having = (columns) => stmt.all(`{${columns}} : (${fts})`).map((r) => r.rowid);
+    const having = (columns) => idx.db.prepare('SELECT rowid FROM search_fts WHERE search_fts MATCH ?').all(`{${columns}} : (${fts})`).map((r) => r.rowid);
     return new Set([...having('content'), ...having('content title').filter((id) => kindOf(id) !== 1)]);
   } catch {
     return new Set();
@@ -1501,10 +1492,6 @@ export async function searchArchive(archiveDir, opts = {}, snapshot = null) {
     // Count them below as usual, without ranking them for a passage page
     // that will have no hits. Include the nearest chapters in this test.
     const noPassage = snapshot && opts.kind === 'passage' && !ftsRows.some(r => kindOf(r.doc_id) === 1);
-    // Even an empty page needs the exact phrase flag for spelling.
-    const exactElsewhere = noPassage && !one &&
-      (!parsed.whole || saidSo(idx, parsed.whole.ftsMatch, kindOf, true).size > 0) &&
-      saidSo(idx, (parsed.whole || parsed).asTyped?.fts, kindOf, true).size > 0;
     const halves = noPassage ? [null, { row: new Set(), near: new Set() }] : [parsed.whole, parsed].map((half, i) => {
       const any = half && (i ? null : saidSo(idx, half.ftsMatch, kindOf)); // null: all of them
       return !half || any?.size === 0 ? null : { half, any, row: saidSo(idx, half.asTyped?.fts, kindOf), near: saidSo(idx, half.near, kindOf) };
@@ -1639,7 +1626,7 @@ export async function searchArchive(archiveDir, opts = {}, snapshot = null) {
       tookMs: Math.round((performance.now() - t0) * 100) / 100,
       counts,
       hits,
-      exact: noPassage ? exactElsewhere : !one && Boolean((parsed.whole ? whole?.row : growing.row)?.size), answered: nearest ? { more: nearest.more, known: near.known } : null, ...(near?.told ? { told: near.told } : {}),
+      exact: !one && Boolean((parsed.whole ? whole?.row : growing.row)?.size), answered: nearest ? { more: nearest.more, known: near.known } : null, ...(near?.told ? { told: near.told } : {}),
     };
   };
   if (snapshot) return rank(snapshot);
