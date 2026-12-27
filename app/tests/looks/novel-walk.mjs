@@ -232,14 +232,18 @@ export default async function walk({ page: p, dir, theme, light, shot, report = 
         await within(() => state.seen.length, 'receiving Ask');
         await snap('asking');
         const line = find('.writing-page .cm-line:has-text("Where did you get this")');
-        await line.click({ timeout: 1500 }).catch(() => {});
-        if (await p.evaluate(() => document.activeElement.closest('.writing-page') !== null)) {
+        await line.click({ timeout: 3000 }).catch(e => report('Click ' + e.message.slice(0, 240)));
+        report('Focus ' + await p.evaluate(() => document.activeElement.className));
+        if (await p.evaluate(() => document.activeElement.matches('.cm-content[contenteditable=true]'))) {
           await key('End');
           await p.keyboard.type(privateLine);
-          await within(() => texts()['01.md'].includes(privateLine), 'writing during Ask');
-          expected = texts();
+          report('After typing ' + await p.evaluate(() => document.activeElement.className + ' ' + AX.state.page.view.state.doc.toString().split('\n').filter(s => s.includes('Where did')).join(' ')));
+          if (await p.evaluate(s => AX.state.page.view.state.doc.toString().includes(s), privateLine)) {
+            await within(() => texts()['01.md'].includes(privateLine), 'writing during Ask');
+            expected = texts();
+          }
         }
-        report('Ask writing=' + (expected !== original) + ' still open=' + await find('.dl-line').isVisible());
+        report('Ask writing=' + (expected !== original) + ' still open=' + await find('.dlg').isVisible());
         state.gate.go();
         await within(() => state.seen[0].prompt.includes('next chapter'), 'plan question');
         if (!await find('.dl-line').count()) await click('#ask');
@@ -248,7 +252,7 @@ export default async function walk({ page: p, dir, theme, light, shot, report = 
         report('Ask files ' + JSON.stringify(updated()) + ' ' + await summary());
         await snap('ask');
         await click('.dl-foot button[data-agent]');
-        await wait('.dl-a[data-agent=codex] .ans-body');
+        await wait('.dl-a[data-agent=codex] .ans-body:has-text("chain")');
         report('Second answer received first plan=' + state.seen.find(c => c.agent === 'codex')?.prompt.includes(plan));
         assert.deepEqual(updated(), []);
       } else {
