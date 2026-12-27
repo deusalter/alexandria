@@ -11,14 +11,64 @@ const work = (gates = {}) => async (call) => { const step = stepOf(call); await 
 const ready = (p) => p.waitForSelector('.writing-page .cm-line'), open = async (more = {}) => { const a = await opened({ ready, ...more }), { p } = a; if (!more.at) { await p.waitForFunction(() => window.AX?.state.page?.view); await p.click('.writing-page .cm-line:has-text("The carts stood ready")'); } a.press = async (s) => { await p.mouse.move(300 + Math.random() * 9, 400); await p.click(s); }; return a; };
 
 const checks = [
+  () => check('the choice survives a visit to the note and only one installed agent works alone', async () => {
+    const { p } = await open();
+    await p.keyboard.press('Alt+k');
+    await p.waitForSelector('.thr-direct[aria-checked=true]');
+    const saved = p.waitForResponse(r => r.url().endsWith('/belongs') && r.request().method() === 'PUT');
+    await p.press('.thr-direct', 'ArrowRight');
+    await p.waitForSelector('.thr-first[aria-checked=true]:focus');
+    await saved;
+    await p.route('**/api/agents', r => r.fulfill({ json: [{ id: 'claude', installed: true }] }));
+    await p.goto(p.url().split('#')[0] + INES);
+    await p.reload();
+    await p.waitForSelector('.ns-work:not([hidden])');
+    await p.keyboard.press('Alt+k');
+    await p.waitForSelector('.thr-who [role=radio]');
+    equal(await p.locator('.thr-together').count(), 0, 'no Team');
+    await p.waitForSelector('.thr-first[aria-checked=true]');
+    await p.press('.thr-first', 'ArrowLeft');
+    await p.waitForSelector('.thr-direct[aria-checked=true]:focus');
+  }),
+  () => check('one change and one decision from a note', async () => {
+    const a = await open({ at: INES, ready: p => p.waitForSelector('.sheet .md-block'), answer: async call => ({
+      divides: ['share Claude Code', 'Chapter 1.', 'share Codex', 'Ines.', 'end'],
+      works: call.agent === 'claude' ? [...change(1, 'Ines counted the baskets.', 'Ines counted twice.'), 'end']
+        : [...change(REL, 'I do not know yet.', 'She knows.'), 'end'],
+      questions: call.agent === 'claude' ? ['doubt s2c1', 'from ms-the-salt-assize/01', 'words', LAW, 'why', 'Nobody spoke.', 'end'] : ['end'],
+      answers: ['keep s2c1', 'She read it.', 'end'],
+    })[stepOf(call)] }), { p } = a;
+    await p.waitForSelector('.ns-work:not([hidden])');
+    await p.keyboard.press('Alt+k');
+    await a.press('.thr-together');
+    await p.fill('.thr-ask', 'Clarify the note and chapter 1.');
+    await p.press('.thr-ask', 'Enter');
+    await p.waitForSelector('.thr-dispute');
+    await a.press('.nc-work .thr-name');
+    equal(await p.textContent('.thr-count'), '1 change · 1 to decide', 'one of each');
+    await a.press('.thr-decide');
+    await p.waitForSelector('.nc-work .thr-dispute button:focus');
+    await a.press('.thr-dispute .thr-act >> text=Leave it');
+    await p.waitForSelector('.thr-dispute', { state: 'detached' });
+    await a.press('.nc-work .thr-name');
+    equal(await p.textContent('.thr.short .thr-act'), '1 change', 'only the change remains');
+  }),
   () => check('asked together: what it may cost stands there, each share is a ply in its ink, and what they dispute waits for you', async () => {
     const gates = { works: held(), questions: held() }, a = await open({ answer: work(gates) }), { p } = a; await p.keyboard.press('Alt+k'); await p.waitForSelector('.thr-with button'); await p.waitForSelector('.thr-together'); equal([await p.locator('.thr-calls').count(), await p.locator('.thr-who [role=radio]').count()], [0, 2], 'one of them, as ever');
-    await a.press('.thr-together'); await p.waitForSelector('.thr-calls'); equal([await p.textContent('.thr-calls'), await p.locator('.thr-who [role=checkbox][aria-checked=true]').count()], ['at most 7 calls', 2], 'both'); await a.press('.thr-who [data-agent=codex]'); equal(await p.locator('.thr-who [role=checkbox][aria-checked=true]').count(), 1, 'one is left out'); await a.press('.thr-who [data-agent=claude]'); equal(await p.locator('.thr-who [role=checkbox][aria-checked=true]').count(), 1, 'never nobody'); await a.press('.thr-who [data-agent=codex]'); await p.waitForFunction(() => document.querySelector('.thr-calls') && document.querySelectorAll('.thr-who [aria-checked=true]').length === 3);
+    await a.press('.thr-together'); await p.waitForSelector('.thr-calls'); equal([await p.textContent('.thr-calls'), await p.locator('.thr-who [role=checkbox][aria-checked=true]').count()], ['at most 7 calls', 2], 'both'); await a.press('.thr-who [data-agent=codex]'); equal(await p.locator('.thr-who [role=radio][aria-checked=true]').getAttribute('data-agent'), 'claude', 'one left works alone');
+    equal(await p.getAttribute('.thr-together', 'aria-checked'), 'false', 'Team is off');
+    equal(await p.locator('.thr-calls').count(), 0, 'no team cost');
+    await a.press('.thr-together'); await p.waitForFunction(() => document.querySelector('.thr-calls') && document.querySelectorAll('.thr-who [aria-checked=true]').length === 3);
     await p.fill('.thr-ask', 'What does she know?'); await p.press('.thr-ask', 'Enter'); await p.waitForSelector('.ply.is-todo >> nth=1', { state: 'attached' }); equal(await p.locator('.thr-plies .ply-what').allTextContents(), ['Claude Code Chapter 1: what she counted.', 'Codex Chapter 2, and the page on Ines.'], 'who does what'); equal(a.record().agents, ['claude', 'codex'], 'asked of both');
     gates.works.go(); await p.waitForSelector('.ply.is-worked .ply-other', { state: 'attached' }); ok(!a.text(1).includes('twice'), 'nothing is written while they question it'); gates.questions.go(); await p.waitForSelector('.thr[data-state=done]', { state: 'attached' });
     await within(async () => (await p.locator('.writing-page .ed-hand[data-agent=claude]').allTextContents()).join('').includes('twice') || (await p.locator('.thr-knot[data-agent=claude]').count()) === 1, 'in its ink'); ok(a.text(1).includes('baskets twice') && a.ines().includes('read the line'), 'what held is in'); ok(a.text(2).includes('could not have said why'), 'what they dispute is not');
+    await p.keyboard.press('Alt+k');
+    await p.waitForSelector('.thr-decide');
+    equal(await p.textContent('.thr-count'), '2 changes · 1 to decide', 'the disputed change is separate');
+    await p.press('.thr-decide', 'Enter');
+    await p.waitForSelector('.thr-dispute button:focus');
     const d = await p.textContent('.thr-dispute'); ok(d.includes('Then she would have asked.') && d.includes(LAW) && d.includes('She hides it.') && d.includes('Claude Code'), 'both sides, and the words: ' + d); equal(await p.locator('.thr-dispute .ply-cross path').count(), 3, 'their threads cross'); equal(await p.locator('.thr-sheet').count(), 1, 'the note hangs from the thread'); equal(await p.getAttribute('.thr-sheet', 'data-agent'), 'codex', 'in the ink of who wrote it');
-    await a.press('.thr-dispute .thr-act >> text=Put it in'); await within(() => a.text(2).includes('Ines knew why.'), 'one press'); await p.waitForSelector('.thr-dispute', { state: 'detached' }); await p.keyboard.press('Alt+k'); await p.waitForSelector('.thr.short .thr-now'); equal(await p.evaluate(() => [...document.querySelectorAll('.thr.short .thr-now .mk-name')].map((x) => [x.dataset.agent, x.textContent].join())), ['claude,Claude Code', 'codex,Codex'], 'as a line too, each in its own ink'); await p.keyboard.press('Escape'); await a.press('.thr-act >> text=Step back'); await within(() => !a.text(1).includes('twice') && !a.text(2).includes('knew why') && a.ines().includes('I do not know yet.'), 'and all of it back');
+    await a.press('.thr-dispute .thr-act >> text=Put it in'); await within(() => a.text(2).includes('Ines knew why.'), 'one press'); await p.waitForSelector('.thr-dispute', { state: 'detached' }); await p.keyboard.press('Alt+k'); await p.waitForSelector('.thr.short .thr-now'); equal(await p.locator('.thr-decide').count(), 0, 'nothing to decide'); equal(await p.evaluate(() => [...document.querySelectorAll('.thr.short .thr-now .mk-name')].map((x) => [x.dataset.agent, x.textContent].join())), ['claude,Claude Code', 'codex,Codex'], 'as a line too, each in its own ink'); await p.keyboard.press('Escape'); await a.press('.thr-act >> text=Step back'); await within(() => !a.text(1).includes('twice') && !a.text(2).includes('knew why') && a.ines().includes('I do not know yet.'), 'and all of it back');
   }),
   () => check('Team stays chosen for the next time, a name at the beginning asks one alone, and a note has two inks', async () => {
     const a = await open({ at: INES, ready: (p) => p.waitForSelector('.sheet .md-block'), answer: async (call) => (stepOf(call) === 'divides' ? ['share Claude Code', 'The first words.', 'share Codex', 'The last.', 'end'] : stepOf(call) === 'works' ? [...(call.agent === 'claude' ? change(REL, 'Keeper of the tally.', 'She keeps the tally.') : change(REL, 'I do not know yet.', 'She has read the line.')), 'end'] : ['end']) }), { p } = a; await p.waitForSelector('.ns-work:not([hidden])');

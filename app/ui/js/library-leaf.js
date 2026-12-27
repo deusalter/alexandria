@@ -170,10 +170,7 @@ export function takeDown(page, shelf, ctx, leaf, details) {
     place();
     neighbours.replaceChildren(...ids.slice(begin, begin + 9).map(x => h('button', { type: 'button', 'aria-current': x === id ? 'true' : null, onclick: () => show(x) }, name(A.get(x)))));
     const title = h('h2', { id: 'down-title', 'aria-label': w.title || id }, more || w.title || id);
-    cover.style.setProperty('--cloth', w.spineColor || 'var(--ground-ink)');
-    delete cover.dataset.board;
-    const plain = () => { cover.dataset.board = board(w); cover.replaceChildren(h('div', null, h('em', null, w.title), h('small', null, w.author))); };
-    if (w.cover && !w.coverLost && w.binding !== 'cloth') cover.replaceChildren(picture(coverOf(w), { alt: '', onerror: plain })); else plain();
+    dressCover(cover, w);
     enter.textContent = word;
     side.replaceChildren(...[h('small', null, [by, of].filter(Boolean).join(' · ')), title, thread, margin, said, ties].filter(Boolean));
     side.scrollTop = 0;
@@ -221,6 +218,13 @@ function edition(w) {
   const e = { type, faded, old, modern, die };
   editions.set(w, e); return e;
 }
+export function dressCover(cover, w) {
+  cover.style.setProperty('--cloth', w.spineColor || 'var(--ground-ink)');
+  delete cover.dataset.board;
+  const plain = () => { cover.dataset.board = board(w); cover.replaceChildren(h('div', null, h('em', null, w.title), h('small', null, w.author))); };
+  if (w.cover && !w.coverLost && w.binding !== 'cloth') cover.replaceChildren(picture(coverOf(w), { alt: '', onerror: plain })); else plain();
+}
+
 const board = w => ['label', 'marble', 'stamp', 'series', 'wrapper'][edition(w).die % 5];
 const rules = y => 'M1 ' + y + 'h30m-30 3h30';
 const leaf = 'M16 0C7 12 25 12 16 0M16 12Q4 12 5 4Q12 4 16 12Q20 4 27 4Q28 12 16 12M16 8v9';
