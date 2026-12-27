@@ -1305,15 +1305,27 @@ export function mountHome(host, route, ctx) {
       if (!dead) setStatus('Could not verify the current chapter plan.');
       return null;
     }
+    const startedConflict = expectedRevOverride !== null ? (planConflictByN.get(numN) || null) : null;
+    const sentLocalSnap = startedConflict ? JSON.stringify(startedConflict.localPatch || {}) : null;
     plansEpoch++;
     const payload = { ...patch, expectedRev: useRev };
     try {
       const res = await ctx.api('PUT', `/api/manuscripts/${encodeURIComponent(msId)}/plans/${numN}`, payload);
       plansEpoch++;
-      planConflictByN.delete(numN);
+      const newerWhilePending =
+        startedConflict &&
+        planConflictByN.get(numN) === startedConflict &&
+        JSON.stringify(startedConflict.localPatch || {}) !== sentLocalSnap
+          ? { ...startedConflict.localPatch }
+          : null;
+      if (!startedConflict || planConflictByN.get(numN) === startedConflict) planConflictByN.delete(numN);
       unsavedByN.delete(numN);
       if (res.plan?.file) plansByN.set(numN, res.plan);
       else plansByN.delete(numN);
+      if (newerWhilePending) {
+        unsavedByN.set(numN, { patch: newerWhilePending, baseRev: res.plan?.rev || emptyPlanRev || '' });
+        saveChapterPlan(numN, null);
+      }
       if (dead) return res.plan || null;
       if (undoLabel && undoFn) {
         pushUndo({ label: undoLabel, undo: undoFn });
@@ -1327,17 +1339,23 @@ export function mountHome(host, route, ctx) {
       return res.plan;
     } catch (err) {
       if (err.status === 409 && err.data?.plan) {
+        if (startedConflict && planConflictByN.get(numN) !== startedConflict) return null;
         const prevLocal = planConflictByN.get(numN)?.localPatch || {};
-        planConflictByN.set(numN, { serverPlan: err.data.plan, localPatch: { ...prevLocal, ...patch } });
+        planConflictByN.set(numN, { serverPlan: err.data.plan, localPatch: { ...patch, ...prevLocal } });
         unsavedByN.delete(numN);
         if (!dead) {
           if (numN === Number(selectedN)) showPlanConflictBanner(numN);
           setStatus('This plan changed elsewhere. Both versions are kept here.');
         }
       } else {
-        if (planConflictByN.has(numN)) {
+        if (startedConflict) {
+          if (planConflictByN.get(numN) === startedConflict) {
+            startedConflict.localPatch = { ...patch, ...(startedConflict.localPatch || {}) };
+            unsavedByN.delete(numN);
+          }
+        } else if (planConflictByN.has(numN)) {
           const activeConflict = planConflictByN.get(numN);
-          activeConflict.localPatch = { ...activeConflict.localPatch, ...patch };
+          activeConflict.localPatch = { ...patch, ...(activeConflict.localPatch || {}) };
           unsavedByN.delete(numN);
         } else {
           unsavedByN.set(numN, { patch, baseRev: useRev });
@@ -1382,7 +1400,9 @@ export function mountHome(host, route, ctx) {
           {
             type: 'button',
             class: 'sh-plan-conflict-btn',
-            onclick: async () => {
+            onclick: async (e) => {
+              const btn = e.currentTarget;
+              if (btn.disabled) return;
               clearTimeout(savePlanTimer);
               pendingPlanSave = null;
               const c = planConflictByN.get(Number(n));
@@ -1390,9 +1410,14 @@ export function mountHome(host, route, ctx) {
               const liveText = leftPane.querySelector('.sh-plan-text')?.value?.trim();
               const nextPatch = c.localPatch.plan !== undefined && liveText !== undefined
                 ? { ...c.localPatch, plan: liveText }
-                : c.localPatch;
-              const saved = await saveChapterPlan(n, nextPatch, { expectedRevOverride: c.serverPlan.rev || emptyPlanRev || '' });
-              if (saved) renderDesk();
+                : { ...c.localPatch };
+              btn.disabled = true;
+              try {
+                const saved = await saveChapterPlan(n, nextPatch, { expectedRevOverride: c.serverPlan.rev || emptyPlanRev || '' });
+                if (saved) renderDesk();
+              } finally {
+                btn.disabled = false;
+              }
             },
           },
           'Keep mine'

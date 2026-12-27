@@ -220,19 +220,50 @@ await check('project-name switcher, Alt+P from Home and writing page, quick cros
   equal(conflictSaved, 'error', 'unresolved departure conflict keeps ax:save returning error');
   await p.evaluate((id) => { location.hash = `#studio/${id}/home?ch=2`; }, t.MS);
   await p.waitForSelector('.sh-plan-conflict');
-  // Failed "Keep mine" (500) must not leave a stale retry after choosing "Use other version"
+  // Delayed "Keep mine" (held PUT returning 500) while editing to "Local revised" AND while clicking "Use other version"
+  let releaseHeldPut = null;
+  let heldPutStarted = null;
+  const heldReady = () => new Promise((r) => { heldPutStarted = r; });
+  await p.unroute(`**/api/manuscripts/${t.MS}/plans/**`);
+  await p.route(`**/api/manuscripts/${t.MS}/plans/**`, async (r) => {
+    if (r.request().method() === 'PUT' && failPut) {
+      if (heldPutStarted) {
+        const notify = heldPutStarted; heldPutStarted = null;
+        notify();
+        await new Promise((res) => { releaseHeldPut = res; });
+      }
+      return r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"Disk full"}' });
+    }
+    return r.continue();
+  });
+  // Sub-case A: edit plan while Keep mine PUT is pending -> 500 must NOT overwrite "Local revised" with older "Local"
   failPut = true;
+  let waitA = heldReady();
   await p.click('.sh-plan-conflict-btn:has-text("Keep mine")');
+  await waitA;
+  await p.fill('.sh-plan-text', 'Local revised');
+  releaseHeldPut?.(); releaseHeldPut = null;
   await p.waitForSelector('.sh-undo-msg');
+  await p.evaluate((id) => { location.hash = `#studio/${id}/home`; }, vol2);
+  await p.waitForFunction((id) => document.querySelector('.page.studio-home')?.dataset.ms === id, vol2);
+  await p.evaluate((id) => { location.hash = `#studio/${id}/home?ch=2`; }, t.MS);
+  await p.waitForSelector('.sh-plan-conflict');
+  equal(await p.locator('.sh-plan-text').inputValue(), 'Local revised', 'delayed Keep mine 500 preserves newer edit made while request was pending');
+
+  // Sub-case B: click "Use other version" while Keep mine PUT is pending -> 500 must NOT re-queue stale retry
+  let waitB = heldReady();
+  await p.click('.sh-plan-conflict-btn:has-text("Keep mine")');
+  await waitB;
   await p.click('.sh-plan-conflict-btn:has-text("Use other version")');
   await p.waitForFunction(() => !document.querySelector('.sh-plan-conflict'));
+  releaseHeldPut?.(); releaseHeldPut = null;
   failPut = false;
   await p.evaluate((id) => { location.hash = `#studio/${id}/home`; }, vol2);
   await p.waitForFunction((id) => document.querySelector('.page.studio-home')?.dataset.ms === id, vol2);
   await p.evaluate((id) => { location.hash = `#studio/${id}/home?ch=2`; }, t.MS);
   await p.waitForFunction((id) => document.querySelector('.page.studio-home')?.dataset.ms === id, t.MS);
   const afterUseOther = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans['02'];
-  ok((afterUseOther?.questions || []).includes('Remote Q'), 'failed Keep mine followed by Use other version never replays stale local patch');
+  ok((afterUseOther?.questions || []).includes('Remote Q'), 'delayed Keep mine 500 after Use other version never replays stale local patch');
 
   // 8. Unknown original revision (failed initial GET /plans) promotes to conflict on return instead of overwriting remote questions
   let failGetPlans = true;
