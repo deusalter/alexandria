@@ -21,7 +21,7 @@ export function displayBook(work) {
   if (!split) return work;
   const who = split[1].trim();
   if (author.length ? !author.some(a => fold(spoken(a)) === fold(spoken(who))) : !inverted.test(who)) return work;
-  const title = (written || split)[2].trim();
+  const title = (written && fold(written[1]) === fold(who) ? written : split)[2].trim();
   if (!title || !/\p{L}/u.test(title)) return work;
   const shown = { ...work, title };
   if (!work.shortEdited && typeof work.short === 'string' && fold(work.short).startsWith(fold(who) + ' ')) {
