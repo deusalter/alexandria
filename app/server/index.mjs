@@ -2,7 +2,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { serveStatic } from './static.mjs';
+import { sendMissing, serveStatic } from './static.mjs';
 import {
   ensureArchiveLayout,
   retainArchiveIndex,
@@ -287,7 +287,7 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
 
       const handled = await serveStatic(req, res, { token: serverToken, ticketStore });
       if (!handled && !res.headersSent) {
-        sendJson(res, 404, { error: 'Not found.' });
+        sendMissing(req, res);
       }
     })().catch((err) => {
       const statusCode =

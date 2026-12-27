@@ -116,7 +116,8 @@ try {
     put('manuscripts/ms-salt/01.md', many(30, (n) => `YOURS-300, paragraph THEIRS-${n}.`).join('\n\n'));
     put('books/w-sea/text/001.json', { id: 't-sea-1', workId: 'w-sea', n: 1, title: 'The Mast-Head', blocks: many(20, (n) => ({ id: `t-sea-1:${n}`, n, kind: 'p', text: `THEIRS-${100 + n} ran the sea.` })) });
     put('state.json', { 'last.studio': 'ms-salt/01', 'last.reader': 't-sea-1', 'place.w-sea': { textId: 't-sea-1', block: 't-sea-1:19', at: 0 } });
-    for (const n of many(9, (i) => i)) put(`discoveries/d-${n}.json`, { id: `d-${n}`, status: 'new', title: 'Two', thesis: 'They meet.', nodes: [{ ref: 't-shore-1:1', quote: `THEIRS-${200 + n}`, type: 'block' }, { ref: 't-sea-1:1', quote: `THEIRS-${300 + n}`, type: 'block' }] });
+    for (const n of many(9, (i) => i)) put(`discoveries/d-${n}.json`, { id: `d-${n}`, status: 'new', title: 'Two', thesis: 'They meet.', nodes: [{ ref: `t-sea-2:${n}`, quote: `THEIRS-${200 + n}`, type: 'block' }, { ref: `t-sea-2:${n}`, quote: `THEIRS-${300 + n}`, type: 'block' }] });
+    put('books/w-sea/text/002.json', { id: 't-sea-2', workId: 'w-sea', n: 2, title: 'Later', blocks: many(9, (n) => ({ id: `t-sea-2:${n}`, n, kind: 'p', text: `THEIRS-${200 + n} and THEIRS-${300 + n} ran apart.` })) });
     for (const n of many(14, (i) => i)) { const day = `2026-12-${String(n).padStart(2, '0')}`; old.push(day); put(`mornings/${day}.json`, { day, agent: 'claude', do: [{ verb: 'morning.compose', params: { day, lead: 'passage', passage: { ref: `t-shore-1:${26 + n}`, quote: `YOURS-${26 + n} is what the tide left` }, question: { text: `Was it ${n}?`, about: 't-sea-1' } } }] }); }
     const sent = []; await composeMorning(dir, { day: '2026-12-23', runner: async ({ prompt }) => { sent.push(prompt); return 'nothing'; } });
     const seen = (re) => new Set(sent.flatMap((p) => p.match(re) || [])), own = seen(/YOURS-\d+/g), others = seen(/THEIRS-\d+/g);

@@ -7,6 +7,7 @@ import { lay, mark as only } from './rows.js';
 import { beginIn, writeIn } from './blank.js';
 import { add, bodyOf, headings, indexAt, joinUp, kin, move, moveHeading, moveScene, places, propsEnd, reach, remove, rename, scenes, section, sectionOf, sections, UNTITLED } from './text.js';
 import { carryScene } from './carry.js';
+import { dayField } from '../js/day.js';
 import { shownName, spoken, unnoted } from './setting.js';
 
 // o: { host, view, draft, essay, width(), go(pos), back(spot), spot(), generic(i, state), words(s), total(), today(), goals(), want({ targetWords, targetDate, dayTarget }), share(), noteDay(), num(n), say(text, act), meta(), announce(words), undo(), redo(), onClose(from) }
@@ -17,9 +18,7 @@ export function makeContents(o) {
   const title = field('pp-book', 'Title of the manuscript', { placeholder: UNTITLED, 'aria-label': 'Title of the manuscript', onchange: () => { const t = title.value.trim(), now = () => { title.value = titled(); }; if (!t) now(); else if (t !== o.meta().title) draft.patch({ title: t }).catch(() => { if (title.value.trim() === t) now(); o.say('The title could not be saved.'); }); } });
   const unkept = () => { later(); o.say('The number could not be saved.'); }, goal = (name, get, set) => { const el = h('input', { type: 'text', inputmode: 'numeric', class: 'pp-goal', 'aria-label': name, title: name, 'aria-description': '', placeholder: '–', onchange: () => { const n = parseInt(el.value.replace(/[^\d]/g, ''), 10); set(n > 0 ? n : null); el.value = n > 0 ? o.num(n) : ''; }, onfocus: () => el.select() }); el.sync = () => { if (document.activeElement !== el) el.value = get() ? o.num(get()) : ''; }; return el; };
   const count = h('span'), day = h('span'), bookGoal = goal('Words you want in the whole', () => o.goals().words, (n) => o.want(n ? { targetWords: n } : { targetWords: null, targetDate: null }).then(later, unkept)), dayGoal = goal('Words you want in a day', () => o.goals().day, (n) => o.want({ dayTarget: n }).then(later, unkept)),
-    by = h('input', { type: 'date', class: 'pp-goal pp-date', 'aria-label': 'The day you want it by', title: 'The day you want it by', 'aria-description': '', onfocus: () => { asked = o.goals().until || null; }, onchange: () => { if (whole()) by.keep(); }, onblur: () => { if (whole()) by.keep(); else by.value = o.goals().until || ''; } }), until = h('span', { class: 'pp-until' }, ' by ', by);
-  let asked = null; by.keep = () => { const day = by.value || null; if (day === asked) return; asked = day; o.want({ targetDate: day }).then(later, () => { asked = o.goals().until || null; o.say('The day could not be saved.'); }); };   // emptied by the keyboard, a date says so only as you leave it
-  const whole = () => !by.validity.badInput && !(by.value && by.value < '1900');   // 31 April on the way to 30 April is no day, and takes none away
+    by = dayField({ label: 'The day you want it by', className: 'pp-goal pp-date', onPick: (day) => o.want({ targetDate: day }).then(later, () => { by.set(o.goals().until); o.say('The day could not be saved.'); }) }), until = h('span', { class: 'pp-until' }, ' by ', by.el);
   const today = h('span', null, day, ' today of ', dayGoal), top = h('div', { class: 'pp-top' }, title, h('div', { class: 'pp-sums' }, h('span', null, count, ' of ', bookGoal, until), today), h('nav', { class: 'pp-out', 'aria-label': 'This manuscript' }, o.ways.map(([name, to]) => h('a', { href: to }, name))));
   const list = h('div', { class: 'pp-list', id: 'desk-list', role: 'listbox', tabindex: '0', 'aria-label': 'Parts, chapters and scenes' }), gap = h('div', { class: 'pp-gap', hidden: true });
   const name = field('pp-name', 'Name', { 'aria-label': 'Name', onchange: () => { const r = rows[on]; if (r && !r.inner) view.dispatch(rename(st(), r.i, name.value)); } }), about = h('textarea', { class: 'pp-about', rows: '3', 'data-kept': 'yes', placeholder: 'What happens in it', onchange: () => { const r = rows[on]; if (r?.s.kind === 'chapter') { draft.tell(r.s.n, { summary: about.value.trim() }); later(); } } });
@@ -70,7 +69,7 @@ export function makeContents(o) {
     }
     lay(list, [...out, gap]); let at = rows.findIndex((r) => r.key === key); if (at < 0) at = rows.findIndex((r) => r.i === cur && !r.inner); choose(Math.max(0, at), keep ? 'nearest' : null); sums();
   }
-  function sums() { count.textContent = o.num(o.total()) + ' words'; day.textContent = o.today() === null ? '–' : o.num(o.today()); for (const g of [bookGoal, dayGoal, chapterGoal]) g.sync(); const { words, until: d, day: own } = o.goals(), due = o.share(); until.hidden = !words; if (document.activeElement !== by) by.value = d || ''; by.classList.toggle('none', !d); dayGoal.placeholder = !own && due ? o.num(due) : '–'; if (document.activeElement !== title) title.value = titled(); }
+  function sums() { count.textContent = o.num(o.total()) + ' words'; day.textContent = o.today() === null ? '–' : o.num(o.today()); for (const g of [bookGoal, dayGoal, chapterGoal]) g.sync(); const { words, until: d, day: own } = o.goals(), due = o.share(); until.hidden = !words; by.set(d); by.button.classList.toggle('none', !d); dayGoal.placeholder = !own && due ? o.num(due) : '–'; if (document.activeElement !== title) title.value = titled(); }
   function choose(i, into = 'nearest') {
     if (!rows.length) return; i = Math.max(0, Math.min(rows.length - 1, i)); on = i; only(rows, on); const r = rows[on], last = trail.at(-1); if (last?.doc === st().doc) last.key = r.key; list.setAttribute('aria-activedescendant', r.el.id); if (into) r.el.scrollIntoView({ block: into });
     card.hidden = !!r.inner; if (card.hidden) return; const ch = r.s.kind === 'chapter', m = draft.more.get(r.s.n); if (document.activeElement !== name) name.value = r.s.title; name.placeholder = o.generic(r.i, st()); about.hidden = long.parentNode.hidden = !ch; if (document.activeElement !== about) about.value = (ch && m?.summary) || ''; if (ch) long.textContent = o.num(o.words(r.s)) + ' words'; chapterGoal.sync(); names.sync();
@@ -149,15 +148,25 @@ export function makeContents(o) {
   list.addEventListener('pointerdown', (e) => { const r = e.target.closest('.pp-row')?._r; if (!r || e.button) return; list.focus({ preventScroll: true }); drag = { r, y: e.clientY, id: e.pointerId, on: false, to: null }; addEventListener('pointerup', () => { if (drag && !drag.on) drop(false); }, { once: true }); });   // let go beside the list: nothing was pressed
   list.addEventListener('pointermove', (e) => {
     if (!drag) return; if (!e.buttons) return drop(false); if (!drag.on) { if (Math.abs(e.clientY - drag.y) < 5) return; drag.on = true; list.setPointerCapture(drag.id); drag.r.el.classList.add('dragged'); }
-    const box = list.getBoundingClientRect(), y0 = e.clientY; let into = null; if (e.clientX < box.left - 40 || e.clientX > box.right + 40) { drag.into?.el.classList.remove('into'); drag.into = null; drag.at = false; gap.hidden = true; return; }   // carried out at the side, it is let go
+    drag.x = e.clientX; drag.y1 = e.clientY; over(); drag.roll ||= requestAnimationFrame((t) => roll(t, t));
+  });
+  // Held at the top or the bottom for a moment, the list goes on by itself, slowly at first, and the faster the nearer to the edge: from the last of sixty chapters to the first is one pull.
+  function roll(t, before) {
+    if (!drag?.on) return; drag.roll = requestAnimationFrame((next) => roll(next, t)); const box = list.getBoundingClientRect(), edge = Math.min(36 * (o.scale?.() || 1), box.height / 5); if (drag.at === false) return;
+    const deep = drag.y1 < box.top + edge ? drag.y1 - box.top - edge : drag.y1 > box.bottom - edge ? drag.y1 - box.bottom + edge : 0; if (!deep) { drag.left = 0; drag.held = null; return; }
+    drag.held ??= t; const sure = Math.min(1, (t - drag.held - 350) / 700); if (sure <= 0) return;   // to put it one place on is no reason to go
+    const by = (drag.left || 0) + sure * Math.max(-1.2, Math.min(1.2, deep / edge)) * Math.min(50, t - before) * 1.4, whole = Math.trunc(by), was = list.scrollTop; drag.left = by - whole; list.scrollTop += whole; if (list.scrollTop !== was) over();
+  }
+  function over() {
+    const box = list.getBoundingClientRect(), e = { clientX: drag.x, clientY: drag.y1 }, y0 = e.clientY; let into = null; if (e.clientX < box.left - 40 || e.clientX > box.right + 40) { drag.into?.el.classList.remove('into'); drag.into = null; drag.at = false; gap.hidden = true; return; }   // carried out at the side, it is let go
     if (drag.r.scene != null && y0 >= box.top && y0 < box.bottom) into = rows.find((x) => { const r = x.el.getBoundingClientRect(); return x.s.kind === 'chapter' && !x.inner && x.i !== drag.r.i && y0 >= r.top && y0 < r.bottom; }) || null;
     if (drag.into !== into) { drag.into?.el.classList.remove('into'); into?.el.classList.add('into'); drag.into = into; }
-    const heads = drag.r.heading != null && headings(st(), section(st(), drag.r.i)), near = heads && kin(heads, drag.r.heading), may = rows.filter((x) => heads ? near.includes(x.heading) : drag.r.scene != null ? x.scene != null : drag.r.s.kind === 'part' ? x.s.kind === 'part' : !x.inner); if (e.clientY < box.top + 30) list.scrollTop -= 12; else if (e.clientY > box.bottom - 30) list.scrollTop += 12;
+    const heads = drag.r.heading != null && headings(st(), section(st(), drag.r.i)), near = heads && kin(heads, drag.r.heading), may = rows.filter((x) => heads ? near.includes(x.heading) : drag.r.scene != null ? x.scene != null : drag.r.s.kind === 'part' ? x.s.kind === 'part' : !x.inner);
     const next = may.find((x) => { const r = x.el.getBoundingClientRect(); return e.clientY < r.top + r.height / 2; }); drag.to = next || null; drag.at = true;
     const end = (heads ? rows.findLast((x) => x.inner && x.pos <= heads[near.at(-1)].to) : drag.r.inner ? rows.findLast((x) => x.inner) : rows.at(-1)).el, y = next ? next.el.offsetTop : end.offsetTop + end.offsetHeight; gap.hidden = !!into; gap.style.top = y + 'px';
-  });
+  }
   function drop(yes) {
-    const g = drag; drag = null; gap.hidden = true; if (!g) return; g.r.el.classList.remove('dragged'); g.into?.el.classList.remove('into'); if (!g.on) { if (yes) { const same = twice && rows.find((x) => x.key === twice), r = same || g.r; pressed = r.key; was = null; choose(rows.indexOf(r)); if (same) { close(true); o.go(into(r)); } else { see(r); draw(r.key); } } return; }   // a click goes there; looking around with the arrows can be taken back with Escape
+    const g = drag; drag = null; gap.hidden = true; cancelAnimationFrame(g?.roll); if (!g) return; g.r.el.classList.remove('dragged'); g.into?.el.classList.remove('into'); if (!g.on) { if (yes) { const same = twice && rows.find((x) => x.key === twice), r = same || g.r; pressed = r.key; was = null; choose(rows.indexOf(r)); if (same) { close(true); o.go(into(r)); } else { see(r); draw(r.key); } } return; }   // a click goes there; looking around with the arrows can be taken back with Escape
     if (!yes || !g.at) return;
     const state = st(), l = state.field(places);
     if (g.into) { const c = section(state, g.into.i), at = scenes(state, c).length, t = carryScene(state, section(state, g.r.i), g.r.scene, c, at); if (t) { send(t, g.r); draw(`s${c.n}.${at}`); see(rows[on]); } return; }
