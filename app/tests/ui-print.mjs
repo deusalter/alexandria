@@ -15,7 +15,7 @@ async function printed(p) {
   for (let n = 1; n <= doc.numPages; n++) { const page = await doc.getPage(n), { items } = await page.getTextContent(), w = page.getViewport({ scale: 1 }).width; out.push({ words: items.map((x) => x.str).join(' ').replace(/\s+/g, ' '), right: Math.max(...items.filter((x) => x.str.trim()).map((x) => (x.transform[4] + x.width) / w)) }); }
   return out;
 }
-const window_ = /Discoveries|Settings|Templates|Bookmark/;
+const window_ = /Settings|Templates|Bookmark/;
 
 await check('a note is printed whole, with its name, and a wide table stays on the sheet', async () => {
   const p = await t.page('#reader/' + ID); await p.evaluate(() => { AX.setLight('night'); location.hash = '#human-memory/n/Long.md'; }); await p.locator('.sheet', { hasText: 'The very last words.' }).waitFor();

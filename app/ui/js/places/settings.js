@@ -18,7 +18,7 @@ import { store } from '../store.js';
 import { handLine } from '../whole.js';
 import { chooseLight, currentTheme, followsComputer, themeOrder, themes, turn, userSetTheme } from '../themes.js';
 import { ownReads, ownWindows, readsAgain } from './agents-own.js';
-import { discoveries, mayRead, sent, writing } from './agents-see.js';
+import { mayRead, sent, writing } from './agents-see.js';
 import { checkList } from './check-list.js';
 import { putBack } from './details.js';
 
@@ -115,7 +115,7 @@ function agents(host) {
     const said = h('span', { class: 'set-soft' }), at = h('div', { class: 'set-line set-agent', 'data-agent': id }, h('span', { class: 'set-name voice', 'data-agent': id }, agentName(id)), h('div', { class: 'set-what' }, h('div', { class: 'own-row' }, said)));
     list.append(at); return { id, said, at };
   });
-  for (const at of [wide('While you write', writing), wide('Discoveries', discoveries)]) at.classList.add('set-asks');
+  wide('While you write', writing).classList.add('set-asks');
   let away = null;
   const closed = wide('Private', at => mayRead(at, () => readsAgain(own)));
   const went = wide('Sent', sent);
