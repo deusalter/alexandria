@@ -185,10 +185,11 @@ await check('outer-margin drag turns over past middle, falls back before middle,
   await p.waitForTimeout(120);
   equal(await p.evaluate(() => AX.state.page.flow.place().sheet), 2, 'restoring viewport keeps dragged sheet 2');
 
-  // 3b. Pressing ArrowRight while a drag-commit release animation is still running lands on sheet 3 (not 2).
-  await p.mouse.move(rightMarginX, 820);
+  // 3b. Pressing ArrowRight while a drag-commit release animation is still running lands on sheet 4 (not 3).
+  await p.mouse.move(1892, 920);
   await p.mouse.down();
-  await p.mouse.move(640, 780, { steps: 10 });
+  await p.mouse.move(640, 880, { steps: 10 });
+  ok(await p.evaluate(() => document.querySelector('.leaf-stage.active') !== null), 'second outer-margin drag lifts the leaf from sheet 2');
   await p.waitForTimeout(110);
   await p.mouse.up();
   await p.keyboard.press('ArrowRight');
@@ -290,12 +291,16 @@ await check('20,000-word chapter turns smoothly within half a second without lon
     };
     requestAnimationFrame(tick);
     const t0 = performance.now();
-    await AX.state.page.flow.turn(1);
-    await new Promise((r) => {
-      const poll = () => (document.querySelector('.leaf-stage.active') ? requestAnimationFrame(poll) : r());
-      requestAnimationFrame(poll);
+    let elapsed = 0;
+    const done = new Promise((r) => {
+      const st = document.querySelector('.leaf-stage');
+      const obs = new MutationObserver(() => {
+        if (!st.classList.contains('active')) { elapsed = Math.round(performance.now() - t0); obs.disconnect(); r(); }
+      });
+      obs.observe(st, { attributes: true, attributeFilter: ['class'] });
     });
-    const elapsed = Math.round(performance.now() - t0);
+    await AX.state.page.flow.turn(1);
+    await done;
     running = false;
     po.disconnect();
     const sorted = [...frames].sort((a, b) => a - b);
