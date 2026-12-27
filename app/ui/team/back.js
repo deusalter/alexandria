@@ -91,11 +91,11 @@ export function makeBack(room) {
     if (r.state === 'back') return [asked, h('div', { class: 'thr-acts' }, h('span', null, 'Taken back.'), word('Put it in again', () => room.act(r, 'take'))), ...findings(r)];
     if (r.checkNotes) {
       const pairs = still(r);
-      return [asked, ...pairs.map(f => h('div', { class: 'thr-pair', 'data-id': f.id },
+      return [...pairs.map(f => h('div', { class: 'thr-pair', 'data-id': f.id },
         h('button', { type: 'button', class: 'thr-pair-open', onclick: () => room.there(r, f.first, f) },
           h('q', null, f.first.words), h('i', null, f.second.title), h('q', null, f.second.words)),
         h('div', { class: 'thr-acts' }, word('Mend it', () => room.mend(r, f)), word('It is meant', () => meant(r, f))))),
-        !pairs.length && h('p', { class: 'thr-notice' }, r.brought ? 'Nothing is left.' : 'No contradiction found.'),
+        ...(pairs.length ? [] : [h('p', { class: 'thr-notice' }, r.brought ? 'Nothing is left.' : 'No contradiction found.')]),
         h('details', { class: 'thr-read-notes' }, h('summary', null, r.reads.notes.length === 1 ? 'Read one note' : 'Read ' + r.reads.notes.length + ' notes'),
           r.reads.notes.map(path => h('div', null, base(path))))];
     }

@@ -61,5 +61,4 @@ export default async function show({ page, shot }) {
   await page.click('.thr-check-notes');
   await page.waitForSelector('.thr-pair');
   await page.evaluate(() => Promise.all(document.getAnimations().filter(a => a.effect?.getTiming().iterations === 1).map(a => a.finished.catch(() => {}))));
-  await shot('answer');
 }
