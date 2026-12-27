@@ -1,17 +1,16 @@
 // Mordant's colour: watercolour painted by one shared WebGL2 context and handed to ordinary canvases.
 // Pigment pools at the wet edge, settles in the tooth of the paper, runs back, and lies over other colour as a glaze.
 //
-//   Wash.paint(ctx, { x, y, w, h,         the part of the sheet this canvas shows, in CSS pixels
+//   Each job: { x, y, w, h,              the part of the sheet this canvas shows, in CSS pixels
 //     dpr, night, seed, sheet: [r, g, b],
 //     layers: [{ color: [r, g, b], night, edge, gran, dens, soft, bloom, wob, seed,
-//                blobs: [[cx, cy, half width, half height, falloff, turn, strength], …] }] })
+//                blobs: [[cx, cy, half width, half height, falloff, turn, strength], …] }] }
 //
-// Returns false when the computer has no WebGL2, having drawn nothing: the caller then fills its shapes flat.
-//
-//   Wash.away([what, …], done)           the same without holding the page still: making a context and drawing wait for
+//   Wash.away([what, …], done, options)  the same without holding the page still: making a context and drawing wait for
 //                                        the graphics card, which may be busy with something else for seconds.
 //                                        done(pictures) comes later, or never without WebGL2. Returns how to call it off.
 //                                        With bare: true only the colour comes, without the sheet it was laid on.
+//                                        options.wanted() skips obsolete work. options.failed() can draw a flat fill.
 
 const NOISE = `
 float hash(vec2 p){ uvec2 q=uvec2(ivec2(p))*uvec2(1597334673u,3812015801u); uint n=(q.x^q.y)*1597334673u; return float(n>>8)*(1./16777215.); }
@@ -143,7 +142,7 @@ const MAKE = [() => { progBlob = compile(VS_BLOB, FS_BLOB); }, () => { progPaper
 function begin() {
   if (spoilt) return false; if (gl && !gl.isContextLost()) return true;
   fieldW = fieldH = seen = 0; made = false; progBlob = progPaper = progComp = null;
-  cv = globalThis.document ? document.createElement('canvas') : new OffscreenCanvas(1, 1);
+  cv = new OffscreenCanvas(1, 1);
   gl = cv.getContext('webgl2', { alpha: false, antialias: false, preserveDrawingBuffer: true, premultipliedAlpha: false });
   if (!gl || gl.isContextLost()) { gl = null; return false; }
   floatOK = !!gl.getExtension('EXT_color_buffer_float') || !!gl.getExtension('EXT_color_buffer_half_float');
@@ -232,7 +231,20 @@ function apart(boxes) {
   return out;
 }
 
-function draw(o) {
+// A command flush alone can still leave a whole row ahead of the next
+// frame. Keep at most one strip in flight, waiting in the worker.
+async function finishStrip() {
+  const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  if (!fence) return;
+  gl.flush();
+  try {
+    if (globalThis.scheduler?.yield) await globalThis.scheduler.yield();
+    while (gl.clientWaitSync(fence, 0, 0) === gl.TIMEOUT_EXPIRED) {
+      await new Promise(done => setTimeout(done, 2));
+    }
+  } finally { gl.deleteSync(fence); }
+}
+async function draw(o) {
   if (!init()) return false;
   const dpr = o.dpr || 1, W = Math.max(1, Math.round(o.w * dpr)), H = Math.max(1, Math.round(o.h * dpr));
   if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
@@ -286,31 +298,90 @@ function draw(o) {
     gl.uniform3fv(U.comp.uK, K); gl.uniform4fv(U.comp.uQ, Q);
     gl.enable(gl.SCISSOR_TEST);
     for (const { box, in: has } of apart(boxes)) {
-      const x = Math.floor(box[0] * dpr), y = Math.floor(H - box[3] * dpr); gl.scissor(x, y, Math.ceil(box[2] * dpr) - x, Math.ceil(H - box[1] * dpr) - y);
-      gl.uniform4fv(U.comp.uP, P.map((v, i) => (has.has(i >> 2) ? v : 0))); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      const x = Math.floor(box[0] * dpr), y = Math.floor(H - box[3] * dpr), w = Math.ceil(box[2] * dpr) - x, end = Math.ceil(H - box[1] * dpr);
+      gl.uniform4fv(U.comp.uP, P.map((v, i) => (has.has(i >> 2) ? v : 0)));
+      // Give the compositor a turn between strips of a large wash.
+      const rows = Math.max(1, Math.floor(65536 / (w * has.size)));
+      for (let top = y; top < end; top += rows) {
+        gl.scissor(x, top, w, Math.min(rows, end - top));
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        if (rows < end - y) {
+          await finishStrip();
+          if (gl.isContextLost()) return false;
+        }
+      }
     }
     gl.disable(gl.SCISSOR_TEST);
   }
   gl.disable(gl.BLEND); gl.bindVertexArray(null);
   return true;
 }
-function paint(ctx, o) {
-  if (!draw(o)) return false;
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.drawImage(cv, 0, 0, cv.width, cv.height, 0, 0, ctx.canvas.width, ctx.canvas.height);
-  return true;
-}
-const picture = (o) => (draw(o) ? cv.transferToImageBitmap() : null); // only in a worker
+const picture = async (o) => (await draw(o) ? cv.transferToImageBitmap() : null); // worker or offline icon maker
 // One hand paints for all, one thing after the other: each new one would need a context of its own, and the same paints mixed again.
 // What is called off before its turn is never begun. When there has been nothing to do for a while, the hand goes.
 const asked = new Map(); let hand = null, busy = 0, count = 0, idle = 0;
+let held, scheduled = false;
+// While you are typing or going from one place to another, leave the card
+// to the page. The pen is already there and the colour can wait for a pause.
+let quietAt = 0;
+function usingPage() { quietAt = performance.now() + 250; }
+if (globalThis.document) {
+  for (const event of ['input', 'keydown', 'click', 'hashchange']) addEventListener(event, usingPage, true);
+}
 function next() {
-  const [n, job] = asked.entries().next().value || []; clearTimeout(idle); if (busy) return; if (!n) { idle = setTimeout(rest, 4000); return; }
-  if (!hand) { hand = new Worker(new URL('./wash-worker.js', import.meta.url), { type: 'module' }); hand.onmessage = ({ data }) => { busy = 0; const it = asked.get(data.n); asked.delete(data.n); next(); if (it && data.pictures.every(Boolean)) it.done(data.pictures); else data.pictures.forEach((p) => p?.close()); }; hand.onerror = (e) => { e.preventDefault(); asked.clear(); rest(); }; }
-  busy = n; hand.postMessage({ n, all: job.all });
+  clearTimeout(idle);
+  if (busy || held || scheduled) return;
+  if (!asked.size) { idle = setTimeout(rest, 4000); return; }
+  if (!hand) usingPage(); // The first page has yet to appear.
+  scheduled = true;
+  requestAnimationFrame(() => requestAnimationFrame(paintNext));
+}
+function paintNext() {
+  scheduled = false;
+  // Search makes the page inert. Finish the current job, then let Search
+  // use the graphics card. Closing it may take you to a different page.
+  const main = document.getElementById('main');
+  if (main?.inert && asked.size) {
+    held = new MutationObserver(() => {
+      if (main.inert) return;
+      held.disconnect();
+      held = null; usingPage(); next();
+    });
+    held.observe(main, { attributes: true, attributeFilter: ['inert'] });
+    return;
+  }
+  if (asked.size && quietAt > performance.now()) {
+    scheduled = true;
+    setTimeout(paintNext, quietAt - performance.now());
+    return;
+  }
+  for (const [n, job] of asked) {
+    if (job.wanted && !job.wanted()) { asked.delete(n); continue; }
+    if (!hand) {
+      try { hand = new Worker(new URL('./wash-worker.js', import.meta.url), { type: 'module' }); }
+      catch { failed(); return; }
+      hand.onmessage = ({ data }) => {
+        busy = 0;
+        const it = asked.get(data.n);
+        asked.delete(data.n);
+        next();
+        if (it && data.pictures.every(Boolean)) it.done(data.pictures);
+        else { data.pictures.forEach((p) => p?.close()); it?.failed?.(); }
+      };
+      hand.onerror = (e) => { e.preventDefault(); failed(); };
+    }
+    busy = n; hand.postMessage({ n, all: job.all });
+    return;
+  }
+  idle = setTimeout(rest, 4000);
+}
+function failed() {
+  const pending = [...asked.values()];
+  asked.clear(); rest();
+  for (const it of pending) it.failed?.();
 }
 function rest() { hand?.terminate(); hand = null; busy = 0; }
-function away(all, done) { const n = ++count; asked.set(n, { all, done }); next(); return () => { asked.delete(n); }; }
+function away(all, done, { wanted, failed } = {}) { const n = ++count; asked.set(n, { all, done, wanted, failed }); next(); return () => { asked.delete(n); }; }
 
 /** What was painted on a white sheet, or by night on a black one, without the sheet: it lies on the paper that is there. */
 export function glaze(canvas, picture, night) {
@@ -325,4 +396,4 @@ export function glaze(canvas, picture, night) {
   pen.putImageData(img, 0, 0);
 }
 
-export const Wash = { paint, picture, away, ready, soon };
+export const Wash = { picture, away, soon };

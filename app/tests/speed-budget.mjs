@@ -276,7 +276,8 @@ try {
     // What the archive's check found before the window was here is asked for once, six seconds after it opens.
     await page.waitForFunction(() => performance.now() > 7000);
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-    await page.waitForTimeout(700);
+    // Worker painting and the final fade both keep data-dry on the canvas.
+    await page.waitForFunction(() => !document.querySelector('.m-shelf [data-dry]'));
     const beforeIdle = requests.length;
     const idleScriptBefore = await getScriptMs();
     const rafCount = await page.evaluate(
