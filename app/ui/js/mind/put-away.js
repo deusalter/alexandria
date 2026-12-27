@@ -97,8 +97,9 @@ function putAwayPage({ root, folders, notes, proposed }, leave, move) {
       const head = h('h2', null, heading);
       if (names.has(f)) {
         const name = h('input', { type: 'text', value: names.get(f), 'aria-label': 'New folder name', maxlength: 100 });
-        name.oninput = () => { names.set(f, name.value); heading.setAttribute('aria-label', 'Move to ' + name.value); };
-        heading.setAttribute('aria-label', 'Move to ' + title); heading.textContent = '';
+        const label = () => heading.setAttribute('aria-label', 'Move to ' + (name.value.trim() || 'new folder'));
+        name.oninput = () => { names.set(f, name.value); label(); };
+        heading.textContent = ''; label();
         head.append(name, h('small', null, 'new folder'));
       } else if (!here) head.append(h('small', null, rows.length.toLocaleString()));
       section.append(head);

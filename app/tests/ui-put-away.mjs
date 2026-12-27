@@ -19,9 +19,13 @@ await t.runner.check('revise a filing by keyboard and drag, then bring it back',
   const group = f => page.locator('.pa section').filter({ has: page.locator('h2').filter({ hasText: f }) });
   const people = group('People');
   const name = page.getByLabel('New folder name');
+  const label = () => page.locator('.pa h2:has(input) button').getAttribute('aria-label');
+  equal(await label(), 'Move to Letters');
   await name.fill('');
+  equal(await label(), 'Move to new folder');
   await people.locator('h2 button').press('Space');
   equal(await name.inputValue(), '');
+  equal(await label(), 'Move to new folder');
   equal(await move.innerText(), 'Move 40 notes');
   await people.locator('h2 button').press('Space');
   await people.locator('.pa-more').click();
@@ -33,6 +37,7 @@ await t.runner.check('revise a filing by keyboard and drag, then bring it back',
   await group('Leave here').getByText('Monday', { exact: true }).press('Enter');
   await page.getByRole('menuitem', { name: 'Plot', exact: true }).click();
   await name.fill('Post');
+  equal(await label(), 'Move to Post');
   equal(await move.innerText(), 'Move 54 notes');
   await move.click();
   await page.locator('.pa-actions').getByText('Step back').waitFor();
