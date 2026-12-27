@@ -1,0 +1,99 @@
+// A chapter and just the notes that bear on it. The model may point to a pair,
+// but never supplies a line of prose for the page or chooses a file to change.
+import { anchor } from '../../ui/desk/passage.js';
+import { forAgents, standsOpen } from './since.mjs';
+
+const stem = s => s.split('/').at(-1).replace(/\.md$/i, '');
+const fold = s => s.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
+const useful = s => new Set(fold(s).split(' ').filter(w => w.length > 3));
+const conflicts = 'Compare the chapter with the notes. Report only definite contradictions in facts, places, characters, chronology or the rules of this world. A belief, a lie, a change over time or a difference of opinion is not a contradiction.';
+const format = 'One JSON object per line. Copy each quotation character for character, including punctuation. No commentary or edits. {"sentence":"a sentence from the chapter","note":1,"words":"the exact words in that numbered note"} Finish with {"end":true}.';
+
+// A common first name can be all the chapter gives of a character's full name.
+function rank(chapter, notes) {
+  const names = ' ' + fold(chapter) + ' ', words = useful(chapter), links = new Set();
+  for (const n of notes) {
+    const title = fold(stem(n.path)), first = title.split(' ')[0];
+    n.named = title && names.includes(' ' + title + ' ') ? 2
+      : first.length >= 3 && !['the', 'and', 'for'].includes(first) && names.includes(' ' + first + ' ') ? 1 : 0;
+    if (n.named) for (const m of n.text.matchAll(/\[\[([^\]#|]+)|\]\(([^)#]+)/g)) {
+      let target = m[1] || m[2];
+      try { target = decodeURIComponent(target); } catch { continue; }
+      links.add(fold(stem(target)));
+    }
+    n.overlap = [...useful(n.text.slice(0, 8000))].filter(w => words.has(w)).length;
+  }
+  const score = n => n.named ? 4 + n.named : links.has(fold(stem(n.path))) ? 3 : /\b(?:places|world|characters|people|timeline|rules)\b/i.test(n.path) ? 2 : 1;
+  return notes.sort((a, b) => score(b) - score(a) || b.overlap - a.overlap || a.path.localeCompare(b.path));
+}
+
+function exact(item, words, originals) {
+  if (typeof words !== 'string' || words.trim().length < 3 || words.length > 1600 || !item.text.includes(words)) return null;
+  const text = originals.get(item.ref), at = text.indexOf(words);
+  if (at < 0 || text.indexOf(words, at + 1) >= 0) return null;
+  const side = { ref: item.ref, ...anchor(text, at, at + words.length) };
+  return standsOpen(text, side) === at ? side : null;
+}
+
+const overlaps = (s, t) => s && t && s.ref === t.ref &&
+  (s.words.includes(t.words) || t.words.includes(s.words) || (s.at < t.at + t.words.length && t.at < s.at + s.words.length));
+
+export async function checkChapter({ r, ms, reach, was, pairs, fence, call }) {
+  const c = reach.chapters.find(x => x.n === r.about.n && x.open);
+  const text = forAgents(was.get(c.ref));
+  const notes = rank(text, reach.notes.filter(n => n.open && was.has('note:' + n.path))
+    .map(n => ({ path: n.path, ref: 'note:' + n.path, kind: 'note', title: n.title, text: forAgents(was.get('note:' + n.path)) }))
+    .filter(n => n.text.trim()));
+  if (!notes.length || !text.trim()) throw new Error('There is no open chapter and note to compare.');
+  const seen = new Set(), found = [];
+  let start = 0;
+  while (start < text.length) {
+    let items;
+    const raw = await call(r.agent, room => {
+      const end = Math.min(text.length, start + Math.floor(room * .6));
+      const chapter = { ref: c.ref, kind: 'chapter', manuscriptId: ms, title: c.title, text: text.slice(Math.max(0, start - 400), end) };
+      items = [chapter];
+      let left = room - chapter.text.length;
+      for (const n of notes) {
+        const take = Math.min(n.text.length, Math.max(1600, Math.floor(room / 6)), left - n.title.length - 64);
+        if (take <= 0 || (take < 400 && take < n.text.length)) break;
+        items.push({ ref: n.ref, kind: 'note', title: n.title, text: n.text.slice(0, take) });
+        left -= take + n.title.length + 64;
+        if (items.length === 25) break;
+      }
+      if (items.length === 1) throw new Error('There is no room for a note with this chapter.');
+      const material = items.map((i, n) => (n ? '[Note ' + n + '] ' + i.title : '[Chapter]') + '\n' + i.text).join('\n\n');
+      return { given: true, items, how: [conflicts], more: [fence('compare', material)], form: format };
+    });
+    for (const n of items.slice(1)) seen.add(n.ref.slice(5));
+    let complete = false;
+    for (const line of raw.split('\n')) {
+      let row;
+      try { row = JSON.parse(line); } catch { continue; }
+      if (row?.end === true) { complete = true; break; }
+      if (!Number.isInteger(row?.note) || row.note < 1 || !items[row.note]) continue;
+      const first = exact(items[0], row.sentence, was), second = exact(items[row.note], row.words, was);
+      if (!first || !second || [...pairs, ...found].some(f => overlaps(f.first, first) && overlaps(f.second, second))) continue;
+      found.push({ id: 'f' + (found.length + 1), state: 'open', kind: 'contradiction', by: r.agent, first, second, why: 'The two passages disagree.' });
+    }
+    if (!complete) throw new Error('The answer broke off. Try the check again.');
+    start = Math.max(0, start - 400) + items[0].text.length;
+  }
+  return { found: found.sort((a, b) => a.first.at - b.first.at), reads: { chapters: [c.n], notes: [...seen] } };
+}
+
+export async function mendPair({ r, ms, was, prior, call, fence }) {
+  const old = prior.find(x => x.id === r.mends && x.checkNotes);
+  const pair = old?.found?.find(f => f.id === r.correct.id && f.state === 'open');
+  const target = pair?.[r.correct.side], both = [pair?.first, pair?.second];
+  if (!target || both.some(s => !s || standsOpen(was.get(s.ref), s) < 0)) throw new Error('Those words are no longer there or open.');
+  const items = both.map(s => ({ ref: s.ref, ...(s === pair.first ? { kind: 'chapter', manuscriptId: ms } : { kind: 'note' }),
+    title: s === target ? 'Change this' : 'Keep this', text: s.words }));
+  const raw = await call(r.agent, () => ({ given: true, items, how: ['Resolve this one contradiction. Change only the quoted words marked Change this. Keep the voice and language of the original.'],
+    more: [fence('pair', items.map(i => i.title + '\n' + i.text).join('\n\n'))],
+    form: 'Only one JSON object, {"replacement":"the revised words"}.' }));
+  let instead;
+  try { instead = JSON.parse(raw).replacement; } catch { /* no edit */ }
+  if (typeof instead !== 'string' || !instead.trim() || instead === target.words || instead.length > target.words.length + 500) throw new Error('No replacement came back.');
+  return { changes: [{ ref: target.ref, words: target.words, instead, why: r.ask }], pages: [], gone: [], saw: [], whole: true, say: '' };
+}

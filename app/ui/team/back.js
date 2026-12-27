@@ -91,12 +91,17 @@ export function makeBack(room) {
     if (r.state === 'back') return [asked, h('div', { class: 'thr-acts' }, h('span', null, 'Taken back.'), word('Put it in again', () => room.act(r, 'take'))), ...findings(r)];
     if (r.checkNotes) {
       const pairs = still(r);
-      return [...pairs.map(f => h('div', { class: 'thr-pair', 'data-id': f.id },
+      return [...pairs.map(f => h('div', { class: 'thr-pair', 'data-id': f.id,
+        onpointerenter: () => room.pointPair?.(r, f), onfocusin: () => room.pointPair?.(r, f),
+        onpointerleave: e => { if (!e.currentTarget.contains(document.activeElement)) room.pointPair?.(r, null); },
+        onfocusout: e => { if (!e.currentTarget.contains(e.relatedTarget)) room.pointPair?.(r, null); },
+      },
         h('button', { type: 'button', class: 'thr-pair-open', onclick: () => room.there(r, f.first, f) },
           h('q', null, f.first.words), h('i', null, f.second.title), h('q', null, f.second.words)),
-        h('div', { class: 'thr-acts' }, word('Mend it', () => room.mend(r, f)), word('It is meant', () => meant(r, f))))),
-        ...(pairs.length ? [] : [h('p', { class: 'thr-notice' }, r.brought ? 'Nothing is left.' : 'No contradiction found.')]),
-        h('details', { class: 'thr-read-notes' }, h('summary', null, r.reads.notes.length === 1 ? 'Read one note' : 'Read ' + r.reads.notes.length + ' notes'),
+        h('div', { class: 'thr-acts' }, word('Change the chapter', () => room.correct(r, f, 'first')),
+          word('Change the note', () => room.correct(r, f, 'second')), word('It is meant', () => meant(r, f))))),
+        ...(pairs.length ? [] : [h('p', { class: 'thr-notice' }, 'Nothing found')]),
+        h('details', { class: 'thr-read-notes' }, h('summary', null, r.reads.notes.length === 1 ? 'Read 1 note' : 'Read ' + r.reads.notes.length + ' notes'),
           r.reads.notes.map(path => h('div', null, base(path))))];
     }
     if (r.against) { const l = findings(r); return [...(l.length ? l : [h('p', { class: 'thr-notice' }, r.brought ? 'Nothing is left.' : 'Nothing was found.')]), ...[r.problem, r.unasked].filter(Boolean).map((t) => h('p', { class: 'thr-notice' }, t))]; }

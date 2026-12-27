@@ -60,11 +60,40 @@ export function makeAsked(room) {
   // ---- beside the text ----
   function placeOf(r) { const { state } = room.view(), a = r.about, s = a.n && sectionOf(state, 'chapter', a.n); if (!s) return null; const i = a.part ? locate(state.doc.sliceString(s.body, s.end), a.part) : -1; return i < 0 ? s.name : s.body + i; }
   /** The change you are at, else the first one in sight, else where you asked. */
-  function stands(r) { const view = room.view(), all = marks().filter((x) => x.id.startsWith(r.id + '/')), cur = here(view.state), at = all.find((x) => x.id === cur); if (at) return at.from; const box = view.scrollDOM.getBoundingClientRect(), a = view.lineBlockAtHeight(view.scrollDOM.scrollTop).from, b = view.lineBlockAtHeight(view.scrollDOM.scrollTop + box.height * .8).to, near = all.find((x) => x.from >= a && x.from <= b); if (near) return near.from; const p = view.state.field(field).find((x) => x.place === r.id)?.from ?? placeOf(r); return p ?? all[0]?.from ?? null; }
+  function stands(r) {
+    if (r.checkNotes) {
+      const open = r.found?.filter(f => f.state === 'open');
+      const pair = open?.find(f => f.id === pointedPair.get(r.id)) || open?.[0];
+      if (pair) return spot(pair.first);
+    }
+    const view = room.view(), all = marks().filter((x) => x.id.startsWith(r.id + '/')), cur = here(view.state), at = all.find((x) => x.id === cur); if (at) return at.from; const box = view.scrollDOM.getBoundingClientRect(), a = view.lineBlockAtHeight(view.scrollDOM.scrollTop).from, b = view.lineBlockAtHeight(view.scrollDOM.scrollTop + box.height * .8).to, near = all.find((x) => x.from >= a && x.from <= b); if (near) return near.from; const p = view.state.field(field).find((x) => x.place === r.id)?.from ?? placeOf(r); return p ?? all[0]?.from ?? null; }
   const wide = () => { const P = room.sides()?.P; if (!P) return 280; return room.narrow() ? 408 : P.left.getBoundingClientRect().width / (room.scale?.() || 1) - (parseFloat(getComputedStyle(P.left).getPropertyValue('--thr-in')) || 0); };
   const act = async (r, what, body) => { try { if (what === 'back' || what === 'take') await room.save(); const { asked } = await room.api('POST', `${url}/${r.id}/${what}`, body || {}); list = list.map((x) => (x.id === asked.id ? asked : x)); if (what === 'back' || what === 'take') { mine.add(r.id); await room.follow?.(true); } beside(asked); if (asked.stayed?.length) room.say(`${many(asked.stayed.length, 'change')} stayed: you have written there since.`); mark(); draw(); return asked; } catch (e) { room.say(e.message || 'That did not work.'); return null; } };
   function away(r) { shut.add(r.id); mine.delete(r.id); mark(); draw(); room.api('POST', `${url}/${r.id}/seen`, {}).catch(() => {}); room.view().focus(); }
-  const body = makeBack({ agentName: room.agentName, wide: () => Math.round(wide()), say: room.say, gloss: room.gloss, go: room.go, at: go, act, agentsHere: room.agentsHere, answer: (r, by) => begin(r, by && { by }), there, no: number, mend: (r, f) => { const m = mendsOf(r, f); begin(null, m, m.at); }, point: (r, id) => out.get(r.id)?.thread.show(id), grown: (r) => { const it = out.get(r.id); if (it) it.fits = ''; room.sides()?.soon(); soon(); } });
+  const pointedPair = new Map(), mending = new Set();
+  function pointPair(r, f) {
+    if (dead) return;
+    const at = f && spot(f.first);
+    const exact = at != null && room.view().state.sliceDoc(at, at + f.first.words.length) === f.first.words;
+    if (exact) pointedPair.set(r.id, f.id); else pointedPair.delete(r.id);
+    lay(l => [...l.filter(x => x.seen !== r.id), ...(exact ? [{ seen: r.id, by: r.agent, from: at, to: at + f.first.words.length }] : [])]);
+    soon();
+  }
+  async function correct(r, f, side) {
+    if (mending.has(r.id)) return;
+    mending.add(r.id);
+    try {
+      if (!await room.save()) throw new Error('The chapter is not saved yet.');
+      const s = f[side], about = { ...(s.n ? { n: s.n } : { path: s.path }), part: s };
+      const { asked } = await room.api('POST', url, {
+        agent: r.agent, about, ask: s.n ? 'Change the chapter to agree with the note.' : 'Change the note to agree with the chapter.',
+        correct: { id: f.id, side }, mends: r.id, reads: { chapters: [f.first.n], notes: [f.second.path] },
+      });
+      if (dead) return;
+      top = whole = asked.id; mine.add(asked.id); await load();
+    } catch (e) { room.say(e.message); } finally { mending.delete(r.id); }
+  }
+  const body = makeBack({ correct, pointPair, agentName: room.agentName, wide: () => Math.round(wide()), say: room.say, gloss: room.gloss, go: room.go, at: go, act, agentsHere: room.agentsHere, answer: (r, by) => begin(r, by && { by }), there, no: number, mend: (r, f) => { const m = mendsOf(r, f); begin(null, m, m.at); }, point: (r, id) => out.get(r.id)?.thread.show(id), grown: (r) => { const it = out.get(r.id); if (it) it.fits = ''; room.sides()?.soon(); soon(); } });
   function number(n) { return sections(room.view().state).filter((s) => s.kind === 'chapter').findIndex((s) => s.n === n) + 1 || n; }
   /** Where words it saw stand in the draft. */
   function spot(s) { const { state } = room.view(), own = s.n && sectionOf(state, 'chapter', s.n), i = own ? near(state.doc.sliceString(own.body, own.end), s, s.words) : -1; return i < 0 ? own?.name ?? null : own.body + i; }
