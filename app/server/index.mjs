@@ -252,6 +252,7 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
             parsedUrl.pathname !== '/api/discoveries/activity' &&
             parsedUrl.pathname !== '/api/reading/clock' &&
             parsedUrl.pathname !== '/api/connections/while-writing' &&
+            parsedUrl.pathname !== '/api/studio/notes' &&
             parsedUrl.pathname !== FETCH_FOR_APP;
           const rawClientId = req.headers['x-alexandria-client'];
           const clientId = typeof rawClientId === 'string' && rawClientId.trim() ? rawClientId.trim().slice(0, 128) : null;

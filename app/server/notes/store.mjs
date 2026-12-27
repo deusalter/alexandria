@@ -793,6 +793,17 @@ export async function getNotesTree(
   };
 }
 
+// Keep the same page and order as the former Studio request, without
+// serialising every field for notes outside the selected chapter.
+export async function studioNotes(archiveDir) {
+  const { db } = await forDisplay(archiveDir, false, true);
+  return db.prepare(`
+    SELECT path, folder, title, opening, words, aliases_json FROM
+      (SELECT path, folder, title, opening, words, aliases_json, kind FROM files ORDER BY path LIMIT 5000)
+    WHERE kind = 'markdown' ORDER BY path
+  `).all();
+}
+
 /**
  * List notes with optional filtering by folder, tag, kind, live query `q` (titles first,
  * then body words with `{ text, start, end }` match), sort, and pagination.
