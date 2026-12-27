@@ -334,7 +334,7 @@ html[data-light=night] .page.studio-home {
   color: var(--ink);
 }
 .sh-strand-name.is-on {
-  color: var(--thread-ink, var(--accent));
+  color: var(--thread-ink, var(--accent-ink));
   font-weight: 600;
 }
 
@@ -688,7 +688,7 @@ html[data-light=night] .page.studio-home {
   font-variant-numeric: oldstyle-nums;
 }
 .sh-stopped-dot {
-  color: var(--accent);
+  color: var(--accent-ink);
   font-weight: 600;
 }
 
@@ -709,7 +709,7 @@ html[data-light=night] .page.studio-home {
   overflow: hidden;
 }
 .sh-chapter.is-selected .sh-sheet-cap {
-  color: var(--accent);
+  color: var(--accent-ink);
   font-weight: 500;
 }
 
@@ -1131,7 +1131,7 @@ html[data-light=night] .sh-solo-col .sh-sheet.sh-solo-sheet {
   opacity: 1;
 }
 .sh-row-del:hover {
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .sh-add-inline {
@@ -1285,7 +1285,7 @@ html[data-light=night] .sh-solo-col .sh-sheet.sh-solo-sheet {
   padding: 1px 0;
 }
 .sh-note-title:hover {
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 .sh-note-excerpt {
   margin: 2px 0 0;
@@ -1330,7 +1330,7 @@ html[data-light=night] .sh-solo-col .sh-sheet.sh-solo-sheet {
 .sh-wikilink {
   font-family: inherit;
   font-size: inherit;
-  color: var(--accent);
+  color: var(--accent-ink);
   text-decoration: underline;
   text-underline-offset: 3px;
   text-decoration-thickness: 1px;
@@ -1377,7 +1377,7 @@ html[data-light=night] .sh-solo-col .sh-sheet.sh-solo-sheet {
   text-align: left;
 }
 .sh-folder-line:hover .sh-folder-name {
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 .sh-folder-left {
   display: inline-flex;
