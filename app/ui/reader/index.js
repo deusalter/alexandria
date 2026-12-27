@@ -21,6 +21,7 @@ import { makePlate, plateAt } from './plate.js';
 import { bookPage, bookText } from '../aloud/book.js';
 import { makeReading } from '../aloud/reading.js';
 import { altKey, ariaKeys, keyLabel, macsPress, keyed, optionWrites } from '../js/commands.js';
+import { fullscreen } from '../js/fullscreen.js';
 
 // What stands on the paper while the words are on their way: seen only when that takes a while.
 export const waiting = (name, whose) => h('div', { class: 'reader-wait', 'aria-hidden': 'true' }, h('span', { class: 'wait-name', ...legible(name) }, name || ''), h('span', { class: 'wait-whose' }, whose || ''));
@@ -275,63 +276,19 @@ export function mount(host, route, ctx) {
   function togglePanel(what, by) { if (panel.open) return panel.close(); look?.close(); line.close(); notes.hide(); panel.from = null; panel.show(what, by); press(buttons[what], true); }
   const syncPages = () => { if (!buttons.pages) return; buttons.pages.hidden = scan; buttons.pages.setAttribute('aria-pressed', String(!!flow.type.turned)); if (!flow.type.turned) { document.body.classList.remove('book-away'); ctx.quiet?.(false); } };
   function togglePages() { if (scan) return; type = fit({ ...type, turned: !flow.type.turned }); store.set('type', type); flow.setType(tuned()); syncPages(); if (line.open) line.draw(); panel.resize(); look?.resize(); tellPlace(); ctx.announce?.(flow.type.turned ? 'Pages.' : 'Scrolling.'); if (flow.type.turned) wake(); }
-  // Whole screen: fills the display itself (desktop fullscreen or browser Fullscreen API) in both Pages and scrolling, remembered until left.
-  let fullOn = false, fullWanted = !ctx.quote && Boolean(store.get('reader.full', false));
-  const nativeFull = () => Boolean(document.fullscreenElement || document.documentElement.classList.contains('desktop-fullscreen'));
-  const syncFull = () => {
-    fullOn = Boolean(fullWanted || nativeFull());
-    if (!ctx.quote) document.documentElement.classList.toggle('reader-full', fullOn);
-    buttons.full?.setAttribute('aria-pressed', String(fullOn));
-  };
-  async function setFull(want, { remember = true } = {}) {
-    if (ctx.quote) return;
-    fullWanted = Boolean(want);
-    if (remember) store.set('reader.full', fullWanted);
-    syncFull();
-    const desk = window.alexandriaDesktop;
-    if (desk?.setFullScreen) {
-      try { await desk.setFullScreen(fullWanted); } catch {}
-    } else if (fullWanted && !document.fullscreenElement) {
-      try { await document.documentElement.requestFullscreen?.(); } catch {}
-    } else if (!fullWanted && document.fullscreenElement) {
-      try { await document.exitFullscreen?.(); } catch {}
-    }
-    syncFull();
-  }
-  const toggleFull = () => { const next = !fullOn; setFull(next); ctx.announce?.(next ? 'Whole screen.' : 'Window.'); };
-  let unloading = false, fsExitTimer = 0, deskFullPrev = document.documentElement.classList.contains('desktop-fullscreen');
-  const onPageHide = () => { unloading = true; clearTimeout(fsExitTimer); };
-  addEventListener('beforeunload', onPageHide);
-  addEventListener('pagehide', onPageHide);
-  const onFsChange = () => {
-    if (dead || unloading || ctx.quote) return;
-    clearTimeout(fsExitTimer);
-    const isNow = nativeFull();
-    if (!isNow && fullWanted && document.fullscreenEnabled !== false) {
-      // Defer clearing remembered fullscreen briefly so a browser reload/tab close (which exits fullscreen before beforeunload) never wipes the preference.
-      fsExitTimer = setTimeout(() => {
-        if (dead || unloading || nativeFull() || document.visibilityState !== 'visible') return;
-        fullWanted = false; store.set('reader.full', false); syncFull();
-      }, 180);
-    } else if (isNow && !fullWanted) {
-      fullWanted = true; store.set('reader.full', true);
-    }
-    syncFull();
-  };
-  document.addEventListener('fullscreenchange', onFsChange);
-  const deskFsObs = !ctx.quote && typeof MutationObserver === 'function' ? new MutationObserver(() => {
-    const nowDesk = document.documentElement.classList.contains('desktop-fullscreen');
-    if (nowDesk === deskFullPrev) return;
-    deskFullPrev = nowDesk;
-    onFsChange();
-  }) : null;
-  deskFsObs?.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
-  const armFullGesture = () => {
-    if (dead || ctx.quote || !fullWanted || window.alexandriaDesktop?.setFullScreen || document.fullscreenElement) return;
-    document.documentElement.requestFullscreen?.().catch(() => {});
-  };
-  if (fullWanted) setFull(true, { remember: false });
-  const line = makeTypeLine({ host: root, more: () => [...(aloud?.choice() || []), ...(pace ? [pace.choice()] : [])], get: () => type, set: (t) => { type = t; store.set('type', t); flow.setType(tuned()); syncPages(); panel.resize(); look?.resize(); tellPlace(); }, onClose: (from) => { press(buttons.type, false); refocus(from); } });
+  // Whole screen: single serialized owner in js/fullscreen.js across all screens (desktop fullscreen or browser Fullscreen API).
+  const syncFull = (on) => { buttons.full?.setAttribute('aria-pressed', String(Boolean(on))); };
+  const leaveFullReader = ctx.quote ? null : fullscreen.enterReader(syncFull);
+  const toggleFull = () => { if (ctx.quote) return; const next = fullscreen.toggle(); ctx.announce?.(next ? 'Whole screen.' : 'Window.'); };
+  const setFull = (want) => { if (!ctx.quote) fullscreen.set(want); };
+  const armFullGesture = () => { if (!dead && !ctx.quote) fullscreen.arm(); };
+  const line = makeTypeLine({
+    host: root,
+    more: () => [...(aloud?.choice() || []), ...(pace ? [pace.choice()] : [])],
+    get: () => (!type.ownChars && flow.geo?.fullBook && flow.geo.shownChars ? { ...type, chars: flow.geo.shownChars } : type),
+    set: (t) => { type = t.ownChars ? t : { ...t, chars: type.chars }; store.set('type', type); flow.setType(tuned()); syncPages(); panel.resize(); look?.resize(); tellPlace(); },
+    onClose: (from) => { press(buttons.type, false); refocus(from); },
+  });
   const near = foot.firstElementChild; let spoken = null, aloud = null;
   // Pictures of pages say nothing: a scan is read aloud from when its text has been read.
   function hear() {
@@ -454,12 +411,12 @@ export function mount(host, route, ctx) {
   function key(e) { if (plate.open && !e.ctrlKey && !e.metaKey && !e.altKey && !ctx.over?.(e)) { if (!plate.key(e)) return false; e.preventDefault(); return true; } let mine = false, from = null; keys(e, () => { mine = true; from = plate.close(true); e.preventDefault(); }); if (from && document.activeElement === document.body) refocus(from); /* what you asked for did not take the keyboard */ return mine; }
   function keys(e, done) {
     if (dead || e.defaultPrevented || macsPress(e)) return;
-    armFullGesture();
     const alt = altKey(e), k = alt || e.key, low = k.length === 1 ? k.toLowerCase() : k, typing = e.target.closest?.(EDITING);
     if (k === 'F11' && !ctx.quote && !e.ctrlKey && !e.metaKey && !e.altKey) { done(); toggleFull(); return; }
+    if (!typing && e.shiftKey && low === 'f' && !e.ctrlKey && !e.metaKey && !e.altKey && !ctx.quote) { done(); toggleFull(); return; }
+    if (k !== 'Escape') armFullGesture();
     if (k === 'Tab' && flow.type.turned && !ctx.quote && document.body.classList.contains('book-away')) wake();
     if (k === 'Tab' && !typing && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && offered && (e.target === document.body || e.target.matches('.blk'))) { offered = false; const undo = status.querySelector('button'); if (undo) { done(); undo.focus(); return; } }
-    if (!typing && e.shiftKey && low === 'f' && !e.ctrlKey && !e.metaKey && !e.altKey && !ctx.quote) { done(); toggleFull(); return; }
     if (!typing && e.shiftKey && /^(Arrow|Page|Home|End)/.test(k)) passage.grow(k === 'ArrowUp' && !e.altKey && !e.ctrlKey && !e.metaKey);
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !alt) {
       if (!typing && (low === 'z' || low === 'y')) { done(); if (!ctx.over?.(e) && low === 'z' && !e.shiftKey) notes.undo(); return; }
@@ -472,7 +429,7 @@ export function mount(host, route, ctx) {
     if (e.ctrlKey && e.altKey) return;   // AltGr: a sign is being typed
     if (e.altKey && k === 'ArrowLeft' && trail.length && !(typing && optionWrites(e))) { done(); back(); return; }
     if (typing && !((alt || e.altKey && !e.ctrlKey && !optionWrites(e)) && letters[low])) return;
-    if (k === 'Escape') { const openFn = flow.geo.fullBook && flow.geo.narrow && flow.active?.items.right.find((x) => x.kind === 'book' && x.open); if (!ocrCrop.hidden) { done(); hideCrop(); } else if (!ocrNotice.hidden) { done(); hideOcrNotice(); } else if (openFn) { done(); openFn.open = false; flow.settle(flow.active); } else if (passage.letGo()) done(); else if (notes.showing) { done(); notes.hide(); getSelection().removeAllRanges(); } else if (line.open) { done(); line.close(); } else if (look?.open) { done(); look.close(); } else if (panel.open) { done(); panel.close(); } else if (putOut()) done(); else if (original?.key(e)) done(); else if ((fullOn || nativeFull()) && !ctx.quote) { done(); setFull(false); wake(); } else if (flow.type.turned && !ctx.quote && document.body.classList.contains('book-away')) { done(); wake(); } return; }
+    if (k === 'Escape') { const openFn = flow.geo.fullBook && flow.geo.narrow && flow.active?.items.right.find((x) => x.kind === 'book' && x.open); if (!ocrCrop.hidden) { done(); hideCrop(); } else if (!ocrNotice.hidden) { done(); hideOcrNotice(); } else if (openFn) { done(); openFn.open = false; flow.settle(flow.active); } else if (passage.letGo()) done(); else if (notes.showing) { done(); notes.hide(); getSelection().removeAllRanges(); } else if (line.open) { done(); line.close(); } else if (look?.open) { done(); look.close(); } else if (panel.open) { done(); panel.close(); } else if (putOut()) done(); else if (original?.key(e)) done(); else if (fullscreen.on && !ctx.quote) { done(); setFull(false); wake(); } else if (flow.type.turned && !ctx.quote && document.body.classList.contains('book-away')) { done(); wake(); } return; }
     if (root.contains(e.target) && e.target.closest('.page-panel, .type-line') && !e.altKey && !alt) return;
     if (e.target.closest?.('button, a, summary') && (k === ' ' || k === 'Enter')) return;
     const img = !e.altKey && ((k === ' ' || k === 'Enter') ? plateAt(e.target) : /^z$/i.test(k) && !scan && plate.inSight(scroller, undefined, flow.type.turned && flow.active?.seen)); if (img) { done(); plate.show(img); return; }
@@ -780,6 +737,6 @@ export function mount(host, route, ctx) {
     follow() { flow.stay(() => { for (const c of book.chapters) { const P = flow.pageOf(c.id); if (P) { notes.follow(P, book.marks(P.id, P.chapter.blocks)); if (voices(P)) flow.settle(P); } } }); aloud?.draw(); },
     retune() { flow.setType(tuned()); }, relayout() { flow.reflow(); },
     focus() { (flow.active?.col || scroller).focus({ preventScroll: true }); },
-    destroy() { dead = true; pace?.destroy(); clearTimeout(fsExitTimer); deskFsObs?.disconnect(); removeEventListener('alexandria:closing', closing); removeEventListener('beforeunload', onPageHide); removeEventListener('pagehide', onPageHide); document.removeEventListener('fullscreenchange', onFsChange); document.removeEventListener('focusin', onFocusChrome); scroller.removeEventListener('pointerdown', onBookDown); scroller.removeEventListener('pointerup', onBookUp); if (!ctx.quote) { document.body.classList.remove('book-away'); document.documentElement.classList.remove('reader-full'); } for (const b of bars) b.removeEventListener('wheel', overBar); clearTimeout(resting); clearTimeout(sheetKept); clearTimeout(sayTimer); clearTimeout(ocrPollTimer); hideCrop(); if (at) keep(); document.removeEventListener('pointermove', onMove); ro.disconnect(); clearTimeout(dimmed); if (words) CSS.highlights.delete('page-find'); if (came) CSS.highlights.delete('page-came'); passage.destroy(); notes.destroy(); returns.then((r) => r?.destroy()); quoting.then((q) => q?.destroy()); aloud?.destroy(); panel.destroy(); look?.destroy(); line.destroy(); plate.destroy(); original?.destroy(); flow.destroy(); ctx.quiet?.(false); root.remove(); },
+    destroy() { dead = true; pace?.destroy(); leaveFullReader?.(); removeEventListener('alexandria:closing', closing); document.removeEventListener('focusin', onFocusChrome); scroller.removeEventListener('pointerdown', onBookDown); scroller.removeEventListener('pointerup', onBookUp); if (!ctx.quote) document.body.classList.remove('book-away'); for (const b of bars) b.removeEventListener('wheel', overBar); clearTimeout(resting); clearTimeout(sheetKept); clearTimeout(sayTimer); clearTimeout(ocrPollTimer); hideCrop(); if (at) keep(); document.removeEventListener('pointermove', onMove); ro.disconnect(); clearTimeout(dimmed); if (words) CSS.highlights.delete('page-find'); if (came) CSS.highlights.delete('page-came'); passage.destroy(); notes.destroy(); returns.then((r) => r?.destroy()); quoting.then((q) => q?.destroy()); aloud?.destroy(); panel.destroy(); look?.destroy(); line.destroy(); plate.destroy(); original?.destroy(); flow.destroy(); ctx.quiet?.(false); root.remove(); },
   };
 }
