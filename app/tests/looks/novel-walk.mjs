@@ -98,7 +98,7 @@ export default async function walk({ page: p, dir, theme, light, shot, report = 
   await p.route('**/api/agents', r => r.fulfill({ json: ['claude', 'codex'].map(id => ({ id, installed: true })) }));
   const key = s => p.keyboard.press(s), wait = s => p.waitForSelector(s), find = s => p.locator(s).first();
   const click = s => find(s).click(), heading = () => find('.thr-asking').innerText();
-  const snap = async s => { await p.mouse.move(3, 3); await p.evaluate(() => document.fonts.ready); await shot(s); };
+  const snap = async s => { await p.mouse.move(510, 28); await p.evaluate(() => document.fonts.ready); await shot(s); };
   const send = async s => { await p.fill('.thr-ask', s); await p.press('.thr-ask', 'Enter'); };
   const work = async () => {
     await p.mouse.move(530, p.viewportSize().height - 24);
@@ -239,9 +239,8 @@ export default async function walk({ page: p, dir, theme, light, shot, report = 
         state.gate.go();
         await within(() => state.seen[0].prompt.includes('next chapter'), 'plan question');
         if (!await find('.dl-line').count()) await click('#ask');
-        await wait('.dl-a .ans-body');
-        await wait('.dl-foot button[data-agent]');
-        await find('.dl-foot button[data-agent]').hover();
+        await p.waitForSelector('.dl-foot button[data-agent]', { state: 'attached' });
+        await find('.dl-foot button[data-agent]').focus();
         report('Ask files ' + JSON.stringify(updated()) + ' ' + await summary());
         await snap('ask');
         await click('.dl-foot button[data-agent]');
@@ -252,10 +251,11 @@ export default async function walk({ page: p, dir, theme, light, shot, report = 
         await click('.thr-act:visible:text-is("Step back")');
         await within(() => !updated().length, 'all changes undone');
         assert.deepEqual(texts(), expected);
+        await p.waitForSelector('.thr[data-state=back]', { state: 'attached' });
         report(kind + ' restored with author’s line');
       }
     } catch (e) {
-      errors.push(kind);
+      errors.push(kind + ' ' + e.message.slice(0, 175));
       report(kind + ' ' + e.stack.slice(0, 320) + ' ' + await summary() + ' ' + (await p.locator('body').innerText()).slice(-310));
       await snap('stuck-' + kind);
     } finally {
@@ -265,5 +265,5 @@ export default async function walk({ page: p, dir, theme, light, shot, report = 
       visits.delete(path.resolve(root));
     }
   }
-  assert.deepEqual(errors, []);
+  if (errors.length) throw new Error(errors.join(' ').replace(/\s+/g, ' '));
 }
