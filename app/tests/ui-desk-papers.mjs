@@ -162,11 +162,18 @@ try {
     await page.unroute(`**/api/scholar/sources/${salty3.id}/read`);
     await call('PATCH', `/api/scholar/sources/${salty3.id}`, { title: 'Salt and Memory' });
 
+    const reloadReady = async () => {
+      await page.reload();
+      await page.waitForFunction(() => window.AX?.state.page?.view);
+      await page.evaluate(() => { const v = AX.state.page.view; v.dispatch({ selection: { anchor: v.state.doc.length } }); });
+      await page.waitForSelector('.ed-cite');
+    };
+
     // Editing a note beside the draft while Read at a citation is pending does not destroy the note editor.
     await page.keyboard.press('Alt+b'); await page.waitForSelector('.desk-beside', { state: 'hidden' });
     const [salty4] = await titled('Salt'); await call('DELETE', `/api/works/${salty4['x-alexandria'].workId}`); await call('PATCH', `/api/scholar/sources/${salty4.id}`, { workId: null });
     await call('POST', '/api/notes/file', { folder: 'Coast', title: 'Salt Note', content: 'Initial.' });
-    await page.reload(); await page.waitForSelector('.ed-cite');
+    await reloadReady();
     await page.keyboard.press('Alt+b'); await page.waitForSelector('.beside-kinds');
     await page.click('.beside-kinds button:text-is("Notes")');
     await page.waitForSelector('.beside-book:has-text("Salt Note")');
@@ -188,7 +195,7 @@ try {
     await page.keyboard.press('Alt+b'); await page.waitForSelector('.desk-beside', { state: 'hidden' });
     const [salty5] = await titled('Salt'); if (salty5['x-alexandria'].workId) { await call('DELETE', `/api/works/${salty5['x-alexandria'].workId}`); await call('PATCH', `/api/scholar/sources/${salty5.id}`, { workId: null }); }
     await page.setViewportSize({ width: 900, height: 800 });
-    await page.reload(); await page.waitForSelector('.ed-cite');
+    await reloadReady();
     let releaseNarrow; const holdNarrow = new Promise((r) => { releaseNarrow = r; });
     await page.route(`**/api/scholar/sources/${salty5.id}/read`, async (route) => { await holdNarrow; await route.continue(); });
     await page.click('.ed-cite'); await Promise.all([page.waitForRequest(`**/api/scholar/sources/${salty5.id}/read`), page.click('.cite-acts button:text-is("Read"), .cite-foot button:text-is("Read")')]);
