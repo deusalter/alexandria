@@ -98,15 +98,13 @@ await check('From a note previews without # signs or Matched tag, lays out chapt
 
   // 5. Edit linked plan in Studio Home -> writes back to Book Outline.md
   await p.fill('.sh-plan-text', 'Ines lays the carved salt tally before the commissioners.');
+  const putPlanDone = p.waitForResponse((res) => res.request().method() === 'PUT' && res.url().includes(`/api/manuscripts/${t.MS}/plans/4`) && res.ok());
   await p.locator('.sh-plan-text').blur();
-  await p.waitForFunction(async () => {
-    const r = await fetch('/api/notes/file?path=' + encodeURIComponent('The Salt Assize/Plot/Book Outline.md'));
-    const j = await r.json();
-    return j?.note?.content?.includes('Ines lays the carved salt tally before the commissioners.');
-  });
+  await putPlanDone;
+  const curNote = (await a.api('GET', '/api/notes/file?path=' + encodeURIComponent('The Salt Assize/Plot/Book Outline.md'))).note;
+  ok(curNote?.content?.includes('Ines lays the carved salt tally before the commissioners.'), 'linked plan edit wrote back to Book Outline.md');
 
   // 6. External outline change shows quiet drift bar; reload preserves persistent Step back
-  const curNote = (await a.api('GET', '/api/notes/file?path=' + encodeURIComponent('The Salt Assize/Plot/Book Outline.md'))).note;
   const putRes = await a.api('PUT', '/api/notes/file', { path: curNote.path, content: curNote.content + '\n## 9. Epilogue\nClear water at dawn.\n', expectedRev: curNote.rev });
   ok(putRes?.note?.content?.includes('9. Epilogue'), `external note update succeeded: ${JSON.stringify(putRes)}`);
   const driftCheck = await a.api('GET', `/api/manuscripts/${t.MS}/plans`);

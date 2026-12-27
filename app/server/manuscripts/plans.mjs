@@ -571,7 +571,19 @@ export async function savePlan(archiveDir, msId, rawN, body) {
         throw err;
       }
       if (body.plan !== undefined) {
-        await writeLinkedOutlinePlan(archiveDir, msId, n, body.plan || '');
+        try {
+          await writeLinkedOutlinePlan(archiveDir, msId, n, body.plan || '', { expectedNoteRev: overlay.noteRev });
+        } catch (err) {
+          if (err?.statusCode === 409) {
+            const latestOverlay = await readOutlineOverlay(archiveDir, msId).catch(() => overlay);
+            err.payload = {
+              error: err.message || 'This chapter plan changed elsewhere.',
+              conflict: true,
+              plan: mergeOutlineIntoPlan(n, summarizePlan(n, cur.parsed, cur.file, cur.rev), latestOverlay),
+            };
+          }
+          throw err;
+        }
       }
       let localPlan = summarizePlan(n, cur.parsed, cur.file, cur.rev);
       const hasLocalPatch = body.status !== undefined || scenes !== undefined || lines !== undefined || questions !== undefined;

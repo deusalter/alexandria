@@ -13,14 +13,16 @@ import {
 import { httpError } from '../http.mjs';
 import { wordsIn } from '../../ui/studio/count.js';
 import { exclusionsForAgents } from '../memory/privacy.mjs';
+import { notesRootDir } from '../notes/index-db.mjs';
 import { agentAccess } from '../notes/privacy.mjs';
-import { getNote, saveNote, validateRelPath } from '../notes/store.mjs';
+import { assertNoSymlinkEscape, getNote, saveNote, validateRelPath } from '../notes/store.mjs';
 import { everyNote, inFolders, isOldPaper, novelOf } from '../team/novel.mjs';
 import {
   assertManuscriptId,
   chapterFileName,
   formatChapterKey,
   hashBytes,
+  listDirSafe,
   manuscriptDir,
   manuscriptMetaPath,
   withManuscriptLock,
@@ -288,6 +290,15 @@ async function ensureNoteOpenToOutline(archiveDir, relPath) {
   return { norm, note };
 }
 
+async function readSafeNoteRaw(archiveDir, relPath) {
+  const root = notesRootDir(archiveDir);
+  const full = await assertNoSymlinkEscape(root, relPath).catch(() => null);
+  if (!full) return null;
+  const st = await fs.lstat(full).catch(() => null);
+  if (!st || st.isSymbolicLink() || !st.isFile()) return null;
+  return fs.readFile(full, 'utf8').catch(() => null);
+}
+
 /** List outline-like, non-closed notes belonging to this manuscript's folders. */
 export async function listOutlineNotes(archiveDir, msId) {
   assertManuscriptId(msId);
@@ -305,8 +316,7 @@ export async function listOutlineNotes(archiveDir, msId) {
   const found = [];
   await Promise.all(
     pool.map(async (n) => {
-      const full = safeResolve(archiveDir, 'memory', 'notes', ...n.path.split('/'));
-      const raw = await fs.readFile(full, 'utf8').catch(() => '');
+      const raw = (await readSafeNoteRaw(archiveDir, n.path)) || '';
       if (!raw || raw.length < 40) return;
       const headings = parseOutlineMarkdown(raw);
       const det = detectOutlineLevels(headings);
@@ -501,6 +511,18 @@ export async function undoOutline(archiveDir, msId) {
         keptChapters.push(ch);
       } else {
         if (full) await moveToTrash(archiveDir, full).catch(() => {});
+        const plansPath = safeResolve(msPath, 'plans');
+        const pStat = await fs.lstat(plansPath).catch(() => null);
+        if (pStat && !pStat.isSymbolicLink() && pStat.isDirectory()) {
+          const prefix = formatChapterKey(n);
+          const entries = await listDirSafe(plansPath);
+          for (const e of entries) {
+            if (e.isSymbolicLink() || !e.isFile()) continue;
+            if (e.name.startsWith(prefix + '-') || e.name === `${prefix}.md`) {
+              await moveToTrash(archiveDir, safeResolve(plansPath, e.name)).catch(() => {});
+            }
+          }
+        }
         removedCount++;
       }
     }
@@ -531,8 +553,7 @@ export async function readOutlineOverlay(archiveDir, msId, { forAgents = false }
     const exclusions = await exclusionsForAgents(archiveDir);
     if (!agentAccess(exclusions)(outlineDoc.notePath).allowed) return null;
   }
-  const full = safeResolve(archiveDir, 'memory', 'notes', ...outlineDoc.notePath.split('/'));
-  const raw = await fs.readFile(full, 'utf8').catch(() => null);
+  const raw = await readSafeNoteRaw(archiveDir, outlineDoc.notePath);
   if (raw === null) {
     return {
       notePath: outlineDoc.notePath,
@@ -613,6 +634,14 @@ export async function remapOutlineLinks(archiveDir, msId, oldToNew) {
   if (doc.layout?.addedChapters) {
     doc.layout.addedChapters = doc.layout.addedChapters.map((n) => oldToNew.get(Number(n))?.newN ?? Number(n));
   }
+  if (doc.layout?.prevChapterParts) {
+    const nextParts = {};
+    for (const [k, v] of Object.entries(doc.layout.prevChapterParts)) {
+      const mapped = oldToNew.get(Number(k));
+      nextParts[String(mapped ? mapped.newN : Number(k))] = v;
+    }
+    doc.layout.prevChapterParts = nextParts;
+  }
   if (changed) {
     doc.links = nextLinks;
     await atomicWriteJson(outFile, doc);
@@ -620,12 +649,17 @@ export async function remapOutlineLinks(archiveDir, msId, oldToNew) {
 }
 
 /** Write an edited linked chapter's plan directly back under its heading in the outline note. */
-export async function writeLinkedOutlinePlan(archiveDir, msId, n, nextPlanText) {
+export async function writeLinkedOutlinePlan(archiveDir, msId, n, nextPlanText, { expectedNoteRev = null } = {}) {
   const outFile = outlinePath(archiveDir, msId);
   const outlineDoc = await readJsonIfExists(outFile, null);
   const link = outlineDoc?.links?.[formatChapterKey(n)];
   if (!link || !outlineDoc?.notePath) return null;
   const note = await getNote(archiveDir, outlineDoc.notePath, { partial: true });
+  if (expectedNoteRev && hashBytes(Buffer.from(note.content || '', 'utf8')) !== expectedNoteRev) {
+    const err = httpError(409, 'This chapter plan changed elsewhere.');
+    err.conflict = true;
+    throw err;
+  }
   const updated = replaceHeadingBody(note.content || '', link, nextPlanText);
   const saved = await saveNote(archiveDir, outlineDoc.notePath, updated, { expectedRev: note.rev });
   outlineDoc.noteRev = saved.rev || outlineDoc.noteRev;
