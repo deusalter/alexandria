@@ -316,7 +316,19 @@ function readLinuxProcCpuMs(pid) {
   }
 }
 
-async function sampleProcessTreePosix(rootPids, sampleCount = 1, intervalMs = 1000) {
+// Summing RSS counts Chromium's shared mappings once for every process.
+// smaps_rollup gives resident pages private to that process, in KiB.
+function linuxPrivateBytes(pid) {
+  try {
+    const rollup = fs.readFileSync(`/proc/${pid}/smaps_rollup`, 'utf8');
+    const clean = /^Private_Clean:\s+(\d+)/m.exec(rollup);
+    const dirty = /^Private_Dirty:\s+(\d+)/m.exec(rollup);
+    if (clean && dirty) return (Number(clean[1]) + Number(dirty[1])) * 1024;
+  } catch { /* no permission or the process has exited */ }
+  return null;
+}
+
+async function sampleProcessTreePosix(rootPids, sampleCount = 1, intervalMs = 1000, memory = false) {
   const roots = new Set(rootPids.filter((p) => Number.isInteger(p) && p > 0));
   if (!roots.size) return [];
   const useProc = process.platform === 'linux' && fs.existsSync('/proc/self/stat');
@@ -350,18 +362,22 @@ async function sampleProcessTreePosix(rootPids, sampleCount = 1, intervalMs = 10
         }
       }
     }
-    let wsBytes = 0;
+    let wsBytes = 0, privateBytes = useProc && memory ? 0 : null;
     let cpuMs = 0;
     let procs = 0;
     for (const id of seen) {
       const info = byId.get(id);
       if (info) {
         wsBytes += info.rssBytes;
+        if (privateBytes !== null && info.rssBytes) {
+          const bytes = linuxPrivateBytes(id);
+          privateBytes = bytes === null ? null : privateBytes + bytes;
+        }
         cpuMs += info.cpuMs;
         procs++;
       }
     }
-    samples.push({ t: Date.now(), wsBytes, cpuMs, procs });
+    samples.push({ t: Date.now(), wsBytes, privateBytes, cpuMs, procs });
   }
   return samples;
 }
@@ -465,7 +481,7 @@ async function startBenchServer(appDir, archiveDir) {
   };
 }
 
-async function launchBenchBrowser() {
+export async function launchBenchBrowser() {
   return chromium.launch({
     channel: process.env.GITHUB_ACTIONS ? undefined : 'msedge',
     headless: true,
@@ -950,13 +966,17 @@ async function sampleMemoryBreakdown(srvPid, browserMap) {
     }
     return { server, renderer, gpu, browserOther, total: server + renderer + gpu + browserOther };
   }
-  const [srvRes, brRes] = await Promise.all([
-    sampleProcessTrees([srvPid], 1, 0),
-    browserPids.length ? sampleProcessTrees(browserPids, 1, 0) : Promise.resolve([{ wsBytes: 0 }]),
+  if (!browserPids.length) throw new Error('No browser processes to measure');
+  const [[srv], [br]] = await Promise.all([
+    sampleProcessTreePosix([srvPid], 1, 0, true),
+    sampleProcessTreePosix(browserPids, 1, 0, true),
   ]);
-  const server = (srvRes[0]?.wsBytes || 0) / (1024 * 1024);
-  const browserTotal = (brRes[0]?.wsBytes || 0) / (1024 * 1024);
-  return { server, renderer: browserTotal, gpu: 0, browserOther: 0, total: server + browserTotal };
+  if (!srv.procs || !br.procs) throw new Error('Missing server or browser process');
+  const field = srv.privateBytes !== null && br.privateBytes !== null ? 'privateBytes' : 'wsBytes';
+  const server = srv[field] / (1024 * 1024);
+  const browserTotal = br[field] / (1024 * 1024);
+  return { server, renderer: browserTotal, gpu: 0, browserOther: 0, total: server + browserTotal,
+    privateResident: field === 'privateBytes', rss: (srv.wsBytes + br.wsBytes) / (1024 * 1024) };
 }
 
 async function measureMemory(srv, browser, page, soakSec, theme) {
@@ -968,7 +988,7 @@ async function measureMemory(srv, browser, page, soakSec, theme) {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Performance.enable');
 
-  const samplesMb = [];
+  const samplesMb = [], rss = [];
   let last = { server: 0, renderer: 0, gpu: 0, browserOther: 0, jsHeap: 0 };
 
   const takeSample = async () => {
@@ -981,6 +1001,8 @@ async function measureMemory(srv, browser, page, soakSec, theme) {
     const jsHeap = heapEntry ? heapEntry.value / (1024 * 1024) : 0;
     last = { ...mem, jsHeap };
     samplesMb.push(mem.total);
+    if (mem.rss != null) rss.push(mem.rss);
+    if (process.platform === 'linux' && !mem.privateResident) throw new Error('Cannot read private memory from smaps_rollup');
   };
 
   if (soakSec > 0) {
@@ -1005,7 +1027,9 @@ async function measureMemory(srv, browser, page, soakSec, theme) {
     details: {
       serverMb: Math.round(last.server * 10) / 10,
       browserMb: Math.round((last.renderer + last.gpu + last.browserOther) * 10) / 10,
-      rendererMb: Math.round(last.renderer * 10) / 10,
+      rssMb: rss.length ? summarize(rss) : undefined,
+      privateResident: last.privateResident,
+      rendererMb: process.platform === 'win32' ? Math.round(last.renderer * 10) / 10 : undefined,
       gpuMb: Math.round(last.gpu * 10) / 10,
       browserOtherMb: Math.round(last.browserOther * 10) / 10,
       jsHeapMb: Math.round(last.jsHeap * 10) / 10,
@@ -1165,7 +1189,7 @@ export function formatReport(report) {
   const lines = [];
 
   lines.push(
-    `Alexandria speed benchmark — ${works} books, ${report.counts?.texts ?? 0} chapters, ${report.counts?.annotations ?? 0} notes (budget: ${budget.label}, theme: ${report.theme})`
+    `Alexandria speed benchmark — ${works} books, ${report.counts?.texts ?? 0} chapters, ${report.counts?.annotations ?? 0} annotations (budget: ${budget.label}, theme: ${report.theme})`
   );
   lines.push(
     `Machine: ${os.cpus()[0]?.model?.trim() || 'CPU'} (${os.cpus().length} logical cores, ${Math.round(os.totalmem() / 1e9)} GB RAM, ${Math.round(os.freemem() / 1e9)} GB free)`
@@ -1282,6 +1306,7 @@ export function formatReport(report) {
   if (r.memory?.details && r.memory.details.serverMb != null) {
     const d = r.memory.details;
     const parts = [`server ${d.serverMb} MB`, `browser ${d.browserMb} MB`];
+    if (d.rssMb) lines.push(`Memory measure: ${d.privateResident ? 'private resident' : 'RSS'}; summed RSS ${Math.round(d.rssMb.median)} MB.`);
     if (d.rendererMb || d.gpuMb) {
       parts.push(`renderer ${d.rendererMb} MB, GPU ${d.gpuMb} MB, other ${d.browserOtherMb} MB`);
     }
