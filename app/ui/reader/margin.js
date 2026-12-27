@@ -39,12 +39,12 @@ function inRow(list, near) {
   return list;
 }
 // view: the part of the column that can be seen when pages are turned (null when it scrolls).
-export function layoutMargins(P, { view = null, tethers = true } = {}) {
+export function layoutMargins(P, { view = null, tethers = true, skipBook = false } = {}) {
   const body = P.body.getBoundingClientRect(), col = P.col.getBoundingClientRect();
   const height = view ? view.bottom - body.top : Infinity, all = { left: [], right: [] };
   // read everything first, write afterwards
   for (const side of ['left', 'right']) for (const it of P.items[side]) {
-    if (it.el.classList.contains('under')) continue;
+    if (it.el.classList.contains('under') || (skipBook && it.kind === 'book')) continue;
     const r = topOf(it); it._ar = r;
     it._shown = !!r && (!view || (r.left >= view.left - 2 && r.left < view.right - 2 && r.top < view.bottom && r.bottom > view.top));
     if (r && it.rise) it.el.hidden = false; it._y = r ? (it.rise ? it.rise(r.top) : r.top) - body.top : 0; if (!it._shown) it._top = null;   // rise: one that keeps in sight as long as its words are; what stands on another sheet has no place here
