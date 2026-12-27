@@ -625,8 +625,18 @@ export const asRead = s => {
 const EMPHASIS = /(^|[\s(“"‘'—–-])([*_])(?=\S)([^*_]*[^\s*_])\2(?![\p{L}\p{N}])/gu;
 // A paragraph of verse can keep its emphasis across line breaks. Keep every line in its place.
 export function asReadLines(lines) {
-  const plain = lines.map(asRead);
-  return plain.length < 2 ? plain : plain.join('\n').replace(EMPHASIS, '$1$3').split('\n');
+  if (lines.length < 2) return lines.map(asRead);
+  // Pair signs before unescaping. A star between spaces or an underscore
+  // inside a word can be part of the verse itself.
+  const text = lines.join('\n'), open = new Map(), drop = new Set();
+  for (const { 0: sign, index: i } of text.matchAll(/\\.|[*_]+/gu)) {
+    if (sign.length !== 1) continue; // escapes and strong marks stay for asRead
+    const before = text[i - 1] || ' ', after = text[i + 1] || ' ';
+    if (open.has(sign) && /\S/.test(before) && !/[\p{L}\p{N}]/u.test(after)) {
+      drop.add(open.get(sign)); drop.add(i); open.delete(sign);
+    } else if (/[\s(“"‘'—–-]/.test(before) && /\S/.test(after)) open.set(sign, i);
+  }
+  return text.replace(/[*_]/g, (sign, i) => drop.has(i) ? '' : sign).split('\n').map(asRead);
 }
 const withoutMarks = s =>
   s
