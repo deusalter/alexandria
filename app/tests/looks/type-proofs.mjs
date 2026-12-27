@@ -2,6 +2,7 @@
 const css = `
 @font-face { font-family: OpenDyslexic; src: url(/ui/fonts/open-dyslexic/OpenDyslexic-Regular.woff2); }
 .type-line { z-index:45 !important; }
+html[data-theme] .page-run .book .column { font-family:var(--specimen, var(--f-text)); }
 .type-line .show-face { color:var(--accent-ink); border-bottom:2px solid var(--accent); }
 .proof { font:var(--t-3)/1.3 var(--f-label); box-sizing:border-box; }
 .reading-host > .proof { position:absolute; z-index:35; inset:0 0 calc(111 * var(--u)) auto; width:41%;
@@ -41,7 +42,7 @@ export default async ({ page, shot, place }) => {
   for (const [theme, light] of [['mordant', 'day'], ['legenda', 'night'], ['zwischenraum', 'night']]) {
     for (const [width, height] of [[1920,1080], [1280,800]]) {
       await page.setViewportSize({ width, height });
-      await page.goto(base + '?fresh&theme=' + theme + '&light=' + light + '#' + route);
+      await page.goto(base + '?fresh&theme=' + theme + '&light=' + light + '&proof=' + width + '#' + route);
       await page.locator(settings ? '.set-look .looks' : '.page-run .book .blk').first().waitFor();
       await page.addStyleTag({ content: css });
       if (reader) {
@@ -77,13 +78,17 @@ export default async ({ page, shot, place }) => {
         if (!settings) await page.evaluate(async face => {
           const run = document.querySelector('.page-run');
           await document.fonts.load('20px "' + face + '"');
-          run.style.setProperty('--f-text', '"' + face + '", serif');
-          run.style.setProperty('--f-sc', '"EB Garamond", serif');
+          run.style.setProperty('--specimen', '"' + face + '", var(--f-text)');
         }, face);
         // Have the real Reader lay out the new face and its measure.
         await page.setViewportSize({ width:width-1, height });
         await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
         await page.setViewportSize({ width, height });
+        if (!settings) await page.evaluate(async route => {
+          await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+          const run = document.querySelector('.page-run'), page = run.querySelector('[data-text="' + route.split('/')[1] + '"]');
+          run.scrollTop += page.getBoundingClientRect().top - run.getBoundingClientRect().top;
+        }, route);
         const name = [theme,light,width+'x'+height,...(list ? [] : [face])].join(' ');
         await shot(name);
         shots.push({ name, data: (await page.screenshot({ type:'jpeg',quality:92 })).toString('base64') });
