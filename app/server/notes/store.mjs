@@ -1571,7 +1571,7 @@ function buildPostMoveLookup(preLookup, movedMap) {
  * Rename or move a note, attachment, or folder, surgically updating all wiki-links,
  * embeds, local Markdown links, and Obsidian `.canvas` file nodes across the archive.
  */
-export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks = true } = {}) {
+export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks = true, linkRevisions } = {}) {
   const requestedFrom = validateRelPath(fromRaw);
   const requestedTo = validateRelPath(toRaw);
   if (!requestedTo.split('/').every(hasRoom)) throw httpError(400, 'That name is too long.');
@@ -1923,6 +1923,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
           const page = planned.was === contentRevision(rawBuf) ? planned : planned.work(planned.rel, rawBuf);
           if (page.changes > 0) {
             await atomicWriteFile(file, page.text, 'utf8', { lastLook: () => holdsNow(file, rawBuf.toString('utf8')) });
+            linkRevisions?.set(page.path, { was: page.was, rev: contentRevision(page.text) });
             updatedFiles.push({ path: page.path, count: page.changes });
           }
           if (page.skipped) skippedFiles.push({ path: page.path, reason: page.skipped });
