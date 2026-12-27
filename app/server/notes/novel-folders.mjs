@@ -21,8 +21,9 @@ export const isAside = (name) => ABOUT.test(unnumbered(name)) || OLDER.test(unnu
 
 /** What a book begins or ends with, or has between its parts. */
 export const OF_THE_BOOK = /^(?:prologue?|prolog|preface|vorwort|foreword|avant-propos|introduction|einleitung|epigraphs?|dedication|widmung|title page|front ?matter|back ?matter|interludes?|intermezzo|intermission|epilogue?|epilog|afterword|nachwort|coda|postscript|appendix|appendices|acknowledge?ments|author.s note|about the author)(?![\p{L}])/iu;
-export const isExplicitChapterName = (stem) => OF_THE_BOOK.test(unnumbered(stem)) || CHAPTER.test(stem);
-const isNamedChapter = (stem) => OF_THE_BOOK.test(unnumbered(stem)) || CHAPTER.test(stem) || PART.test(stem) || /^scene[\s._-]*\d/i.test(stem) || COUNTED.test(stem);
+export const isExplicitChapterName = (stem) => OF_THE_BOOK.test(unnumbered(stem)) || CHAPTER.test(stem) || /^scene[\s._-]*\d/i.test(stem);
+const isNamedChapter = (stem) => isExplicitChapterName(stem) || PART.test(stem) || COUNTED.test(stem);
+const BARE_ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 const leaf = (folder) => posix.basename(folder);
 const isIn = (folder, of) => folder !== of && (!of || folder.startsWith(`${of}/`));
@@ -35,14 +36,14 @@ function partsIn(folder, { folders, notesIn, isBook }) {
   if (parts.length >= 2 && !(parts.every((f) => /^(?:\d+[\s._-]+)?(?:book|buch|livre|libro)/i.test(leaf(f))) && parts.some(deeper))) return parts;
   if (!folder) return []; // "10 Projects" beside "20 Areas" is how people keep a whole vault
   const counted = kids.filter((f) => CHAPTER.test(leaf(f)) || COUNTED.test(leaf(f)));
-  // Numbered children that each hold their own Draft/Manuscript/Chapters folder are separate works, not chapters of one book.
-  const hasOwnDraft = (f) => folders.some((x) => isIn(x, f) && (ONLY_CHAPTERS.test(leaf(x)) || DRAFT.test(leaf(x))) && notesIn(x).length);
-  if (counted.some(hasOwnDraft)) return [];
-  // "01 Alpha" and "02 Beta" may be projects: then it takes scenes, "1.2 Quay" or "Scene 2", to say that this is a book.
-  const said = counted.some((f) => CHAPTER.test(leaf(f))) ? isNamedChapter : (stem) => /^(?:\d+\.\d|scene[\s._-]*\d)/i.test(stem);
+  // Numbered children (not explicitly named Chapter N) that each hold their own Draft/Manuscript/Chapters folder are separate works.
+  const hasOwnBookFolder = (f) => !CHAPTER.test(leaf(f)) && folders.some((x) => isIn(x, f) && !/^scenes?$/i.test(leaf(x)) && (ONLY_CHAPTERS.test(leaf(x)) || DRAFT.test(leaf(x))) && notesIn(x).length);
+  if (counted.some(hasOwnBookFolder)) return [];
+  // "01 Alpha" and "02 Beta" may be projects or planning folders: it takes scenes ("1.2 Quay" or "Scene 2") or explicit Chapter N folders to say this is a book.
+  const explicitChapterFolders = counted.some((f) => CHAPTER.test(leaf(f)));
+  const said = explicitChapterFolders ? isNamedChapter : (stem) => /^(?:\d+\.\d|scene[\s._-]*\d)/i.test(stem);
   const all = counted.flatMap(notesIn), written = all.filter((f) => said(f.stem));
-  const bookFolder = isBook(folder) && !SEVERAL.test(unnumbered(leaf(folder)));
-  return counted.length >= 2 && (bookFolder || written.length * 2 >= all.length) ? counted : [];
+  return counted.length >= 2 && written.length * 2 >= all.length ? counted : [];
 }
 
 /**
@@ -82,6 +83,6 @@ export function besideChapters(owner, files) {
   const loose = files.filter((f) => !inside(f).includes('/')), inFolders = [...new Set(files.map(inside).filter((x) => x.includes('/')).map((x) => x.split('/')[0]))];
   const parted = inFolders.length >= 2 && inFolders.filter((name) => PART.test(name) || CHAPTER.test(name) || COUNTED.test(name)).length >= 2;
   const numbered = files.filter((f) => isNamedChapter(f.stem)).length * 2 >= files.length;
-  const aside = loose.filter((f) => !isNamedChapter(f.stem) && (parted || (numbered && ABOUT.test(f.stem))));
+  const aside = loose.filter((f) => BARE_ISO_DATE.test(f.stem.trim()) || (!isNamedChapter(f.stem) && (parted || (numbered && ABOUT.test(f.stem)))));
   return new Set(aside.length < files.length ? aside : []);
 }

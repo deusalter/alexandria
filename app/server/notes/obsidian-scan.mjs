@@ -70,7 +70,7 @@ const A_TEXT = 3000; // words: longer than this on the average, they are the tex
 const unnumbered = (name) => name.replace(/^\d+(?:\.\d+)?[\s._-]+/, ''); // "40 Reading" is Reading
 const DATED_FILENAME_RE = /^(\d{4}-\d{2}-\d{2})(?:[\s._-].*)?$/;
 export const ANY_DATE_IN_NAME_RE = /(\d{4}-\d{2}-\d{2})/;
-const NUMBERED_CHAPTER_RE = /^(?:(?:ch(?:apter)?|part|section|act|canto|letter)[\s._-]*)?(\d{1,3})(?:[\s._-]+.*)?$/i;
+const NUMBERED_CHAPTER_RE = /^(?:(?:ch(?:apter)?|part|section|act|scene|canto|letter)[\s._-]*)?(\d{1,3})(?:[\s._-]+.*)?$/i;
 const ROMAN_CHAPTER_RE = /^(?:ch(?:apter)?|part|act|canto|book|section)[\s._-]+([ivxlcdm]+)(?:[\s._-]+.*)?$/i;
 
 
@@ -1569,15 +1569,21 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
     if (before && before !== its.suggest) its = { suggest: before, chapters: null };
     suggestionByFolder.set(fp, its);
   }
-  // A folder in which a work was found further down is not a work of its own by its name
-  // (unless this folder itself is a multi-part book, a Longform project, or previously imported as one work).
+  // A folder in which a separate work was found further down is not a work of its own by its name
+  // (unless this folder itself is a multi-part book, a Longform project, previously imported as one work,
+  // or directly wraps a single chapter container like Novel/Chapters beside Prologue.md and Epilogue.md).
   for (const fp of orderedFolders) {
     if (!fp || suggestionByFolder.get(fp)?.suggest !== 'manuscript') continue;
     if ([...books.keys()].some((b) => isIn(fp, b)) || longforms.some((x) => x.folder === fp) || made[fp]) continue;
-    const hasChildWork = orderedFolders.some(
+    const childWorks = orderedFolders.filter(
       (other) => other !== fp && other.startsWith(`${fp}/`) && suggestionByFolder.get(other)?.suggest === 'manuscript'
     );
-    if (hasChildWork) {
+    if (!childWorks.length) continue;
+    const wrapsOwnChapters =
+      childWorks.length === 1 &&
+      path.posix.dirname(childWorks[0]) === fp &&
+      ONLY_CHAPTERS.test(path.posix.basename(childWorks[0]));
+    if (!wrapsOwnChapters) {
       suggestionByFolder.set(fp, { suggest: 'notes', chapters: null });
     }
   }
