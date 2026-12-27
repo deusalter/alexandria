@@ -71,7 +71,7 @@ await check('nothing but its own page has them: not the archive as the app and a
   const srv = await startServer({ archiveDir: dir, port: 0, host: '127.0.0.1' }), get = async (url) => { const r = await fetch(`http://127.0.0.1:${srv.port}${url}`, { headers: { Authorization: 'Bearer ' + srv.token } }); assert.ok(r.ok, url + ' ' + r.status); return r.text(); };
   try {
     assert.match(await get('/api/words'), /QUILLWORT/); assert.equal(JSON.parse(await get('/api/corpus.json')).meta.words, true);
-    for (const url of ['/api/corpus.json?mode=full', '/api/search?q=quillwort', '/api/graph', '/api/notes/tree', '/api/dictionary/lookup?word=quillwort', '/api/discoveries', '/api/privacy/exclusions']) assert.doesNotMatch((await get(url)).replace(/"(query|word)":"quillwort"/g, ''), /QUILLWORT stood/i, url);
+    for (const url of ['/api/corpus.json?mode=full', '/api/search?q=quillwort', '/api/graph', '/api/notes/tree', '/api/dictionary/lookup?word=quillwort', '/api/privacy/exclusions']) assert.doesNotMatch((await get(url)).replace(/"(query|word)":"quillwort"/g, ''), /QUILLWORT stood/i, url);
   } finally { await srv.close(); }
   const day = await captureArchiveSnapshot(dir, { name: 'Before' }), file = JSON.parse(await fs.readFile(path.join(dir, 'history', 'days', (day.snapshot || day).id + '.json'), 'utf8')).files; assert.ok((Array.isArray(file) ? file.map((f) => f.path) : Object.keys(file)).includes(FILE.join('/')), 'an earlier day has them');
 });

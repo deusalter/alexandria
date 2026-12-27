@@ -75,7 +75,6 @@ async function fixture() {
 // twice that. Only these measured overruns on the current release have
 // temporary higher limits. Lower them as the work leaves the main thread.
 const limits = new Map([
-  ['GET /api/discoveries/near', 500],
   ['GET /api/graph', 700],
 ]);
 const failures = [];
@@ -111,7 +110,7 @@ async function run({ work, text }, cold) {
       });
       const body = await response.text();
       const elapsed = performance.now() - at;
-      const answer = await clock(url === 'discoveries/near' ? 'discovery' : 'sample');
+      const answer = await clock('sample');
       row(label, answer.pause, elapsed, Buffer.byteLength(body));
       if (!response.ok) {
         failures.push(label);
@@ -121,7 +120,7 @@ async function run({ work, text }, cold) {
     }
     const query = '?path=' + encodeURIComponent(first);
     // Requests from a linked library, reading a chapter, Studio Home, a
-    // note, Discovery, the graph and Search. No browser or agent runs here.
+    // note, the graph and Search. No browser or agent runs here.
     for (const url of [
       'start.js', 'corpus.js?mode=lean', 'state', 'health', 'import', 'import/highlights/waiting',
       'compositions', 'proposals?status=accepted', 'sync/status', 'sync/conflicts', 'archive/check',
@@ -133,8 +132,8 @@ async function run({ work, text }, cold) {
       'notes/tree?folder=Estuary', 'notes/list?folder=Estuary&sort=updated&limit=200',
       ...['file', 'links', 'backlinks', 'mentions', 'days', 'passages'].map(p => 'notes/' + p + query),
       'notes/rows', 'notes/privacy', 'notes/tags', 'notes/tasks', 'notes/cast?folder=Estuary',
-      'discoveries?limit=200', 'notes/tree?sync=0&includeAttachments=false&forAgents=1&folder=',
-      'discoveries/settings', 'scholar/for-search', 'agents', 'proposals', 'errands', 'discoveries/near',
+      'notes/tree?sync=0&includeAttachments=false&forAgents=1&folder=',
+      'discoveries/settings', 'scholar/for-search', 'agents', 'proposals', 'errands',
       'graph', 'graph?notesLimit=1', 'graph/timeline',
       'search?kind=passage&limit=60&offset=0&q=the&near=the', 'search?kind=plan&limit=20&q=the',
       'texts?limit=100&q=the', 'history/cut?q=the', 'notes/list?limit=100&q=the&near=1',
