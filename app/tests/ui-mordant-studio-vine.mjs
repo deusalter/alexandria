@@ -20,8 +20,11 @@ await t.runner.check('The first margin note is the first reason to colour a Stud
   equal(await p.evaluate(() => window.sheets), 0, 'no flowers or leaves in the empty margin');
   await p.evaluate(() => {
     const view = AX.state.page.view;
-    view.dispatch({ changes: { from: 6, insert: '<!-- Check the tide. -->' } });
+    const from = view.state.doc.toString().indexOf('before light.') + 'before light.'.length;
+    view.dispatch({ changes: { from, insert: '<!-- Check the tide. -->' }, userEvent: 'input.note' });
   });
+  await p.waitForSelector('.writing-page .note .nt');
+  await p.waitForSelector('.m-leaves .m-tint', { state: 'attached' });
   await p.waitForSelector('.m-leaves .m-tint[href]', { state: 'attached' });
   equal(await p.evaluate(() => window.sheets), 1, 'both leaves share one painting');
   ok(await p.evaluate(() => [...document.querySelectorAll('.m-leaves .m-tint')].every(e => e.getAttribute('href')?.startsWith('data:image/png'))), 'the note has colour');
