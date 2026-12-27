@@ -66,7 +66,7 @@ void main(){
   float energy = min(1.0, r * r / (0.85 * uDpr * uDpr));
   r = max(r, 0.85 * uDpr);
   float vis = visTheta(pr.z) * clamp(uEpoch - P.w + 0.05, 0.0, 1.0);
-  float dim = mix(1.0, mix(0.16, 1.0, smoothstep(0.1, 0.5, focus)), uFocusOn);
+  float dim = mix(1.0, mix(0.06, 1.0, smoothstep(0.1, 0.5, focus)), uFocusOn);
   // decoration: scintillation (slow, aperiodic, phase-hashed, inside the star's own footprint)
   float s = At.w;
   float tw = 1.0 + uDeco * 0.28 * sin(uTime * (0.5 + 1.7 * hash11(s * 91.7)) + 6.2831853 * s) * sin(uTime * (0.23 + 0.4 * hash11(s * 17.3)) + 2.0 * s);
@@ -228,8 +228,8 @@ void main(){
   // in a crowded constellation the relations between two faint stars wait for the telescope: no haze at the opera glass
   if (!con && !bridge) cls *= uThin * mix(1.0, smoothstep(2.8, 4.0, uZoomL), step(3.5, min(ma, mb)));
   if (bridge) cls *= clamp((uWeb - float(gl_InstanceID)) / (0.25 * uWeb), 0.0, 1.0);   // the strongest come first in the list
-  float recede = mix(1.0, mix(0.08, 1.0, smoothstep(0.12, 0.5, focusBoth)), uFocusOn);
-  float alpha = max(cls * recede, hot * 0.95);
+  float recede = mix(1.0, mix(0.03, 1.0, smoothstep(0.12, 0.5, focusBoth)), uFocusOn);
+  float alpha = max(cls * recede, hot * 1.35);
   alpha *= mix(cg * (con ? 1.0 : uKG[kind]), 1.0, step(0.05, hot));
   if (met) alpha = max(alpha, 1.0);
   // what cannot be seen is left out before its curve is worked out
@@ -245,7 +245,7 @@ void main(){
   float stp = (t1 - t0) / uSeg;
   float thN = max(projP(slerpP(PA.xyz, PB.xyz, om, min(t + stp, 1.0))).z, projP(slerpP(PA.xyz, PB.xyz, om, max(t - stp, 0.0))).z);
   float w = (con ? 1.25 : (bridge ? 1.5 : (dotted ? 1.15 : 0.85))) * uDpr;
-  w *= mix(1.0, 1.35, hot);
+  w *= mix(1.0, 2.0, hot);
   if (bridge) w *= mix(0.35, 1.6, t);
   alpha *= visTheta(p.z) * clamp(uEpoch - max(aCame, max(PA.w, PB.w)) + 0.05, 0.0, 1.0);
   vec3 col = con ? uConCol : (bridge ? uBridgeCol : uProvE[int(aInfo.y + 0.5)]);
@@ -411,7 +411,7 @@ void main(){
 export const FIG_FS = HEAD + `
 in vec2 vTex; in vec2 vLocal; in float vVis; flat in int vC;
 uniform sampler2D uField; uniform vec2 uFieldTexel;
-uniform float uFig, uTheme, uZoomL, uDpr, uFocusC, uFocusOn, uEpochF; uniform vec4 uCl[48]; uniform int uMode; uniform vec3 uAgentInk[3];
+uniform float uFig, uTheme, uZoomL, uDpr, uFocusC, uFocusOn, uOwnC, uEpochF; uniform vec4 uCl[48]; uniform int uMode; uniform vec3 uAgentInk[3];
 uniform vec3 uInk, uWash[8];
 out vec4 o;
 #ifdef MADE
@@ -461,7 +461,8 @@ void main(){
   hat = (h1 + h2 * 0.8) * inside;
   float detail = smoothstep(0.5, 2.0, uZoomL);
   float ink = clamp(outline * 1.0 + (form * 0.5 + hat * 0.38) * mix(0.25, 1.0, detail), 0.0, 1.3);
-  float focusK = uFocusOn > 0.5 ? (vC == int(uFocusC + 0.5) ? 1.25 : 0.45) : 1.0;
+  float focusK = uFocusOn > 0.25 ? (vC == int(uFocusC + 0.5) ? 1.28 : mix(1.0, 0.16, clamp(uFocusOn, 0.0, 1.0))) : 1.0;
+  bool isOwn = uOwnC >= -0.5 && vC == int(uOwnC + 0.5);
   vec4 cl = uCl[vC];   // since, agent figure alpha, agent index, arrangement gain
 #ifdef MADE
   {
@@ -483,15 +484,19 @@ void main(){
     if (uTheme < 0.5) c = ai * (ink * mix(0.62, 0.42, smoothstep(0.5, 2.0, uZoomL)) + inside * 0.035 * (0.6 + 0.8 * vn(vLocal * 7.0)));
     else c = ai * (ink * 0.95 + smoothstep(0.42, 0.62, F) * 0.16);
   } else if (uTheme < 0.5) {
-    c = uInk * ink * mix(0.46, 0.30, smoothstep(0.5, 2.0, uZoomL));
+    vec3 fInk = isOwn ? vec3(1.0, 0.85, 0.45) : uInk;
+    vec3 fWash = isOwn ? vec3(0.95, 0.74, 0.26) : uWash[vC % 8];
+    c = fInk * ink * mix(isOwn ? 0.64 : 0.46, isOwn ? 0.42 : 0.30, smoothstep(0.5, 2.0, uZoomL));
     // nebular tint of the figure: visibly distinct pale washes at far power (decoration, lifted by D), faint once inside
-    float neb = mix(0.16, 0.016, detail) * (0.58 + 0.84 * vn(vLocal * 5.0)) * (inside * (0.55 + 0.45 * smoothstep(0.55, 1.5, F)) + smoothstep(0.18, 0.5, F) * (1.0 - inside) * 0.45);
-    c += uWash[vC % 8] * neb;
+    float neb = mix(isOwn ? 0.26 : 0.16, 0.02, detail) * (0.58 + 0.84 * vn(vLocal * 5.0)) * (inside * (0.55 + 0.45 * smoothstep(0.55, 1.5, F)) + smoothstep(0.18, 0.5, F) * (1.0 - inside) * 0.45);
+    c += fWash * neb;
   } else {
     // hand colouring: a watercolour wash with a tide line and granulation, then the engraved ink
     float wash = smoothstep(0.42, 0.62, F) * (0.78 + 0.35 * vn(vLocal * 22.0) - 0.15 * vn(vLocal * 70.0));
     float tide = iso(F, 0.47, 3.0 * uDpr) * 0.5;
-    c = uWash[vC % 8] * (wash * 0.55 + tide * 0.6) + uInk * ink * 0.95;
+    vec3 fWash = isOwn ? vec3(0.14, 0.30, 0.72) : uWash[vC % 8]; // warm gold-ochre absorption on vellum
+    vec3 fInk = isOwn ? vec3(0.32, 0.52, 0.92) : uInk;
+    c = fWash * (wash * 0.65 + tide * 0.7) + fInk * ink * 0.98;
   }
   c *= uFig * vVis * focusK * cl.w * (uMode == 1 ? cl.y : 1.0 - cl.y) * smoothstep(-0.1, 0.7, uEpochF - cl.x);   // a figure exists only once its motif has entered your notes
   if (max(c.r, max(c.g, c.b)) < 1e-5) discard;

@@ -1839,7 +1839,8 @@ const NAME_INKS = PAL.map((p, day) => p.wash.map((w) => {
   if (!day && shines < 196) ink = ink.map((v) => v + (255 - v) * (196 - shines) / (255 - shines));
   return `rgba(${ink.map(Math.round).join(',')},`;
 }));
-const nameInk = (cl, c) => (cl === COL[st.theme] ? NAME_INKS[st.theme][c % 8] : cl.name);
+const OWN_GOLD_INK = ['rgba(248, 212, 122,', 'rgba(138, 88, 14,'];
+const nameInk = (cl, c) => (g.clusters[c]?.ownWork ? OWN_GOLD_INK[st.theme] : cl === COL[st.theme] ? NAME_INKS[st.theme][c % 8] : cl.name);
 function overlayColors() {
   if (made) return made.col;
   const tn = arrNow().ink && arrNow().ink.tint;
@@ -1935,15 +1936,15 @@ function planNames(pole, plateR, fontOf, exclBoxes = [], canonical = false) {
       const m = arcMeasure(pText, font, nameTrack(pText, fs, true));
       let bestPole = null;
       const maxRr = Math.max(fs * 3.5, plateR - fs * 1.15);
-      for (const rm of [1.10, 1.24, 1.38, 1.50]) for (const mid of [-Math.PI / 2, -Math.PI / 2 + 0.28, -Math.PI / 2 - 0.28, Math.PI / 2]) {
+      for (const rm of [1.22, 1.34, 1.48, 1.62]) for (const mid of [-Math.PI / 2, -Math.PI / 2 + 0.28, -Math.PI / 2 - 0.28, Math.PI / 2]) {
         const flp = mid > 0, rr = Math.min(maxRr, R * rm + fs * 0.45);
         const cand = arcLayoutPre(m, p.x, p.y, rr, mid, flp);
-        let cost = Math.abs(rm - 1.16) * 2.2 + Math.abs(mid + Math.PI / 2) * 1.8 + (flp ? 3.0 : 0);
+        let cost = Math.abs(rm - 1.24) * 2.0 + Math.abs(mid + Math.PI / 2) * 1.8 + (flp ? 3.0 : 0);
         for (const [, gx, gy] of cand.out) {
-          cost += starCost(gx, gy - fs * 0.3, fs) * 1.4;
+          cost += starCost(gx, gy - fs * 0.3, fs) * 1.6;
           const w = unprojP(gx, gy - fs * 0.3);
           const f = figAt(pc, w, canonical);
-          if (f > 0.16) cost += 12 * Math.min(1, (f - 0.16) * 3.5);
+          if (f > 0.14) cost += 42 * Math.min(1, (f - 0.14) * 3.5);
         }
         if (!bestPole || cost < bestPole.cost) bestPole = { cost, rm, mid, flp, cand };
       }
@@ -1974,7 +1975,7 @@ function planNames(pole, plateR, fontOf, exclBoxes = [], canonical = false) {
     const dist = Math.hypot(p.x, p.y), ang = Math.atan2(p.y, p.x);
     const flip = Math.sin(ang) > 0.05, { font, fs } = fontOf(c), text = canonical ? clusterName[c].toUpperCase() : nameText(c);
     const m = arcMeasure(text, font, nameTrack(text, fs, false));
-    const krList = [0.92, 1.12, 1.32, 1.55, 0.78, ...(made ? [1.8, 2.1] : [])];
+    const krList = [1.18, 1.34, 1.52, 1.72, 1.04, ...(made ? [1.9, 2.1] : [])];
     const daList = [0, 0.06, -0.06, 0.12, -0.12, 0.19, -0.19, 0.27, -0.27, ...(made ? [0.36, -0.36] : [])];
     const spanMax = 1.78;
     const searchSlot = (padBox) => {
@@ -1997,12 +1998,12 @@ function planNames(pole, plateR, fontOf, exclBoxes = [], canonical = false) {
           const eclZ = Math.abs(eqToEcl(w)[2]);
           const eclLim = 0.048;
           if (eclZ < eclLim) cost += 10.0 * (1 - eclZ / eclLim);
-          let on = 0, other = 0; for (const k of near(w)) { const f = figAt(k, w, canonical); on = Math.max(on, f); if (k !== c) other = Math.max(other, f); if (f > 0.2) cost += (k === c ? 8 : 12) * Math.min(1, (f - 0.2) * 3); }
-          if (on > 0.2) across++;
-          if (other > 0.2) others++;
+          let on = 0, other = 0; for (const k of near(w)) { const f = figAt(k, w, canonical); on = Math.max(on, f); if (k !== c) other = Math.max(other, f); if (f > 0.14) cost += (k === c ? 48 : 64) * Math.min(1, (f - 0.14) * 3.5); }
+          if (on > 0.16) across++;
+          if (other > 0.16) others++;
         }
         if (made && across > L.out.length * ACROSS_MAX || others > L.out.length * OTHERS_MAX) continue;
-        cost = cost / L.out.length + Math.abs(kr - 1.0) * 0.6 + Math.abs(da) * 1.8 + (side < 0 ? 0.18 : 0);
+        cost = cost / L.out.length + Math.abs(kr - 1.24) * 0.55 + Math.abs(da) * 1.8 + (side < 0 ? 0.18 : 0) + across * 6;
         if (!best || cost < best.cost) best = { cost, side, kr, Rl, da, flip: curFlip, gbs };
       }
       return best;
@@ -2155,7 +2156,34 @@ function drawOverlay() {
   }
   const occ = { free: occFree, claim: occClaim, discHits, us };
 
-  // ---- rim: hour numerals, in the sky's own direction
+  // ---- rim: hour numerals, in the sky's own direction; plus quiet dust and count for unopened books (ground, not named)
+  const unopened = g.ground && g.ground.unopenedBooks > 0 ? g.ground : null;
+  if (unopened && grow > 0.2) {
+    const dusty = unopened.books || [], dustInk = st.theme ? 'rgba(64,52,38,' : 'rgba(182,196,228,';
+    ctx.save();
+    for (let k = 0; k < dusty.length; k++) {
+      const baseRa = ((k * 2.39996 + 0.4) % (Math.PI * 2)), baseDec = (-18 - (k % 5) * 1.8) * DEG;
+      for (let s = 0; s < 5; s++) {
+        const ra = baseRa + ((s - 2) * 0.032) + Math.sin(k * 7 + s) * 0.014;
+        const dec = baseDec + Math.cos(k * 11 + s * 3) * 0.022;
+        const p = project(...eq(ra, dec), {});
+        if (p.th > tm - 0.015 || p.x < 4 || p.x > W - 4 || p.y < 4 || p.y > H - 4) continue;
+        const r = s === 0 ? 1.45 : 0.85;
+        ctx.fillStyle = dustInk + (0.28 + (s === 0 ? 0.16 : 0)) * grow * (1 - 0.78 * st.focusOn) + ')';
+        ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    if (plateA > 0.04) {
+      const cntFs = Math.round(12 * us), cntFont = `italic ${cntFs}px "IM Fell English"`;
+      const cntTxt = `${unopened.unopenedBooks} unopened ${unopened.unopenedBooks === 1 ? 'book' : 'books'}`;
+      const cntW = measure(cntFont, cntTxt), gx = W - cntW - 22 * us, gy = H - (HOSTED ? 52 : 24) * us;
+      if (gx > 12 && gy > 12) {
+        drawLabelSprite(cntTxt, gx, gy, cntFont, cntFs, cl.grid + '0.72)', cl.halo + '0.82)', plateA * grow * (1 - 0.65 * st.focusOn), 3.2);
+        occClaim(gx - 6, gy - cntFs - 4, gx + cntW + 6, gy + 6);
+      }
+    }
+    ctx.restore();
+  }
   if (plateA > 0.01 && poleness > 0.01) {
     const isVellum = st.theme === 1 && arrNow().ink && arrNow().ink.tint === 'vellum';
     const fgRim = made ? made.rim.ink : st.theme === 1 && !isVellum ? 'rgba(40,30,22,0.9)' : cl.grid + '0.92)';
@@ -2339,8 +2367,8 @@ function drawOverlay() {
     const plateScale = alongParallels ? Math.max(0.84, Math.min(1, Math.min(W, H) / 900)) : 1;
     const fs = Math.round(Math.max(alongParallels ? 9.5 : 11, Math.min(32, (alongParallels ? (7.5 + 8 * big) * lenScale * plateScale : 9 + 11.5 * big) * us * Math.min(2.15, 1 + 0.30 * Math.max(0, zl)))));
     let alpha = nameA * (st.focusClusterOn > 0.01 ? (c === st.focusCluster ? 1 : 1 - 0.55 * st.focusClusterOn) : 1);
-    if (al) alpha *= alC.has(c) ? 0.85 : 0.35;
-    else if (st.focusOn > 0.01 && focusNode() >= 0) alpha *= c === comm[focusNode()] ? 1 : 0.45;
+    if (al) alpha *= alC.has(c) ? 0.85 : 0.16;
+    else if (st.focusOn > 0.01 && focusNode() >= 0) alpha *= c === comm[focusNode()] ? 1 : 1 - 0.82 * st.focusOn;
     if (R > Math.max(W, H) * 1.45) alpha = 0;
     alpha *= Math.max(0, Math.min(1, (st.epochShown - sinceNow[c] + 0.1) / 0.6));
     if (alpha < 0.02) continue;
@@ -2372,7 +2400,7 @@ function drawOverlay() {
         else {
           // fallback inward if planned outer placement is temporarily blocked by newly added agent rim
           const curFlip0 = Math.sin(ang) > 0.05;
-          const RlIn = dist - R * 0.9 - (curFlip0 ? fs * 0.1 : fs * 0.9);
+          const RlIn = dist - R * 1.16 - (curFlip0 ? fs * 0.1 : fs * 0.9);
           if (RlIn > fs * 2.6 && RlIn < plateR - fs) {
             const candIn = arcLayoutPre(m, pole.x, pole.y, RlIn, ang, curFlip0);
             const gbIn = arcGlyphBoxes(candIn, fs, 4, true);
@@ -2819,7 +2847,11 @@ function render() {
     gl.uniform2f(P.fig.u.uFieldTexel, 1 / sky.fig.W, 1 / sky.fig.H);
     gl.uniform1f(P.fig.u.uFig, figA); gl.uniform1f(P.fig.u.uTheme, st.theme);
     gl.uniform1f(P.fig.u.uZoomL, Math.max(0, zl * 0.85)); gl.uniform1f(P.fig.u.uDpr, dpr);
-    gl.uniform1f(P.fig.u.uFocusC, st.focusCluster); gl.uniform1f(P.fig.u.uFocusOn, st.focusClusterOn > 0.5 ? 1 : 0);
+    const figFocusC = st.focusClusterOn > 0.25 ? st.focusCluster : (focusNode() >= 0 ? comm[focusNode()] : -1);
+    const figFocusOn = Math.max(st.focusClusterOn, st.focusOn);
+    const ownClusterIdx = g.clusters.findIndex((c) => c && c.ownWork === 1);
+    gl.uniform1f(P.fig.u.uFocusC, figFocusC); gl.uniform1f(P.fig.u.uFocusOn, figFocusOn);
+    if (P.fig.u.uOwnC) gl.uniform1f(P.fig.u.uOwnC, ownClusterIdx);
     gl.uniform1f(P.fig.u.uEpochF, st.epochShown); gl.uniform4fv(P.fig.u.uCl, cl48); gl.uniform1i(P.fig.u.uMode, 0);
     gl.uniform3fv(P.fig.u.uAgentInk, flat(AGENT_IDS.map((a) => AGENTS[a].ink[st.theme === 1 ? 1 : 0].map((x) => (st.theme === 1 ? -Math.log(Math.max(x, 0.02)) * 0.9 : x))), 'agentInk'));
     gl.uniform3fv(P.fig.u.uInk, pl.figInk); gl.uniform3fv(P.fig.u.uWash, flat(pl.wash, 'wash'));
