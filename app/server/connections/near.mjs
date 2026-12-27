@@ -14,7 +14,7 @@ import { checkRefsPrivacy } from './judge.mjs';
 import { todayIso } from '../fs-atomic.mjs';
 import { findShortlist } from './bearing.mjs';
 import { buildLearningProfile } from './learning.mjs';
-import { areTwoNotesDirectlyLinkedSync } from './linked-notes.mjs';
+import { areTwoNotesDirectlyLinkedSync, isLinkedNoteRef } from './linked-notes.mjs';
 import { sameWords, yourDrafts, yourMarks, yourWords } from './look.mjs';
 import { getIndexCache, privacyEntryFor } from './passages.mjs';
 import { canonicalPairKey, createYieldBudget, extractContentTokens, extractRawWords, stemWord } from './text-utils.mjs';
@@ -76,17 +76,29 @@ async function byThought(archiveDir, archive, room, { yours, books }) {
     await maybeYield();
   }
   room.besideBooks = { shelf, of: has };
-  const told = new Map(), pairs = [];
+  return choosePairs(found, may, maybeYield);
+}
+
+// One pass over the ranked thoughts. Which notes link is true of the
+// whole pair, in either order, but only keep the answer for this pass.
+export async function choosePairs(found, may, maybeYield) {
+  const told = new Map(), pairs = [], allowed = new Map();
+  const linkedPairAllowed = (a, b) => {
+    if (!isLinkedNoteRef(a.ref) || !isLinkedNoteRef(b.ref)) return may(a, b);
+    const key = canonicalPairKey(a.ref, b.ref);
+    if (!allowed.has(key)) allowed.set(key, may(a, b));
+    return allowed.get(key);
+  };
   // The best first, and now and then one with a book: two passages of your own are likelier to answer each other.
   found.sort((p, q) => p.worth - q.worth);
   const own = found.filter((x) => x.own), book = found.filter((x) => !x.own);
   while (pairs.length < KEPT && own.length + book.length) {
+    await maybeYield(); // a run of rejected pairs can cost more than the ones kept
     const x = (pairs.length % BOOK_IN === 1 && book.length) || !own.length ? book.pop() : own.pop();
     const at = [x.a, x.b].map((t) => t.at), refs = [x.a, x.b].map((t) => t.p.ref);
-    if (at.some((k) => told.has(k)) || refs.some((k) => (told.get(k) || 0) >= TWICE) || sameWords(x.a.text, x.b.text) || !may(x.a.p, x.b.p)) continue;
+    if (at.some((k) => told.has(k)) || refs.some((k) => (told.get(k) || 0) >= TWICE) || sameWords(x.a.text, x.b.text) || !linkedPairAllowed(x.a.p, x.b.p)) continue;
     for (const k of [...at, ...refs]) told.set(k, (told.get(k) || 0) + 1);
     pairs.push(pairOf(x));
-    await maybeYield();
   }
   return pairs;
 }
@@ -116,7 +128,15 @@ async function byWords(archiveDir, archive, idx, cache) {
   for (const a of Array.from({ length: FROM }, (_, i) => starts.map((s) => s[i])).flat().filter(Boolean)) {
     if (performance.now() > until && found.length) break;
     const stems = new Set(extractContentTokens(a.text).stems);
-    const list = await findShortlist(archiveDir, idx, { plain: [a.text], recalled: [] }, (p) => apart(a, p) && !isList(p.text) && may(a, p), maybeYield, { drafts: true, stays: true });
+    // Links belong to notes, not paragraphs. For this starting passage
+    // ask once per other note, then let the next search see edits afresh.
+    const allowed = new Map();
+    const keep = (p) => {
+      if (!apart(a, p) || isList(p.text)) return false;
+      if (!allowed.has(p.ref)) allowed.set(p.ref, may(a, p));
+      return allowed.get(p.ref);
+    };
+    const list = await findShortlist(archiveDir, idx, { plain: [a.text], recalled: [] }, keep, maybeYield, { drafts: true, stays: true });
     for (const { p, w, shares = 0 } of list.sort((x, y) => (y.shares || 0) - (x.shares || 0)).slice(0, 3)) {
       const text = p.text.slice(w.start, w.end), both = new Set(extractContentTokens(text).stems.filter((s) => stems.has(s)));
       if (shares >= SHARE && both.size > 1 && !sameWords(a.text, p.text)) found.push({ a, b: { ...p, text, charOffset: p.charOffset + w.start }, shares, both });

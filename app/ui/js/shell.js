@@ -8,6 +8,7 @@ import { h, twin } from './dom.js';
 import { move } from '../reader/margin.js';
 import { addEverywhere } from './everywhere.js';
 import { facesHere } from './faces.js';
+import { fullscreen, startFullscreen } from './fullscreen.js';
 import { hand } from './hand.js';
 import { clearPlaceKeys, onKey } from './keys.js';
 import { renewGuide } from './guide.js';
@@ -345,6 +346,7 @@ export async function start() {
   wireHead();
   on('face:bar', fitHead);
   on('route', o => {
+    fullscreen.flushExit();
     if (!o.keepScroll) document.activeElement?.closest('#places a')?.blur(); // you went somewhere: from the bar the keyboard goes to the page
     if (o.waits) return drawAgain(o);
     lost?.stop(); render(o);
