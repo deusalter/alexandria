@@ -1933,7 +1933,7 @@ export function planSyntheticArchive(options = {}) {
         summary: `Working draft on ${facet.label.toLowerCase()} and ${pick(rng, facet.concepts)}.`,
         motifs: domain.motifs.slice(0, 2),
       });
-      chFiles.push({ file, content: rawMarkdown, lastEdited });
+      chFiles.push({ file, content: rawMarkdown });
     }
 
     const characters = kind === 'novel'
@@ -2207,16 +2207,19 @@ export async function generateSyntheticArchive(options) {
     await atomicWriteFile(notesPath, payload, 'utf8');
   });
 
-  await runPool(plan.manuscriptPlans, concurrency, async (msPlan) => {
+  const msBaseMs = Date.UTC(2025, 0, 1);
+  const indexedMsPlans = plan.manuscriptPlans.map((msPlan, msIdx) => ({ msPlan, msIdx }));
+  await runPool(indexedMsPlans, concurrency, async ({ msPlan, msIdx }) => {
     const msDir = safeResolve(archiveDir, 'manuscripts', msPlan.msId);
     await ensureDir(msDir);
-    let latestMs = Date.parse(msPlan.meta.started || '2024-01-01') || Date.UTC(2024, 0, 1);
+    const dirBaseMs = msBaseMs + msIdx * 86400_000;
+    let latestMs = dirBaseMs;
     for (let idx = 0; idx < msPlan.chFiles.length; idx++) {
       const cf = msPlan.chFiles[idx];
       const chPath = safeResolve(msDir, cf.file);
       await atomicWriteFile(chPath, cf.content, 'utf8');
-      const tMs = (Date.parse(cf.lastEdited || '') || latestMs) + idx * 1000;
-      if (tMs > latestMs) latestMs = tMs;
+      const tMs = dirBaseMs + (idx + 1) * 1000;
+      latestMs = tMs;
       const tSec = tMs / 1000;
       await fs.utimes(chPath, tSec, tSec);
     }
