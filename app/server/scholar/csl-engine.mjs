@@ -315,6 +315,7 @@ export function compileCslStyle(xmlString, fallbackId = 'custom') {
     title,
     styleClass,
     isNoteStyle: styleClass === 'note',
+    pageRangeFormat: rootAttrs['page-range-format'] || '',
     rootAttrs,
     macros,
     citation,
@@ -1114,9 +1115,32 @@ function normalizePageRangeDashes(val) {
   return String(val || '').replace(/\b([0-9]+[a-zA-Z0-9.]*|[ivxlcdmIVXLCDM]+)\s*-\s*([0-9a-zA-Z]+)/g, '$1–$2');
 }
 
+/** Pages as a style prints them: 304–345 is 304–45 in Chicago and in MLA, and stays whole in APA. */
+export function formatPageRanges(val, format) {
+  const said = normalizePageRangeDashes(val);
+  if (!format) return said;
+  return said.replace(/(?<![\p{L}\d.:/]|\d,)(\d+)\s*–\s*(\d+)(?![\p{L}\d.:/]|,\d)/gu, (as, from, to) => {
+    const whole = to.length < from.length ? from.slice(0, from.length - to.length) + to : to;
+    if (Number(whole) <= Number(from)) return as;
+    if (whole.length !== from.length || format === 'expanded') return `${from}–${whole}`;
+    let same = 0;
+    while (from[same] === whole[same]) same += 1;
+    const changed = whole.length - same, last = (n) => `${from}–${whole.slice(-Math.min(whole.length, Math.max(n, changed)))}`;
+    if (format === 'minimal') return last(1);
+    if (format === 'minimal-two') return last(2);
+    if (!/^chicago/.test(format)) return as;
+    const n = Number(from);
+    if (n < 100 || n % 100 === 0) return `${from}–${whole}`;
+    if (n % 100 < 10) return last(1);
+    // Until its fifteenth edition Chicago gave four figures whole when three of them change.
+    if (/^chicago(-15)?$/.test(format) && from.length === 4 && changed === 3) return `${from}–${whole}`;
+    return last(2);
+  });
+}
+
 function resolveVariable(item, name, ctx) {
   if (name === 'locator') return normalizePageRangeDashes(ctx.citeItem?.locator || '');
-  if (name === 'page') return normalizePageRangeDashes(item.page || '');
+  if (name === 'page') return formatPageRanges(item.page || '', ctx.style?.pageRangeFormat);
   if (name === 'page-first') {
     if (item['page-first'] != null && String(item['page-first']).trim()) return String(item['page-first']).trim();
     if (item.page != null && String(item.page).trim()) {
@@ -2011,7 +2035,7 @@ export function createCslProcessor({
     return out;
   }
 
-  function formatCluster(clusterItems, { inText = false, noteNumber = null } = {}) {
+  function formatCluster(clusterItems, { inText = false, noteNumber = null, within = false } = {}) { // within: in the middle of a note of the person's own
     const layoutEl = style.citation?.children.find((c) => c.tag === 'layout') || null;
     const sectionAttrs = style.citation?.attrs || {};
     const renderedItems = [];
@@ -2092,7 +2116,9 @@ export function createCslProcessor({
       }
 
       const pieces = [];
-      if (citeItem.prefix) pieces.push(makeRun(citeItem.prefix + ' '));
+      // A note begins with a capital: "see Ong" is "See Ong" there.
+      const opens = style.isNoteStyle && !within && renderedItems.length === 0;
+      if (citeItem.prefix) pieces.push(makeRun((opens ? citeItem.prefix.replace(/^\p{Ll}/u, (c) => c.toUpperCase()) : citeItem.prefix) + ' '));
       if (itemBody.length) pieces.push(itemBody);
       if (citeItem.suffix) {
         const sep = /^[,.;:!?]/.test(citeItem.suffix) ? '' : ', ';

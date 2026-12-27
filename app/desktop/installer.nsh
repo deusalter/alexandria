@@ -1,6 +1,72 @@
 !include "FileFunc.nsh"
 !include "getProcessInfo.nsh"
+!include "LogicLib.nsh"
 Var pid
+
+; The wizard's pictures are Alexandria's own (scripts/installer-art.mjs draws them just before the build), and its header
+; and last page are Mordant's paper by day. Windows is told that the program knows about scaling, so that text and
+; pictures are drawn in the screen's own pixels and not stretched afterwards.
+ManifestDPIAware true
+!define MUI_BGCOLOR "F3EDDD"
+!define MUI_TEXTCOLOR "24201C"
+
+!macro alexPictureFiles SCALE
+  File "/oname=$PLUGINSDIR\side-${SCALE}.bmp" "${PROJECT_DIR}\desktop\installer-art\side-${SCALE}.bmp"
+  File "/oname=$PLUGINSDIR\head-${SCALE}.bmp" "${PROJECT_DIR}\desktop\installer-art\head-${SCALE}.bmp"
+!macroend
+
+; Takes the pictures drawn for this screen's scaling in place of the ones at 100 %, which MUI has just laid out.
+!macro alexPictures
+  Push $0
+  Push $1
+  System::Call 'user32::GetDC(p0)p.r1'
+  System::Call 'gdi32::GetDeviceCaps(pr1,i88)i.r0' ; 88: the screen's dots to the inch, across
+  System::Call 'user32::ReleaseDC(p0,pr1)'
+  ${If} $0 >= 180
+    StrCpy $1 200
+  ${ElseIf} $0 >= 156
+    StrCpy $1 175
+  ${ElseIf} $0 >= 132
+    StrCpy $1 150
+  ${ElseIf} $0 >= 108
+    StrCpy $1 125
+  ${Else}
+    StrCpy $1 100
+  ${EndIf}
+  InitPluginsDir
+  !insertmacro alexPictureFiles 100
+  !insertmacro alexPictureFiles 125
+  !insertmacro alexPictureFiles 150
+  !insertmacro alexPictureFiles 175
+  !insertmacro alexPictureFiles 200
+  Delete "$PLUGINSDIR\modern-wizard.bmp"
+  Rename "$PLUGINSDIR\side-$1.bmp" "$PLUGINSDIR\modern-wizard.bmp"
+  Delete "$PLUGINSDIR\modern-header.bmp"
+  Rename "$PLUGINSDIR\head-$1.bmp" "$PLUGINSDIR\modern-header.bmp"
+  SetBrandingImage /IMGID=1046 /RESIZETOFIT "$PLUGINSDIR\modern-header.bmp"
+  Pop $1
+  Pop $0
+!macroend
+
+!ifdef BUILD_UNINSTALLER
+  !define MUI_CUSTOMFUNCTION_UNGUIINIT un.alexPictures
+!else
+  !define MUI_CUSTOMFUNCTION_GUIINIT alexPictures
+!endif
+
+; The functions come after the pages: only then has MUI taken the window that has a place for a header picture, and
+; SetBrandingImage will not compile before that. electron-builder puts this macro there.
+!macro customHeader
+  !ifdef BUILD_UNINSTALLER
+    Function un.alexPictures
+      !insertmacro alexPictures
+    FunctionEnd
+  !else
+    Function alexPictures
+      !insertmacro alexPictures
+    FunctionEnd
+  !endif
+!macroend
 
 ; An agent's helper (Alexandria.exe running server\mcp\server.mjs) has no window: nobody can close what they cannot see,
 ; so it is ended without a question. The question stays for a window that is open.
