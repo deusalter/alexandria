@@ -99,7 +99,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     name.classList.remove('apart'); name.remove(); known.set(t, parts); return parts;
   }
   const nameWide = t => Math.ceil(partsOf(t).at(-1)?.at(-1)[1] || 0);
-  let now = ctx, p = null, look = null, size = '', rows = [], watch = null, shown = new Map(); // id → { el, w, b, key }
+  let now = { ...ctx }, p = null, look = null, size = '', rows = [], watch = null, shown = new Map(); // id → { el, w, b, key }
   const night = () => document.documentElement.dataset.light === 'night';
   const roomNow = () => (now.room ? now.room() : { row: el.clientHeight, case: el.clientHeight });
   const width = () => { const css = getComputedStyle(el); return el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight); };
