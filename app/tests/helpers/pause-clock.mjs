@@ -5,12 +5,24 @@ import { setTimeout as tick } from 'node:timers/promises';
 const dir = process.argv[2];
 const delays = monitorEventLoopDelay({ resolution: 5 });
 delays.enable();
+// A request can occupy a complete poll phase between two timer turns.
+// Keep wall-clock gaps too, even if libuv coalesces the delayed tick.
+let last = performance.now(), gap = 0;
+function beat() {
+  const now = performance.now();
+  gap = Math.max(gap, now - last);
+  last = now;
+}
+const heartbeat = setInterval(beat, 5);
+heartbeat.unref();
 async function sample() {
   // Include a synchronous tail even if its HTTP response or IPC message
   // was delivered before the next tick of the histogram.
   const count = delays.count;
   while (delays.count === count) await tick(5);
-  const pause = delays.max / 1e6;
+  beat();
+  const pause = Math.max(gap, delays.max / 1e6);
+  gap = 0;
   delays.reset();
   return pause;
 }

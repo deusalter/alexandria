@@ -37,7 +37,8 @@ async function fixture() {
   let left = 9000000;
   for (let i = 0; i < 4000; i++) {
     const big = i === 20;
-    const n = big ? 48000 : Math.floor((left - (i < 20 ? 48000 : 0)) / (4000 - i - (i < 20 ? 1 : 0)));
+    const reserve = i < 20 ? 1 : 0;
+    const n = big ? 48000 : Math.floor((left - reserve * 48000) / (4000 - i - reserve));
     let words = Array.from({ length: n - 2 }, (_, j) => pool[(i + j + Math.floor(j / 17)) % pool.length] +
       (j % 80 === 79 ? '.\n\n' : ' ')).join('');
     if (i % 7 === 0) words = '> ' + words.slice(words.indexOf(' ') + 1);
@@ -91,8 +92,9 @@ async function run({ work, text }, cold) {
   try {
     const { base, token, pause } = await clock();
     row(cold ? 'first start' : 'reopen', pause, performance.now() - start);
+    const listening = performance.now();
     const ready = await clock('index');
-    row(cold ? 'first index' : 'warm index', ready.pause, performance.now() - start);
+    row(cold ? 'first index' : 'warm index', ready.pause, performance.now() - listening);
     if (cold) return;
     async function request(url, method = 'GET', data) {
       const label = method + ' /api/' + url;
