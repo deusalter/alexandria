@@ -691,23 +691,20 @@ export async function importZoteroDataDirectory(archiveDir, dirPath, options = {
       if (st?.isFile() && !st.isSymbolicLink()) await fs.copyFile(`${dbReal}${s}`, `${copyPath}${s}`);
     }
     db = new DatabaseSync(copyPath, { readOnly: true });
-    const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => String(r.name || '')));
-    if (!['items', 'itemTypes', 'itemData', 'fields', 'itemDataValues'].every((t) => tables.has(t))) return null;
-    const hasDel = tables.has('deletedItems');
-    const noDel = hasDel ? 'AND i.itemID NOT IN (SELECT itemID FROM deletedItems)' : '';
-    const rows = db.prepare(`SELECT i.itemID, t.typeName FROM items i JOIN itemTypes t ON t.itemTypeID = i.itemTypeID WHERE t.typeName NOT IN ('attachment','note','annotation') ${noDel}`).all();
+    const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => String(r.name || '').toLowerCase()));
+    if (!['items', 'itemtypes', 'itemdata', 'fields', 'itemdatavalues', 'deleteditems'].every((t) => tables.has(t))) return null;
+    const rows = db.prepare("SELECT i.itemID, t.typeName FROM items i JOIN itemTypes t ON t.itemTypeID = i.itemTypeID WHERE lower(t.typeName) NOT IN ('attachment','note','annotation') AND i.itemID NOT IN (SELECT itemID FROM deletedItems)").all();
     const fieldsById = new Map(), creatorsById = new Map(), attsByParent = new Map();
     for (const r of db.prepare('SELECT d.itemID, f.fieldName, v.value FROM itemData d JOIN fields f ON f.fieldID = d.fieldID JOIN itemDataValues v ON v.valueID = d.valueID').all()) {
       (fieldsById.get(r.itemID) || fieldsById.set(r.itemID, {}).get(r.itemID))[String(r.fieldName).toLowerCase()] = String(r.value ?? '');
     }
-    if (['itemCreators', 'creators', 'creatorTypes'].every((t) => tables.has(t))) {
+    if (['itemcreators', 'creators', 'creatortypes'].every((t) => tables.has(t))) {
       for (const r of db.prepare('SELECT ic.itemID, ct.creatorType, c.firstName, c.lastName, c.fieldMode FROM itemCreators ic JOIN creators c ON c.creatorID = ic.creatorID JOIN creatorTypes ct ON ct.creatorTypeID = ic.creatorTypeID ORDER BY ic.itemID, ic.orderIndex').all()) {
         (creatorsById.get(r.itemID) || creatorsById.set(r.itemID, []).get(r.itemID)).push(r);
       }
     }
-    if (tables.has('itemAttachments')) {
-      const parentAlive = hasDel ? 'AND (a.parentItemID IS NULL OR a.parentItemID NOT IN (SELECT itemID FROM deletedItems))' : '';
-      for (const r of db.prepare(`SELECT a.parentItemID, i.key, a.path, a.contentType FROM itemAttachments a JOIN items i ON i.itemID = a.itemID WHERE a.path LIKE 'storage:%' ${noDel} ${parentAlive}`).all()) {
+    if (tables.has('itemattachments')) {
+      for (const r of db.prepare("SELECT a.parentItemID, i.key, a.path, a.contentType FROM itemAttachments a JOIN items i ON i.itemID = a.itemID WHERE a.path LIKE 'storage:%' AND i.itemID NOT IN (SELECT itemID FROM deletedItems) AND (a.parentItemID IS NULL OR a.parentItemID NOT IN (SELECT itemID FROM deletedItems))").all()) {
         const rel = `storage/${r.key}/${String(r.path).slice(8)}`;
         liveRelPaths.push(rel);
         if (r.parentItemID != null) (attsByParent.get(r.parentItemID) || attsByParent.set(r.parentItemID, []).get(r.parentItemID)).push({ path: rel, mimeType: r.contentType || undefined });
@@ -727,6 +724,8 @@ export async function importZoteroDataDirectory(archiveDir, dirPath, options = {
       if (attsByParent.get(row.itemID)?.length) item._attachments = attsByParent.get(row.itemID);
       parsedItems.push(item);
     }
+  } catch {
+    return null;
   } finally {
     try { db?.close(); } catch {}
     await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});

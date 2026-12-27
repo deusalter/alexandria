@@ -156,7 +156,7 @@ try {
     const obsCfg = path.join(fakeHome, 'obsidian.json');
     fs.writeFileSync(obsCfg, JSON.stringify({ vaults: { v1: { path: vaultDir, open: true, ts: 100 } } }));
     const zdb = new DatabaseSync(path.join(zoteroDir, 'zotero.sqlite'));
-    zdb.exec("CREATE TABLE itemTypes(itemTypeID INTEGER PRIMARY KEY,typeName TEXT);CREATE TABLE items(itemID INTEGER PRIMARY KEY,itemTypeID INTEGER,key TEXT);CREATE TABLE deletedItems(itemID INTEGER PRIMARY KEY);CREATE TABLE fields(fieldID INTEGER PRIMARY KEY,fieldName TEXT);CREATE TABLE itemDataValues(valueID INTEGER PRIMARY KEY,value TEXT);CREATE TABLE itemData(itemID INTEGER,fieldID INTEGER,valueID INTEGER);CREATE TABLE creatorTypes(creatorTypeID INTEGER PRIMARY KEY,creatorType TEXT);CREATE TABLE creators(creatorID INTEGER PRIMARY KEY,firstName TEXT,lastName TEXT,fieldMode INTEGER);CREATE TABLE itemCreators(itemID INTEGER,creatorID INTEGER,creatorTypeID INTEGER,orderIndex INTEGER);CREATE TABLE itemAttachments(itemID INTEGER PRIMARY KEY,parentItemID INTEGER,path TEXT,contentType TEXT);INSERT INTO itemTypes VALUES(1,'journalArticle'),(2,'attachment');INSERT INTO items VALUES(1,1,'PHAROS01'),(2,2,'SYM00001'),(3,2,'TRASH001');INSERT INTO deletedItems VALUES(3);INSERT INTO fields VALUES(1,'title'),(2,'date'),(3,'url');INSERT INTO itemDataValues VALUES(1,'The Alexandrian Pharos'),(2,'2024'),(3,'https://example.org/pharos');INSERT INTO itemData VALUES(1,1,1),(1,2,2),(1,3,3);INSERT INTO creatorTypes VALUES(1,'author');INSERT INTO creators VALUES(1,'Eratosthenes','of Cyrene',0);INSERT INTO itemCreators VALUES(1,1,1,0);INSERT INTO itemAttachments VALUES(2,1,'storage:escape.pdf','application/pdf'),(3,1,'storage:trashed.pdf','application/pdf');");
+    zdb.exec("CREATE TABLE itemTypes(itemTypeID INTEGER PRIMARY KEY,typeName TEXT);CREATE TABLE items(itemID INTEGER PRIMARY KEY,itemTypeID INTEGER,key TEXT);CREATE TABLE deleteditems(itemID INTEGER PRIMARY KEY);CREATE TABLE fields(fieldID INTEGER PRIMARY KEY,fieldName TEXT);CREATE TABLE itemDataValues(valueID INTEGER PRIMARY KEY,value TEXT);CREATE TABLE itemData(itemID INTEGER,fieldID INTEGER,valueID INTEGER);CREATE TABLE creatorTypes(creatorTypeID INTEGER PRIMARY KEY,creatorType TEXT);CREATE TABLE creators(creatorID INTEGER PRIMARY KEY,firstName TEXT,lastName TEXT,fieldMode INTEGER);CREATE TABLE itemCreators(itemID INTEGER,creatorID INTEGER,creatorTypeID INTEGER,orderIndex INTEGER);CREATE TABLE itemAttachments(itemID INTEGER PRIMARY KEY,parentItemID INTEGER,path TEXT,contentType TEXT);INSERT INTO itemTypes VALUES(1,'journalArticle'),(2,'attachment');INSERT INTO items VALUES(1,1,'PHAROS01'),(2,2,'SYM00001'),(3,2,'TRASH001');INSERT INTO deletedItems VALUES(3);INSERT INTO fields VALUES(1,'title'),(2,'date'),(3,'url');INSERT INTO itemDataValues VALUES(1,'The Alexandrian Pharos'),(2,'2024'),(3,'https://example.org/pharos');INSERT INTO itemData VALUES(1,1,1),(1,2,2),(1,3,3);INSERT INTO creatorTypes VALUES(1,'author');INSERT INTO creators VALUES(1,'Eratosthenes','of Cyrene',0);INSERT INTO itemCreators VALUES(1,1,1,0);INSERT INTO itemAttachments VALUES(2,1,'storage:escape.pdf','application/pdf'),(3,1,'storage:trashed.pdf','application/pdf');");
     zdb.close();
     const zotPrivate = path.join(zoteroDir, 'private-sibling'), zotSymDir = path.join(zoteroDir, 'storage', 'SYM00001'), zotTrashDir = path.join(zoteroDir, 'storage', 'TRASH001');
     for (const d of [zotPrivate, zotSymDir, zotTrashDir]) fs.mkdirSync(d, { recursive: true });
@@ -250,23 +250,33 @@ try {
       if (!(await page.evaluate(() => window.AX?.store?.get('pharos.done', false)))) throw new Error('Zotero reference import should mark pharos.done');
       await ctx.close();
 
-      // Escaping zotero.sqlite symlink must fail closed (400) and queue zero files (never falling back to trashed storage PDFs)
-      const movedDb = path.join(outsideDir, 'moved-zotero.sqlite');
-      fs.renameSync(path.join(zoteroDir, 'zotero.sqlite'), movedDb);
+      // Escaping zotero.sqlite symlink, missing deletedItems table, and non-SQLite database must all fail closed (400) with zero writes or queues
+      const countState = async () => ({
+        q: ((await (await fetch(`${foundSrv.baseUrl}/api/import`, { headers: foundSrv.headers })).json()).items || []).length,
+        s: ((await (await fetch(`${foundSrv.baseUrl}/api/scholar/sources`, { headers: foundSrv.headers })).json()).sources || []).length,
+      });
+      const zotDbPath = path.join(zoteroDir, 'zotero.sqlite'), movedDb = path.join(outsideDir, 'moved-zotero.sqlite');
+      fs.renameSync(zotDbPath, movedDb);
+      const beforeFail = await countState();
       try {
-        fs.symlinkSync(movedDb, path.join(zoteroDir, 'zotero.sqlite'));
-        const queueBefore = ((await (await fetch(`${foundSrv.baseUrl}/api/import`, { headers: foundSrv.headers })).json()).items || []).length;
-        const symZotRes = await postBring({ kind: 'zotero', path: zoteroDir });
-        if (symZotRes.status !== 400) throw new Error('Expected 400 when zotero.sqlite escapes data dir, got ' + symZotRes.status);
-        const queueAfter = ((await (await fetch(`${foundSrv.baseUrl}/api/import`, { headers: foundSrv.headers })).json()).items || []).length;
-        if (queueAfter !== queueBefore) throw new Error('Escaping zotero.sqlite must not queue any storage files');
+        fs.symlinkSync(movedDb, zotDbPath);
+        if ((await postBring({ kind: 'zotero', path: zoteroDir })).status !== 400) throw new Error('Expected 400 when zotero.sqlite escapes data dir');
+        fs.unlinkSync(zotDbPath);
       } catch (err) { if (err?.code !== 'EPERM') throw err; }
+      const noDelDb = new DatabaseSync(zotDbPath);
+      noDelDb.exec("CREATE TABLE itemTypes(itemTypeID INTEGER PRIMARY KEY,typeName TEXT);CREATE TABLE items(itemID INTEGER PRIMARY KEY,itemTypeID INTEGER,key TEXT);CREATE TABLE fields(fieldID INTEGER PRIMARY KEY,fieldName TEXT);CREATE TABLE itemDataValues(valueID INTEGER PRIMARY KEY,value TEXT);CREATE TABLE itemData(itemID INTEGER,fieldID INTEGER,valueID INTEGER);CREATE TABLE itemAttachments(itemID INTEGER PRIMARY KEY,parentItemID INTEGER,path TEXT,contentType TEXT);INSERT INTO itemTypes VALUES(1,'book'),(2,'attachment');INSERT INTO items VALUES(1,1,'NODEL001'),(3,2,'TRASH001');INSERT INTO fields VALUES(1,'title');INSERT INTO itemDataValues VALUES(1,'Must Not Import');INSERT INTO itemData VALUES(1,1,1);INSERT INTO itemAttachments VALUES(3,1,'storage:trashed.pdf','application/pdf');");
+      noDelDb.close();
+      if ((await postBring({ kind: 'zotero', path: zoteroDir })).status !== 400) throw new Error('Expected 400 when deletedItems table is absent');
+      fs.writeFileSync(zotDbPath, 'not a sqlite file\n');
+      if ((await postBring({ kind: 'zotero', path: zoteroDir })).status !== 400) throw new Error('Expected 400 for non-SQLite zotero.sqlite');
+      const afterFail = await countState();
+      if (afterFail.q !== beforeFail.q || afterFail.s !== beforeFail.s) throw new Error('Failed zotero.sqlite bring-in mutated queue or Scholar: ' + JSON.stringify({ beforeFail, afterFail }));
 
       // Native Zotero directory with 7 distinct references + 64 KiB PDFs (448 KiB total): hits 413 under a 200 KiB cap, succeeds with default unbounded local import
       const batchZot = path.join(fakeHome, 'ZoteroBatch');
       fs.mkdirSync(batchZot, { recursive: true });
       const bdb = new DatabaseSync(path.join(batchZot, 'zotero.sqlite'));
-      bdb.exec("CREATE TABLE itemTypes(itemTypeID INTEGER PRIMARY KEY,typeName TEXT);CREATE TABLE items(itemID INTEGER PRIMARY KEY,itemTypeID INTEGER,key TEXT);CREATE TABLE fields(fieldID INTEGER PRIMARY KEY,fieldName TEXT);CREATE TABLE itemDataValues(valueID INTEGER PRIMARY KEY,value TEXT);CREATE TABLE itemData(itemID INTEGER,fieldID INTEGER,valueID INTEGER);CREATE TABLE itemAttachments(itemID INTEGER PRIMARY KEY,parentItemID INTEGER,path TEXT,contentType TEXT);INSERT INTO itemTypes VALUES(1,'book'),(2,'attachment');INSERT INTO fields VALUES(1,'title');");
+      bdb.exec("CREATE TABLE itemTypes(itemTypeID INTEGER PRIMARY KEY,typeName TEXT);CREATE TABLE items(itemID INTEGER PRIMARY KEY,itemTypeID INTEGER,key TEXT);CREATE TABLE deletedItems(itemID INTEGER PRIMARY KEY);CREATE TABLE fields(fieldID INTEGER PRIMARY KEY,fieldName TEXT);CREATE TABLE itemDataValues(valueID INTEGER PRIMARY KEY,value TEXT);CREATE TABLE itemData(itemID INTEGER,fieldID INTEGER,valueID INTEGER);CREATE TABLE itemAttachments(itemID INTEGER PRIMARY KEY,parentItemID INTEGER,path TEXT,contentType TEXT);INSERT INTO itemTypes VALUES(1,'book'),(2,'attachment');INSERT INTO fields VALUES(1,'title');");
       for (let i = 1; i <= 7; i++) {
         const key = `LIVE000${i}`, attId = 100 + i, dir = path.join(batchZot, 'storage', key);
         fs.mkdirSync(dir, { recursive: true });
