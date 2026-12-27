@@ -30,7 +30,7 @@ export function readingClock({ now = Date.now, save, history = [] }) {
   const paces = new Map();
   let owner, view, start, last, line, kept, savedAt, recent;
   function learn(v, words, seconds) {
-    if (v.kind === 'aside' || !(seconds >= 2 && words >= 6) || words > seconds * 15) return;
+    if (v.kind === 'aside' || !(seconds >= 2 && words >= 20) || words > seconds * 15 || words < seconds * .75) return;
     const key = v.kind + '/' + v.book, speeds = paces.get(key) || [];
     speeds.push(words * 60 / seconds);
     paces.set(key, speeds.slice(-15));
@@ -46,7 +46,8 @@ export function readingClock({ now = Date.now, save, history = [] }) {
     const slow = speeds.length ? Math.min(...speeds) : 65;
     const words = v.to - from;
     const usual = v.kind === 'aside' ? 120 : words * 60 / rate;
-    const limit = v.kind === 'aside' ? usual : Math.max(30, 2 * words * 60 / slow + 15);
+    // Even an unusually slow turn must not make a long absence plausible.
+    const limit = v.kind === 'aside' ? usual : Math.min(1200, Math.max(30, 2 * words * 60 / slow + 15));
     view = { ...v, at: from, usual, limit };
     if (!line) {
       kept = null;
@@ -61,8 +62,8 @@ export function readingClock({ now = Date.now, save, history = [] }) {
   function measure(time, to, tentative = false) {
     const v = view, confirmed = to != null && v.kind !== 'aside';
     const elapsed = (time - start) / SECOND;
-    const seconds = confirmed ? elapsed : Math.min(elapsed, v.usual);
-    if (seconds <= 0 || (tentative && v.kind !== 'aside' && elapsed * 15 < v.to - v.at)) return null;
+    const seconds = confirmed ? elapsed : Math.min(elapsed, v.usual, v.limit);
+    if (seconds <= 0 || (tentative && v.kind !== 'aside' && elapsed < 4)) return null;
     const words = v.kind === 'aside' ? 0 : confirmed ? to - v.at : Math.round((v.to - v.at) * seconds / v.usual);
     if (confirmed ? words <= 0 || words * 60 > seconds * 900 : seconds < Math.min(4, v.usual)) return null;
     return { ...line, end: iso(start + seconds * SECOND), to: v.at + words,
@@ -86,7 +87,10 @@ export function readingClock({ now = Date.now, save, history = [] }) {
       line = row;
       if (time - savedAt >= KEEP) write(row, time);
     } else {
-      write(row || line, time);
+      // A later turn may disprove a checkpoint, even the very first one.
+      // Roll back to the last confirmed turn, or withdraw just our own estimate.
+      if (!row && !line.end && kept) save(kept, true);
+      else write(row || line, time);
       if (view.kind !== 'aside') recent = row ? { ...view, resume: row.to } : null;
       line = null;
     }
@@ -94,27 +98,37 @@ export function readingClock({ now = Date.now, save, history = [] }) {
   }
 
   // focus or move supplies a view. A jump (contents, find, scrub) is explicit.
+  // At a known chapter end send end, then focus on the new chapter.
   // blur includes hide, lock, suspend and leaving the book. A missing pulse
   // cuts off at the last observation, even if the OS never sent a suspend.
   return function observe(window, event, input) {
     if (event !== 'focus' && window !== owner) return;
-    const time = now(), next = event === 'pulse' ? null : viewOf(input);
+    const time = now(), next = ['focus', 'move', 'jump'].includes(event) ? viewOf(input) : null;
     if (view && (time - last > GAP || time < last)) {
-      const old = view;
+      const old = view, left = old.usual - (last - start) / SECOND;
       finish(last);
       if (event === 'pulse') {
         const from = old.kind === 'aside' ? old.at : recent?.resume ?? old.at;
-        if (from < old.to) begin(old, time, from);
+        if (from < old.to && (old.kind !== 'aside' || left > 0)) {
+          begin(old, time, from);
+          if (old.kind === 'aside') view.limit = view.usual = left;
+        }
         return;
       }
     }
     if (view) {
       last = time;
-      const unchanged = same(view, next) && view.from === next.from && view.to === next.to;
+      const unchanged = same(view, next) && view.from === next.from && next.to > view.at;
+      if (unchanged && view.to !== next.to && event !== 'jump') {
+        // Resizing with the same first word changes the budget, not the start.
+        const since = start;
+        if (view.kind !== 'aside') begin(next, time, view.at);
+        start = since;
+      }
       if (event === 'pulse' || (unchanged && event !== 'jump')) {
         owner = window;
         if ((time - start) / SECOND > view.limit) finish(time);
-        else if (time - savedAt >= KEEP) write(measure(time, null, true), time);
+        else if (time - savedAt >= KEEP) write(measure(time), time);
         return;
       }
       const expired = (time - start) / SECOND > view.limit;
