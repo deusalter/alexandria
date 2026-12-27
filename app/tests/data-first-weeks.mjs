@@ -9,6 +9,7 @@ import path from 'node:path';
 import { startServer } from '../server/index.mjs';
 import { importBuffer } from '../server/import/index.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
+import { getActiveArchiveIndex } from '../server/index-db.mjs';
 import { entryTitle, parseFrontMatter } from '../server/front-matter.mjs';
 import { parseLinkedNoteContent } from '../server/connections/linked-notes.mjs';
 import { getReturningMarks } from '../server/scholar/returns.mjs';
@@ -45,6 +46,9 @@ async function run() {
     for (let i = 0; i < 265; i++) await write(`memory/notes/Zoo/${i}.md`, i % 53 ? 'One quokka sat.\n' : 'We went to quokkaville.\n');
     for (const [name, [head]] of Object.entries(DAYS)) await write(`memory/yours/${name}`, `${head}A few words of the day, enough to stand.\n`);
     srv = await startServer({ archiveDir: dir, port: 0, host: '127.0.0.1' });
+    // A folder of more than two hundred notes answers with what has been read so far: here it has been read.
+    const index = getActiveArchiveIndex(dir), all = Date.now() + 30000;
+    while (index.readingFolder() || index.isColdIndexing()) { if (Date.now() > all) throw new Error('The folder was not read.'); await new Promise((r) => setTimeout(r, 20)); }
     const get = async (url) => { const res = await fetch(`http://127.0.0.1:${srv.port}${url}`, { headers: { 'X-Alexandria-Token': srv.token } }); assert.equal(res.status, 200, url); return res.text(); };
     const inBooks = async (q) => { return JSON.parse(await get(`/api/search?q=${encodeURIComponent(q)}`)).hits.filter((hit) => hit.kind === 'passage'); };
     const inNotes = async (q) => JSON.parse(await get(`/api/notes/list?q=${encodeURIComponent(q)}`)).notes.map((note) => note.title);

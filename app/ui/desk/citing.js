@@ -155,9 +155,20 @@ export function makeCiting(room) {
     clearTimeout(sample); sample = setTimeout(async () => { try { const x = await room.api('POST', '/api/scholar/citations/render', { markdown: mark, style: room.style() }); TRY.set(key, x.citations[0].noteHtml || x.citations[0].html); if (!box.hidden && list[on] === r) { print1.innerHTML = TRY.get(key); place(room.view()); } } catch { /* the row says enough */ } }, 60);
   }
   // A paper that came with its source is put among your books when you first read it.
+  let reading = 0;
   async function read(r, end) {
-    let work = r.workId; if (!work || (r.file && !room.A.works?.some((w) => w.id === work))) { try { work = r.workId = await readSource(room.api, r.id, room.arrived); } catch (e) { if (!dead) room.say('It could not be opened. ' + e.message); return; } if (dead) return; }
-    room.openBook(work, end);
+    const turn = ++reading, view = room.view(), doc = view?.state.doc, sel = view?.state.selection.main, was = document.activeElement;
+    let work = r.workId, fetched = false;
+    if (!work || (r.file && !room.A.works?.some((w) => w.id === work))) {
+      fetched = true;
+      try { work = r.workId = await readSource(room.api, r.id, room.arrived); } catch (e) { if (!dead && turn === reading) room.say('It could not be opened. ' + e.message); return; }
+      if (dead || turn !== reading || !room.root.isConnected) return;
+    }
+    const v = room.view(), on = document.activeElement;
+    const wrote = !!v && !!doc && (v.state.doc !== doc || v.state.selection.main.head !== sel.head || v.state.selection.main.anchor !== sel.anchor);
+    const moved = !!on && on !== document.body && on !== was && !on.closest?.('.desk-beside');
+    const typing = fetched && !!on && (on.isContentEditable || on.matches?.('input, textarea, select'));
+    room.openBook(work, end, { focus: !wrote && !moved && !typing });
   }
   // Under the line, or over it near the foot of the page. It stays on the side it opened on.
   function side(view) { const c = view.coordsAtPos(at.from), r = room.root.getBoundingClientRect(), row = 44 * (room.scale?.() || 1); if (!c) return; const below = r.bottom - c.bottom - 60, over = c.top - r.top; above = below < 240 && over > below; options.style.maxHeight = `calc(var(--row-h) * ${Math.max(2, Math.min(6, Math.floor(((above ? over : below) - 76) / row)))})`; }

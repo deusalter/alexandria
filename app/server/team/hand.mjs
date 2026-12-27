@@ -29,6 +29,7 @@ export const formFor = (nonce) => [
 @@${nonce} propose <the reference of a chapter or note, for a change that goes further than the request; its words, instead, why and story follow in the same way. It is not put in: the writer sees it and decides>
 @@${nonce} page <a title for a new page of notes>
 <the page, in Markdown, without its title>
+@@${nonce} rule <a title for a proposed new project rule, followed by its Markdown like a page. The writer decides whether to keep it and make it a rule>
 @@${nonce} gone <the reference of a note that should go to the trash, only if the request asks for that>
 @@${nonce} saw <the reference of a chapter or note where you came upon a mistake that the request does not ask about, one for each, at most ${MOST_SEEN}, the gravest first>
 @@${nonce} words
@@ -56,7 +57,7 @@ export function pieces(raw, nonce, kinds) {
 }
 /** What it hands in. Half a change is never made. */
 export function readAnswer(raw, nonce) {
-  const { before, whole, parts } = pieces(raw, nonce, ['change', 'propose', 'saw', 'against', 'words', 'instead', 'why', 'story', 'page', 'gone', 'say', 'end']), out = { say: '', changes: [], pages: [], gone: [], saw: [], whole };
+  const { before, whole, parts } = pieces(raw, nonce, ['change', 'propose', 'saw', 'against', 'words', 'instead', 'why', 'story', 'page', 'rule', 'gone', 'say', 'end']), out = { say: '', changes: [], pages: [], gone: [], saw: [], whole };
   if (!parts.length && whole) return { ...out, say: before.trim().slice(0, 1200) };       // plain words, and nothing to put anywhere
   let now = null, to = null;       // to: which of two places the words are of
   for (const { kind, name, text } of parts) {
@@ -67,8 +68,8 @@ export function readAnswer(raw, nonce) {
     else if (kind === 'words' || kind === 'instead') { if (now) (to || now)[kind] = text; }
     else if (kind === 'why') { if (now) now.why = tidy(text, 280); }
     else if (kind === 'story') { const s = tidy(text, 280); if (now && /\p{L}/u.test(s) && !/^\W*(?:nothing|none|no|n\/a)\W*$/i.test(s)) now.story = s; }
-    if (['page', 'gone', 'say'].includes(kind)) now = null;
-    if (kind === 'page') out.pages.push({ title: tidy(name, 120), text: text.trim() });
+    if (['page', 'rule', 'gone', 'say'].includes(kind)) now = null;
+    if (kind === 'page' || kind === 'rule') out.pages.push({ ...(kind === 'rule' && { proposed: true }), title: tidy(name, 120), text: text.trim() });
     else if (kind === 'gone') out.gone.push({ ref: name.replace(/^[[<]|[\]>]$/g, '') });
     else if (kind === 'say') out.say = text.trim().slice(0, 1200);
   }

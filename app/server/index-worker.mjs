@@ -44,7 +44,7 @@ async function run() {
 
     // Remove any works whose folders disappeared while stopped
     const removedDirs = [];
-    for (const [rel, row] of existingFiles) {
+    for (const [rel, row] of workerData.notesOnly ? [] : existingFiles) {
       if (row.kind === 'book_meta' || row.kind === 'book_text') {
         const parts = rel.split('/');
         if (parts.length >= 2 && !diskBookSet.has(parts[1])) removedDirs.push(parts[1]);
@@ -122,7 +122,9 @@ async function run() {
     for (const row of idx._stmts.allFiles.all()) {
       if (row.kind === 'linked_note') lnFiles.set(row.rel_path, row);
     }
-    const lnRes = await idx._syncLinkedNotes(lnFiles, null);
+    const lnRes = await idx._syncLinkedNotes(lnFiles, null, (read, total) => {
+      if (total) parentPort?.postMessage({ type: 'notes', read, total });
+    });
     if (stopping || idx.closed || !idx.db) return;
     if (lnRes.updated > 0 || lnRes.removed > 0) {
       const rev = idx._bumpRevision();

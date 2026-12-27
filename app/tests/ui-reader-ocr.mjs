@@ -334,7 +334,7 @@ try {
     const ofAfter = (await page.locator('.lib-hand .lib-of').count()) ? await page.locator('.lib-hand .lib-of').textContent() : '';
     ok(!/Pictures only/.test(ofAfter || ''), `recognised book must no longer say "Pictures only", got ${JSON.stringify(ofAfter)}`);
 
-    await page.locator('.lib-hand a', { hasText: 'Details' }).click();
+    await page.locator('.lib-hand').getByRole('link', { name: 'Details' }).click();
     await page.waitForSelector('.det-val');
     const detVal = (await page.locator('.det-val').textContent()) || '';
     ok(/machine/i.test(detVal) && /English/i.test(detVal), `Details must name machine and language, got ${JSON.stringify(detVal)}`);

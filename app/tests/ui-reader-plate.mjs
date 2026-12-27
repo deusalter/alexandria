@@ -69,6 +69,6 @@ await check('a drawing that gives no size can be pressed; in pages, Z leaves a p
     await p.keyboard.press('z'); const got = await p.evaluate(() => (document.querySelector('.near-plate').hidden ? null : document.querySelector('.near-pic').alt)); equal(got, way.find((w) => w.seen)?.name ?? null, 'page ' + (i + 1) + ', not the one in sight: ' + JSON.stringify(way)); if (!way.some((w) => w.seen) && way.some((w) => w.room)) beside++;
     if (got) { await p.keyboard.press('Escape'); await gone(p); } await p.evaluate(() => AX.state.page.flow.turn(1));
   }
-  ok(beside > 0, 'no picture ever stands beside the open page'); await p.close();
+  equal(beside, 0, 'an open book shows nothing of the next page beside it'); await p.close();
 });
 await t.finish();

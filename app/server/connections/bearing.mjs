@@ -169,7 +169,13 @@ export async function findShortlist(archiveDir, idx, answer, keep, maybeYield, {
   }
   // Books and the person's own writing are ranked apart, or a shelf of books would bury the notes.
   const pick = async (rows, max) => {
-    const passages = (await loadPassages(archiveDir, idx, cache, [...rows.values()], maybeYield)).filter(keep);
+    const passages = [];
+    for (const p of await loadPassages(archiveDir, idx, cache, [...rows.values()], maybeYield)) {
+      // A check can read two files and their links. Even a rejected
+      // passage spends some of the time before the next request is due.
+      if (keep(p)) passages.push(p);
+      await maybeYield();
+    }
     const list = (await rankPassages(queries, passages, model, maybeYield)).slice(0, max * 3);
     if (list.length === 0 || stays) return list.slice(0, max);
     const priv = await checkRefsPrivacy(archiveDir, list.map(({ p }) => privacyEntryFor(p)));
