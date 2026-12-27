@@ -29,7 +29,7 @@ import {
   streamAgentReply,
 } from './agents/cli.mjs';
 import {
-  getExclusions,
+  exclusionsForAgents,
   loadArchiveExclusionMap,
   matchExclusion,
   recordOutbound,
@@ -1021,7 +1021,7 @@ async function arrangeAs(run, { res, archiveDir, payload, agent, opts }) {
     return cachedArchiveIndex;
   };
 
-  const exclusions = await getExclusions(resolvedArchiveDir);
+  const exclusions = await exclusionsForAgents(resolvedArchiveDir);
   const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(resolvedArchiveDir) : null;
   const page = await stateForAgents(resolvedArchiveDir, state);
   const { cleanState, excludedRefs } = sanitizeStateForPrivacy(page.state, exclusions, archiveMap);

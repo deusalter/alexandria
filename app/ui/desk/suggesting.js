@@ -1,6 +1,7 @@
 // An agent's hand on your draft: words struck and words put in, drawn over the text and never in it. The reason stands in
 // the margin with the agent's name. A change becomes text when you take it, and one undo takes that back. When you have
 // changed the words yourself meanwhile, it says so and cannot be taken.
+import { offerSkills } from '../js/project-rules.js';
 import { Prec, StateEffect, StateField } from '../vendor/codemirror/state.js';
 import { Decoration, EditorView, ViewPlugin, WidgetType } from '../vendor/codemirror/view.js';
 import { invertedEffects, isolateHistory } from '../vendor/codemirror/commands.js';
@@ -119,6 +120,7 @@ export function makeSuggesting(room) {
   let run = null, agents = null, agent = null, scope = 'chapter', trouble = '';
   const strip = (() => {
     let isOpen = false, by = null, drew = ''; const field = h('input', { class: 'pp-find', type: 'text', 'aria-label': 'What to look for', placeholder: 'Tighten this', spellcheck: 'true', onkeydown: (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); e.stopPropagation(); ask(); } } }), go = h('button', { type: 'button', class: 'sug-go', onclick: () => (run ? run.stop() : ask()) }), rest = h('div', { class: 'sug-rest' }), said = h('p', { class: 'sug-said', role: 'status' }), el = h('div', { class: 'type-line sug-line even', role: 'group', 'aria-label': 'Edits', tabindex: '-1', hidden: true }, h('div', { class: 'sug-ask' }, field, go), rest, said); room.root.append(el);
+    offerSkills(field, room.id);
     // Chosen with the mouse, you write on in the field; by keyboard you stay in the row.
     const picks = (name, now, list, choose) => h('div', { class: 'picks', role: 'radiogroup', 'aria-label': name }, list.map(([id, label]) => h('button', { type: 'button', role: 'radio', 'data-k': name + id, 'aria-checked': String(id === now), tabindex: id === now ? '0' : '-1', onclick: (e) => { choose(id); draw(); if (e.detail) field.focus({ preventScroll: true }); }, onkeydown: (e) => { const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]; if (!d) return; e.preventDefault(); e.stopPropagation(); const to = list[(list.findIndex((x) => x[0] === id) + d + list.length) % list.length][0]; choose(to); draw(); el.querySelector(`[data-k="${name + to}"]`)?.focus(); } }, label)));
     function draw() {

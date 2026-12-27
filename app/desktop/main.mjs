@@ -1,6 +1,8 @@
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
+import { randomUUID } from 'node:crypto';
+import { atomicWriteJson, ensureDir, readJsonIfExists } from '../server/fs-atomic.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeTheme, powerMonitor, screen, session, shell } from 'electron';
@@ -1386,6 +1388,22 @@ function getUpdater() {
 }
 
 function registerIpcHandlers() {
+  // The archive knows only a random key. Even a chosen installed name stays on this device.
+  const ownFaces = path.join(getUserDataDir(), 'typefaces');
+  ipcMain.handle('desktop:keep-face', async (event, name, data) => {
+    if (!isMainSender(event) || event.senderFrame !== event.sender.mainFrame ||
+        typeof name !== 'string' || !name || name.length > 256 ||
+        (data != null && (typeof data !== 'string' || data.length > 24000000 || !/^[\w+/]+=*$/.test(data)))) return null;
+    const id = randomUUID();
+    await ensureDir(ownFaces);
+    await atomicWriteJson(path.join(ownFaces, id + '.json'), { name, data });
+    return id;
+  });
+  ipcMain.handle('desktop:get-face', (event, id) => {
+    if (!isMainSender(event) || event.senderFrame !== event.sender.mainFrame ||
+        typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id)) return null;
+    return readJsonIfExists(path.join(ownFaces, id + '.json'));
+  });
   ipcMain.handle('desktop:get-state', (event) => {
     if (!isMainSender(event)) return null;
     return {
@@ -2443,6 +2461,7 @@ function registerInProcessPdfPrinter() {
 
       hardenSession(session.defaultSession, {
         getAllowedOrigins,
+        isReader: contents => Boolean(contents && mainWindow && !mainWindow.isDestroyed() && contents === mainWindow.webContents),
         allowDevTools: !app.isPackaged,
       });
 
@@ -2450,6 +2469,8 @@ function registerInProcessPdfPrinter() {
       registerIpcHandlers();
       const { setPowerSource } = await import('../server/connections/power.mjs');
       setPowerSource(() => powerMonitor.onBatteryPower);
+      const { powerForReading } = await import('../server/routes/reading.mjs');
+      powerForReading(powerMonitor);
 
       const boot = await earlyBootPromise;
       if (!boot.ok) {

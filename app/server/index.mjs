@@ -14,7 +14,7 @@ import {
 } from './archive.mjs';
 import { attachArchiveEvents, broadcastArchiveChange, closeEventStreams } from './events.mjs';
 import { answerFor } from './writers.mjs';
-import { closeNoteIndex } from './notes/index-db.mjs';
+import { closeNoteIndex, syncNoteIndex } from './notes/index-db.mjs';
 import { followEntryRules } from './memory/privacy.mjs';
 import { followNoteRules } from './notes/moved-outside.mjs';
 import { shutdownAllOcrWorkers } from './import/ocr.mjs';
@@ -94,6 +94,8 @@ function resolveServerToken(explicitToken) {
 const NAMES_ITS_FILES = new Set(['file', 'attachment', 'move', 'trash', 'trash/restore'].map((what) => `/api/notes/${what}`));
 
 function mutationScopeForPath(pathname) {
+  if (pathname.startsWith('/api/reading/sessions/')) return [];
+  if (pathname === '/api/reading/keep') return ['state.json'];
   if (pathname === '/api/arrange' || pathname.startsWith('/api/arrange/')) return [];
   if (pathname === '/api/connections/while-writing') return [];
   if (pathname === '/api/dictionary/folder') return [];
@@ -236,6 +238,7 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
           const isMutation =
             (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE') &&
             parsedUrl.pathname !== '/api/discoveries/activity' &&
+            parsedUrl.pathname !== '/api/reading/clock' &&
             parsedUrl.pathname !== '/api/connections/while-writing' &&
             parsedUrl.pathname !== FETCH_FOR_APP;
           const rawClientId = req.headers['x-alexandria-client'];
@@ -365,6 +368,8 @@ export async function startServer({
   attachArchiveEvents(resolvedArchiveDir);
   const entryRules = await followEntryRules(resolvedArchiveDir, archiveIndex);
   const noteRules = followNoteRules(resolvedArchiveDir, archiveIndex);
+  const folder = new AbortController();
+  archiveIndex.startFolderList(() => syncNoteIndex(resolvedArchiveDir, { signal: folder.signal }));
   const syncMonitor = startSyncMonitor(resolvedArchiveDir, {
     isBusy: () => archiveIndex.isColdIndexing(),
     onAutoMerged: async () => {
@@ -396,8 +401,9 @@ export async function startServer({
     entryRules.stop();
     noteRules.stop();
     closeEventStreams(resolvedArchiveDir);
-    closeNoteIndex(resolvedArchiveDir);
+    const stopped = closeNoteIndex(resolvedArchiveDir);
     releaseArchiveIndex(resolvedArchiveDir);
+    return stopped;
   };
 
   const server = createAppServer({
@@ -423,7 +429,7 @@ export async function startServer({
   } catch (err) {
     // Another Alexandria may have this archive open at that port: what its check found is not written over.
     await stopCheckScheduler(resolvedArchiveDir, { keep: false }).catch(() => {});
-    releaseIndexOnce();
+    await releaseIndexOnce();
     throw err;
   }
 
@@ -447,6 +453,8 @@ export async function startServer({
           await noted();
           await stopSyncMonitor(resolvedArchiveDir).catch(() => {});
           await archiveIndex.stopColdWorker().catch(() => {});
+          folder.abort();
+          await archiveIndex.folderList;
           await stopCheckScheduler(resolvedArchiveDir).catch(() => {});
           await archiveIndex.flushPendingSync().catch(() => {});
           await entryRules.stop();
@@ -456,7 +464,7 @@ export async function startServer({
           forgetErrands(resolvedArchiveDir);
           forgetTwo(resolvedArchiveDir);
           forgetAsked(resolvedArchiveDir);
-          releaseIndexOnce();
+          await releaseIndexOnce();
         }
         if (err) reject(err);
         else resolve();

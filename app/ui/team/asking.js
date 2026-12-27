@@ -1,9 +1,11 @@
 // Asking an agent for work, beside what you point at: the thing with its thread through the draft, your line, who does it, and
 // in one line what it begins with, which notes belong to the novel, and whether you want to see the work before it is done.
+import { offerSkills, ruleLine } from '../js/project-rules.js';
 import { addressee, withoutHandle } from '../js/card.js';
 import { h } from '../js/dom.js';
 import { quoted } from './back.js';
 import { comingBack, getOne, NO_AGENT } from '../js/no-agent.js';
+import { makeChoices } from './read-picker.js';
 import { makeThread } from './thread.js';
 
 /** Your first words for mending what was seen: you change them, or send them as they are. */
@@ -17,11 +19,12 @@ export const ranges = (l) => l.reduce((out, n) => { const r = out.at(-1); if (r 
 
 // o: { api, id, about, near, title, words: the first words of your line, mends: the work they are from, reads, by: who is asked, ready(): what you wrote is in the archive, after: a piece of work it goes on from, agents(), agentName, store, slot, coming, wide(), send(body), open(id), close(), grown(), failed(text): it could not be asked, and the line has gone }
 export function makeAsking(o) {
-  const url = `/api/manuscripts/${encodeURIComponent(o.id)}`; const wide = []; let plan = null, against = false, about = o.about, reads = o.reads || null, agent = o.after?.agent || o.by || null, team = o.after?.agents || null, agents = null, busy = false, pick = '', dead = false, turn = 0, came = false, mends = o.mends;
+  const url = `/api/manuscripts/${encodeURIComponent(o.id)}`; const wide = []; let plan = null, against = false, about = o.about, reads = o.reads || null, agent = o.by || o.after?.agent || null, team = o.by ? null : o.after?.agents || null, agents = null, busy = false, pick = '', dead = false, turn = 0, came = false, mends = o.mends;
   const thread = makeThread({ ...o, press() {} }), name = h('button', { type: 'button', class: 'thr-name', 'aria-expanded': 'false', onclick: () => choose('could') }, o.title), could = h('div', { class: 'thr-could', role: 'radiogroup', 'aria-label': 'What it is about', hidden: true });
-  const what = o.after ? 'Answer' : 'What do you want done?', line = h('textarea', { class: 'thr-ask', rows: 1, 'aria-label': o.after ? 'Your answer' : 'What you want done', placeholder: what, maxlength: 4000 }), go = h('button', { type: 'button', class: 'thr-go', onclick: () => send() }, 'Ask');
+  const what = o.after && o.by ? 'Ask another' : o.after ? 'Answer' : 'What do you want done?', line = h('textarea', { class: 'thr-ask', rows: 1, 'aria-label': o.after && o.by ? what : o.after ? 'Your answer' : 'What you want done', placeholder: what, maxlength: 4000 }), go = h('button', { type: 'button', class: 'thr-go', onclick: () => send() }, 'Ask');
   const who = h('div', { class: 'thr-who', role: 'radiogroup', 'aria-label': 'Who does it' }), told = h('div', { class: 'thr-with' }), picker = h('div', { class: 'thr-pick', hidden: true }), notice = h('p', { class: 'thr-notice', role: 'status', hidden: true }), before = h('div', { class: 'thr-before', role: 'group', 'aria-label': 'Asked before' });
   const el = h('section', { class: 'thr thr-asking even', role: 'group', 'aria-label': 'Ask for work' }, h('button', { type: 'button', class: 'thr-close', 'aria-label': 'Close', title: 'Close (Esc)', onclick: () => o.close() }), h('div', { class: 'thr-head' }, name), could, thread.el, h('div', { class: 'thr-form' }, line, go), who, told, picker, notice, before);
+  offerSkills(line, o.id, o.grown);
   const say = (t) => { notice.replaceChildren(...(t === NO_AGENT ? [t, ' ', getOne()] : [t || ''])); notice.hidden = !t; o.grown(); }, grow = () => { line.style.height = 'auto'; line.style.height = line.scrollHeight + 'px'; before.hidden = !!line.value.trim() || !before.childElementCount; o.grown(); }, hint = () => { const t = against ? WHOLE : what; if (line.placeholder !== t) { line.placeholder = t; grow(); } };
 
   /** What you began and did not send comes back, to an answer only what was meant for it. Words you were offered and left as they were are not yours. */
@@ -33,25 +36,38 @@ export function makeAsking(o) {
     const mine = ++turn; try { await o.ready?.(); const got = await o.api('POST', url + '/asked/plan', { about, near: o.near || '', ...(reads && { reads }), ...(team ? { agents: team } : against && agent && { agent }), ...(against && { against }), ...(o.after && { after: o.after.id }), ...body }); if (mine !== turn || dead) return; plan = got; about = got.about.novel ? {} : got.about; for (const c of got.could) if (!wide.some((x) => x.kind === c.kind && x.title === c.title)) wide.push(c); if (agents?.length !== 0) say(''); against &&= !!got.about.novel; hint(); draw(); whom(); } catch (e) { if (mine === turn && !dead) say(e.message || 'The novel could not be read.'); }
   }
   const no = (n) => plan.chapters.findIndex((c) => c.n === n) + 1, kindOf = () => (about.name ? 'name' : about.part ? 'words' : about.n ? 'chapter' : about.path ? 'note' : 'novel'), here = () => wide.find((c) => c.kind === kindOf() && (c.kind !== 'name' || c.title === (plan.name || about.name)));
-  function choose(what) { pick = pick === what ? '' : what; draw(); if (pick) (pick === 'could' ? could : picker).querySelector('[aria-checked=true]:not(:disabled), button:not(:disabled)')?.focus({ preventScroll: true }); }
+  function choose(what) { pick = pick === what ? '' : what; draw(); if (pick === 'reads') picker.querySelector('input')?.focus({ preventScroll: true }); else if (pick) (pick === 'could' ? could : picker).querySelector('[aria-checked=true]:not(:disabled), button:not(:disabled)')?.focus({ preventScroll: true }); }
   const option = (c) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(c === here()), class: 'is-' + c.kind, onclick: () => { about = c.about; reads = null; pick = ''; draw(); look().then(() => line.focus({ preventScroll: true })); } }, c.kind === 'words' ? quoted(c.title) : c.title);
   // One of several with the arrows, as everywhere; in a list you tick, each is a stop of its own.
-  const along = (e) => { const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]; if (!d) return; const all = [...e.currentTarget.querySelectorAll('button:not(:disabled)')], i = all.indexOf(document.activeElement); if (i < 0) return; e.preventDefault(); e.stopPropagation(); all[(i + d + all.length) % all.length].focus({ preventScroll: true }); if (e.currentTarget === who && !team && document.activeElement.role === 'radio') document.activeElement.click(); }; who.addEventListener('keydown', along); could.addEventListener('keydown', along); picker.addEventListener('keydown', along);
+  const along = (e) => { const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]; if (!d) return; const all = [...e.currentTarget.querySelectorAll('button:not(:disabled)')].filter(b => !b.matches('.thr-open:has(+ :enabled)') || b === document.activeElement), i = all.indexOf(document.activeElement); if (i < 0) return; e.preventDefault(); e.stopPropagation(); all[(i + d + all.length) % all.length].focus({ preventScroll: e.currentTarget !== picker }); if (e.currentTarget === who && !team && document.activeElement.role === 'radio') document.activeElement.click(); }; who.addEventListener('keydown', along); could.addEventListener('keydown', along); picker.addEventListener('keydown', along);
 
   // ---- what it begins with, and what belongs to the novel ----
   const tick = (label, on, off, fn) => h('button', { type: 'button', role: 'checkbox', 'aria-checked': String(on), disabled: off, 'data-k': label, onclick: fn }, label);
-  function toggle(list, x) { const has = plan.reads[list].includes(x); reads = { ...plan.reads, [list]: has ? plan.reads[list].filter((y) => y !== x) : [...plan.reads[list], x].sort(list === 'chapters' ? (a, b) => a - b : undefined) }; plan.reads = reads; draw(); }
-  async function belongs(what) { try { await o.api('PUT', url + '/belongs', what); reads = null; await look(); } catch (e) { say(e.message); } }
+  const choices = makeChoices((list, picked, remove) => {
+    const next = new Set(plan.reads[list]);
+    for (const x of picked) if (remove) next.delete(x); else next.add(x);
+    reads = { ...plan.reads, [list]: [...next].sort(list === 'chapters' ? (a, b) => a - b : undefined) };
+    plan.reads = reads;
+    draw();
+  }, o.grown);
+  let rules;
+  async function belongs(what) { try { rules = null; await o.api('PUT', url + '/belongs', what); reads = null; await look(); } catch (e) { say(e.message); } }
   function draw() {
     if (dead || !plan) return; const k = picker.contains(document.activeElement) && document.activeElement.dataset.k, { novel } = plan, c = here(), { chapters, notes } = plan.reads;
     name.textContent = (c?.kind === 'words' ? quoted(c.title) : plan.name || c?.title) || base(about.path || '') || novel.title; name.setAttribute('aria-expanded', String(pick === 'could')); name.classList.toggle('long', name.textContent.length > 20); could.hidden = pick !== 'could'; could.replaceChildren(...(pick === 'could' ? wide.map(option) : []));
     thread.draw(plan.thread, { name: name.textContent, wide: o.wide() });
-    const own = notes.includes(plan.page) ? plan.page : notes[0], rest = notes.filter((p) => p !== own), first = [own ? base(own) : '', rest.length === 1 ? base(rest[0]) : rest.length ? `${rest.length} notes` : '', chapters.length ? `chapter${chapters.length > 1 ? 's' : ''} ${ranges(chapters.map(no).sort((a, b) => a - b))}` : ''].filter(Boolean), word = (what, text, label) => h('button', { type: 'button', 'aria-expanded': String(pick === what), 'aria-label': `${label}: ${text}`, title: label, onclick: () => choose(what) }, text);
+    const own = notes.includes(plan.page) ? plan.page : notes[0], rest = notes.filter((p) => p !== own), first = [notes.length > 2 ? `${notes.length.toLocaleString()} notes` : own ? base(own) : '', rest.length === 1 ? base(rest[0]) : '', chapters.length ? `chapter${chapters.length > 1 ? 's' : ''} ${ranges(chapters.map(no).sort((a, b) => a - b))}` : ''].filter(Boolean), word = (what, text, label) => h('button', { type: 'button', 'aria-expanded': String(pick === what), 'aria-label': `${label}: ${text}`, title: label, onclick: () => choose(what) }, text);
     told.replaceChildren(word('reads', against ? 'Reads all of it' : first.length ? first.join(', ') : 'Reads what it needs', 'Begins with'), plan.folders.length && !novel.folders.length ? word('folders', 'No notes', 'The notes of this novel') : '', ...(plan.about.novel ? [h('button', { type: 'button', role: 'switch', class: 'thr-against', 'aria-checked': String(against), onclick: () => { against = !against; const calls = plan.calls; look().then(() => { if (plan.calls === calls) whom(); told.querySelector('.thr-against')?.focus({ preventScroll: true }); }); hint(); } }, 'Against itself')] : []), h('button', { type: 'button', role: 'switch', class: 'thr-first', hidden: against, 'aria-checked': String(novel.showFirst), onclick: () => belongs({ showFirst: !novel.showFirst }) }, 'Show me first'));
     picker.hidden = !['reads', 'folders'].includes(pick); picker.classList.toggle('is-folders', pick === 'folders');
-    picker.replaceChildren(...(pick === 'reads' ? [h('div', { class: 'thr-nums', role: 'group', 'aria-label': 'Chapters' }, plan.chapters.map((x) => { const b = tick(String(no(x.n)), chapters.includes(x.n), !x.open, () => toggle('chapters', x.n)); b.title = x.title; b.setAttribute('aria-label', `${no(x.n)} ${x.title}`); return b; })), novel.folders.length ? h('button', { type: 'button', class: 'thr-of', title: 'The notes of this novel', onclick: () => choose('folders') }, some(novel.folders.map(base))) : '', ...plan.notes.map((x) => tick(x.title || base(x.path), notes.includes(x.path), !x.open, () => toggle('notes', x.path)))]
-      : pick === 'folders' ? plan.folders.map((f) => { const b = tick(f, novel.folders.includes(f), false, () => belongs({ folders: novel.folders.includes(f) ? novel.folders.filter((x) => x !== f) : [...novel.folders, f] })); b.style.paddingInlineStart = 12 * (f.split('/').length - 1) + 'px'; b.lastChild.data = base(f); return b; }) : []));
-    if (k) [...picker.querySelectorAll('button')].find((b) => b.dataset.k === k)?.focus({ preventScroll: true }); o.grown();
+    const items = pick === 'reads' ? choices(plan, novel.folders.length ? [
+      h('button', { type: 'button', class: 'thr-of', title: 'The notes of this novel', onclick: () => choose('folders') }, some(novel.folders.map(base))),
+      rules ||= ruleLine({ work: novel.id }),
+    ] : [])
+      : pick === 'folders' ? plan.folders.map((f) => { const b = tick(f, novel.folders.includes(f), false, () => belongs({ folders: novel.folders.includes(f) ? novel.folders.filter((x) => x !== f) : [...novel.folders, f] })); b.style.paddingInlineStart = 12 * (f.split('/').length - 1) + 'px'; b.lastChild.data = base(f); return b; }) : [];
+    // Leave Find and the scrolling list in place while a choice changes.
+    if (pick !== 'reads' || items[0] !== picker.firstElementChild) picker.replaceChildren(...items);
+    if (k) [...picker.querySelectorAll('button')].find((b) => b.dataset.k === k)?.focus();
+    o.grown();
   }
 
   // ---- who ----
