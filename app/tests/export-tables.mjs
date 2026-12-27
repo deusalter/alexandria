@@ -47,6 +47,17 @@ try {
     assert.match(cells[4], /<w:jc w:val="right"\/>/); assert.match(cells[5], /<w:jc w:val="center"\/>/); assert.match(cells[6], /<w:footnoteReference /);
     assert.match(word, /<\/w:tbl>\s*<w:p>/); assert.ok(!plain(word).includes('---'));
   });
+  await check('a word in a column of a Word file has room also in a wider face than the one asked for', async () => {
+    const { buffer } = await exportManuscriptDocx(dir, await write('Marks', '| Condition | Marks |\n|---|--:|\n| Returning | 203 |\n')), xml = new AdmZip(buffer).readAsText('word/document.xml');
+    const [first] = [...xml.matchAll(/<w:gridCol w:w="(\d+)"/g)].map((m) => Number(m[1])), inDejaVuSerif = 1024 + 220; // "Returning" at ten points, and the sides of its cell
+    assert.ok(first >= inDejaVuSerif, `${first} of ${inDejaVuSerif}`);
+    // A table that nearly fills the page has what room there is, and one with sentences in it keeps the word beside them whole; neither is wider than the page.
+    const long = 'He kept the lamp and wrote of it for years, and nobody read a word. ';
+    for (const text of [`| Condition | ${Array(3).fill('A longer heading here').join(' | ')} | Returning |\n|---|---|---|---|---|\n| a | b | c | d | e |\n`, `| Condition | Said |\n|---|---|\n| Returning | ${long.repeat(4)}|\n`]) {
+      const widths = [...new AdmZip((await exportManuscriptDocx(dir, await write('Wide', text))).buffer).readAsText('word/document.xml').matchAll(/<w:gridCol w:w="(\d+)"/g)].map((m) => Number(m[1]));
+      assert.ok(widths[0] >= 1200 && widths.reduce((a, b) => a + b, 0) <= 8645, widths.join(' '));
+    }
+  });
   await check('EPUB has a table, and the poem after it is still a poem', async () => {
     const zip = new AdmZip((await exportManuscriptEpub(dir, id)).buffer), x = zip.getEntries().find((e) => /ch001\.xhtml$/.test(e.entryName)).getData().toString('utf8');
     assert.equal(x.match(/<th scope="col"/g).length, 3); assert.equal(x.match(/<td/g).length, 6); assert.match(x, /<td class="right"[^>]*><p>1854<\/p>/); assert.match(x, /<div class="verse"/); assert.match(x, /Bacon<sup/);

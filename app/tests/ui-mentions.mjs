@@ -85,6 +85,26 @@ try {
     await page.setViewportSize({ width: 1280, height: 800 });
   });
 
+  await runner.check('the days that lead to a note stand beside it, the last first; a line that is nothing but its name is not said again', async () => {
+    const days = path.join(srv.archiveDir, 'memory', 'yours');
+    fs.mkdirSync(days, { recursive: true });
+    put('Boatyard.md', 'Tar and planks.\n\n> Smells of rope.\n\n^smell\n');
+    put('Places.md', '- [[Boatyard]]\n'); put('Errands.md', '- [ ] Ask at the [[Boatyard]] about oars\n');
+    for (let n = 1; n < 8; n++) fs.writeFileSync(path.join(days, `2025-04-0${n}-entry.md`), `---\nid: h-2025-04-0${n}\ndate: 2025-04-0${n}\ntitle: 2025-04-0${n}\nkind: journal\n---\n\nDay ${n} at the [[Boatyard]].\n`);
+    await waitForCondition(async () => (await (await fetch(`${srv.baseUrl}/api/notes/days?path=Boatyard.md`, { headers: srv.headers })).json()).days?.length === 7, 'the days are not known');
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Boatyard.md`);
+    await page.reload();
+    await page.waitForSelector('.mg-day');
+    const said = await page.locator('.mg-from:not(.mg-day)').evaluateAll(l => l.map(x => [...x.children].map(c => c.textContent).join(': ')).sort().join(' | '));
+    must(said === 'Errands: Ask at the Boatyard about oars | Places', said);
+    must((await page.locator('.mg-day').count()) === 4 && (await page.textContent('.mg-day')) === '7 April 2025Day 7 at the Boatyard.', await page.textContent('.mg-day'));
+    must(!(await page.locator('.ns').innerText()).includes('^smell'), 'the name of a block is shown');
+    await page.locator('.mg-more').focus(); await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.querySelectorAll('.mg-day').length === 7 && document.activeElement === document.querySelectorAll('.mg-day')[4]);
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => location.hash.endsWith('/h-2025-04-03'));
+  });
+
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();
