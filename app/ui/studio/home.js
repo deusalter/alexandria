@@ -694,6 +694,12 @@ export function mountHome(host, route, ctx) {
     const groups = groupByActs(parts(), chs);
     const chIndexByN = new Map(chs.map((c, i) => [Number(c.n), i]));
     const isSoloThought = chs.length === 1 && Number(chs[0].words || 0) === 0;
+    const prevFocusCh = stripEl.contains(document.activeElement)
+      ? document.activeElement?.closest?.('.sh-chapter')?.dataset?.n || null
+      : null;
+    const prevFocusPart = stripEl.contains(document.activeElement)
+      ? document.activeElement?.closest?.('.sh-act-spine')?.dataset?.part || null
+      : null;
     root.classList.toggle('is-solo', isSoloThought);
 
     currentStrands = isSoloThought
@@ -980,6 +986,11 @@ export function mountHome(host, route, ctx) {
     }
 
     stripEl.replaceChildren(...[...actEls, addHostIdx < 0 ? makeAddBtn() : null].filter(Boolean));
+    if (prevFocusCh) {
+      stripEl.querySelector(`.sh-chapter[data-n="${prevFocusCh}"]`)?.focus({ preventScroll: true });
+    } else if (prevFocusPart) {
+      stripEl.querySelector(`.sh-act-spine[data-part="${prevFocusPart}"]`)?.focus({ preventScroll: true });
+    }
     scheduleStrandsRedraw();
   }
 
@@ -2026,7 +2037,18 @@ export function mountHome(host, route, ctx) {
       if (dead) return;
       if (freshPeople) people = freshPeople;
       if (freshNotes?.notes) peopleNotes = freshNotes.notes;
-      renderPanorama();
+      const chs = chapters();
+      const isSolo = chs.length === 1 && Number(chs[0].words || 0) === 0;
+      currentStrands = isSolo
+        ? []
+        : selectStrands({
+            people,
+            plansByN,
+            selectedN,
+            chapterNs: chs.map((c) => Number(c.n)),
+          });
+      panoramaEl.classList.toggle('has-strands', currentStrands.length > 0);
+      scheduleStrandsRedraw();
       if (!rightPane.contains(document.activeElement)) {
         renderNotesPane();
       }
