@@ -34,7 +34,7 @@ function length({ title = '', opening = '', words = 0, size = 0, hasFrontMatter 
 
 /** What the prints are made of: the notes of the list, how long they are, and when you wrote in them. */
 async function known(folder, paths) {
-  const parts = await Promise.all(Array.from({ length: Math.ceil(paths.length / PART) }, (_, i) => api('GET', '/api/notes/list?' + new URLSearchParams({ folder, sort: 'updated', limit: PART, offset: i * PART }))));
+  const parts = await Promise.all(Array.from({ length: Math.ceil(paths.length / PART) }, (_, i) => api('GET', '/api/notes/list?' + new URLSearchParams({ folder, recursive: false, sort: 'updated', limit: PART, offset: i * PART }))));
   const by = new Map(parts.flatMap((p) => p.notes).map((n) => [n.path, n])); return paths.map((path) => ({ path, title: by.get(path)?.title || '', opening: by.get(path)?.opening || '', long: length(by.get(path)), at: by.get(path)?.mtimeMs || 0 }));
 }
 /** What links to what among them, each pair once. */

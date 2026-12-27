@@ -1,0 +1,32 @@
+/* The page stays open while you read a line in several hands. */
+.faces { --original: var(--f-text); display: flex; flex-direction: column; color: var(--ink); font-family: var(--f-label); box-sizing: border-box; }
+.faces[data-voice=writing] { --original: var(--f-you); }
+.faces[data-voice=interface] { --original: var(--theme-label); }
+.reading-host > .faces { position: absolute; z-index: 24; inset: 0 0 var(--foot) auto; width: 41%; padding: var(--s-3) 3.3%; justify-content: center; background: var(--leaf) var(--paper, none); border-left: 1px solid var(--rule); }
+.reading-host:has(> .faces) > :is(.page-run,.writing-page) { width: 59%; }
+.faces-head, .faces-foot { display: flex; align-items: baseline; gap: var(--s-3); flex-wrap: wrap; }
+.faces-head strong { margin-right: auto; font: var(--title-style) var(--title-weight) var(--t-6)/1.15 var(--f-display); }
+.faces-head button, .faces-foot button, .faces-more, .faces-head input { color: inherit; font: var(--t-3)/1.4 var(--f-label); min-height: var(--control-h); }
+.faces-head [aria-pressed=true], .faces button:hover { color: var(--accent-ink); text-decoration: underline; text-underline-offset: .2em; }
+.faces-head input { min-width: 0; width: 52%; background: transparent; border: none; border-bottom: 1px solid var(--rule); }
+.faces-rule { flex: none; height: var(--t-4); color: var(--accent-ink); margin-block: var(--s-1); }
+.faces-rule svg { width: 100%; height: 100%; overflow: visible; }
+.faces-rows { overflow: auto; scrollbar-width: thin; margin-left: calc(-1 * var(--s-4)); padding-left: var(--s-4); }
+.faces .face-option { display: grid; position: relative; width: 100%; grid-template-columns: minmax(0,40fr) minmax(0,60fr); gap: var(--s-2); align-items: baseline; padding: clamp(7px,1.05vh,17px) 0; font-family: var(--cut), var(--original); text-align: start; color: inherit; }
+.face-option + .face-option { border-top: 1px solid color-mix(in srgb, var(--ink) 16%, transparent); }
+.faces .face-option[aria-pressed=true] { color: var(--accent-ink); }
+.faces .face-option:focus-visible { outline-offset: -2px; }
+.face-option i { position: absolute; left: calc(-15 * var(--u)); top: 50%; line-height: 0; }
+.face-option svg { overflow: visible; }
+.face-option span { font-size: var(--t-2); overflow-wrap: anywhere; }
+.face-option b { font-weight: 400; font-size: var(--sample, var(--t-4)); line-height: 1.4; min-width: 0; height: 1lh; overflow: hidden; white-space: normal; overflow-wrap: normal; hyphens: none; }
+.faces-foot { justify-content: space-between; padding-top: var(--s-2); border-top: 1px solid var(--rule); }
+.set-look .faces { height: clamp(calc(300 * var(--u)), 60vh, calc(620 * var(--u))); color: var(--ground-ink); }
+.set-look .face-option { grid-template-columns: var(--names) minmax(0,1fr); padding-block: var(--s-1); }
+.set-look .faces-rows { margin-left: 0; }
+.set-look .faces-head strong { font-size: var(--t-5); }
+@media (max-width: 62em) {
+  .reading-host > .faces { width: min(94%, 470px); }
+  .reading-host:has(> .faces) > :is(.page-run,.writing-page) { width: 100%; }
+  .set-look .face-option { grid-template-columns: minmax(0,40fr) minmax(0,60fr); }
+}

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// HTTP routes, SSE streaming, background scheduler guards, and corpus/graph integration test suite
+// HTTP routes, SSE streaming, and corpus/graph integration test suite
 // for Alexandria connections. Uses injected test hooks (zero live CLI calls in npm test) and an
 // ephemeral free port (port: 0) with a temporary archive.
 
@@ -19,7 +19,6 @@ import { buildCorpusData } from '../server/corpus.mjs';
 import { buildRealGraph } from '../server/graph-real.mjs';
 import { atomicWriteFile, atomicWriteJson } from '../server/fs-atomic.mjs';
 import { setExclusion } from '../server/memory/privacy.mjs';
-import { createDiscoveryScheduler } from '../server/connections/scheduler.mjs';
 import { lookForDiscovery } from '../server/connections/index.mjs';
 import { updateDiscoverySettings } from '../server/connections/store.mjs';
 import {
@@ -91,115 +90,10 @@ function parseSseEvents(raw) {
 
 async function run() {
   const tmpEmpty = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-routes-empty-'));
-  const tmpArch = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-routes-arch-'));
   const tmpHttp = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-routes-http-'));
   let srv = null;
 
   try {
-    // 1. Scheduler guards: strictly off by default, never on battery, never while typing, honors perDay & ceiling
-    await check('scheduler stays off by default, pauses on battery and while typing, and runs cleanly when idle on AC', async () => {
-      await ensureArchiveLayout(tmpArch);
-      await writeBook(tmpArch, {
-        id: 'w-urns',
-        title: 'Hydriotaphia',
-        author: 'Thomas Browne',
-        year: 1658,
-        blocks: [
-          'In vain we hope to be known by open conservatories when clay urns buried in quiet obscurity outlast every marble mausoleum and outlive the names they guard.',
-        ],
-      });
-      await writeBook(tmpArch, {
-        id: 'w-walden',
-        title: 'Walden',
-        author: 'Henry David Thoreau',
-        year: 1854,
-        blocks: [
-          'I see young men encumbered by inherited farms, houses, barns, cattle, and farming tools; for these are more easily acquired than got rid of.',
-        ],
-      });
-
-      // Unasked, a look begins with something of yours: books nobody has touched spend nothing.
-      await writeNote(tmpArch, 'cups.md', 'Of all the cups my grandmother left us, the plain cup nobody admired is the only one still whole, because nobody took it down to show it.');
-
-      let now = 1_700_000_000_000;
-      let onBattery = false;
-      let runnerCalls = 0;
-
-      const sched = createDiscoveryScheduler({
-        archiveDir: tmpArch,
-        nowFn: () => now,
-        dateFn: () => '2026-12-21',
-        powerProbe: async () => ({ onBattery, source: onBattery ? 'battery' : 'ac' }),
-        runner: async ({ prompt }) => {
-          runnerCalls += 1;
-          if (prompt.includes('Say what to search the rest of the library for')) {
-            return JSON.stringify({ idea: true, same: ['Clay urns buried in obscurity outlast every marble mausoleum.'], against: ['What is remembered lasts longest.'], recalled: [] });
-          }
-          return JSON.stringify({
-            choice: Number(prompt.slice(0, prompt.indexOf('In vain we hope')).match(/\n\[(\d+)\] /g).at(-1).match(/\d+/)[0]),
-            relation: 'agrees',
-            fit: 88,
-            title: 'Plain Things Outlast Proud Ones',
-            kind: 'echo',
-            thesis: 'What nobody admires is left alone, and so it lasts.',
-            explanation: 'The note keeps a cup that nobody admired. Browne has clay urns outlast every marble mausoleum for the same reason.',
-            wrongIf: 'This fails if Browne praised marble mausoleums over buried clay vessels.',
-            leftQuote: 'the plain cup nobody admired is the only one still whole',
-            leftRole: 'the plain case',
-            rightQuote: 'clay urns buried in quiet obscurity outlast every marble mausoleum',
-            rightRole: 'the old one',
-          });
-        },
-      });
-
-      // Strictly OFF by default
-      const tOff = await sched.tick();
-      assert.equal(tOff.ran, false);
-      assert.match(tOff.skippedReason, /off/i);
-      assert.equal(runnerCalls, 0);
-
-      // Enable daily mode (perDay: 1, ceiling: 5, idleSeconds: 60)
-      await updateDiscoverySettings(tmpArch, { mode: 'daily', perDay: 1, ceiling: 5, idleSeconds: 60 }, { date: '2026-12-21' });
-
-      // Turned on, but without a yes to what is sent -> paused!
-      now += 120_000;
-      assert.match((await sched.tick()).skippedReason, /not said yes/i);
-      assert.equal(runnerCalls, 0);
-      await updateDiscoverySettings(tmpArch, { yes: { agent: 'claude', ...A_LOOK } });
-
-      // Active / typing (0s elapsed < 60s) -> paused!
-      sched.recordActivity(now);
-      const tTyping = await sched.tick();
-      assert.equal(tTyping.ran, false);
-      assert.match(tTyping.skippedReason, /typing|active/i);
-      assert.equal(runnerCalls, 0);
-
-      // Idle (120s elapsed) but on battery -> paused!
-      now += 120_000;
-      onBattery = true;
-      const tBatt = await sched.tick();
-      assert.equal(tBatt.ran, false);
-      assert.match(tBatt.skippedReason, /battery/i);
-      assert.equal(runnerCalls, 0);
-
-      // Idle + AC -> concurrent tick() calls stay strictly single-flight and find 1 discovery!
-      onBattery = false;
-      const [tRunA, tRunB] = await Promise.all([sched.tick(), sched.tick()]);
-      const ranCount = [tRunA, tRunB].filter((x) => x.ran).length;
-      assert.equal(ranCount, 1, `Expected single-flight tick(), got ${ranCount} runs`);
-      const tRun = tRunA.ran ? tRunA : tRunB;
-      assert.equal(tRun.result.status, 'found');
-      assert.equal(runnerCalls, 2);
-
-      // Daily target (perDay: 1) reached -> next tick pauses!
-      const tTarget = await sched.tick();
-      assert.equal(tTarget.ran, false);
-      assert.match(tTarget.skippedReason, /target/i);
-      assert.equal(runnerCalls, 2);
-
-      sched.stop();
-    });
-
     // 2. Empty archive HTTP API returns clean empty collections & rejects unauthenticated requests
     await check('HTTP routes handle an empty archive cleanly with mode off and zero discoveries', async () => {
       await ensureArchiveLayout(tmpEmpty);
@@ -221,6 +115,15 @@ async function run() {
       const setBody = await setRes.json();
       assert.equal(setBody.mode, 'off');
       assert.deepEqual(setBody.supportedAgents, ['claude']);
+
+      // An installation that used to look daily must stay quiet. Reading it leaves the original file alone.
+      const settings = path.join(tmpEmpty, 'discoveries', 'settings.json');
+      const legacy = JSON.stringify({ mode: 'daily', yes: { agent: 'claude', ...A_LOOK } });
+      await fs.mkdir(path.dirname(settings), { recursive: true });
+      await fs.writeFile(settings, legacy);
+      assert.equal((await (await authedFetch(srv, base + '/api/discoveries/settings')).json()).mode, 'off');
+      assert.equal(await fs.readFile(settings, 'utf8'), legacy);
+      await assert.rejects(updateDiscoverySettings(tmpEmpty, { mode: 'daily' }), { statusCode: 400 });
 
       await srv.close();
       srv = null;
@@ -507,10 +410,9 @@ async function run() {
     });
 
     // 4. Regression tests for PR #109 review findings:
-    //    - Mid-run typing or battery unplug stops remaining attempts immediately (1 call, not 3)
     //    - Switching mode to Off mid-look stops remaining attempts immediately (both direct & over HTTP SSE)
     //    - Background discovery save broadcasts on /api/events SSE so open tabs refresh without reload
-    await check('mid-run typing, battery unplug, and switching Off stop remaining calls immediately and background finds notify /api/events', async () => {
+    await check('switching Off stops remaining calls immediately and background finds notify /api/events', async () => {
       const regDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-routes-reg109-'));
       let regSrv = null;
       try {
@@ -553,44 +455,8 @@ async function run() {
 
         const noReply = JSON.stringify({ connect: false, reason: 'No.' });
 
-        // 4a. Battery unplug mid-tick stops after call 1 (never runs calls 2 and 3)
-        await updateDiscoverySettings(regDir, { mode: 'daily', perDay: 5, ceiling: 50, idleSeconds: 60, yes: { agent: 'claude', ...A_LOOK } }, { date: '2026-12-28' });
-        let battery = false;
-        let battCalls = 0;
-        let fakeNow = 1_700_000_000_000;
-        const schedBatt = createDiscoveryScheduler({
-          archiveDir: regDir,
-          nowFn: () => fakeNow,
-          dateFn: () => '2026-12-28',
-          powerProbe: () => battery,
-          runner: async () => {
-            if (++battCalls === 1) battery = true;
-            return noReply;
-          },
-        });
-        schedBatt.recordActivity(fakeNow - 200_000);
-        await schedBatt.tick();
-        assert.equal(battCalls, 1, `Expected battery unplug mid-run to stop after 1 call, got ${battCalls}`);
-
-        // 4b. Typing activity mid-tick aborts & stops after call 1
-        battery = false;
-        let typeCalls = 0;
-        const schedType = createDiscoveryScheduler({
-          archiveDir: regDir,
-          nowFn: () => fakeNow,
-          dateFn: () => '2026-12-28',
-          powerProbe: () => false,
-          runner: async () => {
-            if (++typeCalls === 1) schedType.recordActivity(fakeNow);
-            return noReply;
-          },
-        });
-        schedType.recordActivity(fakeNow - 200_000);
-        await schedType.tick();
-        assert.equal(typeCalls, 1, `Expected typing mid-run to stop after 1 call, got ${typeCalls}`);
-
         // 4c. Switching mode to Off mid-look stops after call 1 (direct lookForDiscovery)
-        await updateDiscoverySettings(regDir, { mode: 'ask', ceiling: 50 }, { date: '2026-12-29' });
+        await updateDiscoverySettings(regDir, { mode: 'ask', ceiling: 50, yes: { agent: 'claude', ...A_LOOK } }, { date: '2026-12-29' });
         let offCalls = 0;
         const offMidRes = await lookForDiscovery(regDir, {
           date: '2026-12-29',
@@ -848,7 +714,6 @@ async function run() {
     resetConnectionsTestHooks();
     if (srv) await srv.close().catch(() => {});
     await fs.rm(tmpEmpty, { recursive: true, force: true }).catch(() => {});
-    await fs.rm(tmpArch, { recursive: true, force: true }).catch(() => {});
     await fs.rm(tmpHttp, { recursive: true, force: true }).catch(() => {});
   }
 

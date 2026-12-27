@@ -533,11 +533,10 @@ export function classifyArchiveFile(relPath) {
     return { domain: 'privacy-log', isAppendOnlyJsonl: true, openRoute: '#settings' };
   }
   if (top === 'discoveries' && rel.toLowerCase().endsWith('.jsonl')) {
-    return { domain: 'discovery-log', isAppendOnlyJsonl: true, openRoute: '#discovery' };
+    return { domain: 'discovery-log', isAppendOnlyJsonl: true, openRoute: null };
   }
   if (top === 'discoveries' && rel.toLowerCase().endsWith('.json')) {
-    const discId = path.posix.basename(rel, '.json');
-    return { domain: 'discovery', isAppendOnlyJsonl: false, openRoute: discId && discId !== 'settings' ? `#discovery/${encodeURIComponent(discId)}` : '#discovery' };
+    return { domain: 'discovery', isAppendOnlyJsonl: false, openRoute: null };
   }
   if (top === 'books' && parts.length >= 3) {
     const workId = parts[1];

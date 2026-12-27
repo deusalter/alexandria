@@ -1,32 +1,56 @@
-// The Pharos (#pharos): the first ten seconds — black sea, monumental Pharos of Alexandria,
-// fire catching, one soft body of light running over the water towards you, and "Alexandria"
-// appearing in silence. Accessible from Settings any time without changing theme or archive.
+// The Pharos (#pharos): the first ten seconds (black sea, Pharos of Alexandria, fire, beam,
+// "Alexandria" in silence) -> three hand-driven stations (reading, sky, writing) -> sunrise ->
+// one setup page ("Make it yours") -> the real Library.
+// Accessible from Settings any time without altering theme, archive, or first-run flags.
 import { h } from '../dom.js';
 import { createPharosScene } from '../pharos/scene.js';
-import { behind } from '../router.js';
+import { mountPharosSetup } from '../pharos/setup.js';
+import { createPharosStations } from '../pharos/stations.js';
+import { createPharosSunrise } from '../pharos/sunrise.js';
+import { behind, leftOff } from '../router.js';
+import { store } from '../store.js';
 
 const STILL_TIMES = [0.9, 4.2, 9.5]; // 0: dark + spark, 1: fire + light on sea, 2: light + Alexandria
 
 export function mount(main, route, ctx) {
+  const fromSettings = route.query?.get('from') === 'settings';
+  const trackFirstRun = !fromSettings && !route.query?.has('t') && !route.query?.has('step') && !route.query?.has('station');
   document.body.classList.add('in-pharos');
 
   const canvas = h('canvas', { class: 'ph-canvas', 'aria-hidden': 'true' });
   const title = h('h1', { class: 'ph-title', style: { opacity: '0' } }, 'Alexandria');
-  const skip = h('button', { type: 'button', class: 'ph-skip', onclick: () => leave() }, 'Skip');
+  const skip = h('button', { type: 'button', class: 'ph-skip', onclick: () => leave({ skipped: true }) }, 'Skip');
   const root = h('section', { class: 'page pharos', 'aria-label': 'The Pharos' }, canvas, title, skip);
   main.append(root);
 
-  const leave = () => {
+  const noteProgress = (step) => {
+    if (!fromSettings && !store.get('pharos.done', false) && !store.get('pharos.skipped', false)) {
+      store.set('pharos.at', String(step));
+    }
+  };
+  const markDone = () => {
+    if (!fromSettings) { store.set('pharos.done', true); store.set('pharos.at', null); }
+  };
+
+  const leave = ({ skipped = false, toLibrary = false } = {}) => {
+    if (stations?.saving) return;
+    if (skipped && !fromSettings && !store.get('pharos.done', false)) {
+      store.set('pharos.skipped', true);
+      store.set('pharos.at', null);
+    }
+    if (toLibrary) { ctx.go('#library', { replace: true }); return; }
     if (behind()) ctx.back();
-    else ctx.go('#library', { replace: true });
+    else ctx.go(leftOff() || '#library', { replace: true });
   };
 
   const mq = window.matchMedia?.('(prefers-reduced-motion: reduce)');
   const reduced = Boolean(mq?.matches);
 
-  // Query parameters (?t=<sec> or ?step=0|1|2) let tests and screenshots inspect exact moments deterministically.
   const qTime = route.query?.get('t');
   const qStep = route.query?.get('step');
+  const qStation = route.query?.get('station');
+  const qOpened = route.query?.get('opened') === '1';
+  const pinnedStation = qStation != null && [1, 2, 3, 4, 5].includes(Number(qStation)) ? Number(qStation) : null;
   const pinnedTime = qTime != null && Number.isFinite(Number(qTime))
     ? Number(qTime)
     : qStep != null && STILL_TIMES[Number(qStep)] != null
@@ -35,14 +59,85 @@ export function mount(main, route, ctx) {
 
   let stepIdx = qStep != null && STILL_TIMES[Number(qStep)] != null ? Number(qStep) : 0;
   let stepTimer = 0;
+  let autoEntered = false;
+  let phase = 'night'; // 'night' | 'sunrise' | 'setup'
+  let sunrise = null;
+  let sunriseWrap = null;
+  let setup = null;
 
   const scene = createPharosScene(canvas, {
-    reducedMotion: reduced || pinnedTime != null,
-    onTick(_t, info) {
-      title.style.opacity = String(info.nameAlpha.toFixed(3));
-      title.toggleAttribute('aria-hidden', info.nameAlpha < 0.05);
+    reducedMotion: reduced || pinnedTime != null || pinnedStation != null,
+    onTick(t, info) {
+      const inArrival = phase === 'night' && stations.active === 0;
+      title.style.opacity = inArrival ? String(info.nameAlpha.toFixed(3)) : '0';
+      title.toggleAttribute('aria-hidden', !inArrival || info.nameAlpha < 0.05);
+      if (!reduced && pinnedTime == null && pinnedStation == null && !autoEntered && inArrival && t >= 10.6) {
+        autoEntered = true;
+        stations.enter(1);
+      }
     },
   });
+
+  const enterSetup = () => {
+    phase = 'setup';
+    clearTimeout(stepTimer);
+    scene.pause();
+    sunrise?.destroy(); sunrise = null;
+    sunriseWrap?.remove(); sunriseWrap = null;
+    stations.enter(0);
+    canvas.hidden = true;
+    title.hidden = true;
+    skip.hidden = true;
+    document.body.classList.remove('in-pharos');
+    document.body.classList.add('in-pharos-setup');
+    root.classList.add('is-setup');
+    root.dataset.station = '5';
+    noteProgress(5);
+    setup = mountPharosSetup(root, {
+      onBringIn: () => markDone(),
+      onOpenLibrary: () => { markDone(); leave({ toLibrary: true }); },
+    });
+    requestAnimationFrame(() => setup?.focus()?.focus({ preventScroll: true }));
+  };
+
+  const enterSunrise = () => {
+    phase = 'sunrise';
+    clearTimeout(stepTimer);
+    scene.pause();
+    stations.enter(0);
+    title.style.opacity = '0';
+    title.setAttribute('aria-hidden', 'true');
+    root.dataset.station = '4';
+    noteProgress(4);
+
+    const sCanvas = h('canvas', { class: 'ph-sunrise-canvas', 'aria-hidden': 'true' });
+    const goSetup = h('button', { type: 'button', class: 'ph-sunrise-next', onclick: () => enterSetup() }, 'Continue');
+    sunriseWrap = h('div', { class: 'ph-sunrise' }, sCanvas, goSetup);
+    root.append(sunriseWrap);
+    sunrise = createPharosSunrise(sCanvas, { reducedMotion: reduced });
+    sunrise.start(0);
+    sunriseWrap.addEventListener('click', (e) => {
+      if (e.target === goSetup || goSetup.contains(e.target)) return;
+      enterSetup();
+    });
+    requestAnimationFrame(() => goSetup.focus({ preventScroll: true }));
+  };
+
+  const stations = createPharosStations(root, {
+    reduced,
+    onStation(idx) {
+      root.dataset.station = String(idx);
+      scene.setStation(idx);
+      if (idx > 0) {
+        clearTimeout(stepTimer);
+        title.style.opacity = '0';
+        title.setAttribute('aria-hidden', 'true');
+        noteProgress(idx);
+      }
+    },
+    onDone() { enterSunrise(); },
+  });
+  stations.preload();
 
   const showStill = (idx) => {
     stepIdx = Math.max(0, Math.min(STILL_TIMES.length - 1, idx));
@@ -51,58 +146,78 @@ export function mount(main, route, ctx) {
 
   const scheduleReducedAdvance = () => {
     clearTimeout(stepTimer);
-    if (!reduced || pinnedTime != null || document.hidden || stepIdx >= STILL_TIMES.length - 1) return;
-    stepTimer = setTimeout(() => {
-      showStill(stepIdx + 1);
-      scheduleReducedAdvance();
-    }, 3000);
+    if (!reduced || pinnedTime != null || pinnedStation != null || phase !== 'night' || stations.active > 0 || document.hidden || stepIdx >= STILL_TIMES.length - 1) return;
+    stepTimer = setTimeout(() => { showStill(stepIdx + 1); scheduleReducedAdvance(); }, 3000);
   };
-  const onVis = () => {
-    if (document.hidden) clearTimeout(stepTimer);
-    else scheduleReducedAdvance();
-  };
+  const onVis = () => { if (document.hidden) clearTimeout(stepTimer); else scheduleReducedAdvance(); };
   document.addEventListener('visibilitychange', onVis);
 
-  // Start after fonts settle slightly so IM Fell Double Pica renders crisply on arrival.
-  if (pinnedTime != null) {
+  if (pinnedStation === 4) {
+    enterSunrise();
+  } else if (pinnedStation === 5) {
+    enterSetup();
+  } else if (pinnedStation != null) {
+    scene.renderAt(9.5);
+    stations.enter(pinnedStation, { autoOpen: qOpened });
+  } else if (pinnedTime != null) {
     scene.renderAt(pinnedTime);
-  } else if (reduced) {
-    showStill(0);
-    scheduleReducedAdvance();
   } else {
-    scene.start(0);
+    if (trackFirstRun) noteProgress(1);
+    if (reduced) { showStill(0); scheduleReducedAdvance(); }
+    else scene.start(0);
   }
 
   const advance = () => {
+    if (phase === 'sunrise') { enterSetup(); return; }
+    if (phase !== 'night' || stations.active > 0) return;
     if (reduced && pinnedTime == null && stepIdx < STILL_TIMES.length - 1) {
       showStill(stepIdx + 1);
       scheduleReducedAdvance();
       return;
     }
-    leave();
+    autoEntered = true;
+    stations.enter(1);
   };
 
   root.addEventListener('click', (e) => {
-    if (e.target === skip || skip.contains(e.target)) return;
-    if (reduced && pinnedTime == null && stepIdx < STILL_TIMES.length - 1) advance();
+    if (phase !== 'night' || e.target === skip || skip.contains(e.target) || stations.active > 0) return;
+    if (pinnedTime == null) advance();
   });
 
-  ctx.onKey(['Escape'], () => leave());
-  ctx.onKey(['Enter', ' ', 'ArrowRight'], () => advance());
-  ctx.onKey(['ArrowLeft'], () => {
-    if (reduced && pinnedTime == null && stepIdx > 0) {
+  const key = (e) => {
+    if (e.key === '5' && !e.metaKey && !e.ctrlKey && !e.target?.closest?.('input, textarea')) return true;
+    if (phase === 'setup') {
+      if (e.key === 'Escape') { leave({ skipped: true }); return true; }
+      return false;
+    }
+    if (e.key === 'Escape') { leave({ skipped: true }); return true; }
+    if (phase === 'sunrise') {
+      if ((e.key === 'Enter' || e.key === ' ') && e.target?.closest?.('button')) return false;
+      if (['Enter', ' ', 'ArrowRight'].includes(e.key)) { enterSetup(); return true; }
+      return false;
+    }
+    if (stations.active > 0) return stations.handleKey(e);
+    if ((e.key === 'Enter' || e.key === ' ') && (e.target === skip || skip.contains(e.target))) return false;
+    if (['Enter', ' ', 'ArrowRight'].includes(e.key)) { advance(); return true; }
+    if (e.key === 'ArrowLeft' && reduced && pinnedTime == null && stepIdx > 0) {
       showStill(stepIdx - 1);
       scheduleReducedAdvance();
+      return true;
     }
-  });
+    return false;
+  };
 
   return {
-    focus: () => skip,
+    key,
+    focus: () => (setup ? setup.focus() : skip),
     destroy() {
       clearTimeout(stepTimer);
       document.removeEventListener('visibilitychange', onVis);
+      setup?.destroy();
+      sunrise?.destroy();
+      stations.destroy();
       scene.destroy();
-      document.body.classList.remove('in-pharos');
+      document.body.classList.remove('in-pharos', 'in-pharos-setup');
     },
   };
 }
