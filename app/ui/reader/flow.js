@@ -58,17 +58,17 @@ export function makeFlow(scroller, o) {
         // Let default type grow into a large window while keeping 60-72 letters per line and generous margins.
         const manualSize = Boolean(type.ownSize) || type.size !== 20;
         if (!manualSize) {
-          const targetChars = clamp(type.chars, 60, 68);
-          const grown = clamp(Math.round(((leafW * 0.72) / (targetChars * avgRatio)) * 2) / 2, read, Math.round(28 * scale));
+          const targetChars = clamp(type.chars, 60, 64);
+          const grown = clamp(Math.round(((leafW * 0.68) / (targetChars * avgRatio)) * 2) / 2, read, Math.round(28 * scale));
           if (grown > read + 0.25) {
             read = grown;
             line = Math.round(read * type.leading);
             avg = avgRatio * read;
           }
         }
-        measure = Math.round(Math.min(avg * clamp(type.chars, 56, 72), availCol));
+        measure = Math.round(Math.min(avg * clamp(type.chars, 56, 66), availCol));
         const slack = Math.max(0, leafW - measure);
-        const inner = Math.round(clamp(slack * 0.35, minInner, 96 * scale));
+        const inner = Math.round(clamp(slack * 0.32, minInner, 96 * scale));
         fold = inner * 2;
         padOut = Math.round(leafW - measure - inner);
       } else {
@@ -79,10 +79,12 @@ export function makeFlow(scroller, o) {
         fold = Math.round(48 * scale);
       }
       open = spread ? measure * 2 + fold : measure;
-      narrow = W < 640 * scale;
-      overlayMargin = Math.round(clamp(Math.max(padOut - 14 * scale, 196 * scale), 180 * scale, 260 * scale));
-      margin = narrow ? 0 : overlayMargin;
-      gutter = Math.round(16 * scale);
+      // Keep margin items strictly inside the outer paper margin; when the outer margin is tighter (e.g. 1280 spread), tuck notes/footnotes inline so prose is never covered.
+      const roomSide = padOut - Math.round(28 * scale);
+      narrow = roomSide < Math.round(145 * scale);
+      overlayMargin = narrow ? 0 : Math.min(roomSide, Math.round(240 * scale));
+      margin = overlayMargin;
+      gutter = Math.round(14 * scale);
       // Classical vertical margins: deeper foot than head, clearing overlaid bars cleanly.
       const baseTop = Math.round(clamp(H * 0.082, 54 * scale, 92 * scale));
       const baseBot = Math.round(clamp(H * 0.118, 74 * scale, 132 * scale));

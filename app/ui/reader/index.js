@@ -107,7 +107,7 @@ export function mount(host, route, ctx) {
     furniture: (P) => ctx.furniture?.(P), opens: (P) => ctx.opens?.(P, book.work, { n: book.chapters.findIndex((c) => c.id === P.id), of: book.chapters.length }), onProgress() {},
     onChapter(P) { P.flow = flow; setTimeout(() => { if (!dead) original?.leaves(P.col); }); setTimeout(notes.left); returns.then((r) => r?.opened(P)); quoting.then((q) => q?.opened(P)); for (const b of file ? P.chapter.blocks : []) for (const x of [b, ...(b.pageBreaks || [])]) if (x.page && x.pageLabel) leaves.set(x.page, x.pageLabel); ctx.opened?.(P); if (visit.on) late = true; else opened(P.id); if (trail.length && trail.at(-1).to !== P.id) { if (visit.on) trail.at(-1).to = P.id; else trail = []; } paint(); },
     // Reading on puts the app's bar out of the way; turning back brings it. Being put somewhere is neither.
-    onPlace(p, went) { if (p.read && at && p.book !== at.book) ctx.quiet?.(p.block != null && p.book > at.book); at = p; passage.moved(went); tellPlace(); }, onTrouble: (e, again) => trouble(e, again),
+    onPlace(p, went) { if (p.read && at && p.book !== at.book && !flow.type.turned) ctx.quiet?.(p.block != null && p.book > at.book); at = p; passage.moved(went); tellPlace(); }, onTrouble: (e, again) => trouble(e, again),
     onSet(gone) { panel.resize(); passage.set(gone); },   // a face that came late moves the margin the panel stands on
   });
   const notes = makeNotes({ host: root, scroller, flow: () => flow, ctx, byKey: () => passage.on, say, hush, lookUp: ctx.api && ((sel) => lookUp(sel)) }), returns = import('./returns.js').then((m) => dead ? null : m.makeReturns({ ctx, flow: () => flow, book, say }), () => null), quoting = import('./quoting.js').then((m) => dead || !ctx.api ? null : m.makeQuoting({ ctx, flow: () => flow }), () => null);   // they come a while after the chapter does
@@ -270,7 +270,7 @@ export function mount(host, route, ctx) {
       else { const there = returning; returning = null; if (foot.contains(from)) from.focus({ preventScroll: true }); there.then(() => { const on = document.activeElement; if (!dead && !panel.open && (on === document.body || panel.el.contains(on))) refocus(from); }); } } });   // the page you were on may have gone from the paper meanwhile: the keyboard waits for it. What was just hidden still counts as having it
   const refocus = (from) => { if (from?.isConnected && root.contains(from)) from.focus({ preventScroll: true }); else home(); };
   function togglePanel(what, by) { if (panel.open) return panel.close(); look?.close(); line.close(); notes.hide(); panel.from = null; panel.show(what, by); press(buttons[what], true); }
-  const syncPages = () => { if (!buttons.pages) return; buttons.pages.hidden = scan; buttons.pages.setAttribute('aria-pressed', String(!!flow.type.turned)); if (!flow.type.turned) document.body.classList.remove('book-away'); };
+  const syncPages = () => { if (!buttons.pages) return; buttons.pages.hidden = scan; buttons.pages.setAttribute('aria-pressed', String(!!flow.type.turned)); if (!flow.type.turned) { document.body.classList.remove('book-away'); ctx.quiet?.(false); } };
   function togglePages() { if (scan) return; type = fit({ ...type, turned: !flow.type.turned }); store.set('type', type); flow.setType(tuned()); syncPages(); if (line.open) line.draw(); panel.resize(); look?.resize(); tellPlace(); ctx.announce?.(flow.type.turned ? 'Pages.' : 'Scrolling.'); if (flow.type.turned) wake(); }
   // Whole screen: fills the display itself (desktop fullscreen or browser Fullscreen API) in both Pages and scrolling, remembered until left.
   let fullOn = false, fullWanted = !ctx.quote && Boolean(store.get('reader.full', false));
@@ -371,7 +371,11 @@ export function mount(host, route, ctx) {
   let resting = 0;
   const away = (yes) => {
     root.classList.toggle('away', yes);
-    if (!ctx.quote) document.body.classList.toggle('book-away', Boolean(yes && flow.type.turned && !panel.open && !look?.open && !line.open));
+    if (!ctx.quote && flow.type.turned) {
+      const hide = Boolean(yes && !panel.open && !look?.open && !line.open);
+      document.body.classList.toggle('book-away', hide);
+      ctx.quiet?.(hide);
+    }
   };
   function wake() { away(false); clearTimeout(resting); resting = setTimeout(() => { if (!dead && !panel.open && !look?.open && !line.open && !foot.matches(':hover') && !foot.contains(document.activeElement) && !document.getElementById('head')?.matches(':hover') && !document.getElementById('head')?.contains(document.activeElement)) away(true); }, REST); }
   let px = 0, py = 0;

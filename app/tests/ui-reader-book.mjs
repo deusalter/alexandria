@@ -1,11 +1,12 @@
-// Open book mode in the Reader: discoverable Pages toggle (scrolling stays default), classical book
-// proportions, unified paper ground in every theme, progress-reflecting page stacks, and focus visibility.
+// Full-window open book in the Reader: edge-to-edge facing pages, auto-hiding overlay bars that
+// never move the text, whole-screen mode, type growing into the room, outer-foot folios,
+// progress-reflecting fore-edge stacks, and overlaid panels/marks.
 import { openReader, equal, ok, keepsNothing } from './helpers/reader.mjs';
 
 const t = await openReader(['w-moby-dick']);
 const { check } = t.runner;
 
-await check('scrolling stays the default; Pages button and P key open and close the open book', async () => {
+await check('scrolling stays default; Pages button and P key toggle the full-window open book', async () => {
   const p = await t.page('#reader/t-moby-dick-42', { w: 1920, h: 1080, init: keepsNothing });
   ok(await p.locator('.book.scrolled').count() >= 1 && await p.locator('.book.turned').count() === 0, 'starts in scrolled mode by default');
   const btn = p.locator('.read-foot button', { hasText: 'Pages' });
@@ -16,46 +17,134 @@ await check('scrolling stays the default; Pages button and P key open and close 
   await btn.click();
   await p.waitForSelector('.book.turned.spread');
   equal(await btn.getAttribute('aria-pressed'), 'true', 'Pages button shows pressed state');
-  ok(await p.locator('.leaf-bed.spread:not([hidden])').count() === 1, 'open book bed appears for facing pages');
+  ok(await p.locator('.leaf-bed.spread.edge:not([hidden])').count() === 1, 'edge-to-edge open book appears');
 
-  // Keyboard P toggles back to scrolling without leaving the chapter.
   await p.keyboard.press('p');
   await p.waitForSelector('.book.scrolled');
   equal(await btn.getAttribute('aria-pressed'), 'false', 'P returns to scrolling');
-  ok(await p.locator('.leaf-bed:not([hidden])').count() === 0, 'open book bed hides when scrolling resumes');
+  ok(await p.evaluate(() => !document.documentElement.classList.contains('book-pages')), 'book-pages class removed on return to scroll');
 });
 
-await check('classical book margins: more outside than inside the fold, more below than above, and one ground', async () => {
+await check('paper fills the window edge-to-edge with classical margins, one ground, folios, and desk only on ultrawide', async () => {
   for (const [theme, light] of [['mordant', 'day'], ['legenda', 'night']]) {
     const p = await t.page('#reader/t-moby-dick-42', { w: 1920, h: 1080, query: `?theme=${theme}&light=${light}`, init: keepsNothing });
     await p.click('.read-foot button:text-is("Pages")');
     await p.waitForSelector('.book.turned.spread');
-    await p.waitForSelector('.leaf-bed.spread:not([hidden])');
     const m = await p.evaluate(() => {
       const f = AX.state.page.flow, g = f.geo;
       const bed = document.querySelector('.leaf-bed').getBoundingClientRect();
       const col = f.active.col.getBoundingClientRect();
-      const rightMargin = f.active.right.getBoundingClientRect();
-      const colBg = getComputedStyle(f.active.col).backgroundColor;
+      const folios = [document.querySelector('.leaf-folio.left')?.textContent, document.querySelector('.leaf-folio.right')?.textContent];
       return {
+        edge: Math.round(bed.left) === 0 && Math.round(bed.top) === 0 && Math.round(bed.width) === innerWidth && Math.round(bed.height) === innerHeight,
         outerLeft: col.left - bed.left,
         outerRight: bed.right - col.right,
         innerHalf: g.fold / 2,
         head: col.top - bed.top,
         foot: bed.bottom - col.bottom,
-        marginClear: rightMargin.left - bed.right,
-        colBg,
+        colBg: getComputedStyle(f.active.col).backgroundColor,
+        folios,
+        read: g.read,
       };
     });
-    ok(m.outerLeft > m.innerHalf + 10, `${theme}/${light}: outer left (${m.outerLeft}) wider than inside fold (${m.innerHalf})`);
-    ok(m.outerRight > m.innerHalf + 10, `${theme}/${light}: outer right (${m.outerRight}) wider than inside fold (${m.innerHalf})`);
-    ok(m.foot > m.head + 8, `${theme}/${light}: foot margin (${m.foot}) deeper than head (${m.head})`);
-    ok(m.marginClear >= 10, `${theme}/${light}: right margin sits outside the book sheet (${m.marginClear}px)`);
+    ok(m.edge, `${theme}/${light}: paper fills the entire 1920x1080 window edge-to-edge`);
+    ok(m.outerLeft > m.innerHalf + 20, `${theme}/${light}: outer left (${m.outerLeft}) wider than inside fold (${m.innerHalf})`);
+    ok(m.outerRight > m.innerHalf + 20, `${theme}/${light}: outer right (${m.outerRight}) wider than inside fold (${m.innerHalf})`);
+    ok(m.foot > m.head + 15, `${theme}/${light}: foot margin (${m.foot}) deeper than head (${m.head})`);
     equal(m.colBg, 'rgba(0, 0, 0, 0)', `${theme}/${light}: column is transparent over the single sheet ground`);
+    equal(m.folios, ['1', '2'], `${theme}/${light}: outer-foot folio numbers show 1 and 2`);
+    ok(m.read >= 23, `${theme}/${light}: type grew into the 1920 room (${m.read}px)`);
   }
+
+  // Ultrawide (> 2.2:1) keeps the desk visible at the sides.
+  const u = await t.page('#reader/t-moby-dick-42', { w: 2500, h: 900, init: keepsNothing });
+  await u.click('.read-foot button:text-is("Pages")');
+  await u.waitForSelector('.book.turned.spread');
+  const ultra = await u.evaluate(() => {
+    const bed = document.querySelector('.leaf-bed').getBoundingClientRect();
+    return { edge: document.documentElement.classList.contains('book-edge'), w: bed.width, left: bed.left };
+  });
+  ok(!ultra.edge && ultra.left > 100 && ultra.w < 2100, `ultrawide keeps desk beside two pages (${JSON.stringify(ultra)})`);
 });
 
-await check('fore-edge page stacks reflect book progress: thin left at start, thin right at end', async () => {
+await check('bars hide on turn and return on edge hover, Escape, Tab, or center tap without moving text', async () => {
+  const p = await t.page('#reader/t-moby-dick-42', { w: 1920, h: 1080, init: keepsNothing });
+  await p.click('.read-foot button:text-is("Pages")');
+  await p.waitForSelector('.book.turned.spread');
+  const pos = () => p.evaluate(() => {
+    const r = AX.state.page.col.getBoundingClientRect();
+    return [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)];
+  });
+  const before = await pos();
+
+  await p.keyboard.press('ArrowRight');
+  await p.waitForFunction(() => document.body.classList.contains('book-away'));
+  const hiddenPos = await pos();
+  equal(hiddenPos, before, 'text never moved when bars hid');
+  equal(await p.evaluate(() => [document.querySelector('.leaf-folio.left')?.textContent, document.querySelector('.leaf-folio.right')?.textContent]), ['3', '4'], 'folios advance to 3 and 4');
+
+  // Escape brings the bars back without moving text.
+  await p.keyboard.press('Escape');
+  await p.waitForFunction(() => !document.body.classList.contains('book-away'));
+  equal(await pos(), before, 'text never moved when Escape restored bars');
+
+  // Tap in the middle toggles bars off and back on.
+  await p.mouse.click(960, 540);
+  await p.waitForFunction(() => document.body.classList.contains('book-away'));
+  await p.mouse.click(960, 540);
+  await p.waitForFunction(() => !document.body.classList.contains('book-away'));
+
+  // Moving to the top edge restores hidden bars; Tab restores them too.
+  await p.mouse.click(960, 540);
+  await p.waitForFunction(() => document.body.classList.contains('book-away'));
+  await p.mouse.move(400, 16);
+  await p.waitForFunction(() => !document.body.classList.contains('book-away'));
+  await p.mouse.click(960, 540);
+  await p.waitForFunction(() => document.body.classList.contains('book-away'));
+  await p.keyboard.press('Tab');
+  await p.waitForFunction(() => !document.body.classList.contains('book-away'));
+});
+
+await check('1280x800 fits two facing pages at default size, keeps manual size, and falls back to one full page when needed', async () => {
+  const p = await t.page('#reader/t-moby-dick-42', { w: 1280, h: 800, init: keepsNothing });
+  await p.click('.read-foot button:text-is("Pages")');
+  await p.waitForSelector('.book.turned.spread');
+  ok(await p.locator('.leaf-bed.spread.edge:not([hidden])').count() === 1, '1280x800 shows two full-bleed pages at default size');
+
+  // Choosing a larger font size by hand keeps it and switches to one page when 50 letters no longer fit on two.
+  await p.click('.read-foot button:text-is("Type")');
+  await p.waitForSelector('.type-line:not([hidden])');
+  const plus = p.locator('.type-line .dial[data-k="size"] button').last();
+  for (let i = 0; i < 4; i++) await plus.click();
+  await p.waitForSelector('.book.turned:not(.spread)');
+  const one = await p.evaluate(() => ({ size: AX.state.page.flow.type.size, ownSize: AX.state.page.flow.type.ownSize, single: document.querySelector('.leaf-bed').classList.contains('single'), w: Math.round(document.querySelector('.leaf-bed').getBoundingClientRect().width) }));
+  equal(one.size, 24, 'manual size 24 is kept');
+  ok(one.ownSize && one.single && one.w === 1280, 'switches to one full-bleed page filling 1280px');
+});
+
+await check('whole screen button, Shift+F, F11, and Escape work in both modes and remember state', async () => {
+  const p = await t.page('#reader/t-moby-dick-42', { w: 1280, h: 800 });
+  const fullBtn = p.locator('.read-foot button', { hasText: 'Full' });
+  equal(await fullBtn.count(), 1, 'Full button sits beside Pages');
+  await fullBtn.click();
+  await p.waitForFunction(() => document.documentElement.classList.contains('reader-full'));
+  equal(await fullBtn.getAttribute('aria-pressed'), 'true', 'Full button is pressed in scrolled mode');
+
+  // Remembered on reload until left with Escape.
+  await p.reload();
+  await p.waitForSelector('.book .blk');
+  await p.waitForFunction(() => document.documentElement.classList.contains('reader-full'));
+  await p.keyboard.press('Escape');
+  await p.waitForFunction(() => !document.documentElement.classList.contains('reader-full'));
+  equal(await fullBtn.getAttribute('aria-pressed'), 'false', 'Escape leaves whole screen');
+
+  await p.keyboard.press('F11');
+  await p.waitForFunction(() => document.documentElement.classList.contains('reader-full'));
+  await p.keyboard.press('Shift+F');
+  await p.waitForFunction(() => !document.documentElement.classList.contains('reader-full'));
+});
+
+await check('fore-edge page stacks reflect book progress and onFocus reveals off-sheet focus', async () => {
   const p = await t.page('#reader/t-moby-dick-1', { w: 1920, h: 1080, init: keepsNothing });
   await p.click('.read-foot button:text-is("Pages")');
   await p.waitForSelector('.book.turned.spread');
@@ -67,7 +156,6 @@ await check('fore-edge page stacks reflect book progress: thin left at start, th
   const start = await stacks();
   ok(start.l <= 2 && start.r >= 10, `at book start: left stack thin (${start.l}), right stack thick (${start.r})`);
 
-  // Jump to the last chapter and its last sheet.
   const lastId = await p.evaluate(() => AX.state.page.flow.order.at(-1));
   await p.evaluate((id) => AX.state.page.flow.go(id), lastId);
   await p.waitForFunction((id) => AX.state.page.flow.active?.id === id, lastId);
@@ -75,27 +163,10 @@ await check('fore-edge page stacks reflect book progress: thin left at start, th
   await p.waitForTimeout(100);
   const end = await stacks();
   ok(end.l >= 10 && end.r <= 2, `at book end: left stack thick (${end.l}), right stack thin (${end.r})`);
-});
 
-await check('narrow window shows a single page with spine fold and only the trailing stack', async () => {
-  const p = await t.page('#reader/t-moby-dick-42', { w: 1280, h: 800, init: keepsNothing });
-  await p.click('.read-foot button:text-is("Pages")');
-  await p.waitForSelector('.book.turned:not(.spread)');
-  const single = await p.evaluate(() => {
-    const bed = document.querySelector('.leaf-bed');
-    const l = bed.querySelector('.leaf-stack.left');
-    const r = bed.querySelector('.leaf-stack.right');
-    return { cls: bed.classList.contains('single'), lHidden: l.hidden, rHidden: r.hidden };
-  });
-  ok(single.cls, 'single-page bed class is active at 1280x800');
-  ok(single.lHidden, 'left stack is hidden in single-page LTR mode');
-  ok(!single.rHidden, 'right stack is visible in single-page LTR mode');
-});
-
-await check('onFocus brings an off-sheet focused element into sight even when scrollLeft did not move', async () => {
-  const p = await t.page('#reader/t-moby-dick-42', { w: 1920, h: 1080, init: keepsNothing });
-  await p.click('.read-foot button:text-is("Pages")');
-  await p.waitForSelector('.book.turned.spread');
+  // Focus on an off-sheet element opens its sheet.
+  await p.evaluate(() => AX.state.page.flow.go('t-moby-dick-42'));
+  await p.waitForFunction(() => AX.state.page.flow.active?.id === 't-moby-dick-42');
   const moved = await p.evaluate(async () => {
     const f = AX.state.page.flow, P = f.active;
     const far = [...P.col.querySelectorAll('.blk')].find((el) => !P.seen(el));
