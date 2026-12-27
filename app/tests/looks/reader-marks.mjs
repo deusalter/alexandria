@@ -9,6 +9,6 @@ export default async ({ page, shot }) => {
   await page.waitForSelector('mark.hl');
   await page.waitForFunction(() => window.ALEXANDRIA.annotationsOn('t-moby-dick-1').some(a => a.quote === 'Call me Ishmael.'));
   await page.locator('.read-foot button:text-is("Contents")').click();
-  await page.waitForSelector('.pp-row.chapter');
-  await page.locator('#pp-list').evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await page.getByRole('tab', { name: 'Marks', exact: true }).click();
+  await page.waitForSelector('.pp-mark');
 };

@@ -29,11 +29,11 @@ await check('four actions sit together, clear of the heading and the initial', a
   equal(await p.evaluate(() => navigator.clipboard.readText()), words, 'copy after opening More');
 });
 
-await check('Contents lists a marked passage below the chapters and opens its words', async () => {
+await check('Marks appears beside Contents, remembers the tab and opens the chosen words', async () => {
   const p = await t.page(book);
   const contents = footer(p, 'Contents'), mark = p.locator('.pp-mark');
   await contents.click();
-  equal(await p.locator('.pp-marks, .pp-mark').count(), 0, 'no empty heading');
+  equal(await p.getByRole('tab', { name: 'Marks' }).count(), 0, 'no empty Marks tab');
   await p.keyboard.press('Escape');
   const block = await first(p);
   await select(p, block, words);
@@ -43,9 +43,13 @@ await check('Contents lists a marked passage below the chapters and opens its wo
   await p.evaluate(() => { location.hash = '#reader/t-moby-dick-2'; });
   await p.waitForFunction(() => AX.state.page.flow.active.id === 't-moby-dick-2');
   await contents.click();
+  equal(await p.getByRole('tab').allTextContents(), ['Contents', 'Marks'], 'no copy in Notes');
+  await p.getByRole('tab', { name: 'Contents' }).focus(); await p.keyboard.press('ArrowRight');
+  await p.keyboard.press('Escape'); await contents.click();
+  equal(await p.getByRole('tab', { selected: true }).textContent(), 'Marks', 'last used');
   equal(await mark.count(), 1, 'one passage');
-  const label = await mark.textContent();
-  ok(label.includes(words) && label.includes('Loomings'), label);
+  equal(await mark.textContent(), words, 'the chosen words');
+  ok((await p.textContent('.pp-head')).includes('Loomings'), 'the chapter above them');
   await mark.click();
   await p.waitForSelector('.page-panel', { state: 'hidden' });
   equal((await at(p)).block, block, 'at the original paragraph');
