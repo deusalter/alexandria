@@ -1933,7 +1933,7 @@ export function planSyntheticArchive(options = {}) {
         summary: `Working draft on ${facet.label.toLowerCase()} and ${pick(rng, facet.concepts)}.`,
         motifs: domain.motifs.slice(0, 2),
       });
-      chFiles.push({ file, content: rawMarkdown });
+      chFiles.push({ file, content: rawMarkdown, lastEdited });
     }
 
     const characters = kind === 'novel'
@@ -2210,10 +2210,20 @@ export async function generateSyntheticArchive(options) {
   await runPool(plan.manuscriptPlans, concurrency, async (msPlan) => {
     const msDir = safeResolve(archiveDir, 'manuscripts', msPlan.msId);
     await ensureDir(msDir);
-    for (const cf of msPlan.chFiles) {
-      await atomicWriteFile(safeResolve(msDir, cf.file), cf.content, 'utf8');
+    let latestMs = Date.parse(msPlan.meta.started || '2024-01-01') || Date.UTC(2024, 0, 1);
+    for (let idx = 0; idx < msPlan.chFiles.length; idx++) {
+      const cf = msPlan.chFiles[idx];
+      const chPath = safeResolve(msDir, cf.file);
+      await atomicWriteFile(chPath, cf.content, 'utf8');
+      const tMs = (Date.parse(cf.lastEdited || '') || latestMs) + idx * 1000;
+      if (tMs > latestMs) latestMs = tMs;
+      const tSec = tMs / 1000;
+      await fs.utimes(chPath, tSec, tSec);
     }
-    await atomicWriteJson(safeResolve(msDir, 'manuscript.json'), msPlan.meta);
+    const metaPath = safeResolve(msDir, 'manuscript.json');
+    await atomicWriteJson(metaPath, msPlan.meta);
+    const metaSec = latestMs / 1000;
+    await fs.utimes(metaPath, metaSec, metaSec);
   });
 
   await runPool(plan.memoryPlans, concurrency, async (memPlan) => {
