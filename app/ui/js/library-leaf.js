@@ -190,7 +190,7 @@ export function bind(it, w, b) {
   const thread = shape('svg', { class: 'lib-tool', viewBox: '0 0 32 220', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
   const line = (d, width, other) => thread.append(shape('path', { d, fill: 'none', stroke: 'currentColor', 'stroke-width': width, ...other }));
   if (faded) thread.classList.add('faded');
-  line(b.label && (gold || vellum) ? raised : rules(6) + rules(210), 1);
+  line(b.label && (gold || vellum) ? raised : rules(3) + rules(214), 1);
   if (b.label && (gold || vellum)) line(dies[die % dies.length], 1, { transform: 'translate(0 169)' });
   if (b.label && type === 'calf') line(dies[die >> 3 & 3], .9, { transform: 'translate(0 17)' });
   it.prepend(thread);

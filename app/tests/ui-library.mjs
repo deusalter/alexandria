@@ -13,6 +13,7 @@ await onTheShelf(async () => {
       ok(await pick() === 'book-w3' && (await p.locator('.lib-trace').first().innerText()).includes('42%'), 'your open book is not in hand');
       ok(await p.locator('.lib-ribbon').count() && await p.locator('.lib-flat').count(), 'no ribbon or waiting stack');
       ok(await p.locator('[data-bound]').count() > 0 && await p.locator('[data-bound]').count() < 500, 'the bindings must be made by visible row');
+      ok(await p.locator('.lib-flat').evaluateAll(labels => labels.every(l => l.scrollWidth <= l.clientWidth + 1 && l.offsetHeight <= l.parentElement.clientHeight + 1)), 'a title runs off the pile');
       await p.keyboard.press('f'); const field = p.getByRole('textbox', { name: 'Find a book' });
       ok(await field.evaluate(el => document.activeElement === el), 'F did not focus the field');
       await field.fill('melville'); await p.waitForFunction(() => document.querySelector('.lib-by').innerText.includes('Melville'));
@@ -20,6 +21,7 @@ await onTheShelf(async () => {
       await field.fill('Kelp 494'); await field.press('Escape'); await p.waitForSelector('#book-w494[aria-selected=true]');
       await p.keyboard.press('Enter'); await p.waitForSelector('.lib-down[open]');
       ok(await p.locator('#down-title').innerText() === 'Kelp 494', 'the wrong volume came forward');
+      ok(await p.locator('.lib-page').evaluate(el => el.querySelector('.lib-side').getBoundingClientRect().bottom <= el.querySelector('.primary').getBoundingClientRect().top), 'Read covers the notes');
       await p.keyboard.press('ArrowLeft'); const next = await pick();
       ok(next !== 'book-w494' && await p.locator('#down-title').innerText() === await title(p), 'neighbour not taken down');
       await p.keyboard.press('Escape'); await p.waitForSelector('.lib-gap', { state: 'detached' });

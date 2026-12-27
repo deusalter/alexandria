@@ -75,7 +75,7 @@ function byShelf(books) {
   const reading = [], finished = [], waiting = [], rest = [], yours = [];
   for (const w of books) {
     if (isManuscript(w)) yours.push(w);
-    else if (w.progress > 0 && w.progress < 1 || w.status === 'reading') reading.push(w);
+    else if (w.progress > 0 && w.progress < 1 || w.status === 'reading') (reading.length < 4 ? reading : rest).push(w);
     else if (w.progress === 1 || w.status === 'read') (finished.length < 5 ? finished : rest).push(w);
     else (waiting.length < 6 ? waiting : rest).push(w);
   }
@@ -145,7 +145,7 @@ export function fitTitle(strip) {
   const title = strip.querySelector('.lib-title'), book = title.parentElement, lines = () => title.offsetHeight / parseFloat(getComputedStyle(title).lineHeight), inCase = strip.closest('.page').dataset.shelf === 'case' && !strip.classList.contains('lib-journal');
   for (const size of ['', 'long', 'longer', 'longest']) {
     title.className = 'lib-title ' + size;
-    if (inCase ? book.scrollWidth <= book.clientWidth && title.offsetHeight <= strip.clientHeight : Math.round(lines()) <= (size ? 2 : 1)) break;
+    if (inCase ? book.scrollWidth <= book.clientWidth && title.offsetHeight <= strip.clientHeight : Math.round(lines()) <= (size ? 2 : 1) && book.scrollHeight <= book.clientHeight + 1) break;
   }
 }
 

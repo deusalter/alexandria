@@ -148,7 +148,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     }
     else it.append(h('span', { class: 'st-spine', style: { fontSize: b.px + 'px', whiteSpace: b.lines === 1 ? 'nowrap' : '' } }, h('span', {}, spineTitle(titleOf(w)))));
     dress(it, w, b, look);
-    now.bind?.(it, w, b);
+    if (!inside) now.bind?.(it, w, b);
     return it;
   }
   const names = (r, under) => {
