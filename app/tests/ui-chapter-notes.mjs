@@ -36,6 +36,8 @@ try {
   await page.click('.thr-check-notes');
   const pair = page.locator('.thr-pair-open');
   await pair.waitFor({ timeout: 14000 });
+  assert.equal(await page.innerText('.thr[data-work] .thr-name'), 'Does this chapter contradict my notes?');
+  assert.equal(await page.locator('.thr[data-work] .thr-said').isVisible(), false);
   assert.deepEqual(await pair.locator('q, i').allTextContents(), [sentence, 'The crossing', words]);
   assert.deepEqual(await page.locator('.thr-pair .thr-acts button').allTextContents(), ['Change the chapter', 'Change the note', 'It is meant']);
   await page.click('.thr-read-notes summary');
@@ -47,6 +49,10 @@ try {
   await page.keyboard.press('Enter');
   await page.waitForSelector('.note-beside .sheet');
   assert.ok((await page.innerText('.note-beside')).includes(words));
+  await page.getByRole('button', { name: 'It is meant', exact: true }).click();
+  await page.getByText('Nothing found', { exact: true }).waitFor();
+  assert.equal(await pair.count(), 0);
+  assert.equal(await page.innerText('.thr-read-notes summary'), 'Read 3 notes');
   assert.deepEqual(errors, []);
 } finally {
   await browser.close(); await srv.close(); resetConversationRunner();

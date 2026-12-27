@@ -14,9 +14,12 @@ const format = 'One JSON object per line. Copy each quotation character for char
 function rank(chapter, notes) {
   const names = ' ' + fold(chapter) + ' ', words = useful(chapter), links = new Set();
   for (const n of notes) {
-    const title = fold(stem(n.path)), first = title.split(' ')[0];
-    n.named = title && names.includes(' ' + title + ' ') ? 2
-      : first.length >= 3 && !['the', 'and', 'for'].includes(first) && names.includes(' ' + first + ' ') ? 1 : 0;
+    n.named = 0;
+    for (const label of [stem(n.path), n.title, ...n.also]) {
+      const title = fold(label), first = title.split(' ')[0];
+      if (title && names.includes(' ' + title + ' ')) { n.named = 2; break; }
+      if (first.length >= 3 && !['the', 'and', 'for'].includes(first) && names.includes(' ' + first + ' ')) n.named = 1;
+    }
     if (n.named) for (const m of n.text.matchAll(/\[\[([^\]#|]+)|\]\(([^)#]+)/g)) {
       let target = m[1] || m[2];
       try { target = decodeURIComponent(target); } catch { continue; }
@@ -43,7 +46,7 @@ export async function checkChapter({ r, ms, reach, was, pairs, fence, call }) {
   const c = reach.chapters.find(x => x.n === r.about.n && x.open);
   const text = forAgents(was.get(c.ref) || '');
   const notes = rank(text, reach.notes.filter(n => n.open && was.has('note:' + n.path))
-    .map(n => ({ path: n.path, ref: 'note:' + n.path, kind: 'note', title: n.title, text: forAgents(was.get('note:' + n.path)) }))
+    .map(n => ({ path: n.path, ref: 'note:' + n.path, kind: 'note', title: n.title, also: n.also, text: forAgents(was.get('note:' + n.path)) }))
     .filter(n => n.text.trim()));
   if (!notes.length || !text.trim()) throw new Error('There is no open chapter and note to compare.');
   const seen = new Set(), found = [];
