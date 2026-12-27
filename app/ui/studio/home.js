@@ -1,0 +1,1777 @@
+// Studio Home: the work as a whole before you step into a page.
+// Above: the panorama of chapter gatherings (real words, thickness from prose + planning,
+// folded act spines for long books) with live aligned character & thread strands beneath.
+// Below: two balanced halves — the chosen chapter's plan/scenes/dialogue/open questions on the left,
+// and only the notes belonging to this chapter on the right.
+import { enc } from '../js/address.js';
+import { esc, h, md, shape } from '../js/dom.js';
+import { wordsIn } from './count.js';
+import { drawStrands, selectStrands } from './home-strands.js';
+import { nn, UNTITLED } from './text.js';
+
+const STATUSES = [
+  ['thought', 'Thought'],
+  ['planned', 'Planned'],
+  ['drafted', 'Drafted'],
+  ['revised', 'Revised'],
+];
+const STATUS_LABEL = Object.fromEntries(STATUSES);
+const AUTO_FOLD_THRESHOLD = 16;
+
+const num = (n) => Number(n || 0).toLocaleString('en');
+const plural = (n, one, many) => `${num(n)} ${n === 1 ? one : many}`;
+
+/** Hairline SVG drag grip (no Unicode symbols). */
+function gripIcon() {
+  const s = shape('svg', { class: 'sh-grip', viewBox: '0 0 10 14', width: '10', height: '14', 'aria-hidden': 'true' });
+  s.append(
+    shape('path', {
+      d: 'M2 3h6M2 7h6M2 11h6',
+      stroke: 'currentColor',
+      'stroke-width': '1.2',
+      'stroke-linecap': 'square',
+      fill: 'none',
+    })
+  );
+  return s;
+}
+
+/** Hairline SVG chevron for folding/opening acts. */
+function foldIcon(folded) {
+  const s = shape('svg', { class: 'sh-fold-ic', viewBox: '0 0 12 12', width: '12', height: '12', 'aria-hidden': 'true' });
+  s.append(
+    shape('path', {
+      d: folded ? 'M4 2.5L8 6L4 9.5' : 'M2.5 4L6 8L9.5 4',
+      stroke: 'currentColor',
+      'stroke-width': '1.3',
+      fill: 'none',
+    })
+  );
+  return s;
+}
+
+/** Strip light Markdown syntax for sheet excerpts without inventing words. */
+function cleanExcerpt(text, maxChars = 220) {
+  const s = String(text || '')
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, '')
+    .replace(/\[\^[^\]]*\]/g, '')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, '$2')
+    .replace(/\[\[([^\]]+)\]\]/g, '$1')
+    .replace(/^#{1,6}[ \t]+/gm, '')
+    .replace(/^>[ \t]?/gm, '')
+    .replace(/[*_`~]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (s.length <= maxChars) return s;
+  const cut = s.slice(0, maxChars).replace(/\s+\S*$/, '').trim();
+  return cut || s.slice(0, maxChars).trim();
+}
+
+function chapterStatus(ch, plan) {
+  if (plan?.status && STATUS_LABEL[plan.status]) return plan.status;
+  if ((ch.words || 0) > 0) return 'drafted';
+  if (plan && (plan.plan?.trim() || plan.scenes?.length || plan.lines?.length)) return 'planned';
+  return 'thought';
+}
+
+/** Thickness layers (1..6) reflecting prose + plan + scenes + dialogue + questions + notes. */
+function thicknessOf(ch, plan, noteCount) {
+  const total =
+    (ch.words || 0) +
+    (plan?.words || 0) * 2.5 +
+    (plan?.scenes?.length || 0) * 65 +
+    (plan?.lines?.length || 0) * 45 +
+    (plan?.questions?.length || 0) * 40 +
+    noteCount * 110;
+  if (total <= 20) return 1;
+  if (total < 140) return 2;
+  if (total < 420) return 3;
+  if (total < 1100) return 4;
+  if (total < 2600) return 5;
+  return 6;
+}
+
+/** Opening words displayed inside a gathering sheet (real words, never grey bars). */
+function sheetPreview(ch, proseText, plan) {
+  const prose = cleanExcerpt(proseText, 240);
+  if (prose) return { text: prose, kind: 'prose' };
+  const planText = cleanExcerpt(plan?.plan, 220);
+  if (planText) return { text: planText, kind: 'plan' };
+  if (plan?.scenes?.length) return { text: cleanExcerpt(plan.scenes.slice(0, 3).join(' · '), 200), kind: 'plan' };
+  if (plan?.questions?.length) return { text: cleanExcerpt(plan.questions[0], 200), kind: 'thought' };
+  if (plan?.lines?.length) return { text: cleanExcerpt(plan.lines[0], 200), kind: 'plan' };
+  if (ch.summary?.trim()) return { text: cleanExcerpt(ch.summary, 200), kind: 'plan' };
+  return { text: '', kind: 'empty' };
+}
+
+function chapterLabel(ch, index, essay) {
+  const t = String(ch.title || '').trim();
+  if (t) return t;
+  return essay ? `Section ${index + 1}` : `Chapter ${index + 1}`;
+}
+
+function buildOrderPayload(parts, chapters) {
+  const partMap = new Map((parts || []).map((p) => [Number(p.n), p]));
+  const out = [];
+  const emittedParts = new Set();
+
+  // Chapters with no part first, then grouped in the order parts appear
+  if (!parts || !parts.length) {
+    for (const c of chapters) {
+      const entry = { n: Number(c.n), title: c.title || '' };
+      if (c.summary) entry.summary = c.summary;
+      if (c.target != null) entry.target = c.target;
+      out.push(entry);
+    }
+    return out;
+  }
+
+  let curPart = null;
+  // Emit chapters that precede any part
+  for (const c of chapters) {
+    const p = c.part != null ? Number(c.part) : null;
+    if (p !== curPart && p !== null && !emittedParts.has(p)) {
+      const partObj = partMap.get(p);
+      out.push({ part: p, title: partObj?.title || `Part ${p}` });
+      emittedParts.add(p);
+      curPart = p;
+    }
+    const entry = { n: Number(c.n), title: c.title || '' };
+    if (c.summary) entry.summary = c.summary;
+    if (c.target != null) entry.target = c.target;
+    out.push(entry);
+  }
+  // Keep any empty parts at the end so they are never lost
+  for (const p of parts) {
+    const pn = Number(p.n);
+    if (!emittedParts.has(pn)) {
+      out.push({ part: pn, title: p.title || `Part ${pn}` });
+    }
+  }
+  return out;
+}
+
+function groupByActs(parts, chapters) {
+  if (!parts || !parts.length) {
+    return [{ part: null, title: '', chapters }];
+  }
+  const byPart = new Map();
+  const groups = [];
+  const leading = chapters.filter((c) => c.part == null);
+  if (leading.length) groups.push({ part: null, title: '', chapters: leading });
+
+  for (const p of parts) {
+    const g = { part: Number(p.n), title: p.title || `Part ${p.n}`, chapters: [] };
+    byPart.set(Number(p.n), g);
+    groups.push(g);
+  }
+  for (const c of chapters) {
+    if (c.part == null) continue;
+    const g = byPart.get(Number(c.part));
+    if (g) g.chapters.push(c);
+    else {
+      const created = { part: Number(c.part), title: `Part ${c.part}`, chapters: [c] };
+      byPart.set(Number(c.part), created);
+      groups.push(created);
+    }
+  }
+  return groups;
+}
+
+/** Render light Markdown note body with clickable [[wikilinks]] and zero raw file paths. */
+function renderNoteMarkdown(raw, onWikiLink) {
+  const cleaned = String(raw || '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/^---[ \t]*\n[\s\S]*?\n---[ \t]*(?:\n|$)/, '')
+    .trim();
+  if (!cleaned) return h('p', { class: 'sh-note-empty-body' }, '');
+  const blocks = cleaned.split(/\n{2,}/).slice(0, 12);
+  const frag = document.createDocumentFragment();
+  for (const block of blocks) {
+    const trimmed = block.trim();
+    if (!trimmed) continue;
+    if (/^#{1,4}[ \t]+/.test(trimmed)) {
+      frag.append(h('h4', { class: 'sh-note-h' }, trimmed.replace(/^#{1,4}[ \t]+/, '')));
+      continue;
+    }
+    const p = h('p', { class: 'sh-note-p' });
+    const re = /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g;
+    let last = 0;
+    let m;
+    while ((m = re.exec(trimmed))) {
+      if (m.index > last) {
+        const span = h('span', { html: md(trimmed.slice(last, m.index)) });
+        p.append(...span.childNodes);
+      }
+      const target = m[1].trim();
+      const label = (m[2] || target.split('/').pop()).trim();
+      p.append(
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'sh-wikilink',
+            onclick: () => onWikiLink(target),
+          },
+          label
+        )
+      );
+      last = m.index + m[0].length;
+    }
+    if (last < trimmed.length) {
+      const span = h('span', { html: md(trimmed.slice(last)) });
+      p.append(...span.childNodes);
+    }
+    frag.append(p);
+  }
+  return frag;
+}
+
+const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function mentionsName(haystack, name) {
+  const clean = String(name || '').trim();
+  if (clean.length < 3 || !haystack) return false;
+  try {
+    return new RegExp(`(?<!\\p{L})${escRe(clean)}(?!\\p{L})`, 'iu').test(haystack);
+  } catch {
+    return haystack.toLowerCase().includes(clean.toLowerCase());
+  }
+}
+
+export function mountHome(host, route, ctx) {
+  const allMs = ctx.A.manuscripts || [];
+  const wantedId = String(route.arg || '').split('/')[0] || String(ctx.store.get('last.studio', '') || '').split('/')[0];
+  const msMeta = allMs.find((m) => m.id === wantedId) || allMs[0];
+  if (!msMeta) {
+    return {
+      home: true,
+      id: null,
+      ready: Promise.resolve(),
+      again() {},
+      follow() {},
+      focus() {},
+      destroy() {},
+    };
+  }
+
+  const msId = msMeta.id;
+  const essay = /^essays?$/.test(msMeta.kind || '');
+  let dead = false;
+
+  // Live state
+  let draft = null; // { manuscript, texts, nextN, orderRev }
+  let plansByN = new Map(); // number -> plan summary
+  let people = null;
+  let peopleNotes = {};
+  let belongs = { folders: [], showFirst: false, guessed: true };
+  let allArchiveNotes = [];
+  let askedList = [];
+  let selectedN = null;
+  let stoppedN = null;
+  let activeStrand = null;
+  let showAllNotes = false;
+  let expandedNotePath = null;
+  const noteBodyCache = new Map();
+  let foldedParts = new Set();
+  let foldInitialized = false;
+  let undoStack = [];
+  let statusMsg = '';
+  let statusTimer = 0;
+  let dragChapterN = null;
+  let dragScene = null; // { fromN, index }
+  let savePlanTimer = 0;
+  let pendingPlanSave = null;
+  let visibleColumns = [];
+  let currentStrands = [];
+  let redrawStrandsRaf = 0;
+
+  // Root DOM (.page.studio ensures theme rules and shell walks recognize Studio)
+  const root = h('div', { class: 'page studio studio-home even', 'data-ms': msId });
+  const headerEl = h('header', { class: 'sh-head' });
+  const undoBar = h('div', { class: 'sh-undo', role: 'status', 'aria-live': 'polite', hidden: true });
+  const panoramaEl = h('section', { class: 'sh-panorama', 'aria-label': 'Chapters' });
+  const trackEl = h('div', { class: 'sh-track' });
+  const stripEl = h('div', { class: 'sh-strip', role: 'listbox', 'aria-label': 'Chapters' });
+  const strandsBand = h('div', { class: 'sh-strands', hidden: true });
+  const strandNamesEl = h('div', { class: 'sh-strand-names', 'aria-label': 'Threads' });
+  const strandSvg = shape('svg', { class: 'sh-strands-svg', 'aria-hidden': 'true' });
+  strandsBand.append(strandNamesEl, strandSvg);
+  trackEl.append(stripEl, strandsBand);
+  panoramaEl.append(trackEl);
+
+  const deskEl = h('section', { class: 'sh-desk', 'aria-label': 'Selected chapter and notes' });
+  const leftPane = h('div', { class: 'sh-pane sh-pane-plan' });
+  const rightPane = h('div', { class: 'sh-pane sh-pane-notes' });
+  deskEl.append(leftPane, rightPane);
+
+  root.append(headerEl, undoBar, panoramaEl, deskEl);
+  host.append(root);
+
+  const chapters = () => draft?.manuscript?.chapters || [];
+  const parts = () => draft?.manuscript?.parts || [];
+  const chapterByN = (n) => chapters().find((c) => Number(c.n) === Number(n)) || null;
+  const proseOf = (n) => draft?.texts?.[nn(n)]?.text || '';
+  const planOf = (n) => plansByN.get(Number(n)) || { n: Number(n), status: '', plan: '', scenes: [], lines: [], questions: [], words: 0, file: null, rev: null };
+
+  function setStatus(text, undoAction = null) {
+    clearTimeout(statusTimer);
+    statusMsg = text || '';
+    if (!statusMsg && !undoAction) {
+      undoBar.hidden = true;
+      undoBar.replaceChildren();
+      return;
+    }
+    undoBar.hidden = false;
+    undoBar.replaceChildren(
+      h('span', { class: 'sh-undo-msg' }, statusMsg),
+      undoAction
+        ? h(
+            'button',
+            {
+              type: 'button',
+              class: 'sh-undo-btn',
+              onclick: () => runUndo(),
+            },
+            'Step back'
+          )
+        : null
+    );
+    ctx.announce?.(statusMsg);
+    if (!undoAction) {
+      statusTimer = setTimeout(() => {
+        if (!dead && !undoStack.length) {
+          undoBar.hidden = true;
+          undoBar.replaceChildren();
+        }
+      }, 4000);
+    }
+  }
+
+  function pushUndo(entry) {
+    undoStack.push(entry);
+    if (undoStack.length > 30) undoStack.shift();
+    setStatus(entry.label, entry);
+  }
+
+  async function runUndo() {
+    const top = undoStack.pop();
+    if (!top) return;
+    try {
+      await top.undo();
+      if (undoStack.length) {
+        setStatus('Stepped back.', undoStack.at(-1));
+      } else {
+        setStatus('Stepped back.');
+      }
+    } catch (err) {
+      setStatus(err?.message || 'Could not step back.');
+    }
+  }
+
+  function resolveStoppedChapter() {
+    const chs = chapters();
+    if (!chs.length) return null;
+    const savedPlace = ctx.store.get('place.' + msId, null);
+    if (savedPlace?.n && chs.some((c) => Number(c.n) === Number(savedPlace.n))) {
+      return Number(savedPlace.n);
+    }
+    const lastStudio = String(ctx.store.get('last.studio', '') || '');
+    if (lastStudio.startsWith(msId + '/')) {
+      const n = Number(lastStudio.split('/')[1]);
+      if (chs.some((c) => Number(c.n) === n)) return n;
+    }
+    const lastDrafted = [...chs].reverse().find((c) => (c.words || 0) > 0);
+    return Number((lastDrafted || chs[0]).n);
+  }
+
+  function bookNotes() {
+    const folders = belongs?.folders || [];
+    if (!folders.length) return [];
+    const lowerFolders = folders.map((f) => f.toLowerCase() + '/');
+    return allArchiveNotes.filter((n) => {
+      const lp = String(n.path || '').toLowerCase();
+      return lowerFolders.some((lf) => lp.startsWith(lf));
+    });
+  }
+
+  function notesForChapter(ch) {
+    if (!ch) return [];
+    const pool = bookNotes();
+    if (!pool.length) return [];
+
+    const n = Number(ch.n);
+    const key = nn(n);
+    const plan = planOf(n);
+    const haystack = [
+      ch.title || '',
+      ch.summary || '',
+      proseOf(n),
+      plan.plan || '',
+      ...(plan.scenes || []),
+      ...(plan.lines || []),
+      ...(plan.questions || []),
+    ].join('\n');
+
+    // Collect linked note paths from people appearing in this chapter
+    const matchedPaths = new Set();
+    for (const line of people?.lines || []) {
+      const hitsHere = line.at?.[key]?.length > 0 || line.at?.[String(n)]?.length > 0;
+      const inPlan = !hitsHere && [line.name, ...(line.also || [])].some((nm) => mentionsName(haystack, nm));
+      if (!hitsHere && !inPlan) continue;
+      const linked = peopleNotes?.[line.name];
+      if (linked?.path) matchedPaths.add(linked.path.toLowerCase());
+    }
+
+    const scored = [];
+    for (const note of pool) {
+      let score = 0;
+      const lp = String(note.path || '').toLowerCase();
+      if (matchedPaths.has(lp)) score += 10;
+      const title = String(note.title || '').trim();
+      if (title && mentionsName(haystack, title)) score += 6;
+      if (Array.isArray(note.aliases)) {
+        for (const al of note.aliases) {
+          if (mentionsName(haystack, al)) {
+            score += 4;
+            break;
+          }
+        }
+      }
+      // Also match notes whose opening mentions this chapter's title
+      if (!score && ch.title && ch.title.trim().length >= 4 && mentionsName(note.opening || '', ch.title.trim())) {
+        score += 2;
+      }
+      if (score > 0) scored.push({ note, score });
+    }
+    scored.sort((a, b) => b.score - a.score || (b.note.words || 0) - (a.note.words || 0));
+    return scored.map((s) => s.note);
+  }
+
+  function allArchiveFolders() {
+    const map = new Map();
+    for (const n of allArchiveNotes) {
+      const folder = String(n.folder || '').trim();
+      if (!folder) continue;
+      const top = folder.split('/')[0];
+      map.set(top, (map.get(top) || 0) + 1);
+      if (folder !== top) map.set(folder, (map.get(folder) || 0) + 1);
+    }
+    return [...map.entries()]
+      .map(([name, count]) => ({ path: name, label: name.split('/').pop(), count }))
+      .sort((a, b) => b.count - a.count || a.path.localeCompare(b.path));
+  }
+
+  function chapterAgentRemark(n) {
+    const chRemarks = (ctx.remarks?.(msId) || []).filter((r) => Number(r.n) === Number(n));
+    if (chRemarks.length) {
+      const r = chRemarks[0];
+      return { agent: r.agent, el: r.el.cloneNode(true), raw: null };
+    }
+    // Check completed asked work mentioning this chapter
+    for (const item of askedList || []) {
+      if (item.state !== 'done' || !item.say) continue;
+      const touches =
+        Number(item.about?.n) === Number(n) ||
+        (item.changes || []).some((c) => Number(c.n) === Number(n)) ||
+        (item.found || []).some((f) => Number(f.first?.n) === Number(n));
+      if (touches) {
+        return {
+          agent: item.agent || 'claude',
+          kind: 'note',
+          title: item.ask || '',
+          text: item.say,
+        };
+      }
+    }
+    return null;
+  }
+
+  function scheduleStrandsRedraw() {
+    cancelAnimationFrame(redrawStrandsRaf);
+    redrawStrandsRaf = requestAnimationFrame(() => {
+      if (dead) return;
+      drawStrands({
+        bandEl: strandsBand,
+        namesEl: strandNamesEl,
+        svgEl: strandSvg,
+        trackEl,
+        columns: visibleColumns,
+        strands: currentStrands,
+        selectedN,
+        activeStrand,
+        onSelectStrand: (name) => {
+          activeStrand = name;
+          renderPanorama();
+        },
+      });
+    });
+  }
+
+  function renderHeader() {
+    const m = draft?.manuscript || msMeta;
+    const chs = chapters();
+    const totalWords = Number(m.words || 0);
+    const stoppedCh = chapterByN(stoppedN) || chs[0];
+    const stoppedIdx = chs.findIndex((c) => Number(c.n) === Number(stoppedCh?.n));
+    const stoppedTitle = stoppedCh ? chapterLabel(stoppedCh, Math.max(0, stoppedIdx), essay) : '';
+    const writeHref = stoppedCh ? `#studio/${msId}/${nn(stoppedCh.n)}` : `#studio/${msId}`;
+
+    const others = (ctx.A.manuscripts || []).filter((x) => x.id !== msId);
+    const titleInput = h('input', {
+      type: 'text',
+      class: 'sh-title',
+      value: m.title === UNTITLED ? '' : m.title || '',
+      placeholder: UNTITLED,
+      'aria-label': 'Work title',
+      onchange: async () => {
+        const next = titleInput.value.trim();
+        if (!next || next === m.title) {
+          titleInput.value = m.title === UNTITLED ? '' : m.title || '';
+          return;
+        }
+        try {
+          const res = await ctx.api('PATCH', `/api/manuscripts/${encodeURIComponent(msId)}`, { title: next });
+          if (draft?.manuscript) draft.manuscript.title = res.manuscript?.title || next;
+          ctx.kept?.(draft.manuscript);
+          setStatus('Title saved.');
+        } catch (err) {
+          titleInput.value = m.title || '';
+          setStatus(err.message || 'The title could not be saved.');
+        }
+      },
+      onkeydown: (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          titleInput.blur();
+        }
+      },
+    });
+
+    // Quiet switcher for other works only (never repeats current work's title)
+    let worksEl = null;
+    if (others.length) {
+      const list = h(
+        'div',
+        { class: 'sh-works-menu', hidden: true, role: 'menu' },
+        ...others.map((o) =>
+          h(
+            'a',
+            {
+              class: 'sh-works-item',
+              role: 'menuitem',
+              href: `#studio/${o.id}/home`,
+            },
+            o.title || UNTITLED
+          )
+        ),
+        h('a', { class: 'sh-works-item sh-works-new', role: 'menuitem', href: '#studio/new' }, 'New work')
+      );
+      const toggleBtn = h(
+        'button',
+        {
+          type: 'button',
+          class: 'sh-works-btn',
+          'aria-expanded': 'false',
+          'aria-haspopup': 'menu',
+          onclick: () => {
+            const open = !list.hidden;
+            list.hidden = open;
+            toggleBtn.setAttribute('aria-expanded', String(!open));
+          },
+        },
+        'Works'
+      );
+      worksEl = h('div', { class: 'sh-works' }, toggleBtn, list);
+    } else {
+      worksEl = h('a', { class: 'sh-works-btn', href: '#studio/new' }, 'New');
+    }
+
+    const statsBits = [plural(chs.length, essay ? 'section' : 'chapter', essay ? 'sections' : 'chapters')];
+    if (totalWords > 0) {
+      statsBits.push(
+        m.targetWords
+          ? `${num(totalWords)} of ${num(m.targetWords)} words`
+          : plural(totalWords, 'word', 'words')
+      );
+    }
+    const chForTools = nn(selectedN || stoppedCh?.n || 1);
+    const tools = h(
+      'nav',
+      { class: 'sh-tools', 'aria-label': 'Work tools' },
+      h('a', { href: `#studio/${msId}/${chForTools}?panel=people` }, 'People'),
+      h('a', { href: `#studio/${msId}/${chForTools}?panel=days` }, 'Days'),
+      h('a', { href: `#studio/${msId}/${chForTools}?panel=versions` }, 'Versions'),
+      h('a', { href: `#questions/${msId}` }, 'Questions'),
+      h('a', { href: '#sources' }, 'Sources'),
+      h('a', { href: `#export/${msId}` }, 'Export')
+    );
+
+    const writeGroup = h(
+      'div',
+      { class: 'sh-write-group' },
+      stoppedTitle ? h('span', { class: 'sh-stopped' }, stoppedTitle) : null,
+      h('a', { class: 'sh-write-btn', href: writeHref }, 'Write')
+    );
+
+    headerEl.replaceChildren(
+      h('div', { class: 'sh-head-left' }, titleInput, worksEl, h('span', { class: 'sh-stats' }, statsBits.join(' · '))),
+      h('div', { class: 'sh-head-right' }, tools, writeGroup)
+    );
+  }
+
+  function renderPanorama() {
+    const chs = chapters();
+    const groups = groupByActs(parts(), chs);
+    const chIndexByN = new Map(chs.map((c, i) => [Number(c.n), i]));
+
+    // Decide strands first so strip knows whether left strand gutter is active
+    currentStrands = selectStrands({
+      people,
+      plansByN,
+      selectedN,
+      chapterNs: chs.map((c) => Number(c.n)),
+    });
+    panoramaEl.classList.toggle('has-strands', currentStrands.length > 0);
+
+    const highlightedNs = new Set();
+    if (activeStrand) {
+      const s = currentStrands.find((x) => x.name === activeStrand);
+      if (s) {
+        for (const n of s.proseByN.keys()) highlightedNs.add(n);
+        for (const n of s.planByN) highlightedNs.add(n);
+      }
+    }
+
+    visibleColumns = [];
+    const actEls = [];
+
+    for (const group of groups) {
+      const hasAct = group.part !== null;
+      const isFolded = hasAct && foldedParts.has(group.part);
+
+      if (isFolded) {
+        const firstIdx = group.chapters.length ? chIndexByN.get(Number(group.chapters[0].n)) + 1 : 0;
+        const lastIdx = group.chapters.length ? chIndexByN.get(Number(group.chapters.at(-1).n)) + 1 : 0;
+        const range = firstIdx && lastIdx ? (firstIdx === lastIdx ? String(firstIdx) : `${firstIdx}–${lastIdx}`) : '';
+        const spineWords = group.chapters.reduce((sum, c) => sum + (c.words || 0) + (planOf(c.n).words || 0), 0);
+        const spineThick = Math.min(6, Math.max(2, Math.round(Math.log2(spineWords + 100) / 2)));
+
+        const spine = h(
+          'button',
+          {
+            type: 'button',
+            class: `sh-col sh-act-spine thick-${spineThick}`,
+            'data-kind': 'act',
+            'data-part': String(group.part),
+            'aria-expanded': 'false',
+            'aria-label': `${group.title}, ${plural(group.chapters.length, 'chapter', 'chapters')}, open`,
+            onclick: () => {
+              foldedParts.delete(group.part);
+              renderPanorama();
+            },
+            ondragover: (e) => {
+              if (dragChapterN == null) return;
+              e.preventDefault();
+              spine.classList.add('is-drop');
+            },
+            ondragleave: () => spine.classList.remove('is-drop'),
+            ondrop: (e) => {
+              e.preventDefault();
+              spine.classList.remove('is-drop');
+              if (dragChapterN != null) {
+                const moving = dragChapterN;
+                dragChapterN = null;
+                moveChapterToPart(moving, group.part);
+              }
+            },
+          },
+          h('span', { class: 'sh-spine-top' }, foldIcon(true), range ? h('span', { class: 'sh-spine-range' }, range) : null),
+          h('span', { class: 'sh-spine-title' }, group.title),
+          h('span', { class: 'sh-spine-count' }, plural(group.chapters.length, 'chapter', 'chapters'))
+        );
+
+        visibleColumns.push({
+          kind: 'act',
+          part: group.part,
+          chapterNs: group.chapters.map((c) => Number(c.n)),
+          el: spine,
+        });
+        actEls.push(spine);
+        continue;
+      }
+
+      const sheetEls = group.chapters.map((ch) => {
+        const n = Number(ch.n);
+        const idx = chIndexByN.get(n) ?? 0;
+        const plan = planOf(n);
+        const st = chapterStatus(ch, plan);
+        const title = chapterLabel(ch, idx, essay);
+        const noteCount = notesForChapter(ch).length;
+        const thick = thicknessOf(ch, plan, noteCount);
+        const preview = sheetPreview(ch, proseOf(n), plan);
+        const isSelected = n === selectedN;
+        const isStopped = n === stoppedN;
+        const isDimmed = activeStrand && !highlightedNs.has(n);
+
+        const footText =
+          (ch.words || 0) > 0
+            ? plural(ch.words, 'word', 'words')
+            : plan.scenes?.length
+              ? plural(plan.scenes.length, 'scene', 'scenes')
+              : plan.words > 0
+                ? plural(plan.words, 'plan word', 'plan words')
+                : '';
+
+        const sheetBox = h(
+          'div',
+          { class: `sh-sheet thick-${thick} st-${st}` },
+          h(
+            'div',
+            { class: 'sh-sheet-top' },
+            h('span', { class: 'sh-sheet-no' }, String(idx + 1)),
+            h('span', { class: 'sh-sheet-st' }, STATUS_LABEL[st] || 'Thought')
+          ),
+          h(
+            'div',
+            { class: `sh-sheet-body is-${preview.kind}` },
+            preview.text || (st === 'thought' ? 'A quiet chapter waiting for a thought.' : '')
+          ),
+          footText || isStopped
+            ? h(
+                'div',
+                { class: 'sh-sheet-foot' },
+                footText ? h('span', null, footText) : null,
+                isStopped ? h('span', { class: 'sh-stopped-dot', title: 'Where you stopped' }, 'Here') : null
+              )
+            : null
+        );
+
+        const capEl = h('div', { class: 'sh-sheet-cap' }, title);
+
+        const col = h(
+          'div',
+          {
+            class:
+              'sh-col sh-chapter' +
+              (isSelected ? ' is-selected' : '') +
+              (isDimmed ? ' is-dim' : ''),
+            role: 'option',
+            tabindex: isSelected ? '0' : '-1',
+            draggable: 'true',
+            'data-kind': 'chapter',
+            'data-n': String(n),
+            'aria-selected': String(isSelected),
+            'aria-label': `${idx + 1}. ${title}, ${STATUS_LABEL[st]}${footText ? ', ' + footText : ''}`,
+            onclick: () => selectChapter(n),
+            ondblclick: () => ctx.go(`#studio/${msId}/${nn(n)}`),
+            onkeydown: (e) => onChapterKey(e, n),
+            ondragstart: (e) => {
+              dragChapterN = n;
+              dragScene = null;
+              col.classList.add('is-dragging');
+              e.dataTransfer?.setData('text/plain', `chapter:${n}`);
+              if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+            },
+            ondragend: () => {
+              dragChapterN = null;
+              col.classList.remove('is-dragging');
+              for (const x of stripEl.querySelectorAll('.is-drop, .is-drop-scene')) {
+                x.classList.remove('is-drop', 'is-drop-scene');
+              }
+            },
+            ondragover: (e) => {
+              if (dragChapterN != null && dragChapterN !== n) {
+                e.preventDefault();
+                col.classList.add('is-drop');
+              } else if (dragScene != null && dragScene.fromN !== n) {
+                e.preventDefault();
+                col.classList.add('is-drop-scene');
+              }
+            },
+            ondragleave: () => col.classList.remove('is-drop', 'is-drop-scene'),
+            ondrop: (e) => {
+              e.preventDefault();
+              col.classList.remove('is-drop', 'is-drop-scene');
+              if (dragChapterN != null && dragChapterN !== n) {
+                const moving = dragChapterN;
+                dragChapterN = null;
+                reorderChapterBefore(moving, n);
+              } else if (dragScene != null && dragScene.fromN !== n) {
+                const sc = dragScene;
+                dragScene = null;
+                moveSceneAcross(sc.fromN, sc.index, n);
+              }
+            },
+          },
+          sheetBox,
+          capEl
+        );
+
+        visibleColumns.push({
+          kind: 'chapter',
+          n,
+          chapterNs: [n],
+          el: col,
+        });
+        return col;
+      });
+
+      const actWrap = h(
+        'div',
+        { class: 'sh-act' + (hasAct ? ' has-head' : '') },
+        hasAct
+          ? h(
+              'div',
+              { class: 'sh-act-head' },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  class: 'sh-act-toggle',
+                  'aria-expanded': 'true',
+                  onclick: () => {
+                    foldedParts.add(group.part);
+                    renderPanorama();
+                  },
+                },
+                foldIcon(false),
+                h('span', { class: 'sh-act-name' }, group.title),
+                h('span', { class: 'sh-act-count' }, plural(group.chapters.length, 'chapter', 'chapters'))
+              )
+            )
+          : null,
+        h('div', { class: 'sh-act-row' }, ...sheetEls)
+      );
+
+      actEls.push(actWrap);
+    }
+
+    // Quiet + Chapter button at the end of the strip
+    const addChapterBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'sh-add-chapter',
+        onclick: () => addNewChapter(),
+      },
+      essay ? '+ Section' : '+ Chapter'
+    );
+
+    stripEl.replaceChildren(...actEls, addChapterBtn);
+    scheduleStrandsRedraw();
+  }
+
+  function selectChapter(n, { focusSheet = false } = {}) {
+    if (selectedN === n) {
+      if (focusSheet) stripEl.querySelector(`.sh-chapter[data-n="${n}"]`)?.focus({ preventScroll: true });
+      return;
+    }
+    flushPendingPlanSave();
+    selectedN = Number(n);
+    // If selected chapter is inside a folded act, open that act automatically
+    const ch = chapterByN(selectedN);
+    if (ch?.part != null && foldedParts.has(Number(ch.part))) {
+      foldedParts.delete(Number(ch.part));
+    }
+    renderHeader();
+    renderPanorama();
+    renderDesk();
+    if (focusSheet) {
+      stripEl.querySelector(`.sh-chapter[data-n="${selectedN}"]`)?.focus({ preventScroll: true });
+    }
+  }
+
+  function onChapterKey(e, n) {
+    const chs = chapters();
+    const idx = chs.findIndex((c) => Number(c.n) === Number(n));
+    if (idx < 0) return;
+
+    if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      e.preventDefault();
+      e.stopPropagation();
+      const targetIdx = idx + (e.key === 'ArrowLeft' ? -1 : 1);
+      if (targetIdx >= 0 && targetIdx < chs.length) {
+        shiftChapterByIndex(idx, targetIdx);
+      }
+      return;
+    }
+    if (!e.altKey && !e.ctrlKey && !e.metaKey) {
+      if (e.key === 'ArrowRight' && idx + 1 < chs.length) {
+        e.preventDefault();
+        selectChapter(Number(chs[idx + 1].n), { focusSheet: true });
+      } else if (e.key === 'ArrowLeft' && idx - 1 >= 0) {
+        e.preventDefault();
+        selectChapter(Number(chs[idx - 1].n), { focusSheet: true });
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        ctx.go(`#studio/${msId}/${nn(n)}`);
+      }
+    }
+  }
+
+  async function saveOrder(nextOrder, prevOrder, label, focusN = selectedN) {
+    const baseRevs = Object.fromEntries(
+      Object.entries(draft.texts || {}).map(([k, v]) => [k, v.rev])
+    );
+    try {
+      const res = await ctx.api('PUT', `/api/manuscripts/${encodeURIComponent(msId)}/draft`, {
+        base: baseRevs,
+        orderRev: draft.orderRev,
+        order: nextOrder,
+        texts: {},
+      });
+      draft.manuscript = res.manuscript;
+      draft.orderRev = res.orderRev;
+      for (const [k, rev] of Object.entries(res.revs || {})) {
+        if (draft.texts[k]) draft.texts[k].rev = rev;
+      }
+      ctx.kept?.(draft.manuscript);
+      if (prevOrder) {
+        pushUndo({
+          label,
+          undo: () => saveOrder(prevOrder, null, '', focusN),
+        });
+      }
+      renderHeader();
+      renderPanorama();
+      renderDesk();
+      if (focusN != null) {
+        stripEl.querySelector(`.sh-chapter[data-n="${focusN}"]`)?.focus({ preventScroll: true });
+      }
+    } catch (err) {
+      if (err.status === 409) {
+        await reloadDraft();
+        setStatus('The chapter order changed elsewhere. Refreshed.');
+      } else {
+        setStatus(err.message || 'Could not save chapter order.');
+      }
+    }
+  }
+
+  function shiftChapterByIndex(fromIdx, toIdx) {
+    const chs = [...chapters()];
+    const prevOrder = buildOrderPayload(parts(), chs);
+    const [moved] = chs.splice(fromIdx, 1);
+    const neighbor = chs[Math.min(toIdx, chs.length - 1)];
+    if (neighbor && neighbor.part !== undefined) moved.part = neighbor.part;
+    chs.splice(toIdx, 0, moved);
+    const nextOrder = buildOrderPayload(parts(), chs);
+    saveOrder(nextOrder, prevOrder, 'Moved chapter.', Number(moved.n));
+  }
+
+  function reorderChapterBefore(movingN, targetN) {
+    const chs = [...chapters()];
+    const fromIdx = chs.findIndex((c) => Number(c.n) === Number(movingN));
+    const toIdx = chs.findIndex((c) => Number(c.n) === Number(targetN));
+    if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return;
+    const prevOrder = buildOrderPayload(parts(), chs);
+    const [moved] = chs.splice(fromIdx, 1);
+    const destIdx = chs.findIndex((c) => Number(c.n) === Number(targetN));
+    moved.part = chs[destIdx]?.part ?? moved.part;
+    chs.splice(destIdx, 0, moved);
+    const nextOrder = buildOrderPayload(parts(), chs);
+    saveOrder(nextOrder, prevOrder, 'Moved chapter.', Number(movingN));
+  }
+
+  function moveChapterToPart(movingN, targetPart) {
+    const chs = [...chapters()];
+    const fromIdx = chs.findIndex((c) => Number(c.n) === Number(movingN));
+    if (fromIdx < 0) return;
+    const prevOrder = buildOrderPayload(parts(), chs);
+    const [moved] = chs.splice(fromIdx, 1);
+    moved.part = Number(targetPart);
+    // Insert at the end of the target part
+    let insertAt = chs.length;
+    for (let i = chs.length - 1; i >= 0; i--) {
+      if (Number(chs[i].part) === Number(targetPart)) {
+        insertAt = i + 1;
+        break;
+      }
+    }
+    chs.splice(insertAt, 0, moved);
+    const nextOrder = buildOrderPayload(parts(), chs);
+    saveOrder(nextOrder, prevOrder, 'Moved chapter to another act.', Number(movingN));
+  }
+
+  async function addNewChapter() {
+    const chs = [...chapters()];
+    const newN = Number(draft.nextN || Math.max(0, ...chs.map((c) => Number(c.n))) + 1);
+    const selCh = chapterByN(selectedN);
+    const part = selCh?.part ?? (parts().length ? Number(parts().at(-1).n) : null);
+    const nextChs = [...chs, { n: newN, title: '', part, words: 0, summary: '' }];
+    const nextOrder = buildOrderPayload(parts(), nextChs);
+    const baseRevs = Object.fromEntries(
+      Object.entries(draft.texts || {}).map(([k, v]) => [k, v.rev])
+    );
+    try {
+      const res = await ctx.api('PUT', `/api/manuscripts/${encodeURIComponent(msId)}/draft`, {
+        base: baseRevs,
+        orderRev: draft.orderRev,
+        order: nextOrder,
+        texts: { [nn(newN)]: '' },
+      });
+      draft.manuscript = res.manuscript;
+      draft.orderRev = res.orderRev;
+      draft.nextN = newN + 1;
+      draft.texts[nn(newN)] = { text: '', rev: res.revs?.[nn(newN)] || '' };
+      ctx.kept?.(draft.manuscript);
+      selectedN = newN;
+      renderHeader();
+      renderPanorama();
+      renderDesk();
+      leftPane.querySelector('.sh-ch-title')?.focus();
+    } catch (err) {
+      setStatus(err.message || 'Could not add chapter.');
+    }
+  }
+
+  async function saveChapterPlan(n, patch, { undoLabel = null, prevSnapshot = null } = {}) {
+    const cur = planOf(n);
+    const payload = {
+      ...patch,
+      ...(cur.rev ? { expectedRev: cur.rev } : {}),
+    };
+    try {
+      const res = await ctx.api('PUT', `/api/manuscripts/${encodeURIComponent(msId)}/plans/${n}`, payload);
+      if (res.plan?.file) {
+        plansByN.set(Number(n), res.plan);
+      } else {
+        plansByN.delete(Number(n));
+      }
+      if (undoLabel && prevSnapshot) {
+        pushUndo({
+          label: undoLabel,
+          undo: () => saveChapterPlan(n, prevSnapshot),
+        });
+      }
+      renderPanorama();
+      if (Number(n) === Number(selectedN) && !leftPane.contains(document.activeElement)) {
+        renderDesk();
+      }
+      return res.plan;
+    } catch (err) {
+      if (err.status === 409 && err.data?.plan) {
+        if (err.data.plan.file) plansByN.set(Number(n), err.data.plan);
+        else plansByN.delete(Number(n));
+        renderPanorama();
+        renderDesk();
+        setStatus('This plan changed elsewhere. Refreshed.');
+      } else {
+        setStatus(err.message || 'Could not save plan.');
+      }
+      return null;
+    }
+  }
+
+  function flushPendingPlanSave() {
+    clearTimeout(savePlanTimer);
+    if (pendingPlanSave) {
+      const fn = pendingPlanSave;
+      pendingPlanSave = null;
+      fn();
+    }
+  }
+
+  async function moveSceneAcross(fromN, index, toN, toIndex = undefined, { recordUndo = true } = {}) {
+    const fromCur = planOf(fromN);
+    const toCur = planOf(toN);
+    const body = {
+      fromN: Number(fromN),
+      index: Number(index),
+      toN: Number(toN),
+      ...(toIndex !== undefined ? { toIndex: Number(toIndex) } : {}),
+      ...(fromCur.rev ? { expectedFromRev: fromCur.rev } : {}),
+      ...(Number(fromN) !== Number(toN) && toCur.rev ? { expectedToRev: toCur.rev } : {}),
+    };
+    try {
+      const res = await ctx.api('POST', `/api/manuscripts/${encodeURIComponent(msId)}/plans/move-scene`, body);
+      for (const [k, p] of Object.entries(res.plans || {})) {
+        const numK = Number(k);
+        if (p.file) plansByN.set(numK, p);
+        else plansByN.delete(numK);
+      }
+      if (recordUndo && res.moved) {
+        const m = res.moved;
+        pushUndo({
+          label: m.fromN === m.toN ? 'Reordered scene.' : 'Moved scene to another chapter.',
+          undo: () => moveSceneAcross(m.toN, m.toIndex, m.fromN, m.fromIndex, { recordUndo: false }),
+        });
+      }
+      renderPanorama();
+      renderDesk();
+    } catch (err) {
+      if (err.status === 409) {
+        await reloadPlans();
+        setStatus('This plan changed elsewhere. Refreshed.');
+      } else {
+        setStatus(err.message || 'Could not move scene.');
+      }
+    }
+  }
+
+  function renderPlanPane() {
+    const ch = chapterByN(selectedN);
+    if (!ch) {
+      leftPane.replaceChildren();
+      return;
+    }
+    const n = Number(ch.n);
+    const chs = chapters();
+    const idx = chs.findIndex((c) => Number(c.n) === n);
+    const plan = planOf(n);
+    const st = chapterStatus(ch, plan);
+    const showLowerWrite = Number(n) !== Number(stoppedN);
+
+    const chTitleInput = h('input', {
+      type: 'text',
+      class: 'sh-ch-title',
+      value: ch.title || '',
+      placeholder: essay ? `Section ${idx + 1}` : `Chapter ${idx + 1}`,
+      'aria-label': 'Chapter title',
+      onchange: () => {
+        const nextTitle = chTitleInput.value.trim();
+        if (nextTitle === (ch.title || '')) return;
+        const prevOrder = buildOrderPayload(parts(), chs);
+        const nextChs = chs.map((c) => (Number(c.n) === n ? { ...c, title: nextTitle } : c));
+        const nextOrder = buildOrderPayload(parts(), nextChs);
+        saveOrder(nextOrder, prevOrder, 'Renamed chapter.', null);
+      },
+      onkeydown: (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          chTitleInput.blur();
+        }
+      },
+    });
+
+    const statusBar = h(
+      'div',
+      { class: 'sh-status-row', role: 'radiogroup', 'aria-label': 'Chapter stage' },
+      ...STATUSES.map(([id, label]) =>
+        h(
+          'button',
+          {
+            type: 'button',
+            role: 'radio',
+            class: 'sh-status-btn' + (st === id ? ' is-on' : ''),
+            'aria-checked': String(st === id),
+            onclick: async () => {
+              const prev = { status: plan.status || '' };
+              await saveChapterPlan(n, { status: id }, { undoLabel: `Marked ${label.toLowerCase()}.`, prevSnapshot: prev });
+              renderDesk();
+            },
+          },
+          label
+        )
+      )
+    );
+
+    const headRow = h(
+      'div',
+      { class: 'sh-ch-head' },
+      h('div', { class: 'sh-ch-head-main' }, h('span', { class: 'sh-ch-no' }, String(idx + 1)), chTitleInput),
+      showLowerWrite ? h('a', { class: 'sh-write-btn sh-write-btn-sub', href: `#studio/${msId}/${nn(n)}` }, 'Write') : null
+    );
+
+    // Plan textarea (thought / synopsis)
+    const planArea = h('textarea', {
+      class: 'sh-plan-text',
+      rows: '3',
+      placeholder: 'What happens in this chapter',
+      'aria-label': 'Chapter plan',
+    });
+    planArea.value = plan.plan || '';
+    const autoGrow = () => {
+      planArea.style.height = 'auto';
+      planArea.style.height = Math.max(76, planArea.scrollHeight) + 'px';
+    };
+    const commitPlanText = () => {
+      const next = planArea.value.trim();
+      if (next === (planOf(n).plan || '')) return;
+      saveChapterPlan(n, { plan: next });
+    };
+    planArea.addEventListener('input', () => {
+      autoGrow();
+      clearTimeout(savePlanTimer);
+      pendingPlanSave = commitPlanText;
+      savePlanTimer = setTimeout(() => {
+        pendingPlanSave = null;
+        commitPlanText();
+      }, 650);
+    });
+    planArea.addEventListener('blur', () => flushPendingPlanSave());
+    requestAnimationFrame(autoGrow);
+
+    // Scenes list (draggable + keyboard movable within & across chapters)
+    const scenes = plan.scenes || [];
+    const sceneRows = scenes.map((scText, si) => {
+      const input = h('input', {
+        type: 'text',
+        class: 'sh-scene-input',
+        value: scText,
+        'aria-label': `Scene ${si + 1}`,
+        onchange: async () => {
+          const v = input.value.trim();
+          const curScenes = [...(planOf(n).scenes || [])];
+          if (!v) {
+            const prev = { scenes: [...curScenes] };
+            curScenes.splice(si, 1);
+            await saveChapterPlan(n, { scenes: curScenes }, { undoLabel: 'Removed scene.', prevSnapshot: prev });
+            renderDesk();
+            return;
+          }
+          if (v === curScenes[si]) return;
+          curScenes[si] = v;
+          await saveChapterPlan(n, { scenes: curScenes });
+        },
+        onkeydown: (e) => {
+          if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+            e.preventDefault();
+            const to = si + (e.key === 'ArrowUp' ? -1 : 1);
+            if (to >= 0 && to < scenes.length) moveSceneAcross(n, si, n, to);
+          } else if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+            e.preventDefault();
+            const targetCh = chs[idx + (e.key === 'ArrowLeft' ? -1 : 1)];
+            if (targetCh) moveSceneAcross(n, si, Number(targetCh.n));
+          } else if (e.key === 'Enter') {
+            e.preventDefault();
+            input.blur();
+          }
+        },
+      });
+
+      const row = h(
+        'li',
+        {
+          class: 'sh-scene-row',
+          draggable: 'true',
+          'data-scene-index': String(si),
+          ondragstart: (e) => {
+            dragScene = { fromN: n, index: si };
+            dragChapterN = null;
+            row.classList.add('is-dragging');
+            e.dataTransfer?.setData('text/plain', `scene:${n}:${si}`);
+            if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+          },
+          ondragend: () => {
+            dragScene = null;
+            row.classList.remove('is-dragging');
+            for (const x of leftPane.querySelectorAll('.is-drop')) x.classList.remove('is-drop');
+            for (const x of stripEl.querySelectorAll('.is-drop-scene')) x.classList.remove('is-drop-scene');
+          },
+          ondragover: (e) => {
+            if (!dragScene || dragScene.fromN !== n || dragScene.index === si) return;
+            e.preventDefault();
+            row.classList.add('is-drop');
+          },
+          ondragleave: () => row.classList.remove('is-drop'),
+          ondrop: (e) => {
+            e.preventDefault();
+            row.classList.remove('is-drop');
+            if (dragScene && dragScene.fromN === n && dragScene.index !== si) {
+              const fromIdx = dragScene.index;
+              dragScene = null;
+              moveSceneAcross(n, fromIdx, n, si);
+            }
+          },
+        },
+        h('span', { class: 'sh-scene-handle', title: 'Drag to reorder or drop on another chapter' }, gripIcon()),
+        input,
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'sh-row-del',
+            'aria-label': `Remove scene ${si + 1}`,
+            onclick: async () => {
+              const curScenes = [...(planOf(n).scenes || [])];
+              const prev = { scenes: [...curScenes] };
+              curScenes.splice(si, 1);
+              await saveChapterPlan(n, { scenes: curScenes }, { undoLabel: 'Removed scene.', prevSnapshot: prev });
+              renderDesk();
+            },
+          },
+          'Remove'
+        )
+      );
+      return row;
+    });
+
+    const addSceneInput = h('input', {
+      type: 'text',
+      class: 'sh-add-inline',
+      placeholder: 'Add a scene',
+      'aria-label': 'Add a scene',
+      onkeydown: async (e) => {
+        if (e.key !== 'Enter') return;
+        const v = addSceneInput.value.trim();
+        if (!v) return;
+        e.preventDefault();
+        addSceneInput.value = '';
+        const curScenes = [...(planOf(n).scenes || []), v];
+        await saveChapterPlan(n, { scenes: curScenes });
+        renderDesk();
+        leftPane.querySelector('.sh-add-inline')?.focus();
+      },
+    });
+
+    const scenesBlock = h(
+      'div',
+      { class: 'sh-block' },
+      h('h2', { class: 'sh-subhead' }, 'Scenes'),
+      sceneRows.length ? h('ol', { class: 'sh-scenes' }, ...sceneRows) : null,
+      addSceneInput
+    );
+
+    // Dialogue lines + Open questions (compact, clean)
+    const makeSimpleList = (heading, fieldKey, placeholder, itemClass) => {
+      const items = plan[fieldKey] || [];
+      const rows = items.map((txt, ii) =>
+        h(
+          'li',
+          { class: 'sh-simple-row ' + itemClass },
+          h('span', { class: 'sh-simple-text' }, txt),
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'sh-row-del',
+              'aria-label': `Remove ${heading.toLowerCase()} item`,
+              onclick: async () => {
+                const cur = [...(planOf(n)[fieldKey] || [])];
+                const prev = { [fieldKey]: [...cur] };
+                cur.splice(ii, 1);
+                await saveChapterPlan(n, { [fieldKey]: cur }, { undoLabel: 'Removed line.', prevSnapshot: prev });
+                renderDesk();
+              },
+            },
+            'Remove'
+          )
+        )
+      );
+      const addInput = h('input', {
+        type: 'text',
+        class: 'sh-add-inline',
+        placeholder,
+        'aria-label': placeholder,
+        onkeydown: async (e) => {
+          if (e.key !== 'Enter') return;
+          const v = addInput.value.trim();
+          if (!v) return;
+          e.preventDefault();
+          addInput.value = '';
+          const cur = [...(planOf(n)[fieldKey] || []), v];
+          await saveChapterPlan(n, { [fieldKey]: cur });
+          renderDesk();
+        },
+      });
+      return h(
+        'div',
+        { class: 'sh-block sh-block-compact' },
+        h('h2', { class: 'sh-subhead' }, heading),
+        rows.length ? h('ul', { class: 'sh-simple-list' }, ...rows) : null,
+        addInput
+      );
+    };
+
+    const linesBlock = makeSimpleList('Lines', 'lines', 'A line of dialogue or phrase', 'is-line');
+    const openBlock = makeSimpleList('Open', 'questions', 'An open question', 'is-open');
+
+    // Optional single agent remark in the theme's own agent hand (never typewriter log, never left-border box)
+    let agentEl = null;
+    const remark = chapterAgentRemark(n);
+    if (remark) {
+      if (remark.el) {
+        agentEl = h('div', { class: 'sh-agent-spot' }, remark.el);
+      } else if (ctx.agentGloss) {
+        agentEl = h(
+          'div',
+          { class: 'sh-agent-spot' },
+          ctx.agentGloss(remark.agent, { kind: remark.kind, title: remark.title, text: remark.text })
+        );
+      }
+    }
+
+    leftPane.replaceChildren(
+      headRow,
+      statusBar,
+      planArea,
+      scenesBlock,
+      h('div', { class: 'sh-two-lists' }, linesBlock, openBlock),
+      agentEl
+    );
+  }
+
+  async function openNoteInline(notePath) {
+    if (expandedNotePath === notePath) {
+      expandedNotePath = null;
+      renderNotesPane();
+      return;
+    }
+    expandedNotePath = notePath;
+    renderNotesPane();
+    if (!noteBodyCache.has(notePath)) {
+      try {
+        const res = await ctx.api('GET', '/api/notes/file?' + new URLSearchParams({ path: notePath }));
+        if (!dead && res?.note) {
+          noteBodyCache.set(notePath, res.note.content || '');
+          if (expandedNotePath === notePath) renderNotesPane();
+        }
+      } catch {
+        // leave opening excerpt visible
+      }
+    }
+  }
+
+  async function followWikiLink(target) {
+    try {
+      const r = await ctx.api('GET', '/api/notes/resolve?' + new URLSearchParams({ target }));
+      if (r?.resolvedPath) {
+        const inBook = bookNotes().some((n) => n.path.toLowerCase() === r.resolvedPath.toLowerCase());
+        if (inBook) {
+          expandedNotePath = null;
+          await openNoteInline(r.resolvedPath);
+        } else {
+          ctx.go('#human-memory/n/' + enc(r.resolvedPath));
+        }
+        return;
+      }
+    } catch {
+      // fall through
+    }
+    setStatus(`No note is called ${target}.`);
+  }
+
+  async function attachFolder(folderPath) {
+    const nextFolders = [...new Set([...(belongs.folders || []), folderPath])];
+    try {
+      belongs = await ctx.api('PUT', `/api/manuscripts/${encodeURIComponent(msId)}/belongs`, {
+        folders: nextFolders,
+        showFirst: Boolean(belongs.showFirst),
+      });
+      renderPanorama();
+      renderNotesPane();
+    } catch (err) {
+      setStatus(err.message || 'Could not attach folder.');
+    }
+  }
+
+  function makeNewNoteComposer(defaultFolder) {
+    const titleField = h('input', {
+      type: 'text',
+      class: 'sh-newnote-title',
+      placeholder: 'Title of a new note',
+      'aria-label': 'Title of a new note',
+    });
+    const bodyField = h('textarea', {
+      class: 'sh-newnote-body',
+      rows: '3',
+      placeholder: 'A person, a place, or something this chapter needs',
+      'aria-label': 'Note text',
+    });
+    const saveBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'sh-newnote-save',
+        onclick: async () => {
+          const title = titleField.value.trim();
+          const content = bodyField.value.trim();
+          if (!title && !content) {
+            titleField.focus();
+            return;
+          }
+          const folder = defaultFolder || (draft?.manuscript?.title || msMeta.title || 'Notes').trim();
+          saveBtn.disabled = true;
+          try {
+            const created = await ctx.api('POST', '/api/notes/file', {
+              folder,
+              title: title || 'Untitled',
+              content: content ? content + '\n' : '',
+            });
+            const note = created?.note;
+            // Ensure this folder belongs to the work
+            if (!belongs.folders.some((f) => f.toLowerCase() === folder.toLowerCase())) {
+              belongs = await ctx.api('PUT', `/api/manuscripts/${encodeURIComponent(msId)}/belongs`, {
+                folders: [...belongs.folders, folder],
+                showFirst: Boolean(belongs.showFirst),
+              });
+            }
+            const listed = await ctx.api('GET', '/api/notes/list?limit=5000').catch(() => null);
+            if (listed?.notes) allArchiveNotes = listed.notes.filter((x) => x.kind === 'markdown');
+            if (note?.path) {
+              noteBodyCache.set(note.path, note.content || content);
+              expandedNotePath = note.path;
+            }
+            renderPanorama();
+            renderNotesPane();
+            setStatus('Note created.');
+          } catch (err) {
+            saveBtn.disabled = false;
+            setStatus(err.message || 'Could not create note.');
+          }
+        },
+      },
+      'New note'
+    );
+    return h('div', { class: 'sh-newnote' }, titleField, bodyField, saveBtn);
+  }
+
+  function renderNotesPane() {
+    const ch = chapterByN(selectedN);
+    const pool = bookNotes();
+    const matched = notesForChapter(ch);
+    const primaryFolder = belongs.folders?.[0] || '';
+
+    // Single book-notes heading/toggle (never duplicated with a second count!)
+    const totalLabel = pool.length ? `The notes of this book · ${num(pool.length)}` : 'The notes of this book';
+    const headerToggle = pool.length
+      ? h(
+          'button',
+          {
+            type: 'button',
+            class: 'sh-notes-head-btn' + (showAllNotes ? ' is-on' : ''),
+            'aria-pressed': String(showAllNotes),
+            onclick: () => {
+              showAllNotes = !showAllNotes;
+              renderNotesPane();
+            },
+          },
+          totalLabel
+        )
+      : h('h2', { class: 'sh-notes-head-title' }, totalLabel);
+
+    const openFolderLink = primaryFolder
+      ? h('a', { class: 'sh-notes-open', href: '#human-memory/f/' + enc(primaryFolder) }, 'Open in Notes')
+      : null;
+
+    const head = h('div', { class: 'sh-notes-head' }, headerToggle, openFolderLink);
+
+    // Case 1: No folder of notes attached to this book yet -> offer folders and New note large in place (never "No notes attached yet.")
+    if (!pool.length) {
+      const folders = allArchiveFolders();
+      const folderPicks = folders.length
+        ? h(
+            'div',
+            { class: 'sh-folder-picks' },
+            h('p', { class: 'sh-pick-lead' }, 'Choose a folder of notes'),
+            h(
+              'div',
+              { class: 'sh-folder-list' },
+              ...folders.slice(0, 8).map((f) =>
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    class: 'sh-folder-pick',
+                    onclick: () => attachFolder(f.path),
+                  },
+                  h('span', { class: 'sh-folder-name' }, f.label),
+                  h('span', { class: 'sh-folder-count' }, plural(f.count, 'note', 'notes'))
+                )
+              )
+            )
+          )
+        : null;
+
+      rightPane.replaceChildren(head, folderPicks, makeNewNoteComposer(primaryFolder));
+      return;
+    }
+
+    const shown = showAllNotes ? pool.slice(0, 40) : matched;
+    const renderNoteCard = (note) => {
+      const isOpen = expandedNotePath === note.path;
+      const body = isOpen ? noteBodyCache.get(note.path) : null;
+      const excerpt = cleanExcerpt(note.opening || '', 170);
+      return h(
+        'article',
+        { class: 'sh-note-card' + (isOpen ? ' is-open' : '') },
+        h(
+          'div',
+          { class: 'sh-note-top' },
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'sh-note-title',
+              'aria-expanded': String(isOpen),
+              onclick: () => openNoteInline(note.path),
+            },
+            note.title || 'Untitled'
+          ),
+          h('a', { class: 'sh-note-link', href: '#human-memory/n/' + enc(note.path) }, 'Open')
+        ),
+        isOpen
+          ? h(
+              'div',
+              { class: 'sh-note-full' },
+              body != null ? renderNoteMarkdown(body, followWikiLink) : h('p', { class: 'sh-note-p' }, excerpt)
+            )
+          : excerpt
+            ? h('p', { class: 'sh-note-excerpt' }, excerpt)
+            : null
+      );
+    };
+
+    if (!shown.length) {
+      // Folder belongs to the book, but no note mentions this chapter yet -> offer inline New note + top book notes
+      rightPane.replaceChildren(
+        head,
+        makeNewNoteComposer(primaryFolder),
+        h('div', { class: 'sh-notes-list' }, ...pool.slice(0, 4).map(renderNoteCard))
+      );
+      return;
+    }
+
+    rightPane.replaceChildren(
+      head,
+      h('div', { class: 'sh-notes-list' }, ...shown.map(renderNoteCard)),
+      showAllNotes && pool.length > 40
+        ? h('a', { class: 'sh-notes-more', href: '#human-memory/f/' + enc(primaryFolder) }, `See all ${num(pool.length)} in Notes`)
+        : null
+    );
+  }
+
+  function renderDesk() {
+    renderPlanPane();
+    renderNotesPane();
+  }
+
+  async function reloadDraft() {
+    draft = await ctx.api('GET', `/api/manuscripts/${encodeURIComponent(msId)}/draft`);
+    if (stoppedN == null || !chapterByN(stoppedN)) stoppedN = resolveStoppedChapter();
+    if (selectedN == null || !chapterByN(selectedN)) {
+      const qCh = Number(route.query?.get?.('ch'));
+      selectedN = qCh && chapterByN(qCh) ? qCh : stoppedN;
+    }
+    if (!foldInitialized) {
+      foldInitialized = true;
+      const chs = chapters();
+      const ps = parts();
+      if (ps.length > 1 && chs.length > AUTO_FOLD_THRESHOLD) {
+        const activePart = chapterByN(selectedN)?.part;
+        foldedParts = new Set(ps.map((p) => Number(p.n)).filter((pn) => pn !== Number(activePart)));
+      }
+    }
+    renderHeader();
+    renderPanorama();
+    renderDesk();
+  }
+
+  async function reloadPlans() {
+    const res = await ctx.api('GET', `/api/manuscripts/${encodeURIComponent(msId)}/plans`).catch(() => ({ plans: {} }));
+    plansByN = new Map();
+    for (const [k, p] of Object.entries(res?.plans || {})) {
+      plansByN.set(Number(k), p);
+    }
+    renderPanorama();
+    renderDesk();
+  }
+
+  async function loadAll() {
+    const encId = encodeURIComponent(msId);
+    const [draftRes, plansRes, peopleRes, peopleNotesRes, belongsRes, notesRes, askedRes] = await Promise.all([
+      ctx.api('GET', `/api/manuscripts/${encId}/draft`),
+      ctx.api('GET', `/api/manuscripts/${encId}/plans`).catch(() => ({ plans: {} })),
+      ctx.api('GET', `/api/manuscripts/${encId}/people`).catch(() => null),
+      ctx.api('GET', `/api/manuscripts/${encId}/people/notes`).catch(() => ({ notes: {} })),
+      ctx.api('GET', `/api/manuscripts/${encId}/belongs`).catch(() => ({ folders: [], showFirst: false, guessed: true })),
+      ctx.api('GET', '/api/notes/list?limit=5000').catch(() => ({ notes: [] })),
+      ctx.api('GET', `/api/manuscripts/${encId}/asked`).catch(() => ({ asked: [] })),
+    ]);
+    if (dead) return;
+
+    draft = draftRes;
+    plansByN = new Map();
+    for (const [k, p] of Object.entries(plansRes?.plans || {})) plansByN.set(Number(k), p);
+    people = peopleRes;
+    peopleNotes = peopleNotesRes?.notes || {};
+    belongs = belongsRes || { folders: [], showFirst: false, guessed: true };
+    allArchiveNotes = (notesRes?.notes || []).filter((n) => n.kind === 'markdown');
+    askedList = askedRes?.asked || [];
+
+    stoppedN = resolveStoppedChapter();
+    const qCh = Number(route.query?.get?.('ch'));
+    selectedN = qCh && chapterByN(qCh) ? qCh : stoppedN;
+
+    const chs = chapters();
+    const ps = parts();
+    if (ps.length > 1 && chs.length > AUTO_FOLD_THRESHOLD) {
+      const activePart = chapterByN(selectedN)?.part;
+      foldedParts = new Set(ps.map((p) => Number(p.n)).filter((pn) => pn !== Number(activePart)));
+    }
+    foldInitialized = true;
+
+    renderHeader();
+    renderPanorama();
+    renderDesk();
+
+    // Ensure selected sheet is scrolled into view cleanly
+    requestAnimationFrame(() => {
+      if (dead) return;
+      const selEl = stripEl.querySelector(`.sh-chapter[data-n="${selectedN}"]`);
+      selEl?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+      scheduleStrandsRedraw();
+    });
+  }
+
+  // Keyboard Undo (Ctrl+Z / Cmd+Z) when focus is not inside a text input/textarea
+  const onKey = (e) => {
+    if (dead || ctx.over?.(e)) return;
+    const isMod = e.ctrlKey || e.metaKey;
+    if (isMod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z') {
+      const tag = document.activeElement?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || document.activeElement?.isContentEditable) return;
+      if (undoStack.length) {
+        e.preventDefault();
+        runUndo();
+      }
+    }
+  };
+  document.addEventListener('keydown', onKey);
+
+  const ro = new ResizeObserver(() => {
+    if (!dead) scheduleStrandsRedraw();
+  });
+  ro.observe(trackEl);
+  ro.observe(stripEl);
+
+  const ready = loadAll().catch((err) => {
+    if (dead) return;
+    root.replaceChildren(
+      h('p', { class: 'desk-gone' }, err?.status === 404 ? 'This work is not in the archive.' : 'The Studio could not be opened.')
+    );
+  });
+
+  return {
+    home: true,
+    id: msId,
+    ready,
+    again() {
+      if (dead) return;
+      scheduleStrandsRedraw();
+    },
+    follow() {
+      if (dead) return;
+      reloadPlans();
+    },
+    focus() {
+      const el = stripEl.querySelector(`.sh-chapter[data-n="${selectedN}"]`) || headerEl.querySelector('.sh-write-btn');
+      el?.focus({ preventScroll: true });
+    },
+    save() {
+      flushPendingPlanSave();
+      return null;
+    },
+    destroy() {
+      flushPendingPlanSave();
+      dead = true;
+      clearTimeout(statusTimer);
+      cancelAnimationFrame(redrawStrandsRaf);
+      document.removeEventListener('keydown', onKey);
+      ro.disconnect();
+      root.remove();
+    },
+  };
+}
