@@ -1429,11 +1429,13 @@ function updateCamera(dt, now) {
   // keep the mind on the sheet, and never let the camera rest on blank sea
   let pulled = false;
   if (!cam.fly && !cam.brought) {
-    const zz = zoom(), hw = Wc / 2 / zz, hh = Hc / 2 / zz, mx = 0.08 * (world.fx1 - world.fx0), my = 0.08 * (world.fy1 - world.fy0);
+    const fx0 = Math.min(world.fx0, world.mx0 ?? world.fx0), fx1 = Math.max(world.fx1, world.mx1 ?? world.fx1);
+    const fy0 = Math.min(world.fy0, world.my0 ?? world.fy0), fy1 = Math.max(world.fy1, world.my1 ?? world.fy1);
+    const zz = zoom(), hw = Wc / 2 / zz, hh = Hc / 2 / zz, mx = 0.08 * (fx1 - fx0), my = 0.08 * (fy1 - fy0);
     const ins = pressInset(), shiftX = ins > 0 ? (ins / 2) / zz : 0;
-    const cx0 = (world.fx0 + world.fx1) / 2 - shiftX, cy0 = (world.fy0 + world.fy1) / 2;
-    let lo = world.fx0 + hw * 0.5 - mx - shiftX * 2, hi = world.fx1 - hw * 0.5 + mx; if (lo > hi) lo = hi = cx0; cam.x = clamp(cam.x, lo, hi);
-    lo = world.fy0 + hh * 0.5 - my; hi = world.fy1 - hh * 0.5 + my; if (lo > hi) lo = hi = cy0; cam.y = clamp(cam.y, lo, hi);
+    const cx0 = (fx0 + fx1) / 2 - shiftX, cy0 = (fy0 + fy1) / 2;
+    let lo = fx0 + hw * 0.5 - mx - shiftX * 2, hi = fx1 - hw * 0.5 + mx; if (lo > hi) lo = hi = cx0; cam.x = clamp(cam.x, lo, hi);
+    lo = fy0 + hh * 0.5 - my; hi = fy1 - hh * 0.5 + my; if (lo > hi) lo = hi = cy0; cam.y = clamp(cam.y, lo, hi);
     if (N > 0 && state.loaded && !cam.drag && !ARR.st.sort && zz / z0 > 1.8 && Math.hypot(cam.vx, cam.vy) * zz < 140 && Math.abs(cam.tLogZ - cam.logZ) < 0.04) {
       if (countVisibleNodes(cam.x, cam.y, hw * 0.88, hh * 0.88, 1) < 1) {
         const ni = nearestNode(cam.x, cam.y);
@@ -2193,8 +2195,12 @@ function clearHillsForNotePlot() {
   const zEst = Math.max(0.05, Math.min((Wc - 40) / (spanX * 1.25), (Hc - 52) / (spanY * 1.25)));
   const paperPad = 24 / zEst; // covers under(pen)'s 15px paper border plus breathing room so no hill edge is ever clipped
   const countK = clamp((Math.log10(Math.max(10, mine.count)) - 1) / 2.7, 0, 1);
-  const targetW = clamp(Math.max(spanX * (0.20 + 0.16 * countK), rimMargin * (2.4 + 1.5 * countK)), rimMargin * 2.2, spanX * 0.44);
-  const targetH = clamp(Math.max(spanY * (0.26 + 0.22 * countK), targetW / 1.35), rimMargin * 2.1, spanY * 0.56);
+  const targetW = C === 1
+    ? rimMargin * 1.95
+    : clamp(Math.max(spanX * (0.20 + 0.16 * countK), rimMargin * (2.4 + 1.5 * countK)), rimMargin * 2.2, Math.max(rimMargin * 2.2, spanX * 0.44));
+  const targetH = C === 1
+    ? rimMargin * 1.35
+    : clamp(Math.max(spanY * (0.26 + 0.22 * countK), targetW / 1.35), rimMargin * 2.1, Math.max(rimMargin * 2.1, spanY * 0.56));
 
   let ownIdx = g.clusters.findIndex((c) => c && c.ownWork === 1);
   if (ownIdx < 0) ownIdx = g.clusters.findIndex((c) => c && c.ownWork);
