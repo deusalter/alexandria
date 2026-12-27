@@ -4,7 +4,7 @@ import { closed, struck } from '../desk/withheld.js';
 import { A, api } from './archive.js';
 import { endsWith, finished } from './how-far.js';
 import { h } from './dom.js';
-import { asRead } from './mind/folders.js';
+import { asReadLines } from './mind/folders.js';
 import { store } from './store.js';
 
 // One local read per shelf. Until it succeeds there are no excerpts. A hidden
@@ -31,17 +31,20 @@ function draftLines(c, firstOnly = false) {
   const lines = raw.split('\n');
   let at = 0;
   for (const [i, line] of lines.entries()) {
-    lines[i] = masked.slice(at, at + line.length);
+    lines[i] = closed(masked.slice(at, at + line.length)).trim();
     at += line.length + 1;
   }
   const first = lines[0]?.trim() === '---' ? lines.findIndex((s, i) => i && /^(---|\.\.\.)\s*$/.test(s)) + 1 : 0;
-  const words = [];
-  for (let i = first; i < lines.length; i++) {
-    const source = closed(lines[i]).trim();
-    if (!source || /^(?:#|!\[|---|`{3}|~{3})/.test(source)) continue;
-    const text = asRead(source).trim();
-    if (/\p{L}/u.test(text) && text !== c.title) words.push({ text, line: i + 1 });
-    if (firstOnly && words.length) break;
+  const words = [], prose = line => line && !/^(?:#|!\[|---|`{3}|~{3})/.test(line);
+  for (let i = first; i < lines.length;) {
+    if (!prose(lines[i])) { i++; continue; }
+    const start = i++;
+    while (prose(lines[i])) i++;
+    for (const [j, line] of asReadLines(lines.slice(start, i)).entries()) {
+      const text = line.trim();
+      if (/\p{L}/u.test(text) && text !== c.title) words.push({ text, line: start + j + 1 });
+      if (firstOnly && words.length) return words;
+    }
   }
   return words;
 }

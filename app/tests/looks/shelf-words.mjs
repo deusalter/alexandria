@@ -9,8 +9,8 @@ export async function prepare(dir) {
   fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), title, short: title,
     author: 'Herman Melville', authorSort: 'Melville, Herman', sourceFilename: 'Moby-Dick (Herman Melville) (a collection).epub' }));
   const draft = path.join(dir, 'manuscripts', 'ms-the-salt-assize');
-  fs.writeFileSync(path.join(draft, '01-the-assessors-barge.md'), '> *The gulls went first,* and then the **fishing boats** slipped out of the harbour.\n');
-  fs.writeFileSync(path.join(draft, '12-the-second-sky.md'), '# The Second Sky\n\n*The last boat came in at dusk.*\n\n- [[The sea wall|The old wall]] had gone under, and the [lanterns](lanterns.md) were already burning.[^1]\n[^1]: margin\n');
+  fs.writeFileSync(path.join(draft, '01-the-assessors-barge.md'), '> *The gulls went first,\n> and then the **fishing boats**\n> slipped out of the harbour.*\n');
+  fs.writeFileSync(path.join(draft, '12-the-second-sky.md'), '# The Second Sky\n\n_The last boat came in at dusk.\n[[The sea wall|The old wall]] had gone under,\nand the [lanterns](lanterns.md) were already burning._[^1]\n[^1]: margin\n');
 }
 
 export default async ({ page, shot }) => {
