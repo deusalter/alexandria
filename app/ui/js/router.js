@@ -53,7 +53,8 @@ export function placeName(r) {
   let what = (r.surface === 'library' && { classics: 'Ten classics', calibre: 'A Calibre library', waiting: 'Waiting for their book' }[r.arg]) || '';
   if (r.surface === 'reader') what = bookName(r.arg || lastText('reader'));
   else if (r.surface === 'studio') {
-    const c = A.get(r.arg || lastText('studio'));
+    const rawArg = r.arg || lastText('studio');
+    const c = A.get(rawArg) || (rawArg && A.get(rawArg.split('/')[0]));
     const m = c && (c.manuscriptId ? A.get(c.manuscriptId) : c);
     what = (m && m.title) || '';
   } else if (r.surface === 'graph' && r.arg) what = r.arg === 'days' ? 'Days' : 'Pictures';
