@@ -25,8 +25,10 @@ export default async ({ page, place, shot, base, headers }) => {
     store.set('libSort', 'room');
     (await import('/ui/js/router.js')).redraw();
   });
-  await page.waitForSelector('.lib-title:has-text("Walden")');
-  await page.waitForSelector('.lib-journal .lib-mark');
+  await page.waitForSelector('.shelf [aria-selected=true]');
+  await page.fill('.lib-find input', 'walden');
+  await page.keyboard.press('Escape');
   await shot('room');
-  await page.keyboard.press('Enter'); await page.waitForSelector('.lib-down[open]');
+  await page.locator('.shelf').focus();
+  await page.keyboard.press('Enter');
 };
