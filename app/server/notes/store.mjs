@@ -474,7 +474,7 @@ async function pathStat(absPath) {
  * rejecting any symlink or Windows NTFS junction so nothing can escape `rootDir`.
  * Also verifies `realpath` containment for the deepest existing directory/file.
  */
-async function assertNoSymlinkEscape(rootDir, relPath) {
+export async function assertNoSymlinkEscape(rootDir, relPath) {
   const absRoot = path.resolve(rootDir);
   const rootStat = await pathStat(absRoot);
   if (rootStat && rootStat.isSymbolicLink()) {
