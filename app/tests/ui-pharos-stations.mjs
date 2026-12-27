@@ -111,19 +111,25 @@ try {
     await page.waitForSelector('.ph-save-err:not([hidden])');
     if (await page.locator('.ph-editor').inputValue() !== rawDraft) throw new Error('Draft lost after failed save');
 
-    // Simulate desktop Go -> Back during a pending 500 save: reopening Station 3 must still hold the exact draft
+    // Simulate desktop Go -> Back during a pending 500 save, reopen via router and edit BEFORE releasing the old 500:
+    // the late 500 must NOT overwrite the newer draft.
     releaseSave = null;
     await page.locator('.ph-continue').click();
     await page.waitForFunction(() => document.querySelector('.ph-continue')?.disabled === true);
     await page.evaluate(() => window.AX.commands.run('back'));
     await page.waitForSelector('.page.library');
+    await page.evaluate(() => window.AX.go('#pharos?station=3'));
+    await page.waitForSelector('.ph-s3 .ph-editor');
+    if (await page.locator('.ph-editor').inputValue() !== rawDraft) throw new Error('Draft lost across Go -> Back during pending save');
+    const updatedDraft = rawDraft + '\n    Second line after reopen';
+    await page.locator('.ph-editor').fill(updatedDraft);
     if (releaseSave) releaseSave();
     await page.waitForTimeout(150);
-    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=legenda&light=night#pharos?station=3`);
-    await page.waitForSelector('.ph-s3 .ph-editor');
-    if (await page.locator('.ph-editor').inputValue() !== rawDraft) throw new Error('Draft lost across Go -> Back during failed save');
+    if (await page.evaluate(() => sessionStorage.getItem('pharos.draft')) !== updatedDraft) {
+      throw new Error('Late 500 response overwrote newer draft in sessionStorage');
+    }
 
-    // Retry succeeds and saves the exact verbatim content (including leading spaces, no mutated newline)
+    // Retry succeeds and saves the exact verbatim updated content (including leading spaces, no mutated newline)
     await page.locator('.ph-continue').click();
     await page.waitForSelector('.page.library', { timeout: 6000 });
     const savedNote = await page.evaluate(async () => {
@@ -137,7 +143,7 @@ try {
         content: full?.note?.content ?? null,
       };
     });
-    if (savedNote.content !== rawDraft) throw new Error('Saved note content was altered: ' + JSON.stringify(savedNote.content));
+    if (savedNote.content !== updatedDraft) throw new Error('Saved note content was altered: ' + JSON.stringify(savedNote.content));
     if (savedNote.theme !== 'legenda' || savedNote.light !== 'night') throw new Error('Pharos altered theme/light: ' + JSON.stringify(savedNote));
 
     if (errors.length) throw new Error('Page errors: ' + errors.join(' | '));
