@@ -12,9 +12,10 @@ const rnd = (k, salt) => { const x = Math.sin(k * 12.9898 + salt * 78.233) * 437
 export const milkyWay = ({ sky, project, edge, view, bring, light = () => null, taken = () => [], stand = () => {}, river = {} }) => (notes) => {
   const { count, folders, weight, x, y, r, seen } = notes; Object.assign(river, { count, x, y, seen });
   // The bed of the river: an evenly wide band all round the pole, clear of the nearest constellation figures.
-  const inner = sky.C ? sky.rho[sky.pole] * 1.12 : 0.3, bed = new Float32Array(STEPS), wide = new Float32Array(STEPS), outers = new Float32Array(STEPS);
+  const fewNotes = count > 0 && count <= 20;
+  const inner = sky.C ? Math.max(0.24, sky.rho[sky.pole] * 1.15) : 0.3, bed = new Float32Array(STEPS), wide = new Float32Array(STEPS), outers = new Float32Array(STEPS);
   for (let s = 0; s < STEPS; s++) {
-    const a = s / STEPS * TAU; let outer = 1.75;
+    const a = s / STEPS * TAU; let outer = fewNotes && sky.C <= 4 ? inner + 0.44 : 1.75;
     for (let c = 0; c < sky.C; c++) {
       if (c === sky.pole) continue;
       const [cx, cy, cz] = sky.centre[c], th = Math.acos(Math.max(-1, Math.min(1, cz))), R = sky.rho[c] * 1.36;
@@ -41,11 +42,16 @@ export const milkyWay = ({ sky, project, edge, view, bring, light = () => null, 
   const place = new Float32Array(count * 3); let from = -2.2;
   folders.forEach((f, k) => {
     const span = TAU * share[k] / all - GAP; arcs.push({ from, span, mid: from + span / 2, name: f.name, unnamed: Boolean(f.unnamed), thick: Math.min(1, 0.35 + Math.sqrt(f.notes.length) / 22) });
-    const held = Math.min(1, (0.4 + 0.35 * f.notes.length) / span);   // a few alone in a long stretch keep near their name
+    const held = f.notes.length <= 6 ? Math.min(0.82, 0.35 + 0.18 * f.notes.length) : Math.min(1, (0.4 + 0.35 * f.notes.length) / span);
     f.notes.forEach((n, q) => {
-      // thicker in the middle of the river than at its banks
-      const along = 0.5 + ((q + 0.5 + (rnd(n, 1) - 0.5) * 0.9) / f.notes.length - 0.5) * held, g = (rnd(n, 2) + rnd(n, 3) + rnd(n, 4)) / 1.5 - 1;
-      const off = f.notes.length > 3 ? g * 1.05 : (g < 0 ? -1 : 1) * (0.4 + 0.6 * Math.abs(g));   // and not under it
+      // With few notes, spread each star cleanly so its title and links have room; with many, thicken the river.
+      const along = f.notes.length <= 6
+        ? 0.5 + ((q + 0.5) / f.notes.length - 0.5) * held
+        : 0.5 + ((q + 0.5 + (rnd(n, 1) - 0.5) * 0.9) / f.notes.length - 0.5) * held;
+      const g = (rnd(n, 2) + rnd(n, 3) + rnd(n, 4)) / 1.5 - 1;
+      const off = f.notes.length <= 6
+        ? (q % 2 ? 0.35 : -0.35)
+        : f.notes.length > 3 ? g * 1.05 : (g < 0 ? -1 : 1) * (0.4 + 0.6 * Math.abs(g));
       place.set(dir(from + span * (0.04 + 0.92 * along), off), n * 3);
     });
     from += span + GAP;
@@ -53,7 +59,7 @@ export const milkyWay = ({ sky, project, edge, view, bring, light = () => null, 
   const puffs = []; for (const a of arcs) { const m = Math.max(8, Math.round(a.span / 0.022)); for (let q = 0; q < m; q++) { const t = (q + 0.5) / m, salt = arcs.indexOf(a) * 310 + q; puffs.push({ f: arcs.indexOf(a), at: dir(a.from + a.span * t, (rnd(salt, 7) - 0.5) * 1.3), size: read(wide, a.from + a.span * t) * (0.4 + rnd(salt, 8) ** 2 * 1.3), a: a.thick * Math.min(1, 6 * Math.min(t, 1 - t) + 0.25) * (0.6 + 0.4 * rnd(salt, 9)) }); } }
   const glow = document.createElement('canvas'); glow.width = glow.height = 128;
   { const c = glow.getContext('2d'), g = c.createRadialGradient(64, 64, 0, 64, 64, 64); g.addColorStop(0, 'rgba(255, 238, 214, .5)'); g.addColorStop(0.35, 'rgba(236, 214, 214, .24)'); g.addColorStop(0.7, 'rgba(190, 186, 226, .07)'); g.addColorStop(1, 'rgba(180, 180, 230, 0)'); c.fillStyle = g; c.fillRect(0, 0, 128, 128); }
-  const P = { x: 0, y: 0, th: 0 }, size = Math.max(0.85, Math.min(2.5, 10 / Math.pow(count, 0.34))); let last = '', scale = 1, named = [];   // the letters of your folders
+  const P = { x: 0, y: 0, th: 0 }, size = count <= 4 ? 5.2 : count <= 14 ? 3.8 : Math.max(0.85, Math.min(2.5, 10 / Math.pow(count, 0.34))); let last = '', scale = 1, named = [];   // the letters of your folders
   const curve = (a, off, out) => { const [dx, dy, dz] = dir(a, off); return project(dx, dy, dz, out); };
   return {
     get ink() { return light()?.ink || '#fff8e8'; }, get halo() { return light()?.halo || 'rgba(5, 8, 18, .85)'; }, get thread() { return light()?.ink || '#ffeecb'; }, titleSize: 20,
@@ -73,9 +79,9 @@ export const milkyWay = ({ sky, project, edge, view, bring, light = () => null, 
     dots(pen, shade) {
       const day = light();
       for (let k = 0; k < count; k++) {
-        if (!seen[k]) continue; const s = shade(k), big = r[k] > size * 1.15;
-        if (big && s > 0.5 && !day) { pen.globalAlpha = 0.55 * s; const q = r[k] * 4.2; pen.drawImage(glow, x[k] - q, y[k] - q, 2 * q, 2 * q); }
-        pen.globalAlpha = s * (0.62 + 0.38 * rnd(k, 5)); pen.fillStyle = day ? day.ink : rnd(k, 6) > 0.72 ? '#ffe3b8' : '#fffaf0'; pen.beginPath(); pen.arc(x[k], y[k], r[k], 0, TAU); pen.fill();
+        if (!seen[k]) continue; const s = shade(k), big = count <= 20 || r[k] > size * 1.15;
+        if (big && s > 0.5 && !day) { pen.globalAlpha = (count <= 20 ? 0.72 : 0.55) * s; const q = r[k] * 4.2; pen.drawImage(glow, x[k] - q, y[k] - q, 2 * q, 2 * q); }
+        pen.globalAlpha = s * (count <= 20 ? 0.96 : (0.62 + 0.38 * rnd(k, 5))); pen.fillStyle = day ? day.ink : (count <= 20 || rnd(k, 6) > 0.72 ? '#ffe3b8' : '#fffaf0'); pen.beginPath(); pen.arc(x[k], y[k], r[k], 0, TAU); pen.fill();
       }
       pen.globalAlpha = 1;
     },

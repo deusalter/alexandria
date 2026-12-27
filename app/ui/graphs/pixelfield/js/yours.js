@@ -53,25 +53,26 @@ export const page = ({ eye, clouds, sea, ink, bring, lies, plot = () => null }) 
     const heading = (size) => { px = size; head = px * 1.08 / z; wide = across(cols); lines = folders.map((f) => inLines(f.name, px, wide * z, Boolean(f.unnamed))); };
     const set = (u, put) => {
       const tall = new Array(cols).fill(0);
+      const lineStep = count <= 20 ? 2.45 : 1.9;
       for (const f of [...folders.keys()].sort((a, b) => folders[b].notes.length - folders[a].notes.length)) {
         const c = tall.indexOf(Math.min(...tall)), left = sheet.x - sheet.w / 2 + c * (wide + gap); let at = tall[c] + (tall[c] ? head * 0.55 : 0), run = 0;
         const block = put && { f, x: left, y: sheet.y - sheet.h / 2 + at + head / 2, px, lines: lines[f], top: at, w: wide }; if (put) heads.push(block);
         if (lines[f].length > 0) at += head * (1.12 + 0.88 * (lines[f].length - 1));
         for (const k of folders[f].notes) {
-          const w = Math.min(wide, long[k] * u); if (run && run + w > wide) { run = 0; at += u * 1.9; }
-          if (put) { X[k] = left + run + w / 2; Y[k] = sheet.y - sheet.h / 2 + at + u; L[k] = w; } run += w + u * 1.25;
+          const w = Math.min(wide, long[k] * u); if (run && run + w > wide) { run = 0; at += u * lineStep; }
+          if (put) { X[k] = left + run + w / 2; Y[k] = sheet.y - sheet.h / 2 + at + u; L[k] = w; } run += w + u * (count <= 20 ? 1.8 : 1.25);
         }
-        tall[c] = at + u * 1.9; if (put) block.h = tall[c] - block.top;
+        tall[c] = at + u * lineStep; if (put) block.h = tall[c] - block.top;
       }
       return Math.max(...tall);
     };
     // As many columns as let your notes be largest, but no more than the names have room for; and smaller names rather than a page that
     // is all names. Then the page is as tall as what is written on it, in the middle of its place.
-    const most = Math.max(1, Math.min(4, folders.length)); let best = null;
+    const most = Math.max(1, Math.min(count <= 6 ? 1 : count <= 16 ? 2 : 4, folders.length)); let best = null;
     for (cols = 1; cols <= most; cols++) {
       if (cols > 1 && names.filter((n) => n && wideAt(n, 21) > across(cols) * z).length > names.length / 4) break;
       heading(names.every((n) => !n || wideAt(n, 25) <= across(cols) * z) ? 25 : 21); while (px > 14 && set(1.2 / z) > sheet.h) heading(px - 2);
-      let lo = 0.2 / z, hi = (all.length ? 11 : 15) / z; for (let t = 0; t < 22; t++) { const m = (lo + hi) / 2; if (set(m) <= sheet.h) lo = m; else hi = m; }
+      let lo = 0.2 / z, hi = (count <= 20 ? 18 : all.length ? 11 : 15) / z; for (let t = 0; t < 22; t++) { const m = (lo + hi) / 2; if (set(m) <= sheet.h) lo = m; else hi = m; }
       const tall = set(lo); if (!best || lo > best.u * 1.02 || (lo > best.u * 0.98 && tall < best.tall)) best = { u: lo, cols, px, tall };
     }
     cols = best.cols; heading(best.px); unit = best.u; heads = []; sheet.h = best.tall; set(unit, true);
@@ -142,7 +143,7 @@ export const page = ({ eye, clouds, sea, ink, bring, lies, plot = () => null }) 
       }
       pen.imageSmoothingEnabled = true; pen.globalAlpha = 1;
     },
-    written: (k) => unit * view.z * 1.5 >= 13 && seen[k] > 0,
+    written: (k) => unit * view.z * 1.5 >= 11 && seen[k] > 0,
     bring(list, free, books) { bring(list.map((k) => [X[k], Y[k]]), free, books, unit); },
     view: () => null, giveBack() {}, moving: () => !!view && !sheet,
   };

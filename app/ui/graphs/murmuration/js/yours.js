@@ -7,7 +7,7 @@ const TAU = Math.PI * 2, HOME = Math.tan(19.5 * Math.PI / 180);
    a plane one unit under the eye. night(): from 0 to 1, how much farther the light of a lantern carries. corner: how much of the lower left the app keeps for itself, [w, h]. years(): the boxes of the years on the shore. */
 export const lanterns = ({ sky, home, there = home, reduced, corner = [0, 0], night = () => 0, dusk = () => ['46, 30, 66', '22, 16, 44'], years = () => [] }) => (notes) => {
   const { count, folders, weight, x, y, r, seen } = notes;
-  const px = new Float32Array(count), pd = new Float32Array(count), size = Math.max(1.9, Math.min(6.4, 24 / Math.pow(count, 0.33)));
+  const px = new Float32Array(count), pd = new Float32Array(count), size = count <= 4 ? 9.2 : count <= 16 ? 6.6 : Math.max(1.9, Math.min(6.4, 24 / Math.pow(count, 0.33)));
   const share = folders.map((f) => Math.sqrt(f.notes.length) + 3), all = share.reduce((a, b) => a + b, 0);
   let order = [], names = [], named = [], drawnNames = [], laid = '', last = '', swell = 0, W = 0, H = 0;
   let off = 0, near = 1, to = { off: 0, near: 1 };   // the current: it carries them all aside, and closer together, so that what you follow comes into sight
@@ -43,13 +43,21 @@ export const lanterns = ({ sky, home, there = home, reduced, corner = [0, 0], ni
         if (textW <= roomW) break;
       }
       const half = Math.min(roomW / 2, textW / 2 + 8);
-      const rowFrac = rows[k % rows.length];
+      const rowFrac = count <= 6 && folders.length === 1 ? 0.16 : rows[k % rows.length];
       const under = mid - half < corner[0] && top + deep * rowFrac + fpx > H - corner[1];
-      const at = top + deep * (under ? 0.30 : rowFrac);
-      const held = Math.min(wide, 150 + 70 * f.notes.length), left = mid - held / 2;   // a few alone on a wide water keep near their name
+      const at = top + deep * (under ? 0.26 : rowFrac);
+      const held = Math.min(wide, count <= 6 ? Math.min(wide * 0.72, 220 * f.notes.length) : 150 + 70 * f.notes.length), left = mid - held / 2;
       names.push({ text, pre, main, prePx, twoLines, wide, unnamed: Boolean(f.unnamed), px: fpx, at: onWater(mid, at, h) });
       let q = 0, n = 0;
-      while (n < f.notes.length) {
+      if (f.notes.length <= 6 && count <= 16) {
+        // With few notes, place each glowing lantern cleanly in calm foreground water so its title and golden thread read clearly.
+        f.notes.forEach((i, idx) => {
+          const frac = (idx + 0.5) / f.notes.length;
+          const sx = left + held * (0.14 + 0.72 * frac);
+          const sy = top + deep * (0.38 + 0.32 * ((idx + k) % 2 ? 0.85 : 0.25));
+          const [a, d] = onWater(sx, sy, h); px[i] = a; pd[i] = d;
+        });
+      } else while (n < f.notes.length) {
         q++; const room = q < f.notes.length * 5 + 60;   // in a very small window they lie where they can
         const u = (0.5 + q * 0.7548776662466927) % 1, v = ((0.5 + q * 0.5698402909980532) % 1) ** 1.18, away = Math.min(26, held * 0.09), sx = left + away / 2 + u * (held - away) + (rnd(q, 1) + rnd(q, 2) - 1) * away * (0.5 + v), sy = top + Math.max(0, Math.min(1, v + (rnd(q, 3) - 0.5) * 0.05)) * deep;
         if (room && Math.abs(sx - mid) < half && Math.abs(sy - at + fpx * 0.12) < fpx * 0.62) continue;   // calm water around its name

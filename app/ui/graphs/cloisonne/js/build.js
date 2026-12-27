@@ -149,19 +149,28 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
   let asum = 0;
   const degExp = 0.72;
   for (let i = 0; i < N; i++) { area[i] = (1 + 0.6 * Math.pow(deg[i], degExp)) * TYPEMUL[type[i]]; asum += area[i]; }
-  // Give the person's own work a calm minimum bloom size so its nameplate always stands on its own glass.
+  // Give the person's own work (and own notes on small archives) a calm minimum bloom size so what they wrote always leads.
   if (C > 1 && asum > 0) {
     const clRaw = new Float64Array(C);
     for (let i = 0; i < N; i++) clRaw[cl[i]] += area[i];
     const nonZero = Array.from(clRaw).filter((v) => v > 0).sort((a, b) => a - b);
     const medBloom = nonZero[Math.floor(nonZero.length * 0.5)] || 0;
+    const smallArchive = N <= 36;
     for (let c = 0; c < C; c++) {
       const own = g.clusters[c]?.ownWork || 0;
-      if (!own || clRaw[c] <= 0) continue;
-      const floor = own === 1
-        ? Math.min(asum * 0.20, Math.max(asum * 0.068, medBloom * 0.90))
-        : Math.min(asum * 0.12, Math.max(asum * 0.036, medBloom * 0.50));
-      if (clRaw[c] < floor) {
+      const isFolder = g.clusters[c]?.kind === 'folder';
+      if (clRaw[c] <= 0) continue;
+      let floor = 0;
+      if (own) {
+        floor = own === 1
+          ? Math.min(asum * 0.28, Math.max(asum * (smallArchive ? 0.20 : 0.068), medBloom * (smallArchive ? 1.55 : 0.90)))
+          : Math.min(asum * 0.14, Math.max(asum * 0.036, medBloom * 0.50));
+      } else if (isFolder && smallArchive) {
+        // With few things, own notes stand larger than a single borrowed book.
+        const mul = N <= 8 ? 1.9 : N <= 20 ? 1.45 : 1.15;
+        floor = Math.min(asum * 0.55, Math.max(clRaw[c] * mul, medBloom * 1.25));
+      }
+      if (floor > 0 && clRaw[c] < floor) {
         const k = floor / clRaw[c];
         for (const i of members[c]) area[i] *= k;
         asum += floor - clRaw[c];
@@ -290,7 +299,8 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
   const pullW = new Float64Array(C * C); if (RL && RL.pull) for (const [a, b, w] of RL.pull) { pullW[a * C + b] += w; pullW[b * C + a] += w; }
   const goalX = RL && RL.goal ? RL.goal : null;   // [[c, gx, gy, w], ...] in units of the half-window
   const keepRel = RL && RL.dropRelations ? 0 : 1;
-  const ownMain = !RL ? g.clusters.findIndex((c) => c && c.ownWork === 1) : -1;
+  let ownMain = !RL ? g.clusters.findIndex((c) => c && c.ownWork === 1) : -1;
+  if (ownMain < 0 && !RL && N <= 36) ownMain = g.clusters.findIndex((c) => c && c.kind === 'folder');
   if (ownMain >= 0) { cx[ownMain] = 0; cy[ownMain] = 0; }
   if (progress) progress({ type: 'stage', stage: 'packing the blooms' });
   for (let it = 0; it < 700; it++) {

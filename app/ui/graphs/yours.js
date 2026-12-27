@@ -100,6 +100,7 @@ export function yours(archive) {
     dim = 0,
     dirty = true;
   let threads = [], // [{ a, b, e }] two nodes and a link of the whole graph, one of them a note at least
+    ambientThreads = [], // visible at first sight when the person has few notes (<= 20)
     stand = null, // the notes that stand out, or null
     ties = null,
     lent = false, // books are lit for the sake of a note
@@ -141,6 +142,16 @@ export function yours(archive) {
         seen: new Float32Array(count),
         begun: new Float32Array(folders.length).fill(1),
       };
+      ambientThreads = [];
+      if (count > 0 && count <= 20) {
+        const { noteOf } = part;
+        const cand = [];
+        whole.edges.forEach((e, idx) => {
+          if (noteOf[e.source] >= 0 || noteOf[e.target] >= 0) cand.push({ a: e.source, b: e.target, e: idx, w: e.weight || 0, human: e.provenance === 'human' ? 1 : 0 });
+        });
+        cand.sort((a, b) => b.human - a.human || b.w - a.w);
+        ambientThreads = cand.slice(0, 32);
+      }
       seen = new Float32Array(count);
       came = createCame({ nodes: wholeOfNote.map(i => whole.nodes[i]), edges: [] }, sched);
       came.onChange(() => (dirty = true));
@@ -329,21 +340,23 @@ export function yours(archive) {
     pen.setTransform(dpr, 0, 0, dpr, 0, 0);
     pen.clearRect(0, 0, w, h);
     painter.under(pen, dim);
-    if (threads.length) {
+    const activeThreads = threads.length ? threads : (!stand && chosen < 0 && chosenLink < 0 && ambientThreads.length ? ambientThreads : []);
+    const threadAlpha = threads.length ? dim : 0.72;
+    if (activeThreads.length) {
       pen.lineCap = 'round';
-      for (const t of threads) {
+      for (const t of activeThreads) {
         const [a, by, b] = course(t);
         if (!a || !b) continue;
         const path = new Path2D();
         path.moveTo(...a);
         path.quadraticCurveTo(...by, ...b);
-        pen.globalAlpha = dim * 0.55;
+        pen.globalAlpha = threadAlpha * 0.55;
         pen.strokeStyle = painter.halo;
-        pen.lineWidth = 3;
+        pen.lineWidth = threads.length ? 3 : 3.2;
         pen.stroke(path);
-        pen.globalAlpha = dim * 0.95;
+        pen.globalAlpha = threadAlpha * 0.95;
         pen.strokeStyle = painter.thread;
-        pen.lineWidth = 1.1;
+        pen.lineWidth = threads.length ? 1.1 : 1.35;
         pen.stroke(path);
       }
       pen.globalAlpha = 1;
@@ -356,23 +369,26 @@ export function yours(archive) {
   /** The names of what stands out, the chosen one first, none over another, nor over a name that stood there before it. */
   function titles() {
     const mineChosen = chosen >= 0 ? part.noteOf[chosen] : -1,
+      ambientSmall = !stand && chosen < 0 && chosenLink < 0 && notes.count > 0 && notes.count <= 20,
       list = [];
     if (hover >= 0) list.push(hover);
     if (mineChosen >= 0) list.push(mineChosen);
     if (stand) list.push(...[...stand].sort((a, b) => notes.weight[b] - notes.weight[a]));
+    else if (ambientSmall) list.push(...Array.from({ length: notes.count }, (_, k) => k).sort((a, b) => notes.weight[b] - notes.weight[a]));
     names = [];
     if (!list.length) return spots.clear();
     const free = mine.held && app?.free(),
       foot = free && [0, free.y + free.h, free.line, size.h],
       taken = [...(painter.others?.() ?? []), ...(foot ? [foot] : [])],
       px = painter.titleSize ?? 17,
-      high = px * 1.25;
+      high = px * 1.25,
+      maxTitles = ambientSmall ? Math.min(notes.count, 16) : TITLES + 1;
     pen.font = painter.font(px);
     pen.textBaseline = 'middle';
     pen.lineJoin = 'round';
     let written = 0;
     for (const k of new Set(list)) {
-      if (written >= TITLES + 1 || notes.seen[k] < 0.3 || painter.written?.(k)) continue;
+      if (written >= maxTitles || notes.seen[k] < 0.3 || painter.written?.(k)) continue;
       const first = k === hover || k === mineChosen,
         text = notes.title(k),
         wide = pen.measureText(text).width,
@@ -410,7 +426,7 @@ export function yours(archive) {
       if (!box) continue;
       taken.push(box);
       written++;
-      pen.globalAlpha = first ? 1 : dim;
+      pen.globalAlpha = first ? 1 : ambientSmall ? 0.94 : dim;
       pen.strokeStyle = painter.halo;
       pen.lineWidth = 5;
       pen.strokeText(text, box[0], (box[1] + box[3]) / 2);

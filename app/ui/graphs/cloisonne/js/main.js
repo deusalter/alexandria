@@ -850,6 +850,28 @@ function buildBloomSeams() {
       }
     }
   }
+  // On a small window (few things), solder every real link between panes directly so links are visible at first sight.
+  if (W.N <= 36 && W.E > 0) {
+    const seenPair = new Set(list.map((s) => (s.from < s.to ? `${s.from}:${s.to}` : `${s.to}:${s.from}`)));
+    const byFrom = new Map();
+    for (let e = 0; e < W.E; e++) {
+      const a = W.src[e], b = W.dst[e];
+      if (a === b || W.ek[e] === KIND.contains) continue;
+      const key = a < b ? `${a}:${b}` : `${b}:${a}`;
+      if (seenPair.has(key)) continue;
+      seenPair.add(key);
+      if (!byFrom.has(a)) byFrom.set(a, []);
+      byFrom.get(a).push({ to: b, e });
+    }
+    for (const [a, targets] of byFrom) {
+      const routes = routeFrom(W, a, targets.map((t) => t.to));
+      for (const { to, e } of targets) {
+        const p = routes.get(to); if (!p) continue;
+        const [style, width] = kindStyle(W.ek[e]);
+        list.push({ path: p, from: a, to, style, metal: metalOf(W.ep[e]), width: Math.max(2.2, width * 1.15), conf: W.econf[e], studFrom: true, studTo: true, e, smooth: true });
+      }
+    }
+  }
   bloomSeams = list;
   const [segs, studs] = seamGeometry(list, SEAM_BASE.bloom);
   R.setSeams('bloom', segs, studs); soldered.bloom = { list, segs, studs };
