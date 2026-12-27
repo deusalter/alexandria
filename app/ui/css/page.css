@@ -165,7 +165,7 @@ html[data-theme] .book:is(.turned, .leaf-turned).close .book-title ~ :is(.chap, 
 .book:is(.turned, .leaf-turned) .plate { --pic-h: calc(var(--page-h) - var(--line) * 3); }
 .book:is(.turned, .leaf-turned) .blank { break-before: column; height: 1px; }
 .book:is(.turned, .leaf-turned) .verso-blank { break-after: column; height: 1px; }
-.book.turned.recto-pair, .book.turned.verso-pair { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
+.book.turned.recto-pair, .book.turned.verso-pair { position: absolute; inset: 0; pointer-events: none; z-index: 5; }
 .book.turned:is(.recto-pair, .verso-pair) :is(.furniture, .tethers) { display: none; }
 .book.turned:is(.recto-pair, .verso-pair) .reading-body { pointer-events: none; }
 .book.turned:is(.recto-pair, .verso-pair) .column { width: var(--measure); pointer-events: auto; }
