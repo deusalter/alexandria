@@ -75,4 +75,18 @@ await check('the best run survives a break and a past year has its own name on d
   ok((await lines.first().getAttribute('stroke')).includes('color-mix'), 'book colour on dark ground');
   equal(await lines.last().getAttribute('stroke'), 'var(--ground-ink)', 'midrib');
 });
+readings(t.dir, 70, 120);
+await check('two hours today and distinct targets for consecutive days', async () => {
+  const p = await t.page('#library', { ready: '.lib-lead' });
+  await p.clock.setFixedTime(new Date('2026-12-26T23:00:00Z'));
+  await p.click('.lib-lead a[href="#your-reading"]');
+  await p.waitForSelector('.yr-mark');
+  ok(/2\s+h today/.test(await p.innerText('.yr-stats')), 'hours today');
+  await p.getByRole('button', { name: 'Books', exact: true }).click();
+  const penultimate = p.locator('.yr-trace button').nth(-2);
+  const rect = await penultimate.boundingBox();
+  await p.mouse.click(rect.x + rect.width / 2, rect.y + rect.height / 2);
+  await p.waitForSelector('.yr-detail');
+  equal(await p.innerText('.yr-date'), '25 December', 'nearest mark wins');
+});
 await t.finish();
