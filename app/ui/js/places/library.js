@@ -1,6 +1,7 @@
 /* Library: every book and manuscript you have. The theme draws the shelf; the line above it says which books and
    in what order, the strip below it holds the book you chose. */
-import { addFrom, addingLine, chooseFiles, howMany, takeDrops, urlLine, waitsFor } from '../adding.js';
+import { addFrom, addingLine, howMany, takeDrops, urlLine, waitsFor } from '../adding.js';
+import { bind, findBook, journal, takeDown } from '../library-leaf.js';
 import { A, defaultWork } from '../archive.js';
 import { on } from '../bus.js';
 import { h, md } from '../dom.js';
@@ -40,6 +41,7 @@ function lately(w) {
 const century = y => (y < 0 ? 'Before our era' : y < 500 ? 'Antiquity' : y < 1500 ? 'Middle ages' : y < 1700 ? Math.floor(y / 100) + '00s' : Math.floor(y / 20) * 20 + '');
 /** name, how two compare, and the name of the group one belongs to. */
 const ORDERS = {
+  room: ['by shelf', (a, b) => opened(b) - opened(a) || came(b).localeCompare(came(a)) || byTitle(a, b)],
   opened: ['last opened first', (a, b) => opened(b) - opened(a) || fresh(a) - fresh(b) || came(b).localeCompare(came(a)) || byTitle(a, b), lately],
   acquired: ['by date added', (a, b) => came(a).localeCompare(came(b)) || String(a.addedAt || '').localeCompare(b.addedAt || '') || byTitle(a, b), w => came(w).slice(0, 4)],
   author: ['by author', (a, b) => last(a, author(a)) - last(b, author(b)) || author(a).localeCompare(author(b)) || byTitle(a, b), w => (author(w) ? letter(author(w)) : isManuscript(w) ? 'Yours' : 'No author')],
@@ -47,6 +49,46 @@ const ORDERS = {
   year: ['by year', (a, b) => last(a, Number.isFinite(a.year)) - last(b, Number.isFinite(b.year)) || (Number.isFinite(a.year) && !isManuscript(a) ? a.year - b.year : 0) || byTitle(a, b), w => (isManuscript(w) ? 'Yours' : Number.isFinite(w.year) ? century(w.year) : 'No year')],
   marked: ['most marked first', (a, b) => (b.annotationCount || 0) - (a.annotationCount || 0) || byTitle(a, b), () => ''],
 };
+// Keep the years in order, joining small neighbouring periods on a sparsely filled shelf.
+function eras(books) {
+  const known = books.filter(w => Number.isFinite(w.year)), rest = books.slice(known.length);
+  const step = known.length > 240 ? 20 : known.length > 90 ? 50 : 100;
+  const groups = [], period = y => y < 500 ? 0 : y < 1500 ? 500 : y < 1700 ? 1500 : Math.floor(y / step) * step;
+  for (const w of known) {
+    const start = period(w.year), previous = groups.at(-1);
+    if (!previous || (previous.end !== start && previous.ids.length >= 5)) groups.push({ start, ids: [] });
+    groups.at(-1).end = start;
+    groups.at(-1).ids.push(w.id);
+  }
+  if (groups.length > 1 && groups.at(-1).ids.length < 5) {
+    const last = groups.pop(); groups.at(-1).ids.push(...last.ids); groups.at(-1).end = last.end;
+  }
+  for (const g of groups) {
+    const until = g.end === 0 ? 500 : g.end === 500 ? 1500 : g.end === 1500 ? 1700 : g.end + step;
+    g.name = g.start === 0 ? until === 500 ? 'Antiquity' : 'Before ' + until : g.start === 500 && until === 1500 ? 'Middle Ages' :
+      until > new Date().getFullYear() + 1 ? 'Since ' + g.start : g.start % 100 === 0 && g.start + 100 === until ? g.start + 's' : g.start + '–' + (until - 1);
+  }
+  if (rest.length) groups.push({ name: 'No year', ids: rest.map(w => w.id) });
+  return groups;
+}
+function byShelf(books) {
+  const reading = [], finished = [], waiting = [], rest = [], yours = [];
+  for (const w of books) {
+    if (isManuscript(w)) yours.push(w);
+    else if (w.progress > 0 && w.progress < 1 || w.status === 'reading') (reading.length < 4 ? reading : rest).push(w);
+    else if (w.progress === 1 || w.status === 'read') (finished.length < 5 ? finished : rest).push(w);
+    else (waiting.length < 6 ? waiting : rest).push(w);
+  }
+  // On the pile a title has at most two lines. Stand the longer ones beside it.
+  const long = w => (w.short || w.title || '').length > 44;
+  waiting.sort((a, b) => long(a) - long(b));
+  rest.sort(ORDERS.year[1]);
+  return [
+    ...[['Reading', reading], ['Finished', finished], ['Waiting', waiting], ['Yours', yours]]
+      .filter(([, list]) => list.length).map(([name, list]) => ({ name, ids: list.map(w => w.id) })),
+    ...eras(rest),
+  ];
+}
 const everything = () => [...A.works, ...A.manuscripts];
 /** What the shelf can be narrowed to. Only what would show something is offered. */
 function narrowings() {
@@ -103,7 +145,7 @@ export function inHand(w, open, more = null) {
 
 /** The title in the strip on one line if it will go on one, else on two smaller ones, else smaller still. It is never cut. */
 export function fitTitle(strip) {
-  const title = strip.querySelector('.lib-title'), book = title.parentElement, lines = () => title.offsetHeight / parseFloat(getComputedStyle(title).lineHeight), inCase = strip.closest('.page').dataset.shelf === 'case';
+  const title = strip.querySelector('.lib-title'), book = title.parentElement, lines = () => title.offsetHeight / parseFloat(getComputedStyle(title).lineHeight), inCase = strip.closest('.page').dataset.shelf === 'case' && !strip.classList.contains('lib-journal');
   for (const size of ['', 'long', 'longer', 'longest']) {
     title.className = 'lib-title ' + size;
     if (inCase ? book.scrollWidth <= book.clientWidth && title.offsetHeight <= strip.clientHeight : Math.round(lines()) <= (size ? 2 : 1)) break;
@@ -144,7 +186,7 @@ export function shelve(page, shelf, app, ctx, held, label, more) {
   const draw = () => { hold(); if (shelf._update) shelf._update({ ...ctx }); said.point(); }; // a copy: a theme sees by comparing that the books are others
   Object.assign(ctx, {
     // The height there is for one row of books, and for a case of several, which leaves the book in hand a single line.
-    room() { const free = page.clientHeight - shelf.offsetTop; return { row: free - 164 * U(), case: Math.max(free - 92 * U(), innerWidth < 560 * textZoom() ? 140 * U() : 0) }; },
+    room() { const free = page.clientHeight - shelf.offsetTop; return { row: free - 164 * U(), case: Math.max(free - (ctx.bind && free >= 445 * U() ? 164 : 92) * U(), innerWidth < 560 * textZoom() ? 140 * U() : 0) }; },
     onMode(mode) { page.dataset.shelf = mode; hold(); },
     index(on) { return showIndex(on && groups.length > 2); },
   });
@@ -164,7 +206,7 @@ export function shelve(page, shelf, app, ctx, held, label, more) {
   app.onKey(['PageUp'], () => jump(groupAt(ctx.selected) - (ctx.selected === groups[groupAt(ctx.selected)].ids[0] ? 1 : 0)));
   app.onKey(['Home'], () => ctx.select(order[0]));
   app.onKey(['End'], () => ctx.select(order.at(-1)));
-  app.onKey(['Enter'], () => ctx.open(ctx.selected));
+  app.onKey(['Enter'], () => (ctx.take || ctx.open)(ctx.selected));
   return { hold, draw, told: said.told, leave: () => { leaveShelf(shelf); said.stop(); } };
 }
 let stood = [], laid = ''; // the books as they stand on the shelf, or stood when you left it, and what they were chosen and ordered by
@@ -199,7 +241,9 @@ export function mount(main, r, app) {
 
   // ----- what stands on the shelf -----
   const { libraryOrder, libraryPull, laid: { shelves } } = hand.layout; // how an agent set the shelf, if one did
-  const orders = Object.keys(ORDERS).filter(k => k !== 'opened' || everything().some(opened)), sort = [libraryOrder, store.get('libSort', null), ...orders].find(k => orders.includes(k)), [, compare, groupOf] = ORDERS[sort];
+  const orders = Object.keys(ORDERS).filter(k => k !== 'opened' || everything().some(opened));
+  const usual = everything().length > 6 || A.works.some(w => w.progress > 0 && w.progress < 1) ? 'room' : orders.find(k => k !== 'room');
+  const sort = [libraryOrder, store.get('libSort', null), usual].find(k => orders.includes(k)), [, compare, groupOf] = ORDERS[sort];
   const shows = narrowings(), named = A.get(about) && about;
   let show = shows.find(s => s[0] === store.get('libShow', 'all')) || shows[0];
   if (named && !show[2](A.get(named))) { show = shows[0]; store.set('libShow', 'all'); } // you asked for this book: it is not kept from you
@@ -210,10 +254,11 @@ export function mount(main, r, app) {
     ? [...shelves.groups.map(g => ({ name: g.name, ids: g.ids.filter(id => here.has(id)) })), { name: 'The rest', ids: all.filter(w => !shelved.has(w.id)).map(w => w.id) }].filter(g => g.ids.length)
     : pulled
     ? [{ name: libraryPull.label || 'Pulled forward', ids: all.filter(w => pulled.has(w.id)).map(w => w.id) }, { name: 'The rest', ids: all.filter(w => !pulled.has(w.id)).map(w => w.id) }].filter(g => g.ids.length)
-    : groupsOf(all, groupOf);
-  if (shelves) { const place = new Map(groups.flatMap(g => g.ids).map((id, i) => [id, i])); all.sort((a, b) => place.get(a.id) - place.get(b.id)); } // every theme draws them in this order
-  const first = groups[0].ids[0], since = sort === 'opened' && opened(A.get(first)) > store.when('libSel'); // you came to it another way than from here
-  let selected = [named, pulled || since ? first : null, store.get('libSel', null), defaultWork(), first].find(id => id && all.some(w => w.id === id)) || first;
+    : sort === 'room' ? byShelf(all) : groupsOf(all, groupOf);
+  const roomOrder = !shelves && !pulled && sort === 'room';
+  if (shelves || roomOrder) { const place = new Map(groups.flatMap(g => g.ids).map((id, i) => [id, i])); all.sort((a, b) => place.get(a.id) - place.get(b.id)); } // every theme draws them in this order
+  const first = groups[0].ids[0], since = (sort === 'opened' || roomOrder) && opened(A.get(first)) > store.when('libSel'); // you came to it another way than from here
+  let selected = [named, pulled || since ? first : null, store.get('libSel', null), roomOrder ? first : defaultWork(), first].find(id => id && all.some(w => w.id === id)) || first;
   if (selected === named || (since && selected === first)) store.set('libSel', selected); // and it stays in hand when you come back, or change the order
 
   // ----- the line above -----
@@ -221,12 +266,13 @@ export function mount(main, r, app) {
   const choose = (key, was = []) => id => { if (id === 'laid') return; unname(); store.set(key, id); was.forEach(verb => hand.userSuperseded(verb, null, { noRender: true })); redraw({ keepScroll: false }); };
   const adding = addingLine();
   // Highlights that wait for a book you do not have stand on a page of their own, offered with the other choices.
-  const which = n => pick('Which books', n ? [...shows, ['waiting', waitsFor()]] : shows, show[0], id => (id === 'waiting' ? app.go('#library/waiting') : choose('libShow')(id)));
+  const choices = shows.map(([id, name]) => [id, name]); // pick's third field is a typeface, not the filter predicate
+  const which = n => pick('Which books', n ? [...choices, ['waiting', waitsFor()]] : choices, show[0], id => (id === 'waiting' ? app.go('#library/waiting') : choose('libShow')(id)));
   let books = which(howMany(n => { if (page.isConnected && !books.contains(document.activeElement)) { const now = which(n); books.replaceWith(now); books = now; } }));
   const web = urlLine(() => { if (shelf._update) shelf._update(ctx); });
   const lead = h('div', { class: 'lib-lead' },
     h('h1', null, books, ' ', pick('Order', [...(shelves ? [['laid', shelves.title]] : []), ...orders.map(id => [id, ORDERS[id][0]])], shelves ? 'laid' : sort, choose('libSort', ['library.order', 'library.group']))),
-    h('div', { class: 'lib-do' }, adding.el, addFrom(web.open), h('button', { type: 'button', class: 'word lib-import', onclick: chooseFiles }, 'Add books')));
+    h('div', { class: 'lib-do' }, adding.el, addFrom(web.open, { files: true })));
   lead.querySelector('h1').after(h('a', { class: 'word', href: '#your-reading' }, 'Your reading'));
   const shelf = h('div', { class: 'shelf' }), strip = h('section', { class: 'lib-hand' });
   page.append(lead, web.el, shelf, strip);
@@ -234,25 +280,44 @@ export function mount(main, r, app) {
   // ----- the shelf -----
   const as = [show[0], sort, shelves?.title, pulled && libraryPull.label].join('|'); if (as !== laid) { leaveShelf(); laid = as; unseen = null; }
   const ctx = {
-    all, groups, works: all.filter(w => !isManuscript(w)), sort, selected, unseen, matches: pulled,
+    all, groups, works: all.filter(w => !isManuscript(w)), sort, selected, unseen, matches: pulled, bind, roomOrder,
     select(id) { if (!A.get(id)) return; if (id !== named) unname(); const other = id !== ctx.selected; ctx.selected = id; store.set('libSel', id); draw(); const w = A.get(id); if (other) told(w.title || w.id, linesOf(w).by); },
-    open(id) { const to = openTarget(id); if (to) opens(document.getElementById('book-' + id), () => app.go(to)); },
+    open(id) { const to = openTarget(id); if (to) opens(page.querySelector('.lib-down[open] .lib-cover') || document.getElementById('book-' + id), () => app.go(to)); },
   };
 
+  lead.querySelector('.lib-do').before(findBook(app, ctx, shelf));
+  const leaf = journal();
+  const details = w => isManuscript(w) ? null : h('a', { class: 'word lib-details', 'aria-label': 'Details for ' + (w.title || w.id), href: '#library/' + w.id + '/details' }, w.title || w.id);
+  ctx.take = takeDown(page, shelf, ctx, leaf, w => ({ ...linesOf(w), word: openLabel(w), said: inHand(w, ctx.open)[1], more: details(w) }));
   const hold = () => {
     state.about = { ref: ctx.selected, title: A.label(ctx.selected) }; // Ask is about the book in hand
-    const at = document.activeElement, on = strip.contains(at) && (at.matches('.primary') ? '.primary' : '.lib-go .word');
-    strip.replaceChildren(...inHand(A.get(ctx.selected), ctx.open, isManuscript(A.get(ctx.selected)) ? naming(A.get(ctx.selected)) : h('a', { class: 'word', href: `#library/${ctx.selected}/details` }, 'Details')).filter(Boolean)); fitTitle(strip);
+    const at = document.activeElement, on = strip.contains(at) && (at.matches('.primary') ? '.primary' : '.lib-details, .lib-go .word');
+    const w = A.get(ctx.selected), [book, said, actions] = inHand(w, ctx.open, isManuscript(w) && naming(w));
+    if (!isManuscript(w)) {
+      const heading = book.querySelector('h2'); heading.setAttribute('aria-label', heading.textContent); heading.replaceChildren(details(w));
+    }
+    const { thread, draw, margin, ties } = leaf(w);
+    const large = page.clientHeight - shelf.offsetTop >= 445 * U();
+    strip.classList.toggle('lib-journal', large);
+    if (large) book.append(thread);
+    strip.replaceChildren(...[actions, book, said || large && margin, large && ties].filter(Boolean));
+    fitTitle(strip);
+    if (large) draw();
     if (on) strip.querySelector(on)?.focus({ preventScroll: true }); // drawn again under your hand
   };
   const { draw, told, leave } = shelve(page, shelf, app, ctx, hold, 'Your books', w => { const { by, of } = linesOf(w); return isManuscript(w) ? joined([by, of]) : of; });
   if (closed === ctx.selected) strip.querySelector('.primary')?.focus({ preventScroll: true }); // back from its details, you are at the book
   const unhear = on('archive:named', hold); // the chapter you left off at has its name now
+  const size = new ResizeObserver(() => {
+    if (page.isConnected && strip.classList.contains('lib-journal') !== (page.clientHeight - shelf.offsetTop >= 445 * U())) hold();
+    else if (page.isConnected) fitTitle(strip);
+  });
+  size.observe(strip); size.observe(page); size.observe(lead);
 
   // ----- keys -----
   app.onKey(['e', 'E'], () => { if (!isManuscript(A.get(ctx.selected))) app.go(`#library/${ctx.selected}/details`); });
   return {
-    destroy: () => { unseen = !shelf.dataset.mode ? ctx.unseen : movedOn(shelf, ctx.selected) ? ctx.selected : null; setTimeout(() => { unseen = null; }); adding.leave(); leave(); unhear(); },
+    destroy: () => { size.disconnect(); unseen = !shelf.dataset.mode ? ctx.unseen : movedOn(shelf, ctx.selected) ? ctx.selected : null; setTimeout(() => { unseen = null; }); adding.leave(); leave(); unhear(); },
     focus: () => strip.querySelector('.primary'),
   };
 }

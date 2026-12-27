@@ -77,6 +77,7 @@ try {
     );
     // Clear and test arrow navigation in the list
     await goInput.fill('');
+    await goInput.press('F2');
     await page.waitForSelector('#finder .fi-hit', { timeout: 4000 });
     await goInput.press('ArrowDown');
     await page.waitForFunction(
