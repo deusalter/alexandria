@@ -114,11 +114,11 @@ export default async function walk({ page: p, dir, theme, light, shot, report = 
     await wait('.thr:not(.short):has-text("Keep the letter sealed.")');
     const next = state.seen[start];
     report(state.kind + ' reply ' + next.agent + ' received result=' + next.prompt.includes(text) + ' signature=' + /changed this|wrote this|page \[note:/.test(next.prompt) + ' path=' + next.prompt.includes('The third chapter'));
-    const before = '.thr.short .thr-asked';
+    const before = '.thr.short .thr-asked' + (state.kind === 'compare' ? ':has-text("Change the chapter")' : '');
     await click(before);
   };
   const errors = [];
-  for (const kind of ['motive', 'plan', 'compare', 'ask']) {
+  for (const kind of ['ask', 'compare', 'plan', 'motive']) {
     const { root, id, rel, texts } = await novel(path.join(dir, kind));
     const state = { kind, rel, seen: [], gate: held() };
     visits.set(path.resolve(root), state);
@@ -230,6 +230,7 @@ export default async function walk({ page: p, dir, theme, light, shot, report = 
         await p.fill('.dl-line', question);
         await p.press('.dl-line', 'Enter');
         await within(() => state.seen.length, 'receiving Ask');
+        await snap('asking');
         const line = find('.writing-page .cm-line:has-text("Where did you get this")');
         await line.click({ timeout: 1500 }).catch(() => {});
         if (await p.evaluate(() => document.activeElement.closest('.writing-page') !== null)) {
@@ -240,7 +241,8 @@ export default async function walk({ page: p, dir, theme, light, shot, report = 
         }
         report('Ask writing=' + (expected !== original) + ' still open=' + await find('.dl-line').isVisible());
         state.gate.go();
-        if (!await find('.dl-line').isVisible()) await click('#ask');
+        await within(() => state.seen[0].prompt.includes('next chapter'), 'plan question');
+        if (!await find('.dl-line').count()) await click('#ask');
         await wait('.dl-a .ans-body');
         await wait('.dl-foot button[data-agent]');
         report('Ask files ' + JSON.stringify(updated()) + ' ' + await summary());
