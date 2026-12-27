@@ -349,6 +349,14 @@ html[data-light=night] .page.studio-home {
   scrollbar-width: thin;
   scrollbar-color: transparent transparent;
 }
+.sh-track.is-overflow-r {
+  -webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 44px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 44px), transparent 100%);
+}
+.sh-track.is-overflow-l.is-overflow-r {
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 32px, #000 calc(100% - 44px), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0%, #000 32px, #000 calc(100% - 44px), transparent 100%);
+}
 .sh-panorama.has-strands .sh-track {
   grid-column: 2;
 }
@@ -356,11 +364,11 @@ html[data-light=night] .page.studio-home {
 .sh-strip {
   display: flex;
   align-items: flex-end;
-  gap: 16px;
+  gap: 18px;
   width: max-content;
   min-width: 100%;
   padding-top: 4px;
-  padding-right: 12px;
+  padding-right: 16px;
 }
 
 .sh-act {
@@ -372,6 +380,24 @@ html[data-light=night] .page.studio-home {
 .sh-act-head {
   display: flex;
   align-items: baseline;
+  gap: 14px;
+}
+.sh-act-head-solo {
+  justify-content: flex-start;
+}
+.sh-add-chapter-head {
+  font-family: var(--f-label);
+  font-size: max(13px, var(--t-1));
+  text-transform: none;
+  color: var(--ink-soft);
+  padding: 2px 8px;
+  border: 1px dashed color-mix(in srgb, var(--rule) 85%, transparent);
+  white-space: nowrap;
+}
+.sh-add-chapter-head:hover {
+  color: var(--ink);
+  border-color: var(--ink-soft);
+  background: var(--wash-1);
 }
 .sh-act-toggle {
   display: inline-flex;
@@ -403,14 +429,15 @@ html[data-light=night] .page.studio-home {
 .sh-act-row {
   display: flex;
   align-items: flex-start;
-  gap: 12px;
+  gap: 16px;
 }
 
-/* Folded act spine */
+/* Folded act spine: right margin accounts for stacked edge overhang so its visual gap matches other cards */
 .sh-act-spine {
   flex: none;
   width: var(--sh-spine-w);
   height: var(--sh-sheet-h);
+  margin-right: 10px;
   margin-bottom: 48px;
   background: var(--ground-2);
   color: var(--ink);
@@ -452,6 +479,7 @@ html[data-light=night] .page.studio-home {
   font-size: max(13px, var(--t-1));
   color: var(--ink-soft);
   font-variant-numeric: oldstyle-nums;
+  white-space: nowrap;
 }
 
 /* Individual chapter column */
@@ -665,10 +693,12 @@ html[data-light=night] .page.studio-home {
   font-weight: 600;
 }
 
-/* Dedicated title row well clear of the deepest 14px draft pile */
+/* Dedicated title row well clear of the deepest 14px draft pile; right padding keeps long titles from touching neighbours */
 .sh-sheet-cap {
   margin-top: 16px;
   min-height: 32px;
+  padding-right: 10px;
+  box-sizing: border-box;
   font-family: var(--f-text);
   font-size: max(14px, var(--t-2));
   line-height: 1.28;
@@ -740,28 +770,50 @@ html[data-light=night] .page.studio-home {
 .sh-solo-col {
   position: relative;
   z-index: 2;
-  width: min(380px, 84%);
+  width: min(390px, 84%);
   align-items: center;
 }
-.sh-solo-sheet {
+/* Higher specificity than .sh-sheet.form-thought so the solo slip is opaque warm paper with cords cleanly behind it */
+.sh-solo-col .sh-sheet.sh-solo-sheet {
   width: 100%;
   height: auto;
   min-height: calc(210 * var(--u, 1px));
-  padding: calc(22 * var(--u, 1px)) calc(26 * var(--u, 1px));
-  background: var(--sh-draft-paper);
-  border: 1px solid var(--accent);
-  box-shadow: 0 14px 30px -18px var(--sh-draft-shadow);
+  padding: calc(24 * var(--u, 1px)) calc(28 * var(--u, 1px));
+  background: color-mix(in srgb, var(--leaf) 48%, #fffdf6);
+  border: 1px solid color-mix(in srgb, var(--ink) 22%, var(--rule));
+  box-shadow:
+    0 18px 34px -18px var(--sh-draft-shadow),
+    0 3px 10px -4px var(--sh-draft-shadow);
   transform: none;
 }
-.sh-solo-col:hover .sh-solo-sheet {
+html[data-light=night] .sh-solo-col .sh-sheet.sh-solo-sheet {
+  background: var(--sh-draft-paper);
+  border-color: color-mix(in srgb, var(--ink) 24%, var(--rule));
+}
+.sh-solo-col:hover .sh-sheet.sh-solo-sheet {
   transform: translateY(-2px);
 }
-.sh-solo-sheet .sh-sheet-body {
+/* Small brass/ink pin at top center holding the slip onto the waiting sewing frame */
+.sh-solo-pin {
+  position: absolute;
+  top: -5px;
+  left: 50%;
+  width: 9px;
+  height: 9px;
+  transform: translateX(-50%);
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, .25);
+}
+.sh-solo-col .sh-sheet.sh-solo-sheet .sh-sheet-body {
   max-height: none;
   -webkit-line-clamp: 6;
   font-size: clamp(18px, calc(21 * var(--u, 1px)), 23px);
   line-height: 1.5;
   margin-top: calc(8 * var(--u, 1px));
+}
+.sh-ch-title.is-untitled {
+  border-bottom-color: color-mix(in srgb, var(--rule) 65%, transparent);
 }
 .sh-solo-col .sh-sheet-cap {
   margin-top: calc(14 * var(--u, 1px));

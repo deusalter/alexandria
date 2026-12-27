@@ -98,6 +98,10 @@ await check('Studio Home distinguishes draft/plan/thought/empty forms, uses Cont
     ok(s.capBelowSheet, `sheet ${s.n} title stands clear below sheet`);
   }
 
+  // Selecting empty chapter 4 chooses NO stage (none of Thought/Planned/Drafted/Revised checked)
+  await p.click('.sh-chapter[data-n="4"]');
+  await p.waitForFunction(() => document.querySelectorAll('.sh-status-btn.is-on').length === 0);
+
   // Selecting chapter 2 reveals lower "Write" button, Codex remark in theme hand, and structured right pane
   await p.click('.sh-chapter[data-n="2"]');
   await p.waitForSelector('.sh-write-btn-sub');
@@ -278,6 +282,9 @@ await check('single thought alone centers on waiting cords and offers plain fold
   writeFile(a.dir, 'memory/notes/Winter Notes/Bridge.md', '# Bridge\n\nTimber piers over the estuary.\n');
 
   const p = await open(a, '#studio');
+  // Solo thought title field below is empty and ready (no "Chapter 1" repeated in grey)
+  equal(await p.locator('.sh-ch-title').getAttribute('placeholder'), '', 'solo thought title field has no repeated Chapter 1 placeholder');
+  equal(await p.locator('.sh-solo-col .sh-sheet-cap').count(), 0, 'solo thought slip omits repeated Chapter 1 caption');
   ok(await p.locator('.sh-solo-stage .sh-waiting-cords').isVisible(), 'solo thought shows waiting sewing cords');
   ok(await p.locator('.sh-solo-sheet').isVisible(), 'solo thought shows generous centered slip');
 

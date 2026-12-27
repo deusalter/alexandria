@@ -77,12 +77,13 @@ function hasAnyPlanContent(ch, plan) {
   );
 }
 
-/** Stage for the lower-left selector ('thought'|'planned'|'drafted'|'revised'). */
+/** Stage for the lower-left selector ('thought'|'planned'|'drafted'|'revised'|''). Empty chapters choose none. */
 function chapterStatus(ch, plan) {
   if (plan?.status && STATUS_LABEL[plan.status]) return plan.status;
   if ((ch.words || 0) > 0) return 'drafted';
   if (plan && (plan.plan?.trim() || plan.scenes?.length || plan.lines?.length)) return 'planned';
-  return 'thought';
+  if (hasAnyPlanContent(ch, plan)) return 'thought';
+  return '';
 }
 
 /** Physical card form in the panorama: 'draft' | 'plan' | 'thought' | 'empty'. */
@@ -534,10 +535,19 @@ export function mountHome(host, route, ctx) {
     return null;
   }
 
+  function updateTrackFade() {
+    const overR = trackEl.scrollWidth - trackEl.clientWidth - trackEl.scrollLeft > 4;
+    const overL = trackEl.scrollLeft > 4;
+    trackEl.classList.toggle('is-overflow-r', overR);
+    trackEl.classList.toggle('is-overflow-l', overL);
+  }
+  trackEl.addEventListener('scroll', updateTrackFade, { passive: true });
+
   function scheduleStrandsRedraw() {
     cancelAnimationFrame(redrawStrandsRaf);
     redrawStrandsRaf = requestAnimationFrame(() => {
       if (dead) return;
+      updateTrackFade();
       drawStrands({
         namesEl: strandNamesEl,
         svgWrapEl: strandsSvgWrap,
@@ -711,7 +721,7 @@ export function mountHome(host, route, ctx) {
           'data-kind': 'chapter',
           'data-n': String(n),
           'aria-selected': 'true',
-          'aria-label': `1. ${title}, ${STATUS_LABEL[st]}`,
+          'aria-label': `1. ${title}${st ? ', ' + STATUS_LABEL[st] : ''}`,
           onclick: () => selectChapter(n),
           ondblclick: () => ctx.go(`#studio/${msId}/${nn(n)}`),
           onkeydown: (e) => onChapterKey(e, n),
@@ -719,10 +729,11 @@ export function mountHome(host, route, ctx) {
         h(
           'div',
           { class: `sh-sheet form-${form} sh-solo-sheet` },
+          h('span', { class: 'sh-solo-pin', 'aria-hidden': 'true' }),
           h('div', { class: 'sh-sheet-top' }, h('span', { class: 'sh-sheet-no' }, '1')),
           preview.text ? h('div', { class: `sh-sheet-body is-${preview.kind}` }, preview.text) : null
         ),
-        h('div', { class: 'sh-sheet-cap' }, title)
+        ch.title?.trim() ? h('div', { class: 'sh-sheet-cap' }, ch.title.trim()) : null
       );
 
       const addBtn = h(
@@ -748,8 +759,24 @@ export function mountHome(host, route, ctx) {
 
     visibleColumns = [];
     const actEls = [];
+    // Place "+ Chapter" in the head of the last open act (or first group if no acts) so it is always reachable without scrolling
+    let addHostIdx = -1;
+    for (let gi = groups.length - 1; gi >= 0; gi--) {
+      const g = groups[gi];
+      if (!(g.part !== null && foldedParts.has(g.part))) {
+        addHostIdx = gi;
+        break;
+      }
+    }
+    const makeAddBtn = () =>
+      h(
+        'button',
+        { type: 'button', class: 'sh-add-chapter-head', onclick: () => addNewChapter() },
+        essay ? '+ Section' : '+ Chapter'
+      );
 
-    for (const group of groups) {
+    for (let gi = 0; gi < groups.length; gi++) {
+      const group = groups[gi];
       const hasAct = group.part !== null;
       const isFolded = hasAct && foldedParts.has(group.part);
 
@@ -791,7 +818,7 @@ export function mountHome(host, route, ctx) {
           },
           h('span', { class: 'sh-spine-top' }, foldIcon(true), range ? h('span', { class: 'sh-spine-range' }, range) : null),
           h('span', { class: 'sh-spine-title' }, group.title),
-          h('span', { class: 'sh-spine-count' }, plural(group.chapters.length, 'chapter', 'chapters'))
+          h('span', { class: 'sh-spine-count' }, num(group.chapters.length))
         );
 
         visibleColumns.push({
@@ -855,7 +882,7 @@ export function mountHome(host, route, ctx) {
             'data-kind': 'chapter',
             'data-n': String(n),
             'aria-selected': String(isSelected),
-            'aria-label': `${idx + 1}. ${title}, ${STATUS_LABEL[st]}${footText ? ', ' + footText : ''}`,
+            'aria-label': `${idx + 1}. ${title}${st ? ', ' + STATUS_LABEL[st] : ''}${footText ? ', ' + footText : ''}`,
             onclick: () => selectChapter(n),
             ondblclick: () => ctx.go(`#studio/${msId}/${nn(n)}`),
             onkeydown: (e) => onChapterKey(e, n),
@@ -910,43 +937,43 @@ export function mountHome(host, route, ctx) {
         return col;
       });
 
+      const showAddHere = gi === addHostIdx;
+      const actHeadEl = hasAct
+        ? h(
+            'div',
+            { class: 'sh-act-head' },
+            h(
+              'button',
+              {
+                type: 'button',
+                class: 'sh-act-toggle',
+                'aria-expanded': 'true',
+                onclick: () => {
+                  foldedParts.add(group.part);
+                  renderPanorama();
+                },
+              },
+              foldIcon(false),
+              h('span', { class: 'sh-act-name' }, group.title),
+              h('span', { class: 'sh-act-count' }, plural(group.chapters.length, 'chapter', 'chapters'))
+            ),
+            showAddHere ? makeAddBtn() : null
+          )
+        : showAddHere
+          ? h('div', { class: 'sh-act-head sh-act-head-solo' }, makeAddBtn())
+          : null;
+
       const actWrap = h(
         'div',
-        { class: 'sh-act' + (hasAct ? ' has-head' : '') },
-        hasAct
-          ? h(
-              'div',
-              { class: 'sh-act-head' },
-              h(
-                'button',
-                {
-                  type: 'button',
-                  class: 'sh-act-toggle',
-                  'aria-expanded': 'true',
-                  onclick: () => {
-                    foldedParts.add(group.part);
-                    renderPanorama();
-                  },
-                },
-                foldIcon(false),
-                h('span', { class: 'sh-act-name' }, group.title),
-                h('span', { class: 'sh-act-count' }, plural(group.chapters.length, 'chapter', 'chapters'))
-              )
-            )
-          : null,
+        { class: 'sh-act' + (actHeadEl ? ' has-head' : '') },
+        actHeadEl,
         h('div', { class: 'sh-act-row' }, ...sheetEls)
       );
 
       actEls.push(actWrap);
     }
 
-    const addChapterBtn = h(
-      'button',
-      { type: 'button', class: 'sh-add-chapter', onclick: () => addNewChapter() },
-      essay ? '+ Section' : '+ Chapter'
-    );
-
-    stripEl.replaceChildren(...actEls, addChapterBtn);
+    stripEl.replaceChildren(...[...actEls, addHostIdx < 0 ? makeAddBtn() : null].filter(Boolean));
     scheduleStrandsRedraw();
   }
 
@@ -1189,11 +1216,12 @@ export function mountHome(host, route, ctx) {
     const st = chapterStatus(ch, plan);
     const showLowerWrite = Number(n) !== Number(stoppedN);
 
+    const isSoloThought = chs.length === 1 && Number(chs[0].words || 0) === 0;
     const chTitleInput = h('input', {
       type: 'text',
-      class: 'sh-ch-title',
+      class: 'sh-ch-title' + (!ch.title?.trim() ? ' is-untitled' : ''),
       value: ch.title || '',
-      placeholder: essay ? `Section ${idx + 1}` : `Chapter ${idx + 1}`,
+      placeholder: isSoloThought ? '' : essay ? `Section ${idx + 1}` : `Chapter ${idx + 1}`,
       'aria-label': 'Chapter title',
       onchange: () => {
         const nextTitle = chTitleInput.value.trim();
