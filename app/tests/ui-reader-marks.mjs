@@ -14,8 +14,10 @@ await check('four actions sit together, clear of the heading and the initial', a
   const layout = await bar.evaluate(el => {
     const b = el.getBoundingClientRect(), t = document.querySelector('.book .text-title').getBoundingClientRect();
     const r = getSelection().getRangeAt(0).getBoundingClientRect();
+    const drop = document.querySelector('p.drop'), top = drop.getBoundingClientRect().top;
+    const bottom = top + AX.state.page.flow.geo.line * parseFloat(getComputedStyle(drop, '::first-letter').initialLetter);
     return { centered: Math.abs(b.left + b.width / 2 - r.left - r.width / 2) < 2,
-      clear: b.top > t.bottom && (b.bottom <= r.top || b.top >= r.bottom) };
+      clear: b.top > t.bottom && (b.bottom <= top || b.top >= Math.max(bottom, r.bottom)) };
   });
   ok(layout.clear && layout.centered, 'selection bar ' + JSON.stringify(layout));
   const more = bar.getByRole('button', { name: 'More', exact: true });
