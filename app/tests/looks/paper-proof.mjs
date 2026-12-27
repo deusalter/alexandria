@@ -5,9 +5,18 @@ export default async ({page,light}) => {
   await input.fill('the');
   await page.waitForSelector('.fi-hit mark');
   await input.blur();
+  await page.waitForFunction(()=>document.querySelectorAll('.fi-group[data-count]').length>=3);
+  await page.evaluate(()=>new Promise(resolve=>{
+    let timer;
+    const watch=new MutationObserver(still);
+    function still(){clearTimeout(timer);timer=setTimeout(()=>{watch.disconnect();resolve()},650)}
+    watch.observe(document.querySelector('#finder'),{childList:true,subtree:true});
+    still();
+  }));
   await page.evaluate(async()=>{ await document.fonts.ready; await Promise.all(document.getAnimations().filter(a=>a.effect.getComputedTiming().endTime<10000).map(a=>a.finished.catch(()=>{}))); });
   const shot = async () => 'data:image/png;base64,'+(await page.screenshot({clip:{x:36,y:8,width:600,height:540},animations:'disabled'})).toString('base64');
   const before=await shot();
+  if(light === "day"){
   await page.evaluate(async()=>{
     const root=document.documentElement;
     root.style.setProperty('--grain',getComputedStyle(document.body).backgroundImage);
@@ -41,6 +50,7 @@ async function paper() {
     if(light==='day')document.documentElement.style.setProperty('--paper','var(--tile)');
     await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
   },light);
+  }
   const after=await shot();
   await page.evaluate(async({before,after,light})=>{
     const panel=document.createElement('div');
