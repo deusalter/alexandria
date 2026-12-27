@@ -3,6 +3,7 @@ import path from 'node:path';
 import { check, end, open } from './helpers/novel.mjs';
 import { equal, ok } from './helpers/bare.mjs';
 import { setEntityAgentAccess, setFolderAgentAccess } from '../server/notes/privacy.mjs';
+import { beginMove } from '../server/notes/half-moved.mjs';
 import { syncNoteIndex } from '../server/notes/index-db.mjs';
 
 const root = 'The Salt Assize', at = f => root + '/' + f;
@@ -13,7 +14,7 @@ const loose = {
   'Archive/One.md': '#archived', 'Old/Two.md': '', 'Private/Three.md': '',
 };
 for (let i = 1; i <= 5; i++) {
-  loose['Post ' + i + '.md'] = '#letters';
+  loose['Post ' + i + '.md'] = i === 1 ? '---\nType: letters\n---' : '---\ntype: ""\n---\n#letters';
   if (i < 5) loose['Stanza ' + i + '.md'] = '#poems';
 }
 const a = await open({ notes: Object.fromEntries(Object.entries(loose).map(([f,t]) => [at(f),t])) });
@@ -37,6 +38,12 @@ await check('only clear groups of five, no old or closed notes or folders', asyn
 await check('a stale or unsafe choice moves nothing', async () => {
   for (const folder of ['Archive', 'Private', 'New', '../Outside']) {
     equal((await send({ notes: [...chosen.slice(1), { ...chosen[0], folder: at(folder) }] })).status, 409);
+  }
+  const post = chosen.find(n => n.proposed);
+  for (const folder of ['Archive', '', 'A/B']) {
+    const invalid = await send({ notes: [{ ...post, folder: at(folder) }] });
+    equal(invalid.status, 400);
+    ok(invalid.error.includes('folder'));
   }
   await shut('Tobit.md', true);
   equal((await send({ notes: chosen })).status, 409);
@@ -72,10 +79,32 @@ await check('Step back refuses collisions and closed notes, then brings the grou
   equal((await send({ back })).status, 409);
   equal(a.note(at('Day.md')), 'Another day');
   fs.renameSync(newFile, newFile + '.kept');
+  loose['Day.md'] += '\nAn edit after filing.';
+  fs.writeFileSync(path.join(path.dirname(newFile), 'World/Day.md'), loose['Day.md']);
   const r = await send({ back });
   equal(r.status, 200, r.error);
   for (const [f, t] of Object.entries(loose)) equal(a.note(at(f)), t, f);
   equal(fs.existsSync(path.join(path.dirname(newFile), 'Post')), false);
   equal((await send({ back })).status, 409);
+});
+await check('restart makes the missing folder and signs only the moves that succeeded', async () => {
+  await a.srv.close();
+  const home = path.join(a.dir, 'memory/notes', root);
+  const moves = [['Day.md','World'], ['Post 1.md','Post'], ['Tobit.md','People']].map(([file, folder]) =>
+    ({ from: at(file), to: at(folder + '/' + file) }));
+  const step = { id: 'in-progress', root, by: 'Alexandria', at: new Date().toISOString(), moves, created: [at('Post')] };
+  await beginMove(a.dir, { ...moves[0], isDir: false, versions: moves.slice(1).map(m => [m.from, m.to]), writes: [],
+    filing: { project: path.basename(a.at), roots: [root], step } });
+  fs.renameSync(path.join(home, 'Day.md'), path.join(home, 'World/Day.md'));
+  fs.writeFileSync(path.join(home, 'People/Tobit.md'), 'Another occupant');
+  await a.start();
+  await syncNoteIndex(a.dir);
+  const info = await a.call('GET', url + '?summary&folder=' + encodeURIComponent(root));
+  equal(info.back?.count, 2);
+  equal(a.note(at('Post/Post 1.md')), loose['Post 1.md']);
+  equal(a.note(at('People/Tobit.md')), 'Another occupant');
+  equal((await send({ back: step.id })).status, 200);
+  for (const [f, t] of Object.entries(loose)) equal(a.note(at(f)), t, f);
+  equal(a.note(at('People/Tobit.md')), 'Another occupant');
 });
 await end();

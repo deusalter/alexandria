@@ -11,9 +11,11 @@ function kind(text) {
   return families.find(s => s.split(' ').includes(value))?.split(' ')[0] || value;
 }
 const values = v => [v].flat().filter(s => typeof s === 'string' && s.trim() && s.length <= 80);
+const fields = props => Object.fromEntries(Object.entries(props).map(([k, v]) => [k.toLowerCase(), v]));
+const kinds = props => [props.type, props.kind, props.category].map(values).find(list => list.length);
 function clues(props, tags, template, cast) {
-  props = Object.fromEntries(Object.entries(props).map(([k, v]) => [k.toLowerCase(), v]));
-  return [values(props.type ?? props.kind ?? props.category), values(tags), values(template || props.template), values(cast)].map(list => [...new Set(list.map(kind))].filter(Boolean));
+  props = fields(props);
+  return [kinds(props) || [], values(tags), values(template || props.template), values(cast)].map(list => [...new Set(list.map(kind))].filter(Boolean));
 }
 const common = new Set('that this with from were they there their what when where would could should about after before into have been more some only each then than another over under will which your just them these those other also very'.split(' '));
 const words = text => new Set(fold(text).match(/\p{L}{4,}/gu)?.filter(w => !common.has(w)).slice(0, 64) || []);
@@ -52,7 +54,7 @@ export async function rank(db, { archiveDir, root, rules, filing, note, choices,
     for (const { path } of db.prepare("SELECT path FROM files WHERE folder=? AND kind='markdown' ORDER BY name_lower").iterate(root)) {
       if (!allowed(path).allowed) continue;
       const r = read.get(path), props = JSON.parse(r.frontmatter_json), tags = JSON.parse(r.tags_json);
-      const names = values(props.type ?? props.kind ?? props.category ?? tags);
+      const names = kinds(fields(props)) || values(tags);
       add(r.title || base(path), r.opening, clues(props, tags), outgoing.all(path), {
         path, rev: r.mtime_ms + '/' + r.size, group: names.length === 1 ? names[0] : null,
       });

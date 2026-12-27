@@ -52,8 +52,11 @@ export async function putAway(dir, { root, notes, back }) {
     const moves = notes.map(({ path: from, folder, rev, proposed }) => {
       requireCurrent(loose.has(from) && loose.get(from).rev === rev && typeof folder === 'string');
       if (!folders.has(folder)) {
-        requireCurrent(plan.proposed.includes(proposed) && parent(folder) === root && !old.test(name(folder)) &&
-          !here.separate.includes(folder) && (!created.has(proposed) || created.get(proposed) === folder));
+        requireCurrent(plan.proposed.includes(proposed) && (!created.has(proposed) || created.get(proposed) === folder));
+        if (parent(folder) !== root || folder !== root + '/' + name(folder) || old.test(name(folder)) ||
+            /[\\/]|[. ]$/.test(name(folder)) || name(folder).startsWith('.') || here.separate.includes(folder)) {
+          throw Object.assign(new Error('Choose another name for the new folder.'), { statusCode: 400 });
+        }
         created.set(proposed, folder);
       }
       return { from, to: folder + '/' + name(from), rev };

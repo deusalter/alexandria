@@ -49,7 +49,7 @@ export async function signFiling(dir, { project, roots, step }) {
     const doc = await readJsonIfExists(file, { folders: roots, showFirst: false });
     const steps = doc.putAway ?? [], index = steps.findIndex(s => s.id === step.id);
     if (index < 0) steps.push(step);
-    else if (step.back) steps[index] = step;
+    else if (step.back || step.returned) steps[index] = step;
     else return;
     await atomicWriteJson(file, { ...doc, putAway: steps });
   });
