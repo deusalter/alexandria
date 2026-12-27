@@ -126,7 +126,7 @@ async function run({ work, text }, cold) {
     // note, the graph and Search. No browser or agent runs here.
     for (const url of [
       'start.js', 'corpus.js?mode=lean', 'state', 'health', 'import', 'import/highlights/waiting',
-      'compositions', 'proposals?status=accepted', 'sync/status', 'sync/conflicts', 'archive/check',
+      'compositions', 'proposals?status=accepted', 'sync/conflicts', 'sync/status', 'archive/check',
       'works/' + work + '/texts', 'texts/' + text, 'notes/quoting?textId=' + text,
       ...['draft', 'plans', 'people', 'people?now=1', 'people/notes', 'suggestions', 'disagreements', 'belongs', 'asked', 'days', 'versions'].map(p => ms + '/' + p),
       'studio/projects', 'notes/list?limit=5000', 'notes/tree?folder=', 'notes/list?folder=&recursive=false&sort=name&limit=5000',
