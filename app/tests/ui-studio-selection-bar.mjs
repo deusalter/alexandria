@@ -42,12 +42,39 @@ await run([
     await p.click('.thr-act >> text=Step back');
     await within(() => a.text(2).includes('The carts stood ready.'), 'the original words');
   }),
+  ...['Answer', 'Ask another'].map(action => () => check(action + ' follows the replacement without widening the selection', async () => {
+    const a = await open({ ready, answer: [...change(2, 'carts', 'wagons'), 'end'] }), { p } = a;
+    await choose(p, 'carts');
+    await p.click(bar + ' >> text=Ask');
+    await p.waitForSelector('.thr-with button');
+    await p.fill('.thr-ask', 'Replace this.');
+    await p.press('.thr-ask', 'Enter');
+    await within(() => a.text(2).includes('wagons'), 'the first replacement');
+    await p.click('.thr-act >> text=' + action);
+    await p.waitForSelector('.thr-with button');
+    equal(await p.textContent('.thr-asking .thr-name'), '“wagons”', 'the revised passage');
+    a.said.answer = [...change(2, 'wagons', 'carriages'), ...change(2, 'The horse ate a hat.', 'It slept.'), 'end'];
+    await p.fill('.thr-ask', 'Try again.');
+    await p.press('.thr-ask', 'Enter');
+    await within(() => a.text(2).includes('carriages'), 'the second replacement');
+    equal(a.record(2).about.part.words, 'wagons', 'the question points at the new words');
+    ok(a.text(2).includes('The horse ate a hat.'), 'another sentence still waits');
+  })),
+  () => check('moving focus to the margin dismisses the bar', async () => {
+    const { p } = await open({ ready });
+    await choose(p, 'carts');
+    await p.waitForSelector(bar);
+    await p.keyboard.press('Alt+k');
+    await p.waitForSelector('.thr-ask:focus');
+    equal(await p.isVisible(bar), false, 'only the question is open');
+  }),
   () => check('Shift, keyboard access, copy and a note at the end of the selection', async () => {
     const { p } = await open({ ready });
+    await p.clock.install();
     await choose(p, 'stood', true);
     await p.keyboard.down('Shift');
     for (let i = 0; i < 5; i++) await p.keyboard.press('ArrowRight');
-    await p.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+    await p.clock.runFor(500);
     equal(await p.isVisible(bar), false, 'still extending');
     await p.keyboard.up('Shift');
     await p.waitForSelector(bar);

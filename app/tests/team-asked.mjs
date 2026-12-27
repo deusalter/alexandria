@@ -148,6 +148,21 @@ await check('the selection bar changes only the chosen words even when everythin
   equal((await a.ask({ about })).changes[0].state, 'made', 'the sentence as context for the selected change');
 });
 
+await check('a follow-up after the selected passage was rewritten by hand can only propose changes', async () => {
+  const a = await open();
+  const about = { n: 2, selectionOnly: true, part: { before: 'The ', words: 'carts', after: ' stood ready.', at: 4 } };
+  says({ ...WHY, words: 'carts', instead: 'wagons' });
+  const first = await a.ask({ about });
+  await a.save(2, a.chapter(2).replace('The wagons stood ready.', 'There was only a road.'));
+  const before = a.all();
+  says(WHY, HERS, KNOWS);
+  const reply = await a.ask({ about, after: first.id });
+  ok(reply.about.selectionOnly && !reply.about.part, 'the old scope is still restricted');
+  equal(reply.changes.map(c => c.state), ['waiting', 'waiting'], 'both changes wait');
+  equal(reply.pages[0].state, 'waiting', 'a new page waits too');
+  equal(a.all(), before, 'no direct changes');
+});
+
 await check('a change elsewhere than you pointed at says so, unless all of it stands there', async () => {
   const at = async (about, ...l) => { const a = await open(); says(...l); return (await a.ask({ about })).changes.map((c) => c.beyond || ''); }, part = { before: '', words: 'The carts stood ready.', after: '', at: 0 }, CART = { ref: `${MS}/02`, words: 'The carts stood ready.', instead: 'The carts stood waiting.' };
   equal(await at({ n: 2 }, WHY, COUNT, HERS), ['', 'chapter', 'chapter'], 'a chapter'); equal(await at({ n: 2 }, COUNT, HERS), ['', ''], 'all of it elsewhere'); equal(await at({ n: 2, part }, CART, WHY, COUNT), ['', 'words', 'words'], 'words'); equal(await at({ path: 'The Salt Assize/World/The salt law.md' }, { ref: 'note:The Salt Assize/World/The salt law.md', words: 'hanging', instead: 'grave' }, WHY), ['', 'page'], 'a page'); equal(await at({}, WHY, COUNT, HERS), ['', '', ''], 'the whole novel');

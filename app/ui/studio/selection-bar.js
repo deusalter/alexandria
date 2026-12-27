@@ -73,14 +73,14 @@ export function selectionBar({ root, view, ask, note, say }) {
   listen(window, 'pointerdown', e => {
     if (bar.contains(e.target)) return;
     hide();
-    dragging = view.contentDOM.contains(e.target) && e.button === 0;
+    dragging = view.scrollDOM.contains(e.target) && !e.target.closest('.desk-sides') && e.button === 0;
   });
   listen(window, 'pointerup', () => {
     if (dragging) { dragging = false; later(); }
   });
   listen(window, 'pointercancel', () => { dragging = false; hide(); });
   listen(window, 'blur', e => { if (e.target === window) { extending = dragging = false; hide(); } });
-  listen(document, 'focusin', e => { if (!bar.contains(e.target) && !view.dom.contains(e.target)) hide(); });
+  listen(document, 'focusin', e => { if (!bar.contains(e.target) && !view.contentDOM.contains(e.target)) hide(); });
   listen(view.contentDOM, 'beforeinput', hide);
   listen(view.scrollDOM, 'scroll', move);
   listen(window, 'resize', move);
