@@ -56,10 +56,10 @@ export function makeFlow(scroller, o) {
     const margin = Math.round(clamp((W - open) / 2 - gutter - edge, 0, 320 * scale));
     let pageH, top;
     if (type.turned) {
-      const bookGap = Math.round(clamp(H * 0.012, 8 * scale, 14 * scale));
-      const baseTop = Math.round(clamp(H * 0.032, 24 * scale, 34 * scale));
-      const baseBot = Math.round(clamp(H * 0.048, 36 * scale, 50 * scale));
-      const over = bookGap + baseTop, foot = 52 * scale + baseBot;
+      const bookGap = Math.round(clamp(H * 0.011, 8 * scale, 12 * scale));
+      const baseTop = Math.round(clamp(H * 0.028, 22 * scale, 30 * scale));
+      const baseBot = Math.round(clamp(H * 0.044, 34 * scale, 46 * scale));
+      const over = bookGap + baseTop, foot = 50 * scale + baseBot;
       pageH = Math.max(line * 8, Math.floor((H - over - foot) / line) * line);
       const extra = Math.max(0, H - over - foot - pageH);
       padTop = Math.round(baseTop + extra * 0.32);
