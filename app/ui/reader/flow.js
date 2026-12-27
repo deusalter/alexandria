@@ -377,6 +377,13 @@ export function makeFlow(scroller, o) {
       const below = geo.narrow || (side === 'right' && o.notesUnder?.());
       for (const it of P.items[side]) {
         if (it.beside) continue;   // stands beside the text or not at all
+        if (geo.fullBook && geo.narrow && it.kind === 'book') {
+          if (it.el.classList.contains('under')) { it.el.classList.remove('under'); move(P[side], it.el); moved = true; }
+          const gone = !it.open;
+          if (it.el.hidden !== gone) it.el.hidden = gone;
+          if (it.open) { it.el.style.top = ''; fold(it, false); }
+          continue;
+        }
         const at = it.anchor?.startContainer || it.anchor, blk = below && (at?.nodeType === 1 ? at : at?.parentElement)?.closest('[data-block], .text-head');
         if (blk) { const gone = shut(it); if (it.el.hidden !== gone) { it.el.hidden = gone; moved = true; } if (it._fold) fold(it, false); let last = blk; while (last.nextElementSibling?.classList.contains('under') && last.nextElementSibling !== it.el) last = last.nextElementSibling; if (it.el.previousElementSibling !== last) { it.el.classList.add('under'); it.el.style.top = ''; move(last.parentNode, it.el, last.nextSibling); moved = true; } }
         else if (!below && it.el.classList.contains('under')) { it.el.classList.remove('under'); move(P[side], it.el); moved = true; }
@@ -635,7 +642,9 @@ export function makeFlow(scroller, o) {
   function slide(P, x) {
     if (sliding) cancelAnimationFrame(sliding.frame); const s = sliding = { P, x, frame: 0 }, from = P.col.scrollLeft, t0 = performance.now(), ms = calm() ? 0 : 240;
     const step = (t) => { const k = ms ? clamp((t - t0) / ms, 0, 1) : 1; P.col.scrollLeft = from + (x - from) * (1 - (1 - k) ** 3); if (k < 1) s.frame = requestAnimationFrame(step); else { sliding = null; settle(P); know(); tell(); } };  // known at once: a face may arrive before the next frame
-    P.page.querySelectorAll('.margin > *').forEach((e) => { if (!e.hidden) e.hidden = true; }); P.tethers.replaceChildren(); P.beyond?.replaceChildren(); step(t0);
+    P.page.querySelectorAll('.margin > *').forEach((e) => { if (!e.hidden) e.hidden = true; });
+    if (geo.fullBook && geo.narrow) for (const it of P.items.right) if (it.kind === 'book') it.open = false;
+    P.tethers.replaceChildren(); P.beyond?.replaceChildren(); step(t0);
   }
 
   /** A paragraph was opened that had been folded to a line: it is set like the others. */

@@ -298,15 +298,20 @@ export function mount(host, route, ctx) {
     syncFull();
   }
   const toggleFull = () => { const next = !fullOn; setFull(next); ctx.announce?.(next ? 'Whole screen.' : 'Window.'); };
-  let unloading = false;
-  const onPageHide = () => { unloading = true; };
+  let unloading = false, fsExitTimer = 0;
+  const onPageHide = () => { unloading = true; clearTimeout(fsExitTimer); };
   addEventListener('beforeunload', onPageHide);
   addEventListener('pagehide', onPageHide);
   const onFsChange = () => {
     if (dead || unloading || ctx.quote) return;
+    clearTimeout(fsExitTimer);
     const isNow = nativeFull();
     if (!isNow && fullWanted && document.fullscreenEnabled !== false) {
-      fullWanted = false; store.set('reader.full', false);
+      // Defer clearing remembered fullscreen briefly so a browser reload/tab close (which exits fullscreen before beforeunload) never wipes the preference.
+      fsExitTimer = setTimeout(() => {
+        if (dead || unloading || nativeFull() || document.visibilityState !== 'visible') return;
+        fullWanted = false; store.set('reader.full', false); syncFull();
+      }, 180);
     } else if (isNow && !fullWanted) {
       fullWanted = true; store.set('reader.full', true);
     }
@@ -369,7 +374,7 @@ export function mount(host, route, ctx) {
   root.addEventListener('click', (e) => {
     const a = e.target.closest?.('.fnref'); if (!a) return; e.preventDefault();
     const P = flow.active, it = P?.items.right.find((x) => x.kind === 'book' && x.id === a.dataset.note), el = it?.el || P?.notes.get(a.dataset.note); if (!el) return;
-    if (it) { it.open = true; flow.settle(P); bring(it.el); } else el.scrollIntoView({ block: 'nearest' }); el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
+    if (it) { if (flow.geo.fullBook && flow.geo.narrow) for (const x of P.items.right) if (x.kind === 'book' && x !== it) x.open = false; it.open = true; flow.settle(P); bring(it.el); } else el.scrollIntoView({ block: 'nearest' }); el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
     ctx.announce?.('Note ' + ([...el.querySelectorAll('.fpara')].map((p) => p.textContent).join(' ') || el.textContent));   // the flash says nothing to who does not see it
   });
 
@@ -398,6 +403,10 @@ export function mount(host, route, ctx) {
   let tapAt = null;
   const onBookDown = (e) => {
     armFullGesture();
+    if (flow.geo.fullBook && flow.geo.narrow && !e.target.closest?.('.fnote, .fnref')) {
+      const openFn = flow.active?.items.right.filter((x) => x.kind === 'book' && x.open);
+      if (openFn?.length) { for (const x of openFn) x.open = false; flow.settle(flow.active); }
+    }
     if (!flow.type.turned || ctx.quote || e.button !== 0 || e.target.closest?.('a, button, mark, .note, .gloss, .fnote, .fnref, .plate, .selbar, .page-panel, .type-line, .read-foot, [contenteditable]')) { tapAt = null; return; }
     tapAt = { x: e.clientX, y: e.clientY, t: performance.now() };
   };
@@ -455,7 +464,7 @@ export function mount(host, route, ctx) {
     if (e.ctrlKey && e.altKey) return;   // AltGr: a sign is being typed
     if (e.altKey && k === 'ArrowLeft' && trail.length && !(typing && optionWrites(e))) { done(); back(); return; }
     if (typing && !((alt || e.altKey && !e.ctrlKey && !optionWrites(e)) && letters[low])) return;
-    if (k === 'Escape') { if (!ocrCrop.hidden) { done(); hideCrop(); } else if (!ocrNotice.hidden) { done(); hideOcrNotice(); } else if (passage.letGo()) done(); else if (notes.showing) { done(); notes.hide(); getSelection().removeAllRanges(); } else if (line.open) { done(); line.close(); } else if (look?.open) { done(); look.close(); } else if (panel.open) { done(); panel.close(); } else if (putOut()) done(); else if (original?.key(e)) done(); else if (fullOn && !ctx.quote) { done(); setFull(false); wake(); } else if (flow.type.turned && !ctx.quote && document.body.classList.contains('book-away')) { done(); wake(); } return; }
+    if (k === 'Escape') { const openFn = flow.geo.fullBook && flow.geo.narrow && flow.active?.items.right.find((x) => x.kind === 'book' && x.open); if (!ocrCrop.hidden) { done(); hideCrop(); } else if (!ocrNotice.hidden) { done(); hideOcrNotice(); } else if (openFn) { done(); openFn.open = false; flow.settle(flow.active); } else if (passage.letGo()) done(); else if (notes.showing) { done(); notes.hide(); getSelection().removeAllRanges(); } else if (line.open) { done(); line.close(); } else if (look?.open) { done(); look.close(); } else if (panel.open) { done(); panel.close(); } else if (putOut()) done(); else if (original?.key(e)) done(); else if (fullOn && !ctx.quote) { done(); setFull(false); wake(); } else if (flow.type.turned && !ctx.quote && document.body.classList.contains('book-away')) { done(); wake(); } return; }
     if (root.contains(e.target) && e.target.closest('.page-panel, .type-line') && !e.altKey && !alt) return;
     if (e.target.closest?.('button, a, summary') && (k === ' ' || k === 'Enter')) return;
     const img = !e.altKey && ((k === ' ' || k === 'Enter') ? plateAt(e.target) : /^z$/i.test(k) && !scan && plate.inSight(scroller, undefined, flow.type.turned && flow.active?.seen)); if (img) { done(); plate.show(img); return; }
@@ -760,6 +769,6 @@ export function mount(host, route, ctx) {
     follow() { flow.stay(() => { for (const c of book.chapters) { const P = flow.pageOf(c.id); if (P) { notes.follow(P, book.marks(P.id, P.chapter.blocks)); if (voices(P)) flow.settle(P); } } }); aloud?.draw(); },
     retune() { flow.setType(tuned()); }, relayout() { flow.reflow(); },
     focus() { (flow.active?.col || scroller).focus({ preventScroll: true }); },
-    destroy() { dead = true; removeEventListener('alexandria:closing', closing); removeEventListener('beforeunload', onPageHide); removeEventListener('pagehide', onPageHide); document.removeEventListener('fullscreenchange', onFsChange); document.removeEventListener('focusin', onFocusChrome); scroller.removeEventListener('pointerdown', onBookDown); scroller.removeEventListener('pointerup', onBookUp); if (!ctx.quote) { document.body.classList.remove('book-away'); document.documentElement.classList.remove('reader-full'); } for (const b of bars) b.removeEventListener('wheel', overBar); clearTimeout(resting); clearTimeout(sheetKept); clearTimeout(sayTimer); clearTimeout(ocrPollTimer); hideCrop(); if (at) keep(); document.removeEventListener('pointermove', onMove); ro.disconnect(); clearTimeout(dimmed); if (words) CSS.highlights.delete('page-find'); if (came) CSS.highlights.delete('page-came'); passage.destroy(); notes.destroy(); returns.then((r) => r?.destroy()); quoting.then((q) => q?.destroy()); aloud?.destroy(); panel.destroy(); look?.destroy(); line.destroy(); plate.destroy(); original?.destroy(); flow.destroy(); ctx.quiet?.(false); root.remove(); },
+    destroy() { dead = true; clearTimeout(fsExitTimer); removeEventListener('alexandria:closing', closing); removeEventListener('beforeunload', onPageHide); removeEventListener('pagehide', onPageHide); document.removeEventListener('fullscreenchange', onFsChange); document.removeEventListener('focusin', onFocusChrome); scroller.removeEventListener('pointerdown', onBookDown); scroller.removeEventListener('pointerup', onBookUp); if (!ctx.quote) { document.body.classList.remove('book-away'); document.documentElement.classList.remove('reader-full'); } for (const b of bars) b.removeEventListener('wheel', overBar); clearTimeout(resting); clearTimeout(sheetKept); clearTimeout(sayTimer); clearTimeout(ocrPollTimer); hideCrop(); if (at) keep(); document.removeEventListener('pointermove', onMove); ro.disconnect(); clearTimeout(dimmed); if (words) CSS.highlights.delete('page-find'); if (came) CSS.highlights.delete('page-came'); passage.destroy(); notes.destroy(); returns.then((r) => r?.destroy()); quoting.then((q) => q?.destroy()); aloud?.destroy(); panel.destroy(); look?.destroy(); line.destroy(); plate.destroy(); original?.destroy(); flow.destroy(); ctx.quiet?.(false); root.remove(); },
   };
 }

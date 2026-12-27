@@ -155,6 +155,8 @@ await check('whole screen button, Shift+F, F11, and Escape work in both modes an
   await p.waitForFunction(() => document.documentElement.classList.contains('reader-full'));
   await p.keyboard.press('Shift+F');
   await p.waitForFunction(() => !document.documentElement.classList.contains('reader-full'));
+  // Clean up persisted state so later checks start cleanly.
+  await p.waitForFunction(async () => (await (await fetch('/api/state')).json()).state?.['reader.full'] === false);
 });
 
 await check('fore-edge page stacks reflect book progress and onFocus reveals off-sheet focus', async () => {
