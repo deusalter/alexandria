@@ -49,7 +49,7 @@ function noteName(arg) {
 export function placeName(r) {
   const p = PLACES.find(x => x.id === r.surface);
   if (r.surface === 'settings' && r.arg) return 'Settings · ' + r.arg[0].toUpperCase() + r.arg.slice(1);
-  if (!p) return { 'your-reading': 'Your reading', nowhere: 'No such page', morning: 'Morning page', settings: 'Settings', export: 'Export', 'bring-in': 'Your draft', questions: 'Questions', sources: 'Sources', gathered: 'Side by side', versions: 'Two versions', days: 'Earlier days', errands: 'Errands', proposed: 'Proposed notes', two: 'Agents together' }[r.surface] || 'Library';
+  if (!p) return { 'your-reading': 'Your reading', nowhere: 'No such page', morning: 'Morning page', settings: 'Settings', export: 'Export', 'bring-in': 'Your draft', questions: 'Questions', sources: 'Sources', gathered: 'Side by side', versions: 'Two versions', days: 'Earlier days', errands: 'Errands', proposed: 'Proposed notes', two: 'Agents together', pharos: 'The Pharos' }[r.surface] || 'Library';
   let what = (r.surface === 'library' && { classics: 'Ten classics', calibre: 'A Calibre library', waiting: 'Waiting for their book' }[r.arg]) || '';
   if (r.surface === 'reader') what = bookName(r.arg || lastText('reader'));
   else if (r.surface === 'studio') {
@@ -156,7 +156,7 @@ const LISTS = ['human-memory', 'discovery'];
 /** Where you left off, if it is still there, or null. */
 export function leftOff() {
   const last = store.get('lastPlace', null), r = typeof last === 'string' && last.startsWith('#') ? parse(last) : null;
-  return r && (!r.arg || canOpen(r.arg) || LISTS.includes(r.surface)) ? whereYouWere(last) : null;
+  return r && r.surface !== 'pharos' && (!r.arg || canOpen(r.arg) || LISTS.includes(r.surface)) ? whereYouWere(last) : null;
 }
 
 /** The first arrival: the address in the bar, or first, or where you left off. */
