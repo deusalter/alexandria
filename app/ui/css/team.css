@@ -38,7 +38,7 @@ html:has(.thr) { --leaf-ink: var(--ink); }
 .thr-chosen, .thr-options { overflow: hidden auto; scrollbar-width: thin; }
 .thr-chosen { display: flex; gap: 0 var(--s-3); flex-wrap: wrap; max-height: min(9vh, calc(70 * var(--u))); }
 .thr-chosen button { color: var(--ink); overflow-wrap: anywhere; }
-.thr-chosen button::after { content: ' ×'; color: var(--accent); }
+.thr-chosen button::after { content: ' ×'; color: var(--accent-ink); }
 .thr-options { display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; align-content: start; }
 .thr-options > button { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .thr-folder { display: grid; grid-template-columns: var(--s-4) minmax(0, 1fr); padding-inline-start: min(60%, calc(var(--level) * var(--s-3))); }
