@@ -1,8 +1,7 @@
-// The Pharos Sunrise: exact same shared layoutOf geometry as scene.js (Pharos tower, full dark statue,
-// causeway, harbour, and horizon height). Sky painted once in Mordant watercolour washes (black ->
-// violet -> rose -> gold over damp laid paper); fire extinguished with faint smoke. While one watches,
-// only the sun climbs gently over the sea and the water glitter warms and widens.
-import { layoutOf as sceneLayout } from './scene.js';
+// The Pharos Sunrise: shares the exact island outline, tower, causeway, harbour, skiff, and statue
+// geometry of scene.js. Sky painted once in Mordant watercolour washes (black -> violet -> rose ->
+// gold over damp laid paper); fire extinguished with faint smoke.
+import { drawHarbourSkiff, drawPharosIsland, layoutOf as sceneLayout } from './scene.js';
 
 const mix = (a, b, t) => a + (b - a) * t;
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
@@ -80,82 +79,12 @@ function buildSky(L) {
 function buildTowerLayer(L, dpr) {
   const off = document.createElement('canvas'); off.width = Math.round(L.W * dpr); off.height = Math.round(L.H * dpr);
   const c = off.getContext('2d'); c.scale(dpr, dpr);
-  const { scale: s, towerX, quayY, baseW, podH, t2Bottom, podBottom, podTop, t1Top, t2Top, t3BaseH, t3PlinthTop, colTop, colH, colR, domeBaseY, domeTopY, fireX, fireY } = L;
+  const { scale: s, towerX, t3PlinthTop, colTop, colH, colR, fireX, fireY } = L;
 
-  const stone = (x0, x1) => {
-    const g = c.createLinearGradient(x0, 0, x1, 0);
-    g.addColorStop(0, '#120E14'); g.addColorStop(0.54, '#1C161D'); g.addColorStop(0.86, '#2E2226');
-    g.addColorStop(0.96, '#5A3A34'); g.addColorStop(1, '#986048');
-    return g;
-  };
-  const hatch = (topY, botY, topHW, botHW, rows, cols) => {
-    c.save(); c.beginPath();
-    c.moveTo(towerX - topHW, topY); c.lineTo(towerX + topHW, topY);
-    c.lineTo(towerX + botHW, botY); c.lineTo(towerX - botHW, botY); c.closePath(); c.clip();
-    c.strokeStyle = 'rgba(242,186,138,0.10)'; c.lineWidth = 0.72 * s;
-    for (let r = 1; r < rows; r++) {
-      const y = mix(topY, botY, r / rows), yNext = mix(topY, botY, (r + 1) / rows);
-      c.beginPath(); c.moveTo(towerX - botHW - 4, y); c.lineTo(towerX + botHW + 4, y); c.stroke();
-      const step = (botHW * 2) / cols, offX = (r % 2) * step * 0.5;
-      for (let k = 0; k <= cols; k++) { const x = towerX - botHW + k * step + offX; c.beginPath(); c.moveTo(x, y); c.lineTo(x, yNext); c.stroke(); }
-    }
-    c.restore();
-  };
+  drawPharosIsland(c, L, 'sunrise');
+  drawHarbourSkiff(c, L, { sunrise: true });
 
-  // Solid stone causeway (Heptastadion)
-  const cwTop = quayY - 26 * s, cwBot = quayY + 6 * s, cwRight = towerX - baseW * 0.52 + 8 * s;
-  const archSpan = 60 * s, archW = 36 * s, archH = 21 * s, archN = Math.ceil((cwRight + 20) / archSpan) + 1;
-  c.fillStyle = '#141016';
-  c.beginPath(); c.moveTo(-20, cwTop); c.lineTo(cwRight, cwTop); c.lineTo(cwRight, cwBot); c.lineTo(-20, cwBot); c.closePath();
-  for (let i = 0; i < archN; i++) {
-    const cx = cwRight - 28 * s - i * archSpan, rx = archW * 0.5;
-    c.moveTo(cx + rx, cwBot); c.lineTo(cx + rx, cwTop + 14 * s);
-    c.ellipse(cx, cwTop + 14 * s, rx, archH * 0.55, 0, 0, Math.PI, true); c.lineTo(cx - rx, cwBot); c.closePath();
-  }
-  c.fill('evenodd');
-  c.strokeStyle = 'rgba(232,168,122,0.34)'; c.lineWidth = 1.15 * s;
-  c.beginPath(); c.moveTo(-20, cwTop + 0.5); c.lineTo(cwRight, cwTop + 0.5); c.stroke();
-
-  // Harbour quay, tiny classical stoa & small skiff
-  const quayR = towerX + baseW * 0.5 + 114 * s;
-  c.fillStyle = '#151016'; c.fillRect(towerX - baseW * 0.5 - 40 * s, quayY - 8 * s, baseW + 154 * s, 14 * s);
-  c.strokeStyle = 'rgba(236,174,126,0.38)'; c.lineWidth = 1.0 * s;
-  c.beginPath(); c.moveTo(towerX - baseW * 0.5 - 40 * s, quayY - 8 * s); c.lineTo(quayR, quayY - 8 * s); c.stroke();
-  const sx = towerX + baseW * 0.5 + 24 * s, sw = 48 * s, sh = 15 * s;
-  c.fillStyle = '#181219'; c.fillRect(sx, quayY - 8 * s - sh, sw, sh);
-  c.beginPath(); c.moveTo(sx - 4 * s, quayY - 8 * s - sh); c.lineTo(sx + sw * 0.5, quayY - 8 * s - sh - 9 * s); c.lineTo(sx + sw + 4 * s, quayY - 8 * s - sh); c.closePath(); c.fill();
-  const bx = towerX + baseW * 0.5 + 88 * s, by = quayY + 13 * s;
-  c.fillStyle = '#140F16';
-  c.beginPath(); c.moveTo(bx - 16 * s, by - 4 * s); c.quadraticCurveTo(bx - 12 * s, by + 5 * s, bx, by + 5 * s);
-  c.quadraticCurveTo(bx + 14 * s, by + 5 * s, bx + 18 * s, by - 6 * s); c.lineTo(bx + 12 * s, by - 2 * s); c.lineTo(bx - 11 * s, by - 2 * s); c.closePath(); c.fill();
-  c.strokeStyle = 'rgba(252,202,142,0.56)'; c.lineWidth = 1.0 * s; c.stroke();
-  c.beginPath(); c.moveTo(bx - 1 * s, by - 2 * s); c.lineTo(bx - 1 * s, by - 19 * s); c.moveTo(bx - 8 * s, by - 13 * s); c.lineTo(bx + 11 * s, by - 16 * s); c.stroke();
-
-  // Podium, Tier 1, Balcony + Tritons, Tier 2
-  const podHW = baseW * 0.57, t1BotHW = baseW * 0.47, t1TopHW = baseW * 0.37, t2BotHW = t1TopHW * 0.78, t2TopHW = t2BotHW * 0.88;
-  c.fillStyle = stone(towerX - podHW, towerX + podHW); c.fillRect(towerX - podHW, podTop, podHW * 2, podH);
-  c.fillStyle = '#09070B'; c.beginPath(); c.arc(towerX - 38 * s, podBottom - 18 * s, 11 * s, Math.PI, 0); c.lineTo(towerX - 27 * s, podBottom); c.lineTo(towerX - 49 * s, podBottom); c.closePath(); c.fill();
-  c.fillStyle = stone(towerX - t1BotHW, towerX + t1BotHW);
-  c.beginPath(); c.moveTo(towerX - t1TopHW, t1Top); c.lineTo(towerX + t1TopHW, t1Top); c.lineTo(towerX + t1BotHW, podTop); c.lineTo(towerX - t1BotHW, podTop); c.closePath(); c.fill();
-  hatch(t1Top, podTop, t1TopHW, t1BotHW, 26, 8);
-  c.strokeStyle = 'rgba(255,212,152,0.58)'; c.lineWidth = 1.5 * s; c.beginPath(); c.moveTo(towerX + t1TopHW, t1Top); c.lineTo(towerX + t1BotHW, podTop); c.stroke();
-  for (let i = 0; i < 5; i++) { const wy = mix(podTop - 42 * s, t1Top + 34 * s, i / 4), wx = towerX + (i % 2 === 0 ? 14 : -12) * s; c.fillStyle = '#0D090E'; c.fillRect(wx - 3.2 * s, wy - 7.5 * s, 6.4 * s, 15 * s); }
-
-  c.fillStyle = '#241B20'; c.fillRect(towerX - t1TopHW - 8 * s, t1Top - 11 * s, (t1TopHW + 8 * s) * 2, 11 * s);
-  [-1, 1].forEach((side) => {
-    const tx = towerX + side * (t1TopHW + 5 * s), ty = t1Top - 11 * s;
-    c.fillStyle = side > 0 ? '#362528' : '#1E171D';
-    c.beginPath(); c.moveTo(tx - 4 * s, ty); c.lineTo(tx - 2.5 * s, ty - 22 * s); c.lineTo(tx + side * 6 * s, ty - 27 * s); c.lineTo(tx + 3.5 * s, ty - 14 * s); c.lineTo(tx + 4 * s, ty); c.closePath(); c.fill();
-  });
-
-  c.fillStyle = stone(towerX - t2BotHW, towerX + t2BotHW);
-  c.beginPath(); c.moveTo(towerX - t2TopHW, t2Top); c.lineTo(towerX + t2TopHW, t2Top); c.lineTo(towerX + t2BotHW, t2Bottom); c.lineTo(towerX - t2BotHW, t2Bottom); c.closePath(); c.fill();
-  hatch(t2Top, t2Bottom, t2TopHW, t2BotHW, 12, 6);
-  c.strokeStyle = 'rgba(255,212,152,0.58)'; c.lineWidth = 1.4 * s; c.beginPath(); c.moveTo(towerX + t2TopHW, t2Top); c.lineTo(towerX + t2BotHW, t2Bottom); c.stroke();
-
-  // Tier 3 lantern plinth, extinguished brazier + faint smoke, peristyle columns, dome
-  c.fillStyle = '#241B21'; c.fillRect(towerX - t2TopHW - 5 * s, t2Top - 7 * s, (t2TopHW + 5 * s) * 2, 7 * s);
-  c.fillStyle = stone(towerX - colR - 6 * s, towerX + colR + 6 * s); c.fillRect(towerX - colR - 6 * s, t3PlinthTop, (colR + 6 * s) * 2, t3BaseH);
+  // Extinguished brazier embers, faint dawn smoke, and the six lantern peristyle columns
   const coal = c.createRadialGradient(fireX, fireY + 3 * s, 1, fireX, fireY, 15 * s);
   coal.addColorStop(0, 'rgba(242,136,74,0.38)'); coal.addColorStop(0.5, 'rgba(182,76,52,0.12)'); coal.addColorStop(1, 'rgba(140,56,44,0)');
   c.fillStyle = coal; c.beginPath(); c.arc(fireX, fireY, 15 * s, 0, Math.PI * 2); c.fill();
@@ -165,37 +94,11 @@ function buildTowerLayer(L, dpr) {
     c.fillStyle = sg; c.beginPath(); c.arc(fireX + (6 + u * 88) * s, fireY - (14 + u * 78) * s, sr, 0, Math.PI * 2); c.fill();
   }
   [-0.96, -0.66, -0.26, 0.26, 0.66, 0.96].forEach((fl, idx) => {
-    const cx = towerX + colR * fl, cw = (idx === 0 || idx === 5 ? 5.2 : 4.1) * s;
+    const cx = towerX + colR * fl, cw = (idx === 0 || idx === 5 ? 5.2 : 4.2) * s;
     c.fillStyle = idx === 0 || idx === 5 ? '#151017' : 'rgba(22,16,22,0.90)'; c.fillRect(cx - cw * 0.5, colTop + 5 * s, cw, colH - 9 * s);
     c.fillStyle = 'rgba(255,212,154,0.45)'; c.fillRect(cx + cw * 0.25, colTop + 6 * s, 1.15 * s, colH - 11 * s);
     c.fillStyle = '#251C21'; c.fillRect(cx - cw * 0.82, colTop + 1 * s, cw * 1.64, 4.5 * s); c.fillRect(cx - cw * 0.80, t3PlinthTop - 4.5 * s, cw * 1.60, 4.5 * s);
   });
-  c.fillStyle = '#231A20'; c.fillRect(towerX - colR - 8 * s, colTop - 4 * s, (colR + 8 * s) * 2, 7.5 * s);
-  c.fillStyle = stone(towerX - colR - 4 * s, towerX + colR + 4 * s);
-  c.beginPath(); c.moveTo(towerX - colR - 4 * s, domeBaseY); c.quadraticCurveTo(towerX - colR * 0.62, domeTopY + 8 * s, towerX, domeTopY);
-  c.quadraticCurveTo(towerX + colR * 0.62, domeTopY + 8 * s, towerX + colR + 4 * s, domeBaseY); c.closePath(); c.fill();
-  c.strokeStyle = 'rgba(255,214,156,0.54)'; c.lineWidth = 1.2 * s;
-  c.beginPath(); c.moveTo(towerX, domeTopY); c.quadraticCurveTo(towerX + colR * 0.62, domeTopY + 8 * s, towerX + colR + 4 * s, domeBaseY); c.stroke();
-
-  // Full dark classical statue figure on the dome (matching night's monumental silhouette, not a bare spike)
-  const stY = domeTopY - 2 * s;
-  c.fillStyle = '#191318';
-  c.fillRect(towerX - 10 * s, stY - 8 * s, 20 * s, 9 * s);
-  c.beginPath();
-  c.moveTo(towerX - 7.5 * s, stY - 8 * s); c.lineTo(towerX - 6.5 * s, stY - 26 * s);
-  c.lineTo(towerX - 9.5 * s, stY - 38 * s); c.lineTo(towerX - 4.5 * s, stY - 45 * s);
-  c.lineTo(towerX + 5.5 * s, stY - 45 * s); c.lineTo(towerX + 9.5 * s, stY - 35 * s);
-  c.lineTo(towerX + 7.2 * s, stY - 22 * s); c.lineTo(towerX + 7.8 * s, stY - 8 * s);
-  c.closePath(); c.fill();
-  c.beginPath(); c.arc(towerX, stY - 50.5 * s, 5.0 * s, 0, Math.PI * 2); c.fill();
-  c.strokeStyle = 'rgba(255,214,156,0.52)'; c.lineWidth = 1.15 * s;
-  c.beginPath();
-  c.moveTo(towerX + 6.5 * s, stY - 43 * s); c.lineTo(towerX + 9.5 * s, stY - 35 * s); c.lineTo(towerX + 7.5 * s, stY - 9 * s);
-  c.moveTo(towerX + 10.5 * s, stY - 8 * s); c.lineTo(towerX + 10.5 * s, stY - 60 * s);
-  c.moveTo(towerX + 7.6 * s, stY - 55 * s); c.lineTo(towerX + 7.6 * s, stY - 62 * s);
-  c.moveTo(towerX + 13.4 * s, stY - 55 * s); c.lineTo(towerX + 13.4 * s, stY - 62 * s);
-  c.moveTo(towerX + 7.6 * s, stY - 55 * s); c.lineTo(towerX + 13.4 * s, stY - 55 * s);
-  c.stroke();
   return off;
 }
 
