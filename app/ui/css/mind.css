@@ -799,10 +799,10 @@ html[data-surface=graph] #main .pictures { pointer-events: auto; }
 .mind.pictures { overflow: hidden; container-type: size; }
 .sheets { --foot: calc(176 * var(--u)); --w: min(74cqw, (100cqh - var(--foot) - var(--s-5)) * 1.6); --gap: calc(36 * var(--u)); display: flex; gap: var(--gap); height: 100%; margin: 0; padding: var(--s-4) calc((100% - var(--w)) / 2) 0; list-style: none; box-sizing: border-box; overflow: auto hidden; scroll-snap-type: x mandatory; scrollbar-width: none; outline: none; position: relative; visibility: hidden; }
 .pictures[data-ready] .sheets { visibility: visible; }
-.sh { flex: none; position: relative; width: var(--w); scroll-snap-align: center; scroll-snap-stop: always; view-timeline: --sheet inline; contain: layout style; }
+.sh { flex: none; position: relative; width: var(--w); scroll-snap-align: center; scroll-snap-stop: always; view-timeline: --sheet inline; contain: layout style paint; }
 .sh[data-far] { content-visibility: hidden; contain-intrinsic-size: var(--w) calc(var(--w) * 0.625 + var(--foot)); }
 .sh[data-far] :is(.sh-pic, .sh-foot) { animation: none; will-change: auto; }
-.sh:not([data-far]) .sh-pic { will-change: transform; }
+.sh:not([data-far]) .sh-pic { will-change: transform, scale; }
 .sh:not([data-far]) .sh-foot { will-change: opacity; }
 .sh-pic { display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; background: var(--wash-1); cursor: pointer; animation: sh-pass linear both; animation-timeline: --sheet; }
 .sh-was { position: absolute; inset: 0 0 auto; pointer-events: none; }
