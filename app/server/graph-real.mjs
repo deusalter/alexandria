@@ -652,7 +652,7 @@ function layoutRealGraph(clusters, nodes, edges, members, degree, seed, prevPosi
   // If the person now has an own-work cluster (`ownWork === 1`) that was NOT already anchored at (0,0) in `prevClusters`
   // (for example, they viewed a book first and then created their first manuscript), re-anchor cleanly with own work at (0,0).
   const primaryOwnCi = clusters.findIndex((c) => c.ownWork === 1);
-  const prevPrimaryOwn = primaryOwnCi >= 0 ? prevClusters.get(clusters[primaryOwnCi].id) : null;
+  const prevPrimaryOwn = primaryOwnCi >= 0 && prevClusters ? prevClusters.get(clusters[primaryOwnCi].id) : null;
   const ownNeedsCenter = primaryOwnCi >= 0 && (!prevPrimaryOwn || Math.hypot(prevPrimaryOwn.x, prevPrimaryOwn.y) > 0.02);
 
   if (reusedClusterCount > 0 && !ownNeedsCenter) {
