@@ -46,7 +46,7 @@ export function linesIn(parts, room) {
     measure(text, px): its width on a spine; nameWide(name): the width of a group's name, where it is set in another face.
     Returns { mode: 'faces' | 'row' | 'case', rows: [{ books: [{ id, x, w, h, px, lines, face }], names: [{ x, name }], runs: [{ x, end }] }],
     rowH, growth (room for plants), base (room under the line), width, scrolls }. */
-export function plan({ books, groups, W, H, caseH = H, u, chosen, still, air = 130, apart = 16, measure, nameWide = (t) => measure(t, 15 * u) }) {
+export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, air = 130, apart = 16, measure, nameWide = (t) => measure(t, 15 * u) }) {
   const by = new Map(books.map((b) => [b.id, b]));
   const sets = groups.map((g) => ({ name: g.name, books: g.ids.map((id) => by.get(id)).filter(Boolean) })).filter((g) => g.books.length);
 
@@ -56,10 +56,22 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, air = 1
     const rows = [row], wide = (mode === 'faces' ? 28 : 12) * u;
     for (const g of sets) {
       const wideName = groups.length > 1 && g.name ? nameWide(g.name) : 0; let first = true;
-      for (const b of g.books) {
-        const face = mode === 'faces' || facing.has(b.id);
+      let stack;
+      for (const [i, b] of g.books.entries()) {
+        const caseBook = room && mode === 'case' && top >= 145 * u && W > 620 * u;
+        const flat = caseBook && g.name === 'Waiting' && i < 3 && g.books.length >= 3;
+        const face = mode === 'faces' || facing.has(b.id) || (caseBook && !flat && (b.reading || i === 1 || (i + 5) % 17 === 0) && top * FACE >= b.least);
         let h = Math.min(top, tall(b.mm || 200) * k), px = (mode === 'row' ? Math.max(15, Math.min(18, (b.thick || 20) * .34)) : Math.max(13, Math.min(17, 13 + (top / u - 150) * .04)) * big) * u, lines = 1, w = h * FACE;
-        if (!face) {
+        if (flat) {
+          h = Math.min(top / 3 - 5 * u, (26 + (b.thick || 20) / 3) * u);
+          w = top * (.92 - i * .055);
+          if (stack) {
+            row.books.push({ id: b.id, x: stack.x + i * 4 * u, w, h, px, face, flat, rise: stack.rise });
+            stack.rise += h + 2 * u; continue;
+          }
+        } else if (caseBook && face) {
+          h = top; w = h * FACE;
+        } else if (!face) {
           const fit = () => { lines = linesOf(b.title, px, (h - 18 * u) / 1.029, measure); }; // letters are cut a little differently at every size, and a word that just fits stays whole
           // A word that does not fit makes the book taller, then its letters smaller; only then is it broken.
           const long = Math.max(...b.title.split(/\s+/).map((word) => measure(word, px))) * 1.03;
@@ -79,7 +91,8 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, air = 1
         else if (first && g.name) { row.names.push({ x, name: g.name }); named = x + wideName + 14 * u; row.wide = x + wideName; }
         if (first) row.runs.push({ x });
         first = false;
-        row.books.push({ id: b.id, x, w, h, px, lines, face });
+        if (flat) stack = { x, rise: h + 2 * u };
+        row.books.push({ id: b.id, x, w, h, px, lines, face, flat });
         x += w; row.end = row.runs.at(-1).end = x;
       }
     }
@@ -103,6 +116,11 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, air = 1
   const row = (some) => lay('row', H, air * u, 40 * u, some);
   let p = row();
   if (p.width <= W && !low) return facing(row, still);
+  if (room && caseH >= 250 * u) {
+    const shown = Math.max(1, Math.min(3, Math.floor(caseH / (250 * u)))), h = drawn(caseH / shown);
+    const p = lay('case', h, Math.max(38 * u, h * .13), 37 * u);
+    return { ...p, over: 0, scrolls: p.rows.length > shown, shown };
+  }
   const over = 20 * u; // the plants of the first row need air above them
   // Two to four rows fill the window: in as few as will do, with the books as tall as they can be. What is left over goes to the plants.
   let best = null;

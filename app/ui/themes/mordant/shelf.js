@@ -122,7 +122,7 @@ function drawing(w, b, p, { u, night, small }) {
   if (mine && !b.face) strokes.push(...bundle(w, b, u));
   const cover = b.face ? coverType(titleOf(w), W - 62 * u, H - 100 * u, u) : null;
   if (cover && !hasPicture(w)) strokes.push(...stamp(b, cover, lettering, u).map((s) => (offered ? { ...s, a: s.a * .6 } : s)));
-  if (!bare && !mine && (!small || w.annotationCount)) { const g = plant(w, b, p.growth, u, small); strokes.push(...g.strokes); blobs.push(...g.blobs); over = highest(g) - H; }
+  if (!b.flat && !bare && !mine && (!small || w.annotationCount)) { const g = plant(w, b, p.growth, u, small); strokes.push(...g.strokes); blobs.push(...g.blobs); over = highest(g) - H; }
   return { strokes, blobs, bare, dark, cover, cloth, over };
 }
 const titleOf = (w) => w.short || w.title || 'Untitled';
@@ -184,7 +184,7 @@ export function shelf(el, ctx) {
     const u = unit(), css = getComputedStyle(el), W = el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight), room = now.room ? now.room() : { row: el.clientHeight, case: el.clientHeight };
     const books = now.all.map((w) => ({ id: w.id, title: spineTitle(titleOf(w)), mm: w.heightMm || (w.id.startsWith('ms-') ? 240 : 0), thick: w.spineMm || (w.id.startsWith('ms-') ? 30 : 0), reading: /reading/i.test(w.status || ''), marks: w.annotationCount, times: w.timesRead, came: w.lastOpened || w.acquired, least: hasPicture(w) ? 0 : 62 * u + Math.max(longest(titleOf(w), (word) => widthOf(word, 16 * u, 'cover')), longest(w.author || '', (word) => widthOf(word, 15 * u, 'cover'))) }));
     look = { u, night: night(), index: 0 };
-    const at = (wide) => plan({ books, groups: now.groups || [{ name: '', ids: books.map((b) => b.id) }], W: wide, H: room.row, caseH: room.case, u, chosen: now.selected, still: now.still, air: now.bare ? 60 : 130, measure: widthOf, nameWide });
+    const at = (wide) => plan({ books, groups: now.groups || [{ name: '', ids: books.map((b) => b.id) }], W: wide, H: room.row, caseH: room.case, u, room: now.roomOrder, chosen: now.selected, still: now.still, air: now.bare ? 60 : 130, measure: widthOf, nameWide });
     p = at(W);
     if (now.index) { look.index = now.index(!!p.scrolls); if (look.index) p = at(W - look.index); }
     look.small = p.mode === 'case';
@@ -197,9 +197,11 @@ export function shelf(el, ctx) {
     const u = look.u, bare = d.bare ? ' bare' : d.dark ? ' dark' : '';
     const it = h('div', { class: 'm-book' + (b.face ? ' face' : '') + bare + (w.offered ? ' offered' : ''), role: 'option', id: 'book-' + w.id, 'aria-label': [w.title, w.author].filter(Boolean).join(', '), 'aria-selected': String(w.id === now.selected),
       style: { width: b.w + 'px', height: b.h + 'px' }, onclick: () => now.select(w.id), ondblclick: () => now.open(w.id) });
-    if (b.face && hasPicture(w)) it.append(picture(coverOf(w), { draggable: 'false', onerror: () => lost(w) }));
+    if (b.flat) it.append(h('span', { class: 'lib-flat' }, titleOf(w)));
+    else if (b.face && hasPicture(w)) it.append(picture(coverOf(w), { draggable: 'false', onerror: () => lost(w) }));
     else if (b.face) it.append(h('span', { class: 'm-title', style: { fontSize: d.cover.px + 'px' } }, onBoard(titleOf(w), b.w - 62 * u, b.h - 100 * u, u, d.cover.px, (text, px) => widthOf(text, px, 'cover')).replace(/-/g, '\u2011')), h('span', { class: 'm-author' }, w.author || ''));
     else it.append(h('span', { class: 'm-spine', style: { fontSize: b.px + 'px' } }, spineTitle(titleOf(w))));
+    now.bind?.(it, w, b);
     return it;
   }
   function ground(canvas, W, seed, u, small, edge) {
@@ -246,7 +248,7 @@ export function shelf(el, ctx) {
     const { u } = look, edge = parseFloat(getComputedStyle(el).paddingLeft), floor = p.rowH - p.base, W = el.clientWidth - look.index, strokes = [], blobs = [], items = [];
     for (const b of row.plan.books) {
       const w = workOf(b.id); if (!w) continue;
-      const lift = b.id === now.selected ? LIFT * u : 0, d = drawing(w, b, p, look), dx = edge + b.x, dy = floor - lift;
+      const lift = b.id === now.selected && !b.flat ? LIFT * u : 0, d = drawing(w, b, p, look), dx = edge + b.x, dy = floor - lift - (b.rise || 0);
       for (const s of d.strokes) { const q = new Float32Array(s.p); for (let i = 0; i < q.length; i += 3) { q[i] += dx; q[i + 1] += dy; } strokes.push({ ...s, p: q }); }
       for (const o of d.blobs) blobs.push([o[0] + dx, o[1] + dy, ...o.slice(2)]);
       const it = buttonOf(w, b, d); it.style.transform = `translate(${b.x}px, ${dy - b.h}px)`; items.push(it);
