@@ -79,7 +79,6 @@ async function fixture() {
 // temporary higher limits. Lower them as the work leaves the main thread.
 const limits = new Map([
   ['GET /api/discoveries/near', 500],
-  ['GET /api/graph', 700],
 ]);
 const failures = [];
 function row(label, pause, elapsed, bytes = 0) {
@@ -131,7 +130,7 @@ async function run({ work, text }, cold) {
       'compositions', 'proposals?status=accepted', 'sync/status', 'sync/conflicts', 'archive/check',
       'works/' + work + '/texts', 'texts/' + text, 'notes/quoting?textId=' + text,
       ...['draft', 'plans', 'people', 'people?now=1', 'people/notes', 'suggestions', 'disagreements', 'belongs', 'asked', 'days', 'versions'].map(p => ms + '/' + p),
-      'notes/list?limit=5000', 'notes/tree?folder=', 'notes/list?folder=&recursive=false&sort=name&limit=5000',
+      'studio/projects', 'notes/list?limit=5000', 'notes/tree?folder=', 'notes/list?folder=&recursive=false&sort=name&limit=5000',
       'templates?kind=day', 'notes/list?sort=updated&limit=8',
       ...(fs.existsSync(new URL('../server/agents/project-rules.mjs', import.meta.url)) ? ['project-rules?folder=&summary=1'] : []),
       'notes/tree?folder=Estuary', 'notes/list?folder=Estuary&sort=updated&limit=200',
@@ -151,6 +150,7 @@ async function run({ work, text }, cold) {
     ]) await request(url);
 
     await request('answers/left', 'POST', {});
+    await request('studio/notes', 'POST', { id: 'ms-estuary', title: 'Tide', haystack: read(chapter) });
     const old = read(path.join(notes, first)), content = old + '\n\nLow water.';
     await request('notes/file', 'PUT', { path: first, expectedRev: contentRevision(old), content });
     assert.ok(read(path.join(notes, first)) === content);
