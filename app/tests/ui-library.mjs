@@ -56,7 +56,7 @@ await onTheShelf(async () => {
       const room = await marks.evaluateAll(rows => rows.map(r => r.closest('.lib-side').getBoundingClientRect().bottom - r.getBoundingClientRect().bottom));
       ok(room.length && room.length < 5 && room.every(px => px >= -1), 'space after each visible mark: ' + JSON.stringify(room));
       ok(await p.locator('.lib-side .lib-said').isVisible(), 'the book note is hidden with the marks');
-      const tie = p.locator('.lib-side a[href="#discovery/crossing"]');
+      const tie = p.locator('.lib-side .lib-ties a[href]');
       await tie.focus();
       ok(await tie.evaluate(a => document.activeElement === a), 'the discovery is hidden with the marks');
       await p.locator('.lib-side').evaluate(el => { el.scrollTop = 0; });

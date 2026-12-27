@@ -34,7 +34,8 @@ try {
   });
   assert.equal((await getTextById(archive, 't-lamps-1')).title, 'The Lamps');
   await withArchiveIndex(archive, idx => {
-    assert.equal(idx.db.prepare("SELECT title FROM search_docs WHERE kind = 'book'").get().title, 'The Lamps');
+    assert.equal(idx.db.prepare("SELECT title FROM search_docs WHERE entity_id = 'w-lamps'").get().title, 'The Lamps');
+    assert.equal(idx.db.prepare("SELECT count(*) AS n FROM search_docs WHERE title LIKE '%North%'").get().n, 0);
   });
   const { source } = await sourceFromWork(archive, work.id, { save: false });
   assert.equal(source.title, 'The Lamps');
