@@ -1309,6 +1309,9 @@ html[data-light=night] .sh-solo-col .sh-sheet.sh-solo-sheet {
   padding-bottom: 6px;
   border-bottom: 1px solid color-mix(in srgb, var(--rule) 65%, transparent);
 }
+.sh-note-card.is-open { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:baseline; gap:var(--s-2); }
+.sh-note-card .ns-folder { max-width:12em; margin:0; }
+.sh-note-card .sh-note-full { grid-column:1/-1; }
 .sh-note-title {
   display: block;
   width: 100%;

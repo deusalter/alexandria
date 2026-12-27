@@ -18,6 +18,7 @@ import { comeBack, keeps, leaves, patience, renamed, sayIn } from './keeping.js'
 import { margin, sameName } from './margin.js';
 import { FILM, player, SOUND, tableOf, VALUES } from './media.js';
 import { daysHref } from '../edge.js';
+import { folderWord } from './filing.js';
 import { arrow, openMenu } from '../menu.js';
 import { linksOf, placeAfter, placeIn, renderEmbed, spotAt, writtenBase } from './embed.js';
 import { noteNames } from './link-names.js';
@@ -204,8 +205,8 @@ export async function note(P, at) {
     start: !P.path,
     empty: () => !body.text().trim(),
     vars: () => ({ title: OPEN.title, folder: P.folder, date: iso() }),
-    give: (text, at, own) => {
-      begun = { text, at };
+    give: (text, at, own, which, template) => {
+      begun = { text, at, template };
       say(own); // one that writes itself in leaves you at the name
     },
     back: () => body.start(),
@@ -261,6 +262,7 @@ export async function note(P, at) {
   /* From now on it is saved there. */
   async function lies(path, folder) {
     P.folder = folder;
+    if (!locationWord.word.hidden) locationWord.draw();
     let now = null;
     if (path) {
       const same = title.value === called(); // or you are giving it one here, and that is next
@@ -326,6 +328,15 @@ export async function note(P, at) {
       saved = text;
       learn(s.note);
       aside.say(s.note);
+      if (waitingForWords && text.trim()) {
+        const target = await api('POST', '/api/notes/filing', { path: P.path, chosen, ...hints() }).catch(() => null);
+        // A pause while writing may be before the tag or the end of a property.
+        if (target?.learned || target?.outside) waitingForWords = false;
+        if (!chosen && target?.folder && target.rev === rev && target.folder !== P.folder) {
+          waitingForWords = false;
+          await relocate(target.folder, true);
+        }
+      }
       if (owed.length) import('../../team/noted.js').then(m => m.stepAside(api, owed.splice(0))).then(() => P.work?.load());
     } catch (e) {
       if (e.data?.now) return calledNow(e.data.now).then(write);
@@ -454,7 +465,7 @@ export async function note(P, at) {
       named = true;
     const name = fileName(asked);
     if (blank(text) && !name) return;
-    const post = title => ((sent = text), api('POST', '/api/notes/file', { folder: P.folder, title, content: text }));
+    const post = title => ((sent = text), api('POST', '/api/notes/file', { folder: P.folder, title, content: text, ...(chosen ? { filing: hints() } : { sortInto: true, project: P.project, ...hints() }) }));
     let made;
     try {
       made = await post(name)
@@ -478,6 +489,10 @@ export async function note(P, at) {
       return;
     }
     P.path = made.note.path;
+    const before = P.folder;
+    P.folder = parent(P.path);
+    if (before !== P.folder) { forget(before); locationWord.draw(true); }
+    waitingForWords = P.folder && before === P.folder && !made.note.readOnly && made.note.allowAgents;
     if (away) back = leaves(P.path, page);
     wasIn(P.path);
     mtime = made.note.mtimeMs;
@@ -586,6 +601,22 @@ export async function note(P, at) {
     }
   });
   title.addEventListener('blur', () => inTurn(() => rename(true)));
+  let chosen = false, waitingForWords = false;
+  const hints = () => ({ template: begun?.template, cast: P.cast });
+  async function relocate(folder, automatic = false) {
+    if (!P.path) { await lies(null, folder); return; }
+    const from = P.path, to = folder + '/' + from.split('/').at(-1);
+    try {
+      const done = await api('POST', '/api/notes/move', { from, to, ...(automatic ? {} : { filing: hints() }) });
+      forget(); linksFollowed(done);
+      await calledNow(done.moved.to);
+      locationWord.draw(automatic);
+    } catch (e) { toast(e.message); }
+  }
+  const locationWord = folderWord(() => P.folder, () => P.path, folder => {
+    chosen = true;
+    inTurn(async () => { await write(); await relocate(folder); });
+  }, { beside: P.beside });
   const rule = P.beside ? null : noteRule(P, () => rev);
   const worked = h('button', { type: 'button', class: 'ns-work', hidden: true, onmousedown: e => e.preventDefault(), onclick: () => P.work?.begin(), ...keyed('Alt K', 'Ask for work') }, 'Work');
   const scroll = h(
@@ -597,6 +628,7 @@ export async function note(P, at) {
       heading,
       title,
       rule?.mark,
+      locationWord.word,
       !P.beside && worked,
       !P.beside && h(
         'button',

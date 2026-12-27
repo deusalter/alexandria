@@ -249,6 +249,10 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .fe-tip { position: absolute; right: 100%; margin-right: var(--s-2); transform: translateY(-50%); font: var(--t-1)/1 var(--f-label); color: var(--ground-ink); background: var(--ground); padding: var(--s-1); white-space: nowrap; pointer-events: none; }
 /* a page you write on */
 .sheet:focus { outline: none; }
+/* Escape leaves the paragraph and focuses the sheet. Mark the margin, never frame the words. */
+.mind .sheet[tabindex="-1"]:focus-visible { position:relative; outline:none !important; box-shadow:none !important; }
+@media (forced-colors: active) { .mind .sheet[tabindex="-1"]:focus-visible::before { border-inline-start-color:Highlight !important; } }
+.mind .sheet[tabindex="-1"]:focus-visible::before { content:''; position:absolute; inset-inline-start:calc(-1 * var(--s-3)); top:.2em; height:1.2em; border-inline-start:2px solid var(--focus, var(--accent)); }
 .mind .sheet > :where(:not(:first-child)) { margin-top: var(--s-4); }
 .sheet > .md-block { overflow-clip-margin: 6px; content-visibility: auto; contain-intrinsic-size: auto calc(90 * var(--u)); cursor: text; overflow-wrap: anywhere; }
 .sheet-end { display: block; width: 100%; min-height: calc(120 * var(--u)); cursor: text; }
@@ -553,6 +557,12 @@ html[data-theme=legenda] .skill-list button:not([aria-selected=true]) span:last-
 /* a note */
 .ns-body .is-name { display: none; } /* a first heading that only repeats the name above it */
 .ns { padding: var(--s-6) var(--s-6) var(--s-7); }
+.ns-folder[hidden] { display:none; }
+.ns-folder { display:inline-flex; align-items:center; gap:var(--s-2); color:var(--ink-soft); max-width:30%; margin-top:var(--s-2); min-height:calc(32 * var(--u)); font:var(--t-2)/1.3 var(--f-label); background:none; border:0; }
+.ns-folder span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.ns-head .ns-folder:not([hidden]) ~ .ns-work { font-style:italic; color:var(--ink-soft); font-size:var(--t-1); }
+.ns-folder.placed, .ns-folder:hover { color:var(--accent-ink); }
+.ns-folder:hover span { text-decoration:underline; }
 .ns-head { display: flex; align-items: flex-start; gap: var(--s-3); max-width: calc(640 * var(--u)); margin-bottom: var(--s-5); }
 .ns-head:has(> .ns-title:dir(rtl)) { flex-direction: row-reverse; }
 .ns-head .nc-more { color: var(--ink-soft); margin-top: var(--s-2); }

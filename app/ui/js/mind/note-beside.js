@@ -20,7 +20,7 @@ export function open(place, o) {
   const leaf = h('article', { class: 'nt-leaf' }),
     side = h('aside', { class: 'nt-side', hidden: true }), // what stands beside a note has no room here
     page = h('div', { class: 'mind note-beside' }, leaf, side),
-    P = { page, leaf, side, col: h('nav'), folder: o.path ? parent(o.path) : '', path: o.path, called: o.called || '', stop: [], seek: o.seek, redrawColumn() {}, beside: { named: path => (say(), o.named(path)), none: o.none, to: (...a) => page.isConnected && o.to(...a) } },
+    P = { page, leaf, side, col: h('nav'), folder: o.path ? parent(o.path) : o.folder || '', project: o.project, cast: o.cast, path: o.path, called: o.called || '', stop: [], seek: o.seek, redrawColumn() {}, beside: { named: path => (say(), o.named(path)), none: o.none, to: (...a) => page.isConnected && o.to(...a) } },
     scroll = () => leaf.querySelector('.ns');
   // Its name is not said twice: while the title is in sight, the line above it says where the note is.
   let seen = true;
@@ -52,6 +52,20 @@ export function open(place, o) {
     if (title) sight.observe(title);
     if (words) for (const x of [s, words]) room.observe(x);
     if (o.top && !o.at) s.scrollTop = o.top;
+    if (o.quote && P.words) {
+      const { words, at } = o.quote;
+      const text = P.words.text().replace(/\r\n?/g, '\n');
+      const start = text.slice(at, at + words.length) === words ? at : text.indexOf(words);
+      const range = start < 0 ? null : P.words.shown(start, start + words.length)[0];
+      if (range) {
+        const node = range.startContainer;
+        const startEl = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+        const block = startEl.closest('.md-block') || startEl;
+        block.scrollIntoView({ block: 'center' });
+        block.classList.add('arrived');
+        setTimeout(() => block.classList.remove('arrived'), 1600);
+      }
+    }
     s.addEventListener('scroll', () => { clearTimeout(rest); rest = setTimeout(o.rests, 400); }, { passive: true });
   });
   leaf.addEventListener(
