@@ -186,7 +186,14 @@ function paint(canvas, what) {
     }
     ink(g, INK); canvas.removeAttribute('data-dry');
   };
-  // The shared queue checks this again just before sending a job.
+  // A whole row shares the wait. A slow card can answer every request and
+  // still take many seconds to reach the last spine. Use the flat colours
+  // for boards still in line, without giving up a sheet already painted.
+  const needed = () => {
+    if (!wanted() || reuse()) return false;
+    if (performance.now() - mine.from < 5000) return true;
+    failed(); return false;
+  };
   Wash.away([job], ([picture]) => {
     remember(key, picture);
     if (wanted()) {
@@ -195,7 +202,7 @@ function paint(canvas, what) {
       soak(canvas, wet);
     }
     if (sheets.get(key) !== picture) picture.close();
-  }, { wanted: () => wanted() && !reuse(), failed });
+  }, { wanted: needed, failed });
 }
 /** The colour spreads in the drawing that already stands there: softly when it was long in coming, quickly when it was all but there. */
 function soak(canvas, wet) {
