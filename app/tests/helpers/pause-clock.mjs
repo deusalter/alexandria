@@ -37,13 +37,10 @@ process.on('message', async msg => {
     await srv.close();
     process.exit(0);
   }
+  if (msg === 'mutation') await srv.server._waitForMutations();
   if (msg === 'index') {
     await index.waitForColdIndex();
     await index.folderList;
-  }
-  if (msg === 'discovery') {
-    const { roomOf } = await import('../../server/connections/thoughts-kept.mjs');
-    await roomOf(dir).going;
   }
   process.send({ pause: await sample() });
 });

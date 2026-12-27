@@ -4,6 +4,9 @@ import { shelf } from './shelf.js';
 import { vine } from './vine.js';
 import { Wash } from './wash.js';
 
+// The router also moves by pushState, without a browser hashchange.
+kit.onRoute(Wash.arrive);
+
 // Pools of colour that ran to the edges of the sheet: [pigment, side, y as a part of the sheet, size, seed, reach], in units.
 // Each is painted around its own middle on a strip laid along the line where words begin, so it has one shape in every window and
 // only moves when the window changes. Its reach is how far that line stands from its middle: a little further than its colour goes.
