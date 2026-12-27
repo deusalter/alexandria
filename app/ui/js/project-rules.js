@@ -110,6 +110,33 @@ export function offerSkills(line, ref, grown) {
   const list = h('div', { id, class: 'skill-list', role: 'listbox', 'aria-label': 'Skills', hidden: true });
   line.parentElement.after(list);
   let turn = 0, at = 0, reading;
+  // Remember only completed names. Ordinary text, including a slash you typed, edits normally.
+  let previous = line.value, picked = [];
+  const changed = () => line.dispatchEvent(new Event('input', { bubbles: true }));
+  line.addEventListener('input', () => {
+    const next = line.value, shift = next.length - previous.length;
+    let first = 0, last = previous.length;
+    while (first < last && previous[first] === next[first]) first++;
+    while (last > first && last + shift > first && previous[last - 1] === next[last + shift - 1]) last--;
+    picked = picked.filter(p => {
+      if (p.start >= last) p.start += shift;
+      else if (p.start + p.token.length > first) return false;
+      return next.startsWith(p.token, p.start);
+    });
+    previous = next;
+  });
+  line.addEventListener('beforeinput', e => {
+    if (e.inputType !== 'deleteContentBackward' || e.isComposing || !e.cancelable || line.selectionStart !== line.selectionEnd || line.value !== previous) return;
+    const at = line.selectionEnd;
+    const hit = picked.find(({ start, token }) => {
+      const end = start + token.length;
+      return (end === at || (end + 1 === at && line.value[end] === ' ')) && (!start || /\s/.test(line.value[start - 1])) && !/[\p{L}\p{M}\p{N}_-]/u.test(line.value[end] || '');
+    });
+    if (!hit) return;
+    e.preventDefault();
+    line.setRangeText('', hit.start, at, 'end');
+    changed();
+  });
   const hide = () => {
     turn++;
     list.hidden = true;
@@ -138,7 +165,8 @@ export function offerSkills(line, ref, grown) {
         if (prefix()?.[1] !== m[1]) return hide();
         const end = line.selectionEnd;
         line.setRangeText(name + ' ', end - m[1].length, end, 'end');
-        line.dispatchEvent(new Event('input', { bubbles: true }));
+        changed();
+        picked.push({ start: end - m[1].length - 1, token: '/' + name });
       },
     }, h('span', {}, '/' + name), h('span', {}, description))));
     list.hidden = false;
