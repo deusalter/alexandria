@@ -60,7 +60,7 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, a
       for (const [i, b] of g.books.entries()) {
         const caseBook = room && mode === 'case' && top >= 145 * u && W > 620 * u;
         const flat = caseBook && g.name === 'Waiting' && i < 3 && g.books.length >= 3;
-        const face = mode === 'faces' || facing.has(b.id) || (caseBook && !flat && (b.reading || i === 1 || (i + 5) % 17 === 0) && top * FACE >= b.least);
+        const face = mode === 'faces' || facing.has(b.id) || (caseBook && !flat && (b.reading || (i === 1 || (i + 5) % 17 === 0) && top * FACE >= b.least));
         let h = Math.min(top, tall(b.mm || 200) * k), px = (mode === 'row' ? Math.max(15, Math.min(18, (b.thick || 20) * .34)) : Math.max(13, Math.min(17, 13 + (top / u - 150) * .04)) * big) * u, lines = 1, w = h * FACE;
         if (flat) {
           h = Math.min(top / 3 - 5 * u, (26 + (b.thick || 20) / 3) * u);
@@ -92,7 +92,7 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, a
         if (first) row.runs.push({ x });
         first = false;
         if (flat) stack = { x, rise: h + 2 * u };
-        row.books.push({ id: b.id, x, w, h, px, lines, face, flat });
+        row.books.push({ id: b.id, x, w, h, px, lines, face, flat, pocket: face && caseBook && w < b.least });
         x += w; row.end = row.runs.at(-1).end = x;
       }
     }

@@ -64,7 +64,8 @@ try {
     const got = re => first.asked.filter(p => re.test(p));
     assert.deepEqual(got(/themes\/[^/]+\/theme\.css$/), ['/ui/themes/mordant/theme.css']);
     // Small parts of the reader and of the desk may come with the start: the morning page and what stands in every screen need them.
-    assert.deepEqual(got(/\/(studio|vendor\/codemirror)\/|\/desk\/(?!(sentences|withheld|passage)\.js)|\/reader\/index\.js$/), []);
+    // The Library also draws a reading thread using the shared strand primitives.
+    assert.deepEqual(got(/\/(studio(?!\/strand\.js$)|vendor\/codemirror)\/|\/desk\/(?!(sentences|withheld|passage)\.js)|\/reader\/index\.js$/), []);
     assert.deepEqual(got(/js\/places\/(reader|studio|settings|sources|export)\.js$/), []);
     const blocking = await first.page.evaluate(() => performance.getEntriesByType('resource')
       .find(e => e.name.endsWith('themes/mordant/theme.css')).renderBlockingStatus);

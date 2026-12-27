@@ -25,9 +25,11 @@ const raised = [9, 38, 161, 197].map(rules).join('');
 export function bind(it, w, b) {
   if (w.offered || w.id.startsWith('ms-')) return;
   if (b.face) {
+    if (b.pocket) it.classList.add('lib-pocket');
     if (w.progress > 0 && w.progress < 1) it.append(h('i', { class: 'lib-ribbon', 'aria-hidden': 'true', style: { left: (8 + 80 * w.progress) + '%' } }));
     return;
   }
+  if (b.flat) { it.classList.add('lib-stack'); return; }
   const { type, old, modern, faded, die } = edition(w);
   it.dataset.bound = type;
   if (old || modern) it.dataset.era = old ? 'old' : 'new';

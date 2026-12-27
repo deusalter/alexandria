@@ -100,7 +100,11 @@
 .library .m-book[data-bound=paper] { background: color-mix(in srgb, var(--leaf) 88%, transparent); color: var(--ink); }
 .library [data-bound=calf] :is(.m-spine,.st-spine) { align-content: center; justify-content: center; }
 .library [data-era=old] :is(.m-spine,.st-spine) { font-style: italic; }
-.library [data-era=new] :is(.m-spine,.st-spine) { font-family: var(--f-label); }
+.library [data-era=new] :is(.m-spine,.st-spine) { font-weight: 600; }
+.library .shelf .face.lib-pocket { display: grid; place-content: center; overflow: hidden; padding: var(--s-2); }
+.library .lib-pocket :is(.m-title,.st-title) { font-size: var(--t-2) !important; }
+.library .lib-pocket :is(.m-author,.st-author) { font-size: var(--t-1); }
+.library .shelf .lib-stack { translate: none !important; }
 .library .shelf .face[aria-selected=true] { box-shadow: 6px 9px 11px #120b032b, 1px 1px 0 var(--ground-soft); }
 .library .lib-details { color: inherit; text-decoration: none; }
 .library .lib-details:hover, .lib-ties a:hover, .lib-mark:hover q, .lib-near button:hover { text-decoration: underline; }
