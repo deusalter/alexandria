@@ -187,6 +187,7 @@ body .reading-host.turning > .page-run { overflow: hidden; height: 100%; -webkit
 .read-foot button { font-family: var(--f-label); font-size: var(--t-2); line-height: var(--l-2); min-height: var(--control-h, 36px); padding: 0 var(--s-2); color: var(--ground-ink); white-space: nowrap; }
 .read-foot button:hover { background: var(--wash-1); } .read-foot button[aria-expanded=true] { background: var(--wash-2); box-shadow: inset 0 -2px 0 var(--accent); }
 .read-foot .read-time { flex: none; font: inherit; color: inherit; padding-inline: var(--s-2); outline-offset: -2px; }
+.reading-host:has(.book-end:not([inert]) .be-time) .read-time { display: none; }
 .read-n:not([hidden]):not(:empty) + .read-time::before { content: '·'; margin-inline-end: var(--s-2); }
 .read-year { flex: none; padding: .4em .55em; color: inherit; }
 .read-year::before { content: ""; display: block; width: .75em; height: .47em; border: 1px solid; border-radius: 100% 0; transform: rotate(-18deg); }

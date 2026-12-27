@@ -21,7 +21,7 @@ export function lastLine(rows, settings) {
   if (!rows.some(r => r.kind !== 'aside' && r.words > 0)) return '';
   const { days, rules } = readingDays(rows, settings);
   const dates = [...days.keys()];
-  const evenings = [...days.values()].every(d => d.rows.some(r => {
+  const evenings = [...days.values()].every(d => d.rows.every(r => {
     const h = new Date(r.start).getHours();
     return h >= 17 || h < rules.boundary;
   }));

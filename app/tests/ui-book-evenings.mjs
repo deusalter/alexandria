@@ -22,6 +22,7 @@ await t.runner.check('the last line counts only this book and leaves the suggest
   await line.waitFor({ timeout: 5000 });
   equal(await line.textContent(), '2 hours 30 min over 6 evenings · 13–21 October 2026');
   equal(await p.locator('.book-end a').count(), 3);
+  equal(await p.locator('.read-time:visible').count(), 0, 'no countdown beside the last line');
   ok(await line.evaluate(el => el.getBoundingClientRect().bottom <= el.parentNode.querySelector('.be-book').getBoundingClientRect().top), 'above the next books');
 });
 await t.runner.check('turning to the suggestions keeps the line on their page and above their bindings', async () => {
