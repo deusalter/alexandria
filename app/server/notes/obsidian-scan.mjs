@@ -15,6 +15,7 @@ import { ONLY_CHAPTERS } from './chapter-names.mjs';
 import { besideChapters, booksInParts, holdsBooks, isAside } from './novel-folders.mjs';
 import { byFolder, longformOf, notListed } from './longform.mjs';
 import { parseMarkdown } from './markdown.mjs';
+import { addSkills } from './skill-notes.mjs';
 import { placeAmongNotes } from './safe-names.mjs';
 import { homesOf, movedFolder, whereTheyWere } from './chapters-moved.mjs';
 import {
@@ -411,7 +412,7 @@ function classifySkippedEntry(name, isDir, isSymlink) {
 export async function walkVaultReadOnly(vaultPath) {
   const files = [];
   const folders = new Set(); // non-empty or discovered directories (POSIX rel paths, excluding '')
-  const skipped = [];
+  const skipped = [], roots = [];
 
   async function walk(absDir, relPrefix) {
     let entries;
@@ -445,6 +446,11 @@ export async function walkVaultReadOnly(vaultPath) {
 
       const isSymlink = entry.isSymbolicLink() || st.isSymbolicLink();
       const isDir = !isSymlink && st.isDirectory();
+      if (isDir && ['.agents', '.claude', 'skills'].includes(name)) {
+        const provider = name === 'skills' ? '' : name === '.agents' ? 'Agents' : 'Claude';
+        roots.push({ at: provider ? path.join(absChild, 'skills') : absChild, from: provider ? relChild + '/skills' : relChild,
+          into: relPrefix ? relPrefix + '/skills' : 'skills', provider });
+      }
       const skipWhy = classifySkippedEntry(name, isDir, isSymlink);
       if (skipWhy) {
         skipped.push({ path: relChild, why: skipWhy });
@@ -478,6 +484,7 @@ export async function walkVaultReadOnly(vaultPath) {
   }
 
   await walk(vaultPath, '');
+  if (roots.length) await addSkills(roots, files, folders, skipped, classifySkippedEntry);
   return { files, folders: [...folders].sort(naturalCompare), skipped };
 }
 
@@ -1388,7 +1395,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
   const templates = await templatesOfVault(resolvedVault, walkedFolders);
   const templateFolders = templates.folders.filter((f) => ['templates', undefined].includes(chosenBefore.get(f)));
   const holdsTemplates = (folder) => ['templates', undefined].includes(chosenBefore.get(folder)) && templateFolders.some((t) => folder === t || folder.startsWith(`${t}/`));
-  const templateFiles = inspected.filter((f) => f.isMarkdown && holdsTemplates(f.folder));
+  const templateFiles = inspected.filter((f) => !f.skill && f.isMarkdown && holdsTemplates(f.folder));
   const places = templatePlaces(templateFiles, { day: templates.day, vaultFiles: vaultManifest });
   for (const f of inspected) {
     if (f.templater) { // of any folder: which of them become templates is yours to say
@@ -1485,6 +1492,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
     const cameAsParts = !made[fp] && (its.suggest === 'manuscript' || !direct.some((f) => f.isNote)) && Object.keys(made).some((f) => f && f !== fp && isIn(f, fp)); // what came as several stays so
     const before = its.suggest === 'templates' ? null : made[fp] && [undefined, 'manuscript'].includes(said.get(fp)) ? 'manuscript' : cameAsParts ? 'notes' : wentTo(direct.some((f) => f.isNote || SOURCE_DOC_EXTS.has(f.ext)) ? direct : subtree) || (subtree.some((f) => vaultManifest[f.relPath]) ? null : explicit(fp));
     if (before && before !== its.suggest) its = { suggest: before, chapters: null };
+    if (subtree.length && subtree.every(f => f.skill)) its = { suggest: 'notes', chapters: null };
     suggestionByFolder.set(fp, its);
   }
   const noChapters = new Set();
