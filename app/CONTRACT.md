@@ -26,6 +26,7 @@ Plain files a person or a coding agent can read without the app. Every write is 
                                      a block may carry em, strong, sc, strike (crossed out): [[start, end]] and ruby: [[start, end, reading]], in letters of its text
   books/<work-id>/text/<nnn>a.json   a chapter that came later (a preface an earlier version left out), read after <nnn>; `addedLater` in meta.json names it: `{ texts: [{ id, title, file }], pictures? }`, and an empty `texts` when you took it out. Nothing else of the book changes, its id is `t-<slug>-pre-<k>`
   notes/<work-id>.jsonl              your marks and notes, one JSON object per line; `uids` says which note it is across removals and syncs
+  reading/sessions/<yyyy-mm>.jsonl   private reading sittings, by UTC month of start (see Reading time)
   manuscripts/<ms-id>/manuscript.json     title, kind, targets, parts (`[{ n, title }]`), and chapters in reading order (`formerFiles`: the names a chapter's file had before)
   manuscripts/<ms-id>/<nn>-<slug>.md      the words of one chapter, exactly as typed
   manuscripts/<ms-id>/versions/<time>.json        a version (`<time>` like `2026-12-21T14-05-09Z`, no colons): its name if it has one, and the chapters as they stood
@@ -418,6 +419,12 @@ Each event names the note it is about by the note's `uids`, and applies to every
   `{ "ok": true, "action": "answer", "annotationId": "a-001", "workId": "w-phaedrus", "answer": { "kind": "memory", "entry": { "id": "h-2026-12-22", "title": "On Phaedrus", "kind": "reflection" } }, "event": { "id": "ret-1766437805000-d4e5f6a7", "at": "2026-12-22T21:10:05.000Z", "type": "answer", "annotationId": "a-001", "workId": "w-phaedrus", "uids": ["5b0c7a1e-3f64-4d0e-9a51-7c2f8e6d1b90"], "answerKind": "memory", "answerRef": "h-2026-12-22", "restUntil": "2027-02-05T21:10:05.000Z" }, "state": { "annotationId": "a-001", "workId": "w-phaedrus", "letGo": false, "lastAction": "answer" } }`
 - **`GET /api/scholar/returns/let-go`** — Example answer:
   `{ "items": [{ "annotationId": "a-002", "uids": ["c1d2e3f4-5a6b-4c7d-8e9f-0a1b2c3d4e5f"], "kind": "mark", "date": "2026-09-01", "quote": "...", "note": "", "work": { "id": "w-walden", "title": "Walden", "author": "Henry David Thoreau" }, "place": { "workId": "w-walden", "textId": "t-walden-1", "blockId": "t-walden-1:10", "route": "#reader/t-walden-1?at=t-walden-1:10" }, "letGoAt": "2026-12-22T21:12:00.000Z" }] }`
+
+## Reading time
+
+One line per continuous stretch in one chapter and mode. A checkpoint replaces that same line by `id`. Each has a `book` and `chapter` id, `from` and `to` (word offsets, end exclusive), `start` and `end` in UTC, `seconds`, `words`, `pages`, `printed` (otherwise 250 words per page) and `kind` (`read`, `listen`, or `aside` for a lookup, mark or note). Only words whose passage was observed measure pace, in `paceWords` and `paceSeconds`. An unfinished view is an estimate capped at the usual time for its words. Progress counts overlapping passages once. A reading day begins at 4 am local time by default.
+
+These files hold no text. They begin with observed reading, with no reconstruction from saved positions. They are outside the corpus, agent tools and prompts.
 
 ## Writing days
 
