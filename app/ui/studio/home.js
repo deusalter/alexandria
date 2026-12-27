@@ -1446,10 +1446,7 @@ export function mountHome(host, route, ctx) {
     renderHeader();
     renderPanorama();
     renderDesk();
-    if (unsavedByN.size) {
-      setStatus('An earlier plan change could not be saved yet. Your text is still here.');
-      for (const n of [...unsavedByN.keys()]) saveChapterPlan(n, null);
-    }
+    reconcileUnsavedPlans(Boolean(emptyPlanRev));
 
     if (!people || people.fresh === false) {
       refreshPeopleNow();
@@ -1661,9 +1658,15 @@ export function mountHome(host, route, ctx) {
       if (!dead && numN === Number(selectedN)) renderPlanPane();
       return null;
     }
-    const useRev = expectedRevOverride !== null ? expectedRevOverride : (prevEntry?.baseRev || cur.rev);
+    const useRev = expectedRevOverride !== null ? expectedRevOverride : (prevEntry ? prevEntry.baseRev : cur.rev);
     if (!useRev) {
-      unsavedByN.set(numN, { patch, baseRev: '' });
+      if (planConflictByN.has(numN)) {
+        const activeConflict = planConflictByN.get(numN);
+        activeConflict.localPatch = { ...activeConflict.localPatch, ...patch };
+        unsavedByN.delete(numN);
+      } else {
+        unsavedByN.set(numN, { patch, baseRev: '' });
+      }
       if (!dead) setStatus('Could not verify the current chapter plan.');
       return null;
     }
@@ -1697,7 +1700,13 @@ export function mountHome(host, route, ctx) {
           setStatus('This plan changed elsewhere. Both versions are kept here.');
         }
       } else {
-        unsavedByN.set(numN, { patch, baseRev: useRev });
+        if (planConflictByN.has(numN)) {
+          const activeConflict = planConflictByN.get(numN);
+          activeConflict.localPatch = { ...activeConflict.localPatch, ...patch };
+          unsavedByN.delete(numN);
+        } else {
+          unsavedByN.set(numN, { patch, baseRev: useRev });
+        }
         if (!dead) setStatus(err.message || 'Could not save plan.');
       }
       return null;
@@ -1762,6 +1771,7 @@ export function mountHome(host, route, ctx) {
               const c = planConflictByN.get(Number(n));
               if (!c) return;
               planConflictByN.delete(Number(n));
+              unsavedByN.delete(Number(n));
               if (c.serverPlan?.file || c.serverPlan?.source) plansByN.set(Number(n), c.serverPlan);
               else plansByN.delete(Number(n));
               delete leftPane.dataset.n; // what stands in the fields goes, as you asked
@@ -2650,6 +2660,28 @@ export function mountHome(host, route, ctx) {
     refreshChapterNotes();
   }
 
+  function reconcileUnsavedPlans(plansVerified) {
+    if (!unsavedByN.size) return;
+    let promoted = false;
+    for (const [n, entry] of [...unsavedByN.entries()]) {
+      if (!entry.baseRev) {
+        if (plansVerified) {
+          planConflictByN.set(n, { serverPlan: planOf(n), localPatch: { ...entry.patch } });
+          unsavedByN.delete(n);
+          promoted = true;
+        }
+      } else {
+        saveChapterPlan(n, null);
+      }
+    }
+    if (promoted) {
+      if (planConflictByN.has(Number(selectedN))) showPlanConflictBanner(Number(selectedN));
+      setStatus('This plan changed elsewhere. Both versions are kept here.');
+    } else if (unsavedByN.size) {
+      setStatus('An earlier plan change could not be saved yet. Your text is still here.');
+    }
+  }
+
   async function reloadDraft() {
     draft = await ctx.api('GET', `/api/manuscripts/${encodeURIComponent(msId)}/draft`);
     if (stoppedN == null || !chapterByN(stoppedN)) stoppedN = resolveStoppedChapter();
@@ -2669,10 +2701,7 @@ export function mountHome(host, route, ctx) {
     renderHeader();
     renderPanorama();
     renderDesk();
-    if (unsavedByN.size) {
-      setStatus('An earlier plan change could not be saved yet. Your text is still here.');
-      for (const n of [...unsavedByN.keys()]) saveChapterPlan(n, null);
-    }
+    reconcileUnsavedPlans(Boolean(emptyPlanRev));
 
     if (!people || people.fresh === false) {
       refreshPeopleNow();
@@ -2756,11 +2785,12 @@ export function mountHome(host, route, ctx) {
     // Stage 1: render chapters and plan pane as soon as draft + plans arrive (do not wait on people/notes/projects)
     const [draftRes, plansRes] = await Promise.all([
       read(`/api/manuscripts/${encId}/draft`),
-      read(`/api/manuscripts/${encId}/plans`).catch(() => ({ plans: {} })),
+      read(`/api/manuscripts/${encId}/plans`).catch(() => null),
     ]);
     if (dead) return;
 
     draft = draftRes;
+    const plansVerified = Boolean(plansRes);
     if (plansRes?.emptyRev) emptyPlanRev = plansRes.emptyRev;
     outlineInfo = plansRes?.outline || null;
     plansByN = new Map();
@@ -2781,10 +2811,7 @@ export function mountHome(host, route, ctx) {
     renderPanorama();
     renderPlanPane();
     renderNotesPane();
-    if (unsavedByN.size) {
-      setStatus('An earlier plan change could not be saved yet. Your text is still here.');
-      for (const n of [...unsavedByN.keys()]) saveChapterPlan(n, null);
-    }
+    reconcileUnsavedPlans(plansVerified);
 
     requestAnimationFrame(() => {
       if (dead) return;
@@ -2934,7 +2961,7 @@ export function mountFolderHome(host, route, ctx) {
   const headerEl = h('header', { class: 'sh-head' }), quickThoughtHost = h('div', { class: 'sh-quick-host', hidden: true });
   const undoBar = h('div', { class: 'sh-undo', role: 'status', 'aria-live': 'polite', hidden: true });
   const panoramaEl = h('section', { class: 'sh-panorama', 'aria-label': 'Thought' }), deskEl = h('section', { class: 'sh-desk sh-desk-folder', 'aria-label': 'Project notes' });
-  root.append(headerEl, quickThoughtHost, undoBar, outlineBarHost, panoramaEl, deskEl);
+  root.append(headerEl, quickThoughtHost, undoBar, panoramaEl, deskEl);
   host.append(root);
 
   const folderNotes = () => allArchiveNotes.filter((n) => String(n.path || '').toLowerCase().startsWith(folder.toLowerCase() + '/'));
