@@ -4,11 +4,14 @@ import {
   createNamedVersion,
   getDraft,
   getVersion,
+  listPlans,
   listVersions,
   MAX_UNDO_BYTES,
+  movePlanScene,
   patchManuscript,
   restoreVersion,
   saveDraft,
+  savePlan,
   saveUndo,
   writingDays,
 } from '../manuscripts/index.mjs';
@@ -147,6 +150,43 @@ export const routes = [
       const body = await readOptionalJsonBody(req, readRawBody);
       const result = await restoreVersion(archiveDir, params.id, params.v, body);
       sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/manuscripts/:id/plans',
+    paramLabels: { id: 'manuscript id' },
+    async handler(_req, res, { archiveDir, params, sendJson }) {
+      const result = await listPlans(archiveDir, params.id);
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/manuscripts/:id/plans/move-scene',
+    paramLabels: { id: 'manuscript id' },
+    async handler(req, res, { archiveDir, params, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req);
+      const result = await movePlanScene(archiveDir, params.id, body);
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'PUT',
+    path: '/api/manuscripts/:id/plans/:n',
+    paramLabels: { id: 'manuscript id', n: 'chapter number' },
+    async handler(req, res, { archiveDir, params, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req);
+      try {
+        const result = await savePlan(archiveDir, params.id, params.n, body);
+        sendJson(res, 200, result);
+      } catch (err) {
+        if (err && err.statusCode === 409 && err.payload) {
+          sendJson(res, 409, err.payload);
+          return;
+        }
+        throw err;
+      }
     },
   },
   {
