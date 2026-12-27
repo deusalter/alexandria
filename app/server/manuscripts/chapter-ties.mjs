@@ -63,45 +63,30 @@ export async function inspectOwnPlansDir(archiveDir, msId) {
 export async function recoverPendingPlanRenames(plansDir) {
   const journalPath = safeResolve(plansDir, RENUM_JOURNAL);
   const journal = await readJsonIfExists(journalPath, null);
-  if (!journal || !Array.isArray(journal.moves)) return;
+  if (!journal) return;
+  if (journal.done === true || !Array.isArray(journal.moves) || journal.moves.length === 0) {
+    await fs.rm(journalPath, { force: true }).catch(() => {});
+    return;
+  }
 
   const validMoves = journal.moves.filter(
     (m) => m && typeof m.tmpName === 'string' && typeof m.targetName === 'string' && typeof m.nextText === 'string'
   );
   const targetsLower = new Set(validMoves.map((m) => m.targetName.toLowerCase()));
 
-  const fileExists = (p) => fs.lstat(p).then((st) => !st.isSymbolicLink() && st.isFile()).catch(() => false);
-  let anyPending = false;
+  // Step 1: Write every destination atomically first (idempotent at every interruption point).
   for (const m of validMoves) {
-    if (await fileExists(safeResolve(plansDir, m.tmpName))) {
-      anyPending = true;
-      break;
-    }
-    if (typeof m.oldName === 'string' && !targetsLower.has(m.oldName.toLowerCase()) && (await fileExists(safeResolve(plansDir, m.oldName)))) {
-      anyPending = true;
-      break;
-    }
-    if (!(await fileExists(safeResolve(plansDir, m.targetName)))) {
-      anyPending = true;
-      break;
+    await atomicWriteFile(safeResolve(plansDir, m.targetName), Buffer.from(m.nextText, 'utf8'));
+  }
+  // Step 2: Remove temp files and ONLY old source names that are not themselves a destination of another move.
+  for (const m of validMoves) {
+    await fs.rm(safeResolve(plansDir, m.tmpName), { force: true }).catch(() => {});
+    if (typeof m.oldName === 'string' && !targetsLower.has(m.oldName.toLowerCase())) {
+      await fs.rm(safeResolve(plansDir, m.oldName), { force: true }).catch(() => {});
     }
   }
-
-  // If every target is already present and no temp or unmoved source files remain,
-  // Phase B already completed (only journal cleanup failed): never overwrite newer user edits.
-  if (anyPending) {
-    // Step 1: Write every destination atomically first (idempotent at every interruption point).
-    for (const m of validMoves) {
-      await atomicWriteFile(safeResolve(plansDir, m.targetName), Buffer.from(m.nextText, 'utf8'));
-    }
-    // Step 2: Remove temp files and ONLY old source names that are not themselves a destination of another move.
-    for (const m of validMoves) {
-      await fs.rm(safeResolve(plansDir, m.tmpName), { force: true }).catch(() => {});
-      if (typeof m.oldName === 'string' && !targetsLower.has(m.oldName.toLowerCase())) {
-        await fs.rm(safeResolve(plansDir, m.oldName), { force: true }).catch(() => {});
-      }
-    }
-  }
+  // Persist completion atomically before deleting the journal so a failed unlink can never trigger a replay.
+  await atomicWriteJson(journalPath, { done: true });
   await fs.rm(journalPath, { force: true }).catch(() => {});
 }
 
@@ -248,6 +233,8 @@ export async function syncPlansForChapters(
           await atomicWriteFile(m.targetFull, Buffer.from(m.nextText, 'utf8'));
           await fs.rm(m.tmpFull, { force: true }).catch(() => {});
         }
+        // Persist completion atomically before deleting the journal so a failed unlink can never trigger a replay.
+        await atomicWriteJson(journalPath, { done: true });
         await fs.rm(journalPath, { force: true }).catch(() => {});
       }
     }
