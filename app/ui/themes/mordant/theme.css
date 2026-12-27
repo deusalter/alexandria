@@ -108,7 +108,7 @@ html[data-theme=mordant] #hand { background: var(--ground); }
 /* On a large monitor (--ax-scale up to 1.5) the library grows with the window: title, tools and the strip below. */
 html[data-theme=mordant] .page.library { --title-size: calc(64px * var(--ax-scale, 1)); --label-size: calc(13.5px * var(--ax-scale, 1)); }
 
-/* Your memory, Discoveries and Graph: contrast on muted/inactive items, and proportional scaling on large monitors (--ax-scale > 1). */
+/* Your memory and Graph: contrast on muted/inactive items, and proportional scaling on large monitors (--ax-scale > 1). */
 html[data-theme=mordant] .modes a { opacity: .88; }
 html[data-theme=mordant] .modes a.on { opacity: 1; }
 html[data-theme=mordant] .mi.on .label, html[data-theme=mordant] .dl.on .label { color: var(--ink); }
@@ -116,7 +116,7 @@ html[data-theme=mordant] .dl.st-dismissed .dt { opacity: 1; color: var(--ink-sof
 
 
 /* Large-monitor scaling (1920 / 2560; --ax-scale is 1 up to 1600 so smaller windows are unchanged). */
-html[data-theme=mordant] .page.memory, html[data-theme=mordant] .page.discovery { --title-size: calc(64px * var(--ax-scale, 1)); --label-size: calc(13.5px * var(--ax-scale, 1)); --text-size: calc(18.5px * var(--ax-scale, 1)); }
+html[data-theme=mordant] .page.memory { --title-size: calc(64px * var(--ax-scale, 1)); --label-size: calc(13.5px * var(--ax-scale, 1)); --text-size: calc(18.5px * var(--ax-scale, 1)); }
 html[data-theme=mordant] .page.memory .modes { font-size: calc(14px * var(--ax-scale, 1)); gap: calc(22px * var(--ax-scale, 1)); }
 html[data-theme=mordant] .page.memory .yr { font-size: calc(22px * var(--ax-scale, 1)); }
 html[data-theme=mordant] .page.memory .mi { grid-template-columns: calc(58px * var(--ax-scale, 1)) 1fr; font-size: calc(14.5px * var(--ax-scale, 1)); }
@@ -124,18 +124,9 @@ html[data-theme=mordant] .page.memory .mi .mk { font-size: calc(10.5px * var(--a
 html[data-theme=mordant] .page.memory .entry { max-width: calc((var(--measure) + 4ch) * var(--ax-scale, 1)); }
 html[data-theme=mordant] .page.memory .entry-title { font-size: calc(40px * var(--ax-scale, 1)); }
 html[data-theme=mordant] .page.memory .hn blockquote, html[data-theme=mordant] .page.memory .hn p { font-size: calc(17px * var(--ax-scale, 1)); }
-html[data-theme=mordant] .page.memory .go, html[data-theme=mordant] .page.memory .xref, html[data-theme=mordant] .page.discovery .xref { font-size: calc(12.5px * var(--ax-scale, 1)); }
-html[data-theme=mordant] .page.memory .xref .xp, html[data-theme=mordant] .page.discovery .xref .xp { font-size: calc(10.5px * var(--ax-scale, 1)); }
-html[data-theme=mordant] .page.memory .conf .cn, html[data-theme=mordant] .page.discovery .conf .cn { font-size: calc(11px * var(--ax-scale, 1)); }
-html[data-theme=mordant] .page.discovery .dl .dt { font-size: calc(15px * var(--ax-scale, 1)); }
-html[data-theme=mordant] .page.discovery .disc-pane { padding: calc(30px * var(--ax-scale, 1)) calc(56px * var(--ax-scale, 1)) calc(90px * var(--ax-scale, 1)); }
-html[data-theme=mordant] .page.discovery .disc { max-width: calc(980px * var(--ax-scale, 1)); margin: 0 auto; }
-html[data-theme=mordant] .page.discovery .disc-title { font-size: calc(44px * var(--ax-scale, 1)); }
-html[data-theme=mordant] .page.discovery .thesis { font-size: calc(19px * var(--ax-scale, 1)); }
-html[data-theme=mordant] .page.discovery .node blockquote { font-size: calc(16px * var(--ax-scale, 1)); }
-html[data-theme=mordant] .page.discovery .explain { font-size: calc(15px * var(--ax-scale, 1)); }
-html[data-theme=mordant] .page.discovery .your-verdict p { font-size: calc(17px * var(--ax-scale, 1)); }
-html[data-theme=mordant] .page.discovery .verdicts .vb { font-size: calc(14px * var(--ax-scale, 1)); }
+html[data-theme=mordant] .page.memory .go, html[data-theme=mordant] .page.memory .xref { font-size: calc(12.5px * var(--ax-scale, 1)); }
+html[data-theme=mordant] .page.memory .xref .xp { font-size: calc(10.5px * var(--ax-scale, 1)); }
+html[data-theme=mordant] .page.memory .conf .cn { font-size: calc(11px * var(--ax-scale, 1)); }
 html[data-theme=mordant] .page.graph { --title-size: calc(64px * var(--ax-scale, 1)); }
 
 /* the bed */
