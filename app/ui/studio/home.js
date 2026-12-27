@@ -1974,12 +1974,13 @@ export function mountHome(host, route, ctx) {
     const place = note => folderWord(() => note.folder, () => note.path, folder => inTurn(async () => {
       const to = folder + '/' + note.path.split('/').at(-1);
       try {
-        await ctx.api('POST', '/api/notes/move', { from: note.path, to, filing: {} });
+        const done = await ctx.api('POST', '/api/notes/move', { from: note.path, to, filing: {} });
         noteBodyCache.delete(note.path);
         expandedNotePath = null;
-        note.path = to; note.folder = folder;
-        await openNoteInline(to);
+        note.path = done.moved.to; note.folder = note.path.split('/').slice(0, -1).join('/');
+        await openNoteInline(note.path);
         renderNotesPane();
+        rightPane.querySelector('.sh-note-card.is-open .sh-note-title')?.focus({ preventScroll: true });
       } catch (err) { setStatus(err.message); }
     }), { beside: true }).word;
     const renderNoteRow = (note) => {

@@ -27,6 +27,7 @@ import {
 } from '../notes/store.mjs';
 import { safePath } from '../notes/safe-names.mjs';
 import {
+  agentAccess, readPrivacyDoc,
   getNotesPrivacy,
   setFolderAgentAccess,
   setFoldersAgentAccess,
@@ -150,7 +151,9 @@ export const routes = [
     path: '/api/notes/filing',
     async handler(_req, res, { archiveDir, query, sendJson }) {
       const project = await projectAt(archiveDir, query.get('folder') || '', query.get('project'));
-      const result = project && (query.has('choices') ? await evaluate(archiveDir, project, { choices: true, source: query.get('path') }) : {});
+      const access = project && agentAccess(await readPrivacyDoc(archiveDir)), source = query.get('path');
+      const visible = project && access(query.get('folder') || project.root, { isFolder: true }).allowed && (!source || access(source).allowed);
+      const result = visible && (query.has('choices') ? await evaluate(archiveDir, project, { choices: true, source }) : {});
       sendJson(res, 200, result ? { root: project.root, ...result } : {});
     },
   },
@@ -181,11 +184,13 @@ export const routes = [
     async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
       const { path: file, template, cast, chosen } = await readJsonBody(req);
       const note = await getNote(archiveDir, file);
-      if (chosen && note.allowAgents) await learnFolder(archiveDir, note.path, note.path, { template, cast });
+      const project = note.allowAgents && await projectAt(archiveDir, note.path);
+      if (!project || (!chosen && path.posix.dirname(note.path) !== project.root)) return sendJson(res, 200, { outside: true });
+      const learned = chosen && await learnFolder(archiveDir, note.path, note.path, { template, cast });
       const folder = !chosen && note.allowAgents && note.kind === 'markdown' && await destination(archiveDir, {
         folder: path.posix.dirname(note.path), title: path.posix.basename(note.path, '.md'), content: note.content, template, cast,
       });
-      sendJson(res, 200, { folder: folder || null, rev: note.rev });
+      sendJson(res, 200, { folder: folder || null, rev: note.rev, learned });
     },
   },
   // Create note (or untitled note when called with only `{ folder }`)

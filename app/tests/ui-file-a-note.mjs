@@ -27,4 +27,17 @@ await t.runner.check('a project note follows its first words and a correction fo
   }, project);
   equal(next, project + '/History/Kit.md', 'the next note');
 });
+await t.runner.check('an early autosave does not take the last word on filing', async () => {
+  const page = await t.page('#human-memory/new/' + encodeURIComponent(project), { ready: 'textarea.ns-title:focus' });
+  await page.keyboard.insertText('Elin');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.md-edit:focus');
+  const saved = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith('/api/notes/file'));
+  await page.keyboard.insertText('A river in the west.');
+  await saved;
+  await page.keyboard.insertText(' #place');
+  await page.waitForFunction(() => decodeURIComponent(location.hash).includes('/Places/Elin.md'));
+  const plain = await t.page('#human-memory/new', { ready: 'textarea.ns-title:focus' });
+  equal(await plain.locator('.ns-head .ns-folder').evaluate(el => getComputedStyle(el).display), 'none');
+});
 await t.finish();

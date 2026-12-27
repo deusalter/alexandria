@@ -26,6 +26,7 @@ async function add(title, content, folder, more) {
 await check('a kind, the name of a template, a cast entry, local terms and a link', async () => {
   await add('Kite', '---\ntype: character\n---\n#customs', 'People', { cast: 'places' });
   await add('Fenn', '', 'People', { template: 'Character' });
+  await add('Stern', '---\nType: character\n---', 'People');
   await add('The quay', '', 'Places', { cast: 'places', folder: '' });
   await add('The second toll', '#customs', 'World');
   await add('Night crossing', 'Quayside [[Eastmere]]', 'Places');
@@ -35,6 +36,8 @@ await check('a kind, the name of a template, a cast entry, local terms and a lin
 await check('ignore closed and retired folders and keep explicit locations', async () => {
   await setFolderAgentAccess(a.dir, where('Secret'), false);
   await add('Hidden', '#cipher', '');
+  const closed = await a.call('GET', '/../../notes/filing?choices&folder=' + encodeURIComponent(where('Secret')));
+  equal(closed.root, undefined, 'no folder control for a closed folder');
   await add('Gone', '#history', '');
   await add('Notes', '#plans', '');
   await add('Already placed', '#customs', 'Places', { folder: where('Places') });

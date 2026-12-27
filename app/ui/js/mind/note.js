@@ -328,9 +328,13 @@ export async function note(P, at) {
       learn(s.note);
       aside.say(s.note);
       if (waitingForWords && text.trim()) {
-        waitingForWords = false;
         const target = await api('POST', '/api/notes/filing', { path: P.path, chosen, ...hints() }).catch(() => null);
-        if (!chosen && target?.folder && target.rev === rev && target.folder !== P.folder) await relocate(target.folder, true);
+        // A pause while writing may be before the tag or the end of a property.
+        if (target?.learned || target?.outside) waitingForWords = false;
+        if (!chosen && target?.folder && target.rev === rev && target.folder !== P.folder) {
+          waitingForWords = false;
+          await relocate(target.folder, true);
+        }
       }
       if (owed.length) import('../../team/noted.js').then(m => m.stepAside(api, owed.splice(0))).then(() => P.work?.load());
     } catch (e) {
@@ -487,7 +491,7 @@ export async function note(P, at) {
     const before = P.folder;
     P.folder = parent(P.path);
     if (before !== P.folder) { forget(before); locationWord.draw(true); }
-    waitingForWords = P.folder && before === P.folder && !text.trim() && !made.note.readOnly && made.note.allowAgents;
+    waitingForWords = P.folder && before === P.folder && !made.note.readOnly && made.note.allowAgents;
     if (away) back = leaves(P.path, page);
     wasIn(P.path);
     mtime = made.note.mtimeMs;
@@ -609,7 +613,7 @@ export async function note(P, at) {
     } catch (e) { toast(e.message); }
   }
   const locationWord = folderWord(() => P.folder, () => P.path, folder => {
-    chosen = true; waitingForWords = false;
+    chosen = true;
     inTurn(async () => { await write(); await relocate(folder); });
   }, { beside: P.beside });
   const rule = P.beside ? null : noteRule(P, () => rev);

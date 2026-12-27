@@ -23,6 +23,6 @@ export function folderWord(folder, path, change, { beside, fresh } = {}) {
     word.setAttribute('aria-label', 'Folder, ' + word.title);
     word.replaceChildren(h('span', null, folder().split('/').at(-1)), ...(beside ? [arrow()] : []));
   };
-  if (folder()) filing({ folder: folder() }).then(({ root }) => { if (root && word.hidden) draw(fresh); }).catch(() => {});
+  if (folder()) filing({ folder: folder(), path: path() || ''}).then(({ root }) => { if (root && word.hidden) draw(fresh); }).catch(() => {});
   return { word, draw };
 }
