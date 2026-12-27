@@ -14,9 +14,11 @@ export async function prepare(dir) {
 export default async ({ page, shot, place }) => {
   const size = Number(place.split('?')[1]) || 12;
   const extra = planSyntheticArchive({ books: size - 11, chapters: 1, notes: 0, memories: 0, manuscripts: 0 }).bookPlans.map(x => x.meta);
+  await page.waitForFunction(() => ALEXANDRIA.manuscripts.length && ALEXANDRIA.works.length >= 10);
   await page.evaluate(async extra => {
     const { A } = await import('/ui/js/archive.js'), { store } = await import('/ui/js/store.js');
     const w = A.works.find(b => b.id.includes('walden'));
+    window.studyBooks = [...A.works.filter(w => !w.guide), ...A.manuscripts, ...extra];
     const more = new Map(extra.map(x => [x.id,x])), get = A.get;
     A.works.push(...extra); A.get = id => more.get(id) || get(id);
     const list = w.toc.filter(c => c.chars > 2000);
@@ -32,10 +34,10 @@ export default async ({ page, shot, place }) => {
   await page.evaluate(async () => {
     const { handLine, handMark } = await import('/ui/js/whole.js');
     const { A } = await import('/ui/js/archive.js');
-    const books = [...A.works, ...A.manuscripts].filter(w => !w.guide).sort((a,b) => a.title.localeCompare(b.title));
+    const books = window.studyBooks.sort((a,b) => a.title.localeCompare(b.title));
     const w = books.find(b => b.id.includes('walden'));
-    const page = document.querySelector('.page.library'), hand = page.querySelector('.lib-hand');
-    const size = books.length, first = Math.min(size - 12, Math.max(0,books.indexOf(w)-6));
+    let page = document.querySelector('.page.library'); const hand = page.querySelector('.lib-hand'), lead = page.querySelector('.lib-lead');
+    const size = books.length, first = Math.max(0, Math.min(size - 12, books.indexOf(w)-6));
     const visible = books.slice(first, first+12);
     const title = b => b.short || b.title;
     const style = document.createElement('style');
@@ -66,11 +68,11 @@ export default async ({ page, shot, place }) => {
       .study .lib-lead {margin-bottom:var(--s-3)}
       .study .find-book {margin-left:auto; width:18%;border-bottom:1px solid var(--rule);font:var(--t-3)/2 var(--f-text);color:var(--ground-soft)}
       .study .lib-do {margin-left:0}
-      .study .ledger {margin:var(--s-4) var(--edge);display:grid;grid-template-rows:repeat(12,minmax(0,1fr));flex:1}
-      .study .entry {border-top:1px solid var(--rule); display:grid; grid-template-columns:4% 33% 23% 22% auto; gap:1%;align-items:center;}
-      .study .entry b {text-overflow:ellipsis; white-space:nowrap;overflow:hidden;font:var(--title-style) var(--title-weight) var(--t-5)/1.15 var(--f-display)}
-      .study .entry .band {display:inline-block;height:1.1em;width:.38em;vertical-align:text-bottom;margin-right:var(--s-3)}
-      .study .entry.on {color:var(--accent-ink)}
+      .study .ledger {margin:var(--s-4) var(--edge);display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:repeat(12,minmax(0,1fr));flex:1;min-height:0}
+      .study .reg-row {border-top:1px solid var(--rule); display:grid; grid-template-columns:4% 33% 23% 22% auto; gap:1%;align-items:center;}
+      .study .reg-row b {text-overflow:ellipsis; white-space:nowrap;overflow:hidden;font:var(--title-style) var(--title-weight) var(--t-5)/1.15 var(--f-display)}
+      .study .reg-row .band {display:inline-block;height:1.1em;width:.38em;vertical-align:text-bottom;margin-right:var(--s-3)}
+      .study .reg-row.on {color:var(--accent-ink)}
       .study .portrait {display:grid;grid-template-columns: minmax(0,27fr) minmax(0,36fr) minmax(0,37fr);align-items:center;gap:var(--s-6);margin:var(--s-6) var(--edge);flex:1}
       .study .catalogue {font:var(--title-style) var(--title-weight) var(--t-4)/1.25 var(--f-display)}
       .study .catalogue div {white-space:nowrap;text-overflow:ellipsis;overflow:hidden;padding:var(--s-2) 0;border-bottom:1px solid var(--rule)}
@@ -80,7 +82,7 @@ export default async ({ page, shot, place }) => {
       .study .essay h2 {font:var(--title-style) var(--title-weight) var(--t-7)/1.2 var(--f-display);margin:0 0 var(--s-4)}
       .study .essay .reply {margin-block:var(--s-6)}
     `;
-    document.head.append(style); page.classList.add('study');
+    document.head.append(style); page.classList.add('study'); document.documentElement.style.setProperty('--m-3','0s');
     page.querySelector('.lib-do').insertAdjacentHTML('beforebegin','<div class="find-book">Find a book</div>');
     const ribbon = '<span class="thread"></span>';
     const name = '<div><small>Henry David Thoreau · 1854</small><h2>Walden</h2>' + ribbon + '<small>38% read · 5 marks</small></div>';
@@ -94,10 +96,10 @@ export default async ({ page, shot, place }) => {
     hand.classList.add('journal'); hand.innerHTML = name + words + ties + actions; draw(hand.querySelector('.thread'));
     window.study = mode => {
       if (mode === 'ledger') {
-        page.querySelector('.shelf').remove(); page.querySelector('.lib-index')?.remove(); hand.remove();
+        const main = document.getElementById('main'); page = page.cloneNode(false); page.append(lead.cloneNode(true)); main.replaceChildren(page);
         const ledger = document.createElement('div'); ledger.className = 'ledger'; page.append(ledger);
         visible.forEach((b,i) => {
-          const entry = document.createElement('div'); entry.className = 'entry' + (b===w ? ' on' : '');
+          const entry = document.createElement('div'); entry.className = 'reg-row' + (b===w ? ' on' : '');
           entry.innerHTML = '<small>' + String(first+i+1).padStart(2,'0') + '</small><b><span class="band" style="background:' + (b.spineColor || 'var(--accent)') + '"></span>' + title(b) + '</b><small>' + (b.author || 'Your manuscript') + '</small>' + (b.progress ? ribbon : '<span></span>') + '<small>' + (b.progress ? Math.round(b.progress*100) + '% read' : '') + (b===w?' · 5 marks':'') + '</small>';
           ledger.append(entry); if (b.progress) draw(entry.querySelector('.thread'),b.progress);
         });
@@ -116,7 +118,7 @@ export default async ({ page, shot, place }) => {
     const { A, coverOf } = await import('/ui/js/archive.js'), { picture } = await import('/ui/js/dom.js');
     const w = A.works.find(w => w.id.includes('walden'));
     const v = document.querySelector('.volume');
-    if (w.cover) v.append(picture(coverOf(w), {}));
+    if (!v) throw Error('lost page'); if (w.cover) v.append(picture(coverOf(w), {}));
     else {
       v.style.cssText = 'background:#3a4b37;color:#ebd6a1;text-align:center;padding:8%;outline:4px double;outline-offset:-18px';
       v.innerHTML = '<div style="font:italic var(--t-6) var(--f-display)">Walden</div><br>Henry David Thoreau';
