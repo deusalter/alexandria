@@ -15,8 +15,8 @@ function bare(picture, night) {
 
 // A WebGL bitmap can reach the page before the graphics card has finished
 // drawing it. Read it here so a pen or a glaze never waits on that card.
-function picture(o) {
-  const p = Wash.picture(o);
+async function picture(o) {
+  const p = await Wash.picture(o);
   if (!p) return null;
   if (o.bare) return bare(p, o.night);
   const c = new OffscreenCanvas(p.width, p.height);
@@ -24,7 +24,9 @@ function picture(o) {
   p.close();
   return c.transferToImageBitmap();
 }
-addEventListener('message', ({ data: { n, all } }) => Wash.soon(() => {
-  const pictures = all.map(picture);
+addEventListener('message', ({ data: { n, all } }) => Wash.soon(async () => {
+  const pictures = [];
+  try { for (const o of all) pictures.push(await picture(o)); }
+  catch { pictures.push(null); }
   postMessage({ n, pictures }, pictures.filter(Boolean));
 }));

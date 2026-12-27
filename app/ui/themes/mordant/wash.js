@@ -231,7 +231,20 @@ function apart(boxes) {
   return out;
 }
 
-function draw(o) {
+// A command flush alone can still leave a whole row ahead of the next
+// frame. Keep at most one strip in flight, waiting in the worker.
+async function finishStrip() {
+  const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  if (!fence) return;
+  gl.flush();
+  try {
+    if (globalThis.scheduler?.yield) await globalThis.scheduler.yield();
+    while (gl.clientWaitSync(fence, 0, 0) === gl.TIMEOUT_EXPIRED) {
+      await new Promise(done => setTimeout(done, 2));
+    }
+  } finally { gl.deleteSync(fence); }
+}
+async function draw(o) {
   if (!init()) return false;
   const dpr = o.dpr || 1, W = Math.max(1, Math.round(o.w * dpr)), H = Math.max(1, Math.round(o.h * dpr));
   if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
@@ -285,22 +298,43 @@ function draw(o) {
     gl.uniform3fv(U.comp.uK, K); gl.uniform4fv(U.comp.uQ, Q);
     gl.enable(gl.SCISSOR_TEST);
     for (const { box, in: has } of apart(boxes)) {
-      const x = Math.floor(box[0] * dpr), y = Math.floor(H - box[3] * dpr); gl.scissor(x, y, Math.ceil(box[2] * dpr) - x, Math.ceil(H - box[1] * dpr) - y);
-      gl.uniform4fv(U.comp.uP, P.map((v, i) => (has.has(i >> 2) ? v : 0))); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      const x = Math.floor(box[0] * dpr), y = Math.floor(H - box[3] * dpr), w = Math.ceil(box[2] * dpr) - x, end = Math.ceil(H - box[1] * dpr);
+      gl.uniform4fv(U.comp.uP, P.map((v, i) => (has.has(i >> 2) ? v : 0)));
+      // Give the compositor a turn between strips of a large wash.
+      const rows = Math.max(1, Math.floor(65536 / (w * has.size)));
+      for (let top = y; top < end; top += rows) {
+        gl.scissor(x, top, w, Math.min(rows, end - top));
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        if (rows < end - y) await finishStrip();
+      }
     }
     gl.disable(gl.SCISSOR_TEST);
   }
   gl.disable(gl.BLEND); gl.bindVertexArray(null);
   return true;
 }
-const picture = (o) => (draw(o) ? cv.transferToImageBitmap() : null); // only in a worker
+const picture = async (o) => (await draw(o) ? cv.transferToImageBitmap() : null); // only in a worker
 // One hand paints for all, one thing after the other: each new one would need a context of its own, and the same paints mixed again.
 // What is called off before its turn is never begun. When there has been nothing to do for a while, the hand goes.
 const asked = new Map(); let hand = null, busy = 0, count = 0, idle = 0;
-let held;
+let held, scheduled = false;
+// While you are typing or going from one place to another, leave the card
+// to the page. The pen is already there and the colour can wait for a pause.
+let quietAt = 0;
+function usingPage() { quietAt = performance.now() + 250; }
+if (globalThis.document) {
+  for (const event of ['input', 'keydown', 'click', 'hashchange']) addEventListener(event, usingPage, true);
+}
 function next() {
   clearTimeout(idle);
-  if (busy || held) return;
+  if (busy || held || scheduled) return;
+  if (!asked.size) { idle = setTimeout(rest, 4000); return; }
+  if (!hand) usingPage(); // The first page has yet to appear.
+  scheduled = true;
+  requestAnimationFrame(() => requestAnimationFrame(paintNext));
+}
+function paintNext() {
+  scheduled = false;
   // Search makes the page inert. Finish the current job, then let Search
   // use the graphics card. Closing it may take you to a different page.
   const main = document.getElementById('main');
@@ -308,9 +342,14 @@ function next() {
     held = new MutationObserver(() => {
       if (main.inert) return;
       held.disconnect();
-      requestAnimationFrame(() => requestAnimationFrame(() => { held = null; next(); }));
+      held = null; usingPage(); next();
     });
     held.observe(main, { attributes: true, attributeFilter: ['inert'] });
+    return;
+  }
+  if (asked.size && quietAt > performance.now()) {
+    scheduled = true;
+    setTimeout(paintNext, quietAt - performance.now());
     return;
   }
   for (const [n, job] of asked) {
