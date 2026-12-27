@@ -298,6 +298,7 @@ export function mountHome(host, route, ctx) {
   let newNoteDraft = { title: '', body: '', expanded: false };
   const planConflictByN = new Map();
   const planSaveSeq = new Map();
+  let plansEpoch = 0;
   let peopleRefreshInFlight = false;
   let foldedParts = new Set();
   let foldInitialized = false;
@@ -1198,14 +1199,21 @@ export function mountHome(host, route, ctx) {
 
   async function saveChapterPlan(n, patch, { undoLabel = null, prevSnapshot = null, undoFn = null, expectedRevOverride = null } = {}) {
     const numN = Number(n);
+    if (expectedRevOverride === null && planConflictByN.has(numN)) {
+      const activeConflict = planConflictByN.get(numN);
+      activeConflict.localPatch = { ...activeConflict.localPatch, ...patch };
+      return null;
+    }
     const seq = (planSaveSeq.get(numN) || 0) + 1;
     planSaveSeq.set(numN, seq);
+    plansEpoch++;
     const cur = planOf(numN);
     const useRev = expectedRevOverride !== null ? expectedRevOverride : cur.rev;
     const payload = { ...patch, ...(useRev ? { expectedRev: useRev } : {}) };
     try {
       const res = await ctx.api('PUT', `/api/manuscripts/${encodeURIComponent(msId)}/plans/${numN}`, payload);
       if (dead || planSaveSeq.get(numN) !== seq) return res.plan || null;
+      plansEpoch++;
       planConflictByN.delete(numN);
       if (res.plan?.file) plansByN.set(numN, res.plan);
       else plansByN.delete(numN);
@@ -1329,7 +1337,9 @@ export function mountHome(host, route, ctx) {
       ...(Number(fromN) !== Number(toN) && toCur.rev ? { expectedToRev: toCur.rev } : {}),
     };
     try {
+      plansEpoch++;
       const res = await ctx.api('POST', `/api/manuscripts/${encodeURIComponent(msId)}/plans/move-scene`, body);
+      plansEpoch++;
       for (const [k, p] of Object.entries(res.plans || {})) {
         const numK = Number(k);
         if (p.file) plansByN.set(numK, p);
@@ -2115,8 +2125,9 @@ export function mountHome(host, route, ctx) {
   }
 
   async function reloadPlans() {
+    const epoch = ++plansEpoch;
     const res = await ctx.api('GET', `/api/manuscripts/${encodeURIComponent(msId)}/plans`).catch(() => ({ plans: {} }));
-    if (dead) return;
+    if (dead || epoch !== plansEpoch) return;
     if (res?.emptyRev) emptyPlanRev = res.emptyRev;
     const active = document.activeElement;
     const editingSelected = Boolean(
