@@ -94,6 +94,7 @@ function resolveServerToken(explicitToken) {
 const NAMES_ITS_FILES = new Set(['file', 'attachment', 'move', 'trash', 'trash/restore'].map((what) => `/api/notes/${what}`));
 
 function mutationScopeForPath(pathname) {
+  if (pathname === '/api/reading/keep') return ['state.json'];
   if (pathname === '/api/arrange' || pathname.startsWith('/api/arrange/')) return [];
   if (pathname === '/api/connections/while-writing') return [];
   if (pathname === '/api/dictionary/folder') return [];
@@ -236,6 +237,7 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
           const isMutation =
             (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE') &&
             parsedUrl.pathname !== '/api/discoveries/activity' &&
+            parsedUrl.pathname !== '/api/reading/clock' &&
             parsedUrl.pathname !== '/api/connections/while-writing' &&
             parsedUrl.pathname !== FETCH_FOR_APP;
           const rawClientId = req.headers['x-alexandria-client'];

@@ -34,7 +34,7 @@ try {
   });
 
   await runner.check('The hit you are on in Search, the row of a panel and its tab are to be seen', async () => {
-    await page.keyboard.press('Control+k'); await page.waitForSelector('.fi-hit[aria-selected=true]'); ok(await outlined('.fi-hit[aria-selected=true]'), 'the hit'); ok(!(await outlined('.fi-hit[aria-selected=false]')), 'the others'); await page.keyboard.press('Escape');
+    await page.keyboard.press('Control+k'); await page.keyboard.press('F2'); await page.waitForSelector('.fi-hit[aria-selected=true]'); ok(await outlined('.fi-hit[aria-selected=true]'), 'the hit'); ok(!(await outlined('.fi-hit[aria-selected=false]')), 'the others'); await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
     await go('#reader/' + ch1, '.reading-body'); await page.keyboard.press('c'); await page.waitForSelector('.pp-row[aria-selected=true]'); ok(await outlined('.pp-row[aria-selected=true]'), 'the row');
     ok(await lined('.pp-tabs [aria-selected=true]') && !(await lined('.pp-tabs [aria-selected=false]')), 'the tab'); ok(await lined('.read-foot [aria-expanded=true]'), 'the button that opened it');
   });

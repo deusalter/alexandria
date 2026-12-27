@@ -19,7 +19,7 @@ import { newId } from '../given-ids.mjs';
 import { getMachineHistoryTag } from '../history/engine.mjs';
 import {
   deleteProposedNote,
-  getExclusions,
+  exclusionsForAgents,
   loadArchiveExclusionMap,
   matchExclusion,
   previewOutbound,
@@ -139,7 +139,7 @@ function piecesOf(text, limit) {
 const markOf = (pieces) => digest(JSON.stringify(pieces.map((p) => p.words)));
 
 export async function privacyOf(archiveDir) {
-  const exclusions = await getExclusions(archiveDir);
+  const exclusions = await exclusionsForAgents(archiveDir);
   const map = exclusions.items.length > 0 ? await loadArchiveExclusionMap(archiveDir) : null;
   return (ref, meta) => (map ? matchExclusion(exclusions, ref, meta, map) : null);
 }
