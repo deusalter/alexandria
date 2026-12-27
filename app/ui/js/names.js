@@ -109,10 +109,18 @@ function show() {
   label.style.top = `${Math.round(Math.max(4, y + ht > innerHeight - 4 ? above : y))}px`;
 }
 
+/** Whether any of it is there to be seen: not scrolled out of its list or out of the window, and not under something else. */
+function seen(el) {
+  const r = el.getClientRects()[0];
+  if (!r) return false;
+  const xs = [r.left + r.width / 2, r.left + 2, r.right - 2], ys = [r.top + r.height / 2, r.top + 2, r.bottom - 2];
+  return xs.some((x) => ys.some((y) => el.contains(el.ownerDocument.elementFromPoint(x, y))));
+}
+
 /** Looked at again and again while a label is owed: it goes when the thing moves, and comes once the thing lies still. */
 function look() {
   if (!owed) return;
-  const { el, frame } = owed;
+  const { el, frame, byKeys } = owed;
   if (!el.isConnected || (frame && !frame.isConnected)) return hush();
   const box = boxOf(el, frame);
   if (box.some((v, i) => Math.abs(v - owed.box[i]) > 1)) {
@@ -120,7 +128,8 @@ function look() {
     owed.since = performance.now();
     return putAway();
   }
-  if (!textOf(el) || !box[2] || !box[3] || (frame && !frame.checkVisibility({ visibilityProperty: true, checkVisibilityCSS: true }))) return putAway();
+  // What the pointer rests on is in sight; what the keys came to may since have been scrolled away from.
+  if (!textOf(el) || !box[2] || !box[3] || (byKeys && !seen(el)) || (frame && !frame.checkVisibility({ visibilityProperty: true, checkVisibilityCSS: true }))) return putAway();
   if (shown()) {
     if (label.textContent !== textOf(el)) show();
   } else if (performance.now() - owed.since >= WAIT) show();

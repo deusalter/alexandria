@@ -149,6 +149,30 @@ try {
     assert.equal(await said(), null);
   });
 
+  await runner.check('names: what the keys brought is not said again once its thing is out of sight', async () => {
+    await put(); await away();
+    await page.evaluate(() => {
+      const box = document.getElementById('probe');
+      box.style.cssText += ';display:block;height:40px;overflow:auto';
+      box.insertAdjacentHTML('beforeend', '<div style="height:300px"></div>');
+      document.getElementById('say-one').focus();
+    });
+    await page.keyboard.press('Tab');
+    await shows('A second one');
+    await page.evaluate(() => { document.getElementById('probe').scrollTop = 200; });
+    await unshown();
+    await page.waitForTimeout(800); // longer than the wait, to see that it stays away
+    assert.equal(await said(), null, 'said for a thing that was scrolled away');
+    await page.evaluate(() => { document.getElementById('probe').scrollTop = 0; });
+    await shows('A second one');
+    // Under something else it is not said either.
+    await page.evaluate(() => document.body.insertAdjacentHTML('beforeend', '<div id="lid" style="position:fixed;inset:0;z-index:100;background:#fff"></div>'));
+    await unshown();
+    await page.evaluate(() => document.getElementById('lid').remove());
+    await shows('A second one');
+    await page.keyboard.press('Escape');
+  });
+
   await runner.check('names: in a graph, in its own frame, said by the same label', async () => {
     await page.evaluate(() => { document.getElementById('probe')?.remove(); location.hash = '#graph'; });
     await page.waitForSelector('#graph-host[data-state=ready]', { state: 'attached', timeout: 60000 });

@@ -231,7 +231,15 @@ export async function loadLook(userDataDir) {
   }
 }
 
-export async function saveLook(userDataDir, look) {
-  await ensureDir(userDataDir);
-  await atomicWriteJson(lookPath(userDataDir), look);
+let writing = Promise.resolve();
+/** One at a time, in the order asked: two changes of the light close together are never written the wrong way round. */
+export function saveLook(userDataDir, look) {
+  const next = writing.then(async () => {
+    await ensureDir(userDataDir);
+    await atomicWriteJson(lookPath(userDataDir), look);
+  });
+  writing = next.catch(() => {});
+  return next;
 }
+/** Settles once everything asked so far is written, or has failed. */
+export const lookSaved = () => writing;

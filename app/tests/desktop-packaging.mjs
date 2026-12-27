@@ -553,7 +553,7 @@ await runner.check('the app tells Windows the name its shortcuts carry, so that 
 });
 
 await runner.check('the look the window wore is kept for the next one, and nothing else is taken for it', async () => {
-  const { loadLook, saveLook, lookPath } = await import('../desktop/window-state.mjs');
+  const { loadLook, lookSaved, saveLook, lookPath } = await import('../desktop/window-state.mjs');
   const at = await fsp.mkdtemp(path.join(os.tmpdir(), 'alex-look-'));
   try {
     assert.equal(await loadLook(at), null);
@@ -563,6 +563,38 @@ await runner.check('the look the window wore is kept for the next one, and nothi
     assert.equal(await loadLook(at), null);
     await fsp.writeFile(lookPath(at), 'half a');
     assert.equal(await loadLook(at), null);
+    // Asked one after the other without waiting, the last one asked is the one kept.
+    const inks = Array.from({ length: 12 }, (_, i) => `#${String(i).padStart(6, '0')}`);
+    for (const ink of inks) void saveLook(at, { night: false, ground: '#f3eddd', ink, height: 40 });
+    await lookSaved();
+    assert.equal((await loadLook(at)).ink, inks.at(-1));
+  } finally {
+    await fsp.rm(at, { recursive: true, force: true });
+  }
+});
+
+await runner.check('packaging: the installer wears Alexandria\'s own pictures, at every Windows scaling', async () => {
+  const { bmp, draw, PAPER, SCALES, SIZES, writeInstallerArt } = await import('../scripts/installer-art.mjs');
+  const [yml, nsh] = await Promise.all(['electron-builder.yml', path.join('desktop', 'installer.nsh')].map((f) => fsp.readFile(path.join(APP_DIR, f), 'utf8')));
+  for (const [key, name] of [['installerHeader', 'head'], ['installerSidebar', 'side'], ['uninstallerSidebar', 'side']]) assert.match(yml, new RegExp(`^  ${key}: desktop/installer-art/${name}-100\\.bmp`, 'm'));
+  assert.match(nsh, /^ManifestDPIAware true/m);
+  assert.ok(nsh.includes(`!define MUI_BGCOLOR "${PAPER.slice(1)}"`), 'the wizard\'s ground is not the pictures\' paper');
+  for (const percent of SCALES) assert.ok(nsh.includes(`!insertmacro alexPictureFiles ${percent}`), `installer.nsh leaves out ${percent} %`);
+  const at = await fsp.mkdtemp(path.join(os.tmpdir(), 'alex-art-'));
+  try {
+    assert.equal(writeInstallerArt(at).length, 10);
+    const paper = [1, 3, 5].map((i) => parseInt(PAPER.slice(i, i + 2), 16));
+    for (const name of ['side', 'head']) for (const percent of SCALES) {
+      const file = await fsp.readFile(path.join(at, `${name}-${percent}.bmp`)), [width, height] = SIZES[name][percent];
+      assert.deepEqual([file.readInt32LE(18), file.readInt32LE(22), file.readUInt16LE(28)], [width, height, 24], `${name} at ${percent} %`);
+    }
+    // The same drawing every time, on the paper the wizard is coloured with, and much of it drawn on.
+    const picture = draw('side', 150), corner = [...picture.px.slice(picture.px.length - 3)];
+    assert.deepEqual(corner, paper);
+    assert.ok(bmp(picture).equals(await fsp.readFile(path.join(at, 'side-150.bmp'))), 'two drawings differ');
+    let drawn = 0;
+    for (let i = 0; i < picture.px.length; i += 3) if (Math.abs(picture.px[i] - paper[0]) + Math.abs(picture.px[i + 1] - paper[1]) + Math.abs(picture.px[i + 2] - paper[2]) > 90) drawn++;
+    assert.ok(drawn > picture.width * picture.height * 0.08, `only ${drawn} dots are drawn`);
   } finally {
     await fsp.rm(at, { recursive: true, force: true });
   }

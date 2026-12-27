@@ -46,7 +46,7 @@ import { createAsker } from './ask.mjs';
 import { createUpdater, tidyUpdates } from './updates.mjs';
 import { startWelcomeServer } from './welcome-server.mjs';
 import { refreshStableMcpLauncher } from '../server/mcp/external.mjs';
-import { loadLook, loadWindowState, saveLook, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, resolveWindowBounds, trackWindowState } from './window-state.mjs';
+import { loadLook, loadWindowState, lookSaved, saveLook, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, resolveWindowBounds, trackWindowState } from './window-state.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_DIR = path.resolve(__dirname, '..');
@@ -2292,6 +2292,7 @@ if (!gotSingleInstanceLock) {
       if (recoveryStore) {
         await recoveryStore.markCleanShutdown().catch(() => {});
       }
+      await lookSaved();
       await closeServer();
       serverClosedForQuit = true;
       app.quit();
@@ -2305,6 +2306,7 @@ if (!gotSingleInstanceLock) {
         if (recoveryStore) {
           await recoveryStore.markCleanShutdown().catch(() => {});
         }
+        await lookSaved();
         await closeServer();
         serverClosedForQuit = true;
         app.quit();
