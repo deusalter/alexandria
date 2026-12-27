@@ -28,11 +28,21 @@ async function save(dir, api, measure, phase) {
   const content = old + ' A new line.';
   const body = was + ' High water.';
   async function put(name, url, payload, rel, expected) {
+    // Observe the atomic replacement separately from the HTTP response.
+    const file = path.join(dir, rel);
+    let disk;
+    const watcher = fs.watch(path.dirname(file), (_, name) => {
+      if (name === path.basename(file) && !disk && fs.existsSync(file) && read(dir, rel) === expected) disk = performance.now();
+    });
     const start = performance.now();
-    const res = await api(url, 'PUT', payload);
-    await res.json();
-    measure(phase + ' ' + name, performance.now() - start);
-    assert.ok(read(dir, rel) === expected, name + ' not on disk at the reply');
+    try {
+      const res = await api(url, 'PUT', payload);
+      await res.json();
+      const end = performance.now();
+      assert.ok(read(dir, rel) === expected, name + ' not on disk at the reply');
+      measure(phase + ' ' + name + ' disk by', (disk || end) - start);
+      measure(phase + ' ' + name + ' reply', end - start);
+    } finally { watcher.close(); }
   }
   await Promise.all([
     put('chapter', draft, { order, texts: { '01': text }, base: { '01': contentRevision(before) } }, chapter, text),
@@ -65,12 +75,48 @@ async function duringImport(dir, api, measure, vaultPath) {
   measure('import total', performance.now() - start);
 }
 
-export async function load(dir, counts, measure, vault, browser, profile) {
+async function studio(dir, page, measure) {
+  const file = ms + '/01-tide-1.md';
+  const original = read(dir, file);
+  const open = await page.evaluate(async () => {
+    const start = performance.now();
+    location.hash = '#studio/ms-estuary/01';
+    const frame = () => new Promise(r => requestAnimationFrame(r));
+    while (!document.querySelector('.writing-page .cm-content .cm-line') || !window.AX?.state.page?.view) {
+      if (performance.now() - start > 30000) throw new Error('The novel never opened');
+      await frame();
+    }
+    await frame();
+    return performance.now() - start;
+  });
+  measure('Studio', open);
+  const typed = 'westward';
+  await page.evaluate(() => {
+    const view = window.AX.state.page.view;
+    const pos = view.state.doc.toString().indexOf('The tide reached');
+    if (pos < 0) throw new Error('First chapter missing');
+    view.dispatch({ selection: { anchor: pos }, scrollIntoView: true });
+    view.focus();
+    window.keys = [];
+    addEventListener('keydown', () => {
+      const start = performance.now();
+      // A task posted from the frame with the new text runs after rendering.
+      requestAnimationFrame(() => setTimeout(() => window.keys.push(performance.now() - start), 0));
+    }, true);
+  });
+  const saved = page.waitForResponse(r => r.url().endsWith(draft) && r.request().method() === 'PUT' && r.request().postData().includes(typed));
+  await page.keyboard.type(typed, { delay: 65 });
+  await page.waitForFunction(n => window.keys.length >= n, typed.length);
+  const keys = await page.evaluate(() => window.keys);
+  keys.forEach(ms => measure('key to frame', ms));
+  assert.ok((await saved).ok());
+  assert.ok(read(dir, file) === typed + original, 'The novel did not keep what was typed');
+}
+
+export async function load(dir, counts, measure, vault, browser) {
   const page = await browser.newPage();
   const start = performance.now();
-  const proc = fork(new URL('./archive-clock.mjs', import.meta.url), [dir], {
-    execArgv: profile ? ['--cpu-prof', '--cpu-prof-dir=' + profile] : [],
-  });
+  const proc = fork(new URL('./archive-clock.mjs', import.meta.url), [dir]);
   const exited = once(proc, 'exit').then(([code]) => code);
   async function ask(msg) {
     const reply = once(proc, 'message');
@@ -102,6 +148,8 @@ export async function load(dir, counts, measure, vault, browser, profile) {
     const cold = await ask('sample');
     measure('cold max delay', cold.pause);
     assert.deepEqual(cold.overlap.cold.sort(), [draft, noteUrl, dayUrl].sort());
+    await studio(dir, page, measure);
+    measure('Studio max delay', (await ask('sample')).pause);
     await page.close();
     await duringImport(dir, api, measure, vault);
     const imported = await ask('sample');

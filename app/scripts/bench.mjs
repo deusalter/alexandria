@@ -1126,12 +1126,10 @@ async function runBenchmarkOnce(appDir, archiveDir, opts) {
       await safeRun('chapter', () => measureNextChapter(srv, page, corpus, opts.runs, opts.theme));
     }
     if (want.has('place')) {
-      const { profile } = await import('../tests/helpers/bench-profile.mjs');
-      await safeRun('place', () => profile(page, () => measurePlaces(srv, page, opts.runs, opts.theme)));
+      await safeRun('place', () => measurePlaces(srv, page, opts.runs, opts.theme));
     }
     if (want.has('search')) {
-      const { profile } = await import('../tests/helpers/bench-profile.mjs');
-      await safeRun('search', () => profile(page, () => measureSearch(srv, page, corpus, opts.runs, opts.theme)));
+      await safeRun('search', () => measureSearch(srv, page, corpus, opts.runs, opts.theme));
     }
     if (want.has('graph')) {
       await safeRun('graph', () => measureGraphs(srv, browser, opts.graphs));
