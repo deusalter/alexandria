@@ -22,6 +22,19 @@ function makeBook(dir, id, title, chapters, lang = 'en', dirAttr = 'ltr') {
   });
 }
 
+const notesFile = path.join(t.dir, 'notes', 'w-recto-en.jsonl');
+const savedNotes = () => {
+  let raw = '';
+  try { raw = fs.readFileSync(notesFile, 'utf8'); } catch { return []; }
+  return raw.split('\n').filter(Boolean).map((l) => JSON.parse(l));
+};
+const until = async (fn, what) => {
+  for (let i = 0; i < 150; i++) {
+    if (await fn()) return;
+    await new Promise((r) => setTimeout(r, 40));
+  }
+  throw new Error('never: ' + what);
+};
 const enPara = 'The steady lantern swung above the chart table while the helmsman watched the silver line of the horizon brighten along the eastern shoals, counting each measured watch until the morning breeze arrived. ';
 const arShort = 'كان البحر هادئا تحت ضوء القمر الساطع بينما أبحرت السفينة بثبات نحو الأفق.';
 const arPara = 'كان البحر هادئا تحت ضوء القمر الساطع بينما أبحرت السفينة بثبات نحو الأفق البعيد، يحمل البحارة أملهم في بلوغ الميناء قبل طلوع الفجر الجديد على الساحل الهادئ. ';
@@ -104,15 +117,11 @@ await check('opening pages omit folio numbers, next chapter opens live on the ri
   });
   await p.keyboard.press('m');
   await p.waitForSelector('.book.recto-pair [data-block="t-recto-en-2:1"] mark.hl');
-  await p.waitForFunction(async () => {
-    const ch2 = await (await fetch('/api/texts/t-recto-en-2/annotations')).json();
-    return (ch2.annotations?.length || 0) === 1;
-  });
-  const savedMarks = await p.evaluate(async () => {
-    const ch1 = await (await fetch('/api/texts/t-recto-en-1/annotations')).json();
-    const ch2 = await (await fetch('/api/texts/t-recto-en-2/annotations')).json();
-    return { ch1: ch1.annotations?.length || 0, ch2: ch2.annotations?.length || 0 };
-  });
+  await until(() => savedNotes().some((a) => a.textId === 't-recto-en-2'), 'highlight persisted to next chapter');
+  const savedMarks = {
+    ch1: savedNotes().filter((a) => a.textId === 't-recto-en-1').length,
+    ch2: savedNotes().filter((a) => a.textId === 't-recto-en-2').length,
+  };
   equal(savedMarks, { ch1: 0, ch2: 1 }, 'highlight on the right page saves to the next chapter, not the left chapter');
 
   // Note on the right page saves to Ch 2.
@@ -126,10 +135,7 @@ await check('opening pages omit folio numbers, next chapter opens live on the ri
   await p.waitForSelector('.book.recto-pair .note .nt');
   await p.keyboard.type('Harbor note');
   await p.keyboard.press('Escape');
-  await p.waitForFunction(async () => {
-    const ch2 = await (await fetch('/api/texts/t-recto-en-2/annotations')).json();
-    return (ch2.annotations || []).some((a) => a.note === 'Harbor note');
-  });
+  await until(() => savedNotes().some((a) => a.textId === 't-recto-en-2' && a.note === 'Harbor note'), 'note persisted to next chapter');
 
   // Footnote link on the right page opens Ch 2's footnote.
   await p.locator('.book.recto-pair .fnref').first().click();
