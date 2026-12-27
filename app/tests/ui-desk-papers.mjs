@@ -110,6 +110,13 @@ try {
     equal(await page.locator('.desk-beside .page-panel:not([hidden])').count(), 0, 'Reader Search did not open');
     await page.unroute(`**/api/scholar/sources/${salty.id}/read`);
 
+    const reloadReady = async () => {
+      await page.reload();
+      await page.waitForFunction(() => window.AX?.state.page?.view);
+      await page.evaluate(() => { const v = AX.state.page.view; v.dispatch({ selection: { anchor: v.state.doc.length } }); });
+      await page.waitForSelector('.ed-cite');
+    };
+
     // Also when the book is already in the Library, while its chapter is still loading.
     await page.keyboard.press('Alt+b'); await page.waitForSelector('.desk-beside', { state: 'hidden' });
     await reloadReady();
@@ -125,13 +132,6 @@ try {
     ok((await page.evaluate(() => AX.state.page.view.state.doc.toString())).includes('Fast foam.'), 'every letter after chapter load stayed in the manuscript');
     equal(await page.locator('.desk-beside .page-panel:not([hidden])').count(), 0, 'Reader Search did not open after chapter load');
     await page.unroute('**/api/texts/*');
-
-    const reloadReady = async () => {
-      await page.reload();
-      await page.waitForFunction(() => window.AX?.state.page?.view);
-      await page.evaluate(() => { const v = AX.state.page.view; v.dispatch({ selection: { anchor: v.state.doc.length } }); });
-      await page.waitForSelector('.ed-cite');
-    };
 
     // Typing in Find in this book while the chapter is still loading keeps the caret in the search input.
     await page.keyboard.press('Alt+b'); await page.waitForSelector('.desk-beside', { state: 'hidden' });
