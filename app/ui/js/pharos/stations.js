@@ -112,8 +112,9 @@ async function keepMarkInArchive(quote, mat, isCurrent = () => true) {
 
 async function keepNoteInArchive(rawContent) {
   if (!String(rawContent || '').trim()) return null;
-  const res = await api('POST', '/api/notes/file', { content: String(rawContent) });
-  writeDraft('');
+  const raw = String(rawContent);
+  const res = await api('POST', '/api/notes/file', { content: raw });
+  if (readDraft() === raw) writeDraft('');
   try { sessionStorage.setItem('pharos.note', res?.note?.path || ''); } catch {}
   refresh().catch(() => {});
   return res?.note || null;
@@ -375,7 +376,6 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
         saving = false;
         if (onDone) onDone({ quote: markedQuote, wrote: Boolean(snapshot.trim()) });
       } catch (e) {
-        writeDraft(snapshot);
         if (!isCurrent()) { toast('Could not save your note. Reopen The Pharos to try again.'); return; }
         saving = false;
         editor.readOnly = false;

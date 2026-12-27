@@ -108,71 +108,67 @@ try {
   });
 
   await runner.check('Empty archive auto-opens Pharos, resumes half-way once, Skip never returns, and existing archive never auto-opens', async () => {
-    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
-    await authenticateContext(ctx, srv);
-    const page = await ctx.newPage();
-    page.setDefaultTimeout(process.env.CI ? 25000 : 12000);
+    const emptySrv = await startRealServer();
+    try {
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+      await authenticateContext(ctx, emptySrv);
+      const page = await ctx.newPage();
+      page.setDefaultTimeout(process.env.CI ? 25000 : 12000);
 
-    // Clear store cleanly (including server-persisted pharos flags from test 1), then open bare index.html -> auto-opens #pharos
-    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint#library`);
-    await page.waitForSelector('.page.library');
-    await page.evaluate(async () => {
-      window.AX.store.set('pharos.at', null);
-      window.AX.store.set('pharos.resumed', false);
-      window.AX.store.set('pharos.done', false);
-      window.AX.store.set('pharos.skipped', false);
-      await window.AX.store.settled();
-    });
-    await page.goto(`${srv.baseUrl}/ui/index.html`);
-    await page.waitForSelector('.page.pharos .ph-canvas');
+      // Brand-new empty archive with bare index.html -> auto-opens #pharos
+      await page.goto(`${emptySrv.baseUrl}/ui/index.html`);
+      await page.waitForSelector('.page.pharos .ph-canvas');
 
-    // Advance to Station 2, then close/reload bare URL -> resumes at Station 2 ONCE
-    await page.keyboard.press('ArrowRight');
-    await page.keyboard.press('ArrowRight');
-    await page.keyboard.press('ArrowRight');
-    await page.waitForSelector('.ph-s1 .ph-spread .ph-sent');
-    await page.keyboard.press('Enter');
-    await page.waitForSelector('.ph-s2 .ph-sky .ph-stone.is-lit', { timeout: 6000 });
-    await page.evaluate(() => window.AX.store.settled());
+      // Advance to Station 2, then reload bare URL -> resumes at Station 2 ONCE
+      await page.keyboard.press('ArrowRight');
+      await page.keyboard.press('ArrowRight');
+      await page.keyboard.press('ArrowRight');
+      await page.waitForSelector('.ph-s1 .ph-spread .ph-sent');
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('.ph-s2 .ph-sky .ph-stone.is-lit', { timeout: 6000 });
+      await page.evaluate(() => window.AX.store.settled());
 
-    await page.goto(`${srv.baseUrl}/ui/index.html`);
-    await page.waitForSelector('.ph-s2 .ph-sky .ph-stone.is-lit', { timeout: 8000 });
+      await page.goto(`${emptySrv.baseUrl}/ui/index.html`);
+      await page.waitForSelector('.ph-s2 .ph-sky .ph-stone.is-lit', { timeout: 8000 });
 
-    // Close half-way a second time -> does NOT trap; opens Library directly
-    await page.goto(`${srv.baseUrl}/ui/index.html`);
-    await page.waitForSelector('.page.library', { timeout: 8000 });
+      // Close half-way a second time -> does NOT trap; opens Library directly
+      await page.goto(`${emptySrv.baseUrl}/ui/index.html`);
+      await page.waitForSelector('.page.library', { timeout: 8000 });
 
-    // Reset flags and press Skip -> never returns automatically on bare URL
-    await page.evaluate(async () => {
-      window.AX.store.set('pharos.at', null);
-      window.AX.store.set('pharos.resumed', false);
-      window.AX.store.set('pharos.done', false);
-      window.AX.store.set('pharos.skipped', false);
-      await window.AX.store.settled();
-    });
-    await page.goto(`${srv.baseUrl}/ui/index.html`);
-    await page.waitForSelector('.page.pharos .ph-skip');
-    await page.locator('.ph-skip').click();
-    await page.waitForSelector('.page.library');
-    await page.evaluate(() => window.AX.store.settled());
+      // Reset flags (without ?fresh so server persists them) and press Skip -> never returns automatically
+      await page.evaluate(async () => {
+        window.AX.store.set('pharos.at', null);
+        window.AX.store.set('pharos.resumed', false);
+        window.AX.store.set('pharos.done', false);
+        window.AX.store.set('pharos.skipped', false);
+        await window.AX.store.settled();
+      });
+      await page.goto(`${emptySrv.baseUrl}/ui/index.html`);
+      await page.waitForSelector('.page.pharos .ph-skip');
+      await page.locator('.ph-skip').click();
+      await page.waitForSelector('.page.library');
+      await page.evaluate(() => window.AX.store.settled());
 
-    await page.goto(`${srv.baseUrl}/ui/index.html`);
-    await page.waitForSelector('.page.library', { timeout: 8000 });
+      await page.goto(`${emptySrv.baseUrl}/ui/index.html`);
+      await page.waitForSelector('.page.library', { timeout: 8000 });
 
-    // Existing archive (even with cleared flags) never auto-opens Pharos, while Settings -> The Pharos opens it cleanly
-    await page.evaluate(async () => {
-      const { api } = await import('/ui/js/archive.js');
-      await api('POST', '/api/notes/file', { content: 'Existing archive note' });
-      window.AX.store.set('pharos.skipped', false);
-      window.AX.store.set('pharos.done', false);
-      window.AX.store.set('pharos.at', null);
-      window.AX.store.set('pharos.resumed', false);
-      await window.AX.store.settled();
-    });
-    await page.goto(`${srv.baseUrl}/ui/index.html`);
-    await page.waitForSelector('.page.library', { timeout: 8000 });
+      // Existing archive (even with cleared flags) never auto-opens Pharos
+      await page.evaluate(async () => {
+        const { api } = await import('/ui/js/archive.js');
+        await api('POST', '/api/notes/file', { content: 'Existing archive note' });
+        window.AX.store.set('pharos.skipped', false);
+        window.AX.store.set('pharos.done', false);
+        window.AX.store.set('pharos.at', null);
+        window.AX.store.set('pharos.resumed', false);
+        await window.AX.store.settled();
+      });
+      await page.goto(`${emptySrv.baseUrl}/ui/index.html`);
+      await page.waitForSelector('.page.library', { timeout: 8000 });
 
-    await ctx.close();
+      await ctx.close();
+    } finally {
+      await emptySrv.stop(true).catch(() => {});
+    }
   });
 } finally {
   await browser?.close().catch(() => {});
