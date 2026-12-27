@@ -17,7 +17,7 @@ await check('scrolling stays default; Pages button and P key toggle the full-win
   await btn.click();
   await p.waitForSelector('.book.turned.spread');
   equal(await btn.getAttribute('aria-pressed'), 'true', 'Pages button shows pressed state');
-  ok(await p.locator('.leaf-bed.spread.edge:not([hidden])').count() === 1, 'edge-to-edge open book appears');
+  ok(await p.locator('.leaf-bed.spread.leaf-bleed:not([hidden])').count() === 1, 'edge-to-edge open book appears');
 
   await p.keyboard.press('p');
   await p.waitForSelector('.book.scrolled');
@@ -113,10 +113,10 @@ await check('1280x800 fits two facing pages at default size, keeps manual size, 
   const p = await t.page('#reader/t-moby-dick-42', { w: 1280, h: 800, init: keepsNothing });
   await p.click('.read-foot button:text-is("Pages")');
   await p.waitForSelector('.book.turned.spread');
-  ok(await p.locator('.leaf-bed.spread.edge:not([hidden])').count() === 1, '1280x800 shows two full-bleed pages at default size');
+  ok(await p.locator('.leaf-bed.spread.leaf-bleed:not([hidden])').count() === 1, '1280x800 shows two full-bleed pages at default size');
 
   // Choosing a larger font size by hand keeps it and switches to one page when 50 letters no longer fit on two.
-  await p.click('.read-foot button:text-is("Type")');
+  await p.keyboard.press('y');
   await p.waitForSelector('.type-line:not([hidden])');
   const plus = p.locator('.type-line .dial[data-k="size"] button').last();
   for (let i = 0; i < 6; i++) await plus.click();
@@ -135,6 +135,7 @@ await check('whole screen button, Shift+F, F11, and Escape work in both modes an
   equal(await fullBtn.getAttribute('aria-pressed'), 'true', 'Full button is pressed in scrolled mode');
 
   // Remembered on reload until left with Escape.
+  await p.waitForFunction(async () => (await (await fetch('/api/state')).json()).state?.['reader.full'] === true);
   await p.reload();
   await p.waitForSelector('.book .blk');
   await p.waitForFunction(() => document.documentElement.classList.contains('reader-full'));

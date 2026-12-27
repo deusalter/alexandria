@@ -68,7 +68,7 @@ export function makeFlow(scroller, o) {
         }
         measure = Math.round(Math.min(avg * clamp(type.chars, 56, 62), availCol));
         const slack = Math.max(0, leafW - measure);
-        const inner = Math.round(clamp(slack * 0.30, minInner, 104 * scale));
+        const inner = Math.round(clamp(slack * 0.28, minInner, 98 * scale));
         fold = inner * 2;
         padOut = Math.round(leafW - measure - inner);
       } else {
@@ -81,7 +81,7 @@ export function makeFlow(scroller, o) {
       open = spread ? measure * 2 + fold : measure;
       // Keep margin items strictly inside the outer paper margin; when the outer margin is tighter (e.g. 1280 spread), tuck notes/footnotes inline so prose is never covered.
       const roomSide = padOut - Math.round(28 * scale);
-      narrow = roomSide < Math.round(145 * scale);
+      narrow = roomSide < Math.round(120 * scale);
       overlayMargin = narrow ? 0 : Math.min(roomSide, Math.round(240 * scale));
       margin = overlayMargin;
       gutter = Math.round(14 * scale);
@@ -130,7 +130,7 @@ export function makeFlow(scroller, o) {
     return g;
   }
   // How the pages lie, for what stands on them: the ribbon hangs between the words and what is written beside them.
-  function lie() { const s = scroller.parentElement; s.classList.toggle('turning', type.turned); s.classList.toggle('full-book', !!geo.fullBook); s.style.setProperty('--ribbon', Math.round((geo.W + geo.open + (geo.narrow ? 30 : geo.gutter)) / 2) + 'px'); }
+  function lie() { const s = scroller.parentElement; s.classList.toggle('turning', type.turned); s.classList.toggle('full-book', !!geo.fullBook); s.style.setProperty('--ribbon', Math.round(geo.fullBook ? (geo.W + geo.open) / 2 + 22 * geo.scale : (geo.W + geo.open + (geo.narrow ? 30 : geo.gutter)) / 2) + 'px'); }
   function dress(P) {
     const g = geo, s = P.page.style; s.removeProperty('--sink'); s.setProperty('--close', g.close + 'em');
     s.setProperty('--read', g.read + 'px'); s.setProperty('--line', g.line + 'px'); s.setProperty('--measure', g.measure + 'px');

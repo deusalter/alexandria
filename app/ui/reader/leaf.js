@@ -63,7 +63,7 @@ export function makeLeaf(scroller, o) {
     el.hidden = false;
     el.classList.toggle('spread', b.spread);
     el.classList.toggle('single', !b.spread);
-    el.classList.toggle('edge', b.edge);
+    el.classList.toggle('leaf-bleed', b.edge);
     el.classList.toggle('rtl', rtl);
     if (b.edge) {
       el.style.left = ''; el.style.top = ''; el.style.width = ''; el.style.height = '';
