@@ -106,7 +106,7 @@
 .library .shelf .face[aria-selected=true] { box-shadow: 6px 9px 11px #120b032b, 1px 1px 0 var(--ground-soft); }
 .library .word.lib-details { display: inline; height: auto; margin: 0; font: inherit; white-space: normal; overflow-wrap: anywhere; padding: 0; border: none; color: inherit; text-decoration: none; }
 .library .lib-details:hover, .lib-ties a:hover, .lib-mark:hover q, .lib-near button:hover { text-decoration: underline; }
-.page.library .lib-journal.lib-hand { grid-template-columns: minmax(0, 1fr) auto; align-items: center; height: calc(164 * var(--u)); padding: var(--s-3) var(--edge); gap: var(--s-5); background: var(--leaf) var(--paper, none); color: var(--ink); box-shadow: inset 0 1px var(--rule), 0 -5px 16px #2718040c; }
+.page.library .lib-journal.lib-hand { grid-template-columns: minmax(0, 1fr) auto; align-items: center; height: calc(164 * var(--u)); padding: var(--s-2) var(--edge); gap: var(--s-5); background: var(--leaf) var(--paper, none); color: var(--ink); box-shadow: inset 0 1px var(--rule), 0 -5px 16px #2718040c; }
 .page.library .lib-journal::before { display: none; }
 .page.library .lib-journal:is(:has(.lib-margin),:has(.lib-said)) { grid-template-columns: minmax(0, 42fr) minmax(0, 49fr) auto; }
 .page.library .lib-journal:has(.lib-ties) { grid-template-columns: minmax(0, 60fr) minmax(0, 30fr) auto; }
@@ -122,7 +122,7 @@
 .page.library .lib-journal .lib-go { flex-direction: column; gap: var(--s-2); align-items: end; }
 .lib-journal :is(.lib-by,.lib-of), .lib-trace, .lib-side small, .lib-ties small { color: var(--ink-soft); font: var(--t-2)/1.35 var(--f-label); }
 .lib-journal .lib-of { display: none; }
-.lib-journal .lib-book:has(.longer,.longest) .lib-trace { display: none; }
+.lib-journal .lib-book:has(.longest) .lib-trace { display: none; }
 .lib-trace { margin-inline: var(--s-2); position: relative; color: var(--ink-soft); max-width: 48ch; }
 .lib-thread { color: var(--accent); height: calc(23 * var(--u)); margin-bottom: calc(4 * var(--u)); position: relative; }
 .lib-thread:empty::before { content: ''; position: absolute; inset: 50% 0 auto; height: 1px; background: currentColor; }
