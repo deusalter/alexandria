@@ -165,7 +165,7 @@ export const routes = [
     method: 'POST',
     path: '/api/notes/put-away',
     async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
-      const moves = await putAway(archiveDir, await readJsonBody(req)), told = new Set();
+      const moves = await putAway(archiveDir, await readJsonBody(req, 16 * 1024 * 1024)), told = new Set();
       for (const { from, to } of moves) {
         await followRules(archiveDir, from, to).catch(() => {});
         await renamedInAsked(archiveDir, from, to).catch(() => {});

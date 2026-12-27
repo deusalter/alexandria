@@ -2337,6 +2337,9 @@ export async function moveTogether(archiveDir, prepare) {
     await finishMove(archiveDir, { letGo: true });
     const root = notesRootDir(archiveDir), { moves, filing } = await prepare();
     const { step } = filing, made = new Set(step.created), seen = new Set(), checked = new Set();
+    // Before movedInApp records where private names went, and again under the rules lock.
+    const access = agentAccess(await readPrivacyDoc(archiveDir));
+    if (moves.some(m => !access(m.from).allowed || !access(m.to).allowed)) throw httpError(409, 'One of these notes is closed.');
     const stale = () => httpError(409, 'The notes have changed. Open Put away again.');
     for (const { from, to, rev } of moves) {
       if (seen.has(from) || !isMarkdownPath(from) || validateRelPath(from) !== from || validateRelPath(to) !== to ||
