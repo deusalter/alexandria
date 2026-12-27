@@ -108,11 +108,15 @@ export default async function walk({ page: p, dir, theme, light, shot, report = 
   const again = async (state, text) => {
     state.second = true;
     const start = state.seen.length;
-    await click('.thr-act:visible:text-is("Ask another")');
+    const nextReader = find('.thr-act:visible:text-is("Ask another")');
+    await nextReader.focus();
+    await key('Enter');
     await wait('.thr-who [aria-checked=true]');
     await send('Would you keep this?');
     await wait('.thr:not(.short):has-text("Keep the letter sealed.")');
     const next = state.seen[start];
+    assert.equal(next.agent, 'codex');
+    assert.ok(next.prompt.includes(state.kind === 'plan' ? 'The third chapter' : text));
     report(state.kind + ' reply ' + next.agent + ' received result=' + next.prompt.includes(text) + ' signature=' + /changed this|wrote this|page \[note:/.test(next.prompt) + ' path=' + next.prompt.includes('The third chapter'));
     const before = '.thr.short .thr-asked' + (state.kind === 'compare' ? ':has-text("Change the chapter")' : '');
     await click(before);
@@ -166,6 +170,8 @@ export default async function walk({ page: p, dir, theme, light, shot, report = 
         state.gate.go();
         await wait('.thr[data-state=done]');
         await within(() => updated().length === 2, 'the two notes changed');
+        assert.equal(texts()['People/Alma.md'], expected['People/Alma.md'].replace(want, motive));
+        assert.equal(texts()['People/Emil.md'], expected['People/Emil.md'].replace('Alma at dusk', 'Alma to bring his medicine at dusk'));
         await snap('two-notes');
         report('Edited ' + updated().join(', ') + ' ' + await summary());
         await again(state, motive);
@@ -190,6 +196,7 @@ export default async function walk({ page: p, dir, theme, light, shot, report = 
         state.gate.go();
         await wait('.thr[data-state=done]');
         await within(() => updated().length === 1, 'new page in Plot');
+        assert.ok(texts()['Plot/The third chapter.md'].includes(plan));
         if (!await find('.thr-sheet').isVisible()) await key('Alt+n');
         await wait('.thr-sheet');
         await snap('plan');
@@ -243,7 +250,7 @@ export default async function walk({ page: p, dir, theme, light, shot, report = 
         await find('.dl-foot button[data-agent]').focus();
         report('Ask files ' + JSON.stringify(updated()) + ' ' + await summary());
         await snap('ask');
-        await click('.dl-foot button[data-agent]');
+        await key('Enter');
         await wait('.dl-a[data-agent=codex] .ans-body:has-text("chain")');
         report('Second answer received first plan=' + state.seen.find(c => c.agent === 'codex')?.prompt.includes(plan));
         assert.deepEqual(updated(), []);
@@ -252,8 +259,10 @@ export default async function walk({ page: p, dir, theme, light, shot, report = 
         await within(() => !updated().length, 'all changes undone');
         assert.deepEqual(texts(), expected);
         await p.waitForSelector('.thr[data-state=back]', { state: 'attached' });
+        if (kind === 'motive') await wait('.sheet .md-block:has-text("A crossing before the ice comes.")');
         report(kind + ' restored with author’s line');
       }
+      assert.ok(state.seen.every(c => c.prompt.includes(law)), 'the project rule reached every reader');
     } catch (e) {
       errors.push(kind + ' ' + e.message.slice(0, 175));
       report(kind + ' ' + e.stack.slice(0, 320) + ' ' + await summary() + ' ' + (await p.locator('body').innerText()).slice(-310));

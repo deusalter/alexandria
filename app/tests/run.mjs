@@ -176,7 +176,7 @@ const run = (file, round = 1) => new Promise((resolve) => {
     if (repeat === 1 || !ok) {
       const prefix = repeat > 1 ? `[${round}/${repeat}] ` : '';
       console.log(`${ok ? 'ok  ' : 'FAIL'} ${prefix}${file} ${(ms / 1000).toFixed(1)}s`);
-      if (!ok || timed.has(file) || file === 'ui-novel-walk.mjs') console.log(out.trim());
+      if (!ok || timed.has(file)) console.log(out.trim());
     }
     resolve({ ok, ms, failingChecks: ok ? [] : failingChecksOf(out, code) }); });
 });
