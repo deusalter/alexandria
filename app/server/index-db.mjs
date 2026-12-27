@@ -1522,7 +1522,10 @@ export class ArchiveIndex extends EventEmitter {
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `),
 
-      getManuscriptByDir: db.prepare('SELECT id FROM manuscripts WHERE dir_name = ?'),
+      getManuscriptByDir: db.prepare('SELECT id, title FROM manuscripts WHERE dir_name = ?'),
+      countMsChapters: db.prepare('SELECT count(*) AS n FROM manuscript_chapters WHERE dir_name = ?'),
+      wordsForText: db.prepare('SELECT words FROM manuscript_chapters WHERE dir_name = ? AND seq = ? AND raw_text = ?'),
+      sameMsChapter: db.prepare('SELECT 1 FROM manuscript_chapters WHERE dir_name = ? AND seq = ? AND data_json = ?'),
       deleteManuscriptByDir: db.prepare('DELETE FROM manuscripts WHERE dir_name = ?'),
       deleteMsChaptersByDir: db.prepare('DELETE FROM manuscript_chapters WHERE dir_name = ?'),
       upsertManuscript: db.prepare(`
@@ -4376,7 +4379,8 @@ export class ArchiveIndex extends EventEmitter {
         }
       }
     }
-    if (!anyChanged && this.getMeta('drafts_counted') === '1') {
+    const counted = this.getMeta('drafts_counted') === '1';
+    if (!anyChanged && counted) {
       return { scanned, updated: 0, removed: 0, changes: [] };
     }
 
@@ -4433,7 +4437,10 @@ export class ArchiveIndex extends EventEmitter {
 
       if (matchedFile) usedMdFiles.add(matchedFile);
       const paragraphs = splitParagraphs(rawMarkdown);
-      const words = wordsIn(rawMarkdown);
+      // Still read the file. Only its exact text, under the current counting
+      // rules, can spare a recount. A date or a revision alone cannot.
+      const prior = counted && this._stmts.wordsForText.get(dirName, chapters.length, rawMarkdown);
+      const words = prior ? prior.words : wordsIn(rawMarkdown);
 
       chapters.push({
         id: chId,
@@ -4579,10 +4586,16 @@ export class ArchiveIndex extends EventEmitter {
     const msFilePrefix = `manuscripts/${dirName}/`;
     this._runTx(() => {
       const oldMs = this._stmts.getManuscriptByDir.get(dirName);
-      this._stmts.deleteSearchByPrefix.run(msChPrefix, msChPrefix);
+      // Search keys follow array positions. A shorter book must leave no
+      // tail behind, and its title belongs to every search result.
+      const keep = counted && oldMs?.id === msId && oldMs.title === msMetaObj.title &&
+        this._stmts.countMsChapters.get(dirName).n === chapters.length;
+      if (!keep) {
+        this._stmts.deleteSearchByPrefix.run(msChPrefix, msChPrefix);
+        this._stmts.deleteMsChaptersByDir.run(dirName);
+      }
       this._stmts.deleteSearchByPrefix.run(msPlanPrefix, msPlanPrefix);
       this._stmts.deleteSearchByKey.run(`ms-dir:${dirName}`);
-      this._stmts.deleteMsChaptersByDir.run(dirName);
       this._stmts.deleteManuscriptByDir.run(dirName);
       this._stmts.deleteFilesByPrefix.run(msFilePrefix);
 
@@ -4611,7 +4624,11 @@ export class ArchiveIndex extends EventEmitter {
       );
 
       for (let i = 0; i < chapters.length; i++) {
-        const ch = chapters[i];
+        const ch = chapters[i], data = JSON.stringify(ch);
+        // Compare all the fields, including order-dependent ids, summaries
+        // for empty chapters, and the text itself, inside the transaction.
+        if (keep && this._stmts.sameMsChapter.get(dirName, i, data) &&
+            this._stmts.getSearchDocId.get(msChPrefix + i)) continue;
         this._stmts.upsertMsChapter.run(
           sqlStr(dirName),
           sqlInt(i),
@@ -4622,7 +4639,7 @@ export class ArchiveIndex extends EventEmitter {
           sqlStr(ch.title),
           sqlInt(ch.words),
           sqlStr(ch.lastEdited),
-          JSON.stringify(ch),
+          data,
           sqlStr(ch.rawText)
         );
         this._stmts.upsertSearch.run(

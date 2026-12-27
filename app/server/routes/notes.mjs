@@ -267,7 +267,11 @@ export const routes = [
     async handler(_req, res, { archiveDir, query, httpError, sendJson }) {
       const relPath = query.get('path');
       if (!relPath) throw httpError(400, 'Query parameter "path" is required.');
-      const result = await trashPath(archiveDir, relPath);
+      const expectedRev = query.get('expectedRev'), expectedMtimeMs = query.get('expectedMtimeMs');
+      const guard = expectedRev || expectedMtimeMs
+        ? { expectedRev: expectedRev || null, expectedMtimeMs: expectedMtimeMs || null, onlyEmpty: true }
+        : undefined;
+      const result = await trashPath(archiveDir, relPath, guard);
       sendJson(res, 200, result);
     },
   },

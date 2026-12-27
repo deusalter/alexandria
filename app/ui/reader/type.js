@@ -1,4 +1,4 @@
-// The setting of the type, on one line above the foot. The page changes as you do, and none of it is covered.
+// The Reader keeps the specimens between the two groups of controls. Studio has a line above the foot.
 import { faceList } from '../js/face-list.js';
 import { h } from './set.js';
 
@@ -15,6 +15,8 @@ export const READING = [['edge', ['even', 'Even'], ['ragged', 'Ragged']], ['turn
 export function makeTypeLine(o) {
   let open = false, from = null, list;
   const el = h('div', { class: 'type-line even', role: 'group', 'aria-label': 'Type', hidden: true }); o.host.append(el);
+  const dials = h('div', { class: 'type-dials' }), choices = h('div', { class: 'type-choices' });
+  if (o.sheet) { el.classList.add('type-sheet'); el.append(dials, choices); }
   const change = (patch) => { o.set(fit({ ...o.get(), ...patch }), patch); draw(); };
   function dial(name, key, show) {
     const [lo, hi, by] = STEP[key], v = o.get()[key], to = (d) => change({ [key]: Math.round((v + d * by) * 100) / 100, ...(key === 'size' && { ownSize: true }), ...(key === 'chars' && { ownChars: true }) });
@@ -41,11 +43,34 @@ export function makeTypeLine(o) {
   const foot = new ResizeObserver(fitList);
   function draw() {
     const f = el.contains(document.activeElement) && document.activeElement.closest('[data-k]')?.dataset.k;
-    el.replaceChildren(o.face ? face : document.createTextNode(''), dial('Size', 'size', String), dial('Lines', 'leading', (v) => v.toFixed(2)), dial('Width', 'chars', String), ...(o.choices || READING).map(([key, ...opts]) => Array.isArray(opts[0]) ? pick(key, ...opts) : h('button', { type: 'button', class: 'one', 'data-k': key, 'aria-pressed': String(!!o.get()[key]), onclick: () => change({ [key]: !o.get()[key] }) }, opts[0])), ...(o.more?.() || []));
+    const measurements = [dial('Size', 'size', String), dial('Lines', 'leading', (v) => v.toFixed(2)), dial('Width', 'chars', String)];
+    const options = [...(o.choices || READING).map(([key, ...opts]) => Array.isArray(opts[0]) ? pick(key, ...opts) : h('button', { type: 'button', class: 'one', 'data-k': key, 'aria-pressed': String(!!o.get()[key]), onclick: () => change({ [key]: !o.get()[key] }) }, opts[0])), ...(o.more?.() || [])];
+    if (o.sheet) {
+      dials.replaceChildren(...measurements);
+      choices.replaceChildren(...options);
+      list?.el.style.setProperty('--sample', o.sampleSize() + 'px');
+    } else el.replaceChildren(...(o.face ? [face] : []), ...measurements, ...options);
     if (f) { const x = el.querySelector(`[data-k="${f}"]`) || el.querySelector('.dial'); (x.matches('[tabindex],button') ? x : x.querySelector('[tabindex="0"]')).focus({ preventScroll: true }); }
   }
-  function show(by) { from = by || document.activeElement; open = true; el.hidden = false; draw(); el.querySelector('.dial').focus({ preventScroll: true }); }
-  function close() { if (!open) return; list?.close(); open = false; el.hidden = true; o.onClose(from); }
+  function show(by) {
+    from = by || document.activeElement;
+    const opts = o.sheet && o.face();
+    open = true; el.hidden = false;
+    if (opts) {
+      list = faceList({ ...opts, host: el,
+        picked() { opts.done(true); draw(); },
+        done() { list = null; close(); opts.done(false); },
+      });
+      choices.before(list.el);
+    }
+    draw();
+    el.querySelector('.dial').focus({ preventScroll: true });
+  }
+  function close() {
+    if (!open) return;
+    if (o.sheet && list) return list.close();
+    list?.close(); open = false; el.hidden = true; o.onClose(from);
+  }
   el.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } });
   return { el, show, close, draw, get open() { return open; }, destroy() { list?.destroy(); foot.disconnect(); el.remove(); } };
 }
