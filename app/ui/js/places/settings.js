@@ -42,7 +42,7 @@ function skin(id, light) {
   for (const s of document.styleSheets) if (s.href && s.href.includes('/themes/' + id + '/')) read(s.cssRules);
   return own;
 }
-const SKIN = { '--ground': '#fff', '--ground-ink': '#000', '--accent': '#000', '--f-display': 'serif', '--f-text': 'serif', '--title-style': 'normal', '--title-weight': '400' };
+const SKIN = { '--ground': '#fff', '--ground-ink': '#000', '--accent': '#000', '--f-display': 'serif', '--title-style': 'normal', '--title-weight': '400' };
 // Before you have a book open: the first lines of the Divine Comedy that comes with Alexandria.
 const FIRST = { verse: true, words: 'Midway upon the journey of our life\nI found myself within a forest dark,\nFor the straightforward pathway had been lost.\nAh me! how hard a thing it is to say\nWhat was this forest savage, rough, and stern,\nWhich in the very thought renews the fear.' };
 /** Words from the book you were reading, so that you judge a theme by it: the first chapter from where you
@@ -101,7 +101,7 @@ function look(host) {
       button.textContent = name;
       button.setAttribute('aria-label', label + ' · ' + name);
       button.style.setProperty('--cut', cut || 'var(' + key + ')');
-      if (voice === 'reading') row.style.setProperty('--sample-face', cut);
+      if (voice === 'reading') row.style.setProperty('--sample-face', cut ? cut + ',' : '');
       resolveFace(id, say);
     };
     const button = word('', () => {
@@ -180,7 +180,7 @@ function zotero() {
   return [show, list];
 }
 
-function archive(host) {
+function archive(host, part) {
   const where = h('span', { class: 'set-path' }), holds = h('span'), desktop = window.alexandriaDesktop;
   const inFolder = desktop?.revealArchive ? [word('Open', () => desktop.revealArchive()), word('Choose another', () => desktop.switchArchive())] : [];
   const words = choice('Words you look up', [['yes', 'Keep'], ['no', 'Do not keep']], store.get('words.keep', true) ? 'yes' : 'no', id => { store.set('words.keep', id === 'yes'); markChoice(words, id); });
@@ -199,7 +199,7 @@ function archive(host) {
   const stop = checkList(host);
   const last = h('div');
   host.prepend(last); host.append(info);
-  const stopBackup = backup(last, { api, again: () => location.reload() });
+  const stopBackup = backup(last, { api, summary: part !== 'backup', again: () => location.reload() });
   const n = (count, one, many = one + 's') => count ? count.toLocaleString() + ' ' + (count === 1 ? one : many) : null;
   const count = () => api('GET', '/api/health').then(x => {
     where.textContent = x.archive;
@@ -329,7 +329,8 @@ function shortcuts() {
     ...places.filter(p => PLACE_KEYS[p.id]).map(p => ({ ...p, rows: PLACE_KEYS[p.id] })),
   ];
   const from = trail.entries.slice(0, trail.at).findLast(e => !e.hash.startsWith('#settings'));
-  let here = groups.find(g => g.id === (from && parse(from.hash).surface)) || groups[0];
+  const surface = from && parse(from.hash).surface;
+  let here = groups.find(g => g.id === surface) || groups[0];
   const title = h('h2'), find = h('input', { 'aria-label': 'Find a shortcut', placeholder: 'Find a shortcut', autocomplete: 'off', spellcheck: 'false' });
   const chapters = h('nav', { class: 'set-places', 'aria-label': 'Keys' });
   const page = h('div', { class: 'set-shortcuts' });
@@ -339,7 +340,7 @@ function shortcuts() {
     g.heading = h('h3', null, g.name);
     g.rows = g.rows.map(([key, what]) => {
       const label = keyLabel(key), one = /^.$/u.test(label) && !/^[ -~]$/.test(label);
-      const keys = label.split(/ {2,}/).flatMap((k, i) => [i ? h('span', { class: 'sr-only' }, ' ') : null, h('i', null, k)]);
+      const keys = label.split(/ {2,}/).flatMap((k, i) => [i ? h('span', { class: 'sr-only' }, ' ') : null, h('i', null, k.split(/([←→↑↓]+)/).map((s, j) => j % 2 ? h('span', { class: 'set-arrow' }, s) : s))]);
       const row = h('div', null, h('dt', null, what), h('dd', { class: one ? 'one' : null }, keys));
       return { row, words: (row.firstChild.textContent + ' ' + label).toLowerCase() };
     });
@@ -451,15 +452,15 @@ export function mount(main, route, ctx) {
   const to = p => { inNav = nav.contains(document.activeElement); ctx.go('#settings/' + p, { replace: true }); };
   const part = route.arg === 'backup' ? 'archive' : route.arg === 'keys' ? 'about' : route.arg;
   const [id, , draw] = PARTS.find(p => p[0] === part) || PARTS[0];
-  const shortcuts = route.arg === 'keys';
-  const host = h('div', { class: 'set-part set-' + (shortcuts ? 'keys' : id) });
+  const showKeys = route.arg === 'keys';
+  const host = h('div', { class: 'set-part set-' + (showKeys ? 'keys' : id) });
   if (id === 'archive') host.classList.add('set-backup');
   const nav = h('nav', { class: 'set-nav', 'aria-label': 'Settings' }, PARTS.map(([p, name]) => h('a', { href: '#settings/' + p, class: p === id ? 'on' : null, 'aria-current': p === id ? 'true' : null,
     onclick: e => { e.preventDefault(); to(p); } }, name)));
   main.append(h('div', { class: 'page settings even' }, h('h1', { class: 'sr-only' }, 'Settings'), nav, h('div', { class: 'scroller' }, host)));
   const under = () => handLine(nav.querySelector('.on'), id), unlined = on('theme', under); under();
-  const stop = shortcuts ? keys(host) : draw(host);
-  if (!shortcuts && ['archive', 'about'].includes(id)) below(host, id);
+  const stop = showKeys ? keys(host) : draw(host, route.arg);
+  if (!showKeys && ['archive', 'about'].includes(id)) below(host, id);
   if (inNav) { inNav = false; nav.querySelector('.on').focus(); }
   const step = by => to(PARTS[(PARTS.findIndex(p => p[0] === id) + by + PARTS.length) % PARTS.length][0]);
   nav.addEventListener('keydown', e => { const by = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]; if (by) { e.preventDefault(); step(by); } });

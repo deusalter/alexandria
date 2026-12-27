@@ -13,7 +13,7 @@ export const sizeOf = (n) => n < 1e6 ? Math.max(1, Math.round(n / 1e3)) + ' KB' 
 let brought = null; // said once, after the page has been read again
 try { brought = JSON.parse(sessionStorage.getItem('backup.brought')); sessionStorage.removeItem('backup.brought'); } catch { /* not said */ }
 
-// o: { api(method, url, body), again() reads the whole app again }
+// o: { api(method, url, body), again() reads the whole app again, summary: link to the full list from Archive }
 export function backup(host, o) {
   let set = null, broken = false, open = '', list = [], here = '', busy = false, dead = false, turned = 0, making = 0; // making: Daily was turned on, and today's backup is on its way
   const chooser = window.alexandriaDesktop?.chooseFolder;
@@ -25,7 +25,8 @@ export function backup(host, o) {
   const days = h('div', { class: 'choice', role: 'radiogroup', 'aria-label': 'Daily' }, [[true, 'On'], [false, 'Off']].map(([v, name]) => h('button', { type: 'button', role: 'radio', 'data-on': String(v), onclick: () => daily(v) }, name)));
   days.addEventListener('keydown', (e) => { if (!/^Arrow/.test(e.key)) return; e.preventDefault(); daily(!set.enabled); days.querySelector('[tabindex="0"]').focus(); });
   const line = (name, ...what) => h('div', { class: 'set-line' }, h('span', { class: 'set-name' }, name), h('div', { class: 'set-what' }, what)), kept = h('ol', { class: 'back-list', 'aria-label': 'Backups' }), place = line('Folder', path, pick, form), every = line('Daily', days), restore = line('Restore', kept); restore.classList.add('back-restore');
-  const root = h('div', { class: 'back set-lines', hidden: true }, line('Last backup', h('div', { class: 'back-do' }, when, go)), say, place, every, restore); host.append(root);
+  const see = h('a', { class: 'word', href: '#settings/backup', hidden: true }, 'See backups');
+  const root = h('div', { class: 'back set-lines', hidden: true }, line('Last backup', h('div', { class: 'back-do' }, when, go, see)), say, place, every, restore); host.append(root);
 
   const shut = () => { form.hidden = true; path.hidden = pick.hidden = false; pick.focus(); };
   async function ask() { if (busy) return; if (chooser) { const to = await chooser(set?.folder || ''); if (to && !dead) use(to); return; } typed.value = set?.folder || ''; form.hidden = false; path.hidden = pick.hidden = true; typed.focus(); typed.select(); }
@@ -50,9 +51,11 @@ export function backup(host, o) {
   const AWAY = 'The folder is not there.'; let unread = false, gone = false;
   async function read() { list = []; gone = false; unread = !!set.folder; if (set.folder) { const got = await o.api('GET', '/api/backup/list'); list = got.backups; gone = !!got.missing; if (gone) say.textContent ||= AWAY; else if (say.textContent === AWAY) say.textContent = ''; } unread = false; if (!list.some((b) => b.path === open)) open = ''; }
   function draw() {
-    root.hidden = false; when.textContent = broken ? 'A restore was cut short' : list.length ? saidOf(list[0].mtime) : gone && set.lastBackupAt ? saidOf(set.lastBackupAt) : unread || gone ? 'Not known' : 'Never'; go.textContent = broken ? 'Put it back' : 'Back up now'; path.textContent = set.folder || ''; path.hidden = !form.hidden || !set.folder; pick.textContent = set.folder ? 'Change' : 'Choose a folder'; pick.disabled = broken || !!making; go.disabled = busy || !!making; go.hidden = !broken && !set.folder; every.hidden = !set.folder; restore.hidden = !list.length;
+    root.hidden = false; when.textContent = broken ? 'A restore was cut short' : list.length ? saidOf(list[0].mtime) : gone && set.lastBackupAt ? saidOf(set.lastBackupAt) : unread || gone ? 'Not known' : 'Never'; go.textContent = broken ? 'Put it back' : 'Back up now'; path.textContent = set.folder || ''; path.hidden = !form.hidden || !set.folder; pick.textContent = set.folder ? 'Change' : 'Choose a folder'; pick.disabled = broken || !!making; go.disabled = busy || !!making; go.hidden = !broken && !set.folder; every.hidden = !set.folder; restore.hidden = o.summary || !list.length;
+    see.hidden = !o.summary || !list.length;
     days.querySelectorAll('button').forEach((b) => { const is = b.dataset.on === String(set.enabled); b.setAttribute('aria-checked', String(is)); b.tabIndex = is ? 0 : -1; });
-    const most = Math.max(1, ...list.map((b) => b.size)); 
+    if (o.summary) return;
+    const most = Math.max(1, ...list.map((b) => b.size));
     kept.replaceChildren(...list.map((b) => { const d = new Date(b.mtime), name = `${d.getDate()} ${d.toLocaleDateString('en', { month: 'long' })}${d.getFullYear() === new Date().getFullYear() ? '' : ' ' + d.getFullYear()}`, is = open === b.path, row = h('button', { type: 'button', class: 'back-row', 'aria-expanded': String(is), 'aria-label': `${name}, ${time(d)}, ${sizeOf(b.size)}`, title: b.filename, onclick: () => turn(b) }, h('span', { class: 'back-day' }, name), h('span', { class: 'back-time' }, time(d)), h('i', { class: 'back-long', style: { '--long': b.size / most } }), h('span', { class: 'back-size' }, sizeOf(b.size))); return h('li', { class: is ? 'on' : '' }, row, is ? inside(b) : null); }));
     const rows = [...kept.querySelectorAll('.back-row')]; rows.forEach((r, i) => { r.tabIndex = (open ? r.getAttribute('aria-expanded') === 'true' : !i) ? 0 : -1; });
   }

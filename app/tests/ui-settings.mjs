@@ -9,6 +9,14 @@ await check('Look names the actual faces and the open page follows the Reader', 
   equal(await p.locator('.set-nav a').allTextContents(), ['Look', 'Agents', 'Archive', 'About'], 'parts');
   const faces = p.locator('.set-face');
   equal(await faces.allTextContents(), ['Junicode', 'Alegreya', 'Bodoni Moda'], 'Legenda');
+  const aligned = () => p.evaluate(() => [...document.querySelectorAll('.set-look .set-together')].every(group => {
+    const tops = [...group.children].map(el => el.offsetTop);
+    return Math.max(...tops) - Math.min(...tops) < 8;
+  }) && [...document.querySelectorAll('.set-face')].every(el => {
+    const range = document.createRange(); range.selectNodeContents(el);
+    return range.getBoundingClientRect().height < el.clientHeight;
+  }));
+  ok(await aligned(), 'two lines of choices in Legenda at 1280');
   await p.click('.look[data-id=mordant]');
   await p.waitForSelector('.look[data-id=mordant][aria-checked=true]');
   equal(await faces.allTextContents(), ['Libre Caslon Text', 'Alegreya', 'Alegreya'], 'Mordant');
