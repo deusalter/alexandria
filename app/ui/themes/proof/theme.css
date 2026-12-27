@@ -161,7 +161,7 @@ html:has(.desk-beside:not([hidden])) .p-reg.b { display: none; } /* the words at
 @media (max-width: 73.75em) {
   html[data-theme=proof] .where { padding: 18px 32px 0; gap: 18px; }
   html[data-theme=proof] .page.library .shelf { margin-top: 8px; }
-  html[data-theme=proof] .page.memory .yr, html[data-theme=proof] .page.memory .mi,
+  html[data-theme=proof] .page.memory .yr, html[data-theme=proof] .page.memory .mi { padding-left: 32px; }
   .p-reg.b { display: none; }
 }
 @media (max-width: 93.75em) { .p-bar { --patch-w: 8px; gap: 2px; } }

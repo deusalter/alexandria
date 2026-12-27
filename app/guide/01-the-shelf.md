@@ -18,7 +18,7 @@ What you marked in another reader can come too: *Kindle highlights*, *Kobo highl
 
 Five numbers lead to five places. `1` is this shelf, `2` the Reader, `3` the Studio, `4` your Notes, `5` the Graph. `/` searches all of them at once: a few letters of a title will do, and so will half a line you remember from somewhere in the middle.
 
-Numbers and letters are keys only while you are not writing. In the middle of a sentence `Alt 1` takes you to the shelf instead, and so on up to `Alt 6`.
+Numbers and letters are keys only while you are not writing. In the middle of a sentence `Alt 1` takes you to the shelf instead, and so on up to `Alt 5`.
 
 `Alt ←` goes back. Try it: press `1`, look at the shelf, and come back to this page. *Esc* closes what you opened last, one thing at a time.
 

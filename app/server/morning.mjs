@@ -37,6 +37,8 @@ const fileOf = (archiveDir, day) => safeResolve(archiveDir, 'mornings', `${day}.
 async function kept(archiveDir, day) {
   if (!DAY.test(day || '')) return null;
   const page = await readJsonIfExists(fileOf(archiveDir, day), null).catch(() => null);
+  const old = page?.do?.[0]?.params;
+  if (old?.found || old?.lead === 'found' || old?.order?.includes?.('found')) return null;
   return page && Array.isArray(page.do) && page.do[0]?.verb === 'morning.compose' ? page : null;
 }
 /** The page made for a day, or null. One whose question comes without the words it is about, as they once were made, is not shown. */

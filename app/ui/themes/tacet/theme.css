@@ -939,7 +939,7 @@ html[data-theme=tacet] .t-playhead-line::before {
 /* Large monitors (1920 & 2560): scale Library, Memory with --ax-scale so places fill the screen */
 @media (min-width: 100.0625em) {
 
-  html[data-theme=tacet] .page.memory .place-title,
+  html[data-theme=tacet] .page.memory .place-title { font-size: calc(54px * var(--ax-scale, 1)); }
   html[data-theme=tacet] .modes a { font-size: calc(16px * var(--ax-scale, 1)); }
   html[data-theme=tacet] .dl-h { font-size: calc(14.5px * var(--ax-scale, 1)); }
   html[data-theme=tacet] .mi,

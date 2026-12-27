@@ -250,6 +250,8 @@ try {
     const { dir, put } = archive(), told2 = [], wrong = () => reply({ lead: 'writing', order: ['question'], question: { text: 'What would Ruth say to that?', about: '@They ran over into' } });
     const got = await made(dir, '2026-12-23', async ({ prompt }) => { told2.push(prompt); return wrong(); }); assert.equal(got.status, 'none'); assert.equal(told2.length, 2); assert.match(told2[1], /“Ruth” is in the question/); assert.equal(await readMorning(dir, '2026-12-23'), null);
     put('mornings/2026-12-24.json', { day: '2026-12-24', agent: 'claude', do: [{ verb: 'morning.compose', params: { day: '2026-12-24', lead: 'question', question: { text: 'Why?', about: 'ms-salt/01' } }, why: 'Because.' }] }); assert.equal(await readMorning(dir, '2026-12-24'), null, 'a page from before, without the words');
+    put('mornings/2026-12-25.json', { day: '2026-12-25', do: [{ verb: 'morning.compose', params: { lead: 'found', found: 'd-001' } }] });
+    assert.equal(await readMorning(dir, '2026-12-25'), null, 'a retired pair cannot lead');
   });
 
   await check('its question is looked at once more before the page is kept, within the same limit', async () => {

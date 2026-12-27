@@ -62,9 +62,9 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .th-acts.col { flex-direction: column; gap: var(--s-2); }
 .th-verdict { font: var(--t-2)/1 var(--f-label); padding: 0 var(--s-3); }
 .th-acts[hidden], .th-doubt[hidden] { display: none; }
-.join > .thought { display: flex; flex-direction: column; max-height: calc(100% - 20 * var(--u)); }
-.join > .thought > * { flex: none; }
-.join > .thought[data-tall] { overflow: hidden auto; scrollbar-width: none; }
+.join:not(.choosing) > .thought { display: flex; flex-direction: column; max-height: calc(100% - 20 * var(--u)); }
+.join:not(.choosing) > .thought > * { flex: none; }
+.join:not(.choosing) > .thought[data-tall] { overflow: hidden auto; scrollbar-width: none; }
 /* The thread is dotted while it is a thought, whole once you keep it, and broken when you do not agree. */
 .threads { position: absolute; left: 0; top: 0; z-index: 1; pointer-events: none; overflow: visible; --thread: var(--p-claude); }
 [data-agent=codex] > .threads { --thread: var(--p-codex); }
@@ -77,21 +77,21 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 
 /* The heads of both leaves are as high as the higher one: the two pages begin on one line. */
 @media (min-width: 53.75em) {
-  .join { grid-template-rows: auto minmax(0, 1fr); }
-  .join > :is(.leaf, .thought) { grid-row: 1 / span 2; }
-  .join > .leaf { grid-template-rows: subgrid; }
+  .join:not(.choosing) { grid-template-rows: auto minmax(0, 1fr); }
+  .join:not(.choosing) > :is(.leaf, .thought) { grid-row: 1 / span 2; }
+  .join:not(.choosing) > .leaf { grid-template-rows: subgrid; }
 }
 
 /* In a narrow window the thought lies between its two leaves from top to foot. */
 @media (max-width: 53.6875em) {
-  .join { display: flex; flex-direction: column; overflow: hidden auto; padding-inline: calc(var(--edge) + 10 * var(--u)); }
-  .join > .thought { display: contents; }
+  .join:not(.choosing) { display: flex; flex-direction: column; overflow: hidden auto; padding-inline: calc(var(--edge) + 10 * var(--u)); }
+  .join:not(.choosing) > .thought { display: contents; }
   .join > .thought > .th-talk { flex: none; min-height: 0; overflow: visible; margin-inline: 0; mask-image: none; }
-  .join .th-title { order: -2; margin: var(--s-4) 0 0; text-align: center; }
-  .join > .leaf { flex: 1 1 0; min-height: calc(190 * var(--u)); margin: calc(20 * var(--u)) 0; }
-  .join > .leaf.l { order: -1; }
-  .join > .leaf.r { order: 1; }
-  .join .th-say { margin: 0 var(--s-5); }
+  .join:not(.choosing) .th-title { order: -2; margin: var(--s-4) 0 0; text-align: center; }
+  .join:not(.choosing) > .leaf { flex: 1 1 0; min-height: calc(190 * var(--u)); margin: calc(20 * var(--u)) 0; }
+  .join:not(.choosing) > .leaf.l { order: -1; }
+  .join:not(.choosing) > .leaf.r { order: 1; }
+  .join:not(.choosing) .th-say { margin: 0 var(--s-5); }
 }
 
 /* ---------- Notes ---------- */
@@ -677,6 +677,7 @@ a.fp-row:hover b { text-decoration: underline; text-underline-offset: 3px; text-
 .fd-step { display: flex; align-items: center; }
 .fd-step a { color: var(--ground-soft); }
 @media (max-width: 74.9375em) {
+  .choosing > .pick { --out: calc(20 * var(--u)); }
   .pick :is(button, a):not(.any) { margin: 0 calc(var(--to, 0) * .5 * var(--u)) 0 calc(var(--from, 0) * .5 * var(--u)); padding-inline: calc(16 * var(--u)); }
   .pick .sp[data-by] { padding-inline-end: 0; }
   .pick .sp::before { inset-inline: calc(8 * var(--u)); }
@@ -1174,7 +1175,7 @@ html[data-theme=engine] .nb .pe-ray { display: none; } /* the years stand there 
    .nts > .nothing .no-words > :first-child { max-width: 5em; }
   .nts.seeking > .nt-col > :is(.nc-list, .nc-foot) { order: 0; }
   /* Both sides of a link */
-  .join > .leaf { min-height: calc(260 * var(--u)); }
+  .join:not(.choosing) > .leaf { min-height: calc(260 * var(--u)); }
   /* the Graph */
   .gfoot { left: var(--s-3); max-width: calc(100% - 2 * var(--s-3)); flex-wrap: wrap; } .gfoot-hits { width: 100%; }
 }
