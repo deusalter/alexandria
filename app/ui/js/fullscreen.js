@@ -51,6 +51,8 @@ async function applyOnce(target) {
     await settle(desk.setFullScreen(target));
     wasDesk = document.documentElement.classList.contains('desktop-fullscreen');
     if (target && wasDesk) deskInFlight = 0;
+    if (!target && docFull()) await settle(document.exitFullscreen?.());
+    wasDoc = docFull();
     return;
   }
   if (target && !document.fullscreenElement) {
