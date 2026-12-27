@@ -2,6 +2,7 @@
 // Every tool and every prompt takes them so where it reads them; linked notes are read in linked-notes.mjs. withoutNotes() stands
 // where a prompt or an answer leaves, for whatever was forgotten before it.
 import { ensureNoteIndexReady } from '../notes/index-db.mjs';
+import { STOP_WORDS } from '../connections/text-utils.mjs';
 import { withOwnWords } from '../../ui/js/mind/drawing-read.js';
 import { blank, given, placesOf } from '../../ui/desk/withheld.js';
 
@@ -41,7 +42,9 @@ function onCards(raw) {
   try { const { nodes, edges } = JSON.parse(raw.replace(/^\uFEFF/, '')); return [...(nodes || []), ...(edges || [])].flatMap((x) => [x?.text, x?.label]).filter((s) => typeof s === 'string'); } catch { return [raw]; }
 }
 
-const flat = (s) => String(s || '').replace(/<!--|-->|%{2,}|[*_~`#>\\[\]]/g, '').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, ' ').replace(/ ?…$/, '').trim();
+// A link is read by its words: on the page its address is not seen.
+const byItsWords = (s) => s.replace(/\[\[(?:[^[\]|]*\|)?([^[\]|]*)\]\]/g, '$1').replace(/\[\^[^[\]]*\]/g, '').replace(/!?\[([^[\]]*)\](?:\((?:[^()]|\([^()]*\))*\)|\[[^[\]]*\])/g, '$1');
+const flat = (s) => byItsWords(String(s || '').replace(/<!--|-->|%{2,}/g, '')).replace(/[*_~`#>\\[\]]/g, '').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, ' ').replace(/ ?…$/, '').trim();
 const paragraphs = (x) => [].concat(x || []).filter((p) => typeof p === 'string').join('\n\n');
 /** Your own words under a reference, as they stand in the file and as they are given, or null when nothing can be looked up there. */
 async function under(archiveDir, ref, load) {
@@ -49,7 +52,8 @@ async function under(archiveDir, ref, load) {
     const { resolveLinkedNoteRefSync } = await import('../connections/linked-notes.mjs'), note = resolveLinkedNoteRefSync(archiveDir, null, ref) || resolveLinkedNoteRefSync(archiveDir, null, ref.replace(/#.*$/, ''));
     return note && { raw: /\.canvas$/i.test(note.notePath) ? onCards(note.text).join('\n\n') : note.text, open: openFile(note.notePath, note.text) };
   }
-  const id = ref.replace(/:\d+$/, ''), { annotations = [], memories = [], manuscripts = [] } = await load(), both = (own, printed = '') => ({ raw: [...own, printed].join('\n\n'), open: [...own.map(given), printed].join('\n\n') });
+  const id = ref.replace(/:\d+$/, ''), { annotations = [], memories = [], manuscripts = [], works = [] } = await load(), both = (own, printed = '') => ({ raw: [...own, printed].join('\n\n'), open: [...own.map(given), printed].join('\n\n') });
+  const kept = works.flatMap((w) => w.passages || []).find((x) => x.id === id); if (kept) return both([], kept.text);
   const a = annotations.find((x) => x.id === id); if (a) return both([a.note || ''], a.quote);
   const day = memories.find((x) => x.id === id); if (day) return both([day.title || '', paragraphs(day.text), ...(day.turns || []).map((t) => t?.text || '')]);
   const ms = manuscripts.find((x) => x.id === id.split('/')[0]), chapter = (c) => [c.title || '', c.summary || '', paragraphs(c.text)]; if (!ms) return null;
@@ -62,7 +66,7 @@ const once = (archiveDir) => { let all; return () => (all ||= import('../archive
  * printed), 'held' (in a note to yourself by now), 'changed' (not in it), or 'gone' (nothing can be looked up under that reference).
  */
 async function howItStands(archiveDir, ref, quote, load) {
-  const words = flat(quote); if (!words || /^[tw]-/.test(ref || '')) return 'open';
+  const words = flat(quote); if (!words || /^[tws]-/.test(ref || '')) return 'open'; // what you said in a conversation was said to an agent
   const it = await under(archiveDir, String(ref || ''), load); if (!it) return 'gone';
   return flat(it.open).includes(words) ? 'open' : flat(it.raw).includes(words) ? 'held' : 'changed';
 }
@@ -74,10 +78,27 @@ export async function pointedAtNow(archiveDir, anchor) {
   const shut = how.some((h, i) => h === 'held' || (h === 'gone' && /^(?:ms-|h-|a-|note:)/.test(refs[i]))) || (how.includes('gone') && (await notesToYourself(archiveDir)).some((n) => flat(n).includes(flat(now.quote))));
   return shut ? { ...now, quote: '' } : now;
 }
-/** What an agent wrote down, with the quotations that still stand in what it is given. */
+const wordsOf = (s) => flat(s).toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+/**
+ * What an agent wrote down, with the quotations that still stand in what it is given. The same words often stand once more
+ * beside a quotation, or in the claim itself: there they go too, with each word that is only in a note to yourself by now.
+ */
 export async function stillQuoted(archiveDir, entries) {
-  const load = once(archiveDir), kept = (list) => Promise.all(list.map(async (x) => { if (!x?.quote || await howItStands(archiveDir, x.ref, x.quote, load) === 'open') return x; const { quote: _, ...rest } = x; return rest; }));
-  return Promise.all(entries.map(async (e) => ({ ...e, ...(Array.isArray(e?.evidence) && { evidence: await kept(e.evidence) }), ...(Array.isArray(e?.findings) && { findings: await kept(e.findings) }) })));
+  const load = once(archiveDir), SAID = ['claim', 'question', 'note', 'text', 'summary', 'title'];
+  const one = async (e) => {
+    const lists = ['evidence', 'findings'].filter((k) => Array.isArray(e?.[k])), lost = [], apart = new Set();
+    for (const x of lists.flatMap((k) => e[k])) {
+      const how = x?.quote ? await howItStands(archiveDir, x.ref, x.quote, load) : 'open'; if (how === 'open') continue;
+      lost.push(x); if (how !== 'held') continue;
+      const it = await under(archiveDir, String(x.ref), load), open = new Set(wordsOf(it.open)); for (const w of wordsOf(it.raw)) if (!open.has(w) && !STOP_WORDS.has(w)) apart.add(w);
+    }
+    if (!lost.length) return e;
+    const tells = (s) => typeof s === 'string' && (lost.some((x) => flat(s).includes(flat(x.quote))) || wordsOf(s).some((w) => apart.has(w)));
+    const without = (x) => typeof x === 'string' ? (tells(x) ? '' : x) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).filter(([k, v]) => !(k === 'quote' && lost.includes(x)) && !(SAID.includes(k) && tells(v)))) : x;
+    const left = without(e); if (e.claim && !left.claim) return null;
+    for (const k of lists) left[k] = e[k].map(without).filter((x) => x !== ''); return left;
+  };
+  return (await Promise.all(entries.map(one))).filter(Boolean);
 }
 /** What a page says of itself, its titles and the words chosen on it, as an agent is told it. */
 export const saidByPage = (x) => (typeof x === 'string' ? given(x) : Array.isArray(x) ? x.map(saidByPage) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, saidByPage(v)])) : x);
