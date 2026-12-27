@@ -682,10 +682,12 @@ export async function note(P, at) {
   P.stop.push(heads.stop);
   P.words = body;
   if (!P.beside) {
-    const local = nearbyNote({ api, store, toast }, P.page, () => !closed && P.path && { ref: 'note:' + P.path, text: body.text() }, () => {
-      const side = P.side.getBoundingClientRect(), at = body.el.getBoundingClientRect();
-      return { host: P.side, watch: P.side, left: side.left, width: side.width, top: Math.max(side.top + 24, at.top),
-        start: side.top, end: side.bottom - 24, taken: P.side.querySelectorAll('.mg > *, :scope > :not(.mg, .nearby-note)') };
+    const local = nearbyNote({ api, store, toast }, P.page, () => !closed && P.path && { ref: 'note:' + P.path, text: body.text().replace(/\r\n?/g, '\n') }, ({ paragraph }) => {
+      const top = paragraph == null ? body.el.getBoundingClientRect().top : body.topAt(paragraph);
+      if (top == null) return;
+      const side = P.side.getBoundingClientRect(), view = scroll.getBoundingClientRect();
+      return { host: P.side, watch: P.side, left: side.left, width: side.width, top,
+        start: Math.max(side.top, view.top), end: Math.min(side.bottom, view.bottom) - 24, taken: P.side.querySelectorAll('.mg > *, :scope > :not(.mg, .nearby-note)') };
     });
     P.stop.push(local.destroy);
     // Work asked of an agent on this note, and what came back of it (team/noted.js).
