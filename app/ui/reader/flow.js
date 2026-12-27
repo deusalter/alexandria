@@ -656,6 +656,7 @@ export function makeFlow(scroller, o) {
     setSheet: (n) => { sheet = clamp(n, 0, Math.max(0, (active?.sheets || 1) - 1)); },
     to,
     calm,
+    canTurn: (d) => Boolean(active && ((sheet + d >= 0 && sheet + d < active.sheets) || near(active.id, d))),
     bookProgress: () => (active ? bookPlace() : 0),
     onStart(P) {
       if (geo.fullBook && geo.narrow) for (const it of P.items.right) if (it.kind === 'book' || it.kind === 'yours') it.open = false;
