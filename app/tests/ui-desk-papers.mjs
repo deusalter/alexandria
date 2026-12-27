@@ -126,8 +126,16 @@ try {
     equal(await page.locator('.desk-beside .page-panel:not([hidden])').count(), 0, 'Reader Search did not open after chapter load');
     await page.unroute('**/api/texts/*');
 
+    const reloadReady = async () => {
+      await page.reload();
+      await page.waitForFunction(() => window.AX?.state.page?.view);
+      await page.evaluate(() => { const v = AX.state.page.view; v.dispatch({ selection: { anchor: v.state.doc.length } }); });
+      await page.waitForSelector('.ed-cite');
+    };
+
     // Typing in Find in this book while the chapter is still loading keeps the caret in the search input.
     await page.keyboard.press('Alt+b'); await page.waitForSelector('.desk-beside', { state: 'hidden' });
+    await reloadReady();
     let releaseFind; const holdFind = new Promise((r) => { releaseFind = r; });
     await page.route('**/api/texts/*', async (route) => { await holdFind; await route.continue(); });
     await page.click('.ed-cite'); await Promise.all([page.waitForRequest('**/api/texts/*'), page.click('.cite-acts button:text-is("Read"), .cite-foot button:text-is("Read")')]);
@@ -176,13 +184,6 @@ try {
     equal(await page.locator('.desk-beside .page-panel:not([hidden])').count(), 0, 'Reader Search did not open during source edit');
     await page.unroute(`**/api/scholar/sources/${salty3.id}/read`);
     await call('PATCH', `/api/scholar/sources/${salty3.id}`, { title: 'Salt and Memory' });
-
-    const reloadReady = async () => {
-      await page.reload();
-      await page.waitForFunction(() => window.AX?.state.page?.view);
-      await page.evaluate(() => { const v = AX.state.page.view; v.dispatch({ selection: { anchor: v.state.doc.length } }); });
-      await page.waitForSelector('.ed-cite');
-    };
 
     // Editing a note beside the draft while Read at a citation is pending does not destroy the note editor.
     await page.keyboard.press('Alt+b'); await page.waitForSelector('.desk-beside', { state: 'hidden' });
