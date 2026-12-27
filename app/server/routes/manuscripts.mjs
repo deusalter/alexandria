@@ -1,18 +1,22 @@
 import { createManuscript, saveManuscriptChapter } from '../writes.mjs';
 import { httpError, MAX_CHAPTER_BYTES, MAX_DRAFT_BYTES, MAX_JSON_BYTES, wrapSingle } from '../http.mjs';
 import {
+  applyOutline,
   createNamedVersion,
   getDraft,
   getVersion,
+  listOutlineNotes,
   listPlans,
   listVersions,
   MAX_UNDO_BYTES,
   movePlanScene,
   patchManuscript,
+  previewOutline,
   restoreVersion,
   saveDraft,
   savePlan,
   saveUndo,
+  undoOutline,
   writingDays,
 } from '../manuscripts/index.mjs';
 import { listStudioProjects } from '../manuscripts/projects.mjs';
@@ -209,6 +213,43 @@ export const routes = [
         }
         throw err;
       }
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/manuscripts/:id/outline/notes',
+    paramLabels: { id: 'manuscript id' },
+    async handler(_req, res, { archiveDir, params, sendJson }) {
+      sendJson(res, 200, await listOutlineNotes(archiveDir, params.id));
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/manuscripts/:id/outline/preview',
+    paramLabels: { id: 'manuscript id' },
+    async handler(_req, res, { archiveDir, params, query, sendJson }) {
+      const notePath = query?.get?.('path');
+      if (!notePath) throw httpError(400, 'Query parameter "path" is required.');
+      const rawLevel = query?.get?.('level');
+      const level = rawLevel ? Number(rawLevel) : null;
+      sendJson(res, 200, await previewOutline(archiveDir, params.id, notePath, level));
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/manuscripts/:id/outline/apply',
+    paramLabels: { id: 'manuscript id' },
+    async handler(req, res, { archiveDir, params, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req);
+      sendJson(res, 200, await applyOutline(archiveDir, params.id, body));
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/manuscripts/:id/outline/undo',
+    paramLabels: { id: 'manuscript id' },
+    async handler(_req, res, { archiveDir, params, sendJson }) {
+      sendJson(res, 200, await undoOutline(archiveDir, params.id));
     },
   },
   {

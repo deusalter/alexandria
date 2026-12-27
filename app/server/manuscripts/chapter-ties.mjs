@@ -15,6 +15,7 @@ import {
 import { FIRST, numberOf } from './chapter-numbers.mjs';
 import { chapterFileName, formatChapterKey, manuscriptDir } from './paths.mjs';
 import { formatPlan, parsePlan } from './plans.mjs';
+import { remapOutlineLinks } from './outline.mjs';
 import { findLatestTrashedPlan } from './trash.mjs';
 
 const PLANS_DIR = 'plans';
@@ -211,6 +212,9 @@ export async function syncPlansForChapters(
         await moveToTrash(archiveDir, abs);
       }
 
+      if (oldToNew.size) {
+        await remapOutlineLinks(archiveDir, msId, oldToNew).catch(() => {});
+      }
       if (moves.length > 0) {
         const journalPath = safeResolve(dir, RENUM_JOURNAL);
         // Write journal before Phase A so an interrupted renumbering recovers cleanly on next read/sync
