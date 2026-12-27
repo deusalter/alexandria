@@ -145,7 +145,7 @@ await check('opening pages omit folio numbers, next chapter opens live on the ri
   await p.keyboard.press('f');
   await p.waitForSelector('.page-panel:not([hidden]) .pp-find');
   await p.keyboard.type('UniqueHarborWord');
-  await p.waitForFunction(() => CSS.highlights.get('page-found')?.size > 0);
+  await p.waitForFunction(() => CSS.highlights.get('page-find')?.size > 0);
   await p.keyboard.press('Escape');
   await p.waitForSelector('.page-panel', { state: 'hidden' });
 

@@ -867,7 +867,8 @@ export function makeFlow(scroller, o) {
   function unfold(P) { compose(P); settle(P); }
   // Anything that changes the setting keeps the reader on the same words.
   function reflow(given, gone = false) {   // gone: the reader has just gone on from what was chosen
-    arrive(); settledSpread = ''; unpair(); const off = !given && active && strayed() ? into + scroller.scrollTop - still : into, at = given || (active && place()), kept = at?.top !== undefined || scroller.parentElement.classList.contains('turning') ? null : !given ? standing(at) : given === known ? stood : null;   // off: how far into the chapter, also when the reader has just moved and the browser has not said so
+    const prevId = active?.id, prevEmpty = !paired ? settledSpread : '', wasTurned = type.turned, wasSpread = Boolean(geo?.spread);
+    arrive(); unpair(); const off = !given && active && strayed() ? into + scroller.scrollTop - still : into, at = given || (active && place()), kept = at?.top !== undefined || scroller.parentElement.classList.contains('turning') ? null : !given ? standing(at) : given === known ? stood : null;   // off: how far into the chapter, also when the reader has just moved and the browser has not said so
     scroller.parentElement.classList.toggle('turning', type.turned); if (type.turned) scroller.scrollTop = 0; geo = geometry(); size = scroller.clientWidth * 1e5 + scroller.clientHeight;   lie();   // measured as it will stand: turned pages are higher than the scrolled one
     leafBed.invalidate();
     for (const [, P] of pages) if (P.page) { P._rectoMeasureKey = ''; if (!type.turned || !geo.spread) P.rectoStart = false; dress(P); }
@@ -883,7 +884,9 @@ export function makeFlow(scroller, o) {
       P.prevLastPage = 0;
     }
     if (!type.turned && !P.page.isConnected) scroller.append(P.page);
-    setActive(P, true); for (const [, Q] of pages) if (Q.page && Q !== paired) settle(Q);
+    setActive(P, true);
+    if (prevEmpty && P.id === prevId && wasTurned && type.turned && wasSpread && geo.spread) settledSpread = prevEmpty;
+    for (const [, Q] of pages) if (Q.page && Q !== paired) settle(Q);
     if (type.turned && at.behind && P.tail) { sheet = P.sheets - 1; P.col.scrollLeft = to(P, sheet); settle(P); know(); tell(); return; }   // you stay on the page behind the last words
     const words = (p) => { const x = p?.block && P.blocks.get(p.block); return x && (x.el._text ? rangeOf(x.el, p.at, p.at + 1) || x.el : x.el); }, x = words(at), mid = type.turned && x && words(at.mid);
     // A line less above, and the first words of the page you turned to stand at the foot of the one before: it stays open all the same.
