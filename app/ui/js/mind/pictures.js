@@ -318,7 +318,7 @@ export function picturesPlace(main, graph) {
           s.img.dataset.sketch = '1';
           s.img.src = sk;
         }
-      }, 45);
+      }, 90);
     }
     if (s.img.src && !s.sketch) s.img.decode?.().catch(() => {});
   }
