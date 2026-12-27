@@ -8,7 +8,7 @@ import { authenticateContext, startRealServer, launchBrowser, createRunner, crea
 
 // Two suites, ui-morning and ui-morning-b, each on a machine of its own. The second has the four longest, and what they stand on:
 // a chapter begun, a book read, a find, a question and a mark.
-const BOTH = /^(after you wrote and read|a find and a question of your own|on a day with nothing new|nothing broke)/, SECOND = /^(nobody waits|the page an agent made|whatever leads|two passages that belong)/, two = process.argv[2] === 'part=2';
+const BOTH = /^(after you wrote and read|a question opens where you asked it|on a day with nothing new|nothing broke)/, SECOND = /^(nobody waits|the page an agent made|whatever leads|two passages that belong)/, two = process.argv[2] === 'part=2';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-morning-')), put = (f, x) => { const p = path.join(dir, f); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, typeof x === 'string' ? x : JSON.stringify(x)); };
 const all = createRunner(), runner = { ...all, check: (name, fn) => (BOTH.test(name) || SECOND.test(name) === two ? all.check(name, fn) : null) }, browser = await launchBrowser(), errors = [], srv = await startRealServer({ archiveDir: dir, keepArchive: true });
 const context = async (day, o = {}) => { const c = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce', timezoneId: 'Europe/London', ...o }); await authenticateContext(c, srv); if (day) await c.clock.install({ time: new Date(day) }); return c; };
