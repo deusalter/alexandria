@@ -47,14 +47,14 @@ makeBook(t.dir, 'w-recto-en', 'The Shared Spread', [
   },
 ]);
 
-// Two RTL Arabic chapters: Ch 1 has 1 page (odd -> ends on right page -> Ch 2 opens on LEFT page!).
-makeBook(t.dir, 'w-recto-ar', 'الكتاب المفتوح', [
+// Two RTL Arabic chapters: Ch 1 has a short title and 1 short sentence (guaranteed 1 page -> ends on right page -> Ch 2 opens on LEFT page!).
+makeBook(t.dir, 'w-recto-ar', 'نور', [
   {
-    id: 't-recto-ar-1', title: 'الفصل الأول', label: '١',
+    id: 't-recto-ar-1', title: 'الأول', label: '١',
     blocks: [{ id: 't-recto-ar-1:1', n: 1, kind: 'p', text: arShort }],
   },
   {
-    id: 't-recto-ar-2', title: 'الفصل الثاني', label: '٢',
+    id: 't-recto-ar-2', title: 'الثاني', label: '٢',
     blocks: Array.from({ length: 10 }, (_, i) => ({ id: `t-recto-ar-2:${i + 1}`, n: i + 1, kind: 'p', text: arPara.repeat(2) })),
   },
 ], 'ar', 'rtl');
@@ -71,7 +71,8 @@ await check('opening pages omit folio numbers, next chapter opens live on the ri
   await p.waitForFunction(() => Boolean(AX.state.page.flow.pageOf('t-recto-en-2')));
   const ch1Info = await p.evaluate(() => ({ pages: AX.state.page.pages, endsLeft: AX.state.page.endsLeft }));
   equal(ch1Info, { pages: 1, endsLeft: true }, 'chapter 1 fits on 1 page and ends on the left');
-  await p.evaluate(() => AX.state.page.flow.settle());
+  // Re-enter Ch 1 now that Ch 2 is cached (while staying on the same spread never pops in a late-arriving chapter).
+  await p.evaluate(() => AX.state.page.flow.go('t-recto-en-1'));
   await p.waitForSelector('.book.turned.recto-pair[data-text="t-recto-en-2"]');
 
   // 1. Opening pages have NO folio numbers (both Ch 1 p.1 on left AND Ch 2 p.1 on right are page 1!).
@@ -95,11 +96,10 @@ await check('opening pages omit folio numbers, next chapter opens live on the ri
   equal(startState.folios, ['', ''], 'neither chapter-opening page displays a folio number');
 
   // 2. Real interactions on the right page: highlight (M), footnote click, Find (F), and Note (N) all work and save to Ch 2!
-  await p.evaluate(() => {
+  await p.evaluate(async () => {
+    const { rangeOf } = await import('/ui/reader/offsets.js');
     const blk = document.querySelector('.book.recto-pair [data-block="t-recto-en-2:1"]');
-    const w = document.createTreeWalker(blk, NodeFilter.SHOW_TEXT), tn = w.nextNode();
-    const r = document.createRange();
-    r.setStart(tn, 0); r.setEnd(tn, 16); // "UniqueHarborWord"
+    const r = rangeOf(blk, 0, 16); // "UniqueHarborWord"
     const s = getSelection(); s.removeAllRanges(); s.addRange(r);
   });
   await p.keyboard.press('m');
@@ -155,7 +155,7 @@ await check('turning forward continues at page 2, and turning back returns to th
   await p.waitForSelector('.book.turned.spread');
   await p.evaluate(() => document.fonts.ready);
   await p.waitForFunction(() => Boolean(AX.state.page.flow.pageOf('t-recto-en-2')));
-  await p.evaluate(() => AX.state.page.flow.settle());
+  await p.evaluate(() => AX.state.page.flow.go('t-recto-en-1'));
   await p.waitForSelector('.book.turned.recto-pair[data-text="t-recto-en-2"]');
 
   const sharedSpreadState = () => p.evaluate(() => {
@@ -259,12 +259,14 @@ await check('RTL books mirror the shared spread (next chapter opens on the left 
   await p.waitForSelector('.book.turned.spread');
   await p.evaluate(() => document.fonts.ready);
   await p.waitForFunction(() => Boolean(AX.state.page.flow.pageOf('t-recto-ar-2')));
+  await p.evaluate(() => AX.state.page.flow.go('t-recto-ar-1'));
   const arInfo = await p.evaluate(() => {
     const f = AX.state.page.flow, P = f.active, Q = f.pageOf('t-recto-ar-2');
-    return { pages: P.pages, endsLeft: P.endsLeft, rtl: f.rtl, pDir: P.own.dir, qDir: Q?.own.dir, sheets: P.sheets };
+    const cRect = P.col.getBoundingClientRect();
+    const kids = [...P.col.children].map((el) => ({ cls: el.className, rects: [...el.getClientRects()].map((r) => ({ l: Math.round(r.left - cRect.left), r: Math.round(r.right - cRect.left), h: Math.round(r.height) })) }));
+    return { pages: P.pages, endsLeft: P.endsLeft, rtl: f.rtl, pDir: P.own.dir, qDir: Q?.own.dir, sheets: P.sheets, measure: Math.round(f.geo.measure), fold: Math.round(f.geo.fold), kids };
   });
   equal({ pages: arInfo.pages, endsLeft: arInfo.endsLeft, rtl: arInfo.rtl }, { pages: 1, endsLeft: true, rtl: true }, `RTL ch 1 is 1-page odd chapter (${JSON.stringify(arInfo)})`);
-  await p.evaluate(() => AX.state.page.flow.settle());
   await p.waitForSelector('.book.turned.recto-pair[data-text="t-recto-ar-2"]');
   const rtlGeom = await p.evaluate(() => {
     const f = AX.state.page.flow;
@@ -272,12 +274,13 @@ await check('RTL books mirror the shared spread (next chapter opens on the left 
     const qCol = f.paired.col.getBoundingClientRect();
     return {
       rtl: f.rtl,
+      pairedId: f.paired.id,
       pairedLeft: Math.round(qCol.left),
       pairedRight: Math.round(qCol.right),
       mid: Math.round(pCol.left + pCol.width / 2),
     };
   });
-  ok(rtlGeom.rtl && rtlGeom.pairedRight <= rtlGeom.mid + 2, `RTL next chapter opens on the LEFT page (${JSON.stringify(rtlGeom)})`);
+  ok(rtlGeom.rtl && rtlGeom.pairedId === 't-recto-ar-2' && rtlGeom.pairedRight <= rtlGeom.mid + 2, `RTL next chapter opens on the LEFT page (${JSON.stringify(rtlGeom)})`);
 });
 
 await t.finish();
