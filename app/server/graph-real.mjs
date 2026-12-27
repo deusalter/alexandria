@@ -649,7 +649,13 @@ function layoutRealGraph(clusters, nodes, edges, members, degree, seed, prevPosi
   const GOLD = Math.PI * (3 - Math.sqrt(5));
   const placed = [];
 
-  if (reusedClusterCount > 0) {
+  // If the person now has an own-work cluster (`ownWork === 1`) that was NOT already anchored at (0,0) in `prevClusters`
+  // (for example, they viewed a book first and then created their first manuscript), re-anchor cleanly with own work at (0,0).
+  const primaryOwnCi = clusters.findIndex((c) => c.ownWork === 1);
+  const prevPrimaryOwn = primaryOwnCi >= 0 ? prevClusters.get(clusters[primaryOwnCi].id) : null;
+  const ownNeedsCenter = primaryOwnCi >= 0 && (!prevPrimaryOwn || Math.hypot(prevPrimaryOwn.x, prevPrimaryOwn.y) > 0.02);
+
+  if (reusedClusterCount > 0 && !ownNeedsCenter) {
     // Keep existing cluster centres right where they were; place only new clusters around them.
     for (let ci = 0; ci < K; ci++) {
       const prev = prevClusters.get(clusters[ci].id);
@@ -1163,13 +1169,20 @@ export function buildRealGraph(corpusData, opts = {}) {
     if (l && l.targetId) markWorkForRef(l.targetId);
   }
 
+  // "Ground" is only for what would crowd the map: beyond 40 books, or beyond 12 books once a substantial
+  // body of notes (> 60) or manuscripts is present. A new user with 10 unopened books, or 30 books and 1 note,
+  // sees every book on the map by name.
   const scaleBooks =
     !hasMotifs &&
-    (works.length > 12 || linkedNotes.length > 60) &&
-    (tiedWorkIds.size > 0 || linkedNotes.length > 0 || manuscripts.length > 0);
-  const activeWorks = scaleBooks ? works.filter((w) => tiedWorkIds.has(w.id)) : works;
-  const unopenedWorks = scaleBooks ? works.filter((w) => !tiedWorkIds.has(w.id)) : [];
+    (works.length > 40 || (works.length > 12 && (linkedNotes.length > 60 || manuscripts.length > 0)));
+  let activeWorks = scaleBooks ? works.filter((w) => tiedWorkIds.has(w.id)) : works;
+  // On a huge freshly-imported library (> 40 books, nothing opened/tied/written yet), keep a front shelf of 12
+  // books active so the map is never blank, while placing the rest into quiet ground.
+  if (scaleBooks && activeWorks.length === 0 && linkedNotes.length === 0 && manuscripts.length === 0) {
+    activeWorks = works.slice(0, 12);
+  }
   const activeWorkIdSet = new Set(activeWorks.map((w) => w.id));
+  const unopenedWorks = scaleBooks ? works.filter((w) => !activeWorkIdSet.has(w.id)) : [];
   const activeTexts = scaleBooks ? texts.filter((t) => activeWorkIdSet.has(t.workId)) : texts;
   let unopenedChapters = 0;
   for (const w of unopenedWorks) unopenedChapters += chCountByWork.get(w.id) || 0;
@@ -1184,12 +1197,13 @@ export function buildRealGraph(corpusData, opts = {}) {
     })),
   };
 
+  const ownWorkClusterSlots = Math.min(manuscripts.length, 6) + (manuscripts.length > 6 ? 1 : 0);
   const specialSlots =
     folderClusterCount +
-    manuscripts.length +
+    ownWorkClusterSlots +
     (memories.length > 0 ? 1 : 0) +
     (annotations.some((a) => !a.workId) ? 1 : 0);
-  const maxBookClusters = Math.max(1, Math.min(12, maxClusters - specialSlots));
+  const maxBookClusters = Math.max(1, Math.min(scaleBooks ? 12 : 30, maxClusters - specialSlots));
   const workCluster = Object.create(null);
   let groupedBooksCount = 0;
   let bookClusterCount = 0;
@@ -1584,22 +1598,32 @@ export function buildRealGraph(corpusData, opts = {}) {
   }
 
   // 4. Manuscripts, chapters, and characters — the person's own work stands at the centre, ordered by recency.
+  // Use active Studio state, exact file mtimes (`lastEditedMs`), and parsed dates so same-day edits sort faithfully.
+  // Cap individual own-work clusters at 6 (older works beyond 6 share one bounded cluster so cluster count stays bounded).
+  const MAX_INDIVIDUAL_OWN_WORK_CLUSTERS = 6;
   const msRecency = (ms) => {
-    let best = Date.parse(ms.started || '') || 0;
+    let best = Number(ms.lastEditedMs) || Date.parse(ms.started || '') || 0;
     for (const ch of ms.chapters || []) {
-      const t = Date.parse(ch.lastEdited || '') || 0;
+      const t = Number(ch.lastEditedMs) || Date.parse(ch.lastEdited || '') || 0;
       if (t > best) best = t;
     }
     return best;
   };
-  const sortedManuscripts = manuscripts.slice().sort((a, b) => msRecency(b) - msRecency(a) || (a.id < b.id ? -1 : 1));
+  const sortedManuscripts = manuscripts
+    .slice()
+    .sort((a, b) => (b.lastActive ? 1 : 0) - (a.lastActive ? 1 : 0) || msRecency(b) - msRecency(a) || (a.id < b.id ? -1 : 1));
+  const olderOwnIds = sortedManuscripts.slice(MAX_INDIVIDUAL_OWN_WORK_CLUSTERS).map((m) => m.id);
   for (let msRank = 0; msRank < sortedManuscripts.length; msRank++) {
     const ms = sortedManuscripts[msRank];
     let ci = clusterForMotifs(ms.motifs);
     if (ci === null) {
-      const cid = msRank === 0 ? 'c-manuscripts' : `c-ms-${folderSlug(ms.id || ms.title)}`;
-      const msName = cleanShortTitle(ms.title) || 'Manuscripts';
-      ci = ensureCluster(cid, msName, null, [ms.title].slice(0, 8), [ms.id], { kind: 'work', ownWork: msRank + 1 });
+      if (msRank < MAX_INDIVIDUAL_OWN_WORK_CLUSTERS) {
+        const cid = msRank === 0 ? 'c-manuscripts' : `c-ms-${folderSlug(ms.id || ms.title)}`;
+        const msName = cleanShortTitle(ms.title) || 'Manuscripts';
+        ci = ensureCluster(cid, msName, null, [ms.title].slice(0, 8), [ms.id], { kind: 'work', ownWork: msRank + 1 });
+      } else {
+        ci = ensureCluster('c-ms-older', 'Earlier drafts', null, [], olderOwnIds, { kind: 'work', ownWork: MAX_INDIVIDUAL_OWN_WORK_CLUSTERS + 1 });
+      }
     }
     const msYr = yearFrom(ms.started, todayYear);
     const mi = addNode(ms.id, ms.title, 'work', ci, msYr, 'human');

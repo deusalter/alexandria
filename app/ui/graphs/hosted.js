@@ -237,9 +237,28 @@ export function hosted(g) {
         if (edges[k].kind !== 'contains') continue;
         const chIdx = edges[k].source === i ? edges[k].target : edges[k].source;
         for (const ck of touching[chIdx]) {
-          if (edges[ck].kind === 'contains') continue;
           const otherIdx = edges[ck].source === chIdx ? edges[ck].target : edges[ck].source;
-          if (otherIdx !== i) addTie(ck, otherIdx, true);
+          if (otherIdx === i) continue;
+          if (edges[ck].kind !== 'contains') {
+            addTie(ck, otherIdx, true);
+            continue;
+          }
+          // Walk chapter -> marked passage -> notes/ties so paragraph-level annotations appear above chapters.
+          if (nodes[otherIdx]?.type === 'passage') {
+            let hasNote = false;
+            for (const pk of touching[otherIdx]) {
+              if (edges[pk].kind === 'contains') continue;
+              const pOther = edges[pk].source === otherIdx ? edges[pk].target : edges[pk].source;
+              if (pOther !== i && pOther !== chIdx) {
+                addTie(pk, pOther, true);
+                hasNote = true;
+              }
+            }
+            if (hasNote && !seen.has(otherIdx)) {
+              seen.add(otherIdx);
+              list.push({ k: ck, otherIdx, rank: 2.5, weight: edges[ck].weight || 0 });
+            }
+          }
         }
       }
     }

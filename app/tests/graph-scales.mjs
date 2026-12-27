@@ -2,9 +2,18 @@
 // Scaling, adaptive folder regions, own-work centrality, and 10 / 150 / 500-book tests
 // for server/graph-regions.mjs and server/graph-real.mjs.
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import vm from 'node:vm';
+import { ensureArchiveLayout, closeArchiveIndex } from '../server/archive.mjs';
+import { getCachedGraph } from '../server/graph-cache.mjs';
 import { partitionFolderRegions } from '../server/graph-regions.mjs';
 import { buildClientGraphSource, buildRealGraph, graphToTyped } from '../server/graph-real.mjs';
+import { importEpubBuffer } from '../server/import/epub.mjs';
+import { createManuscript, saveManuscriptChapter, putState } from '../server/writes.mjs';
+import { createSource } from '../server/scholar/sources.mjs';
+import { createSampleEpub } from './ui-harness.mjs';
 
 let failed = 0;
 async function check(name, fn) {
@@ -197,12 +206,24 @@ await check('own work stands at centre (0,0) by recency with cited books nearer 
   );
 });
 
-await check('scales cleanly across 10, 150, and 500 books + 5,000 notes and preserves client clone metadata', () => {
-  // 10 books with zero ties: small library keeps all 10 lit
+await check('scales cleanly across 10, 30+1 note, 150 unopened, 150, and 500 books + 5,000 notes and preserves client clone metadata', () => {
+  // 10 unopened books with nothing else: all 10 ARE the map by name
   const c10 = makeSyntheticCorpus({ bookCount: 10, litCount: 0, noteCount: 0 });
   const g10 = buildRealGraph(c10, { seed: 1, precomputedRelations: { links: [], workKeywords: new Map() } });
-  assert.equal(g10.ground.unopenedBooks, 0, '10-book starter library keeps all books lit');
-  assert.equal(g10.clusters.length, 10, '10-book library has 10 clusters');
+  assert.equal(g10.ground.unopenedBooks, 0, '10 unopened books keep all 10 on the map');
+  assert.equal(g10.clusters.length, 10, '10 unopened books have 10 named clusters');
+
+  // 30 unopened books and 1 note: all 30 ARE the map by name (ground is only for what crowds it)
+  const c30 = makeSyntheticCorpus({ bookCount: 30, litCount: 0, noteCount: 1 });
+  const g30 = buildRealGraph(c30, { seed: 1, precomputedRelations: { links: [], workKeywords: new Map() } });
+  assert.equal(g30.ground.unopenedBooks, 0, '30 unopened books + 1 note keep all 30 books on the map');
+  assert.equal(g30.nodes.filter((n) => n.type === 'work').length, 30, 'All 30 works appear on the map');
+
+  // 150 freshly imported unopened books with no other content: still scales cleanly (12 active + 138 ground)
+  const c150Fresh = makeSyntheticCorpus({ bookCount: 150, litCount: 0, noteCount: 0 });
+  const g150Fresh = buildRealGraph(c150Fresh, { seed: 1, precomputedRelations: { links: [], workKeywords: new Map() } });
+  assert.equal(g150Fresh.ground.unopenedBooks, 138, '150 freshly imported unopened books put 138 into ground');
+  assert.equal(g150Fresh.nodes.filter((n) => n.type === 'work').length, 12, '150 freshly imported books keep 12 on the map');
 
   // 150 books (18 lit + 132 unopened)
   const c150 = makeSyntheticCorpus({ bookCount: 150, litCount: 18, noteCount: 300 });
@@ -233,6 +254,137 @@ await check('scales cleanly across 10, 150, and 500 books + 5,000 notes and pres
   assert.equal(cloned.ground.unopenedBooks, 132, 'cloneRealGraph must preserve ground.unopenedBooks');
   assert.ok(cloned.nodes.some((n) => n.subName), 'cloneRealGraph must preserve node.subName');
   assert.ok(Object.keys(cloned.workChapters).length === 18, 'cloneRealGraph must preserve workChapters');
+});
+
+await check('region hysteresis re-splits flat growth, caps at maxRegions, and caps many drafts cleanly', () => {
+  // Flat folder A then split into 8 equal children must not stay stuck at 1 region
+  const flatNotes = Array.from({ length: 160 }, (_, i) => ({ id: `n-${i}`, folder: 'A', title: `N${i}` }));
+  const rFlat = partitionFolderRegions(flatNotes, { minRegions: 7, maxRegions: 12 });
+  assert.equal(rFlat.regions.length, 1);
+  const prevSpec = rFlat.regions.map((r) => ({ path: r.path, name: r.name, quiet: r.quiet }));
+  const childNotes = Array.from({ length: 160 }, (_, i) => ({ id: `n-${i}`, folder: `A/Sub${(i % 8) + 1}`, title: `N${i}` }));
+  const rSplit = partitionFolderRegions(childNotes, { minRegions: 7, maxRegions: 12, prevRegions: prevSpec });
+  assert.equal(rSplit.regions.length, 8, `Expected 8 regions after flat folder grew children, got ${rSplit.regions.length}`);
+
+  // 12 equal top folders + 1 note in a 13th folder must never exceed 12 regions
+  const twelve = Array.from({ length: 240 }, (_, i) => ({ id: `t-${i}`, folder: `Top${String((i % 12) + 1).padStart(2, '0')}`, title: `T${i}` }));
+  const r12 = partitionFolderRegions(twelve, { minRegions: 7, maxRegions: 12 });
+  const prev12 = r12.regions.map((r) => ({ path: r.path, name: r.name, quiet: r.quiet }));
+  const r13 = partitionFolderRegions(twelve.concat([{ id: 't-new', folder: 'Thirteenth', title: 'New' }]), {
+    minRegions: 7,
+    maxRegions: 12,
+    prevRegions: prev12,
+  });
+  assert.ok(r13.regions.length <= 12, `Expected <= 12 regions, got ${r13.regions.length}`);
+
+  // 40 manuscripts stay bounded in cluster count (never exceeds 36 or wraps Uint8Array)
+  const manyMs = Array.from({ length: 40 }, (_, i) => ({
+    id: `ms-${String(i + 1).padStart(2, '0')}`,
+    title: `Draft ${i + 1}`,
+    started: '2026-01-01',
+    lastEditedMs: 1700000000000 + i * 1000,
+    chapters: [{ id: `ms-${i + 1}/01`, n: 1, title: 'Ch 1', lastEdited: '2026-12-26', lastEditedMs: 1700000000000 + i * 1000 }],
+  }));
+  const gMany = buildRealGraph(makeSyntheticCorpus({ bookCount: 5, litCount: 5, manuscripts: manyMs }), {
+    seed: 1,
+    precomputedRelations: { links: [], workKeywords: new Map() },
+  });
+  assert.ok(gMany.clusters.filter((c) => c.ownWork).length <= 7, 'Own-work clusters stay bounded (6 individual + 1 earlier)');
+  assert.equal(gMany.clusters.find((c) => c.ownWork === 1)?.name, 'Draft 40', 'Same-day edits sort by lastEditedMs');
+});
+
+await check('end-to-end cache: reading state lights a book, Scholar citations link to works, first draft takes centre, and group drilldown works', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-graph-scales-'));
+  try {
+    await ensureArchiveLayout(dir);
+    // Import 14 books (enough to trigger scaleBooks once a manuscript exists)
+    const workIds = [];
+    for (let i = 0; i < 14; i++) {
+      const imp = await importEpubBuffer(
+        dir,
+        createSampleEpub({ title: `Book ${String(i + 1).padStart(2, '0')}`, author: `Writer ${i + 1}`, year: String(1850 + i) }),
+        `book-${i + 1}.epub`,
+      );
+      workIds.push(imp.work.id);
+    }
+
+    // 1. View graph before any manuscript (caches a book at 0,0)
+    const gBefore = await getCachedGraph(dir, { seed: 1 });
+    assert.equal(gBefore.ground.unopenedBooks, 0, '14 unopened books alone stay on the map');
+
+    // 2. Read book #2 via state.json (last.<workId> + place.<workId>) without annotating it
+    const readWorkId = workIds[1];
+    await putState(dir, { key: `last.${readWorkId}`, value: `${readWorkId}-ch1` });
+    await putState(dir, { key: `place.${readWorkId}`, value: { block: 1, at: 0 } });
+
+    // 3. Link a Scholar CSL source to book #3 (`x-alexandria.workId`) and cite it in a new manuscript
+    const citedWorkId = workIds[2];
+    await createSource(dir, {
+      id: 'coast-1852',
+      type: 'book',
+      title: 'Book 03',
+      author: [{ family: 'Writer', given: '3' }],
+      issued: { 'date-parts': [[1852]] },
+      'x-alexandria': { workId: citedWorkId },
+    });
+    const msA = await createManuscript(dir, { title: 'Alpha Draft', kind: 'novel' });
+    await saveManuscriptChapter(dir, msA.manuscript.id, 1, {
+      title: 'Opening',
+      text: 'The shore ledger notes a calm sea [@coast-1852, p. 12].',
+    });
+    // Wait briefly so second manuscript has a strictly newer mtime on the same day, with lexicographically larger ID
+    await new Promise((r) => setTimeout(r, 35));
+    const msZ = await createManuscript(dir, { title: 'Zeta Latest', kind: 'novel' });
+    await saveManuscriptChapter(dir, msZ.manuscript.id, 1, {
+      title: 'Latest Page',
+      text: 'Written later the same day.',
+    });
+
+    // Add nested notes so we can test ?group= on a nested folder region `Vault/Coast`
+    const notesDir = path.join(dir, 'notes', 'Vault', 'Coast');
+    await fs.mkdir(notesDir, { recursive: true });
+    for (let i = 0; i < 20; i++) {
+      await fs.writeFile(path.join(notesDir, `c-${i}.md`), `# Coast ${i}\n\nNote on coast ${i}.\n`, 'utf8');
+    }
+    const notesDir2 = path.join(dir, 'notes', 'Vault', 'Ports');
+    await fs.mkdir(notesDir2, { recursive: true });
+    for (let i = 0; i < 20; i++) {
+      await fs.writeFile(path.join(notesDir2, `p-${i}.md`), `# Port ${i}\n\nNote on port ${i}.\n`, 'utf8');
+    }
+
+    const gAfter = await getCachedGraph(dir, { seed: 1 });
+    // Latest manuscript (msZ, lexicographically larger ID, later mtime) takes (0,0) even after book was cached there
+    const primary = gAfter.clusters.find((c) => c.ownWork === 1);
+    const secondary = gAfter.clusters.find((c) => c.ownWork === 2);
+    assert.ok(primary && primary.name === 'Zeta Latest', `Expected Zeta Latest at ownWork=1, got ${primary?.name}`);
+    assert.equal(primary.x, 0, 'First manuscript must re-anchor at x=0');
+    assert.equal(primary.y, 0, 'First manuscript must re-anchor at y=0');
+    assert.ok(secondary && secondary.name === 'Alpha Draft', `Expected Alpha Draft at ownWork=2, got ${secondary?.name}`);
+
+    // Both read book (#2) and Scholar-cited book (#3) stay lit (not in ground), and real `cites` edge exists
+    const activeIds = new Set(gAfter.nodes.filter((n) => n.type === 'work').map((n) => n.id));
+    assert.ok(activeIds.has(readWorkId), 'Book opened in reader state must remain lit on the graph');
+    assert.ok(activeIds.has(citedWorkId), 'Book cited via Scholar CSL source must remain lit on the graph');
+    assert.ok(
+      gAfter.edges.some((e) => e.kind === 'cites' && (gAfter.nodes[e.target]?.id === citedWorkId || gAfter.nodes[e.source]?.id === citedWorkId)),
+      'Real Scholar citation must emit a cites edge to the cited work',
+    );
+    assert.ok(gAfter.ground.unopenedBooks >= 10, `Unopened books should move to ground (${gAfter.ground.unopenedBooks})`);
+
+    // Group drilldown works for BOTH primary & secondary manuscripts AND nested folder region
+    const gPrimary = await getCachedGraph(dir, { seed: 1, group: primary.id });
+    assert.ok(gPrimary && gPrimary.nodes.some((n) => n.id === msZ.manuscript.id), 'Group drilldown on primary manuscript must return its nodes');
+    const gSecondary = await getCachedGraph(dir, { seed: 1, group: secondary.id });
+    assert.ok(gSecondary && gSecondary.nodes.some((n) => n.id === msA.manuscript.id), 'Group drilldown on secondary manuscript must return its nodes');
+    const nestedRegion = gAfter.clusters.find((c) => c.kind === 'folder' && c.folder && c.folder.includes('/'));
+    if (nestedRegion) {
+      const gNested = await getCachedGraph(dir, { seed: 1, group: nestedRegion.id });
+      assert.ok(gNested && gNested.nodes.some((n) => n.type === 'note'), `Group drilldown on nested region ${nestedRegion.folder} must return its notes`);
+    }
+  } finally {
+    await closeArchiveIndex(dir).catch(() => {});
+    await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
 });
 
 console.log(`failed: ${failed}`);
