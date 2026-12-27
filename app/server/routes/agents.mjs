@@ -1,3 +1,4 @@
+import { stopAnswer } from '../agents/going-on.mjs';
 import {
   listAgents,
   handleSummon,
@@ -245,6 +246,7 @@ export const routes = [
     method: 'POST',
     path: '/api/conversations/:id/stop',
     async handler(_req, res, { archiveDir, params, sendJson }) {
+      stopAnswer(archiveDir, params.id); // so that it is not brought to you as one that went on
       const result = stopConversation(archiveDir, params.id);
       sendJson(res, 200, result);
     },
