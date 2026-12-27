@@ -2,6 +2,7 @@
 const css = `
 @font-face { font-family: OpenDyslexic; src: url(/ui/fonts/open-dyslexic/OpenDyslexic-Regular.woff2); }
 @font-face { font-family: "Source Sans 3"; font-weight: 200 900; src: url(/ui/fonts/source-sans-3/SourceSans3VF-Upright.ttf.woff2); }
+@font-face { font-family: "Atkinson Hyperlegible"; src: url(/ui/fonts/atkinson-hyperlegible/atkinson-hyperlegible-latin-400-normal.woff2); }
 .type-line { z-index:45 !important; }
 html[data-theme] .page-run .book .column { font-family:var(--specimen, var(--f-text)); }
 .type-line .show-face { color:var(--accent-ink); border-bottom:2px solid var(--accent); }
@@ -17,10 +18,10 @@ html[data-theme] .page-run .book .column { font-family:var(--specimen, var(--f-t
 .proof-rule { color:var(--accent-ink); height:var(--t-4); margin:var(--s-2) 0; }
 .proof-rule svg { width:100%; height:100%; overflow:visible; }
 .proof-row { display:grid; grid-template-columns:40% 1fr; align-items:baseline; position:relative;
-  padding:clamp(7px,1.15vh,17px) 0; font-family:var(--face); }
+  padding:clamp(7px,1.05vh,17px) 0; font-family:var(--face); font-size-adjust:none; }
 .proof-row + .proof-row { border-top:1px solid color-mix(in srgb,currentColor 16%,transparent); }
-.proof-row span { font-size:var(--t-2); }
-.proof-row b { font-size:calc(20 * var(--u)); font-weight:400; }
+.proof-row span { font-size:calc(var(--t-2) * var(--match)); }
+.proof-row b { font-size:calc(20 * var(--u) * var(--match)); font-weight:400; }
 .proof-row.this { color:var(--accent-ink); }
 .proof-mark { position:absolute; top:50%; left:calc(-16 * var(--u)); line-height:0; }
 .proof-mark svg { overflow:visible; }
@@ -31,7 +32,7 @@ html[data-theme] .page-run .book .column { font-family:var(--specimen, var(--f-t
 .set-look .proof-row { grid-template-columns:var(--names) 1fr; }
 .set-look .proof-row span { padding-left:var(--s-4); }
 .set-look .proof-mark { left:var(--s-1); }
-.set-look .proof-row b { font-size:calc(23 * var(--u)); }
+.set-look .proof-row b { font-size:calc(23 * var(--u) * var(--match)); }
 .set-look .proof-row { padding:clamp(7px,1.1vh,15px) 0; }
 .proof-look { display:flex; gap:var(--s-4); font:var(--t-3)/1.4 var(--f-label); border-bottom:1px solid var(--rule); padding-bottom:var(--s-4); align-items:baseline; }
 .proof-look strong { font:var(--title-style) var(--title-weight) var(--t-5)/1 var(--f-display); margin-right:auto; }
@@ -59,7 +60,7 @@ export default async ({ page, shot, place }) => {
           host.querySelector('.type-line:not([hidden])').insertAdjacentHTML('afterbegin','<button class="show-face">Face</button>');
           host.querySelector('.show-face').focus();
         }
-        const families = ['As the theme', 'EB Garamond', 'Source Serif 4', 'Literata', 'Alegreya', 'Source Sans 3', 'Courier Prime', 'OpenDyslexic'];
+        const families = ['As the theme', 'EB Garamond', 'Source Serif 4', 'Literata', 'Alegreya', 'Source Sans 3', 'Courier Prime', 'Atkinson Hyperlegible', 'OpenDyslexic'];
         const sample = settings ? 'Call me Ishmael. Some years ago—' : 'Call me Ishmael.';
         const proof = document.createElement('div');
         proof.className = 'proof even';
@@ -71,7 +72,14 @@ export default async ({ page, shot, place }) => {
             ${i===3?'<i class="proof-mark"></i>':''}<span>${name}</span><b>${sample}</b></div>`).join('')}</div>
           <div class="proof-own">On this computer<span>›</span></div>`;
         host.append(proof);
+        proof.style.setProperty('--match', '1');
+        proof.getBoundingClientRect();
         await document.fonts.ready;
+        const context = document.createElement('canvas').getContext('2d');
+        for (const row of proof.querySelectorAll('.proof-row')) {
+          context.font = '200px ' + getComputedStyle(row).fontFamily;
+          row.style.setProperty('--match', String(94 / context.measureText('x').actualBoundingBoxAscent));
+        }
         handLine(proof.querySelector('.proof-rule'), 'Reading', { under:[proof.querySelector('.active')] });
         handMark(proof.querySelector('.proof-mark'), 21);
       }, { settings, theme, light });
