@@ -143,7 +143,7 @@ export const page = ({ eye, clouds, sea, ink, bring, lies, plot = () => null }) 
       }
       pen.imageSmoothingEnabled = true; pen.globalAlpha = 1;
     },
-    written: (k) => unit * view.z * 1.5 >= 11 && seen[k] > 0,
+    written: (k) => !!view && unit * view.z * 1.5 >= 11 && seen[k] > 0,
     bring(list, free, books) { bring(list.map((k) => [X[k], Y[k]]), free, books, unit); },
     view: () => null, giveBack() {}, moving: () => !!view && !sheet,
   };
