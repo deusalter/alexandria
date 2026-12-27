@@ -298,6 +298,10 @@ try {
       '---',
       'character:',
       '  status: planned',
+      'note: |',
+      '  first',
+      '',
+      '  last',
       'status: thought',
       '---',
       '',
@@ -317,7 +321,10 @@ try {
     assert.equal(reordered.status, 200);
     assert.equal(reordered.json.plans['03'].status, 'thought');
     const afterReorder = fs.readFileSync(planPath, 'utf8');
-    assert.ok(afterReorder.includes('character:\n  status: planned\nstatus: thought'), afterReorder);
+    assert.ok(
+      afterReorder.includes('character:\n  status: planned\nnote: |\n  first\n\n  last\nstatus: thought'),
+      afterReorder
+    );
 
     const updated = await api('PUT', `/api/manuscripts/${msId}/plans/3`, {
       expectedRev: reordered.json.plans['03'].rev,
@@ -325,7 +332,10 @@ try {
     });
     assert.equal(updated.status, 200);
     const afterStatus = fs.readFileSync(planPath, 'utf8');
-    assert.ok(afterStatus.includes('character:\n  status: planned\nstatus: revised'), afterStatus);
+    assert.ok(
+      afterStatus.includes('character:\n  status: planned\nnote: |\n  first\n\n  last\nstatus: revised'),
+      afterStatus
+    );
 
     // Restore original 3 scenes
     const reset = await api('PUT', `/api/manuscripts/${msId}/plans/3`, {
@@ -576,6 +586,54 @@ try {
     // Restore chapter 2
     await api('PUT', `/api/manuscripts/${msId}/plans/2`, {
       scenes: ['Corviston’s brass scales'],
+    });
+  });
+
+  await check('external edit to source mid-move returns 409 with side "from", keeps external scene D, and rolls back destination', async () => {
+    const before = await api('GET', `/api/manuscripts/${msId}/plans`);
+    const ch3Path = path.join(archiveDir, 'manuscripts', msId, 'plans', before.json.plans['03'].file);
+    let writeAllCalls = 0;
+    setAtomicFsHooks({
+      writeAll: async (fh, buf) => {
+        writeAllCalls++;
+        let offset = 0;
+        while (offset < buf.length) {
+          const { bytesWritten } = await fh.write(buf, offset, buf.length - offset, null);
+          offset += bytesWritten;
+        }
+        // Right before source lastLook/renameSync, an external editor adds scene D to the source
+        if (writeAllCalls === 2) {
+          fs.appendFileSync(ch3Path, '- External scene D\n', 'utf8');
+        }
+      },
+    });
+    try {
+      const raced = await api('POST', `/api/manuscripts/${msId}/plans/move-scene`, {
+        fromN: 3,
+        index: 0,
+        toN: 2,
+        toIndex: 1,
+        expectedFromRev: before.json.plans['03'].rev,
+        expectedToRev: before.json.plans['02'].rev,
+      });
+      assert.equal(raced.status, 409);
+      assert.equal(raced.json.conflict, true);
+      assert.equal(raced.json.side, 'from');
+    } finally {
+      resetAtomicFsHooks();
+    }
+
+    const after = await api('GET', `/api/manuscripts/${msId}/plans`);
+    assert.deepEqual(after.json.plans['03'].scenes, [
+      'Forty shillings against thirty',
+      'The press behind the sluice',
+      'External scene D',
+    ]);
+    assert.deepEqual(after.json.plans['02'].scenes, ['Corviston’s brass scales']);
+
+    // Restore chapter 3 to its 2 scenes
+    await api('PUT', `/api/manuscripts/${msId}/plans/3`, {
+      scenes: ['Forty shillings against thirty', 'The press behind the sluice'],
     });
   });
 

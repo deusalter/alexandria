@@ -1,8 +1,10 @@
 // Plain-file chapter plans beside the draft: manuscripts/<ms-id>/plans/<nn>-<slug>.md.
 // A person can read and edit them without the app; moving a chapter keeps its number and its plan.
+import { readdirSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import {
   atomicWriteFile,
+  bytesNow,
   ensureDir,
   moveToTrash,
   readJsonIfExists,
@@ -110,9 +112,9 @@ export function parsePlan(raw) {
         } else {
           frontLines.push({ kind: 'custom-status', raw: line });
         }
-      } else if (line.trim()) {
+      } else {
         frontLines.push({ kind: 'raw', raw: line });
-        extraFront.push(line);
+        if (line.trim()) extraFront.push(line);
       }
     }
   }
@@ -194,7 +196,7 @@ export function formatPlan({
           front.push(`status: ${validStatus}`);
           emittedStatus = true;
         }
-      } else if (entry.raw && entry.raw.trim()) {
+      } else if (typeof entry.raw === 'string') {
         front.push(entry.raw);
       }
     }
@@ -205,7 +207,8 @@ export function formatPlan({
     if (validStatus) front.push(`status: ${validStatus}`);
     for (const f of extraFront) if (f.trim()) front.push(f);
   }
-  if (front.length) blocks.push(`---\n${front.join('\n')}\n---`);
+  const hasFront = front.some((line) => line.trim());
+  if (hasFront) blocks.push(`---\n${front.join('\n')}\n---`);
 
   const trimmedPlan = String(plan || '').replace(/\r\n?/g, '\n').trim();
   if (trimmedPlan) {
@@ -214,7 +217,7 @@ export function formatPlan({
       .map((line, i) => {
         const bare = line.replace(/^\\+/, '');
         if (knownHeadingOf(bare)) return `\\${line}`;
-        if (i === 0 && front.length === 0 && RAW_FM_START.test(line)) return `\\${line}`;
+        if (i === 0 && !hasFront && RAW_FM_START.test(line)) return `\\${line}`;
         return line;
       })
       .join('\n');
@@ -282,25 +285,34 @@ async function readPlanUnlocked(dir, n) {
   return { file, buf, raw, rev: hashBytes(buf), parsed: parsePlan(raw) };
 }
 
-async function verifyDiskUnchanged(dir, n, existingFile, expectedDiskRev, conflictExtra = {}) {
+function findPlanFileSync(dir, n) {
+  let entries;
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return null;
+    throw err;
+  }
+  const matches = entries
+    .filter((e) => e.isFile() && planNumberOf(e.name) === n)
+    .map((e) => e.name)
+    .sort(comparePlanNames);
+  return matches[0] || null;
+}
+
+function verifyDiskUnchangedSync(dir, n, existingFile, expectedDiskRev, conflictExtra = {}) {
   if (existingFile) {
     const fullPath = safeResolve(dir, existingFile);
-    const nowBuf = await fs.readFile(fullPath).catch((err) => {
-      if (err.code === 'ENOENT') return null;
-      throw err;
-    });
+    const nowBuf = bytesNow(fullPath);
     const nowRev = nowBuf ? hashBytes(nowBuf) : EMPTY_REV;
     if (nowRev !== expectedDiskRev) {
       throw planConflict(n, nowBuf, nowRev, nowBuf ? existingFile : null, conflictExtra);
     }
     return;
   }
-  const appeared = await findPlanFile(dir, n);
+  const appeared = findPlanFileSync(dir, n);
   if (appeared) {
-    const nowBuf = await fs.readFile(safeResolve(dir, appeared)).catch((err) => {
-      if (err.code === 'ENOENT') return null;
-      throw err;
-    });
+    const nowBuf = bytesNow(safeResolve(dir, appeared));
     if (nowBuf) {
       throw planConflict(n, nowBuf, hashBytes(nowBuf), appeared, conflictExtra);
     }
@@ -314,17 +326,18 @@ async function writePlanUnlocked(
   n,
   nextParsed,
   cur,
-  { conflictExtra = {}, beforeCommit = null } = {}
+  { conflictExtra = {}, lastLookExtra = null } = {}
 ) {
-  const preCommit = async () => {
-    await verifyDiskUnchanged(dir, n, cur.file, cur.rev, conflictExtra);
-    if (beforeCommit) await beforeCommit();
+  // Synchronous lastLook: verifies target (and any companion file) with zero async gap before renameSync.
+  const preCommitSync = () => {
+    if (lastLookExtra) lastLookExtra();
+    verifyDiskUnchangedSync(dir, n, cur.file, cur.rev, conflictExtra);
   };
 
   const formatted = formatPlan(nextParsed);
   if (!formatted) {
     if (cur.file) {
-      await moveToTrash(archiveDir, safeResolve(dir, cur.file), { beforeRename: preCommit });
+      await moveToTrash(archiveDir, safeResolve(dir, cur.file), { lastLook: preCommitSync });
     }
     return { plan: summarizePlan(n, parsePlan(''), null, EMPTY_REV), file: null };
   }
@@ -333,7 +346,7 @@ async function writePlanUnlocked(
   const file = cur.file || chapterFileName(n, ch?.title || `Chapter ${n}`);
   const fullPath = safeResolve(dir, file);
   const buf = Buffer.from(formatted, 'utf8');
-  await atomicWriteFile(fullPath, buf, null, { beforeRename: preCommit });
+  await atomicWriteFile(fullPath, buf, null, { lastLook: preCommitSync });
   return {
     plan: summarizePlan(n, parsePlan(formatted), file, hashBytes(buf)),
     file,
@@ -343,17 +356,14 @@ async function writePlanUnlocked(
 async function rollbackPlanWrite(dir, prevCur, writtenFile, writtenRev) {
   if (!writtenFile) return;
   const fullPath = safeResolve(dir, writtenFile);
-  const curBuf = await fs.readFile(fullPath).catch((err) => {
-    if (err.code === 'ENOENT') return null;
-    throw err;
-  });
+  const curBuf = bytesNow(fullPath);
   // Only roll back if nobody else wrote to the destination file in the meantime.
   if (!curBuf || hashBytes(curBuf) !== writtenRev) return;
 
   if (prevCur.file && prevCur.buf) {
     await atomicWriteFile(fullPath, prevCur.buf, null, {
-      beforeRename: async () => {
-        const now = await fs.readFile(fullPath).catch(() => null);
+      lastLook: () => {
+        const now = bytesNow(fullPath);
         if (!now || hashBytes(now) !== writtenRev) {
           throw new Error('Plan changed during rollback.');
         }
@@ -497,13 +507,11 @@ export async function movePlanScene(archiveDir, msId, body) {
       { conflictExtra: { side: 'to' } }
     );
 
-    // Before removing the scene from the source (including trash path), confirm the destination still holds it.
-    const verifyDestinationStillHasMove = async () => {
+    // Before removing the scene from the source (including trash path), synchronously confirm
+    // both the destination and the source are unchanged with zero async gap before renameSync.
+    const verifyDestinationStillHasMoveSync = () => {
       const toPath = safeResolve(dir, writtenTo.file);
-      const nowBuf = await fs.readFile(toPath).catch((err) => {
-        if (err.code === 'ENOENT') return null;
-        throw err;
-      });
+      const nowBuf = bytesNow(toPath);
       const nowRev = nowBuf ? hashBytes(nowBuf) : EMPTY_REV;
       if (nowRev !== writtenTo.plan.rev) {
         throw planConflict(toN, nowBuf, nowRev, nowBuf ? writtenTo.file : null, { side: 'to' });
@@ -516,17 +524,18 @@ export async function movePlanScene(archiveDir, msId, body) {
         archiveDir, meta, dir, fromN,
         { ...fromCur.parsed, scenes: fromScenes },
         fromCur,
-        { conflictExtra: { side: 'from' }, beforeCommit: verifyDestinationStillHasMove }
+        { conflictExtra: { side: 'from' }, lastLookExtra: verifyDestinationStillHasMoveSync }
       );
     } catch (err) {
-      // Only roll back the destination if the original source file is still intact on disk.
-      // If the source write committed (e.g. failure happened in syncDir after rename) or is uncertain,
-      // retain the destination copy so the moved scene is never lost.
+      // Roll back the destination only if the source was definitely not modified by our write:
+      // either our synchronous lastLook aborted before rename (409 conflict), or the original
+      // source bytes are still intact on disk. If the source rename committed and a later step
+      // (such as syncDir) failed, retain the destination copy so the moved scene is never lost.
       try {
-        const fromNowBuf = fromCur.file
-          ? await fs.readFile(safeResolve(dir, fromCur.file)).catch(() => null)
-          : null;
-        if (fromNowBuf && hashBytes(fromNowBuf) === fromCur.rev) {
+        const abortedBeforeRename = err?.statusCode === 409 && err?.payload?.conflict === true;
+        const fromNowBuf = fromCur.file ? bytesNow(safeResolve(dir, fromCur.file)) : null;
+        const sourceIntact = Boolean(fromNowBuf && hashBytes(fromNowBuf) === fromCur.rev);
+        if (abortedBeforeRename || sourceIntact) {
           await rollbackPlanWrite(dir, toCur, writtenTo.file, writtenTo.plan.rev);
         }
       } catch {

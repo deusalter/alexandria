@@ -671,6 +671,7 @@ export async function moveToTrash(archiveDir, targetPath, opts = {}) {
       ? opts.retryBaseMs
       : DEFAULT_RETRY_BASE_MS;
   const beforeRename = typeof opts?.beforeRename === 'function' ? opts.beforeRename : null;
+  const lastLook = typeof opts?.lastLook === 'function' ? opts.lastLook : null;
 
   try {
     await ops.mkdir(trashDir, { recursive: true });
@@ -678,10 +679,13 @@ export async function moveToTrash(archiveDir, targetPath, opts = {}) {
     let lastErr = null;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       try {
-        if (beforeRename) {
-          await beforeRename({ attempt, srcPath: resolvedTarget, dstPath: trashPath });
+        if (lastLook && ops.rename === DEFAULT_FS_OPS.rename) {
+          lastLook();
+          renameSync(resolvedTarget, trashPath);
+        } else {
+          await (lastLook || beforeRename)?.({ attempt, srcPath: resolvedTarget, dstPath: trashPath });
+          await ops.rename(resolvedTarget, trashPath);
         }
-        await ops.rename(resolvedTarget, trashPath);
         lastErr = null;
         break;
       } catch (err) {
