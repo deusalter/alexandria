@@ -68,6 +68,7 @@ export async function note(P, at) {
   if (P.path) wasIn(P.path);
   // Ask is about it, under the name it has by then.
   if (!P.beside) state.about = { get ref() { return P.path && P.page.isConnected ? 'note:' + P.path : null; }, get title() { return P.path ? stem(P.path) : ''; } };
+  const madeHere = !P.path;
   let { mtime, rev, saved } = mine || { mtime: n.mtimeMs, rev: n.rev || null, saved: n.content },
     back = null,
     busy = null,
@@ -302,6 +303,7 @@ export async function note(P, at) {
         saved = now.content;
         mtime = now.mtimeMs;
         rev = now.rev || null;
+        if (untitled && !title.value.trim()) fit();
       }
     }
     if (P.beside && path && P.page.isConnected) P.beside.named(P.path); // what it stands beside keeps the new name
@@ -370,6 +372,12 @@ export async function note(P, at) {
         late = true;
         clearTimeout(timer);
         timer = setTimeout(save, 4000);
+        return;
+      }
+      if (e.status === 409 && madeHere && untitled && !fileName(title.value) && !text.trim()) {
+        // An unnamed draft cleared in this window must never overwrite or branch over words written elsewhere.
+        saved = text;
+        late = false;
         return;
       }
       if (e.status === 409 && (await meet().catch(() => false))) return;
@@ -445,6 +453,7 @@ export async function note(P, at) {
     mtime = now.mtimeMs;
     rev = now.rev || null;
     saved = body.text();
+    if (untitled && !title.value.trim()) fit();
     learn(now);
     aside.say(now);
   }
@@ -726,6 +735,23 @@ export async function note(P, at) {
       setTimeout(() => t.classList.remove('arrived'), 1400);
     }
   }
+  /** Discards an unnamed draft created in this session if left completely empty on exit. */
+  async function discardEmpty() {
+    if (!madeHere || !untitled || !P.path || !NAMELESS.test(stem(P.path)) || fileName(title.value) || body.text().trim() || body.text() !== saved) return;
+    const qs = new URLSearchParams({ path: P.path });
+    if (rev) qs.set('expectedRev', rev);
+    else if (mtime != null) qs.set('expectedMtimeMs', String(mtime));
+    try {
+      await api('DELETE', '/api/notes/file?' + qs.toString());
+      const folder = P.folder;
+      P.path = null;
+      saved = '';
+      mtime = null;
+      rev = null;
+      forget(folder);
+      nowOpen()?.redrawColumn?.(true);
+    } catch { /* changed elsewhere or already gone: leave it untouched */ }
+  }
   if (!recall(scroll) && at) arrive(at);
   P.stop.push(() => {
     clearTimeout(timer);
@@ -733,7 +759,8 @@ export async function note(P, at) {
     body.destroy();
     const last = async () => {
       await save();
-      if (untitled) await inTurn(rename); // it takes its name from its first line
+      if (madeHere && untitled && P.path && NAMELESS.test(stem(P.path)) && !fileName(title.value) && !body.text().trim()) await inTurn(discardEmpty);
+      else if (untitled) await inTurn(rename); // it takes its name from its first line
       left = true;
       if (safe()) finish(); // or it goes on trying, and the window waits for it
     };

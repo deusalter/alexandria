@@ -623,6 +623,49 @@ try {
     await row('.nc-list a', 'Daybook').click();
     await page.waitForSelector('.db');
     must(JSON.stringify(fs.readdirSync(path.join(root, 'Garden')).sort()) === JSON.stringify(beforeFiles), 'empty new note left a file behind');
+    // Clearing an autosaved new note and leaving discards the empty draft
+    await at('/f/Garden');
+    await page.click('.nc-top >> text=New');
+    await page.waitForSelector('.ns-title:focus');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('x');
+    await open('Garden/Untitled.md');
+    await page.keyboard.press('Backspace');
+    await row('.nc-list a', 'Daybook').click();
+    await page.waitForSelector('.db');
+    await waitForCondition(() => !has('Garden/Untitled.md'), 'cleared autosaved new note left Untitled.md behind');
+    // A newer revision written elsewhere is never discarded when this window clears and leaves
+    await at('/f/Garden');
+    await page.click('.nc-top >> text=New');
+    await page.waitForSelector('.ns-title:focus');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('Rain');
+    await open('Garden/Untitled.md');
+    await page.keyboard.press('Escape');
+    const cur = (await (await fetch(`${srv.baseUrl}/api/notes/file?path=Garden%2FUntitled.md`, { headers: srv.headers })).json()).note;
+    await fetch(`${srv.baseUrl}/api/notes/file`, {
+      method: 'PUT',
+      headers: { ...srv.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: 'Garden/Untitled.md', content: 'Snow', expectedRev: cur.rev }),
+    });
+    await page.waitForFunction(() => document.querySelector('.ns-title')?.placeholder === 'Snow');
+    // Now overwrite on disk again while this window clears locally before leaving -> newer revision must survive
+    await page.click('.sheet .md-block');
+    await page.waitForSelector('.md-edit:focus');
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Backspace');
+    const cur2 = (await (await fetch(`${srv.baseUrl}/api/notes/file?path=Garden%2FUntitled.md`, { headers: srv.headers })).json()).note;
+    await fetch(`${srv.baseUrl}/api/notes/file`, {
+      method: 'PUT',
+      headers: { ...srv.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: 'Garden/Untitled.md', content: 'Keep from other window', expectedRev: cur2.rev }),
+    });
+    await row('.nc-list a', 'Daybook').click();
+    await page.waitForSelector('.db');
+    await page.waitForTimeout(300);
+    must(has('Garden/Untitled.md') && read('Garden/Untitled.md') === 'Keep from other window', 'newer revision was discarded or overwritten');
+    fs.unlinkSync(path.join(root, 'Garden', 'Untitled.md'));
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
     // Typing only in the text suggests its first words as the title, which you can leave as-is or overwrite
     await at('/f/Garden');
     await page.click('.nc-top >> text=New');
