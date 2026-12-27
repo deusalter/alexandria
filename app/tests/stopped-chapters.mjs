@@ -8,7 +8,7 @@ import path from 'node:path';
 
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { resetAtomicFsHooks, setAtomicFsHooks } from '../server/fs-atomic.mjs';
-import { createNamedVersion, getDraft, restoreVersion, saveDraft } from '../server/manuscripts/index.mjs';
+import { createNamedVersion, getDraft, noted, restoreVersion, saveDraft } from '../server/manuscripts/index.mjs';
 import { createManuscript } from '../server/writes.mjs';
 import { everyStep } from './helpers/every-step.mjs';
 
@@ -104,6 +104,7 @@ try {
     const from = path.join(tmp, 'later');
     await fs.cp(seed, from, { recursive: true });
     await saveDraft(from, id, { base, order: [{ n: 1, title: 'Harbour' }, { n: 2, title: 'Toll' }], texts: { '01': 'The harbour.\n' } });
+    await noted(); // the day it was written on is kept after the save, and the folder is copied next
     await everyStep({ seed: from, call: draftCall('restoreVersion', id, version.id, {}), look: async (dir) => {
       assert.equal((await files(dir, id)).length, 2, String(await files(dir, id)));
       const [one] = shown(await getDraft(dir, id));

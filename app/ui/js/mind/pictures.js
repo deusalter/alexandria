@@ -299,21 +299,28 @@ export function picturesPlace(main, graph) {
     }
     return best;
   };
-  function ensureImg(s, { eager = false } = {}) {
+  function ensureImg(s) {
     if (!s || !s.wantSrc || s.loadedSrc === s.wantSrc) return;
     s.loadedSrc = s.wantSrc;
-    if (!s.img.getAttribute('src') && s.c?.graph) {
-      const sk = sketchUrl(s.c.graph, { plain: true });
-      if (sk) {
-        s.sketch = true;
-        s.img.dataset.sketch = '1';
-        s.img.src = sk;
-      }
-    }
-    // On the centered sheet decode synchronously so a screenshot or first paint never flashes a blank box; offscreen neighbours decode async.
-    s.img.decoding = eager ? 'sync' : 'async';
+    // Always decode JPEGs off the main thread; only fall back to a light sketch if the JPEG hasn't arrived within 45 ms
+    // so rapid leafing never double-decodes an SVG before a 2 ms local JPEG lands.
+    s.img.decoding = 'async';
     loadImg(s.img, s.wantSrc);
-    if (!eager && s.img.src && !s.sketch) s.img.decode?.().catch(() => {});
+    if (s.c?.graph && (!s.img.complete || s.img.naturalWidth === 0)) {
+      const want = s.wantSrc;
+      setTimeout(() => {
+        if (gone || s.loadedSrc !== want || !isNear(s.c.id)) return;
+        if (s.img.getAttribute('src') && s.img.complete && s.img.naturalWidth > 0) return;
+        if (s.img.getAttribute('src')) return;
+        const sk = sketchUrl(s.c.graph, { plain: true });
+        if (sk) {
+          s.sketch = true;
+          s.img.dataset.sketch = '1';
+          s.img.src = sk;
+        }
+      }, 90);
+    }
+    if (s.img.src && !s.sketch) s.img.decode?.().catch(() => {});
   }
   function peekSight(s) {
     const g = s.c.graph,
@@ -353,7 +360,6 @@ export function picturesPlace(main, graph) {
       if (i >= curLo && i <= curHi) onScreen.add(id);
       if (i >= curLo - 1 && i <= curHi + 1) nearImages.add(id);
     }
-    const centerIdx = viewLeft !== null ? Math.round((curLo + curHi) / 2) : indexAtScroll();
     for (let i = 0; i < kids.length; i++) {
       const el = kids[i],
         id = el.dataset.id,
@@ -363,9 +369,9 @@ export function picturesPlace(main, graph) {
       const far = !nearBand;
       if (el.hasAttribute('data-far') !== far) el.toggleAttribute('data-far', far);
       if (s && s.wantSrc) {
-        if (nearBand) ensureImg(s, { eager: i === centerIdx });
+        if (nearBand) ensureImg(s);
         else if (idle && (i === curLo - 2 || i === curHi + 2)) ensureImg(s);
-        else if (idle && s.loadedSrc && (i < curLo - UNLOAD_MARGIN || i > curHi + UNLOAD_MARGIN)) {
+        else if (s.loadedSrc && (i < curLo - UNLOAD_MARGIN || i > curHi + UNLOAD_MARGIN)) {
           s.img.alexandriaAsked = null; // invalidate any in-flight security.mjs blob load before unloading
           s.img.removeAttribute('src');
           s.loadedSrc = null;
@@ -376,7 +382,7 @@ export function picturesPlace(main, graph) {
           s.developed = true;
           s.sketch = false;
           delete s.img.dataset.sketch;
-          s.img.decoding = i === centerIdx ? 'sync' : 'async';
+          s.img.decoding = 'async';
           s.img.src = cached.src;
         } else {
           if (!s.img.src) {
@@ -384,7 +390,7 @@ export function picturesPlace(main, graph) {
             if (sk) {
               s.sketch = true;
               s.img.dataset.sketch = '1';
-              s.img.decoding = i === centerIdx ? 'sync' : 'async';
+              s.img.decoding = 'async';
               s.img.src = sk;
             }
           }
