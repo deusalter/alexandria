@@ -16,12 +16,17 @@ const forWork = (r, novel) => r.work ? r.work === novel.id && inFolders(r.path, 
 const suggestion = path => /(^|\/)(agents|claude|constitution|rules|style)( guide)?\.md$/i.test(path);
 
 // Only the person's settings surface gets the list of candidates, including ones still closed.
-export async function ruleList(dir, { work, folder, path }) {
+export async function ruleList(dir, { work, folder, path, summary }) {
   const all = await choices(dir);
   if (path) return { rules: all.filter(r => r.path === path) };
   const novel = work && await novelOf(dir, work);
   if (!novel) validateRelPath(folder, { allowEmpty: true });
   const rules = all.filter(r => novel ? forWork(r, novel) : r.folder === folder);
+  if (summary) return { rules };
+  for (const r of rules) {
+    const n = await getNote(dir, r.path).catch(() => null);
+    if (n && n.rev !== r.rev) Object.assign(r, { changed: true, rev: n.rev });
+  }
   const notes = (await everyNote(dir)).filter(n => novel ? inFolders(n.path, novel.folders) : within(n.path, folder));
   const candidates = notes.map(({ path, allowAgents }) => ({ path, open: allowAgents, suggested: suggestion(path) }));
   return { rules, candidates };

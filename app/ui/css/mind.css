@@ -526,6 +526,17 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 html[data-light=night] .ns-page { filter: brightness(.82); }
 .ns-head > .mbt { color: var(--ink-soft); }
 .ns-file img { max-width: 100%; max-height: 100%; object-fit: contain; }
+/* Rules chosen in a folder or a work */
+.project-rules { margin-block: var(--s-1); font: var(--t-2)/1.4 var(--f-label); color: inherit; }
+.project-rules button, .ns-rule { font: inherit; color: inherit; cursor: pointer; background: none; border: 0; padding: var(--s-1) 0; }
+.project-rules > button { display: flex; align-items: center; gap: var(--s-2); width: 100%; text-align: start; }
+.project-rules > button::after { content: ""; flex: 1; border-bottom: 1px solid var(--rule); }
+.project-rules button:hover, .project-rules [aria-expanded=true], .ns-head .ns-rule { color: var(--accent-ink); }
+.project-rules .pr-row { display: flex; gap: var(--s-2); align-items: baseline; justify-content: space-between; }
+.pr-row a { color: inherit; font: var(--t-2)/1.35 var(--f-you); overflow-wrap: anywhere; }
+.pr-row button { flex: none; max-width: 55%; text-align: end; }
+.project-rules input { font: inherit; color: inherit; width: 100%; background: none; padding: var(--s-2) 0; border: 0; border-bottom: 1px solid var(--rule); }
+.ns-head .ns-rule { font: var(--t-2)/1 var(--f-label); margin-top: var(--s-2); min-height: calc(32 * var(--u)); }
 /* a note */
 .ns-body .is-name { display: none; } /* a first heading that only repeats the name above it */
 .ns { padding: var(--s-6) var(--s-6) var(--s-7); }
