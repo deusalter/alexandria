@@ -30,21 +30,28 @@ export const page = ({ eye, clouds, sea, ink, bring, lies, plot = () => null }) 
     return best;
   }
   // The name of a folder over its column, in at most two lines: disambiguated names put the parent smaller on the first line.
+  // What does not fit in them ends in an ellipsis: no name runs into the next one, or out of the page.
   const wideAt = (text, px) => { measure.font = `${Math.round(px / 1.5)}px ${HAND}`; return Math.ceil(measure.measureText(text).width) * 1.5 + 6; };
+  function cut(text, px, room, more = false) {
+    if (!more && wideAt(text, px) <= room) return text;
+    const signs = [...new Intl.Segmenter().segment(text)].map((g) => g.segment);
+    while (signs.length > 1 && wideAt(`${signs.join('').trimEnd()}…`, px) > room) signs.pop();
+    return `${signs.join('').trimEnd()}…`;
+  }
   function inLines(name, px, room, unnamed = false) {
     if (unnamed || !name) return [];
     const atSep = name.indexOf(' · ');
     if (atSep > 0) {
       const pre = `${name.slice(0, atSep).trim()} ·`, main = name.slice(atSep + 3).trim();
-      return [{ text: pre, small: true }, { text: main, small: false }];
+      return [{ text: cut(pre, px * 0.78, room), small: true }, { text: cut(main, px, room), small: false }];
     }
-    const bits = name.split(/(?<=[\s/_–-])/).flatMap((w) => wideAt(w.trim(), px) > room ? [...new Intl.Segmenter().segment(w)].map((g) => g.segment) : [w]), lines = [''];
+    const bits = name.split(/(?<=[\s/_–-])/).flatMap((w) => wideAt(w.trim(), px) > room ? [...new Intl.Segmenter().segment(w)].map((g) => g.segment) : [w]), lines = ['']; let more = false;
     for (const b of bits) {
       if (!lines.at(-1) || wideAt((lines.at(-1) + b).trim(), px) <= room) lines[lines.length - 1] += b;
       else if (lines.length < 2) lines.push(b);
-      else lines[1] += b;
+      else { more = true; break; }
     }
-    return lines.slice(0, 2).map((l) => ({ text: l.trim(), small: false }));
+    return lines.map((l, i) => ({ text: cut(l.trim(), px, room, more && i === lines.length - 1), small: false }));
   }
   function lay(all, z) {
     laid = z; measure.font = `100px ${HAND}`; for (let k = 0; k < count; k++) long[k] = measure.measureText(notes.title(k)).width / 100 * 1.5;

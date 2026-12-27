@@ -4,7 +4,7 @@ export default async ({ page, shot, place }) => {
   const show = async () => {
     await page.keyboard.press('Alt+y');
     if (place.includes('?small')) await shot('line');
-    await page.locator('.type-line [data-k=face]').first().click();
+    if (place.startsWith('studio')) await page.locator('.type-line [data-k=face]').first().click();
     await page.locator('.faces-rule svg').waitFor();
     if (place.includes('?small')) await shot('open');
   };
@@ -27,7 +27,7 @@ export default async ({ page, shot, place }) => {
   }
   await show();
   await option('Literata').click();
-  await page.locator('.type-line [data-k=face]').first().click();
+  if (place.startsWith('studio')) await page.locator('.type-line [data-k=face]').first().click();
   await shot('choose');
   await option(place.startsWith('studio') ? 'Courier Prime' : 'OpenDyslexic').click();
   await page.keyboard.press('Escape');
