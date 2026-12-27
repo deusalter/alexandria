@@ -118,7 +118,7 @@ export function firstDays({ days, selected, selectedBook, choose, run, orbit, le
         },
       }, date, h('span', null, time(day.seconds))));
     });
-    art.append(strip);
+    info.append(strip);
   }
   return h('div', { class: 'yr-evening' }, art, info);
 }
