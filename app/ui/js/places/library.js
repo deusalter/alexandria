@@ -1,7 +1,7 @@
 /* Library: every book and manuscript you have. The theme draws the shelf; the line above it says which books and
    in what order, the strip below it holds the book you chose. */
 import { addFrom, addingLine, howMany, takeDrops, urlLine, waitsFor } from '../adding.js';
-import { besideBooks } from '../library-passage.js';
+import { besideBooks, shelfAccess } from '../library-passage.js';
 import { bind, findBook, journal, takeDown } from '../library-leaf.js';
 import { A, defaultWork } from '../archive.js';
 import { on } from '../bus.js';
@@ -280,8 +280,10 @@ export function mount(main, r, app) {
 
   // ----- the shelf -----
   const as = [show[0], sort, shelves?.title, pulled && libraryPull.label].join('|'); if (as !== laid) { leaveShelf(); laid = as; unseen = null; }
+  let rules;
+  const access = () => rules ||= shelfAccess();
   const ctx = {
-    all, groups, works: all.filter(w => !isManuscript(w)), sort, selected, unseen, matches: pulled, bind, roomOrder,
+    all, groups, works: all.filter(w => !isManuscript(w)), sort, selected, unseen, matches: pulled, access, bind: (it, w, b) => bind(it, w, b, access), roomOrder,
     select(id) { if (!A.get(id)) return; if (id !== named) unname(); const other = id !== ctx.selected; ctx.selected = id; store.set('libSel', id); draw(); const w = A.get(id); if (other) told(w.title || w.id, linesOf(w).by); },
     open(id) { const to = openTarget(id); if (to) opens(page.querySelector('.lib-down[open] .lib-cover') || document.getElementById('book-' + id), () => app.go(to)); },
   };
@@ -310,6 +312,9 @@ export function mount(main, r, app) {
   };
   const { draw, told, leave } = shelve(page, shelf, app, ctx, hold, 'Your books', w => { const { by, of } = linesOf(w); return isManuscript(w) ? joined([by, of]) : of; });
   if (closed === ctx.selected) strip.querySelector('.primary')?.focus({ preventScroll: true }); // back from its details, you are at the book
+  const offRules = on('elsewhere', ({ changes }) => {
+    if (changes?.some(c => c.kind === 'rules')) redraw();
+  });
   const unhear = on('archive:named', hold); // the chapter you left off at has its name now
   const size = new ResizeObserver(() => {
     if (page.isConnected && strip.classList.contains('lib-journal') !== (page.clientHeight - shelf.offsetTop >= 445 * U())) hold();
@@ -320,7 +325,7 @@ export function mount(main, r, app) {
   // ----- keys -----
   app.onKey(['e', 'E'], () => { if (!isManuscript(A.get(ctx.selected))) app.go(`#library/${ctx.selected}/details`); });
   return {
-    destroy: () => { if (sample) sample.leave(); size.disconnect(); unseen = !shelf.dataset.mode ? ctx.unseen : movedOn(shelf, ctx.selected) ? ctx.selected : null; setTimeout(() => { unseen = null; }); adding.leave(); leave(); unhear(); },
+    destroy: () => { if (sample) sample.leave(); size.disconnect(); unseen = !shelf.dataset.mode ? ctx.unseen : movedOn(shelf, ctx.selected) ? ctx.selected : null; setTimeout(() => { unseen = null; }); adding.leave(); leave(); unhear(); offRules(); },
     focus: () => strip.querySelector('.primary'),
   };
 }

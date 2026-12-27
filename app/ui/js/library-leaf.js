@@ -227,13 +227,16 @@ const leaf = 'M16 0C7 12 25 12 16 0M16 12Q4 12 5 4Q12 4 16 12Q20 4 27 4Q28 12 16
 const dies = [leaf, 'M16 0L25 8L16 16L7 8ZM2 8H30M16 0V16', 'M2 7Q9 -5 16 7T30 7Q23 19 16 7T2 7M16 7V16', 'M4 14Q16 -11 28 14Q16 1 4 14M16 3V17'];
 const raised = [9, 38, 161, 197].map(rules).join('');
 /** Draw on the working book itself, only when its row comes into sight. */
-export function bind(it, w, b) {
+export function bind(it, w, b, access) {
   if (w.offered) return;
   if (w.id.startsWith('ms-')) {
-    if (b.face && !w.private && !w.closed && !it.querySelector('img')) {
-      const words = firstLine(w);
-      it.querySelector('.lg-beast')?.remove();
-      if (words) it.append(h('span', { class: 'lib-ink', dir: 'auto', 'aria-hidden': 'true' }, words));
+    if (b.face && access && !it.querySelector('img')) {
+      access().then(may => {
+        const words = firstLine(w, may);
+        if (!words) return;
+        it.querySelector('.lg-beast')?.remove();
+        it.append(h('span', { class: 'lib-ink', dir: 'auto', 'aria-hidden': 'true' }, words));
+      });
     }
     return;
   }

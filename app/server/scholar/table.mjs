@@ -140,7 +140,7 @@ async function readWorkMeta(archiveDir, workId) {
   if (!workId) return null;
   try {
     assertSafeId(workId, 'workId');
-    const meta = await readJsonIfExists(safeResolve(archiveDir, 'books', workId, 'meta.json'), null);
+    const meta = displayBook(await readJsonIfExists(safeResolve(archiveDir, 'books', workId, 'meta.json'), null));
     return meta && isNameless(meta.author) ? { ...meta, author: '' } : meta;
   } catch {
     return null;

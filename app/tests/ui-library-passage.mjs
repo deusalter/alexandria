@@ -1,4 +1,5 @@
 import { openReader, ok, equal } from './helpers/reader.mjs';
+import { setExclusion } from '../server/memory/privacy.mjs';
 import { prepare } from './looks/team-against.mjs';
 
 const t = await openReader(), { check } = t.runner;
@@ -43,23 +44,24 @@ await check('the sentence where you stopped links to its paragraph and offset', 
 await check('last mark, last words, withheld draft lines, and no invented opening', async () => {
   const p = await t.page('#library', { ready: '.shelf' });
   const found = await p.evaluate(async () => {
-    const { passage, firstLine } = await import('/ui/js/library-passage.js'), A = window.ALEXANDRIA;
-    const book = { id: 'last', status: 'read', toc: [{ textId: 'last-1' }] };
-    const draft = { id: 'ms-one', chapters: [{ id: 'ms-one/01', rawText: '# Title\n<!-- skip -->\nAt dawn.\nAt dusk.\n%% secret %%' }] };
+    const { passage, firstLine, shelfAccess } = await import('/ui/js/library-passage.js'), A = window.ALEXANDRIA;
+    const may = await shelfAccess();
+    const book = { id: 'last', status: 'read', toc: [{ textId: 'last-1' }, { textId: 'credits', matter: 'back' }] };
+    const draft = { id: 'ms-one', chapters: [{ id: 'ms-one/01', rawText: '# Title\n<!-- skip\nthis -->\n%% and\nthis %%\n[^1]: note\n   body\nAt dawn.\nAt dusk.\n%% secret %%' }] };
     A.loadText = async () => ({ workId: 'last', blocks: [{ id: 'one', kind: 'h', text: 'Chapter I.' }, { id: 'two', kind: 'p', text: 'A door opened. A door closed.' }] });
-    const last = await passage(book);
+    const last = await passage(book, may);
     const { store } = await import('/ui/js/store.js');
     store.set('place.almost', { book: .98, block: 'one', textId: 'almost-1', at: 0 });
     const loader = A.loadText;
     A.loadText = async () => ({ ...await loader(), workId: 'almost' });
-    const almost = await passage({ id: 'almost', status: 'read', progress: 1 });
+    const almost = await passage({ id: 'almost', status: 'read', progress: 1 }, may);
     A.loadText = loader;
     A.annotations.push({ id: 'a1', textId: 'last-1', workId: book.id, quote: 'Old. A door opened.' });
-    const mark = await passage(book);
+    const mark = await passage(book, may);
     A.loadText = async () => ({ workId: 'last', blocks: [{ kind: 'h', text: 'One.' }, { kind: 'epigraph', text: 'Motto.' }, { text: 'IV' }] });
-    return [last.text, almost.text, mark.text, firstLine(draft), (await passage(draft)).text, !!await passage({ ...book, status: 'unread' })];
+    return [last.text, almost.text, mark.text, firstLine(draft, may), (await passage(draft, may)).text, (await passage(draft, may)).href, last.href.split('?')[0], !!await passage({ ...book, status: 'unread' }, may)];
   });
-  equal(found, ['A door closed.', 'A door opened. A door closed.', 'A door opened.', 'At dawn.', 'At dawn.\nAt dusk.', false], 'shelf words');
+  equal(found, ['A door closed.', 'A door opened. A door closed.', 'A door opened.', 'At dawn.', 'At dawn.\nAt dusk.', '#studio/ms-one/01?line=8', '#reader/last-1', false], 'shelf words');
 });
 await check('the large line ends at a sentence or a phrase, also without spaces', async () => {
   const p = await t.page('#library/w-moby-dick', { ready: '.lib-passage' });
@@ -82,5 +84,20 @@ await check('without a sentence the shelf takes the whole width', async () => {
   });
   await p.waitForSelector('.shelf.cells:not(.lib-paired) #book-w-moby-dick');
   ok(!await p.locator('.lib-passage').isVisible(), 'there are no words to show');
+});
+await check('closed drafts, books, chapters, paragraphs and marks give no shelf words', async () => {
+  for (const ref of ['ms-the-salt-assize', 'w-moby-dick', 'ms-other/01', 't-hidden', 't-end:1', 'a-held']) await setExclusion(t.dir, ref);
+  const p = await t.page('#library/w-moby-dick', { ready: '.shelf:not(.lib-paired) #book-w-moby-dick' });
+  const got = await p.evaluate(async () => {
+    const { shelfAccess, passage, firstLine } = await import('/ui/js/library-passage.js'), A = window.ALEXANDRIA;
+    const may = await shelfAccess(), book = { id: 'test', status: 'read', toc: [{ textId: 't-end' }] };
+    const other = { id: 'ms-other', chapters: [{ id: 'ms-other/01', rawText: 'A closed page.' }] };
+    A.loadText = async id => ({ workId: 'test', blocks: [{ id: id + ':1', text: 'A closed block.' }] });
+    A.annotations.push({ id: 'a-held', workId: 'test', quote: 'A closed mark.', textId: 't-end' });
+    return [firstLine(other, may), !!await passage(other, may), !!await passage(book, may),
+      !!await passage({ ...book, toc: [{ textId: 't-hidden' }] }, may)];
+  });
+  equal(got, ['', false, false, false], 'closed words');
+  equal(await p.locator('.lib-ink, .lib-passage[href]').count(), 0, 'closed draft cover or book');
 });
 await t.finish();
