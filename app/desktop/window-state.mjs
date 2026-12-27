@@ -214,3 +214,24 @@ export function trackWindowState(win, userDataDir, initialBounds) {
 
   return { flush, snapshot };
 }
+
+// The look the window wore last, so that the next one is made in it. Without it the window's first moment has the ground
+// and the three buttons of Windows' own light or dark, whatever the theme.
+export const lookPath = (userDataDir) => path.join(userDataDir, 'window-look.json');
+const HEX = /^#[0-9a-f]{6}$/i;
+
+/** { night, ground, ink, height }, or null. */
+export async function loadLook(userDataDir) {
+  try {
+    const d = await readJsonIfExists(lookPath(userDataDir), null);
+    if (!d || !HEX.test(d.ground)) return null;
+    return { night: d.night === true, ground: d.ground, ink: HEX.test(d.ink) ? d.ink : '', height: Number(d.height) || 0 };
+  } catch {
+    return null;
+  }
+}
+
+export async function saveLook(userDataDir, look) {
+  await ensureDir(userDataDir);
+  await atomicWriteJson(lookPath(userDataDir), look);
+}

@@ -16,4 +16,4 @@ Each time you sit down to write, a version is kept of the text as you found it, 
 
 What you write and cut in one sitting, up to some two hundred words at a time, is in none of them, and only *Undo* brings it back. If you are about to take a chapter apart, press `Alt V`, write a name and press *Keep*.
 
-`Ctrl E` makes a *Book* of the whole, which is a PDF, or an *E-book*, or a *Word* file.
+`Ctrl E` makes a *Book* of the whole, which is a PDF, or an *E-book*, or a *Word* file. `Ctrl P` takes only the chapter you are in.
