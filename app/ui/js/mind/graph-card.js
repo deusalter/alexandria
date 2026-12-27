@@ -140,8 +140,10 @@ export function graphCard(stage, tell, opts = {}) {
     Promise.race([first, new Promise(r => setTimeout(r, 300))]).then(() => el.isConnected && !card.hidden && lost() && el.focus({ preventScroll: true }));
   };
   const lost = () => { const a = document.activeElement; return !a || a === document.body || a.id === 'main'; };
-  const open = id => {
-    const hash = addressOf(id);
+  const open = n => {
+    // An archived connection still opens its two passages here in the graph.
+    if (n.kind === 'discovery' && n.ties?.length) return h('button', { type: 'button', class: 'mbt main', onclick: () => visitLink(n.ties[0].id, { key: true }) }, 'Open');
+    const hash = addressOf(n.id);
     return hash && h('button', { type: 'button', class: 'mbt main', onclick: () => go(hash) }, 'Open');
   };
   const end = n =>
@@ -291,7 +293,7 @@ export function graphCard(stage, tell, opts = {}) {
     node(n) {
       from = n.id;
       cur = { type: 'node', id: n.id, node: n };
-      const head = h('header', { class: 'gc-head' }, h('span', { class: 'gc-kind' }, above(n)), h('h2', capitals(split(n)[1]), split(n)[1]), open(n.id));
+      const head = h('header', { class: 'gc-head' }, h('span', { class: 'gc-kind' }, above(n)), h('h2', capitals(split(n)[1]), split(n)[1]), open(n));
       card.style.setProperty('--cloth', cloth(n.id) || 'transparent');
       const tied = n.tied || (n.ties || []).length;
       show([head, tiesOf(n)], '.main', [split(n)[1], above(n), tied ? `${tied} ${tied === 1 ? 'tie' : 'ties'}` : 'no ties'].join(', '));
