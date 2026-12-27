@@ -19,6 +19,14 @@ try {
     await open(); equal(await title(), 'Never', 'none'); equal(await p.isVisible('text=Back up now'), false, 'nowhere to put one yet'); await p.click('text=Choose a folder'); await p.fill('.back-path', 'kept'); await p.keyboard.press('Enter'); ok((await p.textContent('.back-say')).includes('whole path'), 'half a path is not used'); equal((await settings()).folder, null, 'nothing kept');
     await p.fill('.back-path', to); await p.keyboard.press('Enter'); await p.waitForSelector('.back-list li'); ok(/^Today, \d\d:\d\d$/.test(await title()), await title()); equal(zips().length, 1, 'one'); const s = await settings(); equal([s.enabled, s.folder], [true, to], 'every day');
   });
+  await check('Archive shows the last backup with the whole list one step away', async () => {
+    await p.evaluate(() => window.AX.go('#settings/archive'));
+    await p.waitForSelector('.back a[href="#settings/backup"]');
+    equal(await p.locator('.back-row').count(), 0, 'no list before the archive choices');
+    await p.click('.back a[href="#settings/backup"]');
+    await p.waitForSelector('.back-row');
+    equal(await p.locator('.back-row').count(), 1, 'the same backup');
+  });
   await check('another now, beside the first; and every day turned off by keyboard', async () => {
     await p.click('text=Back up now'); await p.waitForFunction(() => document.querySelectorAll('.back-list li').length === 2); equal(zips().length, 2, 'two'); await p.focus('.back [role=radio][aria-checked=true]'); await p.keyboard.press('ArrowRight'); await p.waitForSelector('.back [data-on=false][aria-checked=true]'); await waitForCondition(async () => !(await settings()).enabled, 'daily backup was not turned off', 10000); equal((await settings()).enabled, false, 'off'); await open(); await p.waitForSelector('.back [data-on=false][aria-checked=true]');
   });

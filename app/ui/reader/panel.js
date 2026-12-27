@@ -1,4 +1,4 @@
-// The contents of the book, your bookmarks and notes in it, and finding words in it: one list with one line to type in.
+// The contents of the book, your marks, notes and bookmarks in it, and finding words in it: one list with one line to type in.
 // It stands over the left margin and covers none of the text. Moving through it moves the page behind.
 import { capitals, h, printed } from './set.js';
 import { runs } from '../js/script.js';
@@ -7,13 +7,14 @@ import { pattern } from './book.js';
 /** Where a paragraph stands in its chapter: its number. The chapter itself is before all of them, a note at its foot after them. */
 export const numberOf = (block) => (block && block.includes(':') ? Number(/:(\d+)$/.exec(block)?.[1] ?? Infinity) : -1);
 
-// o: { host, book, here(), width(), go(place), back(), stay(), bookmarks(), notes(), earlier: where your notes are as they were, or null, page: where they stand on a page of their own, or null, highlight(q), onClose() }
+// o: { host, book, store, here(), width(), go(place), back(), stay(), bookmarks(), notes(), earlier: where your notes are as they were, or null, page: where they stand on a page of their own, or null, highlight(q), onClose() }
 export function makePanel(o) {
-  let tab = 'contents', rows = [], on = -1, open = false, moved = false, wait = 0, drawn = null, coming = '';   // drawn: the words the list was made for; coming: what still waits for the book's, 'words' or a 'place'
+  const lastTab = 'reader.tab.' + o.book.work.id;
+  let tab = o.store.get(lastTab, 'contents'), rows = [], on = -1, open = false, moved = false, wait = 0, drawn = null, coming = '';   // drawn: the words the list was made for; coming: what still waits for the book's, 'words' or a 'place'
   const field = h('input', { type: 'text', class: 'pp-find', 'aria-label': 'Find in this book', placeholder: 'Find', autocomplete: 'off', spellcheck: 'false', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'pp-list' });
   const tabs = h('div', { class: 'pp-tabs', role: 'tablist' }), foot = o.earlier ? h('div', { class: 'pp-foot', hidden: true }, o.page ? h('a', { href: o.page }, 'As a page') : null, h('a', { href: o.earlier }, 'Earlier days')) : null, list = h('div', { class: 'pp-list', id: 'pp-list', role: 'listbox', tabindex: '-1' }), count = h('span', { class: 'pp-count', role: 'status' });
   const el = h('aside', { class: 'page-panel even', 'aria-label': 'Contents', hidden: true }, h('div', { class: 'pp-top' }, field, count), tabs, list, ...(foot ? [foot] : [])); o.host.append(el);
-  const NAMES = { contents: 'Contents', bookmarks: 'Bookmarks', notes: 'Notes' };
+  const NAMES = { contents: 'Contents', marks: 'Marks', notes: 'Notes', bookmarks: 'Bookmarks' };
 
   const row = (place, cls, ...kids) => { const r = h('div', { class: 'pp-row ' + cls, role: 'option', id: 'pp-' + rows.length, 'aria-selected': 'false' }, ...kids); r._place = place; r.addEventListener('click', () => choose(rows.indexOf(r)).then(arrived)); rows.push(r); return r; };
   const chapterRow = (c) => row({ textId: c.id }, 'chapter', c.label ? h('span', { class: 'pp-n' }, short(c.label)) : null, h('span', { class: 'pp-t' + (capitals(c.title || c.label || '') ? ' capitals' : ''), ...runs(c.title), style: c.depth ? `padding-left:${c.depth}em` : null }, printed(c.title || c.label || '', o.book.lang)));
@@ -21,13 +22,22 @@ export function makePanel(o) {
 
   function draw() {
     rows = []; on = -1; coming = ''; const q = drawn = field.value.trim(), here = o.here(); list.replaceChildren(); count.textContent = '';
-    const kinds = ['contents', ...(o.bookmarks().length ? ['bookmarks'] : []), ...(o.notes().length ? ['notes'] : [])]; if (!kinds.includes(tab)) tab = 'contents';
+    const all = o.notes(), groups = { marks: all.filter(x => !x.note?.trim() && x.quote?.trim()), notes: all.filter(x => x.note?.trim()), bookmarks: o.bookmarks() };
+    const kinds = ['contents', ...Object.keys(groups).filter(k => groups[k].length)]; if (!kinds.includes(tab)) tab = 'contents';
     list.setAttribute('aria-label', q ? 'Found' : tab === 'contents' ? 'Chapters' : NAMES[tab]);
-    tabs.hidden = !!q || kinds.length < 2; if (foot) foot.hidden = !!q || tab !== 'notes';
-    tabs.replaceChildren(...kinds.map((k) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === tab), tabindex: k === tab ? '0' : '-1', onclick: () => { tab = k; draw(); field.focus(); } }, NAMES[k])));
+    tabs.hidden = !!q || kinds.length < 2; if (foot) foot.hidden = !!q || (tab !== 'notes' && tab !== 'marks');
+    tabs.replaceChildren(...kinds.map((k) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === tab), tabindex: k === tab ? '0' : '-1', onclick: () => { tab = k; o.store.set(lastTab, k); draw(); field.focus(); } }, NAMES[k])));
     if (q) find(q);
-    else if (tab === 'contents') { list.append(...o.book.chapters.map(chapterRow)); const i = o.book.chapters.findIndex((c) => c.id === here?.textId); if (i >= 0) { rows[i].classList.add('here'); rows[i].setAttribute('aria-current', 'location'); select(i, false); } }
-    else { for (const g of grouped(tab === 'notes' ? o.notes() : o.bookmarks())) list.append(...g.map((x, i) => i ? row(x, 'words', ...noted(x)) : head(x))); if (here) nearest(here); }
+    else if (tab === 'contents') {
+      list.append(...o.book.chapters.map(chapterRow));
+      const i = o.book.chapters.findIndex((c) => c.id === here?.textId);
+      if (i >= 0) { rows[i].classList.add('here'); rows[i].setAttribute('aria-current', 'location'); select(i, false); }
+    }
+    else {
+      const cls = tab === 'marks' ? 'words pp-mark' : 'words';
+      for (const g of grouped(groups[tab])) list.append(...g.map((x, i) => i ? row(x, cls, ...noted(x)) : head(x)));
+      if (here) nearest(here);
+    }
     o.highlight(q);
   }
   const noted = (x, painted = [x.note]) => [x.note ? h('span', { class: 'pp-note', ...runs(x.note) }, painted) : null, x.quote || !x.note ? h('span', { class: 'pp-q', ...runs(x.quote) }, printed(x.quote || '', o.book.lang)) : null];
