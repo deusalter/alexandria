@@ -192,7 +192,7 @@ try {
     await tab.goto(`${srv.baseUrl}/ui/index.html?nohint${before.target}`);
     await tab.reload();
     await tab.waitForSelector('mark.hl', { timeout: 10000 });
-    const hlText = await tab.evaluate(() => [...document.querySelectorAll('mark.hl')].map((m) => m.textContent).join(''));
+    const hlText = await tab.evaluate(() => [...document.querySelectorAll('mark.hl')].map((m) => m.textContent).join('').replace(/\u00AD/g, ''));
     if (!hlText.includes('Some years ago') || !hlText.includes('watery part of the world')) {
       throw new Error('Completed mark did not appear in Reader: ' + hlText);
     }
