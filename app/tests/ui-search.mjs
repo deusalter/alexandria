@@ -83,7 +83,7 @@ await searchSuite(async ({ check, srv, page, pageErrors, post, book, rows, type,
   await check('nothing you type can break it', async () => { for (const q of ['"', '*', '(', '[a', '\\', '%', '   ', 'a"b"c', '“', '-', 'x'.repeat(400)]) await type(q); const none = await type('zzzz'); ok(none.length === 1 && none[0] === 'zzzz' && /Nothing found\s+New note\s+zzzz/.test(await page.locator('.fi-list').innerText()), 'nothing found is not said: ' + await page.locator('.fi-list').innerText()); ok(!pageErrors.length, pageErrors.join()); });
 
   await check('a chapter is found by its name, and not every chapter of a book that is called so', async () => {
-    ok(/^Light 77/.test((await type('light 77'))[0]), (await rows())[0]); const r = (await type('lamps')).slice(0, 2).join(' / '); ok(r === 'Lamps Ada Wick / The Lamps Go Out Lamps', r); await type('light'); ok(/Chapters 100\+/.test(await page.locator('.fi-chips').innerText()), await page.locator('.fi-chips').innerText());
+    ok(/^Light 77/.test((await type('light 77'))[0]), (await rows())[0]); const r = (await type('lamps')).slice(0, 2).join(' / '); ok(r === 'Lamps Ada Wick / The Lamps Go Out Lamps', r); await type('light'); ok(await page.locator('.fi-group[data-kind=chapters]').getAttribute('data-count') === '100+', 'chapter count');
   });
   await check('a name in Arabic or Hebrew stands before its date, and the date in its order', async () => {
     for (const [title, word] of [['صباح على الرصيف', 'mizzenmast'], ['בוקר על הרציף', 'foresail'], ['Pier صباح', 'jibsheet']]) {
@@ -109,7 +109,7 @@ await searchSuite(async ({ check, srv, page, pageErrors, post, book, rows, type,
         const html = document.documentElement, theme = html.dataset.theme, out = [], box = (e) => e.getBoundingClientRect();
         for (const t of [...document.querySelectorAll('link[href*="themes/"]')].map((l) => /themes\/([\w-]+)\/theme\.css/.exec(l.getAttribute('href'))?.[1]).filter(Boolean)) {
           html.dataset.theme = t; await document.fonts.ready; await new Promise((r) => requestAnimationFrame(r)); const see = document.querySelector('.fi-see'), edge = box([...document.querySelectorAll('.fi-field .word:not([hidden])')].at(-1)).right; see.querySelector('.fi-title').textContent = 'Correspondences';
-          for (const e of document.querySelectorAll('.fi-field, .fi-field .word:not([hidden]), .fi-chips [role=radio], .fi-body > *')) if (box(e).right > innerWidth) out.push(`${t} ${at}: ${e.className} ${e.textContent.slice(0, 12)} ends at ${Math.round(box(e).right)}`);
+          for (const e of document.querySelectorAll('.fi-field, .fi-field .word:not([hidden]), .fi-group, .fi-body > *')) if (box(e).right > innerWidth) out.push(`${t} ${at}: ${e.className} ${e.textContent.slice(0, 12)} ends at ${Math.round(box(e).right)}`);
           for (const e of see.querySelectorAll('.fi-go button')) if (box(e).right > edge + 1) out.push(`${t} ${at}: ${e.textContent} ends at ${Math.round(box(e).right)}, past ${Math.round(edge)}`);
           const lines = [...document.querySelectorAll('.fi-line')].slice(0, 8), hidden = lines.filter((l) => !l.querySelector('mark') || box(l.querySelector('mark')).right > box(l).right - 8); if (!lines.length || hidden.length) out.push(`${t} ${at}: ${hidden.length} of ${lines.length} lines do not show it: ${hidden[0]?.textContent}`);
           if (box(see).height < 150) out.push(`${t} ${at}: ${box(see).height} for the passage`);
@@ -140,8 +140,8 @@ await searchSuite(async ({ check, srv, page, pageErrors, post, book, rows, type,
     await page.waitForSelector('.page.reader'); ok(/cafe/.test(await page.evaluate(() => location.hash)), await page.evaluate(() => location.hash));
   });
   await check('narrowing to one kind shows all of that kind', async () => {
-    await type('lantern'); const chip = page.locator('.fi-chips [role=radio]', { hasText: 'Notes' }); await chip.click(); const r = await rows(); ok(r.length === 1 && /pier/.test(r[0]), r.join(' / '));
-    await page.locator('.fi-chips [role=radio]', { hasText: 'Everything' }).click();
+    await type('lantern'); const chip = page.locator('.fi-group', { hasText: 'Notes' }); await chip.click(); const r = await rows(); ok(r.length === 1 && /pier/.test(r[0]), r.join(' / '));
+    await page.locator('.fi-back button', { hasText: 'Everything' }).click();
   });
   await check('Enter opens the very paragraph', async () => {
     await type('anchorage'); await page.locator('#finder input').focus(); await page.keyboard.press('Enter'); await page.waitForSelector('.page.reader .blk'); ok(await page.locator('#finder').isHidden(), 'it stays open');

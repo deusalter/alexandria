@@ -24,9 +24,11 @@ try {
     await search();
     assert.equal(await page.locator('.fi-hit').count(), 0);
     assert.equal(await page.locator('.fi-none').count(), 0);
+    const box = () => page.locator(field).boundingBox(), start = await box();
     await page.keyboard.press('F2');
     assert.ok((await page.locator('.fi-name').allTextContents()).includes('Sources'));
     await page.keyboard.type('quay'); await settled();
+    assert.deepEqual(await box(), start);
     await page.waitForSelector('.fi-sample mark');
     assert.match(await page.locator('.fi-sample').innerText(), /lantern hung/i);
     await page.locator('.fi-browse').click();
@@ -42,12 +44,12 @@ try {
     const small = await find('the export'); assert.ok(!small.some((x) => /Export, The Sea/.test(x)), 'a small word is no name of a piece: ' + small.join(' | ')); const alone = await find('tidal'); assert.ok(!alone.some((x) => /Export/.test(x)), alone.join(' | ')); const settings = await find('settings'); assert.ok(!settings.some((x) => /Backup|About/.test(x)), settings.join(' | '));
   });
   await runner.check('the kind you chose holds for the first letter you type after it, too', async () => {
-    await find('lanter'); await page.keyboard.press('Escape'); await search(); await settled(); await page.locator('#finder [role=radio]', { hasText: 'In books' }).click();
-    await page.click(field); await page.keyboard.press('End'); await page.keyboard.type('n'); await settled(); assert.match(await page.locator('#finder [aria-checked=true]').textContent(), /^In books/);
-    await find('trad'); await page.fill(field, 'expor'); await settled(); await page.keyboard.press('Escape'); await search(); await settled(); await page.locator('#hits .more', { hasText: 'notes' }).click(); await page.keyboard.press('End'); await page.keyboard.type('t'); await settled(); assert.match(await page.locator('#finder [aria-checked=true]').textContent(), /^Notes/, 'chosen by the row that says all of them');
+    await find('lanter'); await page.keyboard.press('Escape'); await search(); await settled(); await page.locator('#finder button.fi-group', { hasText: 'In books' }).click();
+    await page.click(field); await page.keyboard.press('End'); await page.keyboard.type('n'); await settled(); assert.match(await page.locator('#finder [aria-pressed=true]').textContent(), /^In books/);
+    await find('trad'); await page.fill(field, 'expor'); await settled(); await page.keyboard.press('Escape'); await search(); await settled(); await page.locator('#hits button.fi-group', { hasText: 'Notes' }).click(); await page.keyboard.press('End'); await page.keyboard.type('t'); await settled(); assert.match(await page.locator('#finder [aria-pressed=true]').textContent(), /^Notes/, 'chosen by the row that says all of them');
   });
   await runner.check('the pointer that comes to rest on another row leaves the keyboard where you can type', async () => {
-    await find('lantern'); await page.locator('#finder [role=radio]', { hasText: 'Everything' }).click(); await settled(); const rows = page.locator('#hits .fi-hit'), all = await rows.evaluateAll((r) => r.map((x) => x.textContent));
+    await find('lantern'); await page.locator('#finder .fi-back button', { hasText: 'Everything' }).click(); await settled(); const rows = page.locator('#hits .fi-hit'), all = await rows.evaluateAll((r) => r.map((x) => x.textContent));
     const book = await rows.evaluateAll((r) => r.findIndex((x) => x.querySelector('.fi-cloth') && x.querySelector('.fi-line'))), note = all.findIndex((x) => /Lantern oil/.test(x)); assert.ok(book >= 0 && note >= 0, all.join(' | '));
     await rows.nth(book).hover(); await page.waitForSelector('#finder .whole-book'); await page.focus('#finder .whole-book'); await rows.nth(note).hover(); await page.waitForFunction((n) => document.querySelector(`#hits [data-i="${n}"]`)?.getAttribute('aria-selected') === 'true', note);
     assert.equal(await page.evaluate(() => document.activeElement.tagName), 'INPUT'); await page.keyboard.press('End'); await page.keyboard.type(' o'); assert.equal(await page.inputValue(field), 'lantern o');

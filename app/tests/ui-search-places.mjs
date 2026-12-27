@@ -12,12 +12,12 @@ await searchSuite(async ({ check, srv, browser, page, pageErrors, post, book, ro
     const beside = block.text.indexOf('filed by hand');
     await post('/api/annotations', { textId, block: block.id, start: beside, end: beside + 'filed by hand'.length, quote: 'filed by hand', kind: 'note', note: 'Ask the locksmith.' });
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await page.reload({ waitUntil: 'load' }); await page.waitForSelector('.page.library');
-    const under = () => page.locator('#finder .fi-list > *').evaluateAll((all) => { let head = ''; return all.flatMap((el) => (el.className === 'fi-group' ? ((head = el.textContent), []) : [head + ' | ' + el.innerText.replace(/\s+/g, ' ').trim()])); });
+    const under = () => page.locator('#finder .fi-list > :is(.fi-group,.fi-hit)').evaluateAll((all) => { let head = ''; return all.flatMap((el) => (el.className === 'fi-group' ? ((head = el.textContent), []) : [head + ' | ' + el.innerText.replace(/\s+/g, ' ').trim()])); });
     await type('tumblers'); const found = await under(), mine = found.findIndex((r) => r.startsWith('Marked | tumblers of the lock The Cordwainers, Awls'));
     ok(mine >= 0, found.join(' / '));
     ok(!found.some((r) => r.startsWith('In books | ')), 'the passage comes again under In books: ' + found.join(' / '));
-    await page.locator('#finder .fi-chips').getByText(/^In books/).click(); ok((await rows()).some((r) => /tumblers of the lock were filed/.test(r)), 'it is gone from In books when you ask for those alone: ' + (await rows()).join(' / '));
-    await page.locator('#finder .fi-chips').getByText('Everything').click();
+    await page.locator('#finder .fi-list').getByText(/^In books/).click(); ok((await rows()).some((r) => /tumblers of the lock were filed/.test(r)), 'it is gone from In books when you ask for those alone: ' + (await rows()).join(' / '));
+    await page.locator('#finder .fi-list').getByText('Everything').click();
     await waitForCondition(async () => (await page.locator('.fi-see mark.hl').count()) === 1 && /tumblers of the lock were filed/.test(await seen()), 'it is not shown in its paragraph, painted');
     ok((await page.locator('.fi-see mark.hl').innerText()) === 'tumblers of the lock', 'other words are painted');
     ok(!(await under().then(async () => { await type('cordwainers'); return under(); })).some((r) => r.startsWith('Marked | ')), 'a book’s title brings its marks');
@@ -99,7 +99,7 @@ await searchSuite(async ({ check, srv, browser, page, pageErrors, post, book, ro
     await later.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await later.waitForSelector('.page.library'); await later.keyboard.press('Control+k');
     await later.waitForFunction(() => [...document.querySelectorAll('#finder .fi-name')].some((n) => n.textContent === 'Kedging'));
     const offered = await later.locator('#finder .fi-hit').evaluateAll((all) => all.map((r) => r.innerText.replace(/\s+/g, ' ').trim()));
-    ok(offered[0] === 'Kedging Last' && /^The Northern Soundings/.test(offered[1]) && offered.length === 3 && /Field Notes on Ice$/.test(offered[2]), 'not the note, the book and your chapter as you left them: ' + offered.join(' / '));
+    ok(offered[0].startsWith('Kedging Last') && /^The Northern Soundings/.test(offered[1]) && offered.length === 3 && /Field Notes on Ice/.test(offered[2]), 'not the note, the book and your chapter as you left them: ' + offered.join(' / '));
     await later.keyboard.press('F2');
     await later.locator('.fi-hit', { hasText: 'Low water' }).first().waitFor();
     await later.close();
@@ -121,7 +121,7 @@ await searchSuite(async ({ check, srv, browser, page, pageErrors, post, book, ro
     await after.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await after.waitForSelector('.page.library'); await after.keyboard.press('Control+k');
     await after.waitForFunction(() => [...document.querySelectorAll('#finder .fi-name')].some((n) => n.textContent === 'Post 10'));
     const still = await after.locator('#finder .fi-hit').evaluateAll((all) => all.map((r) => r.innerText.replace(/\s+/g, ' ').trim()));
-    ok(still.some((r) => /^The Northern Soundings/.test(r)) && still.some((r) => /Field Notes on Ice$/.test(r)) && still.length === 3 && still[0] === 'Post 10 Last', 'the book or the chapter was pushed out: ' + still.join(' / '));
+    ok(still.some((r) => /^The Northern Soundings/.test(r)) && still.some((r) => /Field Notes on Ice/.test(r)) && still.length === 3 && still[0].startsWith('Post 10 Last'), 'the book or the chapter was pushed out: ' + still.join(' / '));
     await after.close();
     // A book's own address is not a chapter's: its words are not asked for under that name.
     const missed = []; page.on('response', (r) => { if (r.url().includes('/api/texts/') && r.status() === 404) missed.push(r.url()); });
