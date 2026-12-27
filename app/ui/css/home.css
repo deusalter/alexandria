@@ -2,6 +2,10 @@
    Geometry and typography only; every ink, paper, face and rule comes from the active theme.
    Square corners throughout, nothing under 13 px, no all-caps labels, no coloured left-edge boxes. */
 
+html:has(.studio-home) {
+  --sh-leaf-ink: var(--ink);
+  --sh-leaf-soft: var(--ink-soft);
+}
 .page.studio-home {
   --ink: var(--ground-ink);
   --ink-soft: var(--ground-soft);
@@ -80,8 +84,8 @@ html[data-light=night] .page.studio-home {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: var(--s-3);
-  flex-wrap: nowrap;
+  gap: 6px var(--s-3);
+  flex-wrap: wrap;
   padding-bottom: calc(12 * var(--u, 1px));
   border-bottom: var(--rule-w, 1px) var(--rule-style, solid) var(--rule);
 }
@@ -89,14 +93,15 @@ html[data-light=night] .page.studio-home {
 .sh-head-left {
   display: flex;
   align-items: baseline;
-  gap: var(--s-3);
-  flex-wrap: nowrap;
+  gap: 4px var(--s-3);
+  flex-wrap: wrap;
   min-width: 0;
   flex: 1 1 auto;
 }
 
 /* Title of the book: no underline at rest; hairline appears only on hover or focus */
 .sh-work-title {
+  flex: 0 0 auto;
   font-family: var(--f-display);
   font-weight: var(--title-weight, 400);
   font-style: var(--title-style, normal);
@@ -125,7 +130,7 @@ html[data-light=night] .page.studio-home {
   gap: 4px;
 }
 .sh-proj-direct {
-  max-width: 18ch;
+  max-width: 15ch;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -161,6 +166,8 @@ html[data-light=night] .page.studio-home {
   left: 0;
   z-index: 25;
   min-width: 220px;
+  --ink: var(--sh-leaf-ink);
+  --ink-soft: var(--sh-leaf-soft);
   background: var(--leaf);
   color: var(--ink);
   border: 1px solid var(--ink);
@@ -549,6 +556,9 @@ html[data-light=night] .page.studio-home {
 
 /* 1. Draft: real gathering — lighter opaque paper, soft ambient shadow, word-proportional pile up to ~14px */
 .sh-sheet.form-draft {
+  --ink: var(--sh-leaf-ink);
+  --ink-soft: var(--sh-leaf-soft);
+  color: var(--ink);
   background: var(--sh-draft-paper);
   border: 1px solid var(--sh-draft-edge);
   box-shadow: 0 8px 18px -12px var(--sh-draft-shadow);
@@ -798,6 +808,9 @@ html[data-light=night] .page.studio-home {
   height: auto;
   min-height: calc(210 * var(--u, 1px));
   padding: calc(24 * var(--u, 1px)) calc(28 * var(--u, 1px));
+  --ink: var(--sh-leaf-ink);
+  --ink-soft: var(--sh-leaf-soft);
+  color: var(--ink);
   background: color-mix(in srgb, var(--leaf) 48%, #fffdf6);
   border: 1px solid color-mix(in srgb, var(--ink) 22%, var(--rule));
   box-shadow:
