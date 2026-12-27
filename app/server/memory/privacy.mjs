@@ -20,7 +20,7 @@ import { entryTitle, parseFrontMatter } from '../front-matter.mjs';
 import { copyOfNote, idsOfEntries, originalsOfNote } from '../sync/pages.mjs';
 import { readRules, withRules } from '../sync/rules.mjs';
 import { filesFor, filesOfRule, heldByOthers, idsTaken, learnFiles, ruleOfTwin, rulesOfOthers, withIdOfFile } from './entry-rules.mjs';
-import { formerRefs } from '../notes/moved-outside.mjs';
+import { formerRefs, learnNoteRules, notesNow } from '../notes/moved-outside.mjs';
 import { withoutHidden } from '../notes/privacy.mjs';
 import { numberedNow } from '../manuscripts/chapter-numbers.mjs';
 import { byName, isOfTwo, looseRef, onDisk, openedName, renameFirst, sameName, wholeRef, withoutPlace } from '../notes/same-name.mjs';
@@ -617,6 +617,44 @@ export async function getExclusions(archiveDir) {
   };
 }
 
+// Each question checks the files and rules. Share only the work of learning the same
+// set, including a read still in progress. A partial read is due again next question.
+function finished(snapshot, learn) {
+  let last;
+  return async (dir) => {
+    const from = await snapshot(dir);
+    if (from === null) return true;
+    if (last?.dir === dir && last.from === from && Date.now() < last.until) return last.done;
+    const now = { dir, from, until: Infinity };
+    now.done = learn(dir).then((whole) => {
+      if (whole === false) now.until = 0;
+      return whole !== false;
+    }, () => {
+      now.until = Date.now() + 5_000; // do not wait on the same lock at every question
+      return false;
+    });
+    last = now;
+    return now.done;
+  };
+}
+const entriesRead = finished(entriesNow, learnEntryRules);
+const notesRead = finished(notesNow, learnNoteRules);
+
+/** Only for outgoing material. The temporary scopes never go into Settings or the rules on disk. */
+export async function exclusionsForAgents(archiveDir) {
+  const dir = path.resolve(archiveDir);
+  const entries = await entriesRead(dir).catch(() => false);
+  const notes = await notesRead(dir).catch(() => false);
+  const rules = await getExclusions(dir);
+  const hold = (ref, prefix) => {
+    rules.items.push({ ref, kind: 'scope', label: '', added: '' });
+    rules.allow = rules.allow.filter(x => !x.ref.startsWith(prefix));
+  };
+  if (!entries) hold('all:memory', 'h-');
+  if (!notes) hold('all:linked-notes', 'note');
+  return rules;
+}
+
 /** The rules as they are once this one thing is closed, or no longer closed: { items, allow }. */
 async function withOne(archiveDir, current, ref, excluded, { label = '', kind = null } = {}, ids = null) {
   const beside = await rulesBeside(archiveDir, current, ref, excluded, ids);
@@ -1169,7 +1207,7 @@ export function isMemoryEntryExcluded(exclusionsData, mem, archiveMap = null) {
 }
 
 export async function isExcluded(archiveDir, ref, meta = {}) {
-  const exclusions = await getExclusions(archiveDir);
+  const exclusions = await exclusionsForAgents(archiveDir);
   if (exclusions.items.length === 0) return false;
   const archiveMap = await loadArchiveExclusionMap(archiveDir);
   return Boolean(matchExclusion(exclusions, ref, meta, archiveMap));
@@ -1179,7 +1217,7 @@ export async function isExcluded(archiveDir, ref, meta = {}) {
  * Partition candidate outbound items into { allowed, excluded } using privacy/exclusions.json.
  */
 export async function filterOutboundItems(archiveDir, items = []) {
-  const exclusions = await getExclusions(archiveDir);
+  const exclusions = await exclusionsForAgents(archiveDir);
   const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(archiveDir) : null;
   const allowed = [];
   const excluded = [];
@@ -1238,7 +1276,7 @@ export async function previewOutbound(
     memoryEntries = [],
   } = {}
 ) {
-  const exclusions = await getExclusions(archiveDir);
+  const exclusions = await exclusionsForAgents(archiveDir);
   const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(archiveDir) : null;
   const willSend = [];
   const excluded = [];

@@ -8,6 +8,8 @@ import { learnNoteRules } from '../server/notes/moved-outside.mjs';
 import { setFoldersAgentAccess } from '../server/notes/privacy.mjs';
 import { closeNoteIndex, syncNoteIndex } from '../server/notes/index-db.mjs';
 import { closeArchiveIndex } from '../server/index-db.mjs';
+import { filterOutboundItems, previewOutbound } from '../server/memory/privacy.mjs';
+import { privateGroups } from '../server/graph-private.mjs';
 
 const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'notes-reading-'));
 const root = path.join(dir, 'memory', 'notes');
@@ -29,6 +31,15 @@ try {
   const read = () => ask('read_passage', { ref: 'note:Coast/Visit.md' });
   const list = () => ask('list_notes', { kind: 'linked-note' });
   const search = () => ask('search_archive', { query: 'inlet', kind: 'linked-note' });
+  const item = { ref: 'note:Coast/Visit.md', kind: 'linked-note', text: 'Sandpipers' };
+  async function outgoing(open) {
+    const parts = await filterOutboundItems(dir, [item]);
+    assert.equal(parts.allowed.length, Number(open));
+    const preview = await previewOutbound(dir, { agent: 'claude', contextItems: [item] });
+    assert.equal(preview.excluded.length, Number(!open));
+    const hidden = await privateGroups(dir, { clusters: [{}, {}], nodes: [{ cluster: 1, ref: item.ref }] });
+    assert.deepEqual([...hidden], open ? [] : [1]);
+  }
   let waiting = 0;
   fs.stat = (at, opts) => {
     if (at === file && opts?.bigint) {
@@ -43,12 +54,14 @@ try {
     assert.ok(waiting > before);
     assert.ok(!/sandpipers|logbook/i.test(result), how.name);
   }
+  await outgoing(false);
   fs.stat = stat;
   for (const how of [read, list, search]) {
     const result = await how();
     assert.ok(/sandpipers/i.test(result) && !/logbook/i.test(result), how.name);
   }
-  console.log('PASS only known notes from an open folder are offered');
+  await outgoing(true);
+  console.log('PASS agents wait for a finished read of the archive');
 } finally {
   fs.stat = stat;
   closeNoteIndex(dir);

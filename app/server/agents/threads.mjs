@@ -33,7 +33,7 @@ import {
   recordOutbound,
   listOutbound,
   resolveAnchorRef,
-  getExclusions,
+  exclusionsForAgents,
   loadArchiveExclusionMap,
   matchExclusion,
   isMemoryEntryExcluded,
@@ -145,7 +145,7 @@ export async function loadAnchorContextBlocks(archiveDir, anchor) {
 
   if (ref.startsWith('note:')) {
     try {
-      const exclusions = await getExclusions(archiveDir);
+      const exclusions = await exclusionsForAgents(archiveDir);
       const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(archiveDir) : null;
       const loaded = await readAllowedLinkedNote(archiveDir, ref, exclusions, archiveMap);
       if (loaded.note && loaded.note.content.trim()) {
@@ -902,7 +902,7 @@ export async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
   const list = Array.isArray(turns) ? turns : [];
   if (list.length === 0) return { allowed: [], excluded: [], excludedIds: new Set() };
 
-  const exclusions = await getExclusions(archiveDir);
+  const exclusions = await exclusionsForAgents(archiveDir);
   if (exclusions.items.length === 0) {
     return { allowed: list.slice(), excluded: [], excludedIds: new Set() };
   }
@@ -1586,7 +1586,7 @@ export async function runConversationTurn(
   let safeState = saidByPage(state);
   let keptOfPage = [];
   if (state && typeof state === 'object') {
-    const exclusionsForState = await getExclusions(resolvedArchiveDir);
+    const exclusionsForState = await exclusionsForAgents(resolvedArchiveDir);
     if (exclusionsForState.items.length > 0) {
       const exclMap = await loadArchiveExclusionMap(resolvedArchiveDir);
       const nextState = { ...state };
@@ -1943,7 +1943,7 @@ export async function runConversationTurn(
     // Apply any optional agent-own-memory actions (strictly scoped to `agent`, respecting privacy).
     let memoryResult = { applied: [], refused: [] };
     if (parsed.memory.length > 0) {
-      const exclusions = await getExclusions(resolvedArchiveDir);
+      const exclusions = await exclusionsForAgents(resolvedArchiveDir);
       const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(resolvedArchiveDir) : null;
       const said = await yourWords(resolvedArchiveDir, thread, agentTurn);
       const where = [resolvedAnchor, ...(resolvedAnchor?.refs || []).slice(0, 12).map((ref) => ({ ref }))].filter((x) => typeof x?.ref === 'string' && x.ref);

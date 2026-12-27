@@ -2,11 +2,11 @@
 import { getCachedGraph } from './graph-cache.mjs';
 import { filesOf } from './notes/moved-outside.mjs';
 import { saidByPage } from './memory/as-given.mjs';
-import { getExclusions, loadArchiveExclusionMap, matchExclusion } from './memory/index.mjs';
+import { exclusionsForAgents, loadArchiveExclusionMap, matchExclusion } from './memory/index.mjs';
 
 /** The groups of the graph that nothing is said of, by their place: one of their things is kept from agents. */
 export async function privateGroups(archiveDir, graph) {
-  const exclusions = await getExclusions(archiveDir),
+  const exclusions = await exclusionsForAgents(archiveDir),
     out = new Set();
   if (!exclusions.items.length) return out;
   const map = await loadArchiveExclusionMap(archiveDir),
@@ -33,7 +33,7 @@ export async function stateForAgents(archiveDir, its) {
   return { state: saidByPage(state), excluded };
 }
 async function openState(archiveDir, state) {
-  if (!state || typeof state !== 'object' || !(await getExclusions(archiveDir)).items.length) return { state, excluded: [] };
+  if (!state || typeof state !== 'object' || !(await exclusionsForAgents(archiveDir)).items.length) return { state, excluded: [] };
   const { motifs, graphDescription: _, handDescription, ...out } = state;
   if (typeof handDescription === 'string') out.handDescription = handDescription.replace(/^(place: \S+) \(.*\)$/m, '$1');
   if (!Array.isArray(motifs)) return { state: out, excluded: [] };
