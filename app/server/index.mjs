@@ -236,6 +236,7 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
           const isMutation =
             (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE') &&
             parsedUrl.pathname !== '/api/discoveries/activity' &&
+            parsedUrl.pathname !== '/api/reading/clock' &&
             parsedUrl.pathname !== '/api/connections/while-writing' &&
             parsedUrl.pathname !== FETCH_FOR_APP;
           const rawClientId = req.headers['x-alexandria-client'];
