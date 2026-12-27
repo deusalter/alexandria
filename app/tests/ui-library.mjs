@@ -40,18 +40,19 @@ await onTheShelf(async () => {
     } finally { await p.close(); }
   });
   await runner.check('a mark and its note are shown together or left for All marks', async () => {
-    const p = await open(3, [1280, 800], { libSel: 'w1' });
+    const p = await open(3, [1280, 800], { libSel: 'w0' });
     try {
       await p.evaluate(async () => {
         const { A } = await import('/ui/js/archive.js');
-        for (let i = 0; i < 5; i++) A.annotations.push({ id: 'note:sample-' + i, workId: 'w1', quote: 'A ship in the fog. '.repeat(6), note: 'This was written several chapters earlier.' });
+        for (let i = 0; i < 5; i++) A.annotations.push({ id: 'note:sample-' + i, workId: 'w0', quote: 'A ship in the fog. '.repeat(i === 0 ? 1 : 10), note: 'Several chapters earlier.' });
         (await import('/ui/js/router.js')).redraw();
       });
       await p.locator('.shelf').focus(); await p.keyboard.press('Enter');
       const all = p.getByRole('button', { name: 'All 5 marks' });
       await all.waitFor();
       const marks = p.locator('.lib-side .lib-mark:visible');
-      ok(await marks.evaluateAll(rows => rows.length && rows.length < 5 && rows.every(r => r.getBoundingClientRect().bottom <= r.closest('.lib-side').getBoundingClientRect().bottom + 1)), 'part of a mark was cut');
+      const room = await marks.evaluateAll(rows => rows.map(r => r.closest('.lib-side').getBoundingClientRect().bottom - r.getBoundingClientRect().bottom));
+      ok(room.length && room.length < 5 && room.every(px => px >= -1), 'space after each visible mark: ' + JSON.stringify(room));
       await all.press('Enter');
       ok(await marks.count() === 5 && (await marks.last().innerText()).endsWith('earlier.'), 'the last words are not there');
       await p.getByRole('button', { name: 'Show less' }).click(); await all.waitFor();
