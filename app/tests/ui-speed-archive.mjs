@@ -130,7 +130,7 @@ try{
       if(read()!==expected){const disk=read();let i=0;while(i<expected.length&&disk[i]===expected[i])i++;throw Error('disk mismatch '+n+' at '+i+' '+JSON.stringify([disk.slice(i-6,i+55),expected.slice(i-6,i+55)]))}
       if(n%20===0){
         const r=await fetch(base+api+'versions',{method:'POST',headers:{'Content-Type':'application/json','X-Alexandria-Token':token},body:JSON.stringify({name:'Watch '+n})});
-        assert.ok(r.ok(),'version status '+r.status);
+        assert.ok(r.ok,'version status '+r.status);await r.json();
       }
       if(n===1||n%10===0)await sample(n);
     }
