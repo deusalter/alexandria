@@ -1,6 +1,7 @@
 // Still proofs. Nothing from here is on a route in the app.
 const css = `
 @font-face { font-family: OpenDyslexic; src: url(/ui/fonts/open-dyslexic/OpenDyslexic-Regular.woff2); }
+@font-face { font-family: "Source Sans 3"; font-weight: 200 900; src: url(/ui/fonts/source-sans-3/SourceSans3VF-Upright.ttf.woff2); }
 .type-line { z-index:45 !important; }
 html[data-theme] .page-run .book .column { font-family:var(--specimen, var(--f-text)); }
 .type-line .show-face { color:var(--accent-ink); border-bottom:2px solid var(--accent); }
@@ -15,11 +16,11 @@ html[data-theme] .page-run .book .column { font-family:var(--specimen, var(--f-t
 .proof-voices strong { margin-right:auto; font:var(--title-style) var(--title-weight) var(--t-6)/1.15 var(--f-display); }
 .proof-rule { color:var(--accent-ink); height:var(--t-4); margin:var(--s-2) 0; }
 .proof-rule svg { width:100%; height:100%; overflow:visible; }
-.proof-row { display:grid; grid-template-columns:42% 1fr; align-items:baseline; position:relative;
+.proof-row { display:grid; grid-template-columns:40% 1fr; align-items:baseline; position:relative;
   padding:clamp(7px,1.15vh,17px) 0; font-family:var(--face); }
 .proof-row + .proof-row { border-top:1px solid color-mix(in srgb,currentColor 16%,transparent); }
 .proof-row span { font-size:var(--t-2); }
-.proof-row b { font-size:calc(21 * var(--u)); font-weight:400; }
+.proof-row b { font-size:calc(20 * var(--u)); font-weight:400; }
 .proof-row.this { color:var(--accent-ink); }
 .proof-mark { position:absolute; top:50%; left:calc(-16 * var(--u)); line-height:0; }
 .proof-mark svg { overflow:visible; }
@@ -58,7 +59,7 @@ export default async ({ page, shot, place }) => {
           host.querySelector('.type-line:not([hidden])').insertAdjacentHTML('afterbegin','<button class="show-face">Face</button>');
           host.querySelector('.show-face').focus();
         }
-        const families = ['As the theme', 'EB Garamond', 'Source Serif 4', 'Literata', 'Alegreya', 'IBM Plex Sans', 'Courier Prime', 'OpenDyslexic'];
+        const families = ['As the theme', 'EB Garamond', 'Source Serif 4', 'Literata', 'Alegreya', 'Source Sans 3', 'Courier Prime', 'OpenDyslexic'];
         const sample = settings ? 'Call me Ishmael. Some years ago—' : 'Call me Ishmael.';
         const proof = document.createElement('div');
         proof.className = 'proof even';
@@ -96,7 +97,7 @@ export default async ({ page, shot, place }) => {
     }
   }
   const columns = list ? 2 : 4, w = list ? 940 : 720;
-  await page.setViewportSize({width:columns*(w+12)+12, height:3*(w*.625+50)+14});
+  await page.setViewportSize({width:columns*(w+12)+12, height:Math.ceil(3*(w*.625+50)+14)});
   await page.setContent(`<!doctype html><style>body{background:#303031;color:#eee;margin:12px;font:18px/32px sans-serif}#main{display:grid;grid-template-columns:repeat(${columns},1fr);gap:12px}img{display:block;width:100%}</style>
     <div id="main">${shots.map(({name,data}) => '<div>'+name+'<img src="data:image/jpeg;base64,'+data+'"></div>').join('')}</div>`);
 };
