@@ -8,7 +8,7 @@ const base = path => path.split('/').at(-1);
 const old = /(?:^|[^\p{L}])(?:archives?|archived|old|superseded|obsolete|backups?|trash|reports?|discarded|deprecated|previous versions?|(?:19|20)\d\d(?:[-. ]\d{1,2}){0,2})(?!\p{L})/iu;
 const families = ['people person characters character cast', 'places place locations location settings setting', 'plot plots storylines storyline', 'history histories', 'world lore rules', 'letter letters'];
 function kind(text) {
-  const value = fold(text).replace(/^#/, '');
+  const value = fold(text).replace(/^#/, '').replace(/ (?:sheet|profile|template)$/, '');
   return families.find(s => s.split(' ').includes(value))?.split(' ')[0] || value;
 }
 const values = v => [v].flat().filter(s => typeof s === 'string' && s.trim() && s.length <= 80);
@@ -32,13 +32,13 @@ export async function rank(db, { archiveDir, root, rules, filing, note, choices,
     .map(r => r.path).filter(f => !old.test(f.slice(root.length + 1)) && open(f) && !separate.some(other => f === other || f.startsWith(other + '/')));
   if (choices) return { folders };
   if (learnFrom) {
+    if (!allowed(learnFrom).allowed) return null;
     const row = db.prepare('SELECT frontmatter_json,tags_json FROM files WHERE path=?').get(learnFrom);
-    if (!row || !allowed(learnFrom).allowed) return null;
+    if (!row) return null;
     return { learn: clues(JSON.parse(row.frontmatter_json), JSON.parse(row.tags_json), template, cast).find(list => list.length === 1)?.[0] };
   }
   const parses = parseMarkdown(note.content, { fallbackTitle: note.title });
   const hints = clues(parses.frontMatter.data, parses.tags, note.template, note.cast);
-  const learn = hints.find(list => list.length === 1)?.[0];
   const pool = new Set(folders), labelled = new Map(), terms = new Map(), samples = new Map();
   const query = words(note.title + ' ' + parses.opening);
   const links = new Set(parses.links.map(l => fold(l.target)));
@@ -62,7 +62,7 @@ export async function rank(db, { archiveDir, root, rules, filing, note, choices,
       if (byLabel) matches.add(byLabel);
       else for (const f of exact) matches.add(f);
     }
-    if (matches.size) return { folder: matches.size === 1 ? [...matches][0] : root, learn };
+    if (matches.size) return { folder: matches.size === 1 ? [...matches][0] : root };
   }
   // Require independent evidence exclusive to one folder. A vector can reinforce it, never choose alone.
   const scores = new Map();
@@ -71,9 +71,9 @@ export async function rank(db, { archiveDir, root, rules, filing, note, choices,
     const [[f, n]] = hits;
     if (n >= 2 || word.startsWith('[[')) scores.set(f, (scores.get(f) || 0) + (word.startsWith('[[') ? 2 : 1));
   }
-  if (scores.size && Math.max(...scores.values()) >= 2) {
+  if ([...scores.values()].some(n => n >= 2)) {
     const model = await loadStaticVectorModel({ archiveDir }).catch(() => null);
     if (model) for (const [f, n] of scores) if (n >= 2 && model.compare(note.title + ' ' + parses.opening, samples.get(f)) > .65) scores.set(f, n + 1);
   }
-  return { folder: winner(scores, 3) || root, learn };
+  return { folder: winner(scores, 3) || root };
 }

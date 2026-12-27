@@ -158,9 +158,10 @@ export const routes = [
     method: 'POST',
     path: '/api/notes/filing',
     async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
-      const { path: file, template, cast } = await readJsonBody(req);
+      const { path: file, template, cast, chosen } = await readJsonBody(req);
       const note = await getNote(archiveDir, file);
-      const folder = note.allowAgents && note.kind === 'markdown' && await destination(archiveDir, {
+      if (chosen && note.allowAgents) await learnFolder(archiveDir, note.path, note.path, { template, cast });
+      const folder = !chosen && note.allowAgents && note.kind === 'markdown' && await destination(archiveDir, {
         folder: path.posix.dirname(note.path), title: path.posix.basename(note.path, '.md'), content: note.content, template, cast,
       });
       sendJson(res, 200, { folder: folder || null, rev: note.rev });

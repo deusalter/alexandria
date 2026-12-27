@@ -51,5 +51,7 @@ await check('a choice survives a binding edit and teaches the next note', async 
   const saved = JSON.parse(fs.readFileSync(path.join(a.at, 'belongs.json')));
   equal(saved.filing?.people, where('World'), 'plain words');
   await add('Helmsman', '#character', 'World');
+  await add('By hand', '#oath', 'People', { folder: where('People'), project: undefined, filing: {} });
+  await add('The next oath', '#oath', 'People');
 });
 await end();

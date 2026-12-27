@@ -329,8 +329,8 @@ export async function note(P, at) {
       aside.say(s.note);
       if (waitingForWords && text.trim()) {
         waitingForWords = false;
-        const target = await api('POST', '/api/notes/filing', { path: P.path, ...hints() }).catch(() => null);
-        if (target?.folder && target.rev === rev && target.folder !== P.folder) await relocate(target.folder, true);
+        const target = await api('POST', '/api/notes/filing', { path: P.path, chosen, ...hints() }).catch(() => null);
+        if (!chosen && target?.folder && target.rev === rev && target.folder !== P.folder) await relocate(target.folder, true);
       }
       if (owed.length) import('../../team/noted.js').then(m => m.stepAside(api, owed.splice(0))).then(() => P.work?.load());
     } catch (e) {
@@ -460,7 +460,7 @@ export async function note(P, at) {
       named = true;
     const name = fileName(asked);
     if (blank(text) && !name) return;
-    const post = title => ((sent = text), api('POST', '/api/notes/file', { folder: P.folder, title, content: text, ...(!chosen && { sortInto: true, project: P.project, ...hints() }) }));
+    const post = title => ((sent = text), api('POST', '/api/notes/file', { folder: P.folder, title, content: text, ...(chosen ? { filing: hints() } : { sortInto: true, project: P.project, ...hints() }) }));
     let made;
     try {
       made = await post(name)
@@ -487,7 +487,7 @@ export async function note(P, at) {
     const before = P.folder;
     P.folder = parent(P.path);
     if (before !== P.folder) { forget(before); locationWord.draw(true); }
-    waitingForWords = !chosen && P.folder && before === P.folder && !text.trim() && !made.note.readOnly && made.note.allowAgents;
+    waitingForWords = P.folder && before === P.folder && !text.trim() && !made.note.readOnly && made.note.allowAgents;
     if (away) back = leaves(P.path, page);
     wasIn(P.path);
     mtime = made.note.mtimeMs;
