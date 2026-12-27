@@ -12,7 +12,7 @@ const srv = await startServer({ archiveDir: dir, port: 0 });
 const index = getActiveArchiveIndex(dir);
 const overlap = { cold: [], importing: [] };
 srv.server.prependListener('request', req => {
-  if (req.method !== 'PUT') return;
+  if (req.method !== 'PUT' || req.url === '/api/state') return;
   if (index.isColdIndexing()) overlap.cold.push(req.url);
   const { running, done, total } = getObsidianImportProgress(dir);
   if (running && done > 0 && done < total) overlap.importing.push(req.url);
