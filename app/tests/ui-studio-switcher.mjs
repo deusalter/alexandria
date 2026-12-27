@@ -62,11 +62,14 @@ await check('project-name switcher, Alt+P from Home and writing page, quick cros
     ['Glass Islands/Archive', 'Old Sera', '# Old Sera\n\nEarlier beacon sketch.'],
   ]) await a.api('POST', '/api/notes/file', { folder, title, content });
 
-  await a.api('PUT', `/api/manuscripts/${t.MS}/belongs`, { folders: ['The Salt Assize'], showFirst: false });
+  await a.api('POST', '/api/notes/file', { folder: 'Volume I Notes', title: 'DraftNote', content: 'Volume-only note.' });
+  await a.api('PUT', `/api/manuscripts/${t.MS}/belongs`, { folders: ['Volume I Notes', 'The Salt Assize'], showFirst: false });
   const vol2 = (await a.api('POST', '/api/manuscripts', { title: 'Volume II · Spring Tide', kind: 'novel' })).manuscript.id;
   await a.api('PUT', `/api/manuscripts/${vol2}/belongs`, { folders: ['The Salt Assize'], showFirst: false });
   const essayId = (await a.api('POST', '/api/manuscripts', { title: 'The Essay', kind: 'essay' })).manuscript.id;
   await a.api('PUT', `/api/manuscripts/${essayId}/belongs`, { folders: ['Essays'], showFirst: false });
+  const soloId = (await a.api('POST', '/api/manuscripts', { title: 'Folderless Solo', kind: 'novel' })).manuscript.id;
+  await a.api('PUT', `/api/manuscripts/${soloId}/plans/1`, { status: 'thought', questions: ['Existing Q1', 'Existing Q2'] });
 
   const p = t.watch(await (await t.context()).newPage());
   await p.setViewportSize({ width: 1920, height: 1080 });
@@ -103,12 +106,30 @@ await check('project-name switcher, Alt+P from Home and writing page, quick cros
   const essayNotes = await a.api('GET', '/api/notes/list?folder=Essays');
   ok((essayNotes.notes || []).some((n) => /glass lens/i.test(n.title + ' ' + n.opening)), 'quick thought saved into target project folder');
 
-  // 4. Alt+P from the writing page jumps to #studio/projects
+  // 4. Alt+P from the writing page jumps to #studio/projects; quick thought survives resize & error on All Projects
   await p.click('.sh-continue-btn');
   await p.waitForSelector('.page.writing-page .cm-content');
   await p.keyboard.press('Alt+p');
   await p.waitForSelector('.page.studio.studio-projects .sp-hero');
   ok(await p.locator('.sp-proj-title:has-text("Glass Islands")').isVisible(), 'notes-only Glass Islands appears on All Projects');
+
+  await p.click('.sp-divider-thought');
+  await p.waitForSelector('.sp-quick-form');
+  await p.selectOption('.sp-quick-select', `work:${soloId}`);
+  await p.fill('.sp-quick-input', 'Draft thought across resize');
+  await p.setViewportSize({ width: 1280, height: 800 });
+  await p.setViewportSize({ width: 1920, height: 1080 });
+  equal(await p.locator('.sp-quick-input').inputValue(), 'Draft thought across resize', 'unsaved thought survives viewport resize');
+  equal(await p.locator('.sp-quick-select').inputValue(), `work:${soloId}`, 'selected project survives viewport resize');
+  // Failing GET /plans on folderless project must NOT erase existing questions and must show error alongside typed text
+  await p.route(`**/api/manuscripts/${soloId}/plans`, (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"Read failed"}' }));
+  await p.click('.sp-quick-save');
+  await p.waitForSelector('.sp-quick-err:not([hidden])');
+  equal(await p.locator('.sp-quick-input').inputValue(), 'Draft thought across resize', 'typed thought stays visible on error');
+  await p.unroute(`**/api/manuscripts/${soloId}/plans`);
+  const soloAfterFail = (await a.api('GET', `/api/manuscripts/${soloId}/plans`)).plans['01'];
+  equal(soloAfterFail?.questions?.length, 2, 'failed plans read never erases existing questions');
+  await p.click('.sp-quick-cancel');
 
   // 5. Open notes-only Glass Islands -> living folder before Old paper -> Write creates a bound manuscript
   await p.click('.sp-proj-title:has-text("Glass Islands")');
@@ -123,7 +144,7 @@ await check('project-name switcher, Alt+P from Home and writing page, quick cros
   const bound = await a.api('GET', `/api/manuscripts/${newMsId}/belongs`);
   ok((bound.folders || []).includes('Glass Islands'), 'Write on notes-only project binds folder in belongs.json');
 
-  // 6. ax:save reports "error" when a plan PUT fails with 500, and "yes" after a successful retry
+  // 6. ax:save reports "error" when a plan PUT fails even after switching away, preserves the unsaved edit on return, and reports "yes" once saved
   await p.goto(`${a.base}/ui/index.html?theme=mordant&nohint#studio/${t.MS}/home?ch=2`, { timeout: 45000 });
   await p.waitForSelector('.sh-plan-text');
   let failPut = true;
@@ -131,7 +152,9 @@ await check('project-name switcher, Alt+P from Home and writing page, quick cros
     if (r.request().method() === 'PUT' && failPut) return r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"Disk full"}' });
     return r.continue();
   });
-  await p.fill('.sh-plan-text', 'Will fail first save');
+  await p.fill('.sh-plan-text', 'Failed while leaving');
+  await p.evaluate((id) => { location.hash = `#studio/${id}/home`; }, vol2);
+  await p.waitForFunction((id) => document.querySelector('.page.studio-home')?.dataset.ms === id, vol2);
   const errState = await p.evaluate(async () => {
     delete document.documentElement.dataset.saved;
     window.dispatchEvent(new Event('ax:save'));
@@ -141,9 +164,11 @@ await check('project-name switcher, Alt+P from Home and writing page, quick cros
     }
     return document.documentElement.dataset.saved || '';
   });
-  equal(errState, 'error', 'ax:save reports error when plan PUT fails');
+  equal(errState, 'error', 'ax:save reports error when plan PUT fails on departure');
   failPut = false;
-  await p.fill('.sh-plan-text', 'Will succeed on retry');
+  await p.evaluate((id) => { location.hash = `#studio/${id}/home?ch=2`; }, t.MS);
+  await p.waitForFunction((id) => document.querySelector('.page.studio-home')?.dataset.ms === id, t.MS);
+  await p.waitForFunction(() => document.querySelector('.sh-plan-text')?.value === 'Failed while leaving');
   const okState = await p.evaluate(async () => {
     delete document.documentElement.dataset.saved;
     window.dispatchEvent(new Event('ax:save'));
@@ -153,7 +178,7 @@ await check('project-name switcher, Alt+P from Home and writing page, quick cros
     }
     return document.documentElement.dataset.saved || '';
   });
-  equal(okState, 'yes', 'ax:save reports yes after retry succeeds');
+  equal(okState, 'yes', 'returning preserves and retries failed plan so ax:save reports yes');
   await p.close();
 });
 

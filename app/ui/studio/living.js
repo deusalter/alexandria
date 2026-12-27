@@ -3,7 +3,7 @@
 // A person's own explicit folder choice (chosenRoots) always goes before this rule.
 
 const LIVING_RE = /^(?:characters?|cast|peoples?|persons?|world|worldbuilding|places?|locations?|settings?|plot|outlines?|structure|story|scenes?|chapters?|themes?|history|timelines?|lore|factions?|arcs?|threads?)$/i;
-const OLD_DIR_RE = /^(?:archive|archived|old|deprecated|obsolete|backups?|superseded(?:[-_\s].*)?)$/i;
+const OLD_DIR_RE = /^(?:archive|archived|old|deprecated|obsolete|backups?|superseded.*)$/i;
 const REPORT_DIR_RE = /^reports?$/i;
 const DATE_RE = /(?:^|[^0-9])(?:19|20)\d{2}[-_.]\d{2}(?:[-_.]\d{2})?(?:[^0-9]|$)/;
 
@@ -36,9 +36,7 @@ function relativeSegments(relPath, chosenRoots = []) {
 export function folderTier(relPath, chosenRoots = []) {
   const { dirs, file } = relativeSegments(relPath, chosenRoots);
   if (!dirs.length) return 1;
-  for (const seg of dirs) {
-    if (OLD_DIR_RE.test(seg) || DATE_RE.test(seg)) return 2;
-  }
+  if (dirs.some((seg) => OLD_DIR_RE.test(seg))) return 2;
   const hasReports = dirs.some((seg) => REPORT_DIR_RE.test(seg));
   if (hasReports && (DATE_RE.test(file) || dirs.some((seg) => DATE_RE.test(seg)))) return 2;
   if (dirs.some((seg) => LIVING_RE.test(seg))) return 0;

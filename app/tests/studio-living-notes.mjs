@@ -29,6 +29,8 @@ await check('classifies living core, working folders, old paper, and respects ex
   assert.equal(folderTier('Salt/Overview.md', roots), 1);
   assert.equal(isOldPaper('Salt/Archive/old-ines.md', roots), true);
   assert.equal(isOldPaper('Salt/Archive/superseded-2025/draft.md', roots), true);
+  assert.equal(isOldPaper('Salt/Superseded2/Rules.md', roots), true);
+  assert.equal(isOldPaper('Salt/Characters/2026-11/Ada.md', roots), false, 'dated subfolder inside Characters is living, not old paper');
   assert.equal(isOldPaper('Salt/old/notes.md', roots), true);
   assert.equal(isOldPaper('Salt/Reports/2025-11-04-audit.md', roots), true);
   assert.equal(isOldPaper('Salt/Reports/2026-01-12/summary.md', roots), true);
@@ -55,6 +57,7 @@ try {
   await check('agents reading order (namingThem), project rules, and projects API put living core before old paper and detect notes-only projects', async () => {
     const notes = [
       ['The Salt Assize/Characters', 'Ines', '# Ines\n\nDeputy assessor at the quay.'],
+      ['The Salt Assize/Archive', 'Ines', '# Ines\n\nEarlier archived Ines note with same title.'],
       ['The Salt Assize/World', 'Corviston', '# Corviston\n\nWhere Ines keeps her ledger.'],
       ['The Salt Assize/Archive/superseded-2025', 'Old Ines', '# Old Ines\n\nInes Ines Ines Ines Ines old superseded copy.'],
       ['The Salt Assize/Reports', '2025-11-04-style-rules', '# Rules\n\nOld dated report with Style and Rules.'],
@@ -77,13 +80,16 @@ try {
     });
     await api('PUT', `/api/manuscripts/${ms.id}/belongs`, { folders: ['The Salt Assize'], showFirst: false });
 
-    // Agents' reading order: living Corviston beats old-paper Old Ines despite more mentions in Old Ines
+    // Agents' reading order: reachOf prefers living Characters/Ines.md over Archive/Ines.md, and namingThem puts World before Archive
     const novel = await novelOf(archiveDir, ms.id);
     const reach = await reachOf(archiveDir, novel, { name: 'Ines' });
+    assert.equal(reach.page, 'The Salt Assize/Characters/Ines.md', 'implicit page lookup ranks living character above archive copy');
+    const explicitReach = await reachOf(archiveDir, novel, { path: 'The Salt Assize/Archive/Ines.md' });
+    assert.equal(explicitReach.page, 'The Salt Assize/Archive/Ines.md', 'explicit path lookup still respects chosen archive note');
     const order = await namingThem(archiveDir, reach, 10);
     assert.ok(order.length >= 2, `expected multiple notes naming Ines, got ${JSON.stringify(order)}`);
     assert.equal(order[0], 'The Salt Assize/World/Corviston.md', 'living World note comes before superseded Archive note');
-    assert.equal(order[order.length - 1], 'The Salt Assize/Archive/superseded-2025/Old Ines.md', 'old paper sorts last');
+    assert.ok(isOldPaper(order[order.length - 1], ['The Salt Assize']), 'old paper sorts last');
 
     // Project rules: dated report in Reports/ is never auto-suggested and sorts after living notes
     const rulesRes = await api('GET', `/api/project-rules?work=${encodeURIComponent(ms.id)}`);
@@ -101,7 +107,7 @@ try {
     assert.equal(projRes.status, 200);
     const salt = projRes.json.projects.find((p) => p.folder === 'The Salt Assize');
     assert.equal(salt.livingNoteCount, 3);
-    assert.equal(salt.oldPaperCount, 2);
+    assert.equal(salt.oldPaperCount, 3);
     const glass = projRes.json.projects.find((p) => p.folder === 'Glass Islands');
     assert.ok(glass && glass.notesOnly === true && glass.id === null, 'unclaimed living-core folder appears as notes-only project');
     assert.equal(glass.livingNoteCount, 1);

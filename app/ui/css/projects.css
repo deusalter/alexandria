@@ -87,6 +87,8 @@ html[data-light=night] .page.studio-projects {
 .sp-quick-save:hover { background: var(--ink); color: var(--ground); }
 .sp-quick-cancel { color: var(--ink-soft); }
 .sp-quick-cancel:hover { color: var(--ink); }
+.sp-quick-err { flex: 1 0 100%; margin: 2px 0 0; font-family: var(--f-label); font-size: max(13px, var(--t-1)); color: var(--accent-ink, var(--accent)); }
+.sp-quick-err[hidden] { display: none; }
 .sp-notice { font-family: var(--f-label); font-size: max(13.5px, var(--t-2)); color: var(--ink-soft); padding: 2px 0; }
 
 .sp-active-grid { display: grid; gap: 28px 44px; align-items: stretch; flex: 1 1 auto; min-height: 0; padding-top: 4px; }
