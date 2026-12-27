@@ -134,7 +134,7 @@ export function nearbyNote({ api, store, toast }, root, source, space) {
     } catch { if (was === current) wait(); }
   }
   function close() {
-    const held = page?.contains(document.activeElement);
+    const held = page?.contains(document.activeElement) || document.activeElement?.id === 'back' || document.activeElement === document.body;
     release();
     place();
     if (held && button?.isConnected) (before?.isConnected ? before : button).focus({ preventScroll: true });

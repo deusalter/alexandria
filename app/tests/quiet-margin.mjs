@@ -72,11 +72,14 @@ try {
   assert.equal(await ask(scenes[1][2]), null);
   fs.writeFileSync(synced, JSON.stringify({ changes: [] }));
   fs.writeFileSync(path.join(asked, 'a-0003.json'), '{');
-  put('Another postmark', '---\nAuthor: Claude Code\n---\n' + scenes[1][2]);
-  put('A postmark', scenes[1][2]);
-  await syncNoteIndex(root);
-  await setExclusion(root, 'note:The Winter Post/A postmark.md', true);
   assert.equal((await ask(scenes[1][2]))?.ref, target);
+  const rare = 'Saffron ribbons bound the vanished lighthouse keeper’s porcelain compass beneath crimson magnolias.';
+  put('Another map', '---\nAuthor: Claude Code\n---\n' + rare);
+  put('A map', rare);
+  put('The compass', rare.replace('crimson magnolias', 'the magnolias'));
+  await syncNoteIndex(root);
+  await setExclusion(root, 'note:The Winter Post/A map.md', true);
+  assert.equal((await ask(rare))?.ref, 'note:The Winter Post/The compass.md');
   assert.equal((await ask(scenes[1][2], target)).content, scenes[1][1]);
   await setExclusion(root, target, true);
   assert.equal(await ask(scenes[1][2], target), null);
