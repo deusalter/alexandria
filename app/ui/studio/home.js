@@ -677,7 +677,7 @@ export function mountHome(host, route, ctx) {
         ...siblingWorks.map((w) => ({ label: w.title || UNTITLED, href: `#studio/${w.id}/home` })),
         ...otherProj.map((p) => ({ label: p.title || UNTITLED, href: projectHref(p) })),
       ];
-      const shownInline = inlineTargets.slice(0, 2);
+      const shownInline = inlineTargets.slice(0, 1);
       const list = h(
         'div',
         { class: 'sh-works-menu', hidden: !switcherOpen, role: 'menu' },
@@ -2568,7 +2568,7 @@ export function mountFolderHome(host, route, ctx) {
       type: 'button', class: 'sh-works-btn sh-works-toggle', 'aria-expanded': String(switcherOpen), 'aria-haspopup': 'menu',
       onclick: (e) => { e.stopPropagation(); switcherOpen = !switcherOpen; menu.hidden = !switcherOpen; toggleBtn.setAttribute('aria-expanded', String(switcherOpen)); },
     }, otherProj.length > 2 ? 'All projects' : 'More');
-    const worksEl = h('div', { class: 'sh-works' }, ...otherProj.slice(0, 2).map((p) => h('a', { class: 'sh-works-btn sh-proj-direct', href: projectHref(p) }, p.title || UNTITLED)), toggleBtn, menu);
+    const worksEl = h('div', { class: 'sh-works' }, ...otherProj.slice(0, 1).map((p) => h('a', { class: 'sh-works-btn sh-proj-direct', href: projectHref(p) }, p.title || UNTITLED)), toggleBtn, menu);
     headerEl.replaceChildren(
       h('div', { class: 'sh-head-left' }, h('h1', { class: 'sh-work-title sh-folder-heading' }, folder.split('/').pop() || folder), worksEl, h('span', { class: 'sh-stats' }, plural(pool.length, 'note', 'notes'))),
       h('div', { class: 'sh-head-right' }, h('button', { type: 'button', class: 'sh-write-btn sh-continue-btn', onclick: beginWriting }, 'Write'))

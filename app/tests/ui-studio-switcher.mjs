@@ -81,10 +81,18 @@ await check('project-name switcher, Alt+P from Home and writing page, quick cros
   await p.waitForSelector('.sh-proj-direct');
   ok(ruleUrls.some((u) => u.includes('folder=The+Salt+Assize') || u.includes('folder=The%20Salt%20Assize')), `shared project passes { folder } to renderProjectRules (${ruleUrls.join(', ')})`);
 
-  // 1. Header shows actual project/sibling names instead of generic "Works"
+  // 1. Header shows actual project/sibling names instead of generic "Works", with zero overlap at 1280x800
   const headText = await p.locator('.sh-head-left').textContent();
   ok(!/\bWorks\b/.test(headText), 'generic Works button replaced by real project names');
   ok(headText.includes('The Essay') || headText.includes('Volume II'), `header shows real names: ${headText}`);
+  await p.setViewportSize({ width: 1280, height: 800 });
+  const headCollide = await p.evaluate(() => {
+    const a = document.querySelector('.sh-stats')?.getBoundingClientRect();
+    const b = document.querySelector('.sh-tools')?.getBoundingClientRect();
+    return a && b && a.right > b.left && a.bottom > b.top && a.top < b.bottom;
+  });
+  equal(Boolean(headCollide), false, 'header stats never collide with People/Days at 1280x800');
+  await p.setViewportSize({ width: 1920, height: 1080 });
 
   // 2. Living-core folders come first, old paper collapses to one last row, and For this chapter skips old paper when living note fits
   const folderNames = await p.locator('.sh-folder-lines .sh-folder-name').allTextContents();
