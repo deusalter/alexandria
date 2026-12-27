@@ -89,6 +89,16 @@ export function makeBack(room) {
     if (r.state === 'running') return [asked, h('div', { class: 'thr-acts' }, doing(r, room.agentName), word('Stop', () => room.act(r, 'stop')))];
     if (r.state === 'stopped') return [asked, h('p', { class: 'thr-notice' }, r.problem || 'Stopped.'), h('div', { class: 'thr-acts' }, word('Go on', () => room.act(r, 'go-on')))];
     if (r.state === 'back') return [asked, h('div', { class: 'thr-acts' }, h('span', null, 'Taken back.'), word('Put it in again', () => room.act(r, 'take'))), ...findings(r)];
+    if (r.checkNotes) {
+      const pairs = still(r);
+      return [asked, ...pairs.map(f => h('div', { class: 'thr-pair', 'data-id': f.id },
+        h('button', { type: 'button', class: 'thr-pair-open', onclick: () => room.there(r, f.first, f) },
+          h('q', null, f.first.words), h('i', null, f.second.title), h('q', null, f.second.words)),
+        h('div', { class: 'thr-acts' }, word('Mend it', () => room.mend(r, f)), word('It is meant', () => meant(r, f))))),
+        !pairs.length && h('p', { class: 'thr-notice' }, r.brought ? 'Nothing is left.' : 'No contradiction found.'),
+        h('details', { class: 'thr-read-notes' }, h('summary', null, r.reads.notes.length === 1 ? 'Read one note' : 'Read ' + r.reads.notes.length + ' notes'),
+          r.reads.notes.map(path => h('div', null, base(path))))];
+    }
     if (r.against) { const l = findings(r); return [...(l.length ? l : [h('p', { class: 'thr-notice' }, r.brought ? 'Nothing is left.' : 'Nothing was found.')]), ...[r.problem, r.unasked].filter(Boolean).map((t) => h('p', { class: 'thr-notice' }, t))]; }
     const open = !c && entries(r).filter((e) => e.disputed && e.state === 'waiting'), pages = live(r.pages).filter((p) => p.path !== room.here && !open?.includes?.(p)), notes = live(r.changes).filter((x) => !open?.includes?.(x) && x.path && !x.beyond && (x.path !== room.here || x.state === 'waiting')), lost = r.changes.filter(lostOne).concat(r.dropped || []), homeless = r.pages.filter((p) => p.state === 'lost'), waits = [...pages, ...notes, ...r.changes.filter((x) => x.n && !x.beyond && !x.disputed && !x.suggestion && !x.problem)].filter((x) => x.state === 'waiting');       // cut off while it was put in
     if (!c && pages.length + notes.length) {
