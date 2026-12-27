@@ -90,7 +90,7 @@ await check('tabbing past a face without choosing restores the saved face and al
   const saved = await font();
   await p.getByRole('button', { name: 'OpenDyslexic', exact: true }).focus();
   ok((await font()).includes('OpenDyslexic'), 'preview');
-  while (await p.locator('.face-option:focus').count()) await p.keyboard.press('Tab');
+  for (let n = await p.locator('.face-option').count(); n && await p.locator('.face-option:focus').count(); n--) await p.keyboard.press('Tab');
   equal(await font(), saved, 'no preview after leaving the rows');
   ok(!await p.locator('.book.ragged').count(), 'even again');
 });
