@@ -110,8 +110,14 @@ try {
   const page = path.join(pages, '2026-01-04.md');
   await fs.writeFile(page, 'Morning.');
   await setExclusion(dir, 'h-2026-01-04');
+  const cache = path.join(dir, '.alexandria', 'entry-prints.json');
+  await fs.writeFile(cache, '{"seen":[');
   const reading = async () => (await exclusionsForAgents(dir)).items.some(x => x.ref === 'all:memory');
   assert.equal(await reading(), false);
+  const rebuilt = JSON.parse(await fs.readFile(cache, 'utf8'));
+  assert.deepEqual(rebuilt.seen, ['2026-01-04.md']);
+  assert.ok(rebuilt.files['2026-01-04.md'].hash);
+  assert.equal(await fs.readFile(page, 'utf8'), 'Morning.');
   fs.readdir = (at, opts) => at === pages
     ? Promise.reject(Object.assign(new Error('busy'), { code: 'EBUSY' }))
     : readdir(at, opts);

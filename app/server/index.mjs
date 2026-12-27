@@ -14,7 +14,7 @@ import {
 } from './archive.mjs';
 import { attachArchiveEvents, broadcastArchiveChange, closeEventStreams } from './events.mjs';
 import { answerFor } from './writers.mjs';
-import { closeNoteIndex } from './notes/index-db.mjs';
+import { closeNoteIndex, syncNoteIndex } from './notes/index-db.mjs';
 import { followEntryRules } from './memory/privacy.mjs';
 import { followNoteRules } from './notes/moved-outside.mjs';
 import { shutdownAllOcrWorkers } from './import/ocr.mjs';
@@ -368,6 +368,8 @@ export async function startServer({
   attachArchiveEvents(resolvedArchiveDir);
   const entryRules = await followEntryRules(resolvedArchiveDir, archiveIndex);
   const noteRules = followNoteRules(resolvedArchiveDir, archiveIndex);
+  const folder = new AbortController();
+  archiveIndex.startFolderList(() => syncNoteIndex(resolvedArchiveDir, { signal: folder.signal }));
   const syncMonitor = startSyncMonitor(resolvedArchiveDir, {
     isBusy: () => archiveIndex.isColdIndexing(),
     onAutoMerged: async () => {
@@ -450,6 +452,8 @@ export async function startServer({
           await noted();
           await stopSyncMonitor(resolvedArchiveDir).catch(() => {});
           await archiveIndex.stopColdWorker().catch(() => {});
+          folder.abort();
+          await archiveIndex.folderList;
           await stopCheckScheduler(resolvedArchiveDir).catch(() => {});
           await archiveIndex.flushPendingSync().catch(() => {});
           await entryRules.stop();
