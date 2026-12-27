@@ -447,7 +447,12 @@ export function createPharosScene(canvas, opts = {}) {
           const ripple = vnoise(xm * 0.0075 - t * 0.16 * rw.speed, i * 0.52 + rw.p2);
           const pMask = smoothstep(0.28, 0.68, patch + lit * 0.14);
           const rMask = smoothstep(0.22, 0.68, ripple + lit * 0.12);
-          const gAmt = clamp((lit - 0.08) * 1.32 * pMask * rMask, 0, 1);
+          let gAmt = clamp((lit - 0.08) * 1.32 * pMask * rMask, 0, 1);
+          if (station > 0 && gAmt > 0.01) {
+            const cueX = W * (W <= 760 ? 0.50 : 0.58), cueY = H - (W <= 760 ? 70 : clamp(H * 0.046, 28, 58) + 16);
+            const cd = Math.hypot((xm - cueX) / (W <= 760 ? 175 : 250), (yBase - cueY) / 50);
+            gAmt *= smoothstep(0.50, 1.55, cd);
+          }
           if (gAmt > 0.04) {
             const r = Math.round(mix(196, 255, gAmt)), g = Math.round(mix(132, 242, gAmt)), b = Math.round(mix(66, 200, gAmt));
             const a = clamp(0.16 + gAmt * 0.82, 0.14, 0.96).toFixed(3);

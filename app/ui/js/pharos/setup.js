@@ -43,7 +43,7 @@ export function mountPharosSetup(host, { onOpenLibrary, onBringIn } = {}) {
   const looksGrid = h('div', { class: 'ph-looks', role: 'radiogroup', 'aria-label': 'The look' });
 
   const openBtn = h('button', {
-    type: 'button', class: 'ph-open-lib',
+    type: 'button', class: 'primary ph-open-lib',
     onclick: () => { if (onOpenLibrary) onOpenLibrary(); else go('#library', { replace: true }); },
   }, 'Open your library');
 
