@@ -10,7 +10,7 @@ import { setExclusion, getExclusions, loadArchiveExclusionMap, matchExclusion } 
 import { readAllowedLinkedNote } from '../memory/linked-notes.mjs';
 import { ensureNoteIndexReady } from '../notes/index-db.mjs';
 import { getNote, validateRelPath } from '../notes/store.mjs';
-import { folderRenamed, inFolders, novelOf, novelOfNote, renamed, everyNote } from '../team/novel.mjs';
+import { folderRenamed, folderTier, inFolders, isOldPaper, novelOf, novelOfNote, renamed, everyNote } from '../team/novel.mjs';
 
 const file = dir => safeResolve(dir, 'memory', 'project-rules.json');
 const saved = dir => readJsonIfExists(file(dir), []);
@@ -79,8 +79,17 @@ export async function ruleList(dir, { work, folder, path, summary }) {
     const n = await getNote(dir, r.path).catch(() => null);
     if (n && n.rev !== r.rev) Object.assign(r, { changed: true, rev: n.rev });
   }
+  const chosenRoots = novel ? novel.folders : (folder ? [folder] : []);
   const notes = (await everyNote(dir)).filter(n => beside(n.path) || (novel ? inFolders(n.path, novel.folders) : within(n.path, folder)));
-  const candidates = notes.map(({ path, rev, allowAgents }) => ({ path, rev, open: allowAgents, skill: skillFile(path), suggested: suggestion(path) || /(^|\/)skills\/[^/]+\/skill\.md$/i.test(path) }));
+  const candidates = notes
+    .map(({ path, rev, allowAgents }) => ({
+      path,
+      rev,
+      open: allowAgents,
+      skill: skillFile(path),
+      suggested: !isOldPaper(path, chosenRoots) && (suggestion(path) || /(^|\/)skills\/[^/]+\/skill\.md$/i.test(path)),
+    }))
+    .sort((a, b) => folderTier(a.path, chosenRoots) - folderTier(b.path, chosenRoots));
   const taken = new Set(), order = new Map(rules.map((r, i) => [r.path, i]));
   const rank = c => order.get(c.path) ?? Infinity;
   for (const c of candidates.filter(c => c.skill && c.open).sort((a, b) => rank(a) - rank(b))) {

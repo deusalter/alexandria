@@ -120,7 +120,24 @@ html[data-light=night] .page.studio-home {
 
 .sh-works {
   position: relative;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
 }
+.sh-proj-direct {
+  max-width: 18ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sh-folder-heading {
+  margin: 0;
+  border-bottom-color: transparent;
+}
+.sh-quick-host[hidden] { display: none; }
+.sh-desk-folder { grid-template-columns: minmax(0, 720px); justify-content: center; }
+.sh-folder-pane { border-left: 0; padding-left: 0; }
+.sh-folder-line-item.is-old .sh-folder-name { color: var(--ink-soft); font-style: italic; }
 .sh-works-btn {
   font-family: var(--f-label);
   font-size: max(13.5px, var(--t-2));

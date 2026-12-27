@@ -55,6 +55,8 @@ export function placeName(r) {
     const rawArg = r.arg || lastText('studio');
     if (rawArg === 'projects') {
       what = 'All projects';
+    } else if (rawArg && rawArg.startsWith('folder/')) {
+      what = dec(rawArg.slice('folder/'.length));
     } else {
       const c = A.get(rawArg) || (rawArg && A.get(rawArg.split('/')[0]));
       const m = c && (c.manuscriptId ? A.get(c.manuscriptId) : c);

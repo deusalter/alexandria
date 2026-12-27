@@ -13,6 +13,8 @@ import { castFor } from '../people/index.mjs';
 import { keyOf } from '../people/cast.mjs';
 import { cutBy, plain, takesOut } from './hand.mjs';
 import { closed, struck } from '../../ui/desk/withheld.js';
+import { compareNoteOrder, folderTier, isLivingCore, isOldPaper } from '../../ui/studio/living.js';
+export { compareNoteOrder, folderTier, isLivingCore, isOldPaper };
 
 const filePath = (archiveDir, id) => safeResolve(manuscriptDir(archiveDir, id), 'belongs.json');
 const under = (path, folder) => path.toLowerCase().startsWith(folder.toLowerCase() + '/');
@@ -99,14 +101,15 @@ export async function reachOf(archiveDir, novel, about) {
   const own = page || (called && (its.find((n) => [n.title, ...n.also].some((s) => keyOf(s) === keyOf(called))) || its.find((n) => alike(n.title, called)))) || null;
   const thread = threadOf(cast, line, about);
   const where = line ? Object.keys(line.at).map(Number).sort((a, b) => a - b).filter((n) => chapters.some((c) => c.n === n && c.open)) : [];
-  return { draft, cast, texts, thread, much: (n) => line?.at[n]?.length || 0, chapters, notes: its, name: line?.name || about.name || null, names: [about.name, line?.name, ...(line?.also || []), ...(called && own ? [own.title, ...own.also] : [])].filter(Boolean), page: own?.open ? own.path : null, where: about.n && !where.includes(about.n) ? [about.n, ...where] : where };
+  return { draft, cast, texts, thread, folders: novel.folders || [], much: (n) => line?.at[n]?.length || 0, chapters, notes: its, name: line?.name || about.name || null, names: [about.name, line?.name, ...(line?.also || []), ...(called && own ? [own.title, ...own.also] : [])].filter(Boolean), page: own?.open ? own.path : null, where: about.n && !where.includes(about.n) ? [about.n, ...where] : where };
 }
 
-/** The notes that name them, the one that does it most first; their own page is not among them. What you wrote to yourself in one is not looked at. */
+/** The notes that name them, living folders before old paper and the one that does it most first; their own page is not among them. What you wrote to yourself in one is not looked at. */
 export async function namingThem(archiveDir, reach, most = 12) {
   const others = new Set((reach.cast.lines || []).map((l) => [l.name, ...l.also]).filter((l) => !l.some((n) => reach.names.includes(n))).flatMap((l) => l.flatMap(partsOf))), forms = [...new Set(reach.names.flatMap((n) => [n, ...partsOf(n).filter((w) => !others.has(w))]))]; if (!forms.length) return [];
-  const got = await Promise.all(reach.notes.filter((n) => n.open && n.path !== reach.page).map(async (n) => { const text = closed(struck(plain(await fs.readFile(safeResolve(archiveDir, 'memory', 'notes', ...n.path.split('/')), 'utf8').catch(() => '')))); return [n.path, Math.max(...forms.map((s) => times(s, text)))]; }));
-  return got.filter(([, n]) => n).sort((a, b) => b[1] - a[1]).slice(0, most).map(([path]) => path);
+  const roots = reach.folders || [];
+  const got = await Promise.all(reach.notes.filter((n) => n.open && n.path !== reach.page).map(async (n) => { const text = closed(struck(plain(await fs.readFile(safeResolve(archiveDir, 'memory', 'notes', ...n.path.split('/')), 'utf8').catch(() => '')))); return [n.path, Math.max(...forms.map((s) => times(s, text))), folderTier(n.path, roots)]; }));
+  return got.filter(([, n]) => n).sort((a, b) => a[2] - b[2] || b[1] - a[1]).slice(0, most).map(([path]) => path);
 }
 
 // ---- what goes further than you asked ----

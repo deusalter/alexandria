@@ -1,6 +1,7 @@
 // The part of a book's notes that Studio Home has room for. Matching is
 // against the chapter and plan on the screen, including changes just made.
 import { setImmediate } from 'node:timers/promises';
+import { folderTier } from '../../ui/studio/living.js';
 import { mentionsName } from '../../ui/studio/mentions.js';
 import { httpError } from '../http.mjs';
 import { exclusionsForAgents } from '../memory/privacy.mjs';
@@ -23,11 +24,12 @@ export async function homeNotes(archiveDir, request, res) {
       path: n.path, title: n.title, opening: n.opening, folder: n.folder, allowAgents: access(n.path).allowed,
     }));
   }
-  if (find || folder) return { notes: await cards(pool.filter(n => find || n.folder === folder)) };
+  const group = n => folderTier(n.path, belongs.folders) === 2 ? '__old_paper__' : n.folder;
+  if (find || folder) return { notes: await cards(pool.filter(n => find || group(n) === folder)) };
 
   const counts = new Map();
   for (const n of pool.length ? pool : rows) {
-    const name = pool.length ? n.folder : n.folder.split('/')[0];
+    const name = pool.length ? group(n) : n.folder.split('/')[0];
     if (name) counts.set(name, (counts.get(name) || 0) + 1);
   }
   const folders = [...counts].map(([folder, count]) => ({ folder, count }));
@@ -50,8 +52,10 @@ export async function homeNotes(archiveDir, request, res) {
     if (mentionsName(haystack, note.title)) score += 6;
     if (JSON.parse(note.aliases_json || '[]').some(alias => mentionsName(haystack, alias))) score += 4;
     if (!score && title.trim().length >= 4 && mentionsName(note.opening, title)) score += 2;
-    if (score) scored.push({ note, score });
+    if (score) scored.push({ note, score, tier: folderTier(note.path, belongs.folders) });
   }
-  scored.sort((a, b) => b.score - a.score || b.note.words - a.note.words);
-  return { belongs, folders, used, total: pool.length, notes: await cards(scored.map(s => s.note)) };
+  const living = scored.filter(s => s.tier < 2);
+  const picked = living.length ? living : scored;
+  picked.sort((a, b) => a.tier - b.tier || b.score - a.score || b.note.words - a.note.words);
+  return { belongs, folders, used, total: pool.length, notes: await cards(picked.map(s => s.note)) };
 }

@@ -4,9 +4,11 @@
 // Below: the chosen chapter's plan/scenes/dialogue/open questions on the left,
 // and chapter-scoped notes + inline book folders + one-line new note on the right.
 import { mentionsName } from './mentions.js';
-import { enc } from '../js/address.js';
+import { dec, enc } from '../js/address.js';
 import { h, md, shape } from '../js/dom.js';
 import { drawStrands, selectStrands } from './home-strands.js';
+import { folderTier, isOldPaper } from './living.js';
+import { makeQuickThoughtBar } from './thought.js';
 import { nn, UNTITLED } from './text.js';
 
 const STATUSES = [
@@ -245,6 +247,27 @@ function renderNoteMarkdown(raw, onWikiLink) {
   return frag;
 }
 
+function drawWaitingCords() {
+  const svg = shape('svg', {
+    class: 'sh-waiting-cords',
+    viewBox: '0 0 1200 180',
+    preserveAspectRatio: 'none',
+    'aria-hidden': 'true',
+  });
+  for (const y of [34, 62, 90, 118, 146]) {
+    svg.append(
+      shape('path', { class: 'sh-waiting-cord', d: `M24,${y} Q600,${y + 4} 1176,${y}` }),
+      shape('circle', { class: 'sh-waiting-peg', cx: '24', cy: String(y), r: '2.2' }),
+      shape('circle', { class: 'sh-waiting-peg', cx: '1176', cy: String(y), r: '2.2' })
+    );
+  }
+  return svg;
+}
+
+function projectHref(p) {
+  return p.notesOnly ? `#studio/folder/${enc(p.folder)}` : `#studio/${p.chosenWorkId || p.id}/home`;
+}
+
 export function mountHome(host, route, ctx) {
   const allMs = ctx.A.manuscripts || [];
   const wantedId = String(route.arg || '').split('/')[0] || String(ctx.store.get('last.studio', '') || '').split('/')[0];
@@ -264,6 +287,8 @@ export function mountHome(host, route, ctx) {
   const msId = msMeta.id;
   const essay = /^essays?$/.test(msMeta.kind || '');
   let dead = false;
+  const reads = new AbortController();
+  const read = (url) => ctx.api('GET', url, null, { signal: reads.signal });
 
   // Live state
   let draft = null;
@@ -272,17 +297,18 @@ export function mountHome(host, route, ctx) {
   let people = null;
   let peopleNotes = {};
   let belongs = { folders: [], showFirst: false, guessed: true };
-  const reads = new AbortController();
-  const read = url => ctx.api('GET', url, null, { signal: reads.signal });
   const requestNotes = body => ctx.api('POST', '/api/studio/notes', { id: msId, ...body }, { signal: reads.signal });
   let summary = { notes: [], folders: [], total: 0, used: [] }, requested = 0;
   let forFind = null;
   const contents = new Map();
+  let studioProjects = [], notesLoaded = false;
   let askedList = [];
   let selectedN = null;
   let stoppedN = null;
   let activeStrand = null;
   let noteQuery = '';
+  let quickThoughtOpen = false;
+  let switcherOpen = false;
   const openFolders = new Set();
   const folderShown = new Map();
   let findShown = 24;
@@ -309,6 +335,7 @@ export function mountHome(host, route, ctx) {
   // Root DOM (.page.studio ensures theme rules and shell walks recognize Studio)
   const root = h('div', { class: 'page studio studio-home even', 'data-ms': msId });
   const headerEl = h('header', { class: 'sh-head' });
+  const quickThoughtHost = h('div', { class: 'sh-quick-host', hidden: true });
   const undoBar = h('div', { class: 'sh-undo', role: 'status', 'aria-live': 'polite', hidden: true });
 
   // Panorama: transparent left rail for thread names (exact page paper!) + scrollable gatherings & sewn SVG
@@ -327,7 +354,7 @@ export function mountHome(host, route, ctx) {
   const rightPane = h('div', { class: 'sh-pane sh-pane-notes' });
   deskEl.append(leftPane, rightPane);
 
-  root.append(headerEl, undoBar, panoramaEl, deskEl);
+  root.append(headerEl, quickThoughtHost, undoBar, panoramaEl, deskEl);
   host.append(root);
 
   const chapters = () => draft?.manuscript?.chapters || [];
@@ -450,6 +477,7 @@ export function mountHome(host, route, ctx) {
     }
     belongs = next.belongs;
     summary = next;
+    notesLoaded = true;
     return true;
   }
 
@@ -461,13 +489,14 @@ export function mountHome(host, route, ctx) {
 
   function bookSubfolders() {
     return summary.folders.map(({ folder, count }) => {
-      let label = folder;
+      const oldPaper = folder === '__old_paper__';
+      let label = oldPaper ? 'Old paper' : folder;
       for (const root of belongs.folders) {
         if (folder.toLowerCase() === root.toLowerCase()) { label = root.split('/').pop(); break; }
         if (folder.toLowerCase().startsWith(root.toLowerCase() + '/')) { label = folder.slice(root.length + 1); break; }
       }
-      return { key: folder, label, count, notes: contents.get(folder) || [] };
-    }).sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+      return { key: folder, label, count, oldPaper, tier: oldPaper ? 2 : folderTier(folder, belongs.folders), notes: contents.get(folder) || [] };
+    }).sort((a, b) => a.tier - b.tier || b.count - a.count || a.label.localeCompare(b.label));
   }
 
   function chooseableFolders() {
@@ -530,6 +559,65 @@ export function mountHome(host, route, ctx) {
     });
   }
 
+  function knownProjects() {
+    if (studioProjects.length) return studioProjects;
+    return (ctx.A.manuscripts || []).map((m) => ({
+      id: m.id, chosenWorkId: m.id, notesOnly: false, key: `work:${m.id}`,
+      title: m.title || UNTITLED, folder: null, works: [{ id: m.id, title: m.title || UNTITLED }],
+      leadWork: { id: m.id, stoppedN: 1 },
+    }));
+  }
+
+  function closeSwitcher() {
+    switcherOpen = false;
+    const menu = headerEl.querySelector('.sh-works-menu');
+    const btn = headerEl.querySelector('.sh-works-toggle');
+    if (menu) menu.hidden = true;
+    btn?.setAttribute('aria-expanded', 'false');
+  }
+
+  function openSwitcher({ focusFirst = false } = {}) {
+    const menu = headerEl.querySelector('.sh-works-menu');
+    const btn = headerEl.querySelector('.sh-works-toggle');
+    if (!menu) return false;
+    switcherOpen = true;
+    menu.hidden = false;
+    btn?.setAttribute('aria-expanded', 'true');
+    if (focusFirst) menu.querySelector('.sh-works-item')?.focus();
+    return true;
+  }
+
+  function toggleQuickThought(open = !quickThoughtOpen) {
+    quickThoughtOpen = open;
+    if (!open) {
+      quickThoughtHost.hidden = true;
+      quickThoughtHost.replaceChildren();
+      return;
+    }
+    closeSwitcher();
+    const list = knownProjects();
+    const other = list.find((p) => !p.works?.some((w) => w.id === msId));
+    const { form, input } = makeQuickThoughtBar({
+      api: ctx.api,
+      projects: list,
+      defaultKey: other?.key || list[0]?.key || '',
+      onClose: () => toggleQuickThought(false),
+      onKept: (res, target) => {
+        if (res?.error) { setStatus(res.error); return; }
+        toggleQuickThought(false);
+        setStatus(`Kept for ${target.title || UNTITLED}.`);
+        if (target.works?.some((w) => w.id === msId)) {
+          contents.clear();
+          forFind = null;
+          refreshChapterNotes();
+        }
+      },
+    });
+    quickThoughtHost.replaceChildren(form);
+    quickThoughtHost.hidden = false;
+    input.focus();
+  }
+
   function renderHeader() {
     const m = draft?.manuscript || msMeta;
     const chs = chapters();
@@ -539,7 +627,11 @@ export function mountHome(host, route, ctx) {
     const stoppedTitle = stoppedCh ? chapterLabel(stoppedCh, Math.max(0, stoppedIdx), essay) : '';
     const writeHref = stoppedCh ? `#studio/${msId}/${nn(stoppedCh.n)}` : `#studio/${msId}`;
 
-    const others = (ctx.A.manuscripts || []).filter((x) => x.id !== msId);
+    const allProj = knownProjects();
+    const curProj = allProj.find((p) => p.works?.some((w) => w.id === msId)) || null;
+    const otherProj = allProj.filter((p) => p !== curProj);
+    const siblingWorks = (curProj?.works || []).filter((w) => w.id !== msId);
+
     const titleInput = h('input', {
       type: 'text',
       class: 'sh-work-title',
@@ -571,32 +663,56 @@ export function mountHome(host, route, ctx) {
     });
 
     let worksEl = null;
-    if (others.length) {
+    if (otherProj.length || siblingWorks.length) {
+      const inlineTargets = [
+        ...siblingWorks.map((w) => ({ label: w.title || UNTITLED, href: `#studio/${w.id}/home` })),
+        ...otherProj.map((p) => ({ label: p.title || UNTITLED, href: projectHref(p) })),
+      ];
+      const shownInline = inlineTargets.slice(0, 2);
       const list = h(
         'div',
-        { class: 'sh-works-menu', hidden: true, role: 'menu' },
-        h('a', { class: 'sh-works-item sh-works-all', role: 'menuitem', href: '#studio/projects' }, 'All projects'),
-        ...others.map((o) =>
-          h('a', { class: 'sh-works-item', role: 'menuitem', href: `#studio/${o.id}/home` }, o.title || UNTITLED)
+        { class: 'sh-works-menu', hidden: !switcherOpen, role: 'menu' },
+        ...inlineTargets.map((t) =>
+          h('a', { class: 'sh-works-item', role: 'menuitem', href: t.href, onclick: () => closeSwitcher() }, t.label)
         ),
-        h('a', { class: 'sh-works-item sh-works-new', role: 'menuitem', href: '#studio/new' }, 'New project')
+        otherProj.length
+          ? h('a', { class: 'sh-works-item sh-works-all', role: 'menuitem', href: '#studio/projects', onclick: () => closeSwitcher() }, 'All projects')
+          : null,
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'sh-works-item sh-works-thought',
+            role: 'menuitem',
+            onclick: () => toggleQuickThought(true),
+          },
+          'Note a thought'
+        ),
+        h('a', { class: 'sh-works-item sh-works-new', role: 'menuitem', href: '#studio/new', onclick: () => closeSwitcher() }, 'New project')
       );
       const toggleBtn = h(
         'button',
         {
           type: 'button',
-          class: 'sh-works-btn',
-          'aria-expanded': 'false',
+          class: 'sh-works-btn sh-works-toggle',
+          'aria-expanded': String(switcherOpen),
           'aria-haspopup': 'menu',
-          onclick: () => {
-            const open = !list.hidden;
-            list.hidden = open;
-            toggleBtn.setAttribute('aria-expanded', String(!open));
+          title: 'Switch project (Alt+P)',
+          onclick: (e) => {
+            e.stopPropagation();
+            if (switcherOpen) closeSwitcher();
+            else openSwitcher();
           },
         },
-        'Works'
+        otherProj.length > 2 ? 'All projects' : 'More'
       );
-      worksEl = h('div', { class: 'sh-works' }, toggleBtn, list);
+      worksEl = h(
+        'div',
+        { class: 'sh-works' },
+        ...shownInline.map((t) => h('a', { class: 'sh-works-btn sh-proj-direct', href: t.href }, t.label)),
+        toggleBtn,
+        list
+      );
     } else {
       worksEl = h('a', { class: 'sh-works-btn', href: '#studio/new' }, 'New');
     }
@@ -619,7 +735,6 @@ export function mountHome(host, route, ctx) {
       h('a', { href: `#export/${msId}` }, 'Export')
     );
 
-    // Top button is one distinct button: "Continue · <chapter>" (or "Write" when solo thought)
     const isSolo = chs.length === 1 && totalWords === 0;
     const continueLabel = isSolo ? 'Write' : stoppedTitle ? `Continue · ${stoppedTitle}` : 'Continue';
     const continueBtn = h('a', { class: 'sh-write-btn sh-continue-btn', href: writeHref }, continueLabel);
@@ -628,27 +743,6 @@ export function mountHome(host, route, ctx) {
       h('div', { class: 'sh-head-left' }, titleInput, worksEl, h('span', { class: 'sh-stats' }, statsBits.join(' · '))),
       h('div', { class: 'sh-head-right' }, tools, continueBtn)
     );
-  }
-
-  function drawWaitingCords() {
-    const svg = shape('svg', {
-      class: 'sh-waiting-cords',
-      viewBox: '0 0 1200 180',
-      preserveAspectRatio: 'none',
-      'aria-hidden': 'true',
-    });
-    const ys = [34, 62, 90, 118, 146];
-    for (const y of ys) {
-      svg.append(
-        shape('path', {
-          class: 'sh-waiting-cord',
-          d: `M24,${y} Q600,${y + 4} 1176,${y}`,
-        }),
-        shape('circle', { class: 'sh-waiting-peg', cx: '24', cy: String(y), r: '2.2' }),
-        shape('circle', { class: 'sh-waiting-peg', cx: '1176', cy: String(y), r: '2.2' })
-      );
-    }
-    return svg;
   }
 
   function renderPanorama() {
@@ -1920,6 +2014,8 @@ export function mountHome(host, route, ctx) {
       } else rightPane.replaceChildren(...items.filter(Boolean), makeOneLineNewNote(primaryFolder));
     };
     const primaryFolder = belongs.folders?.[0] || '';
+    const isSharedProject = studioProjects.some((p) => !p.notesOnly && p.works?.length > 1 && p.works.some((w) => w.id === msId));
+    const mountRules = (el) => window.renderProjectRules?.(el, msId, isSharedProject && primaryFolder ? { folder: primaryFolder } : undefined);
 
     const rulesMount = h('div', { class: 'sh-project-rules', 'data-project-rules': msId });
 
@@ -1932,6 +2028,11 @@ export function mountHome(host, route, ctx) {
         ? h('a', { class: 'sh-notes-open', href: '#human-memory/f/' + enc(primaryFolder) }, 'In Notes')
         : null
     );
+
+    if (!notesLoaded) {
+      rightPane.replaceChildren(rulesMount, head);
+      return;
+    }
 
     // Case 1: No folder attached to this book yet -> plain folder lines (other books' folders last) + one-line New note
     if (!total) {
@@ -1965,7 +2066,7 @@ export function mountHome(host, route, ctx) {
         : null;
 
       paint(rulesMount, head, folderPicks);
-      window.renderProjectRules?.(rulesMount, msId, { folders: belongs?.folders || [] });
+      mountRules(rulesMount);
       return;
     }
 
@@ -2032,12 +2133,15 @@ export function mountHome(host, route, ctx) {
     let bodyNodes = [];
 
     if (q) {
-      const allFound = (forFind || []).filter(
-        (n) =>
-          String(n.title || '').toLowerCase().includes(q) ||
-          String(n.opening || '').toLowerCase().includes(q) ||
-          String(n.folder || '').toLowerCase().includes(q)
-      );
+      const roots = belongs?.folders || [];
+      const allFound = (forFind || [])
+        .filter(
+          (n) =>
+            String(n.title || '').toLowerCase().includes(q) ||
+            String(n.opening || '').toLowerCase().includes(q) ||
+            String(n.folder || '').toLowerCase().includes(q)
+        )
+        .sort((a, b) => folderTier(a.path, roots) - folderTier(b.path, roots));
       const shown = allFound.slice(0, findShown);
       bodyNodes = [
         shown.length
@@ -2087,7 +2191,7 @@ export function mountHome(host, route, ctx) {
                 const visible = isOpen ? fg.notes.slice(0, limit) : [];
                 return h(
                   'li',
-                  { class: 'sh-folder-line-item' + (isOpen ? ' is-open' : '') },
+                  { class: 'sh-folder-line-item' + (isOpen ? ' is-open' : '') + (fg.oldPaper ? ' is-old' : '') },
                   h(
                     'button',
                     {
@@ -2122,7 +2226,7 @@ export function mountHome(host, route, ctx) {
     // Keep heading and Find in sight while the notes scroll; one-line "New note" stands at the bottom
     const stickyTop = h('div', { class: 'sh-notes-sticky' }, rulesMount, head, findInput);
     paint(stickyTop, ...bodyNodes);
-    window.renderProjectRules?.(rulesMount, msId, { folders: belongs?.folders || [] });
+    mountRules(rulesMount);
 
     if (keepFindFocus || active?.matches('.sh-note-find')) {
       const f = rightPane.querySelector('.sh-note-find');
@@ -2235,36 +2339,21 @@ export function mountHome(host, route, ctx) {
 
   async function loadAll() {
     const encId = encodeURIComponent(msId);
-    // Leave connections for the page you go to. Do not start the
-    // second set of reads if you have already left this one.
-    const at = '/api/manuscripts/' + encId;
-    const [draftRes, plansRes, askedRes] = await Promise.all([
-      read(at + '/draft'),
-      read(at + '/plans').catch(() => ({ plans: {} })),
-      read(at + '/asked').catch(() => ({ asked: [] })),
+    // Stage 1: render chapters and plan pane as soon as draft + plans arrive (do not wait on people/notes/projects)
+    const [draftRes, plansRes] = await Promise.all([
+      read(`/api/manuscripts/${encId}/draft`),
+      read(`/api/manuscripts/${encId}/plans`).catch(() => ({ plans: {} })),
     ]);
-    if (reads.signal.aborted) return;
-    const [peopleRes, peopleNotesRes] = await Promise.all([
-      read(at + '/people').catch(() => null),
-      read(at + '/people/notes').catch(() => ({ notes: {} })),
-    ]);
-    if (reads.signal.aborted) return;
+    if (dead) return;
+
     draft = draftRes;
     if (plansRes?.emptyRev) emptyPlanRev = plansRes.emptyRev;
     plansByN = new Map();
     for (const [k, p] of Object.entries(plansRes?.plans || {})) plansByN.set(Number(k), p);
-    people = peopleRes;
-    peopleNotes = peopleNotesRes?.notes || {};
-    askedList = askedRes?.asked || [];
 
     stoppedN = resolveStoppedChapter();
     const qCh = Number(route.query?.get?.('ch'));
     selectedN = qCh && chapterByN(qCh) ? qCh : stoppedN;
-    // The book and plan still open if its notes cannot be read.
-    try { await chapterNotes(); }
-    catch { if (!reads.signal.aborted) setStatus('Could not read your notes.'); }
-    if (reads.signal.aborted) return;
-
     const chs = chapters();
     const ps = parts();
     if (ps.length > 1 && chs.length > AUTO_FOLD_THRESHOLD) {
@@ -2278,10 +2367,6 @@ export function mountHome(host, route, ctx) {
     renderPlanPane();
     renderNotesPane();
 
-    if (!people || people.fresh === false) {
-      refreshPeopleNow();
-    }
-
     requestAnimationFrame(() => {
       if (dead) return;
       const selEl = stripEl.querySelector(`.sh-chapter[data-n="${selectedN}"]`);
@@ -2294,10 +2379,62 @@ export function mountHome(host, route, ctx) {
       }
       scheduleStrandsRedraw();
     });
+
+    // Stage 2: stream threads, notes/projects, and agent remarks without blocking or disturbing typing
+    Promise.all([
+      read(`/api/manuscripts/${encId}/people`).catch(() => null),
+      read(`/api/manuscripts/${encId}/people/notes`).catch(() => ({ notes: {} })),
+    ]).then(([peopleRes, peopleNotesRes]) => {
+      if (dead) return;
+      people = peopleRes;
+      peopleNotes = peopleNotesRes?.notes || {};
+      const liveChs = chapters();
+      const isSolo = liveChs.length === 1 && Number(liveChs[0].words || 0) === 0;
+      currentStrands = isSolo
+        ? []
+        : selectStrands({ people, plansByN, selectedN, chapterNs: liveChs.map((c) => Number(c.n)) });
+      panoramaEl.classList.toggle('has-strands', currentStrands.length > 0);
+      scheduleStrandsRedraw();
+      if (notesLoaded && !rightPane.contains(document.activeElement)) renderNotesPane();
+      if (!people || people.fresh === false) refreshPeopleNow();
+    });
+
+    refreshChapterNotes();
+    read('/api/studio/projects').catch(() => ({ projects: [] })).then(projRes => {
+      if (dead) return;
+      studioProjects = projRes?.projects || [];
+      if (!headerEl.contains(document.activeElement)) renderHeader();
+      if (!rightPane.contains(document.activeElement)) renderNotesPane();
+    });
+
+    read(`/api/manuscripts/${encId}/asked`).catch(() => ({ asked: [] })).then((askedRes) => {
+      if (dead) return;
+      const next = askedRes?.asked || [];
+      if (!next.length) return;
+      askedList = next;
+      renderPlanPane();
+    });
   }
+
+  const onDocClick = (e) => {
+    if (switcherOpen && !e.target?.closest?.('.sh-works')) closeSwitcher();
+  };
+  document.addEventListener('click', onDocClick);
 
   const onKey = (e) => {
     if (dead || ctx.over?.(e)) return;
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === 'p') {
+      e.preventDefault();
+      if (switcherOpen) closeSwitcher();
+      else if (!openSwitcher({ focusFirst: true })) ctx.go?.('#studio/projects');
+      return;
+    }
+    if (e.key === 'Escape' && switcherOpen) {
+      e.preventDefault();
+      closeSwitcher();
+      headerEl.querySelector('.sh-works-toggle')?.focus();
+      return;
+    }
     const isMod = e.ctrlKey || e.metaKey;
     if (isMod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z') {
       const tag = document.activeElement?.tagName;
@@ -2345,19 +2482,158 @@ export function mountHome(host, route, ctx) {
     },
     save() {
       flushPendingPlanSave();
-      return planLine;
+      return planLine.then(() => unsavedByN.size === 0 && planConflictByN.size === 0);
     },
     leave() { reads.abort(); },
     destroy() {
       reads.abort();
       flushPendingPlanSave();
       dead = true;
+      reads.abort();
       clearTimeout(statusTimer);
       cancelAnimationFrame(redrawStrandsRaf);
+      document.removeEventListener('click', onDocClick);
       document.removeEventListener('keydown', onKey);
       ro.disconnect();
       root.remove();
       return planLine;
     },
+  };
+}
+
+/** Notes-only project view (#studio/folder/<encoded>): thought slip on waiting cords, living-first notes, Write to start first work. */
+export function mountFolderHome(host, route, ctx) {
+  const folder = dec(String(route.arg || '').replace(/^folder\//, '')).replace(/^\/+|\/+$/g, '');
+  let dead = false, allArchiveNotes = [], studioProjects = [], expandedNotePath = null, noteQuery = '', findShown = 24, switcherOpen = false, creating = false;
+  const noteBodyCache = new Map(), openFolders = new Set(), folderShown = new Map(), reads = new AbortController();
+  const read = (url) => ctx.api('GET', url, null, { signal: reads.signal });
+  const root = h('div', { class: 'page studio studio-home is-solo is-notes-only even', 'data-folder': folder });
+  const headerEl = h('header', { class: 'sh-head' }), quickThoughtHost = h('div', { class: 'sh-quick-host', hidden: true });
+  const undoBar = h('div', { class: 'sh-undo', role: 'status', 'aria-live': 'polite', hidden: true });
+  const panoramaEl = h('section', { class: 'sh-panorama', 'aria-label': 'Thought' }), deskEl = h('section', { class: 'sh-desk sh-desk-folder', 'aria-label': 'Project notes' });
+  root.append(headerEl, quickThoughtHost, undoBar, panoramaEl, deskEl);
+  host.append(root);
+
+  const folderNotes = () => allArchiveNotes.filter((n) => String(n.path || '').toLowerCase().startsWith(folder.toLowerCase() + '/'));
+  const setStatus = (msg) => { undoBar.hidden = !msg; undoBar.replaceChildren(msg ? h('span', { class: 'sh-undo-msg' }, msg) : ''); if (msg) ctx.announce?.(msg); };
+
+  async function beginWriting() {
+    if (creating || !folder) return;
+    creating = true;
+    try {
+      const created = await ctx.api('POST', '/api/manuscripts', { title: folder.split('/').pop() || UNTITLED, kind: 'novel' });
+      const id = created?.manuscript?.id;
+      if (!id) throw new Error('Could not start a work.');
+      await ctx.api('PUT', `/api/manuscripts/${encodeURIComponent(id)}/belongs`, { folders: [folder], showFirst: false });
+      await ctx.made?.();
+      ctx.go(`#studio/${id}/01`);
+    } catch (err) { creating = false; setStatus(err?.message || 'Could not start writing.'); }
+  }
+
+  function renderAll({ keepFindFocus = false } = {}) {
+    const pool = folderNotes(), living = pool.filter((n) => !isOldPaper(n.path, [folder]));
+    const firstThought = cleanExcerpt(living[0]?.opening || living[0]?.title || pool[0]?.opening || '', 220);
+    const otherProj = studioProjects.filter((p) => !(p.notesOnly && p.folder?.toLowerCase() === folder.toLowerCase()));
+    const menu = h('div', { class: 'sh-works-menu', hidden: !switcherOpen, role: 'menu' },
+      ...otherProj.map((p) => h('a', { class: 'sh-works-item', role: 'menuitem', href: projectHref(p) }, p.title || UNTITLED)),
+      h('a', { class: 'sh-works-item sh-works-all', role: 'menuitem', href: '#studio/projects' }, 'All projects'),
+      h('button', { type: 'button', class: 'sh-works-item sh-works-thought', role: 'menuitem', onclick: () => openQuick(true) }, 'Note a thought'),
+      h('a', { class: 'sh-works-item sh-works-new', role: 'menuitem', href: '#studio/new' }, 'New project'));
+    const toggleBtn = h('button', {
+      type: 'button', class: 'sh-works-btn sh-works-toggle', 'aria-expanded': String(switcherOpen), 'aria-haspopup': 'menu',
+      onclick: (e) => { e.stopPropagation(); switcherOpen = !switcherOpen; menu.hidden = !switcherOpen; toggleBtn.setAttribute('aria-expanded', String(switcherOpen)); },
+    }, otherProj.length > 2 ? 'All projects' : 'More');
+    const worksEl = h('div', { class: 'sh-works' }, ...otherProj.slice(0, 2).map((p) => h('a', { class: 'sh-works-btn sh-proj-direct', href: projectHref(p) }, p.title || UNTITLED)), toggleBtn, menu);
+    headerEl.replaceChildren(
+      h('div', { class: 'sh-head-left' }, h('h1', { class: 'sh-work-title sh-folder-heading' }, folder.split('/').pop() || folder), worksEl, h('span', { class: 'sh-stats' }, plural(pool.length, 'note', 'notes'))),
+      h('div', { class: 'sh-head-right' }, h('button', { type: 'button', class: 'sh-write-btn sh-continue-btn', onclick: beginWriting }, 'Write'))
+    );
+    panoramaEl.replaceChildren(h('div', { class: 'sh-solo-stage' }, drawWaitingCords(),
+      h('div', { class: 'sh-col sh-chapter sh-solo-col is-selected form-thought', tabindex: '0' },
+        h('div', { class: 'sh-sheet form-thought sh-solo-sheet' }, h('span', { class: 'sh-solo-pin', 'aria-hidden': 'true' }), firstThought ? h('div', { class: 'sh-sheet-body is-thought' }, firstThought) : null))));
+
+    const rulesMount = h('div', { class: 'sh-project-rules', 'data-project-rules': folder });
+    const head = h('div', { class: 'sh-notes-head' }, h('h2', { class: 'sh-notes-head-title' }, `The notes of this project · ${num(pool.length)}`), h('a', { class: 'sh-notes-open', href: '#human-memory/f/' + enc(folder) }, 'In Notes'));
+    const findInput = h('input', { type: 'search', class: 'sh-note-find', value: noteQuery, placeholder: 'Find a note', 'aria-label': 'Find a note', oninput: () => { noteQuery = findInput.value; findShown = 24; renderAll({ keepFindFocus: true }); } });
+    const renderRow = (note) => {
+      const isOpen = expandedNotePath === note.path, body = isOpen ? noteBodyCache.get(note.path) : null, ex = cleanExcerpt(note.opening || '', 150);
+      return h('article', { class: 'sh-note-card' + (isOpen ? ' is-open' : '') },
+        h('button', {
+          type: 'button', class: 'sh-note-title', 'aria-expanded': String(isOpen),
+          onclick: async () => {
+            expandedNotePath = isOpen ? null : note.path; renderAll();
+            if (!isOpen && !noteBodyCache.has(note.path)) {
+              const r = await ctx.api('GET', '/api/notes/file?' + new URLSearchParams({ path: note.path })).catch(() => null);
+              if (!dead && r?.note) { noteBodyCache.set(note.path, r.note.content || ''); if (expandedNotePath === note.path) renderAll(); }
+            }
+          },
+        }, note.title || UNTITLED),
+        isOpen
+          ? h('div', { class: 'sh-note-full' }, body != null ? renderNoteMarkdown(body, () => {}) : h('p', { class: 'sh-note-p' }, ex), h('a', { class: 'sh-note-edit-link', href: '#human-memory/n/' + enc(note.path) }, 'Open in Notes'))
+          : ex ? h('p', { class: 'sh-note-excerpt' }, ex) : null);
+    };
+
+    const q = noteQuery.trim().toLowerCase();
+    let bodyNode = null;
+    if (q) {
+      const found = pool.filter((n) => String(n.title || '').toLowerCase().includes(q) || String(n.opening || '').toLowerCase().includes(q)).sort((a, b) => folderTier(a.path, [folder]) - folderTier(b.path, [folder]));
+      bodyNode = found.length ? h('div', { class: 'sh-notes-list' }, ...found.slice(0, findShown).map(renderRow)) : h('p', { class: 'sh-notes-none' }, 'Nothing matches.');
+    } else {
+      const groups = new Map(), oldNotes = [];
+      for (const note of pool) {
+        if (isOldPaper(note.path, [folder])) { oldNotes.push(note); continue; }
+        const rel = String(note.folder || '').slice(folder.length + 1) || folder.split('/').pop();
+        if (!groups.has(rel)) groups.set(rel, { key: rel, label: rel, tier: folderTier(note.folder, [folder]), notes: [] });
+        groups.get(rel).notes.push(note);
+      }
+      const list = [...groups.values()].sort((a, b) => a.tier - b.tier || b.notes.length - a.notes.length || a.label.localeCompare(b.label));
+      if (oldNotes.length) list.push({ key: '__old_paper__', label: 'Old paper', tier: 2, oldPaper: true, notes: oldNotes });
+      bodyNode = h('ul', { class: 'sh-folder-lines' }, ...list.map((fg) => {
+        const isOpen = openFolders.has(fg.key), lim = folderShown.get(fg.key) || 30;
+        return h('li', { class: 'sh-folder-line-item' + (isOpen ? ' is-open' : '') + (fg.oldPaper ? ' is-old' : '') },
+          h('button', { type: 'button', class: 'sh-folder-line', 'aria-expanded': String(isOpen), onclick: () => { if (isOpen) openFolders.delete(fg.key); else openFolders.add(fg.key); renderAll(); } },
+            h('span', { class: 'sh-folder-left' }, foldIcon(!isOpen), h('span', { class: 'sh-folder-name' }, fg.label)), h('span', { class: 'sh-folder-count' }, num(fg.notes.length))),
+          isOpen ? h('div', { class: 'sh-folder-contents' }, ...fg.notes.slice(0, lim).map(renderRow), fg.notes.length > lim ? h('button', { type: 'button', class: 'sh-more-notes', onclick: () => { folderShown.set(fg.key, lim + 60); renderAll(); } }, `${num(fg.notes.length - lim)} more`) : null) : null);
+      }));
+    }
+    deskEl.replaceChildren(h('div', { class: 'sh-pane sh-pane-notes sh-folder-pane' }, h('div', { class: 'sh-notes-sticky' }, rulesMount, head, findInput), bodyNode));
+    window.renderProjectRules?.(rulesMount, null, { folder });
+    if (keepFindFocus) deskEl.querySelector('.sh-note-find')?.focus();
+  }
+
+  function openQuick(open) {
+    switcherOpen = false;
+    if (!open) { quickThoughtHost.hidden = true; quickThoughtHost.replaceChildren(); return; }
+    const { form, input } = makeQuickThoughtBar({
+      api: ctx.api, projects: studioProjects, defaultKey: studioProjects.find((p) => !p.notesOnly)?.key || studioProjects[0]?.key || '',
+      onClose: () => openQuick(false),
+      onKept: (res, target) => { if (res?.error) { setStatus(res.error); return; } openQuick(false); setStatus(`Kept for ${target.title || UNTITLED}.`); load().catch(() => {}); },
+    });
+    quickThoughtHost.replaceChildren(form); quickThoughtHost.hidden = false; input.focus();
+  }
+
+  const onDocClick = (e) => { if (switcherOpen && !e.target?.closest?.('.sh-works')) { switcherOpen = false; renderAll(); } };
+  const onKey = (e) => {
+    if (dead || ctx.over?.(e)) return;
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === 'p') { e.preventDefault(); switcherOpen = !switcherOpen; renderAll(); if (switcherOpen) headerEl.querySelector('.sh-works-item')?.focus(); }
+    else if (e.key === 'Escape' && switcherOpen) { e.preventDefault(); switcherOpen = false; renderAll(); headerEl.querySelector('.sh-works-toggle')?.focus(); }
+  };
+  document.addEventListener('click', onDocClick); document.addEventListener('keydown', onKey);
+
+  async function load() {
+    const [notesRes, projRes] = await Promise.all([read('/api/notes/list?limit=5000').catch(() => ({ notes: [] })), read('/api/studio/projects').catch(() => ({ projects: [] }))]);
+    if (dead) return;
+    allArchiveNotes = (notesRes?.notes || []).filter((n) => n.kind === 'markdown');
+    studioProjects = projRes?.projects || [];
+    renderAll();
+  }
+
+  const ready = load().catch(() => { if (!dead) root.replaceChildren(h('p', { class: 'desk-gone' }, 'This project folder could not be opened.')); });
+  return {
+    home: true, folder: true, id: null, ready,
+    again() { if (!dead) renderAll(); },
+    follow() { if (!dead) load().catch(() => {}); },
+    focus() { headerEl.querySelector('.sh-write-btn')?.focus({ preventScroll: true }); },
+    destroy() { dead = true; reads.abort(); document.removeEventListener('click', onDocClick); document.removeEventListener('keydown', onKey); root.remove(); },
   };
 }
