@@ -32,30 +32,41 @@ export default async ({ page, shot }) => {
       }
       store.set('libSel', moby.id);
     }
-    if (walden) {
-      const ch = (walden.toc || [])[0];
-      if (ch) store.set('place.' + walden.id, { book: 0.32, textId: ch.textId });
-    }
-    if (dante) {
-      const ch = (dante.toc || [])[0];
-      if (ch) store.set('place.' + dante.id, { book: 0.58, textId: ch.textId });
-    }
     store.set('libSort', 'room');
     await refresh();
+    if (moby) store.set('libSel', moby.id);
     (await import('/ui/js/router.js')).redraw();
   });
 
   await page.waitForSelector('.page.library .shelf', { timeout: 8000 });
+  // Ensure Moby-Dick is selected so the real Library foot displays its mark
+  await page.evaluate(async () => {
+    const { A } = await import('/ui/js/archive.js');
+    const moby = A.works.find(w => /moby/i.test(w.title || w.id));
+    if (moby) {
+      const btn = document.getElementById('book-' + moby.id);
+      if (btn) btn.click();
+    }
+  });
   await page.waitForSelector('.lib-thread svg', { timeout: 5000 }).catch(() => {});
-  await page.waitForTimeout(900);
+  await page.waitForTimeout(950);
 
   // ── 1. Capture the REAL Library (frame/library-journal) in Mordant day ──
   await shot('pharos-morning-library');
 
-  // ── 2. Capture 6 REAL live theme windows at 1280x800 (cropped to each theme's unmistakable shelf art) ──
+  // ── 2. Capture 6 REAL live theme windows at 1280x800 (pure shelf art, no clipped chrome) ──
+  await page.evaluate(async () => {
+    const { A } = await import('/ui/js/archive.js');
+    const { store } = await import('/ui/js/store.js');
+    const walden = A.works.find(w => /walden/i.test(w.title || w.id));
+    const dante = A.works.find(w => /divine|inferno/i.test(w.title || w.id));
+    if (walden?.toc?.[0]) store.set('place.' + walden.id, { book: 0.42, textId: walden.toc[0].textId });
+    if (dante?.toc?.[0]) store.set('place.' + dante.id, { book: 0.64, textId: dante.toc[0].textId });
+  });
+
   const THEME_WINDOWS = [
     { id: 'mordant', name: 'Mordant', light: 'day' },
-    { id: 'legenda', name: 'Legenda', light: 'day' },
+    { id: 'legenda', name: 'Legenda', light: 'day', showBeasts: true },
     { id: 'tacet', name: 'TACET', light: 'day' },
     { id: 'zwischenraum', name: 'Zwischenraum', light: 'night' },
     { id: 'proof', name: 'Progressive Proof', light: 'day' },
@@ -65,29 +76,56 @@ export default async ({ page, shot }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   const plates = [];
   for (const tw of THEME_WINDOWS) {
-    await page.evaluate(async ({ id, light }) => {
+    await page.evaluate(async ({ id, light, showBeasts }) => {
+      const { A } = await import('/ui/js/archive.js');
       const { userSetTheme, setLight } = await import('/ui/js/themes.js');
       const { redraw } = await import('/ui/js/router.js');
+      // For Legenda, let facing books show their hand-drawn bestiary beasts (fish, worm, shell) rather than external cover photos
+      if (showBeasts) {
+        window.__savedCovers = A.works.map(w => [w.id, w.cover, w.coverPath]);
+        for (const w of A.works) { w.cover = null; w.coverPath = null; }
+      } else if (window.__savedCovers) {
+        for (const [wid, c, cp] of window.__savedCovers) {
+          const w = A.works.find(x => x.id === wid);
+          if (w) { w.cover = c; w.coverPath = cp; }
+        }
+        window.__savedCovers = null;
+      }
       userSetTheme(id, { quiet: true });
       await new Promise(r => setTimeout(r, 250));
       setLight(light, { transient: true });
       redraw();
     }, tw);
     await page.waitForTimeout(950);
-    // Wait for any canvases/SVGs on the shelf to paint
+    await page.evaluate(() => {
+      const lead = document.querySelector('.page.library .lib-lead');
+      const hand = document.querySelector('.page.library .lib-hand');
+      if (lead) lead.style.visibility = 'hidden';
+      if (hand) hand.style.visibility = 'hidden';
+    });
     await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
     const clip = await page.evaluate(() => {
       const head = document.querySelector('#head');
       const shelf = document.querySelector('.page.library .shelf');
       const hr = head ? head.getBoundingClientRect() : { bottom: 52 };
       const sr = shelf ? shelf.getBoundingClientRect() : { top: 100, bottom: 560 };
-      const y = Math.max(Math.round(hr.bottom) + 2, Math.round(sr.top) - 44);
-      const h = Math.min(800 - y, Math.max(460, Math.round(sr.bottom - y) + 46));
+      const y = Math.max(Math.round(hr.bottom) + 8, Math.round(sr.top) - 22);
+      const h = Math.min(800 - y, Math.max(440, Math.round(sr.bottom - y) + 32));
       return { x: 0, y, width: 1280, height: h };
     });
     const buf = await page.screenshot({ type: 'png', clip });
     plates.push({ ...tw, src: 'data:image/png;base64,' + buf.toString('base64') });
   }
+  await page.evaluate(async () => {
+    const { A } = await import('/ui/js/archive.js');
+    if (window.__savedCovers) {
+      for (const [wid, c, cp] of window.__savedCovers) {
+        const w = A.works.find(x => x.id === wid);
+        if (w) { w.cover = c; w.coverPath = cp; }
+      }
+      window.__savedCovers = null;
+    }
+  });
 
   // Restore Mordant day at 1920x1080
   await page.setViewportSize({ width: 1920, height: 1080 });
@@ -110,8 +148,8 @@ export default async ({ page, shot }) => {
     style.textContent = `
       .ph-setup {
         position: relative;
-        min-height: 100%;
-        padding: 36px 96px 52px;
+        height: calc(100vh - 54px);
+        padding: 24px 96px 32px;
         background:
           radial-gradient(ellipse 68% 58% at 16% 10%, rgba(235, 200, 146, 0.24), transparent 68%),
           radial-gradient(ellipse 52% 44% at 88% 82%, rgba(196, 144, 128, 0.12), transparent 64%),
@@ -126,17 +164,17 @@ export default async ({ page, shot }) => {
         font-family: var(--f-display, 'Newsreader', Georgia, serif);
         font-style: italic;
         font-weight: 400;
-        font-size: 46px;
+        font-size: 42px;
         line-height: 1.08;
         letter-spacing: -0.015em;
-        margin: 0 0 26px;
+        margin: 0 0 18px;
         color: #1F1B17;
       }
       .ph-band {
         display: grid;
-        grid-template-columns: 230px 1fr;
-        gap: 32px;
-        padding: 20px 0;
+        grid-template-columns: 220px 1fr;
+        gap: 28px;
+        padding: 15px 0;
         border-top: 1px solid rgba(36, 32, 28, 0.14);
         align-items: start;
       }
@@ -209,17 +247,17 @@ export default async ({ page, shot }) => {
       .ph-looks {
         display: grid;
         grid-template-columns: repeat(3, 1fr);
-        gap: 22px 26px;
+        gap: 16px 24px;
       }
       .ph-win {
         display: flex;
         flex-direction: column;
-        gap: 9px;
+        gap: 7px;
       }
       .ph-win-view {
         position: relative;
         width: 100%;
-        aspect-ratio: 16 / 9.2;
+        aspect-ratio: 16 / 8.5;
         overflow: hidden;
         background: #1B1815;
         box-shadow: 0 1px 0 rgba(36, 32, 28, 0.14), 0 6px 20px rgba(36, 32, 28, 0.08);
@@ -465,21 +503,16 @@ export default async ({ page, shot }) => {
     ctx.fillStyle = veil;
     ctx.fillRect(0, 0, W, horizonY);
 
-    // Luminous sun disc just breaking over the horizon
-    const disc = ctx.createRadialGradient(sunX, sunY - sunR * 0.25, 2, sunX, sunY, sunR * 1.15);
-    disc.addColorStop(0, 'rgba(255, 252, 236, 0.98)');
-    disc.addColorStop(0.58, 'rgba(255, 234, 178, 0.94)');
-    disc.addColorStop(0.86, 'rgba(248, 192, 118, 0.72)');
+    // Luminous sun disc melting seamlessly into its atmospheric corona (no hard outer ring)
+    const disc = ctx.createRadialGradient(sunX, sunY - sunR * 0.12, 2, sunX, sunY, sunR * 1.45);
+    disc.addColorStop(0, 'rgba(255, 253, 240, 1)');
+    disc.addColorStop(0.46, 'rgba(255, 245, 214, 0.96)');
+    disc.addColorStop(0.62, 'rgba(255, 224, 158, 0.72)');
+    disc.addColorStop(0.80, 'rgba(248, 184, 114, 0.28)');
     disc.addColorStop(1, 'rgba(235, 146, 94, 0)');
     ctx.fillStyle = disc;
     ctx.beginPath();
-    ctx.arc(sunX, sunY, sunR * 1.15, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Crisp softly-feathered solar limb
-    ctx.fillStyle = 'rgba(255, 248, 224, 0.92)';
-    ctx.beginPath();
-    ctx.arc(sunX, sunY, sunR * 0.78, 0, Math.PI * 2);
+    ctx.arc(sunX, sunY, sunR * 1.45, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
 
