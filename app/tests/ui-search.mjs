@@ -6,7 +6,7 @@ import { ok, searchSuite } from './helpers/search.mjs';
 
 await searchSuite(async ({ check, srv, page, pageErrors, post, book, rows, type, seen, found }) => {
   await check('a book, a person, a chapter, a place and a command are found by name', async () => {
-    for (const [q, want] of [['soundings', /^The Northern Soundings/], ['fenwick', /^The Northern Soundings Clara Fenwick/], ['white paper', /White Paper/], ['disc', /^Discoveries 5/], ['next th', /^Next theme T/], ['field', /^Field Notes on Ice/]]) { const r = await type(q); ok(want.test(r[0]), `${q}: ${r[0]}`); }
+    for (const [q, want] of [['soundings', /^The Northern Soundings/], ['fenwick', /^The Northern Soundings Clara Fenwick/], ['white paper', /White Paper/], ['graph', /^Graph 5/], ['next th', /^Next theme T/], ['field', /^Field Notes on Ice/]]) { const r = await type(q); ok(want.test(r[0]), `${q}: ${r[0]}`); }
   });
   await check('how far you are in a book is asked when it is shown and opened, also when you came to its end after the list was made', async () => {
     const id = book.work.id, be = (far) => page.evaluate(async ([w, t, far]) => { const { store } = await import('/ui/js/store.js'); store.set('last.' + w, far === null ? undefined : t); store.set('place.' + w, far === null ? undefined : { textId: t, block: null, at: 0, book: far, ...(far === 1 && { end: true }) }); }, [id, book.texts[0], far]);

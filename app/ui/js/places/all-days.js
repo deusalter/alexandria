@@ -10,7 +10,7 @@ import { nothing, toast } from '../pieces.js';
 import { go, replace } from '../router.js';
 
 const FEW = 40; // pages of a place that are shown at once
-const PLACES = [['note', 'Notes'], ['memory', 'Daybook'], ['manuscript', 'Studio'], ['annotations', 'Reader'], ['words', 'Reader'], ['discovery', 'Discoveries'], ['proposals', 'Discoveries'], ['book', 'Library'], ['book-source', 'Library'], ['question', 'Questions'], ['scholar', 'Sources'], ['summon', 'Conversations'], ['template', 'Templates']];
+const PLACES = [['note', 'Notes'], ['memory', 'Daybook'], ['manuscript', 'Studio'], ['annotations', 'Reader'], ['words', 'Reader'], ['discovery', 'Discoveries'], ['proposals', 'Proposed notes'], ['book', 'Library'], ['book-source', 'Library'], ['question', 'Questions'], ['scholar', 'Sources'], ['summon', 'Conversations'], ['template', 'Templates']];
 const LEFT = /^(state\.json$|privacy\/|discoveries\/(settings\.json|usage\.jsonl)$)/; // what going back leaves as it is
 const UNSEEN = /^(memory\/agents\/|discoveries\/(feedback|judged)\.jsonl$|scholar\/returns\.jsonl$)/; // goes back with the day, and is no page of yours
 const placeOf = f => PLACES.find(p => p[0] === (/^scholar\/projects\//.test(f.path) ? 'question' : /^templates\//.test(f.path) ? 'template' : f.domain))?.[1] || 'Other files';

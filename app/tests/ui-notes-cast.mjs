@@ -13,6 +13,7 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 const WHO = ['Ada', 'Bram', 'Corrie', 'The Dog', 'Élise', 'Finch', 'Gale', 'Hask'];
 put('Characters/Ada.png', PNG);
 put('Characters/Map.png', PNG);
+put('Characters/Minor/Echo.md', 'Keeper of the lighthouse.\n');
 put('Characters/faces/Bram.png', 'this is no picture');
 WHO.forEach((name, i) => put(`Characters/${name}.md`, `---\nrole: ${['ferrywoman', 'smith', 'keeper of the inn'][i] || ''}\n---\n${i < 2 ? `![[${name}.png]]\n\n` : ''}Something about ${name}.\n`));
 put('Characters/Characters.md', 'How they are named.\n');
@@ -36,6 +37,7 @@ try {
     await at('f/Characters');
     await one.first().waitFor();
     must((await names()).join() === 'Corrie,Ada,Bram,Élise,Finch,Gale,Hask,The Dog', 'the order: ' + await names());
+    must(await page.locator('.fp-dir', { hasText: 'Minor' }).count() === 1, 'the other characters have their own folder');
     must(await page.locator('.cs-front .cs-one').count() === 3, 'not three in front');
     await waitForCondition(async () => await page.locator('.cs-plate img').count() === 1, 'one picture, and a letter where the file is no picture');
     must(await one.nth(1).locator('img').count() === 1, 'the picture is not Ada’s');

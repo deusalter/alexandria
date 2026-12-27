@@ -16,12 +16,11 @@ export const PLACES = [
   { id: 'reader', key: '2', name: 'Reader' },
   { id: 'studio', key: '3', name: 'Studio' },
   { id: 'human-memory', key: '4', name: 'Notes' },
-  { id: 'discovery', key: '5', name: 'Discoveries' },
-  { id: 'graph', key: '6', name: 'Graph' },
+  { id: 'graph', key: '5', name: 'Graph' },
 ];
 
-/** An address, or the Library for one of a page that is no more: what agents remember had one. */
-const still = hash => (/^#?agent-memory(?![\w-])/.test(hash || '') ? '#library' : hash);
+/** An address, or the Library for one of a page that is no more. */
+const still = hash => (/^#?(?:agent-memory|discovery)(?![\w-])/.test(hash || '') ? '#library' : hash);
 /** '#reader/t-emma-3?at=x' in parts: { surface, arg, query, hash, state }. */
 export function parse(hash) {
   const h = (still(hash) || '').replace(/^#/, '') || 'library';
@@ -159,7 +158,7 @@ function whereYouWere(hash) {
   return '#' + r.surface + '/' + r.arg + (r.query.size ? '?' + r.query : '');
 }
 
-const LISTS = ['human-memory', 'discovery'];
+const LISTS = ['human-memory'];
 /** Where you left off, if it is still there, or null. */
 export function leftOff() {
   const last = store.get('lastPlace', null), r = typeof last === 'string' && last.startsWith('#') ? parse(last) : null;
@@ -237,7 +236,6 @@ export function hrefFor(id) {
     case 'work': case 'manuscript': return openTarget(id);
     case 'chapter': return '#studio/' + id;
     case 'memory': return '#human-memory/' + id;
-    case 'discovery': return '#discovery/' + id;
     case 'summons': return x.two ? '#two/' + id : x.anchor && x.anchor.ref && x.anchor.ref !== id ? hrefFor(x.anchor.ref) : null;
     default: if (A.typeOf(String(id).split(':')[0]) === 'chapter') return hrefFor(String(id).split(':')[0]); // a paragraph of a draft
       if (String(id).startsWith('note:')) return '#human-memory/n/' + enc(id.slice(5));
