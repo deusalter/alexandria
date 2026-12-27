@@ -367,7 +367,8 @@ function shortcuts() {
         if (!row.hidden) g.section.hidden = false;
       }
     }
-    count.textContent = !n ? 'No shortcuts found' : (start + 1) + '–' + Math.min(n, start + limit) + ' of ' + n;
+    // The page announces itself on arrival. Only speak the range after a choice or a search.
+    if (count.isConnected) count.textContent = !n ? 'No shortcuts found' : title.textContent + ', ' + (start + 1) + '–' + Math.min(n, start + limit) + ' of ' + n;
     count.className = n ? 'sr-only' : '';
     prev.hidden = !start;
     next.hidden = start + limit >= n;
