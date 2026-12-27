@@ -1153,7 +1153,7 @@ export async function getCachedGraph(archiveDir, { encoded = false, seed = 1, gr
     return deliver(built);
   }
 
-  const runPromise = withArchiveIndex(archiveDir, async (idx) => {
+  const build = retry => withArchiveIndex(archiveDir, async (idx) => {
     if (idx.isColdIndexing()) {
       await idx.waitForColdIndex();
     }
@@ -1186,7 +1186,10 @@ export async function getCachedGraph(archiveDir, { encoded = false, seed = 1, gr
     // Only the server maintains the term index. In-memory archives and
     // short-lived command-line readers have no shared worker or database.
     const shared = !idx.inMemory && !idx.readOnly && getActiveArchiveIndex(archiveDir) === idx;
-    const prepared = shared && !idx.db.prepare("SELECT 1 FROM graph_cache WHERE cache_key = 'relations' AND revision = ? AND json_valid(value_json)").get(rev) ? await syncGraphTerms(idx) : null;
+    const needTerms = shared && !idx.db.prepare(
+      "SELECT 1 FROM graph_cache WHERE cache_key = 'relations' AND revision = ? AND json_valid(value_json)"
+    ).get(rev);
+    const prepared = needTerms ? await syncGraphTerms(idx) : null;
     if (!shared || (prepared && !prepared.canPersist)) {
       return assembleGraph(idx, plan, prepared, (key, value) => saveGraphPart(idx, plan, key, JSON.stringify(value)));
     }
@@ -1198,12 +1201,14 @@ export async function getCachedGraph(archiveDir, { encoded = false, seed = 1, gr
     // of archive, rules or revision, even into the derived cache.
     if (!result || rules !== await privacyVersion(archiveDir) || idx.closed ||
         getActiveArchiveIndex(archiveDir) !== idx || rev !== idx.getRevision()) {
+      if (retry && !idx.closed && getActiveArchiveIndex(archiveDir) === idx) return build(false);
       throw httpError(503, 'The archive changed while the graph was being made.');
     }
     for (const [key, bytes] of result.parts) saveGraphPart(idx, plan, key, bytes);
     return result.graph && Buffer.from(result.graph.buffer);
   });
 
+  const runPromise = build(true);
   _inflightGraphBuilds.set(inflightKey, runPromise);
   try {
     const built = await runPromise;
@@ -1224,7 +1229,7 @@ export async function graphFromSnapshot(db, { plan, prepared }) {
     db, readOnly: true,
     getState() {
       const row = db.prepare('SELECT data_json FROM state_cache WHERE id = 1').get();
-      return row && JSON.parse(row.data_json);
+      try { return row && JSON.parse(row.data_json); } catch { return {}; }
     },
   };
   const parts = new Map();

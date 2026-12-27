@@ -15,7 +15,13 @@ function next(reader) {
   }
   reader.busy = job;
   reader.worker.ref();
-  reader.worker.postMessage({ request: job.request, cancelled: job.cancelled });
+  try {
+    reader.worker.postMessage({ request: job.request, cancelled: job.cancelled });
+  } catch (error) {
+    job.finish(error);
+    reader.busy = null;
+    next(reader);
+  }
 }
 
 function open(dir) {
