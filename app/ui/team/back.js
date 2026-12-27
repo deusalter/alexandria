@@ -74,6 +74,18 @@ export function makeBack(room) {
   /** What they do not agree on: your words stand until you say. */
   const dispute = (r, e) => { const gone = r.gone.includes(e); return h('div', { class: 'thr-dispute', 'data-agent': handOf(r, e) }, crossing(handOf(r, e), e.doubts[0].by), e.beyond ? h('p', { class: 'thr-how' }, FURTHER[e.beyond]) : '', h('p', { class: 'thr-p is-waiting' }, h('i', null, e.where || e.title), ' ', e.words !== undefined ? changed(e) : gone ? 'Goes to the trash.' : ''), doubts(r, e), !e.answer && e.why ? h('p', { class: 'thr-doubt' }, named(handOf(r, e)), ' ', e.why) : '', h('div', { class: 'thr-acts' }, word(gone ? 'Let it go' : e.words === undefined ? 'Keep the page' : 'Put it in', () => room.act(r, 'take', ids([e]))), word('Leave it', () => room.act(r, 'leave', ids([e]))))); };
   /** What it saw on its way: a line for each, which leads to the place. There it opens, with the words on both sides and what you can do about it. */
+  function decisions(r, f) {
+    const actions = h('div', { class: 'thr-acts' }, word('Change the chapter', () => room.correct(r, f, 'first')),
+      word('Change the note', () => room.correct(r, f, 'second')), word('It is meant', () => meant(r, f)));
+    const fit = new ResizeObserver(() => requestAnimationFrame(() => {
+      if (!actions.isConnected) return;
+      const need = [...actions.children].reduce((n, b) => n + b.getBoundingClientRect().width, 2 * parseFloat(getComputedStyle(actions).columnGap));
+      actions.classList.toggle('stack', need > actions.getBoundingClientRect().width);
+    }));
+    fit.observe(actions);
+    for (const b of actions.children) fit.observe(b);
+    return actions;
+  }
   let on = ''; const key = (r, f) => r.id + '/' + f.id, some = new Set(), meant = async (r, f) => { if (await room.act(r, 'leave', ids([f]))) room.say('Meant so.', { word: 'Undo', fn: () => room.act(r, 'take', ids([f])) }); };
   function finding(r, f) {
     const place = (s) => h('button', { type: 'button', class: 'thr-there', onclick: () => room.there(r, s, f) }, s === f.first ? '' : h('i', null, s.n ? String(room.no?.(s.n) ?? s.n) : s.title), h('q', null, cutTo(read(s.words).replace(/[*_]+/g, ''), 120)));
@@ -98,8 +110,7 @@ export function makeBack(room) {
       },
         h('button', { type: 'button', class: 'thr-pair-open', onclick: () => room.there(r, f.first, f) },
           h('q', null, f.first.words), h('i', null, f.second.title), h('q', null, f.second.words)),
-        h('div', { class: 'thr-acts' }, word('Change the chapter', () => room.correct(r, f, 'first')),
-          word('Change the note', () => room.correct(r, f, 'second')), word('It is meant', () => meant(r, f))))),
+        decisions(r, f))),
         ...(pairs.length ? [] : [h('p', { class: 'thr-notice' }, 'Nothing found')]),
         h('details', { class: 'thr-read-notes' }, h('summary', null, r.reads.notes.length === 1 ? 'Read 1 note' : 'Read ' + r.reads.notes.length + ' notes'),
           r.reads.notes.map(path => h('div', null, base(path))))];

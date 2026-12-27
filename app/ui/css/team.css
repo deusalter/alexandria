@@ -112,11 +112,13 @@ html[data-theme=zwischenraum][data-light=day] :is(.writing-page .ed-hand, .thr .
 .nc-work[hidden] { display: none; }
 
 /* A sentence from the chapter and the note that says otherwise. */
-.thr-pair { margin-block: var(--s-4); }
+.thr-pair { margin-block: var(--s-2); }
 .thr-pair-open { display: grid; text-align: start; width: 100%; font: var(--t-3)/1.45 var(--f-you); overflow-wrap: anywhere; }
 .thr-pair-open q:first-child { color: var(--ground-ink); font-family: var(--f-text); }
 .thr-pair-open :is(i, q:last-child) { padding-inline-start: var(--s-3); }
-.thr-pair .thr-acts { flex-wrap: wrap; }
+.thr-pair .thr-acts { flex-wrap: nowrap; gap: 0 var(--s-2); line-height: 1.6; }
+.thr-pair .thr-act { flex: none; width: max-content; }
+.thr-pair .thr-acts.stack { flex-direction: column; align-items: start; }
 .thr-pair-open i { font: var(--t-2)/1.4 var(--f-label); margin-top: var(--s-2); color: var(--ink-soft); }
 .thr-pair-open:hover i { text-decoration: underline; text-underline-offset: .18em; }
 .thr-read-notes { font: var(--t-2)/1.5 var(--f-label); color: var(--ink-soft); }

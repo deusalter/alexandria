@@ -64,6 +64,7 @@ export default async function show({ page, shot }) {
   await page.click('.thr-check-notes');
   await page.waitForSelector('.thr-pair', { state: 'attached' });
   if (!await page.locator('.thr-pair').first().isVisible()) await page.locator('.said-spot').first().click();
+  await page.mouse.move(1, 1);
   await page.locator('.thr-pair-open').first().focus();
   await page.evaluate(() => Promise.all(document.getAnimations().filter(a => a.effect?.getTiming().iterations === 1).map(a => a.finished.catch(() => {}))));
 }
