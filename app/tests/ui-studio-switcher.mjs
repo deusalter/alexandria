@@ -24,6 +24,7 @@ await check('progressive loadAll renders chapters within 1s while slow secondary
     releases.push(() => { clearTimeout(timer); route.continue(); resolve(); });
   });
   await p.route(/\/api\/manuscripts\/[^/]+\/people(?:\/notes)?(?:\?|$)/, hold);
+  await p.route(/\/api\/manuscripts\/[^/]+\/home-notes(?:\?|$)/, hold);
   await p.route(/\/api\/notes\/list(?:\?|$)/, hold);
 
   const started = Date.now();

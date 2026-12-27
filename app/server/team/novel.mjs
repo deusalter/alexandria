@@ -42,8 +42,8 @@ export async function sayNovel(archiveDir, id, body) {
   const clean = [...new Set(folders.map((f) => validateRelPath(f)))], there = new Set(foldersOf(await everyNote(archiveDir)).map((f) => f.toLowerCase()));
   const none = clean.find((f) => !there.has(f.toLowerCase())); if (none) throw httpError(404, `There is no folder "${none}" with notes in it.`);
   await withManuscriptLock(archiveDir, id, async () => {
-    const file = filePath(archiveDir, id); try { JSON.parse(await fs.readFile(file, 'utf8')); } catch (e) { if (e instanceof SyntaxError) await moveToTrash(archiveDir, file); else if (e.code !== 'ENOENT') throw e; }   // somebody's hand was in it
-    await atomicWriteJson(file, { folders: clean, showFirst });
+    const file = filePath(archiveDir, id); let prior; try { prior = JSON.parse(await fs.readFile(file, 'utf8')); } catch (e) { if (e instanceof SyntaxError) await moveToTrash(archiveDir, file); else if (e.code !== 'ENOENT') throw e; }   // somebody's hand was in it
+    await atomicWriteJson(file, { ...prior, folders: clean, showFirst });
   });
   return novelOf(archiveDir, id);
 }
@@ -55,7 +55,8 @@ export async function folderRenamed(archiveDir, id, from, to) {
   await withManuscriptLock(archiveDir, id, async () => {
     const file = filePath(archiveDir, id); let said = null; try { said = JSON.parse(await fs.readFile(file, 'utf8')); } catch (e) { if (e.code !== 'ENOENT') return; }
     if (!said) { const { title } = await metaOf(archiveDir, id); if (/\.md$/i.test(from) || keyOf(nameOf(from)) !== keyOf(title || '') || (await novelOf(archiveDir, id)).folders.length) return; return atomicWriteJson(file, { folders: [to], showFirst: false }); }
-    if (!Array.isArray(said.folders)) return; const folders = said.folders.map((f) => (typeof f === 'string' ? renamed(f, from, to) : f)); if (folders.some((f, i) => f !== said.folders[i])) await atomicWriteJson(file, { ...said, folders });
+    if (!Array.isArray(said.folders)) return; const folders = said.folders.map((f) => (typeof f === 'string' ? renamed(f, from, to) : f)); const filing = Object.fromEntries(Object.entries(said.filing || {}).filter(([, f]) => typeof f === 'string').map(([k, f]) => [k, renamed(f, from, to)]));
+    if (folders.some((f, i) => f !== said.folders[i]) || Object.keys(filing).some(k => filing[k] !== said.filing[k])) await atomicWriteJson(file, { ...said, folders, ...(said.filing && { filing }) });
   });
 }
 
