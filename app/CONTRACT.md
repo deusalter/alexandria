@@ -138,6 +138,8 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `GET /api/dictionary/list` | | `{ dictionaries: [{ name, licence, url?, language, builtIn, words, file?, author? }], skipped: [{ file, reason }] }`. The built-in ones and their licences are in `app/server/dictionary/LICENSES.md`. |
 | `POST /api/dictionary/folder` | `{ language }` | Makes `dictionaries/<language>` in the archive if it is not there and shows it in the computer’s file manager. Answers `{ folder, path, opened }`; 400 if `language` names none. |
 | `GET /api/reading/sessions` | | `{ rows }` for Your reading, in order of start. No text. |
+| `POST /api/reading/sessions/remove` | `{ id }` or `{ all: true }` | Moves the selected sitting or all recognised sittings to one file in the archive trash. Returns `{ trash }`, with `incomplete: true` if a month could not be changed after saving the selection. |
+| `POST /api/reading/sessions/restore` | `{ trash }` | Step back. Returns `{ restored: true }`. Restores missing lines without replacing any new reading. |
 | `POST /api/reading/clock` | `{ event, view? }` | The foreground window (`X-Alexandria-Client`) sends `focus`, `move`, `jump`, `pulse`, `end` or `blur`. A view is `{ book, chapter, from, to, kind, pages? }` in words, with printed page fractions where known. Returns `{ pace }` for this book after a minute and 60 observed words, otherwise null. `{ off: true }` when disabled or `{ paused: true }` while asleep or elsewhere. |
 | `GET /api/reading/keep`, `PUT /api/reading/keep` | With PUT, `{ keep: boolean }` | Read or change whether to keep reading time, across windows. Returns `{ keep }`. |
 | `GET /api/words` | | `{ words }`: the words you looked up, the newest first. |

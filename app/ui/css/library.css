@@ -168,7 +168,7 @@
 .lib-foot .primary { margin-left: auto; }
 .lib-all[hidden], .lib-mark[hidden] { display: none; }
 .lib-all { white-space: normal; text-align: left; }
-.lib-page:has(.lib-all[aria-expanded=false]:not([hidden])) .lib-margin ~ * { display: none; }
+.lib-page:has(.lib-all[aria-expanded=false]:not([hidden])) .lib-margin ~ :is(.lib-said, .lib-ties) { display: none; }
 @media (prefers-reduced-motion: no-preference) { .lib-down[open] .lib-cover { animation: lib-lift var(--m-3) ease-out; } @keyframes lib-lift { from { transform: translateY(-8%) rotate(0) scale(.8); } } }
 @media (max-width: 62em) {
   .page.library .lib-journal.lib-hand:has(.lib-book) { grid-template-columns: minmax(0, 1fr) auto; }
