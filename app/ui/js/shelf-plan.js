@@ -114,7 +114,7 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
   if (journal && books.length === 1 && !low) {
     const p = lay('faces', H, Math.min(air, 70) * u, 40 * u), r = p.rows[0], b = r.books[0];
     if (b && b.w <= W && b.w >= (books[0].least || 0)) {
-      b.x = r.runs[0].x = (W - b.w) / 2; r.end = r.runs[0].end = b.x + b.w; p.width = W;
+      b.x = (W - b.w) / 2; r.end = r.runs[0].end = p.width = W;
       return p;
     }
   }

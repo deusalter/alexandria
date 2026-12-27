@@ -91,7 +91,7 @@ export function journal() {
       handLine(line, w.id, { at: at.length ? at : null, size: 2.2 });
       if (progress) {
         const here = h('i', { style: { left: progress * 100 + '%' } });
-        line.after(here); handMark(here, 32);
+        line.after(here); handMark(here, line.clientHeight * .86);
       }
     };
     const draw = () => window.requestIdleCallback ? window.requestIdleCallback(ink, { timeout: 600 }) : requestAnimationFrame(ink);
@@ -183,7 +183,7 @@ export function bind(it, w, b) {
   if (b.face) {
     if (!it.querySelector('img')) it.dataset.board = board(w);
     if (b.pocket) it.classList.add('lib-pocket');
-    if (w.progress > 0 && w.progress < 1) it.append(h('i', { class: 'lib-ribbon', 'aria-hidden': 'true', style: { left: (8 + 80 * w.progress) + '%' } }));
+    if (w.progress > 0 && w.progress < 1) it.append(h('i', { class: 'lib-ribbon', 'aria-hidden': 'true', style: { height: (11 + 18 * w.progress) + '%' } }));
     return;
   }
   if (b.flat) { it.classList.add('lib-stack'); return; }

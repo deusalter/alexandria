@@ -12,6 +12,7 @@ await onTheShelf(async () => {
       await p.waitForSelector('.lib-thread svg');
       ok(await pick() === 'book-w3' && (await p.locator('.lib-trace').first().innerText()).includes('42%'), 'your open book is not in hand');
       ok(await p.locator('.lib-ribbon').count() && await p.locator('.lib-flat').count(), 'no ribbon or waiting stack');
+      ok(await p.locator('.lib-ribbon').first().evaluate(el => el.getBoundingClientRect().left > el.parentElement.getBoundingClientRect().left + .9 * el.parentElement.clientWidth), 'the ribbon covers the title');
       ok(await p.locator('[data-bound]').count() > 0 && await p.locator('[data-bound]').count() < 500, 'the bindings must be made by visible row');
       ok(await p.locator('.lib-flat').evaluateAll(labels => labels.every(l => l.scrollWidth <= l.clientWidth + 1 && l.offsetHeight <= l.parentElement.clientHeight + 1)), 'a title runs off the pile');
       await p.keyboard.press('f'); const field = p.getByRole('textbox', { name: 'Find a book' });
