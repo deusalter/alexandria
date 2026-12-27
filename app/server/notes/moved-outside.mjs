@@ -105,7 +105,7 @@ export async function notesNow(archiveDir) {
   if (!isAbout(rules)) return null;
   const all = await filesOf(archiveDir);
   const stamps = stampsOf(archiveDir, all.names);
-  if (stamps.size !== all.names.length) throw new Error('The notes are still being read.');
+  if (stamps.size !== all.names.length || stampsOf(archiveDir, all.folders).size !== all.folders.length) throw new Error('The notes are still being read.');
   return hash(JSON.stringify([saidBy(rules), all, [...stamps.values()]]));
 }
 
@@ -547,7 +547,9 @@ export async function learnNoteRules(archiveDir) {
     const all = await filesOf(archiveDir);
     const stamps = stampsOf(archiveDir, all.names);
     const prints = await readPrints(archiveDir);
-    const dirsAt = new Map([...stampsOf(archiveDir, all.folders)].map(([rel, stamp]) => [fileOf(stamp), rel]).filter(([file]) => file));
+    const folders = stampsOf(archiveDir, all.folders);
+    if (stamps.size !== all.names.length || folders.size !== all.folders.length) return false;
+    const dirsAt = new Map([...folders].map(([rel, stamp]) => [fileOf(stamp), rel]).filter(([file]) => file));
     const rules = foldersAlong(withoutHidden(asWritten), prints?.dirs || {}, dirsAt);
     const before = prints && JSON.stringify(asJson(prints));
     const known = new Map(Object.entries({ ...prints?.rest, ...prints?.open, ...prints?.files })
@@ -568,6 +570,7 @@ export async function learnNoteRules(archiveDir) {
     Object.values(prints?.files || {}).forEach(remember);
     const shut = all.names.filter(isShut);
     await each(shut, read);
+    if (shut.some(rel => !held.get(rel))) return false;
     // One that was closed just now had its words by itself; so had one that was private when the open notes were not written down yet.
     const isOwn = (rel) => !prints?.rest || (known.has(rel) && !prints.files[rel]);
     const closed = new Map([...Object.entries(prints?.files || {}).filter(([rel]) => !stamps.has(rel)), ...shut.filter((rel) => held.get(rel)).map((rel) => [rel, held.get(rel)])]);
@@ -638,6 +641,7 @@ export async function learnNoteRules(archiveDir) {
       })).filter(Boolean);
       ({ next, found, opened, moves } = followed(rules, come, all, { ...prints, words }));
     }
+    if (unread.size || ![...held.values()].every(Boolean)) return false;
     next = withoutHidden(next);
     if (next !== asWritten) {
       for (const list of [next.items, next.allow]) list.sort((a, b) => a.ref.localeCompare(b.ref));
@@ -713,9 +717,10 @@ export async function learnNoteRules(archiveDir) {
     // A folder that is on its way is known until its rule goes.
     const withRule = lowSet(foldersIn(next));
     const dirsNow = Object.fromEntries([...Object.entries(prints?.dirs || {}).filter(([file]) => !dirsAt.has(file)), ...dirsAt].filter(([, rel]) => withRule.has(low(rel))));
-    // One that could not be read counts as new the next time.
-    const now = JSON.stringify(asJson({ files, open, rest, words, seen: all.names.filter((rel) => !unread.has(rel)), folders: all.folders, was, foldersWas, rules: saidBy(next), dirs: dirsNow, away }));
+    // A later reading must start from the last completed set.
+    if (![...held.values()].every(Boolean)) return false;
+    const now = JSON.stringify(asJson({ files, open, rest, words, seen: all.names, folders: all.folders, was, foldersWas, rules: saidBy(next), dirs: dirsNow, away }));
     if (!prints || now !== before) await atomicWriteJson(cache, JSON.parse(now));
-    return !unread.size && stamps.size === all.names.length && [...held.values()].every(Boolean);
+    return true;
   });
 }

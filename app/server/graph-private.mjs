@@ -10,9 +10,10 @@ export async function privateGroups(archiveDir, graph) {
     out = new Set();
   if (!exclusions.items.length) return out;
   const map = await loadArchiveExclusionMap(archiveDir),
-    there = new Set((await filesOf(archiveDir)).names),
+    notes = await filesOf(archiveDir).catch(() => null),
+    there = new Set(notes?.names),
     // A note that is not there any more: what was private under that name may be so under another one by now.
-    gone = ref => ref.startsWith('note:') && !there.has(ref.slice('note:'.length)),
+    gone = ref => (!notes && ref.startsWith('note-folder:')) || ref.startsWith('note:') && !there.has(ref.slice('note:'.length)),
     shut = ref => Boolean(ref && (gone(ref) || matchExclusion(exclusions, ref, {}, map)));
   graph.clusters.forEach((c, i) => {
     if ((c.workIds || []).some(shut) || (c.folders || []).some(f => shut(`note-folder:${f || '.'}`))) out.add(i);

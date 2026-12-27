@@ -8,7 +8,7 @@ import { learnNoteRules } from '../server/notes/moved-outside.mjs';
 import { setFoldersAgentAccess } from '../server/notes/privacy.mjs';
 import { closeNoteIndex, syncNoteIndex } from '../server/notes/index-db.mjs';
 import { closeArchiveIndex } from '../server/index-db.mjs';
-import { filterOutboundItems, previewOutbound } from '../server/memory/privacy.mjs';
+import { exclusionsForAgents, filterOutboundItems, previewOutbound, setExclusion } from '../server/memory/privacy.mjs';
 import { reachOf } from '../server/team/novel.mjs';
 import { privateGroups } from '../server/graph-private.mjs';
 
@@ -93,6 +93,27 @@ try {
   assert.equal(await learnNoteRules(dir), true);
   assert.equal((await filterOutboundItems(dir, [{ ...item, ref: 'note:Coast/Boats.md' }])).allowed.length, 0);
   await outgoing(true);
+  const pages = path.join(dir, 'memory', 'yours');
+  await fs.mkdir(pages, { recursive: true });
+  const page = path.join(pages, '2026-01-04.md');
+  await fs.writeFile(page, 'Morning.');
+  await setExclusion(dir, 'h-2026-01-04');
+  const reading = async () => (await exclusionsForAgents(dir)).items.some(x => x.ref === 'all:memory');
+  assert.equal(await reading(), false);
+  fs.readdir = (at, opts) => at === pages
+    ? Promise.reject(Object.assign(new Error('busy'), { code: 'EBUSY' }))
+    : readdir(at, opts);
+  assert.equal(await reading(), true);
+  fs.readdir = readdir;
+  assert.equal(await reading(), false);
+  await fs.writeFile(page, 'In the morning.');
+  fs.readFile = (at, ...args) => at === page
+    ? Promise.reject(Object.assign(new Error('busy'), { code: 'EBUSY' }))
+    : readFile(at, ...args);
+  assert.equal(await reading(), true);
+  fs.readFile = readFile;
+  await fs.writeFile(page, 'The next morning.');
+  assert.equal(await reading(), false);
   console.log('PASS agents wait for a finished read of the archive');
 } finally {
   fs.readFile = readFile;

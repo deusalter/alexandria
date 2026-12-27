@@ -527,7 +527,7 @@ export async function learnEntryRules(archiveDir) {
   await withRules(archiveDir, async () => {
     const current = await getExclusions(archiveDir);
     const dirAbs = safeResolve(archiveDir, 'memory', 'yours');
-    const ids = await idsOfEntries(dirAbs);
+    const ids = await idsOfEntries(dirAbs, { strict: true });
     const prints = await readPrints(archiveDir);
     const renamed = await findRenamed(dirAbs, current, ids.names, prints);
     const doubted = await withDoubted(dirAbs, withRenamed(current, renamed), ids.names, prints);
@@ -537,7 +537,7 @@ export async function learnEntryRules(archiveDir) {
       for (const rules of [learnt.items, learnt.allow]) rules.sort((a, b) => a.ref.localeCompare(b.ref));
       await atomicWriteJson(safeResolve(archiveDir, ...EXCLUSIONS_REL), { ...current, ...learnt });
     }
-    await rememberPrints(archiveDir, dirAbs, learnt || current, ids.names, prints, renamed).catch(() => {});
+    await rememberPrints(archiveDir, dirAbs, learnt || current, ids.names, prints, renamed);
   });
 }
 
@@ -546,10 +546,13 @@ export async function entriesNow(archiveDir) {
   const rules = await getExclusions(archiveDir);
   if (![...rules.items, ...rules.allow].some((x) => x.ref.startsWith('h-'))) return null;
   const dirAbs = safeResolve(archiveDir, 'memory', 'yours');
-  const names = (await fs.readdir(dirAbs).catch(() => [])).filter((n) => /\.md$/i.test(n)).sort();
+  const names = (await fs.readdir(dirAbs).catch(err => {
+    if (err.code === 'ENOENT') return [];
+    throw err;
+  })).filter((n) => /\.md$/i.test(n)).sort();
   const hash = crypto.createHash('sha256').update(JSON.stringify([rules.items, rules.allow]));
   for (let i = 0; i < names.length; i += 64) {
-    const stats = await Promise.all(names.slice(i, i + 64).map((n) => fs.stat(path.join(dirAbs, n)).catch(() => null)));
+    const stats = await Promise.all(names.slice(i, i + 64).map((n) => fs.stat(path.join(dirAbs, n))));
     stats.forEach((st, k) => hash.update(`\n${names[i + k]} ${st?.size} ${st?.mtimeMs}`));
   }
   return hash.digest('hex');
