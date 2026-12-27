@@ -815,6 +815,17 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
     },
     /** Where a stretch of the source stands on the page: ranges, none in the block you write in. */
     shown: chosen.shown,
+    /** The paragraph at a source offset. A new editing box can stand between
+     * painted blocks or after the last one, and it may hold several paragraphs. */
+    topAt(at) {
+      if (open && at >= open.start && at < open.end) {
+        const top = held().getBoundingClientRect().top;
+        if (open.cell || !open.box.value.slice(0, at - open.start).includes('\n')) return top;
+        return top + mirror(open.box, at - open.start).y;
+      }
+      const index = blocks.findLastIndex(b => moved(b.start) <= at);
+      return el.querySelector(':scope > [data-i="' + index + '"]')?.getBoundingClientRect().top;
+    },
     start() {
       const begin = next?.src === src ? next.to : null;
       next = null;

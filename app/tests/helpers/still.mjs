@@ -31,7 +31,32 @@ function watchFrame(named) {
   // The script of a worker that is ended before it came is never said to have come, nor to have failed: only what is still at work is waited for.
   P.workers = [];
   const Hand = window.Worker;
-  if (Hand) window.Worker = class extends Hand { #at; constructor(url, ...a) { super(url, ...a); this.#at = new URL(url, location.href).pathname; P.workers.push(this.#at); } terminate() { const i = P.workers.indexOf(this.#at); if (i >= 0) P.workers.splice(i, 1); this.#at = null; super.terminate(); } };
+  // A wash has one reply per job. Even if its canvas is gone, the painter
+  // still owes that reply and the ten-second deadline is still armed.
+  P.painting = new Set();
+  if (Hand) window.Worker = class extends Hand {
+    #at;
+    constructor(url, ...a) {
+      super(url, ...a);
+      this.#at = new URL(url, location.href).pathname;
+      P.workers.push(this.#at);
+      if (this.#at.endsWith('/wash-worker.js')) this.addEventListener('message', () => {
+        P.painting.delete(this);
+        ran('picture', this.#at);
+      });
+    }
+    postMessage(...a) {
+      super.postMessage(...a);
+      if (this.#at?.endsWith('/wash-worker.js')) P.painting.add(this);
+    }
+    terminate() {
+      P.painting.delete(this);
+      const i = P.workers.indexOf(this.#at);
+      if (i >= 0) P.workers.splice(i, 1);
+      this.#at = null;
+      super.terminate();
+    }
+  };
   const where = () => {
     if (!named) return '';
     const line = new Error().stack.split('\n').slice(3).find((l) => /\/(ui|node_modules)\//.test(l));
@@ -63,6 +88,7 @@ function look() {
         const el = a.effect?.target;
         all.moving.push(`${a.animationName || a.transitionProperty || 'animation'} on ${el?.id ? '#' + el.id : el?.getAttribute?.('class') ? '.' + el.getAttribute('class').trim().split(/\s+/)[0] : el?.localName}`);
       }
+      if (P?.painting.size) all.moving.push('painting a wash');
       // A worker painting the shelf has no timer on the page. Search pauses it.
       if (w.document.querySelector('#main:not([inert]) .m-shelf [data-dry]')) all.moving.push('colour on the shelf');
       for (const f of w.document.querySelectorAll('iframe')) into(f.contentWindow);

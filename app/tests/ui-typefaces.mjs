@@ -9,7 +9,7 @@ const book = '#reader/t-moby-dick-1', face = '.type-line [data-k=face]';
 const pick = (p, name) => p.locator('.faces').getByRole('button', { name, exact: true });
 const letters = p => p.locator('.page-run .book .column').first().evaluate(el => getComputedStyle(el).fontFamily);
 const adjustment = el => el.first().evaluate(x => getComputedStyle(x).fontSizeAdjust);
-const open = async p => { await p.keyboard.press('Alt+y'); await p.click(face); await p.waitForSelector('.faces-rule svg'); };
+const open = async p => { await p.keyboard.press('Alt+y'); if (await p.locator('.desk-host').count()) await p.click(face); await p.waitForSelector('.faces-rule svg'); };
 
 await check('preview is temporary, matches the page size and holds the top line, including after a reload', async () => {
   const p = await t.page(book, { w: 1920, h: 1080 });
@@ -24,7 +24,7 @@ await check('preview is temporary, matches the page size and holds the top line,
   equal(await adjustment(pick(p, 'Literata').locator('b')), '0.47', 'fallback letters in the samples');
   await p.keyboard.press('Escape');
   equal(await letters(p), old, 'Escape restores the page');
-  await p.keyboard.press('Escape');
+  ok(await p.locator('.type-line').isHidden(), 'one Escape closes Type');
   await p.locator('.page-run').evaluate(el => { el.scrollTop = 1450; });
   await p.waitForFunction(() => AX.state.page.flow.place()?.block);
   const here = await at(p);
