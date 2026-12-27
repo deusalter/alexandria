@@ -14,7 +14,8 @@ await t.runner.check('The first margin note is the first reason to colour a Stud
       if (jobs.some(job => job.seed === 5 && job.layers.length === 6)) window.sheets++;
       return away(jobs, ...args);
     };
-    location.hash = '#studio/' + id + '/01';
+    const { go } = await import('/ui/js/router.js');
+    go('#studio/' + id + '/01');
   }, t.MS);
   await p.waitForSelector('.writing-page .m-leaves', { state: 'attached' });
   equal(await p.evaluate(() => window.sheets), 0, 'no flowers or leaves in the empty margin');
