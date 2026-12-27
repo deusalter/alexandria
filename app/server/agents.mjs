@@ -21,7 +21,7 @@ import {
   previewConversationOutbound,
   withMemory,
 } from './agents/threads.mjs';
-import { untilGone } from './http.mjs';
+import { goOn } from './agents/going-on.mjs';
 
 export {
   AGENT_IDS,
@@ -68,9 +68,9 @@ async function readJsonBodyFallback(req) {
  *   arrangement { id, agent, scope, graph, say, do, refused }  (when agent chooses to rearrange)
  *   done { summon, thread, turn, do, refused, arrangement, memoryUpdates, outbound, ms }
  *   error { message, code, thread?, turn? }
+ * With `run`, a name of its own, it goes on when the window that asked is gone (agents/going-on.mjs).
  */
 export async function handleSummon(req, res, archiveDir, body, extraOpts = {}) {
-  const { signal } = untilGone(res);
   let payload = body;
   if (payload === undefined) {
     try {
@@ -102,6 +102,21 @@ export async function handleSummon(req, res, archiveDir, body, extraOpts = {}) {
   const replyToTurnId = typeof payload.replyToTurnId === 'string' && payload.replyToTurnId.trim()
     ? payload.replyToTurnId.trim()
     : null;
+  let run;
+  try {
+    run = goOn(archiveDir, res, { name: payload.run, threadId: threadId?.toLowerCase() });
+  } catch (err) {
+    sendJson(res, err?.statusCode || 500, { error: err?.message || String(err) });
+    return;
+  }
+  try {
+    await answerAs(run, { res, archiveDir, payload, agent, threadId, retry, retryTurnId, replyToTurnId, extraOpts });
+  } finally {
+    run.end();
+  }
+}
+
+async function answerAs(run, { res, archiveDir, payload, agent, threadId, retry, retryTurnId, replyToTurnId, extraOpts }) {
   const blind = Boolean(extraOpts.blind || payload.blind);
   const skipCrux = Boolean(extraOpts.skipCrux || payload.skipCrux);
   const rawPrompt = typeof payload.prompt === 'string' ? payload.prompt : '';
@@ -156,21 +171,8 @@ export async function handleSummon(req, res, archiveDir, body, extraOpts = {}) {
     return;
   }
 
-  // Open SSE stream.
-  res.writeHead(200, {
-    'Content-Type': 'text/event-stream; charset=utf-8',
-    'Cache-Control': 'no-cache, no-transform',
-    Connection: 'keep-alive',
-    'X-Accel-Buffering': 'no',
-  });
-  if (typeof res.flushHeaders === 'function') {
-    res.flushHeaders();
-  }
-
-  const sendSse = (eventName, dataObj) => {
-    if (signal.aborted || res.writableEnded) return;
-    res.write(`event: ${eventName}\ndata: ${JSON.stringify(dataObj)}\n\n`);
-  };
+  run.open(res);
+  const sendSse = run.tell;
 
   try {
     const result = await runConversationTurn(archiveDir, {
@@ -188,7 +190,7 @@ export async function handleSummon(req, res, archiveDir, body, extraOpts = {}) {
       retryTurnId,
       allowRearrange,
       useMcp,
-      signal,
+      signal: run.signal,
       runner: extraOpts.runner || null,
       onDelta: (text) => sendSse('delta', { text }),
       onEvent: (name, data) => sendSse(name, data),
@@ -213,7 +215,5 @@ export async function handleSummon(req, res, archiveDir, body, extraOpts = {}) {
       ...(err?.thread ? { thread: err.thread } : {}),
       ...(err?.turn ? { turn: err.turn } : {}),
     });
-  } finally {
-    if (!res.writableEnded) res.end();
   }
 }
