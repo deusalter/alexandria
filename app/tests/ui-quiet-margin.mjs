@@ -11,6 +11,8 @@ const { root, id, rel, note, excerpt } = await winter(dir);
 fs.writeFileSync(path.join(root, 'memory/notes', rel), 'All the letters were in order.\n\n'.repeat(23) + note + '\n\nThe water was still.'.repeat(12));
 const crossing = path.join(root, 'memory/notes', 'The Winter Post/The crossing.md');
 fs.writeFileSync(crossing, 'She waits. The river is still. ' + fs.readFileSync(crossing, 'utf8'));
+fs.writeFileSync(path.join(root, 'memory/notes/New.md'), '');
+fs.writeFileSync(path.join(root, 'memory/notes/Append.md'), '---\ntags: हिंदी cafe\n---\n\nEmil stands by the door.');
 const srv = await startServer({ archiveDir: root, port: 0 });
 const browser = await launchBrowser();
 try {
@@ -77,7 +79,7 @@ try {
   await line.evaluate(el => {
     const other = document.createElement('div');
     other.id = 'also-here';
-    Object.assign(other.style, { position: 'absolute', top: el.style.top, width: el.style.width, height: '40px' });
+    Object.assign(other.style, { position: 'absolute', top: el.style.top, width: el.style.width, height: '125px' });
     el.parentElement.append(other);
   });
   await page.waitForFunction(() => {
@@ -110,6 +112,25 @@ try {
   assert.ok(!await page.evaluate(() => history.state?.besideNote));
   await page.goBack();
   await page.waitForURL(/#studio/);
+  // While the writer is still in a new paragraph, the editor is not a painted block.
+  const matched = '   हिन्दी, café and the letter.';
+  await page.route('**/api/connections/nearby-note', r => r.fulfill({ json: { item: {
+    ref: 'note:Letter.md', title: 'Letter', terms: ['हिंदी', 'cafe'], excerpt: matched.trim(),
+    content: 'A letter.\n\n' + matched + '\n\nThe post is closed.',
+  } } }));
+  for (const name of ['New', 'Append']) {
+    await go('human-memory/n/' + name + '.md');
+    await page.click('.sheet-end');
+    const editor = page.locator('.sheet textarea.md-edit');
+    await editor.fill(name === 'New' ? matched.trim() : 'हिंदी on the envelope.\n\n' + matched.trim());
+    await shown();
+    const box = await editor.boundingBox(), y = (await line.boundingBox()).y;
+    assert.ok(Math.abs(y - (name === 'New' ? box.y : box.y + box.height * 2 / 3)) < 16, name + ' beside the live paragraph');
+    await line.click();
+    assert.equal(await opened.locator('mark').textContent(), matched.trim(), 'no indentation in the light');
+    await page.keyboard.press('Escape');
+    await opened.waitFor({ state: 'detached' });
+  }
   assert.deepEqual(calls.filter(url => /\/(agents|team|connections\/while-writing)\b/.test(url)), []);
   assert.deepEqual(errors, []);
 } finally {

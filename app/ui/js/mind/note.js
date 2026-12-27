@@ -683,10 +683,10 @@ export async function note(P, at) {
   P.words = body;
   if (!P.beside) {
     const local = nearbyNote({ api, store, toast }, P.page, () => !closed && P.path && { ref: 'note:' + P.path, text: body.text().replace(/\r\n?/g, '\n') }, ({ paragraph }) => {
-      const target = paragraph == null ? body.el : body.blockAt(paragraph);
-      if (!target) return;
+      const top = paragraph == null ? body.el.getBoundingClientRect().top : body.topAt(paragraph);
+      if (top == null) return;
       const side = P.side.getBoundingClientRect(), view = scroll.getBoundingClientRect();
-      return { host: P.side, watch: P.side, left: side.left, width: side.width, top: target.getBoundingClientRect().top,
+      return { host: P.side, watch: P.side, left: side.left, width: side.width, top,
         start: Math.max(side.top, view.top), end: Math.min(side.bottom, view.bottom) - 24, taken: P.side.querySelectorAll('.mg > *, :scope > :not(.mg, .nearby-note)') };
     });
     P.stop.push(local.destroy);

@@ -1,7 +1,7 @@
 // A private reading aid. Never add the result to the editor, its selection or a request to an agent.
 import { altKey, keyed } from './commands.js';
 import { emit, on } from './bus.js';
-import { fold } from './match.js';
+import { dotted, fold, SIGNS } from './match.js';
 import { h } from './dom.js';
 
 const PAUSE = 3200, GAP = 12;
@@ -24,17 +24,18 @@ async function mark({ ref, text }, other, store) {
 
 // Work in offsets into the original text. The search excerpt can start or end mid-sentence.
 const sentences = new Intl.Segmenter(undefined, { granularity: 'sentence' });
+const termOf = word => dotted(fold(word.normalize('NFC')).replace(SIGNS, ''));
 function closest(parts, terms) {
-  const shared = new Set(terms.map(fold));
+  const shared = new Set(terms.map(termOf));
   let best, score = -1;
   for (const { segment, index } of parts) {
     const hits = new Set();
     for (const [word] of segment.matchAll(/[\p{L}\p{M}]+/gu)) {
-      const term = fold(word.normalize('NFC'));
+      const term = termOf(word);
       if (shared.has(term)) hits.add(term);
     }
     if (hits.size > score) {
-      best = { from: index + segment.length - segment.trimStart().length, to: index + segment.trimEnd().length };
+      best = { from: index + segment.length - segment.trimStart().length };
       score = hits.size;
     }
   }
@@ -42,8 +43,9 @@ function closest(parts, terms) {
 }
 
 function* paragraphs(text) {
-  for (const m of text.matchAll(/[^\r\n]+/g)) {
-    if (m[0].trim()) yield { segment: m[0], index: m.index };
+  const start = /^---\n(?:[^\n]*\n)*?(?:---|\.\.\.)[ \t]*(?:\n|$)/.exec(text)?.[0].length || 0;
+  for (const m of text.slice(start).matchAll(/[^\r\n]+/g)) {
+    if (m[0].trim()) yield { segment: m[0], index: start + m.index };
   }
 }
 
@@ -54,7 +56,7 @@ function followed({ excerpt, terms }, text = excerpt, offset = 0) {
   const end = text.slice(at).search(/[\r\n]/);
   const line = text.slice(start, end < 0 ? undefined : at + end);
   const { segment, index } = sentences.segment(line).containing(at - start);
-  return { from: start + index, to: start + index + segment.trimEnd().length };
+  return { from: start + index + segment.length - segment.trimStart().length, to: start + index + segment.trimEnd().length };
 }
 
 // The few words nearest the strongest cluster, cut only at word boundaries.
@@ -62,7 +64,7 @@ export function shortMatch({ excerpt, terms }) {
   const { from, to } = followed({ excerpt, terms });
   const plain = excerpt.slice(from, to).replace(/\s+/g, ' ').trim(), parts = plain.split(' ');
   if (parts.length <= 17) return plain;
-  const shared = new Set(terms), hits = parts.map(s => shared.has(s.toLowerCase().normalize('NFD').replace(/[^\p{L}]/gu, '')));
+  const shared = new Set(terms.map(termOf)), hits = parts.map(s => shared.has(termOf(s.replace(/[^\p{L}\p{M}]/gu, ''))));
   let at = 0, best = -1;
   for (let i = 0; i <= Math.max(0, parts.length - 13); i++) {
     const count = hits.slice(i, i + 13).filter(Boolean).length;
@@ -107,12 +109,13 @@ export function nearbyNote({ api, store, toast }, root, source, space) {
     // Leave existing lines in place. Try just below them, or just above if the foot of the page is full.
     const occupied = [...room.taken].filter(other => other?.isConnected && !other.hidden)
       .map(other => other.getBoundingClientRect()).filter(r => r.height).sort((a, b) => a.top - b.top);
+    const reach = Math.max(150, (room.end - room.start) / 3);
     let start = room.start, best;
     for (const r of [...occupied, { top: room.end + GAP, bottom: room.end }]) {
       const stop = Math.min(room.end, r.top - GAP);
       if (stop - start >= needed) {
         const top = Math.max(start, Math.min(room.top, stop - needed));
-        if (!best || Math.abs(top - room.top) < Math.abs(best.top - room.top)) best = { top, start, stop };
+        if (Math.abs(top - room.top) <= reach) best = { top, start, stop };
         if (top >= room.top) break;
       }
       start = Math.max(start, r.bottom + GAP);
@@ -137,6 +140,7 @@ export function nearbyNote({ api, store, toast }, root, source, space) {
       if (ac.signal.aborted || pair.hidden || !room.host.isConnected) return;
       before = document.activeElement;
       const paragraph = here.ref.startsWith('note:') ? closest(paragraphs(here.text.slice(0, 32768)), item.terms)?.from : null;
+      if (paragraph === undefined) return;
       current = { item, source: { ...here, paragraph }, ...pair };
       const see = keyed('Alt W', 'Open beside the page'), away = keyed('Alt Shift W', 'Put away');
       button = h('button', { type: 'button', class: 'nearby-note', title: see.title + ' · ' + away.title, 'aria-keyshortcuts': see['aria-keyshortcuts'] + ' ' + away['aria-keyshortcuts'], onclick: open },
