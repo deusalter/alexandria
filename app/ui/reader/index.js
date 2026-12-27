@@ -320,9 +320,10 @@ export function mount(host, route, ctx) {
     const anchor = flow.place(), blocks = [...(flow.active?.blocks.values() || [])].map(x => x.el);
     const start = Math.max(0, blocks.findIndex(el => el.dataset.block === anchor?.block));
     const text = blocks[start]?._text || '', at = anchor?.at || 0;
-    // A caret beside a drawn initial can sit after it. Start the specimen at
-    // the first character without moving the saved place in the book.
-    let words = text.slice(at <= 1 ? 0 : at);
+    // A caret beside a drawn initial may also have passed an opening quote
+    // or the space after a one-letter word. Only rewind the sample.
+    const initial = /^[\s\p{P}]*[\p{L}\p{N}]\p{M}*\s*/u.exec(text)?.[0].length || 1;
+    let words = text.slice(at <= initial ? 0 : at);
     for (let i = start + 1; i < blocks.length && words.length < 220; i++) words += ' ' + (blocks[i]._text || '');
     return { store, book: book.work.id, voice: 'reading', words, size: flow.geo.read,
       preview(id, cut) { specimen = id ?? ''; setFace(id, cut); flow.setType(tuned(), anchor); },
