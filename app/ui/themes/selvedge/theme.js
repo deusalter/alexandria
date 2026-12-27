@@ -233,6 +233,41 @@ function buildCatenarySVG(c, agent, isNight) {
   return svg;
 }
 
+// Build knot status glyph for Discoveries (kept = tight knot, contested = kink, dismissed = slack, new = dashed loop)
+function buildKnotGlyph(status, hero) {
+  const svg = svgEl('svg', {
+    class: hero ? 'sv-knot-hero' : 'sv-knot-ico',
+    viewBox: '0 0 36 28',
+    'aria-hidden': 'true',
+  });
+  const st = status || 'new';
+  const g = svgEl('g', { fill: 'none', 'stroke-width': hero ? '2.2' : '1.8', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
+  if (st === 'dismissed') {
+    g.append(svgEl('path', { d: 'M2,8 Q18,26 34,8', stroke: 'var(--ink-soft)' }));
+  } else if (st === 'contested') {
+    g.append(
+      svgEl('path', { d: 'M2,14 H10 L13,7 L18,21 L23,7 L26,14 H34', stroke: 'var(--p-you)' }),
+      svgEl('circle', { cx: '18', cy: '14', r: '5', stroke: 'var(--accent)' })
+    );
+  } else if (st === 'kept') {
+    g.append(
+      svgEl('path', { d: 'M2,14 H13 M23,14 H34', stroke: 'var(--ink)' }),
+      svgEl('circle', { cx: '18', cy: '14', r: '5', stroke: 'var(--p-you)' }),
+      svgEl('path', { d: 'M15,14 Q18,10 21,14 Q18,18 15,14', stroke: 'var(--accent)', 'stroke-width': '1.8' })
+    );
+  } else {
+    g.append(
+      svgEl('path', { d: 'M2,14 H11 M25,14 H34', stroke: 'var(--p-you)' }),
+      svgEl('circle', { cx: '18', cy: '14', r: '7', stroke: 'var(--p-you)', 'stroke-dasharray': '3.5 3' })
+    );
+  }
+  svg.append(g);
+  return svg;
+}
+
+// The two books of a discovery are sewn together in the list of them (seam.js).
+let seams = null;
+async function pairs(list) { const { sew } = await (seams ||= import('./seam.js').catch(() => (seams = null, {}))); if (list.isConnected) sew?.(list, tintRgb, kindDye); }
 
 let edges = null;
 async function edge(main) {
@@ -262,6 +297,7 @@ kit.registerTheme({
     reader: 'Cloth',
     studio: 'Drafting cloth',
     'human-memory': 'Selvedge',
+    discovery: 'Knots',
     graph: 'Silk room',
   },
   swatch: { ground: '#F3F4F1', leaf: '#F3F4F1', ink: '#1C2030', accent: '#E88800', chips: ['#F3F4F1', '#AD174E', '#E88800'] },
@@ -399,5 +435,22 @@ kit.registerTheme({
       bar.innerHTML = '';
       bar.append(buildCatenarySVG(c, agent, isNight));
     });
+
+    const sewn = ctx.surface === 'discovery' && main.querySelector('.ix'); if (sewn) pairs(sewn);
+
+    // 3. Discoveries: greyscale-safe knot status glyphs on list rows & title
+    if (ctx.surface === 'discovery') {
+      main.querySelectorAll('.disc-list .dl').forEach(dl => {
+        if (dl.querySelector('.sv-knot-ico')) return;
+        const st = (dl.className.match(/st-(\w+)/) || [])[1] || 'new';
+        dl.prepend(buildKnotGlyph(st, false));
+      });
+      const art = main.querySelector('.disc');
+      const title = main.querySelector('.disc-title');
+      if (art && title && !title.querySelector('.sv-knot-hero')) {
+        const st = (art.className.match(/st-(\w+)/) || [])[1] || 'new';
+        title.prepend(buildKnotGlyph(st, true));
+      }
+    }
   },
 });

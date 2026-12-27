@@ -190,7 +190,7 @@ const ORDERS = {
   ],
   morning: [
     'Lead with the lake', 'Compose another page', 'Another question', 'Suggest another question', 'Write another question', 'Begin with my draft', 'Please could you put the lake first?',
-    'Move the book to the bottom', 'Put my note under the book', 'Take the passage off', 'Without the question', 'Something quieter today', 'The lake first',
+    'Move the book to the bottom', 'Put my note under the book', 'Take the discovery off', 'Without the question', 'Something quieter today', 'The lake first',
     'Swap the book and the question', 'Lead with the lake, and leave out the book', 'Start with the book', 'Leave out the weather', 'Take the book off the page', 'Make it darker',
     'Put the question under the book', 'Lead with the lake, I was there yesterday', 'Move the book to the top of the morning page', 'make the question bigger',
     'Use the quiet theme for mornings', 'make the text on the morning page larger', 'show the morning page in full width', 'make the morning page softer, less white',

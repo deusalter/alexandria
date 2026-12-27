@@ -28,13 +28,13 @@ try {
   const open = async (theme = 'habitus', folder = 'Tide') => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=day&nohint#human-memory/f/${folder}`, { waitUntil: 'load' }); await page.waitForSelector('a.fp-row'); };
   const scales = () => page.locator('.hb-colony g').evaluateAll((all) => Object.fromEntries(all.map((g) => [g.dataset.at, +/scale\(([\d.]+)/.exec(g.getAttribute('transform'))[1]])));
   await runner.check('one for each row, as long as its note is', async () => {
-    await open(); await page.waitForSelector('.hb-colony g'); const rows = await page.locator('a.fp-row b').allTextContents(), at = await scales(); ok(rows.join() === 'Long é,Short,Middle' && Object.keys(at).length === 3, `${rows.length} rows, ${Object.keys(at).length} polyps`);
-    const of = (name) => at[rows.findIndex((r) => r.includes(name))] / (rows[0].includes(name) ? 112 / 146 : 1); ok(of('Middle') > of('Short') && of('Long') > of('Middle'), JSON.stringify([rows, at]));
+    await open(); await page.waitForSelector('.hb-colony g'); const rows = await page.locator('a.fp-row b').allTextContents(), at = await scales(); ok(rows.length === 4 && Object.keys(at).length === 4, `${rows.length} rows, ${Object.keys(at).length} polyps`);
+    const of = (name) => at[rows.findIndex((r) => r.includes(name))] / (rows[0].includes(name) ? 112 / 146 : 1); ok(of('Middle') > of('Other') && of('Long') > of('Middle'), JSON.stringify([rows, at]));
     const arms = (n) => page.locator(`.hb-colony g[data-at="${n}"]`).evaluate((g) => g.innerHTML.length); ok(await arms(rows.findIndex((r) => r.includes('Long'))) > await arms(rows.findIndex((r) => r.includes('Short'))), 'links are not seen');
   });
   await runner.check('the one you point at, or come to by keyboard, is marked', async () => {
     for (const i of [2, 0]) { await page.locator('a.fp-row').nth(i).hover(); await page.waitForSelector(`.hb-colony g.is-at[data-at="${i}"]`, { state: 'attached' }); ok(await page.locator('.hb-colony g.is-at').count() === 1, 'more than one is marked'); }
-    await page.locator('a.fp-row').nth(1).focus(); await page.waitForSelector('.hb-colony g.is-at[data-at="1"]', { state: 'attached' });
+    await page.locator('a.fp-row').nth(3).focus(); await page.waitForSelector('.hb-colony g.is-at[data-at="3"]', { state: 'attached' });
   });
   await runner.check('it is out of the way of hand and ear, and of the words', async () => {
     const it = await page.evaluate(() => { const g = document.querySelector('.hb-colony'), a = g.getBoundingClientRect(), b = document.querySelector('.nt-leaf').getBoundingClientRect(); return { ear: g.getAttribute('aria-hidden'), hand: getComputedStyle(g).pointerEvents, clear: a.left > b.right, wide: document.documentElement.scrollWidth <= innerWidth }; });
@@ -48,15 +48,6 @@ try {
   await runner.check('a window too low for it has none, and it comes back with the room', async () => { await page.setViewportSize({ width: 1280, height: 330 }); await page.waitForFunction(() => !document.querySelector('.hb-colony g')); await page.setViewportSize({ width: 1280, height: 800 }); await page.waitForSelector('.hb-colony g', { state: 'attached' }); });
   await runner.check('an answer that fails once is asked for again', async () => {
     let failed = 0; await page.route('**/api/notes/rows', (r) => (failed++ ? r.continue() : r.fulfill({ status: 500, json: { error: 'busy' } }))); await open(); await page.waitForSelector('.hb-colony g', { state: 'attached', timeout: 8000 }); ok(failed === 2, `asked ${failed} times`); await page.unroute('**/api/notes/rows');
-  });
-  await runner.check('a subfolder has its own colony when opened', async () => {
-    const link = page.locator('.fp-dir');
-    ok(await link.textContent() === 'Under1 note', 'one note in Under');
-    await link.click();
-    await page.waitForSelector('.fp[data-held="folder Tide/Under"] a.fp-row');
-    await page.waitForFunction(() => document.querySelectorAll('.hb-colony g').length === 1);
-    ok(await page.locator('a.fp-row b').textContent() === 'Other', 'only Other is in Under');
-    await open(); await page.waitForSelector('.hb-colony g');
   });
   await runner.check('another folder has another colony, and there is only one', async () => { await page.evaluate(() => { location.hash = '#human-memory/f/Rock'; }); await page.waitForFunction(() => document.querySelectorAll('.hb-colony').length === 1 && document.querySelectorAll('.hb-colony g').length === 1); });
   await runner.check('no other theme and no small window has it', async () => {

@@ -956,18 +956,123 @@ html[data-theme=habitus] .hn p.mk-you {
 
 
 /* ==========================================================================
+   DISCOVERIES — LIEFERUNG (Specimen-plate fascicle dossier)
+   ========================================================================== */
+html[data-theme=habitus] .disc-list {
+  border-right: 1px solid var(--ink);
+  background: var(--ground);
+}
+html[data-theme=habitus] .dl-h {
+  font-style: normal;
+  font-variant-caps: all-small-caps;
+  letter-spacing: 0.1em;
+  color: var(--ground-ink);
+  border-top: 1px solid var(--hair2);
+  margin-top: 0;
+  padding-top: 14px;
+  padding-bottom: 5px;
+}
+html[data-theme=habitus] .dl-h:first-child {
+  border-top: 0;
+  padding-top: 8px;
+}
+html[data-theme=habitus] .dl {
+  color: var(--ground-ink);
+  border-left: 3px solid transparent;
+}
+html[data-theme=habitus] .dl .dt {
+  font-family: var(--f-label);
+}
+html[data-theme=habitus] .dl.st-new {
+  border-left: 2px dotted var(--p-claude);
+}
+html[data-theme=habitus] .dl:hover {
+  background: color-mix(in srgb, var(--leaf) 55%, transparent);
+}
+html[data-theme=habitus] .dl.on {
+  background: var(--leaf);
+  color: var(--ink);
+  border-left: 3px solid var(--accent);
+}
+html[data-theme=habitus] .dl.st-dismissed .dt {
+  opacity: 1;
+  color: var(--ground-soft);
+  text-decoration: line-through;
+  text-decoration-color: var(--accent);
+}
+html[data-theme=habitus] .disc {
+  background: var(--leaf);
+  border: 1px solid var(--ink);
+  padding: 34px 44px 44px;
+}
+html[data-theme=habitus] .disc-title {
+  font-family: var(--f-display);
+  font-size: 42px;
+  letter-spacing: -0.015em;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--ink);
+  margin-bottom: 24px;
+}
+html[data-theme=habitus] .node {
+  border-top: 1.5px dotted var(--p-claude);
+  padding-top: 10px;
+}
+html[data-theme=habitus] .node blockquote.mk-book {
+  font-family: var(--f-text);
+  font-size: 16px;
+}
+html[data-theme=habitus] .node blockquote.mk-you {
+  font-family: var(--f-you);
+  font-size: 14px;
+  border-left: 2px solid var(--p-you);
+  padding-left: 10px;
+}
+html[data-theme=habitus] .node blockquote.mk-correspondent {
+  font-family: var(--f-label);
+  font-style: italic;
+  border-top: 1px solid var(--rule);
+  padding-top: 6px;
+}
+html[data-theme=habitus] .your-verdict {
+  border: 1.5px solid var(--p-you);
+  padding: 12px 16px;
+  font-family: var(--f-you);
+}
+html[data-theme=habitus] .your-verdict p {
+  font-size: 14.5px;
+}
+html[data-theme=habitus] .verdicts .vb {
+  font-family: var(--f-you);
+  font-size: 13px;
+  border: 1px solid var(--ink);
+  color: var(--ink);
+  padding: 7px 14px;
+}
+html[data-theme=habitus] .verdicts .vb:hover {
+  background: var(--ink);
+  color: var(--leaf);
+}
+
+/* ==========================================================================
    GRAPH PLACE — THE HAUL BAR & CHOOSER
    ========================================================================== */
 
 /* ==========================================================================
-   LARGE MONITORS (1920 and 2560): scale memory split panes
+   LARGE MONITORS (1920 and 2560): scale memory & discovery split panes
    ========================================================================== */
 @media (min-width: 100.0625em) {
   html[data-theme=habitus] .disc-list .dl-h {
     font-size: calc(18px * min(var(--ax-scale, 1), 1.3));
   }
-  html[data-theme=habitus] .page.memory.you .entry {
+  html[data-theme=habitus] .disc-list .dl {
+    font-size: calc(14.5px * min(var(--ax-scale, 1), 1.25));
+  }
+  html[data-theme=habitus] .page.memory.you .entry,
+  html[data-theme=habitus] .page.discovery .disc {
     zoom: min(var(--ax-scale, 1), 1.32);
+  }
+  html[data-theme=habitus] .page.discovery .disc {
+    margin: 0 auto;
   }
 }
 

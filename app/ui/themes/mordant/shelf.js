@@ -228,10 +228,9 @@ export function shelf(el, ctx) {
     const u = unit(), css = getComputedStyle(el), W = el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight), room = now.room ? now.room() : { row: el.clientHeight, case: el.clientHeight };
     const books = now.all.map((w) => ({ id: w.id, title: spineTitle(titleOf(w)), mm: w.heightMm || (w.id.startsWith('ms-') ? 240 : 0), thick: w.spineMm || (w.id.startsWith('ms-') ? 30 : 0), reading: /reading/i.test(w.status || ''), marks: w.annotationCount, times: w.timesRead, came: w.lastOpened || w.acquired, least: hasPicture(w) ? 0 : 62 * u + Math.max(longest(titleOf(w), (word) => widthOf(word, 16 * u, 'cover')), longest(w.author || '', (word) => widthOf(word, 15 * u, 'cover'))) }));
     look = { u, night: night(), index: 0 };
-    const at = (wide) => plan({ books, groups: now.groups || [{ name: '', ids: books.map((b) => b.id) }], W: wide, H: room.row, caseH: room.case, u, room: now.roomOrder, journal: !!now.bind, preview: now.preview, chosen: now.selected, still: now.still, air: now.bare ? 60 : 130, measure: widthOf, nameWide });
+    const at = (wide) => plan({ books, groups: now.groups || [{ name: '', ids: books.map((b) => b.id) }], W: wide, H: room.row, caseH: room.case, u, room: now.roomOrder, journal: !!now.bind, chosen: now.selected, still: now.still, air: now.bare ? 60 : 130, measure: widthOf, nameWide });
     p = at(W);
     if (now.index) { look.index = now.index(!!p.scrolls); if (look.index) p = at(W - look.index); }
-    el.classList.toggle('lib-paired', !!p.paired);
     look.small = p.mode === 'case';
     size = sizeNow();
     el.dataset.mode = p.mode;
@@ -276,10 +275,8 @@ export function shelf(el, ctx) {
         if (s) s.cv._paint = null; s = { key, it, cv, side, head }; /* what was taken away gets no colour any more */
       }
       const at = floor - (b.id === now.selected ? LIFT * u : 0);
-      const lean = p.paired && b.face && b.id === now.selected ? ' rotate(-2deg)' : '';
-      s.cv.style.transformOrigin = '50% ' + (s.head - b.h / 2) + 'px'; // the cover centre, below the painted stem
-      s.cv.style.transform = `translate(${b.x - s.side}px, ${at - s.head}px)` + lean;
-      s.it.style.transform = `translate(${b.x}px, ${at - b.h}px)` + lean;
+      s.cv.style.transform = `translate(${b.x - s.side}px, ${at - s.head}px)`;
+      s.it.style.transform = `translate(${b.x}px, ${at - b.h}px)`;
       s.it.setAttribute('aria-selected', String(b.id === now.selected));
       keep.set(b.id, s);
     }

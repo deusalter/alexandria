@@ -39,15 +39,7 @@ export const lettersOf = (text) => String(text ?? '').normalize('NFKD').replace(
 export function bareWithPlaces(text) {
   const s = String(text || ''), at = [], end = [];
   let out = '';
-  // A run of ASCII letters and punctuation keeps its offsets. Leave the
-  // last letter with any combining marks that follow it, even at a boundary.
-  for (const m of s.matchAll(/[\x00-\x7f]+(?!\p{M})|[\s\S]\p{M}*/gu)) {
-    if (m[0].charCodeAt(m[0].length - 1) <= 127) {
-      const stop = m.index + m[0].length;
-      for (let i = m.index; i < stop; i++) { at.push(i); end.push(i + 1); }
-      out += m[0].toLowerCase();
-      continue;
-    }
+  for (const m of s.matchAll(/(?:[\ud800-\udbff][\udc00-\udfff]|[\s\S])\p{M}*/gu)) {
     const piece = plain(m[0]);
     for (let i = 0; i < piece.length; i++) { at.push(m.index); end.push(m.index + m[0].length); }
     out += piece;

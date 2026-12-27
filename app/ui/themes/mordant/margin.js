@@ -16,14 +16,14 @@ export const left = (days) => (days == null ? .5 : Math.max(.16, 1 - .84 * Math.
 function folder(list, night) {
   const rows = [...list.querySelectorAll(':scope > a.fp-row')]; list.querySelectorAll('.m-grown, .m-foot').forEach((e) => e.remove()); if (!rows.length) return;
   const seed = numberOf(kit.state.route.arg || ''), sway = kit.wander(seed), at = (y) => X + 2.6 * sway(y * .8), thick = (i) => 1.2 + Math.min(1, i / 24) * 1.8;
-  const dye = list.dataset.held.includes('/') ? IN[Math.floor((sway(0) + 1) * IN.length / 2)] : 'green';
+  const insides = [...new Set(rows.map((r) => r.querySelector('.fp-in')?.textContent).filter(Boolean))].sort();
   let days = null;
   rows.forEach((row, i) => {
     const said = row.querySelector('.fp-when')?.textContent; if (said) days = daysAgo(said);
-    const me = numberOf(decodeURIComponent(row.getAttribute('href'))), a = i ? at(i) : X + 5, m = at(i + .5), b = at(i + 1), w = thick(i), words = row.querySelector('.fp-opening'), knee = words ? 53 : 42; // how far down the row its leaf leaves the stem
+    const inside = row.querySelector('.fp-in')?.textContent, me = numberOf(decodeURIComponent(row.getAttribute('href'))), a = i ? at(i) : X + 5, m = at(i + .5), b = at(i + 1), w = thick(i), words = row.querySelector('.fp-opening'), knee = words ? 53 : 42; // how far down the row its leaf leaves the stem
     const top = i ? `M${n(a)} 0C${n(a)} 18 ${n(m)} 30 ${n(m)} ${knee}` : `M${n(X + 9)} 15C${n(X + 13)} 13 ${n(X + 14)} 7 ${n(X + 9)} 6C${n(X + 2)} 5 ${n(m - 1)} 22 ${n(m)} ${knee}`; // the tip is still rolled up
     const grown = kit.shape('g', {}); grown.dataset.days = days ?? '';
-    if (words) { const l = leaf(me, { dye, much: left(days), night }), size = .9 + .16 * sway(i * 1.7 + 80); l.setAttribute('transform', `translate(${n(m)} ${knee}) rotate(${n(5 + 5 * sway(i * 2.3 + 40))}) scale(${n(size * 100) / 100})`); grown.append(l); }
+    if (words) { const l = leaf(me, { dye: inside ? IN[insides.indexOf(inside) % IN.length] : 'green', much: left(days), night }), size = .9 + .16 * sway(i * 1.7 + 80); l.setAttribute('transform', `translate(${n(m)} ${knee}) rotate(${n(5 + 5 * sway(i * 2.3 + 40))}) scale(${n(size * 100) / 100})`); grown.append(l); }
     else { const x = m + 8, d = `M${n(x)} ${knee + 1}C${n(x + 6)} ${knee - 6} ${n(x + 17)} ${knee - 4} ${n(x + 24)} ${knee + 2}C${n(x + 16)} ${knee + 7} ${n(x + 6)} ${knee + 7} ${n(x)} ${knee + 1}`; grown.append(kit.shape('path', { d, fill: '#4F8052', opacity: .5 }), pen(`M${n(m)} ${knee}L${n(x)} ${knee + 1}`, 1), kit.shape('path', { class: 'm-unopened', d: d + `M${n(x)} ${knee + 1}Q${n(x + 12)} ${knee - 1} ${n(x + 24)} ${knee + 2}`, fill: 'none', stroke: 'currentColor', 'stroke-width': .9 })); }
     row.style.setProperty('--knee', knee);
     row.append(sheet('m-up', '0 0 116 84', pen(top, w), grown),

@@ -77,6 +77,7 @@ kit.registerTheme({
     reader: 'Score',
     studio: 'Your part',
     'human-memory': 'Line',
+    discovery: 'Ties',
     graph: 'Full score',
   },
   outlines: true,

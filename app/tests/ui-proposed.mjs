@@ -37,23 +37,23 @@ try {
   const key = async k => { await page.waitForTimeout(720); await page.keyboard.press(k); }; // letters pressed soon after each other count as writing
   const button = (name, p = page) => p.locator('.ec.on .ec-acts').getByRole('button', { name, exact: true });
   const status = async id => (await listProposedNotes(dir)).find(x => x.id === id)?.status;
-  const link = page.locator('a[href="#proposed"]');
+  const link = page.locator('.fd-foot a[href="#proposed"]');
 
   await check('with nothing proposed there is no way to it, and the page says only its name', async () => {
-    await open('#errands');
-    await page.locator('a[href="#errands/new"]').waitFor();
+    await open('#discovery');
+    await page.locator('.fd-foot a[href="#errands"]').waitFor();
     await page.waitForLoadState('networkidle');
     equal(await link.count() && await link.isVisible(), false, 'The link');
     await open('#proposed');
-    equal((await page.locator('.nothing').innerText()).split(/\s*\n+\s*/), ['Proposed notes', 'Errands'], 'What stands there');
+    equal((await page.locator('.nothing').innerText()).split(/\s*\n+\s*/), ['Proposed notes', 'Discoveries'], 'What stands there');
   });
 
   // The oldest was proposed before there was a page, by an agent asked inside the app; a claim taken from an errand is none of them.
   const oldest = await propose(1, 'The first of all.', { source: undefined }), second = await propose(2, 'He did it himself.'), third = await propose(3, 'Nobody asks why.', { quote: '' });
   await proposeNote(dir, 'codex', { target: 't-harbour-4:1', quote: 'nobody was told', note: 'A claim.', reason: 'e-001: Who?' }).then(p => updateProposedNoteStatus(dir, p.id, 'accepted'));
 
-  await check('Errands leads to them while they wait, and each stands beside its passage', async () => {
-    await open('#errands');
+  await check('Discoveries leads to them while they wait, and each stands beside its passage', async () => {
+    await open('#discovery');
     await link.waitFor();
     equal((await link.innerText()).replace(/\s+/g, ' ').trim(), 'Proposed notes 3', 'The link');
     await link.click();
@@ -63,7 +63,7 @@ try {
     await key(']');
     await page.locator('.leaf .lf-chapter', { hasText: 'Night 2' }).waitFor(); // the words stand on the leaf before too, and the chapter's name comes when the chapter was read
     equal([await chosen(), await page.locator('.leaf .lf-chapter').innerText(), await page.locator('svg.threads path').count()], ['He did it himself.', 'Night 2', 1], 'The second');
-    equal(await page.evaluate(() => document.querySelector('#places .here')?.getAttribute('href')), '#human-memory', 'The place in the bar');
+    equal(await page.evaluate(() => document.querySelector('#places .here')?.getAttribute('href')), '#discovery', 'The place in the bar');
   });
 
   await check('taken it stands in the margin, signed by the agent; Undo takes it back, and nothing of yours changes', async () => {
@@ -134,10 +134,10 @@ try {
     await page.evaluate(() => dispatchEvent(new Event('focus')));
     await page.locator('.ec', { hasText: 'Written meanwhile.' }).waitFor();
     equal(await chosen(), 'He did it himself.', 'What you were looking at');
-    await open('#errands');
+    await open('#discovery');
     await page.waitForLoadState('networkidle');
     const before = await link.innerText();
-    await propose(4, 'Written while you look at Errands.');
+    await propose(4, 'Written while you look at Discoveries.');
     await page.evaluate(() => dispatchEvent(new Event('focus')));
     await waitForCondition(async () => (await link.innerText()) !== before, 'the link does not say that one more waits');
   });
@@ -204,7 +204,7 @@ try {
   await check('when everything is taken the page says only its name', async () => {
     await fs.writeFile(file, JSON.stringify({ id: 'pn-901', at: '2026-01-02T00:00:00.000Z', agent: 'claude', status: 'accepted', target: 't-harbour-4:1', textId: 't-harbour-4', workId: 'w-harbour', quote: '', note: 'Taken long ago.' }) + '\n');
     await open('#proposed');
-    equal((await page.locator('.nothing').innerText()).split(/\s*\n+\s*/), ['Proposed notes', 'Errands'], 'What stands there');
+    equal((await page.locator('.nothing').innerText()).split(/\s*\n+\s*/), ['Proposed notes', 'Discoveries'], 'What stands there');
   });
 
   await check('with two hundred of them the page opens as quickly as with five', async () => {
@@ -213,7 +213,7 @@ try {
       await fs.writeFile(file, Array.from({ length: n }, (_, i) => row(i)).join(''));
       const all = [];
       for (let i = 0; i < 5; i++) {
-        await open('#errands'); await link.waitFor();
+        await open('#discovery'); await link.waitFor();
         all.push(await page.evaluate(count => new Promise(done => {
           const from = performance.now(), look = () => (document.querySelectorAll('.ec').length === count && document.querySelector('.leaf .lf-words')?.textContent.includes('nobody was told') ? requestAnimationFrame(() => done(performance.now() - from)) : requestAnimationFrame(look));
           location.hash = '#proposed'; look();

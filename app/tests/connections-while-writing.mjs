@@ -529,7 +529,7 @@ async function run() {
       assert.equal((await ask(a)).asks, undefined, 'A private draft is no place to ask');
       await setExclusion(tmpArch, 'ms-essay', false);
       await setAllowance(tmpArch, 'ms-essay', true);
-      await updateDiscoverySettings(tmpArch, { mode: 'ask', ceiling: 100 });
+      await updateDiscoverySettings(tmpArch, { mode: 'daily', ceiling: 100 });
       assert.equal((await ask(a)).asks, true, 'A yes to discoveries is no yes to this');
       await updateDiscoverySettings(tmpArch, { mode: 'off', ceiling: 10, whileWriting: { allowed: false } });
       const no = await ask(a);

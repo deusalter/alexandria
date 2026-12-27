@@ -21,7 +21,6 @@ await t.runner.check('the last line counts only this book and leaves the suggest
   await finish(p);
   const line = p.locator('.be-time:not(:empty)');
   await line.waitFor({ timeout: 5000 });
-  equal(await line.getAttribute('dir'), 'ltr');
   equal(await line.textContent(), '2 hours 30 min over 6 evenings · 13–21 October 2026');
   equal(await p.locator('.book-end a').count(), 3);
   equal(await p.locator('.read-time:visible').count(), 0, 'no countdown beside the last line');

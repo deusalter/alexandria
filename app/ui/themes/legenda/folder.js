@@ -96,7 +96,7 @@ export function folder(page) {
     if (!fp || asking) return; const here = fp;
     if (side.offsetWidth && !whole && rowsOf().some((x) => !known.has(nameOf(x)))) {
       asking = true; let got = null;
-      try { got = await api('GET', '/api/notes/list?' + new URLSearchParams({ folder: where, recursive: false, sort: 'updated', limit: PART, offset: asked })); } catch { whole = true; } // then there is no beast
+      try { got = await api('GET', '/api/notes/list?' + new URLSearchParams({ folder: where, sort: 'updated', limit: PART, offset: asked })); } catch { whole = true; } // then there is no beast
       asking = false; if (!leaf.isConnected) return; if (fp !== here || leaf.querySelector(':scope > .fp') !== here) return look();
       if (got) { for (const n of got.notes) if (n.mtimeMs) known.set(n.path, n); asked += PART; whole = got.notes.length < PART; } return look();
     }

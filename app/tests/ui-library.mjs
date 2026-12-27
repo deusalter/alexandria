@@ -44,8 +44,6 @@ await onTheShelf(async () => {
     try {
       await p.evaluate(async () => {
         const { A } = await import('/ui/js/archive.js');
-        A.get('w0').note = 'The last crossing.';
-        A.discoveries.push({ id: 'crossing', status: 'kept', agent: 'reader', nodes: [{ ref: 'w0' }, { ref: 'w1' }] });
         for (let i = 0; i < 5; i++) A.annotations.push({ id: 'note:sample-' + i, workId: 'w0', quote: 'A ship in the fog. '.repeat(i === 0 ? 1 : 10), note: 'Several chapters earlier.' });
         (await import('/ui/js/router.js')).redraw();
       });
@@ -55,31 +53,9 @@ await onTheShelf(async () => {
       const marks = p.locator('.lib-side .lib-mark:visible');
       const room = await marks.evaluateAll(rows => rows.map(r => r.closest('.lib-side').getBoundingClientRect().bottom - r.getBoundingClientRect().bottom));
       ok(room.length && room.length < 5 && room.every(px => px >= -1), 'space after each visible mark: ' + JSON.stringify(room));
-      ok(await p.locator('.lib-side .lib-said').isVisible(), 'the book note is hidden with the marks');
-      const tie = p.locator('.lib-side .lib-ties a[href]');
-      await tie.focus();
-      ok(await tie.evaluate(a => document.activeElement === a), 'the discovery is hidden with the marks');
-      await p.locator('.lib-side').evaluate(el => { el.scrollTop = 0; });
-      // Force the second control onto its own line, without resizing the panel.
-      await p.locator('.lib-foot .primary').evaluate(el => { el.style.flexBasis = '100%'; });
-      await p.waitForFunction(() => {
-        const side = document.querySelector('.lib-side');
-        return [...side.querySelectorAll('.lib-mark:not([hidden])')].every(el => el.getBoundingClientRect().bottom <= side.getBoundingClientRect().bottom + 1);
-      });
       await all.press('Enter');
       ok(await marks.count() === 5 && (await marks.last().innerText()).endsWith('earlier.'), 'the last words are not there');
-      const side = p.locator('.lib-side');
-      await side.evaluate(el => { el.scrollTop = 0; });
-      await p.waitForFunction(() => getComputedStyle(document.querySelector('.lib-side')).maskImage !== 'none');
-      await side.evaluate(el => { el.scrollTop = el.scrollHeight; });
-      await p.waitForFunction(() => getComputedStyle(document.querySelector('.lib-side')).maskImage === 'none');
       await p.getByRole('button', { name: 'Show less' }).click(); await all.waitFor();
-      await all.press('Enter');
-      await p.setViewportSize({ width: 2400, height: 2400 });
-      await p.locator('.lib-down').evaluate(el => { el.style.maxHeight = 'none'; });
-      await p.getByRole('button', { name: 'Show less' }).press('Enter');
-      ok(await marks.count() === 5 && await p.locator('.lib-all').isHidden(), 'the marks should all fit');
-      ok(await p.locator('.lib-foot .primary').evaluate(el => el === document.activeElement), 'focus went away with Show less');
     } finally { await p.close(); }
   });
   const cases = [3, 10, 80, 500].flatMap((n) => [[1280, 800], [1920, 1080]].map((size) => [n, size]));

@@ -129,12 +129,13 @@ function colourBar() {
   return bar;
 }
 
+const overprint = kit.later(() => import('./overprint.js').then((m) => m.overprint));
 
 kit.registerTheme({
   id: 'proof', name: 'Progressive Proof', short: 'Proof', origin: '01-dither',
   tagline: 'A press sheet in pen blue and three risograph spot drums; each machine prints through its own screen and face.',
   conditions: ['day', 'night'], conditionNames: { day: 'positive', night: 'negative' },
-  epithets: { library: 'galley 1', reader: 'sig. 2', studio: 'sig. 3', 'human-memory': 'sig. 4', graph: 'sig. 5' },
+  epithets: { library: 'galley 1', reader: 'sig. 2', studio: 'sig. 3', 'human-memory': 'sig. 4', discovery: 'sig. 5', graph: 'sig. 6' },
   outlines: true,
   swatch: { ground: '#E9E9E3', leaf: '#E9E9E3', ink: '#22232A', accent: '#2B3BD9', chips: ['#E9E9E3', '#2B3BD9', '#E03516'] },
   graph: 'pixelfield',
@@ -167,6 +168,7 @@ kit.registerTheme({
       });
     },
     ornament(el, { surface }) {
+      if (surface === 'discovery') { const go = () => overprint(document.getElementById('main')), wait = overprint.coming(); if (wait) wait.then(go, () => {}); else go(); } // the two books of each discovery in the lists
       [['l', 't', 't'], ['r', 't', 't'], ['l', 'b', 'b'], ['r', 'b', 'b']].forEach(([x, y, pos]) => {
         const m = document.createElement('i'); m.className = 'p-reg ' + pos;
         m.style[x === 'r' ? 'right' : 'left'] = '20px'; // clear of the bar that scrolls

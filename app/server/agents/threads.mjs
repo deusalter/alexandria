@@ -1146,7 +1146,7 @@ export async function computeCrux(archiveDir, threadId, { agent = null, runner =
     );
   }
 
-  const rules = await projectRules(resolvedArchiveDir, judgeAgent, thread.anchor, question + first.text + second.text, question, turns[lastHumanIdx]?.skills || []);
+  const rules = await projectRules(resolvedArchiveDir, judgeAgent, thread.anchor, question + first.text + second.text, question);
   const sent = await recordOutbound(resolvedArchiveDir, {
     agent: judgeAgent,
     purpose: 'conversation:crux',

@@ -18,7 +18,7 @@ await post('/api/notes/file', { path: 'People/Smith.md', content: 'The smith men
 for (let i = 0; i < 7; i++) await post('/api/notes/file', { path: `Many/Kiln ${i}.md`, content: `${'Again. '.repeat(i)}The kiln was lit with juniper.\n` });
 
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await authenticateContext(page.context(), srv);
-page.on('pageerror', (e) => pageErrors.push(e.stack || e.message));
+page.on('pageerror', (e) => pageErrors.push(e.message));
 const list = () => page.locator('.fi-list > .fi-none, .fi-list > .fi-group, .fi-list > .fi-hit').evaluateAll((all) => all.map((r) => (r.matches('.fi-group') ? '# ' : '') + (r.querySelector('.fi-under') || r).innerText.replace(/\s+/g, ' ').trim()));
 const type = async (text) => { if (!await page.locator('#finder').isVisible()) await page.keyboard.press('Control+k'); await page.locator('#finder input').fill(text); await page.waitForTimeout(100); await page.waitForSelector('.fi-list[aria-busy=false]'); return list(); };
 const at = () => page.evaluate(() => decodeURIComponent(location.hash)), marks = (where) => page.locator(where + ' mark').evaluateAll((all) => [...new Set(all.flatMap((m) => m.innerText.toLowerCase().split(/\s+/)))].sort().join(' '));

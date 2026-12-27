@@ -1,4 +1,3 @@
-import { displayBook } from '../book-title.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -239,9 +238,8 @@ export async function updateWorkMeta(archiveDir, workId, patch) {
     const has = (k) => Object.prototype.hasOwnProperty.call(patch, k) && patch[k] !== undefined;
     const next = { ...existing, id: existing.id || safeId };
 
-    if (has('title')) { next.title = parseNonEmptyString(patch.title, 'Title'); next.titleEdited = true; }
+    if (has('title')) next.title = parseNonEmptyString(patch.title, 'Title');
     if (has('short')) {
-      next.shortEdited = !!patch.short;
       next.short = parseNullableString(patch.short, 'Short title', null) || computeShortTitle(next.title);
     } else if (has('title') && next.title !== existing.title) {
       next.short = computeShortTitle(next.title);
@@ -311,7 +309,7 @@ export async function updateWorkMeta(archiveDir, workId, patch) {
 
     next.fingerprint = computeWorkFingerprint(next.title, next.author);
     await atomicWriteJson(metaPath, next);
-    return { work: displayBook(next) };
+    return { work: next };
   });
 }
 

@@ -228,6 +228,13 @@ html[data-theme=zwischenraum][data-light=night] .page.memory.you .entry::after {
 }
 
 
+/* discoveries */
+html[data-theme=zwischenraum] .disc { background: var(--leaf); padding: 34px 40px; box-shadow: 0 0 0 10px #d5ccb8; }
+html[data-theme=zwischenraum][data-light=night] .disc { box-shadow: 0 0 0 10px #2a2927; }
+html[data-theme=zwischenraum] .verdicts .vb { color: var(--ink); border-color: var(--ink-soft); }
+html[data-theme=zwischenraum] .verdicts .vb .k { color: var(--red-light); }
+html[data-theme=zwischenraum][data-light=night] .verdicts .vb .k { color: var(--red-dark); }
+
 /* The cloth behind a page is as grey as its binding on the shelf. Red is yours. */
 html[data-theme=zwischenraum] .leaf:not(.own, :empty)::before, html[data-theme=zwischenraum] .fi-cloth { filter: grayscale(1); }
 
@@ -252,7 +259,10 @@ html[data-theme=zwischenraum] .page.asking .ask-claim:not(:has(+ .ask-claims)) ~
 
 /* large monitors (--ax-scale > 1 at 1920 and 2560): scale Library, Memory and Discoveries cleanly */
 html[data-theme=zwischenraum] .page.library { --title-size: calc(62px * var(--ax-scale, 1)); --label-size: calc(10.5px * var(--ax-scale, 1)); }
+html[data-theme=zwischenraum] .page.discovery .disc-pane { zoom: var(--ax-scale, 1); }
+html[data-theme=zwischenraum] .page.discovery .disc-list { font-size: calc(14.5px * var(--ax-scale, 1)); }
 html[data-theme=zwischenraum] .page.memory .mi .mt { font-size: calc(13px * var(--ax-scale, 1)); }
+html[data-theme=zwischenraum] .page.discovery .dl .dt { font-size: calc(15px * var(--ax-scale, 1)); }
 html[data-theme=zwischenraum] .page.memory .yr { font-size: calc(26px * var(--ax-scale, 1)); }
 
 /* the shelf: runs of spines photographed and pinned, captioned on typed slips */
@@ -372,8 +382,6 @@ html[data-theme=zwischenraum] .blank-title::placeholder { color: #98958d; opacit
 html[data-theme=zwischenraum] .writing-page .cm-content .cm-line[data-first] { padding-top: calc(var(--line) * 1.6); }
 html[data-theme=zwischenraum] .desk-host.only .cm-content :is(.ed-opening, .ed-part) { color: var(--ink); border-image: none; } html[data-theme=zwischenraum] .desk-host.only .cm-content [data-label]::before, html[data-theme=zwischenraum] .desk-host.only .cm-content .unnamed[data-name]::after { color: transparent; }
 html[data-theme=zwischenraum] .ed-opens { z-index: 2; mix-blend-mode: screen; }   /* light falls on what is there */
-/* The opening here is light. Let it fall off behind the words in the margin. */
-html[data-theme=zwischenraum] .ed-opens > .gives > * { mask: none; }
 html[data-theme=zwischenraum] .writing-page.name-at-head::before, html[data-theme=zwischenraum] .writing-page.name-at-foot::after { opacity: 0 !important; }
 html[data-theme=zwischenraum] .book.turned .text-head { isolation: isolate; background: #0c0c0b; padding: calc(var(--line) * (1.6 + var(--sink, 0))) calc(26 * var(--u, 1px)) calc(var(--line) * .8); --title-room: calc(var(--measure) - 52 * var(--u, 1px)); }
 html[data-theme=zwischenraum] .book.turned :is(.text-title, .book-title) { color: #efe8d8; } html[data-theme=zwischenraum] .book.turned .text-head :is(.chap, .book-rest) { color: #98958d; }

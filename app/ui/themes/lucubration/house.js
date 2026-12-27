@@ -101,7 +101,7 @@ function* draw(el, { w, h, u, night, rows, say }) {
 /** When each was last written on, from the list the page itself is made of. */
 async function times(rows) {
   const at = new Map(), folder = decodeURIComponent(kit.state.route.arg.slice(2)), need = rows.map((r) => r.getAttribute('href'));
-  for (let offset = 0, total = 1; offset < total && need.some((x) => !at.has(x)); offset += 200) { const got = await api('GET', '/api/notes/list?' + new URLSearchParams({ folder, recursive: false, sort: 'updated', limit: 200, offset })); total = got.total; for (const n of got.notes) at.set(toNote(n.path), n.mtimeMs); }
+  for (let offset = 0, total = 1; offset < total && need.some((x) => !at.has(x)); offset += 200) { const got = await api('GET', '/api/notes/list?' + new URLSearchParams({ folder, sort: 'updated', limit: 200, offset })); total = got.total; for (const n of got.notes) at.set(toNote(n.path), n.mtimeMs); }
   return need.every((x) => at.get(x)) ? need.map((x) => at.get(x)) : null;
 }
 export const house = (main) => beside(main, 'a.fp-row', times, draw);

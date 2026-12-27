@@ -103,7 +103,7 @@ time.ea-do { color: var(--ground-soft); }
 
 /* ---------- a new one ---------- */
 .errands > .en { grid-row: 1 / -1; padding-block: var(--s-4); }
-.join.choosing.en { align-content: center; grid-template: minmax(0, max-content) / minmax(0, 1fr) minmax(0, 1fr); gap: calc(96 * var(--u)); }
+.join.choosing.en { grid-template: minmax(0, max-content) / minmax(0, 1fr) minmax(0, 1fr); gap: calc(96 * var(--u)); }
 .en > .pick { justify-self: end; max-height: 100%; }
 /* However long the question, what sending it means and Send off stay in sight: the question scrolls. */
 .en-ask { align-self: center; min-width: 0; max-height: 100%; z-index: 2; display: flex; flex-direction: column; } .en-ask > :not(.en-q) { flex: none; }

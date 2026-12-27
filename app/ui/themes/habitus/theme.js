@@ -57,6 +57,7 @@ kit.registerTheme({
     reader: 'Leaf',
     studio: 'Bench',
     'human-memory': 'Core',
+    discovery: 'Lieferung',
     graph: 'Haul',
   },
   outlines: true,

@@ -1,7 +1,6 @@
 /* Alexandria: the scale. Sizes, spacing, pace and states shared by every place and every theme.
    The rules for using it are in docs/design/frame.md. A theme sets faces, inks and textures, never these. */
 
-:root { --theme-label: var(--f-label); --theme-display: var(--f-display); --theme-you: var(--f-you); }
 :root, .reading-body {
   /* One unit. It grows with the window (--ax-scale is set by the shell's script) and with the root text size. */
   --u: calc(0.0625rem * var(--ax-scale, 1));

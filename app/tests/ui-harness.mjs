@@ -405,6 +405,7 @@ export const ALL_PLACES = [
   '#reader',
   '#studio',
   '#human-memory',
+  '#discovery',
   '#graph',
 ];
 

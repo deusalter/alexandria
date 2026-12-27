@@ -1,4 +1,3 @@
-import { displayBook } from '../book-title.mjs';
 import { wrote } from '../writers.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -153,7 +152,7 @@ export async function loadSourceBlock(archiveDir, { workId, textId, blockId }) {
   }
   const bookDir = safeResolve(archiveDir, 'books', workId);
   const metaRes = await safeReadJson(safeResolve(bookDir, 'meta.json'));
-  const meta = metaRes.ok ? displayBook(metaRes.data) : null;
+  const meta = metaRes.ok ? metaRes.data : null;
   if (!meta) {
     return { exists: false, reason: `Work "${workId}" not found in archive.` };
   }

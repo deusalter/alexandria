@@ -30,6 +30,11 @@ import {
 } from '../connections/judge.mjs';
 import { getConversationRunner } from '../agents/cli.mjs';
 import { buildLearningProfile } from '../connections/learning.mjs';
+import { getPowerStatus } from '../connections/power.mjs';
+import {
+  getDiscoveryScheduler,
+  recordArchiveActivity,
+} from '../connections/scheduler.mjs';
 import {
   getDiscovery,
   getDiscoverySettings,
@@ -59,13 +64,16 @@ import { giveWay, sawPair } from '../connections/thoughts-kept.mjs';
 import { CALLS } from '../connections/reads.mjs';
 
 let testRunner = null;
+let testPowerProbe = null;
 
-export function setConnectionsTestHooks({ runner = null } = {}) {
+export function setConnectionsTestHooks({ runner = null, powerProbe = null } = {}) {
   testRunner = typeof runner === 'function' ? runner : null;
+  testPowerProbe = typeof powerProbe === 'function' ? powerProbe : null;
 }
 
 export function resetConnectionsTestHooks() {
   testRunner = null;
+  testPowerProbe = null;
 }
 
 async function readOptionalJsonBody(req, readRawBody, httpError) {
@@ -95,11 +103,43 @@ async function buildSettingsPayload(archiveDir) {
 }
 
 async function discoverySettingsPayload(archiveDir) {
+  const sched = getDiscoveryScheduler(archiveDir);
+  if (sched && !testPowerProbe) {
+    const st = await sched.getStatus();
+    return {
+      ...st.settings,
+      supportedAgents: [...JUDGE_AGENT_IDS],
+      answerAgents: [...CONTEST_ANSWER_AGENT_IDS],
+      pausedReason: st.pausedReason,
+      onBattery: st.onBattery,
+      busy: st.busy,
+      lastActivityAt: st.lastActivityAt,
+      lastRunAt: st.lastRunAt,
+    };
+  }
   const settings = await getDiscoverySettings(archiveDir);
+  const needPower =
+    settings.mode === 'daily' && !settings.asks &&
+    settings.respectBattery &&
+    settings.usedToday < settings.ceiling &&
+    settings.foundToday < settings.perDay;
+  const power = (needPower || typeof testPowerProbe === 'function')
+    ? await getPowerStatus({ probe: testPowerProbe })
+    : { onBattery: false, source: 'skipped' };
+  let pausedReason = null;
+  if (settings.mode === 'off') pausedReason = 'Off until you turn discoveries on.';
+  else if (settings.mode === 'ask') pausedReason = 'Only looks when you ask.';
+  else if (settings.asks) pausedReason = NOT_ASKED;
+  else if (settings.usedToday >= settings.ceiling) pausedReason = `Daily ceiling of ${settings.ceiling} agent calls reached.`;
+  else if (settings.foundToday >= settings.perDay) pausedReason = `Daily target of ${settings.perDay} discoveries reached.`;
+  else if (settings.respectBattery && power.onBattery) pausedReason = 'Paused while running on battery power.';
+
   return {
     ...settings,
     supportedAgents: [...JUDGE_AGENT_IDS],
     answerAgents: [...CONTEST_ANSWER_AGENT_IDS],
+    pausedReason,
+    onBattery: power.onBattery,
     busy: false,
   };
 }
@@ -140,6 +180,9 @@ export const routes = [
       } else if ('agent' in body && updated.asks) {
         abortActiveLooks(archiveDir, NOT_ASKED);
       }
+      const sched = getDiscoveryScheduler(archiveDir);
+      if (updated.mode !== 'daily' || updated.asks) sched?.abortActive();
+      sched?.settingsChanged();
       if (updated.whileWriting.allowed !== true) abortActiveWhileWriting(archiveDir);
       else if (body.whileWriting?.allowed === true) forgetWhileWritingTrouble(archiveDir);
       const payload = await buildSettingsPayload(archiveDir);
@@ -149,9 +192,11 @@ export const routes = [
   {
     method: 'POST',
     path: '/api/discoveries/activity',
-    async handler(_req, res, { archiveDir, sendJson }) {
+    async handler(req, res, { archiveDir, readRawBody, sendJson, httpError }) {
+      const said = await readOptionalJsonBody(req, readRawBody, httpError);
       giveWay(archiveDir);
-      sendJson(res, 200, { ok: true });
+      const lastActivityAt = said?.looking ? null : recordArchiveActivity(archiveDir); // at a graph: only the reading on this computer waits
+      sendJson(res, 200, { ok: true, lastActivityAt });
     },
   },
   {

@@ -16,7 +16,7 @@ await runner.check('about: Settings → About lists what the app is built with, 
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     await authenticateContext(context, server);
     const page = await context.newPage();
-    await page.goto(`${server.authUrl}&nopharos`);
+    await page.goto(server.authUrl);
     await page.waitForFunction(() => document.documentElement.dataset.surface === 'library', null, { timeout: patient(20000) });
     await page.evaluate(() => { window.location.hash = '#settings/about'; });
     const rows = page.locator('.set-built summary');
@@ -81,7 +81,7 @@ await runner.check('about: the row about new versions keeps the keyboard, forget
       window.pressed = pressed; window.tell = (next) => { Object.assign(it, next); heard.forEach((f) => f({ ...it })); };
       window.alexandriaDesktop = { getUpdateState: async () => ({ ...it }), onUpdateState: (f) => { heard.add(f); return () => heard.delete(f); }, checkForUpdates: press('check'), downloadUpdate: press('take'), stopUpdate: press('stop'), openDownloadedUpdate: press('open') };
     });
-    const page = await context.newPage(); await page.goto(`${server.authUrl}&nopharos`);
+    const page = await context.newPage(); await page.goto(server.authUrl);
     await page.waitForFunction(() => document.documentElement.dataset.surface === 'library', null, { timeout: patient(20000) });
     const go = (hash) => page.evaluate((to) => { window.location.hash = to; }, hash), button = page.locator('.set-about .set-what:has([role=status]) .word').first(), said = page.locator('.set-about [role=status]');
     const says = async (label, words) => { await page.waitForFunction((t) => document.querySelector('.set-about .set-what:has([role=status]) .word')?.textContent === t, label, { timeout: patient(10000) }); assert.equal(await said.textContent(), words, label); };

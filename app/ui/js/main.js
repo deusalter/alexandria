@@ -34,13 +34,10 @@ addEventListener('focusin', writing); writing();
 // The desktop window (desktop/main.mjs) works the page through these. Nothing in the page itself uses them.
 window.AX = { state, store, go, commands: { run }, render: redraw, setLight, toggleLight, userSetTheme, live: { refreshCorpus: (changes = []) => refresh(changes) } };
 
-const isPreview = new URLSearchParams(location.search).has('preview');
-if (isPreview) document.body.classList.add('in-preview');
-
 // Before that window closes, the archive is told where you are and how you left things: the app ends right after, and the
 // next start has another address, so nothing the page kept for itself is found again. An archive that does not answer
 // holds nobody up, and you are not asked about it.
-if (!isPreview) keeps(() => Promise.race([store.settled(), new Promise(r => setTimeout(r, 1500))]).then(() => true));
+keeps(() => Promise.race([store.settled(), new Promise(r => setTimeout(r, 1500))]).then(() => true));
 
 window.alexandriaDesktop?.onMemoryAdded?.(({ id }) => {
   refresh(id ? [{ kind: 'memory', action: 'added', id }] : []).catch(() => {});
@@ -51,7 +48,5 @@ window.alexandriaDesktop?.onRightMenu?.((menu, choose) => import('./right-menu.j
 window.alexandriaDesktop?.onQuestion?.(askBox); // the module is here from the start: the question may be that the archive stopped answering
 
 start();
-if (!isPreview) {
-  listen();
-  setTimeout(announce, 6000); // what the check found before this window was here
-}
+listen();
+setTimeout(announce, 6000); // what the check found before this window was here

@@ -127,6 +127,7 @@ kit.registerTheme({
     reader: 'Plan',
     studio: 'Fair sheet',
     'human-memory': 'Leadline',
+    discovery: 'Notices',
     graph: 'Chart',
   },
   swatch: { ground: '#E6E2D0', leaf: '#F3F1E2', ink: '#17212B', accent: '#256278', chips: ['#F3F1E2', '#A9D5E2', '#A62F6E'] },

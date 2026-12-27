@@ -49,9 +49,7 @@ export function makeBeside(o) {
   async function note(path, more = {}) {
     leave(); const mine = last = ++asked, m = await notes(); if (mine !== asked || !open) return; const was = o.store.get(P.kept + '.note', null);
     const named = (p) => { if (mine === last && o.get()?.note !== p) o.set({ note: p }); }; if (path) named(path);   // a new one may have its name only when you have taken something else
-    const project = o.project, folder = !path && project ? (await o.ctx.api('GET', '/api/notes/filing?project=' + encodeURIComponent(project)).catch(() => ({}))).root : '';
-    if (mine !== asked || !open) return;
-    leaf = m.open(place, { path, project, folder, top: was?.path === path ? was.top : 0, ...more, named, rests: turned, says: (line, called) => { name.textContent = line; name.setAttribute('aria-label', called); }, to: (p, at) => note(p, { at }).then(focus), none: () => choose(!more.quiet), seek: (words) => choose(true, { kind: 'notes', words }) }); await leaf.ready;
+    leaf = m.open(place, { path, top: was?.path === path ? was.top : 0, ...more, named, rests: turned, says: (line, called) => { name.textContent = line; name.setAttribute('aria-label', called); }, to: (p, at) => note(p, { at }).then(focus), none: () => choose(!more.quiet), seek: (words) => choose(true, { kind: 'notes', words }) }); await leaf.ready;
   }
 
   // ---- one of your questions ----
@@ -116,7 +114,7 @@ export function makeBeside(o) {
     await it?.ready; const b = it === reader && place.querySelector(`[data-block="${CSS.escape(to.block)}"]`), r = b && rangeOf(b, to.start, Math.min(to.end, b._text?.length ?? to.end)); if (r) CSS.highlights?.set('quoted', new Highlight(r));
   }
   // One of your notes, or a chapter, whatever stood here before.
-  function bring(what, quote) { const still = watch(); open = true; el.hidden = false; resize(); if (what.called) { note(null, what).then(() => focus(still)); return; } o.set(what); (what.note ? note(what.note, { quote }) : chapter(what.chapter)).then(() => focus(still)); }
+  function bring(what) { const still = watch(); open = true; el.hidden = false; resize(); o.set(what); (what.note ? note(what.note) : chapter(what.chapter)).then(() => focus(still)); }
   function close() { if (!open) return; open = false; leave(); el.hidden = true; resize(); o.onClose(from); }
   function focus(may = () => open) { if (!may()) return; if (second) return second.focus(); if (leaf) return leaf.focus(); const it = reader; if (it) Promise.resolve(it.ready).then(() => { if (it === reader && may()) it.focus(); }); else place.querySelector('input')?.focus(); }
   // A key pressed in the pane is the book's first. Esc goes back to the writing.

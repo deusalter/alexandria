@@ -15,7 +15,6 @@ import {
   saveUndo,
   writingDays,
 } from '../manuscripts/index.mjs';
-import { listStudioProjects } from '../manuscripts/projects.mjs';
 
 async function readOptionalJsonBody(req, readRawBody, maxBytes = MAX_JSON_BYTES) {
   const buf = await readRawBody(req, maxBytes);
@@ -34,19 +33,6 @@ async function readOptionalJsonBody(req, readRawBody, maxBytes = MAX_JSON_BYTES)
 }
 
 export const routes = [
-  {
-    method: 'GET',
-    path: '/api/studio/projects',
-    async handler(_req, res, { archiveDir, query, sendJson }) {
-      const places = new Map();
-      for (const pair of String(query?.get?.('places') || '').split(',')) {
-        const [id, rawN] = pair.split(':');
-        const n = Number(rawN);
-        if (id && Number.isInteger(n) && n > 0) places.set(id, n);
-      }
-      sendJson(res, 200, await listStudioProjects(archiveDir, { places }));
-    },
-  },
   {
     method: 'POST',
     path: '/api/manuscripts',

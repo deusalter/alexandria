@@ -490,7 +490,7 @@ async function run() {
         });
 
         // Open copy 1 via startup link
-        await page1.goto(`http://127.0.0.1:${srv.port}/?token=${encodeURIComponent(srv.token)}&nopharos`, {
+        await page1.goto(`http://127.0.0.1:${srv.port}/?token=${encodeURIComponent(srv.token)}`, {
           waitUntil: 'load',
         });
         await page1.waitForSelector('.lib-start, .live-empty', { timeout: 8000 });
@@ -543,7 +543,7 @@ async function run() {
 
         // Open second Alexandria copy in the same browser context
         const page2 = await ctx.newPage();
-        await page2.goto(`http://127.0.0.1:${srv2.port}/?token=${encodeURIComponent(srv2.token)}&nopharos`, {
+        await page2.goto(`http://127.0.0.1:${srv2.port}/?token=${encodeURIComponent(srv2.token)}`, {
           waitUntil: 'load',
         });
         await page2.waitForSelector('.lib-start, .live-empty', { timeout: 8000 });
@@ -576,7 +576,7 @@ async function run() {
         assert.ok(!/access token/i.test(beforeNewLink.body?.error || ''));
 
         const tabAfterRestart = await ctx.newPage();
-        await tabAfterRestart.goto(`http://127.0.0.1:${srv.port}/?token=${encodeURIComponent(srv.token)}&nopharos`, {
+        await tabAfterRestart.goto(`http://127.0.0.1:${srv.port}/?token=${encodeURIComponent(srv.token)}`, {
           waitUntil: 'load',
         });
         await tabAfterRestart.waitForSelector('.lib-start, .live-empty', { timeout: 8000 });

@@ -66,7 +66,7 @@ function buildBeamTexture() {
 }
 
 // Monument geometry (~3/4 window height, generous dark sky above statue crown, responsive on phones).
-export function layoutOf(W, H) {
+function layoutOf(W, H) {
   const narrow = W < 640;
   const horizonY = Math.round(H * (narrow ? 0.68 : 0.74));
   const scale = (H * (narrow ? 0.55 : 0.695)) / 788;
@@ -85,48 +85,44 @@ export function layoutOf(W, H) {
   };
 }
 
-const ISLAND_PAL = {
-  night: { tier: ['#090706', '#15100C', '#2B2017', '#443222'], course: 'rgba(222,184,134,0.14)', block: 'rgba(208,172,126,0.08)', rightRim: 'rgba(232,194,140,0.28)', leftRim: 'rgba(182,148,108,0.20)', cw: ['#070605', '#130F0C', '#201812', '#2D2219'], mole: ['#231B14', '#120D0A', '#070504'], stoaBody: '#18120E', stoaRoof: '#251C15', stoaRim: 'rgba(228,186,132,0.32)', cornice1: '#241B13', cornice2: '#2E2218', entab: '#221811', buttressL: '#100C09', buttressR: '#261C14', tritonL: '#17120D', tritonR: '#30241A', dome: ['#0C0907', '#1E1610', '#3B2B1E'], domeRim: 'rgba(232,194,138,0.34)', statueHalo: 'rgba(248,206,136,0.18)', statueFill: '#2A2017', statueLeft: 'rgba(222,186,140,0.52)', statueRim: 'rgba(252,222,166,0.88)' },
-  sunrise: { tier: ['#120E14', '#1C161D', '#2E2226', '#986048'], course: 'rgba(242,186,138,0.11)', block: 'rgba(242,186,138,0.07)', rightRim: 'rgba(255,212,152,0.58)', leftRim: 'rgba(196,154,134,0.26)', cw: ['#110D14', '#161119', '#1D151D', '#2A1D22'], mole: ['#1F171F', '#141016', '#0B090E'], stoaBody: '#181219', stoaRoof: '#261B22', stoaRim: 'rgba(248,194,142,0.44)', cornice1: '#241B20', cornice2: '#241B21', entab: '#231A20', buttressL: '#130F16', buttressR: '#2F2225', tritonL: '#1E171D', tritonR: '#3B282A', dome: ['#130F16', '#251C22', '#5A3A34'], domeRim: 'rgba(255,214,156,0.58)', statueHalo: 'rgba(206,136,142,0.26)', statueFill: '#241A21', statueLeft: 'rgba(234,186,154,0.50)', statueRim: 'rgba(255,224,168,0.92)' },
-};
-
-function drawTier(ctx, s, x, yBottom, bw, tw, h, courseH = 9.5, pal = ISLAND_PAL.night) {
+function drawTier(ctx, s, x, yBottom, bw, tw, h, courseH = 9.5) {
   ctx.beginPath();
   ctx.moveTo(x - bw / 2, yBottom); ctx.lineTo(x - tw / 2, yBottom - h);
   ctx.lineTo(x + tw / 2, yBottom - h); ctx.lineTo(x + bw / 2, yBottom);
   ctx.closePath();
   const g = ctx.createLinearGradient(x - bw / 2, yBottom, x + bw / 2, yBottom);
-  g.addColorStop(0, pal.tier[0]); g.addColorStop(0.48, pal.tier[1]); g.addColorStop(0.84, pal.tier[2]); g.addColorStop(1, pal.tier[3]);
+  g.addColorStop(0, '#090706'); g.addColorStop(0.45, '#15100C'); g.addColorStop(0.80, '#2B2017'); g.addColorStop(1, '#443222');
   ctx.fillStyle = g; ctx.fill();
   const ch = courseH * s, courses = Math.max(4, Math.round(h / ch));
   for (let i = 1; i < courses; i++) {
     const f = i / courses, cy = yBottom - f * h, half = mix(bw, tw, f) * 0.5;
-    ctx.strokeStyle = pal.course; ctx.lineWidth = 0.65 * s;
+    ctx.strokeStyle = 'rgba(222,184,134,0.14)'; ctx.lineWidth = 0.65 * s;
     ctx.beginPath(); ctx.moveTo(x - half + 1, cy); ctx.lineTo(x + half - 1, cy); ctx.stroke();
     const blocks = Math.max(4, Math.round((half * 2) / (22 * s))), offB = (i % 2) * 0.5;
     for (let b = 1; b < blocks; b++) {
       const bx = x - half + ((b + offB) / blocks) * (half * 2);
       if (bx > x + half - 4) continue;
-      ctx.strokeStyle = pal.block;
+      ctx.strokeStyle = 'rgba(208,172,126,0.08)';
       ctx.beginPath(); ctx.moveTo(bx, cy); ctx.lineTo(bx, cy + ch * 0.92); ctx.stroke();
     }
   }
   ctx.save(); ctx.clip();
-  ctx.strokeStyle = 'rgba(4,3,3,0.52)'; ctx.lineWidth = 0.85 * s;
+  ctx.strokeStyle = 'rgba(4,3,3,0.56)'; ctx.lineWidth = 0.85 * s;
   for (let k = 0; k < 10; k++) {
     const u = -0.49 + k * 0.056;
     ctx.beginPath(); ctx.moveTo(x + bw * u, yBottom); ctx.lineTo(x + tw * u, yBottom - h); ctx.stroke();
   }
   ctx.restore();
-  ctx.strokeStyle = pal.rightRim; ctx.lineWidth = 1.15 * s;
+  ctx.strokeStyle = 'rgba(232,194,140,0.28)'; ctx.lineWidth = 1.05 * s;
   ctx.beginPath(); ctx.moveTo(x + bw / 2, yBottom); ctx.lineTo(x + tw / 2, yBottom - h); ctx.stroke();
-  ctx.strokeStyle = pal.leftRim; ctx.lineWidth = 0.8 * s;
+  ctx.strokeStyle = 'rgba(182,148,108,0.20)'; ctx.lineWidth = 0.8 * s;
   ctx.beginPath(); ctx.moveTo(x - bw / 2, yBottom); ctx.lineTo(x - tw / 2, yBottom - h); ctx.stroke();
 }
 
-// Build static sky + stars (backdrop) and transparent stone causeway + harbour + podium (foreground over water).
+// Build static sky + stars + upper tower (backdrop) and transparent stone causeway + harbour + podium (foreground over water).
 function buildStaticLayers(L) {
-  const { W, H, horizonY } = L;
+  const { W, H, horizonY, scale: s, towerX, quayY, baseW, podH, t1H, t2H, t3BaseH, colH, domeH, statueH,
+    podBottom, podTop, t1Top, t2Bottom, t2Top, t3Bottom, colTop, colR, domeBaseY, domeTopY } = L;
 
   const sky = document.createElement('canvas'); sky.width = W; sky.height = H;
   const ctx = sky.getContext('2d'), rng = mulberry32(417);
@@ -165,23 +161,16 @@ function buildStaticLayers(L) {
     }
   }
 
+  // Foreground transparent layer: stone causeway, harbour quay, stoa, and monumental Pharos masonry (sits cleanly ON TOP of water!).
   const fg = document.createElement('canvas'); fg.width = W; fg.height = H;
-  drawPharosIsland(fg.getContext('2d'), L, 'night');
-  return { sky, fg };
-}
-
-// Single shared Pharos island silhouette & masonry used by both night (scene.js) and sunrise (sunrise.js).
-export function drawPharosIsland(f, L, mode = 'night') {
-  const pal = ISLAND_PAL[mode] || ISLAND_PAL.night, isSunrise = mode === 'sunrise';
-  const { scale: s, towerX, quayY, baseW, podH, t1H, t2H, t3BaseH, colH, domeH, statueH,
-    podBottom, podTop, t1Top, t2Bottom, t2Top, t3Bottom, colTop, colR, domeBaseY, domeTopY } = L;
+  const f = fg.getContext('2d');
 
   // 1. Solid stone causeway (Heptastadion) emerging gradually out of the dark at x=0
   const cwEnd = towerX - baseW * 0.56;
   if (cwEnd > 24) {
     const deckY = quayY - 30 * s, archCount = Math.max(3, Math.round(cwEnd / (68 * s)));
     const span = cwEnd / archCount, pierW = span * 0.28, archR = (span - pierW) * 0.5, springY = quayY - 4 * s;
-    if (!isSunrise) for (let k = 0; k < archCount; k++) {
+    for (let k = 0; k < archCount; k++) {
       const mid = (k + 0.5) * span;
       f.fillStyle = 'rgba(4,3,3,0.78)';
       f.beginPath(); f.arc(mid, springY, archR, Math.PI, 0);
@@ -196,8 +185,8 @@ export function drawPharosIsland(f, L, mode = 'night') {
     }
     f.lineTo(0, quayY + 9 * s); f.closePath();
     const stoneG = f.createLinearGradient(0, deckY, cwEnd, deckY);
-    stoneG.addColorStop(0, pal.cw[0]); stoneG.addColorStop(0.35, pal.cw[1]);
-    stoneG.addColorStop(0.75, pal.cw[2]); stoneG.addColorStop(1, pal.cw[3]);
+    stoneG.addColorStop(0, '#070605'); stoneG.addColorStop(0.35, '#130F0C');
+    stoneG.addColorStop(0.75, '#201812'); stoneG.addColorStop(1, '#2D2219');
     f.fillStyle = stoneG; f.fill();
     f.clip();
     for (let cy = deckY + 6 * s; cy < quayY + 8 * s; cy += 6.5 * s) {
@@ -213,13 +202,11 @@ export function drawPharosIsland(f, L, mode = 'night') {
     }
     f.restore();
     const rimG = f.createLinearGradient(0, deckY, cwEnd, deckY);
-    rimG.addColorStop(0, isSunrise ? 'rgba(232,168,122,0.22)' : 'rgba(200,164,118,0.03)');
-    rimG.addColorStop(0.5, isSunrise ? 'rgba(242,182,132,0.34)' : 'rgba(210,170,122,0.18)');
-    rimG.addColorStop(1, isSunrise ? 'rgba(255,204,148,0.44)' : 'rgba(236,196,142,0.34)');
+    rimG.addColorStop(0, 'rgba(200,164,118,0.03)'); rimG.addColorStop(0.5, 'rgba(210,170,122,0.18)'); rimG.addColorStop(1, 'rgba(236,196,142,0.34)');
     f.strokeStyle = rimG; f.lineWidth = 1.1 * s;
     f.beginPath(); f.moveTo(0, deckY + 0.5); f.lineTo(cwEnd + 12 * s, deckY + 0.5); f.stroke();
     for (let k = 0; k < archCount; k++) {
-      const mid = (k + 0.5) * span, rev = isSunrise ? 1 : smoothstep(0.05, 0.95, mid / cwEnd);
+      const mid = (k + 0.5) * span, rev = smoothstep(0.05, 0.95, mid / cwEnd);
       f.strokeStyle = `rgba(216,178,130,${(0.22 * rev).toFixed(3)})`; f.lineWidth = 0.85 * s;
       f.beginPath(); f.arc(mid, springY, archR, Math.PI, 0); f.stroke();
     }
@@ -231,46 +218,46 @@ export function drawPharosIsland(f, L, mode = 'night') {
   f.lineTo(towerX + baseW * 0.72, quayY - 11 * s); f.lineTo(towerX + baseW * 0.86, quayY - 2 * s);
   f.lineTo(moleR - 18 * s, quayY - 2 * s); f.quadraticCurveTo(moleR, quayY + 3 * s, moleR + 12 * s, quayY + 12 * s); f.closePath();
   const moleG = f.createLinearGradient(0, quayY - 12 * s, 0, quayY + 12 * s);
-  moleG.addColorStop(0, pal.mole[0]); moleG.addColorStop(0.55, pal.mole[1]); moleG.addColorStop(1, pal.mole[2]);
+  moleG.addColorStop(0, '#231B14'); moleG.addColorStop(0.55, '#120D0A'); moleG.addColorStop(1, '#070504');
   f.fillStyle = moleG; f.fill();
-  f.strokeStyle = isSunrise ? 'rgba(240,180,132,0.28)' : 'rgba(210,174,128,0.22)'; f.lineWidth = 0.7 * s;
+  f.strokeStyle = 'rgba(210,174,128,0.22)'; f.lineWidth = 0.7 * s;
   for (let x = moleL + 10 * s; x < moleR; x += 9 * s) {
     const top = x < towerX + baseW * 0.72 ? quayY - 11 * s : quayY - 2 * s;
     f.beginPath(); f.moveTo(x, top); f.lineTo(x - 3 * s, quayY + 10 * s); f.stroke();
   }
   // Tiny harbour stoa beside podium
   const stoaX = towerX + baseW * 0.78, stoaW = 54 * s, stoaH = 16 * s;
-  f.fillStyle = pal.stoaBody; f.fillRect(stoaX, quayY - 2 * s - stoaH, stoaW, stoaH);
+  f.fillStyle = '#18120E'; f.fillRect(stoaX, quayY - 2 * s - stoaH, stoaW, stoaH);
   f.beginPath(); f.moveTo(stoaX - 2 * s, quayY - 2 * s - stoaH); f.lineTo(stoaX + stoaW * 0.5, quayY - 2 * s - stoaH - 7 * s);
   f.lineTo(stoaX + stoaW + 2 * s, quayY - 2 * s - stoaH); f.closePath();
-  f.fillStyle = pal.stoaRoof; f.fill(); f.strokeStyle = pal.stoaRim; f.lineWidth = 0.65 * s; f.stroke();
-  for (let c = 0; c < 6; c++) { f.fillStyle = 'rgba(236,186,120,0.27)'; f.fillRect(stoaX + 5 * s + c * 8.2 * s, quayY - 2 * s - stoaH + 4 * s, 2.4 * s, 9 * s); }
+  f.fillStyle = '#251C15'; f.fill(); f.strokeStyle = 'rgba(228,186,132,0.32)'; f.lineWidth = 0.65 * s; f.stroke();
+  for (let c = 0; c < 6; c++) { f.fillStyle = 'rgba(232,182,112,0.26)'; f.fillRect(stoaX + 5 * s + c * 8.2 * s, quayY - 2 * s - stoaH + 4 * s, 2.4 * s, 9 * s); }
 
   // 3. Monumental Pharos: podium, square tower + Tritons, octagon, round base, cupola, classical statue
-  drawTier(f, s, towerX, podBottom, baseW * 1.24, baseW * 1.10, podH, 10, pal);
+  drawTier(f, s, towerX, podBottom, baseW * 1.24, baseW * 1.10, podH, 10);
   [-0.56, 0.56].forEach((side) => {
-    f.fillStyle = side < 0 ? pal.buttressL : pal.buttressR; f.fillRect(towerX + baseW * side - 12 * s, podTop - 6 * s, 24 * s, podH + 6 * s);
-    f.strokeStyle = 'rgba(222,184,134,0.22)'; f.lineWidth = 0.75 * s; f.strokeRect(towerX + baseW * side - 12 * s, podTop - 6 * s, 24 * s, podH + 6 * s);
+    f.fillStyle = side < 0 ? '#100C09' : '#261C14'; f.fillRect(towerX + baseW * side - 12 * s, podTop - 6 * s, 24 * s, podH + 6 * s);
+    f.strokeStyle = 'rgba(222,184,134,0.20)'; f.lineWidth = 0.75 * s; f.strokeRect(towerX + baseW * side - 12 * s, podTop - 6 * s, 24 * s, podH + 6 * s);
   });
   f.fillStyle = '#060504';
   f.beginPath(); f.arc(towerX - baseW * 0.22, podBottom - 20 * s, 11 * s, Math.PI, 0);
   f.lineTo(towerX - baseW * 0.22 + 11 * s, podBottom); f.lineTo(towerX - baseW * 0.22 - 11 * s, podBottom); f.closePath();
   f.fill(); f.strokeStyle = 'rgba(216,178,128,0.24)'; f.lineWidth = 0.85 * s; f.stroke();
 
-  drawTier(f, s, towerX, podTop, baseW, baseW * 0.74, t1H, 10.5, pal);
+  drawTier(f, s, towerX, podTop, baseW, baseW * 0.74, t1H, 10.5);
   for (let i = 0; i < 6; i++) {
     const fl = 0.14 + i * 0.145, wy = podTop - t1H * fl, wx = towerX + (i % 2 === 0 ? -18 : 16) * s * (1 - fl * 0.25);
-    f.fillStyle = '#070507'; f.fillRect(wx - 3.2 * s, wy - 9 * s, 6.4 * s, 15 * s);
+    f.fillStyle = '#050404'; f.fillRect(wx - 3.2 * s, wy - 9 * s, 6.4 * s, 15 * s);
   }
   const c1W = baseW * 0.86;
-  f.fillStyle = pal.cornice1; f.fillRect(towerX - c1W * 0.5, t1Top - 12 * s, c1W, 13 * s);
+  f.fillStyle = '#241B13'; f.fillRect(towerX - c1W * 0.5, t1Top - 12 * s, c1W, 13 * s);
   for (let d = -c1W * 0.46; d <= c1W * 0.46; d += 7 * s) { f.fillStyle = 'rgba(230,192,136,0.22)'; f.fillRect(towerX + d, t1Top - 1 * s, 3.5 * s, 4 * s); }
-  f.strokeStyle = 'rgba(238,200,144,0.36)'; f.lineWidth = 1.1 * s;
+  f.strokeStyle = 'rgba(238,200,144,0.34)'; f.lineWidth = 1.1 * s;
   f.beginPath(); f.moveTo(towerX - c1W * 0.5, t1Top - 12 * s); f.lineTo(towerX + c1W * 0.5, t1Top - 12 * s); f.stroke();
 
   [-1, 1].forEach((side) => {
     const tx = towerX + side * (c1W * 0.46), ty = t1Top - 12 * s;
-    f.fillStyle = side > 0 ? pal.tritonR : pal.tritonL; f.strokeStyle = 'rgba(232,194,138,0.32)'; f.lineWidth = 0.85 * s;
+    f.fillStyle = side > 0 ? '#30241A' : '#17120D'; f.strokeStyle = 'rgba(232,194,138,0.30)'; f.lineWidth = 0.85 * s;
     f.fillRect(tx - 5 * s, ty - 7 * s, 10 * s, 7 * s);
     f.beginPath(); f.moveTo(tx - side * 3 * s, ty - 7 * s); f.quadraticCurveTo(tx - side * 6 * s, ty - 16 * s, tx, ty - 24 * s);
     f.lineTo(tx + side * 4 * s, ty - 28 * s); f.lineTo(tx + side * 8 * s, ty - 31 * s); f.lineTo(tx + side * 3 * s, ty - 22 * s);
@@ -279,7 +266,7 @@ export function drawPharosIsland(f, L, mode = 'night') {
   });
 
   const t2BW = baseW * 0.58, t2TW = baseW * 0.49;
-  drawTier(f, s, towerX, t2Bottom, t2BW, t2TW, t2H, 9, pal);
+  drawTier(f, s, towerX, t2Bottom, t2BW, t2TW, t2H, 9);
   f.strokeStyle = 'rgba(232,194,138,0.24)'; f.lineWidth = 0.9 * s;
   [-0.18, 0.18].forEach((fl) => { f.beginPath(); f.moveTo(towerX + t2BW * fl, t2Bottom); f.lineTo(towerX + t2TW * fl, t2Top); f.stroke(); });
   for (let i = 0; i < 2; i++) {
@@ -288,74 +275,48 @@ export function drawPharosIsland(f, L, mode = 'night') {
     f.lineTo(towerX + 3.6 * s, wy + 7 * s); f.lineTo(towerX - 3.6 * s, wy + 7 * s); f.closePath(); f.fill();
   }
   const c2W = t2TW * 1.18;
-  f.fillStyle = pal.cornice2; f.fillRect(towerX - c2W * 0.5, t2Top - 9 * s, c2W, 10 * s);
-  f.strokeStyle = 'rgba(244,206,148,0.40)'; f.lineWidth = 1.1 * s;
+  f.fillStyle = '#2E2218'; f.fillRect(towerX - c2W * 0.5, t2Top - 9 * s, c2W, 10 * s);
+  f.strokeStyle = 'rgba(244,206,148,0.38)'; f.lineWidth = 1.1 * s;
   f.beginPath(); f.moveTo(towerX - c2W * 0.5, t2Top - 9 * s); f.lineTo(towerX + c2W * 0.5, t2Top - 9 * s); f.stroke();
 
   const cylW = baseW * 0.40;
-  drawTier(f, s, towerX, t3Bottom, cylW, cylW * 0.96, t3BaseH, 7.5, pal);
-  if (!isSunrise) { f.fillStyle = 'rgba(20,15,11,0.76)'; f.fillRect(towerX - colR * 0.85, colTop + 4 * s, colR * 0.34, colH - 8 * s); }
-  f.fillStyle = pal.entab; f.fillRect(towerX - colR * 1.16, colTop - 8 * s, colR * 2.32, 9 * s);
-  f.strokeStyle = 'rgba(240,202,146,0.34)'; f.lineWidth = 0.95 * s; f.strokeRect(towerX - colR * 1.16, colTop - 8 * s, colR * 2.32, 9 * s);
+  drawTier(f, s, towerX, t3Bottom, cylW, cylW * 0.96, t3BaseH, 7.5);
+  f.fillStyle = 'rgba(20,15,11,0.76)'; f.fillRect(towerX - colR * 0.85, colTop + 4 * s, colR * 0.34, colH - 8 * s);
+  f.fillStyle = '#221811'; f.fillRect(towerX - colR * 1.16, colTop - 8 * s, colR * 2.32, 9 * s);
+  f.strokeStyle = 'rgba(240,202,146,0.32)'; f.lineWidth = 0.95 * s; f.strokeRect(towerX - colR * 1.16, colTop - 8 * s, colR * 2.32, 9 * s);
 
   f.beginPath(); f.moveTo(towerX - colR * 1.08, domeBaseY);
   f.quadraticCurveTo(towerX - colR * 0.86, domeTopY + 8 * s, towerX, domeTopY);
   f.quadraticCurveTo(towerX + colR * 0.86, domeTopY + 8 * s, towerX + colR * 1.08, domeBaseY); f.closePath();
   const domeG = f.createLinearGradient(towerX - colR, domeBaseY, towerX + colR, domeBaseY);
-  domeG.addColorStop(0, pal.dome[0]); domeG.addColorStop(0.65, pal.dome[1]); domeG.addColorStop(1, pal.dome[2]);
-  f.fillStyle = domeG; f.fill(); f.strokeStyle = pal.domeRim; f.lineWidth = 0.95 * s; f.stroke();
+  domeG.addColorStop(0, '#0C0907'); domeG.addColorStop(0.65, '#1E1610'); domeG.addColorStop(1, '#3B2B1E');
+  f.fillStyle = domeG; f.fill(); f.strokeStyle = 'rgba(232,194,138,0.30)'; f.lineWidth = 0.9 * s; f.stroke();
   [-0.55, -0.18, 0.18, 0.55].forEach((fl) => {
     f.beginPath(); f.moveTo(towerX + colR * fl, domeBaseY);
     f.quadraticCurveTo(towerX + colR * fl * 0.65, domeTopY + domeH * 0.4, towerX, domeTopY);
     f.strokeStyle = 'rgba(222,184,132,0.16)'; f.lineWidth = 0.65 * s; f.stroke();
   });
 
-  // Classical statue of Zeus Soter / Poseidon on summit — unmistakable against both night and sunrise skies
+  // Classical statue of Zeus Soter / Poseidon on summit
   const pedY = domeTopY - 8 * s;
-  const halo = f.createRadialGradient(towerX + 2 * s, pedY - 24 * s, 2 * s, towerX + 2 * s, pedY - 24 * s, 38 * s);
-  halo.addColorStop(0, pal.statueHalo); halo.addColorStop(1, 'rgba(0,0,0,0)');
-  f.fillStyle = halo; f.beginPath(); f.arc(towerX + 2 * s, pedY - 24 * s, 38 * s, 0, Math.PI * 2); f.fill();
-  f.fillStyle = pal.cornice2; f.fillRect(towerX - 8 * s, pedY, 16 * s, 9 * s);
-  f.strokeStyle = pal.statueLeft; f.lineWidth = 0.9 * s; f.strokeRect(towerX - 8 * s, pedY, 16 * s, 9 * s);
-  f.fillStyle = pal.statueFill; f.strokeStyle = pal.statueLeft; f.lineWidth = 1.0 * s;
+  f.fillStyle = '#241B14'; f.fillRect(towerX - 7 * s, pedY, 14 * s, 9 * s);
+  f.strokeStyle = 'rgba(236,198,144,0.34)'; f.lineWidth = 0.8 * s; f.strokeRect(towerX - 7 * s, pedY, 14 * s, 9 * s);
+  f.fillStyle = '#1B140E';
   f.beginPath();
-  f.moveTo(towerX - 6.2 * s, pedY); f.lineTo(towerX - 6.8 * s, pedY - 19 * s); f.lineTo(towerX - 9.4 * s, pedY - 30 * s);
-  f.lineTo(towerX - 3.2 * s, pedY - 35 * s); f.lineTo(towerX + 3.8 * s, pedY - 35 * s); f.lineTo(towerX + 10.2 * s, pedY - 31 * s);
-  f.lineTo(towerX + 6.4 * s, pedY - 19 * s); f.lineTo(towerX + 5.8 * s, pedY); f.closePath();
+  f.moveTo(towerX - 5.2 * s, pedY); f.lineTo(towerX - 6 * s, pedY - 18 * s); f.lineTo(towerX - 8.2 * s, pedY - 28 * s);
+  f.lineTo(towerX - 2.5 * s, pedY - 32 * s); f.lineTo(towerX + 3.2 * s, pedY - 32 * s); f.lineTo(towerX + 9.2 * s, pedY - 29 * s);
+  f.lineTo(towerX + 5.6 * s, pedY - 18 * s); f.lineTo(towerX + 4.8 * s, pedY); f.closePath();
   f.fill(); f.stroke();
-  f.beginPath(); f.arc(towerX, pedY - 39 * s, 4.1 * s, 0, Math.PI * 2); f.fill(); f.stroke();
-  f.strokeStyle = pal.statueRim; f.lineWidth = 1.25 * s;
+  f.beginPath(); f.arc(towerX, pedY - 35.5 * s, 3.6 * s, 0, Math.PI * 2); f.fill(); f.stroke();
+  f.strokeStyle = 'rgba(242,210,154,0.42)'; f.lineWidth = 1.05 * s;
   f.beginPath();
-  f.moveTo(towerX + 3.8 * s, pedY - 35 * s); f.lineTo(towerX + 10.2 * s, pedY - 31 * s);
-  f.lineTo(towerX + 6.4 * s, pedY - 19 * s); f.lineTo(towerX + 5.8 * s, pedY);
-  f.moveTo(towerX + 11 * s, pedY); f.lineTo(towerX + 11 * s, pedY - statueH - 5 * s);
-  f.moveTo(towerX + 7.6 * s, pedY - statueH - 1 * s); f.lineTo(towerX + 7.6 * s, pedY - statueH - 7 * s);
-  f.moveTo(towerX + 14.4 * s, pedY - statueH - 1 * s); f.lineTo(towerX + 14.4 * s, pedY - statueH - 7 * s);
-  f.moveTo(towerX + 7.6 * s, pedY - statueH - 1 * s); f.lineTo(towerX + 14.4 * s, pedY - statueH - 1 * s);
+  f.moveTo(towerX + 9.5 * s, pedY); f.lineTo(towerX + 9.5 * s, pedY - statueH - 2 * s);
+  f.moveTo(towerX + 6.5 * s, pedY - statueH + 1 * s); f.lineTo(towerX + 6.5 * s, pedY - statueH - 4 * s);
+  f.moveTo(towerX + 12.5 * s, pedY - statueH + 1 * s); f.lineTo(towerX + 12.5 * s, pedY - statueH - 4 * s);
+  f.moveTo(towerX + 6.5 * s, pedY - statueH + 1 * s); f.lineTo(towerX + 12.5 * s, pedY - statueH + 1 * s);
   f.stroke();
-}
 
-export function drawHarbourSkiff(ctx, L, { t = 0, firePower = 0.85, sunrise = false } = {}) {
-  const { towerX, quayY, baseW, scale: s } = L, moleR = towerX + baseW * 1.48, armY = quayY + 24 * s;
-  ctx.save();
-  ctx.strokeStyle = sunrise ? '#151018' : '#140F0B'; ctx.lineWidth = 4.5 * s;
-  ctx.beginPath(); ctx.moveTo(moleR + 6 * s, quayY + 10 * s); ctx.quadraticCurveTo(moleR + 50 * s, armY, moleR - 20 * s, armY + 6 * s); ctx.stroke();
-  ctx.strokeStyle = sunrise ? 'rgba(246,192,138,0.44)' : `rgba(224,188,138,${(0.16 + firePower * 0.22).toFixed(2)})`; ctx.lineWidth = 0.85 * s;
-  ctx.beginPath(); ctx.moveTo(moleR + 6 * s, quayY + 8 * s); ctx.quadraticCurveTo(moleR + 50 * s, armY - 2 * s, moleR - 20 * s, armY + 4 * s); ctx.stroke();
-  ctx.translate(towerX + baseW * 1.18, quayY + 20 * s + (sunrise ? 0 : Math.sin(t * 1.35) * 1.2 * s));
-  if (!sunrise) ctx.rotate(Math.sin(t * 1.1 + 0.8) * 0.025);
-  ctx.beginPath(); ctx.moveTo(-18 * s, -2 * s); ctx.quadraticCurveTo(-12 * s, 4 * s, 12 * s, 4 * s);
-  ctx.quadraticCurveTo(18 * s, 0, 20 * s, -4 * s); ctx.quadraticCurveTo(2 * s, -1 * s, -18 * s, -2 * s); ctx.closePath();
-  ctx.fillStyle = sunrise ? '#140F16' : '#120D0A'; ctx.fill();
-  ctx.strokeStyle = sunrise ? 'rgba(252,202,142,0.56)' : `rgba(236,202,150,${(0.32 + firePower * 0.36).toFixed(2)})`; ctx.lineWidth = 0.85 * s; ctx.stroke();
-  ctx.beginPath(); ctx.moveTo(0, -1 * s); ctx.lineTo(0, -24 * s); ctx.moveTo(-11 * s, -19 * s); ctx.lineTo(13 * s, -9 * s); ctx.stroke();
-  if (!sunrise) {
-    const bl = ctx.createRadialGradient(-14 * s, -4 * s, 0.3, -14 * s, -4 * s, 9 * s);
-    bl.addColorStop(0, 'rgba(255,246,212,0.94)'); bl.addColorStop(1, 'rgba(244,186,98,0)');
-    ctx.fillStyle = bl; ctx.beginPath(); ctx.arc(-14 * s, -4 * s, 9 * s, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#FFFCE8'; ctx.beginPath(); ctx.arc(-14 * s, -4 * s, 1.25 * s, 0, Math.PI * 2); ctx.fill();
-  }
-  ctx.restore();
+  return { sky, fg };
 }
 
 /** Mounts the live Pharos scene inside `canvas`. */
@@ -472,10 +433,32 @@ export function createPharosScene(canvas, opts = {}) {
     ctx.restore();
   }
 
-  const drawHarbourBoat = (t, firePower) => drawHarbourSkiff(ctx, L, { t, firePower, sunrise: false });
+  function drawHarbourBoat(t, firePower) {
+    const { towerX, quayY, baseW, scale: s } = L;
+    const moleR = towerX + baseW * 1.48, armY = quayY + 24 * s;
+    ctx.save();
+    ctx.strokeStyle = '#140F0B'; ctx.lineWidth = 4.5 * s;
+    ctx.beginPath(); ctx.moveTo(moleR + 6 * s, quayY + 10 * s); ctx.quadraticCurveTo(moleR + 50 * s, armY, moleR - 20 * s, armY + 6 * s); ctx.stroke();
+    ctx.strokeStyle = `rgba(224,188,138,${(0.16 + firePower * 0.22).toFixed(2)})`; ctx.lineWidth = 0.8 * s;
+    ctx.beginPath(); ctx.moveTo(moleR + 6 * s, quayY + 8 * s); ctx.quadraticCurveTo(moleR + 50 * s, armY - 2 * s, moleR - 20 * s, armY + 4 * s); ctx.stroke();
+
+    // Smallest skiff bobbing gently inside the harbour beside the colossal tower
+    ctx.translate(towerX + baseW * 1.18, quayY + 20 * s + Math.sin(t * 1.35) * 1.2 * s);
+    ctx.rotate(Math.sin(t * 1.1 + 0.8) * 0.025);
+    ctx.beginPath(); ctx.moveTo(-18 * s, -2 * s); ctx.quadraticCurveTo(-12 * s, 4 * s, 12 * s, 4 * s);
+    ctx.quadraticCurveTo(18 * s, 0, 20 * s, -4 * s); ctx.quadraticCurveTo(2 * s, -1 * s, -18 * s, -2 * s); ctx.closePath();
+    ctx.fillStyle = '#120D0A'; ctx.fill();
+    ctx.strokeStyle = `rgba(236,202,150,${(0.32 + firePower * 0.36).toFixed(2)})`; ctx.lineWidth = 0.75 * s; ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, -1 * s); ctx.lineTo(0, -24 * s); ctx.moveTo(-11 * s, -19 * s); ctx.lineTo(13 * s, -9 * s); ctx.stroke();
+    const bl = ctx.createRadialGradient(-14 * s, -4 * s, 0.3, -14 * s, -4 * s, 9 * s);
+    bl.addColorStop(0, 'rgba(255,246,212,0.94)'); bl.addColorStop(1, 'rgba(244,186,98,0)');
+    ctx.fillStyle = bl; ctx.beginPath(); ctx.arc(-14 * s, -4 * s, 9 * s, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#FFFCE8'; ctx.beginPath(); ctx.arc(-14 * s, -4 * s, 1.25 * s, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
 
   function drawFireAndFlicker(t, firePower, drawBeamFn) {
-    const { scale: s, towerX, fireX, fireY, colTop, colH, colR, t3PlinthTop, domeBaseY, domeTopY, t1H, podTop, t2Top, t2Bottom, t2H, baseW } = L;
+    const { scale: s, towerX, fireX, fireY, colTop, colH, colR, t3PlinthTop, domeBaseY, domeTopY, t1H, podTop, t2Top, t2H, baseW } = L;
     const flicker = firePower < 0.22
       ? 0.92 + 0.08 * Math.sin(t * 4.7)
       : 0.86 + 0.07 * Math.sin(t * 5.13 + 0.4) + 0.05 * Math.sin(t * 8.41 + 1.9) + 0.04 * (vnoise(t * 3.1, 1.7) - 0.5);
@@ -541,20 +524,8 @@ export function createPharosScene(canvas, opts = {}) {
     // Beam originates INSIDE the lantern right at the fire heart, BEFORE foreground columns so it passes between them!
     if (drawBeamFn) drawBeamFn();
 
-    // Repaint lantern plinth & cornice stone from layers.fg over the beam so light never spills onto masonry below the rightmost column
-    ctx.globalCompositeOperation = 'source-over';
-    if (layers?.fg) {
-      const mx = Math.max(0, Math.floor((towerX - baseW * 0.5) * dpr));
-      const mw = Math.min(layers.fg.width - mx, Math.ceil(baseW * dpr));
-      const py = Math.max(0, Math.floor(t3PlinthTop * dpr));
-      const ph = Math.min(layers.fg.height - py, Math.ceil((t2Bottom - t3PlinthTop) * dpr));
-      if (mw > 0 && ph > 0) ctx.drawImage(layers.fg, mx, py, mw, ph, mx / dpr, py / dpr, mw / dpr, ph / dpr);
-      const cyTop = Math.max(0, Math.floor((domeTopY - 4 * s) * dpr));
-      const chTop = Math.min(layers.fg.height - cyTop, Math.ceil((colTop + 2 * s - (domeTopY - 4 * s)) * dpr));
-      if (mw > 0 && chTop > 0) ctx.drawImage(layers.fg, mx, cyTop, mw, chTop, mx / dpr, cyTop / dpr, mw / dpr, chTop / dpr);
-    }
-
     // Foreground peristyle columns silhouetted in front of the fire & emerging beam (with live flickering fire rims)
+    ctx.globalCompositeOperation = 'source-over';
     [-0.96, -0.66, -0.26, 0.26, 0.66, 0.96].forEach((fl, idx) => {
       const cx = towerX + colR * fl, cw = (idx === 0 || idx === 5 ? 5.2 : 4.2) * s;
       ctx.fillStyle = idx === 0 || idx === 5 ? '#150F0B' : 'rgba(20,14,10,0.84)';
@@ -613,46 +584,22 @@ export function createPharosScene(canvas, opts = {}) {
     ctx.restore();
   }
 
-  // Station lighting targets: 0 = arrival, 1 = open book, 2 = sky stones, 3 = writing sheet
-  const STATION_TARGETS = [
-    null,
-    { angle: 0.34, lenMul: 1.24, spread: 1.46, beamA: 0.86, waterA: 0.52 },
-    { angle: 0.14, lenMul: 1.18, spread: 1.32, beamA: 0.72, waterA: 0.38 },
-    { angle: 0.31, lenMul: 1.22, spread: 1.42, beamA: 0.82, waterA: 0.44 },
-  ];
-  let station = 0, curPose = { angle: 0.46, lenMul: 1.18, spread: 1.38, beamA: 0.98, waterA: 1.0 };
-
   function renderAt(t) {
     if (!L || !layers) resize();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const tgt = STATION_TARGETS[station];
-    const firePower = tgt ? 1.0 : mix(0.14, 1.0, smoothstep(1.3, 3.6, t));
-    const beamAlpha = tgt ? tgt.beamA : smoothstep(2.0, 4.4, t), sweep = smoothstep(4.8, 8.8, t);
-    const arrivalPose = { angle: mix(0.28, 0.46, sweep), lenMul: mix(0.92, 1.18, sweep), spread: mix(1.0, 1.38, sweep), beamA: beamAlpha * 0.98, waterA: 1.0 };
-    if (!tgt) {
-      // Arrival follows the exact deterministic ignition curve with zero initial beam flash.
-      Object.assign(curPose, arrivalPose);
-    } else {
-      const k = reduced || !running ? 1 : 0.08;
-      curPose.angle = mix(curPose.angle, tgt.angle, k);
-      curPose.lenMul = mix(curPose.lenMul, tgt.lenMul, k);
-      curPose.spread = mix(curPose.spread, tgt.spread, k);
-      curPose.beamA = mix(curPose.beamA, tgt.beamA, k);
-      curPose.waterA = mix(curPose.waterA, tgt.waterA, k);
-    }
+    const firePower = mix(0.14, 1.0, smoothstep(1.3, 3.6, t));
+    const beamAlpha = smoothstep(2.0, 4.4, t), sweep = smoothstep(4.8, 8.8, t);
     ctx.drawImage(layers.sky, 0, 0, L.W, L.H);
-    const wPower = (tgt ? 0.85 : beamAlpha * 0.92) * curPose.waterA;
-    const fSweep = (tgt ? 0.65 : smoothstep(5.2, 8.8, t) * 1.08) * curPose.waterA;
-    drawOrganicWater(t, firePower, L.W * mix(0.74, 0.58, tgt ? 1 : sweep), L.W * mix(0.24, 0.36, tgt ? 1 : sweep), wPower, fSweep);
+    drawOrganicWater(t, firePower, L.W * mix(0.74, 0.58, sweep), L.W * mix(0.24, 0.36, sweep), beamAlpha * 0.92, smoothstep(5.2, 8.8, t) * 1.08);
     ctx.drawImage(layers.fg, 0, 0, L.W, L.H);
     drawHarbourBoat(t, firePower);
     drawFireAndFlicker(t, firePower, () => {
-      drawBeamAndDust(t, curPose.angle, L.W * curPose.lenMul, curPose.spread, curPose.beamA);
+      drawBeamAndDust(t, mix(0.28, 0.46, sweep), L.W * mix(0.92, 1.18, sweep), mix(1.0, 1.38, sweep), beamAlpha * 0.98);
     });
-    return { nameAlpha: tgt ? 0 : smoothstep(6.2, 8.6, t), ready: t >= 8.2 };
+    return { nameAlpha: smoothstep(6.2, 8.6, t), ready: t >= 8.2 };
   }
 
-  let raf = 0, running = false, paused = false, startMs = 0, elapsed = 0, lastFrameMs = 0;
+  let raf = 0, running = false, startMs = 0, elapsed = 0, lastFrameMs = 0;
   const onTick = opts.onTick || null;
   function frame(now) {
     if (!running) return;
@@ -665,15 +612,14 @@ export function createPharosScene(canvas, opts = {}) {
     raf = requestAnimationFrame(frame);
   }
   function start(fromSec = 0) {
-    paused = false; elapsed = fromSec;
+    elapsed = fromSec;
     if (reduced) { const info = renderAt(elapsed); if (onTick) onTick(elapsed, info); return; }
     running = true; lastFrameMs = 0; startMs = performance.now() - elapsed * 1000;
     raf = requestAnimationFrame(frame);
   }
-  const stopLoop = () => { running = false; if (raf) { cancelAnimationFrame(raf); raf = 0; } };
-  const pause = () => { paused = true; stopLoop(); };
+  const pause = () => { running = false; if (raf) { cancelAnimationFrame(raf); raf = 0; } };
   const resume = () => { if (!reduced && !running) start(elapsed); };
-  const onVis = () => { if (document.hidden) stopLoop(); else if (!paused) resume(); };
+  const onVis = () => (document.hidden ? pause() : resume());
   const onResize = () => { resize(); if (!running) { const info = renderAt(elapsed); if (onTick) onTick(elapsed, info); } };
   document.addEventListener('visibilitychange', onVis);
   window.addEventListener('resize', onResize);
@@ -682,11 +628,6 @@ export function createPharosScene(canvas, opts = {}) {
   return {
     start,
     renderAt: (t) => { elapsed = t; const info = renderAt(t); if (onTick) onTick(t, info); return info; },
-    setStation: (idx) => {
-      station = idx || 0;
-      if (STATION_TARGETS[station] && (reduced || !running)) Object.assign(curPose, STATION_TARGETS[station]);
-      if (!running) { const info = renderAt(Math.max(elapsed, 9.5)); if (onTick) onTick(elapsed, info); }
-    },
     pause,
     resume,
     setReduced: (v) => { reduced = Boolean(v); if (reduced) pause(); },

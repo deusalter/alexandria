@@ -14,10 +14,7 @@ export function httpError(statusCode, message) {
 }
 
 export function sendJson(res, statusCode, payload, extraHeaders = {}) {
-  sendJsonBytes(res, statusCode, Buffer.from(JSON.stringify(payload), 'utf8'), extraHeaders);
-}
-
-export function sendJsonBytes(res, statusCode, body, extraHeaders = {}) {
+  const body = Buffer.from(JSON.stringify(payload), 'utf8');
   res.writeHead(statusCode, {
     ...API_SECURITY_HEADERS,
     'Content-Type': 'application/json; charset=utf-8',

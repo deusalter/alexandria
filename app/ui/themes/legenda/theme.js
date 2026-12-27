@@ -184,6 +184,7 @@ kit.registerTheme({
     reader: 'Reading',
     studio: 'Book III',
     'human-memory': 'Book IV',
+    discovery: 'Plates',
     graph: 'Bestiary',
   },
   swatch: { ground: '#F3F3EE', leaf: '#F3F3EE', ink: '#24232B', accent: '#2438C8', chips: ['#F3F3EE', '#2438C8', '#CF2F72'] },

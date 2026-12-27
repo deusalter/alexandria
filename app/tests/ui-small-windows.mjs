@@ -17,7 +17,7 @@ const WALDEN = 'walden-and-on-the-duty-of-civil-disobedience', DRAFT = 'studio/m
 const PLACES = {
   'the Library, a book and the classics': ['library', `library/w-${WALDEN}/details`, 'library/classics', 'library/calibre'],
   'Notes': ['human-memory', 'human-memory/f/Reading', 'human-memory/n/Reading%2FClassical%20Dialogues.md', 'human-memory/marks', 'human-memory/templates', 'human-memory/movein'],
-  'Questions, sources and Export': ['questions', 'sources', 'export/ms-the-pond-in-winter', 'bring-in'],
+  'Discoveries, questions, sources and Export': ['discovery', 'questions', 'sources', 'export/ms-the-pond-in-winter', 'bring-in'],
   'Settings': ['settings/look', 'settings/agents', 'settings/archive', 'settings/keys', 'settings/about'],
   'the Reader and the Studio': [`reader/t-${WALDEN}-3`, DRAFT],
 };

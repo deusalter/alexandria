@@ -2,7 +2,6 @@
 // the other; marks, spaces and accents do not count, since a note seldom has them as the book does. Nothing is guessed:
 // what is not in a book is not answered, and nothing is written.
 import fsp from 'node:fs/promises';
-import { isDrawing } from '../../ui/js/mind/drawing-read.js';
 import { bare, bareWithPlaces } from '../bare.mjs';
 import { getIndexCache, readChapterCached } from '../connections/passages.mjs';
 import { safeResolve } from '../fs-atomic.mjs';
@@ -182,33 +181,17 @@ export async function getQuotingNotes(archiveDir, textId) {
     known = quotes.get(archiveDir) || new Map(),
     now = new Map(),
     root = notesRootDir(archiveDir);
-  // The note index keeps the original beside the searchable form whenever
-  // they differ. Use it only if the entire original can be accounted for.
-  const original = db.prepare(`SELECT coalesce(said, body) AS text FROM notes_fts
-    WHERE rowid = (SELECT fts_rowid FROM fts_map WHERE path = ?) AND path = ?`);
   async function look(f) {
     const was = f.mtime_ms + ' ' + f.size;
     let it = known.get(f.path);
     if (it?.was !== was) {
-      let text = original.get(f.path, f.path)?.text;
-      if (text == null || text.includes('\ufffd') || Buffer.byteLength(text) !== f.size || isDrawing(text)) {
-        const decoded = await fsp.readFile(safeResolve(root, f.path)).then(decodeStrictUtf8, () => ({}));
-        if (decoded.ok === undefined) return now.set(f.path, { pieces: [] }); // try again next time
-        text = decoded.ok ? decoded.text : '';
-      }
-      // No block quote or opening mark anywhere, even before parsing.
-      it = { was, pieces: /[>“„«"]/.test(text) ? quotationsOf(text).map((q) => piecesOf(q.text).map((p) => lettersOf(p).s).filter((s) => s.length >= 18)) : [] };
+      const { ok, text } = await fsp.readFile(safeResolve(root, f.path)).then(decodeStrictUtf8, () => ({}));
+      if (ok === undefined) return now.set(f.path, { pieces: [] }); // it could not be read just now: asked again next time
+      it = { was, pieces: ok ? quotationsOf(text).map((q) => piecesOf(q.text).map((p) => lettersOf(p).s).filter((s) => s.length >= 18)) : [] };
     }
     now.set(f.path, it);
   }
-  let turn = performance.now();
-  for (let i = 0; i < files.length; i += 32) {
-    await Promise.all(files.slice(i, i + 32).map(look));
-    if (performance.now() - turn >= 8) {
-      await new Promise(resolve => setImmediate(resolve));
-      turn = performance.now();
-    }
-  }
+  for (let i = 0; i < files.length; i += 32) await Promise.all(files.slice(i, i + 32).map(look));
   quotes.set(archiveDir, now);
   if (!files.some((f) => now.get(f.path).pieces.length)) return { quotations: [] };
   return withArchiveIndex(archiveDir, async (idx) => {

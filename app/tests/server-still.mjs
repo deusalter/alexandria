@@ -13,6 +13,7 @@ import { generateSyntheticArchive } from '../scripts/seed-generator.mjs';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { getPowerStatus, setPowerSource } from '../server/connections/power.mjs';
 import { A_LOOK } from '../server/connections/reads.mjs';
+import { createDiscoveryScheduler } from '../server/connections/scheduler.mjs';
 import { updateDiscoverySettings } from '../server/connections/store.mjs';
 import { startSyncMonitor, stopSyncMonitor } from '../server/sync/engine.mjs';
 
@@ -83,7 +84,47 @@ try {
 }
 
 const looks = dirs[1];
+let asked = 0, battery = true;
 await ensureArchiveLayout(looks);
+const discoveries = createDiscoveryScheduler({ archiveDir: looks, powerProbe: () => { asked++; return battery; }, runner: async () => { throw new Error('nobody is to be asked'); } });
+const daily = (mode, more) => updateDiscoverySettings(looks, { mode, perDay: 1, ceiling: 5, idleSeconds: 60, ...more });
+
+await check('discoveries sleep while they are off, and wake when you turn them on', async () => {
+  discoveries.start();
+  let d = await pass(24);
+  assert.equal(d.times, 1, said(d));
+  discoveries.recordActivity();
+  d = await pass(24);
+  assert.equal(d.times, 1, `after you wrote something: ${said(d)}`);
+  await daily('daily');
+  discoveries.settingsChanged();
+  d = await pass(24);
+  assert.ok(d.times <= 1 && !asked, `without your yes to what is sent: ${said(d)}`);
+  await daily('daily', { yes: { agent: 'claude', ...A_LOOK } });
+  discoveries.settingsChanged();
+  d = await pass(1);
+  assert.ok(asked > 0, 'it did not wake');
+});
+await check('on battery it is asked four times an hour whether you plugged in, and so is an archive with nothing to compare', async () => {
+  for (battery of [true, false]) {
+    asked = 0;
+    const d = await pass(24);
+    assert.ok(d.over && d.times <= 97 && asked <= 97, `${said(d)}, power asked ${asked} times`);
+    assert.ok(asked >= 90, `it stopped looking: ${asked}`);
+  }
+});
+await check('nothing is looked for within the time you asked it to wait', async () => {
+  await updateDiscoverySettings(looks, { mode: 'daily', perDay: 1, ceiling: 5, idleSeconds: 180 });
+  asked = 0;
+  discoveries.recordActivity();
+  discoveries.settingsChanged();
+  let d = await pass(2 / 60); // it looks after a minute, and you have been still for one of three
+  assert.deepEqual([d.times, asked], [1, 0]);
+  d = await pass(1.5 / 60);
+  assert.deepEqual([d.times, asked], [1, 1]);
+  discoveries.stop();
+  assert.equal((await pass(24)).times, 0, 'stopped');
+});
 await check('a server that stops at once leaves no word that it is there', async () => {
   startSyncMonitor(looks);
   await stopSyncMonitor(looks);
@@ -93,6 +134,12 @@ await check('a server that stops at once leaves no word that it is there', async
 await check('in the desktop app no program is started to ask about the battery', async () => {
   let plugged = false;
   setPowerSource(() => !plugged);
+  const alone = createDiscoveryScheduler({ archiveDir: looks, runner: async () => { throw new Error('nobody is to be asked'); } });
+  alone.start();
+  const d = await pass(6);
+  alone.stop();
+  assert.ok(d.times > 20, said(d));
+  assert.deepEqual(d.spawned, []);
   assert.equal((await getPowerStatus()).onBattery, true);
   plugged = true;
   assert.equal((await getPowerStatus()).onBattery, false, 'it answers as of now');

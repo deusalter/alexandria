@@ -33,7 +33,7 @@ export function bookEnd(work) {
     Promise.all([import('./plate.js'), import('../loader.js').then(m => m.fetchScreen('morning'))]).then(([m]) => { plate = m.plate; draw(); }).catch(e => console.error('next books', e));   // the names are there without them
   }, { rootMargin: '600px' }); watch.observe(el);
   // Keep the line in the existing space above the bindings. It must never move a word.
-  const line = h('span', { class: 'be-time', dir: 'ltr' });
+  const line = h('span', { class: 'be-time' });
   let request = 0;
   el.refreshTime = async () => {
     if (el.inert || !el.isConnected) return;

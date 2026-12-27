@@ -7,7 +7,7 @@
     "codex": "codex",
     "antigravity": "antigravity"
   },
-  "description": "Presentation-only directive vocabulary for the Alexandria shell (window.alexandria.direct). Agents may switch themes, tune reading typography and colour tokens within contrast limits, arrange allowed regions, order, pull forward, or group Library works, gather passages side by side, trace a thread across works, fold a chapter to key paragraphs, set a writing desk with reference material beside a chapter, arrange Notes, forward validated directives to arrangeable standalone graphs, and keep or revert views.",
+  "description": "Presentation-only directive vocabulary for the Alexandria shell (window.alexandria.direct). Agents may switch themes, tune reading typography and colour tokens within contrast limits, arrange allowed regions, order, pull forward, or group Library works, gather passages side by side, trace a thread across works, fold a chapter to key paragraphs, set a writing desk with reference material beside a chapter, arrange memory and discovery lists, forward validated directives to arrangeable standalone graphs, and keep or revert views.",
   "themes": {
     "mordant": {
       "name": "Mordant",
@@ -138,6 +138,7 @@
                   "studio",
                   "human-memory",
                   "notes",
+                  "discovery",
                   "graph"
                 ],
                 "description": "Optional surface context (typically 'reader' or 'studio')."
@@ -149,9 +150,6 @@
       },
       "requiresAnyParam": true,
       "params": {
-        "reading": { "type": "enum", "values": ["theme","EB Garamond","Source Serif 4","Literata","Alegreya","Source Sans 3","Courier Prime","Atkinson Hyperlegible","OpenDyslexic"], "description": "Bundled face for reading, or theme to restore the theme face." },
-        "writing": { "type": "enum", "values": ["theme","EB Garamond","Source Serif 4","Literata","Alegreya","Source Sans 3","Courier Prime","Atkinson Hyperlegible","OpenDyslexic"], "description": "Bundled face for writing, or theme to restore the theme face." },
-        "interface": { "type": "enum", "values": ["theme","EB Garamond","Source Serif 4","Literata","Alegreya","Source Sans 3","Courier Prime","Atkinson Hyperlegible","OpenDyslexic"], "description": "Bundled face for names and buttons, or theme to restore the theme face." },
         "size": {
           "type": "number",
           "min": 17,
@@ -208,6 +206,7 @@
                   "studio",
                   "human-memory",
                   "notes",
+                  "discovery",
                   "graph"
                 ],
                 "description": "Optional surface context (e.g. 'reader' for notes/glosses, 'studio' for chapters)."
@@ -365,7 +364,7 @@
       }
     },
     "list.arrange": {
-      "description": "Arrange the active list or sort order on Notes (human-memory or notes).",
+      "description": "Arrange the active list, group filter, or sort order on Notes (human-memory or notes) or Discoveries.",
       "targets": {
         "description": "Object specifying which list surface to arrange.",
         "shapes": [
@@ -374,7 +373,7 @@
               "surface": {
                 "type": "enum",
                 "required": true,
-                "values": ["human-memory", "notes"],
+                "values": ["human-memory", "notes", "discovery"],
                 "description": "Target list surface."
               }
             }
@@ -411,6 +410,21 @@
                 "type": "enum",
                 "values": ["chronological", "reverse", "kind", "count", "title"],
                 "description": "Sort order for Notes (chronological = oldest first, reverse = newest first)."
+              }
+            }
+          },
+          "discovery": {
+            "requiresAnyParam": true,
+            "params": {
+              "group": {
+                "type": "enum",
+                "values": ["all", "new", "kept", "contested", "dismissed"],
+                "description": "Filter Discoveries by review status."
+              },
+              "order": {
+                "type": "enum",
+                "values": ["status", "strength", "recent", "agent"],
+                "description": "Sort order for Discoveries."
               }
             }
           }
@@ -514,7 +528,7 @@
               "surface": {
                 "type": "enum",
                 "required": false,
-                "values": ["reader", "studio", "library", "human-memory", "notes", "graph"]
+                "values": ["reader", "studio", "library", "human-memory", "notes", "discovery", "graph"]
               }
             }
           }
@@ -577,7 +591,7 @@
               "surface": {
                 "type": "enum",
                 "required": false,
-                "values": ["reader", "studio", "library", "human-memory", "notes", "graph"]
+                "values": ["reader", "studio", "library", "human-memory", "notes", "discovery", "graph"]
               }
             }
           }
@@ -813,7 +827,7 @@
       }
     },
     "morning.compose": {
-      "description": "Compose the morning page, the one page the app opens on: what leads it, and at most three more things under it. All of it is real: the sentence the reader stopped writing at (writing), the page they stopped reading at (reading), a passage of a book they have (passage), and one question (question). The question is your own, signed with your name, and never in the reader's voice.",
+      "description": "Compose the morning page, the one page the app opens on: what leads it, and at most three more things under it. All of it is real: the sentence the reader stopped writing at (writing), the page they stopped reading at (reading), a discovery (found), a passage of a book they have (passage), and one question (question). The question is your own, signed with your name, and never in the reader's voice.",
       "targets": {
         "allowNull": true,
         "allowEmptyObject": true,
@@ -835,7 +849,7 @@
         "lead": {
           "type": "enum",
           "required": true,
-          "values": ["writing", "reading", "question", "passage"],
+          "values": ["writing", "reading", "found", "question", "passage"],
           "description": "What leads the page and gives it its form."
         },
         "side": {
@@ -849,9 +863,10 @@
           "description": "What stands under it, in order. What is not named is left off the page.",
           "items": {
             "type": "enum",
-            "values": ["writing", "reading", "question", "passage"]
+            "values": ["writing", "reading", "found", "question", "passage"]
           }
         },
+        "found": { "type": "string", "maxLength": 20, "description": "Id of the discovery to show (d-…)." },
         "passage": {
           "type": "object",
           "strictFields": true,

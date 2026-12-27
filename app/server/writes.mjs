@@ -42,7 +42,7 @@ const ALLOWED_ANNOTATION_KINDS = new Set([
   'question',
 ]);
 
-const ALLOWED_MANUSCRIPT_KINDS = new Set(['novel', 'essay', 'essays', 'film', 'screenplay', 'paper', 'stories', 'book']);
+const ALLOWED_MANUSCRIPT_KINDS = new Set(['novel', 'essay', 'essays']);
 const FORBIDDEN_STATE_KEYS = new Set(['__proto__', 'constructor', 'prototype', '_rev']);
 
 const writeQueues = new Map();
@@ -715,7 +715,7 @@ export async function createManuscript(archiveDir, body) {
     ? 'novel'
     : body.kind;
   if (typeof rawKind !== 'string' || !ALLOWED_MANUSCRIPT_KINDS.has(rawKind)) {
-    throw httpError(400, 'Manuscript kind must be novel, essay, film, screenplay, paper, stories, or book.');
+    throw httpError(400, 'Manuscript kind must be novel or essay.');
   }
 
   return enqueueWrite(archiveQueueKey(archiveDir, 'manuscripts'), async () => {

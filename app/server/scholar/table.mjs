@@ -1,4 +1,3 @@
-import { displayBook } from '../book-title.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -111,7 +110,6 @@ function yearOfSource(source) {
 }
 
 function syntheticCslFromWorkMeta(workId, meta) {
-  meta = displayBook(meta);
   const rawEdition = typeof meta?.edition === 'string' ? meta.edition.trim() : '';
   const keepEdition = rawEdition && !SYNTHETIC_EDITION_RE.test(rawEdition) && !/\b(?:epub|project gutenberg)\b/i.test(rawEdition);
   const yearNum = meta?.year != null && meta.year !== '' ? Number(meta.year) : null;
@@ -140,7 +138,7 @@ async function readWorkMeta(archiveDir, workId) {
   if (!workId) return null;
   try {
     assertSafeId(workId, 'workId');
-    const meta = displayBook(await readJsonIfExists(safeResolve(archiveDir, 'books', workId, 'meta.json'), null));
+    const meta = await readJsonIfExists(safeResolve(archiveDir, 'books', workId, 'meta.json'), null);
     return meta && isNameless(meta.author) ? { ...meta, author: '' } : meta;
   } catch {
     return null;

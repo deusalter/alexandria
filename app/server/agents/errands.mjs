@@ -169,10 +169,6 @@ const withAbout = (rec, body) => (rec.about ? `== The words it is asked about ==
 
 // A draft of yours is read as a book is: `workId` is its id then, and `textId` its chapter's.
 const isDraft = (id) => String(id || '').startsWith('ms-');
-function projectOf(books, about) {
-  const drafts = books.filter(b => isDraft(b.id));
-  return drafts.length === 1 ? { ref: drafts[0].id } : about;
-}
 const workOf = async (archiveDir, id) => (isDraft(id) ? (await draftAsBook(archiveDir, id))?.work || null : getWorkById(archiveDir, id));
 const textsOf = async (archiveDir, id) => (isDraft(id) ? (await draftAsBook(archiveDir, id))?.texts || [] : getWorkTexts(archiveDir, id, { includeBlocks: true }));
 const isPrivateWork = (hidden, id) => hidden(id, isDraft(id) ? { manuscriptId: id, kind: 'manuscript' } : { workId: id, kind: 'work' });
@@ -484,8 +480,8 @@ async function ask(archiveDir, id, controller, { prompt, items, excluded, key })
   await mayGo(archiveDir, (await readErrand(archiveDir, id))?.about);
   const rec = await change(archiveDir, id, (r) => { r.calls.made += 1; });
   if (!rec || controller.signal.aborted) throw Object.assign(new Error('Stopped.'), { aborted: true });
-  const ref = items.find(i => isDraft(i.ref))?.ref;
-  const rules = await projectRules(archiveDir, rec.agent, ref ? { ref } : projectOf(rec.books, rec.about), prompt, rec.question, rec.skills || []);
+  const ref = items.find(i => isDraft(i.ref))?.ref || (rec.books.length === 1 && rec.books[0].id);
+  const rules = await projectRules(archiveDir, rec.agent, isDraft(ref) ? { ref } : rec.about, prompt, rec.question, rec.skills || []);
   const sent = await recordOutbound(archiveDir, {
     agent: rec.agent,
     purpose: 'errand',
@@ -857,7 +853,8 @@ export async function sendErrand(archiveDir, body) {
   const { books, parts, skipped, cut } = await planParts(archiveDir, agent, works);
   if (parts.length === 0) throw httpError(400, 'There is nothing in these books that may be read.');
   if (rt.closing) throw httpError(503, CLOSING);
-  const named = await namedSkills(archiveDir, projectOf(books, about), question);
+  const drafts = books.filter(b => isDraft(b.id));
+  const named = await namedSkills(archiveDir, drafts.length === 1 ? { ref: drafts[0].id } : about, question);
   const rec = await withArchiveLock(archiveDir, 'errands', async () => {
     const now = new Date().toISOString();
     const fresh = {

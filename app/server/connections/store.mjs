@@ -23,7 +23,7 @@ import { withArchiveLock } from '../memory/lock.mjs';
 import { A_LOOK } from './reads.mjs';
 import { assertIsolatedJudgeAgent, JUDGE_AGENT_IDS, normalizeAgentId, WHILE_WRITING_AGENT_IDS } from './judge.mjs';
 
-export const VALID_MODES = ['off', 'ask'];
+export const VALID_MODES = ['off', 'ask', 'daily'];
 export const VALID_VERDICTS = ['new', 'kept', 'contested', 'dismissed'];
 
 export const DEFAULT_DISCOVERY_SETTINGS = Object.freeze({
@@ -661,7 +661,7 @@ export async function updateDiscoverySettings(archiveDir, patch, { date = todayI
 
     if ('mode' in patch) {
       if (!MODE_SET.has(patch.mode)) {
-        throw httpError(400, `Invalid mode "${patch.mode}". Expected off or ask.`);
+        throw httpError(400, `Invalid mode "${patch.mode}". Expected off, ask, or daily.`);
       }
       next.mode = patch.mode;
     }

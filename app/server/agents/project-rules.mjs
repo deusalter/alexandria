@@ -241,7 +241,7 @@ export async function projectRules(dir, agent, anchor, prompt = '', typed = '', 
     if (match) match.requested = name;
     else all.push({ path, rev, once: true, skill: true, requested: name });
   }
-  const rules = await available(dir, all.sort((a, b) => Number(!!b.always) - Number(!!a.always)));
+  const rules = await available(dir, all.sort((a, b) => Number(b.always) - Number(a.always)));
   if (!rules.length) return none;
   const rows = [];
   const priority = r => r.rule.requested ? 2 : Number(r.rule.always);

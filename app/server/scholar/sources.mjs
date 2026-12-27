@@ -1,4 +1,3 @@
-import { displayBook } from '../book-title.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -1777,7 +1776,7 @@ function isSyntheticEditionLabel(edition) {
 export async function sourceFromWork(archiveDir, workId, { save = true, create = true } = {}) {
   assertSafeId(workId, 'workId');
   const metaPath = safeResolve(archiveDir, 'books', workId, 'meta.json');
-  const meta = displayBook(await readJsonIfExists(metaPath, null));
+  const meta = await readJsonIfExists(metaPath, null);
   if (!meta || typeof meta !== 'object') {
     throw httpError(404, `Work "${workId}" not found in the library.`);
   }

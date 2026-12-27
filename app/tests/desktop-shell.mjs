@@ -220,17 +220,6 @@ try {
     permReqHandler({}, 'media', (v) => { granted = v; });
     assert.equal(granted, false);
     assert.equal(permCheckHandler({}, 'geolocation'), false);
-    const reader = { getURL: () => 'http://127.0.0.1:5000/ui/index.html' };
-    assert.equal(permCheckHandler(reader, 'local-fonts', reader.getURL()), false);
-    hardenSession(fakeSession, { getAllowedOrigins: () => ['http://127.0.0.1:5000'], isReader: c => c === reader });
-    assert.equal(permCheckHandler(reader, 'local-fonts', 'http://127.0.0.1:5000'), true);
-    for (const [win, requestingUrl, isMainFrame, expected] of [[reader, reader.getURL(), true, true], [reader, reader.getURL(), false, false], [{}, reader.getURL(), true, false], [reader, 'https://example.com', true, false]]) {
-      permReqHandler(win, 'local-fonts', v => { granted = v; }, { requestingUrl, isMainFrame });
-      assert.equal(granted, expected);
-    }
-
-    reader.getURL = () => '';
-    assert.equal(permCheckHandler(reader, 'local-fonts', 'http://127.0.0.1:5000'), false);
 
     let remoteDecision = null;
     reqFilter({ url: 'https://cdn.example.com/a.js', resourceType: 'script' }, (d) => { remoteDecision = d; });
@@ -666,7 +655,7 @@ try {
         });
         for (const width of [1280, 960]) {
           await electronApp.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setSize(w, 720), width);
-          for (const place of ['#library', '#reader', '#studio', '#human-memory', '#graph', '#settings/archive']) {
+          for (const place of ['#library', '#reader', '#studio', '#human-memory', '#discovery', '#graph', '#settings/archive']) {
             await page.evaluate((to) => { location.hash = to; }, place);
             await page.waitForFunction((to) => location.hash.startsWith(to) && document.querySelector('#main > *'), place);
             assert.deepEqual(await under(), { out: [], bar: 'drag' }, `${place} at ${width}`);

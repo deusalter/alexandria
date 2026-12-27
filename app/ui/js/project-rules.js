@@ -178,9 +178,8 @@ export function offerSkills(line, source, grown, after = line.parentElement) {
     reading ||= api('GET', '/api/project-skills?' + new URLSearchParams({ ref })).catch(() => []);
     const skills = await reading;
     if (turn !== mine || !line.isConnected || document.activeElement !== line) return;
-    const typed = m[1].toLowerCase();
-    const found = skills.filter(s => s.name.startsWith(typed)).sort((a, b) => a.name.localeCompare(b.name));
-    if (!found.length || (found.length === 1 && found[0].name === typed)) return;
+    const found = skills.filter(s => s.name.startsWith(m[1].toLowerCase()));
+    if (!found.length || found.some(s => s.name === m[1])) return;
     list.replaceChildren(...found.map(({ name, description }, i) => h('button', {
       id: id + '-' + i, type: 'button', tabindex: -1, role: 'option', title: description,
       onpointermove: () => { if (at !== i) highlight(i); }, onmousedown: e => e.preventDefault(), onclick: () => {

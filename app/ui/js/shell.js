@@ -1,7 +1,6 @@
 /* The frame around every place: the head, drawing the open place, and starting the app.
    What a place must provide, and what it is given, is in docs/PLACES.md. */
 import { goOnAdding } from './adding.js';
-import { A, api } from './archive.js';
 import { askOnRedraw, askOpen, takeUp } from './ask.js';
 import { on } from './bus.js';
 import { commands, run, keyed } from './commands.js';
@@ -49,16 +48,16 @@ function fitHead() {
   if (some()) return;
   if (!html.dataset.lines && textZoom() <= 1.25) { delete html.dataset.hangs; html.dataset.lines = 2; if (some()) return; } // more than one line can hold
   if (html.dataset.lines) { html.dataset.lines = 'bare'; if (fits()) return; } // its name gives way to what you can do
-  if (textZoom() > 1.25 || document.body.style.getPropertyValue('--f-label')) {
+  if (textZoom() > 1.25) {
     delete html.dataset.hangs; delete html.dataset.lines;
     html.dataset.bar = 6;
     html.style.setProperty('--bar-h', head.offsetHeight + 'px');
   }
 }
 
-const WITHIN = { export: 'studio', 'bring-in': 'studio', questions: 'studio', sources: 'studio', days: 'human-memory', errands: 'human-memory', proposed: 'human-memory' }; // screens of a place, marked in the bar as that place
+const WITHIN = { export: 'studio', 'bring-in': 'studio', questions: 'studio', sources: 'studio', days: 'human-memory', errands: 'discovery', proposed: 'discovery' }; // screens of a place, marked in the bar as that place
 const DAYS_OF = { notes: 'reader', manuscripts: 'studio' }; // an earlier day of a page is marked as the place of that page
-const FOUND = 'graph'; // a space before it: what you read, write and note, and what is found in it
+const FOUND = 'discovery'; // a space before it: what you read, write and note, and what is found in it
 const put = (el, given) => { for (const k in given) el.setAttribute(k, given[k]); };
 function drawHead() {
   const surface = state.route.surface, prev = behind(), b = document.getElementById('back'), bar = document.getElementById('places');
@@ -259,7 +258,6 @@ function render(options = {}) {
 }
 
 function rememberPlace() {
-  if (document.body.classList.contains('in-preview')) return;
   const r = state.route;
   if (['settings', 'morning', 'nowhere', 'pharos'].includes(r.surface)) return; // none of them is where you stopped
   if (store.get('lastPlace', null) !== r.hash) store.set('lastPlace', r.hash);
@@ -335,33 +333,12 @@ function turnDays() {
   for (const what of ['pointermove', 'pointerdown', 'keydown', 'wheel']) addEventListener(what, here, { capture: true, passive: true });
 }
 
-/** Whether a brand-new empty archive should open The Pharos (once, or resume half-way once; never after Skip). */
-async function pharosFirst(q, fresh) {
-  if (fresh || q.has('preview') || q.has('theme') || q.has('nopharos') || location.hash.length >= 2) return null;
-  if (store.get('pharos.done', false) || store.get('pharos.skipped', false)) return null;
-  const hasInMemory = (A.works || []).some(w => !w.guide) || (A.manuscripts || []).length || (A.annotations || []).length || (A.memories || []).length;
-  if (hasInMemory) return null;
-  // Require positive evidence that memory/notes is empty; on error or slow archive, leave normal startup untouched.
-  const noteCheck = await Promise.race([
-    api('GET', '/api/notes/list?limit=1&sync=1').catch(() => null),
-    new Promise(r => setTimeout(() => r(null), 800)),
-  ]);
-  if (!noteCheck || !Array.isArray(noteCheck.notes) || noteCheck.notes.length > 0) return null;
-  const at = store.get('pharos.at', null);
-  if (at) {
-    if (store.get('pharos.resumed', false)) return null;
-    store.set('pharos.resumed', true);
-    return '#pharos?station=' + encodeURIComponent(at);
-  }
-  return '#pharos';
-}
-
 /** Starts the app: what it remembers, the theme, then the place you left. */
 export async function start() {
-  const q = new URLSearchParams(location.search), fresh = q.has('fresh'), preview = q.has('preview');
+  const q = new URLSearchParams(location.search), fresh = q.has('fresh');
   if (fresh) store.forget();
   placesFollow();
-  const first = preview ? null : ((await pharosFirst(q, fresh)) || ((await opensHere()) ? '#morning' : null));
+  const first = (await opensHere()) ? '#morning' : null;
   const asked = q.get('theme') || store.get('theme', null);
   const theme = themes[asked] ? asked : themeOrder[0];
   wear(theme, themes[theme].conditions.includes(q.get('light')) ? q.get('light') : lightFor(theme));
@@ -378,12 +355,8 @@ export async function start() {
   on('route', rememberPlace);
   on('archive:named', drawHead);
   on('address', () => { drawHead(); rememberPlace(); });
-  on('theme', () => {
-    if (state.route.surface === 'settings' || (state.route.surface === 'pharos' && document.querySelector('.ph-setup'))) { drawOrnament(); fitHead(); }
-    else drawAgain();
-  }); // Settings and Make it yours show a theme by wearing it
+  on('theme', () => { if (state.route.surface === 'settings') { drawOrnament(); fitHead(); } else drawAgain(); }); // Settings shows a theme by wearing it
   startRouter({ fresh, first });
-  if (preview) return;
   startUnsent();
   takeUp().catch(e => console.error(e));
   goOnAdding();

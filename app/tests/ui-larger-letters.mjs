@@ -11,7 +11,7 @@ import { outOfReach } from './helpers/in-reach.mjs';
 import { REPO_ROOT, authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
 
 const runner = createRunner(), app = path.join(REPO_ROOT, 'app'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-letters-')), errors = [], browsers = [];
-const PLACES = ['library/w-walden-and-on-the-duty-of-civil-disobedience/details', 'human-memory', 'human-memory/f/Reading', 'human-memory/templates', 'sources', 'questions', 'settings/look', 'settings/agents', 'settings/archive', 'studio/ms-the-pond-in-winter/02', 'library'];
+const PLACES = ['library/w-walden-and-on-the-duty-of-civil-disobedience/details', 'human-memory', 'human-memory/f/Reading', 'human-memory/templates', 'discovery', 'sources', 'questions', 'settings/look', 'settings/agents', 'settings/archive', 'studio/ms-the-pond-in-winter/02', 'library'];
 let srv = null;
 
 try {

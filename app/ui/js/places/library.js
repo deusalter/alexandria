@@ -1,7 +1,6 @@
 /* Library: every book and manuscript you have. The theme draws the shelf; the line above it says which books and
    in what order, the strip below it holds the book you chose. */
 import { addFrom, addingLine, howMany, takeDrops, urlLine, waitsFor } from '../adding.js';
-import { besideBooks, shelfAccess } from '../library-passage.js';
 import { bind, findBook, journal, takeDown } from '../library-leaf.js';
 import { A, defaultWork } from '../archive.js';
 import { on } from '../bus.js';
@@ -280,16 +279,13 @@ export function mount(main, r, app) {
 
   // ----- the shelf -----
   const as = [show[0], sort, shelves?.title, pulled && libraryPull.label].join('|'); if (as !== laid) { leaveShelf(); laid = as; unseen = null; }
-  let rules;
-  const access = () => rules ||= shelfAccess();
   const ctx = {
-    all, groups, works: all.filter(w => !isManuscript(w)), sort, selected, unseen, matches: pulled, access, bind: (it, w, b) => bind(it, w, b, access), roomOrder,
+    all, groups, works: all.filter(w => !isManuscript(w)), sort, selected, unseen, matches: pulled, bind, roomOrder,
     select(id) { if (!A.get(id)) return; if (id !== named) unname(); const other = id !== ctx.selected; ctx.selected = id; store.set('libSel', id); draw(); const w = A.get(id); if (other) told(w.title || w.id, linesOf(w).by); },
     open(id) { const to = openTarget(id); if (to) opens(page.querySelector('.lib-down[open] .lib-cover') || document.getElementById('book-' + id), () => app.go(to)); },
   };
 
   lead.querySelector('.lib-do').before(findBook(app, ctx, shelf));
-  const sample = everything().length <= 6 && !shelves && !pulled && besideBooks(page, shelf, ctx);
   const leaf = journal();
   const details = w => isManuscript(w) ? null : h('a', { class: 'word lib-details', 'aria-label': 'Details for ' + (w.title || w.id), href: '#library/' + w.id + '/details' }, w.title || w.id);
   ctx.take = takeDown(page, shelf, ctx, leaf, w => ({ ...linesOf(w), word: openLabel(w), said: inHand(w, ctx.open)[1], more: details(w) }));
@@ -300,7 +296,6 @@ export function mount(main, r, app) {
     if (!isManuscript(w)) {
       const heading = book.querySelector('h2'); heading.setAttribute('aria-label', heading.textContent); heading.replaceChildren(details(w));
     }
-    if (sample) sample.show(w);
     const { thread, draw, margin, ties } = leaf(w);
     const large = page.clientHeight - shelf.offsetTop >= 445 * U();
     strip.classList.toggle('lib-journal', large);
@@ -312,9 +307,6 @@ export function mount(main, r, app) {
   };
   const { draw, told, leave } = shelve(page, shelf, app, ctx, hold, 'Your books', w => { const { by, of } = linesOf(w); return isManuscript(w) ? joined([by, of]) : of; });
   if (closed === ctx.selected) strip.querySelector('.primary')?.focus({ preventScroll: true }); // back from its details, you are at the book
-  const offRules = on('elsewhere', ({ changes }) => {
-    if (changes?.some(c => c.kind === 'rules')) redraw();
-  });
   const unhear = on('archive:named', hold); // the chapter you left off at has its name now
   const size = new ResizeObserver(() => {
     if (page.isConnected && strip.classList.contains('lib-journal') !== (page.clientHeight - shelf.offsetTop >= 445 * U())) hold();
@@ -325,7 +317,7 @@ export function mount(main, r, app) {
   // ----- keys -----
   app.onKey(['e', 'E'], () => { if (!isManuscript(A.get(ctx.selected))) app.go(`#library/${ctx.selected}/details`); });
   return {
-    destroy: () => { if (sample) sample.leave(); size.disconnect(); unseen = !shelf.dataset.mode ? ctx.unseen : movedOn(shelf, ctx.selected) ? ctx.selected : null; setTimeout(() => { unseen = null; }); adding.leave(); leave(); unhear(); offRules(); },
+    destroy: () => { size.disconnect(); unseen = !shelf.dataset.mode ? ctx.unseen : movedOn(shelf, ctx.selected) ? ctx.selected : null; setTimeout(() => { unseen = null; }); adding.leave(); leave(); unhear(); },
     focus: () => strip.querySelector('.primary'),
   };
 }

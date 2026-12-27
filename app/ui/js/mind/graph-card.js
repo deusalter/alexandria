@@ -60,7 +60,7 @@ const split = n => {
 const kindOf = n =>
   [isChapter(n.id) ? 'chapter' : THING[n.kind] || n.kind, n.by === 'book' ? null : provLabel(n.by), yearOf(n)].filter(Boolean).join(' · ');
 const above = n => (split(n)[0] ? [split(n)[0], yearOf(n)].filter(Boolean).join(' · ') : kindOf(n));
-/* Why two things are tied. An agent's words look like that agent's and carry its name. */
+/* Why two things are tied. An agent's words look like that agent's and carry its name, as in Discoveries. */
 const said = (why, by, kind) =>
   AGENTS.includes(by)
     ? [
@@ -140,10 +140,8 @@ export function graphCard(stage, tell, opts = {}) {
     Promise.race([first, new Promise(r => setTimeout(r, 300))]).then(() => el.isConnected && !card.hidden && lost() && el.focus({ preventScroll: true }));
   };
   const lost = () => { const a = document.activeElement; return !a || a === document.body || a.id === 'main'; };
-  const open = n => {
-    // An archived connection still opens its two passages here in the graph.
-    if (n.kind === 'discovery' && n.ties?.length) return h('button', { type: 'button', class: 'mbt main', onclick: () => visitLink(n.ties[0].id, { key: true }) }, 'Open');
-    const hash = addressOf(n.id);
+  const open = id => {
+    const hash = addressOf(id);
     return hash && h('button', { type: 'button', class: 'mbt main', onclick: () => go(hash) }, 'Open');
   };
   const end = n =>
@@ -184,7 +182,6 @@ export function graphCard(stage, tell, opts = {}) {
             'aria-label': `${w}: ${toShort}`,
             'aria-description': i === ties.length - 1 ? more : null, // the line below it cannot take the focus
             'data-tie-id': t.id,
-            'data-discovery': t.discovery || null,
             'data-to-id': t.to.id,
             'data-inside': inside(t) ? '1' : '',
             onclick: () => (inside(t) || t.marked ? visitNode(t.to.id, { key: true }) : visitLink(t.id, { key: true })),
@@ -294,12 +291,12 @@ export function graphCard(stage, tell, opts = {}) {
     node(n) {
       from = n.id;
       cur = { type: 'node', id: n.id, node: n };
-      const head = h('header', { class: 'gc-head' }, h('span', { class: 'gc-kind' }, above(n)), h('h2', capitals(split(n)[1]), split(n)[1]), open(n));
+      const head = h('header', { class: 'gc-head' }, h('span', { class: 'gc-kind' }, above(n)), h('h2', capitals(split(n)[1]), split(n)[1]), open(n.id));
       card.style.setProperty('--cloth', cloth(n.id) || 'transparent');
       const tied = n.tied || (n.ties || []).length;
       show([head, tiesOf(n)], '.main', [split(n)[1], above(n), tied ? `${tied} ${tied === 1 ? 'tie' : 'ties'}` : 'no ties'].join(', '));
     },
-    /** A link: both ends, and why. One that is a discovery is shown with both passages. */
+    /** A link: both ends, and why. One that is a discovery is shown as Discoveries shows it. */
     link(l) {
       const found = l.discovery && (A.discoveries || []).find(d => d.id === l.discovery);
       card.style.setProperty('--cloth', 'transparent');
@@ -323,8 +320,7 @@ export function graphCard(stage, tell, opts = {}) {
       // Its two pages may have to be brought first; meanwhile the card says why.
       pages.then(() => {
         if (!why.isConnected || card.hidden) return;
-        const href = addressOf(foot.id) || addressOf(top.id);
-        const open = href ? h('a', { class: 'mbt main', href }, 'Open') : h('span', { tabindex: -1 }, found.title);
+        const open = h('a', { class: 'mbt main', href: '#discovery/' + found.id }, 'Open');
         const here = lost() || card.contains(document.activeElement);
         over = join(found, { below: [h('div', { class: 'th-acts' }, open)] });
         over.classList.add('gc-over');

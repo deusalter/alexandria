@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import { fold } from '../../ui/js/match.js';
 import { tagsAsked } from '../../ui/js/mind/tags.js';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -474,7 +473,7 @@ async function pathStat(absPath) {
  * rejecting any symlink or Windows NTFS junction so nothing can escape `rootDir`.
  * Also verifies `realpath` containment for the deepest existing directory/file.
  */
-export async function assertNoSymlinkEscape(rootDir, relPath) {
+async function assertNoSymlinkEscape(rootDir, relPath) {
   const absRoot = path.resolve(rootDir);
   const rootStat = await pathStat(absRoot);
   if (rootStat && rootStat.isSymbolicLink()) {
@@ -793,17 +792,6 @@ export async function getNotesTree(
   };
 }
 
-// Keep the same page and order as the former Studio request, without
-// serialising every field for notes outside the selected chapter.
-export async function studioNotes(archiveDir) {
-  const { db } = await forDisplay(archiveDir, false, true);
-  return db.prepare(`
-    SELECT path, folder, title, opening, words, aliases_json FROM
-      (SELECT path, folder, title, opening, words, aliases_json, kind FROM files ORDER BY path LIMIT 5000)
-    WHERE kind = 'markdown' ORDER BY path
-  `).all();
-}
-
 /**
  * List notes with optional filtering by folder, tag, kind, live query `q` (titles first,
  * then body words with `{ text, start, end }` match), sort, and pagination.
@@ -822,12 +810,11 @@ export async function listNotes(
     sync = false,
     among = [],
     near = false,
-    finder = null,
     partial = false,
   } = {}
 ) {
   const folderNorm = validateRelPath(folder, { allowEmpty: true });
-  const { db, folders } = await forDisplay(archiveDir, sync, partial);
+  const { db } = await forDisplay(archiveDir, sync, partial);
   const access = agentAccess(await readPrivacyDoc(archiveDir));
 
   const cap = Math.max(1, Math.min(5000, Number(limit) || 500));
@@ -837,8 +824,7 @@ export async function listNotes(
   if (tagged && !asked.rest) sort = 'updated';
 
   if (among.length || (typeof q === 'string' && q.trim() && (!tagged || asked.rest))) {
-    const search = !among.length && ['notes', 'files'].includes(finder);
-    const { total, rows, fileCount } = among.length ? queryNamed(db, among) : queryListSearch(db, tagged ? asked.rest : q, {
+    const { total, rows } = among.length ? queryNamed(db, among) : queryListSearch(db, tagged ? asked.rest : q, {
       tagged,
       folder: folderNorm,
       recursive,
@@ -847,19 +833,8 @@ export async function listNotes(
       limit: cap,
       offset: off,
       nearlyToo: near,
-      finder: search ? finder : null,
     });
-    const named = [];
-    if (search && finder === 'notes' && !off && !tagged) {
-      const name = fold(q.trim().normalize('NFC'));
-      for (const path of folders) if (path && fold(path.split('/').pop().normalize('NFC')) === name) named.push({ path, notes: 0 });
-      if (named.length) {
-        const counts = db.prepare("SELECT folder, count(*) AS n FROM files WHERE kind IN ('markdown','text') GROUP BY folder").all();
-        for (const f of named) for (const r of counts) if (r.folder === f.path || r.folder.startsWith(f.path + '/')) f.notes += r.n;
-      }
-    }
     return {
-      ...(search && finder === 'notes' && !off ? { fileCount, folders: named } : {}),
       total,
       limit: cap,
       offset: off,

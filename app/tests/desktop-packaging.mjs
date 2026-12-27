@@ -498,47 +498,41 @@ if (hasElectronAndAsar() && process.platform === 'win32') {
         { timeout: 45000, polling: 25 }
       );
 
-      // Packaged brand-new archive opens The Pharos first; Station 1 loads the classic's own words from resources/starter-library/.
-      await mainPage.locator('.page.pharos .ph-canvas').waitFor({ state: 'visible', timeout: 25000 });
-      await mainPage.keyboard.press('ArrowRight');
-      await mainPage.locator('.ph-s1 .ph-spread .ph-sent').first().waitFor({ state: 'visible', timeout: 20000 });
-      const spreadText = await mainPage.locator('.ph-s1 .ph-spread').innerText();
-      assert.match(spreadText, /Call me Ishmael/i, 'Station 1 should show Moby-Dick from resources/starter-library');
-      assert.ok(spreadText.trim().length > 200, 'Station 1 should render the opening passage');
-
-      // Press Skip -> goes to the Library, persists pharos.skipped, and a second start of the still-empty archive opens the Library directly.
-      await mainPage.locator('.page.pharos .ph-skip').click();
-      await mainPage.locator('.lib-act').waitFor({ state: 'visible', timeout: 25000 });
-      await mainPage.evaluate(() => window.AX?.store?.settled?.());
-      await appInst.close();
-      appInst = null;
-
-      appInst = await electron.launch({ executablePath: exePath, args: ['--user-data-dir', udDir], cwd: appOut, env, timeout: 60000 });
-      const secondPage = await appInst.firstWindow({ timeout: 45000 });
-      secondPage.on('response', (res) => { if (res.status() >= 400) failedHttp.push(`${res.status()} ${res.url()}`); });
-      secondPage.on('pageerror', (err) => pageErrors.push(err.message));
-      await secondPage.waitForFunction(() => Boolean(window.ALEXANDRIA?.meta?.live), null, { timeout: 45000, polling: 25 });
-
-      const actBtn = secondPage.locator('.lib-act');
+      // Empty Library opens on Ten classics loaded from resources/starter-library/.
+      const actBtn = mainPage.locator('.lib-act');
       await actBtn.waitFor({ state: 'visible', timeout: 25000 });
-      assert.equal(await secondPage.locator('.page.pharos').count(), 0, 'Second start after Skip must not reopen The Pharos');
-      await secondPage.keyboard.press('ArrowRight'); // the guide stands before the ten
-      await secondPage.waitForFunction(() => /^Add /.test(document.querySelector('.lib-act')?.ariaLabel || ''), null, { timeout: 10000 });
+      await mainPage.keyboard.press('ArrowRight'); // the guide stands before the ten
+      await mainPage.waitForFunction(() => /^Add /.test(document.querySelector('.lib-act')?.ariaLabel || ''), null, { timeout: 10000 });
       assert.equal((await actBtn.textContent()).trim(), 'Add');
       await actBtn.click();
 
       // Wait until the chosen classic is added and the button changes to Read.
-      await secondPage.waitForFunction(() => { const b = document.querySelector('.lib-act'); return b && b.textContent.trim() === 'Read' && window.ALEXANDRIA?.works?.length >= 1; }, null, { timeout: 45000, polling: 50 });
+      await mainPage.waitForFunction(
+        () => {
+          const btn = document.querySelector('.lib-act');
+          return btn && btn.textContent.trim() === 'Read' && Array.isArray(window.ALEXANDRIA?.works) && window.ALEXANDRIA.works.length >= 1;
+        },
+        null,
+        { timeout: 45000, polling: 50 }
+      );
 
       // Click Read and confirm the book opens in the Reader with real text.
       await actBtn.click();
-      await secondPage.waitForFunction(() => document.documentElement.getAttribute('data-surface') === 'reader' && (document.getElementById('main')?.innerText.trim().length || 0) > 100, null, { timeout: 30000, polling: 50 });
+      await mainPage.waitForFunction(
+        () => {
+          if (document.documentElement.getAttribute('data-surface') !== 'reader') return false;
+          const main = document.getElementById('main');
+          return Boolean(main && main.innerText.trim().length > 100);
+        },
+        null,
+        { timeout: 30000, polling: 50 }
+      );
 
       // The guide lies inside app.asar: F1 puts it on the shelf and opens it, with its pictures.
-      await secondPage.keyboard.press('F1');
-      await secondPage.waitForFunction(() => /^#reader\/t-the-guide-/.test(location.hash) && document.querySelectorAll('.page.reader .blk').length > 2, null, { timeout: 30000, polling: 50 });
-      await secondPage.evaluate(() => { location.hash = '#reader/t-the-guide-1'; });
-      await secondPage.waitForFunction(() => [...document.querySelectorAll('.page.reader .plate img')].some((i) => i.complete && i.naturalWidth > 100), null, { timeout: 30000, polling: 50 });
+      await mainPage.keyboard.press('F1');
+      await mainPage.waitForFunction(() => /^#reader\/t-the-guide-/.test(location.hash) && document.querySelectorAll('.page.reader .blk').length > 2, null, { timeout: 30000, polling: 50 });
+      await mainPage.evaluate(() => { location.hash = '#reader/t-the-guide-1'; });
+      await mainPage.waitForFunction(() => [...document.querySelectorAll('.page.reader .plate img')].some((i) => i.complete && i.naturalWidth > 100), null, { timeout: 30000, polling: 50 });
 
       assert.deepEqual(failedHttp, [], `Unexpected HTTP errors in packaged app: ${failedHttp.join(', ')}`);
       assert.deepEqual(pageErrors, [], `Unexpected page errors in packaged app: ${pageErrors.join('; ')}`);

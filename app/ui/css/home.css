@@ -342,8 +342,6 @@ html[data-light=night] .page.studio-home {
   order: 1;
   position: relative;
   min-width: 0;
-  margin-left: -4px;
-  padding-left: 4px;
   overflow-x: auto;
   overflow-y: visible;
   padding-bottom: 4px;
@@ -367,7 +365,6 @@ html[data-light=night] .page.studio-home {
   width: max-content;
   min-width: 100%;
   padding-top: 4px;
-  padding-left: 2px;
   padding-right: 16px;
 }
 
@@ -380,7 +377,7 @@ html[data-light=night] .page.studio-home {
 .sh-act-head {
   display: flex;
   align-items: center;
-  height: 34px;
+  min-height: 28px;
   gap: 14px;
 }
 .sh-act-head-solo {
@@ -433,12 +430,12 @@ html[data-light=night] .page.studio-home {
   gap: 16px;
 }
 
-/* Folded act spine: aligns cleanly with the top of open acts' sheets (34px head + 10px gap = 44px) */
+/* Folded act spine: aligns cleanly with the top of open acts' sheets (28px head + 10px gap = 38px) */
 .sh-act-spine {
   flex: none;
   width: var(--sh-spine-w);
   height: var(--sh-sheet-h);
-  margin-top: 44px;
+  margin-top: 38px;
   margin-right: 10px;
   margin-bottom: 48px;
   background: var(--ground-2);
@@ -941,17 +938,10 @@ html[data-light=night] .sh-solo-col .sh-sheet.sh-solo-sheet {
 }
 
 .sh-pane-plan {
-  position: sticky;
-  top: 12px;
-  align-self: start;
-  max-height: calc(100vh - 96px);
-  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: calc(12 * var(--u, 1px));
   min-width: 0;
-  scrollbar-width: thin;
-  scrollbar-color: transparent transparent;
 }
 
 .sh-plan-conflict {
@@ -1213,31 +1203,6 @@ html[data-light=night] .sh-solo-col .sh-sheet.sh-solo-sheet {
   display: none;
 }
 
-.sh-notes-sticky {
-  position: sticky;
-  top: 0;
-  z-index: 3;
-  background: var(--ground);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 2px 0 8px;
-}
-
-.sh-more-notes {
-  align-self: flex-start;
-  padding: 6px 0;
-  font-family: var(--f-label);
-  font-size: max(13.5px, var(--t-2));
-  color: var(--ink-soft);
-  border-bottom: 1px dotted var(--rule);
-  font-variant-numeric: oldstyle-nums;
-}
-.sh-more-notes:hover {
-  color: var(--ink);
-  border-bottom-color: var(--ink);
-}
-
 .sh-notes-head {
   display: flex;
   align-items: baseline;
@@ -1309,9 +1274,6 @@ html[data-light=night] .sh-solo-col .sh-sheet.sh-solo-sheet {
   padding-bottom: 6px;
   border-bottom: 1px solid color-mix(in srgb, var(--rule) 65%, transparent);
 }
-.sh-note-card.is-open { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:baseline; gap:var(--s-2); }
-.sh-note-card .ns-folder { max-width:12em; margin:0; }
-.sh-note-card .sh-note-full { grid-column:1/-1; }
 .sh-note-title {
   display: block;
   width: 100%;

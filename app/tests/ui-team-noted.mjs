@@ -13,29 +13,11 @@ const ready = (p) => p.waitForSelector('.sheet .md-block'), open = async (more =
 };
 
 const checks = [
-  () => check('Ask another carries the signed edit to a different agent', async () => {
-    const a = await open({ w: 1920, more: { 'Style guide.md': 'Keep Ines close.' }, answer: [...KNOWN, 'say', 'Now it holds.', 'end'] }), { p } = a;
-    await a.ask('@codex deepen this character');
-    await a.done();
-    await p.locator('.mg-named .mg-by', { hasText: 'Style guide' }).waitFor();
-    await p.locator('.nc-work .thr-act', { hasText: 'Ask another' }).press('Enter');
-    await p.waitForSelector('.thr-who [data-agent=claude][aria-checked=true]');
-    a.said.answer = ['say', 'It holds.', 'end'];
-    await p.fill('.thr-ask', 'Would you keep this?');
-    await p.press('.thr-ask', 'Enter');
-    await within(() => a.said.seen.length === 2, 'a second opinion');
-    equal(a.said.seen[1].agent, 'claude', 'someone else');
-    ok(a.said.seen[1].prompt.includes('Codex changed this'), 'the first agent signed it');
-    equal(a.record(2).after, a.record().id, 'same work');
-  }),
   () => check('asked from a note, the folders step aside; what comes back is on the page in its ink, and beside it what else was done', async () => {
     const h = held(), a = await open({ wait: h.wait }), { p } = a; await p.keyboard.press('Alt+k'); await p.waitForSelector('.nc-work .thr-with button'); equal(await p.textContent('.thr-asking .thr-name'), 'Ines', 'what it is about'); equal(await p.textContent('.thr-with'), 'Ines, chapters 1, 2Show me first', 'what it begins with'); equal(await p.isVisible('.nc-list'), false, 'the folders make room');
     await p.fill('.thr-ask', 'What does she know?'); await p.press('.thr-ask', 'Enter'); await p.waitForSelector('.nc-work .thr[data-state=running]'); await within(() => a.said.seen.length === 1, 'asked once'); ok(await p.evaluate(() => document.activeElement.matches('.ns-work')), 'the keyboard is at the word, no frame round the page'); ok(a.said.seen[0].prompt.includes('a page of their notes') && a.said.seen[0].prompt.includes('What does she know?'), 'your words'); equal(a.record().about, { path: REL }, 'about this note'); h.go(); await a.done();
     await within(async () => (await a.inInk()).includes('She knows it by the summer'), 'in its ink'); ok(await p.evaluate(() => { const at = document.documentElement.dataset, was = [at.theme, at.light], el = document.querySelector('.sheet'); at.theme = 'zwischenraum'; at.light = 'day'; const ink = getComputedStyle(el).getPropertyValue('--in-codex').trim(); [at.theme, at.light] = was; return ink; }), 'on the white leaf of Zwischenraum too'); ok(a.ines().includes('She knows it by the summer.') && a.text(1).includes('forty and six'), 'in the files'); equal(await p.locator('.nc-work .thr-knot').count(), 1, 'what it did in the draft is on the thread'); equal(await p.locator('.nc-work .thr-sheet .thr-title').allTextContents(), ['What Ines knows'], 'its page hangs from it, this one does not'); await within(() => a.record().changes[0].seen, 'seen');
-    equal(await p.textContent('.thr-own'), 'I do not know yet.', 'only what was there before');
-    equal(await p.locator('.thr-own .thr-act').count(), 0, 'no second undo');
-    equal(await p.evaluate(() => getComputedStyle(document.querySelector('.thr-to')).fontFamily === getComputedStyle(document.querySelector('.sheet .md-block')).fontFamily), true, 'the page face');
-    await p.click('.nc-work .thr-act >> text=Step back'); await within(() => a.ines() === PAGE && !a.text(1).includes('forty'), 'one step takes the work back'); await p.waitForSelector('.nc-work .thr[data-state=back]');
+    await p.click('.thr-own .thr-act >> text=Take this back'); await within(() => a.ines() === PAGE, 'one goes back'); ok(a.text(1).includes('forty and six'), 'the other stands'); await within(async () => !(await a.inInk()), 'no ink'); await p.click('.nc-work .thr-act >> text=Step back'); await within(() => !a.text(1).includes('forty'), 'and then all of it'); await p.waitForSelector('.nc-work .thr[data-state=back]');
   }),
   () => check('what you write while it works stays, in the same file and in the same paragraph', async () => {
     const h = held(), a = await open({ wait: h.wait, answer: [...KNOWN, 'say', 'Done.', 'end'] }), { p } = a; await a.write('Keeper of the tally'); await a.ask('What does she know?'); await p.waitForSelector('.nc-work .thr[data-state=running]'); ok(await p.evaluate(() => document.activeElement.matches('.md-edit')), 'you are back in your text');

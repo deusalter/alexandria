@@ -7,26 +7,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { startServer } from '../server/index.mjs';
 import { withArchiveIndex } from '../server/archive.mjs';
 import { syncNoteIndex } from '../server/notes/index-db.mjs';
-import { choosePairs, nearYours } from '../server/connections/near.mjs';
+import { nearYours } from '../server/connections/near.mjs';
 import { roomOf } from '../server/connections/thoughts-kept.mjs';
 import { findShortlist } from '../server/connections/bearing.mjs';
-
-// The sentence model can bring back the same two notes in both
-// directions. Simulate its output without a model or a timing threshold.
-const thought = (ref, text, at) => ({ p: { ref }, text, at: ref + '@' + at, start: at, end: at + text.length });
-const ranked = Array.from({ length: 40 }, (_, i) => {
-  const a = thought('note:A.md', 'In the orchard the pears were ready early this year.', i);
-  const b = thought('note:B.md', 'A boat approached the lighthouse just before dawn.', i);
-  return { a: i % 2 ? a : b, b: i % 2 ? b : a, worth: 1, both: [], own: true };
-});
-let checks = 0, turns = 0;
-const rejected = await choosePairs(ranked, () => { checks++; return false; }, async () => { turns++; });
-assert.deepEqual(rejected, []);
-assert.equal(checks, 1);
-assert.equal(turns, ranked.length);
-const accepted = await choosePairs(ranked, () => { checks++; return true; }, async () => {});
-assert.equal(checks, 2, 'a new pass checks the link again');
-assert.equal(accepted.length, 2, 'the two passages per note rule still holds');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-shortlist-'));
 const notes = path.join(dir, 'memory', 'notes');

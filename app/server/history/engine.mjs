@@ -602,10 +602,11 @@ export function classifyHistoryPath(relPath, sampleText = null) {
     return { domain: 'agent-memory', title: `${parts[2]} · ${stem}`, openRoute: null };
   }
   if (top === 'discoveries') {
+    const isDisc = base.toLowerCase().endsWith('.json') && base.toLowerCase() !== 'settings.json';
     return {
       domain: 'discovery',
       title: stem,
-      openRoute: null,
+      openRoute: isDisc ? `#discovery/${encodeURIComponent(stem)}` : '#discovery',
     };
   }
   if (top === 'proposals') {

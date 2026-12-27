@@ -148,8 +148,8 @@ export const readLegend = (on = !legendOpen()) => {
   if (on) {
     if (document.querySelector('.gc-over')) putDown(); // the pages of a discovery would lie over it
     before = document.activeElement;
+    hear(true);
   }
-  hear(Boolean(on));
   return tell({ op: 'legend', on });
 };
 const hear = on => [host, G.frame].forEach(el => el?.setAttribute('aria-hidden', String(!on)));
