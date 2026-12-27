@@ -199,6 +199,7 @@ kit.registerTheme({
     opening: kit.later(() => import('./opening.js').then((m) => m.opening)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     here: kit.later(() => import('./strand.js').then((m) => m.here)),
+    balance: kit.later(() => import('./twoheaded.js').then((m) => m.balance)),
     // Corpus Libri: every book wears the skin of its beast in pen, and coloured pencil as far up as you have read. The head of
     // each is coloured in any case: it says the kind. One that faces you shows the whole beast.
     shelf(el, ctx) {
