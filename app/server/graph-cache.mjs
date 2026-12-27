@@ -1189,6 +1189,9 @@ export async function getCachedGraph(archiveDir, { encoded = false, seed = 1, gr
     const needTerms = shared && !idx.db.prepare(
       "SELECT 1 FROM graph_cache WHERE cache_key = 'relations' AND revision = ? AND json_valid(value_json)"
     ).get(rev);
+    // Let the reader load its graph code while the server fills graph_terms.
+    // A failed preload must not prevent a later attempt at the actual read.
+    if (needTerms) readJob(archiveDir, { kind: 'prepareGraph' }, { background: true }).catch(() => {});
     const prepared = needTerms ? await syncGraphTerms(idx) : null;
     if (!shared || (prepared && !prepared.canPersist)) {
       return assembleGraph(idx, plan, prepared, (key, value) => saveGraphPart(idx, plan, key, JSON.stringify(value)));

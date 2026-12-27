@@ -28,14 +28,21 @@ try {
     }
     return emit.call(this, event, data, ...rest);
   };
-  const asJson = graph => JSON.parse(JSON.stringify(graph));
+  // The graph records its own build time. Everything else, including
+  // coordinates, links and their explanation, must match exactly.
+  const comparable = graph => {
+    const copy = JSON.parse(JSON.stringify(graph));
+    assert.ok(Number.isFinite(copy.stats.ms));
+    delete copy.stats.ms;
+    return copy;
+  };
   const encoded = await getCachedGraph(dir, { encoded: true });
   assert.ok(Buffer.isBuffer(encoded));
-  assert.deepEqual(JSON.parse(encoded.toString()), asJson(direct));
+  assert.deepEqual(comparable(JSON.parse(encoded.toString())), comparable(direct));
   assert.equal(replies, 1);
-  assert.deepEqual(await getCachedGraph(dir), asJson(direct));
+  assert.deepEqual(comparable(await getCachedGraph(dir)), comparable(direct));
   assert.equal(replies, 1, 'warm cache needs no new assembly');
-  assert.deepEqual(await getCachedGraph(dir, { notesLimit: 4 }), asJson(slice));
+  assert.deepEqual(comparable(await getCachedGraph(dir, { notesLimit: 4 })), comparable(slice));
   assert.equal(replies, 2);
 
   clear();
@@ -43,7 +50,7 @@ try {
   await assert.rejects(getCachedGraph(dir), { statusCode: 503 });
   assert.equal(idx.db.prepare('SELECT count(*) AS n FROM graph_cache').get().n, 0);
   stale = false;
-  assert.deepEqual(await getCachedGraph(dir), asJson(direct));
+  assert.deepEqual(comparable(await getCachedGraph(dir)), comparable(direct));
   console.log('failed: 0');
 } finally {
   Worker.prototype.emit = emit;

@@ -5,6 +5,10 @@ import { DatabaseSync } from 'node:sqlite';
 import { rankNearby } from './connections/nearby-rank.mjs';
 
 async function answer(request, stopped) {
+  if (request.kind === 'prepareGraph') {
+    await import('./graph-cache.mjs');
+    return null;
+  }
   const graph = request.kind === 'graph' && await import('./graph-cache.mjs');
   if (!graph && request.kind !== 'nearby') throw new Error('Unknown read.');
   const db = new DatabaseSync(request.file, { readOnly: true });
