@@ -37,14 +37,14 @@ export function buildWorld(A, { n = 5000, seed = 1 } = {}) {
   for (let c = 0; c < C; c++) {
     R[c] = s * Math.pow(Math.max(1, size[c]) / Math.PI, 0.36) * 1.95 + 18;
   }
-  // Own work stands prominently in the centre rather than as a tiny islet beside large books.
+  // Own work stands prominently in the centre while keeping its tied neighbours close around it.
   let maxOtherR = 0;
   for (let c = 0; c < C; c++) if (!g.clusters[c]?.ownWork && R[c] > maxOtherR) maxOtherR = R[c];
   if (maxOtherR > 0) {
     for (let c = 0; c < C; c++) {
       const ow = g.clusters[c]?.ownWork || 0;
-      if (ow === 1) R[c] = Math.max(R[c], maxOtherR * 0.92);
-      else if (ow === 2) R[c] = Math.max(R[c], maxOtherR * 0.68);
+      if (ow === 1) R[c] = Math.max(R[c], maxOtherR * 0.56);
+      else if (ow === 2) R[c] = Math.max(R[c], maxOtherR * 0.42);
     }
   }
   const ownPrimary = g.clusters.findIndex((c) => c.ownWork === 1);

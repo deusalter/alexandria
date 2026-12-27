@@ -97,8 +97,10 @@ export function createLabels(host, S) {
         [-m.w / 2, -m.h - 8, 'a'], [-m.w / 2, 9, 'b'],
         [gap + 1, -m.h - 6, 'tr'], [-m.w - gap - 1, -m.h - 6, 'tl'],
         [gap + 1, 8, 'br'], [-m.w - gap - 1, 8, 'bl'],
-        [gap + 12, -m.h / 2, 'r2'], [-m.w - gap - 12, -m.h / 2, 'l2'],
-        [-m.w / 2, -m.h - 17, 'a2'], [-m.w / 2, 17, 'b2'],
+        [-m.w * 0.16, -m.h - 11, 'ar'], [-m.w * 0.84, -m.h - 11, 'al'],
+        [-m.w * 0.16, 12, 'brs'], [-m.w * 0.84, 12, 'bls'],
+        [gap + 14, -m.h / 2, 'r2'], [-m.w - gap - 14, -m.h / 2, 'l2'],
+        [-m.w / 2, -m.h - 19, 'a2'], [-m.w / 2, 19, 'b2'],
       ];
       case 'record': {
         const r = item.focus ? 13 : 9;
@@ -237,10 +239,10 @@ export function createLabels(host, S) {
             ? [sx + dx - 6, sy + dy - 5, sx + dx + Math.max(m.nw, m.sw) + 6, sy + dy + m.nh + m.shh + 5]
             : [r[0] - 6, r[1] - 5, r[2] + 6, r[3] + 5];
           const hits = checkLines ? lineHits(rLine) : 0;
-          // A name never sits across a river/route: move aside to a clear candidate, or stay away if no clear place exists.
-          const strictClear = checkLines && !it.focus && it.id !== under && (it.kind === 'massif' || it.kind === 'summit' || it.kind === 'area');
+          // A continent/region name never sits across a river/route: move aside to a clear candidate, or stay away.
+          const strictClear = checkLines && !it.focus && it.id !== under && (it.kind === 'massif' || it.kind === 'area');
           if (strictClear && hits > 0) continue;
-          let pen = (hits > 0 ? 48 + Math.min(hits, 4) * 3 : 0) + ci * 0.35;
+          let pen = (hits > 0 ? 72 + Math.min(hits, 4) * 6 : 0) + ci * 0.35;
           const g = it.kind === 'port' ? null : groundUnder(r, probe), j = g ? judge(g) : null;
           if (j && j[1] < 4.5) pen += 2 + (4.5 - j[1]);
           if (tryRot !== (it.rot || 0)) pen += 0.5;
