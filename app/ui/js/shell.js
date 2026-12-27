@@ -367,6 +367,7 @@ export async function start() {
   wear(theme, themes[theme].conditions.includes(q.get('light')) ? q.get('light') : lightFor(theme));
   hand.start();
   wireHead();
+  startFullscreen();
   on('face:bar', fitHead);
   on('route', o => {
     fullscreen.flushExit();
