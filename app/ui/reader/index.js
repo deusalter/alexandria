@@ -286,6 +286,7 @@ export function mount(host, route, ctx) {
   }
   let panelWoke = false, switchingPanel = false;
   function withBars(fn) {
+    flow.arrive?.();
     if (!panel.open && !look?.open && !line.open) panelWoke = document.body.classList.contains('book-away');
     switchingPanel = true;
     try { fn(); } finally { switchingPanel = false; }

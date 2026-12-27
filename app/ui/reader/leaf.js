@@ -204,12 +204,57 @@ export function makeLeaf(scroller, o) {
     const s = P.page.style;
     for (const k of ['--read', '--line', '--measure', '--margin-w', '--gutter', '--open-w', '--fold', '--page-h', '--close', '--sink', '--verse']) {
       const v = s.getPropertyValue(k);
-      if (v) el.style.setProperty(k, v); else el.style.removeProperty(k);
+      if (v) { if (el.style.getPropertyValue(k) !== v) el.style.setProperty(k, v); }
+      else if (el.style.getPropertyValue(k)) el.style.removeProperty(k);
     }
-    el.lang = P.page.lang; el.dir = P.page.dir;
+    if (el.lang !== P.page.lang) el.lang = P.page.lang;
+    if (el.dir !== P.page.dir) el.dir = P.page.dir;
     for (const cls of ['spread', 'narrow', 'ragged', 'close', 'verse', 'numbered']) {
       el.classList.toggle(cls, P.page.classList.contains(cls));
     }
+  }
+
+  function elevateHost(on) {
+    const m = document.getElementById('main');
+    if (m) m.style.zIndex = on ? '35' : '';
+    const hEl = host();
+    if (hEl) hEl.style.overflow = on ? 'visible' : '';
+  }
+
+  function layoutStageBox(st, P, box, rtl) {
+    const g = o.geo();
+    const padOut = Math.round(box.padOut);
+    const folioY = Math.round(Math.max(58 * box.scale, box.padBot * 0.48));
+    const key = `${box.left},${box.top},${box.w},${box.h},${box.spread},${rtl},${g.fold},${padOut},${folioY},${box.colX},${box.colY},${box.colH}`;
+    if (st._boxKey === key) return;
+    st._boxKey = key;
+    Object.assign(st.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${box.w}px`, height: `${box.h}px` });
+    st.classList.toggle('single', !box.spread);
+    st.classList.toggle('spread', box.spread);
+    st.classList.toggle('rtl', rtl);
+    const foldLeft = `calc(50% - ${g.fold / 2}px)`;
+    st._underFold.style.width = `${g.fold}px`;
+    st._underFold.style.left = foldLeft;
+    st._spineBoost.style.width = `${g.fold}px`;
+    st._spineBoost.style.left = foldLeft;
+    st._underFolioL.style.left = `${padOut}px`;
+    st._underFolioL.style.bottom = `${folioY}px`;
+    st._underFolioR.style.right = `${padOut}px`;
+    st._underFolioR.style.bottom = `${folioY}px`;
+    st._backFolio.style.bottom = `${folioY}px`;
+    st._backFolio._padOut = padOut;
+    st._backLeaf.style.width = `${box.leafW}px`;
+    st._backLeaf.style.height = `${box.h}px`;
+    st._edgeSvg.setAttribute('viewBox', `0 0 ${box.w} ${box.h}`);
+    const qw = Math.ceil(box.w / 4), qh = Math.ceil(box.h / 4), pad = 32;
+    st._shadowSvg.setAttribute('viewBox', `${-pad} ${-pad} ${qw + pad * 2} ${qh + pad * 2}`);
+    Object.assign(st._shadowSvg.style, {
+      left: `${-pad * 4}px`, top: `${-pad * 4}px`,
+      width: `${qw + pad * 2}px`, height: `${qh + pad * 2}px`,
+      transform: 'scale(4)', transformOrigin: '0 0',
+    });
+    if (st._underCol) Object.assign(st._underCol.style, { left: `${box.colX}px`, top: `${box.colY}px`, height: `${box.colH}px` });
+    if (st._backCol) Object.assign(st._backCol.style, { top: `${box.colY}px`, height: `${box.colH}px` });
   }
 
   function buildStage(P) {
@@ -259,8 +304,9 @@ export function makeLeaf(scroller, o) {
       else scroller.after(stage);
     }
     const g = o.geo();
-    copyPageVars(P, stage);
     if (mirrorDirty || mirrorFor !== P.id || mirrorSpread !== g.spread || !stage._underCol) {
+      copyPageVars(P, stage);
+      stage._boxKey = '';
       stage._underCol?.remove(); stage._backCol?.remove(); stage._frontCol?.remove();
       stage._underCol = cloneColumn(P.col);
       stage._under.insertBefore(stage._underCol, stage._underFolioL);
@@ -281,7 +327,7 @@ export function makeLeaf(scroller, o) {
 
   function scheduleWarm() {
     cancelWarm();
-    if (dead || !o.turned()) return;
+    if (dead || !o.turned() || o.calm()) return;
     const run = () => {
       warmId = 0; warmIdle = false;
       if (dead || !o.turned() || activeTurn) return;
@@ -289,30 +335,30 @@ export function makeLeaf(scroller, o) {
       const box = P?.page?.isConnected ? boxOf(P) : null;
       if (!box) return;
       const st = buildStage(P);
+      layoutStageBox(st, P, box, o.rtl());
       // Pre-position mirrors on the next spread while idle so the first frame of a turn does zero cloning or reflow.
       const nextSheet = clamp(o.sheet() + 1, 0, Math.max(0, (P.sheets || 1) - 1));
       const destScroll = o.to(P, nextSheet);
-      Object.assign(st._underCol.style, { left: `${box.colX}px`, top: `${box.colY}px`, height: `${box.colH}px` });
       st._underCol.scrollLeft = destScroll;
-      Object.assign(st._backCol.style, { left: `${box.colX}px`, top: `${box.colY}px`, height: `${box.colH}px` });
+      st._backCol.style.left = `${box.colX}px`;
       st._backCol.scrollLeft = destScroll;
     };
     if (typeof globalThis.requestIdleCallback === 'function') {
       warmIdle = true;
-      warmId = globalThis.requestIdleCallback(run, { timeout: 120 });
+      warmId = globalThis.requestIdleCallback(run, { timeout: 24 });
     } else {
       warmIdle = false;
-      warmId = setTimeout(run, 70);
+      warmId = setTimeout(run, 10);
     }
   }
 
   function clearStage() {
     cancelWarm();
     mirrorFor = null; mirrorDirty = true;
-    document.body.classList.remove('leaf-turning');
-    host().classList.remove('leaf-turning');
+    elevateHost(false);
     if (stage) {
-      stage.classList.remove('active', 'single-back', 'spread', 'single');
+      stage.classList.remove('active', 'spread', 'single');
+      stage._front?.classList.remove('single-back');
       stage._underCol?.remove(); stage._underCol = null;
       stage._backCol?.remove(); stage._backCol = null;
       stage._frontCol?.remove(); stage._frontCol = null;
@@ -409,17 +455,8 @@ export function makeLeaf(scroller, o) {
     const side = (d > 0) !== rtl ? 'right' : 'left';
     const singleBack = !box.spread && d < 0;
     const st = buildStage(P);
-    const g = o.geo();
-    const folioY = Math.round(Math.max(58 * box.scale, box.padBot * 0.48));
-
-    Object.assign(st.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${box.w}px`, height: `${box.h}px` });
-    st.style.setProperty('--fold-w', `${g.fold}px`);
-    st.style.setProperty('--folio-x', `${Math.round(box.padOut)}px`);
-    st.style.setProperty('--folio-y', `${folioY}px`);
-    st.classList.toggle('single', !box.spread);
-    st.classList.toggle('spread', box.spread);
-    st.classList.toggle('single-back', singleBack);
-    st.classList.toggle('rtl', rtl);
+    layoutStageBox(st, P, box, rtl);
+    st._front.classList.toggle('single-back', singleBack);
 
     const destScroll = o.to(P, toSheet);
     if (singleBack) {
@@ -429,26 +466,14 @@ export function makeLeaf(scroller, o) {
         st._frontCol.scrollLeft = destScroll;
       }
     } else {
-      st._frontCol?.remove();
-      Object.assign(st._underCol.style, { left: `${box.colX}px`, top: `${box.colY}px`, height: `${box.colH}px` });
+      if (st._frontCol?.parentNode) st._frontCol.remove();
       st._underCol.scrollLeft = destScroll;
     }
 
     const [ul, ur] = folioPair(P, toSheet, box.spread, rtl);
-    st._underFolioL.textContent = ul; st._underFolioR.textContent = ur;
+    if (st._underFolioL.textContent !== ul) st._underFolioL.textContent = ul;
+    if (st._underFolioR.textContent !== ur) st._underFolioR.textContent = ur;
     st._underFolioL.hidden = !ul; st._underFolioR.hidden = !ur;
-
-    st._backLeaf.style.width = `${box.leafW}px`;
-    st._backLeaf.style.height = `${box.h}px`;
-    st._edgeSvg.setAttribute('viewBox', `0 0 ${box.w} ${box.h}`);
-
-    const qw = Math.ceil(box.w / 4), qh = Math.ceil(box.h / 4), pad = 32;
-    st._shadowSvg.setAttribute('viewBox', `${-pad} ${-pad} ${qw + pad * 2} ${qh + pad * 2}`);
-    Object.assign(st._shadowSvg.style, {
-      left: `${-pad * 4}px`, top: `${-pad * 4}px`,
-      width: `${qw + pad * 2}px`, height: `${qh + pad * 2}px`,
-      transform: 'scale(4)', transformOrigin: '0 0',
-    });
 
     const diag = Math.round(Math.hypot(box.w, box.h) * 2.2);
     for (const sh of [st._underShade, st._frontShade, st._backShade]) {
@@ -457,25 +482,28 @@ export function makeLeaf(scroller, o) {
     }
 
     if (box.spread) {
-      st._backCol.classList.remove('leaf-bleed-through');
-      Object.assign(st._backCol.style, { left: `${side === 'right' ? box.colX : box.colX - box.leafW}px`, top: `${box.colY}px`, height: `${box.colH}px` });
+      if (st._backCol.classList.contains('leaf-bleed-through')) st._backCol.classList.remove('leaf-bleed-through');
+      const backLeft = `${side === 'right' ? box.colX : box.colX - box.leafW}px`;
+      if (st._backCol.style.left !== backLeft) st._backCol.style.left = backLeft;
       st._backCol.scrollLeft = destScroll;
       const bf = side === 'right' ? ul : ur;
-      st._backFolio.className = 'leaf-folio ' + (side === 'right' ? 'left' : 'right');
-      st._backFolio.textContent = bf;
+      const padOut = `${st._backFolio._padOut ?? Math.round(box.padOut)}px`;
+      if (side === 'right') { st._backFolio.style.left = padOut; st._backFolio.style.right = 'auto'; }
+      else { st._backFolio.style.left = 'auto'; st._backFolio.style.right = padOut; }
+      if (st._backFolio.textContent !== bf) st._backFolio.textContent = bf;
       st._backFolio.hidden = !bf;
     } else {
       // Single page: faint mirrored print through the reverse of the turning paper.
-      st._backCol.classList.add('leaf-bleed-through');
-      Object.assign(st._backCol.style, { left: `${box.colX}px`, top: `${box.colY}px`, height: `${box.colH}px` });
+      if (!st._backCol.classList.contains('leaf-bleed-through')) st._backCol.classList.add('leaf-bleed-through');
+      const backLeft = `${box.colX}px`;
+      if (st._backCol.style.left !== backLeft) st._backCol.style.left = backLeft;
       st._backCol.scrollLeft = o.to(P, singleBack ? toSheet : fromSheet);
       st._backFolio.hidden = true;
     }
 
     st.classList.add('active');
     if (mode !== 'peek') {
-      document.body.classList.add('leaf-turning');
-      host().classList.add('leaf-turning');
+      elevateHost(true);
       o.onStart?.(P);
     }
 
@@ -488,15 +516,19 @@ export function makeLeaf(scroller, o) {
   }
 
   function teardownStage() {
-    document.body.classList.remove('leaf-turning');
-    host().classList.remove('leaf-turning');
+    elevateHost(false);
     if (stage) {
-      stage.classList.remove('active', 'single-back');
-      stage._frontCol?.remove();
+      stage.classList.remove('active');
+      stage._front.classList.remove('single-back');
+      if (stage._frontCol?.parentNode) stage._frontCol.remove();
       stage._under.style.clipPath = '';
       stage._front.style.clipPath = '';
       stage._back.style.clipPath = '';
       stage._backLeaf.style.transform = '';
+      for (const sh of [stage._underShade, stage._frontShade, stage._backShade]) {
+        sh.style.height = '0px';
+        sh.style.transform = '';
+      }
       stage._shadowPoly.setAttribute('points', '');
       stage._aaPoly.setAttribute('points', '');
       stage._edgePoly.setAttribute('points', '');
@@ -574,6 +606,7 @@ export function makeLeaf(scroller, o) {
     o.setSheet(toSheet);
     // Reduced motion or rapid burst (4+ consecutive presses within 420ms) switches immediately.
     if (o.calm() || rapidCount >= 3) {
+      o.onStart?.(P);
       P.col.scrollLeft = o.to(P, toSheet);
       o.onFinish?.(P);
       sync();

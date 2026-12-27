@@ -166,7 +166,7 @@ html[data-theme] .book:is(.turned, .leaf-turned).close .book-title ~ :is(.chap, 
 .book:is(.turned, .leaf-turned) .blank { break-before: column; height: 1px; }
 
 /* Open book: edge-to-edge full-window book (or centered on ultrawide > 2.2:1), overlaid bars, spine fold, stacks, and outer-foot folios. */
-.reading-host.turning { --leaf-paper: var(--leaf); }
+.reading-host.turning { --leaf-paper: var(--leaf); overflow: clip; }
 html[data-light=day] .reading-host.turning { --leaf-paper: color-mix(in srgb, var(--leaf) 76%, #fff); }
 html[data-theme].book-pages #main { top: 0; left: 0; right: 0; bottom: 0; }
 html.book-pages .pe-wheel-wrap { top: 0; }
@@ -226,15 +226,13 @@ html[data-light=night] .leaf-stack { background: repeating-linear-gradient(90deg
 @media (max-width: 440px) { .foot-pages { display: none; } }   /* Type has the same choice */
 
 /* Turning leaf stage: GPU-composited bend, reverse page, and soft feathered shadows (reader/leaf.js). */
-body.leaf-turning #main { z-index: 35; }
-.reading-host.turning.leaf-turning { overflow: visible; }
-.leaf-stage { position: absolute; z-index: 6; pointer-events: none; overflow: visible; visibility: hidden; height: auto; min-height: 0; padding: 0; --leaf-back: color-mix(in srgb, var(--leaf-paper) 95%, var(--ink)); }
+.leaf-stage { position: absolute; z-index: 6; pointer-events: none; overflow: visible; opacity: 0; contain: layout style; height: auto; min-height: 0; padding: 0; --leaf-back: color-mix(in srgb, var(--leaf-paper) 95%, var(--ink)); }
 html[data-light=night] .leaf-stage { --leaf-back: color-mix(in srgb, var(--leaf-paper) 94%, #fff); }
-.leaf-stage.active { visibility: visible; }
+.leaf-stage.active { opacity: 1; }
 .leaf-layer { position: absolute; inset: 0; pointer-events: none; }
 .leaf-under { z-index: 1; background: var(--leaf-paper); overflow: hidden; will-change: clip-path; }
 .leaf-front { z-index: 2; background: transparent; overflow: hidden; will-change: clip-path; }
-.leaf-stage.single-back .leaf-front { background: var(--leaf-paper); }
+.leaf-front.single-back { background: var(--leaf-paper); }
 .leaf-cast { z-index: 3; overflow: hidden; }
 .leaf-shadow-svg { position: absolute; z-index: 3; overflow: visible; pointer-events: none; filter: blur(3.5px); will-change: opacity; }
 .leaf-shadow-poly { fill: #000; }

@@ -120,13 +120,18 @@ await check('outer-margin drag turns over past middle, falls back before middle,
 
   const geom = await p.evaluate(() => {
     const col = AX.state.page.col.getBoundingClientRect();
-    const blk = [...AX.state.page.col.querySelectorAll('p.blk')].find((el) => {
-      const r = el.getBoundingClientRect();
-      return r.left > innerWidth / 2 && r.top > 180 && r.bottom < innerHeight - 180 && r.width > 200 && el.textContent.trim().length > 80;
-    });
-    const range = document.createRange();
-    range.selectNodeContents(blk);
-    const br = [...range.getClientRects()].find((r) => r.width > 180 && r.left > innerWidth / 2) || blk.getBoundingClientRect();
+    let br = null;
+    for (const el of AX.state.page.col.querySelectorAll('p.blk')) {
+      const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let tn; (tn = w.nextNode());) {
+        if (tn.data.trim().length < 30) continue;
+        const range = document.createRange();
+        range.selectNodeContents(tn);
+        const line = [...range.getClientRects()].find((r) => r.left > innerWidth / 2 && r.right <= col.right + 2 && r.top > 180 && r.bottom < innerHeight - 180 && r.width > 180);
+        if (line) { br = line; break; }
+      }
+      if (br) break;
+    }
     return {
       colRight: Math.round(col.right),
       colLeft: Math.round(col.left),
