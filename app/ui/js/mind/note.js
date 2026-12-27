@@ -561,7 +561,7 @@ export async function note(P, at) {
   /** The name it has; nothing while that is only what the file had to be called. */
   const called = () => (P.path && !untitled ? stem(P.path) : '');
   /** Gives the file its new name while you go on writing: the page is not drawn again. */
-  async function rename(writing) {
+  async function rename(writing, { keepOnFail = false } = {}) {
     const before = P.path;
     await write();
     if (writing && !before && untitled) return fit(); // the name was taken, or not given: the words you are at are not one yet
@@ -596,7 +596,7 @@ export async function note(P, at) {
       await rule?.refresh();
       aside.say(now);
     } catch (e) {
-      if (title.value === asked) {
+      if (!keepOnFail && title.value === asked) {
         title.value = called();
         nameIn();
         await write();
@@ -789,12 +789,13 @@ export async function note(P, at) {
   const done = keeps(() =>
     inTurn(async () => {
       clearTimeout(timer);
-      const named = await rename();
+      const named = await rename(false, { keepOnFail: true });
+      if (named === false) return false;
       if (isEmptyDraft()) {
         await discardEmpty();
         return safe();
       }
-      return named !== false && safe();
+      return safe();
     }),
   );
   /* The window closes: the last words go with it, or it waits for them. */
