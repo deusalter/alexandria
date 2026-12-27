@@ -97,7 +97,7 @@ function mutationScopeForPath(pathname) {
   if (pathname.startsWith('/api/reading/sessions/')) return [];
   if (pathname === '/api/reading/keep') return ['state.json'];
   if (pathname === '/api/arrange' || pathname.startsWith('/api/arrange/')) return [];
-  if (pathname === '/api/connections/while-writing') return [];
+  if (pathname === '/api/connections/nearby-note' || pathname === '/api/connections/while-writing') return [];
   if (pathname === '/api/dictionary/folder') return [];
   if (pathname === '/api/words' || pathname.startsWith('/api/words/')) return []; // the index does not have them
   if (pathname === '/api/history' || pathname.startsWith('/api/history/')) return [];
@@ -239,6 +239,7 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
             (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE') &&
             parsedUrl.pathname !== '/api/discoveries/activity' &&
             parsedUrl.pathname !== '/api/reading/clock' &&
+            parsedUrl.pathname !== '/api/connections/nearby-note' &&
             parsedUrl.pathname !== '/api/connections/while-writing' &&
             parsedUrl.pathname !== FETCH_FOR_APP;
           const rawClientId = req.headers['x-alexandria-client'];
