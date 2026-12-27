@@ -184,6 +184,7 @@ export function graphCard(stage, tell, opts = {}) {
             'aria-label': `${w}: ${toShort}`,
             'aria-description': i === ties.length - 1 ? more : null, // the line below it cannot take the focus
             'data-tie-id': t.id,
+            'data-discovery': t.discovery || null,
             'data-to-id': t.to.id,
             'data-inside': inside(t) ? '1' : '',
             onclick: () => (inside(t) || t.marked ? visitNode(t.to.id, { key: true }) : visitLink(t.id, { key: true })),
