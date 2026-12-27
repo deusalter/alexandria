@@ -239,12 +239,6 @@ html[data-theme=lucubration][data-light=day] .luc-tonight canvas { box-shadow: n
 html[data-theme=lucubration] .fe.luc-water i { background: none; opacity: 1; color: #E9DCBF; } html[data-theme=lucubration] .fe.luc-water i.on { color: var(--accent); z-index: 1; } html[data-theme=lucubration] .luc-gleam .under { display: none; }
 html[data-theme=lucubration][data-light=day] .fe.luc-water i:not(.on) { color: #FFFDF6; } html[data-theme=lucubration][data-light=day] .luc-gleam .under { display: block; fill: #857B67; transform: translateY(1.1px); } html[data-theme=lucubration][data-light=day] .fe i.on .under { fill: none; }
 @media (forced-colors: active) { html[data-theme=lucubration] .fe.luc-water i:not(.on) { color: CanvasText !important; } }
-html[data-theme=lucubration] .luc-plate[data-surface=discovery] {
-  background-image:
-    radial-gradient(ellipse 40% 52% at 50% 40%, rgba(236, 174, 96, .38) 0%, rgba(178, 114, 56, .16) 40%, transparent 74%),
-    radial-gradient(ellipse 36% 42% at 24% 80%, rgba(164, 104, 54, .14) 0%, transparent 72%),
-    linear-gradient(180deg, var(--ground) 0%, #0E1128 55%, #0B0D1D 100%);
-}
 
 /* Fine tiled rocked-mezzotint burr grain (only on ground, never behind .column) */
 html[data-theme=lucubration] .luc-burr {
@@ -931,63 +925,6 @@ html[data-theme=lucubration] .go {
 }
 
 
-/* ---------- Discoveries (Rays / Burning Points) ---------- */
-html[data-theme=lucubration] .disc {
-  margin: 0 auto;
-  background: var(--leaf);
-  padding: 36px 44px 44px;
-  border-top: 2px solid var(--accent);
-  box-shadow:
-    0 0 28px 10px var(--leaf),
-    -18px 18px 54px rgba(7, 8, 16, .82);
-}
-html[data-theme=lucubration][data-light=day] .disc {
-  box-shadow: 0 8px 32px rgba(31, 29, 26, .08);
-}
-html[data-theme=lucubration] .disc.st-contested { border-top-color: var(--luc-occult); }
-html[data-theme=lucubration] .disc.st-dismissed { border-top-color: var(--rule); }
-html[data-theme=lucubration] .disc-title {
-  font-family: var(--f-display);
-  font-weight: 500;
-  font-size: 46px;
-  color: var(--ink);
-}
-html[data-theme=lucubration] .node {
-  padding: 14px 16px;
-  background: color-mix(in srgb, var(--ground-2) 56%, var(--leaf));
-  border-left: 2px solid var(--rule);
-}
-html[data-theme=lucubration] .node.prov-human { border-left-color: var(--accent); }
-html[data-theme=lucubration] .node.prov-human > .label:first-child::before {
-  content: "";
-  display: inline-block;
-  width: 10px;
-  height: 10px;
-  margin-right: 6px;
-  vertical-align: -1px;
-  background: var(--luc-seal-flame) center / contain no-repeat;
-}
-html[data-theme=lucubration] .node.prov-claude { border-left-color: var(--p-claude); }
-html[data-theme=lucubration] .node.prov-codex { border-left-color: var(--p-codex); }
-html[data-theme=lucubration] .node.prov-antigravity { border-left-color: var(--p-antigravity); }
-html[data-theme=lucubration] .your-verdict {
-  border-top-color: var(--accent);
-  padding-top: 14px;
-}
-html[data-theme=lucubration] .your-verdict .label::before {
-  content: "";
-  display: inline-block;
-  width: 11px;
-  height: 11px;
-  margin-right: 6px;
-  vertical-align: -1px;
-  background: var(--luc-seal-flame) center / contain no-repeat;
-}
-html[data-theme=lucubration] .verdicts .vb {
-  color: var(--ink);
-  border-color: var(--rule);
-}
-
 /* ---------- Menus, Help, Hand, Stamp, Toast ---------- */
 html[data-theme=lucubration] .menu-word .menu-list { background: var(--leaf); color: var(--ink); } /* on the same paper as every other list */
 html[data-theme=lucubration] .menu,
@@ -1078,15 +1015,13 @@ html[data-theme=lucubration] #toast {
 @media (min-width: 100.0625em) {
   html[data-theme=lucubration] .page.library { --title-size: calc(56px * var(--ax-scale, 1)); --label-size: calc(13px * var(--ax-scale, 1)); }
 
-  /* Your memory & Discoveries scale cleanly instead of sitting as small islands */
-  html[data-theme=lucubration] .page.memory,
-  html[data-theme=lucubration] .page.discovery {
+  /* Your memory scale cleanly instead of sitting as small islands */
+  html[data-theme=lucubration] .page.memory {
     --title-size: calc(54px * var(--ax-scale, 1));
     --label-size: calc(13px * var(--ax-scale, 1));
     --text-size: calc(20px * var(--ax-scale, 1));
   }
-  html[data-theme=lucubration] .page.memory .where,
-  html[data-theme=lucubration] .page.discovery .where {
+  html[data-theme=lucubration] .page.memory .where {
     padding: calc(26px * var(--ax-scale, 1)) calc(56px * var(--ax-scale, 1)) 0;
     gap: calc(28px * var(--ax-scale, 1));
   }
@@ -1126,9 +1061,7 @@ html[data-theme=lucubration] #toast {
   html[data-theme=lucubration] .node blockquote { font-size: calc(16px * var(--ax-scale, 1)); }
   html[data-theme=lucubration] .disc .explain.mk-agent[data-agent] { font-size: calc(15.5px * var(--ax-scale, 1)); padding: calc(16px * var(--ax-scale, 1)) calc(20px * var(--ax-scale, 1)); }
   html[data-theme=lucubration] .disc .explain.mk-agent[data-agent=codex] { font-size: calc(13.8px * var(--ax-scale, 1)); }
-  html[data-theme=lucubration] .page.discovery .conf .bar,
   html[data-theme=lucubration] .page.memory .conf .bar { width: calc(108px * var(--ax-scale, 1)); height: calc(5px * var(--ax-scale, 1)); }
-  html[data-theme=lucubration] .page.discovery .conf .cn,
   html[data-theme=lucubration] .page.memory .conf .cn { font-size: calc(11.5px * var(--ax-scale, 1)); }
   html[data-theme=lucubration] .your-verdict p { font-size: calc(17px * var(--ax-scale, 1)); }
   html[data-theme=lucubration] .verdicts .vb { font-size: calc(14px * var(--ax-scale, 1)); padding: calc(8px * var(--ax-scale, 1)) calc(14px * var(--ax-scale, 1)); }

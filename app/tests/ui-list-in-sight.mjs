@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Something comes into a list while you read further down in it. The row you look at stays where it is on the screen: in Sources,
-// Questions, Discoveries, Errands, Search, the column of your notes, a folder, a long note, and the contents of a manuscript.
+// Questions, Errands, Search, the column of your notes, a folder, a long note, and the contents of a manuscript.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -42,12 +42,6 @@ try {
       const page = await open('#questions', '.ask-c'); await page.click('.ask-side .ask-c'); await page.waitForSelector('.ask-supports li');
       await stays(page, '.ask-scroll', '.ask-q', async () => { for (const x of 'abcd') await add('claim', 'Another claim ' + x, first); }, says('.ask-scroll', 'Another claim d'));
     }],
-    ['Discoveries: many that stand before those you read', async (open) => {
-      const page = await open('#library', '.page.library'); let items = Array.from({ length: 60 }, (_, n) => ({ id: 'd-' + n, date: '2026-11-02', agent: 'claude', title: 'Thought ' + nn(n), kind: 'resonance', thesis: 'x', explanation: 'x', strength: .5, status: 'kept', wrongIf: 'x', nodes: ['A', 'B'].map((x) => ({ ref: 'note:Harbour/Mole 100.md', start: 0, end: 8, quote: 'The lamp' })), motifs: [] }));
-      await page.route(/\/api\/discoveries/, (r) => r.fulfill({ json: /settings/.test(r.request().url()) ? { mode: 'ask', perDay: 3, agent: 'claude' } : { items, nextCursor: null, total: items.length } }));
-      await page.evaluate(() => { location.hash = '#discovery/kept'; }); await page.waitForSelector('.ix-row');
-      await stays(page, '.ix-view', '.ix-title', async () => { items = [...Array.from({ length: 30 }, (_, n) => ({ ...items[0], id: 'n-' + n, title: 'New ' + n })), ...items]; await page.evaluate(async () => (await import('/ui/js/bus.js')).emit('archive:changed', { changes: [{ kind: 'discovery', id: 'n-1' }] })); }, [() => parseFloat(document.querySelector('.ix-body').style.height) / document.querySelector('.ix-row').offsetHeight > 88]);
-    }],
     ['Errands: one that came back', async (open) => {
       const page = await open('#library', '.page.library'), one = (n, state) => ({ id: 'e-' + n, question: 'Who put out lamp ' + nn(n) + '?', agent: 'claude', state, books: [], asked: '2026-12-01T10:00:00Z', endedAt: '2026-12-01T11:00:00Z', calls: { made: 1, ceiling: 9 }, findings: [], unread: [] }); let list = Array.from({ length: 40 }, (_, n) => one(n, 'done'));
       await page.route('**/api/errands', (r) => r.fulfill({ json: { errands: list } })); await page.evaluate(() => { location.hash = '#errands'; }); await page.waitForSelector('.ea-row');
@@ -61,21 +55,22 @@ try {
       const page = await open('#human-memory/n/Harbour/Mole%20150.md', '.nc-note.on'); await waitInPage(page, () => document.querySelectorAll('.nc-note').length > 55);
       await stays(page, '.nc-list', '.nc-note', () => put('memory/notes/Harbour/Beacon.md', 'Lit.\n'), says('.nc-list', 'Beacon'));
     }],
+    ['the contents of a manuscript: one is longer now', async (open) => {
+      const page = await open(`#studio/${MS}/001`, '.cm-content'); await page.keyboard.press('Alt+c'); const list = '.desk-panel:not([hidden]) .pp-list'; await waitInPage(page, (l) => document.querySelectorAll(l + ' .pp-row').length >= 50, list);
+      await stays(page, list, '.pp-t', () => page.evaluate(() => { const { view } = AX.state.page; view.dispatch({ changes: { from: view.state.selection.main.head, insert: 'It rained on the road. ' } }); }), [(l) => /, 2\d* words|, [5-9] words/.test(document.querySelector(l + ' .pp-row').ariaLabel || document.querySelector(l + ' .pp-row').getAttribute('aria-label')), list]);
+    }],
+    // Run this after the other window has finished adding Beacon in the same folder.
     ['the column of your notes: drawn again three times', async (open) => {
       const page = await open('#human-memory/n/Harbour/Mole%20150.md', '.nc-note.on'); await waitInPage(page, () => document.querySelectorAll('.nc-note').length > 55);
       await stays(page, '.nc-list', '.nc-note', () => page.evaluate(async () => { const { redraw } = await import('/ui/js/router.js'); for (let i = 0; i < 3; i++) { document.querySelector('.nc-list')._old = true; redraw(); for (let n = 0; n < 200 && !document.querySelector('.nc-list .nc-note'); n++) await new Promise((r) => setTimeout(r, 20)); await new Promise((r) => setTimeout(r, 150)); } }), [() => { const l = document.querySelector('.nc-list'); return !l._old && l.querySelector('.nc-note'); }]);
-    }],
-    ['a folder: drawn again for another light', async (open) => {
-      const page = await open('#human-memory/f/Harbour', '.fp-row'); await stays(page, '.fp', '.fp-row b', () => page.evaluate(async () => { document.querySelector('.fp')._old = true; (await import('/ui/js/router.js')).redraw(); }), [() => { const f = document.querySelector('.fp'); return f && !f._old && f.querySelector('.fp-row'); }]);
     }],
     ['a note: drawn again twice in one moment', async (open) => {
       put('memory/notes/Tides.md', Array.from({ length: 200 }, (_, n) => `Tide ${nn(n)}. ` + 'It went out. '.repeat(3 + n * 7 % 40)).join('\n\n'));
       const page = await open('#human-memory/n/Tides.md', '.ns .sheet > .md-block'); await page.evaluate(() => document.querySelectorAll('.ns .sheet > .md-block')[120].scrollIntoView());
       await stays(page, '.ns', '.sheet > .md-block', () => page.evaluate(async () => { document.querySelector('.ns')._old = true; const { redraw } = await import('/ui/js/router.js'); redraw(); redraw(); }), [() => { const f = document.querySelector('.ns'); return f && !f._old && f.querySelector('.sheet > .md-block'); }], 3, null);
     }],
-    ['the contents of a manuscript: one is longer now', async (open) => {
-      const page = await open(`#studio/${MS}/001`, '.cm-content'); await page.keyboard.press('Alt+c'); const list = '.desk-panel:not([hidden]) .pp-list'; await waitInPage(page, (l) => document.querySelectorAll(l + ' .pp-row').length >= 50, list);
-      await stays(page, list, '.pp-t', () => page.evaluate(() => { const { view } = AX.state.page; view.dispatch({ changes: { from: view.state.selection.main.head, insert: 'It rained on the road. ' } }); }), [(l) => /, 2\d* words|, [5-9] words/.test(document.querySelector(l + ' .pp-row').ariaLabel || document.querySelector(l + ' .pp-row').getAttribute('aria-label')), list]);
+    ['a folder: drawn again for another light', async (open) => {
+      const page = await open('#human-memory/f/Harbour', '.fp-row'); await stays(page, '.fp', '.fp-row b', () => page.evaluate(async () => { document.querySelector('.fp')._old = true; (await import('/ui/js/router.js')).redraw(); }), [() => { const f = document.querySelector('.fp'); return f && !f._old && f.querySelector('.fp-row'); }]);
     }],
   ];
   const only = process.argv[2]; for (let i = 0; i < checks.length; i += 3) await Promise.all(checks.slice(i, i + 3).filter(([name]) => !only || name.startsWith(only)).map(([name, run]) => runner.check(name, () => opened(run))));

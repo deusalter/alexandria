@@ -134,7 +134,7 @@ try {
       await until(() => call('GET', `/api/manuscripts/${MS}/asked/${after}`), (x) => x.asked.state !== 'running');
     }
   }, 4);
-  await asks('the morning page', ['Mara kept her savings', 'owning the tools', 'Owning the rope', 'owning the rope is worth more'], () => composeMorning(dir, { day: '2026-12-24' }));
+  await asks('the morning page', ['Mara kept her savings', 'owning the tools', 'Owning the rope'], () => composeMorning(dir, { day: '2026-12-24' }));
   await asks('a cell of a reading table', ['Who keeps rope?', 'It is the ferryman.', 'keeps his savings'], async () => {
     const project = await createProject(dir, { title: `Ropes ${both('project')}` }), q = await createResearchNote(dir, project.id, { kind: 'question', title: `Who keeps rope? ${both('question')}` });
     await createResearchNote(dir, project.id, { kind: 'claim', title: `It is the ferryman. ${both('claim')}`, parentId: q.id });
@@ -161,7 +161,7 @@ try {
   };
   await check('a quotation that was kept goes out while it stands open, and no more once it is in a comment', async () => {
     await lay((s) => s); await updateDiscoverySettings(dir, { ceiling: 100 });
-    const quiet = []; for (const what of Object.keys(AT)) if (!(await again(what)).morning.includes(`zqqzlater${what}`)) quiet.push(what); assert.deepEqual(quiet, [], 'open, and not told');
+    const quiet = []; for (const what of Object.keys(AT)) if (!(await again(what)).all.includes(`zqqzlater${what}`)) quiet.push(what); assert.deepEqual(quiet, [], 'open, and missing from all the prompts');
     assert.deepEqual((await stillQuoted(dir, kept))[0].evidence.map((e) => e.quote), Object.values(LATER));
     for (const [name, as] of [['%%', (s) => `%%${s}%%`], ['a part of it', (s) => s.replace(/zqqz\w+/, (w) => `<!-- ${w} -->`)]]) {
       await lay(as); for (const what of Object.keys(AT)) assert.deepEqual((await again(what)).all, [], `${what}, ${name}`);
