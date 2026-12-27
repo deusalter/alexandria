@@ -3,7 +3,7 @@
    and press an agent's name. While it works its colours come into the drawing, and the picture comes out of the blur.
    To have one changed, the same sheet is laid over it like tracing paper: write what should be different.
    A painting you stop at is drawn again as your graph is today. After the paintings come the five drawings as they are. */
-import { agentName } from '../archive.js';
+import { A, agentName } from '../archive.js';
 import { agentsHere, NO_AGENT } from '../ask.js';
 import { getOne } from '../no-agent.js';
 import { h, picture } from '../dom.js';
@@ -15,6 +15,7 @@ import { state } from '../state.js';
 import { store } from '../store.js';
 import { PAINTED, all, forgive, make, making, onChange, pictureOf, takeIn, throwAway, toHandOn } from './compositions.js';
 import { pictures } from './easel.js';
+import { booksOf, sketch } from './graph-sketch.js';
 
 const BLANK = 'blank';
 const LIVE_RADIUS = 2; // sheets within this many steps of the middle stay painted and animated; farther ones are culled
@@ -51,6 +52,7 @@ const DRAWN = Object.entries(PAINTED).map(([graph, title]) => ({ id: `plain-${gr
 let today = new Map(); // id of a painting → the address of it on your graph as it is now
 let drawn = new Map(); // `graph light` → { src?, pencil?, dark?, srcP?, pencilP? }
 let sights = new Map(); // `graph light` → Promise<string | null> (cached still JPEG on server, if any)
+let sketches = new Map(); // graph → data URL of light pencil sketch (zero WebGL, used while the blank sheet peeks)
 let made = [], // the addresses of all that was drawn here of your things as they are now
   old = []; // and as they were, which an open page may still show
 const addressOf = blob => (made.push(URL.createObjectURL(blob)), made.at(-1));
@@ -62,10 +64,23 @@ function letGo() {
   setTimeout(() => all.forEach(x => URL.revokeObjectURL(x)), 10_000);
 }
 on('archive:changed', () => {
-  [drawn, sights, today, old, made] = [new Map(), new Map(), new Map(), [...old, ...made], []];
+  [drawn, sights, sketches, today, old, made] = [new Map(), new Map(), new Map(), new Map(), [...old, ...made], []];
   letGo();
 });
 const sightLight = () => (document.documentElement.dataset.light === 'night' ? 'night' : 'day');
+function sketchUrl(graph) {
+  if (sketches.has(graph)) return sketches.get(graph);
+  const books = booksOf(A);
+  if (!books.length) return null;
+  const svg = sketch(graph, books, 1280, 800);
+  svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+  svg.setAttribute('width', '1280');
+  svg.setAttribute('height', '800');
+  svg.setAttribute('style', 'background:#fff;color:#222');
+  const url = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg.outerHTML);
+  sketches.set(graph, url);
+  return url;
+}
 const keyOf = graph => `${graph} ${graph === 'pixelfield' && document.documentElement.dataset.light}`;
 async function isDark(blob) {
   const img = await createImageBitmap(blob, { resizeWidth: 8, resizeHeight: 5 }),
@@ -358,13 +373,12 @@ export function picturesPlace(main, graph) {
         want(id, () => again(s, ensureHangSignal()));
       }, dwellAgain());
     }
-    // Every sheet visible in the viewport, even by a strip (dist === 1), carries its picture once settled: right first, then left.
+    // Every plain sheet visible in the viewport, even by a strip (dist === 1), carries its picture once settled: right first, then left.
+    // The blank sheet already carries its instant pencil sketch when peeking, so it never spins up WebGL until centered.
     const peeks = [ids[idx + 1], ids[idx - 1]].filter(nid => {
-      if (!nid) return false;
+      if (!nid || nid === BLANK) return false;
       const ns = sheets.get(nid);
-      if (!ns) return false;
-      if (nid === BLANK) return !blank.hasPencil();
-      return !!(ns.c?.plain && !ns.developed && !ns.img.src);
+      return !!(ns?.c?.plain && !ns.developed && !ns.img.src);
     });
     if (peeks.length) {
       peekT = setTimeout(() => {
@@ -372,12 +386,7 @@ export function picturesPlace(main, graph) {
         const signal = ensureHangSignal();
         for (const nid of peeks) {
           const ns = sheets.get(nid);
-          if (!ns) continue;
-          if (nid === BLANK) {
-            if (!blank.hasPencil()) want(BLANK, () => blank.drawPencil(signal));
-          } else if (ns.c?.plain && !ns.developed && !ns.img.src) {
-            want(nid, () => develop(ns, signal));
-          }
+          if (ns?.c?.plain && !ns.developed && !ns.img.src) want(nid, () => develop(ns, signal));
         }
       }, dwellPeek());
     }
@@ -696,36 +705,48 @@ export function picturesPlace(main, graph) {
       if (over) return false;
       const key = keyOf(g),
         cached = drawn.get(key);
-      if (!cached?.pencil) return false;
-      pencilled.dataset.of = key;
-      pencilled.src = cached.pencil;
-      pencilled.toggleAttribute('data-dark', cached.dark);
-      return true;
+      if (cached?.pencil) {
+        delete pencilled.dataset.sketch;
+        pencilled.dataset.of = key;
+        pencilled.src = cached.pencil;
+        pencilled.toggleAttribute('data-dark', cached.dark);
+        return true;
+      }
+      if (pencilled.dataset.of !== key || !pencilled.src) {
+        const sk = sketchUrl(g);
+        if (sk) {
+          pencilled.dataset.of = key;
+          pencilled.dataset.sketch = '1';
+          pencilled.removeAttribute('data-dark');
+          pencilled.decoding = 'async';
+          pencilled.src = sk;
+        }
+      }
+      return false;
     };
-    const hasPencil = () => !!over || (pencilled.dataset.of === keyOf(activeGraph()) && !!pencilled.src);
+    const hasPencil = () => !!over || (pencilled.dataset.of === keyOf(activeGraph()) && !!pencilled.src && !pencilled.dataset.sketch);
     async function drawPencil(signal = null) {
       if (over) return;
       const g = activeGraph(),
         key = keyOf(g);
-      if (pencilled.dataset.of !== key) {
-        pencilled.dataset.of = key;
-        pencilled.removeAttribute('src');
-      }
       if (applyCached(g)) return;
+      pencilled.dataset.of = key;
       const p = await draws(g, { pencil: true, signal });
       if (gone || signal?.aborted || over || pencilled.dataset.of !== key) return;
       const pre = Object.assign(new Image(), { decoding: 'async', src: p.pencil });
       await pre.decode().catch(() => {});
       if (gone || signal?.aborted || over || pencilled.dataset.of !== key) return;
+      delete pencilled.dataset.sketch;
       pencilled.decoding = at === BLANK ? 'sync' : 'async';
       pencilled.src = p.pencil;
       pencilled.toggleAttribute('data-dark', p.dark);
     }
     const lay = g => {
       const key = keyOf(g);
-      if (pencilled.dataset.of === key && pencilled.src) return;
+      if (pencilled.dataset.of === key && pencilled.src && !pencilled.dataset.sketch) return;
       if (pencilled.dataset.of !== key) {
         pencilled.dataset.of = key;
+        delete pencilled.dataset.sketch;
         pencilled.removeAttribute('src');
       }
       if (applyCached(g)) return;

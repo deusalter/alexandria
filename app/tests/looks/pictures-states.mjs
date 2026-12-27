@@ -38,7 +38,14 @@ export default async ({ page, shot }) => {
   await shot('painting');
   await page.keyboard.press('Home');
   await page.waitForSelector('.sh-blank[data-here]');
-  await page.waitForFunction(() => document.querySelector('.sh-under')?.naturalWidth > 0);
+  await page.waitForFunction(
+    () => {
+      const u = document.querySelector('.sh-under');
+      return !!u && !u.dataset.sketch && u.naturalWidth > 0;
+    },
+    null,
+    { timeout: 60000 },
+  );
   await shot('blank-pencil');
   // Trigger the real painting washes path (stubbed SSE) so the shot captures the real baked watercolor blots.
   await page.evaluate(() => {
