@@ -1387,7 +1387,7 @@ export function buildRealGraph(corpusData, opts = {}) {
   const userTiedTextIds = new Set();
   const annCountByText = new Map();
   for (const a of keptAnnotations) {
-    const tid = a.textId || (a.target && a.target.includes(':') ? a.target.split(':')[0] : null);
+    const tid = a.textId || (a.target ? (a.target.includes(':') ? a.target.split(':')[0] : (textById.has(a.target) ? a.target : null)) : null);
     if (tid) {
       userTiedTextIds.add(tid);
       annCountByText.set(tid, (annCountByText.get(tid) || 0) + 1);

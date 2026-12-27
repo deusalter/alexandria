@@ -20,8 +20,8 @@ export const lanterns = ({ sky, home, there = home, reduced, corner = [0, 0], ni
   function lay(font) {
     const h = home(), top = h.horizon + Math.min(Math.max(44, H * 0.062), Math.max(12, (H - h.horizon) * 0.34)), deep = Math.max(24, H - 12 - top), letters = Math.round(Math.max(20, Math.min(30, H * 0.029)));
     names = []; let from = 18;
-    const rows = folders.length > 8 ? [0.30, 0.54, 0.76] : count <= 16 ? [0.22, 0.54, 0.78] : [0.40, 0.62];
-    const smallDepths = [0.42, 0.72, 0.88, 0.24];
+    const rows = folders.length > 8 ? [0.30, 0.54, 0.76] : count <= 16 ? [0.16, 0.46, 0.76] : [0.40, 0.62];
+    const smallDepths = [0.46, 0.74, 0.88, 0.26];
     folders.forEach((f, k) => {
       const wide = (W - 36) * share[k] / all, mid = from + wide / 2, text = f.name, atSep = text.indexOf(' · ');
       const pre = atSep > 0 ? text.slice(0, atSep).trim() : '', main = atSep > 0 ? text.slice(atSep + 3).trim() : text;
@@ -57,7 +57,9 @@ export const lanterns = ({ sky, home, there = home, reduced, corner = [0, 0], ni
           const sx = left + held * (0.12 + 0.76 * frac);
           const depthFrac = smallDepths[(idx + k * 2) % smallDepths.length];
           let sy = top + deep * depthFrac;
-          if (sx < corner[0] + 76 && sy > H - corner[1] - 42) sy = top + deep * (0.14 + 0.20 * (idx % 2));
+          if (sx < corner[0] + 76 && sy > H - corner[1] - 42) sy = top + deep * (0.42 + 0.14 * (idx % 2));
+          if (Math.abs(sy - at) < 28) sy = at + (at > top + deep * 0.5 ? -36 : 36);
+          sy = Math.max(top + 6, Math.min(H - 12, sy));
           const [a, d] = onWater(sx, sy, h); px[i] = a; pd[i] = d;
         });
       } else while (n < f.notes.length) {

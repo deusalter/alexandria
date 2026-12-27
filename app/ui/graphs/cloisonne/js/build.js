@@ -170,8 +170,8 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
         const mul = N <= 8 ? 1.9 : N <= 20 ? 1.45 : 1.15;
         floor = Math.min(asum * 0.55, Math.max(clRaw[c] * mul, medBloom * 1.25));
       } else if (!isFolder && !own && !smallArchive && members[c].length === 1) {
-        // A single-node collapsed borrowed book beside large note regions keeps enough enamel area for a readable nameplate.
-        floor = Math.min(asum * 0.075, clRaw[c] * 3.0);
+        // A single-node collapsed borrowed book beside large note regions keeps natural book-bloom area for a readable nameplate.
+        floor = Math.min(asum * 0.055, clRaw[c] * 1.8);
       }
       if (floor > 0 && clRaw[c] < floor) {
         const k = floor / clRaw[c];

@@ -649,7 +649,7 @@ await check('small archives collapse unmarked borrowed chapters into one work no
     ],
     texts: [...mobyTexts, ...waldenTexts],
     annotations: [
-      { id: 'a-ponds', workId: 'w-walden', target: 'walden-ch-9', quote: 'A lake is the landscape’s most beautiful and expressive feature.', note: 'Clear water', created: '2026-12-20', links: [] },
+      { id: 'a-ponds', workId: 'w-walden', textId: 'walden-ch-9', target: 'walden-ch-9:1', quote: 'A lake is the landscape’s most beautiful and expressive feature.', note: 'Clear water', created: '2026-12-20', links: [] },
     ],
     linkedNotes: [
       { id: 'note:Fieldnotes/Salt on the Jetty.md', title: 'Salt on the Jetty', folder: 'Fieldnotes', updated: '2026-12-25', words: 120 },
