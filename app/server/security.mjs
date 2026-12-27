@@ -120,9 +120,14 @@ export const BOOT_LOADER_SCRIPT = `(function () {
   var FRAG_PREFIX = '#alexandria-token=';
 
   function showLocked() {
-    var msg = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Alexandria</title>'
-      + '<style>body{font-family:system-ui,sans-serif;max-width:34rem;margin:14vh auto;padding:0 1.5rem;line-height:1.5;color:#222;background:#f7f5f0}</style>'
-      + '</head><body><h1>Alexandria</h1><p>Open this archive using the link printed when the server started, or through the desktop app.</p></body></html>';
+    // In the look that was worn here last (ui/js/themes.js): what it is comes from the archive, which is closed.
+    var look = null;
+    try { look = /^([a-z]+) (day|night)$/.exec(window.localStorage.getItem('alexandria.look') || ''); } catch (_e) {}
+    var theme = look ? look[1] : 'mordant', light = look ? look[2] : 'day';
+    var msg = '<!DOCTYPE html><html lang="en" data-theme="' + theme + '" data-light="' + light + '"><head><meta charset="utf-8"><title>Alexandria</title>'
+      + '<meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="/ui/icon.png">'
+      + ['fonts/fonts', 'css/shell', 'css/scale', 'css/pieces', 'themes/' + theme + '/theme'].map(function (s) { return '<link rel="stylesheet" href="/ui/' + s + '.css">'; }).join('')
+      + '</head><body><main id="main"><div class="nothing"><div class="no-words"><h1>Alexandria</h1><p class="no-said">Open this archive using the link printed when the server started, or through the desktop app.</p></div></div></main></body></html>';
     document.open();
     document.write(msg);
     document.close();

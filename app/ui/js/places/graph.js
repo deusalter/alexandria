@@ -9,6 +9,7 @@ import { askOpen, backOutOfAsk, openAsk } from '../ask.js';
 import { A, agentName, api } from '../archive.js';
 import { emit, on as heed } from '../bus.js';
 import { h, picture } from '../dom.js';
+import { watchNames } from '../names.js';
 import { searchFor, searching } from '../search.js';
 import { hand } from '../hand.js';
 import { commandFor, keyName, optionWrites, run } from '../commands.js';
@@ -102,7 +103,7 @@ function load(gid) {
   if (!rec) {
     const kept = Object.keys(G.frames).sort((a, b) => G.frames[a].at - G.frames[b].at);
     while (kept.length >= KEEP) { const id = kept.shift(); G.frames[id].frame.remove(); delete G.frames[id]; hand.graphLeft(id); }
-    const f = h('iframe', { class: 'graph-frame', title: g.name, tabindex: '-1', 'aria-hidden': 'true' });
+    const f = h('iframe', { class: 'graph-frame', 'aria-label': g.name, tabindex: '-1', 'aria-hidden': 'true' });
     rec = G.frames[gid] = { frame: f, url: g.url(), ready: false, at: Date.now(), index: [] };
     host.append(f);
     f.addEventListener('load', () => wire(f));
@@ -119,6 +120,7 @@ function load(gid) {
 }
 function wire(f) {
   forwardKeys(f.contentWindow);
+  watchNames(f.contentDocument, f);
   for (const what of ['pointermove', 'pointerdown', 'keydown', 'wheel']) f.contentWindow.addEventListener(what, e => emit('here', e), { capture: true, passive: true }); // that you are here is not seen from outside the frame
   // It says when it is ready. If it cannot draw on this computer it says that on its own page, which is then shown.
   const cannot = () => [...f.contentDocument.querySelectorAll('#fail, #nogl')].some(e => e.getClientRects().length);
@@ -169,7 +171,7 @@ const speaks = () => (G.ready ? G.api() : null);
 const room = gid => {
   const stage = document.querySelector('.graph-stage')?.getBoundingClientRect(),
     foot = document.querySelector('.gfoot')?.getBoundingClientRect();
-  G.post({ type: 'graph.control', op: 'room', right: card ? card.room() : 0, bottom: foot?.height ? Math.ceil(stage.bottom - foot.top) + 4 : 64, night: isNight() }, gid);
+  G.post({ type: 'graph.control', op: 'room', right: card ? card.room() : 0, bottom: foot?.height ? Math.ceil(stage.bottom - foot.top) + 4 : 64, line: foot?.height ? Math.ceil(foot.right - stage.left) + 4 : 0, night: isNight() }, gid);
 };
 window.addEventListener('message', ev => {
   const m = ev.data || {};
@@ -187,6 +189,7 @@ window.addEventListener('message', ev => {
     return;
   }
   if (ev.source !== G.win()) return;
+  if (m.type === 'graph.whole') return void (old && changed());
   if (m.type === 'graph.legend') {
     hear(m.on);
     if (m.on || !G.shown || document.activeElement !== G.frame || before === G.frame) return;
@@ -418,7 +421,8 @@ const drawings = () => {
 };
 
 // The archive changed: the frames kept from before show the old one, so they go, and the open one is drawn again.
-// While you have chosen something in it or are asking, it stays as it is until you leave: an answer is a change too.
+// While you have chosen something in it, are asking, or have gone nearer or aside in it, it stays as it is until you leave or see
+// all of it again: an answer is a change too, and the new drawing may have put everything elsewhere.
 // Active graph arrangements stay in hand.log and replay automatically when the fresh frame reports ready.
 let old = false;
 let written = null; // whether there is a note of yours: asked when there is nothing else to draw
@@ -433,7 +437,7 @@ function forget(id) {
 }
 function changed() {
   const open = G.shown && G.gid;
-  if (open && (state.about || askOpen())) { old = true; return; }
+  if (open && (state.about || askOpen() || (!foot?.bare && G.api()?.away?.()))) { old = true; return; }
   drop();
   if (open) G.show(open);
   days?.again();
