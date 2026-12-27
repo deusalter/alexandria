@@ -45,6 +45,7 @@ await check('preview is temporary, matches the page size and holds the top line,
 await check('Look keeps the spines, dismisses with Escape, and the bar fits even with wide faces', async () => {
   const p = await t.page('#settings/look', { ready: '.looks', w: 960, h: 640 });
   const which = p.locator('.set-face').last();
+  ok(await which.evaluate(x => x.getBoundingClientRect().bottom <= innerHeight), 'Names and buttons below the fold');
   await which.click(); await p.keyboard.press('Escape');
   ok(await p.locator('.looks').isVisible() && await which.evaluate(x => x === document.activeElement), 'the spines or focus did not come back');
   for (const name of ['OpenDyslexic', 'Courier Prime', 'As the theme']) {

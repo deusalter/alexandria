@@ -179,6 +179,7 @@ function saveState(drawn = true) {
       ...(e.graph ? { graph: e.graph } : {}),
       ...(e.from ? { from: e.from } : {}),
       ...(e.chosen ? { chosen: true } : {}),
+      ...(e.ownFaces ? { ownFaces: e.ownFaces } : {}),
       ...(e.gave ? { gave: true } : {}),
       ...(e.light ? { light: e.light } : {}),
       ...(e.applied != null ? { applied: e.applied } : {}),
@@ -337,7 +338,10 @@ function derive(upto) {
     if (e.status !== 'applied' && !(e.status === 'sent' && e.d.verb === 'graph.direct')) continue;
     const d = e.d, p = d.params || {}, t = d.target || {}, a = AGENT_ALIAS[d.agent];
     if (d.verb === 'theme.switch') { st.theme = p.theme; const has = themes[p.theme].conditions; st.light = [e.light, p.light, st.light].find(x => has.includes(x)) || has[0]; st.by.theme = a; }
-    if (d.verb === 'tokens.tune') { Object.assign(st.tune, p); st.by.page = a; }
+    if (d.verb === 'tokens.tune') {
+      for (const k of Object.keys(p)) if (!e.ownFaces?.includes(k)) st.tune[k] = p[k];
+      st.by.page = a;
+    }
     // What is shown in the Graph: the last of these says it. A look out of the graph's own list takes the picture off.
     if (d.verb === 'graph.wear') { st.graph = null; delete st.by.graph; }
     if (d.verb === 'layout.arrange' && t.region === 'graph') delete st.laid.worn;
@@ -944,7 +948,14 @@ hand.toggle = function (show) {
 /** Once, when the app starts: the views and active arrangements you kept, and the way in from outside. */
 hand.start = function () {
   names(store, {});
-  on('face:chosen', voice => hand.userSuperseded('tokens.tune', null, { of: p => Object.hasOwn(p, voice), noRender: true }));
+  on('face:chosen', voice => {
+    // A personal choice replaces just that part of a signed change, never its size or spacing.
+    for (const e of hand.log) if (e.status === 'applied' && e.d.verb === 'tokens.tune' && Object.hasOwn(e.d.params, voice)) {
+      e.ownFaces = [...new Set([...(e.ownFaces || []), voice])];
+      if (Object.keys(e.d.params).every(k => e.ownFaces.includes(k))) { e.status = 'superseded'; e.statusNote = STATUS.superseded; }
+    }
+    apply(derive(), { noRender: true }); saveState();
+  });
   hand.views = store.get('views', []);
   offerViews();
   const saved = store.get('hand.state', null);
@@ -962,6 +973,7 @@ hand.start = function () {
         ...(e.graph ? { graph: e.graph } : {}),
         ...(e.from ? { from: e.from } : {}),
         ...(e.chosen ? { chosen: true } : {}),
+        ...(Array.isArray(e.ownFaces) ? { ownFaces: e.ownFaces.filter(k => Object.hasOwn(voices, k)) } : {}),
         ...(e.gave ? { gave: true } : {}),
         ...(e.light ? { light: e.light } : {}),
         ...(e.applied != null ? { applied: e.applied } : {}),

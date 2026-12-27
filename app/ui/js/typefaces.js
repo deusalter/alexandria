@@ -11,14 +11,15 @@ const privateFaces = new Map();
 const heights = [406.25, 453.125, 515.625, 468.75, 500, 453.125, 500, 562.5];
 let cuts;
 function adjusted(name) {
-  const sheet = document.querySelector('link[href="fonts/fonts.css"]')?.sheet;
+  const sheet = document.querySelector('link[href$="fonts/fonts.css"]')?.sheet;
   if (!sheet) return '"' + name + '"';
   cuts ||= [...sheet.cssRules].filter(rule => rule instanceof CSSFontFaceRule);
   const alias = 'Page ' + name;
-  if (!cuts.some(rule => rule.style.fontFamily === '"' + name + '"')) return '"' + name + '"';
-  for (const rule of cuts.filter(r => r.style.fontFamily === '"' + name + '"')) {
+  const matches = cuts.filter(r => r.style.getPropertyValue('font-family').replace(/["']/g, '') === name);
+  if (!matches.length) return '"' + name + '"';
+  for (const rule of matches) {
     const index = sheet.insertRule(rule.cssText, sheet.cssRules.length), style = sheet.cssRules[index].style;
-    style.fontFamily = '"' + alias + '"';
+    style.setProperty('font-family', '"' + alias + '"');
     style.setProperty('size-adjust', 47000 / heights[families.indexOf(name)] + '%');
   }
   return '"' + alias + '"';

@@ -19,7 +19,7 @@
 .face-option i { position: absolute; left: calc(-15 * var(--u)); top: 50%; line-height: 0; }
 .face-option svg { overflow: visible; }
 .face-option span { font-size: var(--t-2); overflow-wrap: anywhere; }
-.face-option b { font-weight: 400; font-size: var(--sample, var(--t-4)); line-height: 1.4; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.face-option b { font-weight: 400; font-size: var(--sample, var(--t-4)); line-height: 1.4; min-width: 0; height: 1lh; overflow: hidden; white-space: normal; overflow-wrap: normal; hyphens: none; }
 .faces-foot { justify-content: space-between; padding-top: var(--s-2); border-top: 1px solid var(--rule); }
 .set-look .faces { height: clamp(calc(300 * var(--u)), 60vh, calc(620 * var(--u))); color: var(--ground-ink); }
 .set-look .face-option { grid-template-columns: var(--names) minmax(0,1fr); padding-block: var(--s-1); }
