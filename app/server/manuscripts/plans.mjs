@@ -1,7 +1,6 @@
 // Plain-file chapter plans beside the draft: manuscripts/<ms-id>/plans/<nn>-<slug>.md.
 // A person can read and edit them without the app; moving a chapter keeps its number and its plan.
 import fs from 'node:fs/promises';
-import path from 'node:path';
 import {
   atomicWriteFile,
   ensureDir,
@@ -30,9 +29,18 @@ export const PLAN_STATUSES = ['thought', 'planned', 'drafted', 'revised'];
 const STATUS_SET = new Set(PLAN_STATUSES);
 const MAX_ITEMS = 200;
 const PLANS_DIR = 'plans';
-const KNOWN_HEADINGS = { scenes: 'scenes', lines: 'lines', open: 'questions' };
+const KNOWN_HEADINGS = new Map([
+  ['scenes', 'scenes'],
+  ['lines', 'lines'],
+  ['open', 'questions'],
+]);
+const RAW_KNOWN_HEADING = /^\\*##[ \t]+(?:scenes|lines|open)[ \t]*#*[ \t]*$/i;
+const ESCAPED_KNOWN_HEADING = /^\\(\\*##[ \t]+(?:scenes|lines|open)[ \t]*#*[ \t]*)$/i;
+const RAW_FM_START = /^\\*---[ \t]*$/;
+const ESCAPED_FM_START = /^\\(\\*---[ \t]*)$/;
 
 const plansDir = (archiveDir, msId) => safeResolve(manuscriptDir(archiveDir, msId), PLANS_DIR);
+const comparePlanNames = (a, b) => a.localeCompare(b, undefined, { numeric: true });
 
 async function requireMeta(archiveDir, msId) {
   const meta = await readJsonIfExists(manuscriptMetaPath(archiveDir, msId));
@@ -61,21 +69,34 @@ function cleanList(raw, label) {
   return out;
 }
 
+function optionalRev(raw, label) {
+  if (raw === undefined || raw === null || raw === '') return null;
+  if (typeof raw !== 'string') throw httpError(400, `${label} must be a string.`);
+  return raw;
+}
+
 /** Parses a plain Markdown chapter plan into its structured fields, preserving any extra text. */
 export function parsePlan(raw) {
   const text = String(raw || '').replace(/\r\n?/g, '\n');
   let body = text;
   let status = '';
+  const customStatusLines = [];
   const extraFront = [];
+  let hasFrontMatter = false;
 
   const fm = /^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)/.exec(text);
   if (fm) {
+    hasFrontMatter = true;
     body = text.slice(fm[0].length);
     for (const line of fm[1].split('\n')) {
       const m = /^status\s*:\s*(.*)$/i.exec(line.trim());
       if (m) {
         const val = m[1].trim().toLowerCase();
-        if (STATUS_SET.has(val)) status = val;
+        if (STATUS_SET.has(val) && !customStatusLines.length) {
+          status = val;
+        } else {
+          customStatusLines.push(line);
+        }
       } else if (line.trim()) {
         extraFront.push(line);
       }
@@ -86,38 +107,50 @@ export function parsePlan(raw) {
   const extraSections = [];
   let bucket = 'plan';
   let extra = null;
+  const bodyLines = body.split('\n');
 
-  for (const line of body.split('\n')) {
-    const h = /^##[ \t]+(.+?)[ \t]*#*$/.exec(line);
+  for (let i = 0; i < bodyLines.length; i++) {
+    const line = bodyLines[i];
+    const h = /^##[ \t]+(.+?)[ \t]*#*[ \t]*$/.exec(line);
     if (h) {
-      const key = KNOWN_HEADINGS[h[1].trim().toLowerCase()];
+      const key = KNOWN_HEADINGS.get(h[1].trim().toLowerCase());
       if (key) {
         bucket = key;
         extra = null;
-      } else {
+        continue;
+      }
+      if (bucket !== 'plan') {
         bucket = 'extra';
         extra = { heading: line, body: [] };
         extraSections.push(extra);
+        continue;
       }
-      continue;
     }
+
     if (bucket === 'extra' && extra) {
       extra.body.push(line);
     } else if (bucket === 'plan') {
-      parts.plan.push(line);
+      let outLine = line;
+      if (ESCAPED_KNOWN_HEADING.test(outLine)) {
+        outLine = outLine.slice(1);
+      } else if (!hasFrontMatter && i === 0 && ESCAPED_FM_START.test(outLine)) {
+        outLine = outLine.slice(1);
+      }
+      parts.plan.push(outLine);
     } else {
       const trimmed = line.trim();
       if (!trimmed) continue;
       if (bucket === 'lines') {
-        parts.lines.push(trimmed.replace(/^(?:>\s*|[-*+]\s+)/, '').trim());
+        parts.lines.push(trimmed.replace(/^(?:>[ \t]?|[-*+][ \t]+)/, '').trim());
       } else {
-        parts[bucket].push(trimmed.replace(/^[-*+]\s+/, '').trim());
+        parts[bucket].push(trimmed.replace(/^[-*+][ \t]+/, '').trim());
       }
     }
   }
 
   return {
     status,
+    customStatusLines,
     plan: parts.plan.join('\n').trim(),
     scenes: parts.scenes.filter(Boolean),
     lines: parts.lines.filter(Boolean),
@@ -130,6 +163,7 @@ export function parsePlan(raw) {
 /** Formats a chapter plan as clean, readable Markdown. Returns '' when everything is empty. */
 export function formatPlan({
   status = '',
+  customStatusLines = [],
   plan = '',
   scenes = [],
   lines = [],
@@ -140,11 +174,22 @@ export function formatPlan({
   const blocks = [];
   const front = [];
   if (status && STATUS_SET.has(status)) front.push(`status: ${status}`);
+  for (const line of customStatusLines) if (line.trim()) front.push(line);
   for (const f of extraFront) if (f.trim()) front.push(f);
   if (front.length) blocks.push(`---\n${front.join('\n')}\n---`);
 
   const trimmedPlan = String(plan || '').replace(/\r\n?/g, '\n').trim();
-  if (trimmedPlan) blocks.push(trimmedPlan);
+  if (trimmedPlan) {
+    const escapedPlan = trimmedPlan
+      .split('\n')
+      .map((line, i) => {
+        if (RAW_KNOWN_HEADING.test(line)) return `\\${line}`;
+        if (i === 0 && front.length === 0 && RAW_FM_START.test(line)) return `\\${line}`;
+        return line;
+      })
+      .join('\n');
+    blocks.push(escapedPlan);
+  }
 
   const sc = scenes.map((s) => s.trim()).filter(Boolean);
   if (sc.length) blocks.push(`## Scenes\n${sc.map((s) => `- ${s}`).join('\n')}`);
@@ -178,36 +223,113 @@ function summarizePlan(n, parsed, file, rev) {
   };
 }
 
+function planConflict(n, buf, rev, file, extra = {}) {
+  const err = httpError(409, 'This chapter plan changed since you opened it.');
+  err.payload = {
+    error: err.message,
+    conflict: true,
+    currentRev: rev,
+    plan: summarizePlan(n, parsePlan(buf ? buf.toString('utf8') : ''), file, rev),
+    ...extra,
+  };
+  return err;
+}
+
 async function findPlanFile(dir, n) {
   const entries = await listDirSafe(dir);
   const matches = entries
     .filter((e) => e.isFile() && planNumberOf(e.name) === n)
     .map((e) => e.name)
-    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    .sort(comparePlanNames);
   return matches[0] || null;
 }
 
 async function readPlanUnlocked(dir, n) {
   const file = await findPlanFile(dir, n);
-  if (!file) return { file: null, raw: '', rev: EMPTY_REV, parsed: parsePlan('') };
+  if (!file) return { file: null, buf: null, raw: '', rev: EMPTY_REV, parsed: parsePlan('') };
   const buf = await fs.readFile(safeResolve(dir, file));
   const raw = buf.toString('utf8');
-  return { file, raw, rev: hashBytes(buf), parsed: parsePlan(raw) };
+  return { file, buf, raw, rev: hashBytes(buf), parsed: parsePlan(raw) };
 }
 
-async function writePlanUnlocked(archiveDir, msId, meta, dir, n, nextParsed, existingFile) {
+async function verifyDiskUnchanged(dir, n, existingFile, expectedDiskRev, conflictExtra = {}) {
+  if (existingFile) {
+    const fullPath = safeResolve(dir, existingFile);
+    const nowBuf = await fs.readFile(fullPath).catch((err) => {
+      if (err.code === 'ENOENT') return null;
+      throw err;
+    });
+    const nowRev = nowBuf ? hashBytes(nowBuf) : EMPTY_REV;
+    if (nowRev !== expectedDiskRev) {
+      throw planConflict(n, nowBuf, nowRev, nowBuf ? existingFile : null, conflictExtra);
+    }
+    return;
+  }
+  const appeared = await findPlanFile(dir, n);
+  if (appeared) {
+    const nowBuf = await fs.readFile(safeResolve(dir, appeared)).catch((err) => {
+      if (err.code === 'ENOENT') return null;
+      throw err;
+    });
+    if (nowBuf) {
+      throw planConflict(n, nowBuf, hashBytes(nowBuf), appeared, conflictExtra);
+    }
+  }
+}
+
+async function writePlanUnlocked(
+  archiveDir,
+  meta,
+  dir,
+  n,
+  nextParsed,
+  cur,
+  conflictExtra = {}
+) {
   const formatted = formatPlan(nextParsed);
   if (!formatted) {
-    if (existingFile) await moveToTrash(archiveDir, safeResolve(dir, existingFile));
-    return summarizePlan(n, parsePlan(''), null, EMPTY_REV);
+    if (cur.file) {
+      await verifyDiskUnchanged(dir, n, cur.file, cur.rev, conflictExtra);
+      await moveToTrash(archiveDir, safeResolve(dir, cur.file));
+    }
+    return { plan: summarizePlan(n, parsePlan(''), null, EMPTY_REV), file: null };
   }
   await ensureDir(dir);
   const ch = (meta.chapters || []).find((c) => Number(c.n) === n);
-  const file = existingFile || chapterFileName(n, ch?.title || `Chapter ${n}`);
+  const file = cur.file || chapterFileName(n, ch?.title || `Chapter ${n}`);
   const fullPath = safeResolve(dir, file);
   const buf = Buffer.from(formatted, 'utf8');
-  await atomicWriteFile(fullPath, buf);
-  return summarizePlan(n, parsePlan(formatted), file, hashBytes(buf));
+  await atomicWriteFile(fullPath, buf, null, {
+    beforeRename: () => verifyDiskUnchanged(dir, n, cur.file, cur.rev, conflictExtra),
+  });
+  return {
+    plan: summarizePlan(n, parsePlan(formatted), file, hashBytes(buf)),
+    file,
+  };
+}
+
+async function rollbackPlanWrite(dir, prevCur, writtenFile, writtenRev) {
+  if (!writtenFile) return;
+  const fullPath = safeResolve(dir, writtenFile);
+  const curBuf = await fs.readFile(fullPath).catch((err) => {
+    if (err.code === 'ENOENT') return null;
+    throw err;
+  });
+  // Only roll back if nobody else wrote to the destination file in the meantime.
+  if (!curBuf || hashBytes(curBuf) !== writtenRev) return;
+
+  if (prevCur.file && prevCur.buf) {
+    await atomicWriteFile(fullPath, prevCur.buf, null, {
+      beforeRename: async () => {
+        const now = await fs.readFile(fullPath).catch(() => null);
+        if (!now || hashBytes(now) !== writtenRev) {
+          throw new Error('Plan changed during rollback.');
+        }
+      },
+    });
+  } else if (!prevCur.file) {
+    await fs.unlink(fullPath);
+  }
 }
 
 export async function listPlans(archiveDir, msId) {
@@ -219,7 +341,7 @@ export async function listPlans(archiveDir, msId) {
   const files = entries
     .filter((e) => e.isFile() && planNumberOf(e.name) !== null)
     .map((e) => ({ name: e.name, n: planNumberOf(e.name) }))
-    .sort((a, b) => a.n - b.n || a.name.localeCompare(b.name));
+    .sort((a, b) => a.n - b.n || comparePlanNames(a.name, b.name));
 
   for (const { name, n } of files) {
     const key = formatChapterKey(n);
@@ -248,24 +370,19 @@ export async function savePlan(archiveDir, msId, rawN, body) {
   const scenes = cleanList(body.scenes, 'scenes');
   const lines = cleanList(body.lines, 'lines');
   const questions = cleanList(body.questions, 'questions');
-  const expectedRev = typeof body.expectedRev === 'string' ? body.expectedRev : null;
+  const expectedRev = optionalRev(body.expectedRev, 'expectedRev');
 
   return withManuscriptLock(archiveDir, msId, async () => {
     const meta = await requireMeta(archiveDir, msId);
     const dir = plansDir(archiveDir, msId);
     const cur = await readPlanUnlocked(dir, n);
     if (expectedRev && cur.rev !== expectedRev) {
-      const err = httpError(409, 'This chapter plan changed since you opened it.');
-      err.payload = {
-        error: err.message,
-        conflict: true,
-        currentRev: cur.rev,
-        plan: summarizePlan(n, cur.parsed, cur.file, cur.rev),
-      };
-      throw err;
+      throw planConflict(n, cur.buf, cur.rev, cur.file);
     }
+    const statusProvided = body.status !== undefined;
     const merged = {
-      status: body.status !== undefined ? (body.status || '') : cur.parsed.status,
+      status: statusProvided ? (body.status || '') : cur.parsed.status,
+      customStatusLines: statusProvided ? [] : cur.parsed.customStatusLines,
       plan: body.plan !== undefined ? (body.plan || '') : cur.parsed.plan,
       scenes: scenes !== undefined ? scenes : cur.parsed.scenes,
       lines: lines !== undefined ? lines : cur.parsed.lines,
@@ -273,8 +390,8 @@ export async function savePlan(archiveDir, msId, rawN, body) {
       extraFront: cur.parsed.extraFront,
       extraSections: cur.parsed.extraSections,
     };
-    const saved = await writePlanUnlocked(archiveDir, msId, meta, dir, n, merged, cur.file);
-    return { n, plan: saved };
+    const { plan } = await writePlanUnlocked(archiveDir, meta, dir, n, merged, cur);
+    return { n, plan };
   });
 }
 
@@ -292,11 +409,16 @@ export async function movePlanScene(archiveDir, msId, body) {
   if (hasToIndex && (!Number.isInteger(rawToIndex) || rawToIndex < 0)) {
     throw httpError(400, 'toIndex must be a non-negative integer.');
   }
+  const expectedFromRev = optionalRev(body.expectedFromRev, 'expectedFromRev');
+  const expectedToRev = optionalRev(body.expectedToRev, 'expectedToRev');
 
   return withManuscriptLock(archiveDir, msId, async () => {
     const meta = await requireMeta(archiveDir, msId);
     const dir = plansDir(archiveDir, msId);
     const fromCur = await readPlanUnlocked(dir, fromN);
+    if (expectedFromRev && fromCur.rev !== expectedFromRev) {
+      throw planConflict(fromN, fromCur.buf, fromCur.rev, fromCur.file, { side: 'from' });
+    }
     if (index >= fromCur.parsed.scenes.length) {
       throw httpError(400, 'That scene is not in this chapter.');
     }
@@ -306,39 +428,62 @@ export async function movePlanScene(archiveDir, msId, body) {
       const [scene] = nextScenes.splice(index, 1);
       const insertAt = hasToIndex ? Math.min(rawToIndex, nextScenes.length) : nextScenes.length;
       nextScenes.splice(insertAt, 0, scene);
-      const saved = await writePlanUnlocked(
-        archiveDir, msId, meta, dir, fromN,
+      const { plan } = await writePlanUnlocked(
+        archiveDir, meta, dir, fromN,
         { ...fromCur.parsed, scenes: nextScenes },
-        fromCur.file
+        fromCur,
+        { side: 'from' }
       );
       return {
         moved: { scene, fromN, fromIndex: index, toN, toIndex: insertAt },
-        plans: { [formatChapterKey(fromN)]: saved },
+        plans: { [formatChapterKey(fromN)]: plan },
       };
     }
 
     const toCur = await readPlanUnlocked(dir, toN);
+    if (expectedToRev && toCur.rev !== expectedToRev) {
+      throw planConflict(toN, toCur.buf, toCur.rev, toCur.file, { side: 'to' });
+    }
+    if (toCur.parsed.scenes.length >= MAX_ITEMS) {
+      throw httpError(400, 'scenes has too many items.');
+    }
+
     const fromScenes = [...fromCur.parsed.scenes];
     const [scene] = fromScenes.splice(index, 1);
     const toScenes = [...toCur.parsed.scenes];
     const insertAt = hasToIndex ? Math.min(rawToIndex, toScenes.length) : toScenes.length;
     toScenes.splice(insertAt, 0, scene);
 
-    const savedFrom = await writePlanUnlocked(
-      archiveDir, msId, meta, dir, fromN,
-      { ...fromCur.parsed, scenes: fromScenes },
-      fromCur.file
-    );
-    const savedTo = await writePlanUnlocked(
-      archiveDir, msId, meta, dir, toN,
+    // Write destination first so a failed write never drops the scene from the source.
+    const writtenTo = await writePlanUnlocked(
+      archiveDir, meta, dir, toN,
       { ...toCur.parsed, scenes: toScenes },
-      toCur.file
+      toCur,
+      { side: 'to' }
     );
+
+    let writtenFrom;
+    try {
+      writtenFrom = await writePlanUnlocked(
+        archiveDir, meta, dir, fromN,
+        { ...fromCur.parsed, scenes: fromScenes },
+        fromCur,
+        { side: 'from' }
+      );
+    } catch (err) {
+      try {
+        await rollbackPlanWrite(dir, toCur, writtenTo.file, writtenTo.plan.rev);
+      } catch {
+        // If rollback also fails, the scene stays present in both files rather than being lost.
+      }
+      throw err;
+    }
+
     return {
       moved: { scene, fromN, fromIndex: index, toN, toIndex: insertAt },
       plans: {
-        [formatChapterKey(fromN)]: savedFrom,
-        [formatChapterKey(toN)]: savedTo,
+        [formatChapterKey(fromN)]: writtenFrom.plan,
+        [formatChapterKey(toN)]: writtenTo.plan,
       },
     };
   });

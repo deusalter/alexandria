@@ -167,8 +167,16 @@ export const routes = [
     paramLabels: { id: 'manuscript id' },
     async handler(req, res, { archiveDir, params, readJsonBody, sendJson }) {
       const body = await readJsonBody(req);
-      const result = await movePlanScene(archiveDir, params.id, body);
-      sendJson(res, 200, result);
+      try {
+        const result = await movePlanScene(archiveDir, params.id, body);
+        sendJson(res, 200, result);
+      } catch (err) {
+        if (err && err.statusCode === 409 && err.payload) {
+          sendJson(res, 409, err.payload);
+          return;
+        }
+        throw err;
+      }
     },
   },
   {
