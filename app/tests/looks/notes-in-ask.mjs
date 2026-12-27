@@ -21,7 +21,7 @@ export async function prepare(dir) {
   await syncNoteIndex(dir);
 }
 
-export default async function visit({ page: p }) {
+export default async function visit({ page: p, shot }) {
   const go = hash => p.evaluate(path => { location.hash = '#' + path; }, hash);
   await p.route('**/api/agents', r => r.fulfill({ json: [{ id: 'codex', installed: true }] }));
   await p.route('**/asked', r => r.request().method() === 'POST' ? r.abort() : r.continue());
@@ -33,6 +33,11 @@ export default async function visit({ page: p }) {
   assert.equal(await p.locator('.fp-dir').count(), 4);
   assert.match(await p.locator('.fp-dir').first().textContent(), /^Charts\d+ notes$/);
   assert.equal(await p.locator('.fp-dir ~ .fp-row').count(), 0);
+  if (shot) {
+    await p.locator('.fp-dir').last().scrollIntoViewIfNeeded();
+    await p.mouse.move(5, 5);
+    await shot('folder');
+  }
   await p.locator('.fp-dir').first().click();
   await p.waitForSelector('.fp[data-held$="/Charts"]');
   await go('human-memory/f/The Tidal Atlas/Research/Charts/Admiralty/Estuaries');
@@ -71,7 +76,8 @@ export default async function visit({ page: p }) {
   await last.evaluate(el => el.scrollIntoView({ block: 'center' }));
   await last.click();
   assert.ok(await p.locator('.thr-options').evaluate(el => el.scrollTop > 0));
-  await last.press('Space');
+  await picked.getByRole('button', { name: /Remove Log of Silver Strand/ }).click();
+  assert.ok(await p.locator('.thr-options').evaluate(el => el.scrollTop > 0));
   assert.equal(await last.getAttribute('aria-checked'), 'false');
   await find.fill('Eastmere in 1879');
   assert.match(await p.locator('[data-note]').first().textContent(), /The Tidal Atlas › Drafts › Cut pages › Eastmere › 1879/);
