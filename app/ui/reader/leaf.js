@@ -120,8 +120,60 @@ export function makeLeaf(scroller, o) {
   let mirrorFor = null, mirrorSpread = null, mirrorDirty = true, warmId = 0, warmIdle = false;
   let activeTurn = null, lastTurnAt = 0, rapidCount = 0;
   let drag = null, suppressClickUntil = 0;
+  let cursorKey = '', cursorPrev = '', cursorNext = '';
   const host = () => scroller.parentElement || scroller;
   const hostEl = host();
+
+  function themeCursors(el) {
+    const root = document.documentElement;
+    const theme = root.dataset.theme || 'mordant';
+    const light = root.dataset.light || 'day';
+    const key = `${theme}:${light}`;
+    if (key === cursorKey && cursorPrev && cursorNext) return [cursorPrev, cursorNext];
+    const ink = getComputedStyle(root).getPropertyValue('--ink').trim() || (light === 'night' ? '#E4DDD0' : '#24201C');
+    const paper = getComputedStyle(el).backgroundColor || (light === 'night' ? '#1E1A16' : '#F3EDDD');
+    const tech = /^(engine|proof|tacet|zwischenraum)$/.test(theme);
+    const woven = /^(selvedge|brim)$/.test(theme);
+    const path = tech
+      ? 'M4.5 12h14.5M14 7.5L19 12l-5 4.5M4.5 9.5v5'
+      : woven
+        ? 'M5 12h14M13.5 7.5L19 12l-5.5 4.5M7 9.5L4.5 12 7 14.5'
+        : 'M4.5 12h14.5M13.5 7.2c1.6 2 3.4 3.5 5.5 4.8-2.1 1.3-3.9 2.8-5.5 4.8';
+    const sw = tech ? '1.25' : '1.4';
+    const make = (flip) => {
+      const g = flip ? ' transform="translate(24 0) scale(-1 1)"' : '';
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none"><g${g} stroke-linecap="round" stroke-linejoin="round"><path d="${path}" stroke="${paper}" stroke-width="3.4" opacity="0.78"/><path d="${path}" stroke="${ink}" stroke-width="${sw}"/></g></svg>`;
+      return `url("data:image/svg+xml,${encodeURIComponent(svg)}") 12 12, pointer`;
+    };
+    cursorKey = key;
+    cursorPrev = make(true);
+    cursorNext = make(false);
+    return [cursorPrev, cursorNext];
+  }
+
+  function syncTurners(P, b, el, rtl) {
+    const hEl = host();
+    const prev = hEl.querySelector(':scope > .turner.prev');
+    const next = hEl.querySelector(':scope > .turner.next');
+    if (!prev || !next) return;
+    if (!P || !b || !o.geo()?.fullBook) {
+      prev.style.width = ''; prev.style.cursor = ''; prev.classList.remove('edge-off');
+      next.style.width = ''; next.style.cursor = ''; next.classList.remove('edge-off');
+      return;
+    }
+    const [cPrev, cNext] = themeCursors(el);
+    const hw = hEl.clientWidth || b.w;
+    const leftW = Math.max(24, Math.round(b.left + b.colX - 8));
+    const rightW = Math.max(24, Math.round(hw - (b.left + b.colX + b.colW) - 8));
+    const canLeft = o.canTurn ? o.canTurn(rtl ? 1 : -1) : true;
+    const canRight = o.canTurn ? o.canTurn(rtl ? -1 : 1) : true;
+    if (prev.style.width !== `${leftW}px`) prev.style.width = `${leftW}px`;
+    if (next.style.width !== `${rightW}px`) next.style.width = `${rightW}px`;
+    if (prev.style.cursor !== cPrev) prev.style.cursor = cPrev;
+    if (next.style.cursor !== cNext) next.style.cursor = cNext;
+    prev.classList.toggle('edge-off', !canLeft);
+    next.classList.toggle('edge-off', !canRight);
+  }
 
   function boxOf(P) {
     const g = o.geo();
@@ -163,6 +215,7 @@ export function makeLeaf(scroller, o) {
     const P = o.active();
     if (!o.turned() || !P?.page?.isConnected) {
       if (bed) bed.hidden = true;
+      syncTurners(null, null, null, false);
       return;
     }
     const b = boxOf(P);
@@ -197,6 +250,7 @@ export function makeLeaf(scroller, o) {
     const [fl, fr] = folioPair(P, o.sheet?.() ?? 0, b.spread, rtl);
     el._folioL.textContent = fl; el._folioR.textContent = fr;
     el._folioL.hidden = !fl; el._folioR.hidden = !fr;
+    syncTurners(P, b, el, rtl);
   }
 
   // ---- GPU-composited turning stage & pre-warmed mirrors ----
