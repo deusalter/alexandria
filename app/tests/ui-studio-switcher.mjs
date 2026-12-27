@@ -117,7 +117,7 @@ await check('project-name switcher, Alt+P from Home, only the page while you wri
   const essayNotes = await a.api('GET', '/api/notes/list?folder=Essays');
   ok((essayNotes.notes || []).some((n) => /glass lens/i.test(n.title + ' ' + n.opening)), 'quick thought saved into target project folder');
 
-  // 4. While you write Alt+P is still “Only the page”; the projects are one step away over Studio Home. A quick thought survives resize & error on All Projects
+  // 4. While you write Alt+P is still “Only the page”; the projects have a page of their own. A quick thought survives resize & error on All Projects
   await p.click('.sh-continue-btn');
   await p.waitForSelector('.page.writing-page .cm-content');
   await p.keyboard.press('Alt+p');
@@ -125,12 +125,9 @@ await check('project-name switcher, Alt+P from Home, only the page while you wri
   await p.keyboard.press('Alt+p');
   await p.waitForFunction(() => !document.body.classList.contains('only-page'));
   ok(p.url().includes(`#studio/${t.MS}`) && !p.url().includes('/projects'), 'the key leaves you where you write');
-  await p.keyboard.press('Alt+h');
-  await p.waitForSelector('.sh-works-toggle');
-  await p.keyboard.press('Alt+p');
-  await p.click('.sh-works-menu:not([hidden]) .sh-works-all');
+  await p.evaluate(() => { location.hash = '#studio/projects'; });
   await p.waitForSelector('.page.studio.studio-projects .sp-hero');
-  await p.locator('.sp-hero-title, .sp-proj-title').filter({ hasText: 'Glass Islands' }).waitFor(); // it has notes only, and stands among the projects all the same
+  await p.locator('.sp-proj-title:has-text("Glass Islands")').waitFor(); // it has notes only, and stands among the projects all the same
 
   await p.click('.sp-divider-thought');
   await p.waitForSelector('.sp-quick-form');
