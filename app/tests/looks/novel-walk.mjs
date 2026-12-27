@@ -8,6 +8,7 @@ import { authenticateContext } from '../ui-harness.mjs';
 import { setConversationRunner } from '../../server/agents/cli.mjs';
 import { chooseRule } from '../../server/agents/project-rules.mjs';
 import { startServer } from '../../server/index.mjs';
+import { chapterFileName } from '../../server/manuscripts/paths.mjs';
 
 const title = 'The Winter Post';
 const law = 'Keep every scene in Alma’s point of view.';
@@ -27,9 +28,11 @@ async function novel(dir) {
   const { root, id, rel } = await winter(dir);
   const draft = path.join(root, 'manuscripts', id), notes = path.join(root, 'memory/notes', title);
   const meta = path.join(draft, 'manuscript.json'), book = JSON.parse(read(meta));
-  book.chapters.push({ id: id + '/02', n: 2, title: 'The far bank', file: '02.md' });
+  book.chapters[0].file = chapterFileName(1, 'The letter');
+  fs.renameSync(path.join(draft, '01.md'), path.join(draft, book.chapters[0].file));
+  book.chapters.push({ id: id + '/02', n: 2, title: 'The far bank', file: chapterFileName(2, 'The far bank') });
   save(meta, JSON.stringify(book));
-  save(path.join(draft, '02.md'), [
+  save(path.join(draft, book.chapters[1].file), [
     locked, 'Alma let herself in. The river had risen to the bottom step.',
     witness, 'On his desk she found the letter, still sealed. Outside, a chain rattled against the landing.'
   ].join('\n\n') + '\n');
@@ -55,7 +58,7 @@ async function novel(dir) {
   await chooseRule(root, { work: id, path: title + '/Constitution.md', mode: 'always' });
   const texts = () => Object.fromEntries([notes, draft].flatMap(folder =>
     fs.readdirSync(folder, { recursive: true }).filter(f => f.endsWith('.md') && (folder === notes || !f.includes('/')))
-      .map(f => [f, read(path.join(folder, f))])));
+      .map(f => [folder === draft ? f.slice(0, 2) + '.md' : f, read(path.join(folder, f))])));
   assert.equal(Object.keys(texts()).length, 61);
   return { root, id, rel, texts };
 }
@@ -110,7 +113,7 @@ export default async function walk({ page: p, dir, theme, light, shot, report = 
     await send('Would you keep this?');
     await wait('.thr:not(.short):has-text("Keep the letter sealed.")');
     const next = state.seen[start];
-    report(state.kind + ' reply ' + next.agent + ' received result=' + next.prompt.includes(text) + ' signature=' + /changed this|wrote this/.test(next.prompt));
+    report(state.kind + ' reply ' + next.agent + ' received result=' + next.prompt.includes(text) + ' signature=' + /changed this|wrote this|page \[note:/.test(next.prompt) + ' path=' + next.prompt.includes('The third chapter'));
     const before = '.thr.short .thr-asked';
     await click(before);
   };
@@ -132,11 +135,15 @@ export default async function walk({ page: p, dir, theme, light, shot, report = 
       await go(kind === 'compare' ? '02' : kind === 'ask' ? '01' : 'home');
       const original = texts();
       let expected = original;
-      const updated = () => Object.keys({ ...expected, ...texts() }).filter(f => expected[f] !== texts()[f]);
+      const updated = () => {
+        const now = texts();
+        return Object.keys({ ...expected, ...now }).filter(f => expected[f] !== now[f]);
+      };
       if (kind === 'motive') {
         await p.fill('.sh-note-find', 'Alma');
         await click('.sh-note-title:text-is("Alma")');
         await wait('.sh-note-full .sh-note-p');
+        await find('.sh-note-edit-link').scrollIntoViewIfNeeded();
         await snap('home');
         await click('.sh-note-edit-link');
         await wait('.sheet .md-block');
@@ -175,7 +182,7 @@ export default async function walk({ page: p, dir, theme, light, shot, report = 
         }
         await send(question);
         await wait('.thr[data-state=running]');
-        await click('.writing-page .cm-line:has-text("Inside was")');
+        await click('.writing-page .cm-line:has-text("Where did you get this")');
         await key('End');
         await p.keyboard.type(privateLine);
         await within(() => texts()['01.md'].includes(privateLine), 'author’s words in chapter one');
@@ -200,7 +207,7 @@ export default async function walk({ page: p, dir, theme, light, shot, report = 
         await click('.thr-check-notes');
         await wait('.thr[data-state=running]');
         await click('.writing-page .cm-line:has-text("On his desk")');
-        await key('End');
+        await key('Control+End');
         await p.keyboard.type(privateLine);
         await within(() => texts()['02.md'].includes(privateLine), 'author’s words in chapter two');
         expected = texts();
@@ -223,7 +230,7 @@ export default async function walk({ page: p, dir, theme, light, shot, report = 
         await p.fill('.dl-line', question);
         await p.press('.dl-line', 'Enter');
         await within(() => state.seen.length, 'receiving Ask');
-        const line = find('.writing-page .cm-line:has-text("Inside was")');
+        const line = find('.writing-page .cm-line:has-text("Where did you get this")');
         await line.click({ timeout: 1500 }).catch(() => {});
         if (await p.evaluate(() => document.activeElement.closest('.writing-page') !== null)) {
           await key('End');

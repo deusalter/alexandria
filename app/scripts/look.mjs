@@ -96,7 +96,7 @@ async function take(shot) {
     };
     const picture = (file) => page.screenshot({ path: path.join(out, file), timeout: 60000 });
     await ready();
-    if (script) await script.default?.({ report: line => notes.push(line), page, theme: shot.theme, light: shot.light, place: shot.place, size: shot.size, base: srv.baseUrl, headers: srv.headers, dir: srv.archiveDir,
+    if (script) await script.default?.({ page, theme: shot.theme, light: shot.light, place: shot.place, size: shot.size, base: srv.baseUrl, headers: srv.headers, dir: srv.archiveDir,
       async shot(name) { await ready(); const word = String(name).replace(/[^\w-]+/g, '-'); let state = word; for (let n = 2; states.has(state.toLowerCase()); n++) state = `${word}-${n}`; states.add(state.toLowerCase()); const file = shot.file.replace(/\.png$/, `.${state}.png`); await picture(file); (shot.more ||= []).push({ ...shot, more: null, file, state: name }); } });
     await ready();
     await picture(shot.file); shot.taken = true;
