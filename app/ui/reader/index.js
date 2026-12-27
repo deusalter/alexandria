@@ -330,7 +330,11 @@ export function mount(host, route, ctx) {
   function faceOptions() {
     const anchor = flow.place(), blocks = [...(flow.active?.blocks.values() || [])].map(x => x.el);
     const start = Math.max(0, blocks.findIndex(el => el.dataset.block === anchor?.block));
-    let words = (blocks[start]?._text || '').slice(anchor?.at || 0);
+    const text = blocks[start]?._text || '', at = anchor?.at || 0;
+    // A caret beside a drawn initial may also have passed an opening quote
+    // or the space after a one-letter word. Only rewind the sample.
+    const initial = /^[\s\p{P}]*[\p{L}\p{N}]\p{M}*\s*/u.exec(text)?.[0].length || 1;
+    let words = text.slice(at <= initial ? 0 : at);
     for (let i = start + 1; i < blocks.length && words.length < 220; i++) words += ' ' + (blocks[i]._text || '');
     return { store, book: book.work.id, voice: 'reading', words, size: flow.geo.read,
       preview(id, cut) { specimen = id ?? ''; setFace(id, cut); flow.setType(tuned(), anchor); },
@@ -339,7 +343,7 @@ export function mount(host, route, ctx) {
   }
   const line = makeTypeLine({
     host: root,
-    face: faceOptions,
+    face: faceOptions, sheet: true, sampleSize: () => flow.geo.read,
     more: () => [...(aloud?.choice() || []), ...(pace ? [pace.choice()] : [])],
     get: () => ({ ...(!type.ownChars && flow.geo?.fullBook && flow.geo.shownChars ? { ...type, chars: flow.geo.shownChars } : type), edge: edge() }),
     set: (t, patch) => {
@@ -529,8 +533,8 @@ export function mount(host, route, ctx) {
     if (mv && !e.altKey) { if (e.shiftKey && k !== ' ') return; done(); away(true); if (flow.type.turned) passage.letGo(); return turned(flow.rtl && /^Arrow(Left|Right)$/.test(k) ? -mv : mv); }
     if (!flow.type.turned && !e.shiftKey && !e.altKey && (k === 'ArrowDown' || k === 'ArrowUp')) { done(); away(true); scroller.scrollBy({ top: (k === 'ArrowDown' ? 2 : -2) * flow.geo.line }); return; }
     if ((k === 'Home' || k === 'End') && !e.shiftKey) { done(); if (flow.type.turned) passage.letGo(); pace?.moved(true); flow.edge(k === 'End'); return; }
-    if (e.shiftKey && (low === 'j' || low === 'k')) { done(); passage.choose(low === 'j' ? 1 : -1, true); return; }
-    if (letters[low] && !e.shiftKey) { done(); if (!e.repeat || low === 'j' || low === 'k') letters[low](); }   // a key held down goes through sentences, and marks one once
+    if (e.shiftKey && (low === 'j' || low === 'k')) { done(); if (flow.type.turned) flow.arrive(); passage.choose(low === 'j' ? 1 : -1, true); return; }
+    if (letters[low] && !e.shiftKey) { done(); if (flow.type.turned && /^[jkmnaw]$/.test(low)) flow.arrive(); if (!e.repeat || low === 'j' || low === 'k') letters[low](); }   // a key held down goes through sentences, and marks one once
   }
   let rolled = 0, rolledAt = 0;
   const roll = (e) => {

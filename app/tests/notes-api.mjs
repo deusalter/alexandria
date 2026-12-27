@@ -683,6 +683,55 @@ async function run() {
         assert.equal((await apiJson(base, 'GET', old)).json.now, `Begun/${n}.md`);
       }
     });
+
+    await check('guarded DELETE checks revision and emptiness inside the write queue so a concurrent save is never trashed', async () => {
+      const base = `http://127.0.0.1:${srv.port}`;
+      const made = await apiJson(base, 'POST', '/api/notes/file', { folder: 'Guarded', content: '' });
+      assert.equal(made.status, 201);
+      const { path: relPath, rev: emptyRev } = made.json.note;
+      const diskPath = path.join(tmpArchive, 'memory', 'notes', relPath);
+
+      // Pause PUT inside the archive write queue while a guarded DELETE arrives concurrently.
+      let releasePut, putInQueue;
+      const putReady = new Promise((r) => { putInQueue = r; });
+      const putWait = new Promise((r) => { releasePut = r; });
+      let hooked = false;
+      setAtomicFsHooks({
+        sync: async (fh) => {
+          await fh.sync();
+          if (!hooked) {
+            hooked = true;
+            putInQueue();
+            await putWait;
+          }
+        },
+      });
+      let putRes, delRes;
+      try {
+        const putP = apiJson(base, 'PUT', '/api/notes/file', { path: relPath, content: 'Keep me\n', expectedRev: emptyRev });
+        await putReady;
+        const delP = apiJson(base, 'DELETE', `/api/notes/file?path=${encodeURIComponent(relPath)}&expectedRev=${encodeURIComponent(emptyRev)}`);
+        await new Promise((r) => setTimeout(r, 40));
+        releasePut();
+        [putRes, delRes] = await Promise.all([putP, delP]);
+      } finally {
+        resetAtomicFsHooks();
+      }
+      assert.equal(hooked, true, 'PUT entered the write queue');
+      assert.equal(putRes.status, 200, 'PUT succeeded');
+      assert.equal(delRes.status, 409, 'queued guarded DELETE rejected after concurrent save');
+      assert.equal(fs.existsSync(diskPath), true, 'saved file remains on disk');
+      assert.equal(fs.readFileSync(diskPath, 'utf8'), 'Keep me\n', 'saved words remain intact');
+
+      // Guarded DELETE also rejects a non-empty file even with a matching rev, and accepts an unchanged empty one.
+      const nonEmptyDel = await apiJson(base, 'DELETE', `/api/notes/file?path=${encodeURIComponent(relPath)}&expectedRev=${encodeURIComponent(putRes.json.note.rev)}`);
+      assert.equal(nonEmptyDel.status, 409, 'guarded DELETE refuses non-empty note');
+      const cleared = await apiJson(base, 'PUT', '/api/notes/file', { path: relPath, content: '', expectedRev: putRes.json.note.rev });
+      assert.equal(cleared.status, 200);
+      const emptyDel = await apiJson(base, 'DELETE', `/api/notes/file?path=${encodeURIComponent(relPath)}&expectedRev=${encodeURIComponent(cleared.json.note.rev)}`);
+      assert.equal(emptyDel.status, 200, 'guarded DELETE trashes unchanged empty note');
+      assert.equal(fs.existsSync(diskPath), false, 'empty note moved to trash');
+    });
   } finally {
     if (srv) await srv.close().catch(() => {});
     closeNoteIndex(tmpArchive);

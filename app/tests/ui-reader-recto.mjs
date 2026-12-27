@@ -112,11 +112,10 @@ await check('opening pages omit folio numbers, next chapter opens live on the ri
   equal(savedMarks, { ch1: 0, ch2: 1 }, 'highlight on the right page saves to the next chapter, not the left chapter');
 
   // Note on the right page saves to Ch 2.
-  await p.evaluate(() => {
+  await p.evaluate(async () => {
+    const { rangeOf } = await import('/ui/reader/offsets.js');
     const blk = document.querySelector('.book.recto-pair [data-block="t-recto-en-2:1"]');
-    const w = document.createTreeWalker(blk, NodeFilter.SHOW_TEXT), tn = w.nextNode();
-    const r = document.createRange();
-    r.setStart(tn, 0); r.setEnd(tn, 16);
+    const r = rangeOf(blk, 25, 42);
     const s = getSelection(); s.removeAllRanges(); s.addRange(r);
   });
   await p.keyboard.press('n');
@@ -236,8 +235,8 @@ await check('turning forward continues at page 2, and turning back returns to th
 });
 
 await check('if next chapter is not loaded yet, the right page stays empty and does not jump in while reading', async () => {
-  // Start in scrolling mode by intercepting Ch 2 before opening Pages mode.
-  const p = await t.page('#library', { w: 1920, h: 1080, init: keepsNothing });
+  // Open another book first so we can intercept t-recto-en-2 before opening t-recto-en-1.
+  const p = await t.page('#reader/t-moby-dick-1', { w: 1920, h: 1080, init: keepsNothing });
   let releaseCh2;
   const held = new Promise((r) => { releaseCh2 = r; });
   await p.route('**/api/texts/t-recto-en-2', async (route) => {

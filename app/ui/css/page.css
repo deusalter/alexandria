@@ -454,9 +454,28 @@ html[data-theme] .scan .text-title { font-size: calc(var(--t-5) * .84); line-hei
 
 /* The setting of the type, on one line. */
 .type-line { position: absolute; z-index: 23; left: 50%; transform: translateX(-50%); bottom: calc(48 * var(--u, 1px)); display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: var(--s-1) var(--s-5); max-width: calc(100% - 2 * var(--s-3)); max-height: calc(100% - 48 * var(--u, 1px)); box-sizing: border-box; overflow: hidden auto; scrollbar-width: thin; width: max-content; padding: var(--s-2) var(--s-4); background: var(--leaf); color: var(--ink); border: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); font-family: var(--f-label); font-size: var(--t-2); }
-.type-line button { min-height: var(--control-h, 36px); min-width: calc(30 * var(--u, 1px)); padding: 0 var(--s-2); font: inherit; font-size-adjust: inherit; } .type-line button:hover:not(:disabled) { background: var(--wash-1); } .type-line button:disabled { color: var(--ink-soft); opacity: .5; cursor: default; }
+.type-line button:where(:not(.faces *)) { min-height: var(--control-h, 36px); min-width: calc(30 * var(--u, 1px)); padding: 0 var(--s-2); font: inherit; font-size-adjust: inherit; } .type-line button:hover:not(:disabled) { background: var(--wash-1); } .type-line button:disabled { color: var(--ink-soft); opacity: .5; cursor: default; }
 .dial { display: flex; align-items: center; white-space: nowrap; } .dial-n { margin-inline-end: var(--s-1); color: var(--ink-soft); } .dial-v { min-width: 2.2em; text-align: center; font-variant-numeric: lining-nums tabular-nums; }
-.picks { display: flex; } .type-line [aria-checked=true], .type-line [aria-pressed=true] { background: var(--wash-2); box-shadow: inset 0 -2px 0 var(--accent); }
+.picks { display: flex; } .type-line [aria-checked=true], .type-line [aria-pressed=true]:where(:not(.faces *)) { background: var(--wash-2); box-shadow: inset 0 -2px 0 var(--accent); }
+/* Reading type. The open book keeps its measure while you adjust it. */
+.reading-host > .type-sheet:not([hidden]) {
+  display: flex; flex-flow: column nowrap; align-items: stretch; justify-content: center;
+  inset: 0 0 calc(48 * var(--u)) auto; transform: none; width: max(41%, 450px);
+  max-width: 100%; border: 0; border-left: 1px solid var(--rule); background: var(--leaf) var(--paper, none);
+  padding: var(--s-3) 3.3%; gap: var(--s-3); overflow: auto; justify-content: safe center;
+}
+.reading-host.full-book > .type-sheet:not([hidden]) { top: var(--bar-h); }
+.type-sheet .faces { min-height: calc(200 * var(--u)); }
+.type-dials, .type-choices { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.type-dials .dial { display: grid; grid-template-columns: auto auto auto; justify-items: center; }
+.type-dials .dial-n { grid-column: 1/-1; margin-inline: 0; }
+.type-dials .dial-v { font: var(--t-4)/1 var(--f-text); }
+.type-choices { padding-top: var(--s-2); border-top: 1px solid var(--rule); color: var(--ink-soft); gap: var(--s-1); }
+.type-choices button { padding-inline: var(--s-1); }
+.type-choices button:is([aria-checked=true],[aria-pressed=true]) { background: none; box-shadow: none; color: var(--accent-ink); text-decoration: underline; text-underline-offset: .24em; }
+@media (min-width: 62em) {
+  .reading-host:not(.turning,.beside):has(> .type-sheet:not([hidden])) > .page-run { width: min(59%, 100% - 450px); }
+}
 @media print { .original, .leaf-no, .read-foot, .read-thread, .page-panel, .type-line, .selbar, .ocr-notice, .ocr-crop { display: none; } }
 
 /* After the last words: what to read next, bound as the theme binds it (js/places/book-end.js). */

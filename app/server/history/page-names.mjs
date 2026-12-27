@@ -1,3 +1,4 @@
+import { displayBook } from '../book-title.mjs';
 // What a page of an earlier day is called where you know it from. The history knows files; you know a book, a source, a
 // question. A page that is still there has the name it has now, one that is gone the name it had on that day.
 import fs from 'node:fs/promises';
@@ -31,7 +32,7 @@ function namer(now, then, trashed) {
   const read = { now: (rel) => held('now ' + rel, () => now(rel)), then: (rel) => held('then ' + rel, () => then(rel)) };
   const once = async (rel) => (await read.now(rel)) ?? (await read.then(rel)) ?? '';
   const book = async (id) => {
-    const meta = json(await once(`books/${id}/meta.json`));
+    const meta = displayBook(json(await once(`books/${id}/meta.json`)));
     if (word(meta?.title)) return { name: word(meta.title), of: by(meta) };
     const gone = (await trashed()).find((x) => x.originalId === id);
     return { name: word(gone?.title) || plain(id), of: by(gone) };

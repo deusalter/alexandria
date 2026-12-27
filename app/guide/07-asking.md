@@ -8,7 +8,7 @@ What an agent writes stays in its margin. *Edits*, in the Studio, has one look o
 
 In the Studio or a note that belongs to your draft, press `Alt K` for *Work*. Choose *Team* beside the agents’ names to have them divide the work and check one another’s changes. Press a name to leave that agent out. With one agent left, *Team* turns off.
 
-Choose *Change it* to let agents edit directly, or *Show me first* to decide before anything goes in. Use the arrow keys to switch. Each project remembers your choice. When agents disagree, choose *1 to decide* to see both sides.
+Choose *Change it* to let agents edit directly, or *Show me first* to decide before anything goes in. Use the arrow keys to switch. Each project remembers your choice. When agents disagree, their work says how much is left to decide: open it to see both sides.
 
 An agent remembers what the next conversation needs: who is who in your novel, and what you tell it of them there. When it has something wrong, say so, or say “forget that”, and it does. Of you it keeps, in your words and for all agents, how you like answers and how you read and write, and anything else when you say “remember that”; what was kept stands under the answer, with *Step back* beside it.
 

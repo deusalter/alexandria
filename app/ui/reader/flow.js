@@ -519,16 +519,16 @@ export function makeFlow(scroller, o) {
     const one = oneCol(); let cols = Math.max(1, Math.round((P.col.scrollWidth + geo.fold) / one));
     if (geo.spread && !P.rectoStart && cols === 2) {
       const cRect = P.col.getBoundingClientRect();
-      let maxDist = 0;
+      let maxFrom = -1;
       for (const el of P.col.children) {
         if (el.classList.contains('blank') || el.classList.contains('verso-blank')) continue;
         for (const r of el.getClientRects()) {
           if (!r.width && !r.height) continue;
-          const dist = rtl(P) ? cRect.right - r.left - P.col.scrollLeft : r.right - cRect.left + P.col.scrollLeft;
-          if (dist > maxDist) maxDist = dist;
+          const from = rtl(P) ? cRect.right - r.right - P.col.scrollLeft : r.left - cRect.left + P.col.scrollLeft;
+          if (from > maxFrom) maxFrom = from;
         }
       }
-      if (maxDist > 0 && maxDist <= geo.measure + 4) cols = 1;
+      if (maxFrom >= 0 && maxFrom < geo.measure + geo.fold / 2) cols = 1;
     }
     const lead = geo.spread && P.rectoStart ? 1 : 0;
     const ownPages = Math.max(1, cols - lead);

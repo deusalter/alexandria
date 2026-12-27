@@ -138,6 +138,25 @@ await check('without a sentence the shelf takes the whole width', async () => {
   await p.waitForSelector('.shelf.cells:not(.lib-paired) #book-w-moby-dick');
   ok(!await p.locator('.lib-passage').isVisible(), 'there are no words to show');
 });
+await check('the shelf follows the catalogue’s chapter and footnote references', async () => {
+  const p = await t.page('#library', { ready: '.shelf' });
+  await p.route('**/api/privacy/exclusions', route => route.fulfill({ json: {
+    items: [{ ref: 't-wave:1' }], allow: [{ ref: 'ms-wave/01' }], alike: { 'ms-wave/01': 'ms-wave/02' },
+  } }));
+  const got = await p.evaluate(async () => {
+    const { firstLine, passage, shelfAccess } = await import('/ui/js/library-passage.js'), A = window.ALEXANDRIA;
+    const may = await shelfAccess(), book = { id: 'w-wave', status: 'read' };
+    const draft = { id: 'ms-wave', chapters: [{ id: 'ms-wave/01', rawText: 'First.' }, { id: 'ms-wave/03', rawText: 'Third.' }] };
+    A.loadText = async () => ({ workId: book.id, footnotes: [{ id: 't-wave:fn1', block: 't-wave:1' }, { id: 'custom', block: 't-wave:2' }, { id: 'loose' }, { id: 'other', block: 't-wave:1' }] });
+    const note = { textId: 't-wave', workId: book.id, targetType: 'footnote' };
+    A.annotations.push({ ...note, id: 'a-blue', target: 'custom', quote: 'Blue.' },
+      { ...note, id: 'a-grey', target: 't-wave:fn1', quote: 'Grey.' }, { ...note, id: 'a-loose', target: 'loose', quote: 'Loose.' },
+      { ...note, targetType: undefined, id: 'a-other', target: 'other', quote: 'Other.' });
+    const mark = await passage(book, may);
+    return [firstLine(draft, may), mark.text, mark.href];
+  });
+  equal(got, ['Third.', 'Blue.', '#reader/t-wave?at=a-blue'], 'shelf references');
+});
 await check('closed drafts, books, chapters, paragraphs and marks give no shelf words', async () => {
   for (const ref of ['ms-the-salt-assize', 'w-moby-dick', 'ms-other/01', 't-hidden', 't-end:1', 'a-held']) await setExclusion(t.dir, ref);
   const p = await t.page('#library/w-moby-dick', { ready: '.shelf:not(.lib-paired) #book-w-moby-dick' });

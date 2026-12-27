@@ -483,7 +483,9 @@ export async function resolveAvailableWorkId(archiveDir, baseSlug, sourceHash, o
 
 const PRESERVED_USER_SCALAR_FIELDS = [
   'title',
+  'titleEdited',
   'short',
+  'shortEdited',
   'subtitle',
   'author',
   'authorSort',

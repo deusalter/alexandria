@@ -1,4 +1,4 @@
-import { displayBook } from './book-title.mjs';
+import { displayBook, displayChapter } from './book-title.mjs';
 import { splitParagraphs } from './paragraphs.mjs';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -30,7 +30,7 @@ import { wordsOn } from '../ui/js/mind/words-on.js';
 import { madeOf } from './sync/made.mjs';
 import { watchFolder, watchTree } from './watch-tree.mjs';
 
-export const SCHEMA_VERSION = 10; // rebuild chapter and search labels derived from filenames
+export const SCHEMA_VERSION = 11; // refresh work, chapter and search labels derived from author credits
 
 /** Where two agents disagree first, in the last answers there are: { by, text, against }. Null when they do not. */
 function partingOf(s) {
@@ -148,7 +148,7 @@ function onlyEntries(record, ...lists) {
   }
   return record;
 }
-export const cachedBook = (json) => displayBook(onlyEntries(parseCachedJson(json), 'passages'));
+const cachedBook = (json) => onlyEntries(parseCachedJson(json), 'passages');
 export const cachedManuscript = (json) => onlyEntries(parseCachedJson(json), 'parts', 'characters');
 export const cachedAgentWork = (json) => onlyEntries(parseCachedJson(json), 'evidence', 'history', 'revisions', 'sources');
 export const cachedQuestion = (json) => {
@@ -416,6 +416,8 @@ function extractPlainBlocksText(blocks, footnotes) {
 }
 
 function normalizeWorkRecord(dirName, meta, totalWorkWords) {
+  // Every catalogue reader sees the same labels. raw_meta_json retains the exact import.
+  meta = displayBook(meta);
   const workId = typeof meta.id === 'string' && meta.id ? meta.id : dirName;
   const h = fnv1a(workId);
   const title = typeof meta.title === 'string' && meta.title ? meta.title : dirName;
@@ -510,14 +512,7 @@ function normalizeTextRecord(workMeta, dirName, fileName, seq, ch) {
 
   const form = (typeof ch.form === 'string' && ch.form) || (stanzas > 0 && paragraphs === 0 ? 'verse' : speeches > 0 && paragraphs === 0 ? 'dialogue' : 'prose');
   const workShort = (typeof workMeta.short === 'string' && workMeta.short) || computeShortTitle(title);
-  // A one-chapter import can repeat the filename as the chapter name, too.
-  if (ch.title && (ch.title === workMeta.title || ch.title === workMeta.short)) {
-    const shown = displayBook(workMeta);
-    if (shown !== workMeta) {
-      const name = ch.title === workMeta.title ? shown.title : shown.short;
-      ch = { ...ch, title: name, label: ch.label === ch.title ? name : ch.label, short: ch.short === ch.title ? name : ch.short };
-    }
-  }
+  ch = displayChapter(ch, workMeta);
   const textTitle = (typeof ch.title === 'string' && ch.title) || `Chapter ${chNum}`;
   const textLabel = (typeof ch.label === 'string' && ch.label) || textTitle;
   let textShort = (typeof ch.short === 'string' && ch.short) || `ch. ${chNum}`;
@@ -1527,7 +1522,10 @@ export class ArchiveIndex extends EventEmitter {
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `),
 
-      getManuscriptByDir: db.prepare('SELECT id FROM manuscripts WHERE dir_name = ?'),
+      getManuscriptByDir: db.prepare('SELECT id, title FROM manuscripts WHERE dir_name = ?'),
+      countMsChapters: db.prepare('SELECT count(*) AS n FROM manuscript_chapters WHERE dir_name = ?'),
+      wordsForText: db.prepare('SELECT words FROM manuscript_chapters WHERE dir_name = ? AND seq = ? AND raw_text = ?'),
+      sameMsChapter: db.prepare('SELECT 1 FROM manuscript_chapters WHERE dir_name = ? AND seq = ? AND data_json = ?'),
       deleteManuscriptByDir: db.prepare('DELETE FROM manuscripts WHERE dir_name = ?'),
       deleteMsChaptersByDir: db.prepare('DELETE FROM manuscript_chapters WHERE dir_name = ?'),
       upsertManuscript: db.prepare(`
@@ -2127,7 +2125,7 @@ export class ArchiveIndex extends EventEmitter {
     const bookDir = path.join(this.archiveDir, 'books', dirName);
     const rawMeta = await safeReadJson(path.join(bookDir, 'meta.json'));
     if (!rawMeta || typeof rawMeta !== 'object' || Array.isArray(rawMeta)) return null;
-    const work = displayBook(normalizeWorkRecord(dirName, rawMeta, 0));
+    const work = normalizeWorkRecord(dirName, rawMeta, 0);
     const textFiles = (await safeReadDir(path.join(bookDir, 'text')))
       .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.json'))
       .map((d) => d.name)
@@ -4381,7 +4379,8 @@ export class ArchiveIndex extends EventEmitter {
         }
       }
     }
-    if (!anyChanged && this.getMeta('drafts_counted') === '1') {
+    const counted = this.getMeta('drafts_counted') === '1';
+    if (!anyChanged && counted) {
       return { scanned, updated: 0, removed: 0, changes: [] };
     }
 
@@ -4438,7 +4437,10 @@ export class ArchiveIndex extends EventEmitter {
 
       if (matchedFile) usedMdFiles.add(matchedFile);
       const paragraphs = splitParagraphs(rawMarkdown);
-      const words = wordsIn(rawMarkdown);
+      // Still read the file. Only its exact text, under the current counting
+      // rules, can spare a recount. A date or a revision alone cannot.
+      const prior = counted && this._stmts.wordsForText.get(dirName, chapters.length, rawMarkdown);
+      const words = prior ? prior.words : wordsIn(rawMarkdown);
 
       chapters.push({
         id: chId,
@@ -4584,10 +4586,16 @@ export class ArchiveIndex extends EventEmitter {
     const msFilePrefix = `manuscripts/${dirName}/`;
     this._runTx(() => {
       const oldMs = this._stmts.getManuscriptByDir.get(dirName);
-      this._stmts.deleteSearchByPrefix.run(msChPrefix, msChPrefix);
+      // Search keys follow array positions. A shorter book must leave no
+      // tail behind, and its title belongs to every search result.
+      const keep = counted && oldMs?.id === msId && oldMs.title === msMetaObj.title &&
+        this._stmts.countMsChapters.get(dirName).n === chapters.length;
+      if (!keep) {
+        this._stmts.deleteSearchByPrefix.run(msChPrefix, msChPrefix);
+        this._stmts.deleteMsChaptersByDir.run(dirName);
+      }
       this._stmts.deleteSearchByPrefix.run(msPlanPrefix, msPlanPrefix);
       this._stmts.deleteSearchByKey.run(`ms-dir:${dirName}`);
-      this._stmts.deleteMsChaptersByDir.run(dirName);
       this._stmts.deleteManuscriptByDir.run(dirName);
       this._stmts.deleteFilesByPrefix.run(msFilePrefix);
 
@@ -4616,7 +4624,11 @@ export class ArchiveIndex extends EventEmitter {
       );
 
       for (let i = 0; i < chapters.length; i++) {
-        const ch = chapters[i];
+        const ch = chapters[i], data = JSON.stringify(ch);
+        // Compare all the fields, including order-dependent ids, summaries
+        // for empty chapters, and the text itself, inside the transaction.
+        if (keep && this._stmts.sameMsChapter.get(dirName, i, data) &&
+            this._stmts.getSearchDocId.get(msChPrefix + i)) continue;
         this._stmts.upsertMsChapter.run(
           sqlStr(dirName),
           sqlInt(i),
@@ -4627,7 +4639,7 @@ export class ArchiveIndex extends EventEmitter {
           sqlStr(ch.title),
           sqlInt(ch.words),
           sqlStr(ch.lastEdited),
-          JSON.stringify(ch),
+          data,
           sqlStr(ch.rawText)
         );
         this._stmts.upsertSearch.run(
