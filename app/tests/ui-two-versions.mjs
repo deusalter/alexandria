@@ -43,6 +43,17 @@ try {
   const page = await ctx.newPage();
   page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
   page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(() => {
+    window.syncReads = [];
+    const send = window.fetch;
+    window.fetch = function (url, ...args) {
+      if (/\/api\/sync\/(conflicts|status)$/.test(url)) {
+        const early = document.documentElement.hasAttribute('data-first') || document.getElementById('main')?.classList.contains('comes');
+        window.syncReads.push(early ? 'early' : url.split('/').pop());
+      }
+      return send.call(this, url, ...args);
+    };
+  });
   const goTo = hash => page.evaluate(x => { location.hash = x; }, hash);
   const note = name => '#human-memory/n/Bar/' + name + '.md';
   const at = name => page.waitForFunction(x => decodeURIComponent(location.hash) === x, note(name));
@@ -52,6 +63,8 @@ try {
   await runner.check('the tab stands on the page with two versions, and nowhere else', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant${note('This')}`);
     await page.waitForSelector('a#two');
+    const reads = await page.evaluate(() => window.syncReads);
+    must(reads.slice(0, 2).join() === 'conflicts,status', 'before the first page stood still: ' + reads);
     must((await page.textContent('#two')) === 'Two versions', 'what the tab says');
     for (const [hash, sel] of [[note('One'), '.ns .sheet'], ['#human-memory/f/Bar', '.fp-row'], ['#library', '.page.library, .page']]) {
       await goTo(hash); await page.waitForSelector(sel);
