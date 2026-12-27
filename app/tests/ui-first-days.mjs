@@ -44,14 +44,16 @@ await t.runner.check('two books one evening, two passages with a gap, a reading 
 for (const theme of ['mordant', 'legenda', 'habitus', 'glossa', 'tacet', 'engine', 'lucubration', 'proof', 'selvedge', 'fairsheet', 'zwischenraum']) {
   await t.runner.check('the book and its mark fit beside the sitting in ' + theme, async () => {
     const p = await t.page('#your-reading', { ready: '.yr-cord', query: '?theme=' + theme });
-    const fits = await p.evaluate(async () => {
+    const layout = await p.evaluate(async () => {
       await document.fonts.ready;
       const rect = s => document.querySelector(s).getBoundingClientRect();
       const book = rect('.yr-chosen'), mark = rect('.yr-cord [data-book]'), detail = rect('.yr-detail');
-      return document.documentElement.dataset.theme === theme && book.width > rect('button.yr-volume').width &&
-        book.right < mark.left && mark.right < detail.left && mark.bottom <= book.bottom && detail.bottom <= innerHeight;
+      return { theme: document.documentElement.dataset.theme, larger: book.width > rect('button.yr-volume').width,
+        separated: book.right < mark.left && mark.right < detail.left, aboveShelf: mark.bottom <= book.bottom,
+        visible: detail.bottom <= innerHeight };
     });
-    ok(fits, 'selected book, cord and text have room');
+    equal(layout.theme, theme, 'theme');
+    ok(layout.larger && layout.separated && layout.aboveShelf && layout.visible, JSON.stringify(layout));
   });
 }
 for (const day of [16, 17, 18, 19, 20]) rows.push(sitting(moby, day, 19, 0));
