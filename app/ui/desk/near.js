@@ -134,7 +134,7 @@ export function makeNear(room) {
     return { host: P.body, watch: P.right, left: side.left, width: side.width, top: line.top, start: page.top, end: page.bottom - 64, taken: P.items.right.map(x => x.el) };
   });
   function update(u) {
-    if (u.docChanged || u.selectionSet || (u.focusChanged && u.view.hasFocus)) local.wait();
+    if (u.docChanged || u.selectionSet || (u.focusChanged && u.view.hasFocus && !local.visible)) local.wait();
     else if (u.geometryChanged) local.move();
     if (!on()) { if (here || stand || flight) leave(); return; }
     if (wish && !resting && (u.docChanged || u.selectionSet)) resting = setTimeout(rests, LONG);

@@ -16,6 +16,10 @@ export function shortMatch({ excerpt, terms }) {
   const plain = excerpt.replace(/\s+/g, ' ').trim(), parts = plain.split(' ');
   if (parts.length <= 17) return plain;
   const shared = new Set(terms), hits = parts.map(s => shared.has(s.toLowerCase().normalize('NFD').replace(/[^\p{L}]/gu, '')));
+  for (const sentence of plain.split(/(?<=[.!?]) +/)) {
+    const words = sentence.split(' ');
+    if (words.length <= 17 && words.filter(s => shared.has(s.toLowerCase().replace(/[^\p{L}]/gu, ''))).length >= shared.size) return sentence;
+  }
   let at = 0, best = -1;
   for (let i = 0; i <= Math.max(0, parts.length - 13); i++) {
     const count = hits.slice(i, i + 13).filter(Boolean).length;
@@ -155,5 +159,5 @@ export function nearbyNote({ api, store, toast }, root, source, space) {
   listen(window, 'resize', move);
   listen(root, 'input', wait);
   wait();
-  return { wait, move, clear, destroy() { left = true; changed(); elsewhere(); events.abort(); clear(); } };
+  return { get visible() { return !!button && !(page || button).hidden; }, wait, move, clear, destroy() { left = true; changed(); elsewhere(); events.abort(); clear(); } };
 }

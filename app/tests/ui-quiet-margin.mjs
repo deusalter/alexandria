@@ -48,6 +48,8 @@ try {
   await shown();
   await page.keyboard.press('Alt+Shift+w');
   assert.equal(await line.count(), 0);
+  assert.deepEqual(errors, []);
+  assert.match(await page.locator('#toast').textContent(), /Step back/);
   await page.locator('#toast button').filter({ hasText: 'Step back' }).click({ timeout: 4000 });
   await shown();
   await page.keyboard.press('Alt+Shift+w');
