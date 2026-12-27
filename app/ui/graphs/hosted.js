@@ -240,21 +240,22 @@ export function hosted(g) {
           const otherIdx = edges[ck].source === chIdx ? edges[ck].target : edges[ck].source;
           if (otherIdx === i) continue;
           if (edges[ck].kind !== 'contains') {
-            addTie(ck, otherIdx, true);
+            // Surface notes/annotations attached to chapters on the book card, without hijacking chapter/discovery links.
+            if (edges[ck].kind === 'annotates' || nodes[otherIdx]?.type === 'note') addTie(ck, otherIdx, true);
             continue;
           }
-          // Walk chapter -> marked passage -> notes/ties so paragraph-level annotations appear above chapters.
+          // Walk chapter -> marked passage -> notes so paragraph-level annotations and marks appear above chapters.
           if (nodes[otherIdx]?.type === 'passage') {
-            let hasNote = false;
+            let hasMark = nodes[otherIdx].provenance === 'human';
             for (const pk of touching[otherIdx]) {
               if (edges[pk].kind === 'contains') continue;
               const pOther = edges[pk].source === otherIdx ? edges[pk].target : edges[pk].source;
-              if (pOther !== i && pOther !== chIdx) {
+              if (pOther !== i && pOther !== chIdx && (edges[pk].kind === 'annotates' || nodes[pOther]?.type === 'note')) {
                 addTie(pk, pOther, true);
-                hasNote = true;
+                hasMark = true;
               }
             }
-            if (hasNote && !seen.has(otherIdx)) {
+            if (hasMark && !seen.has(otherIdx)) {
               seen.add(otherIdx);
               list.push({ k: ck, otherIdx, rank: 2.5, weight: edges[ck].weight || 0, marked: true });
             }
