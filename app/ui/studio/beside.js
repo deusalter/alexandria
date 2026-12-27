@@ -99,8 +99,12 @@ export function makeBeside(o) {
   }
   // It takes the keyboard when you open it, not when it opens with the manuscript.
   function show(by, to = true) { from = by || null; const still = to ? watch() : () => false; open = true; el.hidden = false; resize(); const it = o.get(); const n = it?.chapter != null && [o.store.get(P.kept, null)?.n, it.chapter].find((k) => k != null && sectionOf(P.of(), 'chapter', k)); const then = () => { if (to) focus(still); }; if (n || n === 0) { chapter(n).then(then); } else if (it?.note) note(it.note, { quiet: !to }).then(then); else if (it?.question) question(it.question, to).then(then); else if (it?.work && o.ctx.A.get(it.work)) read(it.work, null, still).then((ok) => ok && then()); else choose(to); }
+  const editable = (n) => !!n && (n.isContentEditable || n.matches?.('input, textarea, select'));
+  const editing = () => open && el.contains(document.activeElement) && editable(document.activeElement);
+  const whole = () => o.host.clientWidth < 1000 * o.scale();
   // At one line of one book, whatever stood here before.
   async function at(id, to, { focus: takeFocus = true } = {}) {
+    if (editing() || (takeFocus === false && whole())) return false;
     const still = takeFocus ? watch() : () => false;
     open = true; el.hidden = false; resize(); if (o.get()?.work !== id) o.set({ work: id });
     if (!await read(id, to, still)) return;
@@ -116,5 +120,5 @@ export function makeBeside(o) {
   function key(e) { if (!open || !el.contains(e.target)) return false; if (altKey(e) === 'b') return false; if (reader?.key(e)) return true; if (leaf && place.contains(e.target)) { if (enter(e) && leaf.reads(e.target)) { leaf.write(); return true; } if (e.key !== 'Escape' || leaf.busy()) return false; leaf.close(); } if (second && enter(e) && e.target === second.view.contentDOM) { change(); return true; } if (second && e.altKey && /^Page(Up|Down)$/.test(e.key)) return second.step(e.key === 'PageUp' ? -1 : 1); if (e.key === 'Escape') { if (el.classList.contains('whole')) close(); else o.onClose(null); return true; } return false; }
   /** A note has keys of its own, as in Notes. */
   const holds = (e) => !!leaf && !leaf.asked && place.contains(e.target) && altKey(e) !== 'b';
-  return { el, show, at, bring, close, prepare, resize, key, holds, get open() { return open; }, get reader() { return reader; }, again() { if (reader?.flow) reader.again(); second?.dress(); leaf?.look?.(); }, dress() { second?.dress(); }, follow(u) { second?.follow(u); leaf?.follow?.(u); }, destroy() { leave(); el.remove(); o.root.style.marginInlineEnd = ''; } };
+  return { el, show, at, bring, close, prepare, resize, key, holds, editing, whole, get open() { return open; }, get reader() { return reader; }, again() { if (reader?.flow) reader.again(); second?.dress(); leaf?.look?.(); }, dress() { second?.dress(); }, follow(u) { second?.follow(u); leaf?.follow?.(u); }, destroy() { leave(); el.remove(); o.root.style.marginInlineEnd = ''; } };
 }

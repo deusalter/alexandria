@@ -170,7 +170,8 @@ export function makeSources(given) {
     const b = act('Read', once(async () => {
       let fetched = false;
       if (!work || (gone(work) && canRead(it.r.s))) { fetched = true; b.classList.add('working'); b.setAttribute('aria-busy', 'true'); try { work = await readSource(o.api, it.id, o.arrived); await load(); } catch (e) { o.say('It could not be opened. ' + e.message); return; } finally { b.classList.remove('working'); b.removeAttribute('aria-busy'); } if (dead || !b.isConnected) return; }
-      const on = document.activeElement, kept = !fetched || !on || on === document.body || el.contains(on);
+      const on = document.activeElement, kept = !fetched || !on || on === document.body || on === b;
+      if (!kept && o.page) return;
       if (kept) close();
       o.read(work, { focus: kept });
     })); return b;
