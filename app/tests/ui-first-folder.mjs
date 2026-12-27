@@ -44,17 +44,22 @@ try {
       if (progress) window.counts.push([progress.getAttribute('aria-label'), Number(progress.getAttribute('aria-valuenow')), Number(progress.getAttribute('aria-valuemax')), progress.textContent]);
     }).observe(at, { childList: true, subtree: true, attributes: true });
   });
+  const events = [];
+  getActiveArchiveIndex(archiveDir).on('reading', count => events.push(count));
   const res = await fetch(url + '/api/notes/import/obsidian/run', {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Alexandria-Token': srv.token },
     body: JSON.stringify({ vaultPath, folders: [{ path: 'North', action: 'notes' }] }),
   });
   assert.equal((await res.json()).report.copied, 240);
   await page.locator('#finder .fi-hit').filter({ hasText: 'Whimbrel' }).first().waitFor();
+  await page.waitForFunction(() => window.counts.length && document.getElementById('reading-files').hidden);
   const counts = await page.evaluate(() => window.counts);
+  assert.ok(!counts.slice(counts.findIndex(([what]) => what === 'Reading notes')).some(([what]) => what === 'Reading files'), 'never returns to copying after indexing');
   for (const label of ['Reading files', 'Reading notes']) {
     const steps = counts.filter(([what]) => what === label);
     for (const [, n, total, text] of steps) assert.equal(text, n + ' of ' + total + (label === 'Reading files' ? ' files' : ' notes'));
-    assert.ok(steps.some(([,n,total]) => n > 0 && n < total && total === (label === 'Reading files' ? 240 : 241)), label);
+    assert.ok(steps.some(([,n,total]) => n > 0 && n < total && total === (label === 'Reading files' ? 240 : 241)),
+      label + ' ' + JSON.stringify({ last: steps.slice(-5), events: events.slice(-8) }));
   }
   assert.equal(getActiveArchiveIndex(archiveDir).readingNow(), null);
   assert.equal(await input.inputValue(), 'whimbrel');
