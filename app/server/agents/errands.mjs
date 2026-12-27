@@ -6,6 +6,7 @@
 // passages, marked as data. An errand starts because somebody pressed for it, never by itself: what
 // was running or waiting when the app closed stands as stopped until the person lets it go on.
 
+import { projectRules } from './project-rules.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -19,7 +20,7 @@ import { newId } from '../given-ids.mjs';
 import { getMachineHistoryTag } from '../history/engine.mjs';
 import {
   deleteProposedNote,
-  getExclusions,
+  exclusionsForAgents,
   loadArchiveExclusionMap,
   matchExclusion,
   previewOutbound,
@@ -139,7 +140,7 @@ function piecesOf(text, limit) {
 const markOf = (pieces) => digest(JSON.stringify(pieces.map((p) => p.words)));
 
 export async function privacyOf(archiveDir) {
-  const exclusions = await getExclusions(archiveDir);
+  const exclusions = await exclusionsForAgents(archiveDir);
   const map = exclusions.items.length > 0 ? await loadArchiveExclusionMap(archiveDir) : null;
   return (ref, meta) => (map ? matchExclusion(exclusions, ref, meta, map) : null);
 }
@@ -479,19 +480,21 @@ async function ask(archiveDir, id, controller, { prompt, items, excluded, key })
   await mayGo(archiveDir, (await readErrand(archiveDir, id))?.about);
   const rec = await change(archiveDir, id, (r) => { r.calls.made += 1; });
   if (!rec || controller.signal.aborted) throw Object.assign(new Error('Stopped.'), { aborted: true });
+  const ref = items.find(i => isDraft(i.ref))?.ref || (rec.books.length === 1 && rec.books[0].id);
+  const rules = await projectRules(archiveDir, rec.agent, isDraft(ref) ? { ref } : rec.about, prompt);
   const sent = await recordOutbound(archiveDir, {
     agent: rec.agent,
     purpose: 'errand',
     place: 'errand',
     threadId: id,
-    items: [{ ref: `${id}:question`, kind: 'errand-question', title: 'Your question', text: rec.question },
+    items: [...rules.items, { ref: `${id}:question`, kind: 'errand-question', title: 'Your question', text: rec.question },
       ...(rec.about ? [{ ref: rec.about.ref, workId: rec.about.workId || undefined, kind: 'anchor', title: 'The words it is asked about', text: pointedAt(rec.about).quote }] : []), ...items],
     excluded: (excluded || []).slice(0, 30),
   });
   const raw = await streamAgentReply({
     agent: rec.agent,
     prompt,
-    typed: rec.question,
+    typed: rec.question, rules,
     archiveDir,
     outboundId: sent.id,
     signal: controller.signal,

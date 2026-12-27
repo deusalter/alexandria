@@ -67,8 +67,11 @@ async function tabAudit(page, placeKey, maxTabs = 20) {
     const cur = await page.evaluate((allow) => {
       const el = document.activeElement;
       if (!el || el === document.body || el === document.documentElement) return { lost: true };
-      const r = el.getBoundingClientRect();
-      const cs = getComputedStyle(el);
+      // On the shelf the visible focus ring follows the book named by aria-activedescendant.
+      const active = el.matches('.shelf') && document.getElementById(el.getAttribute('aria-activedescendant'));
+      const target = active && el.contains(active) ? active : el;
+      const r = target.getBoundingClientRect();
+      const cs = getComputedStyle(target);
       const line = el.matches('input') && getComputedStyle(el.parentElement).boxShadow; // a field may show it on the line it stands on
       const caret = el.isContentEditable && getSelection().rangeCount && getSelection().focusNode; // a page of text shows the caret, and nothing round itself
       const written = caret && (caret.nodeType === 1 ? caret : caret.parentElement).getBoundingClientRect();

@@ -195,13 +195,19 @@ export function closedWhereItIs(rules, fromRel, toRel) {
   return rules.allow.some(its) ? { ...rules, allow: rules.allow.filter((x) => !its(x)) } : rules;
 }
 
+// The rules reader itself uses the pure functions above.
+async function forAgents(archiveDir) {
+  const { exclusionsForAgents } = await import('../memory/privacy.mjs');
+  return exclusionsForAgents(archiveDir);
+}
+
 export async function isNoteAllowedForAgents(archiveDir, relPath) {
-  const doc = await readPrivacyDoc(archiveDir);
+  const doc = await forAgents(archiveDir);
   return evaluateAgentAccess(doc, relPath, { isFolder: false }).allowed;
 }
 
 export async function isFolderAllowedForAgents(archiveDir, folderPath) {
-  const doc = await readPrivacyDoc(archiveDir);
+  const doc = await forAgents(archiveDir);
   return evaluateAgentAccess(doc, folderPath, { isFolder: true }).allowed;
 }
 
