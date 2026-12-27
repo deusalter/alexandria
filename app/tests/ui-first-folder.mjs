@@ -54,13 +54,22 @@ try {
   // Start copying with a previous empty answer already on the screen.
   const none = page.locator('#finder .fi-none');
   await none.waitFor();
-  index.importing(1, 240);
-  await page.locator('#finder .reading-files').waitFor();
   const noOffer = async () => {
     assert.equal(await none.count(), 0, 'an unfinished search cannot say Nothing found');
     assert.equal(await page.locator('#finder .fi-make').isVisible(), false);
     assert.equal(await page.locator('#finder .fi-hit').count(), 0, 'no row to create a duplicate');
   };
+  // The worker can be busy before the first progress count is known.
+  const cold = mock.method(index, 'isColdIndexing', () => true);
+  try {
+    index.emit('reading', null);
+    await none.waitFor({ state: 'detached' });
+    await noOffer();
+  } finally { cold.mock.restore(); }
+  index.emit('reading', null);
+  await none.waitFor();
+  index.importing(1, 240);
+  await page.locator('#finder .reading-files').waitFor();
   await noOffer();
   await page.keyboard.press('Shift+Enter');
   await page.keyboard.press('Enter');
