@@ -1729,7 +1729,20 @@ export class ArchiveIndex extends EventEmitter {
   startFolderList(sync) {
     if (!this._largeFolder || this.folderList) return;
     this.setMeta('notes_list_pending', 'folder');
-    this.folderList = sync().then(() => {
+    // Two parsers competing with the first page cost more than the work
+    // they save. Give the archive a head start. A save still runs at once.
+    const headStart = new Promise(resolve => {
+      const check = () => {
+        const notes = this._coldIndexing.notes;
+        if (this.isColdIndexing() && !(notes && notes.indexedNotes * 3 >= notes.totalNotes)) return;
+        this.off('reading', check);
+        resolve();
+      };
+      this.on('reading', check);
+      this.waitForColdIndex().then(check);
+      check();
+    });
+    this.folderList = headStart.then(sync).then(() => {
       if (!this.closed) this.setMeta('notes_list_pending', '');
     }).catch(err => {
       if (!this.closed && err.name !== 'AbortError' && this.listenerCount('error')) this.emit('error', err);
