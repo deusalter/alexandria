@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readingDays, pace, sum } from '../ui/reading/days.js';
+import { lastLine } from '../ui/reading/last-line.js';
 
 process.env.TZ = 'America/New_York';
 function read(date, minutes = 15, kind = 'read') {
@@ -35,4 +36,11 @@ assert.deepEqual([...night.days.keys()], ['2025-12-31']);
 assert.equal(night.thisYear, 0);
 assert.deepEqual(pace([read('2026-01-01'), read('2026-01-02', 30, 'aside')]), { wpm: 200, pph: 48, printed: false });
 assert.equal(pace([read('2026-01-01', 12, 'listen')]), null);
+assert.equal(lastLine([]), '');
+assert.equal(lastLine([read('2026-01-01', 12, 'aside')]), '');
+const late = [read('2025-12-31T23:45:00', 30), read('2026-01-01T01:30:00', 30, 'listen')];
+assert.equal(lastLine(late), '1 hour · 31 December 2025');
+assert.equal(lastLine(late, { boundary: 0 }), '1 hour over 2 days · 31 December 2025 – 1 January 2026');
+assert.equal(lastLine([read('2026-02-28'), read('2026-03-01T12:00:00')]), '30 min over 2 days · 28 February–1 March 2026');
+console.log('PASS the last line observes the chosen day boundary and recorded hours');
 console.log('Reading days: all passed');

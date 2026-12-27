@@ -37,14 +37,15 @@
 .yr-books em { font-size: 2vw; }
 .yr-row { align-items: center; border-top: 1px solid var(--rule); padding-block: 1vh; font-size: max(17px, 1.25vw); }
 .yr-row > :first-child { width: 29%; }
-.yr-trace { position: relative; flex: 1; margin-right: 1vw; height: 3vw; border-bottom: 1px solid var(--rule); }
+.yr-trace { position: relative; flex: 1; margin-right: max(14px, 1vw); height: max(30px, 3vw); border-bottom: 1px solid var(--rule); }
 .yr-books .yr-title i { width: .32em; height: 1.1em; border-radius: .04em; transform: none; vertical-align: -.15em; box-shadow: inset .06em 0 #0002; background-image: linear-gradient(transparent 14%, #fff8 14% 17%, transparent 17% 79%, #fff8 79% 82%, transparent 82%); }
-.yr-trace button { position: absolute; bottom: 0; width: max(4px, .28vw); transform: translateX(-50%); }
-.yr-trace button::before { content: ""; position: absolute; inset: 0; background: currentColor; transform-origin: bottom; }
+.yr-trace button { position: absolute; bottom: 0; width: 28px; height: 100%; transform: translateX(-50%); }
+.yr-trace button::before { content: ""; position: absolute; bottom: 0; left: 50%; translate: -50% 0; height: var(--height); width: max(4px, .28vw); background: currentColor; transform-origin: bottom; }
 .yr-trace .yr-leaf::before { transform: rotate(24deg); border-radius: 100% 0; width: .45vw; }
 .yr-trace .yr-stroke::before { transform: rotate(7deg); clip-path: polygon(0 100%, 15% 4%, 45% 90%, 65% 0, 85% 80%, 100% 20%, 100% 97%); }
-.yr-trace button:is(:focus-visible,:hover) { z-index: 1; }
-.yr-trace button:is(:focus-visible,:hover)::after { content: attr(aria-label); position: absolute; bottom: 100%; right: 0; padding: .25em .6em; white-space: nowrap; color: var(--ground-ink); background: var(--ground); font: max(14px, 1vw) var(--f-you); }
+.yr-trace button:is(:focus-visible,.yr-near) { z-index: 1; }
+.yr-trace button:is(:focus-visible,.yr-near)::after { content: attr(aria-label); position: absolute; bottom: 100%; right: var(--right); padding: .25em .6em; width: max-content; max-width: 28vw; overflow-wrap: anywhere; color: var(--ground-ink); background: var(--ground); font: max(14px, 1vw) var(--f-you); pointer-events: none; }
+.yr-list .yr-row:first-child button:is(:focus-visible,.yr-near)::after { top: 100%; bottom: auto; }
 .yr-axis, .yr-axis .yr-trace { border: none; }
 .yr-bindings { min-height: 0; display: flex; flex-direction: column; margin-block: 3vh 0; }
 .yr-list { overflow: auto; padding-inline: .4em; margin-inline: -.4em; }
