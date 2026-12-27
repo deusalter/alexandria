@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { fold } from '../../ui/js/match.js';
 import { tagsAsked } from '../../ui/js/mind/tags.js';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -51,7 +52,7 @@ import {
   queryNamed,
   querySearchNotes,
 } from './index-db.mjs';
-import { notifyArchiveChanged } from '../index-db.mjs';
+import { getActiveArchiveIndex, notifyArchiveChanged } from '../index-db.mjs';
 import { wrote } from '../writers.mjs';
 import { began, keepWhatGoes, lookForYours, wentTo } from '../written-over.mjs';
 import {
@@ -582,6 +583,16 @@ function buildTrail(folderNorm) {
   return trail;
 }
 
+// Only a view which follows the reading count can use an unfinished list.
+// An explicit sync and callers outside those three views still wait.
+async function forDisplay(archiveDir, sync, partial) {
+  if (!sync && partial && getActiveArchiveIndex(archiveDir)?.readingFolder()) {
+    const db = await openNoteIndex(archiveDir);
+    return { db, folders: db.prepare('SELECT path FROM folders ORDER BY path').all().map(row => row.path) };
+  }
+  return ensureNoteIndexReady(archiveDir, { force: Boolean(sync) });
+}
+
 /**
  * List one level of folders and direct files inside `folder` (fast warm SQLite query).
  * Each returned child folder includes recursive `notes` count, direct subfolder count,
@@ -590,10 +601,10 @@ function buildTrail(folderNorm) {
  */
 export async function getNotesTree(
   archiveDir,
-  { folder = '', includeAttachments = true, sync = false, forAgents = false } = {}
+  { folder = '', includeAttachments = true, sync = false, forAgents = false, partial = false } = {}
 ) {
   const folderNorm = validateRelPath(folder, { allowEmpty: true });
-  const { db, folders: allFolders } = await ensureNoteIndexReady(archiveDir, { force: Boolean(sync) });
+  const { db, folders: allFolders } = await forDisplay(archiveDir, sync, partial && !forAgents);
   const privacyDoc = await readPrivacyDoc(archiveDir);
 
   const prefix = folderNorm ? `${folderNorm}/` : '';
@@ -800,10 +811,12 @@ export async function listNotes(
     sync = false,
     among = [],
     near = false,
+    finder = null,
+    partial = false,
   } = {}
 ) {
   const folderNorm = validateRelPath(folder, { allowEmpty: true });
-  const { db } = await ensureNoteIndexReady(archiveDir, { force: Boolean(sync) });
+  const { db, folders } = await forDisplay(archiveDir, sync, partial);
   const access = agentAccess(await readPrivacyDoc(archiveDir));
 
   const cap = Math.max(1, Math.min(5000, Number(limit) || 500));
@@ -813,7 +826,8 @@ export async function listNotes(
   if (tagged && !asked.rest) sort = 'updated';
 
   if (among.length || (typeof q === 'string' && q.trim() && (!tagged || asked.rest))) {
-    const { total, rows } = among.length ? queryNamed(db, among) : queryListSearch(db, tagged ? asked.rest : q, {
+    const search = !among.length && ['notes', 'files'].includes(finder);
+    const { total, rows, fileCount } = among.length ? queryNamed(db, among) : queryListSearch(db, tagged ? asked.rest : q, {
       tagged,
       folder: folderNorm,
       recursive,
@@ -822,8 +836,19 @@ export async function listNotes(
       limit: cap,
       offset: off,
       nearlyToo: near,
+      finder: search ? finder : null,
     });
+    const named = [];
+    if (search && finder === 'notes' && !off && !tagged) {
+      const name = fold(q.trim().normalize('NFC'));
+      for (const path of folders) if (path && fold(path.split('/').pop().normalize('NFC')) === name) named.push({ path, notes: 0 });
+      if (named.length) {
+        const counts = db.prepare("SELECT folder, count(*) AS n FROM files WHERE kind IN ('markdown','text') GROUP BY folder").all();
+        for (const f of named) for (const r of counts) if (r.folder === f.path || r.folder.startsWith(f.path + '/')) f.notes += r.n;
+      }
+    }
     return {
+      ...(search && finder === 'notes' && !off ? { fileCount, folders: named } : {}),
       total,
       limit: cap,
       offset: off,
@@ -935,7 +960,7 @@ export async function listNotes(
  * written: { content, mtimeMs } answers a save. Another editor may have written just after it. The sender is told of
  * the version it wrote, never of theirs as its own, or its next save would take their words away without a conflict.
  */
-export async function getNote(archiveDir, relPath, { alreadyQueued = false, written = null } = {}) {
+export async function getNote(archiveDir, relPath, { alreadyQueued = false, written = null, partial = false } = {}) {
   const requestedPath = validateRelPath(relPath);
   const root = notesRootDir(archiveDir);
   await assertNoSymlinkEscape(root, requestedPath);
@@ -974,8 +999,13 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false, writ
   let db;
   if (alreadyQueued) {
     db = await openNoteIndex(archiveDir);
-    if (!isFullSyncDone(db)) await syncNoteIndex(archiveDir, { alreadyQueued });
-  } else ({ db } = await ensureNoteIndexReady(archiveDir));
+    // A save has already indexed this file. During a large first reading let
+    // the window ask for the full margin when the folder is ready. Holding
+    // the write queue for every other note would hold up the next keystrokes.
+    if (!isFullSyncDone(db) && !getActiveArchiveIndex(archiveDir)?.readingFolder()) {
+      await syncNoteIndex(archiveDir, { alreadyQueued });
+    }
+  } else ({ db } = await forDisplay(archiveDir, false, partial));
   const backlinks = queryBacklinks(db, normPath);
 
   if (kind === 'markdown') {
@@ -1571,7 +1601,7 @@ function buildPostMoveLookup(preLookup, movedMap) {
  * Rename or move a note, attachment, or folder, surgically updating all wiki-links,
  * embeds, local Markdown links, and Obsidian `.canvas` file nodes across the archive.
  */
-export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks = true } = {}) {
+export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks = true, linkRevisions } = {}) {
   const requestedFrom = validateRelPath(fromRaw);
   const requestedTo = validateRelPath(toRaw);
   if (!requestedTo.split('/').every(hasRoom)) throw httpError(400, 'That name is too long.');
@@ -1923,6 +1953,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
           const page = planned.was === contentRevision(rawBuf) ? planned : planned.work(planned.rel, rawBuf);
           if (page.changes > 0) {
             await atomicWriteFile(file, page.text, 'utf8', { lastLook: () => holdsNow(file, rawBuf.toString('utf8')) });
+            linkRevisions?.set(page.path, { was: page.was, rev: contentRevision(page.text) });
             updatedFiles.push({ path: page.path, count: page.changes });
           }
           if (page.skipped) skippedFiles.push({ path: page.path, reason: page.skipped });

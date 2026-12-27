@@ -122,7 +122,7 @@ function drawing(w, b, p, { u, night, small }) {
   if (mine && !b.face) strokes.push(...bundle(w, b, u));
   const cover = b.face ? coverType(titleOf(w), W - 62 * u, H - 100 * u, u) : null;
   if (cover && !hasPicture(w)) strokes.push(...stamp(b, cover, lettering, u).map((s) => (offered ? { ...s, a: s.a * .6 } : s)));
-  if (!bare && !mine && (!small || w.annotationCount)) { const g = plant(w, b, p.growth, u, small); strokes.push(...g.strokes); blobs.push(...g.blobs); over = highest(g) - H; }
+  if (!b.flat && !bare && !mine && (!small || w.annotationCount)) { const g = plant(w, b, p.growth, u, small); strokes.push(...g.strokes); blobs.push(...g.blobs); over = highest(g) - H; }
   return { strokes, blobs, bare, dark, cover, cloth, over };
 }
 const titleOf = (w) => w.short || w.title || 'Untitled';
@@ -136,29 +136,73 @@ function layersOf(blobs, { u, night, small }) {
     ? { color: PIGMENT[pig[0]], night: PIGMENT[pig[0]].map((v) => v * .88 + .06), blobs: list, dens: pig[1] ? .95 : .72, edge: .5, gran: .55, bloom: .25, wob: small ? 4 : 8, soft: .035, seed: pig.charCodeAt(0) }
     : { color: pig.map((v) => Math.min(.97, v)), night: pig, blobs: list, dens: 1, edge: .3, gran: .5, bloom: .12, wob: 1.6 * u, soft: .03, seed: 3 }));
 }
+// The coloured sheet only, before the pen. A remounted shelf can reuse it
+// even if its lettering has changed. Bound the retained pixels in this window.
+const sheets = new Map();
+let pixels = 0;
+function remember(key, picture) {
+  const area = picture.width * picture.height, limit = 4 * 1024 * 1024;
+  if (area > limit || sheets.has(key)) return;
+  while (pixels + area > limit) {
+    const [old, sheet] = sheets.entries().next().value;
+    sheets.delete(old);
+    pixels -= sheet.width * sheet.height;
+    sheet.close();
+  }
+  sheets.set(key, picture);
+  pixels += area;
+}
+
 /** Paints on a canvas whose top left corner is at x, y of the drawing. Without WebGL2 the shapes are filled flat.
     While the colours are still being made, the first time, the drawing stands there in ink alone and they come to it. */
 function paint(canvas, what) {
   const { x, y, w, h: height, strokes, blobs, look, seed } = what, dpr = Math.min(2, devicePixelRatio || 1), { night } = look;
   canvas.width = Math.max(1, Math.round(w * dpr)); canvas.height = Math.max(1, Math.round(height * dpr));
   Object.assign(canvas.style, { width: w + 'px', height: height + 'px' });
-  const g = canvas.getContext('2d'), plain = () => { g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = night ? '#000' : '#fff'; g.fillRect(0, 0, w, height); }, ink = (inks = INK) => { g.setTransform(dpr, 0, 0, dpr, 0, 0); G.draw(g, strokes, { inks: inks[night ? 'night' : 'day'], ox: x, oy: y, h: height }); };
-  const mine = canvas._paint = {}; canvas.toggleAttribute('data-dry', !Wash.ready()); if (canvas.dataset.dry === '') { mine.from = performance.now(); plain(); ink(DRY); Wash.soon(() => { if (canvas._paint === mine) soak(canvas, what); }); return; }
-  if (!Wash.paint(g, { x, y, w, h: height, dpr, night, seed, sheet: night ? [0, 0, 0] : [1, 1, 1], layers: layersOf(blobs, look) })) {
+  const g = canvas.getContext('2d'), plain = () => { g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = night ? '#000' : '#fff'; g.fillRect(0, 0, w, height); };
+  const ink = (pen, inks) => { pen.setTransform(dpr, 0, 0, dpr, 0, 0); G.draw(pen, strokes, { inks: inks[night ? 'night' : 'day'], ox: x, oy: y, h: height }); };
+  const mine = canvas._paint = { from: performance.now() };
+  if (!blobs.length) { plain(); ink(g, INK); canvas.removeAttribute('data-dry'); return; }
+  const job = { x, y, w, h: height, dpr, night, seed, shelf: true, sheet: night ? [0, 0, 0] : [1, 1, 1], layers: layersOf(blobs, look) };
+  const key = JSON.stringify(job);
+  const reuse = () => {
+    const sheet = sheets.get(key);
+    if (!sheet) return false;
+    g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(sheet, 0, 0);
+    ink(g, INK);
+    canvas.removeAttribute('data-dry');
+    return true;
+  };
+  if (reuse()) return;
+  canvas.dataset.dry = ''; plain(); ink(g, DRY);
+  const wanted = () => canvas._paint === mine && canvas.isConnected;
+  const failed = () => {
+    if (!wanted()) return;
     plain(); g.translate(-x, -y);
     for (const b of blobs) {
       const c = typeof b[7] === 'string' ? PIGMENT[b[7][0]] : b[7]; g.fillStyle = `rgb(${c.map((v) => Math.round(v * 255))})`;
       if (typeof b[7] !== 'string') g.fillRect(b[0] - b[2] - 2 * look.u, b[1] - b[3] - 2 * look.u, 2 * b[2] + 4 * look.u, 2 * b[3] + 4 * look.u);
       else { g.save(); g.translate(b[0], b[1]); g.rotate(b[5]); g.beginPath(); g.ellipse(0, 0, b[2] + b[4] * .6, b[3] + b[4] * .5, 0, 0, 7); g.fill(); g.restore(); }
     }
-  }
-  ink();
+    ink(g, INK); canvas.removeAttribute('data-dry');
+  };
+  // The shared queue checks this again just before sending a job.
+  Wash.away([job], ([picture]) => {
+    remember(key, picture);
+    if (wanted()) {
+      const wet = h('canvas', { width: canvas.width, height: canvas.height }), pen = wet.getContext('2d');
+      pen.drawImage(picture, 0, 0); ink(pen, INK);
+      soak(canvas, wet);
+    }
+    if (sheets.get(key) !== picture) picture.close();
+  }, { wanted: () => wanted() && !reuse(), failed });
 }
 /** The colour spreads in the drawing that already stands there: softly when it was long in coming, quickly when it was all but there. */
-function soak(canvas, what) {
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) { paint(canvas, what); return; }
-  const wet = h('canvas'), dry = h('canvas', { width: canvas.width, height: canvas.height }), g = canvas.getContext('2d'), from = performance.now(), mine = canvas._paint, long = from - mine.from > 400 ? 700 : 240; canvas.dataset.dry = long > 400 ? 'wet' : 'damp'; paint(wet, what); dry.getContext('2d').drawImage(canvas, 0, 0);
-  const step = (now) => { if (canvas._paint !== mine) return; const t = Math.max(0, Math.min(1, (now - from) / long)); g.setTransform(1, 0, 0, 1, 0, 0); if (t < 1) g.drawImage(dry, 0, 0); g.globalAlpha = t * (2 - t); g.drawImage(wet, 0, 0); g.globalAlpha = 1; if (t < 1) requestAnimationFrame(step); else canvas.removeAttribute('data-dry'); }; requestAnimationFrame(step);
+function soak(canvas, wet) {
+  const g = canvas.getContext('2d');
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) { g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(wet, 0, 0); canvas.removeAttribute('data-dry'); return; }
+  const dry = h('canvas', { width: canvas.width, height: canvas.height }), from = performance.now(), mine = canvas._paint, long = from - mine.from > 400 ? 700 : 240; canvas.dataset.dry = long > 400 ? 'wet' : 'damp'; dry.getContext('2d').drawImage(canvas, 0, 0);
+  const step = (now) => { if (canvas._paint !== mine || !canvas.isConnected) return; const t = Math.max(0, Math.min(1, (now - from) / long)); g.setTransform(1, 0, 0, 1, 0, 0); if (t < 1) g.drawImage(dry, 0, 0); g.globalAlpha = t * (2 - t); g.drawImage(wet, 0, 0); g.globalAlpha = 1; if (t < 1) requestAnimationFrame(step); else canvas.removeAttribute('data-dry'); }; requestAnimationFrame(step);
 }
 
 // ---------- the shelf ----------
@@ -184,7 +228,7 @@ export function shelf(el, ctx) {
     const u = unit(), css = getComputedStyle(el), W = el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight), room = now.room ? now.room() : { row: el.clientHeight, case: el.clientHeight };
     const books = now.all.map((w) => ({ id: w.id, title: spineTitle(titleOf(w)), mm: w.heightMm || (w.id.startsWith('ms-') ? 240 : 0), thick: w.spineMm || (w.id.startsWith('ms-') ? 30 : 0), reading: /reading/i.test(w.status || ''), marks: w.annotationCount, times: w.timesRead, came: w.lastOpened || w.acquired, least: hasPicture(w) ? 0 : 62 * u + Math.max(longest(titleOf(w), (word) => widthOf(word, 16 * u, 'cover')), longest(w.author || '', (word) => widthOf(word, 15 * u, 'cover'))) }));
     look = { u, night: night(), index: 0 };
-    const at = (wide) => plan({ books, groups: now.groups || [{ name: '', ids: books.map((b) => b.id) }], W: wide, H: room.row, caseH: room.case, u, chosen: now.selected, still: now.still, air: now.bare ? 60 : 130, measure: widthOf, nameWide });
+    const at = (wide) => plan({ books, groups: now.groups || [{ name: '', ids: books.map((b) => b.id) }], W: wide, H: room.row, caseH: room.case, u, room: now.roomOrder, journal: !!now.bind, chosen: now.selected, still: now.still, air: now.bare ? 60 : 130, measure: widthOf, nameWide });
     p = at(W);
     if (now.index) { look.index = now.index(!!p.scrolls); if (look.index) p = at(W - look.index); }
     look.small = p.mode === 'case';
@@ -197,9 +241,11 @@ export function shelf(el, ctx) {
     const u = look.u, bare = d.bare ? ' bare' : d.dark ? ' dark' : '';
     const it = h('div', { class: 'm-book' + (b.face ? ' face' : '') + bare + (w.offered ? ' offered' : ''), role: 'option', id: 'book-' + w.id, 'aria-label': [w.title, w.author].filter(Boolean).join(', '), 'aria-selected': String(w.id === now.selected),
       style: { width: b.w + 'px', height: b.h + 'px' }, onclick: () => now.select(w.id), ondblclick: () => now.open(w.id) });
-    if (b.face && hasPicture(w)) it.append(picture(coverOf(w), { draggable: 'false', onerror: () => lost(w) }));
+    if (b.flat) it.append(h('span', { class: 'lib-flat' }, titleOf(w)));
+    else if (b.face && hasPicture(w)) it.append(picture(coverOf(w), { draggable: 'false', onerror: () => lost(w) }));
     else if (b.face) it.append(h('span', { class: 'm-title', style: { fontSize: d.cover.px + 'px' } }, onBoard(titleOf(w), b.w - 62 * u, b.h - 100 * u, u, d.cover.px, (text, px) => widthOf(text, px, 'cover')).replace(/-/g, '\u2011')), h('span', { class: 'm-author' }, w.author || ''));
     else it.append(h('span', { class: 'm-spine', style: { fontSize: b.px + 'px' } }, spineTitle(titleOf(w))));
+    now.bind?.(it, w, b);
     return it;
   }
   function ground(canvas, W, seed, u, small, edge) {
@@ -222,7 +268,7 @@ export function shelf(el, ctx) {
       const w = workOf(b.id), key = [b.w.toFixed(1), b.h.toFixed(1), b.face, look.night, w.spineColor, w.offered, w.filled, w.annotationCount, w.timesRead, titleOf(w), w.author, w.binding, hasPicture(w) && coverOf(w)].join('|');
       let s = shown.get(b.id);
       if (!s || s.key !== key) {
-        const d = drawing(w, b, p, look), it = buttonOf(w, b, d), cv = h('canvas', { 'aria-hidden': 'true' }), side = SIDE * u, head = Math.min(floor, b.h + p.growth + HEAD * u);
+        const d = drawing(w, b, p, look), it = buttonOf(w, b, d), cv = h('canvas', { 'aria-hidden': 'true' }), side = Math.min(SIDE * u, edge - 1), head = Math.min(floor, b.h + p.growth + HEAD * u);
         paint(cv, { x: -side, y: -head, w: b.w + 2 * side, h: head + 4 * u, strokes: d.strokes, blobs: d.blobs, look, seed: G.hashStr(b.id) % 97 });
         cv.className = 'm-paint'; // beside its book, not inside it: what is moved by itself cannot be laid on the paper
         if (s) { for (const [now, was] of [[it, s.it], [cv, s.cv]]) { now.classList.add('turned'); now.style.transform = was.style.transform; was.replaceWith(now); } it.getBoundingClientRect(); } else stage.append(cv, it);
@@ -246,10 +292,10 @@ export function shelf(el, ctx) {
     const { u } = look, edge = parseFloat(getComputedStyle(el).paddingLeft), floor = p.rowH - p.base, W = el.clientWidth - look.index, strokes = [], blobs = [], items = [];
     for (const b of row.plan.books) {
       const w = workOf(b.id); if (!w) continue;
-      const lift = b.id === now.selected ? LIFT * u : 0, d = drawing(w, b, p, look), dx = edge + b.x, dy = floor - lift;
-      for (const s of d.strokes) { const q = new Float32Array(s.p); for (let i = 0; i < q.length; i += 3) { q[i] += dx; q[i + 1] += dy; } strokes.push({ ...s, p: q }); }
-      for (const o of d.blobs) blobs.push([o[0] + dx, o[1] + dy, ...o.slice(2)]);
-      const it = buttonOf(w, b, d); it.style.transform = `translate(${b.x}px, ${dy - b.h}px)`; items.push(it);
+      const lift = b.id === now.selected && !b.flat ? LIFT * u : 0, d = drawing(w, b, p, look), dx = edge + b.x, dy = floor - lift - (b.rise || 0);
+      for (const s of d.strokes) { const q = new Float32Array(s.p); for (let i = 0; i < q.length; i += 3) { q[i] += dx + (b.lean ? .044 * q[i + 1] : 0); q[i + 1] += dy; } strokes.push({ ...s, p: q }); }
+      for (const o of d.blobs) blobs.push([o[0] + dx + (b.lean ? .044 * o[1] : 0), o[1] + dy, ...o.slice(2)]);
+      const it = buttonOf(w, b, d); it.style.transform = `translate(${b.x}px, ${dy - b.h}px)` + (b.lean ? ' skewX(2.5deg)' : ''); items.push(it);
       if (lift) items.push(h('i', { class: 'm-under', style: { transform: `translate(${b.x}px, ${floor}px)`, width: b.w + 'px' } }));
     }
     const g = ground(null, W, row.i, u, true, edge).stroke; for (let i = 1; i < g.p.length; i += 3) g.p[i] += floor - 6.5 * u; strokes.push(g);

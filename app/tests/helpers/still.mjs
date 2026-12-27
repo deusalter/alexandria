@@ -63,6 +63,8 @@ function look() {
         const el = a.effect?.target;
         all.moving.push(`${a.animationName || a.transitionProperty || 'animation'} on ${el?.id ? '#' + el.id : el?.getAttribute?.('class') ? '.' + el.getAttribute('class').trim().split(/\s+/)[0] : el?.localName}`);
       }
+      // A worker painting the shelf has no timer on the page. Search pauses it.
+      if (w.document.querySelector('#main:not([inert]) .m-shelf [data-dry]')) all.moving.push('colour on the shelf');
       for (const f of w.document.querySelectorAll('iframe')) into(f.contentWindow);
     } catch {}
   };
@@ -140,18 +142,20 @@ export async function openWatched(browser, srv, { address = '#library', viewport
 
 const SOON = 5000; // what comes within five seconds is waited for
 const ONCE = /^setTimeout 6000 js\/main\.js/; // asks once, soon after the start, what the check of your files found
+const CLOCK = /^setInterval 5000 reader\/pace\.js/; // says every five seconds that you are still reading, and draws nothing
 const name1 = (t) => `${t.what} ${t.ms} ${t.at}`;
 
 /** Goes there and leaves it alone. What is still to come may come once: it is waited for, and must not be set again. */
 export async function still(app, name, hash) {
   await app.go(hash);
-  let left = (await app.quiet(name)).armed;
+  const armed = async () => (await app.quiet(name)).armed.filter((t) => !CLOCK.test(name1(t)));
+  let left = await armed();
   const long = left.filter((t) => (t.what !== 'setTimeout' || t.ms > SOON) && !ONCE.test(name1(t))).map(name1);
   assert.deepEqual(long, [], `${name} goes on: ${long.join('; ')}`);
   // What comes once is waited for. On a slow machine a picture can still be painted meanwhile, and leaves one of its own: only what comes again and again goes on.
   for (let i = 0; i < 4 && left.some((t) => t.ms <= SOON); i++) {
     await new Promise((r) => setTimeout(r, Math.max(...left.filter((t) => t.ms <= SOON).map((t) => t.ms))));
-    left = (await app.quiet(name)).armed.filter((t) => !ONCE.test(name1(t)));
+    left = (await armed()).filter((t) => !ONCE.test(name1(t)));
   }
   if (left.some((t) => t.ms <= SOON || t.what !== 'setTimeout')) assert.deepEqual(left.map(name1), [], `${name} goes on: ${left.map(name1).join('; ')}`);
   assert.ok(await app.undrawn(1100), `${name} is drawn again and again`);

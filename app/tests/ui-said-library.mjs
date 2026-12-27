@@ -48,13 +48,14 @@ try {
     once(await ear.press('Home', { quiet: 400, some: true }), /, option, chosen, (.*, )?1 of 300$/, 'Home');
     const end = await ear.press('End', { quiet: 400, some: true }), where = end.length ? '' : await page.evaluate(() => ` (keys at ${document.activeElement.tagName} ${document.activeElement.className}, shelf points at ${document.querySelector('.shelf').getAttribute('aria-activedescendant')})`);   // silence alone does not say why
     once(end, /, option, chosen, .*300 of 300$/, 'End' + where);
+    const last = await page.locator('.lib-title').textContent();
     await page.keyboard.press('Tab');
     once(await ear.said({ some: true }), /^Read .+, button$/, 'The way in');
     once(await ear.press('ArrowRight', { some: true }), /^Read .+, button$/, 'Another book, from the way in');
     await page.keyboard.press('Tab');
     await ear.said({ some: true });
     const there = await ear.press('ArrowLeft', { some: true });
-    ok(there.filter((l) => /^¶ The Northern Soundings, /.test(l)).length === 1 && !twice(there).length, 'Another book, from Details: ' + JSON.stringify(there));
+    ok(there.length === 1 && there[0] === 'Details for ' + last + ', link', 'Another book, from Details: ' + JSON.stringify(there));
     await page.locator('#to-search').focus();
     await ear.said({ some: true });
     once(await ear.press('ArrowRight', { some: true }), /^¶ .+/, 'Another book, from the bar');
