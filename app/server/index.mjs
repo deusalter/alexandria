@@ -69,11 +69,6 @@ const { finishMove } = await import('./notes/half-moved.mjs');
 const { recoverInterruptedReplaces } = await import('./import/common.mjs');
 const { finishAllRenames } = await import('./manuscripts/draft.mjs');
 const { noted } = await import('./manuscripts/days.mjs');
-const {
-  ensureDiscoveryScheduler,
-  recordArchiveActivity,
-  stopDiscoveryScheduler,
-} = await import('./connections/scheduler.mjs');
 const { noteCheckActivity, startCheckScheduler, stopCheckScheduler } = await import('./check/index.mjs');
 const { keepNear } = await import('./connections/near.mjs');
 const { giveWay, stopReading } = await import('./connections/thoughts-kept.mjs');
@@ -262,7 +257,6 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
           const clientId = typeof rawClientId === 'string' && rawClientId.trim() ? rawClientId.trim().slice(0, 128) : null;
           const scope = isMutation ? mutationScopeForPath(parsedUrl.pathname) : null;
           if (isMutation && !parsedUrl.pathname.startsWith('/api/discoveries')) {
-            recordArchiveActivity(resolvedArchiveDir);
             notePeerActivity(resolvedArchiveDir);
             noteCheckActivity(resolvedArchiveDir);
             giveWay(resolvedArchiveDir);
@@ -399,7 +393,6 @@ export async function startServer({
     await syncMonitor.readyPromise.catch(() => {});
   }
   ensureBackupScheduler(resolvedArchiveDir);
-  ensureDiscoveryScheduler(resolvedArchiveDir);
   startHistoryScheduler(resolvedArchiveDir, { isBusy: () => archiveIndex.isColdIndexing() });
   keepNear(resolvedArchiveDir, archiveIndex);
   startCheckScheduler(resolvedArchiveDir, { isBusy: () => archiveIndex.isColdIndexing() });
@@ -411,7 +404,6 @@ export async function startServer({
     closeImportQueue(resolvedArchiveDir);
     closePdfWorkers().catch(() => {});
     stopHistoryScheduler(resolvedArchiveDir);
-    stopDiscoveryScheduler(resolvedArchiveDir);
     stopBackupScheduler(resolvedArchiveDir);
     stopCheckScheduler(resolvedArchiveDir).catch(() => {});
     stopReading(resolvedArchiveDir);

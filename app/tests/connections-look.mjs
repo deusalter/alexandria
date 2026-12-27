@@ -333,7 +333,7 @@ try {
 
   await check('nothing is sent without your yes, and it is to one agent and one number of passages', async () => {
     const { dir, used } = await anArchive(async (d) => { await books(d); await note(d, 'tools.md', NOTE); });
-    const settings = path.join(dir, 'discoveries', 'settings.json'), keep = async (yes) => fs.writeFile(settings, JSON.stringify({ mode: 'daily', ceiling: 10, ...(yes ? { yes } : {}) }));
+    const settings = path.join(dir, 'discoveries', 'settings.json'), keep = async (yes) => fs.writeFile(settings, JSON.stringify({ mode: 'ask', ceiling: 10, ...(yes ? { yes } : {}) }));
     const a = agentThat(), quiet = async (more) => {
       for (const way of [{}, { unasked: true }, { about: 'w-river' }, { between: ['w-river', 'w-roads'] }]) { const res = await one(dir, a, { ...way, ...more }); assert.deepEqual([res.status, res.asks, res.attempts], ['none', true, 0], JSON.stringify(way)); }
       assert.deepEqual([a.prompts.length, await used(), (await listOutbound(dir, { limit: 9 })).length], [0, 0, 0]);
@@ -343,7 +343,7 @@ try {
     for (const [yes, statusCode] of [[{ agent: 'claude', ...A_LOOK, own: 2 }, 409], [{ agent: 'claude', ...A_LOOK, others: 2 }, 409], [{ agent: 'codex', ...A_LOOK }, 409], [{ agent: 'claude' }, 400], [true, 400], [null, 400]]) await assert.rejects(updateDiscoverySettings(dir, { yes }), { statusCode });
     assert.equal((await getDiscoverySettings(dir)).asks, true);
     const { asks, reads, mode } = await updateDiscoverySettings(dir, { yes: { agent: 'claude', ...A_LOOK } });
-    assert.deepEqual([asks, reads, mode], [false, A_LOOK, 'daily']);
+    assert.deepEqual([asks, reads, mode], [false, A_LOOK, 'ask']);
     await quiet({ agent: 'codex' }); // yours was to Claude Code, whoever asks for another
     await updateDiscoverySettings(dir, { mode: 'off' }); await updateDiscoverySettings(dir, { mode: 'ask', ceiling: 9 });
     assert.equal((await one(dir, a)).status, 'found', 'It is still yes after Off and on again');
