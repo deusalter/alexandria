@@ -111,11 +111,12 @@ const context = shell => ({
   kept(m) { wrote = true; if (now) here(); const x = A.manuscripts.find(y => y.id === m.id); if (x) Object.assign(x, { title: m.title, words: m.words, targetWords: m.targetWords }); syncLive(true); },
 });
 
+let writing = false; // you went to another place from the page you were writing: the Studio is where you left it
 function isHomeRoute(route, manuscripts) {
   const arg = String(route.arg || '');
   if (arg === 'new') return false;
   if (arg.endsWith('/home')) return true;
-  return !arg && Array.isArray(manuscripts) && manuscripts.length > 0;
+  return !arg && !writing && Array.isArray(manuscripts) && manuscripts.length > 0;
 }
 
 export function mount(main, route, shell) {
@@ -154,7 +155,7 @@ export function mount(main, route, shell) {
     focus: () => it.studio.view?.contentDOM || it.host.querySelector('.sh-chapter[tabindex="0"], .blank-text') || it.host.querySelector('input, a, button'),
     /** Another light, theme or arrangement, and the same manuscript: drawn again where it stands. Whether it could be. */
     again() { const { surface, arg } = state.route; if (now !== it || surface !== 'studio' || !(it.studio.view || it.studio.beginning || it.studio.home) || (arg && arg !== it.arg)) return false; it.studio.again(); return true; },
-    destroy() { it.studio.leave?.(); if (it.studio.draft && !it.studio.draft.settled()) here(); syncLive(); document.body.classList.remove('only-page'); it.leaving = setTimeout(() => { if (now === it) close(); }); },
+    destroy() { writing = state.route.surface !== 'studio' && !it.studio.home && !it.studio.beginning; it.studio.leave?.(); if (it.studio.draft && !it.studio.draft.settled()) here(); syncLive(); document.body.classList.remove('only-page'); it.leaving = setTimeout(() => { if (now === it) close(); }); },
   };
 }
 function close() {

@@ -129,10 +129,18 @@ await check('Studio Home distinguishes draft/plan/thought/empty forms, uses Cont
   await p.click('.sh-note-full .sh-wikilink:has-text("Duplicate Ledger")');
   await p.waitForFunction(() => document.querySelector('.sh-note-card.is-open .sh-note-title')?.textContent === 'Duplicate Ledger');
 
-  // One step into writing page and one step back out via Home button
+  // One step into the writing page. From another place the Studio is where you left it; pressed once more it is its home.
   await p.click('.sh-write-btn-sub');
   await p.waitForSelector('.writing-page .cm-content');
-  await p.click('.read-foot button:text-is("Home")');
+  await p.click('#places >> text=Library');
+  await p.waitForSelector('.page.library');
+  await p.click('#places >> text=Studio');
+  await p.waitForSelector('.writing-page .cm-content');
+  await p.click('#places >> text=Studio');
+  await p.waitForSelector('.page.studio.studio-home .sh-chapter');
+  await p.click('#places >> text=Library');
+  await p.waitForSelector('.page.library');
+  await p.click('#places >> text=Studio');
   await p.waitForSelector('.page.studio.studio-home .sh-chapter');
 
   // Alt+H from writing page also returns to Home
