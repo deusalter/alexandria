@@ -258,7 +258,7 @@ function render(options = {}) {
 
 function rememberPlace() {
   const r = state.route;
-  if (['settings', 'morning', 'nowhere'].includes(r.surface)) return; // none of them is where you stopped
+  if (['settings', 'morning', 'nowhere', 'pharos'].includes(r.surface)) return; // none of them is where you stopped
   if (store.get('lastPlace', null) !== r.hash) store.set('lastPlace', r.hash);
   if (store.get('lastPlaceState', null) !== r.state) store.set('lastPlaceState', r.state);
 }

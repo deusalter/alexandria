@@ -8,6 +8,7 @@
 import crypto from 'node:crypto';
 import os from 'node:os';
 
+import { projectRules } from './project-rules.mjs';
 import { getTextById, getWorkById, getWorkTexts } from '../archive.mjs';
 import { enterArchiveRequest } from '../archive-gate.mjs';
 import { extractJsonObjectWithPredicate } from '../connections/judge.mjs';
@@ -289,10 +290,11 @@ async function call(archiveDir, { agent, prompt, question, items, excluded, thre
   unlessStopped(signal);
   // It may have been switched off for this archive since the first of them.
   await assertAgentAllowedOnArchive(archiveDir, agent);
-  const sent = await recordOutbound(archiveDir, { agent, purpose, threadId: thread.id, place: thread.place, items, excluded, promptChars: prompt.length });
+  const rules = await projectRules(archiveDir, agent, thread.anchor, prompt);
+  const sent = await recordOutbound(archiveDir, { agent, purpose, threadId: thread.id, place: thread.place, items: [...items, ...rules.items], excluded, promptChars: prompt.length });
   if (signal.aborted) await markUnsent(archiveDir, sent.id, 'Stopped.').catch(() => {});
   unlessStopped(signal);
-  const raw = await streamAgentReply({ agent, prompt, typed: asks(question), archiveDir, outboundId: sent.id, signal, useMcp: false });
+  const raw = await streamAgentReply({ agent, prompt, rules, typed: asks(question), archiveDir, outboundId: sent.id, signal, useMcp: false });
   unlessStopped(signal);
   const parsed = extractJsonObjectWithPredicate(raw, (o) => Array.isArray(o.claims));
   if (!parsed.ok) throw new Error(`${AGENT_DISPLAY_NAME[agent]} did not answer in a form that can be shown. Try again.`);

@@ -1,4 +1,5 @@
 /* Your folders: one at a time, like a page of contents, with what you look for in place of it. */
+import { ruleLine } from '../project-rules.js';
 import { hasTag, tagsAsked } from './tags.js';
 import { enc } from '../address.js';
 import { A, api, refresh } from '../archive.js';
@@ -313,6 +314,7 @@ export function column(P) {
                   ),
             )
           : null,
+        !moving ? ruleLine({ folder: P.folder || '' }) : null,
         ...at.folders.map(f =>
           h(
             'a',

@@ -1,3 +1,4 @@
+import { followRules } from '../agents/project-rules.mjs';
 import { notifyArchiveChanged } from '../archive.mjs';
 import { refsFollow } from '../notes/followed.mjs';
 import path from 'node:path';
@@ -177,6 +178,7 @@ export const routes = [
           expectedMtimeMs: body.expectedMtimeMs ?? null,
           allowEncodingConversion: Boolean(body.allowEncodingConversion),
         });
+        await followRules(archiveDir, note.path, null, expectedRev, note.rev).catch(() => {});
         sendJson(res, 200, { note });
       } catch (err) {
         if (body.beside === true && (err?.conflict || [404, 422].includes(err?.statusCode)) && typeof body.content === 'string' && body.content.trim()) {
@@ -245,8 +247,10 @@ export const routes = [
         throw httpError(400, 'Both "from" and "to" paths are required.');
       }
       const updateLinks = body.updateLinks !== false;
-      const result = await moveNoteOrFolder(archiveDir, body.from, body.to, { updateLinks });
+      const linkRevisions = new Map();
+      const result = await moveNoteOrFolder(archiveDir, body.from, body.to, { updateLinks, linkRevisions });
       // Discoveries and conversations about it go along, and the work asked of agents on it. The note is in its new place by now, whatever comes of that.
+      await followRules(archiveDir, result.moved.from, result.moved.to, null, null, linkRevisions).catch(() => {});
       await renamedInAsked(archiveDir, result.moved.from, result.moved.to).catch(() => {});
       const followed = await refsFollow(archiveDir, result.moved).catch(() => []);
       const told = [...followed, ...(result.updatedBeyond || []).map((f) => f.path)];

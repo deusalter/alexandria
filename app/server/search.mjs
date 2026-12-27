@@ -663,6 +663,11 @@ function buildOpenRoute(hit) {
       if (hit.textId) return `#reader/${hit.textId}?at=${hit.id}`;
       return hit.workId ? `#human-memory/notes/${hit.workId}` : '#human-memory/notes';
     case 'manuscript':
+      if (hit.block === 'plan') {
+        const parts = String(hit.textId || hit.id || '').split('/');
+        const n = Number(String(parts[1] || '').split('@')[0]) || 1;
+        return `#studio/${hit.workId || parts[0]}/home?ch=${n}`;
+      }
       return `#studio/${hit.textId || hit.id}`;
     case 'memory':
       if (hit.subkind === 'note-doc') return `#human-memory/n/${String(hit.relPath || '').split('/').map(encodeURIComponent).join('/')}`;
@@ -917,11 +922,20 @@ function hydrateHit(row, parsed, chapterMap, idx, near = null, lacking = null) {
       }
     }
     if (bestPara) {
-      hit.block = bestPara.blockId;
-      hit.blockId = bestPara.blockId;
+      if (row.block_id === 'plan') {
+        hit.block = 'plan';
+        hit.blockId = 'plan';
+      } else {
+        hit.block = bestPara.blockId;
+        hit.blockId = bestPara.blockId;
+      }
       matchText = bestPara.text;
       ranges = bestPara.ranges;
     } else {
+      if (row.block_id === 'plan') {
+        hit.block = 'plan';
+        hit.blockId = 'plan';
+      }
       ranges = findMatchRangesInText(matchText, parsed);
       if (ranges.length === 0 && row.title) {
         const titleRanges = findMatchRangesInText(row.title, parsed);
@@ -1286,7 +1300,8 @@ export async function searchArchive(archiveDir, opts = {}) {
   const authorFilter = typeof opts.author === 'string' && opts.author.trim()
     ? normalizeSimple(opts.author.trim())
     : null;
-  const allowedKindCodes = normalizeKindCodes(opts.kind);
+  const only = opts.kind === 'plan' ? "ref_key >= 'ms-plan:' AND ref_key < 'ms-plan;'" : ''; // the plans of chapters alone: a few pages, by their keys
+  const allowedKindCodes = normalizeKindCodes(only ? 'manuscript' : opts.kind);
 
   const maxLim = order === 'reading' ? MAX_READING_LIMIT : MAX_LIMIT;
   const defLim = order === 'reading' ? DEFAULT_READING_LIMIT : DEFAULT_LIMIT;
@@ -1363,7 +1378,7 @@ export async function searchArchive(archiveDir, opts = {}) {
         .prepare(
           `SELECT rowid AS doc_id, bm25(search_fts, 6.0, 2.5, 1.0) AS rank
            FROM search_fts
-           WHERE search_fts MATCH ?
+           WHERE search_fts MATCH ?${only && ` AND rowid IN (SELECT doc_id FROM search_docs WHERE ${only})`}
            ORDER BY rank ASC, rowid ASC`
         )
         .all(parsed.ftsMatch);
@@ -1383,7 +1398,7 @@ export async function searchArchive(archiveDir, opts = {}) {
     if (CJK_RE.test(parsed.raw)) {
       try {
         const cjkRows = idx.db
-          .prepare('SELECT doc_id, kind, text_id, title, author, content FROM search_docs WHERE has_cjk = 1 ORDER BY doc_id ASC')
+          .prepare('SELECT doc_id, kind, text_id, title, author, content FROM search_docs WHERE has_cjk = 1' + (only && ' AND ' + only) + ' ORDER BY doc_id ASC')
           .all();
         if (cjkRows.length > 0) {
           const seen = new Set(ftsRows.map((r) => r.doc_id));

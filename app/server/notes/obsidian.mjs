@@ -1011,7 +1011,7 @@ export async function importObsidianVault(
 
     // An outline in the folder of a novel is a note, not a chapter, unless it came as one before or says which it is.
     const noChapters = new Set(), longforms = new Map(); // folder -> what Longform says of the novel in it
-    for (const [owner, files] of Map.groupBy(discoveredFiles.filter((f) => f.isNote && resolveChoice(f.folder).action === 'manuscript'), (f) => resolveChoice(f.folder).actionOwner)) {
+    for (const [owner, files] of Map.groupBy(discoveredFiles.filter((f) => !f.skill && f.isNote && resolveChoice(f.folder).action === 'manuscript'), (f) => resolveChoice(f.folder).actionOwner)) {
       if (resolveChoice(owner).actionConfig?.chapterOrder) continue;
       const longform = await longformFor(owner, discoveredFiles);
       if (longform) longforms.set(owner, longform);
@@ -1036,7 +1036,7 @@ export async function importObsidianVault(
         continue;
       }
 
-      if (choice.action === 'notes') {
+      if (file.skill || choice.action === 'notes') {
         notesBucket.push({ file, allowAgents: choice.allowAgents });
       } else if (choice.action === 'daybook') {
         if (file.isNote) {

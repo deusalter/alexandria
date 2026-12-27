@@ -109,7 +109,15 @@ function archive(host) {
   const where = h('span', { class: 'set-path' }), holds = h('span'), desktop = window.alexandriaDesktop;
   const inFolder = desktop?.revealArchive ? [word('Open', () => desktop.revealArchive()), word('Choose another', () => desktop.switchArchive())] : [];
   const words = choice('Words you look up', [['yes', 'Keep'], ['no', 'Do not keep']], store.get('words.keep', true) ? 'yes' : 'no', id => { store.set('words.keep', id === 'yes'); markChoice(words, id); });
-  host.append(lines(line('Folder', where, ...inFolder), line('Holds', holds), line('Words you look up', words), line('Earlier days', h('a', { class: 'word', href: '#days' }, 'Go back')), line('Obsidian', h('a', { class: 'word', href: '#human-memory/movein' }, 'Move in'))));
+  const time = h('span');
+  api('GET', '/api/reading/keep').then(({ keep }) => {
+    const row = choice('Reading time', [['yes', 'Keep'], ['no', 'Do not keep']], keep ? 'yes' : 'no', async id => {
+      try { await api('PUT', '/api/reading/keep', { keep: id === 'yes' }); markChoice(row, id); }
+      catch (e) { toast(e.message); }
+    });
+    time.replaceChildren(row);
+  }).catch(e => { time.textContent = e.message; });
+  host.append(lines(line('Folder', where, ...inFolder), line('Holds', holds), line('Words you look up', words), line('Reading time', time), line('Earlier days', h('a', { class: 'word', href: '#days' }, 'Go back')), line('Obsidian', h('a', { class: 'word', href: '#human-memory/movein' }, 'Move in'))));
   const stop = checkList(host);
   const n = (count, one, many = one + 's') => count ? count.toLocaleString() + ' ' + (count === 1 ? one : many) : null;
   const count = () => api('GET', '/api/health').then(x => {
@@ -295,7 +303,7 @@ function about(host) {
   const desktop = window.alexandriaDesktop, news = desktop?.getUpdateState ? newVersions(desktop) : null, version = A.meta && A.meta.version;
   const guide = line('The guide', word('Read', () => openGuide()));
   api('GET', '/api/starters').then(got => { if (got.guide.newer) guide.lastElementChild.append(word('Add the new one', () => openGuide({ beside: true }))); }).catch(() => {});
-  host.append(h('p', { class: 'set-title' }, 'Alexandria'), lines(guide, version ? line('Version', version) : null, news && news.row, desktop?.revealLogs ? line('Logs', word('Open', () => desktop.revealLogs())) : null), builtWith());
+  host.append(h('p', { class: 'set-title' }, 'Alexandria'), lines(guide, line('The Pharos', h('a', { class: 'word', href: '#pharos' }, 'Open')), version ? line('Version', version) : null, news && news.row, desktop?.revealLogs ? line('Logs', word('Open', () => desktop.revealLogs())) : null), builtWith());
   return news && news.stop;
 }
 

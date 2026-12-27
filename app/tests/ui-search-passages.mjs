@@ -56,15 +56,15 @@ await searchSuite(async ({ check, srv, browser, page, pageErrors, post, book, ro
   await check('what is done where you are leaves you there, and a click on All goes on by keyboard', async () => {
     await page.locator('#to-settings').focus(); await page.keyboard.press('Control+k'); await type('day or night'); await page.keyboard.press('Enter'); ok(await page.evaluate(() => document.activeElement.id) === 'to-settings', 'the focus is lost'); await page.keyboard.press('d');
     await page.goto(page.url().replace(/#.*/, '#library')); await page.waitForSelector('.shelf [aria-selected=true]'); await page.locator('.shelf').focus(); await page.keyboard.press('Control+k'); await type('day or night'); await page.keyboard.press('Enter'); await waitForCondition(() => page.evaluate(() => document.activeElement.matches('.shelf')), 'the shelf is drawn again, and the focus is not on it'); const lit = () => page.evaluate(() => document.documentElement.dataset.light), was = await lit(); await page.waitForTimeout(750); await page.keyboard.press('d'); await waitForCondition(async () => await lit() !== was, 'D does nothing'); ok(await page.evaluate(() => document.activeElement.matches('.shelf')), 'D takes the focus away');
-    await page.keyboard.press('Control+k'); await type('light'); const all = page.locator('.fi-hit.more').first(); await all.click(); ok(await page.evaluate(() => document.activeElement.matches('#finder input')), 'the keyboard is outside Search'); await page.keyboard.press('Escape');
+    await page.keyboard.press('Control+k'); await type('light'); const all = page.locator('button.fi-group').first(); await all.click(); ok(await page.evaluate(() => document.activeElement.matches('#finder input')), 'the keyboard is outside Search'); await page.keyboard.press('Escape');
   });
   await check('the list stays where it is when more passages come', async () => {
-    await type('lantern above'); const list = page.locator('.fi-list'); let at = 0;
+    await type('lantern above'); await page.locator('[data-kind=words]').click(); const list = page.locator('.fi-list'); let at = 0;
     for (const end = Date.now() + 15000; Date.now() < end && await page.locator('.fi-hit').count() < 230;) { const now = await list.evaluate((e) => { const was = e.scrollTop; e.scrollTop = e.scrollHeight; return was; }); ok(now >= at - 2, `it jumped from ${at} to ${now}`); at = await list.evaluate((e) => e.scrollTop); await page.waitForTimeout(60); }
     ok(await page.locator('.fi-hit').count() >= 230, 'not all of them came: ' + await page.locator('.fi-hit').count()); await page.keyboard.press('Escape');
   });
   await check('the one you had moved to stays the one, and the list stands still, when something else in the archive changes', async () => {
-    await type('lantern quay'); for (let i = 0; i < 45; i++) await page.keyboard.press('ArrowDown'); const where = () => page.evaluate(() => { const on = document.querySelector('.fi-hit[aria-selected=true]'), l = document.querySelector('.fi-list'); return [on?.textContent, l.scrollTop, l.querySelectorAll('.fi-hit').length > 45]; }), was = await where(); ok(was[1] > 0 && was[2], 'it is at the top: ' + was);
+    await type('lantern quay'); await page.locator('[data-kind=words]').click(); for (let i = 0; i < 45; i++) await page.keyboard.press('ArrowDown'); const where = () => page.evaluate(() => { const on = document.querySelector('.fi-hit[aria-selected=true]'), l = document.querySelector('.fi-list'); return [on?.textContent, l.scrollTop, l.querySelectorAll('.fi-hit').length > 45]; }), was = await where(); ok(was[1] > 0 && was[2], 'it is at the top: ' + was);
     const seen = await page.evaluate(async () => { const all = [], l = document.querySelector('.fi-list'), o = new MutationObserver(() => all.push([document.querySelector('.fi-hit[aria-selected=true]')?.textContent, l.scrollTop])); o.observe(l, { childList: true }); (await import('/ui/js/bus.js')).emit('archive:changed'); await new Promise((r) => setTimeout(r, 30)); while (l.getAttribute('aria-busy') !== 'false') await new Promise((r) => setTimeout(r, 20)); await new Promise((r) => setTimeout(r, 30)); o.disconnect(); return all; });
     ok(JSON.stringify(await where()) === JSON.stringify(was), JSON.stringify([was, await where()])); ok(seen.length && seen.every(([on, top]) => on === was[0] && top === was[1]), 'it moved on the way: ' + JSON.stringify(seen)); await page.keyboard.press('Escape'); await page.waitForSelector('#finder', { state: 'hidden' });
   });
@@ -191,8 +191,8 @@ await searchSuite(async ({ check, srv, browser, page, pageErrors, post, book, ro
   await check('the words of books stay with the server: the passage is shown in its place, and Enter waits for it', async () => {
     const lean = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await authenticateContext(lean.context(), srv); lean.on('pageerror', (e) => pageErrors.push('lean: ' + e.message));
     await lean.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await lean.waitForSelector('.page.library'); await lean.keyboard.press('Control+k');
-    await lean.waitForTimeout(400); // the book you were in is first, and its words are not asked for yet
-    ok(await lean.evaluate(() => ALEXANDRIA.texts.every((t) => !t.blocks.length)), 'the text is in the page');
+    await lean.waitForSelector('.fi-see .fi-text:not(:empty)');
+    ok(await lean.evaluate(() => ALEXANDRIA.texts.filter(t => t.blocks.length).length <= 1), 'chapters beyond the chosen page were loaded');
     await lean.locator('#finder input').fill('anchorage'); await lean.waitForSelector('.fi-hit mark'); ok(/^The word anchorage is here once\./.test(await lean.locator('.fi-hit').first().innerText()), await lean.locator('.fi-hit').first().innerText());
     await waitForCondition(async () => /Paragraph 3 speaks/.test(await lean.locator('.fi-see').innerText()), 'its place is not shown');
     await lean.locator('#finder input').fill('zzzz'); await lean.waitForSelector('.fi-none');
@@ -215,7 +215,7 @@ await searchSuite(async ({ check, srv, browser, page, pageErrors, post, book, ro
   await check('first passage search asks for 60 hits and rapid typing settles cleanly on the final query', async () => {
     const limits = [];
     const onReq = (req) => {
-      if (req.url().includes('/api/search?')) {
+      if (req.url().includes('/api/search?kind=passage')) {
         const u = new URL(req.url());
         limits.push({ q: u.searchParams.get('q'), limit: Number(u.searchParams.get('limit')), offset: Number(u.searchParams.get('offset')) });
       }
@@ -240,6 +240,7 @@ await searchSuite(async ({ check, srv, browser, page, pageErrors, post, book, ro
       await page.waitForSelector('.fi-list[aria-busy=false]');
       await page.waitForTimeout(80);
       ok(limits.length === 1 && limits[0].offset === 0 && limits[0].limit === 60, `expected single initial fetch, got ${JSON.stringify(limits)}`);
+      await page.locator('[data-kind=words]').click();
       await page.locator('#finder .fi-list').evaluate((el) => { el.scrollTop = el.scrollHeight; el.dispatchEvent(new Event('scroll')); });
       await waitForCondition(async () => (await page.locator('#finder .fi-hit').count()) > 60, 'scrolling did not load passages past 60');
 
@@ -271,6 +272,7 @@ await searchSuite(async ({ check, srv, browser, page, pageErrors, post, book, ro
         await page.waitForTimeout(40);
         await page.evaluate(() => window.AX.live.refreshCorpus());
         await page.waitForSelector('.fi-list[aria-busy=false]', { timeout: 6000 });
+        await page.locator('[data-kind=words][aria-pressed=false]').click();
         const count = await page.locator('#finder .fi-hit').count();
         ok(count >= 60, `mid-flight refresh left search incomplete (hits: ${count})`);
       } finally {

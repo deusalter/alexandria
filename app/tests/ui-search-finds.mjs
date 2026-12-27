@@ -107,20 +107,22 @@ try {
   });
   const found = () => page.locator('#finder .fi-hit').evaluateAll((all) => all.filter((r) => r.querySelector('.fi-line')).map((r) => ({ all: r.innerText.replace(/\s+/g, ' '), marks: [...r.querySelectorAll('.fi-line mark')].map((m) => m.textContent).join('|') })));
   await runner.check('the last word may still be growing, but where it stands whole comes first: in your chapters, in notes and in books', async () => {
-    const only = async (name) => { await page.locator('.fi-chips button', { hasText: name }).click(); return found(); };
+    const only = async (name) => { const back = page.locator('.fi-back .word'); if (await back.count()) await back.click(); if (name !== 'Everything') await page.locator('button.fi-group', { hasText: name }).click(); return found(); };
     for (const [typed, whole, grows] of [['the bosk', 'the bosk', 'the bosket'], ['bosk', 'bosk', 'bosket']]) {
-      await type(typed); const all = await found(), names = (lines) => lines.map((l) => `${l.all} [${l.marks}]`).join(' / ');
+      await type(typed); const top = () => page.locator('#hits .fi-hit').evaluateAll(els => Object.fromEntries(els.reverse().map(el => [el.getAttribute('aria-description'), el.dataset.id])));
+      const firstByGroup = await top(), all = await found(), names = (lines) => lines.map((l) => `${l.all} [${l.marks}]`).join(' / ');
       for (const [chip, first, then] of [['Yours', 'Fifth, ', 'Fourth, '], ['Notes', 'Whole, Woods', 'Grown, Woods'], ['In books', 'Bush, Trees', 'Bush, Shrubs']]) {
         const lines = await only(chip), at = (name) => lines.findIndex((l) => l.all.includes(name)), said = names(lines);
         ok(at(first) >= 0 && at(first) < at(then), `${typed}: ${first} is not before ${then}: ${said}`); ok(lines[at(first)].marks === whole && lines[at(then)].marks.split('|')[0] === grows, `${typed}: ${said}`);
         // What only has the longer word does not stand above a book that says it: it is in the list of its kind.
-        const there = (name) => all.some((l) => l.all.includes(name)); ok(there(first) && there(then) === (chip === 'In books'), `${typed}, everything: ${names(all)}`);
+        const there = (name) => all.some((l) => l.all.includes(name));
+        ok(firstByGroup[chip] === (await top())[chip] && (chip === 'In books' || !there(then)), `${typed}, everything, ${chip}: ${names(all)}`);
       }
       // Beside the list, too: the other places of its chapter are those that say it.
       await page.waitForSelector('.fi-see .fi-text mark'); const beside = await page.locator('.fi-see mark').allInnerTexts(); ok(beside.length === 1 && beside[0] === whole, `${typed}, beside the list: ${beside.join('|')}`);
       await only('Everything');
     }
-    ok((await type('boske')).some((r) => /Fourth, /.test(r)), 'typing on does not find it: ' + (await rows()).join(' / ')); ok(/^“?The skerryman/.test((await type('skerrym'))[0]), (await rows()).join(' / '));
+    await type('boske'); await only('Yours'); ok((await rows()).some((r) => /Fourth, /.test(r)), 'typing on does not find it: ' + (await rows()).join(' / ')); await only('Everything'); ok(/^“?The skerryman/.test((await type('skerrym'))[0]), (await rows()).join(' / '));
     ok(!(await type('bosk ')).some((r) => /Grown, Woods/.test(r)), 'a space after it brings them back: ' + (await rows()).join(' / '));
     // Where it stands whole nowhere, none is kept back for another, whatever their lines show.
     const both = await type('watchman zinn'); ok(['Dock', 'Pier'].every((name) => both.some((r) => r.includes(name + ', Hills'))), both.join(' / '));
@@ -130,13 +132,15 @@ try {
     ok((await type('tarn')).some((r) => /Two, Hills/.test(r)), 'the same word with an ending is kept back: ' + (await rows()).join(' / '));
     // The same for names, and for your days among your notes.
     const before = (all, ...names) => { const at = names.map((n) => all.findIndex((r) => r.includes(n))); ok(at.every((x, i) => x >= 0 && (!i || x > at[i - 1])), `not ${names.join(', ')}: ${all.join(' / ')}`); };
-    before(await type('bosk'), 'The Whole Bosk', 'Growing Bosket'); before(await type('bosk'), 'A Bosk of Trees Wood and Bush', 'Boskets Wood and Bush'); const notes = async (typed) => { await type(typed); const all = page.locator('.fi-hit.more', { hasText: 'notes' }); if (await all.count()) await all.click(); return rows(); }; // the row that leads to all of them; once pressed, the next word is looked for there
+    await type('bosk'); await only('Yours'); before(await rows(), 'The Whole Bosk', 'Growing Bosket');
+    await only('Chapters'); before(await rows(), 'A Bosk of Trees Wood and Bush', 'Boskets Wood and Bush'); await only('Everything');
+    const notes = async (typed) => { await type(typed); const all = page.locator('.fi-group[data-kind=notes][aria-pressed=false]'); if (await all.count()) await all.click(); return rows(); }; // the row that leads to all of them; once pressed, the next word is looked for there
     before(await notes('the bosk'), 'Whole, Woods', 'Apart, Woods', 'Sunday walk', 'Grown, Woods'); before(await notes('the tarn'), 'Beside, Hills', 'Wide, Hills', 'Near, Hills'); await type('the bosk'); await only('Everything'); // Wide: so far apart that its line has only one of them
     await page.keyboard.press('Escape');
   });
   await runner.check('Enter pressed at once waits for the word itself, where the page has only a longer one', async () => {
     const from = await at(); let go; const held = new Promise((r) => { go = r; }); await type('nothing of it'); for (const what of ['search', 'notes/list']) await page.route(`**/api/${what}?*`, async (r) => { await held; await r.continue().catch(() => {}); });
-    await page.locator('#finder input').fill('pintle'); await waitForCondition(async () => /The pintleman waits/.test((await rows())[0]), 'your chapter is not there at once'); await page.keyboard.press('Enter'); await page.waitForTimeout(150); const still = await page.locator('#finder').isVisible(); go();
+    await page.locator('#finder input').fill('pintle'); let still; try { await waitForCondition(async () => /The pintleman waits/.test((await rows())[0]), 'your chapter is not there at once'); await page.keyboard.press('Enter'); await page.waitForTimeout(150); still = await page.locator('#finder').isVisible(); } finally { go(); }
     await waitForCondition(async () => /Broken/.test(decodeURIComponent(await at())), 'the note that says it is not opened'); ok(still, 'it did not wait'); for (const what of ['search', 'notes/list']) await page.unroute(`**/api/${what}?*`); await page.evaluate((hash) => { location.hash = hash; }, from);
   });
   await runner.check('a long note is shown from where the words stand together, as its line is', async () => {
@@ -147,7 +151,7 @@ try {
     let list = await type('in the kittiwake'); ok(list.length === 1 && /The kittiwake is a gull/.test(list[0]), list.join(' / ')); let said = await see(); ok(/The kittiwake is a gull/.test(said) && await marks() === 'kittiwake', said + ' / ' + await marks());
     list = await type('sentry brazier'); ok(/^A sentry waited|^…?.*sentry waited/.test(list[0]), list.join(' / ')); said = await see(); ok(/^\S* ?Watch.* A sentry waited\. His brazier glowed\./.test(said) && await marks() === 'sentry|brazier', said.slice(0, 200) + ' / ' + await marks());
     // The other places of a chapter are those with the word itself, though a longer one stands beside the small word.
-    await type('who lit'); await page.locator('.fi-chips button', { hasText: 'In books' }).click().catch(() => {}); await page.locator('.fi-hit', { hasText: 'Night Work' }).hover(); await page.waitForFunction(() => document.querySelector('.fi-title')?.textContent === 'Late'); await page.waitForSelector('.fi-place', { state: 'attached' }); const places = (await page.locator('.fi-place').allTextContents()).join(' / '); ok(/lit it again/.test(places) && !/little/.test(places), places); await page.keyboard.press('Escape');
+    await type('who lit'); await page.locator('button.fi-group', { hasText: 'In books' }).click().catch(() => {}); await page.locator('.fi-hit', { hasText: 'Night Work' }).hover(); await page.waitForFunction(() => document.querySelector('.fi-title')?.textContent === 'Late'); await page.waitForSelector('.fi-place', { state: 'attached' }); const places = (await page.locator('.fi-place').allTextContents()).join(' / '); ok(/lit it again/.test(places) && !/little/.test(places), places); await page.keyboard.press('Escape');
     list = await type('who lit'); ok(/who had lit it/.test(list[0]), list.join(' / ')); said = await see(); ok(await marks() === 'lit', 'marked beside it: ' + await marks()); await page.keyboard.press('Escape');
   });
   await runner.check('with "the" before it, a word is shown where the two stand together: in your own chapters, in notes and in books, and those come first', async () => {
@@ -229,15 +233,15 @@ try {
     ok(!fs.existsSync(path.join(srv.archiveDir, 'memory', 'notes', 'paraffin.md')), 'a note was made'); await page.unroute('**/api/scholar/for-search');
   });
   await runner.check('a part of Settings, moving in from Obsidian, a way to add and an export are found by name, and listed only then', async () => {
-    const list = await type(''); ok(list.includes('Sources') && !list.some((r) => /^(Backup|Trash|Kindle)/.test(r)), 'before you type: ' + list.join(' / '));
+    const list = await type(''); ok(list.length <= 3 && !list.includes('Sources') && !list.some((r) => /^(Backup|Trash|Kindle)/.test(r)), 'before you type: ' + list.join(' / '));
     for (const [name, row, to] of [['backup', /^Backup Settings$/, '#settings/backup'], ['obsidian', /^Move in from Obsidian Notes$/, '#human-memory/movein'], ['trash', /^Trash Notes$/, '#human-memory/trash'], ['export', /^Export Field Notes on Ice$/, '#export/' + manuscript.id], ['codex', /^Agents Settings$/, '#settings/agents']]) {
       const first = (await type(name))[0]; ok(row.test(first), `${name}: ${(await rows()).join(' / ')}`); await page.keyboard.press('Enter'); await page.waitForFunction((to) => location.hash === to, to).catch(async () => { throw new Error(`${name} leads to ${await at()}`); });
     }
     ok(/^Kindle highlights Add from$/.test((await type('kindle'))[0]), (await rows()).join(' / ')); await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Enter')]);
   });
   await runner.check('what you look for next is looked for everywhere, whatever you narrowed the last search to', async () => {
-    await post('/api/notes/file', { path: 'Coast/Quay.md', content: 'The quay at low tide.\n' }); const note = async () => (await rows()).some((r) => /^Quay Coast/.test(r)), chosen = () => page.locator('.fi-chips [aria-checked=true]').innerText();
-    await type('lantern quay'); await type('quay'); await waitForCondition(note, 'the note does not come'); await page.locator('.fi-chips button', { hasText: 'In books' }).click(); ok(!await note(), 'it is not narrowed'); await page.keyboard.press('Escape');
+    await post('/api/notes/file', { path: 'Coast/Quay.md', content: 'The quay at low tide.\n' }); const note = async () => (await rows()).some((r) => /^Quay Coast/.test(r)), chosen = () => page.locator('.fi-back .fi-group').evaluateAll(a => a[0]?.textContent || 'Everything');
+    await type('lantern quay'); await type('quay'); await waitForCondition(note, 'the note does not come'); await page.locator('button.fi-group', { hasText: 'In books' }).click(); ok(!await note(), 'it is not narrowed'); await page.keyboard.press('Escape');
     await page.keyboard.press('Control+k'); await page.waitForSelector('#finder .fi-hit'); ok(/^In books/.test(await chosen()), 'opened again it shows something else: ' + await chosen()); await type('lantern'); await type('quay'); ok(/^Everything/.test(await chosen()) && await note(), 'your note is kept from you: ' + await chosen()); await page.keyboard.press('Escape');
   });
   await runner.check('a passage you cut and a note you threw away are found on the last day that had them, also when you looked for the word before', async () => {
