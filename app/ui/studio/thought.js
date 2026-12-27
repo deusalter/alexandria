@@ -32,6 +32,7 @@ export async function keepThoughtForProject(api, target, text) {
   }
   if (!target.id) throw new Error('This project has no work or note folder yet.');
   const encId = encodeURIComponent(target.id);
+  const readEpochs = planKeeper.snapshotEpochs(target.id);
   const [draftRes, cur] = await Promise.all([
     api('GET', `/api/manuscripts/${encId}/draft`),
     api('GET', `/api/manuscripts/${encId}/plans`),
@@ -45,7 +46,11 @@ export async function keepThoughtForProject(api, target, text) {
   const expectedRev = prev?.rev || cur?.emptyRev;
   if (!expectedRev) throw new Error('Could not verify the current chapter plan.');
 
-  planKeeper.observeRead(target.id, chN, prev, { emptyRev: cur?.emptyRev || null, verified: true });
+  planKeeper.observeRead(target.id, chN, prev, {
+    emptyRev: cur?.emptyRev || null,
+    verified: true,
+    readEpoch: readEpochs.get(chN) || 0,
+  });
   if (planKeeper.conflictOf(target.id, chN)) {
     throw new Error('This chapter plan has an unresolved conflict. Open it to resolve first.');
   }

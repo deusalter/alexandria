@@ -253,21 +253,39 @@ await check('project-name switcher, Alt+P from Home and writing page, quick cros
   await p.click('.sh-plan-conflict-btn:has-text("Use other version")');
   await p.waitForFunction(() => !document.querySelector('.sh-plan-conflict'));
 
-  // 9. Folderless quick thought for the open work coordinates with planKeeper (no conflict when adding another Open question right after)
+  // 9. Folderless quick thought overlapping with an Open-question save (held /draft while /plans returns R1, B saves R2)
+  //    must NOT adopt stale R1 or cause a self-conflict; both A and B survive cleanly.
+  let relDraftHold = null, startDraftHold = null;
+  const waitDraftHold = new Promise((r) => { startDraftHold = r; });
+  let holdSoloDraft = true;
+  await p.route(`**/api/manuscripts/${soloId}/draft`, async (r) => {
+    if (r.request().method() === 'GET' && holdSoloDraft) {
+      holdSoloDraft = false;
+      startDraftHold?.();
+      await new Promise((res) => { relDraftHold = res; });
+    }
+    return r.continue();
+  });
   await p.click('.sh-works-toggle');
   await p.click('.sh-works-item:has-text("Note a thought")');
   await p.waitForSelector('.sp-quick-select');
   await p.selectOption('.sp-quick-select', { label: 'Folderless Solo' });
   await p.fill('.sp-quick-input', 'Thought A via quick bar');
+  const plansR1 = p.waitForResponse((res) => res.request().method() === 'GET' && res.url().includes(`/api/manuscripts/${soloId}/plans`) && res.ok());
   await p.click('.sp-quick-save');
-  await p.waitForFunction(() => !document.querySelector('.sp-quick-form'));
+  await Promise.all([waitDraftHold, plansR1]);
+  // While quick-thought /draft is held after /plans returned R1, add B under Open and wait for B to commit R2
   await p.fill('.sh-add-inline[aria-label="An open question"]', 'Thought B via open list');
   const putBDone = p.waitForResponse((res) => res.request().method() === 'PUT' && res.url().includes(`/api/manuscripts/${soloId}/plans/1`) && res.ok());
   await p.press('.sh-add-inline[aria-label="An open question"]', 'Enter');
   await putBDone;
+  // Release /draft so quick thought finishes: must keep R2 (not stale R1) and append A without conflict
+  relDraftHold?.(); relDraftHold = null;
+  await p.waitForFunction(() => !document.querySelector('.sp-quick-form'));
+  await p.unroute(`**/api/manuscripts/${soloId}/draft`);
   const bothQs = (await a.api('GET', `/api/manuscripts/${soloId}/plans`)).plans['01']?.questions || [];
-  ok(bothQs.includes('Thought A via quick bar') && bothQs.includes('Thought B via open list'), `both folderless quick thought and Open question saved: ${JSON.stringify(bothQs)}`);
-  equal(await p.locator('.sh-plan-conflict').count(), 0, 'folderless quick thought + immediate Open question never causes self-conflict');
+  ok(bothQs.includes('Thought A via quick bar') && bothQs.includes('Thought B via open list'), `overlapping quick thought + Open question both saved: ${JSON.stringify(bothQs)}`);
+  equal(await p.locator('.sh-plan-conflict').count(), 0, 'overlapping folderless quick thought never causes self-conflict');
 
   // 10. Closing and reopening Note a thought while a first quick-thought POST is still in flight does not dismiss the second form
   let relQuick = null, startQuick = null;
@@ -291,9 +309,8 @@ await check('project-name switcher, Alt+P from Home and writing page, quick cros
   await p.click('.sh-works-toggle');
   await p.click('.sh-works-item:has-text("Note a thought")');
   await p.fill('.sp-quick-input', 'Second thought in new form');
-  const firstPostDone = p.waitForResponse((res) => res.request().method() === 'POST' && res.url().includes('/api/notes/file') && res.ok());
   relQuick?.(); relQuick = null;
-  await firstPostDone;
+  await p.waitForFunction(() => document.querySelector('.sh-undo-msg')?.textContent?.includes('Kept for The Essay'));
   equal(await p.locator('.sp-quick-input').inputValue(), 'Second thought in new form', 'first completed quick thought never dismisses or clears a newly opened form');
   await p.unroute('**/api/notes/file');
   await p.close();
