@@ -3,6 +3,7 @@
 // with sewn bookbinding threads beneath, or a centered slip on waiting cords for a single thought alone.
 // Below: the chosen chapter's plan/scenes/dialogue/open questions on the left,
 // and chapter-scoped notes + inline book folders + one-line new note on the right.
+import { folderWord } from '../js/mind/filing.js';
 import { enc } from '../js/address.js';
 import { h, md, shape } from '../js/dom.js';
 import { drawStrands, selectStrands } from './home-strands.js';
@@ -1881,11 +1882,11 @@ export function mountHome(host, route, ctx) {
           const folder = defaultFolder || (draft?.manuscript?.title || msMeta.title || 'Notes').trim();
           saveBtn.disabled = true;
           try {
-            const created = await ctx.api('POST', '/api/notes/file', {
-              folder,
+            const created = await inTurn(() => ctx.api('POST', '/api/notes/file', {
+              project: msId, folder,
               title: title || 'Untitled',
               content: content ? content + '\n' : '',
-            });
+            }));
             const note = created?.note;
             newNoteDraft = { title: '', body: '', expanded: false };
             if (!belongs.folders.some((f) => f.toLowerCase() === folder.toLowerCase())) {
@@ -1970,6 +1971,18 @@ export function mountHome(host, route, ctx) {
     }
 
     // Helper for a note row where the name itself opens the note inline (no "Open" button beside every row!)
+    const place = note => folderWord(() => note.folder, () => note.path, folder => inTurn(async () => {
+      const to = folder + '/' + note.path.split('/').at(-1);
+      try {
+        const done = await ctx.api('POST', '/api/notes/move', { from: note.path, to, filing: {} });
+        noteBodyCache.delete(note.path);
+        expandedNotePath = null;
+        note.path = done.moved.to; note.folder = note.path.split('/').slice(0, -1).join('/');
+        await openNoteInline(note.path);
+        renderNotesPane();
+        rightPane.querySelector('.sh-note-card.is-open .sh-note-title')?.focus({ preventScroll: true });
+      } catch (err) { setStatus(err.message); }
+    }), { beside: true }).word;
     const renderNoteRow = (note) => {
       const isOpen = expandedNotePath === note.path;
       const body = isOpen ? noteBodyCache.get(note.path) : null;
@@ -1987,6 +2000,7 @@ export function mountHome(host, route, ctx) {
           },
           note.title || 'Untitled'
         ),
+        isOpen && note.folder ? place(note) : null,
         isOpen
           ? h(
               'div',
