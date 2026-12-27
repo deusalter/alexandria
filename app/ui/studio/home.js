@@ -2152,9 +2152,18 @@ export function mountHome(host, route, ctx) {
       else nextMap.delete(Number(selectedN));
     }
 
+    const selKey = selectedN != null ? Number(selectedN) : null;
+    const prevSel = selKey != null ? plansByN.get(selKey) : null;
+    const nextSel = selKey != null ? nextMap.get(selKey) : null;
+    const selectedChanged = (prevSel?.rev || '') !== (nextSel?.rev || '') || (prevSel?.file || '') !== (nextSel?.file || '');
+    const anyChanged =
+      nextMap.size !== plansByN.size ||
+      [...nextMap.entries()].some(([k, p]) => plansByN.get(k)?.rev !== p.rev || plansByN.get(k)?.file !== p.file);
+
     plansByN = nextMap;
+    if (!anyChanged) return;
     renderPanorama();
-    if (!editingSelected) {
+    if (!editingSelected && selectedChanged) {
       renderDesk();
     }
     refreshPeopleNow();
