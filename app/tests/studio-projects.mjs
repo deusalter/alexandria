@@ -2,11 +2,13 @@
 // Studio Projects API: belongs.json grouping (single binding), project work ordering,
 // last-page excerpt extraction, stages (active/resting/finished), and extended work kinds.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import { mock } from 'node:test';
 import { openNoteIndex } from '../server/notes/index-db.mjs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { startServer } from '../server/index.mjs';
 
@@ -133,6 +135,96 @@ try {
       assert.equal((await api('GET', '/api/manuscripts/' + id + '/asked')).status, 200);
       assert.equal(full.length, 0, 'fetched full note cards for project details');
     } finally { watched.mock.restore(); }
+  });
+
+  await check('orders projects by full moment across Los Angeles evening and Tokyo morning clocks', async () => {
+    const appRoot = fileURLToPath(new URL('..', import.meta.url));
+    const runInZone = (tz, script) => {
+      const out = execFileSync(process.execPath, ['--no-warnings', '--input-type=module', '-e', script], {
+        cwd: appRoot,
+        env: { ...process.env, TZ: tz },
+        encoding: 'utf8',
+      });
+      return JSON.parse(out.trim());
+    };
+
+    const scenario = async (tz, { bookIso, noteIso, bookDay, noteExpectedDay, firstTitle }) => {
+      const subRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-tz-'));
+      try {
+        const subDir = path.join(subRoot, 'archive');
+        await ensureArchiveLayout(subDir);
+        const msId = 'ms-tz-book';
+        const msDir = path.join(subDir, 'manuscripts', msId);
+        fs.mkdirSync(msDir, { recursive: true });
+        const chPath = path.join(msDir, '01-opening.md');
+        const metaPath = path.join(msDir, 'manuscript.json');
+        fs.writeFileSync(chPath, 'Fresh words written a minute ago.');
+        fs.writeFileSync(metaPath, JSON.stringify({
+          id: msId, title: 'Evening Novel', kind: 'novel', started: bookDay, lastEdited: bookDay,
+          chapters: [{ id: `${msId}/01`, n: 1, title: 'Opening', file: '01-opening.md', words: 6, lastEdited: bookDay }],
+        }, null, 2));
+        const bookAt = new Date(bookIso);
+        fs.utimesSync(chPath, bookAt, bookAt);
+        fs.utimesSync(metaPath, bookAt, bookAt);
+
+        const notePath = path.join(subDir, 'memory/notes/Glass Islands/Characters/Sera.md');
+        fs.mkdirSync(path.dirname(notePath), { recursive: true });
+        fs.writeFileSync(notePath, '# Sera\n\nKeeps the harbor charts.');
+        const noteAt = new Date(noteIso);
+        fs.utimesSync(notePath, noteAt, noteAt);
+
+        const code = `
+          import { syncNoteIndex } from './server/notes/index-db.mjs';
+          import { listStudioProjects } from './server/manuscripts/projects.mjs';
+          const dir = ${JSON.stringify(subDir)};
+          await syncNoteIndex(dir);
+          const res = await listStudioProjects(dir, { now: ${Date.parse(bookIso) > Date.parse(noteIso) ? Date.parse(bookIso) + 60_000 : Date.parse(noteIso) + 60_000} });
+          console.log(JSON.stringify(res.projects.map((p) => ({ title: p.title, notesOnly: p.notesOnly, lastEdited: p.lastEdited, lastEditedAt: p.lastEditedAt }))));
+        `;
+        const list = runInZone(tz, code);
+        assert.equal(list[0].title, firstTitle, `${tz}: expected ${firstTitle} first, got ${JSON.stringify(list)}`);
+        const notesProj = list.find((p) => p.notesOnly);
+        assert.equal(notesProj.lastEdited, noteExpectedDay, `${tz}: notes-only project uses local day ${noteExpectedDay}, got ${notesProj.lastEdited}`);
+      } finally {
+        fs.rmSync(subRoot, { recursive: true, force: true });
+      }
+    };
+
+    // Evening in Los Angeles (UTC-8): 2026-12-26 20:00 PST = 2026-12-27T04:00:00Z (UTC is already tomorrow!)
+    // Book written 1 minute ago (03:59Z, local day 2026-12-26) beats notes-only folder edited 10 min ago (03:50Z)
+    await scenario('America/Los_Angeles', {
+      bookIso: '2026-12-27T03:59:00.000Z',
+      noteIso: '2026-12-27T03:50:00.000Z',
+      bookDay: '2026-12-26',
+      noteExpectedDay: '2026-12-26',
+      firstTitle: 'Evening Novel',
+    });
+    // And when the notes-only folder is edited 30s AFTER the book, the notes-only folder wins
+    await scenario('America/Los_Angeles', {
+      bookIso: '2026-12-27T03:59:00.000Z',
+      noteIso: '2026-12-27T03:59:30.000Z',
+      bookDay: '2026-12-26',
+      noteExpectedDay: '2026-12-26',
+      firstTitle: 'Glass Islands',
+    });
+
+    // Morning in Tokyo (UTC+9): 2026-12-27 08:30 JST = 2026-12-26T23:30:00Z (UTC is still yesterday!)
+    // Notes-only folder edited 1 minute ago (23:29Z) beats book written 10 min ago (23:20Z, local day 2026-12-27)
+    await scenario('Asia/Tokyo', {
+      bookIso: '2026-12-26T23:20:00.000Z',
+      noteIso: '2026-12-26T23:29:00.000Z',
+      bookDay: '2026-12-27',
+      noteExpectedDay: '2026-12-27',
+      firstTitle: 'Glass Islands',
+    });
+    // And when the book is written 30s AFTER the note, the book wins
+    await scenario('Asia/Tokyo', {
+      bookIso: '2026-12-26T23:29:30.000Z',
+      noteIso: '2026-12-26T23:29:00.000Z',
+      bookDay: '2026-12-27',
+      noteExpectedDay: '2026-12-27',
+      firstTitle: 'Evening Novel',
+    });
   });
 } finally {
   await srv.close();
