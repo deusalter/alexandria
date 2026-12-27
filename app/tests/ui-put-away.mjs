@@ -18,7 +18,10 @@ await t.runner.check('revise a filing by keyboard and drag, then bring it back',
   await page.locator('.pa-open').click();
   const group = f => page.locator('.pa section').filter({ has: page.locator('h2').filter({ hasText: f }) });
   const people = group('People');
+  const name = page.getByLabel('New folder name');
+  await name.fill('');
   await people.locator('h2 button').press('Space');
+  equal(await name.inputValue(), '');
   equal(await move.innerText(), 'Move 40 notes');
   await people.locator('h2 button').press('Space');
   await people.locator('.pa-more').click();
@@ -29,7 +32,7 @@ await t.runner.check('revise a filing by keyboard and drag, then bring it back',
   await group('Leave here').locator('h2 button').press('Enter');
   await group('Leave here').getByText('Monday', { exact: true }).press('Enter');
   await page.getByRole('menuitem', { name: 'Plot', exact: true }).click();
-  await page.getByLabel('New folder name').fill('Post');
+  await name.fill('Post');
   equal(await move.innerText(), 'Move 54 notes');
   await move.click();
   await page.locator('.pa-actions').getByText('Step back').waitFor();
@@ -42,5 +45,27 @@ await t.runner.check('revise a filing by keyboard and drag, then bring it back',
   await again.locator('.pa-actions span').waitFor({ state: 'detached' });
   for (const f of ['Ansel Bell', 'Iris Venn', 'Monday', 'To Ada, April']) equal(exists(f), true, f);
   equal(exists('History/Ansel Bell'), false);
+});
+await t.runner.check('a folder opened directly has its styles and no empty Move to menu', async () => {
+  const folder = 'The Estuary', id = 'ms-estuary', work = path.join(t.dir, 'manuscripts', id);
+  const home = path.join(t.dir, 'memory/notes', folder);
+  fs.mkdirSync(work, { recursive: true });
+  fs.writeFileSync(path.join(work, 'manuscript.json'), JSON.stringify({ id, title: folder, chapters: [] }));
+  fs.mkdirSync(home, { recursive: true });
+  fs.writeFileSync(path.join(home, 'Ferry.md'), 'Across the water.');
+  await t.restart();
+  const page = await t.page('#human-memory/f/' + encodeURIComponent(folder), { ready: '.pa-open', init: () => {
+    const observer = new MutationObserver(() => {
+      const actions = document.querySelector('.pa-actions');
+      if (actions) { window.firstActions = getComputedStyle(actions).display; observer.disconnect(); }
+    });
+    observer.observe(document, { childList: true, subtree: true });
+  } });
+  equal(await page.evaluate(() => window.firstActions), 'flex');
+  await page.locator('.pa-open').click();
+  await page.getByRole('button', { name: 'Leave here' }).click();
+  await page.locator('.pa-row').getByText('Ferry', { exact: true }).click();
+  equal(await page.locator('.pa-row [aria-haspopup], .pa-row [draggable=true]').count(), 0);
+  equal(await page.getByRole('menu').count(), 0);
 });
 await t.finish();
