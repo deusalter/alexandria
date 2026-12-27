@@ -97,8 +97,9 @@ export function makeBeside(o) {
       const now = P.of();
       if (now.doc !== doc || now.selection.main.head !== sel.head || now.selection.main.anchor !== sel.anchor) return false;
       const on = document.activeElement;
-      if (editable(on) && on !== was) return false;
-      return !on || on === document.body || on === was || el.contains(on);
+      if (!on || on === document.body || on === was) return true;
+      if (!el.contains(on)) return false;
+      return !editable(on) || (!!leaf && !leaf.path && on.matches?.('.note-beside .ns-title'));
     };
   }
   // It takes the keyboard when you open it, not when it opens with the manuscript.
