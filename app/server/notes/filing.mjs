@@ -1,11 +1,11 @@
 import fs from 'node:fs/promises';
-import { Worker } from 'node:worker_threads';
+import { readJob } from '../read-jobs.mjs';
 import { atomicWriteJson, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import { isManuscriptId, manuscriptDir, manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
 import { exclusionsForAgents } from '../memory/privacy.mjs';
 import { keyOf } from '../people/cast.mjs';
 import { agentAccess } from './privacy.mjs';
-import { getArchiveWriteGen, noteIndexDbPath, openNoteIndex } from './index-db.mjs';
+import { getArchiveWriteGen, noteIndexDbPath, ensureNoteIndexReady } from './index-db.mjs';
 import { createNote, validateRelPath } from './store.mjs';
 
 const binding = (dir, id) => safeResolve(manuscriptDir(dir, id), 'belongs.json');
@@ -40,26 +40,16 @@ export async function projectAt(dir, folder, project) {
   return { ...match, separate };
 }
 
-let tail = Promise.resolve();
-export function evaluate(dir, project, input) {
-  // Serialize large reads. A worker owns its model and read handle only for this job.
-  const read = async () => {
-    await openNoteIndex(dir);
+export async function evaluate(dir, project, input) {
+    const { db } = await ensureNoteIndexReady(dir);
     const rules = await exclusionsForAgents(dir), access = agentAccess(rules);
     if (!access(project.root, { isFolder: true }).allowed || (input.source && !access(input.source).allowed)) return null;
-    const gen = getArchiveWriteGen(dir);
-    const result = await new Promise((resolve, reject) => {
-      const w = new Worker(new URL('./filing-worker.mjs', import.meta.url), { execArgv: ['--no-warnings'],
-        workerData: { ...project, ...input, file: noteIndexDbPath(dir), archiveDir: dir, rules } });
-      w.once('message', resolve).once('error', reject).once('exit', () => reject(new Error('Filing stopped.')));
-    });
-    if (gen !== getArchiveWriteGen(dir) || JSON.stringify(rules) !== JSON.stringify(await exclusionsForAgents(dir))) return null;
-    if (result.folder && input.source && !access(result.folder + '/' + input.source.split('/').at(-1)).allowed) return null;
+    const revision = () => [getArchiveWriteGen(dir), db.prepare('SELECT total_changes() AS n').get().n, db.prepare('PRAGMA data_version').get().data_version].join('/');
+    const before = revision();
+    const result = await readJob(dir, { kind: 'filing', ...project, ...input, file: noteIndexDbPath(dir), archiveDir: dir, rules });
+    if (before !== revision() || JSON.stringify(rules) !== JSON.stringify(await exclusionsForAgents(dir))) return null;
+    if (result?.folder && input.source && !access(result.folder + '/' + input.source.split('/').at(-1)).allowed) return null;
     return result;
-  };
-  const next = tail.then(read);
-  tail = next.catch(() => {});
-  return next;
 }
 
 export async function destination(dir, body) {
