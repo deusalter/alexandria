@@ -27,13 +27,13 @@ const FALLBACK_BOOKS = [
   { name: 'heart-of-darkness', title: 'Heart of Darkness', short: 'Heart of Darkness', spineColor: '#2F5534' },
 ];
 
-// Carefully spaced positions in the open night sky right of the Pharos tower (percentages of stage).
-// Moby-Dick sits prominently with clear dark sky below/beside it so opening the mark never covers another book.
+// Perimeter sky slots right of the Pharos tower (% of stage), leaving a clear dark sky sanctuary
+// below Moby-Dick (index 5) so opening the marked sentence never touches any other book at 1280x800 or 1920x1080.
 const SKY_SLOTS = [
-  { x: 44, y: 18 }, { x: 67, y: 15 }, { x: 84, y: 21 },
-  { x: 42, y: 42 }, { x: 88, y: 40 },
-  { x: 58, y: 31 }, // Moby-Dick (index 5)
-  { x: 76, y: 30 }, { x: 48, y: 58 }, { x: 78, y: 56 }, { x: 89, y: 59 },
+  { x: 43, y: 15 }, { x: 63, y: 12 }, { x: 82, y: 16 },
+  { x: 37, y: 36 }, { x: 38, y: 58 },
+  { x: 60, y: 26 }, // Moby-Dick (index 5)
+  { x: 85, y: 34 }, { x: 88, y: 52 }, { x: 52, y: 67 }, { x: 75, y: 67 },
 ];
 
 const DEFAULT_QUOTE = 'Some years ago\u2014never mind how long precisely\u2014having little or no money in my purse, and nothing particular to interest me on shore, I thought I would sail about a little and see the watery part of the world.';
@@ -56,7 +56,7 @@ async function loadStarterMaterial() {
   const mobyPages = pagesRes?.['moby-dick'];
   const firstCh = Array.isArray(mobyPages) && mobyPages[0]?.blocks?.length ? mobyPages[0] : null;
   const blocks = firstCh
-    ? firstCh.blocks.filter((b) => (b.type === 'p' || !b.type) && b.text && b.text.trim())
+    ? firstCh.blocks.filter((b) => (!b.type || b.type === 'para' || b.type === 'p') && b.text && b.text.trim())
     : FALLBACK_BLOCKS;
   return {
     books,
@@ -123,9 +123,10 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
   function renderStation1(mat) {
     layer.replaceChildren();
     const sentences = [];
-    // Partition blocks cleanly across left page (first 2 paragraphs) and right page (remaining paragraphs)
-    const leftBlocks = mat.blocks.slice(0, Math.min(2, mat.blocks.length));
-    const rightBlocks = mat.blocks.slice(Math.min(2, mat.blocks.length), Math.min(5, mat.blocks.length));
+    // Partition real Moby-Dick Chapter 1 paragraphs evenly across the two-page spread:
+    // paragraph 1 (1,100 chars) fills the left page cleanly; paragraphs 2-3 continue on the right page.
+    const leftBlocks = mat.blocks.slice(0, 1);
+    const rightBlocks = mat.blocks.slice(1, 3);
 
     const makeParagraph = (blk, isFirst) => {
       const p = h('p', { class: isFirst ? 'ph-p drop' : 'ph-p' });
