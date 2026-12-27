@@ -65,7 +65,7 @@ await t.runner.check('a folder opened directly has its styles and no empty Move 
   await page.locator('.pa-open').click();
   await page.getByRole('button', { name: 'Leave here' }).click();
   await page.locator('.pa-row').getByText('Ferry', { exact: true }).click();
-  equal(await page.locator('.pa-row [aria-haspopup], .pa-row [draggable=true]').count(), 0);
+  equal(await page.locator('.pa-row [aria-haspopup], .pa-row[draggable=true]').count(), 0);
   equal(await page.getByRole('menu').count(), 0);
 });
 await t.finish();
