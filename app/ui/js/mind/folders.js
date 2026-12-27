@@ -691,7 +691,8 @@ export async function contents(P) {
     parts.push(...next);
   }
   const deep = { notes: parts.flatMap(p => p.notes), total: parts[0].total },
-    who = await portraits, lying = await prints;
+    direct = (await portraits)?.filter(n => parent(n.path) === P.folder),
+    who = direct?.length ? direct : null, lying = await prints;
   if (!P.page.isConnected) return;
   if (!at || !at.trail.length) {
     P.page.append(nothing('This folder is not here any more', h('a', { class: 'primary', href: HOME }, 'Notes')));
@@ -721,7 +722,6 @@ export async function contents(P) {
               null,
               h('b', null, n.title || stem(n.path)),
               begins ? h('span', { class: 'fp-opening' }, begins) : null,
-              n.folder !== P.folder ? h('span', { class: 'fp-in' }, n.folder.slice(P.folder.length + 1).split('/').join(' › ')) : null,
             ),
           );
         }),
@@ -752,7 +752,7 @@ export async function contents(P) {
   const shown = who && casts.plates(P.folder, who),
     some = rows(shown ? { notes: shown.rest.map(r => deep.notes.find(n => n.path === r.path) || { ...r, folder: parent(r.path) }) } : deep), here = new Set(deep.notes.map(n => n.path));
   // What the other computer has and this one has not got yet.
-  const missing = () => awaited('memory/notes/' + P.folder).map(x => x.slice('memory/notes/'.length)).filter(x => isNote(x) && !here.has(x))
+  const missing = () => awaited('memory/notes/' + P.folder).map(x => x.slice('memory/notes/'.length)).filter(x => isNote(x) && parent(x) === P.folder && !here.has(x))
     .map(x => h('p', { class: 'fp-row fp-late' }, h('span', { class: 'fp-when' }), h('span', null, h('b', null, stem(x)), h('span', { class: 'fp-opening' }, 'Not downloaded yet'))));
   const late = h('div', { class: 'fp-lates' }, missing()),
     faces = new Set(who?.map(n => n.picture)), // they hang above already
