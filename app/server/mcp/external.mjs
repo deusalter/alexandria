@@ -13,7 +13,7 @@ import {
 } from '../fs-atomic.mjs';
 import { withArchiveIndex } from '../archive.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
-import { entriesAsked, entriesForRules, footnotesBesideRules, getExclusions, listOutbound, matchExclusion } from '../memory/privacy.mjs';
+import { entriesAsked, entriesForRules, footnotesBesideRules, exclusionsForAgents, listOutbound, matchExclusion } from '../memory/privacy.mjs';
 import { evaluateAgentAccess } from '../notes/privacy.mjs';
 import { sameName } from '../notes/same-name.mjs';
 import { AGENT_DISPLAY_NAME, resolveAgentBinary, listAgents } from '../agents/cli.mjs';
@@ -461,7 +461,7 @@ function plural(n, one, many = `${one}s`) {
  * strictly respecting `privacy/exclusions.json` without naming private items.
  */
 export async function summarizeReadableArchive(archiveDir) {
-  const exclusions = await getExclusions(archiveDir);
+  const exclusions = await exclusionsForAgents(archiveDir);
   // Counted from the index: opening every chapter takes seconds at 500 books. What an agent may read is
   // decided elsewhere, from the files themselves.
   const { entries, archiveMap } = await withArchiveIndex(archiveDir, async (idx) => {

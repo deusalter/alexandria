@@ -1345,7 +1345,7 @@ export async function readMany(archiveDir, turn) {
 }
 
 /** Has a worker read what is new, while the app goes on. Resolves to what it did, or to null when it could not. */
-async function readApart(archiveDir, inLine) {
+async function readApart(archiveDir, inLine, signal) {
   const { apart } = indexOf(archiveDir);
   const told = [];
   const did = await new Promise((resolve) => {
@@ -1356,6 +1356,8 @@ async function readApart(archiveDir, inLine) {
       return resolve(null);
     }
     const one = { worker, meanwhile: told };
+    const stop = () => worker.terminate();
+    signal?.addEventListener('abort', stop, { once: true });
     let result = null;
     let gone = false;
     let ends = () => {}; // of the stretch it writes just now
@@ -1372,6 +1374,7 @@ async function readApart(archiveDir, inLine) {
     });
       worker.on('error', (err) => console.error('The notes are read here, for the worker could not:', err.message));
       worker.on('exit', () => {
+      signal?.removeEventListener('abort', stop);
       gone = true;
       apart.delete(one);
       for (const other of apart) other.meanwhile.push({ all: true }); // one that reads beside the line does not know what this one wrote in it
@@ -1426,8 +1429,8 @@ async function mapConcurrent(items, limit, fn) {
  * files are read by a worker. Whatever was written meanwhile is left as it is in the index, so that a create or save is
  * never deleted or overwritten by a stale walk.
  */
-export async function syncNoteIndex(archiveDir, { alreadyQueued = false } = {}) {
-  return alreadyQueued ? lookThrough(archiveDir, true) : enqueueArchiveOp(archiveDir, () => lookThrough(archiveDir, false), lookQueues);
+export async function syncNoteIndex(archiveDir, { alreadyQueued = false, signal } = {}) {
+  return alreadyQueued ? lookThrough(archiveDir, true) : enqueueArchiveOp(archiveDir, () => lookThrough(archiveDir, false, isMainThread, signal), lookQueues);
 }
 
 /** What the folder has and the index has not, and the other way round. */
@@ -1486,20 +1489,23 @@ async function whatOthersDid(archiveDir, db, { existing, files, toParse, toDelet
   noticeRenames(archiveDir, before, files.filter((f) => existing.has(f.path) || !inIndex.get(f.path)));
 }
 
-async function lookThrough(archiveDir, alreadyQueued, mayApart = isMainThread) {
+async function lookThrough(archiveDir, alreadyQueued, mayApart = isMainThread, signal) {
+  signal?.throwIfAborted();
   const inLine = alreadyQueued ? async (act) => act() : (act) => enqueueArchiveOp(archiveDir, act);
   const db = await openNoteIndex(archiveDir);
   const gen = getArchiveWriteGen(archiveDir);
   const { existing, files, folders, foldersCame, foldersWent, toParse, toDelete } = await compare(archiveDir, db);
   if (isMainThread) {
     const same = await inLine(async () => indexOf(archiveDir).db === db && (await whatOthersDid(archiveDir, db, { existing, files, toParse, toDelete }), true));
-    if (!same) return lookThrough(archiveDir, alreadyQueued, mayApart); // another index was opened meanwhile
+    if (!same) return lookThrough(archiveDir, alreadyQueued, mayApart, signal); // another index was opened meanwhile
   }
   const linksDue = Boolean(db.prepare("SELECT 1 FROM meta WHERE key = 'links_due'").get());
   if (mayApart && (linksDue || toParse.length + toDelete.length > APART)) {
-    const did = await readApart(archiveDir, inLine);
+    signal?.throwIfAborted();
+    const did = await readApart(archiveDir, inLine, signal);
+    signal?.throwIfAborted();
     const entry = indexOf(archiveDir);
-    if (!did || entry.db !== db) return lookThrough(archiveDir, alreadyQueued, Boolean(did)); // it could not, or another index was opened meanwhile
+    if (!did || entry.db !== db) return lookThrough(archiveDir, alreadyQueued, Boolean(did), signal); // it could not, or another index was opened meanwhile
     entry.lastSyncMs = Date.now();
     attachNotesWatcher(archiveDir, entry);
     return { db, folders: did.folders, addedOrUpdated: did.addedOrUpdated, deleted: did.deleted };
@@ -1537,7 +1543,7 @@ async function lookThrough(archiveDir, alreadyQueued, mayApart = isMainThread) {
       takeIn(archiveDir, db, { recs: now.filter((x) => x.rec).map((x) => x.rec), gone: now.filter((x) => !x.rec).map((x) => x.path), every: existing.size === 0 });
       return now;
     });
-    if (!taken) return lookThrough(archiveDir, alreadyQueued, mayApart); // another index was opened meanwhile
+    if (!taken) return lookThrough(archiveDir, alreadyQueued, mayApart, signal); // another index was opened meanwhile
     for (const x of taken) x.rec ? addedOrUpdated++ : deleted++;
     }
 
@@ -1568,7 +1574,7 @@ async function lookThrough(archiveDir, alreadyQueued, mayApart = isMainThread) {
     attachNotesWatcher(archiveDir, entry);
     return true;
       });
-  return done ? { db, folders, addedOrUpdated, deleted } : lookThrough(archiveDir, alreadyQueued, mayApart);
+  return done ? { db, folders, addedOrUpdated, deleted } : lookThrough(archiveDir, alreadyQueued, mayApart, signal);
 }
 
 function indexOf(archiveDir) {
