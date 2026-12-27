@@ -12,10 +12,12 @@ let unloading = false;
 let exitTimer = 0;
 let wasDesk = false;
 let wasDoc = false;
+let exitAttempts = 0;
 const listeners = new Set();
 
 const nativeFull = () => Boolean(document.fullscreenElement || document.documentElement.classList.contains('desktop-fullscreen'));
 const isOn = () => (busy ? wanted : Boolean(wanted || nativeFull()));
+const settle = (p) => Promise.race([Promise.resolve(p).catch(() => {}), new Promise((r) => setTimeout(r, 1200))]);
 
 function sync() {
   const on = isOn();
@@ -41,14 +43,14 @@ function clearRemembered() {
 async function applyOnce(target) {
   const desk = window.alexandriaDesktop;
   if (desk?.setFullScreen) {
-    try { await desk.setFullScreen(target); } catch {}
+    await settle(desk.setFullScreen(target));
     wasDesk = document.documentElement.classList.contains('desktop-fullscreen');
     return;
   }
   if (target && !document.fullscreenElement) {
-    try { await document.documentElement.requestFullscreen?.(); } catch {}
+    await settle(document.documentElement.requestFullscreen?.());
   } else if (!target && document.fullscreenElement) {
-    try { await document.exitFullscreen?.(); } catch {}
+    await settle(document.exitFullscreen?.());
   }
   wasDoc = Boolean(document.fullscreenElement);
 }
@@ -57,11 +59,12 @@ async function drain() {
   if (busy) return;
   busy = true;
   try {
-    while (pending !== null || (!wanted && nativeFull())) {
-      const target = pending !== null ? pending : false;
+    let steps = 0;
+    while (pending !== null && ++steps <= 8) {
+      const target = pending;
       pending = null;
       await applyOnce(target);
-      if (target && !nativeFull() && pending === null) break; // browser refused without user gesture
+      if (pending === null && Boolean(target) !== nativeFull()) break;
     }
   } finally {
     busy = false;
@@ -97,11 +100,15 @@ export function startFullscreen() {
     if (busy) return;
     clearExitTimer();
     if (nowDoc && !wanted) {
-      // A delayed requestFullscreen() settled after the user already left whole-screen mode: exit it cleanly.
-      pending = false;
-      drain();
+      // A delayed requestFullscreen() settled after the user already left whole-screen mode: exit it cleanly (bounded).
+      if (exitAttempts < 2) {
+        exitAttempts++;
+        pending = false;
+        drain();
+      }
       return;
     }
+    if (!nowDoc) exitAttempts = 0;
     if (prevDoc && !nowDoc && !document.documentElement.classList.contains('desktop-fullscreen')) {
       // Wait for reload unload (Chromium exits fullscreen before beforeunload on reload); real interaction flushes immediately.
       exitTimer = setTimeout(() => {
@@ -166,6 +173,7 @@ export const fullscreen = {
     startFullscreen();
     clearExitTimer();
     wanted = Boolean(want);
+    if (wanted) exitAttempts = 0;
     if (remember) store.set('reader.full', wanted, { immediate: true });
     sync();
     pending = wanted;
