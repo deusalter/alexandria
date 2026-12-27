@@ -1,9 +1,16 @@
 import { STOP_WORDS, DIALOGUE_FILLER_WORDS } from './text-utils.mjs';
+import { parseFrontMatter } from '../notes/markdown.mjs';
 import { bare } from '../bare.mjs';
 import { isDrawing } from '../../ui/js/mind/drawing-read.js';
 
 const words = /[\p{L}\p{M}]+/gu;
-const fold = word => bare(word).toLowerCase();
+// unicode61 removes Latin accents from its vocabulary. Keep the exact
+// spelling for display, and leave the marks belonging to other scripts.
+function fold(word) {
+  if (/^[a-z]+$/i.test(word)) return word.toLowerCase();
+  return bare(word).toLowerCase().replace(/\p{Script=Latin}\p{M}*/gu,
+    letter => letter.normalize('NFD').replace(/\p{M}/gu, ''));
+}
 const same = path => path.normalize('NFC').toLowerCase();
 
 // Use the existing postings for document frequencies. Even a long source
@@ -17,7 +24,7 @@ function evidence(db, text) {
     if (terms.size >= 128) break;
   }
   if (terms.size < 2) return new Map();
-  db.exec("CREATE VIRTUAL TABLE temp.freq USING fts5vocab(main, notes_fts, 'row')");
+  db.exec("CREATE VIRTUAL TABLE IF NOT EXISTS temp.freq USING fts5vocab(main, notes_fts, 'row')");
   const count = db.prepare('SELECT count(*) AS n FROM notes_fts').get().n;
   const frequency = db.prepare('SELECT doc FROM freq WHERE term = ?');
   const weights = [];
@@ -79,7 +86,8 @@ export function rankNearby(db, { text, ref, limit }, stopped) {
     if (stopped()) return [];
     const row = read.get(rowid);
     if (!row || same('note:' + row.path) === same(ref) || isDrawing(row.original)) continue;
-    const found = excerpt(row.original, weights, stopped);
+    const body = row.original.slice(parseFrontMatter(row.original).bodyOffset);
+    const found = excerpt(body, weights, stopped);
     if (found) out.push({ path: row.path, title: row.title, size: row.size, mtime: row.mtime_ms, ...found });
   }
   return out.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path)).slice(0, limit);
