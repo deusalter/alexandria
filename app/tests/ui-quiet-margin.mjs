@@ -99,6 +99,7 @@ try {
   await page.goBack();
   await page.waitForURL(/#human-memory/);
   assert.ok(!await page.evaluate(() => history.state?.besideNote));
+  await key.evaluate(el => el.scrollIntoView({ block: 'center' }));
   await shown();
   await line.click();
   await opened.waitFor();
