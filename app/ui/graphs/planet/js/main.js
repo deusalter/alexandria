@@ -1017,6 +1017,7 @@ function clickAt(sx, sy) {
   if (p.book !== undefined) { app.pressed(p.book, sx, sy); return; }
   if (p.node !== undefined) { if (app) app.pressed(p.node, sx, sy); else select(p.node, false); return; }
   if (app && (mine.held || S.selected >= 0 || S.link >= 0 || pickLink(sx, sy) >= 0)) { app.pressed(-1, sx, sy); return; }
+  app?.went();
   if (p.massif !== undefined && (S.mode === 'orbit' || C.D > 0.65)) { const fr = frameMassif(p.massif, null); flyTo(fr.T, fr.D, fr.N); return; }
   if (p.route !== undefined) {
     const r = W.routes[p.route];

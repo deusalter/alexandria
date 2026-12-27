@@ -69,7 +69,7 @@
   color: var(--ink-you, var(--ink));
   border: 1px solid var(--p-you);
   border-radius: 0;
-  resize: vertical;
+  resize: none; field-sizing: content; min-height: 4.6em; /* it grows with what you write */
 }
 .note-input::placeholder {
   color: var(--ink-soft);

@@ -23,7 +23,8 @@ await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#lib
 await page.waitForSelector('#main *');
 
 const said = () => page.evaluate(() => { const l = document.querySelector('.name-said'); return l?.matches(':popover-open') ? l.textContent : null; });
-const shows = (text) => page.waitForFunction((t) => { const l = document.querySelector('.name-said'); return !!l?.matches(':popover-open') && l.textContent === t; }, text);
+const state = () => page.evaluate(() => JSON.stringify({ label: document.querySelector('.name-said')?.textContent ?? null, open: !!document.querySelector('.name-said')?.matches(':popover-open'), two: document.getElementById('say-two')?.getAttribute('title') ?? null, under: [...document.querySelectorAll(':hover')].map((e) => e.id || e.tagName).slice(-3), box: document.getElementById('say-two')?.getBoundingClientRect().toJSON() }));
+const shows = (text) => page.waitForFunction((t) => { const l = document.querySelector('.name-said'); return !!l?.matches(':popover-open') && l.textContent === t; }, text).catch(async () => { throw new Error(`no “${text}” came: ${await state()} at ${new Error().stack.split('\n')[2]?.trim()}`); });
 const of = (id) => page.evaluate((i) => { const e = document.getElementById(i); return { title: e.getAttribute('title'), label: e.getAttribute('aria-label'), described: e.getAttribute('aria-description') }; }, id);
 // Buttons of our own over whatever the page holds, so that the checks do not hang on any one screen.
 const put = () => page.evaluate(() => {
@@ -31,79 +32,119 @@ const put = () => page.evaluate(() => {
   const box = document.createElement('div');
   box.id = 'probe';
   box.style.cssText = 'position:fixed;left:40px;top:300px;z-index:99;display:flex;gap:40px;background:#fff;padding:20px';
-  box.innerHTML = '<button id="one" title="Close (Esc)">×</button><button id="two" title="A second one">Two</button><span title="The whole row" id="row"><button id="three" title="Only this one">Three</button></span>';
+  box.innerHTML = '<button id="say-one" title="Close (Esc)">×</button><button id="say-two" title="A second one">Two</button><span title="The whole row" id="say-row"><button id="say-three" title="Only this one">Three</button></span>';
   document.body.append(box);
 });
 const away = () => page.mouse.move(900, 700);
-const unshown = () => page.waitForFunction(() => !document.querySelector('.name-said')?.matches(':popover-open'));
+const unshown = () => page.waitForFunction(() => !document.querySelector('.name-said')?.matches(':popover-open')).catch(async () => { throw new Error(`the label stayed: ${await state()} at ${new Error().stack.split('\n')[2]?.trim()}`); });
 
 try {
   await runner.check('names: under the pointer the title is lent to one label, and given back', async () => {
     await put(); await away();
-    await page.hover('#one');
-    assert.deepEqual(await of('one'), { title: null, label: null, described: 'Close (Esc)' }, 'lent at once, so that the system draws nothing');
+    await page.hover('#say-one');
+    assert.deepEqual(await of('say-one'), { title: null, label: null, described: 'Close (Esc)' }, 'lent at once, so that the system draws nothing');
     assert.equal(await said(), null, 'and not said before the wait is over');
     await shows('Close (Esc)');
-    await page.hover('#two');
-    assert.deepEqual(await of('one'), { title: 'Close (Esc)', label: null, described: null });
+    await page.hover('#say-two');
+    assert.deepEqual(await of('say-one'), { title: 'Close (Esc)', label: null, described: null });
     await shows('A second one');
     assert.equal(await page.locator('.name-said').count(), 1);
     await away();
     await unshown();
-    assert.equal((await of('two')).title, 'A second one');
+    assert.equal((await of('say-two')).title, 'A second one');
   });
 
   await runner.check('names: the nearest name is said, and none round it is left for the system', async () => {
     await put(); await away();
-    await page.hover('#three');
+    await page.hover('#say-three');
     await shows('Only this one');
-    assert.equal((await of('row')).title, null);
+    assert.equal((await of('say-row')).title, null);
     await away();
-    assert.equal((await of('row')).title, 'The whole row');
-    assert.equal((await of('three')).title, 'Only this one');
+    assert.equal((await of('say-row')).title, 'The whole row');
+    assert.equal((await of('say-three')).title, 'Only this one');
   });
 
-  await runner.check('names: gone on a press, a key and a scroll, and the newest title is the one given back', async () => {
-    for (const how of ['press', 'key', 'scroll']) {
+  await runner.check('names: gone on a press and a key, and the newest title is the one given back', async () => {
+    for (const how of ['press', 'key']) {
       await put(); await away();
-      await page.hover('#two');
+      await page.hover('#say-two');
       await shows('A second one');
       if (how === 'press') await page.mouse.down();
-      else if (how === 'key') await page.keyboard.press('Shift');
-      else await page.evaluate(() => document.getElementById('probe').dispatchEvent(new Event('scroll')));
+      else await page.keyboard.press('Shift');
       await unshown();
-      assert.equal((await of('two')).title, null, `${how}: still lent while the pointer rests`);
+      assert.equal((await of('say-two')).title, null, `${how}: still lent while the pointer rests`);
       if (how === 'press') await page.mouse.up();
       await away();
     }
     await put(); await away();
-    await page.hover('#two');
+    await page.hover('#say-two');
     await shows('A second one');
-    await page.evaluate(() => { document.getElementById('two').title = 'Another by now'; });
+    await page.evaluate(() => { document.getElementById('say-two').title = 'Another by now'; });
     await shows('Another by now');
-    assert.equal((await of('two')).title, null);
+    assert.equal((await of('say-two')).title, null);
     await away();
-    assert.equal((await of('two')).title, 'Another by now');
-    await page.hover('#one');
+    assert.equal((await of('say-two')).title, 'Another by now');
+    await page.hover('#say-one');
     await shows('Close (Esc)');
     await page.evaluate(() => document.getElementById('probe').remove());
     await unshown();
     await away();
   });
 
+  await runner.check('names: a scroll of something else leaves it; it goes when the thing moves, and comes once it lies still', async () => {
+    await put(); await away();
+    await page.hover('#say-two');
+    await page.evaluate(() => document.getElementById('probe').dispatchEvent(new Event('scroll')));
+    await shows('A second one'); // a scroll that moves nothing does not stop it from coming
+    await page.evaluate(() => document.getElementById('probe').dispatchEvent(new Event('scroll')));
+    await page.waitForTimeout(150);
+    assert.equal(await said(), 'A second one', 'nor put it away');
+    // It slides under the pointer, never out from under it.
+    await page.evaluate(() => new Promise((done) => {
+      const box = document.getElementById('probe'); let n = 0;
+      const step = () => { box.style.top = `${300 + (++n % 2) * 4}px`; if (n < 20) setTimeout(step, 40); else done(); };
+      step();
+      window.__moving = true;
+    }).then(() => { window.__moving = false; }));
+    await shows('A second one');
+    await page.evaluate(() => { window.__toggles = []; document.querySelector('.name-said').addEventListener('toggle', (e) => window.__toggles.push([e.newState, Math.round(performance.now())])); window.__from = Math.round(performance.now()); document.getElementById('probe').style.top = '304px'; });
+    await unshown().catch(async (e) => { throw new Error(`${e.message} ${await page.evaluate(() => JSON.stringify([window.__from, window.__toggles]))}`); });
+    await shows('A second one');
+    await away();
+  });
+
+  await runner.check('names: what the app writes meanwhile stays its own, and a title emptied leaves no empty box', async () => {
+    await put(); await away();
+    await page.hover('#say-one');
+    await shows('Close (Esc)');
+    await page.evaluate(() => document.getElementById('say-one').setAttribute('aria-description', 'Written by the app'));
+    await away();
+    assert.deepEqual(await of('say-one'), { title: 'Close (Esc)', label: null, described: 'Written by the app' });
+    await put(); await away();
+    await page.hover('#say-two');
+    await shows('A second one');
+    await page.evaluate(() => { document.getElementById('say-two').title = ''; });
+    await unshown();
+    assert.deepEqual(await of('say-two'), { title: null, label: null, described: null });
+    await page.evaluate(() => { document.getElementById('say-two').title = 'Back again'; });
+    await shows('Back again');
+    await away();
+    assert.deepEqual(await of('say-two'), { title: 'Back again', label: null, described: null });
+  });
+
   await runner.check('names: said for what Tab comes to, under it, gone on Esc; not for a focus given by the app', async () => {
     await put(); await away();
-    await page.evaluate(() => document.getElementById('one').focus());
+    await page.evaluate(() => document.getElementById('say-one').focus());
     await page.keyboard.press('Tab');
     await shows('A second one');
-    assert.equal((await of('two')).title, 'A second one', 'nothing is lent to the keys');
-    const [button, label] = await page.evaluate(() => [document.getElementById('two').getBoundingClientRect().bottom, document.querySelector('.name-said').getBoundingClientRect().top]);
+    assert.equal((await of('say-two')).title, 'A second one', 'nothing is lent to the keys');
+    const [button, label] = await page.evaluate(() => [document.getElementById('say-two').getBoundingClientRect().bottom, document.querySelector('.name-said').getBoundingClientRect().top]);
     assert.ok(label >= button, 'under it');
     await page.keyboard.press('Escape');
     await unshown();
     await page.evaluate(() => { document.activeElement.blur(); });
     await page.click('#probe', { position: { x: 2, y: 2 } });
-    await page.evaluate(() => document.getElementById('one').focus());
+    await page.evaluate(() => document.getElementById('say-one').focus());
     await page.waitForTimeout(800); // longer than the wait, to see that nothing comes
     assert.equal(await said(), null);
   });
