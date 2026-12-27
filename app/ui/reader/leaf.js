@@ -207,6 +207,9 @@ export function makeLeaf(scroller, o) {
       if (v) { if (el.style.getPropertyValue(k) !== v) el.style.setProperty(k, v); }
       else if (el.style.getPropertyValue(k)) el.style.removeProperty(k);
     }
+    const face = scroller.style.getPropertyValue('--reader-face');
+    if (face) { if (el.style.getPropertyValue('--reader-face') !== face) el.style.setProperty('--reader-face', face); }
+    else if (el.style.getPropertyValue('--reader-face')) el.style.removeProperty('--reader-face');
     if (el.lang !== P.page.lang) el.lang = P.page.lang;
     if (el.dir !== P.page.dir) el.dir = P.page.dir;
     for (const cls of ['spread', 'narrow', 'ragged', 'close', 'verse', 'numbered']) {
@@ -554,7 +557,7 @@ export function makeLeaf(scroller, o) {
       P.col.scrollLeft = o.to(P, toSheet);
     }
     teardownStage();
-    o.onFinish?.(P);
+    o.onFinish?.(P, commit);
     sync();
     scheduleWarm();
   }
@@ -608,7 +611,7 @@ export function makeLeaf(scroller, o) {
     if (o.calm() || rapidCount >= 3) {
       o.onStart?.(P);
       P.col.scrollLeft = o.to(P, toSheet);
-      o.onFinish?.(P);
+      o.onFinish?.(P, true);
       sync();
       scheduleWarm();
       return;
@@ -617,7 +620,7 @@ export function makeLeaf(scroller, o) {
     const turn = prepareTurn(P, fromSheet, toSheet, d, { mode: 'anim' });
     if (!turn) {
       P.col.scrollLeft = o.to(P, toSheet);
-      o.onFinish?.(P);
+      o.onFinish?.(P, true);
       sync();
       return;
     }

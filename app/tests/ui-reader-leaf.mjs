@@ -154,7 +154,7 @@ await check('outer-margin drag turns over past middle, falls back before middle,
   ok(duringSel.selected >= 3, `text selection near right edge works (${duringSel.selected} chars)`);
   await p.evaluate(() => getSelection().removeAllRanges());
 
-  // 2. Drag from right outer margin and release BEFORE middle -> falls back to sheet 1.
+  // 2. Drag from right outer margin and release BEFORE middle -> falls back to sheet 1 and keeps held anchor.
   const rightMarginX = Math.min(1900, geom.colRight + 60);
   await p.mouse.move(rightMarginX, 820);
   await p.mouse.down();
@@ -163,16 +163,41 @@ await check('outer-margin drag turns over past middle, falls back before middle,
   await p.waitForTimeout(110); // zero release velocity -> pure midpoint test
   await p.mouse.up();
   await p.waitForFunction(() => !document.querySelector('.leaf-stage.active'));
-  equal(await p.evaluate(() => AX.state.page.flow.place().sheet), 1, 'releasing before middle falls back to sheet 1');
+  const afterCancel = await p.evaluate(() => AX.state.page.flow.place());
+  equal(afterCancel.sheet, 1, 'releasing before middle falls back to sheet 1');
+  equal(afterCancel.block, null, 'cancelled drag keeps opening anchor intact');
 
-  // 3. Drag from right outer margin PAST middle -> turns over to sheet 2.
+  // 3. Drag from right outer margin PAST middle -> turns over to sheet 2, updates saved passage, and survives resize.
   await p.mouse.move(rightMarginX, 820);
   await p.mouse.down();
   await p.mouse.move(640, 780, { steps: 14 });
   await p.waitForTimeout(110);
   await p.mouse.up();
   await p.waitForFunction(() => !document.querySelector('.leaf-stage.active'));
-  equal(await p.evaluate(() => AX.state.page.flow.place().sheet), 2, 'releasing past middle turns over to sheet 2');
+  const afterDrag = await p.evaluate(() => AX.state.page.flow.place());
+  equal(afterDrag.sheet, 2, 'releasing past middle turns over to sheet 2');
+  ok(afterDrag.block !== null, `completed drag clears held opening anchor and records visible block (${afterDrag.block})`);
+  await p.setViewportSize({ width: 1860, height: 1060 });
+  await p.waitForTimeout(120);
+  const afterResize = await p.evaluate(() => AX.state.page.flow.place());
+  ok(afterResize.sheet >= 2 && afterResize.block !== null, `resizing after a drag keeps dragged passage instead of snapping to opening (${JSON.stringify(afterResize)})`);
+  await p.setViewportSize({ width: 1920, height: 1080 });
+  await p.waitForTimeout(120);
+  equal(await p.evaluate(() => AX.state.page.flow.place().sheet), 2, 'restoring viewport keeps dragged sheet 2');
+
+  // 3b. Pressing ArrowRight while a drag-commit release animation is still running lands on sheet 3 (not 2).
+  await p.mouse.move(rightMarginX, 820);
+  await p.mouse.down();
+  await p.mouse.move(640, 780, { steps: 10 });
+  await p.waitForTimeout(110);
+  await p.mouse.up();
+  await p.keyboard.press('ArrowRight');
+  await p.waitForFunction(() => !document.querySelector('.leaf-stage.active'));
+  equal(await p.evaluate(() => AX.state.page.flow.place().sheet), 4, 'pressing Right during drag release advances from the committed spread');
+  await p.keyboard.press('ArrowLeft');
+  await p.keyboard.press('ArrowLeft');
+  await p.waitForFunction(() => !document.querySelector('.leaf-stage.active'));
+  equal(await p.evaluate(() => AX.state.page.flow.place().sheet), 2, 'returned to sheet 2');
 
   // 4. Drag from left outer margin PAST middle -> backward mirror returns to sheet 1.
   const leftMarginX = Math.max(20, geom.colLeft - 60);
