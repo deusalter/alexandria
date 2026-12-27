@@ -8,7 +8,7 @@ import crypto from 'node:crypto';
 import { todayIso } from '../fs-atomic.mjs';
 import { classifyCliError, getAgentIsolation, getConversationRunner, probeSingleAgent, streamAgentReply } from '../agents/cli.mjs';
 import {
-  getExclusions,
+  exclusionsForAgents,
   loadArchiveExclusionMap,
   matchExclusion,
   recordOutbound,
@@ -228,7 +228,7 @@ export async function buildPrivacyChecker(archiveDir, archive = null) {
       checkEntries: () => ({ allowed: true, excluded: [] }),
     };
   }
-  const exclusions = await getExclusions(archiveDir);
+  const exclusions = await exclusionsForAgents(archiveDir);
   if (!exclusions.items.length) {
     return {
       hasExclusions: false,
@@ -314,7 +314,7 @@ export async function buildPrivacyChecker(archiveDir, archive = null) {
  */
 export async function checkRefsPrivacy(archiveDir, entries = [], { archive = null } = {}) {
   if (!archiveDir) return { allowed: true, excluded: [] };
-  const exclusions = await getExclusions(archiveDir);
+  const exclusions = await exclusionsForAgents(archiveDir);
   if (!exclusions.items.length) return { allowed: true, excluded: [] };
 
   let archiveMap = null;
@@ -1297,7 +1297,7 @@ export async function judgeCandidate(
     effectiveTaste = safeLines.join('\n');
   } else if (effectiveTaste.trim() && archiveDir) {
     // Drop unchecked plain-string taste summaries whenever privacy exclusions exist
-    const exclusions = await getExclusions(archiveDir);
+    const exclusions = await exclusionsForAgents(archiveDir);
     if (exclusions.items.length > 0) effectiveTaste = '';
   }
 
