@@ -15,7 +15,7 @@ let wasDoc = false;
 const listeners = new Set();
 
 const nativeFull = () => Boolean(document.fullscreenElement || document.documentElement.classList.contains('desktop-fullscreen'));
-const isOn = () => Boolean(wanted || nativeFull());
+const isOn = () => (busy ? wanted : Boolean(wanted || nativeFull()));
 
 function sync() {
   const on = isOn();
@@ -34,7 +34,7 @@ function clearExitTimer() {
 function clearRemembered() {
   clearExitTimer();
   wanted = false;
-  if (store.get('reader.full', false)) store.set('reader.full', false);
+  if (store.get('reader.full', false)) store.set('reader.full', false, { immediate: true });
   sync();
 }
 
@@ -82,6 +82,13 @@ export function startFullscreen() {
   addEventListener('beforeunload', onUnload);
   addEventListener('pagehide', onUnload);
 
+  // Any real user input while an external browser-fullscreen exit is pending confirms the page is not reloading.
+  const onUserActivity = () => {
+    if (exitTimer && !busy && !nativeFull()) clearRemembered();
+  };
+  addEventListener('pointerdown', onUserActivity, { capture: true, passive: true });
+  addEventListener('keydown', onUserActivity, { capture: true, passive: true });
+
   document.addEventListener('fullscreenchange', () => {
     if (unloading) return;
     const nowDoc = Boolean(document.fullscreenElement);
@@ -89,17 +96,19 @@ export function startFullscreen() {
     wasDoc = nowDoc;
     if (busy) return;
     clearExitTimer();
+    if (nowDoc && !wanted) {
+      // A delayed requestFullscreen() settled after the user already left whole-screen mode: exit it cleanly.
+      pending = false;
+      drain();
+      return;
+    }
     if (prevDoc && !nowDoc && !document.documentElement.classList.contains('desktop-fullscreen')) {
-      // Wait briefly so a reload (which exits fullscreen just before beforeunload) never wipes the remembered preference.
+      // Wait for reload unload (Chromium exits fullscreen before beforeunload on reload); real interaction flushes immediately.
       exitTimer = setTimeout(() => {
         exitTimer = 0;
         if (unloading || busy || document.visibilityState !== 'visible' || nativeFull()) return;
         clearRemembered();
-      }, 300);
-    } else if (nowDoc && !wanted) {
-      wanted = true;
-      store.set('reader.full', true);
-      sync();
+      }, 1500);
     } else {
       sync();
     }
@@ -117,7 +126,7 @@ export function startFullscreen() {
         clearRemembered();
       } else if (nowDesk && !wanted) {
         wanted = true;
-        store.set('reader.full', true);
+        store.set('reader.full', true, { immediate: true });
         sync();
       } else {
         sync();
@@ -157,7 +166,7 @@ export const fullscreen = {
     startFullscreen();
     clearExitTimer();
     wanted = Boolean(want);
-    if (remember) store.set('reader.full', wanted);
+    if (remember) store.set('reader.full', wanted, { immediate: true });
     sync();
     pending = wanted;
     drain();
