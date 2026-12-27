@@ -104,6 +104,10 @@ await check('opening pages omit folio numbers, next chapter opens live on the ri
   });
   await p.keyboard.press('m');
   await p.waitForSelector('.book.recto-pair [data-block="t-recto-en-2:1"] mark.hl');
+  await p.waitForFunction(async () => {
+    const ch2 = await (await fetch('/api/texts/t-recto-en-2/annotations')).json();
+    return (ch2.annotations?.length || 0) === 1;
+  });
   const savedMarks = await p.evaluate(async () => {
     const ch1 = await (await fetch('/api/texts/t-recto-en-1/annotations')).json();
     const ch2 = await (await fetch('/api/texts/t-recto-en-2/annotations')).json();

@@ -12,7 +12,7 @@ export function makePassage(o) {
   const onPage = (el) => { const s = o.scroller.getBoundingClientRect(), c = flow().active.col.getBoundingClientRect(); return [...el.getClientRects()].some((q) => (flow().type.turned ? q.left >= c.left - 9 && q.left < c.right : q.bottom > s.top && q.top < s.bottom)); };
   function inView(range) {
     const rects = range ? [...range.getClientRects()].filter((q) => q.width) : [], a = rects[0], z = rects.at(-1); if (!a) return false;
-    const owner = range?.startContainer ? pageAt(range.startContainer) : null;
+    const node = range?.startContainer, owner = node ? pageAt(node.nodeType === 1 ? node : node.parentElement) : null;
     const s = o.scroller.getBoundingClientRect(), c = (owner || flow().active).col.getBoundingClientRect(), soft = flow().geo.line, floor = o.foot.getBoundingClientRect().top - soft;   // where the words end softly they are hard to read
     return flow().type.turned ? a.left >= c.left - 9 && a.left < c.right : a.top >= s.top + soft && a.bottom < floor && (z.bottom <= floor || a.top < s.top + s.height / 3);
   }
