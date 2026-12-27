@@ -312,7 +312,7 @@ export function column(P) {
                   ),
             )
           : null,
-        P.folder && !moving ? ruleLine({ folder: P.folder }) : null,
+        !moving ? ruleLine({ folder: P.folder || '' }) : null,
         ...at.folders.map(f =>
           h(
             'a',

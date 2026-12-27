@@ -553,6 +553,7 @@ export async function note(P, at) {
         if (!same) body.set(now.content);
         saved = now.content;
       }
+      await rule?.refresh();
       aside.say(now);
     } catch (e) {
       if (title.value === asked) {
