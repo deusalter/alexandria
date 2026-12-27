@@ -45,7 +45,7 @@ await check('progressive loadAll renders chapters within 1s while slow secondary
   await p.close();
 });
 
-await check('project-name switcher, Alt+P from Home and writing page, quick cross-project thought, living-first notes, shared rules mount, notes-only project, and ax:save failure', async () => {
+await check('project-name switcher, Alt+P from Home, only the page while you write, quick cross-project thought, living-first notes, shared rules mount, notes-only project, and ax:save failure', async () => {
   const a = await t.archive({
     title: 'Volume I · Low Water',
     chapters: [
@@ -117,12 +117,17 @@ await check('project-name switcher, Alt+P from Home and writing page, quick cros
   const essayNotes = await a.api('GET', '/api/notes/list?folder=Essays');
   ok((essayNotes.notes || []).some((n) => /glass lens/i.test(n.title + ' ' + n.opening)), 'quick thought saved into target project folder');
 
-  // 4. Alt+P from the writing page jumps to #studio/projects; quick thought survives resize & error on All Projects
+  // 4. While you write Alt+P is still “Only the page”; the projects have a page of their own. A quick thought survives resize & error on All Projects
   await p.click('.sh-continue-btn');
   await p.waitForSelector('.page.writing-page .cm-content');
   await p.keyboard.press('Alt+p');
+  await p.waitForFunction(() => document.body.classList.contains('only-page'));
+  await p.keyboard.press('Alt+p');
+  await p.waitForFunction(() => !document.body.classList.contains('only-page'));
+  ok(p.url().includes(`#studio/${t.MS}`) && !p.url().includes('/projects'), 'the key leaves you where you write');
+  await p.evaluate(() => { location.hash = '#studio/projects'; });
   await p.waitForSelector('.page.studio.studio-projects .sp-hero');
-  ok(await p.locator('.sp-proj-title:has-text("Glass Islands")').isVisible(), 'notes-only Glass Islands appears on All Projects');
+  await p.locator('.sp-proj-title:has-text("Glass Islands")').waitFor(); // it has notes only, and stands among the projects all the same
 
   await p.click('.sp-divider-thought');
   await p.waitForSelector('.sp-quick-form');
