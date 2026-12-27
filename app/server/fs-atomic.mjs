@@ -670,6 +670,7 @@ export async function moveToTrash(archiveDir, targetPath, opts = {}) {
     typeof opts?.retryBaseMs === 'number' && opts.retryBaseMs >= 0
       ? opts.retryBaseMs
       : DEFAULT_RETRY_BASE_MS;
+  const beforeRename = typeof opts?.beforeRename === 'function' ? opts.beforeRename : null;
 
   try {
     await ops.mkdir(trashDir, { recursive: true });
@@ -677,11 +678,17 @@ export async function moveToTrash(archiveDir, targetPath, opts = {}) {
     let lastErr = null;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       try {
+        if (beforeRename) {
+          await beforeRename({ attempt, srcPath: resolvedTarget, dstPath: trashPath });
+        }
         await ops.rename(resolvedTarget, trashPath);
         lastErr = null;
         break;
       } catch (err) {
         wroteNot(resolvedTarget);
+        if (typeof err?.statusCode === 'number' && err.statusCode >= 400 && err.statusCode < 600) {
+          throw err;
+        }
         if (err && err.code === 'ENOENT') {
           return null;
         }

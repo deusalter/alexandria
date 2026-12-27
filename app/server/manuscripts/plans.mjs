@@ -34,13 +34,22 @@ const KNOWN_HEADINGS = new Map([
   ['lines', 'lines'],
   ['open', 'questions'],
 ]);
-const RAW_KNOWN_HEADING = /^\\*##[ \t]+(?:scenes|lines|open)[ \t]*#*[ \t]*$/i;
-const ESCAPED_KNOWN_HEADING = /^\\(\\*##[ \t]+(?:scenes|lines|open)[ \t]*#*[ \t]*)$/i;
 const RAW_FM_START = /^\\*---[ \t]*$/;
 const ESCAPED_FM_START = /^\\(\\*---[ \t]*)$/;
 
 const plansDir = (archiveDir, msId) => safeResolve(manuscriptDir(archiveDir, msId), PLANS_DIR);
 const comparePlanNames = (a, b) => a.localeCompare(b, undefined, { numeric: true });
+
+function headingMatch(line) {
+  return /^##[ \t]+(.+?)[ \t]*#*[ \t]*$/.exec(line);
+}
+
+/** Shared heading recognizer used by both parser and escaper so whitespace rules never diverge. */
+function knownHeadingOf(line) {
+  const m = headingMatch(line);
+  if (!m) return null;
+  return KNOWN_HEADINGS.get(m[1].trim().toLowerCase()) || null;
+}
 
 async function requireMeta(archiveDir, msId) {
   const meta = await readJsonIfExists(manuscriptMetaPath(archiveDir, msId));
@@ -80,7 +89,8 @@ export function parsePlan(raw) {
   const text = String(raw || '').replace(/\r\n?/g, '\n');
   let body = text;
   let status = '';
-  const customStatusLines = [];
+  let hasRecognizedStatus = false;
+  const frontLines = [];
   const extraFront = [];
   let hasFrontMatter = false;
 
@@ -89,15 +99,19 @@ export function parsePlan(raw) {
     hasFrontMatter = true;
     body = text.slice(fm[0].length);
     for (const line of fm[1].split('\n')) {
-      const m = /^status\s*:\s*(.*)$/i.exec(line.trim());
+      // Only interpret unindented top-level `status:` lines; nested YAML stays verbatim.
+      const m = /^status[ \t]*:[ \t]*(.*)$/i.exec(line);
       if (m) {
         const val = m[1].trim().toLowerCase();
-        if (STATUS_SET.has(val) && !customStatusLines.length) {
+        if (STATUS_SET.has(val) && !hasRecognizedStatus) {
           status = val;
+          hasRecognizedStatus = true;
+          frontLines.push({ kind: 'status', raw: line });
         } else {
-          customStatusLines.push(line);
+          frontLines.push({ kind: 'custom-status', raw: line });
         }
       } else if (line.trim()) {
+        frontLines.push({ kind: 'raw', raw: line });
         extraFront.push(line);
       }
     }
@@ -111,27 +125,24 @@ export function parsePlan(raw) {
 
   for (let i = 0; i < bodyLines.length; i++) {
     const line = bodyLines[i];
-    const h = /^##[ \t]+(.+?)[ \t]*#*[ \t]*$/.exec(line);
-    if (h) {
-      const key = KNOWN_HEADINGS.get(h[1].trim().toLowerCase());
-      if (key) {
-        bucket = key;
-        extra = null;
-        continue;
-      }
-      if (bucket !== 'plan') {
-        bucket = 'extra';
-        extra = { heading: line, body: [] };
-        extraSections.push(extra);
-        continue;
-      }
+    const known = knownHeadingOf(line);
+    if (known) {
+      bucket = known;
+      extra = null;
+      continue;
+    }
+    if (bucket !== 'plan' && headingMatch(line)) {
+      bucket = 'extra';
+      extra = { heading: line, body: [] };
+      extraSections.push(extra);
+      continue;
     }
 
     if (bucket === 'extra' && extra) {
       extra.body.push(line);
     } else if (bucket === 'plan') {
       let outLine = line;
-      if (ESCAPED_KNOWN_HEADING.test(outLine)) {
+      if (outLine.startsWith('\\') && knownHeadingOf(outLine.slice(1).replace(/^\\+/, ''))) {
         outLine = outLine.slice(1);
       } else if (!hasFrontMatter && i === 0 && ESCAPED_FM_START.test(outLine)) {
         outLine = outLine.slice(1);
@@ -150,7 +161,7 @@ export function parsePlan(raw) {
 
   return {
     status,
-    customStatusLines,
+    frontLines,
     plan: parts.plan.join('\n').trim(),
     scenes: parts.scenes.filter(Boolean),
     lines: parts.lines.filter(Boolean),
@@ -163,7 +174,7 @@ export function parsePlan(raw) {
 /** Formats a chapter plan as clean, readable Markdown. Returns '' when everything is empty. */
 export function formatPlan({
   status = '',
-  customStatusLines = [],
+  frontLines = null,
   plan = '',
   scenes = [],
   lines = [],
@@ -173,9 +184,27 @@ export function formatPlan({
 } = {}) {
   const blocks = [];
   const front = [];
-  if (status && STATUS_SET.has(status)) front.push(`status: ${status}`);
-  for (const line of customStatusLines) if (line.trim()) front.push(line);
-  for (const f of extraFront) if (f.trim()) front.push(f);
+  const validStatus = status && STATUS_SET.has(status) ? status : '';
+
+  if (Array.isArray(frontLines)) {
+    let emittedStatus = false;
+    for (const entry of frontLines) {
+      if (entry.kind === 'status') {
+        if (validStatus && !emittedStatus) {
+          front.push(`status: ${validStatus}`);
+          emittedStatus = true;
+        }
+      } else if (entry.raw && entry.raw.trim()) {
+        front.push(entry.raw);
+      }
+    }
+    if (validStatus && !emittedStatus) {
+      front.unshift(`status: ${validStatus}`);
+    }
+  } else {
+    if (validStatus) front.push(`status: ${validStatus}`);
+    for (const f of extraFront) if (f.trim()) front.push(f);
+  }
   if (front.length) blocks.push(`---\n${front.join('\n')}\n---`);
 
   const trimmedPlan = String(plan || '').replace(/\r\n?/g, '\n').trim();
@@ -183,7 +212,8 @@ export function formatPlan({
     const escapedPlan = trimmedPlan
       .split('\n')
       .map((line, i) => {
-        if (RAW_KNOWN_HEADING.test(line)) return `\\${line}`;
+        const bare = line.replace(/^\\+/, '');
+        if (knownHeadingOf(bare)) return `\\${line}`;
         if (i === 0 && front.length === 0 && RAW_FM_START.test(line)) return `\\${line}`;
         return line;
       })
@@ -284,13 +314,17 @@ async function writePlanUnlocked(
   n,
   nextParsed,
   cur,
-  conflictExtra = {}
+  { conflictExtra = {}, beforeCommit = null } = {}
 ) {
+  const preCommit = async () => {
+    await verifyDiskUnchanged(dir, n, cur.file, cur.rev, conflictExtra);
+    if (beforeCommit) await beforeCommit();
+  };
+
   const formatted = formatPlan(nextParsed);
   if (!formatted) {
     if (cur.file) {
-      await verifyDiskUnchanged(dir, n, cur.file, cur.rev, conflictExtra);
-      await moveToTrash(archiveDir, safeResolve(dir, cur.file));
+      await moveToTrash(archiveDir, safeResolve(dir, cur.file), { beforeRename: preCommit });
     }
     return { plan: summarizePlan(n, parsePlan(''), null, EMPTY_REV), file: null };
   }
@@ -299,9 +333,7 @@ async function writePlanUnlocked(
   const file = cur.file || chapterFileName(n, ch?.title || `Chapter ${n}`);
   const fullPath = safeResolve(dir, file);
   const buf = Buffer.from(formatted, 'utf8');
-  await atomicWriteFile(fullPath, buf, null, {
-    beforeRename: () => verifyDiskUnchanged(dir, n, cur.file, cur.rev, conflictExtra),
-  });
+  await atomicWriteFile(fullPath, buf, null, { beforeRename: preCommit });
   return {
     plan: summarizePlan(n, parsePlan(formatted), file, hashBytes(buf)),
     file,
@@ -380,9 +412,12 @@ export async function savePlan(archiveDir, msId, rawN, body) {
       throw planConflict(n, cur.buf, cur.rev, cur.file);
     }
     const statusProvided = body.status !== undefined;
+    const nextFrontLines = statusProvided
+      ? cur.parsed.frontLines.filter((entry) => entry.kind !== 'custom-status')
+      : cur.parsed.frontLines;
     const merged = {
       status: statusProvided ? (body.status || '') : cur.parsed.status,
-      customStatusLines: statusProvided ? [] : cur.parsed.customStatusLines,
+      frontLines: nextFrontLines,
       plan: body.plan !== undefined ? (body.plan || '') : cur.parsed.plan,
       scenes: scenes !== undefined ? scenes : cur.parsed.scenes,
       lines: lines !== undefined ? lines : cur.parsed.lines,
@@ -432,7 +467,7 @@ export async function movePlanScene(archiveDir, msId, body) {
         archiveDir, meta, dir, fromN,
         { ...fromCur.parsed, scenes: nextScenes },
         fromCur,
-        { side: 'from' }
+        { conflictExtra: { side: 'from' } }
       );
       return {
         moved: { scene, fromN, fromIndex: index, toN, toIndex: insertAt },
@@ -459,8 +494,21 @@ export async function movePlanScene(archiveDir, msId, body) {
       archiveDir, meta, dir, toN,
       { ...toCur.parsed, scenes: toScenes },
       toCur,
-      { side: 'to' }
+      { conflictExtra: { side: 'to' } }
     );
+
+    // Before removing the scene from the source (including trash path), confirm the destination still holds it.
+    const verifyDestinationStillHasMove = async () => {
+      const toPath = safeResolve(dir, writtenTo.file);
+      const nowBuf = await fs.readFile(toPath).catch((err) => {
+        if (err.code === 'ENOENT') return null;
+        throw err;
+      });
+      const nowRev = nowBuf ? hashBytes(nowBuf) : EMPTY_REV;
+      if (nowRev !== writtenTo.plan.rev) {
+        throw planConflict(toN, nowBuf, nowRev, nowBuf ? writtenTo.file : null, { side: 'to' });
+      }
+    };
 
     let writtenFrom;
     try {
@@ -468,13 +516,21 @@ export async function movePlanScene(archiveDir, msId, body) {
         archiveDir, meta, dir, fromN,
         { ...fromCur.parsed, scenes: fromScenes },
         fromCur,
-        { side: 'from' }
+        { conflictExtra: { side: 'from' }, beforeCommit: verifyDestinationStillHasMove }
       );
     } catch (err) {
+      // Only roll back the destination if the original source file is still intact on disk.
+      // If the source write committed (e.g. failure happened in syncDir after rename) or is uncertain,
+      // retain the destination copy so the moved scene is never lost.
       try {
-        await rollbackPlanWrite(dir, toCur, writtenTo.file, writtenTo.plan.rev);
+        const fromNowBuf = fromCur.file
+          ? await fs.readFile(safeResolve(dir, fromCur.file)).catch(() => null)
+          : null;
+        if (fromNowBuf && hashBytes(fromNowBuf) === fromCur.rev) {
+          await rollbackPlanWrite(dir, toCur, writtenTo.file, writtenTo.plan.rev);
+        }
       } catch {
-        // If rollback also fails, the scene stays present in both files rather than being lost.
+        // Leave destination intact rather than risking losing the scene.
       }
       throw err;
     }

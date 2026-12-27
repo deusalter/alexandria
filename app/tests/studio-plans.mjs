@@ -107,6 +107,11 @@ try {
         plan: 'Opening note.\n\n## Constructor\nWorks safely.',
         scenes: ['Scene one'],
       },
+      {
+        label: '## Scenes with nonbreaking space',
+        plan: 'First\n\n## Scenes\u00a0\nFind the letter.',
+        scenes: ['Arrival'],
+      },
     ];
     for (const c of cases) {
       const md = formatPlan({ plan: c.plan, scenes: c.scenes });
@@ -287,6 +292,51 @@ try {
     rev3 = restored.json.plan.rev;
   });
 
+  await check('reordering scenes and status updates preserve nested handwritten YAML metadata', async () => {
+    const planPath = path.join(archiveDir, 'manuscripts', msId, 'plans', '03-the-tally.md');
+    const nestedRaw = [
+      '---',
+      'character:',
+      '  status: planned',
+      'status: thought',
+      '---',
+      '',
+      '## Scenes',
+      '- A',
+      '- B',
+      '',
+    ].join('\n');
+    fs.writeFileSync(planPath, nestedRaw, 'utf8');
+
+    const before = await api('GET', `/api/manuscripts/${msId}/plans`);
+    assert.equal(before.json.plans['03'].status, 'thought');
+
+    const reordered = await api('POST', `/api/manuscripts/${msId}/plans/move-scene`, {
+      fromN: 3, index: 0, toN: 3, toIndex: 1, expectedFromRev: before.json.plans['03'].rev,
+    });
+    assert.equal(reordered.status, 200);
+    assert.equal(reordered.json.plans['03'].status, 'thought');
+    const afterReorder = fs.readFileSync(planPath, 'utf8');
+    assert.ok(afterReorder.includes('character:\n  status: planned\nstatus: thought'), afterReorder);
+
+    const updated = await api('PUT', `/api/manuscripts/${msId}/plans/3`, {
+      expectedRev: reordered.json.plans['03'].rev,
+      status: 'revised',
+    });
+    assert.equal(updated.status, 200);
+    const afterStatus = fs.readFileSync(planPath, 'utf8');
+    assert.ok(afterStatus.includes('character:\n  status: planned\nstatus: revised'), afterStatus);
+
+    // Restore original 3 scenes
+    const reset = await api('PUT', `/api/manuscripts/${msId}/plans/3`, {
+      status: 'planned',
+      plan: 'Updated plan text.',
+      scenes: ['The press behind the sluice', 'Forty shillings against thirty', 'Corviston’s brass scales'],
+    });
+    assert.equal(reset.status, 200);
+    rev3 = reset.json.plan.rev;
+  });
+
   await check('move-scene checks expectedFromRev and expectedToRev and rejects stale indexes', async () => {
     const planPath = path.join(archiveDir, 'manuscripts', msId, 'plans', '03-the-tally.md');
     const before = await api('GET', `/api/manuscripts/${msId}/plans`);
@@ -427,6 +477,145 @@ try {
 
     // Restore chapter 2 to single scene for subsequent tests
     await api('PUT', `/api/manuscripts/${msId}/plans/2`, { scenes: ['Corviston’s brass scales'] });
+  });
+
+  await check('post-rename syncDir failure does not roll back the destination and lose the scene', async () => {
+    const before = await api('GET', `/api/manuscripts/${msId}/plans`);
+    assert.deepEqual(before.json.plans['03'].scenes, [
+      'Forty shillings against thirty',
+      'The press behind the sluice',
+    ]);
+    assert.deepEqual(before.json.plans['02'].scenes, ['Corviston’s brass scales']);
+
+    let syncCalls = 0;
+    setAtomicFsHooks({
+      syncDir: async () => {
+        syncCalls++;
+        if (syncCalls === 2) {
+          const e = new Error('Simulated ENOSPC in syncDir after source rename');
+          e.code = 'ENOSPC';
+          throw e;
+        }
+      },
+    });
+    try {
+      const res = await api('POST', `/api/manuscripts/${msId}/plans/move-scene`, {
+        fromN: 3,
+        index: 0,
+        toN: 2,
+        toIndex: 0,
+        expectedFromRev: before.json.plans['03'].rev,
+        expectedToRev: before.json.plans['02'].rev,
+      });
+      assert.equal(res.status, 507);
+    } finally {
+      resetAtomicFsHooks();
+    }
+
+    // Source rename already succeeded, so destination MUST keep the moved scene rather than rolling back!
+    const after = await api('GET', `/api/manuscripts/${msId}/plans`);
+    assert.deepEqual(after.json.plans['03'].scenes, ['The press behind the sluice']);
+    assert.deepEqual(after.json.plans['02'].scenes, [
+      'Forty shillings against thirty',
+      'Corviston’s brass scales',
+    ]);
+
+    // Restore both chapters to [Forty shillings..., The press...] and [Corviston's...]
+    await api('PUT', `/api/manuscripts/${msId}/plans/3`, {
+      scenes: ['Forty shillings against thirty', 'The press behind the sluice'],
+    });
+    await api('PUT', `/api/manuscripts/${msId}/plans/2`, {
+      scenes: ['Corviston’s brass scales'],
+    });
+  });
+
+  await check('external overwrite of destination mid-move returns 409 and preserves both source scene and external edit', async () => {
+    const before = await api('GET', `/api/manuscripts/${msId}/plans`);
+    const ch2Path = path.join(archiveDir, 'manuscripts', msId, 'plans', before.json.plans['02'].file);
+    let writeAllCalls = 0;
+    setAtomicFsHooks({
+      writeAll: async (fh, buf) => {
+        writeAllCalls++;
+        let offset = 0;
+        while (offset < buf.length) {
+          const { bytesWritten } = await fh.write(buf, offset, buf.length - offset, null);
+          offset += bytesWritten;
+        }
+        // During the second writeAll (source temp file), an external editor overwrites destination
+        if (writeAllCalls === 2) {
+          fs.writeFileSync(ch2Path, '## Scenes\n- Corviston’s brass scales\n- External scene D\n', 'utf8');
+        }
+      },
+    });
+    try {
+      const raced = await api('POST', `/api/manuscripts/${msId}/plans/move-scene`, {
+        fromN: 3,
+        index: 0,
+        toN: 2,
+        toIndex: 1,
+        expectedFromRev: before.json.plans['03'].rev,
+        expectedToRev: before.json.plans['02'].rev,
+      });
+      assert.equal(raced.status, 409);
+      assert.equal(raced.json.conflict, true);
+      assert.equal(raced.json.side, 'to');
+    } finally {
+      resetAtomicFsHooks();
+    }
+
+    const after = await api('GET', `/api/manuscripts/${msId}/plans`);
+    assert.deepEqual(after.json.plans['03'].scenes, [
+      'Forty shillings against thirty',
+      'The press behind the sluice',
+    ]);
+    assert.deepEqual(after.json.plans['02'].scenes, [
+      'Corviston’s brass scales',
+      'External scene D',
+    ]);
+
+    // Restore chapter 2
+    await api('PUT', `/api/manuscripts/${msId}/plans/2`, {
+      scenes: ['Corviston’s brass scales'],
+    });
+  });
+
+  await check('clearing a plan rechecks on trash retry so a concurrent edit during EBUSY retry is not trashed', async () => {
+    const before = await api('GET', `/api/manuscripts/${msId}/plans`);
+    const ch2Path = path.join(archiveDir, 'manuscripts', msId, 'plans', before.json.plans['02'].file);
+    let renameCalls = 0;
+    setAtomicFsHooks({
+      rename: async (src, dst) => {
+        renameCalls++;
+        if (renameCalls === 1) {
+          const e = new Error('Locked briefly');
+          e.code = 'EBUSY';
+          throw e;
+        }
+        return fs.promises.rename(src, dst);
+      },
+      sleep: async () => {
+        fs.appendFileSync(ch2Path, '\n## Added\nSaved during retry.\n', 'utf8');
+      },
+    });
+    try {
+      const raced = await api('PUT', `/api/manuscripts/${msId}/plans/2`, {
+        status: '',
+        plan: '',
+        scenes: [],
+        lines: [],
+        questions: [],
+      });
+      assert.equal(raced.status, 409);
+      assert.equal(raced.json.conflict, true);
+    } finally {
+      resetAtomicFsHooks();
+    }
+
+    assert.ok(fs.existsSync(ch2Path), 'plan file edited during retry must not be trashed');
+    assert.ok(fs.readFileSync(ch2Path, 'utf8').includes('Saved during retry.'));
+
+    // Restore chapter 2 cleanly before the trash check below
+    fs.writeFileSync(ch2Path, '## Scenes\n- Corviston’s brass scales\n', 'utf8');
   });
 
   await check('beforeRename detects an external disk edit racing during write without overwriting it', async () => {
