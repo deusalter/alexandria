@@ -22,6 +22,12 @@ export async function finish(page) {
 }
 
 export default async function ({ page }) {
+  // Keep the invented dates fixed while the pictures are being made.
+  await page.route('**/api/reading/clock', r => r.fulfill({ json: { pace: 180 } }));
+  await page.evaluate(id => { location.hash = '#reader/' + id; }, last);
+  await page.waitForFunction(() => window.AX?.state.page?.flow?.place());
+  await page.evaluate(() => document.fonts.ready);
   await finish(page);
   await page.waitForSelector('.be-time:not(:empty)');
+  await page.evaluate(() => { const s = document.querySelector('.page-run'); s.scrollTop = s.scrollHeight; });
 }
