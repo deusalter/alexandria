@@ -3,6 +3,7 @@ import { A, api, openBook, openChapter } from '../archive.js';
 import { h, shape, twin } from '../dom.js';
 import { nothing, toast } from '../pieces.js';
 import { state } from '../state.js';
+import { hand } from '../hand.js';
 import { store } from '../store.js';
 import { currentTheme } from '../themes.js';
 import { readingDays, pace, sum } from '../../reading/days.js';
@@ -11,10 +12,6 @@ import { draw, months } from '../../reading/drawing.js';
 import { wordsAt } from '../../studio/count.js';
 import { textOf } from '../../reader/set.js';
 
-function colour(id) {
-  const cloth = A.get(id)?.spineColor || '#80674c';
-  return state.light === 'night' ? 'color-mix(in oklab, ' + cloth + ' 72%, white)' : cloth;
-}
 const title = id => A.get(id)?.short || A.get(id)?.title || 'A book no longer here';
 const date = key => new Date(key + 'T12:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
 const hour = iso => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).toLowerCase();
@@ -29,7 +26,7 @@ async function reached(row, el) {
   if (!chapter || chapter.workId !== row.book) return;
   const title = chapter.title || chapter.short || chapter.label || '';
   el.textContent = title;
-  if (!row.words) return;
+  if (!row.words || row.from === row.to) return;
   let a = Math.floor(row.from / 250) + 1, b = Math.ceil(row.to / 250);
   if (row.printed) {
     if (!A.isTextLoaded(row.chapter)) await openChapter(row.chapter);
@@ -56,6 +53,12 @@ const rate = p => p ? [big(p.wpm), ' words a minute', quiet(p.pph + ' pages an h
 export function mount(main, route, ctx) {
   const page = h('div', { class: 'page even scroller yr-page' });
   main.append(page);
+  const ground = hand.hex2rgb(getComputedStyle(page).getPropertyValue('--ground'));
+  const dark = hand.ratio(ground, [255, 255, 255]) > hand.ratio(ground, [0, 0, 0]);
+  function colour(id) {
+    const cloth = A.get(id)?.spineColor || '#80674c';
+    return dark ? 'color-mix(in oklab, ' + cloth + ' 65%, var(--ground-ink))' : cloth;
+  }
   let selected, year, rows, data, leaf, tab = 'Year';
   let editing = false, busy = false, trash;
   function undo() {
@@ -87,6 +90,7 @@ export function mount(main, route, ctx) {
     }
     function confirm() {
       const cancel = action('Cancel', () => { controls.replaceWith(editDay(day)); page.querySelector('.yr-edit button')?.focus(); });
+      cancel.classList.add('yr-cancel');
       controls.replaceChildren('Move all reading time to the trash?', cancel, action('Move all', () => change('remove', { all: true })));
       cancel.focus();
     }
@@ -113,9 +117,11 @@ export function mount(main, route, ctx) {
       const where = quiet();
       reached(row, where).catch(() => {});
       const link = h('a', { href: '#reader/' + encodeURIComponent(row.chapter) }, name(row.book));
+      const remove = editing && action('Remove this sitting', () => change('remove', { id: row.id }));
+      if (remove) remove.setAttribute('aria-label', 'Remove this sitting · ' + title(row.book) + ' · ' + hour(row.start));
       el.append(h('div', null, A.get(row.book) ? link : name(row.book),
         quiet(hour(row.start), data.days.size === 1 && day.date === data.today && day.rows.length === 1 ? '' : ' · ' + time(row.seconds), row.kind === 'read' ? '' : row.kind === 'listen' ? ' listening' : ' with notes'),
-        where, editing && action('Remove this sitting', () => change('remove', { id: row.id }))));
+        where, remove));
     }
     return el;
   }
@@ -124,8 +130,9 @@ export function mount(main, route, ctx) {
     const art = h('div', { class: 'yr-art' }, svg), aside = h('div', { class: 'yr-aside' });
     const today = data.days.get(data.today)?.seconds || 0, first = data.days.size === 1;
     const stats = h('div', { class: 'yr-stats' },
-      !first && data.run > 1 && h('div', null, big(data.run), ' days in a row', quiet('Longest · ' + data.longest)),
-      h('div', null, today ? [big(Math.round(today / 60) || '<1'), first ? ' min' : ' min today'] : first ? time(selected.seconds) : [big(time(data.thisWeek)), ' this week'],
+      data.run > 1 ? h('div', null, big(data.run), ' days in a row', quiet('Longest · ' + data.longest)) :
+        data.longest > 1 && h('div', null, big(data.longest), ' days in a row', quiet('Longest · ' + date(data.since))),
+      h('div', null, today ? [big(time(today)), first ? '' : ' today'] : first ? time(selected.seconds) : [big(time(data.thisWeek)), ' this week'],
         !first && quiet(today ? [time(data.thisWeek), ' this week'] : '', data.thisWeek !== data.thisYear && [today ? ' · ' : '', time(data.thisYear), ' this year'])),
       h('div', null, rate(pace(rows))));
     const body = h('div', { class: 'yr-body' + (orbit ? ' yr-orbit' : '') }, art, aside);
@@ -164,13 +171,28 @@ export function mount(main, route, ctx) {
       const found = days.filter(d => d.books.has(b.id));
       if (!found.length) continue;
       const trace = h('div', { class: 'yr-trace' });
+      // The buttons are wider than a day's ink. Where they overlap, use the nearest date.
+      const points = found.map(d => (Date.parse(d.date) + 43200000 - first) / span);
+      function nearest(e) {
+        const { left, width } = trace.getBoundingClientRect(), x = (e.clientX - left) / width;
+        return points.reduce((a, v, i) => Math.abs(v - x) < Math.abs(points[a] - x) ? i : a, 0);
+      }
+      let over;
+      function hover(mark) {
+        if (over === mark) return;
+        over?.classList.remove('yr-near');
+        over = mark;
+        over?.classList.add('yr-near');
+      }
+      trace.onpointermove = e => hover(e.target === trace ? null : trace.children[nearest(e)]);
+      trace.onpointerleave = () => hover(null);
       const link = A.get(b.id) ? h('a', { href: '#reader/' + encodeURIComponent(b.id) }, name(b.id)) : name(b.id);
       list.append(h('div', { class: 'yr-row' }, h('div', null, link, quiet(time(found.reduce((n, d) => n + d.books.get(b.id), 0)))), trace));
       for (const [i, d] of found.entries()) {
-        const pos = (Date.parse(d.date) + 43200000 - first) / span;
+        const pos = points[i];
         const mark = h('button', { type: 'button', 'aria-label': named(d.date) + ' · ' + title(b.id) + ' · ' + time(d.books.get(b.id)),
           class: orbit ? 'yr-stroke' : 'yr-leaf', tabindex: i === 0 ? 0 : -1,
-          style: { color: colour(b.id), left: pos * 100 + '%', height: Math.min(90, 20 + d.books.get(b.id) / 45) + '%' },
+          style: { color: colour(b.id), left: pos * 100 + '%', '--height': Math.min(90, 20 + d.books.get(b.id) / 45) + '%', '--right': pos < .5 ? 'auto' : '0' },
           onkeydown(e) {
             const to = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: found.length - 1 }[e.key];
             if (to == null) return;
@@ -178,7 +200,7 @@ export function mount(main, route, ctx) {
             const next = trace.children[Math.max(0, Math.min(found.length - 1, to))];
             mark.tabIndex = -1; next.tabIndex = 0; next.focus();
           },
-          onclick() { selected = d; show('Year'); page.querySelector('.yr-mark[tabindex="0"]').focus(); } });
+          onclick(e) { selected = e.detail ? found[nearest(e)] : d; show('Year'); page.querySelector('.yr-mark[tabindex="0"]').focus(); } });
         trace.append(mark);
       }
     }
@@ -240,6 +262,11 @@ export function mount(main, route, ctx) {
     return start().catch(e => { page.append(nothing('Your reading', action('Try again', retry), undo())); toast(e.message); });
   }
   retry();
-  ctx.onKey(['Escape'], () => ctx.back());
+  ctx.onKey(['Escape'], () => {
+    if (!editing) return ctx.back();
+    const cancel = page.querySelector('.yr-cancel');
+    if (cancel) cancel.click();
+    else page.querySelector('.yr-edit button')?.click();
+  });
   return { focus() { page.querySelector('button, a')?.focus(); } };
 }
