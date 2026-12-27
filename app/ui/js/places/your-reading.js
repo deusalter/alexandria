@@ -1,13 +1,17 @@
 // Your reading. Nothing from this page is put in the corpus.
-import { A, api } from '../archive.js';
-import { h, shape } from '../dom.js';
+import { A, api, openBook, openChapter } from '../archive.js';
+import { h, shape, twin } from '../dom.js';
 import { nothing, toast } from '../pieces.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { currentTheme } from '../themes.js';
 import { readingDays, pace, sum } from '../../reading/days.js';
-import { draw, pigment, turn } from '../../reading/drawing.js';
+import { draw, months } from '../../reading/drawing.js';
 
+import { wordsAt } from '../../studio/count.js';
+import { textOf } from '../../reader/set.js';
+
+const colour = id => A.get(id)?.spineColor || '#80674c';
 const title = id => A.get(id)?.short || A.get(id)?.title || 'A book no longer here';
 const date = key => new Date(key + 'T12:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
 const hour = iso => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).toLowerCase();
@@ -15,6 +19,32 @@ const time = seconds => {
   const m = Math.round(seconds / 60);
   return m === 0 && seconds ? 'under a minute' : m < 60 ? m + ' min' : Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + m % 60 + ' min' : '');
 };
+async function reached(row, el) {
+  if (!A.get(row.book)) return;
+  if (!A.get(row.chapter)) await openBook(row.book);
+  const chapter = A.get(row.chapter);
+  if (!chapter || chapter.workId !== row.book) return;
+  const title = chapter.title || chapter.short || chapter.label || '';
+  el.textContent = title;
+  if (!row.words) return;
+  let a = Math.floor(row.from / 250) + 1, b = Math.ceil(row.to / 250);
+  if (row.printed) {
+    if (!A.isTextLoaded(row.chapter)) await openChapter(row.chapter);
+    let offset = 0;
+    a = b = null;
+    for (const block of A.get(row.chapter)?.blocks || []) {
+      if (['image', 'pdf-page', 'table'].includes(block.kind)) continue;
+      const starts = wordsAt(textOf(block)), breaks = block.pageBreaks || [];
+      const at = n => breaks.findLast(x => x.offset <= starts[n].at) || block;
+      const label = x => x.pageLabel || x.page;
+      if (row.from >= offset && row.from < offset + starts.length) a = label(at(row.from - offset));
+      if (row.to > offset && row.to <= offset + starts.length) { b = label(at(row.to - offset - 1)); break; }
+      offset += starts.length;
+    }
+  }
+  if (a && b) el.textContent = [title, a === b ? 'page ' + a : 'pages ' + a + ' to ' + b].filter(Boolean).join(', ');
+}
+
 const quiet = (...s) => h('div', { class: 'yr-quiet' }, s);
 const big = n => h('em', null, String(n));
 const action = (s, fn, on) => h('button', { type: 'button', class: 'word', 'aria-pressed': on == null ? null : String(on), onclick: fn }, s);
@@ -25,10 +55,6 @@ export function mount(main, route, ctx) {
   main.append(page);
   let selected, year, rows, data, leaf, tab = 'Year';
   const orbit = (currentTheme().readingShape || (['legenda', 'lucubration', 'zwischenraum', 'engine'].includes(state.theme) ? 'orbit' : 'garden')) === 'orbit';
-  const colour = id => {
-    const i = data.books.get(id).colour;
-    return { background: pigment(i, orbit), filter: turn(i) };
-  };
   const describe = day => date(day.date) + ' · ' + [...day.books.keys()].map(title).join(', ') + ' · ' + time(day.seconds);
   function light(id) {
     for (const g of page.querySelectorAll('.yr-mark')) {
@@ -36,59 +62,82 @@ export function mount(main, route, ctx) {
     }
   }
   const name = id => h('span', { class: 'yr-title', onpointerenter: () => light(id), onpointerleave: () => light(null) },
-    h('i', { style: colour(id) }), title(id));
+    h('i', { style: { backgroundColor: colour(id) } }), title(id));
   function detail(day) {
     const el = h('div', { class: 'yr-detail' });
-    el.append(h('div', null, h('div', { class: 'yr-date' }, date(day.date)), quiet(new Date(day.date + 'T12:00').toLocaleDateString('en', { weekday: 'long' }) + ' · ' + time(day.seconds))));
+    el.append(h('div', null, h('div', { class: 'yr-date' }, date(day.date)), quiet(new Date(day.date + 'T12:00').toLocaleDateString('en', { weekday: 'long' }) + (day.rows.length > 1 ? ' · ' + time(day.seconds) : ''))));
     for (const row of day.rows) {
-      const where = A.get(row.chapter)?.title;
+      const where = quiet();
+      reached(row, where).catch(() => {});
       const link = h('a', { href: '#reader/' + encodeURIComponent(row.chapter) }, name(row.book));
       el.append(h('div', null, A.get(row.book) ? link : name(row.book),
-        quiet(hour(row.start), ' · ', time(row.seconds), row.kind === 'read' ? '' : row.kind === 'listen' ? ' listening' : ' with notes'),
-        quiet(where ? where + ' · ' : '', row.words ? 'words ' + (row.from + 1) + '–' + row.to : '')));
+        quiet(hour(row.start), data.days.size === 1 && day.date === data.today && day.rows.length === 1 ? '' : ' · ' + time(row.seconds), row.kind === 'read' ? '' : row.kind === 'listen' ? ' listening' : ' with notes'),
+        where));
     }
     return el;
   }
   function calendar(days) {
     const svg = shape('svg', { role: 'group', 'aria-label': 'Reading days' });
     const art = h('div', { class: 'yr-art' }, svg), aside = h('div', { class: 'yr-aside' });
+    const today = data.days.get(data.today)?.seconds || 0, first = data.days.size === 1;
     const stats = h('div', { class: 'yr-stats' },
-      h('div', null, big(data.run), data.run === 1 ? ' day in a row' : ' days in a row', quiet('Longest · ' + data.longest)),
-      h('div', null, big(Math.round((data.days.get(data.today)?.seconds || 0) / 60)), ' min today', quiet(time(data.thisWeek), ' this week · ', time(data.thisYear), ' this year')),
+      !first && data.run > 1 && h('div', null, big(data.run), ' days in a row', quiet('Longest · ' + data.longest)),
+      (today || !first) && h('div', null, big(Math.round(today / 60) || (today ? '<1' : 0)), first ? ' min' : ' min today',
+        !first && quiet(time(data.thisWeek), ' this week', data.thisWeek !== data.thisYear && [' · ', time(data.thisYear), ' this year'])),
       h('div', null, rate(pace(rows))));
     const body = h('div', { class: 'yr-body' + (orbit ? ' yr-orbit' : '') }, art, aside);
     if (orbit) aside.append(stats); else body.prepend(stats);
     page.append(body);
-    function select(day, focus) {
-      selected = day;
+    let hovered;
+    function preview(day) {
+      clearTimeout(hovered);
+      hovered = setTimeout(() => showDay(day || selected, !!day && day !== selected), day ? 60 : 0);
+    }
+    function showDay(day, light) {
+      aside.classList.toggle('yr-preview', light);
       aside.querySelector('.yr-detail')?.remove();
       aside.append(detail(day));
+    }
+    function select(day, focus) {
+      clearTimeout(hovered);
+      selected = day;
+      showDay(day, false);
       for (const g of svg.querySelectorAll('.yr-mark')) {
         const on = g.dataset.date === day.date;
         g.setAttribute('aria-pressed', String(on)); g.tabIndex = on ? 0 : -1;
         if (on && focus) g.focus();
       }
     }
-    draw(svg, { days, books: data.books, orbit, night: state.light === 'night', mordant: state.theme === 'mordant', leaf, select, describe, active: selected });
+    draw(svg, { days, colour, orbit, night: state.light === 'night', leaf, preview, select, describe, active: selected });
     select(selected);
   }
   function books(days) {
     const list = h('div', { class: 'yr-books' });
     page.append(list);
-    const dayOne = Date.parse(days[0].date), span = (Date.parse(days.at(-1).date) - dayOne) / 86400000 + 1;
+    const first = Date.UTC(+year, 0, 1), span = Date.UTC(+year + 1, 0, 1) - first;
     for (const b of data.books.values()) {
       const found = days.filter(d => d.books.has(b.id));
       if (!found.length) continue;
       const trace = h('div', { class: 'yr-trace' });
-      list.append(h('div', { class: 'yr-row' }, h('div', null, name(b.id), quiet(time(sum(b.rows, 'seconds')))), trace));
-      for (const d of found) {
-        const pos = ((Date.parse(d.date) - dayOne) / 86400000 + .5) / span;
-        const mark = h('button', { type: 'button', 'aria-label': describe(d), title: describe(d),
-          style: { ...colour(b.id), left: pos * 100 + '%', height: Math.min(90, 20 + d.books.get(b.id) / 45) + '%' },
-          onclick() { selected = d; show('Year'); } });
+      const link = A.get(b.id) ? h('a', { href: '#reader/' + encodeURIComponent(b.id) }, name(b.id)) : name(b.id);
+      list.append(h('div', { class: 'yr-row' }, h('div', null, link, quiet(time(found.reduce((n, d) => n + d.books.get(b.id), 0)))), trace));
+      for (const [i, d] of found.entries()) {
+        const pos = (Date.parse(d.date) + 43200000 - first) / span;
+        const mark = h('button', { type: 'button', 'aria-label': date(d.date) + ' · ' + title(b.id) + ' · ' + time(d.books.get(b.id)),
+          class: orbit ? 'yr-stroke' : 'yr-leaf', tabindex: i === 0 ? 0 : -1,
+          style: { color: colour(b.id), left: pos * 100 + '%', height: Math.min(90, 20 + d.books.get(b.id) / 45) + '%' },
+          onkeydown(e) {
+            const to = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: found.length - 1 }[e.key];
+            if (to == null) return;
+            e.preventDefault(); e.stopPropagation();
+            const next = trace.children[Math.max(0, Math.min(found.length - 1, to))];
+            mark.tabIndex = -1; next.tabIndex = 0; next.focus();
+          },
+          onclick() { selected = d; show('Year'); page.querySelector('.yr-mark[tabindex="0"]').focus(); } });
         trace.append(mark);
       }
     }
+    list.append(h('div', { class: 'yr-row yr-axis' }, h('span'), h('div', { class: 'yr-trace' }, months.map(m => h('span', null, m)))));
   }
   function speeds() {
     const list = h('div', { class: 'yr-books' });
@@ -115,9 +164,11 @@ export function mount(main, route, ctx) {
     page.append(form);
   }
   function show(name) {
+    const focus = page.contains(document.activeElement) && document.activeElement;
     tab = name;
-    const days = [...data.days.values()].filter(d => d.date.startsWith(year));
     const years = [...new Set([...data.days.keys()].map(k => k.slice(0, 4)))];
+    if (!years.includes(year)) year = years.at(-1);
+    const days = [...data.days.values()].filter(d => d.date.startsWith(year));
     const to = i => { year = years[i]; selected = null; show(tab); };
     const at = years.indexOf(year);
     selected = days.find(d => d.date === selected?.date) || days.at(-1);
@@ -129,6 +180,7 @@ export function mount(main, route, ctx) {
     else if (tab === 'Pace') speeds();
     else if (tab === 'Days in a row') rules();
     else calendar(days);
+    if (focus) (twin(focus) || page.querySelector('.yr-nav [aria-pressed=true]'))?.focus();
   }
   async function start() {
     ({ rows } = await api('GET', '/api/reading/sessions'));
@@ -138,7 +190,11 @@ export function mount(main, route, ctx) {
     if (state.theme === 'mordant') ({ leaf } = await import('../../themes/mordant/leaf.js'));
     show(tab);
   }
-  start().catch(e => toast(e.message));
+  function retry() {
+    page.replaceChildren();
+    start().catch(e => { page.append(nothing('Your reading', action('Try again', retry))); toast(e.message); });
+  }
+  retry();
   ctx.onKey(['Escape'], () => ctx.back());
   return { focus() { page.querySelector('button, a')?.focus(); } };
 }

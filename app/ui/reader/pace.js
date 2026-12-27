@@ -11,6 +11,7 @@ function duration(words, rate) {
 export function readingTime({ ctx, book, flow, root, sight, place, blocked, aside }) {
   if (ctx.quote || book.work.guide || !ctx.api) return null;
   const id = book.work.id, key = 'reading.left';
+  const history = h('a', { class: 'read-year', href: '#your-reading', 'aria-label': 'Your reading' });
   let mode = ctx.store.get(key, 'chapter'), rate, shown, sent, dead, timer, skip, off, sending = Promise.resolve();
   const button = h('button', { class: 'read-time', type: 'button', onclick() {
     const order = ['chapter', 'book', 'page'].filter(k => left(k));
@@ -35,9 +36,9 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, asid
   }
   function draw() {
     const text = mode !== 'off' && (left(mode) || left('chapter'));
-    if (!text) { button.remove(); return; }
+    if (!text) { button.remove(); history.remove(); return; }
     if (button.textContent !== text) button.textContent = text;
-    if (button.parentNode !== place) place.append(button);
+    if (button.parentNode !== place) place.append(button, history);
   }
   function tell(event, view) {
     // In order even across a very short visit to another window. No text, no keystrokes.

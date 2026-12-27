@@ -5,7 +5,7 @@ process.env.TZ = 'America/New_York';
 function read(date, minutes = 15, kind = 'read') {
   const t = Date.parse(date.length === 10 ? date + 'T19:00:00' : date);
   const seconds = minutes * 60, words = kind === 'aside' ? 0 : minutes * 200;
-  return { id: date, book: 'w-walden', kind, start: new Date(t).toISOString(), end: new Date(t + seconds * 1000).toISOString(),
+  return { id: date, book: 'w-walden', kind, from: 0, to: words, start: new Date(t).toISOString(), end: new Date(t + seconds * 1000).toISOString(),
     seconds, words, pages: words / 250, paceWords: words, paceSeconds: words ? seconds : 0 };
 }
 
@@ -24,6 +24,10 @@ for (const [date, seconds] of [['2026-03-08T01:30:00-05:00', 5400], ['2026-11-01
   const row = read(date, 240), { days, hours } = readingDays([row], {}, Date.parse(row.end));
   assert.equal(days.size, 2);
   assert.equal([...days.values()][0].seconds, seconds);
+  const [a, b] = [...days.values()].map(d => d.rows[0]);
+  assert.equal(a.to, b.from);
+  assert.equal(b.to, row.to);
+  assert.equal(a.words + b.words, row.words);
   assert.equal(sum([...hours.values()].flat(), 'seconds'), row.seconds);
 }
 const night = readingDays([read('2026-01-01T01:00:00')], {}, now);

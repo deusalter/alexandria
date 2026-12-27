@@ -15,7 +15,7 @@ export function readings(dir, count) {
     const d = new Date(Date.UTC(2026, 11, 26 - i, 19 + i % 4, (i * 43 + 14) % 60));
     const month = d.toISOString().slice(0, 7), file = files.get(month) || [];
     const b = books[i ? Math.floor(i / 38 + i % 3) % books.length : books.length - 1];
-    const c = b.chapters[i % b.chapters.length], seconds = 60 * (i ? 10 + i * 17 % 49 : 42);
+    const c = b.chapters.find(ch => !i && /economy/i.test(ch.title)) || b.chapters[i % b.chapters.length], seconds = 60 * (i ? 10 + i * 17 % 49 : 42);
     const words = Math.round(seconds / 60 * (216 + i * 19 % 41));
     file.push(JSON.stringify({ id: 'made-up-' + i, book: b.id, chapter: c.id, start: d.toISOString(), end: new Date(+d + seconds * 1000).toISOString(),
       kind: 'read', from: 0, to: words, seconds, words, paceWords: words, paceSeconds: seconds, pages: words / 250, printed: false }));
@@ -29,6 +29,7 @@ export default async function ({ page, shot, dir }) {
     readings(dir, count);
     await page.evaluate(() => { location.hash = '#your-reading'; });
     await page.waitForSelector('.yr-mark');
+    await page.waitForFunction(() => document.querySelector('.yr-detail > div:nth-child(2) > :last-child')?.textContent);
     await shot(count === 1 ? 'first-evening' : count === 7 ? 'first-week' : 'year');
     if (count < 360) {
       await page.evaluate(() => { location.hash = '#library'; });

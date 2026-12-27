@@ -19,6 +19,7 @@
 .yr-detail { border-top: 1px solid var(--rule); padding: 2.2vh 0 4.4vh; display: flex; flex-wrap: wrap; gap: 1.7vw 3vw; }
 .yr-detail > div { flex: 1 0 20vw; max-width: 100%; overflow-wrap: anywhere; }
 .yr-detail > div:first-child { flex: 0 0 21vw; }
+.yr-preview .yr-detail { opacity: .75; }
 .yr-page .yr-date { font: italic 2.32vw/1.26 var(--f-display); }
 .yr-page .yr-title { font: italic 1.88vw/1.38 var(--f-display); }
 .yr-title i { display: inline-block; width: .55em; height: .29em; border-radius: 100% 0; margin-right: .42em; transform: rotate(-22deg); vertical-align: .16em; }
@@ -35,7 +36,16 @@
 .yr-row { align-items: center; border-top: 1px solid var(--rule); padding-block: 1vh; font-size: max(17px, 1.25vw); }
 .yr-row > :first-child { width: 29%; }
 .yr-trace { position: relative; flex: 1; margin-right: 1vw; height: 3vw; border-bottom: 1px solid var(--rule); }
-.yr-trace button { position: absolute; bottom: 0; width: 6px; transform: skew(-21deg); }
+.yr-books .yr-title i { width: .32em; height: 1.1em; border-radius: .04em; transform: none; vertical-align: -.15em; box-shadow: inset .06em 0 #0002; background-image: linear-gradient(transparent 14%, #fff8 14% 17%, transparent 17% 79%, #fff8 79% 82%, transparent 82%); }
+.yr-trace button { position: absolute; bottom: 0; width: max(4px, .28vw); transform: translateX(-50%); }
+.yr-trace button::before { content: ""; position: absolute; inset: 0; background: currentColor; transform-origin: bottom; }
+.yr-trace .yr-leaf::before { transform: rotate(24deg); border-radius: 100% 0; width: .45vw; }
+.yr-trace .yr-stroke::before { transform: rotate(7deg); clip-path: polygon(0 100%, 15% 4%, 45% 90%, 65% 0, 85% 80%, 100% 20%, 100% 97%); }
+.yr-trace button:is(:focus-visible,:hover) { z-index: 1; }
+.yr-trace button:is(:focus-visible,:hover)::after { content: attr(aria-label); position: absolute; bottom: 100%; right: 0; padding: .25em .6em; white-space: nowrap; color: var(--ground-ink); background: var(--ground); font: max(14px, 1vw) var(--f-you); }
+.yr-axis, .yr-axis .yr-trace { border: none; }
+.yr-axis .yr-trace { display: flex; color: var(--ground-soft); }
+.yr-axis .yr-trace span { flex: 1; text-align: center; }
 @media (max-width: 1000px), (max-height: 650px) {
   .yr-page .yr-head h1 { font-size: max(40px, 5vw); }
   .yr-page .yr-stats { font-size: 18px; flex-wrap: wrap; }

@@ -30,7 +30,7 @@ function streak(days, today, { minutes, rest, forgive }) {
 
 export function sum(rows, field) { return rows.reduce((n, row) => n + row[field], 0); }
 export function pace(rows, kind = 'read') {
-  const read = rows.filter(r => r.kind === kind && r.paceSeconds > 0);
+  const read = rows.filter(r => r.kind === kind && r.paceSeconds > 0 && r.paceWords > 0 && r.words > 0);
   const seconds = sum(read, 'paceSeconds');
   if (!seconds) return null;
   const words = sum(read, 'paceWords');
@@ -44,6 +44,8 @@ function split(row) {
   for (let t = start; t < end;) {
     const d = new Date(t), next = Math.min(end, t + 3600000 - (d.getMinutes() * 60000 + d.getSeconds() * 1000 + d.getMilliseconds()));
     const part = { ...row, start: new Date(t).toISOString(), end: new Date(next).toISOString() };
+    part.from = row.from + Math.round(row.words * (t - start) / (end - start));
+    part.to = row.from + Math.round(row.words * (next - start) / (end - start));
     for (const key of ['seconds', 'words', 'pages', 'paceWords', 'paceSeconds']) part[key] *= (next - t) / (end - start);
     out.push(part);
     t = next;
@@ -56,7 +58,7 @@ export function readingDays(rows, settings = {}, now = Date.now()) {
   const days = new Map(), books = new Map(), hours = new Map();
   let thisWeek = 0, thisYear = 0, evening;
   for (const row of rows) {
-    const book = books.get(row.book) || { id: row.book, rows: [], days: new Set(), colour: books.size };
+    const book = books.get(row.book) || { id: row.book, rows: [], days: new Set() };
     books.set(row.book, book); book.rows.push(row);
     for (const part of split(row)) {
       const date = dayOf(part.start, rules.boundary), hour = new Date(part.start).getHours();
@@ -66,7 +68,10 @@ export function readingDays(rows, settings = {}, now = Date.now()) {
       day.books.set(row.book, (day.books.get(row.book) || 0) + part.seconds);
       if (!day.main || day.books.get(row.book) > day.books.get(day.main)) day.main = row.book;
       const prev = day.rows.at(-1);
-      if (prev?.id === part.id) { prev.seconds += part.seconds; prev.end = part.end; }
+      if (prev?.id === part.id) {
+        for (const key of ['seconds', 'words', 'pages', 'paceWords', 'paceSeconds']) prev[key] += part[key];
+        prev.end = part.end; prev.to = part.to;
+      }
       else day.rows.push({ ...part });
       if (!hours.has(hour)) hours.set(hour, []);
       hours.get(hour).push(part);

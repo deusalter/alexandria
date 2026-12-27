@@ -4,7 +4,7 @@ import { readings } from './looks/reading-year.mjs';
 const t = await openReader(), { check } = t.runner;
 await check('the Library opens an empty history without guessing reading days', async () => {
   const p = await t.page('#library', { ready: '.lib-lead' });
-  await p.click('.lib-do a[href="#your-reading"]');
+  await p.click('.lib-lead a[href="#your-reading"]');
   await p.waitForSelector('.yr-page .nothing');
   equal(await p.locator('.yr-mark').count(), 0, 'no marks');
 });
