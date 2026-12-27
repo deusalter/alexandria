@@ -32,9 +32,14 @@ export const isNote = (p) => Boolean(under(p, 'memory/notes')) && !p.split('/').
  * when it was thrown away, or `{ day }`, the time of the day that it comes from, and `as`, the name it had on that day.
  */
 export async function wasRenamed(archiveDir, computer, from, to, again = {}) {
+  return wereRenamed(archiveDir, computer, [[from, to]], again);
+}
+
+export async function wereRenamed(archiveDir, computer, moves, again = {}) {
   const file = path.join(dirOf(archiveDir), `${computer}.jsonl`);
   await ensureDir(path.dirname(file));
-  const line = JSON.stringify({ at: new Date().toISOString(), from: plain(from), to: plain(to), ...again });
+  const at = new Date().toISOString();
+  const line = moves.map(([from, to]) => JSON.stringify({ at, from: plain(from), to: plain(to), ...again })).join('\n');
   await withArchiveLock(archiveDir, 'renamed', async () => {
     const raw = await textOf(file);
     await atomicWriteFile(file, `${raw}${raw && !raw.endsWith('\n') ? '\n' : ''}${line}\n`, 'utf8');

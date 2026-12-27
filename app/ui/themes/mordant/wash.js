@@ -323,7 +323,7 @@ const picture = async (o) => (await draw(o) ? cv.transferToImageBitmap() : null)
 // One hand paints for all, one thing after the other: each new one would need a context of its own, and the same paints mixed again.
 // What is called off before its turn is never begun. When there has been nothing to do for a while, the hand goes.
 const asked = new Map(); let hand = null, busy = 0, count = 0, idle = 0;
-let held, scheduled = false;
+let held, scheduled = false, deadline;
 // Keep shader compilation clear of the first draw and a change of page.
 // Typing or clicking only delays colour if the page missed a frame.
 let quietAt = 0, checking = false;
@@ -377,15 +377,19 @@ function paintNext() {
       try { hand = new Worker(new URL('./wash-worker.js', import.meta.url), { type: 'module' }); }
       catch { failed(); return; }
       hand.onmessage = ({ data }) => {
+        clearTimeout(deadline);
         busy = 0;
         const it = asked.get(data.n);
         asked.delete(data.n);
         next();
-        if (it && data.pictures.every(Boolean)) it.done(data.pictures);
+        if (it && data.pictures.every(Boolean)) it.done(data.pictures, data.painted);
         else { data.pictures.forEach((p) => p?.close()); it?.failed?.(); }
       };
       hand.onerror = (e) => { e.preventDefault(); failed(); };
     }
+    // A lost context can leave the worker waiting for its shaders forever.
+    // Only time an actual job, never the queue paused behind Search.
+    deadline = setTimeout(failed, 10000);
     busy = n; hand.postMessage({ n, all: job.all });
     return;
   }
@@ -396,7 +400,7 @@ function failed() {
   asked.clear(); rest();
   for (const it of pending) it.failed?.();
 }
-function rest() { hand?.terminate(); hand = null; busy = 0; }
+function rest() { clearTimeout(deadline); hand?.terminate(); hand = null; busy = 0; }
 function away(all, done, { wanted, failed } = {}) { const n = ++count; asked.set(n, { all, done, wanted, failed }); next(); return () => { asked.delete(n); }; }
 
 /** What was painted on a white sheet, or by night on a black one, without the sheet: it lies on the paper that is there. */

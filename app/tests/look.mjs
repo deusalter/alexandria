@@ -41,7 +41,7 @@ await runner.check('the full archive: everything in it is taken by the app', asy
     await files(dir, APP); srv = await startRealServer({ archiveDir: dir, keepArchive: true });
     assert.deepEqual(await sent(dir, { base: srv.baseUrl, headers: srv.headers }), []);
     const get = async (url) => (await fetch(srv.baseUrl + url, { headers: srv.headers })).json(), { counts } = await get('/api/health');
-    assert.ok(counts, 'the app counts what is there'); assert.equal((await get('/api/discoveries')).total, 13); assert.equal((await get('/api/scholar/sources')).sources.length, 4);
+    assert.ok(counts, 'the app counts what is there'); assert.equal((await get('/api/corpus.json')).discoveries.length, 13); assert.equal((await get('/api/scholar/sources')).sources.length, 4);
     const draft = await get('/api/manuscripts/ms-the-pond-in-winter/draft'); assert.ok(JSON.stringify(draft).length > 20000, 'the draft is long');
   } finally { await srv?.stop(false); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); }
 });

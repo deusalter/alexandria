@@ -65,7 +65,7 @@ try {
     return { status: res.status, text };
   };
   for (const [url, ...holds] of [
-    ['/api/corpus.json', 'A mark of mine.', 'Why is it still?'],
+    ['/api/corpus.json', 'd-001', 'A mark of mine.', 'Why is it still?'],
     ['/api/corpus.js'],
     ['/api/graph', 's-1', 'd-001'],
     ['/api/graph/timeline', '2025-04-11'],
@@ -80,9 +80,6 @@ try {
     ['/api/conversations', 's-1'],
     ['/api/conversations/s-1', 'Because.'],
     ['/api/conversations/s-2', 'Asked in turns?'],
-    ['/api/discoveries', 'd-001'],
-    ['/api/discoveries/d-001'],
-    ['/api/discoveries/candidates'],
     ['/api/manuscripts'],
     ['/api/manuscripts/ms-one/draft', 'Words of mine.'],
     ['/api/manuscripts/ms-one/people'],

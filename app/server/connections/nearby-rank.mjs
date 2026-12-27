@@ -15,7 +15,7 @@ const same = path => path.normalize('NFC').toLowerCase();
 
 // Use the existing postings for document frequencies. Even a long source
 // note contributes a bounded number of lookups and one FTS query.
-function evidence(db, text) {
+function evidence(db, text, ref) {
   const terms = new Set();
   for (const [word] of text.matchAll(words)) {
     if (word.length < 3 || word.length > 48) continue;
@@ -27,13 +27,16 @@ function evidence(db, text) {
   db.exec("CREATE VIRTUAL TABLE IF NOT EXISTS temp.freq USING fts5vocab(main, notes_fts, 'row')");
   const count = db.prepare('SELECT count(*) AS n FROM notes_fts').get().n;
   const frequency = db.prepare('SELECT doc FROM freq WHERE term = ?');
-  const weights = [];
+  // In an indexed note, singleton words usually occur only in the note itself.
+  // Give shared words the first places, leaving room for newly typed words too.
+  const own = ref.startsWith('note:') && db.prepare('SELECT 1 FROM files WHERE path = ?').get(ref.slice(5));
+  const weights = [], singletons = [];
   for (const term of terms) {
     const n = frequency.get(term)?.doc;
     if (!n || n > Math.max(4, count / 5)) continue;
-    weights.push([term, Math.log1p(count / n) / Math.log1p(count)]);
+    (own && n === 1 ? singletons : weights).push([term, Math.log1p(count / n) / Math.log1p(count)]);
   }
-  return new Map(weights.sort((a, b) => b[1] - a[1]).slice(0, 16));
+  return new Map(weights.sort((a, b) => b[1] - a[1]).concat(singletons).slice(0, 16));
 }
 
 // Find the strongest short stretch in the original words. Multiple
@@ -74,7 +77,7 @@ function excerpt(body, weights, stopped) {
 }
 
 export function rankNearby(db, { text, ref, limit }, stopped) {
-  const weights = evidence(db, text);
+  const weights = evidence(db, text, ref);
   if (weights.size < 2 || stopped()) return [];
   const query = 'body : (' + [...weights.keys()].map(t => '"' + t + '"').join(' OR ') + ')';
   const candidates = db.prepare('SELECT rowid FROM notes_fts WHERE notes_fts MATCH ? ORDER BY rank LIMIT 32');

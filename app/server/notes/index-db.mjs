@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { filed, filedTarget, readFiled } from './filed-links.mjs';
 import { stopReader } from '../read-jobs.mjs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -312,6 +313,7 @@ async function openAnew(archiveDir, key, dbPath) {
     apart: new Set(), // the workers that read many notes now: { worker, meanwhile }
   };
   dbCache.set(key, entry);
+  await readFiled(archiveDir, db);
   attachNotesWatcher(archiveDir, entry);
   return db;
 }
@@ -736,17 +738,15 @@ async function parseFileForIndex(relPath, absPath, mtimeMs, size) {
 const LOOKUP_ROWS = 'SELECT path, folder, name, name_lower, stem_lower, ext, kind, aliases_json, headings_json, blocks_json FROM files';
 
 export function buildLookupFromDb(db) {
-  return lookupOf(db.prepare(LOOKUP_ROWS).all());
+  return lookupOf(db.prepare(LOOKUP_ROWS).all(), db);
 }
 
 /** What a link can lead to. A row is one of the index, or a file as parseFileForIndex() reads it. */
-function lookupOf(rows) {
-  const byPath = new Map();
-  const byPathLower = new Map();
-  const byPathNoExtLower = new Map();
-  const byStemLower = new Map(); // stem_lower -> [path, ...] (markdown notes)
-  const byNameLower = new Map(); // name_lower -> [path, ...] (all files)
-  const byAliasLower = new Map(); // alias_lower -> [path, ...] (markdown notes)
+function lookupOf(rows, db, maps = {}) {
+  const {
+    byPath = new Map(), byPathLower = new Map(), byPathNoExtLower = new Map(),
+    byStemLower = new Map(), byNameLower = new Map(), byAliasLower = new Map(),
+  } = maps;
 
   for (const r of rows) {
     const info = {
@@ -788,6 +788,7 @@ function lookupOf(rows) {
   }
 
   return {
+    filed: filed(db),
     byPath,
     byPathLower,
     byPathNoExtLower,
@@ -905,6 +906,8 @@ function verifySubpath(lookup, resolvedPath, heading, blockId) {
  */
 /** Where a link leads. A name as it is written goes first, then the nearest one that every computer takes, as notes from Obsidian are called here. */
 export function resolveLinkTarget(lookup, link, sourcePath) {
+  const now = !link.external && filedTarget(lookup, link.target, sourcePath);
+  if (now) return { resolvedPath: now, status: verifySubpath(lookup, now, link.heading, link.blockId).status, matchedBy: 'path', candidates: [now] };
   const found = namedOrWhole(lookup, link, sourcePath);
   if (found.status !== 'unresolved' || !link.target) return found;
   // [[What is time?]]: there is no file of that name, and the note is called What is time.
@@ -1299,7 +1302,7 @@ export async function readMany(archiveDir, turn) {
   const stmts = prepareStatements(db);
   const replaced = new Set([...toDelete, ...parsed.map((rec) => rec.path)]);
   const staying = db.prepare(LOOKUP_ROWS).all().filter((row) => !replaced.has(row.path));
-  const lookup = lookupOf([...staying, ...parsed]);
+  const lookup = lookupOf([...staying, ...parsed], db);
 
   const root = notesRootDir(archiveDir);
   const onDisk = (rel, known) => {
@@ -1386,12 +1389,25 @@ async function readApart(archiveDir, inLine, signal) {
       });
   });
   if (!did) return null;
-  await inLine(() => {
-    const { db } = indexOf(archiveDir);
+  await inLine(async () => {
+    const entry = indexOf(archiveDir), { db } = entry;
     const stmts = prepareStatements(db);
     const all = [...told, did.left];
     const each = (key) => [...new Set(all.flatMap((x) => x[key] || []))];
-    invalidateCachedLookup(archiveDir);
+    // The next link or new note would otherwise rebuild a large map in one turn.
+    // Nobody writes in this queue until the worker's results have been taken up.
+    const next = db.prepare(LOOKUP_ROWS + ' WHERE path > ? ORDER BY path LIMIT 512');
+    const lookup = lookupOf([], db);
+    let after = '';
+    for (;;) {
+      const rows = next.all(after);
+      lookupOf(rows, db, lookup);
+      if (rows.length < 512) break;
+      after = rows.at(-1).path;
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    entry.lookup = lookup;
+    entry.lookupVersion = db.prepare('PRAGMA data_version').get().data_version;
     db.exec('BEGIN IMMEDIATE');
     try {
       if (all.some((x) => x.all)) resolveLinksInDb(archiveDir, db, stmts);
@@ -2483,4 +2499,20 @@ export function querySearchNotes(db, rawQuery, { folder = null, tag = null, limi
   } catch {
     return [];
   }
+}
+
+// Filing changes addresses even for sources whose words stay the same.
+// Rebuild large lookups off the main thread, in the same write turn as the move.
+export async function indexFiling(dir, moves, removed) {
+  const db = await openNoteIndex(dir);
+  await readFiled(dir, db);
+  invalidateCachedLookup(dir);
+  if (moves.length > 100 || db.prepare('SELECT 1 FROM files LIMIT 1 OFFSET 2000').get()) {
+    if (await readApart(dir, work => work())) return;
+  }
+  for (const folder of removed) db.prepare('DELETE FROM folders WHERE path = ?').run(folder);
+  await applyMoveIndexUpdate(dir, {
+    deletedPaths: moves.map(m => m.from), updatedPaths: moves.map(m => m.to),
+    addedFolders: [...new Set(moves.map(m => path.posix.dirname(m.to)))],
+  });
 }

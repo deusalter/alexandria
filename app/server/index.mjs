@@ -70,8 +70,6 @@ const { recoverInterruptedReplaces } = await import('./import/common.mjs');
 const { finishAllRenames } = await import('./manuscripts/draft.mjs');
 const { noted } = await import('./manuscripts/days.mjs');
 const { noteCheckActivity, startCheckScheduler, stopCheckScheduler } = await import('./check/index.mjs');
-const { keepNear } = await import('./connections/near.mjs');
-const { giveWay, stopReading } = await import('./connections/thoughts-kept.mjs');
 await nextTurn();
 
 const DEFAULT_ARCHIVE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'dev-archive');
@@ -106,10 +104,11 @@ function resolveServerToken(explicitToken) {
 const NAMES_ITS_FILES = new Set(['file', 'attachment', 'move', 'trash', 'trash/restore'].map((what) => `/api/notes/${what}`));
 
 function mutationScopeForPath(pathname) {
+  if (pathname === '/api/graph/sight') return []; // a cached preview, never part of the index
   if (pathname.startsWith('/api/reading/sessions/')) return [];
   if (pathname === '/api/reading/keep') return ['state.json'];
   if (pathname === '/api/arrange' || pathname.startsWith('/api/arrange/')) return [];
-  if (pathname === '/api/connections/while-writing') return [];
+  if (pathname === '/api/connections/nearby-note' || pathname === '/api/connections/while-writing') return [];
   if (pathname === '/api/dictionary/folder') return [];
   if (pathname === '/api/words' || pathname.startsWith('/api/words/')) return []; // the index does not have them
   if (pathname === '/api/history' || pathname.startsWith('/api/history/')) return [];
@@ -132,7 +131,7 @@ function mutationScopeForPath(pathname) {
   if (pathname === '/api/conversations' || pathname.startsWith('/api/conversations/')) return ['summons'];
   if (pathname === '/api/agents' || pathname.startsWith('/api/agents/')) return ['memory/agents'];
   if (pathname === '/api/agent-memory' || pathname.startsWith('/api/agent-memory/')) return ['memory/agents'];
-  if (pathname === '/api/discoveries' || pathname.startsWith('/api/discoveries/')) return ['discoveries'];
+  if (pathname === '/api/discoveries/settings') return ['discoveries'];
   if (pathname === '/api/works' || pathname.startsWith('/api/works/') || pathname === '/api/import' || pathname.startsWith('/api/import/') || pathname === '/api/trash' || pathname.startsWith('/api/trash/')) {
     return ['books:meta'];
   }
@@ -243,24 +242,22 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
           parsedUrl.pathname === '/api/backup/recover' ||
           parsedUrl.pathname === '/api/history/recover' ||
           /^\/api\/history\/days\/[^/]+\/restore$/.test(parsedUrl.pathname) ||
-          parsedUrl.pathname === '/api/discoveries/activity' ||
           parsedUrl.pathname === FETCH_FOR_APP;
         const releaseGate = bypassGate ? null : await enterArchiveRequest(resolvedArchiveDir);
         try {
           const isMutation =
             (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE') &&
-            parsedUrl.pathname !== '/api/discoveries/activity' &&
             parsedUrl.pathname !== '/api/reading/clock' &&
+            parsedUrl.pathname !== '/api/connections/nearby-note' &&
             parsedUrl.pathname !== '/api/connections/while-writing' &&
             parsedUrl.pathname !== '/api/studio/notes' &&
             parsedUrl.pathname !== FETCH_FOR_APP;
           const rawClientId = req.headers['x-alexandria-client'];
           const clientId = typeof rawClientId === 'string' && rawClientId.trim() ? rawClientId.trim().slice(0, 128) : null;
           const scope = isMutation ? mutationScopeForPath(parsedUrl.pathname) : null;
-          if (isMutation && !parsedUrl.pathname.startsWith('/api/discoveries')) {
+          if (isMutation && parsedUrl.pathname !== '/api/discoveries/settings') {
             notePeerActivity(resolvedArchiveDir);
             noteCheckActivity(resolvedArchiveDir);
-            giveWay(resolvedArchiveDir);
             if (!parsedUrl.pathname.startsWith('/api/history')) {
               recordHistoryActivity(resolvedArchiveDir);
             }
@@ -395,7 +392,6 @@ export async function startServer({
   }
   ensureBackupScheduler(resolvedArchiveDir);
   startHistoryScheduler(resolvedArchiveDir, { isBusy: () => archiveIndex.isColdIndexing() });
-  keepNear(resolvedArchiveDir, archiveIndex);
   startCheckScheduler(resolvedArchiveDir, { isBusy: () => archiveIndex.isColdIndexing() });
   let releasedIndex = false;
   const releaseIndexOnce = () => {
@@ -407,7 +403,6 @@ export async function startServer({
     stopHistoryScheduler(resolvedArchiveDir);
     stopBackupScheduler(resolvedArchiveDir);
     stopCheckScheduler(resolvedArchiveDir).catch(() => {});
-    stopReading(resolvedArchiveDir);
     entryRules.stop();
     noteRules.stop();
     closeEventStreams(resolvedArchiveDir);

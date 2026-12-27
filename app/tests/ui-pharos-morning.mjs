@@ -23,6 +23,7 @@ try {
     const page = await ctx.newPage();
     page.setDefaultTimeout(process.env.CI ? 25000 : 12000);
     const errors = [];
+    page.on('request', r => { if (new URL(r.url()).pathname === '/api/discoveries/activity') errors.push('Unexpected Discoveries activity report'); });
     page.on('pageerror', (e) => errors.push(e.message));
 
     // Mock /api/agents with 2 installed and 1 not installed; /api/import/found with PR #1358's exact shape
@@ -42,7 +43,7 @@ try {
     await page.waitForSelector('.ph-sunrise .ph-sunrise-canvas');
     await page.locator('.ph-sunrise-next').click();
 
-    // Make it yours: real top bar visible (Discoveries hidden), 6 windows, installed agents unticked, Open your library in view
+    // Make it yours: real top bar visible, 6 windows, installed agents unticked, Open your library in view
     await page.waitForSelector('.ph-setup .ph-win-frame');
     await page.waitForSelector('.ph-setup .ph-agent input');
     const check1280 = await page.evaluate(() => {
@@ -52,8 +53,6 @@ try {
       const brand = headEl.querySelector('.brand, #brand, a[href="#library"]');
       const brandW = brand ? brand.getBoundingClientRect().width : 0;
       const bareHead = document.documentElement.dataset.lines === 'bare';
-      const disc = document.querySelector('#places a[href="#discovery"]');
-      const discHidden = !disc || getComputedStyle(disc).display === 'none';
       const wins = [...document.querySelectorAll('.ph-win')];
       const frames = [...document.querySelectorAll('.ph-win-frame')].map((f) => f.getAttribute('src') || '');
       const agents = [...document.querySelectorAll('.ph-agent')].map((el) => ({
@@ -66,14 +65,13 @@ try {
       const leaveAll = [...document.querySelectorAll('button')].some((b) => /leave all/i.test(b.textContent || ''));
       const sourceText = document.querySelector('.ph-sources')?.textContent || '';
       return {
-        head, headH: headRect.height, brandW, bareHead, discHidden, winCount: wins.length, winH, frames, agents, leaveAll, sourceText,
+        head, headH: headRect.height, brandW, bareHead, winCount: wins.length, winH, frames, agents, leaveAll, sourceText,
         openInView: r.bottom <= window.innerHeight + 1 && r.top >= 0 && r.height >= 28,
       };
     });
     if (check1280.head === 'none' || check1280.bareHead || check1280.headH > 70 || check1280.brandW < 40) {
       throw new Error('Top bar collapsed after Sunrise -> Make it yours: ' + JSON.stringify(check1280));
     }
-    if (!check1280.discHidden) throw new Error('Discoveries link must be hidden on Make it yours');
     if (check1280.winCount !== 6 || !check1280.frames.every((u) => u.includes('preview=1'))) {
       throw new Error('Expected 6 live preview windows: ' + JSON.stringify(check1280));
     }
@@ -84,9 +82,7 @@ try {
     if (check1280.leaveAll) throw new Error('Leave all as they are must not appear beside Open your library');
     if (!check1280.sourceText.includes('Field Notes Vault')) throw new Error('Found vault missing: ' + check1280.sourceText);
 
-    // Key '5' cannot jump to #discovery from Make it yours; ticking then unticking an agent clears lastAgent
-    await page.keyboard.press('5');
-    if (await page.evaluate(() => location.hash.startsWith('#discovery'))) throw new Error('Key 5 navigated to #discovery');
+    // Unticking the last agent clears lastAgent.
     const secondBox = page.locator('.ph-agent input').nth(1);
     await secondBox.check();
     await secondBox.uncheck();
@@ -142,7 +138,12 @@ try {
     if (savedPath.done) throw new Error('Clicking Bring in on Obsidian must not tick off pharos.done before import');
     await page.goBack();
     await page.waitForSelector('.ph-setup .ph-win-frame');
-
+    // The former Discoveries shortcut belongs to Graph, also from setup.
+    await page.goto(srv.baseUrl + '/ui/index.html?nohint#pharos?station=5');
+    await page.waitForSelector('.ph-setup .ph-open-lib');
+    await page.locator('.ph-open-lib').focus();
+    await page.keyboard.press('5');
+    await page.waitForSelector('.page.graph');
     if (errors.length) throw new Error('Page errors: ' + errors.join(' | '));
     await ctx.close();
   });
