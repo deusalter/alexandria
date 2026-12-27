@@ -1,7 +1,7 @@
 // What a theme draws at a chapter's head reaches into the margin. Where what an agent did stands there, it withdraws to the
 // text, so that no word lies under a flower, and it is back when that is put away.
 import { equal, ok } from './helpers/bare.mjs';
-import { stage } from './helpers/team.mjs';
+import { stage, within } from './helpers/team.mjs';
 
 const { open, run, check } = await stage('alex-ui-beside-'), THEMES = ['mordant', 'selvedge', 'lucubration'];
 /** How many dots of two pictures are apart by more than that: the grain of a ground may differ from one to the next, and nobody sees it. */
@@ -19,9 +19,9 @@ await run([...THEMES.map((theme) => () => check(`${theme}: the margin beside a c
   const { p, ask } = await open({ ready: (q) => q.waitForSelector('.writing-page .cm-line'), answer: ['say', 'She has a reason now, and it holds in chapter 1 as well. '.repeat(6), 'end'] }); await p.waitForFunction(() => window.AX?.state.page?.view); await p.evaluate(() => AX.userSetTheme('zwischenraum')); await p.waitForFunction(() => document.documentElement.dataset.theme === 'zwischenraum' && document.querySelector('.ed-opens .opens')?._theme === 'zwischenraum');
   await p.evaluate(() => { const v = AX.state.page.view, i = v.state.doc.toString().indexOf('The carts stood ready'); v.dispatch({ selection: { anchor: i }, scrollIntoView: true }); v.focus(); }); await ask('Does it hold?'); await p.waitForSelector('.thr[data-state=done]');
   // Every line of the answer that stands beside the name, painted with the answer and without it: what the page says lies there is not what you see.
-  const lines = await p.evaluate(() => { const own = [...document.querySelectorAll('.cm-line.ed-opening')].map((x) => x.getBoundingClientRect()), body = document.querySelector('.thr .thr-body'), high = body.getBoundingClientRect(), r = document.createRange(), seen = new Map(), all = document.createTreeWalker(body, NodeFilter.SHOW_TEXT); while (all.nextNode()) { r.selectNodeContents(all.currentNode); for (const b of r.getClientRects()) if (b.width > 40 && b.top >= high.top && b.bottom <= high.bottom && b.top > 70 && own.some((o) => b.top > o.top && b.bottom < o.bottom)) seen.set(Math.round(b.top), { x: b.left, y: b.top, width: b.width, height: b.height }); } return [...seen.values()]; });
+  let lines; await within(async () => (lines = await p.evaluate(() => { const own = [...document.querySelectorAll('.cm-line.ed-opening')].map((x) => x.getBoundingClientRect()), body = document.querySelector('.thr .thr-body'), high = body.getBoundingClientRect(), r = document.createRange(), seen = new Map(), all = document.createTreeWalker(body, NodeFilter.SHOW_TEXT); while (all.nextNode()) { r.selectNodeContents(all.currentNode); for (const b of r.getClientRects()) if (b.width > 40 && b.top >= high.top && b.bottom <= high.bottom && b.top > 70 && own.some((o) => b.top > o.top && b.bottom < o.bottom)) seen.set(Math.round(b.top), { x: b.left, y: b.top, width: b.width, height: b.height }); } return [...seen.values()]; })).length > 2, 'the answer stands beside the name');
   const paint = async (on) => { await p.evaluate((on) => { document.querySelector('.thr').style.visibility = on ? '' : 'hidden'; }, on); const l = []; for (const clip of lines) l.push((await p.screenshot({ clip, caret: 'hide', animations: 'disabled' })).toString('base64')); return l; };
   const there = await paint(true), bare = await paint(false);
   const inked = []; for (let i = 0; i < there.length; i++) inked.push(await apart(p, there[i], bare[i], 60));
-  ok(inked.length > 2 && inked.every((n) => n > 40), 'every line of it is seen: ' + inked);
+  ok(inked.every((n) => n > 40), 'every line of it is seen: ' + inked);
 })]);
