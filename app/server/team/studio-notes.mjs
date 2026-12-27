@@ -9,12 +9,13 @@ import { studioNotes } from '../notes/store.mjs';
 import { inFolders, novelOf } from './novel.mjs';
 
 export async function homeNotes(archiveDir, request, res) {
-  const { id, others = [], title = '', haystack = '', paths = [], find, folder } = request || {};
+  const { id, others = [], title = '', haystack = '', paths = [], find, folder, everywhere = false } = request || {};
   if (typeof id !== 'string' || !Array.isArray(others) || !Array.isArray(paths) ||
       typeof title !== 'string' || typeof haystack !== 'string') throw httpError(400, 'A book and its chapter are required.');
   const rows = await studioNotes(archiveDir);
   const belongs = await novelOf(archiveDir, id, rows);
   const pool = rows.filter(n => inFolders(n.path, belongs.folders));
+  const searchPool = pool.length || !everywhere ? pool : rows;
   async function cards(notes) {
     if (!notes.length) return [];
     // Resolve permissions last, after the matching loop has yielded.
@@ -38,10 +39,10 @@ export async function homeNotes(archiveDir, request, res) {
     for (const b of books) for (const f of b?.folders || []) used.push(f.split('/')[0].toLowerCase());
   }
   const matchedPaths = new Set(paths);
-  const mentions = pool.length >= 64 ? mentionsIn(haystack) : name => mentionsName(haystack, name);
+  const mentions = searchPool.length >= 64 ? mentionsIn(haystack) : name => mentionsName(haystack, name);
   const scored = [];
   let next = performance.now() + 8;
-  for (const note of pool) {
+  for (const note of searchPool) {
     if (performance.now() >= next) {
       await setImmediate();
       if (res.destroyed) return null;

@@ -295,7 +295,7 @@ export function mount(host, route, ctx) {
     const sum = draft.more.get(s.n)?.summary || '';
     const haystack = [s.title || '', sum, bodyOf(st(), s)].join('\n');
     const others = (ctx.A.manuscripts || []).map((m) => m.id).filter((id) => id !== ms.id).slice(0, 12);
-    return ctx.api('POST', '/api/studio/notes', { id: ms.id, title: s.title || '', haystack, others })
+    return ctx.api('POST', '/api/studio/notes', { id: ms.id, title: s.title || '', haystack, others, everywhere: true })
       .then((r) => (r?.notes || []).map((n) => ({ name: n.title || String(n.path || '').split('/').pop().replace(/\.md$/i, ''), by: 'This chapter', note: n.path })))
       .catch(() => []);
   };
