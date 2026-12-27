@@ -725,10 +725,11 @@ export function makeLeaf(scroller, o) {
     const turn = cur.turn;
     const W = turn.box.leafW, H = turn.box.h;
     const progress = clamp((W - turn.tx) / (2 * W), 0, 1);
-    const inwardVel = cur.zone.side === 'right' ? -cur.vx : cur.vx;
+    const stale = performance.now() - cur.lastT > 90;
+    const inwardVel = stale ? 0 : (cur.zone.side === 'right' ? -cur.vx : cur.vx);
     const commit = !cancel && (turn.singleBack
-      ? (progress < 0.62 || inwardVel < -0.32)
-      : (progress > 0.38 || (inwardVel > 0.32 && progress > 0.08)));
+      ? (progress < 0.62 || (inwardVel < -0.55 && progress < 0.86))
+      : (progress > 0.38 || (inwardVel > 0.55 && progress > 0.14)));
     const endTx = turn.singleBack ? (commit ? W - 0.5 : -W) : (commit ? -W : W - 0.5);
     const endTy = turn.cornerY;
     const rem = Math.abs(endTx - turn.tx) / (2 * W);
