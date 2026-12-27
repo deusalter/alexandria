@@ -218,8 +218,37 @@ await check('project-name switcher, Alt+P from Home and writing page, quick cros
   equal(conflictSaved, 'error', 'unresolved departure conflict keeps ax:save returning error');
   await p.evaluate((id) => { location.hash = `#studio/${id}/home?ch=2`; }, t.MS);
   await p.waitForSelector('.sh-plan-conflict');
+  // Failed "Keep mine" (500) must not leave a stale retry after choosing "Use other version"
+  failPut = true;
+  await p.click('.sh-plan-conflict-btn:has-text("Keep mine")');
+  await p.waitForSelector('.sh-undo-msg');
   await p.click('.sh-plan-conflict-btn:has-text("Use other version")');
   await p.waitForFunction(() => !document.querySelector('.sh-plan-conflict'));
+  failPut = false;
+  await p.evaluate((id) => { location.hash = `#studio/${id}/home`; }, vol2);
+  await p.waitForFunction((id) => document.querySelector('.page.studio-home')?.dataset.ms === id, vol2);
+  await p.evaluate((id) => { location.hash = `#studio/${id}/home?ch=2`; }, t.MS);
+  await p.waitForFunction((id) => document.querySelector('.page.studio-home')?.dataset.ms === id, t.MS);
+  const afterUseOther = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans['02'];
+  ok((afterUseOther?.questions || []).includes('Remote Q'), 'failed Keep mine followed by Use other version never replays stale local patch');
+
+  // 8. Unknown original revision (failed initial GET /plans) promotes to conflict on return instead of overwriting remote questions
+  let failGetPlans = true;
+  await p.route(`**/api/manuscripts/${soloId}/plans`, (r) => {
+    if (r.request().method() === 'GET' && failGetPlans) return r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"Offline"}' });
+    return r.continue();
+  });
+  await p.evaluate((id) => { location.hash = `#studio/${id}/home`; }, soloId);
+  await p.waitForFunction((id) => document.querySelector('.page.studio-home')?.dataset.ms === id, soloId);
+  await p.fill('.sh-add-inline[aria-label="An open question"]', 'Unverified Local');
+  await p.press('.sh-add-inline[aria-label="An open question"]', 'Enter');
+  await p.evaluate((id) => { location.hash = `#studio/${id}/home`; }, vol2);
+  await p.waitForFunction((id) => document.querySelector('.page.studio-home')?.dataset.ms === id, vol2);
+  failGetPlans = false;
+  await p.evaluate((id) => { location.hash = `#studio/${id}/home`; }, soloId);
+  await p.waitForSelector('.sh-plan-conflict');
+  const soloPreserved = (await a.api('GET', `/api/manuscripts/${soloId}/plans`)).plans['01'];
+  ok((soloPreserved?.questions || []).includes('Existing Q1'), 'unverified local edit surfaces conflict on return instead of erasing existing questions');
   await p.close();
 });
 
