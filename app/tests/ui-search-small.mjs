@@ -20,18 +20,37 @@ try {
   const c = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }); await authenticateContext(c, srv);
   page = await c.newPage(); page.setDefaultTimeout(patient(9000)); page.on('pageerror', (e) => errors.push(e.message)); await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#library`); await page.waitForSelector('.page');
 
+  await runner.check('an untouched archive opens on the field, commands have their own page, and Back keeps the query', async () => {
+    await search();
+    assert.equal(await page.locator('.fi-hit').count(), 0);
+    assert.equal(await page.locator('.fi-none').count(), 0);
+    const box = () => page.locator(field).boundingBox(), start = await box();
+    await page.keyboard.press('F2');
+    assert.ok((await page.locator('.fi-name').allTextContents()).includes('Sources'));
+    await page.keyboard.type('quay'); await settled();
+    assert.deepEqual(await box(), start);
+    await page.waitForSelector('.fi-sample mark');
+    assert.match(await page.locator('.fi-sample').innerText(), /lantern hung/i);
+    await page.locator('.fi-browse').click();
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator(field).inputValue(), 'quay');
+    await page.locator('.fi-sample').click();
+    await page.waitForFunction(() => location.hash.startsWith('#reader/') && location.hash.includes('at='));
+    await page.goBack(); await page.waitForSelector('.page.library');
+  });
   await runner.check('a part of a place is found with the name of its place or its piece, and not by that name alone', async () => {
     await search();
     for (const [words, row] of [['settings backup', 'Backup, Settings'], ['backup settings', 'Backup, Settings'], ['notes trash', 'Trash, Notes'], ['export tidal', 'Export, Tidal'], ['tidal exp', 'Export, Tidal']]) { const got = await find(words); assert.ok(got.some((x) => x === 'Go and do: ' + row), `${words}: ${got.join(' | ')}`); }
     const small = await find('the export'); assert.ok(!small.some((x) => /Export, The Sea/.test(x)), 'a small word is no name of a piece: ' + small.join(' | ')); const alone = await find('tidal'); assert.ok(!alone.some((x) => /Export/.test(x)), alone.join(' | ')); const settings = await find('settings'); assert.ok(!settings.some((x) => /Backup|About/.test(x)), settings.join(' | '));
   });
   await runner.check('the kind you chose holds for the first letter you type after it, too', async () => {
-    await find('lanter'); await page.keyboard.press('Escape'); await search(); await settled(); await page.locator('#finder [role=radio]', { hasText: 'In books' }).click();
-    await page.click(field); await page.keyboard.press('End'); await page.keyboard.type('n'); await settled(); assert.match(await page.locator('#finder [aria-checked=true]').textContent(), /^In books/);
-    await find('trad'); await page.fill(field, 'expor'); await settled(); await page.keyboard.press('Escape'); await search(); await settled(); await page.locator('#hits .more', { hasText: 'notes' }).click(); await page.keyboard.press('End'); await page.keyboard.type('t'); await settled(); assert.match(await page.locator('#finder [aria-checked=true]').textContent(), /^Notes/, 'chosen by the row that says all of them');
+    await find('lanter'); await page.keyboard.press('Escape'); await search(); await settled(); await page.locator('#finder button.fi-group', { hasText: 'In books' }).click();
+    await page.click(field); await page.keyboard.press('End'); await page.keyboard.type('n'); await settled(); assert.match(await page.locator('#finder [aria-pressed=true]').textContent(), /^In books/);
+    await find('trad'); await page.fill(field, 'expor'); await settled(); await page.keyboard.press('Escape'); await search(); await settled(); await page.locator('#hits button.fi-group', { hasText: 'Notes' }).click(); await page.keyboard.press('End'); await page.keyboard.type('t'); await settled(); assert.match(await page.locator('#finder [aria-pressed=true]').textContent(), /^Notes/, 'chosen by the row that says all of them');
   });
   await runner.check('the pointer that comes to rest on another row leaves the keyboard where you can type', async () => {
-    await find('lantern'); await page.locator('#finder [role=radio]', { hasText: 'Everything' }).click(); await settled(); const rows = page.locator('#hits .fi-hit'), all = await rows.evaluateAll((r) => r.map((x) => x.textContent));
+    await find('lantern'); await page.locator('#finder .fi-back button', { hasText: 'Everything' }).click(); await settled(); const rows = page.locator('#hits .fi-hit'), all = await rows.evaluateAll((r) => r.map((x) => x.textContent));
+    assert.match(all[0], /^Lantern oil/, 'a title should come before words inside a draft');
     const book = await rows.evaluateAll((r) => r.findIndex((x) => x.querySelector('.fi-cloth') && x.querySelector('.fi-line'))), note = all.findIndex((x) => /Lantern oil/.test(x)); assert.ok(book >= 0 && note >= 0, all.join(' | '));
     await rows.nth(book).hover(); await page.waitForSelector('#finder .whole-book'); await page.focus('#finder .whole-book'); await rows.nth(note).hover(); await page.waitForFunction((n) => document.querySelector(`#hits [data-i="${n}"]`)?.getAttribute('aria-selected') === 'true', note);
     assert.equal(await page.evaluate(() => document.activeElement.tagName), 'INPUT'); await page.keyboard.press('End'); await page.keyboard.type(' o'); assert.equal(await page.inputValue(field), 'lantern o');
@@ -50,6 +69,30 @@ try {
     assert.deepEqual((await find('chapter 1')).filter((x) => /Weir/.test(x)).map((x) => x.replace(/^[^:]*: /, '')), ['Chapter 1, Weir']);
     const { manuscript: e } = await send('POST', '/api/manuscripts', { title: 'Ferry', kind: 'essay' }); await send('PUT', `/api/manuscripts/${e.id}/draft`, { base: {}, order: [{ n: 1, title: '' }], texts: { '01': 'The ferry left.' } });
     await page.keyboard.press('Escape'); await page.waitForFunction((id) => ALEXANDRIA.get(id)?.chapters.length === 1, e.id); await search(); assert.match((await find('chapter 1')).join(' | '), /Untitled, Chapter 1, Ferry/);
+  });
+  await runner.check('a complete note title comes before a book with that word in its name', async () => {
+    await send('POST', '/api/notes/file', { path: 'Quay.md', content: 'At low tide.\n' });
+    await page.keyboard.press('Escape'); await search();
+    await find('quay');
+    await page.waitForFunction(() => document.querySelector('.fi-hit')?.getAttribute('aria-description') === 'Notes');
+    assert.equal(await page.locator('.fi-hit .fi-name').first().textContent(), 'Quay');
+    for (const [width, height] of [[1920, 1080], [1280, 800]]) {
+      await page.setViewportSize({ width, height });
+      await find('la');
+      assert.ok(await page.locator('#hits').evaluate(el => el.scrollHeight <= el.clientHeight));
+      await find('tr');
+    }
+  });
+  await runner.check('the first local answer appears within 60 ms of typing', async () => {
+    const times = await page.locator(field).evaluate(input => ['lo', 'lon', 'long', 'long q', 'long qu'].map(q => {
+      const start = performance.now();
+      input.value = q;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      const first = document.querySelector('#hits .fi-hit');
+      if (!first?.innerText.includes('Long Quay')) throw Error('No immediate book for ' + q);
+      return performance.now() - start;
+    }));
+    assert.ok(times.sort((a, b) => a - b)[2] < 60, times.join(', ') + ' ms');
   });
   await runner.check('no script error', async () => { assert.deepEqual(errors, []); });
 } finally { await browser?.close(); await srv?.stop(); }

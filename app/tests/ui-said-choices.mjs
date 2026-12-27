@@ -59,7 +59,7 @@ try {
 
   await runner.check('Search says what kind of thing each hit is', async () => {
     await go('#library', '.shelf[aria-activedescendant]'); await page.keyboard.press('Control+k'); await page.waitForSelector('.fi-list'); await page.keyboard.type('soundings'); await page.waitForSelector('.fi-hit[aria-description=Notes]');
-    const kinds = await page.$$eval('.fi-list > *', (all) => { let head = ''; return all.map((e) => (e.matches('.fi-group') ? ((head = e.textContent), null) : e.ariaDescription === head)).filter((x) => x !== null); });
+    const kinds = await page.$$eval('.fi-list > :is(.fi-group, .fi-hit)', (all) => { let head = ''; return all.map((e) => (e.matches('.fi-group') ? ((head = e.textContent), null) : e.ariaDescription === head)).filter((x) => x !== null); });
     ok(kinds.length > 2 && kinds.every(Boolean), JSON.stringify(kinds)); await page.keyboard.press('Escape');
   });
 
