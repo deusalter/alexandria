@@ -165,6 +165,33 @@ html[data-theme] .book.turned.close .book-title ~ :is(.chap, .text-title) { marg
 .book.turned .plate { --pic-h: calc(var(--page-h) - var(--line) * 3); }
 .book.turned .blank { break-before: column; height: 1px; }
 
+/* Open book: one paper sheet in every theme, spine fold, and fore-edge page stacks (reader/leaf.js). */
+.reading-host.turning { --leaf-paper: var(--leaf); }
+html[data-theme=mordant][data-light=day] .reading-host.turning { --leaf-paper: color-mix(in srgb, var(--ground-2) 55%, var(--ground)); }
+.reading-host.turning > .page-run { position: relative; }
+.reading-host.beside.turning > .page-run { right: auto; }
+.book.turned .reading-body { z-index: 2; }
+html[data-theme] .book.turned .reading-body::after { display: none; }
+html[data-theme] .book.turned .column { background: transparent !important; box-shadow: none !important; border: 0 !important; }
+html[data-light=day] .book.turned .plate { background: var(--leaf-paper); }
+.leaf-bed { position: absolute; z-index: 1; pointer-events: none; background: var(--leaf-paper); border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent); box-shadow: 0 calc(8 * var(--u, 1px)) calc(26 * var(--u, 1px)) color-mix(in srgb, #000 10%, transparent); }
+html[data-light=night] .leaf-bed { border-color: color-mix(in srgb, var(--ink) 14%, transparent); box-shadow: 0 calc(12 * var(--u, 1px)) calc(34 * var(--u, 1px)) rgba(0, 0, 0, .48); }
+.leaf-bed.spread .leaf-fold { position: absolute; top: 0; bottom: 0; left: calc(50% - var(--fold-w, 70px) / 2); width: var(--fold-w, 70px);
+  background: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, .016) 18%, rgba(0, 0, 0, .06) 39%, rgba(0, 0, 0, .14) 48.5%, rgba(0, 0, 0, .21) 50%, rgba(255, 255, 255, .24) 51.6%, rgba(0, 0, 0, .085) 56%, rgba(0, 0, 0, .028) 76%, transparent 100%); }
+html[data-light=night] .leaf-bed.spread .leaf-fold {
+  background: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, .10) 16%, rgba(0, 0, 0, .28) 38%, rgba(0, 0, 0, .54) 48.5%, rgba(0, 0, 0, .72) 50%, rgba(255, 244, 226, .055) 52%, rgba(0, 0, 0, .34) 57%, rgba(0, 0, 0, .12) 78%, transparent 100%); }
+.leaf-bed.single .leaf-fold { position: absolute; top: 0; bottom: 0; left: 0; width: calc(22 * var(--u, 1px));
+  background: linear-gradient(90deg, rgba(0, 0, 0, .16) 0%, rgba(255, 255, 255, .14) 16%, rgba(0, 0, 0, .04) 46%, transparent 100%); }
+html[data-light=night] .leaf-bed.single .leaf-fold {
+  background: linear-gradient(90deg, rgba(0, 0, 0, .54) 0%, rgba(255, 244, 226, .04) 18%, rgba(0, 0, 0, .16) 48%, transparent 100%); }
+.leaf-bed.single.rtl .leaf-fold { left: auto; right: 0; transform: scaleX(-1); }
+.leaf-stack { position: absolute; top: 3px; bottom: 3px; border-block: 1px solid color-mix(in srgb, var(--ink) 15%, transparent);
+  background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--leaf-paper) 91%, var(--ink)) 0 1px, color-mix(in srgb, var(--leaf-paper) 80%, var(--ink)) 1px 2px); }
+.leaf-stack[hidden] { display: none; }
+.leaf-stack.left { right: 100%; border-left: 1px solid color-mix(in srgb, var(--ink) 20%, transparent); box-shadow: inset -2px 0 3px rgba(0, 0, 0, .07); }
+.leaf-stack.right { left: 100%; border-right: 1px solid color-mix(in srgb, var(--ink) 20%, transparent); box-shadow: inset 2px 0 3px rgba(0, 0, 0, .07); }
+html[data-light=night] .leaf-stack { background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--leaf-paper) 84%, var(--ink)) 0 1px, color-mix(in srgb, var(--leaf-paper) 96%, #000) 1px 2px); }
+
 /* The next chapter follows on. Its opening is as tall as when it stands alone, or it would move when the one above arrives. */
 .book.scrolled { padding-bottom: calc(var(--line) * 2); }
 
@@ -196,6 +223,7 @@ body .reading-host.turning > .page-run { overflow: hidden; height: 100%; -webkit
 .saying .read-status { opacity: 1; pointer-events: auto; } .saying .read-place { opacity: 0; pointer-events: none; }
 .reading-host:not(.desk-host).away:not(.scan):not(.ocr-running) .read-foot .acts:not(:focus-within) { opacity: .7; }   /* quiet while you read, never gone: a hand has to know where to go */
 .desk-host.away .read-foot .acts:not(:focus-within) { opacity: 0; pointer-events: none; }
+@media (max-width: 440px) { .foot-pages { display: none; } }   /* Type has the same choice */
 
 /* Optical recognition of scanned pages: one control in the foot, uncertain words, crop preview, colophon. */
 .reading-host.beside.ocr-running > .read-foot { padding: 0 var(--s-4); }
