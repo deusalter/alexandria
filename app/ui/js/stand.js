@@ -99,7 +99,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     name.classList.remove('apart'); name.remove(); known.set(t, parts); return parts;
   }
   const nameWide = t => Math.ceil(partsOf(t).at(-1)?.at(-1)[1] || 0);
-  let now = ctx, p = null, look = null, size = '', rows = [], watch = null, shown = new Map(); // id → { el, w, b, key }
+  let now = { ...ctx }, p = null, look = null, size = '', rows = [], watch = null, shown = new Map(); // id → { el, w, b, key }
   const night = () => document.documentElement.dataset.light === 'night';
   const roomNow = () => (now.room ? now.room() : { row: el.clientHeight, case: el.clientHeight });
   const width = () => { const css = getComputedStyle(el); return el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight); };
@@ -126,12 +126,16 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     known.clear();
     const u = units(), W = width(), room = roomNow(), sag = bend ? bend * W * (1 - Math.cos(.5 / bend)) : 0;
     const books = now.all.map(w => ({ id: w.id, title: spineTitle(titleOf(w)), mm: w.heightMm || (w.id.startsWith('ms-') ? 240 : 0), thick: w.spineMm || (w.id.startsWith('ms-') ? 30 : 0), reading: /reading/i.test(w.status || ''), marks: w.annotationCount, times: w.timesRead, came: w.lastOpened || w.acquired, least: inside || hasPicture(w) ? 0 : 48 * u + Math.max(longest(titleOf(w), word => onCover(word, 16 * u)), longest(w.author || '', word => Math.max(onCover(word, 15 * u), inSmall(word, 15 * u)))) }));
-    const at = wide => lay({ books, groups: now.groups || [{ name: '', ids: books.map(b => b.id) }], W: wide, H: room.row - sag, caseH: room.case - sag, u, room: now.roomOrder, journal: !!now.bind, chosen: now.selected, still: now.still, air, apart, measure: onSpine, nameWide, partsOf });
-    let across = W; p = at(W);
+    const at = wide => lay({ books, groups: now.groups || [{ name: '', ids: books.map(b => b.id) }], W: wide, H: room.row - sag, caseH: room.case - sag, u, room: now.roomOrder, journal: !!now.bind, preview: now.preview, chosen: now.selected, still: now.still, air, apart, measure: onSpine, nameWide, partsOf });
+    const paired = inside && now.preview && W >= 880 * u && room.row >= 350 * u;
+    let across = paired ? W * .49 : W; p = at(across);
+    if (paired && p.scrolls) { across = W; p = at(W); }
+    else if (paired) p.paired = true;
     if (now.index) { const wide = now.index(!!p.scrolls); if (wide) p = at(across = W - wide); }
-    if (bend && p.rows.length === 1) { const r = p.rows[0], by = Math.max(0, Math.min((across - r.end) / 2, across - p.width)); for (const x of [...r.books, ...r.names, ...r.runs]) { x.x += by; if (x.end) x.end += by; } r.end += by; } // in the middle of its arc
-    look = { u, night: night(), small: p.mode === 'case', width: across, measure: onSpine, sag, bent };
+    if (bend && !p.paired && p.rows.length === 1) { const r = p.rows[0], by = Math.max(0, Math.min((across - r.end) / 2, across - p.width)); for (const x of [...r.books, ...r.names, ...r.runs]) { x.x += by; if (x.end) x.end += by; } r.end += by; } // in the middle of its arc
+    look = { u, night: night(), small: p.mode === 'case', paired: p.paired, width: across, measure: onSpine, sag, bent };
     if (ready && books.length) ready(p, look, now.all);
+    el.classList.toggle('lib-paired', !!p.paired);
     size = sizeNow(); el.dataset.mode = p.mode; el.dataset.scrolls = !!p.scrolls; el.style.setProperty('--floor', p.base + 'px'); for (const k of ['--pane', '--pane-framed']) el.style.removeProperty(k); if (bend && p.scrolls) pane();
   }
   const workOf = id => now.all.find(w => w.id === id);
@@ -167,7 +171,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     for (const b of r.books) {
       const w = workOf(b.id), key = keyOf(w, b); let s = shown.get(b.id);
       if (!s || s.key !== key) { const it = book(w, b); if (s) { it.classList.add('turned'); it.style.transform = s.el.style.transform; s.el.replaceWith(it); it.getBoundingClientRect(); } else stage.append(it); s = { el: it, key }; }
-      s.w = w; s.b = b; s.el.style.transform = place(b, floor); keep.set(b.id, s);
+      s.w = w; s.b = b; s.el.style.transform = place(b, floor) + (p.paired && b.face && w.id === now.selected ? " rotate(-2deg)" : ""); keep.set(b.id, s);
     }
     for (const [id, s] of shown) if (!keep.has(id)) s.el.remove();
     shown = keep; mark();
@@ -212,7 +216,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     if (r) { fill(r); mark(); } else if (el.isConnected) draw();
   }
   el._update = c => {
-    const same = c.all === now.all && c.groups === now.groups; now = c;
+    const same = c.all === now.all && c.groups === now.groups && c.preview === now.preview; now = c;
     if (!p) return;
     if (p.mode === 'case' && same && !c.alone) { const r = rows.find(x => x.plan.books.some(b => b.id === c.selected)); if (r && !r.done) fill(r); /* the chosen book is there at once, to be said */ mark(); bringIn(c.selected, true, c.first); } else draw(); // alone: the book beside its details, which change
   };

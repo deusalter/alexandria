@@ -2,6 +2,7 @@
 import { A, agentName, coverOf } from './archive.js';
 import { h, picture, shape } from './dom.js';
 import { fold } from './match.js';
+import { firstLine } from './library-passage.js';
 import { count } from './pieces.js';
 import { hrefFor } from './router.js';
 
@@ -115,23 +116,32 @@ export function takeDown(page, shelf, ctx, leaf, details) {
   const back = h('button', { class: 'word lib-put', type: 'button', onclick: () => panel.close() }, 'Put back');
   const neighbours = h('div', { class: 'lib-near' }), cover = h('div', { class: 'lib-cover' }), side = h('div', { class: 'lib-side' });
   const enter = h('button', { type: 'button', class: 'primary', onclick: () => ctx.open(ctx.selected) });
-  side.addEventListener('scroll', () => side.classList.add('scrolling'), { passive: true });
-  side.addEventListener('scrollend', () => side.classList.remove('scrolling'));
   const all = h('button', { type: 'button', class: 'word lib-all', hidden: true, 'aria-controls': 'down-notes' });
   side.id = 'down-notes';
-  panel.append(neighbours, cover, h('section', { class: 'lib-page' }, side, h('div', { class: 'lib-foot' }, all, enter)), back); page.append(panel);
+  const foot = h('div', { class: 'lib-foot' }, all, enter);
+  panel.append(neighbours, cover, h('section', { class: 'lib-page' }, side, foot), back); page.append(panel);
   // A quotation and its note stay together. Measure with the controls in their own row.
+  const fade = () => side.classList.toggle('lib-fade', side.scrollTop + side.clientHeight < side.scrollHeight - 1);
+  side.addEventListener('scroll', fade, { passive: true });
   const preview = () => {
-    if (!panel.open || all.ariaExpanded === 'true') return;
+    if (!panel.open) return;
+    if (all.ariaExpanded === 'true') return fade();
     const marks = [...side.querySelectorAll('.lib-mark')];
     for (const mark of marks) mark.hidden = false;
-    const bottom = side.getBoundingClientRect().bottom - side.scrollTop;
-    const cut = marks.findIndex(mark => mark.getBoundingClientRect().bottom > bottom + .5);
-    all.hidden = cut < 0;
-    if (!all.hidden) {
-      all.textContent = marks.length === 1 ? 'Show mark' : 'All ' + count(marks.length, 'mark');
-      for (const mark of marks.slice(cut)) mark.hidden = true;
+    const fits = mark => mark.getBoundingClientRect().bottom <= side.getBoundingClientRect().bottom - side.scrollTop + .5;
+    const focused = document.activeElement === all;
+    // Try the full page first. If it needs a second button, that button can take another line.
+    all.hidden = true;
+    if (!marks.length || fits(marks.at(-1))) {
+      if (focused) enter.focus({ preventScroll: true });
+      return fade();
     }
+    all.textContent = marks.length === 1 ? 'Show mark' : 'All ' + count(marks.length, 'mark');
+    all.hidden = false;
+    const cut = marks.findIndex(mark => !fits(mark));
+    if (cut >= 0) for (const mark of marks.slice(cut)) mark.hidden = true;
+    if (focused) all.focus({ preventScroll: true });
+    fade();
   };
   all.onclick = () => {
     const rest = [...side.querySelectorAll('.lib-mark[hidden]')];
@@ -139,7 +149,7 @@ export function takeDown(page, shelf, ctx, leaf, details) {
     if (!rest.length) { side.scrollTop = 0; preview(); return; }
     for (const mark of rest) mark.hidden = false;
     all.textContent = 'Show less';
-    rest[0].focus();
+    rest[0].focus(); fade();
   };
   const size = new ResizeObserver(preview);
 
@@ -169,7 +179,7 @@ export function takeDown(page, shelf, ctx, leaf, details) {
     side.scrollTop = 0;
     page.classList.add('lib-gap');
     all.ariaExpanded = 'false'; all.hidden = true;
-    if (!panel.open) { panel.showModal(); size.observe(panel); }
+    if (!panel.open) { panel.showModal(); size.observe(panel); size.observe(foot); }
     preview();
     draw(); enter.focus({ preventScroll: true });
   };
@@ -217,8 +227,19 @@ const leaf = 'M16 0C7 12 25 12 16 0M16 12Q4 12 5 4Q12 4 16 12Q20 4 27 4Q28 12 16
 const dies = [leaf, 'M16 0L25 8L16 16L7 8ZM2 8H30M16 0V16', 'M2 7Q9 -5 16 7T30 7Q23 19 16 7T2 7M16 7V16', 'M4 14Q16 -11 28 14Q16 1 4 14M16 3V17'];
 const raised = [9, 38, 161, 197].map(rules).join('');
 /** Draw on the working book itself, only when its row comes into sight. */
-export function bind(it, w, b) {
-  if (w.offered || w.id.startsWith('ms-')) return;
+export function bind(it, w, b, access) {
+  if (w.offered) return;
+  if (w.id.startsWith('ms-')) {
+    if (b.face && access && !it.querySelector('img')) {
+      access().then(may => {
+        const words = firstLine(w, may);
+        if (!words) return;
+        it.querySelector('.lg-beast')?.remove();
+        it.append(h('span', { class: 'lib-ink', dir: 'auto', 'aria-hidden': 'true' }, words));
+      });
+    }
+    return;
+  }
   if (b.face) {
     if (!it.querySelector('img')) it.dataset.board = board(w);
     if (b.pocket) it.classList.add('lib-pocket');
