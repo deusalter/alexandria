@@ -3,15 +3,18 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { ensureArchiveLayout, getTextById, getWorkById } from '../server/archive.mjs';
-import { cachedBook, withArchiveIndex } from '../server/index-db.mjs';
+import { getIndexCache } from '../server/connections/passages.mjs';
+import { loadFallbackSourcesMap } from '../server/export/scholar-citations.mjs';
+import { withArchiveIndex } from '../server/index-db.mjs';
 import { updateWorkMeta } from '../server/import/works.mjs';
 import { sourceFromWork } from '../server/scholar/sources.mjs';
 import { displayBook } from '../server/book-title.mjs';
 
 const title = 'North, Anne - The Lamps', work = { id: 'w-lamps', title, short: title, author: 'Anne North', sourceFilename: title + '.pdf' };
-assert.equal(cachedBook(JSON.stringify(work)).title, 'The Lamps');
-assert.equal(displayBook({ ...work, author: 'Unknown', title: 'North, Anne The Lamps' }).title, 'The Lamps');
-assert.equal(displayBook({ title: 'North, Anne The Lamps - Revised', sourceFilename: 'North, Anne - The Lamps Revised.pdf' }).title, 'The Lamps Revised');
+assert.equal(displayBook(work).title, 'The Lamps');
+assert.equal(displayBook({ ...work, author: 'Unknown', title: 'North, Anne The Lamps' }).title, 'North, Anne The Lamps');
+assert.equal(displayBook({ ...work, title: 'North, Anne The Lamps' }).title, 'The Lamps');
+assert.equal(displayBook({ title: 'North, Anne The Lamps - Revised', sourceFilename: 'North, Anne - The Lamps Revised.pdf' }).title, 'North, Anne The Lamps - Revised');
 assert.equal(displayBook({ ...work, short: 'Lamps' }).short, 'Lamps');
 assert.equal(displayBook({ ...work, title: title + ': A Novel', sourceFilename: title + ': A Novel.epub' }).short, 'The Lamps');
 assert.equal(displayBook({ ...work, title: 'Anne North – The Lamps', sourceFilename: 'Anne North – The Lamps.txt' }).title, 'The Lamps');
@@ -42,13 +45,17 @@ try {
   await withArchiveIndex(archive, idx => {
     idx.db.prepare('UPDATE texts SET title = ?').run(title);
     idx.db.prepare('UPDATE search_docs SET title = ?').run(title);
-    idx.setMeta('schema_version', '9');
+    idx.setMeta('schema_version', '10');
   });
   assert.equal((await getTextById(archive, 't-lamps-1')).title, 'The Lamps');
   await withArchiveIndex(archive, idx => {
+    assert.equal(getIndexCache(idx).worksById.get(work.id).title, 'The Lamps');
+    const row = idx.db.prepare('SELECT title, short, raw_meta_json FROM works WHERE id = ?').get(work.id);
+    assert.deepEqual([row.title, row.short, JSON.parse(row.raw_meta_json)], ['The Lamps', 'The Lamps', work]);
     assert.equal(idx.db.prepare("SELECT title FROM search_docs WHERE entity_id = 'w-lamps'").get().title, 'The Lamps');
     assert.equal(idx.db.prepare("SELECT count(*) AS n FROM search_docs WHERE title LIKE '%North%'").get().n, 0);
   });
+  assert.equal((await loadFallbackSourcesMap(archive)).get(work.id).title, 'The Lamps');
   const { source } = await sourceFromWork(archive, work.id, { save: false });
   assert.equal(source.title, 'The Lamps');
   assert.equal(await fs.readFile(file, 'utf8'), JSON.stringify(work));

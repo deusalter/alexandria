@@ -1,4 +1,3 @@
-import { displayBook } from './book-title.mjs';
 import crypto from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -937,8 +936,7 @@ function loadGraphArchiveInputs(idx, discoveries, sourceMap = null) {
     let opened = openedWorkIds.has(r.id);
     if (r.meta_json) {
       try {
-        const m = JSON.parse(r.meta_json), shown = displayBook(m);
-        if (shown !== m) { r.title = shown.title; r.short = shown.short; }
+        const m = JSON.parse(r.meta_json);
         if (m.guide && !marked.get(r.id)) { aside.add(r.id); continue; }
         if (Array.isArray(m.subjects)) subjects = m.subjects;
         if (Array.isArray(m.motifs)) motifs = m.motifs;

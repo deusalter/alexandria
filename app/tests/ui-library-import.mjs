@@ -11,7 +11,7 @@ const epub1 = path.join(epubDir, 'northern-soundings.epub');
 const epub2 = path.join(epubDir, 'second-voyage.epub');
 fs.writeFileSync(epub1, createSampleEpub());
 fs.writeFileSync(epub2, createSampleEpub({
-  title: 'The Second Voyage',
+  title: 'The Second Voyage (Aldridge, Henry)',
   author: 'Henry Aldridge',
   year: '1902',
   chapters: [{ title: 'Chapter I. Outward', body: ['At dawn the cutter slipped past the breakwater into open water.'] }],

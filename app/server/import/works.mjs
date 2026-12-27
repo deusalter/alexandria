@@ -1,4 +1,5 @@
-import { displayBook } from '../book-title.mjs';
+import { computeShortTitle, displayBook } from '../book-title.mjs';
+export { computeShortTitle };
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -104,19 +105,6 @@ export function computeAuthorSort(author) {
   if (s.includes(',')) return s;
   const parts = s.split(/\s+/);
   return parts.length <= 1 ? s : `${parts[parts.length - 1]}, ${parts.slice(0, -1).join(' ')}`;
-}
-
-export function computeShortTitle(title) {
-  const s = String(title || '').replace(/\s+/g, ' ').trim();
-  if (!s) return 'Untitled';
-  let short = s;
-  const slashIdx = short.indexOf(' / ');
-  if (slashIdx > 3) short = short.slice(0, slashIdx);
-  const idx = short.search(/[;:(]/);
-  if (idx > 2) short = short.slice(0, idx);
-  const orIdx = short.search(/,\s+or\b/i);
-  if (orIdx > 3) short = short.slice(0, orIdx);
-  return short.replace(/[\s,;:–—-]+$/, '').trim() || s;
 }
 
 export function computeYearLabel(year) {

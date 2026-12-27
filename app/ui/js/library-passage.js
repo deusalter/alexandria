@@ -13,7 +13,8 @@ export async function shelfAccess() {
   try {
     const { items, allow, alike } = await api('GET', '/api/privacy/exclusions');
     const shut = new Set(items.map(x => x.ref)), open = new Set(allow.map(x => x.ref));
-    for (const ref of Object.keys(alike || {})) if (!open.has(ref)) shut.add(ref);
+    // The server has already matched shared numbers to the files they belong to.
+    for (const ref of Object.keys(alike || {})) shut.add(ref);
     for (const ref of shut) if (/^ms-[^/]+\/[^:]+:/.test(ref)) shut.add(ref.split(':')[0]);
     return (...refs) => {
       for (const ref of refs) {
@@ -95,9 +96,15 @@ export async function passage(w, may) {
   // The Library rounds up near the end. Keep the Reader's place until the last page.
   const done = kept ? finished(w, kept, store.get('said.' + w.id, null)) : w.status === 'read' || w.progress >= 1;
   if (done) {
-    const mark = A.annotations.findLast(a => a.workId === w.id && !a.waits && a.quote?.trim() && a.textId &&
-      may(a.id, 'all:notes') && may(a.textId) && may(a.target || a.block));
-    if (mark) {
+    for (let i = A.annotations.length - 1; i >= 0; i--) {
+      const mark = A.annotations[i], target = mark.target || mark.block;
+      if (mark.workId !== w.id || mark.waits || !mark.quote?.trim() || !mark.textId ||
+          !may(mark.id, 'all:notes') || !may(mark.textId) || !may(target)) continue;
+      if (mark.targetType === 'footnote' || (typeof target === 'string' && target.startsWith(mark.textId + ':fn'))) {
+        const chapter = await A.loadText?.(mark.textId, { prefetch: false });
+        const foot = chapter?.footnotes?.find(f => f.id === target);
+        if (chapter?.workId !== w.id || !foot?.block || !may(foot.block)) continue;
+      }
       const quote = mark.quote.trim(), last = sentences(quote).at(-1);
       return { text: last ? quote.slice(...last) : quote, href: '#reader/' + mark.textId + '?at=' + encodeURIComponent(mark.id) };
     }
