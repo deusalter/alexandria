@@ -249,11 +249,12 @@ await check('another agent sees who made a change and both versions, only while 
     return seen[0].prompt;
   };
   const prompt = await compare();
-  ok(prompt.includes('Claude Code answered') && !prompt.includes('You answered') && !prompt.includes('your change') && !prompt.includes('work you did'), 'the answer belongs to Claude');
+  const history = /<before-[0-9a-f]+>\n([\s\S]*?)\n<\/before/.exec(prompt)?.[1] || '';
+  ok(history.includes('Claude Code answered') && !history.includes('You answered') && !history.includes('your change') && !prompt.includes('work you did'), 'the answer belongs to Claude');
   const sent = (await listOutbound(a.dir, { agent: 'codex' }))[0];
   for (const c of prior.changes) {
     const pair = 'Before: ' + JSON.stringify(c.words) + '\nAfter: ' + JSON.stringify(c.instead);
-    ok(prompt.includes('Claude Code changed this') && prompt.includes(pair), 'signed pair for ' + c.ref);
+    ok(history.includes('Claude Code changed this') && history.includes(pair), 'signed pair for ' + c.ref);
     ok(sent.items.some(i => i.ref === c.ref && i.text.includes(pair)), 'recorded for ' + c.ref);
   }
   const p = HERS.ref.slice(5), before = a.note(p);
