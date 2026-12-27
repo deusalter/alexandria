@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { closeNoteIndex, syncNoteIndex } from '../server/notes/index-db.mjs';
+import { retainArchiveIndex, releaseArchiveIndex } from '../server/archive.mjs';
 import { getQuotingNotes } from '../server/notes/quoted.mjs';
 
 const root = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-quoted-'));
@@ -21,6 +22,8 @@ try {
   for (let i = 0; i < 70; i++) await fs.writeFile(path.join(notes, i + '.md'), text);
   for (const name of ['complete.md', 'short.txt', 'missing.md']) await fs.writeFile(path.join(notes, name), '> ' + text);
   await fs.writeFile(path.join(notes, 'broken.txt'), Buffer.concat([Buffer.from('> ' + text), Buffer.from([255])]));
+  const archive = retainArchiveIndex(root);
+  await archive.sync({ force: true });
   const { db } = await syncNoteIndex(root);
   db.prepare("DELETE FROM fts_map WHERE path = 'missing.md'").run();
   db.prepare("UPDATE notes_fts SET said = 'short' WHERE path = 'short.txt'").run();
@@ -35,6 +38,7 @@ try {
   console.log('failed: 0');
 } finally {
   fs.readFile = read;
+  releaseArchiveIndex(root);
   await closeNoteIndex(root);
   await fs.rm(root, { recursive: true, force: true, maxRetries: 4 });
 }
