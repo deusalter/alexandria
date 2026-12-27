@@ -48,12 +48,18 @@ await check('last mark, last words, withheld draft lines, and no invented openin
     const draft = { id: 'ms-one', chapters: [{ id: 'ms-one/01', rawText: '# Title\n<!-- skip -->\nAt dawn.\nAt dusk.\n%% secret %%' }] };
     A.loadText = async () => ({ workId: 'last', blocks: [{ id: 'one', kind: 'h', text: 'Chapter I.' }, { id: 'two', kind: 'p', text: 'A door opened. A door closed.' }] });
     const last = await passage(book);
+    const { store } = await import('/ui/js/store.js');
+    store.set('place.almost', { book: .98, block: 'one', textId: 'almost-1', at: 0 });
+    const loader = A.loadText;
+    A.loadText = async () => ({ ...await loader(), workId: 'almost' });
+    const almost = await passage({ id: 'almost', status: 'read', progress: 1 });
+    A.loadText = loader;
     A.annotations.push({ id: 'a1', textId: 'last-1', workId: book.id, quote: 'Old. A door opened.' });
     const mark = await passage(book);
     A.loadText = async () => ({ workId: 'last', blocks: [{ kind: 'h', text: 'One.' }, { kind: 'epigraph', text: 'Motto.' }, { text: 'IV' }] });
-    return [last.text, mark.text, firstLine(draft), (await passage(draft)).text, !!await passage({ ...book, status: 'unread' })];
+    return [last.text, almost.text, mark.text, firstLine(draft), (await passage(draft)).text, !!await passage({ ...book, status: 'unread' })];
   });
-  equal(found, ['A door closed.', 'A door opened.', 'At dawn.', 'At dawn.\nAt dusk.', false], 'shelf words');
+  equal(found, ['A door closed.', 'A door opened. A door closed.', 'A door opened.', 'At dawn.', 'At dawn.\nAt dusk.', false], 'shelf words');
 });
 await check('the large line ends at a sentence or a phrase, also without spaces', async () => {
   const p = await t.page('#library/w-moby-dick', { ready: '.lib-passage' });
@@ -67,5 +73,14 @@ await check('the large line ends at a sentence or a phrase, also without spaces'
     });
   });
   equal(got, [['At dawn.', true], ['At dawn, in May;', true], ['水が流れ、', true], ['', true], ['', true]], 'complete phrases');
+});
+await check('without a sentence the shelf takes the whole width', async () => {
+  const p = await t.page('#library/w-moby-dick', { ready: '.lib-passage', query: '?theme=proof&fresh=1' });
+  await p.evaluate(async () => {
+    window.ALEXANDRIA.loadText = async () => ({ workId: 'w-moby-dick', blocks: [{ kind: 'h', text: 'Chapter I.' }] });
+    (await import('/ui/js/router.js')).redraw();
+  });
+  await p.waitForSelector('.shelf.cells:not(.lib-paired) #book-w-moby-dick');
+  ok(!await p.locator('.lib-passage').isVisible(), 'there are no words to show');
 });
 await t.finish();

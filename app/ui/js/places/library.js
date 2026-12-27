@@ -191,7 +191,7 @@ export function shelve(page, shelf, app, ctx, held, label, more) {
     onMode(mode) { page.dataset.shelf = mode; hold(); },
     index(on) { return showIndex(on && groups.length > 2); },
   });
-  slot('shelf', shelf, ctx, plainShelf);
+  slot('shelf', shelf, { ...ctx }, plainShelf);
   hold();
 
   // One Tab stop for the shelf, however many books a theme draws: arrows choose, Enter opens.

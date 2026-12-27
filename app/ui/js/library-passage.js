@@ -2,7 +2,7 @@
 import { sentences } from '../desk/sentences.js';
 import { closed, struck } from '../desk/withheld.js';
 import { A } from './archive.js';
-import { endsWith } from './how-far.js';
+import { endsWith, finished } from './how-far.js';
 import { h } from './dom.js';
 import { store } from './store.js';
 
@@ -46,9 +46,11 @@ export async function passage(w) {
   if (w.private || w.closed) return;
   if (w.id.startsWith('ms-')) return ending(w);
   if (w.scanned && !w.machineReading) return;
-  const kept = store.get('place.' + w.id, null), done = w.status === 'read' || w.progress >= 1;
+  const kept = store.get('place.' + w.id, null);
+  // The Library rounds up near the end. Keep the Reader's place until the last page.
+  const done = kept ? finished(w, kept, store.get('said.' + w.id, null)) : w.status === 'read' || w.progress >= 1;
   if (done) {
-    const mark = A.annotations.findLast(a => a.workId === w.id && !a.waits && !a.private && a.quote?.trim() && a.textId);
+    const mark = A.annotations.findLast(a => a.workId === w.id && !a.waits && !a.private && !a.closed && a.quote?.trim() && a.textId);
     if (mark) {
       const quote = mark.quote.trim(), last = sentences(quote).at(-1);
       return { text: last ? quote.slice(...last) : quote, href: '#reader/' + mark.textId + '?at=' + encodeURIComponent(mark.id) };
