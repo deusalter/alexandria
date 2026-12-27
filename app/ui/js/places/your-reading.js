@@ -60,7 +60,7 @@ export function mount(main, route, ctx) {
     const cloth = A.get(id)?.spineColor || '#80674c';
     return dark ? 'color-mix(in oklab, ' + cloth + ' 65%, var(--ground-ink))' : cloth;
   }
-  let selected, selectedBook, year, rows, data, leaf, tab = 'Year';
+  let selected, selectedBook, year, rows, brief, data, leaf, tab = 'Year';
   let editing = false, busy = false, trash;
   function undo() {
     return trash && action('Step back', () => change('restore', { trash }));
@@ -115,6 +115,26 @@ export function mount(main, route, ctx) {
     const remove = action('Remove this sitting', () => change('remove', { id: row.id }));
     remove.setAttribute('aria-label', 'Remove this sitting · ' + title(row.book) + ' · ' + hour(row.start));
     return remove;
+  }
+  function briefSittings() {
+    const list = h('section', { class: 'yr-books yr-brief' }, h('h2', null, 'Under a minute'));
+    let next = brief.length;
+    const more = action('Show more', () => add(true));
+    function add(focus) {
+      let first;
+      for (const row of brief.slice(Math.max(0, next - 50), next).reverse()) {
+        const when = new Date(row.start).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) + ' · ' + hour(row.start);
+        const remove = removeSitting(row);
+        remove.setAttribute('aria-label', 'Remove this sitting · ' + title(row.book) + ' · ' + when);
+        first ??= remove;
+        list.append(h('div', { class: 'yr-row' }, h('span', null, title(row.book)), quiet(when), remove));
+      }
+      next = Math.max(0, next - 50);
+      if (next) list.append(more); else more.remove();
+      if (focus) first.focus();
+    }
+    add(false);
+    return list;
   }
   function detail(day) {
     const el = h('div', { class: 'yr-detail' });
@@ -250,6 +270,12 @@ export function mount(main, route, ctx) {
     const focus = page.contains(document.activeElement) && document.activeElement;
     if (name !== tab) editing = false;
     tab = name;
+    if (!rows.length) {
+      if (editing) page.replaceChildren(h('div', { class: 'yr-head' }, h('h1', null, 'Your reading'), editDay()), briefSittings());
+      else page.replaceChildren(nothing('Your reading', h('a', { class: 'word', href: '#library' }, 'Choose a book'),
+        brief.length ? editDay() : undo()));
+      return;
+    }
     const years = [...new Set([...data.days.keys()].map(k => k.slice(0, 4)))];
     if (!years.includes(year)) year = years.at(-1);
     const days = [...data.days.values()].filter(d => d.date.startsWith(year));
@@ -264,11 +290,16 @@ export function mount(main, route, ctx) {
     else if (tab === 'Pace') speeds();
     else if (tab === 'Days in a row') rules();
     else calendar(days);
+    if (editing && brief.length) page.append(briefSittings());
     if (focus) (twin(focus) || page.querySelector('.yr-nav [aria-pressed=true]'))?.focus();
   }
   async function start() {
-    ({ rows } = await api('GET', '/api/reading/sessions'));
-    if (!rows.length) return page.append(nothing('Your reading', undo(), h('a', { class: 'word', href: '#library' }, 'Choose a book')));
+    const all = await api('GET', '/api/reading/sessions');
+    // Judge a whole sitting before splitting it at hour or day boundaries.
+    // The original rows remain available to Edit, even on an otherwise empty page.
+    rows = all.rows.filter(r => r.seconds >= 60);
+    brief = all.rows.filter(r => r.seconds < 60);
+    if (!rows.length) return show('Year');
     data = readingDays(rows, store.get('reading.days', {}));
     year ??= [...data.days.keys()].at(-1).slice(0, 4);
     if (state.theme === 'mordant') ({ leaf } = await import('../../themes/mordant/leaf.js'));
