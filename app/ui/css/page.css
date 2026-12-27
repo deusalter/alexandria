@@ -169,6 +169,7 @@ html[data-theme] .book.turned.close .book-title ~ :is(.chap, .text-title) { marg
 .reading-host.turning { --leaf-paper: var(--leaf); }
 html[data-theme=mordant][data-light=day] .reading-host.turning { --leaf-paper: color-mix(in srgb, var(--ground-2) 55%, var(--ground)); }
 .reading-host.turning > .page-run { position: relative; }
+.reading-host.beside.turning > .page-run { right: auto; }
 .book.turned .reading-body { z-index: 2; }
 html[data-theme] .book.turned .reading-body::after { display: none; }
 html[data-theme] .book.turned .column { background: transparent !important; box-shadow: none !important; border: 0 !important; }
