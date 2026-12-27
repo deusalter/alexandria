@@ -5,6 +5,7 @@ import { SHY, hyphenatorFor, hyphenatorHere, keyOf } from './hyphenate.js';
 import { differing } from '../js/script.js';
 import { fold, layoutMargins, move, shut } from './margin.js';
 import { offsetAt, rangeOf, headOf, blockAt } from './offsets.js';
+import { makeLeaf } from './leaf.js';
 
 const SAMPLE = 'the whole of that afternoon was spent by the window, and when the light went nobody got up to find the lamp but they sat on ';
 const SVG = 'http://www.w3.org/2000/svg';
@@ -34,16 +35,42 @@ export function makeFlow(scroller, o) {
     const least = 188 * scale, edge = 24 * scale + rail;
     const narrow = W - 2 * edge < measure + 2 * (gutter + least);
     if (narrow) measure = Math.max(120, Math.min(measure, W - 2 * edge - 60));
-    const fold = Math.round(76 * scale);
-    // Two pages when there is room for both at a comfortable width, and a margin on either side.
-    let spread = false;
-    if (type.turned) { const room = (W - 2 * edge - fold - 2 * (gutter + least)) / 2; if (room >= avg * 50) { spread = true; measure = Math.round(Math.min(measure, room)); } }
+    const fold = Math.round((type.turned ? 64 : 76) * scale);
+    // An open book has wider outer margins than inside the fold, and deeper foot margins than head margins.
+    let spread = false, padOut = 0, padTop = 0, padBot = 0;
+    if (type.turned) {
+      const spreadOut = Math.round(clamp(W * 0.032, 48 * scale, 62 * scale));
+      const spreadGutter = Math.max(gutter, spreadOut + Math.round(12 * scale));
+      const room = (W - 2 * edge - fold - 2 * (spreadGutter + least)) / 2;
+      if (room >= avg * 42) {
+        spread = true;
+        padOut = spreadOut;
+        gutter = spreadGutter;
+        measure = Math.round(Math.min(measure, room));
+      } else {
+        padOut = narrow ? Math.round(clamp(W * 0.024, 16 * scale, 24 * scale)) : Math.round(clamp(W * 0.032, 32 * scale, 52 * scale));
+        if (!narrow) gutter = Math.max(gutter, padOut + Math.round(12 * scale));
+      }
+    }
     const open = spread ? measure * 2 + fold : measure;
     const margin = Math.round(clamp((W - open) / 2 - gutter - edge, 0, 320 * scale));
-    // Under a page there is more room than over it, as in a book; what is too little for a line is shared out between the two.
-    const over = (type.turned ? 34 : 0) * scale, foot = 56 * scale + (type.turned ? Math.min(40 * scale, H * .045) : 0);
-    const pageH = Math.max(line * 8, Math.floor((H - over - foot) / line) * line), top = Math.round(over + (type.turned ? Math.max(0, H - over - foot - pageH) * .35 : 0));
-    return { W, H, scale, read, line, gutter, measure, chars, narrow, spread, open, margin, fold, top, pageH, close, letters: [face, read, avg, close, came].join() };
+    let pageH, top;
+    if (type.turned) {
+      const bookGap = Math.round(clamp(H * 0.013, 10 * scale, 14 * scale));
+      const baseTop = Math.round(clamp(H * 0.036, 26 * scale, 36 * scale));
+      const baseBot = Math.round(clamp(H * 0.058, 42 * scale, 60 * scale));
+      const over = bookGap + baseTop, foot = 52 * scale + baseBot;
+      pageH = Math.max(line * 8, Math.floor((H - over - foot) / line) * line);
+      const extra = Math.max(0, H - over - foot - pageH);
+      padTop = Math.round(baseTop + extra * 0.32);
+      padBot = Math.round(baseBot + extra * 0.68);
+      top = bookGap + padTop;
+    } else {
+      const foot = 56 * scale;
+      pageH = Math.max(line * 8, Math.floor((H - foot) / line) * line);
+      top = 0;
+    }
+    return { W, H, scale, read, line, gutter, measure, chars, narrow, spread, open, margin, fold, top, pageH, padOut, padTop, padBot, close, letters: [face, read, avg, close, came].join() };
   }
   // How the pages lie, for what stands on them: the ribbon hangs between the words and what is written beside them.
   function lie() { const s = scroller.parentElement; s.classList.toggle('turning', type.turned); s.style.setProperty('--ribbon', Math.round((geo.W + geo.open + (geo.narrow ? 30 : geo.gutter)) / 2) + 'px'); }
@@ -304,6 +331,7 @@ export function makeFlow(scroller, o) {
     P.furniture.replaceChildren(); P.progress = progress(P); o.furniture?.(P); outside(P); o.opens?.(P); P.end?.placed();
     // What a theme fixes to the window's edge is there for one chapter at a time: the one you read.
     for (const e of P.furniture.children) e.classList.toggle('at-edge', getComputedStyle(e).position === 'fixed');
+    if (P === active) leafBed.sync();
   }
   // A turned page is cut at its edges, and the numbers of its paragraphs stand beyond them: those are drawn once more, on what lies under the page.
   function outside(P) {
@@ -532,6 +560,13 @@ export function makeFlow(scroller, o) {
   // When a smooth scroll has ended. At the start or the end of a book nothing moves and nothing ends, so not for ever.
   const atRest = () => new Promise((done) => { const end = () => { clearTimeout(late); scroller.removeEventListener('scrollend', end); done(); }, late = setTimeout(end, 1200); scroller.addEventListener('scrollend', end); });
   // The place is told when the page has come to rest. Anything else that moves the page ends the slide where it was going.
+  const leafBed = makeLeaf(scroller, {
+    active: () => active,
+    geo: () => geo,
+    rtl: () => !!active && rtl(active),
+    turned: () => type.turned,
+    bookProgress: () => (active ? bookPlace() : 0),
+  });
   let sliding = null;
   function arrive() { if (!sliding) return; cancelAnimationFrame(sliding.frame); const { P, x } = sliding; sliding = null; P.col.scrollLeft = x; }
   function slide(P, x) {
@@ -546,6 +581,7 @@ export function makeFlow(scroller, o) {
   function reflow(given, gone = false) {   // gone: the reader has just gone on from what was chosen
     arrive(); const off = !given && active && strayed() ? into + scroller.scrollTop - still : into, at = given || (active && place()), kept = at?.top !== undefined || scroller.parentElement.classList.contains('turning') ? null : !given ? standing(at) : given === known ? stood : null;   // off: how far into the chapter, also when the reader has just moved and the browser has not said so
     scroller.parentElement.classList.toggle('turning', type.turned); geo = geometry(); size = scroller.clientWidth * 1e5 + scroller.clientHeight;   lie();   // measured as it will stand: turned pages are higher than the scrolled one
+    if (!type.turned) leafBed.sync();
     for (const [, P] of pages) if (P.page) dress(P);
     o.onSet?.(gone); if (!at) return;
     const P = active; active = null;
@@ -607,7 +643,7 @@ export function makeFlow(scroller, o) {
   // and the pages stand cut in two. The page it is on is opened instead.
   const onFocus = (e) => {
     const P = active, el = e.target; if (!type.turned || !P || el === P.col || !P.col.contains(el)) return;
-    requestAnimationFrame(() => { if (dead || active !== P || document.activeElement !== el || (!sliding && Math.abs(P.col.scrollLeft - to(P, sheet)) < 2)) return; held = null; reveal(P, el); });
+    requestAnimationFrame(() => { if (dead || active !== P || document.activeElement !== el || (!sliding && Math.abs(P.col.scrollLeft - to(P, sheet)) < 2 && seen(P, el))) return; held = null; reveal(P, el); });
   };
   scroller.addEventListener('focusin', onFocus);
   // A face that arrives late changes every line: set the page again on the same words.
@@ -621,5 +657,5 @@ export function makeFlow(scroller, o) {
   scroller.parentElement.classList.toggle('turning', type.turned); geo = geometry(); size = scroller.clientWidth * 1e5 + scroller.clientHeight; lie(); ro.observe(scroller);
 
   return { go, turn, ending, edge, place, rejoin, settle, unfold, stay, setType, reflow, reveal, add, drop, swap, replaceBlock, updateChapter, get active() { return active; }, get type() { return type; }, get geo() { return geo; }, get rtl() { return !!active && rtl(active); }, near, order, pageOf: (id) => { const P = pages.get(id); return P?.page ? P : null; },
-    destroy() { dead = true; endCarry(); clearTimeout(wheelTimer); ro.disconnect(); above.disconnect(); document.fonts.removeEventListener('loadingdone', faces); scroller.removeEventListener('scroll', onScroll); scroller.removeEventListener('focusin', onFocus); scroller.removeEventListener('wheel', onWheel); scroller.removeEventListener('scrollend', onScrollEnd); for (const ev of ['pointerdown', 'touchstart']) scroller.removeEventListener(ev, endCarry); window.removeEventListener('keydown', endCarry); cancelAnimationFrame(told); if (sliding) cancelAnimationFrame(sliding.frame); pages.clear(); } };
+    destroy() { dead = true; leafBed.destroy(); endCarry(); clearTimeout(wheelTimer); ro.disconnect(); above.disconnect(); document.fonts.removeEventListener('loadingdone', faces); scroller.removeEventListener('scroll', onScroll); scroller.removeEventListener('focusin', onFocus); scroller.removeEventListener('wheel', onWheel); scroller.removeEventListener('scrollend', onScrollEnd); for (const ev of ['pointerdown', 'touchstart']) scroller.removeEventListener(ev, endCarry); window.removeEventListener('keydown', endCarry); cancelAnimationFrame(told); if (sliding) cancelAnimationFrame(sliding.frame); pages.clear(); } };
 }

@@ -899,6 +899,7 @@ const surelySecond = (rel) => /^privacy\/exclusions.+\.json$/i.test(rel) ||
 
 function isIgnoredWatchPath(relPosix) {
   if (!relPosix) return true;
+  if (relPosix === 'reading' || relPosix.startsWith('reading/')) return true;
   if (relPosix === INDEX_DIR_NAME || relPosix.startsWith(`${INDEX_DIR_NAME}/`)) return true;
   if (relPosix === 'inbox' || relPosix.startsWith('inbox/')) return true;
   if (relPosix === 'trash' || relPosix.startsWith('trash/')) return true;

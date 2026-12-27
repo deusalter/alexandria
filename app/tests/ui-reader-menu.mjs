@@ -6,8 +6,8 @@ const t = await openReader(), { check } = t.runner, C = 't-moby-dick-42', settle
 // Selects from one line of the page to another, counted from its first, or from words above what you see. Tells whether the menu lies on them, and whether all of it is in sight.
 async function choose(p, from, to) {
   await p.evaluate(([from, to, C]) => {
-    const col = document.querySelector(`.book[data-text="${C}"] .column`), s = document.querySelector('.page-run').getBoundingClientRect(), x = col.getBoundingClientRect().left + 40, step = parseFloat(getComputedStyle(col.querySelector('.blk')).lineHeight);
-    const at = (n, more) => { const q = document.caretPositionFromPoint(x + more, s.top + 14 + n * step); return [q.offsetNode, q.offset]; };
+    const col = document.querySelector(`.book[data-text="${C}"] .column`), s = document.querySelector('.page-run').getBoundingClientRect(), x = col.getBoundingClientRect().left + 40, step = parseFloat(getComputedStyle(col.querySelector('.blk')).lineHeight), top = Math.max(s.top, col.getBoundingClientRect().top);   // an open book has a margin above its first line
+    const at = (n, more) => { const q = document.caretPositionFromPoint(x + more, top + 14 + n * step); return [q.offsetNode, q.offset]; };
     const above = () => [document.createTreeWalker([...col.querySelectorAll('.blk')].findLast((b) => b._text && b.getBoundingClientRect().top < s.top - 60), 4).nextNode(), 1];
     getSelection().setBaseAndExtent(...(from === 'above' ? above() : at(from, 0)), ...at(to, 200));
   }, [from, to, C]);
