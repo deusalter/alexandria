@@ -59,6 +59,7 @@ import {
 } from '../notes/templates.mjs';
 import { getCast } from '../notes/cast.mjs';
 import { getMentions } from '../notes/mentions.mjs';
+import { getDaysLeading } from '../notes/in-days.mjs';
 import { getQuotedPassages, getQuotingNotes } from '../notes/quoted.mjs';
 import { MAX_UPLOAD_BYTES } from '../http.mjs';
 
@@ -309,6 +310,15 @@ export const routes = [
       const relPath = query.get('path');
       if (!relPath) throw httpError(400, 'Query parameter "path" is required.');
       sendJson(res, 200, await getMentions(archiveDir, relPath));
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/notes/days',
+    async handler(_req, res, { archiveDir, query, httpError, sendJson }) {
+      const relPath = query.get('path');
+      if (!relPath) throw httpError(400, 'Query parameter "path" is required.');
+      sendJson(res, 200, await getDaysLeading(archiveDir, relPath));
     },
   },
   {

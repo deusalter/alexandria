@@ -88,7 +88,7 @@ const context = shell => ({
   opens: (P, what) => { if (state.route.surface === 'studio') drawOpeningAt(P, what); },
   near: READY,
   agents: { ids: AGENTS, nameOf: agentName, hear: askServer },
-  desk: room => (deskNow = makeDesk({ ...room, A, api, go, store, toast, hear: askServer, gloss: agentGloss, agentName, agents: AGENTS, agentsHere, slot, coming, scale: () => scale * textZoom() })),
+  desk: room => (deskNow = makeDesk({ ...room, A, api, go, store, arrived: () => refresh(), toast, hear: askServer, gloss: agentGloss, agentName, agents: AGENTS, agentsHere, slot, coming, scale: () => scale * textZoom() })),
   ask: () => openAsk(),
   everywhere: words => searchFor(true, false, words),
   letGo: closeAsk,
@@ -156,8 +156,10 @@ function close() {
    data-saved is "no" while they are on their way, then "yes" or "error". Words that are not in the archive are kept in
    localStorage under alexandria.unsaved.<manuscript> <window>, notes under alexandria.unsaved-notes, and sent by ui/js/unsent.js when the Studio is not open; 'ax:unsaved' says that they changed, and the desktop app keeps a copy. */
 let parting = null; // the last words of a manuscript you have just left
+const lastWords = () => [parting, now?.studio.save?.()].filter(Boolean);
+on('studio:words', list => list.push(...lastWords())); // Export waits for them
 addEventListener('ax:save', async () => {
-  const words = [parting, now?.studio.save?.()].filter(Boolean), root = document.documentElement;
+  const words = lastWords(), root = document.documentElement;
   if (!words.length) return;
   root.dataset.saved = 'no';
   const done = await Promise.all(words).catch(() => [false]);

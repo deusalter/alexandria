@@ -1257,7 +1257,7 @@ canvas.addEventListener('pointerup', (e) => {
     else if (app && (mine.held || st.sel >= 0 || st.link >= 0 || pickLink(e.clientX, e.clientY) >= 0)) app.pressed(-1, e.clientX, e.clientY);
     else {
       const c = clusterAt(e.clientX, e.clientY);
-      if (c >= 0 && zl < 2.2) goCluster(c);
+      if (c >= 0 && zl < 2.2) { app?.went(); goCluster(c); }
       else if (st.sel >= 0) backOut();
     }
   } else if (down && cam.omega && performance.now() - down.lt > 80) cam.omega = null;
