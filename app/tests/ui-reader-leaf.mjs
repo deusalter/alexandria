@@ -70,6 +70,7 @@ await check('arrow key turns within half a second, rapid presses land exact coun
   const p = await t.page('#reader/t-moby-dick-42', { w: 1920, h: 1080, reduced: false, init: keepsNothing });
   await p.click('.read-foot button:text-is("Pages")');
   await p.waitForSelector('.book.turned.spread');
+  await p.evaluate(() => document.fonts.ready);
   await p.waitForFunction(() => document.querySelector('.leaf-stage .leaf-col') !== null);
   const sheets = await p.evaluate(() => AX.state.page.sheets);
   ok(sheets >= 6, `chapter has multiple spreads (${sheets})`);
@@ -116,6 +117,7 @@ await check('outer-margin drag turns over past middle, falls back before middle,
   const p = await t.page('#reader/t-moby-dick-42', { w: 1920, h: 1080, reduced: false, init: keepsNothing });
   await p.click('.read-foot button:text-is("Pages")');
   await p.waitForSelector('.book.turned.spread');
+  await p.evaluate(() => document.fonts.ready);
   await p.waitForFunction(() => document.querySelector('.leaf-stage .leaf-col') !== null);
 
   const geom = await p.evaluate(() => {
@@ -154,11 +156,11 @@ await check('outer-margin drag turns over past middle, falls back before middle,
   ok(duringSel.selected >= 3, `text selection near right edge works (${duringSel.selected} chars)`);
   await p.evaluate(() => getSelection().removeAllRanges());
 
-  // 2. Drag from right outer margin and release BEFORE middle -> falls back to sheet 1 and keeps held anchor.
-  const rightMarginX = Math.min(1900, geom.colRight + 60);
-  await p.mouse.move(rightMarginX, 820);
+  // 2. Drag from right outer margin (clear of margin notes/footnotes) and release BEFORE middle -> falls back to sheet 1 and keeps held anchor.
+  const rightMarginX = 1890;
+  await p.mouse.move(rightMarginX, 920);
   await p.mouse.down();
-  await p.mouse.move(1320, 790, { steps: 10 });
+  await p.mouse.move(1320, 890, { steps: 10 });
   ok(await p.evaluate(() => document.querySelector('.leaf-stage.active') !== null), 'outer-margin drag lifts the leaf');
   await p.waitForTimeout(110); // zero release velocity -> pure midpoint test
   await p.mouse.up();
@@ -168,9 +170,9 @@ await check('outer-margin drag turns over past middle, falls back before middle,
   equal(afterCancel.block, null, 'cancelled drag keeps opening anchor intact');
 
   // 3. Drag from right outer margin PAST middle -> turns over to sheet 2, updates saved passage, and survives resize.
-  await p.mouse.move(rightMarginX, 820);
+  await p.mouse.move(rightMarginX, 920);
   await p.mouse.down();
-  await p.mouse.move(640, 780, { steps: 14 });
+  await p.mouse.move(640, 880, { steps: 14 });
   await p.waitForTimeout(110);
   await p.mouse.up();
   await p.waitForFunction(() => !document.querySelector('.leaf-stage.active'));
@@ -186,7 +188,7 @@ await check('outer-margin drag turns over past middle, falls back before middle,
   equal(await p.evaluate(() => AX.state.page.flow.place().sheet), 2, 'restoring viewport keeps dragged sheet 2');
 
   // 3b. Pressing ArrowRight while a drag-commit release animation is still running lands on sheet 4 (not 3).
-  await p.mouse.move(1892, 920);
+  await p.mouse.move(rightMarginX, 920);
   await p.mouse.down();
   await p.mouse.move(640, 880, { steps: 10 });
   ok(await p.evaluate(() => document.querySelector('.leaf-stage.active') !== null), 'second outer-margin drag lifts the leaf from sheet 2');
@@ -201,10 +203,10 @@ await check('outer-margin drag turns over past middle, falls back before middle,
   equal(await p.evaluate(() => AX.state.page.flow.place().sheet), 2, 'returned to sheet 2');
 
   // 4. Drag from left outer margin PAST middle -> backward mirror returns to sheet 1.
-  const leftMarginX = Math.max(20, geom.colLeft - 60);
-  await p.mouse.move(leftMarginX, 820);
+  const leftMarginX = 28;
+  await p.mouse.move(leftMarginX, 920);
   await p.mouse.down();
-  await p.mouse.move(1280, 780, { steps: 14 });
+  await p.mouse.move(1280, 880, { steps: 14 });
   await p.waitForTimeout(110);
   await p.mouse.up();
   await p.waitForFunction(() => !document.querySelector('.leaf-stage.active'));
@@ -274,6 +276,7 @@ await check('20,000-word chapter turns smoothly within half a second without lon
   const p = await t.page('#reader/t-long-1', { w: 1920, h: 1080, reduced: false, init: keepsNothing });
   await p.click('.read-foot button:text-is("Pages")');
   await p.waitForSelector('.book.turned.spread');
+  await p.evaluate(() => document.fonts.ready);
   await p.waitForFunction(() => document.querySelector('.leaf-stage .leaf-col') !== null);
 
   const perf = await p.evaluate(async () => {
