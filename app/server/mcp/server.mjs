@@ -445,6 +445,9 @@ export function createMcpDispatcher({ archiveDir, instructions, agent = 'claude'
       const nowOf = new Map();
       // Asked before anything is read, so a private book takes no place from the others.
       const mayRead = (r) => {
+        if (r.kind === 'manuscript' && r.block_id === 'plan' && String(r.entity_id || '').includes('@')) {
+          return false;
+        }
         const meta = r.kind === 'book' ? { workId: r.work_id, textId: r.text_id, kind: 'text' }
           : r.kind === 'manuscript' ? { manuscriptId: r.work_id, kind: 'chapter' }
             : r.kind === 'note' ? { workId: r.work_id, textId: r.text_id, kind: 'note' } : { kind: 'memory' };

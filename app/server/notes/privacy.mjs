@@ -6,6 +6,7 @@ import {
   todayIso,
 } from '../fs-atomic.mjs';
 import { FIRST, isOfDraft, numberedNow, numberIn, numberingNow, numberOf, numbersOf, under } from '../manuscripts/chapter-numbers.mjs';
+import { syncPlansForChapters } from '../manuscripts/chapter-ties.mjs';
 import { filesOfRule } from '../memory/entry-rules.mjs';
 import { rulesChanged } from '../memory/rules-changed.mjs';
 import { originalsOfNote } from '../sync/pages.mjs';
@@ -465,6 +466,9 @@ export async function chaptersNumbered(archiveDir, msId, { from = FIRST, to = fr
     const shut = chapters.filter((c) => c.closed || (c.shared && from !== to));
     const again = allowed && doc.items.some((x) => x.ref === lift) ? [allowed] : []; // not when you said something of it meanwhile
     await writeRules(archiveDir, doc, items, [...doc.allow.map(along).filter((x) => !shut.some((c) => is(c)(x))), ...again]);
+    if (from !== to && chapters.length > 0) {
+      await syncPlansForChapters(archiveDir, msId, { from, to, chapters });
+    }
   });
 }
 
