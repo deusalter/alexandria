@@ -282,7 +282,7 @@ export function mount(main, r, app) {
   const ctx = {
     all, groups, works: all.filter(w => !isManuscript(w)), sort, selected, unseen, matches: pulled, bind, roomOrder,
     select(id) { if (!A.get(id)) return; if (id !== named) unname(); const other = id !== ctx.selected; ctx.selected = id; store.set('libSel', id); draw(); const w = A.get(id); if (other) told(w.title || w.id, linesOf(w).by); },
-    open(id) { const to = openTarget(id); if (to) opens(document.getElementById('book-' + id), () => app.go(to)); },
+    open(id) { const to = openTarget(id); if (to) opens(page.querySelector('.lib-down[open] .lib-cover') || document.getElementById('book-' + id), () => app.go(to)); },
   };
 
   lead.querySelector('.lib-do').before(findBook(app, ctx, shelf));
