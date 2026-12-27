@@ -68,17 +68,20 @@ on('archive:changed', () => {
   letGo();
 });
 const sightLight = () => (document.documentElement.dataset.light === 'night' ? 'night' : 'day');
-function sketchUrl(graph) {
-  if (sketches.has(graph)) return sketches.get(graph);
+function sketchUrl(graph, { plain = false } = {}) {
+  const light = plain ? sightLight() : 'blank',
+    key = `${graph}|${light}`;
+  if (sketches.has(key)) return sketches.get(key);
   const books = booksOf(A);
-  if (!books.length) return null;
+  if (!plain && !books.length) return null;
   const svg = sketch(graph, books, 1280, 800);
   svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
   svg.setAttribute('width', '1280');
   svg.setAttribute('height', '800');
-  svg.setAttribute('style', 'background:#fff;color:#222');
+  const style = !plain ? 'background:#fff;color:#222' : light === 'night' ? 'background:#131620;color:#9aa7be' : 'background:#efe9dc;color:#3d342b';
+  svg.setAttribute('style', style);
   const url = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg.outerHTML);
-  sketches.set(graph, url);
+  sketches.set(key, url);
   return url;
 }
 const keyOf = graph => `${graph} ${graph === 'pixelfield' && document.documentElement.dataset.light}`;
@@ -213,6 +216,9 @@ export function picturesPlace(main, graph) {
   let gone = false,
     at = null, // the sheet in the middle
     lastCenter = -1, // last window center index applied to data-far
+    firstLeft = 0, // cached offsetLeft of the first sheet
+    sheetW = 0, // cached width of one sheet
+    stripW = 0, // cached clientWidth of strip
     stepW = 0, // cached distance between adjacent sheet centres
     firstMid = 0, // cached scrollLeft of the first sheet
     stripBot = 0, // cached bottom edge of strip
@@ -244,9 +250,34 @@ export function picturesPlace(main, graph) {
     const first = strip.firstElementChild,
       second = first?.nextElementSibling;
     if (!first) return;
-    firstMid = first.offsetLeft + first.offsetWidth / 2 - strip.clientWidth / 2;
-    stepW = second ? second.offsetLeft - first.offsetLeft : first.offsetWidth;
+    firstLeft = first.offsetLeft;
+    sheetW = first.offsetWidth;
+    stripW = strip.clientWidth;
+    firstMid = firstLeft + sheetW / 2 - stripW / 2;
+    stepW = second ? second.offsetLeft - firstLeft : sheetW;
     stripBot = strip.getBoundingClientRect().bottom;
+  }
+  /** Actual [lo, hi] index range of sheets intersecting the strip viewport at viewLeft (zero DOM reads during scroll). */
+  function visibleRange(centerIdx, viewLeft = null) {
+    const n = strip.children.length;
+    if (!n) return [0, -1];
+    if (stepW > 0 && sheetW > 0 && stripW > 0) {
+      const left = viewLeft ?? strip.scrollLeft,
+        right = left + stripW;
+      let lo = n,
+        hi = -1;
+      for (let i = 0; i < n; i++) {
+        const x0 = firstLeft + i * stepW;
+        if (x0 + sheetW > left && x0 < right) {
+          if (i < lo) lo = i;
+          hi = i;
+        }
+      }
+      lo = Math.max(0, Math.min(lo, centerIdx - 1));
+      hi = Math.min(n - 1, Math.max(hi, centerIdx + 1));
+      return [lo, hi];
+    }
+    return [Math.max(0, centerIdx - 1), Math.min(n - 1, centerIdx + 1)];
   }
   const indexAtScroll = () => {
     const kids = strip.children;
@@ -282,42 +313,60 @@ export function picturesPlace(main, graph) {
       sights.set(key, p);
     }
     p.then(src => {
-      if (gone || !src || s.developed || s.img.src) return;
+      if (gone || !src || s.developed || (s.img.src && !s.sketch)) return;
+      s.sketch = false;
+      delete s.img.dataset.sketch;
       s.img.decoding = 'async';
       s.img.src = src;
       s.img.decode?.().catch(() => {});
     });
   }
-  /** Keeps only sheets near the middle live (painted & animated) and decodes only what is on screen or one step away. */
-  function syncWindow(centerIdx, { idle = false, force = false } = {}) {
-    if (!force && !idle && centerIdx === lastCenter) return;
+  /** Keeps only sheets near or intersecting the viewport live and guarantees every intersecting sheet carries a picture immediately. */
+  function syncWindow(centerIdx, { idle = false, force = false, viewLeft = null } = {}) {
+    if (!force && !idle && viewLeft === null && centerIdx === lastCenter) return;
     lastCenter = centerIdx;
     const kids = strip.children;
+    const [visLo, visHi] = visibleRange(centerIdx, viewLeft);
+    const liveRadius = Math.max(LIVE_RADIUS, Math.max(centerIdx - visLo, visHi - centerIdx) + 1);
+    const unloadRadius = Math.max(UNLOAD_RADIUS, liveRadius + 2);
     for (let i = 0; i < kids.length; i++) {
       const el = kids[i],
         id = el.dataset.id,
         s = sheets.get(id),
-        dist = Math.abs(i - centerIdx);
-      const far = dist > LIVE_RADIUS;
+        dist = Math.abs(i - centerIdx),
+        inSight = i >= visLo && i <= visHi;
+      const far = dist > liveRadius;
       if (el.hasAttribute('data-far') !== far) el.toggleAttribute('data-far', far);
       if (s && s.wantSrc) {
-        if (dist <= 1) ensureImg(s, { eager: dist === 0 });
-        else if (dist === 2 && idle) ensureImg(s);
-        else if (dist > UNLOAD_RADIUS && s.loadedSrc) {
+        if (inSight || dist <= 1) ensureImg(s, { eager: dist === 0 });
+        else if (dist <= liveRadius && idle) ensureImg(s);
+        else if (dist > unloadRadius && s.loadedSrc) {
+          s.img.alexandriaAsked = null; // invalidate any in-flight security.mjs blob load before unloading
           s.img.removeAttribute('src');
           s.loadedSrc = null;
         }
-      } else if (s && s.c?.plain && dist <= 1 && !s.developed) {
+      } else if (s && s.c?.plain && inSight && !s.developed) {
         const cached = drawn.get(keyOf(s.c.graph));
         if (cached?.src) {
           s.developed = true;
+          s.sketch = false;
+          delete s.img.dataset.sketch;
           s.img.decoding = dist === 0 ? 'sync' : 'async';
           s.img.src = cached.src;
-        } else if (dist === 1 && !s.img.src) {
-          peekSight(s);
+        } else {
+          if (!s.img.src) {
+            const sk = sketchUrl(s.c.graph, { plain: true });
+            if (sk) {
+              s.sketch = true;
+              s.img.dataset.sketch = '1';
+              s.img.decoding = dist === 0 ? 'sync' : 'async';
+              s.img.src = sk;
+            }
+          }
+          if (dist > 0 && (!s.img.src || s.sketch)) peekSight(s);
         }
-      } else if (id === BLANK && dist <= 1) {
-        blank.applyCached();
+      } else if (id === BLANK && !far) {
+        blank.syncVisible();
       }
     }
   }
@@ -330,13 +379,14 @@ export function picturesPlace(main, graph) {
     const el = sheets.get(id)?.el;
     if (!el) return;
     const ids = order(),
-      idx = ids.indexOf(id);
-    if (idx >= 0) syncWindow(idx);
+      idx = ids.indexOf(id),
+      left = targetLeft(el, idx);
+    if (idx >= 0) syncWindow(idx, { viewLeft: left });
     const animate = slow && !still();
     seeking = animate ? id : null;
     clearTimeout(seekEnd);
     if (animate) seekEnd = setTimeout(() => (seeking = null), 800);
-    strip.scrollTo({ left: targetLeft(el, idx), behavior: animate ? 'smooth' : 'instant' });
+    strip.scrollTo({ left, behavior: animate ? 'smooth' : 'instant' });
     settle(id, { moving: animate });
   }
   function scheduleCurrent(id) {
@@ -373,20 +423,25 @@ export function picturesPlace(main, graph) {
         want(id, () => again(s, ensureHangSignal()));
       }, dwellAgain());
     }
-    // Every plain sheet visible in the viewport, even by a strip (dist === 1), carries its picture once settled: right first, then left.
-    // The blank sheet already carries its instant pencil sketch when peeking, so it never spins up WebGL until centered.
-    const peeks = [ids[idx + 1], ids[idx - 1]].filter(nid => {
-      if (!nid || nid === BLANK) return false;
-      const ns = sheets.get(nid);
-      return !!(ns?.c?.plain && !ns.developed && !ns.img.src);
-    });
+    // Every plain sheet intersecting the viewport (including 2+ steps away on wide windows) upgrades from its instant still once settled.
+    const [visLo, visHi] = visibleRange(idx);
+    const peeks = [];
+    for (let d = 1; idx + d <= visHi || idx - d >= visLo; d++) {
+      for (const i of [idx + d, idx - d]) {
+        if (i < visLo || i > visHi) continue;
+        const nid = ids[i];
+        if (!nid || nid === BLANK) continue;
+        const ns = sheets.get(nid);
+        if (ns?.c?.plain && !ns.developed && (!ns.img.src || ns.sketch)) peeks.push(nid);
+      }
+    }
     if (peeks.length) {
       peekT = setTimeout(() => {
         if (gone || at !== id || (making && !making.failed)) return;
         const signal = ensureHangSignal();
         for (const nid of peeks) {
           const ns = sheets.get(nid);
-          if (ns?.c?.plain && !ns.developed && !ns.img.src) want(nid, () => develop(ns, signal));
+          if (ns?.c?.plain && !ns.developed && (!ns.img.src || ns.sketch)) want(nid, () => develop(ns, signal));
         }
       }, dwellPeek());
     }
@@ -499,7 +554,11 @@ export function picturesPlace(main, graph) {
   if (document.fonts.status !== 'loaded') document.fonts.ready.then(() => gone || stay());
   function stay() {
     room();
-    if (at) bring(at, { slow: false });
+    if (at) {
+      bring(at, { slow: false });
+      const idx = order().indexOf(at);
+      if (idx >= 0) syncWindow(idx, { force: true });
+    }
   }
 
   // ---------- a sheet ----------
@@ -512,7 +571,7 @@ export function picturesPlace(main, graph) {
       foot = h('div', { class: 'sh-foot' });
     img.addEventListener('click', () => (at === c.id ? put(c) : bring(c.id)));
     el.append(foot);
-    const s = { el, foot, c, img, wantSrc, loadedSrc: null, developed: false };
+    const s = { el, foot, c, img, wantSrc, loadedSrc: null, developed: false, sketch: false };
     fill(s);
     return s;
   }
@@ -547,6 +606,8 @@ export function picturesPlace(main, graph) {
     await pre.decode().catch(() => {});
     if (gone || signal?.aborted) return;
     s.developed = true;
+    s.sketch = false;
+    delete img.dataset.sketch;
     const veil = !still() && at === c.id && pre.naturalWidth ? softVeil(pre) : null;
     img.decoding = at === c.id ? 'sync' : 'async';
     img.src = src;
@@ -692,7 +753,8 @@ export function picturesPlace(main, graph) {
     pic.addEventListener('click', () => (at === BLANK ? line.focus({ preventScroll: true }) : bring(BLANK)));
     let graph = store.get('graph.painted', null), // which of the five you have painted
       agents = null,
-      draftKey = '';
+      draftKey = '',
+      deferred = false; // preview work (wash canvases & draft blurring) deferred while the blank sheet is wholly out of sight (data-far)
     if (!PAINTED[graph]) graph = now;
     /** What the sheet lies on: a picture to be changed, or your graph in pencil. */
     const rest = (g, c) => {
@@ -812,37 +874,43 @@ export function picturesPlace(main, graph) {
       rest(m?.graph || graph, on);
       if (m) {
         title.textContent = m.title || m.wish || 'As you see fit';
-        // From the middle outwards, as the seeds of a sunflower lie. Each blot is baked once onto a small canvas.
-        for (const [i, [, hex]] of [...m.colours.entries()].slice(m.draft ? 99 : washes.children.length)) {
-          const r = Math.sqrt((i + 0.5) / 16),
-            a = i * 2.39996;
-          const slot = h('i', { style: { '--c': hex, '--x': `${50 + 42 * r * Math.cos(a)}%`, '--y': `${50 + 44 * r * Math.sin(a)}%` } });
-          washes.append(slot);
-          paintBlot(slot, hex, i);
-        }
-        const picSrc = m.asks || m.draft,
-          look = m.asks ? 'whole' : String(m.look);
-        draft.hidden = typeof picSrc !== 'string';
-        if (!draft.hidden) {
-          const nextKey = `${picSrc}|${look}`;
-          if (draftKey !== nextKey) {
-            draftKey = nextKey;
-            draft.dataset.look = look;
-            if (look === 'whole') {
-              draft.src = picSrc;
-            } else {
-              softDraft(picSrc, m.look).then(
-                soft => {
-                  if (gone || draftKey !== nextKey) return;
-                  draft.src = soft;
-                },
-                () => {
-                  if (!gone && draftKey === nextKey) draft.src = picSrc;
-                },
-              );
-            }
+        if (el.hasAttribute('data-far')) {
+          // Wholly out of sight: keep the painting job running and defer wash canvases and draft blurring until the sheet returns to view.
+          deferred = true;
+        } else {
+          deferred = false;
+          // From the middle outwards, as the seeds of a sunflower lie. Each blot is baked once onto a small canvas.
+          for (const [i, [, hex]] of [...m.colours.entries()].slice(m.draft ? 99 : washes.children.length)) {
+            const r = Math.sqrt((i + 0.5) / 16),
+              a = i * 2.39996;
+            const slot = h('i', { style: { '--c': hex, '--x': `${50 + 42 * r * Math.cos(a)}%`, '--y': `${50 + 44 * r * Math.sin(a)}%` } });
+            washes.append(slot);
+            paintBlot(slot, hex, i);
           }
-        } else draftKey = '';
+          const picSrc = m.asks || m.draft,
+            look = m.asks ? 'whole' : String(m.look);
+          draft.hidden = typeof picSrc !== 'string';
+          if (!draft.hidden) {
+            const nextKey = `${picSrc}|${look}`;
+            if (draftKey !== nextKey) {
+              draftKey = nextKey;
+              draft.dataset.look = look;
+              if (look === 'whole') {
+                draft.src = picSrc;
+              } else {
+                softDraft(picSrc, m.look).then(
+                  soft => {
+                    if (gone || draftKey !== nextKey) return;
+                    draft.src = soft;
+                  },
+                  () => {
+                    if (!gone && draftKey === nextKey) draft.src = picSrc;
+                  },
+                );
+              }
+            }
+          } else draftKey = '';
+        }
         if (m.asks) return consent(m);
         const doing = m.draft ? 'looks at it' : 'is painting';
         if (who.dataset.doing !== doing + m.agent)
@@ -853,6 +921,7 @@ export function picturesPlace(main, graph) {
         if (acts.textContent !== 'Stop') acts.replaceChildren(stop(m, 'Stop'));
         return;
       }
+      deferred = false;
       delete who.dataset.doing;
       if (line !== document.activeElement) line.value = wish;
       washes.replaceChildren();
@@ -885,7 +954,11 @@ export function picturesPlace(main, graph) {
         toast(e.message, 6000);
       }
     }
-    return { el, foot, draw: draw_, over: lie, hasPencil, drawPencil, applyCached };
+    const syncVisible = () => {
+      applyCached();
+      if (deferred) draw_();
+    };
+    return { el, foot, draw: draw_, over: lie, hasPencil, drawPencil, applyCached, syncVisible };
   }
 
   // ---------- all of them ----------

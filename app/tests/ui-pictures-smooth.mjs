@@ -205,40 +205,77 @@ try {
     });
 
     // Scenario B: Going from sheet to sheet across paintings and into the plain graphs
+    const emptyDuringMove = [];
     const leafing = await profile(cdp, page, 'leafing', async () => {
       await page.keyboard.press('ArrowLeft');
       await page.waitForTimeout(350);
       for (let i = 0; i < 11; i++) {
         await page.keyboard.press('ArrowRight');
         await page.waitForTimeout(260);
+        if (i >= 8) {
+          const miss = await page.evaluate(() => {
+            const strip = document.querySelector('.sheets');
+            const sr = strip.getBoundingClientRect();
+            return [...strip.children]
+              .filter(el => {
+                const r = el.getBoundingClientRect();
+                return r.right > sr.left + 2 && r.left < sr.right - 2;
+              })
+              .filter(el => {
+                const img = el.querySelector('.sh-pic[src], .sh-under[src]');
+                return !(img && img.complete && img.naturalWidth > 0);
+              })
+              .map(el => el.dataset.id);
+          });
+          if (miss.length) emptyDuringMove.push({ step: i, miss });
+        }
       }
       await page.waitForTimeout(350);
     });
+    must(emptyDuringMove.length === 0, `visible sheets were empty while leafing: ${JSON.stringify(emptyDuringMove)}`);
 
-    // Once settled on a plain graph, both the centered sheet and its visible peeking neighbours (dist === 1) must carry pictures (no empty grey strip).
+    // Once settled on a plain graph, every sheet intersecting the strip viewport must carry its rendered picture.
     await page.waitForFunction(
       () => {
-        const here = document.querySelector('.sh[data-here]');
-        const imgOf = el => el?.querySelector('.sh-pic[src], .sh-under[src]');
-        const ok = el => !el || (imgOf(el)?.complete && imgOf(el)?.naturalWidth > 0);
-        return !!here && ok(here) && ok(here.previousElementSibling) && ok(here.nextElementSibling);
+        const strip = document.querySelector('.sheets');
+        const sr = strip?.getBoundingClientRect();
+        if (!strip || !sr) return false;
+        const vis = [...strip.children].filter(el => {
+          const r = el.getBoundingClientRect();
+          return r.right > sr.left + 2 && r.left < sr.right - 2;
+        });
+        return (
+          vis.length > 0 &&
+          vis.every(el => {
+            const img = el.querySelector('.sh-pic[src], .sh-under[src]');
+            return img && img.complete && img.naturalWidth > 0 && (el.classList.contains('sh-blank') || !img.dataset.sketch);
+          })
+        );
       },
       null,
       { timeout: 90000 },
     );
-    const settled = await page.evaluate(() => {
-      const here = document.querySelector('.sh[data-here]');
-      const wOf = el => el?.querySelector('.sh-pic[src], .sh-under[src]')?.naturalWidth || 0;
-      return {
-        hereId: here?.dataset.id,
-        hereW: wOf(here),
-        prevId: here?.previousElementSibling?.dataset.id,
-        prevW: wOf(here?.previousElementSibling),
-        nextId: here?.nextElementSibling?.dataset.id,
-        nextW: wOf(here?.nextElementSibling),
-      };
+
+    // Wide-window check (2560x720): even sheets 2 steps away that intersect the strip must carry a picture (never empty background).
+    await page.setViewportSize({ width: 2560, height: 720 });
+    await page.waitForTimeout(250);
+    const wideMiss = await page.evaluate(() => {
+      const strip = document.querySelector('.sheets');
+      const sr = strip.getBoundingClientRect();
+      return [...strip.children]
+        .filter(el => {
+          const r = el.getBoundingClientRect();
+          return r.right > sr.left + 2 && r.left < sr.right - 2;
+        })
+        .filter(el => {
+          const img = el.querySelector('.sh-pic[src], .sh-under[src]');
+          return !(img && img.complete && img.naturalWidth > 0);
+        })
+        .map(el => el.dataset.id);
     });
-    must(settled.hereW > 0 && settled.prevW > 0 && settled.nextW > 0, `settled peeking neighbour missing picture: ${JSON.stringify(settled)}`);
+    must(wideMiss.length === 0, `visible sheets empty at 2560x720: ${JSON.stringify(wideMiss)}`);
+    await page.setViewportSize({ width: 2560, height: 1440 });
+    await page.waitForTimeout(200);
 
     // Scenario C: While one is drawn (washes blooming on blank sheet + blurred draft reveal)
     await page.keyboard.press('Home');
@@ -260,22 +297,35 @@ try {
         await page.evaluate(([n, h]) => window.says('colour', { name: n, hex: h }), [name, hex]);
         await page.waitForTimeout(200);
       }
-      await page.waitForTimeout(1000);
+      await page.waitForTimeout(800);
     });
 
-    await page.evaluate(() => window.says('done', {
-      composition: {
-        graph: 'cloisonne',
-        title: 'Amber Lantern',
-        colours: { coal: '#200604', amber: '#d97b1c' },
-        pane: { colour: 'mix(amber, coal, 0.2)' },
-        ground: { colour: 'coal' },
-        reason: 'Warm panes over dark lead.',
-      },
-    }));
-    await page.waitForFunction(() => window.asked.length === 2, { timeout: 45000 });
+    // Offscreen deferral check: scroll far away so .sh-blank has data-far, deliver another colour and draft,
+    // verify zero wash canvases or draft images are created while wholly out of sight, then return and verify catch-up.
+    const washesBeforeFar = await page.evaluate(() => document.querySelectorAll('.sh-blank .sh-wash canvas').length);
+    await page.keyboard.press('End');
+    await page.waitForSelector('.sh-blank[data-far]');
+    await page.evaluate(() => window.says('colour', { name: 'indigo', hex: '#1d2d5c' }));
+    await page.waitForTimeout(250);
+    const washesWhileFar = await page.evaluate(() => document.querySelectorAll('.sh-blank[data-far] .sh-wash canvas').length);
+    must(washesWhileFar === washesBeforeFar, `blank sheet drew wash canvas while data-far (${washesBeforeFar} -> ${washesWhileFar})`);
+    await page.keyboard.press('Home');
+    await page.waitForSelector('.sh-blank[data-here]:not([data-far])');
+    await page.waitForFunction(n => document.querySelectorAll('.sh-blank .sh-wash canvas').length > n, washesBeforeFar);
+
     const draftReveal = await profile(cdp, page, 'draft-reveal', async () => {
-      await page.waitForTimeout(1200);
+      await page.evaluate(() => window.says('done', {
+        composition: {
+          graph: 'cloisonne',
+          title: 'Amber Lantern',
+          colours: { coal: '#200604', amber: '#d97b1c' },
+          pane: { colour: 'mix(amber, coal, 0.2)' },
+          ground: { colour: 'coal' },
+          reason: 'Warm panes over dark lead.',
+        },
+      }));
+      await page.waitForFunction(() => window.asked.length === 2 && document.querySelector('.sh-blank .sh-draft[src^="data:image/jpeg"]'), null, { timeout: 45000 });
+      await page.waitForTimeout(600);
     });
     await page.evaluate(() => window.says('done', { done: true }));
 
@@ -285,6 +335,7 @@ try {
     must(leafing.activeFilters.every(f => !f.includes('sh-water')), `SVG filter #sh-water active while leafing: ${leafing.activeFilters}`);
     must(leafing.liveSheets <= 6, `leafing kept ${leafing.liveSheets}/${leafing.totalSheets} sheets alive`);
     must(leafing.longTasks === 0, `leafing had ${leafing.longTasks} long tasks (max ${leafing.maxTaskMs}ms)`);
+    must(painting.longTasks === 0 && painting.p95 <= 25, `painting-washes not smooth: longTasks=${painting.longTasks} p95=${painting.p95}ms`);
     must(painting.activeFilters.every(f => !f.includes('sh-water')), `live SVG filter #sh-water running during washes: ${painting.activeFilters}`);
     must(draftReveal.activeFilters.every(f => !f.includes('blur(')), `live full-sheet CSS blur running on draft: ${draftReveal.activeFilters}`);
   });

@@ -22,19 +22,30 @@ export default async ({ page, shot }) => {
     await api('POST', '/api/compositions', { composition: comp, agent: 'claude', wish: 'warm like embers', picture: btoa(s) });
     location.hash = '#graph/pictures';
   });
+  const waitVisibleSettled = async () => {
+    await page.waitForFunction(
+      () => {
+        const strip = document.querySelector('.sheets');
+        const sr = strip?.getBoundingClientRect();
+        if (!strip || !sr) return false;
+        const vis = [...strip.children].filter(el => {
+          const r = el.getBoundingClientRect();
+          return r.right > sr.left + 2 && r.left < sr.right - 2;
+        });
+        return (
+          vis.length > 0 &&
+          vis.every(el => {
+            const img = el.querySelector('.sh-pic[src], .sh-under[src]');
+            return img && img.complete && img.naturalWidth > 0 && (el.classList.contains('sh-blank') || !img.dataset.sketch);
+          })
+        );
+      },
+      null,
+      { timeout: 60000 },
+    );
+  };
   await page.waitForSelector('.pictures[data-ready]');
-  await page.waitForFunction(
-    () => {
-      const here = document.querySelector('.sh[data-here]');
-      const ok = el => {
-        const img = el?.querySelector('.sh-pic[src], .sh-under[src]');
-        return !el || (img?.complete && img.naturalWidth > 0);
-      };
-      return !!here && ok(here) && ok(here.previousElementSibling) && ok(here.nextElementSibling);
-    },
-    null,
-    { timeout: 60000 },
-  );
+  await waitVisibleSettled();
   await shot('painting');
   await page.keyboard.press('Home');
   await page.waitForSelector('.sh-blank[data-here]');
@@ -76,16 +87,6 @@ export default async ({ page, shot }) => {
   await page.keyboard.press('ArrowRight');
   await page.waitForTimeout(200);
   await page.keyboard.press('ArrowRight');
-  await page.waitForFunction(
-    () => {
-      const here = document.querySelector('.sh[data-here][data-id^=plain-]');
-      const ok = el => {
-        const img = el?.querySelector('.sh-pic[src], .sh-under[src]');
-        return !el || (img?.complete && img.naturalWidth > 0);
-      };
-      return !!here && ok(here) && ok(here.previousElementSibling) && ok(here.nextElementSibling);
-    },
-    null,
-    { timeout: 60000 },
-  );
+  await page.waitForSelector('.sh[data-here][data-id^=plain-]');
+  await waitVisibleSettled();
 };
