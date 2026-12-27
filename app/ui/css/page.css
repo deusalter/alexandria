@@ -170,6 +170,7 @@ html[data-theme] .book.turned.close .book-title ~ :is(.chap, .text-title) { marg
 html[data-theme=mordant][data-light=day] .reading-host.turning { --leaf-paper: color-mix(in srgb, var(--ground-2) 55%, var(--ground)); }
 .reading-host.turning > .page-run { position: relative; }
 .book.turned .reading-body { z-index: 2; }
+html[data-theme] .book.turned .reading-body::after { display: none; }
 html[data-theme] .book.turned .column { background: transparent !important; box-shadow: none !important; border: 0 !important; }
 html[data-light=day] .book.turned .plate { background: var(--leaf-paper); }
 .leaf-bed { position: absolute; z-index: 1; pointer-events: none; background: var(--leaf-paper); border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent); box-shadow: 0 calc(8 * var(--u, 1px)) calc(26 * var(--u, 1px)) color-mix(in srgb, #000 10%, transparent); }

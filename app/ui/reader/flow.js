@@ -35,31 +35,31 @@ export function makeFlow(scroller, o) {
     const least = 188 * scale, edge = 24 * scale + rail;
     const narrow = W - 2 * edge < measure + 2 * (gutter + least);
     if (narrow) measure = Math.max(120, Math.min(measure, W - 2 * edge - 60));
-    const fold = Math.round((type.turned ? 70 : 76) * scale);
+    const fold = Math.round((type.turned ? 64 : 76) * scale);
     // An open book has wider outer margins than inside the fold, and deeper foot margins than head margins.
     let spread = false, padOut = 0, padTop = 0, padBot = 0;
     if (type.turned) {
-      const spreadOut = Math.round(clamp(W * 0.035, 50 * scale, 68 * scale));
-      const spreadGutter = Math.max(gutter, spreadOut + Math.round(16 * scale));
+      const spreadOut = Math.round(clamp(W * 0.031, 48 * scale, 60 * scale));
+      const spreadGutter = Math.max(gutter, spreadOut + Math.round(12 * scale));
       const room = (W - 2 * edge - fold - 2 * (spreadGutter + least)) / 2;
-      if (room >= avg * 48) {
+      if (room >= avg * 42) {
         spread = true;
         padOut = spreadOut;
         gutter = spreadGutter;
-        measure = Math.round(Math.min(measure, room, avg * Math.min(type.chars, 60)));
+        measure = Math.round(Math.min(measure, room));
       } else {
         padOut = narrow ? Math.round(clamp(W * 0.024, 16 * scale, 24 * scale)) : Math.round(clamp(W * 0.032, 32 * scale, 52 * scale));
-        if (!narrow) gutter = Math.max(gutter, padOut + Math.round(16 * scale));
+        if (!narrow) gutter = Math.max(gutter, padOut + Math.round(12 * scale));
       }
     }
     const open = spread ? measure * 2 + fold : measure;
     const margin = Math.round(clamp((W - open) / 2 - gutter - edge, 0, 320 * scale));
     let pageH, top;
     if (type.turned) {
-      const bookGap = Math.round(clamp(H * 0.016, 10 * scale, 18 * scale));
-      const baseTop = Math.round(clamp(H * 0.04, 26 * scale, 42 * scale));
-      const baseBot = Math.round(clamp(H * 0.062, 40 * scale, 66 * scale));
-      const over = bookGap + baseTop, foot = 58 * scale + baseBot;
+      const bookGap = Math.round(clamp(H * 0.012, 8 * scale, 14 * scale));
+      const baseTop = Math.round(clamp(H * 0.032, 24 * scale, 34 * scale));
+      const baseBot = Math.round(clamp(H * 0.048, 36 * scale, 50 * scale));
+      const over = bookGap + baseTop, foot = 52 * scale + baseBot;
       pageH = Math.max(line * 8, Math.floor((H - over - foot) / line) * line);
       const extra = Math.max(0, H - over - foot - pageH);
       padTop = Math.round(baseTop + extra * 0.32);

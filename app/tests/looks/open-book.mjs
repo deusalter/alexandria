@@ -5,7 +5,7 @@ export default async ({ page, shot }) => {
   await page.waitForSelector('.book.turned');
   await page.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 150)))));
   await shot('1-open');
-  await page.evaluate(() => AX.state.page.flow.go({ textId: AX.state.page.flow.order[0] }));
+  await page.evaluate(() => AX.state.page.flow.go(AX.state.page.flow.order[0]));
   await page.waitForFunction(() => AX.state.page.flow.active?.id === AX.state.page.flow.order[0]);
   await page.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 150)))));
 };

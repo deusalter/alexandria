@@ -7,7 +7,7 @@ const { check } = t.runner;
 
 await check('scrolling stays the default; Pages button and P key open and close the open book', async () => {
   const p = await t.page('#reader/t-moby-dick-42', { w: 1920, h: 1080, init: keepsNothing });
-  ok(await p.locator('.book.scrolled').count() === 1, 'starts in scrolled mode by default');
+  ok(await p.locator('.book.scrolled').count() >= 1 && await p.locator('.book.turned').count() === 0, 'starts in scrolled mode by default');
   const btn = p.locator('.read-foot button', { hasText: 'Pages' });
   equal(await btn.count(), 1, 'Pages button is visible in the Reader footer');
   equal(await btn.getAttribute('aria-pressed'), 'false', 'Pages starts unpressed');
@@ -69,7 +69,7 @@ await check('fore-edge page stacks reflect book progress: thin left at start, th
 
   // Jump to the last chapter and its last sheet.
   const lastId = await p.evaluate(() => AX.state.page.flow.order.at(-1));
-  await p.evaluate((id) => AX.state.page.flow.go({ textId: id }), lastId);
+  await p.evaluate((id) => AX.state.page.flow.go(id), lastId);
   await p.waitForFunction((id) => AX.state.page.flow.active?.id === id, lastId);
   await p.keyboard.press('End');
   await p.waitForTimeout(100);
