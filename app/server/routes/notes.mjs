@@ -1,4 +1,4 @@
-import { makeNote, evaluate, learnFolder, projectAt } from '../notes/filing.mjs';
+import { makeNote, destination, evaluate, learnFolder, projectAt } from '../notes/filing.mjs';
 import { followRules } from '../agents/project-rules.mjs';
 import { notifyArchiveChanged } from '../archive.mjs';
 import { refsFollow } from '../notes/followed.mjs';
@@ -153,6 +153,19 @@ export const routes = [
       sendJson(res, 200, result ? { root: project.root, ...result } : {});
     },
   },
+  // A title may reach disk before the first words in a new note.
+  {
+    method: 'POST',
+    path: '/api/notes/filing',
+    async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
+      const { path: file, template, cast } = await readJsonBody(req);
+      const note = await getNote(archiveDir, file);
+      const folder = note.allowAgents && note.kind === 'markdown' && await destination(archiveDir, {
+        folder: path.posix.dirname(note.path), title: path.posix.basename(note.path, '.md'), content: note.content, template, cast,
+      });
+      sendJson(res, 200, { folder: folder || null, rev: note.rev });
+    },
+  },
   // Create note (or untitled note when called with only `{ folder }`)
   {
     method: 'POST',
@@ -258,7 +271,7 @@ export const routes = [
       const updateLinks = body.updateLinks !== false;
       const linkRevisions = new Map();
       const result = await moveNoteOrFolder(archiveDir, body.from, body.to, { updateLinks, linkRevisions });
-      if (body.filing && !result.moved.isFolder) await learnFolder(archiveDir, result.moved.from, result.moved.to, body.filing).catch(() => {});
+      if (body.filing && !result.moved.isDir) await learnFolder(archiveDir, result.moved.from, result.moved.to, body.filing).catch(() => {});
       // Discoveries and conversations about it go along, and the work asked of agents on it. The note is in its new place by now, whatever comes of that.
       await followRules(archiveDir, result.moved.from, result.moved.to, null, null, linkRevisions).catch(() => {});
       await renamedInAsked(archiveDir, result.moved.from, result.moved.to).catch(() => {});
