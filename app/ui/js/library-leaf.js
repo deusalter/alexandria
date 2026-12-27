@@ -1,6 +1,6 @@
 /* The leaf below the shelf and the same book taken down. All of this comes from the catalogue. */
 import { A, agentName, coverOf } from './archive.js';
-import { h, picture } from './dom.js';
+import { h, picture, shape } from './dom.js';
 import { fold } from './match.js';
 import { count } from './pieces.js';
 import { hrefFor } from './router.js';
@@ -98,8 +98,9 @@ export function journal() {
     const margin = best && h('div', { class: 'lib-margin' }, full ? all.map(note) : note(best));
     links ||= related();
     const withThese = [...(links.get(w.id)?.values() || [])];
+    const credited = new Set();
     const ties = withThese.length ? h('div', { class: 'lib-ties' }, (full ? withThese : withThese.slice(0, 2)).map(({ other, d }) =>
-      h('a', { href: '#discovery/' + d.id, title: d.title }, h('small', null, 'With · ' + agentName(d.agent)), h('span', null, name(other))))) : null;
+      h('a', { href: '#discovery/' + d.id, title: d.title }, !credited.has(d.agent) && credited.add(d.agent) && h('small', null, 'With · ' + agentName(d.agent)), h('span', null, name(other))))) : null;
     return { thread, draw, margin, ties };
   };
 }
@@ -110,7 +111,7 @@ export function takeDown(page, shelf, ctx, leaf, details) {
   const back = h('button', { class: 'word lib-put', type: 'button', onclick: () => panel.close() }, 'Put back');
   const neighbours = h('div', { class: 'lib-near' }), cover = h('div', { class: 'lib-cover' }), side = h('div', { class: 'lib-side' });
   const enter = h('button', { type: 'button', class: 'primary', onclick: () => ctx.open(ctx.selected) });
-  panel.append(neighbours, cover, side, back); page.append(panel);
+  panel.append(neighbours, cover, h('section', { class: 'lib-page' }, side, enter), back); page.append(panel);
   const show = id => {
     if (id !== ctx.selected) ctx.select(id);
     const w = A.get(id), i = ids.indexOf(id), begin = Math.max(0, Math.min(i - 4, ids.length - 9));
@@ -121,10 +122,11 @@ export function takeDown(page, shelf, ctx, leaf, details) {
     neighbours.replaceChildren(...ids.slice(begin, begin + 9).map(x => h('button', { type: 'button', 'aria-current': x === id ? 'true' : null, onclick: () => show(x) }, name(A.get(x)))));
     const title = h('h2', { id: 'down-title' }, more || w.title);
     cover.style.setProperty('--cloth', w.spineColor || 'var(--ground-ink)');
-    const plain = () => cover.replaceChildren(h('div', null, h('em', null, w.title), h('small', null, w.author)));
+    delete cover.dataset.board;
+    const plain = () => { cover.dataset.board = board(w); cover.replaceChildren(h('div', null, h('em', null, w.title), h('small', null, w.author))); };
     if (w.cover && !w.coverLost && w.binding !== 'cloth') cover.replaceChildren(picture(coverOf(w), { alt: '', onerror: plain })); else plain();
     enter.textContent = word;
-    side.replaceChildren(...[h('small', null, [by, of].filter(Boolean).join(' · ')), title, thread, margin, said, ties, enter].filter(Boolean));
+    side.replaceChildren(...[h('small', null, [by, of].filter(Boolean).join(' · ')), title, thread, margin, said, ties].filter(Boolean));
     side.scrollTop = 0;
     page.classList.add('lib-gap');
     if (!panel.open) panel.showModal();
@@ -144,4 +146,58 @@ export function takeDown(page, shelf, ctx, leaf, details) {
     }
   }, true);
   return show;
+}
+
+/* A binder's tools. The publisher and set decide the pattern. A copy keeps its own wear. */
+
+const number = s => {
+  let n = 19;
+  for (const c of s) n = (Math.imul(n, 31) + c.codePointAt(0)) >>> 0;
+  return n;
+};
+const editions = new WeakMap();
+function edition(w) {
+  if (editions.has(w)) return editions.get(w);
+  const set = w.series || String(w.title || '').replace(/\s*[,:;-]?\s*\b(?:vol(?:ume)?\.?|part|book)\s+[ivxlcdm\d]+.*$/i, '');
+  const old = w.year && w.year < 1850, modern = w.year > 1930;
+  const die = number([set, w.publisher, w.place, w.author].join('|')), copy = number(w.id);
+  const styles = old ? ['calf', 'vellum', 'calf', 'gilt'] : modern ? ['jacket', 'linen', 'case', 'paper'] : ['linen', 'gilt', 'case', 'calf', 'paper', 'vellum'];
+  const type = styles[die % styles.length], faded = copy % 5 === 1;
+  const e = { type, faded, old, modern, die };
+  editions.set(w, e); return e;
+}
+const board = w => ['label', 'marble', 'stamp', 'series', 'wrapper'][edition(w).die % 5];
+const rules = y => 'M1 ' + y + 'h30m-30 3h30';
+const leaf = 'M16 0C7 12 25 12 16 0M16 12Q4 12 5 4Q12 4 16 12Q20 4 27 4Q28 12 16 12M16 8v9';
+const dies = [leaf, 'M16 0L25 8L16 16L7 8ZM2 8H30M16 0V16', 'M2 7Q9 -5 16 7T30 7Q23 19 16 7T2 7M16 7V16', 'M4 14Q16 -11 28 14Q16 1 4 14M16 3V17'];
+const raised = [9, 38, 161, 197].map(rules).join('');
+/** Draw on the working book itself, only when its row comes into sight. */
+export function bind(it, w, b) {
+  if (w.offered || w.id.startsWith('ms-')) return;
+  if (b.face) {
+    if (!it.querySelector('img')) it.dataset.board = board(w);
+    if (b.pocket) it.classList.add('lib-pocket');
+    if (w.progress > 0 && w.progress < 1) it.append(h('i', { class: 'lib-ribbon', 'aria-hidden': 'true', style: { left: (8 + 80 * w.progress) + '%' } }));
+    return;
+  }
+  if (b.flat) { it.classList.add('lib-stack'); return; }
+  const { type, old, modern, faded, die } = edition(w);
+  if (b.lean) it.classList.add('lib-lean');
+  it.dataset.bound = type;
+  if (old || modern) it.dataset.era = old ? 'old' : 'new';
+  const gold = type === 'calf' || type === 'gilt', vellum = type === 'vellum';
+  const thread = shape('svg', { class: 'lib-tool', viewBox: '0 0 32 220', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
+  const line = (d, width, other) => thread.append(shape('path', { d, fill: 'none', stroke: 'currentColor', 'stroke-width': width, ...other }));
+  if (faded) thread.classList.add('faded');
+  if (gold || vellum) {
+    line(type === 'calf' ? raised : rules(6) + rules(188) + rules(211), 1);
+    line(dies[die % dies.length], 1, { transform: 'translate(0 169)' });
+    if (type === 'calf') line(dies[(die >> 3 & 3)], .9, { transform: 'translate(0 17)' });
+    if (type === 'gilt') line('M4 14V183M28 14V183', .7);
+  } else if (type === 'linen') {
+    line('M3 4V216H29V4Z', .7);
+    line('M6 5V215M26 5V215', .65, { 'stroke-dasharray': '1 2' });
+  } else if (type === 'case') line('M1 0V220M28 0V220M2 11H28M2 205H28', 2);
+  else line(type === 'paper' ? 'M6 2V218M9 2V218' : 'M0 13H32M0 210H32', 1.3);
+  it.prepend(thread);
 }

@@ -1,8 +1,7 @@
 /* Library: every book and manuscript you have. The theme draws the shelf; the line above it says which books and
    in what order, the strip below it holds the book you chose. */
 import { addFrom, addingLine, howMany, takeDrops, urlLine, waitsFor } from '../adding.js';
-import { bind } from '../binding.js';
-import { findBook, journal, takeDown } from '../library-leaf.js';
+import { bind, findBook, journal, takeDown } from '../library-leaf.js';
 import { A, defaultWork } from '../archive.js';
 import { on } from '../bus.js';
 import { h, md } from '../dom.js';
@@ -50,6 +49,28 @@ const ORDERS = {
   year: ['by year', (a, b) => last(a, Number.isFinite(a.year)) - last(b, Number.isFinite(b.year)) || (Number.isFinite(a.year) && !isManuscript(a) ? a.year - b.year : 0) || byTitle(a, b), w => (isManuscript(w) ? 'Yours' : Number.isFinite(w.year) ? century(w.year) : 'No year')],
   marked: ['most marked first', (a, b) => (b.annotationCount || 0) - (a.annotationCount || 0) || byTitle(a, b), () => ''],
 };
+// Keep the years in order, joining small neighbouring periods on a sparsely filled shelf.
+function eras(books) {
+  const known = books.filter(w => Number.isFinite(w.year)), rest = books.slice(known.length);
+  const step = known.length > 240 ? 20 : known.length > 90 ? 50 : 100;
+  const groups = [], period = y => y < 500 ? 0 : y < 1500 ? 500 : y < 1700 ? 1500 : Math.floor(y / step) * step;
+  for (const w of known) {
+    const start = period(w.year), previous = groups.at(-1);
+    if (!previous || (previous.end !== start && previous.ids.length >= 5)) groups.push({ start, ids: [] });
+    groups.at(-1).end = start;
+    groups.at(-1).ids.push(w.id);
+  }
+  if (groups.length > 1 && groups.at(-1).ids.length < 5) {
+    const last = groups.pop(); groups.at(-1).ids.push(...last.ids); groups.at(-1).end = last.end;
+  }
+  for (const g of groups) {
+    const until = g.end === 0 ? 500 : g.end === 500 ? 1500 : g.end === 1500 ? 1700 : g.end + step;
+    g.name = g.start === 0 ? until === 500 ? 'Antiquity' : 'Before ' + until : g.start === 500 && until === 1500 ? 'Middle Ages' :
+      g.start + 100 === until ? g.start + 's' : g.start + '–' + (until - 1);
+  }
+  if (rest.length) groups.push({ name: 'No year', ids: rest.map(w => w.id) });
+  return groups;
+}
 function byShelf(books) {
   const reading = [], finished = [], waiting = [], rest = [], yours = [];
   for (const w of books) {
@@ -62,7 +83,7 @@ function byShelf(books) {
   return [
     ...[['Reading', reading], ['Finished', finished], ['Waiting', waiting], ['Yours', yours]]
       .filter(([, list]) => list.length).map(([name, list]) => ({ name, ids: list.map(w => w.id) })),
-    ...groupsOf(rest, ORDERS.year[2]),
+    ...eras(rest),
   ];
 }
 const everything = () => [...A.works, ...A.manuscripts];
@@ -284,7 +305,7 @@ export function mount(main, r, app) {
     if (page.isConnected && strip.classList.contains('lib-journal') !== (page.clientHeight - shelf.offsetTop >= 445 * U())) hold();
     else if (page.isConnected) fitTitle(strip);
   });
-  size.observe(strip);
+  size.observe(strip); size.observe(page); size.observe(lead);
 
   // ----- keys -----
   app.onKey(['e', 'E'], () => { if (!isManuscript(A.get(ctx.selected))) app.go(`#library/${ctx.selected}/details`); });
