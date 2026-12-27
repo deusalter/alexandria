@@ -12,6 +12,7 @@ import { COMMON, HOW, beginsAt, bestIn, fold, grownIn, holds, holdsWhole, isSmal
 import { calledOf, iso, longDate, onlyDate } from './mind/dates.js';
 import { asRead, fileName, forget, isNote, lastNotes, nowMade, stem, toNote, wasIn } from './mind/folders.js';
 import { blocksOf, draw } from './mind/markdown.js';
+import { hasTag, tagsAsked } from './mind/tags.js';
 import { capitals, languageOf, runs } from './script.js';
 import { choice, toast } from './pieces.js';
 import { PLACES, go, lastText, openLabel, openTarget, parse, placeName, trail } from './router.js';
@@ -126,14 +127,14 @@ async function chapters(words, signal) {
 const nameRank = (name, loose) => { const whole = holdsWhole(name, loose); return (whole && !isSmall(loose.at(-1).s) ? 0 : 1) + (seek(name, loose[0]) ? .5 : 0) + (whole ? 0 : .25); };
 /** Your notes, those called so before those that say so, and files that are no notes after them. */
 async function notes(words, signal) {
-  const { notes: some, total } = await api('GET', '/api/notes/list?limit=100&q=' + encodeURIComponent(fold(words).includes('"') ? asQuery(words) : words.trim()) + (asTyped.has(words) ? '' : '&near=1'), null, signal ? { signal } : {});
+  const { notes: some, total, tagged } = await api('GET', '/api/notes/list?limit=100&q=' + encodeURIComponent(fold(words).includes('"') ? asQuery(words) : words.trim()) + (asTyped.has(words) ? '' : '&near=1'), null, signal ? { signal } : {});
   const terms = termsOf(words), loose = terms.map(t => ({ ...t, whole: false }));
   const all = some.map(n => {
     const how = n.match && (n.match.how ?? saysIt([foldAll(n.match.text)], terms).how), title = foldAll(n.title || stem(n.path));
-    const name = n.title || stem(n.path), mine = isNote(n.path), called = !n.match || (!n.near && holds(title, loose)), said = asRead(n.match ? n.match.text : n.opening || '');
-    return { group: 'notes', name, under: n.folder, hash: toNote(n.path), note: mine ? n.path : null, you: true, text: mine ? paras(said) : [], line: called || !mine ? '' : said, near: n.near, less: n.near, rank: !mine ? 3 : n.near ? 4 : called ? (holds(title, loose) ? nameRank(title, loose) : 1.9) : 2 + how / 8, longer: !called && !!n.match.longer }; // as your days are ranked beside them
+    const name = n.title || stem(n.path), mine = isNote(n.path), page = mine || /\.(?:canvas|base)$/i.test(n.path), called = !n.match || (!n.near && holds(title, loose)), said = asRead(n.match ? n.match.text : n.opening || '');
+    return { group: 'notes', name, under: n.folder, hash: toNote(n.path), note: mine ? n.path : null, you: true, text: mine ? paras(said) : [], line: called || !mine ? '' : said, near: n.near, less: n.near, rank: !page ? 3 : n.near ? 4 : called ? (holds(title, loose) ? nameRank(title, loose) : 1.9) : 2 + how / 8, longer: !called && !!n.match.longer }; // as your days are ranked beside them
   });
-  all.more = total > all.length; return all;
+  all.more = total > all.length; all.tagged = !!tagged; return all;
 }
 /** A note as it is on its page, from the first part that says it. Its links are words here. */
 async function readNote(x, was) {
@@ -234,7 +235,11 @@ function find(typed) {
   if (!things) things = gather();
   const nth = Number(/^\s*ch(?:apter|\.)?\s*(\d{1,4})\s*$/i.exec(typed)?.[1]); // a chapter of yours by its number, as Contents counts them
   const got = askFor(typed), here = !!asked.get(typed) || stood?.words === typed, { instead } = got, terms = termsOf(instead || typed), loose = terms.map(t => ({ ...t, whole: false })); let dated = false; // dated: your words are the date of a day, and other days do not answer it. instead: what was looked for, where your words found hardly anything
+  // A tag is looked for as a tag: the days that have it, not those that only say the word.
+  const { tags, rest } = tagsAsked(typed), wordsToo = termsOf(rest), hasThem = x => x.group === 'notes' && tags.every(t => x.text.some(p => hasTag(p, t))) && (!rest || holds(x.inside.join(' \n '), wordsToo));
+  const isTag = tags.length > 0 && (got.notes.tagged || things.some(hasThem));
   for (const x of [...things, ...studies(), ...doable(), ...inside()]) {
+    if (isTag && x.group === 'notes') { const from = hasThem(x) ? x.text.findIndex(p => hasTag(p, tags[0])) : -1; if (from >= 0) hits.notes.push({ ...x, line: x.text[from], from, rank: 2 }); continue; }
     if (nth && x.nth === nth) { hits[x.group].push({ ...x, under: joined([!x.numbered && 'Chapter ' + nth, x.under]), rank: -1 }); continue; }
     if (holds(x.folded, loose)) { hits[x.group].push({ ...x, rank: nameRank(x.folded, loose) }); continue; }
     if (inPlace(x, loose)) { hits[x.group].push({ ...x, rank: 1 }); continue; }
@@ -250,7 +255,7 @@ function find(typed) {
     if (tale) left.forEach(x => { const best = nearly(tale, foldAll(x.name + ' ' + x.under), x.inside, foldAll(x.name)); if (best) hits[x.group].push({ ...x, near: true, less: true, line: best.at < 0 ? '' : x.text[best.at], from: Math.max(0, best.at), rank: 3 + 1 / (1 + best.score), ...(best.at < x.yours && { you: true }), ...(best.at >= x.own && { you: false, agent: null, by: x.agent }) }); });
   }
   for (const id in hits) hits[id].sort((a, b) => !!(a.last || a.work?.guide) - !!(b.last || b.work?.guide) || a.rank - b.rank); // what came with Alexandria after your own
-  const { chapters, notes, words: all, total: every, why, earlier: cut = [] } = got;
+  const { chapters, words: all, total: every, why, earlier: cut = [] } = got, notes = isTag && !got.notes.tagged ? [] : got.notes; // only your days have the tag
   hits.earlier = cut;
   // A book found by its title stands under Books, once: not again among the words in it.
   const inBooks = all.filter(x => x.chapter || !hits.books.some(b => b.work === x.work)); let total = every - (all.length - inBooks.length);
@@ -595,6 +600,13 @@ function showIt(x, failed) {
   if (x.drawn && x.dress !== dress) { x.dress = dress; for (const d of x.drawn.querySelectorAll('[data-mermaid-done]:not([data-mermaid-fallback])')) delete d.dataset.mermaidDone; } // drawn for another theme
   if (x.drawn?.querySelector('[data-math]:not([data-math-done]), [data-lang=mermaid]:not([data-mermaid-done])')) import('./mind/enhance.js').then(m => m.enhance(x.drawn)).catch(() => {});
 }
+/** Into a chapter of yours: to the words that were found, the one they are of those that stand there, and not to its beginning. */
+function toWords(x) {
+  const p = x.group === 'yours' && x.hash.startsWith('#studio/') && terms.length && x.text?.[x.from], runs = p ? marked(p, terms).filter(r => r[1]).map(r => r[0]) : [];
+  if (!runs.length) return x.hash;
+  const words = runs.reduce((a, b) => (b.length > a.length ? b : a)), before = x.text.slice(0, x.from).join('\n\n').split(words).length - 1;
+  return `${x.hash}?at=${encodeURIComponent(words)}${before ? '&nth=' + before : ''}`;
+}
 // How far you are in a book is asked when it is shown and when it is opened, not when the list was made: you may have read on since.
 function open(x) {
   if (!x) return;
@@ -604,7 +616,7 @@ function open(x) {
   searchFor(false, true);
   if (x.run && !x.hash) { x.run(); if (location.hash === at && lost()) twin(was)?.focus({ preventScroll: true }); } // done where you are: so you are still there
   else if (x.back) history.go(-x.back);
-  else { go(x.group === 'books' && x.work && !x.chapter ? openTarget(x.work.id) : x.hash); if (location.hash === at && lost()) twin(was)?.focus({ preventScroll: true }); }
+  else { go(x.group === 'books' && x.work && !x.chapter ? openTarget(x.work.id) : foundBy(x, () => toWords(x))); if (location.hash === at && lost()) twin(was)?.focus({ preventScroll: true }); }
 }
 
 /** Opens or closes it. keepFocus: leave the focus where what was chosen puts it. words: what to look for, brought from elsewhere. */

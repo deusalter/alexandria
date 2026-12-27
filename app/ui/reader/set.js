@@ -1,5 +1,6 @@
 // Sets a book's blocks as a page. Takes the shapes the importers write and returns elements; knows nothing of
 // themes, servers or scrolling. The text of a block is never changed: `el._text` is the book's, letter for letter.
+import { orWords } from '../js/dom.js';
 import { SHY } from './hyphenate.js';
 import { canRun, capitals as legible, differing, directionOf, fitOf, together } from '../js/script.js';
 
@@ -148,7 +149,7 @@ export function setBlock(b, o = {}) {
   } else if (kind === 'pdf-page') el = h('div', { class: 'blk scanned' }, h('button', { type: 'button', 'data-leaf': b.page, 'aria-label': 'Page ' + (b.pageLabel || b.page) }, b.pageLabel || b.page));
   else if (kind === 'image') {
     const src = o.asset ? o.asset(b.src) : b.src, bring = globalThis.__alexandriaLoadImage;   // the app's own fetch, which carries the archive's key
-    const pic = h('img', { src: bring ? null : src, alt: b.alt || '', width: b.width, height: b.height, loading: bring ? null : 'lazy', decoding: 'async' }); bring?.(pic, src);
+    const pic = orWords(h('img', { src: bring ? null : src, alt: b.alt || '', width: b.width, height: b.height, loading: bring ? null : 'lazy', decoding: 'async' }), b.alt); bring?.(pic, src);
     // It has its room before it has come: a picture above the place you go to does not push you away from it.
     // A photograph taken upright may lie on its side in the file: its real shape is known once it is there.
     pic.addEventListener('load', () => { const { naturalWidth: w, naturalHeight: t } = pic; if (room && w && t && Math.abs(w / t / (b.width / b.height) - 1) > .02) { el.style.setProperty('--pic-w', w + 'px'); el.style.setProperty('--pic-form', (w / t).toFixed(4)); } }, { once: true });
@@ -246,7 +247,7 @@ function lead(el) {
 // stands alone (no quotation mark before it, no comma after it, which would grow with it).
 export function markOpening(blocks) {
   let first = blocks.find((el) => el.matches('p.blk:not(.speech), .stanza')); if (!first) return;
-  if (first.childElementCount > 5 && first.matches('.stanza')) first.classList.add('long');   // else the name would stand alone on its page
+  if (first.matches('.stanza') && first.querySelectorAll('.line').length > 5) first.classList.add('long');   // else the name would stand alone on its page
   // What stands over it, a motto or a few verses, is not where it begins.
   const at = blocks.indexOf(first), i = blocks.findIndex((el, i) => i >= at && el.matches('p.blk:not(.speech)') && el._text.length > 220), above = i < 0 ? [] : blocks.slice(at, i);
   if (above.length && above.length < 9 && above.some((el) => el.matches('.stanza, .blk-quote')) && above.every((el) => el.matches('.stanza, .blk-quote, .attribution, .break') || (el._text?.length || 0) < 90)) first = blocks[i];

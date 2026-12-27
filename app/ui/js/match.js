@@ -213,6 +213,8 @@ function root(w) {
 /** Verbs that change in the middle: who types one form may have written, or read, another. */
 const FORMS = new Map('begin began begun|bring brought|build built|buy bought|catch caught|choose chose|die died dying|draw drew|drink drank|drive drove|eat ate|fall fell|feel felt|fight fought|find found|fly flew|forget forgot|give gave|go goes going went gone|grow grew|hear heard|hide hid|hold held|keep kept|know knew|leave left|lose lost|make made making|meet met|pay paid|ring rang|rise rose|run ran|see saw|sell sold|sing sang|sleep slept|speak spoke|stand stood|steal stole|swim swam|take took|teach taught|tell told|throw threw|wake woke|wear wore|win won|write wrote'
   .split('|').flatMap(all => { const some = all.split(' '); return some.map(w => [w, some]); }));
+/** Silent and silence, distant and distance: who remembers one may have read the other. */
+const kin = r => { const m = /^([a-z]{3,}[ae]n)(t|ce?|cy?)$/.exec(r); return m ? [r, m[1] + (m[2] === 't' ? 'c' : 't')] : null; };
 /** What was typed as a question: the words it is about, [{ s, forms, rx }], any of which may be missing from what answers it. Null where every
     word is meant as it stands: in quotes, one alone, or in a script that has no spaces. */
 export function loosely(typed) {
@@ -221,9 +223,9 @@ export function loosely(typed) {
   for (const t of terms) {
     if (ASKING.has(t.s) || SMALL.has(t.s)) continue;
     for (const w of t.s.split(BETWEEN)) {
-      const grows = t === last && !t.whole, r = root(w), forms = FORMS.get(w) || FORMS.get(r) || [r], s = forms[0]; if (r.length < 2 || out.has(s) || out.size > 7) continue;
+      const grows = t === last && !t.whole, r = root(w), forms = FORMS.get(w) || FORMS.get(r) || kin(r) || [r], s = forms[0]; if (r.length < 2 || out.has(s) || out.size > 7) continue;
       const short = x => x.length < 4 && (forms.length > 1 || x === w); // it is found as it is, and not in every word that begins so
-      const spelt = x => spelled(x, false, x.length > 3 && x.length < 9 ? '-?' : '') + (grows && x === r ? '' : short(x) ? `(?![${WORD}])` : x.length < 4 ? `(?:[${x.at(-1)}]?(?:ed|ing|er|ers)|e?s)?(?![${WORD}])` : `[${WORD}]{0,5}(?![${WORD}])`); // wi-fi for wifi; and only an ending may follow, or "end" is in "endeavouring"
+      const spelt = x => spelled(x, false, x.length > 3 && x.length < 9 ? '-?' : '') + (grows && x === r ? '' : short(x) ? `(?![${WORD}])` : x.length < 4 ? `(?:[${x.at(-1)}]?(?:ed|ing|er|ers)|e?s)?(?![${WORD}])` : `(?:[${WORD}]{0,5}|fulness|lessness)(?![${WORD}])`); // wi-fi for wifi; and only an ending may follow, or "end" is in "endeavouring"
       out.set(s, { s, forms: forms.map(x => ({ s: x, whole: short(x) && !(grows && x === r), root: !(grows && x === w) })), rx: new RegExp(`(?<![${WORD}])(?:${forms.map(spelt).join('|')})`, 'gu') });
     }
   }
@@ -236,12 +238,24 @@ export function telltale(words, counts, all) {
   if (!total || (counts.includes(0) && !counts.some(n => n && n <= most))) return null;
   return { words, weight, total, rare: counts.includes(0) ? counts.map(n => n > 0 && n <= most) : null };
 }
-/** Whether so many of the words are enough to be an answer: half of them, and most of what they tell. */
+/** Whether so many of the words are enough to be an answer: half of them, and most of what they tell, or nearly all. */
 export const enough = ({ weight, total, rare }, has) => {
   let n = 0, w = 0, one = !rare; has.forEach((is, i) => { if (is) { n++; w += weight[i]; one ||= rare[i]; } });
-  return one && n * 2 >= has.length && w >= total * .55;
+  return one && ((n * 2 >= has.length && w >= total * .55) || (n > 2 && n * 4 >= has.length * 3)); // three of four are enough, also when the fourth, which you remember otherwise, is the rarest
 };
 const inIt = (rx, text) => { rx.lastIndex = 0; return rx.test(text); };
+const BREATH = 260; // letters: what you half remember is a sentence or two
+/** What the words that a paragraph has count for: whole where most of them are said in one breath, less when they lie scattered in it. found: [[word, places]]. */
+function together(found, weight) {
+  const all = found.flatMap(([k, at]) => at.map(i => [i, k])).sort((a, b) => a[0] - b[0]), have = new Map(); let from = 0, sum = 0, most = 0, whole = 0;
+  for (const [k] of found) whole += weight[k];
+  for (const [i, k] of all) {
+    if (!have.get(k)) sum += weight[k]; have.set(k, (have.get(k) || 0) + 1);
+    for (; i - all[from][0] > BREATH; from++) { const out = all[from][1], n = have.get(out) - 1; have.set(out, n); if (!n) sum -= weight[out]; }
+    if (sum > most) most = sum;
+  }
+  return most + (whole - most) * .4;
+}
 /** How well a thing answers: { at, score }, at the paragraph that says it best, or -1 when only its name does; or null. name: what it is called,
     and by whom. title: when all that tells in it was typed, it is what was meant. All of them folded. */
 export function nearly(tale, name, paragraphs, title = '') {
@@ -251,12 +265,13 @@ export function nearly(tale, name, paragraphs, title = '') {
   for (let i = 0; i < paragraphs.length; i++) {
     here = after; after = i + 1 < paragraphs.length ? words.map(w => inIt(w.rx, paragraphs[i + 1])) : words.map(() => false);
     if (here.includes(true) && (called || enough(tale, words.map((_, k) => here[k] || named[k] || before[k] || after[k])))) {
-      const p = paragraphs[i]; let score = 0, last = null;
+      const p = paragraphs[i], found = []; let score = 0, last = null;
       words.forEach((w, k) => {
         if (!here[k]) { score += weight[k] * (named[k] ? .5 : before[k] || after[k] ? .3 : 0); last = null; return; }
-        const at = []; w.rx.lastIndex = 0; for (let m; at.length < 6 && (m = w.rx.exec(p));) at.push(m.index);
-        score += weight[k] * (1 + .12 * (at.length - 1) + (last?.some(a => at.some(b => b > a && b - a < 24)) ? .5 : 0)); last = at;
+        const at = []; w.rx.lastIndex = 0; for (let m; at.length < 24 && (m = w.rx.exec(p));) at.push(m.index);
+        found.push([k, at]); score += weight[k] * (.12 * (Math.min(6, at.length) - 1) + (last?.some(a => at.some(b => b > a && b - a < 24)) ? .5 : 0)); last = at;
       });
+      score += together(found, weight);
       score -= Math.min(1, p.length / 4000) * .3;
       if (!best || score > best.score) best = { at: i, score };
     }
