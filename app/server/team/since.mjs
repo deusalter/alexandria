@@ -82,7 +82,12 @@ export function gateOf(archiveDir, ms, { reach, texts, list, read }) {
     const { within } = b; if (!within || !within.chapters.every((n) => chapter({ n })) || ![...reach.chapters, ...reach.notes].every((x) => x.open || within.closed?.includes(x.ref || `note:${x.path}`)) || !(await Promise.all([...within.notes, ...b.pages.filter((p) => p.state === 'made').map((p) => p.path)].map((p) => note(p)))).every(Boolean) || !await stillOpen(archiveDir, within.read || [])) return false;
     const got = await given(b); if (!got) return false; for (const id of new Set([b.mends, ...got.map((i) => /^(a-\d+):request$/.exec(i.ref)?.[1])])) if (id && id < b.id) { const e = await read(id).catch(() => null); if (!e || !await open(e.id, e)) return false; }       // what was said before that went into it
     const mine = []; for (const i of got) { const ref = i.ref.startsWith('note:') ? withoutPlace(i.ref) : i.ref.split('/').slice(0, 2).join('/'), text = i.kind === 'request' || i.kind === 'work' || TOLD.test(i.text) ? null : await textOf(ref); if (text !== null || (ref.startsWith('note:') && i.kind !== 'work')) mine.push({ ...i, ref, now: text }); }       // of your own texts, and not of a book
-    for (const c of b.changes) if (c.state === 'made') mine.push({ ref: c.ref, text: c.before + c.instead + c.after, now: await textOf(c.ref) }); for (const p of b.pages) if (p.wrote && p.state === 'made') mine.push({ ref: `note:${p.path}`, text: p.wrote, now: await textOf(`note:${p.path}`) });
+    // Both sides can appear in a signed comparison, including the words since taken back.
+    for (const c of b.changes) {
+      const now = await textOf(c.ref);
+      for (const part of [c.words, c.instead]) if (part) mine.push({ ref: c.ref, text: c.before + part + c.after, now });
+    }
+    for (const p of b.pages) if (p.wrote && p.state === 'made') mine.push({ ref: `note:${p.path}`, text: p.wrote, now: await textOf(`note:${p.path}`) });
     const today = new Map(texts); for (const i of mine) if (i.now !== null) today.set(i.ref, i.now); const cut = [...today].map(([ref, t]) => pieces(ref, t)), now = counted(cut.flat().map((p) => p.mark).filter(Boolean)), then = counted(within.held || []);
     const fresh = signsOf(cut, (p) => p.mark && now.get(p.mark) > (then.get(p.mark) || 0)), any = { ...fresh, three: new Set([...fresh.three, ...signsOf(cut, (p) => !!p.mark).three]) };       // what it fetched it may have read while an old one stood open
     for (const i of mine) { const l = found(i.text, i.own ? any : fresh); if (!l.length) continue; const there = i.now === null ? all() : spoken(i.ref, i.now); if (l.some((s) => !there.includes(` ${s} `))) return false; } return true;

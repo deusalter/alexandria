@@ -20,9 +20,12 @@ function write(view, what) {
 // The text of the new piece, and not the name of its chapter, wherever the Studio puts the caret.
 const inText = (view) => view.dispatch({ selection: { anchor: view.state.doc.length } });
 const WORDS = 'first.words', NONE = 'Untitled'; let handing = false;   // the words are kept there while they are nowhere else
+const begins = (kept, ms) => !!kept && !handing && (kept.id ? kept.id === ms.id : ms.title === (kept.sent || kept.title.trim() || NONE)) && !(ms.chapters || []).some((c) => (c.rawText || '').trim());
+/** The piece your first words still wait to go into, or undefined. */
+export const awaited = (all, store) => { const kept = store.get(WORDS, null); return kept ? (all || []).find((ms) => begins(kept, ms)) : undefined; };
 /** The window was closed before the Studio had your first words: they go into the piece they began. */
 export function firstWords(view, ms, store, entitle) {
-  const kept = store.get(WORDS, null), title = kept?.title.trim(); if (!kept || handing || !view || (kept.id ? kept.id !== ms.id : ms.title !== (kept.sent || title || NONE)) || (ms.chapters || []).some((c) => (c.rawText || '').trim())) return;
+  const kept = store.get(WORDS, null), title = kept?.title.trim(); if (!view || !begins(kept, ms)) return;
   store.set(WORDS, null); if (title && title !== ms.title) entitle(title); inText(view); write(view, kept.text);
 }
 

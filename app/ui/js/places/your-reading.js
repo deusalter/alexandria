@@ -131,7 +131,7 @@ export function mount(main, route, ctx) {
     const today = data.days.get(data.today)?.seconds || 0, first = data.days.size === 1;
     const stats = h('div', { class: 'yr-stats' },
       data.run > 1 ? h('div', null, big(data.run), ' days in a row', quiet('Longest · ' + data.longest)) :
-        data.longest > 1 && h('div', null, big(data.longest), ' days in a row', quiet('Longest · ' + date(data.since))),
+        data.longest > 1 && h('div', null, big(data.longest), ' days in a row', quiet('Longest · ' + date(data.since) + (data.today.slice(0, 4) === data.since.slice(0, 4) ? '' : ' ' + data.since.slice(0, 4)))),
       h('div', null, today ? [big(time(today)), first ? '' : ' today'] : first ? time(selected.seconds) : [big(time(data.thisWeek)), ' this week'],
         !first && quiet(today ? [time(data.thisWeek), ' this week'] : '', data.thisWeek !== data.thisYear && [today ? ' · ' : '', time(data.thisYear), ' this year'])),
       h('div', null, rate(pace(rows))));
@@ -159,7 +159,7 @@ export function mount(main, route, ctx) {
         if (on && focus) g.focus();
       }
     }
-    draw(svg, { days, today: data.today, colour, orbit, night: state.light === 'night', leaf, preview, select, describe, active: selected });
+    draw(svg, { days, today: data.today, colour, orbit, night: state.light === 'night', leaf, preview, select, describe, time, active: selected });
     select(selected);
   }
   function books(days) {
