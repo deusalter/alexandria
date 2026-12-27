@@ -31,6 +31,8 @@ const desktopApi = Object.freeze({
   isDesktop: true,
   platform: process.platform,
   getState: () => ipcRenderer.invoke('desktop:get-state'),
+  keepFace: (name, data) => ipcRenderer.invoke('desktop:keep-face', name, data),
+  getFace: id => ipcRenderer.invoke('desktop:get-face', id),
   toggleFocusMode: () => ipcRenderer.invoke('desktop:toggle-focus-mode'),
   openBookDialog: () => ipcRenderer.invoke('desktop:open-book-dialog'),
   chooseFolder: (from) => ipcRenderer.invoke('desktop:choose-folder', String(from || '')),

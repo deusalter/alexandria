@@ -220,6 +220,14 @@ try {
     permReqHandler({}, 'media', (v) => { granted = v; });
     assert.equal(granted, false);
     assert.equal(permCheckHandler({}, 'geolocation'), false);
+    const reader = { getURL: () => 'http://127.0.0.1:5000/ui/index.html' };
+    assert.equal(permCheckHandler(reader, 'local-fonts', reader.getURL()), false);
+    hardenSession(fakeSession, { getAllowedOrigins: () => ['http://127.0.0.1:5000'], isReader: c => c === reader });
+    assert.equal(permCheckHandler(reader, 'local-fonts', 'http://127.0.0.1:5000'), true);
+    for (const [win, requestingUrl, isMainFrame, expected] of [[reader, reader.getURL(), true, true], [reader, reader.getURL(), false, false], [{}, reader.getURL(), true, false], [reader, 'https://example.com', true, false]]) {
+      permReqHandler(win, 'local-fonts', v => { granted = v; }, { requestingUrl, isMainFrame });
+      assert.equal(granted, expected);
+    }
 
     let remoteDecision = null;
     reqFilter({ url: 'https://cdn.example.com/a.js', resourceType: 'script' }, (d) => { remoteDecision = d; });

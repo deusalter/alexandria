@@ -74,20 +74,22 @@ export function isAllowedNetworkRequest(
 
 /**
  * Apply session-level hardening:
- * - Refuse all permission requests and permission checks.
+ * - Only the main app may use the local font picker.
  * - Block all remote network requests.
  */
-export function hardenSession(ses, { getAllowedOrigins, allowDevTools = false }) {
+export function hardenSession(ses, { getAllowedOrigins, allowDevTools = false, isReader = () => false }) {
   if (!ses) return;
+  const fonts = (contents, permission, url, main) => permission === 'local-fonts' && main !== false &&
+    isReader(contents) && isAllowedOrigin(url, getAllowedOrigins()) && new URL(url).origin === new URL(contents.getURL()).origin;
 
   if (typeof ses.setPermissionRequestHandler === 'function') {
-    ses.setPermissionRequestHandler((_webContents, _permission, callback) => {
-      callback(false);
+    ses.setPermissionRequestHandler((contents, permission, callback, details) => {
+      callback(fonts(contents, permission, details?.requestingUrl, details?.isMainFrame));
     });
   }
 
   if (typeof ses.setPermissionCheckHandler === 'function') {
-    ses.setPermissionCheckHandler(() => false);
+    ses.setPermissionCheckHandler((contents, permission, origin, details) => fonts(contents, permission, origin, details?.isMainFrame));
   }
 
   if (ses.webRequest && typeof ses.webRequest.onBeforeRequest === 'function') {
