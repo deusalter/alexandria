@@ -2,7 +2,6 @@ import { readingDays, sum } from './days.js';
 
 function duration(seconds) {
   const minutes = Math.round(seconds / 60), hours = Math.floor(minutes / 60), rest = minutes % 60;
-  if (!minutes) return 'Under a minute';
   return [hours && hours + (hours === 1 ? ' hour' : ' hours'), rest && rest + ' min'].filter(Boolean).join(' ');
 }
 
@@ -17,9 +16,9 @@ function span(first, last) {
 
 // This is time spent with one book, including rereading. Reaching the end
 // tells us nothing about any days before the clock began.
-export function lastLine(rows, settings) {
+export function lastLine(sessions, settings) {
+  const { rows, days, rules } = readingDays(sessions, settings);
   if (!rows.some(r => r.kind !== 'aside' && r.words > 0)) return '';
-  const { days, rules } = readingDays(rows, settings);
   const dates = [...days.keys()];
   const evenings = [...days.values()].every(d => d.rows.every(r => {
     const h = new Date(r.start).getHours();
