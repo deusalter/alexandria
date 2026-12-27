@@ -19,7 +19,7 @@ import { parsePlan } from './manuscripts/plans.mjs';
 import { FIRST, numberingOf } from './manuscripts/chapter-numbers.mjs';
 import { inspectPlansDirAt, listSafePlanFiles, recoverPendingPlanRenames } from './manuscripts/chapter-ties.mjs';
 import { wordsIn } from '../ui/studio/count.js';
-import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
+import { buildSiblingLookup, detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { AGENT_DISPLAY_NAME } from './agents/cli.mjs';
 import { copiesLeftAlone, copyIn, copyOfChapter, copyOfEntry, copyOfNote, entriesInOrder, giveIds, isKeptFromObsidian, naturalSort } from './sync/pages.mjs';
 export { naturalSort };
@@ -3137,8 +3137,9 @@ export class ArchiveIndex extends EventEmitter {
     const allNoteNames = (await safeReadDir(notesBase))
       .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.jsonl'))
       .map((d) => d.name);
+    const siblings = buildSiblingLookup(allNoteNames);
     const diskNoteFiles = allNoteNames
-      .filter((name) => !isSyncTempFile(name) && !detectCloudPlaceholder(name) && parseConflictFilename(name, allNoteNames, { allowAmbiguous: true }) === null)
+      .filter((name) => !isSyncTempFile(name) && !detectCloudPlaceholder(name) && parseConflictFilename(name, siblings, { allowAmbiguous: true }) === null)
       .sort(naturalSort);
     const diskNoteSet = new Set(diskNoteFiles);
     const indexedNoteFiles = new Set();
@@ -3152,7 +3153,7 @@ export class ArchiveIndex extends EventEmitter {
         const st = this._deleteNoteFileFromDb(fileName);
         scanned += 1; removed += st.removed; changes.push(...st.changes);
       } else if (!isSameStat(await safeStat(path.join(notesBase, fileName)), existingFiles.get(`notes/${fileName}`))) {
-        const st = await this._syncSingleNoteFile(fileName, existingFiles);
+        const st = await this._syncSingleNoteFile(fileName, existingFiles, siblings);
         scanned += st.scanned; updated += st.updated; removed += st.removed; changes.push(...st.changes);
       } else {
         scanned += 1;
@@ -3372,6 +3373,7 @@ export class ArchiveIndex extends EventEmitter {
     for (const [rel, row] of existingFiles) {
       if (row.kind === 'notes') indexedNoteFiles.add(rel.slice('notes/'.length));
     }
+    const siblings = buildSiblingLookup(diskNoteFiles);
     const allNoteFiles = new Set([...diskNoteFiles, ...indexedNoteFiles]);
     for (const fileName of allNoteFiles) {
       if (!diskNoteSet.has(fileName)) {
@@ -3380,7 +3382,7 @@ export class ArchiveIndex extends EventEmitter {
         filesRemoved += st.removed;
         changes.push(...st.changes);
       } else if (!isSameStat(await safeStat(path.join(notesBase, fileName)), existingFiles.get(`notes/${fileName}`))) {
-        const st = await this._syncSingleNoteFile(fileName, existingFiles);
+        const st = await this._syncSingleNoteFile(fileName, existingFiles, siblings);
         filesScanned += st.scanned;
         filesUpdated += st.updated;
         filesRemoved += st.removed;
@@ -4196,10 +4198,12 @@ export class ArchiveIndex extends EventEmitter {
     return changes;
   }
 
-  async _syncSingleNoteFile(fileName, existingFiles) {
+  // A scan has the names for conflict detection already. A single edit
+  // needs a fresh listing. Neither keeps the directory across scans.
+  async _syncSingleNoteFile(fileName, existingFiles, siblings = null) {
     const rel = `notes/${fileName}`;
     const notesDir = path.join(this.archiveDir, 'notes');
-    const siblingNames = (await safeReadDir(notesDir)).filter((d) => d.isFile()).map((d) => d.name);
+    const siblingNames = siblings ?? (await safeReadDir(notesDir)).filter((d) => d.isFile()).map((d) => d.name);
     if (isSyncTempFile(fileName) || detectCloudPlaceholder(fileName) || parseConflictFilename(fileName, siblingNames, { allowAmbiguous: true }) !== null) {
       return { scanned: 1, updated: 0, removed: 0, changes: [] };
     }
