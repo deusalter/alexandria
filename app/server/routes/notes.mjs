@@ -1,3 +1,4 @@
+import { makeNote, destination, evaluate, learnFolder, projectAt } from '../notes/filing.mjs';
 import { followRules } from '../agents/project-rules.mjs';
 import { notifyArchiveChanged } from '../archive.mjs';
 import { refsFollow } from '../notes/followed.mjs';
@@ -6,7 +7,6 @@ import {
   getNotesTree,
   listNotes,
   getNote,
-  createNote,
   saveNote,
   keepBeside,
   createFolder,
@@ -26,6 +26,7 @@ import {
 } from '../notes/store.mjs';
 import { safePath } from '../notes/safe-names.mjs';
 import {
+  agentAccess, readPrivacyDoc,
   getNotesPrivacy,
   setFolderAgentAccess,
   setFoldersAgentAccess,
@@ -144,13 +145,40 @@ export const routes = [
     },
   },
 
+  {
+    method: 'GET',
+    path: '/api/notes/filing',
+    async handler(_req, res, { archiveDir, query, sendJson }) {
+      const project = await projectAt(archiveDir, query.get('folder') || '', query.get('project'));
+      const access = project && agentAccess(await readPrivacyDoc(archiveDir)), source = query.get('path');
+      const visible = project && access(query.get('folder') || project.root, { isFolder: true }).allowed && (!source || access(source).allowed);
+      const result = visible && (query.has('choices') ? await evaluate(archiveDir, project, { choices: true, source }) : {});
+      sendJson(res, 200, result ? { root: project.root, ...result } : {});
+    },
+  },
+  // A title may reach disk before the first words in a new note.
+  {
+    method: 'POST',
+    path: '/api/notes/filing',
+    async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
+      const { path: file, template, cast, chosen } = await readJsonBody(req);
+      const note = await getNote(archiveDir, file);
+      const project = note.allowAgents && await projectAt(archiveDir, note.path);
+      if (!project || (!chosen && path.posix.dirname(note.path) !== project.root)) return sendJson(res, 200, { outside: true });
+      const learned = chosen && await learnFolder(archiveDir, note.path, note.path, { template, cast });
+      const folder = !chosen && note.allowAgents && note.kind === 'markdown' && await destination(archiveDir, {
+        folder: path.posix.dirname(note.path), title: path.posix.basename(note.path, '.md'), content: note.content, template, cast,
+      });
+      sendJson(res, 200, { folder: folder || null, rev: note.rev, learned });
+    },
+  },
   // Create note (or untitled note when called with only `{ folder }`)
   {
     method: 'POST',
     path: '/api/notes/file',
     async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
       const body = await readJsonBody(req);
-      const note = await createNote(archiveDir, body);
+      const note = await makeNote(archiveDir, body);
       sendJson(res, 201, { note });
     },
   },
@@ -249,6 +277,7 @@ export const routes = [
       const updateLinks = body.updateLinks !== false;
       const linkRevisions = new Map();
       const result = await moveNoteOrFolder(archiveDir, body.from, body.to, { updateLinks, linkRevisions });
+      if (body.filing && !result.moved.isDir) await learnFolder(archiveDir, result.moved.from, result.moved.to, body.filing).catch(() => {});
       // Discoveries and conversations about it go along, and the work asked of agents on it. The note is in its new place by now, whatever comes of that.
       await followRules(archiveDir, result.moved.from, result.moved.to, null, null, linkRevisions).catch(() => {});
       await renamedInAsked(archiveDir, result.moved.from, result.moved.to).catch(() => {});

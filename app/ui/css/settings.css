@@ -57,7 +57,7 @@
 .page.settings > .scroller { margin-left: calc(var(--s-3) * -1); padding-left: var(--s-3); }
 .set-built { margin-top: var(--s-5); max-width: calc(980 * var(--u)); font-family: var(--f-text); } .set-built h2 { margin: 0 0 var(--s-2); font: var(--title-style) var(--title-weight) var(--t-5)/var(--l-5) var(--f-display); }
 .set-built details { display: inline; } .set-built details:not([open])::details-content { display: none; } /* else each would end its line */
-.set-built summary { display: inline-block; max-width: 100%; margin-right: var(--s-4); font-size: var(--t-4); line-height: calc(42 * var(--u)); cursor: pointer; list-style: none; }
+.set-built summary { display: inline-block; max-width: 100%; overflow-wrap: anywhere; margin-right: var(--s-4); font-size: var(--t-4); line-height: calc(42 * var(--u)); cursor: pointer; list-style: none; }
 .set-built .face { font-size: var(--t-6); line-height: calc(62 * var(--u)); font-size-adjust: .47; }
 .set-by { font: var(--t-2) var(--f-label); font-size-adjust: none; color: var(--ground-soft); } details:not([open]) > summary > .set-by { display: inline-block; width: 0; height: 0; overflow: hidden; } /* said, and seen once it is open */
 .set-built summary::-webkit-details-marker { display: none; }

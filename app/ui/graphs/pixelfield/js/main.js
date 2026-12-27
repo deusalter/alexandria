@@ -974,17 +974,30 @@ function drawOverlay(v, sem, now) {
       }
       options.push(() => ({ ...minorBmp(c), tag: 'm' }));
       let placed = null;
+      const maxOwnAway = 112 / bufToCss(v, 1);
+      const boxDist = (q, cx, cy, tall = 0) => Math.hypot(Math.max(q[0] - cx, 0, cx - q[2]), Math.max(q[1] - cy, 0, cy - tall - q[3]));
+      const nearerOther = (q, riseArr) => {
+        const ownD = boxDist(q, bx, by, riseArr ? riseArr[c.k] : 0);
+        if (ownD <= maxOwnAway) return false;
+        for (let m = 0; m < centers.length; m++) {
+          if (m === c.k) continue;
+          if (boxDist(q, centers[m][0], centers[m][1], riseArr ? riseArr[m] : 0) < ownD) return true;
+        }
+        return false;
+      };
+      const curRise = land && land.up ? CL.map((cl) => stepOf(toneOn(cl.x, cl.y)) / 6 * land.up * land.cell * v.scale) : null;
       const tryOne = (b, ci, relax = false) => {
         const list = (b.places ||= cands(rr, b.w, b.h));
         if (ci >= list.length) return null;
         const [ox, oy] = list[ci];
         const x = Math.round(bx + ox - b.w / 2), y = Math.round(by + oy - b.h / 2), q = [x, y, x + b.w, y + b.h];
         if (q[0] < 2 || q[1] < 2 || q[2] > v.w - 2 || q[3] > v.h - 2) return null;
-        // Strict clearance between titles (no two titles touch) and NEVER cover any motif hub/core
+        // Strict clearance between titles (no two titles touch), NEVER cover any motif hub/core,
+        // and never strand a title far from its own shape beside another shape.
         const my = v.P >= 4 ? (relax ? 1.5 : 2.5) : 2;
         const mx = (b.tag && b.tag[0] === 'T') ? (relax ? 3 : 5) : (v.P >= 4 ? 2 : 3);
         const qm = [q[0] - mx, q[1] - my, q[2] + mx, q[3] + my];
-        if (hit(qm) || hitCore(q)) return null;
+        if (hit(qm) || hitCore(q) || nearerOther(q, curRise)) return null;
         return q;
       };
       const maxCi = 30, stay = stays.get(c);
@@ -1032,7 +1045,6 @@ function drawOverlay(v, sem, now) {
       }
       if (!placed) { c.lastPlace = null; return; }
       c.lastPlace = { tag: placed.b.tag, ci: placed.ci };
-      placedMotifs.add(c.k); placedMotifNames.add(c.name.trim().toLowerCase());
       occ.push(placed.q); letterOcc.push(placed.q); laid.push({ c, placed, bx, by, rr });
     });
     // Once all have their place, a title that lies on land or across a road steps straight off it to free paper, or else to the nearest there is around
@@ -1051,8 +1063,25 @@ function drawOverlay(v, sem, now) {
       if (h && h.w === q[2] - q[0] && Math.hypot(at[0] - h.at[0] * h.by, at[1] - h.at[1] * h.by) < 2) return;   // it was held
       c.lastStep = { at, w: q[2] - q[0], h: q[3] - q[1], scale: v.scale, of: `${v.P} ${land.up} ${R.fields}` };
     });
+    const finalRise = land && land.up ? CL.map((cl) => stepOf(toneOn(cl.x, cl.y)) / 6 * land.up * land.cell * v.scale) : null;
+    const maxFinalAway = 115 / bufToCss(v, 1);
+    const farFromBox = (q, cx, cy, tall = 0) => Math.hypot(Math.max(q[0] - cx, 0, cx - q[2]), Math.max(q[1] - cy, 0, cy - tall - q[3]));
+    const dropFrom = (arr, item) => { const idx = arr.indexOf(item); if (idx >= 0) arr.splice(idx, 1); };
     for (const [i, { c, placed, bx, by, rr }] of laid.entries()) {
-      if (begun(c.k) > 0.5) state.titleHits.push({ c: c.k, x0: placed.q[0], y0: placed.q[1], x1: placed.q[2], y1: placed.q[3], stepped: !!stepped.to[i] });
+      const q = placed.q;
+      const onSheet = bx >= 0 && by >= 0 && bx <= v.w && by <= v.h;
+      if (onSheet) {
+        const ownD = farFromBox(q, bx, by, finalRise ? finalRise[c.k] : 0);
+        if (ownD > maxFinalAway && centers.some(([ox, oy], m) => m !== c.k && farFromBox(q, ox, oy, finalRise ? finalRise[m] : 0) < ownD)) {
+          c.lastPlace = null;
+          c.lastStep = null;
+          dropFrom(occ, q);
+          dropFrom(letterOcc, q);
+          continue;
+        }
+      }
+      placedMotifs.add(c.k); placedMotifNames.add(c.name.trim().toLowerCase());
+      if (begun(c.k) > 0.5) state.titleHits.push({ c: c.k, x0: q[0], y0: q[1], x1: q[2], y1: q[3], stepped: !!stepped.to[i] });
       const b = placed.b, x = placed.q[0], y = placed.q[1];
       const tf = sem.titleFade * begun(c.k); if (tf < 0.03) continue;
       // Quiet 1-px leader tick when an outer-ring title sits clear of its motif core

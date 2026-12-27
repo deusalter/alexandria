@@ -29,7 +29,7 @@
 .page.library[data-shelf=case] .lib-title.long { font-size: var(--t-4); line-height: var(--l-4); } .page.library[data-shelf=case] .lib-title.longer { font-size: var(--t-3); line-height: var(--l-3); text-wrap: balance; white-space: normal; }
 .page.library[data-shelf=case] .lib-title.longest { flex: 0 0 100%; font-size: var(--t-2); line-height: var(--l-2); text-wrap: wrap; white-space: normal; } .page.library[data-shelf=case] .lib-book:has(.longest) { flex-wrap: wrap; row-gap: 0; }
 .page.library[data-shelf=case] .lib-book:has(.longest) > .lib-by { max-width: 100%; height: 1lh; white-space: normal; overflow: hidden; } .page.library[data-shelf=case] .lib-book:has(.longest) > .lib-by > .lib-who { display: inline-block; max-width: 100%; white-space: pre; overflow: hidden; text-overflow: ellipsis; vertical-align: top; }
-.page.library[data-shelf=case] .lib-said { display: none; }
+.page.library[data-shelf=case] :where(.lib-hand) .lib-said { display: none; }
 .page.library[data-shelf=case] .lib-go { flex-direction: row-reverse; align-items: center; gap: var(--s-5); }
 
 /* Nothing here yet: the ten classics, and your own beginnings at the right. */
@@ -96,7 +96,7 @@
 .library [data-bound=case] { box-shadow: inset 0 0 0 3px currentColor, inset -7px 0 #0003; }
 .library .m-book[data-bound=calf] .lib-tool, .library .m-book[data-bound=gilt] .lib-tool { color: #e6b766; opacity: .74; }
 .library [data-bound=linen] .lib-tool { background: repeating-linear-gradient(90deg,#fff1 0 1px, transparent 1px 3px), repeating-linear-gradient(#0002 0 1px, transparent 1px 3px); }
-.library .m-book[data-bound= vellum] { color: #422b21; background: #dfcfab var(--paper, none); box-shadow: inset 0 0 0 1px #796043; }
+.library .m-book[data-bound=vellum] { color: #422b21; background: #dfcfab var(--paper, none); box-shadow: inset 0 0 0 1px #796043; }
 .library .m-book[data-bound=paper] { background: color-mix(in srgb, var(--leaf) 88%, transparent); color: var(--ink); }
 .library [data-era=new] :is(.m-spine,.st-spine) { text-shadow: 0 0 .3px currentColor; }
 .library .shelf .face.lib-pocket { display: grid; place-content: center; overflow: hidden; padding: var(--s-2); }
@@ -158,17 +158,17 @@
 .lib-cover img { width: 100%; height: 100%; object-fit: cover; }
 .lib-cover > div { position: absolute; inset: 7%; padding: 8%; border: 4px double currentColor; color: var(--ink); background: var(--leaf) var(--paper, none); display: grid; align-content: center; text-align: center; gap: var(--s-5); font: var(--t-5)/1.1 var(--f-display); overflow-wrap: anywhere; overflow: hidden; }
 .lib-cover small { font: var(--t-3)/1.3 var(--f-text); }
-.lib-side:not(.scrolling) { scrollbar-color: transparent transparent; }
-.lib-side { min-height: 0; overflow: auto; padding: 0 var(--s-3); overflow-wrap: anywhere; }
+.lib-side { min-height: 0; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--rule) transparent; padding: 0 var(--s-3); overflow-wrap: anywhere; }
+.lib-side.lib-fade { mask-image: linear-gradient(#000 calc(100% - var(--s-4)), transparent); }
+.lib-side .lib-said { max-height: none; overflow: visible; color: var(--ink-you); }
 .lib-side h2 { margin: var(--s-1) 0; font: var(--title-style) var(--title-weight) var(--t-6)/1.1 var(--f-display); }
 .lib-side .lib-mark, .lib-side .lib-ties { margin: var(--s-4) 0; }
 .lib-page { max-height: 100%; min-height: 0; display: flex; flex-direction: column; gap: var(--s-3); }
 .lib-page:has(.lib-all:not([hidden])) { height: 100%; }
-.lib-foot { margin-top: auto; display: flex; align-items: center; gap: var(--s-2); padding-inline-start: var(--s-3); }
+.lib-foot { margin-top: auto; display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: var(--s-2); padding-inline-start: var(--s-3); }
 .lib-foot .primary { margin-left: auto; }
 .lib-all[hidden], .lib-mark[hidden] { display: none; }
 .lib-all { white-space: normal; text-align: left; }
-.lib-page:has(.lib-all[aria-expanded=false]:not([hidden])) .lib-margin ~ :is(.lib-said, .lib-ties) { display: none; }
 @media (prefers-reduced-motion: no-preference) { .lib-down[open] .lib-cover { animation: lib-lift var(--m-3) ease-out; } @keyframes lib-lift { from { transform: translateY(-8%) rotate(0) scale(.8); } } }
 @media (max-width: 62em) {
   .page.library .lib-journal.lib-hand:has(.lib-book) { grid-template-columns: minmax(0, 1fr) auto; }
@@ -192,7 +192,8 @@ html[data-theme=legenda] .library .lib-pocket .st-author { margin-inline: 0; }
 html[data-theme=legenda] .library .lib-flat { background: var(--leaf); }
 html[data-theme=legenda] .library [data-bound] .lg-wash { height: 100% !important; opacity: .13; }
 html[data-theme=zwischenraum] .page.library .lib-journal { --ink: var(--ground-ink); --ink-soft: var(--ground-soft); --ink-you: var(--ground-you); --leaf: var(--ground); background: var(--ground); }
-.page.library .shelf[data-mode] .lib-label :is(.m-spine,.st-spine) { inset: 20% 0 27%; justify-content: center; background: #26191730; box-shadow: inset 0 1px currentColor, inset 0 -1px currentColor; }
+.page.library .shelf[data-mode] .lib-label :is(.m-spine,.st-spine) { inset: 20% 0 27%; justify-content: center; background: var(--wash-1); box-shadow: inset 0 1px currentColor, inset 0 -1px currentColor; }
+.page.library .shelf[data-mode] .lib-label .m-spine { background: #26191730; }
 .library .lib-label[data-era=old] :is(.m-spine,.st-spine) { font-style: italic; }
 .library .m-book[data-bound=linen] { background-image: repeating-linear-gradient(90deg,#fff1 0 1px, transparent 1px 3px); }
 .library [data-board]::before { content: ""; pointer-events: none; position: absolute; inset: 0; }
@@ -204,3 +205,30 @@ html[data-theme=zwischenraum] .page.library .lib-journal { --ink: var(--ground-i
 .library .m-book:is([data-board=label],[data-board=marble]) .m-title { background: var(--leaf) var(--paper, none); box-shadow: 0 0 0 5px var(--leaf),0 0 0 6px var(--ink-soft); color: var(--ink); }
 .library .lib-cover[data-board=marble] > div, .library .lib-cover[data-board=label] > div { inset: 17% 12% auto; }
 .library .lib-cover[data-board=stamp] > div,.library .lib-cover[data-board=series] > div { inset: 10%; border: none; }
+
+/* On a short shelf, the sentence at your place stands beside the volumes. */
+.page.library:has(.lib-passage) { position: relative; }
+.lib-passage { display: none; }
+@media (min-width: 64em) and (min-height: 43em) {
+  .page.library.lib-few:has(.lib-passage:not([hidden])) > .shelf:not(.stand,.m-shelf) { margin-right: 49%; }
+  .lib-few .shelf:not(.stand,.m-shelf) ~ .lib-passage:not([hidden]) { --passage-display: flex; }
+}
+.lib-paired ~ .lib-passage { --passage-display: flex; }
+.lib-few .lib-passage:not([hidden]) { display: var(--passage-display, none); flex-direction: column; justify-content: center; position: absolute; left: 54%; width: 38%; box-sizing: border-box; padding-block: 2% 5%; text-decoration: none; color: var(--ground-ink); overflow-wrap: anywhere; }
+.lib-passage strong { font: var(--title-style) var(--title-weight) min(3.6vw, 6.2vh)/1.1 var(--f-display); text-wrap: balance; }
+.lib-passage i { flex: none; width: 82%; height: 2.2vw; color: var(--accent-ink); }
+.lib-passage svg { width: 100%; height: 100%; overflow: visible; }
+.lib-passage span { font: 400 min(1.6vw, 2.9vh)/1.42 var(--f-text); text-wrap: pretty; margin-top: var(--s-3); }
+.lib-passage span:empty { display: none; }
+.lib-passage span, .lib-passage strong { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 7; }
+.lib-passage strong { flex: none; -webkit-line-clamp: 3; }
+.lib-passage strong:empty { display: none; }
+.lib-passage strong:empty ~ span { font-size: min(2vw, 3.4vh); margin-top: 0; }
+.lib-passage strong:empty + i { order: 1; }
+.lib-passage:hover { color: var(--accent-ink); }
+.shelf .face:has(.lib-ink) { container-type: size; }
+.shelf .face:has(.lib-ink) :is(.m-author,.st-author) { order: 1; }
+.shelf .lib-ink { position: relative; font: italic 400 clamp(14px, 9cqw, 27px)/1.34 var(--f-you); margin: auto 0; text-wrap: pretty; transform: rotate(-2deg); color: inherit; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
+html[data-theme=legenda] .shelf .lib-ink { font-size: clamp(16px, 10cqw, 32px); color: var(--ink-you); }
+@container (height < 210px) { .shelf .lib-ink { display: none; } }
+@media (prefers-reduced-motion: no-preference) { .lib-passage:not([hidden]) { animation: lib-arrive var(--m-2) ease-out; } @keyframes lib-arrive { from { opacity: 0; } } }
