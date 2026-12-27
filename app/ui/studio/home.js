@@ -298,6 +298,7 @@ export function mountHome(host, route, ctx) {
   let newNoteDraft = { title: '', body: '', expanded: false };
   const planConflictByN = new Map();
   const planSaveSeq = new Map();
+  const pendingPatchByN = new Map();
   let plansEpoch = 0;
   let peopleRefreshInFlight = false;
   let foldedParts = new Set();
@@ -1204,16 +1205,21 @@ export function mountHome(host, route, ctx) {
       activeConflict.localPatch = { ...activeConflict.localPatch, ...patch };
       return null;
     }
+    const mergedPatch = expectedRevOverride !== null
+      ? { ...(pendingPatchByN.get(numN) || {}), ...patch }
+      : { ...(pendingPatchByN.get(numN) || {}), ...patch };
+    pendingPatchByN.set(numN, mergedPatch);
     const seq = (planSaveSeq.get(numN) || 0) + 1;
     planSaveSeq.set(numN, seq);
     plansEpoch++;
     const cur = planOf(numN);
     const useRev = expectedRevOverride !== null ? expectedRevOverride : cur.rev;
-    const payload = { ...patch, ...(useRev ? { expectedRev: useRev } : {}) };
+    const payload = { ...mergedPatch, ...(useRev ? { expectedRev: useRev } : {}) };
     try {
       const res = await ctx.api('PUT', `/api/manuscripts/${encodeURIComponent(msId)}/plans/${numN}`, payload);
       if (dead || planSaveSeq.get(numN) !== seq) return res.plan || null;
       plansEpoch++;
+      pendingPatchByN.delete(numN);
       planConflictByN.delete(numN);
       if (res.plan?.file) plansByN.set(numN, res.plan);
       else plansByN.delete(numN);
@@ -1230,15 +1236,17 @@ export function mountHome(host, route, ctx) {
     } catch (err) {
       if (dead || planSaveSeq.get(numN) !== seq) return null;
       if (err.status === 409 && err.data?.plan) {
-        // Keep both versions intact and preserve any earlier pending local edits on this chapter.
+        // Keep both versions intact and preserve all outstanding local fields on this chapter.
         const prevLocal = planConflictByN.get(numN)?.localPatch || {};
-        planConflictByN.set(numN, { serverPlan: err.data.plan, localPatch: { ...prevLocal, ...patch } });
+        planConflictByN.set(numN, { serverPlan: err.data.plan, localPatch: { ...prevLocal, ...mergedPatch } });
+        pendingPatchByN.delete(numN);
         if (numN === Number(selectedN)) {
           showPlanConflictBanner(numN);
         }
         setStatus('This plan changed elsewhere. Both versions are kept here.');
       } else {
         setStatus(err.message || 'Could not save plan.');
+        pendingPatchByN.delete(numN);
       }
       return null;
     }
@@ -1299,6 +1307,7 @@ export function mountHome(host, route, ctx) {
               const c = planConflictByN.get(Number(n));
               if (!c) return;
               planConflictByN.delete(Number(n));
+              pendingPatchByN.delete(Number(n));
               if (c.serverPlan?.file) plansByN.set(Number(n), c.serverPlan);
               else plansByN.delete(Number(n));
               renderPanorama();

@@ -110,11 +110,20 @@ function drawHeroThreads(stripEl, svgWrap, svgEl, strands, compact) {
   svgEl.replaceChildren(frag);
 }
 
+function maxHeroSheets() {
+  const w = typeof window !== 'undefined' ? window.innerWidth : 1920;
+  return w <= 860 ? 4 : w <= 1440 ? 6 : 8;
+}
+
 function renderHeroPanorama(work, { compact = false, registerObserver } = {}) {
-  const gatherings = (work.gatherings || []).slice(0, 8), more = Math.max(0, (work.gatherings || []).length - gatherings.length);
-  if (gatherings.length === 1 && gatherings[0].form === 'thought') {
-    return h('a', { class: 'sp-hero-solo-wrap', href: `#studio/${work.id}/home` }, renderThoughtFrame(gatherings[0].preview || work.lastPage?.[0] || ''));
+  const all = work.gatherings || [];
+  if (all.length === 1 && all[0].form === 'thought') {
+    return h('a', { class: 'sp-hero-solo-wrap', href: `#studio/${work.id}/home` }, renderThoughtFrame(all[0].preview || work.lastPage?.[0] || ''));
   }
+  const cap = maxHeroSheets();
+  const stoppedIdx = Math.max(0, all.findIndex((g) => g.n === work.stoppedN));
+  const start = all.length > cap ? Math.max(0, Math.min(all.length - cap, stoppedIdx - Math.floor(cap / 2))) : 0;
+  const gatherings = all.slice(start, start + cap);
   const sheetCols = gatherings.map((g) => {
     const isStopped = g.n === work.stoppedN, thick = g.form === 'draft' ? `thick-${g.thick || 2}` : '';
     const footText = g.words > 0 ? plural(g.words, 'word', 'words') : g.scenesCount > 0 ? plural(g.scenesCount, 'scene', 'scenes') : '';
@@ -129,12 +138,14 @@ function renderHeroPanorama(work, { compact = false, registerObserver } = {}) {
       h('div', { class: 'sp-sheet-cap' }, g.title || `Chapter ${g.index}`)
     );
   });
-  if (more > 0) sheetCols.push(h('a', { class: 'sp-sheet-more', href: `#studio/${work.id}/home` }, `+${more}`));
 
   const stripEl = h('div', { class: 'sp-hero-strip' + (compact ? ' is-compact' : '') }, ...sheetCols);
   const svgEl = shape('svg', { class: 'sp-hero-threads-svg', 'aria-hidden': 'true' });
   const svgWrap = h('div', { class: 'sp-hero-threads-wrap', hidden: true }, svgEl);
-  const strands = (work.strands || []).slice(0, compact ? 3 : 4);
+  const strands = (work.strands || [])
+    .slice(0, compact ? 3 : 4)
+    .map((s) => ({ ...s, stops: (s.stops || []).filter((i) => i >= start && i < start + gatherings.length).map((i) => i - start) }))
+    .filter((s) => s.stops.length > 0);
   if (strands.length && gatherings.length) {
     const paint = () => drawHeroThreads(stripEl, svgWrap, svgEl, strands, compact);
     requestAnimationFrame(paint);
@@ -144,10 +155,16 @@ function renderHeroPanorama(work, { compact = false, registerObserver } = {}) {
 }
 
 export function mountProjects(host, route, ctx) {
-  let dead = false, delegatedHome = null, projects = [], chosenHeroWorkId = null, stripObserver = null;
+  let dead = false, delegatedHome = null, projects = [], chosenHeroWorkId = null, stripObserver = null, lastCap = maxHeroSheets();
   const root = h('div', { class: 'page studio studio-projects even' });
   host.append(root);
   const clearObserver = () => { stripObserver?.disconnect(); stripObserver = null; };
+  const onResize = () => {
+    if (dead || delegatedHome) return;
+    const cap = maxHeroSheets();
+    if (cap !== lastCap) { lastCap = cap; render(); }
+  };
+  window.addEventListener('resize', onResize, { passive: true });
 
   function render() {
     if (dead || delegatedHome) return;
@@ -230,8 +247,20 @@ export function mountProjects(host, route, ctx) {
     root.replaceChildren(...[heroEl, dividerEl, activeGridEl, quietEl].filter(Boolean));
   }
 
+  function savedPlacesQuery() {
+    const pairs = [];
+    const lastStudio = String(ctx.store?.get?.('last.studio', '') || '');
+    const [lastId, lastCh] = lastStudio.split('/');
+    for (const m of ctx.A?.manuscripts || []) {
+      const saved = ctx.store?.get?.('place.' + m.id, null);
+      const n = Number(saved?.n) || (m.id === lastId ? Number(lastCh) : 0);
+      if (Number.isInteger(n) && n > 0) pairs.push(`${m.id}:${n}`);
+    }
+    return pairs.length ? `?places=${encodeURIComponent(pairs.join(','))}` : '';
+  }
+
   async function load() {
-    const res = await ctx.api('GET', '/api/studio/projects');
+    const res = await ctx.api('GET', '/api/studio/projects' + savedPlacesQuery());
     if (dead) return;
     projects = res?.projects || [];
     render();
@@ -243,6 +272,6 @@ export function mountProjects(host, route, ctx) {
     again() { if (delegatedHome) delegatedHome.again?.(); else render(); },
     follow() { if (delegatedHome) delegatedHome.follow?.(); else load().catch(() => {}); },
     focus() { if (delegatedHome) delegatedHome.focus?.(); else root.querySelector('.sp-continue-btn, .sp-hero-title')?.focus({ preventScroll: true }); },
-    destroy() { dead = true; clearObserver(); if (delegatedHome) delegatedHome.destroy?.(); else root.remove(); },
+    destroy() { dead = true; window.removeEventListener('resize', onResize); clearObserver(); if (delegatedHome) delegatedHome.destroy?.(); else root.remove(); },
   };
 }

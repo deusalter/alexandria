@@ -4,7 +4,7 @@ import { readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import { wordsIn } from '../../ui/studio/count.js';
 import { castFor } from '../people/index.mjs';
 import { everyNote, inFolders, novelOf } from '../team/novel.mjs';
-import { formatChapterKey, listDirSafe, manuscriptDir, manuscriptMetaPath } from './paths.mjs';
+import { formatChapterKey, isManuscriptId, listDirSafe, manuscriptDir, manuscriptMetaPath } from './paths.mjs';
 import { listPlans } from './plans.mjs';
 
 const RESTING_DAYS = 45;
@@ -19,7 +19,7 @@ function cleanText(raw, maxLen = 280) {
 }
 
 function lastPageExcerpt(prose, maxChars = 420) {
-  const paras = String(prose || '').replace(/\r\n?/g, '\n').split(/\n{2,}/).map((p) => cleanText(p, 800)).filter(Boolean);
+  const paras = String(prose || '').replace(/\r\n?/g, '\n').split(/\n{2,}/).map((p) => cleanText(p, Infinity)).filter(Boolean);
   if (!paras.length) return [];
   const chosen = [];
   for (let i = paras.length - 1, total = 0; i >= 0; i--) {
@@ -69,6 +69,7 @@ function previewOf(prose, plan, summary) {
 
 function stageOfWork(meta, nowMs) {
   const explicit = String(meta.stage || meta.state || meta.status || '').toLowerCase();
+  if (explicit === 'active') return 'active';
   if (explicit === 'finished' || explicit === 'complete' || explicit === 'done' || meta.finished === true) return 'finished';
   if (explicit === 'resting' || explicit === 'paused' || explicit === 'archived' || meta.resting === true) return 'resting';
   const t = Date.parse(String(meta.lastEdited || meta.updated || meta.started || ''));
@@ -116,7 +117,7 @@ function collectStrands(gatherings, plans, cast) {
     .filter((s) => s.stops.length >= 1).sort((a, b) => b.stops.length - a.stops.length).slice(0, 3);
 }
 
-async function readWorkSummary(archiveDir, msId, allNotes, nowMs) {
+async function readWorkSummary(archiveDir, msId, allNotes, nowMs, savedN = null) {
   const msPath = manuscriptDir(archiveDir, msId);
   const meta = await readJsonIfExists(manuscriptMetaPath(archiveDir, msId));
   if (!meta || typeof meta !== 'object') return null;
@@ -128,7 +129,7 @@ async function readWorkSummary(archiveDir, msId, allNotes, nowMs) {
   ]);
   const plans = plansRes?.plans || {}, chapters = Array.isArray(meta.chapters) ? meta.chapters : [];
   let latestDraftCh = null, latestDraftText = '', latestDate = String(meta.lastEdited || meta.started || ''), totalWords = 0;
-  const gatherings = [];
+  const gatherings = [], proseByN = new Map();
 
   for (let i = 0; i < chapters.length; i++) {
     const ch = chapters[i], n = Number(ch.n) || i + 1, plan = plans[formatChapterKey(n)] || null;
@@ -137,6 +138,7 @@ async function readWorkSummary(archiveDir, msId, allNotes, nowMs) {
       prose = await fs.readFile(safeResolve(msPath, ch.file), 'utf8').catch(() => '');
       if (prose && !w) w = wordsIn(prose);
     }
+    if (prose.trim()) proseByN.set(n, prose);
     totalWords += w;
     const form = formOf({ ...ch, words: w }, plan), { preview, previewKind } = previewOf(prose, plan, ch.summary);
     const chDate = String(ch.lastEdited || '');
@@ -148,17 +150,22 @@ async function readWorkSummary(archiveDir, msId, allNotes, nowMs) {
     gatherings.push({ n, index: i + 1, title: ch.title || '', form, words: w, scenesCount: plan?.scenes?.length || 0, thick: form === 'draft' ? draftThickness(w) : 0, preview, previewKind });
   }
 
-  let lastPage = lastPageExcerpt(latestDraftText, 420), lastPageKind = 'prose';
+  const savedCh = savedN != null ? chapters.find((c) => Number(c.n) === Number(savedN)) || null : null;
+  const stoppedCh = savedCh || latestDraftCh || chapters[0] || null;
+  const stoppedN = stoppedCh ? Number(stoppedCh.n) || 1 : 1;
+  const stoppedIdx = chapters.findIndex((c) => Number(c.n) === stoppedN);
+  const stoppedTitle = stoppedCh?.title || (stoppedCh ? `Chapter ${Math.max(1, stoppedIdx + 1)}` : '');
+  const chosenProse = proseByN.get(stoppedN) || (savedCh ? '' : latestDraftText);
+  let lastPage = lastPageExcerpt(chosenProse, 420), lastPageKind = 'prose';
+  if (!lastPage.length && latestDraftText && !savedCh) lastPage = lastPageExcerpt(latestDraftText, 420);
   if (!lastPage.length) {
-    for (const ch of chapters) {
+    const ordered = savedCh ? [savedCh, ...chapters.filter((c) => c !== savedCh)] : chapters;
+    for (const ch of ordered) {
       const p = plans[formatChapterKey(Number(ch.n) || 1)];
       const candidate = p?.questions?.[0] || p?.plan || p?.scenes?.[0] || p?.lines?.[0] || ch.summary || '';
       if (candidate) { lastPage = [cleanText(candidate, 240)]; lastPageKind = 'thought'; break; }
     }
   }
-  const stoppedCh = latestDraftCh || chapters[0] || null, stoppedN = stoppedCh ? Number(stoppedCh.n) || 1 : 1;
-  const stoppedIdx = chapters.findIndex((c) => Number(c.n) === stoppedN);
-  const stoppedTitle = stoppedCh?.title || (stoppedCh ? `Chapter ${Math.max(1, stoppedIdx + 1)}` : '');
 
   return {
     id: msId, title: meta.title || 'Untitled', kind: meta.kind || 'novel',
@@ -171,31 +178,52 @@ async function readWorkSummary(archiveDir, msId, allNotes, nowMs) {
   };
 }
 
-/** Group manuscripts into Projects via shared belongs.json folders (single binding). */
-export async function listStudioProjects(archiveDir, { now = Date.now() } = {}) {
+/** Group manuscripts into Projects across all shared belongs.json folders (single binding). */
+export async function listStudioProjects(archiveDir, { now = Date.now(), places = null } = {}) {
   const entries = await listDirSafe(safeResolve(archiveDir, 'manuscripts'));
-  const msIds = entries.filter((e) => e.isDirectory() && !e.name.startsWith('.')).map((e) => e.name);
+  const msIds = entries.filter((e) => e.isDirectory() && isManuscriptId(e.name)).map((e) => e.name);
   const allNotes = await everyNote(archiveDir).catch(() => []);
-  const works = (await Promise.all(msIds.map((id) => readWorkSummary(archiveDir, id, allNotes, now)))).filter(Boolean);
+  const placeMap = places instanceof Map ? places : new Map();
+  const works = (await Promise.all(msIds.map((id) => readWorkSummary(archiveDir, id, allNotes, now, placeMap.get(id) ?? null)))).filter(Boolean);
 
-  const byKey = new Map();
-  for (const w of works) {
-    const primaryFolder = w.folders[0] || '', key = primaryFolder ? `folder:${primaryFolder.toLowerCase()}` : `work:${w.id}`;
-    if (!byKey.has(key)) byKey.set(key, { key, id: w.id, title: primaryFolder ? primaryFolder.split('/').pop() : w.title, folder: primaryFolder || null, folders: [...w.folders], works: [] });
-    const proj = byKey.get(key);
-    proj.works.push(w);
-    for (const f of w.folders) if (!proj.folders.some((x) => x.toLowerCase() === f.toLowerCase())) proj.folders.push(f);
-  }
+  // Union-find across all folders in belongs.json so works sharing any folder group regardless of folder order
+  const parent = works.map((_, i) => i);
+  const find = (i) => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  const union = (a, b) => { const ra = find(a), rb = find(b); if (ra !== rb) parent[rb] = ra; };
+  const ownerByFolder = new Map();
+  works.forEach((w, i) => {
+    for (const f of w.folders) {
+      const k = f.toLowerCase();
+      if (ownerByFolder.has(k)) union(ownerByFolder.get(k), i);
+      else ownerByFolder.set(k, i);
+    }
+  });
+
+  const groups = new Map();
+  works.forEach((w, i) => {
+    const r = find(i);
+    if (!groups.has(r)) groups.set(r, { works: [], folders: [], folderHits: new Map() });
+    const g = groups.get(r);
+    g.works.push(w);
+    for (const f of w.folders) {
+      const k = f.toLowerCase();
+      if (!g.folderHits.has(k)) { g.folders.push(f); g.folderHits.set(k, { name: f, hits: 0 }); }
+      g.folderHits.get(k).hits++;
+    }
+  });
 
   const projects = [];
-  for (const proj of byKey.values()) {
-    const chosen = [...proj.works].sort((a, b) => String(b.lastEdited).localeCompare(String(a.lastEdited)) || b.words - a.words)[0];
-    proj.works.sort((a, b) => workOrderKey(a).localeCompare(workOrderKey(b), undefined, { numeric: true }));
-    if (proj.works.length === 1) proj.title = chosen.title;
-    const noteCount = proj.folders.length ? allNotes.filter((n) => inFolders(n.path, proj.folders)).length : 0;
-    const totalWords = proj.works.reduce((s, w) => s + w.words, 0), totalChapters = proj.works.reduce((s, w) => s + w.chapterCount, 0);
-    const stage = proj.works.some((w) => w.stage === 'active') ? 'active' : proj.works.every((w) => w.stage === 'finished') ? 'finished' : 'resting';
-    projects.push({ id: chosen.id, chosenWorkId: chosen.id, key: proj.key, title: proj.title, folder: proj.folder, folders: proj.folders, noteCount, totalWords, totalChapters, stage, lastEdited: chosen.lastEdited, leadWork: chosen, works: proj.works });
+  for (const g of groups.values()) {
+    const chosen = [...g.works].sort((a, b) => String(b.lastEdited).localeCompare(String(a.lastEdited)) || b.words - a.words)[0];
+    g.works.sort((a, b) => workOrderKey(a).localeCompare(workOrderKey(b), undefined, { numeric: true }));
+    const topFolder = [...g.folderHits.values()].sort((a, b) => b.hits - a.hits)[0]?.name || chosen.folders[0] || null;
+    const primaryFolder = topFolder || null;
+    const title = g.works.length === 1 ? chosen.title : (primaryFolder ? primaryFolder.split('/').pop() : chosen.title);
+    const key = primaryFolder ? `folder:${primaryFolder.toLowerCase()}` : `work:${chosen.id}`;
+    const noteCount = g.folders.length ? allNotes.filter((n) => inFolders(n.path, g.folders)).length : 0;
+    const totalWords = g.works.reduce((s, w) => s + w.words, 0), totalChapters = g.works.reduce((s, w) => s + w.chapterCount, 0);
+    const stage = g.works.some((w) => w.stage === 'active') ? 'active' : g.works.every((w) => w.stage === 'finished') ? 'finished' : 'resting';
+    projects.push({ id: chosen.id, chosenWorkId: chosen.id, key, title, folder: primaryFolder, folders: g.folders, noteCount, totalWords, totalChapters, stage, lastEdited: chosen.lastEdited, leadWork: chosen, works: g.works });
   }
 
   const stageRank = { active: 0, resting: 1, finished: 2 };

@@ -140,7 +140,6 @@ html[data-light=night] .sp-thought-slip { background: var(--sp-draft-paper); bor
   .page.studio-projects { --sp-sheet-h: 196px; padding: 12px var(--edge, 40px) 18px; gap: 10px; }
   .sp-hero { gap: 8px; }
   .sp-hero-strip { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 14px; padding-top: 6px; }
-  .sp-hero-strip > :nth-child(n+7) { display: none; }
   .sp-sheet-body { max-height: calc(5 * 1.4em); -webkit-line-clamp: 5; }
   .sp-sheet-cap { margin-top: 10px; min-height: 24px; }
   .sp-proj { grid-template-columns: 236px minmax(0, 1fr); gap: 22px; }
@@ -155,5 +154,4 @@ html[data-light=night] .sp-thought-slip { background: var(--sp-draft-paper); bor
 @media (max-width: 860px) {
   .sp-active-grid.cols-2, .sp-active-grid.cols-3 { grid-template-columns: 1fr; }
   .sp-hero-strip { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .sp-hero-strip > :nth-child(n+5) { display: none; }
 }

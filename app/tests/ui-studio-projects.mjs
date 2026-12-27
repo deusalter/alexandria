@@ -133,4 +133,65 @@ await check('3 and 10 projects render hero sheets with tail thread labels, order
   await p.close();
 });
 
+await check('saved chapter drives Continue/Here, stays visible in long strips at 1920 and 1280, and stage click before blur PUT keeps typed plan text', async () => {
+  const chs = Array.from({ length: 10 }, (_, i) => ({ n: i + 1, title: `Chapter ${i + 1}`, text: `Draft prose for chapter ${i + 1}.` }));
+  const a = await t.archive({ title: 'Long Novel', chapters: chs });
+  const otherId = (await a.api('POST', '/api/manuscripts', { title: 'Side Essay', kind: 'essay' })).manuscript.id;
+  const d0 = await a.api('GET', `/api/manuscripts/${otherId}/draft`);
+  const base = Object.fromEntries(Object.entries(d0.texts || {}).map(([k, v]) => [k, v.rev]));
+  await a.api('PUT', `/api/manuscripts/${otherId}/draft`, { base, orderRev: d0.orderRev, order: [{ n: 1, title: 'Note' }], texts: { '01': 'Short essay.' } });
+
+  // Touch Long Novel last so it leads, and save place at chapter 9 (beyond first 8 sheets!)
+  const v1 = await a.api('GET', `/api/manuscripts/${t.MS}/draft`);
+  const v1Base = Object.fromEntries(Object.entries(v1.texts || {}).map(([k, v]) => [k, v.rev]));
+  await a.api('PUT', `/api/manuscripts/${t.MS}/draft`, { base: v1Base, orderRev: v1.orderRev, order: chs.map((c) => ({ n: c.n, title: c.title })), texts: { '01': 'Updated chapter 1 prose.' } });
+
+  const p = await open(a, '#studio/projects');
+  await p.evaluate((msId) => {
+    localStorage.setItem('alexandria.place.' + msId, JSON.stringify({ n: 9, kind: 'chapter', at: 0 }));
+    localStorage.setItem('alexandria.last.studio', `${msId}/09`);
+    location.hash = '#studio/projects?p=9';
+  }, t.MS);
+  await p.waitForFunction(() => document.querySelector('.sp-continue-btn')?.textContent?.includes('Chapter 9'));
+  equal(await p.locator('.sp-sheet-col.is-stopped .sp-sheet-no').textContent(), '9', 'stopped chapter 9 stays visible and marked Here at 1920px');
+
+  await p.setViewportSize({ width: 1280, height: 800 });
+  await p.waitForFunction(() => document.querySelectorAll('.sp-sheet-col').length === 6);
+  equal(await p.locator('.sp-sheet-col.is-stopped .sp-sheet-no').textContent(), '9', 'stopped chapter 9 stays visible and marked Here at 1280px');
+
+  // Stage click while blur PUT is still in flight preserves typed plan text across 409 conflict
+  await p.evaluate((msId) => { location.hash = `#studio/${msId}/home?ch=1`; }, t.MS);
+  await p.waitForSelector('.sh-plan-text');
+  await p.locator('.sh-plan-text').focus();
+  await a.api('PUT', `/api/manuscripts/${t.MS}/plans/1`, { status: 'planned', plan: 'Remote window text.' });
+  await p.waitForTimeout(250);
+
+  let releaseFirst, markSecond;
+  const secondStarted = new Promise((r) => { markSecond = r; });
+  let putCount = 0;
+  await p.route(`**/api/manuscripts/${t.MS}/plans/1`, async (route) => {
+    if (route.request().method() === 'PUT') {
+      const n = ++putCount;
+      if (n === 1) await new Promise((r) => { releaseFirst = r; });
+      if (n === 2) markSecond();
+    }
+    await route.continue();
+  });
+
+  await p.fill('.sh-plan-text', 'Unsaved local words before stage click.');
+  const stageClick = p.click('.sh-status-btn:has-text("Drafted")');
+  await secondStarted;
+  releaseFirst?.();
+  await stageClick;
+  await p.waitForSelector('.sh-plan-conflict');
+  equal(await p.locator('.sh-plan-text').inputValue(), 'Unsaved local words before stage click.', 'typed words stay in textarea after overlapping blur+stage conflict');
+  await p.unroute(`**/api/manuscripts/${t.MS}/plans/1`);
+  await p.click('.sh-plan-conflict-btn:has-text("Keep mine")');
+  await p.waitForFunction(() => !document.querySelector('.sh-plan-conflict'));
+  const saved = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans['01'];
+  equal(saved.plan, 'Unsaved local words before stage click.', 'Keep mine saves typed words');
+  equal(saved.status, 'drafted', 'Keep mine saves clicked stage');
+  await p.close();
+});
+
 await t.finish();

@@ -76,6 +76,41 @@ try {
     assert.ok(essay.leadWork.lastPage.join(' ').includes('rooms you could walk back into'));
     assert.equal(json.projects.find((p) => p.id === doneId).stage, 'finished');
   });
+
+  await check('groups across any shared folder order, ignores unrelated dirs, honors saved places, explicit active stage, and long last paragraphs', async () => {
+    fs.mkdirSync(path.join(archiveDir, 'manuscripts', 'Extras'), { recursive: true });
+    for (const [folder, title] of [['Series', 'Map'], ['Research', 'Tide']]) {
+      assert.equal((await api('POST', '/api/notes/file', { folder, title, content: `# ${title}\n\nNote.` })).status, 201);
+    }
+    const longEnd = 'A'.repeat(900) + '. The true final sentence waits here.';
+    const aId = await seedWork({ title: 'Book One', kind: 'novel', chapters: [{ title: 'First', text: 'First chapter ending.' }, { title: 'Second', text: longEnd }] });
+    const bId = await seedWork({ title: 'Book Two', kind: 'novel', chapters: [{ title: 'Alpha', text: 'Second book prose.' }] });
+    await api('PUT', `/api/manuscripts/${aId}/belongs`, { folders: ['Series', 'Research'], showFirst: false });
+    await api('PUT', `/api/manuscripts/${bId}/belongs`, { folders: ['Research', 'Series'], showFirst: false });
+
+    // Force an old lastEdited (>45 days) with explicit stage: 'active' -> must stay active
+    const metaPath = path.join(archiveDir, 'manuscripts', aId, 'manuscript.json');
+    const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+    meta.lastEdited = '2025-01-01';
+    meta.stage = 'active';
+    fs.writeFileSync(metaPath, JSON.stringify(meta, null, 2));
+
+    // Query with saved place pointing at ch 1 of aId -> overrides tie on ch 2
+    const r1 = await api('GET', `/api/studio/projects?places=${encodeURIComponent(`${aId}:1`)}`);
+    assert.equal(r1.status, 200, 'unrelated manuscripts/Extras directory does not fail request');
+    const grouped = r1.json.projects.filter((p) => p.works.some((w) => w.id === aId || w.id === bId));
+    assert.equal(grouped.length, 1, 'opposite folder orders group into one project');
+    assert.equal(grouped[0].noteCount, 2, 'shared notes across both folders counted once');
+    assert.equal(grouped[0].stage, 'active', 'explicit stage: active overrides 45-day resting fallback');
+    const aWork = grouped[0].works.find((w) => w.id === aId);
+    assert.equal(aWork.stoppedN, 1);
+    assert.ok(aWork.lastPage.join(' ').includes('First chapter ending.'));
+
+    // Without saved place, ch 2 >800-char paragraph keeps its true final sentence
+    const r2 = await api('GET', '/api/studio/projects');
+    const aWork2 = r2.json.projects.flatMap((p) => p.works).find((w) => w.id === aId);
+    assert.ok(aWork2.lastPage.join(' ').includes('true final sentence waits here.'));
+  });
 } finally {
   await srv.close();
   fs.rmSync(root, { recursive: true, force: true });

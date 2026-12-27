@@ -37,8 +37,14 @@ export const routes = [
   {
     method: 'GET',
     path: '/api/studio/projects',
-    async handler(_req, res, { archiveDir, sendJson }) {
-      sendJson(res, 200, await listStudioProjects(archiveDir));
+    async handler(_req, res, { archiveDir, query, sendJson }) {
+      const places = new Map();
+      for (const pair of String(query?.get?.('places') || '').split(',')) {
+        const [id, rawN] = pair.split(':');
+        const n = Number(rawN);
+        if (id && Number.isInteger(n) && n > 0) places.set(id, n);
+      }
+      sendJson(res, 200, await listStudioProjects(archiveDir, { places }));
     },
   },
   {
