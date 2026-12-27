@@ -252,7 +252,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 /* Escape leaves the paragraph and focuses the sheet. Mark the margin, never frame the words. */
 .mind .sheet[tabindex="-1"]:focus-visible { position:relative; outline:none !important; box-shadow:none !important; }
 @media (forced-colors: active) { .mind .sheet[tabindex="-1"]:focus-visible::before { border-inline-start-color:Highlight !important; } }
-.mind .sheet[tabindex="-1"]:focus-visible::before { content:''; position:absolute; inset-inline-start:calc(-1 * var(--s-3)); top:.2em; height:1.2em; border-inline-start:2px solid var(--focus,var(--accent)); }
+.mind .sheet[tabindex="-1"]:focus-visible::before { content:''; position:absolute; inset-inline-start:calc(-1 * var(--s-3)); top:.2em; height:1.2em; border-inline-start:2px solid var(--focus, var(--accent)); }
 .mind .sheet > :where(:not(:first-child)) { margin-top: var(--s-4); }
 .sheet > .md-block { overflow-clip-margin: 6px; content-visibility: auto; contain-intrinsic-size: auto calc(90 * var(--u)); cursor: text; overflow-wrap: anywhere; }
 .sheet-end { display: block; width: 100%; min-height: calc(120 * var(--u)); cursor: text; }
