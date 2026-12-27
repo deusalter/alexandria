@@ -1744,7 +1744,7 @@ export function mountHome(host, route, ctx) {
           }
         } else if (planConflictByN.has(numN)) {
           const activeConflict = planConflictByN.get(numN);
-          activeConflict.localPatch = { ...activeConflict.localPatch, ...patch };
+          activeConflict.localPatch = { ...patch, ...(activeConflict.localPatch || {}) };
           unsavedByN.delete(numN);
         } else {
           unsavedByN.set(numN, { patch, baseRev: useRev });
@@ -1847,8 +1847,8 @@ export function mountHome(host, route, ctx) {
       const myBanner = banner;
       conflict.resolvingPromise.finally(() => {
         if (!dead && myBanner.isConnected && Number(selectedN) === Number(n)) {
+          showPlanConflictBanner(n);
           if (!planConflictByN.has(Number(n))) reloadPlans();
-          else showPlanConflictBanner(n);
         }
       });
     }

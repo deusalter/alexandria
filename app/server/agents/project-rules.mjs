@@ -133,12 +133,13 @@ export async function chooseRule(dir, { work, folder, path, mode, rev }) {
 }
 
 export async function followRules(dir, from, to, was, now, linkRevisions) {
+  const filing = from instanceof Map ? from : null;
   if (!(await saved(dir)).length) return;
   await change(dir, list => {
     let changed = false;
     for (const rule of list) {
-      if (to) {
-        const path = renamed(rule.path, from, to);
+      if (to || filing) {
+        const path = filing ? filing.get(rule.path) || rule.path : renamed(rule.path, from, to);
         const link = linkRevisions?.get(path);
         if (link && rule.rev === link.was) {
           rule.rev = link.rev;
@@ -148,7 +149,7 @@ export async function followRules(dir, from, to, was, now, linkRevisions) {
         if (path !== rule.path) {
           rule.path = path;
           rule.ids = identity(dir, path);
-          if (!rule.work) rule.folder = renamed(rule.folder, from, to);
+          if (!rule.work && !filing) rule.folder = renamed(rule.folder, from, to);
           changed = true;
         }
       } else if (rule.path === from && was && rule.rev === was) {

@@ -15,8 +15,19 @@ assert.equal(displayBook({ ...work, short: 'Lamps' }).short, 'Lamps');
 assert.equal(displayBook({ ...work, title: title + ': A Novel', sourceFilename: title + ': A Novel.epub' }).short, 'The Lamps');
 assert.equal(displayBook({ ...work, title: 'Anne North – The Lamps', sourceFilename: 'Anne North – The Lamps.txt' }).title, 'The Lamps');
 assert.equal(displayBook({ ...work, author: 'Eve West' }).title, title);
-assert.equal(displayBook({ ...work, sourceFilename: 'other.pdf' }).title, title);
+assert.equal(displayBook({ ...work, sourceFilename: 'other.pdf' }).title, 'The Lamps');
+const tide = { author: 'Ada Morrow', authorSort: 'Morrow, Ada', sourceFilename: 'The Tide Tables (Ada Morrow) (a collection).epub' };
+for (const credit of ['Morrow, Ada - ', 'Ada Morrow – ', 'Morrow, Ada — ']) {
+  const title = credit + 'The Tide Tables', raw = { ...tide, title, short: title };
+  const shown = displayBook(raw);
+  assert.deepEqual([shown.title, shown.short], ['The Tide Tables', 'The Tide Tables']);
+  assert.equal(displayBook({ ...raw, titleEdited: true }).title, title);
+  assert.equal(displayBook({ ...raw, shortEdited: true }).short, title);
+  assert.equal(displayBook({ title, sourceFilename: 'other.epub' }).title, title);
+  assert.equal(raw.title, title);
+}
 assert.equal(displayBook({ title: 'A Tale - In Winter', sourceFilename: 'A Tale - In Winter.txt' }).title, 'A Tale - In Winter');
+assert.equal(displayBook({ title: 'Ada Morrow - The Tide Tables', author: 'Morrow, Ada' }).title, 'The Tide Tables');
 const archive = await fs.mkdtemp(path.join(os.tmpdir(), 'alx-title-'));
 try {
   await ensureArchiveLayout(archive);

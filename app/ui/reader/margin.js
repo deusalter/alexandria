@@ -39,12 +39,12 @@ function inRow(list, near) {
   return list;
 }
 // view: the part of the column that can be seen when pages are turned (null when it scrolls).
-export function layoutMargins(P, { view = null, tethers = true } = {}) {
+export function layoutMargins(P, { view = null, tethers = true, skipBook = false } = {}) {
   const body = P.body.getBoundingClientRect(), col = P.col.getBoundingClientRect();
   const height = view ? view.bottom - body.top : Infinity, all = { left: [], right: [] };
   // read everything first, write afterwards
   for (const side of ['left', 'right']) for (const it of P.items[side]) {
-    if (it.el.classList.contains('under')) continue;
+    if (it.el.classList.contains('under') || (skipBook && it.kind === 'book')) continue;
     const r = topOf(it); it._ar = r;
     it._shown = !!r && (!view || (r.left >= view.left - 2 && r.left < view.right - 2 && r.top < view.bottom && r.bottom > view.top));
     if (r && it.rise) it.el.hidden = false; it._y = r ? (it.rise ? it.rise(r.top) : r.top) - body.top : 0; if (!it._shown) it._top = null;   // rise: one that keeps in sight as long as its words are; what stands on another sheet has no place here
@@ -125,7 +125,9 @@ function drawTethers(P, body, col, view, z) {
   let no = 0; for (const it of P.items.left.filter((x) => x._shown).sort((a, b) => a._y - b._y)) {
     const who = it.el.querySelector('.who'), far = view?.spread && it._ar.left >= view.middle; let mark = who?.querySelector('.who-no'); if (who) { if (far) { if (!mark) who.append(mark = Object.assign(document.createElement('span'), { className: 'who-no' })); mark.textContent = ++no; } else mark?.remove(); }
     if (far) { number(it, no, 'a-' + (it.agent || '')); continue; }
-    if (!it.under && !away(it, 'left')) line(from.get(it).right - body.left + 6, high(it, 'left') + 12 * z, page.left - body.left - 8, it._ar.top - body.top + 12, 'agent a-' + (it.agent || ''));
+    // A comparison points to the sentence under inspection without moving its list.
+    const target = it.tether ? it.tether() : it._ar;
+    if (target && !it.under && !away(it, 'left')) line(from.get(it).right - body.left + 6, high(it, 'left') + 12 * z, page.left - body.left - 8, target.top - body.top + 12, 'agent a-' + (it.agent || ''));
   }
 }
 
