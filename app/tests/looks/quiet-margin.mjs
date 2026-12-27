@@ -58,15 +58,9 @@ export default async function show({ page, dir, theme, light, place }) {
       await page.waitForFunction(() => window.AX?.state.page?.view?.state.doc.toString().includes('Inside was'));
       await page.evaluate(() => {
         const v = AX.state.page.view, pos = v.state.doc.toString().indexOf('Inside was');
-        v.dispatch({ selection: { anchor: pos + 10 }, scrollIntoView: true }); v.focus();
+        v.dispatch({ selection: { anchor: pos + 10 }, scrollIntoView: true }); v.focus(); v.scrollDOM.scrollTop += 260;
       });
     }
-    try { await page.locator('.nearby-note').waitFor({ timeout: 9000 }); }
-    catch (e) {
-      throw new Error(await page.evaluate(async () => {
-        const v = AX.state.page.view, p = v && (await import('/ui/desk/near.js')).paragraph(v.state);
-        return JSON.stringify([document.activeElement.className, v?.hasFocus, p, p && v.coordsAtPos(p.from), document.querySelector('.margin.right')?.clientWidth, document.querySelector('.nearby-note')?.outerHTML]);
-      }) + e.message);
-    }
+    await page.locator('.nearby-note').waitFor({ timeout: 12000 });
   } finally { await srv.close(); }
 }

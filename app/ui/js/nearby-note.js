@@ -47,21 +47,25 @@ export function nearbyNote(root, source, space) {
     frame = 0;
     if (!button) return;
     const el = page || button, room = space(current.source);
-    el.hidden = true;
-    if (!room || room.width < 165 || room.top < room.start - 8 || room.top >= room.end) return;
-    const top = Math.max(room.start, room.top);
-    let stop = room.end;
+    const hide = () => { el.hidden = true; };
+    if (!room || room.width < 165 || room.top < room.start - 8 || room.top >= room.end) return hide();
+    let start = room.start, stop = room.end;
     for (const other of room.taken) {
       if (!other?.isConnected || other.hidden) continue;
       const r = other.getBoundingClientRect();
-      if (r.height && r.bottom + GAP > top) stop = Math.min(stop, r.top - GAP);
+      if (!r.height) continue;
+      if (r.bottom + GAP <= room.top) start = Math.max(start, r.bottom + GAP);
+      else if (r.top - GAP > room.top) stop = Math.min(stop, r.top - GAP);
+      else return hide();
     }
-    if (stop - top < (page ? 120 : 44)) return;
+    if (stop - start < (page ? 120 : 44)) return hide();
     const origin = room.host.getBoundingClientRect();
-    Object.assign(el.style, { top: (top - origin.top) + 'px', left: (room.left - origin.left) + 'px',
-      width: Math.min(room.width, 308) + 'px', maxHeight: page ? (stop - top) + 'px' : '' });
+    Object.assign(el.style, { left: (room.left - origin.left) + 'px', width: Math.min(room.width, 308) + 'px',
+      maxHeight: page ? Math.min(stop - start, Math.max(280, stop - room.top)) + 'px' : '' });
     el.hidden = false;
-    if (el.offsetHeight > stop - top) el.hidden = true;
+    const top = Math.min(Math.max(start, room.top), stop - el.offsetHeight);
+    if (top < start || (!page && top < room.top - 75)) return hide();
+    el.style.top = (top - origin.top) + 'px';
   }
   const move = () => { if (button && !frame) frame = requestAnimationFrame(place); };
   async function look() {
