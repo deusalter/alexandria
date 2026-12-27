@@ -8,6 +8,7 @@ import { mentionsName } from './mentions.js';
 import { enc } from '../js/address.js';
 import { h, md, shape } from '../js/dom.js';
 import { drawStrands, selectStrands } from './home-strands.js';
+import { planKeeper } from './plan-keeper.js';
 import { nn, UNTITLED } from './text.js';
 
 const STATUSES = [
@@ -246,6 +247,8 @@ function renderNoteMarkdown(raw, onWikiLink) {
   return frag;
 }
 
+export const hasUnsavedPlans = () => planKeeper.hasUnsaved();
+
 export function mountHome(host, route, ctx) {
   const allMs = ctx.A.manuscripts || [];
   const wantedId = String(route.arg || '').split('/')[0] || String(ctx.store.get('last.studio', '') || '').split('/')[0];
@@ -269,7 +272,6 @@ export function mountHome(host, route, ctx) {
   // Live state
   let draft = null;
   let plansByN = new Map();
-  let emptyPlanRev = null;
   let people = null;
   let peopleNotes = {};
   let belongs = { folders: [], showFirst: false, guessed: true };
@@ -292,7 +294,6 @@ export function mountHome(host, route, ctx) {
   let expandedNotePath = null;
   const noteBodyCache = new Map();
   let newNoteDraft = { title: '', body: '', expanded: false };
-  const planConflictByN = new Map();
   let plansEpoch = 0;
   let peopleRefreshInFlight = false;
   let foldedParts = new Set();
@@ -302,8 +303,6 @@ export function mountHome(host, route, ctx) {
   let statusTimer = 0;
   let dragChapterN = null;
   let dragScene = null;
-  let savePlanTimer = 0;
-  let pendingPlanSave = null;
   let visibleColumns = [];
   let currentStrands = [];
   let redrawStrandsRaf = 0;
@@ -336,18 +335,18 @@ export function mountHome(host, route, ctx) {
   const parts = () => draft?.manuscript?.parts || [];
   const chapterByN = (n) => chapters().find((c) => Number(c.n) === Number(n)) || null;
   const proseOf = (n) => draft?.texts?.[nn(n)]?.text || '';
-  const planOf = (n) =>
-    plansByN.get(Number(n)) || {
-      n: Number(n),
-      status: '',
-      plan: '',
-      scenes: [],
-      lines: [],
-      questions: [],
-      words: 0,
-      file: null,
-      rev: emptyPlanRev,
-    };
+  const sendPlan = (id, numN, payload) =>
+    ctx.api('PUT', `/api/manuscripts/${encodeURIComponent(id)}/plans/${numN}`, payload);
+  const planOf = (n) => planKeeper.planOf(msId, Number(n));
+  const syncPlanInMap = (numN) => {
+    const p = planKeeper.planOf(msId, numN);
+    if (p.file || p.plan || p.status || p.scenes.length || p.lines.length || p.questions.length) {
+      plansByN.set(numN, p);
+    } else {
+      plansByN.delete(numN);
+    }
+    return p;
+  };
 
   function setStatus(text, undoAction = null) {
     clearTimeout(statusTimer);
@@ -980,7 +979,7 @@ export function mountHome(host, route, ctx) {
       if (focusSheet) stripEl.querySelector(`.sh-chapter[data-n="${n}"]`)?.focus({ preventScroll: true });
       return;
     }
-    flushPendingPlanSave();
+    planKeeper.flush(msId, selectedN, sendPlan);
     selectedN = Number(n);
     forChapterShown = 8;
     const ch = chapterByN(selectedN);
@@ -1157,6 +1156,7 @@ export function mountHome(host, route, ctx) {
       draft.orderRev = res.orderRev;
       draft.nextN = newN + 1;
       draft.texts[nn(newN)] = { text: '', rev: res.revs?.[nn(newN)] || '' };
+      planKeeper.adoptServer(msId, newN, null);
       ctx.kept?.(draft.manuscript);
       selectedN = newN;
       renderHeader();
@@ -1168,70 +1168,66 @@ export function mountHome(host, route, ctx) {
     }
   }
 
-  // One change of a plan after the other, each worked out from what the one before it left: two quick ones never undo each other.
+  // Serializes note/scene operations in this view; chapter plan saves themselves are owned by planKeeper (at most one in flight per chapter).
   let planLine = Promise.resolve();
   const inTurn = (fn) => {
     const p = planLine.then(fn);
     planLine = p.catch(() => {});
     return p;
   };
-  // What could not be saved yet goes along with the next change of that plan, and shows until then.
-  const unsavedByN = new Map();
-  const planNow = (n) => ({ ...planOf(Number(n)), ...unsavedByN.get(Number(n)), ...planConflictByN.get(Number(n))?.localPatch });
+  const planNow = (n) => planKeeper.planOf(msId, Number(n));
   const spot = (list, i, text) => (list[i] === text ? i : list.indexOf(text));
 
-  /** patch: what changes, or (plan) => what changes, null for nothing. */
-  const saveChapterPlan = (n, patch, more) => inTurn(() => savePlanNow(n, patch, more));
-
-  async function savePlanNow(n, given, { undoLabel = null, prevSnapshot = null, undoFn = null, expectedRevOverride = null } = {}) {
-    const numN = Number(n);
-    const cur = planOf(numN);
-    const wanted = typeof given === 'function' ? given(planNow(numN)) : given;
-    if (!wanted && !unsavedByN.has(numN)) return cur;
-    const patch = { ...unsavedByN.get(numN), ...wanted };
-    if (expectedRevOverride === null && planConflictByN.has(numN)) {
-      const activeConflict = planConflictByN.get(numN);
-      activeConflict.localPatch = { ...activeConflict.localPatch, ...patch };
-      unsavedByN.delete(numN);
-      if (!dead && numN === Number(selectedN)) renderPlanPane();
-      return null;
-    }
-    plansEpoch++;
-    const useRev = expectedRevOverride !== null ? expectedRevOverride : cur.rev;
-    const payload = { ...patch, ...(useRev ? { expectedRev: useRev } : {}) };
-    try {
-      const res = await ctx.api('PUT', `/api/manuscripts/${encodeURIComponent(msId)}/plans/${numN}`, payload);
+  const unsubscribeKeeper = planKeeper.subscribe((ev) => {
+    if (ev.msId !== msId) return;
+    syncPlanInMap(ev.n);
+    if (dead) return;
+    if (ev.kind === 'conflict') {
+      if (ev.n === Number(selectedN)) showPlanConflictBanner(ev.n);
+      setStatus('This plan changed elsewhere. Both versions are kept here.');
+    } else if (ev.kind === 'error') {
+      if (ev.n === Number(selectedN)) showPlanConflictBanner(ev.n);
+      setStatus(ev.error?.message || 'Could not save plan.');
+    } else if (ev.kind === 'unverified') {
+      setStatus('Could not verify the current chapter plan.');
+    } else if (ev.kind === 'saved') {
       plansEpoch++;
-      planConflictByN.delete(numN);
-      unsavedByN.delete(numN);
-      if (res.plan?.file) plansByN.set(numN, res.plan);
-      else plansByN.delete(numN);
-      if (dead) return res.plan || null;
+      renderPanorama();
+      if (ev.n === Number(selectedN)) {
+        const pa = leftPane.querySelector('.sh-plan-text');
+        if (pa && !planKeeper.isFieldDirty(msId, ev.n, 'plan')) {
+          const ack = ev.plan?.plan || '';
+          if (pa.value.trim() !== ack) {
+            const focused = document.activeElement === pa;
+            const at = focused ? [Math.min(pa.selectionStart, ack.length), Math.min(pa.selectionEnd, ack.length)] : null;
+            pa.value = ack;
+            pa.style.height = 'auto';
+            pa.style.height = Math.max(44, pa.scrollHeight) + 'px';
+            if (at) pa.setSelectionRange(...at);
+          }
+          drawnAs.set(pa, pa.value);
+        }
+        if (!leftPane.contains(document.activeElement)) renderDesk();
+        else showPlanConflictBanner(ev.n);
+      }
+    } else if (ev.kind === 'state' || ev.kind === 'resolved' || ev.kind === 'idle') {
+      if (ev.n === Number(selectedN)) showPlanConflictBanner(ev.n);
+    }
+  });
+
+  /** patch: what changes, or (plan) => what changes, null for nothing. */
+  async function saveChapterPlan(n, given, { undoLabel = null, prevSnapshot = null, undoFn = null } = {}) {
+    const numN = Number(n);
+    plansEpoch++;
+    const saved = await planKeeper.edit(msId, numN, given, sendPlan);
+    if (saved && !dead) {
       if (undoLabel && undoFn) {
         pushUndo({ label: undoLabel, undo: undoFn });
       } else if (undoLabel && prevSnapshot) {
         pushUndo({ label: undoLabel, undo: () => saveChapterPlan(numN, prevSnapshot) });
       }
-      renderPanorama();
-      if (numN === Number(selectedN) && !leftPane.contains(document.activeElement)) {
-        renderDesk();
-      }
-      return res.plan;
-    } catch (err) {
-      if (err.status === 409 && err.data?.plan) {
-        const prevLocal = planConflictByN.get(numN)?.localPatch || {};
-        planConflictByN.set(numN, { serverPlan: err.data.plan, localPatch: { ...prevLocal, ...patch } });
-        unsavedByN.delete(numN);
-        if (!dead) {
-          if (numN === Number(selectedN)) showPlanConflictBanner(numN);
-          setStatus('This plan changed elsewhere. Both versions are kept here.');
-        }
-      } else {
-        unsavedByN.set(numN, patch);
-        if (!dead) setStatus(err.message || 'Could not save plan.');
-      }
-      return null;
     }
+    return saved;
   }
 
   /** Re-insert a removed list item into the live list so later edits are never overwritten by Step back. */
@@ -1245,7 +1241,8 @@ export function mountHome(host, route, ctx) {
   }
 
   function showPlanConflictBanner(n) {
-    const conflict = planConflictByN.get(Number(n));
+    const numN = Number(n);
+    const conflict = planKeeper.conflictOf(msId, numN);
     const existing = leftPane.querySelector('.sh-plan-conflict');
     if (!conflict) {
       existing?.remove();
@@ -1255,6 +1252,7 @@ export function mountHome(host, route, ctx) {
     const otherSummary = [sp.plan, ...(sp.scenes || []), ...(sp.lines || []), ...(sp.questions || [])]
       .filter(Boolean)
       .join(' · ');
+    const isBusy = Boolean(conflict.resolving);
     const banner = h(
       'div',
       { class: 'sh-plan-conflict', role: 'alert' },
@@ -1268,17 +1266,14 @@ export function mountHome(host, route, ctx) {
           {
             type: 'button',
             class: 'sh-plan-conflict-btn',
-            onclick: async () => {
-              clearTimeout(savePlanTimer);
-              pendingPlanSave = null;
-              const c = planConflictByN.get(Number(n));
-              if (!c) return;
+            disabled: isBusy,
+            onclick: async (e) => {
+              if (e.currentTarget.disabled) return;
               const liveText = leftPane.querySelector('.sh-plan-text')?.value?.trim();
-              const nextPatch = c.localPatch.plan !== undefined && liveText !== undefined
-                ? { ...c.localPatch, plan: liveText }
-                : c.localPatch;
-              const saved = await saveChapterPlan(n, nextPatch, { expectedRevOverride: c.serverPlan.rev || '' });
-              if (saved) renderDesk();
+              const saved = await planKeeper.keepMine(msId, numN, sendPlan, { livePlanText: liveText });
+              if (saved && !dead && Number(selectedN) === numN && !leftPane.contains(document.activeElement)) {
+                renderDesk();
+              }
             },
           },
           'Keep mine'
@@ -1288,12 +1283,11 @@ export function mountHome(host, route, ctx) {
           {
             type: 'button',
             class: 'sh-plan-conflict-btn',
+            disabled: isBusy,
             onclick: () => {
-              const c = planConflictByN.get(Number(n));
-              if (!c) return;
-              planConflictByN.delete(Number(n));
-              if (c.serverPlan?.file) plansByN.set(Number(n), c.serverPlan);
-              else plansByN.delete(Number(n));
+              const adopted = planKeeper.useOther(msId, numN);
+              if (!adopted) return;
+              syncPlanInMap(numN);
               delete leftPane.dataset.n; // what stands in the fields goes, as you asked
               renderPanorama();
               renderDesk();
@@ -1308,18 +1302,18 @@ export function mountHome(host, route, ctx) {
     else leftPane.prepend(banner);
   }
 
-  function flushPendingPlanSave() {
-    clearTimeout(savePlanTimer);
-    if (pendingPlanSave) {
-      const fn = pendingPlanSave;
-      pendingPlanSave = null;
-      fn();
-    }
-  }
-
   const moveSceneAcross = (...args) => inTurn(() => moveSceneNow(...args));
 
   async function moveSceneNow(fromN, wasAt, toN, wasTo = undefined, { recordUndo = true, text = undefined } = {}) {
+    if (planKeeper.conflictOf(msId, fromN) || planKeeper.conflictOf(msId, toN)) {
+      setStatus('Resolve the chapter plan conflict before moving scenes.');
+      return;
+    }
+    const settled = await planKeeper.settle(msId, sendPlan);
+    if (!settled || planKeeper.isDirty(msId, fromN) || planKeeper.isDirty(msId, toN)) {
+      setStatus('Could not save the chapter plan before moving scenes.');
+      return;
+    }
     const fromCur = planOf(fromN);
     // Where it stands now: another change may have gone before.
     const index = text === undefined ? Number(wasAt) : spot(fromCur.scenes || [], Number(wasAt), text);
@@ -1340,8 +1334,8 @@ export function mountHome(host, route, ctx) {
       plansEpoch++;
       for (const [k, p] of Object.entries(res.plans || {})) {
         const numK = Number(k);
-        if (p.file) plansByN.set(numK, p);
-        else plansByN.delete(numK);
+        planKeeper.adoptServer(msId, numK, p);
+        syncPlanInMap(numK);
       }
       if (recordUndo && res.moved) {
         const m = res.moved;
@@ -1380,9 +1374,13 @@ export function mountHome(host, route, ctx) {
 
   function putInPane(n, ...children) {
     const same = Number(leftPane.dataset.n) === n;
+    const isDirtyField = (f) =>
+      f.classList.contains('sh-plan-text')
+        ? planKeeper.isFieldDirty(msId, n, 'plan')
+        : f.value !== drawnAs.get(f);
     const held = !same ? [] : fieldsIn()
-      .filter((f) => f === document.activeElement || f.value !== drawnAs.get(f))
-      .map((f) => ({ name: nameOfField(f), value: f.value, dirty: f.value !== drawnAs.get(f), at: f === document.activeElement ? [f.selectionStart, f.selectionEnd] : null }));
+      .filter((f) => f === document.activeElement || isDirtyField(f))
+      .map((f) => ({ name: nameOfField(f), value: f.value, dirty: isDirtyField(f), at: f === document.activeElement ? [f.selectionStart, f.selectionEnd] : null }));
     redrawing = same;
     leftPane.replaceChildren(...children);
     redrawing = false;
@@ -1395,14 +1393,16 @@ export function mountHome(host, route, ctx) {
       if (x.dirty && f.value !== x.value) {
         f.value = x.value;
         // The browser tells of a change only when you typed in this very field.
-        let told = false;
-        f.addEventListener('change', () => { told = true; }, { once: true });
-        f.addEventListener('blur', () => { if (!told && !redrawing) f.dispatchEvent(new Event('change')); }, { once: true });
-        if (f.tagName === 'TEXTAREA') f.dispatchEvent(new Event('input'));
+        if (!f.classList.contains('sh-plan-text')) {
+          let told = false;
+          f.addEventListener('change', () => { told = true; }, { once: true });
+          f.addEventListener('blur', () => { if (!told && !redrawing) f.dispatchEvent(new Event('change')); }, { once: true });
+        }
       }
       if (x.at) {
         f.focus({ preventScroll: true });
-        f.setSelectionRange(...x.at);
+        const len = f.value.length;
+        f.setSelectionRange(Math.min(x.at[0], len), Math.min(x.at[1], len));
       }
     }
   }
@@ -1422,7 +1422,7 @@ export function mountHome(host, route, ctx) {
       return;
     }
     const plan = planNow(n);
-    const conflict = planConflictByN.get(n);
+    const conflict = planKeeper.conflictOf(msId, n);
     const st = conflict?.localPatch?.status !== undefined ? conflict.localPatch.status : chapterStatus(ch, plan);
     const showLowerWrite = Number(n) !== Number(stoppedN);
 
@@ -1461,15 +1461,11 @@ export function mountHome(host, route, ctx) {
             class: 'sh-status-btn' + (st === id ? ' is-on' : ''),
             'aria-checked': String(st === id),
             onclick: async () => {
-              const activeConflict = planConflictByN.get(n);
-              if (activeConflict) {
-                activeConflict.localPatch = { ...activeConflict.localPatch, status: id };
-                renderPlanPane();
-                return;
-              }
               const prev = { status: planOf(n).status || '' };
-              await saveChapterPlan(n, { status: id }, { undoLabel: `Marked ${label.toLowerCase()}.`, prevSnapshot: prev });
-              renderDesk();
+              const p = saveChapterPlan(n, { status: id }, { undoLabel: `Marked ${label.toLowerCase()}.`, prevSnapshot: prev });
+              if (planKeeper.conflictOf(msId, n)) renderPlanPane();
+              await p;
+              if (!dead) renderDesk();
             },
           },
           label
@@ -1495,31 +1491,13 @@ export function mountHome(host, route, ctx) {
       planArea.style.height = 'auto';
       planArea.style.height = Math.max(44, planArea.scrollHeight) + 'px';
     };
-    const commitPlanText = () => {
-      const next = planArea.value.trim();
-      const activeConflict = planConflictByN.get(n);
-      if (activeConflict) {
-        activeConflict.localPatch = { ...activeConflict.localPatch, plan: next };
-        return;
-      }
-      const typed = planArea.value;
-      saveChapterPlan(n, (now) => (next === (now.plan || '') ? null : { plan: next })).then((saved) => { if (saved) drawnAs.set(planArea, typed); });
-    };
     planArea.addEventListener('input', () => {
       autoGrow();
-      const activeConflict = planConflictByN.get(n);
-      if (activeConflict) {
-        activeConflict.localPatch = { ...activeConflict.localPatch, plan: planArea.value.trim() };
-        return;
-      }
-      clearTimeout(savePlanTimer);
-      pendingPlanSave = commitPlanText;
-      savePlanTimer = setTimeout(() => {
-        pendingPlanSave = null;
-        commitPlanText();
-      }, 650);
+      const next = planArea.value.trim();
+      if (next === (planKeeper.planOf(msId, n).plan || '') && !planKeeper.isFieldDirty(msId, n, 'plan')) return;
+      planKeeper.type(msId, n, { plan: next }, sendPlan, { delayMs: 650 });
     });
-    planArea.addEventListener('blur', () => flushPendingPlanSave());
+    planArea.addEventListener('blur', () => planKeeper.flush(msId, n, sendPlan));
     requestAnimationFrame(autoGrow);
 
     const scenes = plan.scenes || [];
@@ -1728,7 +1706,7 @@ export function mountHome(host, route, ctx) {
         agentSpot(n),
       ].filter(Boolean)
     );
-    if (planConflictByN.has(n)) showPlanConflictBanner(n);
+    if (planKeeper.conflictOf(msId, n)) showPlanConflictBanner(n);
   }
 
   async function openNoteInline(notePath) {
@@ -2216,36 +2194,48 @@ export function mountHome(host, route, ctx) {
     }
   }
 
+  function applyPlansRead(plansRes, { verified = true, editingSelected = false, readEpochs = null } = {}) {
+    if (plansRes?.emptyRev) planKeeper.setEmptyRev(msId, plansRes.emptyRev);
+    const map = plansRes?.plans || {};
+    const allNs = new Set([
+      ...chapters().map((c) => Number(c.n)),
+      ...Object.keys(map).map(Number),
+    ]);
+    let anyChanged = false;
+    let selectedChanged = false;
+    let promoted = false;
+    for (const numN of allNs) {
+      const prev = plansByN.get(numN);
+      const serverPlan = map[nn(numN)] || map[String(numN)] || null;
+      const fieldFocused = editingSelected && Number(selectedN) === numN;
+      const obs = planKeeper.observeRead(msId, numN, serverPlan, {
+        emptyRev: plansRes?.emptyRev || null,
+        fieldFocused,
+        verified,
+        send: sendPlan,
+        readEpoch: readEpochs ? (readEpochs.get(numN) || 0) : undefined,
+      });
+      if (obs.promotedConflict) promoted = true;
+      const next = syncPlanInMap(numN);
+      const changed = (prev?.rev || '') !== (next?.rev || '') || (prev?.file || '') !== (next?.file || '') || (prev?.plan || '') !== (next?.plan || '');
+      if (changed) {
+        anyChanged = true;
+        if (numN === Number(selectedN)) selectedChanged = true;
+      }
+    }
+    return { anyChanged, selectedChanged, promoted };
+  }
+
   async function reloadPlans() {
     const epoch = ++plansEpoch;
-    const res = await read(`/api/manuscripts/${encodeURIComponent(msId)}/plans`).catch(() => ({ plans: {} }));
-    if (dead || reads.signal.aborted || epoch !== plansEpoch) return;
-    if (res?.emptyRev) emptyPlanRev = res.emptyRev;
+    const readEpochs = planKeeper.snapshotEpochs(msId);
+    const res = await read(`/api/manuscripts/${encodeURIComponent(msId)}/plans`).catch(() => null);
+    if (dead || reads.signal.aborted || epoch !== plansEpoch || !res) return;
     const active = document.activeElement;
     const editingSelected = Boolean(
       selectedN != null && leftPane.contains(active) && (active?.tagName === 'INPUT' || active?.tagName === 'TEXTAREA')
     );
-    const heldSelected = editingSelected ? plansByN.get(Number(selectedN)) : null;
-
-    const nextMap = new Map();
-    for (const [k, p] of Object.entries(res?.plans || {})) nextMap.set(Number(k), p);
-
-    if (editingSelected) {
-      // Preserve the displayed chapter's revision while the user is actively editing it,
-      // so the next save checks against what they saw instead of silently overwriting the other edit.
-      if (heldSelected) nextMap.set(Number(selectedN), heldSelected);
-      else nextMap.delete(Number(selectedN));
-    }
-
-    const selKey = selectedN != null ? Number(selectedN) : null;
-    const prevSel = selKey != null ? plansByN.get(selKey) : null;
-    const nextSel = selKey != null ? nextMap.get(selKey) : null;
-    const selectedChanged = (prevSel?.rev || '') !== (nextSel?.rev || '') || (prevSel?.file || '') !== (nextSel?.file || '');
-    const anyChanged =
-      nextMap.size !== plansByN.size ||
-      [...nextMap.entries()].some(([k, p]) => plansByN.get(k)?.rev !== p.rev || plansByN.get(k)?.file !== p.file);
-
-    plansByN = nextMap;
+    const { anyChanged, selectedChanged } = applyPlansRead(res, { verified: true, editingSelected, readEpochs });
     if (!anyChanged) return;
     renderPanorama();
     if (!editingSelected && selectedChanged) {
@@ -2274,21 +2264,21 @@ export function mountHome(host, route, ctx) {
     // Leave connections for the page you go to. Do not start the
     // second set of reads if you have already left this one.
     const at = '/api/manuscripts/' + encId;
+    const readEpochs = planKeeper.snapshotEpochs(msId);
     const [draftRes, plansRes, peopleRes] = await Promise.all([
       read(at + '/draft'),
-      read(at + '/plans').catch(() => ({ plans: {} })),
+      read(at + '/plans').catch(() => null),
       read(at + '/people').catch(() => null),
     ]);
     if (reads.signal.aborted) return;
     draft = draftRes;
-    if (plansRes?.emptyRev) emptyPlanRev = plansRes.emptyRev;
-    plansByN = new Map();
-    for (const [k, p] of Object.entries(plansRes?.plans || {})) plansByN.set(Number(k), p);
     people = peopleRes;
 
     stoppedN = resolveStoppedChapter();
     const qCh = Number(route.query?.get?.('ch'));
     selectedN = qCh && chapterByN(qCh) ? qCh : stoppedN;
+    plansByN = new Map();
+    const { promoted } = applyPlansRead(plansRes, { verified: Boolean(plansRes), editingSelected: false, readEpochs });
     const chs = chapters();
     const ps = parts();
     if (ps.length > 1 && chs.length > AUTO_FOLD_THRESHOLD) {
@@ -2300,6 +2290,7 @@ export function mountHome(host, route, ctx) {
     renderHeader();
     renderPanorama();
     renderPlanPane();
+    if (promoted) setStatus('This plan changed elsewhere. Both versions are kept here.');
     readWithNotes(at);
 
     requestAnimationFrame(() => {
@@ -2363,21 +2354,22 @@ export function mountHome(host, route, ctx) {
       const el = stripEl.querySelector(`.sh-chapter[data-n="${selectedN}"]`) || headerEl.querySelector('.sh-write-btn');
       el?.focus({ preventScroll: true });
     },
-    save() {
-      flushPendingPlanSave();
-      return planLine;
+    async save() {
+      await planLine;
+      return planKeeper.settle(msId, sendPlan);
     },
     leave() { reads.abort(); },
     destroy() {
       reads.abort();
-      flushPendingPlanSave();
+      planKeeper.flush(msId, null, sendPlan);
       dead = true;
+      unsubscribeKeeper();
       clearTimeout(statusTimer);
       cancelAnimationFrame(redrawStrandsRaf);
       document.removeEventListener('keydown', onKey);
       ro.disconnect();
       root.remove();
-      return planLine;
+      return planLine.then(() => planKeeper.settle(msId));
     },
   };
 }
