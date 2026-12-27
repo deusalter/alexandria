@@ -82,7 +82,7 @@ async function rebuild(dir, caches) {
       index._recoverFromCorruption();
       await index.sync({ force: true }).catch(() => {});
     } else if (path.resolve(file) === path.resolve(noteIndexDbPath(dir))) {
-      closeNoteIndex(dir);
+      await closeNoteIndex(dir);
       await setAside(file).catch(() => {});
       await syncNoteIndex(dir).catch(() => {});
     }

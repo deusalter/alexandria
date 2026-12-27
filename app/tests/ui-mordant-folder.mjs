@@ -22,17 +22,28 @@ try {
 
   await runner.check('every note has its leaf, one without words a bud, and the longer ago it was written on the less colour it has', async () => {
     const p = await open('#human-memory/f/Garden'); await p.waitForSelector('.m-foot', { state: 'attached' }); const all = await rows(p), of = (name) => all.find((r) => r.name.startsWith(name));
+    equal(all.length, 4, 'notes in Garden itself');
+    equal(await p.locator('.fp-dir').allTextContents(), ['Soil2 notes', 'Trees1 note'], 'each branch once');
+    for (const name of ['Soil', 'Trees']) {
+      await p.locator('.fp-dir', { hasText: name }).click();
+      await p.waitForSelector(`.fp[data-held="folder Garden/${name}"] .m-foot`, { state: 'attached' });
+      all.push(...await rows(p));
+      await p.locator('.nc-up a', { hasText: 'Garden' }).click();
+    }
     equal(all.length, 7, 'notes'); ok(all.every((r) => r.stem === 2 && r.leaf !== r.bud), 'a stem and a leaf or a bud: ' + JSON.stringify(all)); equal(all.filter((r) => r.bud).map((r) => r.name), ['Names'], 'in bud');
     const much = ['Hedges', 'Clay', 'Pear', 'Compost', 'First plan'].map((name) => of(name).much); ok(much[0] === 1 && much[1] === 1 && much[2] < 1 && much[3] < much[2] && much[4] < much[3] && much[4] > 0, 'colour by age: ' + much);
     equal(of('Clay').dye, of('Compost').dye, 'one folder, one dye'); equal(new Set(['Hedges', 'Clay', 'Pear'].map((name) => of(name).dye)).size, 3, 'three folders, three dyes'); equal(of('First plan').dye, of('Hedges').dye, 'the folder itself'); await p.close();
     // Of an earlier year the list says the month and no day: then the middle of that month is meant.
-    const q = await open('#human-memory/f/Garden', 'mordant', null, new Date(2028, 0, 1, 12).getTime()); await q.waitForSelector('.m-foot', { state: 'attached' }); equal(await q.$$eval('a.fp-row [data-days]', (l) => [...new Set(l.map((e) => e.dataset.days))].slice(0, 2)), ['200', '231'], 'since the middle of June and of May'); await q.close();
+    const q = await open('#human-memory/f/Garden', 'mordant', null, new Date(2028, 0, 1, 12).getTime()); await q.waitForSelector('.m-foot', { state: 'attached' });
+    equal(await q.locator('a.fp-row [data-days]').first().getAttribute('data-days'), '200', 'since the middle of June');
+    await q.locator('.fp-dir', { hasText: 'Trees' }).click();
+    equal(await q.locator('.fp[data-held="folder Garden/Trees"] [data-days]').first().getAttribute('data-days'), '231', 'since the middle of May'); await q.close();
   });
   await runner.check('nothing of it lies on a word, in three windows, and the stem goes on from row to row', async () => {
     for (const size of [{ width: 1280, height: 800 }, { width: 1920, height: 1080 }, { width: 900, height: 800 }]) {
       const p = await open('#human-memory/f/Garden', 'mordant', size); await p.waitForSelector('.m-foot', { state: 'attached' });
       const bad = await p.evaluate(() => {
-        const box = (r) => [r.left, r.top, r.right, r.bottom], words = [...document.querySelectorAll('.fp :is(b, .fp-opening, .fp-in, .fp-when, .ns-title)')].filter((e) => e.textContent).map((e) => { const r = document.createRange(); r.selectNodeContents(e); const end = e.getBoundingClientRect().bottom; return [e.textContent, ...[...r.getClientRects()].filter((c) => c.top < end - 2).map(box)]; }), out = [];
+        const box = (r) => [r.left, r.top, r.right, r.bottom], words = [...document.querySelectorAll('.fp :is(b, .fp-opening, .fp-dir span, .fp-when, .ns-title)')].filter((e) => e.textContent).map((e) => { const r = document.createRange(); r.selectNodeContents(e); const end = e.getBoundingClientRect().bottom; return [e.textContent, ...[...r.getClientRects()].filter((c) => c.top < end - 2).map(box)]; }), out = [];
         for (const e of document.querySelectorAll('.m-one, .m-unopened, .m-up > path, .m-on > path, .m-roots > path')) { const g = box(e.getBoundingClientRect()); for (const [text, ...at] of words) for (const w of at) if (g[0] < w[2] - 1 && g[2] > w[0] + 1 && g[1] < w[3] - 5 && g[3] > w[1] + 5) out.push(text.slice(0, 20)); }
         const all = [...document.querySelectorAll('a.fp-row')]; all.slice(1).forEach((r, i) => { const end = all[i].querySelector('.m-on > path').getBoundingClientRect(), on = r.querySelector('.m-up > path').getBoundingClientRect(); if (Math.abs(end.bottom - on.top) > 1.5) out.push('a gap above ' + r.querySelector('b').textContent); }); return out;
       }); equal(bad, [], `at ${size.width}`); await p.close();

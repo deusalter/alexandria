@@ -174,6 +174,13 @@ export function fonts() {
       else if (/open ?font|\bOFL\b|scripts\.sil\.org|openfontlicense/i.test(terms)) licences.add('OFL-1.1');
       if (names[0]) copyrights.add(names[0].replace(/\s+/g, ' '));
     }
+    // Some subsetters omit name-table records. Keep the foundry's original notice alongside those files.
+    for (const file of ['OFL.txt', 'LICENSE.md']) {
+      const notice = path.join(root, entry.name, file);
+      if (!fs.existsSync(notice)) continue;
+      const [credit, terms] = read(notice).split(/This Font Software is licensed under the SIL Open Font License, Version 1\.1/i);
+      if (terms && /^Copyright/i.test(credit)) { licences.add('OFL-1.1'); copyrights.clear(); copyrights.add(credit.trim()); }
+    }
     if (licences.size !== 1 || !copyrights.size) throw new Error(`ui/fonts/${entry.name}: cannot tell its licence from the files: add it by hand in scripts/licences.mjs`);
     return { name: entry.name, family: families.get(entry.name) || entry.name, licence: [...licences][0], copyrights: [...copyrights] };
   });

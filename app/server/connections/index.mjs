@@ -195,7 +195,7 @@ export async function lookForDiscovery(
     return {
       status: 'none',
       modeOff: true,
-      reason: 'Discoveries are turned off. Switch mode to "ask" or "daily" in settings first.',
+      reason: 'Discoveries are turned off. Switch mode to "ask" first.',
       attempts: 0,
     };
   }

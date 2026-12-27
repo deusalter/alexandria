@@ -50,9 +50,10 @@ for (let i = 2; i < process.argv.length; i++) {
     want.push(arg);
   }
 }
+const timed = new Set(['ui-speed-archive.mjs', 'server-pauses.mjs']);
 const all = fs.readdirSync(DIR).filter((f) => f.endsWith('.mjs') && !NOT_TESTS.has(f))
   // Timings need a machine to themselves. Ask for this suite by name.
-  .filter((f) => f !== 'ui-speed-archive.mjs' || want.includes('ui-speed-archive') || want.includes(f))
+  .filter((f) => !timed.has(f) || want.includes(f.slice(0, -4)) || want.includes(f))
   .filter((f) => !want.length || want.some((w) => f.includes(w))).sort();
 // ALEX_TEST_PART=2/6 runs the second of six parts, as on GitHub, where each part has a machine of its own. The longest
 // suites go first, each to the part with least to do. Seconds as measured on GitHub Actions; the rest are guessed from the name.
@@ -82,8 +83,8 @@ const SECONDS = {
   'ui-obsidian-everything': 73, 'ui-templates': 73, 'ui-reader-visit': 70, 'ui-desk-citing': 68, 'ui-start': 66, 'ui-morning-marks': 65,
   'ui-people': 65, 'ui-text-on-demand': 64, 'ui-graph-past': 58, 'ui-desk-press': 61, 'ui-desk-backup': 60, 'ui-graph-hosted-a': 60, 'ui-scholar-evidence': 60,
   'ui-desk-sources': 59, 'ui-notes': 59, 'ui-desk-suggesting': 56, 'ui-only-page': 56, 'ui-reader-returns': 56, 'ui-still-waiting': 56, 'ui-daybook': 54, 'ui-openings': 58, 'ui-openings-studio': 35,
-  'ui-details': 53, 'ui-kept': 53, 'ui-reader-long': 52, 'ui-a11y': 51, 'ui-desk-pictures': 51, 'ui-discoveries': 50, 'ui-guide': 50, 'ui-said-reader': 50,
-  'ui-scale': 48, 'ui-agents-see': 47, 'ui-two': 45, 'ui-discoveries-notes': 44, 'ui-desk-bring-in': 43, 'ui-first-book': 42,
+  'ui-details': 53, 'ui-kept': 53, 'ui-reader-long': 52, 'ui-a11y': 51, 'ui-desk-pictures': 51, 'ui-guide': 50, 'ui-said-reader': 50,
+  'ui-scale': 48, 'ui-agents-see': 47, 'ui-two': 45, 'ui-desk-bring-in': 43, 'ui-first-book': 42,
   'ui-said-studio': 41, 'ui-aloud-draft': 40, 'ui-graph-days': 38, 'ui-note-follows': 38, 'ui-composed': 37, 'ui-desk-questions': 37, 'ui-desk-quoting': 37,
   'ui-target': 37, 'ui-writing-days': 37, 'ui-desk-table': 36, 'speed-budget': 34, 'ui-graph-titles': 34, 'ui-unsent': 34, 'ui-agents-own': 33,
   'ui-first-line-mark': 33, 'ui-said-journey': 33, 'ui-said-notes': 33, 'ui-said-agents': 29, 'ui-obsidian-canvas': 28, 'ui-walk-library': 28,
@@ -91,7 +92,7 @@ const SECONDS = {
   'agents-closed-names': 24, 'self-check': 24, 'ui-faces': 24, 'ui-said-answers': 24, 'data-copies-private': 23, 'ui-first-weeks': 23, 'ui-graph-rest-a': 23,
   'ui-reader-pdf': 23, 'ui-reader-scripts': 23, 'connections-while-writing': 22, 'ui-library-import': 22, 'ui-movein': 22,
   'ui-walk-reader': 22, 'agents-private-many': 21, 'reader-set': 21, 'ui-agents-walk': 21, 'ui-words': 21, 'look': 20, 'ui-ask-in-sight': 20,
-  'ui-walk-themes-a': 20, 'ui-discovery-reply': 19, 'ui-said-within': 19, 'ui-walk-memory': 19, 'agents-private': 18, 'ui-any-day': 18, 'ui-direction': 18,
+  'ui-walk-themes-a': 20, 'ui-said-within': 19, 'ui-walk-memory': 19, 'agents-private': 18, 'ui-any-day': 18, 'ui-direction': 18,
   'ui-walk-shell': 18, 'connections-routes': 17, 'durability': 17, 'export-pdf-resilience': 17, 'ui-read-far': 17, 'ui-search-finds': 17, 'ui-sheet': 17,
   'connections-candidates': 16, 'data-large-library': 16, 'self-check-plain': 16, 'connections-look': 15, 'ui-said-choices': 15, 'ui-walk-studio': 15,
   'self-check-books': 14, 'ui-a11y-foundation': 14, 'ui-marks-of-a-day': 14, 'ui-obsidian-embeds': 14, 'ui-reader-plate': 14, 'ui-walk-ask-arrange': 14,
@@ -175,7 +176,7 @@ const run = (file, round = 1) => new Promise((resolve) => {
     if (repeat === 1 || !ok) {
       const prefix = repeat > 1 ? `[${round}/${repeat}] ` : '';
       console.log(`${ok ? 'ok  ' : 'FAIL'} ${prefix}${file} ${(ms / 1000).toFixed(1)}s`);
-      if (!ok || file === 'ui-speed-archive.mjs') console.log(out.trim());
+      if (!ok || timed.has(file)) console.log(out.trim());
     }
     resolve({ ok, ms, failingChecks: ok ? [] : failingChecksOf(out, code) }); });
 });

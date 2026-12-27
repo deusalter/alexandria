@@ -224,8 +224,7 @@ export function buildApplicationMenuTemplate({
       { label: 'Reader', accelerator: 'CmdOrCtrl+2', click: call('navigate', '#reader') },
       { label: 'Studio', accelerator: 'CmdOrCtrl+3', click: call('navigate', '#studio') },
       { label: 'Notes', accelerator: 'CmdOrCtrl+4', click: call('navigate', '#human-memory') },
-      { label: 'Discoveries', accelerator: 'CmdOrCtrl+5', click: call('navigate', '#discovery') },
-      { label: 'Graph', accelerator: 'CmdOrCtrl+6', click: call('navigate', '#graph') },
+      { label: 'Graph', accelerator: 'CmdOrCtrl+5', click: call('navigate', '#graph') },
     ],
   };
 
