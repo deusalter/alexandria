@@ -286,6 +286,29 @@ function projectHref(p) {
 
 const unsavedPlansByMs = new Map();
 const planConflictsByMs = new Map();
+let planEditSeq = 0; // monotonic across visits and departures so older saves never overwrite newer edits
+const nextEditSeq = () => ++planEditSeq;
+
+function stampPatchSeqs(patch, seq) {
+  const seqs = {};
+  for (const k of Object.keys(patch || {})) seqs[k] = seq;
+  return seqs;
+}
+
+function mergeOrderedPatch(targetPatch, targetSeqs, incomingPatch, incomingSeqs) {
+  const patch = { ...(targetPatch || {}) };
+  const fieldSeqs = { ...(targetSeqs || {}) };
+  for (const [k, v] of Object.entries(incomingPatch || {})) {
+    const inSeq = Number(incomingSeqs?.[k] || 0);
+    const curSeq = Number(fieldSeqs[k] || 0);
+    if (inSeq >= curSeq) {
+      patch[k] = v;
+      fieldSeqs[k] = inSeq;
+    }
+  }
+  return { patch, fieldSeqs };
+}
+
 function mapForMs(store, msId) {
   if (!store.has(msId)) store.set(msId, new Map());
   return store.get(msId);
@@ -1642,9 +1665,12 @@ export function mountHome(host, route, ctx) {
   const spot = (list, i, text) => (list[i] === text ? i : list.indexOf(text));
 
   /** patch: what changes, or (plan) => what changes, null for nothing. */
-  const saveChapterPlan = (n, patch, more) => inTurn(() => savePlanNow(n, patch, more));
+  const saveChapterPlan = (n, patch, more = {}) => {
+    const editSeq = more.editSeq ?? (patch != null ? nextEditSeq() : 0);
+    return inTurn(() => savePlanNow(n, patch, { ...more, editSeq }));
+  };
 
-  async function savePlanNow(n, given, { undoLabel = null, prevSnapshot = null, undoFn = null, expectedRevOverride = null, conflictRef = null } = {}) {
+  async function savePlanNow(n, given, { undoLabel = null, prevSnapshot = null, undoFn = null, expectedRevOverride = null, conflictRef = null, editSeq = 0 } = {}) {
     const numN = Number(n);
     if (conflictRef && planConflictByN.get(numN) !== conflictRef) {
       conflictRef.resolving = false;
@@ -1656,12 +1682,17 @@ export function mountHome(host, route, ctx) {
     const wanted = typeof given === 'function' ? given(planNow(numN)) : given;
     const startedConflict = conflictRef || null;
     if (!wanted && !prevEntry && !startedConflict) return cur;
-    const patch = startedConflict
-      ? { ...(prevEntry?.patch || {}), ...(wanted || {}), ...(startedConflict.localPatch || {}) }
-      : { ...(prevEntry?.patch || {}), ...wanted };
+    const wantedSeq = editSeq || (wanted ? nextEditSeq() : 0);
+    let merged = mergeOrderedPatch(prevEntry?.patch, prevEntry?.fieldSeqs, wanted, stampPatchSeqs(wanted, wantedSeq));
+    if (startedConflict) {
+      merged = mergeOrderedPatch(merged.patch, merged.fieldSeqs, startedConflict.localPatch, startedConflict.fieldSeqs);
+    }
+    const { patch, fieldSeqs } = merged;
     if (!startedConflict && expectedRevOverride === null && planConflictByN.has(numN)) {
       const activeConflict = planConflictByN.get(numN);
-      activeConflict.localPatch = { ...activeConflict.localPatch, ...patch };
+      const nextC = mergeOrderedPatch(activeConflict.localPatch, activeConflict.fieldSeqs, patch, fieldSeqs);
+      activeConflict.localPatch = nextC.patch;
+      activeConflict.fieldSeqs = nextC.fieldSeqs;
       unsavedByN.delete(numN);
       if (!dead && numN === Number(selectedN)) renderPlanPane();
       return null;
@@ -1672,20 +1703,26 @@ export function mountHome(host, route, ctx) {
         startedConflict.resolving = false;
         startedConflict.resolvingPromise = null;
         if (planConflictByN.get(numN) === startedConflict) {
-          startedConflict.localPatch = { ...patch, ...(startedConflict.localPatch || {}) };
+          const nextC = mergeOrderedPatch(startedConflict.localPatch, startedConflict.fieldSeqs, patch, fieldSeqs);
+          startedConflict.localPatch = nextC.patch;
+          startedConflict.fieldSeqs = nextC.fieldSeqs;
           unsavedByN.delete(numN);
         }
       } else if (planConflictByN.has(numN)) {
         const activeConflict = planConflictByN.get(numN);
-        activeConflict.localPatch = { ...activeConflict.localPatch, ...patch };
+        const nextC = mergeOrderedPatch(activeConflict.localPatch, activeConflict.fieldSeqs, patch, fieldSeqs);
+        activeConflict.localPatch = nextC.patch;
+        activeConflict.fieldSeqs = nextC.fieldSeqs;
         unsavedByN.delete(numN);
       } else {
-        unsavedByN.set(numN, { patch, baseRev: '' });
+        const curU = unsavedByN.get(numN);
+        const nextU = mergeOrderedPatch(curU?.patch, curU?.fieldSeqs, patch, fieldSeqs);
+        unsavedByN.set(numN, { patch: nextU.patch, fieldSeqs: nextU.fieldSeqs, baseRev: curU?.baseRev || '' });
       }
       if (!dead) setStatus('Could not verify the current chapter plan.');
       return null;
     }
-    const sentLocalSnap = startedConflict ? JSON.stringify(startedConflict.localPatch || {}) : null;
+    const sentFieldSeqs = { ...fieldSeqs };
     plansEpoch++;
     const payload = { ...patch, expectedRev: useRev };
     try {
@@ -1695,18 +1732,37 @@ export function mountHome(host, route, ctx) {
         startedConflict.resolving = false;
         startedConflict.resolvingPromise = null;
       }
-      const newerWhilePending =
-        startedConflict &&
-        planConflictByN.get(numN) === startedConflict &&
-        JSON.stringify(startedConflict.localPatch || {}) !== sentLocalSnap
-          ? { ...startedConflict.localPatch }
-          : null;
-      if (!startedConflict || planConflictByN.get(numN) === startedConflict) planConflictByN.delete(numN);
-      unsavedByN.delete(numN);
+      let newerPatch = null;
+      let newerSeqs = null;
+      if (startedConflict && planConflictByN.get(numN) === startedConflict) {
+        for (const [k, v] of Object.entries(startedConflict.localPatch || {})) {
+          const s = Number(startedConflict.fieldSeqs?.[k] || 0);
+          if (s > Number(sentFieldSeqs[k] || 0)) {
+            if (!newerPatch) { newerPatch = {}; newerSeqs = {}; }
+            newerPatch[k] = v;
+            newerSeqs[k] = s;
+          }
+        }
+        planConflictByN.delete(numN);
+      }
+      const curU = unsavedByN.get(numN);
+      if (curU) {
+        for (const [k, v] of Object.entries(curU.patch || {})) {
+          const s = Number(curU.fieldSeqs?.[k] || 0);
+          if (s > Number(sentFieldSeqs[k] || 0)) {
+            if (!newerPatch) { newerPatch = {}; newerSeqs = {}; }
+            if (s >= Number(newerSeqs[k] || 0)) {
+              newerPatch[k] = v;
+              newerSeqs[k] = s;
+            }
+          }
+        }
+        unsavedByN.delete(numN);
+      }
       if (res.plan?.file || res.plan?.source) plansByN.set(numN, res.plan);
       else plansByN.delete(numN);
-      if (newerWhilePending) {
-        unsavedByN.set(numN, { patch: newerWhilePending, baseRev: res.plan?.rev || emptyPlanRev || '' });
+      if (newerPatch) {
+        unsavedByN.set(numN, { patch: newerPatch, fieldSeqs: newerSeqs, baseRev: res.plan?.rev || emptyPlanRev || '' });
         saveChapterPlan(numN, null);
       }
       if (dead) return res.plan || null;
@@ -1728,8 +1784,9 @@ export function mountHome(host, route, ctx) {
       }
       if (err.status === 409 && err.data?.plan) {
         if (startedConflict && planConflictByN.get(numN) !== startedConflict) return null;
-        const prevLocal = planConflictByN.get(numN)?.localPatch || {};
-        planConflictByN.set(numN, { serverPlan: err.data.plan, localPatch: { ...patch, ...prevLocal } });
+        const prevC = planConflictByN.get(numN);
+        const nextC = mergeOrderedPatch(prevC?.localPatch, prevC?.fieldSeqs, patch, fieldSeqs);
+        planConflictByN.set(numN, { serverPlan: err.data.plan, localPatch: nextC.patch, fieldSeqs: nextC.fieldSeqs });
         unsavedByN.delete(numN);
         if (!dead) {
           if (numN === Number(selectedN)) showPlanConflictBanner(numN);
@@ -1738,16 +1795,22 @@ export function mountHome(host, route, ctx) {
       } else {
         if (startedConflict) {
           if (planConflictByN.get(numN) === startedConflict) {
-            startedConflict.localPatch = { ...patch, ...(startedConflict.localPatch || {}) };
+            const nextC = mergeOrderedPatch(startedConflict.localPatch, startedConflict.fieldSeqs, patch, fieldSeqs);
+            startedConflict.localPatch = nextC.patch;
+            startedConflict.fieldSeqs = nextC.fieldSeqs;
             unsavedByN.delete(numN);
             if (!dead && numN === Number(selectedN)) showPlanConflictBanner(numN);
           }
         } else if (planConflictByN.has(numN)) {
           const activeConflict = planConflictByN.get(numN);
-          activeConflict.localPatch = { ...patch, ...(activeConflict.localPatch || {}) };
+          const nextC = mergeOrderedPatch(activeConflict.localPatch, activeConflict.fieldSeqs, patch, fieldSeqs);
+          activeConflict.localPatch = nextC.patch;
+          activeConflict.fieldSeqs = nextC.fieldSeqs;
           unsavedByN.delete(numN);
         } else {
-          unsavedByN.set(numN, { patch, baseRev: useRev });
+          const curU = unsavedByN.get(numN);
+          const nextU = mergeOrderedPatch(curU?.patch, curU?.fieldSeqs, patch, fieldSeqs);
+          unsavedByN.set(numN, { patch: nextU.patch, fieldSeqs: nextU.fieldSeqs, baseRev: curU?.baseRev || useRev });
         }
         if (!dead) setStatus(err.message || 'Could not save plan.');
       }
@@ -1799,8 +1862,10 @@ export function mountHome(host, route, ctx) {
               const c = planConflictByN.get(Number(n));
               if (!c || c.resolving) return;
               const liveText = leftPane.querySelector('.sh-plan-text')?.value?.trim();
-              if (c.localPatch.plan !== undefined && liveText !== undefined) {
-                c.localPatch = { ...c.localPatch, plan: liveText };
+              if (c.localPatch.plan !== undefined && liveText !== undefined && liveText !== c.localPatch.plan) {
+                const nextC = mergeOrderedPatch(c.localPatch, c.fieldSeqs, { plan: liveText }, { plan: nextEditSeq() });
+                c.localPatch = nextC.patch;
+                c.fieldSeqs = nextC.fieldSeqs;
               }
               c.resolving = true;
               const p = saveChapterPlan(n, null, {
@@ -1848,7 +1913,7 @@ export function mountHome(host, route, ctx) {
       conflict.resolvingPromise.finally(() => {
         if (!dead && myBanner.isConnected && Number(selectedN) === Number(n)) {
           showPlanConflictBanner(n);
-          if (!planConflictByN.has(Number(n))) reloadPlans();
+          if (!planConflictByN.has(Number(n))) reloadPlans({ forceRev: true });
         }
       });
     }
@@ -2056,7 +2121,9 @@ export function mountHome(host, route, ctx) {
       const next = planArea.value.trim();
       const activeConflict = planConflictByN.get(n);
       if (activeConflict) {
-        activeConflict.localPatch = { ...activeConflict.localPatch, plan: next };
+        const nextC = mergeOrderedPatch(activeConflict.localPatch, activeConflict.fieldSeqs, { plan: next }, { plan: nextEditSeq() });
+        activeConflict.localPatch = nextC.patch;
+        activeConflict.fieldSeqs = nextC.fieldSeqs;
         return;
       }
       const typed = planArea.value;
@@ -2066,7 +2133,9 @@ export function mountHome(host, route, ctx) {
       autoGrow();
       const activeConflict = planConflictByN.get(n);
       if (activeConflict) {
-        activeConflict.localPatch = { ...activeConflict.localPatch, plan: planArea.value.trim() };
+        const nextC = mergeOrderedPatch(activeConflict.localPatch, activeConflict.fieldSeqs, { plan: planArea.value.trim() }, { plan: nextEditSeq() });
+        activeConflict.localPatch = nextC.patch;
+        activeConflict.fieldSeqs = nextC.fieldSeqs;
         return;
       }
       clearTimeout(savePlanTimer);
@@ -2732,7 +2801,7 @@ export function mountHome(host, route, ctx) {
     for (const [n, entry] of [...unsavedByN.entries()]) {
       if (!entry.baseRev) {
         if (plansVerified) {
-          planConflictByN.set(n, { serverPlan: planOf(n), localPatch: { ...entry.patch } });
+          planConflictByN.set(n, { serverPlan: planOf(n), localPatch: { ...entry.patch }, fieldSeqs: { ...(entry.fieldSeqs || {}) } });
           unsavedByN.delete(n);
           promoted = true;
         }
@@ -2806,7 +2875,7 @@ export function mountHome(host, route, ctx) {
     }
   }
 
-  async function reloadPlans() {
+  async function reloadPlans({ forceRev = false } = {}) {
     const epoch = ++plansEpoch;
     const res = await read(`/api/manuscripts/${encodeURIComponent(msId)}/plans`).catch(() => ({ plans: {} }));
     if (dead || reads.signal.aborted || epoch !== plansEpoch) return;
@@ -2817,12 +2886,12 @@ export function mountHome(host, route, ctx) {
     const editingSelected = Boolean(
       selectedN != null && leftPane.contains(active) && (active?.tagName === 'INPUT' || active?.tagName === 'TEXTAREA')
     );
-    const heldSelected = editingSelected ? plansByN.get(Number(selectedN)) : null;
+    const heldSelected = editingSelected && !forceRev ? plansByN.get(Number(selectedN)) : null;
 
     const nextMap = new Map();
     for (const [k, p] of Object.entries(res?.plans || {})) nextMap.set(Number(k), p);
 
-    if (editingSelected) {
+    if (editingSelected && !forceRev) {
       // Preserve the displayed chapter's revision while the user is actively editing it,
       // so the next save checks against what they saw instead of silently overwriting the other edit.
       if (heldSelected) nextMap.set(Number(selectedN), heldSelected);

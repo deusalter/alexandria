@@ -280,14 +280,46 @@ function matchOutlineChapters(existingChapters, outlineChapters) {
   });
 }
 
+function quickFrontMatter(raw) {
+  let title = '';
+  let closed = false;
+  if (!raw.startsWith('---')) return { title, closed };
+  const firstNl = raw.indexOf('\n');
+  if (firstNl === -1 || !/^---[ \t]*\r?$/.test(raw.slice(0, firstNl))) return { title, closed };
+  let cur = firstNl + 1;
+  while (cur < raw.length) {
+    const nl = raw.indexOf('\n', cur);
+    const end = nl === -1 ? raw.length : nl;
+    const line = raw.slice(cur, end).replace(/\r$/, '');
+    cur = nl === -1 ? raw.length : nl + 1;
+    if (/^---[ \t]*$/.test(line)) break;
+    const tm = /^title:\s*(.+?)\s*$/i.exec(line);
+    if (tm) title = tm[1].replace(/^['"]|['"]$/g, '').trim();
+    if (/^allowAgents:\s*false\b/i.test(line)) closed = true;
+  }
+  return { title, closed };
+}
+
 async function ensureNoteOpenToOutline(archiveDir, relPath) {
   const norm = validateRelPath(relPath);
   const exclusions = await exclusionsForAgents(archiveDir);
   const access = agentAccess(exclusions);
   if (!access(norm).allowed) throw httpError(403, 'Closed notes cannot be used to lay out chapters.');
-  const note = await getNote(archiveDir, norm, { partial: true });
-  if (note.allowAgents === false) throw httpError(403, 'Closed notes cannot be used to lay out chapters.');
-  return { norm, note };
+  const raw = await readSafeNoteRaw(archiveDir, norm);
+  if (raw === null) throw httpError(404, 'Note not found.');
+  const fm = quickFrontMatter(raw);
+  if (fm.closed) throw httpError(403, 'Closed notes cannot be used to lay out chapters.');
+  const fallbackTitle = norm.split('/').pop().replace(/\.md$/i, '');
+  return {
+    norm,
+    note: {
+      path: norm,
+      title: fm.title || fallbackTitle,
+      content: raw,
+      rev: hashBytes(Buffer.from(raw, 'utf8')),
+      allowAgents: true,
+    },
+  };
 }
 
 async function readSafeNoteRaw(archiveDir, relPath) {
@@ -317,7 +349,7 @@ export async function listOutlineNotes(archiveDir, msId) {
   await Promise.all(
     pool.map(async (n) => {
       const raw = (await readSafeNoteRaw(archiveDir, n.path)) || '';
-      if (!raw || raw.length < 40) return;
+      if (!raw || raw.length < 40 || quickFrontMatter(raw).closed) return;
       const headings = parseOutlineMarkdown(raw);
       const det = detectOutlineLevels(headings);
       if (!det.isOutline) return;
@@ -554,6 +586,7 @@ export async function readOutlineOverlay(archiveDir, msId, { forAgents = false }
     if (!agentAccess(exclusions)(outlineDoc.notePath).allowed) return null;
   }
   const raw = await readSafeNoteRaw(archiveDir, outlineDoc.notePath);
+  if (raw !== null && forAgents && quickFrontMatter(raw).closed) return null;
   if (raw === null) {
     return {
       notePath: outlineDoc.notePath,

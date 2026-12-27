@@ -379,6 +379,55 @@ await check('project-name switcher, Alt+P from Home and writing page, quick cros
   const afterC = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans['02'];
   equal(afterC?.plan, 'Local revised', 'Keep mine after delayed older 500 saves newer Local revised text');
 
+  // Sub-case D: reverse order — older PUT returns 409 FIRST, newer PUT returns 500 SECOND -> Newer must win over Older
+  let relD1 = null, startD1 = null, relD2 = null, startD2 = null;
+  const waitD1 = new Promise((r) => { startD1 = r; });
+  const waitD2 = new Promise((r) => { startD2 = r; });
+  let heldD1 = true, heldD2 = true;
+  await p.unroute(`**/api/manuscripts/${t.MS}/plans/**`);
+  await p.route(`**/api/manuscripts/${t.MS}/plans/**`, async (r) => {
+    if (r.request().method() === 'PUT' && r.request().url().endsWith('/plans/2')) {
+      const body = JSON.parse(r.request().postData() || '{}');
+      if (heldD1 && body.plan === 'Older D') {
+        heldD1 = false;
+        startD1?.();
+        await new Promise((res) => { relD1 = res; });
+        return r.continue(); // hits real 409 against Other D
+      }
+      if (heldD2 && body.plan === 'Newer D') {
+        heldD2 = false;
+        startD2?.();
+        await new Promise((res) => { relD2 = res; });
+        return r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"Late failure"}' });
+      }
+    }
+    return r.continue();
+  });
+  await p.fill('.sh-plan-text', 'Older D');
+  await p.evaluate((id) => { location.hash = `#studio/${id}/home`; }, vol2);
+  await p.waitForFunction((id) => document.querySelector('.page.studio-home')?.dataset.ms === id, vol2);
+  await waitD1;
+  await p.evaluate((id) => { location.hash = `#studio/${id}/home?ch=2`; }, t.MS);
+  await p.waitForFunction((id) => document.querySelector('.page.studio-home')?.dataset.ms === id && Number(document.querySelector('.sh-pane-plan')?.dataset.n) === 2, t.MS);
+  await p.fill('.sh-plan-text', 'Newer D');
+  await p.evaluate((id) => { location.hash = `#studio/${id}/home`; }, vol2);
+  await p.waitForFunction((id) => document.querySelector('.page.studio-home')?.dataset.ms === id, vol2);
+  await waitD2;
+  // Advance server while both are held so Older D hits 409 first, then Newer D returns 500 second
+  const preD = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans['02'];
+  await a.api('PUT', `/api/manuscripts/${t.MS}/plans/2`, { plan: 'Other D', expectedRev: preD.rev });
+  relD1?.(); relD1 = null;
+  await new Promise((r) => setTimeout(r, 150));
+  relD2?.(); relD2 = null;
+  await new Promise((r) => setTimeout(r, 150));
+  await p.evaluate((id) => { location.hash = `#studio/${id}/home?ch=2`; }, t.MS);
+  await p.waitForSelector('.sh-plan-conflict');
+  equal(await p.locator('.sh-plan-text').inputValue(), 'Newer D', 'older 409 followed by newer 500 preserves Newer D');
+  await p.click('.sh-plan-conflict-btn:has-text("Keep mine")');
+  await p.waitForFunction(() => !document.querySelector('.sh-plan-conflict'));
+  const afterD = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans['02'];
+  equal(afterD?.plan, 'Newer D', 'Keep mine after older 409 + newer 500 saves Newer D');
+
   // 8. Unknown original revision (failed initial GET /plans) promotes to conflict on return instead of overwriting remote questions
   let failGetPlans = true;
   await p.route(`**/api/manuscripts/${soloId}/plans`, (r) => {
