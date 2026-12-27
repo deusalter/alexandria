@@ -478,7 +478,7 @@ export async function findWhileWriting(archiveDir, opts = {}) {
   const maybeYield = createYieldBudget(10);
   const withIndex = (fn) => withArchiveIndex(archiveDir, async (idx) => {
     if (opts.sync !== false) {
-      if (idx.isColdIndexing() && idx.getIndexingState().totalWorks <= 12) await idx.waitForColdIndex();
+      await idx.waitForSmallLibrary();
       if (idx.watching || !idx._hasSyncedOnce || opts.sync === true) await idx.sync();
     }
     return fn(idx);

@@ -5,6 +5,8 @@ import { A, AGENTS, agentName, api, date, hasWords, isChapter, nameless, openCha
 import { on } from '../bus.js';
 import { every, keyLabel, run, whileTyping } from '../commands.js';
 import { h } from '../dom.js';
+import { chosenFace, family, resolveFace, titleOf, voices } from '../typefaces.js';
+import { faceList } from '../face-list.js';
 import { HELD, PLACE_KEYS } from '../everywhere.js';
 import { dayOf } from '../morning.js';
 import { below, choice, markChoice, roam, toast } from '../pieces.js';
@@ -61,6 +63,7 @@ async function sample() {
   return FIRST;
 }
 function look(host) {
+  let list;
   const row = h('div', { class: 'looks', role: 'radiogroup', 'aria-label': 'Theme' }, themeOrder.map(id => h('button', { type: 'button', class: 'look', role: 'radio', 'data-id': id, 'aria-label': themes[id].name, onclick: () => userSetTheme(id, { quiet: true, show: turn }) },
     h('span', { class: 'look-name', 'aria-hidden': 'true' }, themes[id].name),
     h('span', { class: 'look-in', 'aria-hidden': 'true' }, h('b', null, themes[id].name)))));
@@ -75,8 +78,32 @@ function look(host) {
   };
   roam(row, id => userSetTheme(id, { quiet: true, show: turn }));
   draw();
-  host.append(row, lines(line('Light', light), line('Opens at', opens)));
-  return on('theme', draw);
+  const slot = h('div');
+  const choices = Object.entries(voices).map(([voice, label]) => {
+    const say = () => {
+      const id = chosenFace(store, voice), name = titleOf(id);
+      button.textContent = name;
+      button.setAttribute('aria-label', label + ' · ' + name);
+      button.style.setProperty('--cut', family(id));
+      resolveFace(id, say);
+    };
+    const button = word('', () => {
+      list?.destroy();
+      row.hidden = true;
+      const words = [...row.querySelector('.look-words')?.children || []].map(l => l.textContent).join(' ') || FIRST.words;
+      list = faceList({ store, voice, host: slot, words, done() {
+        list = null; row.hidden = false; say(); button.focus();
+      } });
+      host.parentNode.scrollTop = 0;
+    });
+    button.classList.add('set-face'); say();
+    return line(label, button);
+  });
+  host.append(slot, row, lines(line('Light', light), ...choices, line('Opens at', opens)));
+  const stop = on('theme', draw);
+  const leave = () => { list?.destroy(); stop(); };
+  leave.closeOne = () => { if (!list) return false; list.close(); return true; };
+  return leave;
 }
 
 // ---------- agents ----------
@@ -109,7 +136,15 @@ function archive(host) {
   const where = h('span', { class: 'set-path' }), holds = h('span'), desktop = window.alexandriaDesktop;
   const inFolder = desktop?.revealArchive ? [word('Open', () => desktop.revealArchive()), word('Choose another', () => desktop.switchArchive())] : [];
   const words = choice('Words you look up', [['yes', 'Keep'], ['no', 'Do not keep']], store.get('words.keep', true) ? 'yes' : 'no', id => { store.set('words.keep', id === 'yes'); markChoice(words, id); });
-  host.append(lines(line('Folder', where, ...inFolder), line('Holds', holds), line('Words you look up', words), line('Earlier days', h('a', { class: 'word', href: '#days' }, 'Go back')), line('Obsidian', h('a', { class: 'word', href: '#human-memory/movein' }, 'Move in'))));
+  const time = h('span');
+  api('GET', '/api/reading/keep').then(({ keep }) => {
+    const row = choice('Reading time', [['yes', 'Keep'], ['no', 'Do not keep']], keep ? 'yes' : 'no', async id => {
+      try { await api('PUT', '/api/reading/keep', { keep: id === 'yes' }); markChoice(row, id); }
+      catch (e) { toast(e.message); }
+    });
+    time.replaceChildren(row);
+  }).catch(e => { time.textContent = e.message; });
+  host.append(lines(line('Folder', where, ...inFolder), line('Holds', holds), line('Words you look up', words), line('Reading time', time), line('Earlier days', h('a', { class: 'word', href: '#days' }, 'Go back')), line('Obsidian', h('a', { class: 'word', href: '#human-memory/movein' }, 'Move in'))));
   const stop = checkList(host);
   const n = (count, one, many = one + 's') => count ? count.toLocaleString() + ' ' + (count === 1 ? one : many) : null;
   const count = () => api('GET', '/api/health').then(x => {
@@ -295,7 +330,7 @@ function about(host) {
   const desktop = window.alexandriaDesktop, news = desktop?.getUpdateState ? newVersions(desktop) : null, version = A.meta && A.meta.version;
   const guide = line('The guide', word('Read', () => openGuide()));
   api('GET', '/api/starters').then(got => { if (got.guide.newer) guide.lastElementChild.append(word('Add the new one', () => openGuide({ beside: true }))); }).catch(() => {});
-  host.append(h('p', { class: 'set-title' }, 'Alexandria'), lines(guide, version ? line('Version', version) : null, news && news.row, desktop?.revealLogs ? line('Logs', word('Open', () => desktop.revealLogs())) : null), builtWith());
+  host.append(h('p', { class: 'set-title' }, 'Alexandria'), lines(guide, line('The Pharos', h('a', { class: 'word', href: '#pharos' }, 'Open')), version ? line('Version', version) : null, news && news.row, desktop?.revealLogs ? line('Logs', word('Open', () => desktop.revealLogs())) : null), builtWith());
   return news && news.stop;
 }
 
@@ -317,5 +352,5 @@ export function mount(main, route, ctx) {
   nav.addEventListener('keydown', e => { const by = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]; if (by) { e.preventDefault(); step(by); } });
   ctx.onKey([']'], () => step(1));
   ctx.onKey(['['], () => step(-1));
-  return { destroy: () => { unlined(); if (stop) stop(); }, focus: () => nav.querySelector('.on'), closeOne: () => closeNotice(host) };
+  return { destroy: () => { unlined(); if (stop) stop(); }, focus: () => nav.querySelector('.on'), closeOne: () => stop?.closeOne?.() || closeNotice(host) };
 }
