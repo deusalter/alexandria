@@ -27,7 +27,7 @@ export function painted(z, night) {
     layers: [...pots.map((blobs, i) => layer(rgb(PIG[i]), blobs, { seed: i })), layer([.42, .2, .08], hearts, { dens: .8, wob: z })] }], ([picture]) => {
     const all = document.createElement('canvas'); glaze(all, picture, night);
     const wide = all.width / ACROSS; mine.cells = {};
-    CELLS.forEach((name, c) => { const one = document.createElement('canvas'); one.width = one.height = Math.ceil(wide); one.getContext('2d').drawImage(all, -(c % ACROSS) * wide, -Math.floor(c / ACROSS) * wide); mine.cells[name] = one.toDataURL(); });
+    CELLS.forEach((name, c) => { const one = document.createElement('canvas'); one.width = one.height = Math.ceil(wide); one.getContext('2d', { willReadFrequently: true }).drawImage(all, -(c % ACROSS) * wide, -Math.floor(c / ACROSS) * wide); mine.cells[name] = one.toDataURL(); });
     if (coat === mine) document.querySelectorAll('.m-tint:not([href])').forEach((e) => colour(e, mine.cells));
   });
   return null;
@@ -65,7 +65,9 @@ export function vine(el, ctx) {
   const x0 = Math.min(marginRight + 20 * z, pageR.width - 20 * z); // clear of the words on one side and of the window’s scroll bar on the other
   // In the Studio the leaves run with the text past a vine that stands still, so there it is all but straight.
   const sway = P.layer ? 2.6 * z : Math.min(8 * z, Math.max(2, Math.min(x0 - marginRight - 10 * z, pageR.width - x0 - 8 * z)));
-  const top = bodyR.top - pageR.top, H = P.body.offsetHeight * z, look = { z, ink, cells: painted(z, night) };
+  // Studio draws its leaves separately as notes enter the margin. A bare
+  // stem needs no painted flowers or leaves.
+  const top = bodyR.top - pageR.top, H = P.body.offsetHeight * z, look = { z, ink, cells: P.layer && !reader ? null : painted(z, night) };
   const book = (reader && kit.A.get(P.id)?.workId) || P.id || '', seed = G.hashStr(P.id || 'vine') % 997, r = G.rng(seed);
   // The flower stands where the chapter begins, not at the head of its other pages, and never where a note is.
   const title = P.col.querySelector('.text-head'), notes = (P.items.right || []).filter((it) => it.el.parentNode === P.right && it._top != null);
@@ -105,7 +107,13 @@ export function vine(el, ctx) {
   });
   if (P.layer) { // the text runs under the vine: the leaves go with it
     const s = kit.shape('svg', { class: 'm-leaves' }); P.layer.append(s); let count = 0;
-    P.onNotes = () => { const l = P.notes(); for (const it of l) it.leaf ??= count++; s.replaceChildren(); leaves(s, l, 0, x0 - (bodyR.left - pageR.left)); };
+    P.onNotes = () => {
+      const l = P.notes();
+      for (const it of l) it.leaf ??= count++;
+      if (l.length) look.cells = painted(z, night);
+      s.replaceChildren();
+      leaves(s, l, 0, x0 - (bodyR.left - pageR.left));
+    };
   } else leaves(g, notes, top);
 
   if (flowers) {
