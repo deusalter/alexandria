@@ -132,6 +132,7 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
   let loading = null;
   let markedQuote = DEFAULT_QUOTE;
   let didMark = false;
+  let quotedOnSheet = false;
   let draftText = readDraft();
   let timers = [];
   let keyHandler = null;
@@ -141,32 +142,13 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
   const clearTimers = () => { timers.forEach(clearTimeout); timers = []; };
   const ensureMaterial = () => (loading ||= loadStarterMaterial().then((m) => (material = m)));
 
-  /** Station 1: open two-page Reader book of Moby-Dick Chapter 1 illuminated by the beam. */
+  /** Station 1: open two-page Reader book of Moby-Dick Chapter 1; text flows continuously from left page into right page with balanced bottoms and no scrollbar. */
   function renderStation1(mat) {
     layer.replaceChildren();
     const sentences = [];
-    const leftBlocks = mat.blocks.slice(0, 1);
-    const rightBlocks = mat.blocks.slice(1, 4);
-
-    const makeParagraph = (blk, isFirst) => {
-      const p = h('p', { class: isFirst ? 'ph-p drop' : 'ph-p' });
-      const parts = splitSentences(blk.text);
-      parts.forEach((sent, idx) => {
-        const sIdx = sentences.length;
-        const span = h('span', { class: 'ph-sent', 'data-sent': String(sIdx) }, sent);
-        sentences.push({ el: span, text: sent, index: sIdx });
-        p.append(span);
-        if (idx < parts.length - 1) p.append(' ');
-      });
-      return p;
-    };
-
-    const leftPage = h('div', { class: 'ph-page ph-page-left' },
-      h('p', { class: 'ph-chap-label' }, mat.label),
-      h('h2', { class: 'ph-chap-title' }, mat.title),
-      ...leftBlocks.map((b, i) => makeParagraph(b, i === 0)),
-    );
-    const rightPage = h('div', { class: 'ph-page ph-page-right' }, ...rightBlocks.map((b) => makeParagraph(b, false)));
+    const blockSents = mat.blocks.slice(0, 6).map((b) => splitSentences(b.text));
+    const leftPage = h('div', { class: 'ph-page ph-page-left' });
+    const rightPage = h('div', { class: 'ph-page ph-page-right' });
     const spread = h('article', {
       class: 'ph-spread', role: 'region', 'aria-label': 'Moby-Dick, Chapter 1, Loomings', tabindex: '0',
     }, leftPage, h('div', { class: 'ph-gutter', 'aria-hidden': 'true' }), rightPage);
@@ -174,6 +156,55 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
     const cue = h('p', { class: 'ph-cue' }, 'Draw over a sentence.');
     const wrap = h('div', { class: 'ph-station ph-s1' }, spread, cue);
     layer.append(wrap);
+
+    const flowPages = () => {
+      sentences.length = 0;
+      leftPage.replaceChildren(h('p', { class: 'ph-chap-label' }, mat.label), h('h2', { class: 'ph-chap-title' }, mat.title));
+      rightPage.replaceChildren();
+      const single = window.innerWidth <= 760;
+      const limit = leftPage.clientHeight || Math.round(spread.clientHeight - 56);
+      const fits = (el) => el.scrollHeight <= limit + 1;
+      const makeSpan = (sent) => {
+        const sIdx = sentences.length;
+        const span = h('span', { class: 'ph-sent', 'data-sent': String(sIdx) }, sent);
+        sentences.push({ el: span, text: sent, index: sIdx });
+        return span;
+      };
+      let target = leftPage;
+      const appendToPage = (pageEl, sent, startPara, isFirstDrop, isCont) => {
+        let p = startPara ? null : pageEl.lastElementChild;
+        if (!p || p.tagName !== 'P' || p.classList.contains('ph-chap-label')) {
+          p = h('p', { class: isFirstDrop ? 'ph-p drop' : isCont ? 'ph-p cont' : 'ph-p' });
+          pageEl.append(p);
+        }
+        const hadText = p.childNodes.length > 0;
+        const space = hadText ? document.createTextNode(' ') : null;
+        const span = makeSpan(sent);
+        if (space) p.append(space);
+        p.append(span);
+        if (fits(pageEl)) return true;
+        span.remove();
+        if (space) space.remove();
+        sentences.pop();
+        if (!p.childNodes.length) p.remove();
+        return false;
+      };
+      for (let bi = 0; bi < blockSents.length; bi++) {
+        const parts = blockSents[bi];
+        for (let si = 0; si < parts.length; si++) {
+          const sent = parts[si], isNew = si === 0, isDrop = bi === 0 && si === 0;
+          if (appendToPage(target, sent, isNew, isDrop, false)) continue;
+          if (single || target === rightPage) return;
+          target = rightPage;
+          if (!appendToPage(rightPage, sent, true, false, si > 0)) return;
+        }
+      }
+    };
+    flowPages();
+    const onReflow = () => { if (!destroyed && active === 1 && !marked) { flowPages(); updateAim(document.activeElement === spread); } };
+    document.fonts?.ready?.then(onReflow);
+    window.addEventListener('resize', onReflow);
+    cleanupStation = () => window.removeEventListener('resize', onReflow);
 
     const visibleSentences = () => sentences.filter((s) => s.el.offsetParent !== null);
     let aimIdx = Math.min(1, Math.max(0, sentences.length - 1));
@@ -323,29 +354,25 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
     requestAnimationFrame(() => { if (!destroyed && active === 2 && !autoOpen && litBtn) litBtn.focus({ preventScroll: true }); });
   }
 
-  /** Station 3: empty writing sheet beside the lit paper quote card; verbatim save with retry on failure. */
+  /** Station 3: empty writing sheet beside the lit paper quote card; rich rendered quote without Markdown signs. */
   function renderStation3(mat) {
     layer.replaceChildren();
 
+    const sheetQuote = h('figure', { class: 'ph-sheet-quote', hidden: !quotedOnSheet },
+      h('blockquote', { class: 'ph-sq-text' }, `\u201c${markedQuote}\u201d`),
+      h('figcaption', { class: 'ph-sq-src' }, h('em', null, 'Moby-Dick'), ', Loomings'),
+    );
     const editor = h('textarea', { class: 'ph-editor', rows: '9', 'aria-label': 'Write a line', placeholder: '' });
     editor.value = draftText;
     editor.addEventListener('input', () => { draftText = editor.value; writeDraft(draftText); errEl.hidden = true; errEl.textContent = ''; });
 
     const quoteIntoSheet = () => {
       if (saving) return;
-      const citation = `> "${markedQuote}"\n> \u2014 *Moby-Dick*, Loomings\n\n`;
-      const start = editor.selectionStart ?? editor.value.length;
-      const end = editor.selectionEnd ?? editor.value.length;
-      const before = editor.value.slice(0, start);
-      const sep = before && !before.endsWith('\n') ? '\n\n' : '';
-      editor.value = before + sep + citation + editor.value.slice(end);
-      draftText = editor.value;
-      writeDraft(draftText);
-      const pos = (before + sep + citation).length;
-      editor.focus({ preventScroll: true });
-      try { editor.setSelectionRange(pos, pos); } catch {}
+      quotedOnSheet = true;
+      sheetQuote.hidden = false;
       quoteBtn.classList.add('is-used');
-      announce('Quoted Moby-Dick into your page.');
+      editor.focus({ preventScroll: true });
+      announce('Quoted Moby-Dick onto your page.');
     };
 
     const quoteBtn = h('button', { type: 'button', class: 'ph-quote-btn', onclick: quoteIntoSheet }, 'Quote');
@@ -362,19 +389,24 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
       const isCurrent = () => !destroyed && gen === saveGen;
       const snapshot = editor.value;
       writeDraft(snapshot);
+      const toSave = quotedOnSheet
+        ? `> "${markedQuote}"\n> \u2014 *Moby-Dick*, Loomings${snapshot.trim() ? `\n\n${snapshot}` : ''}`
+        : snapshot;
       editor.readOnly = true;
       continueBtn.disabled = true;
       quoteBtn.disabled = true;
       errEl.hidden = true;
       errEl.textContent = '';
       try {
-        await keepNoteInArchive(snapshot);
+        await keepNoteInArchive(toSave);
         if (!isCurrent()) return;
         if (didMark) await keepMarkInArchive(markedQuote, mat, isCurrent);
         if (!isCurrent()) return;
+        if (readDraft() === snapshot) writeDraft('');
         draftText = '';
+        quotedOnSheet = false;
         saving = false;
-        if (onDone) onDone({ quote: markedQuote, wrote: Boolean(snapshot.trim()) });
+        if (onDone) onDone({ quote: markedQuote, wrote: Boolean(toSave.trim()) });
       } catch (e) {
         if (!isCurrent()) { toast('Could not save your note. Reopen The Pharos to try again.'); return; }
         saving = false;
@@ -388,7 +420,7 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
     };
 
     const continueBtn = h('button', { type: 'button', class: 'ph-continue', onclick: finish }, 'Continue');
-    const sheet = h('div', { class: 'ph-sheet' }, editor, h('div', { class: 'ph-sheet-foot' }, errEl, continueBtn));
+    const sheet = h('div', { class: 'ph-sheet' }, sheetQuote, editor, h('div', { class: 'ph-sheet-foot' }, errEl, continueBtn));
     const desk = h('div', { class: 'ph-desk' }, sheet, carry);
     const cue = h('p', { class: 'ph-cue' }, 'Now write.');
     const wrap = h('div', { class: 'ph-station ph-s3' }, desk, cue);
