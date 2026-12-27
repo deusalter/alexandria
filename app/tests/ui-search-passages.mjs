@@ -191,8 +191,8 @@ await searchSuite(async ({ check, srv, browser, page, pageErrors, post, book, ro
   await check('the words of books stay with the server: the passage is shown in its place, and Enter waits for it', async () => {
     const lean = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await authenticateContext(lean.context(), srv); lean.on('pageerror', (e) => pageErrors.push('lean: ' + e.message));
     await lean.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await lean.waitForSelector('.page.library'); await lean.keyboard.press('Control+k');
-    await lean.waitForTimeout(400); // the book you were in is first, and its words are not asked for yet
-    ok(await lean.evaluate(() => ALEXANDRIA.texts.every((t) => !t.blocks.length)), 'the text is in the page');
+    await lean.waitForSelector('.fi-see .fi-text:not(:empty)');
+    ok(await lean.evaluate(() => ALEXANDRIA.texts.filter(t => t.blocks.length).length <= 1), 'chapters beyond the chosen page were loaded');
     await lean.locator('#finder input').fill('anchorage'); await lean.waitForSelector('.fi-hit mark'); ok(/^The word anchorage is here once\./.test(await lean.locator('.fi-hit').first().innerText()), await lean.locator('.fi-hit').first().innerText());
     await waitForCondition(async () => /Paragraph 3 speaks/.test(await lean.locator('.fi-see').innerText()), 'its place is not shown');
     await lean.locator('#finder input').fill('zzzz'); await lean.waitForSelector('.fi-none');

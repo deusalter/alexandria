@@ -17,6 +17,7 @@
 .fi-browse kbd { margin-left: var(--s-2); font: var(--t-1) var(--f-label); color: var(--ground-soft); }
 .fi-sample { display: block; max-width: 100%; text-align: start; color: inherit; }
 .fi-sample span { display: block; }
+.fi-verse { display: block; padding-inline-start: 2.4em; text-indent: -2.4em; text-wrap: pretty; min-height: 1lh; }
 .fi-sample .fi-over { margin-bottom: var(--s-3); font-family: var(--f-label); }
 .fi-sample:hover .fi-over { text-decoration: underline; }
 @media (min-width: 48em) {

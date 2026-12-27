@@ -379,7 +379,7 @@ function prioritize(found, some) {
   for (const [id] of some) {
     const all = found.hits[id];
     if (id === 'words') continue;
-    const i = all.findIndex(x => !x.near && !x.line && x.name && (nameAs(x.name) === name || x.short && nameAs(x.short) === name));
+    const i = all.findIndex(x => !x.near && !x.line && [x.name, x.short, x.chapter?.title].some(s => s && nameAs(s) === name));
     if (i < 0) continue;
     if (i) all.unshift(...all.splice(i, 1));
     best.add(id);
@@ -389,6 +389,7 @@ function prioritize(found, some) {
 
 /** Shorten the deepest groups first. Keep their headings even when only the name and count will fit. */
 function fitList() {
+  if (matchMedia('(max-width: 47.4375em) and (min-height: 40em)').matches) return; // the list and preview are stacked
   let excess = list.scrollHeight - list.clientHeight;
   if (excess <= 0) return;
   const seen = new Map(), current = rows[chosen];
@@ -475,11 +476,16 @@ function heading({ id, name, count }) {
 }
 
 /** Where you stopped, with the same band as a search result, before there are words to find. */
+function passageText(s, block, by = terms) {
+  const paint = line => by.length ? text(line, Infinity, by) : line;
+  return block?.kind === 'verse' ? s.split('\n').map(line => h('span', { class: 'fi-verse' }, paint(line))) : paint(s);
+}
 function resume(x, read) {
   const saved = store.get('place.' + x.is, null);
   let words, fraction;
   if (x.work) {
-    words = read?.find(b => b.id === saved?.block)?.text || read?.find(b => b.text?.length > 50)?.text || read?.[0]?.text;
+    const block = read?.find(b => b.id === saved?.block) || read?.find(b => b.text?.length > 50) || read?.[0];
+    if (block?.text) words = passageText(block.text, block);
     fraction = saved?.book ?? x.work.progress;
   } else {
     const c = A.get(x.hash.slice(8)), ms = A.get(x.is), raw = String(c?.rawText ?? x.text.join('\n\n'));
@@ -510,7 +516,7 @@ function sample(p) {
   if (!block?.text && !p.line) return null;
   return h('button', { type: 'button', class: 'fi-sample', onclick: () => open(p) },
     h('span', { class: 'fi-over' }, p.saved ? joined(['Where you stopped', t.title]) : p.chapter.title),
-    h('span', { class: 'fi-text' }, text(block?.text || p.line)));
+    h('span', { class: 'fi-text' }, passageText(block?.text || p.line, block)));
 }
 /** Draws the next rows, as far as they are wanted. */
 function more(upTo = shown + 60, loadMore = true) {
@@ -700,11 +706,12 @@ function showIt(x, failed) {
   const others = around && x.block && !x.less ? places(read, x.chapter).filter(p => p.b.id !== x.block) : [];
   if (others.length) { let long = 0; around = around.filter((b, i) => { const fits = !i || long < 400; long += Math.min(b.text.length, 420); return fits; }); } // room for them
   const besides = others.filter(p => !around.includes(p.b));
-  const first = x.piece ? firstWords(x.piece) : begins && read && (read.find(b => b.text.length > 160) || read[0])?.text; // its first long paragraph
+  const opening = begins && read && (read.find(b => b.text.length > 160) || read[0]);
+  const first = x.piece ? firstWords(x.piece) : opening && passageText(opening.text, opening, []);
   const words = around ? around.map((b, i) => (others.length ? excerpt(b.text, 200, 420) : i || !x.block ? b.text : excerpt(b.text, 300))) : x.chapter ? [x.line].filter(Boolean) : x.text.slice(x.from || 0, (x.from || 0) + 8);
   const sure = words.length ? grownIn(foldAll(words[0]), terms) : terms; // around a place that has the word itself, longer words that begin so are not marked
   lay(header(), over,
-    x.drawn, ...(x.drawn ? [] : words).map((p, i) => { const quote = (x.from || 0) + i >= x.own; return h('p', { class: 'fi-text' + (!quote && x.you || (x.group === 'books' && !x.chapter) ? ' mk-you' : ''), 'data-agent': (!quote && x.agent) || null }, text(p, Infinity, sure)); }),
+    x.drawn, ...(x.drawn ? [] : words).map((p, i) => { const quote = (x.from || 0) + i >= x.own; return h('p', { class: 'fi-text' + (!quote && x.you || (x.group === 'books' && !x.chapter) ? ' mk-you' : ''), 'data-agent': (!quote && x.agent) || null }, passageText(p, around?.[i], sure)); }),
     ...(x.below || []).map(b => h('p', { class: 'fi-text' + (b.agent || b.quoted ? '' : ' mk-you'), 'data-agent': (!b.quoted && b.agent) || null }, text(b.words))),
     x.passage ? sample(x.passage) : first ? h('p', { class: 'fi-text' + (x.you ? ' mk-you' : '') }, first) : null,
     besides.length ? listOf(besides) : null);

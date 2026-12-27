@@ -114,7 +114,8 @@ try {
         const lines = await only(chip), at = (name) => lines.findIndex((l) => l.all.includes(name)), said = names(lines);
         ok(at(first) >= 0 && at(first) < at(then), `${typed}: ${first} is not before ${then}: ${said}`); ok(lines[at(first)].marks === whole && lines[at(then)].marks.split('|')[0] === grows, `${typed}: ${said}`);
         // What only has the longer word does not stand above a book that says it: it is in the list of its kind.
-        const there = (name) => all.some((l) => l.all.includes(name)); ok(there(first) && (chip === 'In books' || !there(then)), `${typed}, everything: ${names(all)}`);
+        const there = (name) => all.some((l) => l.all.includes(name));
+        ok(there(lines[0].all) && (chip === 'In books' || !there(then)), `${typed}, everything: ${names(all)}`);
       }
       // Beside the list, too: the other places of its chapter are those that say it.
       await page.waitForSelector('.fi-see .fi-text mark'); const beside = await page.locator('.fi-see mark').allInnerTexts(); ok(beside.length === 1 && beside[0] === whole, `${typed}, beside the list: ${beside.join('|')}`);

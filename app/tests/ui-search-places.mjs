@@ -100,6 +100,12 @@ await searchSuite(async ({ check, srv, browser, page, pageErrors, post, book, ro
     await later.waitForFunction(() => [...document.querySelectorAll('#finder .fi-name')].some((n) => n.textContent === 'Kedging'));
     const offered = await later.locator('#finder .fi-hit').evaluateAll((all) => all.map((r) => r.innerText.replace(/\s+/g, ' ').trim()));
     ok(offered[0].startsWith('Kedging Last') && /^The Northern Soundings/.test(offered[1]) && offered.length === 3 && /Field Notes on Ice/.test(offered[2]), 'not the note, the book and your chapter as you left them: ' + offered.join(' / '));
+    await later.keyboard.press('ArrowDown');
+    await later.waitForSelector('.fi-resume + .fi-text:not(:empty)');
+    ok(await later.locator('.fi-go .primary').innerText() === 'Read', 'the selected book is ready to read');
+    await later.keyboard.press('ArrowDown');
+    await later.waitForSelector('.fi-resume + .mk-you:not(:empty)');
+    ok(await later.locator('.fi-go .primary').innerText() === 'Write', 'the selected chapter is ready to write');
     await later.keyboard.press('F2');
     await later.locator('.fi-hit', { hasText: 'Low water' }).first().waitFor();
     await later.close();
