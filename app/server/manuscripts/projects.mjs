@@ -250,7 +250,10 @@ export async function listStudioProjects(archiveDir, { now = Date.now(), places 
     const oldPaperCount = notes.filter((n) => isOldPaper(n.path, [folder])).length;
     const livingNotes = notes.filter((n) => !isOldPaper(n.path, [folder]));
     const firstThought = cleanText(livingNotes[0]?.opening || livingNotes[0]?.title || notes[0]?.opening || notes[0]?.title || '', 200);
-    const lastEdited = notes.reduce((best, n) => (String(n.updated || n.mtime || '') > best ? String(n.updated || n.mtime || '') : best), '');
+    const lastEdited = notes.reduce((best, n) => {
+      const d = String(n.updated || '').slice(0, 10);
+      return d > best ? d : best;
+    }, '');
     const leadWork = {
       id: null, title: folder, kind: 'novel', words: 0, targetWords: null, chapterCount: 0,
       draftedCount: 0, plannedCount: 0, thoughtCount: 1, gatherings: [], strands: [],
@@ -266,6 +269,6 @@ export async function listStudioProjects(archiveDir, { now = Date.now(), places 
   }
 
   const stageRank = { active: 0, resting: 1, finished: 2 };
-  projects.sort((a, b) => (stageRank[a.stage] ?? 1) - (stageRank[b.stage] ?? 1) || String(b.lastEdited).localeCompare(String(a.lastEdited)) || b.totalWords - a.totalWords || a.title.localeCompare(b.title));
+  projects.sort((a, b) => (stageRank[a.stage] ?? 1) - (stageRank[b.stage] ?? 1) || String(b.lastEdited).localeCompare(String(a.lastEdited)) || Number(a.notesOnly) - Number(b.notesOnly) || b.totalWords - a.totalWords || a.title.localeCompare(b.title));
   return { projects, totalWorks: works.length };
 }
