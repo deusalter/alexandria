@@ -17,11 +17,11 @@ await runner.check('one place is one picture: Mordant, by day, 1280 by 800', () 
 await runner.check('all is every theme the page loads, each once', () => assert.deepEqual(shots(plan('reader all')).map((s) => s.theme).sort(), [...ALL_THEMES].sort()));
 await runner.check('the order of the words does not matter, nor a # before a place', () => assert.deepEqual(names(plan('night 1920x1080 #studio tacet')), names(plan('studio tacet night 1920x1080'))));
 await runner.check('places go by the names on the bar, and an address keeps what stands behind it', () => {
-  assert.deepEqual(shots(plan('notes discoveries #reader/t-a-1?at=t-a-1:4 graph/planet')).map((s) => s.place), ['human-memory', 'discovery', 'reader/t-a-1?at=t-a-1:4', 'graph/planet']);
+  assert.deepEqual(shots(plan('notes #reader/t-a-1?at=t-a-1:4 graph/planet')).map((s) => s.place), ['human-memory', 'reader/t-a-1?at=t-a-1:4', 'graph/planet']);
 });
 await runner.check('a width alone gets a height', () => assert.deepEqual(shots(plan('library 900 1920')).map((s) => s.size), ['900x800', '1920x1080']));
 await runner.check('what is not known is said, and nothing is guessed', () => {
-  for (const [line, said] of [['libary', /“libary” is no place/], ['library.png', /is no place/], ['graph?planet', /Graphs: /], ['library 000x000', /is no place/], ['library part=1/2.5', /like part=1\/2/], ['library part=1/2/3', /like part=1\/2/], ['library do=../else.mjs', /a file in app/], ['library do=C:\\x.mjs', /a file in app/], ['graph/moon', /Graphs: graph\/celestial/], ['mordant night', /Which place/], ['library reader studio notes discovery all day night 900 1280 1920', /pictures; 264 at once are the most/]]) assert.throws(() => plan(line), said);
+  for (const [line, said] of [['libary', /“libary” is no place/], ['library.png', /is no place/], ['graph?planet', /Graphs: /], ['library 000x000', /is no place/], ['library part=1/2.5', /like part=1\/2/], ['library part=1/2/3', /like part=1\/2/], ['library do=../else.mjs', /a file in app/], ['library do=C:\\x.mjs', /a file in app/], ['graph/moon', /Graphs: graph\/celestial/], ['mordant night', /Which place/], ['library reader studio notes graph all day night 900 1280 1920', /pictures; 264 at once are the most/]]) assert.throws(() => plan(line), said);
 });
 await runner.check('addresses that are alike, or alike for a long way, have a picture each', () => {
   const long = 'reader/t-walden-and-on-the-duty-of-civil-disobedience-1?at=t-walden-and-on-the-duty-of-civil-disobedience-1', all = names(plan(`${long}:4 ${long}:9 reader/a/b reader/a-b reader/A-B`)).map((f) => f.toLowerCase());
