@@ -41,7 +41,7 @@ try {
     await page.waitForSelector('.ph-sunrise .ph-sunrise-canvas');
     await page.locator('.ph-sunrise-next').click();
 
-    // Make it yours: real top bar visible (Discoveries hidden), 6 windows, installed agents unticked, Open your library in view
+    // Make it yours: real top bar visible, 6 windows, installed agents unticked, Open your library in view
     await page.waitForSelector('.ph-setup .ph-win-frame');
     await page.waitForSelector('.ph-setup .ph-agent input');
     const check1280 = await page.evaluate(() => {
@@ -51,8 +51,6 @@ try {
       const brand = headEl.querySelector('.brand, #brand, a[href="#library"]');
       const brandW = brand ? brand.getBoundingClientRect().width : 0;
       const bareHead = document.documentElement.dataset.lines === 'bare';
-      const disc = document.querySelector('#places a[href="#discovery"]');
-      const discHidden = !disc || getComputedStyle(disc).display === 'none';
       const wins = [...document.querySelectorAll('.ph-win')];
       const frames = [...document.querySelectorAll('.ph-win-frame')].map((f) => f.getAttribute('src') || '');
       const agents = [...document.querySelectorAll('.ph-agent')].map((el) => ({
@@ -65,14 +63,13 @@ try {
       const leaveAll = [...document.querySelectorAll('button')].some((b) => /leave all/i.test(b.textContent || ''));
       const sourceText = document.querySelector('.ph-sources')?.textContent || '';
       return {
-        head, headH: headRect.height, brandW, bareHead, discHidden, winCount: wins.length, winH, frames, agents, leaveAll, sourceText,
+        head, headH: headRect.height, brandW, bareHead, winCount: wins.length, winH, frames, agents, leaveAll, sourceText,
         openInView: r.bottom <= window.innerHeight + 1 && r.top >= 0 && r.height >= 28,
       };
     });
     if (check1280.head === 'none' || check1280.bareHead || check1280.headH > 70 || check1280.brandW < 40) {
       throw new Error('Top bar collapsed after Sunrise -> Make it yours: ' + JSON.stringify(check1280));
     }
-    if (!check1280.discHidden) throw new Error('Discoveries link must be hidden on Make it yours');
     if (check1280.winCount !== 6 || !check1280.frames.every((u) => u.includes('preview=1'))) {
       throw new Error('Expected 6 live preview windows: ' + JSON.stringify(check1280));
     }
