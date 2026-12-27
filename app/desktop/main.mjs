@@ -2493,8 +2493,6 @@ function registerInProcessPdfPrinter() {
 
       registerInProcessPdfPrinter();
       registerIpcHandlers();
-      const { setPowerSource } = await import('../server/connections/power.mjs');
-      setPowerSource(() => powerMonitor.onBatteryPower);
       const { powerForReading } = await import('../server/routes/reading.mjs');
       powerForReading(powerMonitor);
 

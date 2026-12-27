@@ -1080,7 +1080,7 @@ async function run() {
       );
 
       // Start real HTTP server on the 500-book + 200-note archive so we measure both
-      // answer speed AND event-loop / typing-activity responsiveness under load.
+      // answer speed AND event-loop / HTTP responsiveness under load.
       bigSrv = await startServer({ archiveDir: tmpBig, port: 0, quiet: true });
       const bigBase = `http://${bigSrv.host}:${bigSrv.port}`;
       const idx = retainArchiveIndex(tmpBig, { watch: true });
@@ -1088,7 +1088,7 @@ async function run() {
       await idx.waitForColdIndex();
 
       // Prime warm metadata cache once, then measure 4 distinct realistic paragraphs
-      // alongside continuous simulated typing ticks & event-loop delay monitoring.
+      // alongside continuous health probes & event-loop delay monitoring.
       await authedFetch(bigSrv, `${bigBase}/api/connections/while-writing`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1122,11 +1122,7 @@ async function run() {
       const ticker = (async () => {
         while (keepTicking) {
           const ts = performance.now();
-          await authedFetch(bigSrv, `${bigBase}/api/discoveries/activity`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: '{}',
-          });
+          await authedFetch(bigSrv, `${bigBase}/api/health`);
           tickLatencies.push(performance.now() - ts);
           await new Promise((r) => setTimeout(r, 25));
         }
@@ -1162,7 +1158,7 @@ async function run() {
       const maxMs = times[times.length - 1];
       const loopP99Ms = hDelay.percentile(99) / 1e6;
       const tickMaxMs = tickLatencies.length ? tickLatencies[tickLatencies.length - 1] : 0;
-      console.log(`  [500-book HTTP + typing] median=${medianMs.toFixed(1)}ms max=${maxMs.toFixed(1)}ms loopP99=${loopP99Ms.toFixed(1)}ms typingTickMax=${tickMaxMs.toFixed(1)}ms`);
+      console.log(`  [500-book HTTP + health] median=${medianMs.toFixed(1)}ms max=${maxMs.toFixed(1)}ms loopP99=${loopP99Ms.toFixed(1)}ms healthMax=${tickMaxMs.toFixed(1)}ms`);
       assert.ok(medianMs < 100, `Expected median < 100 ms on 500 books, got ${medianMs.toFixed(1)} ms`);
       assert.ok(maxMs < 250, `Expected max < 250 ms even under shared load, got ${maxMs.toFixed(1)} ms`);
       assert.ok(loopP99Ms < 120, `Expected event loop p99 < 120 ms during 500-book checks, got ${loopP99Ms.toFixed(1)} ms`);
