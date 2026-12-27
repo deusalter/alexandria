@@ -1,0 +1,58 @@
+// A folder may be open to agents. Its notes have to be known first.
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createMcpDispatcher } from '../server/mcp/server.mjs';
+import { learnNoteRules } from '../server/notes/moved-outside.mjs';
+import { setFoldersAgentAccess } from '../server/notes/privacy.mjs';
+import { closeNoteIndex, syncNoteIndex } from '../server/notes/index-db.mjs';
+import { closeArchiveIndex } from '../server/index-db.mjs';
+
+const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'notes-reading-'));
+const root = path.join(dir, 'memory', 'notes');
+const stat = fs.stat;
+try {
+  await fs.mkdir(path.join(root, 'Coast'), { recursive: true });
+  await setFoldersAgentAccess(dir, [{ folder: '', allowAgents: false }, { folder: 'Coast', allowAgents: true }]);
+  await fs.writeFile(path.join(root, 'Unshared.md'), 'Unshared logbook.');
+  assert.equal(await learnNoteRules(dir), true);
+  const file = path.join(root, 'Coast', 'Visit.md');
+  await fs.writeFile(file, 'Sandpipers flew across the inlet at noon.');
+  await syncNoteIndex(dir);
+  const agent = createMcpDispatcher({ archiveDir: dir, agent: 'claude' });
+  const ask = async (name, args) => {
+    const response = await agent.handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } });
+    assert.ok(response.result);
+    return JSON.stringify(response.result);
+  };
+  const read = () => ask('read_passage', { ref: 'note:Coast/Visit.md' });
+  const list = () => ask('list_notes', { kind: 'linked-note' });
+  const search = () => ask('search_archive', { query: 'inlet', kind: 'linked-note' });
+  let waiting = 0;
+  fs.stat = (at, opts) => {
+    if (at === file && opts?.bigint) {
+      waiting++;
+      return Promise.reject(Object.assign(new Error('busy'), { code: 'EBUSY' }));
+    }
+    return stat(at, opts);
+  };
+  for (const how of [read, list, search]) {
+    const before = waiting;
+    const result = await how();
+    assert.ok(waiting > before);
+    assert.ok(!/sandpipers|logbook/i.test(result), how.name);
+  }
+  fs.stat = stat;
+  for (const how of [read, list, search]) {
+    const result = await how();
+    assert.ok(/sandpipers/i.test(result) && !/logbook/i.test(result), how.name);
+  }
+  console.log('PASS only known notes from an open folder are offered');
+} finally {
+  fs.stat = stat;
+  closeNoteIndex(dir);
+  closeArchiveIndex(dir);
+  await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 });
+}
+console.log('failed: 0');
