@@ -110,6 +110,14 @@ const hitOf = x => {
 /** As the server wants it: finished words and phrases in quotes, the word that may still grow without, O'Bri and whale-sh too. */
 const asQuery = words => termsOf(words).flatMap(({ s, whole }) => { const last = whole ? '' : s.split(' ').at(-1), said = s.slice(0, s.length - last.length).trim(); return [said && `"${said}"`, /^(?:[\p{L}\p{N}\p{M}]+(?:['-][\p{L}\p{N}\p{M}]+)*)?$/u.test(last) ? last : `"${last}"`]; }).filter(Boolean).join(' ');
 const passages = (words, from, limit = PART, signal, typed = '', near = asTyped.has(words) ? '' : words) => api('GET', `/api/search?kind=passage&limit=${limit}&offset=${from}&q=${encodeURIComponent(asQuery(words))}${typed ? '&typed=' + encodeURIComponent(typed) : ''}${near ? '&near=' + encodeURIComponent(near) : ''}`, null, signal ? { signal } : {});
+async function planHits(words, signal) {
+  const q = asQuery(words); if (!q) return [];
+  const res = await api('GET', `/api/search?kind=manuscript&limit=20&q=${encodeURIComponent(q)}`, null, signal ? { signal } : {});
+  return (res.hits || []).filter(x => x.block === 'plan').map(x => {
+    const said = (x.snippet || []).map(s => s[0]).join('').replace(/…$/, '');
+    return { group: 'yours', name: x.title || 'Chapter plan', under: 'Plan', hash: x.open, you: true, line: said, text: said ? [said] : [], rank: 1.5 };
+  });
+}
 const asTyped = new Set(); // words you have asked for as they are, though hardly anything has them
 /** Whether something the page holds is called your words, or says them: then no others are looked for. */
 function onPage(words) {
@@ -181,11 +189,11 @@ function askFor(words) {
   asking = setTimeout(async () => {
     const ctrl = new AbortController();
     inflight = ctrl;
-    let got = sofar = { typed: words, chapters: [], notes: [], words: [], total: 0 }, left = studying ? 3 : 2; const many = stood?.words === words ? Math.max(FIRST_PART, Math.min(PART, stood.got.words.length)) : FIRST_PART; // as many as are shown
+    let got = sofar = { typed: words, chapters: [], notes: [], plans: [], words: [], total: 0 }, left = studying ? 3 : 2; const many = stood?.words === words ? Math.max(FIRST_PART, Math.min(PART, stood.got.words.length)) : FIRST_PART; // as many as are shown
     const here = part => { if (ctrl.signal.aborted) return; Object.assign(got, part); if (--left && searching() && field.value === words) look(false); };
     try {
       await Promise.all([ // the books are asked first, and do not wait for the notes
-        Promise.all([passages(words, 0, many, ctrl.signal, asTyped.has(words) || onPage(words) ? '' : words), chapters(words, ctrl.signal)]).then(([found, names]) => here({ instead: found.instead, guess: found.guess, told: found.told, chapters: names, words: found.hits.map(hitOf), total: found.total })),
+        Promise.all([passages(words, 0, many, ctrl.signal, asTyped.has(words) || onPage(words) ? '' : words), chapters(words, ctrl.signal), planHits(words, ctrl.signal).catch(() => [])]).then(([found, names, plans]) => here({ instead: found.instead, guess: found.guess, told: found.told, chapters: names, plans, words: found.hits.map(hitOf), total: found.total })),
         notes(words, ctrl.signal).catch(() => []).then(yours => here({ notes: yours })), studying,
         // The earlier days may take a second when there are thousands of pages: the rest does not wait for them that long.
         Promise.race([earlier(words, ctrl.signal).catch(() => { if (ctrl.signal.aborted && asked.get(words) === got) asked.delete(words); return []; }).then(cut => { if (ctrl.signal.aborted || !cut.length) return; got.earlier = cut; if (searching() && field.value === words) look(false); }), new Promise(r => setTimeout(r, 300))])]); late = ctrl;
@@ -256,7 +264,8 @@ function find(typed) {
     if (tale) left.forEach(x => { const best = nearly(tale, foldAll(x.name + ' ' + x.under), x.inside, foldAll(x.name)); if (best) hits[x.group].push({ ...x, near: true, less: true, line: best.at < 0 ? '' : x.text[best.at], from: Math.max(0, best.at), rank: 3 + 1 / (1 + best.score), ...(best.at < x.yours && { you: true }), ...(best.at >= x.own && { you: false, agent: null, by: x.agent }) }); });
   }
   for (const id in hits) hits[id].sort((a, b) => !!(a.last || a.work?.guide) - !!(b.last || b.work?.guide) || a.rank - b.rank); // what came with Alexandria after your own
-  const { chapters, words: all, total: every, why, earlier: cut = [] } = got, notes = isTag && !got.notes.tagged ? [] : got.notes; // only your days have the tag
+  const { chapters, words: all, total: every, why, earlier: cut = [], plans = [] } = got, notes = isTag && !got.notes.tagged ? [] : got.notes; // only your days have the tag
+  if (plans.length) hits.yours = [...hits.yours, ...plans].sort((a, b) => (a.rank ?? 2) - (b.rank ?? 2));
   hits.earlier = cut;
   // A book found by its title stands under Books, once: not again among the words in it.
   const inBooks = all.filter(x => x.chapter || !hits.books.some(b => b.work === x.work)); let total = every - (all.length - inBooks.length);

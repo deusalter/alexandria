@@ -556,6 +556,14 @@ export function classifyHistoryPath(relPath, sampleText = null) {
     if (base.toLowerCase() === 'manuscript.json') {
       return { domain: 'manuscript', title: `${msId} · order`, openRoute: `#studio/${msId}` };
     }
+    if (parts[2] === 'plans' && parts.length === 4) {
+      const n = numberInName(base);
+      return {
+        domain: 'manuscript',
+        title: `${msId} · ${stem} (plan)`,
+        openRoute: n === null ? `#studio/${msId}/home` : `#studio/${msId}/home?ch=${n}`,
+      };
+    }
     const n = numberInName(base);
     return {
       domain: 'manuscript',

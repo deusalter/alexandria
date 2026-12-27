@@ -122,11 +122,21 @@ export async function prepare(dir) {
     };
     walk(notesDir);
   }
-  // Ensure a few character/place notes matching the plans exist
+  // Ensure character/place notes matching the plans exist plus ~180 planning notes (2 chapters written + 190 notes total)
   put(dir, 'memory/notes/The Salt Assize/Ines.md', '# Ines\n\nDeputy assessor who keeps the second key to the sluice press and checks [[Corviston]]’s weights.\n');
   put(dir, 'memory/notes/The Salt Assize/Hale.md', '# Hale\n\nSenior clerk of the assize; reluctant to reopen the 1889 roll.\n');
   put(dir, 'memory/notes/The Salt Assize/Corviston.md', '# Corviston\n\nMaster of the brass scales at the quay.\n');
   put(dir, 'memory/notes/The Salt Assize/Third Sluice.md', '# Third Sluice\n\nTimber gatehouse where the parish duplicate is kept dry.\n');
+  const existingSaltNotes = fs.existsSync(path.join(dir, 'memory/notes/The Salt Assize'))
+    ? fs.readdirSync(path.join(dir, 'memory/notes/The Salt Assize'), { recursive: true }).filter((f) => String(f).endsWith('.md')).length
+    : 0;
+  for (let i = existingSaltNotes + 1; i <= 190; i++) {
+    put(
+      dir,
+      `memory/notes/The Salt Assize/Planning/Note ${String(i).padStart(3, '0')}.md`,
+      `# Planning Note ${i}\n\nBackground research on marshland salt tolls, parish rolls, and estuary tides.\n`
+    );
+  }
 
   // One real agent remark on Chapter 3
   put(dir, 'summons/s-salt-3.json', {
@@ -225,26 +235,31 @@ export default async ({ page, place, shot }) => {
     ]);
   });
 
-  // 1. Default view: The Salt Assize on Chapter 3 (planned, with scenes, agent remark, and notes)
+  // 1. Owner's priority view: 2 chapters drafted, 6 planned/thought, 190 notes, Codex remark in theme's hand
   await page.evaluate(() => { location.hash = '#studio/ms-salt-assize/home?ch=3'; });
   await page.waitForSelector('.page.studio.studio-home[data-ms="ms-salt-assize"] .sh-chapter');
   await page.waitForSelector('.sh-strands:not([hidden]) .sh-knot').catch(() => {});
-  await page.evaluate(() => document.fonts.ready);
+  await page.evaluate(() => { document.activeElement?.blur?.(); return document.fonts.ready; });
   await page.waitForTimeout(250);
-  await shot('salt-assize');
+  await shot('two-chapters-190');
 
-  // 2. 110-chapter, 4-act novel (Act II open, 3 acts folded, strands passing through closed acts)
-  await page.evaluate(() => { location.hash = '#studio/ms-great-assize/home?ch=37'; });
+  // 2. 110-chapter, 4-act novel (Act II open, 3 acts folded, scrolled so Act I spine + Act II sheets + strands are all visible)
+  await page.evaluate(() => { location.hash = '#studio/ms-great-assize/home?ch=31'; });
   await page.waitForSelector('.page.studio.studio-home[data-ms="ms-great-assize"] .sh-act-spine');
   await page.waitForSelector('.sh-strands:not([hidden]) .sh-knot').catch(() => {});
-  await page.evaluate(() => document.fonts.ready);
+  await page.evaluate(() => {
+    document.activeElement?.blur?.();
+    const tr = document.querySelector('.sh-track');
+    if (tr) tr.scrollLeft = 0;
+    return document.fonts.ready;
+  });
   await page.waitForTimeout(250);
   await shot('novel-110');
 
   // 3. Single thought and nothing else (no notes attached -> folder & new note offered in place)
   await page.evaluate(() => { location.hash = '#studio/ms-single-thought/home'; });
   await page.waitForSelector('.page.studio.studio-home[data-ms="ms-single-thought"] .sh-folder-pick');
-  await page.evaluate(() => document.fonts.ready);
+  await page.evaluate(() => { document.activeElement?.blur?.(); return document.fonts.ready; });
   await page.waitForTimeout(250);
   await shot('single-thought');
 };

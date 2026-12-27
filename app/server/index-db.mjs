@@ -13,6 +13,7 @@ import { nameOfNote, parseMarkdown } from './notes/markdown.mjs';
 import { wordsOnly } from '../ui/js/mind/drawing-read.js';
 import { safePath } from './notes/safe-names.mjs';
 import { discoverUnlistedChapters, fileNameKey, fileOwners, numberInName } from './manuscripts/paths.mjs';
+import { parsePlan } from './manuscripts/plans.mjs';
 import { wordsIn } from '../ui/studio/count.js';
 import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { AGENT_DISPLAY_NAME } from './agents/cli.mjs';
@@ -3525,10 +3526,12 @@ export class ArchiveIndex extends EventEmitter {
   _deleteManuscriptFromDb(dirName) {
     const changes = [];
     const chPrefix = `ms-ch:${dirName}:`;
+    const planPrefix = `ms-plan:${dirName}:`;
     const filePrefix = `manuscripts/${dirName}/`;
     this._runTx(() => {
       const oldMs = this._stmts.getManuscriptByDir.get(dirName);
       this._stmts.deleteSearchByPrefix.run(chPrefix, chPrefix);
+      this._stmts.deleteSearchByPrefix.run(planPrefix, planPrefix);
       this._stmts.deleteSearchByKey.run(`ms-dir:${dirName}`);
       if (oldMs) {
         changes.push({ kind: 'manuscript', action: 'removed', id: oldMs.id });
@@ -4236,6 +4239,14 @@ export class ArchiveIndex extends EventEmitter {
       .filter((name) => !isSyncTempFile(name) && !detectCloudPlaceholder(name) && copyOfChapter(name, allMdNames) === null)
       .sort(naturalSort);
 
+    const plansDir = path.join(msDir, 'plans');
+    const allPlanNames = (await safeReadDir(plansDir))
+      .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.md'))
+      .map((d) => d.name);
+    const planEntries = allPlanNames
+      .filter((name) => !isSyncTempFile(name) && !detectCloudPlaceholder(name) && parseConflictFilename(name, allPlanNames, { allowAmbiguous: true }) === null)
+      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+
     let scanned = 1;
     const mdStats = [];
     for (const fn of mdEntries) {
@@ -4243,10 +4254,16 @@ export class ArchiveIndex extends EventEmitter {
       scanned++;
       if (st && st.isFile()) mdStats.push({ fileName: fn, rel: `manuscripts/${dirName}/${fn}`, st });
     }
+    const planStats = [];
+    for (const fn of planEntries) {
+      const st = await safeStat(path.join(plansDir, fn));
+      scanned++;
+      if (st && st.isFile()) planStats.push({ fileName: fn, rel: `manuscripts/${dirName}/plans/${fn}`, st });
+    }
 
     const prevRels = [...this._rowsUnder(`manuscripts/${dirName}`).keys()];
 
-    if ((!metaStat || !metaStat.isFile()) && mdStats.length === 0) {
+    if ((!metaStat || !metaStat.isFile()) && mdStats.length === 0 && planStats.length === 0) {
       if (prevRels.length === 0 && !this._stmts.getManuscriptByDir.get(dirName)) {
         return { scanned, updated: 0, removed: 0, changes: [] };
       }
@@ -4254,7 +4271,7 @@ export class ArchiveIndex extends EventEmitter {
       return { scanned, updated: 0, removed: prevRels.length || st.removed, changes: st.changes };
     }
 
-    const currentRelSet = new Set(mdStats.map((m) => m.rel));
+    const currentRelSet = new Set([...mdStats.map((m) => m.rel), ...planStats.map((p) => p.rel)]);
     if (metaStat && metaStat.isFile()) currentRelSet.add(metaRel);
 
     let anyChanged = prevRels.length !== currentRelSet.size;
@@ -4262,7 +4279,7 @@ export class ArchiveIndex extends EventEmitter {
       if (!isSameStat(metaStat, existingFiles.get(metaRel))) anyChanged = true;
     }
     if (!anyChanged) {
-      for (const m of mdStats) {
+      for (const m of [...mdStats, ...planStats]) {
         if (!isSameStat(m.st, existingFiles.get(m.rel))) {
           anyChanged = true;
           break;
@@ -4424,12 +4441,42 @@ export class ArchiveIndex extends EventEmitter {
       motifs: Array.isArray(ms.motifs) ? ms.motifs : [],
     };
 
+    // Read chapter plans for search indexing without adding plan words to manuscript word counts.
+    const planDocs = [];
+    const seenPlanN = new Set();
+    const chByN = new Map(chapters.map((c) => [Number(c.n), c]));
+    for (const p of planStats) {
+      const m = /^(\d+)(?:-[^.]+)?\.md$/i.exec(p.fileName);
+      if (!m) continue;
+      const n = Number(m[1]);
+      if (!Number.isInteger(n) || n < 1 || seenPlanN.has(n)) continue;
+      seenPlanN.add(n);
+      const rawPlan = (await safeReadText(path.join(plansDir, p.fileName))) || '';
+      const parsed = parsePlan(rawPlan);
+      const planText = [parsed.plan, ...parsed.scenes, ...parsed.lines, ...parsed.questions]
+        .filter(Boolean)
+        .join('\n\n')
+        .trim();
+      if (!planText) continue;
+      const nn = String(n).padStart(2, '0');
+      const ch = chByN.get(n);
+      planDocs.push({
+        nn,
+        chId: ch?.id || `${msMetaObj.id}/${nn}`,
+        chTitle: ch?.title || `Chapter ${n}`,
+        lastEdited: ch?.lastEdited || msStarted,
+        text: planText,
+      });
+    }
+
     const changes = [];
     const msChPrefix = `ms-ch:${dirName}:`;
+    const msPlanPrefix = `ms-plan:${dirName}:`;
     const msFilePrefix = `manuscripts/${dirName}/`;
     this._runTx(() => {
       const oldMs = this._stmts.getManuscriptByDir.get(dirName);
       this._stmts.deleteSearchByPrefix.run(msChPrefix, msChPrefix);
+      this._stmts.deleteSearchByPrefix.run(msPlanPrefix, msPlanPrefix);
       this._stmts.deleteSearchByKey.run(`ms-dir:${dirName}`);
       this._stmts.deleteMsChaptersByDir.run(dirName);
       this._stmts.deleteManuscriptByDir.run(dirName);
@@ -4489,11 +4536,30 @@ export class ArchiveIndex extends EventEmitter {
         );
       }
 
+      for (const pd of planDocs) {
+        this._stmts.upsertSearch.run(
+          `ms-plan:${dirName}:${pd.nn}`,
+          'manuscript',
+          sqlStr(pd.chId),
+          sqlStr(msMetaObj.id),
+          sqlStr(pd.chId),
+          'plan',
+          '',
+          sqlStr(`${msMetaObj.title} · ${pd.chTitle}`),
+          'Plan',
+          sqlStr(pd.lastEdited),
+          sqlStr(pd.text)
+        );
+      }
+
       if (metaStat && metaStat.isFile()) {
         this._stmts.upsertFile.run(metaRel, 'ms_meta', sqlStr(msMetaObj.id), sqlReal(metaStat.mtimeMs), sqlInt(metaStat.size));
       }
       for (const m of mdStats) {
         this._stmts.upsertFile.run(m.rel, 'ms_md', sqlStr(msMetaObj.id), sqlReal(m.st.mtimeMs), sqlInt(m.st.size));
+      }
+      for (const p of planStats) {
+        this._stmts.upsertFile.run(p.rel, 'ms_plan', sqlStr(msMetaObj.id), sqlReal(p.st.mtimeMs), sqlInt(p.st.size));
       }
 
       changes.push({
@@ -4503,7 +4569,7 @@ export class ArchiveIndex extends EventEmitter {
       });
     });
 
-    return { scanned, updated: mdStats.length + (metaStat ? 1 : 0), removed: 0, changes };
+    return { scanned, updated: mdStats.length + planStats.length + (metaStat ? 1 : 0), removed: 0, changes };
   }
 
   /**

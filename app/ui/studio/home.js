@@ -324,18 +324,20 @@ export function mountHome(host, route, ctx) {
     }
     undoBar.hidden = false;
     undoBar.replaceChildren(
-      h('span', { class: 'sh-undo-msg' }, statusMsg),
-      undoAction
-        ? h(
-            'button',
-            {
-              type: 'button',
-              class: 'sh-undo-btn',
-              onclick: () => runUndo(),
-            },
-            'Step back'
-          )
-        : null
+      ...[
+        h('span', { class: 'sh-undo-msg' }, statusMsg),
+        undoAction
+          ? h(
+              'button',
+              {
+                type: 'button',
+                class: 'sh-undo-btn',
+                onclick: () => runUndo(),
+              },
+              'Step back'
+            )
+          : null,
+      ].filter(Boolean)
     );
     ctx.announce?.(statusMsg);
     if (!undoAction) {
@@ -1177,14 +1179,14 @@ export function mountHome(host, route, ctx) {
     // Plan textarea (thought / synopsis)
     const planArea = h('textarea', {
       class: 'sh-plan-text',
-      rows: '3',
+      rows: '2',
       placeholder: 'What happens in this chapter',
       'aria-label': 'Chapter plan',
     });
     planArea.value = plan.plan || '';
     const autoGrow = () => {
       planArea.style.height = 'auto';
-      planArea.style.height = Math.max(76, planArea.scrollHeight) + 'px';
+      planArea.style.height = Math.max(46, planArea.scrollHeight) + 'px';
     };
     const commitPlanText = () => {
       const next = planArea.value.trim();
@@ -1394,12 +1396,14 @@ export function mountHome(host, route, ctx) {
     }
 
     leftPane.replaceChildren(
-      headRow,
-      statusBar,
-      planArea,
-      scenesBlock,
-      h('div', { class: 'sh-two-lists' }, linesBlock, openBlock),
-      agentEl
+      ...[
+        headRow,
+        statusBar,
+        planArea,
+        scenesBlock,
+        h('div', { class: 'sh-two-lists' }, linesBlock, openBlock),
+        agentEl,
+      ].filter(Boolean)
     );
   }
 
@@ -1575,7 +1579,7 @@ export function mountHome(host, route, ctx) {
           )
         : null;
 
-      rightPane.replaceChildren(head, folderPicks, makeNewNoteComposer(primaryFolder));
+      rightPane.replaceChildren(...[head, folderPicks, makeNewNoteComposer(primaryFolder)].filter(Boolean));
       return;
     }
 
@@ -1625,11 +1629,13 @@ export function mountHome(host, route, ctx) {
     }
 
     rightPane.replaceChildren(
-      head,
-      h('div', { class: 'sh-notes-list' }, ...shown.map(renderNoteCard)),
-      showAllNotes && pool.length > 40
-        ? h('a', { class: 'sh-notes-more', href: '#human-memory/f/' + enc(primaryFolder) }, `See all ${num(pool.length)} in Notes`)
-        : null
+      ...[
+        head,
+        h('div', { class: 'sh-notes-list' }, ...shown.map(renderNoteCard)),
+        showAllNotes && pool.length > 40
+          ? h('a', { class: 'sh-notes-more', href: '#human-memory/f/' + enc(primaryFolder) }, `See all ${num(pool.length)} in Notes`)
+          : null,
+      ].filter(Boolean)
     );
   }
 
@@ -1707,11 +1713,17 @@ export function mountHome(host, route, ctx) {
     renderPanorama();
     renderDesk();
 
-    // Ensure selected sheet is scrolled into view cleanly
+    // Ensure selected sheet is scrolled into view cleanly (keep preceding folded spine visible when near start of act)
     requestAnimationFrame(() => {
       if (dead) return;
       const selEl = stripEl.querySelector(`.sh-chapter[data-n="${selectedN}"]`);
-      selEl?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+      if (selEl) {
+        const trackRect = trackEl.getBoundingClientRect();
+        const selRect = selEl.getBoundingClientRect();
+        if (selRect.right > trackRect.right - 24 || selRect.left < trackRect.left + 160) {
+          selEl.scrollIntoView({ inline: 'center', block: 'nearest' });
+        }
+      }
       scheduleStrandsRedraw();
     });
   }

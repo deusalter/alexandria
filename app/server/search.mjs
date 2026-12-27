@@ -663,6 +663,11 @@ function buildOpenRoute(hit) {
       if (hit.textId) return `#reader/${hit.textId}?at=${hit.id}`;
       return hit.workId ? `#human-memory/notes/${hit.workId}` : '#human-memory/notes';
     case 'manuscript':
+      if (hit.block === 'plan') {
+        const parts = String(hit.textId || hit.id || '').split('/');
+        const n = Number(parts[1]) || 1;
+        return `#studio/${hit.workId || parts[0]}/home?ch=${n}`;
+      }
       return `#studio/${hit.textId || hit.id}`;
     case 'memory':
       if (hit.subkind === 'note-doc') return `#human-memory/n/${String(hit.relPath || '').split('/').map(encodeURIComponent).join('/')}`;
@@ -917,11 +922,20 @@ function hydrateHit(row, parsed, chapterMap, idx, near = null, lacking = null) {
       }
     }
     if (bestPara) {
-      hit.block = bestPara.blockId;
-      hit.blockId = bestPara.blockId;
+      if (row.block_id === 'plan') {
+        hit.block = 'plan';
+        hit.blockId = 'plan';
+      } else {
+        hit.block = bestPara.blockId;
+        hit.blockId = bestPara.blockId;
+      }
       matchText = bestPara.text;
       ranges = bestPara.ranges;
     } else {
+      if (row.block_id === 'plan') {
+        hit.block = 'plan';
+        hit.blockId = 'plan';
+      }
       ranges = findMatchRangesInText(matchText, parsed);
       if (ranges.length === 0 && row.title) {
         const titleRanges = findMatchRangesInText(row.title, parsed);

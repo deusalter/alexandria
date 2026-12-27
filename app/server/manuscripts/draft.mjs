@@ -4,6 +4,7 @@ import {
   atomicWriteFile,
   atomicWriteJson,
   copyToTrash,
+  moveToTrash,
   readJsonIfExists,
   renameWithRetry,
   renameLetters,
@@ -1076,6 +1077,21 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
       if (!oldFile) continue;
       if (activeFilesLower.has(oldFile.normalize('NFC').toLowerCase())) continue;
       await trashChapterFile(archiveDir, msId, oldFile);
+    }
+    // Also move any chapter plan files belonging to removed chapters to `.trash/`.
+    const removedPlanNs = new Set([
+      ...removedDeclared.map((ch) => Number(ch.n)),
+      ...removedUnlisted.map((u) => Number(u.n)),
+    ].filter((n) => Number.isInteger(n) && n >= 1 && !seenNs.has(n)));
+    if (removedPlanNs.size > 0) {
+      const plansDir = safeResolve(msDir, 'plans');
+      const planEntries = await listDirSafe(plansDir);
+      for (const ent of planEntries) {
+        if (!ent.isFile()) continue;
+        const m = /^(\d+)(?:-[^.]+)?\.md$/i.exec(ent.name);
+        if (!m || !removedPlanNs.has(Number(m[1]))) continue;
+        await moveToTrash(archiveDir, safeResolve(plansDir, ent.name));
+      }
     }
 
     // Only advance the sitting timer when this save actually changed something (Review #1).
