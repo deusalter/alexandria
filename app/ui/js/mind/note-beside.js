@@ -58,7 +58,9 @@ export function open(place, o) {
       const start = text.slice(at, at + words.length) === words ? at : text.indexOf(words);
       const range = start < 0 ? null : P.words.shown(start, start + words.length)[0];
       if (range) {
-        const block = range.startContainer.parentElement.closest('.md-block') || range.startContainer.parentElement;
+        const node = range.startContainer;
+        const startEl = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+        const block = startEl.closest('.md-block') || startEl;
         block.scrollIntoView({ block: 'center' });
         block.classList.add('arrived');
         setTimeout(() => block.classList.remove('arrived'), 1600);
