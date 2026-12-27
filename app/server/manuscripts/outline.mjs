@@ -20,17 +20,23 @@ import { everyNote, inFolders, isOldPaper, novelOf } from '../team/novel.mjs';
 import {
   assertManuscriptId,
   chapterFileName,
+  discoverUnlistedChapters,
+  formatChapterId,
   formatChapterKey,
   hashBytes,
+  lastNumberIn,
   listDirSafe,
+  listDiskChapterNs,
   manuscriptDir,
   manuscriptMetaPath,
+  readChapterBytes,
   withManuscriptLock,
 } from './paths.mjs';
+import { listTrashedChapterNs } from './trash.mjs';
 
 const OUTLINE_FILE = 'outline.json';
 const STRUCTURAL_RE = /^(?:(?:chapter|ch\.?|part|act|book|section|scene|prologue|epilogue)\b|[ivxlcdm]+\s*[.:—–-]\s+|\d+\s*[.:)—–-]\s+)/i;
-const PREFIX_STRIP_RE = /^(?:(?:chapter|ch\.?|scene|section)\s+(?:\d+|[ivxlcdm]+)\s*[:.—–-]?\s*|\d+\s*[.:)—–-]\s+|[ivxlcdm]+\s*[.:—–-]\s+)/i;
+const PREFIX_STRIP_RE = /^(?:(?:chapter|ch\.?|scene|section)\s+(?:\d+|[ivxlcdm]+)\b\s*[:.—–-]?\s*|\d+\s*[.:)—–-]\s+|[ivxlcdm]+\s*[.:—–-]\s+)/i;
 const PART_HINT_RE = /^(?:part|act|book)\b/i;
 const CHAPTER_HINT_RE = /^(?:chapter|ch\.?|scene|\d+\s*[.:)—–-]\s+)/i;
 
@@ -158,12 +164,12 @@ export function detectOutlineLevels(headings) {
     const chapterLike = list.filter((h) => CHAPTER_HINT_RE.test(h.rawText)).length;
     candidates.push({ level, count: list.length, structural, partLike, chapterLike });
   }
-  // Must have at least one level with >= 3 headings that looks structural (or >= 4 headings total)
-  const qualifying = candidates.filter((c) => c.count >= 3 && (c.structural >= 2 || c.count >= 4));
+  // Must have at least one level with >= 3 structural headings (or >= 3 headings under a part-like parent level)
+  const partLevels = new Set(candidates.filter((c) => c.partLike >= Math.max(2, Math.ceil(c.count * 0.5))).map((c) => c.level));
+  const qualifying = candidates.filter((c) => c.count >= 3 && (c.structural >= 2 || partLevels.has(c.level - 1)));
   if (!qualifying.length) return { isOutline: false, levels: [], defaultLevel: null };
 
   // Guess default chapter level: prefer chapter-like headings; if a higher level is part-like, prefer the level right below it
-  const partLevels = new Set(candidates.filter((c) => c.partLike >= Math.max(2, Math.ceil(c.count * 0.5))).map((c) => c.level));
   let best = qualifying[0];
   let bestScore = -1;
   for (const c of qualifying) {
@@ -231,41 +237,171 @@ export function extractOutlineAtLevel(raw, headings, level) {
   return { parts, chapters };
 }
 
-/** Splice ONLY one heading's body in the original Markdown, preserving all other text and line endings verbatim. */
+/**
+ * Shared link resolver used by preview/apply, live overlay reads, and linked plan writes.
+ * 1. Exact (level, heading, occurrence) matches first — EXCEPT when a duplicate heading's
+ *    total occurrence count in the note changed (which shifts occurrence indices and is ambiguous).
+ * 2. Remaining unmatched links resolve by unique non-empty normalized title across remaining
+ *    unmatched links and remaining unmatched outline headings (handles renumbered swaps like
+ *    "3. Dawn" -> "4. Dawn" even when "1. Dawn" already matched).
+ */
+function resolveOutlineLinks(linkEntries, outlineChapters) {
+  const noteOccCounts = new Map();
+  const byExact = new Map();
+  for (const oh of outlineChapters) {
+    const hk = `${Number(oh.level)}:${String(oh.heading).toLowerCase()}`;
+    noteOccCounts.set(hk, (noteOccCounts.get(hk) || 0) + 1);
+    byExact.set(`${hk}#${Number(oh.occurrence || 0)}`, oh);
+  }
+  const linkGroupCounts = new Map();
+  for (const [, link] of linkEntries) {
+    if (!link?.heading) continue;
+    const hk = `${Number(link.level)}:${String(link.heading).toLowerCase()}`;
+    linkGroupCounts.set(hk, (linkGroupCounts.get(hk) || 0) + 1);
+  }
+
+  const hitByKey = new Map();
+  const matchedOutlineKeys = new Set();
+  const unmatched = [];
+  for (const [k, link] of linkEntries) {
+    if (!link?.heading) { unmatched.push([k, link, false]); continue; }
+    const hk = `${Number(link.level)}:${String(link.heading).toLowerCase()}`;
+    const expectedOcc = Math.max(Number(link.occCount || 1), linkGroupCounts.get(hk) || 1);
+    const actualOcc = noteOccCounts.get(hk) || 0;
+    if (expectedOcc > 1 && actualOcc !== expectedOcc) {
+      // Duplicate count shifted (one added or removed) -> occurrence indices are ambiguous; leave unresolved
+      unmatched.push([k, link, true]);
+      continue;
+    }
+    const hit = byExact.get(`${hk}#${Number(link.occurrence || 0)}`);
+    if (hit) {
+      const ck = `${Number(hit.level)}:${hit.heading.toLowerCase()}#${hit.occurrence}`;
+      if (!matchedOutlineKeys.has(ck)) {
+        matchedOutlineKeys.add(ck);
+        hitByKey.set(k, hit);
+        continue;
+      }
+    }
+    unmatched.push([k, link, false]);
+  }
+
+  const eligible = unmatched.filter(([, link, ambiguous]) => !ambiguous && link?.heading);
+  if (eligible.length) {
+    const linkNormCounts = new Map();
+    for (const [, link] of eligible) {
+      const nt = normalizeTitle(link.heading);
+      if (nt) linkNormCounts.set(nt, (linkNormCounts.get(nt) || 0) + 1);
+    }
+    const remOhNormCounts = new Map();
+    const remOhByNorm = new Map();
+    for (const oh of outlineChapters) {
+      const ck = `${Number(oh.level)}:${oh.heading.toLowerCase()}#${oh.occurrence}`;
+      if (matchedOutlineKeys.has(ck)) continue;
+      const nt = normalizeTitle(oh.heading);
+      if (!nt) continue;
+      remOhNormCounts.set(nt, (remOhNormCounts.get(nt) || 0) + 1);
+      remOhByNorm.set(nt, oh);
+    }
+    for (const [k, link] of eligible) {
+      const nt = normalizeTitle(link.heading);
+      if (nt && linkNormCounts.get(nt) === 1 && remOhNormCounts.get(nt) === 1) {
+        const hit = remOhByNorm.get(nt);
+        if (hit) {
+          matchedOutlineKeys.add(`${Number(hit.level)}:${hit.heading.toLowerCase()}#${hit.occurrence}`);
+          hitByKey.set(k, hit);
+        }
+      }
+    }
+  }
+  return { hitByKey, matchedOutlineKeys };
+}
+
+/** Splice ONLY one heading's body in the original Markdown, preserving all other text, headings, and line endings verbatim. */
 export function replaceHeadingBody(raw, { level, heading, occurrence = 0 }, nextBody) {
   const text = String(raw || '');
   const eol = text.includes('\r\n') ? '\r\n' : '\n';
   const headings = parseOutlineMarkdown(text);
-  const target = headings.find(
-    (h) => h.level === Number(level) && h.rawText.toLowerCase() === String(heading || '').toLowerCase() && h.occurrence === Number(occurrence || 0)
-  ) || headings.find(
-    (h) => h.level === Number(level) && h.rawText.toLowerCase() === String(heading || '').toLowerCase()
+  const lvl = Number(level);
+  const targetIdx = headings.findIndex(
+    (h) => h.level === lvl && h.rawText.toLowerCase() === String(heading || '').toLowerCase() && h.occurrence === Number(occurrence || 0)
   );
-  if (!target) throw httpError(404, `Heading "${heading}" is no longer in the outline note.`);
+  if (targetIdx < 0) throw httpError(404, `Heading "${heading}" is no longer in the outline note.`);
+  const target = headings[targetIdx];
   const clean = String(nextBody || '').replace(/\r\n?/g, '\n').trim();
   const prefix = text.slice(0, target.bodyStart);
   const sep = prefix && !prefix.endsWith('\n') ? eol : '';
   const replacement = clean ? `${eol}${clean.replace(/\n/g, eol)}${eol}${eol}` : `${eol}`;
   const suffix = text.slice(target.sectionEnd);
-  return prefix + sep + replacement + suffix;
+  const nextText = prefix + sep + replacement + suffix;
+
+  // Verify the replacement preserves every heading outside this section (catches unclosed code fences or same-level headings)
+  const afterHeadings = parseOutlineMarkdown(nextText);
+  const afterTargetIdx = afterHeadings.findIndex((h) => h.lineStart === target.lineStart && h.level === lvl);
+  if (afterTargetIdx < 0 || nextText.slice(afterHeadings[afterTargetIdx].sectionEnd) !== suffix) {
+    throw httpError(400, 'An unclosed code fence or same-level heading cannot be saved into an outline section.');
+  }
+  const outerBefore = headings
+    .filter((_, i) => i <= targetIdx || headings[i].lineStart >= target.sectionEnd)
+    .map((h) => `${h.level}:${h.rawText.toLowerCase()}`);
+  const afterTarget = afterHeadings[afterTargetIdx];
+  const outerAfter = afterHeadings
+    .filter((_, i) => i <= afterTargetIdx || afterHeadings[i].lineStart >= afterTarget.sectionEnd)
+    .map((h) => `${h.level}:${h.rawText.toLowerCase()}`);
+  if (outerBefore.length !== outerAfter.length || outerBefore.some((v, i) => v !== outerAfter[i])) {
+    throw httpError(400, 'An unclosed code fence or same-level heading cannot be saved into an outline section.');
+  }
+  return nextText;
 }
 
-/** Strict certainty matcher: drafted chapters are never renamed or touched; uncertain headings count as new. */
-function matchOutlineChapters(existingChapters, outlineChapters) {
+/** Strict certainty matcher: preserve established links first; require a unique match for any new association. */
+function matchOutlineChapters(existingChapters, outlineChapters, existingLinks = null) {
   const usedExisting = new Set();
-  const byNormTitle = new Map();
-  for (const ch of existingChapters) {
-    const nt = normalizeTitle(ch.title);
-    if (nt && !byNormTitle.has(nt)) byNormTitle.set(nt, ch);
-  }
-  return outlineChapters.map((oh) => {
-    const nt = normalizeTitle(oh.title);
-    let matched = null;
-    if (nt && byNormTitle.has(nt)) {
-      const cand = byNormTitle.get(nt);
-      if (!usedExisting.has(cand.n)) matched = cand;
+  const pinnedByOutlineIdx = new Map();
+  const existingByN = new Map(existingChapters.map((ch) => [Number(ch.n), ch]));
+
+  // 1. Preserve established links via the exact same safe resolver (never shifts duplicates on deletion)
+  if (existingLinks && typeof existingLinks === 'object') {
+    const sortedLinks = Object.entries(existingLinks).sort((a, b) => Number(a[0]) - Number(b[0]));
+    const { hitByKey } = resolveOutlineLinks(sortedLinks, outlineChapters);
+    for (const [k] of sortedLinks) {
+      const ch = existingByN.get(Number(k));
+      const oh = hitByKey.get(k);
+      if (ch && oh && !usedExisting.has(ch.n) && !pinnedByOutlineIdx.has(oh.index)) {
+        pinnedByOutlineIdx.set(oh.index, ch);
+        usedExisting.add(ch.n);
+      }
     }
-    if (!matched && oh.number != null) {
+  }
+
+  // 2. Count normalized titles across remaining existing and outline chapters; only unique non-empty matches qualify
+  const exTitleCounts = new Map();
+  const exByUniqueTitle = new Map();
+  for (const ch of existingChapters) {
+    if (usedExisting.has(ch.n)) continue;
+    const nt = normalizeTitle(ch.title);
+    if (!nt) continue;
+    exTitleCounts.set(nt, (exTitleCounts.get(nt) || 0) + 1);
+    exByUniqueTitle.set(nt, ch);
+  }
+  const ohTitleCounts = new Map();
+  const ohNumberCounts = new Map();
+  for (const oh of outlineChapters) {
+    if (pinnedByOutlineIdx.has(oh.index)) continue;
+    const nt = normalizeTitle(oh.title);
+    if (nt) ohTitleCounts.set(nt, (ohTitleCounts.get(nt) || 0) + 1);
+    if (oh.number != null) ohNumberCounts.set(oh.number, (ohNumberCounts.get(oh.number) || 0) + 1);
+  }
+
+  return outlineChapters.map((oh) => {
+    let matched = pinnedByOutlineIdx.get(oh.index) || null;
+    if (!matched) {
+      const nt = normalizeTitle(oh.title);
+      if (nt && exTitleCounts.get(nt) === 1 && ohTitleCounts.get(nt) === 1) {
+        const cand = exByUniqueTitle.get(nt);
+        if (cand && !usedExisting.has(cand.n)) matched = cand;
+      }
+    }
+    if (!matched && oh.number != null && ohNumberCounts.get(oh.number) === 1) {
       const byIdx = existingChapters[oh.number - 1];
       if (byIdx && !usedExisting.has(byIdx.n) && !String(byIdx.title || '').trim() && Number(byIdx.words || 0) === 0) {
         matched = byIdx;
@@ -350,7 +486,7 @@ export async function listOutlineNotes(archiveDir, msId) {
   await Promise.all(
     pool.map(async (n) => {
       const raw = (await readSafeNoteRaw(archiveDir, n.path)) || '';
-      if (!raw || raw.length < 40 || quickFrontMatter(raw).closed) return;
+      if (!raw || raw.length < 15 || quickFrontMatter(raw).closed) return;
       const headings = parseOutlineMarkdown(raw);
       const det = detectOutlineLevels(headings);
       if (!det.isOutline) return;
@@ -370,25 +506,104 @@ export async function listOutlineNotes(archiveDir, msId) {
   return { notes: found };
 }
 
+/** Discover both declared chapters and unlisted .md draft files on disk so layout never overwrites a real draft. */
+async function loadLiveChapters(archiveDir, msId, meta) {
+  const msPath = manuscriptDir(archiveDir, msId);
+  const dirEntries = await listDirSafe(msPath);
+  const mdFiles = dirEntries
+    .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.md'))
+    .map((d) => d.name)
+    .sort((a, b) => String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' }));
+  const declared = Array.isArray(meta.chapters) ? meta.chapters : [];
+  const usedMdFiles = new Set();
+  const live = [];
+  for (const ch of declared) {
+    if (!ch || typeof ch !== 'object') continue;
+    const read = await readChapterBytes(msPath, ch, dirEntries, declared);
+    if (read.exists && read.file) usedMdFiles.add(read.file);
+    live.push({
+      ...ch,
+      n: Number(ch.n),
+      file: read.file || ch.file || chapterFileName(Number(ch.n), ch.title),
+      words: wordsIn(read.text),
+    });
+  }
+  const unlisted = await discoverUnlistedChapters(
+    archiveDir,
+    msId,
+    msPath,
+    live,
+    usedMdFiles,
+    mdFiles,
+    typeof meta.nextN === 'number' ? meta.nextN : 1
+  );
+  for (const u of unlisted) {
+    live.push({
+      id: u.id || formatChapterId(msId, u.n),
+      n: Number(u.n),
+      title: u.title,
+      file: u.file,
+      words: u.words,
+    });
+  }
+  const diskNs = await listDiskChapterNs(msPath, dirEntries);
+  const trashedNs = await listTrashedChapterNs(archiveDir, msId);
+  const planNs = new Set();
+  const plansPath = safeResolve(msPath, 'plans');
+  const pStat = await fs.lstat(plansPath).catch(() => null);
+  if (pStat && !pStat.isSymbolicLink() && pStat.isDirectory()) {
+    for (const e of await listDirSafe(plansPath)) {
+      if (e.isSymbolicLink() || !e.isFile()) continue;
+      const m = /^(\d+)(?:[-.]|$)/.exec(e.name);
+      if (m) planNs.add(Number(m[1]));
+    }
+  }
+  let maxN = Math.max(0, lastNumberIn(meta), ...live.map((c) => Number(c.n) || 0), ...diskNs, ...trashedNs, ...planNs);
+  return { chapters: live, maxN };
+}
+
+async function trashChapterPlanFiles(archiveDir, msPath, n) {
+  const plansPath = safeResolve(msPath, 'plans');
+  const pStat = await fs.lstat(plansPath).catch(() => null);
+  if (!pStat || pStat.isSymbolicLink() || !pStat.isDirectory()) return;
+  const prefix = formatChapterKey(n);
+  for (const e of await listDirSafe(plansPath)) {
+    if (e.isSymbolicLink() || !e.isFile()) continue;
+    if (e.name.startsWith(prefix + '-') || e.name === `${prefix}.md`) {
+      await moveToTrash(archiveDir, safeResolve(plansPath, e.name)).catch(() => {});
+    }
+  }
+}
+
 /** Preview what the strip would become at the chosen heading level without modifying anything. */
-export async function previewOutline(archiveDir, msId, notePath, requestedLevel = null) {
+export async function previewOutline(archiveDir, msId, notePath, requestedLevel = null, { allowLinkedLevel = false } = {}) {
   assertManuscriptId(msId);
   const meta = await readJsonIfExists(manuscriptMetaPath(archiveDir, msId));
   if (!meta) throw httpError(404, `Manuscript "${msId}" not found.`);
+  const existingOutline = await readJsonIfExists(outlinePath(archiveDir, msId), null);
   const { norm, note } = await ensureNoteOpenToOutline(archiveDir, notePath);
   const raw = note.content || '';
   const headings = parseOutlineMarkdown(raw);
   const det = detectOutlineLevels(headings);
-  if (!det.isOutline) throw httpError(400, 'This note does not have enough headings to lay out chapters.');
-  const level = requestedLevel && det.levels.some((l) => l.level === Number(requestedLevel))
-    ? Number(requestedLevel)
-    : det.defaultLevel;
+  let level = null;
+  if (allowLinkedLevel && requestedLevel >= 1 && requestedLevel <= 6) {
+    // Applying drift MUST stay at the linked level rather than jumping to subheadings (e.g. H3 scenes)
+    level = Number(requestedLevel);
+  } else if (det.isOutline) {
+    level = requestedLevel && det.levels.some((l) => l.level === Number(requestedLevel))
+      ? Number(requestedLevel)
+      : det.defaultLevel;
+  } else {
+    throw httpError(400, 'This note does not have enough headings to lay out chapters.');
+  }
   const { parts, chapters } = extractOutlineAtLevel(raw, headings, level);
-  const matched = matchOutlineChapters(meta.chapters || [], chapters);
+  const { chapters: liveChapters } = await loadLiveChapters(archiveDir, msId, meta);
+  const existingLinks = existingOutline?.notePath === norm ? existingOutline.links : null;
+  const matched = matchOutlineChapters(liveChapters, chapters, existingLinks);
   return {
     note: { path: norm, title: note.title || norm.split('/').pop().replace(/\.md$/i, ''), rev: note.rev || hashBytes(Buffer.from(raw, 'utf8')) },
     level,
-    levels: det.levels,
+    levels: det.isOutline ? det.levels : [{ level, count: chapters.length }],
     parts,
     chapters: matched,
     newCount: matched.filter((c) => c.isNew).length,
@@ -409,11 +624,13 @@ export async function applyOutline(archiveDir, msId, { notePath, level = null, a
     const targetPath = notePath || existingOutline?.notePath;
     if (!targetPath) throw httpError(400, 'Outline note path is required.');
     const targetLevel = level != null ? Number(level) : existingOutline?.level ?? null;
-    const prev = await previewOutline(archiveDir, msId, targetPath, targetLevel);
+    const prev = await previewOutline(archiveDir, msId, targetPath, targetLevel, { allowLinkedLevel: Boolean(applyDrift && existingOutline) });
 
+    const { chapters: liveChapters, maxN } = await loadLiveChapters(archiveDir, msId, meta);
+    const prevLayout = existingOutline?.layout || null;
     const prevParts = Array.isArray(meta.parts) ? meta.parts.map((p) => ({ ...p })) : [];
-    const prevChapterParts = Object.fromEntries((meta.chapters || []).map((c) => [String(c.n), c.part ?? null]));
-    const chapters = (meta.chapters || []).map((c) => ({ ...c }));
+    const assignedChapterParts = { ...(prevLayout?.assignedChapterParts || {}) };
+    const chapters = liveChapters.map((c) => ({ ...c }));
     const parts = prevParts.map((p) => ({ ...p }));
     const existingByN = new Map(chapters.map((c) => [Number(c.n), c]));
 
@@ -433,73 +650,130 @@ export async function applyOutline(archiveDir, msId, { notePath, level = null, a
       }
     }
 
-    let nextChN = Math.max(0, ...chapters.map((c) => Number(c.n) || 0)) + 1;
+    const outlinePartNs = new Set([...partNByIndex.values()].map(Number));
+    const occTotals = new Map();
+    for (const oc of prev.chapters) {
+      const hk = `${Number(oc.level)}:${String(oc.heading).toLowerCase()}`;
+      occTotals.set(hk, (occTotals.get(hk) || 0) + 1);
+    }
+
+    let nextChN = Math.max(maxN, Number(existingOutline?.maxAllocatedN || 0)) + 1;
     const addedChapters = [];
     const links = {};
     const orderedMatchedNs = [];
 
     for (const oc of prev.chapters) {
       const partN = oc.partIndex != null ? (partNByIndex.get(oc.partIndex) ?? null) : null;
+      const occCount = occTotals.get(`${Number(oc.level)}:${String(oc.heading).toLowerCase()}`) || 1;
       if (oc.matchedN != null && existingByN.has(oc.matchedN)) {
         const ex = existingByN.get(oc.matchedN);
-        // Never rename, move, or alter prose of drafted chapters; only attach a part if it had none yet
-        if (ex.part == null && partN != null) ex.part = partN;
-        links[formatChapterKey(ex.n)] = { heading: oc.heading, occurrence: oc.occurrence, level: oc.level };
+        const exHasProse = Number(ex.words || 0) > 0;
+        // Drafted chapters only get a part if unparted; unwritten linked chapters follow outline part swaps,
+        // but a user's manual move to a non-outline part is never overwritten by drift.
+        const inOutlinePart = ex.part != null && outlinePartNs.has(Number(ex.part));
+        const shouldSetPart = partN != null && (ex.part == null || (!exHasProse && inOutlinePart && Number(ex.part) !== Number(partN)));
+        if (shouldSetPart) {
+          const prevRecorded = Object.prototype.hasOwnProperty.call(assignedChapterParts, String(ex.n))
+            ? assignedChapterParts[String(ex.n)].prev
+            : (ex.part ?? null);
+          assignedChapterParts[String(ex.n)] = { prev: prevRecorded, set: partN };
+          ex.part = partN;
+        }
+        links[formatChapterKey(ex.n)] = { heading: oc.heading, occurrence: oc.occurrence, level: oc.level, occCount };
         orderedMatchedNs.push(ex.n);
       } else {
         const newN = nextChN++;
         const fileName = chapterFileName(newN, oc.title);
-        await atomicWriteFile(safeResolve(msPath, fileName), Buffer.from('', 'utf8'));
+        const targetFile = safeResolve(msPath, fileName);
+        try {
+          await fs.writeFile(targetFile, '', { encoding: 'utf8', flag: 'wx' });
+        } catch (err) {
+          if (err?.code === 'EEXIST') {
+            throw httpError(409, `Chapter file "${fileName}" already exists on disk.`);
+          }
+          throw err;
+        }
         const entry = { n: newN, title: oc.title, file: fileName, words: 0, ...(partN != null ? { part: partN } : {}) };
         chapters.push(entry);
         existingByN.set(newN, entry);
         addedChapters.push(newN);
-        links[formatChapterKey(newN)] = { heading: oc.heading, occurrence: oc.occurrence, level: oc.level };
+        links[formatChapterKey(newN)] = { heading: oc.heading, occurrence: oc.occurrence, level: oc.level, occCount };
         orderedMatchedNs.push(newN);
       }
     }
 
-    // If applying drift: trash any previously linked chapters whose heading vanished AND are still empty
+    // If applying drift: trash ONLY layout-created chapters whose heading vanished AND are still empty (never pre-existing chapters!)
     const removedChapters = [];
+    const layoutOwnedSet = new Set([...(prevLayout?.addedChapters || []), ...addedChapters].map(Number));
     if (applyDrift && existingOutline?.links) {
       const stillLinked = new Set(Object.keys(links));
       for (const key of Object.keys(existingOutline.links)) {
         if (stillLinked.has(key)) continue;
         const n = Number(key);
+        if (!layoutOwnedSet.has(n)) continue; // never trash a chapter that pre-dated layout
         const ch = existingByN.get(n);
         if (!ch || Number(ch.words || 0) > 0) continue;
         const full = ch.file ? safeResolve(msPath, ch.file) : null;
         const diskText = full ? await fs.readFile(full, 'utf8').catch(() => '') : '';
         if (diskText.trim().length > 0) continue; // written chapter is NEVER touched
         if (full) await moveToTrash(archiveDir, full).catch(() => {});
+        await trashChapterPlanFiles(archiveDir, msPath, n);
         const idx = chapters.findIndex((c) => Number(c.n) === n);
         if (idx >= 0) chapters.splice(idx, 1);
         removedChapters.push(n);
       }
     }
 
+    // Align reading order of unwritten linked chapters to the outline while keeping every written chapter fixed in place
+    const unwrittenLinkedSet = new Set();
+    for (const ch of chapters) {
+      const n = Number(ch.n);
+      if (orderedMatchedNs.includes(n) && Number(ch.words || 0) === 0) {
+        const full = ch.file ? safeResolve(msPath, ch.file) : null;
+        const diskText = full ? await fs.readFile(full, 'utf8').catch(() => '') : '';
+        if (diskText.trim().length === 0) unwrittenLinkedSet.add(n);
+      }
+    }
+    if (unwrittenLinkedSet.size > 1) {
+      const orderedUnwritten = orderedMatchedNs
+        .filter((n) => unwrittenLinkedSet.has(n))
+        .map((n) => chapters.find((c) => Number(c.n) === n))
+        .filter(Boolean);
+      let cursor = 0;
+      for (let i = 0; i < chapters.length; i++) {
+        if (unwrittenLinkedSet.has(Number(chapters[i].n))) {
+          chapters[i] = orderedUnwritten[cursor++];
+        }
+      }
+    }
+
     meta.chapters = chapters;
+    meta.nextN = Math.max(Number(meta.nextN || 1), nextChN);
     if (parts.length) meta.parts = parts;
     await atomicWriteJson(metaFile, meta);
 
-    const nextLayout = applyDrift && existingOutline?.layout
+    const nextLayout = prevLayout
       ? {
-          ...existingOutline.layout,
-          addedChapters: [...new Set([...(existingOutline.layout.addedChapters || []), ...addedChapters])].filter((n) => !removedChapters.includes(n)),
-          addedParts: [...new Set([...(existingOutline.layout.addedParts || []), ...addedParts])],
+          ...prevLayout,
+          addedChapters: [...new Set([...(prevLayout.addedChapters || []), ...addedChapters])].filter((n) => !removedChapters.includes(n)),
+          addedParts: [...new Set([...(prevLayout.addedParts || []), ...addedParts])],
+          assignedChapterParts,
+          prevOrder: Array.isArray(prevLayout.prevOrder) ? prevLayout.prevOrder : liveChapters.map((c) => Number(c.n)),
         }
       : {
           appliedAt: new Date().toISOString(),
           addedChapters,
           addedParts,
           prevParts,
-          prevChapterParts,
+          assignedChapterParts,
+          prevOrder: liveChapters.map((c) => Number(c.n)),
         };
 
     const outlineDoc = {
       notePath: prev.note.path,
       level: prev.level,
       noteRev: prev.note.rev,
+      maxAllocatedN: Math.max(Number(existingOutline?.maxAllocatedN || 0), nextChN - 1),
       links,
       layout: nextLayout,
     };
@@ -508,7 +782,7 @@ export async function applyOutline(archiveDir, msId, { notePath, level = null, a
   });
 }
 
-/** One Step back (also works after restart): removes still-empty laid-out chapters, leaves any written chapter alone. */
+/** One Step back (also works after restart): removes still-empty laid-out chapters, leaves written chapters and later work alone. */
 export async function undoOutline(archiveDir, msId) {
   assertManuscriptId(msId);
   return withManuscriptLock(archiveDir, msId, async () => {
@@ -521,7 +795,8 @@ export async function undoOutline(archiveDir, msId) {
     if (!outlineDoc?.layout) throw httpError(404, 'No outline layout to step back.');
 
     const addedSet = new Set((outlineDoc.layout.addedChapters || []).map(Number));
-    const prevPartMap = outlineDoc.layout.prevChapterParts || {};
+    const addedPartsSet = new Set((outlineDoc.layout.addedParts || []).map(Number));
+    const assignedParts = outlineDoc.layout.assignedChapterParts || {};
     const keptChapters = [];
     const keptWritten = [];
     let removedCount = 0;
@@ -529,11 +804,16 @@ export async function undoOutline(archiveDir, msId) {
     for (const ch of meta.chapters || []) {
       const n = Number(ch.n);
       if (!addedSet.has(n)) {
-        const restoredPart = prevPartMap[String(n)];
-        const nextCh = { ...ch };
-        if (restoredPart == null) delete nextCh.part;
-        else nextCh.part = restoredPart;
-        keptChapters.push(nextCh);
+        // Restore prior part ONLY while the layout's own assignment is still in place (never undo a user's later part move)
+        const rec = assignedParts[String(n)];
+        if (rec && Number(ch.part) === Number(rec.set)) {
+          const nextCh = { ...ch };
+          if (rec.prev == null) delete nextCh.part;
+          else nextCh.part = rec.prev;
+          keptChapters.push(nextCh);
+        } else {
+          keptChapters.push({ ...ch });
+        }
         continue;
       }
       // Check live text on disk: once anything is written in a laid-out chapter, Step back leaves it alone
@@ -544,30 +824,31 @@ export async function undoOutline(archiveDir, msId) {
         keptChapters.push(ch);
       } else {
         if (full) await moveToTrash(archiveDir, full).catch(() => {});
-        const plansPath = safeResolve(msPath, 'plans');
-        const pStat = await fs.lstat(plansPath).catch(() => null);
-        if (pStat && !pStat.isSymbolicLink() && pStat.isDirectory()) {
-          const prefix = formatChapterKey(n);
-          const entries = await listDirSafe(plansPath);
-          for (const e of entries) {
-            if (e.isSymbolicLink() || !e.isFile()) continue;
-            if (e.name.startsWith(prefix + '-') || e.name === `${prefix}.md`) {
-              await moveToTrash(archiveDir, safeResolve(plansPath, e.name)).catch(() => {});
-            }
-          }
-        }
+        await trashChapterPlanFiles(archiveDir, msPath, n);
         removedCount++;
       }
     }
 
-    const usedPartNs = new Set(keptChapters.map((c) => c.part).filter((p) => p != null));
-    const prevParts = Array.isArray(outlineDoc.layout.prevParts) ? outlineDoc.layout.prevParts : [];
-    const survivingParts = [...prevParts];
-    for (const p of meta.parts || []) {
-      if (usedPartNs.has(p.n) && !survivingParts.some((x) => Number(x.n) === Number(p.n))) {
-        survivingParts.push(p);
+    // Restore original relative order for pre-existing chapters while keeping later/written chapters in place
+    if (Array.isArray(outlineDoc.layout.prevOrder) && outlineDoc.layout.prevOrder.length) {
+      const origRank = new Map(outlineDoc.layout.prevOrder.map((num, idx) => [Number(num), idx]));
+      const origSlots = [];
+      const origItems = [];
+      for (let i = 0; i < keptChapters.length; i++) {
+        if (origRank.has(Number(keptChapters[i].n))) {
+          origSlots.push(i);
+          origItems.push(keptChapters[i]);
+        }
       }
+      origItems.sort((a, b) => origRank.get(Number(a.n)) - origRank.get(Number(b.n)));
+      origSlots.forEach((slot, idx) => { keptChapters[slot] = origItems[idx]; });
     }
+
+    const usedPartNs = new Set(keptChapters.map((c) => c.part).filter((p) => p != null).map(Number));
+    // Keep every pre-existing or later-created part; only remove layout-added parts that have no surviving chapters
+    const survivingParts = (meta.parts || []).filter(
+      (p) => !addedPartsSet.has(Number(p.n)) || usedPartNs.has(Number(p.n))
+    );
     meta.chapters = keptChapters;
     if (survivingParts.length) meta.parts = survivingParts;
     else delete meta.parts;
@@ -579,19 +860,38 @@ export async function undoOutline(archiveDir, msId) {
 }
 
 /** Read live plan bodies and drift info from the linked outline note (never copied). */
-export async function readOutlineOverlay(archiveDir, msId, { forAgents = false } = {}) {
+export async function readOutlineOverlay(archiveDir, msId) {
   const outlineDoc = await readJsonIfExists(outlinePath(archiveDir, msId), null);
   if (!outlineDoc?.notePath) return null;
-  if (forAgents) {
-    const exclusions = await exclusionsForAgents(archiveDir);
-    if (!agentAccess(exclusions)(outlineDoc.notePath).allowed) return null;
+  const noteTitle = outlineDoc.notePath.split('/').pop().replace(/\.md$/i, '');
+  const exclusions = await exclusionsForAgents(archiveDir);
+  if (!agentAccess(exclusions)(outlineDoc.notePath).allowed) {
+    return {
+      notePath: outlineDoc.notePath,
+      noteTitle,
+      level: outlineDoc.level,
+      closed: true,
+      canStepBack: Boolean(outlineDoc.layout),
+      liveByN: new Map(),
+      drift: { added: 0, removed: 0, moved: 0, changed: false },
+    };
   }
   const raw = await readSafeNoteRaw(archiveDir, outlineDoc.notePath);
-  if (raw !== null && forAgents && quickFrontMatter(raw).closed) return null;
+  if (raw !== null && quickFrontMatter(raw).closed) {
+    return {
+      notePath: outlineDoc.notePath,
+      noteTitle,
+      level: outlineDoc.level,
+      closed: true,
+      canStepBack: Boolean(outlineDoc.layout),
+      liveByN: new Map(),
+      drift: { added: 0, removed: 0, moved: 0, changed: false },
+    };
+  }
   if (raw === null) {
     return {
       notePath: outlineDoc.notePath,
-      noteTitle: outlineDoc.notePath.split('/').pop().replace(/\.md$/i, ''),
+      noteTitle,
       level: outlineDoc.level,
       missing: true,
       canStepBack: Boolean(outlineDoc.layout),
@@ -602,23 +902,29 @@ export async function readOutlineOverlay(archiveDir, msId, { forAgents = false }
   const noteRev = hashBytes(Buffer.from(raw, 'utf8'));
   const headings = parseOutlineMarkdown(raw);
   const ext = extractOutlineAtLevel(raw, headings, outlineDoc.level);
-  const byKey = new Map();
-  for (const c of ext.chapters) {
-    byKey.set(`${c.heading.toLowerCase()}#${c.occurrence}`, c);
-  }
+  const meta = await readJsonIfExists(manuscriptMetaPath(archiveDir, msId), null);
+  const metaChByN = new Map((meta?.chapters || []).map((c, idx) => [Number(c.n), { idx, words: Number(c.words || 0) }]));
   const liveByN = new Map();
-  const matchedOutlineKeys = new Set();
-  const linkedOrder = [];
+  const unwrittenOrder = [];
   let removed = 0;
 
-  for (const [k, link] of Object.entries(outlineDoc.links || {})) {
-    const exactKey = `${String(link.heading || '').toLowerCase()}#${Number(link.occurrence || 0)}`;
-    const hit = byKey.get(exactKey) || ext.chapters.find((c) => c.heading.toLowerCase() === String(link.heading || '').toLowerCase());
+  // Iterate links in true manuscript reading order (never raw JS Object.entries key order where "10" precedes "01")
+  const linkEntries = Object.entries(outlineDoc.links || {}).sort((a, b) => {
+    const na = Number(a[0]);
+    const nb = Number(b[0]);
+    const oa = metaChByN.has(na) ? metaChByN.get(na).idx : Number.MAX_SAFE_INTEGER;
+    const ob = metaChByN.has(nb) ? metaChByN.get(nb).idx : Number.MAX_SAFE_INTEGER;
+    return oa - ob || na - nb;
+  });
+
+  const { hitByKey, matchedOutlineKeys } = resolveOutlineLinks(linkEntries, ext.chapters);
+
+  for (const [k] of linkEntries) {
+    const n = Number(k);
+    const hit = hitByKey.get(k);
     if (hit) {
-      const hitKey = `${hit.heading.toLowerCase()}#${hit.occurrence}`;
-      matchedOutlineKeys.add(hitKey);
-      linkedOrder.push(hit.index);
-      liveByN.set(Number(k), {
+      if ((metaChByN.get(n)?.words || 0) === 0) unwrittenOrder.push(hit.index);
+      liveByN.set(n, {
         plan: hit.body,
         heading: hit.heading,
         occurrence: hit.occurrence,
@@ -630,15 +936,15 @@ export async function readOutlineOverlay(archiveDir, msId, { forAgents = false }
       removed++;
     }
   }
-  const added = ext.chapters.filter((c) => !matchedOutlineKeys.has(`${c.heading.toLowerCase()}#${c.occurrence}`)).length;
+  const added = ext.chapters.filter((c) => !matchedOutlineKeys.has(`${Number(c.level)}:${c.heading.toLowerCase()}#${c.occurrence}`)).length;
   let moved = 0;
-  for (let i = 1; i < linkedOrder.length; i++) {
-    if (linkedOrder[i] < linkedOrder[i - 1]) moved++;
+  for (let i = 1; i < unwrittenOrder.length; i++) {
+    if (unwrittenOrder[i] < unwrittenOrder[i - 1]) moved++;
   }
 
   return {
     notePath: outlineDoc.notePath,
-    noteTitle: outlineDoc.notePath.split('/').pop().replace(/\.md$/i, ''),
+    noteTitle,
     level: outlineDoc.level,
     noteRev,
     canStepBack: Boolean(outlineDoc.layout),
@@ -675,26 +981,27 @@ export async function remapOutlineLinks(archiveDir, msId, oldToNew, removedNs = 
       nextLinks[k] = v;
     }
   }
-  if (doc.layout?.addedChapters) {
-    const prevAdded = doc.layout.addedChapters;
-    const nextAdded = [];
-    for (const rawN of prevAdded) {
+  const remapNumList = (list) => {
+    const out = [];
+    for (const rawN of list) {
       const n = Number(rawN);
       if (removedSet.has(n)) { changed = true; continue; }
       if (hasMap) {
         const mapped = oldToNew.get(n);
         if (!mapped) { changed = true; continue; }
         if (mapped.newN !== n) changed = true;
-        nextAdded.push(mapped.newN);
+        out.push(mapped.newN);
       } else {
-        nextAdded.push(n);
+        out.push(n);
       }
     }
-    doc.layout.addedChapters = nextAdded;
-  }
-  if (doc.layout?.prevChapterParts) {
+    return out;
+  };
+  if (doc.layout?.addedChapters) doc.layout.addedChapters = remapNumList(doc.layout.addedChapters);
+  if (doc.layout?.prevOrder) doc.layout.prevOrder = remapNumList(doc.layout.prevOrder);
+  if (doc.layout?.assignedChapterParts) {
     const nextParts = {};
-    for (const [k, v] of Object.entries(doc.layout.prevChapterParts)) {
+    for (const [k, v] of Object.entries(doc.layout.assignedChapterParts)) {
       const n = Number(k);
       if (removedSet.has(n)) { changed = true; continue; }
       if (hasMap) {
@@ -706,7 +1013,7 @@ export async function remapOutlineLinks(archiveDir, msId, oldToNew, removedNs = 
         nextParts[k] = v;
       }
     }
-    doc.layout.prevChapterParts = nextParts;
+    doc.layout.assignedChapterParts = nextParts;
   }
   if (changed) {
     doc.links = nextLinks;
@@ -718,17 +1025,27 @@ export async function remapOutlineLinks(archiveDir, msId, oldToNew, removedNs = 
 export async function writeLinkedOutlinePlan(archiveDir, msId, n, nextPlanText, { expectedNoteRev = null } = {}) {
   const outFile = outlinePath(archiveDir, msId);
   const outlineDoc = await readJsonIfExists(outFile, null);
-  const link = outlineDoc?.links?.[formatChapterKey(n)];
+  const key = formatChapterKey(n);
+  const link = outlineDoc?.links?.[key];
   if (!link || !outlineDoc?.notePath) return null;
+  await ensureNoteOpenToOutline(archiveDir, outlineDoc.notePath);
   const note = await getNote(archiveDir, outlineDoc.notePath, { partial: true });
-  if (expectedNoteRev && hashBytes(Buffer.from(note.content || '', 'utf8')) !== expectedNoteRev) {
+  const raw = note.content || '';
+  if (expectedNoteRev && hashBytes(Buffer.from(raw, 'utf8')) !== expectedNoteRev) {
     const err = httpError(409, 'This chapter plan changed elsewhere.');
     err.conflict = true;
     throw err;
   }
-  const updated = replaceHeadingBody(note.content || '', link, nextPlanText);
+  // Resolve via the exact same safe resolver as GET /plans (handles renumbered unique titles & rejects shifted duplicates)
+  const headings = parseOutlineMarkdown(raw);
+  const ext = extractOutlineAtLevel(raw, headings, outlineDoc.level);
+  const linkEntries = Object.entries(outlineDoc.links || {}).sort((a, b) => Number(a[0]) - Number(b[0]));
+  const { hitByKey } = resolveOutlineLinks(linkEntries, ext.chapters);
+  const resolved = hitByKey.get(key);
+  if (!resolved) throw httpError(404, `Heading "${link.heading}" is no longer uniquely resolved in the outline note.`);
+  const updated = replaceHeadingBody(raw, { level: resolved.level, heading: resolved.heading, occurrence: resolved.occurrence }, nextPlanText);
   const saved = await saveNote(archiveDir, outlineDoc.notePath, updated, { expectedRev: note.rev });
   outlineDoc.noteRev = saved.rev || outlineDoc.noteRev;
   await atomicWriteJson(outFile, outlineDoc);
-  return { notePath: outlineDoc.notePath, noteRev: saved.rev, heading: link.heading };
+  return { notePath: outlineDoc.notePath, noteRev: saved.rev, heading: resolved.heading };
 }
