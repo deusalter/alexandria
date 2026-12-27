@@ -1,0 +1,263 @@
+// Private test archives, one per walk. Only the in-process stand-in answers.
+import fs from 'node:fs';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import { winter } from './quiet-margin.mjs';
+import { held, stepOf, within } from '../helpers/team.mjs';
+import { authenticateContext } from '../ui-harness.mjs';
+import { setConversationRunner } from '../../server/agents/cli.mjs';
+import { chooseRule } from '../../server/agents/project-rules.mjs';
+import { startServer } from '../../server/index.mjs';
+
+const title = 'The Winter Post';
+const law = 'Keep every scene in Alma’s point of view.';
+const locked = 'The brass key opened the ferry office on the town side.';
+const truth = 'The brass key with the scarlet wool opens the ferry office on the far bank.';
+const witness = 'Emil had never been across the river.';
+const other = 'Emil made the trip in May.';
+const want = 'A crossing before the ice comes.';
+const motive = 'Alma must reach Emil before the ice traps him.';
+const plan = 'Alma walks onto the ice with the letter.';
+const question = 'Plan the next chapter from the notes. Save the plan as a note in Plot.';
+const privateLine = ' She kept the receipt.';
+const read = f => fs.readFileSync(f, 'utf8');
+const save = (f, text) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); };
+
+async function novel(dir) {
+  const { root, id, rel } = await winter(dir);
+  const draft = path.join(root, 'manuscripts', id), notes = path.join(root, 'memory/notes', title);
+  const meta = path.join(draft, 'manuscript.json'), book = JSON.parse(read(meta));
+  book.chapters.push({ id: id + '/02', n: 2, title: 'The far bank', file: '02.md' });
+  save(meta, JSON.stringify(book));
+  save(path.join(draft, '02.md'), [
+    locked, 'Alma let herself in. The river had risen to the bottom step.',
+    witness, 'On his desk she found the letter, still sealed. Outside, a chain rattled against the landing.'
+  ].join('\n\n') + '\n');
+  const note = (name, text) => save(path.join(notes, name + '.md'), text);
+  note('People/Alma', read(path.join(notes, 'People/Alma.md')) + '\n\n[[Emil]] · [[The crossing]]');
+  note('The crossing', truth + '\n\nThere is no lock on the town side. See [[Alma]].');
+  note('Constitution', law + '\n\n[[Alma]]');
+  note('People/Emil', 'He expects Alma at dusk.\n\n[[Alma]] · [[The crossing]]');
+  note('Plot/First sailing', other + ' See [[Emil]].');
+  const groups = {
+    People: 'Ada Basil Celia Dov Edith Fern Grace Hugo Ida Jakob Kit Leo May Nora Olive Petra Quin Rose Soren',
+    Places: 'Orchard Mill Canal Station Wharf Church Hill Library School Bakery Market Bridge Tavern Farm Island Lock Pier Chapel Well',
+    Plot: 'Thaw Farewell Icefall Wake Quarrel Watch Search Flood Delay Rescue Promise Return Storm Delivery Funeral Vigil',
+  };
+  for (const [group, names] of Object.entries(groups)) {
+    const list = names.split(' ');
+    list.forEach((name, i) => note(group + '/' + name, [
+      group === 'People' ? name + ' signed the letter on the day of the flood.' :
+      group === 'Places' ? 'The ' + name.toLowerCase() + ' stands just above the waterline.' : name + ' follows the first frost.',
+      '[[First sailing]] · [[' + list[(i + 1) % list.length] + ']]',
+    ].join('\n\n')));
+  }
+  await chooseRule(root, { work: id, path: title + '/Constitution.md', mode: 'always' });
+  const texts = () => Object.fromEntries([notes, draft].flatMap(folder =>
+    fs.readdirSync(folder, { recursive: true }).filter(f => f.endsWith('.md') && (folder === notes || !f.includes('/')))
+      .map(f => [f, read(path.join(folder, f))])));
+  assert.equal(Object.keys(texts()).length, 61);
+  return { root, id, rel, texts };
+}
+
+const visits = new Map();
+setConversationRunner(async call => {
+  const state = visits.get(path.resolve(call.archiveDir));
+  const { kind, rel, gate, seen } = state, step = stepOf(call), { agent, prompt } = call;
+  seen.push(call);
+  if (!state.second && (kind !== 'motive' || step === 'works')) await gate.wait();
+  if (kind === 'ask') {
+    if (prompt.includes('Compare their two answers')) return JSON.stringify({ crux: null });
+    return agent === 'claude' ? plan : 'Begin with the sound of the chain at the landing.';
+  }
+  if (kind === 'compare' && !state.second) {
+    if (prompt.includes('<pair-')) return JSON.stringify({ replacement: 'The brass key opened the ferry office on the far bank.' });
+    const rows = [];
+    for (const [name, sentence, words] of [['The crossing', locked, truth], ['First sailing', witness, other]]) {
+      const index = Number(new RegExp('\\[Note (\\d+)\\] ' + name).exec(prompt)?.[1]);
+      if (index && prompt.includes(words)) rows.push({ note: index, sentence, words });
+    }
+    return [...rows, { end: true }].map(x => JSON.stringify(x)).join('\n');
+  }
+  const sign = /@@[0-9a-f]+/.exec(prompt)?.[0];
+  const answer = state.second ? ['say', 'Keep the letter sealed.', 'end']
+    : kind === 'plan' ? ['page Plot/The third chapter', plan + '\n\nShe sees the red thread on the other bank.', 'say', 'The crossing comes first.', 'end']
+    : step === 'divides' ? ['share Claude Code', 'Clarify why Alma must cross in her own note.', 'share Codex', 'Give the reason for the deadline in Emil’s note.', 'end']
+    : step === 'works' ? agent === 'claude'
+      ? ['change note:' + rel, 'words', want, 'instead', motive, 'why', 'Give her a reason to risk the crossing.', 'end']
+      : ['change note:' + title + '/People/Emil.md', 'words', 'He expects Alma at dusk.', 'instead', 'He expects Alma to bring his medicine at dusk.', 'why', 'He cannot wait until morning.', 'end']
+    : ['end'];
+  return answer.map(x => /^(?:change |page |share |words$|instead$|why$|say$|end$)/.test(x) ? sign + ' ' + x : x).join('\n');
+});
+
+export default async function walk({ page: p, dir, theme, light, shot, report = console.log }) {
+  p.setDefaultTimeout(6500);
+  await p.route('**/api/agents', r => r.fulfill({ json: ['claude', 'codex'].map(id => ({ id, installed: true })) }));
+  const key = s => p.keyboard.press(s), wait = s => p.waitForSelector(s), find = s => p.locator(s).first();
+  const click = s => find(s).click(), heading = () => find('.thr-asking').innerText();
+  const snap = async s => { await p.mouse.move(3, 3); await p.evaluate(() => document.fonts.ready); await shot(s); };
+  const send = async s => { await p.fill('.thr-ask', s); await p.press('.thr-ask', 'Enter'); };
+  const work = async () => {
+    await p.mouse.move(530, p.viewportSize().height - 24);
+    await click('.read-foot button:text-is("Work")');
+    await wait('.thr-with button');
+  };
+  const again = async (state, text) => {
+    state.second = true;
+    const start = state.seen.length;
+    await click('.thr-act:visible:text-is("Ask another")');
+    await wait('.thr-who [aria-checked=true]');
+    await send('Would you keep this?');
+    await wait('.thr:not(.short):has-text("Keep the letter sealed.")');
+    const next = state.seen[start];
+    report(state.kind + ' reply ' + next.agent + ' received result=' + next.prompt.includes(text) + ' signature=' + /changed this|wrote this/.test(next.prompt));
+    const before = '.thr.short .thr-asked';
+    await click(before);
+  };
+  const errors = [];
+  for (const kind of ['motive', 'plan', 'compare', 'ask']) {
+    const { root, id, rel, texts } = await novel(path.join(dir, kind));
+    const state = { kind, rel, seen: [], gate: held() };
+    visits.set(path.resolve(root), state);
+    const srv = await startServer({ archiveDir: root, port: 0 });
+    const baseUrl = 'http://' + srv.host + ':' + srv.port;
+    const go = async suffix => {
+      await p.goto(baseUrl + '/ui/index.html?nohint&fresh&theme=' + theme + '&light=' + light + '#studio/' + id + '/' + suffix);
+      await wait(suffix === 'home' ? '.sh-note-find' : '.writing-page .cm-line');
+      await p.evaluate(() => document.fonts.ready);
+    };
+    const summary = async () => (await p.locator('.thr:visible, .dl-foot:visible').allInnerTexts()).join(' ').replace(/\s+/g, ' ').slice(0, 460);
+    try {
+      await authenticateContext(p.context(), { token: srv.token, baseUrl });
+      await go(kind === 'compare' ? '02' : kind === 'ask' ? '01' : 'home');
+      const original = texts();
+      let expected = original;
+      const updated = () => Object.keys({ ...expected, ...texts() }).filter(f => expected[f] !== texts()[f]);
+      if (kind === 'motive') {
+        await p.fill('.sh-note-find', 'Alma');
+        await click('.sh-note-title:text-is("Alma")');
+        await wait('.sh-note-full .sh-note-p');
+        await snap('home');
+        await click('.sh-note-edit-link');
+        await wait('.sheet .md-block');
+        await click('.ns-work');
+        await wait('.thr-with button');
+        await p.getByRole('switch', { name: 'Team', exact: true }).click();
+        await wait('.thr-calls');
+        report(kind + ' begins ' + await heading());
+        await send('Make Alma’s motive clearer across her note and Emil’s note.');
+        await within(() => state.seen.length >= 2, 'sharing');
+        await wait('.thr[data-state=running]');
+        await snap('team');
+        await click('.sheet .md-block:has-text("Alma keeps")');
+        await wait('.md-edit');
+        await key('Control+End');
+        await p.keyboard.type(privateLine);
+        await key('Escape');
+        await within(() => texts()['People/Alma.md'].includes(privateLine), 'author’s words in the note');
+        expected = texts();
+        state.gate.go();
+        await wait('.thr[data-state=done]');
+        await within(() => updated().length === 2, 'the two notes changed');
+        await snap('two-notes');
+        report('Edited ' + updated().join(', ') + ' ' + await summary());
+        await again(state, motive);
+      }
+      if (kind === 'plan') {
+        await click('.sh-continue-btn');
+        await wait('.writing-page .cm-line');
+        await work();
+        report('Plan begins ' + await heading());
+        if (!await find('.thr-against').isVisible()) {
+          await click('.thr-asking .thr-name');
+          await click('.thr-could .is-novel');
+          await wait('.thr-against');
+        }
+        await send(question);
+        await wait('.thr[data-state=running]');
+        await click('.writing-page .cm-line:has-text("Inside was")');
+        await key('End');
+        await p.keyboard.type(privateLine);
+        await within(() => texts()['01.md'].includes(privateLine), 'author’s words in chapter one');
+        expected = texts();
+        state.gate.go();
+        await wait('.thr[data-state=done]');
+        await within(() => updated().length === 1, 'new page in Plot');
+        if (!await find('.thr-sheet').isVisible()) await key('Alt+n');
+        await wait('.thr-sheet');
+        await snap('plan');
+        report('Plan made ' + updated() + ' ' + await summary());
+        await again(state, plan);
+      }
+      if (kind === 'compare') {
+        await click('.writing-page .cm-line:has-text("The brass key opened")');
+        await key('Home');
+        await key('Shift+End');
+        await work();
+        await wait('.thr-check-notes');
+        report('Compare begins ' + await heading());
+        await snap('selection');
+        await click('.thr-check-notes');
+        await wait('.thr[data-state=running]');
+        await click('.writing-page .cm-line:has-text("On his desk")');
+        await key('End');
+        await p.keyboard.type(privateLine);
+        await within(() => texts()['02.md'].includes(privateLine), 'author’s words in chapter two');
+        expected = texts();
+        state.gate.go();
+        await p.waitForSelector('.thr-pair', { state: 'attached' });
+        if (!await find('.thr-pair').isVisible()) await key('Alt+n');
+        await wait('.thr-pair');
+        assert.deepEqual(updated(), []);
+        await snap('compare');
+        report('Compare ' + await summary() + ' other fact sent=' + state.seen.some(c => c.prompt.includes(other)));
+        await click('.thr-pair .thr-act:text-is("Change the chapter")');
+        await within(() => texts()['02.md'].includes('office on the far bank.'), 'correction');
+        await wait('.thr-act:text-is("Step back")');
+        report('After correction ' + await summary());
+        await again(state, 'office on the far bank.');
+      }
+      if (kind === 'ask') {
+        await click('#ask');
+        await wait('.dl-who [data-agent]');
+        await p.fill('.dl-line', question);
+        await p.press('.dl-line', 'Enter');
+        await within(() => state.seen.length, 'receiving Ask');
+        const line = find('.writing-page .cm-line:has-text("Inside was")');
+        await line.click({ timeout: 1500 }).catch(() => {});
+        if (await p.evaluate(() => document.activeElement.closest('.writing-page') !== null)) {
+          await key('End');
+          await p.keyboard.type(privateLine);
+          await within(() => texts()['01.md'].includes(privateLine), 'writing during Ask');
+          expected = texts();
+        }
+        report('Ask writing=' + (expected !== original) + ' still open=' + await find('.dl-line').isVisible());
+        state.gate.go();
+        if (!await find('.dl-line').isVisible()) await click('#ask');
+        await wait('.dl-a .ans-body');
+        await wait('.dl-foot button[data-agent]');
+        report('Ask files ' + JSON.stringify(updated()) + ' ' + await summary());
+        await snap('ask');
+        await click('.dl-foot button[data-agent]');
+        await wait('.dl-a[data-agent=codex] .ans-body');
+        report('Second answer received first plan=' + state.seen.find(c => c.agent === 'codex')?.prompt.includes(plan));
+        assert.deepEqual(updated(), []);
+      } else {
+        await click('.thr-act:visible:text-is("Step back")');
+        await within(() => !updated().length, 'all changes undone');
+        assert.deepEqual(texts(), expected);
+        report(kind + ' restored with author’s line');
+      }
+    } catch (e) {
+      errors.push(kind);
+      report(kind + ' ' + e.stack.slice(0, 320) + ' ' + await summary() + ' ' + (await p.locator('body').innerText()).slice(-310));
+      await snap('stuck-' + kind);
+    } finally {
+      report(kind + ' ' + state.seen.map(c => c.agent + (c.prompt.includes(law) ? '+rule' : '-rule')).join(' '));
+      state.gate.go();
+      await srv.close();
+      visits.delete(path.resolve(root));
+    }
+  }
+  assert.deepEqual(errors, []);
+}
