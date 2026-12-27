@@ -1376,7 +1376,7 @@ const ZMIN = () => {
   const base = z0;
   return Math.log(ins > 0 ? Math.min(base, plateFit(ins).z) : base);
 };
-const ZMAX = () => Math.log(z0 * 12);   // designed 1:1 ceiling: crisp glyphs, edges and reading glass without empty void
+const ZMAX = () => Math.log(Math.max(z0 * 12, 5.5));   // crisp 1:1 reading scale even when note ground widens the sheet or the window is small
 function countVisibleNodes(cx, cy, hw, hh, cap = 4) {
   const g2 = grid; if (!g2) return cap;
   const c0 = Math.max(0, Math.floor((cx - hw - g2.x0) / g2.cell)), c1 = Math.min(g2.gw - 1, Math.floor((cx + hw - g2.x0) / g2.cell));
@@ -1436,8 +1436,10 @@ function updateCamera(dt, now) {
     const fy0 = Math.min(world.fy0, world.my0 ?? world.fy0), fy1 = Math.max(world.fy1, world.my1 ?? world.fy1);
     const zz = zoom(), hw = Wc / 2 / zz, hh = Hc / 2 / zz, mx = 0.08 * (fx1 - fx0), my = 0.08 * (fy1 - fy0);
     const ins = pressInset(), shiftX = ins > 0 ? (ins / 2) / zz : 0;
+    const leftCover = lastFree ? Math.max(0, lastFree.x) / zz : 0;
+    const rightCover = lastFree ? Math.max(0, Wc - (lastFree.x + lastFree.w)) / zz : 0;
     const cx0 = (fx0 + fx1) / 2 - shiftX, cy0 = (fy0 + fy1) / 2;
-    let lo = fx0 + hw * 0.5 - mx - shiftX * 2, hi = fx1 - hw * 0.5 + mx; if (lo > hi) lo = hi = cx0; cam.x = clamp(cam.x, lo, hi);
+    let lo = fx0 + hw * 0.5 - mx - shiftX * 2 - leftCover, hi = fx1 - hw * 0.5 + mx + rightCover; if (lo > hi) lo = hi = cx0; cam.x = clamp(cam.x, lo, hi);
     lo = fy0 + hh * 0.5 - my; hi = fy1 - hh * 0.5 + my; if (lo > hi) lo = hi = cy0; cam.y = clamp(cam.y, lo, hi);
     if (N > 0 && state.loaded && !cam.drag && !ARR.st.sort && zz / z0 > 1.8 && Math.hypot(cam.vx, cam.vy) * zz < 140 && Math.abs(cam.tLogZ - cam.logZ) < 0.04) {
       if (countVisibleNodes(cam.x, cam.y, hw * 0.88, hh * 0.88, 1) < 1) {
@@ -1682,7 +1684,13 @@ addEventListener('keyup', (e) => {
     if (e.code === 'KeyA') toggleAmbient();
   }
 });
-function zoomBy(d) { cam.fly = null; cam.tLogZ = clamp(cam.tLogZ + d, ZMIN(), ZMAX()); cam.anchor = { sx: Wc / 2, sy: Hc / 2, w: [cam.x, cam.y] }; }
+function zoomBy(d) {
+  cam.fly = null;
+  cam.tLogZ = clamp(cam.tLogZ + d, ZMIN(), ZMAX());
+  const ax = lastFree ? lastFree.x + lastFree.w / 2 : Wc / 2;
+  const ay = lastFree ? lastFree.y + lastFree.h / 2 : Hc / 2;
+  cam.anchor = { sx: ax, sy: ay, w: toWorld(ax, ay) };
+}
 function backOut() {
   if (state.page != null) { closePage(); return; }
   if (!$('#search').hidden) { closeSearch(); return; }
@@ -2197,7 +2205,7 @@ function clearHillsForNotePlot() {
   const rimMargin = sortedRims[Math.floor(sortedRims.length * 0.5)] || (FS2 * 2.5);
   const spanX = Math.max(400, world.mx1 - world.mx0), spanY = Math.max(300, world.my1 - world.my0);
   const zEst = Math.max(0.05, Math.min((Wc - 40) / (spanX * 1.25), (Hc - 52) / (spanY * 1.25)));
-  const paperPad = 24 / zEst; // covers under(pen)'s 15px paper border plus breathing room so no hill edge is ever clipped
+  const paperPad = Math.min(24 / zEst, Math.max(18 / zEst, rimMargin * 0.65)); // covers under(pen)'s 15px paper border without blowing up tiny windows
   const countK = clamp((Math.log10(Math.max(10, mine.count)) - 1) / 2.7, 0, 1);
   const smallNotes = mine.count > 0 && mine.count <= 20;
   const targetW = C === 1

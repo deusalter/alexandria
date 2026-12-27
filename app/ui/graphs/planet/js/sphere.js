@@ -70,7 +70,7 @@ export function placeOnSphere(W) {
   const latSpan = small ? (C === 2 ? 0.24 : Math.min(1.80, 0.72 + (C - 1) * 0.08)) : 2.0;
   // With few books (C <= 8), keep massifs on the upper/equatorial visible hemisphere so books and names stay clear of the front orbital ring.
   const clearRingK = C <= 8 ? 1 : C < 14 ? (14 - C) / 6 : 0;
-  const minZ = clearRingK > 0 ? -1 + 1.08 * clearRingK : -1;
+  const minZ = clearRingK > 0 ? -1 + 1.18 * clearRingK : -1;
   const M = [];
   for (let c = 0; c < C; c++) {
     const nx = mxx - mnx > 1e-6 ? (cx[c] - mnx) / (mxx - mnx) - 0.5 : 0;
