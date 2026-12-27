@@ -225,9 +225,8 @@ export function makeLeaf(scroller, o) {
       const frontWrap = h('div', { class: 'leaf-layer leaf-front' });
       const frontShade = h('div', { class: 'leaf-shade leaf-front-shadow' });
       const castWrap = h('div', { class: 'leaf-layer leaf-cast' });
-      const castShade = h('div', { class: 'leaf-shade leaf-cast-shadow' });
       const spineBoost = h('div', { class: 'leaf-spine-boost' });
-      castWrap.append(spineBoost, castShade);
+      castWrap.append(spineBoost);
       const backDrop = h('div', { class: 'leaf-layer leaf-back-drop' });
       const backWrap = h('div', { class: 'leaf-layer leaf-back' });
       const backLeaf = h('div', { class: 'leaf-back-leaf' });
@@ -248,7 +247,6 @@ export function makeLeaf(scroller, o) {
       stage._front = frontWrap;
       stage._frontShade = frontShade;
       stage._cast = castWrap;
-      stage._castShade = castShade;
       stage._spineBoost = spineBoost;
       stage._backDrop = backDrop;
       stage._back = backWrap;
@@ -369,7 +367,6 @@ export function makeLeaf(scroller, o) {
     st._backDrop.style.setProperty('--drop-y', `${dropOffY}px`);
     st._backDrop.style.setProperty('--drop-blur', `${dropBlur}px`);
     st._backDrop.style.setProperty('--drop-a', clamp(0.08 + curl * 0.34, 0, 0.45).toFixed(3));
-    st._edgeSvg.setAttribute('viewBox', `0 0 ${box.w} ${H}`);
     st._edgePoly.setAttribute('points', backS.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' '));
     st._edgePoly.style.opacity = String(clamp(0.25 + curl * 0.75, 0, 1).toFixed(3));
 
@@ -382,39 +379,19 @@ export function makeLeaf(scroller, o) {
       st._backLeaf.style.transform = `matrix(${a.toFixed(5)}, ${(-b).toFixed(5)}, ${(-c).toFixed(5)}, ${d.toFixed(5)}, ${(W - a * W - e).toFixed(2)}, ${(b * W + f).toFixed(2)})`;
     }
 
-    // 1. Under-leaf shadow on uncovered next page (tucked along the fold line, fading along +n).
-    const underW = Math.round(curlW * 1.15);
-    st._underShade.style.width = `${underW}px`;
-    st._underShade.style.height = `${diag}px`;
-    st._underShade.style.transform = `translate3d(${smx.toFixed(1)}px, ${(smy - diag / 2).toFixed(1)}px, 0) rotate(${deg.toFixed(2)}deg)`;
+    // Three lighting strips keep fixed 100px x diag layout size (set once in prepareTurn) and animate via GPU scaleX only.
+    const halfD = turn.diag / 2;
+    const underW = curlW * 1.15;
+    st._underShade.style.transform = `translate3d(${smx.toFixed(1)}px, ${(smy - halfD).toFixed(1)}px, 0) rotate(${deg.toFixed(2)}deg) scaleX(${(underW / 100).toFixed(3)})`;
     st._underShade.style.opacity = String(clamp(0.18 + curl * 0.82, 0, 1).toFixed(3));
 
-    // 2. Front-of-leaf bend shadow just before the crease (along -n).
-    const frontW = Math.round(curlW * 0.45);
-    st._frontShade.style.width = `${frontW}px`;
-    st._frontShade.style.height = `${diag}px`;
-    st._frontShade.style.transform = `translate3d(${smx.toFixed(1)}px, ${(smy - diag / 2).toFixed(1)}px, 0) rotate(${(deg + 180).toFixed(2)}deg)`;
+    const frontW = curlW * 0.45;
+    st._frontShade.style.transform = `translate3d(${smx.toFixed(1)}px, ${(smy - halfD).toFixed(1)}px, 0) rotate(${(deg + 180).toFixed(2)}deg) scaleX(${(frontW / 100).toFixed(3)})`;
     st._frontShade.style.opacity = String(clamp(curl * 0.72, 0, 0.85).toFixed(3));
 
-    // 3. 3D cylindrical curl lighting on the back of the turning leaf (along -n from crease across flap).
-    const backW = Math.round(clamp(W * 0.52, 80, 320));
-    st._backShade.style.width = `${backW}px`;
-    st._backShade.style.height = `${diag}px`;
-    st._backShade.style.transform = `translate3d(${smx.toFixed(1)}px, ${(smy - diag / 2).toFixed(1)}px, 0) rotate(${(deg + 180).toFixed(2)}deg)`;
+    const backW = clamp(W * 0.52, 80, 320);
+    st._backShade.style.transform = `translate3d(${smx.toFixed(1)}px, ${(smy - halfD).toFixed(1)}px, 0) rotate(${(deg + 180).toFixed(2)}deg) scaleX(${(backW / 100).toFixed(3)})`;
     st._backShade.style.opacity = String(clamp(0.32 + curl * 0.68, 0, 1).toFixed(3));
-
-    // 4. Cast shadow thrown by the lifted flap onto the stationary page and into the spine fold.
-    const castW = Math.round(curlW * 1.35);
-    // Project shadow along -n beyond the far edge of the lifted leaf.
-    const [tipX, tipY] = toStage([fold.tx, fold.ty]);
-    const dirX = Math.cos(stageAngle), dirY = Math.sin(stageAngle);
-    const farDist = Math.max(0, (smx - tipX) * dirX + (smy - tipY) * dirY);
-    const shX = smx - dirX * (farDist * 0.92);
-    const shY = smy - dirY * (farDist * 0.92);
-    st._castShade.style.width = `${castW}px`;
-    st._castShade.style.height = `${diag}px`;
-    st._castShade.style.transform = `translate3d(${shX.toFixed(1)}px, ${(shY - diag / 2).toFixed(1)}px, 0) rotate(${(deg + 180).toFixed(2)}deg)`;
-    st._castShade.style.opacity = String(clamp(curl * 0.92, 0, 1).toFixed(3));
 
     // Dynamic spine fold darkening as the leaf arcs over the binding.
     st._spineBoost.style.opacity = spread ? String(clamp(curl * 0.85, 0, 1).toFixed(3)) : '0';
@@ -460,6 +437,12 @@ export function makeLeaf(scroller, o) {
 
     st._backLeaf.style.width = `${box.leafW}px`;
     st._backLeaf.style.height = `${box.h}px`;
+    st._edgeSvg.setAttribute('viewBox', `0 0 ${box.w} ${box.h}`);
+    const diag = Math.round(Math.hypot(box.w, box.h) * 2.2);
+    for (const sh of [st._underShade, st._frontShade, st._backShade]) {
+      sh.style.width = '100px';
+      sh.style.height = `${diag}px`;
+    }
     if (box.spread && st._backCol) {
       // Right leaf turning left carries L1 (left half of destP); left leaf turning right carries R_prev (right half of destP).
       st._backCol.style.left = `${side === 'right' ? box.padX : box.padX - box.leafW}px`;
@@ -472,7 +455,7 @@ export function makeLeaf(scroller, o) {
     if (mode !== 'peek') o.onStart?.(P);
 
     return {
-      mode, P, destP, fromSheet, toSheet, d, side, singleBack, box,
+      mode, P, destP, fromSheet, toSheet, d, side, singleBack, box, diag,
       cornerY: cornerY ?? box.h,
       frame: 0,
       tx: singleBack ? -box.leafW : box.leafW - 1,

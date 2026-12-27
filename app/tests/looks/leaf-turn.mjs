@@ -8,7 +8,7 @@ export default async ({ page, shot }) => {
     const f = AX.state.page.flow;
     f.setType({ turned: true });
   });
-  await page.waitForFunction(() => AX.state.page?.page.classList.contains('spread'));
+  await page.waitForFunction(() => AX.state.page?.page.classList.contains('turned'));
   await page.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 180)))));
   await shot('1-rest');
   for (const [label, u] of [['2-corner', 0.16], ['3-bend', 0.35], ['4-fold', 0.54], ['5-settle', 0.77]]) {

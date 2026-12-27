@@ -207,8 +207,6 @@ html[data-light=night] .leaf-under-shadow { background: linear-gradient(90deg, r
 html[data-light=night] .leaf-front-shadow { background: linear-gradient(90deg, rgba(0, 0, 0, .36) 0%, rgba(0, 0, 0, .09) 55%, transparent 100%); }
 .leaf-back-curl { background: linear-gradient(90deg, rgba(0, 0, 0, .24) 0%, rgba(0, 0, 0, .06) 7%, rgba(255, 252, 244, .46) 17%, rgba(255, 252, 244, .26) 28%, rgba(0, 0, 0, .04) 48%, rgba(0, 0, 0, .085) 72%, transparent 100%); }
 html[data-light=night] .leaf-back-curl { background: linear-gradient(90deg, rgba(0, 0, 0, .54) 0%, rgba(0, 0, 0, .18) 8%, rgba(255, 244, 226, .12) 19%, rgba(255, 244, 226, .05) 33%, rgba(0, 0, 0, .09) 56%, rgba(0, 0, 0, .18) 78%, transparent 100%); }
-.leaf-cast-shadow { background: linear-gradient(90deg, rgba(0, 0, 0, .10) 0%, rgba(0, 0, 0, .04) 44%, transparent 100%); }
-html[data-light=night] .leaf-cast-shadow { background: linear-gradient(90deg, rgba(0, 0, 0, .30) 0%, rgba(0, 0, 0, .12) 44%, transparent 100%); }
 .leaf-spine-boost { position: absolute; top: 0; bottom: 0; left: calc(50% - var(--fold, 76px) / 2); width: var(--fold, 76px); opacity: 0;
   background: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, .12) 34%, rgba(0, 0, 0, .24) 50%, rgba(0, 0, 0, .10) 68%, transparent 100%); }
 html[data-light=night] .leaf-spine-boost { background: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, .32) 34%, rgba(0, 0, 0, .58) 50%, rgba(0, 0, 0, .28) 68%, transparent 100%); }
