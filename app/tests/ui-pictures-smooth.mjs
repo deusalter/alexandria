@@ -234,8 +234,8 @@ try {
           }),
       );
     });
-    const p95Limit = +(baseline.p95 + 10).toFixed(1);
-    const longMaxLimit = +Math.max(150, baseline.longMax + 50, baseline.maxTaskMs + 50).toFixed(1);
+    const p95Limit = +Math.min(150, baseline.p95 + 10).toFixed(1);
+    const longMaxLimit = +Math.min(750, Math.max(150, baseline.longMax + 50, baseline.maxTaskMs + 50)).toFixed(1);
 
     // Scenario A: Arrival at #graph/pictures with 16 sheets
     const arrival = await profile(cdp, page, 'arrival', async () => {
