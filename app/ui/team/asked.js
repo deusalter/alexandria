@@ -72,7 +72,7 @@ export function makeAsked(room) {
   /** To a place it saw, whose words are marked there. What it saw comes along, so that the other place is one press away. */
   function there(r, s, f) {
     if (!s.n) { onWay({ ms: room.id, id: r.id, found: f.id, at: s }); return room.go('#human-memory/n/' + s.path.split('/').map(encodeURIComponent).join('/')); } const at = spot(s); if (at === null) return; const is = room.view().state.sliceDoc(at, at + s.words.length) === s.words; mine.add(r.id); top = r.id; const it = out.get(r.id); if (it) it.show = true;
-    lay((l) => [...l.filter((x) => x.place !== r.id && !x.seen), { place: r.id, from: at, to: at }, ...(!is ? [] : [{ seen: r.id, by: r.agent, from: at, to: at + s.words.length }])]); room.to(at); whole = r.id; soon(); room.view().requestMeasure({ read() {}, write: soon });       // and once more when the page stands there
+    lay((l) => [...l.filter((x) => x.place !== r.id && !x.seen), { place: r.id, from: at, to: at }, ...(!is ? [] : [{ seen: r.id, by: r.agent, from: at, to: at + s.words.length }])]); room.to(at); if (r.checkNotes && f.second?.path) room.showNote(f.second); whole = r.id; soon(); room.view().requestMeasure({ read() {}, write: soon });       // and once more when the page stands there
   }
   function go(r, c) { const at = marks().find((x) => x.id === r.id + '/' + c.id), s = sectionOf(room.view().state, 'chapter', c.n); if (at) room.to(at.from); else if (s) { const i = near(room.view().state.doc.sliceString(s.body, s.end), c, c.state === 'made' ? c.instead : c.words); room.to(i < 0 ? s.name : s.body + i); } }
   function make(r) {
