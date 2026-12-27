@@ -526,6 +526,7 @@ export async function listPlans(archiveDir, msId) {
         noteTitle: overlay.noteTitle,
         level: overlay.level,
         missing: Boolean(overlay.missing),
+        closed: Boolean(overlay.closed),
         canStepBack: Boolean(overlay.canStepBack),
         drift: overlay.drift,
       }
@@ -650,9 +651,20 @@ export async function movePlanScene(archiveDir, msId, body) {
   return withManuscriptLock(archiveDir, msId, async () => {
     const meta = await requireMeta(archiveDir, msId);
     const dir = plansDir(archiveDir, msId);
+    const overlay = await readOutlineOverlay(archiveDir, msId).catch(() => null);
+    const revFor = (n, cur) =>
+      overlay?.liveByN?.has(n) ? compositeOutlineRev(cur.rev, overlay.noteRev) : cur.rev;
+    const conflictFor = (n, cur, side) => {
+      const err = planConflict(n, cur.buf, cur.rev, cur.file, { side });
+      if (overlay?.liveByN?.has(n)) {
+        err.payload.plan = mergeOutlineIntoPlan(n, summarizePlan(n, cur.parsed, cur.file, cur.rev), overlay);
+      }
+      return err;
+    };
+
     const fromCur = await readPlanUnlocked(dir, fromN);
-    if (expectedFromRev && fromCur.rev !== expectedFromRev) {
-      throw planConflict(fromN, fromCur.buf, fromCur.rev, fromCur.file, { side: 'from' });
+    if (expectedFromRev && revFor(fromN, fromCur) !== expectedFromRev) {
+      throw conflictFor(fromN, fromCur, 'from');
     }
     if (index >= fromCur.parsed.scenes.length) {
       throw httpError(400, 'That scene is not in this chapter.');
@@ -671,13 +683,13 @@ export async function movePlanScene(archiveDir, msId, body) {
       );
       return {
         moved: { scene, fromN, fromIndex: index, toN, toIndex: insertAt },
-        plans: { [formatChapterKey(fromN)]: plan },
+        plans: { [formatChapterKey(fromN)]: mergeOutlineIntoPlan(fromN, plan, overlay) },
       };
     }
 
     const toCur = await readPlanUnlocked(dir, toN);
-    if (expectedToRev && toCur.rev !== expectedToRev) {
-      throw planConflict(toN, toCur.buf, toCur.rev, toCur.file, { side: 'to' });
+    if (expectedToRev && revFor(toN, toCur) !== expectedToRev) {
+      throw conflictFor(toN, toCur, 'to');
     }
     if (toCur.parsed.scenes.length >= MAX_ITEMS) {
       throw httpError(400, 'scenes has too many items.');
@@ -737,8 +749,8 @@ export async function movePlanScene(archiveDir, msId, body) {
     return {
       moved: { scene, fromN, fromIndex: index, toN, toIndex: insertAt },
       plans: {
-        [formatChapterKey(fromN)]: writtenFrom.plan,
-        [formatChapterKey(toN)]: writtenTo.plan,
+        [formatChapterKey(fromN)]: mergeOutlineIntoPlan(fromN, writtenFrom.plan, overlay),
+        [formatChapterKey(toN)]: mergeOutlineIntoPlan(toN, writtenTo.plan, overlay),
       },
     };
   });

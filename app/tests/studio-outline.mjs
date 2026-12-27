@@ -197,6 +197,128 @@ try {
     assert.equal(prev.json.parts.length, 4);
     assert.ok(elapsed < 200, `20,000-word / 60-chapter outline preview took ${elapsed.toFixed(1)} ms (limit 200 ms)`);
   });
+
+  await check('preserves unlisted disk drafts, exact duplicate headings, linked drift, unwritten order, scene moves, later work, and closed-note revocation', async () => {
+    // 1. Unlisted disk draft (01-dawn.md beside empty manuscript.json) is discovered and never overwritten
+    const ms2 = (await api('POST', '/api/manuscripts', { title: 'Harbor Watch', kind: 'novel' })).json.manuscript.id;
+    const ms2Dir = path.join(archiveDir, 'manuscripts', ms2);
+    const ms2MetaPath = path.join(ms2Dir, 'manuscript.json');
+    const ms2Meta = JSON.parse(fs.readFileSync(ms2MetaPath, 'utf8'));
+    ms2Meta.chapters = [];
+    fs.writeFileSync(ms2MetaPath, JSON.stringify(ms2Meta, null, 2));
+    fs.writeFileSync(path.join(ms2Dir, '01-dawn.md'), 'Unlisted opening prose on disk.');
+    await api('PUT', `/api/manuscripts/${ms2}/belongs`, { folders: ['Harbor Watch'], showFirst: false });
+
+    const notePath = 'Harbor Watch/Plan.md';
+    await api('POST', '/api/notes/file', {
+      folder: 'Harbor Watch',
+      title: 'Plan',
+      content: '## 1. Dawn\nDawn plan.\n\n## 2. Noon\nNoon plan.\n\n## 3. Dusk\nDusk plan.\n',
+    });
+    const applied = await api('POST', `/api/manuscripts/${ms2}/outline/apply`, { notePath });
+    assert.equal(applied.status, 200);
+    assert.equal(fs.readFileSync(path.join(ms2Dir, '01-dawn.md'), 'utf8'), 'Unlisted opening prose on disk.');
+
+    // Reordering scenes on a linked chapter works with composite expectedFromRev
+    const pBefore = (await api('GET', `/api/manuscripts/${ms2}/plans`)).json.plans['02'];
+    const pWithScenes = (await api('PUT', `/api/manuscripts/${ms2}/plans/2`, {
+      status: 'planned',
+      scenes: ['Scene A', 'Scene B'],
+      expectedRev: pBefore.rev,
+    })).json.plan;
+    const movedScene = await api('POST', `/api/manuscripts/${ms2}/plans/move-scene`, {
+      fromN: 2, toN: 2, index: 0, toIndex: 1, expectedFromRev: pWithScenes.rev,
+    });
+    assert.equal(movedScene.status, 200, 'move-scene accepts composite revision on linked plan');
+    assert.deepEqual(movedScene.json.plans['02'].scenes, ['Scene B', 'Scene A']);
+    assert.equal(movedScene.json.plans['02'].plan, 'Noon plan.');
+
+    // Swap unwritten chapters Noon and Dusk in the note -> drift reports moved -> applyDrift updates reading order
+    const noteAbs = path.join(archiveDir, 'memory/notes', notePath);
+    fs.writeFileSync(noteAbs, '## 1. Dawn\nDawn plan.\n\n## 2. Dusk\nDusk plan.\n\n## 3. Noon\nNoon plan.\n', 'utf8');
+    const driftSwap = (await api('GET', `/api/manuscripts/${ms2}/plans`)).json.outline.drift;
+    assert.ok(driftSwap.moved >= 1 && driftSwap.changed, 'swap of unwritten chapters flags drift.moved');
+    assert.equal((await api('POST', `/api/manuscripts/${ms2}/outline/apply`, { applyDrift: true })).status, 200);
+    const dSwapped = (await api('GET', `/api/manuscripts/${ms2}/draft`)).json;
+    assert.deepEqual(dSwapped.manuscript.chapters.map((c) => c.title), ['Dawn', 'Dusk', 'Noon']);
+    assert.equal((await api('GET', `/api/manuscripts/${ms2}/plans`)).json.outline.drift.moved, 0, 'drift clears after reorder');
+
+    // Removing a chapter with a local scene and adding a new heading does not leak the old scene onto the new chapter
+    fs.writeFileSync(noteAbs, '## 1. Dawn\nDawn plan.\n\n## 2. Dusk\nDusk plan.\n', 'utf8');
+    assert.equal((await api('POST', `/api/manuscripts/${ms2}/outline/apply`, { applyDrift: true })).status, 200, 'drift allows dropping below 3 headings');
+    fs.writeFileSync(noteAbs, '## 1. Dawn\nDawn plan.\n\n## 2. Dusk\nDusk plan.\n\n## 3. Midnight\nMidnight plan.\n', 'utf8');
+    assert.equal((await api('POST', `/api/manuscripts/${ms2}/outline/apply`, { applyDrift: true })).status, 200);
+    const pAfterReadd = (await api('GET', `/api/manuscripts/${ms2}/plans`)).json.plans;
+    const midnightCh = (await api('GET', `/api/manuscripts/${ms2}/draft`)).json.manuscript.chapters.find((c) => c.title === 'Midnight');
+    assert.ok(midnightCh && midnightCh.n > 3, 'retired chapter number is never reused');
+    assert.deepEqual(pAfterReadd[String(midnightCh.n).padStart(2, '0')].scenes, [], 'new chapter does not inherit old scenes');
+
+    // Closing the outline folder after layout revokes live reads and note writes
+    await api('PUT', '/api/notes/privacy', { folder: 'Harbor Watch', allowAgents: false });
+    const closedPlans = (await api('GET', `/api/manuscripts/${ms2}/plans`)).json;
+    assert.equal(closedPlans.outline.closed, true);
+    assert.equal(closedPlans.plans['01']?.plan || '', '', 'closed folder stops live outline overlay');
+    await api('PUT', '/api/notes/privacy', { folder: 'Harbor Watch', allowAgents: true });
+
+    // Later-created part and chapter survive Step back intact
+    const dCur = (await api('GET', `/api/manuscripts/${ms2}/draft`)).json;
+    const baseRevs = Object.fromEntries(Object.entries(dCur.texts).map(([k, v]) => [k, v.rev]));
+    const newChN = (dCur.manuscript.nextN || 10);
+    await api('PUT', `/api/manuscripts/${ms2}/draft`, {
+      base: baseRevs,
+      orderRev: dCur.orderRev,
+      order: [
+        ...dCur.manuscript.chapters.map((c) => ({ n: c.n, title: c.title })),
+        { part: 9, title: 'Later Part' },
+        { n: newChN, title: 'Later Chapter' },
+      ],
+      texts: { [String(newChN).padStart(2, '0')]: 'Written after layout.' },
+    });
+    const undoRes = await api('POST', `/api/manuscripts/${ms2}/outline/undo`);
+    assert.equal(undoRes.status, 200);
+    const dPostUndo = (await api('GET', `/api/manuscripts/${ms2}/draft`)).json;
+    const laterCh = dPostUndo.manuscript.chapters.find((c) => c.title === 'Later Chapter');
+    assert.ok(laterCh && laterCh.part === 9, 'later-added chapter keeps its part after Step back');
+    assert.ok((dPostUndo.manuscript.parts || []).some((p) => p.n === 9), 'later-added part survives Step back');
+
+    // Duplicate headings: removing second occurrence never lets chapter 3 overwrite chapter 1
+    const dupPath = 'Harbor Watch/Dup.md';
+    await api('POST', '/api/notes/file', {
+      folder: 'Harbor Watch',
+      title: 'Dup',
+      content: '## Chapter 1\nFirst body.\n\n## Chapter 2\nSecond body.\n\n## Chapter 1\nThird body.\n\n## Chapter 3\nFourth body.\n',
+    });
+    const ms3 = (await api('POST', '/api/manuscripts', { title: 'Dup Book', kind: 'novel' })).json.manuscript.id;
+    await api('PUT', `/api/manuscripts/${ms3}/belongs`, { folders: ['Harbor Watch'], showFirst: false });
+    const dupApplied = await api('POST', `/api/manuscripts/${ms3}/outline/apply`, { notePath: dupPath });
+    assert.equal(dupApplied.status, 200);
+    const dupDraft = (await api('GET', `/api/manuscripts/${ms3}/draft`)).json;
+    const dupOnes = dupDraft.manuscript.chapters.filter((c) => c.title === 'Chapter 1');
+    const chFirst = dupOnes[0];
+    const chDupSecond = dupOnes[1];
+    assert.ok(chFirst && chDupSecond);
+    const dupAbs = path.join(archiveDir, 'memory/notes', dupPath);
+    fs.writeFileSync(dupAbs, '## Chapter 1\nFirst body.\n\n## Chapter 2\nSecond body.\n\n## Chapter 3\nFourth body.\n', 'utf8');
+    const dupPlans = (await api('GET', `/api/manuscripts/${ms3}/plans`)).json;
+    assert.equal(dupPlans.plans[String(chDupSecond.n).padStart(2, '0')]?.plan || '', '', 'missing second occurrence does not fall back to first');
+    await api('PUT', `/api/manuscripts/${ms3}/plans/${chDupSecond.n}`, { plan: 'Edited missing duplicate.' });
+    assert.ok(fs.readFileSync(dupAbs, 'utf8').includes('First body.'), 'saving removed duplicate never overwrites first occurrence');
+
+    // 12-chapter layout has zero false moved drift, and numeric Chapter 1 preserves its link on drift
+    const twelvePath = 'Harbor Watch/Twelve.md';
+    const twelveMd = Array.from({ length: 12 }, (_, i) => `## Chapter ${i + 1}\nPlan ${i + 1}.`).join('\n\n') + '\n';
+    await api('POST', '/api/notes/file', { folder: 'Harbor Watch', title: 'Twelve', content: twelveMd });
+    const ms4 = (await api('POST', '/api/manuscripts', { title: 'Twelve Book', kind: 'novel' })).json.manuscript.id;
+    await api('PUT', `/api/manuscripts/${ms4}/belongs`, { folders: ['Harbor Watch'], showFirst: false });
+    const firstTwelve = await api('POST', `/api/manuscripts/${ms4}/outline/apply`, { notePath: twelvePath });
+    assert.equal(firstTwelve.status, 200);
+    assert.equal((await api('GET', `/api/manuscripts/${ms4}/plans`)).json.outline.drift.moved, 0, '12-chapter layout has zero false move drift');
+    // Apply twice and step back once -> still removes all laid-out empty chapters
+    assert.equal((await api('POST', `/api/manuscripts/${ms4}/outline/apply`, { notePath: twelvePath })).status, 200);
+    const twelveUndo = await api('POST', `/api/manuscripts/${ms4}/outline/undo`);
+    assert.equal(twelveUndo.status, 200);
+    assert.equal(twelveUndo.json.removedCount, firstTwelve.json.addedCount, 'applying twice preserves undo record');
+  });
 } finally {
   await srv.close();
   fs.rmSync(root, { recursive: true, force: true });
