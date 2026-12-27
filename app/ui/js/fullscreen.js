@@ -24,7 +24,7 @@ const docFull = () => document.fullscreenElement === document.documentElement;
 const nativeFull = () => Boolean(docFull() || document.documentElement.classList.contains('desktop-fullscreen'));
 const deskTransitioning = () => deskPending !== null && Date.now() - deskPendingAt < 4000;
 const isOn = () => (busy || deskTransitioning() ? wanted : Boolean(wanted || nativeFull()));
-const settle = (p) => Promise.race([Promise.resolve(p).catch(() => {}), new Promise((r) => setTimeout(r, 1200))]);
+const settle = (p) => Promise.race([Promise.resolve(p).catch(() => undefined), new Promise((r) => setTimeout(() => r(undefined), 1200))]);
 
 function sync() {
   const on = isOn();
@@ -55,9 +55,9 @@ async function applyOnce(target) {
       deskPending = Boolean(target);
       deskPendingAt = Date.now();
     }
-    await settle(desk.setFullScreen(target));
+    const res = await settle(desk.setFullScreen(target));
     wasDesk = document.documentElement.classList.contains('desktop-fullscreen');
-    if (wasDesk === Boolean(target) && !wasPending) deskPending = null;
+    if (res?.settled === true || (wasDesk === Boolean(target) && !wasPending)) deskPending = null;
     if (!target && docFull()) await settle(document.exitFullscreen?.());
     wasDoc = docFull();
     return;
@@ -157,46 +157,60 @@ export function startFullscreen() {
     }
   });
 
-  if (typeof MutationObserver === 'function') {
-    new MutationObserver(() => {
-      if (unloading) return;
-      const nowDesk = document.documentElement.classList.contains('desktop-fullscreen');
-      if (nowDesk === wasDesk) return;
-      wasDesk = nowDesk;
-      if (busy) {
-        if (deskPending !== null && nowDesk === deskPending) deskPending = null;
+  // Handle both explicit completion signals from desktop preload (even when main suppressed an intermediate transition) and class mutations.
+  const onDeskSignal = (nowDesk, fromEvent) => {
+    if (unloading) return;
+    const changed = nowDesk !== wasDesk;
+    wasDesk = nowDesk;
+    if (busy) {
+      if (deskPending !== null && nowDesk === deskPending) deskPending = null;
+      return;
+    }
+    if (nowDesk === wanted) {
+      clearExitTimer();
+      deskPending = null;
+      exitAttempts = 0;
+      sync();
+      return;
+    }
+    if (!changed && fromEvent) return;
+    clearExitTimer();
+    if (!nowDesk && wanted) {
+      if (deskTransitioning()) {
+        // A delayed leave-full-screen arrived after the user toggled back into whole-screen mode: re-enter cleanly.
+        if (exitAttempts < 3) {
+          exitAttempts++;
+          pending = true;
+          drain();
+        }
         return;
       }
-      clearExitTimer();
-      if (nowDesk === wanted) {
-        deskPending = null;
-        exitAttempts = 0;
-        sync();
-      } else if (!nowDesk && wanted) {
-        if (deskTransitioning()) {
-          // A delayed leave-full-screen arrived after the user toggled back into whole-screen mode: re-enter cleanly.
-          if (exitAttempts < 3) {
-            exitAttempts++;
-            pending = true;
-            drain();
-          }
-          return;
+      if (!docFull()) clearRemembered(); else sync();
+    } else if (nowDesk && !wanted) {
+      if (deskTransitioning()) {
+        // A delayed enter-full-screen arrived after the user already toggled back to windowed: exit cleanly.
+        if (exitAttempts < 3) {
+          exitAttempts++;
+          pending = false;
+          drain();
         }
-        if (!docFull()) clearRemembered(); else sync();
-      } else if (nowDesk && !wanted) {
-        if (deskTransitioning()) {
-          // A delayed enter-full-screen arrived after the user already toggled back to windowed: exit cleanly.
-          if (exitAttempts < 3) {
-            exitAttempts++;
-            pending = false;
-            drain();
-          }
-          return;
-        }
-        wanted = true;
-        store.set('reader.full', true, { immediate: true });
-        sync();
+        return;
       }
+      wanted = true;
+      store.set('reader.full', true, { immediate: true });
+      sync();
+    }
+  };
+
+  addEventListener('alexandria:fullscreen-settled', (e) => {
+    onDeskSignal(Boolean(e?.detail?.active), true);
+  });
+
+  if (typeof MutationObserver === 'function') {
+    new MutationObserver(() => {
+      const nowDesk = document.documentElement.classList.contains('desktop-fullscreen');
+      if (nowDesk === wasDesk) return;
+      onDeskSignal(nowDesk, false);
     }).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
   }
 }

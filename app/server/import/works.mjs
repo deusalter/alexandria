@@ -1,4 +1,5 @@
-import { displayBook } from '../book-title.mjs';
+import { computeShortTitle, displayBook } from '../book-title.mjs';
+export { computeShortTitle };
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -104,19 +105,6 @@ export function computeAuthorSort(author) {
   if (s.includes(',')) return s;
   const parts = s.split(/\s+/);
   return parts.length <= 1 ? s : `${parts[parts.length - 1]}, ${parts.slice(0, -1).join(' ')}`;
-}
-
-export function computeShortTitle(title) {
-  const s = String(title || '').replace(/\s+/g, ' ').trim();
-  if (!s) return 'Untitled';
-  let short = s;
-  const slashIdx = short.indexOf(' / ');
-  if (slashIdx > 3) short = short.slice(0, slashIdx);
-  const idx = short.search(/[;:(]/);
-  if (idx > 2) short = short.slice(0, idx);
-  const orIdx = short.search(/,\s+or\b/i);
-  if (orIdx > 3) short = short.slice(0, orIdx);
-  return short.replace(/[\s,;:–—-]+$/, '').trim() || s;
 }
 
 export function computeYearLabel(year) {
@@ -598,7 +586,7 @@ export async function trashWork(archiveDir, workId) {
       if (!(await pathExists(trashDir))) break;
     }
 
-    const title = meta && typeof meta.title === 'string' && meta.title.trim() ? meta.title.trim() : safeId;
+    const title = meta && typeof meta.title === 'string' && meta.title.trim() ? displayBook(meta).title.trim() : safeId;
     const author = meta && typeof meta.author === 'string' && meta.author.trim() ? meta.author.trim() : 'Unknown';
     const trashMeta = {
       id: trashId,
@@ -652,7 +640,7 @@ export async function listTrash(archiveDir) {
     const meta = await readJsonIfExists(safeResolve(trashBooksDir, entry.name, 'meta.json'), null).catch(() => null);
     const when = Number(/-(\d{13})-[0-9a-f]{4}$/.exec(entry.name)?.[1]);
     if (typeof meta?.id === 'string' && when) {
-      items.push({ id: entry.name, originalId: meta.id, title: meta.title || meta.id, author: meta.author || 'Unknown', trashedAt: new Date(when).toISOString(), notesPreserved: true });
+      items.push({ id: entry.name, originalId: meta.id, title: displayBook(meta).title || meta.id, author: meta.author || 'Unknown', trashedAt: new Date(when).toISOString(), notesPreserved: true });
     }
   }
 
@@ -1044,5 +1032,5 @@ export async function restoreWork(archiveDir, trashId) {
   }
 
   if (!renamed) await placeMarksIn(archiveDir, targetWorkId).catch(() => {});
-  return { ok: true, work: restoredMeta };
+  return { ok: true, work: displayBook(restoredMeta) };
 }
