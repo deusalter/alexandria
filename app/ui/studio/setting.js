@@ -85,7 +85,8 @@ export const directionAt = (state, pos) => directions(state, lines(state, pos, p
 
 // ---- what stands inside a line ----
 // em, strong, link: { from, to, a, b } with the signs a long before and b after; note, ref, cite: whole pieces.
-const INLINE = /(?<note><!--[\s\S]*?-->)|(?<wiki>(?<![!\\])\[\[[^\[\]\n]+\]\])|(?<md>(?<![!\\])\[(?!\^)(?<words>[^\[\]\n]+)\]\((?<url>(?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"\n]*")?\))|(?<ref>\[\^[^\]\s]+\])|(?<cite>\[(?:[^\[\]]*?\s)?-?@[^\[\]]+\])|(?<esc>\\[*_\\[\]<>#])|(?<star>\*{1,3})(?=[^\s*])(?<inner>(?:\\.|[^\\])+?)(?<=[^\s\\])\k<star>(?!\*)|(?<![\p{L}\p{N}_])_(?=[^\s_])(?<under>[^_]+?)(?<=\S)_(?![\p{L}\p{N}_])/gu;
+// Strong words may stand in emphasis, *a **b** c*: their signs do not close it.
+const INLINE = /(?<note><!--[\s\S]*?-->)|(?<wiki>(?<![!\\])\[\[[^\[\]\n]+\]\])|(?<md>(?<![!\\])\[(?!\^)(?<words>[^\[\]\n]+)\]\((?<url>(?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"\n]*")?\))|(?<ref>\[\^[^\]\s]+\])|(?<cite>\[(?:[^\[\]]*?\s)?-?@[^\[\]]+\])|(?<esc>\\[*_\\[\]<>#])|(?<star>\*{1,3})(?=[^\s*])(?<inner>(?:\\.|\*\*(?=[^\s*])(?:\\.|[^\\*])+\*\*|(?!\*\*(?=[^\s*])(?:\\.|[^\\*])+\*\*)[^\\])+?)(?<=[^\s\\])(?!(?<=(?:^|[^\p{L}\p{N}*])\*+)\k<star>[\p{L}\p{N}])\k<star>(?!\*)|(?<![\p{L}\p{N}_])_(?=[^\s_])(?<under>[^_]+?)(?<=\S)_(?![\p{L}\p{N}_])/gu;
 export function pieces(text, base = 0, out = []) {
   for (const m of text.matchAll(INLINE)) {
     const g = m.groups, from = base + m.index, to = from + m[0].length;
