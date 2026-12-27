@@ -31,15 +31,21 @@ try {
     // Station 1: real Moby-Dick Chapter 1 two-page spread, zero invented text
     await page.waitForSelector('.ph-s1 .ph-spread .ph-sent');
     const s1 = await page.evaluate(() => {
-      const text = document.querySelector('.ph-spread')?.textContent || '';
+      const spread = document.querySelector('.ph-spread');
+      const text = spread?.textContent || '';
       const cue = document.querySelector('.ph-cue')?.textContent?.trim() || '';
-      const pages = [...document.querySelectorAll('.ph-page')].map((p) => p.textContent.trim().length);
-      return { text, cue, pages, gutter: Boolean(document.querySelector('.ph-gutter')) };
+      const pageEls = [...document.querySelectorAll('.ph-page')];
+      const pages = pageEls.map((p) => p.textContent.trim().length);
+      const overflows = pageEls.some((p) => p.scrollHeight > p.clientHeight + 2) || spread.scrollHeight > spread.clientHeight + 2;
+      const bottoms = pageEls.map((p) => { const s = [...p.querySelectorAll('.ph-sent')].at(-1); return s ? s.getBoundingClientRect().bottom : 0; });
+      return { text, cue, pages, gutter: Boolean(document.querySelector('.ph-gutter')), overflows, heightDiff: Math.abs(bottoms[0] - bottoms[1]) };
     });
     if (!s1.text.includes('Call me Ishmael') || !s1.text.includes('Manhattoes')) throw new Error('Station 1 must show real Moby-Dick across both pages');
     if (/Salt Assize|Ines Quarrie/i.test(s1.text)) throw new Error('Invented text found in Station 1');
     if (s1.cue !== 'Draw over a sentence.') throw new Error('Unexpected Station 1 cue: ' + s1.cue);
-    if (s1.pages.length !== 2 || s1.pages[1] < 200 || !s1.gutter) throw new Error('Both pages must carry text with a gutter: ' + JSON.stringify(s1.pages));
+    if (s1.pages.length !== 2 || s1.pages[1] < 200 || !s1.gutter || s1.overflows || s1.heightDiff > 72) {
+      throw new Error('Station 1 pages must flow cleanly with balanced height and no overflow: ' + JSON.stringify(s1));
+    }
 
     // Choose the long fourth sentence ("Whenever I find myself growing grim...") by keyboard and press Enter
     await page.keyboard.press('ArrowDown');
@@ -76,10 +82,29 @@ try {
       throw new Error('Station 2 opened card check failed: ' + JSON.stringify(cardCheck));
     }
 
-    // Continue into Station 3
+    // Continue into Station 3: Quote renders a rich quote block (no Markdown signs) and fits cleanly at 960x640
     await page.locator('.ph-card-next').click();
     await page.waitForSelector('.ph-s3 .ph-editor');
     await page.locator('.ph-quote-btn').click();
+    await page.setViewportSize({ width: 960, height: 640 });
+    const s3Quote = await page.evaluate(() => {
+      const q = document.querySelector('.ph-sheet-quote');
+      const ed = document.querySelector('.ph-editor');
+      const btn = document.querySelector('.ph-continue');
+      const qr = q.getBoundingClientRect(), er = ed.getBoundingClientRect(), br = btn.getBoundingClientRect();
+      return {
+        visible: !q.hidden && qr.top >= 0 && qr.bottom <= window.innerHeight + 1 && qr.height >= 40,
+        editorFits: er.height >= 80 && er.bottom <= window.innerHeight + 1,
+        continueFits: br.top >= 0 && br.bottom <= window.innerHeight + 1 && br.height >= 28,
+        quoteText: document.querySelector('.ph-sq-text')?.textContent || '',
+        srcText: document.querySelector('.ph-sq-src')?.textContent || '',
+        editorVal: ed.value || '',
+      };
+    });
+    if (!s3Quote.visible || !s3Quote.editorFits || !s3Quote.continueFits || !s3Quote.quoteText.startsWith('\u201c') || !s3Quote.srcText.includes('Moby-Dick, Loomings') || /[>*]/.test(s3Quote.editorVal)) {
+      throw new Error('Station 3 quote failed layout or formatting at 960x640: ' + JSON.stringify(s3Quote));
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
     const rawDraft = '    Indented line kept verbatim';
     await page.locator('.ph-editor').fill(rawDraft);
 
@@ -147,7 +172,9 @@ try {
         content: full?.note?.content ?? null,
       };
     });
-    if (savedNote.content !== updatedDraft) throw new Error('Saved note content was altered: ' + JSON.stringify(savedNote.content));
+    const expectedQuote = s3Quote.quoteText.slice(1, -1);
+    const expectedSaved = `> "${expectedQuote}"\n> \u2014 *Moby-Dick*, Loomings\n\n${updatedDraft}`;
+    if (savedNote.content !== expectedSaved) throw new Error('Saved note content mismatch: ' + JSON.stringify(savedNote.content));
     if (savedNote.theme !== 'legenda' || savedNote.light !== 'night') throw new Error('Pharos altered theme/light: ' + JSON.stringify(savedNote));
 
     if (errors.length) throw new Error('Page errors: ' + errors.join(' | '));

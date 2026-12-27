@@ -91,6 +91,9 @@ export function mount(main, route, ctx) {
     document.body.classList.remove('in-pharos');
     document.body.classList.add('in-pharos-setup');
     root.classList.add('is-setup');
+    // Top bar was hidden while in-pharos, so re-measure it now that it is visible again.
+    window.dispatchEvent(new Event('resize'));
+    requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
     root.dataset.station = '5';
     noteProgress(5);
     setup = mountPharosSetup(root, {
@@ -185,7 +188,6 @@ export function mount(main, route, ctx) {
   });
 
   const key = (e) => {
-    if (e.key === '5' && !e.metaKey && !e.ctrlKey && !e.target?.closest?.('input, textarea')) return true;
     if (phase === 'setup') {
       if (e.key === 'Escape') { leave({ skipped: true }); return true; }
       return false;
@@ -217,7 +219,9 @@ export function mount(main, route, ctx) {
       sunrise?.destroy();
       stations.destroy();
       scene.destroy();
+      const wasHidden = document.body.classList.contains('in-pharos');
       document.body.classList.remove('in-pharos', 'in-pharos-setup');
+      if (wasHidden) window.dispatchEvent(new Event('resize'));
     },
   };
 }

@@ -9,6 +9,7 @@ import { h, twin } from './dom.js';
 import { move } from '../reader/margin.js';
 import { addEverywhere } from './everywhere.js';
 import { facesHere } from './faces.js';
+import { fullscreen, startFullscreen } from './fullscreen.js';
 import { hand } from './hand.js';
 import { clearPlaceKeys, onKey } from './keys.js';
 import { renewGuide } from './guide.js';
@@ -297,20 +298,6 @@ function wireHead() {
   new MutationObserver(fitHead).observe(id('unsent'), { attributeFilter: ['hidden'], childList: true });
   new MutationObserver(fitHead).observe(id('heard'), { attributeFilter: ['hidden'], childList: true });
   new MutationObserver(fitHead).observe(id('reading-files'), { attributeFilter: ['hidden', 'aria-valuemax'] });
-  // The server is told while you type, read or turn pages, so that nothing it does unasked goes on until you pause.
-  let lastTypingPing = 0;
-  const noteTyping = (e, looking) => {
-    if (!location.protocol.startsWith('http')) return;
-    const now = Date.now();
-    if (now - lastTypingPing < 5000) return;
-    lastTypingPing = now;
-    fetch('/api/discoveries/activity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(looking ? { looking } : {}) }).catch(() => {});
-  };
-  // A graph moves by itself, and says so as long as it does (graphs/rest.js).
-  window.addEventListener('message', e => { if (e.data?.type === 'graph.moving' && e.origin === location.origin && document.documentElement.dataset.surface === 'graph') noteTyping(null, true); });
-  document.addEventListener('input', noteTyping, true);
-  for (const kind of ['wheel', 'pointerdown']) document.addEventListener(kind, noteTyping, { capture: true, passive: true }); // you read, or turn a page
-  document.addEventListener('keydown', noteTyping, true);
 }
 
 /** Left open over night, the app opens the day when you come back to it, as a start does. What you are in the middle of is not taken from you:
@@ -366,8 +353,10 @@ export async function start() {
   wear(theme, themes[theme].conditions.includes(q.get('light')) ? q.get('light') : lightFor(theme));
   hand.start();
   wireHead();
+  startFullscreen();
   on('face:bar', fitHead);
   on('route', o => {
+    fullscreen.flushExit();
     if (!o.keepScroll) document.activeElement?.closest('#places a')?.blur(); // you went somewhere: from the bar the keyboard goes to the page
     if (o.waits) return drawAgain(o);
     lost?.stop(); render(o);
