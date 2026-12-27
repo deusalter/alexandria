@@ -671,7 +671,7 @@ function when(ms) {
 export async function contents(P) {
   P.redrawFolder = async () => {
     const old = P.leaf.firstElementChild;
-    if (!old || !getSelection().isCollapsed) return;
+    if (!old || old.matches('.pa') || !getSelection().isCollapsed) return;
     const top = old.scrollTop,
       at = top ? spot(old, inSight(old)) : null;
     await contents(P);
@@ -784,6 +784,13 @@ export async function contents(P) {
       shown || some.length || at.folders.length || files.length ? null : b('New note', () => newNote(P), 'main big'),
     ),
   );
+  const sheet = P.leaf.lastElementChild;
+  ask('/api/notes/put-away', { folder: P.folder, summary: 1 }).then(async info => {
+    if (sheet.isConnected && info.root === P.folder && (deep.total || info.back)) {
+      const { filingActions } = await import('./put-away.js');
+      filingActions(P, sheet, info, deep.notes.some(n => isNote(n.path)) || deep.total > deep.notes.length);
+    }
+  }).catch(() => {});
   if (back && P.leaf.children.length === 1) putBack(P.leaf.firstElementChild, opened.get(P.folder)) || toSight(P.leaf.firstElementChild, back);
   else recall(P.leaf.lastElementChild);
   back = 0;

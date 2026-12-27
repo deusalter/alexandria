@@ -1,5 +1,6 @@
 /* A note: its name, its words under your hands (mind/sheet.js), and what stands beside it (mind/margin.js). */
 import { agentName, api } from '../archive.js';
+import { nearbyNote } from '../nearby-note.js';
 import { afterYou, emit, on } from '../bus.js';
 import { h, orWords } from '../dom.js';
 import { recall } from '../in-sight.js';
@@ -681,6 +682,12 @@ export async function note(P, at) {
   P.stop.push(heads.stop);
   P.words = body;
   if (!P.beside) {
+    const local = nearbyNote({ api, store, toast }, P.page, () => !closed && P.path && { ref: 'note:' + P.path, text: body.text() }, () => {
+      const side = P.side.getBoundingClientRect(), at = body.el.getBoundingClientRect();
+      return { host: P.side, watch: P.side, left: side.left, width: side.width, top: Math.max(side.top + 24, at.top),
+        start: side.top, end: side.bottom - 24, taken: P.side.querySelectorAll('.mg > *, :scope > :not(.mg, .nearby-note)') };
+    });
+    P.stop.push(local.destroy);
     // Work asked of an agent on this note, and what came back of it (team/noted.js).
     Promise.all([import('../../team/noted.js'), import('../ask.js'), import('../page.js')]).then(([team, { agentsHere }, { agentGloss }]) => {
       if (left || !P.page.isConnected) return;

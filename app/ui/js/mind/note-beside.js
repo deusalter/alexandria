@@ -52,6 +52,20 @@ export function open(place, o) {
     if (title) sight.observe(title);
     if (words) for (const x of [s, words]) room.observe(x);
     if (o.top && !o.at) s.scrollTop = o.top;
+    if (o.quote && P.words) {
+      const { words, at } = o.quote;
+      const text = P.words.text().replace(/\r\n?/g, '\n');
+      const start = text.slice(at, at + words.length) === words ? at : text.indexOf(words);
+      const range = start < 0 ? null : P.words.shown(start, start + words.length)[0];
+      if (range) {
+        const node = range.startContainer;
+        const startEl = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+        const block = startEl.closest('.md-block') || startEl;
+        block.scrollIntoView({ block: 'center' });
+        block.classList.add('arrived');
+        setTimeout(() => block.classList.remove('arrived'), 1600);
+      }
+    }
     s.addEventListener('scroll', () => { clearTimeout(rest); rest = setTimeout(o.rests, 400); }, { passive: true });
   });
   leaf.addEventListener(

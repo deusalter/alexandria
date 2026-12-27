@@ -9,6 +9,7 @@ import { h, twin } from './dom.js';
 import { move } from '../reader/margin.js';
 import { addEverywhere } from './everywhere.js';
 import { facesHere } from './faces.js';
+import { fullscreen, startFullscreen } from './fullscreen.js';
 import { hand } from './hand.js';
 import { clearPlaceKeys, onKey } from './keys.js';
 import { renewGuide } from './guide.js';
@@ -66,8 +67,8 @@ function drawHead() {
   if (!bar.firstElementChild) bar.append(...PLACES.map(p => h('a', { href: '#' + p.id, class: 'place' + (p.id === FOUND ? ' apart' : ''), ...keyed(p.key, p.name) }, p.name)));
   PLACES.forEach((p, i) => here(bar.children[i], p.id === (surface === 'days' && !state.route.arg ? null : (surface === 'days' && DAYS_OF[state.route.arg.split('/')[0]]) || WITHIN[surface] || surface)));
   here(document.getElementById('to-settings'), surface === 'settings');
-  b.disabled = !prev;
-  const label = prev ? 'Back to ' + placeName(parse(prev.hash)) : 'Back';
+  b.disabled = !prev && !history.state?.besideNote;
+  const label = history.state?.besideNote ? 'Back' : prev ? 'Back to ' + placeName(parse(prev.hash)) : 'Back';
   put(b, { ...keyed('Alt ←', label), 'aria-label': label });
   const title = placeName(state.route);
   document.title = title ? title + ' — Alexandria' : 'Alexandria';
@@ -368,6 +369,7 @@ export async function start() {
   wireHead();
   on('face:bar', fitHead);
   on('route', o => {
+    fullscreen.flushExit();
     if (!o.keepScroll) document.activeElement?.closest('#places a')?.blur(); // you went somewhere: from the bar the keyboard goes to the page
     if (o.waits) return drawAgain(o);
     lost?.stop(); render(o);
