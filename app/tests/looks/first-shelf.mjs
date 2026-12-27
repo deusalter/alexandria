@@ -3,19 +3,20 @@ export { prepare } from './team-against.mjs';
 export default async ({ page, shot }) => {
   await page.evaluate(async () => {
     const { A } = await import('/ui/js/archive.js'), { store } = await import('/ui/js/store.js');
+    window.opening = (await (await import('/ui/js/archive.js')).openChapter('t-moby-dick-1')).blocks.find(b => b.text?.includes('Ishmael')).text;
     A.works = A.works.filter(w => w.id === 'w-moby-dick');
     A.manuscripts = A.manuscripts.filter(w => w.id === 'ms-the-salt-assize');
     store.set('libSort', 'title');
     store.set('libSel', A.works[0].id);
     (await import('/ui/js/router.js')).redraw();
   });
-  await page.locator('#book-ms-the-salt-assize').waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('.shelf [role=option]').length === 2 && document.querySelector('#book-ms-the-salt-assize'));
 
   const dir = new URL('../fixtures/salt-assize/draft/', import.meta.url);
   const first = fs.readFileSync(new URL(fs.readdirSync(dir).sort()[0],dir),'utf8').split('\n')[0];
   await page.evaluate(async draft => {
-    const { openChapter } = await import('/ui/js/archive.js'), { handLine } = await import('/ui/js/whole.js');
-    const words = (await openChapter('t-moby-dick-1')).blocks.find(b => b.text?.includes('Ishmael')).text;
+    const { handLine } = await import('/ui/js/whole.js');
+    const words = window.opening;
     const shelf = document.querySelector('.shelf'), me = document.querySelector('#book-ms-the-salt-assize');
     const style = document.createElement('style');
     document.head.append(style);
