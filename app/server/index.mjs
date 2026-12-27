@@ -52,11 +52,6 @@ import { finishMove } from './notes/half-moved.mjs';
 import { recoverInterruptedReplaces } from './import/common.mjs';
 import { finishAllRenames } from './manuscripts/draft.mjs';
 import { noted } from './manuscripts/days.mjs';
-import {
-  ensureDiscoveryScheduler,
-  recordArchiveActivity,
-  stopDiscoveryScheduler,
-} from './connections/scheduler.mjs';
 import { noteCheckActivity, startCheckScheduler, stopCheckScheduler } from './check/index.mjs';
 import { keepNear } from './connections/near.mjs';
 import { giveWay, stopReading } from './connections/thoughts-kept.mjs';
@@ -246,7 +241,6 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
           const clientId = typeof rawClientId === 'string' && rawClientId.trim() ? rawClientId.trim().slice(0, 128) : null;
           const scope = isMutation ? mutationScopeForPath(parsedUrl.pathname) : null;
           if (isMutation && !parsedUrl.pathname.startsWith('/api/discoveries')) {
-            recordArchiveActivity(resolvedArchiveDir);
             notePeerActivity(resolvedArchiveDir);
             noteCheckActivity(resolvedArchiveDir);
             giveWay(resolvedArchiveDir);
@@ -383,7 +377,6 @@ export async function startServer({
     await syncMonitor.readyPromise.catch(() => {});
   }
   ensureBackupScheduler(resolvedArchiveDir);
-  ensureDiscoveryScheduler(resolvedArchiveDir);
   startHistoryScheduler(resolvedArchiveDir, { isBusy: () => archiveIndex.isColdIndexing() });
   keepNear(resolvedArchiveDir, archiveIndex);
   startCheckScheduler(resolvedArchiveDir, { isBusy: () => archiveIndex.isColdIndexing() });
@@ -395,7 +388,6 @@ export async function startServer({
     closeImportQueue(resolvedArchiveDir);
     closePdfWorkers().catch(() => {});
     stopHistoryScheduler(resolvedArchiveDir);
-    stopDiscoveryScheduler(resolvedArchiveDir);
     stopBackupScheduler(resolvedArchiveDir);
     stopCheckScheduler(resolvedArchiveDir).catch(() => {});
     stopReading(resolvedArchiveDir);

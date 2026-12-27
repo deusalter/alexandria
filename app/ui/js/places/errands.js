@@ -9,7 +9,7 @@ import { A, AGENTS, agentName, api, date } from '../archive.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { inSight, putBack } from '../in-sight.js';
-import { aboutWords, carried, errands, few, loadErrands, nameOf, sendOff, shelves, stretch, takenAgain, terms, whereItIs } from '../errands.js';
+import { aboutWords, carried, errands, few, loadErrands, nameOf, proposedLink, sendOff, shelves, stretch, takenAgain, terms, whereItIs } from '../errands.js';
 import { onKey } from '../keys.js';
 import { arrow, closeMenu, openMenu } from '../menu.js';
 import { endOf, keepSettled, midLeaf, readFor, settleLeaf, thread, threads } from '../mind/join.js';
@@ -122,7 +122,7 @@ function all(page) {
     if (now === was) return;
     was = now;
     if (!errands.list.length) {
-      page.replaceChildren(nothing('Errands', h('a', { class: 'primary', href: '#errands/new' }, 'Send an agent off')));
+      page.replaceChildren(nothing('Errands', h('a', { class: 'primary', href: '#errands/new' }, 'Send an agent off'), proposedLink()));
       return;
     }
     const held = document.activeElement?.closest?.('.ea-row')?.dataset.id,
@@ -132,7 +132,7 @@ function all(page) {
       h(
         'div',
         { class: 'ea scroller' },
-        h('header', { class: 'ea-head' }, h('h1', null, 'Errands'), h('a', { class: 'mbt main', href: '#errands/new' }, 'New errand')),
+        h('header', { class: 'ea-head' }, h('h1', null, 'Errands'), proposedLink(), h('a', { class: 'mbt main', href: '#errands/new' }, 'New errand')),
         rows.map(e =>
           h(
             'article',
