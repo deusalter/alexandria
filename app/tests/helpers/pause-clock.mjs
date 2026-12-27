@@ -37,6 +37,7 @@ process.on('message', async msg => {
     await srv.close();
     process.exit(0);
   }
+  if (msg === 'mutation') await srv.server._waitForMutations();
   if (msg === 'index') {
     await index.waitForColdIndex();
     await index.folderList;
