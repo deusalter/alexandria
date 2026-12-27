@@ -41,6 +41,7 @@ try {
   };
   const empty = await same({ q: 'halcyon gorse', near: 'halcyon gorse' });
   assert.equal(empty.total, 0);
+  assert.equal(empty.exact, true, 'an exact phrase in a note still prevents a spelling correction');
   assert.ok(empty.counts.memory > 0, 'other kinds still count');
   const page = await same({ q: 'the', limit: 4 });
   assert.ok(page.hits.length);
