@@ -105,6 +105,10 @@ export async function notesNow(archiveDir) {
 }
 
 /** `Map(path -> stamp)` of those that are there. One after another, which for thousands is much quicker than side by side. */
+export function noteFileIds(archiveDir, names) {
+  return new Map([...stampsOf(archiveDir, names)].map(([rel, stamp]) => [rel, fileOf(stamp)]));
+}
+
 function stampsOf(archiveDir, names) {
   const top = safeResolve(archiveDir, 'memory', 'notes'), out = new Map();
   for (const rel of names) {

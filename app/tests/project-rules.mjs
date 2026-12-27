@@ -76,4 +76,32 @@ await check('Asking from a note and asking for work both carry the rule. Its cha
   await a.call('POST', '/asked/' + r.id + '/back', {});
   assert.equal(a.note(style), notes[style]);
 });
+await check('A rule follows changes of name in the app and outside, with privacy intact', async () => {
+  const a = await open({ notes }), at = p => path.join(a.dir, 'memory/notes', p);
+  await chooseRule(a.dir, { path: style, folder, mode: 'always' });
+  await a.call('PUT', '/belongs', { folders: [folder] });
+  const put = await a.call('POST', '/../../notes/move', { from: style, to: folder + '/Voice.md' });
+  assert.equal(put.status, 200);
+  fs.renameSync(at(folder), at('Sound'));
+  const renamed = await projectRules(a.dir, 'codex', here);
+  assert.match(renamed.text, /Sound\/Voice/);
+  await setExclusion(a.dir, 'note:Sound/Voice.md', true);
+  fs.renameSync(at('Sound/Voice.md'), at('Sound/Rules.md'));
+  assert.equal((await projectRules(a.dir, 'claude', here)).text, '');
+});
+
+await check('A new rule waits as a signed page and needs a separate choice to instruct anyone', async () => {
+  const a = await open();
+  setConversationRunner(async ({ prompt }) => {
+    const sign = /@@[0-9a-f]+/.exec(prompt)[0];
+    return [sign + ' rule New law', 'Count the tides.', sign + ' say', 'For you to decide.', sign + ' end'].join('\n');
+  });
+  const { pages, id } = await a.ask({ ask: 'Propose a rule.' });
+  assert.equal(pages[0].state, 'waiting');
+  await a.call('POST', '/asked/' + id + '/take', { only: [pages[0].id] });
+  assert.match(a.note(pages[0].path), /by: Claude/);
+  assert.equal((await projectRules(a.dir, 'claude', here)).text, '');
+  await a.call('POST', '/asked/' + id + '/back', {});
+  assert.equal(a.note(pages[0].path), null);
+});
 await end();

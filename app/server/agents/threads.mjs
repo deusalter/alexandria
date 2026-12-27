@@ -1813,7 +1813,13 @@ export async function runConversationTurn(
     if (controller.signal.aborted) {
       throw Object.assign(new Error('Stopped before the reply finished.'), { errorCode: 'stopped', aborted: true });
     }
-    const rules = await projectRules(resolvedArchiveDir, agent, anchorForPreview, effectivePrompt + archiveContext);
+    const question = {
+      agent, prompt: effectivePrompt, place: resolvedPlace, graph: resolvedGraph, anchor: anchorForPreview,
+      contextBlocks: safeContextBlocks, relevantMemory: safeMemory, keptBack, priorTurns: priorTurnsForPrompt,
+      replyToTurn, askForCrux, allowRearrange, state: safeState, archiveContext, useMcp,
+    };
+    const basePrompt = buildConversationPrompt(question);
+    const rules = await projectRules(resolvedArchiveDir, agent, anchorForPreview, basePrompt);
     ledgerItems.push(...rules.items);
     outboundRecord = await recordOutbound(resolvedArchiveDir, {
       agent,
@@ -1834,24 +1840,7 @@ export async function runConversationTurn(
       });
     }
 
-    const question = {
-      agent,
-      prompt: effectivePrompt,
-      place: resolvedPlace,
-      graph: resolvedGraph,
-      anchor: anchorForPreview,
-      contextBlocks: safeContextBlocks,
-      relevantMemory: safeMemory,
-      keptBack,
-      priorTurns: priorTurnsForPrompt,
-      replyToTurn,
-      askForCrux,
-      allowRearrange,
-      state: safeState,
-      archiveContext,
-      useMcp,
-    };
-    const fullPrompt = buildConversationPrompt(question);
+    const fullPrompt = rules.grant ? buildConversationPrompt({ ...question, project: true }) : basePrompt;
 
     await streamAgentReply({
       agent,
