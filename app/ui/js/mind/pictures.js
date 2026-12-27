@@ -247,14 +247,18 @@ export function picturesPlace(main, graph) {
     }
   }
   function measureStep() {
-    const first = strip.firstElementChild,
-      second = first?.nextElementSibling;
-    if (!first) return;
-    firstLeft = first.offsetLeft;
-    sheetW = first.offsetWidth;
+    const kids = strip.children;
+    if (!kids.length) return;
+    // Measure from a live (non-data-far) sheet so content-visibility: hidden on distant sheets never skews geometry.
+    let cur = at && sheets.get(at)?.el;
+    if (!cur || cur.hasAttribute('data-far')) cur = [...kids].find(el => !el.hasAttribute('data-far')) || kids[0];
+    const idx = [...kids].indexOf(cur);
+    const adj = cur.nextElementSibling || cur.previousElementSibling;
+    sheetW = cur.offsetWidth;
     stripW = strip.clientWidth;
+    stepW = adj ? Math.abs(adj.offsetLeft - cur.offsetLeft) : sheetW;
+    firstLeft = cur.offsetLeft - idx * stepW;
     firstMid = firstLeft + sheetW / 2 - stripW / 2;
-    stepW = second ? second.offsetLeft - firstLeft : sheetW;
     stripBot = strip.getBoundingClientRect().bottom;
   }
   /** Actual [lo, hi] index range of sheets intersecting the strip viewport at viewLeft (zero DOM reads during scroll). */
@@ -323,29 +327,29 @@ export function picturesPlace(main, graph) {
   }
   /** Keeps only sheets near or intersecting the viewport live and guarantees every intersecting sheet carries a picture immediately. */
   function syncWindow(centerIdx, { idle = false, force = false, viewLeft = null } = {}) {
+    if (force) measureStep();
     if (!force && !idle && viewLeft === null && centerIdx === lastCenter) return;
     lastCenter = centerIdx;
     const kids = strip.children;
     const curIdx = indexAtScroll();
     const [curLo, curHi] = visibleRange(curIdx, strip.scrollLeft);
     const [dstLo, dstHi] = viewLeft !== null ? visibleRange(centerIdx, viewLeft) : [curLo, curHi];
-    const visLo = Math.min(curLo, dstLo),
-      visHi = Math.max(curHi, dstHi);
-    const liveRadius = Math.max(LIVE_RADIUS, Math.max(centerIdx - dstLo, dstHi - centerIdx, curIdx - curLo, curHi - curIdx) + 1);
+    const spanR = Math.max(curIdx - curLo, curHi - curIdx, centerIdx - dstLo, dstHi - centerIdx);
+    const liveRadius = Math.max(LIVE_RADIUS, spanR);
     const unloadRadius = Math.max(UNLOAD_RADIUS, liveRadius + 2);
     for (let i = 0; i < kids.length; i++) {
       const el = kids[i],
         id = el.dataset.id,
         s = sheets.get(id),
         dist = Math.abs(i - centerIdx),
-        nearDist = Math.min(dist, Math.abs(i - curIdx)),
-        inSight = i >= visLo && i <= visHi;
-      const far = !inSight && nearDist > liveRadius;
+        curDist = Math.abs(i - curIdx),
+        inSight = (i >= curLo && i <= curHi) || (i >= dstLo && i <= dstHi);
+      const far = !inSight && curDist > (viewLeft !== null && centerIdx !== curIdx ? 1 : liveRadius);
       if (el.hasAttribute('data-far') !== far) el.toggleAttribute('data-far', far);
       if (s && s.wantSrc) {
-        if (inSight || nearDist <= 1) ensureImg(s, { eager: dist === 0 });
-        else if (nearDist <= liveRadius && idle) ensureImg(s);
-        else if (!inSight && nearDist > unloadRadius && s.loadedSrc) {
+        if (inSight) ensureImg(s, { eager: dist === 0 });
+        else if (curDist <= liveRadius && idle) ensureImg(s);
+        else if (!inSight && Math.min(dist, curDist) > unloadRadius && s.loadedSrc) {
           s.img.alexandriaAsked = null; // invalidate any in-flight security.mjs blob load before unloading
           s.img.removeAttribute('src');
           s.loadedSrc = null;

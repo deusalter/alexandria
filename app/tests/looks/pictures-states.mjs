@@ -25,9 +25,10 @@ export default async ({ page, shot }) => {
   const waitVisibleSettled = async () => {
     await page.waitForFunction(
       () => {
-        const strip = document.querySelector('.sheets');
+        const strip = document.querySelector('.sheets'),
+          here = document.querySelector('.sh[data-here]');
         const sr = strip?.getBoundingClientRect();
-        if (!strip || !sr) return false;
+        if (!strip || !sr || !here) return false;
         const vis = [...strip.children].filter(el => {
           const r = el.getBoundingClientRect();
           return r.right > sr.left + 2 && r.left < sr.right - 2;
@@ -36,7 +37,9 @@ export default async ({ page, shot }) => {
           vis.length > 0 &&
           vis.every(el => {
             const img = el.querySelector('.sh-pic[src], .sh-under[src]');
-            return img && img.complete && img.naturalWidth > 0 && (el.classList.contains('sh-blank') || !img.dataset.sketch);
+            if (!(img && img.complete && img.naturalWidth > 0)) return false;
+            const mustFull = el === here || el === here.nextElementSibling;
+            return !mustFull || el.classList.contains('sh-blank') || !img.dataset.sketch;
           })
         );
       },
