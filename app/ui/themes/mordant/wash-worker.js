@@ -24,9 +24,9 @@ async function picture(o) {
   p.close();
   return c.transferToImageBitmap();
 }
-addEventListener('message', ({ data: { n, all } }) => Wash.soon(async () => {
+addEventListener('message', ({ data: { n, all, writing } }) => Wash.soon(async () => {
   const pictures = [], start = performance.now();
-  try { for (const o of all) pictures.push(await picture(o)); }
+  try { for (const o of all) pictures.push(await picture(writing ? { ...o, writing } : o)); }
   catch { pictures.push(null); }
   postMessage({ n, pictures, painted: performance.now() - start }, pictures.filter(Boolean));
 }));
