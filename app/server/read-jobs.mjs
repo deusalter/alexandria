@@ -65,7 +65,8 @@ export async function readJob(archiveDir, request, { signal, background = false 
   signal?.throwIfAborted();
   const dir = path.resolve(archiveDir);
   const reader = readers.get(dir) || open(dir);
-  if (reader.queue.length >= capacity) throw new Error('Archive reader is busy.');
+  // Leave a place for the writer even when maintenance has filled its share.
+  if (reader.queue.length >= capacity - (background ? 1 : 0)) throw new Error('Archive reader is busy.');
   return new Promise((resolve, reject) => {
     const job = {
       request, background, cancelled: new Int32Array(new SharedArrayBuffer(4)),

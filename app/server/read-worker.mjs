@@ -14,7 +14,7 @@ async function answer(request, stopped) {
   if (!graph && !search && request.kind !== 'nearby') throw new Error('Unknown read.');
   const db = new DatabaseSync(request.file, { readOnly: true });
   try {
-    db.exec('PRAGMA temp_store = MEMORY; BEGIN');
+    db.exec('PRAGMA busy_timeout = 250; PRAGMA temp_store = MEMORY; BEGIN');
     if (graph) return await graph.graphFromSnapshot(db, request);
     if (search) {
       const rev = db.prepare("SELECT value FROM meta WHERE key = 'revision'").get();
@@ -37,6 +37,6 @@ parentPort.on('message', async ({ request, cancelled }) => {
     const transfer = value?.parts ? [...value.parts.values()].map(bytes => bytes.buffer) : [];
     parentPort.postMessage({ value }, transfer);
   } catch (error) {
-    parentPort.postMessage({ error: error.message });
+    parentPort.postMessage({ error: error?.message || 'Archive read failed.' });
   }
 });
