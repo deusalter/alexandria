@@ -8,15 +8,18 @@ function index(P) {
   if (known.get(P)?.blocks === P.blocks) return known.get(P);
   const entries = [], leaves = [], byBlock = new Map();
   let length = 0;
-  for (const { el, b } of P.blocks.values()) {
+  for (const block of P.blocks.values()) {
+    const { el, b } = block;
     const starts = wordsAt(el._text || '').map(w => w.at);
     if (!starts.length) continue;
-    const item = { el, starts, offset: length };
+    // Marking resets the element in this entry without changing a word of it.
+    const item = { get el() { return block.el; }, starts, offset: length };
     byBlock.set(b.id, item);
     entries.push(item);
-    for (const x of [{ page: b.page, offset: 0 }, ...(b.pageBreaks || [])]) {
-      if (x.page && leaves.at(-1)?.page !== x.page)
-        leaves.push({ page: x.page, from: length + lower(starts.length, i => starts[i] >= x.offset) });
+    for (const x of [{ page: b.page, pageLabel: b.pageLabel, offset: 0 }, ...(b.pageBreaks || [])]) {
+      const page = x.page || x.pageLabel;
+      if (page && leaves.at(-1)?.page !== page)
+        leaves.push({ page, from: length + lower(starts.length, i => starts[i] >= x.offset) });
     }
     length += starts.length;
   }
