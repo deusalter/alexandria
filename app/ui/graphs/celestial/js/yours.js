@@ -44,7 +44,7 @@ export const milkyWay = ({ sky, project, edge, view, bring, light = () => null, 
   const puffs = []; for (const a of arcs) { const m = Math.max(8, Math.round(a.span / 0.022)); for (let q = 0; q < m; q++) { const t = (q + 0.5) / m, salt = arcs.indexOf(a) * 310 + q; puffs.push({ f: arcs.indexOf(a), at: dir(a.from + a.span * t, (rnd(salt, 7) - 0.5) * 1.3), size: read(wide, a.from + a.span * t) * (0.4 + rnd(salt, 8) ** 2 * 1.3), a: a.thick * Math.min(1, 6 * Math.min(t, 1 - t) + 0.25) * (0.6 + 0.4 * rnd(salt, 9)) }); } }
   const glow = document.createElement('canvas'); glow.width = glow.height = 128;
   { const c = glow.getContext('2d'), g = c.createRadialGradient(64, 64, 0, 64, 64, 64); g.addColorStop(0, 'rgba(255, 238, 214, .5)'); g.addColorStop(0.35, 'rgba(236, 214, 214, .24)'); g.addColorStop(0.7, 'rgba(190, 186, 226, .07)'); g.addColorStop(1, 'rgba(180, 180, 230, 0)'); c.fillStyle = g; c.fillRect(0, 0, 128, 128); }
-  const P = { x: 0, y: 0, th: 0 }, size = Math.max(0.85, Math.min(2.5, 10 / Math.pow(count, 0.34))); let last = '', scale = 1;
+  const P = { x: 0, y: 0, th: 0 }, size = Math.max(0.85, Math.min(2.5, 10 / Math.pow(count, 0.34))); let last = '', scale = 1, named = [];   // the letters of your folders
   const curve = (a, off, out) => { const [dx, dy, dz] = dir(a, off); return project(dx, dy, dz, out); };
   return {
     get ink() { return light()?.ink || '#fff8e8'; }, get halo() { return light()?.halo || 'rgba(5, 8, 18, .85)'; }, get thread() { return light()?.ink || '#ffeecb'; }, titleSize: 20,
@@ -70,6 +70,7 @@ export const milkyWay = ({ sky, project, edge, view, bring, light = () => null, 
       }
       pen.globalAlpha = 1;
     },
+    others: () => [...taken(), ...named],
     names(pen, shade) {
       const px = Math.round(Math.max(19, Math.min(34, scale * 0.115))); pen.font = this.font(px); pen.textBaseline = 'alphabetic'; pen.lineJoin = 'round';
       const a0 = {}, a1 = {}, full = [], mine = [];
@@ -102,7 +103,7 @@ export const milkyWay = ({ sky, project, edge, view, bring, light = () => null, 
           pen.restore();
         }
       });
-      pen.globalAlpha = 1; stand(mine);
+      pen.globalAlpha = 1; named = full; stand(mine);
     },
     world: true,
     bring(list, free, books) { const of = (v, k) => [v[3 * k], v[3 * k + 1], v[3 * k + 2]]; bring([...list.map((k) => of(place, k)), ...books.map((i) => of(sky.pos, i))], free); },
