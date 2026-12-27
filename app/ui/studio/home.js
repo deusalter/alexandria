@@ -1,11 +1,10 @@
 // Studio Home: the work as a whole before you step into a page.
-// Above: the panorama of chapter gatherings (real words, thickness from prose + planning,
-// folded act spines for long books) with live aligned character & thread strands beneath.
-// Below: two balanced halves — the chosen chapter's plan/scenes/dialogue/open questions on the left,
-// and only the notes belonging to this chapter on the right.
+// Above: physical gatherings (thick drafts, single-sheet plans, loose thought slips, dashed empty chapters)
+// with sewn bookbinding threads beneath, or a centered slip on waiting cords for a single thought alone.
+// Below: the chosen chapter's plan/scenes/dialogue/open questions on the left,
+// and chapter-scoped notes + inline book folders + one-line new note on the right.
 import { enc } from '../js/address.js';
-import { esc, h, md, shape } from '../js/dom.js';
-import { wordsIn } from './count.js';
+import { h, md, shape } from '../js/dom.js';
 import { drawStrands, selectStrands } from './home-strands.js';
 import { nn, UNTITLED } from './text.js';
 
@@ -36,7 +35,7 @@ function gripIcon() {
   return s;
 }
 
-/** Hairline SVG chevron for folding/opening acts. */
+/** Hairline SVG chevron for folding/opening acts and folders. */
 function foldIcon(folded) {
   const s = shape('svg', { class: 'sh-fold-ic', viewBox: '0 0 12 12', width: '12', height: '12', 'aria-hidden': 'true' });
   s.append(
@@ -68,6 +67,17 @@ function cleanExcerpt(text, maxChars = 220) {
   return cut || s.slice(0, maxChars).trim();
 }
 
+function hasAnyPlanContent(ch, plan) {
+  return Boolean(
+    plan?.plan?.trim() ||
+    plan?.scenes?.length ||
+    plan?.lines?.length ||
+    plan?.questions?.length ||
+    ch?.summary?.trim()
+  );
+}
+
+/** Stage for the lower-left selector ('thought'|'planned'|'drafted'|'revised'). */
 function chapterStatus(ch, plan) {
   if (plan?.status && STATUS_LABEL[plan.status]) return plan.status;
   if ((ch.words || 0) > 0) return 'drafted';
@@ -75,24 +85,32 @@ function chapterStatus(ch, plan) {
   return 'thought';
 }
 
-/** Thickness layers (1..6) reflecting prose + plan + scenes + dialogue + questions + notes. */
-function thicknessOf(ch, plan, noteCount) {
-  const total =
-    (ch.words || 0) +
-    (plan?.words || 0) * 2.5 +
-    (plan?.scenes?.length || 0) * 65 +
-    (plan?.lines?.length || 0) * 45 +
-    (plan?.questions?.length || 0) * 40 +
-    noteCount * 110;
-  if (total <= 20) return 1;
-  if (total < 140) return 2;
-  if (total < 420) return 3;
-  if (total < 1100) return 4;
-  if (total < 2600) return 5;
+/** Physical card form in the panorama: 'draft' | 'plan' | 'thought' | 'empty'. */
+function cardFormOf(ch, plan) {
+  if ((ch.words || 0) > 0 || plan?.status === 'drafted' || plan?.status === 'revised') {
+    return (ch.words || 0) > 0 ? 'draft' : hasAnyPlanContent(ch, plan) ? 'plan' : 'empty';
+  }
+  if (!hasAnyPlanContent(ch, plan)) return 'empty';
+  if (plan?.status === 'thought' && !plan.plan?.trim() && !plan.scenes?.length && !plan.lines?.length) {
+    return 'thought';
+  }
+  if (!plan?.plan?.trim() && !plan?.scenes?.length && !plan?.lines?.length && plan?.questions?.length) {
+    return 'thought';
+  }
+  return 'plan';
+}
+
+/** Pile height (2..6 -> up to ~14px) for drafted gatherings, following real word count. */
+function draftThicknessOf(ch) {
+  const w = Number(ch.words || 0);
+  if (w < 250) return 2;
+  if (w < 700) return 3;
+  if (w < 1600) return 4;
+  if (w < 3200) return 5;
   return 6;
 }
 
-/** Opening words displayed inside a gathering sheet (real words, never grey bars). */
+/** Opening words displayed inside a gathering sheet (real words only, never invented). */
 function sheetPreview(ch, proseText, plan) {
   const prose = cleanExcerpt(proseText, 240);
   if (prose) return { text: prose, kind: 'prose' };
@@ -116,7 +134,6 @@ function buildOrderPayload(parts, chapters) {
   const out = [];
   const emittedParts = new Set();
 
-  // Chapters with no part first, then grouped in the order parts appear
   if (!parts || !parts.length) {
     for (const c of chapters) {
       const entry = { n: Number(c.n), title: c.title || '' };
@@ -128,7 +145,6 @@ function buildOrderPayload(parts, chapters) {
   }
 
   let curPart = null;
-  // Emit chapters that precede any part
   for (const c of chapters) {
     const p = c.part != null ? Number(c.part) : null;
     if (p !== curPart && p !== null && !emittedParts.has(p)) {
@@ -142,7 +158,6 @@ function buildOrderPayload(parts, chapters) {
     if (c.target != null) entry.target = c.target;
     out.push(entry);
   }
-  // Keep any empty parts at the end so they are never lost
   for (const p of parts) {
     const pn = Number(p.n);
     if (!emittedParts.has(pn)) {
@@ -260,17 +275,19 @@ export function mountHome(host, route, ctx) {
   let dead = false;
 
   // Live state
-  let draft = null; // { manuscript, texts, nextN, orderRev }
-  let plansByN = new Map(); // number -> plan summary
+  let draft = null;
+  let plansByN = new Map();
   let people = null;
   let peopleNotes = {};
   let belongs = { folders: [], showFirst: false, guessed: true };
+  let otherBookFolders = new Set(); // lowercase folder paths belonging to other manuscripts
   let allArchiveNotes = [];
   let askedList = [];
   let selectedN = null;
   let stoppedN = null;
   let activeStrand = null;
-  let showAllNotes = false;
+  let noteQuery = '';
+  const openFolders = new Set();
   let expandedNotePath = null;
   const noteBodyCache = new Map();
   let foldedParts = new Set();
@@ -279,7 +296,7 @@ export function mountHome(host, route, ctx) {
   let statusMsg = '';
   let statusTimer = 0;
   let dragChapterN = null;
-  let dragScene = null; // { fromN, index }
+  let dragScene = null;
   let savePlanTimer = 0;
   let pendingPlanSave = null;
   let visibleColumns = [];
@@ -290,15 +307,17 @@ export function mountHome(host, route, ctx) {
   const root = h('div', { class: 'page studio studio-home even', 'data-ms': msId });
   const headerEl = h('header', { class: 'sh-head' });
   const undoBar = h('div', { class: 'sh-undo', role: 'status', 'aria-live': 'polite', hidden: true });
+
+  // Panorama: transparent left rail for thread names (exact page paper!) + scrollable gatherings & sewn SVG
   const panoramaEl = h('section', { class: 'sh-panorama', 'aria-label': 'Chapters' });
+  const strandNamesEl = h('div', { class: 'sh-strand-names', 'aria-label': 'Threads', hidden: true });
   const trackEl = h('div', { class: 'sh-track' });
   const stripEl = h('div', { class: 'sh-strip', role: 'listbox', 'aria-label': 'Chapters' });
-  const strandsBand = h('div', { class: 'sh-strands', hidden: true });
-  const strandNamesEl = h('div', { class: 'sh-strand-names', 'aria-label': 'Threads' });
+  const strandsSvgWrap = h('div', { class: 'sh-strands-wrap', hidden: true });
   const strandSvg = shape('svg', { class: 'sh-strands-svg', 'aria-hidden': 'true' });
-  strandsBand.append(strandNamesEl, strandSvg);
-  trackEl.append(stripEl, strandsBand);
-  panoramaEl.append(trackEl);
+  strandsSvgWrap.append(strandSvg);
+  trackEl.append(stripEl, strandsSvgWrap);
+  panoramaEl.append(strandNamesEl, trackEl);
 
   const deskEl = h('section', { class: 'sh-desk', 'aria-label': 'Selected chapter and notes' });
   const leftPane = h('div', { class: 'sh-pane sh-pane-plan' });
@@ -312,7 +331,18 @@ export function mountHome(host, route, ctx) {
   const parts = () => draft?.manuscript?.parts || [];
   const chapterByN = (n) => chapters().find((c) => Number(c.n) === Number(n)) || null;
   const proseOf = (n) => draft?.texts?.[nn(n)]?.text || '';
-  const planOf = (n) => plansByN.get(Number(n)) || { n: Number(n), status: '', plan: '', scenes: [], lines: [], questions: [], words: 0, file: null, rev: null };
+  const planOf = (n) =>
+    plansByN.get(Number(n)) || {
+      n: Number(n),
+      status: '',
+      plan: '',
+      scenes: [],
+      lines: [],
+      questions: [],
+      words: 0,
+      file: null,
+      rev: null,
+    };
 
   function setStatus(text, undoAction = null) {
     clearTimeout(statusTimer);
@@ -327,15 +357,7 @@ export function mountHome(host, route, ctx) {
       ...[
         h('span', { class: 'sh-undo-msg' }, statusMsg),
         undoAction
-          ? h(
-              'button',
-              {
-                type: 'button',
-                class: 'sh-undo-btn',
-                onclick: () => runUndo(),
-              },
-              'Step back'
-            )
+          ? h('button', { type: 'button', class: 'sh-undo-btn', onclick: () => runUndo() }, 'Step back')
           : null,
       ].filter(Boolean)
     );
@@ -361,11 +383,8 @@ export function mountHome(host, route, ctx) {
     if (!top) return;
     try {
       await top.undo();
-      if (undoStack.length) {
-        setStatus('Stepped back.', undoStack.at(-1));
-      } else {
-        setStatus('Stepped back.');
-      }
+      if (undoStack.length) setStatus('Stepped back.', undoStack.at(-1));
+      else setStatus('Stepped back.');
     } catch (err) {
       setStatus(err?.message || 'Could not step back.');
     }
@@ -415,7 +434,6 @@ export function mountHome(host, route, ctx) {
       ...(plan.questions || []),
     ].join('\n');
 
-    // Collect linked note paths from people appearing in this chapter
     const matchedPaths = new Set();
     for (const line of people?.lines || []) {
       const hitsHere = line.at?.[key]?.length > 0 || line.at?.[String(n)]?.length > 0;
@@ -440,7 +458,6 @@ export function mountHome(host, route, ctx) {
           }
         }
       }
-      // Also match notes whose opening mentions this chapter's title
       if (!score && ch.title && ch.title.trim().length >= 4 && mentionsName(note.opening || '', ch.title.trim())) {
         score += 2;
       }
@@ -450,18 +467,47 @@ export function mountHome(host, route, ctx) {
     return scored.map((s) => s.note);
   }
 
-  function allArchiveFolders() {
+  /** Subfolders of the book's attached note folders, with their counts and note lists. */
+  function bookSubfolders(pool) {
+    const roots = (belongs?.folders || []).map((f) => f.replace(/\/+$/, ''));
+    const groups = new Map();
+    for (const note of pool) {
+      const folder = String(note.folder || '').replace(/\/+$/, '');
+      // Strip the book's root folder prefix to get a clean human subfolder name
+      let label = folder;
+      for (const r of roots) {
+        if (folder.toLowerCase() === r.toLowerCase()) {
+          label = r.split('/').pop();
+          break;
+        }
+        if (folder.toLowerCase().startsWith(r.toLowerCase() + '/')) {
+          label = folder.slice(r.length + 1);
+          break;
+        }
+      }
+      const key = folder || label || 'Notes';
+      if (!groups.has(key)) groups.set(key, { key, label: label || 'Notes', notes: [] });
+      groups.get(key).notes.push(note);
+    }
+    return [...groups.values()].sort((a, b) => b.notes.length - a.notes.length || a.label.localeCompare(b.label));
+  }
+
+  /** Top-level archive folders for choosing when no folder belongs to this book yet; other books' folders last. */
+  function chooseableFolders() {
     const map = new Map();
     for (const n of allArchiveNotes) {
       const folder = String(n.folder || '').trim();
       if (!folder) continue;
       const top = folder.split('/')[0];
       map.set(top, (map.get(top) || 0) + 1);
-      if (folder !== top) map.set(folder, (map.get(folder) || 0) + 1);
     }
     return [...map.entries()]
-      .map(([name, count]) => ({ path: name, label: name.split('/').pop(), count }))
-      .sort((a, b) => b.count - a.count || a.path.localeCompare(b.path));
+      .map(([folderPath, count]) => {
+        const lower = folderPath.toLowerCase();
+        const usedElsewhere = otherBookFolders.has(lower);
+        return { path: folderPath, label: folderPath.split('/').pop(), count, usedElsewhere };
+      })
+      .sort((a, b) => Number(a.usedElsewhere) - Number(b.usedElsewhere) || b.count - a.count || a.label.localeCompare(b.label));
   }
 
   function chapterAgentRemark(n) {
@@ -470,7 +516,6 @@ export function mountHome(host, route, ctx) {
       const r = chRemarks[0];
       return { agent: r.agent, el: r.el.cloneNode(true), raw: null };
     }
-    // Check completed asked work mentioning this chapter
     for (const item of askedList || []) {
       if (item.state !== 'done' || !item.say) continue;
       const touches =
@@ -494,8 +539,8 @@ export function mountHome(host, route, ctx) {
     redrawStrandsRaf = requestAnimationFrame(() => {
       if (dead) return;
       drawStrands({
-        bandEl: strandsBand,
         namesEl: strandNamesEl,
+        svgWrapEl: strandsSvgWrap,
         svgEl: strandSvg,
         trackEl,
         columns: visibleColumns,
@@ -522,7 +567,7 @@ export function mountHome(host, route, ctx) {
     const others = (ctx.A.manuscripts || []).filter((x) => x.id !== msId);
     const titleInput = h('input', {
       type: 'text',
-      class: 'sh-title',
+      class: 'sh-work-title',
       value: m.title === UNTITLED ? '' : m.title || '',
       placeholder: UNTITLED,
       'aria-label': 'Work title',
@@ -550,22 +595,13 @@ export function mountHome(host, route, ctx) {
       },
     });
 
-    // Quiet switcher for other works only (never repeats current work's title)
     let worksEl = null;
     if (others.length) {
       const list = h(
         'div',
         { class: 'sh-works-menu', hidden: true, role: 'menu' },
         ...others.map((o) =>
-          h(
-            'a',
-            {
-              class: 'sh-works-item',
-              role: 'menuitem',
-              href: `#studio/${o.id}/home`,
-            },
-            o.title || UNTITLED
-          )
+          h('a', { class: 'sh-works-item', role: 'menuitem', href: `#studio/${o.id}/home` }, o.title || UNTITLED)
         ),
         h('a', { class: 'sh-works-item sh-works-new', role: 'menuitem', href: '#studio/new' }, 'New work')
       );
@@ -592,9 +628,7 @@ export function mountHome(host, route, ctx) {
     const statsBits = [plural(chs.length, essay ? 'section' : 'chapter', essay ? 'sections' : 'chapters')];
     if (totalWords > 0) {
       statsBits.push(
-        m.targetWords
-          ? `${num(totalWords)} of ${num(m.targetWords)} words`
-          : plural(totalWords, 'word', 'words')
+        m.targetWords ? `${num(totalWords)} of ${num(m.targetWords)} words` : plural(totalWords, 'word', 'words')
       );
     }
     const chForTools = nn(selectedN || stoppedCh?.n || 1);
@@ -609,32 +643,99 @@ export function mountHome(host, route, ctx) {
       h('a', { href: `#export/${msId}` }, 'Export')
     );
 
-    const writeGroup = h(
-      'div',
-      { class: 'sh-write-group' },
-      stoppedTitle ? h('span', { class: 'sh-stopped' }, stoppedTitle) : null,
-      h('a', { class: 'sh-write-btn', href: writeHref }, 'Write')
-    );
+    // Top button is one distinct button: "Continue · <chapter>" (or "Write" when solo thought)
+    const isSolo = chs.length === 1 && totalWords === 0;
+    const continueLabel = isSolo ? 'Write' : stoppedTitle ? `Continue · ${stoppedTitle}` : 'Continue';
+    const continueBtn = h('a', { class: 'sh-write-btn sh-continue-btn', href: writeHref }, continueLabel);
 
     headerEl.replaceChildren(
       h('div', { class: 'sh-head-left' }, titleInput, worksEl, h('span', { class: 'sh-stats' }, statsBits.join(' · '))),
-      h('div', { class: 'sh-head-right' }, tools, writeGroup)
+      h('div', { class: 'sh-head-right' }, tools, continueBtn)
     );
+  }
+
+  function drawWaitingCords() {
+    const svg = shape('svg', {
+      class: 'sh-waiting-cords',
+      viewBox: '0 0 1200 180',
+      preserveAspectRatio: 'none',
+      'aria-hidden': 'true',
+    });
+    const ys = [34, 62, 90, 118, 146];
+    for (const y of ys) {
+      svg.append(
+        shape('path', {
+          class: 'sh-waiting-cord',
+          d: `M24,${y} Q600,${y + 4} 1176,${y}`,
+        }),
+        shape('circle', { class: 'sh-waiting-peg', cx: '24', cy: String(y), r: '2.2' }),
+        shape('circle', { class: 'sh-waiting-peg', cx: '1176', cy: String(y), r: '2.2' })
+      );
+    }
+    return svg;
   }
 
   function renderPanorama() {
     const chs = chapters();
     const groups = groupByActs(parts(), chs);
     const chIndexByN = new Map(chs.map((c, i) => [Number(c.n), i]));
+    const isSoloThought = chs.length === 1 && Number(chs[0].words || 0) === 0;
+    root.classList.toggle('is-solo', isSoloThought);
 
-    // Decide strands first so strip knows whether left strand gutter is active
-    currentStrands = selectStrands({
-      people,
-      plansByN,
-      selectedN,
-      chapterNs: chs.map((c) => Number(c.n)),
-    });
+    currentStrands = isSoloThought
+      ? []
+      : selectStrands({
+          people,
+          plansByN,
+          selectedN,
+          chapterNs: chs.map((c) => Number(c.n)),
+        });
     panoramaEl.classList.toggle('has-strands', currentStrands.length > 0);
+
+    // Solo thought stage: large centered slip resting over waiting sewing cords
+    if (isSoloThought) {
+      const ch = chs[0];
+      const n = Number(ch.n);
+      const plan = planOf(n);
+      const st = chapterStatus(ch, plan);
+      const form = cardFormOf(ch, plan);
+      const title = chapterLabel(ch, 0, essay);
+      const preview = sheetPreview(ch, proseOf(n), plan);
+
+      const slip = h(
+        'div',
+        {
+          class: `sh-col sh-chapter sh-solo-col is-selected form-${form}`,
+          role: 'option',
+          tabindex: '0',
+          'data-kind': 'chapter',
+          'data-n': String(n),
+          'aria-selected': 'true',
+          'aria-label': `1. ${title}, ${STATUS_LABEL[st]}`,
+          onclick: () => selectChapter(n),
+          ondblclick: () => ctx.go(`#studio/${msId}/${nn(n)}`),
+          onkeydown: (e) => onChapterKey(e, n),
+        },
+        h(
+          'div',
+          { class: `sh-sheet form-${form} sh-solo-sheet` },
+          h('div', { class: 'sh-sheet-top' }, h('span', { class: 'sh-sheet-no' }, '1')),
+          preview.text ? h('div', { class: `sh-sheet-body is-${preview.kind}` }, preview.text) : null
+        ),
+        h('div', { class: 'sh-sheet-cap' }, title)
+      );
+
+      const addBtn = h(
+        'button',
+        { type: 'button', class: 'sh-solo-add', onclick: () => addNewChapter() },
+        essay ? '+ Section' : '+ Chapter'
+      );
+
+      visibleColumns = [{ kind: 'chapter', n, chapterNs: [n], el: slip }];
+      stripEl.replaceChildren(h('div', { class: 'sh-solo-stage' }, drawWaitingCords(), slip, addBtn));
+      scheduleStrandsRedraw();
+      return;
+    }
 
     const highlightedNs = new Set();
     if (activeStrand) {
@@ -656,7 +757,7 @@ export function mountHome(host, route, ctx) {
         const firstIdx = group.chapters.length ? chIndexByN.get(Number(group.chapters[0].n)) + 1 : 0;
         const lastIdx = group.chapters.length ? chIndexByN.get(Number(group.chapters.at(-1).n)) + 1 : 0;
         const range = firstIdx && lastIdx ? (firstIdx === lastIdx ? String(firstIdx) : `${firstIdx}–${lastIdx}`) : '';
-        const spineWords = group.chapters.reduce((sum, c) => sum + (c.words || 0) + (planOf(c.n).words || 0), 0);
+        const spineWords = group.chapters.reduce((sum, c) => sum + (c.words || 0), 0);
         const spineThick = Math.min(6, Math.max(2, Math.round(Math.log2(spineWords + 100) / 2)));
 
         const spine = h(
@@ -708,42 +809,32 @@ export function mountHome(host, route, ctx) {
         const idx = chIndexByN.get(n) ?? 0;
         const plan = planOf(n);
         const st = chapterStatus(ch, plan);
+        const form = cardFormOf(ch, plan);
         const title = chapterLabel(ch, idx, essay);
-        const noteCount = notesForChapter(ch).length;
-        const thick = thicknessOf(ch, plan, noteCount);
+        const thickClass = form === 'draft' ? `thick-${draftThicknessOf(ch)}` : '';
         const preview = sheetPreview(ch, proseOf(n), plan);
         const isSelected = n === selectedN;
         const isStopped = n === stoppedN;
         const isDimmed = activeStrand && !highlightedNs.has(n);
 
+        // Real prose word count or scene count only — never "10 plan words"
         const footText =
           (ch.words || 0) > 0
             ? plural(ch.words, 'word', 'words')
             : plan.scenes?.length
               ? plural(plan.scenes.length, 'scene', 'scenes')
-              : plan.words > 0
-                ? plural(plan.words, 'plan word', 'plan words')
-                : '';
+              : '';
 
         const sheetBox = h(
           'div',
-          { class: `sh-sheet thick-${thick} st-${st}` },
-          h(
-            'div',
-            { class: 'sh-sheet-top' },
-            h('span', { class: 'sh-sheet-no' }, String(idx + 1)),
-            h('span', { class: 'sh-sheet-st' }, STATUS_LABEL[st] || 'Thought')
-          ),
-          h(
-            'div',
-            { class: `sh-sheet-body is-${preview.kind}` },
-            preview.text || (st === 'thought' ? 'A quiet chapter waiting for a thought.' : '')
-          ),
+          { class: `sh-sheet form-${form} ${thickClass}`.trim() },
+          h('div', { class: 'sh-sheet-top' }, h('span', { class: 'sh-sheet-no' }, String(idx + 1))),
+          preview.text ? h('div', { class: `sh-sheet-body is-${preview.kind}` }, preview.text) : null,
           footText || isStopped
             ? h(
                 'div',
                 { class: 'sh-sheet-foot' },
-                footText ? h('span', null, footText) : null,
+                footText ? h('span', null, footText) : h('span', null, ''),
                 isStopped ? h('span', { class: 'sh-stopped-dot', title: 'Where you stopped' }, 'Here') : null
               )
             : null
@@ -755,7 +846,7 @@ export function mountHome(host, route, ctx) {
           'div',
           {
             class:
-              'sh-col sh-chapter' +
+              `sh-col sh-chapter form-${form}` +
               (isSelected ? ' is-selected' : '') +
               (isDimmed ? ' is-dim' : ''),
             role: 'option',
@@ -806,7 +897,7 @@ export function mountHome(host, route, ctx) {
               }
             },
           },
-          sheetBox,
+          h('div', { class: 'sh-sheet-slot' }, sheetBox),
           capEl
         );
 
@@ -849,14 +940,9 @@ export function mountHome(host, route, ctx) {
       actEls.push(actWrap);
     }
 
-    // Quiet + Chapter button at the end of the strip
     const addChapterBtn = h(
       'button',
-      {
-        type: 'button',
-        class: 'sh-add-chapter',
-        onclick: () => addNewChapter(),
-      },
+      { type: 'button', class: 'sh-add-chapter', onclick: () => addNewChapter() },
       essay ? '+ Section' : '+ Chapter'
     );
 
@@ -871,7 +957,6 @@ export function mountHome(host, route, ctx) {
     }
     flushPendingPlanSave();
     selectedN = Number(n);
-    // If selected chapter is inside a folded act, open that act automatically
     const ch = chapterByN(selectedN);
     if (ch?.part != null && foldedParts.has(Number(ch.part))) {
       foldedParts.delete(Number(ch.part));
@@ -913,9 +998,7 @@ export function mountHome(host, route, ctx) {
   }
 
   async function saveOrder(nextOrder, prevOrder, label, focusN = selectedN) {
-    const baseRevs = Object.fromEntries(
-      Object.entries(draft.texts || {}).map(([k, v]) => [k, v.rev])
-    );
+    const baseRevs = Object.fromEntries(Object.entries(draft.texts || {}).map(([k, v]) => [k, v.rev]));
     try {
       const res = await ctx.api('PUT', `/api/manuscripts/${encodeURIComponent(msId)}/draft`, {
         base: baseRevs,
@@ -930,10 +1013,7 @@ export function mountHome(host, route, ctx) {
       }
       ctx.kept?.(draft.manuscript);
       if (prevOrder) {
-        pushUndo({
-          label,
-          undo: () => saveOrder(prevOrder, null, '', focusN),
-        });
+        pushUndo({ label, undo: () => saveOrder(prevOrder, null, '', focusN) });
       }
       renderHeader();
       renderPanorama();
@@ -958,8 +1038,7 @@ export function mountHome(host, route, ctx) {
     const neighbor = chs[Math.min(toIdx, chs.length - 1)];
     if (neighbor && neighbor.part !== undefined) moved.part = neighbor.part;
     chs.splice(toIdx, 0, moved);
-    const nextOrder = buildOrderPayload(parts(), chs);
-    saveOrder(nextOrder, prevOrder, 'Moved chapter.', Number(moved.n));
+    saveOrder(buildOrderPayload(parts(), chs), prevOrder, 'Moved chapter.', Number(moved.n));
   }
 
   function reorderChapterBefore(movingN, targetN) {
@@ -972,8 +1051,7 @@ export function mountHome(host, route, ctx) {
     const destIdx = chs.findIndex((c) => Number(c.n) === Number(targetN));
     moved.part = chs[destIdx]?.part ?? moved.part;
     chs.splice(destIdx, 0, moved);
-    const nextOrder = buildOrderPayload(parts(), chs);
-    saveOrder(nextOrder, prevOrder, 'Moved chapter.', Number(movingN));
+    saveOrder(buildOrderPayload(parts(), chs), prevOrder, 'Moved chapter.', Number(movingN));
   }
 
   function moveChapterToPart(movingN, targetPart) {
@@ -983,7 +1061,6 @@ export function mountHome(host, route, ctx) {
     const prevOrder = buildOrderPayload(parts(), chs);
     const [moved] = chs.splice(fromIdx, 1);
     moved.part = Number(targetPart);
-    // Insert at the end of the target part
     let insertAt = chs.length;
     for (let i = chs.length - 1; i >= 0; i--) {
       if (Number(chs[i].part) === Number(targetPart)) {
@@ -992,8 +1069,7 @@ export function mountHome(host, route, ctx) {
       }
     }
     chs.splice(insertAt, 0, moved);
-    const nextOrder = buildOrderPayload(parts(), chs);
-    saveOrder(nextOrder, prevOrder, 'Moved chapter to another act.', Number(movingN));
+    saveOrder(buildOrderPayload(parts(), chs), prevOrder, 'Moved chapter to another act.', Number(movingN));
   }
 
   async function addNewChapter() {
@@ -1002,15 +1078,12 @@ export function mountHome(host, route, ctx) {
     const selCh = chapterByN(selectedN);
     const part = selCh?.part ?? (parts().length ? Number(parts().at(-1).n) : null);
     const nextChs = [...chs, { n: newN, title: '', part, words: 0, summary: '' }];
-    const nextOrder = buildOrderPayload(parts(), nextChs);
-    const baseRevs = Object.fromEntries(
-      Object.entries(draft.texts || {}).map(([k, v]) => [k, v.rev])
-    );
+    const baseRevs = Object.fromEntries(Object.entries(draft.texts || {}).map(([k, v]) => [k, v.rev]));
     try {
       const res = await ctx.api('PUT', `/api/manuscripts/${encodeURIComponent(msId)}/draft`, {
         base: baseRevs,
         orderRev: draft.orderRev,
-        order: nextOrder,
+        order: buildOrderPayload(parts(), nextChs),
         texts: { [nn(newN)]: '' },
       });
       draft.manuscript = res.manuscript;
@@ -1030,22 +1103,13 @@ export function mountHome(host, route, ctx) {
 
   async function saveChapterPlan(n, patch, { undoLabel = null, prevSnapshot = null } = {}) {
     const cur = planOf(n);
-    const payload = {
-      ...patch,
-      ...(cur.rev ? { expectedRev: cur.rev } : {}),
-    };
+    const payload = { ...patch, ...(cur.rev ? { expectedRev: cur.rev } : {}) };
     try {
       const res = await ctx.api('PUT', `/api/manuscripts/${encodeURIComponent(msId)}/plans/${n}`, payload);
-      if (res.plan?.file) {
-        plansByN.set(Number(n), res.plan);
-      } else {
-        plansByN.delete(Number(n));
-      }
+      if (res.plan?.file) plansByN.set(Number(n), res.plan);
+      else plansByN.delete(Number(n));
       if (undoLabel && prevSnapshot) {
-        pushUndo({
-          label: undoLabel,
-          undo: () => saveChapterPlan(n, prevSnapshot),
-        });
+        pushUndo({ label: undoLabel, undo: () => saveChapterPlan(n, prevSnapshot) });
       }
       renderPanorama();
       if (Number(n) === Number(selectedN) && !leftPane.contains(document.activeElement)) {
@@ -1136,8 +1200,7 @@ export function mountHome(host, route, ctx) {
         if (nextTitle === (ch.title || '')) return;
         const prevOrder = buildOrderPayload(parts(), chs);
         const nextChs = chs.map((c) => (Number(c.n) === n ? { ...c, title: nextTitle } : c));
-        const nextOrder = buildOrderPayload(parts(), nextChs);
-        saveOrder(nextOrder, prevOrder, 'Renamed chapter.', null);
+        saveOrder(buildOrderPayload(parts(), nextChs), prevOrder, 'Renamed chapter.', null);
       },
       onkeydown: (e) => {
         if (e.key === 'Enter') {
@@ -1176,7 +1239,6 @@ export function mountHome(host, route, ctx) {
       showLowerWrite ? h('a', { class: 'sh-write-btn sh-write-btn-sub', href: `#studio/${msId}/${nn(n)}` }, 'Write') : null
     );
 
-    // Plan textarea (thought / synopsis)
     const planArea = h('textarea', {
       class: 'sh-plan-text',
       rows: '2',
@@ -1186,7 +1248,7 @@ export function mountHome(host, route, ctx) {
     planArea.value = plan.plan || '';
     const autoGrow = () => {
       planArea.style.height = 'auto';
-      planArea.style.height = Math.max(46, planArea.scrollHeight) + 'px';
+      planArea.style.height = Math.max(44, planArea.scrollHeight) + 'px';
     };
     const commitPlanText = () => {
       const next = planArea.value.trim();
@@ -1205,7 +1267,6 @@ export function mountHome(host, route, ctx) {
     planArea.addEventListener('blur', () => flushPendingPlanSave());
     requestAnimationFrame(autoGrow);
 
-    // Scenes list (draggable + keyboard movable within & across chapters)
     const scenes = plan.scenes || [];
     const sceneRows = scenes.map((scText, si) => {
       const input = h('input', {
@@ -1326,7 +1387,6 @@ export function mountHome(host, route, ctx) {
       addSceneInput
     );
 
-    // Dialogue lines + Open questions (compact, clean)
     const makeSimpleList = (heading, fieldKey, placeholder, itemClass) => {
       const items = plan[fieldKey] || [];
       const rows = items.map((txt, ii) =>
@@ -1380,7 +1440,6 @@ export function mountHome(host, route, ctx) {
     const linesBlock = makeSimpleList('Lines', 'lines', 'A line of dialogue or phrase', 'is-line');
     const openBlock = makeSimpleList('Open', 'questions', 'An open question', 'is-open');
 
-    // Optional single agent remark in the theme's own agent hand (never typewriter log, never left-border box)
     let agentEl = null;
     const remark = chapterAgentRemark(n);
     if (remark) {
@@ -1461,17 +1520,31 @@ export function mountHome(host, route, ctx) {
     }
   }
 
-  function makeNewNoteComposer(defaultFolder) {
+  /** One quiet line that unfolds into a body + Save button only when you start typing. */
+  function makeOneLineNewNote(defaultFolder) {
+    const bodyWrap = h('div', { class: 'sh-newnote-more', hidden: true });
     const titleField = h('input', {
       type: 'text',
-      class: 'sh-newnote-title',
-      placeholder: 'Title of a new note',
-      'aria-label': 'Title of a new note',
+      class: 'sh-newnote-line',
+      placeholder: 'New note',
+      'aria-label': 'New note',
+      oninput: () => {
+        if (titleField.value.trim()) bodyWrap.hidden = false;
+      },
+      onkeydown: (e) => {
+        if (e.key === 'Enter' && titleField.value.trim()) {
+          e.preventDefault();
+          bodyWrap.hidden = false;
+          bodyField.focus();
+        } else if (e.key === 'Escape' && !titleField.value.trim()) {
+          bodyWrap.hidden = true;
+        }
+      },
     });
     const bodyField = h('textarea', {
       class: 'sh-newnote-body',
       rows: '3',
-      placeholder: 'A person, a place, or something this chapter needs',
+      placeholder: 'Write what you know',
       'aria-label': 'Note text',
     });
     const saveBtn = h(
@@ -1495,7 +1568,6 @@ export function mountHome(host, route, ctx) {
               content: content ? content + '\n' : '',
             });
             const note = created?.note;
-            // Ensure this folder belongs to the work
             if (!belongs.folders.some((f) => f.toLowerCase() === folder.toLowerCase())) {
               belongs = await ctx.api('PUT', `/api/manuscripts/${encodeURIComponent(msId)}/belongs`, {
                 folders: [...belongs.folders, folder],
@@ -1517,100 +1589,90 @@ export function mountHome(host, route, ctx) {
           }
         },
       },
-      'New note'
+      'Save note'
     );
-    return h('div', { class: 'sh-newnote' }, titleField, bodyField, saveBtn);
+    bodyWrap.append(bodyField, saveBtn);
+    return h('div', { class: 'sh-newnote-one' }, titleField, bodyWrap);
   }
 
-  function renderNotesPane() {
+  function renderNotesPane({ keepFindFocus = false } = {}) {
     const ch = chapterByN(selectedN);
     const pool = bookNotes();
     const matched = notesForChapter(ch);
     const primaryFolder = belongs.folders?.[0] || '';
 
-    // Single book-notes heading/toggle (never duplicated with a second count!)
+    const rulesMount = h('div', { class: 'sh-project-rules', 'data-project-rules': msId });
+
     const totalLabel = pool.length ? `The notes of this book · ${num(pool.length)}` : 'The notes of this book';
-    const headerToggle = pool.length
-      ? h(
-          'button',
-          {
-            type: 'button',
-            class: 'sh-notes-head-btn' + (showAllNotes ? ' is-on' : ''),
-            'aria-pressed': String(showAllNotes),
-            onclick: () => {
-              showAllNotes = !showAllNotes;
-              renderNotesPane();
-            },
-          },
-          totalLabel
-        )
-      : h('h2', { class: 'sh-notes-head-title' }, totalLabel);
+    const head = h(
+      'div',
+      { class: 'sh-notes-head' },
+      h('h2', { class: 'sh-notes-head-title' }, totalLabel),
+      primaryFolder
+        ? h('a', { class: 'sh-notes-open', href: '#human-memory/f/' + enc(primaryFolder) }, 'In Notes')
+        : null
+    );
 
-    const openFolderLink = primaryFolder
-      ? h('a', { class: 'sh-notes-open', href: '#human-memory/f/' + enc(primaryFolder) }, 'Open in Notes')
-      : null;
-
-    const head = h('div', { class: 'sh-notes-head' }, headerToggle, openFolderLink);
-
-    // Case 1: No folder of notes attached to this book yet -> offer folders and New note large in place (never "No notes attached yet.")
+    // Case 1: No folder attached to this book yet -> plain folder lines (other books' folders last) + one-line New note
     if (!pool.length) {
-      const folders = allArchiveFolders();
+      const folders = chooseableFolders();
       const folderPicks = folders.length
         ? h(
             'div',
             { class: 'sh-folder-picks' },
-            h('p', { class: 'sh-pick-lead' }, 'Choose a folder of notes'),
+            h('p', { class: 'sh-pick-lead' }, 'Choose a folder'),
             h(
-              'div',
-              { class: 'sh-folder-list' },
-              ...folders.slice(0, 8).map((f) =>
+              'ul',
+              { class: 'sh-folder-lines' },
+              ...folders.slice(0, 10).map((f) =>
                 h(
-                  'button',
-                  {
-                    type: 'button',
-                    class: 'sh-folder-pick',
-                    onclick: () => attachFolder(f.path),
-                  },
-                  h('span', { class: 'sh-folder-name' }, f.label),
-                  h('span', { class: 'sh-folder-count' }, plural(f.count, 'note', 'notes'))
+                  'li',
+                  { class: 'sh-folder-line-item' + (f.usedElsewhere ? ' is-other' : '') },
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      class: 'sh-folder-line',
+                      onclick: () => attachFolder(f.path),
+                    },
+                    h('span', { class: 'sh-folder-name' }, f.label),
+                    h('span', { class: 'sh-folder-count' }, plural(f.count, 'note', 'notes'))
+                  )
                 )
               )
             )
           )
         : null;
 
-      rightPane.replaceChildren(...[head, folderPicks, makeNewNoteComposer(primaryFolder)].filter(Boolean));
+      rightPane.replaceChildren(...[rulesMount, head, folderPicks, makeOneLineNewNote(primaryFolder)].filter(Boolean));
+      window.renderProjectRules?.(rulesMount, msId, { folders: belongs?.folders || [] });
       return;
     }
 
-    const shown = showAllNotes ? pool.slice(0, 40) : matched;
-    const renderNoteCard = (note) => {
+    // Helper for a note row where the name itself opens the note inline (no "Open" button beside every row!)
+    const renderNoteRow = (note) => {
       const isOpen = expandedNotePath === note.path;
       const body = isOpen ? noteBodyCache.get(note.path) : null;
-      const excerpt = cleanExcerpt(note.opening || '', 170);
+      const excerpt = cleanExcerpt(note.opening || '', 150);
       return h(
         'article',
         { class: 'sh-note-card' + (isOpen ? ' is-open' : '') },
         h(
-          'div',
-          { class: 'sh-note-top' },
-          h(
-            'button',
-            {
-              type: 'button',
-              class: 'sh-note-title',
-              'aria-expanded': String(isOpen),
-              onclick: () => openNoteInline(note.path),
-            },
-            note.title || 'Untitled'
-          ),
-          h('a', { class: 'sh-note-link', href: '#human-memory/n/' + enc(note.path) }, 'Open')
+          'button',
+          {
+            type: 'button',
+            class: 'sh-note-title',
+            'aria-expanded': String(isOpen),
+            onclick: () => openNoteInline(note.path),
+          },
+          note.title || 'Untitled'
         ),
         isOpen
           ? h(
               'div',
               { class: 'sh-note-full' },
-              body != null ? renderNoteMarkdown(body, followWikiLink) : h('p', { class: 'sh-note-p' }, excerpt)
+              body != null ? renderNoteMarkdown(body, followWikiLink) : h('p', { class: 'sh-note-p' }, excerpt),
+              h('a', { class: 'sh-note-edit-link', href: '#human-memory/n/' + enc(note.path) }, 'Open in Notes')
             )
           : excerpt
             ? h('p', { class: 'sh-note-excerpt' }, excerpt)
@@ -1618,25 +1680,106 @@ export function mountHome(host, route, ctx) {
       );
     };
 
-    if (!shown.length) {
-      // Folder belongs to the book, but no note mentions this chapter yet -> offer inline New note + top book notes
-      rightPane.replaceChildren(
-        head,
-        makeNewNoteComposer(primaryFolder),
-        h('div', { class: 'sh-notes-list' }, ...pool.slice(0, 4).map(renderNoteCard))
-      );
-      return;
+    // Quiet find field to search across 1,000 notes of the book
+    const findInput = h('input', {
+      type: 'search',
+      class: 'sh-note-find',
+      value: noteQuery,
+      placeholder: 'Find a note',
+      'aria-label': 'Find a note',
+      oninput: () => {
+        noteQuery = findInput.value;
+        renderNotesPane({ keepFindFocus: true });
+      },
+      onkeydown: (e) => {
+        if (e.key === 'Escape' && noteQuery) {
+          e.preventDefault();
+          noteQuery = '';
+          renderNotesPane({ keepFindFocus: true });
+        }
+      },
+    });
+
+    const q = noteQuery.trim().toLowerCase();
+    let bodyNodes = [];
+
+    if (q) {
+      const found = pool
+        .filter(
+          (n) =>
+            String(n.title || '').toLowerCase().includes(q) ||
+            String(n.opening || '').toLowerCase().includes(q) ||
+            String(n.folder || '').toLowerCase().includes(q)
+        )
+        .slice(0, 24);
+      bodyNodes = [
+        found.length
+          ? h('div', { class: 'sh-notes-list' }, ...found.map(renderNoteRow))
+          : h('p', { class: 'sh-notes-none' }, 'Nothing matches.'),
+      ];
+    } else {
+      // 1. For this chapter (notes named in its plan or prose)
+      const forChapterEl = matched.length
+        ? h(
+            'div',
+            { class: 'sh-notes-section' },
+            h('h3', { class: 'sh-subhead' }, 'For this chapter'),
+            h('div', { class: 'sh-notes-list' }, ...matched.slice(0, 8).map(renderNoteRow))
+          )
+        : null;
+
+      // 2. The folders of the book as plain lines with counts, opening in place
+      const subFolders = bookSubfolders(pool);
+      const foldersEl = subFolders.length
+        ? h(
+            'div',
+            { class: 'sh-notes-section' },
+            h(
+              'ul',
+              { class: 'sh-folder-lines' },
+              ...subFolders.map((fg) => {
+                const isOpen = openFolders.has(fg.key);
+                return h(
+                  'li',
+                  { class: 'sh-folder-line-item' + (isOpen ? ' is-open' : '') },
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      class: 'sh-folder-line',
+                      'aria-expanded': String(isOpen),
+                      onclick: () => {
+                        if (openFolders.has(fg.key)) openFolders.delete(fg.key);
+                        else openFolders.add(fg.key);
+                        renderNotesPane();
+                      },
+                    },
+                    h('span', { class: 'sh-folder-left' }, foldIcon(!isOpen), h('span', { class: 'sh-folder-name' }, fg.label)),
+                    h('span', { class: 'sh-folder-count' }, num(fg.notes.length))
+                  ),
+                  isOpen
+                    ? h('div', { class: 'sh-folder-contents' }, ...fg.notes.slice(0, 30).map(renderNoteRow))
+                    : null
+                );
+              })
+            )
+          )
+        : null;
+
+      bodyNodes = [forChapterEl, foldersEl].filter(Boolean);
     }
 
-    rightPane.replaceChildren(
-      ...[
-        head,
-        h('div', { class: 'sh-notes-list' }, ...shown.map(renderNoteCard)),
-        showAllNotes && pool.length > 40
-          ? h('a', { class: 'sh-notes-more', href: '#human-memory/f/' + enc(primaryFolder) }, `See all ${num(pool.length)} in Notes`)
-          : null,
-      ].filter(Boolean)
-    );
+    // One-line "New note" always stands at the bottom, never before the notes
+    rightPane.replaceChildren(...[rulesMount, head, findInput, ...bodyNodes, makeOneLineNewNote(primaryFolder)].filter(Boolean));
+    window.renderProjectRules?.(rulesMount, msId, { folders: belongs?.folders || [] });
+
+    if (keepFindFocus) {
+      const f = rightPane.querySelector('.sh-note-find');
+      if (f) {
+        f.focus();
+        f.setSelectionRange(f.value.length, f.value.length);
+      }
+    }
   }
 
   function renderDesk() {
@@ -1669,9 +1812,7 @@ export function mountHome(host, route, ctx) {
     const res = await ctx.api('GET', `/api/manuscripts/${encodeURIComponent(msId)}/plans`).catch(() => ({ plans: {} }));
     if (dead) return;
     plansByN = new Map();
-    for (const [k, p] of Object.entries(res?.plans || {})) {
-      plansByN.set(Number(k), p);
-    }
+    for (const [k, p] of Object.entries(res?.plans || {})) plansByN.set(Number(k), p);
     renderPanorama();
     const active = document.activeElement;
     if (!(leftPane.contains(active) && (active?.tagName === 'INPUT' || active?.tagName === 'TEXTAREA'))) {
@@ -1681,15 +1822,20 @@ export function mountHome(host, route, ctx) {
 
   async function loadAll() {
     const encId = encodeURIComponent(msId);
-    const [draftRes, plansRes, peopleRes, peopleNotesRes, belongsRes, notesRes, askedRes] = await Promise.all([
-      ctx.api('GET', `/api/manuscripts/${encId}/draft`),
-      ctx.api('GET', `/api/manuscripts/${encId}/plans`).catch(() => ({ plans: {} })),
-      ctx.api('GET', `/api/manuscripts/${encId}/people`).catch(() => null),
-      ctx.api('GET', `/api/manuscripts/${encId}/people/notes`).catch(() => ({ notes: {} })),
-      ctx.api('GET', `/api/manuscripts/${encId}/belongs`).catch(() => ({ folders: [], showFirst: false, guessed: true })),
-      ctx.api('GET', '/api/notes/list?limit=5000').catch(() => ({ notes: [] })),
-      ctx.api('GET', `/api/manuscripts/${encId}/asked`).catch(() => ({ asked: [] })),
-    ]);
+    const otherMsIds = (ctx.A.manuscripts || []).map((m) => m.id).filter((id) => id !== msId).slice(0, 12);
+    const [draftRes, plansRes, peopleRes, peopleNotesRes, belongsRes, notesRes, askedRes, ...otherBelongs] =
+      await Promise.all([
+        ctx.api('GET', `/api/manuscripts/${encId}/draft`),
+        ctx.api('GET', `/api/manuscripts/${encId}/plans`).catch(() => ({ plans: {} })),
+        ctx.api('GET', `/api/manuscripts/${encId}/people`).catch(() => null),
+        ctx.api('GET', `/api/manuscripts/${encId}/people/notes`).catch(() => ({ notes: {} })),
+        ctx.api('GET', `/api/manuscripts/${encId}/belongs`).catch(() => ({ folders: [], showFirst: false, guessed: true })),
+        ctx.api('GET', '/api/notes/list?limit=5000').catch(() => ({ notes: [] })),
+        ctx.api('GET', `/api/manuscripts/${encId}/asked`).catch(() => ({ asked: [] })),
+        ...otherMsIds.map((oid) =>
+          ctx.api('GET', `/api/manuscripts/${encodeURIComponent(oid)}/belongs`).catch(() => ({ folders: [] }))
+        ),
+      ]);
     if (dead) return;
 
     draft = draftRes;
@@ -1698,6 +1844,13 @@ export function mountHome(host, route, ctx) {
     people = peopleRes;
     peopleNotes = peopleNotesRes?.notes || {};
     belongs = belongsRes || { folders: [], showFirst: false, guessed: true };
+    otherBookFolders = new Set();
+    for (const ob of otherBelongs) {
+      for (const f of ob?.folders || []) {
+        const top = String(f || '').split('/')[0].toLowerCase();
+        if (top) otherBookFolders.add(top);
+      }
+    }
     allArchiveNotes = (notesRes?.notes || []).filter((n) => n.kind === 'markdown');
     askedList = askedRes?.asked || [];
 
@@ -1717,14 +1870,13 @@ export function mountHome(host, route, ctx) {
     renderPanorama();
     renderDesk();
 
-    // Ensure selected sheet is scrolled into view cleanly (keep preceding folded spine visible when near start of act)
     requestAnimationFrame(() => {
       if (dead) return;
       const selEl = stripEl.querySelector(`.sh-chapter[data-n="${selectedN}"]`);
       if (selEl) {
         const trackRect = trackEl.getBoundingClientRect();
         const selRect = selEl.getBoundingClientRect();
-        if (selRect.right > trackRect.right - 24 || selRect.left < trackRect.left + 160) {
+        if (selRect.right > trackRect.right - 20 || selRect.left < trackRect.left) {
           selEl.scrollIntoView({ inline: 'center', block: 'nearest' });
         }
       }
@@ -1732,7 +1884,6 @@ export function mountHome(host, route, ctx) {
     });
   }
 
-  // Keyboard Undo (Ctrl+Z / Cmd+Z) when focus is not inside a text input/textarea
   const onKey = (e) => {
     if (dead || ctx.over?.(e)) return;
     const isMod = e.ctrlKey || e.metaKey;
@@ -1756,7 +1907,11 @@ export function mountHome(host, route, ctx) {
   const ready = loadAll().catch((err) => {
     if (dead) return;
     root.replaceChildren(
-      h('p', { class: 'desk-gone' }, err?.status === 404 ? 'This work is not in the archive.' : 'The Studio could not be opened.')
+      h(
+        'p',
+        { class: 'desk-gone' },
+        err?.status === 404 ? 'This work is not in the archive.' : 'The Studio could not be opened.'
+      )
     );
   });
 

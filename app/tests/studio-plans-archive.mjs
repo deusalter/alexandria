@@ -156,7 +156,7 @@ try {
 
   await check('history snapshots and sync conflict scanner track chapter plans cleanly', async () => {
     const snap = await captureArchiveSnapshot(archiveDir, { name: 'With plan' });
-    const day = await getHistoryDay(archiveDir, snap.snapshot.id);
+    const day = await getHistoryDay(archiveDir, snap.id);
     const planRel = `manuscripts/${msId}/plans/${savedPlan.json.plan.file}`;
     assert.ok(
       (day.files || []).some((f) => f.path === planRel),

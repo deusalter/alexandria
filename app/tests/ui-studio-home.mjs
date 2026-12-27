@@ -1,6 +1,6 @@
-// Studio Home: chapter gatherings with plans and no prose, drag & keyboard reordering with Step back,
-// aligned character/thread strands (including through folded acts on a 110-chapter novel),
-// chapter-scoped notes, and one step into the writing page and one step out.
+// Studio Home: physical gathering forms (draft / plan / thought / empty), sewn bookbinding threads,
+// drag & keyboard reordering with Step back, scalable notes pane (For this chapter + folders + find + one-line New note),
+// distinct Continue vs Write buttons, centered solo-thought stage, and one step in / one step out.
 import fs from 'node:fs';
 import path from 'node:path';
 import { openStudio, equal, ok } from './helpers/studio.mjs';
@@ -22,7 +22,7 @@ async function open(a, hash = '#studio', theme = 'mordant') {
   return p;
 }
 
-await check('Studio Home opens on #studio, renders real prose/plan words, single Write button when same chapter, and steps in and out', async () => {
+await check('Studio Home distinguishes draft/plan/thought/empty forms, uses Continue vs Write, scales notes, and steps in and out', async () => {
   const a = await t.archive({
     title: 'The Salt Assize',
     parts: [{ n: 1, title: 'Low Water' }],
@@ -30,10 +30,11 @@ await check('Studio Home opens on #studio, renders real prose/plan words, single
       { n: 1, title: 'The Assessor’s Barge', part: 1, text: 'Ines stood at the quay while Hale checked the barrels.\n\nThe salt had crusted on the oak.' },
       { n: 2, title: 'White Ground', part: 1, text: '' },
       { n: 3, title: 'The Tally', part: 1, text: '' },
+      { n: 4, title: 'The Dyke', part: 1, text: '' },
     ],
   });
 
-  // Give chapter 2 a plan (no prose) and chapter 3 a single open question (thought)
+  // Ch 2 = plan, Ch 3 = thought, Ch 4 = empty
   await a.api('PUT', `/api/manuscripts/${t.MS}/plans/2`, {
     status: 'planned',
     plan: 'Ines walks the low-water flats with Corviston before dusk.',
@@ -46,10 +47,10 @@ await check('Studio Home opens on #studio, renders real prose/plan words, single
     questions: ['Who opened the press after midnight?'],
   });
 
-  // Add linked notes in a folder matching the novel
-  writeFile(a.dir, 'memory/notes/The Salt Assize/Ines.md', '# Ines\n\nDeputy assessor who reads the [[Duplicate Ledger]] by lantern light.\n');
-  writeFile(a.dir, 'memory/notes/The Salt Assize/Duplicate Ledger.md', '# Duplicate Ledger\n\nKept behind the third sluice since 1889.\n');
-  writeFile(a.dir, 'memory/notes/The Salt Assize/Unrelated Harbour.md', '# Unrelated Harbour\n\nFar north across the straits.\n');
+  // Add notes organized into subfolders under the book's folder
+  writeFile(a.dir, 'memory/notes/The Salt Assize/Characters/Ines.md', '# Ines\n\nDeputy assessor who reads the [[Duplicate Ledger]] by lantern light.\n');
+  writeFile(a.dir, 'memory/notes/The Salt Assize/Places/Duplicate Ledger.md', '# Duplicate Ledger\n\nKept behind the third sluice since 1889.\n');
+  writeFile(a.dir, 'memory/notes/The Salt Assize/Places/Unrelated Harbour.md', '# Unrelated Harbour\n\nFar north across the straits.\n');
 
   // Add a real summons remark on chapter 2
   writeFile(a.dir, 'summons/s-1.json', JSON.stringify({
@@ -63,46 +64,62 @@ await check('Studio Home opens on #studio, renders real prose/plan words, single
 
   const p = await open(a, '#studio');
 
-  // Top Write button stands beside stopped chapter; lower Write button is NOT duplicated when same chapter is selected
-  equal(await p.locator('.sh-head .sh-write-btn').textContent(), 'Write', 'top button says Write');
-  equal(await p.locator('.sh-head .sh-stopped').textContent(), 'The Assessor’s Barge', 'stopped chapter beside Write');
-  equal(await p.locator('.sh-write-btn-sub').count(), 0, 'no duplicate Write button when selected === stopped');
+  // Top button says "Continue · <stopped chapter>" as one button; no duplicate Write below when same chapter selected
+  equal(await p.locator('.sh-head .sh-continue-btn').textContent(), 'Continue · The Assessor’s Barge', 'top button says Continue · <chapter>');
+  equal(await p.locator('.sh-write-btn-sub').count(), 0, 'no lower Write button when selected === stopped');
 
-  // Sheets show real words (prose on ch 1, plan on ch 2, question on ch 3) and nothing under 13px
+  // Four distinct card forms, no status word printed inside cards, no invented empty text or "plan words"
   const sheetInfo = await p.evaluate(() => [...document.querySelectorAll('.sh-chapter')].map((col) => {
-    const sheet = col.querySelector('.sh-sheet').getBoundingClientRect();
+    const sheetEl = col.querySelector('.sh-sheet');
+    const sheet = sheetEl.getBoundingClientRect();
     const cap = col.querySelector('.sh-sheet-cap').getBoundingClientRect();
     const body = col.querySelector('.sh-sheet-body');
     return {
       n: Number(col.dataset.n),
-      bodyText: body.textContent.trim(),
-      bodyFontPx: parseFloat(getComputedStyle(body).fontSize),
+      classes: sheetEl.className,
+      fullText: sheetEl.textContent.trim(),
+      bodyText: body ? body.textContent.trim() : '',
+      bodyFontPx: body ? parseFloat(getComputedStyle(body).fontSize) : 14,
+      sheetH: sheet.height,
       capBelowSheet: cap.top >= sheet.bottom + 4,
-      title: col.querySelector('.sh-sheet-cap').textContent.trim(),
     };
   }));
-  ok(sheetInfo[0].bodyText.includes('Ines stood at the quay'), 'ch 1 shows real prose');
-  ok(sheetInfo[1].bodyText.includes('Ines walks the low-water flats'), 'ch 2 shows real plan words');
-  ok(sheetInfo[2].bodyText.includes('Who opened the press'), 'ch 3 shows real question');
+  ok(sheetInfo[0].classes.includes('form-draft'), 'ch 1 is a physical draft gathering');
+  ok(sheetInfo[1].classes.includes('form-plan'), 'ch 2 is a single-sheet plan');
+  ok(sheetInfo[2].classes.includes('form-thought'), 'ch 3 is a loose thought slip');
+  ok(sheetInfo[3].classes.includes('form-empty'), 'ch 4 is an empty dashed outline');
+  ok(sheetInfo[2].sheetH < sheetInfo[0].sheetH - 20, 'thought slip is shorter than a draft gathering');
+  equal(sheetInfo[3].bodyText, '', 'empty chapter has no invented body text');
   for (const s of sheetInfo) {
+    ok(!/\b(Drafted|Planned|Thought|Revised)\b/.test(s.fullText), `sheet ${s.n} omits stage label from card`);
+    ok(!/plan words/i.test(s.fullText), `sheet ${s.n} never prints "plan words"`);
+    ok(!/quiet chapter waiting/i.test(s.fullText), `sheet ${s.n} never prints invented empty text`);
     ok(s.bodyFontPx >= 13, `sheet ${s.n} font >= 13px (${s.bodyFontPx})`);
     ok(s.capBelowSheet, `sheet ${s.n} title stands clear below sheet`);
   }
 
-  // Selecting chapter 2 reveals the lower Write button (since ch 2 !== stopped ch 1), its plan/scenes, agent remark in theme hand, and only matching notes
+  // Selecting chapter 2 reveals lower "Write" button, Codex remark in theme hand, and structured right pane
   await p.click('.sh-chapter[data-n="2"]');
   await p.waitForSelector('.sh-write-btn-sub');
-  equal(await p.locator('.sh-write-btn-sub').textContent(), 'Write', 'lower Write button appears for a different chapter');
+  equal(await p.locator('.sh-write-btn-sub').textContent(), 'Write', 'lower button says Write');
   ok(await p.locator('.sh-agent-spot .gloss.mk-agent[data-agent="codex"]').isVisible(), 'agent remark uses theme mk-agent hand');
 
-  // Right pane shows book note count once and filters to matching notes (Ines, Duplicate Ledger; not Unrelated Harbour)
-  const noteHead = await p.locator('.sh-notes-head-btn').textContent();
-  equal(noteHead, 'The notes of this book · 3', 'single book-notes count');
+  // Right pane: "For this chapter" notes (no "Open" button per row), folder lines with counts, Find field, one-line New note at bottom
+  equal(await p.locator('.sh-notes-head-title').textContent(), 'The notes of this book · 3', 'single book-notes count');
+  equal(await p.locator('.sh-note-link').count(), 0, 'no redundant Open button beside each note');
   const shownNotes = await p.locator('.sh-note-title').allTextContents();
-  ok(shownNotes.includes('Ines'), 'Ines note matched to ch 2');
-  ok(!shownNotes.includes('Unrelated Harbour'), 'unrelated note stays off the chapter desk');
+  ok(shownNotes.includes('Ines'), 'Ines note shown under For this chapter');
+  ok(!shownNotes.includes('Unrelated Harbour'), 'unrelated note stays collapsed inside its folder');
+  ok(await p.locator('.sh-folder-line:has-text("Places")').isVisible(), 'book subfolder shown as plain line');
+  ok(await p.locator('.sh-newnote-line').isVisible(), 'one-line New note sits at bottom');
+  ok(await p.locator('.sh-newnote-more').isHidden(), 'new note body stays collapsed until typing');
 
-  // Expand Ines note inline and click [[Duplicate Ledger]] wikilink
+  // Find a note filters across all book notes
+  await p.fill('.sh-note-find', 'Harbour');
+  await p.waitForFunction(() => document.querySelector('.sh-note-title')?.textContent === 'Unrelated Harbour');
+  await p.fill('.sh-note-find', '');
+
+  // Expand Ines note inline by clicking its title, then follow [[Duplicate Ledger]] wikilink
   await p.click('.sh-note-title:has-text("Ines")');
   await p.waitForSelector('.sh-note-full .sh-wikilink');
   await p.click('.sh-note-full .sh-wikilink:has-text("Duplicate Ledger")');
@@ -114,8 +131,8 @@ await check('Studio Home opens on #studio, renders real prose/plan words, single
   await p.click('.read-foot button:text-is("Home")');
   await p.waitForSelector('.page.studio.studio-home .sh-chapter');
 
-  // And Alt+H from writing page also returns to Home
-  await p.click('.sh-head .sh-write-btn');
+  // Alt+H from writing page also returns to Home
+  await p.click('.sh-head .sh-continue-btn');
   await p.waitForSelector('.writing-page .cm-content');
   await p.keyboard.press('Alt+h');
   await p.waitForSelector('.page.studio.studio-home .sh-chapter');
@@ -186,7 +203,7 @@ await check('chapters and scenes reorder by keyboard and mouse drag, each with S
   await p.close();
 });
 
-await check('110-chapter 4-act novel folds inactive acts and aligns every strand knot to the exact center of its column', async () => {
+await check('110-chapter 4-act novel folds inactive acts and aligns every sewn stitch and needle to its column', async () => {
   const parts = [
     { n: 1, title: 'Act I · Low Water' },
     { n: 2, title: 'Act II · The Assize' },
@@ -207,17 +224,15 @@ await check('110-chapter 4-act novel folds inactive acts and aligns every strand
     }
   }
   const a = await t.archive({ title: 'The Great Assize', parts, chapters });
-  // Trigger people count once so /people is fresh
   await a.api('GET', `/api/manuscripts/${t.MS}/people?now=1`);
 
   const p = await open(a, `#studio/${t.MS}/home?ch=35`);
-  // Act II (31 chapters) should be open, and the other 3 acts folded into spines
   equal(await p.locator('.sh-act-spine').count(), 3, '3 inactive acts folded into spines');
   equal(await p.locator('.sh-chapter').count(), 31, '31 chapters open in Act II');
   equal(await p.locator('.sh-act-count').first().textContent(), '31 chapters', 'no report-like showing X-Y text');
 
-  // Verify every rendered knot sits horizontally centered directly under its column (<= 2px tolerance)
-  await p.waitForSelector('.sh-strands:not([hidden]) .sh-knot');
+  // Verify every sewn stitch sits centered under its column (<= 2px) and there are needles + zero grey baseline
+  await p.waitForSelector('.sh-strands-wrap:not([hidden]) .sh-stitch');
   const align = await p.evaluate(() => {
     const track = document.querySelector('.sh-track');
     const tr = track.getBoundingClientRect();
@@ -226,19 +241,23 @@ await check('110-chapter 4-act novel folds inactive acts and aligns every strand
       const r = el.getBoundingClientRect();
       return r.left - tr.left + sl + r.width / 2;
     });
-    const knots = [...document.querySelectorAll('.sh-strands-svg circle.sh-knot')];
+    const stitches = [...document.querySelectorAll('.sh-strands-svg [data-cx]')];
     let maxErr = 0;
-    for (const k of knots) {
-      const cx = parseFloat(k.getAttribute('cx'));
+    for (const s of stitches) {
+      const cx = parseFloat(s.getAttribute('data-cx'));
       const nearest = Math.min(...colCenters.map((c) => Math.abs(c - cx)));
       if (nearest > maxErr) maxErr = nearest;
     }
-    const actKnots = document.querySelectorAll('.sh-strands-svg circle.sh-knot-act-ring').length;
-    return { knotCount: knots.length, actKnots, maxErr, colCount: colCenters.length };
+    const actStitches = document.querySelectorAll('.sh-strands-svg .sh-stitch-act').length;
+    const needles = document.querySelectorAll('.sh-strands-svg .sh-needle-shaft').length;
+    const greyBaselines = document.querySelectorAll('.sh-strands-svg .sh-strand-base').length;
+    return { stitchCount: stitches.length, actStitches, needles, greyBaselines, maxErr };
   });
-  ok(align.knotCount > 0, 'real knots drawn');
-  ok(align.actKnots > 0, 'strands pass through closed act spines too');
-  ok(align.maxErr <= 2, `every knot centered under its column (max error ${align.maxErr.toFixed(2)}px)`);
+  ok(align.stitchCount > 0, 'sewn stitches drawn');
+  ok(align.actStitches > 0, 'sewn double stitches pass through closed act spines too');
+  ok(align.needles > 0, 'threads end in a loose tail with a sewing needle');
+  equal(align.greyBaselines, 0, 'no grey chart baseline across quiet chapters');
+  ok(align.maxErr <= 2, `every stitch centered under its column (max error ${align.maxErr.toFixed(2)}px)`);
 
   // Opening a folded act expands it
   await p.locator('.sh-act-spine').first().click();
@@ -246,7 +265,7 @@ await check('110-chapter 4-act novel folds inactive acts and aligns every strand
   await p.close();
 });
 
-await check('empty notes state never prints "No notes attached yet." and offers folder attach and inline new note', async () => {
+await check('single thought alone centers on waiting cords and offers plain folder lines plus one-line new note', async () => {
   const a = await t.archive({
     title: 'Single Thought',
     parts: [],
@@ -259,14 +278,17 @@ await check('empty notes state never prints "No notes attached yet." and offers 
   writeFile(a.dir, 'memory/notes/Winter Notes/Bridge.md', '# Bridge\n\nTimber piers over the estuary.\n');
 
   const p = await open(a, '#studio');
+  ok(await p.locator('.sh-solo-stage .sh-waiting-cords').isVisible(), 'solo thought shows waiting sewing cords');
+  ok(await p.locator('.sh-solo-sheet').isVisible(), 'solo thought shows generous centered slip');
+
   const paneText = await p.locator('.sh-pane-notes').textContent();
   ok(!/No notes attached yet/i.test(paneText), 'never shows "No notes attached yet."');
-  ok(await p.locator('.sh-folder-pick:has-text("Winter Notes")').isVisible(), 'offers archive folder directly in place');
-  ok(await p.locator('.sh-newnote-title').isVisible(), 'offers inline new note directly in place');
+  ok(await p.locator('.sh-folder-line:has-text("Winter Notes")').isVisible(), 'offers archive folder as plain line');
+  ok(await p.locator('.sh-newnote-line').isVisible(), 'offers one-line New note');
 
   // Attach folder in one click
-  await p.click('.sh-folder-pick:has-text("Winter Notes")');
-  await p.waitForFunction(() => document.querySelector('.sh-notes-head-btn')?.textContent === 'The notes of this book · 1');
+  await p.click('.sh-folder-line:has-text("Winter Notes")');
+  await p.waitForFunction(() => document.querySelector('.sh-notes-head-title')?.textContent === 'The notes of this book · 1');
   await p.close();
 });
 
