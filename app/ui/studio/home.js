@@ -276,7 +276,7 @@ export function mountHome(host, route, ctx) {
   const reads = new AbortController();
   const read = url => ctx.api('GET', url, null, { signal: reads.signal });
   const requestNotes = body => ctx.api('POST', '/api/studio/notes', { id: msId, ...body }, { signal: reads.signal });
-  let summary = { notes: [], folders: [], total: 0, used: [] }, requested = 0;
+  let summary = { notes: [], folders: [], total: 0, used: [] }, requested = 0, noted = false;
   let forFind = null;
   const contents = new Map();
   let askedList = [];
@@ -451,13 +451,18 @@ export function mountHome(host, route, ctx) {
     }
     belongs = next.belongs;
     summary = next;
+    noted = true;
     return true;
   }
 
   function refreshChapterNotes() {
     chapterNotes().then(current => {
       if (current) renderNotesPane();
-    }).catch(() => { if (!reads.signal.aborted) setStatus('Could not read your notes.'); });
+    }).catch(() => {
+      if (reads.signal.aborted) return;
+      setStatus('Could not read your notes.');
+      if (!noted) { noted = true; renderNotesPane(); }
+    });
   }
 
   function bookSubfolders() {
@@ -1909,6 +1914,8 @@ export function mountHome(host, route, ctx) {
   }
 
   function renderNotesPane({ keepFindFocus = false } = {}) {
+    // Until they are read, nobody knows whether the book has notes.
+    if (!noted) return;
     const { total, notes: matched } = summary;
     const active = document.activeElement;
     const writingNote = active?.closest('.sh-newnote-one');
@@ -2274,10 +2281,8 @@ export function mountHome(host, route, ctx) {
     stoppedN = resolveStoppedChapter();
     const qCh = Number(route.query?.get?.('ch'));
     selectedN = qCh && chapterByN(qCh) ? qCh : stoppedN;
-    // The book and plan still open if its notes cannot be read.
-    try { await chapterNotes(); }
-    catch { if (!reads.signal.aborted) setStatus('Could not read your notes.'); }
-    if (reads.signal.aborted) return;
+    // The first look at a large folder takes a while. The chapters and the plan do not wait for it.
+    refreshChapterNotes();
 
     const chs = chapters();
     const ps = parts();
@@ -2290,7 +2295,6 @@ export function mountHome(host, route, ctx) {
     renderHeader();
     renderPanorama();
     renderPlanPane();
-    renderNotesPane();
 
     if (!people || people.fresh === false) {
       refreshPeopleNow();
