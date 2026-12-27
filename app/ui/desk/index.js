@@ -17,13 +17,13 @@ export function makeDesk(room) {
   let style = null; const { api } = room;
   const now = () => style ?? (room.meta().style || DEFAULT);
   const restyle = (id) => { style = id; room.store?.set?.('citation.style', id); citing.ask(0); room.patch({ style: id }).catch(() => room.say('The style could not be kept.')); };
-  const citing = makeCiting({ ...room, style: now, setStyle: restyle, openBook: (workId, end) => { if (!quoting.after(end)) room.readAt(workId); }, mend: (key) => room.open('sources', key), onPrinted: () => { room.printed(); near.again(); sources.draw(); } });
+  const citing = makeCiting({ ...room, style: now, setStyle: restyle, openBook: (workId, end, opts) => { if (!quoting.after(end, opts)) room.readAt(workId, null, opts); }, mend: (key) => room.open('sources', key), onPrinted: () => { room.printed(); near.again(); sources.draw(); } });
   const quoting = makeQuoting({ ...room, taken: () => citing.again() });
   const pictures = makePictures(room);
   const sources = makeSources({
     host: room.root, A: room.A, api, store: room.store, width: room.width, say: room.say, onClose: room.closed,
     style: now, styles: () => citing.styles.map((s) => ({ id: s.id, name: nameOfStyle(s) })), restyle, restyled: async (id) => { await citing.learnStyles(); restyle(id); },
-    works: () => citing.works, missing: () => citing.missing, uses: citing.uses, see: (c) => room.see(c.from), cite: citing.put, read: (workId) => room.readAt(workId), arrived: room.arrived, changed: citing.again,
+    works: () => citing.works, missing: () => citing.missing, uses: citing.uses, see: (c) => room.see(c.from), cite: citing.put, read: (workId, opts) => room.readAt(workId, null, opts), arrived: room.arrived, changed: citing.again,
   });
   // A source changed elsewhere prints as it is now, also while the list of them is shut.
   const heard = onFiles('research', () => { citing.learnStyles(); citing.again().catch(() => {}); sources.follow(); });
