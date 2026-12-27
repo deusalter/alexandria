@@ -11,6 +11,7 @@ import { displayBook } from '../server/book-title.mjs';
 const title = 'North, Anne - The Lamps', work = { id: 'w-lamps', title, short: title, author: 'Anne North', sourceFilename: title + '.pdf' };
 assert.equal(cachedBook(JSON.stringify(work)).title, 'The Lamps');
 assert.equal(displayBook({ ...work, author: 'Unknown', title: 'North, Anne The Lamps' }).title, 'The Lamps');
+assert.equal(displayBook({ title: 'North, Anne The Lamps - Revised', sourceFilename: 'North, Anne - The Lamps Revised.pdf' }).title, 'The Lamps Revised');
 assert.equal(displayBook({ ...work, short: 'Lamps' }).short, 'Lamps');
 assert.equal(displayBook({ ...work, title: title + ': A Novel', sourceFilename: title + ': A Novel.epub' }).short, 'The Lamps');
 assert.equal(displayBook({ ...work, title: 'Anne North – The Lamps', sourceFilename: 'Anne North – The Lamps.txt' }).title, 'The Lamps');

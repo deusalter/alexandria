@@ -35,7 +35,16 @@ function draftLines(c, firstOnly = false) {
     at += line.length + 1;
   }
   const first = lines[0]?.trim() === '---' ? lines.findIndex((s, i) => i && /^(---|\.\.\.)\s*$/.test(s)) + 1 : 0;
-  const words = [], prose = line => line && !/^(?:#|!\[|---|`{3}|~{3})/.test(line);
+  // Skip a whole code block without renumbering the lines that follow it.
+  let fence;
+  for (let i = first; i < lines.length; i++) {
+    const mark = /^(\x60{3,}|~{3,})/.exec(lines[i])?.[0];
+    if (!fence && !mark) continue;
+    if (!fence) fence = mark;
+    else if (mark?.startsWith(fence) && mark === lines[i]) fence = null;
+    lines[i] = '';
+  }
+  const words = [], prose = line => line && !/^(?:#|!\[|---)/.test(line);
   for (let i = first; i < lines.length;) {
     if (!prose(lines[i])) { i++; continue; }
     const start = i++;
