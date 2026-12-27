@@ -75,9 +75,20 @@ export function placeOnSphere(W) {
     const lon = nx * lonSpan, lat = -ny * latSpan;
     M.push([Math.cos(lat) * Math.cos(lon), Math.cos(lat) * Math.sin(lon), Math.sin(lat)]);
   }
-  const sepK = small ? 1.16 : 1.32;
+  const sepK = small ? 1.16 : 1.18;
   const homeDir = [1, 0, 0];
   const ownPrimary = W.g.clusters.findIndex((c) => c.ownWork === 1);
+  // Nearest book continents tied to (or largest beside) own work gather in the front hemisphere around it.
+  const nearOwn = new Set();
+  if (ownPrimary >= 0 && C > 2) {
+    const others = [];
+    for (let c = 0; c < C; c++) {
+      if (c === ownPrimary || W.g.clusters[c]?.ownWork) continue;
+      others.push({ c, tie: Wm[ownPrimary * C + c] || 0, sz: size[c] });
+    }
+    others.sort((a, b) => b.tie - a.tie || b.sz - a.sz);
+    for (const o of others.slice(0, 3)) nearOwn.add(o.c);
+  }
   if (ownPrimary >= 0) M[ownPrimary] = homeDir.slice();
   for (let it = 0; it < 420; it++) {
     const alpha = 1 - it / 420;
@@ -93,7 +104,14 @@ export function placeOnSphere(W) {
       const ta = toward(M[a], M[b]), tb = toward(M[b], M[a]);
       M[a] = norm(add(M[a], ta, f * ma)); M[b] = norm(add(M[b], tb, f * mb));
     }
-    if (ownPrimary >= 0) M[ownPrimary] = homeDir.slice();
+    if (ownPrimary >= 0) {
+      M[ownPrimary] = homeDir.slice();
+      for (const c of nearOwn) {
+        const thH = angle(M[c], homeDir);
+        const want = (rho[ownPrimary] + rho[c]) * sepK + 0.08;
+        if (thH > want) M[c] = norm(add(M[c], toward(M[c], homeDir), (thH - want) * 0.09 * alpha));
+      }
+    }
     if (small && C > 1) {
       const maxArc = C <= 3 ? 0.62 : 0.96;
       for (let c = 0; c < C; c++) {
