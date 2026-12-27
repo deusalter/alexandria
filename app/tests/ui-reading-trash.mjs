@@ -13,7 +13,12 @@ await check('one sitting, then all the days, can be brought back', async () => {
   };
   await count(6);
   await press('Edit');
-  await press('Remove this sitting');
+  await press('Remove all reading time');
+  await p.keyboard.press('Escape');
+  await p.getByRole('button', { name: 'Done', exact: true }).waitFor();
+  await p.keyboard.press('Escape');
+  await press('Edit');
+  await p.getByRole('button', { name: /Remove this sitting.*Moby.*7:14 pm/i }).click();
   await count(5);
   await press('Step back');
   await count(6);
