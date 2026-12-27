@@ -90,7 +90,8 @@ try {
   book.shared = { '02': ['02-abcdef'], '03': ['02-abcdef'] };
   fs.writeFileSync(list, JSON.stringify(book));
   for (const ref of ['ms-tide/03', 'ms-tide/03:2']) {
-    assert.deepEqual((await ask({ ref })).map(h => h.closed), [true, true]);
+    // Source.md is a third valid match when the passage is in a draft.
+    assert.deepEqual((await ask({ ref })).map(h => h.closed), [true, true, true]);
   }
 
   const shut = await during(() => setExclusion(dir, 'note-folder:Bay', true));
