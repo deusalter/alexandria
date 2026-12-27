@@ -1309,7 +1309,11 @@ export function mountHome(host, route, ctx) {
       setStatus('Resolve the chapter plan conflict before moving scenes.');
       return;
     }
-    await planKeeper.settle(msId, sendPlan);
+    const settled = await planKeeper.settle(msId, sendPlan);
+    if (!settled || planKeeper.isDirty(msId, fromN) || planKeeper.isDirty(msId, toN)) {
+      setStatus('Could not save the chapter plan before moving scenes.');
+      return;
+    }
     const fromCur = planOf(fromN);
     // Where it stands now: another change may have gone before.
     const index = text === undefined ? Number(wasAt) : spot(fromCur.scenes || [], Number(wasAt), text);
@@ -1489,7 +1493,9 @@ export function mountHome(host, route, ctx) {
     };
     planArea.addEventListener('input', () => {
       autoGrow();
-      planKeeper.type(msId, n, { plan: planArea.value.trim() }, sendPlan, { delayMs: 650 });
+      const next = planArea.value.trim();
+      if (next === (planKeeper.planOf(msId, n).plan || '') && !planKeeper.isFieldDirty(msId, n, 'plan')) return;
+      planKeeper.type(msId, n, { plan: next }, sendPlan, { delayMs: 650 });
     });
     planArea.addEventListener('blur', () => planKeeper.flush(msId, n, sendPlan));
     requestAnimationFrame(autoGrow);

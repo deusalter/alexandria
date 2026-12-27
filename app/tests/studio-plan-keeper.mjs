@@ -418,6 +418,63 @@ await check('explicit regressions for finds 1–4, backoff (2s–30s), focused r
   assert.equal(ok, false, 'settle returns false on persistent 500');
   assert.equal(attempts, beforeSettle + 1, 'settle tries at most once instead of looping forever');
   assert.equal(kFail.planOf('ms-f', 1).plan, 'Keep me', 'draft preserved after failed settle');
+  assert.ok(failClock.timers.size > 0, 'failed settle preserves scheduled backoff retry timer');
+
+  // Round 2 Blocker 1: undo back to old base after a lost response must stay pending (never discard draft)
+  const kLost = createPlanKeeper({ schedule: clock.schedule, cancel: clock.cancel });
+  kLost.setEmptyRev('ms-lost', srv.EMPTY_REV);
+  const lostInit = srv.otherWrite('ms-lost', 1, 'old');
+  kLost.observeRead('ms-lost', 1, lostInit, { emptyRev: srv.EMPTY_REV });
+  let lostCount = 0;
+  const lostSend = async (id, n, payload) => {
+    lostCount++;
+    if (lostCount === 1) {
+      // Simulate server committing clear at R1 then dropping the response!
+      srv.otherWrite(id, n, '');
+      throw new Error('Connection reset');
+    }
+    return srv.send(id, n, payload);
+  };
+  await kLost.edit('ms-lost', 1, { plan: '' }, lostSend);
+  assert.equal(kLost.hasUnsaved('ms-lost'), true);
+  // Undo clear back to 'old' before retry
+  kLost.type('ms-lost', 1, { plan: 'old' }, lostSend, { delayMs: 650 });
+  assert.equal(kLost.hasUnsaved('ms-lost'), true, 'restoring old text after failed write stays unsaved until server confirms');
+  const lostSettleP = kLost.settle('ms-lost', lostSend);
+  await Promise.resolve();
+  assert.equal(srv.pending.length, 1, 'settle sends restored text against R0 to detect R1 conflict');
+  srv.deliver(0, 'normal'); // 409 because server committed '' at R1!
+  assert.equal(await lostSettleP, false, 'settle returns false on conflict instead of falsely claiming yes');
+  assert.ok(kLost.conflictOf('ms-lost', 1), 'lost response surfaces conflict keeping restored old text');
+  assert.equal(kLost.planOf('ms-lost', 1).plan, 'old');
+
+  // Round 2 Blocker 2: typing into untouched plan field while stage-only Keep mine is in flight surfaces conflict instead of overwriting other
+  const kStage = createPlanKeeper({ schedule: clock.schedule, cancel: clock.cancel });
+  kStage.setEmptyRev('ms-st', srv.EMPTY_REV);
+  const stInit = srv.otherWrite('ms-st', 1, 'old');
+  kStage.observeRead('ms-st', 1, stInit, { emptyRev: srv.EMPTY_REV });
+  srv.otherWrite('ms-st', 1, 'other');
+  kStage.edit('ms-st', 1, { status: 'revised' }, srv.send);
+  srv.deliver(0, 'normal'); // 409
+  await Promise.resolve();
+  kStage.keepMine('ms-st', 1, srv.send); // stage-only PUT in flight
+  kStage.type('ms-st', 1, { plan: 'old typed late' }, srv.send, { delayMs: 650 });
+  srv.deliver(0, 'normal'); // 200 returns { plan: 'other', status: 'revised', rev: R2 }
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(srv.pending.length, 0, 'does NOT auto-overwrite other with stale-typed plan');
+  assert.ok(kStage.conflictOf('ms-st', 1), 'typing against stale plan during stage-only Keep mine raises a fresh conflict');
+  assert.equal(kStage.conflictOf('ms-st', 1).serverPlan.plan, 'other');
+  assert.equal(kStage.planOf('ms-st', 1).plan, 'old typed late');
+  assert.equal(srv.getRaw('ms-st', 1).plan, 'other', 'other stays untouched on server until chosen');
+
+  // Round 2 Later 2: truncated 200 JSON {} (missing plan or rev) treated as failure, never blanks field
+  const kTrunc = createPlanKeeper({ schedule: clock.schedule, cancel: clock.cancel });
+  kTrunc.setEmptyRev('ms-tr', srv.EMPTY_REV);
+  kTrunc.observeRead('ms-tr', 1, srv.otherWrite('ms-tr', 1, 'Keep intact'), { emptyRev: srv.EMPTY_REV });
+  await kTrunc.edit('ms-tr', 1, { plan: 'Edited intact' }, async () => ({}));
+  assert.equal(kTrunc.hasUnsaved('ms-tr'), true, 'truncated {} response treated as unconfirmed save');
+  assert.equal(kTrunc.planOf('ms-tr', 1).plan, 'Edited intact', 'truncated {} response never blanks field');
 
   // Find 4: Clear textarea (debounced) while PUT 1 is held during close -> settle saves cleared text before returning true
   const kClose = createPlanKeeper({ schedule: clock.schedule, cancel: clock.cancel });
