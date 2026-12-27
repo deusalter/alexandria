@@ -1713,13 +1713,29 @@ export class ArchiveIndex extends EventEmitter {
 
   // Only the count travels to the window. No filenames or further requests.
   readingNow() {
-    if (this.isColdIndexing() && this._coldIndexing.notes?.totalNotes > 200) return this._coldIndexing.notes;
+    if ((this.isColdIndexing() || this.folderList) && this._coldIndexing.notes?.totalNotes > 200) return this._coldIndexing.notes;
     return this._incoming || null;
   }
 
   importing(done, total) {
     this._incoming = total ? { files: done, total } : null;
     this.emit('reading', this.readingNow());
+    if (!total && this._watchDirtyPaths.size) this._scheduleWatchSync();
+  }
+
+  // notes.db holds the folder view and backlinks. It may finish after the
+  // archive worker, even when that worker has no more rows to read.
+  startFolderList(sync) {
+    if (!this._largeFolder || this.folderList) return;
+    this.setMeta('notes_list_pending', 'folder');
+    this.folderList = sync().then(() => {
+      if (!this.closed) this.setMeta('notes_list_pending', '');
+    }).catch(err => {
+      if (!this.closed && this.listenerCount('error')) this.emit('error', err);
+    }).finally(() => {
+      this.folderList = null;
+      if (!this.closed) this.emit('reading', this.readingNow());
+    });
   }
 
   async indexImportedNotes() {
@@ -1727,11 +1743,18 @@ export class ArchiveIndex extends EventEmitter {
     await this.waitForColdIndex();
     if (this.closed) return;
     this.setMeta('notes_pending', 'folder');
+    this._largeFolder = true;
     await this._startColdBackgroundSync([], true);
   }
 
   readingFolder() {
-    return this.isColdIndexing() && (this._largeFolder || this._coldIndexing.notes?.totalNotes > 200);
+    return Boolean(this._incoming || this.folderList || (this.isColdIndexing() && (this._largeFolder || this._coldIndexing.notes?.totalNotes > 200)));
+  }
+
+  // On a small first visit wait for the books, but never hold up a search
+  // for a folder. The window asks again when both indexes have finished.
+  waitForSmallLibrary() {
+    if (this.isColdIndexing() && !this.readingFolder() && this._coldIndexing.totalWorks <= 12) return this.waitForColdIndex();
   }
 
   isWorkFullyIndexed(workId) {
@@ -1825,6 +1848,7 @@ export class ArchiveIndex extends EventEmitter {
           if (!msg || this.closed) return;
           if (msg.type === 'notes') {
             this._coldIndexing.notes = { indexedNotes: msg.read, totalNotes: msg.total };
+            if (notesOnly && this._incoming && msg.total > 200) this._incoming = this._coldIndexing.notes;
             this.emit('reading', this.readingNow());
             return;
           }
@@ -2228,7 +2252,7 @@ export class ArchiveIndex extends EventEmitter {
       const unfinishedDirs = diskBookDirs.filter((d) => !indexedBookMeta.has(`books/${d}/meta.json`));
       const hasUnfinishedBooks = unfinishedDirs.length > 0;
 
-      const pending = this.getMeta('notes_pending');
+      const pending = this.getMeta('notes_list_pending') || this.getMeta('notes_pending');
       this._largeFolder = pending === 'folder';
       if ((hasUnfinishedBooks && diskBookDirs.length > 3) || pending) {
         // Resuming an interrupted cold index (or many newly dropped book folders):
@@ -2312,8 +2336,7 @@ export class ArchiveIndex extends EventEmitter {
     });
 
     // A first archive can be a folder of notes without a single book.
-    const manyNotes = this._largeFolder = diskBookDirs.length <= 3 &&
-      (await walkLinkedNoteFiles(path.join(this.archiveDir, 'memory', 'notes'), 201)).length > 200;
+    const manyNotes = this._largeFolder = (await walkLinkedNoteFiles(path.join(this.archiveDir, 'memory', 'notes'), 201)).length > 200;
     if (diskBookDirs.length <= 3 && !manyNotes) {
       // Tiny archive (0-3 books): complete sliced async indexing directly without worker spawn overhead.
       const res = await this.sync({ force: true });
@@ -6061,7 +6084,7 @@ export class ArchiveIndex extends EventEmitter {
             this._bringing = false;
             if (!this.closed && this._watchDirtyPaths.size > 0) this._scheduleWatchSync();
           });
-        } else if (this._watchDirtyPaths.size > 0) {
+        } else if (this._watchDirtyPaths.size > 0 && !this._incoming) {
           this._scheduleWatchSync();
         }
         return;

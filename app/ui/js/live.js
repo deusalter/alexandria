@@ -101,7 +101,6 @@ let pause = 1000;
 
 // A count from a completed batch, also sent on joining the stream. Refresh
 // results and links in place when it ends, without replacing an editor.
-let importing = false;
 function reading(count) {
   const slot = document.getElementById('reading-files');
   if (!slot) return;
@@ -111,12 +110,10 @@ function reading(count) {
     slot.hidden = true;
     slot.textContent = '';
     document.querySelector('#finder .reading-files')?.remove();
-    emit('notes:changed', { words: !importing });
+    emit('notes:changed', { words: false });
     emit('reading:done');
-    importing = false;
     return;
   }
-  importing ||= count.files != null;
   const name = count.files != null ? 'Reading files' : 'Reading notes';
   slot.hidden = false;
   slot.setAttribute('role', 'progressbar');
@@ -131,10 +128,11 @@ on('search:open', () => queueMicrotask(showReading));
 function showReading() {
   const field = document.querySelector('#finder .fi-field'), slot = document.getElementById('reading-files');
   if (!field || !slot || slot.hidden) return;
-  const copy = slot.cloneNode(true);
+  const copy = field.querySelector('.reading-files') || slot.cloneNode(false);
   copy.removeAttribute('id');
-  field.querySelector('.reading-files')?.remove();
-  field.querySelector('input').after(copy);
+  for (const key of ['aria-label', 'aria-valuenow', 'aria-valuemax']) copy.setAttribute(key, slot.getAttribute(key));
+  copy.textContent = slot.textContent;
+  if (!copy.isConnected) field.querySelector('input').after(copy);
 }
 
 /** Listens, and goes on listening: each ticket opens the stream once, so a new one is asked for when it breaks off,
