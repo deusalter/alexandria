@@ -502,4 +502,35 @@ await check('a book asks for counts and its own matches, then releases the conne
   await p.close();
 });
 
+await check('Studio builds long previews before giving the keyboard to the selected sheet', async () => {
+  const words = 'The tide reached the quay. ';
+  const a = await t.archive({
+    title: 'The tide',
+    chapters: [
+      { n: 1, title: 'Dawn', text: words.repeat(4000) + '<!--log-->' },
+      { n: 2, title: 'Afterwards', text: 'A [[sail|boat]] ' + ' '.repeat(800) + '*arrived*.' },
+    ],
+  });
+  const p = t.watch(await (await t.context()).newPage());
+  await p.addInitScript(() => {
+    const giveWay = scheduler.yield.bind(scheduler);
+    window.sheetTurns = 0;
+    scheduler.yield = async () => {
+      const built = !!document.querySelector('.sh-chapter .sh-sheet-body');
+      await giveWay();
+      if (built) window.sheetTurns++;
+    };
+    document.addEventListener('focusin', e => {
+      if (e.target.matches('.sh-chapter')) window.turnsAtFocus ??= window.sheetTurns;
+    });
+  });
+  await p.goto(a.base + '/ui/index.html?theme=mordant&nohint#studio');
+  await p.waitForFunction(() => window.turnsAtFocus !== undefined);
+  ok(await p.evaluate(() => window.turnsAtFocus > 0), 'the browser had a turn between building the sheets and focusing');
+  const preview = n => p.locator(`.sh-chapter[data-n="${n}"] .sh-sheet-body`).textContent();
+  equal(await preview(1), words.repeat(10).slice(0, 240).replace(/\s+\S*$/, ''), 'same word boundary on a long plain opening');
+  equal(await preview(2), 'A boat arrived.', 'fold whitespace and keep link text when the opening has markup');
+  await p.close();
+});
+
 await t.finish();

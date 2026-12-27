@@ -54,7 +54,15 @@ function foldIcon(folded) {
 
 /** Strip light Markdown syntax for sheet excerpts without inventing words. */
 function cleanExcerpt(text, maxChars = 220) {
-  const s = String(text || '')
+  const raw = String(text || '');
+  // When the opening is plain prose, later markup cannot change it. Keep
+  // enough for the word boundary below, even after folding whitespace.
+  const start = raw.slice(0, maxChars * 2);
+  if (start.length < raw.length && !/[<!\[#>*_`~]/.test(start)) {
+    const plain = start.replace(/\s+/g, ' ').trim();
+    if (plain.length > maxChars) return cutExcerpt(plain, maxChars);
+  }
+  const s = raw
     .replace(/<!--[\s\S]*?(?:-->|$)/g, '')
     .replace(/\[\^[^\]]*\]/g, '')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
@@ -65,6 +73,10 @@ function cleanExcerpt(text, maxChars = 220) {
     .replace(/[*_`~]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
+  return cutExcerpt(s, maxChars);
+}
+
+function cutExcerpt(s, maxChars) {
   if (s.length <= maxChars) return s;
   const cut = s.slice(0, maxChars).replace(/\s+\S*$/, '').trim();
   return cut || s.slice(0, maxChars).trim();
@@ -2449,6 +2461,10 @@ export function mountHome(host, route, ctx) {
       askedList = next;
       if (chapterAgentRemark(selectedN)) renderPlanPane();
     });
+
+    // Focusing the selected sheet forces layout. Let the browser take input
+    // between building the panorama and settling the keyboard on it.
+    await globalThis.scheduler?.yield?.();
   }
 
   const onDocClick = (e) => {
