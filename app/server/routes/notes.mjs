@@ -103,7 +103,7 @@ export const routes = [
       const includeAttachments = parseBoolParam(query.get('includeAttachments'), true);
       const sync = parseBoolParam(query.get('sync'), false);
       const forAgents = parseBoolParam(query.get('forAgents'), false);
-      const result = await getNotesTree(archiveDir, { folder, includeAttachments, sync, forAgents });
+      const result = await getNotesTree(archiveDir, { folder, includeAttachments, sync, forAgents, partial: true });
       sendJson(res, 200, result);
     },
   },
@@ -123,7 +123,7 @@ export const routes = [
       const offset = query.get('offset') ? Number(query.get('offset')) : 0;
       const sync = parseBoolParam(query.get('sync'), false);
       const among = query.getAll('path'); // these notes and no others, in this order
-      const list = () => listNotes(archiveDir, { folder, recursive, tag, kind, q, sort, limit, offset, sync, among, near: parseBoolParam(query.get('near'), false) });
+      const list = () => listNotes(archiveDir, { folder, recursive, tag, kind, q, sort, limit, offset, sync, among, near: parseBoolParam(query.get('near'), false), partial: true });
       const result = await (q ? inTurn(res, list) : list());
       if (result) sendJson(res, 200, result);
     },
@@ -137,7 +137,7 @@ export const routes = [
       const relPath = query.get('path');
       if (!relPath) throw httpError(400, 'Query parameter "path" is required.');
       try {
-        sendJson(res, 200, { note: await asKept(relPath, (p) => getNote(archiveDir, p)) });
+        sendJson(res, 200, { note: await asKept(relPath, (p) => getNote(archiveDir, p, { partial: true })) });
       } catch (err) {
         await notHere(archiveDir, relPath, err, res, sendJson);
       }

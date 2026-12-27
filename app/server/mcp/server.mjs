@@ -17,12 +17,10 @@ import {
   thatStand,
   listAboutYou,
   sameAboutYou,
-  getExclusions,
+  exclusionsForAgents,
   chaptersForRules,
   entriesForRules,
   footnotesBesideRules,
-  entriesNow,
-  learnEntryRules,
   entriesAsked,
   loadArchiveExclusionMap,
   matchExclusion,
@@ -40,7 +38,7 @@ import { VERSION } from '../version.mjs';
 import { replacedProgram } from './replaced.mjs';
 import { realQuote } from '../agents/quotes.mjs';
 import { choices, ruleReader } from '../agents/project-rules.mjs';
-import { formerRefs, learnNoteRules, notesNow } from '../notes/moved-outside.mjs';
+import { formerRefs } from '../notes/moved-outside.mjs';
 import { closedNames, definitionsIn, hideClosedNames, withoutNames } from '../memory/closed-names.mjs';
 import { besideABook } from '../../ui/desk/proposed-place.js';
 import { asGiven, stillQuoted, withoutNotes } from '../memory/as-given.mjs';
@@ -257,8 +255,6 @@ function toolResult(payload, { isError = false } = {}) {
   };
 }
 
-const LEARN_AGAIN_MS = 5_000; // how long a door waits before it tries to learn once more
-
 /**
  * Create an in-process MCP JSON-RPC 2.0 dispatcher bound to a single archive and agent identity.
  */
@@ -335,40 +331,8 @@ export function createMcpDispatcher({ archiveDir, instructions, agent = 'claude'
     };
   }
 
-  /**
-   * The rules about your entries and notes, told first of what became of the files. The app does this while it runs; an agent
-   * outside may ask while it is closed. Says whether they know: when they could not be told, they are told again at a
-   * later question, but a lock that cannot be had is not waited for each time.
-   */
-  const learnFirst = (asItIs, learn) => {
-    let learnt = { from: null, done: true, again: 0 };
-    return async () => {
-      const from = await asItIs(resolvedArchiveDir);
-      if (from === null) return true;
-      if (from !== learnt.from || Date.now() >= learnt.again) {
-        const now = { from, again: Infinity };
-        now.done = learn(resolvedArchiveDir).then((whole) => {
-          if (whole === false) now.again = 0; // not all could be read: with the next question again
-          return true;
-        }, () => {
-          now.again = Date.now() + LEARN_AGAIN_MS;
-          return false;
-        });
-        learnt = now;
-      }
-      return learnt.done;
-    };
-  };
-  const learnEntriesFirst = learnFirst(entriesNow, learnEntryRules);
-  const learnNotesFirst = learnFirst(notesNow, learnNoteRules);
-
   async function loadPrivacyContext({ needFootnotes = false } = {}) {
-    const known = await learnEntriesFirst();
-    const knownNotes = await learnNotesFirst();
-    const exclusions = await getExclusions(resolvedArchiveDir);
-    // Nobody can say which entries are private: then all are, for now.
-    if (!known) Object.assign(exclusions, { items: [...exclusions.items, { ref: 'all:memory', kind: 'scope', label: '', added: '' }], allow: exclusions.allow.filter((x) => !x.ref.startsWith('h-')) });
-    if (!knownNotes) Object.assign(exclusions, { items: [...exclusions.items, { ref: 'all:linked-notes', kind: 'scope', label: '', added: '' }], allow: exclusions.allow.filter((x) => !x.ref.startsWith('note')) });
+    const exclusions = await exclusionsForAgents(resolvedArchiveDir);
     if (exclusions.items.length === 0) {
       return { exclusions, archiveMap: null };
     }
@@ -481,6 +445,9 @@ export function createMcpDispatcher({ archiveDir, instructions, agent = 'claude'
       const nowOf = new Map();
       // Asked before anything is read, so a private book takes no place from the others.
       const mayRead = (r) => {
+        if (r.kind === 'manuscript' && r.block_id === 'plan' && String(r.entity_id || '').includes('@')) {
+          return false;
+        }
         const meta = r.kind === 'book' ? { workId: r.work_id, textId: r.text_id, kind: 'text' }
           : r.kind === 'manuscript' ? { manuscriptId: r.work_id, kind: 'chapter' }
             : r.kind === 'note' ? { workId: r.work_id, textId: r.text_id, kind: 'note' } : { kind: 'memory' };

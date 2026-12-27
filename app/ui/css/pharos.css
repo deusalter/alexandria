@@ -1,0 +1,71 @@
+/* The Pharos — full-bleed edge-to-edge arrival scene. */
+body.in-pharos #head,
+body.in-pharos #ornament { display: none; }
+body.in-pharos #main { top: 0; background: #040404; }
+
+.page.pharos {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #040404;
+  color: #FCF3E0;
+}
+
+.ph-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.ph-title {
+  position: absolute;
+  left: 59%;
+  top: 44%;
+  transform: translate(-50%, -50%);
+  margin: 0;
+  font-family: "IM Fell Double Pica", Georgia, serif;
+  font-style: italic;
+  font-weight: 400;
+  font-size: clamp(46px, 5.6vw, 108px);
+  line-height: 1;
+  letter-spacing: 0.012em;
+  color: #FCF3E0;
+  text-shadow: 0 2px 42px rgba(248, 198, 114, 0.44), 0 6px 26px rgba(0, 0, 0, 0.65);
+  pointer-events: none;
+  user-select: none;
+}
+
+.ph-skip {
+  position: absolute;
+  right: clamp(20px, 2.8vw, 48px);
+  bottom: clamp(18px, 3vh, 36px);
+  min-height: 36px;
+  padding: 6px 10px;
+  font-family: "Alegreya", Georgia, serif;
+  font-size: clamp(16px, 1.05vw, 18px);
+  color: rgba(232, 214, 184, 0.78);
+  border-bottom: 1px solid rgba(232, 214, 184, 0.36);
+  transition: color var(--dur, 200ms) ease, border-color var(--dur, 200ms) ease;
+}
+
+.ph-skip:hover,
+.ph-skip:focus-visible {
+  color: #FCF3E0;
+  border-bottom-color: rgba(252, 243, 224, 0.85);
+}
+
+.ph-skip:focus-visible {
+  outline: 2px solid #E9A36B;
+  outline-offset: 4px;
+}
+
+@media (max-width: 640px) {
+  .ph-title {
+    left: 60%;
+    top: 33%;
+    font-size: clamp(38px, 11vw, 56px);
+  }
+}

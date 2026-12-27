@@ -392,6 +392,8 @@ export async function listAllowedLinkedNotes(
     }
   }
 
+  const files = await filesOf(archiveDir).catch(() => null);
+  if (!files) return { notes: [], excluded: [] };
   const res = await listNotes(archiveDir, {
     folder: folderNorm,
     recursive: true,
@@ -399,7 +401,7 @@ export async function listAllowedLinkedNotes(
   });
 
   // The index may still have a note under the name it had a moment ago, and the rule for it has gone along to the new one.
-  const there = new Set((await filesOf(archiveDir)).names);
+  const there = new Set(files.names);
   const allowed = [];
   const excluded = [];
   const cap = Math.max(1, Math.min(5000, Number(limit) || 500));
