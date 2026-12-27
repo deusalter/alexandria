@@ -8,6 +8,7 @@ import {
   deleteConversation,
   restoreConversation,
   previewConversationOutbound,
+  withMemory,
 } from '../agents.mjs';
 import {
   handleArrange,
@@ -194,7 +195,7 @@ export const routes = [
     async handler(_req, res, { archiveDir, params, sendJson, httpError }) {
       const conversation = await getConversation(archiveDir, params.id);
       if (!conversation) throw httpError(404, `Conversation "${params.id}" not found.`);
-      sendJson(res, 200, { conversation });
+      sendJson(res, 200, { conversation: await withMemory(archiveDir, conversation) });
     },
   },
   {

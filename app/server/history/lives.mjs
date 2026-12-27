@@ -4,12 +4,14 @@
 // follows the life of a note: the names it had, each with the time from when until when. What nothing tells is not made up:
 // a note that was away for a day and is there again is the same, and where it is known that there were two, the words that
 // may be of either are left alone.
-import { same, under } from './renamed.mjs';
+import { keyOf, same, under } from './renamed.mjs';
 
 const plain = (p) => String(p || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').normalize('NFC');
 /** A copy made in the moment in which something came back has it already. */
 const justBefore = (at) => { const t = Date.parse(at); return Number.isNaN(t) ? at : new Date(t - 1).toISOString(); };
 const covers = (e, name) => under(name, e.from);
+/** The name that a note had at a time, `names` as `life` gives them, or null. */
+export const nameThen = (names, at) => names.find((n) => String(at) > n.since && (n.until === null || String(at) <= n.until))?.name ?? null;
 
 /**
  * lines: what `readLines` gives. trash: `[{ at, from }]`, what lies in it now. restores: `[{ at, day, checkpoint }]`, when all of
@@ -18,7 +20,11 @@ const covers = (e, name) => under(name, e.from);
  */
 export function livesOf({ lines, trash, restores, forgotten, gone, days, there, print }) {
   const inOrder = [...days].reverse();
-  const fileOn = (m, name) => m.files.find((f) => same(plain(f.path), name)) || null;
+  const byName = new Map(); // the files of a day -> the same by name: a renamed folder has many notes, and each is looked up on every day
+  const fileOn = (m, name) => {
+    if (!byName.has(m.files)) byName.set(m.files, new Map([...m.files].reverse().map((f) => [keyOf(plain(f.path)), f])));
+    return byName.get(m.files).get(keyOf(name)) || null;
+  };
 
   // Everything that happened, the oldest first. At the same moment, what the lines say comes in their order, and before the rest.
   const ev = [];

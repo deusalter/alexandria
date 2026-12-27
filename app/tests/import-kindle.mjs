@@ -89,7 +89,7 @@ await check('the older kind: words, chapters, notes, pictures, cover, and the fi
   assert.equal(detectImportFormat('book', bytes), 'mobi');
   const { work, chapters, words, dir, files } = await read(bytes, 'The Harbour Book.mobi');
   assert.equal(work.title, 'The Harbour Book');
-  assert.equal(work.author, 'Ada Tester');
+  assert.equal(work.author, 'Ada Tester, Ben Writer');
   assert.deepEqual(work.subjects, ['Harbours', 'Tides']);
   assert.equal(work.sourceFormat, 'mobi');
   assert.ok(files.includes('source.mobi') && files.some((f) => f.startsWith('cover.')), files.join(' '));

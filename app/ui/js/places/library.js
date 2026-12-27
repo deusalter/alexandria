@@ -171,10 +171,13 @@ let stood = [], laid = ''; // the books as they stand on the shelf, or stood whe
 /** The one that stands after this one, or before it when it is the last. */
 export const nextTo = id => { const at = stood.indexOf(id); return at < 0 ? null : stood[at + 1] || stood[at - 1] || null; };
 
-/** A page that is seldom opened: its script comes when it is. */
-function later(page, load) {
+/** A page that is seldom opened: its script comes when it is. Once it is here the page stands there as soon as it is drawn again,
+    with its keys: asked for once more it would come a moment later, and what you pressed meanwhile would do nothing. */
+const come = {};
+function later(name, load, make) {
+  if (come[name]) return make(come[name]);
   let place = null, gone = false;
-  load.then(made => { if (!gone) place = made(); }).catch(e => { console.error(e); if (!gone) go('#library', { replace: true }); });
+  load().then(made => { come[name] = made; if (!gone) place = make(made); }).catch(e => { console.error(e); if (!gone) go('#library', { replace: true }); });
   return { destroy: () => { gone = true; place?.destroy?.(); }, focus: () => place?.focus?.() };
 }
 
@@ -185,8 +188,8 @@ export function mount(main, r, app) {
   const page = h('div', { class: 'page library even' });
   main.append(page);
   takeDrops(page);
-  if (r.arg === 'waiting') return later(page, import('./waiting.js').then(m => () => m.mountWaiting(page, app)));
-  if (r.arg === 'calibre') return later(page, import('./calibre.js').then(m => () => m.mountCalibre(page, app, { ORDERS, groupsOf, shelve, fitTitle })));
+  if (r.arg === 'waiting') return later('waiting', () => import('./waiting.js'), m => m.mountWaiting(page, app));
+  if (r.arg === 'calibre') return later('calibre', () => import('./calibre.js'), m => m.mountCalibre(page, app, { ORDERS, groupsOf, shelve, fitTitle }));
   if (r.arg === 'classics' || everything().every(x => x.guide)) return mountClassics(page, app, fitTitle);
   const [about, part] = (r.arg || '').split('/');
   if (part === 'details' && A.get(about) && !isManuscript(A.get(about))) {

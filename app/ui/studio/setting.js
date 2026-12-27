@@ -10,8 +10,8 @@ import { captioned, pictureIn } from './picture.js';
 // ---- what each line is ----
 export const DEF = /^\[\^([^\]\s]+)\]:(\s|$)/, LI = /^\s*(?:([-*+])|(\d{1,9})[.)])\s+/;
 // As print reads them: a number inside a paragraph begins no list unless it is 1, a row of dashes is a break, and only under another item may one stand further in.
-const item = (t, goesOn, within) => { const m = LI.exec(t); return !!m && (!!m[1] || !goesOn || m[2] === '1') && (within || !/^\s{4}/.test(t)) && !/^\s*(?:[-*]\s*){3,}$/.test(t); };
-const UNDER = /^(?: {2,4}|\t)\S/;                  // a line that goes on with the item above it
+export const item = (t, goesOn, within) => { const m = LI.exec(t); return !!m && (!!m[1] || !goesOn || m[2] === '1') && (within || !/^\s{4}/.test(t)) && !/^\s*(?:[-*]\s*){3,}$/.test(t); };
+export const UNDER = /^(?: {2,4}|\t)\S/;                  // a line that goes on with the item above it
 // Lines from one position to another, each with its kind. Hidden lines are the empty ones between paragraphs and the
 // words of footnotes, which stand in the margin. An empty one shows while the caret stands in it (own): you have just
 // broken it off, and your next letter makes it a line like any other.

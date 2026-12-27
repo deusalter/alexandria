@@ -655,7 +655,7 @@ function solder() {
 }
 const focusTarget = new Float32Array(1), focusShown = new Float32Array(1);
 let focusDirty = true;
-function initFocus() { W.fT = new Float32Array(W.S).fill(0.5); W.fS = new Float32Array(W.S).fill(0.5); W.inkT = new Float32Array(W.S); W.inkS = new Float32Array(W.S); W.rimT = new Float32Array(W.S); W.rimS = new Float32Array(W.S); }
+function initFocus() { W.fT = new Float32Array(W.S).fill(0.5); W.fS = new Float32Array(W.S).fill(0.5); W.inkT = new Float32Array(W.S); W.inkS = new Float32Array(W.S); W.deepT = new Float32Array(W.S); W.deepS = new Float32Array(W.S); W.deepBy = ''; W.rimT = new Float32Array(W.S); W.rimS = new Float32Array(W.S); }
 function neighbours(i) { const out = []; for (let k = W.off[i]; k < W.off[i + 1]; k++) out.push([W.adj[k], W.adjE[k]]); return out; }
 const alone = () => (state.link >= 0 ? new Set([W.src[state.link], W.dst[state.link]]) : state.selected < 0 ? state.lit : null);
 function applyFocus() {
@@ -687,18 +687,19 @@ function applyFocus() {
 }
 let stateTexBusy = false;
 function updateStateTex(dt) {
-  const k = 1 - Math.exp(-dt / 0.14);
+  const k = reduced ? 1 : 1 - Math.exp(-dt / 0.14);
   let changed = focusDirty; focusDirty = false;
   let easing = false;
   const d = R.stateData;
   for (let i = 0; i < W.S; i++) {
     let a = W.fS[i], b = W.fT[i]; if (a !== b) { a += (b - a) * k; if (Math.abs(b - a) < 0.004) a = b; else easing = true; W.fS[i] = a; changed = true; }
     let c = W.inkS[i], e = W.inkT[i]; if (c !== e) { c += (e - c) * k; if (Math.abs(e - c) < 0.004) c = e; else easing = true; W.inkS[i] = c; changed = true; }
+    let n = W.deepS[i], nt = W.deepT[i]; if (n !== nt) { n += (nt - n) * k; if (Math.abs(nt - n) < 0.004) n = nt; else easing = true; W.deepS[i] = n; changed = true; }
     let r = W.rimS[i], rt = W.rimT[i]; if (r !== rt) { r += (rt - r) * k; if (Math.abs(rt - r) < 0.004) r = rt; else easing = true; W.rimS[i] = r; changed = true; }
   }
   stateTexBusy = easing;
   if (!changed) return;
-  for (let i = 0; i < W.S; i++) { d[i * 4] = Math.round(W.fS[i] * 255); d[i * 4 + 1] = Math.round(W.inkS[i] * 255); d[i * 4 + 3] = Math.round(W.rimS[i] * 255); }
+  for (let i = 0; i < W.S; i++) { d[i * 4] = Math.round(W.fS[i] * 255); d[i * 4 + 1] = Math.round(W.inkS[i] * 255); d[i * 4 + 2] = Math.round(W.deepS[i] * 255); d[i * 4 + 3] = Math.round(W.rimS[i] * 255); }
   R.uploadState();
 }
 function updateHover(now) {
@@ -707,6 +708,7 @@ function updateHover(now) {
   if (s !== state.hoverCand) { state.hoverCand = s; state.hoverSince = now; state.hoverDim = false; }
   const zf = fitZoom ? state.zoom / fitZoom : 1;
   const dwellTip = zf < 1.65 ? 240 : 120;
+  if (state.hover >= 0 && s !== state.hover && zf >= 1.65 && !state.hoverMoved) setHover(-1); // the picture went to another place under a still pointer
   if (s !== state.hover && now - state.hoverSince > dwellTip && (zf < 1.65 || state.hoverMoved)) setHover(s);
   if (state.hoverMoved && s >= 0 && s === state.hover && zf >= 1.65 && !state.hoverDim && now - state.hoverSince > 750) {
     state.hoverDim = true;
@@ -972,8 +974,10 @@ function titleW(i, s, px) {
   if (W.prov[i] >= 2) return textW(s, `${weight} ${px * 0.92}px Junicode, "EB Garamond", serif`) + s.length * px * 0.92 * 0.03;
   return textW(s, `${W.prov[i] === 1 ? '' : 'italic '}${weight} ${px}px "EB Garamond", serif`);
 }
-// A line ends after a space, though not after one that holds two words together, and between two signs of Chinese or Japanese.
-const HAN = '[\\u3040-\\u30ff\\u3400-\\u9fff\\uf900-\\ufaff]', PARTS = new RegExp(`(?<=[ \\t\\n\\r\\f])|(?<=${HAN})(?=${HAN})`, 'u');
+// A line ends after a space, though not after one that holds two words together, and between two signs of Chinese or Japanese;
+// a small kana, a long vowel or a middle dot never begins one.
+const HAN = '[\\u3040-\\u30ff\\u3400-\\u9fff\\uf900-\\ufaff]', HANGS = '[ぁぃぅぇぉっゃゅょゎゕゖゝゞ゠ァィゥェォッャュョヮヵヶ・ーヽヾ]',
+  PARTS = new RegExp(`(?<=[ \\t\\n\\r\\f])|(?<=${HAN})(?=${HAN})(?!${HANGS})`, 'u');
 /** The lines a title takes with every word whole; Infinity when one of them is wider than the room. */
 function titleLines(i, title, px, room) {
   let lines = 1, line = '';
@@ -991,7 +995,7 @@ function widestLine(i, title, px, room) {
 }
 if (document.fonts) document.fonts.addEventListener('loadingdone', () => { textWCache.clear(); nameRef.length = 0; if (sched) sched.nudge(); });
 
-// bloom nameplates at far zoom: engraved pewter tablets soldered into the leading, never colliding or clipping
+// the names of books and folders, never colliding or clipping: a folder of yours has a label, every other name stands on the enamel
 const nameEls = [], nameA = [], nameGoal = [], nameBox = [], nameWrap = [], nameRef = [], nameAt = [];
 let nameFontsReady = false, namesFading = false;
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { nameFontsReady = true; nameRef.length = 0; textWCache.clear(); if (sched) sched.nudge(); });
@@ -1037,6 +1041,17 @@ function setPlates() {
 const SPEAKS = 78;
 const plateSpeaks = (i) => W.isHead[i] && ((W.motifNode[W.cl[i]] === i && (W.type[i] === 0 || cellLabel(i).toLowerCase() === W.g.clusters[W.cl[i]].name.toLowerCase())) || (W.motifNode[W.cl[i]] !== i && W.type[i] === 0));
 const nameClass = (p) => (p.yours ? 'bname yours' : 'bname');
+/** Every pane under the name of a book is fired deeper, in its own colour. */
+function fireUnderNames() {
+  const z = state.zoom, boxes = nameBox.flatMap((box, c) => (box && nameGoal[c] > 0 && !plates[c].yours ? [[...toWorld(box[0], box[3]), ...toWorld(box[2], box[1]), nameGoal[c]]] : []));
+  const by = boxes.map(([x0, y0, x1, y1, a]) => [x0, y0, x1, y1].map((x) => Math.round(x * z / 3)) + ' ' + a).join(' ') + ' ' + z;
+  if (W.deepBy === by) return;
+  W.deepBy = by; W.deepT.fill(0);
+  for (const [x0, y0, x1, y1, a] of boxes) {
+    const across = Math.ceil((x1 - x0) * z / 5), down = Math.ceil((y1 - y0) * z / 5); // a look every five pixels
+    for (let k = 0; k <= across; k++) for (let l = 0; l <= down; l++) { const s = pickSite(W, x0 + (x1 - x0) * k / across, y0 + (y1 - y0) * l / down); if (s >= 0) W.deepT[s] = Math.max(W.deepT[s], a); }
+  }
+}
 function ensureNameRefs() {
   if (nameRef.length === plates.length) return;
   nameRef.length = 0;
@@ -1098,6 +1113,7 @@ function placeNames(occupied, alpha, panels = []) {
       anchors.push([mx + dx * stepR * far, my + dy * stepR * far]);
     }
     const inside = anchors.length;
+    const form = (fs, wrap) => ({ fs, wrap, w: Math.ceil((wrap ? ref.w2 : ref.w1) * (fs / 20) * 1.03), h: Math.ceil((wrap ? ref.h2 : ref.h1) * (fs / 20)) });
     if (!away) for (const [x, y] of p.rim) anchors.push(toScreen(x, y));
     const glassAt = (x, y) => { const s = pickSite(W, ...toWorld(x, y)); return s < 0 || s >= W.N ? 0 : W.cl[s] === p.c ? 1 : -1; };   // its own, nobody's, or another's
     const fits = (a, m) => {
@@ -1106,17 +1122,22 @@ function placeNames(occupied, alpha, panels = []) {
       x = Math.max(boundL, Math.min(boundR - m.w, x));
       y = Math.max(boundT, Math.min(boundB - m.h, y));
       const r = [x - gutter, y - gutter, x + m.w + gutter, y + m.h + gutter];
-      if (overlaps(r, placed) || overlaps(r, chromeRects) || overlaps(r, occupied) || overlaps(r, panels)) return null;
+      if (overlaps(r, placed) || overlaps(r, chromeRects) || overlaps(r, occupied) || overlaps(r, panels) || (!p.yours && overWhite(r))) return null;
       if (away ? glassAt(x + m.w / 2, y + m.h / 2) < 1 : a >= inside ? [0.1, 0.5, 0.9].some((u) => glassAt(x + m.w * u, y + m.h / 2) < 0) : a > 0 && glassAt(x + m.w / 2, y + m.h / 2) < 0) return null;
       return { x, y, w: m.w, h: m.h, r, fs: m.fs, wrap: m.wrap, a };
     };
     const last = nameAt[c] < anchors.length ? nameAt[c] : 0;   // it stays where it stands while that is free
     let ok = null;
+    // in the round pane of the book itself, where it has room there without getting small
+    const room = !away && hub >= 0 && W.isHead[hub] ? W.incR[hub] * state.zoom * 0.94 : 0;
+    for (let step = 0; step < 3 && !ok; step++) for (const wrap of ref.two ? [false, true] : [false]) {
+      const m = form(Math.max(minFs, baseFs * Math.pow(0.87, step)), wrap);
+      if (!ok && Math.hypot(m.w, m.h) / 2 < room) ok = fits(0, m);
+    }
     // try graceful sizing steps, preferring two-line wrap when a long name exceeds its bloom width
     for (let step = 0; step < 5 && !ok; step++) {
       const fs = Math.max(minFs, baseFs * Math.pow(0.87, step));
-      const one = { wrap: false, fs, w: Math.ceil(ref.w1 * (fs / 20) * 1.03), h: Math.ceil(ref.h1 * (fs / 20)) };
-      const two = ref.two && { wrap: true, fs, w: Math.ceil(ref.w2 * (fs / 20) * 1.03), h: Math.ceil(ref.h2 * (fs / 20)) };
+      const one = form(fs, false), two = ref.two && form(fs, true);
       const modes = !two ? [one] : one.w > Rpx * 1.55 ? [two, one] : [one, two];
       for (const m of modes) if ((ok = fits(last, m))) break;
       for (const m of modes) for (let a = 0; a < inside && !ok; a++) if (a !== last) ok = fits(a, m);
@@ -1126,7 +1147,7 @@ function placeNames(occupied, alpha, panels = []) {
     for (let a = inside; a < anchors.length && !ok; a++) {
       const fs = Math.max(minFs, baseFs * 0.87);
       const two = ref.two && ref.w1 * (fs / 20) > Rpx * 1.55;
-      ok = fits(a, { wrap: !!two, fs, w: Math.ceil((two ? ref.w2 : ref.w1) * (fs / 20) * 1.03), h: Math.ceil((two ? ref.h2 : ref.h1) * (fs / 20)) });
+      ok = fits(a, form(fs, !!two));
     }
     if (!ok) { nameAt[c] = 0; continue; }
     nameAt[c] = ok.a;
@@ -1140,7 +1161,7 @@ function placeNames(occupied, alpha, panels = []) {
     if (el._fs !== fsStr) { el.style.fontSize = fsStr; el._fs = fsStr; }
     const trStr = `translate3d(${ok.x}px, ${ok.y}px, 0)`;
     if (el._tr !== trStr) { el.style.transform = trStr; el._tr = trStr; }
-    // exact soldered nameplate box for sharp seam/bloom cutout (no soft halo spillover)
+    // where wires and glow stop for the name
     nameBox[c] = [ok.x - 1, ok.y - 1, ok.x + ok.w + 1, ok.y + ok.h + 1];
   }
   state.nameRects = [];
@@ -1162,6 +1183,18 @@ function placeNames(occupied, alpha, panels = []) {
 
 // inscriptions: titles and quotations set inside the glass of cells big enough to hold them
 const insPool = []; const insShown = new Map(); const insFading = new Map();
+let white = []; // the white panes on the window that are large enough for a name: { box, at: the middle, rim: [[x, y]] }
+function whitePane(i) {
+  const rim = [];
+  for (let k = W.cvOff[i]; k < W.cvOff[i + 1]; k++) rim.push(toScreen(W.LX[W.cvData[k]], W.LY[W.cvData[k]]));
+  const xs = rim.map(([x]) => x), ys = rim.map(([, y]) => y);
+  return { box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], at: toScreen(W.incX[i], W.incY[i]), rim };
+}
+/** Whether something lies over one of them, be it only over a corner: the whole pane would be fired deeper. No pane is hollow: clear of it is what lies beyond one of its sides. */
+const overWhite = (r) => white.some(({ box, at, rim }) => overlaps(r, [box]) && !rim.some(([ax, ay], k) => {
+  const [bx, by] = rim[(k + 1) % rim.length], side = ([x, y]) => (bx - ax) * (y - ay) - (by - ay) * (x - ax), inner = Math.sign(side(at));
+  return [[r[0], r[1]], [r[2], r[1]], [r[0], r[3]], [r[2], r[3]]].every((corner) => side(corner) * inner <= 0) && (ax !== bx || ay !== by);
+}));
 function inscriptionCaps() { return state.ambient ? 60 : 160; }
 function hideInsInstant(el) {
   el.style.visibility = 'hidden';
@@ -1182,34 +1215,33 @@ function placeInscriptions(panels = []) {
   const hoverDimming = state.selected < 0 && state.hover >= 0 && state.hoverDim && state.hoverMoved;
   // candidates: visible records by inscribed radius on screen
   const cand = [];
+  white = [];
   const rlim = minPx / z;
   if (!W.byInR) { W.byInR = Array.from({ length: W.N }, (_, i) => i).sort((a, b) => W.incR[b] - W.incR[a]); }
-  if (state.link < 0) for (const i of W.byInR) {
+  for (const i of W.byInR) {
     if (W.incR[i] < rlim) break;
     if (!isThere(i)) continue;
     const x = W.incX[i], y = W.incY[i], r = W.incR[i];
+    if (W.opal[W.cl[i]] && x + r * 4 > x0 && x - r * 4 < x1 && y + r * 4 > y0 && y - r * 4 < y1) white.push(whitePane(i)); // a corner of it may be in the window
     if (x + r < x0 || x - r > x1 || y + r < y0 || y - r > y1) continue;
     if (r * z < SPEAKS * vps && !alone() && plateSpeaks(i)) continue;
-    if (hideReceding && W.fT && W.fT[i] < 0.45) continue; // only hide receding words on explicit selection or ambient pair, never on hover
+    if (state.link >= 0 || (hideReceding && W.fT && W.fT[i] < 0.45)) continue; // only hide receding words on explicit selection or ambient pair, never on hover
     cand.push(i);
     if (cand.length >= inscriptionCaps()) break;
   }
   const keep = new Set(); const occupied = []; const newlyAdded = [];
   let quotes = 0;
-  for (const i of cand) {
-    const rpx = W.incR[i] * z;
+  /** Where the name of a pane stands and how large, with the first lines under it (`q`) or alone; null when there is no room for that. */
+  const setIn = (i, title, q) => {
+    const rpx = W.incR[i] * z, real = W.real[i], boxH = rpx * 1.36, whole = isWhole(i);
     let [sx, sy] = toScreen(W.incX[i], W.incY[i]);
     let boxW = rpx * 1.56;
-    const boxH = rpx * 1.36;
-    const whole = sx - boxW / 2 >= 4 && sy - boxH / 2 >= 4 && sx + boxW / 2 <= state.W - 4 && sy + boxH / 2 <= state.H - 4;
-    const real = W.real[i];
-    const title = nameThere(i);
     const availW = Math.max(12, boxW - 14 * vps);
-    const mayQuote = !!(whole && real && rpx >= SPEAKS * vps && quotes < 30 && quoteOf(i));
-    const maxHFrac = mayQuote ? 0.58 : 0.86;
-    const baseTfs = Math.max(12.5 * vps, Math.min((rpx > 110 * vps ? 19.5 : 17) * vps, rpx * 0.155));
+    const maxHFrac = q ? 0.58 : 0.86;
+    const baseTfs = Math.max(12.5 * vps, Math.min(24 * vps, rpx * 0.155));
     const minTfs = Math.max(10.5, 10.5 * vps);
-    let roomW = Math.min(availW, boxW - (mayQuote ? 20 : 14)) - 1; // inside the card's own edges
+    const side = q ? boxW * 0.09 : 0; // more lines stand further from the wire
+    let roomW = Math.min(availW, boxW - 2 * side - 14) - 1; // inside the card's own edges
     let tfs = baseTfs, lines = 99, fitsTitle = false;
     for (let step = 0; step < 3 && !fitsTitle; step++) {
       tfs = Math.max(minTfs, baseTfs * Math.pow(0.88, step));
@@ -1218,49 +1250,59 @@ function placeInscriptions(panels = []) {
       if (lines <= maxLines) fitsTitle = true;
       if (tfs <= minTfs + 0.05) break;
     }
+    const dark = rpx * (W.opal[W.cl[i]] ? 1 : 0.88); // coloured enamel stays light along the wire (render.js)
     // a long word goes nearly from edge to edge through the middle of the pane, where it is widest
-    if (!fitsTitle && !mayQuote) {
-      const across = 2 * Math.sqrt(Math.max(0, rpx * rpx - (minTfs * 1.18 + 4) ** 2));
+    if (!fitsTitle && !q) {
+      const across = 2 * Math.sqrt(Math.max(0, dark * dark - (minTfs * 1.18 + 4) ** 2));
       lines = titleLines(i, title, (tfs = minTfs), across - 15);
       if (lines <= 2) { fitsTitle = true; boxW = across; roomW = across - 15; }
     }
-    if (!fitsTitle) continue;
-    const low = mayQuote ? rpx * 0.12 : real ? Math.min(rpx * 0.16, 14 * vps) : 0;   // room above it for the pearl
+    if (!fitsTitle) return null;
+    const low = q ? rpx * 0.12 : real ? Math.min(rpx * 0.16, 14 * vps) : 0;   // room above it for the pearl
     // what is written, without the glass around it; a pane that the window cuts has its name in the part that is seen
-    const halfW = mayQuote ? boxW / 2 : Math.min(boxW, widestLine(i, title, tfs, roomW) + 16) / 2, halfH = mayQuote ? boxH / 2 : (lines * tfs * 1.18 + 7) / 2;
+    const halfW = q ? boxW / 2 : Math.min(boxW, widestLine(i, title, tfs, roomW) + 16) / 2, halfH = q ? boxH / 2 : (lines * tfs * 1.18 + 7) / 2;
     if (!whole) {
       const tx = Math.max(4 + halfW, Math.min(state.W - 4 - halfW, sx)), ty = Math.max(4 + halfH - low / 2, Math.min(state.H - 4 - halfH - low / 2, sy));
-      if (Math.hypot(Math.abs(tx - sx) + halfW, Math.abs(ty - sy) + halfH) > rpx) continue;
+      if (Math.hypot(Math.abs(tx - sx) + halfW, Math.abs(ty - sy) + halfH) > dark) return null;
       sx = tx; sy = ty;
     }
-    const rect = [sx - boxW / 2, sy - boxH / 2, sx + boxW / 2, sy + boxH / 2];
     const tight = [sx - halfW, sy - halfH + low / 2, sx + halfW, sy + halfH + low / 2];
-    if (overlaps(tight, chromeRects) || overlaps(tight, panels) || overlaps(tight, occupied)) continue;
-    let q = null;
-    if (mayQuote) { q = quoteOf(i); if (q) quotes++; }
+    return overlaps(tight, chromeRects) || overlaps(tight, panels) || overlaps(tight, occupied) ? null : { q, sx, sy, boxW, boxH, side, tfs, lines, tight };
+  };
+  const isWhole = (i) => { const [x, y] = toScreen(W.incX[i], W.incY[i]), r = W.incR[i] * z; return x - r * 0.78 >= 4 && y - r * 0.68 >= 4 && x + r * 0.78 <= state.W - 4 && y + r * 0.68 <= state.H - 4; };
+  for (const i of cand) {
+    const rpx = W.incR[i] * z, real = W.real[i], title = nameThere(i);
+    // Its first lines when you have come near, where there is room for both; else its name alone, so that it stays as you come closer.
+    const says = real && rpx >= 112 * vps && quotes < 30 && isWhole(i) ? quoteOf(i) : null;
+    const at = (says && setIn(i, title, says)) || setIn(i, title, null);
+    if (!at) continue;
+    const { q, sx, sy, boxW, boxH, side, tfs, lines, tight } = at;
+    if (q) quotes++;
     let el = insShown.get(i);
     if (!el && insFading.has(i)) { el = insFading.get(i).el; insFading.delete(i); insShown.set(i, el); el.classList.add('on'); }
     const mode = q ? 'q' : 't';
     if (!el || el._mode !== mode || el._name !== title) {
       if (!el) { el = insPool.pop() || host.appendChild(document.createElement('div')); el.style.visibility = ''; insShown.set(i, el); }
-      el._mode = mode; el._name = title;
+      el._mode = mode; el._name = title; el._w = null;
       const pv = W.prov[i];
       el.className = 'ins' + (real ? ' real' : ' gen') + (pv >= 2 ? ' agent a' + pv : pv === 1 ? ' yours' : ' book') + (q ? ' has-q' : '');
       el.innerHTML = `<div class="ins-card"><div class="tt">${esc(title)}</div>${q ? `<div class="qq">${esc(q)}</div>` : ''}</div>`;
       el._q = !!q;
-      el._hdim = false;
+      el._hdim = el._pale = false;
       newlyAdded.push([i, el]);
     }
     const hdim = !!(hoverDimming && W.fT && W.fT[i] < 0.45);
     if (el._hdim !== hdim) { el.classList.toggle('hdim', hdim); el._hdim = hdim; }
+    const pale = !!W.opal[W.cl[i]] && !R.made; // white glass (render.js): the letters on it are dark
+    if (el._pale !== pale) { el.classList.toggle('pale', pale); el._pale = pale; }
     const wStr = boxW.toFixed(1) + 'px', hStr = boxH.toFixed(1) + 'px', tfsStr = tfs.toFixed(1) + 'px';
-    if (el._w !== wStr) { el.style.width = wStr; el._w = wStr; }
+    if (el._w !== wStr) { el.style.width = wStr; el.style.paddingInline = side.toFixed(1) + 'px'; el._w = wStr; }
     if (el._h !== hStr) { el.style.height = hStr; el._h = hStr; }
     if (el._tfs !== tfsStr) { el.style.setProperty('--tfs', tfsStr); el._tfs = tfsStr; }
     if (q) {
       const qfs = Math.max(13 * vps, Math.min(16 * vps, rpx * 0.088));
       const avail = boxH - (lines * tfs * 1.18) - 13 - qfs * 0.45 - (real ? rpx * 0.12 : 0);
-      const ql = Math.max(1, Math.floor(avail / (qfs * 1.36)));
+      const ql = Math.max(1, Math.min(6, Math.floor(avail / (qfs * 1.36))));
       const qfsStr = qfs.toFixed(1) + 'px', ptStr = (real ? rpx * 0.12 : 0).toFixed(1) + 'px';
       if (el._qfs !== qfsStr) { el.style.setProperty('--qfs', qfsStr); el._qfs = qfsStr; }
       if (el._ql !== ql) { el.style.setProperty('--ql', ql); el._ql = ql; }
@@ -1314,7 +1356,7 @@ function placePins(keep, occupied, panels) {
   const books = (al ? [...al] : state.selected >= 0 ? [state.selected] : []).filter((i) => W.type[i] === 0).map(cellLabel);
   const own = (i) => { const label = cellLabel(i); for (const b of books) { const n = ownName(label, b); if (n !== label) return n; } return null; };
   const list = state.link >= 0 ? [W.src[state.link], W.dst[state.link]] : state.selected >= 0 ? [state.selected, ...focusSeams.list.map((s) => s.to).slice(0, 15)] : al ? [...al].filter((i) => own(i) === null).sort((a, b) => W.deg[b] - W.deg[a]).slice(0, 24) : [];
-  const next = new Set(), vps = vpScale(), fs = Math.round(13.5 * vps), font = `${fs}px "EB Garamond"`, bh = Math.ceil(fs * 1.32) + 8;
+  const next = new Set(), vps = vpScale(), fs = Math.round(13.5 * vps), font = `${fs}px "EB Garamond", serif`, bh = Math.ceil(fs * 1.32) + 8;
   const lim = hostFree && (state.selected >= 0 || state.link >= 0) ? [Math.max(8, hostFree.x + 8), Math.max(8, hostFree.y + 8), Math.min(state.W - 8, hostFree.x + hostFree.w - 8), Math.min(state.H - 8, hostFree.y + hostFree.h - 8)] : [FRAME.side + 8, FRAME.top + 8, state.W - FRAME.side - 8, state.H - FRAME.bottom - 8];
   for (const i of list) {
     if (i < 0 || i >= W.N || keep.has(i) || next.has(i) || !isThere(i)) continue;
@@ -3188,7 +3230,8 @@ function frame(now, dt, wind) {
   // labels
   const panels = openPanelRects();
   const occ = placeInscriptions(panels);
-  const placedNames = placeNames(occ, state.ambient ? 0.9 * (1 - smooth(1.6, 2.15, zf)) : state.link >= 0 || state.lit ? 0.5 : 1, panels);
+  const placedNames = placeNames(occ, state.ambient ? (zf < 1.9 ? 0.9 : 0) : state.link >= 0 || state.lit ? 0.5 : 1, panels);
+  fireUnderNames();
   positionTip();
   updateStateTex(dt);
   updateSweep(dt);

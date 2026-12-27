@@ -38,6 +38,7 @@ jobs:
           cache: npm
           cache-dependency-path: app/package-lock.json
       - run: npm ci --no-audit --no-fund
+      - run: npx playwright-core install chromium-headless-shell
       - run: npm run check
       - name: Run desktop, durability, and export-backup suites
         run: node tests/run.mjs desktop durability export-backup

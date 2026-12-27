@@ -50,7 +50,10 @@ async function sample() {
     if (!hasWords(id)) await openChapter(id);
     const t = A.get(id);
     const verse = t.blocks.filter(b => b.kind === 'verse');
-    if (verse.length > t.blocks.length / 2) return { verse: true, words: verse.slice(0, 3).map(b => b.text).join('\n').trim().split('\n').slice(0, 6).join('\n').trimEnd() };
+    if (verse.length > t.blocks.length / 2) { // a block is a stanza, except in a book that keeps each line by itself
+      const some = verse.slice(0, 3).map(b => b.text), between = some.some(s => s.includes('\n')) ? '\n\n' : '\n'; let n = 0;
+      return { verse: true, words: some.join(between).trim().split('\n').filter(l => (l.trim() ? ++n <= 6 : n < 6)).join('\n').trimEnd() };
+    }
     const long = t.blocks.find(b => (b.text || '').length > 200); if (!long) continue;
     let out = ''; for (const s of long.text.match(/[^.!?]+[.!?]+["”’)]*\s*|[^.!?]+$/g)) { if (out && (out + s).length > 280) break; out += s; }
     return { words: out.trim() };
@@ -103,9 +106,10 @@ function agents(host) {
 
 // ---------- archive ----------
 function archive(host) {
-  const where = h('span', { class: 'set-path' }), holds = h('span');
+  const where = h('span', { class: 'set-path' }), holds = h('span'), desktop = window.alexandriaDesktop;
+  const inFolder = desktop?.revealArchive ? [word('Open', () => desktop.revealArchive()), word('Choose another', () => desktop.switchArchive())] : [];
   const words = choice('Words you look up', [['yes', 'Keep'], ['no', 'Do not keep']], store.get('words.keep', true) ? 'yes' : 'no', id => { store.set('words.keep', id === 'yes'); markChoice(words, id); });
-  host.append(lines(line('Folder', where), line('Holds', holds), line('Words you look up', words), line('Earlier days', h('a', { class: 'word', href: '#days' }, 'Go back')), line('Obsidian', h('a', { class: 'word', href: '#human-memory/movein' }, 'Move in'))));
+  host.append(lines(line('Folder', where, ...inFolder), line('Holds', holds), line('Words you look up', words), line('Earlier days', h('a', { class: 'word', href: '#days' }, 'Go back')), line('Obsidian', h('a', { class: 'word', href: '#human-memory/movein' }, 'Move in'))));
   const stop = checkList(host);
   const n = (count, one, many = one + 's') => count ? count.toLocaleString() + ' ' + (count === 1 ? one : many) : null;
   const count = () => api('GET', '/api/health').then(x => {
@@ -291,7 +295,7 @@ function about(host) {
   const desktop = window.alexandriaDesktop, news = desktop?.getUpdateState ? newVersions(desktop) : null, version = A.meta && A.meta.version;
   const guide = line('The guide', word('Read', () => openGuide()));
   api('GET', '/api/starters').then(got => { if (got.guide.newer) guide.lastElementChild.append(word('Add the new one', () => openGuide({ beside: true }))); }).catch(() => {});
-  host.append(h('p', { class: 'set-title' }, 'Alexandria'), lines(guide, version ? line('Version', version) : null, news && news.row), builtWith());
+  host.append(h('p', { class: 'set-title' }, 'Alexandria'), lines(guide, version ? line('Version', version) : null, news && news.row, desktop?.revealLogs ? line('Logs', word('Open', () => desktop.revealLogs())) : null), builtWith());
   return news && news.stop;
 }
 

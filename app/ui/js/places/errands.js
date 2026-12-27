@@ -16,6 +16,7 @@ import { closed, pile, spine } from '../mind/pile.js';
 import { sayUndo } from '../mind/undo.js';
 import { dayOf } from '../morning.js';
 import { newest } from '../newest.js';
+import { comingBack, getOne, NO_AGENT, whoIs } from '../no-agent.js';
 import { count, nothing, toast } from '../pieces.js';
 import { go, hrefFor, replace } from '../router.js';
 import { store } from '../store.js';
@@ -442,7 +443,6 @@ function compose(page) {
     return;
   }
   carried.works = carried.works.filter(id => all.some(w => w.id === id));
-  carried.agent ||= store.get('lastAgent', 'claude');
   let plan = null;
   const canvas = threads();
   const things = [
@@ -483,18 +483,33 @@ function compose(page) {
   const send = b('Send off', off, 'main big'),
     line = terms({ ask: () => ({ agent: carried.agent, works: carried.works, anchor: carried.anchor }), ready: p => ((plan = p), ready(), tie()) });
   const ready = () => {
-    send.disabled = !plan || !q.value.trim();
+    send.disabled = !plan || !q.value.trim() || !here?.length;
   };
   const who = h('span');
-  const drawWho = () =>
+  let here = null; // who is on this computer, once that is known
+  const drawWho = () => {
+    who.closest('.en')?.setAttribute('data-agent', carried.agent || '');
+    if (!here) return who.replaceChildren();
+    if (!here.length) return who.replaceChildren(NO_AGENT + ' ', getOne());
     who.replaceChildren(
       b(
         [agentName(carried.agent), ' ', arrow()],
-        e => openMenu(e.currentTarget, AGENTS.map(a => ({ label: agentName(a), on: a === carried.agent, act: () => ((carried.agent = a), store.set('lastAgent', a), drawWho(), line.look(), who.firstChild.focus()) })), { label: 'Who reads' }),
+        e => openMenu(e.currentTarget, here.map(a => ({ label: agentName(a), on: a === carried.agent, act: () => ((carried.agent = a), store.set('lastAgent', a), drawWho(), line.look(), who.firstChild.focus()) })), { label: 'Who reads' }),
         '',
         { 'aria-haspopup': 'menu', 'aria-expanded': 'false' },
       ),
     );
+  };
+  /** Only those who are here are offered; first the one you asked last. */
+  async function whoCan() {
+    const now = (await whoIs()) || AGENTS, was = carried.agent;
+    if (here && String(now) === String(here)) return;
+    here = now;
+    if (!here.includes(was)) carried.agent = [store.get('lastAgent', 'claude'), here[0]].find(a => here.includes(a)) || null;
+    drawWho();
+    ready();
+    if (carried.agent !== was) line.look();
+  }
   async function off() {
     if (send.disabled) return;
     send.disabled = true;
@@ -509,8 +524,7 @@ function compose(page) {
   }
   const about = h('p', { class: 'en-about' });
   if (carried.anchor) about.append(aboutWords(carried.anchor), b('×', () => ((carried.anchor = null), about.replaceChildren(), line.look(), q.focus(), tie()), '', { 'aria-label': 'Without these words' }));
-  drawWho();
-  const spread = h('section', { class: 'join choosing en', 'data-agent': carried.agent }, h('h1', { class: 'sr-only' }, 'New errand'), stack, h('div', { class: 'en-ask' }, q, about, line, h('div', { class: 'en-acts' }, send, who)), canvas);
+  const spread = h('section', { class: 'join choosing en', 'data-agent': carried.agent || '' }, h('h1', { class: 'sr-only' }, 'New errand'), stack, h('div', { class: 'en-ask' }, q, about, line, h('div', { class: 'en-acts' }, send, who)), canvas);
   page.append(spread);
   function tie() {
     canvas.replaceChildren();
@@ -535,5 +549,7 @@ function compose(page) {
   stack.show();
   ready();
   line.look();
+  whoCan();
+  const back = comingBack(() => (spread.isConnected ? whoCan() : back()));
   if (!q.value) q.focus({ preventScroll: true });
 }

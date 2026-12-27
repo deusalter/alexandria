@@ -73,6 +73,17 @@ try {
     await page.waitForTimeout(300); await waitForCondition(async () => !await isExcluded(dir, work.id) && (await shown())[0]?.[2] === 'Agents may read', 'it is private after all'); await page.unroute('**/api/privacy/exclusions*');
   });
 
+  await check('a private chapter says which manuscript it is in, and is not said again when all of that is private', async () => {
+    const at = path.join(dir, 'manuscripts', 'ms-ferry'); fs.mkdirSync(at, { recursive: true });
+    const chapters = ['Slip', 'Crossing'].map((title, i) => ({ id: `ms-ferry/0${i + 1}`, manuscriptId: 'ms-ferry', n: i + 1, title, file: `0${i + 1}-${title.toLowerCase()}.md`, words: 1 }));
+    for (const c of chapters) fs.writeFileSync(path.join(at, c.file), 'Words.\n');
+    fs.writeFileSync(path.join(at, 'manuscript.json'), JSON.stringify({ id: 'ms-ferry', title: 'The ferry', kind: 'novel', chapters }));
+    await setExclusion(dir, 'ms-ferry/02', true, { label: 'Crossing' }); await start(); await row('Crossing').waitFor();
+    equal((await shown()).find(x => x[0] === 'Crossing'), ['Crossing', 'Chapter in The ferry', 'Private'], 'The chapter');
+    await setExclusion(dir, 'ms-ferry'); await start(); await row('The ferry').waitFor(); equal(await row('Crossing').count(), 0, 'The chapter, with all of it private');
+    for (const ref of ['ms-ferry', 'ms-ferry/02']) await setExclusion(dir, ref, false);
+  });
+
   await check('a copy of a private note stands there as private, and is opened by itself', async () => {
     const copy = "Bench (Work PC's conflicted copy 2024-05-01)", at = name => path.join(dir, 'memory', 'notes', 'Workshop', name);
     // Never both at once: a copy with the same words as the note beside it is put away.
@@ -216,6 +227,11 @@ try {
     await sent.nth(0).click();
     equal(await page.locator('.see-sent:visible').evaluate(b => [...b.children].map(x => x.innerText.replace(/\s*\n\s*/g, ' | '))), ['Looked for “how deep is the bay”', 'Soundings · ¶1 | Twelve fathoms.', 'Not sent: Beds', 'Read', 'Soundings · ¶1–2 | Twelve fathoms, over shingle. | Nine, over sand.', 'Not sent: Beds', 'Looked for “shingle”', 'Nothing found'], 'Step by step');
     await sent.nth(0).click();
+    await recordOutbound(dir, { agent: 'claude', purpose: 'mcp:list_notes', place: 'mcp', source: 'external-mcp', tool: 'list_notes', project: 'The long winter in the northern harbours, second part, with maps', items: [] });
+    await page.waitForFunction(() => /second part/.test(document.querySelector('.see-open .see-place')?.textContent));
+    await sent.nth(0).click();
+    ok(await sent.nth(0).evaluate(x => { const r = document.createRange(); r.selectNodeContents(x.querySelector('.see-place')); const a = x.getBoundingClientRect(), b = r.getBoundingClientRect(); return b.height > 30 && b.top - a.top > 3 && a.bottom - b.bottom > 3; }), 'opened, a long folder has room above and below');
+    await sent.nth(0).click();
     const at = (min, agent = 'claude', source = 'external-mcp') => ({ at: new Date(Date.UTC(2026, 2, 1, 9, min)).toISOString(), agent, source, project: 'Thesis' });
     equal(visits([at(90), at(50), at(40, 'claude', 'in-app-mcp'), at(35, 'codex'), at(25)]).map(v => v.calls?.length ?? 'one'), [1, 2, 'one', 1], 'Half an hour later it is another visit');
     equal(visits([at(25), at(90), at(50)]).map(v => v.calls.length), [1, 2], 'Written down out of order, by two computers');
@@ -302,6 +318,29 @@ try {
     const { id } = await recordOutbound(dir, { agent: 'codex', items: [said(5, 'Kept here.')] }); await waitForCondition(async () => await first() === 'Soundings', 'the question is not there');
     await markUnsent(dir, id, 'Codex is not installed on this computer.'); await waitForCondition(async () => (await first()).replaceAll('\u00a0', ' ') === 'Not sent · Soundings', 'it does not say that it was not sent');
     equal(await sent.count(), count + 9, 'One row for it');
+  });
+
+  await check('a name is one name, however its accents are written', async () => {
+    const one = 'Été'.normalize('NFC'), two = 'Été'.normalize('NFD'), at = path.join(dir, 'memory', 'notes', two); fs.mkdirSync(at, { recursive: true }); fs.writeFileSync(path.join(at, 'Lac.md'), 'Words.\n');
+    await setFoldersAgentAccess(dir, [{ folder: one, allowAgents: false }]);
+    await start(); const accented = () => shown().then(all => all.filter(x => x[0].normalize('NFC') === one || x[0] === 'Lac').map(x => [x[0].normalize('NFC'), x[2]])), stand = async (want, where) => { let got; await waitForCondition(async () => JSON.stringify(got = await accented()) === JSON.stringify(want)).catch(() => equal(got, want, where)); };
+    // The page has the choice before the next one is made.
+    const turned = async (name, to) => { await turn(name, to); await row(name).getByRole('radio', { name: to, checked: true }).waitFor(); };
+    await stand([[one, 'Private']], 'The folder');
+    await page.fill('.see-find', one.toLowerCase()); await stand([[one, 'Private'], ['Lac', 'Private']], 'Found');
+    await turned('Lac', 'Agents may read'); await reads(two + '/Lac.md', true);
+    await turned('.{1,2}t.{1,2}', 'Agents may read'); await reads(two + '/Other.md', true); await turned('.{1,2}t.{1,2}', 'Private'); await reads(two + '/Lac.md', false);
+    await stand([[one, 'Private'], ['Lac', 'Private']], 'Closed again with what is in it');
+  });
+
+  await check('what an older rule closes, written down without the space before its name, stands there as private and can be opened', async () => {
+    for (const name of [' Reeds.md', ' Loft/Chest.md']) { const at = path.join(dir, 'memory', 'notes', name); fs.mkdirSync(path.dirname(at), { recursive: true }); fs.writeFileSync(at, 'Words.\n'); }
+    await setExclusion(dir, 'note:Reeds.md'); await setExclusion(dir, 'note-folder:Loft');
+    await start(); const its = ref => page.locator(`.see-row[data-ref="${ref}"]`), says = (ref, what) => its(ref).getByRole('radio', { name: what, checked: true }).waitFor();
+    for (const [word, ref] of [['reeds', 'note: Reeds.md'], ['chest', 'note: Loft/Chest.md'], ['loft', 'note-folder: Loft']]) { await page.fill('.see-find', word); await says(ref, 'Private'); }
+    await its('note-folder: Loft').getByRole('radio', { name: 'Agents may read' }).click(); await reads(' Loft/Chest.md', true); await says('note-folder: Loft', 'Agents may read');
+    await page.fill('.see-find', 'chest'); await says('note: Loft/Chest.md', 'Agents may read');
+    await page.fill('.see-find', 'reeds'); await its('note: Reeds.md').getByRole('radio', { name: 'Agents may read' }).click(); await reads(' Reeds.md', true); await says('note: Reeds.md', 'Agents may read');
   });
 
   await check('in a small window every name stands together, clear of what is beside it, and the line under the open part is as long as the part', async () => {

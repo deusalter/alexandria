@@ -1,4 +1,4 @@
-// What the suites of the pictures of your graph share (ui-pictures and -kept): the window, the stand-in agent, and what
+// What the suites of the pictures of your graph share (ui-pictures, -kept, -again and the others): the window, the stand-in agent, and what
 // they look for. A picture is a graph drawn until it rests, always the same number of frames: how long that takes is the
 // computer's affair, five times as long on a busy one. So none of the suites has more than a few of them drawn.
 import fs from 'node:fs';
@@ -57,9 +57,26 @@ export async function picturesSuite(checks) {
       await page.goto(`${srv.baseUrl}/ui/index.html?${how}nohint&theme=mordant#graph/pictures`);
       await page.waitForSelector('.pictures[data-ready]');
     };
-    const asked = n => page.waitForFunction(n => window.asked.length === n, n).then(() => page.evaluate(() => window.asked.at(-1)));
+    /** Waits for something, and says what the pictures say if it does not come. */
+    const until = (what, is, arg) =>
+      page.waitForFunction(is, arg).catch(async () => {
+        const seen = await page.evaluate(() => {
+          const strip = document.querySelector('.sheets');
+          return {
+            asked: window.asked.length,
+            theme: document.documentElement.dataset.theme,
+            here: document.querySelector('.sh[data-here]')?.dataset.id,
+            sheets: strip && [...strip.children].map(e => [e.dataset.id, e.offsetLeft, e.offsetWidth].join(' ')),
+            at: strip && [strip.scrollLeft, strip.clientWidth],
+            on: document.activeElement?.className,
+            toast: document.getElementById('toast')?.textContent,
+          };
+        });
+        must(false, `${what} does not come: ${JSON.stringify(seen)}`);
+      });
+    const asked = n => until(`question ${n}`, n => window.asked.length === n, n).then(() => page.evaluate(() => window.asked.at(-1)));
     const says = (kind, data) => page.evaluate(([k, d]) => window.says(k, d), [kind, data]);
-    const middle = title => page.waitForFunction(t => document.querySelector('.sh[data-here] .sh-title')?.textContent === t, title);
+    const middle = title => until(title, t => document.querySelector('.sh[data-here] .sh-title')?.textContent === t, title);
     const paintings = n => page.waitForFunction(n => document.querySelectorAll('.sh:not(.sh-blank, [data-id^=plain-])').length === n, n);
     const kept = () => {
       const dir = path.join(srv.archiveDir, 'compositions');
@@ -88,7 +105,8 @@ export async function picturesSuite(checks) {
       return red();
     };
     /** One that Claude Code painted earlier hangs there, drawn as it is on your graph. */
-    const painted = async () => {
+    const painted = async (one = MADE, id = 'embers-under-glass') => {
+      await page.goto('about:blank'); // what is still being drawn for the page before is let go
       await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#library`);
       await page.waitForFunction(() => document.documentElement.dataset.surface === 'library');
       await page.evaluate(async made => {
@@ -98,10 +116,10 @@ export async function picturesSuite(checks) {
         let text = '';
         for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192));
         await api('POST', '/api/compositions', { composition: made, agent: 'claude', wish: 'warm, like the end of a fire', picture: btoa(text) });
-      }, MADE);
-      must(kept() === 'embers-under-glass.jpg,embers-under-glass.json', kept());
+      }, one);
+      must(kept() === `${id}.jpg,${id}.json`, kept());
       await open('');
-      await leafTo('embers-under-glass');
+      await leafTo(id);
     };
     /** To a painting, by the arrow. */
     const leafTo = async id => {
@@ -111,7 +129,7 @@ export async function picturesSuite(checks) {
         await page.waitForTimeout(150);
       }
     };
-    await checks({ check: runner.check, srv, page, open, asked, says, middle, paintings, kept, red, byName, painted, leafTo });
+    await checks({ check: runner.check, srv, page, open, until, asked, says, middle, paintings, kept, red, byName, painted, leafTo });
     must(!errors.length, errors.join(' | '));
   } finally {
     if (browser) await browser.close();

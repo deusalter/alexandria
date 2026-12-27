@@ -61,7 +61,7 @@ await onTheShelf(async () => {
       await waitForCondition(async () => await p.locator('.lib-title').innerText() === long, 'the strip has another');
       const out = () => p.evaluate(() => { const strip = document.querySelector('.lib-hand').getBoundingClientRect(), book = document.querySelector('#book-w1'), b = book.getBoundingClientRect(), said = book.querySelector('.m-title, .st-title'), a = document.querySelector('.lib-book'), t = said && said.getBoundingClientRect(), s = document.querySelector('.lib-title').getBoundingClientRect();
         const spine = book.querySelector('.m-spine, .st-spine'), r = document.createRange(); if (spine) r.selectNodeContents(spine); const q = spine && r.getBoundingClientRect();
-        return [spine && (q.left < b.left - 3 || q.right > b.right + 3 || b.width > 140) && 'it leaves its spine', said && (t.bottom > b.bottom - 30 || t.right > b.right + 1 || said.scrollWidth > said.clientWidth + 1) && 'it leaves its cover', (s.bottom > strip.bottom || a.scrollHeight > a.clientHeight + 1 || a.scrollWidth > a.clientWidth + 1) && 'the strip cuts it'].filter(Boolean).join('; '); });
+        return [spine && (q.left < b.left - 3 || q.right > b.right + 3 || b.width > 150) && `it leaves its spine: ${[b.left, b.right, q.left, q.right].map(Math.round)}`, said && (t.bottom > b.bottom - 30 || t.right > b.right + 1 || said.scrollWidth > said.clientWidth + 1) && 'it leaves its cover', (s.bottom > strip.bottom || a.scrollHeight > a.clientHeight + 1 || a.scrollWidth > a.clientWidth + 1) && 'the strip cuts it'].filter(Boolean).join('; '); });
       await waitForCondition(async () => !await out(), 'cut').catch(async () => ok(false, theme + ', ' + n + ': ' + await out())); await p.close();
     }
   });

@@ -68,7 +68,7 @@ function hankFacts(w, refTime) {
   const months = lastIso ? Math.max(0, (refTime - Date.parse(lastIso)) / 2.63e9) : 6;
   const wraps = w.mine ? 0 : Math.min(6, w.timesRead || 0);
   const tie = w.mine
-    ? Math.max(0.08, Math.min(0.95, (w.words || 0) / Math.max(1, w.targetWords || 60000)))
+    ? (w.targetWords ? Math.max(0.08, Math.min(0.95, (w.words || 0) / w.targetWords)) : null)   // without a length of yours there is nothing to be on the way to
     : (w.status === 'reading' ? Math.max(0.06, Math.min(0.94, w.progress || 0.35)) : null);
   return {
     col: kindDye(w),

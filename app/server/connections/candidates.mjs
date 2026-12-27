@@ -19,6 +19,7 @@ import {
   stemWord,
   STOP_WORDS,
 } from './text-utils.mjs';
+import { sameName } from '../notes/same-name.mjs';
 import { extractArchiveUnitsAsync, resolveArchiveRefText } from './units.mjs';
 import { buildUnitEmbeddings, computeConceptProfile, CONCEPT_AXES, dotProduct } from './embeddings.mjs';
 import {
@@ -2122,8 +2123,8 @@ function resolveAboutIndices(units, aboutRef) {
     ? raw.slice('note-folder:'.length).replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
     : null;
   const target = normNote || raw;
-  const targetLower = target.toLowerCase();
-  const folderLower = folderPrefix === '.' ? '' : (folderPrefix ? folderPrefix.toLowerCase() : null);
+  const targetLower = sameName(target);
+  const folderLower = folderPrefix === '.' ? '' : (folderPrefix ? sameName(folderPrefix) : null);
 
   const matched = new Set();
   for (let i = 0; i < units.length; i++) {
@@ -2134,7 +2135,7 @@ function resolveAboutIndices(units, aboutRef) {
     }
     if (isFolder) {
       if (u.type === 'linked-note') {
-        const uf = String(u.folder || '').toLowerCase();
+        const uf = sameName(String(u.folder || ''));
         if (folderLower === '' || uf === folderLower || uf.startsWith(`${folderLower}/`)) {
           matched.add(i);
         }
@@ -2147,7 +2148,7 @@ function resolveAboutIndices(units, aboutRef) {
       u.workId === target ||
       u.textId === target ||
       u.manuscriptId === target ||
-      (normNote && u.type === 'linked-note' && u.ref.toLowerCase() === targetLower)
+      (normNote && u.type === 'linked-note' && sameName(u.ref) === targetLower)
     ) {
       matched.add(i);
     }

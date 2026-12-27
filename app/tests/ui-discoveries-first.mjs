@@ -144,6 +144,32 @@ try {
     await page.keyboard.press('ArrowRight'); await page.waitForFunction((x) => document.querySelector('.lf-words').innerText === x, say(7)); assert.deepEqual([...new Set(saw)], ['1|4', '7|10']);
   });
 
+  await runner.check('two passages that share no word have a heading that is read out and not seen: the names of both', async () => {
+    await open(); const h1 = page.locator('.finds h1'); assert.equal(await h1.count(), 1); assert.equal(await h1.textContent(), 'Note 1 and Note 4'); assert.ok((await h1.boundingBox()).width < 2, 'it is seen');
+  });
+
+  await runner.check('a question about two passages goes when you step to two others', async () => {
+    await page.route('**/api/discoveries/settings', async (r) => { const x = await r.fetch(); await r.fulfill({ json: { ...await x.json(), asks: true } }); }); await open(); const n = looks.length;
+    for (const step of [() => page.keyboard.press('ArrowRight'), () => page.getByRole('button', { name: 'Previous', exact: true }).click()]) {
+      const was = await page.innerText('.fd-step span'); await page.getByRole('button', { name: 'Ask Claude Code' }).click(); await line.waitFor();
+      await step(); await page.waitForFunction((x) => document.querySelector('.fd-step span').innerText !== x, was); assert.equal(await line.count(), 0, 'it stands under the next ones');
+    }
+    assert.equal(looks.length, n); await page.unroute('**/api/discoveries/settings');
+  });
+
+  await runner.check('a page of your draft stands without its signs, and the words that were found are lifted, not others like them', async () => {
+    const said = 'the ferry waits', para = `Some hold that ${said} for nobody [@smith2001, 12]. Yet *all* winter [see @doe1999; @smith2001] ${said}, and nobody comes.`, start = para.lastIndexOf(said);
+    put('manuscripts/ms-ferry/01.md', `# The house\n\nBefore the lake.[^1]\n\n## The lake house\n\n${para}\n\n[@smith2001]\n\nWrite to me [at noon @ the pier].\n\n[^1]: A coin of [@doe1999] silver.\n`);
+    const find = (id, node) => put(`discoveries/${id}.json`, { id, agent: 'claude', title: 'Waiting', thesis: 'Both wait.', strength: 0.8, status: 'kept', date: '2026-12-22', nodes: [node, { ref: 't-pond-1:1', start: 0, end: 20, quote: LOON.slice(0, 20) }] });
+    find('d-011', { ref: 'ms-ferry/01:4', start, end: start + said.length, quote: said }); find('d-012', { ref: 'ms-ferry/01', start: 0, end: 0, quote: para.slice(para.indexOf('Yet')) }); find('d-013', { ref: 'ms-ferry/01', start: 0, end: 0, quote: 'A coin of [@doe1999] silver.' });
+    const leaf = async (id) => { await open('discovery/' + id); await page.waitForSelector('.leaf.own .is-head'); return page.locator('.leaf.own'); };
+    const own = await leaf('d-011'), first = 'Some hold that the ferry waits for nobody. Yet |all| winter|the ferry waits,|and nobody comes.';
+    assert.deepEqual((await own.locator('.lf-p').evaluateAll((all) => all.map((p) => [...p.childNodes].map((x) => x.textContent).join(p.querySelector('.lf-words') ? '|' : '')))), ['Before the lake.1', 'The lake house', first, 'Write to me [at noon @ the pier].', 'A coin of silver.']);
+    assert.equal(await own.locator('.is-head').innerText(), 'The lake house'); assert.equal(await own.locator('.lf-words').innerText(), said + ','); assert.equal(await own.locator('.lf-words').evaluate((w) => w.previousSibling.textContent), ' winter', 'the first ones are lifted');
+    assert.equal(await (await leaf('d-012')).locator('.lf-words').innerText(), 'Yet all winter the ferry waits, and nobody comes.'); assert.equal(await (await leaf('d-013')).locator('.lf-words').innerText(), 'A coin of silver.');
+    for (const id of ['d-011', 'd-012', 'd-013']) fs.rmSync(path.join(dir, 'discoveries', id + '.json'));
+  });
+
   await runner.check('where so few are kept that all of them stand whole, / opens Search', async () => {
     await open('discovery/kept').catch(() => {}); await page.waitForSelector('.ix.few .ix-row'); await page.keyboard.press('/'); await page.waitForFunction(() => document.getElementById('finder').contains(document.activeElement)); await page.keyboard.press('Escape');
   });

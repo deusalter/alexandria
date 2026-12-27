@@ -2121,9 +2121,12 @@ const t0 = performance.now();
 const startP = 32;
 let loadGen = null, loadP = startP, loadDone = false;
 let shownP = startP, prevShownP = null, transT0 = 0;
-function frame(now, dt, wind) {
+/** How long, in ms, a picture may spend on what is still being worked out. Where the pictures follow each other slowly, because drawing them takes long,
+    it is up to half of the time between them: so much for each picture alone, and the titles would come only after a hundred of them. */
+const mayTake = (real) => (real > 1 / 30 ? Math.min(250, real * 500) : 6);
+function frame(now, dt, wind, real = dt) {
   if (waysStale()) { AGG.gen = findWays(); AGG.ms = 0; }
-  stepAggregates(6);
+  stepAggregates(mayTake(real));
   const cpu0 = performance.now();
   last = now; state.dt = dt;
   frames.push(dt * 1000); if (frames.length > 120) frames.shift();
@@ -2133,7 +2136,7 @@ function frame(now, dt, wind) {
   if (!loadDone) {
     if (!loadGen) { loadGen = relaxSteps(Q.get('relax') === '0' ? 0 : RX.it); }
     let p = 1, r;
-    for (let k = 0; k < 6; k++) { r = loadGen.next(); if (r.done) break; p = r.value; }
+    for (let k = 0, t0 = performance.now(); k < 6 || (real > 1 / 30 && performance.now() - t0 < mayTake(real)); k++) { r = loadGen.next(); if (r.done) break; p = r.value; }
     refreshGeometry(); if (!state.fitted) { fit(true); state.fitted = true; }
     R.setPositions(X, Y, rank, comm); R.computeField(bounds, FS1, FS2);
     const want = r.done ? null : (p < 0.3 ? 32 : p < 0.6 ? 16 : 8);

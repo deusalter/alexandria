@@ -152,6 +152,16 @@ try {
     write('memory/notes/Reading/On keeping a pond.md', POND);
   });
 
+  await runner.check('a note changed in another program while it lies open here is followed at once', async () => {
+    await at('discovery/d-001');
+    await page.waitForSelector('.leaf.l strong');
+    write('memory/notes/Reading/On keeping a pond.md', POND.replace('- the bean-field', '- the bean-field\n- the ice in March'));
+    await page.waitForFunction(() => document.querySelector('.leaf.l .lf-text')?.textContent.includes('the ice in March'));
+    must((await page.innerText('.leaf.l .lf-words')) === 'I used to read this as thrift, and now I think again.', 'other words are lifted');
+    write('memory/notes/Reading/On keeping a pond.md', POND);
+    await page.waitForFunction(() => !document.querySelector('.leaf.l .lf-text').textContent.includes('the ice in March'));
+  });
+
   await runner.check('in the index a note goes by its name, and no title is cut; one alone stands there whole', async () => {
     await at('discovery/kept');
     await page.waitForSelector('.ix-row');

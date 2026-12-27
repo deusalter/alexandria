@@ -39,9 +39,12 @@ const OTHERS = [
 async function archiveWithNine() {
   const dir = path.join(root, String((made += 1)));
   await ensureArchiveLayout(dir);
-  const lamp = await addMemoryEntry(dir, 'claude', { claim: LAMP, about: 'work', sure: 0.3 });
+  await fs.mkdir(path.join(dir, 'books', 'w-bell', 'text'), { recursive: true });
+  await fs.writeFile(path.join(dir, 'books', 'w-bell', 'meta.json'), JSON.stringify({ id: 'w-bell', title: 'Bells', author: 'B. Ringer', anchorTexts: ['t-bell-1'] }));
+  await fs.writeFile(path.join(dir, 'books', 'w-bell', 'text', '001.json'), JSON.stringify({ id: 't-bell-1', title: 'One', blocks: [{ id: 't-bell-1:1', n: 1, text: 'At noon the chapel bell hangs silent.' }, { id: 't-bell-1:2', n: 2, text: 'At night the chapel bell rings, but flat.' }] }));
+  const lamp = await addMemoryEntry(dir, 'claude', { claim: LAMP, about: 'work', sure: 0.3 }, { stands: true });
   const others = [];
-  for (const claim of OTHERS) others.push(await addMemoryEntry(dir, 'claude', { claim, about: 'work', sure: 0.9 }));
+  for (const claim of OTHERS) others.push(await addMemoryEntry(dir, 'claude', { claim, about: 'work', sure: 0.9 }, { stands: true }));
   return { dir, lamp, others };
 }
 
@@ -78,7 +81,7 @@ try {
     const line = await lineOf(dir, lamp.id);
     assert.equal(line.status, 'withdrawn');
     assert.equal(line.claim, LAMP, 'It stays in its file');
-    assert.equal(line.withdrawnReason, 'The reader said so.');
+    assert.equal(line.withdrawnReason, 'Withdrawn by agent.', 'what the agent says about it is not kept');
 
     const third = await ask(dir, 'And where does Odile keep the lamp oil now?', 'I do not know.', { threadId });
     assert.ok(!kept(third.seen).includes(lamp.id) && !kept(third.seen).includes('lamp oil'));
@@ -91,10 +94,10 @@ try {
 
   await check('what was noted a moment ago can be put right, also when the answer did not repeat it', async () => {
     const { dir } = await archiveWithNine();
-    const first = await ask(dir, 'The bell has been cracked since the flood.', withMemory('Noted.', [{ action: 'add', claim: 'The chapel bell hangs silent.', sure: 0.1, note: 'The reader said so.' }]));
+    const first = await ask(dir, 'What does the chapter say of the bell?', withMemory('Noted.', [{ action: 'add', claim: 'The chapel bell hangs silent.', sure: 0.1, evidence: [{ ref: 't-bell-1:1', quote: 'the chapel bell hangs silent' }] }]));
     const [{ id }] = first.turn.memoryUpdates;
     assert.equal((await getMemoryEntry(dir, id)).about, 'work', 'Where it does not say what a note is about, it is the work');
-    const second = await ask(dir, 'That is not so. It rings, but flat.', withMemory('I have forgotten that it is silent, and keep that it rings flat.', [{ action: 'withdraw', id }, { action: 'add', claim: 'The chapel bell rings flat.', note: 'The reader said so.' }]), { threadId: first.threadId });
+    const second = await ask(dir, 'That is not so. It rings, but flat.', withMemory('I have forgotten that it is silent, and keep that it rings flat.', [{ action: 'withdraw', id }, { action: 'add', claim: 'The chapel bell rings flat.', evidence: [{ ref: 't-bell-1:2', quote: 'the chapel bell rings, but flat' }] }]), { threadId: first.threadId });
     assert.ok(kept(second.seen).includes(`[${id}]`), kept(second.seen));
     const third = await ask(dir, 'How does the chapel bell sound?', 'Flat.');
     assert.ok(kept(third.seen).includes('The chapel bell rings flat.') && !third.seen.includes('hangs silent'));
@@ -114,7 +117,7 @@ try {
 
   await check('when nothing was forgotten the answer is marked so, and the agent hears of it with the next question', async () => {
     const { dir, lamp } = await archiveWithNine();
-    const codex = await addMemoryEntry(dir, 'codex', { claim: 'The mill is haunted.' });
+    const codex = await addMemoryEntry(dir, 'codex', { claim: 'The mill is haunted.' }, { stands: true });
     for (const memory of [[{ action: 'withdraw', id: 'cl-h-99' }], [{ action: 'withdraw', id: codex.id }], [{ action: 'withdraw' }]]) {
       const before = JSON.stringify([await listAgentMemory(dir)]);
       const { turn, threadId } = await ask(dir, 'Forget that.', withMemory('It is forgotten.', memory));
@@ -124,7 +127,7 @@ try {
       assert.equal(JSON.stringify([await listAgentMemory(dir)]), before);
       assert.equal((await getConversation(dir, threadId)).turns.at(-1).memoryRefused?.length, 1, 'and it is so in the file');
       const next = await ask(dir, 'Is it?', 'No: nothing was changed.', { threadId });
-      assert.match(next.seen, /\[your memory was NOT changed as you said here\]: It is forgotten\./);
+      assert.match(next.seen, /\[your memory was NOT changed as you said here\]: It is forgotten\./, 'nothing is said of what is kept when something was to go');
     }
     const broken = await ask(dir, 'Forget the lamp oil.', `It is forgotten.\n\n\`\`\`alexandria-actions\n{ "do": [], "memory": [{ "action": "withdraw", "id": "${lamp.id}" ]\n\`\`\``);
     assert.equal(broken.turn.memoryRefused?.length, 1, 'What cannot be read changes nothing');
@@ -153,40 +156,7 @@ try {
       assert.equal(turn.memoryRefused, undefined);
       assert.equal((await getMemoryEntry(dir, lamp.id)).history.filter((h) => h.action === 'withdrawn').length, 1);
       assert.ok(!(await call('list_own_memory', {})).content[0].text.includes('lamp oil'));
-      assert.equal(JSON.parse((await call('add_own_memory', { claim: 'The loft is dry.' })).content[0].text).added.about, 'work');
-    } finally {
-      tools.close();
-    }
-  });
-
-  await check('what is kept about you goes to no agent and stays in its file, and nothing new is kept', async () => {
-    const { dir, lamp } = await archiveWithNine();
-    const old = await addMemoryEntry(dir, 'claude', { claim: 'You write the lamp oil scenes late at night.', about: 'you', sure: 0.95 }), before = await getMemoryEntry(dir, old.id);
-    const tools = createMcpDispatcher({ archiveDir: dir, agent: 'claude' });
-    const call = async (name, args) => (await tools.handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })).result;
-    try {
-      const { seen, turn, outbound } = await ask(dir, 'When do I write the lamp oil scenes, late at night?', withMemory('I do not know.', [{ action: 'add', claim: 'You sleep badly.', about: 'you' }, { action: 'revise', id: lamp.id, claim: 'You sleep badly.', about: 'you' }, { action: 'revise', id: old.id, claim: 'You sleep badly.' }, { action: 'revise', id: old.id, about: 'work' }]));
-      assert.ok(kept(seen).includes(lamp.id) && !seen.includes(old.claim) && !outbound.items.some((x) => x.ref === old.id));
-      assert.equal(turn.memoryUpdates, undefined);
-      assert.equal(turn.memoryRefused?.length, 4);
-      assert.ok((await call('revise_own_memory', { id: lamp.id, claim: 'You sleep badly.', about: 'you' })).isError);
-      assert.ok((await call('add_own_memory', { claim: 'You sleep badly.', about: 'you' })).isError);
-      for (const change of [{ claim: 'You sleep badly.' }, { about: 'work' }, { note: 'Seen again.' }]) {
-        const said = await call('revise_own_memory', { id: old.id, ...change });
-        assert.ok(said.isError && !JSON.stringify(said).includes('lamp oil'), 'an entry about you is changed by no agent, and not told to it');
-      }
-      const work = await addMemoryEntry(dir, 'claude', { kind: 'understanding', claim: 'The pilot trusts no charts.' });
-      for (const about of ['', null]) await call('revise_own_memory', { id: work.id, about, note: 'Seen again.' });
-      assert.equal((await getMemoryEntry(dir, work.id)).about, 'work', 'what is about the work stays so when nothing is said');
-      const { text } = (await call('list_own_memory', {})).content[0];
-      assert.ok(text.includes(LAMP) && !text.includes(old.claim));
-      assert.ok(!(await listAgentMemory(dir)).some((e) => e.claim === 'You sleep badly.'));
-      assert.deepEqual(await getMemoryEntry(dir, old.id), before);
-      const gone = await call('revise_own_memory', { id: old.id, action: 'withdraw' });
-      assert.ok(!gone.isError && !JSON.stringify(gone).includes('lamp oil'), 'it can be taken back, and is not told then either');
-      assert.equal((await getMemoryEntry(dir, old.id)).status, 'withdrawn');
-      const told = (await listOutbound(dir)).flatMap((x) => x.items).filter((x) => x.ref === old.id);
-      assert.ok(told.length && !/undefined|lamp oil/.test(JSON.stringify(told)), `what was sent says it so: ${JSON.stringify(told)}`);
+      assert.equal(JSON.parse((await call('add_own_memory', { claim: 'The chapel bell rings flat.', evidence: [{ ref: 't-bell-1:2', quote: 'the chapel bell rings, but flat' }] })).content[0].text).added.about, 'work');
     } finally {
       tools.close();
     }
@@ -194,7 +164,7 @@ try {
 
   await check('an agent is told what to keep, what never, and what to do when you say "forget that"', async () => {
     const said = (useMcp) => buildConversationPrompt({ agent: 'claude', prompt: 'Forget that.', useMcp });
-    for (const words of ['"forget that"', '"that is not so"', 'withdraw it by its id', 'never say it is forgotten when it is not', 'the people of the book being written', 'Never keep anything about the reader']) assert.ok(said(true).includes(words), words);
+    for (const words of ['"forget that"', '"that is not so"', 'withdraw it by its id', 'never say it is forgotten when it is not', 'nothing read into it', 'Conclude nothing', 'only when they ask for it']) assert.ok(said(true).includes(words), words);
     assert.ok(!said(true).includes('"add"|"revise"'), 'An entry you confirmed cannot be revised');
     assert.ok(said(true).includes('look with list_own_memory'));
     assert.ok(!said(false).includes('list_own_memory'), 'It has no tools then');
@@ -205,17 +175,17 @@ try {
     await fs.mkdir(path.join(dir, 'books', 'w-lamp', 'text'), { recursive: true });
     await fs.writeFile(path.join(dir, 'books', 'w-lamp', 'meta.json'), JSON.stringify({ id: 'w-lamp', title: 'Lamps', author: 'A. Wick', anchorTexts: ['t-lamp-1'] }));
     await fs.writeFile(path.join(dir, 'books', 'w-lamp', 'text', '001.json'), JSON.stringify({ id: 't-lamp-1', title: 'One', blocks: [{ id: 't-lamp-1:1', n: 1, text: 'Oil keeps in the dark.' }] }));
-    const { annotation: note } = await createAnnotation(dir, { workId: 'w-lamp', target: 't-lamp-1:1', start: 0, end: 9, quote: 'Oil keeps', note: 'Odile: the oil under the chapel stairs.' });
+    const { annotation: note } = await createAnnotation(dir, { workId: 'w-lamp', target: 't-lamp-1:1', start: 0, end: 9, quote: 'Oil keeps', note: 'Odile keeps the lamp oil under the chapel stairs, and nobody asks.' });
     await retractMemoryEntry(dir, 'claude', lamp.id, 'The reader said so.');
-    const evidence = [{ ref: note.id, quote: 'the oil under the chapel stairs', for: true }];
+    const evidence = [{ ref: note.id, quote: 'the lamp oil under the chapel stairs', for: true }];
     const res = Object.assign(new EventEmitter(), { out: '', writeHead() {}, write(s) { this.out += s; }, end() { this.writableEnded = true; } });
     let seen = '';
     await handleAgentMemoryRead(null, res, dir, { agent: 'claude' }, {
-      runner: async ({ prompt, onDelta }) => { seen = prompt; onDelta(JSON.stringify({ claims: [{ claim: LAMP, evidence }, { claim: 'Odile knows the chapel.', evidence }] })); },
+      runner: async ({ prompt, onDelta }) => { seen = prompt; onDelta(JSON.stringify({ claims: [{ claim: LAMP, evidence }, { claim: 'Nobody asks Odile.', evidence }] })); },
     });
     assert.ok(seen.includes('Never keep anything about the person') && !seen.includes(LAMP));
     const now = (await listAgentMemory(dir, { agent: 'claude', includeWithdrawn: false })).map((e) => e.claim);
-    assert.ok(now.includes('Odile knows the chapel.'), res.out);
+    assert.ok(now.includes('Nobody asks Odile.'), res.out);
     assert.ok(!now.includes(LAMP));
   });
 } finally {

@@ -43,7 +43,7 @@ import {
   splitSentencesWithOffsets,
   STOP_WORDS,
 } from './text-utils.mjs';
-import { NOTES } from '../../ui/desk/withheld.js';
+import { NOTES, struck } from '../../ui/desk/withheld.js';
 
 const MAX_PARAGRAPH_CHARS = 20_000;
 const MIN_PARAGRAPH_WORDS = 10;
@@ -77,8 +77,6 @@ export function forgetWhileWritingTrouble(archiveDir) {
 }
 
 const AX_QUOTE_RE = /<!--\s*ax-quote\s+([^\r\n]*?)-->/g;
-const HTML_COMMENT_RE = NOTES;   // also one whose end is not in this paragraph
-const OBS_COMMENT_RE = /%%[\s\S]*?%%/g;
 const CITE_BRACKET_RE = /\[[^\[\]\r\n]*@[A-Za-z0-9_.:-]+[^\[\]\r\n]*\]/g;
 const CITE_KEY_RE = /@([A-Za-z0-9_.:-]+)/g;
 const QUOTED_SPAN_RE = /["“]([^"”\r\n]{16,320})["”]/g;
@@ -117,10 +115,7 @@ export function parseDraftParagraph(rawParagraph) {
     }
   }
 
-  let clean = raw
-    .replace(AX_QUOTE_RE, ' ')
-    .replace(HTML_COMMENT_RE, ' ')
-    .replace(OBS_COMMENT_RE, ' ');
+  let clean = struck(raw.replace(AX_QUOTE_RE, ' '), NOTES).replace(/\0+/g, ' ');   // also a note whose end is not in this paragraph
 
   for (const qm of clean.matchAll(QUOTED_SPAN_RE)) {
     const inner = normalizeText(qm[1]).replace(/\s+/g, ' ').trim();

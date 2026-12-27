@@ -111,7 +111,7 @@ async function main() {
         evidence: [
           { ref: 't-moby-dick-42:4', quote: 'Or is it, that as in essence whiteness is not so much a color', for: true },
         ],
-      });
+      }, { stands: true });
       assert.equal(e2.id, 'cx-h-01');
       assert.equal(e2.history[0].confidence, 0.85);
       assert.equal(e2.evidence[0].note, 'Or is it, that as in essence whiteness is not so much a color');
@@ -133,7 +133,7 @@ async function main() {
         (err) => err && err.statusCode === 403
       );
       await assert.rejects(
-        () => retractMemoryEntry(archiveDir, 'antigravity', 'cl-u-01', 'wrong'),
+        () => retractMemoryEntry(archiveDir, 'antigravity', 'cx-h-01', 'wrong'),
         (err) => err && err.statusCode === 403
       );
 
@@ -190,9 +190,9 @@ async function main() {
     });
 
     await check('Agent memory: deleted IDs are never reused and hand-written entries without ID can be contested and deleted', async () => {
-      const first = await addMemoryEntry(archiveDir, 'antigravity', { claim: 'First ag claim.' });
+      const first = await addMemoryEntry(archiveDir, 'antigravity', { claim: 'First ag claim.' }, { stands: true });
       await deleteMemoryEntry(archiveDir, first.id);
-      const second = await addMemoryEntry(archiveDir, 'antigravity', { claim: 'Second ag claim.' });
+      const second = await addMemoryEntry(archiveDir, 'antigravity', { claim: 'Second ag claim.' }, { stands: true });
       assert.notEqual(second.id, first.id, 'Deleted memory ID must never be reused');
 
       // Hand-written entries without explicit ids: deleting the first must pin the second's id
@@ -203,7 +203,7 @@ async function main() {
         const f = path.join(handDir, 'memory', 'agents', 'claude', 'understanding.jsonl');
         await fs.writeFile(
           f,
-          '{"title":"public","text":"public","about":"work"}\n{"title":"PRIVATE","text":"PRIVATE secret"}\n',
+          '{"title":"public","text":"public","about":"work","stands":true}\n{"title":"PRIVATE","text":"PRIVATE secret","about":"work","stands":true}\n',
           'utf8'
         );
         await setExclusion(handDir, 'cl-u-02', true);
@@ -233,7 +233,7 @@ async function main() {
           await ensureArchiveLayout(emptyIdDir);
           await fs.writeFile(
             path.join(emptyIdDir, 'memory', 'agents', 'claude', 'understanding.jsonl'),
-            '{"id":"","title":"public","text":"public"}\n{"id":"","title":"PRIVATE","text":"PRIVATE secret"}\n',
+            '{"id":"","title":"public","text":"public","about":"work","stands":true}\n{"id":"","title":"PRIVATE","text":"PRIVATE secret","about":"work","stands":true}\n',
             'utf8'
           );
           await setExclusion(emptyIdDir, 'cl-u-02', true);
@@ -247,12 +247,12 @@ async function main() {
         const dupDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-dup-id-'));
         try {
           await ensureArchiveLayout(dupDir);
-          const a1 = await addMemoryEntry(dupDir, 'claude', { kind: 'understanding', claim: 'first' });
-          await addMemoryEntry(dupDir, 'claude', { kind: 'understanding', claim: 'second' });
+          const a1 = await addMemoryEntry(dupDir, 'claude', { kind: 'understanding', claim: 'first' }, { stands: true });
+          await addMemoryEntry(dupDir, 'claude', { kind: 'understanding', claim: 'second' }, { stands: true });
           await deleteMemoryEntry(dupDir, a1.id);
           await fs.appendFile(
             path.join(dupDir, 'memory', 'agents', 'claude', 'understanding.jsonl'),
-            '{"title":"hand written","text":"hand written"}\n',
+            '{"title":"hand written","text":"hand written","about":"work","stands":true}\n',
             'utf8'
           );
           const allDup = await listAgentMemory(dupDir, { agent: 'claude' });
@@ -269,7 +269,7 @@ async function main() {
       }
 
       // Agent cannot rewrite a confirmed entry's claim, even after retract + restore, or a held entry with a reply.
-      const confEntry = await addMemoryEntry(archiveDir, 'claude', { kind: 'hypothesis', claim: 'You like A.' });
+      const confEntry = await addMemoryEntry(archiveDir, 'claude', { kind: 'hypothesis', claim: 'You like A.' }, { stands: true });
       await contestMemoryEntry(archiveDir, confEntry.id, { stance: 'confirmed', text: 'Yes, A.' });
       await assert.rejects(
         () => reviseMemoryEntry(archiveDir, 'claude', confEntry.id, { claim: 'Changed claim.', replaceEvidence: true, evidence: [] }),
@@ -284,7 +284,7 @@ async function main() {
         (err) => err && err.statusCode === 403
       );
 
-      const heldWithReply = await addMemoryEntry(archiveDir, 'claude', { claim: 'You like A.' });
+      const heldWithReply = await addMemoryEntry(archiveDir, 'claude', { claim: 'You like A.' }, { stands: true });
       await contestMemoryEntry(archiveDir, heldWithReply.id, { status: 'held', text: 'Yes, A.' });
       await assert.rejects(
         () => reviseMemoryEntry(archiveDir, 'claude', heldWithReply.id, { claim: 'B' }),
@@ -311,7 +311,7 @@ async function main() {
       );
 
       // Newer rejected/contested verdict replaces stale statusBeforeWithdraw from an earlier confirmation.
-      const seq = await addMemoryEntry(archiveDir, 'codex', { kind: 'hypothesis', claim: 'Sequence claim.' });
+      const seq = await addMemoryEntry(archiveDir, 'codex', { kind: 'hypothesis', claim: 'Sequence claim.' }, { stands: true });
       await contestMemoryEntry(archiveDir, seq.id, { stance: 'confirmed', text: 'Yes.' });
       await retractMemoryEntry(archiveDir, 'codex', seq.id, 'Retract.');
       await contestMemoryEntry(archiveDir, seq.id, { stance: 'rejected', text: 'No, that is wrong.' });
@@ -341,7 +341,7 @@ async function main() {
         claim: 'Research Q',
         findings: ['A is true'],
         sources: [{ title: 'Good source' }],
-      });
+      }, { stands: true });
       await contestMemoryEntry(archiveDir, confRes.id, { stance: 'confirmed', text: 'Yes, right.' });
       await assert.rejects(
         () => reviseMemoryEntry(archiveDir, 'claude', confRes.id, { findings: ['Opposite'], sources: [{ title: 'Other' }], about: 'you' }),
@@ -349,7 +349,7 @@ async function main() {
       );
 
       // Restoring a contested entry allows the agent to revise it again while keeping the reader's words.
-      const toRestore = await addMemoryEntry(archiveDir, 'claude', { claim: 'Restorable claim.' });
+      const toRestore = await addMemoryEntry(archiveDir, 'claude', { claim: 'Restorable claim.' }, { stands: true });
       await contestMemoryEntry(archiveDir, toRestore.id, { text: 'Wait on this.' });
       const restoredEntry = await restoreMemoryEntry(archiveDir, toRestore.id);
       assert.equal(restoredEntry.status, 'held');
@@ -362,7 +362,7 @@ async function main() {
         kind: 'interpretation',
         claim: 'No target.',
         evidence: [{ quote: 'only a quote' }],
-      });
+      }, { stands: true });
       assert.equal(noTarget.target, '');
       assert.equal(noTarget.evidence[0].ref, '');
     });
@@ -408,11 +408,11 @@ async function main() {
         const memFromExcludedBook = await addMemoryEntry(privDir, 'claude', {
           claim: 'About the whale in Moby-Dick.',
           evidence: [{ ref: 't-moby-dick-3:1', quote: 'SECRET excluded passage' }],
-        });
+        }, { stands: true });
         const memDirectExcluded = await addMemoryEntry(privDir, 'claude', {
           claim: 'Direct private memory about voyages.',
           evidence: [],
-        });
+        }, { stands: true });
         await setExclusion(privDir, memDirectExcluded.id, true);
 
         const selected = await selectRelevantMemory(privDir, 'claude', { prompt: 'whale voyages' });
@@ -439,7 +439,7 @@ async function main() {
         const memAnchorEv = await addMemoryEntry(privDir, 'claude', {
           claim: 'Ahab says SECRET',
           evidence: [{ textId: 't-moby-dick-1', block: 1, quote: 'SECRET' }],
-        });
+        }, { stands: true });
         assert.equal(memAnchorEv.evidence[0].ref, 't-moby-dick-1:1');
         const anchorEvPrev = await previewOutbound(privDir, { memoryEntries: [memAnchorEv] });
         assert.equal(anchorEvPrev.willSend.length, 0);
@@ -450,7 +450,7 @@ async function main() {
           kind: 'research',
           claim: 'Research citing excluded book by textId',
           sources: [{ title: 'Chapter 1', textId: 't-moby-dick-1' }],
-        });
+        }, { stands: true });
         assert.equal(memSourceEv.sources[0].ref, 't-moby-dick-1');
         const srcPrev = await previewOutbound(privDir, { memoryEntries: [memSourceEv] });
         assert.equal(srcPrev.willSend.length, 0);
@@ -550,7 +550,7 @@ async function main() {
           const d = ${JSON.stringify(concDir)};
           for (let i = 0; i < 40; i++) {
             await m.recordOutbound(d, { agent: 'claude', items: [{ ref: 't-a-1:1', text: '${tag}-' + i }] });
-            await m.addMemoryEntry(d, 'claude', { claim: 'Claim ${tag}-' + i });
+            await m.addMemoryEntry(d, 'claude', { claim: 'Claim ${tag}-' + i }, { stands: true });
           }
         `;
         await Promise.all([runWorker(workerCode('p1')), runWorker(workerCode('p2'))]);

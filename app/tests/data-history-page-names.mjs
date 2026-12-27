@@ -55,6 +55,14 @@ try {
     is('manuscripts/ms-salt/01-the-keeper-s-lamp.md', 'The keeper’s two lamps', 'Salt and Rope'); is('manuscripts/ms-salt/02-ou.md', 'Où ?', 'Salt and Rope'); is('manuscripts/ms-salt/manuscript.json', 'Salt and Rope');
   });
   await check('a note, and a file of yours in a draft, keep the names of their files', () => { assert.equal(now['memory/notes/Bar/Keepers.md'], null); assert.equal(now['manuscripts/ms-salt/spare.md'], null); });
+  await check('a chapter without a title goes by its place in the draft, not by the number of its file; in an essay it has none', async () => {
+    const chapters = [{ n: 3, title: '', file: '03-chapter.md' }, { n: 1, title: '', file: '01-chapter.md' }];
+    for (const [id, kind] of [['ms-weir', 'novel'], ['ms-ferry', 'essay']]) { put(`manuscripts/${id}/manuscript.json`, { id, kind, title: 'Weir', chapters }); for (const c of chapters) put(`manuscripts/${id}/${c.file}`, 'Words.'); }
+    assert.deepEqual(await nameOfPage(dir, 'manuscripts/ms-weir/03-chapter.md'), { name: 'Chapter 1', of: 'Weir' }); assert.equal((await nameOfPage(dir, 'manuscripts/ms-weir/01-chapter.md')).name, 'Chapter 2');
+    assert.equal((await nameOfPage(dir, 'manuscripts/ms-ferry/03-chapter.md')).name, 'Untitled');
+    assert.match(await nameOfCopyBefore(dir, '2026-12-10', 'manuscripts/ms-weir/03-chapter.md'), /^Before Chapter 1 came back/);
+    gone('manuscripts/ms-weir'); gone('manuscripts/ms-ferry');
+  });
   await check('one page by itself is called the same, and nothing is written', async () => {
     assert.deepEqual(await nameOfPage(dir, 'notes/w-lights.jsonl'), { name: 'Lights & Lamps', of: null }); assert.equal(await nameOfPage(dir, 'memory/notes/Bar/Keepers.md'), null);
     assert.deepEqual(await nameOfPage(dir, 'manuscripts/ms-salt/02-ou.md', id), { name: 'Où ?', of: 'Salt and Rope' }, 'one that is gone, as on its last day'); assert.equal(await nameOfPage(dir, 'manuscripts/ms-salt/02-ou.md'), null);

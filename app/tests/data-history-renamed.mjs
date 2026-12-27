@@ -10,6 +10,8 @@ import { ensureArchiveLayout } from '../server/archive.mjs';
 import { copyToTrash } from '../server/fs-atomic.mjs';
 import { captureArchiveSnapshot, forgetHistoryPaths, getPageVersionDetail, listPageHistory, noteThatWas, restorePageVersion } from '../server/history/engine.mjs';
 import { restoreArchiveToDaySafe } from '../server/history/restore.mjs';
+import { getGraphTimeline } from '../server/graph-days.mjs';
+import { closeAllArchiveIndexes, closeArchiveIndex } from '../server/index-db.mjs';
 import { closeAllNoteIndexes, syncNoteIndex } from '../server/notes/index-db.mjs';
 import { moveNoteOrFolder, restoreTrash, trashPath } from '../server/notes/store.mjs';
 
@@ -81,6 +83,83 @@ try {
     const a = await lamp();
     const old = await a.history('Untitled.md');
     assert.deepEqual([old.path, old.versions.length], [`${N}The lamp.md`, 3]);
+  });
+
+  // The day that the graph gives each note, and what the newest copy says of it.
+  const inGraph = async (a) => {
+    closeArchiveIndex(a.dir);
+    return Object.fromEntries((await getGraphTimeline(a.dir)).nodes.filter((n) => n.id.startsWith('note:')).map((n) => [n.id.slice(5, -3), n.day && Number(n.day.slice(-2))]));
+  };
+  const daysOfHistory = async (a) => (await fs.readdir(path.join(a.dir, 'history', 'days'))).map((n) => path.join(a.dir, 'history', 'days', n));
+  const inCopy = async (a) => {
+    const copies = await Promise.all((await daysOfHistory(a)).map(async (file) => JSON.parse(await fs.readFile(file, 'utf8'))));
+    const { files } = copies.sort((x, y) => (x.at < y.at ? 1 : -1))[0];
+    return Object.fromEntries(files.filter((f) => f.path.startsWith(N)).map((f) => [f.path.slice(N.length, -3), /^before/.test(f.since) ? null : Number(f.since.slice(-2))]));
+  };
+  const daysAre = async (a, days, said) => assert.deepEqual([await inGraph(a), await inCopy(a)], [days, days], said);
+  /** Old is there from the start, Untitled since the 2nd. */
+  const begun = async () => {
+    const a = await archive();
+    at(1); await a.write('Old.md', 'old\n'); await a.morning();
+    at(2); await a.write('Untitled.md', 'fog\n'); await a.morning();
+    return a;
+  };
+
+  await check('in the graph a note that you renamed and wrote in keeps its first day, and a new one with the old name has its own', async () => {
+    const a = await begun();
+    at(3, 8); await a.rename('Untitled.md', 'Fog.md'); await a.write('Fog.md', 'fog, and more\n');
+    assert.equal((await inGraph(a)).Fog, 2, 'before the next copy');
+    at(3); await a.morning();
+    await daysAre(a, { Old: null, Fog: 2 });
+    at(4, 8); await a.write('Untitled.md', 'another\n');
+    assert.deepEqual(await inGraph(a), { Old: null, Fog: 2, Untitled: null }, 'no copy has the new one yet');
+    at(4); await a.morning();
+    await daysAre(a, { Old: null, Fog: 2, Untitled: 4 });
+    // The name is used again and again.
+    at(5, 8); await a.rename('Untitled.md', 'Lamp.md'); await a.write('Lamp.md', 'another, longer\n'); await a.write('Untitled.md', 'a third\n');
+    at(5); await a.morning();
+    at(6, 8); await a.rename('Untitled.md', 'Rope.md'); await a.write('Untitled.md', 'a fourth\n');
+    at(6); await a.morning();
+    await daysAre(a, { Old: null, Fog: 2, Lamp: 4, Rope: 5, Untitled: 6 });
+  });
+
+  await check('also with a copy before and one after the rename on one day, with its folder renamed, and when old copies are gone', async () => {
+    const a = await begun();
+    at(3); await a.write('Things/Bell.md', 'bell\n'); await a.morning();
+    at(4); await a.morning();
+    at(4, 10); await a.rename('Untitled.md', 'Fog.md'); await a.write('Fog.md', 'fog, and more\n'); await a.write('Untitled.md', 'another\n');
+    await a.rename('Things', 'Sounds'); await a.write('Sounds/Bell.md', 'bell, louder\n'); await a.write('Things/Bell.md', 'a new bell\n');
+    at(4, 11); await captureArchiveSnapshot(a.dir, { name: 'By hand' });
+    const days = { Old: null, Fog: 2, Untitled: 4, 'Sounds/Bell': 3, 'Things/Bell': 4 };
+    await daysAre(a, days);
+    at(5); await a.morning();
+    for (const file of await daysOfHistory(a)) if (!path.basename(file).startsWith('2026-12-05')) await fs.rm(file);
+    await daysAre(a, days, 'only the last copy is left');
+    at(6); await a.morning();
+    await daysAre(a, days, 'and the next one');
+  });
+
+  await check('a wrong first day in a copy from before is put right while an older copy tells', async () => {
+    const a = await begun();
+    at(3, 8); await a.rename('Untitled.md', 'Fog.md'); await a.write('Fog.md', 'fog, and more\n'); await a.write('Untitled.md', 'another\n');
+    at(3); await a.morning();
+    const file = (await daysOfHistory(a)).find((x) => path.basename(x).startsWith('2026-12-03'));
+    const rec = JSON.parse(await fs.readFile(file, 'utf8'));
+    for (const f of rec.files) f.since = { [`${N}Fog.md`]: '2026-12-03', [`${N}Untitled.md`]: '2026-12-02' }[f.path] || f.since;
+    await fs.writeFile(file, JSON.stringify(rec));
+    at(4); await a.morning();
+    await daysAre(a, { Old: null, Fog: 2, Untitled: 3 });
+  });
+
+  await check('the day of a note whose earlier days you had forgotten does not come back, neither to it nor to a new one', async () => {
+    const a = await begun();
+    at(3, 8); await a.rename('Untitled.md', 'Fog.md'); await a.write('Fog.md', 'fog, and more\n');
+    at(3); await a.morning();
+    at(3, 12); await forgetHistoryPaths(a.dir, { relPath: `${N}Fog.md` });
+    await a.write('Untitled.md', 'another\n');
+    assert.deepEqual(await inGraph(a), { Old: null, Fog: null, Untitled: null });
+    at(4); await a.morning();
+    await daysAre(a, { Old: null, Fog: 4, Untitled: 4 });
   });
 
   await check('who asks for it by its old name is told the new one, but not once another note had that name', async () => {
@@ -421,6 +500,7 @@ try {
   });
 } finally {
   mock.timers.reset();
+  closeAllArchiveIndexes();
   await closeAllNoteIndexes?.();
   await fs.rm(tmpRoot, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
 }

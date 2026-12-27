@@ -38,7 +38,8 @@ else {
       await fill('.pp-about', 'The ferry is late.'); equal(kept().chapters[0].summary, 'The ferry is late.', 'what happens in it'); await fill('.pp-book', ' at Night'); equal(kept().title, 'The Ferry at Night', 'its title');
     });
     await runner.check('a question half typed beside the manuscript is not lost with the window: you are asked first', async () => {
-      t = await start(); await t.page.route('**/api/agents', (r) => r.fulfill({ json: [{ id: 'claude', installed: true }] })); await t.app.evaluate(({ dialog }) => { globalThis.asked = []; dialog.showMessageBoxSync = (_, o) => { globalThis.asked.push(o.buttons.join()); return globalThis.asked.length < 4 ? 1 : 0; }; });
+      t = await start(); await t.page.route('**/api/agents', (r) => r.fulfill({ json: [{ id: 'claude', installed: true }] })); await t.app.evaluate(({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) w.webContents.emit('did-navigate'); }); // the system asks, and is stubbed: as when the page cannot draw them (desktop/ask.mjs); the page's own box has its checks in desktop-questions
+      await t.app.evaluate(({ dialog }) => { globalThis.asked = []; dialog.showMessageBoxSync = (_, o) => { globalThis.asked.push(o.buttons.join()); return globalThis.asked.length < 4 ? 1 : 0; }; });
       const leave = async (n, why) => { await t.app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; setTimeout(() => w.close(), 0); }); await waitForCondition(() => t.app.evaluate((_, n) => globalThis.asked.length === n, n), why, 10000); };
       await put(t.page, 'went out.'); await t.page.keyboard.type(' And then'); await t.page.keyboard.press('Alt+a'); await t.page.waitForSelector('.dl-line:focus'); await t.page.keyboard.type('Does the tide');
       await leave(1, 'asked');
@@ -50,6 +51,7 @@ else {
     await runner.check('a question half typed beside the manuscript is asked about before the window closes', async () => {
       t = await start(); await t.page.route('**/api/agents', (r) => r.fulfill({ json: [{ id: 'claude', installed: true, version: '1' }] })); await put(t.page, 'went out.'); await t.page.keyboard.press('Alt+a'); const line = t.page.locator('.dl-line'); await line.click(); await t.page.keyboard.type('Who saw the tide');
       const asked = () => t.app.evaluate(() => globalThis.asked.map((d) => d.buttons.join())), answer = (n) => t.app.evaluate(({ dialog }, n) => { globalThis.asked = []; dialog.showMessageBoxSync = (_w, o) => { globalThis.asked.push(o); return n; }; }, n);
+      await t.app.evaluate(({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) w.webContents.emit('did-navigate'); }); // the system asks, as above
       await answer(1); await t.app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; setTimeout(() => w.close(), 0); }); await waitForCondition(async () => (await asked()).length === 1, 'not asked about', 8000);
       equal([await asked(), await line.inputValue(), await line.evaluate((el) => el.readOnly)], [['Close Anyway,Stay'], 'Who saw the tide', false], 'you stay, and go on typing'); await answer(0); await close(t); t = null;
     });

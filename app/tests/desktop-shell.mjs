@@ -21,7 +21,7 @@ import {
   isSupportedDocumentPath,
   sanitizeHeaderFilename,
 } from '../desktop/file-open.mjs';
-import { buildApplicationMenuTemplate, buildContextMenuTemplate } from '../desktop/menu.mjs';
+import { buildApplicationMenuTemplate, buildContextMenuTemplate, contextMenuForPage } from '../desktop/menu.mjs';
 import { hashDraftContent, RecoveryStore } from '../desktop/recovery.mjs';
 import {
   getSecureWebPreferences,
@@ -32,6 +32,7 @@ import {
   isSafeExternalUrl,
 } from '../desktop/security.mjs';
 import { applySpellcheckSettings, resolveSpellLanguages } from '../desktop/spelling.mjs';
+import { buttonsOf } from '../desktop/top-edge.mjs';
 import {
   loadWindowState,
   MIN_WINDOW_HEIGHT,
@@ -569,6 +570,28 @@ try {
     assert.ok(addItem);
     addItem.click();
     assert.deepEqual(added, ['teh']);
+
+    // Where no row of menus is seen, spelling is under the right mouse button, and only where you write.
+    const spelling = winMenu.find((m) => m.label === 'Edit').submenu.find((m) => m.label === 'Spelling');
+    assert.equal(buildContextMenuTemplate({ isEditable: true }, { spelling }).at(-1), spelling);
+    assert.ok(!buildContextMenuTemplate({ selectionText: 'a word' }, { spelling }).includes(spelling));
+
+    // Drawn by the page it has only what can be done now, no two lines together, and each row knows its place.
+    const params = { misspelledWord: 'teh', dictionarySuggestions: [], isEditable: true, editFlags: { canCut: false, canCopy: false, canPaste: true, canSelectAll: true } };
+    const items = buildContextMenuTemplate(params, { spelling }), drawn = contextMenuForPage(items, params);
+    assert.deepEqual(drawn.map((r) => r && r.label), ['Add “teh” to the dictionary', null, 'Paste', 'Select all', null, 'Spelling']);
+    for (const row of drawn.filter(Boolean)) assert.ok(items[row.at].role || items[row.at].click || items[row.at].submenu, row.label);
+    assert.deepEqual(contextMenuForPage(items, { editFlags: {} }).slice(2, 4).map((r) => r.label), ['Undo', 'Redo']);
+    assert.deepEqual(drawn.at(-1).items[0], { at: 0, label: 'Check spelling as you type', on: true });
+    assert.deepEqual(drawn.at(-1).items.slice(2).map((r) => r.label), ['American English', 'British English', 'French']);
+    assert.deepEqual(contextMenuForPage([{ type: 'separator' }, { role: 'cut' }], { editFlags: { canCut: false } }), []);
+  });
+
+  await runner.check('top edge: the buttons of the window have the ink they are given, and one that is seen when it is none', () => {
+    assert.deepEqual(buttonsOf({ ink: '#5b4a3a', height: 63 }), { color: '#00000000', symbolColor: '#5b4a3a', height: 63 });
+    assert.notEqual(buttonsOf({ night: true }).symbolColor, buttonsOf({ night: false }).symbolColor);
+    for (const ink of ['', 'red', undefined, null, '#12']) assert.match(buttonsOf({ ink }).symbolColor, /^#[0-9a-f]{6}$/i);
+    assert.equal(buttonsOf({ height: 5000 }).height, 120);
   });
 
   // What the Studio shows of the chapter's words, and when its file has them.
@@ -607,6 +630,72 @@ try {
         res.json.recoveredKeys.includes('alexandria.draft.ms-draft/01'),
         'Preload should hydrate crash recovery draft into sessionStorage'
       );
+    });
+
+    if (process.platform === 'win32') await runner.check('electron live: on Windows the page runs to the top edge, and nothing of it stands under the buttons', async () => {
+      const { electronApp, page } = await launchElectronApp({ archiveDir: path.join(tempRoot, 'edge-archive'), userDataDir: path.join(tempRoot, 'edge-ud') });
+      try {
+        const seen = await electronApp.evaluate(({ BrowserWindow, Menu }) => {
+          const win = BrowserWindow.getAllWindows()[0], whole = win.getBounds(), page = win.getContentBounds(), keys = [];
+          const walk = (menu) => menu.items.forEach((i) => { if (i.accelerator) keys.push(i.accelerator); if (i.submenu) walk(i.submenu); });
+          walk(Menu.getApplicationMenu());
+          return { menus: win.isMenuBarVisible(), above: page.y - whole.y, keys };
+        });
+        assert.equal(seen.menus, false, 'no row of menus');
+        assert.equal(seen.above, 0, 'and nothing above the page');
+        for (const key of ['CmdOrCtrl+O', 'CmdOrCtrl+N', 'CmdOrCtrl+Shift+D', 'F11']) assert.ok(seen.keys.includes(key), `${key} is still heard`);
+        await page.waitForFunction(() => navigator.windowControlsOverlay.visible && document.documentElement.style.getPropertyValue('--desktop-right') === '138px');
+        const under = () => page.evaluate(() => {
+          const at = navigator.windowControlsOverlay.getTitlebarAreaRect(), out = [];
+          for (const el of document.querySelectorAll('a, button, input, select, summary, [role="button"]')) {
+            const b = el.getBoundingClientRect();
+            if (el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && b.width > 1 && b.right > at.right && b.left < innerWidth && b.top < at.height && b.bottom > 0) out.push(el.id || el.className || el.textContent);
+          }
+          return { out, bar: getComputedStyle(document.getElementById('head')).webkitAppRegion || getComputedStyle(document.getElementById('head')).appRegion };
+        });
+        for (const width of [1280, 960]) {
+          await electronApp.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setSize(w, 720), width);
+          for (const place of ['#library', '#reader', '#studio', '#human-memory', '#discovery', '#graph', '#settings/archive']) {
+            await page.evaluate((to) => { location.hash = to; }, place);
+            await page.waitForFunction((to) => location.hash.startsWith(to) && document.querySelector('#main > *'), place);
+            assert.deepEqual(await under(), { out: [], bar: 'drag' }, `${place} at ${width}`);
+          }
+        }
+        // While you read on, the bar feels the pointer that reaches for it. In the picture that fills the window it is not there.
+        for (const state of ['quiet', 'graph-wide']) {
+          await page.evaluate((c) => document.body.classList.add(c), state);
+          assert.equal((await under()).bar, 'no-drag', state);
+          await page.evaluate((c) => document.body.classList.remove(c), state);
+        }
+        await page.keyboard.press('Control+k');
+        await page.waitForSelector('#finder:not([hidden]) input');
+        assert.deepEqual((await under()).out, [], 'Search');
+        // Under the right mouse button the page draws its own menu, at the pointer, and what one writes in has the focus again.
+        const rows = () => page.locator('.menu-list [role^="menuitem"]').allTextContents();
+        await page.keyboard.type('salt');
+        await page.click('#finder input', { button: 'right' });
+        await page.waitForSelector('.menu-list');
+        assert.ok((await rows()).includes('Select all') && !(await rows()).includes('Copy'), String(await rows()));
+        await page.locator('.menu-list button:text-is("Select all")').click();
+        await page.waitForFunction(() => { const i = document.activeElement; return !document.querySelector('.menu-list') && i.matches('#finder input') && i.selectionStart === 0 && i.selectionEnd === 4; });
+        await page.click('#finder input', { button: 'right' });
+        await page.locator('.menu-list button:has-text("Spelling")').click();
+        await page.waitForSelector('.menu-list [role="menuitemradio"]');
+        await page.keyboard.press('Escape');
+        await page.waitForFunction(() => !document.querySelector('.menu-list, .menu-spot') && document.activeElement.matches('#finder input'));
+        await page.keyboard.press('Escape');
+        await page.evaluate(() => { location.hash = '#settings/archive'; });
+        await page.waitForSelector('.set-archive .set-line button:text-is("Choose another")');
+        assert.equal(await page.locator('.set-archive .set-line button:text-is("Open")').count(), 1, 'the folder is opened from Settings');
+        // The logs have their place beside the version, where no row of menus is left to hold them.
+        await electronApp.evaluate(({ shell }) => { globalThis.__opened = []; shell.openPath = async (p) => { globalThis.__opened.push(p); return ''; }; });
+        await page.evaluate(() => { location.hash = '#settings/about'; });
+        await page.locator('.set-line:has(.set-name:text-is("Logs")) button:text-is("Open")').click();
+        for (let i = 0; i < 50 && !(await electronApp.evaluate(() => globalThis.__opened.length)); i++) await page.waitForTimeout(100);
+        assert.match((await electronApp.evaluate(() => globalThis.__opened))[0], /[\\/]logs$/);
+      } finally {
+        await electronApp.close().catch(() => {});
+      }
     });
 
     await runner.check('electron live: focus Escape, multi-drop, post-autosave continuous recovery, and quit-after-typing', async () => {
@@ -754,6 +843,8 @@ try {
         await run2.page.keyboard.type(' MORE_FAIL');
         await waitForDraftContaining(draftsPath2, 'MORE_FAIL', 15000);
 
+        // The system asks, and is stubbed: as when the page cannot draw them (desktop/ask.mjs); the page's own box has its checks in desktop-questions.
+        await run2.electronApp.evaluate(({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) w.webContents.emit('did-navigate'); });
         await run2.electronApp.evaluate(({ BrowserWindow }) => {
           const w = BrowserWindow.getAllWindows()[0];
           if (w) setTimeout(() => w.close(), 20);

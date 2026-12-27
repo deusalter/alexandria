@@ -8,6 +8,8 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { readChapterName } from '../manuscripts/paths.mjs';
 import { readManifest } from '../notes/obsidian-scan.mjs';
+import { todayIso } from '../fs-atomic.mjs';
+import { nameThen } from './lives.mjs';
 
 export const COPY = /^\d{4}-\d{2}-\d{2}.*\.json$/;
 const SINCE = /^(?:before )?\d{4}-\d{2}-\d{2}$/;
@@ -186,8 +188,13 @@ function groupBy(items, mark) {
 /**
  * Go through the copies from the oldest to the newest with `copy(name, record)` (null for one that cannot be read), then
  * ask with `now(files)`. Only the drafts in `renumbered` (null: all) are followed from copy to copy by their words.
+ * `renamed`: Map(path -> the names that this note had, each with its time), for notes whose name says too little, as another
+ * one had it, or they had another. Of these the first copy that has them under the name of its time counts.
  */
-export function daysOfCopies(renumbered) {
+export function daysOfCopies(renumbered, renamed = new Map()) {
+  const inFirst = new Map(); // a path in `renamed` -> since when, by the first copy that has it
+  /** When it got its first name, after another note had left that; '' when nothing tells of another. */
+  const begunAt = (names) => names.at(-1).since;
   const first = new Map(); // a path, or a draft's folder and a chapter's number -> { since, told }
   // The folder of a renumbered draft -> { last: Map(path -> sha256), origin: Map(path -> since), words: Map(path -> Map(sha256 -> since)) }
   const drafts = new Map();
@@ -339,6 +346,13 @@ export function daysOfCopies(renumbered) {
         }
         draft.last = now; // a draft that is not in this copy is not begun yet, or put away for a while
       }
+      for (const [rel, names] of renamed) {
+        const then = !inFirst.has(rel) && nameThen(names, rec.at);
+        if (!then || !files.has(then)) continue;
+        // A copy from before renames were looked at gives the new note of a name the day of the one that had it before.
+        const begun = begunAt(names), own = !begun || (told.has(then) && dayOf(told.get(then)) >= todayIso(new Date(begun)));
+        inFirst.set(rel, notAfter(name, day, own ? told.get(then) || seen.get(then) : fresh));
+      }
       last = files;
       afterGap = false;
       if (day && isOfItsDay(name) && day > latest) latest = day;
@@ -364,7 +378,9 @@ export function daysOfCopies(renumbered) {
      */
     now(files, { day = null, name = '', former = null, isGone = (rel) => !files.has(rel) } = {}) {
       const unsure = day && `before ${day}`;
-      const since = follow(files, { fresh: beginning && !afterGap ? day && notBefore(day) : unsure, unsure, former, isGone });
+      const fresh = beginning && !afterGap ? day && notBefore(day) : unsure;
+      const since = follow(files, { fresh, unsure, former, isGone });
+      for (const [rel, names] of renamed) if (files.has(rel) && (inFirst.has(rel) || begunAt(names))) since.set(rel, inFirst.get(rel) || fresh);
       if (day) for (const [rel, was] of since) since.set(rel, notAfter(name, day, was));
       return since;
     },

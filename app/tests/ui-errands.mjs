@@ -72,7 +72,8 @@ try {
   page.setDefaultTimeout(5_000);
   page.setDefaultNavigationTimeout(20_000);
   page.on('pageerror', e => errors.push(e.message));
-  await page.route('**/api/agents', r => r.fulfill({ json: [{ id: 'claude', installed: true, version: '2.1.4' }, { id: 'codex', installed: true, version: '1' }, { id: 'antigravity', installed: false }] }));
+  let here = ['claude', 'codex'];
+  await page.route('**/api/agents', r => r.fulfill({ json: ['claude', 'codex', 'antigravity'].map(id => ({ id, installed: here.includes(id) })) }));
   const open = async (hash, theme = 'mordant') => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=day&nohint${hash}`); await page.waitForSelector('#main .page', { timeout: 20_000 }); };   // the whole app again, on a busy machine
   const said = () => page.locator('.ec').evaluateAll(all => all.map(x => x.querySelector('.ec-say').textContent));
   const chosen = () => page.locator('.ec.on .ec-say').textContent();
@@ -289,6 +290,30 @@ try {
     await page.getByRole('button', { name: 'Send off' }).click();
     await page.locator('.eo-rest', { hasText: 'Not read: ' }).waitFor();
     equal(await text('.eo-on:has(.main)'), 'Read the rest 3 more calls to Claude Code', 'What the rest costs');
+  });
+
+  await check('a new errand is offered to those who are on this computer, and with nobody here it says where to get one', async () => {
+    const who = page.locator('.en-acts .mbt[aria-haspopup]'), send = page.getByRole('button', { name: 'Send off' }), before = await page.evaluate(() => location.hash);
+    await page.evaluate(() => localStorage.clear());
+    here = ['codex'];
+    await open('#errands/new');
+    await who.waitFor();
+    equal([await who.innerText(), await page.getAttribute('.en', 'data-agent')].map(x => x.trim()), ['Codex', 'codex'], 'Not the one who is not here');
+    await page.locator('.pick button', { hasText: 'The Harbour' }).click();
+    await page.locator('.et-calls', { hasText: 'to Codex' }).waitFor();
+    here = ['claude', 'codex'];
+    await page.evaluate(() => dispatchEvent(new Event('focus')));
+    await waitForCondition(async () => { await page.keyboard.press('Escape'); await who.click(); return (await page.locator('[role=menuitemradio], [role=menuitem]').allInnerTexts()).join() === 'Claude Code,Codex'; }, 'the one who came is not offered');
+    await page.keyboard.press('Escape');
+    equal((await who.innerText()).trim(), 'Codex', 'It stays with whom you had');
+    here = [];
+    await open('#errands/new');
+    await page.locator('.en-acts .get-one').waitFor();
+    await page.locator('.pick button', { hasText: 'The Harbour' }).click();
+    await page.getByLabel('Your question').fill('Who put the lamp out?');
+    equal([await text('.en-acts'), await send.isDisabled()], ['Send off No agent is installed on this computer. Get Claude Code, Codex or Antigravity.', true], 'Nobody is here');
+    here = ['claude', 'codex'];
+    await open(before);
   });
 
   await check('however long the question, what sending it means and Send off stay in sight, and the question can be read to its end', async () => {

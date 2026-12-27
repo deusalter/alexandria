@@ -3,6 +3,7 @@
 // write a link lies names-net.mjs, which finds a private file by its path or its name with the ending wherever it stands.
 import fs from 'node:fs/promises';
 
+import { lettersOf } from '../bare.mjs';
 import { readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import { ensureNoteIndexReady } from '../notes/index-db.mjs';
 import { formerNames } from '../notes/moved-outside.mjs';
@@ -11,7 +12,7 @@ import { decoded, leadToOpen, netOf, unsigned } from './names-net.mjs';
 import { getExclusions, matchExclusion } from './privacy.mjs';
 
 /** Names are compared without regard to case, accents, spacing, signs that show nothing, or the way the accents are written. */
-const fold = (s) => String(s).normalize('NFKD').replace(/[\p{M}\p{Cf}]/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
+const fold = (s) => lettersOf(s).toLowerCase().replace(/\s+/g, ' ').trim();
 const bare = (s) => s.replace(/\.(md|markdown)$/, '');
 /** The last step of a path, without what says which kind of file it is: the name as you would say it. */
 const FILE = /\.(?:md|markdown|txt|csv|tsv|canvas|base|excalidraw|pdf|epub|docx?|html?|png|jpe?g|gif|webp|svg|avif|bmp|ico|mp3|wav|ogg|m4a|flac|aac|mp4|webm|mov|mkv)$/;

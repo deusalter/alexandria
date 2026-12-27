@@ -38,7 +38,7 @@ async function check(name, fn) {
 const at = (dir, name) => path.join(dir, 'memory', 'yours', `${name}.md`);
 const put = (dir, name, words, id) => fs.writeFile(at(dir, name), `---\n${id ? `id: ${id}\n` : ''}date: 2026-12-01\ntitle: ${name.slice(11)}\n---\n\n${words}\n`);
 const idOf = async (dir, name) => [...(await idsOfEntries(path.join(dir, 'memory', 'yours'))).given].find(([, e]) => e.file === `${name}.md`)?.[0];
-const remember = (dir, claim, ref, quote) => addMemoryEntry(dir, 'claude', { kind: 'understanding', claim, evidence: [{ ref, quote, for: true }] });
+const remember = (dir, claim, ref, quote) => addMemoryEntry(dir, 'claude', { kind: 'understanding', claim, evidence: [{ ref, quote, for: true }] }, { stands: true });
 const told = async (dir) => (await selectRelevantMemory(dir, 'claude', { prompt: 'ferry bread loaf late', limit: 20 })).map((m) => m.claim).sort();
 
 const say = (dir, words, more) => runConversationTurn(dir, { agent: 'claude', place: 'daybook', skipCrux: true, runner: async ({ onDelta }) => onDelta(words), ...more });
@@ -117,7 +117,7 @@ await check('and when the private one was given another id in its file, or its w
 await check('what is said of the open one is sent also when it is the subject', async (dir) => {
   await put(dir, '2026-12-01-bread', BREAD);
   await put(dir, '2026-12-01-ferry', FERRY);
-  await addMemoryEntry(dir, 'claude', { kind: 'interpretation', claim: 'You salt your bread too much', target: DAY, evidence: [{ ref: DAY, quote: BREAD, for: true }] });
+  await addMemoryEntry(dir, 'claude', { kind: 'interpretation', claim: 'You salt your bread too much', target: DAY, evidence: [{ ref: DAY, quote: BREAD, for: true }] }, { stands: true });
   await setExclusion(dir, await idOf(dir, '2026-12-01-ferry'));
   assert.deepEqual(await told(dir), ['You salt your bread too much']);
 });

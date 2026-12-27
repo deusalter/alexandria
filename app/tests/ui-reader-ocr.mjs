@@ -355,6 +355,8 @@ try {
     equal(await page.evaluate(() => AX.state.page.flow.rtl), false, 'a few words tell nothing yet'); done = 2;
     await page.waitForFunction(() => document.querySelectorAll('.book .blk[data-block*=":p2-b"]').length === 9, null, { timeout: patient(8000) });
     equal(await page.evaluate(() => { const f = AX.state.page.flow; return [f.rtl, f.place().sheet, f.active.sheets > 1]; }), [true, 1, true], 'from the right, where you were');
+    const said = () => page.evaluate(() => { const { sheet, sheets } = AX.state.page.flow.place(); return [document.querySelector('.reading-host .read-foot').innerText.match(/\d+ of \d+/)?.[0], `${sheet} of ${sheets}`]; });
+    const [told, is] = await said(); equal(told, is, 'the foot counts the pages that have just come'); ok(!/ of 1$/.test(is), 'more than one');
     await page.locator('.page-run').focus().catch(() => {}); await page.keyboard.press('ArrowLeft');
     await page.waitForFunction(() => AX.state.page.flow.place().sheet === 2 && AX.state.page.flow.active.col.scrollLeft < -100, null, { timeout: patient(5000) });
     await page.unroute(api); await page.unroute(`**/api/texts/${id}`);

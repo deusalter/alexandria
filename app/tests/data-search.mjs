@@ -367,6 +367,26 @@ async function run() {
       assert.ok((await ask('goodbye', '')).total > 0, 'the title of a book');
     });
 
+    await check('a word typed with a hyphen is found without it, and a name or a "dont" typed without its apostrophe with it', async () => {
+      await writeBook('w-quay', 'The Quay', 'Nobody', [
+        { id: 't-quay-1', title: 'One', blocks: ['Nothing here.', 'Today the cooperage of Mr O\u2019Brannock was shut.'] },
+        { id: 't-quay-2', title: 'Two', blocks: ["I don't know, said O'Brannock, whether it opens to-day."] },
+        { id: 't-quay-3', title: 'Three', blocks: ['The over-large door, and the owner of it.'] },
+        { id: 't-quay-4', title: 'Four', blocks: ["I'd well believe it, and she'd evil dreams. O men! The co-op, love! death."] },
+        { id: 't-quay-5', title: 'Five', blocks: ["The coopers came, and he didn't."] },
+      ]);
+      const found = async (q) => (await (await authFetch(`${base}/api/search?kind=passage&workId=w-quay&q=${encodeURIComponent(q)}`)).json()).hits.map((h) => `${h.textId.at(-1)} ${h.snippet.filter(([, on]) => on).map(([w]) => w).join(' ')}`).sort();
+      for (const q of ['to-day', '"to-day"']) assert.deepEqual(await found(q), ['1 Today', '2 to-day'], q);
+      assert.deepEqual(await found('co-opera'), ['1 cooperage']);
+      for (const q of ['obrannock', '"obrannock"', 'obran', "o'brannock"]) assert.deepEqual(await found(q), ['1 O\u2019Brannock', "2 O'Brannock"], q);
+      for (const q of ['dont', '"dont" know']) assert.match((await found(q)).join(), /^2 don't/, q);
+      for (const q of ['dwell', 'devil', 'omen']) assert.deepEqual(await found(q), [], q + ': two words that stand side by side are not one');
+      assert.deepEqual(await found('co-op'), ['4 co-op']); assert.deepEqual(await found("o-brannock"), ['1 O\u2019Brannock', "2 O'Brannock"]); assert.deepEqual(await found('love-death'), ['4 love! death']);
+      assert.deepEqual(await found('didnt'), ["5 didn't"]);
+      assert.deepEqual(await found('owner'), ['3 owner']);
+      assert.deepEqual(await found('overlarge'), ['3 over-large']);
+    });
+
     // 6. Filters: kind, workId, author (accent-insensitive), offset pagination, and empty/hostile queries
     await check('filters by kind, workId, author, offset pagination, and hostile queries work cleanly', async () => {
       // Kind filter preserves archive-wide counts while filtering hits & total

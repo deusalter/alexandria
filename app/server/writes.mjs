@@ -1,3 +1,4 @@
+import { given } from '../ui/desk/withheld.js'; // an id goes to agents, so it is made of the title as they are given it
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -718,7 +719,7 @@ export async function createManuscript(archiveDir, body) {
   }
 
   return enqueueWrite(archiveQueueKey(archiveDir, 'manuscripts'), async () => {
-    const baseSlug = slugify(title, 'manuscript');
+    const baseSlug = slugify(given(title), 'manuscript');
     let id = `ms-${baseSlug}`;
     let suffix = 2;
     while (await pathExists(safeResolve(archiveDir, 'manuscripts', id))) {
@@ -1184,7 +1185,7 @@ export async function createMemoryEntry(archiveDir, body) {
     const yourDir = safeResolve(archiveDir, 'memory', 'yours');
     const { existingIds, existingFiles } = await scanExistingMemoryIds(archiveDir, yourDir);
 
-    const slug = slugify(title, 'entry');
+    const slug = slugify(given(title), 'entry');
 
     let id = `h-${date}`;
     if (existingIds.has(id)) {

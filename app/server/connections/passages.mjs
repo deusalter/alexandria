@@ -5,6 +5,7 @@
 // - Every quote is an exact slice of the source (`sourceText.slice(start, end) === quote`).
 // - Privacy is the caller's: `privacyEntryFor` gives what `checkRefsPrivacy` needs to know.
 
+import { blank, given } from '../../ui/desk/withheld.js';
 import path from 'node:path';
 import fsp from 'node:fs/promises';
 import { safeResolve } from '../fs-atomic.mjs';
@@ -283,7 +284,7 @@ export async function loadPassages(archiveDir, idx, cache, docRows, maybeYield) 
       blockType: 'linked-note',
       provenance: 'human',
       workId: `note-doc:${parsed.relPath.toLowerCase()}`,
-      title: parsed.title || path.posix.basename(parsed.relPath),
+      title: given(parsed.title) || path.posix.basename(parsed.relPath),
       author: 'You',
       year: parsed.year ?? null,
       date: parsed.year ? `${parsed.year}-01-01` : null,
@@ -314,8 +315,7 @@ function readerNotePassages(idx, cache, row) {
   const columns = 'SELECT id, work_id, text_id, target, date, note FROM annotations';
   if (loc) a = idx.db.prepare(`${columns} WHERE file_name = ? AND seq = ? LIMIT 1`).get(loc[1], Number(loc[2]));
   if (!a) a = idx.db.prepare(`${columns} WHERE id = ? LIMIT 1`).get(row.entity_id);
-  const rawText = typeof a?.note === 'string' ? a.note : '';
-  const text = rawText.trim();
+  const rawText = typeof a?.note === 'string' ? a.note : '', open = blank(rawText), text = open.trim();
   if (!text || isBoilerplateBlock(text, { isHuman: true })) return [];
   const work = cache.worksById.get(a.work_id);
   return [{
@@ -335,7 +335,7 @@ function readerNotePassages(idx, cache, row) {
     place: work ? work.short : 'Notes',
     text,
     rawText,
-    charOffset: rawText.length - rawText.trimStart().length,
+    charOffset: open.length - open.trimStart().length,
   }];
 }
 
@@ -370,11 +370,11 @@ function draftPassages(idx, row) {
     workId: rec.manuscript_id,
     manuscriptId: rec.manuscript_id,
     textId: row.entity_id,
-    title: draft?.title || rec.title,
+    title: given(draft?.title) || given(rec.title),
     author: 'You',
     year: yearOf(rec.last_edited),
     date: rec.last_edited || null,
-    place: rec.title,
+    place: given(rec.title),
     rawText,
   };
   const out = [];
@@ -422,13 +422,13 @@ function memoryPassages(idx, row) {
     segments.push({ raw: String(t?.text || ''), by });
   }
 
-  const rawText = segments.map((s) => s.raw).join('\n\n');
+  const rawText = segments.map((s) => s.raw).join('\n\n'), open = blank(rawText), title = given(m.title);
   const out = [];
   let cursor = 0;
   for (const seg of segments) {
     const offset = cursor;
     cursor += seg.raw.length + 2;
-    const text = seg.raw.trim();
+    const its = open.slice(offset, offset + seg.raw.length), text = its.trim();
     if (!seg.by || !text || isBoilerplateBlock(text, { isHuman: true })) continue;
     const mine = seg.by === 'You';
     out.push({
@@ -438,14 +438,14 @@ function memoryPassages(idx, row) {
       provenance: mine ? 'human' : 'correspondent',
       workId: `memory:${rec.id}`,
       textId: rec.id,
-      title: mine ? (m.title || 'Your memory') : (m.title ? `${seg.by}: ${m.title}` : `Letter from ${seg.by}`),
+      title: mine ? (title || 'Your memory') : (title ? `${seg.by}: ${title}` : `Letter from ${seg.by}`),
       author: seg.by,
       year: yearOf(m.date),
       date: m.date || null,
       place: m.date || 'Your memory',
       text,
       rawText,
-      charOffset: offset + seg.raw.length - seg.raw.trimStart().length,
+      charOffset: offset + its.length - its.trimStart().length,
     });
   }
   return out;

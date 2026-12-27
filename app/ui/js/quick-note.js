@@ -134,7 +134,7 @@ async function saveEntry({ hideOnSuccess = true } = {}) {
   const attemptText = text;
   const today = iso();
   const updating = activeEntry && keeps(attemptText, activeEntry.body) ? activeEntry : null;
-  savingPromise = (async () => {
+  const mine = savingPromise = (async () => {
     try {
       const res = updating
         ? await fetch('/api/memory/' + encodeURIComponent(updating.id), {
@@ -202,7 +202,7 @@ async function saveEntry({ hideOnSuccess = true } = {}) {
       scheduleRetry();
       return false;
     } finally {
-      savingPromise = null;
+      if (savingPromise === mine) savingPromise = null; // the next one may be under way by now
     }
   })();
 

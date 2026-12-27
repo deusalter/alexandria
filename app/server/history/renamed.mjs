@@ -15,7 +15,8 @@ import { withArchiveLock } from '../memory/lock.mjs';
 const dirOf = (archiveDir) => path.join(path.resolve(archiveDir), 'history', 'renamed');
 const foldCase = process.platform === 'win32' || process.platform === 'darwin';
 const plain = (p) => String(p || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').normalize('NFC');
-export const same = (a, b) => a === b || (foldCase && a.toLowerCase() === b.toLowerCase());
+export const keyOf = (name) => (foldCase ? name.toLowerCase() : name);
+export const same = (a, b) => a === b || keyOf(a) === keyOf(b);
 
 /** What follows `top` in this path, `''` when it is `top` itself, and null when it is not in it. */
 export function under(relPath, top) {

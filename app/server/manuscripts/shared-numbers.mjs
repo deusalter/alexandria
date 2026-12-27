@@ -31,7 +31,7 @@ const markOf = (nn, one, other) => `${nn}-${hashOf([nameOf(one), nameOf(other)].
 export const lentTwice = (shared, nn, now, one, other) => { const marks = [...(shared[nn] || []), markOf(nn, one, other)]; return joinShared(shared, { [nn]: marks, [now]: marks }); };
 
 /** The lists of a draft: `manuscript.json` and every other computer's beside it, two where git wrote two into one. `unread` is the text of those nobody can read now. */
-async function listsOf(dir) {
+export async function listsOf(dir) {
   const lists = [], unread = [], names = await fs.readdir(dir).catch(() => []);
   for (const name of names) {
     if (name !== NAME && (!name.endsWith('.json') || parseConflictFilename(name, [...names, NAME], { allowAmbiguous: true })?.originalName !== NAME)) continue;

@@ -1953,6 +1953,8 @@ export function splitBlocksIntoChapters(items, { fallbackTitle = 'Untitled', exp
     if (isSplitTop) {
       if (current && (current.hasContent || current.headingText)) {
         rawChunks.push(current);
+      } else if (current) {
+        rawChunks.push({ ...current, headingsOnly: true });
       }
       const hClean = cleanHeadingTitle(it.text);
       currentTopGroup = subLevel > 0 ? { label: hClean || 'Section', level: topLevel } : null;
@@ -2005,11 +2007,18 @@ export function splitBlocksIntoChapters(items, { fallbackTitle = 'Untitled', exp
   // Convert chunks into sections while remembering empty group headers for nested TOC (never drop headings!)
   const sections = [];
   let pendingEmptyGroup = null;
+  let held = [];   // what stood under a part's heading before its first chapter, all of it headings: it opens that chapter
   for (const ch of rawChunks) {
     if (ch.emptyGroupOnly) {
       pendingEmptyGroup = ch.tocParentGroup;
+      held.push(...ch.items.filter((it) => it.text));
       continue;
     }
+    if (ch.headingsOnly) {   // a line under the book's title, before its first chapter
+      held.push(...ch.items.filter((it) => it.text));
+      continue;
+    }
+    if (held.length) { ch.items = [...held, ...ch.items]; held = []; }
     if (!ch.hasContent && !ch.headingText && ch.items.length === 0) continue;
     const explicit = parseExplicitChapterInfo(ch.headingText);
     const cleanH = cleanHeadingTitle(ch.headingText);
@@ -2149,6 +2158,7 @@ export async function finalizeDocumentWork(archiveDir, {
         ...(fnData.em && fnData.em.some((r) => r.length > 0) ? { em: fnData.em } : {}),
         ...(fnData.strong && fnData.strong.some((r) => r.length > 0) ? { strong: fnData.strong } : {}),
         ...(fnData.sc && fnData.sc.some((r) => r.length > 0) ? { sc: fnData.sc } : {}),
+        ...(fnData.strike && fnData.strike.some((r) => r.length > 0) ? { strike: fnData.strike } : {}),
         ...(fnData.ruby && fnData.ruby.some((r) => r.length > 0) ? { ruby: fnData.ruby } : {}),
       });
       return fnId;
@@ -2217,9 +2227,11 @@ export async function finalizeDocumentWork(archiveDir, {
       if (item.em && item.em.length) block.em = normalizeRanges(item.em, block.text.length);
       if (item.strong && item.strong.length) block.strong = normalizeRanges(item.strong, block.text.length);
       if (item.sc && item.sc.length) block.sc = normalizeRanges(item.sc, block.text.length);
+      if (item.strike && item.strike.length) block.strike = normalizeRanges(item.strike, block.text.length);
       if (block.em && !block.em.length) delete block.em;
       if (block.strong && !block.strong.length) delete block.strong;
       if (block.sc && !block.sc.length) delete block.sc;
+      if (block.strike && !block.strike.length) delete block.strike;
       const readings = normalizeReadings(item.ruby, block.text.length);
       if (readings.length) block.ruby = readings;
       if (item.dropcap) block.dropcap = item.dropcap;

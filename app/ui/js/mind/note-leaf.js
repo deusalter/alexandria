@@ -54,6 +54,16 @@ const lines = text =>
     .replace(/(^| +)\^[\w-]+(?=\r?$)/gm, '');
 /** Words of a note, as they are read. */
 export const noteWords = text => inline(lines(text), still);
+/** Words of a draft: headings without their signs, footnotes without their numbers, and no sources. */
+export const HEADING = /^ {0,3}#{1,6}[ \t]+/;
+export const draftWords = text =>
+  noteWords(
+    text
+      .split('\n')
+      .map(l => l.replace(HEADING, '').replace(/^\[\^[^\]\s]+\]:[ \t]*/, ''))
+      .join('\n')
+      .replace(/\s*(?<![\\[])\[(?:[^[\]]*?\s)?-?@[\p{L}\p{N}_{][^[\]]*\](?!\()/gu, ''),
+  );
 /** The same on one line. */
 export const noteLine = text => inline(lines(text).replace(/\s*\n\s*/g, ' '), still);
 

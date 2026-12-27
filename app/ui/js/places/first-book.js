@@ -41,7 +41,8 @@ export function firstBook(host, otherwise) {
     if (dead || mine !== turn) { next.destroy(); run.remove(); return; }
     flow?.destroy(); shown?.remove(); flow = next; shown = run; run.classList.remove('coming'); measured();
   }
-  const measured = () => { const col = shown?.querySelector('.column'); if (col) sheet.style.setProperty('--first-in', Math.round(col.getBoundingClientRect().left - sheet.getBoundingClientRect().left) + 'px'); }, sized = new ResizeObserver(() => requestAnimationFrame(measured)); sized.observe(leaf);
+  let seen = null; // the column itself is watched too: it moves in when its typeface comes, and may be another one then
+  const measured = () => { const col = shown?.querySelector('.column'); if (!col) return; if (col !== seen) { if (seen) sized.unobserve(seen); sized.observe(seen = col); } sheet.style.setProperty('--first-in', Math.round(col.getBoundingClientRect().left - sheet.getBoundingClientRect().left) + 'px'); }, sized = new ResizeObserver(() => requestAnimationFrame(measured)); sized.observe(leaf);
   const line = () => { [...list.children].forEach((row, i) => i !== at && row.lastChild.replaceChildren()); handLine(list.children[at].lastChild, books[at].title); };
   function draw() {
     const b = books[at], [name, second] = b.title.split(/(?<=;) /); last = b.name; said.textContent = ''; // as a title page has it: Moby-Dick; whole, and smaller, or, The Whale

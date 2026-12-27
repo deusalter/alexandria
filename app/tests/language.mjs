@@ -26,6 +26,8 @@ const ALLOWED = [
   /^const BOOK = \/\\b\(\?:he\|she\|/,
   /^\s*const LONG = 230, INSIDE = .*, SAYS_WHO = \[/, // how a sentence names somebody
   /^const BEGINS = new Set\('what which who /,
+  /^const ASKS = new RegExp\(String\.raw`/, // what somebody says who wants something kept
+  /^const NOBODY = set\('he she they /, // no name
 ];
 
 let failed = 0;
@@ -40,5 +42,9 @@ for (const f of files) {
     console.log(`FAIL ${path.relative(APP, f)}:${i + 1} ${line.trim().slice(0, 140)}`);
   });
 }
+// Nor is the person "the owner" where a graph names something of theirs.
+for (const f of walk(path.join(APP, 'ui', 'graphs')).filter((x) => /\.m?js$/.test(x))) fs.readFileSync(f, 'utf8').split('\n').forEach((line, i) => {
+  if (/(['"`])Owner\1/.test(line)) { failed++; console.log(`FAIL ${path.relative(APP, f)}:${i + 1} ${line.trim().slice(0, 140)}`); }
+});
 console.log(`${files.length} files read, failed: ${failed}`);
 process.exit(failed ? 1 : 0);

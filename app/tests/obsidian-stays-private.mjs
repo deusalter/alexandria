@@ -2,6 +2,7 @@
 // Moving in from Obsidian again, and saying this time that agents may read it: what was closed before stays closed, and
 // the report names it. The vault is made here.
 import assert from 'node:assert/strict';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,10 +10,11 @@ import { trashWork } from '../server/import/works.mjs';
 import { closeArchiveIndex } from '../server/index-db.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
 import { importObsidianVault } from '../server/notes/obsidian.mjs';
-import { readPrivacyDoc, setFolderAgentAccess } from '../server/notes/privacy.mjs';
+import { readPrivacyDoc, setEntityAgentAccess, setFolderAgentAccess } from '../server/notes/privacy.mjs';
 
 const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'alexandria-stays-private-'));
 const archive = path.join(root, 'archive');
+const archives = [archive];
 const vault = path.join(root, 'vault');
 const put = async (rel, text) => {
   const at = path.join(vault, ...rel.split('/'));
@@ -90,9 +92,84 @@ try {
     await setFolderAgentAccess(archive, 'Tides', true);
     assert.deepEqual(named(await move([{ path: '', action: 'notes' }, { path: 'Tides', action: 'notes', allowAgents: true }])), ['Tides/Charts/Neap.md']);
   });
+
+  await check('a manuscript of which agents may read a part is one manuscript, and its other chapters are closed', async () => {
+    const book = path.join(root, 'book');
+    for (const [f, text] of [['Mill/01 Wheel.md', 'Water.\n'], ['Mill/02 Yard.md', 'Forty years.\n'], ['Mill/Later/03 Sale.md', 'Sold.\n']]) {
+      await fsp.mkdir(path.dirname(path.join(book, f)), { recursive: true });
+      await fsp.writeFile(path.join(book, f), text);
+    }
+    for (const [may, closed] of [[{ Mill: false, 'Mill/Later': true }, [1, 2]], [{ Mill: true, 'Mill/Later': false }, [3]], [{ Mill: true, 'Mill/Later': true }, []]]) {
+      const own = path.join(root, 'own-' + closed.length);
+      archives.push(own);
+      await fsp.mkdir(own);
+      const report = await importObsidianVault(own, { vaultPath: book, folders: [{ path: '', action: 'notes' }, { path: 'Mill', action: 'manuscript', allowAgents: may.Mill }, { path: 'Mill/Later', allowAgents: may['Mill/Later'] }] });
+      assert.deepEqual([report.errors, report.manuscripts.length, named(report)], [[], 1, []]);
+      const rules = (await readPrivacyDoc(own)).items.filter((x) => x.ref.startsWith('ms-'));
+      assert.deepEqual(rules.map((x) => [x.kind, Number(x.ref.split('/')[1])]), closed.map((n) => ['chapter', n]));
+    }
+  });
+  await check('a private chapter stays private when others come before it or go, and an open one stays open', async () => {
+    const put = async (base, f, text) => {
+      await fsp.mkdir(path.dirname(path.join(base, f)), { recursive: true });
+      await fsp.writeFile(path.join(base, f), text);
+    };
+    const chapters = async (own) => {
+      const [id] = await fsp.readdir(path.join(own, 'manuscripts'));
+      const file = path.join(own, 'manuscripts', id, 'manuscript.json');
+      return { id, file, meta: JSON.parse(await fsp.readFile(file, 'utf8')) };
+    };
+    const said = async (own) => {
+      const { id, meta } = await chapters(own), rules = (await readPrivacyDoc(own)).items.map((x) => x.ref);
+      assert.ok(!rules.includes(id), 'all of it is closed');
+      return Object.fromEntries(meta.chapters.map((c) => [c.title, rules.includes(c.id) ? 'closed' : 'open']));
+    };
+    for (const [name, may, first, then, is] of [
+      ['a new private one', { Novel: true, 'Novel/Secret': false }, ['Novel/02 Public.md', 'Novel/Secret/03 Old.md'], ['Novel/Secret/01 New.md'], { New: 'closed', Public: 'open', Old: 'closed' }],
+      ['a new open one', { Novel: false, 'Novel/Open': true }, ['Novel/02 Old.md', 'Novel/Open/03 Public.md'], ['Novel/Open/01 New.md'], { New: 'open', Old: 'closed', Public: 'open' }],
+      ['one that is gone', { Novel: false, 'Novel/Open': true }, ['Novel/Open/01 Intro.md', 'Novel/02 Old.md', 'Novel/Open/03 Public.md'], null, { Old: 'closed', Public: 'open' }],
+      ['one you closed here', { Novel: true }, ['Novel/02 Yours.md', 'Novel/03 Public.md'], ['Novel/01 New.md'], { New: 'open', Yours: 'closed', Public: 'open' }],
+    ]) {
+      const [own, book] = ['archive ', 'vault '].map((x) => path.join(root, x + name));
+      archives.push(own);
+      await fsp.mkdir(own);
+      for (const f of first) await put(book, f, `The words of ${f}.\n`);
+      const folders = [{ path: '', action: 'notes' }, ...Object.entries(may).map(([p, allowAgents]) => ({ path: p, ...(p === 'Novel' && { action: 'manuscript' }), allowAgents }))];
+      const go = async () => {
+        // At no moment is there a chapter of the private folder that no rule closes, under its own number or with all of it.
+        const seen = [];
+        const onProgress = () => {
+          const [ms] = existsSync(path.join(own, 'manuscripts')) ? readdirSync(path.join(own, 'manuscripts')) : [];
+          if (!ms) return;
+          const at = (...x) => path.join(own, ...x), json = (...x) => (existsSync(at(...x)) ? JSON.parse(readFileSync(at(...x), 'utf8')) : {});
+          const rules = (json('privacy', 'exclusions.json').items || []).map((x) => x.ref);
+          for (const f of readdirSync(at('manuscripts', ms)).filter((f) => f.endsWith('.md') && readFileSync(at('manuscripts', ms, f), 'utf8').includes('Secret'))) {
+            const { id } = (json('manuscripts', ms, 'manuscript.json').chapters || []).find((c) => c.file === f) || {};
+            seen.push(rules.includes(ms) || rules.includes(id) ? 'closed' : 'open: ' + f);
+          }
+        };
+        const report = await importObsidianVault(own, { vaultPath: book, folders, onProgress });
+        assert.deepEqual([report.errors, [...new Set(seen)]], [[], 'Novel/Secret' in may ? ['closed'] : []]);
+      };
+      await go();
+      const { id, file, meta } = await chapters(own);
+      if (name === 'one you closed here') await setEntityAgentAccess(own, [{ ref: meta.chapters[0].id, kind: 'chapter', label: 'Yours', allowAgents: false }]);
+      if (then) for (const f of then) await put(book, f, `The words of ${f}.\n`);
+      else {
+        await fsp.rm(path.join(own, 'manuscripts', id, meta.chapters[0].file));
+        await fsp.writeFile(file, JSON.stringify({ ...meta, chapters: meta.chapters.slice(1) }));
+      }
+      await go();
+      assert.deepEqual(await said(own), is, name);
+      await go();
+      assert.deepEqual(await said(own), is, name + ', once more');
+    }
+  });
 } finally {
-  closeNoteIndex(archive);
-  closeArchiveIndex(archive);
+  for (const dir of archives) {
+    await closeNoteIndex(dir);
+    await closeArchiveIndex(dir);
+  }
   await fsp.rm(root, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
 }
 console.log(failed ? `failed: ${failed}` : 'all passed');

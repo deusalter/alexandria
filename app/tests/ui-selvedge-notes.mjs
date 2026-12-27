@@ -28,5 +28,12 @@ const drawn = () => p.evaluate(() => { const leaf = document.querySelector('.nt-
     equal(dyes('n/Essays/On%20ice.md'), dyes('n/Essays/On%20ponds.md'), 'two notes of one folder'); equal(dyes('f/Essays'), dyes('n/Essays/Deeper/On%20ice.md'), 'a folder and what lies deeper in it'); equal(weave('n/Essays/On%20ice.md'), weave('n/Essays/On%20ice.md'), 'the same every time'); equal(dyes('new/Essays'), dyes('f/Essays'), 'a new note of a folder'); equal(dyes('new'), dyes(null), 'a new note in no folder'); equal(dyes('n/100%.md'), dyes(null), 'a note in no folder, and the daybook');
     await p.locator('.nc-day', { hasText: 'Daybook' }).click(); await p.waitForSelector('.nt-leaf .db'); ok(await edge(p) !== first, 'the daybook has the edge of Essays'); await p.close();
   });
+  await runner.check('a note, a folder and what lies in the trash are not set in blackletter when their name is in capitals', async () => {
+    const face = (p, sel) => p.locator(sel).first().evaluate((e) => getComputedStyle(e).fontFamily), p = await open('#human-memory/n/Essays/On%20ponds.md', '.nt-leaf .ns-title'), black = await face(p, '.ns-title');
+    await p.locator('.ns-title').fill('TO DO'); ok(await face(p, '.ns-title') !== black, 'while you name it'); await p.keyboard.press('Enter'); await p.waitForFunction(() => location.hash.endsWith('TO%20DO.md'));
+    await p.locator('.ns-head .nc-more').click(); await p.getByText('Move to the trash').click(); await p.waitForFunction(() => !location.hash.includes('TO')); await p.close(); put('memory/notes/PLANS/One.md', 'Words.\n');
+    const q = await open('#human-memory/trash', '.tr-row b'); equal(await q.locator('.tr-row b').first().innerText(), 'TO DO', 'in the trash'); ok(await face(q, '.tr-row b') !== black, 'the trash'); equal(await face(q, '.ns-title'), black, 'other names stay as they are'); await q.close();
+    const f = await open('#human-memory/f/PLANS', '.fp .ns-title'); ok(await face(f, '.fp .ns-title') !== black, 'a folder'); await f.close();
+  });
   equal([...new Set(errors)], [], 'errors on the pages');
 } catch (err) { console.log('FAIL ' + (err?.stack || err)); process.exitCode = 1; } finally { await browser?.close(); await srv?.stop(false); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); if (runner.finish()) process.exitCode = 1; }

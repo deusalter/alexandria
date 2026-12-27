@@ -38,6 +38,42 @@ export async function bringingBack(archiveDir, line = null) {
   return file;
 }
 
+/** What stays of a removed mark whose words you had forgotten: its print, by which a sync still knows it. */
+const isForgotten = (line) => typeof line?.was === 'string' && line.id === undefined;
+const MARKS_FILE = /^notes\/([^/]+)\.jsonl$/i;
+
+/**
+ * The names in `.trash/` of the marks that you took out of this book, and of their earlier wordings, for when its earlier days
+ * are forgotten. One that is in the book is not among them, nor one that may be of another book: the names there are cut short.
+ * For each removal its print is written beside it, or a sync would bring the mark back from another computer.
+ */
+export async function forgettableMarks(archiveDir, relPath) {
+  const work = MARKS_FILE.exec(relPath)?.[1];
+  if (!work) return [];
+  const { start } = removedMarkName(work), trash = safeResolve(archiveDir, '.trash');
+  const now = await fs.readFile(safeResolve(archiveDir, ...relPath.split('/')), 'utf8').catch((err) => { if (err.code === 'ENOENT') return ''; throw err; });
+  const here = new Set(), torn = [];
+  for (const line of now.replace(/^\uFEFF/, '').split('\n')) {
+    try { const m = JSON.parse(line); for (const id of [m.id, ...(Array.isArray(m.uids) ? m.uids : [])]) here.add(id); } catch { torn.push(line); }
+  }
+  const out = [];
+  for (const name of await names(trash)) {
+    const [, stamp, copy, rest] = /^(\d{8}T\d{9}Z)-(copy)?[a-f0-9]+-(.+)$/.exec(name) || [];
+    if (!stamp || !rest.startsWith(start) || !rest.endsWith('.jsonl')) continue;
+    const mark = await fs.readFile(safeResolve(trash, name), 'utf8').then(JSON.parse).catch(() => null); // one line, or it is no mark by itself
+    if (typeof mark?.id !== 'string') continue;
+    if (mark.workId === undefined ? start !== `notes__${work}__` : mark.workId !== work) continue;
+    const ids = [mark.id, ...(Array.isArray(mark.uids) ? mark.uids : [])];
+    if (ids.some((id) => here.has(id) || torn.some((line) => line.includes(id)))) continue;
+    if (!copy && rest.endsWith('__removed.jsonl')) {
+      const was = linePrint(mark);
+      await atomicWriteFile(safeResolve(trash, `${stamp}-${was.slice(0, 8)}-${start}forgotten__removed.jsonl`), `${JSON.stringify({ was })}\n`, 'utf8');
+    }
+    out.push(name);
+  }
+  return out;
+}
+
 /** The prints of the lines you took out of this file and did not bring back since. */
 export async function removedFrom(archiveDir, relPath) {
   const parts = String(relPath).split('/');
@@ -62,7 +98,7 @@ export async function removedFrom(archiveDir, relPath) {
       const [, stamp, rest] = /^(\d{8}T\d{9}Z)-[a-f0-9]+-(.+)$/.exec(name) || [];
       if (!stamp || !rest.startsWith(start) || !rest.endsWith(end)) continue;
       const line = await fs.readFile(safeResolve(trash, name), 'utf8').then(JSON.parse).catch(() => null);
-      if (line) add(linePrint(line), stamp);
+      if (line) add(isForgotten(line) ? line.was : linePrint(line), stamp);
     }
     return prints;
   }

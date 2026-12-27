@@ -6,7 +6,6 @@ import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeTheme, powerMonitor, screen, session, shell } from 'electron';
 import {
   checkPortableFolderAccess,
-  defaultArchiveDir,
   formatStartupError,
   formatWindowTitle,
   inspectArchiveFolder,
@@ -15,6 +14,7 @@ import {
   recordActiveArchive,
   resolveStarterLibraryDir,
   seedStarterBooks,
+  suggestedArchiveDir,
   shouldShowFirstRun,
 } from './archives.mjs';
 import {
@@ -26,7 +26,7 @@ import {
 } from './config.mjs';
 import { extractDocumentPathsFromArgv, importDocumentViaServer, isSupportedDocumentPath } from './file-open.mjs';
 import { resolveAppIconPath } from './icons.mjs';
-import { buildApplicationMenuTemplate, buildContextMenuTemplate } from './menu.mjs';
+import { buildApplicationMenuTemplate, buildContextMenuTemplate, contextMenuForPage } from './menu.mjs';
 import {
   applyQuickNoteShortcutChange,
   computeQuickNoteBounds,
@@ -41,6 +41,8 @@ import {
 import { RecoveryStore } from './recovery.mjs';
 import { getSecureWebPreferences, hardenSession, hardenWebContents } from './security.mjs';
 import { applySpellcheckSettings } from './spelling.mjs';
+import { drawButtons, edgeOptions, OWN_EDGE, TOP_EDGE_CSS } from './top-edge.mjs';
+import { createAsker } from './ask.mjs';
 import { createUpdater, tidyUpdates } from './updates.mjs';
 import { startWelcomeServer } from './welcome-server.mjs';
 import { refreshStableMcpLauncher } from '../server/mcp/external.mjs';
@@ -233,6 +235,7 @@ let currentSurface = 'library';
 let pendingOpenFiles = [...initialCliFiles];
 let flushingClose = false;
 let closeFlushed = false;
+let reloadingWindow = false;
 let bypassUnloadPrompt = false;
 let lastCloseSaveFailed = false;
 let quitRequested = false;
@@ -251,11 +254,13 @@ function getAllowedOrigins() {
 }
 
 function getDefaultDocumentsArchive() {
+  let documents;
   try {
-    return defaultArchiveDir(app.getPath('documents'));
+    documents = app.getPath('documents');
   } catch {
-    return path.join(os.homedir(), 'Documents', 'Alexandria');
+    documents = path.join(os.homedir(), 'Documents');
   }
+  return suggestedArchiveDir(documents);
 }
 
 function getUserDataDir() {
@@ -345,6 +350,24 @@ async function closeServer() {
   }
   await closingPromise;
   closingPromise = null;
+}
+
+const asker = createAsker();
+/** A question of the main window: the page draws it, the system where it cannot (ask.mjs). Gives the place of the chosen button.
+    sync: the system's box holds everything until it is answered, as it did where writing is at stake. */
+function question(win, options, { sync = false } = {}) {
+  const none = options.cancelId ?? 0;
+  const system = async () => {
+    if (!win || win.isDestroyed()) return none;
+    return sync ? dialog.showMessageBoxSync(win, options) : (await dialog.showMessageBox(win, options)).response;
+  };
+  const bring = () => {
+    if (hideWindow || win.isDestroyed()) return;
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+  };
+  return asker.ask(OWN_EDGE && win === mainWindow ? win : null, options, system, { bring });
 }
 
 function focusMainWindow() {
@@ -694,7 +717,7 @@ async function switchToArchive(targetDir, { includeStarterBooks = false, persist
       await waitForInFlightWrites(4000);
       if (flushResult && flushResult.saved === false && flushResult.dirty === true && !smokeTest) {
         const isOpenComposer = flushResult.reason === 'open-composer' && !flushResult.unsaved;
-        const res = dialog.showMessageBoxSync(mainWindow, {
+        const res = await question(mainWindow, {
           type: 'warning',
           title: 'Unsaved writing',
           message: isOpenComposer
@@ -706,7 +729,7 @@ async function switchToArchive(targetDir, { includeStarterBooks = false, persist
           buttons: [isOpenComposer ? 'Switch Anyway' : 'Switch Anyway (Keep Recovery Copy)', 'Stay'],
           defaultId: 1,
           cancelId: 1,
-        });
+        }, { sync: true });
         if (res !== 0) {
           mainWindow.webContents.send('desktop:unfreeze-editor');
           unfreezeQuickNote();
@@ -736,7 +759,7 @@ async function switchToArchive(targetDir, { includeStarterBooks = false, persist
       await saveDesktopConfig(getUserDataDir(), desktopConfig).catch(() => {});
     }
 
-    const title = formatWindowTitle(started.archiveDir, getDefaultDocumentsArchive());
+    const title = formatWindowTitle(started.archiveDir);
 
     if (!mainWindow || mainWindow.isDestroyed()) {
       await createMainWindow(started);
@@ -799,7 +822,7 @@ async function openSetupWindow({ canCancel = false } = {}) {
     minHeight: 480,
     title: canCancel ? 'Switch Archive — Alexandria' : 'Alexandria',
     ...(appIcon ? { icon: appIcon } : {}),
-    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 14 } } : {}),
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 14 } } : edgeOptions({ night: currentLight === 'night' })),
     backgroundColor: currentLight === 'night' ? '#100C0A' : '#F3EDDD',
     show: false,
     webPreferences: getSecureWebPreferences(WELCOME_PRELOAD_PATH),
@@ -947,7 +970,7 @@ async function importFilesAndReveal(filePaths) {
       const msg = err && err.message ? err.message : `Could not import ${path.basename(filePath)}.`;
       sendMenuAction({ action: 'import-status', message: msg });
       if (!smokeTest && mainWindow && !mainWindow.isDestroyed()) {
-        void dialog.showMessageBox(mainWindow, {
+        void question(mainWindow, {
           type: 'warning',
           title: 'Could not open file',
           message: path.basename(filePath),
@@ -1044,6 +1067,18 @@ function applyAndRefreshSpellcheck() {
   });
 }
 
+let spellingMenu = null;
+/** The menu under the right mouse button, where the page draws it (ui/js/right-menu.js). page: the page that said so. */
+const rightMenu = { page: null, id: 0, items: [] };
+const unlessAsked = (actions) => Object.fromEntries(Object.entries(actions).map(([name, act]) => [name, (...args) => (asker.standing ? undefined : act(...args))]));
+
+/** The folder where a crash is written down. */
+async function revealLogs() {
+  const logsDir = path.join(getUserDataDir(), 'logs');
+  await fs.mkdir(logsDir, { recursive: true }).catch(() => {});
+  await shell.openPath(logsDir);
+}
+
 function rebuildMenu() {
   if (smokeTest) return;
   const template = buildApplicationMenuTemplate({
@@ -1054,7 +1089,7 @@ function rebuildMenu() {
     spellcheck: spellState,
     focusMode,
     isPackaged: app.isPackaged,
-    actions: {
+    actions: unlessAsked({
       openBookDialog: () => void openBookPickerDialog(),
       openRecentFile: (filePath) => void importFilesAndReveal([filePath]),
       openArchiveSwitcher: () => void openSetupWindow({ canCancel: Boolean(started && mainWindow && !mainWindow.isDestroyed()) }),
@@ -1066,13 +1101,13 @@ function rebuildMenu() {
         const problem = recentArchiveProblem(info, archivePath);
         if (problem) {
           if (mainWindow && !mainWindow.isDestroyed()) {
-            const choice = dialog.showMessageBoxSync(mainWindow, {
+            const choice = await question(mainWindow, {
               type: 'warning',
               ...problem,
               buttons: ['Choose Another Folder…', 'Cancel'],
               defaultId: 0,
               cancelId: 1,
-            });
+            }, { sync: true });
             if (choice === 0) {
               void openSetupWindow({ canCancel: true });
             }
@@ -1081,7 +1116,7 @@ function rebuildMenu() {
         }
         const result = await switchToArchive(archivePath, { includeStarterBooks: false, persistChoice: true });
         if (result && result.error && mainWindow && !mainWindow.isDestroyed()) {
-          void dialog.showMessageBox(mainWindow, {
+          void question(mainWindow, {
             type: 'warning',
             title: 'Could not switch archive',
             message: result.error,
@@ -1105,11 +1140,7 @@ function rebuildMenu() {
           void shell.openPath(started.archiveDir);
         }
       },
-      revealLogsFolder: async () => {
-        const logsDir = path.join(getUserDataDir(), 'logs');
-        await fs.mkdir(logsDir, { recursive: true }).catch(() => {});
-        void shell.openPath(logsDir);
-      },
+      revealLogsFolder: () => void revealLogs(),
       toggleSpellcheck: async () => {
         if (!desktopConfig) return;
         desktopConfig = {
@@ -1150,7 +1181,7 @@ function rebuildMenu() {
         void (async () => {
           const flushResult = await flushRendererSaves(win);
           if (flushResult && flushResult.reason === 'open-composer' && !smokeTest && !win.isDestroyed()) {
-            const res = dialog.showMessageBoxSync(win, {
+            const res = await question(win, {
               type: 'warning',
               title: 'Unsaved writing',
               message: 'You have an unsaved note or entry open.',
@@ -1158,14 +1189,15 @@ function rebuildMenu() {
               buttons: ['Reload Anyway', 'Stay'],
               defaultId: 1,
               cancelId: 1,
-            });
-            if (res !== 0) return;
+            }, { sync: true });
+            if (res !== 0 || win.isDestroyed()) return;
             bypassUnloadPrompt = !flushResult.unsaved; // asked and answered; a manuscript that could not be saved has a question of its own
             win.webContents.once('did-finish-load', () => { bypassUnloadPrompt = false; });
           }
           lastCloseSaveFailed = closeSaveFailed(flushResult);
           await waitForInFlightWrites(4000);
           if (!win.isDestroyed()) {
+            reloadingWindow = true;
             win.webContents.reload();
           }
         })();
@@ -1196,7 +1228,7 @@ function rebuildMenu() {
         if (parentWin.isDestroyed()) return;
         const offerInstaller = async ({ version, isPortable }) => {
           const buttons = isPortable ? ['Show in Folder', 'Later'] : ['Open Installer', 'Show in Folder', 'Later'];
-          const choice = await dialog.showMessageBox(parentWin, {
+          const choice = await question(parentWin, {
             type: 'info',
             title: 'Update Verified',
             message: `Alexandria ${version} is downloaded and verified.`,
@@ -1204,12 +1236,12 @@ function rebuildMenu() {
             defaultId: 0,
             cancelId: buttons.length - 1,
           });
-          if (choice.response === 0) {
+          if (choice === 0) {
             const opened = await getUpdater().open();
             if (!opened.ok && !parentWin.isDestroyed()) {
-              await dialog.showMessageBox(parentWin, { type: 'warning', title: 'Update', message: opened.error });
+              await question(parentWin, { type: 'warning', title: 'Update', message: opened.error });
             }
-          } else if (!isPortable && choice.response === 1) {
+          } else if (!isPortable && choice === 1) {
             getUpdater().show();
           }
         };
@@ -1221,7 +1253,7 @@ function rebuildMenu() {
           const buttons = canDownload
             ? ['Download and Verify', 'Open Release Page', 'Later']
             : ['Open Release Page', 'Later'];
-          const choice = await dialog.showMessageBox(parentWin, {
+          const choice = await question(parentWin, {
             type: 'info',
             title: 'Update Available',
             message: `Alexandria ${res.latestVersion} is available (you have ${res.currentVersion}).`,
@@ -1232,11 +1264,11 @@ function rebuildMenu() {
             defaultId: 0,
             cancelId: buttons.length - 1,
           });
-          if (canDownload && choice.response === 0) {
+          if (canDownload && choice === 0) {
             const dl = await getUpdater().take();
             if (parentWin.isDestroyed() || dl.stopped) return;
             if (!dl.ok) {
-              await dialog.showMessageBox(parentWin, {
+              await question(parentWin, {
                 type: 'warning',
                 title: 'Update Download Failed',
                 message: dl.error || 'Could not download or verify the update.',
@@ -1244,30 +1276,30 @@ function rebuildMenu() {
               return;
             }
             await offerInstaller(dl);
-          } else if ((canDownload && choice.response === 1) || (!canDownload && choice.response === 0)) {
+          } else if ((canDownload && choice === 1) || (!canDownload && choice === 0)) {
             if (res.releaseUrl) void shell.openExternal(res.releaseUrl);
           }
         } else if (res.status === 'up-to-date') {
-          await dialog.showMessageBox(parentWin, {
+          await question(parentWin, {
             type: 'info',
             title: 'Check for Updates',
             message: res.noReleaseYet ? res.message : `Alexandria ${res.currentVersion} is up to date.`,
           });
         } else if (res.status === 'downloading') {
-          await dialog.showMessageBox(parentWin, {
+          await question(parentWin, {
             type: 'info',
             title: 'Check for Updates',
             message: `Alexandria ${res.latestVersion} is being downloaded.`,
           });
         } else if (res.status === 'disabled') {
-          await dialog.showMessageBox(parentWin, {
+          await question(parentWin, {
             type: 'info',
             title: 'Check for Updates',
             message: `Alexandria ${res.currentVersion}`,
             detail: res.message,
           });
         } else {
-          await dialog.showMessageBox(parentWin, {
+          await question(parentWin, {
             type: 'warning',
             title: 'Check for Updates',
             message: res.message || 'Could not check for updates.',
@@ -1276,17 +1308,18 @@ function rebuildMenu() {
       },
       about: () => {
         if (!mainWindow || mainWindow.isDestroyed()) return;
-        void dialog.showMessageBox(mainWindow, {
+        void question(mainWindow, {
           type: 'info',
           title: 'About Alexandria',
           message: `Alexandria ${getAppVersion()}`,
           detail: 'A local-first desktop app for reading, long-form writing, research, and memory.',
         });
       },
-    },
+    }),
   });
 
-  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+  spellingMenu = template.find((m) => m.label === 'Edit').submenu.find((m) => m.label === 'Spelling');
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template)); // on Windows it is not seen, and its keys are heard
 }
 
 /** What `flushRendererSaves` came to: words that could not be saved, not only a field that stands open. */
@@ -1384,6 +1417,18 @@ function registerIpcHandlers() {
       properties: ['openDirectory', 'createDirectory'],
     });
     return res.canceled || !res.filePaths.length ? null : res.filePaths[0];
+  });
+
+  ipcMain.handle('desktop:reveal-archive', async (event) => {
+    if (!isMainSender(event) || !started?.archiveDir) return { ok: false };
+    await shell.openPath(started.archiveDir);
+    return { ok: true };
+  });
+
+  ipcMain.handle('desktop:reveal-logs', async (event) => {
+    if (!isMainSender(event)) return { ok: false };
+    await revealLogs();
+    return { ok: true };
   });
 
   ipcMain.handle('desktop:open-archive-switcher', async (event) => {
@@ -1558,7 +1603,25 @@ function registerIpcHandlers() {
     syncThemeToChrome({ light: payload.light });
     if (setupWindow && !setupWindow.isDestroyed()) {
       setupWindow.setBackgroundColor(payload.light === 'night' ? '#100C0A' : '#F3EDDD');
+      drawButtons(setupWindow, { night: payload.light === 'night' });
+      // Zwischenraum has a dark ground by day too: after that it is looked at what is under them.
+      drawButtons(setupWindow, { night: payload.light === 'night', ink: '' });
     }
+  });
+
+  ipcMain.on('desktop:draws-questions', (event) => { if (isMainSender(event)) asker.draws(event.sender); });
+  ipcMain.on('desktop:question-shown', (event, id) => { if (isMainSender(event)) asker.shown(event.sender, id); });
+  ipcMain.on('desktop:question-answered', (event, id, response) => { if (isMainSender(event)) asker.answered(event.sender, id, response); });
+
+  ipcMain.on('desktop:draws-right-menu', (event) => {
+    if (isMainSender(event)) rightMenu.page = event.sender;
+  });
+  ipcMain.on('desktop:right-menu-chosen', (event, { id, way } = {}) => {
+    if (!isMainSender(event) || id !== rightMenu.id || !Array.isArray(way)) return;
+    let row = { submenu: rightMenu.items };
+    for (const at of way) row = row?.submenu?.[at];
+    if (row?.role) event.sender[row.role]?.();
+    else row?.click?.();
   });
 
   ipcMain.on('desktop:theme-changed', (event, payload) => {
@@ -1571,6 +1634,7 @@ function registerIpcHandlers() {
       currentTheme = payload.theme;
     }
     syncThemeToChrome({ light: payload.light, ground: payload.ground });
+    drawButtons(mainWindow, { night: payload.light === 'night', ink: payload.barInk, height: payload.barHeight });
   });
 
   ipcMain.on('desktop:has-recovery-draft-sync', (event, draftKey) => {
@@ -1674,9 +1738,9 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
     height: resolvedBounds.height,
     minWidth: MIN_WINDOW_WIDTH,
     minHeight: MIN_WINDOW_HEIGHT,
-    title: formatWindowTitle(serverInfo.archiveDir, getDefaultDocumentsArchive()),
+    title: formatWindowTitle(serverInfo.archiveDir),
     ...(appIcon ? { icon: appIcon } : {}),
-    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 20, y: 26 } } : {}),
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 20, y: 26 } } : edgeOptions({ night: nativeTheme.shouldUseDarkColors, height: 63 })),
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#171614' : '#efece4',
     show: false,
     webPreferences: getSecureWebPreferences(PRELOAD_PATH),
@@ -1689,6 +1753,10 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
       void win.webContents.insertCSS(MAC_CHROME_CSS).catch(() => {});
       sendMenuAction({ action: 'fullscreen-changed', active: win.isFullScreen() });
     }
+    if (OWN_EDGE) {
+      void win.webContents.insertCSS(TOP_EDGE_CSS).catch(() => {});
+      sendMenuAction({ action: 'fullscreen-changed', active: win.isFullScreen() });
+    }
     if (focusMode) {
       sendMenuAction({ action: 'focus-mode-changed', active: true });
     }
@@ -1697,7 +1765,7 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
       if (pendingRecoveryConflicts.length && !win.isDestroyed()) {
         const items = pendingRecoveryConflicts.splice(0, pendingRecoveryConflicts.length);
         const paths = items.map((c) => c.conflictPath).filter(Boolean);
-        void dialog.showMessageBox(win, {
+        void question(win, {
           type: 'info',
           title: 'Recovered copy kept aside',
           message: 'A chapter changed on disk since your last session.',
@@ -1710,13 +1778,15 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
   });
 
   // If Studio blocks unload (save failed or unexpected reload while dirty), give the person an accurate choice.
+  let askingToLeave = false;
   win.webContents.on('will-prevent-unload', (event) => {
     if (smokeTest || bypassUnloadPrompt) {
       event.preventDefault();
       return;
     }
+    if (askingToLeave) return; // it is being asked already, and the page stays
     const saveFailed = lastCloseSaveFailed;
-    const response = dialog.showMessageBoxSync(win, {
+    const options = {
       type: 'warning',
       title: 'Unsaved writing',
       message: saveFailed
@@ -1728,25 +1798,55 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
       buttons: [saveFailed ? 'Close Anyway (Keep Recovery Copy)' : 'Leave Anyway (Keep Recovery Copy)', 'Stay'],
       defaultId: 1,
       cancelId: 1,
-    });
-    if (response === 0) {
-      event.preventDefault();
-    } else {
+    };
+    const stay = () => {
       closeFlushed = false;
       lastCloseSaveFailed = false;
       quitRequested = false;
       unfreezeQuickNote();
+    };
+    // The page can ask when we know what to do again after a yes: close, or reload. Anything else is asked as before.
+    const closing = closeFlushed;
+    if (OWN_EDGE && asker.drawsFor(win.webContents) && (closing || reloadingWindow)) {
+      askingToLeave = true; // the leaving is not allowed now: the page stays, and nothing of it is lost while you read
+      closeFlushed = false;
+      reloadingWindow = false;
+      void question(win, options, { sync: true }).then((response) => {
+        askingToLeave = false;
+        if (response !== 0 || win.isDestroyed()) { stay(); return; }
+        bypassUnloadPrompt = true;
+        if (closing) {
+          closeFlushed = true;
+          if (quitRequested) app.quit();
+          else win.close();
+        } else {
+          win.webContents.once('did-finish-load', () => { bypassUnloadPrompt = false; });
+          win.webContents.reload();
+        }
+      });
+      return;
     }
+    if (dialog.showMessageBoxSync(win, options) === 0) event.preventDefault();
+    else stay();
   });
 
   // Right-click spelling suggestions + edit context menu.
+  const contents = win.webContents;
+  contents.on('did-navigate', () => { rightMenu.page = null; asker.left(contents); });
+  contents.on('render-process-gone', () => asker.left(contents));
+  contents.on('destroyed', () => asker.left(contents));
+  contents.on('did-finish-load', () => { reloadingWindow = false; });
   win.webContents.on('context-menu', (_event, params) => {
     const items = buildContextMenuTemplate(params, {
+      spelling: OWN_EDGE ? spellingMenu : null, // where there is no row of menus, it is found here
       replaceMisspelling: (word) => win.webContents.replaceMisspelling(word),
       addToDictionary: (word) => win.webContents.session.addWordToSpellCheckerDictionary(word),
     });
     if (!items.length) return;
-    Menu.buildFromTemplate(items).popup({ window: win });
+    const drawn = rightMenu.page === win.webContents ? contextMenuForPage(items, params) : [];
+    if (!drawn.length) { if (rightMenu.page !== win.webContents) Menu.buildFromTemplate(items).popup({ window: win }); return; }
+    rightMenu.items = items;
+    win.webContents.send('desktop:right-menu', { id: ++rightMenu.id, x: params.x, y: params.y, items: drawn });
   });
 
   // Resume quick-note global shortcut if window loses focus while Settings -> Keys was listening.
@@ -1825,7 +1925,7 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
     win.on('close', (event) => {
       if (closeFlushed) return;
       event.preventDefault();
-      if (flushingClose) return;
+      if (flushingClose || askingToLeave) return;
       flushingClose = true;
       void (async () => {
         if (quickNoteWindow && !quickNoteWindow.isDestroyed() && (quitRequested || process.platform !== 'darwin')) {
@@ -1839,7 +1939,7 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
         }
         const flushResult = await flushRendererSaves(win);
         if (flushResult && flushResult.reason === 'open-composer' && !smokeTest && !win.isDestroyed()) {
-          const res = dialog.showMessageBoxSync(win, {
+          const res = await question(win, {
             type: 'warning',
             title: 'Unsaved writing',
             message: 'You have an unsaved note or entry open.',
@@ -1847,8 +1947,8 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
             buttons: ['Close Anyway', 'Stay'],
             defaultId: 1,
             cancelId: 1,
-          });
-          if (res !== 0) {
+          }, { sync: true });
+          if (res !== 0 || win.isDestroyed()) {
             flushingClose = false;
             quitRequested = false;
             unfreezeQuickNote();

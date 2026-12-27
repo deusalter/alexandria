@@ -11,6 +11,7 @@ import { listNotes, validateRelPath } from '../notes/store.mjs';
 import { castFor } from '../people/index.mjs';
 import { keyOf } from '../people/cast.mjs';
 import { cutBy, plain, takesOut } from './hand.mjs';
+import { closed, struck } from '../../ui/desk/withheld.js';
 
 const filePath = (archiveDir, id) => safeResolve(manuscriptDir(archiveDir, id), 'belongs.json');
 const under = (path, folder) => path.toLowerCase().startsWith(folder.toLowerCase() + '/');
@@ -96,23 +97,41 @@ export async function reachOf(archiveDir, novel, about) {
   const own = page || (called && (its.find((n) => [n.title, ...n.also].some((s) => keyOf(s) === keyOf(called))) || its.find((n) => alike(n.title, called)))) || null;
   const thread = threadOf(cast, line, about);
   const where = line ? Object.keys(line.at).map(Number).sort((a, b) => a - b).filter((n) => chapters.some((c) => c.n === n && c.open)) : [];
-  return { draft, cast, texts, thread, chapters, notes: its, name: line?.name || about.name || null, names: [about.name, line?.name, ...(line?.also || []), ...(called && own ? [own.title, ...own.also] : [])].filter(Boolean), page: own?.open ? own.path : null, where: about.n && !where.includes(about.n) ? [about.n, ...where] : where };
+  return { draft, cast, texts, thread, much: (n) => line?.at[n]?.length || 0, chapters, notes: its, name: line?.name || about.name || null, names: [about.name, line?.name, ...(line?.also || []), ...(called && own ? [own.title, ...own.also] : [])].filter(Boolean), page: own?.open ? own.path : null, where: about.n && !where.includes(about.n) ? [about.n, ...where] : where };
+}
+
+/** The notes that name them, the one that does it most first; their own page is not among them. What you wrote to yourself in one is not looked at. */
+export async function namingThem(archiveDir, reach, most = 12) {
+  const others = new Set((reach.cast.lines || []).map((l) => [l.name, ...l.also]).filter((l) => !l.some((n) => reach.names.includes(n))).flatMap((l) => l.flatMap(partsOf))), forms = [...new Set(reach.names.flatMap((n) => [n, ...partsOf(n).filter((w) => !others.has(w))]))]; if (!forms.length) return [];
+  const got = await Promise.all(reach.notes.filter((n) => n.open && n.path !== reach.page).map(async (n) => { const text = closed(struck(plain(await fs.readFile(safeResolve(archiveDir, 'memory', 'notes', ...n.path.split('/')), 'utf8').catch(() => '')))); return [n.path, Math.max(...forms.map((s) => times(s, text)))]; }));
+  return got.filter(([, n]) => n).sort((a, b) => b[1] - a[1]).slice(0, most).map(([path]) => path);
 }
 
 // ---- what goes further than you asked ----
-const whole = (s, text) => { for (let i = text.indexOf(s); i >= 0; i = text.indexOf(s, i + 1)) if (!/[\p{L}\p{N}]/u.test((text[i - 1] || '') + (text[i + s.length] || ''))) return true; return false; };
+const CUTS = /(?<!\p{L})(?:cut|cuts|cutting|trim|shorten|shorter|remove|delete|strike|condense|tighten|leave out|take out|fewer words|less text|half as long|half (?:the|its) length|get rid of|drop|(?:take|leave)(?:\s+[^\s.,:;!?]+){1,6}\s+out|kürz\p{L}*|streich\p{L}*|entfern\p{L}*|lösch\p{L}*|straff\p{L}*|weglass\p{L}*|coupe[rsz]?|raccourci\p{L}*|supprim\p{L}*|enlev\p{L}*|acort\p{L}*|recort\p{L}*|quita\p{L}*|elimin\p{L}*)(?!\p{L})/giu;
+const EVENTS = /^(?:cut|strike|trim|remove|delete|drop|take|leave|get)/i, BEFORE = /^(?:please|and|then|also|now|just|or|but|so|to|you|we|be|make|some|few|more|further|maybe|perhaps)$/i, NOT = /^(?:not|never|no|nothing|without|cannot|\p{L}+n['’]t|nicht|nichts|kein\p{L}*|nie|niemals|ohne|ne|sans|jamais|sin|nunca)$/iu, NONE = /^(?:nothing|none|no|nichts|nicht|kein\p{L}*|nada|rien)$/iu;
+/** Whether you ask for less. The word alone does not say so: "do not cut anything", "the cut on the hand". In doubt it is no, and what goes is only proposed. */
+export function asksForLess(ask) {
+  for (const m of ask.matchAll(CUTS)) {
+    const before = ask.slice(0, m.index).split(/[.,:;!?\n–—]/).at(-1).match(/[\p{L}'’]+/gu) || [], next = ask.slice(m.index + m[0].length).match(/^[^.,:;!?\n–—]*/)[0].match(/[\p{L}'’]+/gu) || [];
+    if (!before.slice(-4).some((w) => NOT.test(w)) && !next.slice(0, 2).some((w) => NONE.test(w)) && (!EVENTS.test(m[0]) || !before.length || BEFORE.test(before.at(-1)))) return true;
+  }
+  return false;
+}
+const times = (s, text) => { let n = 0; for (let i = text.indexOf(s); i >= 0; i = text.indexOf(s, i + s.length)) if (!/[\p{L}\p{N}]/u.test((text[i - 1] || '') + (text[i + s.length] || ''))) n++; return n; }, whole = (s, text) => { for (let i = text.indexOf(s); i >= 0; i = text.indexOf(s, i + 1)) if (!/[\p{L}\p{N}]/u.test((text[i - 1] || '') + (text[i + s.length] || ''))) return true; return false; };
 const partsOf = (n) => n.split(/\s+/).filter((w) => w.length > 2 && w !== 'The' && /^\p{Lu}/u.test(w)), spoken = (names, text, shared = null) => names.some((n) => [n, ...partsOf(n).filter((w) => !shared?.has(w))].some((s) => whole(s, text)));
 /**
  * Marks the changes (with their n or path) that go further than what you asked, so that they stand by themselves: 'more' is one the
  * agent only proposes, or one after which the story is otherwise for somebody whom you neither pointed at nor named. 'out' takes more
- * than a sentence out of your text, whatever the agent says of it, in one change or in several in that text; not in the words you pointed at yourself. When you pointed at a
+ * than a sentence out of your text, whatever the agent says of it, in one change or in several in that text; not in the words you pointed at yourself.
+ * When you did not ask for anything to be cut, that is only a proposal, and says so with `cuts`. When you pointed at a
  * chapter, words in it or a page, one that stands elsewhere has the name of that: 'chapter', 'words', 'page'.
  */
 export function markBeyond({ ask, about }, reach, changes, besideWords) {
   const all = (reach.cast.lines || []).map((l) => [l.name, ...l.also]), asked = [...reach.names, ...all.flatMap((l) => (spoken(l, ask) ? l : []))], far = [];
   const shared = new Set(all.filter((l) => !l.some((n) => asked.includes(n))).flatMap((l) => l.flatMap(partsOf))), whom = (s) => /^([^:.!?]{1,80}):\s/.exec(s)?.[1] || s;       // a surname two have is neither's alone
   const from = reach.name ? null : about.part ? 'words' : about.n ? 'chapter' : about.path ? 'page' : null, there = (c) => (about.n ? c.n === about.n && (!about.part || besideWords(c)) : c.path === about.path);
-  for (const l of Map.groupBy(changes.filter((c) => !c.proposed && !(from === 'words' && there(c))), (c) => c.ref).values()) { const cuts = l.map((c) => [c, cutBy(c.asked.words, c.asked.instead)]).filter(([, x]) => x.words); if (takesOut(cuts.map(([, x]) => x))) for (const [c] of cuts) c.beyond = 'out'; }
+  for (const l of Map.groupBy(changes.filter((c) => !c.proposed && !(from === 'words' && there(c))), (c) => c.ref).values()) { const cuts = l.map((c) => [c, cutBy(c.asked.words, c.asked.instead)]).filter(([, x]) => x.words); if (takesOut(cuts.map(([, x]) => x))) for (const [c] of cuts) Object.assign(c, asksForLess(ask) ? { beyond: 'out' } : { beyond: 'more', proposed: true, cuts: true }); }
   for (const c of changes) if (c.beyond) continue; else if (c.proposed) c.beyond = 'more'; else if (reach.name && c.story && !spoken(asked, whom(c.story), shared)) c.beyond = 'more'; else if (from && !there(c)) far.push(c);
   if (from && changes.some(there)) for (const c of far) c.beyond = from;       // when all of it stands elsewhere, that is what you asked for
 }

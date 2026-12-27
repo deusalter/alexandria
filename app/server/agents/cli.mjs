@@ -6,6 +6,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { prepareIsolatedMcpInvocation } from '../mcp/setup.mjs';
 import { getArchiveSensitivity, markUnsent } from '../memory/privacy.mjs';
 import { hideClosedNames } from '../memory/closed-names.mjs';
+import { withoutNotes } from '../memory/as-given.mjs';
 
 export const AGENT_IDS = ['claude', 'codex', 'antigravity'];
 
@@ -879,7 +880,8 @@ async function reply({
   if (archiveDir) {
     await assertAgentAllowedOnArchive(archiveDir, agent);
     // The one way a prompt leaves: what you closed is not named in it.
-    prompt = await hideClosedNames(archiveDir, prompt, { typed });
+    // Nor does a note to yourself go along that somebody forgot to take out.
+    prompt = await hideClosedNames(archiveDir, await withoutNotes(archiveDir, prompt, { typed }), { typed });
   }
 
   const activeRunner = typeof runner === 'function' ? runner : customRunner;

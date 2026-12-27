@@ -46,7 +46,7 @@ button {
   display: none;
 }
 
-html.desktop-mac .drag-strip {
+html.desktop-mac .drag-strip, html.desktop-win .drag-strip {
   display: block;
   position: fixed;
   inset: 0 0 auto;
@@ -55,7 +55,7 @@ html.desktop-mac .drag-strip {
   -webkit-app-region: drag;
 }
 
-html.desktop-mac .sheet {
+html.desktop-mac .sheet, html.desktop-win .sheet {
   padding-top: max(var(--s-6), 48px);
 }
 

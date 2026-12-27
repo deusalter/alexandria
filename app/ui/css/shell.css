@@ -273,7 +273,7 @@ body { --hand-w: min(calc(340 * var(--u)), 60vw); }
 .views { display: flex; flex-direction: column; align-items: flex-start; padding-top: var(--s-1); } .views .word { height: auto; min-height: var(--control-h); max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
 body.holding .hand-was { background: var(--wash-2); }
 /* A short message stands clear of the row at the foot of a place, and of a path you are on. */
-#toast { --clear: var(--s-6); position: fixed; left: 50%; bottom: calc(var(--path-h, 0px) + var(--clear)); transform: translateX(-50%); z-index: 50; background: var(--ink); color: var(--leaf); font-family: var(--f-label); font-size: var(--t-3); line-height: var(--l-3); font-size-adjust: .47; padding: var(--s-2) var(--s-4); width: max-content; max-width: min(760 * var(--u), 100vw - 2 * var(--edge)); text-align: center; text-wrap: balance; }
+#toast { --clear: var(--s-6); position: fixed; left: 50%; bottom: calc(var(--path-h, 0px) + var(--clear)); transform: translateX(-50%); z-index: 50; background: var(--ink); color: var(--leaf); font-family: var(--f-label); font-size: var(--t-3); line-height: var(--l-3); font-size-adjust: .47; padding: var(--s-2) var(--s-4); width: max-content; max-width: min(760 * var(--u), 100vw - 2 * var(--edge)); overflow-wrap: anywhere; text-align: center; text-wrap: balance; }
 html[data-surface=graph] #toast { --clear: calc(var(--s-6) + var(--s-4)); }
 @media (max-width: 87.4375em) { html[data-surface=human-memory] #toast { --clear: calc(var(--s-7) + var(--s-4)); } }
 #toast button { margin-left: var(--s-4); color: inherit; font: inherit; font-size-adjust: inherit; text-decoration: underline; text-underline-offset: .22em; }
@@ -386,6 +386,8 @@ body.holding iframe, body.holding .graph-frame { pointer-events: none !important
 @media (forced-colors: active) {
   #ornament { display: none; }
   :focus-visible { outline: 3px solid Highlight !important; outline-offset: 2px !important; box-shadow: none !important; }
+  /* A field that has a line of its own colour elsewhere. Where you write a whole page, the caret is enough. */
+  :root:root:root:root:root :is(input, textarea, [contenteditable]):not(.cm-content, .md-edit, .db-write):focus-visible { outline: 2px solid Highlight !important; outline-offset: 2px !important; }
   .place.here::after, .tool.here::after, .choice [aria-checked="true"]::after, .nc-list a.on::before, .pp-row.here::before, .ea-row.new::before { background: Highlight !important; forced-color-adjust: none; }
   .nc-list a.on::before { width: calc(4 * var(--u)) !important; }
   html[data-theme] mark.hl, mark.hl { background: Mark !important; color: MarkText !important; forced-color-adjust: none; }

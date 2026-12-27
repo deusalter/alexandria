@@ -15,6 +15,7 @@ import { withArchiveIndex } from '../archive.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { entriesAsked, entriesForRules, footnotesBesideRules, getExclusions, listOutbound, matchExclusion } from '../memory/privacy.mjs';
 import { evaluateAgentAccess } from '../notes/privacy.mjs';
+import { sameName } from '../notes/same-name.mjs';
 import { AGENT_DISPLAY_NAME, resolveAgentBinary, listAgents } from '../agents/cli.mjs';
 import { getMcpServerEntrypoint } from './setup.mjs';
 
@@ -428,9 +429,9 @@ async function walkNoteTreeCounts(rootDir, exclusions) {
         if (!access.allowed) {
           // Still check if any explicit allow rule re-opens something inside
           const hasExplicitChildAllow = (exclusions.allow || []).some((a) => {
-            const r = String(a?.ref || '').toLowerCase();
-            const prefix = `note-folder:${rel.toLowerCase()}/`;
-            const notePrefix = `note:${rel.toLowerCase()}/`;
+            const r = sameName(String(a?.ref || ''));
+            const prefix = sameName(`note-folder:${rel}/`);
+            const notePrefix = sameName(`note:${rel}/`);
             return r.startsWith(prefix) || r.startsWith(notePrefix);
           });
           if (!hasExplicitChildAllow) {

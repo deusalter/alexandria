@@ -53,6 +53,28 @@ await runner.check('packaging: electron-builder.yml configures per-user Windows 
   assert.match(yml, /!dev-archive\/\*\*/);
 });
 
+await runner.check('packaging: an update ends the agents\' helpers without a question, and one that stays ends itself', async () => {
+  const nsh = await fsp.readFile(path.join(APP_DIR, 'desktop', 'installer.nsh'), 'utf8');
+  const own = /!macro customCheckAppRunning([\s\S]*?)!macroend/.exec(nsh)?.[1] || '';
+  assert.match(own, /Stop-Process[\s\S]*!insertmacro _CHECK_APP_RUNNING/, 'the helpers go first, then the usual question about a window');
+  const pattern = /CommandLine -match '([^']+)'/.exec(own)[1];
+  assert.match('"C:\\x\\Alexandria.exe" "C:\\x\\resources\\app.asar\\server\\mcp\\server.mjs" --external', new RegExp(pattern));
+  assert.ok(!new RegExp(pattern).test('"C:\\x\\Alexandria.exe" --archive C:\\a'), 'never the app with its window');
+
+  const { replacedProgram } = await import('../server/mcp/replaced.mjs');
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'alx-replaced-'));
+  const program = path.join(root, 'app.asar'), entry = path.join(program, 'server', 'mcp', 'server.mjs');
+  await fsp.writeFile(program, 'old');
+  const replaced = replacedProgram(entry);
+  assert.equal(replaced(), false);
+  await fsp.rm(program);
+  assert.equal(replaced(), false, 'half way through an update');
+  await fsp.writeFile(program, 'the new program');
+  assert.equal(replaced(), true);
+  assert.equal(replacedProgram(path.join(APP_DIR, 'server', 'mcp', 'server.mjs'))(), false, 'from the source nothing is watched');
+  await fsp.rm(root, { recursive: true, force: true });
+});
+
 await runner.check('packaging: NSIS installer.nsh protects user files, refuses archive folders, and supports /NOASSOC', async () => {
   const nsh = await fsp.readFile(path.join(APP_DIR, 'desktop', 'installer.nsh'), 'utf8');
   assert.match(nsh, /\/NOASSOC/);

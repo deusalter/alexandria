@@ -37,7 +37,7 @@ setConversationRunner(async ({ agent, prompt, signal }) => {
   const read = prompt.includes('"say":"agree"'), wait = read ? mood.reads : mood[agent];
   if (wait && !signal.aborted) await Promise.race([wait, new Promise(r => signal.addEventListener('abort', r))]);
   if (signal.aborted) return '';
-  if (mood.fails === agent) throw new Error('You’ve hit your limit · resets 8pm');
+  if (mood.fails === agent || (read && mood.failsReading === agent)) throw new Error('You’ve hit your limit · resets 8pm');
   const lamp = { ref: 't-harbour-1:2', quote: 'put out by the keeper’s own hand' };
   if (prompt.includes('== Their draft: ')) {
     const own = { ref: 'ms-room/01:3', quote: 'She turned the lamp down before the boat came in' };
@@ -335,6 +335,26 @@ try {
     await page.locator('.du-point[data-stance=disagree]').first().waitFor();
     await settled();
     equal([calls - before, await page.locator('.du-none').count()], [3, 0], 'Only what was missing');
+  });
+
+  await check('one that could not read the other’s answer says why; on a later day it is not said to be back tonight', async () => {
+    mood = { failsReading: 'codex' };
+    await ask();
+    await page.locator('.dl-two').click();
+    await page.locator('.dl-line').press('Enter');
+    await page.locator('.du-who.r .du-none').waitFor();
+    await settled();
+    equal(await text('.du-who.r .du-none > span:first-child'), 'Has not read the other answer. Codex has reached the limit of your plan. It is back at 8pm.', 'Why');
+    mood = {};
+    const file = path.join(dir, 'summons', (await page.evaluate(() => location.hash)).match(/#two\/([^?]+)/)[1] + '.json'), kept = JSON.parse(await fs.readFile(file, 'utf8'));
+    kept.turns.find(t => t.by === 'codex').read.at = '2026-01-05T12:00:00.000Z';
+    await atomicWriteJson(file, kept);
+    await page.reload();
+    await page.locator('.du-who.r .du-none').waitFor();
+    equal(await text('.du-who.r .du-none > span:first-child'), 'Has not read the other answer. Codex had reached the limit of your plan.', 'Days later');
+    const then = '2026-01-05T12:00:00.000Z', limit = when => `Codex has reached the limit of your plan. It is back ${when}. Try again then, or ask another agent.`;
+    equal(await page.evaluate(async ([a, b, then]) => { const { whyNow } = await import('/ui/js/pieces.js'); return [whyNow(a, new Date().toISOString()), whyNow(a, then), whyNow(b, new Date(Date.now() - 2 * 864e5).toISOString()), whyNow('Codex is signed out.', then)]; }, [limit('at 8pm'), limit('on Dec 29 at 8pm'), then]),
+      [limit('at 8pm'), 'Codex had reached the limit of your plan. Try again, or ask another agent.', limit('on Dec 29 at 8pm').replace('has', 'had'), 'Codex is signed out.'], 'In a conversation too, and a day that is named is kept');
   });
 
   await check('Stop ends both, and says so; what is refused stays where you wrote it', async () => {

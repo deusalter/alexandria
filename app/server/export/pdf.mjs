@@ -1443,6 +1443,77 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
         pendingFns = nextQueue;
       };
 
+      // A block with notes, the last on its page, cut where its text and the notes of that text fill the page. Measured with
+      // the notes of the whole block it would be cut too soon: those of its second half go on with it. Where a note
+      // of the next line is all that has no room, it begins here and goes on over the page. Null: no such cut.
+      const cutWithItsNotes = (node, sole) => {
+        const isNew = (el) => fnMap.has(el.dataset.fnId) && !placedFnIds.has(el.dataset.fnId);
+        const newMarks = (el) => [...new Map(Array.from(el.querySelectorAll('[data-fn-id]')).filter(isNew).reverse().map((m) => [m.dataset.fnId, m])).values()].reverse();
+        const marks = newMarks(node);
+        if (sheetFnState.baseOverflow.length > 0 || node.classList.contains('flow-heading') || !marks.length) return null;
+        const mount = () => syncPageFootnotes(sheet, fnMap, sheetFnState);
+        const bottomOf = (el) => el.getBoundingClientRect().bottom;
+        mount();
+        const box = sheet.querySelector('.page-footnotes'), under = bottomOf(box);
+        const high = new Map(Array.from(box.querySelectorAll('.fn-item'), (el) => [el.dataset.fnId, bottomOf(el) - box.getBoundingClientRect().top]));
+        // The marks of a row stand beside each other, so a table is measured, and cut, by whole rows.
+        const rowEnds = node.tagName === 'TABLE' ? Array.from(node.tBodies[0].rows, (row) => ({ end: bottomOf(row), last: newMarks(row).at(-1)?.dataset.fnId })) : null;
+        const at = marks.map((m) => bottomOf(m));
+        at.forEach((y, i) => { at[i] = Math.max(y, at[i - 1] ?? y); }); // of two in a line, the later can stand a little higher
+        const step = Math.max(12, parseFloat(getComputedStyle(node).lineHeight) || 18), end = bottomOf(node);
+        const whole = node.cloneNode(true);
+        node.remove();
+        mount();
+        const floor = pageTargetBottomFor(sheet);
+        // How far the text can go with so many of its notes on the page, and not as far as the next mark.
+        let best = null, next = 0;
+        for (let n = 0; n <= marks.length; n++) {
+          const limit = Math.min(n ? Math.min(floor, under - high.get(marks[n - 1].dataset.fnId) - 12) : floor, at[n] ?? Infinity);
+          if (n && limit < at[n - 1]) break;
+          best = limit; next = n;
+        }
+        let limits = [best, best - step, best - step * 2];
+        if (rowEnds) {
+          limits = []; // half a line more: a row can grow a little when the columns are held as wide as they are
+          let last = marks.find((m) => m.closest('thead')) && newMarks(whole.tHead).at(-1).dataset.fnId;
+          for (const row of rowEnds.slice(0, -1)) {
+            last = row.last || last;
+            if (row.end > (last ? Math.min(floor, under - high.get(last) - 12) : floor)) break;
+            limits.unshift(row.end + step / 2);
+          }
+        }
+        let now = null;
+        const put = (limit) => {
+          now?.el.remove();
+          const el = whole.cloneNode(true);
+          body.appendChild(el);
+          now = { el, cut: limit === null ? { action: 'whole' } : splitBlockToFit(el, limit, sole) };
+          mount();
+          const cutRow = rowEnds && now.cut.restEl && el.tBodies[0].rows.length + now.cut.restEl.tBodies[0].rows.length > rowEnds.length;
+          return now.cut.action === 'split' && !cutRow;
+        };
+        const cutBefore = () => {
+          for (const limit of limits.slice(0, 3)) if (put(limit) && !isOverflowing(sheet)) return true;
+          return false;
+        };
+        const fits = cutBefore();
+        if (!rowEnds && next < marks.length && at[next] + step < floor && (!fits || allowedBottomFor(sheet) - bottomOf(now.el) > step * 2)) {
+          const holds = () => now.el.querySelector('[data-fn-id="' + marks[next].dataset.fnId + '"]');
+          if ((put(at[next] + step) && holds()) || (end <= floor && (put(null), true))) {
+            const ids = newMarks(body).map((m) => m.dataset.fnId);
+            const items = [...sheetFnState.baseItems, ...ids.map((i) => ({ id: i, isContinuation: false, html: fnMap.get(i) }))];
+            const { overflow } = mountFootnotesBounded(sheet, items, sheetFnState.hasContRule, typeAreaBoundsFor(sheet).bottom - bottomOf(now.el) - 14);
+            if (overflow.length === 1 && overflow[0].isContinuation && !isOverflowing(sheet)) return { rest: now.cut.restEl, ids, overflow };
+          }
+          if (fits) cutBefore();
+        }
+        if (fits) return { rest: now.cut.restEl };
+        now?.el.remove();
+        body.appendChild(whole);
+        mount();
+        return null;
+      };
+
       let sheet = openChapterPage(true);
       let body = sheet.querySelector('.page-body');
       if (headerEl) body.appendChild(headerEl.cloneNode(true));
@@ -1451,7 +1522,7 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
       let guard = 0;
       while (queue.length && guard < 10000) {
         guard++;
-        const node = queue.shift();
+        let node = queue.shift();
         body.appendChild(node);
         syncPageFootnotes(sheet, fnMap, sheetFnState);
 
@@ -1489,7 +1560,9 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
               const fitLines = lines.filter((ln) => ln.bottom <= maxB + 0.5).length;
               if (fitLines >= 2 && lines.length >= 4) needsMove = false;
             }
-            body.removeChild(peek);
+            if (needsMove) queue[0] = peek.cloneNode(true);
+            if (needsMove && cutWithItsNotes(peek, false)) needsMove = false;
+            body.removeChild(body.lastElementChild);
             syncPageFootnotes(sheet, fnMap, sheetFnState);
             if (needsMove && body.children.length > 1) {
               if (balanceSpreads && versoSpreadShortfall > 0 && sheet.dataset.side === 'recto') {
@@ -1505,6 +1578,23 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
           }
           continue;
         }
+
+        const cut = cutWithItsNotes(node, body.children.length === (node.tagName === 'TABLE' && body.firstElementChild.classList.contains('chapter-opener') ? 2 : 1));
+        if (cut) {
+          if (cut.rest) queue.unshift(cut.rest);
+          if (cut.overflow) {
+            for (const id of cut.ids) placedFnIds.add(id);
+            sheetFnState.finalOverflow = cut.overflow;
+          }
+          if (pageTargetBottomFor(sheet) < allowedBottomFor(sheet) - 1) appliedVersoBalance = true;
+          if (queue.length > 0) {
+            finalizeSheetFootnotes(sheet);
+            sheet = openChapterPage(true);
+            body = sheet.querySelector('.page-body');
+          }
+          continue;
+        }
+        node = body.lastElementChild;
 
         const bounds = typeAreaBoundsFor(sheet);
         const isSole = body.children.length === 1;
@@ -1570,16 +1660,17 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
         }
 
         // Check if an oversized footnote itself is causing the overflow (e.g. a footnote taller than half the page
-        // or a sole block whose footnote overflows a fresh page).
-        const fnBox = sheet.querySelector('.page-footnotes');
-        const fnHeight = fnBox && fnBox.style.display !== 'none' ? fnBox.getBoundingClientRect().height : 0;
+        // or a sole block whose footnote overflows a fresh page). Several ordinary notes that are as tall together do not
+        // count, nor do those of the blocks above: they had room.
+        const own = new Set(Array.from(node.querySelectorAll('[data-fn-id]'), (el) => el.dataset.fnId).filter((id) => fnMap.has(id) && !placedFnIds.has(id)));
+        const noteBoxes = Array.from(sheet.querySelectorAll('.page-footnotes .fn-item')).filter((el) => own.has(el.dataset.fnId));
+        // For a table alone on its page all of them count: not even its first row has room for its notes, and they give way, not the row.
+        if (isSole && node.tagName === 'TABLE') noteBoxes.push(sheet.querySelector('.page-footnotes'));
+        const fnHeight = Math.max(0, ...noteBoxes.map((el) => el.getBoundingClientRect().height));
         const bodyOnlyBottom = body.lastElementChild ? body.lastElementChild.getBoundingClientRect().bottom : bounds.top;
         const bodyFitsWithoutFn = bodyOnlyBottom <= bounds.bottom - 36;
-        const hasNewFnOnSheet = Array.from(body.querySelectorAll('[data-fn-id]')).some(
-          (el) => fnMap.has(el.dataset.fnId) && !placedFnIds.has(el.dataset.fnId)
-        );
 
-        if (hasNewFnOnSheet && sheetFnState.baseOverflow.length === 0 && (fnHeight > bounds.height * 0.55 || (isSole && bodyFitsWithoutFn))) {
+        if (own.size > 0 && sheetFnState.baseOverflow.length === 0 && (fnHeight > bounds.height * 0.55 || (isSole && bodyFitsWithoutFn))) {
           let didSplitBody = false;
           // If body itself also runs past the bottom margin, split body first leaving room for at least 3 footnote lines.
           if (!bodyFitsWithoutFn) {

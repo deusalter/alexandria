@@ -1,6 +1,7 @@
 // What is said of the graph to an agent: nothing of a group in which something is kept from agents.
 import { getCachedGraph } from './graph-cache.mjs';
 import { filesOf } from './notes/moved-outside.mjs';
+import { saidByPage } from './memory/as-given.mjs';
 import { getExclusions, loadArchiveExclusionMap, matchExclusion } from './memory/index.mjs';
 
 /** The groups of the graph that nothing is said of, by their place: one of their things is kept from agents. */
@@ -27,7 +28,11 @@ export async function privateGroups(archiveDir, graph) {
     names of groups that are open now, not what the graph says of itself (it names every group and whatever is selected
     in it, as they were when it was drawn), and the place without what is open there. → { state, excluded }, the groups
     left out for your own record. */
-export async function stateForAgents(archiveDir, state) {
+export async function stateForAgents(archiveDir, its) {
+  const { state, excluded } = await openState(archiveDir, its);
+  return { state: saidByPage(state), excluded };
+}
+async function openState(archiveDir, state) {
   if (!state || typeof state !== 'object' || !(await getExclusions(archiveDir)).items.length) return { state, excluded: [] };
   const { motifs, graphDescription: _, handDescription, ...out } = state;
   if (typeof handDescription === 'string') out.handDescription = handDescription.replace(/^(place: \S+) \(.*\)$/m, '$1');

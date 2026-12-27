@@ -10,11 +10,12 @@ const fileWith = (id, ids) => [...ids.given.values()].find((x) => x.says === id)
 /** The name of a rule that waits for its file, which is `h-file-…` and says what it is about. */
 export const nameOfWaiting = (rule) => `h-file-${slugify(rule.files ? stem(rule.files[0]) : rule.id.replace(/^h-/, ''), 'entry')}`;
 
-/** What a rule read from the disk says about its files: `{ files, was, id }`, or {}; and of a chapter `shared` (`manuscripts/shared-numbers.mjs`). */
+/** What a rule read from the disk says about its files: `{ files, was, id }`, or {}; and of a chapter `shared` and `numbered` (`manuscripts/shared-numbers.mjs`, `manuscripts/chapter-numbers.mjs`). */
 export function filesOfRule(rule) {
   const files = (Array.isArray(rule.files) ? rule.files : []).filter((f) => typeof f === 'string' && f);
   const said = ['was', 'id'].filter((key) => typeof rule[key] === 'string' && rule[key]);
-  if (Array.isArray(rule.shared)) return { shared: rule.shared };
+  const numbered = rule.numbered && typeof rule.numbered === 'object' && { numbered: rule.numbered };
+  if (Array.isArray(rule.shared) || numbered) return { ...(Array.isArray(rule.shared) && { shared: rule.shared }), ...numbered };
   return files.length || said.includes('id') ? { ...(files.length ? { files } : {}), ...Object.fromEntries(said.map((key) => [key, rule[key]])) } : {};
 }
 

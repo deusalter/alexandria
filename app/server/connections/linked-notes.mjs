@@ -18,6 +18,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { atomicWriteFile, ensureDir, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import { nameOfNote, parseFrontMatter } from '../notes/markdown.mjs';
+import { given } from '../../ui/desk/withheld.js';
 import { wordsOnly } from '../../ui/js/mind/drawing-read.js';
 import { safePath } from '../notes/safe-names.mjs';
 import { noteIndexDbPath, notesRootDir } from '../notes/index-db.mjs';
@@ -864,7 +865,7 @@ export function parseLinkedNoteContent(raw, relPath, {
   }));
 
   return {
-    title: nameOfNote(fmTitle, stem, firstHeading) || baseName,
+    title: given(nameOfNote(fmTitle, stem, firstHeading)) || baseName,
     folder,
     year,
     aliases,

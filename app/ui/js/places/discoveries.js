@@ -170,11 +170,13 @@ on('archive:changed', () => {
   if (known.items) load().then(() => here() && known.near && readNear()).then(() => here() && !(looking && onLook()) && !writingHere() && redraw({ waits: true })); // the keyboard stays where it is
 });
 
-// A note written elsewhere, or made private or open there: what lies open here is so at once.
+let laid = []; // the two sides of what lies open
+// A note written elsewhere, or made private or open there: what lies open here is so at once, and drawn when both have been read.
 on('elsewhere', ({ changes }) => {
   if (changes && !changes.some(c => ['privacy', 'note-doc', 'note-file'].includes(c.kind))) return;
   nearChanged();
-  if (here() && known.near) readNear().then(other => other && here() && !writingHere() && redraw({ waits: true }));
+  readAgain();
+  if (here()) Promise.all([known.near && readNear(), readFor(laid)]).then(other => other.some(Boolean) && here() && !writingHere() && redraw({ waits: true }));
 });
 
 const current = d => known.items?.find(x => x.id === d.id) || d;
@@ -649,7 +651,7 @@ function keepLevel(el, nodes) {
   fetchPages(el, nodes);
 }
 /** Draws again once a page that was not in memory has been read. A page that cannot be read changes nothing. */
-const fetchPages = (el, nodes) => readFor(nodes).then(came => came && el.isConnected && redraw({ waits: true }));
+const fetchPages = (el, nodes) => readFor((laid = nodes)).then(came => came && el.isConnected && redraw({ waits: true }));
 
 /** Your own words and what stands near them. Nobody claims anything of the two: the title is the words they share, if there are any. */
 function nearby(page) {
@@ -658,6 +660,7 @@ function nearby(page) {
     pair = all[i],
     agent = known.settings?.agent;
   nearAt = pair.key;
+  if (shownNow && shownNow !== pair.key) asking = null; // it was about the one before
   if (shownNow !== pair.key) api('POST', '/api/discoveries/near/shown', { key: (shownNow = pair.key) }).catch(() => {});
   const step = k => {
     nearAt = all[(i + k + all.length) % all.length].key;
@@ -675,6 +678,7 @@ function nearby(page) {
         ),
       ],
     });
+  if (!pair.words.length) page.append(h('h1', { class: 'sr-only' }, [...el.querySelectorAll('.lf-book')].map(x => x.textContent).join(' and ')));
   page.append(
     el,
     foot(

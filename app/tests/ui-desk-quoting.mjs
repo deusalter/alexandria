@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EditorState } from '../ui/vendor/codemirror/state.js';
-import { chapterOf, fair, fitted, marksIn, pageOf, unlike, wordsBefore } from '../ui/desk/quoting.js';
+import { chapterOf } from '../ui/desk/chapter-place.js';
+import { fair, fitted, marksIn, pageOf, unlike, wordsBefore } from '../ui/desk/quoting.js';
 import { openStudio, equal, ok } from './helpers/studio.mjs';
 
 const SEED = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'dev-archive', 'books', 'w-phaedrus'), BLOCK = 't-phaedrus-2:358', FIRST = 't-phaedrus-1:58';
@@ -27,7 +28,7 @@ const slowly = async (p, sel) => { await p.hover(sel); await p.mouse.down(); awa
 
 const checks = [
   () => check('leaving words out and adding your own in brackets is fair; another word is not', () => {
-    const book = 'for this discovery of yours will create forgetfulness in the learners\' souls'; equal(['this discovery … will create forgetfulness', '[T]his discovery of yours', 'in the learners’ souls', 'this invention of yours', '…', 'forgetfulness … discovery'].map((x) => fair(x, book)), [true, true, true, false, false, false], 'fair');
+    const book = 'for this discovery of yours will create forgetfulness in the learners\' souls'; equal(['this discovery … will create forgetfulness', '[T]his discovery of yours', 'in the learners’ souls', 'this invention of yours', '…', 'forgetfulness … discovery', '« this discovery of yours »', "'this discovery … forgetfulness'"].map((x) => fair(x, book)), [true, true, true, false, false, false, true, true], 'fair');
     equal(unlike('This invention of yours,', 'this discovery of yours'), [['this', false], ['discovery', true], ['of yours', false]], 'the word that differs'); equal(unlike('one two', 'one and two or'), [['one', false], ['and', true], ['two', false], ['or', true]], 'words left out'); equal([fitted('This invention,', 'this discovery'), fitted('that one', 'this one.')], ['This discovery,', 'this one.'], 'in your sentence'); equal(marksIn('a ' + marker()).map((m) => [m.from, m.work, m.block]), [[2, 'w-phaedrus', BLOCK]], 'read');
   }),
   () => check('a passage is cited with the page it stands on, where the edition has pages', () => {
@@ -85,6 +86,15 @@ const checks = [
     await over('TWO\n\n', 60, ' Yours.'); ok(/Mine\.\n\n> [^\n]+--> Yours\.\n\nNext\.\n\nTHREE\n/.test(file()), 'as far as the next paragraph: ' + file());
     await over('THREE\n', 60, ' Ours.'); ok(/Next\.\n\n> [^\n]+--> Ours\.\n\n  Indented\.\n\nFOUR/.test(file()), 'before a line that is set in: ' + file());
     await over('FOUR\n\n', 5, ' Theirs.'); ok(/Indented\.\n\n“[^\n]+--> Theirs\.\n\nLast\.$/.test(file()), 'a short one: ' + file());
+  }),
+  () => check('the last paragraph of a chapter, chosen with three clicks, gives way to a passage; and one Ctrl Z takes back only what was typed behind it', async () => {
+    const a = await t.archive({ title: 'On Shelves', kind: 'essay', chapters: [{ n: 1, title: 'One', text: 'First.\n\nThe last of it.' }, { n: 2, title: 'Two', text: 'Untouched.' }] }); fs.cpSync(SEED, path.join(a.dir, 'books', 'w-phaedrus'), { recursive: true });
+    const p = t.watch(await (await t.context()).newPage()); await p.goto(`${a.base}/ui/index.html?theme=mordant&nohint#studio/${t.MS}/01`, { timeout: 45000 }); await p.waitForFunction(() => window.AX?.state.page?.view); await p.evaluate(() => document.fonts.ready);
+    const x = await p.evaluate(async (block) => { const { api, A } = await import('/ui/js/archive.js'), { copyPassageWithCitation } = await import('/ui/desk/copy-quote.js'), text = (await A.loadText('t-phaedrus-2')).blocks.find((b) => b.id === block).text.replaceAll('\u00ad', ''); return copyPassageWithCitation({ api, A, workId: 'w-phaedrus', textId: 't-phaedrus-2', blockId: block, start: 0, quote: text.split(' ').slice(0, 60).join(' ') }); }, BLOCK);
+    await p.click('.cm-line:has-text("The last of it.")', { clickCount: 3 }); await p.waitForFunction(() => getSelection().toString().includes('The last of it.')); ok(await p.evaluate(() => { const s = AX.state.page.view.state, r = s.selection.main; return r.to > s.doc.toString().indexOf('last of it.') + 11; }), 'three clicks reach further than the chapter');
+    await p.evaluate((x) => { const d = new DataTransfer(); d.setData('text/plain', x.markdown); d.setData('text/html', x.html); AX.state.page.view.contentDOM.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); }, x);
+    await p.waitForFunction(() => AX.state.page.view.state.doc.toString().includes('ax-quote')); await p.keyboard.type(' Mine.'); await within(() => a.files()['01'].includes('Mine.'), 'written on'); ok(/^First\.\n\n> [^\n]+--> Mine\.$/.test(a.files()['01'].trimEnd()), 'a quotation in its place: ' + a.files()['01']); equal(a.files()['02'].trimEnd(), 'Untouched.', 'the next chapter');
+    await p.keyboard.press('Control+z'); await within(() => !a.files()['01'].includes('Mine.'), 'taken back'); ok(a.files()['01'].includes('ax-quote'), 'the quotation stays: ' + a.files()['01']);
   }),
   () => check('a book that opens with the manuscript leaves the keyboard in the writing', async () => {
     const { p } = await open('Next.'); await beside(p); await p.reload(); await p.waitForSelector('.desk-beside .book .blk'); await p.waitForFunction(() => document.activeElement.closest('.cm-content')); await p.waitForTimeout(400); ok(await p.evaluate(() => !!document.activeElement.closest('.cm-content')), 'in the writing, and not in the book');

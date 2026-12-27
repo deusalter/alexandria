@@ -108,7 +108,8 @@ export function setLight(light, { transient = false } = {}) {
 export function toggleLight() {
   waits?.(); const t = currentTheme();
   if (t.conditions.length < 2) { toast(t.name + ' has one condition only: ' + t.conditions[0] + '.'); return; }
-  chooseLight(state.light === 'day' ? 'night' : 'day', turn);
+  const light = state.light === 'day' ? 'night' : 'day';
+  chooseLight(light, turn); announce(light === 'day' ? 'Day' : 'Night');
 }
 /** The person chooses a theme: it is kept at once, and it stands above any an agent chose. show: how the page comes to it (turn). */
 export function userSetTheme(id, { quiet = false, show = now } = {}) {

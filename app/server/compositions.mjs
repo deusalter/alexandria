@@ -2,6 +2,7 @@
    compositions/<id>.json and the picture of it on their own graph, <id>.jpg. Asking for one sends the agent what the
    graph is, its groups in numbers, and the picture; the app draws what comes back and asks again with that picture. */
 import fs from 'node:fs/promises';
+import { given } from '../ui/desk/withheld.js';
 import { compose, facts, hidden, numbered, PARTS } from '../ui/graphs/composed.js';
 import { again, ask } from '../ui/graphs/telling.js';
 import { AGENT_DISPLAY_NAME, assertAgentAllowedOnArchive, normalizeAgentId, streamAgentReply } from './agents/cli.mjs';
@@ -201,7 +202,8 @@ export async function askForComposition(archiveDir, body, { signal, tell = () =>
   if (before && before.graph !== body.graph)
     throw refusal(400, `That composition is for the ${before.graph}, and not for the ${body.graph}.`);
   await assertAgentAllowedOnArchive(archiveDir, agent);
-  const [graph, archive] = await Promise.all([getCachedGraph(archiveDir), loadArchive(archiveDir)]);
+  const [full, archive] = await Promise.all([getCachedGraph(archiveDir), loadArchive(archiveDir)]);
+  const graph = { ...full, clusters: full.clusters.map(c => ({ ...c, name: given(c.name) })) };
   if (body.from) await known(archiveDir, String(body.from));
   const had = body.from ? readComposition(await readJsonIfExists(placeOf(archiveDir, String(body.from), 'json'))) : null;
   if (had && had.graph !== body.graph) throw refusal(400, 'That picture is of another graph.');

@@ -32,7 +32,7 @@
         "Both openings treat solitude as a way of seeing clearly rather than an escape. ",
         "I laid the two passages side by side for comparison.\n\n",
         "```alexandria-actions\n",
-        "{\"do\":[{\"verb\":\"passages.gather\",\"target\":{},\"params\":{\"title\":\"Two openings on solitude\",\"passages\":[{\"ref\":\"t-sea-log-1:1\",\"quote\":\"harbor mist rose at dawn\"},{\"ref\":\"t-inland-1:1\",\"quote\":\"first frost held the meadow\"}]},\"why\":\"Lay the two dawn openings side by side.\"}],\"memory\":[{\"action\":\"add\",\"claim\":\"You compare dawn openings across sea and inland prose.\",\"about\":\"work\",\"sure\":0.76,\"evidence\":[{\"ref\":\"t-sea-log-1:1\",\"quote\":\"harbor mist rose at dawn\",\"for\":true}],\"note\":\"Noted during passage comparison.\"}]}\n",
+        "{\"do\":[{\"verb\":\"passages.gather\",\"target\":{},\"params\":{\"title\":\"Two openings on solitude\",\"passages\":[{\"ref\":\"t-sea-log-1:1\",\"quote\":\"harbor mist rose at dawn\"},{\"ref\":\"t-inland-1:1\",\"quote\":\"first frost held the meadow\"}]},\"why\":\"Lay the two dawn openings side by side.\"}],\"memory\":[{\"action\":\"add\",\"claim\":\"The opening has harbor mist at dawn.\",\"about\":\"work\",\"sure\":0.76,\"evidence\":[{\"ref\":\"t-sea-log-1:1\",\"quote\":\"harbor mist rose at dawn\",\"for\":true}],\"note\":\"Noted during passage comparison.\"}]}\n",
         "```"
       ]
     },

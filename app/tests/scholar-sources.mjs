@@ -230,6 +230,54 @@ await check('sourceFromWork links a real seeded Library book into a CSL-JSON sou
   });
 });
 
+await check('a book of the Library and the same book in a list you bring in are one source, whichever comes first', async () => {
+  const work = async (dir, id, meta) => { await fs.mkdir(path.join(dir, 'books', id), { recursive: true }); await fs.writeFile(path.join(dir, 'books', id, 'meta.json'), JSON.stringify({ id, title: 'Walden', author: 'Henry David Thoreau', year: 1854, ...meta })); };
+  const bib = (key, more = '') => `@book{${key}, title = {Walden}, author = {Thoreau, Henry David}, year = {1854}, publisher = {Ticknor and Fields}, note = {Read twice}${more}}`;
+  const bring = (dir, text) => importSourcesFromText(dir, { content: text, format: 'bibtex', onDuplicate: 'complete' });
+  for (const listFirst of [true, false]) await withTempDir(async (dir) => {
+    await work(dir, 'w-walden', {});
+    if (listFirst) await bring(dir, bib('thoreau1854'));
+    const { source } = await sourceFromWork(dir, 'w-walden');
+    if (!listFirst) assert.equal((await bring(dir, bib('thoreau1854'))).completed.length, 1);
+    const all = await listSources(dir);
+    assert.equal(all.length, 1, `one source, the list ${listFirst ? 'first' : 'second'}: ${all.map((s) => s.id)}`);
+    assert.equal(all[0].id, source.id);
+    assert.equal(all[0]['x-alexandria'].workId, 'w-walden');
+    assert.equal(all[0].publisher, 'Ticknor and Fields');
+    assert.equal(all[0].note, 'Read twice');
+    assert.equal(listFirst ? all[0].id : all[0]['citation-key'], 'thoreau1854', 'the key your drafts use');
+    // Brought in once more it is known, and nothing is added
+    assert.equal((await bring(dir, bib('thoreau1854'))).skipped.length, 1);
+    assert.equal((await listSources(dir)).length, 1);
+  });
+  // Another edition, another year, or two that fit equally well: nothing is guessed
+  await withTempDir(async (dir) => {
+    await work(dir, 'w-walden', {});
+    await bring(dir, bib('other', ', edition = {Second}').replace('1854', '1971'));
+    assert.equal((await sourceFromWork(dir, 'w-walden')).created, true);
+    assert.equal((await listSources(dir)).length, 2);
+  });
+  await withTempDir(async (dir) => {
+    await work(dir, 'w-walden', {});
+    for (const id of ['one', 'two']) await createSource(dir, { id, type: 'book', title: 'Walden', author: [{ given: 'Henry David', family: 'Thoreau' }], issued: 1854 });
+    assert.equal((await sourceFromWork(dir, 'w-walden')).created, true);
+    await bring(dir, bib('three'));
+    assert.equal((await listSources(dir)).length, 4, 'nor when the list comes second');
+  });
+});
+
+await check('a family name of two words is whole where the book says how it is sorted', async () => {
+  await withTempDir(async (dir) => {
+    await fs.mkdir(path.join(dir, 'books', 'w-n'), { recursive: true });
+    const said = async (author, authorSort) => { await fs.writeFile(path.join(dir, 'books', 'w-n', 'meta.json'), JSON.stringify({ id: 'w-n', title: 'N', author, authorSort })); return (await sourceFromWork(dir, 'w-n', { save: false })).source.author; };
+    assert.deepEqual((await said('Gabriel García Márquez', 'García Márquez, Gabriel')).map((n) => [n.family, n.given]), [['García Márquez', 'Gabriel']]);
+    assert.deepEqual((await said('Ursula K. Le Guin, Ana Ruiz', 'Le Guin, Ursula K.')).map((n) => n.family), ['Le Guin', 'Ruiz']);
+    const gogh = await said('Vincent van Gogh', 'Gogh, Vincent van');
+    assert.deepEqual([gogh[0]['non-dropping-particle'], gogh[0].family], ['van', 'Gogh'], 'the small word stays with the name');
+    assert.equal((await said('Ana Ruiz', 'Somebody Else, Pat'))[0].family, 'Ruiz', 'not of another person');
+  });
+});
+
 await check('BibTeX import & export handles macros, LaTeX accents, nested braces, editors, translators, origdate', async () => {
   const bib = `
 % Sample scholarly bibliography

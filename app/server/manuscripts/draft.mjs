@@ -51,6 +51,7 @@ import { isDay, noteWriting, readCame } from './days.mjs';
 import { wordsIn } from '../../ui/studio/count.js';
 import { copyOfChapter, isKeptFromObsidian } from '../sync/pages.mjs';
 import {
+  closeAsIn,
   createVersionSnapshot,
   deriveOrderFromMeta,
   getLastSaveTime,
@@ -245,7 +246,7 @@ function validateOrder(rawOrder, existingParts = []) {
  * The trash is asked too, as an older `manuscript.json` may have been copied into the draft's folder, and knows nothing of
  * the chapters that came after it.
  */
-async function computeNextN(archiveDir, msId, meta, extraNs = [], dirEntries = null) {
+export async function computeNextN(archiveDir, msId, meta, extraNs = [], dirEntries = null) {
   let maxN = lastNumberIn(meta);
   for (const n of [
     ...extraNs,
@@ -375,6 +376,14 @@ async function shownBeside(archiveDir, msId, meta, besides = null) {
   const listed = new Set(chapters.map((c) => c?.file).filter((f) => typeof f === 'string' && f));
   const names = listMdFileNames(await listDirSafe(msDir)).filter((f) => !isSameFileName(f, besides));
   return discoverUnlistedChapters(archiveDir, msId, msDir, chapters, listed, names, typeof meta.nextN === 'number' ? meta.nextN : 1);
+}
+
+/** Every chapter that the draft shows: `[{ n, file, title, listed }]`. When its list cannot be read, or is gone, the files say it. */
+export async function chaptersShown(archiveDir, msId) {
+  const meta = await readJsonIfExists(manuscriptMetaPath(archiveDir, msId), null).catch(() => null);
+  const chapters = (Array.isArray(meta?.chapters) ? meta.chapters : []).filter((c) => typeof c?.file === 'string' && Number.isInteger(Number(c.n)));
+  const beside = await shownBeside(archiveDir, msId, { ...meta, chapters });
+  return [...chapters.map((c) => [c, true]), ...beside.map((c) => [c, false])].map(([{ n, file, title }, listed]) => ({ n: Number(n), file, title, listed }));
 }
 
 /**
@@ -1272,6 +1281,7 @@ export async function restoreVersion(archiveDir, msId, versionId, body = {}, opt
     if (targetN !== null && !versionEntriesByN.has(targetN)) {
       throw httpError(404, `Chapter ${formatChapterKey(targetN)} is not in that version.`);
     }
+    await closeAsIn(archiveDir, msId, loaded, targetN);
 
     // 1. Always keep the present as a version FIRST before modifying active files.
     await createVersionSnapshot(archiveDir, msId, {

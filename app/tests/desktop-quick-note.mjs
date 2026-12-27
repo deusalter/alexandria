@@ -437,6 +437,8 @@ try {
         });
         await mainPage.locator('#test-unsaved-composer').waitFor({ state: 'visible', timeout: 5000 });
         await mainPage.locator('#test-unsaved-composer').fill('unsaved words in main window');
+        // The system asks, and is stubbed: as when the page cannot draw them (desktop/ask.mjs); the page's own box has its checks in desktop-questions.
+        await appInst.evaluate(({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) w.webContents.emit('did-navigate'); });
         await appInst.evaluate(({ dialog }) => {
           globalThis.__origShowBoxSync = dialog.showMessageBoxSync;
           globalThis.__stayPromptCount = 0;

@@ -56,7 +56,7 @@ try {
     for (const [from, to] of [[0, 25], [25, 70], [70, 120]]) {
       add.slice(from, to).forEach((d) => fs.writeFileSync(file(d), `---\nid: h-${d}-m\ndate: ${d}\ntitle: ${d}\nkind: journal\n---\n\nSome words.\n`));
       const q = await open('night'); await q.waitForFunction((n) => document.querySelectorAll('.db-day').length > n, to); await q.waitForSelector('.luc-moon'); await q.waitForSelector('.fe > i', { state: 'attached' }); if (to === 25) await q.waitForSelector('.luc-tonight canvas');
-      const on = await q.evaluate(() => { const m = document.querySelector('.luc-tonight'); if (m.hidden) return []; const b = m.getBoundingClientRect(); return [...document.querySelectorAll('.fe > *')].filter((l) => l.getBoundingClientRect().bottom > b.top).map((l) => l.textContent); }); assert.deepEqual(on, [], `${to} days`); await q.context().close();
+      const on = await (await q.waitForFunction((n) => { const m = document.querySelector('.luc-tonight'); if (!m || document.querySelectorAll('.db-day').length <= n) return null; /* the days are drawn once more when the files have been seen */ if (m.hidden) return []; const b = m.getBoundingClientRect(); return [...document.querySelectorAll('.fe > *')].filter((l) => l.getBoundingClientRect().bottom > b.top).map((l) => l.textContent); }, to)).jsonValue(); assert.deepEqual(on, [], `${to} days`); await q.context().close();
     }
     add.forEach((d) => fs.rmSync(file(d)));
   });

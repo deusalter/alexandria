@@ -113,10 +113,12 @@ const rank = (key, [, text, pos]) => (SIDE.test(text) ? 3 : VERBS.has(key) ? (/^
  * What a word is first of all. "Out" is an adverb before it is a term of baseball; any other word is what it has by far the
  * most meanings as, or a noun: "go" and "see" are verbs, "long" and "old" are adjectives. Verbs are always cut finer. A verb
  * still comes before the only thing a word means as an adjective or adverb: "multiply" is not first of all "in several ways".
- * And what ends as only verbs do is a form of the verb: "dried", "uttering", "awoke".
+ * And what ends as only verbs do is a form of the verb: "dried", "uttering", "lying". So is any other form, "woke", "slept",
+ * unless it ends as a plural or a comparison does, or is one of the old plurals.
  */
 const ADJECTIVES = new Set(['hale', 'scant', 'weary']);
-const formOf = (word, form) => { const last = form.split(/[-\s]/).pop(); return /(?:ed|ing|oken?)$/i.test(last) && last.slice(0, 2).toLowerCase() === word.slice(0, 2).toLowerCase(); }; // of "whale-fishing", "fish" and not "whale"
+const PLURAL = /(?:s|er|est|men|feet|geese|teeth|mice|lice|dice|oxen|children|brethren|pence|kine|hosen|shoon|ly|i)$/i;   // and an adverb
+const formOf = (word, form) => { const last = form.split(/[-\s]/).pop(), begins = (w) => w.slice(0, 2).toLowerCase().replace('y', 'i'); return /(?:ed|ing)$/i.test(last) ? begins(last) === begins(word) : last === form && last.replace('our', 'or') !== word && last[0].toLowerCase() === word[0].toLowerCase() && !PLURAL.test(last); }; // of "whale-fishing", "fish" and not "whale"
 const much = (word, form) => ([kind, { length }]) => (kind === 'n' ? length : kind !== 'v' ? length / 1.5
   : form && formOf(word, form) ? 1e3 : length > 7 ? length / 2.4 : length > 1 && !ADJECTIVES.has(word) ? .8 : 0);
 

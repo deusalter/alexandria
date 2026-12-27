@@ -38,6 +38,12 @@ try {
     await page.keyboard.press('Enter'); await page.waitForFunction(() => /^#reader\/.*at=/.test(location.hash)); await page.waitForSelector('text=swore by it in every fog');
     await type('the pilots crooked compass was broken'); await page.keyboard.press('Enter'); await page.waitForSelector('#finder', { state: 'hidden' }); ok((await at()).startsWith('#studio/' + manuscript.id), await at());
   });
+  await runner.check('the one you have moved to stays chosen while something else changes in the archive', async () => {
+    await type('the pilots crooked compass was broken'); await page.keyboard.press('ArrowDown'); const chosen = () => page.locator('.fi-hit[aria-selected=true]').innerText(), was = await chosen(); ok(/Pilot, People/.test(was), was);
+    await page.evaluate(() => { window.seen = new Set(); const list = document.querySelector('.fi-list'), look = () => seen.add(list.querySelector('[aria-selected=true]')?.innerText || 'nothing'); new MutationObserver(look).observe(list, { subtree: true, childList: true, attributes: true }); });
+    const asked = page.waitForResponse((r) => r.url().includes('/api/notes/list?') && r.url().includes('pilots')); await post('/api/notes/file', { path: 'Many/Other.md', content: 'Nothing of the kind.\n' }); await asked; await page.waitForSelector('.fi-list[aria-busy=false]'); await page.waitForTimeout(200);
+    const seen = await page.evaluate(() => [...window.seen]); ok(seen.length && seen.every((x) => x === was), 'chosen meanwhile: ' + seen.join(' / '));
+  });
   await runner.check('one word may be missing when the others tell enough, and not most of them', async () => {
     const one = await type('smith compass zebra'); ok(one.join(' / ') === '# Notes / Smith, People', one.join(' / '));
     const often = await type('kiln juniper zebra'); ok(often[0] === 'Nothing found', 'words that most of the notes have answer without the one that nothing has: ' + often.join(' / '));

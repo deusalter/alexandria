@@ -155,7 +155,7 @@ export function notebooks(page, app, S, { redraw, copy, close, open }) {
       mine = new Set(b.of),
       to = new Map(all.map(p => [p, mine.has(p) ? value(p) : chosen(map, p, otherwise)]));
     for (const p of all) map.delete(p);
-    for (const p of all) if (p === b.path || chosen(map, p, otherwise) !== to.get(p)) map.set(p, to.get(p));
+    for (const p of all) if (chosen(map, p, otherwise) !== to.get(p)) map.set(p, to.get(p));
     S.touched = true;
   }
   function send(b, to, key = null, value = () => to) {

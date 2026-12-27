@@ -57,10 +57,12 @@ try {
     // An archive in which nothing was written today yet.
     await page.goto('about:blank'); await srv.stop(); srv = await startRealServer(); await authenticateContext(context, srv); write('2024-04-08', 'a'.repeat(400)); write('2024-04-23', 'b'.repeat(100)); write('2024-02-29', 'd'.repeat(400));
     write(now, 'First.\n\n' + 'e'.repeat(90) + '\n\nThe end.');
+    // The server has them all before the page opens: told of one later, the page would be drawn again under the hand.
+    await waitForCondition(async () => { const all = await (await fetch(`${srv.baseUrl}/api/corpus.js?mode=lean`, { headers: srv.headers })).text(); return [now, '2024-04-08', '2024-04-23', '2024-02-29'].every((d) => all.includes(`h-${d}`)); }, 'the days never came', 9000);
     for (const [day, row] of [[now, '.today'], ['2024-04-23', '[data-date="2024-04-23"]']]) {
       await open();
       const month = day.slice(0, 7), date = day.slice(8), was = await cutOf(month, date), others = await page.evaluate((m) => [...document.querySelectorAll('.pe-moons')].filter((e) => e.dataset.month !== m).map((e) => (e.old = true)).length, month);
-      await page.locator(`${row} .sheet`).scrollIntoViewIfNeeded(); await page.locator(`${row} .sheet p`).last().click(); await page.waitForSelector(`${row} textarea`); await page.keyboard.press('End'); await page.keyboard.type(' And'); await page.waitForTimeout(900);
+      await page.locator(`${row} .sheet p`).last().click(); await page.waitForSelector(`${row} textarea`); await page.keyboard.press('End'); await page.keyboard.type(' And'); await page.waitForTimeout(900);
       const first = await cutOf(month, date); must(first >= was, `${day}: ${was} became ${first}`); await page.keyboard.type(' some more words, enough of them to be seen under the moon.'.repeat(3));
       await waitForCondition(async () => await cutOf(month, date) > was + .5, `${day}: the cut did not grow`, 8000); same(await page.evaluate(() => document.activeElement.matches('textarea')), true, 'you are still writing');
       same(await page.evaluate((m) => [...document.querySelectorAll('.pe-moons')].filter((e) => e.dataset.month !== m && e.old).length, month), others, 'tables of other months that stayed');

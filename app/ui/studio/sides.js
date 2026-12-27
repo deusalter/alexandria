@@ -119,7 +119,7 @@ export function makeSides(o) {
     const v = view.viewport; for (const it of said) { const s = sectionOf(st, 'chapter', it.n), show = !!s && it.from >= v.from && it.from <= v.to; if (show && !it.el.isConnected) left.append(it.el); else if (!show && it.el.parentNode === left && !talk(it)) it.el.remove(); it.on = show || talk(it); it.anchor = at(it); }
     const others = P.items.left.filter((it) => !said.includes(it) && it.el?.isConnected); for (const it of others) { it.from ??= P.asked ?? st.selection.main.head; it.anchor = at(it); } P.items.left = [...others, ...said.filter((it) => it.on)]; P.items.right = mine.filter((it) => it.el.parentNode === right);
     spot(narrow); if (open) talked = named(open) || true; else if (talked) { const b = spots.get(talked); talked = null; if (document.activeElement === document.body) (b || view).focus({ preventScroll: true }); }   // it is closed: you are back where you opened it
-    if (narrow) tethers.replaceChildren(); else { layoutMargins(P); body.style.minHeight = ''; } makeRoom(narrow); seat(); P.onNotes?.();
+    if (narrow) tethers.replaceChildren(); else { lay(); body.style.minHeight = ''; } makeRoom(narrow); seat(); P.onNotes?.();
     P.title = o.title?.() || ''; const sc = view.scrollDOM; P.progress = sc.scrollTop / Math.max(1, sc.scrollHeight - sc.clientHeight); o.placed?.();
   }
   // What can be done with the citation you stand in hangs under its note. The notes below make room for it; nothing else moves.
@@ -169,10 +169,10 @@ export function makeSides(o) {
   function hush(target) { const inIt = !!what()?.contains(target); if (!told || !(inIt || o.page.contains(target))) return false; const b = spots.get(told); tell(null); if (inIt) (b?.isConnected && !b.hidden ? b : view).focus(); return true; }
   const still = () => { if (told) tell(null); };
   o.page.addEventListener('pointerdown', (e) => { if (told && !e.target.closest('.said-spot')) tell(null); });
-  const soon = () => { frame ||= requestAnimationFrame(place); };
+  const soon = () => { frame ||= requestAnimationFrame(place); }, lay = () => { layoutMargins(P); openings?.beside(P.items.left.filter((it) => it._shown).map((it) => it.el)); };
   // One that is asked to keep in sight rises from the foot of the window as far as it must, with what stands under it, and goes away with its words.
   P.rise = (el, under = () => []) => (top) => { const box = view.scrollDOM.getBoundingClientRect(), high = under().reduce((n, e) => n + 14 + e.getBoundingClientRect().height, el.getBoundingClientRect().height); return Math.max(Math.min(top, Math.max(box.bottom - high - 26, top - high)), Math.min(box.top + 34, top + 60)); };
-  let rising = 0; view.scrollDOM.addEventListener('scroll', () => { if (!rising && !o.narrow() && P.items.left.some((it) => it.rise)) rising = requestAnimationFrame(() => { rising = 0; if (!dead) layoutMargins(P); }); }, { passive: true });
+  let rising = 0; view.scrollDOM.addEventListener('scroll', () => { if (!rising && !o.narrow() && P.items.left.some((it) => it.rise)) rising = requestAnimationFrame(() => { rising = 0; if (!dead) lay(); }); }, { passive: true });
   function update(u) {
     if (u.docChanged) { for (const it of new Set([...mine, ...said, ...P.items.left])) { if (it.from == null) continue; it.from = u.changes.mapPos(it.from, it.what ? 1 : -1); if (it.to != null) it.to = Math.max(it.from, u.changes.mapPos(it.to, -1)); if (it.what === 'note') it.key = 'n' + it.from; if (it.what === 'cite') it.key = 'c' + it.from; } }
     if (u.docChanged || u.viewportChanged || u.geometryChanged) soon();

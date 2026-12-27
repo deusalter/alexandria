@@ -9,6 +9,7 @@ import { askOpen, backOutOfAsk, openAsk } from '../ask.js';
 import { A, agentName, api } from '../archive.js';
 import { emit, on as heed } from '../bus.js';
 import { h, picture } from '../dom.js';
+import { watchNames } from '../names.js';
 import { searchFor, searching } from '../search.js';
 import { hand } from '../hand.js';
 import { commandFor, keyName, optionWrites, run } from '../commands.js';
@@ -102,7 +103,7 @@ function load(gid) {
   if (!rec) {
     const kept = Object.keys(G.frames).sort((a, b) => G.frames[a].at - G.frames[b].at);
     while (kept.length >= KEEP) { const id = kept.shift(); G.frames[id].frame.remove(); delete G.frames[id]; hand.graphLeft(id); }
-    const f = h('iframe', { class: 'graph-frame', title: g.name, tabindex: '-1', 'aria-hidden': 'true' });
+    const f = h('iframe', { class: 'graph-frame', 'aria-label': g.name, tabindex: '-1', 'aria-hidden': 'true' });
     rec = G.frames[gid] = { frame: f, url: g.url(), ready: false, at: Date.now(), index: [] };
     host.append(f);
     f.addEventListener('load', () => wire(f));
@@ -119,6 +120,7 @@ function load(gid) {
 }
 function wire(f) {
   forwardKeys(f.contentWindow);
+  watchNames(f.contentDocument, f);
   for (const what of ['pointermove', 'pointerdown', 'keydown', 'wheel']) f.contentWindow.addEventListener(what, e => emit('here', e), { capture: true, passive: true }); // that you are here is not seen from outside the frame
   // It says when it is ready. If it cannot draw on this computer it says that on its own page, which is then shown.
   const cannot = () => [...f.contentDocument.querySelectorAll('#fail, #nogl')].some(e => e.getClientRects().length);

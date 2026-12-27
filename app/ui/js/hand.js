@@ -3,8 +3,8 @@
    Everything an agent changes is listed in plain words, marked with that agent's name, can be stepped back
    and reverted, and U shows the interface as it was. What the limits forbid is refused, and the refusal is
    logged. window.alexandria is the same thing from outside. */
-import { A, agentName } from './archive.js';
-import { on } from './bus.js';
+import { A, agentName, api } from './archive.js';
+import { emit, on } from './bus.js';
 import { command, keyed } from './commands.js';
 import { h, twin } from './dom.js';
 import { graphLooks } from './graph-looks.js';
@@ -14,6 +14,7 @@ import { lay } from './mind/desk.js';
 import { LAID } from './mind/laid.js';
 import { walk } from './mind/path.js';
 import { travel } from './mind/travel.js';
+import { dayOf } from './morning.js';
 import { announce, toast } from './pieces.js';
 import { GRAPHS, currentGraph, graphHost } from './places/graph.js';
 import { backTo, go, redraw } from './router.js';
@@ -38,6 +39,10 @@ const REGIONS = {
   graph: { graph: null },
 };
 const TEXT_EDIT_VERBS = new Set(['text.edit', 'words.edit', 'memory.edit', 'note.edit', 'manuscript.edit']);
+// What an agent forgot because you told it to is a step like the others, for that day. It changes nothing on the page and is
+// not signed there, no look is kept with it, and "Undo all" leaves it: it comes back only when you step back to it.
+const FORGET = 'memory.forget';
+const forgets = e => e.d.verb === FORGET;
 const YOUR_WORD_REGIONS = new Set(['your-words', 'manuscript', 'text', 'words']);
 const OWN_LOOKS = {
   planet: ['atmosphere', 'plate'],
@@ -410,15 +415,16 @@ hand.applyLayout = function () {
 };
 
 /** What was laid out for one day (LAID, over) is done with after it, and is signed and stepped back on its own page. */
-const isOver = e => !!LAID[e.d.verb]?.over?.(e.d.params || {});
-const isHere = e => !LAID[e.d.verb]?.over || (!isOver(e) && LAID[e.d.verb].in(e.d.params));
-function active() { return hand.log.filter(e => e.status === 'applied' && !isOver(e)); }
+const isOver = e => (forgets(e) ? e.d.params.day !== dayOf() : !!LAID[e.d.verb]?.over?.(e.d.params || {}));
+const isHere = e => (forgets(e) ? !isOver(e) : !LAID[e.d.verb]?.over || (!isOver(e) && LAID[e.d.verb].in(e.d.params)));
+function active() { return hand.log.filter(e => e.status === 'applied' && !isOver(e) && !forgets(e)); }
 function effectiveActive() { return active().filter(x => x.d.verb !== 'view.keep' && x.d.verb !== 'view.revert'); }
 
 function sentence(d) {
   const p = d.params || {}, t = d.target || {}, a = whose(d.agent);
   if (TEXT_EDIT_VERBS.has(d.verb)) return `${a} asked to edit your own words`;
   switch (d.verb) {
+    case FORGET: return `${a} forgot what you asked it to`;
     case 'theme.switch': return `${a} switched the theme to ${themes[p.theme] ? themes[p.theme].name : p.theme}${p.light ? ', ' + (themes[p.theme]?.conditionNames?.[p.light] || p.light) : ''}`;
     case 'tokens.tune': return `${a} retuned the page: ` + Object.entries(p).map(([k, v]) => ({ size: `text ${v} px`, leading: `leading ${v}`, measure: `measure ${v} characters`, warmth: `${v >= 0 ? 'warmer' : 'cooler'} ground (${v})`, contrast: `contrast ×${v}` }[k] || k + ' ' + v)).join(', ');
     case 'layout.arrange': {
@@ -509,7 +515,7 @@ hand.direct = function (list, { light, stay = false } = {}) {
         }
       } else {
         const gids = [...new Set(hand.log.filter(x => x.d.verb === 'graph.direct' && x.graph && graphHost.frames[x.graph]).map(x => x.graph))];
-        hand.log.filter(x => x.status === 'applied' || x.status === 'sent').forEach(x => { x.status = 'stepped-back'; });
+        hand.log.filter(x => (x.status === 'applied' || x.status === 'sent') && !forgets(x)).forEach(x => { x.status = 'stepped-back'; });
         gids.forEach(gid => graphHost.post({ type: 'graph.control', op: 'revert' }, gid));
       }
       e.status = 'applied';
@@ -583,7 +589,26 @@ function takeBack(entries, show, then) {
     return from ? backTo(from) : true;
   });
 }
+
+/** ids: the entries it took back. */
+hand.forgot = function (agent, ids) {
+  hand.log.push({ n: nextN++, batch: nextBatch++, d: { agent, verb: FORGET, target: {}, params: { ids, day: dayOf() } }, status: 'applied', why: null, statusNote: null, at: new Date().toTimeString().slice(0, 5) });
+  saveState(); hand.redraw();
+};
+/** The step in which these were forgotten, while it can be taken back. */
+hand.forgetting = ids => (ids.length ? hand.log.find(e => forgets(e) && e.status === 'applied' && !isOver(e) && ids.every(id => e.d.params.ids.includes(id)))?.batch ?? null : null);
+async function bringBack(e) {
+  const set = status => { e.status = status; saveState(); hand.redraw(); };
+  set('stepped-back');
+  try {
+    for (const id of e.d.params.ids) await api('POST', '/api/agent-memory/' + encodeURIComponent(id) + '/restore', { note: 'Stepped back.' });
+    toast('Stepped back: ' + sentence(e.d));
+  } catch (err) { set('applied'); toast(err.message, 6000); }
+  emit('forgotten');
+}
+
 function stepBackEntries(entries, show = now) {
+  if (forgets(entries[0])) return bringBack(entries[0]);
   entries.slice().reverse().forEach(e => {
     e.status = 'stepped-back';
     if (e.d.verb === 'graph.direct') stepGraphBack(e);
@@ -610,9 +635,9 @@ hand.stepBackBatch = function (batchId, show) {
 };
 
 hand.revertAll = function (show = now) {
-  if (!hand.anyActive()) { toast('No agent change to undo.'); return; }
+  if (!anyLook()) { toast('No agent change to undo.'); return; }
   const gids = [...new Set(hand.log.filter(x => x.d.verb === 'graph.direct' && x.graph && graphHost.frames[x.graph]).map(x => x.graph))]; /* every graph ever directed whose frame is alive, also after a Step back */
-  const active = hand.log.filter(x => x.status === 'applied' || x.status === 'sent');
+  const active = hand.log.filter(x => (x.status === 'applied' || x.status === 'sent') && !forgets(x));
   active.forEach(x => { x.status = 'stepped-back'; });
   gids.forEach(gid => graphHost.post({ type: 'graph.control', op: 'revert' }, gid));
   return takeBack(active, show, () => {
@@ -639,7 +664,8 @@ const isKept = act => hand.views.some(v => v.directives.length === act.length &&
 const offerViews = () => hand.views.forEach(v => command({ id: 'view.' + v.name, name: v.name, group: 'Kept', run: () => travel(() => hand.applyView(v.name)) }));
 
 const graphActiveAll = () => hand.log.filter(x => (x.status === 'applied' || x.status === 'sent') && x.d.verb === 'graph.direct');
-hand.anyActive = () => effectiveActive().length > 0 || graphActiveAll().length > 0;
+const anyLook = () => effectiveActive().length > 0 || graphActiveAll().length > 0;
+hand.anyActive = () => anyLook() || hand.log.some(e => forgets(e) && e.status === 'applied' && !isOver(e));
 
 // ---------- the graph's half of the log ----------
 // The graph answers each list once, in order; replies are matched first in, first out.
@@ -864,13 +890,13 @@ const STATUS = {
   left: 'Gone with the graph you left.',
 };
 function draw() {
-  const el = document.getElementById('hand'), idle = !hand.anyActive(), word = (words, more) => h('button', { type: 'button', class: 'word', ...more }, words);
+  const el = document.getElementById('hand'), idle = !anyLook(), word = (words, more) => h('button', { type: 'button', class: 'word', ...more }, words);
   const at = el.contains(document.activeElement) && document.activeElement !== el ? document.activeElement.textContent : null;
   el.replaceChildren(h('div', { class: 'hand-head' }, h('h2', null, 'The agents’ hand'), word('Close', { title: 'Close (Esc)', onclick: () => hand.toggle(false) })));
   if (!hand.log.length) el.append(h('p', { class: 'hand-none' }, 'Nothing yet'));
   else el.append(
     h('div', { class: 'hand-ctl' },
-      word('Step back', { disabled: idle, onclick: () => hand.stepBack(travel) }),
+      word('Step back', { disabled: !hand.anyActive(), onclick: () => hand.stepBack(travel) }),
       word('Undo all', { disabled: idle, onclick: () => hand.revertAll(travel) }),
       holdBtn('As it was', 'word hand-was', idle)),
     // The latest first: it is the one you would step back.

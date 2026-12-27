@@ -372,6 +372,8 @@ html[data-theme=zwischenraum] .book.scrolled .text-head :is(.chap, .book-rest) {
 /* In the Studio the black cloth shows between two sheets, from edge to edge, and the name you write is thrown on it as you write it. */
 html[data-theme=zwischenraum] .writing-page .cm-content :is(.ed-opening, .ed-part) { color: #efe8d8; padding-bottom: calc(var(--line) * 1.6); border-image: conic-gradient(#0c0c0b 0 0) fill 0 / / 0 100vw; }
 html[data-theme=zwischenraum] .writing-page { --title-air: 2.4; }
+/* The cloth lies under what stands in the margin beside the name, and under the line from there to its words. */
+html[data-theme=zwischenraum] .writing-page .desk-sides { z-index: auto; } html[data-theme=zwischenraum] .writing-page .desk-sides > * { z-index: 0; } html[data-theme=zwischenraum] .writing-page .desk-sides > :is(.margin.left, .tethers) { z-index: 2; }
 /* The sheet above it ends a line below its last words. */
 html[data-theme=zwischenraum] .writing-page .cm-content .cm-line[data-after] { --below: 1.4; padding-top: calc(var(--line) * (2.4 + var(--below))); border-image-source: linear-gradient(transparent calc(var(--line) * var(--below)), #0c0c0b 0); }
 html[data-theme=zwischenraum] .writing-page .cm-content .cm-line:first-child:is(.ed-opening, .ed-part) { border-image-outset: calc(var(--line) * 3) 100vw 0; }

@@ -74,7 +74,7 @@ export function inLines() {
 
 // o: { host, view, draft, width(), go(pos), back(spot), spot(), nameOf(section), num(n), say(text, act), undo(), onClose(from) }
 export function makeFind(o) {
-  const { view } = o, st = () => view.state; let open = false, replacing = false, found = [], rows = [], around = inLines(), on = -1, from = null, was = null, wait = 0, moved = false, exact = false, whole = false, notes = false; const left = new Set();
+  const { view } = o, st = () => view.state; let open = false, replacing = false, found = [], rows = [], around = inLines(), on = -1, from = null, was = null, wait = 0, due = '', moved = false, exact = false, whole = false, notes = false; const left = new Set();
   const input = (name, more) => h('input', { type: 'text', class: 'pp-find', 'aria-label': name, placeholder: name, autocomplete: 'off', spellcheck: 'false', ...more });
   const field = input('Find', { role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'find-list' }), into = input('Replace with', { 'aria-controls': 'find-list' }), count = h('span', { role: 'status' }), where = h('span', { 'aria-hidden': 'true' });   // a row is read as you come to it, so its number is only for the eye
   const flip = (word, name, get, set) => { const b = h('button', { type: 'button', 'aria-pressed': 'false', title: name, onclick: () => { set(!get()); b.setAttribute('aria-pressed', String(get())); look(); field.focus(); } }, word); return b; };
@@ -85,7 +85,9 @@ export function makeFind(o) {
 
   let every = []; const sift = () => (found = replacing ? every.filter((x) => !x.over) : every);
   const mark = () => view.dispatch({ effects: tell.of({ list: open ? found : [], here: rows[on]?.x }) });
-  function look(keep) { clearTimeout(wait); every = open ? search(st(), field.value, { exact, whole, notes }) : []; sift(); if (!keep) { left.clear(); moved = false; } draw(); if (rows.length && (!keep || on < 0)) { const { from: at, to } = was?.sel.main || { from: 0, to: 0 }, i = rows.findIndex((r) => r.x.from >= at); choose(i < 0 ? 0 : i, 'center'); if (to > at && rows[on].x.from === at && rows[on].x.to === to) moved = true; } mark(); }   // a word you had chosen is where you are already
+  // due: a look that waits until you stop typing. A key that goes to what is found does not wait for it: Enter straight after the last letter goes to the whole word.
+  const soon = (what, ms) => { due = due === 'all' ? due : what; clearTimeout(wait); wait = setTimeout(caughtUp, ms); }, caughtUp = () => { if (due) look(due === 'same'); };
+  function look(keep) { clearTimeout(wait); due = ''; every = open ? search(st(), field.value, { exact, whole, notes }) : []; sift(); if (!keep) { left.clear(); moved = false; } draw(); if (rows.length && (!keep || on < 0)) { const { from: at, to } = was?.sel.main || { from: 0, to: 0 }, i = rows.findIndex((r) => r.x.from >= at); choose(i < 0 ? 0 : i, 'center'); if (to > at && rows[on].x.from === at && rows[on].x.to === to) moved = true; } mark(); }   // a word you had chosen is where you are already
   function draw() {
     const out = []; rows = []; let last = -1; const shown = found.slice(0, MOST);
     for (const x of shown) {
@@ -104,18 +106,18 @@ export function makeFind(o) {
   const step = (i) => { choose(i); moved = true; if (rows[on]) into.setAttribute('aria-activedescendant', rows[on].el.id); clearTimeout(wait); wait = setTimeout(() => { if (open && rows[on]) { see(rows[on].x); mark(); } }, 70); };
   function leave(i) { const r = rows[i]; if (!r) return; left.has(r.key) ? left.delete(r.key) : left.add(r.key); on = i; draw(); into.setAttribute('aria-activedescendant', rows[on].el.id); }
   function make() {
-    const chosen = found.filter((x) => !x.note && !left.has(x.from)); if (!chosen.length) return; const n = chosen.length; view.dispatch({ changes: chosen.map((x) => ({ from: x.from, to: x.to, insert: suited(x.was, into.value, exact) })), effects: tell.of({ list: [] }), userEvent: 'input.replace' });   // the marks go first: to carry each of many thousand over as many changes would take many seconds
+    caughtUp(); const chosen = found.filter((x) => !x.note && !left.has(x.from)); if (!chosen.length) return; const n = chosen.length; view.dispatch({ changes: chosen.map((x) => ({ from: x.from, to: x.to, insert: suited(x.was, into.value, exact) })), effects: tell.of({ list: [] }), userEvent: 'input.replace' });   // the marks go first: to carry each of many thousand over as many changes would take many seconds
     was = null; close(); o.say(`${into.value ? 'Replaced' : 'Took out'} ${o.num(n)}.`, { word: 'Undo', fn: () => { o.undo(); view.focus(); } });
   }
   // With the list open the keys go through it, round and round; without it, from where you are.
-  function next(d) { if (open && rows.length) { step(moved || d < 0 ? (on + d + rows.length) % rows.length : Math.max(0, on)); return true; } const l = search(st(), field.value, { exact, whole, notes }), r = st().selection.main; if (!l.length) return false; const x = d > 0 ? l.find((y) => y.from >= r.to && y.from > r.from) || l[0] : l.findLast((y) => (y.note ? behind(y) < r.from : y.to <= r.from)) || l.at(-1); see(x, true); return true; }
+  function next(d) { caughtUp(); if (open && rows.length) { step(moved || d < 0 ? (on + d + rows.length) % rows.length : Math.max(0, on)); return true; } const l = search(st(), field.value, { exact, whole, notes }), r = st().selection.main; if (!l.length) return false; const x = d > 0 ? l.find((y) => y.from >= r.to && y.from > r.from) || l[0] : l.findLast((y) => (y.note ? behind(y) < r.from : y.to <= r.from)) || l.at(-1); see(x, true); return true; }
 
-  field.addEventListener('input', () => { clearTimeout(wait); wait = setTimeout(look, 60); }); into.addEventListener('input', () => { into.removeAttribute('aria-activedescendant'); draw(); });
+  field.addEventListener('input', () => soon('all', 60)); into.addEventListener('input', () => { into.removeAttribute('aria-activedescendant'); draw(); });
   // A press goes there, and the list stays, as in Contents. Pressed twice, it goes there and closes.
   list.addEventListener('click', (e) => { const r = e.target.closest('.pp-row')?._r; if (!r || !open) return; choose(rows.indexOf(r)); moved = true; if (!replacing) was = null; if (!replacing && e.detail === 2) { close(true); see(r.x, true); } else { see(r.x); mark(); field.focus(); } });
   el.addEventListener('keydown', (e) => {
     const k = e.key, d = { ArrowDown: 1, ArrowUp: -1, PageDown: 10, PageUp: -10 }[k], done = () => { e.preventDefault(); e.stopPropagation(); };
-    if (d) { done(); step(moved || d !== 1 ? on + d : Math.max(0, on)); } else if (k === 'Escape') { done(); if (was) o.back(was); was = null; close(); }
+    if (d || k === 'Enter') caughtUp(); if (d) { done(); step(moved || d !== 1 ? on + d : Math.max(0, on)); } else if (k === 'Escape') { done(); if (was) o.back(was); was = null; close(); }
     else if (k === 'Enter' && (e.ctrlKey || e.metaKey) && replacing) { done(); make(); } else if (k === 'Enter' && !e.target.closest('button')) { done(); if (e.target === field && replacing && !into.value) { into.focus(); return; } const x = rows[on]?.x; if (x) { was = null; close(true); see(x, true); } }
     else if (k === 'Delete' && replacing && e.target !== field && e.target !== into) { done(); leave(on); } else if (e.altKey && k === 'Delete') { done(); leave(on); }
   });
@@ -125,7 +127,7 @@ export function makeFind(o) {
     if (notes) { notes = false; mine.setAttribute('aria-pressed', 'false'); }
     from = by || null; was = o.spot(); open = true; moved = false; el.hidden = false; el.style.width = o.width() + 'px'; if ((how === 'replace') !== replacing) swap(); const r = st().selection.main, t = st().sliceDoc(r.from, r.to); if (t.trim() && t.length < 80 && !/[\n\uE000]/.test(t)) field.value = t; look(); field.focus({ preventScroll: true }); field.select();
   }
-  function close(quiet) { if (!open) return; open = false; clearTimeout(wait); el.hidden = true; found = []; mark(); o.onClose(quiet ? null : from); }
-  const later = () => { if (!open) return; clearTimeout(wait); wait = setTimeout(() => look(true), 160); };
+  function close(quiet) { if (!open) return; open = false; due = ''; clearTimeout(wait); el.hidden = true; found = []; mark(); o.onClose(quiet ? null : from); }
+  const later = () => { if (open) soon('same', 160); };
   return { el, show, close, later, next, swap, focus: () => { field.focus(); field.select(); }, resize() { if (open) el.style.width = o.width() + 'px'; }, get open() { return open; }, destroy() { clearTimeout(wait); el.remove(); } };
 }

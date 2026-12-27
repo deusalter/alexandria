@@ -11,10 +11,13 @@ export const UNFINISHED_AGE_MS = 24 * 60 * 60 * 1000;
 
 const SYNCED_RE = /(^|[\\/])(OneDrive[^\\/]*|Dropbox[^\\/]*|iCloudDrive|iCloud Drive|Mobile Documents|Google Drive|My Drive)([\\/]|$)/i;
 
+/** The folder on the way whose name says that it is synced, or null. */
+export const syncedPart = (full) => SYNCED_RE.exec(full)?.[2] ?? null;
+
 export function isSyncedFolder(dir) {
   const full = path.resolve(dir);
   const one = process.env.OneDrive;
-  return SYNCED_RE.test(full) || Boolean(one && full.toLowerCase().startsWith(one.toLowerCase() + path.sep));
+  return syncedPart(full) !== null || Boolean(one && full.toLowerCase().startsWith(one.toLowerCase() + path.sep));
 }
 
 /**

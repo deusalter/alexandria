@@ -119,6 +119,11 @@ try {
   await check('What the name and the number say already is not said again', async () => {
     assert.deepEqual(await book('Of the Road', [`<h2>CHAPTER I.</h2><h3>THE GATE</h3><h3>And who keeps it.</h3>${p}`, `<h2>The Door</h2><h2>THE DOOR.</h2>${p}`, `<h2>Chapter III. The Wall</h2>${p}`]), [['Chapter 1', 'THE GATE — And who keeps it', ROAD], ['', 'The Door', ROAD], ['Chapter 3', 'The Wall', ROAD]]);
   });
+  await check('A number in words has its name in the heading below it, as one in figures has', async () => {
+    const two = (a, b) => `<h2>${a}</h2><h3>${b}</h3>${p}`;
+    assert.deepEqual(await book('Of the Weir', [two('CHAPTER ONE', 'The Gate'), two('Chapter Two', 'The Door')]), [['Chapter One', 'The Gate', ROAD], ['Chapter Two', 'The Door', ROAD]]);
+    assert.deepEqual(await book('Of the Mill', [two('One', 'The Gate'), two('Twenty-One', 'The Door'), two('The Seven', 'The Wall')]), [['Chapter One', 'The Gate', ROAD], ['Chapter Twenty-one', 'The Door', ROAD], ['', 'The Seven', '#The Wall', ROAD]]);
+  });
   await check('Nor under a note of the chapter before, which stands at the beginning of the next file', async () => {
     const call = `<p>${ROAD}<a id="FNanchor_1" href="2.xhtml#Footnote_1" class="fnanchor">[1]</a></p>`, note = '<div class="footnote"><p><a id="Footnote_1" href="1.xhtml#FNanchor_1"><span class="label">[1]</span></a> The spring is meant.</p></div>';
     const [, second] = await book('Of Gates', [`<h2 id="c1">CHAPTER I. THE GATE</h2>${call}`, `${note}<hr/><h2 id="c2">CHAPTER II. THE DOOR</h2>${p}`], [['CHAPTER I. THE GATE', '1.xhtml#c1'], ['CHAPTER II. THE DOOR', '2.xhtml#c2']]);

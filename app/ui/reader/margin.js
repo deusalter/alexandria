@@ -1,5 +1,7 @@
 // Puts what stands in the margins beside the line it belongs to. Yours and the book's notes on the right, agents on
 // the left, in every layout; only on a spread the book's notes to the left page stand beside it, as in a printed book. Items never overlap. When they would be pushed far from their lines, they fold instead.
+import { wordsIn } from './offsets.js';
+
 const NS = 'http://www.w3.org/2000/svg';
 const GAP = 14, FAR = 200, LONG = 500, FEW = 5, ROW = 12;   // as they are at 1280; on a large screen they grow with what stands there
 const tall = (it) => it.el.getBoundingClientRect().height;
@@ -15,7 +17,8 @@ const placeOf = (it) => { const a = it.anchor?.startContainer || it.anchor; retu
 /** Whether the paragraph it belongs to is folded to a line by an agent (ui/js/mind/fold.js): it goes with it. */
 export const shut = (it) => !!placeOf(it)?.closest('.shut');
 const topOf = (it) => {
-  const a = it.anchor; if (!placeOf(it)?.isConnected || shut(it)) return null;
+  if (!placeOf(it)?.isConnected || shut(it)) return null;
+  const a = (it.quote && it.anchor._text && wordsIn(it.anchor, it.quote)) || it.anchor;   // beside its words: the paragraph may have begun on the page before
   const r = a.getClientRects()[0]; return r && (r.width || r.height) ? r : null;
 };
 
@@ -103,10 +106,10 @@ function drawTethers(P, body, col, view, z) {
   const line = (x1, y1, x2, y2, cls) => { const p = document.createElementNS(NS, 'path'), mx = (x1 + x2) / 2; p.setAttribute('d', `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`); p.setAttribute('class', 'tether ' + cls); svg.append(p); };
   const page = view ? { left: view.left, right: view.right } : col, from = new Map([...P.items.left, ...P.items.right].filter((it) => it._shown).map((it) => [it, it.el.getBoundingClientRect()]));   // read before anything is drawn
   // The number of what stands across the other page, before the paragraph it is about.
-  const number = (it, box, no, cls) => {
-    const block = it.anchor?.closest?.('.blk') || P.blocks.get(it.block)?.el, back = !!block?.matches(':dir(rtl)'); block?.classList.add('told');
+  const number = (it, no, cls) => {
+    const block = it.anchor?.closest?.('.blk') || P.blocks.get(it.block)?.el, box = [...(block?.getClientRects() || [])].find((x) => x.left <= it._ar.left + 1 && x.right >= it._ar.left) || it._ar, back = !!block?.matches(':dir(rtl)'); block?.classList.add('told');
     const t = document.createElementNS(NS, 'text'); t.setAttribute('class', 'no ' + cls + (back ? ' back' : '')); t.setAttribute('x', back ? box.right - body.left + 10 : box.left - body.left - 10);   // where the paragraph begins
-    t.setAttribute('y', it._ar.top - body.top + Math.min(it._ar.height, row) * .62); t.textContent = [...svg.querySelectorAll('text')].filter((x) => x._b === it.block).map((x) => (x.textContent && x.remove(), x.textContent)).concat(no).join(' '); t._b = it.block; svg.append(t);
+    t._y = it._ar.top - body.top + Math.min(it._ar.height, row) * .62; t.setAttribute('y', t._y); t.textContent = [...svg.querySelectorAll('text')].filter((x) => x._b === it.block && Math.abs(x._y - t._y) < row / 2).map((x) => (x.textContent && x.remove(), x.textContent)).concat(no).join(' '); t._b = it.block; svg.append(t);
   };
   const row = parseFloat(getComputedStyle(P.col).lineHeight) || 30;
   // In a margin that scrolls a line leads to what can be seen of it.
@@ -115,13 +118,13 @@ function drawTethers(P, body, col, view, z) {
     if (!it._shown || !/^(yours|back)$/.test(it.kind) || (!view && !it.open && it._top - it._y > FAR * z)) continue;   // so far from its words, among so many, a line leads nowhere
     // On a spread a line from the left page would cross the right one: that note answers to a number instead. Yours have it
     // at your mark; what comes back has no mark in this book, so it stands before the line.
-    if (view?.spread && it._ar.left < view.middle) { if (it.kind === 'back') { const blk = P.blocks.get(it.block)?.el, r = blk && [...blk.getClientRects()].find((x) => x.left <= it._ar.left + 1 && x.right >= it._ar.left); number(it, r || it._ar, it.el.dataset.no, 'you'); } continue; }
+    if (view?.spread && it._ar.left < view.middle) { if (it.kind === 'back') number(it, it.el.dataset.no, 'you'); continue; }
     if (!away(it, 'right')) line(page.right - body.left + 8, it._ar.top - body.top + it._ar.height / 2, from.get(it).left - body.left - 6, high(it, 'right') + 11 * z, it.kind === 'back' ? 'back' : 'you');
   }
   // What an agent says about the right page stands across the left one, and answers to a number beside its paragraph.
   let no = 0; for (const it of P.items.left.filter((x) => x._shown).sort((a, b) => a._y - b._y)) {
     const who = it.el.querySelector('.who'), far = view?.spread && it._ar.left >= view.middle; let mark = who?.querySelector('.who-no'); if (who) { if (far) { if (!mark) who.append(mark = Object.assign(document.createElement('span'), { className: 'who-no' })); mark.textContent = ++no; } else mark?.remove(); }
-    if (far) { number(it, it._ar, no, 'a-' + (it.agent || '')); continue; }
+    if (far) { number(it, no, 'a-' + (it.agent || '')); continue; }
     if (!it.under && !away(it, 'left')) line(from.get(it).right - body.left + 6, high(it, 'left') + 12 * z, page.left - body.left - 8, it._ar.top - body.top + 12, 'agent a-' + (it.agent || ''));
   }
 }

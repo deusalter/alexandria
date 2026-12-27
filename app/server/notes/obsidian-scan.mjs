@@ -10,6 +10,7 @@ import {
   todayIso,
   wordCount,
 } from '../fs-atomic.mjs';
+import { FIRST, numberingOf } from '../manuscripts/chapter-numbers.mjs';
 import { parseMarkdown } from './markdown.mjs';
 import { placeAmongNotes } from './safe-names.mjs';
 import {
@@ -632,12 +633,19 @@ export async function writeManifest(archiveDir, manifest) {
   await atomicWriteJson(filePath, next);
 }
 
+/** The record of a chapter, whose id and number are those of this numbering of its draft. */
+export function asChapter({ numbering: _, ...rec }, numbering) {
+  return { ...rec, ...(numbering && numbering !== FIRST ? { numbering } : {}) };
+}
+
 /**
  * Remove Obsidian manifest entries whose archive files were actually removed by
  * a whole-archive history restore so a later re-import brings those missing files
  * back, while keeping records for files that still exist (even if rewritten).
+ * A chapter that is there under another name and number again keeps its record too:
+ * `moved` has `{ path, becomes: { path, id, n, numbering } }` for each.
  */
-export async function pruneObsidianManifestPaths(archiveDir, removedRelPaths) {
+export async function pruneObsidianManifestPaths(archiveDir, removedRelPaths, moved = []) {
   if (!Array.isArray(removedRelPaths) || removedRelPaths.length === 0) return { pruned: 0 };
   const manifestPath = safeResolve(archiveDir, ...MANIFEST_REL);
   const journalPath = safeResolve(archiveDir, ...JOURNAL_REL);
@@ -658,6 +666,7 @@ export async function pruneObsidianManifestPaths(archiveDir, removedRelPaths) {
     return caseInsensitive ? clean.toLowerCase() : clean;
   };
   const removed = new Set(removedRelPaths.map(normKey).filter(Boolean));
+  const became = new Map(moved.filter((x) => x?.becomes).map((x) => [normKey(x.path), x.becomes]));
   if (removed.size === 0) return { pruned: 0 };
 
   const isGoneOnDisk = async (rel) => {
@@ -684,7 +693,11 @@ export async function pruneObsidianManifestPaths(archiveDir, removedRelPaths) {
           rec.lastConflictCopy &&
           removed.has(normKey(rec.lastConflictCopy)) &&
           (await isGoneOnDisk(rec.lastConflictCopy));
-        if (destHit || copyHit) {
+        const now = destHit && rec.action === 'manuscript' && became.get(normKey(rec.destRelPath));
+        if (now) {
+          ve.files[relPath] = asChapter({ ...rec, destRelPath: now.path, chapterId: now.id, chapterN: now.n }, now.numbering);
+          changed = true;
+        } else if (destHit || copyHit) {
           delete ve.files[relPath];
           if (ve.datesFromFiles && typeof ve.datesFromFiles === 'object') {
             if (rec.destRelPath) delete ve.datesFromFiles[rec.destRelPath];
@@ -1051,7 +1064,7 @@ export function templatePlaces(files, { day = '', vaultFiles = {} } = {}) {
 
 /** `templateDest`: where a file goes that is to be a template, from `templatePlaces`. */
 export async function classifyFileAgainstArchive(archiveDir, vaultFilesManifest, file, srcHash, targetAction, templateDest = null) {
-  const prev = vaultFilesManifest?.[file.relPath] || null;
+  let prev = vaultFilesManifest?.[file.relPath] || null;
 
   if (prev && prev.action === targetAction) {
     // Follow a Studio-retitled manuscript chapter (where the file was renamed in place while keeping chapterId)
@@ -1060,7 +1073,9 @@ export async function classifyFileAgainstArchive(archiveDir, vaultFilesManifest,
     if (targetAction === 'manuscript' && prev.manuscriptId && prev.chapterId) {
       const metaPath = safeResolve(archiveDir, 'manuscripts', prev.manuscriptId, 'manuscript.json');
       const msMeta = await readJsonIfExists(metaPath, null).catch(() => null);
-      const matched = Array.isArray(msMeta?.chapters)
+      // A number of another numbering than the draft has now is another chapter's: you went back to a day before it.
+      if (msMeta && numberingOf(prev) !== numberingOf(msMeta)) prev = { ...prev, chapterId: null };
+      const matched = prev.chapterId && Array.isArray(msMeta?.chapters)
         ? msMeta.chapters.find((c) => c && c.id === prev.chapterId && typeof c.file === 'string' && c.file)
         : null;
       if (matched) {
@@ -1329,7 +1344,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
 
   // The folder of templates, unless you sent it, or a folder it is in, somewhere else in an earlier move. What goes for the
   // whole vault was not said of the templates.
-  const said = new Map((manifest.vaults[vaultKey]?.folderConfigs || []).map((c) => [c.path, c.action]));
+  const said = new Map((manifest.vaults[vaultKey]?.folderConfigs || []).filter((c) => c.action).map((c) => [c.path, c.action]));
   const chosenBefore = { get: (f) => { for (let p = f; p; p = p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '') if (said.has(p)) return said.get(p); } };
   const templates = await templatesOfVault(resolvedVault, walkedFolders);
   const templateFolders = templates.folders.filter((f) => ['templates', undefined].includes(chosenBefore.get(f)));

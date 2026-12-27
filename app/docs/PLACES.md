@@ -84,7 +84,7 @@ The shell does not draw on `archive:changed`. Whoever wrote something decides wh
 | `page.js` | what stands beside a page of words: an agent’s words, and the theme’s drawing around it. The Reader and the Studio lay out their own margins with `lay()` |
 | `ask.js`, `arrange.js` | asking an agent for an answer, or for an arrangement; `card.js` and `stream.js` are shared by both |
 | `hand.js` | carrying out what agents arrange, within limits, signed and undoable |
-| `search.js`, `match.js` | Search; finding words in text and marking them |
+| `search.js`, `match.js` | Search; finding words in text and marking them, and whether two names are one |
 | `pieces.js`, `dom.js` | small shared pieces: message, choice of a few, a word that opens a menu (`pick`), empty state, title, link; elements and escaping |
 | `menu.js` | the one menu: `openMenu(button, items)`. Do not write another: it has the keys, the focus and the edges of the window right |
 | `places/graph.js` | the graph frames as well as the Graph place |

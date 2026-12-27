@@ -2288,6 +2288,22 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
     return (shortFromLeft || shortShifted) && !/[,;\-—–]$/.test(text) && !/\b(?:a|an|and|as|at|by|for|from|in|of|on|or|see|the|to|with)$/i.test(text);
   };
 
+  // A heading set like the text but wholly in bold, as in a thesis: short, without a stop, between the end of a paragraph
+  // and a full line of plain text. It may run on to a second line.
+  const plainText = pages.flatMap((pg) => pg.lines).filter((l) => l.allBold).length < pages.reduce((n, pg) => n + pg.lines.length, 0) * 0.3;
+  const boldHeading = (line, prevLine, nextLine, thirdLine, prevPageLastLine) => {
+    const margin = colMargins.get(`${line.page}:${line.col}`);
+    if (!plainText || !margin || !line.allBold || line.height < bodyFontSize * 0.95 || line.text.length < 3 || line.text.length > 100) return false;
+    if (!/^["'“‘«(]*[\p{Lu}\p{Lo}\d]/u.test(line.text) || !/\p{L}/u.test(line.text) || /[.,;:]$/.test(line.text)) return false;
+    if (CAPTION_START_RE.test(line.text) || BULLET_START_RE.test(line.text) || TOC_DOT_LEADER_RE.test(line.text)) return false;
+    const above = prevLine && prevLine.col === line.col ? prevLine : !prevLine ? prevPageLastLine : null;
+    if (above && above.headingLevel === 0 && (above.allBold || !endsAParagraph(above))) return false;
+    const runsOn = nextLine?.allBold && nextLine.col === line.col && line.x1 - line.x0 > margin.width * 0.6 && nextLine.x1 - nextLine.x0 < margin.width * 0.85;
+    const text = runsOn ? thirdLine : nextLine;
+    if (!text || text.allBold || text.col !== line.col || (!runsOn && line.x1 - line.x0 > margin.width * 0.85)) return false;
+    return text.x1 - text.x0 > margin.width * 0.6 && /^["'“‘«(\[]*[\p{Lu}\p{Lo}\d]/u.test(text.text);
+  };
+
   const headingLevelForLine = (line, prevLine, nextLine, prevPageLastLine = null) => {
     if (line.scanLevel !== undefined) return line.scanLevel;   // the sizes of a scan are guesses
     const text = line.text;
@@ -2458,9 +2474,24 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
       const next = i + 1 < pg.lines.length ? pg.lines[i + 1] : null;
       line.pageLabel = pg.pageLabel;
       line.headingLevel = headingLevelForLine(line, prev, next, i === 0 ? prevPageLastLine : null);
+      if (!line.headingLevel && line.scanLevel === undefined) {
+        if (prev?.boldHeading === 'runs on') Object.assign(line, { headingLevel: prev.headingLevel, boldHeading: 'ends', byBold: prev.byBold });
+        else if (boldHeading(line, prev, next, pg.lines[i + 2], i === 0 ? prevPageLastLine : null)) Object.assign(line, { headingLevel: 2, boldHeading: next.allBold ? 'runs on' : 'ends', byBold: true });
+      }
+      // "1.2 What the Books Show About the Boats on the River" may need a second line too
+      if (line.headingLevel && !line.boldHeading && line.allBold && line.height < headingSizeThreshold && next?.allBold && next.col === line.col && !/^\d/.test(next.text) &&
+        next.y - line.y <= normalLeading * 1.18 && line.x1 - line.x0 > (colMargins.get(`${line.page}:${line.col}`)?.width ?? Infinity) * 0.6 && !pg.lines[i + 2]?.allBold) line.boldHeading = 'runs on';
       allLines.push(line);
     }
     if (pg.lines.length > 0) prevPageLastLine = pg.lines[pg.lines.length - 1];
+  }
+
+  // The questions of an interview, the names over what is said, the words of a glossary: they stand alone, but they are no
+  // chapters. There are many of them for the text between, or the same come again and again, or they ask something.
+  const inBold = allLines.filter((l, i) => l.byBold && allLines[i - 1]?.boldHeading !== 'runs on');
+  const texts = new Set(inBold.map((l) => l.text));
+  if (texts.size < inBold.length * 0.75 || inBold.filter((l) => /\?["'”’)]*$/.test(l.text)).length * 3 > inBold.length || (inBold.length > 3 && allLines.length < inBold.length * 9)) {
+    for (const line of allLines) if (line.byBold) Object.assign(line, { headingLevel: 0, standsAlone: true });
   }
 
   const rawBlocks = [];
@@ -2490,6 +2521,11 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
     curBlock = null;
   };
 
+  // A heading set like the text at the top of a page: a short line without a stop, and the next one begins anew.
+  const standsOverPage = (line, next, margin) => next && next.page === line.page && next.col === line.col &&
+    line.x1 - line.x0 < margin.width * 0.75 && !/[.!?,;:]["'”’)\]»]*$/.test(line.text) && /^["'“‘«(\[]*[\p{Lu}\p{Lo}]/u.test(next.text) &&
+    (next.y - line.y > normalLeading * 1.2 || next.x0 - margin.left >= bodyFontSize * 0.7);
+
   for (let i = 0; i < allLines.length; i++) {
     const line = allLines[i];
     const margin = colMargins.get(`${line.page}:${line.col}`) || {
@@ -2509,7 +2545,7 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
           ? curBlock.lines[curBlock.lines.length - 1].scanGroup === line.scanGroup
           : curBlock.lines[curBlock.lines.length - 1].col === line.col &&
             Math.abs(curBlock.lines[curBlock.lines.length - 1].height - line.height) <= 0.8 &&
-            line.y - curBlock.lines[curBlock.lines.length - 1].y <= line.height * 1.55)
+            (line.y - curBlock.lines[curBlock.lines.length - 1].y <= line.height * 1.55 || curBlock.lines[curBlock.lines.length - 1].boldHeading === 'runs on'))
       ) {
         curBlock.lines.push(line);
         continue;
@@ -2543,7 +2579,9 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
 
     let startNewParagraph = false;
 
-    if (isBullet || isCaption) {
+    if (line.standsAlone || prev.standsAlone) {
+      startNewParagraph = !(line.standsAlone && prev.boldHeading === 'runs on');
+    } else if (isBullet || isCaption) {
       startNewParagraph = true;
     } else if (samePageAndCol) {
       const dy = line.y - prev.y;
@@ -2579,6 +2617,8 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
         startNewParagraph = true;
       } else if (prevEndedHyphen || !prevEndedTerminal || startsLower) {
         startNewParagraph = false;
+      } else if (line.page !== prev.page && standsOverPage(line, allLines[i + 1], margin)) {
+        startNewParagraph = true;
       } else if (isIndented || prevWidthRatio < 0.78) {
         startNewParagraph = true;
       } else {

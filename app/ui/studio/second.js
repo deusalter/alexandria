@@ -5,7 +5,8 @@ import { EditorView } from '../vendor/codemirror/view.js';
 import { h } from '../reader/set.js';
 import { copied, indexAt, places, section, sectionOf, sections } from './text.js';
 import { presses } from './editor.js';
-import { setting } from './setting.js';
+import { pieces, setting, spoken } from './setting.js';
+import { footnotes } from './sides.js';
 
 // o: { place, of(): the state of the page, set: what the page is set with (see setting.js), lang, geo(): its sizes, onPlace(section, titled): its title is in sight, onRest() }
 export function makeSecond(o) {
@@ -22,6 +23,12 @@ export function makeSecond(o) {
   function follow(u) { owed = owed ? owed.compose(u.changes) : u.changes; frame ||= requestAnimationFrame(drawn); }
   function drawn() { caught(); tell(); }
   function caught() { cancelAnimationFrame(frame); frame = 0; const c = owed; owed = null; if (c) view.dispatch({ changes: c }); }
+
+  // It has no margins: what a footnote or a note to yourself says is shown over its mark.
+  view.dom.addEventListener('mouseover', (e) => {
+    const el = e.target.closest?.('.ed-ref, .ed-mark'); if (!el) return; const pos = view.posAtDOM(el), line = st().doc.lineAt(pos), s = section(st(), indexAt(st(), pos));
+    const says = el.matches('.ed-ref') ? footnotes(st(), s).defs.get(el.dataset.id)?.text || '' : pieces(line.text, line.from).find((p) => p.kind === 'note' && p.from <= pos && p.to > pos)?.text || '', now = says.startsWith('ax-') ? '' : spoken(says) || says; if (el.title !== now) el.title = now;
+  });
 
   // As wide as the page is set, or as there is room for.
   function dress() { const g = o.geo(), W = o.place.clientWidth; if (!g || !W) return; for (const [k, v] of Object.entries({ write: g.write, line: g.line, measure: Math.max(120, Math.min(g.measure, W - 2 * Math.round(28 * g.scale) - 12)) })) page.style.setProperty('--' + k, v + 'px'); view.requestMeasure(); }

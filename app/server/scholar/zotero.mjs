@@ -533,7 +533,7 @@ async function persistZoteroItems(archiveDir, parsedItems, readAttachmentFn, { o
             importedFrom: `zotero:${sourceFormat}`,
           },
         },
-        { onDuplicate, batchIndex, replaceAttachments: false }
+        { onDuplicate, batchIndex, replaceAttachments: false, withFiles: rawAttachments.length > 0 }
       );
       saved = res.source;
       replacedId = res.replacedId;

@@ -13,6 +13,7 @@ import { enterArchiveRequest } from '../archive-gate.mjs';
 import { extractJsonObjectWithPredicate } from '../connections/judge.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
 import { todayIso } from '../fs-atomic.mjs';
+import { pointedAt, pointedAtNow } from '../memory/as-given.mjs';
 import { markUnsent, previewOutbound, recordOutbound } from '../memory/index.mjs';
 import { disputeProposedNote } from '../memory/proposals.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
@@ -130,7 +131,7 @@ async function gather(archiveDir, { prompt, anchor, places = null }) {
       .map((b) => ({ ref: b.ref, excerpt: b.isAnchored ? anchor.quote || '' : '' }));
     const isNear = new Set(near.map((p) => p.ref));
     const found = await findPassages(archiveDir, {
-      q: [prompt, anchor?.quote].filter(Boolean).join(' '), kinds: 'passage', limit: MAX_PASSAGES, snippetChars: LONG_PASSAGE - 200,
+      q: [prompt, pointedAt(anchor)?.quote].filter(Boolean).join(' '), kinds: 'passage', limit: MAX_PASSAGES, snippetChars: LONG_PASSAGE - 200,
       mayRead: (r) => !hidden(r.text_id, { workId: r.work_id, textId: r.text_id, kind: 'text' }),
     });
     places = [...near, ...found.filter((f) => !isNear.has(f.ref)).map((f) => ({ ref: f.ref, excerpt: f.snippet }))].slice(0, MAX_PASSAGES);
@@ -299,14 +300,17 @@ async function call(archiveDir, { agent, prompt, question, items, excluded, thre
 }
 
 const itemsOf = (thread, question, passages) => [
-  ...(thread.anchor?.quote ? [{ ref: thread.anchor.ref, workId: thread.anchor.workId || undefined, kind: 'anchor', title: 'The words it is asked about', text: thread.anchor.quote }] : []),
+  ...(thread.anchor?.quote ? [{ ref: thread.anchor.ref, workId: thread.anchor.workId || undefined, kind: 'anchor', title: 'The words it is asked about', text: pointedAt(thread.anchor).quote }] : []),
   { ref: `${thread.id}:${question.id}`, kind: 'conversation-question', title: 'Your question', text: question.text },
   ...passages.map((p) => ({ ref: p.ref, workId: p.workId || undefined, kind: p.textId ? 'block' : p.draft ? 'chapter' : 'linked-note', title: p.title, text: p.whole })),
 ];
 
+/** A conversation, with the words it is about as they may go now. */
+const asOfNow = async (archiveDir, id) => { const thread = await getConversation(archiveDir, id); return thread && { ...thread, anchor: await pointedAtNow(archiveDir, thread.anchor) }; };
+
 /** One agent answers alone. */
 async function answer(archiveDir, id, agent, signal) {
-  const thread = await getConversation(archiveDir, id);
+  const thread = await asOfNow(archiveDir, id);
   const { at, question } = lastRound(thread);
   await mayBeSent(archiveDir, { prompt: question.text, anchor: thread.anchor, place: thread.place });
   const passages = await gather(archiveDir, { prompt: question.text, anchor: thread.anchor, places: question.passages });
@@ -316,7 +320,7 @@ async function answer(archiveDir, id, agent, signal) {
   const before = prior.allowed.filter((t) => t.id !== question.id);
   const { claims, outboundId } = await call(archiveDir, {
     agent, thread, signal, question: question.text, excluded: prior.excluded, purpose: 'conversation',
-    prompt: answerPrompt({ agent, of: thread.two.length, question: question.text, quote: oneLine(thread.anchor?.quote, 600), passages, earlier: earlierOf(before, thread.two.length) }),
+    prompt: answerPrompt({ agent, of: thread.two.length, question: question.text, quote: oneLine(pointedAt(thread.anchor)?.quote, 600), passages, earlier: earlierOf(before, thread.two.length) }),
     items: [...itemsOf(thread, question, passages), ...before.filter((t) => t.text).map((t) => ({ ref: `${id}:${t.id}`, kind: 'conversation-turn', title: `${t.by === 'you' ? 'You' : AGENT_DISPLAY_NAME[t.by]}, earlier`, text: shown(t) }))],
   });
   const kept = claims.map((c) => ({ text: oneLine(c?.text, 600), evidence: evidenceIn(c?.evidence, passages) })).filter((c) => c.text).slice(0, MAX_CLAIMS)
@@ -329,7 +333,7 @@ const STANCES = new Map([['agree', 'agree'], ['disagree', 'disagree'], ['cannot 
 
 /** One agent reads the others' claims. A claim it says nothing of has no word of it. → { said: Map of 'turn/claim' → word, of, outboundId } */
 async function read(archiveDir, id, agent, signal) {
-  const thread = await getConversation(archiveDir, id);
+  const thread = await asOfNow(archiveDir, id);
   const { question, answers } = lastRound(thread), me = answers.find((t) => t.by === agent);
   const others = unreadBy(me, answers), claims_ = others.flatMap((t) => t.claims.map((c) => ({ at: `${t.id}/${c.id}`, text: c.text }))).map((c, i) => ({ ...c, id: `c${i + 1}` }));
   await mayBeSent(archiveDir, { prompt: question.text, anchor: thread.anchor, place: thread.place });
@@ -338,7 +342,7 @@ async function read(archiveDir, id, agent, signal) {
   const passages = await gather(archiveDir, { prompt: question.text, anchor: thread.anchor, places: question.passages });
   const { claims, outboundId } = await call(archiveDir, {
     agent, thread, signal, question: question.text, excluded, purpose: 'conversation:read',
-    prompt: readPrompt({ agent, of: others.length, question: question.text, quote: oneLine(thread.anchor?.quote, 600), passages, claims: claims_ }),
+    prompt: readPrompt({ agent, of: others.length, question: question.text, quote: oneLine(pointedAt(thread.anchor)?.quote, 600), passages, claims: claims_ }),
     items: [...itemsOf(thread, question, passages), ...others.map((t) => ({ ref: `${id}:${t.id}`, kind: 'conversation-turn', title: `The answer of ${AGENT_DISPLAY_NAME[t.by]}`, text: t.text }))],
   });
   const said = new Map();

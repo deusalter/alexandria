@@ -105,6 +105,62 @@ try {
     must((await said()) === 'One.\r\n\r\nTwo.!\n\nThree.\r\n', JSON.stringify(await said()));
   });
 
+  await runner.check('a name put into a link that is closed already closes it once, and one step back brings your words again', async () => {
+    const links = async (text, back, act) => {
+      await lay(text + '\n');
+      await page.locator('#desk .md-block').first().click();
+      await page.keyboard.press('End');
+      for (let i = 0; i < back; i++) await page.keyboard.press('ArrowLeft');
+      await act();
+      return page.evaluate(() => document.activeElement.value);
+    };
+    const mend = async () => {
+      await page.keyboard.press('Backspace');
+      await page.waitForSelector('.sheet-links');
+      await page.keyboard.press('Enter');
+    };
+    const now = () => page.evaluate(() => document.activeElement.value);
+    for (const [was, back, is, before] of [
+      ['See [[Harbor]] now', 7, 'See [[Harbour]] now', 'See [[Harbr]] now'],
+      ['See [[Harbor#Low water|the quay]] now', 26, 'See [[Harbour#Low water|the quay]] now', 'See [[Harbr#Low water|the quay]] now'],
+      ['See [[Harbor|the quay]] and [[Harvest]]', 28, 'See [[Harbour|the quay]] and [[Harvest]]', 'See [[Harbr|the quay]] and [[Harvest]]'],
+    ]) {
+      const got = await links(was, back, mend);
+      must(got === is, `${was} became ${got}`);
+      await page.keyboard.press('Control+z');
+      must((await now()) === before, `one step back gave ${await now()} instead of ${before}`);
+    }
+    // Closed by hand: behind a name you chose, and at the end of a link, but where none is closed the signs are yours.
+    const choose = async (words, then) => {
+      await page.keyboard.type(words);
+      await page.waitForSelector('.sheet-links');
+      await page.keyboard.press('Enter');
+      await page.keyboard.type(then);
+    };
+    for (const [words, then, is] of [
+      ['[[Harb', ']] and', 'To [[Harbour]] and'],
+      ['[see [[Harb', ']', 'To [see [[Harbour]]]'],
+      ['[[Harb', ' ]]', 'To [[Harbour]] ]]'],
+    ]) {
+      const got = await links('To ', 0, async () => (await page.keyboard.type(' '), await choose(words, then)));
+      must(got.replace(/ +/g, ' ') === is, `${words} and ${then}: ${got}`);
+    }
+    must((await links('A [[Harbour]] b', 4, () => page.keyboard.type(']] c'))) === 'A [[Harbour]] c b', 'stepped over: ' + (await now()));
+    must((await links('A list', 0, () => page.keyboard.type(' x]] [[Harbour is mine]]'))) === 'A list x]] [[Harbour is mine]]', 'typed: ' + (await now()));
+    // The names come after Enter
+    await page.evaluate(() => (window.slow = 250));
+    await links('To [[Harbr#Low water]]', 13, async () => {
+      await page.keyboard.type('o');
+      await page.waitForSelector('.sheet-links');
+      await page.keyboard.type('u');
+      await page.keyboard.press('Enter');
+      await page.keyboard.type(']]!');
+    });
+    await page.waitForFunction(() => document.activeElement.value === 'To [[Harbour#Low water]]!').catch(async () => must(false, 'late: ' + (await now())));
+    await page.evaluate(() => (window.slow = 0));
+    await page.keyboard.press('Escape');
+  });
+
   await runner.check('by keyboard: between blocks, on through a list, joined, undone', async () => {
     await lay('# Tides\n\nFirst.\n\n- [ ] salt\n- rope\n\nLast.\n');
     await page.locator('#desk .md-block', { hasText: 'First.' }).click();

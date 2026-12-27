@@ -16,7 +16,8 @@ import {
   isBoilerplateChapter,
   normalizeText,
 } from './text-utils.mjs';
-import { blank } from '../../ui/desk/withheld.js';
+import { openFile } from '../memory/as-given.mjs';
+import { blank, given } from '../../ui/desk/withheld.js';
 
 /** The chapters of the books in an archive. The guide is about the app: nothing is looked for between it and your books. */
 function chaptersOf(archive) {
@@ -146,8 +147,11 @@ function selectBookRawIndices(rawCandidateBlocks, maxBookBlocksPerWork) {
   return { sortedIdx: [...chosenIndices].sort((a, b) => a - b), skipped };
 }
 
-function buildAnnotationUnit(a, workById) {
-  if (!a || !a.id) return null;
+/** A margin note with what you wrote for yourself in it as spaces, so that places in it stay; with nothing else in it, it is a bare mark. */
+const openNote = (a) => { const note = typeof a.note === 'string' ? blank(a.note) : a.note; return { ...a, note: typeof note === 'string' && note !== a.note && !note.trim() ? '' : note }; };
+function buildAnnotationUnit(all, workById) {
+  if (!all || !all.id) return null;
+  const a = openNote(all);
   const hasNoteProp = typeof a.note === 'string' && a.note.length > 0;
   const hasUserNote = Boolean(String(a.note || '').trim());
   const rawText = String(hasNoteProp ? a.note : (a.quote || ''));
@@ -228,11 +232,11 @@ function buildManuscriptChapterUnits(ms, ch, ci, chapterCount, msCharacters, mus
       workId: ms.id,
       manuscriptId: ms.id,
       textId: ch.id,
-      workTitle: ms.title || ms.id,
+      workTitle: given(ms.title) || ms.id,
       author: 'You',
       year: typeof ch.lastEdited === 'string' ? parseInt(ch.lastEdited.slice(0, 4), 10) || null : null,
       date: ch.lastEdited || ms.started || null,
-      chapterTitle: ch.title || `Chapter ${ch.n ?? ci + 1}`,
+      chapterTitle: given(ch.title) || `Chapter ${ch.n ?? ci + 1}`,
       chapterIdx: ci,
       chapterCount,
       blockIdx: pi,
@@ -288,15 +292,16 @@ function buildMemoryUnits(h, mustInclude) {
   if (segments.length === 0) return out;
 
   let cursor = 0;
+  const open = blank(segments.map((s) => s.raw).join('\n\n')), title = given(h.title);   // a note to yourself may run over several paragraphs
   for (let pi = 0; pi < segments.length; pi++) {
-    const seg = segments[pi];
+    const seg = { ...segments[pi], raw: open.slice(cursor, cursor + segments[pi].raw.length) };
     const paraOffset = cursor;
     cursor += seg.raw.length + 2;
 
     const trimmed = seg.raw.trim();
     if (!trimmed || isBoilerplateBlock(trimmed, { isHuman: true })) continue;
     const leadWs = seg.raw.length - seg.raw.trimStart().length;
-    const contextText = h.title ? `${h.title}. ${trimmed}` : trimmed;
+    const contextText = title ? `${title}. ${trimmed}` : trimmed;
     const own = extractContentTokens(trimmed);
     const ctxTok = contextText !== trimmed ? extractContentTokens(contextText) : own;
     const minStems = mustInclude && mustInclude.has(h.id) ? 1 : 2;
@@ -305,10 +310,10 @@ function buildMemoryUnits(h, mustInclude) {
     const isCorr = seg.provenance === 'correspondent';
     const isAgent = Boolean(AGENT_NAMES[seg.provenance]);
     const workTitle = isAgent
-      ? `${seg.author} (${h.title || h.id})`
+      ? `${seg.author} (${given(h.title) || h.id})`
       : isCorr
-        ? (h.title ? `${seg.author}: ${h.title}` : `Letter from ${seg.author}`)
-        : (h.title ? `Memory: ${h.title}` : 'Your memory');
+        ? (given(h.title) ? `${seg.author}: ${given(h.title)}` : `Letter from ${seg.author}`)
+        : (given(h.title) ? `Memory: ${given(h.title)}` : 'Your memory');
 
     out.push({
       unitId: `${h.id}#p${pi + 1}`,
@@ -322,7 +327,7 @@ function buildMemoryUnits(h, mustInclude) {
       year: typeof h.date === 'string' ? parseInt(h.date.slice(0, 4), 10) || null : null,
       date: h.date || null,
       memoryKind: h.kind || 'journal',
-      chapterTitle: h.title || h.id,
+      chapterTitle: given(h.title) || h.id,
       chapterIdx: 0,
       chapterCount: 1,
       blockIdx: pi,
@@ -688,7 +693,8 @@ export async function extractArchiveUnitsAsync(archive, opts = {}) {
 export function resolveArchiveRefText(archive, ref, archiveDir = null) {
   if (!ref) return null;
   if (isLinkedNoteRef(ref)) {
-    return resolveLinkedNoteRefSync(archiveDir, archive, ref);
+    const note = resolveLinkedNoteRefSync(archiveDir, archive, ref);
+    return note && { ...note, text: openFile(note.notePath, note.text) };
   }
   if (!archive) return null;
 
@@ -750,8 +756,9 @@ export function resolveArchiveRefText(archive, ref, archiveDir = null) {
     }
   }
 
-  for (const a of archive.annotations || []) {
-    if (a.id === ref) {
+  for (const one of archive.annotations || []) {
+    if (one.id === ref) {
+      const a = openNote(one);
       const w = workById.get(a.workId);
       const hasNoteProp = typeof a.note === 'string' && a.note.length > 0;
       const hasUserNote = Boolean(String(a.note || '').trim());
@@ -790,10 +797,10 @@ export function resolveArchiveRefText(archive, ref, archiveDir = null) {
           provenance: 'human',
           workId: ms.id,
           textId: ch.id,
-          workTitle: ms.title || ms.id,
+          workTitle: given(ms.title) || ms.id,
           author: 'You',
           year: typeof ch.lastEdited === 'string' ? parseInt(ch.lastEdited.slice(0, 4), 10) || null : null,
-          chapterTitle: ch.title || `Chapter ${ch.n ?? ''}`.trim(),
+          chapterTitle: given(ch.title) || `Chapter ${ch.n ?? ''}`.trim(),
           text: blank(arr.join('\n\n')),
         };
       }
@@ -844,12 +851,12 @@ export function resolveArchiveRefText(archive, ref, archiveDir = null) {
       }
 
       const workTitle = speakerEntries.length > 1
-        ? (h.title ? `Conversation: ${h.title}` : `Conversation (${author})`)
+        ? (given(h.title) ? `Conversation: ${given(h.title)}` : `Conversation (${author})`)
         : AGENT_NAMES[provenance]
-          ? `${author} (${h.title || h.id})`
+          ? `${author} (${given(h.title) || h.id})`
           : provenance === 'correspondent'
-            ? (h.title ? `${author}: ${h.title}` : `Letter from ${author}`)
-            : (h.title ? `Memory: ${h.title}` : 'Your memory');
+            ? (given(h.title) ? `${author}: ${given(h.title)}` : `Letter from ${author}`)
+            : (given(h.title) ? `Memory: ${given(h.title)}` : 'Your memory');
 
       return {
         ref,
@@ -860,8 +867,8 @@ export function resolveArchiveRefText(archive, ref, archiveDir = null) {
         workTitle,
         author,
         year: typeof h.date === 'string' ? parseInt(h.date.slice(0, 4), 10) || null : null,
-        chapterTitle: h.title || h.id,
-        text: arr.join('\n\n'),
+        chapterTitle: given(h.title) || h.id,
+        text: blank(arr.map((p) => String(p || '')).join('\n\n')),
       };
     }
   }
