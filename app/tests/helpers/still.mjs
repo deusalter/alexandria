@@ -63,6 +63,8 @@ function look() {
         const el = a.effect?.target;
         all.moving.push(`${a.animationName || a.transitionProperty || 'animation'} on ${el?.id ? '#' + el.id : el?.getAttribute?.('class') ? '.' + el.getAttribute('class').trim().split(/\s+/)[0] : el?.localName}`);
       }
+      // A worker painting the shelf has no timer on the page. Search pauses it.
+      if (w.document.querySelector('#main:not([inert]) .m-shelf [data-dry]')) all.moving.push('colour on the shelf');
       for (const f of w.document.querySelectorAll('iframe')) into(f.contentWindow);
     } catch {}
   };
