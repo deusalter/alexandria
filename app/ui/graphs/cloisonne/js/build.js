@@ -91,6 +91,25 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
   const isHead = new Uint8Array(N);
   for (let c = 0; c < C; c++) {
     const m = members[c];
+    if (g.clusters[c]?.kind === 'folder') {
+      // Group folder-region lots by real subfolder name (`subName`) so zooming nearer opens real subfolders cleanly.
+      const bySub = new Map();
+      for (const i of m) {
+        const sn = g.nodes[i]?.subName || '';
+        if (!bySub.has(sn)) bySub.set(sn, []);
+        bySub.get(sn).push(i);
+      }
+      const subHeads = [];
+      for (const list of bySub.values()) {
+        let best = list[0];
+        for (const i of list) if (deg[i] > deg[best]) best = i;
+        subHeads.push({ h: best, size: list.length });
+      }
+      subHeads.sort((a, b) => b.size - a.size || deg[b.h] - deg[a.h]);
+      subHeads.slice(0, 24).forEach(({ h }) => { isHead[h] = 1; });
+      if (motifNode[c] >= 0) isHead[motifNode[c]] = 1;
+      continue;
+    }
     const degs = m.map((i) => deg[i]).sort((a, b) => a - b);
     const p90 = degs[Math.floor(degs.length * 0.9)] || 0;
     const thr = Math.max(12, p90 + 1);
@@ -102,6 +121,13 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
   }
   const lotOf = new Int32Array(N).fill(-1); // index of head node
   for (let i = 0; i < N; i++) if (isHead[i]) lotOf[i] = i;
+  // Assign folder-region notes directly to their subfolder's head lot before generic edge propagation.
+  for (let c = 0; c < C; c++) {
+    if (g.clusters[c]?.kind !== 'folder') continue;
+    const headBySub = new Map();
+    for (const i of members[c]) if (isHead[i]) { const sn = g.nodes[i]?.subName || ''; if (!headBySub.has(sn)) headBySub.set(sn, i); }
+    for (const i of members[c]) if (lotOf[i] < 0) { const h = headBySub.get(g.nodes[i]?.subName || ''); if (h !== undefined) lotOf[i] = h; }
+  }
   const STRUCT = [KIND.contains, KIND.annotates, KIND.drafts, KIND.wrote];
   for (let pass = 0; pass < 4; pass++) {
     for (let i = 0; i < N; i++) {
@@ -149,6 +175,28 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
   let asum = 0;
   const degExp = 0.72;
   for (let i = 0; i < N; i++) { area[i] = (1 + 0.6 * Math.pow(deg[i], degExp)) * TYPEMUL[type[i]]; asum += area[i]; }
+  // Make the person's own work the largest, calmest field in the centre rather than a tiny 3-cell speck beside big books.
+  if (C > 1) {
+    const clArea = new Float64Array(C);
+    for (let i = 0; i < N; i++) clArea[cl[i]] += area[i];
+    let refMax = 0;
+    for (let c = 0; c < C; c++) if (!g.clusters[c]?.ownWork && clArea[c] > refMax) refMax = clArea[c];
+    if (refMax > 0) {
+      for (let c = 0; c < C; c++) {
+        const ow = g.clusters[c]?.ownWork || 0;
+        if (!ow || clArea[c] <= 0) continue;
+        const want = refMax * (ow === 1 ? 1.15 : ow === 2 ? 0.62 : 0.42);
+        if (clArea[c] < want) {
+          const mul = Math.min(28, want / clArea[c]);
+          for (const i of members[c]) {
+            const delta = area[i] * (mul - 1);
+            area[i] += delta;
+            asum += delta;
+          }
+        }
+      }
+    }
+  }
   const A0 = 100, ascale = asum > 0 ? A0 * N / asum : 1;
   const rr = new Float64Array(N);
   for (let i = 0; i < N; i++) { area[i] *= ascale; rr[i] = Math.sqrt(area[i] / Math.PI); }
@@ -260,11 +308,12 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
   for (let e = 0; e < E; e++) { const a = cl[src[e]], b = cl[dst[e]]; if (a !== b) { clW[a * C + b]++; clW[b * C + a]++; } }
   const gap = meanR * 1.4;
   let discA = 0; for (let c = 0; c < C; c++) discA += Math.PI * (clR[c] + gap / 2) ** 2;
-  const ASPECT = 1.6;
+  const ASPECT = 1.82;
   const rectA = discA / 0.8;
   const HW = Math.sqrt(rectA * ASPECT) / 2, HH = HW / ASPECT;
+  const ownPrimary = g.clusters.findIndex((c) => c && c.ownWork === 1);
   const cx = new Float64Array(C), cy = new Float64Array(C);
-  for (let c = 0; c < C; c++) { cx[c] = g.clusters[c].x * HW * 0.8; cy[c] = g.clusters[c].y * HH * 0.8; }
+  for (let c = 0; c < C; c++) { cx[c] = c === ownPrimary ? 0 : g.clusters[c].x * HW * 0.8; cy[c] = c === ownPrimary ? 0 : g.clusters[c].y * HH * 0.8; }
   // an agent's re-leading starts from where the blooms stand now and adds its own pulls (presentation, declared on the window)
   const RL = relead || null;
   if (RL && RL.start) for (let c = 0; c < C; c++) { cx[c] = RL.start[0][c] / 0.8; cy[c] = RL.start[1][c] / 0.8; }
@@ -281,11 +330,14 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
       let f = 0;
       if (d < min) f = -(min - d) * 0.5;
       else f = (keepRel * Math.min(0.25, 0.004 * clW[a * C + b]) + Math.min(0.6, pullW[a * C + b])) * alpha * (d - min) * 0.25;
-      const sa = clR[a] * clR[a], sb = clR[b] * clR[b], ma = sb / (sa + sb), mb = 1 - ma;
+      const pinA = !RL && a === ownPrimary, pinB = !RL && b === ownPrimary;
+      const sa = clR[a] * clR[a], sb = clR[b] * clR[b];
+      const ma = pinA ? 0 : pinB ? 1 : sb / (sa + sb), mb = pinB ? 0 : pinA ? 1 : 1 - ma;
       cx[a] += dx * f * ma; cy[a] += dy * f * ma; cx[b] -= dx * f * mb; cy[b] -= dy * f * mb;
     }
     if (goalX) for (const [c, gx, gy, w] of goalX) { cx[c] += (gx * HW - cx[c]) * w * alpha; cy[c] += (gy * HH - cy[c]) * w * alpha; }
     for (let c = 0; c < C; c++) {
+      if (!RL && c === ownPrimary) { cx[c] = 0; cy[c] = 0; continue; }
       cx[c] *= 1 - 0.002 * alpha; cy[c] *= 1 - 0.002 * alpha;
       const lx = HW - clR[c] - gap * 0.5, ly = HH - clR[c] - gap * 0.5;
       if (lx > 0) cx[c] = Math.max(-lx, Math.min(lx, cx[c])); else cx[c] *= 0.9;
@@ -308,7 +360,7 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
   let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
   if (N > 0) {
     for (let i = 0; i < N; i++) { bx0 = Math.min(bx0, x[i] - rr[i]); bx1 = Math.max(bx1, x[i] + rr[i]); by0 = Math.min(by0, y[i] - rr[i]); by1 = Math.max(by1, y[i] + rr[i]); }
-    const margin = meanR * 3;
+    const margin = meanR * 1.4;
     bx0 -= margin; by0 -= margin; bx1 += margin; by1 += margin;
   } else {
     const emptyH = meanR * 18, emptyW = emptyH * ASPECT;
@@ -503,7 +555,7 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
   const opal = g.clusters.map((c) => c.kind === 'folder');   // your own notes are the white glass, each folder with a breath of its own colour
   // when an agent moves the blooms, each keeps the glass it was cut from
   localOut.glass = local?.glass || chooseGlass(opal.map((o, c) => ({ opal: o, x: cx[c], y: cy[c], r: clR[c] })));
-  const clBase = localOut.glass.map((k) => hexToRgb(LIVE_GLASS[k]));
+  const clBase = localOut.glass.map((k, c) => (g.clusters[c]?.ownWork ? hexToRgb('#c89218') : hexToRgb(LIVE_GLASS[k])));
   for (let i = 0; i < N; i++) {
     const c = cl[i]; const hsl = rgbToHsl(clBase[c]);
     const lh = hash(lot[i] * 31 + 7), ch = hash(i * 13 + 5);
@@ -514,6 +566,7 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
     hsl[2] = Math.max(0.16, Math.min(0.54, hsl[2] + (lh - 0.5) * 0.12 + (ch - 0.5) * 0.1 + (rad - 0.5) * 0.12 + (isHead[i] ? -0.09 : 0) + (type[i] === 2 ? 0.03 : 0)));
     // yellows darken towards amber, as honey glass does, never towards olive
     if (hsl[0] > 0.085 && hsl[0] < 0.2) { hsl[0] -= Math.max(0, 0.5 - hsl[2]) * 0.16; hsl[2] = Math.max(hsl[2], 0.36); hsl[1] = Math.max(hsl[1], 0.75); }
+    if (g.clusters[c]?.ownWork) { hsl[0] = 0.112 + (ch - 0.5) * 0.016; hsl[1] = 0.84; hsl[2] = Math.max(0.42, Math.min(0.56, 0.48 + (ch - 0.5) * 0.08)); }
     if (opal[c]) { hsl[1] = 0.62; hsl[2] = 0.82 + (ch - 0.5) * 0.08; }
     const rgb = toLin(hslToRgb(hsl));
     col[i * 3] = rgb[0]; col[i * 3 + 1] = rgb[1]; col[i * 3 + 2] = rgb[2];

@@ -556,9 +556,9 @@ void main(){
     float wl = dot(col, vec3(0.3, 0.55, 0.15));
     if (wl > 0.35) col *= (0.35 + (wl - 0.35) / (1.0 + (wl - 0.35) * 1.8)) / wl * mix(1.0, 0.66 + 0.34 * smoothstep(0.0, 0.9, hgt), clamp(wl - 0.35, 0.0, 1.0) * decor);
   }
-  // focus
-  { float k = 1.0 - recede; float lum = dot(col, vec3(0.3, 0.55, 0.15)); col = mix(col, vec3(lum) * vec3(0.9, 0.95, 1.0), k * 0.7) * mix(1.0, paleCell > 0.5 ? 0.10 : 0.3, k); }   // the white glass is so bright that it has further to go
-  col *= 1.0 + 0.45 * lift;
+  // focus: unrelated panes recede deeply so the chosen thing and its gold seams stand forward clearly
+  { float k = 1.0 - recede; float lum = dot(col, vec3(0.3, 0.55, 0.15)); col = mix(col, vec3(lum) * vec3(0.9, 0.95, 1.0), k * 0.78) * mix(1.0, paleCell > 0.5 ? 0.04 : 0.13, k); }
+  col *= 1.0 + 0.58 * lift;
   // where a name stands the enamel is fired deeper, in its own colour, but for a light edge along the wire: it is read on the glass itself.
   // However bright the light is, it stays so deep that ivory letters stand 4.5:1 on it. White glass is fired deeper only under the name of a book:
   // the names in it are dark, and however little light there is, it stays so light that they can be read. A colour that is nearly grey is

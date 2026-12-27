@@ -88,7 +88,11 @@ function boot() {
   // What the layout reads of the graph, so that the archive is not read a second time.
   const g = A.makeGraph({ nodes: PARAM.n, seed: PARAM.seed }), dates = {};
   for (const { ref } of g.nodes) if (ref) dates[ref] = A.dateOf(ref);
-  const graph = { nodes: g.nodes.map(({ ref }) => ({ ref })), edges: { length: g.edges.length }, clusters: g.clusters.map(({ x, y, motif, kind }) => ({ x, y, motif, kind })) };
+  const graph = {
+    nodes: g.nodes.map(({ ref, subName }) => ({ ref, ...(subName ? { subName } : {}) })),
+    edges: { length: g.edges.length },
+    clusters: g.clusters.map(({ x, y, motif, kind, ownWork, unnamed }) => ({ x, y, motif, kind, ...(ownWork ? { ownWork } : {}), ...(unnamed ? { unnamed } : {}) })),
+  };
   worker.postMessage({ cmd: 'build', n: PARAM.n, seed: PARAM.seed, graph, typed: A.graphToTyped(g), dates });
 }
 async function finish(world, tb) {
@@ -306,8 +310,8 @@ function computeFit() {
   const [x0, y0, x1, y1] = W.bounds;
   const availW = Math.max(100, state.W - 2 * FRAME.side);
   const availH = Math.max(100, state.H - FRAME.top - foot);
-  const padX = Math.max(18, Math.round(availW * 0.025));
-  const padY = Math.max(16, Math.round(availH * 0.032));
+  const padX = HOSTED ? 6 : Math.max(18, Math.round(availW * 0.025));
+  const padY = HOSTED ? 6 : Math.max(16, Math.round(availH * 0.032));
   fitZoom = Math.min((availW - 2 * padX) / (x1 - x0), (availH - 2 * padY) / (y1 - y0));   // contain: whole window fits with dark margin on all four sides
   minZoom = HOSTED ? fitZoom * 0.35 : fitZoom;
   maxZoom = 185 / W.meanR;                                          // close-up antique glass: rich detail without oversized empty panes
@@ -1028,28 +1032,72 @@ function setPlates() {
     if (W.type[i] === 0 && cellLabel(i) === W.g.clusters[c].name) hubs[c] = i;   // the book the bloom is called after
   }
   const was = plates.map((p) => p.key).join();
-  plates = Array.from({ length: W.C }, (_, c) => ({ key: 'c' + c, c, name: W.g.clusters[c].name, yours: W.g.clusters[c].kind === 'folder', x: W.cx[c], y: W.cy[c], r: W.clR[c], hub: hubs[c], rim: rims[c] }));
+  plates = [];
+  for (let c = 0; c < W.C; c++) {
+    const clObj = W.g.clusters[c];
+    if (clObj.unnamed) continue; // quiet region carries no invented label
+    plates.push({
+      key: 'c' + c,
+      c,
+      name: clObj.name,
+      yours: clObj.kind === 'folder',
+      own: Boolean(clObj.ownWork),
+      ownRank: clObj.ownWork || 0,
+      x: W.cx[c],
+      y: W.cy[c],
+      r: W.clR[c],
+      hub: hubs[c],
+      rim: rims[c],
+    });
+  }
+  const seenSub = new Set();
   for (let l = 0; l < W.L; l++) {
     const i = W.lotHead[l];
-    if (i === undefined || W.type[i] !== 0 || hubs[W.cl[i]] === i) continue;
-    plates.push({ key: 'i' + i, c: W.cl[i], name: cellLabel(i), x: W.incX[i], y: W.incY[i], r: W.lotR[l], hub: i, rim: [], within: true });
+    if (i === undefined) continue;
+    const c = W.cl[i];
+    if (W.g.clusters[c].kind === 'folder') {
+      const sn = W.g.nodes[i]?.subName;
+      if (!sn || seenSub.has(`${c}:${sn}`)) continue;
+      seenSub.add(`${c}:${sn}`);
+      plates.push({ key: 's' + i, c, name: sn, yours: true, own: false, ownRank: 0, x: W.incX[i], y: W.incY[i], r: W.lotR[l], hub: i, rim: [], within: true });
+      continue;
+    }
+    if (W.type[i] !== 0 || hubs[c] === i) continue;
+    plates.push({ key: 'i' + i, c, name: cellLabel(i), own: false, ownRank: 0, x: W.incX[i], y: W.incY[i], r: W.lotR[l], hub: i, rim: [], within: true });
   }
   if (nameEls.length && was !== plates.map((p) => p.key).join()) { $('#names').replaceChildren(); for (const a of [nameEls, nameA, nameGoal, nameBox, nameWrap, nameAt]) a.length = 0; }
   nameRef.length = 0;
+  // Quiet ground tally for unopened books (counted once, never named individually).
+  const uCount = W.g.ground?.unopenedBooks || 0;
+  let gNote = $('#ground-count');
+  if (uCount > 0) {
+    if (!gNote) {
+      gNote = document.createElement('div');
+      gNote.id = 'ground-count';
+      gNote.style.cssText = 'position:fixed;right:26px;bottom:18px;pointer-events:none;font:italic 14px/1.2 "EB Garamond",Georgia,serif;letter-spacing:0.03em;color:rgba(238,229,210,0.82);text-shadow:0 1px 6px rgba(0,0,0,0.92);z-index:4';
+      document.body.appendChild(gNote);
+    }
+    gNote.textContent = `${uCount} unopened ${uCount === 1 ? 'book' : 'books'}`;
+  } else if (gNote) {
+    gNote.remove();
+  }
 }
 /** The pane of a book's own bloom: its nameplate says what the pane would, until the pane is large enough to say more. */
 const SPEAKS = 78;
 const plateSpeaks = (i) => W.isHead[i] && ((W.motifNode[W.cl[i]] === i && (W.type[i] === 0 || cellLabel(i).toLowerCase() === W.g.clusters[W.cl[i]].name.toLowerCase())) || (W.motifNode[W.cl[i]] !== i && W.type[i] === 0));
-const nameClass = (p) => (p.yours ? 'bname yours' : 'bname');
-/** Every pane under the name of a book is fired deeper, in its own colour. */
+const nameClass = (p) => (p.yours ? 'bname yours' : p.own ? 'bname own' : 'bname');
+/** Every pane under the name of a book is fired deeper, ONLY in its own bloom (never darkening a neighbouring field). */
 function fireUnderNames() {
-  const z = state.zoom, boxes = nameBox.flatMap((box, c) => (box && nameGoal[c] > 0 && !plates[c].yours ? [[...toWorld(box[0], box[3]), ...toWorld(box[2], box[1]), nameGoal[c]]] : []));
-  const by = boxes.map(([x0, y0, x1, y1, a]) => [x0, y0, x1, y1].map((x) => Math.round(x * z / 3)) + ' ' + a).join(' ') + ' ' + z;
+  const z = state.zoom, boxes = nameBox.flatMap((box, c) => (box && nameGoal[c] > 0 && !plates[c].yours ? [[...toWorld(box[0], box[3]), ...toWorld(box[2], box[1]), nameGoal[c], plates[c].c]] : []));
+  const by = boxes.map(([x0, y0, x1, y1, a, clIdx]) => [x0, y0, x1, y1].map((x) => Math.round(x * z / 3)) + ' ' + a + ' ' + clIdx).join(' ') + ' ' + z;
   if (W.deepBy === by) return;
   W.deepBy = by; W.deepT.fill(0);
-  for (const [x0, y0, x1, y1, a] of boxes) {
+  for (const [x0, y0, x1, y1, a, clIdx] of boxes) {
     const across = Math.ceil((x1 - x0) * z / 5), down = Math.ceil((y1 - y0) * z / 5); // a look every five pixels
-    for (let k = 0; k <= across; k++) for (let l = 0; l <= down; l++) { const s = pickSite(W, x0 + (x1 - x0) * k / across, y0 + (y1 - y0) * l / down); if (s >= 0) W.deepT[s] = Math.max(W.deepT[s], a); }
+    for (let k = 0; k <= across; k++) for (let l = 0; l <= down; l++) {
+      const s = pickSite(W, x0 + (x1 - x0) * k / across, y0 + (y1 - y0) * l / down);
+      if (s >= 0 && s < W.N && W.cl[s] === clIdx) W.deepT[s] = Math.max(W.deepT[s], a);
+    }
   }
 }
 function ensureNameRefs() {
@@ -1083,21 +1131,40 @@ function placeNames(occupied, alpha, panels = []) {
   }
   const k = reduced ? 1 : 1 - Math.exp(-frameDt / 0.16);
   ensureNameRefs();
-  const order = plates.map((_, c) => c).sort((a, b) => !!plates[a].within - !!plates[b].within || plates[b].r - plates[a].r);
+  const order = plates.map((_, c) => c).sort((a, b) => {
+    if (!!plates[a].within !== !!plates[b].within) return !!plates[a].within - !!plates[b].within;
+    const ao = plates[a].ownRank || 99, bo = plates[b].ownRank || 99;
+    if (ao !== bo) return ao - bo;
+    return plates[b].r - plates[a].r;
+  });
   const placed = [];
   const vps = vpScale();
   const minFs = Math.max(10, 10 * vps), maxFs = 21 * vps;
   const boundL = FRAME.side + 8, boundR = state.W - FRAME.side - 8;
   const boundT = FRAME.top + 8, boundB = state.H - (HOSTED ? foot : FRAME.bottom + 8);   // above the line at the foot
-  const gutter = Math.round(5 * vps);
+  const gutter = Math.round(8 * vps);
   const far = state.zoom / fitZoom < 1.02;
+  const zRatio = state.zoom / fitZoom;
+  const focused = state.selected >= 0;
+  const openClusters = new Set();
+  if (zRatio >= 1.45 && !focused) {
+    for (const p of plates) {
+      if (!p.within || !p.yours || p.r * state.zoom < 18 * vps) continue;
+      const [sx, sy] = toScreen(p.x, p.y);
+      if (sx >= boundL && sx <= boundR && sy >= boundT && sy <= boundB) openClusters.add(p.c);
+    }
+  }
   for (const c of order) {
     const el = nameEls[c], ref = nameRef[c], p = plates[c], hub = p.hub;
     const Rpx = p.r * state.zoom;
     nameGoal[c] = 0;
     if (far) nameAt[c] = 0;
+    if (placed.length >= 36) continue;
     if (alpha <= 0.01 || pinShown.has(hub) || (insShown.has(hub) && plateSpeaks(hub)) || (state.lit && state.lit.has(hub)) || (hub >= 0 && !isThere(hub))) continue;
-    if (p.within && Rpx < 58 * vps) continue;   // it has its name as soon as there is room for one
+    // Smaller fields wait until you come near rather than crowding neighbouring blooms.
+    if (!p.within && !p.own && Rpx < 26 * vps) continue;
+    if (p.within && (focused || zRatio < 1.45 || Rpx < (p.yours ? 18 : 58) * vps)) continue;
+    if (!p.within && openClusters.has(p.c)) continue;
     const [bx, by] = toScreen(p.x, p.y);
     const seenL = Math.max(boundL, bx - Rpx), seenR = Math.min(boundR, bx + Rpx), seenT = Math.max(boundT, by - Rpx), seenB = Math.min(boundB, by + Rpx);
     if (seenR - seenL < Rpx * 0.12 || seenB - seenT < Rpx * 0.12) { nameAt[c] = 0; continue; }
@@ -1123,7 +1190,8 @@ function placeNames(occupied, alpha, panels = []) {
       y = Math.max(boundT, Math.min(boundB - m.h, y));
       const r = [x - gutter, y - gutter, x + m.w + gutter, y + m.h + gutter];
       if (overlaps(r, placed) || overlaps(r, chromeRects) || overlaps(r, occupied) || overlaps(r, panels) || (!p.yours && overWhite(r))) return null;
-      if (away ? glassAt(x + m.w / 2, y + m.h / 2) < 1 : a >= inside ? [0.1, 0.5, 0.9].some((u) => glassAt(x + m.w * u, y + m.h / 2) < 0) : a > 0 && glassAt(x + m.w / 2, y + m.h / 2) < 0) return null;
+      // Never let a nameplate straddle another bloom's glass (or sit across a neighbouring field).
+      if (away ? glassAt(x + m.w / 2, y + m.h / 2) < 1 : [0.15, 0.5, 0.85].some((u) => glassAt(x + m.w * u, y + m.h / 2) < 0)) return null;
       return { x, y, w: m.w, h: m.h, r, fs: m.fs, wrap: m.wrap, a };
     };
     const last = nameAt[c] < anchors.length ? nameAt[c] : 0;   // it stays where it stands while that is free
