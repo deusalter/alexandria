@@ -343,6 +343,9 @@ html[data-theme] .scan .text-title { font-size: calc(var(--t-5) * .84); line-hei
 /* After the last words: what to read next, bound as the theme binds it (js/places/book-end.js). */
 .book .book-end { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 calc(var(--line) * .8); margin-top: calc(var(--line) * 3); break-inside: avoid; text-indent: 0; text-align: start; }
 .book.scrolled .book-end { margin-bottom: calc(var(--line) * 2); }
+.book .book-end { position: relative; }
+.book .be-time { position: absolute; inset: auto 0 100%; padding-bottom: var(--line); font: italic var(--t-2)/var(--line) var(--f-text); text-align: center; color: var(--ink-soft); text-wrap: balance; user-select: none; }
+.book.turned .book-end.alone .be-time { top: 0; bottom: auto; padding: 0; }
 .book .book-end a { display: block; color: inherit; text-decoration: none; } .book .book-end span { display: block; }
 :is([data-theme=tacet], [data-theme=fairsheet]) .book .be-book { --next: 1; } [data-theme=glossa] .book .be-book { --next: 5 / 6; }
 [data-theme=glossa] .book .be-title { position: absolute; clip-path: inset(50%); }   /* there the drawing is its name */

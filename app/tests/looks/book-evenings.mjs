@@ -7,7 +7,7 @@ export function prepare(dir) {
   const folder = path.join(dir, 'reading', 'sessions');
   fs.mkdirSync(folder, { recursive: true });
   const rows = [13, 14, 17, 18, 19, 21, 22].map((day, i) => {
-    const d = Date.UTC(2026, 9, day, 19, 30), part = Math.min(3, 1 + Math.floor(i / 2)), from = i % 2 * 4500;
+    const d = +new Date(2026, 9, day, 19, 30), part = Math.min(3, 1 + Math.floor(i / 2)), from = i % 2 * 4500;
     return { id: 'made-up-' + day, book: i < 6 ? book : 'w-phaedrus', chapter: i < 6 ? 't-heart-of-darkness-' + part : 't-phaedrus-1',
       kind: 'read', start: new Date(d).toISOString(), end: new Date(d + 1500000).toISOString(),
       from, to: from + 4500, seconds: 1500, words: 4500, paceWords: 4500, paceSeconds: 1500, pages: 18, printed: false };

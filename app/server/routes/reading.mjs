@@ -51,9 +51,14 @@ function reader(req, root) {
 }
 
 export const routes = [
-  { method: 'GET', path: '/api/reading/sessions', async handler(req, res, { archiveDir, sendJson }) {
-    const entry = reader(req, archiveDir);
-    const rows = await entry.run(async () => { await entry.clock?.flush(); return sessions(archiveDir); });
+  { method: 'GET', path: '/api/reading/sessions', async handler(req, res, { archiveDir, url, sendJson }) {
+    const entry = reader(req, archiveDir), book = url.searchParams.get('book');
+    const rows = await entry.run(async () => {
+      if (book !== null && (await getState(archiveDir)).state['reading.keep'] === false) return [];
+      await entry.clock?.flush();
+      const all = await sessions(archiveDir);
+      return book === null ? all : all.filter(r => r.book === book);
+    });
     sendJson(res, 200, { rows });
   } },
   ...['remove', 'restore'].map(action => ({
