@@ -29,6 +29,9 @@
 /* Words you have chosen, in every place. A theme says how strong the tint is (--chosen), so that its softest ink stays
    readable, and which colour it has where the ground is not paper (--chosen-ink). */
 ::selection { background: color-mix(in srgb, var(--chosen-ink, var(--p-you)) var(--chosen, 18%), transparent); }
+/* A word that may be misspelt: a row of points in the ink of the theme, not the red wave of the system. */
+::spelling-error { text-decoration: underline dotted 2px var(--accent); text-underline-offset: .18em; }
+::grammar-error { text-decoration: underline dotted 2px var(--p-correspondent); text-underline-offset: .18em; }
 html, body { margin: 0; height: 100%; overflow: hidden; }
 body { background: var(--ground); color: var(--ground-ink); --soft: var(--ground-soft); font-family: var(--f-text); font-kerning: normal; font-variant-ligatures: common-ligatures; -webkit-font-smoothing: antialiased; }
 a { color: inherit; }
