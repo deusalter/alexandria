@@ -8,6 +8,7 @@ import crypto from 'node:crypto';
 import { statSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { atomicWriteJson, readJsonIfExists, safeResolve, todayIso } from '../fs-atomic.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { isSyncTempFile } from '../sync/names.mjs';
@@ -116,9 +117,9 @@ export function noteFileIds(archiveDir, names) {
 
 async function readStamps(archiveDir, names) {
   const out = new Map();
-  for (let i = 0; i < names.length; i += 512) {
-    if (i) await new Promise(resolve => setImmediate(resolve));
-    stampsOf(archiveDir, names.slice(i, i + 512), out);
+  for (let i = 0; i < names.length; i += 128) {
+    if (i) await nextTurn();
+    stampsOf(archiveDir, names.slice(i, i + 128), out);
   }
   return out;
 }
@@ -150,9 +151,12 @@ async function readPrints(archiveDir) {
   if (!(is(raw) && is(raw.files) && is(raw.open) && Array.isArray(raw.seen) && Array.isArray(raw.folders))) return null;
   const paths = (list) => list.filter((x) => typeof x === 'string'), prints = (its) => Object.fromEntries(Object.entries(its).filter(([, x]) => is(x)));
   const words = new Map(Object.entries(is(raw.words) ? raw.words : {}).filter(([, size]) => Number.isFinite(size)));
-  const rest = is(raw.rest) ? Object.fromEntries(Object.entries(raw.rest).filter(([, x]) => typeof x === 'string')) : null;
+  // Most of this cache is the stamps of the open pages. Keep the parsed table.
+  const rest = is(raw.rest) ? raw.rest : null;
+  if (rest) for (const rel of Object.keys(rest)) if (typeof rest[rel] !== 'string') delete rest[rel];
   const dirs = is(raw.dirs) ? Object.fromEntries(Object.entries(raw.dirs).filter(([, x]) => typeof x === 'string')) : {};
   const away = new Map(Object.entries(is(raw.away) ? raw.away : {}).filter(([, size]) => Number.isFinite(size)));
+  if (raw.seen.length > 2000) await nextTurn();
   return { ...raw, words, rest, dirs, away, files: prints(raw.files), open: prints(raw.open), seen: paths(raw.seen), folders: paths(raw.folders), was: waysOf(raw.was), foldersWas: waysOf(raw.foldersWas) };
 }
 
@@ -272,7 +276,7 @@ function groupsOf(list, key) {
 async function each(list, fn) {
   const out = [];
   for (let i = 0; i < list.length; i += 32) {
-    if (i && i % 512 === 0) await new Promise(resolve => setImmediate(resolve));
+    if (i && i % 512 === 0) await nextTurn();
     out.push(...await Promise.all(list.slice(i, i + 32).map(fn)));
   }
   return out;
@@ -417,7 +421,9 @@ export async function movedInApp(archiveDir, from, to, isFolder, versions = []) 
     goAlong(was, notes, moves, at);
     goAlong(foldersWas, folders, [[from, to]], at);
     const next = (list) => [...new Set(list.map((rel) => now(rel) || rel))];
-    await atomicWriteJson(safeResolve(archiveDir, ...CACHE), asJson({ ...prints, files: moved(prints.files), open: moved(prints.open), rest: moved(prints.rest), seen: next(prints.seen), folders: next(prints.folders) }));
+    const rest = moved(prints.rest);
+    if (prints.seen.length > 2000) await nextTurn();
+    await atomicWriteJson(safeResolve(archiveDir, ...CACHE), asJson({ ...prints, files: moved(prints.files), open: moved(prints.open), rest, seen: next(prints.seen), folders: next(prints.folders) }));
     // Every way that leads to where it is now.
     const isNew = lowSet([...notes, ...folders].map((rel) => now(rel)));
     const targets = lowSet(moves.map(([, is]) => is));
@@ -445,7 +451,9 @@ export async function movedInApp(archiveDir, from, to, isFolder, versions = []) 
       const files = names.moved(prints.files), open = names.moved(prints.open);
       for (const [rel, print] of names.files) { files[rel] ||= open[rel] || print; delete open[rel]; }
       for (const [rel, print] of names.open) if (!files[rel]) open[rel] ||= print;
-      const next = asJson({ ...prints, files, open, rest: names.moved(prints.rest), seen: names.next(prints.seen), folders: names.next(prints.folders) });
+      const rest = names.moved(prints.rest);
+      if (prints.seen.length > 2000) await nextTurn();
+      const next = asJson({ ...prints, files, open, rest, seen: names.next(prints.seen), folders: names.next(prints.folders) });
       if (JSON.stringify(next) !== kept) await atomicWriteJson(safeResolve(archiveDir, ...CACHE), next);
     }).catch(() => {});
   };
@@ -572,8 +580,15 @@ export async function learnNoteRules(archiveDir) {
     const dirsAt = new Map([...folders].map(([rel, stamp]) => [fileOf(stamp), rel]).filter(([file]) => file));
     const rules = foldersAlong(withoutHidden(asWritten), prints?.dirs || {}, dirsAt);
     const before = prints && JSON.stringify(asJson(prints));
-    const known = new Map(Object.entries({ ...prints?.rest, ...prints?.open, ...prints?.files })
-      .map(([rel, x]) => [rel, typeof x === 'string' ? restOf(x) : x]));
+    const known = new Map();
+    let count = 0;
+    for (const list of [prints?.rest, prints?.open, prints?.files]) {
+      for (const rel of Object.keys(list || {})) {
+        if (++count % 2048 === 0) await nextTurn();
+        const x = list[rel];
+        known.set(rel, typeof x === 'string' ? restOf(x) : x);
+      }
+    }
     const isUntouched = (rel) => stamps.has(rel) && known.get(rel)?.stamp === stamps.get(rel);
     const held = new Map();
     /** What a note holds now. It may have got another name since the names were read: then null. */
@@ -609,7 +624,10 @@ export async function learnNoteRules(archiveDir) {
     }
     for (const print of closed.values()) remember(asPrivate(print));
 
-    const filesNow = new Set([...stamps.values()].map(fileOf)), wasAt = new Map([...known].map(([rel, x]) => [fileOf(x.stamp), rel]));
+    const filesNow = new Set([...stamps.values()].map(fileOf));
+    if (stamps.size > 2000) await nextTurn();
+    const wasAt = new Map();
+    for (const [rel, x] of known) wasAt.set(fileOf(x.stamp), rel);
     filesNow.delete(''); wasAt.delete('');
     /**
      * Where a private one may be whose file is nowhere, while another has its name: at the name that this other had, or that
@@ -740,8 +758,8 @@ export async function learnNoteRules(archiveDir) {
     const dirsNow = Object.fromEntries([...Object.entries(prints?.dirs || {}).filter(([file]) => !dirsAt.has(file)), ...dirsAt].filter(([, rel]) => withRule.has(low(rel))));
     // A later reading must start from the last completed set.
     if (![...held.values()].every(Boolean)) return false;
-    const now = JSON.stringify(asJson({ files, open, rest, words, seen: all.names, folders: all.folders, was, foldersWas, rules: saidBy(next), dirs: dirsNow, away }));
-    if (!prints || now !== before) await atomicWriteJson(cache, JSON.parse(now));
+    const now = asJson({ files, open, rest, words, seen: all.names, folders: all.folders, was, foldersWas, rules: saidBy(next), dirs: dirsNow, away });
+    if (!prints || JSON.stringify(now) !== before) await atomicWriteJson(cache, now);
     return true;
   });
 }
