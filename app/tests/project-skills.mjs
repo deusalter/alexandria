@@ -6,6 +6,7 @@ import { createMcpDispatcher } from '../server/mcp/server.mjs';
 import { setFolderAgentAccess } from '../server/notes/privacy.mjs';
 import { saveNote } from '../server/notes/store.mjs';
 import { setConversationRunner } from '../server/agents/cli.mjs';
+import { askForSuggestions } from '../server/manuscripts/suggestions.mjs';
 import { runConversationTurn } from '../server/agents/threads.mjs';
 
 const folder = 'The Salt Assize', base = folder + '/skills/voices/', path = base + 'SKILL.md';
@@ -91,5 +92,32 @@ await check('A slash in a question on a note or a request for work marks the ski
   assert.equal(prompts.length, 2);
   for (const prompt of prompts) assert.match(prompt, /skill \/voice-check, requested/);
   for (const purpose of ['conversation', 'asked']) assert.ok((await listOutbound(a.dir)).find(x => x.purpose === purpose).items.some(i => i.text.includes('/voice-check, requested')));
+});
+await check('Comparing two answers keeps the skill version of the question', async () => {
+  const { dir } = await open({ notes }), prompts = [];
+  const runner = async ({ prompt }) => {
+    prompts.push(prompt);
+    return prompts.length === 3 ? '{"crux":"One counts the pauses."}' : 'Count the pauses.';
+  };
+  const first = await runConversationTurn(dir, { agent: 'claude', anchor: { ref }, prompt: '/voice-check please', runner });
+  await saveNote(dir, path, entry.replace('When revising', 'A different approach to'));
+  await runConversationTurn(dir, { agent: 'codex', threadId: first.thread.id, blind: true, runner });
+  assert.equal(prompts.length, 3);
+  assert.match(prompts[0], /voice-check, requested/);
+  for (const p of prompts.slice(1)) assert.doesNotMatch(p, /voice-check, requested|A different approach/);
+});
+
+await check('Editing a whole draft does not switch skills halfway through', async () => {
+  const { dir } = await open({ notes }), prompts = [];
+  await askForSuggestions(dir, MS, { agent: 'claude', ask: 'Check /voice-check across the draft.' }, {
+    open() {}, tell() {}, runner: async ({ prompt }) => {
+      prompts.push(prompt);
+      if (prompts.length === 1) await saveNote(dir, path, entry.replace('When revising', 'A different approach to'));
+      return '{"none":true}';
+    },
+  });
+  assert.equal(prompts.length, 3);
+  assert.match(prompts[0], /voice-check, requested/);
+  for (const p of prompts) assert.doesNotMatch(p, /A different approach/);
 });
 await end();
