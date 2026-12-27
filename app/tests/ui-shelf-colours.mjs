@@ -8,8 +8,8 @@ async function open(how, media = 'no-preference') {
   // Hold the actual shader compiler in the painting worker. The page must
   // never create a second WebGL context to paint the boards itself.
   function card(how) {
-    const messages = new BroadcastChannel(how === 'silent' ? 'silent' : 'card');
-    const window = { __waits: [], __asked: 0, __go: how !== 'held' && how !== 'silent', __line: [] };
+    const messages = new BroadcastChannel('card');
+    const window = { __waits: [], __asked: 0, __go: how !== 'held', __line: [] };
     messages.onmessage = () => { window.__go = true; };
     const G = WebGL2RenderingContext.prototype, was = {}, done = new WeakSet(), DONE = 0x91b1;
     for (const k of ['getExtension', 'getProgramParameter', 'getShaderParameter', 'getProgramInfoLog', 'getShaderInfoLog', 'getUniformLocation', 'getAttribLocation', 'getActiveUniform', 'getActiveAttrib', 'useProgram', 'getError']) was[k] = G[k];
@@ -25,11 +25,12 @@ async function open(how, media = 'no-preference') {
     globalThis.postMessage = (...args) => { messages.postMessage(window); send(...args); };
   }
   await p.context().route('**/wash-worker.js', async route => {
+    if (how === 'silent') return route.fulfill({ contentType: 'text/javascript', body: 'self.onmessage = () => {};' });
     const response = await route.fetch();
     await route.fulfill({ response, body: `(${card})(${JSON.stringify(how)});\n${await response.text()}` });
   });
-  await p.addInitScript(channel => {
-    const messages = new BroadcastChannel(channel);
+  await p.addInitScript(() => {
+    const messages = new BroadcastChannel('card');
     window.__go = () => messages.postMessage('ready');
     window.__asked = window.__half = window.__contexts = 0;
     window.__sheets = window.__painted = window.__behindSearch = 0;
@@ -54,7 +55,7 @@ async function open(how, media = 'no-preference') {
     const get = HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext = function (...args) { if (args[0] === 'webgl2') window.__contexts++; return get.apply(this, args); };
     const C = window.CanvasRenderingContext2D.prototype, lay = C.drawImage; C.drawImage = function (...a) { if (this.globalAlpha > 0 && this.globalAlpha < 1 && this.canvas.closest?.('.m-shelf')) window.__half++; return lay.apply(this, a); };
-  }, how === 'silent' ? 'silent' : 'card');
+  });
   await p.goto(`${a.base}/ui/index.html?theme=mordant&light=day&nohint#library`); await p.waitForSelector('.m-shelf .m-book'); return p;
 }
 // How much of the shelf is not bare paper, in hundredths: lines alone are little, a painted board is most of it.
@@ -97,7 +98,7 @@ await Promise.all([
   () => check('a card that cannot say when it is done paints them too', async () => { const p = await open('none'); await within(async () => (await colour(p)) > COLOUR, 'the colour comes'); equal(await p.evaluate(() => window.__asked), 0, 'it was not asked'); equal(await p.evaluate(() => window.__line.slice(0, 3)), [1, 2, 3], 'each is begun when the one before is done'); }),
   () => check('when the card never answers the shelf still gets its colour', async () => {
     const p = await open('silent');
-    await p.waitForFunction(() => window.__asked > 2);
+    await p.waitForFunction(() => window.__edges.length && document.querySelector('.m-shelf [data-dry]'));
     await p.waitForFunction(() => !document.querySelector('.m-shelf [data-dry]'), null, { timeout: patient(15000) });
     ok(await colour(p) > COLOUR, 'filled boards');
   }),

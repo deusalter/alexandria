@@ -389,7 +389,7 @@ function paintNext() {
     }
     // A lost context can leave the worker waiting for its shaders forever.
     // Only time an actual job, never the queue paused behind Search.
-    deadline = setTimeout(failed, 5000);
+    deadline = setTimeout(failed, 10000);
     busy = n; hand.postMessage({ n, all: job.all });
     return;
   }

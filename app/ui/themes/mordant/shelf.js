@@ -191,7 +191,10 @@ function paint(canvas, what) {
   // for boards still in line, without giving up a sheet already painted.
   const needed = () => {
     if (!wanted() || reuse()) return false;
-    if (performance.now() - mine.from < 5000) return true;
+    // Shader compilation and waiting behind Search cost no board its first turn.
+    const now = performance.now();
+    look.begun ??= now;
+    if (now - Math.max(mine.from, look.begun) < 4000) return true;
     failed(); return false;
   };
   Wash.away([job], ([picture]) => {

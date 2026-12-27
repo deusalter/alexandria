@@ -145,12 +145,13 @@ export function besideBooks(page, shelf, ctx) {
   const link = h('a', { class: 'lib-passage', hidden: true });
   page.append(link);
   page.classList.add('lib-few');
-  const head = h('strong', { dir: 'auto' }), rest = h('span', { dir: 'auto' });
+  const head = h('strong', { class: 'lib-head', dir: 'auto' }), rest = h('span', { class: 'lib-rest', dir: 'auto' });
   let text, draw;
   const fit = () => {
     link.style.top = shelf.offsetTop + 'px'; link.style.height = shelf.offsetHeight + 'px';
     if (!text || !link.clientWidth) return;
     setPassage(head, rest, text);
+    link.classList.toggle('is-bare', !head.textContent);
     if (draw) {
       if (window.requestIdleCallback) window.requestIdleCallback(draw, { timeout: 600 });
       else requestAnimationFrame(draw);
@@ -175,7 +176,7 @@ export function besideBooks(page, shelf, ctx) {
         }
         if (!p) return;
         text = p.text.trim();
-        const line = h('i', { 'aria-hidden': 'true' });
+        const line = h('i', { class: 'lib-rule', 'aria-hidden': 'true' });
         link.href = p.href;
         link.replaceChildren(head, line, rest);
         draw = async () => {
