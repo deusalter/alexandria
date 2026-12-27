@@ -410,6 +410,11 @@ export function graphFind(foot, tell) {
       rows = m.nodes;
       const shown = rows.slice(0, 9);
       if (had && !shown.length) announce('Nothing by that name');
+      const titleOf = n => {
+        const at = n.kind === 'folder' ? n.title.indexOf(' · ') : -1;
+        if (at > 0) return h('span', { class: 'gc-to' }, h('span', { class: 'gc-pre' }, n.title.slice(0, at + 3)), n.title.slice(at + 3));
+        return h('span', { class: 'gc-to' }, n.title);
+      };
       list.replaceChildren(
         ...(shown.length
           ? shown.map(n =>
@@ -419,7 +424,7 @@ export function graphFind(foot, tell) {
                 h(
                   'button',
                   { type: 'button', onclick: () => choose(n) },
-                  h('span', { class: 'gc-to' }, n.title),
+                  titleOf(n),
                   h('span', { class: 'gc-kind' }, kindOf(n)),
                 ),
               ),

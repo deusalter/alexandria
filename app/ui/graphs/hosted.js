@@ -109,7 +109,7 @@ function watchLegend() {
 const say = message => window.parent.postMessage(message, location.origin);
 
 export function hosted(g) {
-  const { nodes, edges } = g.graph;
+  const { nodes, edges, clusters = [] } = g.graph;
   wake = () => g.sched.wake();
   watchLegend();
   const where = new Map();
@@ -122,6 +122,26 @@ export function hosted(g) {
     touching[e.source].push(k);
     touching[e.target].push(k);
   });
+  const folderById = new Map();
+  const folderRegions = [];
+  if (Array.isArray(clusters) && clusters.length) {
+    const byCluster = new Map();
+    nodes.forEach((n, i) => {
+      if (n.cluster == null) return;
+      let list = byCluster.get(n.cluster);
+      if (!list) byCluster.set(n.cluster, (list = []));
+      list.push(i);
+    });
+    clusters.forEach((c, ci) => {
+      if (!c || c.kind !== 'folder' || c.unnamed || !c.name) return;
+      const members = (byCluster.get(ci) || []).slice().sort((a, b) => (nodes[b].weight || 0) - (nodes[a].weight || 0) || touching[b].length - touching[a].length);
+      if (!members.length) return;
+      const id = c.id || `c-folder-${ci}`;
+      const rec = { id, title: c.name, kind: 'folder', by: 'human', year: null, cluster: ci, members };
+      folderRegions.push(rec);
+      folderById.set(id, rec);
+    });
+  }
   const room = { left: 0, top: 0, right: 0, bottom: 0, line: 0 };
   const free = () => ({
     x: room.left,
@@ -138,8 +158,10 @@ export function hosted(g) {
       .replace(/[^\p{L}\p{N}]+/gu, ' ')
       .trim();
   let names = null; // what each node is called, for finding
+  let folderNames = null; // what each named folder region is called, for finding
   let chosen = -1,
     chosenLink = -1,
+    regionLit = false,
     before = null, // the view you had when you began to follow something
     away = false, // you went somewhere in it, by hand or by what you chose
     pushed = null; // where the pointer went down
@@ -276,9 +298,13 @@ export function hosted(g) {
   }
   /** Lets go of what is chosen. True if something was. */
   function clear({ back = false, quiet = false } = {}) {
-    const had = chosen >= 0 || chosenLink >= 0;
+    const had = chosen >= 0 || chosenLink >= 0 || regionLit;
     if (chosenLink >= 0) g.chooseLink((chosenLink = -1));
     if (chosen >= 0) g.choose((chosen = -1));
+    if (regionLit) {
+      regionLit = false;
+      g.light(null);
+    }
     beside();
     if (back && before) {
       g.giveBack(before.view);
@@ -326,15 +352,39 @@ export function hosted(g) {
     find(m) {
       const words = plain(m.text).split(' ').filter(Boolean);
       names ??= nodes.map(n => plain(n.label));
+      folderNames ??= folderRegions.map(f => plain(f.title));
+      const fHits = words.length
+        ? folderRegions.map((f, idx) => ({ f, p: folderNames[idx] })).filter(({ p }) => words.every(w => p.includes(w)))
+        : [];
+      fHits.sort((a, b) => (a.p.startsWith(words[0]) ? 0 : 1) - (b.p.startsWith(words[0]) ? 0 : 1) || b.f.members.length - a.f.members.length);
       const hits = words.length ? nodes.map((_, i) => i).filter(i => words.every(w => names[i].includes(w))) : [];
       const starts = i => (names[i].startsWith(words[0]) ? 0 : 1);
       hits.sort((a, b) => starts(a) - starts(b) || (nodes[b].weight || 0) - (nodes[a].weight || 0));
-      g.light(words.length ? new Set(hits) : null);
-      say({ type: 'graph.found', text: m.text, total: hits.length, nodes: hits.slice(0, FOUND).map(about) });
+      const litSet = new Set(hits);
+      for (const { f } of fHits) for (const mi of f.members) litSet.add(mi);
+      regionLit = false;
+      g.light(words.length ? litSet : null);
+      const foundFolders = fHits.map(({ f }) => ({ id: f.id, title: f.title, kind: f.kind, by: f.by, year: f.year, cluster: f.cluster }));
+      const total = foundFolders.length + hits.length;
+      const merged = [...foundFolders, ...hits.slice(0, Math.max(0, FOUND - foundFolders.length)).map(about)].slice(0, FOUND);
+      say({ type: 'graph.found', text: m.text, total, nodes: merged });
     },
     go(m) {
-      if (!where.has(m.id)) return false;
-      choose(where.get(m.id), true);
+      if (where.has(m.id)) {
+        regionLit = false;
+        choose(where.get(m.id), true);
+        return;
+      }
+      const f = folderById.get(m.id);
+      if (!f || !f.members.length) return false;
+      const had = chosen >= 0 || chosenLink >= 0;
+      if (chosenLink >= 0) g.chooseLink((chosenLink = -1));
+      if (chosen >= 0) g.choose((chosen = -1));
+      beside();
+      if (had) say({ type: 'graph.select', node: null });
+      regionLit = true;
+      g.light(new Set(f.members));
+      bring(f.members);
     },
     link(m) {
       if (!edges[m.id]) return false;
