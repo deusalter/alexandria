@@ -328,12 +328,20 @@ let held, scheduled = false, deadline;
 // Keep shader compilation clear of the first draw and a change of page.
 // In Studio the next word takes precedence even when the previous frame was quick.
 let quietAt = 0, checking = false, writing = false;
-function usingPage(event) {
-  if (event.type === 'hashchange') {
-    writing = false;
-    quietAt = performance.now() + (hand && !location.hash.startsWith('#studio/') ? 250 : 1000);
-    return;
+let page = globalThis.location?.hash, wake;
+function arrive() {
+  if (page === location.hash) return; // redrawing the current page keeps its typing pause
+  page = location.hash;
+  writing = false;
+  quietAt = performance.now() + (hand && !/^#studio(?:[/?]|$)/.test(page) ? 250 : 1000);
+  if (wake != null) {
+    clearTimeout(wake);
+    wake = null;
+    scheduled = false;
+    next();
   }
+}
+function usingPage(event) {
   if ((event.type === 'input' || event.type === 'keydown') && event.target?.closest?.('.writing-page')) {
     writing = true;
     quietAt = performance.now() + 1000;
@@ -348,7 +356,7 @@ function usingPage(event) {
   });
 }
 if (globalThis.document) {
-  for (const event of ['input', 'keydown', 'click', 'hashchange']) addEventListener(event, usingPage, true);
+  for (const event of ['input', 'keydown', 'click']) addEventListener(event, usingPage, true);
 }
 function next() {
   clearTimeout(idle);
@@ -363,6 +371,7 @@ function next() {
   } else requestAnimationFrame(paintNext);
 }
 function paintNext() {
+  wake = null;
   scheduled = false;
   // Search makes the page inert. Finish the current job, then let Search
   // use the graphics card. Closing it may take you to a different page.
@@ -378,7 +387,7 @@ function paintNext() {
   }
   if (asked.size && quietAt > performance.now()) {
     scheduled = true;
-    setTimeout(paintNext, quietAt - performance.now());
+    wake = setTimeout(paintNext, quietAt - performance.now());
     return;
   }
   for (const [n, job] of asked) {
@@ -426,4 +435,4 @@ export function glaze(canvas, picture, night) {
   pen.putImageData(img, 0, 0);
 }
 
-export const Wash = { picture, away, soon };
+export const Wash = { picture, away, soon, arrive };
