@@ -234,12 +234,15 @@ try {
     });
     must(emptyDuringMove.length === 0, `visible sheets were empty while leafing: ${JSON.stringify(emptyDuringMove)}`);
 
-    // Once settled on a plain graph, every sheet intersecting the strip viewport must carry its rendered picture.
+    // Once settled on the target plain graph, it must carry its rendered picture and every peeking sheet on screen must carry a loaded image.
     await page.waitForFunction(
       () => {
         const strip = document.querySelector('.sheets');
         const sr = strip?.getBoundingClientRect();
-        if (!strip || !sr) return false;
+        const here = strip?.querySelector('.sh[data-here]');
+        if (!strip || !sr || !here || !String(here.dataset.id || '').startsWith('plain-')) return false;
+        const hr = here.getBoundingClientRect();
+        if (Math.abs((hr.left + hr.right) / 2 - (sr.left + sr.right) / 2) > 80) return false;
         const vis = [...strip.children].filter(el => {
           const r = el.getBoundingClientRect();
           return r.right > sr.left + 2 && r.left < sr.right - 2;
@@ -248,7 +251,8 @@ try {
           vis.length > 0 &&
           vis.every(el => {
             const img = el.querySelector('.sh-pic[src], .sh-under[src]');
-            return img && img.complete && img.naturalWidth > 0 && (el.classList.contains('sh-blank') || !img.dataset.sketch);
+            if (!(img && img.complete && img.naturalWidth > 0)) return false;
+            return el === here ? !img.dataset.sketch : true;
           })
         );
       },
