@@ -10,7 +10,7 @@ const cachePath = (archiveDir) => safeResolve(archiveDir, '.alexandria', 'entry-
 const namedBy = (rules) => [...new Set([...rules.items, ...rules.allow].flatMap((x) => x.files || []))];
 
 async function printOf(dirAbs, name) {
-  const bytes = await fs.readFile(path.join(dirAbs, name)).catch(() => null);
+  const bytes = await fs.readFile(path.join(dirAbs, name));
   return bytes && { size: bytes.length, hash: crypto.createHash('sha256').update(bytes).digest('hex') };
 }
 
@@ -18,7 +18,7 @@ const same = (a, b) => a && b && a.size === b.size && a.hash === b.hash;
 
 /** What was remembered the last time: `{ files: { name: print }, seen: [names of all entries], left: { old name: new } }`, or null. */
 export async function readPrints(archiveDir) {
-  const raw = await readJsonIfExists(cachePath(archiveDir), null).catch(() => null);
+  const raw = await readJsonIfExists(cachePath(archiveDir), null);
   return raw && typeof raw.files === 'object' && raw.files && Array.isArray(raw.seen) ? raw : null;
 }
 
@@ -82,7 +82,7 @@ export async function withDoubted(dirAbs, rules, names, prints) {
       if (print?.size) marked.push([f, print]);
     }
     for (const name of marked.length ? come : []) {
-      const size = (await fs.stat(path.join(dirAbs, name)).catch(() => null))?.size;
+      const size = (await fs.stat(path.join(dirAbs, name))).size;
       if (!marked.some(([, print]) => print.size === size)) continue;
       const its = await printOf(dirAbs, name);
       for (const [f, print] of marked) if (same(its, print)) twins.set(f, [...(twins.get(f) || []), name]);
@@ -95,7 +95,7 @@ export async function withDoubted(dirAbs, rules, names, prints) {
   }
   if (changed.length) {
     for (const name of names) {
-      const size = (await fs.stat(path.join(dirAbs, name)).catch(() => null))?.size;
+      const size = (await fs.stat(path.join(dirAbs, name))).size;
       for (const [f, was] of changed) {
         // One that had these words the last time too is a copy, and the other was only written in.
         if (f === name || size !== was.size || same(prints.files[name], was) || !same(await printOf(dirAbs, name), was)) continue;

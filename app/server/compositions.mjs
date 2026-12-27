@@ -10,7 +10,7 @@ import { loadArchive } from './archive.mjs';
 import { atomicWriteFile, atomicWriteJson, ensureDir, moveToTrash, readJsonIfExists, safeResolve, slugify } from './fs-atomic.mjs';
 import { getCachedGraph } from './graph-cache.mjs';
 import { privateGroups } from './graph-private.mjs';
-import { getExclusions, recordOutbound } from './memory/index.mjs';
+import { exclusionsForAgents, recordOutbound } from './memory/index.mjs';
 
 const DIR = 'compositions';
 const LONGEST = 16_000; // characters of a composition; the longest an agent made so far was six thousand
@@ -210,7 +210,7 @@ export async function askForComposition(archiveDir, body, { signal, tell = () =>
   const withheld = await privateGroups(archiveDir, graph);
   if (withheld.size && !body.nameless) throw refusal(409, 'Something here is private: the picture has to be made without the names.');
   // As soon as anything here is private, nothing that was said of your things goes along: it may name what is private by now.
-  const careful = (await getExclusions(archiveDir)).items.length > 0,
+  const careful = (await exclusionsForAgents(archiveDir)).items.length > 0,
     was = fromBefore(attempt, body.graph, careful),
     why = refused && was.told(refused),
     have = had && fromBefore({ ...had, reason: undefined }, body.graph, careful).made;
