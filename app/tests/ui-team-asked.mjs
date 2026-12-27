@@ -127,10 +127,16 @@ const checks = [
     await within(async () => { await p.evaluate(() => document.fonts.ready); const [top] = await box('.thr:not(.short) .thr-acts'); if (Math.abs(top - 60) > 8) await down(top - 60); await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))); return (await box('.thr'))[0] < -40; }, 'its head is out of sight'); await a.press('.thr-act >> text=Answer'); await before('the line of your answer');
     await p.keyboard.press('Escape'); await p.waitForSelector('.thr-asking', { state: 'detached' }); for (const y of [900, 4000]) { await down(y); await p.keyboard.press('Alt+k'); await before('asked with the caret ' + y + ' above'); await p.keyboard.press('Escape'); await p.waitForSelector('.thr-asking', { state: 'detached' }); }
   }),
-  () => check('with many notes each has a line of its own, and the folder they are in stands above them', async () => {
-    const a = await open({ more: Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`People/Neighbour ${i + 1}.md`, 'A name.\n'])) }), { p } = a; await a.choose('Ines'); await p.keyboard.press('Alt+k'); await p.waitForSelector('.thr-with button'); await a.press('.thr-with button >> nth=0'); await p.waitForSelector('.thr-pick > [role=checkbox] >> nth=40');
-    const rows = await p.evaluate(() => [...document.querySelectorAll('.thr-pick > [role=checkbox]')].map((x) => { const r = x.getBoundingClientRect(); return [r.top, r.bottom]; })), thin = rows.filter(([from, to], i) => to - from < 16 || (i && from < rows[i - 1][1] - .5)); equal(thin.length, 0, 'none lies on another: ' + JSON.stringify(rows.slice(0, 3)));
-    equal(await p.textContent('.thr-pick > .thr-of'), 'The Salt Assize', 'their folder'); await a.press('.thr-pick > .thr-of'); await p.waitForSelector('.thr-pick.is-folders [aria-checked=true]'); await p.keyboard.press('Escape'); equal(await p.evaluate(() => document.activeElement.closest('.thr-with') && document.activeElement.title), 'Begins with', 'and back');
+  () => check('a folder of notes has one line and Find shows individual pages without overlap', async () => {
+    const a = await open({ more: Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`People/Neighbour ${i + 1}.md`, 'A name.\n'])) }), { p } = a; await a.choose('Ines'); await p.keyboard.press('Alt+k'); await p.waitForSelector('.thr-with button'); await a.press('.thr-with button >> nth=0'); await p.waitForSelector('.thr-options [data-k^="folder "]');
+    equal(await p.locator('.thr-folder [role=checkbox]').count(), 1, 'one folder');
+    await p.fill('.thr-find', 'Neighbour');
+    equal(await p.locator('.thr-options [data-note]').count(), 32, 'one page of notes');
+    const rows = await p.evaluate(() => [...document.querySelectorAll('.thr-options > [role=checkbox]')].map((x) => { const r = x.getBoundingClientRect(); return [r.top, r.bottom]; })), thin = rows.filter(([from, to], i) => to - from < 16 || (i && from < rows[i - 1][1] - .5)); equal(thin.length, 0, 'none lies on another: ' + JSON.stringify(rows.slice(0, 3)));
+    await a.press('.thr-options >> text=Next');
+    equal(await p.locator('.thr-options [data-note]').count(), 8, 'the others');
+    await p.fill('.thr-find', '');
+    equal(await p.textContent('.thr-options > .thr-of'), 'The Salt Assize', 'their folder'); await a.press('.thr-options > .thr-of'); await p.waitForSelector('.thr-pick.is-folders [aria-checked=true]'); await p.keyboard.press('Escape'); equal(await p.evaluate(() => document.activeElement.closest('.thr-with') && document.activeElement.title), 'Begins with', 'and back');
   }),
   () => check('when nothing came, or not all of it, it is said', async () => {
     const a = await open({ answer: ['end'] }), { p } = a; await a.choose('Ines could not', false); await a.ask('Does it hold?'); await p.waitForSelector('.thr[data-state=done]'); equal(await p.textContent('.thr-body > .thr-notice'), 'Nothing came back.', 'nothing'); await p.hover('.thr'); await a.press('.thr-close'); await p.waitForSelector('.thr', { state: 'detached' });

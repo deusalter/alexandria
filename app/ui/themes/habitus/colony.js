@@ -11,7 +11,7 @@ export function colony(side) {
   const shown = () => [...leaf.querySelectorAll('a.fp-row')].map(pathOf).filter(Boolean);
   /** How long each is and to how many it leads. Asked of the server when the list is another one, or the same one drawn afresh: something in it has changed. */
   async function ask(list, rows, again = true) {
-    const mine = ++asked, more = new URLSearchParams({ folder, sort: 'updated', limit: list.querySelectorAll('.fp-row').length + 200 }), got = await Promise.all([api('GET', '/api/notes/list?' + more), api('GET', '/api/notes/rows')]).catch(() => null);
+    const mine = ++asked, more = new URLSearchParams({ folder, recursive: false, sort: 'updated', limit: list.querySelectorAll('.fp-row').length + 200 }), got = await Promise.all([api('GET', '/api/notes/list?' + more), api('GET', '/api/notes/rows')]).catch(() => null);
     if (mine !== asked || !el.isConnected) return; if (!got) { if (again) setTimeout(() => { if (mine === asked && el.isConnected) ask(list, rows, false); }, 1500); return; }
     const links = new Map(got[1].rows.map((n) => [n.path, n.links.length])); about = new Map(got[0].notes.map((n) => [n.path, { id: n.path, words: n.words, links: links.get(n.path) || 0 }])); known = rows; draw();
   }
