@@ -39,7 +39,7 @@ export function makeFlow(scroller, o) {
     // An open book has wider outer margins than inside the fold, and deeper foot margins than head margins.
     let spread = false, padOut = 0, padTop = 0, padBot = 0;
     if (type.turned) {
-      const spreadOut = Math.round(clamp(W * 0.037, 54 * scale, 72 * scale));
+      const spreadOut = Math.round(clamp(W * 0.032, 48 * scale, 62 * scale));
       const spreadGutter = Math.max(gutter, spreadOut + Math.round(12 * scale));
       const room = (W - 2 * edge - fold - 2 * (spreadGutter + least)) / 2;
       if (room >= avg * 42) {
@@ -56,10 +56,10 @@ export function makeFlow(scroller, o) {
     const margin = Math.round(clamp((W - open) / 2 - gutter - edge, 0, 320 * scale));
     let pageH, top;
     if (type.turned) {
-      const bookGap = Math.round(clamp(H * 0.011, 8 * scale, 12 * scale));
-      const baseTop = Math.round(clamp(H * 0.03, 24 * scale, 32 * scale));
-      const baseBot = Math.round(clamp(H * 0.052, 38 * scale, 54 * scale));
-      const over = bookGap + baseTop, foot = 50 * scale + baseBot;
+      const bookGap = Math.round(clamp(H * 0.013, 10 * scale, 14 * scale));
+      const baseTop = Math.round(clamp(H * 0.036, 26 * scale, 36 * scale));
+      const baseBot = Math.round(clamp(H * 0.058, 42 * scale, 60 * scale));
+      const over = bookGap + baseTop, foot = 52 * scale + baseBot;
       pageH = Math.max(line * 8, Math.floor((H - over - foot) / line) * line);
       const extra = Math.max(0, H - over - foot - pageH);
       padTop = Math.round(baseTop + extra * 0.32);
