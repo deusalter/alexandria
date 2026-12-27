@@ -23,7 +23,7 @@ export function makeDesk(room) {
   const sources = makeSources({
     host: room.root, A: room.A, api, store: room.store, width: room.width, say: room.say, onClose: room.closed,
     style: now, styles: () => citing.styles.map((s) => ({ id: s.id, name: nameOfStyle(s) })), restyle, restyled: async (id) => { await citing.learnStyles(); restyle(id); },
-    works: () => citing.works, missing: () => citing.missing, uses: citing.uses, see: (c) => room.see(c.from), cite: citing.put, read: (workId) => room.readAt(workId), changed: citing.again,
+    works: () => citing.works, missing: () => citing.missing, uses: citing.uses, see: (c) => room.see(c.from), cite: citing.put, read: (workId) => room.readAt(workId), arrived: room.arrived, changed: citing.again,
   });
   // A source changed elsewhere prints as it is now, also while the list of them is shut.
   const heard = onFiles('research', () => { citing.learnStyles(); citing.again().catch(() => {}); sources.follow(); });
