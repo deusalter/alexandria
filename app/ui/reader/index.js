@@ -321,9 +321,8 @@ export function mount(host, route, ctx) {
     const start = Math.max(0, blocks.findIndex(el => el.dataset.block === anchor?.block));
     const text = blocks[start]?._text || '', at = anchor?.at || 0;
     // A caret beside a drawn initial can sit after it. Start the specimen at
-    // a whole word without moving the saved place in the book.
-    const before = text.slice(Math.max(0, at - 64), at).match(/\S+$/u)?.[0] || '';
-    let words = text.slice(before.length < 64 ? at - before.length : at);
+    // the first character without moving the saved place in the book.
+    let words = text.slice(at <= 1 ? 0 : at);
     for (let i = start + 1; i < blocks.length && words.length < 220; i++) words += ' ' + (blocks[i]._text || '');
     return { store, book: book.work.id, voice: 'reading', words, size: flow.geo.read,
       preview(id, cut) { specimen = id ?? ''; setFace(id, cut); flow.setType(tuned(), anchor); },
