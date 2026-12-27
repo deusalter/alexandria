@@ -126,12 +126,17 @@ export function nearbyNote(root, source, space) {
     if (held && button?.isConnected) (before?.isConnected ? before : button).focus({ preventScroll: true });
   }
   function dismiss() {
-    const { id } = current;
+    const { id } = current, focus = before;
     store.set(id, true, { immediate: true });
     const held = (page || button).contains(document.activeElement);
     clear();
     if (held && before?.isConnected) before.focus({ preventScroll: true });
-    toast('Put away', 9000, { label: 'Step back', run() { store.set(id, false, { immediate: true }); wait(); } });
+    toast('Put away', 9000, { label: 'Step back', run() {
+      store.set(id, false, { immediate: true });
+      if (left) return;
+      if (focus?.isConnected) focus.focus({ preventScroll: true });
+      wait();
+    } });
   }
   function key(e) {
     if (!current || (page || button).hidden || e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey) return;
@@ -144,12 +149,14 @@ export function nearbyNote(root, source, space) {
     else if (e.key === 'Escape' && inside) act = page ? close : clear;
     if (act) { e.preventDefault(); e.stopImmediatePropagation(); act(); }
   }
-  const changed = on('archive:changed', wait);
+  const changed = on('archive:changed', wait), elsewhere = on('elsewhere', ({ changes }) => {
+    if (!changes || changes.some(c => ['note', 'privacy', 'folder', 'asked'].includes(c.kind))) wait();
+  });
   listen(window, 'popstate', () => { if (page && !history.state?.besideNote) close(); });
   listen(window, 'keydown', key, true);
   listen(root, 'scroll', move, true);
   listen(window, 'resize', move);
   listen(root, 'input', wait);
   wait();
-  return { wait, move, clear, destroy() { left = true; changed(); events.abort(); clear(); } };
+  return { wait, move, clear, destroy() { left = true; changed(); elsewhere(); events.abort(); clear(); } };
 }

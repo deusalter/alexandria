@@ -76,3 +76,4 @@ try {
   closeNoteIndex(root);
   fs.rmSync(dir, { recursive: true, force: true });
 }
+console.log('failed: 0');

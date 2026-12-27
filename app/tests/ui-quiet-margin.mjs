@@ -70,3 +70,4 @@ try {
   await srv.close();
   fs.rmSync(dir, { recursive: true, force: true });
 }
+console.log('failed: 0');
