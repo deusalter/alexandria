@@ -2,6 +2,7 @@
    after that they are at #library/classics, which Search finds. */
 import { addFrom, addingLine, addingTen, bring, chooseFiles, howMany, urlLine } from '../adding.js';
 import { A, api, refresh } from '../archive.js';
+import { bind } from '../library-leaf.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { openGuide } from '../guide.js';
@@ -109,7 +110,13 @@ export function mountClassics(page, app, fitTitle) {
     const pressed = at === all; all.hidden = !left.length; all.textContent = left.length < 10 ? 'Add the rest' : 'Add all'; all.setAttribute('aria-disabled', left.every(x => adding.has(x.name))); if (pressed && all.hidden) shelf.focus({ preventScroll: true });
     // At first your own books are the main act. Once there is a book, everything stands where it does in the Library, but it does not move while a menu hangs there.
     mine = yours() && (mine || !came && !menuOpen());
-    strip.classList.toggle('lib-start', !mine); if (mine && !lead.children[2]) lead.append(...own('Add books', 'word').reverse());
+    strip.classList.toggle('lib-start', !mine);
+    if (mine && !lead.children[2]) {
+      const from = lead.querySelector('.lib-from'), focused = from === document.activeElement;
+      const add = addFrom(web.open, { ten: true, files: true });
+      from.replaceWith(h('a', { class: 'word', href: '#studio' }, 'Start writing'), add);
+      if (focused) add.focus({ preventScroll: true });
+    }
     const inHand = JSON.stringify([b.id, b.title, b.author, b.translator, b.yearLabel, !!here(b), busy, mine]), same = inHand === hand; hand = inHand; // drawn again only when it says something else, or its button is said twice
     if (!same) strip.replaceChildren(
       h('div', { class: 'lib-book' }, h('p', { class: 'lib-by' }, b.author + (b.translator ? ', translated by ' + b.translator : '')), h('h2', { class: 'lib-title' }, b.title), h('p', { class: 'lib-of' }, b.yearLabel)),
@@ -142,6 +149,7 @@ export function mountClassics(page, app, fitTitle) {
     const list = shown();
     ctx = { all: list, works: list, groups: [{ name: '', ids: list.map(b => b.id) }], selected: (list.find(b => b.id === 'classic-' + state.route.query?.get('book')) || list.find(b => b.id === last) || list[0]).id, still: true, bare: true, matches: null,
       select(id) { const other = id !== ctx.selected; ctx.selected = last = id; if (other && state.route.query?.has('book')) replace('#library/classics'); /* Back comes to this one, and not to the one Search had opened */ draw(); if (other) said.told(chosen().title, chosen().author); }, open: act, room: () => { if (page.clientHeight - shelf.offsetTop < 400 * textZoom()) page.dataset.shelf = 'case'; else delete page.dataset.shelf; const row = Math.max(page.clientHeight - shelf.offsetTop - strip.offsetHeight, innerWidth < 560 * textZoom() ? 140 * textZoom() : 0); return { row, case: row }; } };
+    ctx.bind = bind;
     if (currentTheme().outlines) slot('shelf', shelf, ctx, plain); else plain(shelf, ctx);
     draw();
   }).catch(e => { if (!gone) toast(e.message); });
