@@ -9,6 +9,7 @@ import { h, twin } from './dom.js';
 import { move } from '../reader/margin.js';
 import { addEverywhere } from './everywhere.js';
 import { facesHere } from './faces.js';
+import { fullscreen, startFullscreen } from './fullscreen.js';
 import { hand } from './hand.js';
 import { clearPlaceKeys, onKey } from './keys.js';
 import { renewGuide } from './guide.js';
@@ -48,7 +49,7 @@ function fitHead() {
   if (some()) return;
   if (!html.dataset.lines && textZoom() <= 1.25) { delete html.dataset.hangs; html.dataset.lines = 2; if (some()) return; } // more than one line can hold
   if (html.dataset.lines) { html.dataset.lines = 'bare'; if (fits()) return; } // its name gives way to what you can do
-  if (textZoom() > 1.25) {
+  if (textZoom() > 1.25 || document.body.style.getPropertyValue('--f-label')) {
     delete html.dataset.hangs; delete html.dataset.lines;
     html.dataset.bar = 6;
     html.style.setProperty('--bar-h', head.offsetHeight + 'px');
@@ -296,6 +297,7 @@ function wireHead() {
   new MutationObserver(fitHead).observe(id('stamp'), { childList: true }); // an agent's name came, or went
   new MutationObserver(fitHead).observe(id('unsent'), { attributeFilter: ['hidden'], childList: true });
   new MutationObserver(fitHead).observe(id('heard'), { attributeFilter: ['hidden'], childList: true });
+  new MutationObserver(fitHead).observe(id('reading-files'), { attributeFilter: ['hidden', 'aria-valuemax'] });
   // The server is told while you type, read or turn pages, so that nothing it does unasked goes on until you pause.
   let lastTypingPing = 0;
   const noteTyping = (e, looking) => {
@@ -365,7 +367,9 @@ export async function start() {
   wear(theme, themes[theme].conditions.includes(q.get('light')) ? q.get('light') : lightFor(theme));
   hand.start();
   wireHead();
+  on('face:bar', fitHead);
   on('route', o => {
+    fullscreen.flushExit();
     if (!o.keepScroll) document.activeElement?.closest('#places a')?.blur(); // you went somewhere: from the bar the keyboard goes to the page
     if (o.waits) return drawAgain(o);
     lost?.stop(); render(o);

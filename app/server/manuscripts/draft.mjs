@@ -4,6 +4,7 @@ import {
   atomicWriteFile,
   atomicWriteJson,
   copyToTrash,
+  moveToTrash,
   readJsonIfExists,
   renameWithRetry,
   renameLetters,
@@ -47,6 +48,7 @@ import {
   listTrashedChapterNs,
   trashChapterFile,
 } from './trash.mjs';
+import { syncPlansForChapters } from './chapter-ties.mjs';
 import { isDay, noteWriting, readCame } from './days.mjs';
 import { wordsIn } from '../../ui/studio/count.js';
 import { copyOfChapter, isKeptFromObsidian } from '../sync/pages.mjs';
@@ -866,12 +868,14 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
     const revs = {};
     let totalWords = 0;
     const activeFilesLower = new Set();
+    const restoredPlanNs = [];
 
     for (const item of chapterItems) {
       const { n, title, summary, target } = item;
       const nn = formatChapterKey(n);
       const existing = existingByN.get(n) || null;
       const unlisted = !existing ? unlistedByN.get(n) || null : null;
+      if (!existing && !unlisted) restoredPlanNs.push(n);
       const oldFile =
         existing && typeof existing.file === 'string' && existing.file
           ? existing.file
@@ -1076,6 +1080,14 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
       if (!oldFile) continue;
       if (activeFilesLower.has(oldFile.normalize('NFC').toLowerCase())) continue;
       await trashChapterFile(archiveDir, msId, oldFile);
+    }
+    // Keep chapter plans in lockstep: trash plans of removed chapters and restore plans of restored chapters.
+    const removedPlanNs = [
+      ...removedDeclared.map((ch) => Number(ch.n)),
+      ...removedUnlisted.map((u) => Number(u.n)),
+    ].filter((n) => Number.isInteger(n) && n >= 1 && !seenNs.has(n));
+    if (removedPlanNs.length > 0 || restoredPlanNs.length > 0) {
+      await syncPlansForChapters(archiveDir, msId, { removedNs: removedPlanNs, restoredNs: restoredPlanNs });
     }
 
     // Only advance the sitting timer when this save actually changed something (Review #1).
@@ -1505,6 +1517,21 @@ export async function restoreVersion(archiveDir, msId, versionId, body = {}, opt
       if (!oldFile) continue;
       if (activeFilesLower.has(oldFile.normalize('NFC').toLowerCase())) continue;
       await trashChapterFile(archiveDir, msId, oldFile);
+    }
+
+    if (targetN !== null) {
+      await syncPlansForChapters(archiveDir, msId, { restoredNs: [targetN] });
+    } else {
+      const versionNs = new Set(loaded.entries.map((e) => Number(e.n)));
+      const removedRestoreNs = existingChapters
+        .map((c) => Number(c?.n))
+        .filter((n) => Number.isInteger(n) && n >= 1 && !versionNs.has(n));
+      const addedRestoreNs = loaded.entries
+        .map((e) => Number(e.n))
+        .filter((n) => Number.isInteger(n) && n >= 1 && !existingByN.has(n));
+      if (removedRestoreNs.length > 0 || addedRestoreNs.length > 0) {
+        await syncPlansForChapters(archiveDir, msId, { removedNs: removedRestoreNs, restoredNs: addedRestoreNs });
+      }
     }
 
     recordSaveTime(archiveDir, msId, now);

@@ -11,7 +11,7 @@ import { importObsidianVault } from '../server/notes/obsidian.mjs';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'alexandria-where-before-')), vault = path.join(tmp, 'vault'), archive = path.join(tmp, 'archive');
 const put = (f) => { fs.mkdirSync(path.dirname(path.join(vault, f)), { recursive: true }); fs.writeFileSync(path.join(vault, f), `Words of ${f}\n`); };
-for (const f of ['Home.md', 'Thoughts/Rain.md', 'Thoughts/Wind.md', 'Daily/2026-11-19.md', 'Daily/2026-11-20.md', 'Tales/01 Morning.md', 'Tales/02 Noon.md', 'Tales/03 Night.md', 'Books/Dune.md', 'Secret/Mine.md', 'Secret/Deep/More.md']) put(f);
+for (const f of ['Home.md', 'Thoughts/Rain.md', 'Thoughts/Wind.md', 'Daily/2026-11-19.md', 'Daily/2026-11-20.md', 'Tales/Chapter 1 Morning.md', 'Tales/Chapter 2 Noon.md', 'Tales/Chapter 3 Night.md', 'Books/Dune.md', 'Secret/Mine.md', 'Secret/Deep/More.md']) put(f);
 fs.mkdirSync(archive);
 const look = () => dryRunObsidianVault(archive, { vaultPath: vault });
 const to = (dry) => Object.fromEntries(dry.folders.map((f) => [f.path, f.suggest]));
@@ -20,7 +20,7 @@ let failed = 0;
 try {
   assert.deepEqual(to(await look()), { '': 'notes', Books: 'sources', Daily: 'daybook', Secret: 'notes', 'Secret/Deep': 'notes', Tales: 'manuscript', Thoughts: 'notes' });
   await move({ '': 'notes', Books: 'notes', Daily: 'notes', Secret: 'exclude', Tales: 'notes', Thoughts: 'daybook' });
-  put('Later/01 One.md'); put('Later/02 Two.md'); put('Later/03 Three.md'); put('Secret/New.md');
+  put('Later/Chapter 1 One.md'); put('Later/Chapter 2 Two.md'); put('Later/Chapter 3 Three.md'); put('Secret/New.md');
   const dry = await look(), now = to(dry);
   assert.deepEqual(now, { '': 'notes', Books: 'notes', Daily: 'notes', Later: 'manuscript', Secret: 'notes', 'Secret/Deep': 'notes', Tales: 'notes', Thoughts: 'daybook' });
   const report = await move(now);

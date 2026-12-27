@@ -147,8 +147,9 @@ try {
   });
 
   // 7. Enter opens
-  await runner.check('Library: Enter opens the chosen book in Reader', async () => {
+  await runner.check('Library: Enter takes down the chosen book and Enter again reads it', async () => {
     await page.locator('.shelf').focus();
+    await page.keyboard.press('Enter'); await page.waitForSelector('.lib-down[open]');
     await page.keyboard.press('Enter');
     await page.waitForFunction(
       () => location.hash.startsWith('#reader/') && document.querySelector('.page.reader .blk') !== null,

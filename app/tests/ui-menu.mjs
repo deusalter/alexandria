@@ -14,6 +14,7 @@ try {
   await authenticateContext(page.context(), srv);
   page.on('pageerror', e => errors.push(e.message));
   await page.goto(`${srv.baseUrl}/ui/index.html#library`);
+  await page.evaluate(async () => (await import('/ui/js/store.js')).store.set('libSort', 'room')); await page.reload(); // the first row is the chosen one
   await page.waitForSelector('.shelf [role=option]');
   const order = page.getByRole('button', { name: /^Order/ }), menus = page.locator('[role=menu]');
   const focused = () => page.evaluate(() => document.activeElement.getAttribute('aria-label') || document.activeElement.textContent.trim());

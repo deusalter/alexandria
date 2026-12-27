@@ -4,7 +4,7 @@
 .book { --read: 20px; --line: 31px; --measure: 640px; --margin-w: 260px; --gutter: 44px;
   position: relative; height: auto; min-height: 100%; padding: 0; }
 .book .reading-body { zoom: 1; padding-top: 0; }
-html[data-theme] .book .column { font-family: var(--f-text); font-size: var(--read); line-height: var(--line); font-variant-numeric: oldstyle-nums proportional-nums;
+html[data-theme] .book .column { font-family: var(--reader-face,) var(--f-text); font-size: var(--read); line-height: var(--line); font-variant-numeric: oldstyle-nums proportional-nums;
   font-kerning: normal; font-variant-ligatures: common-ligatures; text-rendering: optimizeLegibility; hanging-punctuation: none; }
 
 /* The opening: arrive, then read. */
@@ -37,9 +37,9 @@ html[data-theme] .book .blk:dir(rtl) > .pn { right: auto; left: calc(100% + 14px
 .book .quoted { text-indent: calc(var(--indent, 1.35em) - var(--hang, .34em)); } .book .one { --hang: .2em; }
 .book .first.quoted, .book .break + .quoted { text-indent: calc(0em - var(--hang, .34em)); }
 .book .dash { white-space: nowrap; }
-.book .says { font-family: var(--f-sc, var(--f-text)); font-variant-caps: all-small-caps; letter-spacing: .06em; line-height: 0; }   /* from another face, and yet every line as high as the next */
-.book .sc, .book .speaker { font-family: var(--f-sc, var(--f-text)); font-variant-caps: small-caps; letter-spacing: .035em; line-height: 0; }
-.book .led { font-family: var(--f-sc, var(--f-text)); font-variant-caps: small-caps; letter-spacing: .04em; line-height: 0; } .book .led.caps { font-variant-caps: all-small-caps; }
+.book .says { font-family: var(--reader-face,) var(--f-sc, var(--f-text)); font-variant-caps: all-small-caps; letter-spacing: .06em; line-height: 0; }   /* from another face, and yet every line as high as the next */
+.book .sc, .book .speaker { font-family: var(--reader-face,) var(--f-sc, var(--f-text)); font-variant-caps: small-caps; letter-spacing: .035em; line-height: 0; }
+.book .led { font-family: var(--reader-face,) var(--f-sc, var(--f-text)); font-variant-caps: small-caps; letter-spacing: .04em; line-height: 0; } .book .led.caps { font-variant-caps: all-small-caps; }
 .book.turned p.drop { orphans: var(--initial, 3); }   /* no page ends beside the large letter */
 .book p.drop::first-letter { font-family: var(--f-display); font-style: normal; font-weight: 400; font-variant-caps: normal; font-size-adjust: none; initial-letter: var(--initial, 3); margin-inline-end: .24em; color: var(--accent); letter-spacing: 0; }
 
@@ -60,7 +60,7 @@ html[data-theme] .book .blk:dir(rtl) > .pn { right: auto; left: calc(100% + 14px
  .book p.blk.stage { padding-inline-start: 2.7em; text-indent: 0; font-style: italic; } .book .stage em { font-style: normal; }
 .book .letter { margin: var(--line) 1.35em; text-indent: 0; }
 .book .letter .line { display: block; } .book .letter .para:not(.begins) { text-indent: var(--indent, 1.35em); }
-.book .dateline, .book .signature { text-align: end; text-align-last: end; font-family: var(--f-sc, var(--f-text)); font-variant-caps: small-caps; letter-spacing: .03em; }
+.book .dateline, .book .signature { text-align: end; text-align-last: end; font-family: var(--reader-face,) var(--f-sc, var(--f-text)); font-variant-caps: small-caps; letter-spacing: .03em; }
 /* EB Garamond has a German f and a Latin u and v of its own, without small capitals: here they keep the common form. */
 .book :is(.sc, .led, .speaker, .dateline, .signature):is(:lang(de), :lang(la)) { font-feature-settings: "locl" 0; }
 .book .salutation { text-align: start; }
@@ -165,6 +165,66 @@ html[data-theme] .book.turned.close .book-title ~ :is(.chap, .text-title) { marg
 .book.turned .plate { --pic-h: calc(var(--page-h) - var(--line) * 3); }
 .book.turned .blank { break-before: column; height: 1px; }
 
+/* Open book: edge-to-edge full-window book (or centered on ultrawide > 2.2:1), overlaid bars, spine fold, stacks, and outer-foot folios. */
+.reading-host.turning { --leaf-paper: var(--leaf); }
+html[data-light=day] .reading-host.turning { --leaf-paper: color-mix(in srgb, var(--leaf) 76%, #fff); }
+html[data-theme].book-pages #main { top: 0; left: 0; right: 0; bottom: 0; }
+html.book-pages .pe-wheel-wrap { top: 0; }
+html.book-edge #ornament { display: none; }
+html.book-edge .book.turned .furniture > :not(.lg-art-mark, .lg-rule-v) { display: none; }
+html[data-theme].book-pages #head { background: color-mix(in srgb, var(--leaf) 92%, transparent); backdrop-filter: blur(8px); transition: opacity var(--m-2, 240ms) var(--ease); }
+html.book-pages.book-away #head, body.book-away #head { opacity: 0; pointer-events: none; }
+.reading-host.turning.full-book > .read-foot { background: color-mix(in srgb, var(--leaf-paper) 92%, transparent); border-top: 1px solid color-mix(in srgb, var(--ink) 10%, transparent); backdrop-filter: blur(8px); transition: opacity var(--m-2, 240ms) var(--ease); }
+.reading-host.turning.full-book > .read-thread { transition: opacity var(--m-2, 240ms) var(--ease), height var(--m-1, 120ms); }
+body.book-away .reading-host.turning.full-book > :is(.read-foot, .read-thread) { opacity: 0; pointer-events: none; }
+.reading-host.turning.full-book .read-n { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.reading-host.turning > .page-run { position: relative; }
+.reading-host.beside.turning > .page-run { right: auto; }
+html[data-theme] .book.turned { padding: 0; margin: 0; background: transparent; }
+.book.turned .reading-body { z-index: 2; }
+html[data-theme] .book.turned .reading-body::after { display: none; }
+html[data-theme] .book.turned .column { background: transparent !important; box-shadow: none !important; border: 0 !important; }
+html[data-light=day] .book.turned .plate { background: var(--leaf-paper); }
+html .book.turned.full-book .reading-body { grid-template-columns: var(--open-w); column-gap: 0; }
+.book.turned.full-book:not(.narrow) .margin { position: absolute; top: var(--book-top, 0px); width: var(--overlay-m, 180px); z-index: 5; pointer-events: none; }
+.book.turned.full-book:not(.narrow) .margin.left { left: calc(var(--book-x, 0px) + 36 * var(--ax-scale, 1) * 1px); }
+.book.turned.full-book:not(.narrow) .margin.right { right: calc(var(--book-x, 0px) + 36 * var(--ax-scale, 1) * 1px); left: auto; margin-right: 0; }
+.book.turned.full-book:not(.narrow) .margin > * { pointer-events: auto; }
+.book.turned.full-book.narrow .margin.left { position: absolute; left: calc(24 * var(--ax-scale, 1) * 1px); top: var(--book-top, 0px); width: 0; z-index: 6; pointer-events: none; }
+.book.turned.full-book.narrow .margin.right { position: absolute; right: calc(34 * var(--ax-scale, 1) * 1px); top: var(--book-top, 0px); width: 0; z-index: 6; pointer-events: none; }
+.book.turned.full-book.narrow .margin.left:has(> :not([hidden])) { width: min(270px, 40vw); visibility: visible; }
+.book.turned.full-book.narrow .margin.right:has(> :not([hidden])) { width: min(290px, 44vw); visibility: visible; }
+.book.turned.full-book.narrow .margin:not(.brim) { overflow: visible; }
+.book.turned.full-book.narrow .margin > :not([hidden]) { pointer-events: auto; background: var(--leaf-paper); color: var(--ink); border: 1px solid var(--rule); padding: var(--s-2) var(--s-3); box-shadow: 0 8px 28px color-mix(in srgb, #000 18%, transparent); }
+.book.turned.full-book .page-panel, .reading-host.turning.full-book > .page-panel { top: var(--bar-h); bottom: calc(48 * var(--u, 1px)); --edge: calc(24 * var(--u, 1px)); box-shadow: 8px 0 30px color-mix(in srgb, #000 14%, transparent); }
+.leaf-bed { position: absolute; z-index: 0; pointer-events: none; background: var(--leaf-paper); border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent); box-shadow: 0 calc(8 * var(--u, 1px)) calc(26 * var(--u, 1px)) color-mix(in srgb, #000 10%, transparent); }
+.leaf-bed[hidden] { display: none; }
+.leaf-bed.leaf-bleed { inset: 0; border: 0; box-shadow: none; }
+html[data-light=night] .leaf-bed:not(.leaf-bleed) { border-color: color-mix(in srgb, var(--ink) 14%, transparent); box-shadow: 0 calc(12 * var(--u, 1px)) calc(34 * var(--u, 1px)) rgba(0, 0, 0, .48); }
+.leaf-bed.spread .leaf-fold { position: absolute; top: 0; bottom: 0; left: calc(50% - var(--fold-w, 70px) / 2); width: var(--fold-w, 70px);
+  background: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, .014) 18%, rgba(0, 0, 0, .05) 39%, rgba(0, 0, 0, .12) 48.5%, rgba(0, 0, 0, .19) 50%, rgba(255, 255, 255, .24) 51.6%, rgba(0, 0, 0, .075) 56%, rgba(0, 0, 0, .024) 76%, transparent 100%); }
+html[data-light=night] .leaf-bed.spread .leaf-fold {
+  background: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, .10) 16%, rgba(0, 0, 0, .28) 38%, rgba(0, 0, 0, .54) 48.5%, rgba(0, 0, 0, .72) 50%, rgba(255, 244, 226, .055) 52%, rgba(0, 0, 0, .34) 57%, rgba(0, 0, 0, .12) 78%, transparent 100%); }
+.leaf-bed.single .leaf-fold { position: absolute; top: 0; bottom: 0; left: 0; width: calc(22 * var(--u, 1px));
+  background: linear-gradient(90deg, rgba(0, 0, 0, .16) 0%, rgba(255, 255, 255, .14) 16%, rgba(0, 0, 0, .04) 46%, transparent 100%); }
+html[data-light=night] .leaf-bed.single .leaf-fold {
+  background: linear-gradient(90deg, rgba(0, 0, 0, .54) 0%, rgba(255, 244, 226, .04) 18%, rgba(0, 0, 0, .16) 48%, transparent 100%); }
+.leaf-bed.single.rtl .leaf-fold { left: auto; right: 0; transform: scaleX(-1); }
+.leaf-stack { position: absolute; top: 3px; bottom: 3px; border-block: 1px solid color-mix(in srgb, var(--ink) 15%, transparent);
+  background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--leaf-paper) 91%, var(--ink)) 0 1px, color-mix(in srgb, var(--leaf-paper) 80%, var(--ink)) 1px 2px); }
+.leaf-stack[hidden] { display: none; }
+.leaf-stack.left { right: 100%; border-left: 1px solid color-mix(in srgb, var(--ink) 20%, transparent); box-shadow: inset -2px 0 3px rgba(0, 0, 0, .07); }
+.leaf-stack.right { left: 100%; border-right: 1px solid color-mix(in srgb, var(--ink) 20%, transparent); box-shadow: inset 2px 0 3px rgba(0, 0, 0, .07); }
+.leaf-bed.leaf-bleed .leaf-stack { top: 0; bottom: 0; border-block: 0; opacity: .78; }
+.leaf-bed.leaf-bleed .leaf-stack.left { right: auto; left: 0; border-left: 0; border-right: 1px solid color-mix(in srgb, var(--ink) 16%, transparent); box-shadow: inset -3px 0 6px rgba(0, 0, 0, .06); }
+.leaf-bed.leaf-bleed .leaf-stack.right { left: auto; right: 0; border-right: 0; border-left: 1px solid color-mix(in srgb, var(--ink) 16%, transparent); box-shadow: inset 3px 0 6px rgba(0, 0, 0, .06); }
+html[data-light=night] .leaf-stack { background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--leaf-paper) 84%, var(--ink)) 0 1px, color-mix(in srgb, var(--leaf-paper) 96%, #000) 1px 2px); }
+.leaf-folio { position: absolute; bottom: var(--folio-y, 32px); font-family: var(--f-text); font-size: var(--t-2); line-height: 1; font-variant-numeric: oldstyle-nums; color: var(--ink-soft); user-select: none; }
+.leaf-folio[hidden] { display: none; }
+.leaf-folio.left { left: var(--folio-x, 60px); }
+.leaf-folio.right { right: var(--folio-x, 60px); }
+@media (max-width: 440px) { .foot-pages { display: none; } }   /* Type has the same choice */
+
 /* The next chapter follows on. Its opening is as tall as when it stands alone, or it would move when the one above arrives. */
 .book.scrolled { padding-bottom: calc(var(--line) * 2); }
 
@@ -186,6 +246,13 @@ body .reading-host.turning > .page-run { overflow: hidden; height: 100%; -webkit
 .read-foot > * { pointer-events: auto; } .read-foot .acts { display: flex; gap: var(--s-1); margin-inline-start: calc(-1 * var(--s-2)); transition: opacity var(--m-2, 240ms) var(--ease); } .read-foot .acts.far { justify-content: flex-end; margin: 0 calc(-1 * var(--s-2)) 0 0; }
 .read-foot button { font-family: var(--f-label); font-size: var(--t-2); line-height: var(--l-2); min-height: var(--control-h, 36px); padding: 0 var(--s-2); color: var(--ground-ink); white-space: nowrap; }
 .read-foot button:hover { background: var(--wash-1); } .read-foot button[aria-expanded=true] { background: var(--wash-2); box-shadow: inset 0 -2px 0 var(--accent); }
+.read-foot .read-time { flex: none; font: inherit; color: inherit; padding-inline: var(--s-2); outline-offset: -2px; }
+.reading-host:has(.book-end:not([inert]) .be-time) .read-time { display: none; }
+.read-n:not([hidden]):not(:empty) + .read-time::before { content: '·'; margin-inline-end: var(--s-2); }
+.read-year { flex: none; padding: .4em .55em; color: inherit; }
+.read-year::before { content: ""; display: block; width: .75em; height: .47em; border: 1px solid; border-radius: 100% 0; transform: rotate(-18deg); }
+.read-year:hover::before, .read-year:focus-visible::before { background: currentColor; }
+@media (max-width: 900px) { .read-foot .read-time, .read-year { display: none; } }
 .read-foot button[aria-pressed=true] { color: var(--p-you); }
 .read-foot .middle { min-width: 0; display: grid; justify-items: center; } .read-foot .middle > * { grid-area: 1 / 1; }
 .read-place { font-family: var(--f-text); font-size: var(--t-2); line-height: var(--l-2); font-variant-numeric: oldstyle-nums; color: var(--ground-soft); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
@@ -337,6 +404,9 @@ html[data-theme] .scan .text-title { font-size: calc(var(--t-5) * .84); line-hei
 /* After the last words: what to read next, bound as the theme binds it (js/places/book-end.js). */
 .book .book-end { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 calc(var(--line) * .8); margin-top: calc(var(--line) * 3); break-inside: avoid; text-indent: 0; text-align: start; }
 .book.scrolled .book-end { margin-bottom: calc(var(--line) * 2); }
+.book .book-end { position: relative; }
+.book .book-end span.be-time { position: absolute; inset: auto 0 100%; display: grid; align-content: center; height: calc(var(--line) * 3); font: italic calc(var(--read) * .9)/1.2 var(--f-text); text-align: center; color: var(--ink-soft); text-wrap: balance; user-select: none; }
+.book.turned .book-end.alone .be-time { top: 0; bottom: auto; max-height: calc(var(--page-h) * .12); }
 .book .book-end a { display: block; color: inherit; text-decoration: none; } .book .book-end span { display: block; }
 :is([data-theme=tacet], [data-theme=fairsheet]) .book .be-book { --next: 1; } [data-theme=glossa] .book .be-book { --next: 5 / 6; }
 [data-theme=glossa] .book .be-title { position: absolute; clip-path: inset(50%); }   /* there the drawing is its name */

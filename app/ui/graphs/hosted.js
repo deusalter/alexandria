@@ -211,9 +211,60 @@ export function hosted(g) {
     beside();
     if (seek) bring([i]);
     else freed();
-    const ties = touching[i].toSorted((a, b) => edges[b].weight - edges[a].weight);
-    const tie = k => ({ ...aboutLink(k), to: about(edges[k].source === i ? edges[k].target : edges[k].source) });
-    say({ type: 'graph.select', node: { ...about(i), tied: ties.length, ties: ties.slice(0, TIES).map(tie) } });
+    // Put notes, marks, citations, discoveries and linked passages ABOVE plain `contains` chapters.
+    // When a work is chosen, also surface notes and ties attached to its chapters.
+    const seen = new Set();
+    const list = [];
+    const addTie = (k, otherIdx, viaChapter = false) => {
+      if (otherIdx === i || seen.has(otherIdx)) return;
+      seen.add(otherIdx);
+      const e = edges[k],
+        other = nodes[otherIdx];
+      let rank = 1;
+      if (e.kind === 'contains') rank = 0;
+      else if (other.type === 'note' || e.kind === 'annotates' || e.kind === 'cites' || e.kind === 'links') rank = 4;
+      else if (e.discovery || other.type === 'discovery' || e.provenance === 'human') rank = 3;
+      else if (other.type === 'work' || other.type === 'scene' || other.type === 'memory') rank = 2;
+      if (viaChapter) rank -= 0.25;
+      list.push({ k, otherIdx, rank, weight: e.weight || 0 });
+    };
+    for (const k of touching[i]) {
+      const otherIdx = edges[k].source === i ? edges[k].target : edges[k].source;
+      addTie(k, otherIdx, false);
+    }
+    if (nodes[i].type === 'work') {
+      for (const k of touching[i]) {
+        if (edges[k].kind !== 'contains') continue;
+        const chIdx = edges[k].source === i ? edges[k].target : edges[k].source;
+        for (const ck of touching[chIdx]) {
+          const otherIdx = edges[ck].source === chIdx ? edges[ck].target : edges[ck].source;
+          if (otherIdx === i) continue;
+          if (edges[ck].kind !== 'contains') {
+            addTie(ck, otherIdx, true);
+            continue;
+          }
+          // Walk chapter -> marked passage -> notes/ties so paragraph-level annotations appear above chapters.
+          if (nodes[otherIdx]?.type === 'passage') {
+            let hasNote = false;
+            for (const pk of touching[otherIdx]) {
+              if (edges[pk].kind === 'contains') continue;
+              const pOther = edges[pk].source === otherIdx ? edges[pk].target : edges[pk].source;
+              if (pOther !== i && pOther !== chIdx) {
+                addTie(pk, pOther, true);
+                hasNote = true;
+              }
+            }
+            if (hasNote && !seen.has(otherIdx)) {
+              seen.add(otherIdx);
+              list.push({ k: ck, otherIdx, rank: 2.5, weight: edges[ck].weight || 0, marked: true });
+            }
+          }
+        }
+      }
+    }
+    list.sort((a, b) => b.rank - a.rank || b.weight - a.weight || a.k - b.k);
+    const tie = ({ k, otherIdx, marked }) => ({ ...aboutLink(k), ...(marked ? { marked: true } : {}), to: about(otherIdx) });
+    say({ type: 'graph.select', node: { ...about(i), tied: list.length, ties: list.slice(0, TIES).map(tie) } });
   }
   function chooseLink(k) {
     if (chosen >= 0) g.choose((chosen = -1));

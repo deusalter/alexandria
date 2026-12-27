@@ -7,7 +7,7 @@ import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import {
-  buildAgentInvocation,
+  buildAgentInvocation, codexFlags,
   sanitizeChildEnv,
   streamAgentReply,
   setAntigravityHome,
@@ -153,13 +153,21 @@ async function main() {
       const home = path.join(fakeCliDir, 'codex-home'), script = path.join(fakeCliDir, 'codex-model.mjs'), was = process.env.CODEX_HOME;
       const bin = { executable: process.execPath, prefixArgs: [script] };
       await fs.mkdir(home);
-      await fs.writeFile(script, `console.log(JSON.stringify({ type: 'item.completed', item: { id: 'i', type: 'agent_message', text: JSON.stringify(process.argv.slice(2)) } }));
+      await fs.writeFile(script, `if (process.argv.slice(2).join(' ') === 'exec --help') {
+          console.log('  --effort <LEVEL>\\n  --web-search <MODE>'); process.exit(0);
+        }
+        console.log(JSON.stringify({ type: 'item.completed', item: { id: 'i', type: 'agent_message', text: JSON.stringify(process.argv.slice(2)) } }));
         console.log(JSON.stringify({ type: 'turn.completed', usage: {} }));`);
       const asked = async (settings, more) => {
         await fs.rm(path.join(home, 'config.toml'), { force: true });
         if (settings !== null) await fs.writeFile(path.join(home, 'config.toml'), settings);
         const args = JSON.parse(await streamAgentReply({ agent: 'codex', prompt: 'Hello', useMcp: false, bin, ...more }));
         assert.ok(args.includes('--ignore-user-config'));
+        if (bin.flags) {
+          assert.equal(args[args.indexOf('--web-search') + 1], 'disabled');
+          assert.equal(args[args.indexOf('--effort') + 1], 'high');
+          assert.ok(!args.some(a => a.startsWith('web_search=')));
+        } else assert.ok(args.includes('web_search="disabled"'));
         return args.filter((a) => /^(?:model|notify|sandbox|approval)/.test(a));
       };
       try {
@@ -173,6 +181,8 @@ async function main() {
         assert.deepEqual(await asked('model = "a\\" b"\nmodel_reasoning_effort = 3\n'), none, 'only plain names');
         assert.deepEqual(await asked('model = "llama"\nmodel_provider = "at-home"\n'), none, 'a model from elsewhere needs more than its name');
         assert.deepEqual(await asked('model_provider = "openai"\nmodel = "gpt-of-mine"\n'), [...none, 'model="gpt-of-mine"']);
+        bin.flags = await codexFlags(bin);
+        assert.deepEqual(await asked(mine), [...none, 'model="gpt-of-mine"']);
       } finally {
         if (was === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = was;
       }
