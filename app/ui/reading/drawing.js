@@ -13,9 +13,14 @@ export function draw(svg, { days, today, colour, orbit, night, select, preview, 
   function add(type, attrs, parent = svg) { const el = shape(type, attrs); parent.append(el); return el; }
   function label(x, y, s, size = 23) { add('text', { x, y, 'text-anchor': 'middle', 'font-size': size }).textContent = s; }
   const line = (d, stroke = 'var(--ground-soft)', w = 1.5, parent, opacity = 1) => add('path', { d, fill: 'none', stroke, 'stroke-width': w, opacity, 'stroke-linecap': 'round' }, parent);
+  function flower(parent) {
+    for (let j = 0; j < 5; j++) add('path', { d: 'M0 0Q-5 -9 0 -10Q5 -9 0 0', fill: 'var(--accent)', transform: 'rotate(' + j * 72 + ')' }, parent);
+  }
   function mark(x, y, angle, length, day, n) {
     const ink = colour(day.main);
-    const g = add('g', { transform: `translate(${x} ${y}) rotate(${angle})` });
+    const g = add('g', { transform: `translate(${x} ${y}) rotate(${angle})`,
+      ...(!ribbon && { role: 'button', tabindex: day === active ? 0 : -1, 'aria-label': describe(day),
+        'aria-pressed': String(day === active), 'data-date': day.date, class: 'yr-mark' }) });
     add('rect', { x: 0, y: -10, width: length, height: 20, fill: 'transparent' }, g);
     const body = add('g', { 'data-book': day.main }, g);
     if (orbit) {
@@ -37,8 +42,6 @@ export function draw(svg, { days, today, colour, orbit, night, select, preview, 
       line('M0 0L' + l + ' 0', 'currentColor', 1, body);
     }
     if (ribbon) return;
-    for (const [k, value] of Object.entries({ role: 'button', tabindex: day === active ? 0 : -1,
-      'aria-label': describe(day), 'aria-pressed': String(day === active), 'data-date': day.date, class: 'yr-mark' })) g.setAttribute(k, value);
     g.addEventListener('pointerenter', () => preview(day));
     g.addEventListener('pointerleave', () => preview(null));
     let at = 0;
@@ -47,7 +50,7 @@ export function draw(svg, { days, today, colour, orbit, night, select, preview, 
       at += short ? 14 : 6;
     }
     const tip = add('g', { class: 'yr-tip', transform: 'translate(' + (length + 9) + ' 0)' }, g);
-    for (let j = 0; j < 5; j++) add('path', { d: 'M0 0Q-5 -9 0 -10Q5 -9 0 0', fill: 'var(--accent)', transform: 'rotate(' + j * 72 + ')' }, tip);
+    flower(tip);
     g.addEventListener('click', () => select(day));
     g.addEventListener('keydown', e => {
       const a = days.indexOf(day), k = e.key;
@@ -68,7 +71,7 @@ export function draw(svg, { days, today, colour, orbit, night, select, preview, 
     line(thread, ink, 2.4);
     const y = ribbon === 'high' ? 113 : -106;
     mark(83, y, orbit ? 85 : 68, 95, active, 0);
-    for (let j = 0; j < 5; j++) add('path', { d: 'M0 0Q-5 -9 0 -10Q5 -9 0 0', fill: 'var(--accent)', transform: 'translate(83 ' + y + ') rotate(' + j * 72 + ')' });
+    flower(add('g', { transform: 'translate(83 ' + y + ')' }));
     return;
   }
   if (orbit) {

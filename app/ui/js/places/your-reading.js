@@ -126,7 +126,7 @@ export function mount(main, route, ctx) {
       const link = h('a', { href: '#reader/' + encodeURIComponent(row.chapter) }, name(row.book));
       const remove = removeSitting(row);
       el.append(h('div', null, A.get(row.book) ? link : name(row.book),
-        quiet(hour(row.start), data.days.size === 1 && day.date === data.today && day.rows.length === 1 ? '' : ' · ' + time(row.seconds), row.kind === 'read' ? '' : row.kind === 'listen' ? ' listening' : ' with notes'),
+        quiet(hour(row.start), ' · ' + time(row.seconds), row.kind === 'read' ? '' : row.kind === 'listen' ? ' listening' : ' with notes'),
         where, remove));
     }
     return el;
@@ -145,12 +145,12 @@ export function mount(main, route, ctx) {
     }
     const svg = shape('svg', { role: 'group', 'aria-label': 'Reading days' });
     const art = h('div', { class: 'yr-art' }, svg), aside = h('div', { class: 'yr-aside' });
-    const today = data.days.get(data.today)?.seconds || 0, first = data.days.size === 1;
+    const today = data.days.get(data.today)?.seconds || 0;
     const stats = h('div', { class: 'yr-stats' },
       data.run > 1 ? h('div', null, big(data.run), ' days in a row', quiet('Longest · ' + data.longest)) :
         data.longest > 1 && h('div', null, big(data.longest), ' days in a row', quiet('Longest · ' + date(data.since) + (data.today.slice(0, 4) === data.since.slice(0, 4) ? '' : ' ' + data.since.slice(0, 4)))),
-      h('div', null, today ? [big(time(today)), first ? '' : ' today'] : first ? time(selected.seconds) : [big(time(data.thisWeek)), ' this week'],
-        !first && quiet(today ? [time(data.thisWeek), ' this week'] : '', data.thisWeek !== data.thisYear && [today ? ' · ' : '', time(data.thisYear), ' this year'])),
+      h('div', null, today ? [big(time(today)), ' today'] : [big(time(data.thisWeek)), ' this week'],
+        quiet(today ? [time(data.thisWeek), ' this week'] : '', data.thisWeek !== data.thisYear && [today ? ' · ' : '', time(data.thisYear), ' this year'])),
       h('div', null, rate(pace(rows))));
     const body = h('div', { class: 'yr-body' + (orbit ? ' yr-orbit' : '') }, art, aside);
     if (orbit) aside.append(stats); else body.prepend(stats);

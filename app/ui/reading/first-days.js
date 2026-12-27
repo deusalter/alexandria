@@ -2,7 +2,7 @@ import { A, openBook } from '../js/archive.js';
 import { h, shape } from '../js/dom.js';
 import { dressCover } from '../js/library-leaf.js';
 import { state } from '../js/state.js';
-import { pace, sum } from './days.js';
+import { dateOf, pace, sum } from './days.js';
 import { draw } from './drawing.js';
 
 // The edge runs from the first word in the book to the last. Keep gaps between
@@ -18,14 +18,14 @@ export function bands(texts, rows) {
   const ranges = [];
   for (const row of rows) {
     const c = chapters.get(row.chapter);
-    if (!c || !row.words || row.to <= row.from || row.to > c.words) continue;
+    if (!c || !row.words || !(row.from >= 0 && row.to > row.from && row.to <= c.words)) continue;
     ranges.push([(c.start + row.from) / length, (c.start + row.to) / length]);
   }
   return ranges;
 }
 
 function markEdge(edge, w, rows, ribbon) {
-  openBook(w.id).then(list => {
+  openBook(w.id).catch(() => []).then(list => {
     if (!edge.isConnected) return;
     const texts = w.anchorTexts?.length ? w.anchorTexts.map(id => A.get(id)) : list;
     const ranges = bands(texts, rows);
@@ -39,7 +39,7 @@ function markEdge(edge, w, rows, ribbon) {
       (edge.lastChild || edge).append(svg);
       draw(svg, { ...ribbon, ribbon: end > .58 ? 'low' : 'high' });
     }
-  }).catch(() => {}); // The cover and the recorded time can still be shown.
+  });
 }
 
 // The latest book leads. Each other book stands at the last day it was read,
@@ -78,17 +78,21 @@ export function firstDays({ days, selected, selectedBook, choose, run, orbit, le
       days: [active], active, orbit, leaf, colour, night: state.light === 'night',
     });
   }
+  // With many books the shelf scrolls. Start with the selected cover in view.
+  requestAnimationFrame(() => { if (shelf.isConnected) shelf.scrollLeft = shelf.scrollWidth; });
   const minutes = Math.round(sum(rows, 'seconds') / 60);
   const duration = minutes ? minutes + (minutes === 1 ? ' minute' : ' minutes') : 'Under a minute';
   const sentence = h('div', { class: 'yr-sentence' }, h('span', null, duration), 'with ',
     A.get(id) ? h('a', { href }, title(id)) : 'a book no longer here');
   const details = h('div', { class: 'yr-sittings' },
-    h('div', { class: 'yr-when' }, named(selected.date), rows.length === 1 && ' · ' + hour(last.start)));
+    h('div', { class: 'yr-when' }, rows.length === 1 ? named(dateOf(new Date(last.start))) + ' · ' + hour(last.start) : named(selected.date)));
   for (const row of rows) {
     const where = h('div', { class: 'yr-quiet' });
     reached(row, where).catch(() => {});
     const kind = row.kind === 'listen' ? 'Listening' : row.kind === 'aside' ? 'With notes' : '';
-    const when = rows.length > 1 ? [hour(row.start), time(row.seconds)] : [];
+    const date = dateOf(new Date(row.start));
+    const start = date === selected.date ? hour(row.start) : named(date) + ' · ' + hour(row.start);
+    const when = rows.length > 1 ? [start, time(row.seconds)] : [];
     if (kind) when.push(kind);
     if (when.length) details.append(h('div', null, when.join(' · ')));
     details.append(where);

@@ -19,9 +19,9 @@
 .yr-detail { border-top: 1px solid var(--rule); padding: 2.2vh 0 4.4vh; display: flex; flex-wrap: wrap; gap: 1.7vw 3vw; }
 .yr-detail > div { flex: 1 0 20vw; max-width: 100%; overflow-wrap: anywhere; }
 .yr-detail > div:first-child { flex: 0 0 21vw; }
-.yr-evening { flex: 1; display: grid; grid-template-columns: 47% 1fr; align-items: center; gap: 3vw; padding: 3vh 0 6vh; }
+.yr-evening { flex: 1; display: grid; grid-template-columns: 47% minmax(0, 1fr); align-items: center; gap: 3vw; padding: 3vh 0 6vh; }
 .yr-openings { min-width: 0; container-type: inline-size; }
-.yr-shelf { display: flex; align-items: end; justify-content: safe center; gap: 2.2cqw; padding: 12px 15cqw 2px 2cqw; position: relative; overflow-x: auto; }
+.yr-shelf { display: flex; align-items: end; justify-content: safe center; gap: 2.2cqw; padding: 12px 15cqw 2px 2cqw; position: relative; overflow-x: auto; overflow-y: hidden; }
 .yr-shelf::before { content: ''; position: absolute; bottom: 0; left: 0; right: 5%; height: 1px; background: var(--ground-soft); opacity: .65; }
 .yr-volume { display: block; position: relative; flex: 0 1 23cqw; min-width: max(36px, 8cqw); aspect-ratio: .68; border: 0; padding: 0; color: inherit; background: none; container-type: inline-size; }
 .yr-volume.yr-chosen { flex-basis: min(37.4vh, 58cqw); min-width: min(31vh, 36cqw); }
@@ -42,7 +42,6 @@ html[data-light=night] .yr-volume img { filter: brightness(.82); }
 .yr-dates button { font: max(16px, 1.25vw)/1.4 var(--f-text); color: inherit; padding: .35em .3em; }
 .yr-dates button span { display: block; color: var(--ground-soft); font: max(14px, 1vw)/1.4 var(--f-you); }
 .yr-dates button:is(:hover,[aria-pressed=true]) { color: var(--accent-ink, var(--accent)); text-decoration: underline; text-underline-offset: .2em; }
-.yr-dates button span { text-decoration: none; }
 .yr-evening .yr-detail { display: block; padding: 0; border: none; }
 .yr-sentence { font: 4.2vw/1.12 var(--f-display); letter-spacing: -.025em; text-wrap: balance; }
 .yr-sentence span { display: block; color: var(--accent-ink, var(--accent)); }
