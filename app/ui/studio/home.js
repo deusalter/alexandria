@@ -54,8 +54,8 @@ function foldIcon(folded) {
 }
 
 /** Strip light Markdown syntax for sheet excerpts without inventing words. */
-function cleanExcerpt(text, maxChars = 220) {
-  const s = String(text || '')
+function stripMarkdownInline(text) {
+  return String(text || '')
     .replace(/<!--[\s\S]*?(?:-->|$)/g, '')
     .replace(/\[\^[^\]]*\]/g, '')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
@@ -66,9 +66,40 @@ function cleanExcerpt(text, maxChars = 220) {
     .replace(/[*_`~]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+/** Shorten text strictly on a word boundary so a word is never cut in the middle. */
+function truncateOnWordBoundary(s, maxChars, { allowEmpty = false } = {}) {
+  if (!s || maxChars <= 0) return '';
   if (s.length <= maxChars) return s;
-  const cut = s.slice(0, maxChars).replace(/\s+\S*$/, '').trim();
-  return cut || s.slice(0, maxChars).trim();
+  if (/\s/.test(s[maxChars])) return s.slice(0, maxChars).trim();
+  const sp = s.lastIndexOf(' ', maxChars);
+  if (sp > 0) return s.slice(0, sp).trim();
+  return allowEmpty ? '' : s.split(/\s/, 1)[0];
+}
+
+function cleanExcerpt(text, maxChars = 220) {
+  return truncateOnWordBoundary(stripMarkdownInline(text), maxChars);
+}
+
+/** Split real chapter prose into clean book paragraphs for the large early-book opening page. */
+function cleanBookParagraphs(text, maxChars = 2200) {
+  const blocks = String(text || '')
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, '')
+    .split(/\r?\n[ \t]*\r?\n+/);
+  const out = [];
+  let used = 0;
+  for (const raw of blocks) {
+    const clean = stripMarkdownInline(raw);
+    if (!clean) continue;
+    const remaining = maxChars - used;
+    const p = truncateOnWordBoundary(clean, remaining, { allowEmpty: out.length > 0 });
+    if (!p) break;
+    out.push(p);
+    used += p.length;
+    if (used >= maxChars || out.length >= 12) break;
+  }
+  return out;
 }
 
 function hasAnyPlanContent(ch, plan) {
@@ -307,6 +338,7 @@ export function mountHome(host, route, ctx) {
   let studioProjects = [];
   let askedList = [];
   let selectedN = null;
+  let lastEarlyLeadN = null;
   let stoppedN = null;
   let activeStrand = null;
   let noteQuery = '';
@@ -543,6 +575,10 @@ export function mountHome(host, route, ctx) {
   }
 
   function updateTrackFade() {
+    if (panoramaEl.classList.contains('is-early')) {
+      trackEl.classList.remove('is-overflow-r', 'is-overflow-l');
+      return;
+    }
     const overR = trackEl.scrollWidth - trackEl.clientWidth - trackEl.scrollLeft > 4;
     const overL = trackEl.scrollLeft > 4;
     trackEl.classList.toggle('is-overflow-r', overR);
@@ -760,6 +796,35 @@ export function mountHome(host, route, ctx) {
     );
   }
 
+  function chooseEarlyLeadN(chs) {
+    const formOf = (c) => cardFormOf(c, planOf(Number(c.n)));
+    const sel = chs.find((c) => Number(c.n) === Number(selectedN));
+    if (sel && formOf(sel) !== 'empty') {
+      lastEarlyLeadN = Number(sel.n);
+      return lastEarlyLeadN;
+    }
+    const prev = chs.find((c) => Number(c.n) === Number(lastEarlyLeadN) && formOf(c) !== 'empty');
+    if (prev) return Number(prev.n);
+    const stopped = chs.find((c) => Number(c.n) === Number(stoppedN) && (c.words || 0) > 0);
+    if (stopped) return Number(stopped.n);
+    const drafted = chs.find((c) => (c.words || 0) > 0);
+    if (drafted) return Number(drafted.n);
+    const nonEmpty = chs.find((c) => formOf(c) !== 'empty');
+    return nonEmpty ? Number(nonEmpty.n) : null;
+  }
+
+  function computeStrands(chs) {
+    if (chs.length === 1 && Number(chs[0].words || 0) === 0) return [];
+    const writtenCount = chs.filter((c) => (c.words || 0) > 0).length;
+    if (writtenCount < 3) return [];
+    return selectStrands({
+      people,
+      plansByN,
+      selectedN,
+      chapterNs: chs.map((c) => Number(c.n)),
+    });
+  }
+
   function renderPanorama() {
     const chs = chapters();
     const groups = groupByActs(parts(), chs);
@@ -772,15 +837,14 @@ export function mountHome(host, route, ctx) {
       ? document.activeElement?.closest?.('.sh-act-spine')?.dataset?.part || null
       : null;
     root.classList.toggle('is-solo', isSoloThought);
+    const earlyLeadN =
+      !isSoloThought && chs.length >= 1 && chs.length <= 4 && foldedParts.size === 0 ? chooseEarlyLeadN(chs) : null;
+    const isEarlyBook = earlyLeadN !== null;
+    panoramaEl.classList.toggle('is-early', isEarlyBook);
+    stripEl.classList.toggle('is-early', isEarlyBook);
+    stripEl.dataset.earlyCount = isEarlyBook ? String(chs.length) : '';
 
-    currentStrands = isSoloThought
-      ? []
-      : selectStrands({
-          people,
-          plansByN,
-          selectedN,
-          chapterNs: chs.map((c) => Number(c.n)),
-        });
+    currentStrands = computeStrands(chs);
     panoramaEl.classList.toggle('has-strands', currentStrands.length > 0);
 
     // Solo thought stage: large centered slip resting over waiting sewing cords
@@ -926,6 +990,11 @@ export function mountHome(host, route, ctx) {
         const isSelected = n === selectedN;
         const isStopped = n === stoppedN;
         const isDimmed = activeStrand && !highlightedNs.has(n);
+        const isEarlyLead = isEarlyBook && n === earlyLeadN;
+        const leafParas = isEarlyLead && form === 'draft' ? cleanBookParagraphs(proseOf(n), 2200) : null;
+        const earlyPlanText = isEarlyLead && (form === 'plan' || form === 'thought')
+          ? cleanExcerpt(plan?.plan || (plan?.scenes || []).join(' · ') || (plan?.questions || [])[0] || ch.summary || '', 540)
+          : null;
 
         // Real prose word count or scene count only — never "10 plan words"
         const footText =
@@ -935,11 +1004,24 @@ export function mountHome(host, route, ctx) {
               ? plural(plan.scenes.length, 'scene', 'scenes')
               : '';
 
+        const bodyEl = leafParas?.length
+          ? h(
+              'div',
+              { class: 'sh-sheet-body is-prose is-book-page' },
+              ch.title?.trim() ? h('div', { class: 'sh-leaf-head' }, ch.title.trim()) : null,
+              ...leafParas.map((para) => h('p', { class: 'sh-leaf-p' }, para))
+            )
+          : earlyPlanText
+            ? h('div', { class: `sh-sheet-body is-${preview.kind} is-early-plan` }, earlyPlanText)
+            : preview.text
+              ? h('div', { class: `sh-sheet-body is-${preview.kind}` }, preview.text)
+              : null;
+
         const sheetBox = h(
           'div',
-          { class: `sh-sheet form-${form} ${thickClass}`.trim() },
+          { class: `sh-sheet form-${form} ${thickClass}${isEarlyLead ? ' is-early-lead' : ''}`.trim() },
           h('div', { class: 'sh-sheet-top' }, h('span', { class: 'sh-sheet-no' }, String(idx + 1))),
-          preview.text ? h('div', { class: `sh-sheet-body is-${preview.kind}` }, preview.text) : null,
+          bodyEl,
           footText || isStopped
             ? h(
                 'div',
@@ -958,6 +1040,7 @@ export function mountHome(host, route, ctx) {
             class:
               `sh-col sh-chapter form-${form}` +
               (isSelected ? ' is-selected' : '') +
+              (isEarlyLead ? ' is-early-lead' : '') +
               (isDimmed ? ' is-dim' : ''),
             role: 'option',
             tabindex: isSelected ? '0' : '-1',
@@ -2268,15 +2351,7 @@ export function mountHome(host, route, ctx) {
       if (freshPeople) people = freshPeople;
       if (freshNotes?.notes) peopleNotes = freshNotes.notes;
       const chs = chapters();
-      const isSolo = chs.length === 1 && Number(chs[0].words || 0) === 0;
-      currentStrands = isSolo
-        ? []
-        : selectStrands({
-            people,
-            plansByN,
-            selectedN,
-            chapterNs: chs.map((c) => Number(c.n)),
-          });
+      currentStrands = computeStrands(chs);
       panoramaEl.classList.toggle('has-strands', currentStrands.length > 0);
       scheduleStrandsRedraw();
       if (!rightPane.contains(document.activeElement)) {
@@ -2389,10 +2464,7 @@ export function mountHome(host, route, ctx) {
       people = peopleRes;
       peopleNotes = peopleNotesRes?.notes || {};
       const liveChs = chapters();
-      const isSolo = liveChs.length === 1 && Number(liveChs[0].words || 0) === 0;
-      currentStrands = isSolo
-        ? []
-        : selectStrands({ people, plansByN, selectedN, chapterNs: liveChs.map((c) => Number(c.n)) });
+      currentStrands = computeStrands(liveChs);
       panoramaEl.classList.toggle('has-strands', currentStrands.length > 0);
       scheduleStrandsRedraw();
       refreshChapterNotes();
