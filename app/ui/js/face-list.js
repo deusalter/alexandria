@@ -11,7 +11,7 @@ export function faceList({ store, voice, book, words, size, host, preview, done 
   const scope = () => one ? book : null, selected = () => chosenFace(store, voice, scope());
   const rule = h('div', { class: 'faces-rule' }), rows = h('div', { class: 'faces-rows' });
   const error = h('span', { role: 'status' }), field = h('input', { placeholder: 'Find a face', 'aria-label': 'Find a face', autocomplete: 'off' });
-  const file = h('input', { type: 'file', hidden: true, accept: '.otf,.ttf,.woff,.woff2', onchange: () => add(file.files[0]) });
+  const file = h('input', { type: 'file', hidden: true, accept: '.otf,.ttf,.woff,.woff2', onchange: () => { add(file.files[0]); file.value = ''; } });
   const foot = h('div', { class: 'faces-foot' });
   const head = h('div', { class: 'faces-head' }, h('strong', null, heading));
   const el = h('section', { class: 'faces even', 'aria-label': heading + ' face' }, head, rule, rows, foot, error, file);
@@ -51,7 +51,7 @@ export function faceList({ store, voice, book, words, size, host, preview, done 
     const look = () => tryFace(id, face);
     const option = button([marker, h('span', null, name), h('b', { dir: 'auto', 'aria-hidden': 'true' }, sample)], () => pick(id, face), {
       class: 'face-option', 'aria-pressed': String(yes), onpointerenter: look, onfocus: look,
-      style: { '--cut': face?.family || family(id) || 'var(--original)', '--adjust': face || own(id) || !id ? '.47' : 'none' },
+      style: { '--cut': face?.family || family(id) || 'var(--original)' },
     });
     if (marker) handMark(marker, 19);
     return option;
@@ -88,7 +88,9 @@ export function faceList({ store, voice, book, words, size, host, preview, done 
         let count = 0;
         const more = () => {
           rows.querySelector('.faces-more')?.remove();
-          rows.append(...found.slice(count, count + 24).map(face => row(null, face)));
+          const batch = found.slice(count, count + 24).map(face => row(null, face));
+          rows.append(...batch);
+          if (count) batch[0]?.focus();
           count += 24;
           if (count < found.length) rows.append(button('More', more, { class: 'faces-more' }));
         };

@@ -101,7 +101,9 @@ function look(host) {
   });
   host.append(slot, row, lines(line('Light', light), ...choices, line('Opens at', opens)));
   const stop = on('theme', draw);
-  return () => { list?.destroy(); stop(); };
+  const leave = () => { list?.destroy(); stop(); };
+  leave.closeOne = () => { if (!list) return false; list.close(); return true; };
+  return leave;
 }
 
 // ---------- agents ----------
@@ -350,5 +352,5 @@ export function mount(main, route, ctx) {
   nav.addEventListener('keydown', e => { const by = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]; if (by) { e.preventDefault(); step(by); } });
   ctx.onKey([']'], () => step(1));
   ctx.onKey(['['], () => step(-1));
-  return { destroy: () => { unlined(); if (stop) stop(); }, focus: () => nav.querySelector('.on'), closeOne: () => closeNotice(host) };
+  return { destroy: () => { unlined(); if (stop) stop(); }, focus: () => nav.querySelector('.on'), closeOne: () => stop?.closeOne?.() || closeNotice(host) };
 }

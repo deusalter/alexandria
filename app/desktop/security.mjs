@@ -80,7 +80,7 @@ export function isAllowedNetworkRequest(
 export function hardenSession(ses, { getAllowedOrigins, allowDevTools = false, isReader = () => false }) {
   if (!ses) return;
   const fonts = (contents, permission, url, main) => permission === 'local-fonts' && main !== false &&
-    isReader(contents) && isAllowedOrigin(url, getAllowedOrigins()) && new URL(url).origin === new URL(contents.getURL()).origin;
+    isReader(contents) && isAllowedOrigin(url, getAllowedOrigins()) && isAllowedOrigin(contents.getURL(), [new URL(url).origin]);
 
   if (typeof ses.setPermissionRequestHandler === 'function') {
     ses.setPermissionRequestHandler((contents, permission, callback, details) => {

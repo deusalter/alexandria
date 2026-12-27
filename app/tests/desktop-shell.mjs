@@ -229,6 +229,9 @@ try {
       assert.equal(granted, expected);
     }
 
+    reader.getURL = () => '';
+    assert.equal(permCheckHandler(reader, 'local-fonts', 'http://127.0.0.1:5000'), false);
+
     let remoteDecision = null;
     reqFilter({ url: 'https://cdn.example.com/a.js', resourceType: 'script' }, (d) => { remoteDecision = d; });
     assert.equal(remoteDecision.cancel, true);

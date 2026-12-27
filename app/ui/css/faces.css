@@ -12,7 +12,7 @@
 .faces-rule { flex: none; height: var(--t-4); color: var(--accent-ink); margin-block: var(--s-1); }
 .faces-rule svg { width: 100%; height: 100%; overflow: visible; }
 .faces-rows { overflow: auto; scrollbar-width: thin; margin-left: calc(-1 * var(--s-4)); padding-left: var(--s-4); }
-.faces .face-option { display: grid; position: relative; width: 100%; grid-template-columns: minmax(0,40fr) minmax(0,60fr); gap: var(--s-2); align-items: baseline; padding: clamp(7px,1.05vh,17px) 0; font-family: var(--cut), var(--original); font-size-adjust: var(--adjust); text-align: start; color: inherit; }
+.faces .face-option { display: grid; position: relative; width: 100%; grid-template-columns: minmax(0,40fr) minmax(0,60fr); gap: var(--s-2); align-items: baseline; padding: clamp(7px,1.05vh,17px) 0; font-family: var(--cut), var(--original); text-align: start; color: inherit; }
 .face-option + .face-option { border-top: 1px solid color-mix(in srgb, var(--ink) 16%, transparent); }
 .faces .face-option[aria-pressed=true] { color: var(--accent-ink); }
 .faces .face-option:focus-visible { outline-offset: -2px; }

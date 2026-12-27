@@ -1,4 +1,4 @@
-import { chosenFace, family, own, resolveFace } from '../js/typefaces.js';
+import { chosenFace, family, resolveFace } from '../js/typefaces.js';
 // The Studio: one manuscript, open where you left it. mount(host, route, ctx) puts it in a place and returns
 // { ready, destroy, focus, show(route) }. Everything it needs from the app comes in ctx; it knows no theme and no server.
 import { StateEffect, Transaction } from '../vendor/codemirror/state.js';
@@ -53,17 +53,17 @@ export function mount(host, route, ctx) {
   function setFace(id = chosenFace(store, 'writing'), cut = family(id)) {
     if (cut) {
       page.style.setProperty('--f-you', cut + ', var(--theme-you)');
-      page.style.fontSizeAdjust = own(id) || !id ? '.47' : 'none';
     } else {
       page.style.removeProperty('--f-you');
-      page.style.removeProperty('font-size-adjust');
       resolveFace(id, () => { if (!dead && chosenFace(store, 'writing') === id) { setFace(); dress(anchored); } });
     }
   }
   setFace();
   function faceOptions() {
-    const where = stood(), start = st().selection.main.head;
-    const words = st().doc.sliceString(start, start + 240).trim() || st().doc.sliceString(0, 240);
+    const where = stood(), state = st(), pos = state.selection.main.head, part = section(state, indexAt(state, pos));
+    const start = Math.max(part?.body ?? 0, state.doc.lineAt(pos).from);
+    const passage = at => state.doc.sliceString(at, Math.min(at + 240, part?.end ?? state.doc.length)).trim();
+    const words = passage(start) || passage(part?.body ?? 0) || part?.title;
     return { store, voice: 'writing', words, size: geo.write,
       preview(id, cut) { setFace(id, cut); dress(where); },
       done() { setFace(); dress(where); },

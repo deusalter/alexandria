@@ -1,4 +1,4 @@
-import { chosenFace, easier, family, own, resolveFace } from '../js/typefaces.js';
+import { chosenFace, easier, family, resolveFace } from '../js/typefaces.js';
 // The Reader: one book, open where you left it. mount(host, route, ctx) puts it in a place and returns
 // { destroy, focus, show(route) }. Everything it needs from the app comes in ctx; it knows no theme and no server.
 import { makeFlow } from './flow.js';
@@ -107,11 +107,9 @@ export function mount(host, route, ctx) {
   const edge = () => easier(specimen ?? faceId()) ? store.get('face.alignment.' + (specimen ?? faceId()), 'ragged') : type.edge;
   function setFace(id = faceId(), cut = family(id)) {
     if (cut) {
-      scroller.style.setProperty('--reader-face', cut + ', var(--f-text)');
-      scroller.style.setProperty('--reader-adjust', own(id) || !id ? '.47' : 'none');
+      scroller.style.setProperty('--reader-face', cut + ',');
     } else {
       scroller.style.removeProperty('--reader-face');
-      scroller.style.removeProperty('--reader-adjust');
       resolveFace(id, () => { if (!dead && specimen === undefined && faceId() === id) { setFace(); flow.setType(tuned(), at); } });
     }
   }
@@ -297,7 +295,7 @@ export function mount(host, route, ctx) {
     let words = (blocks[start]?._text || '').slice(anchor?.at || 0);
     for (let i = start + 1; i < blocks.length && words.length < 220; i++) words += ' ' + (blocks[i]._text || '');
     return { store, book: book.work.id, voice: 'reading', words, size: flow.geo.read,
-      preview(id, cut) { specimen = id; setFace(id, cut); flow.setType(tuned(), anchor); },
+      preview(id, cut) { specimen = id ?? ''; setFace(id, cut); flow.setType(tuned(), anchor); },
       done() { specimen = undefined; setFace(); flow.setType(tuned(), anchor); tellPlace(); },
     };
   }
