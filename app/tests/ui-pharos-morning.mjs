@@ -177,11 +177,12 @@ try {
       await authenticateContext(ctx, foundSrv);
       const page = await ctx.newPage();
       page.setDefaultTimeout(process.env.CI ? 25000 : 12000);
+      const extraVaults = Array.from({ length: 19 }, (_, i) => ({ kind: 'obsidian', name: `Vault ${i + 1}`, path: `/tmp/v-${i + 1}` }));
       await page.route('**/api/import/found', (r) => r.fulfill({
         status: 200, contentType: 'application/json',
         body: JSON.stringify({
-          obsidian: [{ kind: 'obsidian', name: 'Vault One', path: '/tmp/v1' }], calibre: [{ kind: 'calibre', name: 'Calibre One', path: '/tmp/c1' }],
-          zotero: [{ kind: 'zotero', name: 'Zotero', path: zoteroDir }],
+          obsidian: [{ kind: 'obsidian', name: 'Research', path: '/tmp/A/Notes/Research' }, { kind: 'obsidian', name: 'Research', path: '/tmp/B/Notes/Research' }, ...extraVaults],
+          calibre: [], zotero: [{ kind: 'zotero', name: 'Zotero', path: zoteroDir }],
           books: [{ kind: 'books', name: 'Books', path: nestedBooks }, { kind: 'books', name: 'Books', path: path.join(fakeHome, 'Downloads', 'Books') }],
         }),
       }));
@@ -189,9 +190,29 @@ try {
       await page.waitForSelector('.ph-more-sources');
       if (await page.locator('.ph-source-row .ph-bring').count() !== 3) throw new Error('Expected 3 visible sources before expanding');
       await page.locator('.ph-more-sources').click();
-      if (await page.locator('.ph-source-row .ph-bring').count() !== 5) throw new Error('Expected all 5 sources after Show more');
+      if (await page.locator('.ph-source-row .ph-bring').count() !== 24) throw new Error('Expected all 24 sources after Show more');
       const dupText = await page.locator('.ph-sources').textContent();
-      if (!dupText.includes('Documents / Books') || !dupText.includes('Downloads / Books')) throw new Error('Duplicate Books names not disambiguated: ' + dupText);
+      if (!dupText.includes('A / Notes / Research') || !dupText.includes('B / Notes / Research') || !dupText.includes('Documents / Books')) {
+        throw new Error('Duplicate source names not disambiguated with ancestors: ' + dupText);
+      }
+      // Expanded 24-source list scrolls cleanly so the 24th Bring in, Show fewer, and Open your library are all reachable at 1280x800
+      const reach = await page.evaluate(() => {
+        const list = document.querySelector('.ph-sources-list');
+        list.scrollTop = list.scrollHeight;
+        const lastBtn = [...document.querySelectorAll('.ph-sources-list .ph-bring')].at(-1).getBoundingClientRect();
+        const listR = list.getBoundingClientRect();
+        const collapseR = document.querySelector('.ph-more-sources').getBoundingClientRect();
+        const openR = document.querySelector('.ph-open-lib').getBoundingClientRect();
+        return {
+          scrollable: list.scrollHeight > list.clientHeight,
+          lastVisible: lastBtn.top >= listR.top - 1 && lastBtn.bottom <= listR.bottom + 1 && lastBtn.bottom <= window.innerHeight + 1,
+          collapseVisible: collapseR.bottom <= window.innerHeight + 1,
+          openVisible: openR.bottom <= window.innerHeight + 1,
+        };
+      });
+      if (!reach.scrollable || !reach.lastVisible || !reach.collapseVisible || !reach.openVisible) {
+        throw new Error('Expanded 24-source list is not cleanly scrollable/reachable at 1280x800: ' + JSON.stringify(reach));
+      }
 
       // Stopping/failing queued Books bring-in before any book succeeds must NOT mark pharos.done
       await page.locator('.ph-source-row', { hasText: 'Documents / Books' }).locator('.ph-bring').click();
@@ -206,8 +227,10 @@ try {
 
       // Real native Zotero sqlite library -> unattached reference arrives in Scholar & marks done
       await page.goto(`${foundSrv.baseUrl}/ui/index.html?nohint&theme=mordant&light=day#pharos?station=5`);
+      await page.waitForSelector('.ph-more-sources');
+      await page.locator('.ph-more-sources').click();
       const zotBtn = page.locator('.ph-source-row', { hasText: 'Zotero' }).locator('.ph-bring');
-      await zotBtn.waitFor({ state: 'visible', timeout: 10000 });
+      await zotBtn.scrollIntoViewIfNeeded();
       const [zotResp] = await Promise.all([
         page.waitForResponse((r) => r.url().includes('/api/import/found/bring') && r.request().method() === 'POST', { timeout: 10000 }),
         zotBtn.click(),
@@ -227,7 +250,19 @@ try {
       if (!(await page.evaluate(() => window.AX?.store?.get('pharos.done', false)))) throw new Error('Zotero reference import should mark pharos.done');
       await ctx.close();
 
-      // Native Zotero directory with multiple distinct references + live stored PDFs imports all references & queues only live files (no 250 MiB ZIP cap)
+      // Escaping zotero.sqlite symlink must fail closed (400) and queue zero files (never falling back to trashed storage PDFs)
+      const movedDb = path.join(outsideDir, 'moved-zotero.sqlite');
+      fs.renameSync(path.join(zoteroDir, 'zotero.sqlite'), movedDb);
+      try {
+        fs.symlinkSync(movedDb, path.join(zoteroDir, 'zotero.sqlite'));
+        const queueBefore = ((await (await fetch(`${foundSrv.baseUrl}/api/import`, { headers: foundSrv.headers })).json()).items || []).length;
+        const symZotRes = await postBring({ kind: 'zotero', path: zoteroDir });
+        if (symZotRes.status !== 400) throw new Error('Expected 400 when zotero.sqlite escapes data dir, got ' + symZotRes.status);
+        const queueAfter = ((await (await fetch(`${foundSrv.baseUrl}/api/import`, { headers: foundSrv.headers })).json()).items || []).length;
+        if (queueAfter !== queueBefore) throw new Error('Escaping zotero.sqlite must not queue any storage files');
+      } catch (err) { if (err?.code !== 'EPERM') throw err; }
+
+      // Native Zotero directory with 7 distinct references + 64 KiB PDFs (448 KiB total): hits 413 under a 200 KiB cap, succeeds with default unbounded local import
       const batchZot = path.join(fakeHome, 'ZoteroBatch');
       fs.mkdirSync(batchZot, { recursive: true });
       const bdb = new DatabaseSync(path.join(batchZot, 'zotero.sqlite'));
@@ -240,6 +275,11 @@ try {
       }
       bdb.close();
       const { importZoteroDataDirectory } = await import('../server/scholar/zotero.mjs');
+      const cappedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-zot-cap-'));
+      let cappedErr = null;
+      try { await importZoteroDataDirectory(cappedDir, batchZot, { maxTotalBytes: 200 * 1024 }); } catch (e) { cappedErr = e; }
+      fs.rmSync(cappedDir, { recursive: true, force: true });
+      if (cappedErr?.statusCode !== 413) throw new Error('Expected 413 when bounded below total attachment bytes, got: ' + cappedErr);
       const batchRes = await importZoteroDataDirectory(foundSrv.archiveDir, batchZot);
       if (batchRes.imported.length !== 7 || batchRes.liveStorageFiles.length !== 7) {
         throw new Error('Expected all 7 Zotero references and live stored files: ' + JSON.stringify({ imported: batchRes.imported.length, live: batchRes.liveStorageFiles.length }));

@@ -232,8 +232,8 @@ body.in-pharos #main { top: 0; background: #040404; }
 @media (forced-colors: none) { .page.pharos .ph-sunrise-next:focus-visible { outline: none !important; box-shadow: 0 2px 0 #f4cf86 !important; } }
 
 .page.pharos.is-setup {
-  position: static; inset: auto; z-index: auto; overflow: visible;
-  background: var(--ground); color: var(--ground-ink, var(--ink)); min-height: 100%;
+  position: static; inset: auto; z-index: auto; overflow-y: auto; height: 100%;
+  background: var(--ground); color: var(--ground-ink, var(--ink));
 }
 .ph-setup {
   max-width: 1520px; margin: 0 auto; min-height: calc(100vh - 56px);
@@ -253,6 +253,8 @@ body.in-pharos #main { top: 0; background: #040404; }
 .ph-band[hidden] { display: none; }
 .ph-band-label { font-style: italic; font-size: clamp(16px, 1.05vw, 20px); color: var(--ground-soft, var(--ink-soft)); padding-top: 2px; }
 .ph-sources { display: flex; flex-direction: column; }
+.ph-sources-list { display: flex; flex-direction: column; }
+.ph-sources-list.is-open { max-height: min(30vh, 240px); overflow-y: auto; scrollbar-width: thin; padding-right: 4px; }
 .ph-source-row {
   display: flex; align-items: baseline; justify-content: space-between; gap: 16px;
   padding: 6px 0 8px; border-bottom: 1px solid color-mix(in srgb, var(--rule) 70%, transparent);
