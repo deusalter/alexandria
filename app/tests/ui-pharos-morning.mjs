@@ -3,6 +3,8 @@
 // installed-only unticked agents, real discovered sources / ten books fallback, one door),
 // first-run auto-launch on empty archive, resume half-way once, Skip for good, and never
 // auto-launching on an existing archive.
+import fs from 'node:fs';
+import path from 'node:path';
 import { authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
 
 const runner = createRunner();
@@ -106,18 +108,16 @@ try {
       throw new Error('At night all six windows must switch to night: ' + JSON.stringify(nightSrcs));
     }
 
-    // Bring in on Obsidian routes to existing Move in page with movein.path set (no shortcut around privacy choices)
     await page.locator('.ph-source-row', { hasText: 'Field Notes Vault' }).locator('.ph-bring').click();
     await page.waitForFunction(() => location.hash.startsWith('#human-memory/movein'));
     const savedPath = await page.evaluate(() => window.AX?.store?.get('movein.path', ''));
     if (savedPath !== '/tmp/field-notes') throw new Error('Bring in did not prefill movein.path: ' + savedPath);
-
     if (errors.length) throw new Error('Page errors: ' + errors.join(' | '));
     await ctx.close();
   });
 
   await runner.check('Desktop URL (?nohint) auto-opens Pharos, resumes once, Escape/Skip never return, existing daybook/notes/errors never auto-open', async () => {
-    const emptySrv = await startRealServer();
+    let emptySrv = await startRealServer();
     try {
       const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
       await authenticateContext(ctx, emptySrv);
@@ -125,9 +125,7 @@ try {
       page.setDefaultTimeout(process.env.CI ? 25000 : 12000);
       const desktopUrl = `${emptySrv.baseUrl}/ui/index.html?nohint`;
       const resetFlags = () => page.evaluate(async () => {
-        for (const [k, v] of [['pharos.at', null], ['pharos.resumed', false], ['pharos.done', false], ['pharos.skipped', false]]) {
-          window.AX.store.set(k, v);
-        }
+        for (const [k, v] of [['pharos.at', null], ['pharos.resumed', false], ['pharos.done', false], ['pharos.skipped', false]]) window.AX.store.set(k, v);
         await window.AX.store.settled();
       });
 
@@ -135,19 +133,14 @@ try {
       await page.goto(desktopUrl);
       await page.waitForSelector('.page.pharos .ph-canvas');
 
-      // Advance to Station 2, then reload desktop URL -> resumes at Station 2 ONCE
-      await page.keyboard.press('ArrowRight');
-      await page.keyboard.press('ArrowRight');
-      await page.keyboard.press('ArrowRight');
+      // Advance to Station 2, reload desktop URL -> resumes at Station 2 ONCE, second reload opens Library
+      await page.keyboard.press('ArrowRight'); await page.keyboard.press('ArrowRight'); await page.keyboard.press('ArrowRight');
       await page.waitForSelector('.ph-s1 .ph-spread .ph-sent');
       await page.keyboard.press('Enter');
       await page.waitForSelector('.ph-s2 .ph-sky .ph-stone.is-lit', { timeout: 6000 });
       await page.evaluate(() => window.AX.store.settled());
-
       await page.goto(desktopUrl);
       await page.waitForSelector('.ph-s2 .ph-sky .ph-stone.is-lit', { timeout: 8000 });
-
-      // Close half-way a second time -> does NOT trap; opens Library directly
       await page.goto(desktopUrl);
       await page.waitForSelector('.page.library', { timeout: 8000 });
 
@@ -173,30 +166,34 @@ try {
       await page.goto(desktopUrl);
       await page.waitForSelector('.page.library', { timeout: 8000 });
 
-      // Failed /api/notes/list?limit=1 (unknown emptiness) -> never auto-opens Pharos
+      // Failed /api/notes/list?limit=1&sync=1 (unknown emptiness) -> never auto-opens Pharos
       await resetFlags();
-      await page.route('**/api/notes/list?limit=1', (r) => r.fulfill({ status: 500, body: '{}' }));
+      let sawSync = false;
+      await page.route('**/api/notes/list?limit=1&sync=1', (r) => { sawSync = true; return r.fulfill({ status: 500, body: '{}' }); });
       await page.goto(desktopUrl);
       await page.waitForSelector('.page.library', { timeout: 8000 });
-      await page.unroute('**/api/notes/list?limit=1');
+      if (!sawSync) throw new Error('pharosFirst did not request /api/notes/list?limit=1&sync=1');
+      await page.unroute('**/api/notes/list?limit=1&sync=1');
 
-      // Existing notes-only archive never auto-opens Pharos
-      await page.evaluate(async () => {
-        const { api } = await import('/ui/js/archive.js');
-        await api('POST', '/api/notes/file', { content: 'Existing archive note' });
-      });
+      // Stale empty index + markdown file copied on disk while server is closed -> never auto-opens Pharos
       await resetFlags();
-      await page.goto(desktopUrl);
+      const { archiveDir, port } = emptySrv;
+      await emptySrv.stop(false);
+      fs.mkdirSync(path.join(archiveDir, 'memory', 'notes'), { recursive: true });
+      fs.writeFileSync(path.join(archiveDir, 'memory', 'notes', 'copied-offline.md'), '# Offline note\nAdded while closed.\n');
+      emptySrv = await startRealServer({ archiveDir, port });
+      await authenticateContext(ctx, emptySrv);
+      await page.goto(`${emptySrv.baseUrl}/ui/index.html?nohint`);
       await page.waitForSelector('.page.library', { timeout: 8000 });
 
       // Existing daybook-only archive (A.memories, even if notes list is empty) never auto-opens Pharos
-      await page.route('**/api/notes/list?limit=1', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{"notes":[]}' }));
+      await page.route('**/api/notes/list?limit=1&sync=1', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{"notes":[]}' }));
       await page.evaluate(async () => {
         const { api } = await import('/ui/js/archive.js');
         await api('POST', '/api/memory', { date: '2026-12-20', title: 'Harbour', body: 'Existing daybook entry.' });
       });
       await resetFlags();
-      await page.goto(desktopUrl);
+      await page.goto(`${emptySrv.baseUrl}/ui/index.html?nohint`);
       await page.waitForSelector('.page.library', { timeout: 8000 });
 
       await ctx.close();

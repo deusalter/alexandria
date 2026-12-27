@@ -185,7 +185,7 @@ export function mount(main, route, ctx) {
   });
 
   const key = (e) => {
-    if (e.key === '5' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.target?.closest?.('input, textarea')) return true;
+    if (e.key === '5' && !e.metaKey && !e.ctrlKey && !e.target?.closest?.('input, textarea')) return true;
     if (phase === 'setup') {
       if (e.key === 'Escape') { leave({ skipped: true }); return true; }
       return false;

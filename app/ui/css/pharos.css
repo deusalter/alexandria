@@ -207,11 +207,6 @@ body.in-pharos #main { top: 0; background: #040404; }
   .ph-editor { min-height: 150px; }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .ph-station, .ph-stone-card, .ph-stone.is-lit .ph-gem, .ph-sunrise { animation: none; }
-  .ph-s1, .ph-spark { transition: none; }
-}
-
 /* Sunrise & "Make it yours" setup page */
 .ph-sunrise { position: absolute; inset: 0; z-index: 5; animation: ph-in 650ms ease-out; }
 .ph-sunrise-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
@@ -305,4 +300,9 @@ body.in-pharos-setup #places a[href="#discovery"] { display: none; }
 @media (max-width: 760px) {
   .ph-band { grid-template-columns: 1fr; gap: 8px; }
   .ph-looks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ph-station, .ph-stone-card, .ph-stone.is-lit .ph-gem, .ph-sunrise { animation: none; }
+  .ph-s1, .ph-spark { transition: none; }
 }

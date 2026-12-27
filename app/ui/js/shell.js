@@ -341,7 +341,7 @@ async function pharosFirst(q, fresh) {
   if (hasInMemory) return null;
   // Require positive evidence that memory/notes is empty; on error or slow archive, leave normal startup untouched.
   const noteCheck = await Promise.race([
-    api('GET', '/api/notes/list?limit=1').catch(() => null),
+    api('GET', '/api/notes/list?limit=1&sync=1').catch(() => null),
     new Promise(r => setTimeout(() => r(null), 800)),
   ]);
   if (!noteCheck || !Array.isArray(noteCheck.notes) || noteCheck.notes.length > 0) return null;
