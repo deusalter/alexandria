@@ -2,6 +2,31 @@
    chosen one in its place. */
 #finder { position: fixed; inset: 0; z-index: 45; display: grid; grid-template: calc(var(--bar-h) + var(--s-3)) auto minmax(0, 1fr) / minmax(0, 1fr); background: var(--ground) var(--paper, none); color: var(--ground-ink); font-family: var(--f-label); }
 #finder[hidden] { display: none; }
+/* A single column until you ask for something. The open book only comes with the results. */
+#finder.fi-start { --inset: max(var(--edge), (100vw - 740 * var(--u)) / 2); padding-top: clamp(0px, 45vh - 160 * var(--u), 28vh); grid-template-rows: var(--s-7) auto minmax(0, 1fr); }
+.fi-start .fi-field { margin-inline: var(--inset); }
+.fi-start .fi-field input { font-size: min(var(--t-7), 10vw); }
+.fi-start .fi-body { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); padding-inline: var(--inset); }
+.fi-start .fi-see, .fi-start .fi-group { display: none; }
+.fi-start .fi-list { padding-top: var(--s-5); margin-right: calc(-1 * var(--s-3)); }
+.fi-start .fi-hit { padding-block: var(--s-4); }
+.fi-start .fi-what { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--s-1) var(--s-4); }
+.fi-start .fi-under { margin-left: auto; font-size: var(--t-3); }
+.fi-start .fi-name { font: var(--title-style) var(--title-weight) var(--t-5)/1.2 var(--f-display); overflow-wrap: anywhere; }
+.fi-browse kbd { margin-left: var(--s-2); font: var(--t-1) var(--f-label); color: var(--ground-soft); }
+.fi-sample { display: block; max-width: 100%; text-align: start; color: inherit; }
+.fi-sample span { display: block; }
+.fi-sample .fi-over { margin-bottom: var(--s-3); font-family: var(--f-label); }
+.fi-sample:hover .fi-over { text-decoration: underline; }
+@media (min-width: 48em) {
+  #finder:not(.fi-start) .fi-body:not(.alone) .fi-hit[data-i="0"]:not(.new) .fi-name { font: var(--title-style) var(--title-weight) var(--t-5)/1.2 var(--f-display); overflow-wrap: anywhere; }
+  .fi-hit[data-i="0"] .fi-line { font-size: var(--t-4); }
+  .fi-hit[data-i="0"] .fi-under { margin-top: var(--s-1); }
+}
+@media (max-width: 47.4375em) {
+  #finder .fi-field { gap: var(--s-2); }
+  #finder:not(.fi-start) .fi-browse kbd { display: none; }
+}
 .fi-field { display: flex; align-items: center; gap: var(--s-4); margin: 0 var(--edge); border-bottom: 1px solid color-mix(in srgb, currentColor 45%, transparent); }
 .fi-field input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0 !important; box-shadow: none !important; background: none; color: inherit; caret-color: var(--accent); font: var(--title-style) var(--title-weight) var(--t-6)/1.2 var(--f-display); }
 .fi-field:has(input:focus-visible) { border-bottom-color: var(--focus, var(--accent)); box-shadow: 0 1px 0 var(--focus, var(--accent)); }

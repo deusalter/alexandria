@@ -177,7 +177,7 @@ function askFor(words) {
   cancelAsking();
   asked.set(words, null);
   if (asked.size > 40) asked.delete(asked.keys().next().value); // the oldest
-  const delay = words.trim().length < 2 ? 40 : 12;
+  const delay = words.trim().length < 2 ? 16 : 8;
   asking = setTimeout(async () => {
     const ctrl = new AbortController();
     inflight = ctrl;
@@ -310,28 +310,30 @@ function thingAt(hash) {
   }
   return null;
 }
-function lately() {
+function lately(full) {
   const last = store.get('lastAnswer', null), here = state.route && thingAt(state.route.hash), seen = new Set([here ? here.is : state.route && placeName(state.route)]);
   let out = [];
   const add = x => { if (!seen.has(x.is || x.name)) { seen.add(x.is || x.name); out.push({ ...x, group: 'Lately' }); } };
   if (last && last.id && A.get(last.id)) out.push({ group: 'Lately', name: last.gloss || last.prompt, under: joined(['Last answer', agentName(last.agent)]), agent: last.agent, run: showLastAnswer });
   for (let i = trail.at - 1; i >= 0; i--) {
     const e = trail.entries[i]; if (!e) continue;
-    add({ ...(thingAt(e.hash) || { name: placeName(parse(e.hash)) }), back: trail.at - i });
+    const x = thingAt(e.hash);
+    if (x || full) add({ ...(x || { name: placeName(parse(e.hash)) }), back: trail.at - i });
   }
   // What you were in before this window was opened, in the order you left it.
   for (const what of store.get('lately', [])) {
     const x = what[0] === '#' ? thingAt(what) : recent.some(n => n.path === what) && thingAt(toNote(what));
     if (x) add(x);
   }
-  // Eight of them, and among them the last book and the last chapter of yours, however many notes came after.
+  // Three on opening, eight on the full page, always keeping the last book and the last chapter of yours, however many notes came after.
   const kept = ['#reader/', '#studio/'].map(at => out.find(x => x.hash?.startsWith(at))).filter(Boolean);
-  let room = 8 - kept.length;
+  let room = (full ? 8 : 3) - kept.length;
   out = out.filter(x => kept.includes(x) || room-- > 0);
-  return [...out, ...doable().filter(x => out.length < 3 || !/^\d$/.test(x.key)).map(x => ({ ...x, group: 'Go and do' }))];
+  return full ? [...doable(), ...out] : out;
 }
 
 // ---------- the screen ----------
+let directory = null, browse; // on the commands page, keep the search to return to
 let field, make, clear, chips, list, see, from = null;        // its parts, and what had the focus before
 let typed = '', only = 'all', terms = [], nearTerms = [], rows = [], shown = 0, chosen = 0; // what it says; it says it again when it is opened again
 let asks = false; // you have typed since it was opened, or said where to look
@@ -381,19 +383,24 @@ function look(afresh = true) {
       h('button', { type: 'button', class: 'word', onclick: () => { asTyped.add(typed); asked.delete(typed); chosen = 0; look(); field.focus(); } }, '“', h('bdi', null, typed), '” as typed')) : null,
     some.length > 1 ? choice('Where', [['all', 'Everything'], ...some.map(([id, name]) => [id, `${name} ${found.count(id)}`])], only, id => { only = id; asks = true; chosen = 0; look(); chips.querySelector('[aria-checked=true]').focus(); }) : null,
   ].filter(Boolean));
+  for (const x of found.hits.books) if (x.work) x.passage = found.hits.words.find(p => p.work === x.work && p.chapter && !p.less);
   const marks = new Set(); // the paragraphs that stand under Marked, so that they do not come again under In books
-  rows = !terms.length ? lately() : only !== 'all' ? found.hits[only] : some.flatMap(([id, name, few]) => {
-    const all = id === 'words' ? found.hits[id].filter(x => !marks.has(x.block)) : found.hits[id], first = (exact ? all.filter(x => !x.longer) : all).slice(0, few);
+  rows = !terms.length ? lately(!!directory) : only !== 'all' ? found.hits[only] : some.flatMap(([id, name, few]) => {
+    const limit = some.length > 2 ? Math.min(few, 3) : few;
+    const all = id === 'words' ? found.hits[id].filter(x => !marks.has(x.block)) : found.hits[id], first = (exact ? all.filter(x => !x.longer) : all).slice(0, limit);
     if (id === 'marked') for (const x of first) marks.add(x.block);
     return !first.length || first.length === all.length ? first : [...first, { group: id, more: id, name: `All ${found.count(id)} ${name === 'Yours' ? 'of yours' : name.toLowerCase()}` }];
   });
   if (was) { const i = rows.findIndex(x => x.group === was.group && x.hash === was.hash && x.is === was.is && (x.name === was.name || (x.note && x.hash))); if (i >= 0) chosen = i; } // the one you had moved to, though more came before it
-  const drawn = afresh ? 60 : Math.max(60, shown, 30 + rows.findIndex(x => idOf(x) === at.seen[0]?.[0])); // as many as you had come past, so that the list stays where it is
-  const none = !rows.length && asked.get(typed) !== null;
+  const batch = directory ? 60 : 18;
+  const drawn = afresh ? batch : Math.max(batch, shown, 12 + rows.findIndex(x => idOf(x) === at.seen[0]?.[0])); // as many as you had come past, so that the list stays where it is
+  const none = terms.length && !rows.length && asked.get(typed) !== null;
   // A name a file can have: no second .md, and no longer than a disk allows in any script.
   const name = none && terms.length && !found.why ? newName() : '';
   if (name) rows = [{ group: 'New note', name, under: '', run: () => makeNote(name) }]; // Enter makes it
-  list.parentNode.classList.toggle('alone', rows.length > 0 && !terms.length && !rows.some(x => x.hash)); // names of places only: nothing stands beside them
+  host.classList.toggle('fi-start', !terms.length && !directory);
+  list.parentNode.classList.toggle('alone', !!directory);
+  list.setAttribute('aria-label', directory ? 'Commands and recent pages' : terms.length ? 'Found' : 'Lately'); // names of places only: nothing stands beside them
   chosen = Math.max(0, Math.min(chosen, rows.length - 1)); shown = 0; clear.hidden = !field.value;
   make.hidden = !terms.length || !!name || asked.get(typed) === null || /["“”]/.test(typed) || !newName() || !!called(); // among what was found, but no note is called so
   // What more comes in stands around the hit you are on: drawn again, a screen reader would say it again.
@@ -435,7 +442,7 @@ function mark(into = true) {
   const was = list.querySelector('[aria-selected=true]'), now = list.querySelector(`[data-i="${chosen}"]`);
   if (was && was !== now) was.setAttribute('aria-selected', 'false');
   if (now) { if (now !== was) { now.setAttribute('aria-selected', 'true'); field.setAttribute('aria-activedescendant', now.id); } if (into) (chosen ? now : list.firstChild).scrollIntoView({ block: 'nearest' }); } else field.removeAttribute('aria-activedescendant');
-  underline(now); aside = null; show(rows[chosen]);
+  underline(now); aside = null; show(terms.length ? rows[chosen] : null);
 }
 /** The chosen row has a line under it in the hand of the theme, thick under what was found. */
 function underline(row, afresh = false) {
@@ -563,7 +570,12 @@ function inSight() {
 const show = (x, failed = false) => foundBy(x, () => showIt(x, failed));
 function showIt(x, failed) {
   const was = x && see.firstChild && standing?.typed === typed && ['group', 'hash', 'name', 'block', 'is'].every(k => standing.x[k] === x[k] || (k === 'name' && x.note && x.hash)) && (x !== aside || standing.x.from === x.from) ? standing.x : null, at = was ? see.scrollTop : 0, still = !was || at === standing.at;
-  if (!x || x.more || (!x.hash && !(x.text || []).length)) { see.replaceChildren(); return; }
+  if (x?.group === 'do' || x?.more) {
+    see.replaceChildren(h('header', null, h('div', null, h('p', { class: 'fi-over' }, x.under || groupName(x)), h('h2', { class: 'fi-title' }, x.name)),
+      h('div', { class: 'fi-go' }, h('button', { type: 'button', class: 'primary', onclick: () => open(x) }, x.more ? 'Show all' : 'Go'))));
+    return;
+  }
+  if (!x || (!x.hash && !(x.text || []).length)) { see.replaceChildren(); return; }
   const book = x.work, begins = book && !x.chapter && x.group === 'books', chapter = x.chapter ? A.get(x.chapter.id) : begins ? firstChapter(book) : null;
   const read = chapter && hasWords(chapter.id) ? chapter.blocks : null; // its words, once they are here
   // Where you were stands first before you type: its words are not asked for until you type or move among the rows.
@@ -593,7 +605,7 @@ function showIt(x, failed) {
   lay(header(), over,
     x.drawn, ...(x.drawn ? [] : words).map((p, i) => { const quote = (x.from || 0) + i >= x.own; return h('p', { class: 'fi-text' + (!quote && x.you || (x.group === 'books' && !x.chapter) ? ' mk-you' : ''), 'data-agent': (!quote && x.agent) || null }, text(p, Infinity, sure)); }),
     ...(x.below || []).map(b => h('p', { class: 'fi-text' + (b.agent || b.quoted ? '' : ' mk-you'), 'data-agent': (!b.quoted && b.agent) || null }, text(b.words))),
-    first ? h('p', { class: 'fi-text' + (x.you ? ' mk-you' : '') }, first) : null,
+    x.passage ? h('button', { type: 'button', class: 'fi-sample', onclick: () => open(x.passage) }, h('span', { class: 'fi-over' }, x.passage.chapter.title), h('span', { class: 'fi-text' }, text(x.passage.line))) : first ? h('p', { class: 'fi-text' + (x.you ? ' mk-you' : '') }, first) : null,
     besides.length ? listOf(besides) : null);
   see.scrollTop = at; const rest = see.querySelector('.fi-places'); // as many of the other places as you had come past
   for (let n = 0; rest && see.scrollTop < at - 1 && rest.children.length > n;) { n = rest.children.length; rest.more(); see.scrollTop = at; }
@@ -622,12 +634,23 @@ function open(x) {
   else { go(x.group === 'books' && x.work && !x.chapter ? openTarget(x.work.id) : foundBy(x, () => toWords(x))); if (location.hash === at && lost()) twin(was)?.focus({ preventScroll: true }); }
 }
 
+function commandsPage() {
+  if (directory) {
+    ({ typed, only, chosen } = directory); directory = null;
+  } else {
+    directory = { typed, only, chosen }; typed = ''; only = 'all'; chosen = 0;
+  }
+  field.value = typed; field.placeholder = directory ? 'Commands' : 'Search';
+  browse.firstChild.textContent = directory ? 'Back' : 'Commands';
+  look(); field.focus(); field.select();
+}
+
 /** Opens or closes it. keepFocus: leave the focus where what was chosen puts it. words: what to look for, brought from elsewhere. */
 export function searchFor(show = host.hidden, keepFocus = false, words = null) {
   if (show && words != null) { typed = words; only = 'all'; chosen = 0; }
   if (show === !host.hidden) { if (show) field.select(); return; }
   for (const id of ['head', 'main']) document.getElementById(id).inert = show;
-  if (!show) { host.hidden = true; stood = null; cancelAsking(); host.replaceChildren(); if (!keepFocus && from && from.isConnected) from.focus({ preventScroll: true }); return; }
+  if (!show) { if (directory) { ({ typed, only, chosen } = directory); directory = null; } host.hidden = true; stood = null; cancelAsking(); host.replaceChildren(); if (!keepFocus && from && from.isConnected) from.focus({ preventScroll: true }); return; }
   emit('search:open'); inHand(() => {});
   host.hidden = false;
   from = document.activeElement;
@@ -637,17 +660,19 @@ export function searchFor(show = host.hidden, keepFocus = false, words = null) {
   make = h('button', { type: 'button', class: 'word', hidden: true, ...keyed('Shift Enter'), onclick: toNamed }, 'New note');
   clear = h('button', { type: 'button', class: 'word', onclick: () => { field.value = ''; field.focus(); field.dispatchEvent(new Event('input')); } }, 'Clear');
   chips = h('div', { class: 'fi-chips' }); list = h('div', { class: 'fi-list', id: 'hits', role: 'listbox', 'aria-label': 'Found' }); see = h('div', { class: 'fi-see', tabindex: -1 });
-  host.append(h('div', { class: 'fi-field' }, field, make, clear, h('button', { type: 'button', class: 'word', onclick: () => searchFor(false) }, 'Close')), chips, h('div', { class: 'fi-body' }, list, see));
+  browse = h('button', { type: 'button', class: 'word fi-browse', ...keyed('F2'), onclick: commandsPage }, 'Commands', h('kbd', null, 'F2'));
+  host.append(h('div', { class: 'fi-field' }, field, make, clear, browse, h('button', { type: 'button', class: 'word', onclick: () => searchFor(false) }, 'Close')), chips, h('div', { class: 'fi-body' }, list, see));
   const got = asked.get(typed); asked.clear(); if (got) stood = { words: typed, got }; // since you closed it, something may have been written or taken out
   study(); look(); field.focus(); field.select();
   lastNotes().then(got => { recent = got; if (searching() && !terms.length) look(false); }).catch(() => {});
 
   asks = false;
   field.addEventListener('input', () => {
+    if (directory) { directory = null; field.placeholder = 'Search'; browse.firstChild.textContent = 'Commands'; }
     if (!asks) { asks = true; only = 'all'; } // what it was narrowed to was for what you looked for the last time
     typed = field.value; if (asked.get(typed)?.why) asked.delete(typed); // it failed: it is asked again when you type it again, and not whenever the list is drawn
     chosen = 0; wanted = false; clearTimeout(soon); soon = 0;
-    if (typed.trim().length === 1) soon = setTimeout(upToDate, 25);
+    if (typed.trim().length === 1) soon = setTimeout(upToDate, 12);
     else look();
   });
   see.addEventListener('scroll', () => { if (see.scrollTop + 2 * see.clientHeight > see.scrollHeight) see.querySelector('.fi-places')?.more(); });
@@ -666,7 +691,8 @@ export const searching = () => !host.hidden;
 host.addEventListener('keydown', e => {
   if (e.key.length > 1 && e.key !== 'Escape') upToDate();
   const inField = e.target === field, place = e.target.closest('.fi-place'), page = Math.max(1, Math.floor(list.clientHeight / 60)), by = { ArrowDown: 1, ArrowUp: -1, PageDown: page, PageUp: -page }[e.key];
-  if (e.key === 'Escape') searchFor(false);
+  if ((e.key === 'F2' && !e.altKey && !e.ctrlKey && !e.metaKey) || (directory && e.key === 'Escape')) { if (!e.repeat) commandsPage(); }
+  else if (e.key === 'Escape') searchFor(false);
   else if (by && place) {
     const box = place.parentNode, at = [...box.children].indexOf(place) + by; if (at >= box.children.length - 1) box.more();
     const to = box.children[Math.max(0, Math.min(box.children.length - 1, at))]; place.tabIndex = -1; to.tabIndex = 0; to.focus();
