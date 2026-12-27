@@ -20,7 +20,7 @@ await t.runner.check('scrolled: at the last words the book is read, and the book
 
 await t.runner.check('turned: they stand behind the last words, take no page number, and you stay there when a typeface comes late', async () => {
   const p = await t.page('#reader/' + LAST); await p.evaluate(() => AX.store.set('type', { turned: true, size: 20 })); await p.reload(); await p.waitForSelector('.book.turned .blk'); await p.evaluate(() => document.fonts.ready); await p.waitForFunction(() => AX.state.page.flow?.place());
-  for (let h = 800; h > 560 && !await p.locator('.book-end.alone').count(); h -= 31) { await p.setViewportSize({ width: 1280, height: h }); await p.waitForTimeout(200); }   // where they do not fit under the last words
+  for (let h = 800; h > 500 && !await p.evaluate(() => AX.state.page.tail > 0); h -= 23) { await p.setViewportSize({ width: 1280, height: h }); await p.waitForTimeout(200); }   // where they stand on the sheet behind the last words
   await p.keyboard.press('End'); await p.waitForFunction((b) => AX.store.get('place.' + b, null)?.end, BOOK); const n = await number(p), place = await end(p); equal(await seen(p), false, 'the last words fill their page');
   await p.keyboard.press('ArrowRight'); await p.waitForFunction(() => document.querySelectorAll('.book-end .mn-plate.is-set').length === 3); equal(await seen(p), true, 'one page on'); equal(await number(p), n, 'no page of the book');
   equal((await at(p)).book, 1, 'read to its end'); equal((await end(p)).textId, place.textId); ok((await end(p)).end && (await end(p)).block, 'your place is at its last words');

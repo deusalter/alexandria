@@ -230,6 +230,8 @@ let desktopConfig = null;
 let recoveryStore = null;
 let spellState = { enabled: true, languages: [], available: [] };
 let focusMode = false;
+let desiredFullScreen = null;
+let fullScreenTransition = false;
 let currentLight = 'day';
 let currentTheme = 'mordant';
 let currentGround = '#F3EDDD';
@@ -878,9 +880,12 @@ function setFocusMode(next) {
   const active = Boolean(next);
   focusMode = active;
   if (mainWindow && !mainWindow.isDestroyed()) {
+    desiredFullScreen = null;
     if (active && !mainWindow.isFullScreen()) {
+      fullScreenTransition = true;
       mainWindow.setFullScreen(true);
     } else if (!active && mainWindow.isFullScreen()) {
+      fullScreenTransition = true;
       mainWindow.setFullScreen(false);
     }
     sendMenuAction({ action: 'focus-mode-changed', active });
@@ -1425,7 +1430,15 @@ function registerIpcHandlers() {
   ipcMain.handle('desktop:set-fullscreen', (event, active) => {
     if (!isMainSender(event) || !mainWindow || mainWindow.isDestroyed()) return { fullScreen: false };
     const want = Boolean(active);
-    if (mainWindow.isFullScreen() !== want) mainWindow.setFullScreen(want);
+    if (mainWindow.isFullScreen() !== want) {
+      desiredFullScreen = want;
+      fullScreenTransition = true;
+      mainWindow.setFullScreen(want);
+    } else if (fullScreenTransition) {
+      desiredFullScreen = want;
+    } else {
+      desiredFullScreen = null;
+    }
     return { fullScreen: mainWindow.isFullScreen() };
   });
 
@@ -1891,10 +1904,24 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
 
   // Keep macOS bar padding and focus chrome in sync with native full screen.
   win.on('enter-full-screen', () => {
+    if (desiredFullScreen === false) {
+      fullScreenTransition = true;
+      win.setFullScreen(false);
+      return;
+    }
+    desiredFullScreen = null;
+    fullScreenTransition = false;
     sendMenuAction({ action: 'fullscreen-changed', active: true });
   });
 
   win.on('leave-full-screen', () => {
+    if (desiredFullScreen === true) {
+      fullScreenTransition = true;
+      win.setFullScreen(true);
+      return;
+    }
+    desiredFullScreen = null;
+    fullScreenTransition = false;
     sendMenuAction({ action: 'fullscreen-changed', active: false });
     if (focusMode) {
       focusMode = false;
