@@ -54,6 +54,7 @@ import {
 } from './cli.mjs';
 import { createActionStreamSplitter } from './stream-splitter.mjs';
 import { wrote } from '../writers.mjs';
+import { projectRules } from './project-rules.mjs';
 import { buildConversationPrompt, buildCruxPrompt, givenAs, givenIn } from './prompt.mjs';
 
 const VALID_SURFACES = new Set(['reader', 'studio', 'note', 'memory', 'discovery', 'library', 'graph', 'questions', 'sources', 'morning']);
@@ -1145,12 +1146,14 @@ export async function computeCrux(archiveDir, threadId, { agent = null, runner =
     );
   }
 
+  const rules = await projectRules(resolvedArchiveDir, judgeAgent, thread.anchor, question + first.text + second.text);
   const sent = await recordOutbound(resolvedArchiveDir, {
     agent: judgeAgent,
     purpose: 'conversation:crux',
     threadId: thread.id,
     place: thread.place || 'reader',
     items: [
+      ...rules.items,
       ...(question ? [{ ref: `${thread.id}:question`, kind: 'conversation-question', title: 'Reader question', text: question }] : []),
       { ref: `${thread.id}:${first.id}`, kind: 'conversation-turn', title: `${first.by} (${first.id})`, text: first.text },
       { ref: `${thread.id}:${second.id}`, kind: 'conversation-turn', title: `${second.by} (${second.id})`, text: second.text },
@@ -1169,7 +1172,7 @@ export async function computeCrux(archiveDir, threadId, { agent = null, runner =
 
   const raw = await streamAgentReply({
     agent: judgeAgent,
-    prompt: cruxPrompt,
+    prompt: cruxPrompt, rules,
     archiveDir: resolvedArchiveDir,
     outboundId: sent.id,
     signal,
@@ -1235,7 +1238,7 @@ export async function previewConversationOutbound(
     place,
     anchor: anchorForPreview,
     keptAnchor: existing ? existing.createdAt || 'before' : null,
-    contextItems: ctx.blocks,
+    contextItems: [...ctx.blocks, ...(await projectRules(archiveDir, canonicalAgent, anchorForPreview, prompt)).items],
     memoryEntries,
   });
   if (existing && Array.isArray(existing.turns) && existing.turns.length > 0) {
@@ -1810,6 +1813,14 @@ export async function runConversationTurn(
     if (controller.signal.aborted) {
       throw Object.assign(new Error('Stopped before the reply finished.'), { errorCode: 'stopped', aborted: true });
     }
+    const question = {
+      agent, prompt: effectivePrompt, place: resolvedPlace, graph: resolvedGraph, anchor: anchorForPreview,
+      contextBlocks: safeContextBlocks, relevantMemory: safeMemory, keptBack, priorTurns: priorTurnsForPrompt,
+      replyToTurn, askForCrux, allowRearrange, state: safeState, archiveContext, useMcp,
+    };
+    const basePrompt = buildConversationPrompt(question);
+    const rules = await projectRules(resolvedArchiveDir, agent, anchorForPreview, basePrompt);
+    ledgerItems.push(...rules.items);
     outboundRecord = await recordOutbound(resolvedArchiveDir, {
       agent,
       purpose: 'conversation',
@@ -1829,28 +1840,11 @@ export async function runConversationTurn(
       });
     }
 
-    const question = {
-      agent,
-      prompt: effectivePrompt,
-      place: resolvedPlace,
-      graph: resolvedGraph,
-      anchor: anchorForPreview,
-      contextBlocks: safeContextBlocks,
-      relevantMemory: safeMemory,
-      keptBack,
-      priorTurns: priorTurnsForPrompt,
-      replyToTurn,
-      askForCrux,
-      allowRearrange,
-      state: safeState,
-      archiveContext,
-      useMcp,
-    };
-    const fullPrompt = buildConversationPrompt(question);
+    const fullPrompt = rules.grant ? buildConversationPrompt({ ...question, project: true }) : basePrompt;
 
     await streamAgentReply({
       agent,
-      prompt: fullPrompt,
+      prompt: fullPrompt, rules,
       typed: effectivePrompt,
       archiveDir: resolvedArchiveDir,
       outboundId: outboundRecord.id,
@@ -1948,9 +1942,9 @@ export async function runConversationTurn(
       const said = await yourWords(resolvedArchiveDir, thread, agentTurn);
       const where = [resolvedAnchor, ...(resolvedAnchor?.refs || []).slice(0, 12).map((ref) => ({ ref }))].filter((x) => typeof x?.ref === 'string' && x.ref);
       // All that the agent was given and has read, and all you said here: of that nothing goes into a note about a book.
-      const read = useMcp ? await readWithTools(resolvedArchiveDir, agent, outboundRecord.id) : [];
+      const read = useMcp || rules.grant ? await readWithTools(resolvedArchiveDir, agent, outboundRecord.id) : [];
       const told = !read || getAgentIsolation(agent).canReadLocalFiles ? null : [
-        ...givenIn({ ...question, archiveLines }), ...read, givenAs([thread.turns.filter((t) => t.by === 'you').map((t) => t.text), (await listAboutYou(resolvedArchiveDir)).goes.map((e) => e.claim)]),
+        ...givenIn({ ...question, archiveLines }), givenAs(rules.text), ...read, givenAs([thread.turns.filter((t) => t.by === 'you').map((t) => t.text), (await listAboutYou(resolvedArchiveDir)).goes.map((e) => e.claim)]),
       ];
       memoryResult = await applyAgentMemoryActions(resolvedArchiveDir, agent, parsed.memory, exclusions, archiveMap, { said, where, told });
     } else if (parsed.parseError && /"memory"\s*:\s*\[\s*\{/.test(parsed.raw)) {

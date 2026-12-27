@@ -14,6 +14,7 @@ import '../themes/lucubration/theme.js';
 import { announce } from './check.js';
 import './carried.js';
 import './names.js';
+import './project-rules.js';
 import { run } from './commands.js';
 import { listen } from './live.js';
 import { keeps } from './mind/keeping.js';
