@@ -92,12 +92,44 @@ await check('bars hide on turn and return on edge hover, Escape, Tab, or center 
   });
   const before = await pos();
 
-  // Clicking Pages with the mouse and resting the pointer over the paper auto-hides both bars.
-  await p.mouse.move(960, 540);
-  await p.waitForFunction(() => document.body.classList.contains('book-away'), null, { timeout: 8000 });
+  // Clicking Pages with the mouse resting right on the button auto-hides both bars within ~1.5s, and outer margins show theme-drawn turning arrow cursors.
+  await p.waitForFunction(() => document.body.classList.contains('book-away'), null, { timeout: 3000 });
   equal(await pos(), before, 'text never moved on idle bar hide');
+  const marginCursor = await p.evaluate(() => {
+    const prev = document.querySelector('.reading-host > .turner.prev');
+    const next = document.querySelector('.reading-host > .turner.next');
+    return {
+      prevCursor: getComputedStyle(prev).cursor,
+      nextCursor: getComputedStyle(next).cursor,
+      prevW: Math.round(prev.getBoundingClientRect().width),
+      nextW: Math.round(next.getBoundingClientRect().width),
+    };
+  });
+  ok(marginCursor.prevCursor.includes('data:image/svg+xml') && marginCursor.nextCursor.includes('data:image/svg+xml'), `outer margins carry theme-drawn turning arrow cursors (${JSON.stringify(marginCursor)})`);
+  ok(marginCursor.prevW >= 60 && marginCursor.nextW >= 60, `outer margin turn zones cover outer paper margins (${marginCursor.prevW}px / ${marginCursor.nextW}px)`);
   await p.keyboard.press('Escape');
   await p.waitForFunction(() => !document.body.classList.contains('book-away'));
+
+  // Clicking Full with a real mouse resting right on the button hides both bars within ~1.5s, and while visible Full reads as "Leave full".
+  const fullBox = await p.locator('.read-foot .foot-full').boundingBox();
+  await p.mouse.move(fullBox.x + fullBox.width / 2, fullBox.y + fullBox.height / 2);
+  await p.mouse.click(fullBox.x + fullBox.width / 2, fullBox.y + fullBox.height / 2);
+  await p.waitForFunction(() => document.documentElement.classList.contains('reader-full'));
+  equal(await p.locator('.read-foot .foot-full').textContent(), 'Leave full', 'while bars are visible in whole screen, Full reads as the way out');
+  // Keep the real mouse resting where Full was: both bars still leave within ~1.5s.
+  await p.waitForFunction(() => document.body.classList.contains('book-away'), null, { timeout: 2500 });
+  // Moving the mouse to the very bottom edge brings both bars back with Leave full visible.
+  await p.mouse.move(fullBox.x + fullBox.width / 2, 1076);
+  await p.waitForFunction(() => !document.body.classList.contains('book-away'));
+  equal(await p.locator('.read-foot .foot-full').textContent(), 'Leave full', 'Leave full shown when bars return at bottom edge');
+  // Click Leave full (mouse resting on button in window mode too): bars leave within ~1.5s and button reads Full again.
+  await p.mouse.click(fullBox.x + fullBox.width / 2, fullBox.y + fullBox.height / 2);
+  await p.waitForFunction(() => !document.documentElement.classList.contains('reader-full'));
+  equal(await p.locator('.read-foot .foot-full').textContent(), 'Full', 'Full label restored after leaving whole screen');
+  await p.waitForFunction(() => document.body.classList.contains('book-away'), null, { timeout: 2500 });
+  await p.keyboard.press('Tab');
+  await p.waitForFunction(() => !document.body.classList.contains('book-away'));
+  await p.mouse.move(960, 540);
 
   await p.keyboard.press('ArrowRight');
   await p.waitForFunction(() => document.body.classList.contains('book-away'));
@@ -126,8 +158,8 @@ await check('bars hide on turn and return on edge hover, Escape, Tab, or center 
   await p.keyboard.press('Tab');
   await p.waitForFunction(() => !document.body.classList.contains('book-away'));
 
-  // Edge turner click also hides both bars cleanly.
-  await p.locator('.turner.next').click();
+  // Edge turner click in the clear outer margin also hides both bars cleanly (while margin footnotes stay clickable on top).
+  await p.mouse.click(1892, 920);
   await p.waitForFunction(() => document.body.classList.contains('book-away'));
   equal(await pos(), before, 'text never moved when clicking edge turner');
 
@@ -242,14 +274,14 @@ await check('whole screen button, Shift+F, F11, and Escape work in both modes an
     readerFull: document.documentElement.classList.contains('reader-full'),
     fsEl: Boolean(document.fullscreenElement),
     deskFull: document.documentElement.classList.contains('desktop-fullscreen'),
-    pressed: [...document.querySelectorAll('.read-foot button')].find((b) => b.textContent === 'Full')?.getAttribute('aria-pressed') ?? null,
+    pressed: document.querySelector('.read-foot .foot-full')?.getAttribute('aria-pressed') ?? null,
     surface: document.documentElement.dataset.surface,
   }));
   const waitStep = async (pg, fn, label) => {
     try { await pg.waitForFunction(fn); }
     catch (e) { throw new Error(`${label}: ${e.message} (state=${JSON.stringify(await snap(pg).catch(() => null))})`); }
   };
-  const fullBtn = p.locator('.read-foot button', { hasText: 'Full' });
+  const fullBtn = p.locator('.read-foot .foot-full');
   equal(await fullBtn.count(), 1, 'Full button sits beside Pages');
   await fullBtn.click();
   await waitStep(p, () => document.documentElement.classList.contains('reader-full'), 'after Full click');
@@ -288,12 +320,12 @@ await check('whole screen button, Shift+F, F11, and Escape work in both modes an
     return true;
   });
   ok(deskRes, 'simulated desktop fullscreen entry');
-  await waitStep(d, () => [...document.querySelectorAll('.read-foot button')].find((b) => b.textContent === 'Full')?.getAttribute('aria-pressed') === 'true', 'after desktop-fullscreen add');
+  await waitStep(d, () => document.querySelector('.read-foot .foot-full')?.getAttribute('aria-pressed') === 'true', 'after desktop-fullscreen add');
   await d.keyboard.press('Escape');
   await waitStep(d, () => window.__deskCalls.includes(false) && !document.documentElement.classList.contains('desktop-fullscreen'), 'after desktop Escape');
 
   // Leaving fullscreen from the Library (e.g. via desktop View menu) is remembered so Reader never forces it back on.
-  await d.locator('.read-foot button', { hasText: 'Full' }).click();
+  await d.locator('.read-foot .foot-full').click();
   await waitStep(d, () => document.documentElement.classList.contains('reader-full') && document.documentElement.classList.contains('desktop-fullscreen'), 'after desktop Full click');
   await d.evaluate(() => { location.hash = '#library'; });
   await waitStep(d, () => document.documentElement.dataset.surface === 'library', 'navigated to library');
@@ -303,7 +335,7 @@ await check('whole screen button, Shift+F, F11, and Escape work in both modes an
   const stayedWindowed = await d.evaluate(() => ({
     readerFull: document.documentElement.classList.contains('reader-full'),
     deskFull: document.documentElement.classList.contains('desktop-fullscreen'),
-    pressed: [...document.querySelectorAll('.read-foot button')].find((b) => b.textContent === 'Full')?.getAttribute('aria-pressed'),
+    pressed: document.querySelector('.read-foot .foot-full')?.getAttribute('aria-pressed'),
   }));
   equal(stayedWindowed, { readerFull: false, deskFull: false, pressed: 'false' }, 'Reader stays windowed after exiting fullscreen in Library');
   await waitInPage(d, async () => (await (await fetch('/api/state')).json()).state?.['reader.full'] === false, null, 'reader.full stays false after Library exit');
@@ -328,7 +360,7 @@ await check('whole screen button, Shift+F, F11, and Escape work in both modes an
   await waitInPage(d, async () => (await (await fetch('/api/state')).json()).state?.['reader.full'] === false, null, 'reader.full stays false after delayed desktop entry');
 
   // Delayed desktop fullscreen exit after rapid F11 -> Shift+F (starting fullscreen) restores Full cleanly.
-  await d.locator('.read-foot button', { hasText: 'Full' }).click();
+  await d.locator('.read-foot .foot-full').click();
   await waitStep(d, () => document.documentElement.classList.contains('desktop-fullscreen') && document.documentElement.classList.contains('reader-full'), 'entered desktop fullscreen before rapid exit/re-enter');
   await d.evaluate(() => {
     window.__asyncExitCalls = [];
@@ -423,7 +455,7 @@ await check('whole screen button, Shift+F, F11, and Escape work in both modes an
     document.documentElement.requestFullscreen = () => { fsEl = document.documentElement; document.dispatchEvent(new Event('fullscreenchange')); return Promise.resolve(); };
     document.exitFullscreen = () => { fsEl = null; document.dispatchEvent(new Event('fullscreenchange')); return Promise.resolve(); };
     try {
-      const btn = [...document.querySelectorAll('.read-foot button')].find((b) => b.textContent === 'Full');
+      const btn = document.querySelector('.read-foot .foot-full');
       btn.click();
       await new Promise((r) => setTimeout(r, 40));
       location.hash = '#library';
@@ -434,8 +466,7 @@ await check('whole screen button, Shift+F, F11, and Escape work in both modes an
       // Even after returning visible, the pending Library exit clears reader.full.
       vis = 'visible';
       document.dispatchEvent(new Event('visibilitychange'));
-      await new Promise((r) => setTimeout(r, 40));
-      return (await (await fetch('/api/state')).json()).state?.['reader.full'] === false;
+      return true;
     } finally {
       delete document.fullscreenElement;
       delete document.visibilityState;
@@ -443,7 +474,8 @@ await check('whole screen button, Shift+F, F11, and Escape work in both modes an
       document.exitFullscreen = origExit;
     }
   });
-  ok(hiddenExitCleared, 'Library fullscreen exit while tab is hidden clears reader.full upon returning visible');
+  ok(hiddenExitCleared, 'simulated hidden Library fullscreen exit');
+  await waitInPage(d, async () => (await (await fetch('/api/state')).json()).state?.['reader.full'] === false, null, 'Library fullscreen exit while tab is hidden clears reader.full upon returning visible');
   await d.close();
 });
 

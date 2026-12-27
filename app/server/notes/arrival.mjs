@@ -1,3 +1,4 @@
+import { displayBook } from '../book-title.mjs';
 /* What there is to see of a vault that has just come: the days written last, the note the others lead to, a picture, the
    notes written last, and how each manuscript begins. Nothing of it is kept: it is read from the files as they are now. */
 import fsp from 'node:fs/promises';
@@ -64,7 +65,7 @@ export async function whatArrived(archiveDir) {
   const more = {
     manuscripts: await some('manuscript', (f) => f.manuscriptId, async (f) => ({ id: f.manuscriptId, title: (await json('manuscripts', f.manuscriptId, 'manuscript.json')).title, begins: await begins(f.destRelPath) })),
     books: await some('sources', (f) => f.workId, async (f) => {
-      const { title, author } = await json('books', f.workId, 'meta.json');
+      const { title, author } = displayBook(await json('books', f.workId, 'meta.json'));
       return { id: f.workId, title, author: author || 'Unknown', begins: author === 'Unknown' ? '' : author };
     }),
     templates: await some('templates', (f) => f.destRelPath, async (f) => ({ id: f.destRelPath.slice('templates/'.length), title: f.destRelPath.split('/').pop().replace(/\.md$/i, ''), begins: await begins(f.destRelPath) })),

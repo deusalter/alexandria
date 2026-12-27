@@ -1,3 +1,4 @@
+import { displayBook } from '../book-title.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { safeResolve, readJsonIfExists, slugify, todayIso } from '../fs-atomic.mjs';
@@ -1276,7 +1277,7 @@ export async function loadArchiveSources(archiveDir, extraSources = []) {
       const bookDirs = await fs.readdir(booksDir, { withFileTypes: true });
       for (const entry of bookDirs) {
         if (!entry.isDirectory()) continue;
-        const meta = await readJsonIfExists(safeResolve(booksDir, entry.name, 'meta.json'), null);
+        const meta = displayBook(await readJsonIfExists(safeResolve(booksDir, entry.name, 'meta.json'), null));
         if (!meta || typeof meta !== 'object') continue;
         const workId = meta.id || entry.name;
         const src = {

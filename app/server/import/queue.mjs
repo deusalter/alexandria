@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { displayBook } from '../book-title.mjs';
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import {
@@ -95,7 +96,7 @@ function toPublicItem(rec) {
     state: rec.state,
   };
   if (rec.sourceUrl) out.sourceUrl = rec.sourceUrl;
-  if (rec.work) out.work = rec.work;
+  if (rec.work) out.work = displayBook(rec.work);
   if (rec.highlights) out.highlights = rec.highlights;
   if (rec.marks) out.marks = rec.marks;
   if (rec.same) out.same = rec.same;

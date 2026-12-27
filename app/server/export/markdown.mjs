@@ -1,3 +1,4 @@
+import { displayBook, displayChapter } from '../book-title.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { safeResolve, readJsonIfExists, fileNameFor, slugify, todayIso } from '../fs-atomic.mjs';
@@ -558,7 +559,8 @@ async function resolvePassageSource(archiveDir, params) {
     }
 
     const bookDir = safeResolve(archiveDir, 'books', workId);
-    const meta = await readJsonIfExists(safeResolve(bookDir, 'meta.json'), null);
+    const raw = await readJsonIfExists(safeResolve(bookDir, 'meta.json'), null);
+    const meta = displayBook(raw);
     if (meta) {
       if (!source.title) source.title = meta.title || '';
       if (!source.author) source.author = meta.author || '';
@@ -575,8 +577,9 @@ async function resolvePassageSource(archiveDir, params) {
         const files = await fs.readdir(textDir).catch(() => []);
         for (const f of files) {
           if (!f.endsWith('.json')) continue;
-          const ch = await readJsonIfExists(safeResolve(textDir, f), null);
-          if (ch && ch.id === targetTextId) {
+          const saved = await readJsonIfExists(safeResolve(textDir, f), null);
+          if (saved && saved.id === targetTextId) {
+            const ch = displayChapter(saved, raw);
             source.textId = ch.id;
             if (!source.chapterLabel && ch.label) source.chapterLabel = String(ch.label).trim();
             if (!source.chapter) source.chapter = ch.title || ch.label || '';
