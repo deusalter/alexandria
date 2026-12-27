@@ -2207,6 +2207,13 @@ function clearHillsForNotePlot() {
     const gapOwn = paperPad + rims[ownIdx] + rimMargin * 0.6;
     plotX = own.x + side * (gapOwn + targetW / 2);
     plotY = own.y;
+  } else if (C === 1) {
+    // One borrowed book and own notes: place the notebook page calmly to the left of the book at the same vertical centre.
+    const only = CL[0];
+    side = -1;
+    const gapOnly = paperPad + rims[0] + rimMargin * 0.6;
+    plotX = only.x - (gapOnly + targetW / 2);
+    plotY = only.y;
   }
 
   const pos = CL.map((c) => ({ x: c.x, y: c.y }));

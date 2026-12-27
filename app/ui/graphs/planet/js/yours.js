@@ -17,12 +17,21 @@ export const ring = ({ S, C, reduced, names = () => null }) => (notes) => {   //
   folders.forEach((f, k) => {
     const span = totalArc * share[k] / all - (folders.length > 1 ? GAP : 0), lines = Array.from({ length: lanes }, () => []);
     arcs.push({ from, span, mid: from + span / 2, name: f.name, unnamed: Boolean(f.unnamed) });
-    f.notes.forEach((n, q) => lines[(q * 5 + Math.floor(q / lanes) * 2) % lanes].push(n));
-    lines.forEach((line, l) => {
-      // spaced as words are, wide and narrow, from one end of the line to the other
-      const wide = line.map((n) => (count <= 16 ? 1 : 0.45 + ((n * 0.7548776662) % 1) ** 2 * 1.9)), full = wide.reduce((a, b) => a + b, 0) || 1; let s = 0;
-      line.forEach((n, q) => { lane[n] = l; angle[n] = from + span * (count <= 16 ? 0.12 + 0.76 * (s + wide[q] / 2) / full : 0.02 + 0.96 * (s + wide[q] / 2) / full); s += wide[q]; });
-    });
+    if (count <= 16) {
+      // Spread few notes cleanly across distinct orbital angles so none stack vertically on the same meridian.
+      f.notes.forEach((n, q) => {
+        lane[n] = q % lanes;
+        const frac = f.notes.length === 1 ? 0.5 : (q + 0.5) / f.notes.length;
+        angle[n] = from + span * (0.12 + 0.76 * frac);
+      });
+    } else {
+      f.notes.forEach((n, q) => lines[(q * 5 + Math.floor(q / lanes) * 2) % lanes].push(n));
+      lines.forEach((line, l) => {
+        // spaced as words are, wide and narrow, from one end of the line to the other
+        const wide = line.map((n) => 0.45 + ((n * 0.7548776662) % 1) ** 2 * 1.9), full = wide.reduce((a, b) => a + b, 0) || 1; let s = 0;
+        line.forEach((n, q) => { lane[n] = l; angle[n] = from + span * (0.02 + 0.96 * (s + wide[q] / 2) / full); s += wide[q]; });
+      });
+    }
     from += span + (folders.length > 1 ? GAP : 0);
   });
   let turn = 0, goal = 0, drift = 0, shown = 1, stood = '', last = '', after = null;   // after: what to bring, while the globe comes to rest

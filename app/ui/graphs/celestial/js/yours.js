@@ -13,9 +13,9 @@ export const milkyWay = ({ sky, project, edge, view, bring, light = () => null, 
   const { count, folders, weight, x, y, r, seen } = notes; Object.assign(river, { count, x, y, seen });
   // The bed of the river: an evenly wide band all round the pole, clear of the nearest constellation figures.
   const fewNotes = count > 0 && count <= 20;
-  const inner = sky.C ? Math.max(0.24, sky.rho[sky.pole] * 1.15) : 0.3, bed = new Float32Array(STEPS), wide = new Float32Array(STEPS), outers = new Float32Array(STEPS);
+  const inner = sky.C ? Math.max(0.24, sky.rho[sky.pole] * (fewNotes && count >= 6 ? 1.28 : 1.15)) : 0.3, bed = new Float32Array(STEPS), wide = new Float32Array(STEPS), outers = new Float32Array(STEPS);
   for (let s = 0; s < STEPS; s++) {
-    const a = s / STEPS * TAU; let outer = fewNotes && sky.C <= 4 ? inner + 0.44 : 1.75;
+    const a = s / STEPS * TAU; let outer = fewNotes && sky.C <= 4 ? inner + (count >= 6 ? 0.56 : 0.44) : 1.75;
     for (let c = 0; c < sky.C; c++) {
       if (c === sky.pole) continue;
       const [cx, cy, cz] = sky.centre[c], th = Math.acos(Math.max(-1, Math.min(1, cz))), R = sky.rho[c] * 1.36;

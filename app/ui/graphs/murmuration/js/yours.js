@@ -50,11 +50,12 @@ export const lanterns = ({ sky, home, there = home, reduced, corner = [0, 0], ni
       names.push({ text, pre, main, prePx, twoLines, wide, unnamed: Boolean(f.unnamed), px: fpx, at: onWater(mid, at, h) });
       let q = 0, n = 0;
       if (f.notes.length <= 6 && count <= 16) {
-        // With few notes, place each glowing lantern cleanly in calm foreground water so its title and golden thread read clearly.
+        // With few notes, place each glowing lantern cleanly in calm foreground water, always clear of the footer corner.
         f.notes.forEach((i, idx) => {
           const frac = (idx + 0.5) / f.notes.length;
           const sx = left + held * (0.14 + 0.72 * frac);
-          const sy = top + deep * (0.38 + 0.32 * ((idx + k) % 2 ? 0.85 : 0.25));
+          let sy = top + deep * (0.36 + 0.34 * ((idx + k) % 2 ? 0.85 : 0.22));
+          if (sx < corner[0] + 64 && sy > H - corner[1] - 34) sy = top + deep * (0.28 + 0.12 * (idx % 2));
           const [a, d] = onWater(sx, sy, h); px[i] = a; pd[i] = d;
         });
       } else while (n < f.notes.length) {

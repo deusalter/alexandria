@@ -341,7 +341,8 @@ export function yours(archive) {
     pen.clearRect(0, 0, w, h);
     painter.under(pen, dim);
     const activeThreads = threads.length ? threads : (!stand && chosen < 0 && chosenLink < 0 && ambientThreads.length ? ambientThreads : []);
-    const threadAlpha = threads.length ? dim : 0.72;
+    const inlineText = !threads.length && painter.world && notes.count > 0 && painter.written?.(0);
+    const threadAlpha = threads.length ? dim : (inlineText ? 0.34 : 0.72);
     if (activeThreads.length) {
       pen.lineCap = 'round';
       for (const t of activeThreads) {
@@ -352,11 +353,11 @@ export function yours(archive) {
         path.quadraticCurveTo(...by, ...b);
         pen.globalAlpha = threadAlpha * 0.55;
         pen.strokeStyle = painter.halo;
-        pen.lineWidth = threads.length ? 3 : 3.2;
+        pen.lineWidth = threads.length ? 3 : (inlineText ? 2.2 : 3.2);
         pen.stroke(path);
         pen.globalAlpha = threadAlpha * 0.95;
         pen.strokeStyle = painter.thread;
-        pen.lineWidth = threads.length ? 1.1 : 1.35;
+        pen.lineWidth = threads.length ? 1.1 : (inlineText ? 0.95 : 1.35);
         pen.stroke(path);
       }
       pen.globalAlpha = 1;
