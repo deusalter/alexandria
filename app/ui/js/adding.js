@@ -129,7 +129,7 @@ function listen() {
   });
 }
 /** The books that have come stand on the shelf within a moment, but not one redrawing for each. */
-function soon() { if (!fresh) fresh = setTimeout(show, added.length > 1 ? 2500 : 150); }
+function soon() { if (!fresh) fresh = setTimeout(show, waiting() || added.length > 1 ? 2500 : 150); }
 let shown = 0, newly = true; // newly: the next that comes is taken in hand, the first of what you just added
 async function show() {
   clearTimeout(fresh); fresh = 0;
@@ -416,11 +416,13 @@ export function takeDrops(page) {
 }
 
 // ---------- the line above the shelf, and the list it opens to ----------
+// One queue per window. Keep the same Stop button when its shelf is rebuilt between presses.
+let halt;
 /** Stands where books are added. Empty while there is nothing to say. */
 export function addingLine() {
   const root = h('div', { class: 'adding' });
   const word = h('button', { type: 'button', class: 'word', 'aria-expanded': 'false', 'aria-haspopup': 'dialog', onclick: () => turn(!open) });
-  const halt = h('button', { type: 'button', class: 'word', onclick: stop }, 'Stop');
+  halt ||= h('button', { type: 'button', class: 'word', onclick: stop }, 'Stop');
   const list = h('div', { class: 'adding-list even', role: 'dialog', 'aria-label': 'Being added', tabindex: '-1', hidden: true, onkeydown: e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); turn(false); word.focus(); } } });
   const rows = new Map(); // so that a row you are on stays when another changes
   const does = (item, label, action) => h('button', { type: 'button', class: 'word', onclick: () => act(item, action) }, label);

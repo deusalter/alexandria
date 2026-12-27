@@ -447,23 +447,30 @@ export async function leaveAsked(archiveDir, ms, id, only) { await locked(archiv
 // ---- a note or a folder of notes with another name ----
 const stem = (path) => path.slice(path.lastIndexOf('/') + 1).replace(/\.md$/i, '');
 const refNow = (ref, from, to) => (ref.startsWith('note:') ? 'note:' + renamed(ref.slice(5), from, to) : ref);
-function refsNow(list, from, to) { for (const e of list || []) { if (e.ref) e.ref = refNow(e.ref, from, to); refsNow(e.doubts, from, to); } }
+function refsNow(list, from, to, ref = x => refNow(x, from, to)) {
+  for (const e of list || []) { if (e.ref) e.ref = ref(e.ref); refsNow(e.doubts, from, to, ref); }
+}
 /** The shares of several, which are kept between their steps, and what they said of one another. */
-function sharesNow(r, from, to) {
-  const each = (l) => refsNow(l, from, to);
-  for (const p of r.parts || []) { each(p.got?.changes); each(p.got?.pages); each(p.got?.gone); each(p.got?.saw?.flatMap((s) => [s, s.against || {}])); each(p.doubts); if (p.read) p.read = Object.fromEntries(Object.entries(p.read).map(([k, v]) => [refNow(k, from, to), v])); }
+function sharesNow(r, from, to, ref = x => refNow(x, from, to)) {
+  const each = (l) => refsNow(l, from, to, ref);
+  for (const p of r.parts || []) { each(p.got?.changes); each(p.got?.pages); each(p.got?.gone); each(p.got?.saw?.flatMap((s) => [s, s.against || {}])); each(p.doubts); if (p.read) p.read = Object.fromEntries(Object.entries(p.read).map(([k, v]) => [ref(k), v])); }
   each(r.dropped); for (const e of [...r.changes, ...r.pages, ...r.gone]) each(e.doubts);
 }
 /** You have given it one: the work on it goes along, so that it stands there and can be taken back, and a page that is private by its new place is no longer sent on. */
 export async function renamedInAsked(archiveDir, from, to) {
-  const now = (path) => renamed(path, from, to), ref = (x) => refNow(x, from, to);
+  const filing = from instanceof Map ? from : null;
+  const now = filing ? path => filing.get(path) || path : path => renamed(path, from, to);
+  const ref = x => x.startsWith('note:') ? 'note:' + now(x.slice(5)) : x;
+  const moves = filing || [[from, to]];
   for (const m of await fs.readdir(safeResolve(archiveDir, 'manuscripts'), { withFileTypes: true }).catch(() => [])) if (m.isDirectory()) try {
-    const ms = m.name; await folderRenamed(archiveDir, ms, from, to); const ids = (await fs.readdir(dirOf(archiveDir, ms)).catch(() => [])).map((f) => f.replace(/\.json$/, '')).filter((id) => ID.test(id));
+    const ms = m.name; if (!filing) await folderRenamed(archiveDir, ms, from, to); const ids = (await fs.readdir(dirOf(archiveDir, ms)).catch(() => [])).map((f) => f.replace(/\.json$/, '')).filter((id) => ID.test(id));
     if (ids.length) await locked(archiveDir, ms, async () => { for (const id of ids) {
-      const r = await read(archiveDir, ms, id).catch(() => null), old = JSON.stringify(r); if (!r) continue; sharesNow(r, from, to); if (r.about?.path) r.about.path = now(r.about.path);
+      const r = await read(archiveDir, ms, id).catch(() => null), old = JSON.stringify(r); if (!r) continue;
+      sharesNow(r, from, to, ref);
+      if (r.about?.path) r.about.path = now(r.about.path);
       for (const e of [...r.changes, ...r.pages, ...r.gone.filter((g) => g.state !== 'made')]) if (e.path) { const was = e.path; e.path = now(was); if (e.ref) e.ref = ref(e.ref); for (const k of ['where', 'title']) if (e[k] === stem(was)) e[k] = stem(e.path); }
       for (const s of (r.found || []).flatMap((f) => [f.first, f.second])) if (s?.ref) s.ref = ref(s.ref);
-      if (r.within) { r.within.notes = (r.within.notes || []).map(now); for (const k of ['closed', 'read']) if (r.within[k]) r.within[k] = r.within[k].map(ref); } if (r.state === 'running') r.moved = [...(r.moved || []), [from, to]];
+      if (r.within) { r.within.notes = (r.within.notes || []).map(now); for (const k of ['closed', 'read']) if (r.within[k]) r.within[k] = r.within[k].map(ref); } if (r.state === 'running') r.moved = [...(r.moved || []), ...moves];
       if (JSON.stringify(r) !== old) await keep(archiveDir, ms, r);
     } });
   } catch { /* the others go along all the same */ }

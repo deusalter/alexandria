@@ -22,6 +22,59 @@ await check('a book and a manuscript share the shelf with their own words', asyn
   ok(line.includes(end.trim().split(/\s+/).slice(0, 3).join(' ')), 'draft opened on another line: ' + line.slice(0, 70));
 });
 
+await check('the cover and passage use plain words from the original numbered lines', async () => {
+  const p = await t.page('#library', { ready: '.shelf' });
+  const result = await p.evaluate(async () => {
+    const { firstLine, passage, shelfAccess } = await import('/ui/js/library-passage.js');
+    const rawText = '# Tides\n<!-- skip\nthis -->\n> *The gulls went first,* and then **Ada**.\n- [[Soundings|The tide]] was `low` at [dawn](shore.md).[^1]\n[^1]: a note';
+    const draft = { id: 'ms-tide', chapters: [{ id: 'ms-tide/01', rawText }] }, may = await shelfAccess();
+    const end = await passage(draft, may);
+    return [firstLine(draft, may), end.text, end.href, rawText === draft.chapters[0].rawText];
+  });
+  const first = 'The gulls went first, and then Ada.';
+  equal(result, [first, first + '\nThe tide was low at dawn.', '#studio/ms-tide/01?line=4', true], 'draft words');
+});
+
+await check('emphasis spanning verse ends at its own mark and leaves literal stars alone', async () => {
+  const p = await t.page('#library', { ready: '.shelf' });
+  const got = await p.evaluate(async () => {
+    const { firstLine, passage } = await import('/ui/js/library-passage.js'), may = () => true;
+    return Promise.all(['*', '**', '_'].map(async sign => {
+      const rawText = '# Boats\n\n' + sign + 'The gulls went first,\nand then the boats,\nand nobody counted them.' + sign + '\n\nCount 2 * 3 boats.*';
+      const draft = { id: 'ms-boats', chapters: [{ id: 'ms-boats/01', rawText }] };
+      const end = await passage(draft, may);
+      return [firstLine(draft, may), end.text, end.href];
+    }));
+  });
+  for (const result of got) equal(result, ['The gulls went first,', 'The gulls went first,\nand then the boats,\nand nobody counted them.\nCount 2 * 3 boats.*', '#studio/ms-boats/01?line=3'], 'verse');
+});
+
+await check('literal signs in verse and fenced code before it keep their places', async () => {
+  const p = await t.page('#library', { ready: '.shelf' });
+  const found = await p.evaluate(async () => {
+    const { firstLine, passage } = await import('/ui/js/library-passage.js'), may = () => true;
+    const rawText = ['```js', 'hidden()', '```', '*At the sea_wall,', 'count 2 * 3 boats.*', '', '\\*First', 'last\\*', '~~~~', 'code again', '~~~~'].join('\n');
+    const draft = { id: 'ms-wave', chapters: [{ id: 'ms-wave/01', rawText }] };
+    const end = await passage(draft, may);
+    return [firstLine(draft, may), end.text, end.href];
+  });
+  equal(found, ['At the sea_wall,', 'At the sea_wall,\ncount 2 * 3 boats.\n*First\nlast*', '#studio/ms-wave/01?line=4'], 'literal signs');
+});
+
+await check('a late passage can release its space after opening the web address field', async () => {
+  const p = await t.page('#library/w-moby-dick', { ready: '.lib-passage' });
+  await p.evaluate(async () => {
+    window.ALEXANDRIA.loadText = () => new Promise(resolve => { window.noPassage = () => resolve(null); });
+    (await import('/ui/js/router.js')).redraw();
+  });
+  await p.waitForFunction(() => window.noPassage && document.querySelector('.m-shelf.lib-paired'));
+  await p.locator('.lib-import').click();
+  await p.getByText('A web page', { exact: true }).click();
+  await p.waitForSelector('.adding-url-in');
+  await p.evaluate(() => window.noPassage());
+  await p.waitForSelector('.m-shelf:not(.lib-paired) #book-w-moby-dick');
+});
+
 await check('the sentence where you stopped links to its paragraph and offset', async () => {
   const p = await t.page('#library/w-moby-dick', { ready: '.lib-passage' });
   const at = await p.evaluate(async () => {

@@ -1697,7 +1697,9 @@ export function parseMarkdown(content, { fallbackTitle = 'Untitled', fileName = 
 
   // 4. Inline tags: `#tag` or `#nested/tag` (outside code, URLs, headings, entities)
   const tagRe = /(^|[\s([{"'.,;:!?])#([A-Za-z_\p{L}][\p{L}\p{N}_/-]*)/gu;
-  tagRe.lastIndex = frontMatter.bodyOffset;
+  // The expression consumes the space or newline before a tag. Include the
+  // closing line break so a tag at the very start of the body counts too.
+  tagRe.lastIndex = Math.max(0, frontMatter.bodyOffset - 1);
   while ((m = tagRe.exec(text)) !== null) {
     const hashPos = m.index + m[1].length;
     if (isProtected(hashPos)) continue;
