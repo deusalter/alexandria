@@ -1,14 +1,24 @@
 // A private reading aid. Never add the result to the editor, its selection or a request to an agent.
-import { on } from './bus.js';
+import { altKey, keyed } from './commands.js';
+import { emit, on } from './bus.js';
 import { h } from './dom.js';
 
 const PAUSE = 3200, GAP = 12;
 
 // Remember only the pair. A paragraph can move in its chapter, and a note can grow.
-async function mark({ ref, text }, other) {
-  const id = JSON.stringify([ref, ref.startsWith('note:') ? '' : text.trim().replace(/\s+/g, ' '), other]);
-  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(id));
-  return 'aside.' + Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2, '0')).join('');
+async function digest(text) {
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2, '0')).join('');
+}
+async function mark({ ref, text }, other, store) {
+  const id = 'aside.' + await digest(JSON.stringify([ref, other])), old = store.get(id, null);
+  if (ref.startsWith('note:')) return { id, old, hidden: !!old, next: true };
+  // Compare the paragraph by its words, as for books beside the draft. Keep no draft text.
+  const words = [...new Set(text.normalize('NFC').toLowerCase().match(/[\p{L}\p{N}]+/gu) || [])].slice(0, 128);
+  const bits = await Promise.all(words.map(async w => (await digest(id + w)).slice(0, 12)));
+  const saved = Array.isArray(old) ? old : [];
+  const hidden = saved.some(row => bits.filter(w => row.includes(w)).length >= .7 * Math.max(bits.length, row.length));
+  return { id, old, hidden, next: [...saved, bits] };
 }
 
 // The few words nearest the strongest cluster, cut only at word boundaries.
@@ -18,7 +28,7 @@ export function shortMatch({ excerpt, terms }) {
   const shared = new Set(terms), hits = parts.map(s => shared.has(s.toLowerCase().normalize('NFD').replace(/[^\p{L}]/gu, '')));
   for (const sentence of plain.split(/(?<=[.!?]) +/)) {
     const words = sentence.split(' ');
-    if (words.length <= 17 && words.filter(s => shared.has(s.toLowerCase().replace(/[^\p{L}]/gu, ''))).length >= shared.size) return sentence;
+    if (words.length <= 17 && words.filter(s => shared.has(s.toLowerCase().normalize('NFD').replace(/[^\p{L}]/gu, ''))).length >= shared.size) return sentence;
   }
   let at = 0, best = -1;
   for (let i = 0; i <= Math.max(0, parts.length - 13); i++) {
@@ -33,7 +43,7 @@ export function shortMatch({ excerpt, terms }) {
 // space() gives the margin, the line of the text and everything already beside the page.
 // The note lives outside the scrolling text. Only it moves when space becomes scarce.
 export function nearbyNote({ api, store, toast }, root, source, space) {
-  let timer, pending, current, button, page, frame, before, margin, left = false;
+  let timer, pending, current, button, page, frame, before, margin, left = false, reading = false;
   const events = new AbortController(), listen = (el, name, fn, capture = false) => el.addEventListener(name, fn, { capture, signal: events.signal });
   function release() {
     if (page && history.state?.besideNote) history.back();
@@ -85,11 +95,12 @@ export function nearbyNote({ api, store, toast }, root, source, space) {
     try {
       const { item } = await api('POST', '/api/connections/nearby-note', { ref: here.ref, text: here.text.slice(0, 32768) }, { signal: ac.signal });
       if (!item || ac.signal.aborted) return;
-      const id = await mark(here, item.ref);
-      if (ac.signal.aborted || store.get(id, false) || !room.host.isConnected) return;
+      const pair = await mark(here, item.ref, store);
+      if (ac.signal.aborted || pair.hidden || !room.host.isConnected) return;
       before = document.activeElement;
-      current = { item, source: here, id };
-      button = h('button', { type: 'button', class: 'nearby-note', title: 'Open beside the page (Alt W) · Put away (Alt Shift W)', 'aria-keyshortcuts': 'Alt+w Alt+Shift+w', onclick: open },
+      current = { item, source: here, ...pair };
+      const see = keyed('Alt W', 'Open beside the page'), away = keyed('Alt Shift W', 'Put away');
+      button = h('button', { type: 'button', class: 'nearby-note', title: see.title + ' · ' + away.title, 'aria-keyshortcuts': see['aria-keyshortcuts'] + ' ' + away['aria-keyshortcuts'], onclick: open },
         h('span', { class: 'nearby-title' }, item.title), h('span', { class: 'nearby-words' }, shortMatch(item)));
       if (room.watch) {
         margin = new MutationObserver(move);
@@ -111,11 +122,13 @@ export function nearbyNote({ api, store, toast }, root, source, space) {
       const where = note.content.indexOf(item.excerpt);
       if (where < 0) return wait();
       page = h('article', { class: 'nearby-note nearby-open', tabindex: '0', 'aria-label': item.title },
-        h('span', { class: 'nearby-title' }, item.title), note.content.slice(0, where), h('mark', null, item.excerpt), note.content.slice(where + item.excerpt.length));
+        h('span', { class: 'nearby-title' }, item.title), note.content.slice(0, where).replace(/^---\r?\n[^]*?\r?\n---\r?\n/, ''), h('mark', null, item.excerpt), note.content.slice(where + item.excerpt.length));
       button.hidden = true; button.after(page); place();
       if (page.hidden) return close();
       // Back closes just this reading, preserving the editor and its undo history.
+      reading = true;
       history.pushState({ ...history.state, besideNote: true }, '', location.href);
+      emit('address');
       page.focus({ preventScroll: true });
       page.scrollTop = Math.max(0, page.querySelector('mark').offsetTop - 50);
     } catch { if (was === current) wait(); }
@@ -127,23 +140,24 @@ export function nearbyNote({ api, store, toast }, root, source, space) {
     if (held && button?.isConnected) (before?.isConnected ? before : button).focus({ preventScroll: true });
   }
   function dismiss() {
-    const { id } = current, focus = before;
-    store.set(id, true, { immediate: true });
+    const { id, old, next } = current, focus = before;
+    store.set(id, next, { immediate: true });
     const held = (page || button).contains(document.activeElement);
     clear();
     if (held && before?.isConnected) before.focus({ preventScroll: true });
     toast('Put away', 9000, { label: 'Step back', run() {
-      store.set(id, false, { immediate: true });
+      store.set(id, old, { immediate: true });
       if (left) return;
       if (focus?.isConnected) focus.focus({ preventScroll: true });
       wait();
     } });
   }
   function key(e) {
-    if (!current || (page || button).hidden || e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey) return;
+    if (!current || (page || button).hidden || e.defaultPrevented || e.isComposing) return;
     const inside = (page || button).contains(e.target);
     if (!inside && !root.contains(e.target) && e.target !== document.body) return;
-    const shortcut = e.altKey && e.code === 'KeyW';
+    const shortcut = altKey(e) === 'w';
+    if (!shortcut && (e.metaKey || e.ctrlKey || e.altKey)) return;
     let act;
     if ((shortcut && e.shiftKey) || (inside && e.key === 'Delete')) act = dismiss;
     else if (shortcut) act = page ? close : open;
@@ -151,13 +165,13 @@ export function nearbyNote({ api, store, toast }, root, source, space) {
     if (act) { e.preventDefault(); e.stopImmediatePropagation(); act(); }
   }
   const changed = on('archive:changed', wait), elsewhere = on('elsewhere', ({ changes }) => {
-    if (!changes || changes.some(c => ['note-file', 'rules', 'asked'].includes(c.kind))) wait();
+    if (!changes || changes.some(c => ['note-file', 'note-doc', 'rules', 'asked'].includes(c.kind))) wait();
   });
-  listen(window, 'popstate', () => { if (page && !history.state?.besideNote) close(); });
+  listen(window, 'popstate', () => { if (reading && !history.state?.besideNote) { reading = false; if (page) close(); emit('address'); } });
   listen(window, 'keydown', key, true);
   listen(root, 'scroll', move, true);
   listen(window, 'resize', move);
   listen(root, 'input', wait);
   wait();
-  return { get visible() { return !!button && !(page || button).hidden; }, wait, move, clear, destroy() { left = true; changed(); elsewhere(); events.abort(); clear(); } };
+  return { get reading() { return !!page; }, get visible() { return !!button && !(page || button).hidden; }, wait, move, clear, destroy() { left = true; changed(); elsewhere(); events.abort(); clear(); } };
 }

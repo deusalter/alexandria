@@ -127,7 +127,7 @@ export function makeNear(room) {
     return { ref: room.id + '/' + String(p.n).padStart(2, '0'), text: p.text, at: p.from };
   }, source => {
     const view = room.view(), P = room.sides()?.P;
-    if (!P || room.narrow() || it || room.busy() || !on()) return;
+    if (!P || room.root.closest('.desk-host.only:not(.aside)') || room.narrow() || it || room.busy() || !on()) return;
     const line = view.coordsAtPos(source.at, 1);
     if (!line) return;
     const side = P.right.getBoundingClientRect(), page = view.scrollDOM.getBoundingClientRect();
@@ -162,7 +162,7 @@ export function makeNear(room) {
     const found = answer.items?.[0]; if (!found) { if (answer.asks && !before()) { wish = true; if (!resting) rests(); } return over(); }
     let rest = ['', '']; if (found.textId && found.blockId && found.kind === 'book') try { const t = await room.A.loadText(found.textId, { prefetch: false }), b = t.blocks.find((x) => x.id === found.blockId), text = b && textOf(b); if (text?.slice(found.start, found.end) === found.quote) rest = around(text, found.start, found.end); } catch { /* the words alone are enough */ }
     while (current() && (whole || performance.now() - typed < BREATH)) await new Promise((d) => (whole ? shut.push(d) : setTimeout(d, 60)));   // never while you type, nor over one you have opened
-    if (!current()) return; flight = null; const q = mine.p, now = room.view().state.sliceDoc(q.from, q.to); if (room.busy() || quiet || !samePlace(now, p.text)) return;
+    if (!current()) return; flight = null; const q = mine.p, now = room.view().state.sliceDoc(q.from, q.to); if (local.reading || room.busy() || quiet || !samePlace(now, p.text)) return;
     local.clear(); drop(); stand = { p: q, went: mine.went };
     it = { ...found, rest, read: { s: found.sentence, was: sent } }; it.signs = reads(it, room.view().state); room.sides()?.place(); draw(); settle(true);   // the footnotes first: where one stood a moment ago is no reason to give up
     wait(room.view().state);

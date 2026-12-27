@@ -16,7 +16,7 @@ async function entries(dir) {
   catch (e) { if (e.code === 'ENOENT') return []; throw e; }
 }
 
-async function edits(root) {
+async function edits(root, cache) {
   const names = new Set();
   for (const work of await entries(root)) {
     if (!work.isDirectory()) continue;
@@ -24,37 +24,53 @@ async function edits(root) {
     if (!(await entries(path.join(root, work.name))).some(e => e.name === 'asked' && e.isDirectory())) continue;
     for (const file of await entries(asked)) {
       if (!file.isFile() || !/^a-\d+\.json$/.test(file.name)) continue;
-      const r = JSON.parse(await fs.readFile(path.join(asked, file.name), 'utf8'));
-      for (const x of [...(r.changes || []), ...(r.pages || [])]) {
-        if (x.path && (x.state === 'made' || r.state === 'running')) names.add(same(x.path));
+      const key = path.join(asked, file.name);
+      let prev = cache.get(key);
+      try {
+        const st = await fs.stat(key), rev = [st.ino, st.size, st.mtimeMs, st.ctimeMs].join('/');
+        if (rev !== prev?.rev) {
+          const r = JSON.parse(await fs.readFile(key, 'utf8'));
+          const paths = [...(r.changes || []), ...(r.pages || [])]
+            .filter(x => x.path && (['making', 'made'].includes(x.state) || r.state === 'running')).map(x => same(x.path));
+          cache.set(key, prev = { rev, paths });
+        }
+      } catch (e) {
+        if (e.code === 'ENOENT') continue;
+        if (!(e instanceof SyntaxError)) throw e;
+        // A partial sync must not erase an earlier signature. Try the file again next time.
       }
+      for (const p of prev?.paths || []) names.add(p);
     }
   }
   return names;
 }
 
 export async function marginNote(dir, { text, ref, open, signal }) {
-  const [best] = await nearbyNotes(dir, { text, ref, limit: 1, signal });
-  if (!best || best.closed || best.terms.length < 4 || best.score < .73 || (open && open !== best.ref)) return null;
-  const file = best.ref.slice(5), root = path.resolve(dir);
-  if (!written.has(root)) written.set(root, edits(path.join(root, 'manuscripts')));
-  const bylines = written.get(root);
+  const choices = (await nearbyNotes(dir, { text, ref, limit: 5, signal }))
+    .filter(n => !n.closed && n.terms.length >= 4 && n.score >= .73 && (!open || open === n.ref));
+  if (!choices.length) return null;
+  const root = path.resolve(dir);
+  if (!written.has(root)) written.set(root, new Map());
+  const cache = written.get(root);
   try {
-    if ((await bylines).has(same(file))) return null;
-    const note = await getNote(dir, file);
-    if (!note.allowAgents || !note.content?.includes(best.excerpt) || note.title !== best.title) return null;
-    const { by, author, agent } = note.frontMatter;
-    if (agent || [by, author].some(name => name && !/^(?:you|me|human)$/i.test(name))) return null;
+    const bylines = await edits(path.join(root, 'manuscripts'), cache);
     const chapters = ref.startsWith('ms-') ? await chaptersOfTwo(dir) : null;
-    const rules = await exclusionsForAgents(dir);
-    signal.throwIfAborted();
-    const access = agentAccess(rules);
-    if (written.get(root) !== bylines || !access(file).allowed) return null;
-    if (chapters ? chapters.get(ref)?.unsure || matchExclusion(rules, ref, {}, { chapters }) : !access(ref.slice(5)).allowed) return null;
-    return { ref: best.ref, title: note.title, excerpt: best.excerpt, terms: best.terms, ...(open && { content: note.content }) };
+    for (const best of choices) {
+      const file = best.ref.slice(5);
+      if (bylines.has(same(file))) continue;
+      const note = await getNote(dir, file).catch(() => null);
+      if (!note?.allowAgents || !note.content?.includes(best.excerpt) || note.title !== best.title) continue;
+      const signed = Object.entries(note.frontMatter || {}).some(([key, value]) =>
+        value && (/^agent$/i.test(key) || (/^(?:by|authors?)$/i.test(key) && !/^(?:you|me|human)$/i.test(String(value).trim()))));
+      if (signed) continue;
+      const rules = await exclusionsForAgents(dir), access = agentAccess(rules);
+      signal.throwIfAborted();
+      if (written.get(root) !== cache) return null;
+      if (chapters ? chapters.get(ref)?.unsure || matchExclusion(rules, ref, {}, { chapters }) : !access(ref.slice(5)).allowed) return null;
+      if (access(file).allowed) return { ref: best.ref, title: note.title, excerpt: best.excerpt, terms: best.terms, ...(open && { content: note.content }) };
+    }
   } catch (e) {
     if (signal.aborted) throw e;
-    forgetBylines(dir);
-    return null;
   }
+  return null;
 }

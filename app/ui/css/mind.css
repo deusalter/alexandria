@@ -398,11 +398,12 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 /* Only in the free space beside the text. */
 .nearby-note { position: absolute; box-sizing: border-box; padding: 0; margin: 0; border: 0; background: none; pointer-events: auto; user-select: none; text-align: start; color: var(--ground-ink); font: var(--t-2)/1.5 var(--f-you); overflow-wrap: anywhere; }
 .nearby-note[hidden] { display: none; }
-.nearby-title { display: block; font: var(--t-3)/1.35 var(--f-you); color: var(--ink-you); margin-bottom: .2em; }
+.desk-host.only:not(.aside) .nearby-note { display: none; }
+.nearby-title { display: block; font: var(--t-3)/1.35 var(--f-you); color: var(--ground-you, var(--ground-ink)); margin-bottom: .2em; }
 .nearby-words { display: block; color: color-mix(in srgb, var(--ground-ink) 50%, var(--ground-soft)); text-wrap: pretty; }
 .nearby-note:is(:hover, :focus-visible) .nearby-title { text-decoration: underline; text-underline-offset: .18em; }
 .nearby-note:focus-visible { outline: 1px solid currentColor; outline-offset: 4px; }
-.nearby-open { white-space: pre-wrap; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.nearby-open { user-select: text; white-space: pre-wrap; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .nearby-open mark { color: inherit; background: color-mix(in srgb, var(--ink-you) 14%, transparent); }
 
 /* beside a note: the notes it leads to, level with the line that names them, and the sentences that lead here */

@@ -67,6 +67,16 @@ try {
   assert.equal(await ask('Copper shutters hid the ruined observatory.'), null);
   assert.equal(await ask('A sealed envelope under the velvet cushion.'), null);
   const target = (await ask(scenes[1][2])).ref;
+  const synced = path.join(asked, 'a-0002.json');
+  fs.writeFileSync(synced, JSON.stringify({ changes: [{ state: 'making', path: target.slice(5) }] }));
+  assert.equal(await ask(scenes[1][2]), null);
+  fs.writeFileSync(synced, JSON.stringify({ changes: [] }));
+  fs.writeFileSync(path.join(asked, 'a-0003.json'), '{');
+  put('Another postmark', '---\nAuthor: Claude Code\n---\n' + scenes[1][2]);
+  put('A postmark', scenes[1][2]);
+  await syncNoteIndex(root);
+  await setExclusion(root, 'note:The Winter Post/A postmark.md', true);
+  assert.equal((await ask(scenes[1][2]))?.ref, target);
   assert.equal((await ask(scenes[1][2], target)).content, scenes[1][1]);
   await setExclusion(root, target, true);
   assert.equal(await ask(scenes[1][2], target), null);
