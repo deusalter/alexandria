@@ -585,6 +585,37 @@ try {
     await plate(was === 'day' ? 'night' : 'proof');
   });
 
+  await runner.check('a book card lists paragraph notes and marked passages above plain chapters', async () => {
+    const chs = await page.evaluate(wid => ALEXANDRIA.texts.filter(t => t.workId === wid).map(t => t.id), book.id);
+    const later = chs.at(-1);
+    must(chs.length >= 2 && later !== chs[0], `expected at least two chapters, got ${chs.length}`);
+    const annRes = await fetch(`${srv.baseUrl}/api/annotations`, {
+      method: 'POST',
+      headers: { ...srv.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ textId: later, block: 1, start: 0, end: 18, quote: 'The wind rose late', kind: 'note', note: 'Shoreline benchmark' }),
+    });
+    must(annRes.ok, `annotation failed: ${annRes.status}`);
+    await at('graph');
+    await ready();
+    await page.evaluate(async id => {
+      const { graphHost } = await import('/ui/js/places/graph.js');
+      graphHost.post({ type: 'graph.control', op: 'go', id });
+    }, book.id);
+    await card.waitFor();
+    const rows = await page.evaluate(() =>
+      [...document.querySelectorAll('.gc-ties button')].map(b => ({
+        to: b.dataset.toId,
+        inside: b.dataset.inside,
+        label: b.getAttribute('aria-label') || '',
+      })),
+    );
+    const firstChapterIdx = rows.findIndex(r => r.to === chs[0]);
+    const noteIdx = rows.findIndex(r => r.label.includes('Shoreline benchmark'));
+    const markedIdx = rows.findIndex(r => r.to === `${later}:1` || r.label.startsWith('marked:'));
+    must(noteIdx >= 0 && noteIdx < firstChapterIdx, `note should appear above chapter 1: ${JSON.stringify(rows)}`);
+    must(markedIdx >= 0 && markedIdx < firstChapterIdx, `marked passage should appear above chapter 1: ${JSON.stringify(rows)}`);
+  });
+
   await runner.check('no errors in the page', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();

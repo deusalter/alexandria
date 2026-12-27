@@ -649,11 +649,35 @@ function layoutRealGraph(clusters, nodes, edges, members, degree, seed, prevPosi
   const GOLD = Math.PI * (3 - Math.sqrt(5));
   const placed = [];
 
-  // If the person now has an own-work cluster (`ownWork === 1`) that was NOT already anchored at (0,0) in `prevClusters`
-  // (for example, they viewed a book first and then created their first manuscript), re-anchor cleanly with own work at (0,0).
+  // Re-anchor cleanly around own work whenever:
+  // 1) An own-work cluster (`ownWork === 1`) is not yet at `(0,0)` in `prevClusters` (e.g. first manuscript created after viewing a book), or
+  // 2) A cluster with a direct own-work tie (such as a newly cited book) still sits farther from `(0,0)` than the average untied cluster.
   const primaryOwnCi = clusters.findIndex((c) => c.ownWork === 1);
   const prevPrimaryOwn = primaryOwnCi >= 0 && prevClusters ? prevClusters.get(clusters[primaryOwnCi].id) : null;
-  const ownNeedsCenter = primaryOwnCi >= 0 && (!prevPrimaryOwn || Math.hypot(prevPrimaryOwn.x, prevPrimaryOwn.y) > 0.02);
+  let ownNeedsCenter = primaryOwnCi >= 0 && (!prevPrimaryOwn || Math.hypot(prevPrimaryOwn.x, prevPrimaryOwn.y) > 0.02);
+  if (!ownNeedsCenter && primaryOwnCi >= 0 && prevClusters) {
+    let untiedDistSum = 0;
+    let untiedCount = 0;
+    for (let ci = 0; ci < K; ci++) {
+      if (clusters[ci].ownWork || ownTie[ci] > 0) continue;
+      const p = prevClusters.get(clusters[ci].id);
+      if (p) {
+        untiedDistSum += Math.hypot(p.x, p.y);
+        untiedCount += 1;
+      }
+    }
+    if (untiedCount > 0) {
+      const meanUntied = untiedDistSum / untiedCount;
+      for (let ci = 0; ci < K; ci++) {
+        if (clusters[ci].ownWork || ownTie[ci] <= 0) continue;
+        const p = prevClusters.get(clusters[ci].id);
+        if (p && Math.hypot(p.x, p.y) > meanUntied + 0.04) {
+          ownNeedsCenter = true;
+          break;
+        }
+      }
+    }
+  }
 
   if (reusedClusterCount > 0 && !ownNeedsCenter) {
     // Keep existing cluster centres right where they were; place only new clusters around them.
@@ -826,16 +850,34 @@ function layoutRealGraph(clusters, nodes, edges, members, degree, seed, prevPosi
     const mem = members[ci].slice().sort((a, b) => degree[b] - degree[a] || a - b);
     const M = mem.length;
     const rot = ((fnv1aHash(cl.id) ^ (seed * 2654435761)) >>> 0) / 4294967296 * Math.PI * 2;
+    const prevCl = prevClusters && prevClusters.get(cl.id);
+    const clMoved = Boolean(
+      ownNeedsCenter ||
+      (prevCl && (Math.hypot(cl.x - prevCl.x, cl.y - prevCl.y) > 0.005 || Math.abs(cl.r - (prevCl.r || cl.r)) > 0.02))
+    );
     for (let k = 0; k < M; k++) {
       const ni = mem[k];
       const nd = nodes[ni];
       nd.degree = degree[ni];
       nd.weight = Math.round((0.12 + 0.88 * (Math.log(1 + degree[ni]) / denom)) * 1000) / 1000;
       const prevNd = prevNodes && prevNodes.get(nd.id);
-      if (prevNd && prevNd.clusterId === cl.id) {
+      if (prevNd && prevNd.clusterId === cl.id && !clMoved) {
         nd.x = prevNd.x;
         nd.y = prevNd.y;
         pinnedNodes[ni] = 1;
+      } else if (prevNd && prevNd.clusterId === cl.id && prevCl) {
+        // Cluster moved (e.g. re-anchored around own work): preserve local arrangement translated & scaled into the new disc.
+        const rScale = prevCl.r > 1e-4 ? cl.r / prevCl.r : 1;
+        nd.x = cl.x + (prevNd.x - prevCl.x) * rScale;
+        nd.y = cl.y + (prevNd.y - prevCl.y) * rScale;
+        const dx = nd.x - cl.x;
+        const dy = nd.y - cl.y;
+        const d = Math.hypot(dx, dy);
+        const lim = cl.r * 0.92;
+        if (d > lim && d > 1e-6) {
+          nd.x = cl.x + (dx / d) * lim;
+          nd.y = cl.y + (dy / d) * lim;
+        }
       } else if (k === 0) {
         nd.x = cl.x;
         nd.y = cl.y;

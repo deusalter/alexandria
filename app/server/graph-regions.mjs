@@ -150,7 +150,8 @@ export function partitionFolderRegions(linkedNotes, opts = {}) {
       const avg = totalNotes / Math.max(1, major.length);
       const needMore = major.length < minRegions;
       const skewed = top.total > avg * 1.85 && major.length < splitTargetMax;
-      if (!needMore && !skewed) break;
+      const giantDominates = top.total > Math.max(avg * 2.4, totalNotes * 0.42);
+      if (!needMore && !skewed && !giantDominates) break;
 
       const expanded = childrenOf(top);
       if (!expanded) break;
@@ -161,7 +162,7 @@ export function partitionFolderRegions(linkedNotes, opts = {}) {
       if (nextMajor.length >= splitTargetMax) {
         const nextAvg = totalNotes / Math.max(1, nextMajor.length);
         const giant = buckets
-          .filter((b) => b.total > nextAvg * 2.4 && canSplit(b))
+          .filter((b) => b.total > Math.max(nextAvg * 2.4, totalNotes * 0.42) && canSplit(b))
           .sort((a, b) => b.total - a.total || (a.path < b.path ? -1 : 1))[0];
         if (!giant) break;
       }
@@ -237,11 +238,11 @@ export function partitionFolderRegions(linkedNotes, opts = {}) {
     const majorSpecs = prevRegions.filter((r) => r && !r.quiet && typeof r.path === 'string');
     const quietSpec = prevRegions.find((r) => r && r.quiet);
     const freshMajorCount = fresh.regions.filter((r) => !r.quiet).length;
-    const grewNewStructure = majorSpecs.length < minRegions && freshMajorCount >= majorSpecs.length + 2;
+    const grewNewStructure = majorSpecs.length < minRegions && freshMajorCount > majorSpecs.length;
     if (majorSpecs.length > 0 && majorSpecs.length <= maxRegions && !grewNewStructure) {
       const sortedSpecs = majorSpecs.slice().sort((a, b) => b.path.length - a.path.length || (a.path < b.path ? -1 : 1));
       const bySpec = new Map(majorSpecs.map((s) => [s.path, []]));
-      const unmatched = [];
+      const unmatchedByFolder = new Map();
       for (let i = 0; i < notes.length; i++) {
         const n = notes[i];
         const fp = cleanPath(n.folder);
@@ -254,7 +255,28 @@ export function partitionFolderRegions(linkedNotes, opts = {}) {
           }
         }
         if (hit !== null) bySpec.get(hit).push(n);
-        else unmatched.push(n);
+        else {
+          let arr = unmatchedByFolder.get(fp);
+          if (!arr) { arr = []; unmatchedByFolder.set(fp, arr); }
+          arr.push(n);
+        }
+      }
+      // Mirror `childrenOf()`: a handful (< 4) of direct notes sitting in a split parent folder fold into its
+      // leading child region rather than spawning a spurious quiet region or disappearing from drill-down.
+      const unmatched = [];
+      for (const [fp, list] of unmatchedByFolder) {
+        let folded = false;
+        if (fp && list.length < 4) {
+          const childSpec = majorSpecs.find((s) => s.path.startsWith(fp + '/'));
+          if (childSpec) {
+            const target = bySpec.get(childSpec.path);
+            for (let i = 0; i < list.length; i++) target.push(list[i]);
+            folded = true;
+          }
+        }
+        if (!folded) {
+          for (let i = 0; i < list.length; i++) unmatched.push(list[i]);
+        }
       }
       const neededSlots = majorSpecs.length + (unmatched.length > 0 ? 1 : 0);
       const allNonEmpty = majorSpecs.every((s) => (bySpec.get(s.path)?.length || 0) > 0);

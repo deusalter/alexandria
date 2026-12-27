@@ -266,6 +266,24 @@ await check('region hysteresis re-splits flat growth, caps at maxRegions, and ca
   const rSplit = partitionFolderRegions(childNotes, { minRegions: 7, maxRegions: 12, prevRegions: prevSpec });
   assert.equal(rSplit.regions.length, 8, `Expected 8 regions after flat folder grew children, got ${rSplit.regions.length}`);
 
+  // 6 flat folders of 40 each -> moving one folder's notes into two children of 20 must re-split to 7 regions
+  const sixFlat = Array.from({ length: 240 }, (_, i) => ({ id: `f-${i}`, folder: `F${(i % 6) + 1}`, title: `F${i}` }));
+  const rSix = partitionFolderRegions(sixFlat, { minRegions: 7, maxRegions: 12 });
+  assert.equal(rSix.regions.length, 6);
+  const prevSix = rSix.regions.map((r) => ({ path: r.path, name: r.name, quiet: r.quiet }));
+  const sixSplit = sixFlat.map((n, idx) => (n.folder === 'F1' ? { ...n, folder: idx % 2 === 0 ? 'F1/Left' : 'F1/Right' } : n));
+  const rSeven = partitionFolderRegions(sixSplit, { minRegions: 7, maxRegions: 12, prevRegions: prevSix });
+  assert.equal(rSeven.regions.length, 7, `Expected 7 regions when a flat folder split into two children, got ${rSeven.regions.length}`);
+
+  // Fresh tree with 8 children of 100 under one parent + 10 other top folders of 20 each must split the 800-note giant
+  const giantTree = [];
+  for (let c = 1; c <= 8; c++) for (let i = 0; i < 100; i++) giantTree.push({ id: `g-${c}-${i}`, folder: `Giant/Sub${c}`, title: `G${c}-${i}` });
+  for (let t = 1; t <= 10; t++) for (let i = 0; i < 20; i++) giantTree.push({ id: `o-${t}-${i}`, folder: `Other${String(t).padStart(2, '0')}`, title: `O${t}-${i}` });
+  const rGiant = partitionFolderRegions(giantTree, { minRegions: 7, maxRegions: 12 });
+  assert.ok(rGiant.regions.length <= 12, `Expected <= 12 regions, got ${rGiant.regions.length}`);
+  const maxGiantRegion = Math.max(...rGiant.regions.filter((r) => !r.quiet).map((r) => r.notes.length));
+  assert.ok(maxGiantRegion <= 150, `Giant 800-note parent should split instead of staying ${maxGiantRegion}/1000`);
+
   // 12 equal top folders + 1 note in a 13th folder must never exceed 12 regions
   const twelve = Array.from({ length: 240 }, (_, i) => ({ id: `t-${i}`, folder: `Top${String((i % 12) + 1).padStart(2, '0')}`, title: `T${i}` }));
   const r12 = partitionFolderRegions(twelve, { minRegions: 7, maxRegions: 12 });
@@ -380,6 +398,60 @@ await check('end-to-end cache: reading state lights a book, Scholar citations li
     if (nestedRegion) {
       const gNested = await getCachedGraph(dir, { seed: 1, group: nestedRegion.id });
       assert.ok(gNested && gNested.nodes.some((n) => n.type === 'note'), `Group drilldown on nested region ${nestedRegion.folder} must return its notes`);
+    }
+
+    // First-draft member node translation: single cached book at (0,0) -> creating first draft moves BOTH book cluster AND book node off (0,0)
+    const dirOne = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-graph-reanchor-'));
+    try {
+      await ensureArchiveLayout(dirOne);
+      const impOne = await importEpubBuffer(dirOne, createSampleEpub({ title: 'Lone Book', author: 'Author', year: '1890' }), 'lone.epub');
+      const g1 = await getCachedGraph(dirOne, { seed: 1 });
+      const b1 = g1.nodes.find((n) => n.id === impOne.work.id);
+      assert.ok(b1 && Math.hypot(b1.x, b1.y) < 0.01, 'Lone book starts at centre');
+      const ms1 = await createManuscript(dirOne, { title: 'My First Draft', kind: 'novel' });
+      await saveManuscriptChapter(dirOne, ms1.manuscript.id, 1, { title: 'Ch 1', text: 'Opening lines.' });
+      const g2 = await getCachedGraph(dirOne, { seed: 1 });
+      const b2 = g2.nodes.find((n) => n.id === impOne.work.id);
+      const bCl = g2.clusters[b2.cluster];
+      assert.ok(Math.hypot(bCl.x, bCl.y) > 0.05, 'Book cluster moved off (0,0) after first draft');
+      assert.ok(Math.hypot(b2.x - bCl.x, b2.y - bCl.y) <= bCl.r + 0.02, `Book node (${b2.x},${b2.y}) must move with its cluster (${bCl.x},${bCl.y}, r=${bCl.r})`);
+      assert.ok(Math.hypot(b2.x, b2.y) > 0.05, `Book node must not stay stuck at (0,0), got (${b2.x},${b2.y})`);
+    } finally {
+      try { await closeArchiveIndex(dirOne); } catch {}
+      await fs.rm(dirOne, { recursive: true, force: true }).catch(() => {});
+    }
+
+    // Split folder drilldown: 10 direct notes in A + 20 in A/B + 20 in A/C -> ?group= for A returns ONLY 10 notes;
+    // and 1 direct note in A folded into A/B is included in A/B's drilldown.
+    const dirSplit = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-graph-split-'));
+    try {
+      await ensureArchiveLayout(dirSplit);
+      const mkNotes = async (rel, count, prefix) => {
+        const abs = path.join(dirSplit, 'notes', ...rel.split('/'));
+        await fs.mkdir(abs, { recursive: true });
+        for (let i = 0; i < count; i++) await fs.writeFile(path.join(abs, `${prefix}-${i}.md`), `# ${prefix} ${i}\n\nText ${i}.\n`, 'utf8');
+      };
+      await mkNotes('A', 10, 'direct');
+      await mkNotes('A/B', 20, 'b');
+      await mkNotes('A/C', 20, 'c');
+      const gSplit = await getCachedGraph(dirSplit, { seed: 1 });
+      const clA = gSplit.clusters.find((c) => c.kind === 'folder' && c.folder === 'A');
+      assert.ok(clA, 'Direct notes in A get their own region');
+      const gDrillA = await getCachedGraph(dirSplit, { seed: 1, group: clA.id });
+      const drillANotes = gDrillA.nodes.filter((n) => n.type === 'note');
+      assert.equal(drillANotes.length, 10, `Drilldown on direct A must return 10 notes, got ${drillANotes.length}`);
+
+      // Now remove 9 direct notes in A so only 1 remains (folded into child A/B)
+      for (let i = 1; i < 10; i++) await fs.unlink(path.join(dirSplit, 'notes', 'A', `direct-${i}.md`));
+      const gFolded = await getCachedGraph(dirSplit, { seed: 1 });
+      const clAB = gFolded.clusters.find((c) => c.kind === 'folder' && c.folder === 'A/B');
+      assert.ok(clAB, 'A/B region exists');
+      const gDrillAB = await getCachedGraph(dirSplit, { seed: 1, group: clAB.id });
+      const drillABNotes = gDrillAB.nodes.filter((n) => n.type === 'note');
+      assert.equal(drillABNotes.length, 21, `Drilldown on A/B must include the 1 folded direct note in A, got ${drillABNotes.length}`);
+    } finally {
+      try { await closeArchiveIndex(dirSplit); } catch {}
+      await fs.rm(dirSplit, { recursive: true, force: true }).catch(() => {});
     }
   } finally {
     try { await closeArchiveIndex(dir); } catch {}

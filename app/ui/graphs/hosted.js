@@ -256,14 +256,14 @@ export function hosted(g) {
             }
             if (hasNote && !seen.has(otherIdx)) {
               seen.add(otherIdx);
-              list.push({ k: ck, otherIdx, rank: 2.5, weight: edges[ck].weight || 0 });
+              list.push({ k: ck, otherIdx, rank: 2.5, weight: edges[ck].weight || 0, marked: true });
             }
           }
         }
       }
     }
     list.sort((a, b) => b.rank - a.rank || b.weight - a.weight || a.k - b.k);
-    const tie = ({ k, otherIdx }) => ({ ...aboutLink(k), to: about(otherIdx) });
+    const tie = ({ k, otherIdx, marked }) => ({ ...aboutLink(k), ...(marked ? { marked: true } : {}), to: about(otherIdx) });
     say({ type: 'graph.select', node: { ...about(i), tied: list.length, ties: list.slice(0, TIES).map(tie) } });
   }
   function chooseLink(k) {

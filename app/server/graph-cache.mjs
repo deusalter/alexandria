@@ -7,6 +7,7 @@ import { cachedManuscript, cachedQuestion, naturalSort, splitParagraphs } from '
 import { loadAllDiscoveries } from './connections/store.mjs';
 import { getCachedSourcesMap } from './scholar/sources.mjs';
 import { parseCitations } from './scholar/citations.mjs';
+import { partitionFolderRegions } from './graph-regions.mjs';
 import {
   STOP_WORDS,
   BOILERPLATE_RE,
@@ -1296,10 +1297,22 @@ export async function getCachedGraph(archiveDir, { seed = 1, group = null, notes
     let subCorpus;
     let subNoteTermLinks = [];
     if (groupFolders) {
-      const cleanFolder = (raw) => String(raw || '').trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
-      const folderPrefixes = [...groupFolders].map(cleanFolder);
-      const matchesGroup = (fp) => folderPrefixes.some((p) => (p === '' ? fp === '' : fp === p || fp.startsWith(p + '/')));
-      const subNotes = noteData.linkedNotes.filter((n) => matchesGroup(cleanFolder(n.folder)));
+      // Use the exact same folder region partitioner as the main graph so split folders (direct notes vs
+      // child regions) and folded single notes match the default graph's membership 1-to-1.
+      const defaultRegionSpecs = (defaultGraph.clusters || [])
+        .filter((c) => c && c.kind === 'folder')
+        .map((c) => ({ path: typeof c.folder === 'string' ? c.folder : '', name: c.name || '', quiet: Boolean(c.quiet) }));
+      const { regions } = partitionFolderRegions(noteData.linkedNotes, {
+        minRegions: 7,
+        maxRegions: 12,
+        prevRegions: defaultRegionSpecs.length ? defaultRegionSpecs : null,
+      });
+      const targetPath = typeof targetCluster.folder === 'string' ? targetCluster.folder : '';
+      const matched = targetCluster.quiet
+        ? regions.find((r) => r.quiet)
+        : regions.find((r) => !r.quiet && r.path === targetPath)
+          || regions.find((r) => r.folders && r.folders.some((f) => groupFolders.has(f)));
+      const subNotes = matched ? matched.notes : [];
       const subNoteIds = new Set(subNotes.map((n) => n.id));
       const subNoteLinks = noteData.noteLinks.filter((l) => subNoteIds.has(l.srcId) && subNoteIds.has(l.targetId));
       subNoteTermLinks = (cachedRelations.noteTermLinks || []).filter((l) => subNoteIds.has(l.noteId));
