@@ -125,7 +125,9 @@ function drawTethers(P, body, col, view, z) {
   let no = 0; for (const it of P.items.left.filter((x) => x._shown).sort((a, b) => a._y - b._y)) {
     const who = it.el.querySelector('.who'), far = view?.spread && it._ar.left >= view.middle; let mark = who?.querySelector('.who-no'); if (who) { if (far) { if (!mark) who.append(mark = Object.assign(document.createElement('span'), { className: 'who-no' })); mark.textContent = ++no; } else mark?.remove(); }
     if (far) { number(it, no, 'a-' + (it.agent || '')); continue; }
-    if (!it.under && !away(it, 'left')) line(from.get(it).right - body.left + 6, high(it, 'left') + 12 * z, page.left - body.left - 8, it._ar.top - body.top + 12, 'agent a-' + (it.agent || ''));
+    // A comparison points to the sentence under inspection without moving its list.
+    const target = it.tether ? it.tether() : it._ar;
+    if (target && !it.under && !away(it, 'left')) line(from.get(it).right - body.left + 6, high(it, 'left') + 12 * z, page.left - body.left - 8, target.top - body.top + 12, 'agent a-' + (it.agent || ''));
   }
 }
 
