@@ -778,6 +778,37 @@ await inLanes(runner.check, [/^(a note you|words typed|the window asks|before th
     must((await keep()) === 'failed' && tries <= 2, `tried ${tries} times`);
     await page.unroute('**/api/memory');
     must((await keep()) === 'kept', 'today was not kept');
+    // a refused title on a cleared draft fails close, retains the title for retry, and does not discard the draft
+    put('Garden/Ideas.md', 'Existing.\n');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await at('/new/Garden');
+    await page.waitForSelector('.ns-title:focus');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('x');
+    await open('Garden/Untitled.md');
+    await waitForCondition(() => has('Garden/Untitled.md') && read('Garden/Untitled.md') === 'x', 'autosaved draft for refused rename');
+    await page.keyboard.press('Backspace');
+    await waitForCondition(() => read('Garden/Untitled.md') === '', 'cleared draft before refused rename');
+    await page.click('.ns-title');
+    await page.keyboard.type('Ideas');
+    must((await keep()) === 'failed', 'duplicate title on cleared draft refuses close');
+    must((await page.inputValue('.ns-title')) === 'Ideas', 'attempted title is retained for retry');
+    must(has('Garden/Untitled.md'), 'refused rename does not discard the draft');
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type('Fresh Ideas');
+    must((await keep()) === 'kept', 'retried unique title saves on close');
+    await waitForCondition(() => has('Garden/Fresh Ideas.md') && !has('Garden/Untitled.md'), 'retried title moved the draft');
+    // a new autosaved note cleared before closing the window leaves no empty file behind
+    await at('/new/Garden');
+    await page.waitForSelector('.ns-title:focus');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('x');
+    await open('Garden/Untitled.md');
+    await waitForCondition(() => has('Garden/Untitled.md') && read('Garden/Untitled.md') === 'x', 'autosaved draft');
+    await page.keyboard.press('Backspace');
+    await waitForCondition(() => read('Garden/Untitled.md') === '', 'cleared draft autosaved');
+    must((await keep()) === 'kept', 'window closes cleanly after discarding empty draft');
+    await waitForCondition(() => !has('Garden/Untitled.md'), 'closing window discards empty autosaved draft');
   });
 });
 await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
