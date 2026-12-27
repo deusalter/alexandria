@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { fold } from '../../ui/js/match.js';
 import { tagsAsked } from '../../ui/js/mind/tags.js';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -810,11 +811,12 @@ export async function listNotes(
     sync = false,
     among = [],
     near = false,
+    finder = null,
     partial = false,
   } = {}
 ) {
   const folderNorm = validateRelPath(folder, { allowEmpty: true });
-  const { db } = await forDisplay(archiveDir, sync, partial);
+  const { db, folders } = await forDisplay(archiveDir, sync, partial);
   const access = agentAccess(await readPrivacyDoc(archiveDir));
 
   const cap = Math.max(1, Math.min(5000, Number(limit) || 500));
@@ -824,7 +826,8 @@ export async function listNotes(
   if (tagged && !asked.rest) sort = 'updated';
 
   if (among.length || (typeof q === 'string' && q.trim() && (!tagged || asked.rest))) {
-    const { total, rows } = among.length ? queryNamed(db, among) : queryListSearch(db, tagged ? asked.rest : q, {
+    const search = !among.length && ['notes', 'files'].includes(finder);
+    const { total, rows, fileCount } = among.length ? queryNamed(db, among) : queryListSearch(db, tagged ? asked.rest : q, {
       tagged,
       folder: folderNorm,
       recursive,
@@ -833,8 +836,19 @@ export async function listNotes(
       limit: cap,
       offset: off,
       nearlyToo: near,
+      finder: search ? finder : null,
     });
+    const named = [];
+    if (search && finder === 'notes' && !off && !tagged) {
+      const name = fold(q.trim().normalize('NFC'));
+      for (const path of folders) if (path && fold(path.split('/').pop().normalize('NFC')) === name) named.push({ path, notes: 0 });
+      if (named.length) {
+        const counts = db.prepare("SELECT folder, count(*) AS n FROM files WHERE kind IN ('markdown','text') GROUP BY folder").all();
+        for (const f of named) for (const r of counts) if (r.folder === f.path || r.folder.startsWith(f.path + '/')) f.notes += r.n;
+      }
+    }
     return {
+      ...(search && finder === 'notes' && !off ? { fileCount, folders: named } : {}),
       total,
       limit: cap,
       offset: off,
