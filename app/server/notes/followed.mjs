@@ -19,8 +19,8 @@ export function renamedIn(x, nameOf, key = '') {
 const called = (rel) => path.posix.basename(rel).replace(/\.(?:md|markdown|txt)$/i, ''), folderOf = (rel) => (path.posix.dirname(rel) === '.' ? '' : path.posix.dirname(rel));
 
 /** moved: { from, to, isDir }. Returns the files that were written, below the archive. */
-export async function refsFollow(archiveDir, { from, to, isDir }) {
-  const nameOf = (s) => (s === `note:${from}` ? `note:${to}` : isDir && s.startsWith(`note:${from}/`) ? `note:${to}${s.slice(5 + from.length)}` : null), wrote = [];
+export async function refsFollow(archiveDir, { from, to, isDir, filing }) {
+  const nameOf = filing ? s => s.startsWith('note:') && filing.has(s.slice(5)) ? 'note:' + filing.get(s.slice(5)) : null : (s) => (s === `note:${from}` ? `note:${to}` : isDir && s.startsWith(`note:${from}/`) ? `note:${to}${s.slice(5 + from.length)}` : null), wrote = [];
   /** A passage of a discovery says what its note is called, and in which folder it is; a title that the note gives itself stays. */
   const passages = (doc) => (Array.isArray(doc.nodes) ? { ...doc, nodes: doc.nodes.map((n) => {
     const now = typeof n?.ref === 'string' && nameOf(n.ref); if (!now) return n; const [was, is] = [n.ref.slice(5), now.slice(5)];
