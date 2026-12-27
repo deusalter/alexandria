@@ -813,6 +813,18 @@ export function mountHome(host, route, ctx) {
     return nonEmpty ? Number(nonEmpty.n) : null;
   }
 
+  function computeStrands(chs) {
+    if (chs.length === 1 && Number(chs[0].words || 0) === 0) return [];
+    const writtenCount = chs.filter((c) => (c.words || 0) > 0).length;
+    if (writtenCount < 3) return [];
+    return selectStrands({
+      people,
+      plansByN,
+      selectedN,
+      chapterNs: chs.map((c) => Number(c.n)),
+    });
+  }
+
   function renderPanorama() {
     const chs = chapters();
     const groups = groupByActs(parts(), chs);
@@ -832,16 +844,7 @@ export function mountHome(host, route, ctx) {
     stripEl.classList.toggle('is-early', isEarlyBook);
     stripEl.dataset.earlyCount = isEarlyBook ? String(chs.length) : '';
 
-    const writtenCount = chs.filter((c) => (c.words || 0) > 0).length;
-    currentStrands =
-      isSoloThought || writtenCount < 3
-        ? []
-        : selectStrands({
-            people,
-            plansByN,
-            selectedN,
-            chapterNs: chs.map((c) => Number(c.n)),
-          });
+    currentStrands = computeStrands(chs);
     panoramaEl.classList.toggle('has-strands', currentStrands.length > 0);
 
     // Solo thought stage: large centered slip resting over waiting sewing cords
@@ -2348,15 +2351,7 @@ export function mountHome(host, route, ctx) {
       if (freshPeople) people = freshPeople;
       if (freshNotes?.notes) peopleNotes = freshNotes.notes;
       const chs = chapters();
-      const isSolo = chs.length === 1 && Number(chs[0].words || 0) === 0;
-      currentStrands = isSolo
-        ? []
-        : selectStrands({
-            people,
-            plansByN,
-            selectedN,
-            chapterNs: chs.map((c) => Number(c.n)),
-          });
+      currentStrands = computeStrands(chs);
       panoramaEl.classList.toggle('has-strands', currentStrands.length > 0);
       scheduleStrandsRedraw();
       if (!rightPane.contains(document.activeElement)) {
@@ -2469,10 +2464,7 @@ export function mountHome(host, route, ctx) {
       people = peopleRes;
       peopleNotes = peopleNotesRes?.notes || {};
       const liveChs = chapters();
-      const isSolo = liveChs.length === 1 && Number(liveChs[0].words || 0) === 0;
-      currentStrands = isSolo
-        ? []
-        : selectStrands({ people, plansByN, selectedN, chapterNs: liveChs.map((c) => Number(c.n)) });
+      currentStrands = computeStrands(liveChs);
       panoramaEl.classList.toggle('has-strands', currentStrands.length > 0);
       scheduleStrandsRedraw();
       refreshChapterNotes();

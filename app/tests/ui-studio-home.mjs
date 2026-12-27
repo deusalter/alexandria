@@ -562,8 +562,10 @@ await check('early book (up to 4 chapters) sets open leaf large without scrollba
       { n: 2, title: 'The Salt Tally', text: '' },
     ],
   });
+  await a.api('GET', `/api/manuscripts/${t.MS}/people?now=1`);
   const p = await open(a, `#studio/${t.MS}/home`);
   await p.waitForSelector('.sh-panorama.is-early .sh-chapter.is-early-lead');
+  await p.waitForTimeout(250);
 
   // Keyboard focus on the already-open chapter shows ONE mark (no outer outline on .sh-chapter or double outline on .sh-sheet)
   await p.keyboard.press('Tab');
