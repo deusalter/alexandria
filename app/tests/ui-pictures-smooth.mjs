@@ -217,7 +217,8 @@ try {
 
     // Scenario C: While one is drawn (washes blooming on blank sheet + blurred draft reveal)
     await page.keyboard.press('Home');
-    await page.waitForTimeout(400);
+    await page.waitForSelector('.sh-blank[data-here]');
+    await page.waitForFunction(() => !document.querySelector('.sh-blank .sh-foot')?.inert);
     await page.locator('.sh-blank .choice >> text=Cloisonné').click();
     await page.fill('.sh-blank input.sh-title', 'amber lantern over dark glass');
     await page.click('.sh-who button[data-agent=claude]');

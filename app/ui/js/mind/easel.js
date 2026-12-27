@@ -4,7 +4,7 @@ import { on } from '../bus.js';
 import { h } from '../dom.js';
 
 const PATIENCE = 40_000; // a planet of six thousand things on a slow computer
-let stand = null, // { src, frame, ready }
+let stand = null, // { src, frame, ready, loaded }
   now = null, // the one that is being drawn
   old = false, // the archive has changed since then: the things on the stand are not what they were
   going = 0;
@@ -32,18 +32,20 @@ function open(src) {
     tabindex: '-1',
     'aria-hidden': 'true',
   });
-  const ready = new Promise((done, no) => {
+  const rec = { src, frame, ready: null, loaded: false };
+  rec.ready = new Promise((done, no) => {
     const hear = e => {
       if (e.source !== frame.contentWindow || e.data?.type !== 'graph.ready') return;
       removeEventListener('message', hear);
+      rec.loaded = true;
       done();
     };
     addEventListener('message', hear);
     setTimeout(() => (removeEventListener('message', hear), no(new Error('The graph could not be drawn on this computer.'))), PATIENCE);
   });
-  ready.catch(() => stand?.frame === frame && letGo());
+  rec.ready.catch(() => stand?.frame === frame && letGo());
   document.body.append(frame);
-  return (stand = { src, frame, ready });
+  return (stand = rec);
 }
 const LEFT = Symbol('left'); // why one was not drawn to its end: it was stopped, or another goes first
 async function draw(it) {
@@ -56,7 +58,7 @@ async function draw(it) {
   await or(page.wear(it.composition));
   // It rests once everything has its place and its name, on a slow computer after many seconds.
   for (const end = performance.now() + PATIENCE / 2; performance.now() < end && !page.resting();) await or(wait(50));
-  await or(wait(350)); // names that fade in
+  if (it.sizes.some(how => how.names !== false)) await or(wait(350)); // names that fade in
   const out = [];
   for (const how of it.sizes) out.push(await or(page.picture(how)));
   return out;
@@ -73,8 +75,10 @@ async function work() {
       now.done(await draw(now));
     } catch (e) {
       if (e !== LEFT) now.no(e);
-      else if (now.signal?.aborted) now.no(stopped());
-      else queue.unshift(now); // drawn after the one it was left for
+      else if (now.signal?.aborted) {
+        if (!stand?.loaded) letGo(); // do not leave a half-loaded WebGL graph churning behind a scroll
+        now.no(stopped());
+      } else queue.unshift(now); // drawn after the one it was left for
     }
   }
   now = null;

@@ -17,6 +17,8 @@ import { PAINTED, all, forgive, make, making, onChange, pictureOf, takeIn, throw
 import { pictures } from './easel.js';
 
 const BLANK = 'blank';
+const LIVE_RADIUS = 2; // sheets within this many steps of the middle stay painted and animated; farther ones are culled
+const UNLOAD_RADIUS = 4; // saved paintings farther than this release their decoded image bitmap
 let place = null, // while it is open: { show(c, words), fly }
   last = null, // the sheet you had before you
   wish = '', // written, and not yet given to an agent
@@ -47,7 +49,7 @@ export function paintFor(what, wear) {
 // ---------- the five as they are ----------
 const DRAWN = Object.entries(PAINTED).map(([graph, title]) => ({ id: `plain-${graph}`, graph, title, plain: true }));
 let today = new Map(); // id of a painting → the address of it on your graph as it is now
-let drawn = new Map(); // `graph light` → { src, pencil, dark }: addresses of its picture and of one to lie under the blank sheet
+let drawn = new Map(); // `graph light` → { src?, pencil?, dark?, srcP?, pencilP? }
 let made = [], // the addresses of all that was drawn here of your things as they are now
   old = []; // and as they were, which an open page may still show
 const addressOf = blob => (made.push(URL.createObjectURL(blob)), made.at(-1));
@@ -63,36 +65,124 @@ on('archive:changed', () => {
   letGo();
 });
 const keyOf = graph => `${graph} ${graph === 'pixelfield' && document.documentElement.dataset.light}`;
-function draws(graph) {
+async function isDark(blob) {
+  const img = await createImageBitmap(blob, { resizeWidth: 8, resizeHeight: 5 }),
+    at = new OffscreenCanvas(8, 5).getContext('2d');
+  at.drawImage(img, 0, 0);
+  img.close();
+  const d = at.getImageData(0, 0, 8, 5).data;
+  let light = 0;
+  for (let i = 0; i < d.length; i += 4) light += (d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11) / 255 / 40;
+  return light < 0.45;
+}
+/** Draws either the full plain picture (1600) or the bare pencil one (1280, nameless), only what is asked for now. */
+function draws(graph, { pencil = false, signal = null } = {}) {
   const key = keyOf(graph),
     now = drawn;
-  if (!now.has(key))
-    now.set(
-      key,
-      pictures(graph, null, [{ width: 1600 }, { width: 1280, names: false }], { hangs: true }).then(
-        async ([whole, bare]) => {
-          const img = await createImageBitmap(bare, { resizeWidth: 8, resizeHeight: 5 }),
-            at = new OffscreenCanvas(8, 5).getContext('2d');
-          at.drawImage(img, 0, 0);
-          const d = at.getImageData(0, 0, 8, 5).data;
-          let light = 0;
-          for (let i = 0; i < d.length; i += 4) light += (d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11) / 255 / 40;
-          return { src: addressOf(whole), pencil: addressOf(bare), dark: light < 0.45 };
+  let rec = now.get(key);
+  if (!rec) now.set(key, (rec = {}));
+  if (pencil) {
+    if (rec.pencil) return Promise.resolve(rec);
+    if (!rec.pencilP)
+      rec.pencilP = pictures(graph, null, [{ width: 1280, names: false }], { hangs: true, signal }).then(
+        async ([bare]) => {
+          rec.pencil = addressOf(bare);
+          rec.dark = await isDark(bare);
+          return rec;
         },
         e => {
-          now.delete(key);
+          rec.pencilP = null;
           throw e;
         },
-      ),
+      );
+    return rec.pencilP;
+  }
+  if (rec.src) return Promise.resolve(rec);
+  if (!rec.srcP)
+    rec.srcP = pictures(graph, null, [{ width: 1600 }], { hangs: true, signal }).then(
+      ([whole]) => {
+        rec.src = addressOf(whole);
+        return rec;
+      },
+      e => {
+        rec.srcP = null;
+        throw e;
+      },
     );
-  return now.get(key);
+  return rec.srcP;
 }
 
-// Colour runs over wet paper, and dries darker at its edge: two noises push it about, a wide one and a fine one.
-const WATER = `<svg class="unseen" aria-hidden="true"><filter id="sh-water" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">
-<feTurbulence type="fractalNoise" baseFrequency=".006 .008" numOctaves="4" seed="7" result="wide"/><feDisplacementMap in="SourceGraphic" in2="wide" scale="220" xChannelSelector="R" yChannelSelector="G" result="run"/>
-<feTurbulence type="fractalNoise" baseFrequency=".05" numOctaves="3" seed="3" result="fine"/><feDisplacementMap in="run" in2="fine" scale="16" xChannelSelector="G" yChannelSelector="R"/><feGaussianBlur stdDeviation=".8"/>
-</filter></svg>`;
+// ---------- off-critical-path image helpers (no live full-sheet filters, no decode in the way of the hand) ----------
+const blotCache = new Map(); // `hex|i` → offscreen 256x256 canvas with baked watercolor wash
+function blotSvg(hex, i) {
+  const c = /^#[0-9a-f]{3,8}$/i.test(hex) ? hex : '#888',
+    s1 = 7 + i * 3,
+    s2 = 3 + i * 5;
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256"><defs>` +
+    `<radialGradient id="g"><stop offset="0%" stop-color="${c}" stop-opacity=".48"/><stop offset="40%" stop-color="${c}" stop-opacity=".50"/>` +
+    `<stop offset="82%" stop-color="${c}" stop-opacity=".70"/><stop offset="95%" stop-color="${c}" stop-opacity="1"/><stop offset="100%" stop-color="${c}" stop-opacity="0"/></radialGradient>` +
+    `<filter id="w" x="-35%" y="-35%" width="170%" height="170%" color-interpolation-filters="sRGB">` +
+    `<feTurbulence type="fractalNoise" baseFrequency=".022 .028" numOctaves="4" seed="${s1}" result="wide"/>` +
+    `<feDisplacementMap in="SourceGraphic" in2="wide" scale="52" xChannelSelector="R" yChannelSelector="G" result="run"/>` +
+    `<feTurbulence type="fractalNoise" baseFrequency=".16" numOctaves="3" seed="${s2}" result="fine"/>` +
+    `<feDisplacementMap in="run" in2="fine" scale="5" xChannelSelector="G" yChannelSelector="R"/>` +
+    `<feGaussianBlur stdDeviation=".4"/></filter></defs>` +
+    `<circle cx="128" cy="128" r="72" fill="url(#g)" filter="url(#w)"/></svg>`
+  );
+}
+function paintBlot(slot, hex, i) {
+  const key = `${hex}|${i}`,
+    cached = blotCache.get(key);
+  const put = src => {
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = 256;
+    cv.getContext('2d').drawImage(src, 0, 0);
+    slot.replaceChildren(cv);
+  };
+  if (cached) return void put(cached);
+  const img = new Image();
+  img.decoding = 'async';
+  img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(blotSvg(hex, i));
+  img.decode().then(
+    () => {
+      const hold = document.createElement('canvas');
+      hold.width = hold.height = 256;
+      hold.getContext('2d').drawImage(img, 0, 0);
+      if (blotCache.size > 48) blotCache.clear();
+      blotCache.set(key, hold);
+      if (slot.isConnected) put(hold);
+    },
+    () => {},
+  );
+}
+/** Pre-blurs a draft image ONCE at a small size so revealing look 1 → look 2 → done never runs a full-sheet CSS blur. */
+async function softDraft(src, look) {
+  const img = Object.assign(new Image(), { decoding: 'async', src });
+  await img.decode();
+  const [w, h, blur] = look === 2 ? [320, 200, 2] : [112, 70, 2.5];
+  const cv = document.createElement('canvas');
+  cv.width = w;
+  cv.height = h;
+  const pen = cv.getContext('2d');
+  pen.filter = `blur(${blur}px)`;
+  pen.drawImage(img, 0, 0, w, h);
+  return cv.toDataURL('image/jpeg', 0.85);
+}
+/** Draws a tiny soft-focus copy of a decoded image for a compositor-only opacity fade-out (no blur animation). */
+function softVeil(img) {
+  const cv = document.createElement('canvas');
+  cv.className = 'sh-pic sh-was';
+  cv.width = 96;
+  cv.height = 60;
+  cv.getContext('2d').drawImage(img, 0, 0, 96, 60);
+  return cv;
+}
+function loadImg(img, src) {
+  const load = window.__alexandriaLoadImage;
+  if (load && !src.startsWith('blob:') && !src.startsWith('data:')) load(img, src);
+  else img.src = src;
+}
 
 /** The place. graph: { dressed() the picture your graph has on, shown() which graph it is, puts(c, img) your choice of one,
     takesOff(), fly(c, img) }. */
@@ -100,12 +190,72 @@ export function picturesPlace(main, graph) {
   const strip = h('ol', { class: 'sheets', tabindex: '-1', 'aria-label': 'Pictures of your graph' }),
     said = h('p', { class: 'unseen', 'aria-live': 'polite' }),
     root = h('div', { class: 'page mind pictures' }, h('h1', { class: 'unseen' }, 'Pictures of your graph'), strip, said);
-  root.insertAdjacentHTML('beforeend', WATER);
   main.append(root);
   const five = [...DRAWN].sort((a, b) => (b.graph === graph.shown()) - (a.graph === graph.shown())); // the one you have first
-  const sheets = new Map(); // id → { el, foot, c }
+  const sheets = new Map(); // id → { el, foot, c, img, wantSrc, loadedSrc }
   let gone = false,
-    at = null; // the sheet in the middle
+    at = null, // the sheet in the middle
+    stepW = 0, // cached distance between adjacent sheet centres
+    firstMid = 0, // cached scrollLeft of the first sheet
+    seeking = null, // id being smoothly scrolled to by bring(), so an intermediate scroll pause does not hijack it
+    seekEnd = 0,
+    scrollRaf = 0,
+    prefetchT = 0,
+    hangCtrl = null; // AbortController for the one background (hangs: true) easel job, aborted immediately when scrolling starts
+
+  function stopHang() {
+    clearTimeout(stopped);
+    if (hangCtrl) {
+      hangCtrl.abort();
+      hangCtrl = null;
+    }
+  }
+  function measureStep() {
+    const first = strip.firstElementChild,
+      second = first?.nextElementSibling;
+    if (!first) return;
+    firstMid = first.offsetLeft + first.offsetWidth / 2 - strip.clientWidth / 2;
+    stepW = second ? second.offsetLeft - first.offsetLeft : first.offsetWidth;
+  }
+  const indexAtScroll = () => {
+    const kids = strip.children;
+    if (!kids.length) return 0;
+    if (stepW > 0) return Math.max(0, Math.min(kids.length - 1, Math.round((strip.scrollLeft - firstMid) / stepW)));
+    const x = strip.scrollLeft;
+    let best = 0,
+      near = Infinity;
+    for (let i = 0; i < kids.length; i++) {
+      const d = Math.abs(middle(kids[i]) - x);
+      if (d < near) ((near = d), (best = i));
+    }
+    return best;
+  };
+  function ensureImg(s) {
+    if (!s || !s.wantSrc || s.loadedSrc === s.wantSrc) return;
+    s.loadedSrc = s.wantSrc;
+    loadImg(s.img, s.wantSrc);
+    s.img.decode?.().catch(() => {});
+  }
+  /** Keeps only sheets near the middle live (painted & animated) and decodes only what is on screen or one step away. */
+  function syncWindow(centerIdx, { idle = false } = {}) {
+    const kids = strip.children;
+    for (let i = 0; i < kids.length; i++) {
+      const el = kids[i],
+        id = el.dataset.id,
+        s = sheets.get(id),
+        dist = Math.abs(i - centerIdx);
+      const far = dist > LIVE_RADIUS;
+      if (el.hasAttribute('data-far') !== far) el.toggleAttribute('data-far', far);
+      if (s && s.wantSrc) {
+        if (dist <= 1) ensureImg(s);
+        else if (dist === 2 && idle) ensureImg(s);
+        else if (dist > UNLOAD_RADIUS && s.loadedSrc) {
+          s.img.removeAttribute('src');
+          s.loadedSrc = null;
+        }
+      }
+    }
+  }
 
   // ---------- moving ----------
   const order = () => [...strip.children].map(el => el.dataset.id);
@@ -113,20 +263,66 @@ export function picturesPlace(main, graph) {
   function bring(id, { slow = true } = {}) {
     const el = sheets.get(id)?.el;
     if (!el) return;
-    strip.scrollTo({ left: middle(el), behavior: slow && !still() ? 'smooth' : 'instant' });
+    const ids = order(),
+      idx = ids.indexOf(id);
+    if (idx >= 0) syncWindow(idx);
+    const animate = slow && !still();
+    seeking = animate ? id : null;
+    clearTimeout(seekEnd);
+    if (animate) seekEnd = setTimeout(() => (seeking = null), 800);
+    strip.scrollTo({ left: middle(el), behavior: animate ? 'smooth' : 'instant' });
     settle(id);
+  }
+  function scheduleCurrent(id) {
+    stopHang();
+    clearTimeout(prefetchT);
+    const ids = order(),
+      idx = ids.indexOf(id);
+    if (idx >= 0) {
+      syncWindow(idx);
+      prefetchT = setTimeout(() => !gone && at === id && syncWindow(idx, { idle: true }), 180);
+    }
+    const s = sheets.get(id);
+    if (!s) return;
+    if (id === BLANK) {
+      blank.ensurePencil();
+      return;
+    }
+    if (s.c?.plain) {
+      if (s.img.src) return;
+      const cached = drawn.get(keyOf(s.c.graph));
+      if (cached?.src) return void develop(s);
+      stopped = setTimeout(() => {
+        if (gone || at !== id || s.img.src) return;
+        hangCtrl = new AbortController();
+        want(id, () => develop(s, hangCtrl.signal));
+      }, 90);
+      return;
+    }
+    if (s.c && !s.c.plain && !today.has(id)) {
+      stopped = setTimeout(() => {
+        if (gone || at !== id || today.has(id)) return;
+        hangCtrl = new AbortController();
+        want(id, () => again(s, hangCtrl.signal));
+      }, 700);
+    }
   }
   function settle(id) {
     if (at === id) return;
+    const prev = at && sheets.get(at);
     at = last = id;
-    for (const [k, s] of sheets) {
-      s.el.toggleAttribute('data-here', k === id);
-      s.foot.inert = k !== id;
+    if (prev) {
+      prev.el.removeAttribute('data-here');
+      prev.foot.inert = true;
+    }
+    const s = sheets.get(id);
+    if (s) {
+      s.el.setAttribute('data-here', '');
+      s.foot.inert = false;
     }
     drawOn();
-    clearTimeout(stopped);
-    const s = sheets.get(id);
-    if (s.c && !s.c.plain && !today.has(id)) stopped = setTimeout(() => at === id && want(id, () => again(s)), 700);
+    scheduleCurrent(id);
+    if (s && s.foot.getBoundingClientRect().bottom > strip.getBoundingClientRect().bottom + 1) room();
   }
   const step = by => {
     const ids = order(),
@@ -138,14 +334,38 @@ export function picturesPlace(main, graph) {
   };
   let resting = 0,
     stopped = 0;
-  strip.addEventListener('scroll', () => {
+  function onScrollRest() {
+    if (gone) return; // its last word comes when the place has been left, and would send you to the first sheet next time
+    const idx = indexAtScroll(),
+      near = strip.children[idx];
+    if (!near) return;
+    if (seeking && near.dataset.id !== seeking) {
+      const target = sheets.get(seeking)?.el;
+      if (target && Math.abs(middle(target) - strip.scrollLeft) > 8) return; // still smoothly travelling toward seeking
+    }
+    seeking = null;
+    if (near.dataset.id !== at) settle(near.dataset.id);
+    else scheduleCurrent(at);
+  }
+  strip.addEventListener(
+    'scroll',
+    () => {
+      stopHang(); // never let a background WebGL easel churn while the strip is moving
+      clearTimeout(prefetchT);
+      if (!scrollRaf)
+        scrollRaf = requestAnimationFrame(() => {
+          scrollRaf = 0;
+          if (!gone) syncWindow(indexAtScroll());
+        });
+      clearTimeout(resting);
+      resting = setTimeout(onScrollRest, 120);
+    },
+    { passive: true },
+  );
+  strip.addEventListener('scrollend', () => {
     clearTimeout(resting);
-    resting = setTimeout(() => {
-      if (gone) return; // its last word comes when the place has been left, and would send you to the first sheet next time
-      const x = strip.scrollLeft;
-      const near = [...strip.children].reduce((a, b) => (Math.abs(middle(b) - x) < Math.abs(middle(a) - x) ? b : a), strip.firstChild);
-      if (near) settle(near.dataset.id);
-    }, 90);
+    seeking = null;
+    onScrollRest();
   });
   // A wheel that turns up and down leafs too: one sheet for one turn.
   let turned = 0;
@@ -164,26 +384,33 @@ export function picturesPlace(main, graph) {
   /** What is written under the pictures stands whole in the window: they are as large as the longest of it leaves them. In a
       window too small for that they keep most of their size, and what is written scrolls. */
   function room() {
-    const all = [...sheets.values()],
-      over = s => Math.ceil(s.foot.getBoundingClientRect().bottom - strip.getBoundingClientRect().bottom),
-      size = more => strip.style.setProperty('--foot', `calc(176 * var(--u) + ${more}px)`);
-    for (const s of all) s.el.removeAttribute('data-tight');
+    const visible = [...sheets.values()].filter(s => !s.el.hasAttribute('data-far'));
+    if (!visible.length) return;
+    const size = more => strip.style.setProperty('--foot', `calc(176 * var(--u) + ${more}px)`);
+    for (const s of visible) s.el.removeAttribute('data-tight');
     size(0);
-    const most = blank.el.offsetWidth;
-    for (let more = 0, i = 0; i < 4; i++) {
-      const by = Math.max(...all.map(over));
-      if (!(by > 0)) return;
+    const most = visible[0].el.offsetWidth;
+    for (let more = 0, i = 0; i < 3; i++) {
+      const stripBot = strip.getBoundingClientRect().bottom;
+      let by = 0;
+      for (const s of visible) {
+        const d = Math.ceil(s.foot.getBoundingClientRect().bottom - stripBot);
+        if (d > by) by = d;
+      }
+      if (!(by > 0)) break;
       size(more + by); // a smaller picture may need a line more
-      if (blank.el.offsetWidth < most * 0.75) {
+      if (visible[0].el.offsetWidth < most * 0.75) {
         size(more);
         break;
       }
       more += by;
     }
-    for (const s of all) s.el.toggleAttribute('data-tight', over(s) > 0);
+    const stripBot = strip.getBoundingClientRect().bottom;
+    for (const s of visible) s.el.toggleAttribute('data-tight', Math.ceil(s.foot.getBoundingClientRect().bottom - stripBot) > 0);
+    measureStep();
   }
   addEventListener('resize', stay);
-  document.fonts.ready.then(() => gone || stay());
+  if (document.fonts.status !== 'loaded') document.fonts.ready.then(() => gone || stay());
   function stay() {
     room();
     if (at) bring(at, { slow: false });
@@ -191,21 +418,20 @@ export function picturesPlace(main, graph) {
 
   // ---------- a sheet ----------
   function sheet(c) {
-    const look = { class: 'sh-pic', draggable: 'false', alt: '' },
+    const look = { class: 'sh-pic', draggable: 'false', alt: '', decoding: 'async' },
       now = today.get(c.id),
-      // one that was drawn here is in this window already: the page may show it, and may not fetch it
-      img = c.plain ? h('img', look) : now?.startsWith('blob:') ? h('img', { ...look, src: now }) : picture(now || pictureOf(c), look),
+      wantSrc = c.plain ? null : now || pictureOf(c),
+      img = h('img', look),
       el = h('li', { class: 'sh', 'data-id': c.id, 'aria-label': c.plain ? c.title : `${c.title}, ${agentName(c.agent)}` }, img),
       foot = h('div', { class: 'sh-foot' });
     img.addEventListener('click', () => (at === c.id ? put(c) : bring(c.id)));
     el.append(foot);
-    const s = { el, foot, c, img };
+    const s = { el, foot, c, img, wantSrc, loadedSrc: null };
     fill(s);
-    if (c.plain) near.observe(el);
     return s;
   }
-  // They are drawn when you come near them, the one before you first and one at a time. While an agent paints, only the one
-  // before you is: there is one easel, and a slow computer takes long to set another graph on it.
+  // They are drawn when you stop at them, one at a time. While an agent paints, only the one before you is:
+  // there is one easel, and a slow computer takes long to set another graph on it.
   const wanted = new Map(); // id → what draws it
   let drawing = false;
   function want(id, draw) {
@@ -223,38 +449,40 @@ export function picturesPlace(main, graph) {
       if (!next) break;
       const go = wanted.get(next);
       wanted.delete(next);
-      await go().catch(e => toast(e.message));
+      await go().catch(e => e?.message !== 'Stopped.' && toast(e.message));
     }
     drawing = false;
   }
-  const near = new IntersectionObserver(
-    seen => {
-      for (const { isIntersecting, target } of seen) {
-        if (!isIntersecting) continue;
-        near.unobserve(target);
-        want(target.dataset.id, () => develop(sheets.get(target.dataset.id)));
-      }
-    },
-    { root: strip, rootMargin: '0px 40%' },
-  );
-  async function develop({ c, img }) {
-    img.src = (await draws(c.graph)).src;
-    if (!still()) img.animate([{ filter: 'blur(24px)' }, { filter: 'none' }], { duration: 700, easing: 'ease-out' });
+  async function develop({ c, el, img }, signal = null) {
+    const { src } = await draws(c.graph, { signal });
+    if (gone || signal?.aborted) return;
+    const pre = Object.assign(new Image(), { decoding: 'async', src });
+    await pre.decode().catch(() => {});
+    if (gone || signal?.aborted) return;
+    const veil = !still() && pre.naturalWidth ? softVeil(pre) : null;
+    img.src = src;
+    if (!veil) return;
+    el.append(veil);
+    veil.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 700, easing: 'ease-out' }).finished.finally(() => veil.remove());
   }
   /** The picture that is kept was taken when it was made. The one of today comes through it. */
-  async function again({ c, el, img }) {
+  async function again({ c, el, img }, signal = null) {
     const now = today;
     if (at !== c.id || now.has(c.id)) return;
     let src;
     try {
-      const [is] = await pictures(c.graph, c, [{ width: 1600 }], { hangs: true });
+      const [is] = await pictures(c.graph, c, [{ width: 1600 }], { hangs: true, signal });
+      if (gone || signal?.aborted) return;
       src = addressOf(is);
-      await Object.assign(new Image(), { src }).decode();
-    } catch {
+      await Object.assign(new Image(), { decoding: 'async', src }).decode();
+    } catch (e) {
+      if (signal?.aborted || e?.message === 'Stopped.') return;
       return now.set(c.id, pictureOf(c)); // it stays as it was
     }
     now.set(c.id, src);
-    if (gone) return;
+    if (gone || signal?.aborted) return;
+    const s = sheets.get(c.id);
+    if (s) s.wantSrc = s.loadedSrc = src;
     const was = img.cloneNode();
     img.src = src;
     if (still()) return;
@@ -343,10 +571,10 @@ export function picturesPlace(main, graph) {
   // ---------- the blank one ----------
   const blank = blankSheet(graph.shown());
   function blankSheet(now) {
-    let under = h('img', { class: 'sh-under', alt: '' });
+    let under = h('img', { class: 'sh-under', alt: '', decoding: 'async' });
     const pencilled = under,
       washes = h('div', { class: 'sh-wash' }),
-      draft = h('img', { class: 'sh-draft', alt: '', hidden: true }),
+      draft = h('img', { class: 'sh-draft', alt: '', decoding: 'async', hidden: true }),
       pic = h('div', { class: 'sh-pic' }, under, washes, draft),
       line = h('input', {
         class: 'sh-title',
@@ -373,24 +601,45 @@ export function picturesPlace(main, graph) {
     line.value = wish;
     pic.addEventListener('click', () => (at === BLANK ? line.focus({ preventScroll: true }) : bring(BLANK)));
     let graph = store.get('graph.painted', null), // which of the five you have painted
-      agents = null;
+      agents = null,
+      draftKey = '';
     if (!PAINTED[graph]) graph = now;
     /** What the sheet lies on: a picture to be changed, or your graph in pencil. */
     const rest = (g, c) => {
-      const next = !c ? pencilled : under.dataset.id === c.id ? under : picture(pictureOf(c), { class: 'sh-under', 'data-id': c.id });
+      const next = !c ? pencilled : under.dataset.id === c.id ? under : picture(pictureOf(c), { class: 'sh-under', 'data-id': c.id, decoding: 'async' });
       if (next !== under) under.replaceWith((under = next));
       if (!c) lay(g);
     };
     const lay = g => {
-      if (pencilled.dataset.of === keyOf(g)) return;
-      pencilled.dataset.of = keyOf(g);
-      pencilled.removeAttribute('src');
-      want(BLANK, async () => {
-        const p = await draws(g);
-        if (gone || pencilled.dataset.of !== keyOf(g)) return;
-        pencilled.src = p.pencil;
-        pencilled.toggleAttribute('data-dark', p.dark);
-      });
+      const key = keyOf(g);
+      if (pencilled.dataset.of === key && pencilled.src) return;
+      if (pencilled.dataset.of !== key) {
+        pencilled.dataset.of = key;
+        pencilled.removeAttribute('src');
+      }
+      const cached = drawn.get(key);
+      if (cached?.pencil) {
+        pencilled.src = cached.pencil;
+        pencilled.toggleAttribute('data-dark', cached.dark);
+        return;
+      }
+      // Only spin up the hidden WebGL easel for the pencil under-drawing while the blank sheet is actually before you.
+      if (at !== BLANK || (making && !making.failed)) return;
+      stopHang();
+      stopped = setTimeout(() => {
+        if (gone || at !== BLANK || pencilled.dataset.of !== key || pencilled.src) return;
+        hangCtrl = new AbortController();
+        const signal = hangCtrl.signal;
+        want(BLANK, async () => {
+          const p = await draws(g, { pencil: true, signal });
+          if (gone || signal.aborted || pencilled.dataset.of !== key) return;
+          const pre = Object.assign(new Image(), { decoding: 'async', src: p.pencil });
+          await pre.decode().catch(() => {});
+          if (gone || signal.aborted || pencilled.dataset.of !== key) return;
+          pencilled.src = p.pencil;
+          pencilled.toggleAttribute('data-dark', p.dark);
+        });
+      }, 80);
     };
     const say = words => who.replaceChildren(h('p', { class: 'sh-failed', role: 'alert' }, words), ...(agents?.length ? names() : []));
     const names = () => [
@@ -452,16 +701,37 @@ export function picturesPlace(main, graph) {
       rest(m?.graph || graph, on);
       if (m) {
         title.textContent = m.title || m.wish || 'As you see fit';
-        // From the middle outwards, as the seeds of a sunflower lie.
+        // From the middle outwards, as the seeds of a sunflower lie. Each blot is baked once onto a small canvas.
         for (const [i, [, hex]] of [...m.colours.entries()].slice(m.draft ? 99 : washes.children.length)) {
           const r = Math.sqrt((i + 0.5) / 16),
             a = i * 2.39996;
-          washes.append(h('i', { style: { '--c': hex, '--x': `${50 + 42 * r * Math.cos(a)}%`, '--y': `${50 + 44 * r * Math.sin(a)}%` } }));
+          const slot = h('i', { style: { '--c': hex, '--x': `${50 + 42 * r * Math.cos(a)}%`, '--y': `${50 + 44 * r * Math.sin(a)}%` } });
+          washes.append(slot);
+          paintBlot(slot, hex, i);
         }
-        const pic = m.asks || m.draft;
-        draft.hidden = typeof pic !== 'string';
-        if (!draft.hidden && draft.src !== pic) draft.src = pic;
-        draft.dataset.look = m.asks ? 'whole' : m.look;
+        const picSrc = m.asks || m.draft,
+          look = m.asks ? 'whole' : String(m.look);
+        draft.hidden = typeof picSrc !== 'string';
+        if (!draft.hidden) {
+          const nextKey = `${picSrc}|${look}`;
+          if (draftKey !== nextKey) {
+            draftKey = nextKey;
+            draft.dataset.look = look;
+            if (look === 'whole') {
+              draft.src = picSrc;
+            } else {
+              softDraft(picSrc, m.look).then(
+                soft => {
+                  if (gone || draftKey !== nextKey) return;
+                  draft.src = soft;
+                },
+                () => {
+                  if (!gone && draftKey === nextKey) draft.src = picSrc;
+                },
+              );
+            }
+          }
+        } else draftKey = '';
         if (m.asks) return consent(m);
         const doing = m.draft ? 'looks at it' : 'is painting';
         if (who.dataset.doing !== doing + m.agent)
@@ -476,6 +746,7 @@ export function picturesPlace(main, graph) {
       if (line !== document.activeElement) line.value = wish;
       washes.replaceChildren();
       draft.hidden = true;
+      draftKey = '';
       markChoice(which, graph);
       if (over) acts.replaceChildren(h('button', { type: 'button', class: 'mbt sh-file', onclick: () => lie(null) }, 'A blank sheet'));
       else if (acts.firstChild !== which) acts.replaceChildren(which, fromFile); // else the one you are on stays under your hand
@@ -503,7 +774,7 @@ export function picturesPlace(main, graph) {
         toast(e.message, 6000);
       }
     }
-    return { el, foot, draw: draw_, over: lie };
+    return { el, foot, draw: draw_, over: lie, ensurePencil: () => !over && lay(making && !making.failed ? making.graph : graph) };
   }
 
   // ---------- all of them ----------
@@ -526,6 +797,8 @@ export function picturesPlace(main, graph) {
     els.forEach((el, i) => strip.children[i] !== el && strip.insertBefore(el, strip.children[i] || null));
     for (const [id, s] of sheets) s.foot.inert = id !== at;
     blank.draw();
+    const curIdx = Math.max(0, els.findIndex(el => el.dataset.id === (at || last || graph.dressed()?.id || els[1]?.dataset.id)));
+    syncWindow(curIdx);
     room();
   }
   const off = onChange(what => {
@@ -584,10 +857,13 @@ export function picturesPlace(main, graph) {
     destroy() {
       gone = true;
       if (place === mine) place = null;
+      stopHang();
       letGo();
       clearTimeout(resting);
+      clearTimeout(seekEnd);
+      clearTimeout(prefetchT);
+      if (scrollRaf) cancelAnimationFrame(scrollRaf);
       off();
-      near.disconnect();
       removeEventListener('resize', stay);
     },
   };

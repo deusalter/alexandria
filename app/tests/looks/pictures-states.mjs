@@ -1,5 +1,5 @@
 // States of #graph/pictures: saved painting, blank sheet with pencil under-drawing, washes while painting, and a plain graph.
-//   node scripts/look-on-github.mjs library mordant legenda tacet day night 1280x800 do=tests/looks/pictures-states.mjs
+//   node scripts/look-on-github.mjs library mordant legenda day night 1920x1080 do=tests/looks/pictures-states.mjs
 export default async ({ page, shot }) => {
   await page.route('**/api/agents', r =>
     r.fulfill({ json: { agents: ['claude', 'codex'].map(id => ({ id, installed: true, version: '1' })) } }),
@@ -26,23 +26,35 @@ export default async ({ page, shot }) => {
   await page.waitForFunction(() => document.querySelector('.sh[data-here] img')?.naturalWidth > 0);
   await shot('painting');
   await page.keyboard.press('Home');
-  await page.waitForFunction(() => document.querySelector('.sh-blank[data-here]'));
+  await page.waitForSelector('.sh-blank[data-here]');
   await page.waitForFunction(() => document.querySelector('.sh-under')?.naturalWidth > 0);
   await shot('blank-pencil');
+  // Trigger the real painting washes path (stubbed SSE) so the shot captures the real baked watercolor blots.
   await page.evaluate(() => {
-    const w = document.querySelector('.sh-wash');
-    const cols = ['#200604', '#d97b1c', '#c89b3c', '#2a3d52', '#c9341e'];
-    cols.forEach((hex, i) => {
-      const r = Math.sqrt((i + 0.5) / 16), a = i * 2.39996;
-      const el = document.createElement('i');
-      el.style.setProperty('--c', hex);
-      el.style.setProperty('--x', `${50 + 42 * r * Math.cos(a)}%`);
-      el.style.setProperty('--y', `${50 + 44 * r * Math.sin(a)}%`);
-      w.append(el);
-    });
+    const real = window.fetch;
+    window.__realFetch = real;
+    window.fetch = (url, o) => {
+      if (!String(url).endsWith('/api/compositions/ask')) return real(url, o);
+      let ctrl;
+      const stream = new ReadableStream({ start: c => (ctrl = c) });
+      window.__send = (k, d) => ctrl.enqueue(new TextEncoder().encode(`event: ${k}\ndata: ${JSON.stringify(d)}\n\n`));
+      return Promise.resolve(new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } }));
+    };
   });
-  await page.waitForTimeout(100);
+  await page.click('.sh-who button[data-agent=claude]');
+  await page.locator('.sh-blank >> text=Send it').waitFor();
+  await page.click('.sh-blank >> text=Send it');
+  await page.waitForFunction(() => typeof window.__send === 'function');
+  await page.evaluate(() => {
+    [['coal', '#200604'], ['amber', '#d97b1c'], ['ochre', '#c89b3c'], ['slate', '#2a3d52'], ['vermilion', '#c9341e']]
+      .forEach(([name, hex]) => window.__send('colour', { name, hex }));
+  });
+  await page.waitForFunction(() => document.querySelectorAll('.sh-wash i canvas').length === 5);
+  await page.waitForTimeout(200);
   await shot('washes');
+  await page.click('.sh-stop');
+  await page.waitForSelector('.sh-blank:not([data-making])');
+  await page.evaluate(() => { if (window.__realFetch) window.fetch = window.__realFetch; });
   await page.keyboard.press('ArrowRight');
   await page.waitForTimeout(200);
   await page.keyboard.press('ArrowRight');
