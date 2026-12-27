@@ -38,6 +38,8 @@
 .menu-word .menu-list { background: var(--ground) var(--paper, none); color: var(--ground-ink); border-color: color-mix(in srgb, currentColor 45%, transparent); font-size: var(--t-3); line-height: var(--l-3); }
 
 /* Nothing here yet: its name and the one thing to do, standing in a large drawing of the theme's own (js/nothing.js). --no-x and --no-y: where they stand from the left and from the foot. */
+.pic-lost { color: var(--ink-soft); font: italic 1em/1.5 var(--f-text); } img[hidden] { display: none !important; }
+.carried-slip { position: fixed; left: 0; top: -999px; max-width: 22em; padding: var(--s-2) var(--s-3); background: var(--leaf); color: var(--ink); border: 1px solid var(--rule); border-left: calc(3 * var(--u)) solid var(--accent); font: var(--t-3)/1.35 var(--f-label); overflow-wrap: anywhere; }
 .nothing { position: absolute; inset: 0; min-height: calc(360 * var(--u)); overflow: hidden; container-type: inline-size; color: var(--ground-ink); font-family: var(--f-label); }
 .no-words { position: absolute; left: var(--no-x, var(--edge)); bottom: var(--no-y, 34%); max-width: calc(100% - var(--no-x, var(--edge)) - var(--edge)); }
 .nothing .no-words > :first-child { margin: 0; padding: 0; max-width: 9.6em; font: var(--title-style, normal) var(--title-weight, 400) clamp(calc(44 * var(--u)), 7.6cqw, calc(84 * var(--u)))/1.02 var(--f-display); color: inherit; letter-spacing: -.012em; text-wrap: balance; }
