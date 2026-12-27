@@ -22,7 +22,7 @@ export function wordsOf(s, field) {
   const v = s[field]; if (v == null) return '';
   if (NAMES.has(field)) return v.map(person).join('; ');
   if (DATES.has(field)) { const p = v['date-parts']?.[0]; if (!p?.length) return v.literal || v.raw || ''; return p[0] < 0 ? `${-p[0]} BC` : field === 'accessed' ? p.join('-') : String(p[0]); }
-  return String(v);
+  return field === 'page' ? String(v).replace(/(\d)\s*-\s*(?=\d)/g, '$1–') : String(v);
 }
 const readPerson = (t, was) => { const same = was?.find((n) => person(n) === t); if (same) return same; const [family, given, suffix] = t.split(',').map((x) => x.trim()); if (given) return { family, given, ...(suffix ? { suffix } : {}) }; const w = t.split(/\s+/); return w.length < 2 ? { literal: t } : { family: w.at(-1), given: w.slice(0, -1).join(' ') }; };
 export function readPart(s, field, text) {

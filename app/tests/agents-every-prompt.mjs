@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Every prompt in the app, each asked for once of a stand-in, over a made-up archive with a comment (<!-- … --> and %%…%%) in every
 // place where a person writes. What the stand-in gets, and what is written down as sent, is the text and never a comment: each
-// comment holds a word of its own (zq…). Whoever adds a prompt adds it here: the last check counts them in the code.
+// comment holds a word of its own (zqqz…). Whoever adds a prompt adds it here: the last check counts them in the code.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -28,7 +28,7 @@ const check = async (name, fn) => { try { await fn(); console.log(`PASS ${name}`
 const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'alexandria-every-prompt-')));
 const put = (rel, data) => { const at = path.join(dir, rel); fs.mkdirSync(path.dirname(at), { recursive: true }); fs.writeFileSync(at, typeof data === 'string' ? data : JSON.stringify(data)); };
 /** Words with a comment of each kind in them. */
-const both = (s) => `<!-- zq${s}html --> %%zq${s}line%%`;
+const both = (s) => `<!-- zqqz${s}html --> %%zqqz${s}line%%`;
 
 // ---- the archive: ropes, tides and lamps, so that one thing is near another ----
 const ROPE = 'Every ferryman on the lower river keeps his savings in rope and timber, for a man who owns his crossing never waits upon another for his bread.';
@@ -45,21 +45,21 @@ const book = (id, title, blocks, more = {}) => {
 book('ferry', 'The Ferry', [ROPE, 'The river ran high that spring and the rope held.'], { note: `Read on the river. ${both('booknote')}` });
 book('toll', 'The Toll', [TOLL, 'A keeper of tolls has no need of rope.']);
 put('notes/w-ferry.jsonl', `${JSON.stringify({ id: 'a-1', date: '2026-12-20', kind: 'note', workId: 'w-ferry', textId: 't-ferry-1', target: 't-ferry-1:1', block: 't-ferry-1:1', quote: ROPE, start: 0, end: ROPE.length, note: `${MARGIN} ${both('margin')}` })}\n`);
-put('memory/yours/2026-12-20-pier.md', `---\ndate: 2026-12-20\nkind: journal\ntitle: "The pier ${both('daytitle')}"\n---\n${DAY} ${both('day')}\n\n%% zqdayone\n\nzqdaytwo %%\n\nIn the evening it was still.\n`);
-put('memory/notes/Rope.md', `---\ntitle: "Of rope ${both('ropetitle')}"\n---\n${NOTE}\n\nIt hangs by the door. ${both('note')} See [[Tides]].\n\n%%\nzqseveral [[Hidden]]\n%%\n`);
+put('memory/yours/2026-12-20-pier.md', `---\ndate: 2026-12-20\nkind: journal\ntitle: "The pier ${both('daytitle')}"\n---\n${DAY} ${both('day')}\n\n%% zqqzdayone\n\nzqqzdaytwo %%\n\nIn the evening it was still.\n`);
+put('memory/notes/Rope.md', `---\ntitle: "Of rope ${both('ropetitle')}"\n---\n${NOTE}\n\nIt hangs by the door. ${both('note')} See [[Tides]].\n\n%%\nzqqzseveral [[Hidden]]\n%%\n`);
 put('memory/notes/Tides.md', `---\ntitle: "The tides ${both('notetitle')}"\n---\nThe tide turns the rope twice a day.\n`);
 put('memory/notes/Hidden.md', 'Nothing much.\n');
-put('memory/notes/Board.canvas', `{"nodes":[{"id":"a","type":"text","text":"A card about the rope. \\u0025\\u0025zqcanvasline\\u0025\\u0025 \\u003c!-- zqcanvashtml --\\u003e"}],"edges":[]}`);
+put('memory/notes/Board.canvas', `{"nodes":[{"id":"a","type":"text","text":"A card about the rope. \\u0025\\u0025zqqzcanvasline\\u0025\\u0025 \\u003c!-- zqqzcanvashtml --\\u003e"}],"edges":[]}`);
 put('memory/notes/The Salt Year/People/Mara.md', `---\nborn: the river\n---\nMara keeps the rope. ${both('person')}\n`);
 const MS = 'ms-salt', chapter = (n, title, text) => { put(`manuscripts/${MS}/0${n}-c.md`, text); return { id: `${MS}/0${n}`, n, title, file: `0${n}-c.md`, lastEdited: '2026-12-20', summary: `Mara stays. ${both(`summary${n}`)}` }; };
 put(`manuscripts/${MS}/manuscript.json`, { id: MS, title: `The Salt Year ${both('title')}`, kind: 'novel', started: '2026-12-01', premise: `About a crossing. ${both('premise')}`, synopsis: `She stays. ${both('synopsis')}`, chapters: [
-  chapter(1, `Two ropes ${both('one')}`, `${CHAPTER} ${both('text1')}\n\n%% zqchapterone\n\nzqchaptertwo %%\n\nMara was twenty, and the river was high.\n`),
+  chapter(1, `Two ropes ${both('one')}`, `${CHAPTER} ${both('text1')}\n\n%% zqqzchapterone\n\nzqqzchaptertwo %%\n\nMara was twenty, and the river was high.\n`),
   chapter(2, `The crossing ${both('two')}`, `Mara was thirty when she came back to the river. ${both('text2')}\n\nNobody asked Mara for the rope.\n`),
 ] });
 put(`manuscripts/${MS}/belongs.json`, { folders: ['The Salt Year'] });
 put('state.json', { 'last.studio': `${MS}/01`, 'last.reader': 't-ferry-1', 'place.w-ferry': { textId: 't-ferry-1', block: 't-ferry-1:2', at: 0 } });
 put('discoveries/d-0001.json', { id: 'd-0001', agent: 'claude', date: '2026-12-20', status: 'new', title: 'Whoever owns the rope', thesis: 'Both say that owning the rope is worth more than a wage.', nodes: [{ ref: 't-ferry-1:1', quote: ROPE }, { ref: 'h-2026-12-20', quote: DAY }] });
-put('discoveries/d-0002.json', { id: 'd-0002', agent: 'claude', date: '2026-12-20', status: 'new', title: 'zqfoundtitle', thesis: 'zqfoundthesis', nodes: [{ ref: 't-ferry-1:1', quote: ROPE }, { ref: 'h-2026-12-20', quote: `${DAY} ${both('found')}` }] });
+put('discoveries/d-0002.json', { id: 'd-0002', agent: 'claude', date: '2026-12-20', status: 'new', title: 'zqqzfoundtitle', thesis: 'zqqzfoundthesis', nodes: [{ ref: 't-ferry-1:1', quote: ROPE }, { ref: 'h-2026-12-20', quote: `${DAY} ${both('found')}` }] });
 
 // ---- the stand-in ----
 const seen = [];
@@ -78,12 +78,12 @@ const call = async (method, url, body) => {
 };
 const until = async (what, is) => { const end = Date.now() + 30_000; for (;;) { const x = await what(); if (is(x)) return x; assert.ok(Date.now() < end, `it never ended: ${JSON.stringify(x).slice(0, 300)}`); await new Promise((r) => { setTimeout(r, 25); }); } };
 const ledger = () => { try { return fs.readFileSync(path.join(dir, 'privacy', 'outbound.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
-const held = (text) => [...new Set(text.match(/zq[a-z0-9]+/g) || [])];
+const held = (text) => [...new Set(text.match(/zqqz[a-z0-9]+/g) || [])];
 /** What fn asks for: at least `least` prompts, in one of which each of these words stands, with no comment in them or in the record. */
 const asks = (name, words, fn, least = 1) => check(name, async () => {
   const from = seen.length, was = ledger().length; await fn(); const got = seen.slice(from), all = got.join('\n');
   assert.ok(got.length >= least, `${got.length} prompts`); for (const w of words) assert.ok(all.includes(w), `“${w}” is not in it: ${all.slice(0, 3000)}`);
-  assert.deepEqual(held(all), [], all.split('\n').filter((l) => l.includes('zq')).join('\n').slice(0, 900)); assert.deepEqual(held(JSON.stringify(ledger().slice(was))), [], 'what is written down as sent');
+  assert.deepEqual(held(all), [], all.split('\n').filter((l) => l.includes('zqqz')).join('\n').slice(0, 900)); assert.deepEqual(held(JSON.stringify(ledger().slice(was))), [], 'what is written down as sent');
 });
 
 try {
@@ -142,14 +142,14 @@ try {
   });
 
   // ---- words that were quoted, and put in a comment afterwards ----
-  const LATER = { note: 'The keeper of the zqlaternote locks the gate at nine.', canvas: 'A card on which zqlatercanvas stands for the winter.', day: 'I walked to zqlaterday and back before it was light.', margin: 'He means zqlatermargin here and not the river itself.', chapter: 'Mara buried zqlaterchapter under the third step.' };
+  const LATER = { note: 'The keeper of the zqqzlaternote locks the gate at nine.', canvas: 'A card on which zqqzlatercanvas stands for the winter.', day: 'I walked to zqqzlaterday and back before it was light.', margin: 'He means zqqzlatermargin here and not the river itself.', chapter: 'Mara buried zqqzlaterchapter under the third step.' };
   const AT = { note: 'note:Later.md', canvas: 'note:Later.canvas', day: 'h-2026-12-21', margin: 'a-2', chapter: `${MS}/02` }, chapterFile = `manuscripts/${MS}/02-c.md`, chapterWas = fs.readFileSync(path.join(dir, chapterFile), 'utf8'), marks = fs.readFileSync(path.join(dir, 'notes/w-ferry.jsonl'), 'utf8');
   const lay = async (as) => {
     put('memory/notes/Later.md', `---\ntitle: Later\n---\nIt is late.\n\n${as(LATER.note)}\n`); put('memory/notes/Later.canvas', { nodes: [{ id: 'a', type: 'text', text: as(LATER.canvas) }], edges: [] }); put(chapterFile, `${chapterWas}\n${as(LATER.chapter)}\n`);
     put('memory/yours/2026-12-21-walk.md', `---\ndate: 2026-12-21\nkind: journal\ntitle: A walk\n---\n${as(LATER.day)}\n\nThen it rained.\n`);
     put('notes/w-ferry.jsonl', `${marks}${JSON.stringify({ id: 'a-2', date: '2026-12-21', kind: 'note', workId: 'w-ferry', textId: 't-ferry-1', target: 't-ferry-1:2', block: 't-ferry-1:2', quote: 'the rope held', note: as(LATER.margin) })}\n`); await ensureNoteIndexReady(dir, { force: true });
   };
-  const discovery = (what) => ({ id: `d-91${Object.keys(AT).indexOf(what)}`, agent: 'claude', date: '2026-12-21', status: 'new', title: `Of zqlater${what}`, thesis: `Both speak of zqlater${what}.`, nodes: [{ ref: AT[what], quote: LATER[what] }, { ref: 't-toll-1:1', quote: TOLL }] });
+  const discovery = (what) => ({ id: `d-91${Object.keys(AT).indexOf(what)}`, agent: 'claude', date: '2026-12-21', status: 'new', title: `Of zqqzlater${what}`, thesis: `Both speak of zqqzlater${what}.`, nodes: [{ ref: AT[what], quote: LATER[what] }, { ref: 't-toll-1:1', quote: TOLL }] });
   const thread = (what) => ({ id: `s-91${Object.keys(AT).indexOf(what)}`, date: '2026-12-21', agent: 'claude', participants: ['claude'], anchor: { ref: AT[what], quote: LATER[what] }, prompt: 'What is it?', turns: [{ id: 'turn-1', by: 'you', text: 'What is it?', status: 'done' }, { id: 'turn-2', by: 'claude', text: 'A sentence.', status: 'done' }] });
   const kept = [{ claim: 'He writes.', evidence: Object.keys(AT).map((what) => ({ ref: AT[what], quote: LATER[what], note: LATER[what] })) }], onDisk = () => { for (const f of fs.readdirSync(path.join(dir, 'discoveries'))) if (/^d-/.test(f)) fs.rmSync(path.join(dir, 'discoveries', f)); };
   /** Every way in which a quotation from there goes out again; gives the words of LATER that did, and those in the record. */
@@ -161,9 +161,9 @@ try {
   };
   await check('a quotation that was kept goes out while it stands open, and no more once it is in a comment', async () => {
     await lay((s) => s); await updateDiscoverySettings(dir, { ceiling: 100 });
-    const quiet = []; for (const what of Object.keys(AT)) if (!(await again(what)).morning.includes(`zqlater${what}`)) quiet.push(what); assert.deepEqual(quiet, [], 'open, and not told');
+    const quiet = []; for (const what of Object.keys(AT)) if (!(await again(what)).morning.includes(`zqqzlater${what}`)) quiet.push(what); assert.deepEqual(quiet, [], 'open, and not told');
     assert.deepEqual((await stillQuoted(dir, kept))[0].evidence.map((e) => e.quote), Object.values(LATER));
-    for (const [name, as] of [['%%', (s) => `%%${s}%%`], ['a part of it', (s) => s.replace(/zq\w+/, (w) => `<!-- ${w} -->`)]]) {
+    for (const [name, as] of [['%%', (s) => `%%${s}%%`], ['a part of it', (s) => s.replace(/zqqz\w+/, (w) => `<!-- ${w} -->`)]]) {
       await lay(as); for (const what of Object.keys(AT)) assert.deepEqual((await again(what)).all, [], `${what}, ${name}`);
       assert.deepEqual((await stillQuoted(dir, kept))[0].evidence, Object.values(AT).map((ref) => ({ ref })), name);
     }
@@ -174,11 +174,11 @@ try {
   });
   await check('what an agent wrote down for itself comes back to it without such a quotation', async () => {
     await lay((s) => s); const mcp = createMcpDispatcher({ archiveDir: dir, agent: 'claude' }), use = async (name, args) => (await mcp.handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })).result.content.map((c) => c.text).join('\n');
-    const said = await use('add_own_memory', { kind: 'interpretation', claim: 'The keeper locks the gate at nine.', about: 'work', evidence: [{ ref: AT.note, quote: LATER.note }] }); assert.ok((await use('list_own_memory', {})).includes('zqlaternote'), said);
+    const said = await use('add_own_memory', { kind: 'interpretation', claim: 'The keeper locks the gate at nine.', about: 'work', evidence: [{ ref: AT.note, quote: LATER.note }] }); assert.ok((await use('list_own_memory', {})).includes('zqqzlaternote'), said);
     await lay((s) => `%%${s}%%`); const was = ledger().length, list = await use('list_own_memory', {}); assert.deepEqual(held(list + JSON.stringify(ledger().slice(was))), []); await mcp.close?.();
     const evidence = [{ ref: AT.note, quote: LATER.note, note: `He says: ${LATER.note}` }], told = (claim) => stillQuoted(dir, [{ id: 'm-1', claim, evidence }]);
-    assert.deepEqual(await told('It is early work.'), [{ id: 'm-1', claim: 'It is early work.', evidence: [{ ref: AT.note }] }]); assert.deepEqual(await told('Of zqlaternote.'), []);
-    await lay((s) => s); assert.deepEqual(await told('Of zqlaternote.'), [{ id: 'm-1', claim: 'Of zqlaternote.', evidence }]);
+    assert.deepEqual(await told('It is early work.'), [{ id: 'm-1', claim: 'It is early work.', evidence: [{ ref: AT.note }] }]); assert.deepEqual(await told('Of zqqzlaternote.'), []);
+    await lay((s) => s); assert.deepEqual(await told('Of zqqzlaternote.'), [{ id: 'm-1', claim: 'Of zqqzlaternote.', evidence }]);
     const mine = [{ id: 'm-2', claim: 'I write at noon.', evidence: [{ ref: 's-910:turn-1', quote: 'I write at noon.' }] }]; assert.deepEqual(await stillQuoted(dir, mine), mine);
   });
 

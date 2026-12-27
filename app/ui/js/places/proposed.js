@@ -4,6 +4,7 @@
 import { A, agentName, api } from '../archive.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
+import { inSight, putBack } from '../in-sight.js';
 import { loadProposed, nameOf, proposed, takenAgain } from '../errands.js';
 import { onKey } from '../keys.js';
 import { endOf, keepSettled, leaf, readFor, settleLeaf, thread, threads } from '../mind/join.js';
@@ -114,7 +115,7 @@ export function mount(main, r) {
     );
   };
   function draw() {
-    const top = left.scrollTop,
+    const top = inSight(left),
       held = left.contains(document.activeElement) && document.activeElement.textContent,
       acted = !!document.activeElement?.closest('.ec-acts'),
       rest = withLeft ? 0 : all.filter(isLeft).length;
@@ -127,7 +128,7 @@ export function mount(main, r) {
         rest ? h('div', { class: 'eo-rest' }, h('div', { class: 'eo-on' }, b(`Left, ${rest}`, () => ((withLeft = true), take(), choose(items.find(isLeft)))))) : null,
       ].filter(Boolean),
     );
-    left.scrollTop = top;
+    putBack(left, top);
     // A button that has done its work is gone: the keyboard goes on from what stands in its place.
     if (held) ([...left.querySelectorAll('button')].find(x => x.textContent === held) || left.querySelector(acted ? '.ec.on .ec-acts button' : '.ec.on .ec-say'))?.focus({ preventScroll: true });
     const now = chosen ? key(chosen) : 'none';

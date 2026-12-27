@@ -3,6 +3,7 @@
 // Kept as the research notes of the piece: scholar/projects/<id>/notes/<note>.md, one file for each.
 import { afterYou, onFiles } from '../js/bus.js';
 import { h } from '../js/dom.js';
+import { inSight, putBack } from '../js/in-sight.js';
 import { hang, small } from './scale.js';
 import { inBook, makeTable } from './table.js';
 
@@ -209,7 +210,7 @@ export async function makeQuestions(o) {
       if (underWay) return void follow(); /* it is kept first, where you wrote it, and leads you on to the next line */ const other = Boolean(project) && p?.id !== project.id; // the open one is gone: these are the questions of another
       if (lacks(now, other)) { if (!waiting) { waiting = true; afterYou(700, () => { waiting = false; follow(); }); } return; }
       if (JSON.stringify([p, more, now]) === JSON.stringify([project, others, notes])) return; if (other) { open = {}; gone = null; tell(); } project = p; others = more; notes = now; own(p);
-      const at = document.activeElement, name = (x) => side.contains(x) + (x.dataset.id ?? x.className + x.textContent), was = root.contains(at) && at.matches('button, a') && name(at), top = main.scrollTop; draw(); main.scrollTop = top;
+      const at = document.activeElement, name = (x) => side.contains(x) + (x.dataset.id ?? x.className + x.textContent), was = root.contains(at) && at.matches('button, a') && name(at), at_ = [main, '[data-one], [data-id]', (x) => x.dataset.one || x.dataset.id], top = inSight(...at_); draw(); putBack(main, top, ...at_.slice(1));
       if (was) ([...root.querySelectorAll('button, a')].find((x) => name(x) === was) || side.querySelector('.on'))?.focus({ preventScroll: true });
     }).catch(() => {}); // with the next news
     queues.set(scopeId, next);
@@ -242,8 +243,8 @@ export async function makeQuestions(o) {
   function lay() {
     const all = tree(notes); if (!all.length) { root.classList.add('empty'); side.replaceChildren(); main.replaceChildren(...[h('div', { class: 'ask-claim' }, h('h1', null, heading()), newQuestion('big')), h('div', { class: 'ask-both', 'aria-hidden': 'true' }, h('section', { class: 'ask-supports' }), h('section', { class: 'ask-contradicts' })), otherLinks(), say].filter(Boolean)); weigh({ id: '', supports: [], contradicts: [] }); return; } root.classList.remove('empty');
     const q = all.find((x) => x.id === open.q) || all[0], c = open.c === null && open.q === q.id ? null : q.claims.find((x) => x.id === open.c) || q.claims[0] || null; open = { q: q.id, c: c ? c.id : null };
-    const asked = all.some((x) => x.id), top = list.scrollTop, on = (x) => ({ 'aria-current': x ? 'true' : null, tabindex: x ? '0' : '-1' });
-    list.replaceChildren(h('h1', null, heading()), asked ? h('div', { class: 'ask-ways' }, h('button', { type: 'button', class: 'word', onclick: over }, 'Table')) : '', h('div', { class: 'ask-list' }, all.map((x) => h('section', null, h('button', { type: 'button', class: 'ask-q' + (x === q && !c ? ' on' : ''), ...on(x === q && !c), 'data-id': x.id, onclick: () => goto(x, null) }, h('span', null, called(x) || 'No question')), x.claims.map((y) => h('button', { type: 'button', class: 'ask-c' + (y === c ? ' on' : ''), ...on(y === c), 'data-id': y.id, onclick: () => goto(x, y) }, h('span', null, called(y) || 'No claim')))))), newQuestion('')); side.replaceChildren(...[list, otherLinks(), say].filter(Boolean)); list.scrollTop = top;
+    const asked = all.some((x) => x.id), top = inSight(list), on = (x) => ({ 'aria-current': x ? 'true' : null, tabindex: x ? '0' : '-1' });
+    list.replaceChildren(h('h1', null, heading()), asked ? h('div', { class: 'ask-ways' }, h('button', { type: 'button', class: 'word', onclick: over }, 'Table')) : '', h('div', { class: 'ask-list' }, all.map((x) => h('section', null, h('button', { type: 'button', class: 'ask-q' + (x === q && !c ? ' on' : ''), ...on(x === q && !c), 'data-id': x.id, onclick: () => goto(x, null) }, h('span', null, called(x) || 'No question')), x.claims.map((y) => h('button', { type: 'button', class: 'ask-c' + (y === c ? ' on' : ''), ...on(y === c), 'data-id': y.id, onclick: () => goto(x, y) }, h('span', null, called(y) || 'No claim')))))), newQuestion('')); side.replaceChildren(...[list, otherLinks(), say].filter(Boolean)); putBack(list, top);
     const label = (v) => { for (const b of root.querySelectorAll(`[data-id="${CSS.escape((c || q).id)}"]`)) (b.querySelector('span') || b).textContent = v; };
     const unsaid = (x) => x.undecided?.length ? h('section', { class: 'ask-undecided', 'aria-label': 'Undecided' }, h('ul', null, x.undecided.map((n) => evidence(n, 'Undecided')))) : null;
     const both = (parent) => h('div', { class: 'ask-both', 'data-of': parent.id || null }, SIDES.map(([key, name]) => h('section', { class: 'ask-' + key, 'aria-label': name }, h('h2', null, name, ' ', h('span', { class: 'sr-only' }, kept(parent[key]).length || '')), h('ul', null, parent[key].map((n) => evidence(n, name))), parent.id ? field(name === 'For' ? 'What speaks for it' : 'What speaks against it', async (title, stay) => { await add({ kind: 'evidence', title, parentId: parent.id, links: [{ ref: parent.id, relation: key }] }); again('.new-' + key, stay); }, 'new-' + key) : null)));

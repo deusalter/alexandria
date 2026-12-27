@@ -12,10 +12,10 @@ import { formatChapterId, formatChapterKey } from '../manuscripts/paths.mjs';
 import { filterOutboundItems, getExclusions, matchExclusion } from '../memory/privacy.mjs';
 import { ensureNoteIndexReady } from '../notes/index-db.mjs';
 import { agentAccess } from '../notes/privacy.mjs';
-import { NOTES } from '../../ui/desk/withheld.js';
+import { placesOf } from '../../ui/desk/withheld.js';
 import { asRead } from './as-read.mjs';
 import { plain } from './hand.mjs';
-import { forAgents, wordsOf } from './since.mjs';
+import { forAgents, unmarked, wordsOf } from './since.mjs';
 
 const RUN = 6, kept = new Map();       // archive and novel -> Map(reference -> what was made of its text), for as long as the text is the same
 // A word is a number here, so that a closed vault of thousands of notes is gone through in a moment.
@@ -28,7 +28,7 @@ const every = (text) => { const { own, aside } = ways(text); return [...own, ...
 /** What is closed in a text: { long: [words], short: [words] }, the whole of it or your notes to yourself in it, and of these also each sentence. */
 function cut(text, whole) {
   const long = [], short = [], put = (s) => { const { own, aside } = ways(s); for (const l of own) if (l.length >= RUN) long.push(l); else if (l.length > 1) short.push(l); long.push(...aside.filter((l) => l.length >= RUN)); }; if (whole) put(text);
-  for (const [m] of text.matchAll(NOTES)) { const s = m.replace(/^<!--|-->$/g, ''); put(s); for (const t of new Set([s, ...asRead(s).text])) { const l = t.split(/[.!?…。！？؟।\n]+/); if (l.length > 1) for (const x of l) for (const w of ways(x).own) if (w.length > 1 && w.length < RUN) short.push(w); } } return { long, short };
+  for (const [from, to] of placesOf(text)) { const s = unmarked(text.slice(from, to)); put(s); for (const t of new Set([s, ...asRead(s).text])) { const l = t.split(/[.!?…。！？؟।\n]+/); if (l.length > 1) for (const x of l) for (const w of ways(x).own) if (w.length > 1 && w.length < RUN) short.push(w); } } return { long, short };
 }
 
 /**
@@ -42,7 +42,7 @@ export async function closedNow(archiveDir, ms, notes) {
   const chapters = draft.manuscript.chapters.map((c) => ({ ref: formatChapterId(ms, c.n), manuscriptId: ms, kind: 'chapter', text: '', is: draft.texts[formatChapterKey(c.n)] })).filter((c) => c.is), open = new Set((await filterOutboundItems(archiveDir, chapters)).allowed.map((c) => c.ref));
   for (const c of chapters) { const text = plain(c.is.text); put(c.ref, c.is.rev, () => text, !open.has(c.ref)); }
   const access = agentAccess(rules), shut = (rel) => rules.items.length > 0 && (!access(rel).allowed || Boolean(matchExclusion(rules, `note:${rel}`, { kind: 'linked-note' }))), body = db.prepare('SELECT coalesce(said, body) AS text FROM notes_fts WHERE rowid = ?'), its = new Set(notes);
-  for (const r of db.prepare("SELECT f.path, f.mtime_ms, f.size, m.fts_rowid AS id, instr(coalesce(n.said, n.body), '<!--') AS held FROM files f JOIN fts_map m ON m.path = f.path JOIN notes_fts n ON n.rowid = m.fts_rowid").all()) { const whole = shut(r.path); if (whole || r.held || its.has(r.path)) put(`note:${r.path}`, `${r.id} ${r.mtime_ms} ${r.size}`, () => plain(body.get(r.id)?.text || ''), whole); }
+  for (const r of db.prepare("SELECT f.path, f.mtime_ms, f.size, m.fts_rowid AS id, instr(coalesce(n.said, n.body), '<!--') + instr(coalesce(n.said, n.body), '%%') AS held FROM files f JOIN fts_map m ON m.path = f.path JOIN notes_fts n ON n.rowid = m.fts_rowid").all()) { const whole = shut(r.path); if (whole || r.held || its.has(r.path)) put(`note:${r.path}`, `${r.id} ${r.mtime_ms} ${r.size}`, () => plain(body.get(r.id)?.text || ''), whole); }
   kept.set(at, now); const all = [...now.values()], openly = [...open, ...notes.map((p) => `note:${p}`)].map((ref) => now.get(ref)).filter((x) => x && !x.whole);
   return function hits(text, also = [], said = []) {
     const its = every(text), there = new Set(), runs = new Set(), out = new Map(), starts = new Map(); for (const l of its) { for (const w of l) there.add(w); for (let i = 0; i + RUN <= l.length; i++) runs.add(key(l, i, RUN)); }

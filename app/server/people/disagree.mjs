@@ -24,7 +24,7 @@ async function read(archiveDir, id) {
   try { const list = JSON.parse(raw.replace(/^\uFEFF/, '')); if (Array.isArray(list)) return { list }; } catch { /* broken: see below */ } return { list: [], broken: true };
 }
 const exists = async (archiveDir, id) => { assertManuscriptId(id); try { await fs.access(manuscriptMetaPath(archiveDir, id)); } catch { throw httpError(404, `Manuscript "${id}" not found.`); } };
-export async function listDisagreements(archiveDir, id) { await exists(archiveDir, id); return (await read(archiveDir, id)).list.filter((d) => isOne(d) && d.state === 'open'); }
+export async function listDisagreements(archiveDir, id, state = 'open') { await exists(archiveDir, id); return (await read(archiveDir, id)).list.filter((d) => isOne(d) && d.state === state); }
 function change(archiveDir, id, fn) {
   return withManuscriptLock(archiveDir, id, async () => {
     const { list, broken } = await read(archiveDir, id), out = fn(list); if (broken) await moveToTrash(archiveDir, filePath(archiveDir, id));   // somebody's hand was in it: it is not written over

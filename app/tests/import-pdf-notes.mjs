@@ -44,6 +44,45 @@ try {
     assert.deepEqual(at(text), [['1', 'wall']]);
   });
 
+  await runner.check('notes as large as the text, begun by a raised number that is called further up', async () => {
+    const raised = (mark, words, y) => [[mark, LEFT, y - 4, 6], [words[0], LEFT + mark.length * 3.6, y], ...lines(words.slice(1), y + STEP)];
+    const page = [...called([...PROSE, 'and the wall^1 was old, and the bridge was not.', 'The lamp^2 was out.'], 80), ...lines([...PROSE], 330), ...raised('1', ['Said by the keeper himself, in a letter which is', 'lost, and so is the answer.'], 510), ...raised('2', ['It was made in the town.'], 510 + STEP * 2)];
+    const { texts: [text] } = await read(archive, typed([page, lines([...PROSE, ...PROSE, ...PROSE, ...PROSE], 80)]));
+    assert.deepEqual(text.footnotes.map((n) => [n.mark, n.paragraphs[0]]), [['1', 'Said by the keeper himself, in a letter which is lost, and so is the answer.'], ['2', 'It was made in the town.']]);
+    assert.deepEqual(at(text), [['1', 'wall'], ['2', 'lamp']]);
+    assert.ok(!text.blocks.some((b) => b.text.includes('Said by')));
+  });
+
+  await runner.check('verses with raised numbers, which begin anew in each chapter, all stay in the text', async () => {
+    const psalm = (name, y, from = 1) => [[name, LEFT, y, 16], ...Array.from({ length: 6 }, (_, i) => i).flatMap((i) => { const at = y + 30 + i * STEP, n = String(from + i); return [[n, LEFT, at - 4, 6], [`He leadeth me beside the waters${i}. `, LEFT + 3.6, at], [String(from + i + 7), LEFT + 3.6 + 33 * LETTER, at - 4, 6], ['And they went.', LEFT + 7.2 + 33 * LETTER, at]]; })];
+    const page = [...psalm('Psalm 1', 60, 3), ...psalm('Psalm 23', 350)], { texts, blocks } = await read(archive, typed([page, page]));
+    assert.equal(texts.flatMap((t) => t.footnotes).length, 0);
+    assert.equal(blocks.map((b) => b.text).join(' ').match(/He leadeth me beside the waters/g).length, 24);
+    // One number that hangs on a word by chance, and a verse that has it, with no room between it and the line above.
+    const up = (n, x, y) => [n, x, y - 4, 6], two = [...lines(['Blessed is the man that walketh not in the counsel'], 300), up('2', LEFT + 51 * LETTER, 300), ...lines(['But his delight is in the law, day and night.'], 313), ['Psalm 23', LEFT, 350, 16], ...lines(['The LORD is my shepherd; I shall not want.'], 380), up('2', LEFT, 393), ['He maketh me to lie down in green pastures.', LEFT + 4, 393], ...lines(['He leadeth me beside the still waters.'], 406)];
+    const chance = await read(archive, typed([lines(Array(30).fill('The boatman knew the river and the keeper knew it.'), 80), two]));
+    assert.equal(chance.notes.length, 0); assert.ok(chance.blocks.some((b) => b.text.includes('green pastures')));
+  });
+  await runner.check('verses in paragraphs, one of which begins with a number at the foot of a page, all stay in the text', async () => {
+    const up = (n, x, y) => [n, x, y - 4, 6], run = (from, n) => lines(Array(n).fill('And the waters returned from off the earth again,'), from);
+    const verse = (y, before, n, after) => [[before, LEFT, y], up(n, LEFT + before.length * LETTER, y), [after, LEFT + before.length * LETTER + 10, y]];
+    const one = [['Psalm 1', LEFT, 60, 16], up('1', LEFT, 90), ['Blessed is the man that walketh not in the way.', 64, 90], ...run(103, 6), ...verse(181, 'and it was so.', '5', 'Therefore the ungodly shall not stand'), ...run(194, 5), ['Psalm 23', LEFT, 290, 16], up('1', LEFT, 320), ['The LORD is my shepherd; I shall not want.', 64, 320], ...run(333, 12)];
+    const two = [...run(80, 20), up('5', LEFT, 353), ['Thou preparest a table before me in the presence', 64, 353], ...lines(['of mine enemies: thou anointest my head with oil.'], 366), ...verse(379, 'My cup runneth over.', '6', 'Surely goodness and mercy'), ...lines(['shall follow me all the days of my life.'], 392)];
+    const { notes, blocks } = await read(archive, typed([one, two])); assert.equal(notes.length, 0); assert.ok(blocks.some((b) => b.text.includes('Thou preparest a table')));
+  });
+  await runner.check('a list with raised numbers that is called in part stays whole', async () => {
+    const list = Array.from({ length: 6 }, (_, i) => [[String(i + 1), LEFT, 400 + i * STEP - 4, 6], [`The keeper, his book of the year ${1900 + i}.`, LEFT + 3.6, 400 + i * STEP]]).flat();
+    const { notes } = await read(archive, typed([[...called([...PROSE, 'the wall^5 was old, and the', 'lamp^6 was out.'], 80), ...list], lines(PROSE, 80)])); assert.equal(notes.length, 0);
+  });
+
+  await runner.check('a note that had no room on its page and stands at the foot of the next goes to its word', async () => {
+    const raised = (mark, text, y) => [[mark, LEFT, y - 4, 6], [text, LEFT + mark.length * 3.6, y]];
+    const one = [...lines([...PROSE, ...PROSE, ...PROSE, ...PROSE, ...PROSE, ...PROSE, ...PROSE, ...PROSE], 80), ...called(['The wall^3 was old.'], 80 + 32 * STEP)], two = [...called([...PROSE, 'The lamp^4 was out.'], 80), ...raised('3', 'Said by the keeper himself.', 500), ...raised('4', 'It was made in the town.', 500 + STEP)];
+    const { texts: [text] } = await read(archive, typed([one, two]));
+    assert.deepEqual(text.footnotes.map((n) => [n.mark, n.paragraphs[0]]), [['3', 'Said by the keeper himself.'], ['4', 'It was made in the town.']]);
+    assert.deepEqual(at(text), [['3', 'wall'], ['4', 'lamp']]);
+  });
+
   const ends = ['Said by the keeper.', 'the lamp was made in the town, and its maker wrote', 'So the children say.'];
   const chapter = (name, marks) => [[name, LEFT, 60, 16], ...called([...PROSE, `and the wall^${marks[0]} was old,`, `and the lamp^${marks[1]} was out, and the bell^${marks[2]} rang.`].flatMap((l) => { const at = l.indexOf(', and the bell'); return at < 0 ? [l] : [l.slice(0, at + 1), l.slice(at + 2)]; }), 90)];
   const row = (y, from = 1) => small([`${from}${ends[0]}`, `${from + 1}${ends[1]}`, 'down in a book of his own.', `${from + 2}. ${ends[2]}`], y);
