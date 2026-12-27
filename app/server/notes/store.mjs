@@ -797,13 +797,11 @@ export async function getNotesTree(
 // serialising every field for notes outside the selected chapter.
 export async function studioNotes(archiveDir) {
   const { db } = await forDisplay(archiveDir, false, true);
-  const access = agentAccess(await readPrivacyDoc(archiveDir));
-  const rows = db.prepare(`
+  return db.prepare(`
     SELECT path, folder, title, opening, words, aliases_json FROM
       (SELECT path, folder, title, opening, words, aliases_json, kind FROM files ORDER BY path LIMIT 5000)
     WHERE kind = 'markdown' ORDER BY path
   `).all();
-  return { rows, access };
 }
 
 /**

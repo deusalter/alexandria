@@ -3,6 +3,8 @@
 import { setImmediate } from 'node:timers/promises';
 import { mentionsName } from '../../ui/studio/mentions.js';
 import { httpError } from '../http.mjs';
+import { exclusionsForAgents } from '../memory/privacy.mjs';
+import { agentAccess } from '../notes/privacy.mjs';
 import { studioNotes } from '../notes/store.mjs';
 import { inFolders, novelOf } from './novel.mjs';
 
@@ -10,11 +12,18 @@ export async function homeNotes(archiveDir, request, res) {
   const { id, others = [], title = '', haystack = '', paths = [], find, folder } = request || {};
   if (typeof id !== 'string' || !Array.isArray(others) || !Array.isArray(paths) ||
       typeof title !== 'string' || typeof haystack !== 'string') throw httpError(400, 'A book and its chapter are required.');
-  const { rows, access } = await studioNotes(archiveDir);
+  const rows = await studioNotes(archiveDir);
   const belongs = await novelOf(archiveDir, id, rows);
   const pool = rows.filter(n => inFolders(n.path, belongs.folders));
-  const card = n => ({ path: n.path, title: n.title, opening: n.opening, folder: n.folder, allowAgents: access(n.path).allowed });
-  if (find || folder) return { notes: pool.filter(n => find || n.folder === folder).map(card) };
+  async function cards(notes) {
+    if (!notes.length) return [];
+    // Resolve permissions last, after the matching loop has yielded.
+    const access = agentAccess(await exclusionsForAgents(archiveDir));
+    return notes.map(n => ({
+      path: n.path, title: n.title, opening: n.opening, folder: n.folder, allowAgents: access(n.path).allowed,
+    }));
+  }
+  if (find || folder) return { notes: await cards(pool.filter(n => find || n.folder === folder)) };
 
   const counts = new Map();
   for (const n of pool.length ? pool : rows) {
@@ -44,5 +53,5 @@ export async function homeNotes(archiveDir, request, res) {
     if (score) scored.push({ note, score });
   }
   scored.sort((a, b) => b.score - a.score || b.note.words - a.note.words);
-  return { belongs, folders, used, total: pool.length, notes: scored.map(s => card(s.note)) };
+  return { belongs, folders, used, total: pool.length, notes: await cards(scored.map(s => s.note)) };
 }
