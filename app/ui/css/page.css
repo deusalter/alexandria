@@ -192,7 +192,7 @@ html .book.turned.full-book.narrow .reading-body { column-gap: calc(44 * var(--u
 .book.turned.full-book:not(.narrow) .margin > * { pointer-events: auto; }
 .book.turned.full-book.narrow .margin.right:has(> .fnote:not([hidden])) { position: absolute; right: calc(20 * var(--ax-scale, 1) * 1px); top: var(--book-top, 0px); width: min(290px, 44vw); overflow: visible; visibility: visible; z-index: 6; pointer-events: none; }
 .book.turned.full-book.narrow .margin.right > .fnote:not([hidden]) { pointer-events: auto; background: var(--leaf-paper); color: var(--ink); border: 1px solid var(--rule); padding: var(--s-2) var(--s-3); box-shadow: 0 8px 28px color-mix(in srgb, #000 18%, transparent); }
-.book.turned.full-book .page-panel, .reading-host.turning.full-book > .page-panel { top: 0; bottom: 0; box-shadow: 8px 0 30px color-mix(in srgb, #000 14%, transparent); }
+.book.turned.full-book .page-panel, .reading-host.turning.full-book > .page-panel { top: var(--bar-h); bottom: calc(48 * var(--u, 1px)); box-shadow: 8px 0 30px color-mix(in srgb, #000 14%, transparent); }
 .leaf-bed { position: absolute; z-index: 0; pointer-events: none; background: var(--leaf-paper); border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent); box-shadow: 0 calc(8 * var(--u, 1px)) calc(26 * var(--u, 1px)) color-mix(in srgb, #000 10%, transparent); }
 .leaf-bed[hidden] { display: none; }
 .leaf-bed.leaf-bleed { inset: 0; border: 0; box-shadow: none; }

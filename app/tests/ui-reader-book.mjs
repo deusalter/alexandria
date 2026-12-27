@@ -89,6 +89,13 @@ await check('bars hide on turn and return on edge hover, Escape, Tab, or center 
   });
   const before = await pos();
 
+  // Clicking Pages with the mouse and resting the pointer over the paper auto-hides both bars.
+  await p.mouse.move(960, 540);
+  await p.waitForFunction(() => document.body.classList.contains('book-away'), null, { timeout: 8000 });
+  equal(await pos(), before, 'text never moved on idle bar hide');
+  await p.keyboard.press('Escape');
+  await p.waitForFunction(() => !document.body.classList.contains('book-away'));
+
   await p.keyboard.press('ArrowRight');
   await p.waitForFunction(() => document.body.classList.contains('book-away'));
   const hiddenPos = await pos();
@@ -115,6 +122,35 @@ await check('bars hide on turn and return on edge hover, Escape, Tab, or center 
   await p.waitForFunction(() => document.body.classList.contains('book-away'));
   await p.keyboard.press('Tab');
   await p.waitForFunction(() => !document.body.classList.contains('book-away'));
+
+  // Edge turner click also hides both bars cleanly.
+  await p.locator('.turner.next').click();
+  await p.waitForFunction(() => document.body.classList.contains('book-away'));
+  equal(await pos(), before, 'text never moved when clicking edge turner');
+
+  // Search panel stays below the top bar so its input is uncovered and clickable.
+  await p.keyboard.press('Escape');
+  await p.waitForFunction(() => !document.body.classList.contains('book-away'));
+  await p.click('.read-foot button:text-is("Search")');
+  await p.waitForSelector('.page-panel:not([hidden]) .pp-find');
+  const findClear = await p.evaluate(() => {
+    const head = document.getElementById('head').getBoundingClientRect();
+    const inp = document.querySelector('.page-panel .pp-find').getBoundingClientRect();
+    const hit = document.elementFromPoint(inp.left + inp.width / 2, inp.top + inp.height / 2);
+    return { below: inp.top >= head.bottom - 1, hitInput: hit?.matches?.('.pp-find') || false };
+  });
+  ok(findClear.below && findClear.hitInput, `Search field sits clear below top bar (${JSON.stringify(findClear)})`);
+  await p.keyboard.press('Escape');
+  await p.waitForSelector('.page-panel', { state: 'hidden' });
+
+  // Width dial adjusts column measure above 60 letters when chosen by hand at 1920x1080.
+  await p.keyboard.press('y');
+  await p.waitForSelector('.type-line:not([hidden])');
+  const wBefore = await p.evaluate(() => AX.state.page.flow.geo.measure);
+  await p.locator('.type-line .dial[data-k="chars"] button').last().click();
+  const wAfter = await p.evaluate(() => AX.state.page.flow.geo.measure);
+  ok(wAfter > wBefore, `Width dial widens column at 1920 (${wBefore} -> ${wAfter})`);
+  await p.keyboard.press('Escape');
 });
 
 await check('1280x800 fits two facing pages at default size, keeps manual size, and falls back to one full page when needed', async () => {
@@ -157,6 +193,25 @@ await check('whole screen button, Shift+F, F11, and Escape work in both modes an
   await p.waitForFunction(() => !document.documentElement.classList.contains('reader-full'));
   // Clean up persisted state so later checks start cleanly.
   await p.waitForFunction(async () => (await (await fetch('/api/state')).json()).state?.['reader.full'] === false);
+
+  // Desktop-menu fullscreen (preload toggles desktop-fullscreen) syncs Full button and exits on Escape.
+  const deskRes = await p.evaluate(() => {
+    const calls = [];
+    window.alexandriaDesktop = {
+      async setFullScreen(v) {
+        calls.push(v);
+        document.documentElement.classList.toggle('desktop-fullscreen', Boolean(v));
+      },
+    };
+    window.__deskCalls = calls;
+    document.documentElement.classList.add('desktop-fullscreen');
+    window.dispatchEvent(new Event('resize'));
+    return true;
+  });
+  ok(deskRes, 'simulated desktop fullscreen entry');
+  await p.waitForFunction(() => document.querySelector('.read-foot button[title^="Full"]')?.getAttribute('aria-pressed') === 'true');
+  await p.keyboard.press('Escape');
+  await p.waitForFunction(() => window.__deskCalls.includes(false) && !document.documentElement.classList.contains('desktop-fullscreen'));
 });
 
 await check('fore-edge page stacks reflect book progress and onFocus reveals off-sheet focus', async () => {

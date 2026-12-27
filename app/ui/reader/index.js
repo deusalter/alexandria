@@ -84,7 +84,7 @@ export function mount(host, route, ctx) {
   const ocrCrop = h('div', { class: 'ocr-crop', role: 'tooltip', hidden: true });
   const foot = h('div', { class: 'read-foot even' }, h('div', { class: 'acts' }, buttons.contents, buttons.search, ocrFoot), h('div', { class: 'middle' }, place, status), actsFar);
   const label = h('div', { class: 'thread-label', hidden: true }), thread = h('div', { class: 'read-thread', 'aria-hidden': 'true' }), ribbon = h('div', { class: 'ribbon', 'aria-hidden': 'true', hidden: true });
-  const turns = [-1, 1].map((d) => h('button', { type: 'button', class: 'turner ' + (d < 0 ? 'prev' : 'next'), tabindex: '-1', 'aria-label': d < 0 ? 'Page back' : 'Page on', onclick: () => flow.turn(flow.rtl ? -d : d) }, d < 0 ? '‹' : '›'));
+  const turns = [-1, 1].map((d) => h('button', { type: 'button', class: 'turner ' + (d < 0 ? 'prev' : 'next'), tabindex: '-1', 'aria-label': d < 0 ? 'Page back' : 'Page on', onclick: () => { if (flow.type.turned) away(true); flow.turn(flow.rtl ? -d : d); } }, d < 0 ? '‹' : '›'));
   const root = h('div', { class: 'reading-host' }, h('h1', { class: 'sr-only', 'aria-level': ctx.quote ? 2 : null }, book.work.title), scroller, ...turns, ribbon, ocrNotice, foot, thread, label, ocrCrop); host.append(root);
 
   // ---- the page as it was printed: beside its words, or in place of them when it was only scanned ----
@@ -298,7 +298,7 @@ export function mount(host, route, ctx) {
     syncFull();
   }
   const toggleFull = () => { const next = !fullOn; setFull(next); ctx.announce?.(next ? 'Whole screen.' : 'Window.'); };
-  let unloading = false, fsExitTimer = 0;
+  let unloading = false, fsExitTimer = 0, deskFullPrev = document.documentElement.classList.contains('desktop-fullscreen');
   const onPageHide = () => { unloading = true; clearTimeout(fsExitTimer); };
   addEventListener('beforeunload', onPageHide);
   addEventListener('pagehide', onPageHide);
@@ -318,6 +318,13 @@ export function mount(host, route, ctx) {
     syncFull();
   };
   document.addEventListener('fullscreenchange', onFsChange);
+  const deskFsObs = !ctx.quote && typeof MutationObserver === 'function' ? new MutationObserver(() => {
+    const nowDesk = document.documentElement.classList.contains('desktop-fullscreen');
+    if (nowDesk === deskFullPrev) return;
+    deskFullPrev = nowDesk;
+    onFsChange();
+  }) : null;
+  deskFsObs?.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
   const armFullGesture = () => {
     if (dead || ctx.quote || !fullWanted || window.alexandriaDesktop?.setFullScreen || document.fullscreenElement) return;
     document.documentElement.requestFullscreen?.().catch(() => {});
@@ -388,7 +395,7 @@ export function mount(host, route, ctx) {
       ctx.quiet?.(hide);
     }
   };
-  function wake() { away(false); clearTimeout(resting); resting = setTimeout(() => { if (!dead && !panel.open && !look?.open && !line.open && !foot.matches(':hover') && !foot.contains(document.activeElement) && !document.getElementById('head')?.matches(':hover') && !document.getElementById('head')?.contains(document.activeElement)) away(true); }, flow.type.turned ? REST_BOOK : REST); }
+  function wake() { away(false); clearTimeout(resting); resting = setTimeout(() => { if (!dead && !panel.open && !look?.open && !line.open && !foot.matches(':hover') && !foot.querySelector(':focus-visible') && !document.getElementById('head')?.matches(':hover') && !document.getElementById('head')?.querySelector(':focus-visible')) away(true); }, flow.type.turned ? REST_BOOK : REST); }
   let px = 0, py = 0;
   const onMove = (e) => {
     if (Math.abs(e.clientX - px) + Math.abs(e.clientY - py) <= 3) return;
@@ -464,7 +471,7 @@ export function mount(host, route, ctx) {
     if (e.ctrlKey && e.altKey) return;   // AltGr: a sign is being typed
     if (e.altKey && k === 'ArrowLeft' && trail.length && !(typing && optionWrites(e))) { done(); back(); return; }
     if (typing && !((alt || e.altKey && !e.ctrlKey && !optionWrites(e)) && letters[low])) return;
-    if (k === 'Escape') { const openFn = flow.geo.fullBook && flow.geo.narrow && flow.active?.items.right.find((x) => x.kind === 'book' && x.open); if (!ocrCrop.hidden) { done(); hideCrop(); } else if (!ocrNotice.hidden) { done(); hideOcrNotice(); } else if (openFn) { done(); openFn.open = false; flow.settle(flow.active); } else if (passage.letGo()) done(); else if (notes.showing) { done(); notes.hide(); getSelection().removeAllRanges(); } else if (line.open) { done(); line.close(); } else if (look?.open) { done(); look.close(); } else if (panel.open) { done(); panel.close(); } else if (putOut()) done(); else if (original?.key(e)) done(); else if (fullOn && !ctx.quote) { done(); setFull(false); wake(); } else if (flow.type.turned && !ctx.quote && document.body.classList.contains('book-away')) { done(); wake(); } return; }
+    if (k === 'Escape') { const openFn = flow.geo.fullBook && flow.geo.narrow && flow.active?.items.right.find((x) => x.kind === 'book' && x.open); if (!ocrCrop.hidden) { done(); hideCrop(); } else if (!ocrNotice.hidden) { done(); hideOcrNotice(); } else if (openFn) { done(); openFn.open = false; flow.settle(flow.active); } else if (passage.letGo()) done(); else if (notes.showing) { done(); notes.hide(); getSelection().removeAllRanges(); } else if (line.open) { done(); line.close(); } else if (look?.open) { done(); look.close(); } else if (panel.open) { done(); panel.close(); } else if (putOut()) done(); else if (original?.key(e)) done(); else if ((fullOn || nativeFull()) && !ctx.quote) { done(); setFull(false); wake(); } else if (flow.type.turned && !ctx.quote && document.body.classList.contains('book-away')) { done(); wake(); } return; }
     if (root.contains(e.target) && e.target.closest('.page-panel, .type-line') && !e.altKey && !alt) return;
     if (e.target.closest?.('button, a, summary') && (k === ' ' || k === 'Enter')) return;
     const img = !e.altKey && ((k === ' ' || k === 'Enter') ? plateAt(e.target) : /^z$/i.test(k) && !scan && plate.inSight(scroller, undefined, flow.type.turned && flow.active?.seen)); if (img) { done(); plate.show(img); return; }
@@ -769,6 +776,6 @@ export function mount(host, route, ctx) {
     follow() { flow.stay(() => { for (const c of book.chapters) { const P = flow.pageOf(c.id); if (P) { notes.follow(P, book.marks(P.id, P.chapter.blocks)); if (voices(P)) flow.settle(P); } } }); aloud?.draw(); },
     retune() { flow.setType(tuned()); }, relayout() { flow.reflow(); },
     focus() { (flow.active?.col || scroller).focus({ preventScroll: true }); },
-    destroy() { dead = true; clearTimeout(fsExitTimer); removeEventListener('alexandria:closing', closing); removeEventListener('beforeunload', onPageHide); removeEventListener('pagehide', onPageHide); document.removeEventListener('fullscreenchange', onFsChange); document.removeEventListener('focusin', onFocusChrome); scroller.removeEventListener('pointerdown', onBookDown); scroller.removeEventListener('pointerup', onBookUp); if (!ctx.quote) { document.body.classList.remove('book-away'); document.documentElement.classList.remove('reader-full'); } for (const b of bars) b.removeEventListener('wheel', overBar); clearTimeout(resting); clearTimeout(sheetKept); clearTimeout(sayTimer); clearTimeout(ocrPollTimer); hideCrop(); if (at) keep(); document.removeEventListener('pointermove', onMove); ro.disconnect(); clearTimeout(dimmed); if (words) CSS.highlights.delete('page-find'); if (came) CSS.highlights.delete('page-came'); passage.destroy(); notes.destroy(); returns.then((r) => r?.destroy()); quoting.then((q) => q?.destroy()); aloud?.destroy(); panel.destroy(); look?.destroy(); line.destroy(); plate.destroy(); original?.destroy(); flow.destroy(); ctx.quiet?.(false); root.remove(); },
+    destroy() { dead = true; clearTimeout(fsExitTimer); deskFsObs?.disconnect(); removeEventListener('alexandria:closing', closing); removeEventListener('beforeunload', onPageHide); removeEventListener('pagehide', onPageHide); document.removeEventListener('fullscreenchange', onFsChange); document.removeEventListener('focusin', onFocusChrome); scroller.removeEventListener('pointerdown', onBookDown); scroller.removeEventListener('pointerup', onBookUp); if (!ctx.quote) { document.body.classList.remove('book-away'); document.documentElement.classList.remove('reader-full'); } for (const b of bars) b.removeEventListener('wheel', overBar); clearTimeout(resting); clearTimeout(sheetKept); clearTimeout(sayTimer); clearTimeout(ocrPollTimer); hideCrop(); if (at) keep(); document.removeEventListener('pointermove', onMove); ro.disconnect(); clearTimeout(dimmed); if (words) CSS.highlights.delete('page-find'); if (came) CSS.highlights.delete('page-came'); passage.destroy(); notes.destroy(); returns.then((r) => r?.destroy()); quoting.then((q) => q?.destroy()); aloud?.destroy(); panel.destroy(); look?.destroy(); line.destroy(); plate.destroy(); original?.destroy(); flow.destroy(); ctx.quiet?.(false); root.remove(); },
   };
 }

@@ -57,17 +57,19 @@ export function makeFlow(scroller, o) {
         spread = true;
         // Let default type grow into a large window while keeping 60-72 letters per line and generous margins.
         const manualSize = Boolean(type.ownSize) || type.size !== 20;
+        const manualWidth = Boolean(type.ownChars) || type.chars !== 66;
         if (!manualSize) {
-          const targetChars = clamp(type.chars, 60, 62);
-          const grown = clamp(Math.round(((leafW * 0.64) / (targetChars * avgRatio)) * 2) / 2, read, Math.round(28 * scale));
-          if (grown > read + 0.25) {
+          const targetChars = manualWidth ? clamp(type.chars, 56, 72) : clamp(type.chars, 60, 62);
+          const grown = clamp(Math.round(((leafW * 0.64) / (60 * avgRatio)) * 2) / 2, read, Math.round(28 * scale));
+          if (grown > read + 0.25 && targetChars <= 72) {
             read = grown;
             line = Math.round(read * type.leading);
             avg = avgRatio * read;
           }
         }
-        const cap = W >= 1500 ? Math.round(leafW * 0.69) : availCol;
-        measure = Math.round(Math.min(avg * clamp(type.chars, 56, 60), cap, availCol));
+        const cap = W >= 1500 && !manualWidth ? Math.round(leafW * 0.69) : availCol;
+        const wantChars = manualWidth ? clamp(type.chars, 56, 72) : clamp(type.chars, 56, 60);
+        measure = Math.round(Math.min(avg * wantChars, cap, availCol));
         const slack = Math.max(0, leafW - measure);
         const inner = Math.round(clamp(slack * 0.24, minInner, 84 * scale));
         fold = inner * 2;
