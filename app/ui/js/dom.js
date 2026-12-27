@@ -43,6 +43,16 @@ export function picture(src, attrs) {
   if (load) load(img, src); else img.src = src;
   return img;
 }
+/** A picture whose file is there and is none, or did not come: words stand in its place, and not the browser's torn leaf. It comes
+    back by itself when it is mended. */
+export function orWords(img, name = '') {
+  const said = h('span', { class: 'pic-lost', 'data-x': '' }, `This picture could not be shown${name ? ': ' + name : '.'}`);
+  let lost = false;
+  // A moment later: whoever asked for it may put something else in its place (a card on a canvas waits for its picture).
+  img.addEventListener('error', () => { lost = img.hidden = true; setTimeout(() => { if (lost && img.parentNode) img.after(said); }); });
+  img.addEventListener('load', () => { lost = img.hidden = false; said.remove(); });
+  return img;
+}
 /** Some of your words or a book's, short enough to hear, in quotation marks. */
 export function quoted(words, most = 90) {
   const text = String(words || '').replace(/\u00ad/g, '').replace(/\s+/g, ' ').trim();
