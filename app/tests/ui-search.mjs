@@ -67,7 +67,7 @@ await searchSuite(async ({ check, srv, page, pageErrors, post, book, rows, type,
     await page.unroute('**/api/notes/list?*'); await page.keyboard.press('Escape');
   });
   await check('"quoted words" are a phrase; a finished word is whole; the last may still be growing', async () => {
-    ok((await found('"where tide"')).length === 0 && (await type('"tide where"')).length === 1 && /^tide, where$/.test(await page.locator('.fi-hit mark').first().innerText()), 'the phrase'); ok((await type('"the tide, whe')).length === (await type('"the tide where"')).length, 'a phrase that is still growing'); ok((await type('lanter')).length > 10, 'growing');
+    ok((await found('"where tide"')).length === 0 && (await type('"tide where"')).length === 1 && /^tide, where$/.test(await page.locator('.fi-hit mark').first().innerText()), 'the phrase'); ok((await type('"the tide, whe')).length === (await type('"the tide where"')).length, 'a phrase that is still growing'); await type('lanter'); ok(Number(await page.locator('[data-kind=words]').getAttribute('data-count')) > 10, 'growing');
     // Finished, it is searched whole and finds nothing: so what was meant is looked for, and said. As typed, it is nothing still.
     await type('lanter '); ok(await page.locator('.fi-instead span').textContent() === 'lantern', 'finished, and not said'); await page.locator('.fi-instead button').press('Enter'); await page.waitForSelector('.fi-list[aria-busy=false]'); ok(!await page.locator('.fi-instead').count() && !await page.locator('.fi-hit mark').count(), 'finished: ' + (await rows()).join(' / '));
   });
@@ -94,7 +94,7 @@ await searchSuite(async ({ check, srv, page, pageErrors, post, book, rows, type,
     }
   });
   await check('every passage can be reached by keys, though they come two hundred at a time, and the one in view is shown in its place', async () => {
-    await type('lantern quay'); const all = () => page.locator('#finder .fi-hit').count(); ok(await all() < 100, 'all are drawn at once');
+    await type('lantern quay'); await page.locator('[data-kind=words]').click(); const all = () => page.locator('#finder .fi-hit').count(); ok(await all() < 100, 'all are drawn at once');
     await waitForCondition(async () => { await page.keyboard.press('PageDown'); return await page.locator('#finder [aria-selected=true]').getAttribute('data-i') === '230'; }, 'the last is not reached');
     const r = await page.evaluate(() => { const a = document.querySelector('#finder [aria-selected=true]').getBoundingClientRect(), b = document.querySelector('.fi-list').getBoundingClientRect(); return a.top >= b.top - 1 && a.bottom <= b.bottom + 1; }); ok(r, 'it is out of sight');
     ok(/lantern/.test(await seen()), 'it is not shown');

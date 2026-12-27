@@ -69,6 +69,19 @@ try {
     const { manuscript: e } = await send('POST', '/api/manuscripts', { title: 'Ferry', kind: 'essay' }); await send('PUT', `/api/manuscripts/${e.id}/draft`, { base: {}, order: [{ n: 1, title: '' }], texts: { '01': 'The ferry left.' } });
     await page.keyboard.press('Escape'); await page.waitForFunction((id) => ALEXANDRIA.get(id)?.chapters.length === 1, e.id); await search(); assert.match((await find('chapter 1')).join(' | '), /Untitled, Chapter 1, Ferry/);
   });
+  await runner.check('a complete note title comes before a book with that word in its name', async () => {
+    await send('POST', '/api/notes/file', { path: 'Quay.md', content: 'At low tide.\n' });
+    await page.keyboard.press('Escape'); await search();
+    await find('quay');
+    await page.waitForFunction(() => document.querySelector('.fi-hit')?.getAttribute('aria-description') === 'Notes');
+    assert.equal(await page.locator('.fi-hit .fi-name').first().textContent(), 'Quay');
+    for (const [width, height] of [[1920, 1080], [1280, 800]]) {
+      await page.setViewportSize({ width, height });
+      await find('la');
+      assert.ok(await page.locator('#hits').evaluate(el => el.scrollHeight <= el.clientHeight));
+      await find('tr');
+    }
+  });
   await runner.check('no script error', async () => { assert.deepEqual(errors, []); });
 } finally { await browser?.close(); await srv?.stop(); }
 process.exitCode = runner.finish() ? 1 : 0;

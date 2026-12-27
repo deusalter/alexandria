@@ -59,12 +59,12 @@ await searchSuite(async ({ check, srv, browser, page, pageErrors, post, book, ro
     await page.keyboard.press('Control+k'); await type('light'); const all = page.locator('button.fi-group').first(); await all.click(); ok(await page.evaluate(() => document.activeElement.matches('#finder input')), 'the keyboard is outside Search'); await page.keyboard.press('Escape');
   });
   await check('the list stays where it is when more passages come', async () => {
-    await type('lantern above'); const list = page.locator('.fi-list'); let at = 0;
+    await type('lantern above'); await page.locator('[data-kind=words]').click(); const list = page.locator('.fi-list'); let at = 0;
     for (const end = Date.now() + 15000; Date.now() < end && await page.locator('.fi-hit').count() < 230;) { const now = await list.evaluate((e) => { const was = e.scrollTop; e.scrollTop = e.scrollHeight; return was; }); ok(now >= at - 2, `it jumped from ${at} to ${now}`); at = await list.evaluate((e) => e.scrollTop); await page.waitForTimeout(60); }
     ok(await page.locator('.fi-hit').count() >= 230, 'not all of them came: ' + await page.locator('.fi-hit').count()); await page.keyboard.press('Escape');
   });
   await check('the one you had moved to stays the one, and the list stands still, when something else in the archive changes', async () => {
-    await type('lantern quay'); for (let i = 0; i < 45; i++) await page.keyboard.press('ArrowDown'); const where = () => page.evaluate(() => { const on = document.querySelector('.fi-hit[aria-selected=true]'), l = document.querySelector('.fi-list'); return [on?.textContent, l.scrollTop, l.querySelectorAll('.fi-hit').length > 45]; }), was = await where(); ok(was[1] > 0 && was[2], 'it is at the top: ' + was);
+    await type('lantern quay'); await page.locator('[data-kind=words]').click(); for (let i = 0; i < 45; i++) await page.keyboard.press('ArrowDown'); const where = () => page.evaluate(() => { const on = document.querySelector('.fi-hit[aria-selected=true]'), l = document.querySelector('.fi-list'); return [on?.textContent, l.scrollTop, l.querySelectorAll('.fi-hit').length > 45]; }), was = await where(); ok(was[1] > 0 && was[2], 'it is at the top: ' + was);
     const seen = await page.evaluate(async () => { const all = [], l = document.querySelector('.fi-list'), o = new MutationObserver(() => all.push([document.querySelector('.fi-hit[aria-selected=true]')?.textContent, l.scrollTop])); o.observe(l, { childList: true }); (await import('/ui/js/bus.js')).emit('archive:changed'); await new Promise((r) => setTimeout(r, 30)); while (l.getAttribute('aria-busy') !== 'false') await new Promise((r) => setTimeout(r, 20)); await new Promise((r) => setTimeout(r, 30)); o.disconnect(); return all; });
     ok(JSON.stringify(await where()) === JSON.stringify(was), JSON.stringify([was, await where()])); ok(seen.length && seen.every(([on, top]) => on === was[0] && top === was[1]), 'it moved on the way: ' + JSON.stringify(seen)); await page.keyboard.press('Escape'); await page.waitForSelector('#finder', { state: 'hidden' });
   });
@@ -240,6 +240,7 @@ await searchSuite(async ({ check, srv, browser, page, pageErrors, post, book, ro
       await page.waitForSelector('.fi-list[aria-busy=false]');
       await page.waitForTimeout(80);
       ok(limits.length === 1 && limits[0].offset === 0 && limits[0].limit === 60, `expected single initial fetch, got ${JSON.stringify(limits)}`);
+      await page.locator('[data-kind=words]').click();
       await page.locator('#finder .fi-list').evaluate((el) => { el.scrollTop = el.scrollHeight; el.dispatchEvent(new Event('scroll')); });
       await waitForCondition(async () => (await page.locator('#finder .fi-hit').count()) > 60, 'scrolling did not load passages past 60');
 
@@ -271,6 +272,7 @@ await searchSuite(async ({ check, srv, browser, page, pageErrors, post, book, ro
         await page.waitForTimeout(40);
         await page.evaluate(() => window.AX.live.refreshCorpus());
         await page.waitForSelector('.fi-list[aria-busy=false]', { timeout: 6000 });
+        await page.locator('[data-kind=words][aria-pressed=false]').click();
         const count = await page.locator('#finder .fi-hit').count();
         ok(count >= 60, `mid-flight refresh left search incomplete (hits: ${count})`);
       } finally {

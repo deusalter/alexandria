@@ -91,7 +91,7 @@ await searchSuite(async ({ check, srv, browser, page, pageErrors, post, book, ro
     await open('Kedging');
     await page.evaluate(() => { location.hash = '#library'; }); await page.waitForSelector('.page.library');
     await type(''); await waitForCondition(async () => (await rows())[0]?.startsWith('Kedging'), 'the last note is not offered');
-    ok((await rows()).length === 3 && !(await page.locator('.fi-see').isVisible()), 'too much on opening');
+    ok((await rows()).length === 3 && await page.locator('.fi-see').isVisible(), 'three pages and a preview on opening');
     ok((await rows())[0].startsWith('Kedging'), 'the last one is not where Enter goes: ' + (await rows()).join(' / '));
     ok((await type('lwo watr')).some((r) => /^Low water/.test(r)), 'a slip loses it: ' + (await rows()).join(' / '));
     // Another day, in another window: nothing is behind you, and they are still offered.

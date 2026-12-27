@@ -2,17 +2,18 @@
    chosen one in its place. */
 #finder { position: fixed; inset: 0; z-index: 45; display: grid; grid-template: calc(var(--bar-h) + var(--s-3)) auto minmax(0, 1fr) / minmax(0, 1fr); background: var(--ground) var(--paper, none); color: var(--ground-ink); font-family: var(--f-label); }
 #finder[hidden] { display: none; }
-/* A single column until you ask for something. The open book only comes with the results. */
+/* The field and the open page stay put while you type. */
 #finder { padding-top: clamp(0px, 14vh - 72 * var(--u), 8vh); grid-template-rows: var(--s-7) auto minmax(0, 1fr); }
 #finder .fi-field input { font-size: min(var(--t-7), 10vw); }
-.fi-start .fi-body { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); padding-inline: var(--edge); }
-.fi-start .fi-see, .fi-start .fi-group { display: none; }
-.fi-start .fi-list { max-width: calc(800 * var(--u)); padding-top: var(--s-5); margin-right: calc(-1 * var(--s-3)); }
+.fi-start .fi-group { display: none; }
 .fi-start .fi-hit { padding-block: var(--s-4); }
-.fi-start .fi-what { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--s-1) var(--s-4); }
-.fi-start .fi-under { margin-left: auto; mask: none; text-overflow: ellipsis; font-size: var(--t-3); }
 .fi-start .fi-name { font: var(--title-style) var(--title-weight) var(--t-5)/1.2 var(--f-display); overflow-wrap: anywhere; }
-.fi-resume { flex-basis: 100%; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 400 var(--t-3)/var(--l-3) var(--f-text); }
+.fi-start .fi-under { mask: none; text-overflow: ellipsis; }
+.fi-short .fi-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fi-short .fi-hit { padding-block: var(--s-1) var(--s-2); min-height: var(--row-h); }
+.fi-short .fi-group { padding-top: var(--s-3); }
+.fi-resume { position: relative; height: var(--s-5); margin-block: var(--s-3) var(--s-5); color: var(--accent); }
+.fi-resume > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .fi-browse kbd { margin-left: var(--s-2); font: var(--t-1) var(--f-label); color: var(--ground-soft); }
 .fi-sample { display: block; max-width: 100%; text-align: start; color: inherit; }
 .fi-sample span { display: block; }

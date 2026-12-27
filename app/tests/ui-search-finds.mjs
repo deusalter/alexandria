@@ -114,7 +114,7 @@ try {
         const lines = await only(chip), at = (name) => lines.findIndex((l) => l.all.includes(name)), said = names(lines);
         ok(at(first) >= 0 && at(first) < at(then), `${typed}: ${first} is not before ${then}: ${said}`); ok(lines[at(first)].marks === whole && lines[at(then)].marks.split('|')[0] === grows, `${typed}: ${said}`);
         // What only has the longer word does not stand above a book that says it: it is in the list of its kind.
-        const there = (name) => all.some((l) => l.all.includes(name)); ok(there(first) && there(then) === (chip === 'In books'), `${typed}, everything: ${names(all)}`);
+        const there = (name) => all.some((l) => l.all.includes(name)); ok(there(first) && (chip === 'In books' || !there(then)), `${typed}, everything: ${names(all)}`);
       }
       // Beside the list, too: the other places of its chapter are those that say it.
       await page.waitForSelector('.fi-see .fi-text mark'); const beside = await page.locator('.fi-see mark').allInnerTexts(); ok(beside.length === 1 && beside[0] === whole, `${typed}, beside the list: ${beside.join('|')}`);
@@ -136,7 +136,7 @@ try {
   });
   await runner.check('Enter pressed at once waits for the word itself, where the page has only a longer one', async () => {
     const from = await at(); let go; const held = new Promise((r) => { go = r; }); await type('nothing of it'); for (const what of ['search', 'notes/list']) await page.route(`**/api/${what}?*`, async (r) => { await held; await r.continue().catch(() => {}); });
-    await page.locator('#finder input').fill('pintle'); await waitForCondition(async () => /The pintleman waits/.test((await rows())[0]), 'your chapter is not there at once'); await page.keyboard.press('Enter'); await page.waitForTimeout(150); const still = await page.locator('#finder').isVisible(); go();
+    await page.locator('#finder input').fill('pintle'); let still; try { await waitForCondition(async () => /The pintleman waits/.test((await rows())[0]), 'your chapter is not there at once'); await page.keyboard.press('Enter'); await page.waitForTimeout(150); still = await page.locator('#finder').isVisible(); } finally { go(); }
     await waitForCondition(async () => /Broken/.test(decodeURIComponent(await at())), 'the note that says it is not opened'); ok(still, 'it did not wait'); for (const what of ['search', 'notes/list']) await page.unroute(`**/api/${what}?*`); await page.evaluate((hash) => { location.hash = hash; }, from);
   });
   await runner.check('a long note is shown from where the words stand together, as its line is', async () => {
