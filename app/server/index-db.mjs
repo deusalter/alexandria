@@ -1713,7 +1713,7 @@ export class ArchiveIndex extends EventEmitter {
 
   // Only the count travels to the window. No filenames or further requests.
   readingNow() {
-    if (this.isColdIndexing() && this._coldIndexing.notes) return this._coldIndexing.notes;
+    if (this.isColdIndexing() && this._coldIndexing.notes?.totalNotes > 200) return this._coldIndexing.notes;
     return this._incoming || null;
   }
 
@@ -1726,7 +1726,7 @@ export class ArchiveIndex extends EventEmitter {
     if (this.inMemory || this.readOnly || this.closed) return;
     await this.waitForColdIndex();
     if (this.closed) return;
-    this.setMeta('notes_pending', '1');
+    this.setMeta('notes_pending', 'folder');
     await this._startColdBackgroundSync([], true);
   }
 
@@ -2228,7 +2228,9 @@ export class ArchiveIndex extends EventEmitter {
       const unfinishedDirs = diskBookDirs.filter((d) => !indexedBookMeta.has(`books/${d}/meta.json`));
       const hasUnfinishedBooks = unfinishedDirs.length > 0;
 
-      if ((hasUnfinishedBooks && diskBookDirs.length > 3) || this.getMeta('notes_pending')) {
+      const pending = this.getMeta('notes_pending');
+      this._largeFolder = pending === 'folder';
+      if ((hasUnfinishedBooks && diskBookDirs.length > 3) || pending) {
         // Resuming an interrupted cold index (or many newly dropped book folders):
         // sync editable folders and seed any missing work metadata so the full Library draws
         // immediately, then resume book chapter indexing progressively in the background.
@@ -2321,7 +2323,7 @@ export class ArchiveIndex extends EventEmitter {
     // On a fresh cache the current naming convention applies from the first row.
     // A restart can then keep completed batches and finish resolving the links.
     this.setMeta('notes_called_by', 'file, 2');
-    this.setMeta('notes_pending', '1');
+    this.setMeta('notes_pending', manyNotes ? 'folder' : '1');
     // Seed all book metadata rows from the small books/*/meta.json files first so the Library
     // displays every book immediately while chapters and full-text search index in the worker.
     await this._seedMissingWorkMetasAsync(diskBookDirs);

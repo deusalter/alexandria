@@ -104,6 +104,7 @@ let pause = 1000;
 let importing = false;
 function reading(count) {
   const slot = document.getElementById('reading-files');
+  if (!slot) return;
   const done = count?.indexedNotes ?? count?.files, total = count?.totalNotes ?? count?.total;
   if (!total) {
     if (slot.hidden) return;
@@ -129,7 +130,7 @@ function reading(count) {
 on('search:open', () => queueMicrotask(showReading));
 function showReading() {
   const field = document.querySelector('#finder .fi-field'), slot = document.getElementById('reading-files');
-  if (!field || slot.hidden) return;
+  if (!field || !slot || slot.hidden) return;
   const copy = slot.cloneNode(true);
   copy.removeAttribute('id');
   field.querySelector('.reading-files')?.remove();

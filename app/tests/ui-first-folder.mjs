@@ -14,13 +14,23 @@ const browser = await launchBrowser();
 let srv;
 try {
   fs.mkdirSync(path.join(vaultPath, 'North'), { recursive: true });
+  fs.mkdirSync(path.join(archiveDir, 'memory', 'notes'), { recursive: true });
+  fs.writeFileSync(path.join(archiveDir, 'memory', 'notes', 'Shore.md'), 'The sea.');
   for (let i = 1; i <= 240; i++) {
-    fs.writeFileSync(path.join(vaultPath, 'North', (i === 240 ? 'Whimbrel' : 'Field ' + i) + '.md'), 'By the shore. [[Field 1]]');
+    fs.writeFileSync(path.join(vaultPath, 'North', (i === 240 ? 'Whimbrel' : 'Field ' + i) + '.md'), i === 240 ? '[[Shore]]' : 'By the shore. [[Field 1]]');
   }
   srv = await startServer({ archiveDir, port: 0 });
   const url = 'http://127.0.0.1:' + srv.port;
-  const page = await browser.newPage();
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+  const page = await context.newPage();
   await page.goto(url + '/?token=' + srv.token + '&theme=mordant&fresh=1&nohint#library');
+  const note = await context.newPage(), graph = await context.newPage();
+  await note.goto(url + '/?theme=mordant&fresh=1&nohint#human-memory/n/Shore.md');
+  await note.waitForSelector('.nt-leaf .sheet .md-block');
+  await graph.goto(url + '/?theme=mordant&fresh=1&nohint#graph');
+  const ready = '#graph-host[data-state=ready]';
+  await graph.waitForSelector(ready, { state: 'attached' });
+  await graph.evaluate(() => { document.querySelector('.graph-frame').dataset.before = 'yes'; });
   await page.click('#to-search');
   const input = page.locator('#finder input');
   const asked = page.waitForResponse(r => r.url().includes('/api/notes/list') && /whimbrel/i.test(r.url()));
@@ -43,14 +53,16 @@ try {
   const counts = await page.evaluate(() => window.counts);
   for (const label of ['Reading files', 'Reading notes']) {
     const steps = counts.filter(([what]) => what === label);
-    assert.ok(steps.some(([,n,total]) => n > 0 && n < total && total === 240), label);
+    assert.ok(steps.some(([,n,total]) => n > 0 && n < total && total === (label === 'Reading files' ? 240 : 241)), label);
   }
   assert.equal(getActiveArchiveIndex(archiveDir).readingNow(), null);
   assert.equal(await input.inputValue(), 'whimbrel');
   assert.equal(await page.locator('#finder .reading-files').count(), 0);
   assert.equal(await page.locator('#reading-files').isVisible(), false);
   await page.keyboard.press('Escape');
-  assert.equal(getActiveArchiveIndex(archiveDir).db.prepare('SELECT count(*) AS n FROM linked_notes').get().n, 240);
+  await note.locator('.mg-from .mg-by').filter({ hasText: 'Whimbrel' }).first().waitFor({ state: 'attached' });
+  await graph.waitForSelector(ready + ' .graph-frame:not([data-before])', { state: 'attached' });
+  assert.equal(getActiveArchiveIndex(archiveDir).db.prepare('SELECT count(*) AS n FROM linked_notes').get().n, 241);
   console.log('PASS Search fills in while you stay where you are');
 } finally {
   await browser.close();
