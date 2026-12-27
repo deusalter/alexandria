@@ -1,34 +1,32 @@
-// Measure the server in its own process. Time spent driving Chromium or reading
-// the files to check a save must not count as a pause in the server.
-import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { startServer } from '../../server/index.mjs';
 import { getActiveArchiveIndex } from '../../server/archive.mjs';
-import { getObsidianImportProgress } from '../../server/notes/obsidian.mjs';
+import { listVersions } from '../../server/manuscripts/versions.mjs';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
+import fs from 'node:fs';
+const dir=process.argv[2], srv=await startServer({archiveDir:dir,port:0}),idx=getActiveArchiveIndex(dir);
+const pause=monitorEventLoopDelay({resolution:5});pause.enable();
+const mb=n=>Math.round(n/104857.6)/10;
+const counts=o=>Object.fromEntries(o.eventNames().map(n=>[String(n),o.listenerCount(n)]));
+const pauseMs=()=>Math.round(pause.max/1e6);
+let saves=0,undos=0,versionPosts=0;
+srv.server.prependListener('request',req=>{
+  if(req.method==='PUT'&&req.url.endsWith('/draft'))saves++;
+  if(req.method==='PUT'&&req.url.endsWith('/undo'))undos++;
+  if(req.method==='POST'&&req.url.endsWith('/versions'))versionPosts++;
+});
+process.on('message',async cmd=>{
+  if(cmd==='close'){await srv.close();process.exit(0)}
+  const versions=await listVersions(dir,'ms-estuary');
+  const content=idx.db.prepare("SELECT content FROM search_docs WHERE ref_key LIKE 'ms-ch:ms-estuary:%' AND content LIKE '%The tide reached marker 0 before dawn on day 1.%' LIMIT 1").get()?.content;
+  const rows=idx.db.prepare("SELECT count(*) n FROM search_docs WHERE ref_key LIKE 'ms-ch:ms-estuary:%'").get().n;
+  const p=pauseMs();pause.reset();
+  global.gc();global.gc();
+  const mem=process.memoryUsage(),resources={};
+  for(const k of process.getActiveResourcesInfo())resources[k]=(resources[k]||0)+1;
+  const priv=fs.readFileSync('/proc/self/smaps_rollup','utf8').split('\n').filter(x=>/^Private_(Dirty|Clean):/.test(x)).reduce((a,x)=>a+Number(x.split(/\s+/)[1]),0);
+  process.send({saves,undos,versionPosts,versions:versions.length,rows,content,reading:idx.isColdIndexing(),p,
+    heap:mb(mem.heapUsed),rss:mb(mem.rss),private:mb(priv*1024),buffers:mb(mem.arrayBuffers),fds:fs.readdirSync('/proc/self/fd').length,
+    listeners:counts(idx),http:counts(srv.server),resources});
+});
+process.send({base:'http://127.0.0.1:'+srv.port,token:srv.token,chapter:idx.db.prepare('SELECT id FROM texts ORDER BY id LIMIT 1').get()?.id});
 
-const dir = process.argv[2];
-const delays = monitorEventLoopDelay({ resolution: 5 });
-delays.enable();
-const srv = await startServer({ archiveDir: dir, port: 0 });
-const index = getActiveArchiveIndex(dir);
-const overlap = { cold: [], importing: [] };
-srv.server.prependListener('request', req => {
-  if (req.method !== 'PUT' || req.url === '/api/state') return;
-  if (index.isColdIndexing()) overlap.cold.push(req.url);
-  const { running, done, total } = getObsidianImportProgress(dir);
-  if (running && done > 0 && done < total) overlap.importing.push(req.url);
-});
-process.on('disconnect', () => srv.close());
-process.on('message', async msg => {
-  if (msg === 'close') {
-    await srv.close();
-    process.exit(0);
-  } else if (msg === 'index') {
-    await index.waitForColdIndex();
-    const rows = index.db.prepare("SELECT kind, count(*) AS n FROM files WHERE kind IN ('book_text','linked_note') GROUP BY kind").all();
-    process.send({ counts: Object.fromEntries(rows.map(r => [r.kind, r.n])) });
-  } else {
-    process.send({ pause: delays.max / 1e6, overlap });
-    delays.reset();
-  }
-});
-process.send({ base: `http://127.0.0.1:${srv.port}`, token: srv.token });
