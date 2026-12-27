@@ -54,9 +54,13 @@ export function placeName(r) {
   if (r.surface === 'reader') what = bookName(r.arg || lastText('reader'));
   else if (r.surface === 'studio') {
     const rawArg = r.arg || lastText('studio');
-    const c = A.get(rawArg) || (rawArg && A.get(rawArg.split('/')[0]));
-    const m = c && (c.manuscriptId ? A.get(c.manuscriptId) : c);
-    what = (m && m.title) || '';
+    if (rawArg === 'projects') {
+      what = 'All projects';
+    } else {
+      const c = A.get(rawArg) || (rawArg && A.get(rawArg.split('/')[0]));
+      const m = c && (c.manuscriptId ? A.get(c.manuscriptId) : c);
+      what = (m && m.title) || '';
+    }
   } else if (r.surface === 'graph' && r.arg) what = r.arg === 'days' ? 'Days' : 'Pictures';
   else if (r.surface === 'human-memory' && r.arg) what = noteName(r.arg);
   else if (r.surface === 'library' && r.arg?.endsWith('/details')) what = bookName(r.arg.split('/')[0]);
