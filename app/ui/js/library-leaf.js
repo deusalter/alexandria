@@ -117,7 +117,32 @@ export function takeDown(page, shelf, ctx, leaf, details) {
   const enter = h('button', { type: 'button', class: 'primary', onclick: () => ctx.open(ctx.selected) });
   side.addEventListener('scroll', () => side.classList.add('scrolling'), { passive: true });
   side.addEventListener('scrollend', () => side.classList.remove('scrolling'));
-  panel.append(neighbours, cover, h('section', { class: 'lib-page' }, side, enter), back); page.append(panel);
+  const all = h('button', { type: 'button', class: 'word lib-all', hidden: true, 'aria-controls': 'down-notes' });
+  side.id = 'down-notes';
+  panel.append(neighbours, cover, h('section', { class: 'lib-page' }, side, h('div', { class: 'lib-foot' }, all, enter)), back); page.append(panel);
+  // A quotation and its note stay together. Measure with the controls in their own row.
+  const preview = () => {
+    if (!panel.open || all.ariaExpanded === 'true') return;
+    const marks = [...side.querySelectorAll('.lib-mark')];
+    for (const mark of marks) mark.hidden = false;
+    const bottom = side.getBoundingClientRect().bottom - side.scrollTop;
+    const cut = marks.findIndex(mark => mark.getBoundingClientRect().bottom > bottom + .5);
+    all.hidden = cut < 0;
+    if (!all.hidden) {
+      all.textContent = marks.length === 1 ? 'Show mark' : 'All ' + count(marks.length, 'mark');
+      for (const mark of marks.slice(cut)) mark.hidden = true;
+    }
+  };
+  all.onclick = () => {
+    const rest = [...side.querySelectorAll('.lib-mark[hidden]')];
+    all.ariaExpanded = String(!!rest.length);
+    if (!rest.length) { side.scrollTop = 0; preview(); return; }
+    for (const mark of rest) mark.hidden = false;
+    all.textContent = 'Show less';
+    rest[0].focus();
+  };
+  const size = new ResizeObserver(preview);
+
   // Keep at least half the gap in sight, including when the book is on a middle board.
   const place = () => {
     const box = document.getElementById('book-' + ctx.selected)?.getBoundingClientRect();
@@ -143,14 +168,16 @@ export function takeDown(page, shelf, ctx, leaf, details) {
     side.replaceChildren(...[h('small', null, [by, of].filter(Boolean).join(' · ')), title, thread, margin, said, ties].filter(Boolean));
     side.scrollTop = 0;
     page.classList.add('lib-gap');
-    if (!panel.open) panel.showModal();
+    all.ariaExpanded = 'false'; all.hidden = true;
+    if (!panel.open) { panel.showModal(); size.observe(panel); }
+    preview();
     draw(); enter.focus({ preventScroll: true });
   };
   panel.addEventListener('click', e => {
     const r = panel.getBoundingClientRect();
     if (e.target === panel && (e.clientY < r.top || e.clientY > r.bottom)) panel.close();
   });
-  panel.addEventListener('close', () => { page.classList.remove('lib-gap'); shelf.focus({ preventScroll: true }); });
+  panel.addEventListener('close', () => { size.disconnect(); page.classList.remove('lib-gap'); shelf.focus({ preventScroll: true }); });
   panel.addEventListener('keydown', e => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     e.stopPropagation();

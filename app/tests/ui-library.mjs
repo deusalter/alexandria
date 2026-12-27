@@ -39,6 +39,24 @@ await onTheShelf(async () => {
       for (const name of ['Books from files', 'A folder', 'A web page']) ok(await p.getByRole('menuitem', { name }).isVisible(), 'missing Add choice ' + name);
     } finally { await p.close(); }
   });
+  await runner.check('a mark and its note are shown together or left for All marks', async () => {
+    const p = await open(3, [1280, 800], { libSel: 'w1' });
+    try {
+      await p.evaluate(async () => {
+        const { A } = await import('/ui/js/archive.js');
+        for (let i = 0; i < 5; i++) A.annotations.push({ id: 'note:sample-' + i, workId: 'w1', quote: 'A ship in the fog. '.repeat(6), note: 'This was written several chapters earlier.' });
+        (await import('/ui/js/router.js')).redraw();
+      });
+      await p.locator('.shelf').focus(); await p.keyboard.press('Enter');
+      const all = p.getByRole('button', { name: 'All 5 marks' });
+      await all.waitFor();
+      const marks = p.locator('.lib-side .lib-mark:visible');
+      ok(await marks.evaluateAll(rows => rows.length && rows.length < 5 && rows.every(r => r.getBoundingClientRect().bottom <= r.closest('.lib-side').getBoundingClientRect().bottom + 1)), 'part of a mark was cut');
+      await all.press('Enter');
+      ok(await marks.count() === 5 && (await marks.last().innerText()).endsWith('earlier.'), 'the last words are not there');
+      await p.getByRole('button', { name: 'Show less' }).click(); await all.waitFor();
+    } finally { await p.close(); }
+  });
   const cases = [3, 10, 80, 500].flatMap((n) => [[1280, 800], [1920, 1080]].map((size) => [n, size]));
   await Promise.all([0, 1].map(async (half) => { for (const [n, size] of cases.filter((_, i) => i % 2 === half)) await runner.check(`${n} books stand well at ${size.join('×')}`, async () => {
     const page = await open(n, size, { libSort: 'author' }), said = await wrong(page); ok(!said.length, [...new Set(said)].slice(0, 4).join('; '));
