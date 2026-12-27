@@ -1,3 +1,4 @@
+import { stopAnswer } from '../agents/going-on.mjs';
 import {
   listAgents,
   handleSummon,
@@ -29,6 +30,7 @@ import {
   deleteMemoryEntry,
   getExclusions,
   listAlike,
+  setEntriesExcluded,
   setExclusion,
   setAllowance,
   setUnisolatedAgentAllowance,
@@ -245,6 +247,7 @@ export const routes = [
     method: 'POST',
     path: '/api/conversations/:id/stop',
     async handler(_req, res, { archiveDir, params, sendJson }) {
+      stopAnswer(archiveDir, params.id); // so that it is not brought to you as one that went on
       const result = stopConversation(archiveDir, params.id);
       sendJson(res, 200, result);
     },
@@ -454,6 +457,7 @@ export const routes = [
       if (!body || typeof body !== 'object' || Array.isArray(body)) {
         throw httpError(400, 'Request body must be a JSON object.');
       }
+      if (Array.isArray(body.entries)) return sendJson(res, 200, { exclusions: await setEntriesExcluded(archiveDir, body.entries, body.excluded !== false) });
       const ref = typeof body.ref === 'string' ? body.ref.trim() : '';
       if (!ref) throw httpError(400, 'ref is required.');
       if (body.allow === true || body.excluded !== false) await keepNumbersFor(archiveDir, ref);
