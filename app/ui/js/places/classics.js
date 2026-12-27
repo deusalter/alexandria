@@ -2,7 +2,7 @@
    after that they are at #library/classics, which Search finds. */
 import { addFrom, addingLine, addingTen, bring, chooseFiles, howMany, urlLine } from '../adding.js';
 import { A, api, refresh } from '../archive.js';
-import { bind } from '../binding.js';
+import { bind } from '../library-leaf.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { openGuide } from '../guide.js';

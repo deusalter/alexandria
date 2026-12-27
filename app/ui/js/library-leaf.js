@@ -93,7 +93,7 @@ export function journal() {
         line.after(here); handMark(here, 32);
       }
     };
-    const draw = () => window.requestIdleCallback ? requestIdleCallback(ink, { timeout: 600 }) : requestAnimationFrame(ink);
+    const draw = () => window.requestIdleCallback ? window.requestIdleCallback(ink, { timeout: 600 }) : requestAnimationFrame(ink);
     const best = all.findLast(a => a.note) || all.at(-1);
     const margin = best && h('div', { class: 'lib-margin' }, full ? all.map(note) : note(best));
     links ||= related();
@@ -184,20 +184,14 @@ export function bind(it, w, b) {
   const { type, old, modern, faded, die } = edition(w);
   if (b.lean) it.classList.add('lib-lean');
   it.dataset.bound = type;
+  if (b.label) it.classList.add('lib-label');
   if (old || modern) it.dataset.era = old ? 'old' : 'new';
   const gold = type === 'calf' || type === 'gilt', vellum = type === 'vellum';
   const thread = shape('svg', { class: 'lib-tool', viewBox: '0 0 32 220', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
   const line = (d, width, other) => thread.append(shape('path', { d, fill: 'none', stroke: 'currentColor', 'stroke-width': width, ...other }));
   if (faded) thread.classList.add('faded');
-  if (gold || vellum) {
-    line(type === 'calf' ? raised : rules(6) + rules(188) + rules(211), 1);
-    line(dies[die % dies.length], 1, { transform: 'translate(0 169)' });
-    if (type === 'calf') line(dies[(die >> 3 & 3)], .9, { transform: 'translate(0 17)' });
-    if (type === 'gilt') line('M4 14V183M28 14V183', .7);
-  } else if (type === 'linen') {
-    line('M3 4V216H29V4Z', .7);
-    line('M6 5V215M26 5V215', .65, { 'stroke-dasharray': '1 2' });
-  } else if (type === 'case') line('M1 0V220M28 0V220M2 11H28M2 205H28', 2);
-  else line(type === 'paper' ? 'M6 2V218M9 2V218' : 'M0 13H32M0 210H32', 1.3);
+  line(b.label && (gold || vellum) ? raised : rules(6) + rules(210), 1);
+  if (b.label && (gold || vellum)) line(dies[die % dies.length], 1, { transform: 'translate(0 169)' });
+  if (b.label && type === 'calf') line(dies[die >> 3 & 3], .9, { transform: 'translate(0 17)' });
   it.prepend(thread);
 }

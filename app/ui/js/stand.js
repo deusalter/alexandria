@@ -126,7 +126,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     known.clear();
     const u = units(), W = width(), room = roomNow(), sag = bend ? bend * W * (1 - Math.cos(.5 / bend)) : 0;
     const books = now.all.map(w => ({ id: w.id, title: spineTitle(titleOf(w)), mm: w.heightMm || (w.id.startsWith('ms-') ? 240 : 0), thick: w.spineMm || (w.id.startsWith('ms-') ? 30 : 0), reading: /reading/i.test(w.status || ''), marks: w.annotationCount, times: w.timesRead, came: w.lastOpened || w.acquired, least: inside || hasPicture(w) ? 0 : 48 * u + Math.max(longest(titleOf(w), word => onCover(word, 16 * u)), longest(w.author || '', word => Math.max(onCover(word, 15 * u), inSmall(word, 15 * u)))) }));
-    const at = wide => lay({ books, groups: now.groups || [{ name: '', ids: books.map(b => b.id) }], W: wide, H: room.row - sag, caseH: room.case - sag, u, room: now.roomOrder, chosen: now.selected, still: now.still, air, apart, measure: onSpine, nameWide, partsOf });
+    const at = wide => lay({ books, groups: now.groups || [{ name: '', ids: books.map(b => b.id) }], W: wide, H: room.row - sag, caseH: room.case - sag, u, room: now.roomOrder, journal: !!now.bind, chosen: now.selected, still: now.still, air, apart, measure: onSpine, nameWide, partsOf });
     let across = W; p = at(W);
     if (now.index) { const wide = now.index(!!p.scrolls); if (wide) p = at(across = W - wide); }
     if (bend && p.rows.length === 1) { const r = p.rows[0], by = Math.max(0, Math.min((across - r.end) / 2, across - p.width)); for (const x of [...r.books, ...r.names, ...r.runs]) { x.x += by; if (x.end) x.end += by; } r.end += by; } // in the middle of its arc
@@ -176,7 +176,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
   function fill(row) {
     const floor = p.rowH - p.base, back = h('div', { class: 'st-behind', style: { width: look.width + 'px', height: p.rowH + 'px' } });
     behind(back, { ...look, arc: arcOf(floor), floor, top: floor - Math.max(...row.plan.books.map(b => b.h)), wide: row.plan.end, runs: row.plan.runs, last: row.i === rows.length - 1 });
-    row.el.replaceChildren(back, ...row.plan.books.map(b => { const w = workOf(b.id), it = book(w, b); it.style.transform = place(b, floor); shown.set(b.id, { el: it, w, b }); return it; }), ...names(row.plan, floor + 7 * look.u));
+    row.el.replaceChildren(back, ...row.plan.books.map(b => { const w = workOf(b.id), it = book(w, b); it.style.transform = place(b, floor) + (b.lean && !bend ? ' skewX(2.5deg)' : ''); shown.set(b.id, { el: it, w, b }); return it; }), ...names(row.plan, floor + 7 * look.u));
     row.done = true;
   }
   function drawCase(was, s) {
