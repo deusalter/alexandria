@@ -637,13 +637,13 @@ function finished(snapshot, learn) {
     return now.done;
   };
 }
-const entriesRead = finished(entriesNow, learnEntryRules);
+const entriesReady = finished(entriesNow, learnEntryRules);
 const notesRead = finished(notesNow, learnNoteRules);
 
 /** Only for outgoing material. The temporary scopes never go into Settings or the rules on disk. */
 export async function exclusionsForAgents(archiveDir) {
   const dir = path.resolve(archiveDir);
-  const entries = await entriesRead(dir).catch(() => false);
+  const entries = await entriesReady(dir).catch(() => false);
   const notes = await notesRead(dir).catch(() => false);
   const rules = await getExclusions(dir);
   const hold = (ref, prefix) => {

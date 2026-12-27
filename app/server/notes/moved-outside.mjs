@@ -82,7 +82,10 @@ export async function filesOf(archiveDir) {
   const names = [];
   const folders = [];
   const walk = async (dir, rel) => {
-    const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
+    const entries = await fs.readdir(dir, { withFileTypes: true }).catch((e) => {
+      if (e.code === 'ENOENT') return [];
+      throw e;
+    });
     await Promise.all(entries.map(async (e) => {
       if (e.name.startsWith('.') || (e.isFile() && isSyncTempFile(e.name))) return;
       const its = rel ? `${rel}/${e.name}` : e.name;
@@ -101,7 +104,9 @@ export async function notesNow(archiveDir) {
   const rules = await readPrivacyDoc(archiveDir);
   if (!isAbout(rules)) return null;
   const all = await filesOf(archiveDir);
-  return hash(JSON.stringify([saidBy(rules), all, [...stampsOf(archiveDir, all.names).values()]]));
+  const stamps = stampsOf(archiveDir, all.names);
+  if (stamps.size !== all.names.length) throw new Error('The notes are still being read.');
+  return hash(JSON.stringify([saidBy(rules), all, [...stamps.values()]]));
 }
 
 /** `Map(path -> stamp)` of those that are there. One after another, which for thousands is much quicker than side by side. */
