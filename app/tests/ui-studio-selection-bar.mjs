@@ -33,6 +33,7 @@ await run([
     await p.click(bar + ' >> text=Ask');
     await p.waitForSelector('.thr-with button');
     equal(await p.textContent('.thr-asking .thr-name'), '“carts”', 'the place');
+    equal(await p.textContent('.thr-with button'), 'reads chapters 1, 2', 'context is for reading');
     await p.fill('.thr-ask', 'Change it.');
     await p.press('.thr-ask', 'Enter');
     await within(() => a.text(2).includes('wagons'), 'the edit');

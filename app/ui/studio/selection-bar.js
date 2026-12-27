@@ -9,7 +9,7 @@ export function selectionBar({ root, view, ask, note, say }) {
   const listen = (el, event, fn) => el.addEventListener(event, fn, { capture: true, signal: events.signal });
   let timer, frame, dragging = false, extending = false;
   const button = (label, shortcut, fn) => h('button', {
-    type: 'button', ...keyed(shortcut, label),
+    type: 'button', ...(shortcut && keyed(shortcut, label)),
     onpointerdown: e => e.preventDefault(),
     onclick() {
       const valid = passage();
@@ -19,7 +19,7 @@ export function selectionBar({ root, view, ask, note, say }) {
     },
   }, label);
   const bar = h('div', { class: 'selbar', role: 'toolbar', 'aria-label': 'The selected words', hidden: true },
-    button('Ask', 'Alt K', ask), button('Note', 'Ctrl Alt M', note),
+    button('Ask', null, ask), button('Note', 'Ctrl Alt M', note),
     button('Copy', 'Ctrl C', () => {
       if (!document.execCommand('copy')) say('Press ' + keyLabel('Ctrl C') + ' to copy.');
     }));
