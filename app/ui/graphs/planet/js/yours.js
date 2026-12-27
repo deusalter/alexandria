@@ -24,7 +24,7 @@ export const ring = ({ S, C, reduced, names = () => null }) => (notes) => {   //
     });
     from += span + GAP;
   });
-  let turn = 0, goal = 0, drift = 0, shown = 1, last = '', after = null;   // after: what to bring, while the globe comes to rest
+  let turn = 0, goal = 0, drift = 0, shown = 1, stood = '', last = '', after = null;   // after: what to bring, while the globe comes to rest
   let cx = 0, cy = 0, cz = 3, cc = 9;
   const e1 = [Math.cos(ROLL), Math.sin(ROLL), 0], e2 = [-Math.sin(ROLL) * TILT, Math.cos(ROLL) * TILT, Math.sqrt(1 - TILT * TILT)];
   // a place on the ring in the window: [x, y, how large, seen]
@@ -62,7 +62,7 @@ export const ring = ({ S, C, reduced, names = () => null }) => (notes) => {   //
   return {
     ink: '#fffaf0', halo: 'rgba(14, 12, 20, .82)', thread: '#fff6df', titleSize: 20,
     font: (px) => `400 ${px}px "La Belle Aurore", "EB Garamond", cursive`,
-    moving: () => !!after || Math.abs(goal - turn) > 1e-3,
+    moving: () => !!after || Math.abs(goal - turn) > 1e-3 || (shown > 0 && taken().join() !== stood),
     step(dt, wind) {
       const E = C.Ew, d = (v) => -(v[0] * E[0] + v[1] * E[1] + v[2] * E[2]);
       cx = d(C.R); cy = d(C.U); cz = d(C.F); cc = cx * cx + cy * cy + cz * cz;
@@ -70,7 +70,7 @@ export const ring = ({ S, C, reduced, names = () => null }) => (notes) => {   //
       if (Math.abs(goal - turn) > 1e-3 && !reduced) turn += (goal - turn) * (1 - Math.exp(-dt / 0.28)); else turn = goal;
       if (!reduced) drift += dt * wind * 0.006;
       shown = (1 - ss(0.5, 1.15, C.rel)) * (1 - Math.min(1, S.morph * 3));
-      const now = [cx.toFixed(4), cy.toFixed(4), cz.toFixed(4), C.fpx, S.vcx, S.vcy, shown.toFixed(3), (turn + drift).toFixed(5), ...taken()].join();
+      const now = [cx.toFixed(4), cy.toFixed(4), cz.toFixed(4), C.fpx, S.vcx, S.vcy, shown.toFixed(3), (turn + drift).toFixed(5), stood = taken().join()].join();
       if (now === last) return false;
       last = now;
       for (let k = 0; k < count; k++) { place(angle[k], laneR(lane[k]), p); x[k] = p[0]; y[k] = p[1]; r[k] = size * (0.72 + 0.75 * Math.sqrt(weight[k])) * p[2]; seen[k] = p[3] * shown; }
@@ -98,6 +98,8 @@ export const ring = ({ S, C, reduced, names = () => null }) => (notes) => {   //
       }
       pen.globalAlpha = 1;
     },
+    /** Where names stand already, [left, top, right, bottom] each: yours.js writes none over them. */
+    others: () => { const b = taken(); return [...(S.ringed || []), ...Array.from({ length: b.length / 4 }, (_, k) => b.slice(4 * k, 4 * k + 4))]; },
     names(pen, shade) {
       S.ringed = []; // where these stand in the window: the names on the land keep clear of them (labels.js)
       if (shown <= 0) return;

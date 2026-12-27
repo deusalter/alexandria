@@ -1,7 +1,7 @@
 /* What you cite: #sources, or #sources/<source> with that one open. In ui/desk/sources.js. */
 import { BUILTIN_STYLES, chosenCitationStyle, nameOfCitationStyle } from '../../desk/copy-quote.js';
 import { makeSources } from '../../desk/sources.js';
-import { A, api } from '../archive.js';
+import { A, api, refresh } from '../archive.js';
 import { onFiles } from '../bus.js';
 import { go } from '../router.js';
 import { state } from '../state.js';
@@ -28,7 +28,7 @@ export function mount(main, route, ctx) {
     styles: () => styles,
     restyle: (id) => { store.set('citation.style', id); },
     restyled: async (id) => { await loadStyles(); store.set('citation.style', id); },
-    read: (workId) => go('#reader/' + workId),
+    read: (workId) => go('#reader/' + workId), arrived: () => refresh(),
   });
   page.show(null, route.arg);
   const styled = () => loadStyles().then((changed) => { if (changed) page.draw(); });

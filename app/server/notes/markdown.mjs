@@ -90,6 +90,8 @@ export function extractOpening(content, bodyOffset = 0, maxChars = 140) {
   const lines = text.split(/\r?\n/);
   // What says nothing by itself: a row of a table, a task still empty, a picture alone on its line, the text of a footnote.
   const wordless = (s) => /^\|/.test(s) || /^(?:[-*+]|\d+[.)])(?:[ \t]+\[[^\]]\])?$/.test(s) || /^(?:!\[\[[^\]]*\.(?:png|jpe?g|gif|webp|avif|svg|bmp)(?:\|[^\]]*)?\]\]\s*|!\[[^\]]*\]\([^)]*\)\s*)+$/i.test(s) || /^\[\^[^\]\s]+\]:/.test(s);
+  // A way through the days or the notes, << [[2026-12-24]] | [[2026-12-26]] >>, is no beginning either.
+  const wayOn = (s) => { const rest = s.replace(/\[\[[^\]]*\]\]|\[[^\]]*\]\([^)]*\)/g, ''); return rest !== s && /[<>«»‹›←→⟵⟶◀▶⬅➡|]/u.test(rest) && !/[\p{L}\p{N}]/u.test(rest); };
   const uncommented = (s) => (s.includes('`') ? s : s.replace(/ ?%%.*?%%/g, ''));
   let inFence = false;
   let fenceChar = '';
@@ -128,7 +130,7 @@ export function extractOpening(content, bodyOffset = 0, maxChars = 140) {
       while (i + 1 < lines.length && (lines[i + 1].trim() ? !/^#{1,6}[ \t]|^(?:`{3}|~{3})|^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/.test(lines[i + 1]) : /^(?: {4}|\t)[ \t]*\S/.test(lines[i + 2] || ''))) i++;
       continue;
     }
-    if (wordless(trimmed)) continue;
+    if (wordless(trimmed) || wayOn(trimmed)) continue;
     if (/^(?:>[ \t]*)+(?:\[![\w-]+\][+-]?)?$/.test(trimmed)) continue; // a quotation, or a box, that has not begun to say anything
     // A comment is not read on the page: %% … %%, on one line or over several.
     if (trimmed.startsWith('%%')) {

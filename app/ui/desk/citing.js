@@ -12,6 +12,7 @@ import { footnotes } from '../studio/sides.js';
 import { pictureIn } from '../studio/picture.js';
 import { citation, headingFor, match, rowsFrom, typed } from './find-source.js';
 import { along } from './quoting.js';
+import { readSource } from './sources.js';
 
 const nn = (n) => String(n).padStart(2, '0'), url = (id) => '/api/manuscripts/' + encodeURIComponent(id) + '/citations';
 const HAS = /@[\p{L}\p{N}_{]/u, MOST = 60;
@@ -147,11 +148,16 @@ export function makeCiting(room) {
   }
   // How the one chosen will be printed, with its place.
   function preview() {
-    const r = list[on], mark = r?.key && citation(r.key, at.place), key = room.style() + mark, can = [r?.key, r?.workId, at.inside].join();
+    const r = list[on], mark = r?.key && citation(r.key, at.place), key = room.style() + mark, can = [r?.key, r?.workId, r?.file, at.inside].join();
     // Only when it is another one: a button you are pressing, or have gone to, must stay.
-    if (can !== drew) { drew = can; acts.replaceChildren(...(r?.workId && at.inside ? [h('button', { type: 'button', class: 'word', onclick: () => { const end = at?.end; hide(); room.openBook(r.workId, end); } }, 'Read')] : []), ...(r?.key && at.inside ? [h('button', { type: 'button', class: 'word', onclick: () => { const k = r.id; hide(); room.mend(k); } }, 'Change')] : [])); }
+    if (can !== drew) { drew = can; acts.replaceChildren(...((r?.workId || r?.file) && at.inside ? [h('button', { type: 'button', class: 'word', onclick: () => { const end = at?.end; hide(); read(r, end); } }, 'Read')] : []), ...(r?.key && at.inside ? [h('button', { type: 'button', class: 'word', onclick: () => { const k = r.id; hide(); room.mend(k); } }, 'Change')] : [])); }
     if (stood) return; if (!mark) { print1.replaceChildren(); foot.hidden = true; return; } foot.hidden = false; if (TRY.has(key)) { print1.innerHTML = TRY.get(key); return; }
     clearTimeout(sample); sample = setTimeout(async () => { try { const x = await room.api('POST', '/api/scholar/citations/render', { markdown: mark, style: room.style() }); TRY.set(key, x.citations[0].noteHtml || x.citations[0].html); if (!box.hidden && list[on] === r) { print1.innerHTML = TRY.get(key); place(room.view()); } } catch { /* the row says enough */ } }, 60);
+  }
+  // A paper that came with its source is put among your books when you first read it.
+  async function read(r, end) {
+    let work = r.workId; if (!work || (r.file && !room.A.works?.some((w) => w.id === work))) { try { work = r.workId = await readSource(room.api, r.id, room.arrived); } catch (e) { if (!dead) room.say('It could not be opened. ' + e.message); return; } if (dead) return; }
+    room.openBook(work, end);
   }
   // Under the line, or over it near the foot of the page. It stays on the side it opened on.
   function side(view) { const c = view.coordsAtPos(at.from), r = room.root.getBoundingClientRect(), row = 44 * (room.scale?.() || 1); if (!c) return; const below = r.bottom - c.bottom - 60, over = c.top - r.top; above = below < 240 && over > below; options.style.maxHeight = `calc(var(--row-h) * ${Math.max(2, Math.min(6, Math.floor(((above ? over : below) - 76) / row)))})`; }
@@ -165,9 +171,13 @@ export function makeCiting(room) {
   // Puts the one chosen in. A book from the Library becomes a source by being cited.
   async function take(view) {
     const r = list[on], now = at; if (!r || !now) return; hide(); if (!inBody(view.state, now.from)) return; let key = r.key;
+    if (!key && now.inside) view.dispatch({ selection: { anchor: now.end } }); // what you write on while it is fetched belongs behind the bracket
+    const stood = view.state.selection.main.head;
     if (!key) { try { const { source } = await room.api('POST', '/api/works/' + encodeURIComponent(r.workId) + '/source'); key = source.id; known = null; sources().catch(() => {}); } catch (e) { return room.say('It could not be cited. ' + e.message); } if (dead || !inBody(room.view().state, now.from) || room.view().state.sliceDoc(now.from, now.from + 1) !== '@') return; }
     const insert = now.inside || now.begun ? `@${key}${now.place ? ', ' + now.place : ''}${now.inside ? '' : ']'}` : citation(key, now.place), end = now.inside ? now.end - now.to : 0;
-    view.dispatch({ changes: { from: now.from, to: now.to, insert }, selection: { anchor: now.from + insert.length + end }, userEvent: 'input.cite', scrollIntoView: true }); view.focus(); room.announce?.('Cited.'); ask(0);
+    // While the book was being made a source you may have written on: then you stay where you write.
+    const wrote = !r.key && room.view().state.selection.main.head !== stood;
+    view.dispatch({ changes: { from: now.from, to: now.to, insert }, ...(wrote ? {} : { selection: { anchor: now.from + insert.length + end } }), userEvent: 'input.cite', scrollIntoView: true }); view.focus(); room.announce?.('Cited.'); ask(0);
   }
   const offering = () => !box.hidden && list.length;
   const inside = (state) => { const r = state.selection.main; return r.empty ? state.field(all).find((c) => c.from < r.head && r.head < c.to) : null; };

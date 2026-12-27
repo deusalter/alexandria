@@ -19,7 +19,7 @@ const svgEl = (tag, attrs) => {
 
 /* ---------- the drawings of books and manuscripts, each made once ---------- */
 const drawn = new Map();
-function drawing(w, mine, high) {
+export function drawing(w, mine, high) {
   const days = (Date.now() - Math.max(Date.parse(w.lastOpened) || 0, kit.store.when('place.' + w.id), kit.store.when('last.' + w.id))) / 864e5, chapters = kit.chapterCount(w);
   const key = mine ? [w.id, high, ...mine.chapters.map(c => c.status + (c.words || 0))].join() : [w.id, high, w.offered, w.kind, w.year, w.pages, chapters, w.annotationCount, w.progress, days <= 21].join();
   if (!drawn.has(key)) { if (drawn.size > 600) drawn.clear(); drawn.set(key, mine ? manuscript(mine, high) : specimen(w, { high, chapters, days })); }
@@ -205,6 +205,9 @@ kit.registerTheme({
       const key = (el.textContent || '').slice(0, 48) + '#' + idx;
       el.style.setProperty('--hb-cut', cutOf(aid, key));
     });
+
+    // Under your sources, the tree they grow on.
+    if (ctx.surface === 'sources') import('./stem.js').then((m) => m.stem(main.querySelector('.page.sources')), (e) => console.error('stem', e));
 
     // Beside a folder, the colony of its notes.
     const beside = ctx.surface === 'human-memory' && /^f\//.test(kit.state.route.arg || '') && main.querySelector('.nt-side');

@@ -30,6 +30,7 @@ const book = (id, title, author, chapters) => {
 book('harbour', 'The Harbour', 'Ada Tester', [
   ['Morning', 'Nobody saw it. “The tide does not wait,” he said; it goes out over the bar while the clerks are still asleep. Then the bell rang.', 'A boat that is never painted, sinks—slowly, and with great dignity.', 'The café on the quay was closed all winter long.'],
   ['Evening', 'The lamps were lit one after the other along the wall', 'and nobody counted them but the boy who carried the ladder.'],
+  ['Night', '“We shall say that you slept, and nobody will ask for more.”', '"The oil was counted twice, and written down only once"', '„Das Licht blieb aus, und niemand hat danach gefragt“', 'Then he said: “Leave the small key where it was before”', '"Come down at once!" Nobody on the stairs had heard her say it'],
 ]);
 book('sayings', 'Sayings', 'Bo Mender', [['All of them', 'A boat that is never painted, sinks slowly, and with great dignity.', 'What is mended twice is loved.', 'Далёкий свет зелёного фонаря дрожал на тёмной воде до самого рассвета.', 'Ο λόγος της θάλασσας είναι βαθύς και παλαιός όσο και ο κόσμος όλος.']]);
 const notes = {
@@ -42,6 +43,7 @@ const notes = {
   'far.md': '> Далекий свет зеленого фонаря дрожал на темной воде до самого рассвета.\n\n> Ο λόγος της θάλασσας είναι βαθύς και παλαιός όσο και ο κόσμος όλος.\n',
   'over.md': '> The lamps were lit one after the other along the wall and nobody counted them but the boy\n',
   'sayings.md': 'From Mender:\n\n> A boat that is never painted, sinks slowly, and with great dignity.\n',
+  'speech.md': '> “We shall say that you slept, and nobody will ask for more.”\n\n> The oil was counted twice, and written down only once\n\n> Das Licht blieb aus, und niemand hat danach gefragt\n\n> Leave the small key where it was before\n\n> Nobody on the stairs had heard her say it\n',
   'none.md': '> What nobody has ever written in a book of this small library.\n\n> it goes out\n\n```\n> it goes out over the bar while the clerks are still asleep\n```\n\nit goes out over the bar while the clerks are still asleep\n',
 };
 for (const [name, text] of Object.entries(notes)) put('memory/notes/' + name, text);
@@ -63,6 +65,9 @@ try {
     assert.equal(taken(p), 'it goes out over the bar while the clerks are still asleep');
     assert.equal(p.after, 'Then the bell rang.');
     assert.equal(notes['plain.md'].slice(p.at, p.end), 'it goes out over the bar while the clerks are still asleep');
+  });
+  await check('of a whole speech nothing is left over to stand beside it: a quotation mark alone is no words', async () => {
+    assert.deepEqual((await of('speech.md')).map((p) => [p.block, p.before, p.after]), [['t-harbour-3:1', '', ''], ['t-harbour-3:2', '', ''], ['t-harbour-3:3', '', ''], ['t-harbour-3:4', 'Then he said:', ''], ['t-harbour-3:5', '"Come down at once!"', '']]);
   });
   await check('signs, links, accents, other marks and who said it do not stand in the way', async () => {
     const [a, b] = await of('marks.md');
