@@ -66,7 +66,7 @@ function eras(books) {
   for (const g of groups) {
     const until = g.end === 0 ? 500 : g.end === 500 ? 1500 : g.end === 1500 ? 1700 : g.end + step;
     g.name = g.start === 0 ? until === 500 ? 'Antiquity' : 'Before ' + until : g.start === 500 && until === 1500 ? 'Middle Ages' :
-      until > new Date().getFullYear() + 1 ? 'Since ' + g.start : g.start + 100 === until ? g.start + 's' : g.start + '–' + (until - 1);
+      until > new Date().getFullYear() + 1 ? 'Since ' + g.start : g.start % 100 === 0 && g.start + 100 === until ? g.start + 's' : g.start + '–' + (until - 1);
   }
   if (rest.length) groups.push({ name: 'No year', ids: rest.map(w => w.id) });
   return groups;
@@ -286,18 +286,20 @@ export function mount(main, r, app) {
 
   lead.querySelector('.lib-do').before(findBook(app, ctx, shelf));
   const leaf = journal();
-  const details = w => isManuscript(w) ? null : h('a', { class: 'word lib-details', 'aria-label': 'Details', title: 'Details', href: '#library/' + w.id + '/details' }, w.title || w.id);
+  const details = w => isManuscript(w) ? null : h('a', { class: 'word lib-details', 'aria-label': 'Details for ' + (w.title || w.id), title: 'Details', href: '#library/' + w.id + '/details' }, w.title || w.id);
   ctx.take = takeDown(page, shelf, ctx, leaf, w => ({ ...linesOf(w), word: openLabel(w), said: inHand(w, ctx.open)[1], more: details(w) }));
   const hold = () => {
     state.about = { ref: ctx.selected, title: A.label(ctx.selected) }; // Ask is about the book in hand
     const at = document.activeElement, on = strip.contains(at) && (at.matches('.primary') ? '.primary' : '.lib-details, .lib-go .word');
     const w = A.get(ctx.selected), [book, said, actions] = inHand(w, ctx.open, isManuscript(w) && naming(w));
-    if (!isManuscript(w)) book.querySelector('h2').replaceChildren(details(w));
+    if (!isManuscript(w)) {
+      const heading = book.querySelector('h2'); heading.setAttribute('aria-label', heading.textContent); heading.replaceChildren(details(w));
+    }
     const { thread, draw, margin, ties } = leaf(w);
     const large = page.clientHeight - shelf.offsetTop >= 445 * U();
     strip.classList.toggle('lib-journal', large);
     if (large) book.append(thread);
-    strip.replaceChildren(...[book, said || large && margin, large && ties, actions].filter(Boolean));
+    strip.replaceChildren(...[actions, book, said || large && margin, large && ties].filter(Boolean));
     fitTitle(strip);
     if (large) draw();
     if (on) strip.querySelector(on)?.focus({ preventScroll: true }); // drawn again under your hand

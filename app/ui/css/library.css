@@ -82,7 +82,7 @@
 
 /* Each shelf keeps its own cloth, inks and paper. */
 .lib-find { margin-left: auto; display: flex; align-items: center; gap: var(--s-2); width: 21%; min-width: 0; border-bottom: 1px solid var(--rule); }
-.lib-find:focus-within { border-color: var(--accent); }
+.lib-find:focus-within { border-color: var(--focus, var(--accent)); }
 .lib-find input { background: none; border: 0; color: inherit; min-width: 0; width: 100%; padding: 0; font: var(--t-3)/1.7 var(--f-text); }
 .lib-find input::placeholder, .lib-find span { color: var(--ground-soft); }
 .lib-find span { font-size: var(--t-2); white-space: nowrap; }
@@ -94,7 +94,7 @@
 .lib-ribbon { position: absolute; z-index: 2; top: -.5%; right: 1.5%; width: min(5%, calc(10 * var(--u))); background: var(--accent); clip-path: polygon(0 0,100% 0,100% 100%,50% 84%,0 100%); }
 .library [data-bound] { box-shadow: inset 2px 0 #fff2, inset -3px 0 #0002, 3px 2px 3px #100b0414; }
 .library [data-bound=case] { box-shadow: inset 0 0 0 3px currentColor, inset -7px 0 #0003; }
-.library [data-bound=calf] .lib-tool, .library [data-bound=gilt] .lib-tool { color: #e6b766; opacity: .74; }
+.library .m-book[data-bound=calf] .lib-tool, .library .m-book[data-bound=gilt] .lib-tool { color: #e6b766; opacity: .74; }
 .library [data-bound=linen] .lib-tool { background: repeating-linear-gradient(90deg,#fff1 0 1px, transparent 1px 3px), repeating-linear-gradient(#0002 0 1px, transparent 1px 3px); }
 .library .m-book[data-bound= vellum] { color: #422b21; background: #dfcfab var(--paper, none); box-shadow: inset 0 0 0 1px #796043; }
 .library .m-book[data-bound=paper] { background: color-mix(in srgb, var(--leaf) 88%, transparent); color: var(--ink); }
@@ -102,8 +102,10 @@
 .library .shelf .face.lib-pocket { display: grid; place-content: center; overflow: hidden; padding: var(--s-2); }
 .library .lib-pocket :is(.m-title,.st-title) { font-size: var(--t-2) !important; }
 .library .lib-pocket :is(.m-author,.st-author) { font-size: var(--t-1); margin-top: var(--s-3); }
+.page.library .lib-stack :is(.pe-ray,.lg-tabs,.luc-ember) { display: none; }
 .page.library .shelf .lib-stack { display: grid; align-content: center; text-align: center; translate: none !important; }
 .library .shelf .face[aria-selected=true] { box-shadow: 6px 9px 11px #120b032b, 1px 1px 0 var(--ground-soft); }
+.lib-hand > .lib-go:first-child { grid-row: 1; grid-column: -2; }
 .library .word.lib-details { display: inline; height: auto; margin: 0; font: inherit; white-space: normal; overflow-wrap: anywhere; padding: 0; border: none; color: inherit; text-decoration: none; }
 .library .lib-details:hover, .lib-ties a:hover, .lib-mark:hover q, .lib-near button:hover { text-decoration: underline; }
 .page.library .lib-journal.lib-hand { grid-template-columns: minmax(0, 1fr) auto; align-items: center; height: calc(164 * var(--u)); padding: var(--s-2) var(--edge); gap: var(--s-5); background: var(--leaf) var(--paper, none); color: var(--ink); box-shadow: inset 0 1px var(--rule), 0 -5px 16px #2718040c; }
@@ -124,11 +126,11 @@
 .lib-journal .lib-of { display: none; }
 .lib-journal .lib-book:has(.longest) .lib-trace { display: none; }
 .lib-trace { margin-inline: var(--s-2); position: relative; color: var(--ink-soft); max-width: 48ch; }
-.lib-thread { color: var(--accent); height: calc(23 * var(--u)); margin-bottom: calc(4 * var(--u)); position: relative; }
+.lib-thread { color: var(--accent-ink); height: calc(23 * var(--u)); margin-bottom: calc(4 * var(--u)); position: relative; }
 .lib-thread:empty::before { content: ''; position: absolute; inset: 50% 0 auto; height: 1px; background: currentColor; }
 .lib-thread[style]:empty::after { content: ''; position: absolute; left: var(--read-to); inset-block: 16%; border-left: 2px solid; }
 .lib-thread > svg { width: 100%; height: 100%; overflow: visible; }
-.lib-trace i { position: absolute; top: calc(11 * var(--u)); color: var(--accent); line-height: 0; }
+.lib-trace i { position: absolute; top: calc(11 * var(--u)); color: var(--accent-ink); line-height: 0; }
 .lib-trace i svg { overflow: visible; }
 .lib-mark, .lib-ties a { display: block; color: inherit; text-decoration: none; }
 .lib-mark q { font: var(--t-4)/1.31 var(--f-text); overflow-wrap: anywhere; }
@@ -170,12 +172,14 @@
   .lib-near { display: none; }
 }
 
-.page.library > .shelf:focus-visible { outline: none !important; box-shadow: none !important; clip-path: var(--pane, none); }
+.page.library > .shelf:focus-visible:has([aria-selected=true]) { outline: none !important; box-shadow: none !important; clip-path: var(--pane, none); }
 .page.library > .shelf:focus-visible > .st-frame { display: none; }
 .page.library > .shelf:focus-visible [role=option][aria-selected=true] { outline: 2px solid var(--focus, var(--accent)) !important; outline-offset: 1px !important; }
+@media (forced-colors: active) { .page.library > .shelf:focus-visible [role=option][aria-selected=true] { outline: 3px solid Highlight !important; } }
 .library .lib-lean { transform-origin: bottom left; }
-.library .lib-label .lib-tool { clip-path: none; color: #d7a44b; opacity: .95; }
-.library .lib-label:is(.dark,[data-bound=paper],[data-bound=vellum]) .lib-tool { color: #996626; }
+.library .lib-label .lib-tool { clip-path: none; color: var(--accent-ink); opacity: .95; }
+.library .m-book.lib-label .lib-tool { color: #d7a44b; }
+.library .m-book.lib-label:is(.dark,[data-bound=paper],[data-bound=vellum]) .lib-tool { color: #996626; }
 html[data-theme=legenda] .library .st-row .st-author { font-size: var(--t-1); margin-inline: calc(-4 * var(--u)); text-wrap: balance; }
 html[data-theme=legenda] .library .face.lib-pocket { padding-inline: 0; grid-template-columns: 82%; }
 html[data-theme=legenda] .lib-pocket .lg-leaf { inset: 5%; }
@@ -190,8 +194,8 @@ html[data-theme=zwischenraum] .page.library .lib-journal { --ink: var(--ground-i
 .library [data-board=marble]::before { background: repeating-radial-gradient(ellipse at 4% 76%, transparent 0 4%, #cfbb8755 4.2% 4.6%, #10090422 5% 6%, transparent 7% 9%), repeating-radial-gradient(ellipse at 100% 5%, transparent 0 8%, #ecd3974d 9% 9.6%, transparent 10% 13%); border-inline-start: solid calc(16 * var(--u)) #38251fc2; }
 .library [data-board=stamp]::before { inset: 6%; border: 4px double currentColor; opacity: .33; outline: 1px solid currentColor; outline-offset: 5px; }
 .library [data-board=series]::before { inset: 5%; border-block: 4px double currentColor; background: repeating-linear-gradient(45deg, transparent 0 8px, currentColor 8px 10px) center top / 45% 5% no-repeat; opacity: .5; }
-.library [data-board=wrapper]::before { inset: 0 7% 0 5%; background: var(--leaf) var(--paper, none); }
-.library [data-board=wrapper] :is(.m-title,.m-author,.st-title,.st-author) { color: var(--ink); }
+.library :is(.m-book,.lib-cover)[data-board=wrapper]::before { inset: 0 7% 0 5%; background: var(--leaf) var(--paper, none); }
+.library .m-book[data-board=wrapper] :is(.m-title,.m-author) { color: var(--ink); }
 .library .m-book:is([data-board=label],[data-board=marble]) .m-title { background: var(--leaf) var(--paper, none); box-shadow: 0 0 0 5px var(--leaf),0 0 0 6px var(--ink-soft); color: var(--ink); }
 .library .lib-cover[data-board=marble] > div, .library .lib-cover[data-board=label] > div { inset: 17% 12% auto; }
-.library .lib-cover[data-board=stamp] > div,.library .lib-cover[data-board=series] > div { inset: 10%; background: transparent; color: var(--leaf); border: none; }
+.library .lib-cover[data-board=stamp] > div,.library .lib-cover[data-board=series] > div { inset: 10%; border: none; }

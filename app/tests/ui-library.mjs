@@ -21,7 +21,9 @@ await onTheShelf(async () => {
       await field.fill('melville'); await p.waitForFunction(() => document.querySelector('.lib-by').innerText.includes('Melville'));
       const first = await pick(); await field.press('ArrowDown'); ok(await pick() !== first, 'only the first Melville is reachable');
       await field.fill('Kelp 494'); await field.press('Escape'); await p.waitForSelector('#book-w494[aria-selected=true]');
+      ok(await p.getByRole('heading', { name: 'Kelp 494', exact: true }).isVisible(), 'the selected title is not announced');
       await p.keyboard.press('Enter'); await p.waitForSelector('.lib-down[open]');
+      ok(await p.getByRole('dialog', { name: 'Kelp 494', exact: true }).isVisible(), 'the book taken down lost its name');
       ok(await p.locator('#down-title').innerText() === 'Kelp 494', 'the wrong volume came forward');
       ok(await p.locator('.lib-page').evaluate(el => el.querySelector('.lib-side').getBoundingClientRect().bottom <= el.querySelector('.primary').getBoundingClientRect().top), 'Read covers the notes');
       await p.keyboard.press('ArrowLeft'); const next = await pick();

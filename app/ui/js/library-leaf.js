@@ -126,7 +126,7 @@ export function takeDown(page, shelf, ctx, leaf, details) {
     const book = document.getElementById('book-' + id), box = book?.getBoundingClientRect();
     panel.classList.toggle('above', box && box.top + box.height / 2 > innerHeight / 2);
     neighbours.replaceChildren(...ids.slice(begin, begin + 9).map(x => h('button', { type: 'button', 'aria-current': x === id ? 'true' : null, onclick: () => show(x) }, name(A.get(x)))));
-    const title = h('h2', { id: 'down-title' }, more || w.title);
+    const title = h('h2', { id: 'down-title', 'aria-label': w.title || id }, more || w.title || id);
     cover.style.setProperty('--cloth', w.spineColor || 'var(--ground-ink)');
     delete cover.dataset.board;
     const plain = () => { cover.dataset.board = board(w); cover.replaceChildren(h('div', null, h('em', null, w.title), h('small', null, w.author))); };
@@ -138,6 +138,10 @@ export function takeDown(page, shelf, ctx, leaf, details) {
     if (!panel.open) panel.showModal();
     draw(); enter.focus({ preventScroll: true });
   };
+  panel.addEventListener('click', e => {
+    const r = panel.getBoundingClientRect();
+    if (e.target === panel && (e.clientY < r.top || e.clientY > r.bottom)) panel.close();
+  });
   panel.addEventListener('close', () => { page.classList.remove('lib-gap'); shelf.focus({ preventScroll: true }); });
   panel.addEventListener('keydown', e => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
