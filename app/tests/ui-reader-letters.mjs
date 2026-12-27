@@ -24,8 +24,7 @@ async function sample(theme, n) {
   await p.evaluate(({ id, key }) => AX.state.page.flow.go(id, { block: key, at: 1 }), { id, key });
   const was = await at(p);
   await p.keyboard.press('Alt+y');
-  const face = p.locator('.type-line [data-k=face]');
-  if (await face.isVisible()) await face.click();
+  equal(await p.locator('.type-line [data-k=face]').count(), 0, 'Type opens the list directly');
   await p.waitForSelector('.faces-rule svg');
   const opening = starts[n - 1];
   const samples = await p.locator('.face-option b').allTextContents();
@@ -35,4 +34,25 @@ async function sample(theme, n) {
 }
 await t.together([...themes.map(theme => () => check(theme + ' begins the sample at the initial', () => sample(theme, 1))),
   ...[2, 3, 4].map(n => () => check('opening ' + starts[n - 1], () => sample('mordant', n)))], 2);
+await check('one panel, with the measure above the faces and the reading choices below', async () => {
+  const p = await t.page('#reader/t-moby-dick-1', { w: 960, h: 640 });
+  const type = p.locator('.read-foot button:text-is("Type")');
+  await type.click();
+  await p.waitForSelector('.faces-rule svg');
+  const panel = p.locator('.type-sheet');
+  ok(await panel.evaluate(el => {
+    const rect = name => el.querySelector(name).getBoundingClientRect();
+    return rect('.type-dials').bottom <= rect('.faces').top && rect('.faces').bottom <= rect('.type-choices').top &&
+      rect('.type-choices').bottom <= innerHeight && el.scrollWidth <= el.clientWidth + 1 && rect('.faces-rows').height > 90;
+  }), 'type panel fit');
+  const size = () => panel.locator('.face-option b').first().evaluate(b => parseFloat(getComputedStyle(b).fontSize));
+  const before = await size();
+  await p.keyboard.press('ArrowUp');
+  ok(await size() > before, 'sample did not grow');
+  await panel.getByRole('button', { name: 'Literata', exact: true }).click();
+  await panel.getByRole('radio', { name: 'Ragged' }).click();
+  await p.waitForSelector('.book.ragged');
+  await p.keyboard.press('Escape');
+  ok(await panel.isHidden() && await type.evaluate(b => b === document.activeElement), 'Type closes and returns focus');
+});
 await t.finish();
