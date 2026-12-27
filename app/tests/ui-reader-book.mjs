@@ -308,7 +308,7 @@ await check('whole screen button, Shift+F, F11, and Escape work in both modes an
   equal(stayedWindowed, { readerFull: false, deskFull: false, pressed: 'false' }, 'Reader stays windowed after exiting fullscreen in Library');
   await waitInPage(d, async () => (await (await fetch('/api/state')).json()).state?.['reader.full'] === false, null, 'reader.full stays false after Library exit');
 
-  // Delayed desktop fullscreen entry after rapid F11 -> Shift+F does not overwrite reader.full=false.
+  // Delayed desktop fullscreen entry after rapid F11 -> Shift+F (starting windowed) does not overwrite reader.full=false.
   await d.evaluate(() => {
     window.__asyncDeskCalls = [];
     window.alexandriaDesktop = {
@@ -326,6 +326,32 @@ await check('whole screen button, Shift+F, F11, and Escape work in both modes an
     readerFull: document.documentElement.classList.contains('reader-full'),
   })), { deskFull: false, readerFull: false }, 'delayed desktop enter-full-screen is exited without restoring reader-full');
   await waitInPage(d, async () => (await (await fetch('/api/state')).json()).state?.['reader.full'] === false, null, 'reader.full stays false after delayed desktop entry');
+
+  // Delayed desktop fullscreen exit after rapid F11 -> Shift+F (starting fullscreen) restores Full cleanly.
+  await d.locator('.read-foot button', { hasText: 'Full' }).click();
+  await waitStep(d, () => document.documentElement.classList.contains('desktop-fullscreen') && document.documentElement.classList.contains('reader-full'), 'entered desktop fullscreen before rapid exit/re-enter');
+  await d.evaluate(() => {
+    window.__asyncExitCalls = [];
+    window.alexandriaDesktop = {
+      async setFullScreen(v) {
+        window.__asyncExitCalls.push(Boolean(v));
+        setTimeout(() => document.documentElement.classList.toggle('desktop-fullscreen', Boolean(v)), v ? 10 : 60);
+      },
+    };
+  });
+  await d.keyboard.press('F11');
+  await d.keyboard.press('Shift+F');
+  await waitStep(d, () => window.__asyncExitCalls.length >= 3 && document.documentElement.classList.contains('desktop-fullscreen') && document.documentElement.classList.contains('reader-full'), 'delayed desktop exit after F11 -> Shift+F starting fullscreen');
+  equal(await d.evaluate(() => ({
+    firstTwo: window.__asyncExitCalls.slice(0, 2),
+    deskFull: document.documentElement.classList.contains('desktop-fullscreen'),
+    readerFull: document.documentElement.classList.contains('reader-full'),
+  })), { firstTwo: [false, true], deskFull: true, readerFull: true }, 'starting fullscreen, F11 then Shift+F sends false then true and restores fullscreen after delayed leave-full-screen');
+  await waitInPage(d, async () => (await (await fetch('/api/state')).json()).state?.['reader.full'] === true, null, 'reader.full stays true after delayed desktop exit/re-enter');
+  // Exit desktop fullscreen cleanly before child-element fullscreen check.
+  await d.keyboard.press('Escape');
+  await waitStep(d, () => !document.documentElement.classList.contains('desktop-fullscreen') && !document.documentElement.classList.contains('reader-full'), 'clean exit after delayed desktop exit/re-enter');
+  await waitInPage(d, async () => (await (await fetch('/api/state')).json()).state?.['reader.full'] === false, null, 'reader.full reset to false');
 
   // Fullscreen on a child element (e.g. an embedded film in Notes) is never exited by the Reader fullscreen listener.
   const filmKept = await d.evaluate(async () => {

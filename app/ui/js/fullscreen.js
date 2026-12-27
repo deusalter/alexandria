@@ -15,12 +15,15 @@ let wasDesk = false;
 let wasDoc = false;
 let exitAttempts = 0;
 let retryTimer = 0;
-let deskInFlight = 0;
+let deskPending = null;
+let deskPendingAt = 0;
+let unloadResetTimer = 0;
 const listeners = new Set();
 
 const docFull = () => document.fullscreenElement === document.documentElement;
 const nativeFull = () => Boolean(docFull() || document.documentElement.classList.contains('desktop-fullscreen'));
-const isOn = () => (busy ? wanted : Boolean(wanted || nativeFull()));
+const deskTransitioning = () => deskPending !== null && Date.now() - deskPendingAt < 4000;
+const isOn = () => (busy || deskTransitioning() ? wanted : Boolean(wanted || nativeFull()));
 const settle = (p) => Promise.race([Promise.resolve(p).catch(() => {}), new Promise((r) => setTimeout(r, 1200))]);
 
 function sync() {
@@ -47,10 +50,14 @@ function clearRemembered() {
 async function applyOnce(target) {
   const desk = window.alexandriaDesktop;
   if (desk?.setFullScreen) {
-    if (target) deskInFlight = Date.now();
+    const wasPending = deskTransitioning();
+    if (wasDesk !== Boolean(target) || wasPending) {
+      deskPending = Boolean(target);
+      deskPendingAt = Date.now();
+    }
     await settle(desk.setFullScreen(target));
     wasDesk = document.documentElement.classList.contains('desktop-fullscreen');
-    if (target && wasDesk) deskInFlight = 0;
+    if (wasDesk === Boolean(target) && !wasPending) deskPending = null;
     if (!target && docFull()) await settle(document.exitFullscreen?.());
     wasDoc = docFull();
     return;
@@ -80,12 +87,12 @@ async function drain() {
     wasDoc = docFull();
     sync();
     // If Chromium was mid-transition when exitFullscreen ran, retry once after a short frame delay (bounded).
-    if (!unloading && !wanted && nativeFull() && exitAttempts < 3) {
+    if (!unloading && !wanted && !window.alexandriaDesktop?.setFullScreen && docFull() && exitAttempts < 3) {
       exitAttempts++;
       clearTimeout(retryTimer);
       retryTimer = setTimeout(() => {
         retryTimer = 0;
-        if (!unloading && !wanted && nativeFull() && !busy) { pending = false; drain(); }
+        if (!unloading && !wanted && docFull() && !busy) { pending = false; drain(); }
       }, 60);
     }
   }
@@ -98,9 +105,16 @@ export function startFullscreen() {
   wasDesk = document.documentElement.classList.contains('desktop-fullscreen');
   wasDoc = docFull();
 
-  const onUnload = () => { unloading = true; clearExitTimer(); };
+  const onUnload = () => {
+    unloading = true;
+    clearExitTimer();
+    clearTimeout(unloadResetTimer);
+    // If the user cancelled an unsaved-changes leave prompt, the page stays alive: resume listening shortly.
+    unloadResetTimer = setTimeout(() => { unloading = false; unloadResetTimer = 0; }, 2000);
+  };
   addEventListener('beforeunload', onUnload);
-  addEventListener('pagehide', onUnload);
+  addEventListener('pagehide', () => { unloading = true; clearExitTimer(); clearTimeout(unloadResetTimer); });
+  addEventListener('pageshow', () => { unloading = false; clearTimeout(unloadResetTimer); });
 
   // Any real user input or return to visibility while a browser-fullscreen exit is pending confirms the page survived (not reloading).
   const onUserActivity = () => {
@@ -150,17 +164,28 @@ export function startFullscreen() {
       if (nowDesk === wasDesk) return;
       wasDesk = nowDesk;
       if (busy) {
-        if (nowDesk) deskInFlight = 0;
+        if (deskPending !== null && nowDesk === deskPending) deskPending = null;
         return;
       }
       clearExitTimer();
-      if (!nowDesk && !docFull()) {
+      if (nowDesk === wanted) {
+        deskPending = null;
         exitAttempts = 0;
-        clearRemembered();
+        sync();
+      } else if (!nowDesk && wanted) {
+        if (deskTransitioning()) {
+          // A delayed leave-full-screen arrived after the user toggled back into whole-screen mode: re-enter cleanly.
+          if (exitAttempts < 3) {
+            exitAttempts++;
+            pending = true;
+            drain();
+          }
+          return;
+        }
+        if (!docFull()) clearRemembered(); else sync();
       } else if (nowDesk && !wanted) {
-        const staleEntry = deskInFlight && Date.now() - deskInFlight < 4000;
-        deskInFlight = 0;
-        if (staleEntry) {
+        if (deskTransitioning()) {
+          // A delayed enter-full-screen arrived after the user already toggled back to windowed: exit cleanly.
           if (exitAttempts < 3) {
             exitAttempts++;
             pending = false;
@@ -170,9 +195,6 @@ export function startFullscreen() {
         }
         wanted = true;
         store.set('reader.full', true, { immediate: true });
-        sync();
-      } else {
-        if (nowDesk) deskInFlight = 0;
         sync();
       }
     }).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
