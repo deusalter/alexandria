@@ -141,8 +141,8 @@ try {
       const target = '#reader/' + work.id;
       window.AX.store.set('lastPlace', target);
       const notes = await api('GET', '/api/notes/list');
-      const corpus = await api('GET', '/api/corpus');
-      return { target, notes: (notes.notes || []).length, anns: (corpus.annotations || []).length };
+      const health = await api('GET', '/api/health');
+      return { target, notes: (notes.notes || []).length, anns: health?.counts?.annotations ?? 0 };
     });
 
     // Direct entry to Station 1 in a fresh tab (no back history), mark a sentence, then Escape in Station 2
@@ -157,11 +157,11 @@ try {
     const after = await tab.evaluate(async () => {
       const { api } = await import('/ui/js/archive.js');
       const notes = await api('GET', '/api/notes/list');
-      const corpus = await api('GET', '/api/corpus');
+      const health = await api('GET', '/api/health');
       return {
         lastPlace: window.AX?.store?.get('lastPlace', null),
         notes: (notes.notes || []).length,
-        anns: (corpus.annotations || []).length,
+        anns: health?.counts?.annotations ?? 0,
       };
     });
     if (after.anns !== before.anns || after.notes !== before.notes) {
