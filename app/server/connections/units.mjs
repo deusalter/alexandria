@@ -16,6 +16,7 @@ import {
   isBoilerplateChapter,
   normalizeText,
 } from './text-utils.mjs';
+import { openFile } from '../memory/as-given.mjs';
 import { blank, given } from '../../ui/desk/withheld.js';
 
 /** The chapters of the books in an archive. The guide is about the app: nothing is looked for between it and your books. */
@@ -692,7 +693,8 @@ export async function extractArchiveUnitsAsync(archive, opts = {}) {
 export function resolveArchiveRefText(archive, ref, archiveDir = null) {
   if (!ref) return null;
   if (isLinkedNoteRef(ref)) {
-    return resolveLinkedNoteRefSync(archiveDir, archive, ref);
+    const note = resolveLinkedNoteRefSync(archiveDir, archive, ref);
+    return note && { ...note, text: openFile(note.notePath, note.text) };
   }
   if (!archive) return null;
 

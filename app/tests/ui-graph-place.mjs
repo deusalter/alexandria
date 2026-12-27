@@ -514,7 +514,7 @@ try {
         const a = document.activeElement;
         return JSON.stringify({
           drawing: (document.querySelector('#graph-host iframe').contentWindow.drawing ??= Math.random()),
-          at: [a.className, a.value ?? a.textContent],
+          at: a === document.body ? 'the page' : [a.className, a.value ?? a.textContent], // all of its words, what is said at its foot too, are no place
           card: document.querySelector('.gc:not([hidden]) h2')?.textContent,
           scrolled: document.querySelector('.gc')?.scrollTop,
           hits: document.querySelector('.gfoot-hits:not([hidden])')?.textContent,

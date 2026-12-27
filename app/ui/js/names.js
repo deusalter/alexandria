@@ -1,0 +1,173 @@
+// The name of what the pointer rests on, or what the keys have come to: one quiet label in the theme, where the system
+// drew a small white one. `title` stays in the HTML. While the pointer is over its element it is only lent, so that the
+// system has nothing to draw, and it is given back when the pointer leaves.
+export const WAIT = 500;
+
+const lent = new Map(); // element → { text, added, watch }
+let label = null, timer = 0;
+let owed = null; // { el, frame, byKeys, box, since }: what a label is waited for or shown for
+let over = null; // what the pointer is over, with a name
+let at = { x: 0, y: 0 }; // where the pointer is, in this window
+let walked = false; // the keys last moved the focus, as Tab and the arrows do
+
+const titled = (el) => lent.has(el) || el.hasAttribute('title');
+const textOf = (el) => (lent.get(el)?.text ?? el.getAttribute('title') ?? '').trim();
+
+function chain(node) {
+  const out = [];
+  for (let el = node?.nodeType === 1 ? node : node?.parentElement; el; el = el.parentElement) if (titled(el)) out.push(el);
+  return out;
+}
+
+/** What a reader for the blind would lose with the title gone is said in another attribute meanwhile. */
+function say(el, text) {
+  if (!text) return null;
+  const words = el.textContent.trim();
+  const named = el.hasAttribute('aria-label') || el.hasAttribute('aria-labelledby') || el.labels?.length || words || el.querySelector('img[alt]:not([alt=""])');
+  const as = !named ? 'aria-label' : text !== words && text !== el.getAttribute('aria-label') && !el.hasAttribute('aria-description') ? 'aria-description' : null;
+  if (as) el.setAttribute(as, text);
+  return as;
+}
+
+/** What the app has written meanwhile: a newer title is kept in the title's place, and a name it gave is its own. */
+function hear(el, record, changes) {
+  for (const change of changes) if (change.attributeName === record.added) record.added = null;
+  if (!el.hasAttribute('title')) return;
+  record.text = el.getAttribute('title');
+  el.removeAttribute('title');
+  const text = record.text.trim();
+  if (!record.added) record.added = say(el, text);
+  else if (text) el.setAttribute(record.added, text);
+  else {
+    el.removeAttribute(record.added);
+    record.added = null;
+  }
+  record.watch.takeRecords(); // what was just written is ours
+}
+
+function lend(el) {
+  if (lent.has(el)) return;
+  const record = { text: el.getAttribute('title'), added: null, watch: null };
+  lent.set(el, record);
+  record.added = say(el, record.text.trim());
+  el.removeAttribute('title');
+  // The app may set the title again while the pointer is still there.
+  record.watch = new MutationObserver((changes) => {
+    hear(el, record, changes);
+    if (owed?.el === el) look();
+  });
+  record.watch.observe(el, { attributes: true, attributeFilter: ['title', 'aria-label', 'aria-description'] });
+}
+
+function giveBack(el) {
+  const record = lent.get(el);
+  if (!record) return;
+  hear(el, record, record.watch.takeRecords());
+  record.watch.disconnect();
+  lent.delete(el);
+  if (record.added) el.removeAttribute(record.added);
+  if (!el.hasAttribute('title')) el.setAttribute('title', record.text);
+}
+
+const shown = () => !!label?.matches(':popover-open');
+const putAway = () => { if (shown()) label.hidePopover(); };
+/** Where the thing stands in this window. */
+function boxOf(el, frame) {
+  const r = el.getBoundingClientRect(), f = frame?.getBoundingClientRect();
+  return [r.left + (f?.left || 0), r.top + (f?.top || 0), r.width, r.height];
+}
+
+function hush() {
+  clearInterval(timer);
+  owed = null;
+  putAway();
+}
+
+/** `frame` is the frame the element is drawn in, when it is in one. */
+function show() {
+  const { el, frame, byKeys } = owed;
+  if (!label) {
+    label = document.createElement('div');
+    label.className = 'name-said';
+    label.popover = 'manual'; // in the top layer, over a question or a menu that is open
+    label.setAttribute('aria-hidden', 'true');
+    document.body.append(label);
+  }
+  putAway();
+  label.textContent = textOf(el);
+  label.style.left = label.style.top = '0px';
+  label.showPopover();
+  const w = label.offsetWidth, ht = label.offsetHeight;
+  let x = at.x, y = at.y + 20, above = at.y - ht - 8;
+  if (byKeys) {
+    const [left, top, width, height] = boxOf(el, frame);
+    x = left + width / 2 - w / 2;
+    y = top + height + 6;
+    above = top - ht - 6;
+  }
+  label.style.left = `${Math.round(Math.max(4, Math.min(x, innerWidth - w - 4)))}px`;
+  label.style.top = `${Math.round(Math.max(4, y + ht > innerHeight - 4 ? above : y))}px`;
+}
+
+/** Looked at again and again while a label is owed: it goes when the thing moves, and comes once the thing lies still. */
+function look() {
+  if (!owed) return;
+  const { el, frame } = owed;
+  if (!el.isConnected || (frame && !frame.isConnected)) return hush();
+  const box = boxOf(el, frame);
+  if (box.some((v, i) => Math.abs(v - owed.box[i]) > 1)) {
+    owed.box = box;
+    owed.since = performance.now();
+    return putAway();
+  }
+  if (!textOf(el) || !box[2] || !box[3] || (frame && !frame.checkVisibility({ visibilityProperty: true, checkVisibilityCSS: true }))) return putAway();
+  if (shown()) {
+    if (label.textContent !== textOf(el)) show();
+  } else if (performance.now() - owed.since >= WAIT) show();
+}
+
+function wait(el, frame, byKeys) {
+  hush();
+  owed = { el, frame, byKeys, box: boxOf(el, frame), since: performance.now() };
+  timer = setInterval(look, 50);
+}
+
+function away() {
+  for (const el of [...lent.keys()]) giveBack(el);
+  over = null;
+  hush();
+}
+
+/** Hears one document: the app's, or a graph's in its frame. */
+export function watchNames(doc, frame = null) {
+  const win = doc.defaultView;
+  const place = (e) => {
+    const f = frame?.getBoundingClientRect();
+    at = { x: e.clientX + (f?.left || 0), y: e.clientY + (f?.top || 0) };
+  };
+  const point = (e) => {
+    if (e.pointerType === 'touch') return;
+    place(e);
+    const names = chain(e.target);
+    for (const el of [...lent.keys()]) if (!names.includes(el) && el.ownerDocument === doc) giveBack(el);
+    names.forEach(lend);
+    const el = names[0] || null;
+    if (el === over) return;
+    over = el;
+    if (el) wait(el, frame, false);
+    else hush();
+  };
+  doc.addEventListener('pointerover', point, true);
+  win.addEventListener('mouseover', point); // after the element's own listeners, which may only now have named it
+  doc.addEventListener('pointermove', place, { capture: true, passive: true });
+  doc.addEventListener('pointerout', (e) => { if (!e.relatedTarget) away(); }, true);
+  doc.addEventListener('pointerdown', () => { walked = false; hush(); }, true);
+  doc.addEventListener('keydown', (e) => { walked = e.key === 'Tab' || e.key.startsWith('Arrow'); hush(); }, true);
+  doc.addEventListener('scroll', look, { capture: true, passive: true }); // at once, not at the next look
+  win.addEventListener('blur', hush);
+  // Under the keys nothing is lent: the system draws no name for them.
+  doc.addEventListener('focusin', (e) => { if (walked && e.target.matches?.(':focus-visible') && titled(e.target)) wait(e.target, frame, true); }, true);
+  doc.addEventListener('focusout', (e) => { if (owed?.el === e.target) hush(); }, true);
+}
+
+watchNames(document);

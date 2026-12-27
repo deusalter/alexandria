@@ -27,7 +27,7 @@ import {
   recordOutbound,
   updateProposedNoteStatus,
 } from '../memory/index.mjs';
-import { pointedAt } from '../memory/as-given.mjs';
+import { pointedAt, pointedAtNow } from '../memory/as-given.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { AGENT_DISPLAY_NAME, assertAgentAllowedOnArchive, normalizeAgentId, streamAgentReply } from './cli.mjs';
 import { draftAsBook } from './draft-near.mjs';
@@ -160,6 +160,7 @@ async function mayGo(archiveDir, about) {
   if (!about) return;
   const { allowed, blockedReason } = await previewOutbound(archiveDir, { place: 'errand', anchor: { ...about, workId: about.workId || undefined, title: about.title || undefined } });
   if (!allowed) throw httpError(403, blockedReason || 'The words you chose are marked never to be sent to agents.');
+  if (!(await pointedAtNow(archiveDir, about)).quote) throw httpError(403, 'The words you chose are in a comment now, or gone.');
 }
 // They are somebody's words, maybe a book's: they stand with the material, and are no more an instruction than that is.
 const askedAbout = (rec) => (rec.about ? ['It is asked about the words that stand first in the material.'] : []);
