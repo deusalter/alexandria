@@ -1,6 +1,6 @@
 // One foreground reader per server. No clock or history on the general archive response.
 import { getState, putState } from '../writes.mjs';
-import { openClock, sessions } from '../reading/sessions.mjs';
+import { openClock, removeReading, restoreReading, sessions } from '../reading/sessions.mjs';
 
 const live = new Map(), paused = new Set();
 export function powerForReading(monitor) {
@@ -21,6 +21,16 @@ function reader(req, root) {
     stop() {
       if (entry.owner) entry.clock.observe(entry.owner, 'blur');
       entry.owner = null;
+    },
+    run(fn) {
+      const work = entry.queue.then(fn);
+      entry.queue = work.catch(() => {});
+      return work;
+    },
+    async close() {
+      entry.stop();
+      await entry.clock?.flush();
+      entry.clock = null;
     },
     async receive(client, event, view) {
       if (event === 'focus' && !entry.clock) {
@@ -43,17 +53,25 @@ function reader(req, root) {
 export const routes = [
   { method: 'GET', path: '/api/reading/sessions', async handler(req, res, { archiveDir, sendJson }) {
     const entry = reader(req, archiveDir);
-    await entry.queue;
-    await entry.clock?.flush();
-    sendJson(res, 200, { rows: await sessions(archiveDir) });
+    const rows = await entry.run(async () => { await entry.clock?.flush(); return sessions(archiveDir); });
+    sendJson(res, 200, { rows });
   } },
+  ...['remove', 'restore'].map(action => ({
+    method: 'POST', path: '/api/reading/sessions/' + action,
+    async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req), entry = reader(req, archiveDir);
+      const result = await entry.run(async () => {
+        await entry.close();
+        return action === 'remove' ? removeReading(archiveDir, body) : restoreReading(archiveDir, body?.trash);
+      });
+      sendJson(res, 200, result);
+    },
+  })),
   { method: 'POST', path: '/api/reading/clock', async handler(req, res, { archiveDir, readJsonBody, sendJson, httpError }) {
     const client = req.headers['x-alexandria-client'], { event, view } = await readJsonBody(req) || {};
     if (!client || !['focus', 'move', 'pulse', 'jump', 'blur', 'end'].includes(event)) throw httpError(400, 'Unknown reading event.');
     const entry = reader(req, archiveDir);
-    const answer = entry.queue.then(() => entry.receive(client, event, view));
-    entry.queue = answer.catch(() => {});
-    sendJson(res, 200, await answer);
+    sendJson(res, 200, await entry.run(() => entry.receive(client, event, view)));
   } },
   { method: 'GET', path: '/api/reading/keep', async handler(_req, res, { archiveDir, sendJson }) {
     sendJson(res, 200, { keep: (await getState(archiveDir)).state['reading.keep'] !== false });
@@ -62,12 +80,10 @@ export const routes = [
     const { keep } = await readJsonBody(req) || {};
     if (typeof keep !== 'boolean') throw httpError(400, 'Choose whether to keep your reading time.');
     const entry = reader(req, archiveDir);
-    const work = entry.queue.then(async () => {
-      if (!keep) { entry.stop(); entry.clock = null; }
+    await entry.run(async () => {
+      if (!keep) await entry.close();
       await putState(archiveDir, { key: 'reading.keep', value: keep });
     });
-    entry.queue = work.catch(() => {});
-    await work;
     sendJson(res, 200, { keep });
   } },
 ];

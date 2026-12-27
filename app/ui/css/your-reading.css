@@ -20,6 +20,8 @@
 .yr-detail > div { flex: 1 0 20vw; max-width: 100%; overflow-wrap: anywhere; }
 .yr-detail > div:first-child { flex: 0 0 21vw; }
 .yr-preview .yr-detail { opacity: .75; }
+.yr-edit { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 1em; }
+.yr-edit, .yr-detail .word { font: max(15px, 1vw)/1.4 var(--f-you); color: var(--ground-soft); }
 .yr-page .yr-date { font: italic 2.32vw/1.26 var(--f-display); }
 .yr-page .yr-title { font: italic 1.88vw/1.38 var(--f-display); }
 .yr-title i { display: inline-block; width: .55em; height: .29em; border-radius: 100% 0; margin-right: .42em; transform: rotate(-22deg); vertical-align: .16em; }
