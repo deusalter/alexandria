@@ -63,6 +63,10 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, asid
     if (!part) return pause();
     shown = { book: id, ...part, kind: speaking ? 'listen' : aside() ? 'aside' : 'read' };
     const changed = !sent || sent.from !== shown.from || sent.to !== shown.to || sent.chapter !== shown.chapter || sent.kind !== shown.kind;
+    if (!skip && sent && sent.chapter !== shown.chapter && sent.to === sent.length && !shown.from && flow.near(sent.chapter, 1) === shown.chapter) {
+      tell('end');
+      sent = null;
+    }
     if (changed || pulse || skip) {
       tell(!sent ? 'focus' : skip ? 'jump' : changed ? 'move' : 'pulse', shown);
       skip = false;
