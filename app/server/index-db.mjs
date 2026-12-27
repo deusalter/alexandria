@@ -1711,6 +1711,29 @@ export class ArchiveIndex extends EventEmitter {
     return Boolean(this._coldIndexing.active);
   }
 
+  // Only the count travels to the window. No filenames or further requests.
+  readingNow() {
+    if (this.isColdIndexing() && this._coldIndexing.notes) return this._coldIndexing.notes;
+    return this._incoming || null;
+  }
+
+  importing(done, total) {
+    this._incoming = total ? { files: done, total } : null;
+    this.emit('reading', this.readingNow());
+  }
+
+  async indexImportedNotes() {
+    if (this.inMemory || this.readOnly || this.closed) return;
+    await this.waitForColdIndex();
+    if (this.closed) return;
+    this.setMeta('notes_pending', '1');
+    await this._startColdBackgroundSync([], true);
+  }
+
+  readingFolder() {
+    return this.isColdIndexing() && (this._largeFolder || this._coldIndexing.notes?.totalNotes > 200);
+  }
+
   isWorkFullyIndexed(workId) {
     if (!workId || this.closed || !this.db) return false;
     const raw = String(workId);
@@ -1748,7 +1771,7 @@ export class ArchiveIndex extends EventEmitter {
     try { await w.terminate(); } catch {}
   }
 
-  _startColdBackgroundSync(diskBookDirs) {
+  _startColdBackgroundSync(diskBookDirs, notesOnly = false) {
     if (this._coldIndexPromise) return this._coldIndexPromise;
     const totalWorks = diskBookDirs.length;
     const doneCount = this.db
@@ -1776,6 +1799,7 @@ export class ArchiveIndex extends EventEmitter {
           this._diskTextFileMap.clear();
           this._coldIndexing.active = false;
           this._coldIndexPromise = null;
+          this.emit('reading', this.readingNow());
           resolve();
         };
 
@@ -1787,6 +1811,7 @@ export class ArchiveIndex extends EventEmitter {
               archiveDir: this.archiveDir,
               dbPath: this.dbPath,
               bookDirs: diskBookDirs,
+              notesOnly,
             },
           });
           if (typeof worker.unref === 'function') worker.unref();
@@ -1800,6 +1825,7 @@ export class ArchiveIndex extends EventEmitter {
           if (!msg || this.closed) return;
           if (msg.type === 'notes') {
             this._coldIndexing.notes = { indexedNotes: msg.read, totalNotes: msg.total };
+            this.emit('reading', this.readingNow());
             return;
           }
           if (msg.type === 'progress') {
@@ -2284,7 +2310,7 @@ export class ArchiveIndex extends EventEmitter {
     });
 
     // A first archive can be a folder of notes without a single book.
-    const manyNotes = diskBookDirs.length <= 3 &&
+    const manyNotes = this._largeFolder = diskBookDirs.length <= 3 &&
       (await walkLinkedNoteFiles(path.join(this.archiveDir, 'memory', 'notes'), 201)).length > 200;
     if (diskBookDirs.length <= 3 && !manyNotes) {
       // Tiny archive (0-3 books): complete sliced async indexing directly without worker spawn overhead.
@@ -5999,6 +6025,7 @@ export class ArchiveIndex extends EventEmitter {
 
   /** Whether a request that has been running for long brings `wp`: the watcher takes such files in, and nobody waits for all of them. */
   _isBrought(wp) {
+    if (this._incoming && (wp === 'memory/notes' || wp.startsWith('memory/notes/'))) return true;
     if (!this.watching || this._pendingMutationScopes.size === 0 || this._isLeftToRequest(wp)) return false;
     return [...this._pendingMutationScopes.keys()].some((sp) => wp === sp || wp.startsWith(`${sp}/`));
   }
@@ -6018,6 +6045,7 @@ export class ArchiveIndex extends EventEmitter {
         if (this._bringing) return; // it goes on when these are in
         const readyPaths = [];
         for (const wp of [...this._watchDirtyPaths]) {
+          if (this._incoming && (wp === 'memory/notes' || wp.startsWith('memory/notes/'))) continue;
           if (readyPaths.length < BROUGHT_AT_ONCE && !this._isLeftToRequest(wp)) {
             readyPaths.push(wp);
             this._watchDirtyPaths.delete(wp);

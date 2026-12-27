@@ -44,7 +44,7 @@ async function run() {
 
     // Remove any works whose folders disappeared while stopped
     const removedDirs = [];
-    for (const [rel, row] of existingFiles) {
+    for (const [rel, row] of workerData.notesOnly ? [] : existingFiles) {
       if (row.kind === 'book_meta' || row.kind === 'book_text') {
         const parts = rel.split('/');
         if (parts.length >= 2 && !diskBookSet.has(parts[1])) removedDirs.push(parts[1]);
