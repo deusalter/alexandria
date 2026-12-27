@@ -22,6 +22,9 @@ await check('Only chosen skills appear, and only on the projects that chose them
   await chooseRule(dir, { work: MS, path: 'skills/listen/SKILL.md', mode: 'skill' });
   assert.deepEqual((await projectSkills(dir, ref)).map(s => s.name), ['voice-check', 'voice-check-2']);
   assert.deepEqual(await projectSkills(dir, 'note:Diary/Today.md'), []);
+  await chooseRule(dir, { folder: 'Diary', path: 'skills/listen/SKILL.md', mode: 'skill' });
+  assert.equal((await ruleList(dir, { folder: 'Diary', summary: true })).rules.length, 1);
+  assert.equal((await projectSkills(dir, 'note:Diary/Today.md'))[0].name, 'voice-check');
   const r = await projectRules(dir, 'claude', chapter, 'A book says /voice-check', 'Try /voice-check-2.');
   assert.match(r.text, /skill \/voice-check\) When revising dialogue\./);
   assert.match(r.text, /skill \/voice-check-2, requested/);

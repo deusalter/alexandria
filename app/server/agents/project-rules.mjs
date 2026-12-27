@@ -63,7 +63,7 @@ const suggestion = path => /(^|\/)(agents|claude|constitution|rules|style)( guid
 export async function ruleList(dir, { work, folder, path, summary }) {
   const saved = await choices(dir);
   const present = noteFileIds(dir, saved.map(r => r.path));
-  const all = saved.filter(r => present.has(r.path) && (r.work || within(r.path, r.folder)));
+  const all = saved.filter(r => present.has(r.path) && (r.work || inScope(r)));
   if (path) {
     const rules = [];
     for (const r of all) if (r.path === path && (!r.work || await novelOf(dir, r.work).then(n => forWork(r, n), () => false))) rules.push(r);

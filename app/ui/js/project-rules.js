@@ -23,6 +23,8 @@ const menu = (button, rule) => openMenu(button, rule.skill ? [
   null, { label: 'Remove rule', act: () => put(rule, 'remove') },
 ], { label: stem(rule.path) });
 
+const folderOf = P => /\/skill\.md$/i.test(P.path)
+  ? P.folder.replace(/\/skills\/[^/]+$/i, '').replace(/^skills\/[^/]+$/i, 'skills') : P.folder || '';
 export function noteRule(P, revision) {
   let own;
   const mark = h('button', { type: 'button', class: 'ns-rule', hidden: true, 'aria-haspopup': 'menu', onclick: () => menu(mark, own) }, 'Rule');
@@ -32,7 +34,7 @@ export function noteRule(P, revision) {
     const data = path && await read({ path }).catch(() => null);
     if (path !== P.path) return;
     const matches = data?.rules?.filter(r => r.rev === revision()) || [];
-    own = matches.find(r => r.folder === (P.folder || '')) || matches[0];
+    own = matches.find(r => r.folder === folderOf(P)) || matches[0];
     mark.hidden = !own;
     mark.textContent = own?.skill ? 'Skill' : 'Rule';
     mark.title = own?.work || own?.folder || 'Notes';
@@ -42,7 +44,7 @@ export function noteRule(P, revision) {
   return { mark, refresh, action: () => {
     if (!P.path || !/\.md$/i.test(P.path)) return [];
     const skill = /\/skill\.md$/i.test(P.path);
-    const folder = skill ? P.folder.replace(/\/skills\/[^/]+$/i, '').replace(/^skills\/[^/]+$/i, 'skills') : P.folder || '';
+    const folder = folderOf(P);
     const selected = own && own.folder === folder;
     if (skill) return [{ label: selected ? 'Remove skill' : 'Use as a skill', act: async () => {
       await P.save();
