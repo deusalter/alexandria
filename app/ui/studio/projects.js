@@ -102,7 +102,7 @@ function drawHeroThreads(stripEl, svgWrap, svgEl, strands, compact) {
       shape('path', { class: 'sp-sew-tail', d: `M${(lastCx + hs).toFixed(1)},${y.toFixed(1)} Q${((lastCx + hs + tailEnd) / 2).toFixed(1)},${(y + 3.5).toFixed(1)} ${tailEnd.toFixed(1)},${(y + 1).toFixed(1)}` }),
       shape('line', { class: 'sp-sew-needle', x1: (tailEnd + 1.5).toFixed(1), y1: (y + 1).toFixed(1), x2: needleEnd.toFixed(1), y2: (y - 2.4).toFixed(1) })
     );
-    const label = shape('text', { class: 'sp-sew-name', x: (fitsRight ? needleEnd + 8 : Math.max(4, centers[stops[0]] - hs - 8)).toFixed(1), y: (y + 4).toFixed(1), ...(fitsRight ? {} : { 'text-anchor': 'end' }) });
+    const label = shape('text', { class: 'sp-sew-name' + (ri === 0 ? ' is-first' : ''), x: (fitsRight ? needleEnd + 8 : Math.max(4, centers[stops[0]] - hs - 8)).toFixed(1), y: (y + 4).toFixed(1), ...(fitsRight ? {} : { 'text-anchor': 'end' }) });
     label.textContent = s.name;
     g.append(label);
     frag.append(g);

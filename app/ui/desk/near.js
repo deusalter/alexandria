@@ -6,6 +6,7 @@ import { StateEffect, StateField } from '../vendor/codemirror/state.js';
 import { Decoration, EditorView } from '../vendor/codemirror/view.js';
 import { keyed } from '../js/commands.js';
 import { h } from '../js/dom.js';
+import { nearbyNote } from '../js/nearby-note.js';
 import { textOf } from '../reader/set.js';
 import { pictureIn } from '../studio/picture.js';
 import { indexAt, section } from '../studio/text.js';
@@ -120,7 +121,21 @@ export function makeNear(room) {
   function later() { counts(question.whom); room.hush(); question = null; }
   // A rest at the end of the paragraph you are writing, not in the middle of a thought.
   function wait(state) { clearTimeout(timer); if (here?.mine && !quiet && !/[\p{L}\p{N}]/u.test(state.sliceDoc(state.selection.main.head, here.to))) timer = setTimeout(() => ask(here), REST); }
+  const local = nearbyNote(room, room.root, () => {
+    const view = room.view(), p = view && paragraph(view.state);
+    if (!p || !on() || !view.hasFocus) return null;
+    return { ref: room.id + '/' + String(p.n).padStart(2, '0'), text: p.text, at: p.from };
+  }, source => {
+    const view = room.view(), P = room.sides()?.P;
+    if (!P || room.root.closest('.desk-host.only:not(.aside)') || room.narrow() || it || room.busy() || !on()) return;
+    const line = view.coordsAtPos(source.at, 1);
+    if (!line) return;
+    const side = P.right.getBoundingClientRect(), page = view.scrollDOM.getBoundingClientRect();
+    return { host: P.body, watch: P.right, left: side.left, width: side.width, top: line.top, start: page.top, end: page.bottom - 64, taken: P.items.right.map(x => x.el) };
+  });
   function update(u) {
+    if (u.docChanged || u.selectionSet || (u.focusChanged && u.view.hasFocus && !local.visible)) local.wait();
+    else if (u.geometryChanged) local.move();
     if (!on()) { if (here || stand || flight) leave(); return; }
     if (wish && !resting && (u.docChanged || u.selectionSet)) resting = setTimeout(rests, LONG);
     if (u.docChanged && asking() && !question.must && performance.now() - question.stands > WRITES && !question.up().parentNode.contains(document.activeElement)) { room.hush(); question = null; }   // you write on: it stands in Settings
@@ -147,8 +162,8 @@ export function makeNear(room) {
     const found = answer.items?.[0]; if (!found) { if (answer.asks && !before()) { wish = true; if (!resting) rests(); } return over(); }
     let rest = ['', '']; if (found.textId && found.blockId && found.kind === 'book') try { const t = await room.A.loadText(found.textId, { prefetch: false }), b = t.blocks.find((x) => x.id === found.blockId), text = b && textOf(b); if (text?.slice(found.start, found.end) === found.quote) rest = around(text, found.start, found.end); } catch { /* the words alone are enough */ }
     while (current() && (whole || performance.now() - typed < BREATH)) await new Promise((d) => (whole ? shut.push(d) : setTimeout(d, 60)));   // never while you type, nor over one you have opened
-    if (!current()) return; flight = null; const q = mine.p, now = room.view().state.sliceDoc(q.from, q.to); if (room.busy() || quiet || !samePlace(now, p.text)) return;
-    drop(); stand = { p: q, went: mine.went };
+    if (!current()) return; flight = null; const q = mine.p, now = room.view().state.sliceDoc(q.from, q.to); if (local.reading || room.busy() || quiet || !samePlace(now, p.text)) return;
+    local.clear(); drop(); stand = { p: q, went: mine.went };
     it = { ...found, rest, read: { s: found.sentence, was: sent } }; it.signs = reads(it, room.view().state); room.sides()?.place(); draw(); settle(true);   // the footnotes first: where one stood a moment ago is no reason to give up
     wait(room.view().state);
   }
@@ -205,5 +220,5 @@ export function makeNear(room) {
   function never() { room.store.set(key, put(kept(), it)); still(); back(); }
   // Esc: this one goes, and nothing else comes beside this paragraph until you have been somewhere else.
   function hush(target) { if (asking() && (room.view().contentDOM.contains(target) || question.up().parentNode.contains(target))) { later(); room.view().focus(); return true; } if (!it || whole || !room.view().contentDOM.contains(target)) return false; away = put(away, it); still(); drop(); return true; }
-  return { extensions: [said, EditorView.updateListener.of(update)], hush, open: () => (whole ? (room.view().focus(), fold(), true) : open()), holds: (target) => !!el?.contains(target), get up() { return !!it; }, get whole() { return whole; }, retune() { if (!on()) leave(); }, again() { if (el) requestAnimationFrame(() => requestAnimationFrame(() => { if (el) settle(); })); }, destroy() { dead = true; clearTimeout(resting); leave(); } };
+  return { extensions: [said, EditorView.updateListener.of(update)], hush, open: () => (whole ? (room.view().focus(), fold(), true) : open()), holds: (target) => !!el?.contains(target), get up() { return !!it; }, get whole() { return whole; }, retune() { if (!on()) { local.clear(); leave(); } }, again() { local.move(); if (el) requestAnimationFrame(() => requestAnimationFrame(() => { if (el) settle(); })); }, destroy() { local.destroy(); dead = true; clearTimeout(resting); leave(); } };
 }
