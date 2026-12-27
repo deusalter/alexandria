@@ -66,7 +66,7 @@ function buildBeamTexture() {
 }
 
 // Monument geometry (~3/4 window height, generous dark sky above statue crown, responsive on phones).
-function layoutOf(W, H) {
+export function layoutOf(W, H) {
   const narrow = W < 640;
   const horizonY = Math.round(H * (narrow ? 0.68 : 0.74));
   const scale = (H * (narrow ? 0.55 : 0.695)) / 788;
@@ -635,7 +635,7 @@ export function createPharosScene(canvas, opts = {}) {
     return { nameAlpha: tgt ? 0 : smoothstep(6.2, 8.6, t), ready: t >= 8.2 };
   }
 
-  let raf = 0, running = false, startMs = 0, elapsed = 0, lastFrameMs = 0;
+  let raf = 0, running = false, paused = false, startMs = 0, elapsed = 0, lastFrameMs = 0;
   const onTick = opts.onTick || null;
   function frame(now) {
     if (!running) return;
@@ -648,14 +648,15 @@ export function createPharosScene(canvas, opts = {}) {
     raf = requestAnimationFrame(frame);
   }
   function start(fromSec = 0) {
-    elapsed = fromSec;
+    paused = false; elapsed = fromSec;
     if (reduced) { const info = renderAt(elapsed); if (onTick) onTick(elapsed, info); return; }
     running = true; lastFrameMs = 0; startMs = performance.now() - elapsed * 1000;
     raf = requestAnimationFrame(frame);
   }
-  const pause = () => { running = false; if (raf) { cancelAnimationFrame(raf); raf = 0; } };
+  const stopLoop = () => { running = false; if (raf) { cancelAnimationFrame(raf); raf = 0; } };
+  const pause = () => { paused = true; stopLoop(); };
   const resume = () => { if (!reduced && !running) start(elapsed); };
-  const onVis = () => (document.hidden ? pause() : resume());
+  const onVis = () => { if (document.hidden) stopLoop(); else if (!paused) resume(); };
   const onResize = () => { resize(); if (!running) { const info = renderAt(elapsed); if (onTick) onTick(elapsed, info); } };
   document.addEventListener('visibilitychange', onVis);
   window.addEventListener('resize', onResize);

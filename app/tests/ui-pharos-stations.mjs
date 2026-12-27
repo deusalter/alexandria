@@ -129,8 +129,12 @@ try {
       throw new Error('Late 500 response overwrote newer draft in sessionStorage');
     }
 
-    // Retry succeeds and saves the exact verbatim updated content (including leading spaces, no mutated newline)
+    // Retry succeeds, saves verbatim updated content, and glides into Sunrise -> Make it yours -> Library
     await page.locator('.ph-continue').click();
+    await page.waitForSelector('.ph-sunrise .ph-sunrise-next', { timeout: 6000 });
+    await page.locator('.ph-sunrise-next').click();
+    await page.waitForSelector('.ph-setup .ph-open-lib', { timeout: 6000 });
+    await page.locator('.ph-open-lib').click();
     await page.waitForSelector('.page.library', { timeout: 6000 });
     const savedNote = await page.evaluate(async () => {
       const { api } = await import('/ui/js/archive.js');
@@ -205,6 +209,10 @@ try {
     await tab.locator('.ph-card-next').click();
     await tab.waitForSelector('.ph-s3 .ph-editor');
     await tab.locator('.ph-continue').click();
+    await tab.waitForSelector('.ph-sunrise .ph-sunrise-next', { timeout: 6000 });
+    await tab.locator('.ph-sunrise-next').click();
+    await tab.waitForSelector('.ph-setup .ph-open-lib', { timeout: 6000 });
+    await tab.locator('.ph-open-lib').click();
     await tab.waitForFunction(() => !document.body.classList.contains('in-pharos'), { timeout: 6000 });
 
     await tab.goto(`${srv.baseUrl}/ui/index.html?nohint${before.target}`);
