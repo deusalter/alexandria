@@ -232,7 +232,7 @@ await check('110-chapter 4-act novel folds inactive acts and aligns every sewn s
   equal(await p.locator('.sh-act-count').first().textContent(), '31 chapters', 'no report-like showing X-Y text');
 
   // Verify every sewn stitch sits centered under its column (<= 2px) and there are needles + zero grey baseline
-  await p.waitForSelector('.sh-strands-wrap:not([hidden]) .sh-stitch');
+  await p.waitForSelector('.sh-strands-wrap:not([hidden]) .sh-stitch', { state: 'attached' });
   const align = await p.evaluate(() => {
     const track = document.querySelector('.sh-track');
     const tr = track.getBoundingClientRect();

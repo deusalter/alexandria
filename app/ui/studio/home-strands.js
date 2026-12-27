@@ -5,8 +5,8 @@
 import { h, shape } from '../js/dom.js';
 
 const MAX_STRANDS = 5;
-const ROW_H = 28;
-const PAD_Y = 12;
+const ROW_H = 24;
+const PAD_Y = 8;
 const THREAD_VARS = [
   'var(--accent)',
   'var(--v-claude, var(--p-claude))',
@@ -235,7 +235,7 @@ export function drawStrands({
       return;
     }
 
-    const halfStitch = (k) => (k.col.kind === 'act' ? 11 : k.proseHits > 0 ? 10 : 8);
+    const halfStitch = (k) => (k.col.kind === 'act' ? 13 : k.proseHits > 0 ? 15 : 12);
 
     // 1. Loose sagging thread runs UNDER the gatherings between consecutive stitched stops
     for (let i = 0; i < stops.length - 1; i++) {
@@ -246,7 +246,7 @@ export function drawStrands({
       if (x2 <= x1) continue;
       const midX = (x1 + x2) / 2;
       const span = x2 - x1;
-      const sag = Math.min(5.2, 2.0 + Math.sqrt(span) * 0.14) * (((seed + i) % 2 === 0) ? 1 : 0.78);
+      const sag = Math.min(7.2, 2.8 + Math.sqrt(span) * 0.2) * (((seed + i) % 2 === 0) ? 1 : 0.78);
       g.append(
         shape('path', {
           class: 'sh-thread-under',
@@ -265,8 +265,8 @@ export function drawStrands({
 
       // Tiny fold entry/exit punctures
       g.append(
-        shape('circle', { class: 'sh-stitch-hole', cx: xL.toFixed(1), cy: y.toFixed(1), r: '1.1' }),
-        shape('circle', { class: 'sh-stitch-hole', cx: xR.toFixed(1), cy: y.toFixed(1), r: '1.1' })
+        shape('circle', { class: 'sh-stitch-hole', cx: xL.toFixed(1), cy: y.toFixed(1), r: '1.35' }),
+        shape('circle', { class: 'sh-stitch-hole', cx: xR.toFixed(1), cy: y.toFixed(1), r: '1.35' })
       );
 
       if (k.col.kind === 'act') {
@@ -275,28 +275,28 @@ export function drawStrands({
           shape('line', {
             class: 'sh-stitch sh-stitch-act',
             x1: xL.toFixed(1),
-            y1: (y - 1.7).toFixed(1),
+            y1: (y - 2.1).toFixed(1),
             x2: xR.toFixed(1),
-            y2: (y - 1.7).toFixed(1),
+            y2: (y - 2.1).toFixed(1),
             'data-cx': cx.toFixed(1),
           }),
           shape('line', {
             class: 'sh-stitch sh-stitch-act',
             x1: xL.toFixed(1),
-            y1: (y + 1.7).toFixed(1),
+            y1: (y + 2.1).toFixed(1),
             x2: xR.toFixed(1),
-            y2: (y + 1.7).toFixed(1),
+            y2: (y + 2.1).toFixed(1),
           })
         );
       } else {
-        const thick = k.proseHits > 0 ? Math.min(3.4, 2.2 + Math.log2(k.proseHits + 1) * 0.35) : 1.9;
+        const thick = k.proseHits > 0 ? Math.min(3.8, 2.7 + Math.log2(k.proseHits + 1) * 0.35) : 2.3;
         g.append(
           shape('path', {
             class:
               'sh-stitch' +
               (k.proseHits > 0 ? ' is-prose' : ' is-plan') +
               (isSelected ? ' is-selected' : ''),
-            d: `M${xL.toFixed(1)},${y.toFixed(1)} Q${cx.toFixed(1)},${(y - 1.3).toFixed(1)} ${xR.toFixed(1)},${y.toFixed(1)}`,
+            d: `M${xL.toFixed(1)},${y.toFixed(1)} Q${cx.toFixed(1)},${(y - 2.2).toFixed(1)} ${xR.toFixed(1)},${y.toFixed(1)}`,
             'stroke-width': thick.toFixed(2),
             'data-cx': cx.toFixed(1),
             'data-n': String(k.col.n),
@@ -308,10 +308,10 @@ export function drawStrands({
     // 3. Loose trailing thread + fine sewing needle at the last stop where this person appears
     const last = stops.at(-1);
     const tailStart = last.col.cx + halfStitch(last);
-    const tailEndX = Math.min(totalWidth - 22, tailStart + 18);
-    const tailEndY = y + (((seed % 3) - 1) * 2.2 + 1.4);
+    const tailEndX = Math.min(totalWidth - 26, tailStart + 22);
+    const tailEndY = y + (((seed % 3) - 1) * 2.4 + 1.6);
     const tailCtrlX = (tailStart + tailEndX) / 2;
-    const tailCtrlY = y + 3.4;
+    const tailCtrlY = y + 4.4;
 
     g.append(
       shape('path', {
@@ -321,23 +321,23 @@ export function drawStrands({
     );
 
     // Fine sewing needle resting at the end of the loose thread (eye at tailEnd, tapered point slightly angled)
-    const nx1 = tailEndX + 1.5;
+    const nx1 = tailEndX + 1.8;
     const ny1 = tailEndY;
-    const nx2 = tailEndX + 15.5;
-    const ny2 = tailEndY - 3.6;
+    const nx2 = tailEndX + 19.5;
+    const ny2 = tailEndY - 4.5;
     g.append(
       shape('ellipse', {
         class: 'sh-needle-eye',
         cx: nx1.toFixed(1),
         cy: ny1.toFixed(1),
-        rx: '2.1',
-        ry: '1.05',
+        rx: '2.5',
+        ry: '1.2',
         transform: `rotate(-14 ${nx1.toFixed(1)} ${ny1.toFixed(1)})`,
       }),
       shape('line', {
         class: 'sh-needle-shaft',
-        x1: (nx1 + 1.8).toFixed(1),
-        y1: (ny1 - 0.45).toFixed(1),
+        x1: (nx1 + 2.2).toFixed(1),
+        y1: (ny1 - 0.55).toFixed(1),
         x2: nx2.toFixed(1),
         y2: ny2.toFixed(1),
       })

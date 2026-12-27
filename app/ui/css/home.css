@@ -5,20 +5,20 @@
 .page.studio-home {
   --ink: var(--ground-ink);
   --ink-soft: var(--ground-soft);
-  --sh-strand-w: calc(144 * var(--u, 1px));
-  --sh-sheet-w: calc(184 * var(--u, 1px));
-  --sh-sheet-h: calc(214 * var(--u, 1px));
-  --sh-spine-w: calc(90 * var(--u, 1px));
+  --sh-strand-w: 132px;
+  --sh-sheet-w: 184px;
+  --sh-sheet-h: 192px;
+  --sh-spine-w: 88px;
   --sh-draft-paper: color-mix(in srgb, var(--leaf) 58%, #ffffff);
   --sh-draft-edge: color-mix(in srgb, var(--ink) 26%, var(--rule));
   --sh-draft-shadow: color-mix(in srgb, var(--ink) 14%, transparent);
   height: 100%;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: calc(18 * var(--u, 1px)) var(--edge, 52px) calc(48 * var(--u, 1px));
+  padding: 14px var(--edge, 52px) 44px;
   display: flex;
   flex-direction: column;
-  gap: calc(20 * var(--u, 1px));
+  gap: 14px;
   color: var(--ink);
   scrollbar-width: thin;
   scrollbar-color: transparent transparent;
@@ -278,11 +278,11 @@ html[data-light=night] .page.studio-home {
   grid-template-columns: minmax(0, 1fr);
   align-items: start;
   border-bottom: var(--rule-w, 1px) var(--rule-style, solid) var(--rule);
-  padding-bottom: calc(16 * var(--u, 1px));
+  padding-bottom: 12px;
 }
 .sh-panorama.has-strands {
   grid-template-columns: var(--sh-strand-w) minmax(0, 1fr);
-  column-gap: calc(12 * var(--u, 1px));
+  column-gap: 10px;
 }
 
 /* Thread names sit directly on the page's own paper (transparent — no rectangle in Mordant) */
@@ -290,7 +290,7 @@ html[data-light=night] .page.studio-home {
   grid-column: 1;
   align-self: start;
   width: var(--sh-strand-w);
-  padding: 12px 10px 12px 0;
+  padding: 8px 8px 8px 0;
   background: transparent;
   display: flex;
   flex-direction: column;
@@ -356,11 +356,11 @@ html[data-light=night] .page.studio-home {
 .sh-strip {
   display: flex;
   align-items: flex-end;
-  gap: calc(16 * var(--u, 1px));
+  gap: 16px;
   width: max-content;
   min-width: 100%;
-  padding-top: calc(4 * var(--u, 1px));
-  padding-right: calc(14 * var(--u, 1px));
+  padding-top: 4px;
+  padding-right: 12px;
 }
 
 .sh-act {
@@ -403,7 +403,7 @@ html[data-light=night] .page.studio-home {
 .sh-act-row {
   display: flex;
   align-items: flex-start;
-  gap: calc(12 * var(--u, 1px));
+  gap: 12px;
 }
 
 /* Folded act spine */
@@ -411,7 +411,7 @@ html[data-light=night] .page.studio-home {
   flex: none;
   width: var(--sh-spine-w);
   height: var(--sh-sheet-h);
-  margin-bottom: calc(56 * var(--u, 1px));
+  margin-bottom: 48px;
   background: var(--ground-2);
   color: var(--ink);
   border: 1px solid var(--rule);
@@ -667,11 +667,11 @@ html[data-light=night] .page.studio-home {
 
 /* Dedicated title row well clear of the deepest 14px draft pile */
 .sh-sheet-cap {
-  margin-top: calc(18 * var(--u, 1px));
-  min-height: calc(38 * var(--u, 1px));
+  margin-top: 16px;
+  min-height: 32px;
   font-family: var(--f-text);
   font-size: max(14px, var(--t-2));
-  line-height: 1.3;
+  line-height: 1.28;
   color: var(--ink);
   overflow-wrap: break-word;
   display: -webkit-box;
@@ -687,10 +687,10 @@ html[data-light=night] .page.studio-home {
 .sh-add-chapter {
   flex: none;
   align-self: flex-start;
-  margin-top: calc(34 * var(--u, 1px));
+  margin-top: 32px;
   height: var(--sh-sheet-h);
-  min-width: calc(78 * var(--u, 1px));
-  padding: 0 calc(10 * var(--u, 1px));
+  min-width: 68px;
+  padding: 0 8px;
   border: 1px dashed color-mix(in srgb, var(--rule) 88%, transparent);
   color: var(--ink-soft);
   font-family: var(--f-label);
@@ -814,16 +814,17 @@ html[data-light=night] .page.studio-home {
 .sh-thread-under {
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.35;
+  stroke-width: 1.15;
   stroke-linecap: round;
-  opacity: .46;
+  stroke-dasharray: 5 4;
+  opacity: .36;
 }
 .sh-strand-row.is-here .sh-thread-under {
-  opacity: .6;
+  opacity: .5;
 }
 .sh-strand-row.is-on .sh-thread-under {
-  stroke-width: 1.7;
-  opacity: .78;
+  stroke-width: 1.5;
+  opacity: .72;
 }
 
 /* Bright stitch over the fold of each gathering the thread touches */
@@ -831,7 +832,7 @@ html[data-light=night] .page.studio-home {
   fill: none;
   stroke: currentColor;
   stroke-linecap: round;
-  opacity: .88;
+  opacity: .92;
 }
 .sh-stitch.is-plan {
   stroke-dasharray: 4 2.6;
@@ -962,12 +963,13 @@ html[data-light=night] .page.studio-home {
   font-family: var(--f-you);
   font-style: italic;
   font-size: max(15.5px, var(--t-3));
-  line-height: 1.5;
+  line-height: 1.48;
   border: 0;
   border-bottom: 1px solid var(--rule);
-  padding: 2px 0 8px;
+  padding: 2px 0 6px;
   resize: none;
-  min-height: 46px;
+  overflow: hidden;
+  min-height: 40px;
 }
 .sh-plan-text::placeholder {
   color: var(--ink-soft);
@@ -1102,10 +1104,10 @@ html[data-light=night] .page.studio-home {
 /* ---------- Right Half: Notes for 1,000-Note Books ---------- */
 .sh-pane-notes {
   border-left: var(--rule-w, 1px) var(--rule-style, solid) var(--rule);
-  padding-left: calc(32 * var(--u, 1px));
+  padding-left: calc(28 * var(--u, 1px));
   display: flex;
   flex-direction: column;
-  gap: calc(14 * var(--u, 1px));
+  gap: 10px;
   min-width: 0;
 }
 
@@ -1170,7 +1172,7 @@ html[data-light=night] .page.studio-home {
 .sh-notes-list {
   display: flex;
   flex-direction: column;
-  gap: calc(10 * var(--u, 1px));
+  gap: 6px;
 }
 .sh-notes-none {
   margin: 0;
@@ -1181,28 +1183,32 @@ html[data-light=night] .page.studio-home {
 }
 
 .sh-note-card {
-  padding-bottom: calc(9 * var(--u, 1px));
+  padding-bottom: 6px;
   border-bottom: 1px solid color-mix(in srgb, var(--rule) 65%, transparent);
 }
 .sh-note-title {
   display: block;
   width: 100%;
   font-family: var(--f-text);
-  font-size: max(15.5px, var(--t-3));
-  line-height: 1.35;
+  font-size: max(15px, var(--t-2));
+  line-height: 1.3;
   color: var(--ink);
   text-align: left;
-  padding: 2px 0;
+  padding: 1px 0;
 }
 .sh-note-title:hover {
   color: var(--accent);
 }
 .sh-note-excerpt {
-  margin: 3px 0 0;
+  margin: 2px 0 0;
   font-family: var(--f-you);
-  font-size: max(14px, var(--t-2));
-  line-height: 1.46;
+  font-size: max(13.5px, var(--t-1));
+  line-height: 1.4;
   color: var(--ink-soft);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
 }
 .sh-note-full {
   margin-top: var(--s-2);

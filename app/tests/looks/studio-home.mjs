@@ -260,7 +260,7 @@ export default async ({ page, place, shot }) => {
   // 1. Owner's priority view: 2 drafted gatherings + 3 plans + 1 thought + 2 empty, sewn threads, 190 notes in folders
   await page.evaluate(() => { location.hash = '#studio/ms-salt-assize/home?ch=3'; });
   await page.waitForSelector('.page.studio.studio-home[data-ms="ms-salt-assize"] .sh-chapter');
-  await page.waitForSelector('.sh-strands-wrap:not([hidden]) .sh-stitch').catch(() => {});
+  await page.waitForSelector('.sh-strands-wrap:not([hidden]) .sh-stitch', { state: 'attached' }).catch(() => {});
   await page.evaluate(() => { document.activeElement?.blur?.(); return document.fonts.ready; });
   await page.waitForTimeout(250);
   await shot('two-chapters-190');
@@ -268,7 +268,7 @@ export default async ({ page, place, shot }) => {
   // 2. 110-chapter, 4-act novel (Act II open, 3 acts folded, sewn stitches through closed acts)
   await page.evaluate(() => { location.hash = '#studio/ms-great-assize/home?ch=31'; });
   await page.waitForSelector('.page.studio.studio-home[data-ms="ms-great-assize"] .sh-act-spine');
-  await page.waitForSelector('.sh-strands-wrap:not([hidden]) .sh-stitch').catch(() => {});
+  await page.waitForSelector('.sh-strands-wrap:not([hidden]) .sh-stitch', { state: 'attached' }).catch(() => {});
   await page.evaluate(() => {
     document.activeElement?.blur?.();
     const tr = document.querySelector('.sh-track');

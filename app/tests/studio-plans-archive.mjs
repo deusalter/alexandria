@@ -173,10 +173,9 @@ try {
     );
     fs.writeFileSync(conflictFile, 'Alternate plan copy.\n', 'utf8');
     const conflicts = await listSyncConflicts(archiveDir);
-    assert.ok(
-      (conflicts.conflicts || []).some((c) => String(c.relPath || '').includes('plans/')),
-      'sync scanner detects conflicts in plans/'
-    );
+    const planConflict = conflicts.find((c) => String(c.relPath || '').includes('plans/'));
+    assert.ok(planConflict, 'sync scanner detects conflicts in plans/');
+    assert.equal(planConflict.openRoute, `#studio/${msId}/home?ch=3`, 'plan sync conflict opens Studio Home on that chapter');
     fs.rmSync(conflictFile, { force: true });
   });
 
