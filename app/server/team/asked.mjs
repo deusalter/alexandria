@@ -67,9 +67,27 @@ function pointed(raw) {
 function pointsAt(about, text, after) {
   const { part } = about, i = part ? locate(text, part) : 0; if (i < 0 && !after) throw httpError(409, 'These words are not in the archive yet.'); if (part && (i < 0 || !closed(struck(text).slice(i, i + part.words.length)).trim())) delete about.part;
 }
+// Keep the full set for privacy checks. Only ordinary notes go into the project
+// inventory, automatic reading and whole-novel checks. A direct request about
+// an instruction note can still edit that note as text.
+async function workReach(archiveDir, novel, about) {
+  const reach = await reachOf(archiveDir, novel, about);
+  const rules = new Set((await choices(archiveDir)).map(r => r.path));
+  const folders = new Set(reach.notes.filter(n => /\/skill\.md$/i.test(n.path)).map(n => path.posix.dirname(n.path)));
+  const notes = reach.notes.filter(n => {
+    if (about.path?.toLowerCase() === n.path.toLowerCase()) return true;
+    if (rules.has(n.path) || /(?:^|\/)(?:skills|rules)\//i.test(n.path) || /\/skill\.md$/i.test(n.path)) return false;
+    for (let dir = path.posix.dirname(n.path); dir !== '.'; dir = path.posix.dirname(dir)) {
+      if (folders.has(dir) && !novel.folders.includes(dir)) return false;
+    }
+    return true;
+  });
+  return { ...reach, allNotes: reach.notes, notes, page: notes.some(n => n.path === reach.page) ? reach.page : null };
+}
+
 async function prepared(archiveDir, ms, body, looking = false) {
   const agents = Array.isArray(body?.agents) ? [...new Set(body.agents.map(normalizeAgentId))] : null, agent = agents ? agents[0] : normalizeAgentId(body?.agent); if (agents ? !agents.length || agents.includes(null) : !agent && !(looking && !body?.agent)) throw httpError(400, 'Invalid agent. Expected claude, codex, or antigravity.');
-  const novel = await novelOf(archiveDir, ms), about = pointed(body.about), reach = await reachOf(archiveDir, novel, about); for (const a of agents || (agent ? [agent] : [])) await assertAgentAllowedOnArchive(archiveDir, a);
+  const novel = await novelOf(archiveDir, ms), about = pointed(body.about), reach = await workReach(archiveDir, novel, about); for (const a of agents || (agent ? [agent] : [])) await assertAgentAllowedOnArchive(archiveDir, a);
   if (!reach.chapters.some((c) => c.open) && (reach.chapters.length || (await filterOutboundItems(archiveDir, [{ ref: ms, manuscriptId: ms, kind: 'manuscript', text: '' }])).excluded.length)) throw httpError(403, 'This novel is marked never to be sent to agents.');
   if (about.n !== undefined) { const c = reach.chapters.find((x) => x.n === about.n); if (!c) throw httpError(404, 'That chapter is not in the manuscript.'); if (!c.open) throw httpError(403, 'This chapter is marked never to be sent to agents.'); pointsAt(about, plain(reach.draft.texts[formatChapterKey(about.n)]?.text || ''), body.after); }
   if (about.path) { const n = reach.notes.find((x) => x.path.toLowerCase() === about.path.toLowerCase()); if (!n) throw httpError(404, 'That page is not among the notes of this novel.'); if (!n.open) throw httpError(403, 'This page is marked never to be sent to agents.'); about.path = n.path; if (about.part) pointsAt(about, plain((await getNote(archiveDir, n.path)).content || ''), body.after); }
@@ -119,14 +137,29 @@ function material(r, reach, { id, ...its }, was, room) {
 }
 const listed = (r, reach) => [...r.reads.notes.map((p) => `note:${p}`), ...r.reads.chapters.map((n) => reach.chapters.find((c) => c.n === n)?.ref).filter(Boolean)];
 /** What was asked and done before, each piece of work as it was, or not at all: the gate says which, and hits(text) what of it is closed now. What it saw goes along where its words stand today, for it is to be found there. */
-async function before(chain, reach, most, { chapter, note, open, textOf }, hits) {
+async function before(chain, reach, most, { chapter, note, open, textOf }, hits, who) {
   const out = [];
   for (const b of chain) {
     if (!await open(b)) continue; const said = [], items = [];
-    for (const c of b.changes) { if (!(c.n ? chapter(c) : c.path && await note(c.path))) continue; const where = bare(c.where), stands = c.state === 'made' && (!c.instead || placeOf(await textOf(c.ref) || '', c, c.instead) >= 0); said.push(`- ${where}: ${stands ? 'your change stands' : c.state === 'made' ? 'the writer has written over your change' : c.state === 'back' || c.state === 'left' ? 'the writer took your change back' : c.proposed ? 'your proposal waits' : 'your change waits'}: ${short(forAgents(c.instead), 300)}`); items.push([c.ref, c.n ? 'chapter' : 'note', where, said.at(-1)]); }
-    for (const f of b.found || []) { const l = [f.first, f.second].filter(Boolean); if (f.state !== 'open' || !(await Promise.all(l.map(async (s) => (s.ref.startsWith('note:') ? await note(s.ref.slice(5)) : reach.chapters.some((c) => c.ref === s.ref && c.open)) && standsOpen(await textOf(s.ref), s) >= 0))).every(Boolean)) continue; said.push(`- you saw in ${l.map((s) => `[${s.ref}] “${short(s.words, 120)}”`).join(' and ')}: ${f.why}`); for (const s of l) items.push([s.ref, s.ref.startsWith('note:') ? 'note' : 'chapter', s.ref, said.at(-1)]); }
-    for (const p of b.pages) { if (!p.path || !await note(p.path)) continue; said.push(`- your page [note:${p.path}]${p.state === 'back' ? ', which the writer took back' : ''}`); items.push([`note:${p.path}`, 'note', p.title, said.at(-1)]); }
-    const top = [`The writer asked: ${b.ask}`, b.say && `${b.agents ? 'The answer' : 'You answered'}: ${b.say}`, ...(b.parts || []).map((p) => p.say && `${AGENT_DISPLAY_NAME[p.by]} answered: ${p.say}`)].filter(Boolean).join('\n'), text = [top, ...said].join('\n'); if (!hits(text).size) out.push({ text, items: [{ ref: `${b.id}:request`, kind: 'request', title: 'What you asked before', text: top }, ...items.map(([ref, kind, title, text]) => ({ ref, kind, title, text, ...(kind === 'chapter' && { manuscriptId: reach.id }) }))] });
+    const author = e => AGENT_DISPLAY_NAME[e.by || b.agent], self = e => (e.by || b.agent) === who;
+    for (const c of b.changes) {
+      if (!(c.n ? chapter(c) : c.path && await note(c.path))) continue;
+      const where = bare(c.where), stands = c.state === 'made' && (!c.instead || placeOf(await textOf(c.ref) || '', c, c.instead) >= 0);
+      const whose = self(c) ? 'your' : author(c) + '’s';
+      const state = stands ? whose + ' change stands' : c.state === 'made' ? 'the writer has written over ' + whose + ' change'
+        : c.state === 'back' || c.state === 'left' ? 'the writer took ' + whose + ' change back' : whose + (c.proposed ? ' proposal waits' : ' change waits');
+      const after = forAgents(c.instead);
+      if (self(c)) said.push(`- ${where}: ${state}: ${short(after, 300)}`);
+      else {
+        const action = c.state === 'made' || c.state === 'back' ? 'changed this' : 'proposed this';
+        const pair = `Before: ${JSON.stringify(forAgents(c.words))}\nAfter: ${JSON.stringify(after)}`;
+        said.push(`- ${where}: ${author(c)} ${action} (${state})\n${pair}`);
+      }
+      items.push([c.ref, c.n ? 'chapter' : 'note', where, said.at(-1)]);
+    }
+    for (const f of b.found || []) { const l = [f.first, f.second].filter(Boolean); if (f.state !== 'open' || !(await Promise.all(l.map(async (s) => (s.ref.startsWith('note:') ? await note(s.ref.slice(5)) : reach.chapters.some((c) => c.ref === s.ref && c.open)) && standsOpen(await textOf(s.ref), s) >= 0))).every(Boolean)) continue; said.push(`- ${self(f) ? 'you' : author(f)} saw in ${l.map((s) => `[${s.ref}] “${short(s.words, 120)}”`).join(' and ')}: ${f.why}`); for (const s of l) items.push([s.ref, s.ref.startsWith('note:') ? 'note' : 'chapter', s.ref, said.at(-1)]); }
+    for (const p of b.pages) { if (!p.path || !await note(p.path)) continue; said.push(`- ${self(p) ? 'your' : author(p) + '’s'} page [note:${p.path}]${p.state === 'back' ? ', which the writer took back' : ''}`); items.push([`note:${p.path}`, 'note', p.title, said.at(-1)]); }
+    const top = [`The writer asked: ${b.ask}`, b.say && `${b.agents ? 'The answer' : self(b) ? 'You answered' : author(b) + ' answered'}: ${b.say}`, ...(b.parts || []).map((p) => p.say && `${AGENT_DISPLAY_NAME[p.by]} answered: ${p.say}`)].filter(Boolean).join('\n'), text = [top, ...said].join('\n'); if (!hits(text).size) out.push({ text, items: [{ ref: `${b.id}:request`, kind: 'request', title: 'What you asked before', text: top }, ...items.map(([ref, kind, title, text]) => ({ ref, kind, title, text, ...(kind === 'chapter' && { manuscriptId: reach.id }) }))] });
   }
   while (out.length > 1 && out.reduce((n, x) => n + x.text.length + 2, 0) > most) out.shift(); return { text: out.map((x) => x.text).join('\n\n').slice(-most), items: out.flatMap((x) => x.items) };       // the oldest goes first
 }
@@ -160,6 +193,7 @@ const ours = (archiveDir, ms, id) => theirs(archiveDir).at.get(`${ms}/${id}`);
 
 /** What agents may read of this novel now, and the gate for all that was said before. */
 async function gateNow(archiveDir, ms, novel, reach) {
+  if (reach.allNotes) reach = { ...reach, notes: reach.allNotes };
   const texts = await textsOf(archiveDir, reach), known = {}, list = [novel.title, ...reach.chapters.flatMap((c) => (c.open ? [c.title, c.summary || ''] : [])), ...reach.notes.flatMap((n) => (n.open ? [n.path, n.title] : []))].join('\n'), its = reach.notes.filter((n) => n.open).map((n) => n.path);
   return { texts, list, closed: () => closedNow(archiveDir, ms, its), ...gateOf(archiveDir, ms, { reach, texts, list, read: async (id) => shown(archiveDir, ms, await read(archiveDir, ms, id), known) }) };
 }
@@ -199,7 +233,7 @@ async function run(archiveDir, ms, id, controller, begun) {
   let r = await change(archiveDir, ms, id, (x) => { x.state = 'running'; delete x.problem; for (const [from, to] of x.moved || []) sharesNow(x, from, to); delete x.moved; delete x.eye; delete x.eyes; }); begun();
   const { agent, agents, novel, reach } = await prepared(archiveDir, ms, r), nonce = crypto.randomBytes(6).toString('hex'), chain = []; for (let a = r.after; a && chain.length < 6;) { const b = await getAsked(archiveDir, ms, a).catch(() => null); if (!b) break; chain.unshift(b); a = b.after; }
   const all = (old = [], now) => [...new Set([...old, ...now])], prior = await others(archiveDir, ms, id);
-  await change(archiveDir, ms, id, (x) => { x.within = { chapters: all(x.within?.chapters, reach.chapters.filter((c) => c.open).map((c) => c.n)), notes: all(x.within?.notes, reach.notes.filter((n) => n.open).map((n) => n.path)), closed: [...reach.chapters, ...reach.notes].filter((c) => !c.open).map((c) => c.ref || `note:${c.path}`), read: x.within?.read || [], held: x.within?.held }; });       // what it may read, so that one knows later whether that is still so
+  await change(archiveDir, ms, id, (x) => { x.within = { chapters: all(x.within?.chapters, reach.chapters.filter((c) => c.open).map((c) => c.n)), notes: all(x.within?.notes, reach.allNotes.filter((n) => n.open).map((n) => n.path)), closed: [...reach.chapters, ...reach.allNotes].filter((c) => !c.open).map((c) => c.ref || `note:${c.path}`), read: x.within?.read || [], held: x.within?.held }; });       // what it may read, so that one knows later whether that is still so
   /** The novel as it stands now, and what may go along of it. What was a note to yourself all the time is written down: what is one later was open here. */
   const look = async (reach) => {
     const gate = await gateNow(archiveDir, ms, novel, reach), was = gate.texts, pairs = [], put = (f) => { if ([f.first, f.second].every((s) => !s || standsOpen(was.get(s.ref), s) >= 0)) pairs.push(f); }; await change(archiveDir, ms, id, (x) => { x.within.held = x.calls ? x.within.held && heldIn(was.values(), x.within.held) : heldIn(was.values()); });
@@ -210,15 +244,15 @@ async function run(archiveDir, ms, id, controller, begun) {
   // Several take their time, and you write on. What goes to one of them is the novel as it stands when that call begins; and what the others made of it goes along by the same gate as what was said before.
   const first = await look(reach); let last = first; const mine = r.within ? r.within.said || [] : r.mends ? [] : [...(await first.gate.closed())([r.ask, r.name].join('\n'), [first.gate.list])]; await change(archiveDir, ms, id, (x) => { x.within.said = mine; });       // closed words that you said yourself when you asked are yours to say
   const again = async (own, alone) => {
-    const here = await reachOf(archiveDir, await novelOf(archiveDir, ms), own.about), at = last = await look(here); if (!alone && !await at.gate.open(own)) throw new Error(SHUT);
+    const here = await workReach(archiveDir, await novelOf(archiveDir, ms), own.about), at = last = await look(here); if (!alone && !await at.gate.open(own)) throw new Error(SHUT);
     const about = { ...own.about }; pointsAt(about, at.was.get(about.path ? `note:${about.path}` : formatChapterId(ms, about.n || 0)) || '', true); const { reads } = own, now = (p) => (own.moved || []).reduce((x, [from, to]) => renamed(x, from, to), p);
-    return { at, it: { ...r, about, reads: { chapters: reads.chapters.filter((n) => here.chapters.some((c) => c.n === n && c.open)), notes: reads.notes.map(now).filter((p) => at.may.has(`note:${p}`)) } } };
+    return { at, it: { ...r, about, reads: { chapters: reads.chapters.filter((n) => here.chapters.some((c) => c.n === n && c.open)), notes: reads.notes.map(now).filter((p) => here.notes.some(n => n.open && n.path === p)) } } };
   };
   /** One call. step(room) says what it is for when several share the work; room is how much may go along. alone: nothing goes along that one of them made. */
   const call = async (who, step = null, alone = false) => {
     const own = step && (await read(archiveDir, ms, id)), { at, it: asks } = own?.parts?.length || own?.against ? await again(own, alone) : { at: first, it: r }, { may, gate } = at, closed = await gate.closed(), hits = (s) => closed(s, [gate.list]);
     const rules = await projectRules(archiveDir, who, { ref: ms }, '', r.ask, r.skills || []);
-    let text, items, given, meant, prompt, now_; for (let room = ROOM[who]; ; room = Math.floor(room * .7)) { now_ = step?.(room, (s) => hits(s).size > 0) || null; meant = now_?.given ? [] : at.meant; ({ text, items, given } = now_?.given ? { text: '', items: [...now_.items], given: [] } : material(asks, at.reach, novel, at.was, room)); items.push(...meant.map((s) => ({ ref: s.ref, kind: s.ref.startsWith('note:') ? 'note' : 'chapter', ...(!s.ref.startsWith('note:') && { manuscriptId: ms }), title: 'What you said is meant', text: s.words }))); const earlier = await before(chain, { ...at.reach, id: ms }, Math.min(6000, room), gate, hits); items.push(...earlier.items); prompt = promptFor({ ...asks, agent: who }, at.reach, novel, { text, nonce, earlier: earlier.text, given, meant }, now_); if (who !== 'antigravity' || roomOf(rules.text + prompt) < LONGEST_LINE || room < 1000) break; }
+    let text, items, given, meant, prompt, now_; for (let room = ROOM[who]; ; room = Math.floor(room * .7)) { now_ = step?.(room, (s) => hits(s).size > 0) || null; meant = now_?.given ? [] : at.meant; ({ text, items, given } = now_?.given ? { text: '', items: [...now_.items], given: [] } : material(asks, at.reach, novel, at.was, room)); items.push(...meant.map((s) => ({ ref: s.ref, kind: s.ref.startsWith('note:') ? 'note' : 'chapter', ...(!s.ref.startsWith('note:') && { manuscriptId: ms }), title: 'What you said is meant', text: s.words }))); const earlier = await before(chain, { ...at.reach, id: ms }, Math.min(6000, room), gate, hits, who); items.push(...earlier.items); prompt = promptFor({ ...asks, agent: who }, at.reach, novel, { text, nonce, earlier: earlier.text, given, meant }, now_); if (who !== 'antigravity' || roomOf(rules.text + prompt) < LONGEST_LINE || room < 1000) break; }
     items.push(...rules.items);
     // The one place where a prompt leaves, for every agent and at every step: all of it is looked at once more, but for the novel of today and what every request says.
     if ((await gate.closed())(text ? prompt.split(text).join('\n') : prompt, [gate.list, promptFor({ ...asks, agent: who, ask: '', name: '' }, at.reach, novel, { text: '', nonce, given }, now_ && { ...now_, more: [], form: now_.bare || now_.form })], mine).size) throw own?.parts?.length || own?.against ? new Error(SHUT) : httpError(409, RESTS);
