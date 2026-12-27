@@ -10,7 +10,13 @@ const read = (text) => text.replace(PROPS, ' ').replace(CALL, '$1').replace(WIKI
    Chinese and Japanese have no spaces: there every character counts, as word processors count them; but not in a Korean word (學校에서). */
 const CHARACTER = String.raw`(?=\p{L})[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}]\p{M}*`, LETTERS = String.raw`(?:(?!${CHARACTER})[\p{L}\p{N}]\p{M}*)+`;
 const KOREAN = String.raw`\p{Script=Han}{0,8}\p{Script=Hangul}[\p{Script=Hangul}\p{Script=Han}]*`;
-const WORD = new RegExp(`${KOREAN}|${CHARACTER}|${LETTERS}(?:(?:['’.,\\-‑\u200c\u200d־׳״]|(?<=[א-ת]\\p{M}*)"(?=[א-ת]))${LETTERS})*`, 'gu');
+const JOINT = `['’.,\\-‑\u200c\u200d־׳״]`;
+const WORD = new RegExp(`${KOREAN}|${CHARACTER}|${LETTERS}(?:(?:${JOINT}|(?<=[א-ת]\\p{M}*)"(?=[א-ת]))${LETTERS})*`, 'gu');
+// With no characters counted singly, Korean runs or Hebrew quotation
+// marks, the same rule can take a whole run without testing each letter.
+const SPECIAL = /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{Script=Hangul}א-ת]/u;
+const RUN = String.raw`[\p{L}\p{N}][\p{L}\p{N}\p{M}]*`;
+const SIMPLE = new RegExp(`${RUN}(?:${JOINT}${RUN})*`, 'gu');
 // Thai, Lao, Khmer and Burmese have none either, and words of several letters: the browser and Node know them.
 const JOINED = /[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff]/; let cutter = null;
 /** The words of a text, each with where it begins. */
@@ -24,4 +30,12 @@ export function wordsAt(text) {
 }
 /** The text without what is not words: of a picture only what is written under it stays. */
 export const plain = (text) => read(captioned(text)).replace(HIDDEN, ' ');
-export const wordsIn = (text) => { const t = plain(text); return JOINED.test(t) ? wordsAt(t).length : (t.match(WORD) || []).length; };
+export function wordsIn(text) {
+  const t = plain(text);
+  if (JOINED.test(t)) return wordsAt(t).length;
+  const pattern = SPECIAL.test(t) ? WORD : SIMPLE;
+  // A count needs no array of all the words. The final miss resets lastIndex.
+  let count = 0;
+  while (pattern.test(t)) count++;
+  return count;
+}
