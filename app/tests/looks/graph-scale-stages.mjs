@@ -41,8 +41,12 @@ export default async ({ page, shot }) => {
   await shot('nearer');
 
   // Stage 3: One thing with what belongs to it (Walden: chapters, marks, and connected notes)
-  await send({ op: 'whole' });
-  await rest();
   await send({ op: 'go', id: 'w-walden' });
-  await rest();
+  await page.waitForTimeout(800);
+  await page.waitForFunction(() => {
+    const f = [...document.querySelectorAll('#graph-host iframe')].find((el) => !el.hidden);
+    const w = f?.contentWindow;
+    return !!w?.graph && (!w.graph.resting || w.graph.resting());
+  }, null, { timeout: 45000 }).catch(() => {});
+  await page.waitForTimeout(400);
 };

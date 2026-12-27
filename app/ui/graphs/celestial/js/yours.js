@@ -110,7 +110,8 @@ export const milkyWay = ({ sky, project, edge, view, bring, light = () => null, 
         const mid = arc.mid + on * Math.max(0, arc.span - all / Math.max(1, pace(arc.mid))) / 2;   // it does not leave its stretch
         const speed = pace(mid); if (speed < 1 || a0.th > edge() - 0.1) return null;
         if (a0.x < -60 || a0.x > innerWidth + 60 || a0.y < -40 || a0.y > innerHeight + 40) return null;
-        const way = a1.x < a0.x ? -1 : 1; if (all > speed * arc.span * limSpan) return null;
+        const way = a1.x < a0.x ? -1 : 1;
+        if (all > speed * Math.max(arc.span * limSpan, nearer ? 0.42 : 0)) return null;
         let t = mid - way * all / speed / 2; const glyphs = [], boxes = [], h = px * 0.44;
         for (let k = 0; k < letters.length; k++) {
           const step = way * widths[k] / speed; curve(t + step / 2, off, a0); curve(t + step / 2 + way * 0.01, off, a1);

@@ -1053,7 +1053,7 @@ function setPlates() {
     if (!gNote) {
       gNote = document.createElement('div');
       gNote.id = 'ground-count';
-      gNote.style.cssText = 'position:fixed;right:20px;bottom:52px;pointer-events:none;font:italic 13px/1.2 "EB Garamond",Georgia,serif;letter-spacing:0.03em;color:rgba(232,224,206,0.68);text-shadow:0 1px 6px rgba(0,0,0,0.85);z-index:4';
+      gNote.style.cssText = 'position:fixed;right:26px;bottom:18px;pointer-events:none;font:italic 14px/1.2 "EB Garamond",Georgia,serif;letter-spacing:0.03em;color:rgba(238,229,210,0.82);text-shadow:0 1px 6px rgba(0,0,0,0.92);z-index:4';
       document.body.appendChild(gNote);
     }
     gNote.textContent = `${uCount} unopened ${uCount === 1 ? 'book' : 'books'}`;
@@ -1118,7 +1118,7 @@ function placeNames(occupied, alpha, panels = []) {
   const zRatio = state.zoom / fitZoom;
   const openClusters = new Set();
   if (zRatio >= 1.45) {
-    for (const p of plates) if (p.within && p.yours && p.r * state.zoom >= 44 * vps) openClusters.add(p.c);
+    for (const p of plates) if (p.within && p.yours && p.r * state.zoom >= 18 * vps) openClusters.add(p.c);
   }
   for (const c of order) {
     const el = nameEls[c], ref = nameRef[c], p = plates[c], hub = p.hub;
@@ -1127,7 +1127,7 @@ function placeNames(occupied, alpha, panels = []) {
     if (far) nameAt[c] = 0;
     if (placed.length >= 36) continue;
     if (alpha <= 0.01 || pinShown.has(hub) || (insShown.has(hub) && plateSpeaks(hub)) || (state.lit && state.lit.has(hub)) || (hub >= 0 && !isThere(hub))) continue;
-    if (p.within && (zRatio < 1.45 || Rpx < (p.yours ? 44 : 58) * vps)) continue;   // folders and inner books open one step nearer
+    if (p.within && (zRatio < 1.45 || Rpx < (p.yours ? 18 : 58) * vps)) continue;   // folders and inner books open one step nearer
     if (!p.within && openClusters.has(p.c)) continue;   // region name yields once its individual folders are open in view
     const [bx, by] = toScreen(p.x, p.y);
     const seenL = Math.max(boundL, bx - Rpx), seenR = Math.min(boundR, bx + Rpx), seenT = Math.max(boundT, by - Rpx), seenB = Math.min(boundB, by + Rpx);
