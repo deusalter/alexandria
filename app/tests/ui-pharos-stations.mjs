@@ -144,7 +144,7 @@ try {
     const before = await page.evaluate(async () => {
       const { api } = await import('/ui/js/archive.js');
       const { work } = await api('POST', '/api/starters/moby-dick');
-      const target = '#reader/' + work.id;
+      const target = '#reader/t-' + work.id.slice(2) + '-1';
       window.AX.store.set('lastPlace', target);
       const notes = await api('GET', '/api/notes/list');
       const health = await api('GET', '/api/health');

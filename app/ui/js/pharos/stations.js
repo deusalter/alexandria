@@ -5,7 +5,7 @@
 //      only Moby-Dick burns. Touching it opens the marked sentence once, right where the stone sits.
 //   3. Writing: light falls on an empty sheet beside the waiting mark, ready to quote; what you write
 //      is kept verbatim as a real note on Continue (never lost on error or back navigation, never saved on Skip).
-import { A, api, openChapter, putNote, refresh } from '../archive.js';
+import { A, api, openBook, openChapter, putNote, refresh } from '../archive.js';
 import { h } from '../dom.js';
 import { announce } from '../pieces.js';
 import { currentTheme } from '../themes.js';
@@ -77,13 +77,18 @@ async function keepMarkInArchive(quote, mat) {
   try { sessionStorage.setItem('pharos.mark', JSON.stringify({ quote, book: 'Moby-Dick', chapter: mat?.title || 'Loomings' })); } catch {}
   const workId = mat?.mobyWorkId;
   if (!workId || !quote) return;
-  const work = A.works.find((w) => w.id === workId);
-  if (!work) return;
   const suffix = mat.mobyChapterSuffix;
-  const ch = (work.toc || []).find((c) => (suffix && c.textId === `t-${workId.slice(2)}-${suffix}`) || /loomings/i.test(c.title || ''));
-  if (!ch) return;
-  const full = await openChapter(ch.textId).catch(() => null);
-  const blocks = full?.blocks || A.get(ch.textId)?.blocks || [];
+  let textId = suffix ? `t-${workId.slice(2)}-${suffix}` : null;
+  let full = textId ? await openChapter(textId).catch(() => null) : null;
+  if (!full) {
+    await openBook(workId).catch(() => null);
+    const work = A.works.find((w) => w.id === workId);
+    const ch = (work?.toc || []).find((c) => /loomings/i.test(c.title || ''));
+    if (!ch) return;
+    textId = ch.textId;
+    full = await openChapter(textId).catch(() => null);
+  }
+  const blocks = full?.blocks || A.get(textId)?.blocks || [];
   let hit = null, start = -1, matched = quote;
   for (const b of blocks) {
     const text = String(b.text || '');
@@ -92,10 +97,10 @@ async function keepMarkInArchive(quote, mat) {
   }
   if (!hit) return;
   const end = start + matched.length;
-  const exists = (A.annotations || []).some((a) => a.workId === workId && a.textId === ch.textId && a.quote === matched);
+  const exists = (A.annotations || []).some((a) => a.workId === workId && a.textId === textId && a.quote === matched);
   if (exists) return;
   const res = await api('POST', '/api/annotations', {
-    workId, textId: ch.textId, block: hit.id, start, end, quote: matched, kind: 'highlight', note: '',
+    workId, textId, block: hit.id, start, end, quote: matched, kind: 'highlight', note: '',
   }).catch(() => null);
   if (res?.annotation) putNote(res.annotation.id, res.annotation);
 }
