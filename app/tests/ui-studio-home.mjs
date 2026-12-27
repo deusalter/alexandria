@@ -401,6 +401,21 @@ await check('words being typed are never lost across Step back, Alt+move, folder
   const ch1Plans = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans;
   equal(ch1Plans['01'].plan, 'First save from window A with extra words.', 'Keep mine saves extra words typed during conflict');
   equal(ch1Plans['01'].status, 'drafted', 'Keep mine also saves stage changed during conflict');
+
+  // 7. Stage-only conflict without touching the empty textarea preserves the other window's untouched plan text!
+  await p.click('.sh-add-chapter-head');
+  await p.waitForFunction(() => document.querySelectorAll('.sh-chapter').length === 4);
+  await p.locator('.sh-plan-text').focus();
+  await a.api('PUT', `/api/manuscripts/${t.MS}/plans/4`, { status: 'thought', plan: 'Remote words kept intact.' });
+  await p.waitForTimeout(300);
+  await p.click('.sh-status-btn:has-text("Planned")');
+  await p.waitForSelector('.sh-plan-conflict');
+  await p.click('.sh-status-btn:has-text("Drafted")');
+  await p.click('.sh-plan-conflict-btn:has-text("Keep mine")');
+  await p.waitForFunction(() => !document.querySelector('.sh-plan-conflict'));
+  const ch4Plans = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans;
+  equal(ch4Plans['04'].status, 'drafted', 'stage-only Keep mine saves chosen stage');
+  equal(ch4Plans['04'].plan, 'Remote words kept intact.', 'stage-only Keep mine never erases other window plan text');
   await p.close();
 });
 

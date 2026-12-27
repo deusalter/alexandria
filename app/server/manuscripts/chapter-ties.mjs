@@ -70,15 +70,36 @@ export async function recoverPendingPlanRenames(plansDir) {
   );
   const targetsLower = new Set(validMoves.map((m) => m.targetName.toLowerCase()));
 
-  // Step 1: Write every destination atomically first (idempotent at every interruption point).
+  const fileExists = (p) => fs.lstat(p).then((st) => !st.isSymbolicLink() && st.isFile()).catch(() => false);
+  let anyPending = false;
   for (const m of validMoves) {
-    await atomicWriteFile(safeResolve(plansDir, m.targetName), Buffer.from(m.nextText, 'utf8'));
+    if (await fileExists(safeResolve(plansDir, m.tmpName))) {
+      anyPending = true;
+      break;
+    }
+    if (typeof m.oldName === 'string' && !targetsLower.has(m.oldName.toLowerCase()) && (await fileExists(safeResolve(plansDir, m.oldName)))) {
+      anyPending = true;
+      break;
+    }
+    if (!(await fileExists(safeResolve(plansDir, m.targetName)))) {
+      anyPending = true;
+      break;
+    }
   }
-  // Step 2: Remove temp files and ONLY old source names that are not themselves a destination of another move.
-  for (const m of validMoves) {
-    await fs.rm(safeResolve(plansDir, m.tmpName), { force: true }).catch(() => {});
-    if (typeof m.oldName === 'string' && !targetsLower.has(m.oldName.toLowerCase())) {
-      await fs.rm(safeResolve(plansDir, m.oldName), { force: true }).catch(() => {});
+
+  // If every target is already present and no temp or unmoved source files remain,
+  // Phase B already completed (only journal cleanup failed): never overwrite newer user edits.
+  if (anyPending) {
+    // Step 1: Write every destination atomically first (idempotent at every interruption point).
+    for (const m of validMoves) {
+      await atomicWriteFile(safeResolve(plansDir, m.targetName), Buffer.from(m.nextText, 'utf8'));
+    }
+    // Step 2: Remove temp files and ONLY old source names that are not themselves a destination of another move.
+    for (const m of validMoves) {
+      await fs.rm(safeResolve(plansDir, m.tmpName), { force: true }).catch(() => {});
+      if (typeof m.oldName === 'string' && !targetsLower.has(m.oldName.toLowerCase())) {
+        await fs.rm(safeResolve(plansDir, m.oldName), { force: true }).catch(() => {});
+      }
     }
   }
   await fs.rm(journalPath, { force: true }).catch(() => {});
@@ -202,7 +223,7 @@ export async function syncPlansForChapters(
       }
 
       for (const abs of toTrash) {
-        await moveToTrash(archiveDir, abs).catch(() => {});
+        await moveToTrash(archiveDir, abs);
       }
 
       if (moves.length > 0) {

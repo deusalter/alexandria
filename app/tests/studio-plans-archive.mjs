@@ -372,6 +372,16 @@ try {
       assert.ok(fs.readFileSync(path.join(dir, '02-intro.md'), 'utf8').includes('Plan one.'), `case ${i}: 02-intro content intact`);
       assert.ok(fs.readFileSync(path.join(dir, '03-intro.md'), 'utf8').includes('Plan two.'), `case ${i}: 03-intro content intact`);
     }
+
+    // Leftover journal after Phase B already completed must NOT overwrite newer saved words
+    const completedDir = path.join(testPlansDir, 'case-completed');
+    fs.mkdirSync(completedDir, { recursive: true });
+    fs.writeFileSync(path.join(completedDir, '02-intro.md'), '---\nnumbering: n2\n---\n\nNewer saved words.\n', 'utf8');
+    fs.writeFileSync(path.join(completedDir, '03-intro.md'), '---\nnumbering: n2\n---\n\nPlan two.\n', 'utf8');
+    fs.writeFileSync(path.join(completedDir, '.renum-plan.json'), JSON.stringify(journalPayload), 'utf8');
+    await recoverPendingPlanRenames(completedDir);
+    assert.ok(fs.readFileSync(path.join(completedDir, '02-intro.md'), 'utf8').includes('Newer saved words.'), 'leftover journal never overwrites newer saved words');
+    assert.ok(!fs.existsSync(path.join(completedDir, '.renum-plan.json')), 'leftover journal cleaned up');
   });
 
   await check('linked plans directory outside archive boundaries is ignored by indexer, API, and deletion', async () => {

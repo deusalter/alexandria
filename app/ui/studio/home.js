@@ -1388,12 +1388,7 @@ export function mountHome(host, route, ctx) {
             onclick: async () => {
               const activeConflict = planConflictByN.get(n);
               if (activeConflict) {
-                const liveText = leftPane.querySelector('.sh-plan-text')?.value?.trim();
-                activeConflict.localPatch = {
-                  ...activeConflict.localPatch,
-                  ...(liveText !== undefined ? { plan: liveText } : {}),
-                  status: id,
-                };
+                activeConflict.localPatch = { ...activeConflict.localPatch, status: id };
                 renderPlanPane();
                 return;
               }

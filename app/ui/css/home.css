@@ -271,49 +271,47 @@ html[data-light=night] .page.studio-home {
   background: var(--wash-1);
 }
 
-/* ---------- Panorama: Transparent Left Thread Rail + Scrollable Gatherings ---------- */
+/* ---------- Panorama: Sheets Start Flush at Left Margin + Sewn Threads Beneath ---------- */
 .sh-panorama {
   position: relative;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-items: start;
+  display: flex;
+  flex-direction: column;
   border-bottom: var(--rule-w, 1px) var(--rule-style, solid) var(--rule);
   padding-bottom: 12px;
 }
-.sh-panorama.has-strands {
-  grid-template-columns: var(--sh-strand-w) minmax(0, 1fr);
-  column-gap: 10px;
-}
 
-/* Thread names sit directly on the page's own paper (transparent — no rectangle in Mordant) */
+/* Quiet clickable thread key flush at the left margin beneath the sewn threads (zero left dead column!) */
 .sh-strand-names {
-  grid-column: 1;
-  align-self: start;
-  width: var(--sh-strand-w);
-  padding: 8px 8px 8px 0;
-  background: transparent;
+  order: 2;
   display: flex;
-  flex-direction: column;
-  box-sizing: border-box;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding: 4px 0 0;
+  margin-top: 0 !important;
+  height: auto !important;
+  width: auto;
+  background: transparent;
 }
 .sh-strand-names[hidden] {
   display: none;
 }
 .sh-strand-name {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
+  height: auto !important;
   text-align: left;
   font-family: var(--f-label);
   font-size: max(13.5px, var(--t-1));
-  line-height: 1.2;
+  line-height: 1.25;
   text-transform: none;
   letter-spacing: 0.01em;
   color: var(--ink-soft);
   background: transparent;
   white-space: nowrap;
-  overflow: hidden;
-  padding: 0 2px;
+  padding: 2px 2px;
 }
 .sh-strand-swatch {
   flex: none;
@@ -341,6 +339,7 @@ html[data-light=night] .page.studio-home {
 }
 
 .sh-track {
+  order: 1;
   position: relative;
   min-width: 0;
   overflow-x: auto;
@@ -357,13 +356,11 @@ html[data-light=night] .page.studio-home {
   -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 32px, #000 calc(100% - 44px), transparent 100%);
   mask-image: linear-gradient(to right, transparent 0%, #000 32px, #000 calc(100% - 44px), transparent 100%);
 }
-.sh-panorama.has-strands .sh-track {
-  grid-column: 2;
-}
 
+/* All acts and sheets align on ONE horizontal line starting flush at the left margin */
 .sh-strip {
   display: flex;
-  align-items: flex-end;
+  align-items: flex-start;
   gap: 18px;
   width: max-content;
   min-width: 100%;
@@ -374,12 +371,13 @@ html[data-light=night] .page.studio-home {
 .sh-act {
   display: flex;
   flex-direction: column;
-  gap: calc(10 * var(--u, 1px));
+  gap: 10px;
   flex: none;
 }
 .sh-act-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
+  min-height: 28px;
   gap: 14px;
 }
 .sh-act-head-solo {
@@ -432,11 +430,12 @@ html[data-light=night] .page.studio-home {
   gap: 16px;
 }
 
-/* Folded act spine: right margin accounts for stacked edge overhang so its visual gap matches other cards */
+/* Folded act spine: aligns cleanly with the top of open acts' sheets (28px head + 10px gap = 38px) */
 .sh-act-spine {
   flex: none;
   width: var(--sh-spine-w);
   height: var(--sh-sheet-h);
+  margin-top: 38px;
   margin-right: 10px;
   margin-bottom: 48px;
   background: var(--ground-2);
