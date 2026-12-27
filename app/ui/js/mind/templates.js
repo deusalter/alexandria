@@ -39,7 +39,7 @@ export function offer(kind, { empty, vars = () => ({}), give, back, drawn, start
     try {
       const r = await api('POST', '/api/templates/render', { id: t.id, vars: vars() });
       if (!own) store.set(USED, { ...store.get(USED, {}), [t.id]: Date.now() });
-      if (el.isConnected && empty(which)) give(r.text, r.cursorOffset ?? r.text.length, own, which);
+      if (el.isConnected && empty(which)) give(r.text, r.cursorOffset ?? r.text.length, own, which, t.name);
       sync();
     } catch (e) {
       toast('That template could not be read.');
