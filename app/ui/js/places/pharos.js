@@ -96,6 +96,7 @@ export function mount(main, route, ctx) {
     requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
     root.dataset.station = '5';
     noteProgress(5);
+    if (pinnedStation !== 5) ctx.replace(fromSettings ? '#pharos?from=settings&station=5' : '#pharos?station=5');
     setup = mountPharosSetup(root, {
       onBringIn: () => markDone(),
       onOpenLibrary: () => { markDone(); leave({ toLibrary: true }); },
@@ -188,7 +189,6 @@ export function mount(main, route, ctx) {
   });
 
   const key = (e) => {
-    if (e.key === '5' && !e.metaKey && !e.ctrlKey && !e.target?.closest?.('input, textarea')) return true;
     if (phase === 'setup') {
       if (e.key === 'Escape') { leave({ skipped: true }); return true; }
       return false;

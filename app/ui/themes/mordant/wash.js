@@ -401,7 +401,7 @@ function paintNext() {
         const it = asked.get(data.n);
         asked.delete(data.n);
         next();
-        if (it && data.pictures.every(Boolean)) it.done(data.pictures);
+        if (it && data.pictures.every(Boolean)) it.done(data.pictures, data.painted);
         else { data.pictures.forEach((p) => p?.close()); it?.failed?.(); }
       };
       hand.onerror = (e) => { e.preventDefault(); failed(); };

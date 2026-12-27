@@ -63,7 +63,10 @@ async function fixture() {
   for (const c of chapters) put(path.join(novel, c.file), 'The lighthouse shone across the water until the morning tide.\n\n'.repeat(1000));
   const report = await importObsidianVault(dir, bring);
   assert.equal(report.copied, 20);
-  closeNoteIndex(dir);
+  await closeNoteIndex(dir);
+  // The import established an identity for the later 20-note update. Do
+  // not let it leave a warm note index for the very first launch.
+  for (const suffix of ['', '-wal', '-shm']) fs.rmSync(path.join(dir, '.alexandria', 'notes.db' + suffix), { force: true });
   const entries = fs.readdirSync(notes, { recursive: true, withFileTypes: true });
   assert.equal(entries.filter(e => e.isDirectory()).length, 330);
   assert.equal(entries.filter(e => e.isFile()).length, 4000);
@@ -75,8 +78,6 @@ async function fixture() {
 // twice that. Only these measured overruns on the current release have
 // temporary higher limits. Lower them as the work leaves the main thread.
 const limits = new Map([
-  ['GET /api/discoveries/near', 500],
-  ['GET /api/graph', 700],
 ]);
 const failures = [];
 function row(label, pause, elapsed, bytes = 0) {
@@ -96,13 +97,14 @@ async function run({ work, text }, cold) {
     assert.ok(Array.isArray(reply), 'server exited ' + reply);
     return reply[0];
   }
+  let finished = false;
   try {
     const { base, token, pause } = await clock();
     row(cold ? 'first start' : 'reopen', pause, performance.now() - start);
     const listening = performance.now();
     const ready = await clock('index');
     row(cold ? 'first index' : 'warm index', ready.pause, performance.now() - listening);
-    if (cold) return;
+    if (cold) { finished = true; return; }
     async function request(url, method = 'GET', data) {
       const label = method + ' /api/' + url;
       const at = performance.now();
@@ -111,7 +113,7 @@ async function run({ work, text }, cold) {
       });
       const body = await response.text();
       const elapsed = performance.now() - at;
-      const answer = await clock(url === 'discoveries/near' ? 'discovery' : 'sample');
+      const answer = await clock(method !== 'GET' ? 'mutation' : 'sample');
       row(label, answer.pause, elapsed, Buffer.byteLength(body));
       if (!response.ok) {
         failures.push(label);
@@ -121,28 +123,33 @@ async function run({ work, text }, cold) {
     }
     const query = '?path=' + encodeURIComponent(first);
     // Requests from a linked library, reading a chapter, Studio Home, a
-    // note, Discovery, the graph and Search. No browser or agent runs here.
+    // note, the graph and Search. No browser or agent runs here.
     for (const url of [
       'start.js', 'corpus.js?mode=lean', 'state', 'health', 'import', 'import/highlights/waiting',
       'compositions', 'proposals?status=accepted', 'sync/status', 'sync/conflicts', 'archive/check',
       'works/' + work + '/texts', 'texts/' + text, 'notes/quoting?textId=' + text,
-      ...['draft', 'plans', 'people', 'people/notes', 'belongs', 'asked', 'days', 'versions'].map(p => ms + '/' + p),
-      'notes/list?limit=5000', 'notes/tree?folder=', 'notes/list?folder=&recursive=false&sort=name&limit=5000',
+      ...['draft', 'plans', 'people', 'people?now=1', 'people/notes', 'suggestions', 'disagreements', 'belongs', 'asked', 'days', 'versions'].map(p => ms + '/' + p),
+      'studio/projects', 'notes/list?limit=5000', 'notes/tree?folder=', 'notes/list?folder=&recursive=false&sort=name&limit=5000',
       'templates?kind=day', 'notes/list?sort=updated&limit=8',
       ...(fs.existsSync(new URL('../server/agents/project-rules.mjs', import.meta.url)) ? ['project-rules?folder=&summary=1'] : []),
       'notes/tree?folder=Estuary', 'notes/list?folder=Estuary&sort=updated&limit=200',
       ...['file', 'links', 'backlinks', 'mentions', 'days', 'passages'].map(p => 'notes/' + p + query),
+      'notes/chapters' + query, 'novel-of' + query, 'notes/resolve?target=Station20',
+      'notes/trash', 'templates/trash', 'trash', 'backup/settings', 'starters',
+      'scholar/returns', 'sources', 'styles', 'scholar/projects', 'scholar/quotations',
+      'morning', 'privacy/exclusions', 'privacy/outbound', 'reading/sessions', 'words', 'conversations', 'agent-memory',
       'notes/rows', 'notes/privacy', 'notes/tags', 'notes/tasks', 'notes/cast?folder=Estuary',
-      'discoveries?limit=200', 'notes/tree?sync=0&includeAttachments=false&forAgents=1&folder=',
-      'discoveries/settings', 'scholar/for-search', 'agents', 'proposals', 'errands', 'discoveries/near',
-      'graph', 'graph?notesLimit=1', 'graph/timeline',
+      'notes/tree?sync=0&includeAttachments=false&forAgents=1&folder=',
+      'discoveries/settings', 'scholar/for-search', 'agents', 'proposals', 'errands',
+      'graph', 'graph?notesLimit=1', 'graph/timeline', 'corpus.js?mode=graph',
       'search?kind=passage&limit=60&offset=0&q=the&near=the', 'search?kind=plan&limit=20&q=the',
-      'texts?limit=100&q=the', 'history/cut?q=the', 'notes/list?limit=100&q=the&near=1',
-      'search/places?work=' + work + '&q=the', 'history/days',
+      'texts?limit=100&q=the', 'notes/list?limit=100&q=the&near=1',
+      'search/places?work=' + work + '&q=the',
       'notes/list?limit=100&q=I+remember&near=1', 'notes/list?limit=100&q=the+day+at&near=1',
     ]) await request(url);
 
     await request('answers/left', 'POST', {});
+    await request('studio/notes', 'POST', { id: 'ms-estuary', title: 'Tide', haystack: read(chapter) });
     const old = read(path.join(notes, first)), content = old + '\n\nLow water.';
     await request('notes/file', 'PUT', { path: first, expectedRev: contentRevision(old), content });
     assert.ok(read(path.join(notes, first)) === content);
@@ -151,11 +158,18 @@ async function run({ work, text }, cold) {
     assert.ok(read(savedChapter()) === after);
     const moved = await request('notes/import/obsidian/run', 'POST', bring);
     assert.equal(JSON.parse(moved).report?.updated, 20);
-    await request('history/snapshot', 'POST', { name: 'After the tide' });
+    const { snapshot } = JSON.parse(await request('history/snapshot', 'POST', { name: 'After the tide' }));
+    assert.ok(snapshot?.id);
+    await request('history/days');
+    await request('history/days/' + encodeURIComponent(snapshot.id));
+    await request('history/page?path=' + encodeURIComponent('memory/notes/' + first));
+    await request('history/cut?q=the');
     assert.ok(read(path.join(notes, first)) === content && read(savedChapter()) === after);
+    finished = true;
   } finally {
     if (child.connected) child.send('close');
-    assert.equal(await exit, 0);
+    const code = await exit;
+    if (finished) assert.equal(code, 0);
   }
 }
 try {
