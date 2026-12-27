@@ -8,6 +8,16 @@ await check('the Library opens an empty history without guessing reading days', 
   await p.waitForSelector('.yr-page .nothing');
   equal(await p.locator('.yr-mark').count(), 0, 'no marks');
 });
+readings(t.dir, 1);
+await check('a first sitting has a binding, a chapter and a page, with no empty year', async () => {
+  const p = await t.page('#reader/t-moby-dick-42');
+  await p.click('.read-year');
+  await p.waitForFunction(() => document.querySelector('.yr-detail')?.innerText.includes('pages 1 to 37'));
+  equal(await p.locator('.yr-mark').count(), 1, 'one mark');
+  ok(!(await p.innerText('.yr-stats')).includes('Longest'), 'no streak yet');
+  const colour = await p.evaluate(() => window.ALEXANDRIA.get('w-moby-dick').spineColor);
+  equal(await p.locator('.yr-mark [data-book] path').first().getAttribute('fill'), colour, 'cloth');
+});
 readings(t.dir, 7);
 for (const theme of ['legenda', 'mordant', 'tacet']) {
   await check('open a reading day with the keyboard in ' + theme, async () => {
@@ -21,13 +31,29 @@ for (const theme of ['legenda', 'mordant', 'tacet']) {
     await p.getByRole('button', { name: 'Pace', exact: true }).click();
     ok((await p.innerText('.yr-books')).includes('By hour'), 'pace');
     await p.getByRole('button', { name: 'Books', exact: true }).click();
-    await p.locator('.yr-trace button').first().click();
+    equal(await p.locator('.yr-axis .yr-trace span').count(), 12, 'month names');
+    await p.locator('.yr-trace button').first().focus();
+    await p.keyboard.press('ArrowRight');
+    await p.keyboard.press('Enter');
     await p.waitForSelector('.yr-detail');
     await p.getByRole('button', { name: 'Days in a row', exact: true }).click();
     await p.getByRole('button', { name: 'Midnight' }).click();
     equal(await p.getByRole('button', { name: 'Midnight' }).getAttribute('aria-pressed'), 'true', 'midnight');
   });
 }
+readings(t.dir, 70);
+await check('step between months and hover without losing a selected day', async () => {
+  const p = await t.page('#your-reading', { ready: '.yr-mark' });
+  await p.focus('.yr-mark[tabindex="0"]');
+  await p.keyboard.press('PageUp');
+  ok((await p.innerText('.yr-date')).includes('November'), 'previous month');
+  await p.locator('.yr-mark').last().dispatchEvent('pointerenter');
+  await p.waitForSelector('.yr-preview');
+  equal(await p.innerText('.yr-date'), '26 December', 'preview');
+  await p.locator('.yr-mark').last().dispatchEvent('pointerleave');
+  await p.waitForSelector('.yr-preview', { state: 'detached' });
+  ok((await p.innerText('.yr-date')).includes('November'), 'selection kept');
+});
 await check('Search finds the page by pace', async () => {
   const p = await t.page('#library', { ready: '.lib-lead' });
   await p.keyboard.press('Control+k');
