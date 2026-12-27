@@ -50,6 +50,28 @@ try {
   const asked = page.waitForResponse(r => r.url().includes('/api/notes/list') && /whimbrel/i.test(r.url()));
   await input.fill('whimbrel');
   assert.equal((await (await asked).json()).notes.length, 0);
+  const index = getActiveArchiveIndex(archiveDir);
+  // Start copying with a previous empty answer already on the screen.
+  const none = page.locator('#finder .fi-none');
+  await none.waitFor();
+  index.importing(1, 240);
+  await page.locator('#finder .reading-files').waitFor();
+  const noOffer = async () => {
+    assert.equal(await none.count(), 0, 'an unfinished search cannot say Nothing found');
+    assert.equal(await page.locator('#finder .fi-make').isVisible(), false);
+    assert.equal(await page.locator('#finder .fi-hit').count(), 0, 'no row to create a duplicate');
+  };
+  await noOffer();
+  await page.keyboard.press('Shift+Enter');
+  await page.keyboard.press('Enter');
+  assert.equal(await input.inputValue(), 'whimbrel');
+  assert.ok(await input.evaluate(el => el === document.activeElement));
+  await input.fill('Shore');
+  await page.locator('#finder .fi-hit').filter({ hasText: 'Shore' }).first().waitFor();
+  await input.fill('whimbrel');
+  await page.locator('#hits[aria-busy=false]').waitFor({ state: 'attached' });
+  await noOffer();
+  assert.equal(fs.existsSync(path.join(archiveDir, 'memory', 'notes', 'whimbrel.md')), false);
   await page.evaluate(() => {
     window.counts = [];
     const at = document.querySelector('#finder .fi-field');
