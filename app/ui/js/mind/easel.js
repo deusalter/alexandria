@@ -54,6 +54,7 @@ async function draw(it) {
     or = what => Promise.race([what, left]);
   const { frame, ready } = stand?.src === it.src && stand.frame.isConnected ? stand : open(it.src);
   await or(ready);
+  try { frame.contentWindow?.postMessage({ type: 'graph.control', op: 'sleep', on: false }, '*'); } catch {}
   const page = frame.contentWindow.graph;
   await or(page.wear(it.composition));
   // It rests once everything has its place and its name, on a slow computer after many seconds.
@@ -83,6 +84,7 @@ async function work() {
   }
   now = null;
   if (old) letGo();
+  else if (stand?.loaded) try { stand.frame.contentWindow?.postMessage({ type: 'graph.control', op: 'sleep', on: true }, '*'); } catch {}
   going = setTimeout(letGo, 60_000);
 }
 /** Pictures of a graph wearing a composition, or as it is (null): one for each of sizes, { width, names }. Fails in

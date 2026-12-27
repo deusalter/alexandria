@@ -195,13 +195,18 @@ export function picturesPlace(main, graph) {
   const sheets = new Map(); // id → { el, foot, c, img, wantSrc, loadedSrc }
   let gone = false,
     at = null, // the sheet in the middle
+    lastCenter = -1, // last window center index applied to data-far
     stepW = 0, // cached distance between adjacent sheet centres
     firstMid = 0, // cached scrollLeft of the first sheet
+    stripBot = 0, // cached bottom edge of strip
     seeking = null, // id being smoothly scrolled to by bring(), so an intermediate scroll pause does not hijack it
     seekEnd = 0,
     scrollRaf = 0,
     prefetchT = 0,
     hangCtrl = null; // AbortController for the one background (hangs: true) easel job, aborted immediately when scrolling starts
+
+  const dwellPlain = () => (still() ? 60 : 450); // wait until scrolling is genuinely over before spawning a WebGL easel
+  const dwellAgain = () => (still() ? 700 : 1400);
 
   function stopHang() {
     clearTimeout(stopped);
@@ -216,6 +221,7 @@ export function picturesPlace(main, graph) {
     if (!first) return;
     firstMid = first.offsetLeft + first.offsetWidth / 2 - strip.clientWidth / 2;
     stepW = second ? second.offsetLeft - first.offsetLeft : first.offsetWidth;
+    stripBot = strip.getBoundingClientRect().bottom;
   }
   const indexAtScroll = () => {
     const kids = strip.children;
@@ -230,14 +236,18 @@ export function picturesPlace(main, graph) {
     }
     return best;
   };
-  function ensureImg(s) {
+  function ensureImg(s, { eager = false } = {}) {
     if (!s || !s.wantSrc || s.loadedSrc === s.wantSrc) return;
     s.loadedSrc = s.wantSrc;
+    // On the centered sheet decode synchronously so a screenshot or first paint never flashes a blank box; offscreen neighbours decode async.
+    s.img.decoding = eager ? 'sync' : 'async';
     loadImg(s.img, s.wantSrc);
-    s.img.decode?.().catch(() => {});
+    if (!eager) s.img.decode?.().catch(() => {});
   }
   /** Keeps only sheets near the middle live (painted & animated) and decodes only what is on screen or one step away. */
-  function syncWindow(centerIdx, { idle = false } = {}) {
+  function syncWindow(centerIdx, { idle = false, force = false } = {}) {
+    if (!force && !idle && centerIdx === lastCenter) return;
+    lastCenter = centerIdx;
     const kids = strip.children;
     for (let i = 0; i < kids.length; i++) {
       const el = kids[i],
@@ -247,7 +257,7 @@ export function picturesPlace(main, graph) {
       const far = dist > LIVE_RADIUS;
       if (el.hasAttribute('data-far') !== far) el.toggleAttribute('data-far', far);
       if (s && s.wantSrc) {
-        if (dist <= 1) ensureImg(s);
+        if (dist <= 1) ensureImg(s, { eager: dist === 0 });
         else if (dist === 2 && idle) ensureImg(s);
         else if (dist > UNLOAD_RADIUS && s.loadedSrc) {
           s.img.removeAttribute('src');
@@ -260,6 +270,7 @@ export function picturesPlace(main, graph) {
   // ---------- moving ----------
   const order = () => [...strip.children].map(el => el.dataset.id);
   const middle = el => el.offsetLeft + el.offsetWidth / 2 - strip.clientWidth / 2;
+  const targetLeft = (el, idx) => (stepW > 0 && idx >= 0 ? firstMid + idx * stepW : middle(el));
   function bring(id, { slow = true } = {}) {
     const el = sheets.get(id)?.el;
     if (!el) return;
@@ -270,8 +281,8 @@ export function picturesPlace(main, graph) {
     seeking = animate ? id : null;
     clearTimeout(seekEnd);
     if (animate) seekEnd = setTimeout(() => (seeking = null), 800);
-    strip.scrollTo({ left: middle(el), behavior: animate ? 'smooth' : 'instant' });
-    settle(id);
+    strip.scrollTo({ left: targetLeft(el, idx), behavior: animate ? 'smooth' : 'instant' });
+    settle(id, { moving: animate });
   }
   function scheduleCurrent(id) {
     stopHang();
@@ -296,7 +307,7 @@ export function picturesPlace(main, graph) {
         if (gone || at !== id || s.img.src) return;
         hangCtrl = new AbortController();
         want(id, () => develop(s, hangCtrl.signal));
-      }, 90);
+      }, dwellPlain());
       return;
     }
     if (s.c && !s.c.plain && !today.has(id)) {
@@ -304,10 +315,10 @@ export function picturesPlace(main, graph) {
         if (gone || at !== id || today.has(id)) return;
         hangCtrl = new AbortController();
         want(id, () => again(s, hangCtrl.signal));
-      }, 700);
+      }, dwellAgain());
     }
   }
-  function settle(id) {
+  function settle(id, { moving = false } = {}) {
     if (at === id) return;
     const prev = at && sheets.get(at);
     at = last = id;
@@ -321,8 +332,8 @@ export function picturesPlace(main, graph) {
       s.foot.inert = false;
     }
     drawOn();
-    scheduleCurrent(id);
-    if (s && s.foot.getBoundingClientRect().bottom > strip.getBoundingClientRect().bottom + 1) room();
+    stopHang();
+    if (!moving) scheduleCurrent(id);
   }
   const step = by => {
     const ids = order(),
@@ -341,11 +352,13 @@ export function picturesPlace(main, graph) {
     if (!near) return;
     if (seeking && near.dataset.id !== seeking) {
       const target = sheets.get(seeking)?.el;
-      if (target && Math.abs(middle(target) - strip.scrollLeft) > 8) return; // still smoothly travelling toward seeking
+      if (target && Math.abs(targetLeft(target, order().indexOf(seeking)) - strip.scrollLeft) > 8) return; // still smoothly travelling toward seeking
     }
     seeking = null;
     if (near.dataset.id !== at) settle(near.dataset.id);
     else scheduleCurrent(at);
+    const s = sheets.get(at);
+    if (s && stripBot && s.foot.getBoundingClientRect().bottom > stripBot + 1) room();
   }
   strip.addEventListener(
     'scroll',
@@ -460,6 +473,7 @@ export function picturesPlace(main, graph) {
     await pre.decode().catch(() => {});
     if (gone || signal?.aborted) return;
     const veil = !still() && pre.naturalWidth ? softVeil(pre) : null;
+    img.decoding = 'sync';
     img.src = src;
     if (!veil) return;
     el.append(veil);
@@ -483,6 +497,7 @@ export function picturesPlace(main, graph) {
     if (gone || signal?.aborted) return;
     const s = sheets.get(c.id);
     if (s) s.wantSrc = s.loadedSrc = src;
+    img.decoding = 'sync';
     const was = img.cloneNode();
     img.src = src;
     if (still()) return;
@@ -636,10 +651,11 @@ export function picturesPlace(main, graph) {
           const pre = Object.assign(new Image(), { decoding: 'async', src: p.pencil });
           await pre.decode().catch(() => {});
           if (gone || signal.aborted || pencilled.dataset.of !== key) return;
+          pencilled.decoding = 'sync';
           pencilled.src = p.pencil;
           pencilled.toggleAttribute('data-dark', p.dark);
         });
-      }, 80);
+      }, dwellPlain());
     };
     const say = words => who.replaceChildren(h('p', { class: 'sh-failed', role: 'alert' }, words), ...(agents?.length ? names() : []));
     const names = () => [
@@ -798,7 +814,7 @@ export function picturesPlace(main, graph) {
     for (const [id, s] of sheets) s.foot.inert = id !== at;
     blank.draw();
     const curIdx = Math.max(0, els.findIndex(el => el.dataset.id === (at || last || graph.dressed()?.id || els[1]?.dataset.id)));
-    syncWindow(curIdx);
+    syncWindow(curIdx, { force: true });
     room();
   }
   const off = onChange(what => {

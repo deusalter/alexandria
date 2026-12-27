@@ -847,6 +847,7 @@ html[data-surface=graph] #main .pictures { pointer-events: auto; }
 .sh[data-far] { content-visibility: hidden; contain-intrinsic-size: var(--w) calc(var(--w) * 0.625 + var(--foot)); }
 .sh[data-far] :is(.sh-pic, .sh-foot) { animation: none; will-change: auto; }
 .sh:not([data-far]) .sh-pic { will-change: transform; }
+.sh:not([data-far]) .sh-foot { will-change: opacity; }
 .sh-pic { display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; background: var(--wash-1); cursor: pointer; animation: sh-pass linear both; animation-timeline: --sheet; }
 .sh-was { position: absolute; inset: 0 0 auto; pointer-events: none; }
 .sh-foot { display: grid; grid-template: "title acts" auto "say say" auto / minmax(0, 1fr) auto; column-gap: var(--s-5); padding-top: var(--s-3); animation: sh-foot linear both; animation-timeline: --sheet; }
