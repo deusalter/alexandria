@@ -8,7 +8,7 @@ function duration(words, rate) {
   return Math.floor(minutes / 60) + ' h' + (minutes % 60 ? ' ' + minutes % 60 + ' min' : '');
 }
 
-export function readingTime({ ctx, book, flow, root, sight, place, blocked, aside }) {
+export function readingTime({ ctx, book, flow, root, sight, place, blocked, choosing, aside }) {
   if (ctx.quote || book.work.guide || !ctx.api) return null;
   const id = book.work.id, key = 'reading.left';
   const history = h('a', { class: 'read-year', href: '#your-reading', 'aria-label': 'Your reading' });
@@ -50,15 +50,19 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, asid
         draw();
       }).catch(() => { sent = null; });
   }
-  function pause() {
+  let moving = 0;
+  function pause(keep) {
     clearTimeout(timer);
+    timer = null;
     if (sent) tell('blur');
-    sent = shown = null;
+    sent = null;
+    if (keep !== true) shown = null;
     draw();
   }
   function sample(pulse = false) {
-    if (dead || off || !flow.active) return;
+    if (dead || off || moving || !flow.active) return;
     if (!document.hasFocus() || document.hidden || root.closest('[inert]') || !root.getClientRects().length || blocked()) return pause();
+    if (choosing()) return pause(true);
     const voice = ctx.voice?.now, speaking = voice?.on && voice.text.key === id ? voice : null;
     const part = inSight(flow, sight(), speaking);
     if (!part) return pause();
@@ -76,9 +80,10 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, asid
     draw();
   }
   function moved(jump = false) {
+    if (dead) return;
     if (jump === true) skip = true;
     clearTimeout(timer);
-    timer = setTimeout(sample, 180);
+    timer = setTimeout(() => { timer = null; sample(); }, flow.type.turned ? 260 : 180);
     draw();
   }
   const wake = () => { off = false; sample(true); };
@@ -89,10 +94,18 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, asid
   document.addEventListener('visibilitychange', visibility, options);
   for (const name of ['click', 'keyup', 'focusin']) document.addEventListener(name, moved, options);
   const unhear = ctx.voice?.hear(what => { if (what === 'state' || what === 'sentence') moved(); });
-  const timerId = setInterval(() => sample(true), 5000);
+  root.addEventListener('scroll', moved, { ...options, capture: true });
+  const timerId = setInterval(() => { if (!timer) sample(true); }, 5000);
   moved();
   return {
     moved,
+    leaving() {
+      // Contents, search, chapter keys and returns may wait for the next chapter.
+      // Close the old view now. A pulse cannot restart it while the book is loading.
+      moving++;
+      pause();
+      return () => { moving--; moved(); };
+    },
     choice: () => h('button', { type: 'button', class: 'one', 'data-k': 'time', 'aria-pressed': String(mode !== 'off'), onclick(e) {
       mode = mode === 'off' ? 'chapter' : 'off';
       e.currentTarget.setAttribute('aria-pressed', String(mode !== 'off'));

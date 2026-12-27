@@ -94,6 +94,7 @@ function resolveServerToken(explicitToken) {
 const NAMES_ITS_FILES = new Set(['file', 'attachment', 'move', 'trash', 'trash/restore'].map((what) => `/api/notes/${what}`));
 
 function mutationScopeForPath(pathname) {
+  if (pathname === '/api/reading/keep') return ['state.json'];
   if (pathname === '/api/arrange' || pathname.startsWith('/api/arrange/')) return [];
   if (pathname === '/api/connections/while-writing') return [];
   if (pathname === '/api/dictionary/folder') return [];
