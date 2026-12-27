@@ -80,7 +80,7 @@ await check('the Reader shortcuts still work among the samples', async () => {
     await p.keyboard.press(key);
     ok(await p.locator('.type-sheet').isHidden(), key + ' leaves Type');
     if (key !== 'Alt+y') {
-      ok(await p.locator('.pp-find').isVisible(), key + ' opens the drawer');
+      ok(await p.getByRole('combobox', { name: 'Find in this book' }).isVisible(), key + ' opens the drawer');
       await p.keyboard.press('Escape'); await p.keyboard.press('Alt+y');
     }
   }

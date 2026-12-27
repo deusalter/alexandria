@@ -32,6 +32,7 @@ const checks = [
     const pane = p.locator('.desk-beside'), width = () => pane.locator('.page-run').evaluate(el => el.clientWidth);
     for (const w of [1280, 1000]) {
       await p.setViewportSize({ width: w, height: 800 });
+      await p.waitForFunction(w => Math.abs(document.querySelector('.desk-beside').offsetWidth - w * .44) <= 2, w);
       const before = await width();
       await pane.getByRole('button', { name: 'Type', exact: true }).click();
       await pane.locator('.type-sheet').waitFor();
