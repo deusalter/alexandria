@@ -88,8 +88,11 @@ try {
   assert.equal(created.status, 201);
   const msId = created.json.manuscript.id;
   const draft0 = await api('GET', `/api/manuscripts/${msId}/draft`);
+  const baseRevs = Object.fromEntries(
+    Object.entries(draft0.json.texts || {}).map(([k, v]) => [k, v.rev])
+  );
   const putDraft = await api('PUT', `/api/manuscripts/${msId}/draft`, {
-    base: { '01': draft0.json.texts['01'].rev },
+    base: baseRevs,
     order: [
       { part: 1, title: 'Low Water' },
       { n: 1, title: 'The Assessor’s Barge' },
