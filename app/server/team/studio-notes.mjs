@@ -25,13 +25,22 @@ export async function homeNotes(archiveDir, request, res) {
     }));
   }
   const group = n => folderTier(n.path, belongs.folders) === 2 ? '__old_paper__' : n.folder;
-  if (find || folder) return { notes: await cards(pool.filter(n => find || group(n) === folder)) };
+  if (find) return { notes: await cards(pool) };
+  const opened = [];
+  let next = performance.now() + 8;
 
   const counts = new Map();
   for (const n of pool.length ? pool : rows) {
+    if (performance.now() >= next) {
+      await setImmediate();
+      if (res.destroyed) return null;
+      next = performance.now() + 8;
+    }
     const name = pool.length ? group(n) : n.folder.split('/')[0];
+    if (folder && name === folder && pool.length) opened.push(n);
     if (name) counts.set(name, (counts.get(name) || 0) + 1);
   }
+  if (folder) return { notes: await cards(opened) };
   const folders = [...counts].map(([folder, count]) => ({ folder, count }));
   const used = [];
   if (!pool.length) {
@@ -41,7 +50,6 @@ export async function homeNotes(archiveDir, request, res) {
   }
   const matchedPaths = new Set(paths);
   const scored = [];
-  let next = performance.now() + 8;
   for (const note of pool) {
     if (performance.now() >= next) {
       await setImmediate();

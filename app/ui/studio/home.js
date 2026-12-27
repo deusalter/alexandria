@@ -2395,11 +2395,10 @@ export function mountHome(host, route, ctx) {
         : selectStrands({ people, plansByN, selectedN, chapterNs: liveChs.map((c) => Number(c.n)) });
       panoramaEl.classList.toggle('has-strands', currentStrands.length > 0);
       scheduleStrandsRedraw();
-      if (notesLoaded && !rightPane.contains(document.activeElement)) renderNotesPane();
+      refreshChapterNotes();
       if (!people || people.fresh === false) refreshPeopleNow();
     });
 
-    refreshChapterNotes();
     read('/api/studio/projects').catch(() => ({ projects: [] })).then(projRes => {
       if (dead) return;
       studioProjects = projRes?.projects || [];
@@ -2489,7 +2488,6 @@ export function mountHome(host, route, ctx) {
       reads.abort();
       flushPendingPlanSave();
       dead = true;
-      reads.abort();
       clearTimeout(statusTimer);
       cancelAnimationFrame(redrawStrandsRaf);
       document.removeEventListener('click', onDocClick);
