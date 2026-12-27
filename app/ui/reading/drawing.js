@@ -2,7 +2,7 @@ import { shape, wander } from '../js/dom.js';
 import { shift } from './days.js';
 
 export const months = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
-export function draw(svg, { days, today, colour, orbit, night, select, preview, describe, time, active, leaf }) {
+export function draw(svg, { days, today, colour, orbit, night, select, preview, describe, time, active, leaf, ribbon }) {
   const single = days.length === 1, first = days[0].date, last = days.at(-1).date;
   const short = last <= shift(first, 6), year = +first.slice(0, 4);
   const until = last > today ? last : today;
@@ -57,6 +57,16 @@ export function draw(svg, { days, today, colour, orbit, night, select, preview, 
       e.preventDefault(); e.stopPropagation();
       select(days[Math.max(0, Math.min(days.length - 1, to))], true);
     });
+  }
+  if (ribbon) {
+    svg.setAttribute('viewBox', '-5 -12 142 255');
+    const ink = colour(active.main);
+    const thread = 'M0 0 C84 -14 73 35 83 80 Q86 101 83 113';
+    line(thread, 'var(--ground-ink)', 3.5);
+    line(thread, ink, 2.4);
+    add('circle', { cx: 83, cy: 113, r: 4, fill: ink, stroke: 'currentColor' });
+    mark(83, 116, orbit ? 85 : 68, 95, active, 0);
+    return;
   }
   if (orbit) {
     const pos = (t, r) => [Math.sin(t * 2 * Math.PI) * r, -Math.cos(t * 2 * Math.PI) * r];

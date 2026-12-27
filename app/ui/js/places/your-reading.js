@@ -1,6 +1,6 @@
 // Your reading. Nothing from this page is put in the corpus.
-import { A, api, openBook, openChapter } from '../archive.js';
-import { h, shape, twin } from '../dom.js';
+import { A, api, coverOf, openBook, openChapter } from '../archive.js';
+import { h, picture, shape, twin } from '../dom.js';
 import { nothing, toast } from '../pieces.js';
 import { state } from '../state.js';
 import { hand } from '../hand.js';
@@ -125,7 +125,41 @@ export function mount(main, route, ctx) {
     }
     return el;
   }
+  function firstSitting(day) {
+    const row = day.rows[0], w = A.get(row.book);
+    const minutes = Math.round(day.seconds / 60);
+    const duration = minutes ? minutes + (minutes === 1 ? ' minute' : ' minutes') : 'Under a minute';
+    const link = () => h('a', { href: '#reader/' + encodeURIComponent(row.chapter) }, title(row.book));
+    const where = quiet();
+    const face = h('div', { class: 'lib-cover' });
+    face.style.setProperty('--cloth', colour(row.book));
+    const plain = () => face.replaceChildren(h('div', null, h('em', null, w.title), h('small', null, w.author)));
+    if (w.cover && !w.coverLost && w.binding !== 'cloth') face.append(picture(coverOf(w), { alt: '', onerror: plain }));
+    else plain();
+    const edge = h('div', { class: 'yr-edge' });
+    const shelf = h('div', { class: 'yr-shelf' }, h('div', { class: 'yr-volume' }, face, edge));
+    const info = h('div', { class: 'yr-detail' },
+      h('div', { class: 'yr-sentence' }, h('span', null, duration), 'with ', link()),
+      h('div', null, h('div', { class: 'yr-when' }, named(day.date), ' · ', hour(row.start)), where),
+      h('div', { class: 'yr-stats' }, rate(pace(day.rows))), editDay(day));
+    page.append(h('div', { class: 'yr-evening' }, shelf, info));
+    reached(row, where).catch(() => {});
+    openBook(w.id).then(() => {
+      const texts = w.anchorTexts?.length ? w.anchorTexts.map(id => A.get(id)) : A.texts.filter(t => t.workId === w.id);
+      const i = texts.findIndex(t => t?.id === row.chapter);
+      if (i < 0 || !texts.every(t => Number.isFinite(t?.words))) return;
+      const total = sum(texts, 'words'), before = sum(texts.slice(0, i), 'words');
+      if (!total || row.to > texts[i].words || row.to <= row.from) return;
+      const svg = shape('svg', { class: 'yr-cord' });
+      const band = h('div', { class: 'yr-band', style: { top: (before + row.from) * 100 / total + '%',
+        height: (row.to - row.from) * 100 / total + '%', background: colour(w.id) } }, svg);
+      edge.append(band);
+      draw(svg, { days: [day], colour, orbit, night: state.light === 'night', leaf, describe, active: day,
+        ribbon: true, preview() {}, select: () => info.querySelector('a').focus() });
+    }).catch(() => {});
+  }
   function calendar(days) {
+    if (data.days.size === 1 && selected.rows.length === 1 && A.get(selected.main) && ['mordant', 'legenda'].includes(state.theme)) return firstSitting(selected);
     const svg = shape('svg', { role: 'group', 'aria-label': 'Reading days' });
     const art = h('div', { class: 'yr-art' }, svg), aside = h('div', { class: 'yr-aside' });
     const today = data.days.get(data.today)?.seconds || 0, first = data.days.size === 1;
