@@ -58,15 +58,16 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
       const wideName = groups.length > 1 && g.name ? nameWide(g.name) : 0; let first = true;
       let stack;
       const firstFace = g.books.findIndex(b => !b.least), feature = firstFace < 0 ? 3 : firstFace;
-      const pile = g.name === 'Waiting' && g.books.length >= 3 ? g.books.slice(0, 3) : [];
+      const pile = room && mode === 'case' && g.name === 'Waiting' && g.books.length >= 3 ? g.books.slice(0, 3) : [];
       const span = Math.max(top, ...pile.map(b => Math.min(top * 1.4, measure(b.title, 15 * u) + 38 * u)));
+      const fitsPile = pile.length && pile.every(b => b.title.length <= 52 && linesOf(b.title, 16 * u, (span - 14 * u) * .82, measure) <= 2);
       for (const [i, b] of g.books.entries()) {
         const caseBook = room && mode === 'case' && top >= 145 * u && W > 620 * u;
-        const flat = caseBook && g.name === 'Waiting' && i < 3 && g.books.length >= 3;
+        const flat = caseBook && fitsPile && i < 3;
         const face = mode === 'faces' || facing.has(b.id) || (caseBook && !flat && (g.name === 'Reading' && i < 4 || i % 19 === feature && top * FACE >= b.least));
         let label = false, h = Math.min(top, tall(b.mm || 200) * k), px = (mode === 'row' ? Math.max(15, Math.min(18, (b.thick || 20) * .34)) : Math.max(13, Math.min(17, 13 + (top / u - 150) * .04)) * big) * u, lines = 1, w = h * FACE;
         if (flat) {
-          h = Math.min(top / 3 - 4 * u, (36 + (b.thick || 20) / 3) * u);
+          h = Math.min(top / 3 - 4 * u, (39 + (b.thick || 20) / 3) * u);
           w = span - i * 7 * u;
           if (stack) {
             row.books.push({ id: b.id, x: stack.x + i * 4 * u, w, h, px, face, flat, rise: stack.rise });

@@ -79,6 +79,9 @@ function byShelf(books) {
     else if (w.progress === 1 || w.status === 'read') (finished.length < 5 ? finished : rest).push(w);
     else (waiting.length < 6 ? waiting : rest).push(w);
   }
+  // On the pile a title has at most two lines. Stand the longer ones beside it.
+  const long = w => (w.short || w.title || '').length > 44;
+  waiting.sort((a, b) => long(a) - long(b));
   rest.sort(ORDERS.year[1]);
   return [
     ...[['Reading', reading], ['Finished', finished], ['Waiting', waiting], ['Yours', yours]]
