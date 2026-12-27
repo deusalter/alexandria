@@ -2163,13 +2163,25 @@ let shownP = startP, prevShownP = null, transT0 = 0;
 function clearHillsForNotePlot() {
   if (!mine.count || C === 0) { notePlot = null; return; }
   refreshGeometry();
-  const rims = CL.map((c) => Math.max(c.r, c.core, 24) + FS2 * 1.15);
+  const contourRim = (c) => {
+    let maxR = Math.max(c.r, c.core, 24);
+    for (let k = 0; k < 8; k++) {
+      const ca = Math.cos(k * Math.PI / 4), sa = Math.sin(k * Math.PI / 4);
+      let r = 0;
+      while (r < 1200 && toneOn(c.x + r * ca, c.y + r * sa) > TONES[1]) r += FS2 / 4;
+      if (r > maxR) maxR = r;
+    }
+    return maxR + FS2 * 1.25;
+  };
+  const rims = CL.map(contourRim);
   const sortedRims = rims.slice().sort((a, b) => a - b);
-  const rimMargin = sortedRims[Math.floor(sortedRims.length * 0.5)] || (FS2 * 2);
+  const rimMargin = sortedRims[Math.floor(sortedRims.length * 0.5)] || (FS2 * 2.5);
   const spanX = Math.max(400, world.mx1 - world.mx0), spanY = Math.max(300, world.my1 - world.my0);
+  const zEst = Math.max(0.05, Math.min((Wc - 40) / (spanX * 1.25), (Hc - 52) / (spanY * 1.25)));
+  const paperPad = 24 / zEst; // covers under(pen)'s 15px paper border plus breathing room so no hill edge is ever clipped
   const countK = clamp((Math.log10(Math.max(10, mine.count)) - 1) / 2.7, 0, 1);
-  const targetW = clamp(Math.max(spanX * (0.20 + 0.16 * countK), rimMargin * (2.6 + 1.8 * countK)), rimMargin * 2.4, spanX * 0.44);
-  const targetH = clamp(Math.max(spanY * (0.26 + 0.22 * countK), targetW / 1.35), rimMargin * 2.2, spanY * 0.56);
+  const targetW = clamp(Math.max(spanX * (0.20 + 0.16 * countK), rimMargin * (2.4 + 1.5 * countK)), rimMargin * 2.2, spanX * 0.44);
+  const targetH = clamp(Math.max(spanY * (0.26 + 0.22 * countK), targetW / 1.35), rimMargin * 2.1, spanY * 0.56);
 
   let ownIdx = g.clusters.findIndex((c) => c && c.ownWork === 1);
   if (ownIdx < 0) ownIdx = g.clusters.findIndex((c) => c && c.ownWork);
@@ -2179,14 +2191,14 @@ function clearHillsForNotePlot() {
   if (ownIdx >= 0) {
     const own = CL[ownIdx];
     side = own.x <= mapCx ? 1 : -1;
-    const gapOwn = rims[ownIdx] + rimMargin * 0.85;
+    const gapOwn = paperPad + rims[ownIdx] + rimMargin * 0.6;
     plotX = own.x + side * (gapOwn + targetW / 2);
     plotY = own.y;
   }
 
   const pos = CL.map((c) => ({ x: c.x, y: c.y }));
   const keepOut = (c) => {
-    const extra = c === ownIdx ? rimMargin * 0.85 : rimMargin * 1.0;
+    const extra = paperPad + (c === ownIdx ? rimMargin * 0.6 : rimMargin * 0.9);
     const hw = targetW / 2 + rims[c] + extra;
     const hh = targetH / 2 + rims[c] + extra;
     if (c === ownIdx) {
@@ -2203,12 +2215,12 @@ function clearHillsForNotePlot() {
   };
 
   for (let c = 0; c < C; c++) keepOut(c);
-  for (let it = 0; it < 36; it++) {
+  for (let it = 0; it < 42; it++) {
     for (let i = 0; i < C; i++) {
       for (let j = i + 1; j < C; j++) {
         let dx = pos[j].x - pos[i].x, dy = pos[j].y - pos[i].y;
         const dist = Math.hypot(dx, dy) || 1e-4;
-        const minD = rims[i] + rims[j] + FS2 * 0.95;
+        const minD = rims[i] + rims[j] + FS2 * 0.6;
         if (dist >= minD) continue;
         const push = (minD - dist) * 0.52;
         const ux = dx / dist, uy = dy / dist;
@@ -2226,7 +2238,7 @@ function clearHillsForNotePlot() {
     cxs[c] += dx; cys[c] += dy;
     for (let i = 0; i < N; i++) if (comm[i] === c) { X[i] += dx; Y[i] += dy; }
   }
-  notePlot = { x: plotX, y: plotY, w: targetW, h: targetH };
+  notePlot = { x: plotX, y: plotY, w: targetW, h: targetH, paperPad };
   refreshGeometry();
   R.setPositions(X, Y, rank, comm);
 }

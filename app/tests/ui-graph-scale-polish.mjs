@@ -163,6 +163,18 @@ try {
     }
     const harb = plates.find((x) => x.text === 'Harbours');
     must(harb && !harb.hasPre, `Cloisonne unique folder must stay short: ${JSON.stringify(harb)}`);
+    const ownPlate = await page.evaluate(() => {
+      const doc = document.querySelector('#graph-host iframe:not([hidden])').contentDocument;
+      const el = [...doc.querySelectorAll('.bname:not(.yours)')].find((x) => x.textContent.replace(/\s+/g, ' ').trim().toUpperCase() === 'THE SALT ASSIZE');
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { cx: (r.left + r.right) / 2, cy: (r.top + r.bottom) / 2, w: r.width, vw: doc.defaultView.innerWidth, vh: doc.defaultView.innerHeight };
+    });
+    must(ownPlate, 'Cloisonne missing own work nameplate THE SALT ASSIZE');
+    must(
+      Math.abs(ownPlate.cx - ownPlate.vw / 2) < ownPlate.vw * 0.28 && Math.abs(ownPlate.cy - ownPlate.vh / 2) < ownPlate.vh * 0.28,
+      `Cloisonne own work nameplate should stand near the centre: ${JSON.stringify(ownPlate)}`,
+    );
   });
 
   await runner.check('Uranographia places own work at the pole and keeps Milky Way folder names non-overlapping', async () => {
@@ -208,12 +220,13 @@ try {
       return w.graph.noteGround();
     });
     must(ng.plot && ng.plot.w > 0 && ng.plot.h > 0, `Missing notePlot: ${JSON.stringify(ng)}`);
+    const pad = ng.plot.paperPad || 0;
     const cut = ng.hills.filter((h) => {
       const dx = Math.abs(h.x - ng.plot.x);
       const dy = Math.abs(h.y - ng.plot.y);
-      return dx < ng.plot.w / 2 + h.r && dy < ng.plot.h / 2 + h.r;
+      return dx < ng.plot.w / 2 + pad + h.r && dy < ng.plot.h / 2 + pad + h.r;
     });
-    must(cut.length === 0, `Note block overlapped book hills: ${JSON.stringify(cut)}`);
+    must(cut.length === 0, `Note block or its paper margin overlapped book hills: ${JSON.stringify(cut)}`);
     const own = ng.hills.find((h) => h.ownWork === 1);
     must(own && own.name === 'The Salt Assize', `Own work hill missing: ${JSON.stringify(own)}`);
     const distToPlot = (h) => Math.hypot(Math.max(0, Math.abs(h.x - ng.plot.x) - ng.plot.w / 2), Math.max(0, Math.abs(h.y - ng.plot.y) - ng.plot.h / 2)) - h.r;

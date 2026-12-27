@@ -2203,12 +2203,25 @@ function drawOverlay() {
       if (span > W * 1.2) continue;
       arcLabels.push({ pts, text: eclText, font: fontArc, fs: fsArc, isAg: !!ao, col: ao ? 'AG:' + ao.agent : cl.ecl, al: ao ? Math.min(1, 0.95 * grow) : (0.62 * grow * (1 - 0.7 * wNear)), maxShow: ao ? 2 : 2, group: 'ecl' });
     }
-    for (let l0 = 45; l0 < 360; l0 += 120) {
-      const pts = arcPts((l) => eq(l, 0.9 * DEG), l0, l0 + 32);
+    const clearOfFigures = (fn, l0, l1) => {
+      for (let l = l0 - 4; l <= l1 + 4; l += 3) {
+        const v = fn(l * DEG);
+        for (let c = 0; c < C; c++) {
+          const cc = sky.centre[c];
+          const th = Math.acos(Math.max(-1, Math.min(1, v[0] * cc[0] + v[1] * cc[1] + v[2] * cc[2])));
+          if (th < sky.rho[c] * 1.52 + 3 * DEG) return false;
+        }
+      }
+      return true;
+    };
+    for (let l0 = 15; l0 < 360; l0 += 20) {
+      const eqF = (l) => eq(l, 0.9 * DEG);
+      if (!clearOfFigures(eqF, l0, l0 + 32)) continue;
+      const pts = arcPts(eqF, l0, l0 + 32);
       if (pts.length < 5) continue;
       const span = Math.hypot(pts[pts.length - 1][0] - pts[0][0], pts[pts.length - 1][1] - pts[0][1]);
       if (span > W * 1.2) continue;
-      arcLabels.push({ pts, text: 'THE EQUATOR', font: fontArc, fs: fsArc, isAg: false, col: cl.grid, al: 0.62 * grow * (1 - 0.7 * wNear), maxShow: 3, group: 'eq' });
+      arcLabels.push({ pts, text: 'THE EQUATOR', font: fontArc, fs: fsArc, isAg: false, col: cl.grid, al: 0.62 * grow * (1 - 0.7 * wNear), maxShow: 2, group: 'eq', lon: l0 + 16 });
     }
     // the years along the ecliptic: collected now, drawn after titles only where free
     ctx.font = `italic ${Math.round(12 * us)}px "Old Standard TT"`;
@@ -2671,8 +2684,10 @@ function drawOverlay() {
   // ---- Priority 7b: ecliptic & equator arc labels — drawn ONLY where completely free of titles, stars, and other labels
   if (arcLabels.length) {
     const shownByGrp = { ecl: 0, eq: 0 };
+    const shownEqLons = [];
     for (const al_ of arcLabels) {
       if (shownByGrp[al_.group] >= al_.maxShow) continue;
+      if (al_.group === 'eq' && al_.lon != null && shownEqLons.some((l) => { const d = Math.abs(l - al_.lon) % 360; return Math.min(d, 360 - d) < 95; })) continue;
       for (const at of [0.5, 0.3, 0.7]) {
         const L = pathTextLayout(al_.text, al_.pts, at, al_.font, 2.2);
         if (!L) continue;
@@ -2688,6 +2703,7 @@ function drawOverlay() {
         pathTextDraw(L, fg, cl.halo + '0.86)', al_.al);
         arcClaim(boxes);
         shownByGrp[al_.group]++;
+        if (al_.group === 'eq' && al_.lon != null) shownEqLons.push(al_.lon);
         break;
       }
     }

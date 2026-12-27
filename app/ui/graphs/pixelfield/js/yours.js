@@ -36,8 +36,6 @@ export const page = ({ eye, clouds, sea, ink, bring, lies, plot = () => null }) 
     const atSep = name.indexOf(' · ');
     if (atSep > 0) {
       const pre = `${name.slice(0, atSep).trim()} ·`, main = name.slice(atSep + 3).trim();
-      const prePx = Math.max(10, Math.round(px * 0.78));
-      if (wideAt(`${pre} `, prePx) + wideAt(main, px) <= room) return [{ pre: `${pre} `, main, prePx }];
       return [{ text: pre, small: true }, { text: main, small: false }];
     }
     const bits = name.split(/(?<=[\s/_–-])/).flatMap((w) => wideAt(w.trim(), px) > room ? [...new Intl.Segmenter().segment(w)].map((g) => g.segment) : [w]), lines = [''];

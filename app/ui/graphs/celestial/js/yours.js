@@ -11,20 +11,29 @@ const rnd = (k, salt) => { const x = Math.sin(k * 12.9898 + salt * 78.233) * 437
    stand already, letter by letter; stand(): told the same of your folders; river: is told where the notes are. */
 export const milkyWay = ({ sky, project, edge, view, bring, light = () => null, taken = () => [], stand = () => {}, river = {} }) => (notes) => {
   const { count, folders, weight, x, y, r, seen } = notes; Object.assign(river, { count, x, y, seen });
-  // The bed of the river: between the figure at the pole and the figures around it, wherever there is most room.
-  const inner = sky.C ? sky.rho[sky.pole] * 1.12 : 0.3, bed = new Float32Array(STEPS), wide = new Float32Array(STEPS);
+  // The bed of the river: an evenly wide band all round the pole, clear of the nearest constellation figures.
+  const inner = sky.C ? sky.rho[sky.pole] * 1.12 : 0.3, bed = new Float32Array(STEPS), wide = new Float32Array(STEPS), outers = new Float32Array(STEPS);
   for (let s = 0; s < STEPS; s++) {
     const a = s / STEPS * TAU; let outer = 1.75;
     for (let c = 0; c < sky.C; c++) {
       if (c === sky.pole) continue;
-      const [cx, cy, cz] = sky.centre[c], th = Math.acos(Math.max(-1, Math.min(1, cz))), R = sky.rho[c] * 1.12;
+      const [cx, cy, cz] = sky.centre[c], th = Math.acos(Math.max(-1, Math.min(1, cz))), R = sky.rho[c] * 1.36;
       let d = Math.abs(Math.atan2(cy, cx) - a) % TAU; if (d > Math.PI) d = TAU - d;
       const reach = R / Math.max(0.2, Math.sin(th)); if (d < reach) outer = Math.min(outer, th - R * Math.sqrt(1 - (d / reach) ** 2));
     }
-    outer = Math.max(outer, inner + 0.16); bed[s] = inner + (outer - inner) * 0.5; wide[s] = (outer - inner) * 0.3;
+    outers[s] = Math.max(outer, inner + 0.24);
+  }
+  let minOuter = Infinity;
+  for (let s = 0; s < STEPS; s++) if (outers[s] < minOuter) minOuter = outers[s];
+  const bandRoom = Math.max(0.22, minOuter - inner);
+  const uniformWide = Math.max(0.10, Math.min(0.155, bandRoom * 0.34));
+  for (let s = 0; s < STEPS; s++) {
+    const capOuter = Math.min(outers[s], inner + bandRoom * 1.25);
+    bed[s] = inner + (capOuter - inner) * 0.5;
+    wide[s] = uniformWide;
   }
   const smooth = (v, times) => { for (let t = 0; t < times; t++) { const o = v.slice(); for (let s = 0; s < STEPS; s++) v[s] = (o[(s + STEPS - 1) % STEPS] + 2 * o[s] + o[(s + 1) % STEPS]) / 4; } };
-  smooth(bed, 40); smooth(wide, 30);
+  smooth(bed, 60);
   const read = (v, a) => { const t = ((a / TAU) % 1 + 1) % 1 * STEPS, s = Math.floor(t); return v[s % STEPS] + (v[(s + 1) % STEPS] - v[s % STEPS]) * (t - s); };
   const dir = (a, off) => { const th = read(bed, a) + off * read(wide, a), s = Math.sin(th); return [Math.cos(a) * s, Math.sin(a) * s, Math.cos(th)]; };
   // A stretch for each folder; the small ones get more than their share, or nobody could read their names.

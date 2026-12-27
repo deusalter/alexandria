@@ -149,6 +149,25 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
   let asum = 0;
   const degExp = 0.72;
   for (let i = 0; i < N; i++) { area[i] = (1 + 0.6 * Math.pow(deg[i], degExp)) * TYPEMUL[type[i]]; asum += area[i]; }
+  // Give the person's own work a calm minimum bloom size so its nameplate always stands on its own glass.
+  if (C > 1 && asum > 0) {
+    const clRaw = new Float64Array(C);
+    for (let i = 0; i < N; i++) clRaw[cl[i]] += area[i];
+    const nonZero = Array.from(clRaw).filter((v) => v > 0).sort((a, b) => a - b);
+    const medBloom = nonZero[Math.floor(nonZero.length * 0.5)] || 0;
+    for (let c = 0; c < C; c++) {
+      const own = g.clusters[c]?.ownWork || 0;
+      if (!own || clRaw[c] <= 0) continue;
+      const floor = own === 1
+        ? Math.min(asum * 0.20, Math.max(asum * 0.068, medBloom * 0.90))
+        : Math.min(asum * 0.12, Math.max(asum * 0.036, medBloom * 0.50));
+      if (clRaw[c] < floor) {
+        const k = floor / clRaw[c];
+        for (const i of members[c]) area[i] *= k;
+        asum += floor - clRaw[c];
+      }
+    }
+  }
   const A0 = 100, ascale = asum > 0 ? A0 * N / asum : 1;
   const rr = new Float64Array(N);
   for (let i = 0; i < N; i++) { area[i] *= ascale; rr[i] = Math.sqrt(area[i] / Math.PI); }
@@ -271,6 +290,8 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
   const pullW = new Float64Array(C * C); if (RL && RL.pull) for (const [a, b, w] of RL.pull) { pullW[a * C + b] += w; pullW[b * C + a] += w; }
   const goalX = RL && RL.goal ? RL.goal : null;   // [[c, gx, gy, w], ...] in units of the half-window
   const keepRel = RL && RL.dropRelations ? 0 : 1;
+  const ownMain = !RL ? g.clusters.findIndex((c) => c && c.ownWork === 1) : -1;
+  if (ownMain >= 0) { cx[ownMain] = 0; cy[ownMain] = 0; }
   if (progress) progress({ type: 'stage', stage: 'packing the blooms' });
   for (let it = 0; it < 700; it++) {
     const alpha = 1 - it / 700;
@@ -281,9 +302,12 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
       let f = 0;
       if (d < min) f = -(min - d) * 0.5;
       else f = (keepRel * Math.min(0.25, 0.004 * clW[a * C + b]) + Math.min(0.6, pullW[a * C + b])) * alpha * (d - min) * 0.25;
-      const sa = clR[a] * clR[a], sb = clR[b] * clR[b], ma = sb / (sa + sb), mb = 1 - ma;
+      const sa = clR[a] * clR[a], sb = clR[b] * clR[b];
+      const ma = a === ownMain ? 0.05 : b === ownMain ? 0.95 : sb / (sa + sb);
+      const mb = 1 - ma;
       cx[a] += dx * f * ma; cy[a] += dy * f * ma; cx[b] -= dx * f * mb; cy[b] -= dy * f * mb;
     }
+    if (ownMain >= 0) { cx[ownMain] *= 0.90; cy[ownMain] *= 0.90; }
     if (goalX) for (const [c, gx, gy, w] of goalX) { cx[c] += (gx * HW - cx[c]) * w * alpha; cy[c] += (gy * HH - cy[c]) * w * alpha; }
     for (let c = 0; c < C; c++) {
       cx[c] *= 1 - 0.002 * alpha; cy[c] *= 1 - 0.002 * alpha;

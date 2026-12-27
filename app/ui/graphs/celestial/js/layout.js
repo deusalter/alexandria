@@ -250,7 +250,10 @@ export function buildSky(A, N, seed) {
     for (let i = 0; i < C; i++) for (let j = i + 1; j < C; j++) {
       const ci = cen[i], cj = cen[j];
       const cth = Math.max(-1, Math.min(1, dot(ci, cj))), th = Math.acos(cth);
-      const min = (rho[i] + rho[j]) * sepMul + sepPad;
+      const baseMin = (rho[i] + rho[j]) * sepMul + sepPad;
+      const min = (i === P || j === P)
+        ? Math.max(baseMin, rho[P] + (i === P ? rho[j] : rho[i]) * 1.42 + 24 * DEG)
+        : baseMin;
       if (th >= min) continue;
       const push = (min - th) * 0.5;
       const ti = norm([cj[0] - ci[0] * cth, cj[1] - ci[1] * cth, cj[2] - ci[2] * cth]);
