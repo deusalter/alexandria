@@ -32,22 +32,26 @@ await check('paper fills the window edge-to-edge with classical margins, one gro
     await p.waitForSelector('.book.turned.spread');
     const m = await p.evaluate(() => {
       const f = AX.state.page.flow, g = f.geo;
-      const bed = document.querySelector('.leaf-bed').getBoundingClientRect();
+      const bedEl = document.querySelector('.leaf-bed');
+      const bed = bedEl.getBoundingClientRect();
       const col = f.active.col.getBoundingClientRect();
       const folios = [document.querySelector('.leaf-folio.left')?.textContent, document.querySelector('.leaf-folio.right')?.textContent];
       return {
         edge: Math.round(bed.left) === 0 && Math.round(bed.top) === 0 && Math.round(bed.width) === innerWidth && Math.round(bed.height) === innerHeight,
+        bedRect: [Math.round(bed.left), Math.round(bed.top), Math.round(bed.width), Math.round(bed.height)],
         outerLeft: col.left - bed.left,
         outerRight: bed.right - col.right,
         innerHalf: g.fold / 2,
         head: col.top - bed.top,
         foot: bed.bottom - col.bottom,
         colBg: getComputedStyle(f.active.col).backgroundColor,
+        bedBg: getComputedStyle(bedEl).backgroundColor,
         folios,
         read: g.read,
       };
     });
-    ok(m.edge, `${theme}/${light}: paper fills the entire 1920x1080 window edge-to-edge`);
+    ok(m.edge, `${theme}/${light}: paper fills 1920x1080 edge-to-edge (got ${JSON.stringify(m.bedRect)})`);
+    ok(m.bedBg !== 'rgba(0, 0, 0, 0)', `${theme}/${light}: paper bed paints a solid ground (${m.bedBg})`);
     ok(m.outerLeft > m.innerHalf + 20, `${theme}/${light}: outer left (${m.outerLeft}) wider than inside fold (${m.innerHalf})`);
     ok(m.outerRight > m.innerHalf + 20, `${theme}/${light}: outer right (${m.outerRight}) wider than inside fold (${m.innerHalf})`);
     ok(m.foot > m.head + 15, `${theme}/${light}: foot margin (${m.foot}) deeper than head (${m.head})`);
@@ -115,10 +119,10 @@ await check('1280x800 fits two facing pages at default size, keeps manual size, 
   await p.click('.read-foot button:text-is("Type")');
   await p.waitForSelector('.type-line:not([hidden])');
   const plus = p.locator('.type-line .dial[data-k="size"] button').last();
-  for (let i = 0; i < 4; i++) await plus.click();
+  for (let i = 0; i < 6; i++) await plus.click();
   await p.waitForSelector('.book.turned:not(.spread)');
   const one = await p.evaluate(() => ({ size: AX.state.page.flow.type.size, ownSize: AX.state.page.flow.type.ownSize, single: document.querySelector('.leaf-bed').classList.contains('single'), w: Math.round(document.querySelector('.leaf-bed').getBoundingClientRect().width) }));
-  equal(one.size, 24, 'manual size 24 is kept');
+  equal(one.size, 26, 'manual size 26 is kept');
   ok(one.ownSize && one.single && one.w === 1280, 'switches to one full-bleed page filling 1280px');
 });
 

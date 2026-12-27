@@ -9,21 +9,22 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 export function makeLeaf(scroller, o) {
   let dead = false;
   let bed = null;
+  const host = () => scroller.parentElement || scroller;
 
   function boxOf(P) {
     const g = o.geo();
     if (!P?.col || !g) return null;
-    const sr = scroller.getBoundingClientRect();
+    const hr = host().getBoundingClientRect();
     const cr = P.col.getBoundingClientRect();
     if (!cr.width || !cr.height) return null;
     if (g.edgeBook) {
-      return { left: 0, top: 0, w: sr.width, h: sr.height, leafW: g.spread ? sr.width / 2 : sr.width, padOut: g.padOut, padTop: g.padTop, padBot: g.padBot, spread: g.spread, edge: true, scale: g.scale };
+      return { left: 0, top: 0, w: hr.width, h: hr.height, leafW: g.spread ? hr.width / 2 : hr.width, padOut: g.padOut, padTop: g.padTop, padBot: g.padBot, spread: g.spread, edge: true, scale: g.scale };
     }
     const padOut = g.padOut ?? Math.round(32 * g.scale);
     const padTop = g.padTop ?? Math.round(32 * g.scale);
     const padBot = g.padBot ?? Math.round(48 * g.scale);
-    const left = cr.left - sr.left - padOut;
-    const top = cr.top - sr.top - padTop;
+    const left = cr.left - hr.left - padOut;
+    const top = cr.top - hr.top - padTop;
     const w = cr.width + 2 * padOut;
     const hPx = cr.height + padTop + padBot;
     return { left, top, w, h: hPx, leafW: g.spread ? w / 2 : w, padOut, padTop, padBot, spread: g.spread, edge: false, scale: g.scale };
@@ -42,7 +43,9 @@ export function makeLeaf(scroller, o) {
     bed._fold = fold;
     bed._folioL = folioL;
     bed._folioR = folioR;
-    scroller.append(bed);
+    const hEl = host();
+    if (hEl === scroller) scroller.append(bed);
+    else hEl.insertBefore(bed, scroller);
     return bed;
   }
 
@@ -62,7 +65,11 @@ export function makeLeaf(scroller, o) {
     el.classList.toggle('single', !b.spread);
     el.classList.toggle('edge', b.edge);
     el.classList.toggle('rtl', rtl);
-    Object.assign(el.style, { left: `${b.left}px`, top: `${b.top}px`, width: `${b.w}px`, height: `${b.h}px` });
+    if (b.edge) {
+      el.style.left = ''; el.style.top = ''; el.style.width = ''; el.style.height = '';
+    } else {
+      Object.assign(el.style, { left: `${b.left}px`, top: `${b.top}px`, width: `${b.w}px`, height: `${b.h}px` });
+    }
     el.style.setProperty('--fold-w', `${o.geo().fold}px`);
     el.style.setProperty('--folio-x', `${Math.round(b.padOut)}px`);
     el.style.setProperty('--folio-y', `${Math.round(Math.max(16 * b.scale, b.padBot * 0.42))}px`);

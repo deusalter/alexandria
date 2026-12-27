@@ -50,25 +50,25 @@ export function makeFlow(scroller, o) {
       bookW = W / Math.max(1, H) > 2.2 ? Math.round(H * 2.2) : W;
       edgeBook = bookW >= W - 2;
       const leafW = bookW / 2;
-      const minInner = Math.round(clamp(leafW * 0.068, 34 * scale, 64 * scale));
-      const minOuter = Math.round(clamp(leafW * 0.11, 52 * scale, 118 * scale));
+      const minInner = Math.round(clamp(leafW * 0.072, 36 * scale, 68 * scale));
+      const minOuter = Math.round(clamp(leafW * 0.12, 56 * scale, 120 * scale));
       const availCol = leafW - minInner - minOuter;
       if (availCol >= avg * 50) {
         spread = true;
         // Let default type grow into a large window while keeping 60-72 letters per line and generous margins.
         const manualSize = Boolean(type.ownSize) || type.size !== 20;
         if (!manualSize) {
-          const targetChars = clamp(type.chars, 60, 64);
-          const grown = clamp(Math.round(((leafW * 0.68) / (targetChars * avgRatio)) * 2) / 2, read, Math.round(28 * scale));
+          const targetChars = clamp(type.chars, 60, 62);
+          const grown = clamp(Math.round(((leafW * 0.65) / (targetChars * avgRatio)) * 2) / 2, read, Math.round(28 * scale));
           if (grown > read + 0.25) {
             read = grown;
             line = Math.round(read * type.leading);
             avg = avgRatio * read;
           }
         }
-        measure = Math.round(Math.min(avg * clamp(type.chars, 56, 66), availCol));
+        measure = Math.round(Math.min(avg * clamp(type.chars, 56, 62), availCol));
         const slack = Math.max(0, leafW - measure);
-        const inner = Math.round(clamp(slack * 0.32, minInner, 96 * scale));
+        const inner = Math.round(clamp(slack * 0.30, minInner, 104 * scale));
         fold = inner * 2;
         padOut = Math.round(leafW - measure - inner);
       } else {
@@ -541,7 +541,7 @@ export function makeFlow(scroller, o) {
   const above = new ResizeObserver(() => { if (!dead) pin(); });
   function setActive(P, again) {
     if (active === P) return; active = P; for (const Q of pages.values()) Q.page?.classList.toggle('reading-now', Q === P);
-    if (type.turned) { for (const [id, Q] of pages) if (Q.page && Q !== P) { Q.page.remove(); if (Math.abs(order.indexOf(id) - order.indexOf(P.id)) > 2) pages.delete(id); } if (!P.page.isConnected) scroller.append(P.page); dress(P); P.sheets = count(P); [1, -1].forEach((d) => { const n = near(P.id, d); if (n) open(n).catch(() => {}); }); }
+    if (type.turned) { for (const [id, Q] of pages) if (Q.page && Q !== P) { Q.page.remove(); if (Math.abs(order.indexOf(id) - order.indexOf(P.id)) > 2) pages.delete(id); } if (!P.page.isConnected) scroller.append(P.page); scroller.scrollTop = 0; dress(P); P.sheets = count(P); [1, -1].forEach((d) => { const n = near(P.id, d); if (n) open(n).catch(() => {}); }); }
     else surround();
     if (!again) o.onChapter?.(P);
   }
@@ -640,7 +640,7 @@ export function makeFlow(scroller, o) {
   // Anything that changes the setting keeps the reader on the same words.
   function reflow(given, gone = false) {   // gone: the reader has just gone on from what was chosen
     arrive(); const off = !given && active && strayed() ? into + scroller.scrollTop - still : into, at = given || (active && place()), kept = at?.top !== undefined || scroller.parentElement.classList.contains('turning') ? null : !given ? standing(at) : given === known ? stood : null;   // off: how far into the chapter, also when the reader has just moved and the browser has not said so
-    scroller.parentElement.classList.toggle('turning', type.turned); geo = geometry(); size = scroller.clientWidth * 1e5 + scroller.clientHeight;   lie();   // measured as it will stand: turned pages are higher than the scrolled one
+    scroller.parentElement.classList.toggle('turning', type.turned); if (type.turned) scroller.scrollTop = 0; geo = geometry(); size = scroller.clientWidth * 1e5 + scroller.clientHeight;   lie();   // measured as it will stand: turned pages are higher than the scrolled one
     if (!type.turned) leafBed.sync();
     for (const [, P] of pages) if (P.page) dress(P);
     o.onSet?.(gone); if (!at) return;
