@@ -47,11 +47,11 @@ kit.registerTheme({
           // A book without a picture wears a photograph of the night: a star's trail for every few of its pages (trails.js).
           if (b.face && !yours && !w.offered && !kit.hasPicture(w)) { const c = kit.h('canvas', { class: 'z-trails', 'aria-hidden': 'true' }); book.prepend(c); import('./trails.js').then((m) => requestAnimationFrame(() => { const name = book.isConnected && book.querySelector('.st-title'); if (name) m.trails(c, w, b, { u, dark: book.classList.contains('dark'), ground: grey(w.spineColor, night), clear: name.offsetTop + name.offsetHeight, low: book.querySelector('.st-author')?.offsetTop }); }), (e) => console.error('trails', e)); }
         },
-        row(at, { u, floor, top, runs, small, width }) {
+        row(at, { u, floor, top, runs, small, width, paired }) {
           if (ctx.plate) return; // one book on the morning page is a print by itself: theme.css
           const rim = (small ? 7 : 10) * u, room = Math.max(small ? 6 : 26, Math.min(ctx.above || 0, small ? 27 : 99)) * u, side = 17 * u; // as far out as the shelf is set in: theme.css
           // One run is one photograph as wide as the page: it ends where the lines above and below it end.
-          for (const r of runs) { const wide = !ctx.alone && runs.length === 1 ? Math.max(r.end, width) : r.end; at.append(kit.h('div', { class: 'z-photo', style: { left: r.x - side + 'px', width: wide - r.x + 2 * side + 'px', top: top - room - rim + 'px', height: floor - top + room + 2 * rim + 'px', borderWidth: rim + 'px' } }, kit.h('i', { class: 'z-pin' }))); }
+          for (const r of runs) { const wide = !paired && !ctx.alone && runs.length === 1 ? Math.max(r.end, width) : r.end; at.append(kit.h('div', { class: 'z-photo', style: { left: r.x - side + 'px', width: wide - r.x + 2 * side + 'px', top: top - room - rim + 'px', height: floor - top + room + 2 * rim + 'px', borderWidth: rim + 'px' } }, kit.h('i', { class: 'z-pin' }))); }
         },
       });
     },

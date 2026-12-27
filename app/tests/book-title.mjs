@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { ensureArchiveLayout, getTextById, getWorkById } from '../server/archive.mjs';
-import { cachedBook } from '../server/index-db.mjs';
+import { cachedBook, withArchiveIndex } from '../server/index-db.mjs';
 import { updateWorkMeta } from '../server/import/works.mjs';
 import { sourceFromWork } from '../server/scholar/sources.mjs';
 import { displayBook } from '../server/book-title.mjs';
@@ -26,6 +26,16 @@ try {
   await fs.writeFile(file, JSON.stringify(work));
   assert.equal((await getWorkById(archive, work.id)).title, 'The Lamps');
   assert.equal((await getTextById(archive, 't-lamps-1')).title, 'The Lamps');
+  // The cache predates display titles. The source files have not changed since it was built.
+  await withArchiveIndex(archive, idx => {
+    idx.db.prepare('UPDATE texts SET title = ?').run(title);
+    idx.db.prepare('UPDATE search_docs SET title = ?').run(title);
+    idx.setMeta('schema_version', '9');
+  });
+  assert.equal((await getTextById(archive, 't-lamps-1')).title, 'The Lamps');
+  await withArchiveIndex(archive, idx => {
+    assert.equal(idx.db.prepare("SELECT title FROM search_docs WHERE kind = 'book'").get().title, 'The Lamps');
+  });
   const { source } = await sourceFromWork(archive, work.id, { save: false });
   assert.equal(source.title, 'The Lamps');
   assert.equal(await fs.readFile(file, 'utf8'), JSON.stringify(work));

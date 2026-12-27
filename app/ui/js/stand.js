@@ -133,7 +133,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     else if (paired) p.paired = true;
     if (now.index) { const wide = now.index(!!p.scrolls); if (wide) p = at(across = W - wide); }
     if (bend && !p.paired && p.rows.length === 1) { const r = p.rows[0], by = Math.max(0, Math.min((across - r.end) / 2, across - p.width)); for (const x of [...r.books, ...r.names, ...r.runs]) { x.x += by; if (x.end) x.end += by; } r.end += by; } // in the middle of its arc
-    look = { u, night: night(), small: p.mode === 'case', width: across, measure: onSpine, sag, bent };
+    look = { u, night: night(), small: p.mode === 'case', paired: p.paired, width: across, measure: onSpine, sag, bent };
     if (ready && books.length) ready(p, look, now.all);
     el.classList.toggle('lib-paired', !!p.paired);
     size = sizeNow(); el.dataset.mode = p.mode; el.dataset.scrolls = !!p.scrolls; el.style.setProperty('--floor', p.base + 'px'); for (const k of ['--pane', '--pane-framed']) el.style.removeProperty(k); if (bend && p.scrolls) pane();

@@ -277,6 +277,7 @@ export function shelf(el, ctx) {
       }
       const at = floor - (b.id === now.selected ? LIFT * u : 0);
       const lean = p.paired && b.face && b.id === now.selected ? ' rotate(-2deg)' : '';
+      s.cv.style.transformOrigin = '50% ' + (s.head - b.h / 2) + 'px'; // the cover centre, below the painted stem
       s.cv.style.transform = `translate(${b.x - s.side}px, ${at - s.head}px)` + lean;
       s.it.style.transform = `translate(${b.x}px, ${at - b.h}px)` + lean;
       s.it.setAttribute('aria-selected', String(b.id === now.selected));
