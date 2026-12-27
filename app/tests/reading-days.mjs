@@ -38,6 +38,17 @@ assert.deepEqual(pace([read('2026-01-01'), read('2026-01-02', 30, 'aside')]), { 
 assert.equal(pace([read('2026-01-01', 12, 'listen')]), null);
 assert.equal(lastLine([]), '');
 assert.equal(lastLine([read('2026-01-01', 12, 'aside')]), '');
+const visit = read('2026-01-10T13:00:00', 20 / 60);
+assert.equal(lastLine([visit]), '');
+assert.equal(lastLine([read('2026-01-09', 1), visit]), '1 min · 9 January 2026');
+const visits = [visit, read('2026-01-10T13:15:00', 20 / 60), read('2026-01-10T13:30:00', 20 / 60)];
+const counted = readingDays([read('2026-01-09', 1), ...visits], { minutes: 1 }, now);
+assert.deepEqual([...counted.days.keys()], ['2026-01-09']);
+assert.equal(counted.run, 1);
+assert.equal(counted.thisYear, 60);
+assert.equal(lastLine([read('2026-01-09', 1), ...visits]), '1 min · 9 January 2026');
+const across = read('2026-01-09T19:59:30', 1);
+assert.equal(lastLine([across]), '1 min · 9 January 2026');
 const late = [read('2025-12-31T23:45:00', 30), read('2026-01-01T01:30:00', 30, 'listen')];
 assert.equal(lastLine(late), '1 hour · 31 December 2025');
 assert.equal(lastLine(late, { boundary: 0 }), '1 hour over 2 days · 31 December 2025 – 1 January 2026');
