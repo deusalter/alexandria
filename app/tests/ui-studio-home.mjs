@@ -18,6 +18,7 @@ async function open(a, hash = '#studio', theme = 'mordant') {
   const p = t.watch(await (await t.context()).newPage());
   await p.goto(`${a.base}/ui/index.html?theme=${theme}&nohint${hash}`, { timeout: 45000 });
   await p.waitForSelector('.page.studio.studio-home .sh-chapter');
+  await p.waitForSelector('.sh-pane-notes .sh-notes-head');
   await p.evaluate(() => document.fonts.ready);
   return p;
 }
@@ -497,6 +498,33 @@ await check('a book asks for counts and its own matches, then releases the conne
   ok(await p.evaluate(() => window.pendingFind.aborted), 'Find released when leaving');
   ok(!lists.some(url => url.includes('recursive=false')), 'the tree already names every direct note');
   await p.close();
+});
+
+await check('the chapters and the plan stand while the notes of the book are still being read, also when they cannot be', async () => {
+  const a = await t.archive({ title: 'Ferry', parts: [], chapters: [{ n: 1, title: 'The crossing', text: 'Orchard beside the river.' }, { n: 2, title: 'The far bank', text: 'Nobody waited.' }] });
+  writeFile(a.dir, 'memory/notes/Ferry/Orchard.md', 'On the hill.');
+  writeFile(a.dir, 'memory/notes/Ferry/Bank.md', 'The far bank is steep.');
+  await a.api('GET', '/api/notes/tree?sync=1');
+  for (const fails of [false, true]) {
+    const p = t.watch(await (await t.context()).newPage()), held = []; let holds = true;
+    await p.route('**/api/studio/notes', r => { if (holds) held.push(r); else r.continue(); });
+    await p.goto(a.base + '/ui/index.html?nohint#studio');
+    await p.waitForSelector('.sh-chapter[data-n="2"]');
+    await p.waitForSelector('.sh-pane-plan .sh-stage, .sh-pane-plan textarea, .sh-pane-plan input');
+    equal(await p.locator('.sh-pane-notes > *').count(), 0, 'nothing is said of the notes yet');
+    // Another chapter chosen meanwhile: only its answer counts.
+    await p.click('.sh-chapter[data-n="1"]');
+    await p.waitForFunction(() => document.querySelector('.sh-chapter[data-n="1"]').matches('.is-selected, [aria-selected="true"]'));
+    while (held.length < 2) await new Promise(r => setTimeout(r, 20));
+    equal(await p.locator('.sh-pane-notes > *').count(), 0, 'nor after another chapter is chosen');
+    holds = false;
+    for (const r of held.reverse()) await (fails ? r.abort() : r.continue());
+    await p.waitForSelector('.sh-pane-notes .sh-notes-head');
+    if (fails) await p.waitForSelector('.sh-newnote-one');
+    else await p.waitForSelector('.sh-note-title:has-text("Orchard")');
+    ok(await p.locator('.sh-chapter').count() === 2, 'and the chapters stay');
+    await p.close();
+  }
 });
 
 await t.finish();
