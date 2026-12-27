@@ -633,6 +633,7 @@ export async function readAllowedLinkedNote(archiveDir, rawRefOrPath, exclusions
       id: `note:${loaded.path}`,
       ref: `note:${loaded.path}`,
       path: loaded.path,
+      rev: loaded.rev,
       folder: loaded.folder || '',
       name: loaded.name,
       kind: loaded.kind,

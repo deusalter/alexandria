@@ -9,6 +9,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { AGENT_DISPLAY_NAME, assertAgentAllowedOnArchive, normalizeAgentId, streamAgentReply } from '../agents/cli.mjs';
+import { projectRules, choices, followRules } from '../agents/project-rules.mjs';
 import { roomOf } from '../agents/errands.mjs';
 import { notifyArchiveChanged, tellOfFiles } from '../archive.mjs';
 import { enterArchiveRequest } from '../archive-gate.mjs';
@@ -215,7 +216,9 @@ async function run(archiveDir, ms, id, controller, begun) {
   /** One call. step(room) says what it is for when several share the work; room is how much may go along. alone: nothing goes along that one of them made. */
   const call = async (who, step = null, alone = false) => {
     const own = step && (await read(archiveDir, ms, id)), { at, it: asks } = own?.parts?.length || own?.against ? await again(own, alone) : { at: first, it: r }, { may, gate } = at, closed = await gate.closed(), hits = (s) => closed(s, [gate.list]);
-    let text, items, given, meant, prompt, now_; for (let room = ROOM[who]; ; room = Math.floor(room * .7)) { now_ = step?.(room, (s) => hits(s).size > 0) || null; meant = now_?.given ? [] : at.meant; ({ text, items, given } = now_?.given ? { text: '', items: [...now_.items], given: [] } : material(asks, at.reach, novel, at.was, room)); items.push(...meant.map((s) => ({ ref: s.ref, kind: s.ref.startsWith('note:') ? 'note' : 'chapter', ...(!s.ref.startsWith('note:') && { manuscriptId: ms }), title: 'What you said is meant', text: s.words }))); const earlier = await before(chain, { ...at.reach, id: ms }, Math.min(6000, room), gate, hits); items.push(...earlier.items); prompt = promptFor({ ...asks, agent: who }, at.reach, novel, { text, nonce, earlier: earlier.text, given, meant }, now_); if (who !== 'antigravity' || roomOf(prompt) < LONGEST_LINE || room < 1000) break; }
+    const rules = await projectRules(archiveDir, who, { ref: ms });
+    let text, items, given, meant, prompt, now_; for (let room = ROOM[who]; ; room = Math.floor(room * .7)) { now_ = step?.(room, (s) => hits(s).size > 0) || null; meant = now_?.given ? [] : at.meant; ({ text, items, given } = now_?.given ? { text: '', items: [...now_.items], given: [] } : material(asks, at.reach, novel, at.was, room)); items.push(...meant.map((s) => ({ ref: s.ref, kind: s.ref.startsWith('note:') ? 'note' : 'chapter', ...(!s.ref.startsWith('note:') && { manuscriptId: ms }), title: 'What you said is meant', text: s.words }))); const earlier = await before(chain, { ...at.reach, id: ms }, Math.min(6000, room), gate, hits); items.push(...earlier.items); prompt = promptFor({ ...asks, agent: who }, at.reach, novel, { text, nonce, earlier: earlier.text, given, meant }, now_); if (who !== 'antigravity' || roomOf(rules.text + prompt) < LONGEST_LINE || room < 1000) break; }
+    items.push(...rules.items);
     // The one place where a prompt leaves, for every agent and at every step: all of it is looked at once more, but for the novel of today and what every request says.
     if ((await gate.closed())(text ? prompt.split(text).join('\n') : prompt, [gate.list, promptFor({ ...asks, agent: who, ask: '', name: '' }, at.reach, novel, { text: '', nonce, given }, now_ && { ...now_, more: [], form: now_.bare || now_.form })], mine).size) throw own?.parts?.length || own?.against ? new Error(SHUT) : httpError(409, RESTS);
     for (const w of now_?.work || []) items.push({ ref: w.ref || `${id}:work`, kind: 'work', ...(w.ref?.startsWith(ms + '/') && { manuscriptId: ms }), title: now_.title ? now_.title : now_.working ? 'How the work is shared' : 'What another agent did', text: w.text });       // with the place each is about, so that it is held back with it
@@ -226,7 +229,7 @@ async function run(archiveDir, ms, id, controller, begun) {
     const eye = { has: now_?.given ? all([], now_.items.map((i) => i.ref)) : given, now: null, hand: null }, sign = new RegExp(`@@${nonce}[ \\t]+(?:change|propose|page)[ \\t]+([^\\n]+)\\n`, 'g'), here = theirs(archiveDir).at, it = here.get(`${ms}/${id}`); (it.agents ||= new Set()).add(who); let saving = Promise.resolve(), said = '', over = 0;
     const show = (more) => { Object.assign(eye, more); const e = more && structuredClone(eye); saving = saving.then(() => change(archiveDir, ms, id, (x) => { if (x.state === 'running' && !agents) x.eye = e; else if (x.state === 'running') { x.eyes = { ...x.eyes, [who]: e }; if (!e) delete x.eyes[who]; } })).catch(() => {}); }; show({});
     const stop = await watchReading(archiveDir, { agent: who, after: out.id, tell(refs) { if ([...here.values()].filter((x) => x.agents?.has(who)).length > 1) return; const l = refs.map((x) => (x.startsWith('note:') ? withoutPlace(x) : x.split('/').slice(0, 2).join('/'))).filter((x) => may.has(x)); if (l.length) { show({ has: all(eye.has, l), now: l.at(-1) }); clearTimeout(over); over = setTimeout(() => show({ now: null }), READS); } } });       // a chapter is read in a moment; after that it thinks, with all of them before it
-    let raw; try { raw = await streamAgentReply({ agent: who, prompt, typed: r.ask, archiveDir, outboundId: out.id, signal: controller.signal, useMcp: !now_?.given, timeoutMs: PATIENCE, onDelta(more) { said += more; const hand = [...said.matchAll(sign)].at(-1)?.[1].replace(/^[[<]|[\]>`*]+$/g, '').trim(); if (hand && hand !== eye.hand) show({ hand }); } }); } finally { clearTimeout(over); stop(); it.agents.delete(who); if (agents) show(null); await saving; } if (controller.signal.aborted) throw new Error('Stopped.');
+    let raw; try { raw = await streamAgentReply({ agent: who, prompt, rules, typed: r.ask, archiveDir, outboundId: out.id, signal: controller.signal, useMcp: !now_?.given, timeoutMs: PATIENCE, onDelta(more) { said += more; const hand = [...said.matchAll(sign)].at(-1)?.[1].replace(/^[[<]|[\]>`*]+$/g, '').trim(); if (hand && hand !== eye.hand) show({ hand }); } }); } finally { clearTimeout(over); stop(); it.agents.delete(who); if (agents) show(null); await saving; } if (controller.signal.aborted) throw new Error('Stopped.');
     const since = (x) => Number(x.id.slice(4)) > Number(out.id.slice(4)), fetched = (await listOutbound(archiveDir, { agent: who, limit: 1000 })).filter((x) => x.place === 'mcp' && since(x)).flatMap((x) => x.items.map((i) => i.ref)).filter(Boolean); if (fetched.length) await change(archiveDir, ms, id, (x) => { x.within.read = all(x.within.read, fetched); });       // what it fetched with its tools, also outside this novel
     return raw || '';
   };
@@ -258,7 +261,7 @@ async function intoNote(archiveDir, rel, work, first = null) {
   for (let i = 0; ; i++) {
     const n = await getNote(archiveDir, rel); if (typeof n.content !== 'string') throw httpError(422, 'This page cannot be written to.'); const got = await work(plain(n.content)); if (got.text === plain(n.content)) return got; await first?.(got);
     if (!i) await copyToTrash(archiveDir, safeResolve(archiveDir, 'memory', 'notes', ...n.path.split('/')));
-    try { await saveNote(archiveDir, n.path, asItWas(n.content, got.text), { expectedRev: n.rev }); return got; } catch (e) { if (e.statusCode !== 409 || i >= TRIES) throw e; }
+    try { const saved = await saveNote(archiveDir, n.path, asItWas(n.content, got.text), { expectedRev: n.rev }); await followRules(archiveDir, n.path, null, n.rev, saved.rev).catch(() => {}); return got; } catch (e) { if (e.statusCode !== 409 || i >= TRIES) throw e; }
   }
 }
 
@@ -315,7 +318,9 @@ async function put(archiveDir, ms, id, got, was) {
     }
     const beside = later.filter((c) => c.place !== false && c.words.trim()), ids = beside.length ? await addSuggestions(archiveDir, ms, beside.map((c) => { const e = entry(fresh, c); return { agent: e.by || r.agent, asked: r.ask, chapter: e.n, before: c.before, words: c.words, after: c.after, instead: c.instead, why: e.why, ...further(e), at: c.at, from: id }; })) : [];
     for (const c of later) { const e = entry(fresh, c), i = beside.indexOf(c); settledAs(e, c, 'waiting'); if (i >= 0) e.suggestion = ids[i]; else if (c.place === false) e.problem = 'lost'; }
+    const protectedNotes = new Set((await choices(archiveDir)).map(r => r.path));
     for (const [rel, l] of notes) {
+      if (protectedNotes.has(rel)) for (const entry of l) entry.proposed = true;
       let d = null; try { await intoNote(archiveDir, rel, (text) => (d = decide(text, was.get(`note:${rel}`), l, { note: true, showFirst })), (d) => jot(d.made)); } catch (e) { for (const x of l) if (!x.problem) Object.assign(x, { state: 'lost', problem: short(e.message, 200) }); continue; }
       for (const c of d.made) settledAs(entry(l, c), c, 'made'); for (const c of d.waits) settledAs(entry(l, c), c, 'waiting');
     }
@@ -325,7 +330,7 @@ async function put(archiveDir, ms, id, got, was) {
       try { const content = signed(p.by || r.agent, p.text); e.path = pagePath(novel, p.title); if (!e.path || !await isNoteAllowedForAgents(archiveDir, e.path)) { if (!e.path) delete e.path; Object.assign(e, { state: 'lost', problem: 'outside', text: p.text }); continue; } if (showFirst || p.disputed) { e.text = content; continue; } const made = await newPage(archiveDir, e.path, content); Object.assign(e, { path: made.path, title: made.path.split('/').at(-1).replace(/\.md$/i, ''), rev: made.rev, state: 'made', wrote: p.text }); await jot(); } catch (x) { Object.assign(e, { state: 'lost', problem: short(x.message, 200), text: p.text }); }
     }
     for (const g of got.gone) {
-      const n = reach.notes.find((x) => `note:${x.path}`.toLowerCase() === g.ref.toLowerCase() && x.open), e = { id: next(r.gone, 'g'), path: n?.path || g.ref, title: n?.title || g.ref, state: 'waiting', ...told(g) }; r.gone.push(e); if (!n) { Object.assign(e, { state: 'lost', problem: 'outside' }); continue; } const now = plain((await getNote(archiveDir, n.path).catch(() => null))?.content || ''); if (g.since || now !== (was.get(`note:${n.path}`) ?? now)) e.since = true; if (showFirst || g.disputed || e.since) continue;       // what you wrote in it since makes it stay
+      const n = reach.notes.find((x) => `note:${x.path}`.toLowerCase() === g.ref.toLowerCase() && x.open), e = { id: next(r.gone, 'g'), path: n?.path || g.ref, title: n?.title || g.ref, state: 'waiting', ...told(g) }; r.gone.push(e); if (!n) { Object.assign(e, { state: 'lost', problem: 'outside' }); continue; } const now = plain((await getNote(archiveDir, n.path).catch(() => null))?.content || ''); if (g.since || now !== (was.get(`note:${n.path}`) ?? now)) e.since = true; if (showFirst || protectedNotes.has(n.path) || g.disputed || e.since) continue;       // what you wrote in it since makes it stay
       try { e.trash = (await trashPath(archiveDir, n.path)).trashed.id; e.state = 'made'; await jot(); } catch (x) { Object.assign(e, { state: 'lost', problem: short(x.message, 200) }); }
     }
     // What it saw and was not asked about: only where its words do stand there, and nothing that was told already.

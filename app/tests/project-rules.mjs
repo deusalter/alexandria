@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { open, check, end, MS } from './helpers/novel.mjs';
+import { chooseRule, projectRules, ruleList } from '../server/agents/project-rules.mjs';
+import { runConversationTurn } from '../server/agents/threads.mjs';
+import { setConversationRunner } from '../server/agents/cli.mjs';
+import { createMcpDispatcher } from '../server/mcp/server.mjs';
+import { setExclusion, listOutbound } from '../server/memory/privacy.mjs';
+import { saveNote } from '../server/notes/store.mjs';
+
+const folder = 'The Salt Assize', style = folder + '/Style.md', law = folder + '/World/The salt law.md';
+const here = { ref: MS + '/01' }, person = { ref: 'note:' + folder + '/People/Ines Quarrie.md' };
+const notes = { [style]: 'Count every tide.\n\n<!-- secret -->\n', 'Diary/Rules.md': 'Use red ink.' };
+await check('A folder alone, two works sharing it and a rule for just one', async () => {
+  const { dir, at } = await open({ notes });
+  const forPage = async anchor => (await projectRules(dir, 'claude', anchor)).text;
+  assert.equal(await forPage(here), '');
+  assert.ok((await ruleList(dir, { work: MS })).candidates.find(n => n.path === style).suggested);
+  await chooseRule(dir, { path: style, folder, mode: 'always' });
+  await chooseRule(dir, { path: law, work: MS, mode: 'when' });
+  assert.match(await forPage(person), /The salt law/);
+  const other = path.join(at, '..', 'ms-second');
+  fs.mkdirSync(other);
+  fs.writeFileSync(path.join(other, 'manuscript.json'), JSON.stringify({ id: 'ms-second', title: 'Second' }));
+  fs.writeFileSync(path.join(other, 'belongs.json'), JSON.stringify({ folders: [folder] }));
+  for (const anchor of [person, { ref: 'ms-second/01' }]) {
+    assert.match(await forPage(anchor), /Count every tide/);
+    assert.doesNotMatch(await forPage(anchor), /The salt law|secret/);
+  }
+  await chooseRule(dir, { path: 'Diary/Rules.md', folder: 'Diary', mode: 'always' });
+  assert.match(await forPage({ ref: 'note:Diary/Today.md' }), /Use red ink/);
+  assert.doesNotMatch(await forPage(here), /Use red ink/);
+  await saveNote(dir, style, 'A replacement.');
+  assert.doesNotMatch(await forPage(here), /Style|replacement/);
+});
+
+await check('A whole note or its opening, a private note nowhere, and the tool confined to the choices', async () => {
+  const big = folder + '/Rules.md', { dir } = await open({ notes: { ...notes, [big]: 'On speech.\n\n' + 'Words. '.repeat(8000) + 'Last line.' } });
+  for (const path of [big, style]) await chooseRule(dir, { path, folder, mode: 'always' });
+  const r = await projectRules(dir, 'antigravity', here);
+  assert.match(r.text, /On speech/);
+  assert.doesNotMatch(r.text, /Words\. Words\.|Last line|secret/);
+  assert.match(r.text, /Count every tide/);
+  const d = createMcpDispatcher({ archiveDir: dir, agent: 'codex', instructions: { grant: r.grant, only: true } });
+  const call = async (number, offset, name = 'read_instruction') => (await d.handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: { number, offset } } })).result;
+  try {
+    assert.ok((await call(3)).isError);
+    assert.ok((await call(1, 0, 'list_notes')).isError);
+    const first = (await call(1)).content[0].text;
+    assert.match((await call(1, Number(first.match(/offset (\d+)/)[1]))).content[0].text, /Last line/);
+    assert.ok((await listOutbound(dir)).some(x => x.items.some(i => i.text === first)));
+    await setExclusion(dir, 'note:' + big, true);
+    assert.ok((await call(1)).isError);
+    assert.doesNotMatch((await projectRules(dir, 'claude', here)).text, /Rules\.md|On speech/);
+  } finally { d.close(); }
+});
+
+await check('Asking from a note and asking for work both carry the rule. Its change waits and steps back.', async () => {
+  const a = await open({ notes }), calls = [];
+  await chooseRule(a.dir, { path: style, folder, mode: 'always' });
+  setConversationRunner(async call => {
+    calls.push(call);
+    const sign = /@@[0-9a-f]+/.exec(call.prompt)?.[0];
+    return sign ? [sign + ' change note:' + style, sign + ' words', 'Count every tide.', sign + ' instead', 'Count each tide.', sign + ' why', 'Shorter.', sign + ' say', 'Done.', sign + ' end'].join('\n') : 'Yes.';
+  });
+  await runConversationTurn(a.dir, { agent: 'codex', anchor: person, prompt: 'What should I change?' });
+  const r = await a.ask({ about: { path: style } });
+  assert.equal(calls.length, 2);
+  for (const { prompt } of calls) assert.match(prompt, /Style\.md \(whole\)\nCount every tide/);
+  assert.equal(r.changes[0].state, 'waiting');
+  const sent = await listOutbound(a.dir);
+  for (const purpose of ['conversation', 'asked']) assert.ok(sent.find(x => x.purpose === purpose).items.some(i => i.text.includes('Style.md (whole)')));
+  await a.call('POST', '/asked/' + r.id + '/take', { only: [r.changes[0].id] });
+  assert.match((await projectRules(a.dir, 'claude', here)).text, /Count each tide/);
+  await a.call('POST', '/asked/' + r.id + '/back', {});
+  assert.equal(a.note(style), notes[style]);
+});
+await end();
