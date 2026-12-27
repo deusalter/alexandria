@@ -5,7 +5,7 @@ const go = (p, hash) => p.evaluate(hash => window.AX.go(hash), hash);
 const book = '#reader/t-moby-dick-1';
 
 await check('Look names the actual faces and the open page follows the Reader', async () => {
-  const p = await t.page('#settings/look', { ready: '.look-words', query: '?theme=legenda&light=night&nohint' });
+  const p = await t.page('#settings/look', { ready: '.look[aria-checked=true] .look-words', query: '?theme=legenda&light=night&nohint' });
   equal(await p.locator('.set-nav a').allTextContents(), ['Look', 'Agents', 'Archive', 'About'], 'parts');
   const faces = p.locator('.set-face');
   equal(await faces.allTextContents(), ['Junicode', 'Alegreya', 'Bodoni Moda'], 'Legenda');
