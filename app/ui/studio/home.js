@@ -1667,12 +1667,16 @@ export function mountHome(host, route, ctx) {
 
   async function reloadPlans() {
     const res = await ctx.api('GET', `/api/manuscripts/${encodeURIComponent(msId)}/plans`).catch(() => ({ plans: {} }));
+    if (dead) return;
     plansByN = new Map();
     for (const [k, p] of Object.entries(res?.plans || {})) {
       plansByN.set(Number(k), p);
     }
     renderPanorama();
-    renderDesk();
+    const active = document.activeElement;
+    if (!(leftPane.contains(active) && (active?.tagName === 'INPUT' || active?.tagName === 'TEXTAREA'))) {
+      renderDesk();
+    }
   }
 
   async function loadAll() {

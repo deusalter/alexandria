@@ -9,7 +9,7 @@ import path from 'node:path';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { createArchiveBackup, restoreArchiveBackup } from '../server/export/backup.mjs';
 import { exportManuscriptMarkdown } from '../server/export/markdown.mjs';
-import { captureArchiveSnapshot, classifyHistoryPath } from '../server/history/engine.mjs';
+import { captureArchiveSnapshot, classifyHistoryPath, getHistoryDay } from '../server/history/engine.mjs';
 import { startServer } from '../server/index.mjs';
 import { createMcpDispatcher } from '../server/mcp/server.mjs';
 import { setExclusion } from '../server/memory/privacy.mjs';
@@ -148,7 +148,7 @@ try {
     const backup = await createArchiveBackup(archiveDir, { includeHistory: false });
     const restoredDir = path.join(root, 'restored');
     await ensureArchiveLayout(restoredDir);
-    await restoreArchiveBackup(restoredDir, { buffer: backup.buffer });
+    await restoreArchiveBackup(restoredDir, backup.buffer);
     const restoredPlan = path.join(restoredDir, 'manuscripts', msId, 'plans', savedPlan.json.plan.file);
     assert.ok(fs.existsSync(restoredPlan), 'restored archive contains plan file');
     assert.ok(fs.readFileSync(restoredPlan, 'utf8').includes(secretPlanWord));
@@ -156,9 +156,10 @@ try {
 
   await check('history snapshots and sync conflict scanner track chapter plans cleanly', async () => {
     const snap = await captureArchiveSnapshot(archiveDir, { name: 'With plan' });
+    const day = await getHistoryDay(archiveDir, snap.snapshot.id);
     const planRel = `manuscripts/${msId}/plans/${savedPlan.json.plan.file}`;
     assert.ok(
-      (snap.snapshot.files || []).some((f) => f.path === planRel),
+      (day.files || []).some((f) => f.path === planRel),
       'history snapshot tracks plan file'
     );
     const classified = classifyHistoryPath(planRel);

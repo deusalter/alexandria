@@ -64,7 +64,7 @@ on('elsewhere', ({ changes, own }) => {
   const id = now?.studio.id;
   if (id && (!changes || changes.some(c => c.kind === 'manuscript' && c.id === id))) {
     now.studio.draft?.follow(own);
-    if (now.studio.home) now.studio.follow?.();
+    if (now.studio.home && !own) now.studio.follow?.();
   }
   if (id && (!changes || changes.some(c => c.kind === 'asked' && c.id === id))) deskNow?.asked.load();
 });
