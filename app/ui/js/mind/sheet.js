@@ -43,7 +43,7 @@ function stepsOf(first) {
 
 /* text: the source. ctx: as in markdown.js, without tick. onChange(text) after every keystroke.
    complete(query) → Promise of [{ label, insert }] for what follows "[[". */
-export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
+export function sheet({ text, ctx, onChange, complete, label = 'The note', prompt = '' }) {
   let src = plain(text),
     ends = endsOf(text), // what its lines end in in the file, also when that is not the same for all of them
     blocks = [],
@@ -163,11 +163,13 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
     if (el.querySelector('.md-math:not([data-math-done]), pre[data-lang="mermaid"]:not([data-mermaid-done])')) {
       import('./enhance.js').then(m => m.enhance(el)).catch(() => {});
     }
+    el.classList.toggle('is-empty', Boolean(prompt && !blocks.length && !open));
   }
   const end = h('button', {
     type: 'button',
     class: 'sheet-end',
     'aria-label': 'Write at the end',
+    ...(prompt ? { 'data-prompt': prompt } : {}),
     onclick: atEnd,
   });
   /** What stands between the words there are and new ones at the end. */
@@ -303,8 +305,10 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
       rows: 1,
       spellcheck: 'true',
       'aria-label': 'Your words',
+      ...(prompt && !cell && !src.trim() ? { placeholder: prompt } : {}),
       'data-kept': 'yes',
     });
+    el.classList.remove('is-empty');
     box.value = cell ? cell.words : src.slice(b.start, b.end);
     open = { box, start: b.start, end: b.end, first: box.value, kind: cell ? 'cell' : b.kind, cell, block: src.slice(b.start, b.end) };
     open.steps = stepsOf(box.value);

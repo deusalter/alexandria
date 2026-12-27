@@ -173,6 +173,19 @@ export async function note(P, at) {
     up: () => title.focus(),
     down: () => names.first(),
   };
+  /** First non-empty line of the body as a suggested file name while the note has no name of its own. */
+  const suggestedName = text => {
+    const raw = (
+      text
+        .split('\n')
+        .find(l => l.trim() && !l.startsWith('---') && !given?.split(/\r?\n/).includes(l)) || ''
+    )
+      .replace(/[#*_>[\]`]/g, '')
+      .trim()
+      .slice(0, 80)
+      .trim();
+    return fileName(raw);
+  };
   const title = h('textarea', {
     class: 'ns-title',
     rows: 1,
@@ -184,16 +197,28 @@ export async function note(P, at) {
   title.value = untitled ? P.called || '' : stem(P.path);
   const heading = h('h1', { class: 'sr-only', id: 'note-name' }, title.value || 'Untitled'); // the name is a field, so the page has its heading beside it
   const fit = () => {
-    title.toggleAttribute('data-capitals', capitals(title.value)['data-capitals'] !== null);
-    title.style.height = '0';
-    title.style.height = title.scrollHeight + 'px';
-    heading.textContent = title.value.trim() || 'Untitled';
+    const hint = untitled && !title.value.trim() ? suggestedName(body?.text?.() || '') : '';
+    title.placeholder = hint || 'Untitled';
+    title.toggleAttribute('data-capitals', capitals(title.value || title.placeholder)['data-capitals'] !== null);
+    if (!title.value && hint && document.activeElement !== title) {
+      title.value = hint;
+      title.style.height = '0';
+      const h = title.scrollHeight;
+      title.value = '';
+      title.style.height = h + 'px';
+    } else {
+      title.style.height = '0';
+      title.style.height = title.scrollHeight + 'px';
+    }
+    heading.textContent = title.value.trim() || hint || 'Untitled';
   };
   const body = sheet({
     text: mine ? mine.text : n.content,
     ctx,
+    prompt: 'Write',
     onChange: () => {
       names.sync();
+      if (untitled && !title.value.trim()) fit();
       clearTimeout(timer);
       timer = setTimeout(save, patience(pace));
     },
@@ -463,16 +488,17 @@ export async function note(P, at) {
   async function make(text) {
     let asked = title.value,
       named = true;
-    const name = fileName(asked);
-    if (blank(text) && !name) return;
+    const own = fileName(asked),
+      name = own || suggestedName(text);
+    if (blank(text) && !own) return;
     const post = title => ((sent = text), api('POST', '/api/notes/file', { folder: P.folder, title, content: text, ...(chosen ? { filing: hints() } : { sortInto: true, project: P.project, ...hints() }) }));
     let made;
     try {
       made = await post(name)
         .catch(e => {
           if (e.status !== 409) throw e;
-          toast('There is already a note called ' + name + '.');
-          if (title.value === asked) {
+          if (own) toast('There is already a note called ' + name + '.');
+          if (own && title.value === asked) {
             title.value = asked = '';
             nameIn();
             text = body.text();
@@ -499,7 +525,7 @@ export async function note(P, at) {
     rev = made.note.rev || null;
     wroteIn({ path: P.path }, given || '', text);
     saved = text;
-    untitled = !(name && named); // a name you give meanwhile is asked for next
+    untitled = !(own && named); // a suggested name stays open to overwrite until you name it or leave
     sayName(asked);
     learn(made.note);
     aside.say(made.note);
@@ -513,18 +539,8 @@ export async function note(P, at) {
   /** Where the note belongs by the name it has now, or null when that is where it is. */
   function newPath() {
     let name = title.value.trim().replace(/\s+/g, ' ');
-    if (!name && untitled)
-      name = (
-        body
-          .text()
-          .split('\n')
-          .find(l => l.trim() && !l.startsWith('---') && !given?.split(/\r?\n/).includes(l)) || ''
-      )
-        .replace(/[#*_>[\]`]/g, '')
-        .trim()
-        .slice(0, 80)
-        .trim();
-    name = fileName(name);
+    if (!name && untitled) name = suggestedName(body.text());
+    else name = fileName(name);
     return !name || name === stem(P.path) ? null : [P.folder, name + /\.[a-z]+$/i.exec(P.path)[0]].filter(Boolean).join('/');
   }
   /** The name on the page is the name of the file, which cannot have every sign. While you write in it, it is yours,
@@ -697,7 +713,10 @@ export async function note(P, at) {
   }
   if (!P.beside && justMade(P.path)) body.start();
   P.leave = () => (document.activeElement === title ? unnamed() : body.close()); // Esc, wherever you are in it
-  if (!P.path) title.focus({ preventScroll: true });
+  if (!P.path) {
+    title.focus({ preventScroll: true });
+    title.select();
+  }
   /** To a heading or a block of this note. */
   function arrive(at) {
     const t = placeIn(body.el, body.text(), at);

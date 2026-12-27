@@ -604,6 +604,43 @@ try {
     must(JSON.stringify(said) === JSON.stringify(['The pond froze.', 'Then it thawed.', 'Two ^mid words, 3^2']), JSON.stringify(said));
   });
 
+  await runner.check('a new note shows where to write, leaves no file when empty, and suggests its first words as a name you can overwrite', async () => {
+    await at('/f/Garden');
+    const beforeFiles = fs.readdirSync(path.join(root, 'Garden')).sort();
+    await page.click('.nc-top >> text=New');
+    await page.waitForSelector('.ns-title:focus');
+    const emptyPrompt = await page.evaluate(() => {
+      const end = document.querySelector('.sheet.is-empty > .sheet-end[data-prompt="Write"]');
+      if (!end) return null;
+      const before = getComputedStyle(end, '::before'), after = getComputedStyle(end, '::after');
+      return { beforeW: parseFloat(before.width), afterText: after.content };
+    });
+    must(emptyPrompt && emptyPrompt.beforeW > 0 && emptyPrompt.afterText.includes('Write'), 'missing visible empty paragraph prompt: ' + JSON.stringify(emptyPrompt));
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.md-edit:focus');
+    must((await page.getAttribute('.md-edit', 'placeholder')) === 'Write', 'open empty paragraph lacks Write placeholder');
+    // Leaving an untouched new note leaves no file behind
+    await row('.nc-list a', 'Daybook').click();
+    await page.waitForSelector('.db');
+    must(JSON.stringify(fs.readdirSync(path.join(root, 'Garden')).sort()) === JSON.stringify(beforeFiles), 'empty new note left a file behind');
+    // Typing only in the text suggests its first words as the title, which you can overwrite
+    await at('/f/Garden');
+    await page.click('.nc-top >> text=New');
+    await page.waitForSelector('.ns-title:focus');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('Salt on the windowpane');
+    await page.waitForFunction(() => document.querySelector('.ns-title')?.placeholder === 'Salt on the windowpane');
+    must((await page.inputValue('.ns-title')) === '', 'suggested title should remain overwritable placeholder');
+    await waitForCondition(() => has('Garden/Salt on the windowpane.md'), 'file was not created with suggested first words');
+    must(!has('Garden/Untitled.md'), 'nameless Untitled.md should not be created when first words exist');
+    await page.click('.ns-title');
+    await page.keyboard.type('Storm log');
+    await page.keyboard.press('Enter');
+    await open('Garden/Storm log.md');
+    must(has('Garden/Storm log.md') && !has('Garden/Salt on the windowpane.md'), 'overwriting suggested title did not rename file');
+    must(read('Garden/Storm log.md') === 'Salt on the windowpane', 'body changed on overwrite');
+  });
+
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();
