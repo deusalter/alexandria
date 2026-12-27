@@ -8,6 +8,7 @@ import { altKey, keyLabel, keyed } from '../js/commands.js';
 import { h, quoted } from '../js/dom.js';
 import { comingBack, getOne, NO_AGENT } from '../js/no-agent.js';
 import { announce } from '../js/pieces.js';
+import { newRun, stopRun } from '../js/stream.js';
 import { indexAt, section, sectionOf, sections, structural } from '../studio/text.js';
 import { FURTHER } from '../team/back.js';
 import { anchor, locate, runs } from './passage.js';
@@ -138,24 +139,27 @@ export function makeSuggesting(room) {
   async function ask() {
     const what = strip.field.value.trim() || strip.field.placeholder, { state } = room.view(), who = agent; if (run || !who) return; const s = section(state, indexAt(state, state.selection.main.head)), where = scope === 'draft' ? null : scope === 'words' ? chosen(state) : s?.kind === 'chapter' ? [{ n: s.n }] : [];
     trouble = ''; if (where && !where.length) { trouble = 'There are no words here.'; return strip.draw(); }
-    const ctrl = new AbortController(), name = room.agentName(who), it = run = { text: name + ' is reading.', added: 0, pieces: 1, stop() { ctrl.abort(); over(it.added ? `Stopped. ${many(it.added, 'suggestion')}.` : 'Stopped.'); } };
+    const it = hear(who, newRun()); if (!await room.save()) return it.over('These words are not in the archive yet.', true); if (run !== it || dead) return; strip.close(); room.view().focus(); it.begin({ run: it.name, agent: who, ask: what, where }, url + '/ask');
+  }
+  // What an agent reads goes on when you leave the Studio or close the window, and is heard again when you are back.
+  function hear(who, named) {
+    const ctrl = new AbortController(), name = room.agentName(who), it = run = { name: named, text: name + ' is reading.', added: 0, pieces: 1, stop() { ctrl.abort(); stopRun(named).catch((e) => room.say(e.message)); over(it.added ? `Stopped. ${many(it.added, 'suggestion')}.` : 'Stopped.'); } };
     const over = (text, bad) => { if (run !== it) return; run = null; if (dead) return; if (bad) trouble = text; strip.draw(); room.say(text, it.added ? { word: 'Next', fn: () => next(1) } : null); }, reading = () => { if (run === it && !dead) { strip.draw(); room.say(it.text, { word: 'Stop', fn: () => it.stop() }, true); } };
-    if (!await room.save()) return over('These words are not in the archive yet.', true); if (run !== it || dead) return; strip.close(); room.view().focus(); reading();
-    room.hear(url + '/ask', { agent: who, ask: what, where }, {
-      ctrl, otherwise: 'message', onFail: (m) => over(m, true), unfinished: () => over('The answer was broken off.', true),
+    const far = (n) => `${name} has read ${n} of ${it.pieces}.`; it.over = over; it.begin = (payload, from) => { if (payload) reading(); room.hear(from, payload, {
+      ctrl, otherwise: 'message', onFail(m, said) { if (payload || said?.code) return over(m, said?.code !== 'stopped'); run = null; if (!dead) start(); /* over before it was heard: what came of it is in the archive */ }, unfinished: () => over('The answer was broken off.', true),
       onEvent(kind, data) {
         if (dead) return true;
-        if (kind === 'started') it.pieces = data.pieces; else if (kind === 'suggestion') { it.added++; room.view().dispatch({ effects: put.of({ items: [data.suggestion], gone: data.gone || [] }) }); }
-        else if (kind === 'read' && it.pieces > 1 && data.done < it.pieces) { it.text = `${name} has read ${data.done} of ${it.pieces}.`; reading(); }
-        else if (kind === 'done') { over(it.added ? `${name} made ${many(it.added, 'suggestion')}.` : data.dropped ? `${name} answered, but not about words that stand here.` : `${name} would change nothing.`); return true; }
+        if (kind === 'started') { it.pieces = data.pieces; if (!payload) { it.added = data.added || 0; if (data.done) it.text = far(data.done); reading(); } } else if (kind === 'suggestion') { it.added++; room.view().dispatch({ effects: put.of({ items: [data.suggestion], gone: data.gone || [] }) }); }
+        else if (kind === 'read' && it.pieces > 1 && data.done < it.pieces) { it.text = far(data.done); reading(); }
+        else if (kind === 'done') { it.added = Math.max(it.added, data.added || 0); if (!payload) start(); over(it.added ? `${name} made ${many(it.added, 'suggestion')}.` : data.dropped ? `${name} answered, but not about words that stand here.` : `${name} would change nothing.`); return true; }
         return false;
       },
-    });
-    it.end = () => ctrl.abort();
+    }); };
+    it.end = () => ctrl.abort(); return it;
   }
 
   async function start() {
-    let list; try { list = (await room.api('GET', url)).suggestions; } catch { return; } const view = room.view(); if (dead || !view) return; const there = new Set(list.map((x) => x.id)), gone = open(view.state).filter((x) => !there.has(x.id)).map((x) => x.id); if (!list.length && !gone.length) return; view.dispatch({ effects: put.of({ items: list, gone }) });
+    let list, asked; try { ({ suggestions: list, asked } = await room.api('GET', url)); } catch { return; } const view = room.view(); if (dead || !view) return; if (asked && !run) hear(asked.agent, room.id).begin(null, '/api/answers/' + encodeURIComponent(room.id)); const there = new Set(list.map((x) => x.id)), gone = open(view.state).filter((x) => !there.has(x.id)).map((x) => x.id); if (!list.length && !gone.length) return; view.dispatch({ effects: put.of({ items: list, gone }) });
     // Taken, but the window closed before that was written down: the new words stand where the old ones were.
     const done = open(view.state).filter((x) => { const s = !x.ok && x.instead && sectionOf(view.state, 'chapter', x.chapter); return s && locate(view.state.doc.sliceString(s.body, s.end), { ...x, words: x.instead }) >= 0; }); if (done.length) view.dispatch({ effects: put.of({ items: [], gone: done.map((x) => x.id) }) }), tell(done.map((x) => [x.id, 'taken']));
   }
