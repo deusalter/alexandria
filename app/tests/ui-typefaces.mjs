@@ -1,0 +1,97 @@
+import { fileURLToPath } from 'node:url';
+import { at, equal, kept, ok, openReader } from './helpers/reader.mjs';
+import { prepare } from './looks/team-against.mjs';
+
+const t = await openReader(['w-moby-dick', 'w-leaves-of-grass']), { check } = t.runner;
+await prepare(t.dir);
+await t.restart();
+const book = '#reader/t-moby-dick-1', face = '.type-line [data-k=face]';
+const pick = (p, name) => p.locator('.faces').getByRole('button', { name, exact: true });
+const letters = p => p.locator('.page-run .book .column').first().evaluate(el => getComputedStyle(el).fontFamily);
+const open = async p => { await p.keyboard.press('Alt+y'); await p.click(face); await p.waitForSelector('.faces-rule svg'); };
+
+await check('preview is temporary, matches the page size and holds the top line, including after a reload', async () => {
+  const p = await t.page(book, { w: 1920, h: 1080 });
+  const old = await letters(p);
+  ok(!await p.evaluate(() => performance.getEntriesByType('resource').some(r => /open-dyslexic|atkinson-hyperlegible|source-sans-3/.test(r.name))), 'an unused face was fetched');
+  await open(p);
+  const row = p.locator('.face-option b').first();
+  ok((await row.textContent()).includes('Some years ago'), 'the first sentence stands alone');
+  equal(await row.evaluate(b => parseFloat(getComputedStyle(b).fontSize)), await p.evaluate(() => AX.state.page.flow.geo.read), 'the sample uses the page size');
+  await pick(p, 'Literata').hover();
+  ok((await letters(p)).includes('Page Literata'), 'the page did not change: ' + await letters(p));
+  await p.keyboard.press('Escape');
+  equal(await letters(p), old, 'Escape restores the page');
+  await p.keyboard.press('Escape');
+  await p.locator('.page-run').evaluate(el => { el.scrollTop = 1450; });
+  await p.waitForFunction(() => AX.state.page.flow.place()?.block);
+  const here = await at(p);
+  await open(p);
+  await pick(p, 'This book').click();
+  await pick(p, 'OpenDyslexic').click();
+  await p.waitForSelector('.book.ragged');
+  const now = await at(p);
+  equal([now.block, now.at], [here.block, here.at], 'same words after choosing');
+  await p.getByRole('radio', { name: 'Even' }).click();
+  await p.waitForSelector('.book:not(.ragged)');
+  await kept(p, 'OpenDyslexic');
+  await p.reload(); await p.waitForSelector('.book:not(.ragged) .blk');
+  ok((await letters(p)).includes('OpenDyslexic'), 'the choice was lost');
+  await p.evaluate(() => { location.hash = '#reader/t-leaves-of-grass-16'; });
+  await p.waitForSelector('.book .stanza');
+  equal(await letters(p), old, 'one book changed another');
+});
+
+await check('Look keeps the spines, dismisses with Escape, and the bar fits even with wide faces', async () => {
+  const p = await t.page('#settings/look', { ready: '.looks', w: 960, h: 640 });
+  const which = p.locator('.set-face').last();
+  await which.click(); await p.keyboard.press('Escape');
+  ok(await p.locator('.looks').isVisible() && await which.evaluate(x => x === document.activeElement), 'the spines or focus did not come back');
+  for (const name of ['OpenDyslexic', 'Courier Prime', 'As the theme']) {
+    await which.click(); await pick(p, name).click();
+    await p.evaluate(() => document.fonts.ready);
+    equal(await which.innerText(), name, 'name');
+    const bad = await p.locator('#head a, #head button').evaluateAll(all => all.filter(el => el.offsetWidth && el.getBoundingClientRect().right > innerWidth + 1).map(x => x.innerText));
+    equal(bad, [], 'off the right edge with ' + name);
+  }
+});
+
+await check('a draft changes its letters without changing a word', async () => {
+  const p = await t.page('#studio/ms-the-salt-assize/07', { ready: '.cm-content' });
+  const text = () => p.evaluate(() => AX.state.page.view.state.doc.toString());
+  const before = await text();
+  await open(p); await pick(p, 'Courier Prime').click();
+  ok(await p.locator('.cm-scroller').first().evaluate(el => getComputedStyle(el).fontFamily.includes('Courier Prime')), 'draft did not change face');
+  equal(await text(), before, 'the text changed');
+});
+
+await check('private faces are requested on demand and only a device key is kept in the archive', async () => {
+  const p = await t.page('#settings/look', { ready: '.looks', init: () => {
+    window.calls = 0; window.queryLocalFonts = async () => { window.calls++; return [{ family: 'A Private Family' }, { family: 'Another Family' }]; };
+  } });
+  const reading = p.locator('.set-face').first();
+  await reading.click();
+  equal(await p.evaluate(() => window.calls), 0, 'asked early');
+  await pick(p, 'On this computer').click();
+  await p.fill('.faces input[type=text], .faces input[placeholder]', 'private');
+  await pick(p, 'A Private Family').click();
+  await kept(p, 'local:');
+  ok(!await p.evaluate(async () => JSON.stringify(await (await fetch('/api/state')).json()).includes('Private Family')), 'private font name left the device');
+  await p.reload(); await p.waitForSelector('.set-face:has-text("A Private Family")');
+  equal(await p.evaluate(() => window.calls), 0, 'restoring a chosen name enumerated the computer');
+  await reading.click();
+  await p.locator('.faces input[type=file]').setInputFiles(fileURLToPath(new URL('../ui/fonts/open-dyslexic/OpenDyslexic-Regular.woff2', import.meta.url)));
+  await p.waitForSelector('.set-face:has-text("OpenDyslexic-Regular")');
+  await reading.click(); await pick(p, 'As the theme').click();
+});
+
+await check('an agent can choose a bundled face and Step back restores the earlier one', async () => {
+  const p = await t.page('#reader/t-moby-dick-1', { query: '?fresh' });
+  const before = await letters(p);
+  await p.evaluate(() => window.alexandria.direct([{ agent: 'codex', verb: 'tokens.tune', target: {}, params: { reading: 'Literata' }, reason: 'Read the page.' }]));
+  await p.waitForFunction(() => getComputedStyle(document.querySelector('.book .column')).fontFamily.includes('Literata'));
+  ok(await p.evaluate(() => window.alexandria.log.at(-1).said.includes('Literata')), 'no signature');
+  await p.evaluate(() => window.alexandria.stepBack());
+  await p.waitForFunction(name => getComputedStyle(document.querySelector('.book .column')).fontFamily === name, before);
+});
+await t.finish();
