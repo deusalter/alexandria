@@ -2,7 +2,7 @@
 // small stars that runs between them, all the way round the middle, a stretch of it for each folder.
 const TAU = Math.PI * 2, GAP = 0.05, STEPS = 144;
 // Where the name of a folder may stand in its stretch of the river: so much of the room it leaves there on from the middle, and so far to a bank.
-const PLACES = [0, 0.3, -0.3, 0.7, -0.7, 1.1, -1.1, 1.5, -1.5].flatMap((off) => [0, 0.25, -0.25, 0.5, -0.5, 0.75, -0.75, 1, -1].map((on) => [on, off])).sort((a, b) => Math.hypot(...a) - Math.hypot(...b));
+const PLACES = [0, 0.35, -0.35, 0.75, -0.75, 1.15, -1.15, 1.6, -1.6, 2.1, -2.1].flatMap((off) => [0, 0.25, -0.25, 0.5, -0.5, 0.75, -0.75, 1, -1].map((on) => [on, off])).sort((a, b) => Math.hypot(...a) - Math.hypot(...b));
 const rnd = (k, salt) => { const x = Math.sin(k * 12.9898 + salt * 78.233) * 43758.5453; return x - Math.floor(x); };
 
 /* sky: what buildSky returned. project(x, y, z, out) → { x, y, th } in the window; edge(): how far from the middle of the
@@ -104,7 +104,8 @@ export const milkyWay = ({ sky, project, edge, view, bring, light = () => null, 
         const mid = arc.mid + on * Math.max(0, arc.span - all / Math.max(1, pace(arc.mid))) / 2;   // it does not leave its stretch
         const speed = pace(mid); if (speed < 1 || a0.th > edge() - 0.1) return null;
         if (a0.x < 12 || a0.x > winW - 12 || a0.y < 12 || a0.y > winH - 12) return null;
-        const way = a1.x < a0.x ? -1 : 1; if (all > speed * arc.span * stretchMul) return null;
+        const way = a1.x < a0.x ? -1 : 1;
+        if (stretchMul > 0 ? all > speed * arc.span * stretchMul : all > speed * 0.65) return null;
         let t = mid - way * all / speed / 2; const glyphs = [], boxes = [], h = px * 0.56;
         for (let k = 0; k < letters.length; k++) {
           const step = way * widths[k] / speed; curve(t + step / 2, off, a0); curve(t + step / 2 + way * 0.01, off, a1);
@@ -143,8 +144,9 @@ export const milkyWay = ({ sky, project, edge, view, bring, light = () => null, 
         let shown = 0;
         for (const sa of subArcs) {
           if (shown >= 22) break;
-          if (drawArc(sa, sa.f, 1.55)) shown++;
+          if (drawArc(sa, sa.f, 0)) shown++;
         }
+        if (shown === 0) arcs.forEach((arc, f) => drawArc(arc, f, 1.25));
       } else {
         arcs.forEach((arc, f) => drawArc(arc, f, 1.25));
       }
