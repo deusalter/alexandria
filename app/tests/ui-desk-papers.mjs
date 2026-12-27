@@ -140,13 +140,13 @@ try {
     await page.route('**/api/texts/*', async (route) => { await holdFind; await route.continue(); });
     await page.click('.ed-cite'); await Promise.all([page.waitForRequest('**/api/texts/*'), page.click('.cite-acts button:text-is("Read"), .cite-foot button:text-is("Read")')]);
     await page.click('.desk-beside .read-foot button:text-is("Search")');
-    await page.waitForSelector('.desk-beside .pp-find:focus');
+    await page.waitForSelector('.desk-beside .pp-find:not(.lw-word):focus');
     await page.keyboard.type('weigh');
     releaseFind(); await page.waitForSelector('.desk-beside .book .blk >> text=The salt was weighed again');
     await page.waitForTimeout(150);
-    ok(await page.evaluate(() => !!document.activeElement?.matches('.desk-beside .pp-find')), 'caret stayed in Find in this book after chapter load');
+    ok(await page.evaluate(() => !!document.activeElement?.matches('.desk-beside .pp-find:not(.lw-word)')), 'caret stayed in Find in this book after chapter load');
     await page.keyboard.type('ed');
-    equal(await page.locator('.desk-beside .pp-find').inputValue(), 'weighed', 'every letter stayed in Find in this book');
+    equal(await page.locator('.desk-beside .pp-find:not(.lw-word)').inputValue(), 'weighed', 'every letter stayed in Find in this book');
     await page.unroute('**/api/texts/*');
 
     // Also from Sources panel beside the manuscript while the paper is still importing.
