@@ -30,10 +30,12 @@ function streak(days, today, { minutes, rest, forgive }) {
 
 export function sum(rows, field) { return rows.reduce((n, row) => n + row[field], 0); }
 export function pace(rows, kind = 'read') {
-  const read = rows.filter(r => r.kind === kind && r.paceSeconds > 0 && r.paceWords > 0 && r.words > 0);
-  const seconds = sum(read, 'paceSeconds');
-  if (!seconds) return null;
-  const words = sum(read, 'paceWords');
+  // Apply the same minimum to each displayed estimate, including a single
+  // book or hour. An unfinished view adds time but cannot establish pace.
+  const read = rows.filter(r => r.kind === kind && r.to > r.from && r.words > 0 &&
+    r.paceSeconds > 0 && r.paceWords > 0 && r.paceWords * 60 <= 1000 * r.paceSeconds);
+  const seconds = sum(read, 'paceSeconds'), words = sum(read, 'paceWords');
+  if (seconds < 300 || words < 1000) return null;
   const pages = read.reduce((n, r) => n + r.pages * r.paceWords / r.words, 0);
   return { wpm: Math.round(words * 60 / seconds), pph: Math.round(pages * 3600 / seconds), printed: read.every(r => r.printed) };
 }
