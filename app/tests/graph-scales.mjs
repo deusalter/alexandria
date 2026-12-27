@@ -382,7 +382,7 @@ await check('end-to-end cache: reading state lights a book, Scholar citations li
       assert.ok(gNested && gNested.nodes.some((n) => n.type === 'note'), `Group drilldown on nested region ${nestedRegion.folder} must return its notes`);
     }
   } finally {
-    await closeArchiveIndex(dir).catch(() => {});
+    try { await closeArchiveIndex(dir); } catch {}
     await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
   }
 });
