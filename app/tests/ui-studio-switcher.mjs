@@ -283,7 +283,7 @@ await check('project-name switcher, Alt+P from Home and writing page, quick cros
   });
   await p.click('.sh-works-toggle');
   await p.click('.sh-works-item:has-text("Note a thought")');
-  await p.selectOption('.sp-quick-select', { label: 'Sea Essay' });
+  await p.selectOption('.sp-quick-select', { label: 'The Essay' });
   await p.fill('.sp-quick-input', 'First delayed thought');
   await p.click('.sp-quick-save');
   await waitQuick;
