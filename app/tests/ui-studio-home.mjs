@@ -617,13 +617,13 @@ await check('early book (up to 4 chapters) sets open leaf large without scrollba
   await p.click('.sh-chapter[data-n="1"]');
   await p.locator('.sh-chapter[data-n="1"]').focus();
   await p.keyboard.press('Enter');
-  await p.waitForFunction(() => location.hash.includes(`#studio/${t.MS}/01`));
+  await p.waitForFunction((id) => location.hash.includes(`#studio/${id}/01`), t.MS);
 
   // Return to Home and double-click the large leaf -> opens writing page too
   await p.evaluate((id) => { location.hash = `#studio/${id}/home`; }, t.MS);
   await p.waitForSelector('.sh-chapter[data-n="1"].is-early-lead');
   await p.dblclick('.sh-chapter[data-n="1"]');
-  await p.waitForFunction(() => location.hash.includes(`#studio/${t.MS}/01`));
+  await p.waitForFunction((id) => location.hash.includes(`#studio/${id}/01`), t.MS);
 
   // Five chapters stay in the standard panorama row (not early-book mode)
   await p.evaluate((id) => { location.hash = `#studio/${id}/home`; }, t.MS);
