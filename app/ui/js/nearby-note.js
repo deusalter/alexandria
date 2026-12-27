@@ -1,4 +1,5 @@
 // A private reading aid. Never add the result to the editor, its selection or a request to an agent.
+import { on } from './bus.js';
 import { api } from './archive.js';
 import { h } from './dom.js';
 import { toast } from './pieces.js';
@@ -31,12 +32,18 @@ export function shortMatch({ excerpt, terms }) {
 // space() gives the margin, the line of the text and everything already beside the page.
 // The note lives outside the scrolling text. Only it moves when space becomes scarce.
 export function nearbyNote(root, source, space) {
-  let timer, pending, current, button, page, frame, left = false;
+  let timer, pending, current, button, page, frame, before, margin, left = false;
   const events = new AbortController(), listen = (el, name, fn, capture = false) => el.addEventListener(name, fn, { capture, signal: events.signal });
+  function release() {
+    if (page && history.state?.besideNote) history.back();
+    page?.remove(); page = null;
+  }
   function clear() {
+    release();
     clearTimeout(timer);
     pending?.abort(); pending = null;
-    button?.remove(); page?.remove(); button = page = current = null;
+    button?.remove(); button = current = null;
+    margin?.disconnect();
     cancelAnimationFrame(frame); frame = 0;
   }
   function wait() {
@@ -79,9 +86,14 @@ export function nearbyNote(root, source, space) {
       if (!item || ac.signal.aborted) return;
       const id = await mark(here, item.ref);
       if (ac.signal.aborted || store.get(id, false) || !room.host.isConnected) return;
+      before = document.activeElement;
       current = { item, source: here, id };
       button = h('button', { type: 'button', class: 'nearby-note', title: 'Open beside the page (Alt W) · Put away (Alt Shift W)', 'aria-keyshortcuts': 'Alt+w Alt+Shift+w', onclick: open },
         h('span', { class: 'nearby-title' }, item.title), h('span', { class: 'nearby-words' }, shortMatch(item)));
+      if (room.watch) {
+        margin = new MutationObserver(move);
+        margin.observe(room.watch, { childList: true, attributes: true, subtree: true });
+      }
       room.host.append(button);
       place();
     } catch { /* A missing match leaves a quiet margin. */ }
@@ -90,28 +102,35 @@ export function nearbyNote(root, source, space) {
     if (page || !current || button.hidden) return;
     const was = current, { item } = was;
     try {
-      const { note } = await api('GET', '/api/notes/file?path=' + encodeURIComponent(item.ref.slice(5)), null, { signal: pending.signal });
+      const { item: note } = await api('POST', '/api/connections/nearby-note', {
+        text: was.source.text.slice(0, 32768), ref: was.source.ref, open: item.ref,
+      }, { signal: pending.signal });
       if (was !== current || page || button.hidden) return;
+      if (!note || note.title !== item.title || note.excerpt !== item.excerpt) return clear();
       const where = note.content.indexOf(item.excerpt);
       if (where < 0) return wait();
       page = h('article', { class: 'nearby-note nearby-open', tabindex: '0', 'aria-label': item.title },
         h('span', { class: 'nearby-title' }, item.title), note.content.slice(0, where), h('mark', null, item.excerpt), note.content.slice(where + item.excerpt.length));
       button.hidden = true; button.after(page); place();
       if (page.hidden) return close();
+      // Back closes just this reading, preserving the editor and its undo history.
+      history.pushState({ ...history.state, besideNote: true }, '', location.href);
       page.focus({ preventScroll: true });
       page.scrollTop = Math.max(0, page.querySelector('mark').offsetTop - 50);
     } catch { if (was === current) wait(); }
   }
   function close() {
     const held = page?.contains(document.activeElement);
-    page?.remove(); page = null;
+    release();
     place();
-    if (held && button?.isConnected) button.focus({ preventScroll: true });
+    if (held && button?.isConnected) (before?.isConnected ? before : button).focus({ preventScroll: true });
   }
   function dismiss() {
     const { id } = current;
     store.set(id, true, { immediate: true });
+    const held = (page || button).contains(document.activeElement);
     clear();
+    if (held && before?.isConnected) before.focus({ preventScroll: true });
     toast('Put away', 9000, { label: 'Step back', run() { store.set(id, false, { immediate: true }); wait(); } });
   }
   function key(e) {
@@ -125,10 +144,12 @@ export function nearbyNote(root, source, space) {
     else if (e.key === 'Escape' && inside) act = page ? close : clear;
     if (act) { e.preventDefault(); e.stopImmediatePropagation(); act(); }
   }
+  const changed = on('archive:changed', wait);
+  listen(window, 'popstate', () => { if (page && !history.state?.besideNote) close(); });
   listen(window, 'keydown', key, true);
   listen(root, 'scroll', move, true);
   listen(window, 'resize', move);
   listen(root, 'input', wait);
   wait();
-  return { wait, move, clear, destroy() { left = true; events.abort(); clear(); } };
+  return { wait, move, clear, destroy() { left = true; changed(); events.abort(); clear(); } };
 }

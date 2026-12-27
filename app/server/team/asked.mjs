@@ -10,6 +10,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { AGENT_DISPLAY_NAME, assertAgentAllowedOnArchive, normalizeAgentId, streamAgentReply } from '../agents/cli.mjs';
 import { projectRules, namedSkills, choices, followRules } from '../agents/project-rules.mjs';
+import { forgetBylines } from '../connections/margin.mjs';
 import { roomOf } from '../agents/errands.mjs';
 import { notifyArchiveChanged, tellOfFiles } from '../archive.mjs';
 import { enterArchiveRequest } from '../archive-gate.mjs';
@@ -50,7 +51,7 @@ async function read(archiveDir, ms, id) {
   if (!isRecord(r, id)) throw httpError(404, 'That is not here.'); return r;
 }
 const locked = (archiveDir, ms, fn) => withArchiveLock(archiveDir, `asked-${ms}`, fn);
-async function keep(archiveDir, ms, r) { r.at = now(); await atomicWriteJson(fileOf(archiveDir, ms, r.id), r); await tellOfFiles(archiveDir, [fileOf(archiveDir, ms, r.id)]).catch(() => {}); return r; }
+async function keep(archiveDir, ms, r) { r.at = now(); await atomicWriteJson(fileOf(archiveDir, ms, r.id), r); forgetBylines(archiveDir); await tellOfFiles(archiveDir, [fileOf(archiveDir, ms, r.id)]).catch(() => {}); return r; }
 /** From the background: never while the whole archive is being restored. */
 async function apart(archiveDir, ms, fn) { const leave = await enterArchiveRequest(archiveDir); try { return await locked(archiveDir, ms, fn); } finally { leave(); } }
 const change = (archiveDir, ms, id, fn) => apart(archiveDir, ms, async () => { const r = await read(archiveDir, ms, id); await fn(r); return keep(archiveDir, ms, r); });

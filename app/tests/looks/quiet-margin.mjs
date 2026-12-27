@@ -30,13 +30,13 @@ She turns the bell round so the dent faces her. Emil is the only one who turns i
 
 Before the freeze
 
-She tied a thread of scarlet wool through the brass key to the ferry office so Emil could find it in the dark.
+She tied scarlet wool through the brass key to the office on the far bank so Emil could find it in the dark.
 
 What she wants
 
 A crossing before the ice comes.`;
 
-export default async function show({ page, dir, theme, light, place }) {
+export async function winter(dir) {
   const root = path.join(dir, 'invented'), draft = path.join(root, 'manuscripts', id), people = path.join(root, 'memory/notes', rel);
   await ensureArchiveLayout(root);
   fs.mkdirSync(draft, { recursive: true });
@@ -46,12 +46,16 @@ export default async function show({ page, dir, theme, light, place }) {
   fs.writeFileSync(path.join(draft, '01.md'), chapter + '\n');
   fs.writeFileSync(path.join(draft, 'manuscript.json'), JSON.stringify({ id, title, kind: 'novel',
     chapters: [{ id: id + '/01', n: 1, title: 'The letter', file: '01.md' }] }));
+  return { root, id, rel, chapter, note, excerpt };
+}
+
+export default async function show({ page, dir, theme, light, place }) {
+  const { root } = await winter(dir);
   const srv = await startServer({ archiveDir: root, port: 0 });
   try {
     const baseUrl = 'http://' + srv.host + ':' + srv.port;
     await authenticateContext(page.context(), { token: srv.token, baseUrl });
     await page.route('**/api/agents', r => r.fulfill({ json: [] }));
-    await page.route('**/api/connections/nearby-note', r => r.fulfill({ json: { item: { title: 'The crossing', ref: 'note:The Winter Post/The crossing.md', excerpt, terms: ['brass', 'key', 'scarlet', 'wool', 'ferry', 'office'] } } }));
     const studio = place === 'studio';
     await page.goto(baseUrl + '/ui/index.html?nohint&fresh&theme=' + theme + '&light=' + light + (studio ? '#studio/' + id + '/01' : '#human-memory/n/' + encodeURI(rel)));
     if (studio) {

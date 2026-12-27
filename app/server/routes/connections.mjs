@@ -17,7 +17,7 @@
 import { loadArchive } from '../archive.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
 import { todayIso } from '../fs-atomic.mjs';
-import { nearbyNotes } from '../connections/nearby-notes.mjs';
+import { marginNote } from '../connections/margin.mjs';
 import { untilGone } from '../http.mjs';
 import { API_SECURITY_HEADERS } from '../security.mjs';
 import { generateCandidates, isStrongLocalCandidate } from '../connections/candidates.mjs';
@@ -577,13 +577,12 @@ export const routes = [
     path: '/api/connections/nearby-note',
     async handler(req, res, { archiveDir, readJsonBody, sendJson, httpError }) {
       const { signal } = untilGone(res);
-      const { text, ref } = await readJsonBody(req) || {};
+      const { text, ref, open } = await readJsonBody(req) || {};
       if (typeof text !== 'string' || typeof ref !== 'string' || !/^(?:note:.+|ms-[^/]+\/\d+)$/.test(ref)) {
         throw httpError(400, 'Expected the words of a note or paragraph and its reference.');
       }
       // Strictly local. In particular, never pass this result to the while-writing judge.
-      const [first] = await nearbyNotes(archiveDir, { text, ref, limit: 1, signal });
-      const item = first && first.terms.length >= 3 && first.score >= 0.68 ? first : null;
+      const item = await marginNote(archiveDir, { text, ref, open, signal });
       sendJson(res, 200, { item });
     },
   },

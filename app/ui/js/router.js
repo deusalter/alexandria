@@ -114,7 +114,7 @@ export function replace(hash, { state: finer = null } = {}) {
 }
 
 export function back() {
-  if (trail.at <= 0) { toast('Nothing to go back to: this is where you started.'); return; }
+  if (trail.at <= 0 && !history.state?.besideNote) { toast('Nothing to go back to: this is where you started.'); return; }
   history.back();
 }
 

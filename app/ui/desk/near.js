@@ -131,7 +131,7 @@ export function makeNear(room) {
     const line = view.coordsAtPos(source.at, 1);
     if (!line) return;
     const side = P.right.getBoundingClientRect(), page = view.scrollDOM.getBoundingClientRect();
-    return { host: P.body, left: side.left, width: side.width, top: line.top, start: page.top, end: page.bottom - 64, taken: P.items.right.map(x => x.el) };
+    return { host: P.body, watch: P.right, left: side.left, width: side.width, top: line.top, start: page.top, end: page.bottom - 64, taken: P.items.right.map(x => x.el) };
   });
   function update(u) {
     if (u.docChanged || u.selectionSet || (u.focusChanged && u.view.hasFocus)) local.wait();
