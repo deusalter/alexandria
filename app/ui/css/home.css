@@ -78,6 +78,12 @@ html[data-light=night] .page.studio-home {
   outline: 2px solid var(--focus, var(--accent));
   outline-offset: 2px;
 }
+/* When open (selected) and keyboard focus fall on the same chapter, show one crisp mark instead of two nested frames */
+.sh-chapter.is-selected:focus-visible .sh-sheet {
+  outline: none;
+  border-color: var(--focus, var(--accent));
+  border-width: 2px;
+}
 
 /* ---------- Header ---------- */
 .sh-head {
@@ -641,11 +647,95 @@ html[data-light=night] .page.studio-home {
   transform: translateY(1px);
 }
 
-/* 4. Empty: dashed outline with only its chapter number */
+/* 4. Empty: pencilled dashed outline with only its chapter number */
 .sh-sheet.form-empty {
   background: transparent;
-  border: 1px dashed color-mix(in srgb, var(--rule) 95%, transparent);
+  border: 1px dashed color-mix(in srgb, var(--ink-soft) 45%, var(--rule));
   box-shadow: none;
+}
+
+/* Early book (up to 4 chapters): open chapter takes the room as a real book leaf, companions beside it */
+.sh-panorama.is-early {
+  --sh-sheet-h: clamp(268px, 31vh, 344px);
+}
+.sh-strip.is-early {
+  width: 100%;
+  padding-right: 4px;
+}
+.sh-strip.is-early .sh-act {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+.sh-strip.is-early .sh-act-row {
+  width: 100%;
+  gap: clamp(18px, 1.8vw, 28px);
+}
+.sh-strip.is-early .sh-chapter.is-early-lead {
+  flex: 2.35 1 0%;
+  width: auto;
+  min-width: min(100%, 340px);
+  max-width: 780px;
+}
+.sh-strip.is-early[data-early-count="1"] .sh-chapter.is-early-lead {
+  max-width: 720px;
+}
+.sh-strip.is-early .sh-chapter:not(.is-early-lead) {
+  flex: 1 1 0%;
+  width: auto;
+  min-width: 168px;
+  max-width: 340px;
+}
+.sh-strip.is-early[data-early-count="3"] .sh-chapter:not(.is-early-lead),
+.sh-strip.is-early[data-early-count="4"] .sh-chapter:not(.is-early-lead) {
+  max-width: 268px;
+}
+.sh-sheet.is-early-lead {
+  padding: clamp(18px, 2vw, 28px) clamp(22px, 2.6vw, 38px) clamp(14px, 1.5vw, 20px);
+  gap: 10px;
+}
+.sh-sheet-body.is-book-page {
+  display: block;
+  overflow: hidden;
+  -webkit-line-clamp: unset;
+  font-family: var(--f-text);
+  font-size: clamp(15px, calc(16 * var(--u, 1px)), 17px);
+  line-height: 1.62;
+  color: var(--ink);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 84%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 84%, transparent 100%);
+}
+.sh-leaf-head {
+  font-family: var(--f-display);
+  font-style: var(--title-style, normal);
+  font-weight: var(--title-weight, 400);
+  font-size: clamp(19px, calc(22 * var(--u, 1px)), 25px);
+  line-height: 1.2;
+  letter-spacing: -.01em;
+  color: var(--ink);
+  margin: 0 0 12px;
+}
+.sh-leaf-p {
+  margin: 0;
+  text-indent: 0;
+}
+.sh-leaf-p + .sh-leaf-p {
+  margin-top: 0.45em;
+  text-indent: 1.4em;
+}
+.sh-sheet-body.is-early-plan {
+  font-size: clamp(14.5px, calc(15.5 * var(--u, 1px)), 16.5px);
+  line-height: 1.58;
+  -webkit-line-clamp: 9;
+}
+.sh-strip.is-early .sh-sheet.form-empty {
+  border-width: 1.5px;
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--ink-soft) 44%, transparent);
+}
+.sh-strip.is-early .sh-chapter.is-selected.form-empty:focus-visible .sh-sheet {
+  border-width: 2px;
+  border-style: dashed;
+  border-color: var(--focus, var(--accent));
 }
 
 .sh-chapter:hover .sh-sheet.form-draft,

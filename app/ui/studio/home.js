@@ -71,6 +71,23 @@ function cleanExcerpt(text, maxChars = 220) {
   return cut || s.slice(0, maxChars).trim();
 }
 
+/** Split real chapter prose into clean book paragraphs for the large early-book opening page. */
+function cleanBookParagraphs(text, maxChars = 920) {
+  const blocks = String(text || '')
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, '')
+    .split(/\r?\n[ \t]*\r?\n+/);
+  const out = [];
+  let used = 0;
+  for (const raw of blocks) {
+    const p = cleanExcerpt(raw, maxChars - used);
+    if (!p) continue;
+    out.push(p);
+    used += p.length;
+    if (used >= maxChars - 24 || out.length >= 6) break;
+  }
+  return out;
+}
+
 function hasAnyPlanContent(ch, plan) {
   return Boolean(
     plan?.plan?.trim() ||
@@ -772,6 +789,10 @@ export function mountHome(host, route, ctx) {
       ? document.activeElement?.closest?.('.sh-act-spine')?.dataset?.part || null
       : null;
     root.classList.toggle('is-solo', isSoloThought);
+    const isEarlyBook = !isSoloThought && chs.length >= 1 && chs.length <= 4 && foldedParts.size === 0;
+    panoramaEl.classList.toggle('is-early', isEarlyBook);
+    stripEl.classList.toggle('is-early', isEarlyBook);
+    stripEl.dataset.earlyCount = isEarlyBook ? String(chs.length) : '';
 
     currentStrands = isSoloThought
       ? []
@@ -926,6 +947,11 @@ export function mountHome(host, route, ctx) {
         const isSelected = n === selectedN;
         const isStopped = n === stoppedN;
         const isDimmed = activeStrand && !highlightedNs.has(n);
+        const isEarlyLead = isEarlyBook && isSelected;
+        const leafParas = isEarlyLead && form === 'draft' ? cleanBookParagraphs(proseOf(n), 920) : null;
+        const earlyPlanText = isEarlyLead && (form === 'plan' || form === 'thought')
+          ? cleanExcerpt(plan?.plan || (plan?.scenes || []).join(' · ') || (plan?.questions || [])[0] || ch.summary || '', 540)
+          : null;
 
         // Real prose word count or scene count only — never "10 plan words"
         const footText =
@@ -935,11 +961,24 @@ export function mountHome(host, route, ctx) {
               ? plural(plan.scenes.length, 'scene', 'scenes')
               : '';
 
+        const bodyEl = leafParas?.length
+          ? h(
+              'div',
+              { class: 'sh-sheet-body is-prose is-book-page' },
+              ch.title?.trim() ? h('div', { class: 'sh-leaf-head' }, ch.title.trim()) : null,
+              ...leafParas.map((para) => h('p', { class: 'sh-leaf-p' }, para))
+            )
+          : earlyPlanText
+            ? h('div', { class: `sh-sheet-body is-${preview.kind} is-early-plan` }, earlyPlanText)
+            : preview.text
+              ? h('div', { class: `sh-sheet-body is-${preview.kind}` }, preview.text)
+              : null;
+
         const sheetBox = h(
           'div',
-          { class: `sh-sheet form-${form} ${thickClass}`.trim() },
+          { class: `sh-sheet form-${form} ${thickClass}${isEarlyLead ? ' is-early-lead' : ''}`.trim() },
           h('div', { class: 'sh-sheet-top' }, h('span', { class: 'sh-sheet-no' }, String(idx + 1))),
-          preview.text ? h('div', { class: `sh-sheet-body is-${preview.kind}` }, preview.text) : null,
+          bodyEl,
           footText || isStopped
             ? h(
                 'div',
@@ -958,6 +997,7 @@ export function mountHome(host, route, ctx) {
             class:
               `sh-col sh-chapter form-${form}` +
               (isSelected ? ' is-selected' : '') +
+              (isEarlyLead ? ' is-early-lead' : '') +
               (isDimmed ? ' is-dim' : ''),
             role: 'option',
             tabindex: isSelected ? '0' : '-1',
