@@ -59,10 +59,6 @@ const LIST_RULES = {
     list: ['entries', 'notes'],
     order: ['chronological', 'reverse', 'kind', 'count', 'title'],
   },
-  discovery: {
-    group: ['all', 'new', 'kept', 'contested', 'dismissed'],
-    order: ['status', 'strength', 'recent', 'agent'],
-  },
 };
 
 function normListSurface(surf) {
@@ -120,7 +116,7 @@ function untouchedState(theme, light) {
     notes: null, glosses: null, chrome: null, graph: null, chapters: null,
     libraryOrder: null,
     libraryPull: null,
-    lists: { 'human-memory': null, discovery: null },
+    lists: { 'human-memory': null },
     laid: {}, // what an agent laid out for you, by its name in mind/laid.js
     by: {},
   };
@@ -131,7 +127,7 @@ export const hand = {
   layout: {
     notes: null, glosses: null, chrome: null, graph: null, chapters: null,
     libraryOrder: null, libraryPull: null,
-    lists: { 'human-memory': null, discovery: null },
+    lists: { 'human-memory': null },
     laid: {}, tune: {}, by: {},
   },
   base: null,   // { theme, light } before any agent touched anything
@@ -254,7 +250,7 @@ function check(d) {
     case 'list.arrange': {
       const surf = normListSurface(t.surface);
       const rules = LIST_RULES[surf];
-      if (!rules) return refuse(d, `“${t.surface ?? ''}” is not a list an agent may arrange. Surfaces: human-memory, notes, discovery.`);
+      if (!rules) return refuse(d, `“${t.surface ?? ''}” is not a list an agent may arrange. Surfaces: human-memory, notes.`);
       const keys = Object.keys(p).filter(k => !k.startsWith('_') && p[k] != null);
       if (!keys.length) return refuse(d, `Arranging ${surf} needs at least one option (${Object.keys(rules).join(', ')}).`);
       for (const k of keys) {
@@ -372,7 +368,7 @@ function derive(upto) {
 function apply(st, opts = {}) {
   const root = document.documentElement.style;
   ['--leaf', '--ground', '--ink', '--ink-you', '--text-size', '--leading', '--measure'].forEach(k => root.removeProperty(k));
-  const lists = Object.assign({ 'human-memory': null, discovery: null }, st.lists || {});
+  const lists = Object.assign({ 'human-memory': null }, st.lists || {});
   hand.layout = {
     notes: st.notes || null,
     glosses: st.glosses || null,
@@ -460,12 +456,6 @@ function sentence(d) {
         if (p.list === 'notes') return `${a} opened Your notes in books` + (ord ? `, ordered ${ord}` : '');
         if (p.list === 'entries') return `${a} opened Journals, letters, conversations` + (ord ? `, ordered ${ord}` : '');
         return `${a} arranged Notes` + (ord ? `: ${ord}` : '');
-      }
-      if (surf === 'discovery') {
-        const grp = { all: 'All', new: 'New', kept: 'Kept', contested: 'Contested', dismissed: 'Dismissed' }[p.group] || p.group;
-        const ord = { status: 'by status', strength: 'by strength', recent: 'by recent', agent: 'by agent' }[p.order] || p.order;
-        const parts = [grp || null, ord || null].filter(Boolean);
-        return `${a} arranged Discoveries` + (parts.length ? `: ${parts.join(', ')}` : '');
       }
       return `${a} asked to arrange “${t.surface || ''}”`;
     }

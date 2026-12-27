@@ -18,7 +18,6 @@ const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-said-answers-')), t = 
 await ensureArchiveLayout(dir);
 await atomicWriteJson(path.join(dir, 'books/w-harbour/text/001.json'), { id: t, workId: 'w-harbour', n: 1, title: 'The Night', form: 'prose', footnotes: [], blocks: [{ id: t + ':1', n: 1, kind: 'p', text: 'A quiet evening, and the oil was counted.' }, { id: t + ':2', n: 2, kind: 'p', text: 'The lamp was put out by the keeper’s own hand, and nobody was told.' }] });
 await atomicWriteJson(path.join(dir, 'books/w-harbour/meta.json'), { id: 'w-harbour', title: 'The Harbour', author: 'A. Keeper', textIds: [t], anchorTexts: [t] });
-await atomicWriteJson(path.join(dir, 'discoveries/d-001.json'), { id: 'd-001', agent: 'claude', status: 'new', date: '2026-12-22', title: 'Oil and lamp', thesis: 'They counted, and then put it out.', explanation: 'One night.', wrongIf: 'It was another night.', strength: .85, nodes: [{ ref: t + ':1', quote: 'the oil was counted' }, lamp] });
 await fs.mkdir(path.join(dir, 'memory/notes/Harbours'), { recursive: true });
 await fs.writeFile(path.join(dir, 'memory/notes/Tides.md'), 'One hour.\n'); await fs.writeFile(path.join(dir, 'memory/notes/Harbours/Whitby.md'), 'A pier.\n');
 setTwoFreeMemory(() => 64 * 1024 ** 3);
@@ -35,26 +34,6 @@ try {
   const heard = async (more) => (await ear.said({ quiet: 700, some: true, ...more })).filter((l) => !stillReading(l));
   const go = async (hash, sel) => { await ear.said(); await page.evaluate((h) => window.AX.go(h), hash); await page.waitForSelector(sel); return heard(); };
   const on = () => page.evaluate(() => document.activeElement.textContent.trim()), press = async (within, name) => { await page.locator(within + ' button', { hasText: name }).first().focus(); await ear.said(); await page.keyboard.press('Enter'); };
-
-  await runner.check('What you say to a discovery is said once, and the keyboard stays there', async () => {
-    await go('#discovery/d-001', '.thought .th-acts');
-    for (const [name, said, then] of [['Keep', '¶ Kept', 'Undo'], ['Undo', '¶ New', 'Keep'], ['Dismiss', '¶ Dismissed', 'Undo']]) {
-      await press('.thought', name); const l = await heard(); equal(l.filter((x) => x.startsWith('¶')), [said], name); equal(await on(), then, 'after ' + name);
-    }
-  });
-
-  await runner.check('What you have gone to since is not taken from you when your answer to a discovery is kept', async () => {
-    await go('#discovery/d-001', '.thought .th-acts'); await page.route('**/verdict', async (r) => { await new Promise((then) => setTimeout(then, 500)); await r.continue(); });
-    const kept = page.waitForResponse('**/verdict'); await press('.thought', (await page.locator('.thought .th-acts button').first().textContent()).trim()); await page.keyboard.press('Tab'); const next = await on(); ok(next !== '', 'there is something next'); await kept; await page.waitForTimeout(200); equal(await on(), next, 'once it is kept');
-    await page.unroute('**/verdict');
-  });
-
-  await runner.check('A discovery that comes in meanwhile leaves the keyboard where it is', async () => {
-    await go('#discovery/d-001', '.thought .th-acts'); await page.focus('.thought .th-acts button'); const was = await on();
-    await page.evaluate(() => { window.drawnOf = document.querySelector('.thought'); }); await atomicWriteJson(path.join(dir, 'discoveries/d-002.json'), { id: 'd-002', agent: 'codex', status: 'new', date: '2026-12-23', title: 'Nobody was told', thesis: 'It was kept quiet.', explanation: 'One night.', wrongIf: 'Somebody was told.', strength: .5, nodes: [lamp, { ref: t + ':1', quote: 'A quiet evening' }] });
-    await atomicWriteJson(path.join(dir, 'memory/agents/codex/claims.jsonl'), { id: 'am-9', kind: 'understanding', agent: 'codex', claim: 'You read at night.', confidence: .5, status: 'active', updated: '2026-12-23', evidence: [] }); // which the window is told of
-    await page.waitForFunction(() => window.drawnOf !== document.querySelector('.thought')); await page.waitForTimeout(100); equal(await on(), was, 'the keyboard');
-  });
 
   await runner.check('Two agents answer: your question is read out once, each point says whose it is, and what you take is said', async () => {
     const { conversation } = await (await fetch(srv.baseUrl + '/api/two', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Alexandria-Token': raw.token }, body: JSON.stringify({ prompt: 'Who put the lamp out?', agents: ['claude', 'codex'], anchor: { ref: t + ':2' } }) })).json();

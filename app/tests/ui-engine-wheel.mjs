@@ -44,7 +44,7 @@ try {
   });
   await runner.check('the rule at the edges stands whole beside every place, and fits the window when it changes', async () => {
     const p = await t.page('#library', { ready: '.st-book' }); await p.evaluate(() => AX.userSetTheme('engine')); await p.waitForSelector('.pe-stave');
-    for (const hash of ['#library', '#human-memory', '#discovery', '#sources', '#settings']) for (const [width, height] of [[1280, 800], [1500, 950]]) {
+    for (const hash of ['#library', '#human-memory', '#sources', '#settings']) for (const [width, height] of [[1280, 800], [1500, 950]]) {
       await p.evaluate((h) => AX.go(h), hash); await p.setViewportSize({ width, height }); await rest(p);
       const s = await p.evaluate(() => { const top = document.getElementById('main').getBoundingClientRect().top; return [...document.querySelectorAll('.pe-stave')].map((e) => e.getBoundingClientRect()).map((r) => [r.top - top, innerHeight - r.bottom, Math.min(r.left, innerWidth - r.right)].map(Math.round)); });
       assert.deepEqual(s.map((x) => x.slice(0, 2)), [[0, 0], [0, 0]], hash); assert.equal(s[0][2], s[1][2], hash);

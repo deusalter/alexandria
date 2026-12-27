@@ -42,12 +42,6 @@ try {
       const page = await open('#questions', '.ask-c'); await page.click('.ask-side .ask-c'); await page.waitForSelector('.ask-supports li');
       await stays(page, '.ask-scroll', '.ask-q', async () => { for (const x of 'abcd') await add('claim', 'Another claim ' + x, first); }, says('.ask-scroll', 'Another claim d'));
     }],
-    ['Discoveries: many that stand before those you read', async (open) => {
-      const page = await open('#library', '.page.library'); let items = Array.from({ length: 60 }, (_, n) => ({ id: 'd-' + n, date: '2026-11-02', agent: 'claude', title: 'Thought ' + nn(n), kind: 'resonance', thesis: 'x', explanation: 'x', strength: .5, status: 'kept', wrongIf: 'x', nodes: ['A', 'B'].map((x) => ({ ref: 'note:Harbour/Mole 100.md', start: 0, end: 8, quote: 'The lamp' })), motifs: [] }));
-      await page.route(/\/api\/discoveries/, (r) => r.fulfill({ json: /settings/.test(r.request().url()) ? { mode: 'ask', perDay: 3, agent: 'claude' } : { items, nextCursor: null, total: items.length } }));
-      await page.evaluate(() => { location.hash = '#discovery/kept'; }); await page.waitForSelector('.ix-row');
-      await stays(page, '.ix-view', '.ix-title', async () => { items = [...Array.from({ length: 30 }, (_, n) => ({ ...items[0], id: 'n-' + n, title: 'New ' + n })), ...items]; await page.evaluate(async () => (await import('/ui/js/bus.js')).emit('archive:changed', { changes: [{ kind: 'discovery', id: 'n-1' }] })); }, [() => parseFloat(document.querySelector('.ix-body').style.height) / document.querySelector('.ix-row').offsetHeight > 88]);
-    }],
     ['Errands: one that came back', async (open) => {
       const page = await open('#library', '.page.library'), one = (n, state) => ({ id: 'e-' + n, question: 'Who put out lamp ' + nn(n) + '?', agent: 'claude', state, books: [], asked: '2026-12-01T10:00:00Z', endedAt: '2026-12-01T11:00:00Z', calls: { made: 1, ceiling: 9 }, findings: [], unread: [] }); let list = Array.from({ length: 40 }, (_, n) => one(n, 'done'));
       await page.route('**/api/errands', (r) => r.fulfill({ json: { errands: list } })); await page.evaluate(() => { location.hash = '#errands'; }); await page.waitForSelector('.ea-row');

@@ -4,8 +4,8 @@ import { A, agentName, api, refresh } from '../archive.js';
 import { afterYou, onFiles } from '../bus.js';
 import { curly, h, md } from '../dom.js';
 import { hand } from '../hand.js';
-import { keepSettled, svg } from '../mind/join.js';
-import { clause, dayOf, firstOf, goOn, head, keepMark, lengthOf, madeFor, near, runs, today } from '../morning.js';
+import { keepSettled } from '../mind/join.js';
+import { dayOf, goOn, head, keepMark, lengthOf, madeFor, near, runs, today } from '../morning.js';
 import { toast } from '../pieces.js';
 import { tellAll } from '../read.js';
 import { hrefFor, leftOff, redraw } from '../router.js';
@@ -33,12 +33,6 @@ const DRAW = {
     h('span', { class: 'mn-words mk-book' + (big ? ' mn-fit' : '') },
       on.next.map((p, i) => h('span', { class: 'mn-p' + ((i ? p : on.before + p).includes('\n') ? ' is-verse' : '') }, i || !on.before ? null : h('span', { class: 'mn-before' }, on.before), p)), t.pictures && t.name),
     t.pictures ? (t.work.author ? of(t.work.author, t.part) : of(t.part)) : of(t.name, t.part || t.work.author),
-  ],
-  found: (t, big, most = big ? 28 : 14) => [
-    ...t.ends.flatMap((e, i) => [
-      i ? h('span', { class: 'mn-thought voice', 'data-agent': t.agent }, h('span', { class: big ? 'mn-fit' : null }, curly(firstOf(t.thought, 26))), h('span', { class: 'mn-of' }, agentName(t.agent))) : null,
-      h('span', { class: 'mn-end' }, h('span', { class: 'mn-words ' + (e.yours ? 'mk-you' : 'mk-book') + (big ? ' mn-fit' : '') }, clause(e.words, most)), of(e.name, e.part)),
-    ]),
   ],
   // As it stands in its book, with your mark on it.
   marked: (t, big, most = big ? 42 : 32, on = t.said(big ? { most } : { most, round: 0 })) => [
@@ -107,22 +101,6 @@ function fit(lead) {
   lead.style.setProperty('--fit', a);
 }
 
-/** The dotted thread from one passage to the thought to the other, in the ink of the agent who found it. */
-function thread(el, big) {
-  el.querySelector('.mn-thread')?.remove();
-  const box = el.getBoundingClientRect(), u = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')) || 1, at = (...n) => n.map((v, i) => (v - (i % 2 ? box.top : box.left)).toFixed(1)).join(' ');
-  const inked = x => { const r = document.createRange(); r.selectNodeContents(x); return r.getBoundingClientRect(); }; // where the words are, not the room they were given
-  const [one, two] = [...el.querySelectorAll('.mn-end')].map(inked), mid = inked(el.querySelector('.mn-thought')), y = mid.top + mid.height * .36, g = 12 * u;
-  let d;
-  if (big) {
-    const right = one.left > two.left, near = right ? mid.right : mid.left, far = right ? mid.left : mid.right, s = right ? 1 : -1; // the first passage is at the right: the thread comes down on that side
-    const x1 = near + s * 96 * u, x2 = far - s * 96 * u, y1 = one.bottom + g, y2 = two.top - g, n = near + s * g, f = far - s * g;
-    d = `M${at(x1, y1)}C${at(x1, y1 + (y - y1) * .6, n + (x1 - n) * .6, y, n, y)}M${at(f, y)}C${at(f + (x2 - f) * .6, y, x2, y2 - (y2 - y) * .6, x2, y2)}`;
-  } else { const x = one.left + 6 * u, y1 = one.bottom + g * .7, y2 = two.top - g * .6; d = `M${at(x, y1)}C${at(x + g, y1 + (y2 - y1) * .3, x + g, y1 + (y2 - y1) * .7, x, y2)}`; }
-  el.append(h('span', { class: 'mn-thread voice', 'data-agent': el.dataset.agent, 'aria-hidden': 'true' }, svg('svg', {})));
-  el.lastChild.firstChild.append(svg('path', { d }));
-}
-
 const saying = new Set(); // on its way: a page that is drawn again meanwhile does not say it twice
 /** The marks that really stood before you rest for a week. */
 function seen(things) {
@@ -165,28 +143,27 @@ export function mount(main, route, ctx) {
     Object.assign(page.dataset, { lead: formOf(first), side: made.side, rest: rest.length });
     const drawing = month(page, sheet, now, made.side);
     sheet.append(lead, under);
-    // Whatever is too long gives way before the page has to be scrolled, or what leads comes down on the line under it: a passage that leads or was found
+    // Whatever is too long gives way before the page has to be scrolled, or what leads comes down on the line under it: a passage that leads
     // ends sooner, a mark and its note too, and of a long sentence of yours the end is shown.
-    const is = id => rest.find(el => el.dataset.id === 'morning:' + id), draft = is('writing'), old = is('note'), its = made.things.find(t => t.kind === 'writing'), find = rest.find(el => el.matches('.mn-found')), had = made.things.find(t => t.kind === 'found'), passages = first.kind !== 'writing' && first.kind !== 'question';
+    const is = id => rest.find(el => el.dataset.id === 'morning:' + id), draft = is('writing'), old = is('note'), its = made.things.find(t => t.kind === 'writing'), passages = first.kind !== 'writing' && first.kind !== 'question';
     // Beside a mark that leads, your note and your answer end sooner where they are longer than the room, and what you are writing scrolls.
     const margin = lead.querySelector(':scope > .mn-margin'), full = () => lead.scrollHeight - lead.clientHeight > 1;
-    const ended = () => { for (const n of [60, 42, 30, 20, 12]) { margin.querySelectorAll('.mn-note').forEach(x => x._most(n)); fit(lead); if (!full()) break; } };
+    const ended = () => { for (const n of [60, 42, 30, 20]) { margin.querySelectorAll('.mn-note').forEach(x => x._most(n)); fit(lead); if (!full()) break; } };
     const marks = made.things.map((t, i) => [t, things[i]]).filter(([t], i) => i && t.kind === 'marked');
     const say = (el, t, big, most) => (el.matches('.mn-it') ? el : el.querySelector('.mn-it')).replaceChildren(...DRAW[t.kind](t, big, most).filter(Boolean));
     const open = rest.flatMap((el, i) => (el.matches('.mn-reading') ? [[el, made.things[i + 1]]] : []));
-    // So many words each: your sentence under the line, or a mark or an older note there, and your sentence where it leads; a passage that leads, and one under the line; the two that were found.
-    const STEPS = [[34, 70, 42, 32, 14], [26, 70, 34, 26, 14], [18, 54, 28, 18, 14], [12, 40, 22, 14, 12], [12, 30, 16, 12, 10]], mine = its && !draft ? 1 : 0;
+    // So many words each: your sentence under the line, or a mark or an older note there, and your sentence where it leads; a passage that leads, and one under the line.
+    const STEPS = [[34, 70, 42, 32], [26, 70, 34, 26], [18, 54, 28, 18], [12, 40, 22, 14], [12, 30, 16, 12]], mine = its && !draft ? 1 : 0;
     // The words a question is about are not set a second time where they stand on the page already.
     const cited = page.querySelector('.mn-beside'), flat = s => s.replace(/\s+/g, ' ').trim();
     const there = () => { if (cited) cited.hidden = things.some(el => !el.hidden && !el.contains(cited) && flat(el.textContent).includes(flat(cited.firstChild.textContent))); };
     /** Lays the page out so, and says by how much it is too tall. */
-    const over = ([under, whole, most, few, ends]) => {
+    const over = ([under, whole, most, few]) => {
       sheet.classList.remove('is-grown');
       if (its) draft ? say(draft, its, false, under) : say(lead, its, true, whole);
       if (old) say(old, made.things.find(t => t.kind === 'note'), false, under);
       for (const [t, el] of marks) { say(el, t, false, under); el.querySelectorAll('.mn-note').forEach(x => x._most(under)); }
-      if (find) say(find, had, false, ends);
-      if (passages) say(lead, first, true, first.kind === 'found' ? Math.min(28, most) : most);
+      if (passages) say(lead, first, true, most);
       for (const [el, t] of open) say(el, t, false, few);
       there(); margin ? ended() : fit(lead);
       return Math.max(0, lead.scrollHeight - lead.clientHeight - 1) + sheet.scrollHeight - sheet.clientHeight;
@@ -204,7 +181,7 @@ export function mount(main, route, ctx) {
       else if (nearest() && last && !last.contains(document.activeElement)) { last.hidden = true; nearest(); } // one thing fewer is better than a page that is cut
       sheet.classList.toggle('is-grown', full());
     };
-    placed = () => { drawing.flatten(); settle(); page.querySelectorAll('.mn-found').forEach(el => thread(el, el === lead)); drawing.draw(); };
+    placed = () => { drawing.flatten(); settle(); drawing.draw(); };
     keepSettled(sheet, placed); seen(made.things.filter((t, i) => !things[i].hidden));
     page.classList.add('is-set'); if (back) { back = false; page.querySelector('.mn-it')?.focus(); }
     return Promise.race([drawing.there, new Promise(r => setTimeout(r, 400))]); // the page is seen with its drawing, unless that takes long

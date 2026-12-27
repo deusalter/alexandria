@@ -69,7 +69,6 @@ try {
     '#reader': '.page.reader',
     '#studio': '.page.studio',
     '#human-memory': '.page.days',
-    '#discovery': '.page.finds',
     '#graph': '.page.graph',
   };
 

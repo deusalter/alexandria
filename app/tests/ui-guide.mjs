@@ -22,8 +22,8 @@ try {
 
   await Promise.all([
     runner.check('F1 puts it on the shelf, opens it at the chapter about the place you are in, and takes you back', async () => {
-      const p = await open(srv, '#discovery'); await p.waitForTimeout(400); await p.keyboard.press('F1'); await at(p, chapter(8)); await p.waitForSelector('.page.reader .blk'); assert.ok((await api(srv, 'GET', '/api/starters')).guide.workId);
-      await p.keyboard.press('F1'); await at(p, /^#discovery/, 'not back');
+      const p = await open(srv, '#graph'); await p.waitForTimeout(400); await p.keyboard.press('F1'); await at(p, chapter(8)); await p.waitForSelector('.page.reader .blk'); assert.ok((await api(srv, 'GET', '/api/starters')).guide.workId);
+      await p.keyboard.press('F1'); await at(p, /^#graph/, 'not back');
       for (const [place, n] of [['#human-memory', 6], ['#settings/look', 11], ['#settings/archive', 12], ['#graph', 8]]) { await p.evaluate((h) => { location.hash = h; }, place); await p.waitForTimeout(500); await p.keyboard.press('F1'); await at(p, chapter(n), `${place} opens another chapter`); await p.keyboard.press('F1'); await at(p, new RegExp('^' + place), 'not back at ' + place); }
       await p.context().close();
     }),

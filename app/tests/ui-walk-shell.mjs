@@ -35,8 +35,8 @@ try {
   // drawing the sky holds up the page for longer than the checks after it wait.
   await ctx.route('**/ui/graphs/*/index.html*', r => r.fulfill({ contentType: 'text/html', body: '<!DOCTYPE html><title>Graph</title>' }));
 
-  // 1. Keys 1–6 visit all six places
-  await runner.check('Shell: keys 1-6 navigate to all six places', async () => {
+  // 1. Keys 1–5 visit all five places
+  await runner.check('Shell: keys 1-5 navigate to all five places', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?nohint#library`, { waitUntil: 'load' });
     await page.waitForSelector('.page.library', { timeout: 6000 });
 
@@ -44,8 +44,7 @@ try {
       ['2', '#reader', '.page.reader'],
       ['3', '#studio', '.page.studio, .desk-begin'],
       ['4', '#human-memory', '.page.days'],
-      ['5', '#discovery', '.page.finds'],
-      ['6', '#graph', '.page.graph'],
+      ['5', '#graph', '.page.graph'],
       ['1', '#library', '.page.library'],
     ];
     for (const [digit, hashPrefix, pageSel] of expected) {
@@ -69,9 +68,9 @@ try {
     await pressShortcut(page, 'g', { waitGuard: true });
     const goInput = page.locator('#finder input');
     await goInput.waitFor({ state: 'visible', timeout: 4000 });
-    await goInput.fill('Discoveries');
+    await goInput.fill('Graph');
     await page.waitForFunction(
-      () => document.querySelector('#finder .fi-hit[aria-selected=true]')?.textContent.includes('Discoveries'),
+      () => document.querySelector('#finder .fi-hit[aria-selected=true]')?.textContent.includes('Graph'),
       undefined,
       { timeout: 4000 }
     );
@@ -143,9 +142,9 @@ try {
       return st.theme === 'tacet' && st.light === chosenLight;
     }, 'Server /api/state did not persist theme and light', 8000);
 
-    // Navigate to #discovery so lastPlace is #discovery
-    await page.locator('#places a[href="#discovery"]').click();
-    await page.waitForFunction(() => location.hash === '#discovery', undefined, { timeout: 4000 });
+    // Navigate to #graph so lastPlace is #graph
+    await page.locator('#places a[href="#graph"]').click();
+    await page.waitForFunction(() => location.hash === '#graph', undefined, { timeout: 4000 });
 
     // Wait for /api/state on server to reflect theme, light, and lastPlace
     await waitForCondition(async () => {
@@ -153,7 +152,7 @@ try {
       if (!res.ok) return false;
       const data = await res.json();
       const st = data.state || data;
-      return st.theme === 'tacet' && st.light === chosenLight && st.lastPlace === '#discovery';
+      return st.theme === 'tacet' && st.light === chosenLight && st.lastPlace === '#graph';
     }, 'Server /api/state did not persist theme, light, and lastPlace', 8000);
 
     // Reload same tab
@@ -180,7 +179,7 @@ try {
         ({ t, l }) =>
           document.documentElement.dataset.theme === t &&
           document.documentElement.dataset.light === l &&
-          location.hash === '#discovery',
+          location.hash === '#graph',
         { t: 'tacet', l: chosenLight },
         { timeout: 6000 }
       );
