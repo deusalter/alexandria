@@ -1,0 +1,127 @@
+// A private reading aid. Never add the result to the editor, its selection or a request to an agent.
+import { api } from './archive.js';
+import { h } from './dom.js';
+import { toast } from './pieces.js';
+import { store } from './store.js';
+
+const PAUSE = 3200, GAP = 12;
+
+// Remember only the pair. A paragraph can move in its chapter, and a note can grow.
+async function mark({ ref, text }, other) {
+  const id = JSON.stringify([ref, ref.startsWith('note:') ? '' : text.trim().replace(/\s+/g, ' '), other]);
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(id));
+  return 'aside.' + Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2, '0')).join('');
+}
+
+// The few words nearest the strongest cluster, cut only at word boundaries.
+export function shortMatch({ excerpt, terms }) {
+  const plain = excerpt.replace(/\s+/g, ' ').trim(), parts = plain.split(' ');
+  const shared = new Set(terms), hits = parts.map(s => shared.has(s.toLowerCase().normalize('NFD').replace(/[^\p{L}]/gu, '')));
+  let at = 0, best = -1;
+  for (let i = 0; i <= Math.max(0, parts.length - 13); i++) {
+    const count = hits.slice(i, i + 13).filter(Boolean).length;
+    if (count > best) { at = i; best = count; }
+  }
+  return (at ? '… ' : '') + parts.slice(at, at + 13).join(' ') + (at + 13 < parts.length ? ' …' : '');
+}
+
+// space() gives the margin, the line of the text and everything already beside the page.
+// The note lives outside the scrolling text. Only it moves when space becomes scarce.
+export function nearbyNote(root, source, space) {
+  let timer, pending, current, button, page, frame, left = false;
+  const events = new AbortController(), listen = (el, name, fn, capture = false) => el.addEventListener(name, fn, { capture, signal: events.signal });
+  function clear() {
+    clearTimeout(timer);
+    pending?.abort(); pending = null;
+    button?.remove(); page?.remove(); button = page = current = null;
+    cancelAnimationFrame(frame); frame = 0;
+  }
+  function wait() {
+    clear();
+    if (!left && store.get('type.studio', {}).near !== false) timer = setTimeout(look, PAUSE);
+  }
+  function place() {
+    frame = 0;
+    if (!button) return;
+    const el = page || button, room = space(current.source);
+    el.hidden = true;
+    if (!room || room.width < 165 || room.top < room.start - 8 || room.top >= room.end) return;
+    const top = Math.max(room.start, room.top);
+    let stop = room.end;
+    for (const other of room.taken) {
+      if (!other?.isConnected || other.hidden) continue;
+      const r = other.getBoundingClientRect();
+      if (r.height && r.bottom + GAP > top) stop = Math.min(stop, r.top - GAP);
+    }
+    if (stop - top < (page ? 120 : 44)) return;
+    const origin = room.host.getBoundingClientRect();
+    Object.assign(el.style, { top: (top - origin.top) + 'px', left: (room.left - origin.left) + 'px',
+      width: Math.min(room.width, 308) + 'px', maxHeight: page ? (stop - top) + 'px' : '' });
+    el.hidden = false;
+    if (el.offsetHeight > stop - top) el.hidden = true;
+  }
+  const move = () => { if (button && !frame) frame = requestAnimationFrame(place); };
+  async function look() {
+    const here = source();
+    if (!here?.text?.trim() || !here.ref || document.hidden) return;
+    const room = space(here);
+    if (!room || room.width < 165) return;
+    const ac = pending = new AbortController();
+    try {
+      const { item } = await api('POST', '/api/connections/nearby-note', { ref: here.ref, text: here.text.slice(0, 32768) }, { signal: ac.signal });
+      if (!item || ac.signal.aborted) return;
+      const id = await mark(here, item.ref);
+      if (ac.signal.aborted || store.get(id, false) || !room.host.isConnected) return;
+      current = { item, source: here, id };
+      button = h('button', { type: 'button', class: 'nearby-note', title: 'Open beside the page (Alt W) · Put away (Alt Shift W)', 'aria-keyshortcuts': 'Alt+w Alt+Shift+w', onclick: open },
+        h('span', { class: 'nearby-title' }, item.title), h('span', { class: 'nearby-words' }, shortMatch(item)));
+      room.host.append(button);
+      place();
+    } catch { /* A missing match leaves a quiet margin. */ }
+  }
+  async function open() {
+    if (page || !current || button.hidden) return;
+    const was = current, { item } = was;
+    try {
+      const { note } = await api('GET', '/api/notes/file?path=' + encodeURIComponent(item.ref.slice(5)), null, { signal: pending.signal });
+      if (was !== current || page || button.hidden) return;
+      const where = note.content.indexOf(item.excerpt);
+      if (where < 0) return wait();
+      page = h('article', { class: 'nearby-note nearby-open', tabindex: '0', 'aria-label': item.title },
+        h('span', { class: 'nearby-title' }, item.title), note.content.slice(0, where), h('mark', null, item.excerpt), note.content.slice(where + item.excerpt.length));
+      button.hidden = true; button.after(page); place();
+      if (page.hidden) return close();
+      page.focus({ preventScroll: true });
+      page.scrollTop = Math.max(0, page.querySelector('mark').offsetTop - 50);
+    } catch { if (was === current) wait(); }
+  }
+  function close() {
+    const held = page?.contains(document.activeElement);
+    page?.remove(); page = null;
+    place();
+    if (held && button?.isConnected) button.focus({ preventScroll: true });
+  }
+  function dismiss() {
+    const { id } = current;
+    store.set(id, true, { immediate: true });
+    clear();
+    toast('Put away', 9000, { label: 'Step back', run() { store.set(id, false, { immediate: true }); wait(); } });
+  }
+  function key(e) {
+    if (!current || (page || button).hidden || e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey) return;
+    const inside = (page || button).contains(e.target);
+    if (!inside && !root.contains(e.target) && e.target !== document.body) return;
+    const shortcut = e.altKey && e.code === 'KeyW';
+    let act;
+    if ((shortcut && e.shiftKey) || (inside && e.key === 'Delete')) act = dismiss;
+    else if (shortcut) act = page ? close : open;
+    else if (e.key === 'Escape' && inside) act = page ? close : clear;
+    if (act) { e.preventDefault(); e.stopImmediatePropagation(); act(); }
+  }
+  listen(window, 'keydown', key, true);
+  listen(root, 'scroll', move, true);
+  listen(window, 'resize', move);
+  listen(root, 'input', wait);
+  wait();
+  return { wait, move, clear, destroy() { left = true; events.abort(); clear(); } };
+}
