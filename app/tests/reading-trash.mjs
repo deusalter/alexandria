@@ -35,7 +35,11 @@ try {
   const partial = await removeReading(root, { all: true });
   resetAtomicFsHooks();
   assert.equal(partial.incomplete, true);
+  let restored = 0;
+  setAtomicFsHooks({ writeAll: async (fh, buf) => { restored++; await fh.writeFile(buf); } });
   await restoreReading(root, partial.trash);
+  resetAtomicFsHooks();
+  assert.equal(restored, 1, 'leave the untouched month alone');
   assert.equal(await read('01'), jan);
   assert.equal(await read('02'), feb);
   console.log('PASS a full disk between months still allows Step back');
@@ -48,6 +52,15 @@ try {
   assert.equal(await read('01'), jan + row('new', '01'));
   assert.equal(await read('02'), feb);
   console.log('PASS repeated Step back keeps subsequent reading and adds no duplicates');
+  const saved = path.join(root, '.trash', all.trash);
+  for (const raw of ['', '{', 'null', '{"month":"unknown"}', '\ufffd']) {
+    await fs.writeFile(saved, raw);
+    await assert.rejects(restoreReading(root, all.trash), { statusCode: 409, message: 'This reading cannot be restored.' });
+  }
+  await fs.unlink(saved);
+  await assert.rejects(restoreReading(root, all.trash), { statusCode: 404 });
+  assert.equal(await read('01'), jan + row('new', '01'));
+  console.log('PASS plain errors for missing or damaged trash');
 } finally {
   resetAtomicFsHooks();
   await fs.rm(root, { recursive: true, force: true });

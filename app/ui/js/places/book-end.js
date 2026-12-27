@@ -1,6 +1,7 @@
 /* The end of a book: what you may read next, each book as your theme binds it, under the last words or on the page after them.
    It is not of the book: it is never marked, read aloud, copied or counted among its pages. */
-import { A } from '../archive.js';
+import { A, api } from '../archive.js';
+import { lastLine } from '../../reading/last-line.js';
 import { h } from '../dom.js';
 import { through } from '../read.js';
 import { chapterCount, openTarget } from '../router.js';
@@ -31,7 +32,23 @@ export function bookEnd(work) {
     if (!seen.some(x => x.isIntersecting)) return; near = true; watch.disconnect();
     Promise.all([import('./plate.js'), import('../loader.js').then(m => m.fetchScreen('morning'))]).then(([m]) => { plate = m.plate; draw(); }).catch(e => console.error('next books', e));   // the names are there without them
   }, { rootMargin: '600px' }); watch.observe(el);
+  // Keep the line in the existing space above the bindings. It must never move a word.
+  const line = h('span', { class: 'be-time' });
+  let request = 0;
+  el.refreshTime = async () => {
+    if (el.inert || !el.isConnected) return;
+    const mine = ++request;
+    try {
+      const { rows } = await api('GET', '/api/reading/sessions?book=' + encodeURIComponent(work.id));
+      if (mine !== request || !el.isConnected) return;
+      line.textContent = lastLine(rows, store.get('reading.days', {}));
+      if (line.textContent) el.prepend(line); else line.remove();
+    } catch { if (mine === request) line.remove(); }
+  };
   // The keyboard finds them when you are there: Tab in the middle of the chapter would carry you to its end.
-  new IntersectionObserver(seen => { el.inert = !seen.at(-1).isIntersecting; }).observe(el);
+  new IntersectionObserver(seen => {
+    el.inert = !seen.at(-1).isIntersecting;
+    if (!el.inert) el.refreshTime();
+  }).observe(el);
   el.placed = draw; return el;
 }

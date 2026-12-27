@@ -27,7 +27,7 @@ export function draw(svg, { days, today, colour, orbit, night, select, preview, 
         const t = (j / count - .5) * length * (short ? .19 : .08);
         line(`M${length * .05 * (1 + rnd(n + j))} ${t} q ${length * .38} ${t * .65 - 5} ${length * (.93 + .07 * rnd(j + n))} ${-t * .65 + 3}`, ink, 1.9 + rnd(j), body, .73 + .24 * rnd(n + j));
       }
-      line(`M-1 1 Q${length * .65} -3 ${length + 4} 3`, 'var(--ink)', 1, body, .65);
+      line(`M-1 1 Q${length * .65} -3 ${length + 4} 3`, 'var(--ground-ink)', 1, body, .65);
     } else if (leaf) {
       const el = leaf(13 + n, { night });
       const wash = el.firstElementChild.cloneNode();
@@ -69,14 +69,14 @@ export function draw(svg, { days, today, colour, orbit, night, select, preview, 
     if (!single) (short ? dates.map(d => new Date(d + 'T12:00').toLocaleDateString('en', { weekday: 'short' })) : months)
       .forEach((s, i, list) => label(...pos(i / list.length, 413), s));
     label(0, 8, String(days.length), 114);
-    label(0, 59, single ? 'day' : short ? 'days' : 'days this year', 29);
+    label(0, 59, single ? 'day' : short ? 'days' : year === +today.slice(0, 4) ? 'days this year' : 'days in ' + year, 29);
   } else if (short) {
     const p = line(single ? 'M525 387 Q780 335 852 303 T1155 249' : 'M20 278 C390 165 540 398 875 270 S1360 229 1680 271', 'var(--ground-ink)', 2);
     for (const [i, date] of dates.entries()) {
       const { x, y } = p.getPointAtLength(p.getTotalLength() * (single ? .4 : .06 + i * .14)), day = key.get(date);
       if (day) {
         mark(x, y, i % 2 ? 44 : -51, single ? 295 : 78 + Math.min(109, day.seconds / 32), day, i);
-        if (!single) label(x, y + (i % 2 ? -24 : 42), Math.round(day.seconds / 60) + ' min');
+        if (!single) label(x, y + (i % 2 ? -24 : 42), (Math.round(day.seconds / 60) || '<1') + ' min');
       }
       if (!single) label(x, 485, new Date(date + 'T12:00').toLocaleDateString('en', { weekday: 'short', day: 'numeric' }));
     }

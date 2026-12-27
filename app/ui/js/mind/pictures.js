@@ -302,10 +302,18 @@ export function picturesPlace(main, graph) {
   function ensureImg(s, { eager = false } = {}) {
     if (!s || !s.wantSrc || s.loadedSrc === s.wantSrc) return;
     s.loadedSrc = s.wantSrc;
+    if (!s.img.getAttribute('src') && s.c?.graph) {
+      const sk = sketchUrl(s.c.graph, { plain: true });
+      if (sk) {
+        s.sketch = true;
+        s.img.dataset.sketch = '1';
+        s.img.src = sk;
+      }
+    }
     // On the centered sheet decode synchronously so a screenshot or first paint never flashes a blank box; offscreen neighbours decode async.
     s.img.decoding = eager ? 'sync' : 'async';
     loadImg(s.img, s.wantSrc);
-    if (!eager) s.img.decode?.().catch(() => {});
+    if (!eager && s.img.src && !s.sketch) s.img.decode?.().catch(() => {});
   }
   function peekSight(s) {
     const g = s.c.graph,
@@ -439,28 +447,6 @@ export function picturesPlace(main, graph) {
         want(id, () => again(s, ensureHangSignal()));
       }, dwellAgain());
     }
-    // Every plain sheet physically on screen upgrades from its instant still once settled, closest to the middle first.
-    const [curLo, curHi] = visibleBounds(strip.scrollLeft);
-    const peeks = [];
-    for (let d = 1; idx + d <= curHi || idx - d >= curLo; d++) {
-      for (const i of [idx + d, idx - d]) {
-        if (i < curLo || i > curHi) continue;
-        const nid = ids[i];
-        if (!nid || nid === BLANK) continue;
-        const ns = sheets.get(nid);
-        if (ns?.c?.plain && !ns.developed && (!ns.img.src || ns.sketch)) peeks.push(nid);
-      }
-    }
-    if (peeks.length) {
-      peekT = setTimeout(() => {
-        if (gone || at !== id || (making && !making.failed)) return;
-        const signal = ensureHangSignal();
-        for (const nid of peeks) {
-          const ns = sheets.get(nid);
-          if (ns?.c?.plain && !ns.developed && (!ns.img.src || ns.sketch)) want(nid, () => develop(ns, signal));
-        }
-      }, dwellPeek());
-    }
   }
   function settle(id, { moving = false } = {}) {
     if (at === id) return;
@@ -569,10 +555,12 @@ export function picturesPlace(main, graph) {
   addEventListener('resize', stay);
   if (document.fonts.status !== 'loaded') document.fonts.ready.then(() => gone || stay());
   function stay() {
+    stopHang();
     room();
     if (at) {
       bring(at, { slow: false });
       syncWindow({ force: true });
+      scheduleCurrent(at);
     }
   }
 
@@ -587,6 +575,14 @@ export function picturesPlace(main, graph) {
     img.addEventListener('click', () => (at === c.id ? put(c) : bring(c.id)));
     el.append(foot);
     const s = { el, foot, c, img, wantSrc, loadedSrc: null, developed: false, sketch: false };
+    if (!c.plain) {
+      img.addEventListener('load', () => {
+        if (s.sketch && !img.src.startsWith('data:image/svg+xml')) {
+          s.sketch = false;
+          delete img.dataset.sketch;
+        }
+      });
+    }
     fill(s);
     return s;
   }
