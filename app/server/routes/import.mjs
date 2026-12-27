@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { displayBook } from '../book-title.mjs';
 import { safeResolve, readJsonIfExists } from '../fs-atomic.mjs';
 import { MAX_UPLOAD_BYTES } from '../http.mjs';
 import { notifyArchiveChanged } from '../archive.mjs';
@@ -482,7 +483,7 @@ export const routes = [
             allowOutsideArchive: false,
           });
           await notifyArchiveChanged(archiveDir, changedBy(result)).catch(() => {});
-          sendJson(res, 200, result);
+          sendJson(res, 200, result.work ? { ...result, work: displayBook(result.work) } : result);
           return;
         } catch (err) {
           const status = err && typeof err.statusCode === 'number' ? err.statusCode : 400;
@@ -505,7 +506,7 @@ export const routes = [
           ...(collections.length ? { collections } : {}),
         });
         await notifyArchiveChanged(archiveDir, changedBy(result)).catch(() => {});
-        sendJson(res, 200, result);
+        sendJson(res, 200, result.work ? { ...result, work: displayBook(result.work) } : result);
       } catch (err) {
         const status = err && typeof err.statusCode === 'number' ? err.statusCode : 400;
         throw httpError(status, formatImportError(err, filename));

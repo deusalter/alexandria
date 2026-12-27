@@ -1,3 +1,4 @@
+import { displayBook, displayChapter } from '../book-title.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -189,7 +190,8 @@ export async function loadAnchorContextBlocks(archiveDir, anchor) {
         const doc = await readJsonIfExists(filePath, null);
         if (!doc || doc.id !== textId) continue;
 
-        const meta = await readJsonIfExists(safeResolve(booksDir, workId, 'meta.json'), null);
+        const raw = await readJsonIfExists(safeResolve(booksDir, workId, 'meta.json'), null);
+        const meta = displayBook(raw), chapter = displayChapter(doc, raw);
         const blocks = Array.isArray(doc.blocks) ? doc.blocks : [];
         let idx = -1;
         if (blockSpec) {
@@ -226,7 +228,7 @@ export async function loadAnchorContextBlocks(archiveDir, anchor) {
               workId: meta?.id || workId,
               textId,
               kind: 'block',
-              title: `${meta?.title || workId} · ${doc.title || textId} · ¶${b.n ?? i + 1}`,
+              title: `${meta?.title || workId} · ${chapter.title || textId} · ¶${b.n ?? i + 1}`,
               isAnchored: i === idx,
               text: bText,
             });
@@ -235,7 +237,7 @@ export async function loadAnchorContextBlocks(archiveDir, anchor) {
 
         return {
           workId: meta?.id || workId,
-          title: [meta?.title, doc.title].filter(Boolean).join(' · ') || textId,
+          title: [meta?.title, chapter.title].filter(Boolean).join(' · ') || textId,
           blocks: outBlocks,
         };
       }

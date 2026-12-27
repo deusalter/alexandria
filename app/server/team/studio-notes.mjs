@@ -1,6 +1,7 @@
 // The part of a book's notes that Studio Home has room for. Matching is
 // against the chapter and plan on the screen, including changes just made.
 import { setImmediate } from 'node:timers/promises';
+import { folderTier } from '../../ui/studio/living.js';
 import { mentionsIn, mentionsName } from '../../ui/studio/mentions.js';
 import { httpError } from '../http.mjs';
 import { exclusionsForAgents } from '../memory/privacy.mjs';
@@ -24,13 +25,23 @@ export async function homeNotes(archiveDir, request, res) {
       path: n.path, title: n.title, opening: n.opening, folder: n.folder, allowAgents: access(n.path).allowed,
     }));
   }
-  if (find || folder) return { notes: await cards(pool.filter(n => find || n.folder === folder)) };
+  const group = n => folderTier(n.path, belongs.folders) === 2 ? '__old_paper__' : n.folder;
+  if (find) return { notes: await cards(pool) };
+  const opened = [];
+  let next = performance.now() + 8;
 
   const counts = new Map();
   for (const n of pool.length ? pool : rows) {
-    const name = pool.length ? n.folder : n.folder.split('/')[0];
+    if (performance.now() >= next) {
+      await setImmediate();
+      if (res.destroyed) return null;
+      next = performance.now() + 8;
+    }
+    const name = pool.length ? group(n) : n.folder.split('/')[0];
+    if (folder && name === folder && pool.length) opened.push(n);
     if (name) counts.set(name, (counts.get(name) || 0) + 1);
   }
+  if (folder) return { notes: await cards(opened) };
   const folders = [...counts].map(([folder, count]) => ({ folder, count }));
   const used = [];
   if (!pool.length) {
@@ -41,7 +52,6 @@ export async function homeNotes(archiveDir, request, res) {
   const matchedPaths = new Set(paths);
   const mentions = searchPool.length >= 64 ? mentionsIn(haystack) : name => mentionsName(haystack, name);
   const scored = [];
-  let next = performance.now() + 8;
   for (const note of searchPool) {
     if (performance.now() >= next) {
       await setImmediate();
@@ -52,8 +62,10 @@ export async function homeNotes(archiveDir, request, res) {
     if (mentions(note.title)) score += 6;
     if (JSON.parse(note.aliases_json || '[]').some(mentions)) score += 4;
     if (!score && title.trim().length >= 4 && mentionsName(note.opening, title)) score += 2;
-    if (score) scored.push({ note, score });
+    if (score) scored.push({ note, score, tier: folderTier(note.path, belongs.folders) });
   }
-  scored.sort((a, b) => b.score - a.score || b.note.words - a.note.words);
-  return { belongs, folders, used, total: pool.length, notes: await cards(scored.map(s => s.note)) };
+  const living = scored.filter(s => s.tier < 2);
+  const picked = living.length ? living : scored;
+  picked.sort((a, b) => a.tier - b.tier || b.score - a.score || b.note.words - a.note.words);
+  return { belongs, folders, used, total: pool.length, notes: await cards(picked.map(s => s.note)) };
 }

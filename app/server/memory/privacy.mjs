@@ -978,7 +978,16 @@ export async function listAlike(archiveDir, exclusionsData, entryIds = []) {
     if (hit) out[ref] = hit.ref;
   };
   for (const id of entryIds) look(id);
-  if (chapters) for (const id of archiveMap.chapters.keys()) look(id);
+  if (chapters) for (const id of archiveMap.chapters?.keys() || []) look(id);
+  // Report the effective rule for chapter exceptions, including the draft they belong to.
+  const exceptions = exclusionsData.allow?.filter(x => isChapterRef(x.ref));
+  if (exceptions?.length && exclusionsData.items.length) {
+    const map = archiveMap || { chapters: await chaptersForRules(archiveDir, exclusionsData) };
+    for (const { ref } of exceptions) {
+      const hit = matchExclusion(exclusionsData, ref, {}, map);
+      if (hit) out[ref] = hit.ref;
+    }
+  }
   if (notes) for (const id of archiveMap.annotationToWork.keys()) if (noteIdsBefore(id).length) look(id);
   const root = safeResolve(archiveDir, 'memory', 'notes'), read = new Map(), folders = new Set();
   for (const x of without.items) if (x.ref.startsWith('note:')) for (const its of await onDisk(root, path.posix.dirname(x.ref.slice('note:'.length)), read)) folders.add(its);
