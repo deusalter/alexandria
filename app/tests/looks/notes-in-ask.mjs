@@ -67,6 +67,12 @@ export default async function visit({ page: p }) {
   assert.equal(await folders.count(), 5);
   await find.fill('Tidal Atlas');
   assert.equal(await folders.count(), 90);
+  const last = folder('Drafts/Cut pages/Silver Strand/1879');
+  await last.evaluate(el => el.scrollIntoView({ block: 'center' }));
+  await last.click();
+  assert.ok(await p.locator('.thr-options').evaluate(el => el.scrollTop > 0));
+  await last.press('Space');
+  assert.equal(await last.getAttribute('aria-checked'), 'false');
   await find.fill('Eastmere in 1879');
   assert.match(await p.locator('[data-note]').first().textContent(), /The Tidal Atlas › Drafts › Cut pages › Eastmere › 1879/);
   await find.press('Enter');

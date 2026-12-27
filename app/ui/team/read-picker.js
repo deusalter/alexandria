@@ -7,6 +7,8 @@ const count = n => n.toLocaleString() + (n === 1 ? ' note' : ' notes');
 const parent = path => path.split('/').slice(0, -1).join('/');
 const trail = path => path.replaceAll('/', ' › ');
 const pageSize = 32;
+const names = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+const byName = (a, b) => names.compare(a.path, b.path);
 
 export function makeChoices(change, grown) {
   const find = h('input', { class: 'thr-find', type: 'text', placeholder: 'Find', 'aria-label': 'Find a chapter, folder or note', autocomplete: 'off' });
@@ -47,7 +49,6 @@ export function makeChoices(change, grown) {
       if (has(name)) numbers.push(tick('chapter ' + c.n, name, on, !c.open, set, n));
     });
     if (numbers.length) rows.push(h('div', { class: 'thr-nums', role: 'group', 'aria-label': 'Chapters' }, numbers));
-    const focus = row => row.button.focus();
     function show(row, on) {
       if (on) expanded.add(row.path); else expanded.delete(row.path);
       draw();
@@ -76,15 +77,14 @@ export function makeChoices(change, grown) {
           e.preventDefault(); e.stopPropagation();
           if (e.key === 'ArrowRight') {
             if (canOpen && !on) show(row, true);
-            else if (canOpen) focus(children[0]);
+            else if (canOpen) children.find(child => !child.button.disabled)?.button.focus();
           } else if (canOpen && on) show(row, false);
-          else if (row.over) focus(row.over);
+          else row.over?.button.focus();
         });
         rows.push(line);
       }
       for (const child of children.sort(byName)) branch(child, visible && on);
     }
-    const byName = (a, b) => a.path.localeCompare(b.path);
     for (const root of roots.sort(byName)) branch(root, true);
     if (word) {
       const matches = notes.filter(x => has(x.title) || has(x.path.split('/').at(-1)));

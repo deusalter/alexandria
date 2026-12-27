@@ -59,13 +59,13 @@ export function makeAsking(o) {
     const own = notes.includes(plan.page) ? plan.page : notes[0], rest = notes.filter((p) => p !== own), first = [notes.length > 2 ? `${notes.length.toLocaleString()} notes` : own ? base(own) : '', rest.length === 1 ? base(rest[0]) : '', chapters.length ? `chapter${chapters.length > 1 ? 's' : ''} ${ranges(chapters.map(no).sort((a, b) => a - b))}` : ''].filter(Boolean), word = (what, text, label) => h('button', { type: 'button', 'aria-expanded': String(pick === what), 'aria-label': `${label}: ${text}`, title: label, onclick: () => choose(what) }, text);
     told.replaceChildren(word('reads', against ? 'Reads all of it' : first.length ? first.join(', ') : 'Reads what it needs', 'Begins with'), plan.folders.length && !novel.folders.length ? word('folders', 'No notes', 'The notes of this novel') : '', ...(plan.about.novel ? [h('button', { type: 'button', role: 'switch', class: 'thr-against', 'aria-checked': String(against), onclick: () => { against = !against; const calls = plan.calls; look().then(() => { if (plan.calls === calls) whom(); told.querySelector('.thr-against')?.focus({ preventScroll: true }); }); hint(); } }, 'Against itself')] : []), h('button', { type: 'button', role: 'switch', class: 'thr-first', hidden: against, 'aria-checked': String(novel.showFirst), onclick: () => belongs({ showFirst: !novel.showFirst }) }, 'Show me first'));
     picker.hidden = !['reads', 'folders'].includes(pick); picker.classList.toggle('is-folders', pick === 'folders');
-    const finding = document.activeElement === picker.querySelector('.thr-find');
-    picker.replaceChildren(...(pick === 'reads' ? choices(plan, novel.folders.length ? [
+    const items = pick === 'reads' ? choices(plan, novel.folders.length ? [
       h('button', { type: 'button', class: 'thr-of', title: 'The notes of this novel', onclick: () => choose('folders') }, some(novel.folders.map(base))),
       rules ||= ruleLine({ work: novel.id }),
     ] : [])
-      : pick === 'folders' ? plan.folders.map((f) => { const b = tick(f, novel.folders.includes(f), false, () => belongs({ folders: novel.folders.includes(f) ? novel.folders.filter((x) => x !== f) : [...novel.folders, f] })); b.style.paddingInlineStart = 12 * (f.split('/').length - 1) + 'px'; b.lastChild.data = base(f); return b; }) : []));
-    if (finding) picker.querySelector('.thr-find')?.focus({ preventScroll: true });
+      : pick === 'folders' ? plan.folders.map((f) => { const b = tick(f, novel.folders.includes(f), false, () => belongs({ folders: novel.folders.includes(f) ? novel.folders.filter((x) => x !== f) : [...novel.folders, f] })); b.style.paddingInlineStart = 12 * (f.split('/').length - 1) + 'px'; b.lastChild.data = base(f); return b; }) : [];
+    // Leave Find and the scrolling list in place while a choice changes.
+    if (pick !== 'reads' || items[0] !== picker.firstElementChild) picker.replaceChildren(...items);
     if (k) [...picker.querySelectorAll('button')].find((b) => b.dataset.k === k)?.focus();
     o.grown();
   }
