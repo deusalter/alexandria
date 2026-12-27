@@ -1,4 +1,4 @@
-// Direction 4: The Pharos — 7 stills at 1920x1080.
+// Direction 4: The Pharos (v2) — 7 stills at 1920x1080.
 // Strictly >= 16px typography everywhere, ZERO uppercase labels, minimal words.
 import { runPharosDraws } from './pharos-art.js';
 
@@ -92,42 +92,47 @@ function lookSpecimenHtml(theme) {
     </article>`;
   };
 
-  const horizonRow = HORIZON_WORLDS.map((w) => {
-    const active = w.id === theme;
-    return `<span class="hz-world ${active ? 'is-lit' : ''}" style="font-family:${w.face};font-style:${w.style};">${w.name}</span>`;
-  }).join('');
+  // Render the horizon bar inside BOTH clipped day & night layers so every single name
+  // (including the one crossing the diagonal seam) stays 100% razor-sharp!
+  const makeHorizon = (side) => {
+    const items = HORIZON_WORLDS.map((w) => {
+      const active = w.id === theme;
+      return `<span class="hz-world ${active ? 'is-lit' : ''}" style="font-family:${w.face};font-style:${w.style};">${w.name}</span>`;
+    }).join('');
+    return `<nav class="hz-bar is-${side}" aria-label="Worlds">${items}</nav>`;
+  };
 
   return pageShell({
     theme,
     light: 'day',
     css: `
       .lk-cond {
-        position: absolute; top: 34px; z-index: 8;
+        position: absolute; top: 32px; z-index: 8;
         font-family: ${isLegenda ? '"Bodoni Moda", serif' : '"IM Fell Double Pica", serif'};
         font-style: italic; font-size: 20px; letter-spacing: 0.01em;
       }
       .lk-cond.day { left: 48px; color: ${isLegenda ? '#24232B' : '#3B2C1F'}; }
       .lk-cond.night { right: 48px; color: ${isLegenda ? '#D3CCBD' : '#E6D6BC'}; }
 
-      /* Twin reading sheet layers clipped seamlessly along the diagonal Pharos beam */
+      /* Twin full-viewport layers clipped cleanly along the diagonal Pharos beam (58.5% -> 49.5%) */
       .lk-layer { position: absolute; inset: 0; z-index: 4; pointer-events: none; }
-      .lk-layer.day { clip-path: polygon(0 0, 56.5% 0, 45.5% 100%, 0 100%); }
-      .lk-layer.night { clip-path: polygon(56.5% 0, 100% 0, 100% 100%, 45.5% 100%); }
+      .lk-layer.day { clip-path: polygon(0 0, 58.5% 0, 49.5% 100%, 0 100%); }
+      .lk-layer.night { clip-path: polygon(58.5% 0, 100% 0, 100% 100%, 49.5% 100%); }
 
       .lk-sheet {
-        position: absolute; left: 15.2vw; top: 9.8vh; width: 49vw;
-        padding: 36px 40px 42px;
+        position: absolute; left: 11.2vw; top: 9.2vh; width: 49.5vw;
+        padding: 36px 38px 42px;
       }
       .lk-sheet.is-mordant.is-day {
         background: rgba(243, 237, 221, 0.96); color: #24201C;
-        border: 1px solid rgba(36, 32, 28, 0.16);
-        box-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.52);
+        border: 1px solid rgba(36, 32, 28, 0.15);
+        box-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.55);
         font-family: "Libre Caslon Text", Georgia, serif;
       }
       .lk-sheet.is-mordant.is-night {
-        background: rgba(28, 21, 18, 0.94); color: #DECDB2;
-        border: 1.5px solid #6D4A33;
-        box-shadow: 0 0 0 5px rgba(16, 12, 10, 0.9);
+        background: rgba(24, 18, 15, 0.92); color: #DECDB2;
+        border: 1.25px solid rgba(132, 92, 62, 0.62);
+        box-shadow: 0 0 0 4px rgba(16, 12, 10, 0.85);
         font-family: "Libre Caslon Text", Georgia, serif;
       }
       .lk-sheet.is-legenda.is-day {
@@ -136,17 +141,17 @@ function lookSpecimenHtml(theme) {
         font-family: "Junicode", Georgia, serif;
       }
       .lk-sheet.is-legenda.is-night {
-        background: rgba(23, 21, 28, 0.94); color: #D3CCBD;
-        border-top: 1px solid #37333F; border-bottom: 1px solid #37333F;
+        background: rgba(22, 20, 28, 0.92); color: #D3CCBD;
+        border-top: 1px solid #3B3646; border-bottom: 1px solid #3B3646;
         font-family: "Junicode", Georgia, serif;
       }
 
       .lk-folio {
         font-family: ${isLegenda ? '"Bodoni Moda", serif' : '"Alegreya", serif'};
-        font-style: italic; font-size: 16px; margin-bottom: 20px; opacity: 0.72;
+        font-style: italic; font-size: 16px; margin-bottom: 18px; opacity: 0.72;
       }
       .lk-cols {
-        display: grid; grid-template-columns: 168px minmax(0, 1fr) 152px; gap: 26px; align-items: start;
+        display: grid; grid-template-columns: 168px minmax(0, 1fr) 156px; gap: 28px; align-items: start;
       }
       .lk-body { position: relative; }
       .lk-fathom {
@@ -172,9 +177,8 @@ function lookSpecimenHtml(theme) {
       .lk-sheet.is-legenda.is-day .lk-hl { background: rgba(243, 205, 43, 0.44); }
       .lk-sheet.is-legenda.is-night .lk-hl { background: rgba(243, 205, 43, 0.24); color: #F5EED8; }
 
-      /* Agent left-margin mark */
       .lk-gloss-md {
-        padding: 13px 15px; margin-top: 64px;
+        padding: 13px 15px; margin-top: 62px;
         font-family: "Brygada 1918", serif; font-size: 15.5px; line-height: 1.46;
       }
       .lk-gloss-md.day { background: #2D4E6D; color: #F0E7D4; }
@@ -183,7 +187,7 @@ function lookSpecimenHtml(theme) {
       .lk-gloss-md p { margin: 0; }
 
       .lk-gloss-lg {
-        padding: 4px 0 4px 14px; margin-top: 64px;
+        padding: 4px 0 4px 14px; margin-top: 62px;
         border-left: 2.5px solid #CF2F72;
         font-family: "IBM Plex Sans", sans-serif; font-size: 15.5px; line-height: 1.46;
       }
@@ -193,9 +197,8 @@ function lookSpecimenHtml(theme) {
       .lk-gloss-lg.night .lk-who { color: #FF7DB0; }
       .lk-gloss-lg p { margin: 0; }
 
-      /* Right-margin human note */
       .lk-note {
-        position: relative; margin-top: 158px; padding-left: 14px;
+        position: relative; margin-top: 154px; padding-left: 14px;
         font-family: "Alegreya", Georgia, serif; font-style: italic; font-size: 16.5px; line-height: 1.44;
       }
       .lk-sheet.is-mordant.is-day .lk-note { color: #3B2416; }
@@ -204,33 +207,31 @@ function lookSpecimenHtml(theme) {
       .lk-sheet.is-legenda.is-night .lk-note { color: #8D9CFF; }
       .lk-note p { margin: 0; }
       .lk-tether {
-        position: absolute; left: -24px; top: 12px; width: 28px; height: 1.4px;
+        position: absolute; left: -28px; top: 12px; width: 32px; height: 1.4px;
         background: currentColor; opacity: 0.72;
       }
 
-      /* Horizon band of the 11 worlds */
+      /* Horizon band of the 11 worlds — unboxed, resting right along the engraved horizon! */
       .hz-bar {
-        position: absolute; left: 16vw; right: 3.5vw; top: 71.2vh; z-index: 10;
+        position: absolute; left: 14.5vw; right: 3.5vw; top: 69.8vh;
         display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
-        padding: 8px 22px;
-        background: linear-gradient(90deg,
-          ${isLegenda ? 'rgba(243,243,238,0.88)' : 'rgba(243,237,221,0.88)'} 0%,
-          ${isLegenda ? 'rgba(243,243,238,0.86)' : 'rgba(243,237,221,0.86)'} 38%,
-          ${isLegenda ? 'rgba(22,19,29,0.84)' : 'rgba(16,12,10,0.84)'} 48%,
-          ${isLegenda ? 'rgba(22,19,29,0.88)' : 'rgba(16,12,10,0.88)'} 100%);
-        border-top: 1px solid ${isLegenda ? 'rgba(141,156,255,0.28)' : 'rgba(224,186,126,0.28)'};
-        border-bottom: 1px solid ${isLegenda ? 'rgba(141,156,255,0.18)' : 'rgba(224,186,126,0.18)'};
+        padding: 10px 6px 8px;
       }
-      .hz-world {
-        font-size: 16px; white-space: nowrap; transition: none;
-        color: ${isLegenda ? '#2F2E38' : '#3C3228'};
+      .hz-bar.is-day {
+        border-bottom: 1px solid ${isLegenda ? 'rgba(36, 35, 43, 0.24)' : 'rgba(59, 44, 31, 0.24)'};
       }
-      .hz-world:nth-child(n+6) { color: ${isLegenda ? '#C8C2D2' : '#C9B89C'}; }
+      .hz-bar.is-night {
+        border-bottom: 1px solid ${isLegenda ? 'rgba(141, 156, 255, 0.30)' : 'rgba(233, 186, 124, 0.30)'};
+      }
+      .hz-world { font-size: 16.5px; white-space: nowrap; }
+      .hz-bar.is-day .hz-world { color: ${isLegenda ? '#2A2933' : '#3A2F24'}; }
+      .hz-bar.is-night .hz-world { color: ${isLegenda ? '#D4CEE0' : '#D8C7AB'}; }
       .hz-world.is-lit {
-        font-size: 26px;
-        color: ${isLegenda ? '#8D9CFF' : '#A93E19'};
-        border-bottom: 2px solid currentColor; padding-bottom: 2px;
+        font-size: 27px;
+        border-bottom: 2px solid currentColor; padding-bottom: 3px;
       }
+      .hz-bar.is-day .hz-world.is-lit { color: ${isLegenda ? '#2438C8' : '#A93E19'}; }
+      .hz-bar.is-night .hz-world.is-lit { color: ${isLegenda ? '#8D9CFF' : '#E9A36B'}; }
 
       .lk-keep {
         position: absolute; right: 48px; bottom: 38px; z-index: 10;
@@ -246,9 +247,8 @@ function lookSpecimenHtml(theme) {
       <canvas id="c-look" class="full"></canvas>
       <div class="lk-cond day">${condDay}</div>
       <div class="lk-cond night">${condNight}</div>
-      <div class="lk-layer day">${makePage('day')}</div>
-      <div class="lk-layer night">${makePage('night')}</div>
-      <nav class="hz-bar" aria-label="Worlds">${horizonRow}</nav>
+      <div class="lk-layer day">${makePage('day')}${makeHorizon('day')}</div>
+      <div class="lk-layer night">${makePage('night')}${makeHorizon('night')}</div>
       <button class="lk-keep" type="button">${keepLabel}</button>
     `,
     draws: [{ id: 'c-look', w: 1920, h: 1080, fn: 'look', opts: { theme } }],
@@ -281,7 +281,7 @@ export const pharosStills = [
         .ph-title {
           margin: 0;
           font-family: "IM Fell Double Pica", Georgia, serif;
-          font-style: italic; font-weight: 400; font-size: 86px; line-height: 1;
+          font-style: italic; font-weight: 400; font-size: 88px; line-height: 1;
           color: #FAF0DC;
           text-shadow: 0 2px 32px rgba(246, 198, 118, 0.36), 0 4px 18px rgba(0, 0, 0, 0.72);
           letter-spacing: 0.01em;
@@ -328,7 +328,7 @@ export const pharosStills = [
           text-align: center;
         }
         .sh-1 { left: 55.5vw; top: 28.5vh; }
-        .sh-2 { left: 79.5vw; top: 33.2vh; }
+        .sh-2 { left: 79.5vw; top: 33.4vh; }
         .sh-name {
           margin: 0;
           font-family: "IM Fell Double Pica", Georgia, serif;
@@ -385,28 +385,23 @@ export const pharosStills = [
       light: 'night',
       css: `
         .ca-ship-name {
-          position: absolute; left: 75.5vw; top: 75.5vh; z-index: 6;
+          position: absolute; left: 75.5vw; top: 75.2vh; z-index: 6;
           transform: translateX(-50%); text-align: center;
+          padding: 4px 16px;
+          background: radial-gradient(ellipse at center, rgba(8, 6, 5, 0.78) 0%, rgba(8, 6, 5, 0) 75%);
           font-family: "IM Fell Double Pica", Georgia, serif;
-          font-style: italic; font-size: 22px; color: #F2DFBE;
-          text-shadow: 0 2px 14px rgba(0, 0, 0, 0.92);
-        }
-        .ca-ship-sub {
-          margin-top: 3px; font-family: "Alegreya", serif; font-style: normal;
-          font-size: 16px; color: #CCB898;
+          font-style: italic; font-size: 24px; color: #F4E3C4;
+          text-shadow: 0 2px 14px rgba(0, 0, 0, 0.95);
         }
         .ca-status {
           position: absolute; left: 48px; bottom: 38px; z-index: 6;
           font-family: "Alegreya", Georgia, serif; font-size: 17px; color: #DCCAA8;
-          text-shadow: 0 1px 10px rgba(0, 0, 0, 0.85);
+          text-shadow: 0 1px 10px rgba(0, 0, 0, 0.9);
         }
       `,
       body: `
         <canvas id="c-ashore" class="full"></canvas>
-        <div class="ca-ship-name">
-          Marrow Sound Vault
-          <div class="ca-ship-sub">Still laden · nothing moved</div>
-        </div>
+        <div class="ca-ship-name">Marrow Sound Vault</div>
         <div class="ca-status">920 of 1,840 notes copied</div>
       `,
       draws: [{ id: 'c-ashore', w: 1920, h: 1080, fn: 'coming-ashore' }],
@@ -425,16 +420,16 @@ export const pharosStills = [
           display: flex; justify-content: space-between; align-items: baseline;
           font-family: "Alegreya", Georgia, serif; font-size: 17px; color: #6E5E4C;
         }
-        .fp-top a, .fp-top button {
+        .fp-top button {
           color: #6E5E4C; border-bottom: 1px solid rgba(110, 94, 76, 0.35); padding-bottom: 2px;
         }
         .fp-sheet {
           position: relative; z-index: 5;
           width: min(1160px, 78vw); margin: 11.5vh auto 0;
           padding: 58px 72px 66px;
-          background: rgba(246, 240, 226, 0.94);
+          background: rgba(246, 240, 226, 0.95);
           border: 1px solid rgba(36, 32, 28, 0.14);
-          box-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.6), 0 28px 72px rgba(46, 34, 20, 0.10);
+          box-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.6), 0 28px 72px rgba(46, 34, 20, 0.09);
           color: #24201C;
         }
         .fp-grid {
@@ -465,7 +460,7 @@ export const pharosStills = [
           vertical-align: -4px; background: #A93E19;
         }
         .fp-margin {
-          margin-top: 238px; position: relative; padding-left: 16px;
+          margin-top: 266px; position: relative; padding-left: 16px;
           font-family: "Alegreya", Georgia, serif; font-style: italic;
           font-size: 18px; line-height: 1.5; color: #4A2B18;
         }
