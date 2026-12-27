@@ -2,6 +2,7 @@
 // One goes into the text as a quotation with its citation; what stands there already leads to its place in it.
 import { onFiles } from '../js/bus.js';
 import { h } from '../js/dom.js';
+import { inSight, putBack } from '../js/in-sight.js';
 import { marksIn } from './quoting.js';
 import { tree } from './questions.js';
 import { hang } from './scale.js';
@@ -33,9 +34,9 @@ export function open(place, o) {
   const both = (x) => { const el = h('div', { class: 'ask-both' }, [['supports', 'For'], ['contradicts', 'Against']].map(([k, name]) => h('section', { class: 'ask-' + k, 'aria-label': name }, h('h2', { 'aria-level': '3' }, name), list(x[k])))); el._hang = () => hang(el, { slot: o.slot, coming: o.coming, for: taken(x.supports).length, against: taken(x.contradicts).length }); return el; };
   const under = (x) => [taken(x.undecided).length ? h('section', { class: 'ask-undecided', 'aria-label': 'Undecided' }, list(x.undecided)) : null, taken(x.supports).length + taken(x.contradicts).length ? both(x) : null];
   function lay(q) {
-    const top = page.scrollTop, at = page.contains(document.activeElement) && document.activeElement.getAttribute('aria-describedby'); for (const b of beams) b.stop();
+    const rows = ['.ask-one', (x) => x.querySelector('blockquote').id], top = inSight(page, ...rows), at = page.contains(document.activeElement) && document.activeElement.getAttribute('aria-describedby'); for (const b of beams) b.stop();
     page.replaceChildren(...[h('section', { class: 'argue-one' }, q.id ? h('h1', { class: 'ask-claim' }, h('span', { class: 'big' }, q.title)) : null, under(q)), ...q.claims.filter((c) => c.id || full(c)).map((c) => h('section', { class: 'argue-one' }, c.title ? h('h2', { class: 'ask-claim' }, h('span', { class: 'big' }, c.title)) : null, under(c)))]);
-    beams = [...page.querySelectorAll('.ask-both')].map((x) => x._hang()); mark(); page.scrollTop = top; if (at) page.querySelector(`[aria-describedby="${CSS.escape(at)}"]`)?.focus({ preventScroll: true });
+    beams = [...page.querySelectorAll('.ask-both')].map((x) => x._hang()); mark(); putBack(page, top, ...rows); if (at) page.querySelector(`[aria-describedby="${CSS.escape(at)}"]`)?.focus({ preventScroll: true });
   }
   // What you have used already steps back a little, so that what is left stands out.
   function mark() { wrote = o.text(); used = marksIn(wrote); for (const b of page.querySelectorAll('.argue-take')) { const yes = !!there(b._link); b.textContent = yes ? 'Quoted' : 'Quote'; b.closest('.ask-one').classList.toggle('used', yes); } }

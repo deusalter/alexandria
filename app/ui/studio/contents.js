@@ -3,6 +3,7 @@
 import { offer, OPEN } from '../js/mind/templates.js';
 import { EditorSelection } from '../vendor/codemirror/state.js';
 import { h } from '../reader/set.js';
+import { inSight, putBack } from '../js/in-sight.js';
 import { lay, mark as only } from './rows.js';
 import { beginIn, writeIn } from './blank.js';
 import { add, bodyOf, headings, indexAt, joinUp, kin, move, moveHeading, moveScene, places, propsEnd, reach, remove, rename, scenes, section, sectionOf, sections, UNTITLED } from './text.js';
@@ -51,8 +52,9 @@ export function makeContents(o) {
   const opening = (t) => { let out = ''; for (const x of t.replace(/<!--[\s\S]*?(?:-->|$)/g, '').split(/\n[ \t]*\n/)) { const w = spoken(x); if (w) out += (out && ' ') + w; if (w && !/[.!?…,;:–—。！？-]["'”’»)」』]*$/.test(w)) break; } return out; };
   const first = (sc) => { const t = unnoted(st().sliceDoc(sc.from, Math.min(sc.to, sc.from + 4000))).slice(0, 400); return (opening(t.replace(/^(?:(?:#{1,3}[ \t].*|>[ \t]?\[![\w-]+\].*(?:\n>.*)*)(?:\n+|$))+/, '').split(/\n#{1,3}[ \t]/)[0]) || spoken(t)).split(' ').slice(0, 8).join(' '); };
   const rule = (n, most, goal) => h('i', { class: 'pp-rule', style: `--long:${(n / most * 100).toFixed(2)}%${goal ? `;--goal:${(Math.min(goal, most) / most * 100).toFixed(2)}%` : ''}`, 'data-goal': goal ? '' : null });
-  function draw(keep) {
-    const state = st(), all = sections(state), cur = indexAt(state, state.selection.main.head), key = keep || (rows[on] && rows[on].key), most = Math.max(1, ...all.map((s) => s.kind === 'chapter' ? Math.max(o.words(s), draft.more.get(s.n)?.target || 0) : 0)); rows = []; let no = 0; const out = [];
+  // calm: something changed while you may be looking at another row than the one that is chosen, and you stay there.
+  function draw(keep, calm = false) {
+    const at_ = calm && inSight(list, '.pp-row', (x) => x.id); const state = st(), all = sections(state), cur = indexAt(state, state.selection.main.head), key = keep || (rows[on] && rows[on].key), most = Math.max(1, ...all.map((s) => s.kind === 'chapter' ? Math.max(o.words(s), draft.more.get(s.n)?.target || 0) : 0)); rows = []; let no = 0; const out = [];
     const put = (r, cls, said, ...kids) => { r.el = h('div', { class: 'pp-row ' + cls, role: 'option', id: 'dk-' + r.key, 'aria-label': said, 'aria-selected': 'false' }, ...kids); r.el._r = r; rows.push(r); out.push(r.el); };
     for (const s of all) {
       const bare = !s.title.trim(), words = bare && s.kind === 'chapter' ? first({ from: propsEnd(st(), s) || s.body, to: s.end }) : '', text = shownName(s.title) || o.generic(s.i, state);   // one without a name is known by its first words
@@ -67,7 +69,7 @@ export function makeContents(o) {
         });
       }
     }
-    lay(list, [...out, gap]); let at = rows.findIndex((r) => r.key === key); if (at < 0) at = rows.findIndex((r) => r.i === cur && !r.inner); choose(Math.max(0, at), keep ? 'nearest' : null); sums();
+    lay(list, [...out, gap]); let at = rows.findIndex((r) => r.key === key); if (at < 0) at = rows.findIndex((r) => r.i === cur && !r.inner); choose(Math.max(0, at), keep && !calm ? 'nearest' : null); if (calm) putBack(list, at_, '.pp-row', (x) => x.id); sums();
   }
   function sums() { count.textContent = o.num(o.total()) + ' words'; day.textContent = o.today() === null ? '–' : o.num(o.today()); for (const g of [bookGoal, dayGoal, chapterGoal]) g.sync(); const { words, until: d, day: own } = o.goals(), due = o.share(); until.hidden = !words; by.set(d); by.button.classList.toggle('none', !d); dayGoal.placeholder = !own && due ? o.num(due) : '–'; if (document.activeElement !== title) title.value = titled(); }
   function choose(i, into = 'nearest') {
@@ -79,7 +81,7 @@ export function makeContents(o) {
   const head = (r) => { if (r.inner) return r.pos; const s = section(st(), r.i) || r.s; return s.kind === 'chapter' ? s.body : s.name; };
   // Into a chapter a template has just written you go to the place it left for you.
   const into = (r) => (!r.inner ? beginIn(st(), section(st(), r.i)) : null) ?? head(r);
-  const see = (r) => o.go(head(r), { focus: false, y: r.inner ? 60 : undefined }), later = () => { clearTimeout(wait); wait = setTimeout(() => { if (open) drag ? later() : draw(rows[on]?.key); }, 140); };   // never under a row you carry
+  const see = (r) => o.go(head(r), { focus: false, y: r.inner ? 60 : undefined }), later = () => { clearTimeout(wait); wait = setTimeout(() => { if (open) drag ? later() : draw(rows[on]?.key, true); }, 140); };   // never under a row you carry
   const step = (i) => { choose(i); clearTimeout(wait); wait = setTimeout(() => { if (open) { see(rows[on]); draw(rows[on].key); } }, 90); };
 
   // ---- changing it ----
@@ -148,15 +150,25 @@ export function makeContents(o) {
   list.addEventListener('pointerdown', (e) => { const r = e.target.closest('.pp-row')?._r; if (!r || e.button) return; list.focus({ preventScroll: true }); drag = { r, y: e.clientY, id: e.pointerId, on: false, to: null }; addEventListener('pointerup', () => { if (drag && !drag.on) drop(false); }, { once: true }); });   // let go beside the list: nothing was pressed
   list.addEventListener('pointermove', (e) => {
     if (!drag) return; if (!e.buttons) return drop(false); if (!drag.on) { if (Math.abs(e.clientY - drag.y) < 5) return; drag.on = true; list.setPointerCapture(drag.id); drag.r.el.classList.add('dragged'); }
-    const box = list.getBoundingClientRect(), y0 = e.clientY; let into = null; if (e.clientX < box.left - 40 || e.clientX > box.right + 40) { drag.into?.el.classList.remove('into'); drag.into = null; drag.at = false; gap.hidden = true; return; }   // carried out at the side, it is let go
+    drag.x = e.clientX; drag.y1 = e.clientY; over(); drag.roll ||= requestAnimationFrame((t) => roll(t, t));
+  });
+  // Held at the top or the bottom for a moment, the list goes on by itself, slowly at first, and the faster the nearer to the edge: from the last of sixty chapters to the first is one pull.
+  function roll(t, before) {
+    if (!drag?.on) return; drag.roll = requestAnimationFrame((next) => roll(next, t)); const box = list.getBoundingClientRect(), edge = Math.min(36 * (o.scale?.() || 1), box.height / 5); if (drag.at === false) return;
+    const deep = drag.y1 < box.top + edge ? drag.y1 - box.top - edge : drag.y1 > box.bottom - edge ? drag.y1 - box.bottom + edge : 0; if (!deep) { drag.left = 0; drag.held = null; return; }
+    drag.held ??= t; const sure = Math.min(1, (t - drag.held - 350) / 700); if (sure <= 0) return;   // to put it one place on is no reason to go
+    const by = (drag.left || 0) + sure * Math.max(-1.2, Math.min(1.2, deep / edge)) * Math.min(50, t - before) * 1.4, whole = Math.trunc(by), was = list.scrollTop; drag.left = by - whole; list.scrollTop += whole; if (list.scrollTop !== was) over();
+  }
+  function over() {
+    const box = list.getBoundingClientRect(), e = { clientX: drag.x, clientY: drag.y1 }, y0 = e.clientY; let into = null; if (e.clientX < box.left - 40 || e.clientX > box.right + 40) { drag.into?.el.classList.remove('into'); drag.into = null; drag.at = false; gap.hidden = true; return; }   // carried out at the side, it is let go
     if (drag.r.scene != null && y0 >= box.top && y0 < box.bottom) into = rows.find((x) => { const r = x.el.getBoundingClientRect(); return x.s.kind === 'chapter' && !x.inner && x.i !== drag.r.i && y0 >= r.top && y0 < r.bottom; }) || null;
     if (drag.into !== into) { drag.into?.el.classList.remove('into'); into?.el.classList.add('into'); drag.into = into; }
-    const heads = drag.r.heading != null && headings(st(), section(st(), drag.r.i)), near = heads && kin(heads, drag.r.heading), may = rows.filter((x) => heads ? near.includes(x.heading) : drag.r.scene != null ? x.scene != null : drag.r.s.kind === 'part' ? x.s.kind === 'part' : !x.inner); if (e.clientY < box.top + 30) list.scrollTop -= 12; else if (e.clientY > box.bottom - 30) list.scrollTop += 12;
+    const heads = drag.r.heading != null && headings(st(), section(st(), drag.r.i)), near = heads && kin(heads, drag.r.heading), may = rows.filter((x) => heads ? near.includes(x.heading) : drag.r.scene != null ? x.scene != null : drag.r.s.kind === 'part' ? x.s.kind === 'part' : !x.inner);
     const next = may.find((x) => { const r = x.el.getBoundingClientRect(); return e.clientY < r.top + r.height / 2; }); drag.to = next || null; drag.at = true;
     const end = (heads ? rows.findLast((x) => x.inner && x.pos <= heads[near.at(-1)].to) : drag.r.inner ? rows.findLast((x) => x.inner) : rows.at(-1)).el, y = next ? next.el.offsetTop : end.offsetTop + end.offsetHeight; gap.hidden = !!into; gap.style.top = y + 'px';
-  });
+  }
   function drop(yes) {
-    const g = drag; drag = null; gap.hidden = true; if (!g) return; g.r.el.classList.remove('dragged'); g.into?.el.classList.remove('into'); if (!g.on) { if (yes) { const same = twice && rows.find((x) => x.key === twice), r = same || g.r; pressed = r.key; was = null; choose(rows.indexOf(r)); if (same) { close(true); o.go(into(r)); } else { see(r); draw(r.key); } } return; }   // a click goes there; looking around with the arrows can be taken back with Escape
+    const g = drag; drag = null; gap.hidden = true; cancelAnimationFrame(g?.roll); if (!g) return; g.r.el.classList.remove('dragged'); g.into?.el.classList.remove('into'); if (!g.on) { if (yes) { const same = twice && rows.find((x) => x.key === twice), r = same || g.r; pressed = r.key; was = null; choose(rows.indexOf(r)); if (same) { close(true); o.go(into(r)); } else { see(r); draw(r.key); } } return; }   // a click goes there; looking around with the arrows can be taken back with Escape
     if (!yes || !g.at) return;
     const state = st(), l = state.field(places);
     if (g.into) { const c = section(state, g.into.i), at = scenes(state, c).length, t = carryScene(state, section(state, g.r.i), g.r.scene, c, at); if (t) { send(t, g.r); draw(`s${c.n}.${at}`); see(rows[on]); } return; }
