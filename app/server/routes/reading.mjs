@@ -31,7 +31,7 @@ function reader(req, root) {
       if (event === 'focus') entry.owner = client;
       if (entry.owner !== client) return { paused: true };
       entry.clock.observe(client, event, view);
-      if (event === 'blur') entry.owner = null;
+      if (event === 'blur' || event === 'end') entry.owner = null;
       return { pace: entry.clock.pace(view?.book) };
     },
   };
@@ -49,7 +49,7 @@ export const routes = [
   } },
   { method: 'POST', path: '/api/reading/clock', async handler(req, res, { archiveDir, readJsonBody, sendJson, httpError }) {
     const client = req.headers['x-alexandria-client'], { event, view } = await readJsonBody(req) || {};
-    if (!client || !['focus', 'move', 'pulse', 'jump', 'blur'].includes(event)) throw httpError(400, 'Unknown reading event.');
+    if (!client || !['focus', 'move', 'pulse', 'jump', 'blur', 'end'].includes(event)) throw httpError(400, 'Unknown reading event.');
     const entry = reader(req, archiveDir);
     const answer = entry.queue.then(() => entry.receive(client, event, view));
     entry.queue = answer.catch(() => {});
