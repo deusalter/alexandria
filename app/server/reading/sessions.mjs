@@ -101,20 +101,27 @@ export async function removeReading(root, selection) {
 }
 
 export async function restoreReading(root, trash) {
-  const raw = await fs.readFile(bin(root, trash), 'utf8'), byMonth = new Map();
-  for (const text of raw.trimEnd().split('\n')) {
-    const { month, i, line } = JSON.parse(text);
-    if (typeof month !== 'string' || !Number.isSafeInteger(i) || i < 0 || typeof line !== 'string' || line.includes('\n') || !parse(line))
-      throw httpError(409, 'This reading cannot be restored.');
-    location(root, month);
-    if (!byMonth.has(month)) byMonth.set(month, []);
-    byMonth.get(month).push({ i, line });
+  const byMonth = new Map();
+  try {
+    const raw = await fs.readFile(bin(root, trash), 'utf8');
+    for (const text of raw.trimEnd().split('\n')) {
+      const { month, i, line } = JSON.parse(text);
+      if (typeof month !== 'string' || !Number.isSafeInteger(i) || i < 0 || typeof line !== 'string' || /[\n\ufffd]/.test(line) || !parse(line))
+        throw httpError(409, 'This reading cannot be restored.');
+      location(root, month);
+      if (!byMonth.has(month)) byMonth.set(month, []);
+      byMonth.get(month).push({ i, line });
+    }
+  } catch (e) {
+    if (e.statusCode) throw e;
+    if (e.code === 'ENOENT') throw httpError(404, 'This reading is no longer in the trash.');
+    throw httpError(409, 'This reading cannot be restored.');
   }
   for (const [month, back] of byMonth) await untilKept(async () => {
     const source = await read(root, month), { lines } = source;
-    const present = new Set(lines.map(line => parse(line)?.id));
+    const present = new Set(lines.map(line => parse(line)?.id)), before = lines.length;
     for (const { i, line } of back) if (!present.has(parse(line).id)) lines.splice(i, 0, line);
-    await rewrite(root, month, source, lines);
+    if (lines.length !== before) await rewrite(root, month, source, lines);
   });
   return { restored: true };
 }

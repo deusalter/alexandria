@@ -214,6 +214,7 @@ body .reading-host.turning > .page-run { overflow: hidden; height: 100%; -webkit
 .read-foot button { font-family: var(--f-label); font-size: var(--t-2); line-height: var(--l-2); min-height: var(--control-h, 36px); padding: 0 var(--s-2); color: var(--ground-ink); white-space: nowrap; }
 .read-foot button:hover { background: var(--wash-1); } .read-foot button[aria-expanded=true] { background: var(--wash-2); box-shadow: inset 0 -2px 0 var(--accent); }
 .read-foot .read-time { flex: none; font: inherit; color: inherit; padding-inline: var(--s-2); outline-offset: -2px; }
+.reading-host:has(.book-end:not([inert]) .be-time) .read-time { display: none; }
 .read-n:not([hidden]):not(:empty) + .read-time::before { content: '·'; margin-inline-end: var(--s-2); }
 .read-year { flex: none; padding: .4em .55em; color: inherit; }
 .read-year::before { content: ""; display: block; width: .75em; height: .47em; border: 1px solid; border-radius: 100% 0; transform: rotate(-18deg); }
@@ -371,6 +372,9 @@ html[data-theme] .scan .text-title { font-size: calc(var(--t-5) * .84); line-hei
 /* After the last words: what to read next, bound as the theme binds it (js/places/book-end.js). */
 .book .book-end { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 calc(var(--line) * .8); margin-top: calc(var(--line) * 3); break-inside: avoid; text-indent: 0; text-align: start; }
 .book.scrolled .book-end { margin-bottom: calc(var(--line) * 2); }
+.book .book-end { position: relative; }
+.book .book-end span.be-time { position: absolute; inset: auto 0 100%; display: grid; align-content: center; height: calc(var(--line) * 3); font: italic calc(var(--read) * .9)/1.2 var(--f-text); text-align: center; color: var(--ink-soft); text-wrap: balance; user-select: none; }
+.book.turned .book-end.alone .be-time { top: 0; bottom: auto; max-height: calc(var(--page-h) * .12); }
 .book .book-end a { display: block; color: inherit; text-decoration: none; } .book .book-end span { display: block; }
 :is([data-theme=tacet], [data-theme=fairsheet]) .book .be-book { --next: 1; } [data-theme=glossa] .book .be-book { --next: 5 / 6; }
 [data-theme=glossa] .book .be-title { position: absolute; clip-path: inset(50%); }   /* there the drawing is its name */
