@@ -9,6 +9,10 @@ await t.runner.check('a project note follows its first words and a correction fo
   await t.restart();
   const page = await t.page('#library', { ready: '.lib-lead', w: 1920, h: 1080 });
   await visit({ page });
+  equal(await page.locator('.ns-body .sheet').evaluate(el => getComputedStyle(el).outlineStyle), 'none', 'no frame after Escape');
+  await page.locator('.sheet .md-block').first().click();
+  equal(await page.locator('.md-edit:focus').evaluate(el => getComputedStyle(el).outlineStyle), 'none', 'no frame while writing');
+  await page.keyboard.press('Escape');
   const home = path.join(t.dir, 'memory/notes', project), read = f => fs.readFileSync(path.join(home, f, 'Iris Venn.md'), 'utf8');
   const original = read('People');
   await page.locator('.ns-folder').click();

@@ -623,8 +623,8 @@ export async function note(P, at) {
       heading,
       title,
       rule?.mark,
-      !P.beside && worked,
       locationWord.word,
+      !P.beside && worked,
       !P.beside && h(
         'button',
         {
