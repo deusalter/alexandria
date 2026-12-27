@@ -111,6 +111,7 @@ await check('Studio Home distinguishes draft/plan/thought/empty forms, uses Cont
   // Right pane: "For this chapter" notes (no "Open" button per row), folder lines with counts, Find field, one-line New note at bottom
   equal(await p.locator('.sh-notes-head-title').textContent(), 'The notes of this book · 3', 'single book-notes count');
   equal(await p.locator('.sh-note-link').count(), 0, 'no redundant Open button beside each note');
+  await p.waitForSelector('.sh-note-title:has-text("Ines")');
   const shownNotes = await p.locator('.sh-note-title').allTextContents();
   ok(shownNotes.includes('Ines'), 'Ines note shown under For this chapter');
   ok(!shownNotes.includes('Unrelated Harbour'), 'unrelated note stays collapsed inside its folder');
@@ -452,6 +453,45 @@ await check('words being typed are never lost across Step back, Alt+move, folder
   const ch4Plans = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans;
   equal(ch4Plans['04'].status, 'drafted', 'stage-only Keep mine saves chosen stage');
   equal(ch4Plans['04'].plan, 'Remote words kept intact.', 'stage-only Keep mine never erases other window plan text');
+  await p.close();
+});
+
+await check('a book asks for counts and its own matches, then releases the connection when you leave', async () => {
+  const a = await t.archive({ title: 'Ferry', parts: [], chapters: [{ n: 1, title: 'The crossing', text: 'Orchard beside the river.' }] });
+  for (let i = 0; i < 80; i++) writeFile(a.dir, 'memory/notes/Ferry/Places/Sand ' + i + '.md', 'Behind the dunes. '.repeat(20));
+  writeFile(a.dir, 'memory/notes/Ferry/Places/Orchard.md', 'On the hill.');
+  writeFile(a.dir, 'memory/notes/Another/Orchard.md', 'Elsewhere.');
+  await a.api('GET', '/api/notes/tree?sync=1');
+  const p = t.watch(await (await t.context()).newPage());
+  const lists = [], cards = [];
+  p.on('request', r => { if (r.url().includes('/api/notes/list?')) lists.push(r.url()); });
+  p.on('response', r => { if (r.url().endsWith('/api/studio/notes')) cards.push(r); });
+  await p.goto(a.base + '/ui/index.html?nohint#studio');
+  await p.waitForSelector('.sh-note-title:has-text("Orchard")');
+  equal(lists.length, 0, 'no archive list');
+  const first = await cards[0].body();
+  ok(first.length < 1500, 'no excerpts for closed folders: ' + first.length);
+  const data = JSON.parse(first);
+  equal(data.notes.map(n => n.path), ['Ferry/Places/Orchard.md'], 'the chapter match belongs to this book');
+  equal(data.total, 81, 'the other titles are counted');
+  await p.click('.sh-folder-line:has-text("Places")');
+  await p.waitForSelector('.sh-folder-contents .sh-note-card');
+  equal((await cards.at(-1).json()).notes.length, 81, 'the folder is brought on demand');
+
+  await p.evaluate(() => {
+    const get = window.fetch;
+    window.fetch = (url, init) => {
+      if (!String(url).endsWith('/api/studio/notes') || !JSON.parse(init.body).find) return get(url, init);
+      window.pendingFind = init.signal;
+      return new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason)));
+    };
+  });
+  await p.fill('.sh-note-find', 'sand');
+  await p.waitForFunction(() => window.pendingFind);
+  await p.click('#places a[href="#human-memory"]');
+  await p.waitForSelector('.nc-dir');
+  ok(await p.evaluate(() => window.pendingFind.aborted), 'Find released when leaving');
+  ok(!lists.some(url => url.includes('recursive=false')), 'the tree already names every direct note');
   await p.close();
 });
 
