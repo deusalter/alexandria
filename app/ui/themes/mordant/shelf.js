@@ -186,7 +186,17 @@ function paint(canvas, what) {
     }
     ink(g, INK); canvas.removeAttribute('data-dry');
   };
-  // The shared queue checks this again just before sending a job.
+  // A whole row shares the wait. A slow card can answer every request and
+  // still take many seconds to reach the last spine. Use the flat colours
+  // for boards still in line, without giving up a sheet already painted.
+  const needed = () => {
+    if (!wanted() || reuse()) return false;
+    // Shader compilation and waiting behind Search cost no board its first turn.
+    const now = performance.now();
+    look.begun ??= now;
+    if (now - Math.max(mine.from, look.begun) < 4000) return true;
+    failed(); return false;
+  };
   Wash.away([job], ([picture]) => {
     remember(key, picture);
     if (wanted()) {
@@ -195,7 +205,7 @@ function paint(canvas, what) {
       soak(canvas, wet);
     }
     if (sheets.get(key) !== picture) picture.close();
-  }, { wanted: () => wanted() && !reuse(), failed });
+  }, { wanted: needed, failed });
 }
 /** The colour spreads in the drawing that already stands there: softly when it was long in coming, quickly when it was all but there. */
 function soak(canvas, wet) {
@@ -214,7 +224,7 @@ export function shelf(el, ctx) {
   el.classList.add('m-shelf', 'even');
   const line = h('canvas', { class: 'm-line' }), under = h('i', { class: 'm-under' }), stage = h('div', { class: 'm-stage' });
   el.append(stage);
-  let now = ctx, p = null, look = null, size = '', rows = [], shown = new Map(), watch = null;
+  let now = { ...ctx }, p = null, look = null, size = '', rows = [], shown = new Map(), watch = null;
   const night = () => document.documentElement.dataset.light === 'night';
   const unit = () => scale * textZoom();
 
@@ -337,9 +347,10 @@ export function shelf(el, ctx) {
   // A cover whose file has gone: the book is drawn again without one.
   function lost(w) { w.coverLost = true; const r = p.mode === 'case' && rowOf(w.id); if (r) paintCase(r); else if (el.isConnected) draw(); }
   el._update = (c) => {
-    const was = now, same = c.all === was.all && c.groups === was.groups; const before = el._chosen;
+    const was = now, same = c.all === was.all && c.groups === was.groups && c.preview === was.preview; const before = el._chosen;
     now = c; el._chosen = c.selected;
     if (!p) return;
+    if (same && before === c.selected && c.bind && !c.first && sizeNow() === size) return;
     if (p.mode === 'case' && same) { for (const id of new Set([before, c.selected])) { const r = rowOf(id); if (r && (r.done || id === c.selected)) paintCase(r); } /* the chosen book is there at once, to be said, whether or not its row has been come to */ bringIn(c.selected, true, c.first); } else draw();
   };
   el._chosen = ctx.selected;
