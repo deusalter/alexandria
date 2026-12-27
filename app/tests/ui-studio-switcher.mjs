@@ -295,13 +295,13 @@ await check('project-name switcher, Alt+P from Home and writing page, quick cros
   // Edit chapter 1 and hold its PUT open so chapter 2's Keep mine sits queued behind chapter 1
   holdCh1 = true;
   const waitCh1 = ch1Ready();
-  await p.click('.sh-card[data-n="1"]');
-  await p.waitForFunction(() => Number(document.querySelector('.sh-plan-pane')?.dataset.n) === 1);
+  await p.click('.sh-chapter[data-n="1"]');
+  await p.waitForFunction(() => Number(document.querySelector('.sh-pane-plan')?.dataset.n) === 1);
   await p.fill('.sh-plan-text', 'Chapter one held');
   await p.locator('.sh-plan-text').blur();
   await waitCh1;
   // Switch to chapter 2 while chapter 1 PUT is still held, click Keep mine (queued behind ch 1)
-  await p.click('.sh-card[data-n="2"]');
+  await p.click('.sh-chapter[data-n="2"]');
   await p.waitForSelector('.sh-plan-conflict');
   failPut = true;
   lastCh2Body = null;
@@ -322,7 +322,7 @@ await check('project-name switcher, Alt+P from Home and writing page, quick cros
   await p.evaluate((id) => { location.hash = `#studio/${id}/home`; }, vol2);
   await p.waitForFunction((id) => document.querySelector('.page.studio-home')?.dataset.ms === id, vol2);
   await p.evaluate((id) => { location.hash = `#studio/${id}/home?ch=2`; }, t.MS);
-  await p.waitForFunction((id) => document.querySelector('.page.studio-home')?.dataset.ms === id && Number(document.querySelector('.sh-plan-pane')?.dataset.n) === 2, t.MS);
+  await p.waitForFunction((id) => document.querySelector('.page.studio-home')?.dataset.ms === id && Number(document.querySelector('.sh-pane-plan')?.dataset.n) === 2, t.MS);
   const settledB = await p.evaluate(async () => {
     delete document.documentElement.dataset.saved;
     window.dispatchEvent(new Event('ax:save'));
