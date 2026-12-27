@@ -35,7 +35,6 @@ kit.registerTheme({
     reader: 'Folio',
     studio: 'Draft',
     'human-memory': 'Chronicle',
-    discovery: 'Conjectures',
     graph: 'Plain',
   },
   swatch: { ground: '#F5F1E6', leaf: '#F5F1E6', ink: '#1B1A17', accent: '#B8321A', chips: ['#F5F1E6', '#1B1A17', '#B8321A'] },

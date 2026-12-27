@@ -48,7 +48,7 @@ export async function comesBackIn(...names) {
       'The Reader': [['Reader', (app, n) => app.go(`#reader/${works[n % 3]}`)]],
       'Settings': [['Settings', '#settings'], ['Settings, archive', '#settings/archive'], ['Settings, keys', '#settings/keys']],
       'The Studio': [['Studio', `#studio/${ms}`], ['Export', `#export/${ms}`], ['Questions', `#questions/${ms}`], ['Sources', '#sources']],
-      'Drafts and days': [['Your draft', '#bring-in'], ['Earlier days', '#days'], ['Discoveries', '#discovery']],
+      'Drafts and days': [['Your draft', '#bring-in'], ['Earlier days', '#days']],
       'Notes': [['Notes', '#human-memory'], ['A folder', '#human-memory/f/Harbours'], ['A note', '#human-memory/n/Harbours/Tides.md'], ['Templates', '#human-memory/templates']],
       'The morning page, Ask and Search': [['The morning page', '#morning'],
         ['Ask', async ({ page }) => { await page.keyboard.press('@'); await page.locator('.dlg').first().waitFor(); await page.keyboard.press('Escape'); }],

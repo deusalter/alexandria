@@ -1222,7 +1222,6 @@ function rebuildMenu() {
           '#reader': 'go.reader',
           '#studio': 'go.studio',
           '#human-memory': 'go.memory',
-          '#discovery': 'go.discoveries',
           '#graph': 'go.graph',
         };
         const cmdId = map[hash];
