@@ -9,9 +9,10 @@ export async function prepare(dir) {
   for (const file of fs.readdirSync(books)) if (file !== 'w-moby-dick') fs.renameSync(path.join(books, file), path.join(dir, file));
 }
 export default async ({ page, shot }) => {
-  await page.locator('#book-w-moby-dick').click();
+  await page.waitForSelector('#book-w-moby-dick');
+  if (!await page.locator('#book-w-moby-dick[aria-selected=true]').count()) await page.keyboard.press('ArrowRight');
   await page.waitForSelector('.lib-passage[href^="#reader/"]');
   await shot('book');
-  await page.locator('#book-ms-the-salt-assize').click();
+  await page.keyboard.press('ArrowRight');
   await page.waitForSelector('.lib-passage[href^="#studio/"]');
 };

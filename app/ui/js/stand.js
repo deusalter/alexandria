@@ -127,7 +127,10 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     const u = units(), W = width(), room = roomNow(), sag = bend ? bend * W * (1 - Math.cos(.5 / bend)) : 0;
     const books = now.all.map(w => ({ id: w.id, title: spineTitle(titleOf(w)), mm: w.heightMm || (w.id.startsWith('ms-') ? 240 : 0), thick: w.spineMm || (w.id.startsWith('ms-') ? 30 : 0), reading: /reading/i.test(w.status || ''), marks: w.annotationCount, times: w.timesRead, came: w.lastOpened || w.acquired, least: inside || hasPicture(w) ? 0 : 48 * u + Math.max(longest(titleOf(w), word => onCover(word, 16 * u)), longest(w.author || '', word => Math.max(onCover(word, 15 * u), inSmall(word, 15 * u)))) }));
     const at = wide => lay({ books, groups: now.groups || [{ name: '', ids: books.map(b => b.id) }], W: wide, H: room.row - sag, caseH: room.case - sag, u, room: now.roomOrder, journal: !!now.bind, preview: now.preview, chosen: now.selected, still: now.still, air, apart, measure: onSpine, nameWide, partsOf });
-    let across = W; p = at(W);
+    const paired = inside && now.preview && W >= 880 * u && room.row >= 350 * u;
+    let across = paired ? W * .49 : W; p = at(across);
+    if (paired && p.scrolls) { across = W; p = at(W); }
+    else if (paired) p.paired = true;
     if (now.index) { const wide = now.index(!!p.scrolls); if (wide) p = at(across = W - wide); }
     if (bend && !p.paired && p.rows.length === 1) { const r = p.rows[0], by = Math.max(0, Math.min((across - r.end) / 2, across - p.width)); for (const x of [...r.books, ...r.names, ...r.runs]) { x.x += by; if (x.end) x.end += by; } r.end += by; } // in the middle of its arc
     look = { u, night: night(), small: p.mode === 'case', width: across, measure: onSpine, sag, bent };
@@ -213,7 +216,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     if (r) { fill(r); mark(); } else if (el.isConnected) draw();
   }
   el._update = c => {
-    const same = c.all === now.all && c.groups === now.groups; now = c;
+    const same = c.all === now.all && c.groups === now.groups && c.preview === now.preview; now = c;
     if (!p) return;
     if (p.mode === 'case' && same && !c.alone) { const r = rows.find(x => x.plan.books.some(b => b.id === c.selected)); if (r && !r.done) fill(r); /* the chosen book is there at once, to be said */ mark(); bringIn(c.selected, true, c.first); } else draw(); // alone: the book beside its details, which change
   };

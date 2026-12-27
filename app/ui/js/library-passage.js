@@ -52,8 +52,10 @@ export async function passage(w) {
       return { text: last ? quote.slice(...last) : quote, href: '#reader/' + mark.textId + '?at=' + encodeURIComponent(mark.id) };
     }
   }
-  const toc = (w.toc || []).filter(t => t.textId && t.chars !== 0);
-  const body = toc.filter(t => !/-pre-\d+$/.test(t.textId) && t.matter !== 'front');
+  // A lean catalogue may omit the contents, or group chapters under a section.
+  const toc = (done || !kept?.textId) && A.loadWorkTexts && A.get(w.id)
+    ? (await A.loadWorkTexts(w.id)).map(t => ({ ...t, textId: t.id })) : w.toc || [];
+  const body = toc.filter(t => !/-pre-\d+$/.test(t.textId) && t.matter !== 'front' && t.matter !== 'back');
   const last = toc[endsWith(toc.map(t => ({ id: t.textId, chars: t.chars })))];
   const id = done ? last?.textId : kept?.textId || body.find(t => t.textId === w.startTextId)?.textId || body[0]?.textId || w.startTextId;
   if (!id || !A.loadText) return;

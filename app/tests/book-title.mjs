@@ -29,3 +29,4 @@ try {
   assert.equal((await sourceFromWork(archive, work.id, { save: false })).source.title, title);
   console.log('PASS imported titles in the catalogue and citations, including an explicit edit');
 } finally { await fs.rm(archive, { recursive: true, force: true }); }
+console.log('failed: 0');
