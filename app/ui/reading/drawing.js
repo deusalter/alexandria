@@ -2,7 +2,7 @@ import { shape, wander } from '../js/dom.js';
 import { shift } from './days.js';
 
 export const months = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
-export function draw(svg, { days, today, colour, orbit, night, select, preview, describe, active, leaf }) {
+export function draw(svg, { days, today, colour, orbit, night, select, preview, describe, time, active, leaf }) {
   const single = days.length === 1, first = days[0].date, last = days.at(-1).date;
   const short = last <= shift(first, 6), year = +first.slice(0, 4);
   const until = last > today ? last : today;
@@ -76,7 +76,7 @@ export function draw(svg, { days, today, colour, orbit, night, select, preview, 
       const { x, y } = p.getPointAtLength(p.getTotalLength() * (single ? .4 : .06 + i * .14)), day = key.get(date);
       if (day) {
         mark(x, y, i % 2 ? 44 : -51, single ? 295 : 78 + Math.min(109, day.seconds / 32), day, i);
-        if (!single) label(x, y + (i % 2 ? -24 : 42), (Math.round(day.seconds / 60) || '<1') + ' min');
+        if (!single) label(x, y + (i % 2 ? -24 : 42), day.seconds < 30 ? '<1 min' : time(day.seconds));
       }
       if (!single) label(x, 485, new Date(date + 'T12:00').toLocaleDateString('en', { weekday: 'short', day: 'numeric' }));
     }
