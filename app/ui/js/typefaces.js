@@ -25,7 +25,7 @@ function adjusted(name) {
 }
 const aliases = new Map();
 let tune = {};
-export function chosen(store, voice, book) {
+export function chosenFace(store, voice, book) {
   const special = book && store.get('face.book.' + book, null);
   const value = special ?? tune[voice] ?? store.get('face.' + voice, '');
   return families.includes(value) || own(value) ? value : '';
@@ -55,7 +55,7 @@ export function choose(store, voice, book, id, face) {
 let applied;
 export function names(store, next = tune, preview, local) {
   tune = next;
-  const id = preview ?? chosen(store, 'interface');
+  const id = preview ?? chosenFace(store, 'interface');
   applied = id;
   resolveFace(id, () => { if (applied === id) names(store); });
   const face = local || family(id);

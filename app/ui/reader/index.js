@@ -1,4 +1,4 @@
-import { chosen, easier, family, own, resolveFace } from '../js/typefaces.js';
+import { chosenFace, easier, family, own, resolveFace } from '../js/typefaces.js';
 // The Reader: one book, open where you left it. mount(host, route, ctx) puts it in a place and returns
 // { destroy, focus, show(route) }. Everything it needs from the app comes in ctx; it knows no theme and no server.
 import { makeFlow } from './flow.js';
@@ -102,7 +102,7 @@ export function mount(host, route, ctx) {
     return `Read by a machine · ${ocrLanguageLabel(lang)}`;
   };
 
-  const faceId = () => chosen(store, 'reading', book.work.id);
+  const faceId = () => chosenFace(store, 'reading', book.work.id);
   let specimen;
   const edge = () => easier(specimen ?? faceId()) ? store.get('face.alignment.' + (specimen ?? faceId()), 'ragged') : type.edge;
   function setFace(id = faceId(), cut = family(id)) {

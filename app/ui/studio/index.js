@@ -1,4 +1,4 @@
-import { chosen, family, own, resolveFace } from '../js/typefaces.js';
+import { chosenFace, family, own, resolveFace } from '../js/typefaces.js';
 // The Studio: one manuscript, open where you left it. mount(host, route, ctx) puts it in a place and returns
 // { ready, destroy, focus, show(route) }. Everything it needs from the app comes in ctx; it knows no theme and no server.
 import { StateEffect, Transaction } from '../vendor/codemirror/state.js';
@@ -50,14 +50,14 @@ export function mount(host, route, ctx) {
   const label = h('div', { class: 'thread-label', hidden: true }), thread = h('div', { class: 'read-thread', 'aria-hidden': 'true' }), named = h('h1', { class: 'sr-only' }, ms.title), root = h('div', { class: 'reading-host desk-host' }, named, page, dock, foot, thread, label); host.append(root);
 
 
-  function setFace(id = chosen(store, 'writing'), cut = family(id)) {
+  function setFace(id = chosenFace(store, 'writing'), cut = family(id)) {
     if (cut) {
       page.style.setProperty('--f-you', cut + ', var(--theme-you)');
       page.style.fontSizeAdjust = own(id) || !id ? '.47' : 'none';
     } else {
       page.style.removeProperty('--f-you');
       page.style.removeProperty('font-size-adjust');
-      resolveFace(id, () => { if (!dead && chosen(store, 'writing') === id) { setFace(); dress(anchored); } });
+      resolveFace(id, () => { if (!dead && chosenFace(store, 'writing') === id) { setFace(); dress(anchored); } });
     }
   }
   setFace();

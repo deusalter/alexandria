@@ -1,14 +1,14 @@
 import { h, looks } from './dom.js';
 import { handLine, handMark } from './whole.js';
-import { choose, chosen, families, family, names, own, titleOf, voices } from './typefaces.js';
+import { choose, chosenFace, families, family, names, own, titleOf, voices } from './typefaces.js';
 
 const button = (label, onclick, attrs) => h('button', { type: 'button', onclick, ...attrs }, label);
 const classic = 'Call me Ishmael. Some years ago—never mind how long precisely—having little or no money in my purse, and nothing particular to interest me on shore, I thought I would sail about a little and see the watery part of the world.';
 export function faceList({ store, voice, book, words, size, host, preview, done }) {
-  looks('faces');
+  const styled = looks('faces');
   const settings = !preview, heading = voices[voice];
   let one = book && store.get('face.book.' + book, null) != null, closed = false, local = false, busy = false;
-  const scope = () => one ? book : null, selected = () => chosen(store, voice, scope());
+  const scope = () => one ? book : null, selected = () => chosenFace(store, voice, scope());
   const rule = h('div', { class: 'faces-rule' }), rows = h('div', { class: 'faces-rows' });
   const error = h('span', { role: 'status' }), field = h('input', { placeholder: 'Find a face', 'aria-label': 'Find a face', autocomplete: 'off' });
   const file = h('input', { type: 'file', hidden: true, accept: '.otf,.ttf,.woff,.woff2', onchange: () => add(file.files[0]) });
@@ -69,7 +69,7 @@ export function faceList({ store, voice, book, words, size, host, preview, done 
       choices.push(button(label, () => { one = value; back(); }, { 'aria-pressed': String(!!one === value) }));
     }
     head.replaceChildren(head.firstChild, ...choices);
-    handLine(rule, heading, { under: choices.filter(b => b.ariaPressed === 'true') });
+    styled.then(() => { if (!closed) handLine(rule, heading, { under: choices.filter(b => b.ariaPressed === 'true') }); });
   }
   async function computer() {
     local = true;

@@ -22,7 +22,7 @@
 .face-option b { font-weight: 400; font-size: var(--sample, var(--t-4)); line-height: 1.4; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .faces-foot { justify-content: space-between; padding-top: var(--s-2); border-top: 1px solid var(--rule); }
 .set-look .faces { height: clamp(calc(300 * var(--u)), 60vh, calc(620 * var(--u))); color: var(--ground-ink); }
-.set-look .face-option { grid-template-columns: var(--names) minmax(0,1fr); padding-block: var(--s-2); }
+.set-look .face-option { grid-template-columns: var(--names) minmax(0,1fr); padding-block: var(--s-1); }
 .set-look .faces-rows { margin-left: 0; }
 .set-look .faces-head strong { font-size: var(--t-5); }
 @media (max-width: 62em) {

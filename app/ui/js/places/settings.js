@@ -5,7 +5,7 @@ import { A, AGENTS, agentName, api, date, hasWords, isChapter, nameless, openCha
 import { on } from '../bus.js';
 import { every, keyLabel, run, whileTyping } from '../commands.js';
 import { h } from '../dom.js';
-import { chosen, family, resolveFace, titleOf, voices } from '../typefaces.js';
+import { chosenFace, family, resolveFace, titleOf, voices } from '../typefaces.js';
 import { faceList } from '../face-list.js';
 import { HELD, PLACE_KEYS } from '../everywhere.js';
 import { dayOf } from '../morning.js';
@@ -81,7 +81,7 @@ function look(host) {
   const slot = h('div');
   const choices = Object.entries(voices).map(([voice, label]) => {
     const say = () => {
-      const id = chosen(store, voice), name = titleOf(id);
+      const id = chosenFace(store, voice), name = titleOf(id);
       button.textContent = name;
       button.setAttribute('aria-label', label + ' · ' + name);
       button.style.setProperty('--cut', family(id));
@@ -90,7 +90,7 @@ function look(host) {
     const button = word('', () => {
       list?.destroy();
       row.hidden = true;
-      const words = row.querySelector('.look-words')?.textContent || FIRST.words;
+      const words = [...row.querySelector('.look-words')?.children || []].map(l => l.textContent).join(' ') || FIRST.words;
       list = faceList({ store, voice, host: slot, words, done() {
         list = null; row.hidden = false; say(); button.focus();
       } });
