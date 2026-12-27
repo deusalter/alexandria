@@ -11,6 +11,7 @@ import { makeTypeLine, fit, fits } from '../reader/type.js';
 import { letters, TYPE } from './letters.js';
 import { add, again as saidTwice, bodyOf, indexAt, joinUp, places, propsEnd, section, sectionOf, sections, split, structural, unseen, wordsIn } from './text.js';
 import { shownName } from './setting.js';
+import { selectionBar } from './selection-bar.js';
 import { makeEditor } from './editor.js';
 import { CALL } from './setting.js';
 import { enter } from './keys.js';
@@ -40,6 +41,7 @@ export function mount(host, route, ctx) {
   const ms = all.find((m) => m.id === wanted[0]) || (route.arg ? null : all[0]);
   if (!ms || route.arg === 'new') return all.length ? begin(host, { ctx, all }) : blankSheet(host, { ctx, open: (id) => mount(host, { arg: id, query: route.query }, ctx), table: (all) => begin(host, { ctx, all }) });
   const essay = /^essays?$/.test(ms.kind || ''), PLACE = 'place.' + ms.id;
+  let selection;
   let desk = null, type = { ...TYPE, near: true, ...fit({ ...TYPE, ...store.get('type.studio', {}) }) }, dead = false, draft = null, ed = null, view = null, sides = null, geo = null;
 
   // ---- the parts ----
@@ -313,6 +315,7 @@ export function mount(host, route, ctx) {
   }
   function key(e) {
     if (dead || !view || e.target.closest?.('.faces') || ctx.over?.(e) || (e.key.length === 1 && e.getModifierState?.('AltGraph'))) return false; /* AltGr types a sign */
+    if (selection?.key(e)) return true;
     if (desk?.pictures.key(e)) return true; if (macsPress(e)) return false; if (e.key === 'Escape') asked = null;
     if (round(e)) return true;
     if (optionWrites(e) && (e.key.length === 1 || e.key === 'Dead')) return false; if (beside?.key(e)) return true; if (beside?.holds(e)) return false;
@@ -336,6 +339,7 @@ export function mount(host, route, ctx) {
 
   // ---- opening it ----
   function update(u) {
+    selection?.update(u);
     if (u.docChanged) beside?.follow(u);
     if (kept && u.docChanged) kept.sel = kept.sel.map(u.changes);
     keepUp(u);
@@ -356,6 +360,7 @@ export function mount(host, route, ctx) {
     }, id: ms.id, root, essay, view: () => view, meta: () => draft.meta, patch: (what) => draft.patch(what), say, hush, saying: () => foot.classList.contains('saying'), words, announce: ctx.announce, printed: () => sides?.soon(), width: leftRoom, scale: () => geo.scale, see: (pos) => go(pos, { focus: false }), readAt, open: (what, more) => toggle(what, null, more), closed: (from, what = 'sources') => { press(buttons[what], false); refocus(from); }, dock, narrow: () => geo.narrow, sides: () => sides, save: () => draft.save(), follow: () => draft.check(true), title: (n) => { const s = n && sectionOf(st(), 'chapter', n); return s ? nameOf(s) : draft.meta.title || ms.title; }, worked: (n) => { buttons.work.textContent = 'Work' + (n ? ' ' + n : ''); }, to: (pos) => { sides?.still(); go(pos); }, told: (n) => { buttons.suggest.textContent = 'Edits' + (n ? ' ' + n : ''); } }); await desk?.pictures.learn(draft.doc); if (dead) return;
     ed = makeEditor({ parent: run, doc: draft.doc, undo: draft.undo, newN: () => draft.newN(), curl: type.curl, lang: ms.lang || 'en', label: over, unnamed: generic, titled, refs, cites: (state) => desk?.printed?.all(state), picture: desk?.pictures.draw, follow, onChange: update, extensions: [hits, clear, lone, desk?.extensions || [], blank(() => draft.meta)] }); view = ed.view;
     aChapter();
+    if (desk) selection = selectionBar({ root, view, say, ask() { desk.asked.close(); work(); }, note: () => onPage(() => sides.note()) });
     sides = makeSides({ printed: desk?.printed, press: desk?.press, placed: desk?.seat, seen: aside, view, page, dock, narrow: () => geo.narrow, remarks: () => ctx.remarks?.(ms.id) || [], letGo: () => ctx.letGo?.(), clear: () => shut(null), furniture: (P) => ctx.furniture?.(P), id: ms.id, opens: (what) => ctx.opens?.({ page }, what), title: () => { const s = now(); return s ? nameOf(s) : ''; } });
     sides.P.getEditorSelection = () => { const r = st().selection.main, seen = view.coordsAtPos(r.head), box = page.getBoundingClientRect(); let { from, to } = r, seenFrom = r.head; if (r.empty && !(seen && seen.top > box.top && seen.bottom < box.bottom)) seenFrom = from = to = view.posAtCoords({ x: box.left + box.width / 2, y: box.top + 2 * geo.line }, false); const s = section(st(), indexAt(st(), from)), open = struck(st().sliceDoc(s?.pos ?? 0, section(st(), indexAt(st(), to))?.end ?? st().doc.length), NOTES), told = (a, b) => open.slice(a - (s?.pos ?? 0), b - (s?.pos ?? 0)); if (r.empty) { const l = st().doc.lineAt(from), t = told(l.from, l.to), a = Math.max(t.lastIndexOf('. ', from - l.from - 1) + 1, 0), b = t.indexOf('. ', from - l.from); from = l.from + a; to = b < 0 ? l.to : l.from + b + 1; } sides.P.asked = r.empty ? Math.max(from, seenFrom) : from; const el = view.domAtPos(from).node, own = told(from, to), nth = own ? open.slice(0, from - (s?.pos ?? 0)).split(own).length : 0; return { nth, el: (el.nodeType === 1 ? el : el.parentElement).closest('.cm-line') || page, quote: bodyless(closed(own)), near: r.empty, block: null, textId: s ? `${ms.id}/${two(s.n)}` : ms.id }; };
     view.contentDOM.addEventListener('focus', () => { atName(true); if (tabbed) requestAnimationFrame(sight); });
@@ -393,6 +398,6 @@ export function mount(host, route, ctx) {
     ready, key, entitle, name: () => toggle('contents', null, 'title'), id: ms.id, get view() { return view; }, get draft() { return draft; }, get sides() { return sides; }, only: onlyPage, clear() { asked = null; for (const x of [contents, people, find, versions, days, desk?.sources]) if (x?.open) x.close(); }, beside: { readAt, quote: (q) => desk?.quote(q), focus: () => view?.focus(), stand }, get book() { return beside; },
     show(r) { const id = String(r.arg || ms.id).split('/')[0]; if (id !== ms.id) return false; if (r.arg && view) { const s = now(); if (`${ms.id}/${two(s?.n ?? 0)}` !== r.arg || r.query?.get?.('at') || r.query?.get?.('line')) landing({ ...r, fresh: true }); } return true; },
     leave() { if (view) contents?.commit(); if (view && telling && !dead && now()) keepPlace(now()); }, again() { if (!view) return; setFace(); desk?.pictures.back(); aloud?.draw(); contents?.commit(); beside?.resize(); dress(anchored); beside?.again(); sides.remarks(); arranged(); desk?.asked?.again(); ctx.only?.(!!only); }, retune() { setFace(); if (view) dress(); }, focus() { view ? view.focus() : page.focus?.(); }, save: () => { if (!draft || !view) return null; contents?.commit(); const more = desk?.pictures.still(); return more ? draft.last().then(() => more).then(() => draft.last()) : draft.last(); },
-    destroy() { if (view) contents?.commit(); removeEventListener('pagehide', going, true); removeEventListener('alexandria:closing', closing); dead = true; const closed = draft?.close(), late = desk?.pictures.leave(closed), left = late ? Promise.all([closed, late]).then(([ok]) => ok) : closed; cancelAnimationFrame(aiming); cancelAnimationFrame(drawing); aloud?.destroy(); clearTimeout(resting); clearTimeout(typing); clearTimeout(telling); clearTimeout(asking); clearTimeout(sayTimer); document.removeEventListener('pointermove', onMove); document.removeEventListener('mousedown', onDown, true); document.removeEventListener('click', onTap, true); clearTimeout(waking); document.removeEventListener('keydown', onKey, true); document.fonts.removeEventListener('loadingdone', faces); ro.disconnect(); full.disconnect(); wider.disconnect(); beside?.destroy(); contents?.destroy(); people?.destroy(); find?.destroy(); versions?.destroy(); days?.destroy(); desk?.destroy(); line.destroy(); sides?.destroy(); ed?.destroy(); ctx.quiet?.(false); ctx.only?.(false); root.remove(); return left; },
+    destroy() { if (view) contents?.commit(); removeEventListener('pagehide', going, true); removeEventListener('alexandria:closing', closing); dead = true; const closed = draft?.close(), late = desk?.pictures.leave(closed), left = late ? Promise.all([closed, late]).then(([ok]) => ok) : closed; cancelAnimationFrame(aiming); cancelAnimationFrame(drawing); aloud?.destroy(); clearTimeout(resting); clearTimeout(typing); clearTimeout(telling); clearTimeout(asking); clearTimeout(sayTimer); document.removeEventListener('pointermove', onMove); document.removeEventListener('mousedown', onDown, true); document.removeEventListener('click', onTap, true); clearTimeout(waking); document.removeEventListener('keydown', onKey, true); document.fonts.removeEventListener('loadingdone', faces); ro.disconnect(); full.disconnect(); wider.disconnect(); beside?.destroy(); contents?.destroy(); people?.destroy(); find?.destroy(); versions?.destroy(); days?.destroy(); selection?.destroy(); desk?.destroy(); line.destroy(); sides?.destroy(); ed?.destroy(); ctx.quiet?.(false); ctx.only?.(false); root.remove(); return left; },
   };
 }
