@@ -23,13 +23,14 @@ function makeBook(dir, id, title, chapters, lang = 'en', dirAttr = 'ltr') {
 }
 
 const enPara = 'The steady lantern swung above the chart table while the helmsman watched the silver line of the horizon brighten along the eastern shoals, counting each measured watch until the morning breeze arrived. ';
+const arShort = 'كان البحر هادئا تحت ضوء القمر الساطع بينما أبحرت السفينة بثبات نحو الأفق.';
 const arPara = 'كان البحر هادئا تحت ضوء القمر الساطع بينما أبحرت السفينة بثبات نحو الأفق البعيد، يحمل البحارة أملهم في بلوغ الميناء قبل طلوع الفجر الجديد على الساحل الهادئ. ';
 
 // Three English chapters: Ch 1 has 1 page (odd -> ends on left!), Ch 2 has ~3 pages (with a footnote on block 1!), Ch 3 has ~2 pages.
 makeBook(t.dir, 'w-recto-en', 'The Shared Spread', [
   {
     id: 't-recto-en-1', title: 'First Landing',
-    blocks: [{ id: 't-recto-en-1:1', n: 1, kind: 'p', text: 'Opening chapter ends cleanly on the left leaf. ' + enPara }],
+    blocks: [{ id: 't-recto-en-1:1', n: 1, kind: 'p', text: 'Opening chapter ends cleanly on the left leaf.' }],
   },
   {
     id: 't-recto-en-2', title: 'Second Harbor',
@@ -50,7 +51,7 @@ makeBook(t.dir, 'w-recto-en', 'The Shared Spread', [
 makeBook(t.dir, 'w-recto-ar', 'الكتاب المفتوح', [
   {
     id: 't-recto-ar-1', title: 'الفصل الأول', label: '١',
-    blocks: [{ id: 't-recto-ar-1:1', n: 1, kind: 'p', text: arPara }],
+    blocks: [{ id: 't-recto-ar-1:1', n: 1, kind: 'p', text: arShort }],
   },
   {
     id: 't-recto-ar-2', title: 'الفصل الثاني', label: '٢',
@@ -90,7 +91,7 @@ await check('opening pages omit folio numbers, next chapter opens live on the ri
   equal(startState.activeId, 't-recto-en-1', 'left page chapter stays active');
   equal(startState.placeId, 't-recto-en-1', 'where-you-stopped stays on left page chapter until turning on');
   equal(startState.pairedId, 't-recto-en-2', 'next chapter is mounted live on the right page');
-  ok(startState.rightX > innerWidth / 2 || startState.rightX > startState.leftX + 400, `right page sits across the fold (left=${startState.leftX}, right=${startState.rightX})`);
+  ok(startState.rightX > 960 || startState.rightX > startState.leftX + 400, `right page sits across the fold (left=${startState.leftX}, right=${startState.rightX})`);
   equal(startState.folios, ['', ''], 'neither chapter-opening page displays a folio number');
 
   // 2. Real interactions on the right page: highlight (M), footnote click, Find (F), and Note (N) all work and save to Ch 2!
@@ -109,6 +110,23 @@ await check('opening pages omit folio numbers, next chapter opens live on the ri
     return { ch1: ch1.annotations?.length || 0, ch2: ch2.annotations?.length || 0 };
   });
   equal(savedMarks, { ch1: 0, ch2: 1 }, 'highlight on the right page saves to the next chapter, not the left chapter');
+
+  // Note on the right page saves to Ch 2.
+  await p.evaluate(() => {
+    const blk = document.querySelector('.book.recto-pair [data-block="t-recto-en-2:1"]');
+    const w = document.createTreeWalker(blk, NodeFilter.SHOW_TEXT), tn = w.nextNode();
+    const r = document.createRange();
+    r.setStart(tn, 0); r.setEnd(tn, 16);
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+  });
+  await p.keyboard.press('n');
+  await p.waitForSelector('.book.recto-pair .note .nt');
+  await p.keyboard.type('Harbor note');
+  await p.keyboard.press('Escape');
+  await p.waitForFunction(async () => {
+    const ch2 = await (await fetch('/api/texts/t-recto-en-2/annotations')).json();
+    return (ch2.annotations || []).some((a) => a.note === 'Harbor note');
+  });
 
   // Footnote link on the right page opens Ch 2's footnote.
   await p.locator('.book.recto-pair .fnref').first().click();
@@ -172,13 +190,21 @@ await check('turning forward continues at page 2, and turning back returns to th
   await p.waitForFunction(() => Boolean(AX.state.page.flow.paired));
   equal((await sharedSpreadState()).ids, ['t-recto-en-1', 't-recto-en-2'], 'turning back from page 2 returns to the exact shared spread');
 
-  // Forward back to page 2, then reload (simulating closing & reopening app on page 2).
+  // Forward back to page 2, wait for saved place to flush, then reload (simulating closing & reopening app on page 2).
   await p.keyboard.press('ArrowRight');
   await p.waitForFunction(() => AX.state.page.flow.active?.id === 't-recto-en-2' && !AX.state.page.flow.paired);
-  await p.waitForTimeout(350);
+  await p.waitForFunction(() => location.hash === '#reader/t-recto-en-2' && AX.store.get('place.w-recto-en')?.textId === 't-recto-en-2');
   await p.reload();
   await p.waitForSelector('.book.turned.spread');
   await p.evaluate(() => document.fonts.ready);
+  await p.waitForFunction(() => AX.state.page.flow.active?.id === 't-recto-en-2');
+  const afterReload = await p.evaluate(() => ({
+    id: AX.state.page.flow.active.id,
+    rectoStart: Boolean(AX.state.page.flow.active.rectoStart),
+    sheet: AX.state.page.flow.place().sheet,
+    paired: AX.state.page.flow.paired?.id || null,
+  }));
+  equal({ id: afterReload.id, rectoStart: afterReload.rectoStart, sheet: afterReload.sheet }, { id: 't-recto-en-2', rectoStart: true, sheet: 2 }, `reload restored Ch 2 page 2 (${JSON.stringify(afterReload)})`);
   await p.keyboard.press('ArrowLeft');
   await p.waitForFunction(() => Boolean(AX.state.page.flow.paired));
   equal((await sharedSpreadState()).ids, ['t-recto-en-1', 't-recto-en-2'], 'after reload on page 2, turning back returns to the exact shared spread');
@@ -206,21 +232,20 @@ await check('turning forward continues at page 2, and turning back returns to th
     pairedId: AX.state.page.flow.paired?.id || null,
   }));
   equal(afterFontBack.pairedId, afterFontBack.rectoStart ? 't-recto-en-1' : null, 'after font size change, turning back matches current chapter ending parity');
-  // Restore scrolling mode in server state so subsequent checks start cleanly.
   await p.evaluate(() => AX.state.page.flow.setType({ size: 20, ownSize: false }));
-  await p.click('.read-foot button:text-is("Pages")');
-  await p.waitForSelector('.book.scrolled');
 });
 
 await check('if next chapter is not loaded yet, the right page stays empty and does not jump in while reading', async () => {
-  const p = await t.page('#reader/t-recto-en-1', { w: 1920, h: 1080, init: keepsNothing });
-  // Delay the fetch for chapter 2 so it is not ready when Pages mode mounts chapter 1.
+  // Start in scrolling mode by intercepting Ch 2 before opening Pages mode.
+  const p = await t.page('#library', { w: 1920, h: 1080, init: keepsNothing });
   let releaseCh2;
   const held = new Promise((r) => { releaseCh2 = r; });
   await p.route('**/api/texts/t-recto-en-2', async (route) => {
     await held;
     await route.continue();
   });
+  await p.evaluate(() => { location.hash = '#reader/t-recto-en-1'; });
+  await p.waitForSelector('.book[data-text="t-recto-en-1"]');
   if (!await p.evaluate(() => AX.state.page.flow.type.turned)) await p.click('.read-foot button:text-is("Pages")');
   await p.waitForSelector('.book.turned.spread');
   equal(await p.locator('.book.recto-pair').count(), 0, 'right page stays empty while next chapter is still loading');
@@ -235,6 +260,11 @@ await check('RTL books mirror the shared spread (next chapter opens on the left 
   await p.waitForSelector('.book.turned.spread');
   await p.evaluate(() => document.fonts.ready);
   await p.waitForFunction(() => Boolean(AX.state.page.flow.pageOf('t-recto-ar-2')));
+  const arInfo = await p.evaluate(() => {
+    const f = AX.state.page.flow, P = f.active, Q = f.pageOf('t-recto-ar-2');
+    return { pages: P.pages, endsLeft: P.endsLeft, rtl: f.rtl, pDir: P.own.dir, qDir: Q?.own.dir, sheets: P.sheets };
+  });
+  equal({ pages: arInfo.pages, endsLeft: arInfo.endsLeft, rtl: arInfo.rtl }, { pages: 1, endsLeft: true, rtl: true }, `RTL ch 1 is 1-page odd chapter (${JSON.stringify(arInfo)})`);
   await p.evaluate(() => AX.state.page.flow.settle());
   await p.waitForSelector('.book.turned.recto-pair[data-text="t-recto-ar-2"]');
   const rtlGeom = await p.evaluate(() => {

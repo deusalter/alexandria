@@ -71,7 +71,8 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
     shown = { book: id, ...part, kind, ...(part.also ? { also: { book: id, ...part.also, kind } } : {}) };
     const sameAlso = (!sent?.also && !shown.also) || (sent?.also?.chapter === shown.also?.chapter && sent?.also?.from === shown.also?.from && sent?.also?.to === shown.also?.to);
     const changed = !sent || sent.from !== shown.from || sent.to !== shown.to || sent.chapter !== shown.chapter || sent.kind !== shown.kind || !sameAlso;
-    if (!skip && sent && !sent.also && sent.chapter !== shown.chapter && sent.to === sent.length && !shown.from && flow.near(sent.chapter, 1) === shown.chapter) {
+    const endChapter = sent?.also || sent;
+    if (!skip && endChapter && endChapter.chapter !== shown.chapter && endChapter.to === endChapter.length && !shown.from && flow.near(endChapter.chapter, 1) === shown.chapter) {
       tell('end');
       sent = null;
     }

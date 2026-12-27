@@ -517,14 +517,18 @@ export function makeFlow(scroller, o) {
     P.page.style.removeProperty('--sink'); P.end?.classList.remove('alone'); anew(P); large(P); filled(P); pictures(P); level(P); keepWhole(P); pictures(P, true);
     if (P.end) { const up = [...(P.end.previousElementSibling?.getClientRects() || [])].at(-1); P.end.classList.toggle('alone', !!up && Math.abs(up.left - P.end.getBoundingClientRect().left) >= geo.measure); }
     const one = oneCol(); let cols = Math.max(1, Math.round((P.col.scrollWidth + geo.fold) / one));
-    if (geo.spread && cols === 2) {
+    if (geo.spread && !P.rectoStart && cols === 2) {
       const cRect = P.col.getBoundingClientRect();
-      const lastEl = [...P.col.children].findLast((e) => !e.classList.contains('blank') && !e.classList.contains('verso-blank') && e.getClientRects().length);
-      if (lastEl) {
-        const r = [...lastEl.getClientRects()].at(-1);
-        const dist = rtl(P) ? cRect.right - r.left - P.col.scrollLeft : r.right - cRect.left + P.col.scrollLeft;
-        if (dist <= geo.measure + 4) cols = 1;
+      let maxDist = 0;
+      for (const el of P.col.children) {
+        if (el.classList.contains('blank') || el.classList.contains('verso-blank')) continue;
+        for (const r of el.getClientRects()) {
+          if (!r.width && !r.height) continue;
+          const dist = rtl(P) ? cRect.right - r.left - P.col.scrollLeft : r.right - cRect.left + P.col.scrollLeft;
+          if (dist > maxDist) maxDist = dist;
+        }
       }
+      if (maxDist > 0 && maxDist <= geo.measure + 4) cols = 1;
     }
     const lead = geo.spread && P.rectoStart ? 1 : 0;
     const ownPages = Math.max(1, cols - lead);
@@ -544,6 +548,7 @@ export function makeFlow(scroller, o) {
     }
     X.rectoStart = rectoStart;
     dress(X);
+    X.col.scrollLeft = 0;
     const sheets = count(X);
     const res = { pages: X.pages, sheets, endsLeft: X.endsLeft, vertical: isVertical(X) };
     if (!wasConnected) {
@@ -795,14 +800,24 @@ export function makeFlow(scroller, o) {
       const qPages = fromRecto ? (paired.pages || 1) : 0;
       const fromVerso = Boolean(d < 0 && P.rectoStart && sheet === 0);
       if (fromRecto && qPages <= 1) { const after = near(id, 1); if (!after) return; id = after; }
+      if (fromVerso && paired && pairSide === 'verso' && paired.id === id) {
+        const pCols = (paired.pages || 1) + (paired.rectoStart ? 1 : 0);
+        if (pCols <= 2) { const beforeId = near(id, -1); if (!beforeId) return; id = beforeId; }
+      }
       arrive(); let Q; try { Q = await open(id); } catch (e) { if (!dead) o.onTrouble?.(e, () => turn(d)); return; }
       if (dead || active !== P) return;
       if (d > 0) {
         Q.rectoStart = Boolean(fromRecto && qPages > 1);
         Q.prevLastPage = Q.rectoStart ? P.pages : 0;
+      } else {
+        const Prev = pages.get(near(Q.id, -1));
+        const prevInfo = prevEndsLeftInfo(Q, Prev);
+        Q.rectoStart = Boolean(prevInfo?.endsLeft);
+        Q.prevLastPage = prevInfo?.pages || 0;
       }
       setActive(Q); under(Q);
-      sheet = d > 0 ? (Q.rectoStart ? Math.min(1, Q.sheets - 1) : 0) : (fromVerso ? Math.max(0, Q.sheets - 2) : Q.sheets - 1);
+      const skippedVerso = fromVerso && Q.id !== near(P.id, -1);
+      sheet = d > 0 ? (Q.rectoStart ? Math.min(1, Q.sheets - 1) : 0) : (fromVerso && !skippedVerso ? Math.max(0, Q.sheets - 2) : Q.sheets - 1);
       Q.col.scrollLeft = to(Q, sheet); settle(Q); know(); tell(); return;
     }
     const from = sheet;

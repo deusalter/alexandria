@@ -166,15 +166,15 @@ html[data-theme] .book:is(.turned, .leaf-turned).close .book-title ~ :is(.chap, 
 .book:is(.turned, .leaf-turned) .blank { break-before: column; height: 1px; }
 .book:is(.turned, .leaf-turned) .verso-blank { break-after: column; height: 1px; }
 .book.turned.recto-pair, .book.turned.verso-pair { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
-.book.turned:is(.recto-pair, .verso-pair) :is(.furniture, .tethers, .margin.left) { display: none; }
+.book.turned:is(.recto-pair, .verso-pair) :is(.furniture, .tethers) { display: none; }
 .book.turned:is(.recto-pair, .verso-pair) .reading-body { pointer-events: none; }
 .book.turned:is(.recto-pair, .verso-pair) .column { width: var(--measure); pointer-events: auto; }
 .book.turned.recto-pair:not([dir=rtl]) .column { margin-left: calc(var(--measure) + var(--fold)); }
 .book.turned.recto-pair[dir=rtl] .column { margin-left: 0; margin-right: calc(var(--measure) + var(--fold)); }
 .book.turned.verso-pair:not([dir=rtl]) .column { margin-left: 0; margin-right: calc(var(--measure) + var(--fold)); }
 .book.turned.verso-pair[dir=rtl] .column { margin-left: calc(var(--measure) + var(--fold)); }
-.book.turned:is(.recto-pair, .verso-pair) .margin.right { pointer-events: none; }
-.book.turned:is(.recto-pair, .verso-pair) .margin.right > :not([hidden]) { pointer-events: auto; }
+.book.turned:is(.recto-pair, .verso-pair) :is(.margin.left, .margin.right) { pointer-events: none; }
+.book.turned:is(.recto-pair, .verso-pair) :is(.margin.left, .margin.right) > :not([hidden]) { pointer-events: auto; }
 .book.recto-measure { position: absolute; inset: 0; opacity: 0; pointer-events: none; z-index: -1; }
 
 /* Open book: edge-to-edge full-window book (or centered on ultrawide > 2.2:1), overlaid bars, spine fold, stacks, and outer-foot folios. */
