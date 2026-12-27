@@ -749,7 +749,7 @@ function drawn(b, src, ctx) {
         closed = lines.length > 1 && shuts(lines.at(-1), fenceMatch[1]),
         lang = fenceMatch ? lines[0].slice(fenceMatch[0].length).trim().split(/\s+/)[0].toLowerCase() : '';
       const words = lines.slice(1, closed ? -1 : undefined).join('\n');
-      if ((lang === 'base' || lang === 'dataview') && ctx.base) return ctx.base(words, lang);
+      if (['base', 'dataview', 'tasks'].includes(lang) && ctx.base) return ctx.base(words, lang);
       return h('pre', { 'data-lang': lang || null }, h('code', null, words));
     }
     case 'indented':
@@ -880,6 +880,7 @@ function drawn(b, src, ctx) {
       return quoteEl;
     }
     default:
+      if (/^\s*\^[A-Za-z0-9-]+\s*$/.test(text)) return h('p', { class: 'md-id', hidden: true }); // the name of the block above it, for links
       return h('p', { class: text.split('\n').every(l => LINK_DEF.test(l)) ? 'md-aside' : null }, inline(text, ctx));
   }
 }

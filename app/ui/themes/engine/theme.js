@@ -58,6 +58,7 @@ kit.registerTheme({
     opening: kit.later(() => import('./opening.js').then((m) => m.opening)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     here: kit.later(() => import('./strand.js').then((m) => m.here)),
+    balance: kit.later(() => import('./balance.js').then((m) => m.balance)),
     // The theatre: books in outline on a graduated arc, ruled across as far up as you have read, a red ray for your notes.
     shelf(container, ctx) {
       kit.stand(container, ctx, {

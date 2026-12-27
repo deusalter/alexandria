@@ -100,15 +100,19 @@ function placed(row, chapter, n, z) {
   return { a, b, block: a.id, start: a.letters.at[n - row.from[a.i]], stop: b.letters.end[z - row.from[b.i]], ...(a !== b && { to: b.id }) };
 }
 
+/** The marks around a whole speech are no words. */
+const WORDS = /[\p{L}\p{N}]/u;
 /** The words of a paragraph that stand before or after a place in it, cut at a word. */
 const after = (s) => {
   const t = s.replace(/^[^\p{L}\p{N}“„«"‘(]+/u, '').trimEnd();
+  if (!WORDS.test(t)) return '';
   if (t.length <= AFTER) return t;
   const full = /^[\s\S]{40,130}?[.!?;](?=["”’]?\s)["”’]?/u.exec(t);
   return full ? full[0] : t.slice(0, AFTER).replace(/[\s,;:]+\S*$/, '') + '…';
 };
 const before = (s) => {
-  const t = s.trimStart().replace(/\s+$/, '');
+  const t = s.trim().replace(/(?:^|\s+)[“„«"‘‚(]+$/u, ''); // the mark that opens what you quote is not left hanging; one that closes stands at its word
+  if (!WORDS.test(t)) return '';
   if (t.length <= AFTER) return t;
   return '…' + t.slice(-AFTER).replace(/^\S*\s+/, '');
 };
