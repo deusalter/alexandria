@@ -49,6 +49,8 @@ try {
   await page.keyboard.press('Enter');
   await page.waitForSelector('.note-beside .sheet');
   assert.ok((await page.innerText('.note-beside')).includes(words));
+  await page.click('.beside-shut');
+  await pair.waitFor();
   await page.getByRole('button', { name: 'It is meant', exact: true }).click();
   await page.getByText('Nothing found', { exact: true }).waitFor();
   assert.equal(await pair.count(), 0);

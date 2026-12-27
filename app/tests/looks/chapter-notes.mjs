@@ -33,7 +33,7 @@ export function prepare(dir) {
   for (const [name, text] of Object.entries(notes)) fs.writeFileSync(path.join(folder, name + '.md'), text);
   return path.join(ms, file);
 }
-export default async function show({ page, shot }) {
+export default async function show({ page, shot, empty = false }) {
   const file = key => title + '/' + key + '.md';
   const found = ['Inside was the brass key to the ferry office.', 'She had tied that thread herself, on a morning in May when the ferry was new'].map((words, i) => {
     const name = Object.keys(notes)[i], path = file(name);
@@ -41,7 +41,7 @@ export default async function show({ page, shot }) {
       first: { ref: id + '/01', n: 1, at: chapter.indexOf(words), words, before: '', after: '' },
       second: { ref: 'note:' + path, title: name, path, words: notes[name], at: 0, before: '', after: '' } };
   });
-  const back = { id: 'a-0001', agent: 'claude', checkNotes: true, state: 'done', found, calls: 1, changes: [], pages: [], gone: [],
+  const back = { id: 'a-0001', agent: 'claude', checkNotes: true, state: 'done', found: empty ? [] : found, calls: 1, changes: [], pages: [], gone: [],
     ask: 'Does this chapter contradict my notes?', about: { n: 1 }, reads: { chapters: [1], notes: Object.keys(notes).map(file) }, thread: { hits: [.5], from: 0, to: 1 } };
   let asked = [];
   await page.route('**/api/agents', r => r.fulfill({ json: [{ id: 'claude', installed: true }] }));
@@ -60,8 +60,9 @@ export default async function show({ page, shot }) {
   await page.waitForSelector('.thr-check-notes');
   await page.waitForSelector('.thr-who .mk-name');
   await page.evaluate(() => document.fonts.ready);
-  await shot('ask');
+  if (!empty) await shot('ask');
   await page.click('.thr-check-notes');
+  if (empty) { await page.waitForSelector('.thr-read-notes'); return; }
   await page.waitForSelector('.thr-pair', { state: 'attached' });
   if (!await page.locator('.thr-pair').first().isVisible()) await page.locator('.said-spot').first().click();
   await page.mouse.move(1, 1);
