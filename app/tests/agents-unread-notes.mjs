@@ -9,11 +9,13 @@ import { setFoldersAgentAccess } from '../server/notes/privacy.mjs';
 import { closeNoteIndex, syncNoteIndex } from '../server/notes/index-db.mjs';
 import { closeArchiveIndex } from '../server/index-db.mjs';
 import { filterOutboundItems, previewOutbound } from '../server/memory/privacy.mjs';
+import { reachOf } from '../server/team/novel.mjs';
 import { privateGroups } from '../server/graph-private.mjs';
 
 const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'notes-reading-'));
 const root = path.join(dir, 'memory', 'notes');
 const stat = fs.stat;
+const readFile = fs.readFile;
 const readdir = fs.readdir;
 try {
   await fs.mkdir(path.join(root, 'Coast'), { recursive: true });
@@ -23,6 +25,11 @@ try {
   const file = path.join(root, 'Coast', 'Visit.md');
   await fs.writeFile(file, 'Sandpipers flew across the inlet at noon.');
   await syncNoteIndex(dir);
+  const novel = { id: 'ms-coast', title: 'Coast', folders: ['Coast'] };
+  const story = path.join(dir, 'manuscripts', novel.id);
+  await fs.mkdir(story, { recursive: true });
+  await fs.writeFile(path.join(story, '01-day.md'), 'By the sea.');
+  await fs.writeFile(path.join(story, 'manuscript.json'), JSON.stringify({ ...novel, kind: 'novel', chapters: [{ n: 1, file: '01-day.md', title: 'Day' }] }));
   const agent = createMcpDispatcher({ archiveDir: dir, agent: 'claude' });
   const ask = async (name, args) => {
     const response = await agent.handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } });
@@ -38,6 +45,9 @@ try {
     assert.equal(parts.allowed.length, Number(open));
     const preview = await previewOutbound(dir, { agent: 'claude', contextItems: [item] });
     assert.equal(preview.excluded.length, Number(!open));
+    const reach = await reachOf(dir, novel, { n: 1 });
+    assert.equal(reach.chapters[0].open, true);
+    assert.equal(reach.notes.find(n => n.path === 'Coast/Visit.md').open, open);
     const hidden = await privateGroups(dir, { clusters: [{}, {}], nodes: [{ cluster: 1, ref: item.ref }] });
     assert.deepEqual([...hidden], open ? [] : [1]);
   }
@@ -67,11 +77,25 @@ try {
     ? Promise.reject(Object.assign(new Error('busy'), { code: 'EBUSY' }))
     : readdir(at, opts);
   assert.ok(!/sandpipers/i.test(await read()));
-  assert.equal((await filterOutboundItems(dir, [item])).allowed.length, 0);
+  assert.doesNotMatch(await list(), /busy|isError":true|sandpipers/i);
+  await outgoing(false);
   fs.readdir = readdir;
+  await outgoing(true);
+  const first = path.join(root, 'Unshared.md');
+  await fs.writeFile(first, 'We counted five small boats sailing into the bay.');
+  const second = path.join(root, 'Coast', 'Boats.md');
+  await fs.copyFile(first, second);
+  fs.readFile = (at, ...args) => at === first
+    ? Promise.reject(Object.assign(new Error('busy'), { code: 'EBUSY' }))
+    : readFile(at, ...args);
+  assert.equal(await learnNoteRules(dir), false);
+  fs.readFile = readFile;
+  assert.equal(await learnNoteRules(dir), true);
+  assert.equal((await filterOutboundItems(dir, [{ ...item, ref: 'note:Coast/Boats.md' }])).allowed.length, 0);
   await outgoing(true);
   console.log('PASS agents wait for a finished read of the archive');
 } finally {
+  fs.readFile = readFile;
   fs.stat = stat;
   fs.readdir = readdir;
   closeNoteIndex(dir);
