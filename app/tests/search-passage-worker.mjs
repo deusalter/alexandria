@@ -7,7 +7,7 @@ import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { generateSyntheticArchive } from '../scripts/seed-generator.mjs';
 import { retainArchiveIndex, releaseArchiveIndex } from '../server/archive.mjs';
-import { searchArchive } from '../server/search.mjs';
+import { findPassages, searchArchive } from '../server/search.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
 
 const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-rank-'));
@@ -44,6 +44,20 @@ try {
   assert.ok(empty.counts.memory > 0, 'other kinds still count');
   const page = await same({ q: 'the', limit: 4 });
   assert.ok(page.hits.length);
+  assert.ok(page.hits.every(hit => hit.kind === 'passage'));
+  // Both the agent server and the two-reader tool enter through findPassages.
+  // The writer's page must never answer their requests, even with a signal.
+  const before = calls;
+  let checked = 0;
+  const agentHits = await findPassages(dir, {
+    q: 'the', kinds: 'passage', signal: new AbortController().signal,
+    mayRead() { checked++; return false; },
+  });
+  assert.ok(checked > 0);
+  assert.deepEqual(agentHits, []);
+  assert.equal(calls, before);
+  assert.equal((await searchArchive(dir, { q: 'halcyon', kind: 'memory', signal: new AbortController().signal })).hits.length, 1);
+  assert.equal(calls, before);
   await same({ q: 'the', offset: 4, limit: 3 });
   await same({ q: '"the water"', workId: page.hits[0].workId });
   await same({ q: 'horizons tide', near: 'horizons tide' });

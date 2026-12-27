@@ -1,6 +1,6 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { privacyVersion, readJob } from './read-jobs.mjs';
+import { readJob } from './read-jobs.mjs';
 import { httpError } from './http.mjs';
 import { alike, asPrinted, ASKING, begunDotted, bestIn, COMMON, dotted, elided, enough, fold, GOES_ON, holdsWhole, HOW, HYPHEN, inHebrew, isPhrase, isSmall, leads, loosely, mayPart, nearly, outgrown, PARTED, seek, telling, telltale, termsOf, UNSPACED } from '../ui/js/match.js';
 import { anyForm, apart, bare, forIndex, nearForIndex } from './bare.mjs';
@@ -1282,6 +1282,15 @@ export async function placesIn(archiveDir, workId, q) {
   });
 }
 
+// The writer's passage page contains only books. Other kinds contribute
+// counts, never note text or permission badges. Temporary holds on notes
+// belong to agent access, which always goes through findPassages below.
+async function passageRules(dir) {
+  const { getExclusions } = await import('./memory/privacy.mjs');
+  const { items, allow } = await getExclusions(dir);
+  return JSON.stringify([items, allow]);
+}
+
 /**
  * Full-text search over books, notes, manuscripts, memories, linked notes, agent memory, and agent replies.
  */
@@ -1633,12 +1642,10 @@ export async function searchArchive(archiveDir, opts = {}, snapshot = null) {
       if (!signal || opts.kind !== 'passage' || order !== 'relevance' ||
           idx.inMemory || idx.readOnly || getActiveArchiveIndex(archiveDir) !== idx) return rank(idx);
       const rev = idx.getRevision();
-      const [rules, result] = await Promise.all([
-        privacyVersion(archiveDir),
-        readJob(archiveDir, { kind: 'passages', file: idx.dbPath, dir: idx.archiveDir, query, rev }, { signal }),
-      ]);
+      const rules = await passageRules(archiveDir);
+      const result = await readJob(archiveDir, { kind: 'passages', file: idx.dbPath, dir: idx.archiveDir, query, rev }, { signal });
       if (idx.closed || getActiveArchiveIndex(archiveDir) !== idx) break;
-      const current = await privacyVersion(archiveDir);
+      const current = await passageRules(archiveDir);
       signal.throwIfAborted();
       if (result && !idx.closed && current === rules && idx.getRevision() === rev) {
         return { ...result, tookMs: Math.round((performance.now() - t0) * 100) / 100 };
