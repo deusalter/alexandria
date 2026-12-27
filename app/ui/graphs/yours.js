@@ -325,7 +325,7 @@ export function yours(archive) {
 
   function draw() {
     const { w, h, dpr } = size,
-      shade = k => (stand && !stand.has(k) ? 1 - 0.84 * dim : 1) * came.there(k);
+      shade = k => (stand && !stand.has(k) ? 1 - 0.88 * dim : 1) * came.there(k);
     pen.setTransform(dpr, 0, 0, dpr, 0, 0);
     pen.clearRect(0, 0, w, h);
     painter.under(pen, dim);
@@ -337,19 +337,19 @@ export function yours(archive) {
         const path = new Path2D();
         path.moveTo(...a);
         path.quadraticCurveTo(...by, ...b);
-        pen.globalAlpha = dim * 0.55;
+        pen.globalAlpha = dim * 0.72;
         pen.strokeStyle = painter.halo;
-        pen.lineWidth = 3;
+        pen.lineWidth = 3.6;
         pen.stroke(path);
-        pen.globalAlpha = dim * 0.95;
+        pen.globalAlpha = dim;
         pen.strokeStyle = painter.thread;
-        pen.lineWidth = 1.1;
+        pen.lineWidth = 1.6;
         pen.stroke(path);
       }
       pen.globalAlpha = 1;
     }
     painter.dots(pen, shade);
-    painter.names(pen, f => (stand && !part.folders[f].notes.some(k => stand.has(k)) ? 1 - 0.7 * dim : 1) * notes.begun[f]);
+    painter.names(pen, f => (stand && !part.folders[f].notes.some(k => stand.has(k)) ? 1 - 0.84 * dim : 1) * notes.begun[f]);
     titles();
   }
 

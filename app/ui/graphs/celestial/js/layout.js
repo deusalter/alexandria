@@ -174,8 +174,32 @@ export function buildSky(A, N, seed) {
   const size = lay.size;
   const rnd = mulberry32(seed * 7919 + 17);
 
-  // ---- angular radii: the pole constellation sets the density of the whole sky
-  let P = 0; for (let c = 1; c < C; c++) if (size[c] > size[P]) P = c;
+  // ---- angular radii: the person's own work takes the pole when present; only without own work does the largest book take it.
+  let P = g.clusters.findIndex((cl) => cl && cl.ownWork === 1);
+  if (P < 0) P = g.clusters.findIndex((cl) => cl && cl.ownWork);
+  if (P < 0) {
+    P = 0;
+    for (let c = 1; c < C; c++) if (size[c] > size[P]) P = c;
+  }
+  const hasOwnPole = Boolean(g.clusters[P] && g.clusters[P].ownWork);
+  const nonPoleSizes = [];
+  for (let c = 0; c < C; c++) if (c !== P) nonPoleSizes.push(size[c]);
+  nonPoleSizes.sort((a, b) => a - b);
+  const refSize = hasOwnPole
+    ? Math.max(12, nonPoleSizes[Math.floor(nonPoleSizes.length * 0.65)] || size[P] || 12)
+    : Math.max(1, size[P]);
+
+  // Direct ties to own work: books/regions tied to your writing stand nearer the pole.
+  const ownTie = new Float32Array(C);
+  if (hasOwnPole) {
+    for (let e = 0; e < E; e++) {
+      const ca = comm[src[e]], cb = comm[dst[e]];
+      if (ca === cb) continue;
+      if (g.clusters[ca]?.ownWork && !g.clusters[cb]?.ownWork) ownTie[cb] += T.edgeKind[e] === 4 ? 3 : 1;
+      else if (g.clusters[cb]?.ownWork && !g.clusters[ca]?.ownWork) ownTie[ca] += T.edgeKind[e] === 4 ? 3 : 1;
+    }
+  }
+
   const rho = new Float32Array(C);
   if (C === 1) {
     rho[0] = 58 * DEG;
@@ -183,21 +207,22 @@ export function buildSky(A, N, seed) {
     const rhoP = 30 * DEG;
     rho[P] = rhoP;
     for (let c = 0; c < C; c++) if (c !== P) {
-      const ratio = Math.max(1, size[c]) / Math.max(1, size[P]);
+      const ratio = Math.max(1, size[c]) / refSize;
       rho[c] = Math.max(17 * DEG, Math.min(28 * DEG, rhoP * Math.pow(ratio, 0.25)));
     }
   } else {
-    const few = C <= 7, rhoP = (few ? 34 : C <= 12 ? 26.5 : 25) * DEG; // a few have the sky to themselves
+    const few = C <= 7, rhoP = (few ? 33 : C <= 12 ? 25.5 : 24) * DEG;
     rho[P] = rhoP;
     let sumD = 0;
     for (let c = 0; c < C; c++) if (c !== P) {
-      const ratio = Math.max(1, size[c]) / Math.max(1, size[P]);
-      rho[c] = Math.max((few ? 13 : 10) * DEG, Math.min((few ? 32 : 21) * DEG, rhoP * (0.28 + 0.56 * Math.pow(ratio, 0.30))));
+      const ratio = Math.max(1, size[c]) / refSize;
+      const ownBoost = g.clusters[c]?.ownWork ? 1.18 : 1;
+      rho[c] = Math.max((few ? 13 : 11) * DEG, Math.min((few ? 30 : 21) * DEG, rhoP * (0.34 + 0.50 * Math.pow(ratio, 0.28)) * ownBoost));
       sumD += 2 * rho[c] + 4 * DEG;
     }
-    if (sumD > 380 * DEG) {
-      const kScale = (380 * DEG) / sumD;
-      for (let c = 0; c < C; c++) if (c !== P) rho[c] *= kScale;
+    if (sumD > 390 * DEG) {
+      const kScale = (390 * DEG) / sumD;
+      for (let c = 0; c < C; c++) if (c !== P) rho[c] = Math.max(9.5 * DEG, rho[c] * kScale);
     }
   }
 
@@ -215,24 +240,34 @@ export function buildSky(A, N, seed) {
     return fallbackYear;
   });
 
-  // ---- band centres in the ecliptic frame: order by year of entry, then size
+  // ---- whole-disc balanced placement around the pole: keep chronological order around the circle while
+  // using the entire equatorial disc (never bunching on one side or crushing southern figures into splinters).
   const band = []; for (let c = 0; c < C; c++) if (c !== P) band.push(c);
   band.sort((a, b) => since[a] - since[b] || size[b] - size[a]);
   let totD = 0; for (const c of band) totD += 2 * rho[c] + 5 * DEG;
-  const lam0 = new Float32Array(C), cen = new Array(C);
+  const ra0 = new Float32Array(C), dec0 = new Float32Array(C), cen = new Array(C);
+  const fromRaDec = (ra, dec) => [Math.cos(dec) * Math.cos(ra), Math.cos(dec) * Math.sin(ra), Math.sin(dec)];
   let cum = 0;
   band.forEach((c, k) => {
     const d = 2 * rho[c] + 5 * DEG;
-    lam0[c] = band.length === 1 ? 0.65 : (2 * Math.PI * (cum + d / 2) / Math.max(1e-6, totD) + 0.35); cum += d;
-    const b = band.length === 1 ? 6 * DEG : (k % 2 ? 1 : -1) * Math.min(rho[c] * 0.75, 12 * DEG) * (0.6 + 0.4 * rnd());
-    cen[c] = fromLB(lam0[c], b);
+    ra0[c] = band.length === 1 ? 0.65 : (2 * Math.PI * (cum + d / 2) / Math.max(1e-6, totD) + 0.35);
+    cum += d;
+    // Place own-work secondary clusters and directly tied books on a nearer declination ring; alternate the rest cleanly across the disc.
+    const isNear = Boolean(g.clusters[c]?.ownWork || ownTie[c] > 0);
+    const targetDec = band.length <= 3
+      ? 24 * DEG
+      : isNear
+        ? (34 + (k % 2 ? 4 : -2)) * DEG
+        : ((k % 2 ? 24 : 8) + (rnd() - 0.5) * 6) * DEG;
+    dec0[c] = targetDec;
+    cen[c] = eqToEcl(fromRaDec(ra0[c], targetDec));
   });
   cen[P] = eqToEcl([0, 0, 1]);
-  // relax: caps must not overlap; longitudes keep their order; latitudes stay near the ecliptic;
-  // nothing may sink below the southern edge of the plate.
-  const decMin = C <= 14 ? -20.5 * DEG : -27 * DEG;
-  const sepMul = 1.08;
-  const sepPad = 3.2 * DEG;
+  // relax on the sphere: caps must not overlap; angles stay near their chronological azimuth and target declination ring;
+  // nothing sinks near the southern rim where projection compression would crush it.
+  const decMin = C <= 14 ? -12 * DEG : -16 * DEG;
+  const sepMul = 1.14;
+  const sepPad = 4.0 * DEG;
   for (let it = 0; it < 900; it++) {
     const a = 1 - it / 900;
     for (let i = 0; i < C; i++) for (let j = i + 1; j < C; j++) {
@@ -249,18 +284,14 @@ export function buildSky(A, N, seed) {
       if (wj) cen[j] = norm([cj[0] - tj[0] * push * 2 * wj, cj[1] - tj[1] * push * 2 * wj, cj[2] - tj[2] * push * 2 * wj]);
     }
     for (const c of band) {
-      const v = cen[c];
-      let l = Math.atan2(v[1], v[0]), b = Math.asin(Math.max(-1, Math.min(1, v[2])));
-      let dl = lam0[c] - l; dl = Math.atan2(Math.sin(dl), Math.cos(dl));
-      l += dl * 0.02 * a; b -= b * 0.006;
-      let nv = fromLB(l, b);
-      const eq = eclToEq(nv), dec = Math.asin(Math.max(-1, Math.min(1, eq[2])));
-      if (dec - rho[c] < decMin) {                         // lift north along the meridian
-        const lift = (decMin - (dec - rho[c])) * 0.3;
-        const decN = dec + lift, ra = Math.atan2(eq[1], eq[0]);
-        nv = eqToEcl([Math.cos(decN) * Math.cos(ra), Math.cos(decN) * Math.sin(ra), Math.sin(decN)]);
-      }
-      cen[c] = nv;
+      const eq = eclToEq(cen[c]);
+      let ra = Math.atan2(eq[1], eq[0]), dec = Math.asin(Math.max(-1, Math.min(1, eq[2])));
+      let dra = ra0[c] - ra; dra = Math.atan2(Math.sin(dra), Math.cos(dra));
+      ra += dra * 0.018 * a;
+      dec += (dec0[c] - dec) * 0.012 * a;
+      if (dec - rho[c] < decMin) dec += (decMin - (dec - rho[c])) * 0.35;
+      if (dec > 62 * DEG) dec -= (dec - 62 * DEG) * 0.35;
+      cen[c] = eqToEcl(fromRaDec(ra, dec));
     }
   }
 
@@ -287,7 +318,7 @@ export function buildSky(A, N, seed) {
   for (let c = 0; c < C; c++) {
     const m = members[c];
     const r2 = mulberry32(seed * 131 + c * 977 + 3);
-    const stretch = 1.15 + 0.55 * r2(), rot = r2() * Math.PI * 2;
+    const stretch = 1.06 + 0.28 * r2(), rot = r2() * Math.PI * 2;
     const ph1 = r2() * 6.28, ph2 = r2() * 6.28, f1 = 1.6 + r2() * 1.4, f2 = 1.4 + r2() * 1.6;
     shape.push({ stretch, rot });
     if (m.length === 0) continue;
