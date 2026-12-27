@@ -1,3 +1,4 @@
+import { displayBook } from '../book-title.mjs';
 // What a listed file is called: a title, a date or its first words, as you know it. The path beside it stays as it is.
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -51,7 +52,7 @@ export async function nameFor(base, item, inCloud, was = new Map()) {
   const stem = path.posix.basename(rel).replace(/\.[^.]+$/, '');
   const word = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
   const titleOf = async (book) => {
-    const meta = json((await read(path.join(base, 'books', book, 'meta.json'), inCloud)).text);
+    const meta = displayBook(json((await read(path.join(base, 'books', book, 'meta.json'), inCloud)).text));
     return word(meta?.short) || word(meta?.title);
   };
 

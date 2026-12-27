@@ -5,7 +5,7 @@ import { prepare as shelf } from './first-shelf.mjs';
 export async function prepare(dir) {
   await shelf(dir);
   const file = path.join(dir, 'books', 'w-moby-dick', 'meta.json');
-  const title = 'Melville, Herman - Moby-Dick';
+  const title = 'Moby-Dick (Melville, Herman)';
   fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), title, short: title,
     author: 'Herman Melville', authorSort: 'Melville, Herman', sourceFilename: 'Moby-Dick (Herman Melville) (a collection).epub' }));
   const draft = path.join(dir, 'manuscripts', 'ms-the-salt-assize');
