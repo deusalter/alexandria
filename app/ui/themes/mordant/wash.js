@@ -327,13 +327,14 @@ let held, scheduled = false;
 // Keep the first draw clear of shader compilation. After that, yield to
 // interaction only when the page missed a frame. No timer follows a key.
 let quietAt = 0, checking = false;
-function usingPage() {
-  if (checking || !asked.size || held) return;
+function usingPage(event) {
+  if (checking || held || (!asked.size && event.type !== 'hashchange')) return;
   checking = true;
   const start = performance.now();
   requestAnimationFrame(() => {
     checking = false;
-    if (performance.now() - start > 24) quietAt = performance.now() + 120;
+    if (performance.now() - start > 24) quietAt = Math.max(quietAt, performance.now() + 200);
+    if (asked.size) next();
   });
 }
 if (globalThis.document) {
@@ -347,7 +348,7 @@ function next() {
   if (!hand) {
     quietAt = performance.now() + 250;
     requestAnimationFrame(() => requestAnimationFrame(paintNext));
-  } else queueMicrotask(paintNext);
+  } else requestAnimationFrame(paintNext);
 }
 function paintNext() {
   scheduled = false;
@@ -363,6 +364,7 @@ function paintNext() {
     held.observe(main, { attributes: true, attributeFilter: ['inert'] });
     return;
   }
+  if (checking) return; // the pending frame calls next()
   if (asked.size && quietAt > performance.now()) {
     scheduled = true;
     setTimeout(paintNext, quietAt - performance.now());
