@@ -1,4 +1,5 @@
 /* Your folders: one at a time, like a page of contents, with what you look for in place of it. */
+import { hasTag, tagsAsked } from './tags.js';
 import { enc } from '../address.js';
 import { A, api, refresh } from '../archive.js';
 import { emit, on } from '../bus.js';
@@ -362,14 +363,18 @@ export function column(P) {
     if (mine !== turn) return;
     const held = list.contains(document.activeElement) && document.activeElement.getAttribute('href');
     const terms = termsOf(q),
-      days = A.memories
-        .filter(m => holds(fold(entire(m.title + ' \n ' + (m.text || []).join(' \n '))), terms)) // each of the words, wherever it stands, as in a note
+      { tags, rest } = tagsAsked(q),
+      asWords = m => holds(fold(entire(m.title + ' \n ' + (m.text || []).join(' \n '))), terms), // each of the words, wherever it stands, as in a note
+      wordsToo = rest ? termsOf(rest) : [],
+      tagged = tags.length ? A.memories.filter(m => tags.every(t => hasTag((m.text || []).join('\n'), t)) && (!rest || holds(fold(entire(m.title + ' \n ' + (m.text || []).join(' \n '))), wordsToo))) : [],
+      isTag = found.tagged || tagged.length > 0, // where nothing has the tag, it is a word
+      days = (isTag ? tagged : A.memories.filter(asWords))
         .slice(-12)
         .reverse();
     /** The words round the place that says it best, as they are read and not as they are typed. */
     const say = source => h('span', { class: 'nc-say mk-you' }, pieces(asRead(entire(source).replace(/^[^[\]]*\]\]/, '')).replace(/\s+/g, ' ').trim(), q).map(([words, is]) => (is ? h('mark', null, words) : words)));
     // Your marks: on their own page the books that have some, elsewhere the last of them, each leading to its place in the book.
-    const marks = allMarks().filter(finder(q)), FEW = 8,
+    const marks = isTag ? [] : allMarks().filter(finder(q)), FEW = 8,
       books = inMarks() ? booksOf(marks).map(bookRow) : [],
       last = inMarks() ? [] : marks.slice(0, FEW).map(a => {
         const w = A.get(a.workId) || {}, yes = finder(q), yours = a.note && (!a.quote || yes({ note: a.note, workId: '' }) || !yes({ quote: a.quote, workId: '' }));
@@ -378,7 +383,7 @@ export function column(P) {
           h('span', { class: 'nc-say ' + (yours ? 'mk-you' : 'mk-book') }, pieces(yours ? a.note : a.quote, q).map(([words, is]) => is ? h('mark', null, words) : words)));
       });
     if (last.length && marks.length > FEW) last.push(h('a', { class: 'nc-all', href: HOME + '/marks' }, `All ${marks.length} marks`));
-    const rows = books.concat((found.notes || [])
+    const rows = books.concat((isTag && !found.tagged ? [] : found.notes || [])
       .map(n =>
         h(
           'a',

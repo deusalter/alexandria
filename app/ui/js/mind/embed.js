@@ -473,7 +473,7 @@ async function drawingIn(text, path, { subpath, width, height }, links) {
   return it.el;
 }
 
-/** A base written into a note itself, between two fences; or, how: 'dataview', what the note asks in those words. */
+/** A base written into a note itself, between two fences; or, how: 'dataview' or 'tasks', what the note asks in those words. */
 export function writtenBase(text, self, ctx, how = 'base') {
   const wrap = h('div', { class: 'md-embed', 'data-kind': 'shown' });
   (how === 'base' ? import('./base.js') : import('./query.js')).then(m => {
