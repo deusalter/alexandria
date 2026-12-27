@@ -2,7 +2,6 @@
 // signed moves in the bindings, including when the entire index is rebuilt.
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { manuscriptDir, withManuscriptLock } from '../manuscripts/paths.mjs';
 import { atomicWriteJson, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 
 const lower = s => s.normalize('NFC').toLowerCase();
@@ -44,6 +43,7 @@ export function filedTarget(lookup, target, source) {
 
 // Replaying a move after an interruption must not sign it twice.
 export async function signFiling(dir, { project, roots, step }) {
+  const { manuscriptDir, withManuscriptLock } = await import('../manuscripts/paths.mjs');
   await withManuscriptLock(dir, project, async () => {
     const file = safeResolve(manuscriptDir(dir, project), 'belongs.json');
     const doc = await readJsonIfExists(file, { folders: roots, showFirst: false });

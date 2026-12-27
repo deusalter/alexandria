@@ -1,7 +1,6 @@
 // No move on a tie. A word on the note outweighs what other notes happen to mention.
 import { parseMarkdown } from './markdown.mjs';
 import { agentAccess } from './privacy.mjs';
-import { loadStaticVectorModel } from '../vectors.mjs';
 
 const fold = s => s.normalize('NFC').toLowerCase().replace(/[-_]+/g, ' ').trim();
 const base = path => path.split('/').at(-1);
@@ -91,7 +90,10 @@ export async function rank(db, { archiveDir, root, rules, filing, note, choices,
       if (n >= 2 || word.startsWith('[[')) scores.set(f, (scores.get(f) || 0) + (word.startsWith('[[') ? 2 : 1));
     }
     if ([...scores.values()].some(n => n >= 2)) {
-      if (model === undefined) model = await loadStaticVectorModel({ archiveDir }).catch(() => null);
+      if (model === undefined) {
+        const { loadStaticVectorModel } = await import('../vectors.mjs');
+        model = await loadStaticVectorModel({ archiveDir }).catch(() => null);
+      }
       if (model) for (const [f, n] of scores) if (n >= 2 && model.compare(title + ' ' + opening, samples.get(f)) > .65) scores.set(f, n + 1);
     }
     return winner(scores, 3) || '';
