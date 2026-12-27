@@ -21,7 +21,12 @@ await setExclusion(dir, 'note:The Winter Post/Secret.md', true);
 const late = 'The postmaster retired before the crossing.', later = 'He had come, he said, about a letter.';
 fs.writeFileSync(file('The Winter Post/Zed.md'), late);
 const seen = [];
-setConversationRunner(async ({ prompt }) => {
+let hold;
+setConversationRunner(async ({ prompt, signal }) => {
+  if (hold && prompt.includes(late)) {
+    hold();
+    return new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+  }
   seen.push(prompt);
   const fenced = row => '```json\n' + JSON.stringify(row, null, 2) + '\n```';
   if (prompt.includes('<pair-')) return fenced({ replacement: prompt.includes('Change the note to agree') ? 'The ferry office has a brass lock.' : 'Inside was the brass key to the post office.' });
@@ -84,7 +89,24 @@ try {
   assert.doesNotMatch(seen.at(-1), /\[Note \d+\] The crossing/);
   await call('/' + r.id + '/leave', { only: [pair.id] });
   fs.writeFileSync(chapterFile, original.replace('A little water ran out.', 'A little water ran out. He waited.'));
-  assert.deepEqual((await ask()).found, []);
+  const again = await ask();
+  assert.deepEqual(again.found, []);
+  const started = new Promise(resolve => { hold = resolve; });
+  await call('/' + again.id + '/go-on', {});
+  await started;
+  const paused = await call('/' + again.id + '/stop', {});
+  assert.equal(paused.state, 'stopped');
+  assert.deepEqual(paused.reads, again.reads);
+  hold = null;
+  const resumed = await done(await call('/' + again.id + '/go-on', {}));
+  assert.equal(resumed.reads.notes.length, 214);
+  assert.deepEqual(resumed.found.map(f => f.second.words), [late]);
+
+  const beforeClosing = await ask();
+  await setExclusion(dir, 'note:The Winter Post/Zed.md', true);
+  const calls = seen.length;
+  await assert.rejects(call('/' + beforeClosing.id + '/go-on', {}), /not for agents/);
+  assert.equal(seen.length, calls);
   assert.doesNotMatch(seen.join('\n'), /Secret|closed account/);
   const sent = await listOutbound(dir, { agent: 'claude', limit: 100 });
   assert.ok(sent.some(x => x.items.some(i => i.ref === 'note:' + note)));

@@ -12,7 +12,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-chapter-notes-'));
 await ensureArchiveLayout(dir);
 const file = prepare(dir), last = 'Alma locked the ferry office.';
 fs.appendFileSync(file, '\n\nThe wind rattled the shutters.'.repeat(240) + '\n\n' + last + '\n');
-for (let i = 0; i < 56; i++) fs.writeFileSync(path.join(dir, 'memory/notes/The Winter Post/Letter ' + i + '.md'), 'A letter.');
+for (let i = 0; i < 56; i++) fs.writeFileSync(path.join(dir, 'memory/notes/The Winter Post/Parcel ' + i + '.md'), 'A letter.');
 const sentence = 'Inside was the brass key to the ferry office.', words = 'The ferry office has no lock.';
 setConversationRunner(async ({ prompt }) => {
   const note = Number(/\[Note (\d+)\] The crossing/.exec(prompt)?.[1]);
@@ -37,7 +37,10 @@ try {
   await page.waitForSelector('.thr-who .mk-name');
   await page.click('.thr-check-notes');
   const pairs = page.locator('.thr-pair-open'), pair = pairs.first();
-  await pair.waitFor({ timeout: 14000 });
+  await pair.waitFor({ timeout: 14000 }).catch(async e => {
+    console.error(errors, await page.locator('.thr').allTextContents());
+    throw e;
+  });
   assert.equal(await page.innerText('.thr[data-work] .thr-name'), 'Does this chapter contradict my notes?');
   assert.equal(await page.locator('.thr[data-work] .thr-said').isVisible(), false);
   assert.deepEqual(await pair.locator('q, i').allTextContents(), [sentence, 'The crossing', words]);
