@@ -356,16 +356,20 @@ export function partitionFolderRegions(linkedNotes, opts = {}) {
           const smallFloor = totalNotes >= 120 ? Math.max(8, Math.floor(totalNotes * 0.018)) : 0;
           const promoted = [];
           const leftover = [];
-          for (const g of groups) {
-            const free = maxRegions - out.length - promoted.length;
-            const moreAfter = groups.length - promoted.length - leftover.length - 1;
-            const reserveQuiet = moreAfter >= 1 && (leftover.length > 0 || g.notes.length < smallFloor) ? 1 : 0;
-            const canPromote = free - reserveQuiet >= 1 && (groups.length === 1 || g.notes.length >= smallFloor || (!quietSpec && groups.length <= free));
-            if (canPromote) promoted.push(g);
-            else leftover.push(g);
-          }
-          if (leftover.length === 1 && out.length + promoted.length < maxRegions) {
-            promoted.push(leftover.pop());
+          if (!quietSpec) {
+            for (const g of groups) {
+              const free = maxRegions - out.length - promoted.length;
+              const moreAfter = groups.length - promoted.length - leftover.length - 1;
+              const reserveQuiet = moreAfter >= 1 && (leftover.length > 0 || g.notes.length < smallFloor) ? 1 : 0;
+              const canPromote = free - reserveQuiet >= 1 && (groups.length === 1 || g.notes.length >= smallFloor || groups.length <= free);
+              if (canPromote) promoted.push(g);
+              else leftover.push(g);
+            }
+            if (leftover.length === 1 && out.length + promoted.length < maxRegions) {
+              promoted.push(leftover.pop());
+            }
+          } else {
+            leftover.push(...groups);
           }
           for (const g of promoted) {
             out.push({

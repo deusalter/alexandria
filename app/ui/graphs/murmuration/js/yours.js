@@ -25,7 +25,7 @@ export const lanterns = ({ sky, home, there = home, reduced, corner = [0, 0], ni
       const wide = (W - 36) * share[k] / all, mid = from + wide / 2, text = f.name, atSep = text.indexOf(' · ');
       const pre = atSep > 0 ? text.slice(0, atSep).trim() : '', main = atSep > 0 ? text.slice(atSep + 3).trim() : text;
       const roomW = Math.max(wide * 1.18, Math.min(W * 0.16, wide * 1.65));
-      let px = letters, prePx = Math.max(11, Math.round(px * 0.78)), textW = 0, twoLines = false;
+      let fpx = letters, prePx = Math.max(11, Math.round(fpx * 0.78)), textW = 0, twoLines = false;
       const measureAt = (sz) => {
         const ps = Math.max(10, Math.round(sz * 0.78));
         if (pre) {
@@ -39,20 +39,20 @@ export const lanterns = ({ sky, home, there = home, reduced, corner = [0, 0], ni
       };
       for (let sz = letters; sz >= 13; sz -= 2) {
         const m = measureAt(sz);
-        px = sz; prePx = m.ps; textW = m.w; twoLines = m.two;
+        fpx = sz; prePx = m.ps; textW = m.w; twoLines = m.two;
         if (textW <= roomW) break;
       }
       const half = Math.min(roomW / 2, textW / 2 + 8);
       const rowFrac = rows[k % rows.length];
-      const under = mid - half < corner[0] && top + deep * rowFrac + px > H - corner[1];
+      const under = mid - half < corner[0] && top + deep * rowFrac + fpx > H - corner[1];
       const at = top + deep * (under ? 0.30 : rowFrac);
       const held = Math.min(wide, 150 + 70 * f.notes.length), left = mid - held / 2;   // a few alone on a wide water keep near their name
-      names.push({ text, pre, main, prePx, twoLines, wide, unnamed: Boolean(f.unnamed), px, at: onWater(mid, at, h) });
+      names.push({ text, pre, main, prePx, twoLines, wide, unnamed: Boolean(f.unnamed), px: fpx, at: onWater(mid, at, h) });
       let q = 0, n = 0;
       while (n < f.notes.length) {
         q++; const room = q < f.notes.length * 5 + 60;   // in a very small window they lie where they can
         const u = (0.5 + q * 0.7548776662466927) % 1, v = ((0.5 + q * 0.5698402909980532) % 1) ** 1.18, away = Math.min(26, held * 0.09), sx = left + away / 2 + u * (held - away) + (rnd(q, 1) + rnd(q, 2) - 1) * away * (0.5 + v), sy = top + Math.max(0, Math.min(1, v + (rnd(q, 3) - 0.5) * 0.05)) * deep;
-        if (room && Math.abs(sx - mid) < half && Math.abs(sy - at + px * 0.12) < px * 0.62) continue;   // calm water around its name
+        if (room && Math.abs(sx - mid) < half && Math.abs(sy - at + fpx * 0.12) < fpx * 0.62) continue;   // calm water around its name
         if (room && sx < corner[0] && sy > H - corner[1]) continue;
         const [a, d] = onWater(sx, sy, h), i = f.notes[n++]; px[i] = a; pd[i] = d;
       }

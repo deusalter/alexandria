@@ -52,13 +52,13 @@ try {
     ['Research Papers/Drafts', 18],
     ['Travel Journals/Drafts', 17],
     ['Personal Essays/Drafts', 16],
-    ['Atlas/Harbours', 15],
-    ['Atlas/Coasts', 15],
-    ['Fieldwork/Soundings', 14],
-    ['Fieldwork/Instruments', 14],
-    ['Archive/Chronicles', 14],
-    ['Archive/Weather', 14],
-    ['Archive/Vessels', 14],
+    ['Harbours', 15],
+    ['Coasts', 15],
+    ['Soundings', 14],
+    ['Instruments', 14],
+    ['Chronicles', 14],
+    ['Weather', 14],
+    ['Vessels', 14],
   ];
   for (const [rel, count] of folderSpecs) {
     const dir = path.join(srv.archiveDir, 'memory', 'notes', ...rel.split('/'));
