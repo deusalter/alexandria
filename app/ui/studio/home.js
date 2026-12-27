@@ -1197,7 +1197,7 @@ export function mountHome(host, route, ctx) {
     }
   }
 
-  async function saveChapterPlan(n, patch, { undoLabel = null, prevSnapshot = null, undoFn = null, expectedRevOverride = null } = {}) {
+  async function saveChapterPlan(n, patch, { undoLabel = null, prevSnapshot = null, undoFn = null, expectedRevOverride = null, forceRender = false } = {}) {
     const numN = Number(n);
     if (expectedRevOverride === null && planConflictByN.has(numN)) {
       const activeConflict = planConflictByN.get(numN);
@@ -1223,7 +1223,7 @@ export function mountHome(host, route, ctx) {
         pushUndo({ label: undoLabel, undo: () => saveChapterPlan(numN, prevSnapshot) });
       }
       renderPanorama();
-      if (numN === Number(selectedN) && !leftPane.contains(document.activeElement)) {
+      if (numN === Number(selectedN) && (forceRender || !leftPane.contains(document.activeElement))) {
         renderDesk();
       }
       return res.plan;
@@ -1249,8 +1249,7 @@ export function mountHome(host, route, ctx) {
     const cur = [...(planOf(n)[fieldKey] || [])];
     const at = Math.max(0, Math.min(Number(removedIdx) || 0, cur.length));
     cur.splice(at, 0, removedText);
-    const saved = await saveChapterPlan(n, { [fieldKey]: cur });
-    if (saved) renderDesk();
+    await saveChapterPlan(n, { [fieldKey]: cur }, { forceRender: true });
   }
 
   function showPlanConflictBanner(n) {
@@ -1286,8 +1285,7 @@ export function mountHome(host, route, ctx) {
               const nextPatch = c.localPatch.plan !== undefined && liveText !== undefined
                 ? { ...c.localPatch, plan: liveText }
                 : c.localPatch;
-              const saved = await saveChapterPlan(n, nextPatch, { expectedRevOverride: c.serverPlan.rev || '' });
-              if (saved) renderDesk();
+              await saveChapterPlan(n, nextPatch, { expectedRevOverride: c.serverPlan.rev || '', forceRender: true });
             },
           },
           'Keep mine'
