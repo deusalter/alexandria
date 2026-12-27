@@ -1,12 +1,13 @@
 // Your reading. Nothing from this page is put in the corpus.
-import { A, api, coverOf, openBook, openChapter } from '../archive.js';
-import { h, picture, shape, twin } from '../dom.js';
+import { A, api, openBook, openChapter } from '../archive.js';
+import { h, shape, twin } from '../dom.js';
 import { nothing, toast } from '../pieces.js';
 import { state } from '../state.js';
 import { hand } from '../hand.js';
 import { store } from '../store.js';
 import { currentTheme } from '../themes.js';
 import { readingDays, pace, sum } from '../../reading/days.js';
+import { firstDays } from '../../reading/first-days.js';
 import { draw, months } from '../../reading/drawing.js';
 
 import { wordsAt } from '../../studio/count.js';
@@ -59,7 +60,7 @@ export function mount(main, route, ctx) {
     const cloth = A.get(id)?.spineColor || '#80674c';
     return dark ? 'color-mix(in oklab, ' + cloth + ' 65%, var(--ground-ink))' : cloth;
   }
-  let selected, year, rows, data, leaf, tab = 'Year';
+  let selected, selectedBook, year, rows, data, leaf, tab = 'Year';
   let editing = false, busy = false, trash;
   function undo() {
     return trash && action('Step back', () => change('restore', { trash }));
@@ -109,6 +110,12 @@ export function mount(main, route, ctx) {
   }
   const name = id => h('span', { class: 'yr-title', onpointerenter: () => light(id), onpointerleave: () => light(null) },
     h('i', { style: { backgroundColor: colour(id) } }), title(id));
+  function removeSitting(row) {
+    if (!editing) return null;
+    const remove = action('Remove this sitting', () => change('remove', { id: row.id }));
+    remove.setAttribute('aria-label', 'Remove this sitting · ' + title(row.book) + ' · ' + hour(row.start));
+    return remove;
+  }
   function detail(day) {
     const el = h('div', { class: 'yr-detail' });
     el.append(h('div', null, h('div', { class: 'yr-date' }, date(day.date)), quiet(new Date(day.date + 'T12:00').toLocaleDateString('en', { weekday: 'long' }) + (day.rows.length > 1 ? ' · ' + time(day.seconds) : ''))));
@@ -117,49 +124,25 @@ export function mount(main, route, ctx) {
       const where = quiet();
       reached(row, where).catch(() => {});
       const link = h('a', { href: '#reader/' + encodeURIComponent(row.chapter) }, name(row.book));
-      const remove = editing && action('Remove this sitting', () => change('remove', { id: row.id }));
-      if (remove) remove.setAttribute('aria-label', 'Remove this sitting · ' + title(row.book) + ' · ' + hour(row.start));
+      const remove = removeSitting(row);
       el.append(h('div', null, A.get(row.book) ? link : name(row.book),
         quiet(hour(row.start), data.days.size === 1 && day.date === data.today && day.rows.length === 1 ? '' : ' · ' + time(row.seconds), row.kind === 'read' ? '' : row.kind === 'listen' ? ' listening' : ' with notes'),
         where, remove));
     }
     return el;
   }
-  function firstSitting(day) {
-    const row = day.rows[0], w = A.get(row.book);
-    const minutes = Math.round(day.seconds / 60);
-    const duration = minutes ? minutes + (minutes === 1 ? ' minute' : ' minutes') : 'Under a minute';
-    const link = () => h('a', { href: '#reader/' + encodeURIComponent(row.chapter) }, title(row.book));
-    const where = quiet();
-    const face = h('div', { class: 'lib-cover' });
-    face.style.setProperty('--cloth', colour(row.book));
-    const plain = () => face.replaceChildren(h('div', null, h('em', null, w.title), h('small', null, w.author)));
-    if (w.cover && !w.coverLost && w.binding !== 'cloth') face.append(picture(coverOf(w), { alt: '', onerror: plain }));
-    else plain();
-    const edge = h('div', { class: 'yr-edge' });
-    const shelf = h('div', { class: 'yr-shelf' }, h('div', { class: 'yr-volume' }, face, edge));
-    const info = h('div', { class: 'yr-detail' },
-      h('div', { class: 'yr-sentence' }, h('span', null, duration), 'with ', link()),
-      h('div', null, h('div', { class: 'yr-when' }, named(day.date), ' · ', hour(row.start)), where),
-      h('div', { class: 'yr-stats' }, rate(pace(day.rows))), editDay(day));
-    page.append(h('div', { class: 'yr-evening' }, shelf, info));
-    reached(row, where).catch(() => {});
-    openBook(w.id).then(() => {
-      const texts = w.anchorTexts?.length ? w.anchorTexts.map(id => A.get(id)) : A.texts.filter(t => t.workId === w.id);
-      const i = texts.findIndex(t => t?.id === row.chapter);
-      if (i < 0 || !texts.every(t => Number.isFinite(t?.words))) return;
-      const total = sum(texts, 'words'), before = sum(texts.slice(0, i), 'words');
-      if (!total || row.to > texts[i].words || row.to <= row.from) return;
-      const svg = shape('svg', { class: 'yr-cord' });
-      const band = h('div', { class: 'yr-band', style: { top: (before + row.from) * 100 / total + '%',
-        height: (row.to - row.from) * 100 / total + '%', background: colour(w.id) } }, svg);
-      edge.append(band);
-      draw(svg, { days: [day], colour, orbit, night: state.light === 'night', leaf, describe, active: day,
-        ribbon: true, preview() {}, select: () => info.querySelector('a').focus() });
-    }).catch(() => {});
-  }
   function calendar(days) {
-    if (data.days.size === 1 && selected.rows.length === 1 && A.get(selected.main) && ['mordant', 'legenda'].includes(state.theme)) return firstSitting(selected);
+    if (data.days.size <= 6) {
+      const choose = (day, book) => {
+        selected = day;
+        selectedBook = book;
+        show(tab);
+        page.querySelector(book ? '.yr-volume.yr-chosen' : '.yr-mark[tabindex="0"]')?.focus();
+      };
+      page.append(firstDays({ days, selected, selectedBook, choose, run: data.run, orbit, leaf, colour,
+        describe, title, named, time, hour, reached, editDay, removeSitting, rate }));
+      return;
+    }
     const svg = shape('svg', { role: 'group', 'aria-label': 'Reading days' });
     const art = h('div', { class: 'yr-art' }, svg), aside = h('div', { class: 'yr-aside' });
     const today = data.days.get(data.today)?.seconds || 0, first = data.days.size === 1;
@@ -234,7 +217,7 @@ export function mount(main, route, ctx) {
             const next = trace.children[Math.max(0, Math.min(found.length - 1, to))];
             mark.tabIndex = -1; next.tabIndex = 0; next.focus();
           },
-          onclick(e) { selected = e.detail ? found[nearest(e)] : d; show('Year'); page.querySelector('.yr-mark[tabindex="0"]').focus(); } });
+          onclick(e) { selected = e.detail ? found[nearest(e)] : d; selectedBook = b.id; show('Year'); page.querySelector('.yr-mark[tabindex="0"]')?.focus(); } });
         trace.append(mark);
       }
     }
@@ -270,7 +253,7 @@ export function mount(main, route, ctx) {
     const years = [...new Set([...data.days.keys()].map(k => k.slice(0, 4)))];
     if (!years.includes(year)) year = years.at(-1);
     const days = [...data.days.values()].filter(d => d.date.startsWith(year));
-    const to = i => { year = years[i]; selected = null; show(tab); };
+    const to = i => { year = years[i]; selected = selectedBook = null; show(tab); };
     const at = years.indexOf(year);
     selected = days.find(d => d.date === selected?.date) || days.at(-1);
     page.replaceChildren(h('div', { class: 'yr-head' }, h('h1', null, 'Your reading'),

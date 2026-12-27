@@ -15,10 +15,7 @@ export function draw(svg, { days, today, colour, orbit, night, select, preview, 
   const line = (d, stroke = 'var(--ground-soft)', w = 1.5, parent, opacity = 1) => add('path', { d, fill: 'none', stroke, 'stroke-width': w, opacity, 'stroke-linecap': 'round' }, parent);
   function mark(x, y, angle, length, day, n) {
     const ink = colour(day.main);
-    const g = add('g', { transform: `translate(${x} ${y}) rotate(${angle})`, role: 'button', tabindex: day === active ? 0 : -1,
-      'aria-label': describe(day), 'aria-pressed': String(day === active), 'data-date': day.date, class: 'yr-mark' });
-    g.addEventListener('pointerenter', () => preview(day));
-    g.addEventListener('pointerleave', () => preview(null));
+    const g = add('g', { transform: `translate(${x} ${y}) rotate(${angle})` });
     add('rect', { x: 0, y: -10, width: length, height: 20, fill: 'transparent' }, g);
     const body = add('g', { 'data-book': day.main }, g);
     if (orbit) {
@@ -39,6 +36,11 @@ export function draw(svg, { days, today, colour, orbit, night, select, preview, 
       add('path', { d: `M0 0 Q${l * .43} ${-l * .28} ${l} 0 Q${l * .56} ${l * .3} 0 0`, fill: ink, stroke: 'currentColor' }, body);
       line('M0 0L' + l + ' 0', 'currentColor', 1, body);
     }
+    if (ribbon) return;
+    for (const [k, value] of Object.entries({ role: 'button', tabindex: day === active ? 0 : -1,
+      'aria-label': describe(day), 'aria-pressed': String(day === active), 'data-date': day.date, class: 'yr-mark' })) g.setAttribute(k, value);
+    g.addEventListener('pointerenter', () => preview(day));
+    g.addEventListener('pointerleave', () => preview(null));
     let at = 0;
     for (const id of day.books.keys()) if (id !== day.main) {
       add('circle', { cx: at, r: short ? 6 : 2.5, fill: colour(id), 'data-book': id }, g);
@@ -61,11 +63,12 @@ export function draw(svg, { days, today, colour, orbit, night, select, preview, 
   if (ribbon) {
     svg.setAttribute('viewBox', '-5 -12 142 255');
     const ink = colour(active.main);
-    const thread = 'M0 0 C84 -14 73 35 83 80 Q86 101 83 113';
+    const thread = ribbon === 'high' ? 'M0 0 C84 -14 73 35 83 80 Q86 101 83 113' : 'M0 0 C40 -26 53 -24 83 -106';
     line(thread, 'var(--ground-ink)', 3.5);
     line(thread, ink, 2.4);
-    add('circle', { cx: 83, cy: 113, r: 4, fill: ink, stroke: 'currentColor' });
-    mark(83, 116, orbit ? 85 : 68, 95, active, 0);
+    const y = ribbon === 'high' ? 113 : -106;
+    mark(83, y, orbit ? 85 : 68, 95, active, 0);
+    for (let j = 0; j < 5; j++) add('path', { d: 'M0 0Q-5 -9 0 -10Q5 -9 0 0', fill: 'var(--accent)', transform: 'translate(83 ' + y + ') rotate(' + j * 72 + ')' });
     return;
   }
   if (orbit) {
