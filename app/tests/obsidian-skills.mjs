@@ -62,6 +62,13 @@ try {
   assert.ok(files(notes).some(([, bytes]) => bytes.toString() === 'A different skill.'));
   assert.ok(files(notes).some(([, bytes]) => bytes.toString() === skill));
   console.log('PASS: A different skill of the same name and a local edit both survive');
+  write('Book/skills/sound/examples/run.lua', 'return "quiet"');
+  write('Book/.agents/skills/omit/SKILL.md', 'Not this time.');
+  await importObsidianVault(archive, { vaultPath: vault, folders: [{ path: 'Book/skills/omit', action: 'exclude' }] });
+  assert.ok(!fs.existsSync(path.join(notes, 'Book/skills/omit/SKILL.md')));
+  assert.ok(!fs.existsSync(path.join(notes, 'Book/skills/sound/examples/run.lua')));
+  assert.equal((await getNote(archive, 'Book/skills/sound/examples/run.lua.md')).content, 'return "quiet"');
+  console.log('PASS: A skill may be left out and a visible script comes as text');
   if (process.platform !== 'win32') {
     fs.symlinkSync(path.join(vault, 'Book/.agents/skills/scene'), path.join(vault, 'Book/.claude/skills/linked'));
     fs.symlinkSync(path.join(vault, 'Book'), path.join(vault, 'Book/.agents/skills/scene/link'));
@@ -75,3 +82,4 @@ try {
   await closeArchiveIndex(archive);
   fs.rmSync(root, { recursive: true, force: true });
 }
+console.log('All passed');

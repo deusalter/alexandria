@@ -51,7 +51,7 @@ async function bundle(at, from, skipped, skip) {
 export async function addSkills(roots, files, folders, skipped, skip) {
   const seen = new Map(), taken = new Set([...folders, ...files.map(f => f.relPath)].map(key));
   const ordinary = new Map(files.map(f => [f.relPath, f]));
-  const brought = new Set();
+  const brought = new Set(), asText = new Set();
   for (const { at, from, into, provider } of roots.sort((a, b) => a.provider.localeCompare(b.provider))) {
     if (!await directory(at)) continue;
     for (const entry of await entries(at).catch(() => [])) {
@@ -73,7 +73,8 @@ export async function addSkills(roots, files, folders, skipped, skip) {
         // The normal walk already has the visible notes and attachments. Preserve their names on a second move.
         notes = notes.filter(f => {
           const existing = ordinary.get(source + '/' + f.rel);
-          if (existing) { existing.skill = true; return false; }
+          if (existing && scripts.test(f.rel)) asText.add(existing);
+          else if (existing) { existing.skill = true; return false; }
           return true;
         });
       }
@@ -93,5 +94,6 @@ export async function addSkills(roots, files, folders, skipped, skip) {
       }
     }
   }
+  if (asText.size) for (let i = files.length - 1; i >= 0; i--) if (asText.has(files[i])) files.splice(i, 1);
   for (let i = skipped.length - 1; i >= 0; i--) if (brought.has(skipped[i].path)) skipped.splice(i, 1);
 }
