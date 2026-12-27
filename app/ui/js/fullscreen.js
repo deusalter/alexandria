@@ -13,6 +13,7 @@ let exitTimer = 0;
 let wasDesk = false;
 let wasDoc = false;
 let exitAttempts = 0;
+let retryTimer = 0;
 const listeners = new Set();
 
 const nativeFull = () => Boolean(document.fullscreenElement || document.documentElement.classList.contains('desktop-fullscreen'));
@@ -28,9 +29,8 @@ function sync() {
 }
 
 function clearExitTimer() {
-  if (!exitTimer) return;
-  clearTimeout(exitTimer);
-  exitTimer = 0;
+  if (exitTimer) { clearTimeout(exitTimer); exitTimer = 0; }
+  if (retryTimer) { clearTimeout(retryTimer); retryTimer = 0; }
 }
 
 function clearRemembered() {
@@ -71,6 +71,15 @@ async function drain() {
     wasDesk = document.documentElement.classList.contains('desktop-fullscreen');
     wasDoc = Boolean(document.fullscreenElement);
     sync();
+    // If Chromium was mid-transition when exitFullscreen ran, retry once after a short frame delay (bounded).
+    if (!unloading && !wanted && nativeFull() && exitAttempts < 3) {
+      exitAttempts++;
+      clearTimeout(retryTimer);
+      retryTimer = setTimeout(() => {
+        retryTimer = 0;
+        if (!unloading && !wanted && nativeFull() && !busy) { pending = false; drain(); }
+      }, 60);
+    }
   }
 }
 
