@@ -33,21 +33,28 @@ function buildBeamTexture() {
   const tw = 384, th = 216, off = document.createElement('canvas');
   off.width = tw; off.height = th;
   const o = off.getContext('2d'), img = o.createImageData(tw, th), data = img.data;
-  const ox = 2, oy = th * 0.5, maxR = tw - 6, halfAng = Math.atan2(th * 0.48, maxR), invHalf = 1 / halfAng;
+  const ox = 16, oy = th * 0.5, maxR = tw - ox - 4, halfAng = Math.atan2(th * 0.48, maxR), invHalf = 1 / halfAng;
   for (let py = 0; py < th; py++) {
     const dy = py + 0.5 - oy;
     for (let px = 0; px < tw; px++) {
-      const dx = px + 0.5 - ox; if (dx < 0) continue;
+      const dx = px + 0.5 - ox;
       const dist = Math.hypot(dx, dy); if (dist >= maxR) continue;
-      // Warm glowing throat right inside the lantern (brightest at the fire, then widening outward)
-      const throat = 7.5 * (1 - dist / maxR);
-      const effDy = Math.max(0, Math.abs(dy) - throat);
-      const ang = Math.atan2(effDy, Math.max(1.5, dx)); if (ang >= halfAng) continue;
-      const cone = Math.pow(Math.cos(ang * invHalf * Math.PI * 0.5), 2.55);
-      const rad = Math.exp(-dist / (maxR * 0.48)) * smoothstep(maxR, maxR * 0.54, dist);
-      const mist = 0.88 + 0.12 * vnoise(px * 0.024 + 3.7, py * 0.024 - 1.9);
-      const L = clamp(cone * rad * mist * 1.15, 0, 1); if (L < 0.002) continue;
-      const hot = clamp(Math.exp(-dist / (maxR * 0.24)) * 0.85 + L * 0.45, 0, 1), idx = (py * tw + px) * 4;
+      // Soft circular core inside the lantern + widening cone emerging cleanly between the columns
+      const core = Math.exp(-(dx * dx + dy * dy) / (2 * 2.3 * 2.3)) * 0.92;
+      let beam = 0;
+      if (dx > -4) {
+        const throat = 1.65 * Math.exp(-dist / 42);
+        const effDy = Math.max(0, Math.abs(dy) - throat);
+        const ang = Math.atan2(effDy, Math.max(1.2, dx));
+        if (ang < halfAng) {
+          const cone = Math.pow(Math.cos(ang * invHalf * Math.PI * 0.5), 2.55);
+          const rad = smoothstep(-3.5, 2.5, dx) * Math.exp(-dist / (maxR * 0.50)) * smoothstep(maxR, maxR * 0.54, dist);
+          const mist = 0.88 + 0.12 * vnoise(px * 0.024 + 3.7, py * 0.024 - 1.9);
+          beam = cone * rad * mist * 1.16;
+        }
+      }
+      const L = clamp(Math.max(core, beam), 0, 1); if (L < 0.002) continue;
+      const hot = clamp(Math.exp(-dist / (maxR * 0.22)) * 0.88 + L * 0.42, 0, 1), idx = (py * tw + px) * 4;
       data[idx] = Math.round(mix(244, 255, hot));
       data[idx + 1] = Math.round(mix(190, 248, hot));
       data[idx + 2] = Math.round(mix(114, 226, hot));
@@ -566,7 +573,7 @@ export function createPharosScene(canvas, opts = {}) {
     ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
     ctx.translate(lx, ly); ctx.rotate(angleRad);
     const drawH = length * 0.56 * spreadScale;
-    ctx.drawImage(beamTex, 0, -drawH * 0.5, length, drawH);
+    ctx.drawImage(beamTex, -length * (16 / 384), -drawH * 0.5, length, drawH);
     const halfSpread = Math.atan2(drawH * 0.45, length), count = Math.round(motes.length * quality);
     for (let i = 0; i < count; i++) {
       const m = motes[i], dist = ((m.dist + t * m.speed) % 0.92) * length;
