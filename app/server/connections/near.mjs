@@ -116,7 +116,15 @@ async function byWords(archiveDir, archive, idx, cache) {
   for (const a of Array.from({ length: FROM }, (_, i) => starts.map((s) => s[i])).flat().filter(Boolean)) {
     if (performance.now() > until && found.length) break;
     const stems = new Set(extractContentTokens(a.text).stems);
-    const list = await findShortlist(archiveDir, idx, { plain: [a.text], recalled: [] }, (p) => apart(a, p) && !isList(p.text) && may(a, p), maybeYield, { drafts: true, stays: true });
+    // Links belong to notes, not paragraphs. For this starting passage
+    // ask once per other note, then let the next search see edits afresh.
+    const allowed = new Map();
+    const keep = (p) => {
+      if (!apart(a, p) || isList(p.text)) return false;
+      if (!allowed.has(p.ref)) allowed.set(p.ref, may(a, p));
+      return allowed.get(p.ref);
+    };
+    const list = await findShortlist(archiveDir, idx, { plain: [a.text], recalled: [] }, keep, maybeYield, { drafts: true, stays: true });
     for (const { p, w, shares = 0 } of list.sort((x, y) => (y.shares || 0) - (x.shares || 0)).slice(0, 3)) {
       const text = p.text.slice(w.start, w.end), both = new Set(extractContentTokens(text).stems.filter((s) => stems.has(s)));
       if (shares >= SHARE && both.size > 1 && !sameWords(a.text, p.text)) found.push({ a, b: { ...p, text, charOffset: p.charOffset + w.start }, shares, both });

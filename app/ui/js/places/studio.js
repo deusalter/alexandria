@@ -19,6 +19,7 @@ import { drawn } from '../live.js';
 import { askServer } from '../stream.js';
 import { mount as openStudio } from '../../studio/index.js';
 import { mountHome } from '../../studio/home.js';
+import '../project-rules.js';
 import { bodyOf, nn, sections } from '../../studio/text.js';
 import { makeDesk } from '../../desk/index.js';
 import { READY } from '../../desk/near.js';
