@@ -103,7 +103,9 @@ export function nearbyNote({ api, store, toast }, root, source, space) {
       button = h('button', { type: 'button', class: 'nearby-note', title: see.title + ' · ' + away.title, 'aria-keyshortcuts': see['aria-keyshortcuts'] + ' ' + away['aria-keyshortcuts'], onclick: open },
         h('span', { class: 'nearby-title' }, item.title), h('span', { class: 'nearby-words' }, shortMatch(item)));
       if (room.watch) {
-        margin = new MutationObserver(move);
+        margin = new MutationObserver(records => {
+          if (records.some(r => !r.target.closest?.('.nearby-note'))) move();
+        });
         margin.observe(room.watch, { childList: true, attributes: true, subtree: true });
       }
       room.host.append(button);

@@ -30,8 +30,9 @@ async function edits(root, cache) {
         const st = await fs.stat(key), rev = [st.ino, st.size, st.mtimeMs, st.ctimeMs].join('/');
         if (rev !== prev?.rev) {
           const r = JSON.parse(await fs.readFile(key, 'utf8'));
+          if (!r || !Array.isArray(r.changes ?? []) || !Array.isArray(r.pages ?? [])) throw new SyntaxError('Incomplete work record');
           const paths = [...(r.changes || []), ...(r.pages || [])]
-            .filter(x => x.path && (['making', 'made'].includes(x.state) || r.state === 'running')).map(x => same(x.path));
+            .filter(x => typeof x?.path === 'string' && (['making', 'made'].includes(x.state) || r.state === 'running')).map(x => same(x.path));
           cache.set(key, prev = { rev, paths });
         }
       } catch (e) {

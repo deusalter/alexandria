@@ -93,6 +93,7 @@ function arrive(restore = null) {
 /** Goes to an address and draws it. replace: in place of the entry you are on. */
 export function go(hash, opts = {}) {
   hash = still(hash.startsWith('#') ? hash : '#' + hash);
+  if (hash === location.hash && history.state?.besideNote) return back();
   if (hash === location.hash) { state.route = Object.assign(parse(hash), { state: state.route.state }); emit('route'); return; }
   leaveMark();
   if (opts.replace && !history.state?.besideNote) { trail.entries[trail.at] = { hash, scroll: 0 }; history.replaceState({ ax: trail.at }, '', hash); }
@@ -129,10 +130,20 @@ export function back() {
 /** Goes back to where you were at an address, as you left it; or there, if you never were. Resolves when you are there. */
 export function backTo(hash) {
   for (let i = trail.at - 1; i >= 0; i--) if (trail.entries[i].hash === hash) {
-    history.go(i - trail.at);
+    history.go(i - trail.at - (history.state?.besideNote ? 1 : 0));
     return new Promise(done => { const off = on('route', () => { off(); done(); }); setTimeout(() => { off(); done(); }, 600); });
   }
   return go(hash);
+}
+
+// Follow plain links through go as well, so the new place replaces the
+// temporary entry. Leave modified clicks and links to other windows alone.
+function followBeside(e) {
+  if (!history.state?.besideNote || e.defaultPrevented || e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+  const link = e.target.closest?.('a[href^="#"]:not([download])');
+  if (!link || (link.target && link.target !== '_self') || !link.hash) return;
+  e.preventDefault();
+  go(link.hash);
 }
 
 // Browser back and forward, a link in the page, or an address typed by hand: all land here.
@@ -197,9 +208,12 @@ export function startRouter({ fresh = false, first = null } = {}) {
   }
   else { trail.entries = [{ hash: here, scroll: 0, state: finer }]; trail.at = 0; history.replaceState({ ax: 0 }, '', here); }
   saveTrail();
+  addEventListener('click', followBeside);
   addEventListener('popstate', onBrowserMove);
   addEventListener('hashchange', onBrowserMove);
   arrive();
+  // A reload ends a temporary reading. Its underlying page is already here.
+  if (st?.besideNote) history.back();
 }
 
 // ---------- the text last open, and where you were in it ----------

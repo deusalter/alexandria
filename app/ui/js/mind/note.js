@@ -652,7 +652,7 @@ export async function note(P, at) {
   if (!P.beside) {
     const local = nearbyNote({ api, store, toast }, P.page, () => !closed && P.path && { ref: 'note:' + P.path, text: body.text() }, () => {
       const side = P.side.getBoundingClientRect(), at = body.el.getBoundingClientRect();
-      return { host: P.side, watch: P.side.querySelector('.mg'), left: side.left, width: side.width, top: Math.max(side.top + 24, at.top),
+      return { host: P.side, watch: P.side, left: side.left, width: side.width, top: Math.max(side.top + 24, at.top),
         start: side.top, end: side.bottom - 24, taken: P.side.querySelectorAll('.mg > *, :scope > :not(.mg, .nearby-note)') };
     });
     P.stop.push(local.destroy);

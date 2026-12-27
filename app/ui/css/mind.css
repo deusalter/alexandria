@@ -404,7 +404,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .nearby-note:is(:hover, :focus-visible) .nearby-title { text-decoration: underline; text-underline-offset: .18em; }
 .nearby-note:focus-visible { outline: 1px solid currentColor; outline-offset: 4px; }
 .nearby-open { user-select: text; white-space: pre-wrap; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
-.nearby-open mark { color: inherit; background: color-mix(in srgb, var(--ink-you) 14%, transparent); }
+.nearby-open mark { color: inherit; background: color-mix(in srgb, var(--ground-you, var(--ground-ink)) 18%, transparent); }
 
 /* beside a note: the notes it leads to, level with the line that names them, and the sentences that lead here */
 .nts:has(.mg) .nt-side { overflow-y: clip; }

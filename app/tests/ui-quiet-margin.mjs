@@ -76,6 +76,14 @@ try {
   await page.goBack();
   await page.waitForURL(/#human-memory/);
   assert.ok(!await page.evaluate(() => history.state?.besideNote));
+  await shown();
+  await line.click();
+  await opened.waitFor();
+  await page.click('#places a[href="#library"]');
+  await page.waitForURL('**#library');
+  await page.goBack();
+  await page.waitForURL(/#human-memory/);
+  assert.ok(!await page.evaluate(() => history.state?.besideNote));
   await page.goBack();
   await page.waitForURL(/#studio/);
   assert.deepEqual(calls.filter(url => /\/(agents|team|connections\/while-writing)\b/.test(url)), []);

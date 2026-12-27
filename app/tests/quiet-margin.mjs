@@ -74,6 +74,7 @@ try {
   fs.writeFileSync(path.join(asked, 'a-0003.json'), '{');
   assert.equal((await ask(scenes[1][2]))?.ref, target);
   const rare = 'Saffron ribbons bound the vanished lighthouse keeper’s porcelain compass beneath crimson magnolias.';
+  fs.writeFileSync(path.join(asked, 'a-0004.json'), '{"changes":{}}');
   put('Another map', '---\nAuthor: Claude Code\n---\n' + rare);
   put('A map', rare);
   put('The compass', rare.replace('crimson magnolias', 'the magnolias'));
