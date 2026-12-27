@@ -483,8 +483,8 @@ async function errand(o, yes) {
   if (s) s.focus(); else o.view.focus();
 }
 
-export function openAsk() {
-  if (state.place?.ask?.()) return;
+export function openAsk({ direct = false } = {}) {
+  if (!direct && state.place?.ask?.()) return;
   const about = passage(), page = about.P, inEditor = page && page.getEditorSelection && page.getEditorSelection();
   const same = !!open && !!about.quote && about.quote === open.about.quote && about.textId === open.about.textId && about.nth === open.about.nth; // these words, in this place, are asked about already
   const chosen = !same && (!getSelection().isCollapsed || !!(inEditor && inEditor.quote));

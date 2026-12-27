@@ -97,7 +97,7 @@ const context = shell => ({
   agents: { ids: AGENTS, nameOf: agentName, hear: askServer },
   agentGloss,
   desk: room => (deskNow = makeDesk({ ...room, A, api, go, store, arrived: () => refresh(), toast, hear: askServer, gloss: agentGloss, agentName, agents: AGENTS, agentsHere, slot, coming, scale: () => scale * textZoom() })),
-  ask: () => openAsk(),
+  ask: () => openAsk({ direct: true }),
   everywhere: words => searchFor(true, false, words),
   letGo: closeAsk,
   opened(P) { if (!now) return; now.page = P; P.lay = () => now?.studio.sides?.place(); },
