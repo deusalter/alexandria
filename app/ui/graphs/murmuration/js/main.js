@@ -169,10 +169,12 @@ function packCircles(items, gap, iters, pull) {
       if (d >= m) continue;
       if (d < 1e-6) { dx = 1; dy = 0.3; d = 1.04; }
       const push = (m - d) / d * 0.5;
-      p.x -= dx * push; p.y -= dy * push; q.x += dx * push; q.y += dy * push;
+      if (p.pin && !q.pin) { q.x += dx * push * 2; q.y += dy * push * 2; }
+      else if (q.pin && !p.pin) { p.x -= dx * push * 2; p.y -= dy * push * 2; }
+      else { p.x -= dx * push; p.y -= dy * push; q.x += dx * push; q.y += dy * push; }
     }
     const k = pull * (1 - it / iters);
-    for (const p of items) { p.x += (p.tx - p.x) * k; p.y += (p.ty - p.y) * k; }
+    for (const p of items) { if (p.pin) { p.x = p.tx; p.y = p.ty; continue; } p.x += (p.tx - p.x) * k; p.y += (p.ty - p.y) * k; }
   }
 }
 // roosts inside a flock: the same grammar as the sky — earlier to the left, the agents' higher
@@ -235,7 +237,18 @@ const yearNorm = (y) => {
   let k = 1; while (k < Y.length - 1 && Y[k][0] < y) k++;
   const [y0, x0] = Y[k - 1], [y1, x1] = Y[k]; return x0 + (x1 - x0) * (y1 > y0 ? (y - y0) / (y1 - y0) : 0);
 };
-for (const f of flocks) { f.tx = (xN[f.c] - 0.5) * SPAN_X; f.ty = (yN[f.c] - 0.5) * SPAN_Y; f.x = f.tx + (rng() - 0.5); f.y = f.ty + (rng() - 0.5); }
+const ownPrimary = G.clusters.findIndex((c) => c.ownWork === 1);
+for (const f of flocks) {
+  f.tx = (xN[f.c] - 0.5) * SPAN_X;
+  f.ty = (yN[f.c] - 0.5) * SPAN_Y;
+  if (f.c === ownPrimary) {
+    f.tx = 0; f.ty = 0.06 * SPAN_Y; f.pin = true;
+  } else if (ownPrimary >= 0 && W2[ownPrimary * C + f.c] > 0) {
+    f.tx = mix(f.tx, 0, 0.36); f.ty = mix(f.ty, 0.06 * SPAN_Y, 0.25);
+  }
+  f.x = f.tx + (f.pin ? 0 : (rng() - 0.5));
+  f.y = f.ty + (f.pin ? 0 : (rng() - 0.5));
+}
 packCircles(flocks, SPC * (C > 1 ? 13.5 : 11), 700, 0.02);
 const homeX = new Float32Array(N), homeY = new Float32Array(N);
 for (const r of roosts) { r.cx = flocks[r.c].x + r.x; r.cy = flocks[r.c].y + r.y; }
@@ -265,10 +278,26 @@ console.log(`[murmuration] graph ${tGen.toFixed(0)} ms, layout ${tLay.toFixed(0)
 // ------------------------------------------------------------------------------------------------
 // Flocks: centre, radius, and a flight personality that carries the measured properties
 const cl = [];
-for (let c = 0; c < C; c++) cl.push({ c, name: G.clusters[c].name, motif: G.clusters[c].motif, size: cst[c].size, real: cst[c].real, cx: flocks[c].x, cy: flocks[c].y, r: 0, R: flockR[c] });
+for (let c = 0; c < C; c++) cl.push({
+  c,
+  name: G.clusters[c].name,
+  motif: G.clusters[c].motif,
+  ownRank: G.clusters[c].ownWork || 0,
+  own: Boolean(G.clusters[c].ownWork),
+  ownGild: G.clusters[c].ownWork === 1 ? 0.85 : G.clusters[c].ownWork ? 0.45 : 0,
+  unnamed: Boolean(G.clusters[c].unnamed),
+  size: cst[c].size,
+  real: cst[c].real,
+  cx: flocks[c].x,
+  cy: flocks[c].y,
+  r: 0,
+  R: flockR[c],
+});
 const rr2 = new Float64Array(C);
 for (let i = 0; i < N; i++) { const k = cl[T.nodeCluster[i]]; rr2[k.c] += (homeX[i] - k.cx) ** 2 + (homeY[i] - k.cy) ** 2; }
 for (const k of cl) k.r = Math.max(40, Math.sqrt(rr2[k.c] / Math.max(1, k.size)) * 1.45);
+const maxFlockR = cl.length ? Math.max(...cl.map((k) => k.r)) : 40;
+for (const k of cl) if (k.ownRank === 1) k.r = Math.max(k.r, maxFlockR * 0.52);
 const maxSize = cl.length ? Math.max(...cl.map((k) => k.size)) : 1;
 for (const k of cl) {
   const c = k.c;
@@ -291,10 +320,10 @@ for (const k of cl) {
   k.waveAmp = 0.10 + 0.10 * rng();
   k.bend = 0.35 + 0.45 * rng();
   k.S = 0; k.Se = 0; k.arr = 0; k.arr0 = 0; k.feat = 0;
-  // natural depth plane (-0.55 distant misty flocks .. +0.55 crisp near flocks): larger/lower flocks read closer
-  k.zBase = clamp(0.45 * Math.sqrt(k.size / maxSize) - 0.30 * nAgent[c] + (rng() - 0.5) * 0.45, -0.58, 0.58);
+  // natural depth plane (-0.55 distant misty flocks .. +0.55 crisp near flocks): own work stands nearest and gilded
+  k.zBase = k.ownRank === 1 ? 0.56 : clamp(0.45 * Math.sqrt(k.size / maxSize) - 0.30 * nAgent[c] + (rng() - 0.5) * 0.45, -0.58, 0.58);
   // the arrangement: where an agent has asked the flock to fly (hx, hy is its place on the axes)
-  k.hx = k.cx; k.hy = k.cy; k.mass = 1; k.dim = 1; k.gild = 0; k.scale = 1; k.dcx = 0; k.dcy = 0; k.by = null;
+  k.hx = k.cx; k.hy = k.cy; k.mass = 1; k.dim = 1; k.gild = k.ownGild || 0; k.scale = 1; k.dcx = 0; k.dcy = 0; k.by = null;
 }
 function flockCenter(k, t) {
   const sd = k.seed;
@@ -639,15 +668,15 @@ function relationsOf(i) {
 function syncFocus() {
   eselD.fill(0);
   if (linkEdge >= 0) {
-    focusNode = -1; focusInfo = null; eselD[linkEdge] = 2; fTargetR.fill(20); fTargetG.fill(0);
+    focusNode = -1; focusInfo = null; eselD[linkEdge] = 2; fTargetR.fill(8); fTargetG.fill(0);
     const a = T.edges[linkEdge * 2], b = T.edges[linkEdge * 2 + 1]; fTargetR[a] = fTargetR[b] = fTargetG[a] = fTargetG[b] = 255; pinSettleT = REDUCED ? 0 : 1.4;
   } else if (ui.sel >= 0 || (!hasAlone() && ui.hoverN >= 0)) {
-    const i = ui.sel >= 0 ? ui.sel : ui.hoverN; focusNode = i; focusInfo = relationsOf(i); fTargetR.fill(20); fTargetG.fill(0);
-    for (const g of focusInfo.groups) for (const it of g.items) fTargetR[it.j] = 90;
-    for (const e of focusInfo.drawn) { eselD[e] = 1; const jn = T.edges[e * 2] === i ? T.edges[e * 2 + 1] : T.edges[e * 2]; fTargetR[jn] = 220; fTargetG[jn] = 255; }
+    const i = ui.sel >= 0 ? ui.sel : ui.hoverN; focusNode = i; focusInfo = relationsOf(i); fTargetR.fill(8); fTargetG.fill(0);
+    for (const g of focusInfo.groups) for (const it of g.items) fTargetR[it.j] = 110;
+    for (const e of focusInfo.drawn) { eselD[e] = 1; const jn = T.edges[e * 2] === i ? T.edges[e * 2 + 1] : T.edges[e * 2]; fTargetR[jn] = 235; fTargetG[jn] = 255; }
     fTargetR[i] = fTargetG[i] = 255; pinSettleT = REDUCED ? 0 : 1.4;
   } else if (litSet) {
-    focusNode = -1; focusInfo = null; fTargetR.fill(20); fTargetG.fill(0);
+    focusNode = -1; focusInfo = null; fTargetR.fill(8); fTargetG.fill(0);
     for (const j of litSet) { fTargetR[j] = 235; fTargetG[j] = 255; } pinSettleT = REDUCED ? 0 : 1.4;
   } else { focusNode = -1; focusInfo = null; fTargetR.fill(128); fTargetG.fill(0); }
   if (E > 0) { gl.bindBuffer(gl.ARRAY_BUFFER, eselBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, eselD); }
@@ -1369,7 +1398,7 @@ function labelPass() {
   const thr = rz < 2.2 ? 2 : clamp(0.95 - 0.36 * Math.log2(rz / 2.6), -0.1, 1);   // importance threshold by zoom
   const cell = 64, gwl = Math.ceil(W / cell) + 1, ghl = Math.ceil(H / cell) + 1, grid = new Array(gwl * ghl);
   const acc = [];
-  const max = 90;
+  const max = 40;
   const blocked = chromeRects.concat(capRects);
   const PAD_X = 10, PAD_Y = 7;
   // refresh cached DOM widths/heights once per shown label so collision boxes are exact without per-pass reflow
@@ -1521,10 +1550,11 @@ function placeLabels() {
 // flock captions: at rest, flock name only; count line surfaces on hover or selection, and placed marks when arranged
 const caps = cl.map((k) => {
   const el = document.createElement('div');
-  el.className = 'cap';
+  el.className = k.own ? 'cap own' : 'cap';
   el.append(document.createElement('i'), document.createElement('b'));
-  el.firstChild.textContent = fitName(k.name, 48);
-  el.style.setProperty('--s', ((0.85 + 0.45 * Math.sqrt(k.size / maxSize)) * clamp(Math.sqrt(18 / C), 0.84, 1)).toFixed(3));   // smaller where many want a place
+  el.firstChild.textContent = k.unnamed ? '' : fitName(k.name, 48);
+  const szBoost = k.ownRank === 1 ? 1.18 : 1;
+  el.style.setProperty('--s', ((0.85 + 0.45 * Math.sqrt(k.size / maxSize)) * clamp(Math.sqrt(18 / C), 0.84, 1) * szBoost).toFixed(3));   // smaller where many want a place
   capHost.appendChild(el);
   return el;
 });
@@ -1537,7 +1567,7 @@ function inkIn(r) {
   for (let yy = y0; yy <= y1; yy++) for (let xx = x0; xx <= x1; xx++) s += occ[yy * occW + xx];
   return s;
 }
-const capOrder = cl.map((k) => k.c).sort((a, b) => cl[b].size - cl[a].size);
+const capOrder = cl.map((k) => k.c).sort((a, b) => (cl[a].ownRank || 99) - (cl[b].ownRank || 99) || cl[b].size - cl[a].size);
 // Flock captions, like the captions under a photograph. One rule above all: no caption ever overlaps
 // another caption or the chrome, at any moment. Each caption is anchored just outside its flock's
 // actual extent (from the async readback) on one of eleven sides; it changes side only while it is
@@ -1595,8 +1625,14 @@ function placeCaptions(dt) {
   if (focusActive()) for (const [i, el] of shown) { const r = el.getBoundingClientRect(); if (r.width > 1) placed.push([r.left, r.top, r.right, r.bottom]); }
   const now = cl.map(() => []);
   capRects = [];
+  let capsShownCount = 0;
   capOrder.forEach((c, rank) => {
     const k = cl[c], el = caps[c], f = fst[c];
+    if (k.unnamed || capsShownCount >= 32) {
+      for (const [e, key] of [[el.firstChild, '_op1'], [el.lastChild, '_op2']]) if (el[key] !== '0') { e.style.opacity = '0'; el[key] = '0'; }
+      if (leads[c]._op !== '0') { leads[c].style.opacity = '0'; leads[c]._op = '0'; }
+      return;
+    }
     const hasLine = !!f.hasLine;
     if (!f.cw) {
       const ei = el.firstChild, eb = el.lastChild;
@@ -1743,7 +1779,7 @@ function placeCaptions(dt) {
       } else if (lead._op !== '0') { lead.style.opacity = '0'; lead._op = '0'; }
     } else if (lead._op !== '0') { lead.style.opacity = '0'; lead._op = '0'; }
     if (R) {
-      if (f.aN > 0.005) { placed.push(R.name); now[c].push(R.name); }
+      if (f.aN > 0.005) { placed.push(R.name); now[c].push(R.name); capsShownCount++; }
       if (f.aL > 0.005) { placed.push(R.line); now[c].push(R.line); }
       const still = REDUCED || Math.abs(R.x - f.wasX) + Math.abs(R.y - f.wasY) < 1e-3, fine = window.devicePixelRatio || 1, px = (v) => (still ? Math.round(v * fine) / fine : v).toFixed(2);   // a still name stands on whole pixels, where its letters are sharp
       f.wasX = R.x; f.wasY = R.y;
@@ -1752,7 +1788,7 @@ function placeCaptions(dt) {
       const dk = isDarkAt(R.y + f.hn * 0.5);
       if (el._dk !== dk) { el.classList.toggle('on-dark', dk); el._dk = dk; }
     }
-    const hv = dupLit ? 0 : !hasAlone() && k.c === ui.hoverC ? 1 : (focusActive() ? 0.3 : choreo.isFolded(c) ? 0.72 : 0.96);
+    const hv = dupLit ? 0 : !hasAlone() && k.c === ui.hoverC ? 1 : (focusActive() ? (focusNode >= 0 && T.nodeCluster[focusNode] === k.c ? 0.96 : 0.16) : choreo.isFolded(c) ? 0.72 : 0.96);
     if (el._op !== '1') { el.style.opacity = '1'; el._op = '1'; }
     const op1 = (vis * f.aN * hv * k.shown).toFixed(3), op2 = (vis * f.aL * hv * k.shown).toFixed(3);
     if (el._op1 !== op1) { el.firstChild.style.opacity = op1; el._op1 = op1; }
@@ -2885,6 +2921,14 @@ sched = createRest({
   onGrain: (k) => { grain = k; pixels(); },
 });
 mine.place(lanterns({ dusk: () => made?.dusk || ['46, 30, 66', '22, 16, 44'], sky: () => ({ horizon: 1e9, ...skyCam }), home: () => lookUp(FIT_X, FIT_Y, 1), there: () => lookUp(farX, farY, 1), night: glow, reduced: REDUCED, corner: HOSTEDQ ? [370, 72] : [0, 0], years: () => (yearsVisible < 0.05 ? [] : yearTicks.map(([, el]) => el.getBoundingClientRect()).filter((r) => r.width).map((r) => [r.left, r.top, r.right, r.bottom])) }), { after: canvas, sched });
+const uCount = G.ground?.unopenedBooks || 0;
+if (uCount > 0) {
+  const gNote = document.createElement('div');
+  gNote.id = 'ground-count';
+  gNote.style.cssText = 'position:fixed;right:26px;bottom:18px;pointer-events:none;font:italic 14px/1.2 "Spectral",Georgia,serif;letter-spacing:0.03em;color:rgba(246,238,224,0.82);text-shadow:0 1px 6px rgba(10,12,24,0.92);z-index:4';
+  gNote.textContent = `${uCount} unopened ${uCount === 1 ? 'book' : 'books'}`;
+  document.body.appendChild(gNote);
+}
 sched.loop(frame);
 
 // for the capture tool / tour
