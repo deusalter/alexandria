@@ -45,6 +45,7 @@ try {
   page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(() => {
     window.syncReads = [];
+    addEventListener('DOMContentLoaded', () => dispatchEvent(new Event('focus')), { once: true });
     const send = window.fetch;
     window.fetch = function (url, ...args) {
       if (/\/api\/sync\/(conflicts|status)$/.test(url)) {
@@ -61,8 +62,10 @@ try {
   const button = name => page.getByRole('button', { name, exact: true });
 
   await runner.check('the tab stands on the page with two versions, and nowhere else', async () => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant${note('This')}`);
     await page.waitForSelector('a#two');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     const reads = await page.evaluate(() => window.syncReads);
     must(reads.slice(0, 2).join() === 'conflicts,status', 'before the first page stood still: ' + reads);
     must((await page.textContent('#two')) === 'Two versions', 'what the tab says');
