@@ -21,11 +21,12 @@ await setExclusion(dir, 'note:The Winter Post/Secret.md', true);
 const seen = [];
 setConversationRunner(async ({ prompt }) => {
   seen.push(prompt);
-  if (prompt.includes('<pair-')) return JSON.stringify({ replacement: prompt.includes('Change the note to agree') ? 'The ferry office has a brass lock.' : 'Inside was the brass key to the post office.' });
+  const fenced = row => '```json\n' + JSON.stringify(row, null, 2) + '\n```';
+  if (prompt.includes('<pair-')) return fenced({ replacement: prompt.includes('Change the note to agree') ? 'The ferry office has a brass lock.' : 'Inside was the brass key to the post office.' });
   const n = Number(/\[Note (\d+)\] The crossing/.exec(prompt)?.[1]);
   return [{ note: n, sentence, words }, { note: n, sentence, words: 'The gate was open.' },
     { note: n, sentence: 'He took a golden key.', words }, { note: 500, sentence, words },
-    { change: 'never applied' }, { end: true }].map(x => JSON.stringify(x)).join('\n');
+    { change: 'never applied' }, { end: true }].map(fenced).join('\n');
 });
 const server = await startServer({ archiveDir: dir, port: 0 });
 const call = async (end, body) => {

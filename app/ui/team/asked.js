@@ -40,7 +40,7 @@ export function makeAsked(room) {
   function mark() {
     const view = room.view(); if (!view || dead) return; const { state } = view, all = [];
     for (const r of list) if (shown(r)) for (const c of r.changes) { const id = r.id + '/' + c.id; if (!c.n || c.state !== 'made' || (c.seen && !looked.has(id))) continue; const s = sectionOf(state, 'chapter', c.n), l = s && stretches(state.doc.sliceString(s.body, s.end), c); for (const x of l || []) all.push({ id, agent: handOf(r, c), from: s.body + x.from, to: s.body + x.to }); }
-    const old = state.field(field).filter((x) => x.place || (x.about && asking?.words) || (x.seen && out.has(x.seen))), { head } = state.selection.main; for (const r of list) if (shown(r) && placeOf(r) === null && !old.some((x) => x.place === r.id)) old.push({ place: r.id, from: head, to: head });       // about the whole novel: it stands where you are
+    const old = state.field(field).filter((x) => x.place || (x.about && asking?.words) || (x.seen && out.has(x.seen) && !shut.has(x.seen) && (!out.get(x.seen).r.checkNotes || list.find(r => r.id === x.seen)?.found?.some(f => f.state === 'open' && spot(f.first) === x.from)))), { head } = state.selection.main; for (const r of list) if (shown(r) && placeOf(r) === null && !old.some((x) => x.place === r.id)) old.push({ place: r.id, from: head, to: head });       // about the whole novel: it stands where you are
     all.push(...old); view.dispatch({ effects: put.of(all.sort((a, b) => a.from - b.from || a.to - b.to)) });
   }
 
@@ -63,21 +63,27 @@ export function makeAsked(room) {
   function stands(r) {
     if (r.checkNotes) {
       const open = r.found?.filter(f => f.state === 'open');
-      const pair = open?.find(f => f.id === pointedPair.get(r.id)) || open?.[0];
-      if (pair) return spot(pair.first);
+      const followed = open?.find(f => f.id === out.get(r.id)?.followed);
+      if (followed) return spot(followed.first);
+      // A comparison may start many screens away. Keep the answer at the request
+      // when the first finding is outside the rendered chapter.
+      const pos = open?.length ? spot(open[0].first) : null;
+      if (pos != null && room.view().coordsAtPos(pos)) return pos;
     }
     const view = room.view(), all = marks().filter((x) => x.id.startsWith(r.id + '/')), cur = here(view.state), at = all.find((x) => x.id === cur); if (at) return at.from; const box = view.scrollDOM.getBoundingClientRect(), a = view.lineBlockAtHeight(view.scrollDOM.scrollTop).from, b = view.lineBlockAtHeight(view.scrollDOM.scrollTop + box.height * .8).to, near = all.find((x) => x.from >= a && x.from <= b); if (near) return near.from; const p = view.state.field(field).find((x) => x.place === r.id)?.from ?? placeOf(r); return p ?? all[0]?.from ?? null; }
   const wide = () => { const P = room.sides()?.P; if (!P) return 280; return room.narrow() ? 408 : P.left.getBoundingClientRect().width / (room.scale?.() || 1) - (parseFloat(getComputedStyle(P.left).getPropertyValue('--thr-in')) || 0); };
   const act = async (r, what, body) => { try { if (what === 'back' || what === 'take') await room.save(); const { asked } = await room.api('POST', `${url}/${r.id}/${what}`, body || {}); list = list.map((x) => (x.id === asked.id ? asked : x)); if (what === 'back' || what === 'take') { mine.add(r.id); await room.follow?.(true); } beside(asked); if (asked.stayed?.length) room.say(`${many(asked.stayed.length, 'change')} stayed: you have written there since.`); mark(); draw(); return asked; } catch (e) { room.say(e.message || 'That did not work.'); return null; } };
   function away(r) { shut.add(r.id); mine.delete(r.id); mark(); draw(); room.api('POST', `${url}/${r.id}/seen`, {}).catch(() => {}); room.view().focus(); }
-  const pointedPair = new Map(), mending = new Set();
+  const mending = new Set();
   function pointPair(r, f) {
     if (dead) return;
+    const it = out.get(r.id);
+    if (!it) return;
+    f ||= it.r.found?.find(x => x.id === it.followed && x.state === 'open');
     const at = f && spot(f.first);
     const exact = at != null && room.view().state.sliceDoc(at, at + f.first.words.length) === f.first.words;
-    if (exact) pointedPair.set(r.id, f.id); else pointedPair.delete(r.id);
     lay(l => [...l.filter(x => x.seen !== r.id), ...(exact ? [{ seen: r.id, by: r.agent, from: at, to: at + f.first.words.length }] : [])]);
-    soon();
+    room.sides()?.soon();
   }
   async function correct(r, f, side) {
     if (mending.has(r.id)) return;
@@ -100,16 +106,25 @@ export function makeAsked(room) {
   const marked = (first, from) => ({ about: first.about, from: from ?? room.view().state.selection.main.head, ...(from !== null && { words: { about: true, from, to: from + first.about.part.words.length } }) });
   /** To a place it saw, whose words are marked there. What it saw comes along, so that the other place is one press away. */
   function there(r, s, f) {
-    if (!s.n) { onWay({ ms: room.id, id: r.id, found: f.id, at: s }); return room.go('#human-memory/n/' + s.path.split('/').map(encodeURIComponent).join('/')); } const at = spot(s); if (at === null) return; const is = room.view().state.sliceDoc(at, at + s.words.length) === s.words; mine.add(r.id); top = r.id; const it = out.get(r.id); if (it) it.show = true;
+    if (!s.n) { onWay({ ms: room.id, id: r.id, found: f.id, at: s }); return room.go('#human-memory/n/' + s.path.split('/').map(encodeURIComponent).join('/')); } const at = spot(s); if (at === null) return; const is = room.view().state.sliceDoc(at, at + s.words.length) === s.words; mine.add(r.id); top = r.id; const it = out.get(r.id); if (it) { it.show = true; if (r.checkNotes) it.followed = f.id; }
     lay((l) => [...l.filter((x) => x.place !== r.id && !x.seen), { place: r.id, from: at, to: at }, ...(!is ? [] : [{ seen: r.id, by: r.agent, from: at, to: at + s.words.length }])]); room.to(at); if (r.checkNotes && f.second?.path) room.showNote(f.second); whole = r.id; soon(); room.view().requestMeasure({ read() {}, write: soon });       // and once more when the page stands there
   }
   function go(r, c) { const at = marks().find((x) => x.id === r.id + '/' + c.id), s = sectionOf(room.view().state, 'chapter', c.n); if (at) room.to(at.from); else if (s) { const i = near(room.view().state.doc.sliceString(s.body, s.end), c, c.state === 'made' ? c.instead : c.words); room.to(i < 0 ? s.name : s.body + i); } }
+  function spotOfFirst(r) {
+    const pair = r.found?.find(f => f.state === 'open');
+    return pair ? spot(pair.first) : null;
+  }
   function make(r) {
     const it = { id: r.id, r }; it.thread = makeThread({ slot: room.slot, coming: room.coming, press: (id) => { const c = it.r.changes.find((x) => x.id === id); if (c) go(r, c); } });
     it.name = h('span', { class: 'thr-name' }); it.body = h('div', { class: 'thr-body', onscroll: () => it.body.classList.toggle('down', it.body.scrollTop > 2) }); it.el = h('section', { class: 'thr even', 'data-work': room.id + '/' + r.id, role: 'group', tabindex: '-1' }, h('button', { type: 'button', class: 'thr-close', 'aria-label': 'Put away', title: 'Put away', onclick: () => away(it.r) }), it.head = h('div', { class: 'thr-head' }, it.name, it.said = h('p', { class: 'thr-said', hidden: true })), it.thread.el, it.body, it.foot = h('div', { class: 'thr-foot' }));
     const own = room.sides().P.rise(it.el, () => under(r.id)), high = (x) => x.item.el.getBoundingClientRect().height + 14;       // a line under another follows it, also when that one rises
     const rise = (top) => { const over = it.under && (it.under === 'asking' ? asking : out.get(it.under)); return over ? [...out.values()].reduce((y, x) => (x.under === it.under && x.item.order < it.item.order ? y + high(x) : y), over.item.rise(top) + high(over)) : own(top); };
-    it.item = { id: r.id, el: it.el, kind: 'agent', agent: r.agent, fold: false, rise }; it.el.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (it.r.checkNotes && it.r.state === 'done') away(it.r); else room.view().focus(); } }); new ResizeObserver(() => { if (!it.fits && it.body.offsetHeight) soon(); }).observe(it.body); return it;
+    it.item = { id: r.id, el: it.el, kind: 'agent', agent: r.agent, fold: false, rise }; if (r.checkNotes) it.item.tether = () => {
+      const view = room.view(), seen = view.state.field(field).find(x => x.seen === r.id);
+      const pos = seen?.from ?? spotOfFirst(it.r);
+      return pos == null ? it.item._ar : view.coordsAtPos(pos);
+    };
+    it.el.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (it.r.checkNotes && it.r.state === 'done') away(it.r); else room.view().focus(); } }); new ResizeObserver(() => { if (!it.fits && it.body.offsetHeight) soon(); }).observe(it.body); return it;
   }
   const called = (r) => r.checkNotes && r.state === 'done' ? r.ask : calledBy(r, room.title), standsAt = (r) => stands(r) ?? room.view().state.selection.main.head;
   /** Where several stand at one place, one of them is open: what you are asking for, or else what you opened, the change you are at, what is about this place before what only came along to it, what came first. The others are a line each under it. */
@@ -135,7 +150,7 @@ export function makeAsked(room) {
     const want = list.filter((r) => shown(r) && asking?.after?.id !== r.id), short = lines(want, cur), over = (id) => (id === 'asking' ? asking.form.name() : called(list.find((r) => r.id === id)));
     for (const [id, it] of out) if (!want.some((r) => r.id === id)) { P.items.left = P.items.left.filter((i) => i !== it.item); it.el.remove(); out.delete(id); changed = true; }
     for (const r of want) {
-      let it = out.get(r.id); if (!it) { out.set(r.id, it = make(r)); P.left.append(it.el); P.items.left.push(it.item); changed = true; } it.r = r; const [on_, from, nth] = short.get(r.id) || [], line = !!on_, bare = line && over(on_) === called(r); it.under = on_; it.item.under = line; it.item.order = nth || 0; const at = (whole !== r.id || entries(r).length < 2) && cur?.startsWith(r.id + '/') ? cur.slice(r.id.length + 1) : null, w = Math.round(wide()), key = JSON.stringify([line, bare, r.state, r.changes.map((c) => [c.id, c.state, c.suggestion]), r.pages.map((p) => [p.id, p.state, p.begins]), r.gone.map((g) => g.state), r.parts?.map((p) => p.state), r.found?.map((f) => [f.id, f.state]), r.reading, r.eye, r.eyes, r.problem, r.say, at, w, called(r), document.documentElement.dataset.theme]);
+      let it = out.get(r.id); if (!it) { out.set(r.id, it = make(r)); P.left.append(it.el); P.items.left.push(it.item); changed = true; } it.r = r; const [on_, from, nth] = short.get(r.id) || [], line = !!on_, bare = line && (r.checkNotes || over(on_) === called(r)); it.under = on_; it.item.under = line; it.item.order = nth || 0; const at = (whole !== r.id || entries(r).length < 2) && cur?.startsWith(r.id + '/') ? cur.slice(r.id.length + 1) : null, w = Math.round(wide()), key = JSON.stringify([line, bare, r.state, r.changes.map((c) => [c.id, c.state, c.suggestion]), r.pages.map((p) => [p.id, p.state, p.begins]), r.gone.map((g) => g.state), r.parts?.map((p) => p.state), r.found?.map((f) => [f.id, f.state]), r.reading, r.eye, r.eyes, r.problem, r.say, at, w, called(r), document.documentElement.dataset.theme]);
       if (it.key !== key) { it.key = key; const on = (it.body.contains(document.activeElement) || it.foot.contains(document.activeElement)) && document.activeElement.textContent, down = it.at === at && !line ? it.body.scrollTop : 0; it.at = at; it.el.classList.toggle('short', line); it.head.hidden = bare; it.said.replaceChildren(...questionWords(r.ask, r.skills)); it.said.hidden = line || r.checkNotes || r.state !== 'done'; it.name.textContent = called(r); it.name.classList.toggle('long', !r.checkNotes && called(r).length > 20); it.el.setAttribute('aria-label', `${name(r)}: ${r.ask}`); it.el.dataset.agent = r.agent; it.el.dataset.state = r.state; it.body.replaceChildren(...(line ? inShort(r, room.agentName, () => { if (asking) close(); all(r); it.el.focus({ preventScroll: true }); }, act) : body(r, at))); it.foot.replaceChildren(); if (line) { it.fits = ''; it.body.classList.remove('more', 'down'); } it.body.scrollTop = down; if (on) ([...it.body.querySelectorAll('button')].find((b) => b.textContent === on && !b.closest('[inert]')) || it.el).focus({ preventScroll: true });
         it.thread.draw(r.thread, { name: called(r), wide: w, working: r.state === 'running' && !r.parts?.length, eye: eyeOf(r), ...drawnOf(r), knots: r.changes.filter((c) => c.f != null && ['made', 'waiting', 'back'].includes(c.state)).map((c) => ({ id: c.id, f: c.f, by: handOf(r, c), state: c.state, further: !!c.beyond, here: c.id === at, label: `${c.where}${c.why ? ': ' + c.why : ''}` })) }); changed = true; }
       const stand = from ?? standsAt(r); if (it.item.from !== stand) { it.item.from = stand; changed = true; }

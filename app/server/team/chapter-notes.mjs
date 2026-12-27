@@ -1,8 +1,15 @@
 // A chapter and just the notes that bear on it. The model may point to a pair,
 // but never supplies a line of prose for the page or chooses a file to change.
+import { objectsIn } from '../manuscripts/suggestions.mjs';
 import { formatChapterId } from '../manuscripts/paths.mjs';
 import { anchor } from '../../ui/desk/passage.js';
 import { forAgents, standsOpen } from './since.mjs';
+
+function replies(raw) {
+  const rows = [];
+  objectsIn(row => rows.push(row))(raw);
+  return rows;
+}
 
 const stem = s => s.split('/').at(-1).replace(/\.md$/i, '');
 const fold = s => s.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
@@ -49,6 +56,9 @@ export async function checkChapter({ r, ms, reach, was, pairs, fence, call }) {
     .map(n => ({ path: n.path, ref: 'note:' + n.path, kind: 'note', title: n.title, also: n.also, text: forAgents(was.get('note:' + n.path)) }))
     .filter(n => n.text.trim()));
   if (!notes.length || !text.trim()) throw new Error('There is no open chapter and note to compare.');
+  // Offsets in earlier decisions belong to the draft at the time of the decision.
+  const here = s => s && { ...s, at: standsOpen(was.get(s.ref), s) };
+  const meant = pairs.map(f => ({ first: here(f.first), second: here(f.second) }));
   const seen = new Set(), found = [];
   let start = 0;
   while (start < text.length) {
@@ -72,13 +82,11 @@ export async function checkChapter({ r, ms, reach, was, pairs, fence, call }) {
     });
     for (const n of items.slice(1)) seen.add(n.ref.slice(5));
     let complete = false;
-    for (const line of raw.split('\n')) {
-      let row;
-      try { row = JSON.parse(line); } catch { continue; }
+    for (const row of replies(raw)) {
       if (row?.end === true) { complete = true; break; }
       if (!Number.isInteger(row?.note) || row.note < 1 || !items[row.note]) continue;
       const first = exact(items[0], row.sentence, was), second = exact(items[row.note], row.words, was);
-      if (!first || !second || [...pairs, ...found].some(f => overlaps(f.first, first) && overlaps(f.second, second))) continue;
+      if (!first || !second || [...meant, ...found].some(f => overlaps(f.first, first) && overlaps(f.second, second))) continue;
       found.push({ id: 'f' + (found.length + 1), state: 'open', kind: 'contradiction', by: r.agent, first, second, why: 'The two passages disagree.' });
     }
     if (!complete) throw new Error('The answer broke off. Try the check again.');
@@ -98,8 +106,7 @@ export async function mendPair({ r, ms, was, prior, call, fence }) {
   const raw = await call(r.agent, () => ({ given: true, items, how: ['Resolve this one contradiction. Change only the quoted words marked Change this. Keep the voice and language of the original.'],
     more: [fence('pair', items.map(i => i.title + '\n' + i.text).join('\n\n'))],
     form: 'Only one JSON object, {"replacement":"the revised words"}.' }));
-  let instead;
-  try { instead = JSON.parse(raw).replacement; } catch { /* no edit */ }
+  const rows = replies(raw), instead = rows.length === 1 && rows[0].replacement;
   if (typeof instead !== 'string' || !instead.trim() || instead === target.words || instead.length > target.words.length + 500) throw new Error('No replacement came back.');
   return { changes: [{ ref: target.ref, words: target.words, instead, why: r.ask }], pages: [], gone: [], saw: [], whole: true, say: '' };
 }

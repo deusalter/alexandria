@@ -10,11 +10,12 @@ import { prepare } from './looks/chapter-notes.mjs';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-chapter-notes-'));
 await ensureArchiveLayout(dir);
-prepare(dir);
+const file = prepare(dir), last = 'Alma locked the ferry office.';
+fs.appendFileSync(file, '\n\nThe wind rattled the shutters.'.repeat(240) + '\n\n' + last + '\n');
 const sentence = 'Inside was the brass key to the ferry office.', words = 'The ferry office has no lock.';
 setConversationRunner(async ({ prompt }) => {
   const note = Number(/\[Note (\d+)\] The crossing/.exec(prompt)?.[1]);
-  return [{ sentence, note, words }, { note, sentence, words: 'Made up.' }, { end: true }].map(o => JSON.stringify(o)).join('\n');
+  return [{ sentence, note, words }, { note, sentence: last, words }, { note, sentence, words: 'Made up.' }, { end: true }].map(o => JSON.stringify(o)).join('\n');
 });
 const srv = await startServer({ archiveDir: dir, port: 0 });
 const browser = await launchBrowser();
@@ -34,11 +35,21 @@ try {
   await page.keyboard.press('Alt+k');
   await page.waitForSelector('.thr-who .mk-name');
   await page.click('.thr-check-notes');
-  const pair = page.locator('.thr-pair-open');
+  const pairs = page.locator('.thr-pair-open'), pair = pairs.first();
   await pair.waitFor({ timeout: 14000 });
   assert.equal(await page.innerText('.thr[data-work] .thr-name'), 'Does this chapter contradict my notes?');
   assert.equal(await page.locator('.thr[data-work] .thr-said').isVisible(), false);
   assert.deepEqual(await pair.locator('q, i').allTextContents(), [sentence, 'The crossing', words]);
+  assert.equal(await pairs.count(), 2);
+  const panel = page.locator('.thr[data-work]');
+  const top = (await panel.boundingBox()).y;
+  await pairs.last().hover();
+  await pairs.last().focus();
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  assert.ok(await panel.isVisible());
+  assert.ok(Math.abs((await panel.boundingBox()).y - top) < 2);
+  await page.locator('.thr-pair').last().getByText('It is meant', { exact: true }).click();
+  await pairs.nth(1).waitFor({ state: 'detached' });
   assert.deepEqual(await page.locator('.thr-pair .thr-acts button').allTextContents(), ['Change the chapter', 'Change the note', 'It is meant']);
   await page.click('.thr-read-notes summary');
   assert.match(await page.innerText('.thr-read-notes'), /Read 3 notes/);
@@ -51,6 +62,7 @@ try {
   assert.ok((await page.innerText('.note-beside')).includes(words));
   await page.click('.beside-shut');
   await pair.waitFor();
+  assert.equal((await page.locator('.ed-seen').allTextContents()).join(''), sentence);
   await page.getByRole('button', { name: 'It is meant', exact: true }).click();
   await page.getByText('Nothing found', { exact: true }).waitFor();
   assert.equal(await pair.count(), 0);
