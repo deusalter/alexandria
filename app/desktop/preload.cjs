@@ -740,7 +740,9 @@ function applyFocusModeClass(active) {
 function applyFullscreenClass(active) {
   const root = document.documentElement;
   if (!root) return;
-  root.classList.toggle('desktop-fullscreen', Boolean(active));
+  const on = Boolean(active);
+  root.classList.toggle('desktop-fullscreen', on);
+  window.dispatchEvent(new CustomEvent('alexandria:fullscreen-settled', { detail: { active: on } }));
   window.dispatchEvent(new Event('resize'));
 }
 
