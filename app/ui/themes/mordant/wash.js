@@ -328,13 +328,13 @@ let held, scheduled = false;
 // Typing or clicking only delays colour if the page missed a frame.
 let quietAt = 0, checking = false;
 function usingPage(event) {
-  if (event.type === 'hashchange') { quietAt = performance.now() + 250; return; }
+  if (event.type === 'hashchange') { quietAt = performance.now() + (hand ? 250 : 1000); return; }
   if (checking || held || !asked.size) return;
   checking = true;
   const start = performance.now();
   requestAnimationFrame(() => {
     checking = false;
-    if (performance.now() - start > 24) quietAt = Math.max(quietAt, performance.now() + 200);
+    if (performance.now() - start > 24) quietAt = Math.max(quietAt, performance.now() + (hand ? 200 : 1000));
   });
 }
 if (globalThis.document) {
@@ -346,8 +346,10 @@ function next() {
   if (!asked.size) { idle = setTimeout(rest, 4000); return; }
   scheduled = true;
   if (!hand) {
-    quietAt = performance.now() + 250;
-    requestAnimationFrame(() => requestAnimationFrame(paintNext));
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      quietAt = Math.max(quietAt, performance.now() + 250);
+      paintNext();
+    }));
   } else requestAnimationFrame(paintNext);
 }
 function paintNext() {
