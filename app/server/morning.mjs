@@ -4,13 +4,12 @@
 import fs from 'node:fs/promises';
 import { loadArchive } from './archive.mjs';
 import { atomicWriteJson, ensureDir, readJsonIfExists, safeResolve } from './fs-atomic.mjs';
-import { buildPrivacyChecker, extractJsonObjectWithPredicate, invokeAgentWithAudit } from './connections/judge.mjs';
+import { buildPrivacyChecker, extractJsonObjectWithPredicate, invokeAgentWithAudit, verifyDiscoveryNodesInArchive } from './connections/judge.mjs';
 import { A_LOOK } from './connections/reads.mjs';
 import { getUsageForDate, loadAllDiscoveries, releaseUsageSlot, reserveUsageSlot } from './connections/store.mjs';
 import { parseSingleQuotationMarker } from './scholar/quotations.mjs';
 import { closed, given, NOTES, struck } from '../ui/desk/withheld.js';
 import { asGiven } from './memory/as-given.mjs';
-import { resolveArchiveRefText } from './connections/units.mjs';
 import { finished, howFar } from '../ui/js/how-far.js';
 import { besideWords, number } from './morning-words.mjs';
 import { buildArchiveRefIndex } from './vocab/archive-index.mjs';
@@ -136,9 +135,8 @@ async function gather(archiveDir, archive, state, day, { asked = false } = {}) {
   }
   const finds = all.filter((d) => d.status === 'new' && (d.nodes || []).length > 1);
   if (finds.length) kinds.push('found');
-  // What was found in your own words in earlier days is told only while it stands in what an agent is given of them.
-  const flat = (s) => String(s || '').replace(/\s+/g, ' ').trim(), quoted = (n) => (!/^(?:ms-|h-|a-)/.test(n.ref) || flat(resolveArchiveRefText(archive, n.ref)?.text).includes(flat(n.quote)) ? n.quote || '' : '');
-  for (const d of finds.filter((x) => open(x.id)).slice(0, 4)) put({ kind: 'found', ref: d.id, title: 'A discovery', what: 'Found since, by an agent' }, [d.thesis || d.title || '', ...d.nodes.slice(0, 2).flatMap((n) => ['\n“', /^(?:t-.*:|ms-|h-|a-)/.test(n.ref) ? { ref: n.ref, text: quoted(n) } : quoted(n), '”'])]);
+  // What was found earlier is told only while both passages still stand in what an agent is given. One that cannot be looked up is left out.
+  let told = 0; for (const d of finds) if (told < 4 && open(d.id) && verifyDiscoveryNodesInArchive(archive, d, archiveDir).valid) { told += 1; put({ kind: 'found', ref: d.id, title: 'A discovery', what: 'Found since, by an agent' }, [d.thesis || d.title || '', ...d.nodes.slice(0, 2).flatMap((n) => ['\n“', /^(?:t-.*:|ms-|h-|a-)/.test(n.ref) ? { ref: n.ref, text: n.quote } : n.quote, '”'])]); }
   const notes = (own.memories || []).filter((m) => m.voice !== 'correspondent' && m.kind !== 'letter' && open(m.id)).sort((a, b) => (String(a.date) < String(b.date) ? 1 : -1)).slice(0, 5);
   // The newest marks, and others that take turns: no more of yours in all than you said yes to (connections/reads.mjs). What you wrote beside one counts too.
   let room = A_LOOK.own - notes.length - items.filter((i) => i.kind === 'writing').length;
