@@ -735,9 +735,11 @@ export async function note(P, at) {
       setTimeout(() => t.classList.remove('arrived'), 1400);
     }
   }
+  const isEmptyDraft = () =>
+    madeHere && untitled && P.path && NAMELESS.test(stem(P.path)) && !fileName(title.value) && !body.text().trim();
   /** Discards an unnamed draft created in this session if left completely empty on exit. */
   async function discardEmpty() {
-    if (!madeHere || !untitled || !P.path || !NAMELESS.test(stem(P.path)) || fileName(title.value) || body.text().trim() || body.text() !== saved) return;
+    if (!isEmptyDraft() || body.text() !== saved) return;
     const qs = new URLSearchParams({ path: P.path });
     if (rev) qs.set('expectedRev', rev);
     else if (mtime != null) qs.set('expectedMtimeMs', String(mtime));
@@ -759,7 +761,7 @@ export async function note(P, at) {
     body.destroy();
     const last = async () => {
       await save();
-      if (madeHere && untitled && P.path && NAMELESS.test(stem(P.path)) && !fileName(title.value) && !body.text().trim()) await inTurn(discardEmpty);
+      if (isEmptyDraft()) await inTurn(discardEmpty);
       else if (untitled) await inTurn(rename); // it takes its name from its first line
       left = true;
       if (safe()) finish(); // or it goes on trying, and the window waits for it
@@ -784,11 +786,29 @@ export async function note(P, at) {
   };
   if (mine) save();
   const safe = () => (P.path ? body.text() === saved : blank(body.text()) && !fileName(title.value));
-  const done = keeps(() => inTurn(rename).then(named => named !== false && safe()));
+  const done = keeps(() =>
+    inTurn(async () => {
+      clearTimeout(timer);
+      const named = await rename();
+      if (isEmptyDraft()) {
+        await discardEmpty();
+        return safe();
+      }
+      return named !== false && safe();
+    }),
+  );
   /* The window closes: the last words go with it, or it waits for them. */
   const leaving = e => {
     const text = body.text();
-    if (safe() && (sent === null || sent === text)) return; // words you took back while they were on their way would be there again
+    if (safe() && (sent === null || sent === text)) {
+      if (isEmptyDraft()) {
+        const qs = new URLSearchParams({ path: P.path });
+        if (rev) qs.set('expectedRev', rev);
+        else if (mtime != null) qs.set('expectedMtimeMs', String(mtime));
+        fetch('/api/notes/file?' + qs.toString(), { method: 'DELETE', keepalive: true }).catch(() => {});
+      }
+      return; // words you took back while they were on their way would be there again
+    }
     const older = under; // what is on its way holds fewer words than this, so these cannot follow it blindly
     save();
     if (older || late || text.length > 15000 || !P.path) return e.preventDefault();
