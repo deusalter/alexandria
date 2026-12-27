@@ -1424,6 +1424,9 @@ export function buildRealGraph(corpusData, opts = {}) {
     if (l && l.targetId && textById.has(l.targetId)) userTiedTextIds.add(l.targetId);
     if (l && l.srcId && textById.has(l.srcId)) userTiedTextIds.add(l.srcId);
   }
+  for (const l of noteTermLinks) {
+    if (l && l.targetId && textById.has(l.targetId)) userTiedTextIds.add(l.targetId);
+  }
   for (const c of manuscriptCitations) {
     if (c && c.textId && textById.has(c.textId)) userTiedTextIds.add(c.textId);
   }
@@ -1538,14 +1541,31 @@ export function buildRealGraph(corpusData, opts = {}) {
     });
   }
 
-  // A borrowed book stays one thing until the person goes near or opens it; only chapters with marks or links of theirs stand out.
-  // Full chapter lists remain in `workChapters` so opening or zooming into a book still reveals all its chapters.
+  // When the person has their own writing, a borrowed book stays one thing until opened; only chapters with marks or links stand out.
+  // Without own writing (or during group drill-down), chapters populate up to chapterBudget as before.
+  const hasOwnWriting = linkedNotes.length > 0 || manuscripts.length > 0;
+  const collapseBorrowedChapters = hasOwnWriting && !opts.expandChapters;
   const keptTextIds = new Set();
-  const tiedTexts = activeTexts.filter((t) => userTiedTextIds.has(t.id));
-  tiedTexts.sort((a, b) => (annCountByText.get(b.id) || 0) - (annCountByText.get(a.id) || 0) || (a.id < b.id ? -1 : 1));
-  for (const t of tiedTexts) {
-    if (keptTextIds.size >= chapterBudget) break;
-    keptTextIds.add(t.id);
+  if (collapseBorrowedChapters) {
+    const tiedTexts = activeTexts.filter((t) => userTiedTextIds.has(t.id));
+    tiedTexts.sort((a, b) => (annCountByText.get(b.id) || 0) - (annCountByText.get(a.id) || 0) || (a.id < b.id ? -1 : 1));
+    for (const t of tiedTexts) {
+      if (keptTextIds.size >= chapterBudget) break;
+      keptTextIds.add(t.id);
+    }
+  } else if (activeTexts.length <= chapterBudget) {
+    for (const t of activeTexts) keptTextIds.add(t.id);
+  } else {
+    const rankedTexts = activeTexts.slice().sort(
+      (a, b) =>
+        (priorityTextIds.has(b.id) ? 1 : 0) - (priorityTextIds.has(a.id) ? 1 : 0) ||
+        (annCountByText.get(b.id) || 0) - (annCountByText.get(a.id) || 0) ||
+        (a.id < b.id ? -1 : 1),
+    );
+    for (const t of rankedTexts) {
+      if (keptTextIds.size >= chapterBudget) break;
+      keptTextIds.add(t.id);
+    }
   }
   const omittedChapters = Math.max(0, activeTexts.length - keptTextIds.size);
 

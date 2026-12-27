@@ -562,7 +562,7 @@ function computeFit() {
   if (!cl.length) { fitZoom = 0.5; FIT_X = 0; FIT_Y = 0; return; }
   const top = EMBEDQ ? Math.max(46, H * 0.068) : Math.max(68, Math.min(108, H * 0.078));
   const bot = Math.max(118, H * (mine.count ? 0.31 : 0.236));   // your notes want more water
-  const side = C <= 6 ? Math.max(128, W * 0.105) : (EMBEDQ ? Math.max(60, W * 0.055) : Math.max(42, W * 0.038));
+  const side = mine.count > 0 && C <= 6 ? Math.max(128, W * 0.105) : (EMBEDQ ? Math.max(60, W * 0.055) : Math.max(42, W * 0.038));
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const k of cl) {
     const e = k.r * k.fscale * FLIGHT_E * Math.sqrt(k.stretch) + k.wander * k.r * 1.05;

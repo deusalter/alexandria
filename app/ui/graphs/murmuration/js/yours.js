@@ -18,10 +18,10 @@ export const lanterns = ({ sky, home, there = home, reduced, corner = [0, 0], ni
   };
   const measure = document.createElement('canvas').getContext('2d');
   function lay(font) {
-    const h = home(), top = h.horizon + Math.max(46, H * 0.064), deep = Math.max(60, H - 14 - top), letters = Math.round(Math.max(20, Math.min(30, H * 0.029)));
+    const h = home(), top = h.horizon + Math.min(Math.max(44, H * 0.062), Math.max(12, (H - h.horizon) * 0.34)), deep = Math.max(24, H - 12 - top), letters = Math.round(Math.max(20, Math.min(30, H * 0.029)));
     names = []; let from = 18;
     const rows = folders.length > 8 ? [0.30, 0.54, 0.76] : count <= 16 ? [0.22, 0.54, 0.78] : [0.40, 0.62];
-    const smallDepths = [0.16, 0.44, 0.72, 0.90];
+    const smallDepths = [0.42, 0.72, 0.88, 0.24];
     folders.forEach((f, k) => {
       const wide = (W - 36) * share[k] / all, mid = from + wide / 2, text = f.name, atSep = text.indexOf(' · ');
       const pre = atSep > 0 ? text.slice(0, atSep).trim() : '', main = atSep > 0 ? text.slice(atSep + 3).trim() : text;
@@ -44,7 +44,7 @@ export const lanterns = ({ sky, home, there = home, reduced, corner = [0, 0], ni
         if (textW <= roomW) break;
       }
       const half = Math.min(roomW / 2, textW / 2 + 8);
-      const rowFrac = count <= 6 && folders.length === 1 ? 0.18 : rows[k % rows.length];
+      const rowFrac = count <= 6 && folders.length === 1 ? 0.14 : rows[k % rows.length];
       const under = mid - half < corner[0] && top + deep * rowFrac + fpx > H - corner[1];
       const at = top + deep * (under ? 0.22 : rowFrac);
       const held = Math.min(wide, count <= 6 ? Math.min(wide * 0.72, 220 * f.notes.length) : 150 + 70 * f.notes.length), left = mid - held / 2;

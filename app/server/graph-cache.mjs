@@ -1454,6 +1454,7 @@ async function assembleGraph(idx, plan, prepared, keep) {
 
     const groupGraph = buildRealGraph(subCorpus, {
       seed: 1,
+      expandChapters: true,
       precomputedRelations: { links: subLinks, workKeywords: kwMap },
       noteTermLinks: subNoteTermLinks,
       totalLinkedNotes: subCorpus.linkedNotes.length,
