@@ -1,0 +1,58 @@
+import { openReader, ok, equal } from './helpers/reader.mjs';
+import { prepare } from './looks/team-against.mjs';
+
+const t = await openReader(), { check } = t.runner;
+await prepare(t.dir);
+await t.restart();
+await check('a book and a manuscript share the shelf with their own words', async () => {
+  const p = await t.page('#library/w-moby-dick', { ready: '.lib-passage' });
+  const link = p.locator('.lib-passage'), draft = p.locator('#book-ms-the-salt-assize');
+  ok((await link.innerText()).includes('Call me Ishmael.'), 'opening: ' + (await link.innerText()).slice(0, 90));
+  ok((await draft.innerText()).includes('The barge came in'), 'the manuscript has no opening');
+  equal(await p.locator('.shelf .m-name').count(), 0, 'index letters for two books');
+  await draft.click();
+  await p.waitForSelector('.lib-passage[href^="#studio/"]');
+  const end = await link.innerText(), where = await link.getAttribute('href');
+  ok(end.length && !end.includes('The barge came in') && /^#studio\/ms-the-salt-assize\/\d+\?line=\d+$/.test(where), 'draft ending');
+  await link.click();
+  await p.waitForSelector('.cm-content');
+  await p.waitForFunction(() => AX.state.page?.view?.state.selection.main.head > 0);
+  const line = await p.evaluate(() => { const s = AX.state.page.view.state; return s.doc.lineAt(s.selection.main.head).text; });
+  ok(line.includes(end.trim().split(/\s+/).slice(0, 3).join(' ')), 'draft opened on another line: ' + line.slice(0, 70));
+});
+
+await check('the sentence where you stopped links to its paragraph and offset', async () => {
+  const p = await t.page('#library/w-moby-dick', { ready: '.lib-passage' });
+  const at = await p.evaluate(async () => {
+    const { store } = await import('/ui/js/store.js');
+    const t = await window.ALEXANDRIA.loadText('t-moby-dick-1'), b = t.blocks.find(b => b.text?.includes('Some years ago'));
+    store.set('place.w-moby-dick', { book: .2, textId: t.id, block: b.id, at: b.text.indexOf('Some years ago') + 6 });
+    (await import('/ui/js/router.js')).redraw();
+    return [b.id, b.text.indexOf('Some years ago')];
+  });
+  const link = p.locator('.lib-passage');
+  await link.waitFor();
+  ok((await link.innerText()).startsWith('Some years ago'), 'not the sentence at the saved place');
+  const query = new URLSearchParams((await link.getAttribute('href')).split('?')[1]);
+  equal([query.get('at'), Number(query.get('start'))], at, 'reading target');
+  await link.click();
+  await p.waitForSelector('.book .blk');
+  ok(await p.locator('[data-block="' + at[0] + '"]').first().isVisible(), 'the book did not open there');
+});
+
+await check('last mark, last words, withheld draft lines, and no invented opening', async () => {
+  const p = await t.page('#library', { ready: '.shelf' });
+  const found = await p.evaluate(async () => {
+    const { passage, firstLine } = await import('/ui/js/library-passage.js'), A = window.ALEXANDRIA;
+    const book = { id: 'last', status: 'read', toc: [{ textId: 'last-1' }] };
+    const draft = { id: 'ms-one', chapters: [{ id: 'ms-one/01', rawText: '# Title\n<!-- skip -->\nAt dawn.\nAt dusk.\n%% secret %%' }] };
+    A.loadText = async () => ({ workId: 'last', blocks: [{ id: 'one', kind: 'h', text: 'Chapter I.' }, { id: 'two', kind: 'p', text: 'A door opened. A door closed.' }] });
+    const last = await passage(book);
+    A.annotations.push({ id: 'a1', textId: 'last-1', workId: book.id, quote: 'Old. A door opened.' });
+    const mark = await passage(book);
+    A.loadText = async () => ({ workId: 'last', blocks: [{ kind: 'h', text: 'One.' }, { kind: 'epigraph', text: 'Motto.' }, { text: 'IV' }] });
+    return [last.text, mark.text, firstLine(draft), (await passage(draft)).text, !!await passage({ ...book, status: 'unread' })];
+  });
+  equal(found, ['A door closed.', 'A door opened.', 'At dawn.', 'At dawn.\nAt dusk.', false], 'shelf words');
+});
+await t.finish();

@@ -1,3 +1,4 @@
+import { displayBook } from './book-title.mjs';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -146,7 +147,7 @@ function onlyEntries(record, ...lists) {
   }
   return record;
 }
-export const cachedBook = (json) => onlyEntries(parseCachedJson(json), 'passages');
+export const cachedBook = (json) => displayBook(onlyEntries(parseCachedJson(json), 'passages'));
 export const cachedManuscript = (json) => onlyEntries(parseCachedJson(json), 'parts', 'characters');
 export const cachedAgentWork = (json) => onlyEntries(parseCachedJson(json), 'evidence', 'history', 'revisions', 'sources');
 export const cachedQuestion = (json) => {
@@ -441,7 +442,7 @@ function normalizeWorkRecord(dirName, meta, totalWorkWords) {
 
   const extraMeta = {};
   for (const key of [
-    'cover', 'binding', 'guide', 'collections', 'tags', 'sourceFormat', 'sourceFilename', 'sourceHash',
+    'cover', 'binding', 'guide', 'collections', 'tags', 'titleEdited', 'shortEdited', 'sourceFormat', 'sourceFilename', 'sourceHash',
     'sourceUrl', 'siteName', 'published', 'fetchedAt', 'addedAt',
     'fingerprint', 'dir', 'toc', 'startTextId', 'pageCount', 'scanned',
     'hasTextLayer', 'pageSizes', 'machineReading', 'ocr', 'ocrProgress', 'addedLater', 'moved',
