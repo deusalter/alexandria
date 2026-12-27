@@ -238,41 +238,43 @@ await check('1280x800 fits two facing pages at default size, keeps manual size, 
 
 await check('whole screen button, Shift+F, F11, and Escape work in both modes and remember state', async () => {
   const p = await t.page('#reader/t-moby-dick-42', { w: 1280, h: 800 });
-  const snap = () => p.evaluate(() => ({
+  const snap = (pg) => pg.evaluate(() => ({
     readerFull: document.documentElement.classList.contains('reader-full'),
     fsEl: Boolean(document.fullscreenElement),
     deskFull: document.documentElement.classList.contains('desktop-fullscreen'),
     pressed: [...document.querySelectorAll('.read-foot button')].find((b) => b.textContent === 'Full')?.getAttribute('aria-pressed') ?? null,
     surface: document.documentElement.dataset.surface,
   }));
-  const waitStep = async (fn, label) => {
-    try { await p.waitForFunction(fn); }
-    catch (e) { throw new Error(`${label}: ${e.message} (state=${JSON.stringify(await snap().catch(() => null))})`); }
+  const waitStep = async (pg, fn, label) => {
+    try { await pg.waitForFunction(fn); }
+    catch (e) { throw new Error(`${label}: ${e.message} (state=${JSON.stringify(await snap(pg).catch(() => null))})`); }
   };
   const fullBtn = p.locator('.read-foot button', { hasText: 'Full' });
   equal(await fullBtn.count(), 1, 'Full button sits beside Pages');
   await fullBtn.click();
-  await waitStep(() => document.documentElement.classList.contains('reader-full'), 'after Full click');
+  await waitStep(p, () => document.documentElement.classList.contains('reader-full'), 'after Full click');
   equal(await fullBtn.getAttribute('aria-pressed'), 'true', 'Full button is pressed in scrolled mode');
 
   // Remembered on reload until left with Escape.
   await waitInPage(p, async () => (await (await fetch('/api/state')).json()).state?.['reader.full'] === true, null, 'reader.full saved true');
   await p.reload();
   await p.waitForSelector('.book .blk');
-  await waitStep(() => document.documentElement.classList.contains('reader-full'), 'after reload');
+  await waitStep(p, () => document.documentElement.classList.contains('reader-full'), 'after reload');
   await p.keyboard.press('Escape');
-  await waitStep(() => !document.documentElement.classList.contains('reader-full'), 'after Escape');
+  await waitStep(p, () => !document.documentElement.classList.contains('reader-full'), 'after Escape');
   equal(await fullBtn.getAttribute('aria-pressed'), 'false', 'Escape leaves whole screen');
 
   await p.keyboard.press('F11');
-  await waitStep(() => document.documentElement.classList.contains('reader-full'), 'after F11');
+  await waitStep(p, () => document.documentElement.classList.contains('reader-full'), 'after F11');
   await p.keyboard.press('Shift+F');
-  await waitStep(() => !document.documentElement.classList.contains('reader-full') && !document.fullscreenElement, 'after Shift+F');
+  await waitStep(p, () => !document.documentElement.classList.contains('reader-full') && !document.fullscreenElement, 'after Shift+F');
   // Clean up persisted state so later checks start cleanly.
   await waitInPage(p, async () => (await (await fetch('/api/state')).json()).state?.['reader.full'] === false, null, 'reader.full saved false');
+  await p.close();
 
-  // Desktop-menu fullscreen (preload toggles desktop-fullscreen) syncs Full button and exits on Escape.
-  const deskRes = await p.evaluate(() => {
+  // Desktop-menu fullscreen (preload toggles desktop-fullscreen) on a clean page so prior browser fullscreen cannot race.
+  const d = await t.page('#reader/t-moby-dick-42', { w: 1280, h: 800 });
+  const deskRes = await d.evaluate(() => {
     const calls = [];
     window.alexandriaDesktop = {
       async setFullScreen(v) {
@@ -286,28 +288,28 @@ await check('whole screen button, Shift+F, F11, and Escape work in both modes an
     return true;
   });
   ok(deskRes, 'simulated desktop fullscreen entry');
-  await waitStep(() => [...document.querySelectorAll('.read-foot button')].find((b) => b.textContent === 'Full')?.getAttribute('aria-pressed') === 'true', 'after desktop-fullscreen add');
-  await p.keyboard.press('Escape');
-  await waitStep(() => window.__deskCalls.includes(false) && !document.documentElement.classList.contains('desktop-fullscreen'), 'after desktop Escape');
+  await waitStep(d, () => [...document.querySelectorAll('.read-foot button')].find((b) => b.textContent === 'Full')?.getAttribute('aria-pressed') === 'true', 'after desktop-fullscreen add');
+  await d.keyboard.press('Escape');
+  await waitStep(d, () => window.__deskCalls.includes(false) && !document.documentElement.classList.contains('desktop-fullscreen'), 'after desktop Escape');
 
   // Leaving fullscreen from the Library (e.g. via desktop View menu) is remembered so Reader never forces it back on.
-  await p.locator('.read-foot button', { hasText: 'Full' }).click();
-  await waitStep(() => document.documentElement.classList.contains('reader-full') && document.documentElement.classList.contains('desktop-fullscreen'), 'after desktop Full click');
-  await p.evaluate(() => { location.hash = '#library'; });
-  await waitStep(() => document.documentElement.dataset.surface === 'library', 'navigated to library');
-  await p.evaluate(() => { document.documentElement.classList.remove('desktop-fullscreen'); });
-  await p.evaluate(() => { location.hash = '#reader/t-moby-dick-42'; });
-  await p.waitForSelector('.book .blk');
-  const stayedWindowed = await p.evaluate(() => ({
+  await d.locator('.read-foot button', { hasText: 'Full' }).click();
+  await waitStep(d, () => document.documentElement.classList.contains('reader-full') && document.documentElement.classList.contains('desktop-fullscreen'), 'after desktop Full click');
+  await d.evaluate(() => { location.hash = '#library'; });
+  await waitStep(d, () => document.documentElement.dataset.surface === 'library', 'navigated to library');
+  await d.evaluate(() => { document.documentElement.classList.remove('desktop-fullscreen'); });
+  await d.evaluate(() => { location.hash = '#reader/t-moby-dick-42'; });
+  await d.waitForSelector('.book .blk');
+  const stayedWindowed = await d.evaluate(() => ({
     readerFull: document.documentElement.classList.contains('reader-full'),
     deskFull: document.documentElement.classList.contains('desktop-fullscreen'),
     pressed: [...document.querySelectorAll('.read-foot button')].find((b) => b.textContent === 'Full')?.getAttribute('aria-pressed'),
   }));
   equal(stayedWindowed, { readerFull: false, deskFull: false, pressed: 'false' }, 'Reader stays windowed after exiting fullscreen in Library');
-  await waitInPage(p, async () => (await (await fetch('/api/state')).json()).state?.['reader.full'] === false, null, 'reader.full stays false after Library exit');
+  await waitInPage(d, async () => (await (await fetch('/api/state')).json()).state?.['reader.full'] === false, null, 'reader.full stays false after Library exit');
 
   // Delayed desktop fullscreen entry after rapid F11 -> Shift+F does not overwrite reader.full=false.
-  await p.evaluate(() => {
+  await d.evaluate(() => {
     window.__asyncDeskCalls = [];
     window.alexandriaDesktop = {
       async setFullScreen(v) {
@@ -316,17 +318,17 @@ await check('whole screen button, Shift+F, F11, and Escape work in both modes an
       },
     };
   });
-  await p.keyboard.press('F11');
-  await p.keyboard.press('Shift+F');
-  await waitStep(() => window.__asyncDeskCalls.length >= 3 && !document.documentElement.classList.contains('desktop-fullscreen') && !document.documentElement.classList.contains('reader-full'), 'delayed desktop entry after F11 -> Shift+F');
-  equal(await p.evaluate(() => ({
+  await d.keyboard.press('F11');
+  await d.keyboard.press('Shift+F');
+  await waitStep(d, () => window.__asyncDeskCalls.length >= 3 && !document.documentElement.classList.contains('desktop-fullscreen') && !document.documentElement.classList.contains('reader-full'), 'delayed desktop entry after F11 -> Shift+F');
+  equal(await d.evaluate(() => ({
     deskFull: document.documentElement.classList.contains('desktop-fullscreen'),
     readerFull: document.documentElement.classList.contains('reader-full'),
   })), { deskFull: false, readerFull: false }, 'delayed desktop enter-full-screen is exited without restoring reader-full');
-  await waitInPage(p, async () => (await (await fetch('/api/state')).json()).state?.['reader.full'] === false, null, 'reader.full stays false after delayed desktop entry');
+  await waitInPage(d, async () => (await (await fetch('/api/state')).json()).state?.['reader.full'] === false, null, 'reader.full stays false after delayed desktop entry');
 
   // Fullscreen on a child element (e.g. an embedded film in Notes) is never exited by the Reader fullscreen listener.
-  const filmKept = await p.evaluate(async () => {
+  const filmKept = await d.evaluate(async () => {
     delete window.alexandriaDesktop;
     const film = document.createElement('div');
     film.className = 'md-film';
@@ -345,7 +347,7 @@ await check('whole screen button, Shift+F, F11, and Escape work in both modes an
   ok(filmKept, 'Reader fullscreen listener leaves child-element (film) fullscreen untouched');
 
   // Browser fullscreen exit in Library while tab becomes hidden still clears reader.full once visible again.
-  const hiddenExitCleared = await p.evaluate(async () => {
+  const hiddenExitCleared = await d.evaluate(async () => {
     let fsEl = null;
     let vis = 'visible';
     const origReq = document.documentElement.requestFullscreen;
@@ -376,6 +378,7 @@ await check('whole screen button, Shift+F, F11, and Escape work in both modes an
     }
   });
   ok(hiddenExitCleared, 'Library fullscreen exit while tab is hidden clears reader.full upon returning visible');
+  await d.close();
 });
 
 await check('fore-edge page stacks reflect book progress and onFocus reveals off-sheet focus', async () => {
