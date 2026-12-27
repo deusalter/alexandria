@@ -1212,7 +1212,6 @@ export function mountHome(host, route, ctx) {
   const saveChapterPlan = (n, patch, more) => inTurn(() => savePlanNow(n, patch, more));
 
   async function savePlanNow(n, given, { undoLabel = null, prevSnapshot = null, undoFn = null, expectedRevOverride = null } = {}) {
-    if (dead) return null;
     const numN = Number(n);
     const cur = planOf(numN);
     const wanted = typeof given === 'function' ? given(planNow(numN)) : given;
@@ -1222,7 +1221,7 @@ export function mountHome(host, route, ctx) {
       const activeConflict = planConflictByN.get(numN);
       activeConflict.localPatch = { ...activeConflict.localPatch, ...patch };
       unsavedByN.delete(numN);
-      if (numN === Number(selectedN)) renderPlanPane();
+      if (!dead && numN === Number(selectedN)) renderPlanPane();
       return null;
     }
     plansEpoch++;
@@ -1230,12 +1229,12 @@ export function mountHome(host, route, ctx) {
     const payload = { ...patch, ...(useRev ? { expectedRev: useRev } : {}) };
     try {
       const res = await ctx.api('PUT', `/api/manuscripts/${encodeURIComponent(msId)}/plans/${numN}`, payload);
-      if (dead) return res.plan || null;
       plansEpoch++;
       planConflictByN.delete(numN);
       unsavedByN.delete(numN);
       if (res.plan?.file) plansByN.set(numN, res.plan);
       else plansByN.delete(numN);
+      if (dead) return res.plan || null;
       if (undoLabel && undoFn) {
         pushUndo({ label: undoLabel, undo: undoFn });
       } else if (undoLabel && prevSnapshot) {
@@ -1247,18 +1246,17 @@ export function mountHome(host, route, ctx) {
       }
       return res.plan;
     } catch (err) {
-      if (dead) return null;
       if (err.status === 409 && err.data?.plan) {
         const prevLocal = planConflictByN.get(numN)?.localPatch || {};
         planConflictByN.set(numN, { serverPlan: err.data.plan, localPatch: { ...prevLocal, ...patch } });
         unsavedByN.delete(numN);
-        if (numN === Number(selectedN)) {
-          showPlanConflictBanner(numN);
+        if (!dead) {
+          if (numN === Number(selectedN)) showPlanConflictBanner(numN);
+          setStatus('This plan changed elsewhere. Both versions are kept here.');
         }
-        setStatus('This plan changed elsewhere. Both versions are kept here.');
       } else {
         unsavedByN.set(numN, patch);
-        setStatus(err.message || 'Could not save plan.');
+        if (!dead) setStatus(err.message || 'Could not save plan.');
       }
       return null;
     }
@@ -2356,7 +2354,7 @@ export function mountHome(host, route, ctx) {
     },
     save() {
       flushPendingPlanSave();
-      return null;
+      return planLine;
     },
     destroy() {
       flushPendingPlanSave();
@@ -2366,6 +2364,7 @@ export function mountHome(host, route, ctx) {
       document.removeEventListener('keydown', onKey);
       ro.disconnect();
       root.remove();
+      return planLine;
     },
   };
 }

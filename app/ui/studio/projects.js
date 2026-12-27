@@ -272,6 +272,7 @@ export function mountProjects(host, route, ctx) {
     again() { if (delegatedHome) delegatedHome.again?.(); else render(); },
     follow() { if (delegatedHome) delegatedHome.follow?.(); else load().catch(() => {}); },
     focus() { if (delegatedHome) delegatedHome.focus?.(); else root.querySelector('.sp-continue-btn, .sp-hero-title')?.focus({ preventScroll: true }); },
-    destroy() { dead = true; window.removeEventListener('resize', onResize); clearObserver(); if (delegatedHome) delegatedHome.destroy?.(); else root.remove(); },
+    save() { return delegatedHome?.save?.() || null; },
+    destroy() { dead = true; window.removeEventListener('resize', onResize); clearObserver(); if (delegatedHome) return delegatedHome.destroy?.(); root.remove(); return null; },
   };
 }

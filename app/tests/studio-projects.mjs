@@ -88,10 +88,12 @@ try {
     await api('PUT', `/api/manuscripts/${aId}/belongs`, { folders: ['Series', 'Research'], showFirst: false });
     await api('PUT', `/api/manuscripts/${bId}/belongs`, { folders: ['Research', 'Series'], showFirst: false });
 
-    // Force an old lastEdited (>45 days) with explicit stage: 'active' -> must stay active
+    // Force an old lastEdited (>45 days) on both manuscript and chapters with explicit stage: 'active' -> must stay active
     const metaPath = path.join(archiveDir, 'manuscripts', aId, 'manuscript.json');
     const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
     meta.lastEdited = '2025-01-01';
+    meta.started = '2025-01-01';
+    for (const ch of meta.chapters || []) ch.lastEdited = '2025-01-01';
     meta.stage = 'active';
     fs.writeFileSync(metaPath, JSON.stringify(meta, null, 2));
 
@@ -101,8 +103,8 @@ try {
     const grouped = r1.json.projects.filter((p) => p.works.some((w) => w.id === aId || w.id === bId));
     assert.equal(grouped.length, 1, 'opposite folder orders group into one project');
     assert.equal(grouped[0].noteCount, 2, 'shared notes across both folders counted once');
-    assert.equal(grouped[0].stage, 'active', 'explicit stage: active overrides 45-day resting fallback');
     const aWork = grouped[0].works.find((w) => w.id === aId);
+    assert.equal(aWork.stage, 'active', 'explicit stage: active overrides 45-day resting fallback on individual work');
     assert.equal(aWork.stoppedN, 1);
     assert.ok(aWork.lastPage.join(' ').includes('First chapter ending.'));
 

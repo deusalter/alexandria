@@ -185,6 +185,39 @@ await check('saved chapter drives Continue/Here, stays visible in long strips at
   const saved = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans['01'];
   equal(saved.plan, 'Unsaved local words before stage click.', 'Keep mine saves typed words');
   equal(saved.status, 'drafted', 'Keep mine saves clicked stage');
+
+  // Leaving Studio Home while a plan autosave PUT is in flight still flushes subsequent queued edits to disk
+  await p.evaluate((msId) => { location.hash = `#studio/${msId}/home?ch=2`; }, t.MS);
+  await p.waitForSelector('.sh-plan-text');
+  let releaseFirst, markFirst, markBothSaved;
+  const firstHeld = new Promise((r) => { markFirst = r; });
+  const bothSaved = new Promise((r) => { markBothSaved = r; });
+  let ch2Puts = 0, ch2Resp = 0;
+  const onResp = (r) => {
+    if (r.url().includes(`/api/manuscripts/${t.MS}/plans/2`) && r.request().method() === 'PUT') {
+      if (++ch2Resp >= 2) markBothSaved();
+    }
+  };
+  p.on('response', onResp);
+  await p.route(`**/api/manuscripts/${t.MS}/plans/2`, async (route) => {
+    if (route.request().method() === 'PUT' && ++ch2Puts === 1) {
+      markFirst();
+      await new Promise((r) => { releaseFirst = r; });
+    }
+    await route.continue();
+  });
+
+  await p.fill('.sh-plan-text', 'First');
+  await firstHeld;
+  await p.fill('.sh-plan-text', 'First and second');
+  await p.click('.sh-continue-btn');
+  await p.waitForSelector('.writing-page .cm-content');
+  releaseFirst?.();
+  await bothSaved;
+  p.off('response', onResp);
+  await p.unroute(`**/api/manuscripts/${t.MS}/plans/2`);
+  const ch2AfterLeave = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans['02'];
+  equal(ch2AfterLeave?.plan, 'First and second', 'leaving Studio Home while first PUT is in flight still saves queued edit');
   await p.close();
 });
 
