@@ -18,7 +18,7 @@ import { voice } from '../aloud.js';
 import { drawn } from '../live.js';
 import { askServer } from '../stream.js';
 import { mount as openStudio } from '../../studio/index.js';
-import { mountHome } from '../../studio/home.js';
+import { hasUnsavedPlans, mountHome } from '../../studio/home.js';
 import { mountProjects } from '../../studio/projects.js';
 import { awaited } from '../../studio/sheet.js';
 import '../project-rules.js';
@@ -173,7 +173,7 @@ function close() {
   deskNow = null;
   const id = now.studio.id;
   const it = left = standing(), over = () => { if (left === it) left = null; };
-  clearTimeout(now.leaving); syncLive(); const saved = now.studio.destroy(), last = parting = Promise.resolve(saved).finally(() => { if (parting === last) parting = null; }); now.host.remove(); now = null; syncedDoc = null; syncedTitle = null;
+  clearTimeout(now.leaving); syncLive(); const saved = now.studio.destroy(), p = Promise.resolve(saved).finally(() => partings.delete(p)); partings.add(p); now.host.remove(); now = null; syncedDoc = null; syncedTitle = null;
   const named = () => A.manuscripts.find(m => m.id === id)?.title, was = named();
   const after = async () => { if (!wrote) return over(); wrote = false; await refresh([], { unless: () => { over(); return false; } }).finally(over); if (now?.studio.id === id) now.studio.draft?.check(true); if (named() !== was) drawn(); }; // a new title may still be on its way, and may not be taken
   Promise.resolve(saved).then(after, after).catch(e => console.error(e));
@@ -182,13 +182,13 @@ function close() {
 /* The desktop app asks for the last words before its window closes, with 'ax:save'. The answer stands on the page:
    data-saved is "no" while they are on their way, then "yes" or "error". Words that are not in the archive are kept in
    localStorage under alexandria.unsaved.<manuscript> <window>, notes under alexandria.unsaved-notes, and sent by ui/js/unsent.js when the Studio is not open; 'ax:unsaved' says that they changed, and the desktop app keeps a copy. */
-let parting = null; // the last words of a manuscript you have just left
-const lastWords = () => [parting, now?.studio.save?.()].filter(Boolean);
+const partings = new Set(); // all in-flight parting saves from manuscripts you have left
+const lastWords = () => [...partings, now?.studio.save?.()].filter(Boolean);
 on('studio:words', list => list.push(...lastWords())); // Export waits for them
 addEventListener('ax:save', async () => {
   const words = lastWords(), root = document.documentElement;
-  if (!words.length) return;
+  if (!words.length && !hasUnsavedPlans()) return;
   root.dataset.saved = 'no';
   const done = await Promise.all(words).catch(() => [false]);
-  root.dataset.saved = done.includes(false) ? 'error' : 'yes';
+  root.dataset.saved = done.includes(false) || hasUnsavedPlans() ? 'error' : 'yes';
 });
