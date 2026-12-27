@@ -31,7 +31,7 @@ import {
   parseConflictFilename,
 } from './names.mjs';
 import { madeOf, settleMade } from './made.mjs';
-import { copyIn } from './pages.mjs';
+import { copyIn, copyOfNote } from './pages.mjs';
 import {
   mergeGitConflictedJsonl,
   mergeJsonlContent,
@@ -632,7 +632,29 @@ export async function reconcileSyncArchive(
 
     // 2. Inspect each file in this directory.
     const isOrdinaryBookChapterDir = relPrefix.startsWith('books/') && relPrefix.endsWith('/text');
-    for (const entry of fileEntries) {
+    // Read ordinary small notes in bounded groups. Never speculate on a
+    // batch with sibling conflicts, or pass a prefetched body to a merge.
+    // The loop below still handles every result in directory order.
+    const notes = (relPrefix === 'memory/notes' || relPrefix.startsWith('memory/notes/')) &&
+      !collisionSecondaryNames.size;
+    const batch = 8;
+    let inspected;
+    async function inspectNote({ name }) {
+      if (name.startsWith('.') || isSyncTempFile(name) || !/\.(md|markdown|txt)$/i.test(name)) return;
+      const abs = path.join(dirAbs, name);
+      const stat = await safeStat(abs);
+      if (!stat?.isFile() || stat.size > 256 * 1024 || detectCloudPlaceholder(name, stat)) return;
+      const cached = fileCheckCache.get(relPrefix + '/' + name);
+      if (cached?.status === 'ok' && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) return { stat };
+      const info = await inspectFileIntegrity(abs, name, stat);
+      return { stat, info };
+    }
+    for (let i = 0; i < fileEntries.length; i++) {
+      if (notes && i % batch === 0) {
+        const group = fileEntries.slice(i, i + batch);
+        inspected = group.some(e => copyOfNote(e.name, siblingFileNames)) ? null : await Promise.all(group.map(inspectNote));
+      }
+      const entry = fileEntries[i], early = inspected?.[i % batch];
       await maybeYieldSlice();
       const name = entry.name;
       const relPath = relPrefix ? `${relPrefix}/${name}` : name;
@@ -659,7 +681,7 @@ export async function reconcileSyncArchive(
       }
 
       // Cloud placeholders (including dot-prefixed `.file.icloud`)
-      const st = await safeStat(fullPath);
+      const st = early?.stat || await safeStat(fullPath);
       const placeholder = detectCloudPlaceholder(name, st);
       if (placeholder) {
         const originalRelPath = relPrefix ? `${relPrefix}/${placeholder.originalName}` : placeholder.originalName;
@@ -681,7 +703,7 @@ export async function reconcileSyncArchive(
 
       if (collisionSecondaryNames.has(name)) continue;
 
-      const parsedConflict = await copyIn(relPrefix, dirAbs, name, siblingFileNames);
+      const parsedConflict = inspected ? null : await copyIn(relPrefix, dirAbs, name, siblingFileNames);
       if (parsedConflict) {
         const primaryName = parsedConflict.matchedSibling || parsedConflict.originalName;
         const primaryRel = relPrefix ? `${relPrefix}/${primaryName}` : primaryName;
@@ -835,7 +857,7 @@ export async function reconcileSyncArchive(
         if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size && cached.status === 'ok') {
           continue;
         }
-        const info = await inspectFileIntegrity(fullPath, name, st);
+        const info = early?.info || await inspectFileIntegrity(fullPath, name, st);
         if (st) {
           fileCheckCache.set(relPath, { mtimeMs: st.mtimeMs, size: st.size, status: info.status });
         }

@@ -103,15 +103,13 @@ const counted = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base
   byName = (list, name) => list.map(x => [name(x), x]).sort((a, b) => counted.compare(a[0], b[0])).map(x => x[1]);
 async function level(folder, again) {
   if (!again && levels.has(folder)) return levels.get(folder);
-  const [tree, list] = await Promise.all([
-    ask('/api/notes/tree', { folder }),
-    ask('/api/notes/list', { folder, recursive: false, sort: 'name', limit: 5000 }),
-  ]);
+  // The tree already includes every direct file, its title and access.
+  const tree = await ask('/api/notes/tree', { folder });
   const it = {
     trail: tree.trail || [],
     folders: [...(tree.folders || [])].sort((a, b) => onlyPictures(a) - onlyPictures(b)), // those after the ones with something to read
     files: byName((tree.files || []).filter(f => !isNote(f.path)), f => called(f.name)),
-    notes: byName((list.notes || []).filter(n => isNote(n.path)), n => n.title || stem(n.path)),
+    notes: byName((tree.files || []).filter(n => isNote(n.path)), n => n.title || stem(n.path)),
     allowAgents: tree.allowAgents,
   };
   levels.set(folder, it);

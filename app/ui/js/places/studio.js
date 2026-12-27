@@ -130,7 +130,7 @@ export function mount(main, route, shell) {
   if (begun) store.set('last.studio', begun.id + '/' + nn(1));
   const wantHome = !wantProjects && !begun && isHomeRoute(route, A.manuscripts);
   if (now) { clearTimeout(now.leaving); main.append(now.host); }
-  const at = route.query.get('at');
+  const at = route.query.get('at') || route.query.get('line');
   if (!wantHome && !wantProjects && now && now.studio.view && !at && (now.arg === route.arg || (!route.arg && now.studio.id))) now.studio.again();
   else if (!wantHome && !wantProjects && now && now.studio.view && now.studio.show(route)) now.arg = route.arg;
   else {
