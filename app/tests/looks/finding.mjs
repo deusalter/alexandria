@@ -2,11 +2,12 @@
 export { prepare } from './team-against.mjs';
 
 export default async ({ page, shot }) => {
-  await shot('shelf');
+
   await page.evaluate(async () => {
     const { store } = await import('/ui/js/store.js'), { A } = await import('/ui/js/archive.js');
     const w = A.works.find(x => x.id.includes('moby-dick')), id = w.toc.filter(t => t.chars > 2000)[3].textId;
-    await A.loadText(id);
+    const t = await A.loadText(id);
+    store.set('place.' + w.id, { textId: id, block: t.blocks.find(b => b.text?.length > 150).id, at: 0, book: .04 });
     store.set('last.reader', id);
     store.set('last.studio', 'ms-the-salt-assize/07');
     store.set('lately', ['#reader/' + id, '#studio/ms-the-salt-assize/07']);
