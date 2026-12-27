@@ -297,6 +297,7 @@ export function mountHome(host, route, ctx) {
   const noteBodyCache = new Map();
   let newNoteDraft = { title: '', body: '', expanded: false };
   const planConflictByN = new Map();
+  const planSaveSeq = new Map();
   let peopleRefreshInFlight = false;
   let foldedParts = new Set();
   let foldInitialized = false;
@@ -1197,11 +1198,14 @@ export function mountHome(host, route, ctx) {
 
   async function saveChapterPlan(n, patch, { undoLabel = null, prevSnapshot = null, undoFn = null, expectedRevOverride = null } = {}) {
     const numN = Number(n);
+    const seq = (planSaveSeq.get(numN) || 0) + 1;
+    planSaveSeq.set(numN, seq);
     const cur = planOf(numN);
     const useRev = expectedRevOverride !== null ? expectedRevOverride : cur.rev;
     const payload = { ...patch, ...(useRev ? { expectedRev: useRev } : {}) };
     try {
       const res = await ctx.api('PUT', `/api/manuscripts/${encodeURIComponent(msId)}/plans/${numN}`, payload);
+      if (dead || planSaveSeq.get(numN) !== seq) return res.plan || null;
       planConflictByN.delete(numN);
       if (res.plan?.file) plansByN.set(numN, res.plan);
       else plansByN.delete(numN);
@@ -1216,6 +1220,7 @@ export function mountHome(host, route, ctx) {
       }
       return res.plan;
     } catch (err) {
+      if (dead || planSaveSeq.get(numN) !== seq) return null;
       if (err.status === 409 && err.data?.plan) {
         // Keep both versions intact and preserve any earlier pending local edits on this chapter.
         const prevLocal = planConflictByN.get(numN)?.localPatch || {};
@@ -1265,6 +1270,8 @@ export function mountHome(host, route, ctx) {
             type: 'button',
             class: 'sh-plan-conflict-btn',
             onclick: async () => {
+              clearTimeout(savePlanTimer);
+              pendingPlanSave = null;
               const c = planConflictByN.get(Number(n));
               if (!c) return;
               const liveText = leftPane.querySelector('.sh-plan-text')?.value?.trim();
