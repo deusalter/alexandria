@@ -10,13 +10,17 @@ export function displayBook(work) {
   const [, prefix, rest] = split, who = prefix.trim(), name = inverted.exec(who);
   const author = [work.author, work.authorSort].filter(s => typeof s === 'string' && s.trim() && s !== 'Unknown');
   if (author.length ? !author.some(a => fold(a) === fold(who) || (name && fold(a) === fold(name[2] + ' ' + name[1]))) : !name) return work;
-  const title = rest.trim();
+  // Preserve the printed title's spelling and punctuation, even when the filename differs.
+  const written = /^(.+?)\s+[-–—]\s+(.+)$/u.exec(work.title);
+  const title = (written && fold(written[1]) === fold(who) ? written[2] : rest).trim();
   if (!title || !/\p{L}/u.test(title)) return work;
   const shown = { ...work, title };
   if (!work.shortEdited && typeof work.short === 'string' && fold(work.short).startsWith(fold(who) + ' ')) {
-    const end = fold(work.short).slice(fold(who).length).trim();
-    if (fold(title).startsWith(end)) shown.short = fold(title) === end ? title : work.short.replace(/^.*?\s+[-–—]\s+/u, '').trim();
-    if (shown.short === work.short) shown.short = title;
+    const tail = fold(work.short).slice(fold(who).length).trim();
+    if (tail && fold(title).startsWith(tail)) {
+      const cut = title.search(/\s+\/\s+|[;:(]|,\s+or\b/i);
+      shown.short = cut > 0 && fold(title.slice(0, cut)) === tail ? title.slice(0, cut).trim() : title;
+    }
   }
   return shown;
 }

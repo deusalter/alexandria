@@ -89,7 +89,7 @@ export async function passage(w) {
 // Try the whole first sentence, then complete phrases. Measure in the theme's own face.
 export function setPassage(head, rest, text) {
   const sentence = text.slice(...sentences(text)[0]).trim();
-  const ends = [0, ...Array.from(sentence.matchAll(/[,;???????]|(?<=\s)-(?=\s)/gu), m => m.index + 1), sentence.length];
+  const ends = [0, ...Array.from(sentence.matchAll(/[,;，；、،؛–—]|(?<=\s)-(?=\s)/gu), m => m.index + 1), sentence.length];
   const line = parseFloat(getComputedStyle(head).lineHeight);
   let left = 0, right = ends.length;
   while (left + 1 < right) {

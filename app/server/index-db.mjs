@@ -512,6 +512,14 @@ function normalizeTextRecord(workMeta, dirName, fileName, seq, ch) {
 
   const form = (typeof ch.form === 'string' && ch.form) || (stanzas > 0 && paragraphs === 0 ? 'verse' : speeches > 0 && paragraphs === 0 ? 'dialogue' : 'prose');
   const workShort = (typeof workMeta.short === 'string' && workMeta.short) || computeShortTitle(title);
+  // A one-chapter import can repeat the filename as the chapter name, too.
+  if (ch.title && (ch.title === workMeta.title || ch.title === workMeta.short)) {
+    const shown = displayBook(workMeta);
+    if (shown !== workMeta) {
+      const name = ch.title === workMeta.title ? shown.title : shown.short;
+      ch = { ...ch, title: name, label: ch.label === ch.title ? name : ch.label, short: ch.short === ch.title ? name : ch.short };
+    }
+  }
   const textTitle = (typeof ch.title === 'string' && ch.title) || `Chapter ${chNum}`;
   const textLabel = (typeof ch.label === 'string' && ch.label) || textTitle;
   let textShort = (typeof ch.short === 'string' && ch.short) || `ch. ${chNum}`;
@@ -2121,7 +2129,7 @@ export class ArchiveIndex extends EventEmitter {
     const bookDir = path.join(this.archiveDir, 'books', dirName);
     const rawMeta = await safeReadJson(path.join(bookDir, 'meta.json'));
     if (!rawMeta || typeof rawMeta !== 'object' || Array.isArray(rawMeta)) return null;
-    const work = normalizeWorkRecord(dirName, rawMeta, 0);
+    const work = displayBook(normalizeWorkRecord(dirName, rawMeta, 0));
     const textFiles = (await safeReadDir(path.join(bookDir, 'text')))
       .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.json'))
       .map((d) => d.name)
@@ -3857,7 +3865,8 @@ export class ArchiveIndex extends EventEmitter {
       await yieldEventLoop();
     }
 
-    const workShort = (typeof rawMeta.short === 'string' && rawMeta.short) || computeShortTitle(rawMeta.title || dirName);
+    const shown = displayBook(rawMeta);
+    const workShort = (typeof shown.short === 'string' && shown.short) || computeShortTitle(shown.title || dirName);
     const workYearLabel = typeof rawMeta.yearLabel === 'string' && rawMeta.yearLabel.trim()
       ? rawMeta.yearLabel.trim()
       : (typeof rawMeta.year === 'number' && Number.isFinite(rawMeta.year)
@@ -4025,8 +4034,8 @@ export class ArchiveIndex extends EventEmitter {
         null,
         null,
         sqlStr(cleanWorkObj.author),
-        sqlStr(cleanWorkObj.title),
-        sqlStr(cleanWorkObj.short),
+        sqlStr(shown.title || cleanWorkObj.title),
+        sqlStr(workShort),
         sqlStr(cleanWorkObj.yearLabel),
         sqlStr(workContentParts.join('\n\n'))
       );

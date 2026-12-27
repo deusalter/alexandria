@@ -61,11 +61,11 @@ await check('the large line ends at a sentence or a phrase, also without spaces'
     const { setPassage } = await import('/ui/js/library-passage.js');
     const head = document.querySelector('.lib-passage strong'), rest = document.querySelector('.lib-passage span');
     return ['At dawn. A door opened.', 'At dawn, in May; ' + 'the river rose '.repeat(10) + '.',
-      '?????' + '???????'.repeat(10) + '?', '?'.repeat(64) + '?', 'A very long phrase '.repeat(12) + '.'].map(text => {
+      '水が流れ、' + '空が明るくなる'.repeat(10) + '。', '大'.repeat(64) + '。', 'A very long phrase '.repeat(12) + '.'].map(text => {
       setPassage(head, rest, text);
       return [head.textContent, rest.textContent === text.slice(head.textContent.length).trim()];
     });
   });
-  equal(got, [['At dawn.', true], ['At dawn, in May;', true], ['?????', true], ['', true], ['', true]], 'complete phrases');
+  equal(got, [['At dawn.', true], ['At dawn, in May;', true], ['水が流れ、', true], ['', true], ['', true]], 'complete phrases');
 });
 await t.finish();
