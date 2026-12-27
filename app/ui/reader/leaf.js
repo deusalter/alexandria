@@ -373,16 +373,13 @@ export function makeLeaf(scroller, o) {
     st._edgePoly.setAttribute('points', backS.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' '));
     st._edgePoly.style.opacity = String(clamp(0.25 + curl * 0.75, 0, 1).toFixed(3));
 
-    // Exact rigid 2D transform for the reverse side of the leaf (spread mode shows L1 or R_prev!).
+    // Exact rigid 2D transform for the reverse side of the leaf (spread mode shows L1 or R_prev; single shows reverse paper).
     const [a, b, c, d, e, f] = matrix;
-    if (spread) {
-      if (isRight) {
-        st._backLeaf.style.transform = `matrix(${a.toFixed(5)}, ${b.toFixed(5)}, ${c.toFixed(5)}, ${d.toFixed(5)}, ${(e + W).toFixed(2)}, ${f.toFixed(2)})`;
-      } else {
-        st._backLeaf.style.transform = `matrix(${a.toFixed(5)}, ${(-b).toFixed(5)}, ${(-c).toFixed(5)}, ${d.toFixed(5)}, ${(W - a * W - e).toFixed(2)}, ${(b * W + f).toFixed(2)})`;
-      }
+    if (isRight) {
+      const txOff = spread ? e + W : e;
+      st._backLeaf.style.transform = `matrix(${a.toFixed(5)}, ${b.toFixed(5)}, ${c.toFixed(5)}, ${d.toFixed(5)}, ${txOff.toFixed(2)}, ${f.toFixed(2)})`;
     } else {
-      st._backLeaf.style.transform = 'none';
+      st._backLeaf.style.transform = `matrix(${a.toFixed(5)}, ${(-b).toFixed(5)}, ${(-c).toFixed(5)}, ${d.toFixed(5)}, ${(W - a * W - e).toFixed(2)}, ${(b * W + f).toFixed(2)})`;
     }
 
     // 1. Under-leaf shadow on uncovered next page (tucked along the fold line, fading along +n).
@@ -461,9 +458,9 @@ export function makeLeaf(scroller, o) {
       st._underCol.scrollLeft = destScroll;
     }
 
+    st._backLeaf.style.width = `${box.leafW}px`;
+    st._backLeaf.style.height = `${box.h}px`;
     if (box.spread && st._backCol) {
-      st._backLeaf.style.width = `${box.leafW}px`;
-      st._backLeaf.style.height = `${box.h}px`;
       // Right leaf turning left carries L1 (left half of destP); left leaf turning right carries R_prev (right half of destP).
       st._backCol.style.left = `${side === 'right' ? box.padX : box.padX - box.leafW}px`;
       st._backCol.style.top = `${box.padTop}px`;
