@@ -36,14 +36,16 @@ export const page = ({ eye, clouds, sea, ink, bring, lies }) => (notes) => {
   }
   function lay(all, z) {
     laid = z; measure.font = `100px ${HAND}`; for (let k = 0; k < count; k++) long[k] = measure.measureText(notes.title(k)).width / 100 * 1.5;
-    sheet = room(all, z); const gap = 20 / z, names = folders.map((f) => f.name), across = (c) => (sheet.w - gap * (c - 1)) / c;
+    sheet = room(all, z); const gap = 20 / z, names = folders.map((f) => (f.unnamed ? '' : f.name)), across = (c) => (sheet.w - gap * (c - 1)) / c;
     let cols, px, head, wide, lines;
     const heading = (size) => { px = size; head = px * 1.08 / z; wide = across(cols); lines = names.map((n) => inLines(n, px, wide * z)); };
     const set = (u, put) => {
       const tall = new Array(cols).fill(0);
       for (const f of [...folders.keys()].sort((a, b) => folders[b].notes.length - folders[a].notes.length)) {
         const c = tall.indexOf(Math.min(...tall)), left = sheet.x - sheet.w / 2 + c * (wide + gap); let at = tall[c] + (tall[c] ? head * 0.55 : 0), run = 0;
-        const block = put && { f, x: left, y: sheet.y - sheet.h / 2 + at + head / 2, px, lines: lines[f], top: at, w: wide }; if (put) heads.push(block); at += head * (1.12 + 0.88 * (lines[f].length - 1));
+        const hasName = Boolean(names[f]);
+        const block = put && { f, x: left, y: sheet.y - sheet.h / 2 + at + head / 2, px, lines: hasName ? lines[f] : [], top: at, w: wide }; if (put) heads.push(block);
+        if (hasName) at += head * (1.12 + 0.88 * (lines[f].length - 1));
         for (const k of folders[f].notes) {
           const w = Math.min(wide, long[k] * u); if (run && run + w > wide) { run = 0; at += u * 1.9; }
           if (put) { X[k] = left + run + w / 2; Y[k] = sheet.y - sheet.h / 2 + at + u; L[k] = w; } run += w + u * 1.25;

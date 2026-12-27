@@ -181,7 +181,7 @@ function treeLayout() {
 if (Q.get('tree') !== '0') treeLayout();
 
 // derived geometry, refreshed after layout
-const CL = g.clusters.map((c, k) => ({ k, name: c.name, motif: c.motif, size: c.size, x: 0, y: 0, r: 0 }));
+const CL = g.clusters.map((c, k) => ({ k, name: c.name, motif: c.motif, ownWork: c.ownWork || 0, unnamed: Boolean(c.unnamed), size: c.size, x: 0, y: 0, r: 0 }));
 let bounds = [0, 0, 1, 1], world = { x0: 0, y0: 0, x1: 1, y1: 1 }, grid = null, moved = 0;   // moved: counts, so that what is made from the places is made anew
 function refreshGeometry() {
   moved++;
@@ -609,12 +609,12 @@ function relationsOf(i) {
 let focusRel = null, focusEdgeList = [];
 function syncFocus() {
   if (linkEdge >= 0) {
-    focusNode = -1; focusRel = null; focus.fill(60); focus[src[linkEdge]] = focus[dst[linkEdge]] = 255; focusEdgeList = [linkEdge];
+    focusNode = -1; focusRel = null; focus.fill(24); focus[src[linkEdge]] = focus[dst[linkEdge]] = 255; focusEdgeList = [linkEdge];
   } else if (selected >= 0 || (!hasAlone() && hover >= 0 && (shownP <= 2 || state.fromNode != null))) {
-    const i = selected >= 0 ? selected : hover; focusNode = i; focus.fill(60); focusRel = relationsOf(i);
-    for (const [j] of focusRel.all) focus[j] = 200; focus[i] = i === selected ? 255 : 250; focusEdgeList = focusRel.drawn.map((p) => p[1]);
+    const i = selected >= 0 ? selected : hover; focusNode = i; focus.fill(24); focusRel = relationsOf(i);
+    for (const [j] of focusRel.all) focus[j] = 225; focus[i] = i === selected ? 255 : 250; focusEdgeList = focusRel.drawn.map((p) => p[1]);
   } else if (litSet) {
-    focusNode = -1; focusRel = null; focus.fill(60); for (const j of litSet) focus[j] = 220; focusEdgeList = [];
+    focusNode = -1; focusRel = null; focus.fill(24); for (const j of litSet) focus[j] = 235; focusEdgeList = [];
   } else { focusNode = -1; focusRel = null; focus.fill(128); focusEdgeList = []; }
   R.setFocus(focus); R.setFocusEdges(focusEdgeList); lastDeclutter = 0;
   if (sched) sched.nudge();   // one more frame: the plate and its names follow what is in focus
@@ -880,8 +880,9 @@ function drawOverlay(v, sem, now) {
     const majorN = ratio() <= 1.22 ? farCount : clamp(Math.round(farCount * Math.pow(ratio(), 1.55) * Math.min(1, (Wc / 1440) ** 1.1)), farCount, C);
     const majorSet = new Set(bySize.slice(0, majorN).map((c) => c.k));
     for (const ck of agentSubjects) majorSet.add(ck);
-    // Subject motifs targeted by agents place first (largest first), then remaining motifs by size
-    const order = bySize.slice().sort((a, b) => (agentSubjects.has(b.k) ? 1 : 0) - (agentSubjects.has(a.k) ? 1 : 0) || b.size - a.size);
+    for (const c of CL) if (c.ownWork) majorSet.add(c.k);
+    // Own work and agent-targeted subject motifs place first, then remaining motifs by size
+    const order = bySize.slice().sort((a, b) => (agentSubjects.has(b.k) ? 1 : 0) - (agentSubjects.has(a.k) ? 1 : 0) || (a.ownWork || 99) - (b.ownWork || 99) || b.size - a.size);
     const coreK = v.P === 2 ? 1.35 : (v.P === 1 ? 1.0 : 1.08);
     const centers = CL.map((c) => { const [bx, by] = toBuf(v, c.x, c.y); return [bx, by, Math.max(v.P >= 4 ? 5.5 : 8, c.core * v.scale * coreK), c.size / maxS]; });
     const cores = centers.map(([bx, by, rr]) => [bx - rr, by - rr, bx + rr, by + rr]);
@@ -938,11 +939,12 @@ function drawOverlay(v, sem, now) {
     const shortSide = Math.min(Wc, Hc);
     const labelPx = Wc >= 2200 ? 15 : (Wc >= 1850 ? 13 : 11);
     const minorBmp = (c) => {
+      const col = c.ownWork ? (pal().dark ? '#F6D57A' : '#8B5A06') : null;
       if (v.P >= 4) {
-        const b = coarse(nameOf(c), 'tab');
+        const b = coarse(nameOf(c), 'tab', col);
         return { ...b, k: K, w: Math.ceil((b.w * b.sc) / K), h: Math.ceil((b.h * b.sc) / K) };
       }
-      const b = makeBitmap(caps(nameOf(c)), LABEL_FONT, labelPx, 'tab');
+      const b = makeBitmap(caps(nameOf(c)), LABEL_FONT, labelPx, 'tab', col);
       return { ...b, k: K, sc: 1, w: Math.ceil(b.w / K), h: Math.ceil(b.h / K) };
     };
     const laid = [], land = ARR.anim ? null : landAt(sem);
@@ -956,9 +958,11 @@ function drawOverlay(v, sem, now) {
       stays.set(c, q); occ.push(q);
     }
     order.forEach((c) => {
+      if (c.unnamed || laid.length >= 36) return;
       const [bx, by] = toBuf(v, c.x, c.y), rr = Math.max(v.P >= 4 ? 5.5 : 8, c.core * v.scale * coreK);
       if (bx < -v.w * 0.3 || by < -v.h * 0.3 || bx > v.w * 1.3 || by > v.h * 1.3) return;
       const isMajor = majorSet.has(c.k);
+      const ownCol = c.ownWork ? (pal().dark ? '#F6D57A' : '#8B5A06') : null;
       const options = [];
       if (isMajor) {
         // Scale major serif titles with the viewport: 3.0%–3.5% of the shorter side, never under 22 px.
@@ -967,7 +971,7 @@ function drawOverlay(v, sem, now) {
         const sizes = [...new Set([cssPx, Math.max(22, Math.round(cssPx * 0.9))])];
         for (const px of sizes) {
           options.push(() => {
-            const b = makeBitmap(nameOf(c), TITLE_FONT, px, 'plate', null, 700);
+            const b = makeBitmap(nameOf(c), TITLE_FONT, px, 'plate', ownCol, 700);
             return { ...b, k: K, sc: 1, w: Math.ceil(b.w / K), h: Math.ceil(b.h / K), tag: 'T' + px };
           });
         }
@@ -3433,6 +3437,14 @@ mine.place(page({
   clouds: () => (state.loaded ? CL.map((c) => ({ x: c.x, y: c.y, r: Math.max(c.r, c.core) + FS2 * 0.8 })) : null),
   bring: (own, free, books, unit) => bringPoints([...own, ...books.map((i) => [X[i], Y[i]])], free, 13 / unit),
 }), { after: canvas, sched });
+const uCount = g.ground?.unopenedBooks || 0;
+if (uCount > 0) {
+  const gNote = document.createElement('div');
+  gNote.id = 'ground-count';
+  gNote.style.cssText = 'position:fixed;right:26px;bottom:18px;pointer-events:none;font:italic 14px/1.2 "Literata",Georgia,serif;letter-spacing:0.02em;color:var(--ink);opacity:0.78;background:var(--paper);padding:1px 6px;z-index:4';
+  gNote.textContent = `${uCount} unopened ${uCount === 1 ? 'book' : 'books'}`;
+  document.body.appendChild(gNote);
+}
 
 // A face comes in parts, and only for the letters it is asked for: once a name has been set without its own, it would stay so.
 const LETTERS = [...new Set(g.nodes.map((n) => n.label || '').concat(g.clusters.map((c) => c.name || '')).join('') + 'Aa')].flatMap((l) => [l, l.toUpperCase()]).join('');
