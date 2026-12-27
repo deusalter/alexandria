@@ -88,7 +88,7 @@ function boot() {
   // What the layout reads of the graph, so that the archive is not read a second time.
   const g = A.makeGraph({ nodes: PARAM.n, seed: PARAM.seed }), dates = {};
   for (const { ref } of g.nodes) if (ref) dates[ref] = A.dateOf(ref);
-  const graph = { nodes: g.nodes.map(({ ref }) => ({ ref })), edges: { length: g.edges.length }, clusters: g.clusters.map(({ x, y, motif, kind }) => ({ x, y, motif, kind })) };
+  const graph = { nodes: g.nodes.map(({ ref }) => ({ ref })), edges: { length: g.edges.length }, clusters: g.clusters.map(({ x, y, motif, kind, ownWork }) => ({ x, y, motif, kind, ownWork })) };
   worker.postMessage({ cmd: 'build', n: PARAM.n, seed: PARAM.seed, graph, typed: A.graphToTyped(g), dates });
 }
 async function finish(world, tb) {
