@@ -1,3 +1,4 @@
+import { displayBook } from '../book-title.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -365,7 +366,7 @@ async function loadWorkMeta(archiveDir, workId) {
   }
   let meta = null;
   try {
-    meta = await readJsonIfExists(metaPath, null);
+    meta = displayBook(await readJsonIfExists(metaPath, null));
   } catch {
     meta = null;
   }

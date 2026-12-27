@@ -1,8 +1,13 @@
 // All Projects page (#studio/projects): 1 project passes through to Studio Home; leading project shows full-width
 // readable sheets + sewn threads with names at each tail; active projects below show real last-page leaves or pinned thought slips.
+import { enc } from '../js/address.js';
 import { h, shape } from '../js/dom.js';
-import { mountHome } from './home.js';
+import { mountFolderHome, mountHome } from './home.js';
+import { makeQuickThoughtBar } from './thought.js';
 import { nn, UNTITLED } from './text.js';
+
+const projHomeHref = (p) => (p.notesOnly ? `#studio/folder/${enc(p.folder)}` : `#studio/${p.leadWork.id}/home`);
+const projWriteHref = (p, w = p.leadWork) => (p.notesOnly ? `#studio/folder/${enc(p.folder)}` : `#studio/${w.id}/${nn(w.stoppedN)}`);
 
 const THREAD_VARS = ['var(--accent)', 'var(--v-claude, var(--p-claude))', 'var(--v-codex, var(--p-codex))', 'var(--v-antigravity, var(--p-antigravity))'];
 const num = (n) => Number(n || 0).toLocaleString('en');
@@ -11,11 +16,17 @@ const workStateLabel = (w) => ((w.words || 0) > 0 ? plural(w.words, 'word', 'wor
 
 function twoStats(proj, work) {
   const out = [];
+  if (proj.notesOnly) {
+    if ((proj.livingNoteCount || proj.noteCount || 0) > 0) out.push(plural(proj.livingNoteCount || proj.noteCount, 'note', 'notes'));
+    out.push('notes only');
+    return out.slice(0, 2).join(' · ');
+  }
   if (proj.works.length > 1) out.push(plural(proj.works.length, 'work', 'works'));
   else if ((work.words || 0) > 0) out.push(plural(work.words, 'word', 'words'));
   else if ((work.plannedCount || 0) > 0) out.push(plural(work.chapterCount, 'chapter', 'chapters'));
   else if ((work.thoughtCount || 0) > 0) out.push(plural(work.thoughtCount, 'thought', 'thoughts'));
-  if ((proj.noteCount || 0) > 0) out.push(plural(proj.noteCount, 'note', 'notes'));
+  const shownNotes = proj.livingNoteCount != null ? proj.livingNoteCount : proj.noteCount;
+  if ((shownNotes || 0) > 0) out.push(plural(shownNotes, 'note', 'notes'));
   else if (out.length < 2 && proj.works.length > 1 && (proj.totalWords || 0) > 0) out.push(plural(proj.totalWords, 'word', 'words'));
   return out.slice(0, 2).join(' · ');
 }
@@ -115,10 +126,10 @@ function maxHeroSheets() {
   return w <= 860 ? 4 : w <= 1440 ? 6 : 8;
 }
 
-function renderHeroPanorama(work, { compact = false, registerObserver } = {}) {
+function renderHeroPanorama(work, { compact = false, registerObserver, href } = {}) {
   const all = work.gatherings || [];
-  if (all.length === 1 && all[0].form === 'thought') {
-    return h('a', { class: 'sp-hero-solo-wrap', href: `#studio/${work.id}/home` }, renderThoughtFrame(all[0].preview || work.lastPage?.[0] || ''));
+  if (!all.length || (all.length === 1 && all[0].form === 'thought')) {
+    return h('a', { class: 'sp-hero-solo-wrap', href: href || `#studio/${work.id}/home` }, renderThoughtFrame(all[0]?.preview || work.lastPage?.[0] || ''));
   }
   const cap = maxHeroSheets();
   const stoppedIdx = Math.max(0, all.findIndex((g) => g.n === work.stoppedN));
@@ -155,7 +166,7 @@ function renderHeroPanorama(work, { compact = false, registerObserver } = {}) {
 }
 
 export function mountProjects(host, route, ctx) {
-  let dead = false, delegatedHome = null, projects = [], chosenHeroWorkId = null, stripObserver = null, lastCap = maxHeroSheets();
+  let dead = false, delegatedHome = null, projects = [], chosenHeroWorkId = null, stripObserver = null, lastCap = maxHeroSheets(), quickBar = null, notice = '';
   const root = h('div', { class: 'page studio studio-projects even' });
   host.append(root);
   const clearObserver = () => { stripObserver?.disconnect(); stripObserver = null; };
@@ -169,7 +180,13 @@ export function mountProjects(host, route, ctx) {
   function render() {
     if (dead || delegatedHome) return;
     clearObserver();
-    if (projects.length === 1) { root.remove(); delegatedHome = mountHome(host, { ...route, arg: `${projects[0].id}/home` }, ctx); return; }
+    if (projects.length === 1) {
+      root.remove();
+      delegatedHome = projects[0].notesOnly
+        ? mountFolderHome(host, { ...route, arg: `folder/${enc(projects[0].folder)}` }, ctx)
+        : mountHome(host, { ...route, arg: `${projects[0].id}/home` }, ctx);
+      return;
+    }
     if (!projects.length) { root.replaceChildren(h('div', { class: 'sp-empty' }, h('a', { class: 'sp-continue-btn', href: '#studio/new' }, 'New project'))); return; }
 
     const active = projects.filter((p) => p.stage === 'active'), quiet = projects.filter((p) => p.stage !== 'active');
@@ -180,13 +197,14 @@ export function mountProjects(host, route, ctx) {
 
     const shownWork = hero.works.find((w) => w.id === chosenHeroWorkId) || hero.leadWork;
     const heroBtnLabel = shownWork.words > 0 && shownWork.stoppedTitle ? `Continue · ${shownWork.stoppedTitle}` : 'Write';
+    const heroHref = hero.notesOnly ? projHomeHref(hero) : `#studio/${shownWork.id}/home`;
     const heroEl = h('section', { class: 'sp-hero', 'aria-label': hero.title },
       h('div', { class: 'sp-hero-top' },
         h('div', { class: 'sp-hero-id' },
-          h('h1', { class: 'sp-hero-heading' }, h('a', { class: 'sp-hero-title', href: `#studio/${shownWork.id}/home` }, hero.title || UNTITLED)),
+          h('h1', { class: 'sp-hero-heading' }, h('a', { class: 'sp-hero-title', href: heroHref }, hero.title || UNTITLED)),
           h('span', { class: 'sp-meta' }, twoStats(hero, shownWork))
         ),
-        h('a', { class: 'sp-continue-btn', href: `#studio/${shownWork.id}/${nn(shownWork.stoppedN)}` }, heroBtnLabel)
+        h('a', { class: 'sp-continue-btn', href: projWriteHref(hero, shownWork) }, heroBtnLabel)
       ),
       hero.works.length > 1
         ? h('nav', { class: 'sp-work-tabs', 'aria-label': `Works in ${hero.title}` }, ...hero.works.map((w) => {
@@ -198,29 +216,62 @@ export function mountProjects(host, route, ctx) {
           }))
         : null,
       renderHeroPanorama(shownWork, {
-        compact: isMany,
+        compact: isMany, href: heroHref,
         registerObserver: (el, paint) => { stripObserver = new ResizeObserver(() => { if (!dead) requestAnimationFrame(paint); }); stripObserver.observe(el); },
       })
     );
 
     const dividerEl = h('div', { class: 'sp-divider' },
       h('span', { class: 'sp-divider-rule', 'aria-hidden': 'true' }),
-      h('div', { class: 'sp-divider-acts' }, h('a', { class: 'sp-divider-btn sp-divider-new', href: '#studio/new' }, 'New project'))
+      h('div', { class: 'sp-divider-acts' },
+        h('button', {
+          type: 'button', class: 'sp-divider-btn sp-divider-thought', 'aria-expanded': String(Boolean(quickBar)),
+          onclick: () => {
+            if (quickBar) { quickBar = null; render(); return; }
+            notice = '';
+            const bar = makeQuickThoughtBar({
+              api: ctx.api, projects, defaultKey: (activeRest[0] || hero).key,
+              onClose: () => { if (quickBar === bar) { quickBar = null; render(); } },
+              onKept: (res, target) => {
+                if (res?.error) return;
+                if (quickBar === bar) {
+                  quickBar = null;
+                  notice = `Kept for ${target.title || UNTITLED}.`;
+                  ctx.announce?.(notice);
+                  render();
+                }
+                load().catch(() => { if (!dead) render(); });
+              },
+            });
+            quickBar = bar;
+            render();
+            quickBar.input.focus();
+          },
+        }, 'Note a thought'),
+        h('a', { class: 'sp-divider-btn sp-divider-new', href: '#studio/new' }, 'New project')
+      )
     );
+
+    if (quickBar) quickBar.setProjects(projects);
+    const quickEl = quickBar
+      ? quickBar.form
+      : notice
+        ? h('div', { class: 'sp-notice', role: 'status', 'aria-live': 'polite' }, notice)
+        : null;
 
     const colsClass = activeRest.length >= 3 ? 'cols-3' : activeRest.length === 2 ? 'cols-2' : 'cols-1';
     const activeGridEl = activeRest.length
       ? h('section', { class: `sp-active-grid ${colsClass}` + (isMany ? ' is-compact' : ''), 'aria-label': 'Active projects' }, ...activeRest.map((proj) => {
-          const w = proj.leadWork, isThoughtOnly = (w.words || 0) === 0;
+          const w = proj.leadWork, isThoughtOnly = proj.notesOnly || (w.words || 0) === 0;
           const continueLabel = w.words > 0 && w.stoppedTitle ? `Continue · ${w.stoppedTitle}` : 'Write';
           return h('article', { class: 'sp-proj' },
-            h('a', { class: 'sp-proj-visual', href: `#studio/${w.id}/home`, 'aria-label': `Open ${proj.title}` },
+            h('a', { class: 'sp-proj-visual', href: projHomeHref(proj), 'aria-label': `Open ${proj.title}` },
               isThoughtOnly ? renderThoughtFrame(w.lastPage?.[0] || w.gatherings?.[0]?.preview || '', { compact: isMany }) : renderLastPageLeaf(w, { compact: isMany })
             ),
             h('div', { class: 'sp-proj-info' },
-              h('a', { class: 'sp-proj-title', href: `#studio/${w.id}/home` }, proj.title || UNTITLED),
+              h('a', { class: 'sp-proj-title', href: projHomeHref(proj) }, proj.title || UNTITLED),
               h('span', { class: 'sp-meta' }, twoStats(proj, w)),
-              h('a', { class: 'sp-continue-quiet', href: `#studio/${w.id}/${nn(w.stoppedN)}` }, continueLabel)
+              h('a', { class: 'sp-continue-quiet', href: projWriteHref(proj, w) }, continueLabel)
             )
           );
         }))
@@ -233,10 +284,10 @@ export function mountProjects(host, route, ctx) {
           h('ul', { class: 'sp-quiet-list' }, ...quietRest.map((proj) => {
             const w = proj.leadWork;
             return h('li', { class: 'sp-quiet-row' },
-              h('a', { class: 'sp-quiet-link', href: `#studio/${w.id}/home` },
+              h('a', { class: 'sp-quiet-link', href: projHomeHref(proj) },
                 renderMicroStrip(w),
                 h('span', { class: 'sp-quiet-title' }, proj.title || UNTITLED),
-                h('span', { class: 'sp-quiet-meta' }, workStateLabel(w)),
+                h('span', { class: 'sp-quiet-meta' }, proj.notesOnly ? plural(proj.livingNoteCount || proj.noteCount, 'note', 'notes') : workStateLabel(w)),
                 h('span', { class: 'sp-quiet-stage' + (proj.stage === 'finished' ? ' is-done' : '') }, proj.stage === 'finished' ? 'Finished' : 'Resting')
               )
             );
@@ -244,7 +295,7 @@ export function mountProjects(host, route, ctx) {
         )
       : null;
 
-    root.replaceChildren(...[heroEl, dividerEl, activeGridEl, quietEl].filter(Boolean));
+    root.replaceChildren(...[heroEl, dividerEl, quickEl, activeGridEl, quietEl].filter(Boolean));
   }
 
   function savedPlacesQuery() {
