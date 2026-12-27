@@ -1,12 +1,19 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { withArchiveIndex } from './archive.mjs';
+import { readJob } from './read-jobs.mjs';
+import { httpError } from './http.mjs';
 import { alike, asPrinted, ASKING, begunDotted, bestIn, COMMON, dotted, elided, enough, fold, GOES_ON, holdsWhole, HOW, HYPHEN, inHebrew, isPhrase, isSmall, leads, loosely, mayPart, nearly, outgrown, PARTED, seek, telling, telltale, termsOf, UNSPACED } from '../ui/js/match.js';
 import { anyForm, apart, bare, forIndex, nearForIndex } from './bare.mjs';
-import { definitionsIn } from './memory/closed-names.mjs';
-import { splitParagraphs } from './index-db.mjs';
+import { splitParagraphs } from './paragraphs.mjs';
 import { asWritten, otherWords, vocabulary } from './search-instead.mjs';
 import { given } from '../ui/desk/withheld.js';
+
+// A read-only worker ranks against the snapshot it is given. It should
+// never open the server's archive registry or start its dependencies.
+async function withArchiveIndex(dir, fn) {
+  const archive = await import('./archive.mjs');
+  return archive.withArchiveIndex(dir, fn);
+}
 
 const MAX_QUERY_CHARS = 512;
 const DEFAULT_LIMIT = 60;
@@ -1227,7 +1234,9 @@ async function nearestChapters(idx, typed, meta, allowed) {
   if (held.size > NEAREST) idx.db.prepare('SELECT rowid FROM search_fts WHERE search_fts MATCH ? ORDER BY bm25(search_fts, 4.0, 2.0, 1.0), rowid').all(words.map(anyEnding).join(' OR ')).forEach((r, i) => rank.set(r.rowid, i));
   const some = [...held].filter(([, w]) => w >= heaviest).sort((a, b) => b[1] - a[1] || rank.get(a[0]) - rank.get(b[0]) || a[0] - b[0]).slice(0, NEAREST).map(([id]) => id);
   const rows = idx.db.prepare(`SELECT doc_id, text_id, title, subtitle, author FROM search_docs WHERE text_id IS NOT NULL AND doc_id IN (${some.map(() => '?').join(',')})`).all(...some);
+  idx.checkCancelled?.();
   const bodies = await readChaptersParallel(idx, rows.map((r) => r.text_id)), found = [];
+  idx.checkCancelled?.();
   for (const r of rows) {
     const body = bodies.get(r.text_id); if (!body) continue;
     const parts = [...body.blocks.map((b) => ({ block: b.id, text: blockPlainText(b) })), ...body.footnotes.map((f) => ({ block: f.id, text: Array.isArray(f.paragraphs) ? f.paragraphs.join('\n\n') : '' }))];
@@ -1273,10 +1282,19 @@ export async function placesIn(archiveDir, workId, q) {
   });
 }
 
+// The writer's passage page contains only books. Other kinds contribute
+// counts, never note text or permission badges. Temporary holds on notes
+// belong to agent access, which always goes through findPassages below.
+async function passageRules(dir) {
+  const { getExclusions } = await import('./memory/privacy.mjs');
+  const { items, allow } = await getExclusions(dir);
+  return JSON.stringify([items, allow]);
+}
+
 /**
  * Full-text search over books, notes, manuscripts, memories, linked notes, agent memory, and agent replies.
  */
-export async function searchArchive(archiveDir, opts = {}) {
+export async function searchArchive(archiveDir, opts = {}, snapshot = null) {
   const t0 = performance.now();
   const parsed = parseSearchQuery(opts.q);
 
@@ -1310,10 +1328,7 @@ export async function searchArchive(archiveDir, opts = {}) {
   const rawOffset = Number(opts.offset);
   const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? Math.trunc(rawOffset) : 0;
 
-  return withArchiveIndex(archiveDir, async (idx) => {
-    await idx.waitForSmallLibrary();
-    await idx.sync();
-
+  const rank = async idx => {
     if (order === 'reading' && (workId || manuscriptId)) {
       const res = await searchInReadingOrder(idx, parsed, {
         workId,
@@ -1333,6 +1348,7 @@ export async function searchArchive(archiveDir, opts = {}) {
     }
 
     const meta = getSearchMetaCache(idx);
+    idx.checkCancelled?.();
 
     const scopeWorkId = manuscriptId || workId;
     let scopeWorkIdx = -1;
@@ -1392,6 +1408,7 @@ export async function searchArchive(archiveDir, opts = {}) {
       };
     }
 
+    idx.checkCancelled?.();
     // For CJK/Japanese queries, always merge substring matches across CJK-bearing documents
     // (including full book chapters past the 520-char search_docs excerpt) so an exact hit
     // in one kind never hides unspaced substring hits anywhere in the archive.
@@ -1460,18 +1477,6 @@ export async function searchArchive(archiveDir, opts = {}) {
     // the words in a row before those that are close together, and these before the same words scattered about, each part in
     // the order of its rank (HOW of ui/js/match.js, which says the same of what the page holds).
     const kindOf = (id) => (dense ? kindCode[id] : sparseMap.get(id)?.kc), one = parsed.phrases.length + parsed.terms.length < 2;
-    const halves = [parsed.whole, parsed].map((half, i) => {
-      const any = half && (i ? null : saidSo(idx, half.ftsMatch, kindOf)); // null: all of them
-      return !half || any?.size === 0 ? null : { half, any, row: saidSo(idx, half.asTyped?.fts, kindOf), near: saidSo(idx, half.near, kindOf) };
-    });
-    const [whole, growing] = halves, phrase = Boolean(whole) && isPhrase(parsed.phrases.concat(parsed.terms).length > 1 ? tokenizeWords(parsed.raw.replace(/"/g, ' ')) : []);
-    const saidHow = (id) => {
-      if (whole?.row.has(id)) return HOW.row;
-      if (phrase && growing.row.has(id)) return HOW.phrase;
-      if (whole?.any.has(id)) return whole.near.has(id) ? HOW.near : HOW.apart;
-      return growing.row.has(id) ? HOW.rowGrows : growing.near.has(id) ? HOW.nearGrows : HOW.apartGrows;
-    };
-    const inARow = (how) => how === HOW.row || how === HOW.phrase || how === HOW.rowGrows;
     // After the words in a row come the chapters that answer it as a question, whether or not they have each of its words.
     const near = opts.near && !scopeWorkId && (!allowedKindCodes || allowedKindCodes.has(1))
       ? await nearestChapters(idx, opts.near, meta, (id) => !inGuide(id) && (!authorAllowed || authorAllowed[dense ? authorIdx[id] : sparseMap.get(id)?.ai])) : null;
@@ -1483,6 +1488,22 @@ export async function searchArchive(archiveDir, opts = {}) {
       const less = new Set(nearFirst.filter((id) => !found.has(id))); // these lack one of the words
       nearest = { rows: near.rows, more: less.size, less };
     }
+    // Thousands of notes can match a common phrase that is in no book.
+    // Count them below as usual, without ranking them for a passage page
+    // that will have no hits. Include the nearest chapters in this test.
+    const noPassage = snapshot && opts.kind === 'passage' && !ftsRows.some(r => kindOf(r.doc_id) === 1);
+    const halves = noPassage ? [null, { row: new Set(), near: new Set() }] : [parsed.whole, parsed].map((half, i) => {
+      const any = half && (i ? null : saidSo(idx, half.ftsMatch, kindOf)); // null: all of them
+      return !half || any?.size === 0 ? null : { half, any, row: saidSo(idx, half.asTyped?.fts, kindOf), near: saidSo(idx, half.near, kindOf) };
+    });
+    const [whole, growing] = halves, phrase = Boolean(whole) && isPhrase(parsed.phrases.concat(parsed.terms).length > 1 ? tokenizeWords(parsed.raw.replace(/"/g, ' ')) : []);
+    const saidHow = (id) => {
+      if (whole?.row.has(id)) return HOW.row;
+      if (phrase && growing.row.has(id)) return HOW.phrase;
+      if (whole?.any.has(id)) return whole.near.has(id) ? HOW.near : HOW.apart;
+      return growing.row.has(id) ? HOW.rowGrows : growing.near.has(id) ? HOW.nearGrows : HOW.apartGrows;
+    };
+    const inARow = (how) => how === HOW.row || how === HOW.phrase || how === HOW.rowGrows;
     // Where the last word stands itself somewhere, a row that ends in a longer one comes after the answers that have your
     // words to the letter, and before the rest. A last word of two or three letters begins too many others ("sin", "sinister"):
     // an answer that has only such a one waits among its like.
@@ -1569,6 +1590,7 @@ export async function searchArchive(archiveDir, opts = {}) {
     }
 
     const placeholders = pageIds.map(() => '?').join(',');
+    idx.checkCancelled?.();
     const fullRows = idx.db
       .prepare(
         `SELECT doc_id, kind, entity_id, work_id, text_id, block_id,
@@ -1586,6 +1608,7 @@ export async function searchArchive(archiveDir, opts = {}) {
       .map((r) => r.text_id);
     const chapterMap = await readChaptersParallel(idx, bookTextIds);
 
+    idx.checkCancelled?.();
     const loose = nearest && { raw: opts.near, phrases: [], asTyped: null, terms: near.words.flatMap((w) => w.forms.map((f) => ({ word: apart(f.s), prefix: !f.whole }))) };
     // Words that are close together may still stand in two paragraphs: then the one that is shown has not all of them, and comes after those that have.
     const lacking = new Set(), told = pageRows.map((row) => {
@@ -1605,6 +1628,30 @@ export async function searchArchive(archiveDir, opts = {}) {
       hits,
       exact: !one && Boolean((parsed.whole ? whole?.row : growing.row)?.size), answered: nearest ? { more: nearest.more, known: near.known } : null, ...(near?.told ? { told: near.told } : {}),
     };
+  };
+  if (snapshot) return rank(snapshot);
+  const { getActiveArchiveIndex } = await import('./archive.mjs');
+  return withArchiveIndex(archiveDir, async idx => {
+    // Only the writer's passage search opts in. Access callbacks, agent
+    // lookups, spelling suggestions and mutations stay on the server.
+    const { signal, ...query } = opts;
+    await idx.waitForSmallLibrary();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      signal?.throwIfAborted();
+      await idx.sync();
+      if (!signal || opts.kind !== 'passage' || order !== 'relevance' ||
+          idx.inMemory || idx.readOnly || getActiveArchiveIndex(archiveDir) !== idx) return rank(idx);
+      const rev = idx.getRevision();
+      const rules = await passageRules(archiveDir);
+      const result = await readJob(archiveDir, { kind: 'passages', file: idx.dbPath, dir: idx.archiveDir, query, rev }, { signal });
+      if (idx.closed || getActiveArchiveIndex(archiveDir) !== idx) break;
+      const current = await passageRules(archiveDir);
+      signal.throwIfAborted();
+      if (result && !idx.closed && current === rules && idx.getRevision() === rev) {
+        return { ...result, tookMs: Math.round((performance.now() - t0) * 100) / 100 };
+      }
+    }
+    throw httpError(503, 'The archive changed while searching.');
   });
 }
 
@@ -1743,6 +1790,7 @@ export async function rowsAsSeen(words, { most, look = most * 5, rowsFor, read }
  * Returns the best first.
  */
 export async function findPassages(archiveDir, { q, kinds, workId = null, limit = 25, mayRead = () => true, isPrivate = null, keptBack = () => {}, asSent = null, snippetChars = 260 }) {
+  const { definitionsIn } = await import('./memory/closed-names.mjs');
   const raw = String(q || '').slice(0, MAX_QUERY_CHARS);
   const words = wordsAskedFor(raw);
   if (words.length === 0) return [];

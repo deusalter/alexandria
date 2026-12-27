@@ -85,7 +85,8 @@ export const directionAt = (state, pos) => directions(state, lines(state, pos, p
 
 // ---- what stands inside a line ----
 // em, strong, link: { from, to, a, b } with the signs a long before and b after; note, ref, cite: whole pieces.
-const INLINE = /(?<note><!--[\s\S]*?-->)|(?<wiki>(?<![!\\])\[\[[^\[\]\n]+\]\])|(?<md>(?<![!\\])\[(?!\^)(?<words>[^\[\]\n]+)\]\((?<url>(?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"\n]*")?\))|(?<ref>\[\^[^\]\s]+\])|(?<cite>\[(?:[^\[\]]*?\s)?-?@[^\[\]]+\])|(?<esc>\\[*_\\[\]<>#])|(?<star>\*{1,3})(?=[^\s*])(?<inner>(?:\\.|[^\\])+?)(?<=[^\s\\])\k<star>(?!\*)|(?<![\p{L}\p{N}_])_(?=[^\s_])(?<under>[^_]+?)(?<=\S)_(?![\p{L}\p{N}_])/gu;
+// Strong words may stand in emphasis, *a **b** c*: their signs do not close it.
+const INLINE = /(?<note><!--[\s\S]*?-->)|(?<wiki>(?<![!\\])\[\[[^\[\]\n]+\]\])|(?<md>(?<![!\\])\[(?!\^)(?<words>[^\[\]\n]+)\]\((?<url>(?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"\n]*")?\))|(?<ref>\[\^[^\]\s]+\])|(?<cite>\[(?:[^\[\]]*?\s)?-?@[^\[\]]+\])|(?<esc>\\[*_\\[\]<>#])|(?<star>\*{1,3})(?=[^\s*])(?<inner>(?:\\.|\*\*(?=[^\s*])(?:\\.|[^\\*])+\*\*|(?!\*\*(?=[^\s*])(?:\\.|[^\\*])+\*\*)[^\\])+?)(?<=[^\s\\])(?!(?<=(?:^|[^\p{L}\p{N}*])\*+)\k<star>[\p{L}\p{N}])\k<star>(?!\*)|(?<![\p{L}\p{N}_])_(?=[^\s_])(?<under>[^_]+?)(?<=\S)_(?![\p{L}\p{N}_])/gu;
 export function pieces(text, base = 0, out = []) {
   for (const m of text.matchAll(INLINE)) {
     const g = m.groups, from = base + m.index, to = from + m[0].length;
@@ -98,6 +99,28 @@ export function pieces(text, base = 0, out = []) {
   }
   return out;
 }
+// Emphasis that goes on over the end of a line, as in verse: what of it stands in each line, [{ i, kind, from, to, a, b, whole }]
+// counted in that line, with the signs only where it begins and ends; null when none does. rows: the lines of one paragraph.
+export function across(rows) {
+  if (rows.length < 2 || !rows.some((r) => /[*_]/.test(r))) return null;
+  const at = []; let n = 0; for (const r of rows) { at.push(n); n += r.length + 1; }
+  const out = []; let over = false;
+  for (const p of pieces(rows.join('\n'))) {
+    const first = at.findLastIndex((x) => x <= p.from), last = at.findLastIndex((x) => x < p.to);
+    if (first === last) { out.push({ ...p, i: first, from: p.from - at[first], to: p.to - at[first] }); continue; }
+    if (!['em', 'strong', 'both'].includes(p.kind)) continue; over = true;
+    for (let i = first; i <= last; i++) { const from = i === first ? p.from - at[i] : 0, to = i === last ? p.to - at[i] : rows[i].length, a = i === first ? p.a : 0, b = i === last ? p.b : 0; if (to > from) out.push({ i, kind: p.kind, from, to, a, b, whole: [p.from, p.to] }); }
+  }
+  return over ? out : null;
+}
+// The same words with the emphasis closed at the end of each line and begun again in the next, for those who read line by line.
+const LEADS = /^(?:\s*>\s?)*(?:#{1,3}\s+|\s*(?:[-*+]|\d{1,9}[.)])\s+)?/;
+export const closed = (text) => text.replace(/[^\n]*\S[^\n]*(?:\n[^\n]*\S[^\n]*)+/g, (whole) => {
+  const lines = whole.split('\n'), leads = lines.map((l) => LEADS.exec(l)[0]), rows = lines.map((l, i) => l.slice(leads[i].length)), all = across(rows)?.filter((p) => p.whole); if (!all) return whole;
+  const sign = { em: '*', strong: '**', both: '***' }, put = rows.map(() => []);
+  for (const p of all) { if (!p.a) put[p.i].push([p.from, sign[p.kind]]); if (!p.b) put[p.i].push([p.to, sign[p.kind]]); }
+  return rows.map((r, i) => { let s = r; for (const [k, v] of put[i].sort((x, y) => y[0] - x[0])) s = s.slice(0, k) + v + s.slice(k); return leads[i] + s; }).join('\n');
+});
 // Of [[target|words]] the words are read, of [[Folder/Note]] the name, of [words](address) the words. a and b: what stands
 // before and after them. Nothing to read between them is no link: it stays as written.
 function linked(g) {
@@ -146,7 +169,7 @@ export const shownName = (title) => shown(title, unseen(title, true)).trim();
 // The words of a footnote stand in the margin, and name nothing.
 const RULED = /^\s*\|?\s*:?-{3,}[\s|:-]*$/;
 export const unnoted = (t) => t.replace(/^\[\^[^\]\s]+\]:.*(?:\n(?:[ \t]*\n)*(?: {4}|\t).*)*/gm, '');
-export const spoken = (text) => unnoted(captioned(text.replace(/<!--[\s\S]*?(?:-->|$)/g, ''))).split('\n').map((l, i, all) => {
+export const spoken = (text) => closed(unnoted(captioned(text.replace(/<!--[\s\S]*?(?:-->|$)/g, '')))).split('\n').map((l, i, all) => {
   l = l.replace(CALL, ''); if (RULED.test(l)) return ''; const row = /^\s*\|/.test(l) || (l.includes('|') && all.some((x, k) => x.includes('|') && RULED.test(x) && (k === i + 1 || (k < i && all.slice(k, i).every((y) => y.includes('|')))))), t = l.replace(/^\s*(?:(?:#{1,3}|[-*+])\s+|>\s?)+/, ''), cited = pieces(t, 0).filter((p) => p.kind === 'cite').map((p) => [p.from, p.to]);
   const out = shown(t, [...unseen(t, true), ...cited].sort((x, y) => x[0] - y[0])).replace(/!?\[([^\]]*)\]\([^()\s]*\)/g, '$1'); return row ? out.replace(/\|/g, ' ') : out;
 }).join(' ').replace(/\s+/g, ' ').trim();
@@ -171,7 +194,7 @@ const KEEP = Decoration.mark({ class: 'ed-keep', inclusiveStart: true, inclusive
 // What goes on behind a sign without a space: the rest of a word, and one letter where a line may end between any two.
 const NEXT = /^(?:(?:(?![\p{sc=Han}\p{sc=Hira}\p{sc=Kana}\p{sc=Hang}\p{sc=Thai}\p{sc=Laoo}\p{sc=Khmr}\p{sc=Mymr}])[\p{L}\p{M}\p{N}’']){1,16}|[\p{L}\p{N}]\p{M}*)?/u;
 // The signs of emphasis are hidden, and a line could end at them in the middle of a word, or before its stop.
-export const tight = (text, p) => (p.a ? [[p.from, p.from + p.a], [p.to - p.b, p.to]].filter(([, b]) => /\S/.test(text[b] || '')) : p.kind === 'esc' ? [[p.from, p.to]] : []).filter(([a]) => /[^\s–—]/.test(text[a - 1] || '')).map(([from, to]) => ({ from, to, on: true }));
+export const tight = (text, p) => (p.a || p.b ? [[p.from, p.from + p.a], [p.to - p.b, p.to]].filter(([a, b]) => b > a && /\S/.test(text[b] || '')) : p.kind === 'esc' ? [[p.from, p.to]] : []).filter(([a]) => /[^\s–—]/.test(text[a - 1] || '')).map(([from, to]) => ({ from, to, on: true }));
 // Where a line does not end: from the last word through its stops and every sign that follows without a space. One stretch
 // for all of them, since two that meet could part there. signs: { from, to, own, on } as they stand; own: it brings its own words; on: the word can go on behind it.
 export function holds(text, begin, signs) {
@@ -184,6 +207,26 @@ export function holds(text, begin, signs) {
 }
 // Signs that others draw in the line: (state) => [{ from, to, own }], as they stand.
 export const signs = Facet.define();
+// The paragraphs among these lines in which emphasis goes on from one line to the next: line number → what stands in it, by its places in the text.
+function woven(doc, all) {
+  const found = new Map(), goes = (kind, l) => (kind === 'q' ? /^>\s?\S/.test(l.text) && !CALL.test(l.text) : /\S/.test(l.text) && !/^(?:#{1,3}\s|>|\[\^[^\]\s]+\]:|\uE000)/.test(l.text) && !LI.test(l.text) && !/^\s*\*\s?\*\s?\*\s*$/.test(l.text) && !pictureIn(l.text));
+  const lead = (kind, l) => (kind === 'q' || kind === 'li' ? LEAD[kind].exec(l.text)?.[0].length || 0 : 0);
+  let own = [], kind = null;
+  const end = () => {
+    if (own.length && own.some((x) => /[*_]/.test(x.l.text))) {
+      for (let n = own.at(-1).l.number + 1, most = 60; n <= doc.lines && most--; n++) { const l = doc.line(n); if (!goes(kind, l)) break; own.push({ l, lead: lead(kind === 'q' ? 'q' : 'line', l) }); }
+      const parts = across(own.map((x) => x.l.text.slice(x.lead))); if (parts) { const at = own.map((x) => x.l.from + x.lead), sum = []; let n = 0; for (const x of own) { sum.push(n); n += x.l.length - x.lead + 1; } const place = (k) => { const i = sum.findLastIndex((s) => s <= k); return at[i] + k - sum[i]; };
+        own.forEach((x) => found.set(x.l.number, [])); for (const { i, ...p } of parts) found.get(own[i].l.number).push({ ...p, from: at[i] + p.from, to: at[i] + p.to, ...(p.whole && { whole: p.whole.map(place) }) }); }
+    }
+    own = [];
+  };
+  for (const x of all) {
+    if (x.hidden || !['p', 'line', 'q', 'li'].includes(x.kind) || !x.line.text.trim() || (x.kind === 'q' && !goes('q', x.line))) { end(); kind = null; continue; }
+    const on = own.length && x.line.number === own.at(-1).l.number + 1 && (x.kind === 'line' ? kind !== 'q' : x.kind === 'q' && kind === 'q'); if (!on) { end(); kind = x.kind; }
+    own.push({ l: x.line, lead: lead(x.kind, x.line) });
+  }
+  end(); return found;
+}
 class Whole extends RangeValue {} const WHOLE = new Whole();
 
 // The link at a place in the text, or null.
@@ -198,7 +241,7 @@ export function setting(o = {}) {
   // the app has put it (a chapter you have just opened) the page reads as prose. Chosen words always count.
   const draw = (view, sel, live) => {
     const st = view.state, deco = [], held = [], atoms = new RangeSetBuilder(), over = (at, all) => o.still ? () => false : (a, b) => at.ranges.some((r) => (all || !r.empty) && r.from <= b && r.to >= a), touch = over(st.selection, true), placed = over(sel, live);   // placed: what only a caret you put there opens, and not while the button is down
-    const near = view.visibleRanges, from = near[0]?.from ?? 0, to = near.at(-1)?.to ?? 0, all = directions(st, lines(st, from, to)), others = st.facet(signs).flatMap((f) => f(st));
+    const near = view.visibleRanges, from = near[0]?.from ?? 0, to = near.at(-1)?.to ?? 0, all = directions(st, lines(st, from, to)), spread = woven(st.doc, all), others = st.facet(signs).flatMap((f) => f(st));
     let hang = [];                                   // how far in the last item stands: its class, and the room for its number
     let start = -1;                                  // the end of the last line that shows, while hidden ones follow it
     let fold = null, call = null;                    // the properties of the chapter we are in, the callout we are in
@@ -236,8 +279,8 @@ export function setting(o = {}) {
       if (li) {                                        // its sign stands before it; a dash shows as the dot it prints as, until the caret comes
         const a = line.from + li.search(/\S/); if (a > line.from) deco.push(IN.range(line.from, a)); deco.push(BEFORE.range(a, line.from + lead)); if (!/\d/.test(li)) deco.push((touch(line.from, line.to) ? SIGN : DOT).range(a, a + 1));
       } else if (lead) deco.push((touch(line.from, line.to) || (called && placed(remark.from, remark.to)) ? SIGN : HIDE).range(line.from, line.from + lead));
-      const parts = pieces(line.text.slice(lead + off, pic ? pic.b : undefined), line.from + lead + off), raised = [...parts.filter((p) => p.kind === 'note' || p.kind === 'ref'), ...others.filter((s) => s.from >= line.from + lead + off && s.to <= line.to)].map((s) => ({ from: s.from - line.from, to: s.to - line.from, own: s.own }));
-      for (const p of parts) if (p.a || p.kind === 'esc') raised.push(...tight(line.text, { ...p, from: p.from - line.from, to: p.to - line.from }));
+      const parts = spread.get(line.number) || pieces(line.text.slice(lead + off, pic ? pic.b : undefined), line.from + lead + off), raised = [...parts.filter((p) => p.kind === 'note' || p.kind === 'ref'), ...others.filter((s) => s.from >= line.from + lead + off && s.to <= line.to)].map((s) => ({ from: s.from - line.from, to: s.to - line.from, own: s.own }));
+      for (const p of parts) if (p.a || p.b || p.kind === 'esc') raised.push(...tight(line.text, { ...p, from: p.from - line.from, to: p.to - line.from }));
       if (raised.length) for (const [a, b] of holds(line.text, lead + off, raised.sort((p, q) => p.from - q.from))) held.push(KEEP.range(line.from + a, line.from + b));
       for (const p of parts) {
         if ((p.kind === 'note' && !p.text.startsWith('ax-')) || p.kind === 'ref') atoms.add(p.from, p.to, WHOLE);   // the caret goes past it in one step
@@ -251,8 +294,8 @@ export function setting(o = {}) {
           const at = !on && st.sliceDoc(p.from, p.from + 2) === '[[' && st.sliceDoc(a, b).indexOf('#'); if (at > 0) deco.push(Decoration.replace({ widget: new Sign('ed-sub', ' › ') }).range(a + at, a + at + (st.sliceDoc(a + at + 1, a + at + 2) === '^' ? 2 : 1)));
         }
         else {
-          const on = touch(p.from, p.to), sign = on ? SIGN : HIDE; if (p.kind !== 'strong') deco.push(EM.range(p.from + p.a, p.to - p.b)); if (p.kind !== 'em') deco.push(STRONG.range(p.from + p.a, p.to - p.b));
-          deco.push(sign.range(p.from, p.from + p.a), sign.range(p.to - p.b, p.to));
+          const on = touch(...(p.whole || [p.from, p.to])), sign = on ? SIGN : HIDE; if (p.kind !== 'strong') deco.push(EM.range(p.from + p.a, p.to - p.b)); if (p.kind !== 'em') deco.push(STRONG.range(p.from + p.a, p.to - p.b));
+          if (p.a) deco.push(sign.range(p.from, p.from + p.a)); if (p.b) deco.push(sign.range(p.to - p.b, p.to));
         }
       }
     }

@@ -1,9 +1,9 @@
-/* Discoveries, Notes, asking and the agents' hand. Sizes, spaces and times come from scale.css;
+/* Notes, asking and the agents' hand. Sizes, spaces and times come from scale.css;
 faces, inks and marks from the theme. docs/design/mind.md says why it looks as it does. */
 .page.mind { position: absolute; inset: 0; overflow: hidden; color: var(--ground-ink); --soft: var(--ground-soft); }
 .mind h1, .mind h2, .mind p { margin: 0; }
 /* Words run the way of their first letter. In a column of names each keeps its place at the left. */
-.mind :is(h1, h2, h3, p):not([dir]), .lf-words, .fp-row b, .fp-opening, .ix-title, .db-quote q, .mg span, .gx, .dlg p:not([dir]) { unicode-bidi: plaintext; }
+.mind :is(h1, h2, h3, p):not([dir]), .lf-words, .fp-row b, .fp-opening, .db-quote q, .mg span, .gx, .dlg p:not([dir]) { unicode-bidi: plaintext; }
 .nc-list a, .nc-list button, .nc-t, .nc-say { unicode-bidi: plaintext; text-align: left; } .nc-find, .nc-name { text-align: left; }
 .mbt { font: var(--t-2)/1 var(--f-label); height: var(--control-h); padding: 0 var(--s-3); color: inherit; white-space: nowrap; display: inline-flex; align-items: center; text-decoration: none; }
 .mbt:hover { background: var(--wash-1); }
@@ -61,25 +61,10 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .th-acts { display: flex; justify-content: center; align-items: center; gap: var(--s-1); }
 .th-acts.col { flex-direction: column; gap: var(--s-2); }
 .th-verdict { font: var(--t-2)/1 var(--f-label); padding: 0 var(--s-3); }
-.th-acts[hidden], .th-slip[hidden], .th-doubt[hidden] { display: none; }
-.mind .th-reply { color: inherit; white-space: pre-wrap; font-size: var(--t-3); line-height: 1.45; text-align: start; margin: var(--s-3) 0; padding-left: var(--s-3); border-left: 2px solid var(--p-you); }
-.mind .th-answer p { font-size: var(--t-2); line-height: 1.5; text-wrap: pretty; }
-.th-answer { position: relative; text-align: start; padding: var(--s-3) var(--s-4); margin-bottom: var(--s-3); }
-.th-slip textarea { width: 100%; resize: none; border: 0; border-left: 2px solid var(--p-you); background: none; color: inherit; padding: 0 0 0 var(--s-3); margin: 0 0 var(--s-2); font-size: var(--t-3); line-height: 1.45; text-align: start; }
-.th-slip textarea:focus { outline: none; }
-/* What was said since scrolls between the thought and the buttons, at its edges softly. */
+.th-acts[hidden], .th-doubt[hidden] { display: none; }
 .join:not(.choosing) > .thought { display: flex; flex-direction: column; max-height: calc(100% - 20 * var(--u)); }
 .join:not(.choosing) > .thought > * { flex: none; }
 .join:not(.choosing) > .thought[data-tall] { overflow: hidden auto; scrollbar-width: none; }
-.join > .thought > .th-talk { flex: 0 1 auto; min-height: min(var(--all, 0px), 150 * var(--u)); overflow: hidden auto; scrollbar-width: none; margin: 0 calc(-1 * var(--s-4)) var(--s-3); padding: 0 var(--s-4); mask-image: linear-gradient(transparent, #000 var(--above, 0px), #000 calc(100% - var(--below, 0px)), transparent); }
-.th-talk[data-above] { --above: var(--s-5); }
-.th-talk[data-below] { --below: var(--s-6); }
-.th-talk > :first-child { margin-top: 0; }
-.th-talk > :last-child { margin-bottom: 0; }
-@media (min-width: 93.75em) {
-  .join:has(> .thought > .th-talk) { grid-template-columns: minmax(0, 1fr) calc(420 * var(--u)) minmax(0, 1fr); }
-  .mind .th-talk > .th-answer p { font-size: var(--t-3); }
-}
 /* The thread is dotted while it is a thought, whole once you keep it, and broken when you do not agree. */
 .threads { position: absolute; left: 0; top: 0; z-index: 1; pointer-events: none; overflow: visible; --thread: var(--p-claude); }
 [data-agent=codex] > .threads { --thread: var(--p-codex); }
@@ -264,6 +249,10 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .fe-tip { position: absolute; right: 100%; margin-right: var(--s-2); transform: translateY(-50%); font: var(--t-1)/1 var(--f-label); color: var(--ground-ink); background: var(--ground); padding: var(--s-1); white-space: nowrap; pointer-events: none; }
 /* a page you write on */
 .sheet:focus { outline: none; }
+/* Escape leaves the paragraph and focuses the sheet. Mark the margin, never frame the words. */
+.mind .sheet[tabindex="-1"]:focus-visible { position:relative; outline:none !important; box-shadow:none !important; }
+@media (forced-colors: active) { .mind .sheet[tabindex="-1"]:focus-visible::before { border-inline-start-color:Highlight !important; } }
+.mind .sheet[tabindex="-1"]:focus-visible::before { content:''; position:absolute; inset-inline-start:calc(-1 * var(--s-3)); top:.2em; height:1.2em; border-inline-start:2px solid var(--focus,var(--accent)); }
 .mind .sheet > :where(:not(:first-child)) { margin-top: var(--s-4); }
 .sheet > .md-block { overflow-clip-margin: 6px; content-visibility: auto; contain-intrinsic-size: auto calc(90 * var(--u)); cursor: text; overflow-wrap: anywhere; }
 .sheet-end { display: block; width: 100%; min-height: calc(120 * var(--u)); cursor: text; }
@@ -557,6 +546,12 @@ html[data-theme=legenda] .skill-list button:not([aria-selected=true]) span:last-
 /* a note */
 .ns-body .is-name { display: none; } /* a first heading that only repeats the name above it */
 .ns { padding: var(--s-6) var(--s-6) var(--s-7); }
+.ns-folder[hidden] { display:none; }
+.ns-folder { display:inline-flex; align-items:center; gap:var(--s-2); color:var(--ink-soft); max-width:30%; margin-top:var(--s-2); min-height:calc(32 * var(--u)); font:var(--t-2)/1.3 var(--f-label); background:none; border:0; }
+.ns-folder span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.ns-head .ns-folder:not([hidden]) ~ .ns-work { font-style:italic; color:var(--ink-soft); font-size:var(--t-1); }
+.ns-folder.placed, .ns-folder:hover { color:var(--accent-ink); }
+.ns-folder:hover span { text-decoration:underline; }
 .ns-head { display: flex; align-items: flex-start; gap: var(--s-3); max-width: calc(640 * var(--u)); margin-bottom: var(--s-5); }
 .ns-head:has(> .ns-title:dir(rtl)) { flex-direction: row-reverse; }
 .ns-head .nc-more { color: var(--ink-soft); margin-top: var(--s-2); }
@@ -687,52 +682,15 @@ a.fp-row:hover b { text-decoration: underline; text-underline-offset: 3px; text-
 .mv-bar { display: block; height: 100%; background: var(--accent); transform-origin: 0 50%; transform: scaleX(0); }
 @media (prefers-reduced-motion: no-preference) { .mv-bar { transition: transform var(--m-2) linear; } }
 
-/* ---------- Discoveries ---------- */
-.finds { display: grid; grid-template: minmax(0, 1fr) calc(56 * var(--u)) / minmax(0, 1fr); }
 .fd-foot { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 0 var(--edge); }
-/* What an agent just did is said above the row of kinds, not over it. */
-.fd-kinds { display: flex; gap: var(--s-4); font: var(--t-2)/1.35 var(--f-label); }
-.fd-kinds a { text-decoration: none; color: var(--ground-soft); white-space: nowrap; }
-.fd-kinds a.on, .fd-kinds a:hover { color: var(--ground-ink); }
-.fd-kinds a.on { box-shadow: 0 2px 0 var(--accent); }
-.fd-kinds .n, .fd-step { font-variant-numeric: tabular-nums; }
-.fd-look { justify-self: end; margin-right: calc(-1 * var(--s-3)); display: flex; align-items: center; } .fd-look > a { margin-right: var(--s-4); } .fd-look > a > .n:not(:empty) { margin-inline-start: calc(5 * var(--u)); }
-.mbt + .fd-what { margin-left: var(--s-3); } .fd-what { margin-right: var(--s-2); font: var(--t-2)/1 var(--f-label); color: var(--ground-soft); white-space: nowrap; }
-/* The question before anything of yours is sent: one line above the foot. */
-.finds:has(> .fd-ask) { grid-template-rows: minmax(0, 1fr) auto calc(56 * var(--u)); }
-/* A narrower window: what can be pressed comes first, and then the foot takes two lines. */
-@media (min-width: 56.25em) and (max-width: 68.6875em) { .fd-kinds ~ .fd-look .fd-what { display: none; } }
-@media (max-width: 56.1875em) {
-  .finds { grid-template-rows: minmax(0, 1fr) auto; } .finds:has(> .fd-ask) { grid-template-rows: minmax(0, 1fr) auto auto; }
-  .finds > .fd-foot { grid-template-columns: minmax(0, 1fr) auto; padding-block: var(--s-2); }
-  .finds > .fd-foot > .fd-kinds { flex-wrap: wrap; gap: var(--s-1) var(--s-3); }
-  .finds > .fd-foot > .fd-look { grid-column: 1 / -1; }
-}
-.fd-ask { display: flex; align-items: center; justify-content: center; gap: var(--s-1); padding: var(--s-2) var(--edge); }
-.fd-ask p { margin: 0 var(--s-3) 0 0; font: var(--t-2)/1.4 var(--f-label); text-wrap: balance; outline-offset: 4px; }
+.fd-step { font-variant-numeric: tabular-nums; }
 .fd-step { display: flex; align-items: center; }
 .fd-step a { color: var(--ground-soft); }
-.choosing .thought, .looking .thought { align-self: center; }
-.looking .leaf:empty { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
-.looking > .mind-empty { grid-area: auto; height: auto; text-align: center; }
-.lying { --thread: var(--accent); }
-.lying > .threads { --thread: inherit; }
-.lying > .leaf:empty { --cloth: var(--accent) !important; }
-/* Choosing where to look: your books in a pile on either side, your folders as sheets on top of them. */
-.join.choosing { grid-template-rows: minmax(0, max-content); align-content: center; }
 @media (max-width: 74.9375em) {
-  .join.choosing { grid-template-columns: minmax(0, 1fr) calc(260 * var(--u)) minmax(0, 1fr); }
   .choosing > .pick { --out: calc(20 * var(--u)); }
   .pick :is(button, a):not(.any) { margin: 0 calc(var(--to, 0) * .5 * var(--u)) 0 calc(var(--from, 0) * .5 * var(--u)); padding-inline: calc(16 * var(--u)); }
   .pick .sp[data-by] { padding-inline-end: 0; }
   .pick .sp::before { inset-inline: calc(8 * var(--u)); }
-}
-@media (max-width: 53.6875em) {
-  .join.choosing { grid-template: auto minmax(0, max-content) auto / minmax(0, 1fr) minmax(0, 1fr); }
-  .choosing > .thought { display: contents; }
-  .choosing .th-title { grid-area: 1 / 1 / 2 / 3; text-align: center; margin: var(--s-4) 0 0; }
-  .choosing .th-acts { grid-area: 3 / 1 / 4 / 3; margin: var(--s-5) 0; }
-  .choosing > .pick { grid-row: 2; margin-bottom: 0; }
 }
 .pick { --out: calc(32 * var(--u)); align-self: end; justify-self: end; box-sizing: border-box; width: min(100%, calc(540 * var(--u))); max-height: 100%; margin-bottom: var(--s-5); padding: var(--s-5) var(--out) 0; overflow: hidden auto; scrollbar-width: none; display: flex; flex-direction: column; border-bottom: 2px solid color-mix(in srgb, var(--ground-ink) 60%, transparent); }
 .pick.r { justify-self: start; --out-by: -1; }
@@ -751,48 +709,6 @@ a.fp-row:hover b { text-decoration: underline; text-underline-offset: 3px; text-
 .pick.r .any { justify-content: flex-end; }
 @media (prefers-reduced-motion: no-preference) { .pick :is(button, a) { transition: transform var(--m-2) cubic-bezier(.3, .7, .2, 1); } }
 .mind .th-working { font: var(--t-4)/1.4 var(--f-label); margin-bottom: var(--s-4); text-wrap: balance; }
-.ix { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); min-height: 0; }
-.ix-find { justify-self: center; width: var(--list-w); text-align: center; border: 0; border-bottom: 1px solid var(--rule); background: none; color: inherit; font: var(--t-4)/1 var(--f-display); font-style: var(--title-style); height: var(--action-h); margin: var(--s-3) 0; }
-.ix-find:focus { outline: none; border-color: var(--focus, var(--accent)); }
-.ix-find::placeholder { color: var(--ground-soft); opacity: 1; }
-.ix-view { overflow-y: auto; overflow-x: hidden; }
-.ix-body { position: relative; }
-.ix-row { position: absolute; left: 0; right: 0; height: var(--row-h); padding: 0 var(--edge); display: grid; grid-template-columns: calc(128 * var(--u)) minmax(0, 1fr) calc(224 * var(--u)) minmax(0, 1fr) calc(128 * var(--u)); gap: var(--s-4); align-items: center; text-decoration: none; color: inherit; }
-.ix-row:hover, .ix-row:focus-visible { background: var(--wash-1); }
-.ix-row:focus-visible { outline-offset: -2px !important; box-shadow: none !important; }
-.ix-book { font: var(--t-1)/1.4 var(--f-label); color: var(--ground-soft); text-wrap: balance; text-align: right; }
-.ix-book.l { text-align: left; }
-.ix-words { font-size: var(--t-2); line-height: 1.5; color: var(--ground-ink); white-space: nowrap; overflow: hidden; }
-.ix-words.l { direction: rtl; text-align: right; } .ix-words.r { text-align: left; }
-.ix-words.cut { mask-image: linear-gradient(to left, transparent, #000 calc(48 * var(--u))); } /* what has no room fades, and is not cut in a word */
-.ix-words.cut:is(.l, [dir=rtl]) { mask-image: linear-gradient(to right, transparent, #000 calc(48 * var(--u))); }
-.ix-title { text-align: center; font: var(--title-weight, 400) var(--t-4)/1.3 var(--f-display); font-style: var(--title-style); text-wrap: balance; }
-/* So few that they stand on the page whole: nothing to look for, and every word of them. */
-.ix.few .ix-find { display: none; }
-.ix.few .ix-view { grid-row: 1 / -1; display: grid; align-content: safe center; }
-.ix.few .ix-row { grid-template-columns: calc(96 * var(--u)) minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, 1fr) calc(96 * var(--u)); gap: var(--s-5); }
-.ix.few .ix-words { white-space: normal; direction: inherit; font-size: var(--t-3); line-height: 1.5; text-wrap: pretty; }
-.ix.few .ix-title { font-size: var(--t-6); line-height: 1.1; }
-.ix.snug .ix-words { font-size: var(--t-2); }
-.ix.snug .ix-title { font-size: var(--t-5); line-height: 1.15; }
-.ix-title[data-agent=claude] { color: var(--v-claude, var(--p-claude)); }
-.ix-title[data-agent=codex] { color: var(--v-codex, var(--p-codex)); }
-.ix-title[data-agent=antigravity] { color: var(--v-antigravity, var(--p-antigravity)); }
-/* Handed to you once: the words rise from the page, the thread runs, the thought opens on it. */
-@media (prefers-reduced-motion: no-preference) {
-  .arriving .lf-words > span { display: inline-block; transform-origin: 0 50%; animation: mind-rise var(--m-3) cubic-bezier(.3, .7, .2, 1) both; }
-  .arriving > .threads g { animation: mind-run-l var(--m-3) ease-in-out var(--m-3) both; }
-  .arriving > .threads g.r { animation-name: mind-run-r; }
-  .arriving .th-say { animation: mind-open var(--m-3) cubic-bezier(.3, .7, .2, 1) calc(2 * var(--m-3)) both; }
-  .arriving .th-title, .arriving .th-by, .arriving .th-acts { animation: mind-come var(--m-2) calc(2.5 * var(--m-3)) both; }
-  .looking .leaf .lf-words > span { display: inline-block; transform-origin: 0 50%; animation: mind-rise var(--m-3) both; }
-}
-@keyframes mind-rise { from { transform: scale(.54); color: var(--ink-soft); } }
-@keyframes mind-run-l { from { clip-path: inset(-20px 100% -20px 0); } to { clip-path: inset(-20px 0 -20px 0); } }
-@keyframes mind-run-r { from { clip-path: inset(-20px 0 -20px 100%); } to { clip-path: inset(-20px 0 -20px 0); } }
-@keyframes mind-open { from { clip-path: inset(50% -8px); } to { clip-path: inset(-8px); } }
-@keyframes mind-come { from { opacity: 0; } }
-
 /* ---------- the Graph ---------- */
 .mind.graph { overflow: visible; }
 .mind .graph-stage { height: 100%; }
@@ -847,7 +763,7 @@ body.asking :is(.gc, .gc-over, .gdays) { visibility: hidden; }
 .gc-why[data-agent=claude] { --thread: var(--p-claude); }
 .gc-why[data-agent=codex] { --thread: var(--p-codex); }
 .gc-why[data-agent=antigravity] { --thread: var(--p-antigravity); }
-/* What an agent says of a link stands where its words stand in Discoveries, but in the card. */
+/* What an agent says of a link stands between the two passages, but in the card. */
 .gc-why:has(.th-say) { padding-right: calc(var(--s-5) + 8 * var(--u)); }
 .gc-why .th-by { justify-content: flex-start; margin-bottom: 0; }
 .gc-over { position: absolute; inset: var(--s-6) 0 calc(88 * var(--u)); z-index: 2; }
@@ -885,10 +801,10 @@ html[data-surface=graph] #main .pictures { pointer-events: auto; }
 .mind.pictures { overflow: hidden; container-type: size; }
 .sheets { --foot: calc(176 * var(--u)); --w: min(74cqw, (100cqh - var(--foot) - var(--s-5)) * 1.6); --gap: calc(36 * var(--u)); display: flex; gap: var(--gap); height: 100%; margin: 0; padding: var(--s-4) calc((100% - var(--w)) / 2) 0; list-style: none; box-sizing: border-box; overflow: auto hidden; scroll-snap-type: x mandatory; scrollbar-width: none; outline: none; position: relative; visibility: hidden; }
 .pictures[data-ready] .sheets { visibility: visible; }
-.sh { flex: none; position: relative; width: var(--w); scroll-snap-align: center; scroll-snap-stop: always; view-timeline: --sheet inline; contain: layout style; }
+.sh { flex: none; position: relative; width: var(--w); scroll-snap-align: center; scroll-snap-stop: always; view-timeline: --sheet inline; contain: layout style paint; }
 .sh[data-far] { content-visibility: hidden; contain-intrinsic-size: var(--w) calc(var(--w) * 0.625 + var(--foot)); }
 .sh[data-far] :is(.sh-pic, .sh-foot) { animation: none; will-change: auto; }
-.sh:not([data-far]) .sh-pic { will-change: transform; }
+.sh:not([data-far]) .sh-pic { will-change: transform, scale; }
 .sh:not([data-far]) .sh-foot { will-change: opacity; }
 .sh-pic { display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; background: var(--wash-1); cursor: pointer; animation: sh-pass linear both; animation-timeline: --sheet; }
 .sh-was { position: absolute; inset: 0 0 auto; pointer-events: none; }
@@ -1268,8 +1184,8 @@ html[data-theme=engine] .nb .pe-ray { display: none; } /* the years stand there 
   .nts > .nt-leaf { height: calc(100% - var(--action-h) - 2 * var(--s-3)); margin-top: var(--s-3); } .nts > .nothing { height: calc(100% - var(--action-h)); min-height: calc(300 * var(--u)); margin-inline: calc(-1 * var(--edge)); --no-x: var(--edge); }
    .nts > .nothing .no-words > :first-child { max-width: 5em; }
   .nts.seeking > .nt-col > :is(.nc-list, .nc-foot) { order: 0; }
-  /* Discoveries */
-  .finds .th-title { font-size: var(--t-5); } .join:not(.choosing) > .leaf { min-height: calc(260 * var(--u)); } .fd-look { flex-wrap: wrap; } .fd-look > a { margin-right: 0; } .fd-kinds ~ .fd-look .fd-what { display: none; }
+  /* Both sides of a link */
+  .join:not(.choosing) > .leaf { min-height: calc(260 * var(--u)); }
   /* the Graph */
   .gfoot { left: var(--s-3); max-width: calc(100% - 2 * var(--s-3)); flex-wrap: wrap; } .gfoot-hits { width: 100%; }
 }

@@ -184,7 +184,6 @@ kit.registerTheme({
     reader: 'Reading',
     studio: 'Book III',
     'human-memory': 'Book IV',
-    discovery: 'Plates',
     graph: 'Bestiary',
   },
   swatch: { ground: '#F3F3EE', leaf: '#F3F3EE', ink: '#24232B', accent: '#2438C8', chips: ['#F3F3EE', '#2438C8', '#CF2F72'] },
@@ -264,17 +263,20 @@ kit.registerTheme({
       const colRi = colR.right - pageR.left;
       const rightMarginL = rightR.left - pageR.left;
 
+      const fullBook = P.page.classList.contains('full-book');
       // Place the left hairline clear of paragraph numbers (.pn sits ~6..24px left of its paragraph, scaled by zoom). How far
       // out they stand is asked of the first one, which may be on a page that has been turned.
-      const pn = P.col.querySelector('.pn'), beside = pn?.parentElement.getClientRects()[0];
+      const pn = (!fullBook || P.page.classList.contains('numbered')) ? P.col.querySelector('.pn') : null, beside = pn?.parentElement.getClientRects()[0];
       const pnLeft = beside ? colL + pn.getBoundingClientRect().left - beside.left - 5 : colL;
       const leftClearRight = Math.min(colL, pnLeft);
       const leftGap = leftClearRight - leftMarginR;
       const leftGutterX = leftGap >= 10 ? Math.round(leftMarginR + leftGap / 2) : null;
       const rightGutterX = (rightMarginL - colRi) >= 12 ? Math.round((colRi + rightMarginL) / 2) : null;
 
-      // Open-leaf vertical hairline margin rules outside the text column and clear of paragraph numbers
-      [leftGutterX, rightGutterX].forEach((x, i) => {
+      // Open-leaf vertical hairline margin rules outside the text column and clear of paragraph numbers.
+      // In full-window book spreads, keep both outer margins symmetric: beside both pages, or beside neither.
+      const rules = fullBook && (leftGutterX == null || rightGutterX == null) ? [] : [leftGutterX, rightGutterX];
+      rules.forEach((x, i) => {
         if (x == null) return;
         const r = document.createElement('div');
         r.className = 'lg-rule-v' + (i ? '' : ' left');

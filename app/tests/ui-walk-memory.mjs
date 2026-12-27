@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Behaviour walk: Your memory and Discoveries through the screen only, and what agents keep for themselves on no screen at all.
+// Behaviour walk: Your memory through the screen only, and what agents keep for themselves on no screen at all.
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -67,16 +67,6 @@ try {
   await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
   page.on('pageerror', e => pageErrors.push(e.message));
-
-  // 0. Discoveries, with one book and before you wrote a day
-  await runner.check('Discoveries: the empty state renders cleanly', async () => {
-    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#discovery`, { waitUntil: 'load' });
-    await page.waitForSelector(UI_SELECTORS.emptyState, { timeout: 6000 });
-    const discText = await page.locator('#main').innerText();
-    if (!/No discoveries yet|Add (a|another) book|Add two books/i.test(discText)) {
-      throw new Error('Expected empty Discoveries state, got: ' + discText.slice(0, 120));
-    }
-  });
 
   // 1. Your memory: today is open from the start; what is written is kept without being saved by hand
   await runner.check('Your memory: write today, find it on disk and after a reload, go on writing, and open an older day', async () => {
@@ -180,15 +170,6 @@ try {
     await page.waitForSelector('.page.reader .blk', { timeout: 6000 });
   });
 
-  // 3. Discoveries, with one book and your days
-  await runner.check('Discoveries: one book and what you wrote in your days are enough, and it offers both', async () => {
-    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#discovery`, { waitUntil: 'load' });
-    const leaf = name => page.locator('.join.choosing').getByLabel(name);
-    await leaf('On the left').filter({ hasText: 'Your days' }).waitFor({ timeout: 6000 });
-    await leaf('On the right').filter({ hasText: 'The Northern Soundings' }).waitFor({ timeout: 6000 });
-    await page.getByRole('button', { name: 'Look between them' }).waitFor({ timeout: 6000 });
-  });
-
   // 4. What agents remember has no page
   await runner.check('What agents remember is kept and is on no screen: its old addresses open the Library, and Search, the graph and its days do not know it', async () => {
     const dir = path.join(srv.archiveDir, 'memory', 'agents', 'claude'), get = async (p) => (await fetch(srv.baseUrl + p, { headers: srv.headers })).text();
@@ -201,7 +182,7 @@ try {
     for (const p of ['/api/corpus.json', '/api/graph', '/api/graph/timeline']) await has(p, false);
 
     const first = `${srv.baseUrl}/ui/index.html?theme=mordant&nohint`, at = () => page.evaluate(() => [location.hash, document.title, document.querySelectorAll('#main .err').length].join());
-    for (const old of ['#agent-memory', '#agent-memory/claude', '#agent-memory/claude/cl-u-01']) {
+    for (const old of ['#discovery', '#discovery/d-001?at=1', '#agent-memory', '#agent-memory/claude', '#agent-memory/claude/cl-u-01']) {
       await page.goto('about:blank'); await page.goto(first + old, { waitUntil: 'load' }); await page.waitForSelector('.page.library');
       if (await at() !== '#library,Library — Alexandria,0') throw new Error(old + ' opens ' + await at());
     }
@@ -209,7 +190,12 @@ try {
     await page.evaluate(() => { location.hash = '#settings'; }); await page.waitForSelector('.page.settings');
     await page.evaluate(() => { location.hash = '#agent-memory/claude/cl-u-01'; }); await page.waitForSelector('.page.library'); if (await at() !== '#library,Library — Alexandria,0') throw new Error('a link opens ' + await at());
     await page.keyboard.press('Alt+ArrowLeft'); await page.waitForSelector('.page.settings');
-    // the place you were at when you last left the app
+    // A last place from an older version follows the same rule as a link.
+    const left = await page.evaluate(async () => {
+      const { store } = await import('/ui/js/store.js'), { leftOff } = await import('/ui/js/router.js');
+      store.set('lastPlace', '#discovery/d-001'); return leftOff();
+    });
+    if (left !== '#library') throw new Error('Last place opens ' + left);
     await page.evaluate(async () => { const { store } = await import('/ui/js/store.js'); store.set('lastPlace', '#agent-memory/claude/cl-u-01'); }); await page.waitForTimeout(300);
     await page.goto('about:blank'); await page.goto(first, { waitUntil: 'load' }); await page.waitForSelector('#main .page'); if (/agent-memory/.test(await at()) || /,[1-9]$/.test(await at())) throw new Error('it begins at ' + await at());
 
@@ -218,7 +204,7 @@ try {
     const said = await page.evaluate(() => JSON.stringify(window.alexandria.direct([{ agent: 'claude', verb: 'list.arrange', target: { surface: 'agent-memory' }, params: { order: 'confidence' }, reason: 'You asked.' }]))); if (!/refused/.test(said)) throw new Error('it can still be arranged: ' + said);
   });
 
-  await runner.check('Memory & Discoveries: zero uncaught page errors', async () => {
+  await runner.check('Memory and old addresses: zero uncaught page errors', async () => {
     if (pageErrors.length) throw new Error(pageErrors.join(' | '));
   });
 
