@@ -20,6 +20,7 @@ html:is([data-theme=selvedge], [data-theme=tacet], [data-theme=zwischenraum]) .b
 :lang(zh) :is(em, i, .ed-em) { text-emphasis-position: under right; }
 /* Lines: no small kana or closing mark begins one, a little air between characters and Latin letters, and Korean words whole. */
 :is(:lang(ja), :lang(zh)) { line-break: strict; text-autospace: normal; }
+html .book :is(.text-title, .book-title):is(:lang(ja), :lang(zh), :lang(ko)) { font-size-adjust: none; } html .book :is(.text-title, .book-title):lang(ja) { word-break: auto-phrase; }   /* a line ends between two words */
 :lang(ko) { word-break: keep-all; overflow-wrap: anywhere; }
 /* A paragraph begins one character in, in Chinese two. */
 .book p.blk:not(.speech):lang(ja) { text-indent: 1em; } .book p.blk:not(.speech):lang(zh) { text-indent: 2em; }
