@@ -53,6 +53,22 @@ function foldIcon(folded) {
   return s;
 }
 
+function splitSpineTitle(raw) {
+  const s = String(raw || '').trim();
+  const m = /^(.+?)\s*[·:—–-]\s+(.+)$/.exec(s);
+  return m ? { head: m[1].trim(), sub: m[2].trim() } : { head: s, sub: '' };
+}
+
+function spineTitleEl(raw) {
+  const { head, sub } = splitSpineTitle(raw);
+  return h(
+    'span',
+    { class: 'sh-spine-title' },
+    h('span', { class: 'sh-spine-part' }, head),
+    sub ? h('span', { class: 'sh-spine-sub' }, sub) : null
+  );
+}
+
 /** Strip light Markdown syntax for sheet excerpts without inventing words. */
 function cleanExcerpt(text, maxChars = 220) {
   const s = String(text || '')
@@ -313,6 +329,13 @@ export function mountHome(host, route, ctx) {
   let quickThoughtOpen = false;
   let quickBar = null;
   let switcherOpen = false;
+  let outlineInfo = null; // live outline.json metadata from GET /plans
+  let outlineMenuOpen = false;
+  let outlineCandidates = null;
+  let outlinePreview = null; // active preview before laying out
+  let previewSelectedIdx = null;
+  let outlineBusy = false;
+  let outlineReqId = 0;
   const openFolders = new Set();
   const folderShown = new Map();
   let findShown = 24;
@@ -338,6 +361,7 @@ export function mountHome(host, route, ctx) {
   const headerEl = h('header', { class: 'sh-head' });
   const quickThoughtHost = h('div', { class: 'sh-quick-host', hidden: true });
   const undoBar = h('div', { class: 'sh-undo', role: 'status', 'aria-live': 'polite', hidden: true });
+  const outlineBarHost = h('div', { class: 'sh-outline-host', hidden: true });
 
   // Panorama: transparent left rail for thread names (exact page paper!) + scrollable gatherings & sewn SVG
   const panoramaEl = h('section', { class: 'sh-panorama', 'aria-label': 'Chapters' });
@@ -355,7 +379,7 @@ export function mountHome(host, route, ctx) {
   const rightPane = h('div', { class: 'sh-pane sh-pane-notes' });
   deskEl.append(leftPane, rightPane);
 
-  root.append(headerEl, quickThoughtHost, undoBar, panoramaEl, deskEl);
+  root.append(headerEl, quickThoughtHost, undoBar, outlineBarHost, panoramaEl, deskEl);
   host.append(root);
 
   const chapters = () => draft?.manuscript?.chapters || [];
@@ -764,7 +788,7 @@ export function mountHome(host, route, ctx) {
     const chs = chapters();
     const groups = groupByActs(parts(), chs);
     const chIndexByN = new Map(chs.map((c, i) => [Number(c.n), i]));
-    const isSoloThought = chs.length === 1 && Number(chs[0].words || 0) === 0;
+    const isSoloThought = !outlinePreview && chs.length === 1 && Number(chs[0].words || 0) === 0;
     const prevFocusCh = stripEl.contains(document.activeElement)
       ? document.activeElement?.closest?.('.sh-chapter')?.dataset?.n || null
       : null;
@@ -817,14 +841,31 @@ export function mountHome(host, route, ctx) {
         ch.title?.trim() ? h('div', { class: 'sh-sheet-cap' }, ch.title.trim()) : null
       );
 
+      renderOutlineBar();
       const addBtn = h(
         'button',
         { type: 'button', class: 'sh-solo-add', onclick: () => addNewChapter() },
         essay ? '+ Section' : '+ Chapter'
       );
+      const fromSolo = h(
+        'button',
+        {
+          type: 'button',
+          class: 'sh-from-btn sh-solo-from',
+          onclick: async (e) => {
+            e.stopPropagation();
+            const res = await read(`/api/manuscripts/${encodeURIComponent(msId)}/outline/notes`).catch(() => ({ notes: [] }));
+            if (dead) return;
+            outlineCandidates = res?.notes || [];
+            if (outlineCandidates.length) openOutlinePreview(outlineCandidates[0].path, outlineCandidates[0].defaultLevel);
+            else setStatus('No outline notes found in this book’s folders.');
+          },
+        },
+        'From a note'
+      );
 
       visibleColumns = [{ kind: 'chapter', n, chapterNs: [n], el: slip }];
-      stripEl.replaceChildren(h('div', { class: 'sh-solo-stage' }, drawWaitingCords(), slip, addBtn));
+      stripEl.replaceChildren(h('div', { class: 'sh-solo-stage' }, drawWaitingCords(), slip, h('div', { class: 'sh-solo-acts' }, addBtn, fromSolo)));
       scheduleStrandsRedraw();
       return;
     }
@@ -855,6 +896,184 @@ export function mountHome(host, route, ctx) {
         { type: 'button', class: 'sh-add-chapter-head', onclick: () => addNewChapter() },
         essay ? '+ Section' : '+ Chapter'
       );
+
+    const makeFromNoteCtrl = () => {
+      const btn = h(
+        'button',
+        {
+          type: 'button',
+          class: 'sh-from-btn',
+          'aria-expanded': String(outlineMenuOpen),
+          'aria-haspopup': 'menu',
+          onclick: async (e) => {
+            e.stopPropagation();
+            if (outlineMenuOpen) { outlineMenuOpen = false; renderPanorama(); return; }
+            outlineMenuOpen = true;
+            renderPanorama();
+            const res = await read(`/api/manuscripts/${encodeURIComponent(msId)}/outline/notes`).catch(() => ({ notes: [] }));
+            if (dead) return;
+            outlineCandidates = res?.notes || [];
+            if (outlineMenuOpen) renderPanorama();
+          },
+        },
+        'From a note'
+      );
+      let menu = null;
+      if (outlineMenuOpen) {
+        const items =
+          outlineCandidates === null
+            ? [h('div', { class: 'sh-from-empty' }, 'Looking…')]
+            : outlineCandidates.length
+              ? outlineCandidates.map((cand) => {
+                  const meta = [
+                    cand.partsCount ? plural(cand.partsCount, 'part', 'parts') : '',
+                    plural(cand.chapterCount, 'chapter', 'chapters'),
+                  ].filter(Boolean).join(' · ');
+                  return h(
+                    'button',
+                    {
+                      type: 'button',
+                      class: 'sh-from-item',
+                      role: 'menuitem',
+                      onclick: () => openOutlinePreview(cand.path, cand.defaultLevel),
+                    },
+                    h('span', { class: 'sh-from-name' }, cand.title),
+                    h('span', { class: 'sh-from-meta' }, meta)
+                  );
+                })
+              : [h('div', { class: 'sh-from-empty' }, 'No outline notes found in this book’s folders.')];
+        if (outlineInfo?.canStepBack) {
+          items.push(
+            h(
+              'button',
+              {
+                type: 'button',
+                class: 'sh-from-item sh-from-undo',
+                role: 'menuitem',
+                onclick: () => stepBackOutlineLayout(),
+              },
+              h('span', { class: 'sh-from-name' }, 'Step back layout'),
+              h('span', { class: 'sh-from-meta' }, outlineInfo.noteTitle || '')
+            )
+          );
+        }
+        menu = h('div', { class: 'sh-from-menu', role: 'menu' }, ...items);
+      }
+      return h('div', { class: 'sh-act-actions' }, makeAddBtn(), h('div', { class: 'sh-from-wrap' }, btn, menu));
+    };
+
+    renderOutlineBar();
+
+    // Preview mode: show existing chapters alongside dashed preview sheets and folded preview parts before laying out
+    if (outlinePreview) {
+      const existingByN = new Map(chs.map((c) => [Number(c.n), c]));
+      const previewParts = outlinePreview.parts || [];
+      const previewChs = outlinePreview.chapters || [];
+      const firstPartIdx = previewParts.length ? previewParts[0].partIndex : null;
+      const openPreviewChs = previewParts.length
+        ? previewChs.filter((c) => c.partIndex === null || c.partIndex === firstPartIdx)
+        : previewChs;
+      const previewActRow = [];
+      const shownExistingNs = new Set();
+
+      const makePreviewCol = (oc, displayIdx) => {
+        if (!oc.isNew && oc.matchedN != null && existingByN.has(oc.matchedN)) {
+          const ex = existingByN.get(oc.matchedN);
+          shownExistingNs.add(Number(ex.n));
+          const n = Number(ex.n);
+          const plan = planOf(n);
+          const form = cardFormOf(ex, plan);
+          const thick = form === 'draft' ? `thick-${draftThicknessOf(ex)}` : '';
+          const pv = sheetPreview(ex, proseOf(n), plan);
+          const footText = (ex.words || 0) > 0 ? plural(ex.words, 'word', 'words') : '';
+          return h(
+            'div',
+            { class: `sh-col sh-chapter form-${form}`, 'data-n': String(n) },
+            h(
+              'div',
+              { class: 'sh-sheet-slot' },
+              h(
+                'div',
+                { class: `sh-sheet form-${form} ${thick}`.trim() },
+                h('div', { class: 'sh-sheet-top' }, h('span', { class: 'sh-sheet-no' }, String(displayIdx))),
+                pv.text ? h('div', { class: `sh-sheet-body is-${pv.kind}` }, pv.text) : null,
+                footText
+                  ? h('div', { class: 'sh-sheet-foot' }, h('span', null, footText), n === stoppedN ? h('span', { class: 'sh-stopped-dot' }, 'Here') : null)
+                  : null
+              )
+            ),
+            h('div', { class: 'sh-sheet-cap' }, chapterLabel(ex, displayIdx - 1, essay))
+          );
+        }
+        const isSel = previewSelectedIdx === oc.index;
+        const bodyEx = cleanExcerpt(oc.body || '', 220);
+        return h(
+          'div',
+          {
+            class: 'sh-col sh-chapter form-plan is-preview' + (isSel ? ' is-selected' : ''),
+            role: 'option',
+            tabindex: isSel ? '0' : '-1',
+            'data-preview-idx': String(oc.index),
+            'aria-selected': String(isSel),
+            onclick: () => {
+              previewSelectedIdx = oc.index;
+              renderPanorama();
+              renderPlanPane();
+            },
+          },
+          h(
+            'div',
+            { class: 'sh-sheet-slot' },
+            h(
+              'div',
+              { class: 'sh-sheet form-plan' },
+              h('div', { class: 'sh-sheet-top' }, h('span', { class: 'sh-sheet-no' }, String(displayIdx))),
+              bodyEx ? h('div', { class: 'sh-sheet-body is-plan' }, bodyEx) : null
+            )
+          ),
+          h('div', { class: 'sh-sheet-cap' }, oc.title)
+        );
+      };
+
+      openPreviewChs.forEach((oc, i) => previewActRow.push(makePreviewCol(oc, i + 1)));
+      // Keep any unmatched existing drafted chapters visible at the front untouched
+      const unmatchedDrafts = chs.filter((c) => !shownExistingNs.has(Number(c.n)) && !previewChs.some((oc) => oc.matchedN === Number(c.n)));
+      const frontDraftCols = unmatchedDrafts.map((ex, i) => {
+        const n = Number(ex.n), plan = planOf(n), form = cardFormOf(ex, plan), pv = sheetPreview(ex, proseOf(n), plan);
+        const footText = (ex.words || 0) > 0 ? plural(ex.words, 'word', 'words') : '';
+        return h('div', { class: `sh-col sh-chapter form-${form}` },
+          h('div', { class: 'sh-sheet-slot' }, h('div', { class: `sh-sheet form-${form} ${form === 'draft' ? `thick-${draftThicknessOf(ex)}` : ''}`.trim() },
+            h('div', { class: 'sh-sheet-top' }, h('span', { class: 'sh-sheet-no' }, String(i + 1))),
+            pv.text ? h('div', { class: `sh-sheet-body is-${pv.kind}` }, pv.text) : null,
+            footText ? h('div', { class: 'sh-sheet-foot' }, h('span', null, footText)) : null)),
+          h('div', { class: 'sh-sheet-cap' }, chapterLabel(ex, i, essay)));
+      });
+
+      const firstPartTitle = previewParts[0]?.title || '';
+      const firstActEl = h(
+        'div',
+        { class: 'sh-act' + (firstPartTitle ? ' has-head' : '') },
+        firstPartTitle
+          ? h('div', { class: 'sh-act-head' }, h('span', { class: 'sh-act-toggle' }, h('span', { class: 'sh-act-name' }, firstPartTitle), h('span', { class: 'sh-act-count' }, plural(openPreviewChs.length, 'chapter', 'chapters'))))
+          : null,
+        h('div', { class: 'sh-act-row' }, ...frontDraftCols, ...previewActRow)
+      );
+      const foldedPreviewSpines = previewParts.slice(1).map((p) => {
+        const pChs = previewChs.filter((c) => c.partIndex === p.partIndex);
+        const range = pChs.length ? (pChs.length === 1 ? String(pChs[0].index) : `${pChs[0].index}–${pChs.at(-1).index}`) : '';
+        return h(
+          'div',
+          { class: 'sh-col sh-act-spine is-preview thick-2' },
+          h('span', { class: 'sh-spine-top' }, range ? h('span', { class: 'sh-spine-range' }, range) : null),
+          spineTitleEl(p.title),
+          h('span', { class: 'sh-spine-count' }, num(pChs.length))
+        );
+      });
+      stripEl.replaceChildren(firstActEl, ...foldedPreviewSpines);
+      strandsSvgWrap.hidden = true;
+      strandNamesEl.hidden = true;
+      return;
+    }
 
     const anyHasHead = groups.some((g, idx) => g.part !== null || idx === addHostIdx);
 
@@ -900,7 +1119,7 @@ export function mountHome(host, route, ctx) {
             },
           },
           h('span', { class: 'sh-spine-top' }, foldIcon(true), range ? h('span', { class: 'sh-spine-range' }, range) : null),
-          h('span', { class: 'sh-spine-title' }, group.title),
+          spineTitleEl(group.title),
           h('span', { class: 'sh-spine-count' }, num(group.chapters.length))
         );
 
@@ -1042,10 +1261,10 @@ export function mountHome(host, route, ctx) {
               h('span', { class: 'sh-act-name' }, group.title),
               h('span', { class: 'sh-act-count' }, plural(group.chapters.length, 'chapter', 'chapters'))
             ),
-            showAddHere ? makeAddBtn() : null
+            showAddHere ? makeFromNoteCtrl() : null
           )
         : showAddHere
-          ? h('div', { class: 'sh-act-head sh-act-head-solo' }, makeAddBtn())
+          ? h('div', { class: 'sh-act-head sh-act-head-solo' }, makeFromNoteCtrl())
           : anyHasHead
             ? h('div', { class: 'sh-act-head sh-act-head-spacer', 'aria-hidden': 'true' })
             : null;
@@ -1060,7 +1279,7 @@ export function mountHome(host, route, ctx) {
       actEls.push(actWrap);
     }
 
-    stripEl.replaceChildren(...[...actEls, addHostIdx < 0 ? makeAddBtn() : null].filter(Boolean));
+    stripEl.replaceChildren(...[...actEls, addHostIdx < 0 ? makeFromNoteCtrl() : null].filter(Boolean));
     if (prevFocusCh) {
       stripEl.querySelector(`.sh-chapter[data-n="${prevFocusCh}"]`)?.focus({ preventScroll: true });
     } else if (prevFocusPart) {
@@ -1502,7 +1721,179 @@ export function mountHome(host, route, ctx) {
     }
   }
 
+  function renderOutlineBar() {
+    if (outlinePreview) {
+      const partsCnt = (outlinePreview.parts || []).length;
+      const newCnt = Number(outlinePreview.newCount || 0);
+      const summary = [
+        partsCnt ? plural(partsCnt, 'part', 'parts') : '',
+        newCnt ? `${num(newCnt)} new ${newCnt === 1 ? 'chapter' : 'chapters'}` : plural((outlinePreview.chapters || []).length, 'chapter', 'chapters'),
+      ].filter(Boolean).join(', ');
+      const levels = outlinePreview.levels || [];
+      const levelEls = [];
+      levels.forEach((lv, i) => {
+        if (i > 0) levelEls.push(h('span', { class: 'sh-level-sep', 'aria-hidden': 'true' }, '·'));
+        const on = Number(lv.level) === Number(outlinePreview.level);
+        levelEls.push(
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'sh-level-btn' + (on ? ' is-on' : ''),
+              'aria-pressed': String(on),
+              disabled: outlineBusy,
+              onclick: () => openOutlinePreview(outlinePreview.note.path, lv.level),
+            },
+            num(lv.count)
+          )
+        );
+      });
+      const applyLabel = newCnt ? `Lay out ${num(newCnt)} ${newCnt === 1 ? 'chapter' : 'chapters'}` : 'Link chapters';
+      outlineBarHost.replaceChildren(
+        h(
+          'div',
+          { class: 'sh-outline-bar' },
+          h('div', { class: 'sh-outline-id' }, h('span', { class: 'sh-outline-title' }, outlinePreview.note.title), h('span', { class: 'sh-outline-meta' }, summary)),
+          levels.length > 1 ? h('div', { class: 'sh-outline-levels', role: 'group', 'aria-label': 'Chapters' }, h('span', null, 'Chapters'), ...levelEls) : null,
+          h(
+            'div',
+            { class: 'sh-outline-acts' },
+            h('button', { type: 'button', class: 'sh-outline-cancel', disabled: outlineBusy, onclick: () => { outlinePreview = null; previewSelectedIdx = null; renderPanorama(); renderPlanPane(); } }, 'Cancel'),
+            h('button', { type: 'button', class: 'sh-outline-apply', disabled: outlineBusy, onclick: () => applyOutlineLayout({ notePath: outlinePreview.note.path, level: outlinePreview.level }) }, applyLabel)
+          )
+        )
+      );
+      outlineBarHost.hidden = false;
+      return;
+    }
+    if (outlineInfo?.drift?.changed) {
+      const d = outlineInfo.drift;
+      const bits = [
+        d.added ? `${num(d.added)} new` : '',
+        d.removed ? `${num(d.removed)} gone` : '',
+        d.moved ? `${num(d.moved)} moved` : '',
+      ].filter(Boolean).join(', ');
+      outlineBarHost.replaceChildren(
+        h(
+          'div',
+          { class: 'sh-outline-bar sh-outline-drift' },
+          h('div', { class: 'sh-outline-id' }, h('span', { class: 'sh-outline-title' }, `${outlineInfo.noteTitle} changed`), h('span', { class: 'sh-outline-meta' }, bits)),
+          h('div', { class: 'sh-outline-acts' }, h('button', { type: 'button', class: 'sh-outline-apply', disabled: outlineBusy, onclick: () => applyOutlineLayout({ applyDrift: true }) }, 'Update layout'))
+        )
+      );
+      outlineBarHost.hidden = false;
+      return;
+    }
+    outlineBarHost.hidden = true;
+    outlineBarHost.replaceChildren();
+  }
+
+  async function openOutlinePreview(notePath, level = null) {
+    outlineMenuOpen = false;
+    planKeeper.flush(msId, selectedN, sendPlan);
+    const reqId = ++outlineReqId;
+    outlineBusy = true;
+    try {
+      const q = new URLSearchParams({ path: notePath, ...(level ? { level: String(level) } : {}) });
+      const res = await read(`/api/manuscripts/${encodeURIComponent(msId)}/outline/preview?${q}`);
+      if (dead || reqId !== outlineReqId) return;
+      outlinePreview = res;
+      const firstNew = (res.chapters || []).find((c) => c.isNew) || (res.chapters || [])[0];
+      previewSelectedIdx = firstNew ? firstNew.index : null;
+      renderPanorama();
+      renderPlanPane();
+    } catch (err) {
+      if (!dead && reqId === outlineReqId) setStatus(err?.message || 'Could not preview outline note.');
+    } finally {
+      if (reqId === outlineReqId) {
+        outlineBusy = false;
+        if (!dead && outlinePreview) renderOutlineBar();
+      }
+    }
+  }
+
+  async function applyOutlineLayout({ notePath = null, level = null, applyDrift = false } = {}) {
+    if (outlineBusy) return;
+    outlineBusy = true;
+    renderOutlineBar();
+    try {
+      if (!(await planKeeper.settle(msId, sendPlan))) {
+        if (!dead) setStatus('Save or settle pending plan edits before laying out chapters.');
+        return;
+      }
+      const res = await ctx.api('POST', `/api/manuscripts/${encodeURIComponent(msId)}/outline/apply`, {
+        ...(notePath ? { notePath } : {}),
+        ...(level != null ? { level } : {}),
+        applyDrift,
+      });
+      if (dead) return;
+      const noteTitle = outlinePreview?.note?.title || outlineInfo?.noteTitle || 'the note';
+      const added = Number(res?.addedCount || 0);
+      outlinePreview = null;
+      previewSelectedIdx = null;
+      foldInitialized = false;
+      await reloadDraft();
+      await reloadPlans();
+      renderHeader();
+      renderPanorama();
+      renderDesk();
+      if (res?.manuscript) ctx.kept?.(res.manuscript);
+      const label = applyDrift
+        ? `Updated layout from ${noteTitle}.`
+        : added
+          ? `Laid out ${plural(added, 'chapter', 'chapters')} from ${noteTitle}.`
+          : `Linked chapters to ${noteTitle}.`;
+      pushUndo({ label, undo: () => stepBackOutlineLayout() });
+    } catch (err) {
+      if (!dead) setStatus(err?.message || 'Could not lay out chapters from note.');
+    } finally {
+      outlineBusy = false;
+      if (!dead) renderOutlineBar();
+    }
+  }
+
+  async function stepBackOutlineLayout() {
+    if (outlineBusy) return;
+    outlineBusy = true;
+    outlineMenuOpen = false;
+    try {
+      if (!(await planKeeper.settle(msId, sendPlan))) {
+        if (!dead) setStatus('Save or settle pending plan edits before stepping back.');
+        return;
+      }
+      const res = await ctx.api('POST', `/api/manuscripts/${encodeURIComponent(msId)}/outline/undo`);
+      if (dead) return;
+      outlinePreview = null;
+      previewSelectedIdx = null;
+      foldInitialized = false;
+      await reloadDraft();
+      await reloadPlans();
+      renderHeader();
+      renderPanorama();
+      renderDesk();
+      if (res?.manuscript) ctx.kept?.(res.manuscript);
+      const kept = Number(res?.keptWrittenCount || 0);
+      setStatus(kept ? `Stepped back layout (${plural(kept, 'written chapter', 'written chapters')} kept).` : 'Stepped back layout.');
+    } catch (err) {
+      if (!dead) setStatus(err?.message || 'Could not step back layout.');
+    } finally {
+      outlineBusy = false;
+      if (!dead) renderOutlineBar();
+    }
+  }
+
   function renderPlanPane() {
+    if (outlinePreview && previewSelectedIdx != null) {
+      const oc = (outlinePreview.chapters || []).find((c) => c.index === previewSelectedIdx);
+      if (oc) {
+        const previewHead = h('div', { class: 'sh-ch-head' }, h('div', { class: 'sh-ch-head-main' }, h('span', { class: 'sh-ch-no' }, String(oc.index)), h('span', { class: 'sh-ch-title sh-ch-title-static' }, oc.title)));
+        const src = h('div', { class: 'sh-plan-source' }, h('span', null, 'From'), h('a', { href: '#human-memory/n/' + enc(outlinePreview.note.path) }, outlinePreview.note.title));
+        const body = h('div', { class: 'sh-plan-preview-body' }, oc.body || '');
+        delete leftPane.dataset.n;
+        leftPane.replaceChildren(previewHead, src, body);
+        return;
+      }
+    }
     const ch = chapterByN(selectedN);
     if (!ch) {
       leftPane.replaceChildren();
@@ -1521,7 +1912,7 @@ export function mountHome(host, route, ctx) {
     const st = conflict?.localPatch?.status !== undefined ? conflict.localPatch.status : chapterStatus(ch, plan);
     const showLowerWrite = Number(n) !== Number(stoppedN);
 
-    const isSoloThought = chs.length === 1 && Number(chs[0].words || 0) === 0;
+    const isSoloThought = !outlinePreview && chs.length === 1 && Number(chs[0].words || 0) === 0;
     const chTitleInput = h('input', {
       type: 'text',
       class: 'sh-ch-title' + (!ch.title?.trim() ? ' is-untitled' : ''),
@@ -1790,11 +2181,16 @@ export function mountHome(host, route, ctx) {
     const linesBlock = makeSimpleList('Lines', 'lines', 'A line of dialogue or phrase', 'is-line');
     const openBlock = makeSimpleList('Open', 'questions', 'An open question', 'is-open');
 
+    const sourceLine = plan.source?.notePath
+      ? h('div', { class: 'sh-plan-source' }, h('span', null, 'From'), h('a', { href: '#human-memory/n/' + enc(plan.source.notePath) }, plan.source.noteTitle || plan.source.notePath.split('/').pop()))
+      : null;
+
     putInPane(
       n,
       ...[
         headRow,
         statusBar,
+        sourceLine,
         planArea,
         scenesBlock,
         h('div', { class: 'sh-two-lists' }, linesBlock, openBlock),
@@ -2319,11 +2715,28 @@ export function mountHome(host, route, ctx) {
     return { anyChanged, selectedChanged, promoted };
   }
 
+  async function reloadDraft() {
+    const res = await read(`/api/manuscripts/${encodeURIComponent(msId)}/draft`).catch(() => null);
+    if (dead || reads.signal.aborted || !res) return;
+    draft = res;
+    stoppedN = resolveStoppedChapter();
+    if (!chapterByN(selectedN)) selectedN = stoppedN;
+    const chs = chapters();
+    const ps = parts();
+    if (!foldInitialized && ps.length > 1 && chs.length > AUTO_FOLD_THRESHOLD) {
+      const activePart = chapterByN(selectedN)?.part;
+      foldedParts = new Set(ps.map((p) => Number(p.n)).filter((pn) => pn !== Number(activePart)));
+    }
+    foldInitialized = true;
+  }
+
   async function reloadPlans() {
     const epoch = ++plansEpoch;
     const readEpochs = planKeeper.snapshotEpochs(msId);
     const res = await read(`/api/manuscripts/${encodeURIComponent(msId)}/plans`).catch(() => null);
     if (dead || reads.signal.aborted || epoch !== plansEpoch || !res) return;
+    outlineInfo = res?.outline || null;
+    renderOutlineBar();
     const active = document.activeElement;
     const editingSelected = Boolean(
       selectedN != null && leftPane.contains(active) && (active?.tagName === 'INPUT' || active?.tagName === 'TEXTAREA')
@@ -2348,6 +2761,7 @@ export function mountHome(host, route, ctx) {
     if (dead || reads.signal.aborted) return;
 
     draft = draftRes;
+    outlineInfo = plansRes?.outline || null;
     stoppedN = resolveStoppedChapter();
     const qCh = Number(route.query?.get?.('ch'));
     selectedN = qCh && chapterByN(qCh) ? qCh : stoppedN;
@@ -2418,6 +2832,7 @@ export function mountHome(host, route, ctx) {
 
   const onDocClick = (e) => {
     if (switcherOpen && !e.target?.closest?.('.sh-works')) closeSwitcher();
+    if (outlineMenuOpen && !e.target?.closest?.('.sh-from-wrap')) { outlineMenuOpen = false; renderPanorama(); }
   };
   document.addEventListener('click', onDocClick);
 
@@ -2433,6 +2848,21 @@ export function mountHome(host, route, ctx) {
       e.preventDefault();
       closeSwitcher();
       headerEl.querySelector('.sh-works-toggle')?.focus();
+      return;
+    }
+    if (e.key === 'Escape' && outlineMenuOpen) {
+      e.preventDefault();
+      outlineMenuOpen = false;
+      renderPanorama();
+      stripEl.querySelector('.sh-from-btn')?.focus();
+      return;
+    }
+    if (e.key === 'Escape' && outlinePreview) {
+      e.preventDefault();
+      outlinePreview = null;
+      previewSelectedIdx = null;
+      renderPanorama();
+      renderPlanPane();
       return;
     }
     const isMod = e.ctrlKey || e.metaKey;
@@ -2510,8 +2940,9 @@ export function mountFolderHome(host, route, ctx) {
   const root = h('div', { class: 'page studio studio-home is-solo is-notes-only even', 'data-folder': folder });
   const headerEl = h('header', { class: 'sh-head' }), quickThoughtHost = h('div', { class: 'sh-quick-host', hidden: true });
   const undoBar = h('div', { class: 'sh-undo', role: 'status', 'aria-live': 'polite', hidden: true });
+  const outlineBarHost = h('div', { class: 'sh-outline-host', hidden: true });
   const panoramaEl = h('section', { class: 'sh-panorama', 'aria-label': 'Thought' }), deskEl = h('section', { class: 'sh-desk sh-desk-folder', 'aria-label': 'Project notes' });
-  root.append(headerEl, quickThoughtHost, undoBar, panoramaEl, deskEl);
+  root.append(headerEl, quickThoughtHost, undoBar, outlineBarHost, panoramaEl, deskEl);
   host.append(root);
 
   const folderNotes = () => allArchiveNotes.filter((n) => String(n.path || '').toLowerCase().startsWith(folder.toLowerCase() + '/'));
