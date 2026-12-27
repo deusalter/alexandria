@@ -168,8 +168,12 @@ export function makeSources(given) {
   const canRead = (s) => (s['x-alexandria']?.attachments || []).some((f) => READS.test(f.filename));
   function reads(it, work) {
     const b = act('Read', once(async () => {
-      if (!work || (gone(work) && canRead(it.r.s))) { b.classList.add('working'); b.setAttribute('aria-busy', 'true'); try { work = await readSource(o.api, it.id, o.arrived); await load(); } catch (e) { o.say('It could not be opened. ' + e.message); return; } finally { b.classList.remove('working'); b.removeAttribute('aria-busy'); } if (dead || !b.isConnected) return; }
-      close(); o.read(work);
+      let fetched = false;
+      if (!work || (gone(work) && canRead(it.r.s))) { fetched = true; b.classList.add('working'); b.setAttribute('aria-busy', 'true'); try { work = await readSource(o.api, it.id, o.arrived); await load(); } catch (e) { o.say('It could not be opened. ' + e.message); return; } finally { b.classList.remove('working'); b.removeAttribute('aria-busy'); } if (dead || !open) return; }
+      const on = document.activeElement, kept = !fetched || !on || on === document.body || on === b;
+      if (!kept && o.page) return;
+      if (kept) close();
+      o.read(work, { focus: kept });
     })); return b;
   }
   // A part that is kept changes its own row and nothing else: the list is not drawn anew under your hands.

@@ -46,7 +46,7 @@ try {
   });
 
   await runner.check('Closing the details of a book leaves you at the book', async () => {
-    const title = await page.$eval('.lib-title', (e) => e.textContent); await page.locator('.lib-go a', { hasText: 'Details' }).focus(); await page.keyboard.press('Enter'); await page.waitForSelector('.page.details'); await page.keyboard.press('Escape');
+    const title = await page.$eval('.lib-title', (e) => e.textContent); await page.locator('.lib-hand').getByRole('link', { name: 'Details for ' + title }).focus(); await page.keyboard.press('Enter'); await page.waitForSelector('.page.details'); await page.keyboard.press('Escape');
     await page.waitForSelector('.page.library:not(.details)'); await focused(new RegExp(`${title}$`)); equal(await page.evaluate(() => document.activeElement.className), 'primary', 'the way in');
   });
 
@@ -59,7 +59,7 @@ try {
 
   await runner.check('Search says what kind of thing each hit is', async () => {
     await go('#library', '.shelf[aria-activedescendant]'); await page.keyboard.press('Control+k'); await page.waitForSelector('.fi-list'); await page.keyboard.type('soundings'); await page.waitForSelector('.fi-hit[aria-description=Notes]');
-    const kinds = await page.$$eval('.fi-list > *', (all) => { let head = ''; return all.map((e) => (e.matches('.fi-group') ? ((head = e.textContent), null) : e.ariaDescription === head)).filter((x) => x !== null); });
+    const kinds = await page.$$eval('.fi-list > :is(.fi-group, .fi-hit)', (all) => { let head = ''; return all.map((e) => (e.matches('.fi-group') ? ((head = e.textContent), null) : e.ariaDescription === head)).filter((x) => x !== null); });
     ok(kinds.length > 2 && kinds.every(Boolean), JSON.stringify(kinds)); await page.keyboard.press('Escape');
   });
 
