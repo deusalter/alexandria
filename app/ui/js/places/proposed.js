@@ -5,7 +5,7 @@ import { A, agentName, api } from '../archive.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { inSight, putBack } from '../in-sight.js';
-import { loadProposed, nameOf, proposed, takenAgain } from '../errands.js';
+import { errandsLink, loadProposed, nameOf, proposed, takenAgain } from '../errands.js';
 import { onKey } from '../keys.js';
 import { endOf, keepSettled, leaf, readFor, settleLeaf, thread, threads } from '../mind/join.js';
 import { announce, nothing, toast } from '../pieces.js';
@@ -44,7 +44,7 @@ export function mount(main, r) {
     for (const p of items) if (waits(p)) seen.add(key(p)); // decided in another window, it stays too, and says so
     items = all.filter(p => waits(p) || shown(p) || (withLeft && isLeft(p)));
     chosen = items.find(p => (chosen ? key(p) === key(chosen) : p.id === r.arg)) || items[0] || null;
-    if (!items.length && !all.some(isLeft)) return page.replaceChildren(nothing('Proposed notes', h('a', { class: 'primary', href: '#discovery' }, 'Discoveries')));
+    if (!items.length && !all.some(isLeft)) return page.replaceChildren(nothing('Proposed notes', h('a', { class: 'primary', href: '#errands' }, 'Errands')));
     const first = !spread.isConnected;
     if (first) {
       page.replaceChildren(spread, foot);
@@ -137,7 +137,7 @@ export function mount(main, r) {
       showLeaf(chosen);
     }
     foot.replaceChildren(
-      h('a', { class: 'mbt', href: '#discovery' }, 'Discoveries'),
+      errandsLink(),
       items.length > 1
         ? h('div', { class: 'fd-step' }, b('←', () => step(-1), '', { 'aria-label': 'Previous note' }), h('span', null, `${items.indexOf(chosen) + 1} of ${items.length}`), b('→', () => step(1), '', { 'aria-label': 'Next note' }))
         : h('span'),
