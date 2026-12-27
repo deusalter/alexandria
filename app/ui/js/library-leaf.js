@@ -115,23 +115,28 @@ export function takeDown(page, shelf, ctx, leaf, details) {
   const back = h('button', { class: 'word lib-put', type: 'button', onclick: () => panel.close() }, 'Put back');
   const neighbours = h('div', { class: 'lib-near' }), cover = h('div', { class: 'lib-cover' }), side = h('div', { class: 'lib-side' });
   const enter = h('button', { type: 'button', class: 'primary', onclick: () => ctx.open(ctx.selected) });
-  side.addEventListener('scroll', () => side.classList.add('scrolling'), { passive: true });
-  side.addEventListener('scrollend', () => side.classList.remove('scrolling'));
   const all = h('button', { type: 'button', class: 'word lib-all', hidden: true, 'aria-controls': 'down-notes' });
   side.id = 'down-notes';
-  panel.append(neighbours, cover, h('section', { class: 'lib-page' }, side, h('div', { class: 'lib-foot' }, all, enter)), back); page.append(panel);
+  const foot = h('div', { class: 'lib-foot' }, all, enter);
+  panel.append(neighbours, cover, h('section', { class: 'lib-page' }, side, foot), back); page.append(panel);
   // A quotation and its note stay together. Measure with the controls in their own row.
   const preview = () => {
     if (!panel.open || all.ariaExpanded === 'true') return;
     const marks = [...side.querySelectorAll('.lib-mark')];
     for (const mark of marks) mark.hidden = false;
-    const bottom = side.getBoundingClientRect().bottom - side.scrollTop;
-    const cut = marks.findIndex(mark => mark.getBoundingClientRect().bottom > bottom + .5);
-    all.hidden = cut < 0;
-    if (!all.hidden) {
-      all.textContent = marks.length === 1 ? 'Show mark' : 'All ' + count(marks.length, 'mark');
-      for (const mark of marks.slice(cut)) mark.hidden = true;
+    const fits = mark => mark.getBoundingClientRect().bottom <= side.getBoundingClientRect().bottom - side.scrollTop + .5;
+    const focused = document.activeElement === all;
+    // Try the full page first. If it needs a second button, that button can take another line.
+    all.hidden = true;
+    if (!marks.length || fits(marks.at(-1))) {
+      if (focused) enter.focus({ preventScroll: true });
+      return;
     }
+    all.textContent = marks.length === 1 ? 'Show mark' : 'All ' + count(marks.length, 'mark');
+    all.hidden = false;
+    const cut = marks.findIndex(mark => !fits(mark));
+    if (cut >= 0) for (const mark of marks.slice(cut)) mark.hidden = true;
+    if (focused) all.focus({ preventScroll: true });
   };
   all.onclick = () => {
     const rest = [...side.querySelectorAll('.lib-mark[hidden]')];
@@ -169,7 +174,7 @@ export function takeDown(page, shelf, ctx, leaf, details) {
     side.scrollTop = 0;
     page.classList.add('lib-gap');
     all.ariaExpanded = 'false'; all.hidden = true;
-    if (!panel.open) { panel.showModal(); size.observe(panel); }
+    if (!panel.open) { panel.showModal(); size.observe(panel); size.observe(foot); }
     preview();
     draw(); enter.focus({ preventScroll: true });
   };
