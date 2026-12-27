@@ -309,8 +309,11 @@ function followed(rules, come, { names, folders }, prints) {
   const shut = Object.keys(prints.files).filter((rel) => !before(rel).allowed);
   const opened = new Set(); // new names of what you opened; when a private one with the same words went too, nobody can say
   for (const [was, print] of Object.entries(prints.open)) {
-    const doubt = shut.some((rel) => gone(rel) && same(prints.files[rel], print) && (speaks(print) || seen.has(low(rel))));
-    const now = gone(was) && (come.find((c) => c.was === was) || (!doubt && come.find((c) => c.isNew && !c.was && !opened.has(c.rel) && same(c.print, print))));
+    // Only a missing name needs a match. An import can leave thousands of open
+    // notes in place beside thousands of private ones.
+    if (!gone(was)) continue;
+    const doubt = shut.some((rel) => same(prints.files[rel], print) && gone(rel) && (speaks(print) || seen.has(low(rel))));
+    const now = come.find((c) => c.was === was) || (!doubt && come.find((c) => c.isNew && !c.was && !opened.has(c.rel) && same(c.print, print)));
     if (now) opened.add(now.rel);
   }
   const found = new Set();
