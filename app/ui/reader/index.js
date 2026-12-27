@@ -69,6 +69,8 @@ export function mount(host, route, ctx) {
   const buttons = { contents: word('Contents', 'C', (b) => togglePanel('contents', b)), search: word('Search', 'F', (b) => togglePanel('search', b)), mark: word('Bookmark', 'B', () => bookmark()), pages: word('Pages', 'P', () => togglePages()), ...(!ctx.quote && { full: word('Full', 'F11', () => toggleFull()) }), type: word('Type', 'Y', (b) => toggleType(b)) };
   const file = ctx.original?.(book.work) || null;
   let scan = !!file?.scan;
+  buttons.pages.classList.add('foot-pages');
+  buttons.full?.classList.add('foot-pages');
   const actsFar = h('div', { class: 'acts far' }, buttons.mark, buttons.pages, buttons.full, buttons.type);
   const ensureOriginalButton = () => {
     if (!file || scan || buttons.original) return;

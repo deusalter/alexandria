@@ -217,6 +217,7 @@ html[data-light=night] .leaf-stack { background: repeating-linear-gradient(90deg
 .leaf-folio[hidden] { display: none; }
 .leaf-folio.left { left: var(--folio-x, 60px); }
 .leaf-folio.right { right: var(--folio-x, 60px); }
+@media (max-width: 440px) { .foot-pages { display: none; } }   /* Type has the same choice */
 
 /* The next chapter follows on. Its opening is as tall as when it stands alone, or it would move when the one above arrives. */
 .book.scrolled { padding-bottom: calc(var(--line) * 2); }

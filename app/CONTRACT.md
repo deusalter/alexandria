@@ -26,8 +26,10 @@ Plain files a person or a coding agent can read without the app. Every write is 
                                      a block may carry em, strong, sc, strike (crossed out): [[start, end]] and ruby: [[start, end, reading]], in letters of its text
   books/<work-id>/text/<nnn>a.json   a chapter that came later (a preface an earlier version left out), read after <nnn>; `addedLater` in meta.json names it: `{ texts: [{ id, title, file }], pictures? }`, and an empty `texts` when you took it out. Nothing else of the book changes, its id is `t-<slug>-pre-<k>`
   notes/<work-id>.jsonl              your marks and notes, one JSON object per line; `uids` says which note it is across removals and syncs
+  reading/sessions/<yyyy-mm>.jsonl   private reading sittings, by UTC month of start (see Reading time)
   manuscripts/<ms-id>/manuscript.json     title, kind, targets, parts (`[{ n, title }]`), and chapters in reading order (`formerFiles`: the names a chapter's file had before)
   manuscripts/<ms-id>/<nn>-<slug>.md      the words of one chapter, exactly as typed
+  manuscripts/<ms-id>/plans/<nn>-<slug>.md  the plan of one chapter (status, plan, scenes, lines, open questions) in plain Markdown, readable and editable without the app
   manuscripts/<ms-id>/versions/<time>.json        a version (`<time>` like `2026-12-21T14-05-09Z`, no colons): its name if it has one, and the chapters as they stood
   manuscripts/<ms-id>/versions/text/<nn>-<hash>.md    their words, each text kept once
   manuscripts/<ms-id>/pictures/<name>.png|jpg|gif  the pictures; a chapter names one on a line of its own: `![Caption](pictures/<name>.png)`
@@ -176,6 +178,9 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `PATCH /api/manuscripts/:id` | `{ title?, byline?, targetWords?, dayTarget?, targetDate?, style?, beside? }` (`targetDate`: a day like `2027-03-01`, or `null`) | `{ manuscript }` |
 | `GET /api/manuscripts/:id/draft` | | `{ manuscript, texts: { "<nn>": { text, rev } }, nextN, orderRev, undo: { revs, state } or null }`. `orderRev` stands for the names, the order and the purposes of the chapters as they are now |
 | `PUT /api/manuscripts/:id/draft` | `{ base: { "<nn>": rev }, order: [{ part, title } or { n, title, summary?, target? }], texts: { "<nn>": text } }` (`texts` carries only changed chapters; at most 64 MB). With the `orderRev` that you saw last, `order` is refused when names, order or purposes were changed since. Optional `came: [{ how: 'pasted'\|'quoted'\|'suggested'\|'restored'\|'replaced', words, out?, kept?: true }]`: words that came in whole or were changed by Find and replace since the last save, `kept` when from a version; undoing that only takes words away is `restored` with `words: 0` and `out` | `{ manuscript, revs, words, orderRev, version? }`, or 409 `{ error, changed: { "<nn>": { text, rev } }, reordered?: true }` and nothing written |
+| `GET /api/manuscripts/:id/plans` | | `{ plans: { "<nn>": { n, status, plan, scenes, lines, questions, words, file, rev } } }`, read from `manuscripts/<id>/plans/*.md` |
+| `PUT /api/manuscripts/:id/plans/:n` | `{ status?, plan?, scenes?, lines?, questions?, expectedRev? }` (`status`: `thought`, `planned`, `drafted`, `revised`, or `""`) | `{ n, plan }`, written atomically to `plans/<nn>-<slug>.md` (emptying moves it to `.trash/`); `409` `{ error, conflict: true, currentRev, plan }` on stale `expectedRev` |
+| `POST /api/manuscripts/:id/plans/move-scene` | `{ fromN, index, toN, toIndex?, expectedFromRev?, expectedToRev? }` | `{ moved, plans }`: moves one planned scene within a chapter or to another chapter without touching chapter prose (writes destination first and rolls back on source failure; `409` `{ error, conflict: true, side, currentRev, plan }` on stale revision or concurrent disk edit) |
 | `GET /api/manuscripts/:id/days` | `?from=&to=` (days) | `{ today, words, before, days: [{ day, written, out, ended?, came?, elsewhere?, untold?, began? }], target }`, oldest first, only days with something to tell (see Writing days below) |
 | `PUT /api/manuscripts/:id/undo` | `{ revs, state }` (at most 4 MB) | `{ ok }` |
 | `GET /api/manuscripts/:id/versions` | | `[{ id, at, name, auto, words, chapters }]`, newest first |
@@ -418,6 +423,12 @@ Each event names the note it is about by the note's `uids`, and applies to every
   `{ "ok": true, "action": "answer", "annotationId": "a-001", "workId": "w-phaedrus", "answer": { "kind": "memory", "entry": { "id": "h-2026-12-22", "title": "On Phaedrus", "kind": "reflection" } }, "event": { "id": "ret-1766437805000-d4e5f6a7", "at": "2026-12-22T21:10:05.000Z", "type": "answer", "annotationId": "a-001", "workId": "w-phaedrus", "uids": ["5b0c7a1e-3f64-4d0e-9a51-7c2f8e6d1b90"], "answerKind": "memory", "answerRef": "h-2026-12-22", "restUntil": "2027-02-05T21:10:05.000Z" }, "state": { "annotationId": "a-001", "workId": "w-phaedrus", "letGo": false, "lastAction": "answer" } }`
 - **`GET /api/scholar/returns/let-go`** — Example answer:
   `{ "items": [{ "annotationId": "a-002", "uids": ["c1d2e3f4-5a6b-4c7d-8e9f-0a1b2c3d4e5f"], "kind": "mark", "date": "2026-09-01", "quote": "...", "note": "", "work": { "id": "w-walden", "title": "Walden", "author": "Henry David Thoreau" }, "place": { "workId": "w-walden", "textId": "t-walden-1", "blockId": "t-walden-1:10", "route": "#reader/t-walden-1?at=t-walden-1:10" }, "letGoAt": "2026-12-22T21:12:00.000Z" }] }`
+
+## Reading time
+
+One line per continuous stretch in one chapter and mode. A checkpoint replaces that same line by `id`. Each has a `book` and `chapter` id, `from` and `to` (word offsets, end exclusive), `start` and `end` in UTC, `seconds`, `words`, `pages`, `printed` (otherwise 250 words per page) and `kind` (`read`, `listen`, or `aside` for a lookup, mark or note). Only words whose passage was observed measure pace, in `paceWords` and `paceSeconds`. An unfinished view is an estimate capped at the usual time for its words. Progress counts overlapping passages once. A reading day begins at 4 am local time by default.
+
+These files hold no text. They begin with observed reading, with no reconstruction from saved positions. They are outside the corpus, agent tools and prompts.
 
 ## Writing days
 
