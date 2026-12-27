@@ -106,14 +106,7 @@ export function makeBack(room) {
   /** What it saw on its way: a line for each, which leads to the place. There it opens, with the words on both sides and what you can do about it. */
   function decisions(r, f) {
     const actions = h('div', { class: 'thr-acts' }, word('Change the chapter', () => room.correct(r, f, 'first')),
-      word('Change the note', () => room.correct(r, f, 'second')), word('It is meant', () => meant(r, f)));
-    const fit = new ResizeObserver(() => requestAnimationFrame(() => {
-      if (!actions.isConnected) return;
-      const need = [...actions.children].reduce((n, b) => n + b.getBoundingClientRect().width, 2 * parseFloat(getComputedStyle(actions).columnGap));
-      actions.classList.toggle('stack', need > actions.getBoundingClientRect().width);
-    }));
-    fit.observe(actions);
-    for (const b of actions.children) fit.observe(b);
+      word('the note', () => room.correct(r, f, 'second'), { 'aria-label': 'Change the note' }), word('It is meant', () => meant(r, f)));
     return actions;
   }
   let on = ''; const key = (r, f) => r.id + '/' + f.id, some = new Set(), meant = async (r, f) => { if (await room.act(r, 'leave', ids([f]))) room.say('Meant so.', { word: 'Undo', fn: () => room.act(r, 'take', ids([f])) }); };

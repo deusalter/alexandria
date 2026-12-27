@@ -55,6 +55,8 @@ try {
     return box?.height && box.top > 50 && box.bottom < innerHeight - 50;
   });
   assert.equal(await page.innerText('.thr-read-notes summary'), '24 of 59 notes');
+  const rows = () => page.locator('.thr-pair .thr-acts').first().evaluate(el => new Set([...el.children].map(b => b.offsetTop)).size);
+  assert.ok(await rows() <= 2);
   await page.getByRole('button', { name: 'Ask another' }).click();
   await page.waitForSelector('.thr-who [data-agent=codex][aria-checked=true]');
   await page.keyboard.press('Escape');
@@ -75,7 +77,8 @@ try {
   assert.ok(Math.abs(after - top) < 2, 'panel moved from ' + top + ' to ' + after);
   await page.locator('.thr-pair').last().getByText('It is meant', { exact: true }).click();
   await pairs.nth(1).waitFor({ state: 'detached' });
-  assert.deepEqual(await page.locator('.thr-pair .thr-acts button').allTextContents(), ['Change the chapter', 'Change the note', 'It is meant']);
+  assert.deepEqual(await page.locator('.thr-pair .thr-acts button').allTextContents(), ['Change the chapter', 'the note', 'It is meant']);
+  assert.equal(await page.getByRole('button', { name: 'Change the note' }).count(), 1);
   await page.click('.thr-read-notes summary');
   assert.match(await page.innerText('.thr-read-notes'), /59 of 59 notes/);
   await page.click('.thr-read-notes summary');
