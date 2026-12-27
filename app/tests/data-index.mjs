@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // SQLite archive index, incremental sync, linked notes, resilience, and watcher test suite.
 import assert from 'node:assert/strict';
+import { mock } from 'node:test';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -79,6 +80,35 @@ async function run() {
   const tmpWatch = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-idx-watch-'));
 
   try {
+    await check('reading annotations lists the folder once per scan and keeps conflict copies out', async () => {
+      const root = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-idx-marks-'));
+      const idx = new ArchiveIndex(root);
+      try {
+        await ensureArchiveLayout(root);
+        const dir = path.join(root, 'notes');
+        const names = ['w-tide', 'w-quay', 'w-sea', 'w-boat', 'w-tide (1)', 'w-quay 2'];
+        const write = async suffix => {
+          for (const name of names) await fs.writeFile(path.join(dir, name + '.jsonl'),
+            JSON.stringify({ id: 'a-' + name, workId: name, note: name + suffix }) + '\n');
+        };
+        const read = fs.readdir;
+        const watch = mock.method(fs, 'readdir', read);
+        try {
+          for (const [suffix, opts] of [['', { dirtyPaths: new Set(['notes']) }], [' again', { force: true }]]) {
+            await write(suffix);
+            watch.mock.resetCalls();
+            await idx.sync(opts);
+            const rows = idx.db.prepare('SELECT id FROM annotations ORDER BY id').all();
+            assert.deepEqual(rows.map(r => r.id), ['a-w-boat', 'a-w-quay', 'a-w-sea', 'a-w-tide']);
+            assert.equal(watch.mock.calls.filter(c => c.arguments[0] === dir).length, 1);
+          }
+        } finally { watch.mock.restore(); }
+      } finally {
+        idx.close();
+        await fs.rm(root, { recursive: true, force: true, maxRetries: 5 });
+      }
+    });
+
     // 1. Empty archive
     await check('empty archive builds SQLite index cleanly with zero counts', async () => {
       await ensureArchiveLayout(tmpEmpty);
