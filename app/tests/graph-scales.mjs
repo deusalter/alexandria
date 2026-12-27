@@ -440,18 +440,32 @@ await check('end-to-end cache: reading state lights a book, Scholar citations li
       const gDrillA = await getCachedGraph(dirSplit, { seed: 1, group: clA.id });
       const drillANotes = gDrillA.nodes.filter((n) => n.type === 'note');
       assert.equal(drillANotes.length, 10, `Drilldown on direct A must return 10 notes, got ${drillANotes.length}`);
-
-      // Now remove 9 direct notes in A so only 1 remains (folded into child A/B)
-      for (let i = 1; i < 10; i++) await fs.unlink(path.join(dirSplit, 'memory', 'notes', 'A', `direct-${i}.md`));
-      const gFolded = await getCachedGraph(dirSplit, { seed: 1 });
-      const clAB = gFolded.clusters.find((c) => c.kind === 'folder' && c.folder === 'A/B');
-      assert.ok(clAB, 'A/B region exists');
-      const gDrillAB = await getCachedGraph(dirSplit, { seed: 1, group: clAB.id });
-      const drillABNotes = gDrillAB.nodes.filter((n) => n.type === 'note');
-      assert.equal(drillABNotes.length, 21, `Drilldown on A/B must include the 1 folded direct note in A, got ${drillABNotes.length}`);
     } finally {
       try { await closeArchiveIndex(dirSplit); } catch {}
       await fs.rm(dirSplit, { recursive: true, force: true }).catch(() => {});
+    }
+
+    // Fresh archive with 1 direct note in A + 20 in A/B + 20 in A/C: the 1 direct note folds into A/B and appears in A/B's drilldown.
+    const dirFold = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-graph-fold-'));
+    try {
+      await ensureArchiveLayout(dirFold);
+      const mkNotes = async (rel, count, prefix) => {
+        const abs = path.join(dirFold, 'memory', 'notes', ...rel.split('/'));
+        await fs.mkdir(abs, { recursive: true });
+        for (let i = 0; i < count; i++) await fs.writeFile(path.join(abs, `${prefix}-${i}.md`), `# ${prefix} ${i}\n\nText ${i}.\n`, 'utf8');
+      };
+      await mkNotes('A', 1, 'solo');
+      await mkNotes('A/B', 20, 'b');
+      await mkNotes('A/C', 20, 'c');
+      const gFolded = await getCachedGraph(dirFold, { seed: 1 });
+      const clAB = gFolded.clusters.find((c) => c.kind === 'folder' && c.folder === 'A/B');
+      assert.ok(clAB, 'A/B region exists');
+      const gDrillAB = await getCachedGraph(dirFold, { seed: 1, group: clAB.id });
+      const drillABNotes = gDrillAB.nodes.filter((n) => n.type === 'note');
+      assert.equal(drillABNotes.length, 21, `Drilldown on A/B must include the 1 folded direct note in A, got ${drillABNotes.length}`);
+    } finally {
+      try { await closeArchiveIndex(dirFold); } catch {}
+      await fs.rm(dirFold, { recursive: true, force: true }).catch(() => {});
     }
   } finally {
     try { await closeArchiveIndex(dir); } catch {}
