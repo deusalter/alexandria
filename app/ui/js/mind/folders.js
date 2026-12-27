@@ -622,6 +622,12 @@ export const asRead = s => {
   const [away, back] = putAway(s);
   return back(withoutMarks(away));
 };
+const EMPHASIS = /(^|[\s(“"‘'—–-])([*_])(?=\S)([^*_]*[^\s*_])\2(?![\p{L}\p{N}])/gu;
+// A paragraph of verse can keep its emphasis across line breaks. Keep every line in its place.
+export function asReadLines(lines) {
+  const plain = lines.map(asRead);
+  return plain.length < 2 ? plain : plain.join('\n').replace(EMPHASIS, '$1$3').split('\n');
+}
 const withoutMarks = s =>
   s
     .replace(/\r\n?/g, '\n')
@@ -635,7 +641,7 @@ const withoutMarks = s =>
     .replace(/^[ \t]*(?:(?:[-*+]|\d+[.)]|#{1,6}|>)(?:[ \t]+|$)(?:\[[ xX/-]\](?:[ \t]+|$)|\[![\w-]+\][+-]?[ \t]*)?)+/gm, '')
     .replace(/\s*\n\s*/g, ' ')
     .replace(/[*_=~]{2}|`/g, '')
-    .replace(/(^|[\s(“"‘'—–-])([*_])(?=\S)([^*_]*[^\s*_])\2(?![\p{L}\p{N}])/gu, '$1$3')
+    .replace(EMPHASIS, '$1$3')
     .replace(/^[ \t]*\|.*/gm, row => row.split('|').map(c => c.trim()).filter(c => c && !/^:?-+:?$/.test(c)).join(' · '))
     .replace(/\\(?:([*_`~=#[\]()+.!|$<>-])|(?=\s|$))/g, '$1')
     .replace(/&(nbsp|amp|lt|gt|quot);/g, (all, name) => ({ nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"' })[name]);
@@ -665,7 +671,7 @@ function when(ms) {
 export async function contents(P) {
   P.redrawFolder = async () => {
     const old = P.leaf.firstElementChild;
-    if (!old || !getSelection().isCollapsed) return;
+    if (!old || old.matches('.pa') || !getSelection().isCollapsed) return;
     const top = old.scrollTop,
       at = top ? spot(old, inSight(old)) : null;
     await contents(P);
@@ -778,6 +784,13 @@ export async function contents(P) {
       shown || some.length || at.folders.length || files.length ? null : b('New note', () => newNote(P), 'main big'),
     ),
   );
+  const sheet = P.leaf.lastElementChild;
+  ask('/api/notes/put-away', { folder: P.folder, summary: 1 }).then(async info => {
+    if (sheet.isConnected && info.root === P.folder && (deep.total || info.back)) {
+      const { filingActions } = await import('./put-away.js');
+      filingActions(P, sheet, info, deep.notes.some(n => isNote(n.path)) || deep.total > deep.notes.length);
+    }
+  }).catch(() => {});
   if (back && P.leaf.children.length === 1) putBack(P.leaf.firstElementChild, opened.get(P.folder)) || toSight(P.leaf.firstElementChild, back);
   else recall(P.leaf.lastElementChild);
   back = 0;
