@@ -9,11 +9,13 @@ async function answer(request, stopped) {
     return null;
   }
   const graph = request.kind === 'graph' && await import('./graph-cache.mjs');
+  const filing = request.kind === 'filing' && await import('./notes/filing-rank.mjs');
   const search = request.kind === 'passages' && await import('./search.mjs');
-  if (!graph && !search && request.kind !== 'nearby') throw new Error('Unknown read.');
+  if (!filing && !graph && !search && request.kind !== 'nearby') throw new Error('Unknown read.');
   const db = new DatabaseSync(request.file, { readOnly: true });
   try {
     db.exec('PRAGMA busy_timeout = 250; PRAGMA temp_store = MEMORY; BEGIN');
+    if (filing) return await filing.rank(db, request);
     if (graph) return await graph.graphFromSnapshot(db, request);
     if (search) {
       const rev = db.prepare("SELECT value FROM meta WHERE key = 'revision'").get();
