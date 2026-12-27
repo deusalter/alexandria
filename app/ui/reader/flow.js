@@ -379,6 +379,10 @@ export function makeFlow(scroller, o) {
       const below = geo.narrow || (side === 'right' && o.notesUnder?.());
       for (const it of P.items[side]) {
         if (it.beside) continue;   // stands beside the text or not at all
+        if (geo.fullBook && geo.narrow && side === 'left') {
+          if (it.el.classList.contains('under')) { it.el.classList.remove('under'); move(P.left, it.el); moved = true; }
+          continue;
+        }
         if (geo.fullBook && geo.narrow && it.kind === 'book') {
           if (it.el.classList.contains('under')) { it.el.classList.remove('under'); move(P[side], it.el); moved = true; }
           const gone = !it.open;
@@ -397,8 +401,10 @@ export function makeFlow(scroller, o) {
     if (!P || dead || !P.page.isConnected) return;
     under(P); P.page.classList.toggle('folded-left', !!o.foldLeft?.());
     for (const it of P.items.right) if (geo.narrow || it.el.classList.contains('under')) { delete it.el.dataset.no; const m = it.last?.(); if (m) delete m.dataset.no; }   // under its line it needs no number
-    for (const it of P.items.left) if (geo.narrow || it.el.classList.contains('under')) it.el.querySelector('.who-no')?.remove();
-    if (!geo.narrow) layoutMargins(P, { view: view(P) }); else P.tethers.replaceChildren();
+    for (const it of P.items.left) if ((!geo.fullBook && geo.narrow) || it.el.classList.contains('under')) it.el.querySelector('.who-no')?.remove();
+    if (!geo.narrow) layoutMargins(P, { view: view(P) });
+    else if (geo.fullBook) { layoutMargins(P, { view: view(P), tethers: false, only: 'left' }); P.tethers.replaceChildren(); }
+    else P.tethers.replaceChildren();
     P.furniture.replaceChildren(); P.progress = progress(P); o.furniture?.(P); outside(P); o.opens?.(P); P.end?.placed();
     // What a theme fixes to the window's edge is there for one chapter at a time: the one you read.
     for (const e of P.furniture.children) e.classList.toggle('at-edge', getComputedStyle(e).position === 'fixed');
