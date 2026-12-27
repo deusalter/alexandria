@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { stopReader } from '../read-jobs.mjs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -519,9 +520,10 @@ function attachNotesWatcher(archiveDir, entry) {
 }
 
 export function closeNoteIndex(archiveDir) {
+  const stopped = stopReader(archiveDir);
   const key = path.resolve(archiveDir);
   const cached = dbCache.get(key);
-  if (!cached) return;
+  if (!cached) return stopped;
   if (cached.watchTimer) clearTimeout(cached.watchTimer);
   if (cached.watchRestartTimer) clearTimeout(cached.watchRestartTimer);
   try {
@@ -533,6 +535,7 @@ export function closeNoteIndex(archiveDir) {
     cached.db.close();
   } catch {}
   dbCache.delete(key);
+  return stopped;
 }
 
 export async function flushAndCloseNoteIndex(archiveDir) {
@@ -545,7 +548,7 @@ export async function flushAndCloseNoteIndex(archiveDir) {
     if (pendingBg) await pendingBg.catch(() => {});
     if (pendingQueue) await pendingQueue.catch(() => {});
   }
-  closeNoteIndex(archiveDir);
+  await closeNoteIndex(archiveDir);
 }
 
 export function closeAllNoteIndexes() {
