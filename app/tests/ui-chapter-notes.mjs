@@ -42,12 +42,16 @@ try {
   assert.deepEqual(await pair.locator('q, i').allTextContents(), [sentence, 'The crossing', words]);
   assert.equal(await pairs.count(), 2);
   const panel = page.locator('.thr[data-work]');
+  await page.evaluate(() => document.fonts.ready);
+  await pair.hover();
+  await page.evaluate(() => Promise.all(document.getAnimations().filter(a => a.effect?.getTiming().iterations === 1).map(a => a.finished.catch(() => {}))));
   const top = (await panel.boundingBox()).y;
   await pairs.last().hover();
   await pairs.last().focus();
   await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
   assert.ok(await panel.isVisible());
-  assert.ok(Math.abs((await panel.boundingBox()).y - top) < 2);
+  const after = (await panel.boundingBox()).y;
+  assert.ok(Math.abs(after - top) < 2, 'panel moved from ' + top + ' to ' + after);
   await page.locator('.thr-pair').last().getByText('It is meant', { exact: true }).click();
   await pairs.nth(1).waitFor({ state: 'detached' });
   assert.deepEqual(await page.locator('.thr-pair .thr-acts button').allTextContents(), ['Change the chapter', 'Change the note', 'It is meant']);
