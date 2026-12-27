@@ -127,9 +127,9 @@ await check('(1) no agent ever gets such a pair, its words, its existence or a n
   for (const between of [null, ['notes'], ['w-pond'], ['note:Machine.md', 'w-pond'], [pair.left.ref, pair.right.ref]]) await lookForOne(dir, { between, runner: async (c) => { got.push(JSON.stringify(c)); return '{}'; } }).catch(() => {});
   assert.ok(got.length > 0, 'nobody was asked'); assert.ok(!got.some((x) => TELLS.test(x)), got.find((x) => TELLS.test(x))?.slice(0, 600));
   const log = path.join(dir, 'privacy/outbound.jsonl'); assert.ok(!fs.existsSync(log) || !/miller calls|orchard|ladder has/.test(fs.readFileSync(log, 'utf8'))); assert.equal((await listDiscoveries(dir)).total ?? 0, 0);
-  // Only the app itself knows of these pairs: nothing that speaks to an agent reads them.
+  // Only the pairing module reads this cache. Neither startup nor a route may load it.
   const server = new URL('../server/', import.meta.url), who = files(fileURLToPath(server)).filter((f) => /\.mjs$/.test(f) && !/[\\/]server[\\/]notes[\\/]/.test(f) && /(?:from|import\()\s*'[^']*(?:connections\/near|\.\/near|thoughts-kept)\.mjs'/.test(fs.readFileSync(f, 'utf8'))).map((f) => path.relative(fileURLToPath(server), f).split(path.sep).join('/')).sort();
-  assert.deepEqual(who, ['connections/near.mjs', 'index.mjs', 'routes/connections.mjs']);
+  assert.deepEqual(who, ['connections/near.mjs']);
 });
 
 await check('(2) its cache lies where the private words themselves may lie, and goes with the note', async () => {

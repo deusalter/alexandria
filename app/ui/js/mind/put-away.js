@@ -96,9 +96,10 @@ function putAwayPage({ root, folders, notes, proposed }, leave, move) {
       mark();
       const head = h('h2', null, heading);
       if (names.has(f)) {
-        const name = h('input', { type: 'text', value: title, 'aria-label': 'New folder name', maxlength: 100 });
-        name.oninput = () => { names.set(f, name.value); heading.setAttribute('aria-label', 'Move to ' + name.value); };
-        heading.setAttribute('aria-label', 'Move to ' + title); heading.textContent = '';
+        const name = h('input', { type: 'text', value: names.get(f), 'aria-label': 'New folder name', maxlength: 100 });
+        const label = () => heading.setAttribute('aria-label', 'Move to ' + (name.value.trim() || 'new folder'));
+        name.oninput = () => { names.set(f, name.value); label(); };
+        heading.textContent = ''; label();
         head.append(name, h('small', null, 'new folder'));
       } else if (!here) head.append(h('small', null, rows.length.toLocaleString()));
       section.append(head);
@@ -113,6 +114,12 @@ function putAwayPage({ root, folders, notes, proposed }, leave, move) {
       const turn = (label, to) => button(label, () => { opened.add(f); draw(rows[to]); }, { class: 'pa-more' });
       if (start) section.append(turn('Previous', start - size));
       for (const n of rows.slice(start, end)) {
+        if (groups.length === 1) {
+          const line = h('div', { class: 'pa-row', tabindex: -1 }, n.title);
+          if (focus === n) next = line;
+          section.append(line);
+          continue;
+        }
         const choose = button('Move to', () => openMenu(choose, groups.filter(g => g !== f).map(g => ({ label: folderName(g), act: () => send(n, g) }))), { 'aria-haspopup': 'menu', 'aria-label': 'Move ' + n.title + ' to' });
         const item = button(n.title, () => {
           if (!here) return choose.click();

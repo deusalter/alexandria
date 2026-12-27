@@ -189,15 +189,15 @@ function paint(canvas, what) {
   // A whole row shares the wait. A slow card can answer every request and
   // still take many seconds to reach the last spine. Use the flat colours
   // for boards still in line, without giving up a sheet already painted.
+  const before = look.painted;
   const needed = () => {
     if (!wanted() || reuse()) return false;
-    // Shader compilation and waiting behind Search cost no board its first turn.
-    const now = performance.now();
-    look.begun ??= now;
-    if (now - Math.max(mine.from, look.begun) < 4000) return true;
+    // Only time spent drawing earlier boards counts, not startup or a pause behind Search.
+    if (look.painted - before < 4000) return true;
     failed(); return false;
   };
-  Wash.away([job], ([picture]) => {
+  Wash.away([job], ([picture], painted) => {
+    look.painted += painted;
     remember(key, picture);
     if (wanted()) {
       const wet = h('canvas', { width: canvas.width, height: canvas.height }), pen = wet.getContext('2d');
@@ -237,7 +237,7 @@ export function shelf(el, ctx) {
     known.clear();
     const u = unit(), css = getComputedStyle(el), W = el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight), room = now.room ? now.room() : { row: el.clientHeight, case: el.clientHeight };
     const books = now.all.map((w) => ({ id: w.id, title: spineTitle(titleOf(w)), mm: w.heightMm || (w.id.startsWith('ms-') ? 240 : 0), thick: w.spineMm || (w.id.startsWith('ms-') ? 30 : 0), reading: /reading/i.test(w.status || ''), marks: w.annotationCount, times: w.timesRead, came: w.lastOpened || w.acquired, least: hasPicture(w) ? 0 : 62 * u + Math.max(longest(titleOf(w), (word) => widthOf(word, 16 * u, 'cover')), longest(w.author || '', (word) => widthOf(word, 15 * u, 'cover'))) }));
-    look = { u, night: night(), index: 0 };
+    look = { u, night: night(), index: 0, painted: 0 };
     const at = (wide) => plan({ books, groups: now.groups || [{ name: '', ids: books.map((b) => b.id) }], W: wide, H: room.row, caseH: room.case, u, room: now.roomOrder, journal: !!now.bind, preview: now.preview, chosen: now.selected, still: now.still, air: now.bare ? 60 : 130, measure: widthOf, nameWide });
     p = at(W);
     if (now.index) { look.index = now.index(!!p.scrolls); if (look.index) p = at(W - look.index); }

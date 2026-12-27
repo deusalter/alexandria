@@ -270,7 +270,7 @@ export function mount(main, r, app) {
   const choices = shows.map(([id, name]) => [id, name]); // pick's third field is a typeface, not the filter predicate
   const which = n => pick('Which books', n ? [...choices, ['waiting', waitsFor()]] : choices, show[0], id => (id === 'waiting' ? app.go('#library/waiting') : choose('libShow')(id)));
   let books = which(howMany(n => { if (page.isConnected && !books.contains(document.activeElement)) { const now = which(n); books.replaceWith(now); books = now; } }));
-  const web = urlLine(() => { if (shelf._update) shelf._update(ctx); });
+  const web = urlLine(() => { shelf._update?.({ ...ctx }); });
   const lead = h('div', { class: 'lib-lead' },
     h('h1', null, books, ' ', pick('Order', [...(shelves ? [['laid', shelves.title]] : []), ...orders.map(id => [id, ORDERS[id][0]])], shelves ? 'laid' : sort, choose('libSort', ['library.order', 'library.group']))),
     h('div', { class: 'lib-do' }, adding.el, addFrom(web.open, { files: true })));

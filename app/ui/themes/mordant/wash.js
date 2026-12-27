@@ -232,7 +232,7 @@ function apart(boxes) {
 }
 
 // Measure a strip on the card, not the time it takes to submit it.
-// Only a slow, large shelf needs to stop between strips.
+// After typing, let the compositor use the card between strips of colour.
 async function finishStrip() {
   const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
   if (!fence) return;
@@ -301,7 +301,8 @@ async function draw(o) {
       const x = Math.floor(box[0] * dpr), y = Math.floor(H - box[3] * dpr), w = Math.ceil(box[2] * dpr) - x, end = Math.ceil(H - box[1] * dpr);
       gl.uniform4fv(U.comp.uP, P.map((v, i) => (has.has(i >> 2) ? v : 0)));
       // Give the compositor a turn between strips of a large wash.
-      let rows = o.shelf ? Math.max(1, Math.floor(65536 / (w * has.size))) : end - y;
+      const area = o.writing ? 1024 : o.shelf ? 65536 : 0;
+      let rows = area ? Math.max(1, Math.floor(area / (w * has.size))) : end - y;
       for (let top = y; top < end;) {
         const start = performance.now();
         gl.scissor(x, top, w, Math.min(rows, end - top));
@@ -310,7 +311,7 @@ async function draw(o) {
         if (top < end) {
           await finishStrip();
           if (gl.isContextLost()) return false;
-          if (performance.now() - start < 8) rows = end - top;
+          if (performance.now() - start < 8) rows = o.writing ? rows * 2 : end - top;
         }
       }
     }
@@ -325,10 +326,27 @@ const picture = async (o) => (await draw(o) ? cv.transferToImageBitmap() : null)
 const asked = new Map(); let hand = null, busy = 0, count = 0, idle = 0;
 let held, scheduled = false, deadline;
 // Keep shader compilation clear of the first draw and a change of page.
-// Typing or clicking only delays colour if the page missed a frame.
-let quietAt = 0, checking = false;
+// In Studio the next word takes precedence even when the previous frame was quick.
+let quietAt = 0, checking = false, writing = false;
+let page = globalThis.location?.hash, wake;
+function arrive() {
+  if (page === location.hash) return; // redrawing the current page keeps its typing pause
+  page = location.hash;
+  writing = false;
+  quietAt = performance.now() + (hand && !/^#studio(?:[/?]|$)/.test(page) ? 250 : 1000);
+  if (wake != null) {
+    clearTimeout(wake);
+    wake = null;
+    scheduled = false;
+    next();
+  }
+}
 function usingPage(event) {
-  if (event.type === 'hashchange') { quietAt = performance.now() + (hand ? 250 : 1000); return; }
+  if ((event.type === 'input' || event.type === 'keydown') && event.target?.closest?.('.writing-page')) {
+    writing = true;
+    quietAt = performance.now() + 1000;
+    return;
+  }
   if (checking || held || !asked.size) return;
   checking = true;
   const start = performance.now();
@@ -338,7 +356,7 @@ function usingPage(event) {
   });
 }
 if (globalThis.document) {
-  for (const event of ['input', 'keydown', 'click', 'hashchange']) addEventListener(event, usingPage, true);
+  for (const event of ['input', 'keydown', 'click']) addEventListener(event, usingPage, true);
 }
 function next() {
   clearTimeout(idle);
@@ -353,6 +371,7 @@ function next() {
   } else requestAnimationFrame(paintNext);
 }
 function paintNext() {
+  wake = null;
   scheduled = false;
   // Search makes the page inert. Finish the current job, then let Search
   // use the graphics card. Closing it may take you to a different page.
@@ -368,7 +387,7 @@ function paintNext() {
   }
   if (asked.size && quietAt > performance.now()) {
     scheduled = true;
-    setTimeout(paintNext, quietAt - performance.now());
+    wake = setTimeout(paintNext, quietAt - performance.now());
     return;
   }
   for (const [n, job] of asked) {
@@ -382,7 +401,7 @@ function paintNext() {
         const it = asked.get(data.n);
         asked.delete(data.n);
         next();
-        if (it && data.pictures.every(Boolean)) it.done(data.pictures);
+        if (it && data.pictures.every(Boolean)) it.done(data.pictures, data.painted);
         else { data.pictures.forEach((p) => p?.close()); it?.failed?.(); }
       };
       hand.onerror = (e) => { e.preventDefault(); failed(); };
@@ -390,7 +409,7 @@ function paintNext() {
     // A lost context can leave the worker waiting for its shaders forever.
     // Only time an actual job, never the queue paused behind Search.
     deadline = setTimeout(failed, 10000);
-    busy = n; hand.postMessage({ n, all: job.all });
+    busy = n; hand.postMessage({ n, all: job.all, writing });
     return;
   }
   idle = setTimeout(rest, 4000);
@@ -416,4 +435,4 @@ export function glaze(canvas, picture, night) {
   pen.putImageData(img, 0, 0);
 }
 
-export const Wash = { picture, away, soon };
+export const Wash = { picture, away, soon, arrive };

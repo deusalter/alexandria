@@ -93,7 +93,7 @@ const SECONDS = {
   'ui-reader-pdf': 23, 'ui-reader-scripts': 23, 'connections-while-writing': 22, 'ui-library-import': 22, 'ui-movein': 22,
   'ui-walk-reader': 22, 'agents-private-many': 21, 'reader-set': 21, 'ui-agents-walk': 21, 'ui-words': 21, 'look': 20, 'ui-ask-in-sight': 20,
   'ui-walk-themes-a': 20, 'ui-said-within': 19, 'ui-walk-memory': 19, 'agents-private': 18, 'ui-any-day': 18, 'ui-direction': 18,
-  'ui-walk-shell': 18, 'connections-routes': 17, 'durability': 17, 'export-pdf-resilience': 17, 'ui-read-far': 17, 'ui-search-finds': 17, 'ui-sheet': 17,
+  'ui-walk-shell': 18, 'durability': 17, 'export-pdf-resilience': 17, 'ui-read-far': 17, 'ui-search-finds': 17, 'ui-sheet': 17,
   'connections-candidates': 16, 'data-large-library': 16, 'self-check-plain': 16, 'connections-look': 15, 'ui-said-choices': 15, 'ui-walk-studio': 15,
   'self-check-books': 14, 'ui-a11y-foundation': 14, 'ui-marks-of-a-day': 14, 'ui-obsidian-embeds': 14, 'ui-reader-plate': 14, 'ui-walk-ask-arrange': 14,
   'agents-errands': 13, 'connections-linked-notes': 13, 'data-sync-two-computers': 13, 'data-two-rules': 13, 'graph-real': 13, 'ui-graph-rest-b': 13,

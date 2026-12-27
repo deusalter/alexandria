@@ -93,7 +93,18 @@ await Promise.all([
     equal(await p.evaluate(() => window.__sheets), jobs, 'no second coat');
   }),
   () => check('with less motion the colours are there at once', async () => {
-    const p = await open('held', 'reduce'); await p.waitForFunction(() => window.__asked > 2); ok((await colour(p)) < COLOUR, 'no colour yet'); await p.evaluate(() => window.__go()); await within(async () => (await colour(p)) > COLOUR, 'the colour comes'); equal(await p.evaluate(() => window.__half), 0, 'in one step');
+    const p = await open('held', 'reduce'); await p.waitForFunction(() => window.__asked > 2); ok((await colour(p)) < COLOUR, 'no colour yet');
+    await p.evaluate(() => {
+      // The first board waited five seconds outside the painter, as when Search is open.
+      const post = Worker.prototype.postMessage, now = performance.now.bind(performance);
+      Worker.prototype.postMessage = function (job, ...more) {
+        if (job?.all?.some(o => o.shelf) && !window.__sheets) performance.now = () => now() + 5000;
+        return post.call(this, job, ...more);
+      };
+      window.__go();
+    });
+    await within(async () => (await colour(p)) > COLOUR, 'the colour comes'); equal(await p.evaluate(() => window.__half), 0, 'in one step');
+    ok(await p.evaluate(() => window.__sheets > 1), 'the next boards still get watercolour');
   }),
   () => check('a card that cannot say when it is done paints them too', async () => { const p = await open('none'); await within(async () => (await colour(p)) > COLOUR, 'the colour comes'); equal(await p.evaluate(() => window.__asked), 0, 'it was not asked'); equal(await p.evaluate(() => window.__line.slice(0, 3)), [1, 2, 3], 'each is begun when the one before is done'); }),
   () => check('when the card never answers the shelf still gets its colour', async () => {
