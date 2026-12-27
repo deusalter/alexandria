@@ -20,6 +20,7 @@ import { askServer } from '../stream.js';
 import { mount as openStudio } from '../../studio/index.js';
 import { mountHome } from '../../studio/home.js';
 import { mountProjects } from '../../studio/projects.js';
+import { awaited } from '../../studio/sheet.js';
 import '../project-rules.js';
 import { bodyOf, nn, sections } from '../../studio/text.js';
 import { makeDesk } from '../../desk/index.js';
@@ -124,7 +125,10 @@ function isHomeRoute(route, manuscripts) {
 export function mount(main, route, shell) {
   let settling = null; // until the writing, or the title of a new piece, has the caret
   const wantProjects = isProjectsRoute(route);
-  const wantHome = !wantProjects && isHomeRoute(route, A.manuscripts);
+  // The window was closed before your first words were in the archive: the piece they began opens, and they go into it.
+  const begun = route.arg ? null : awaited(A.manuscripts, store);
+  if (begun) store.set('last.studio', begun.id + '/' + nn(1));
+  const wantHome = !wantProjects && !begun && isHomeRoute(route, A.manuscripts);
   if (now) { clearTimeout(now.leaving); main.append(now.host); }
   const at = route.query.get('at');
   if (!wantHome && !wantProjects && now && now.studio.view && !at && (now.arg === route.arg || (!route.arg && now.studio.id))) now.studio.again();
