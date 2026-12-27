@@ -11,9 +11,10 @@ import { filterOutboundItems, listOutbound } from '../memory/privacy.mjs';
 import { isNoteAllowedForAgents } from '../notes/privacy.mjs';
 import { withoutPlace } from '../notes/same-name.mjs';
 import { getNote, listTrash } from '../notes/store.mjs';
-import { closed, HELD, struck } from '../../ui/desk/withheld.js';
+import { closed, HELD, placesOf, struck } from '../../ui/desk/withheld.js';
 import { stands } from '../../ui/desk/passage.js';
 import { plain } from './hand.mjs';
+import { keyOf } from './reading.mjs';
 
 export const forAgents = (text) => closed(struck(text));       // notes to yourself stay with you
 /** Where words that were kept stand in a text for everybody to read, or -1. */
@@ -27,10 +28,12 @@ export function wordsOf(text) {
   const words = [], short = new Set(); let n = 0; const end = () => { if (n === 1 || n === 2) short.add(words.slice(-n).join(' ')); n = 0; };
   for (const m of folded(text).matchAll(WORD)) if (m[1]) { words.push(m[1]); n++; } else end(); end(); return { words, short };
 }
+/** A note to yourself, or a footnote, without its marks. */
+export const unmarked = (s) => s.replace(/^(?:<!--|%%+)|(?:-->|%%+)$|^\[\^[^\]\s]+\]:/g, '');
 /** A text with notes to yourself or footnotes in its pieces, each { words, short }, and one of those with its mark. */
 function piecesOf(text) {
-  const out = []; let at = 0; if (text.search(HELD) < 0) return out; const add = (s, held) => { const w = wordsOf(s); if (w.words.length) out.push({ ...w, ...(held && { mark: crypto.createHash('sha256').update(w.words.join(' ')).digest('hex').slice(0, 12) }) }); };
-  for (const m of text.matchAll(HELD)) { add(text.slice(at, m.index)); add(m[0].replace(/^<!--|-->$|^\[\^[^\]\s]+\]:/g, ''), true); at = m.index + m[0].length; } add(text.slice(at)); return out;
+  const out = [], marked = placesOf(text, HELD); let at = 0; if (!marked.length) return out; const add = (s, held) => { const w = wordsOf(s); if (w.words.length) out.push({ ...w, ...(held && { mark: crypto.createHash('sha256').update(w.words.join(' ')).digest('hex').slice(0, 12) }) }); };
+  for (const [from, to] of marked) { add(text.slice(at, from)); add(unmarked(text.slice(from, to)), true); at = to; } add(text.slice(at)); return out;
 }
 /** Whether one of the sentences of a reason stands in what you ask. */
 export const saysToo = (ask, why) => { const said = ` ${wordsOf(ask).words.join(' ')} `; return why.split(/(?<=[.!?…。！？])\s*/).map((s) => wordsOf(s).words.join(' ')).some((s) => s && said.includes(` ${s} `)); };
@@ -71,8 +74,9 @@ export function gateOf(archiveDir, ms, { reach, texts, list, read }) {
   /** What was given for it, word for word as it was written down when it went out: [{ ref, text, own: it was fetched by the agent itself }]; null when that is not known any more. */
   async function given(b) {
     const here = (x) => x.threadId === `${ms}/${b.id}`, lists = await Promise.all([...new Set([b.agent, ...(b.agents || [])])].map((a) => went(a))), until = b.ended || (b.state === 'running' ? '~' : b.at || ''); let own = lists.flat().filter(here); if (!own.length) own = await listOutbound(archiveDir, { threadId: `${ms}/${b.id}` });
-    if (!own.length || lists.some((l) => l.length >= 1000 && l.at(-1).at > b.asked)) return null; const items = (l, more) => l.flatMap((x) => x.items || []).map((i) => ({ ref: i.ref || '', kind: i.kind, text: i.text || '', ...more }));
-    return [...items(own), ...items(lists.flat().filter((x) => x.place === 'mcp' && x.at >= b.asked && x.at <= until), { own: true })];
+    if ((!own.length && (b.calls || !b.within.known)) || lists.some((l) => l.length >= 1000 && l.at(-1).at > b.asked)) return null; const items = (l, more) => l.flatMap((x) => x.items || []).map((i) => ({ ref: i.ref || '', kind: i.kind, text: i.text || '', ...more })), known = [];
+    for (const [id, keys] of Object.entries(b.within.known || {})) { const l = items(await listOutbound(archiveDir, { threadId: `${ms}/${id}`, limit: 1000 })).filter((i) => keys.includes(keyOf(i.ref, i.text))); if (keys.some((k) => !l.some((i) => keyOf(i.ref, i.text) === k))) return null; known.push(...l); }       // what an earlier reading was given, whose notes went into this one
+    return [...items(own), ...known, ...items(lists.flat().filter((x) => x.place === 'mcp' && x.at >= b.asked && x.at <= until), { own: true })];
   }
   async function decide(b) {
     const { within } = b; if (!within || !within.chapters.every((n) => chapter({ n })) || ![...reach.chapters, ...reach.notes].every((x) => x.open || within.closed?.includes(x.ref || `note:${x.path}`)) || !(await Promise.all([...within.notes, ...b.pages.filter((p) => p.state === 'made').map((p) => p.path)].map((p) => note(p)))).every(Boolean) || !await stillOpen(archiveDir, within.read || [])) return false;
