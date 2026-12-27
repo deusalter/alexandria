@@ -742,13 +742,11 @@ export function buildLookupFromDb(db) {
 }
 
 /** What a link can lead to. A row is one of the index, or a file as parseFileForIndex() reads it. */
-function lookupOf(rows, db) {
-  const byPath = new Map();
-  const byPathLower = new Map();
-  const byPathNoExtLower = new Map();
-  const byStemLower = new Map(); // stem_lower -> [path, ...] (markdown notes)
-  const byNameLower = new Map(); // name_lower -> [path, ...] (all files)
-  const byAliasLower = new Map(); // alias_lower -> [path, ...] (markdown notes)
+function lookupOf(rows, db, maps = {}) {
+  const {
+    byPath = new Map(), byPathLower = new Map(), byPathNoExtLower = new Map(),
+    byStemLower = new Map(), byNameLower = new Map(), byAliasLower = new Map(),
+  } = maps;
 
   for (const r of rows) {
     const info = {
@@ -1219,7 +1217,6 @@ function resolveLinksInDb(archiveDir, db, stmts, onlySources = null, lookup = ge
  * creating, modifying, renaming, or deleting a small set of notes.
  */
 function resolveLinksForAffected(archiveDir, db, stmts, { sourcePaths = [], resolvedPaths = [], leafKeys = [] } = {}) {
-  if (!sourcePaths.length && !resolvedPaths.length && !leafKeys.length) return;
   meanwhile(archiveDir, { sourcePaths, resolvedPaths, leafKeys });
   const lookup = getCachedLookup(archiveDir, db);
   const seen = new Map();
@@ -1392,12 +1389,25 @@ async function readApart(archiveDir, inLine, signal) {
       });
   });
   if (!did) return null;
-  await inLine(() => {
-    const { db } = indexOf(archiveDir);
+  await inLine(async () => {
+    const entry = indexOf(archiveDir), { db } = entry;
     const stmts = prepareStatements(db);
     const all = [...told, did.left];
     const each = (key) => [...new Set(all.flatMap((x) => x[key] || []))];
-    invalidateCachedLookup(archiveDir);
+    // The next link or new note would otherwise rebuild a large map in one turn.
+    // Nobody writes in this queue until the worker's results have been taken up.
+    const next = db.prepare(LOOKUP_ROWS + ' WHERE path > ? ORDER BY path LIMIT 512');
+    const lookup = lookupOf([], db);
+    let after = '';
+    for (;;) {
+      const rows = next.all(after);
+      lookupOf(rows, db, lookup);
+      if (rows.length < 512) break;
+      after = rows.at(-1).path;
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    entry.lookup = lookup;
+    entry.lookupVersion = db.prepare('PRAGMA data_version').get().data_version;
     db.exec('BEGIN IMMEDIATE');
     try {
       if (all.some((x) => x.all)) resolveLinksInDb(archiveDir, db, stmts);
