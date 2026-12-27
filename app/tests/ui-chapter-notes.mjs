@@ -12,6 +12,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-chapter-notes-'));
 await ensureArchiveLayout(dir);
 const file = prepare(dir), last = 'Alma locked the ferry office.';
 fs.appendFileSync(file, '\n\nThe wind rattled the shutters.'.repeat(240) + '\n\n' + last + '\n');
+for (let i = 0; i < 56; i++) fs.writeFileSync(path.join(dir, 'memory/notes/The Winter Post/Letter ' + i + '.md'), 'A letter.');
 const sentence = 'Inside was the brass key to the ferry office.', words = 'The ferry office has no lock.';
 setConversationRunner(async ({ prompt }) => {
   const note = Number(/\[Note (\d+)\] The crossing/.exec(prompt)?.[1]);
@@ -25,7 +26,7 @@ try {
   await authenticateContext(page.context(), { token: srv.token, baseUrl });
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
-  await page.route('**/api/agents', r => r.fulfill({ json: [{ id: 'claude', installed: true }] }));
+  await page.route('**/api/agents', r => r.fulfill({ json: [{ id: 'claude', installed: true }, { id: 'codex', installed: true }] }));
   await page.goto(baseUrl + '/ui/index.html?nohint&fresh&theme=mordant#studio/ms-the-winter-post/01');
   await page.waitForFunction(() => window.AX?.state.page?.view?.state.doc.toString().includes('Inside was'));
   await page.evaluate(() => {
@@ -43,6 +44,23 @@ try {
   assert.equal(await pairs.count(), 2);
   const panel = page.locator('.thr[data-work]');
   await page.evaluate(() => document.fonts.ready);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const rest = page.getByRole('button', { name: 'Read the rest' });
+  await rest.waitFor();
+  await page.waitForFunction(() => {
+    const box = document.querySelector('.thr-count-notes')?.getBoundingClientRect();
+    return box?.height && box.top > 50 && box.bottom < innerHeight - 50;
+  });
+  assert.equal(await page.innerText('.thr-read-notes summary'), '24 of 59 notes');
+  await page.getByRole('button', { name: 'Ask another' }).click();
+  await page.waitForSelector('.thr-who [data-agent=codex][aria-checked=true]');
+  await page.keyboard.press('Escape');
+  await rest.click();
+  await page.getByText('59 of 59 notes', { exact: true }).waitFor();
+  await page.waitForSelector('.thr[data-state=done]');
+  assert.equal(await rest.count(), 0);
+  assert.equal(await pairs.count(), 2);
+  await page.setViewportSize({ width: 1920, height: 1080 });
   await pair.hover();
   await page.evaluate(() => Promise.all(document.getAnimations().filter(a => a.effect?.getTiming().iterations === 1).map(a => a.finished.catch(() => {}))));
   const top = (await panel.boundingBox()).y;
@@ -56,7 +74,7 @@ try {
   await pairs.nth(1).waitFor({ state: 'detached' });
   assert.deepEqual(await page.locator('.thr-pair .thr-acts button').allTextContents(), ['Change the chapter', 'Change the note', 'It is meant']);
   await page.click('.thr-read-notes summary');
-  assert.match(await page.innerText('.thr-read-notes'), /Read 3 notes/);
+  assert.match(await page.innerText('.thr-read-notes'), /59 of 59 notes/);
   await page.click('.thr-read-notes summary');
   await pair.focus();
   await page.waitForSelector('.ed-seen');
@@ -70,7 +88,7 @@ try {
   await page.getByRole('button', { name: 'It is meant', exact: true }).click();
   await page.getByText('Nothing found', { exact: true }).waitFor();
   assert.equal(await pair.count(), 0);
-  assert.equal(await page.innerText('.thr-read-notes summary'), 'Read 3 notes');
+  assert.equal(await page.innerText('.thr-read-notes summary'), '59 of 59 notes');
   await page.locator('.thr-read-notes summary').focus();
   await page.waitForFunction(() => getComputedStyle(document.querySelector('.thr[data-work] .thr-close')).opacity === '1');
   await page.keyboard.press('Escape');
