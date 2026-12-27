@@ -87,9 +87,11 @@ await check('the Reader shortcuts still work among the samples', async () => {
 });
 await check('tabbing past a face without choosing restores the saved face and alignment', async () => {
   const p = await opened(), font = () => p.locator('.page-run').evaluate(el => el.style.getPropertyValue('--reader-face'));
+  await p.getByRole('radio', { name: 'Even' }).click();
   const saved = await font();
   await p.getByRole('button', { name: 'OpenDyslexic', exact: true }).focus();
   ok((await font()).includes('OpenDyslexic'), 'preview');
+  ok(await p.locator('.book.ragged').count(), 'preview alignment');
   for (let n = await p.locator('.face-option').count(); n && await p.locator('.face-option:focus').count(); n--) await p.keyboard.press('Tab');
   equal(await font(), saved, 'no preview after leaving the rows');
   ok(!await p.locator('.book.ragged').count(), 'even again');
