@@ -266,7 +266,8 @@ export function mount(main, r, app) {
   const choose = (key, was = []) => id => { if (id === 'laid') return; unname(); store.set(key, id); was.forEach(verb => hand.userSuperseded(verb, null, { noRender: true })); redraw({ keepScroll: false }); };
   const adding = addingLine();
   // Highlights that wait for a book you do not have stand on a page of their own, offered with the other choices.
-  const which = n => pick('Which books', n ? [...shows, ['waiting', waitsFor()]] : shows, show[0], id => (id === 'waiting' ? app.go('#library/waiting') : choose('libShow')(id)));
+  const choices = shows.map(([id, name]) => [id, name]); // pick's third field is a typeface, not the filter predicate
+  const which = n => pick('Which books', n ? [...choices, ['waiting', waitsFor()]] : choices, show[0], id => (id === 'waiting' ? app.go('#library/waiting') : choose('libShow')(id)));
   let books = which(howMany(n => { if (page.isConnected && !books.contains(document.activeElement)) { const now = which(n); books.replaceWith(now); books = now; } }));
   const web = urlLine(() => { if (shelf._update) shelf._update(ctx); });
   const lead = h('div', { class: 'lib-lead' },

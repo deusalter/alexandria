@@ -10,6 +10,7 @@ await onTheShelf(async () => {
     try {
       const pick = () => p.locator('.shelf [aria-selected=true]').getAttribute('id');
       await p.waitForSelector('.lib-thread svg');
+      ok(!await p.locator('.lib-lead h1 .own-face').count(), 'a shelf filter changes the heading typeface');
       ok(await pick() === 'book-w3' && (await p.locator('.lib-trace').first().innerText()).includes('42%'), 'your open book is not in hand');
       ok(await p.locator('.lib-ribbon').count() && await p.locator('.lib-flat').count(), 'no ribbon or waiting stack');
       ok(await p.locator('.lib-ribbon').first().evaluate(el => el.getBoundingClientRect().left > el.parentElement.getBoundingClientRect().left + .9 * el.parentElement.clientWidth), 'the ribbon covers the title');

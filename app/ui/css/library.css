@@ -2,7 +2,7 @@
 .page.library { display: flex; flex-direction: column; height: 100%; color: var(--ground-ink); font-family: var(--f-label); }
 .lib-lead { flex: none; display: flex; align-items: center; gap: var(--s-5); height: calc(var(--s-4) + var(--row-h)); padding: var(--s-4) var(--edge) 0; position: relative; z-index: 3; }
 .lib-lead h1 { margin: 0; font: var(--title-style) var(--title-weight) var(--t-5)/var(--l-5) var(--f-display); letter-spacing: -.012em; white-space: nowrap; }
-.lib-lead h1 .menu-word, .lib-lead h1 button { font: inherit; font-size-adjust: inherit; letter-spacing: inherit; } .lib-lead .menu-word + .menu-word { margin-left: var(--s-3); }
+.lib-lead h1 button { font: inherit; letter-spacing: inherit; } .lib-lead .menu-word + .menu-word { margin-left: var(--s-3); }
 .lib-do { margin-left: auto; display: flex; gap: var(--s-5); }
 @media (max-width: 53.6875em) { .lib-lead, .lib-do { gap: var(--s-4); } } @media (max-width: 43.6875em) { .lib-lead h1 { font-size: var(--t-4); } }
 .page.library > .shelf { flex: 1; min-height: 0; margin: var(--s-3) 0 0; position: relative; outline-offset: calc(-3 * var(--u)) !important; }
@@ -177,6 +177,9 @@
 .library .lib-label .lib-tool { clip-path: none; color: #d7a44b; opacity: .95; }
 .library .lib-label:is(.dark,[data-bound=paper],[data-bound=vellum]) .lib-tool { color: #996626; }
 html[data-theme=legenda] .library .st-row .st-author { font-size: var(--t-1); margin-inline: calc(-4 * var(--u)); text-wrap: balance; }
+html[data-theme=legenda] .library .face.lib-pocket { padding-inline: 0; grid-template-columns: 82%; }
+html[data-theme=legenda] .lib-pocket .lg-leaf { inset: 5%; }
+html[data-theme=legenda] .library .lib-pocket .st-author { margin-inline: 0; }
 html[data-theme=legenda] .library .lib-flat { background: var(--leaf); }
 html[data-theme=legenda] .library [data-bound] .lg-wash { height: 100% !important; opacity: .13; }
 html[data-theme=zwischenraum] .page.library .lib-journal { --ink: var(--ground-ink); --ink-soft: var(--ground-soft); --ink-you: var(--ground-you); --leaf: var(--ground); background: var(--ground); }
