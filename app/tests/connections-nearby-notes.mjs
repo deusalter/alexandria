@@ -44,6 +44,9 @@ async function during(change) {
 try {
   fs.mkdirSync(path.join(root, 'Bay'), { recursive: true });
   put('Source.md', text);
+  put('Swiss.md', 'A letter from Zürich about Cézanne.');
+  put('Front.md', '---\nsubject: Zürich Cézanne\n---\nSails.');
+  put('Words.md', 'A quiet afternoon beside the window.');
   put('Bay/Lens.md', 'A different voyage.\r\n\r\n' + best);
   put('Other.txt', 'At the harbour we bought a small telescope.');
   put('Distant.md', 'lighthouse ' + 'waves '.repeat(100) + ' estuary');
@@ -68,6 +71,28 @@ try {
   assert.deepEqual(await ask({ text: 'and on the' }), []);
   assert.deepEqual(await ask({ limit: 1, ref: 'note:SOURCE.md' }), found.slice(0, 1));
 
+  for (const spelling of ['Cézanne Zürich', 'Cezanne Zurich', 'Cézanne Zürich'.normalize('NFD')]) {
+    const hits = await ask({ text: spelling });
+    assert.deepEqual(hits.map(h => h.ref), ['note:Swiss.md']);
+    assert.equal(hits[0].excerpt, 'A letter from Zürich about Cézanne.');
+  }
+  assert.deepEqual(await ask({ ref: 'note:Source.md#Light' }), found);
+  assert.deepEqual(await ask({ ref: 'note:../outside' }), []);
+  assert.deepEqual(await ask({ ref: 'note:' }), []);
+
+  const draft = path.join(dir, 'manuscripts', 'ms-tide');
+  fs.mkdirSync(draft, { recursive: true });
+  const book = { id: 'ms-tide', chapters: [{ n: 2, file: '02.md' }, { n: 3, file: '03.md' }] };
+  const list = path.join(draft, 'manuscript.json');
+  fs.writeFileSync(list, JSON.stringify(book));
+  await setExclusion(dir, 'ms-tide/02', true);
+  assert.ok((await ask({ ref: 'ms-tide/03' })).some(h => !h.closed));
+  book.shared = { '02': ['02-abcdef'], '03': ['02-abcdef'] };
+  fs.writeFileSync(list, JSON.stringify(book));
+  for (const ref of ['ms-tide/03', 'ms-tide/03:2']) {
+    assert.deepEqual((await ask({ ref })).map(h => h.closed), [true, true]);
+  }
+
   const shut = await during(() => setExclusion(dir, 'note-folder:Bay', true));
   assert.deepEqual(shut.map(f => f.closed), [true, false]);
   await setExclusion(dir, 'note-folder:Bay', false);
@@ -86,6 +111,14 @@ try {
   await Promise.all([assert.rejects(interrupted, { name: 'AbortError' }), closeNoteIndex(dir)]);
   assert.deepEqual(await ask(), found);
   assert.equal(readers.size, 2);
+  await assert.rejects(readJob(dir, { ...request, invalid: () => {} }), { name: 'DataCloneError' });
+  const jobs = Array.from({ length: 8 }, () => readJob(dir, request, { background: true }));
+  await assert.rejects(readJob(dir, request, { background: true }), /busy/);
+  await Promise.all([...jobs, readJob(dir, request)]);
+  await [...readers].at(-1).terminate();
+  assert.deepEqual(await ask(), found);
+  assert.equal(readers.size, 3, 'a new worker after an unexpected exit');
+
   const kept = await during(() => fs.unlinkSync(path.join(root, 'Bay/Lens.md')));
   assert.ok(!kept.some(f => f.ref === 'note:Bay/Lens.md'));
   console.log('failed: 0');

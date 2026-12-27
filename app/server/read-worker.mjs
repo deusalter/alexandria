@@ -8,7 +8,7 @@ function answer(request, stopped) {
   if (request.kind !== 'nearby') throw new Error('Unknown read.');
   const db = new DatabaseSync(request.file, { readOnly: true });
   try {
-    db.exec('PRAGMA temp_store = MEMORY; BEGIN');
+    db.exec('PRAGMA busy_timeout = 250; PRAGMA temp_store = MEMORY; BEGIN');
     return rankNearby(db, request, stopped);
   } finally {
     db.close();
@@ -21,6 +21,6 @@ parentPort.on('message', ({ request, cancelled }) => {
     const value = stopped() ? [] : answer(request, stopped);
     parentPort.postMessage({ value });
   } catch (error) {
-    parentPort.postMessage({ error: error.message });
+    parentPort.postMessage({ error: error?.message || 'Archive read failed.' });
   }
 });
