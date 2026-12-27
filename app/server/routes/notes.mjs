@@ -1,3 +1,4 @@
+import { preview, putAway } from '../notes/put-away.mjs';
 import { makeNote, destination, evaluate, learnFolder, projectAt } from '../notes/filing.mjs';
 import { followRules } from '../agents/project-rules.mjs';
 import { notifyArchiveChanged } from '../archive.mjs';
@@ -151,6 +152,27 @@ export const routes = [
       const project = await projectAt(archiveDir, query.get('folder') || '', query.get('project'));
       const result = project && (query.has('choices') ? await evaluate(archiveDir, project, { choices: true, source: query.get('path') }) : {});
       sendJson(res, 200, result ? { root: project.root, ...result } : {});
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/notes/put-away',
+    async handler(_req, res, { archiveDir, query, sendJson }) {
+      sendJson(res, 200, await preview(archiveDir, query.get('folder'), query.has('summary')));
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/notes/put-away',
+    async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
+      const moves = await putAway(archiveDir, await readJsonBody(req)), told = new Set();
+      for (const { from, to } of moves) {
+        await followRules(archiveDir, from, to).catch(() => {});
+        await renamedInAsked(archiveDir, from, to).catch(() => {});
+        for (const file of await refsFollow(archiveDir, { from, to, isDir: false }).catch(() => [])) told.add(file);
+      }
+      if (told.size) await notifyArchiveChanged(archiveDir, [...told]).catch(() => {});
+      sendJson(res, 200, { count: moves.length });
     },
   },
   // A title may reach disk before the first words in a new note.

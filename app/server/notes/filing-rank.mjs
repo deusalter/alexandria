@@ -5,7 +5,7 @@ import { loadStaticVectorModel } from '../vectors.mjs';
 
 const fold = s => s.normalize('NFC').toLowerCase().replace(/[-_]+/g, ' ').trim();
 const base = path => path.split('/').at(-1);
-const old = /(?:^|[^\p{L}])(?:archives?|archived|old|superseded|obsolete|backups?|trash|reports?|discarded|deprecated|previous versions?|(?:19|20)\d\d(?:[-. ]\d{1,2}){0,2})(?!\p{L})/iu;
+export const old = /(?:^|[^\p{L}])(?:archives?|archived|old|superseded|obsolete|backups?|trash|reports?|discarded|deprecated|previous versions?|(?:19|20)\d\d(?:[-. ]\d{1,2}){0,2})(?!\p{L})/iu;
 const families = ['people person characters character cast', 'places place locations location settings setting', 'plot plots storylines storyline', 'history histories', 'world lore rules', 'letter letters'];
 function kind(text) {
   const value = fold(text).replace(/^#/, '').replace(/ (?:sheet|profile|template)$/, '');

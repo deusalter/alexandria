@@ -1,6 +1,7 @@
 // Moving a note is several writes: the note itself, the rules of who may read it, and every link to it. What is about to
 // be done is written down first, so that a move which the app did not live to end is ended when it starts again: a
 // private folder stays private under its new name, and the links still lead to what they meant.
+import { signFiling } from './filed-links.mjs';
 import fs from 'node:fs/promises';
 
 import { atomicWriteFile, atomicWriteJson, contentRevision, holdsNow, readJsonIfExists, renameLetters, safeResolve, statHere, untilKept } from '../fs-atomic.mjs';
@@ -19,8 +20,8 @@ const planOf = (archiveDir) => safeResolve(archiveDir, '.alexandria', 'note-move
  * that change with it: { path, was, text }, `path` as it is after the move and `was` the print of what is in it now.
  * `beyond` are the chapters and days that change, as `pagesBeyond` gives them. Gives the time that the move has.
  */
-export async function beginMove(archiveDir, { from, to, isDir, versions = [], rules = null, writes, beyond = [], at = new Date().toISOString() }) {
-  await atomicWriteJson(planOf(archiveDir), { from, to, isDir, versions, rules, at, writes, beyond });
+export async function beginMove(archiveDir, { from, to, isDir, versions = [], rules = null, filing, writes, beyond = [], at = new Date().toISOString() }) {
+  await atomicWriteJson(planOf(archiveDir), { from, to, isDir, versions, rules, filing, at, writes, beyond });
   return at;
 }
 /** Its earlier days are found under the name it had. Said twice of one move, with the time of that move, it counts once. */
@@ -57,6 +58,7 @@ export async function finishMove(archiveDir, { letGo = false } = {}) {
       return moves;
     });
     if (went) {
+      if (plan.filing) await signFiling(archiveDir, plan.filing);
       if (plan.at) for (const [from, to] of went) await nameChanged(archiveDir, { from, to, at: plan.at }).catch(() => {});
       for (const { path, was, text } of plan.writes) {
         try {
