@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import { readJob } from '../read-jobs.mjs';
 import { ensureNoteIndexReady, getArchiveWriteGen, noteIndexDbPath, notesRootDir } from '../notes/index-db.mjs';
 import { assertNoSymlinkEscape, validateRelPath } from '../notes/store.mjs';
+import { chaptersOfTwo } from '../manuscripts/shared-numbers.mjs';
 import { agentAccess } from '../notes/privacy.mjs';
 import { exclusionsForAgents, matchExclusion } from '../memory/privacy.mjs';
 
@@ -32,6 +33,12 @@ export async function nearbyNotes(archiveDir, { text, ref, limit = 5, signal }) 
   limit = Math.min(5, Math.floor(Number(limit)));
   if (!(limit > 0)) return [];
   ref = ref.trim();
+  if (ref.startsWith('note:')) {
+    const source = ref.slice(5).replace(/\.(md|markdown|txt)#.*$/i, '.$1');
+    try {
+      ref = 'note:' + validateRelPath(source);
+    } catch { return []; }
+  }
   const { db } = await ensureNoteIndexReady(archiveDir);
   const version = revision(archiveDir, db);
   const rows = await readJob(archiveDir, {
@@ -43,12 +50,20 @@ export async function nearbyNotes(archiveDir, { text, ref, limit = 5, signal }) 
 
   // Re-read the rules last, in the server. No awaits between the privacy
   // decision and returning the result. Discard it if the index was replaced.
+  // Read the number history before the final rules, even if a chapter
+  // rule was only just added. Two chapters can share the same old number.
+  const draft = ref.startsWith('ms-');
+  const chapters = draft ? await chaptersOfTwo(archiveDir) : null;
   const rules = await exclusionsForAgents(archiveDir);
   signal?.throwIfAborted();
-  if (!db.isOpen || version !== revision(archiveDir, db)) return [];
+  try {
+    if (version !== revision(archiveDir, db)) return [];
+  } catch { return []; } // the archive closed during the file checks
   const access = agentAccess(rules);
+  const chapter = ref.split(':')[0];
   const privateSource = ref.startsWith('note:') ? !access(ref.slice(5)).allowed
-    : !ref.startsWith('ms-') || Boolean(matchExclusion(rules, ref));
+    : !draft || Boolean(chapters.get(chapter)?.unsure || matchExclusion(rules, chapter, {}, { chapters })
+      || matchExclusion(rules, ref, {}, { chapters }));
   return rows.filter((_, i) => valid[i]).map(({ path, title, excerpt, score, terms }) => ({
     ref: 'note:' + path, title, excerpt, score, terms, closed: privateSource || !access(path).allowed,
   }));
