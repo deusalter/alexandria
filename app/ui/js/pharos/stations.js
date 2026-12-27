@@ -73,8 +73,11 @@ async function loadStarterMaterial() {
 }
 
 const DRAFT_KEY = 'pharos.draft';
+const QUOTE_KEY = 'pharos.quoted';
 const readDraft = () => { try { return sessionStorage.getItem(DRAFT_KEY) || ''; } catch { return ''; } };
 const writeDraft = (v) => { try { if (v) sessionStorage.setItem(DRAFT_KEY, v); else sessionStorage.removeItem(DRAFT_KEY); } catch {} };
+const readQuoted = () => { try { return sessionStorage.getItem(QUOTE_KEY) || ''; } catch { return ''; } };
+const writeQuoted = (v) => { try { if (v) sessionStorage.setItem(QUOTE_KEY, v); else sessionStorage.removeItem(QUOTE_KEY); } catch {} };
 
 async function keepMarkInArchive(quote, mat, isCurrent = () => true) {
   try { sessionStorage.setItem('pharos.mark', JSON.stringify({ quote, book: 'Moby-Dick', chapter: mat?.title || 'Loomings' })); } catch {}
@@ -130,9 +133,9 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
   let saveGen = 0;
   let material = null;
   let loading = null;
-  let markedQuote = DEFAULT_QUOTE;
+  let markedQuote = readQuoted() || DEFAULT_QUOTE;
   let didMark = false;
-  let quotedOnSheet = false;
+  let quotedOnSheet = Boolean(readQuoted());
   let draftText = readDraft();
   let timers = [];
   let keyHandler = null;
@@ -226,6 +229,8 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
       didMark = true;
       const quote = picked.map((s) => s.text).join(' ').trim();
       markedQuote = quote;
+      quotedOnSheet = false;
+      writeQuoted('');
       picked.forEach((s) => s.el.classList.add('is-marked'));
       try { window.getSelection()?.removeAllRanges(); } catch {}
       announce('Marked: ' + quote);
@@ -369,6 +374,7 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
     const quoteIntoSheet = () => {
       if (saving) return;
       quotedOnSheet = true;
+      writeQuoted(markedQuote);
       sheetQuote.hidden = false;
       quoteBtn.classList.add('is-used');
       editor.focus({ preventScroll: true });
@@ -403,6 +409,7 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
         if (didMark) await keepMarkInArchive(markedQuote, mat, isCurrent);
         if (!isCurrent()) return;
         if (readDraft() === snapshot) writeDraft('');
+        if (readQuoted() === markedQuote) writeQuoted('');
         draftText = '';
         quotedOnSheet = false;
         saving = false;

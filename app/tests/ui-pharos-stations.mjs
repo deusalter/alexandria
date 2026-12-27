@@ -82,19 +82,29 @@ try {
       throw new Error('Station 2 opened card check failed: ' + JSON.stringify(cardCheck));
     }
 
-    // Continue into Station 3: Quote renders a rich quote block (no Markdown signs in textarea)
+    // Continue into Station 3: Quote renders a rich quote block (no Markdown signs) and fits cleanly at 960x640
     await page.locator('.ph-card-next').click();
     await page.waitForSelector('.ph-s3 .ph-editor');
     await page.locator('.ph-quote-btn').click();
-    const s3Quote = await page.evaluate(() => ({
-      visible: Boolean(document.querySelector('.ph-sheet-quote:not([hidden])')),
-      quoteText: document.querySelector('.ph-sq-text')?.textContent || '',
-      srcText: document.querySelector('.ph-sq-src')?.textContent || '',
-      editorVal: document.querySelector('.ph-editor')?.value || '',
-    }));
-    if (!s3Quote.visible || !s3Quote.quoteText.startsWith('\u201c') || !s3Quote.srcText.includes('Moby-Dick, Loomings') || /[>*]/.test(s3Quote.editorVal)) {
-      throw new Error('Station 3 quote must render cleanly without Markdown signs: ' + JSON.stringify(s3Quote));
+    await page.setViewportSize({ width: 960, height: 640 });
+    const s3Quote = await page.evaluate(() => {
+      const q = document.querySelector('.ph-sheet-quote');
+      const ed = document.querySelector('.ph-editor');
+      const btn = document.querySelector('.ph-continue');
+      const qr = q.getBoundingClientRect(), er = ed.getBoundingClientRect(), br = btn.getBoundingClientRect();
+      return {
+        visible: !q.hidden && qr.top >= 0 && qr.bottom <= window.innerHeight + 1 && qr.height >= 40,
+        editorFits: er.height >= 80 && er.bottom <= window.innerHeight + 1,
+        continueFits: br.top >= 0 && br.bottom <= window.innerHeight + 1 && br.height >= 28,
+        quoteText: document.querySelector('.ph-sq-text')?.textContent || '',
+        srcText: document.querySelector('.ph-sq-src')?.textContent || '',
+        editorVal: ed.value || '',
+      };
+    });
+    if (!s3Quote.visible || !s3Quote.editorFits || !s3Quote.continueFits || !s3Quote.quoteText.startsWith('\u201c') || !s3Quote.srcText.includes('Moby-Dick, Loomings') || /[>*]/.test(s3Quote.editorVal)) {
+      throw new Error('Station 3 quote failed layout or formatting at 960x640: ' + JSON.stringify(s3Quote));
     }
+    await page.setViewportSize({ width: 1280, height: 800 });
     const rawDraft = '    Indented line kept verbatim';
     await page.locator('.ph-editor').fill(rawDraft);
 
@@ -162,7 +172,9 @@ try {
         content: full?.note?.content ?? null,
       };
     });
-    if (savedNote.content !== updatedDraft) throw new Error('Saved note content was altered: ' + JSON.stringify(savedNote.content));
+    const expectedQuote = s3Quote.quoteText.slice(1, -1);
+    const expectedSaved = `> "${expectedQuote}"\n> \u2014 *Moby-Dick*, Loomings\n\n${updatedDraft}`;
+    if (savedNote.content !== expectedSaved) throw new Error('Saved note content mismatch: ' + JSON.stringify(savedNote.content));
     if (savedNote.theme !== 'legenda' || savedNote.light !== 'night') throw new Error('Pharos altered theme/light: ' + JSON.stringify(savedNote));
 
     if (errors.length) throw new Error('Page errors: ' + errors.join(' | '));
