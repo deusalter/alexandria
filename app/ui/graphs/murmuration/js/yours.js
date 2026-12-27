@@ -21,10 +21,22 @@ export const lanterns = ({ sky, home, there = home, reduced, corner = [0, 0], ni
     const h = home(), top = h.horizon + Math.max(Math.min(34, (H - h.horizon) * 0.3), H * 0.045), deep = H - 10 - top, letters = Math.round(Math.max(20, Math.min(30, H * 0.029)));
     names = []; let from = 18; measure.font = font(letters);
     folders.forEach((f, k) => {
-      const wide = (W - 36) * share[k] / all, mid = from + wide / 2, text = f.name, half = Math.min(wide / 2, measure.measureText(text).width / 2 + 10);
+      const wide = (W - 36) * share[k] / all, mid = from + wide / 2, text = f.name, atSep = text.indexOf(' · ');
+      const pre = atSep > 0 ? text.slice(0, atSep).trim() : '', main = atSep > 0 ? text.slice(atSep + 3).trim() : text;
+      const prePx = Math.max(13, Math.round(letters * 0.78));
+      let textW = 0, twoLines = false;
+      if (pre) {
+        measure.font = font(prePx); const pw = measure.measureText(`${pre} · `).width, pw2 = measure.measureText(`${pre} ·`).width;
+        measure.font = font(letters); const mw = measure.measureText(main).width;
+        if (pw + mw <= wide * 0.94) { textW = pw + mw; twoLines = false; }
+        else { textW = Math.max(pw2, mw); twoLines = true; }
+      } else {
+        measure.font = font(letters); textW = measure.measureText(text).width;
+      }
+      const half = Math.min(wide / 2, textW / 2 + 10);
       const under = mid - half < corner[0] && top + deep * 0.62 + letters > H - corner[1], at = top + deep * (k % 2 && !under ? 0.62 : 0.4);
       const held = Math.min(wide, 150 + 70 * f.notes.length), left = mid - held / 2;   // a few alone on a wide water keep near their name
-      names.push({ text, px: letters, at: onWater(mid, at, h), fits: half < wide / 2 + 8 });
+      names.push({ text, pre, main, prePx, twoLines, unnamed: Boolean(f.unnamed), px: letters, at: onWater(mid, at, h), fits: !f.unnamed && textW / 2 + 6 < wide / 2 + 8 });
       let q = 0, n = 0;
       while (n < f.notes.length) {
         q++; const room = q < f.notes.length * 5 + 60;   // in a very small window they lie where they can
@@ -90,11 +102,35 @@ export const lanterns = ({ sky, home, there = home, reduced, corner = [0, 0], ni
     },
     others: () => [...named, ...years()],
     names(pen, shade) {
-      named = []; const S = sky(); pen.textBaseline = 'middle'; pen.lineJoin = 'round'; pen.textAlign = 'center';
+      named = []; const S = sky(); pen.textBaseline = 'middle'; pen.lineJoin = 'round';
       names.forEach((n, f) => {
-        if (!n.fits || !project(S, n.at[0], n.at[1], o) || o[1] > H - 8) return;
-        o[0] = off + near * o[0]; pen.font = this.font(n.px); pen.globalAlpha = shade(f); pen.strokeStyle = 'rgba(34, 20, 44, .6)'; pen.lineWidth = 5; pen.strokeText(n.text, o[0], o[1]); pen.fillStyle = '#fff3d8'; pen.fillText(n.text, o[0], o[1]);
-        const half = pen.measureText(n.text).width / 2; named.push([o[0] - half, o[1] - n.px * 0.6, o[0] + half, o[1] + n.px * 0.6]);
+        if (n.unnamed || !n.fits || !project(S, n.at[0], n.at[1], o) || o[1] > H - 8) return;
+        o[0] = off + near * o[0]; pen.strokeStyle = 'rgba(34, 20, 44, .6)'; pen.fillStyle = '#fff3d8';
+        if (n.pre && n.twoLines) {
+          pen.textAlign = 'center';
+          const y1 = o[1] - n.px * 0.46, y2 = o[1] + n.px * 0.44;
+          pen.font = this.font(n.prePx); pen.globalAlpha = shade(f) * 0.86; pen.lineWidth = 4;
+          pen.strokeText(`${n.pre} ·`, o[0], y1); pen.fillText(`${n.pre} ·`, o[0], y1);
+          const w1 = pen.measureText(`${n.pre} ·`).width;
+          pen.font = this.font(n.px); pen.globalAlpha = shade(f); pen.lineWidth = 5;
+          pen.strokeText(n.main, o[0], y2); pen.fillText(n.main, o[0], y2);
+          const half = Math.max(w1, pen.measureText(n.main).width) / 2;
+          named.push([o[0] - half, y1 - n.prePx * 0.55, o[0] + half, y2 + n.px * 0.55]);
+        } else if (n.pre) {
+          pen.textAlign = 'left';
+          pen.font = this.font(n.prePx); const w1 = pen.measureText(`${n.pre} · `).width;
+          pen.font = this.font(n.px); const w2 = pen.measureText(n.main).width;
+          const x0 = o[0] - (w1 + w2) / 2;
+          pen.font = this.font(n.prePx); pen.globalAlpha = shade(f) * 0.86; pen.lineWidth = 4;
+          pen.strokeText(`${n.pre} · `, x0, o[1] + n.px * 0.04); pen.fillText(`${n.pre} · `, x0, o[1] + n.px * 0.04);
+          pen.font = this.font(n.px); pen.globalAlpha = shade(f); pen.lineWidth = 5;
+          pen.strokeText(n.main, x0 + w1, o[1]); pen.fillText(n.main, x0 + w1, o[1]);
+          named.push([x0, o[1] - n.px * 0.6, x0 + w1 + w2, o[1] + n.px * 0.6]);
+        } else {
+          pen.textAlign = 'center'; pen.font = this.font(n.px); pen.globalAlpha = shade(f); pen.lineWidth = 5;
+          pen.strokeText(n.text, o[0], o[1]); pen.fillText(n.text, o[0], o[1]);
+          const half = pen.measureText(n.text).width / 2; named.push([o[0] - half, o[1] - n.px * 0.6, o[0] + half, o[1] + n.px * 0.6]);
+        }
       });
       pen.textAlign = 'start'; pen.globalAlpha = 1;
     },

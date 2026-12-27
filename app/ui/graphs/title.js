@@ -3,6 +3,14 @@
 /** The name of a chapter without its book's, for where it stands in the shape of that book: the shape has that name already. */
 export const ownName = (label, shape) => (shape && label.startsWith(`${shape} · `) && label.slice(shape.length + 3).trim()) || label;
 
+/** Split a disambiguated folder name ("Essays · Drafts") into { pre: 'Essays', main: 'Drafts' }, or { pre: '', main: name }. */
+export function splitRegionName(name) {
+  const s = String(name || '').trim();
+  const at = s.indexOf(' · ');
+  if (at <= 0) return { pre: '', main: s };
+  return { pre: s.slice(0, at).trim(), main: s.slice(at + 3).trim() };
+}
+
 const SHORT =
   /(?:^|[\s(])(?:\p{Lu}|Dr|Mr|Mrs|Ms|St|Sr|Jr|Prof|Rev|Hon|Capt|Col|Gen|Lt|Sgt|Mt|Vol|No|Nos|Ch|Pt|pp?|cf|vs|etc|ca?|Bk|Fig|Sec|Op)$/u; // “Dr.” ends nothing
 /** The longest beginning of a text, in `most` letters, that ends where one can stop: before a colon, a comma or a dash, or with a

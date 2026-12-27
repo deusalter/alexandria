@@ -174,8 +174,20 @@ export function buildSky(A, N, seed) {
   const size = lay.size;
   const rnd = mulberry32(seed * 7919 + 17);
 
-  // ---- angular radii: the pole constellation sets the density of the whole sky
-  let P = 0; for (let c = 1; c < C; c++) if (size[c] > size[P]) P = c;
+  // ---- angular radii: the person's own work takes the pole when present; only without own work does the largest book take it.
+  let P = g.clusters.findIndex((cl) => cl && cl.ownWork === 1);
+  if (P < 0) P = g.clusters.findIndex((cl) => cl && cl.ownWork);
+  if (P < 0) {
+    P = 0;
+    for (let c = 1; c < C; c++) if (size[c] > size[P]) P = c;
+  }
+  const hasOwnPole = Boolean(g.clusters[P] && g.clusters[P].ownWork);
+  const nonPoleSizes = [];
+  for (let c = 0; c < C; c++) if (c !== P) nonPoleSizes.push(size[c]);
+  nonPoleSizes.sort((a, b) => a - b);
+  const refSize = hasOwnPole
+    ? Math.max(12, nonPoleSizes[Math.floor(nonPoleSizes.length * 0.65)] || size[P] || 12)
+    : Math.max(1, size[P]);
   const rho = new Float32Array(C);
   if (C === 1) {
     rho[0] = 58 * DEG;
@@ -183,7 +195,7 @@ export function buildSky(A, N, seed) {
     const rhoP = 30 * DEG;
     rho[P] = rhoP;
     for (let c = 0; c < C; c++) if (c !== P) {
-      const ratio = Math.max(1, size[c]) / Math.max(1, size[P]);
+      const ratio = Math.max(1, size[c]) / refSize;
       rho[c] = Math.max(17 * DEG, Math.min(28 * DEG, rhoP * Math.pow(ratio, 0.25)));
     }
   } else {
@@ -191,7 +203,7 @@ export function buildSky(A, N, seed) {
     rho[P] = rhoP;
     let sumD = 0;
     for (let c = 0; c < C; c++) if (c !== P) {
-      const ratio = Math.max(1, size[c]) / Math.max(1, size[P]);
+      const ratio = Math.max(1, size[c]) / refSize;
       rho[c] = Math.max((few ? 13 : 10) * DEG, Math.min((few ? 32 : 21) * DEG, rhoP * (0.28 + 0.56 * Math.pow(ratio, 0.30))));
       sumD += 2 * rho[c] + 4 * DEG;
     }

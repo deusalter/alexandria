@@ -4027,6 +4027,7 @@ window.graph = {
   pristine: (on) => { togglePristine(on); if (sched) sched.wake(); },
   propose: (agent, target) => { const p = hand.propose(agent, hand.clusterOf(target ?? viewCentreCluster())); showProposal(p); if (sched) sched.wake(); return p; },
   keep: (name) => { const r = hand.direct([{ agent: 'owner', verb: 'keep', target: null, params: { name }, reason: '' }]); if (sched) sched.wake(); return r; },
+  pole: () => (sky.pole >= 0 ? sky.g.clusters[sky.pole]?.name || null : null),
   busy: () => hand.busy(),
 };
 // embed bridge: accept { type: 'graph.direct', list: [...] } from window.parent;

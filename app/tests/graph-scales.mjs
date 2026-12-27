@@ -484,5 +484,38 @@ await check('end-to-end cache: reading state lights a book, Scholar citations li
   }
 });
 
+await check('duplicate region names carry their parent folder while unique regions keep short names', () => {
+  const notes = [];
+  const add = (folder, n) => {
+    for (let i = 0; i < n; i++) notes.push({ id: `${folder}-${i}`, folder, title: `Note ${i}` });
+  };
+  add('Essays/Drafts', 40);
+  add('Novel/Drafts', 38);
+  add('Letters/Drafts', 36);
+  add('Atlas/Harbours', 35);
+  add('Atlas/Coasts', 34);
+  add('Work/2025/Notes', 33);
+  add('Archive/2025/Notes', 32);
+
+  const r1 = partitionFolderRegions(notes, { minRegions: 7, maxRegions: 12 });
+  const names1 = r1.regions.filter((r) => !r.unnamed).map((r) => r.name).sort();
+  assert.ok(names1.includes('Essays · Drafts'), `Expected Essays · Drafts in ${names1.join(', ')}`);
+  assert.ok(names1.includes('Novel · Drafts'), `Expected Novel · Drafts in ${names1.join(', ')}`);
+  assert.ok(names1.includes('Letters · Drafts'), `Expected Letters · Drafts in ${names1.join(', ')}`);
+  assert.ok(names1.includes('Harbours'), `Unique folder must keep short name Harbours (${names1.join(', ')})`);
+  assert.ok(names1.includes('Coasts'), `Unique folder must keep short name Coasts (${names1.join(', ')})`);
+  assert.ok(names1.includes('Work · Notes') && names1.includes('Archive · Notes'), `Shared immediate parent must step up to distinguishing ancestor (${names1.join(', ')})`);
+
+  // Adding one more note with prevRegions hysteresis must NOT double-prefix ("Essays · Essays · Drafts")
+  const prev = r1.regions.map((r) => ({ path: r.path, name: r.name, folders: r.folders, quiet: r.quiet }));
+  const r2 = partitionFolderRegions(notes.concat([{ id: 'extra', folder: 'Essays/Drafts', title: 'Extra' }]), {
+    minRegions: 7,
+    maxRegions: 12,
+    prevRegions: prev,
+  });
+  const names2 = r2.regions.filter((r) => !r.unnamed).map((r) => r.name).sort();
+  assert.deepEqual(names2, names1, 'Disambiguated names must stay identical and never double-prefix on note add');
+});
+
 console.log(`failed: ${failed}`);
 process.exit(failed ? 1 : 0);

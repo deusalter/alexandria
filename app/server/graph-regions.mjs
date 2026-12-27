@@ -83,10 +83,64 @@ function canSplit(bucket) {
   return childrenOf(bucket) !== null;
 }
 
+function disambiguateRegionNames(regions) {
+  const named = regions.filter((r) => r && !r.unnamed);
+  const byLeaf = new Map();
+  for (const r of named) {
+    const segs = cleanPath(r.path).split('/').filter(Boolean);
+    const leaf = segs.length > 0 ? segs[segs.length - 1] : (r.leafName || r.name || 'Notes');
+    r.leafName = leaf;
+    r.parentName = '';
+    r.name = leaf;
+    const key = leaf.toLowerCase();
+    let list = byLeaf.get(key);
+    if (!list) {
+      list = [];
+      byLeaf.set(key, list);
+    }
+    list.push({ r, segs });
+  }
+  for (const group of byLeaf.values()) {
+    if (group.length <= 1) continue;
+    // Give each colliding region the folder name directly above it ("Essays · Drafts").
+    // If two still share that immediate parent, walk up to the nearest distinguishing ancestor.
+    const chosen = group.map(({ segs }) => (segs.length >= 2 ? segs[segs.length - 2] : ''));
+    for (let i = 0; i < group.length; i++) {
+      const segs = group[i].segs;
+      if (segs.length < 3) continue;
+      const dup = chosen.some((p, j) => j !== i && p.toLowerCase() === chosen[i].toLowerCase());
+      if (!dup) continue;
+      for (let up = segs.length - 3; up >= 0; up--) {
+        const cand = segs[up];
+        const unique = group.every((other, j) => {
+          if (j === i) return true;
+          const oParent = other.segs.length >= 2 ? other.segs[other.segs.length - 2] : '';
+          const depth = segs.length - 1 - up;
+          const oSame = other.segs.length > depth ? other.segs[other.segs.length - 1 - depth] : oParent;
+          return cand.toLowerCase() !== oSame.toLowerCase() && cand.toLowerCase() !== oParent.toLowerCase();
+        });
+        if (unique) {
+          chosen[i] = cand;
+          break;
+        }
+      }
+    }
+    for (let i = 0; i < group.length; i++) {
+      const parent = chosen[i];
+      const { r } = group[i];
+      if (parent) {
+        r.parentName = parent;
+        r.name = `${parent} · ${r.leafName}`;
+      }
+    }
+  }
+  return regions;
+}
+
 /**
  * Partition `linkedNotes` into deterministic, balanced regions.
  * Returns `{ regions, foldedCount }` where each region is:
- *   `{ path, name, folders, notes, quiet, unnamed }`
+ *   `{ path, name, parentName, leafName, folders, notes, quiet, unnamed }`
  */
 export function partitionFolderRegions(linkedNotes, opts = {}) {
   const notes = Array.isArray(linkedNotes) ? linkedNotes.filter((n) => n && n.id) : [];
@@ -296,11 +350,12 @@ export function partitionFolderRegions(linkedNotes, opts = {}) {
             unnamed: true,
           });
         }
-        return { regions: out, foldedCount };
+        return { regions: disambiguateRegionNames(out), foldedCount };
       }
     }
   }
 
+  disambiguateRegionNames(fresh.regions);
   return fresh;
 }
 

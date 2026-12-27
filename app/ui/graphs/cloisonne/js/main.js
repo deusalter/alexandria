@@ -1028,7 +1028,12 @@ function setPlates() {
     if (W.type[i] === 0 && cellLabel(i) === W.g.clusters[c].name) hubs[c] = i;   // the book the bloom is called after
   }
   const was = plates.map((p) => p.key).join();
-  plates = Array.from({ length: W.C }, (_, c) => ({ key: 'c' + c, c, name: W.g.clusters[c].name, yours: W.g.clusters[c].kind === 'folder', x: W.cx[c], y: W.cy[c], r: W.clR[c], hub: hubs[c], rim: rims[c] }));
+  plates = [];
+  for (let c = 0; c < W.C; c++) {
+    const cl = W.g.clusters[c];
+    if (cl.unnamed) continue;
+    plates.push({ key: 'c' + c, c, name: cl.name, yours: cl.kind === 'folder', x: W.cx[c], y: W.cy[c], r: W.clR[c], hub: hubs[c], rim: rims[c] });
+  }
   for (let l = 0; l < W.L; l++) {
     const i = W.lotHead[l];
     if (i === undefined || W.type[i] !== 0 || hubs[W.cl[i]] === i) continue;
@@ -1052,6 +1057,22 @@ function fireUnderNames() {
     for (let k = 0; k <= across; k++) for (let l = 0; l <= down; l++) { const s = pickSite(W, x0 + (x1 - x0) * k / across, y0 + (y1 - y0) * l / down); if (s >= 0) W.deepT[s] = Math.max(W.deepT[s], a); }
   }
 }
+function plateForms(p) {
+  const one = String(p.name || '').trim();
+  const at = p.yours ? one.indexOf(' · ') : -1;
+  if (at > 0) {
+    const pre = one.slice(0, at).trim(), main = one.slice(at + 3).trim();
+    return {
+      oneHtml: `<span class="pre">${esc(pre)} · </span>${esc(main)}`,
+      twoHtml: `<span class="pre">${esc(pre)} ·</span>\n${esc(main)}`,
+    };
+  }
+  const two = splitTwoLines(one);
+  return {
+    oneHtml: esc(one),
+    twoHtml: two ? esc(two) : null,
+  };
+}
 function ensureNameRefs() {
   if (nameRef.length === plates.length) return;
   nameRef.length = 0;
@@ -1061,28 +1082,27 @@ function ensureNameRefs() {
   probe.style.cssText = 'position:fixed;left:-9999px;top:-9999px;opacity:1;visibility:hidden;font-size:20px;transform:none;';
   document.body.appendChild(probe);
   for (const p of plates) {
-    const one = p.name;
-    probe.className = nameClass(p); probe.textContent = one;
+    const { oneHtml, twoHtml } = plateForms(p);
+    probe.className = nameClass(p); probe.innerHTML = `<span class="n">${oneHtml}</span>`;
     const r1 = probe.getBoundingClientRect();
-    const two = splitTwoLines(one);
     let w2 = null, h2 = null;
-    if (two) { probe.textContent = two; const r2 = probe.getBoundingClientRect(); w2 = r2.width; h2 = r2.height; }
-    nameRef.push({ one, two, w1: Math.max(28, r1.width), h1: Math.max(22, r1.height), w2: w2 ? Math.max(28, w2) : null, h2: h2 ? Math.max(36, h2) : null });
+    if (twoHtml) { probe.innerHTML = `<span class="n">${twoHtml}</span>`; const r2 = probe.getBoundingClientRect(); w2 = r2.width; h2 = r2.height; }
+    nameRef.push({ oneHtml, twoHtml, w1: Math.max(28, r1.width), h1: Math.max(22, r1.height), w2: w2 ? Math.max(28, w2) : null, h2: h2 ? Math.max(36, h2) : null });
   }
   probe.remove();
 }
 function placeNames(occupied, alpha, panels = []) {
   setPlates();
   const host = $('#names'), P = plates.length;
+  ensureNameRefs();
   if (nameEls.length !== P) {
-    for (const p of plates) {
-      const el = document.createElement('div'); el.className = nameClass(p);
-      el.innerHTML = `<span class="n">${esc(p.name)}</span>`;
+    for (let c = 0; c < P; c++) {
+      const p = plates[c], el = document.createElement('div'); el.className = nameClass(p);
+      el.innerHTML = `<span class="n">${nameRef[c].oneHtml}</span>`;
       host.appendChild(el); nameEls.push(el); nameA.push(0); nameGoal.push(0); nameBox.push(null); nameWrap.push(false); nameAt.push(0);
     }
   }
   const k = reduced ? 1 : 1 - Math.exp(-frameDt / 0.16);
-  ensureNameRefs();
   const order = plates.map((_, c) => c).sort((a, b) => !!plates[a].within - !!plates[b].within || plates[b].r - plates[a].r);
   const placed = [];
   const vps = vpScale();
@@ -1130,14 +1150,14 @@ function placeNames(occupied, alpha, panels = []) {
     let ok = null;
     // in the round pane of the book itself, where it has room there without getting small
     const room = !away && hub >= 0 && W.isHead[hub] ? W.incR[hub] * state.zoom * 0.94 : 0;
-    for (let step = 0; step < 3 && !ok; step++) for (const wrap of ref.two ? [false, true] : [false]) {
+    for (let step = 0; step < 3 && !ok; step++) for (const wrap of ref.twoHtml ? [false, true] : [false]) {
       const m = form(Math.max(minFs, baseFs * Math.pow(0.87, step)), wrap);
       if (!ok && Math.hypot(m.w, m.h) / 2 < room) ok = fits(0, m);
     }
     // try graceful sizing steps, preferring two-line wrap when a long name exceeds its bloom width
     for (let step = 0; step < 5 && !ok; step++) {
       const fs = Math.max(minFs, baseFs * Math.pow(0.87, step));
-      const one = form(fs, false), two = ref.two && form(fs, true);
+      const one = form(fs, false), two = ref.twoHtml && form(fs, true);
       const modes = !two ? [one] : one.w > Rpx * 1.55 ? [two, one] : [one, two];
       for (const m of modes) if ((ok = fits(last, m))) break;
       for (const m of modes) for (let a = 0; a < inside && !ok; a++) if (a !== last) ok = fits(a, m);
@@ -1146,7 +1166,7 @@ function placeNames(occupied, alpha, panels = []) {
     // every pane in it says its own name: this one stands on the rim, a little smaller
     for (let a = inside; a < anchors.length && !ok; a++) {
       const fs = Math.max(minFs, baseFs * 0.87);
-      const two = ref.two && ref.w1 * (fs / 20) > Rpx * 1.55;
+      const two = ref.twoHtml && ref.w1 * (fs / 20) > Rpx * 1.55;
       ok = fits(a, form(fs, !!two));
     }
     if (!ok) { nameAt[c] = 0; continue; }
@@ -1155,7 +1175,7 @@ function placeNames(occupied, alpha, panels = []) {
     nameGoal[c] = alpha;
     if (nameWrap[c] !== ok.wrap) {
       nameWrap[c] = ok.wrap;
-      el.querySelector('.n').textContent = ok.wrap ? ref.two : ref.one;
+      el.querySelector('.n').innerHTML = ok.wrap ? ref.twoHtml : ref.oneHtml;
     }
     const fsStr = ok.fs.toFixed(1) + 'px';
     if (el._fs !== fsStr) { el.style.fontSize = fsStr; el._fs = fsStr; }

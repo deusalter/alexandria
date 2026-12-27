@@ -14,7 +14,7 @@ import { lay } from './ways.js';
 import { crossed, pieces, stepAside } from './aside.js';
 
 const mine = yours(window.ALEXANDRIA), A = mine.archive;   // the books are the blue field; your notes are the page in the middle (yours.js)
-let notesAt = null, pageAt = null;   // where that page lies in the window, and on the map
+let notesAt = null, pageAt = null, notePlot = null;   // where that page lies in the window, on the map, and its reserved ground
 const Q = new URLSearchParams(location.search);
 const EMBED = Q.get('embed') === '1' || HOSTED;
 if (EMBED) document.body.classList.add('embed');
@@ -215,7 +215,14 @@ function refreshGeometry() {
       my0 = Math.min(my0, c.y - r); my1 = Math.max(my1, c.y + r);
     }
     world.mx0 = Math.min(x0 - 24, mx0); world.mx1 = Math.max(x1 + 24, mx1);
-    world.my0 = Math.min(y0 - 24, my0); world.my1 = Math.max(y1 + 24, my1); }
+    world.my0 = Math.min(y0 - 24, my0); world.my1 = Math.max(y1 + 24, my1);
+    if (notePlot) {
+      const npad = Math.max(24, FS2 * 0.7);
+      world.mx0 = Math.min(world.mx0, notePlot.x - notePlot.w / 2 - npad);
+      world.mx1 = Math.max(world.mx1, notePlot.x + notePlot.w / 2 + npad);
+      world.my0 = Math.min(world.my0, notePlot.y - notePlot.h / 2 - npad);
+      world.my1 = Math.max(world.my1, notePlot.y + notePlot.h / 2 + npad);
+    } }
   // spatial grid for picking
   const cell = 24, gw = Math.max(1, Math.ceil((x1 - x0) / cell) + 1), gh = Math.max(1, Math.ceil((y1 - y0) / cell) + 1);
   const head = new Int32Array(gw * gh).fill(-1), nxt = new Int32Array(N);
@@ -2152,6 +2159,78 @@ let loadGen = null, loadP = startP, loadDone = false;
 let shownP = startP, prevShownP = null, transT0 = 0;
 /** How long, in ms, a picture may spend on what is still being worked out. Where the pictures follow each other slowly, because drawing them takes long,
     it is up to half of the time between them: so much for each picture alone, and the titles would come only after a hundred of them. */
+/** Reserve dedicated ground for the note block beside the person's own book and push all hills clear by one hill's rim before drawing. */
+function clearHillsForNotePlot() {
+  if (!mine.count || C === 0) { notePlot = null; return; }
+  refreshGeometry();
+  const rims = CL.map((c) => Math.max(c.r, c.core, 24) + FS2 * 1.15);
+  const sortedRims = rims.slice().sort((a, b) => a - b);
+  const rimMargin = sortedRims[Math.floor(sortedRims.length * 0.5)] || (FS2 * 2);
+  const spanX = Math.max(400, world.mx1 - world.mx0), spanY = Math.max(300, world.my1 - world.my0);
+  const countK = clamp((Math.log10(Math.max(10, mine.count)) - 1) / 2.7, 0, 1);
+  const targetW = clamp(Math.max(spanX * (0.20 + 0.16 * countK), rimMargin * (2.6 + 1.8 * countK)), rimMargin * 2.4, spanX * 0.44);
+  const targetH = clamp(Math.max(spanY * (0.26 + 0.22 * countK), targetW / 1.35), rimMargin * 2.2, spanY * 0.56);
+
+  let ownIdx = g.clusters.findIndex((c) => c && c.ownWork === 1);
+  if (ownIdx < 0) ownIdx = g.clusters.findIndex((c) => c && c.ownWork);
+  const mapCx = (world.mx0 + world.mx1) / 2, mapCy = (world.my0 + world.my1) / 2;
+
+  let plotX = mapCx, plotY = mapCy, side = 1;
+  if (ownIdx >= 0) {
+    const own = CL[ownIdx];
+    side = own.x <= mapCx ? 1 : -1;
+    const gapOwn = rims[ownIdx] + rimMargin * 0.85;
+    plotX = own.x + side * (gapOwn + targetW / 2);
+    plotY = own.y;
+  }
+
+  const pos = CL.map((c) => ({ x: c.x, y: c.y }));
+  const keepOut = (c) => {
+    const extra = c === ownIdx ? rimMargin * 0.85 : rimMargin * 1.0;
+    const hw = targetW / 2 + rims[c] + extra;
+    const hh = targetH / 2 + rims[c] + extra;
+    if (c === ownIdx) {
+      pos[c].x = plotX - side * hw;
+      pos[c].y = plotY;
+      return;
+    }
+    let dx = pos[c].x - plotX, dy = pos[c].y - plotY;
+    if (Math.abs(dx) < hw && Math.abs(dy) < hh) {
+      const pushX = hw - Math.abs(dx), pushY = hh - Math.abs(dy);
+      if (pushX <= pushY) pos[c].x = plotX + (dx === 0 ? (pos[c].x >= mapCx ? 1 : -1) : Math.sign(dx)) * hw;
+      else pos[c].y = plotY + (dy === 0 ? (pos[c].y >= mapCy ? 1 : -1) : Math.sign(dy)) * hh;
+    }
+  };
+
+  for (let c = 0; c < C; c++) keepOut(c);
+  for (let it = 0; it < 36; it++) {
+    for (let i = 0; i < C; i++) {
+      for (let j = i + 1; j < C; j++) {
+        let dx = pos[j].x - pos[i].x, dy = pos[j].y - pos[i].y;
+        const dist = Math.hypot(dx, dy) || 1e-4;
+        const minD = rims[i] + rims[j] + FS2 * 0.45;
+        if (dist >= minD) continue;
+        const push = (minD - dist) * 0.52;
+        const ux = dx / dist, uy = dy / dist;
+        if (i === ownIdx) { pos[j].x += ux * push * 2; pos[j].y += uy * push * 2; }
+        else if (j === ownIdx) { pos[i].x -= ux * push * 2; pos[i].y -= uy * push * 2; }
+        else { pos[i].x -= ux * push; pos[i].y -= uy * push; pos[j].x += ux * push; pos[j].y += uy * push; }
+      }
+    }
+    for (let c = 0; c < C; c++) keepOut(c);
+  }
+
+  for (let c = 0; c < C; c++) {
+    const dx = pos[c].x - CL[c].x, dy = pos[c].y - CL[c].y;
+    if (dx === 0 && dy === 0) continue;
+    cxs[c] += dx; cys[c] += dy;
+    for (let i = 0; i < N; i++) if (comm[i] === c) { X[i] += dx; Y[i] += dy; }
+  }
+  notePlot = { x: plotX, y: plotY, w: targetW, h: targetH };
+  refreshGeometry();
+  R.setPositions(X, Y, rank, comm);
+}
+
 const mayTake = (real) => (real > 1 / 30 ? Math.min(250, real * 500) : 6);
 function frame(now, dt, wind, real = dt) {
   if (waysStale()) { AGG.gen = findWays(); AGG.ms = 0; }
@@ -2172,7 +2251,7 @@ function frame(now, dt, wind, real = dt) {
     if (want && want !== shownP) { prevShownP = (!state.deco || REDUCED) ? null : shownP; shownP = want; transT0 = now; }
     $('#loadp').textContent = `1:${shownP}`;
     if (r.done) {
-      loadDone = true; refreshGeometry(); ARR.BX = Float32Array.from(X); ARR.BY = Float32Array.from(Y); ARR.world = { ...world }; buildAggregates(); R.computeField(bounds, FS1, FS2); fit(false); measureHigh(); applyInitialView();
+      loadDone = true; clearHillsForNotePlot(); refreshGeometry(); ARR.BX = Float32Array.from(X); ARR.BY = Float32Array.from(Y); ARR.world = { ...world }; buildAggregates(); R.computeField(bounds, FS1, FS2); fit(false); measureHigh(); applyInitialView();
       state.loaded = true; resolveLoaded(); grid || refreshGeometry();
       develop($('#loading'), false, 400);
     }
@@ -3290,6 +3369,7 @@ window.graph = {
   views: () => ARR.views.map((v) => v.name),
   restore: (name) => { sched.wake(); return restoreView(name); },
   original: (on) => { sched.wake(); return showOriginal(on); },
+  noteGround: () => ({ loaded: state.loaded, plot: notePlot, hills: CL.map((c) => ({ name: c.name, ownWork: g.clusters[c.k]?.ownWork || 0, x: c.x, y: c.y, r: Math.max(c.r, c.core) })) }),
   ...mine.through(came.door),
 };
 const segDist = (px, py, ax, ay, bx, by) => { const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy, t = l2 > 1e-6 ? clamp(((px - ax) * dx + (py - ay) * dy) / l2, 0, 1) : 0; return Math.hypot(px - (ax + t * dx), py - (ay + t * dy)); };
@@ -3457,6 +3537,7 @@ const sched = createRest({
 
 mine.place(page({
   lies: (where, onMap) => { notesAt = where; pageAt = onMap; },
+  plot: () => notePlot,
   eye: () => ({ x: cam.x, y: cam.y, z: zoom(), w: Wc, h: Hc, home: z0 }), ink: pal,
   sea: () => ({ x: home.x, y: home.y - foot() / 2 / z0, w: (Wc - 56) / z0, h: (Hc - foot() - 44) / z0 }),
   clouds: () => (state.loaded ? CL.map((c) => ({ x: c.x, y: c.y, r: Math.max(c.r, c.core) + FS2 * 0.8 })) : null),
