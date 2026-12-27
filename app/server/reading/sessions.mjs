@@ -37,27 +37,35 @@ function parse(text) {
   return row;
 }
 
-export async function sessions(root) {
+export async function sessions(root, { forPace = false } = {}) {
   const rows = new Map();
   let names;
   try { names = await fs.readdir(location(root)); } catch (e) { if (e.code === 'ENOENT') return []; throw e; }
   for (const name of names.filter(s => /^\d{4}-\d{2}\.jsonl$/.test(s))) {
-    const { lines } = await read(root, name.slice(0, 7));
+    let lines;
+    try { ({ lines } = await read(root, name.slice(0, 7))); }
+    catch (e) { if (forPace) continue; throw e; }
     for (const text of lines) {
       const row = parse(text);
-      if (row && !(rows.get(row.id)?.end >= row.end)) rows.set(row.id, row);
+      if (!row) continue;
+      const was = rows.get(row.id);
+      if (!was || was.end < row.end || (was.end === row.end && was.paceSeconds < row.paceSeconds)) rows.set(row.id, row);
     }
   }
   return [...rows.values()].sort((a, b) => a.start.localeCompare(b.start));
 }
 
-function keep(root, row) {
+function keep(root, row, withdraw) {
   const month = row.start.slice(0, 7);
   return untilKept(async () => {
     const { file, raw, lines } = await read(root, month);
     const i = lines.findIndex(s => parse(s)?.id === row.id);
-    lines[i < 0 ? lines.length : i] = JSON.stringify(row);
-    await atomicWriteFile(file, lines.join('\n') + '\n', {
+    if (withdraw) {
+      const old = parse(lines[i]);
+      if (!old || old.start !== row.start || old.paceSeconds || old.end > row.end) return;
+      lines.splice(i, 1);
+    } else lines[i < 0 ? lines.length : i] = JSON.stringify(row);
+    await atomicWriteFile(file, lines.length ? lines.join('\n') + '\n' : '', {
       lastLook() { location(root, month); holdsNow(file, raw); },
     });
   });
@@ -69,17 +77,20 @@ export async function openClock(root, now = Date.now) {
   let writing;
   const pending = new Map();
   function flush() {
-    if (writing) return writing;
+    if (writing) return writing.then(() => pending.size ? flush() : undefined);
     writing = (async () => {
-      while (pending.size) {
-        const [id, row] = pending.entries().next().value;
-        await keep(root, row);
-        if (pending.get(id) === row) pending.delete(id);
+      let error;
+      for (const [id, item] of pending) {
+        try { await keep(root, item.row, item.withdraw); }
+        catch (e) { error = e; continue; }
+        if (pending.get(id) === item) pending.delete(id);
+        else { const next = pending.get(id); pending.delete(id); pending.set(id, next); }
       }
+      if (error) throw error;
     })().finally(() => { writing = null; });
     return writing;
   }
-  const tick = readingClock({ now, history: await sessions(root), save: row => pending.set(row.id, row) });
+  const tick = readingClock({ now, history: await sessions(root, { forPace: true }), save: (row, withdraw) => pending.set(row.id, { row, withdraw }) });
   return {
     observe(...args) {
       tick(...args);

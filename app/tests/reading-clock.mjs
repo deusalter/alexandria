@@ -15,7 +15,7 @@ const close = (name, actual, expected) => assert.ok(Math.abs(actual - expected) 
 function reader(date = '2026-04-12T22:00:00Z') {
   let t = Date.parse(date);
   const rows = new Map(), now = () => t;
-  const observe = readingClock({ now, save: row => rows.set(row.id, row) });
+  const observe = readingClock({ now, save: (row, withdraw) => withdraw ? rows.delete(row.id) : rows.set(row.id, row) });
   const see = (event, view, win = 'one') => observe(win, event, view);
   const pass = seconds => { t += seconds * 1000; };
   function read(seconds, win) {
@@ -121,6 +121,29 @@ for (const [time, day] of [['2026-01-01T04:59:30Z', '2025-12-31'], ['2026-03-08T
 }
 assert.equal(readingDay('2026-11-01T09:00:00Z'), '2026-11-01');
 
+{
+  const { see, read, truth } = reader();
+  see('focus', page(0, 10)); read(30); see('move', page(10, 600));
+  read(40 * 60); see('move', page(610, 600)); see('blur');
+  const [row] = truth('a slow opening never teaches a forty-minute absence', 30 + 600 * 60 / 220, 610);
+  assert.equal(row.paceSeconds, 30);
+}
+for (const event of ['blur', 'end']) {
+  const { see, read, truth } = reader();
+  see('focus', page(0, 220)); read(60); see(event, page(0, 220)); read(200);
+  truth(event + ' with a view still stops', 60, 220);
+}
+{
+  const { see, read, pass, truth } = reader();
+  see('focus', page(0, 100, { kind: 'aside' }));
+  for (let i = 0; i < 6; i++) { read(40); pass(300); see('pulse'); }
+  truth('several sleeps during one note', 120, 0);
+}
+{
+  const { see, read, truth } = reader();
+  see('focus', page(0)); read(30); see('move', page(0, 480)); read(90); see('end');
+  truth('widening the window', 120, 480, 240);
+}
 const root = await fs.mkdtemp(path.join(os.tmpdir(), 'reading-'));
 try {
   const { now, pass } = reader('2026-04-30T23:59:30Z');
@@ -151,6 +174,17 @@ try {
   assert.equal(restored.length, 2);
   assert.equal(restored[1].words, 80);
   console.log('PASS failed save retried and personal pace learned after restart');
+  const big = await openClock(root, now);
+  big.observe('one', 'focus', page(0, 1200));
+  for (let i = 0; i < 4; i++) { pass(10); big.observe('one', 'pulse'); }
+  await big.flush();
+  assert.equal((await sessions(root)).at(-1).seconds, 40);
+  pass(8); big.observe('one', 'move', page(1200, 1200)); await big.flush();
+  assert.deepEqual(await sessions(root), restored);
+  big.observe('one', 'focus', page(1200, 1200));
+  pass(20); big.observe('one', 'jump', page(9000)); await big.flush();
+  assert.equal((await sessions(root)).at(-1).seconds, 20);
+  console.log('PASS large spreads checkpoint before a minute, retract skimming and keep time before jumps');
   await fs.symlink(file, path.join(root, 'reading/sessions/2026-06.jsonl')).then(
     () => assert.rejects(sessions(root), /Expected a reading file/),
     e => { if (e.code !== 'EPERM') throw e; });
