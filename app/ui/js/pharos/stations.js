@@ -5,7 +5,7 @@
 //      only Moby-Dick burns. Touching it opens the marked sentence once, right where the stone sits.
 //   3. Writing: light falls on an empty sheet beside the waiting mark, ready to quote; what you write
 //      is kept verbatim as a real note on Continue (never lost on error or back navigation, never saved on Skip).
-import { A, api, refresh } from '../archive.js';
+import { A, api, openChapter, putNote, refresh } from '../archive.js';
 import { h } from '../dom.js';
 import { announce } from '../pieces.js';
 import { currentTheme } from '../themes.js';
@@ -72,7 +72,7 @@ async function loadStarterMaterial() {
   };
 }
 
-/** Persist the highlight ONLY on completion, strictly against the real starter Moby-Dick workId & verified chapter. */
+/** Persist the highlight ONLY on completion, anchored to the real starter Moby-Dick block & offsets so Reader shows it. */
 async function keepMarkInArchive(quote, mat) {
   try { sessionStorage.setItem('pharos.mark', JSON.stringify({ quote, book: 'Moby-Dick', chapter: mat?.title || 'Loomings' })); } catch {}
   const workId = mat?.mobyWorkId;
@@ -82,9 +82,22 @@ async function keepMarkInArchive(quote, mat) {
   const suffix = mat.mobyChapterSuffix;
   const ch = (work.toc || []).find((c) => (suffix && c.textId === `t-${workId.slice(2)}-${suffix}`) || /loomings/i.test(c.title || ''));
   if (!ch) return;
-  const exists = (A.annotations || []).some((a) => a.workId === workId && a.textId === ch.textId && a.quote === quote);
+  const full = await openChapter(ch.textId).catch(() => null);
+  const blocks = full?.blocks || A.get(ch.textId)?.blocks || [];
+  let hit = null, start = -1, matched = quote;
+  for (const b of blocks) {
+    const text = String(b.text || '');
+    const idx = text.indexOf(quote);
+    if (idx >= 0) { hit = b; start = idx; matched = quote; break; }
+  }
+  if (!hit) return;
+  const end = start + matched.length;
+  const exists = (A.annotations || []).some((a) => a.workId === workId && a.textId === ch.textId && a.quote === matched);
   if (exists) return;
-  await api('POST', '/api/annotations', { workId, textId: ch.textId, quote, kind: 'highlight', note: '' }).catch(() => {});
+  const res = await api('POST', '/api/annotations', {
+    workId, textId: ch.textId, block: hit.id, start, end, quote: matched, kind: 'highlight', note: '',
+  }).catch(() => null);
+  if (res?.annotation) putNote(res.annotation.id, res.annotation);
 }
 
 /** Save the person's writing verbatim as a real note (throws on failure so Continue never discards a draft). */
@@ -102,6 +115,8 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
 
   let active = 0; // 0 = arrival, 1 = reading, 2 = sky, 3 = writing
   let destroyed = false;
+  let saving = false;
+  let saveGen = 0;
   let material = null;
   let loading = null;
   let markedQuote = DEFAULT_QUOTE;
@@ -109,6 +124,7 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
   let draftText = '';
   let timers = [];
   let keyHandler = null;
+  let cleanupStation = null;
 
   const later = (fn, ms) => { const id = setTimeout(() => { if (!destroyed) fn(); }, ms); timers.push(id); return id; };
   const clearTimers = () => { timers.forEach(clearTimeout); timers = []; };
@@ -232,7 +248,7 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
     const moby = mat.books.find((b) => b.name === 'moby-dick') || mat.books[0];
     const others = mat.books.filter((b) => b !== moby).slice(0, 9);
     const ordered = [...others.slice(0, 5), moby, ...others.slice(5)];
-    const slots = window.innerWidth <= 760 ? PHONE_SKY_SLOTS : SKY_SLOTS;
+    const stoneEls = [];
 
     const openMarked = () => {
       if (opened) { enter(3); return; }
@@ -249,21 +265,33 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
       if (!autoOpen) requestAnimationFrame(() => { if (!destroyed && active === 2) nextBtn.focus({ preventScroll: true }); });
     };
 
-    ordered.forEach((book, idx) => {
-      const slot = slots[idx] || { x: 50 + (idx % 4) * 10, y: 20 + Math.floor(idx / 4) * 16 };
+    const placeStones = () => {
+      const slots = window.innerWidth <= 760 ? PHONE_SKY_SLOTS : SKY_SLOTS;
+      stoneEls.forEach((stone, idx) => {
+        const slot = slots[idx] || { x: 50 + (idx % 4) * 10, y: 20 + Math.floor(idx / 4) * 16 };
+        stone.style.left = `${slot.x}%`;
+        stone.style.top = `${slot.y}%`;
+      });
+    };
+
+    ordered.forEach((book) => {
       const isLit = book === moby;
       const label = book.short || book.title;
       const stone = h('button', {
         type: 'button', class: isLit ? 'ph-stone is-lit' : 'ph-stone',
-        style: { left: `${slot.x}%`, top: `${slot.y}%`, '--stone': book.spineColor || '#4A3E32' },
+        style: { '--stone': book.spineColor || '#4A3E32' },
         'aria-label': isLit ? `${label}, marked sentence` : label,
         'aria-expanded': isLit ? 'false' : null,
         tabindex: isLit ? '0' : '-1',
         onclick: () => { if (isLit) openMarked(); },
       }, h('span', { class: 'ph-gem', 'aria-hidden': 'true' }), h('span', { class: 'ph-stone-name' }, label));
       if (isLit) litBtn = stone;
+      stoneEls.push(stone);
       sky.append(stone);
     });
+    placeStones();
+    window.addEventListener('resize', placeStones);
+    cleanupStation = () => window.removeEventListener('resize', placeStones);
 
     const wrap = h('div', { class: 'ph-station ph-s2' }, sky, cue);
     layer.append(wrap);
@@ -287,7 +315,6 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
   /** Station 3: empty writing sheet beside the lit paper quote card; verbatim save with retry on failure. */
   function renderStation3(mat) {
     layer.replaceChildren();
-    let saving = false;
 
     const editor = h('textarea', { class: 'ph-editor', rows: '9', 'aria-label': 'Write a line', placeholder: '' });
     editor.value = draftText;
@@ -319,6 +346,7 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
     const finish = async () => {
       if (saving) return;
       saving = true;
+      const gen = ++saveGen;
       editor.readOnly = true;
       continueBtn.disabled = true;
       quoteBtn.disabled = true;
@@ -326,9 +354,13 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
       errEl.textContent = '';
       try {
         await keepNoteInArchive(editor.value);
+        if (destroyed || gen !== saveGen) return;
         if (didMark) await keepMarkInArchive(markedQuote, mat);
-        if (!destroyed && onDone) onDone({ quote: markedQuote, wrote: Boolean(editor.value.trim()) });
+        if (destroyed || gen !== saveGen) return;
+        saving = false;
+        if (onDone) onDone({ quote: markedQuote, wrote: Boolean(editor.value.trim()) });
       } catch (e) {
+        if (destroyed || gen !== saveGen) return;
         saving = false;
         editor.readOnly = false;
         continueBtn.disabled = false;
@@ -351,6 +383,7 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
       else if (e.altKey && (e.key === 'q' || e.key === 'Q')) { e.preventDefault(); quoteIntoSheet(); }
     });
     keyHandler = (e) => {
+      if (saving) return true;
       if (e.target === editor || e.target?.closest?.('.ph-skip')) return false;
       if (e.key === 'ArrowLeft') { enter(2); return true; }
       return false;
@@ -359,13 +392,15 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
   }
 
   async function enter(idx, opts = {}) {
+    if (saving) return;
     clearTimers();
+    if (cleanupStation) { cleanupStation(); cleanupStation = null; }
     active = idx;
     keyHandler = null;
     if (onStation) onStation(idx);
     if (idx === 0) { layer.replaceChildren(); return; }
     const mat = material || await ensureMaterial();
-    if (destroyed || active !== idx) return;
+    if (destroyed || active !== idx || saving) return;
     if (idx === 1) renderStation1(mat);
     else if (idx === 2) renderStation2(mat, opts);
     else if (idx === 3) renderStation3(mat);
@@ -373,9 +408,10 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
 
   return {
     get active() { return active; },
+    get saving() { return saving; },
     enter,
     handleKey: (e) => (keyHandler ? keyHandler(e) : false),
     preload: () => ensureMaterial(),
-    destroy() { destroyed = true; clearTimers(); keyHandler = null; layer.remove(); },
+    destroy() { destroyed = true; saving = false; saveGen++; clearTimers(); if (cleanupStation) { cleanupStation(); cleanupStation = null; } keyHandler = null; layer.remove(); },
   };
 }

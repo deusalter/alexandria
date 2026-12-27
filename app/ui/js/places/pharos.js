@@ -18,6 +18,7 @@ export function mount(main, route, ctx) {
   main.append(root);
 
   const leave = () => {
+    if (stations?.saving) return;
     if (behind()) ctx.back();
     else ctx.go(leftOff() || '#library', { replace: true });
   };
