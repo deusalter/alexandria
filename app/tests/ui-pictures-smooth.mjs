@@ -198,10 +198,30 @@ try {
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#library`);
     await page.waitForSelector('#main .page');
 
-    // Measure a plain page's own frame pace first in the same run so smoothness limits stay strict on fast machines
-    // while reflecting shared-runner baseline pace.
+    // Measure a plain page's own frame pace first in the same run (after initial load settles, with a gentle 1px tick
+    // so headless Chromium actually drives rAF at its real cadence) so limits stay strict on fast machines while
+    // reflecting this runner's baseline pace.
+    await page.waitForTimeout(400);
     const baseline = await profile(cdp, page, 'plain-baseline', async () => {
-      await page.waitForTimeout(1000);
+      await page.evaluate(
+        () =>
+          new Promise(done => {
+            const dot = document.createElement('div');
+            dot.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0.01;pointer-events:none';
+            document.body.append(dot);
+            let n = 0;
+            const end = performance.now() + 900;
+            const tick = () => {
+              dot.style.transform = `translate3d(${n++ & 1}px,0,0)`;
+              if (performance.now() < end && n < 60) requestAnimationFrame(tick);
+              else {
+                dot.remove();
+                done();
+              }
+            };
+            requestAnimationFrame(tick);
+          }),
+      );
     });
     const p95Limit = +(Math.max(16.7, baseline.p95) + 10).toFixed(1);
 
