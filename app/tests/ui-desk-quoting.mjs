@@ -27,6 +27,18 @@ const marker = (more = '') => `<!-- ax-quote id="q-001" work="w-phaedrus" text="
 const slowly = async (p, sel) => { await p.hover(sel); await p.mouse.down(); await p.waitForTimeout(150); await p.mouse.up(); };
 
 const checks = [
+  () => check('Type in Beside leaves the book at its full width behind the panel', async () => {
+    const { p } = await open('Next.'); await beside(p);
+    const pane = p.locator('.desk-beside'), width = () => pane.locator('.page-run').evaluate(el => el.clientWidth);
+    for (const w of [1280, 1000]) {
+      await p.setViewportSize({ width: w, height: 800 });
+      const before = await width();
+      await pane.getByRole('button', { name: 'Type', exact: true }).click();
+      await pane.locator('.type-sheet').waitFor();
+      equal(await width(), before, 'book beside a draft at ' + w);
+      await p.keyboard.press('Escape');
+    }
+  }),
   () => check('leaving words out and adding your own in brackets is fair; another word is not', () => {
     const book = 'for this discovery of yours will create forgetfulness in the learners\' souls'; equal(['this discovery … will create forgetfulness', '[T]his discovery of yours', 'in the learners’ souls', 'this invention of yours', '…', 'forgetfulness … discovery', '« this discovery of yours »', "'this discovery … forgetfulness'"].map((x) => fair(x, book)), [true, true, true, false, false, false, true, true], 'fair');
     equal(unlike('This invention of yours,', 'this discovery of yours'), [['this', false], ['discovery', true], ['of yours', false]], 'the word that differs'); equal(unlike('one two', 'one and two or'), [['one', false], ['and', true], ['two', false], ['or', true]], 'words left out'); equal([fitted('This invention,', 'this discovery'), fitted('that one', 'this one.')], ['This discovery,', 'this one.'], 'in your sentence'); equal(marksIn('a ' + marker()).map((m) => [m.from, m.work, m.block]), [[2, 'w-phaedrus', BLOCK]], 'read');
