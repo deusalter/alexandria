@@ -1,0 +1,51 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { equal, ok, openReader } from './helpers/reader.mjs';
+
+const moby = 'w-moby-dick', walden = 'w-walden-and-on-the-duty-of-civil-disobedience';
+const t = await openReader([moby, walden]);
+const folder = path.join(t.dir, 'reading', 'sessions');
+fs.mkdirSync(folder, { recursive: true });
+function sitting(book, day, hour, from) {
+  const dir = path.join(t.dir, 'books', book, 'text');
+  const chapter = fs.readdirSync(dir).filter(f => f.endsWith('.json'))
+    .map(f => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'))).find(c => c.words > 1200);
+  const start = Date.UTC(2026, 11, day, hour);
+  return { id: book + '-' + day + '-' + hour, book, chapter: chapter.id,
+    start: new Date(start).toISOString(), end: new Date(start + 120000).toISOString(),
+    from, to: from + 400, kind: 'read', words: 400, seconds: 120, paceSeconds: 120, paceWords: 400, pages: 1.6, printed: false };
+}
+const rows = [sitting(moby, 23, 17, 0), sitting(moby, 24, 18, 100), sitting(walden, 24, 19, 0), sitting(walden, 24, 20, 800)];
+const save = () => fs.writeFileSync(path.join(folder, '2026-12.jsonl'), rows.map(r => JSON.stringify(r)).join('\n') + '\n');
+save();
+await t.runner.check('two books one evening, two passages with a gap, a reading on the day before', async () => {
+  const p = await t.page('#your-reading', { ready: '.yr-cord', query: '?theme=legenda' });
+  const volume = p.locator('.yr-chosen'), sentence = p.locator('.yr-sentence');
+  await p.waitForFunction(() => document.querySelectorAll('.yr-band').length === 3);
+  equal(await volume.locator('.yr-band').count(), 2, 'the unread gap is left blank');
+  ok(/4 minutes\s+with Walden/.test(await sentence.innerText()), 'only time in this book');
+  equal(await p.locator('.yr-dates [aria-pressed=true] span').innerText(), '6 min', 'whole evening');
+  ok((await p.innerText('.yr-stats')).includes('200 words a minute'), 'pace');
+  const other = p.locator('button.yr-volume');
+  await other.press('Enter');
+  ok(/2 minutes\s+with Moby/.test(await sentence.innerText()), 'other book');
+  await p.locator('.yr-dates [aria-pressed=true]').press('ArrowLeft');
+  ok((await p.innerText('.yr-when')).includes('23 December'), 'previous day');
+  await p.locator('.yr-dates [aria-pressed=true]').press('ArrowRight');
+  ok((await sentence.innerText()).includes('Walden'), 'newest book');
+  const ranges = await p.evaluate(async () => {
+    const { bands } = await import('/ui/reading/first-days.js');
+    const chapters = [{ id: 'a', words: 300 }, { id: 'b', words: 700 }];
+    const row = { chapter: 'b', from: 100, to: 400, words: 300 };
+    return bands(chapters, [row, { ...row, chapter: 'gone' }, { ...row, to: 800 }, { ...row, words: 0 }]);
+  });
+  equal(JSON.stringify(ranges), '[[0.4,0.7]]', 'whole book positions, only known passages');
+});
+for (const day of [16, 17, 18, 19, 20]) rows.push(sitting(moby, day, 19, 0));
+save();
+await t.runner.check('seven days use the whole calendar', async () => {
+  const p = await t.page('#your-reading', { ready: '.yr-mark' });
+  equal(await p.locator('.yr-evening').count(), 0, 'no short history');
+  equal(await p.locator('.yr-mark').count(), 7, 'all days present');
+});
+await t.finish();

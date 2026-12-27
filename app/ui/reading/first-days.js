@@ -31,10 +31,12 @@ function markEdge(edge, w, rows, ribbon) {
     const ranges = bands(texts, rows);
     for (const [a, b] of ranges) edge.append(h('span', { class: 'yr-band',
       style: { top: a * 100 + '%', height: (b - a) * 100 + '%' } }));
-    if (ribbon && ranges.length) {
-      const end = ranges.at(-1)[1];
+    if (ribbon) {
+      // Even without a known position the day counts. Tie its mark to
+      // the top of the binding and leave the edge uncoloured.
+      const end = ranges.at(-1)?.[1];
       const svg = shape('svg', { class: 'yr-cord', 'aria-hidden': 'true' });
-      edge.lastChild.append(svg);
+      (edge.lastChild || edge).append(svg);
       draw(svg, { ...ribbon, ribbon: end > .58 ? 'low' : 'high' });
     }
   }).catch(() => {}); // The cover and the recorded time can still be shown.
