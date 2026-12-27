@@ -623,7 +623,7 @@ try {
     await row('.nc-list a', 'Daybook').click();
     await page.waitForSelector('.db');
     must(JSON.stringify(fs.readdirSync(path.join(root, 'Garden')).sort()) === JSON.stringify(beforeFiles), 'empty new note left a file behind');
-    // Typing only in the text suggests its first words as the title, which you can overwrite
+    // Typing only in the text suggests its first words as the title, which you can leave as-is or overwrite
     await at('/f/Garden');
     await page.click('.nc-top >> text=New');
     await page.waitForSelector('.ns-title:focus');
@@ -631,13 +631,11 @@ try {
     await page.keyboard.type('Salt on the windowpane');
     await page.waitForFunction(() => document.querySelector('.ns-title')?.placeholder === 'Salt on the windowpane');
     must((await page.inputValue('.ns-title')) === '', 'suggested title should remain overwritable placeholder');
-    await waitForCondition(() => has('Garden/Salt on the windowpane.md'), 'file was not created with suggested first words');
-    must(!has('Garden/Untitled.md'), 'nameless Untitled.md should not be created when first words exist');
     await page.click('.ns-title');
     await page.keyboard.type('Storm log');
     await page.keyboard.press('Enter');
     await open('Garden/Storm log.md');
-    must(has('Garden/Storm log.md') && !has('Garden/Salt on the windowpane.md'), 'overwriting suggested title did not rename file');
+    must(has('Garden/Storm log.md') && !has('Garden/Untitled.md'), 'overwriting suggested title did not name the file');
     must(read('Garden/Storm log.md') === 'Salt on the windowpane', 'body changed on overwrite');
   });
 

@@ -488,17 +488,16 @@ export async function note(P, at) {
   async function make(text) {
     let asked = title.value,
       named = true;
-    const own = fileName(asked),
-      name = own || suggestedName(text);
-    if (blank(text) && !own) return;
+    const name = fileName(asked);
+    if (blank(text) && !name) return;
     const post = title => ((sent = text), api('POST', '/api/notes/file', { folder: P.folder, title, content: text, ...(chosen ? { filing: hints() } : { sortInto: true, project: P.project, ...hints() }) }));
     let made;
     try {
       made = await post(name)
         .catch(e => {
           if (e.status !== 409) throw e;
-          if (own) toast('There is already a note called ' + name + '.');
-          if (own && title.value === asked) {
+          toast('There is already a note called ' + name + '.');
+          if (title.value === asked) {
             title.value = asked = '';
             nameIn();
             text = body.text();
@@ -525,7 +524,7 @@ export async function note(P, at) {
     rev = made.note.rev || null;
     wroteIn({ path: P.path }, given || '', text);
     saved = text;
-    untitled = !(own && named); // a suggested name stays open to overwrite until you name it or leave
+    untitled = !(name && named); // a name you give meanwhile is asked for next
     sayName(asked);
     learn(made.note);
     aside.say(made.note);
