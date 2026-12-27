@@ -15,6 +15,9 @@ const send = Worker.prototype.postMessage;
 let calls = 0, cancel;
 try {
   await generateSyntheticArchive({ archiveDir: dir, books: 12, chapters: 4, notes: 20, seed: 3, force: true });
+  const notes = path.join(dir, 'memory', 'notes');
+  await fs.mkdir(notes, { recursive: true });
+  await fs.writeFile(path.join(notes, 'Ledger.md'), 'Halcyon gorse blossoms');
   const idx = retainArchiveIndex(dir);
   await idx.sync({ force: true });
   Worker.prototype.postMessage = function (message, ...args) {
@@ -36,6 +39,9 @@ try {
     assert.deepEqual(worker, direct);
     return worker;
   };
+  const empty = await same({ q: 'halcyon gorse', near: 'halcyon gorse' });
+  assert.equal(empty.total, 0);
+  assert.ok(empty.counts.memory > 0, 'other kinds still count');
   const page = await same({ q: 'the', limit: 4 });
   assert.ok(page.hits.length);
   await same({ q: 'the', offset: 4, limit: 3 });

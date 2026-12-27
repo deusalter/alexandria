@@ -1468,18 +1468,6 @@ export async function searchArchive(archiveDir, opts = {}, snapshot = null) {
     // the words in a row before those that are close together, and these before the same words scattered about, each part in
     // the order of its rank (HOW of ui/js/match.js, which says the same of what the page holds).
     const kindOf = (id) => (dense ? kindCode[id] : sparseMap.get(id)?.kc), one = parsed.phrases.length + parsed.terms.length < 2;
-    const halves = [parsed.whole, parsed].map((half, i) => {
-      const any = half && (i ? null : saidSo(idx, half.ftsMatch, kindOf)); // null: all of them
-      return !half || any?.size === 0 ? null : { half, any, row: saidSo(idx, half.asTyped?.fts, kindOf), near: saidSo(idx, half.near, kindOf) };
-    });
-    const [whole, growing] = halves, phrase = Boolean(whole) && isPhrase(parsed.phrases.concat(parsed.terms).length > 1 ? tokenizeWords(parsed.raw.replace(/"/g, ' ')) : []);
-    const saidHow = (id) => {
-      if (whole?.row.has(id)) return HOW.row;
-      if (phrase && growing.row.has(id)) return HOW.phrase;
-      if (whole?.any.has(id)) return whole.near.has(id) ? HOW.near : HOW.apart;
-      return growing.row.has(id) ? HOW.rowGrows : growing.near.has(id) ? HOW.nearGrows : HOW.apartGrows;
-    };
-    const inARow = (how) => how === HOW.row || how === HOW.phrase || how === HOW.rowGrows;
     // After the words in a row come the chapters that answer it as a question, whether or not they have each of its words.
     const near = opts.near && !scopeWorkId && (!allowedKindCodes || allowedKindCodes.has(1))
       ? await nearestChapters(idx, opts.near, meta, (id) => !inGuide(id) && (!authorAllowed || authorAllowed[dense ? authorIdx[id] : sparseMap.get(id)?.ai])) : null;
@@ -1491,6 +1479,22 @@ export async function searchArchive(archiveDir, opts = {}, snapshot = null) {
       const less = new Set(nearFirst.filter((id) => !found.has(id))); // these lack one of the words
       nearest = { rows: near.rows, more: less.size, less };
     }
+    // Thousands of notes can match a common phrase that is in no book.
+    // Count them below as usual, without ranking them for a passage page
+    // that will have no hits. Include the nearest chapters in this test.
+    const noPassage = opts.kind === 'passage' && !ftsRows.some(r => kindOf(r.doc_id) === 1);
+    const halves = noPassage ? [null, { row: new Set(), near: new Set() }] : [parsed.whole, parsed].map((half, i) => {
+      const any = half && (i ? null : saidSo(idx, half.ftsMatch, kindOf)); // null: all of them
+      return !half || any?.size === 0 ? null : { half, any, row: saidSo(idx, half.asTyped?.fts, kindOf), near: saidSo(idx, half.near, kindOf) };
+    });
+    const [whole, growing] = halves, phrase = Boolean(whole) && isPhrase(parsed.phrases.concat(parsed.terms).length > 1 ? tokenizeWords(parsed.raw.replace(/"/g, ' ')) : []);
+    const saidHow = (id) => {
+      if (whole?.row.has(id)) return HOW.row;
+      if (phrase && growing.row.has(id)) return HOW.phrase;
+      if (whole?.any.has(id)) return whole.near.has(id) ? HOW.near : HOW.apart;
+      return growing.row.has(id) ? HOW.rowGrows : growing.near.has(id) ? HOW.nearGrows : HOW.apartGrows;
+    };
+    const inARow = (how) => how === HOW.row || how === HOW.phrase || how === HOW.rowGrows;
     // Where the last word stands itself somewhere, a row that ends in a longer one comes after the answers that have your
     // words to the letter, and before the rest. A last word of two or three letters begins too many others ("sin", "sinister"):
     // an answer that has only such a one waits among its like.
@@ -1629,10 +1633,10 @@ export async function searchArchive(archiveDir, opts = {}, snapshot = null) {
       if (!signal || opts.kind !== 'passage' || order !== 'relevance' ||
           idx.inMemory || idx.readOnly || getActiveArchiveIndex(archiveDir) !== idx) return rank(idx);
       const rev = idx.getRevision();
-      const rules = await privacyVersion(archiveDir);
-      const result = await readJob(archiveDir, {
-        kind: 'passages', file: idx.dbPath, dir: idx.archiveDir, query, rev,
-      }, { signal });
+      const [rules, result] = await Promise.all([
+        privacyVersion(archiveDir),
+        readJob(archiveDir, { kind: 'passages', file: idx.dbPath, dir: idx.archiveDir, query, rev }, { signal }),
+      ]);
       if (idx.closed || getActiveArchiveIndex(archiveDir) !== idx) break;
       const current = await privacyVersion(archiveDir);
       signal.throwIfAborted();
