@@ -298,7 +298,7 @@ export function mount(host, route, ctx) {
     if (hide && flow.type.turned && !ctx.quote && !foot.matches(':hover') && !document.getElementById('head')?.matches(':hover')) { clearTimeout(resting); away(true); }
     else wake();
   }
-  const panel = makePanel({ host: root, book, here: () => at, width: sideWidth, earlier: book.work.guide || ctx.quote ? null : daysHref(`notes/${book.work.id}.jsonl`), page: book.work.guide || ctx.quote ? null : `#human-memory/marks/${book.work.id}?find=`,
+  const panel = makePanel({ host: root, book, store, here: () => at, width: sideWidth, earlier: book.work.guide || ctx.quote ? null : daysHref(`notes/${book.work.id}.jsonl`), page: book.work.guide || ctx.quote ? null : `#human-memory/marks/${book.work.id}?find=`,
     go: async (p) => { if (!panel.from) panel.from = spot(); const there = await go(p); highlight(looking); return there; }, back: () => { const p = panel.from; panel.from = null; returning = p && comeBack(p); },
     stay: () => { const p = panel.from; panel.from = null; if (p) { trail.push({ ...p, to: flow.active.id }); landed(); } },
     bookmarks: () => bookmarks().sort((a, b) => upTo(a.textId, a.frac) - upTo(b.textId, b.frac)),
