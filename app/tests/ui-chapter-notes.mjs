@@ -55,6 +55,10 @@ try {
   await page.getByText('Nothing found', { exact: true }).waitFor();
   assert.equal(await pair.count(), 0);
   assert.equal(await page.innerText('.thr-read-notes summary'), 'Read 3 notes');
+  await page.locator('.thr-read-notes summary').focus();
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.thr[data-work] .thr-close')).opacity === '1');
+  await page.keyboard.press('Escape');
+  await page.locator('.thr-read-notes').waitFor({ state: 'detached' });
   assert.deepEqual(errors, []);
 } finally {
   await browser.close(); await srv.close(); resetConversationRunner();
