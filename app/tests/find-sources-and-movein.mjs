@@ -182,6 +182,20 @@ try {
     });
     assert.deepEqual(found.obsidian.map((v) => v.name), ['Documents'], 'archive real target must be excluded even when archiveDir is a link');
     assert.deepEqual(found.books, [], 'descendants of an unselected vault and links to the archive must never be enumerated');
+
+    // Even when the active archive sits inside a registered vault (so that vault is omitted from display),
+    // the vault root remains protected and its sibling book folders are never enumerated.
+    const nestedArchive = path.join(docsVault, 'Archive');
+    fs.mkdirSync(nestedArchive, { recursive: true });
+    const foundNested = await findAllSources(nestedArchive, {
+      platform: process.platform,
+      homedir: privHome,
+      obsidianConfigPath: cfg,
+      calibreConfigDir: path.join(privHome, 'no-calibre'),
+      zoteroProfileRoot: path.join(privHome, 'no-zotero'),
+    });
+    assert.equal(foundNested.obsidian.some((v) => v.name === 'Documents'), false, 'vault containing active archive is omitted');
+    assert.deepEqual(foundNested.books, [], 'book folders inside an archive-overlapping registered vault must never be enumerated');
   });
 
   // ---------- 2. Realistic ~2,300-note / ~190-folder student-novelist vault ----------
@@ -304,6 +318,23 @@ try {
     add('Glass Kiln/Ash.md', 'First scene.\n');
     add('Glass Kiln/Fire.md', 'Second scene.\n');
 
+    //   5. Top-level "Novel" holding ~20 folders, two empty bare-date notes directly in it, and a real draft two levels down
+    add('Novel/2026-10-12.md', '');
+    add('Novel/2026-11-25.md', '');
+    for (let i = 1; i <= 17; i += 1) {
+      add(`Novel/Folder ${String(i).padStart(2, '0')}/Note.md`, 'Planning note.\n');
+    }
+    for (let ch = 1; ch <= 4; ch += 1) {
+      add(`Novel/Salt/Act 1 - Volume 1/Draft/${String(ch).padStart(2, '0')}-tide.md`, `Salt chapter ${ch}.\n`);
+    }
+
+    //   6. Numbered novel folders with their own Draft plus two loose planning notes in Novels
+    add('Novels/Schedule.md', 'Release schedule.\n');
+    add('Novels/01 Amber/Draft/01 Lake.md', 'Lake prose.\n');
+    add('Novels/01 Amber/Draft/02 Sea.md', 'Sea prose.\n');
+    add('Novels/02 Slate/Draft/01 Winter.md', 'Winter prose.\n');
+    add('Novels/02 Slate/Draft/02 Snow.md', 'Snow prose.\n');
+
     assert.ok(totalNotes >= 2100, `expected ~2,300 notes, built ${totalNotes}`);
 
     const dry = await dryRunObsidianVault(archive, { vaultPath: vault });
@@ -323,7 +354,8 @@ try {
     assert.equal(byPath.get('Sources/Images')?.suggest, 'notes');
     assert.equal(byPath.get('raw')?.suggest, 'notes');
     assert.equal(byPath.get('Logs')?.suggest, 'notes');
-    assert.equal(byPath.get('Novels')?.suggest, 'notes', 'Novels with Index.md must not merge child works');
+    assert.equal(byPath.get('Novels')?.suggest, 'notes', 'Novels with Index.md and Schedule.md must not merge child works');
+    assert.equal(byPath.get('Novel')?.suggest, 'notes', 'Novel with two bare-date notes and a real draft deeper down must stay notes');
     assert.equal(byPath.get('Novel/Editor memory')?.suggest, 'notes');
     assert.equal(byPath.get('Novel/Old world')?.suggest, 'notes');
     assert.equal(byPath.get('Novel/Prose tool')?.suggest, 'notes');
@@ -341,6 +373,9 @@ try {
         'Glass Kiln',
         'Harbour Fog/Act 1 - Volume 1',
         'New Shore/Draft',
+        'Novel/Salt/Act 1 - Volume 1/Draft',
+        'Novels/01 Amber/Draft',
+        'Novels/02 Slate/Draft',
         'Novels/Field/Draft',
         'Novels/Sky/Draft',
         'The Salt Assize/Draft',
@@ -349,14 +384,25 @@ try {
     );
 
     // 4. Work titles are the novels' names, never "Draft", "Book", or "Act 1 - Volume 1"
-    const titled = manuscriptTitles(['The Salt Assize/Draft', 'Harbour Fog/Act 1 - Volume 1', 'Dusk/Book', 'New Shore/Draft', 'Novels/Sky/Draft', 'Novels/Field/Draft', 'Copper Lantern'], 'Student Vault');
+    const titled = manuscriptTitles(['The Salt Assize/Draft', 'Harbour Fog/Act 1 - Volume 1', 'Dusk/Book', 'New Shore/Draft', 'Novel/Salt/Act 1 - Volume 1/Draft', 'Novels/Sky/Draft', 'Novels/Field/Draft', 'Copper Lantern'], 'Student Vault');
     assert.equal(titled.get('The Salt Assize/Draft'), 'The Salt Assize');
     assert.equal(titled.get('Harbour Fog/Act 1 - Volume 1'), 'Harbour Fog');
     assert.equal(titled.get('Dusk/Book'), 'Dusk');
     assert.equal(titled.get('New Shore/Draft'), 'New Shore');
+    assert.equal(titled.get('Novel/Salt/Act 1 - Volume 1/Draft'), 'Salt');
     assert.equal(titled.get('Novels/Sky/Draft'), 'Sky');
     assert.equal(titled.get('Novels/Field/Draft'), 'Field');
     assert.equal(titled.get('Copper Lantern'), 'Copper Lantern');
+
+    // Standalone Novel folder with only planning notes (Questions.md, Schedule.md) stays Notes
+    const planVault = path.join(root, 'plan-only-vault');
+    const planArchive = path.join(root, 'plan-only-archive');
+    fs.mkdirSync(planArchive, { recursive: true });
+    archives.push(planArchive);
+    writeSync(planVault, 'Novel/Questions.md', 'Open questions.\n');
+    writeSync(planVault, 'Novel/Schedule.md', 'Timeline.\n');
+    const planDry = await dryRunObsidianVault(planArchive, { vaultPath: planVault });
+    assert.equal(planDry.folders.find((f) => f.path === 'Novel')?.suggest, 'notes', 'Novel with only planning notes must stay notes');
 
     // 5. Hand override works AND prior choices are preserved on a second dry-run
     const handChosen = [

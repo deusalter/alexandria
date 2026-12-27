@@ -50,6 +50,36 @@ try {
     await page.waitForSelector('.nb [role=option][aria-label^="Tides"]');
     if (errors.length) throw new Error('page errors: ' + errors.join('; '));
   });
+
+  await runner.check('25 found vaults scroll cleanly at 1280x800 without collapsing path lines', async () => {
+    const many = {};
+    for (let i = 1; i <= 25; i += 1) {
+      const dir = path.join(root, `Vault-${String(i).padStart(2, '0')}`);
+      fs.mkdirSync(dir, { recursive: true });
+      many[`v${i}`] = { path: dir, ts: 1700000000000 + i };
+    }
+    fs.writeFileSync(cfg, JSON.stringify({ vaults: many }));
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/movein`);
+    await page.locator('.mv-found-row').nth(24).waitFor();
+    const metrics = await page.evaluate(() => {
+      const box = document.querySelector('.mv-found');
+      const rows = [...document.querySelectorAll('.mv-found-row')];
+      const paths = [...document.querySelectorAll('.mv-found-path')];
+      const minPathH = Math.min(...paths.map((el) => el.getBoundingClientRect().height));
+      const minRowH = Math.min(...rows.map((el) => el.getBoundingClientRect().height));
+      const otherBtn = document.querySelector('.mv-other').getBoundingClientRect();
+      return {
+        scrolls: box.scrollHeight > box.clientHeight,
+        count: rows.length,
+        minPathH,
+        minRowH,
+        otherVisible: otherBtn.bottom <= window.innerHeight && otherBtn.height > 0,
+      };
+    });
+    if (!metrics.scrolls || metrics.count !== 25) throw new Error('expected 25 scrolling vaults: ' + JSON.stringify(metrics));
+    if (metrics.minPathH < 12) throw new Error('vault path line collapsed: ' + JSON.stringify(metrics));
+    if (!metrics.otherVisible) throw new Error('Another folder button pushed off-screen: ' + JSON.stringify(metrics));
+  });
 } finally {
   if (prevCfg === undefined) delete process.env.ALEXANDRIA_OBSIDIAN_CONFIG;
   else process.env.ALEXANDRIA_OBSIDIAN_CONFIG = prevCfg;

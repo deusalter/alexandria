@@ -9,6 +9,7 @@ const COUNTED = /^\d{1,3}(?:\.\d+)*(?![\p{L}\p{N}])/u;
 /** Folders in which there are several books, each in its own. */
 const SEVERAL = /^(?:(?:my )?(?:novels|manuscripts|fiction|stories|essays|books|series|writing|writings|works|projects|romane|romans|novelas|romanzi))$/i;
 const unnumbered = (name) => name.replace(/^\d+(?:\.\d+)*[\s._-]+/, '').trim();
+export const isSeveralFolder = (name) => SEVERAL.test(unnumbered(name));
 
 /** What is beside a book, and not in it. */
 const ABOUT = /^(?:(?:story|book|novel|plot|world|character|chapter|scene|series) ?)?(?:characters?|people|cast|persons|world(?:[\s-]?building)?|places|locations?|settings?|lore|magic|maps?|research|references|sources|notes?|ideas?|brainstorm(?:ing)?|outlines?|synopsis|summary|summaries|plot|timeline|chronology|structure|beats?|beat sheet|themes?|moodboard|images|pictures|attachments|assets|media|templates?|snippets|fragments|scraps|feedback|beta ?readers?|submissions?|query(?: letters?)?|marketing|to ?do|tasks|index|readme|overview|style ?sheet|glossary|bible|log|journal|figuren|personen|orte|recherche|notizen|personnages|lieux|personajes|lugares|investigaci[oó]n|personaggi|luoghi)$/i;
@@ -34,10 +35,14 @@ function partsIn(folder, { folders, notesIn, isBook }) {
   if (parts.length >= 2 && !(parts.every((f) => /^(?:\d+[\s._-]+)?(?:book|buch|livre|libro)/i.test(leaf(f))) && parts.some(deeper))) return parts;
   if (!folder) return []; // "10 Projects" beside "20 Areas" is how people keep a whole vault
   const counted = kids.filter((f) => CHAPTER.test(leaf(f)) || COUNTED.test(leaf(f)));
+  // Numbered children that each hold their own Draft/Manuscript/Chapters folder are separate works, not chapters of one book.
+  const hasOwnDraft = (f) => folders.some((x) => isIn(x, f) && (ONLY_CHAPTERS.test(leaf(x)) || DRAFT.test(leaf(x))) && notesIn(x).length);
+  if (counted.some(hasOwnDraft)) return [];
   // "01 Alpha" and "02 Beta" may be projects: then it takes scenes, "1.2 Quay" or "Scene 2", to say that this is a book.
   const said = counted.some((f) => CHAPTER.test(leaf(f))) ? isNamedChapter : (stem) => /^(?:\d+\.\d|scene[\s._-]*\d)/i.test(stem);
   const all = counted.flatMap(notesIn), written = all.filter((f) => said(f.stem));
-  return counted.length >= 2 && (isBook(folder) || written.length * 2 >= all.length) ? counted : [];
+  const bookFolder = isBook(folder) && !SEVERAL.test(unnumbered(leaf(folder)));
+  return counted.length >= 2 && (bookFolder || written.length * 2 >= all.length) ? counted : [];
 }
 
 /**

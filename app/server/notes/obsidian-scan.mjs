@@ -12,7 +12,7 @@ import {
 } from '../fs-atomic.mjs';
 import { FIRST, numberingOf } from '../manuscripts/chapter-numbers.mjs';
 import { ONLY_CHAPTERS, ONLY_STRUCTURE } from './chapter-names.mjs';
-import { besideChapters, booksInParts, holdsBooks, isAside, isExplicitChapterName } from './novel-folders.mjs';
+import { besideChapters, booksInParts, holdsBooks, isAside, isExplicitChapterName, isSeveralFolder } from './novel-folders.mjs';
 import { byFolder, longformOf, notListed } from './longform.mjs';
 import { parseMarkdown } from './markdown.mjs';
 import { placeAmongNotes } from './safe-names.mjs';
@@ -1006,19 +1006,28 @@ function suggestFolderAction(folderPath, directFiles, subtreeFiles, keepsDays = 
     const blocked = segments.some((part) => READING_FOLDER_RE.test(unnumbered(part)) || isAside(part) || DAYBOOK_FOLDER_RE.test(part));
     if (!blocked) {
       // Only consider notes standing directly in this folder so a parent folder like "Novels" with an Index.md
-      // never swallows separate works inside its subfolders.
-      const ownNotes = directFiles.filter((f) => f.isNote);
+      // never swallows separate works inside its subfolders. Notes named by a date alone (e.g. 2026-10-12.md) are not chapters.
+      const ownNotes = directFiles.filter((f) => {
+        if (!f.isNote) return false;
+        const m = DATED_FILENAME_RE.exec(f.stem);
+        const day = f.day || (m && isValidIsoDate(m[1]) ? m[1] : null);
+        return !(day && onlyDate(f.stem, day));
+      });
       if (ownNotes.length > 0 && !looksLikeVersionPile(ownNotes)) {
         const numbered = ownNotes.filter((f) => f.chapterOrder !== null);
         const explicitNamed = ownNotes.filter((f) => isExplicitChapterName(f.stem));
+        const datedChapters = ownNotes.filter((f) => /^\d{4}-\d{2}-\d{2}[\s._-]+.*\p{L}/u.test(f.stem) && !isDatedReport(f.stem, f.stem.slice(0, 10)));
+        const chapterSignal = ownNotes.filter((f) => f.chapterOrder !== null || isExplicitChapterName(f.stem) || datedChapters.includes(f));
         const parentName = segments.length > 1 ? segments.at(-2) : '';
         const underWorks = Boolean(parentName && WORK_PARENT_RE.test(unnumbered(parentName)));
-        const isSelfMsName = MANUSCRIPT_FOLDER_RE.test(unnumbered(leafName)) || ONLY_STRUCTURE.test(leafName.trim());
+        const isPluralCollection = isSeveralFolder(leafName);
+        const isSelfMsName = !isPluralCollection && (MANUSCRIPT_FOLDER_RE.test(unnumbered(leafName)) || ONLY_STRUCTURE.test(leafName.trim()));
         const isGenericDrafts = /^drafts$/i.test(unnumbered(leafName));
         const chapterRatio = numbered.length / ownNotes.length;
+        const signalRatio = chapterSignal.length / ownNotes.length;
         const hasChapters =
-          (isSelfMsName && numbered.length >= 1 && (chapterRatio >= 0.4 || ownNotes.length <= 25)) ||
-          (isSelfMsName && !isGenericDrafts && ownNotes.length >= 2 && ownNotes.length <= 25) ||
+          (isSelfMsName && !isGenericDrafts && chapterSignal.length >= 1 && (signalRatio >= 0.4 || ownNotes.length <= 25)) ||
+          (isGenericDrafts && numbered.length >= 2 && chapterRatio >= 0.5) ||
           (underWorks && numbered.length >= 2 && chapterRatio >= 0.5) ||
           (!isSelfMsName && !underWorks && numbered.length >= 3 && chapterRatio >= 0.5 && explicitNamed.length >= 1);
         if (hasChapters) {
@@ -1559,6 +1568,18 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
     const before = its.suggest === 'templates' ? null : made[fp] && [undefined, 'manuscript'].includes(said.get(fp)) ? 'manuscript' : cameAsParts ? 'notes' : wentTo(direct.some((f) => f.isNote || SOURCE_DOC_EXTS.has(f.ext)) ? direct : subtree) || (subtree.some((f) => vaultManifest[f.relPath]) ? null : explicit(fp));
     if (before && before !== its.suggest) its = { suggest: before, chapters: null };
     suggestionByFolder.set(fp, its);
+  }
+  // A folder in which a work was found further down is not a work of its own by its name
+  // (unless this folder itself is a multi-part book, a Longform project, or previously imported as one work).
+  for (const fp of orderedFolders) {
+    if (!fp || suggestionByFolder.get(fp)?.suggest !== 'manuscript') continue;
+    if (books.has(fp) || longforms.some((x) => x.folder === fp) || made[fp]) continue;
+    const hasChildWork = orderedFolders.some(
+      (other) => other !== fp && other.startsWith(`${fp}/`) && suggestionByFolder.get(other)?.suggest === 'manuscript'
+    );
+    if (hasChildWork) {
+      suggestionByFolder.set(fp, { suggest: 'notes', chapters: null });
+    }
   }
   const noChapters = new Set();
   for (const [fp, its] of suggestionByFolder) {

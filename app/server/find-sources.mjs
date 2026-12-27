@@ -67,19 +67,26 @@ async function readSmallText(filePath) {
   }
 }
 
-async function existingDirectory(candidateDir, archiveRoots, platform = process.platform) {
+async function existingDirUnfiltered(candidateDir, platform = process.platform) {
   if (!candidateDir || !path.isAbsolute(candidateDir)) return null;
   const resolved = path.resolve(candidateDir);
-  if (overlapsAny(archiveRoots, [resolved], platform)) return null;
   try {
     const st = await fs.stat(resolved);
     if (!st.isDirectory()) return null;
     const candPaths = await bothPaths(resolved);
-    if (overlapsAny(archiveRoots, candPaths, platform)) return null;
     return { resolved, real: candPaths.at(-1), paths: candPaths };
   } catch {
     return null;
   }
+}
+
+async function existingDirectory(candidateDir, archiveRoots, platform = process.platform) {
+  if (!candidateDir || !path.isAbsolute(candidateDir)) return null;
+  const resolved = path.resolve(candidateDir);
+  if (overlapsAny(archiveRoots, [resolved], platform)) return null;
+  const dir = await existingDirUnfiltered(resolved, platform);
+  if (!dir || overlapsAny(archiveRoots, dir.paths, platform)) return null;
+  return dir;
 }
 
 function envPaths(opts = {}) {
@@ -100,40 +107,40 @@ export function defaultObsidianConfigPath(opts = {}) {
   return path.join(xdgConfigHome, 'obsidian', 'obsidian.json');
 }
 
-/**
- * Obsidian vaults named in Obsidian's own `obsidian.json`.
- * Verifies only that each folder exists and does not overlap the archive; reads nothing inside.
- */
-export async function findObsidianVaults(archiveDir, opts = {}) {
+async function scanObsidianVaults(archiveDir, opts = {}) {
   const { platform, homedir } = envPaths(opts);
   const archiveRoots = await bothPaths(archiveDir);
   const cfgPath = defaultObsidianConfigPath(opts);
   const raw = await readSmallText(cfgPath);
-  if (!raw) return [];
+  if (!raw) return { visible: [], roots: [] };
 
   let parsed;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    return [];
+    return { visible: [], roots: [] };
   }
   const vaultsObj = parsed && typeof parsed === 'object' && parsed.vaults && typeof parsed.vaults === 'object' ? parsed.vaults : null;
-  if (!vaultsObj) return [];
+  if (!vaultsObj) return { visible: [], roots: [] };
 
   const entries = Object.values(vaultsObj)
     .filter((v) => v && typeof v === 'object' && typeof v.path === 'string')
     .sort((a, b) => Number(Boolean(b.open)) - Number(Boolean(a.open)) || (Number(b.ts) || 0) - (Number(a.ts) || 0));
 
   const seen = new Set();
-  const out = [];
+  const visible = [];
+  const roots = [];
   for (const v of entries) {
     const expanded = expandHome(v.path, homedir);
-    const dir = await existingDirectory(expanded, archiveRoots, platform);
+    const dir = await existingDirUnfiltered(expanded, platform);
     if (!dir) continue;
+    // Preserve every registered vault root for exclusion even when it overlaps the active archive.
+    roots.push(...dir.paths);
+    if (overlapsAny(archiveRoots, dir.paths, platform)) continue;
     const key = canonicalPath(dir.real, platform);
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push({
+    visible.push({
       kind: 'obsidian',
       name: path.basename(dir.resolved) || dir.resolved,
       path: dir.resolved,
@@ -141,7 +148,15 @@ export async function findObsidianVaults(archiveDir, opts = {}) {
       ts: Number.isFinite(Number(v.ts)) ? Number(v.ts) : null,
     });
   }
-  return out;
+  return { visible, roots };
+}
+
+/**
+ * Obsidian vaults named in Obsidian's own `obsidian.json`.
+ * Verifies only that each folder exists and does not overlap the archive; reads nothing inside.
+ */
+export async function findObsidianVaults(archiveDir, opts = {}) {
+  return (await scanObsidianVaults(archiveDir, opts)).visible;
 }
 
 /** Where Zotero stores its profile directory (`profiles.ini`). */
@@ -196,11 +211,7 @@ function parseZoteroDataDirFromPrefs(prefsText) {
   }
 }
 
-/**
- * Zotero data folders found from Zotero's own `profiles.ini` / `prefs.js` and its default `~/Zotero`.
- * Checks only that `zotero.sqlite` exists as a file; never opens or reads the database.
- */
-export async function findZoteroLibraries(archiveDir, opts = {}) {
+async function scanZoteroLibraries(archiveDir, opts = {}) {
   const { platform, homedir } = envPaths(opts);
   const archiveRoots = await bothPaths(archiveDir);
   const candidates = [];
@@ -217,33 +228,40 @@ export async function findZoteroLibraries(archiveDir, opts = {}) {
   candidates.push(path.join(homedir, 'Zotero'));
 
   const seen = new Set();
-  const out = [];
+  const visible = [];
+  const roots = [];
   for (const cand of candidates) {
-    const dir = await existingDirectory(cand, archiveRoots, platform);
+    const dir = await existingDirUnfiltered(cand, platform);
     if (!dir) continue;
-    const key = canonicalPath(dir.real, platform);
-    if (seen.has(key)) continue;
     try {
       const dbStat = await fs.stat(path.join(dir.resolved, 'zotero.sqlite'));
       if (!dbStat.isFile()) continue;
     } catch {
       continue;
     }
+    roots.push(...dir.paths);
+    if (overlapsAny(archiveRoots, dir.paths, platform)) continue;
+    const key = canonicalPath(dir.real, platform);
+    if (seen.has(key)) continue;
     seen.add(key);
-    out.push({
+    visible.push({
       kind: 'zotero',
       name: path.basename(dir.resolved) || 'Zotero',
       path: dir.resolved,
     });
   }
-  return out;
+  return { visible, roots };
 }
 
 /**
- * Calibre libraries named in Calibre's own config (`global.py.json` and `gui.json` library usage).
- * Verifies only that each folder holds `metadata.db`; never opens the database.
+ * Zotero data folders found from Zotero's own `profiles.ini` / `prefs.js` and its default `~/Zotero`.
+ * Checks only that `zotero.sqlite` exists as a file; never opens or reads the database.
  */
-export async function findCalibreLibraries(archiveDir, opts = {}) {
+export async function findZoteroLibraries(archiveDir, opts = {}) {
+  return (await scanZoteroLibraries(archiveDir, opts)).visible;
+}
+
+async function scanCalibreLibraries(archiveDir, opts = {}) {
   const { platform, homedir, appData, xdgConfigHome } = envPaths(opts);
   const archiveRoots = await bothPaths(archiveDir);
   const cfgDir = opts.calibreConfigDir
@@ -258,6 +276,17 @@ export async function findCalibreLibraries(archiveDir, opts = {}) {
 
   const configPath = opts.calibreConfigPath || path.join(cfgDir, 'global.py.json');
   const candidates = [];
+  // Read primary library path directly from config too so archive-overlapping libraries still stay protected.
+  const globalText = await readSmallText(configPath);
+  if (globalText) {
+    try {
+      const g = JSON.parse(globalText);
+      const raw = typeof g?.library_path === 'string' ? expandHome(g.library_path, homedir) : '';
+      if (raw && path.isAbsolute(raw)) candidates.push(raw);
+    } catch {
+      // ignore unreadable global.py.json
+    }
+  }
   const primary = await findCalibreLibraryPath(archiveDir, { configPath }).catch(() => ({ folder: null }));
   if (primary?.folder) candidates.push(primary.folder);
 
@@ -281,18 +310,22 @@ export async function findCalibreLibraries(archiveDir, opts = {}) {
   }
 
   const seen = new Set();
-  const out = [];
+  const visible = [];
+  const roots = [];
   for (const cand of candidates) {
-    const dir = await existingDirectory(cand, archiveRoots, platform);
+    const dir = await existingDirUnfiltered(cand, platform);
     if (!dir) continue;
+    roots.push(...dir.paths);
+    if (overlapsAny(archiveRoots, dir.paths, platform)) continue;
     try {
       const { folder } = await validateCalibreLibraryPath(archiveDir, dir.resolved);
       const realPaths = await bothPaths(folder);
+      roots.push(...realPaths);
       if (overlapsAny(archiveRoots, realPaths, platform)) continue;
       const key = canonicalPath(realPaths.at(-1), platform);
       if (seen.has(key)) continue;
       seen.add(key);
-      out.push({
+      visible.push({
         kind: 'calibre',
         name: path.basename(folder) || 'Calibre Library',
         path: folder,
@@ -301,7 +334,15 @@ export async function findCalibreLibraries(archiveDir, opts = {}) {
       // missing or no metadata.db
     }
   }
-  return out;
+  return { visible, roots };
+}
+
+/**
+ * Calibre libraries named in Calibre's own config (`global.py.json` and `gui.json` library usage).
+ * Verifies only that each folder holds `metadata.db`; never opens the database.
+ */
+export async function findCalibreLibraries(archiveDir, opts = {}) {
+  return (await scanCalibreLibraries(archiveDir, opts)).visible;
 }
 
 /**
@@ -377,21 +418,21 @@ export async function findAllSources(archiveDir, opts = {}) {
   const want = (k) => !requested || requested.has(k);
   const needProtected = want('books');
 
-  const [obsidian, calibre, zotero] = await Promise.all([
-    want('obsidian') || needProtected ? findObsidianVaults(archiveDir, opts) : Promise.resolve([]),
-    want('calibre') || needProtected ? findCalibreLibraries(archiveDir, opts) : Promise.resolve([]),
-    want('zotero') || needProtected ? findZoteroLibraries(archiveDir, opts) : Promise.resolve([]),
+  const [obs, cal, zot] = await Promise.all([
+    want('obsidian') || needProtected ? scanObsidianVaults(archiveDir, opts) : Promise.resolve({ visible: [], roots: [] }),
+    want('calibre') || needProtected ? scanCalibreLibraries(archiveDir, opts) : Promise.resolve({ visible: [], roots: [] }),
+    want('zotero') || needProtected ? scanZoteroLibraries(archiveDir, opts) : Promise.resolve({ visible: [], roots: [] }),
   ]);
   const books = want('books')
     ? await findBookFolders(archiveDir, {
         ...opts,
-        excludePaths: [...(opts.excludePaths || []), ...obsidian.map((x) => x.path), ...calibre.map((x) => x.path), ...zotero.map((x) => x.path)],
+        excludePaths: [...(opts.excludePaths || []), ...obs.roots, ...cal.roots, ...zot.roots],
       })
     : [];
   return {
-    obsidian: want('obsidian') ? obsidian : [],
-    calibre: want('calibre') ? calibre : [],
-    zotero: want('zotero') ? zotero : [],
+    obsidian: want('obsidian') ? obs.visible : [],
+    calibre: want('calibre') ? cal.visible : [],
+    zotero: want('zotero') ? zot.visible : [],
     books,
   };
 }
