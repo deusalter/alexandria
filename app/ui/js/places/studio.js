@@ -154,6 +154,7 @@ export function mount(main, route, shell) {
     settling,
     get page() { return it.page; },
     get desk() { return it.studio.view ? it.studio.beside : null; }, // for the leaves an agent laid beside it (mind/desk.js)
+    ask: () => (it.studio.view ? !!it.studio.ask?.() : false),
     // An answer that came from elsewhere stands beside its words, and a mark in the book beside the manuscript.
     follow() {
       if (it.studio.beginning) { it.studio.follow(A.manuscripts); return; }
