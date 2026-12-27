@@ -72,7 +72,7 @@ export function vine(el, ctx) {
   const flowers = reader && (scrolled || !title || !P.seen || !!P.seen(title)) && !notes.some((it) => it._top < TALL + 8);
   const foot = P.right.classList.contains('brim') ? rightR.bottom - pageR.top - 24 * z : Infinity; // a margin that scrolls: what is below is not in sight
   // It ends with its chapter: the next one has a flower of its own at its head.
-  const end = top + H + (reader && scrolled ? -18 * z : scrolled ? 0 : 40), head = top + (flowers ? TALL * z : 0), g = kit.shape('svg', { class: 'm-vine', width: pageR.width, height: end + 20 * z });
+  const end = top + H + (reader && scrolled ? -18 * z : scrolled ? 0 : 40), head = top + (flowers ? TALL * z : 0), g = kit.shape('svg', { class: 'm-vine', 'aria-hidden': 'true', width: pageR.width, height: end + 20 * z });
   const marks = Math.min(SPRAY.length, P.chapter?.marks?.length || 0), shape = [P.id, x0, z, head, end, sway, night].join(), key = [shape, pageR.width, marginRight, flowers, marks, foot, P.right.offsetWidth, notes.map((it) => it._top + it.kind)].join(), was = drawn.get(P);
   if (!P.layer && was?.key === key) { if (look.cells) was.g.querySelectorAll('.m-tint:not([href])').forEach((e) => colour(e, look.cells)); el.append(was.g); return; }
   const slow = kit.wander(seed), quick = kit.wander(seed + 7), xAt = (y) => x0 + sway * (.72 * slow((y - head) / (150 * z)) + .28 * quick((y - head) / (52 * z))) * Math.min(1, Math.max(0, y - head) / (70 * z));
