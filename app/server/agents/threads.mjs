@@ -54,7 +54,7 @@ import {
 } from './cli.mjs';
 import { createActionStreamSplitter } from './stream-splitter.mjs';
 import { wrote } from '../writers.mjs';
-import { projectRules } from './project-rules.mjs';
+import { projectRules, namedSkills } from './project-rules.mjs';
 import { buildConversationPrompt, buildCruxPrompt, givenAs, givenIn } from './prompt.mjs';
 
 const VALID_SURFACES = new Set(['reader', 'studio', 'note', 'memory', 'discovery', 'library', 'graph', 'questions', 'sources', 'morning']);
@@ -1146,7 +1146,7 @@ export async function computeCrux(archiveDir, threadId, { agent = null, runner =
     );
   }
 
-  const rules = await projectRules(resolvedArchiveDir, judgeAgent, thread.anchor, question + first.text + second.text);
+  const rules = await projectRules(resolvedArchiveDir, judgeAgent, thread.anchor, question + first.text + second.text, question);
   const sent = await recordOutbound(resolvedArchiveDir, {
     agent: judgeAgent,
     purpose: 'conversation:crux',
@@ -1238,7 +1238,7 @@ export async function previewConversationOutbound(
     place,
     anchor: anchorForPreview,
     keptAnchor: existing ? existing.createdAt || 'before' : null,
-    contextItems: [...ctx.blocks, ...(await projectRules(archiveDir, canonicalAgent, anchorForPreview, prompt)).items],
+    contextItems: [...ctx.blocks, ...(await projectRules(archiveDir, canonicalAgent, anchorForPreview, prompt, prompt)).items],
     memoryEntries,
   });
   if (existing && Array.isArray(existing.turns) && existing.turns.length > 0) {
@@ -1639,6 +1639,7 @@ export async function runConversationTurn(
     }
   }
 
+  const named = reusedPromptTurn ? { skills: reusedPromptTurn.skills || [] } : await namedSkills(resolvedArchiveDir, anchorForPreview, effectivePrompt);
   // Reserve/create thread + turns atomically before streaming starts.
   const nowIso = new Date().toISOString();
   let thread;
@@ -1650,7 +1651,7 @@ export async function runConversationTurn(
   await withArchiveLock(resolvedArchiveDir, 'summons', async () => {
     if (!existingThread) {
       const id = await nextThreadId(resolvedArchiveDir);
-      const humanTurn = { id: 'turn-1', by: 'you', text: effectivePrompt, at: nowIso, status: 'done' };
+      const humanTurn = { id: 'turn-1', by: 'you', text: effectivePrompt, ...named, at: nowIso, status: 'done' };
       agentTurn = { id: 'turn-2', by: agent, text: '', at: nowIso, status: 'streaming' };
       thread = {
         id,
@@ -1744,6 +1745,7 @@ export async function runConversationTurn(
           id: `turn-${turns.length + 1}`,
           by: 'you',
           text: effectivePrompt,
+          ...named,
           at: nowIso,
           status: 'done',
           ...(replyToTurn ? { replyTo: replyToTurn.id } : {}),
@@ -1819,7 +1821,7 @@ export async function runConversationTurn(
       replyToTurn, askForCrux, allowRearrange, state: safeState, archiveContext, useMcp,
     };
     const basePrompt = buildConversationPrompt(question);
-    const rules = await projectRules(resolvedArchiveDir, agent, anchorForPreview, basePrompt);
+    const rules = await projectRules(resolvedArchiveDir, agent, anchorForPreview, basePrompt, effectivePrompt, named.skills);
     ledgerItems.push(...rules.items);
     outboundRecord = await recordOutbound(resolvedArchiveDir, {
       agent,
