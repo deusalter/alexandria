@@ -74,13 +74,22 @@ try {
 
   const openGraph = async (slug) => {
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#graph/${slug}`);
-    await page.waitForSelector('#graph-host[data-state=ready]', { state: 'attached' });
+    await waitForCondition(
+      () =>
+        page.evaluate((s) => {
+          const host = document.querySelector('#graph-host');
+          const f = [...document.querySelectorAll('#graph-host iframe')].find((el) => !el.hidden);
+          return host?.dataset.state === 'ready' && !!f && f.src.includes(`/${s}/`);
+        }, slug),
+      `${slug} iframe ready`,
+      25000,
+    );
   };
 
   await runner.check('Find lists disambiguated duplicate folder regions with smaller parent prefix and short unique names', async () => {
     await openGraph('cloisonne');
     await page.locator('.gfoot-find').fill('Drafts');
-    await waitForCondition(async () => (await page.locator('.gfoot-hits button').count()) >= 3, 12000, 'Find hits for Drafts');
+    await waitForCondition(async () => (await page.locator('.gfoot-hits button').count()) >= 3, 'Find hits for Drafts', 12000);
     const draftHits = await page.evaluate(() =>
       [...document.querySelectorAll('.gfoot-hits button')].map((b) => {
         const to = b.querySelector('.gc-to');
@@ -101,7 +110,7 @@ try {
     }
 
     await page.locator('.gfoot-find').fill('Harbours');
-    await waitForCondition(async () => (await page.locator('.gfoot-hits button').count()) >= 1, 12000, 'Find hit for Harbours');
+    await waitForCondition(async () => (await page.locator('.gfoot-hits button').count()) >= 1, 'Find hit for Harbours', 12000);
     const uniqueHit = await page.evaluate(() => {
       const b = document.querySelector('.gfoot-hits button');
       return { text: b?.querySelector('.gc-to')?.textContent?.trim() || '', hasPre: !!b?.querySelector('.gc-pre') };
@@ -117,8 +126,8 @@ try {
           const doc = document.querySelector('#graph-host iframe:not([hidden])')?.contentDocument;
           return (doc?.querySelectorAll('.bname.yours').length || 0) >= 5;
         }),
-      15000,
       'Cloisonne folder plates',
+      15000,
     );
     const plates = await page.evaluate(() => {
       const doc = document.querySelector('#graph-host iframe:not([hidden])').contentDocument;
@@ -155,8 +164,8 @@ try {
           const w = document.querySelector('#graph-host iframe:not([hidden])')?.contentWindow;
           return !!w?.graph?.pole && !!w?.graph?.written;
         }),
-      15000,
       'Uranographia settled',
+      15000,
     );
     await page.waitForTimeout(300);
     const info = await page.evaluate(() => {
@@ -181,8 +190,8 @@ try {
           const ng = w?.graph?.noteGround?.();
           return !!ng && ng.loaded && !!ng.plot;
         }),
-      25000,
       'Pixelfield loaded with notePlot',
+      25000,
     );
     await page.waitForTimeout(300);
     const ng = await page.evaluate(() => {
@@ -213,8 +222,8 @@ try {
             const w = document.querySelector('#graph-host iframe:not([hidden])')?.contentWindow;
             return !!w?.graph?.written;
           }),
-        20000,
         `${slug} settled`,
+        20000,
       );
       await page.waitForTimeout(250);
     }
