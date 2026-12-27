@@ -7,7 +7,7 @@
 //      is kept verbatim as a real note on Continue (never lost on error or back navigation, never saved on Skip).
 import { A, api, openBook, openChapter, putNote, refresh } from '../archive.js';
 import { h } from '../dom.js';
-import { announce } from '../pieces.js';
+import { announce, toast } from '../pieces.js';
 import { currentTheme } from '../themes.js';
 
 const FALLBACK_BLOCKS = [
@@ -72,43 +72,48 @@ async function loadStarterMaterial() {
   };
 }
 
-/** Persist the highlight ONLY on completion, anchored to the real starter Moby-Dick block & offsets so Reader shows it. */
-async function keepMarkInArchive(quote, mat) {
+const DRAFT_KEY = 'pharos.draft';
+const readDraft = () => { try { return sessionStorage.getItem(DRAFT_KEY) || ''; } catch { return ''; } };
+const writeDraft = (v) => { try { if (v) sessionStorage.setItem(DRAFT_KEY, v); else sessionStorage.removeItem(DRAFT_KEY); } catch {} };
+
+async function keepMarkInArchive(quote, mat, isCurrent = () => true) {
   try { sessionStorage.setItem('pharos.mark', JSON.stringify({ quote, book: 'Moby-Dick', chapter: mat?.title || 'Loomings' })); } catch {}
   const workId = mat?.mobyWorkId;
-  if (!workId || !quote) return;
+  if (!workId || !quote || !isCurrent()) return;
   const suffix = mat.mobyChapterSuffix;
   let textId = suffix ? `t-${workId.slice(2)}-${suffix}` : null;
   let full = textId ? await openChapter(textId).catch(() => null) : null;
+  if (!isCurrent()) return;
   if (!full) {
     await openBook(workId).catch(() => null);
+    if (!isCurrent()) return;
     const work = A.works.find((w) => w.id === workId);
     const ch = (work?.toc || []).find((c) => /loomings/i.test(c.title || ''));
     if (!ch) return;
     textId = ch.textId;
     full = await openChapter(textId).catch(() => null);
+    if (!isCurrent()) return;
   }
   const blocks = full?.blocks || A.get(textId)?.blocks || [];
-  let hit = null, start = -1, matched = quote;
+  let hit = null, start = -1;
   for (const b of blocks) {
-    const text = String(b.text || '');
-    const idx = text.indexOf(quote);
-    if (idx >= 0) { hit = b; start = idx; matched = quote; break; }
+    const idx = String(b.text || '').indexOf(quote);
+    if (idx >= 0) { hit = b; start = idx; break; }
   }
-  if (!hit) return;
-  const end = start + matched.length;
-  const exists = (A.annotations || []).some((a) => a.workId === workId && a.textId === textId && a.quote === matched);
-  if (exists) return;
+  if (!hit || !isCurrent()) return;
+  const end = start + quote.length;
+  if ((A.annotations || []).some((a) => a.workId === workId && a.textId === textId && a.quote === quote)) return;
+  if (!isCurrent()) return;
   const res = await api('POST', '/api/annotations', {
-    workId, textId, block: hit.id, start, end, quote: matched, kind: 'highlight', note: '',
+    workId, textId, block: hit.id, start, end, quote, kind: 'highlight', note: '',
   }).catch(() => null);
   if (res?.annotation) putNote(res.annotation.id, res.annotation);
 }
 
-/** Save the person's writing verbatim as a real note (throws on failure so Continue never discards a draft). */
 async function keepNoteInArchive(rawContent) {
   if (!String(rawContent || '').trim()) return null;
   const res = await api('POST', '/api/notes/file', { content: String(rawContent) });
+  writeDraft('');
   try { sessionStorage.setItem('pharos.note', res?.note?.path || ''); } catch {}
   refresh().catch(() => {});
   return res?.note || null;
@@ -126,7 +131,7 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
   let loading = null;
   let markedQuote = DEFAULT_QUOTE;
   let didMark = false;
-  let draftText = '';
+  let draftText = readDraft();
   let timers = [];
   let keyHandler = null;
   let cleanupStation = null;
@@ -323,7 +328,7 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
 
     const editor = h('textarea', { class: 'ph-editor', rows: '9', 'aria-label': 'Write a line', placeholder: '' });
     editor.value = draftText;
-    editor.addEventListener('input', () => { draftText = editor.value; errEl.hidden = true; errEl.textContent = ''; });
+    editor.addEventListener('input', () => { draftText = editor.value; writeDraft(draftText); errEl.hidden = true; errEl.textContent = ''; });
 
     const quoteIntoSheet = () => {
       if (saving) return;
@@ -334,6 +339,7 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
       const sep = before && !before.endsWith('\n') ? '\n\n' : '';
       editor.value = before + sep + citation + editor.value.slice(end);
       draftText = editor.value;
+      writeDraft(draftText);
       const pos = (before + sep + citation).length;
       editor.focus({ preventScroll: true });
       try { editor.setSelectionRange(pos, pos); } catch {}
@@ -352,20 +358,25 @@ export function createPharosStations(root, { reduced = false, onStation, onDone 
       if (saving) return;
       saving = true;
       const gen = ++saveGen;
+      const isCurrent = () => !destroyed && gen === saveGen;
+      const snapshot = editor.value;
+      writeDraft(snapshot);
       editor.readOnly = true;
       continueBtn.disabled = true;
       quoteBtn.disabled = true;
       errEl.hidden = true;
       errEl.textContent = '';
       try {
-        await keepNoteInArchive(editor.value);
-        if (destroyed || gen !== saveGen) return;
-        if (didMark) await keepMarkInArchive(markedQuote, mat);
-        if (destroyed || gen !== saveGen) return;
+        await keepNoteInArchive(snapshot);
+        if (!isCurrent()) return;
+        if (didMark) await keepMarkInArchive(markedQuote, mat, isCurrent);
+        if (!isCurrent()) return;
+        draftText = '';
         saving = false;
-        if (onDone) onDone({ quote: markedQuote, wrote: Boolean(editor.value.trim()) });
+        if (onDone) onDone({ quote: markedQuote, wrote: Boolean(snapshot.trim()) });
       } catch (e) {
-        if (destroyed || gen !== saveGen) return;
+        writeDraft(snapshot);
+        if (!isCurrent()) { toast('Could not save your note. Reopen The Pharos to try again.'); return; }
         saving = false;
         editor.readOnly = false;
         continueBtn.disabled = false;
