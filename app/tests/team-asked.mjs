@@ -8,6 +8,8 @@ import { setConversationRunner } from '../server/agents/cli.mjs';
 import { listOutbound, recordOutbound, setExclusion } from '../server/memory/index.mjs';
 import { createNote, trashPath } from '../server/notes/store.mjs';
 import { setFolderAgentAccess } from '../server/notes/privacy.mjs';
+import { chooseRule } from '../server/agents/project-rules.mjs';
+import { saveNote } from '../server/notes/store.mjs';
 import { decide } from '../server/team/asked.mjs';
 import { against, changeIn, cutBy, layIn, putIn, readAnswer, seated, standing, takeOut, takesOut, turned } from '../server/team/hand.mjs';
 import { sentenceOf } from '../ui/team/near.js';
@@ -237,6 +239,56 @@ await check('all that names a note goes along with it: a link in a chapter, a di
   const got = await (await fetch(`http://${a.srv.host}:${a.srv.port}/api/notes/move`, { method: 'POST', headers: { 'content-type': 'application/json', 'X-Alexandria-Token': a.srv.token }, body: JSON.stringify({ from: INES, to: MARSH }) })).json(); equal([got.updatedBeyond.length, got.followed], [1, 1], 'it says what else it wrote'); equal([a.chapter(1), JSON.parse(fs.readFileSync(d, 'utf8')).sourceRefs], [linked.replace('Quarrie]]', 'Marsh]]'), ['note:' + MARSH]], 'the link and the discovery');
   const r = (await a.call('GET', '/asked/' + id)).asked; equal([r.about.path, r.changes[0].path], [MARSH, MARSH], 'and the work'); await a.call('POST', `/asked/${id}/back`, {}); equal(a.note(MARSH), PAGE, 'which can be taken back');
 });
+await check('another agent sees who made a change and both versions, only while open', async () => {
+  const a = await open();
+  says(HERS, WHY);
+  const prior = await a.ask();
+  const compare = async () => {
+    says();
+    await a.ask({ after: prior.id, about: { n: 1 }, agent: 'codex', ask: 'Does this change hold?' });
+    return seen[0].prompt;
+  };
+  const prompt = await compare();
+  const history = /<before-[0-9a-f]+>\n([\s\S]*?)\n<\/before/.exec(prompt)?.[1] || '';
+  ok(history.includes('Claude Code answered') && !history.includes('You answered') && !history.includes('your change') && !prompt.includes('work you did'), 'the answer belongs to Claude');
+  const sent = (await listOutbound(a.dir, { agent: 'codex' }))[0];
+  for (const c of prior.changes) {
+    const pair = 'Before: ' + JSON.stringify(c.words) + '\nAfter: ' + JSON.stringify(c.instead);
+    ok(history.includes('Claude Code changed this') && history.includes(pair), 'signed pair for ' + c.ref);
+    ok(sent.items.some(i => i.ref === c.ref && i.text.includes(pair)), 'recorded for ' + c.ref);
+  }
+  const p = HERS.ref.slice(5), before = a.note(p);
+  await saveNote(a.dir, p, '<!-- ' + before + ' -->');
+  ok(!(await compare()).includes('Claude Code changed this'), 'a passage now kept to yourself');
+  await saveNote(a.dir, p, before);
+  await setExclusion(a.dir, HERS.ref, true);
+  const closed = await compare();
+  for (const s of [HERS.words, HERS.instead, 'Claude Code changed this']) ok(!closed.includes(s), 'neither version of a closed note');
+});
+
+await check('project instructions stay out of the ordinary note list and automatic reading', async () => {
+  const dir = 'The Salt Assize/', notes = {
+    'Rules/Index.md': 'Ines must keep silent.',
+    'skills/cold/SKILL.md': 'Ines speaks tersely.',
+    'skills/cold/example.md': 'Ines whispers here.',
+    'Tools/words/SKILL.md': 'Ines keeps count.',
+    'Tools/words/guide.md': 'Ines loses count.',
+    'Style.md': 'Ines writes in ink.',
+  };
+  const a = await open({ notes: Object.fromEntries(Object.entries(notes).map(([k, v]) => [dir + k, v])) });
+  await chooseRule(a.dir, { work: MS, path: dir + 'Style.md', mode: 'always' });
+  says();
+  const r = await a.ask({ ask: '/cold Read this character.' });
+  const { prompt } = seen[0];
+  ok(prompt.includes('skill /cold, requested') && prompt.includes('Ines writes in ink.'), 'the chosen ones');
+  const material = prompt.split('End of project rules.').at(-1);
+  for (const k of Object.keys(notes)) ok(!material.includes(k) && !r.reads.notes.includes(dir + k), k);
+  ok(material.includes('Ines Quarrie.md'), 'ordinary project notes stay');
+  says();
+  await a.ask({ about: { path: dir + 'Style.md' }, ask: 'Read this rule.' });
+  ok(seen[0].prompt.includes('a page of their notes'), 'a rule itself can still be the subject');
+});
+
 await check('an answer goes on with what it knew', async () => {
   const a = await open(); says(WHY, HERS); const { id } = await a.ask(); await a.call('POST', `/asked/${id}/back`, { only: ['c2'] }); says(COUNT); const r = await a.ask({ about: undefined, after: id, ask: 'Good. Now chapter 1.' }); equal([r.after, r.about.path, r.agent], [id, 'The Salt Assize/People/Ines Quarrie.md', 'claude'], 'the same thing');
   const { prompt } = seen[0]; ok(prompt.includes('Make her reasons for leaving hold up.') && prompt.includes('Now it holds.') && prompt.includes('your change stands') && prompt.includes('took your change back'), 'what was asked, said, kept and taken back');

@@ -18,6 +18,11 @@ await check('a first sitting has a binding, a chapter and a page, with no empty 
   const colour = await p.evaluate(() => window.ALEXANDRIA.get('w-moby-dick').spineColor);
   equal(await p.locator('.yr-mark [data-book] path').first().getAttribute('fill'), colour, 'cloth');
 });
+readings(t.dir, 7, 120);
+await check('the first week shows hours on long evenings', async () => {
+  const p = await t.page('#your-reading', { ready: '.yr-mark', query: '?theme=mordant' });
+  ok(/2\s+h/.test(await p.textContent('.yr-art')), 'hours above the mark');
+});
 readings(t.dir, 7);
 for (const theme of ['legenda', 'mordant', 'tacet']) {
   await check('open a reading day with the keyboard in ' + theme, async () => {
@@ -69,7 +74,7 @@ await check('the best run survives a break and a past year has its own name on d
   await p.clock.setFixedTime(new Date('2027-01-06T12:00:00Z'));
   await p.click('.lib-lead a[href="#your-reading"]');
   await p.waitForSelector('.yr-mark');
-  ok((await p.innerText('.yr-stats')).includes('Longest'), 'longest run remains');
+  ok((await p.innerText('.yr-stats')).includes('2026'), 'longest run carries its year');
   ok((await p.textContent('.yr-art')).includes('days in 2026'), 'past year');
   const lines = p.locator('.yr-mark [data-book]').first().locator('path');
   ok((await lines.first().getAttribute('stroke')).includes('color-mix'), 'book colour on dark ground');
