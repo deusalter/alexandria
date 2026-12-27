@@ -150,7 +150,7 @@ export function nearbyNote(root, source, space) {
     if (act) { e.preventDefault(); e.stopImmediatePropagation(); act(); }
   }
   const changed = on('archive:changed', wait), elsewhere = on('elsewhere', ({ changes }) => {
-    if (!changes || changes.some(c => ['note', 'privacy', 'folder', 'asked'].includes(c.kind))) wait();
+    if (!changes || changes.some(c => ['note-file', 'rules', 'asked'].includes(c.kind))) wait();
   });
   listen(window, 'popstate', () => { if (page && !history.state?.besideNote) close(); });
   listen(window, 'keydown', key, true);

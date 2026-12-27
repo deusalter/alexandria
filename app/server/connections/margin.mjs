@@ -2,6 +2,7 @@
 // An edit to an existing page is signed in the work record, not on the page.
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { chaptersOfTwo } from '../manuscripts/shared-numbers.mjs';
 import { getNote } from '../notes/store.mjs';
 import { agentAccess } from '../notes/privacy.mjs';
 import { exclusionsForAgents, matchExclusion } from '../memory/privacy.mjs';
@@ -25,7 +26,7 @@ async function edits(root) {
       if (!file.isFile() || !/^a-\d+\.json$/.test(file.name)) continue;
       const r = JSON.parse(await fs.readFile(path.join(asked, file.name), 'utf8'));
       for (const x of [...(r.changes || []), ...(r.pages || [])]) {
-        if (x.path && x.state === 'made') names.add(same(x.path));
+        if (x.path && (x.state === 'made' || r.state === 'running')) names.add(same(x.path));
       }
     }
   }
@@ -44,11 +45,12 @@ export async function marginNote(dir, { text, ref, open, signal }) {
     if (!note.allowAgents || !note.content?.includes(best.excerpt) || note.title !== best.title) return null;
     const { by, author, agent } = note.frontMatter;
     if (agent || [by, author].some(name => name && !/^(?:you|me|human)$/i.test(name))) return null;
+    const chapters = ref.startsWith('ms-') ? await chaptersOfTwo(dir) : null;
     const rules = await exclusionsForAgents(dir);
     signal.throwIfAborted();
     const access = agentAccess(rules);
     if (written.get(root) !== bylines || !access(file).allowed) return null;
-    if (ref.startsWith('note:') ? !access(ref.slice(5)).allowed : matchExclusion(rules, ref)) return null;
+    if (chapters ? chapters.get(ref)?.unsure || matchExclusion(rules, ref, {}, { chapters }) : !access(ref.slice(5)).allowed) return null;
     return { ref: best.ref, title: note.title, excerpt: best.excerpt, terms: best.terms, ...(open && { content: note.content }) };
   } catch (e) {
     if (signal.aborted) throw e;
