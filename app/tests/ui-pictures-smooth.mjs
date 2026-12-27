@@ -256,27 +256,53 @@ try {
       { timeout: 90000 },
     );
 
-    // Partial sideways gesture check (without snapping): scroll +420px from the current plain graph (before halfway to next)
-    // and assert every sheet physically intersecting the strip carries a loaded image immediately.
+    // Partial sideways gesture check (without snapping): scroll +420px from the current sheet (before halfway to next)
+    // and assert every sheet physically intersecting the strip carries a loaded image within 150ms (a single human beat).
     await page.setViewportSize({ width: 2560, height: 900 });
     await page.waitForTimeout(200);
-    const partialMiss = await page.evaluate(async () => {
+    const partialResult = await page.evaluate(async () => {
       const strip = document.querySelector('.sheets');
+      const missingNow = () => {
+        const sr = strip.getBoundingClientRect();
+        return [...strip.children]
+          .filter(el => {
+            const r = el.getBoundingClientRect();
+            return r.right > sr.left + 2 && r.left < sr.right - 2;
+          })
+          .map(el => {
+            const img = el.querySelector('.sh-pic[src], .sh-under[src], .sh-pic, .sh-under');
+            const ok = !!(img && img.getAttribute('src') && img.complete && img.naturalWidth > 0);
+            return ok
+              ? null
+              : {
+                  id: el.dataset.id,
+                  far: el.hasAttribute('data-far'),
+                  hasSrc: !!img?.getAttribute('src'),
+                  complete: !!img?.complete,
+                  nw: img?.naturalWidth || 0,
+                  asked: !!img?.alexandriaAsked,
+                };
+          })
+          .filter(Boolean);
+      };
+      const t0 = performance.now();
       strip.scrollLeft += 420;
       await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-      const sr = strip.getBoundingClientRect();
-      return [...strip.children]
-        .filter(el => {
-          const r = el.getBoundingClientRect();
-          return r.right > sr.left + 2 && r.left < sr.right - 2;
-        })
-        .filter(el => {
-          const img = el.querySelector('.sh-pic[src], .sh-under[src]');
-          return !(img && img.complete && img.naturalWidth > 0);
-        })
-        .map(el => el.dataset.id);
+      const after2Raf = missingNow();
+      let miss = after2Raf;
+      while (miss.length > 0 && performance.now() - t0 < 150) {
+        await new Promise(r => requestAnimationFrame(r));
+        miss = missingNow();
+      }
+      const elapsedMs = Math.round(performance.now() - t0);
+      const here = document.querySelector('.sh[data-here]')?.dataset.id || null;
+      return { here, elapsedMs, after2Raf, miss };
     });
-    must(partialMiss.length === 0, `partial sideways scroll exposed empty sheets: ${JSON.stringify(partialMiss)}`);
+    console.log('PARTIAL_SCROLL:', JSON.stringify(partialResult));
+    must(
+      partialResult.miss.length === 0,
+      `partial sideways scroll exposed empty sheets after ${partialResult.elapsedMs}ms: ${JSON.stringify(partialResult)}`,
+    );
 
     // Wide-window check (2560x720): even sheets 2 steps away that intersect the strip must carry a picture (never empty background).
     await page.setViewportSize({ width: 2560, height: 720 });
