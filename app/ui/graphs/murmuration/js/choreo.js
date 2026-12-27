@@ -59,7 +59,7 @@ export function makeChoreo(ctx) {
   // ---------------------------------------------------------------------------------------------
   // The arrangement state: plain data, computed by folding directives over the untouched sky.
   const baseState = () => ({
-    f: cl.map((k) => ({ x: k.hx, y: k.hy, scale: 1, mass: 1, dim: 1, gild: 0, land: 0, by: null, mark: null })),
+    f: cl.map((k) => ({ x: k.hx, y: k.hy, scale: 1, mass: 1, dim: 1, gild: k.ownGild || 0, land: 0, by: null, mark: null })),
     pairs: pairs.map((p) => (p.dflt ? 1 : 0)), pairBy: pairs.map(() => null),
     sky: { sun: null, cloud: WX0.cloud, haze: WX0.haze, wind: WX0.wind, mood: null, mist: null, aurora: null }, skyBy: null,
     tempo: 1, order: null, figures: [], notes: [],

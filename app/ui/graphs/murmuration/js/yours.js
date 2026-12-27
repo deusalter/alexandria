@@ -24,7 +24,7 @@ export const lanterns = ({ sky, home, there = home, reduced, corner = [0, 0], ni
       const wide = (W - 36) * share[k] / all, mid = from + wide / 2, text = f.name, half = Math.min(wide / 2, measure.measureText(text).width / 2 + 10);
       const under = mid - half < corner[0] && top + deep * 0.62 + letters > H - corner[1], at = top + deep * (k % 2 && !under ? 0.62 : 0.4);
       const held = Math.min(wide, 150 + 70 * f.notes.length), left = mid - held / 2;   // a few alone on a wide water keep near their name
-      names.push({ text, px: letters, at: onWater(mid, at, h), fits: half < wide / 2 + 8 });
+      names.push({ text, unnamed: Boolean(f.unnamed), px: letters, at: onWater(mid, at, h), fits: !f.unnamed && Boolean(text) && half < wide / 2 + 8 });
       let q = 0, n = 0;
       while (n < f.notes.length) {
         q++; const room = q < f.notes.length * 5 + 60;   // in a very small window they lie where they can
@@ -91,10 +91,15 @@ export const lanterns = ({ sky, home, there = home, reduced, corner = [0, 0], ni
     others: () => [...named, ...years()],
     names(pen, shade) {
       named = []; const S = sky(); pen.textBaseline = 'middle'; pen.lineJoin = 'round'; pen.textAlign = 'center';
+      const overlaps = (b) => named.some((o) => b[0] < o[2] + 8 && b[2] + 8 > o[0] && b[1] < o[3] + 4 && b[3] + 4 > o[1]);
       names.forEach((n, f) => {
-        if (!n.fits || !project(S, n.at[0], n.at[1], o) || o[1] > H - 8) return;
-        o[0] = off + near * o[0]; pen.font = this.font(n.px); pen.globalAlpha = shade(f); pen.strokeStyle = 'rgba(34, 20, 44, .6)'; pen.lineWidth = 5; pen.strokeText(n.text, o[0], o[1]); pen.fillStyle = '#fff3d8'; pen.fillText(n.text, o[0], o[1]);
-        const half = pen.measureText(n.text).width / 2; named.push([o[0] - half, o[1] - n.px * 0.6, o[0] + half, o[1] + n.px * 0.6]);
+        if (n.unnamed || !n.fits || !project(S, n.at[0], n.at[1], o) || o[1] > H - 8) return;
+        o[0] = off + near * o[0]; pen.font = this.font(n.px);
+        const half = pen.measureText(n.text).width / 2;
+        const box = [o[0] - half, o[1] - n.px * 0.6, o[0] + half, o[1] + n.px * 0.6];
+        if (overlaps(box)) return;
+        pen.globalAlpha = shade(f); pen.strokeStyle = 'rgba(34, 20, 44, .6)'; pen.lineWidth = 5; pen.strokeText(n.text, o[0], o[1]); pen.fillStyle = '#fff3d8'; pen.fillText(n.text, o[0], o[1]);
+        named.push(box);
       });
       pen.textAlign = 'start'; pen.globalAlpha = 1;
     },
