@@ -158,8 +158,8 @@ await check('bars hide on turn and return on edge hover, Escape, Tab, or center 
   await p.keyboard.press('Tab');
   await p.waitForFunction(() => !document.body.classList.contains('book-away'));
 
-  // Edge turner click also hides both bars cleanly.
-  await p.locator('.turner.next').click();
+  // Edge turner click in the clear outer margin also hides both bars cleanly (while margin footnotes stay clickable on top).
+  await p.mouse.click(1892, 920);
   await p.waitForFunction(() => document.body.classList.contains('book-away'));
   equal(await pos(), before, 'text never moved when clicking edge turner');
 
@@ -466,8 +466,7 @@ await check('whole screen button, Shift+F, F11, and Escape work in both modes an
       // Even after returning visible, the pending Library exit clears reader.full.
       vis = 'visible';
       document.dispatchEvent(new Event('visibilitychange'));
-      await new Promise((r) => setTimeout(r, 40));
-      return (await (await fetch('/api/state')).json()).state?.['reader.full'] === false;
+      return true;
     } finally {
       delete document.fullscreenElement;
       delete document.visibilityState;
@@ -475,7 +474,8 @@ await check('whole screen button, Shift+F, F11, and Escape work in both modes an
       document.exitFullscreen = origExit;
     }
   });
-  ok(hiddenExitCleared, 'Library fullscreen exit while tab is hidden clears reader.full upon returning visible');
+  ok(hiddenExitCleared, 'simulated hidden Library fullscreen exit');
+  await waitInPage(d, async () => (await (await fetch('/api/state')).json()).state?.['reader.full'] === false, null, 'Library fullscreen exit while tab is hidden clears reader.full upon returning visible');
   await d.close();
 });
 
