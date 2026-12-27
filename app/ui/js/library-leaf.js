@@ -118,13 +118,21 @@ export function takeDown(page, shelf, ctx, leaf, details) {
   side.addEventListener('scroll', () => side.classList.add('scrolling'), { passive: true });
   side.addEventListener('scrollend', () => side.classList.remove('scrolling'));
   panel.append(neighbours, cover, h('section', { class: 'lib-page' }, side, enter), back); page.append(panel);
+  // Keep at least half the gap in sight, including when the book is on a middle board.
+  const place = () => {
+    const box = document.getElementById('book-' + ctx.selected)?.getBoundingClientRect();
+    if (!box) return;
+    const middle = box.top + box.height / 2;
+    panel.classList.toggle('above', middle > innerHeight / 2);
+    panel.style.maxHeight = Math.max(middle, innerHeight - middle) + 'px';
+  };
+  shelf.addEventListener('scrollend', () => { if (panel.open) place(); });
   const show = id => {
     if (id !== ctx.selected) ctx.select(id);
     const w = A.get(id), i = ids.indexOf(id), begin = Math.max(0, Math.min(i - 4, ids.length - 9));
     const { thread, draw, margin, ties } = leaf(w, true);
     const { by, of, said, word, more } = details(w);
-    const book = document.getElementById('book-' + id), box = book?.getBoundingClientRect();
-    panel.classList.toggle('above', box && box.top + box.height / 2 > innerHeight / 2);
+    place();
     neighbours.replaceChildren(...ids.slice(begin, begin + 9).map(x => h('button', { type: 'button', 'aria-current': x === id ? 'true' : null, onclick: () => show(x) }, name(A.get(x)))));
     const title = h('h2', { id: 'down-title', 'aria-label': w.title || id }, more || w.title || id);
     cover.style.setProperty('--cloth', w.spineColor || 'var(--ground-ink)');

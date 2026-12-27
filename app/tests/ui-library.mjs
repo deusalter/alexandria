@@ -26,6 +26,10 @@ await onTheShelf(async () => {
       ok(await p.getByRole('dialog', { name: 'Kelp 494', exact: true }).isVisible(), 'the book taken down lost its name');
       ok(await p.locator('#down-title').innerText() === 'Kelp 494', 'the wrong volume came forward');
       ok(await p.locator('.lib-page').evaluate(el => el.querySelector('.lib-side').getBoundingClientRect().bottom <= el.querySelector('.primary').getBoundingClientRect().top), 'Read covers the notes');
+      ok(await p.locator('.lib-down').evaluate(el => {
+        const gap = document.querySelector('.shelf [aria-selected=true]').getBoundingClientRect(), panel = el.getBoundingClientRect();
+        return Math.max(panel.top - gap.top, gap.bottom - panel.bottom) >= gap.height / 2 - 1;
+      }), 'the panel hides the gap');
       await p.keyboard.press('ArrowLeft'); const next = await pick();
       ok(next !== 'book-w494' && await p.locator('#down-title').innerText() === await title(p), 'neighbour not taken down');
       await p.keyboard.press('Escape'); await p.waitForSelector('.lib-gap', { state: 'detached' });

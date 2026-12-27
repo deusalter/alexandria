@@ -286,7 +286,7 @@ export function mount(main, r, app) {
 
   lead.querySelector('.lib-do').before(findBook(app, ctx, shelf));
   const leaf = journal();
-  const details = w => isManuscript(w) ? null : h('a', { class: 'word lib-details', 'aria-label': 'Details for ' + (w.title || w.id), title: 'Details', href: '#library/' + w.id + '/details' }, w.title || w.id);
+  const details = w => isManuscript(w) ? null : h('a', { class: 'word lib-details', 'aria-label': 'Details for ' + (w.title || w.id), href: '#library/' + w.id + '/details' }, w.title || w.id);
   ctx.take = takeDown(page, shelf, ctx, leaf, w => ({ ...linesOf(w), word: openLabel(w), said: inHand(w, ctx.open)[1], more: details(w) }));
   const hold = () => {
     state.about = { ref: ctx.selected, title: A.label(ctx.selected) }; // Ask is about the book in hand
