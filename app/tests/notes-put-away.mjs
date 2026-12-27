@@ -45,6 +45,10 @@ await check('a stale or unsafe choice moves nothing', async () => {
     equal(invalid.status, 400);
     ok(invalid.error.includes('folder'));
   }
+  const home = path.join(a.dir, 'memory/notes', root);
+  fs.linkSync(path.join(home, 'Day.md'), path.join(home, 'World/Day.md'));
+  equal((await send({ notes: chosen })).status, 409);
+  fs.renameSync(path.join(home, 'World/Day.md'), path.join(home, 'World/Day.kept'));
   await shut('Tobit.md', true);
   equal((await send({ notes: chosen })).status, 409);
   await shut('Tobit.md', false);

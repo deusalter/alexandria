@@ -1629,7 +1629,7 @@ async function carry(archiveDir, plan, free) {
       }
       wentTo(src, dest);
     };
-    const notTaken = (src, dest) => { if (otherAt(src, dest)) throw httpError(409, `There is already a file called ${path.basename(dest)}.`); };
+    const notTaken = (src, dest) => { if (plan.filing ? isThere(dest) : otherAt(src, dest)) throw httpError(409, `There is already a file called ${path.basename(dest)}.`); };
     const rulesMoved = await movedInApp(archiveDir, fromPath, toPath, isDir, versions);
     await withRules(archiveDir, async () => {
       const gone = [];
@@ -2362,7 +2362,7 @@ export async function moveTogether(archiveDir, prepare) {
       const src = await assertNoSymlinkEscape(root, from), dest = await assertNoSymlinkEscape(root, to);
       await assertGoodNewSegments(root, to, path.posix.basename(from));
       const st = await fsp.lstat(src).catch(() => null);
-      if (!st?.isFile() || (!step.back && Math.round(st.mtimeMs) + '/' + st.size !== rev) || otherAt(src, dest)) throw stale();
+      if (!st?.isFile() || (!step.back && Math.round(st.mtimeMs) + '/' + st.size !== rev) || isThere(dest)) throw stale();
       const folder = path.posix.dirname(to);
       if (!checked.has(folder)) {
         checked.add(folder);
