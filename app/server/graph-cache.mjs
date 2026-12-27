@@ -2,7 +2,10 @@ import { displayBook } from './book-title.mjs';
 import crypto from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { withArchiveIndex } from './archive.mjs';
+import { getActiveArchiveIndex, withArchiveIndex } from './archive.mjs';
+import { readJob } from './read-jobs.mjs';
+import { exclusionsForAgents } from './memory/privacy.mjs';
+import { httpError } from './http.mjs';
 import { todayIso } from './fs-atomic.mjs';
 import { cachedManuscript, cachedQuestion, naturalSort, splitParagraphs } from './index-db.mjs';
 import { loadAllDiscoveries } from './connections/store.mjs';
@@ -608,12 +611,24 @@ function readCachedJson(idx, cacheKey, revision = null) {
   }
 }
 
-function writeCachedJson(idx, cacheKey, revision, value) {
+function writeCachedJson(idx, key, rev, value) {
+  saveGraphPart(idx, { rev }, key, JSON.stringify(value));
+}
+
+async function privacyVersion(dir) {
+  const rules = await exclusionsForAgents(dir);
+  return JSON.stringify([rules.items, rules.allow]);
+}
+
+function saveGraphPart(idx, { rev, defaultKey }, key, value) {
   if (idx.readOnly) return;
   try {
-    idx.db
-      .prepare('INSERT OR REPLACE INTO graph_cache (cache_key, revision, value_json) VALUES (?, ?, ?)')
-      .run(cacheKey, revision, JSON.stringify(value));
+    if (key === defaultKey) {
+      idx.db.prepare("DELETE FROM graph_cache WHERE (cache_key LIKE 'group:%' OR cache_key LIKE 'notes:%') AND revision != ?").run(rev);
+      idx.db.prepare("DELETE FROM graph_cache WHERE cache_key LIKE 'default:d:%' AND cache_key != ?").run(defaultKey);
+    }
+    idx.db.prepare('INSERT OR REPLACE INTO graph_cache (cache_key, revision, value_json) VALUES (?, ?, CAST(? AS TEXT))')
+      .run(key, rev, value);
   } catch {
     // ignore read-only or transient cache write errors
   }
@@ -1118,7 +1133,7 @@ const _inflightGraphBuilds = new Map();
  * a paged linked-note slice via `notesOffset` / `notesLimit`).
  * Rebuilds incrementally when the archive revision changes, keeping existing node positions put.
  */
-export async function getCachedGraph(archiveDir, { seed = 1, group = null, notesOffset = null, notesLimit = null } = {}) {
+export async function getCachedGraph(archiveDir, { encoded = false, seed = 1, group = null, notesOffset = null, notesLimit = null } = {}) {
   const normSeed = (seed != null ? Number(seed) : 1) | 0;
   const groupKey = typeof group === 'string' && group.trim() ? group.trim() : null;
   const hasNotesPaging =
@@ -1129,12 +1144,18 @@ export async function getCachedGraph(archiveDir, { seed = 1, group = null, notes
   const sliceKey = hasNotesPaging ? `notes:${normOffset}:${normLimit}` : null;
   const inflightKey = `${path.resolve(archiveDir)}::${sliceKey || groupKey || 'default'}`;
 
+  const deliver = built => {
+    if (!built) return null;
+    if (encoded && normSeed === 1 && Buffer.isBuffer(built)) return built;
+    const graph = Buffer.isBuffer(built) ? JSON.parse(built.toString()) : built;
+    return applySeedRotation(graph, normSeed);
+  };
   if (_inflightGraphBuilds.has(inflightKey)) {
     const built = await _inflightGraphBuilds.get(inflightKey);
-    return built ? applySeedRotation(built, normSeed) : null;
+    return deliver(built);
   }
 
-  const runPromise = withArchiveIndex(archiveDir, async (idx) => {
+  const build = retry => withArchiveIndex(archiveDir, async (idx) => {
     if (idx.isColdIndexing()) {
       await idx.waitForColdIndex();
     }
@@ -1163,6 +1184,68 @@ export async function getCachedGraph(archiveDir, { seed = 1, group = null, notes
       return cached;
     }
 
+    const plan = { rev, defaultKey, cacheKey, groupKey, hasNotesPaging, normOffset, normLimit, discoveries, sourceMap };
+    // Only the server maintains the term index. In-memory archives and
+    // short-lived command-line readers have no shared worker or database.
+    const shared = !idx.inMemory && !idx.readOnly && getActiveArchiveIndex(archiveDir) === idx;
+    const needTerms = shared && !idx.db.prepare(
+      "SELECT 1 FROM graph_cache WHERE cache_key = 'relations' AND revision = ? AND json_valid(value_json)"
+    ).get(rev);
+    // Let the reader load its graph code while the server fills graph_terms.
+    // A failed preload must not prevent a later attempt at the actual read.
+    if (needTerms) readJob(archiveDir, { kind: 'prepareGraph' }, { background: true }).catch(() => {});
+    const prepared = needTerms ? await syncGraphTerms(idx) : null;
+    if (!shared || (prepared && !prepared.canPersist)) {
+      return assembleGraph(idx, plan, prepared, (key, value) => saveGraphPart(idx, plan, key, JSON.stringify(value)));
+    }
+
+    const rules = await privacyVersion(archiveDir);
+    const result = await readJob(archiveDir, { kind: 'graph', file: idx.dbPath, plan, prepared }, { background: true });
+    // This is the writer's whole graph. Agents still pass through
+    // privateGroups on the server. Never publish a build across a change
+    // of archive, rules or revision, even into the derived cache.
+    if (!result || rules !== await privacyVersion(archiveDir) || idx.closed ||
+        getActiveArchiveIndex(archiveDir) !== idx || rev !== idx.getRevision()) {
+      if (retry && !idx.closed && getActiveArchiveIndex(archiveDir) === idx) return build(false);
+      throw httpError(503, 'The archive changed while the graph was being made.');
+    }
+    for (const [key, bytes] of result.parts) saveGraphPart(idx, plan, key, bytes);
+    return result.graph && Buffer.from(result.graph.buffer);
+  });
+
+  const runPromise = build(true);
+  _inflightGraphBuilds.set(inflightKey, runPromise);
+  try {
+    const built = await runPromise;
+    return deliver(built);
+  } finally {
+    if (_inflightGraphBuilds.get(inflightKey) === runPromise) {
+      _inflightGraphBuilds.delete(inflightKey);
+    }
+  }
+}
+
+// The reader holds a single snapshot. Return only serialized graph pieces,
+// with one buffer shared by the response and its cache entry.
+export async function graphFromSnapshot(db, { plan, prepared }) {
+  const revision = db.prepare("SELECT value FROM meta WHERE key = 'revision'").get();
+  if ((Number(revision?.value) || 0) !== plan.rev) return null;
+  const idx = {
+    db, readOnly: true,
+    getState() {
+      const row = db.prepare('SELECT data_json FROM state_cache WHERE id = 1').get();
+      try { return row && JSON.parse(row.data_json); } catch { return {}; }
+    },
+  };
+  const parts = new Map();
+  const keep = (key, value) => parts.set(key, new TextEncoder().encode(JSON.stringify(value)));
+  const graph = await assembleGraph(idx, plan, prepared, keep);
+  if (graph && !parts.has(plan.cacheKey)) keep(plan.cacheKey, graph);
+  return { graph: graph ? parts.get(plan.cacheKey) : null, parts };
+}
+
+async function assembleGraph(idx, plan, prepared, keep) {
+    const { rev, defaultKey, cacheKey, groupKey, hasNotesPaging, normOffset, normLimit, discoveries, sourceMap } = plan;
     // 2. Ensure default graph is built
     let defaultGraph = readCachedJson(idx, defaultKey, rev);
     let cachedRelations = readCachedJson(idx, 'relations', rev);
@@ -1186,7 +1269,7 @@ export async function getCachedGraph(archiveDir, { seed = 1, group = null, notes
         noteTermLinks = Array.isArray(cachedRelations.noteTermLinks) ? cachedRelations.noteTermLinks : [];
         isLarge = Boolean(cachedRelations.isLarge);
       } else {
-        const termSync = await syncGraphTerms(idx);
+        const termSync = prepared || await syncGraphTerms(idx);
         isLarge = Boolean(termSync.isLarge);
         // Most changes are in a note or in a draft: what the books have in common is as it was then.
         const booksKey = keyOfBooks(idx, corpus.works, corpus.texts, termSync);
@@ -1225,14 +1308,8 @@ export async function getCachedGraph(archiveDir, { seed = 1, group = null, notes
         sampledPerWork: isLarge ? LARGE_SAMPLE_PER_WORK : null,
       });
 
-      if (!idx.readOnly) {
-        try {
-          idx.db.prepare("DELETE FROM graph_cache WHERE (cache_key LIKE 'group:%' OR cache_key LIKE 'notes:%') AND revision != ?").run(rev);
-          idx.db.prepare("DELETE FROM graph_cache WHERE cache_key LIKE 'default:d:%' AND cache_key != ?").run(defaultKey);
-        } catch {}
-        writeCachedJson(idx, defaultKey, rev, defaultGraph);
-        writeCachedJson(idx, 'relations', rev, cachedRelations);
-      }
+      keep(defaultKey, defaultGraph);
+      keep('relations', cachedRelations);
     }
 
     if (!groupKey && !hasNotesPaging) {
@@ -1280,7 +1357,7 @@ export async function getCachedGraph(archiveDir, { seed = 1, group = null, notes
         maxEdges: Math.max(15000, sliceNoteLinks.length + sliceTermLinks.length + 1000),
       });
       sliceGraph.slice = { offset: normOffset, limit: normLimit, total: ranked.length };
-      writeCachedJson(idx, cacheKey, rev, sliceGraph);
+      keep(cacheKey, sliceGraph);
       return sliceGraph;
     }
 
@@ -1395,19 +1472,8 @@ export async function getCachedGraph(archiveDir, { seed = 1, group = null, notes
       workIds: targetCluster.workIds || [],
     };
 
-    writeCachedJson(idx, cacheKey, rev, groupGraph);
+    keep(cacheKey, groupGraph);
     return groupGraph;
-  });
-
-  _inflightGraphBuilds.set(inflightKey, runPromise);
-  try {
-    const built = await runPromise;
-    return built ? applySeedRotation(built, normSeed) : null;
-  } finally {
-    if (_inflightGraphBuilds.get(inflightKey) === runPromise) {
-      _inflightGraphBuilds.delete(inflightKey);
-    }
-  }
 }
 
 /**

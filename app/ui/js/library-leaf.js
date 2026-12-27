@@ -104,7 +104,7 @@ export function journal() {
     const ties = withThese.length ? h('div', { class: 'lib-ties' }, (full ? withThese : withThese.slice(0, 2)).map(({ other, d }) => {
       const credit = agentName(d.agent), show = previous !== credit;
       previous = credit;
-      return h('a', { href: '#discovery/' + d.id, title: d.title }, show && h('small', null, 'With \u00b7 ' + credit), h('span', null, name(other)));
+      return h('a', { href: hrefFor(other.id), title: d.title }, show && h('small', null, 'With \u00b7 ' + credit), h('span', null, name(other)));
     })) : null;
     return { thread, draw, margin, ties };
   };

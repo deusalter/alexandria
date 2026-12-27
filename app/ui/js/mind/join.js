@@ -1,9 +1,8 @@
-/* The join: two open leaves and the thought between them. Discoveries, the reason behind a link in the graph,
-   and two agents who disagree are all drawn with it. docs/design/mind.md says why it looks as it does. */
+/* The join: two open leaves and the thought between them. The reason behind a link in the graph
+   and two agents who disagree are both drawn with it. docs/design/mind.md says why it looks as it does. */
 import { A, agentName } from '../archive.js';
 import { called } from '../byline.js';
 import { curly, h } from '../dom.js';
-import { recall } from '../in-sight.js';
 import { hrefFor } from '../router.js';
 import { apart, placeOfWords } from '../../desk/withheld.js';
 import { draftWords, HEADING, isNote, noteAsPage, readNotes } from './note-leaf.js';
@@ -354,10 +353,8 @@ export function thread(canvas, x1, y1, x2, y2, side, edge = null, out = null) {
 export const threads = () => svg('svg', { class: 'threads', 'aria-hidden': 'true' });
 
 /* d: { title, agent, thesis, strength, status, nodes: [left, right], wrongIf? }. Without an agent nobody claims anything: the title stands there alone.
-   talk: what you and the agents have said about it since. It scrolls in its place, so that the thought above it and what
-   you can do below it stay in sight. below: what stands under that (the buttons).
-   arriving: it is being handed over for the first time. Call settle() once it is in the page. */
-export function join(d, { talk = null, below = [], arriving = false } = {}) {
+   Call settle() once it is in the page. */
+export function join(d, { below = [] } = {}) {
   const left = leaf(d.nodes[0], 'l'),
     right = leaf(d.nodes[1], 'r');
   const set = d.agent ? curly : (x) => x;   // what an agent wrote; your own words stay as they are
@@ -384,8 +381,6 @@ export function join(d, { talk = null, below = [], arriving = false } = {}) {
           },
           sureWord(d.strength),
         );
-  const spoken =
-    talk && h('div', { class: 'th-talk', 'data-held': `${d.id} ${talk.length}`, role: 'group', 'aria-label': 'What was said about it', onscroll: () => faded() }, talk);
   const middle = h(
     'div',
     { class: 'thought', onscroll: () => settle() },
@@ -393,28 +388,9 @@ export function join(d, { talk = null, below = [], arriving = false } = {}) {
     d.agent && say,
     d.agent && h('div', { class: 'th-by' }, h('span', { class: 'mk-name', 'data-agent': d.agent }, agentName(d.agent)), sure),
     doubt,
-    spoken,
     below,
   );
-  let opened = false;
-  /** Where more of it lies above or below, its edge is soft. */
-  const faded = () => {
-    spoken.toggleAttribute('data-above', spoken.scrollTop > 1);
-    spoken.toggleAttribute('data-below', spoken.scrollTop + spoken.clientHeight < spoken.scrollHeight - 1);
-  };
-  /** The room there is: what was said gives way first, and only when little of it would be left, all of it scrolls. */
   const fit = () => {
-    if (spoken) {
-      spoken.style.setProperty('--all', '0px');
-      spoken.style.setProperty('--all', spoken.scrollHeight + 'px');
-      const long = spoken.scrollHeight > spoken.clientHeight + 1,
-        last = spoken.querySelector('.th-answer:last-child');
-      if (long) spoken.tabIndex = 0;
-      else spoken.removeAttribute('tabindex');
-      if (long && last && !opened && !recall(spoken)) spoken.scrollTop += rect(last).top - rect(spoken).top - 12; // the newest answer, from its first word
-      opened = true;
-      faded();
-    }
     middle.toggleAttribute('data-tall', middle.scrollHeight > middle.clientHeight + 1);
   };
   const canvas = threads();
@@ -422,17 +398,7 @@ export function join(d, { talk = null, below = [], arriving = false } = {}) {
 
   /* Both phrases stand level, and the thought stands between them. */
   function settle() {
-    if (!el.isConnected || el.classList.contains('arriving') || el.classList.contains('waiting')) return; // the words are still rising: measured again when they have
-    rect(el); // asks for the typefaces it is set in
-    if (arriving && document.fonts.status === 'loading') {
-      // It arrives in its own typeface, or in what there is after a second.
-      el.classList.add('waiting');
-      Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 1000))]).then(() => {
-        el.classList.remove('waiting');
-        settle();
-      });
-      return;
-    }
+    if (!el.isConnected) return;
     settleLeaf(left);
     settleLeaf(right);
     const all = rect(el),
@@ -472,15 +438,6 @@ export function join(d, { talk = null, below = [], arriving = false } = {}) {
     } else {
       thread(canvas, a.right + 9, ya, b.left, within(ya), 'l');
       thread(canvas, z.left - 9, yz, b.right, within(yz), 'r');
-    }
-    if (arriving && matchMedia('(prefers-reduced-motion: reduce)').matches) arriving = false;
-    if (arriving) {
-      arriving = false;
-      el.classList.add('arriving');
-      setTimeout(() => {
-        el.classList.remove('arriving');
-        settle();
-      }, 1500);
     }
   }
   return Object.assign(el, { settle });

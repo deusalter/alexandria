@@ -290,10 +290,14 @@ export function mountHome(host, route, ctx) {
   let activeStrand = null;
   let noteQuery = '';
   const openFolders = new Set();
+  const folderShown = new Map();
+  let findShown = 24;
+  let forChapterShown = 8;
   let expandedNotePath = null;
   const noteBodyCache = new Map();
   let newNoteDraft = { title: '', body: '', expanded: false };
   const planConflictByN = new Map();
+  let plansEpoch = 0;
   let peopleRefreshInFlight = false;
   let foldedParts = new Set();
   let foldInitialized = false;
@@ -614,10 +618,11 @@ export function mountHome(host, route, ctx) {
       const list = h(
         'div',
         { class: 'sh-works-menu', hidden: true, role: 'menu' },
+        h('a', { class: 'sh-works-item sh-works-all', role: 'menuitem', href: '#studio/projects' }, 'All projects'),
         ...others.map((o) =>
           h('a', { class: 'sh-works-item', role: 'menuitem', href: `#studio/${o.id}/home` }, o.title || UNTITLED)
         ),
-        h('a', { class: 'sh-works-item sh-works-new', role: 'menuitem', href: '#studio/new' }, 'New work')
+        h('a', { class: 'sh-works-item sh-works-new', role: 'menuitem', href: '#studio/new' }, 'New project')
       );
       const toggleBtn = h(
         'button',
@@ -785,6 +790,8 @@ export function mountHome(host, route, ctx) {
         essay ? '+ Section' : '+ Chapter'
       );
 
+    const anyHasHead = groups.some((g, idx) => g.part !== null || idx === addHostIdx);
+
     for (let gi = 0; gi < groups.length; gi++) {
       const group = groups[gi];
       const hasAct = group.part !== null;
@@ -931,7 +938,7 @@ export function mountHome(host, route, ctx) {
                 const sc = dragScene;
                 dragScene = null;
                 if (!sc.saveDirty || (await sc.saveDirty())) {
-                  await moveSceneAcross(sc.fromN, sc.index, n);
+                  await moveSceneAcross(sc.fromN, sc.index, n, undefined, { text: sc.text() });
                 }
               }
             },
@@ -973,7 +980,9 @@ export function mountHome(host, route, ctx) {
           )
         : showAddHere
           ? h('div', { class: 'sh-act-head sh-act-head-solo' }, makeAddBtn())
-          : null;
+          : anyHasHead
+            ? h('div', { class: 'sh-act-head sh-act-head-spacer', 'aria-hidden': 'true' })
+            : null;
 
       const actWrap = h(
         'div',
@@ -1001,6 +1010,7 @@ export function mountHome(host, route, ctx) {
     }
     flushPendingPlanSave();
     selectedN = Number(n);
+    forChapterShown = 8;
     const ch = chapterByN(selectedN);
     if (ch?.part != null && foldedParts.has(Number(ch.part))) {
       foldedParts.delete(Number(ch.part));
@@ -1186,16 +1196,45 @@ export function mountHome(host, route, ctx) {
     }
   }
 
-  async function saveChapterPlan(n, patch, { undoLabel = null, prevSnapshot = null, undoFn = null, expectedRevOverride = null } = {}) {
+  // One change of a plan after the other, each worked out from what the one before it left: two quick ones never undo each other.
+  let planLine = Promise.resolve();
+  const inTurn = (fn) => {
+    const p = planLine.then(fn);
+    planLine = p.catch(() => {});
+    return p;
+  };
+  // What could not be saved yet goes along with the next change of that plan, and shows until then.
+  const unsavedByN = new Map();
+  const planNow = (n) => ({ ...planOf(Number(n)), ...unsavedByN.get(Number(n)), ...planConflictByN.get(Number(n))?.localPatch });
+  const spot = (list, i, text) => (list[i] === text ? i : list.indexOf(text));
+
+  /** patch: what changes, or (plan) => what changes, null for nothing. */
+  const saveChapterPlan = (n, patch, more) => inTurn(() => savePlanNow(n, patch, more));
+
+  async function savePlanNow(n, given, { undoLabel = null, prevSnapshot = null, undoFn = null, expectedRevOverride = null } = {}) {
     const numN = Number(n);
     const cur = planOf(numN);
+    const wanted = typeof given === 'function' ? given(planNow(numN)) : given;
+    if (!wanted && !unsavedByN.has(numN)) return cur;
+    const patch = { ...unsavedByN.get(numN), ...wanted };
+    if (expectedRevOverride === null && planConflictByN.has(numN)) {
+      const activeConflict = planConflictByN.get(numN);
+      activeConflict.localPatch = { ...activeConflict.localPatch, ...patch };
+      unsavedByN.delete(numN);
+      if (!dead && numN === Number(selectedN)) renderPlanPane();
+      return null;
+    }
+    plansEpoch++;
     const useRev = expectedRevOverride !== null ? expectedRevOverride : cur.rev;
     const payload = { ...patch, ...(useRev ? { expectedRev: useRev } : {}) };
     try {
       const res = await ctx.api('PUT', `/api/manuscripts/${encodeURIComponent(msId)}/plans/${numN}`, payload);
+      plansEpoch++;
       planConflictByN.delete(numN);
+      unsavedByN.delete(numN);
       if (res.plan?.file) plansByN.set(numN, res.plan);
       else plansByN.delete(numN);
+      if (dead) return res.plan || null;
       if (undoLabel && undoFn) {
         pushUndo({ label: undoLabel, undo: undoFn });
       } else if (undoLabel && prevSnapshot) {
@@ -1208,15 +1247,16 @@ export function mountHome(host, route, ctx) {
       return res.plan;
     } catch (err) {
       if (err.status === 409 && err.data?.plan) {
-        // Keep both versions intact and preserve any earlier pending local edits on this chapter.
         const prevLocal = planConflictByN.get(numN)?.localPatch || {};
         planConflictByN.set(numN, { serverPlan: err.data.plan, localPatch: { ...prevLocal, ...patch } });
-        if (numN === Number(selectedN)) {
-          showPlanConflictBanner(numN);
+        unsavedByN.delete(numN);
+        if (!dead) {
+          if (numN === Number(selectedN)) showPlanConflictBanner(numN);
+          setStatus('This plan changed elsewhere. Both versions are kept here.');
         }
-        setStatus('This plan changed elsewhere. Both versions are kept here.');
       } else {
-        setStatus(err.message || 'Could not save plan.');
+        unsavedByN.set(numN, patch);
+        if (!dead) setStatus(err.message || 'Could not save plan.');
       }
       return null;
     }
@@ -1224,10 +1264,11 @@ export function mountHome(host, route, ctx) {
 
   /** Re-insert a removed list item into the live list so later edits are never overwritten by Step back. */
   async function restoreRemovedListItem(n, fieldKey, removedText, removedIdx) {
-    const cur = [...(planOf(n)[fieldKey] || [])];
-    const at = Math.max(0, Math.min(Number(removedIdx) || 0, cur.length));
-    cur.splice(at, 0, removedText);
-    const saved = await saveChapterPlan(n, { [fieldKey]: cur });
+    const saved = await saveChapterPlan(n, (plan) => {
+      const cur = [...(plan[fieldKey] || [])];
+      cur.splice(Math.max(0, Math.min(Number(removedIdx) || 0, cur.length)), 0, removedText);
+      return { [fieldKey]: cur };
+    });
     if (saved) renderDesk();
   }
 
@@ -1256,6 +1297,8 @@ export function mountHome(host, route, ctx) {
             type: 'button',
             class: 'sh-plan-conflict-btn',
             onclick: async () => {
+              clearTimeout(savePlanTimer);
+              pendingPlanSave = null;
               const c = planConflictByN.get(Number(n));
               if (!c) return;
               const liveText = leftPane.querySelector('.sh-plan-text')?.value?.trim();
@@ -1279,6 +1322,7 @@ export function mountHome(host, route, ctx) {
               planConflictByN.delete(Number(n));
               if (c.serverPlan?.file) plansByN.set(Number(n), c.serverPlan);
               else plansByN.delete(Number(n));
+              delete leftPane.dataset.n; // what stands in the fields goes, as you asked
               renderPanorama();
               renderDesk();
               setStatus('Loaded the other version.');
@@ -1301,8 +1345,14 @@ export function mountHome(host, route, ctx) {
     }
   }
 
-  async function moveSceneAcross(fromN, index, toN, toIndex = undefined, { recordUndo = true } = {}) {
+  const moveSceneAcross = (...args) => inTurn(() => moveSceneNow(...args));
+
+  async function moveSceneNow(fromN, wasAt, toN, wasTo = undefined, { recordUndo = true, text = undefined } = {}) {
     const fromCur = planOf(fromN);
+    // Where it stands now: another change may have gone before.
+    const index = text === undefined ? Number(wasAt) : spot(fromCur.scenes || [], Number(wasAt), text);
+    if (index < 0) return;
+    const toIndex = wasTo === undefined ? undefined : Math.max(0, Number(wasTo) + index - Number(wasAt));
     const toCur = planOf(toN);
     const body = {
       fromN: Number(fromN),
@@ -1313,7 +1363,9 @@ export function mountHome(host, route, ctx) {
       ...(Number(fromN) !== Number(toN) && toCur.rev ? { expectedToRev: toCur.rev } : {}),
     };
     try {
+      plansEpoch++;
       const res = await ctx.api('POST', `/api/manuscripts/${encodeURIComponent(msId)}/plans/move-scene`, body);
+      plansEpoch++;
       for (const [k, p] of Object.entries(res.plans || {})) {
         const numK = Number(k);
         if (p.file) plansByN.set(numK, p);
@@ -1338,16 +1390,66 @@ export function mountHome(host, route, ctx) {
     }
   }
 
+  // The pane is drawn again when something was saved. What you are typing meanwhile, and the caret, stay where they are.
+  let redrawing = false;
+  let composing = false;
+  let drawLater = false;
+  const drawnAs = new WeakMap();
+  leftPane.addEventListener('compositionstart', () => { composing = true; });
+  leftPane.addEventListener('compositionend', () => {
+    composing = false;
+    if (drawLater) {
+      drawLater = false;
+      setTimeout(() => { if (!dead) renderPlanPane(); });
+    }
+  });
+  const fieldsIn = () => [...leftPane.querySelectorAll('input, textarea')];
+  const nameOfField = (f) => [f.className, f.placeholder, f.classList.contains('sh-scene-input') ? drawnAs.get(f) : ''].join('|');
+
+  function putInPane(n, ...children) {
+    const same = Number(leftPane.dataset.n) === n;
+    const held = !same ? [] : fieldsIn()
+      .filter((f) => f === document.activeElement || f.value !== drawnAs.get(f))
+      .map((f) => ({ name: nameOfField(f), value: f.value, dirty: f.value !== drawnAs.get(f), at: f === document.activeElement ? [f.selectionStart, f.selectionEnd] : null }));
+    redrawing = same;
+    leftPane.replaceChildren(...children);
+    redrawing = false;
+    leftPane.dataset.n = String(n);
+    const fields = fieldsIn();
+    for (const f of fields) drawnAs.set(f, f.value);
+    for (const x of held) {
+      const f = fields.find((y) => nameOfField(y) === x.name);
+      if (!f) continue;
+      if (x.dirty && f.value !== x.value) {
+        f.value = x.value;
+        // The browser tells of a change only when you typed in this very field.
+        let told = false;
+        f.addEventListener('change', () => { told = true; }, { once: true });
+        f.addEventListener('blur', () => { if (!told && !redrawing) f.dispatchEvent(new Event('change')); }, { once: true });
+        if (f.tagName === 'TEXTAREA') f.dispatchEvent(new Event('input'));
+      }
+      if (x.at) {
+        f.focus({ preventScroll: true });
+        f.setSelectionRange(...x.at);
+      }
+    }
+  }
+
   function renderPlanPane() {
     const ch = chapterByN(selectedN);
     if (!ch) {
       leftPane.replaceChildren();
+      delete leftPane.dataset.n;
       return;
     }
     const n = Number(ch.n);
     const chs = chapters();
     const idx = chs.findIndex((c) => Number(c.n) === n);
-    const plan = planOf(n);
+    if (composing && Number(leftPane.dataset.n) === n) {
+      drawLater = true;
+      return;
+    }
+    const plan = planNow(n);
     const conflict = planConflictByN.get(n);
     const st = conflict?.localPatch?.status !== undefined ? conflict.localPatch.status : chapterStatus(ch, plan);
     const showLowerWrite = Number(n) !== Number(stoppedN);
@@ -1360,6 +1462,7 @@ export function mountHome(host, route, ctx) {
       placeholder: isSoloThought ? '' : essay ? `Section ${idx + 1}` : `Chapter ${idx + 1}`,
       'aria-label': 'Chapter title',
       onchange: () => {
+        if (redrawing) return;
         const nextTitle = chTitleInput.value.trim();
         if (nextTitle === (ch.title || '')) return;
         const prevOrder = buildOrderPayload(parts(), chs);
@@ -1392,7 +1495,7 @@ export function mountHome(host, route, ctx) {
                 renderPlanPane();
                 return;
               }
-              const prev = { status: plan.status || '' };
+              const prev = { status: planOf(n).status || '' };
               await saveChapterPlan(n, { status: id }, { undoLabel: `Marked ${label.toLowerCase()}.`, prevSnapshot: prev });
               renderDesk();
             },
@@ -1427,8 +1530,8 @@ export function mountHome(host, route, ctx) {
         activeConflict.localPatch = { ...activeConflict.localPatch, plan: next };
         return;
       }
-      if (next === (planOf(n).plan || '')) return;
-      saveChapterPlan(n, { plan: next });
+      const typed = planArea.value;
+      saveChapterPlan(n, (now) => (next === (now.plan || '') ? null : { plan: next })).then((saved) => { if (saved) drawnAs.set(planArea, typed); });
     };
     planArea.addEventListener('input', () => {
       autoGrow();
@@ -1449,15 +1552,33 @@ export function mountHome(host, route, ctx) {
 
     const scenes = plan.scenes || [];
     const sceneRows = scenes.map((scText, si) => {
+      let was = scText;
       const saveSceneEditIfDirty = async () => {
         const v = input.value.trim();
-        const curScenes = [...(planOf(n).scenes || [])];
-        if (si >= curScenes.length) return true;
-        if (!v) return true;
-        if (v === curScenes[si]) return true;
-        curScenes[si] = v;
-        const saved = await saveChapterPlan(n, { scenes: curScenes });
+        if (!v || v === was) return true;
+        const before = was;
+        was = v;
+        const saved = await saveChapterPlan(n, (now) => {
+          const list = [...(now.scenes || [])], at = spot(list, si, before);
+          if (at < 0) list.push(v); // taken away meanwhile: your words stay
+          else list[at] = v;
+          return { scenes: list };
+        });
+        if (saved) drawnAs.set(input, v);
         return Boolean(saved);
+      };
+      const removeScene = async () => {
+        const removed = was;
+        await saveChapterPlan(n, (now) => {
+          const list = [...(now.scenes || [])], at = spot(list, si, removed);
+          if (at < 0) return null;
+          list.splice(at, 1);
+          return { scenes: list };
+        }, {
+          undoLabel: 'Removed scene.',
+          undoFn: () => restoreRemovedListItem(n, 'scenes', removed, si),
+        });
+        renderDesk();
       };
 
       const input = h('input', {
@@ -1465,35 +1586,23 @@ export function mountHome(host, route, ctx) {
         class: 'sh-scene-input',
         value: scText,
         'aria-label': `Scene ${si + 1}`,
-        onchange: async () => {
-          const v = input.value.trim();
-          const curScenes = [...(planOf(n).scenes || [])];
-          if (!v) {
-            const removed = curScenes[si];
-            curScenes.splice(si, 1);
-            await saveChapterPlan(n, { scenes: curScenes }, {
-              undoLabel: 'Removed scene.',
-              undoFn: () => restoreRemovedListItem(n, 'scenes', removed, si),
-            });
-            renderDesk();
-            return;
-          }
-          if (v === curScenes[si]) return;
-          curScenes[si] = v;
-          await saveChapterPlan(n, { scenes: curScenes });
+        onchange: () => {
+          if (redrawing) return;
+          if (input.value.trim()) saveSceneEditIfDirty();
+          else removeScene();
         },
         onkeydown: async (e) => {
           if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
             e.preventDefault();
             const to = si + (e.key === 'ArrowUp' ? -1 : 1);
             if (to >= 0 && to < scenes.length) {
-              if (await saveSceneEditIfDirty()) await moveSceneAcross(n, si, n, to);
+              if (await saveSceneEditIfDirty()) await moveSceneAcross(n, si, n, to, { text: was });
             }
           } else if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
             e.preventDefault();
             const targetCh = chs[idx + (e.key === 'ArrowLeft' ? -1 : 1)];
             if (targetCh) {
-              if (await saveSceneEditIfDirty()) await moveSceneAcross(n, si, Number(targetCh.n));
+              if (await saveSceneEditIfDirty()) await moveSceneAcross(n, si, Number(targetCh.n), undefined, { text: was });
             }
           } else if (e.key === 'Enter') {
             e.preventDefault();
@@ -1509,7 +1618,7 @@ export function mountHome(host, route, ctx) {
           draggable: 'true',
           'data-scene-index': String(si),
           ondragstart: (e) => {
-            dragScene = { fromN: n, index: si, saveDirty: saveSceneEditIfDirty };
+            dragScene = { fromN: n, index: si, text: () => was, saveDirty: saveSceneEditIfDirty };
             dragChapterN = null;
             row.classList.add('is-dragging');
             e.dataTransfer?.setData('text/plain', `scene:${n}:${si}`);
@@ -1534,7 +1643,7 @@ export function mountHome(host, route, ctx) {
               const sc = dragScene;
               dragScene = null;
               if (!sc.saveDirty || (await sc.saveDirty())) {
-                await moveSceneAcross(n, sc.index, n, si);
+                await moveSceneAcross(n, sc.index, n, si, { text: sc.text() });
               }
             }
           },
@@ -1547,16 +1656,7 @@ export function mountHome(host, route, ctx) {
             type: 'button',
             class: 'sh-row-del',
             'aria-label': `Remove scene ${si + 1}`,
-            onclick: async () => {
-              const curScenes = [...(planOf(n).scenes || [])];
-              const removed = curScenes[si];
-              curScenes.splice(si, 1);
-              await saveChapterPlan(n, { scenes: curScenes }, {
-                undoLabel: 'Removed scene.',
-                undoFn: () => restoreRemovedListItem(n, 'scenes', removed, si),
-              });
-              renderDesk();
-            },
+            onclick: removeScene,
           },
           'Remove'
         )
@@ -1575,10 +1675,8 @@ export function mountHome(host, route, ctx) {
         if (!v) return;
         e.preventDefault();
         addSceneInput.value = '';
-        const curScenes = [...(planOf(n).scenes || []), v];
-        await saveChapterPlan(n, { scenes: curScenes });
+        await saveChapterPlan(n, (now) => ({ scenes: [...(now.scenes || []), v] }));
         renderDesk();
-        leftPane.querySelector('.sh-add-inline')?.focus();
       },
     });
 
@@ -1604,12 +1702,14 @@ export function mountHome(host, route, ctx) {
               class: 'sh-row-del',
               'aria-label': `Remove ${heading.toLowerCase()} item`,
               onclick: async () => {
-                const cur = [...(planOf(n)[fieldKey] || [])];
-                const removed = cur[ii];
-                cur.splice(ii, 1);
-                await saveChapterPlan(n, { [fieldKey]: cur }, {
+                await saveChapterPlan(n, (now) => {
+                  const cur = [...(now[fieldKey] || [])], at = spot(cur, ii, txt);
+                  if (at < 0) return null;
+                  cur.splice(at, 1);
+                  return { [fieldKey]: cur };
+                }, {
                   undoLabel: 'Removed line.',
-                  undoFn: () => restoreRemovedListItem(n, fieldKey, removed, ii),
+                  undoFn: () => restoreRemovedListItem(n, fieldKey, txt, ii),
                 });
                 renderDesk();
               },
@@ -1629,8 +1729,7 @@ export function mountHome(host, route, ctx) {
           if (!v) return;
           e.preventDefault();
           addInput.value = '';
-          const cur = [...(planOf(n)[fieldKey] || []), v];
-          await saveChapterPlan(n, { [fieldKey]: cur });
+          await saveChapterPlan(n, (now) => ({ [fieldKey]: [...(now[fieldKey] || []), v] }));
           renderDesk();
         },
       });
@@ -1660,7 +1759,8 @@ export function mountHome(host, route, ctx) {
       }
     }
 
-    leftPane.replaceChildren(
+    putInPane(
+      n,
       ...[
         headRow,
         statusBar,
@@ -1900,7 +2000,12 @@ export function mountHome(host, route, ctx) {
       );
     };
 
-    // Quiet find field to search across 1,000 notes of the book
+    const moreLine = (left, onMore) =>
+      left > 0
+        ? h('button', { type: 'button', class: 'sh-more-notes', onclick: onMore }, `${num(left)} more`)
+        : null;
+
+    // Quiet find field to search across 1,000+ notes of the book
     const findInput = h('input', {
       type: 'search',
       class: 'sh-note-find',
@@ -1909,12 +2014,14 @@ export function mountHome(host, route, ctx) {
       'aria-label': 'Find a note',
       oninput: () => {
         noteQuery = findInput.value;
+        findShown = 24;
         renderNotesPane({ keepFindFocus: true });
       },
       onkeydown: (e) => {
         if (e.key === 'Escape' && noteQuery) {
           e.preventDefault();
           noteQuery = '';
+          findShown = 24;
           renderNotesPane({ keepFindFocus: true });
         }
       },
@@ -1924,27 +2031,43 @@ export function mountHome(host, route, ctx) {
     let bodyNodes = [];
 
     if (q) {
-      const found = pool
-        .filter(
-          (n) =>
-            String(n.title || '').toLowerCase().includes(q) ||
-            String(n.opening || '').toLowerCase().includes(q) ||
-            String(n.folder || '').toLowerCase().includes(q)
-        )
-        .slice(0, 24);
+      const allFound = pool.filter(
+        (n) =>
+          String(n.title || '').toLowerCase().includes(q) ||
+          String(n.opening || '').toLowerCase().includes(q) ||
+          String(n.folder || '').toLowerCase().includes(q)
+      );
+      const shown = allFound.slice(0, findShown);
       bodyNodes = [
-        found.length
-          ? h('div', { class: 'sh-notes-list' }, ...found.map(renderNoteRow))
+        shown.length
+          ? h(
+              'div',
+              { class: 'sh-notes-list' },
+              ...shown.map(renderNoteRow),
+              moreLine(allFound.length - shown.length, () => {
+                findShown += 48;
+                renderNotesPane();
+              })
+            )
           : h('p', { class: 'sh-notes-none' }, 'Nothing matches.'),
       ];
     } else {
       // 1. For this chapter (notes named in its plan or prose)
-      const forChapterEl = matched.length
+      const shownCh = matched.slice(0, forChapterShown);
+      const forChapterEl = shownCh.length
         ? h(
             'div',
             { class: 'sh-notes-section' },
             h('h3', { class: 'sh-subhead' }, 'For this chapter'),
-            h('div', { class: 'sh-notes-list' }, ...matched.slice(0, 8).map(renderNoteRow))
+            h(
+              'div',
+              { class: 'sh-notes-list' },
+              ...shownCh.map(renderNoteRow),
+              moreLine(matched.length - shownCh.length, () => {
+                forChapterShown += 16;
+                renderNotesPane();
+              })
+            )
           )
         : null;
 
@@ -1959,6 +2082,8 @@ export function mountHome(host, route, ctx) {
               { class: 'sh-folder-lines' },
               ...subFolders.map((fg) => {
                 const isOpen = openFolders.has(fg.key);
+                const limit = folderShown.get(fg.key) || 30;
+                const visible = isOpen ? fg.notes.slice(0, limit) : [];
                 return h(
                   'li',
                   { class: 'sh-folder-line-item' + (isOpen ? ' is-open' : '') },
@@ -1978,7 +2103,15 @@ export function mountHome(host, route, ctx) {
                     h('span', { class: 'sh-folder-count' }, num(fg.notes.length))
                   ),
                   isOpen
-                    ? h('div', { class: 'sh-folder-contents' }, ...fg.notes.slice(0, 30).map(renderNoteRow))
+                    ? h(
+                        'div',
+                        { class: 'sh-folder-contents' },
+                        ...visible.map(renderNoteRow),
+                        moreLine(fg.notes.length - visible.length, () => {
+                          folderShown.set(fg.key, limit + 60);
+                          renderNotesPane();
+                        })
+                      )
                     : null
                 );
               })
@@ -1989,8 +2122,9 @@ export function mountHome(host, route, ctx) {
       bodyNodes = [forChapterEl, foldersEl].filter(Boolean);
     }
 
-    // One-line "New note" always stands at the bottom, never before the notes
-    rightPane.replaceChildren(...[rulesMount, head, findInput, ...bodyNodes, makeOneLineNewNote(primaryFolder)].filter(Boolean));
+    // Keep heading and Find in sight while the notes scroll; one-line "New note" stands at the bottom
+    const stickyTop = h('div', { class: 'sh-notes-sticky' }, rulesMount, head, findInput);
+    rightPane.replaceChildren(...[stickyTop, ...bodyNodes, makeOneLineNewNote(primaryFolder)].filter(Boolean));
     window.renderProjectRules?.(rulesMount, msId, { folders: belongs?.folders || [] });
 
     if (keepFindFocus) {
@@ -2065,8 +2199,9 @@ export function mountHome(host, route, ctx) {
   }
 
   async function reloadPlans() {
+    const epoch = ++plansEpoch;
     const res = await ctx.api('GET', `/api/manuscripts/${encodeURIComponent(msId)}/plans`).catch(() => ({ plans: {} }));
-    if (dead) return;
+    if (dead || epoch !== plansEpoch) return;
     if (res?.emptyRev) emptyPlanRev = res.emptyRev;
     const active = document.activeElement;
     const editingSelected = Boolean(
@@ -2084,9 +2219,18 @@ export function mountHome(host, route, ctx) {
       else nextMap.delete(Number(selectedN));
     }
 
+    const selKey = selectedN != null ? Number(selectedN) : null;
+    const prevSel = selKey != null ? plansByN.get(selKey) : null;
+    const nextSel = selKey != null ? nextMap.get(selKey) : null;
+    const selectedChanged = (prevSel?.rev || '') !== (nextSel?.rev || '') || (prevSel?.file || '') !== (nextSel?.file || '');
+    const anyChanged =
+      nextMap.size !== plansByN.size ||
+      [...nextMap.entries()].some(([k, p]) => plansByN.get(k)?.rev !== p.rev || plansByN.get(k)?.file !== p.file);
+
     plansByN = nextMap;
+    if (!anyChanged) return;
     renderPanorama();
-    if (!editingSelected) {
+    if (!editingSelected && selectedChanged) {
       renderDesk();
     }
     refreshPeopleNow();
@@ -2210,7 +2354,7 @@ export function mountHome(host, route, ctx) {
     },
     save() {
       flushPendingPlanSave();
-      return null;
+      return planLine;
     },
     destroy() {
       flushPendingPlanSave();
@@ -2220,6 +2364,7 @@ export function mountHome(host, route, ctx) {
       document.removeEventListener('keydown', onKey);
       ro.disconnect();
       root.remove();
+      return planLine;
     },
   };
 }

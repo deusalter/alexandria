@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { stopReader } from '../read-jobs.mjs';
 import {
   areSameFile,
   atomicWriteFile,
@@ -615,6 +616,7 @@ export async function restoreArchiveToDay(
 
         // 5. Preserve all overwritten / removed current files into `.trash/pre-history-restore-.../`
         //    BEFORE changing a single live file, then advance journal to `swapping`.
+        await stopReader(base);
         const removeSet = new Set(removePlan);
         await eachAtOnce([...restorePlan, ...removePlan], async (item) => {
           const liveRel = rawPosix(item.diskPath || item.path);

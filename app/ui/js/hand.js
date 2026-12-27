@@ -7,6 +7,7 @@ import { A, agentName, api } from './archive.js';
 import { emit, on } from './bus.js';
 import { command, keyed } from './commands.js';
 import { h, twin } from './dom.js';
+import { families, names, voices } from './typefaces.js';
 import { graphLooks } from './graph-looks.js';
 import { computeLibraryPull } from './library-pull.js';
 import { PAINTED, known, making, worn } from './mind/compositions.js';
@@ -58,10 +59,6 @@ const LIST_RULES = {
   'human-memory': {
     list: ['entries', 'notes'],
     order: ['chronological', 'reverse', 'kind', 'count', 'title'],
-  },
-  discovery: {
-    group: ['all', 'new', 'kept', 'contested', 'dismissed'],
-    order: ['status', 'strength', 'recent', 'agent'],
   },
 };
 
@@ -120,7 +117,7 @@ function untouchedState(theme, light) {
     notes: null, glosses: null, chrome: null, graph: null, chapters: null,
     libraryOrder: null,
     libraryPull: null,
-    lists: { 'human-memory': null, discovery: null },
+    lists: { 'human-memory': null },
     laid: {}, // what an agent laid out for you, by its name in mind/laid.js
     by: {},
   };
@@ -131,7 +128,7 @@ export const hand = {
   layout: {
     notes: null, glosses: null, chrome: null, graph: null, chapters: null,
     libraryOrder: null, libraryPull: null,
-    lists: { 'human-memory': null, discovery: null },
+    lists: { 'human-memory': null },
     laid: {}, tune: {}, by: {},
   },
   base: null,   // { theme, light } before any agent touched anything
@@ -178,6 +175,7 @@ function saveState(drawn = true) {
       ...(e.graph ? { graph: e.graph } : {}),
       ...(e.from ? { from: e.from } : {}),
       ...(e.chosen ? { chosen: true } : {}),
+      ...(e.ownFaces ? { ownFaces: e.ownFaces } : {}),
       ...(e.gave ? { gave: true } : {}),
       ...(e.light ? { light: e.light } : {}),
       ...(e.applied != null ? { applied: e.applied } : {}),
@@ -201,6 +199,10 @@ function check(d) {
       return { ok: true };
     case 'tokens.tune':
       for (const k of Object.keys(p)) {
+        if (Object.hasOwn(voices, k)) {
+          if (p[k] !== 'theme' && !families.includes(p[k])) return refuse(d, 'Choose a bundled face or the theme.');
+          continue;
+        }
         if (!BOUNDS[k]) return refuse(d, `“${k}” is not a token an agent may tune. Tunable: size, leading, measure, warmth, contrast.`);
         const [lo, hi] = BOUNDS[k];
         if (typeof p[k] !== 'number' || p[k] < lo || p[k] > hi) return refuse(d, `${k} ${p[k]} is outside the limits (${lo} to ${hi}).` + (k === 'size' && p[k] < lo ? ' Body text may not be set below 17 px.' : '') + (k === 'contrast' && p[k] < lo ? ' Lowering contrast that far would fail the 7:1 reading floor.' : ''));
@@ -254,7 +256,7 @@ function check(d) {
     case 'list.arrange': {
       const surf = normListSurface(t.surface);
       const rules = LIST_RULES[surf];
-      if (!rules) return refuse(d, `“${t.surface ?? ''}” is not a list an agent may arrange. Surfaces: human-memory, notes, discovery.`);
+      if (!rules) return refuse(d, `“${t.surface ?? ''}” is not a list an agent may arrange. Surfaces: human-memory, notes.`);
       const keys = Object.keys(p).filter(k => !k.startsWith('_') && p[k] != null);
       if (!keys.length) return refuse(d, `Arranging ${surf} needs at least one option (${Object.keys(rules).join(', ')}).`);
       for (const k of keys) {
@@ -332,7 +334,10 @@ function derive(upto) {
     if (e.status !== 'applied' && !(e.status === 'sent' && e.d.verb === 'graph.direct')) continue;
     const d = e.d, p = d.params || {}, t = d.target || {}, a = AGENT_ALIAS[d.agent];
     if (d.verb === 'theme.switch') { st.theme = p.theme; const has = themes[p.theme].conditions; st.light = [e.light, p.light, st.light].find(x => has.includes(x)) || has[0]; st.by.theme = a; }
-    if (d.verb === 'tokens.tune') { Object.assign(st.tune, p); st.by.page = a; }
+    if (d.verb === 'tokens.tune') {
+      for (const k of Object.keys(p)) if (!e.ownFaces?.includes(k)) st.tune[k] = p[k];
+      st.by.page = a;
+    }
     // What is shown in the Graph: the last of these says it. A look out of the graph's own list takes the picture off.
     if (d.verb === 'graph.wear') { st.graph = null; delete st.by.graph; }
     if (d.verb === 'layout.arrange' && t.region === 'graph') delete st.laid.worn;
@@ -372,7 +377,7 @@ function derive(upto) {
 function apply(st, opts = {}) {
   const root = document.documentElement.style;
   ['--leaf', '--ground', '--ink', '--ink-you', '--text-size', '--leading', '--measure'].forEach(k => root.removeProperty(k));
-  const lists = Object.assign({ 'human-memory': null, discovery: null }, st.lists || {});
+  const lists = Object.assign({ 'human-memory': null }, st.lists || {});
   hand.layout = {
     notes: st.notes || null,
     glosses: st.glosses || null,
@@ -388,6 +393,7 @@ function apply(st, opts = {}) {
   };
   if (st.theme !== state.theme || st.light !== state.light) wear(st.theme, st.light);
   const t = st.tune || {};
+  names(store, t);
   if (t.size) root.setProperty('--text-size', t.size + 'px');
   if (t.leading) root.setProperty('--leading', t.leading);
   if (t.measure) root.setProperty('--measure', t.measure + 'ch');
@@ -460,12 +466,6 @@ function sentence(d) {
         if (p.list === 'notes') return `${a} opened Your notes in books` + (ord ? `, ordered ${ord}` : '');
         if (p.list === 'entries') return `${a} opened Journals, letters, conversations` + (ord ? `, ordered ${ord}` : '');
         return `${a} arranged Notes` + (ord ? `: ${ord}` : '');
-      }
-      if (surf === 'discovery') {
-        const grp = { all: 'All', new: 'New', kept: 'Kept', contested: 'Contested', dismissed: 'Dismissed' }[p.group] || p.group;
-        const ord = { status: 'by status', strength: 'by strength', recent: 'by recent', agent: 'by agent' }[p.order] || p.order;
-        const parts = [grp || null, ord || null].filter(Boolean);
-        return `${a} arranged Discoveries` + (parts.length ? `: ${parts.join(', ')}` : '');
       }
       return `${a} asked to arrange “${t.surface || ''}”`;
     }
@@ -937,6 +937,15 @@ hand.toggle = function (show) {
 };
 /** Once, when the app starts: the views and active arrangements you kept, and the way in from outside. */
 hand.start = function () {
+  names(store, {});
+  on('face:chosen', voice => {
+    // A personal choice replaces just that part of a signed change, never its size or spacing.
+    for (const e of hand.log) if (e.status === 'applied' && e.d.verb === 'tokens.tune' && Object.hasOwn(e.d.params, voice)) {
+      e.ownFaces = [...new Set([...(e.ownFaces || []), voice])];
+      if (Object.keys(e.d.params).every(k => e.ownFaces.includes(k))) { e.status = 'superseded'; e.statusNote = STATUS.superseded; }
+    }
+    apply(derive(), { noRender: true }); saveState();
+  });
   hand.views = store.get('views', []);
   offerViews();
   const saved = store.get('hand.state', null);
@@ -954,6 +963,7 @@ hand.start = function () {
         ...(e.graph ? { graph: e.graph } : {}),
         ...(e.from ? { from: e.from } : {}),
         ...(e.chosen ? { chosen: true } : {}),
+        ...(Array.isArray(e.ownFaces) ? { ownFaces: e.ownFaces.filter(k => Object.hasOwn(voices, k)) } : {}),
         ...(e.gave ? { gave: true } : {}),
         ...(e.light ? { light: e.light } : {}),
         ...(e.applied != null ? { applied: e.applied } : {}),

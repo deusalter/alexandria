@@ -121,7 +121,6 @@ kit.registerTheme({
     reader: 'Desk',
     studio: 'Desk',
     'human-memory': 'Exposure',
-    discovery: 'Rays',
     graph: 'Night',
   },
   outlines: true,

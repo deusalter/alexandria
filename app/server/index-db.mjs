@@ -1,4 +1,5 @@
 import { displayBook } from './book-title.mjs';
+import { splitParagraphs } from './paragraphs.mjs';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -204,10 +205,7 @@ export function computeShortTitle(title) {
   return short || s;
 }
 
-export function splitParagraphs(text) {
-  const trimmed = String(text || '').trim();
-  return trimmed ? trimmed.split(/\r?\n\s*\r?\n/).map((p) => p.trim()).filter(Boolean) : [];
-}
+export { splitParagraphs };
 
 export { parseFrontMatter };
 
