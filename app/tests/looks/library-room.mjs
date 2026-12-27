@@ -1,16 +1,16 @@
 // 'library?60' full mordant legenda day night 1920x1080 do=tests/looks/library-room.mjs
 import { planSyntheticArchive } from '../../scripts/seed-generator.mjs';
-export default async ({ page, place, shot }) => {
+export default async ({ page, place, shot, base, headers }) => {
   await page.waitForSelector('.lib-journal');
   const size = Number(place.split('?')[1]) || 12;
   const extra = planSyntheticArchive({ books: Math.max(1, size), chapters: 1, notes: 0, memories: 0, manuscripts: 0 }).bookPlans.map(x => ({ ...x.meta, status: 'unread', progress: 0, timesRead: 0 }));
+  const corpus = await (await fetch(base + '/api/corpus.js', { headers })).text();
   await page.route('**/api/corpus.js*', async route => {
-    const r = await route.fetch();
     const code = `;(() => {
       const a = ALEXANDRIA, more = new Map(${JSON.stringify(extra)}.slice(0, Math.max(0, ${size} - a.works.length - a.manuscripts.length)).map(w => [w.id,w])), get = a.get;
       a.works.push(...more.values()); a.get = id => more.get(id) || get(id);
     })();`;
-    await route.fulfill({ response: r, body: await r.text() + code });
+    await route.fulfill({ contentType: 'text/javascript; charset=utf-8', body: corpus + code });
   });
   await page.reload(); await page.waitForSelector('.lib-journal');
   await page.evaluate(async () => {

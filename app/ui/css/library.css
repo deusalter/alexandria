@@ -114,6 +114,9 @@
 .page.library .lib-journal .lib-title.long { font-size: var(--t-5); }
 .page.library .lib-journal .lib-title.longer { font-size: var(--t-4); }
 .page.library .lib-journal .lib-title.longest { font-size: var(--t-2); }
+.lib-journal .lib-title.longest ~ .lib-trace { display: none; }
+.lib-journal .lib-by { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lib-journal .lib-by .lib-who { display: inline; }
 .page.library .lib-journal .lib-said { display: block; color: var(--ink-you); }
 .page.library .lib-journal .lib-go { flex-direction: column; gap: var(--s-2); align-items: end; }
 .lib-journal :is(.lib-by,.lib-of), .lib-trace, .lib-side small, .lib-ties small { color: var(--ink-soft); font: var(--t-2)/1.35 var(--f-label); }

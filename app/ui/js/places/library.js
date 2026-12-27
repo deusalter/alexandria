@@ -234,7 +234,7 @@ export function mount(main, r, app) {
   const roomOrder = !shelves && !pulled && sort === 'room';
   if (shelves || roomOrder) { const place = new Map(groups.flatMap(g => g.ids).map((id, i) => [id, i])); all.sort((a, b) => place.get(a.id) - place.get(b.id)); } // every theme draws them in this order
   const first = groups[0].ids[0], since = (sort === 'opened' || roomOrder) && opened(A.get(first)) > store.when('libSel'); // you came to it another way than from here
-  let selected = [named, pulled || since ? first : null, store.get('libSel', null), defaultWork(), first].find(id => id && all.some(w => w.id === id)) || first;
+  let selected = [named, pulled || since ? first : null, store.get('libSel', null), roomOrder ? first : defaultWork(), first].find(id => id && all.some(w => w.id === id)) || first;
   if (selected === named || (since && selected === first)) store.set('libSel', selected); // and it stays in hand when you come back, or change the order
 
   // ----- the line above -----
@@ -280,11 +280,16 @@ export function mount(main, r, app) {
   const { draw, told, leave } = shelve(page, shelf, app, ctx, hold, 'Your books', w => { const { by, of } = linesOf(w); return isManuscript(w) ? joined([by, of]) : of; });
   if (closed === ctx.selected) strip.querySelector('.primary')?.focus({ preventScroll: true }); // back from its details, you are at the book
   const unhear = on('archive:named', hold); // the chapter you left off at has its name now
+  const size = new ResizeObserver(() => {
+    if (page.isConnected && strip.classList.contains('lib-journal') !== (page.clientHeight - shelf.offsetTop >= 414 * U())) hold();
+    else if (page.isConnected) fitTitle(strip);
+  });
+  size.observe(strip);
 
   // ----- keys -----
   app.onKey(['e', 'E'], () => { if (!isManuscript(A.get(ctx.selected))) app.go(`#library/${ctx.selected}/details`); });
   return {
-    destroy: () => { unseen = !shelf.dataset.mode ? ctx.unseen : movedOn(shelf, ctx.selected) ? ctx.selected : null; setTimeout(() => { unseen = null; }); adding.leave(); leave(); unhear(); },
+    destroy: () => { size.disconnect(); unseen = !shelf.dataset.mode ? ctx.unseen : movedOn(shelf, ctx.selected) ? ctx.selected : null; setTimeout(() => { unseen = null; }); adding.leave(); leave(); unhear(); },
     focus: () => strip.querySelector('.primary'),
   };
 }
