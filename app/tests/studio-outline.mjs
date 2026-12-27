@@ -319,6 +319,85 @@ try {
     assert.equal(twelveUndo.status, 200);
     assert.equal(twelveUndo.json.removedCount, firstTwelve.json.addedCount, 'applying twice preserves undo record');
   });
+
+  await check('guards shifted duplicates, unclosed code fences, linked H2 drift with H3 scenes, pre-existing chapter order, and later part moves', async () => {
+    // 1. Deleting FIRST duplicate heading makes duplicate links ambiguous so ch 1 cannot overwrite surviving ch 3
+    const msA = (await api('POST', '/api/manuscripts', { title: 'Shift Dup', kind: 'novel' })).json.manuscript.id;
+    await api('PUT', `/api/manuscripts/${msA}/belongs`, { folders: ['Harbor Watch'], showFirst: false });
+    const shiftPath = 'Harbor Watch/ShiftDup.md';
+    await api('POST', '/api/notes/file', {
+      folder: 'Harbor Watch', title: 'ShiftDup',
+      content: '## Chapter 1\nFirst body.\n\n## Chapter 2\nSecond body.\n\n## Chapter 1\nSurviving third body.\n\n## Chapter 3\nFourth body.\n',
+    });
+    assert.equal((await api('POST', `/api/manuscripts/${msA}/outline/apply`, { notePath: shiftPath })).status, 200);
+    const dA = (await api('GET', `/api/manuscripts/${msA}/draft`)).json;
+    const ch1First = dA.manuscript.chapters.filter((c) => c.title === 'Chapter 1')[0];
+    const shiftAbs = path.join(archiveDir, 'memory/notes', shiftPath);
+    fs.writeFileSync(shiftAbs, '## Chapter 2\nSecond body.\n\n## Chapter 1\nSurviving third body.\n\n## Chapter 3\nFourth body.\n', 'utf8');
+    const shiftPlans = (await api('GET', `/api/manuscripts/${msA}/plans`)).json;
+    assert.equal(shiftPlans.plans[String(ch1First.n).padStart(2, '0')]?.plan || '', '', 'shifted duplicate link does not read surviving duplicate');
+    await api('PUT', `/api/manuscripts/${msA}/plans/${ch1First.n}`, { plan: 'Attempted overwrite.' });
+    assert.ok(fs.readFileSync(shiftAbs, 'utf8').includes('Surviving third body.'), 'shifted duplicate save never overwrites surviving duplicate');
+
+    // 2. Unclosed code fence in plan save is refused (400) so later sections cannot be swallowed
+    const msB = (await api('POST', '/api/manuscripts', { title: 'Fence Guard', kind: 'novel' })).json.manuscript.id;
+    await api('PUT', `/api/manuscripts/${msB}/belongs`, { folders: ['Harbor Watch'], showFirst: false });
+    const fencePath = 'Harbor Watch/Fence.md';
+    await api('POST', '/api/notes/file', {
+      folder: 'Harbor Watch', title: 'Fence',
+      content: '## 1. Dawn\nDawn plan.\n### Scene 1\nS1.\n### Scene 2\nS2.\n### Scene 3\nS3.\n\n## 2. Noon\nNoon plan.\n\n## 3. Dusk\nDusk plan.\n',
+    });
+    assert.equal((await api('POST', `/api/manuscripts/${msB}/outline/apply`, { notePath: fencePath, level: 2 })).status, 200);
+    const dB = (await api('GET', `/api/manuscripts/${msB}/draft`)).json;
+    const dawnCh = dB.manuscript.chapters.find((c) => c.title === 'Dawn');
+    const pDawn = (await api('GET', `/api/manuscripts/${msB}/plans`)).json.plans[String(dawnCh.n).padStart(2, '0')];
+    const badFence = await api('PUT', `/api/manuscripts/${msB}/plans/${dawnCh.n}`, { plan: 'Opening\n~~~', expectedRev: pDawn.rev });
+    assert.equal(badFence.status, 400, 'unclosed fence save is rejected before modifying the outline note');
+    const fenceAbs = path.join(archiveDir, 'memory/notes', fencePath);
+    assert.ok(fs.readFileSync(fenceAbs, 'utf8').includes('## 2. Noon') && fs.readFileSync(fenceAbs, 'utf8').includes('## 3. Dusk'));
+
+    // 3. Removing Noon and Dusk under H2 while H3 scenes remain keeps drift at H2 (never switches to H3 scenes)
+    fs.writeFileSync(fenceAbs, '## 1. Dawn\nDawn plan.\n### Scene 1\nS1.\n### Scene 2\nS2.\n### Scene 3\nS3.\n', 'utf8');
+    assert.equal((await api('POST', `/api/manuscripts/${msB}/outline/apply`, { applyDrift: true })).status, 200);
+    const dBAfter = (await api('GET', `/api/manuscripts/${msB}/draft`)).json;
+    assert.ok(dBAfter.manuscript.chapters.some((c) => c.title === 'Dawn'), 'Dawn stays linked at H2');
+    assert.ok(!dBAfter.manuscript.chapters.some((c) => c.title.startsWith('Scene')), 'H3 scenes never replace H2 chapters on drift');
+
+    // 4. Pre-existing chapters and their order + local scenes survive drift removal and Step back
+    const msC = (await api('POST', '/api/manuscripts', { title: 'Preexisting Order', kind: 'novel' })).json.manuscript.id;
+    const dC0 = (await api('GET', `/api/manuscripts/${msC}/draft`)).json;
+    await api('PUT', `/api/manuscripts/${msC}/draft`, {
+      base: Object.fromEntries(Object.entries(dC0.texts).map(([k, v]) => [k, v.rev])),
+      orderRev: dC0.orderRev,
+      order: [{ n: 1, title: 'Noon' }, { n: 2, title: 'Dawn' }, { n: 3, title: 'Dusk' }],
+      texts: { '01': '', '02': '', '03': '' },
+    });
+    await api('PUT', `/api/manuscripts/${msC}/plans/1`, { status: 'planned', scenes: ['Preexisting noon scene'] });
+    await api('PUT', `/api/manuscripts/${msC}/belongs`, { folders: ['Harbor Watch'], showFirst: false });
+    const ordPath = 'Harbor Watch/Ord.md';
+    await api('POST', '/api/notes/file', {
+      folder: 'Harbor Watch', title: 'Ord',
+      content: '# Part I · Tide\n## 1. Dawn\nD.\n## 2. Noon\nN.\n# Part II · Ebb\n## 3. Dusk\nK.\n',
+    });
+    assert.equal((await api('POST', `/api/manuscripts/${msC}/outline/apply`, { notePath: ordPath })).status, 200);
+    // Move Dawn to a later Part 9 manually
+    const dC1 = (await api('GET', `/api/manuscripts/${msC}/draft`)).json;
+    await api('PUT', `/api/manuscripts/${msC}/draft`, {
+      base: Object.fromEntries(Object.entries(dC1.texts).map(([k, v]) => [k, v.rev])),
+      orderRev: dC1.orderRev,
+      order: [{ part: 9, title: 'My Part' }, { n: 2, title: 'Dawn' }, { part: 1, title: 'Part I · Tide' }, { n: 1, title: 'Noon' }, { part: 2, title: 'Part II · Ebb' }, { n: 3, title: 'Dusk' }],
+      texts: {},
+    });
+    // Remove Noon from the outline note and apply drift -> pre-existing Noon + its scene MUST survive
+    fs.writeFileSync(path.join(archiveDir, 'memory/notes', ordPath), '# Part I · Tide\n## 1. Dawn\nD.\n# Part II · Ebb\n## 3. Dusk\nK.\n', 'utf8');
+    assert.equal((await api('POST', `/api/manuscripts/${msC}/outline/apply`, { applyDrift: true })).status, 200);
+    assert.equal((await api('POST', `/api/manuscripts/${msC}/outline/undo`)).status, 200);
+    const dCUndo = (await api('GET', `/api/manuscripts/${msC}/draft`)).json;
+    assert.deepEqual(dCUndo.manuscript.chapters.map((c) => c.title), ['Noon', 'Dawn', 'Dusk'], 'Step back restores original chapter order');
+    assert.equal(dCUndo.manuscript.chapters.find((c) => c.title === 'Dawn').part, 9, 'user manual part move survives Step back');
+    const pNoonUndo = (await api('GET', `/api/manuscripts/${msC}/plans`)).json.plans['01'];
+    assert.deepEqual(pNoonUndo.scenes, ['Preexisting noon scene'], 'pre-existing chapter local scenes survive drift and Step back');
+  });
 } finally {
   await srv.close();
   fs.rmSync(root, { recursive: true, force: true });

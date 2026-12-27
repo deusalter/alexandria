@@ -567,6 +567,7 @@ export async function savePlan(archiveDir, msId, rawN, body) {
         err.payload = {
           error: err.message,
           conflict: true,
+          currentRev: curComposite,
           plan: mergeOutlineIntoPlan(n, summarizePlan(n, cur.parsed, cur.file, cur.rev), overlay),
         };
         throw err;
@@ -577,10 +578,12 @@ export async function savePlan(archiveDir, msId, rawN, body) {
         } catch (err) {
           if (err?.statusCode === 409) {
             const latestOverlay = await readOutlineOverlay(archiveDir, msId).catch(() => overlay);
+            const mergedPlan = mergeOutlineIntoPlan(n, summarizePlan(n, cur.parsed, cur.file, cur.rev), latestOverlay);
             err.payload = {
               error: err.message || 'This chapter plan changed elsewhere.',
               conflict: true,
-              plan: mergeOutlineIntoPlan(n, summarizePlan(n, cur.parsed, cur.file, cur.rev), latestOverlay),
+              currentRev: mergedPlan.rev,
+              plan: mergedPlan,
             };
           }
           throw err;
@@ -657,7 +660,9 @@ export async function movePlanScene(archiveDir, msId, body) {
     const conflictFor = (n, cur, side) => {
       const err = planConflict(n, cur.buf, cur.rev, cur.file, { side });
       if (overlay?.liveByN?.has(n)) {
-        err.payload.plan = mergeOutlineIntoPlan(n, summarizePlan(n, cur.parsed, cur.file, cur.rev), overlay);
+        const merged = mergeOutlineIntoPlan(n, summarizePlan(n, cur.parsed, cur.file, cur.rev), overlay);
+        err.payload.currentRev = merged.rev;
+        err.payload.plan = merged;
       }
       return err;
     };
