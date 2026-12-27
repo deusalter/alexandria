@@ -1,14 +1,19 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { getActiveArchiveIndex, withArchiveIndex } from './archive.mjs';
 import { privacyVersion, readJob } from './read-jobs.mjs';
 import { httpError } from './http.mjs';
 import { alike, asPrinted, ASKING, begunDotted, bestIn, COMMON, dotted, elided, enough, fold, GOES_ON, holdsWhole, HOW, HYPHEN, inHebrew, isPhrase, isSmall, leads, loosely, mayPart, nearly, outgrown, PARTED, seek, telling, telltale, termsOf, UNSPACED } from '../ui/js/match.js';
 import { anyForm, apart, bare, forIndex, nearForIndex } from './bare.mjs';
-import { definitionsIn } from './memory/closed-names.mjs';
-import { splitParagraphs } from './index-db.mjs';
+import { splitParagraphs } from './paragraphs.mjs';
 import { asWritten, otherWords, vocabulary } from './search-instead.mjs';
 import { given } from '../ui/desk/withheld.js';
+
+// A read-only worker ranks against the snapshot it is given. It should
+// never open the server's archive registry or start its dependencies.
+async function withArchiveIndex(dir, fn) {
+  const archive = await import('./archive.mjs');
+  return archive.withArchiveIndex(dir, fn);
+}
 
 const MAX_QUERY_CHARS = 512;
 const DEFAULT_LIMIT = 60;
@@ -1612,6 +1617,7 @@ export async function searchArchive(archiveDir, opts = {}, snapshot = null) {
     };
   };
   if (snapshot) return rank(snapshot);
+  const { getActiveArchiveIndex } = await import('./archive.mjs');
   return withArchiveIndex(archiveDir, async idx => {
     // Only the writer's passage search opts in. Access callbacks, agent
     // lookups, spelling suggestions and mutations stay on the server.
@@ -1773,6 +1779,7 @@ export async function rowsAsSeen(words, { most, look = most * 5, rowsFor, read }
  * Returns the best first.
  */
 export async function findPassages(archiveDir, { q, kinds, workId = null, limit = 25, mayRead = () => true, isPrivate = null, keptBack = () => {}, asSent = null, snippetChars = 260 }) {
+  const { definitionsIn } = await import('./memory/closed-names.mjs');
   const raw = String(q || '').slice(0, MAX_QUERY_CHARS);
   const words = wordsAskedFor(raw);
   if (words.length === 0) return [];

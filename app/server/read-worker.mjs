@@ -2,7 +2,6 @@
 // Open the read-only handle for this job only, even across a restore.
 import { parentPort } from 'node:worker_threads';
 import { DatabaseSync } from 'node:sqlite';
-import { rankNearby } from './connections/nearby-rank.mjs';
 
 async function answer(request, stopped) {
   if (request.kind === 'prepareGraph') {
@@ -24,6 +23,7 @@ async function answer(request, stopped) {
         checkCancelled() { if (stopped()) throw new Error('Search cancelled.'); },
       });
     }
+    const { rankNearby } = await import('./connections/nearby-rank.mjs');
     return rankNearby(db, request, stopped);
   } finally {
     db.close();
