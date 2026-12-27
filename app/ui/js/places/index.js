@@ -26,4 +26,5 @@ export const places = {
   two: whenOpened(() => import('./two.js'), 'errands', 'two'), // two agents on one question
   versions: whenOpened(() => import('./versions.js')), // two versions of one page: no place of its own in the bar
   days: whenOpened(() => import('./days.js')), // one page on an earlier day: no place of its own in the bar
+  nowhere: whenOpened(() => import('./nowhere.js')), // where the server sends you from an address that is none (server/static.mjs)
 };

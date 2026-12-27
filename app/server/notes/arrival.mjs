@@ -77,6 +77,9 @@ export async function whatArrived(archiveDir) {
   const links = db.prepare("SELECT source_path, resolved_path, kind, sentence, snippet FROM links WHERE status = 'resolved' AND resolved_path IS NOT NULL ORDER BY source_path, line").all().filter((l) => files.has(l.source_path) && files.has(l.resolved_path) && l.source_path !== l.resolved_path);
   const last = (a, b) => b.mtime_ms - a.mtime_ms || a.path.localeCompare(b.path);
 
+  // Whether a sentence says something beside the names it leads to.
+  const says = (f) => /[\p{L}\p{N}]/u.test(f.sentence.replace(/!?\[\[[^\]]*\]\]|\[[^\]]*\]\([^)]*\)/g, '')) ? 1 : 0;
+
   // The note most others lead to; of two with as many, the longer one.
   const leading = new Map();
   for (const l of links) {
@@ -88,7 +91,7 @@ export async function whatArrived(archiveDir) {
   let linked = null;
   if (first) {
     const [path, from] = first;
-    const some = [...from].map(([p, sentence]) => ({ ...files.get(p), sentence })).filter((f) => f.sentence).sort(last).slice(0, LEADING);
+    const some = [...from].map(([p, sentence]) => ({ ...files.get(p), sentence })).filter((f) => f.sentence).sort((a, b) => says(b) - says(a) || last(a, b)).slice(0, LEADING);
     linked = { path, title: files.get(path).title, begins: await begins(NOTES + path).catch(() => ''), count: from.size, from: some.map((f) => ({ path: f.path, title: f.title, sentence: f.sentence })) };
   }
 

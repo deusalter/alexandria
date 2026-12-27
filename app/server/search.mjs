@@ -1471,9 +1471,10 @@ export async function searchArchive(archiveDir, opts = {}) {
       nearest = { rows: near.rows, more: less.size, less };
     }
     // Where the last word stands itself somewhere, a row that ends in a longer one comes after the answers that have your
-    // words to the letter, and before the rest; and an answer that has only a longer one waits among its like.
+    // words to the letter, and before the rest. A last word of two or three letters begins too many others ("sin", "sinister"):
+    // an answer that has only such a one waits among its like.
     const typedTerms = termsOf(opts.near || ''), answered = whole && nearest ? [...nearest.rows].map(([id, x]) => [id, fold(x.text)]) : [], idsWhere = (is) => new Set(answered.filter(([, text]) => is(text)).map(([id]) => id));
-    const longer = idsWhere((text) => outgrown(text, typedTerms)), toTheLetter = idsWhere((text) => holdsWhole(text, telling(typedTerms)));
+    const last = typedTerms.at(-1)?.s || '', longer = last.length < 4 ? idsWhere((text) => outgrown(text, typedTerms)) : new Set(), toTheLetter = idsWhere((text) => holdsWhole(text, telling(typedTerms)));
     const rowsGrow = [...growing.row].some((id) => saidHow(id) === HOW.rowGrows);
     const AT = { [HOW.row]: 0, [HOW.phrase]: 1, [HOW.near]: 5, [HOW.apart]: 6, [HOW.rowGrows]: whole && !nearest ? 8 : 3, [HOW.nearGrows]: 9, [HOW.apartGrows]: 10 }, GUIDE = 12;
     /** Where a find has its place among the others, and whether it is there as an answer. */

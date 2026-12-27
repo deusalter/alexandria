@@ -63,7 +63,7 @@
   background: var(--leaf);
   color: var(--ink-you, var(--ink));
   border: 1px solid var(--rule);
-  resize: vertical;
+  resize: none;
 }
 .live-form-bar {
   display: flex;

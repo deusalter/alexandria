@@ -1,4 +1,6 @@
 /* The key to a graph (key.js). Its letters are as large as the app's (--t-2), and it grows with the window as the app does. */
+/* Words you choose, in the ink they are written in. */
+::selection { background: color-mix(in srgb, currentColor 24%, transparent); }
 #legend { width: max-content; max-width: calc(100vw - 48px - var(--beside, 0px)); box-sizing: border-box; } /* beside the card of what you chose */
 #legend .key { font-size: 15px; line-height: 1.34; }
 #legend h2 { margin: 0 2em .6em 0; }
