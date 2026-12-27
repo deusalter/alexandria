@@ -122,7 +122,9 @@ async function run() {
     for (const row of idx._stmts.allFiles.all()) {
       if (row.kind === 'linked_note') lnFiles.set(row.rel_path, row);
     }
-    const lnRes = await idx._syncLinkedNotes(lnFiles, null);
+    const lnRes = await idx._syncLinkedNotes(lnFiles, null, (read, total) => {
+      if (total) parentPort?.postMessage({ type: 'notes', read, total });
+    });
     if (stopping || idx.closed || !idx.db) return;
     if (lnRes.updated > 0 || lnRes.removed > 0) {
       const rev = idx._bumpRevision();
