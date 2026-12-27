@@ -7,7 +7,6 @@ import { calledOf } from '../mind/dates.js';
 import { forget } from '../mind/folders.js';
 import { choice, markChoice, pick, roam, toast, unread } from '../pieces.js';
 import { hrefFor } from '../router.js';
-import * as looks from '../discoveries-yes.js';
 import { asks, says, setWhileWriting, whileWriting } from '../while-writing.js';
 import { DOT, about, isIts, ITS_OWN, names, steps, together, visits, yoursIn } from './agents-visits.js';
 
@@ -199,27 +198,6 @@ export function writing(host) {
     return going = going.then(send).then(settle).catch(e => { toast(e.message, 6000); return whileWriting().catch(() => last).then(settle).then(() => unread(host.querySelector('[data-id=yes]'))); }).finally(() => { waiting--; });   // another agent may have been chosen since
   };
   whileWriting().then(now => { last = now; wanted = now.allowed; draw(now); }).catch(e => host.replaceChildren(h('p', { class: 'see-none' }, e.message)));
-}
-
-// ---------- discoveries ----------
-const MODES = [['off', 'Off'], ['ask', 'When you ask'], ['daily', 'A few a day']];
-export function discoveries(host) {
-  let s = null;
-  const draw = held => {
-    const mode = looks.modeNow(s);
-    const answer = h('div', { class: 'choice', role: 'radiogroup', 'aria-label': 'Discoveries' }, MODES.map(([id, label]) =>
-      h('button', { type: 'button', role: 'radio', 'data-id': id, 'aria-checked': String(mode === id), tabindex: mode === id ? 0 : -1, onclick: () => { if (mode !== id || s.mode !== id) set(id); } }, label)));
-    roam(answer, () => {});
-    host.dataset.asks = s.agent;
-    host.replaceChildren(h('div', { class: 'see-finding' }, h('p', null, s.asks ? looks.question(s) : looks.statement(s)), answer));
-    if (held) host.querySelector(`[data-id=${held}]`)?.focus({ preventScroll: true });
-  };
-  const read = () => api('GET', '/api/discoveries/settings').then(now => { s = now; });
-  const set = id => api('PUT', '/api/discoveries/settings', { mode: id, ...(id === 'off' ? {} : { yes: looks.yes(s) }) }).then(now => { s = now; draw(id); }, async e => {
-    toast(e.message, 6000); await read(); draw(id);
-    if (s.asks) host.querySelectorAll('[role=radio]:not([data-id=off])').forEach(unread);   // it may ask something else now
-  });
-  read().then(() => draw()).catch(e => host.replaceChildren(h('p', { class: 'see-none' }, e.message)));
 }
 
 // ---------- what was sent ----------

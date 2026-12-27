@@ -12,7 +12,7 @@ const open = async (to, light = 'day', size = { width: 1280, height: 800 }) => {
 await Promise.all([
   check('no large word is set in the cut of Bodoni whose thin strokes vanish on a screen', async () => {
     const p = await open('#library'); let seen = 0;
-    for (const to of ['#library', '#settings', '#settings/keys', '#sources', '#questions', '#discovery', '#human-memory', '#studio/ms-the-salt-road/01']) {
+    for (const to of ['#library', '#settings', '#settings/keys', '#sources', '#questions', '#human-memory', '#studio/ms-the-salt-road/01']) {
       await p.evaluate((h) => { location.hash = h; }, to); await p.waitForFunction((h) => location.hash.startsWith(h.split('/')[0]) && !document.getElementById('main').getAnimations({ subtree: true }).some((x) => x.playState === 'running' && (!x.timeline || x.timeline === document.timeline) && x.effect.getTiming().iterations !== Infinity) && document.getElementById('main').innerText.trim(), to);
       const { large, thin } = await p.evaluate(() => {
         const all = [...document.querySelectorAll('body *')].filter((e) => !e.closest('.look') && e.getClientRects().length && [...e.childNodes].some((n) => n.nodeType === 3 && n.nodeValue.trim())).map((e) => [e, getComputedStyle(e)]).filter(([, s]) => /Bodoni/.test(s.fontFamily) && parseFloat(s.fontSize) >= 20);

@@ -68,7 +68,7 @@ try {
       const found = [];
       const { ctx, page } = await open(theme, '#library');
       await rested(page);
-      for (const hash of ['#reader/' + work, '#morning', '#studio/' + draft, '#human-memory', '#discovery', '#sources', '#settings']) {
+      for (const hash of ['#reader/' + work, '#morning', '#studio/' + draft, '#human-memory', '#sources', '#settings']) {
         await page.evaluate(async to => {
           const before = document.querySelector('#main > *'); window.changed.length = 0; location.hash = to;
           while (document.querySelector('#main > *') === before || !document.querySelector('#main > *')) await new Promise(r => requestAnimationFrame(r));
