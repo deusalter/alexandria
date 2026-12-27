@@ -38,26 +38,22 @@ for (const [w, turned] of [[1150, false], [960, true], [2200, true]]) {
       const P = f.active, s = (turned ? P.col : document.querySelector('.page-run')).getBoundingClientRect();
       const actual = inSight(f, s);
       // A slower independent census. Look at every word, including each half of a broken paragraph.
-      let from, to, length = 0;
-      for (const { el } of P.blocks.values()) for (const w of wordsAt(el._text || '')) {
+      let from, to, length = 0, marked;
+      for (const { el, b } of P.blocks.values()) for (const w of wordsAt(el._text || '')) {
         const r = headOf(rangeOf(el, w.at, w.at + 1)), x = (r.left + r.right) / 2, y = (r.top + r.bottom) / 2;
-        if (x >= s.left && x <= s.right && y >= s.top && y <= s.bottom) { from ??= length; to = length + 1; }
+        if (x >= s.left && x <= s.right && y >= s.top && y <= s.bottom) { from ??= length; to = length + 1; marked ??= b.id; }
         length++;
       }
       // Making a mark sets a paragraph anew, keeping the same entry in the map.
-      const middle = [...P.blocks].find(([, x]) => x.el._text && [...x.el.getClientRects()].some(r =>
-        r.top > s.top && r.bottom < s.bottom && r.left >= s.left - 1 && r.right <= s.right + 1));
-      if (middle) {
-        const [key, item] = middle, old = item.el;
-        f.replaceBlock(P, key);
-        if (item.el === old) throw new Error('Expected a new paragraph');
-      }
-      return { actual, after: middle && inSight(f, s), expected: { chapter: P.id, from, to, length }, spread: f.geo.spread };
+      const item = P.blocks.get(marked), old = item.el;
+      f.replaceBlock(P, marked);
+      if (item.el === old) throw new Error('Expected a new paragraph');
+      return { actual, after: inSight(f, s), expected: { chapter: P.id, from, to, length }, spread: f.geo.spread };
     }, turned);
     equal(result.spread, w === 2200, 'facing pages');
     ok(result.expected.from > 0 && result.expected.to < result.expected.length, JSON.stringify(result));
     equal(result.actual, result.expected, 'word range');
-    if (result.after !== undefined || !turned) equal(result.after, result.expected, 'word range after marking');
+    equal(result.after, result.expected, 'word range after marking');
   });
 }
 await check('one choice stops the clock across windows', async () => {
