@@ -64,7 +64,7 @@ export default async function ({ page, shot, theme }) {
         const slot = h('div'); const [wrong, lines] = host.children;
         const [folder, holds, words, time, earlier, obsidian] = lines.children;
         backup(slot,{api});host.prepend(slot);host.append(wrong);
-        words.before(h('div',{class:'options'},words,time));
+        earlier.before(h('div',{class:'options'},words,time));
         obsidian.replaceWith(line('Bring in',...['Books','Obsidian','Zotero'].map(s=>h('button',{class:'word'},s))));
         await new Promise(resolve => requestAnimationFrame(resolve));
         const last = host.querySelector('.back .set-name'); if(last)last.textContent = 'Last backup';
