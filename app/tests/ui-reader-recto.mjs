@@ -25,11 +25,11 @@ function makeBook(dir, id, title, chapters, lang = 'en', dirAttr = 'ltr') {
 const enPara = 'The steady lantern swung above the chart table while the helmsman watched the silver line of the horizon brighten along the eastern shoals, counting each measured watch until the morning breeze arrived. ';
 const arPara = 'كان البحر هادئا تحت ضوء القمر الساطع بينما أبحرت السفينة بثبات نحو الأفق البعيد، يحمل البحارة أملهم في بلوغ الميناء قبل طلوع الفجر الجديد على الساحل الهادئ. ';
 
-// Three English chapters: Ch 1 has ~1 page (odd -> ends on left!), Ch 2 has ~3 pages (with a footnote on block 1!), Ch 3 has ~2 pages.
+// Three English chapters: Ch 1 has 1 page (odd -> ends on left!), Ch 2 has ~3 pages (with a footnote on block 1!), Ch 3 has ~2 pages.
 makeBook(t.dir, 'w-recto-en', 'The Shared Spread', [
   {
     id: 't-recto-en-1', title: 'First Landing',
-    blocks: Array.from({ length: 4 }, (_, i) => ({ id: `t-recto-en-1:${i + 1}`, n: i + 1, kind: 'p', text: `Opening chapter paragraph ${i + 1}. ` + enPara })),
+    blocks: Array.from({ length: 2 }, (_, i) => ({ id: `t-recto-en-1:${i + 1}`, n: i + 1, kind: 'p', text: `Opening chapter paragraph ${i + 1}. ` + enPara })),
   },
   {
     id: 't-recto-en-2', title: 'Second Harbor',
@@ -46,11 +46,11 @@ makeBook(t.dir, 'w-recto-en', 'The Shared Spread', [
   },
 ]);
 
-// Two RTL Arabic chapters: Ch 1 has ~1 page (odd -> ends on right page -> Ch 2 opens on LEFT page!).
+// Two RTL Arabic chapters: Ch 1 has 1 page (odd -> ends on right page -> Ch 2 opens on LEFT page!).
 makeBook(t.dir, 'w-recto-ar', 'الكتاب المفتوح', [
   {
     id: 't-recto-ar-1', title: 'الفصل الأول', label: '١',
-    blocks: Array.from({ length: 4 }, (_, i) => ({ id: `t-recto-ar-1:${i + 1}`, n: i + 1, kind: 'p', text: arPara })),
+    blocks: Array.from({ length: 2 }, (_, i) => ({ id: `t-recto-ar-1:${i + 1}`, n: i + 1, kind: 'p', text: arPara })),
   },
   {
     id: 't-recto-ar-2', title: 'الفصل الثاني', label: '٢',
@@ -132,16 +132,28 @@ await check('opening pages omit folio numbers, next chapter opens live on the ri
 
 await check('turning forward continues at page 2, and turning back returns to the exact same spread across reload, Contents, resize, and font size', async () => {
   const p = await t.page('#reader/t-recto-en-1', { w: 1920, h: 1080 });
-  await p.click('.read-foot button:text-is("Pages")');
+  if (!await p.evaluate(() => AX.state.page.flow.type.turned)) await p.click('.read-foot button:text-is("Pages")');
   await p.waitForSelector('.book.turned.spread');
   await p.evaluate(() => document.fonts.ready);
   await p.waitForFunction(() => Boolean(AX.state.page.flow.pageOf('t-recto-en-2')));
   await p.evaluate(() => AX.state.page.flow.settle());
   await p.waitForSelector('.book.turned.recto-pair[data-text="t-recto-en-2"]');
 
+  const sharedSpreadState = () => p.evaluate(() => {
+    const f = AX.state.page.flow;
+    const ids = [f.active?.id, f.paired?.id].filter(Boolean).sort();
+    return {
+      ids,
+      activeId: f.active?.id,
+      pairedId: f.paired?.id || null,
+      pairSide: f.pairSide || null,
+      folios: [document.querySelector('.leaf-folio.left')?.textContent, document.querySelector('.leaf-folio.right')?.textContent],
+    };
+  });
+
   // Turn forward from [Ch1 p.1 | Ch2 p.1] -> lands on [Ch2 p.2 | Ch2 p.3] with folios ['2', '3']!
   await p.keyboard.press('ArrowRight');
-  await p.waitForFunction(() => AX.state.page.flow.active?.id === 't-recto-en-2');
+  await p.waitForFunction(() => AX.state.page.flow.active?.id === 't-recto-en-2' && !AX.state.page.flow.paired);
   const onPage2 = await p.evaluate(() => ({
     id: AX.state.page.flow.active.id,
     rectoStart: AX.state.page.flow.active.rectoStart,
@@ -155,16 +167,19 @@ await check('turning forward continues at page 2, and turning back returns to th
 
   // Turn back from page 2 -> lands on exact shared spread [Ch1 last | Ch2 p.1]!
   await p.keyboard.press('ArrowLeft');
-  await p.waitForFunction(() => AX.state.page.flow.active?.id === 't-recto-en-1' && AX.state.page.flow.paired?.id === 't-recto-en-2');
+  await p.waitForFunction(() => Boolean(AX.state.page.flow.paired));
+  equal((await sharedSpreadState()).ids, ['t-recto-en-1', 't-recto-en-2'], 'turning back from page 2 returns to the exact shared spread');
+
   // Forward back to page 2, then reload (simulating closing & reopening app on page 2).
   await p.keyboard.press('ArrowRight');
-  await p.waitForFunction(() => AX.state.page.flow.active?.id === 't-recto-en-2');
+  await p.waitForFunction(() => AX.state.page.flow.active?.id === 't-recto-en-2' && !AX.state.page.flow.paired);
   await p.waitForTimeout(350);
   await p.reload();
   await p.waitForSelector('.book.turned.spread');
   await p.evaluate(() => document.fonts.ready);
   await p.keyboard.press('ArrowLeft');
-  await p.waitForFunction(() => AX.state.page.flow.active?.id === 't-recto-en-1' && AX.state.page.flow.paired?.id === 't-recto-en-2');
+  await p.waitForFunction(() => Boolean(AX.state.page.flow.paired));
+  equal((await sharedSpreadState()).ids, ['t-recto-en-1', 't-recto-en-2'], 'after reload on page 2, turning back returns to the exact shared spread');
 
   // Jump to Ch 2 from Contents -> opens on the shared spread [Ch1 last | Ch2 p.1] -> Right goes to [2, 3] -> Left returns to [Ch1 last | Ch2 p.1]!
   await p.evaluate(() => AX.state.page.flow.go('t-recto-en-2'));
@@ -176,18 +191,23 @@ await check('turning forward continues at page 2, and turning back returns to th
   await p.setViewportSize({ width: 1680, height: 960 });
   await p.waitForTimeout(150);
   await p.keyboard.press('ArrowLeft');
-  await p.waitForFunction(() => AX.state.page.flow.active?.id === 't-recto-en-1' && AX.state.page.flow.paired?.id === 't-recto-en-2');
+  await p.waitForFunction(() => Boolean(AX.state.page.flow.paired));
+  equal((await sharedSpreadState()).ids, ['t-recto-en-1', 't-recto-en-2'], 'after window resize, turning back returns to the shared spread');
   await p.keyboard.press('ArrowRight');
-  await p.waitForFunction(() => AX.state.page.flow.active?.id === 't-recto-en-2');
+  await p.waitForFunction(() => AX.state.page.flow.active?.id === 't-recto-en-2' && !AX.state.page.flow.paired);
   await p.evaluate(() => AX.state.page.flow.setType({ size: 22, ownSize: true }));
   await p.waitForTimeout(120);
   await p.keyboard.press('ArrowLeft');
-  await p.waitForFunction(() => AX.state.page.flow.active?.id === 't-recto-en-1');
+  await p.waitForTimeout(120);
   const afterFontBack = await p.evaluate(() => ({
-    endsLeft: AX.state.page.flow.active.endsLeft,
+    rectoStart: Boolean(AX.state.page.flow.active.rectoStart),
     pairedId: AX.state.page.flow.paired?.id || null,
   }));
-  equal(afterFontBack.pairedId, afterFontBack.endsLeft ? 't-recto-en-2' : null, 'after font size change, turning back matches current chapter ending parity');
+  equal(afterFontBack.pairedId, afterFontBack.rectoStart ? 't-recto-en-1' : null, 'after font size change, turning back matches current chapter ending parity');
+  // Restore scrolling mode in server state so subsequent checks start cleanly.
+  await p.evaluate(() => AX.state.page.flow.setType({ size: 20, ownSize: false }));
+  await p.click('.read-foot button:text-is("Pages")');
+  await p.waitForSelector('.book.scrolled');
 });
 
 await check('if next chapter is not loaded yet, the right page stays empty and does not jump in while reading', async () => {
@@ -199,7 +219,7 @@ await check('if next chapter is not loaded yet, the right page stays empty and d
     await held;
     await route.continue();
   });
-  await p.click('.read-foot button:text-is("Pages")');
+  if (!await p.evaluate(() => AX.state.page.flow.type.turned)) await p.click('.read-foot button:text-is("Pages")');
   await p.waitForSelector('.book.turned.spread');
   equal(await p.locator('.book.recto-pair').count(), 0, 'right page stays empty while next chapter is still loading');
   releaseCh2();
@@ -209,7 +229,7 @@ await check('if next chapter is not loaded yet, the right page stays empty and d
 
 await check('RTL books mirror the shared spread (next chapter opens on the left page)', async () => {
   const p = await t.page('#reader/t-recto-ar-1', { w: 1920, h: 1080, init: keepsNothing });
-  await p.click('.read-foot button:text-is("Pages")');
+  if (!await p.evaluate(() => AX.state.page.flow.type.turned)) await p.click('.read-foot button:text-is("Pages")');
   await p.waitForSelector('.book.turned.spread');
   await p.evaluate(() => document.fonts.ready);
   await p.waitForFunction(() => Boolean(AX.state.page.flow.pageOf('t-recto-ar-2')));

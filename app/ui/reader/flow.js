@@ -604,6 +604,7 @@ export function makeFlow(scroller, o) {
       if (!Q?.page || Q === P || P.own.dir !== Q.own.dir || isPictureOnly(Q) || isVertical(P)) { unpair(); return; }
       if (paired !== Q || pairSide !== 'recto') {
         unpair();
+        Q.furniture.replaceChildren();
         Q.col.querySelectorAll(':scope > .verso-blank, :scope > .blank').forEach((e) => e.remove());
         Q.page.classList.add('recto-pair');
         Q.page.classList.remove('verso-pair', 'reading-now');
@@ -618,8 +619,8 @@ export function makeFlow(scroller, o) {
         Q.pages = Math.max(1, Math.round((Q.col.scrollWidth + geo.fold) / oneCol()));
         paired = Q;
         pairSide = 'recto';
+        settlePaired(Q);
       }
-      settlePaired(Q);
       return;
     }
     // Case 2: active chapter opens on the facing page (sheet 0 with verso-blank) -> pair previous chapter's final page beside it.
@@ -628,6 +629,7 @@ export function makeFlow(scroller, o) {
       if (!Prev?.page || Prev === P || P.own.dir !== Prev.own.dir || isPictureOnly(Prev) || isVertical(P)) { unpair(); return; }
       if (paired !== Prev || pairSide !== 'verso') {
         unpair();
+        Prev.furniture.replaceChildren();
         Prev.col.querySelectorAll(':scope > .blank').forEach((e) => e.remove());
         if (Prev.rectoStart && !Prev.col.querySelector(':scope > .verso-blank')) Prev.col.prepend(h('div', { class: 'verso-blank' }));
         Prev.page.classList.add('verso-pair');
@@ -644,8 +646,8 @@ export function makeFlow(scroller, o) {
         Prev.col.scrollLeft = (rtl(Prev) ? -1 : 1) * (pCols - 1) * oneCol();
         paired = Prev;
         pairSide = 'verso';
+        settlePaired(Prev);
       }
-      settlePaired(Prev);
       return;
     }
     unpair();
@@ -751,17 +753,20 @@ export function makeFlow(scroller, o) {
   }
   async function go(id, { block, at = 0, end = at, start = !block, top = .28, come = null } = {}) {   // come: the first and the last paragraph of what you came for
     const move = ++moving; arrive();
-    const prevId = type.turned && geo?.spread && !o.beside ? near(id, -1) : null;
+    const sameChapter = active?.id === id;
+    const prevId = !sameChapter && type.turned && geo?.spread && !o.beside ? near(id, -1) : null;
     const [P, Prev] = await Promise.all([open(id), prevId ? open(prevId).catch(() => null) : null]);
     if (dead || move !== moving) return null; held = null;   // not before: when it cannot be brought, you are still at the same words
     if (come) P.come?.(...come);
     const momentum = wheeling || carrying; endCarry();
     const switched = !type.turned && !P.page.isConnected;
     if (switched) { for (const [, Q] of pages) Q.page?.remove(); scroller.append(P.page); dress(P); }
-    const prevInfo = prevEndsLeftInfo(P, Prev);
-    P.rectoStart = Boolean(prevInfo?.endsLeft);
-    P.prevLastPage = prevInfo?.pages || 0;
-    active = null; setActive(P);
+    if (!sameChapter) {
+      const prevInfo = prevEndsLeftInfo(P, Prev);
+      P.rectoStart = Boolean(prevInfo?.endsLeft);
+      P.prevLastPage = prevInfo?.pages || 0;
+      active = null; setActive(P);
+    }
     if (start) { sheet = 0; if (type.turned) P.col.scrollLeft = 0; else scroller.scrollTop = P.page.offsetTop; }
     settle(P);
     if (block && P.blocks.has(block)) { const el = P.blocks.get(block).el; reveal(P, el._text ? rangeOf(el, at, Math.max(at + 1, end)) || el : el, { top }); }
@@ -775,18 +780,6 @@ export function makeFlow(scroller, o) {
     if (!type.turned) { const still = calm(), rested = still ? undefined : atRest(); scroller.scrollBy({ top: d * pageStep(), behavior: still ? 'auto' : 'smooth' }); return still ? new Promise(requestAnimationFrame) : rested; }   // without motion the scroll is told of with the next frame
     arrive();
     const next = sheet + d;
-    // Turning back from page 2 of a chapter that opened on the right returns to the shared spread with the previous chapter active on the left.
-    if (d < 0 && P.rectoStart && sheet === 1) {
-      const id = near(P.id, -1);
-      if (id) {
-        let Prev; try { Prev = await open(id); } catch (e) { if (!dead) o.onTrouble?.(e, () => turn(d)); return; }
-        if (dead || active !== P) return;
-        const pInfo = prevEndsLeftInfo(P, Prev);
-        if (pInfo?.endsLeft) {
-          setActive(Prev); under(Prev); sheet = Prev.sheets - 1; Prev.col.scrollLeft = to(Prev, sheet); settle(Prev); know(); tell(); return;
-        }
-      }
-    }
     if (next < 0 || next >= P.sheets) {
       let id = near(P.id, d); if (!id) return;
       const fromRecto = Boolean(d > 0 && paired && pairSide === 'recto' && paired.id === id);
