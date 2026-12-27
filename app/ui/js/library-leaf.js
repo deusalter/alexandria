@@ -120,8 +120,11 @@ export function takeDown(page, shelf, ctx, leaf, details) {
   const foot = h('div', { class: 'lib-foot' }, all, enter);
   panel.append(neighbours, cover, h('section', { class: 'lib-page' }, side, foot), back); page.append(panel);
   // A quotation and its note stay together. Measure with the controls in their own row.
+  const fade = () => side.classList.toggle('lib-fade', side.scrollTop + side.clientHeight < side.scrollHeight - 1);
+  side.addEventListener('scroll', fade, { passive: true });
   const preview = () => {
-    if (!panel.open || all.ariaExpanded === 'true') return;
+    if (!panel.open) return;
+    if (all.ariaExpanded === 'true') return fade();
     const marks = [...side.querySelectorAll('.lib-mark')];
     for (const mark of marks) mark.hidden = false;
     const fits = mark => mark.getBoundingClientRect().bottom <= side.getBoundingClientRect().bottom - side.scrollTop + .5;
@@ -130,13 +133,14 @@ export function takeDown(page, shelf, ctx, leaf, details) {
     all.hidden = true;
     if (!marks.length || fits(marks.at(-1))) {
       if (focused) enter.focus({ preventScroll: true });
-      return;
+      return fade();
     }
     all.textContent = marks.length === 1 ? 'Show mark' : 'All ' + count(marks.length, 'mark');
     all.hidden = false;
     const cut = marks.findIndex(mark => !fits(mark));
     if (cut >= 0) for (const mark of marks.slice(cut)) mark.hidden = true;
     if (focused) all.focus({ preventScroll: true });
+    fade();
   };
   all.onclick = () => {
     const rest = [...side.querySelectorAll('.lib-mark[hidden]')];
@@ -144,7 +148,7 @@ export function takeDown(page, shelf, ctx, leaf, details) {
     if (!rest.length) { side.scrollTop = 0; preview(); return; }
     for (const mark of rest) mark.hidden = false;
     all.textContent = 'Show less';
-    rest[0].focus();
+    rest[0].focus(); fade();
   };
   const size = new ResizeObserver(preview);
 

@@ -68,6 +68,11 @@ await onTheShelf(async () => {
       });
       await all.press('Enter');
       ok(await marks.count() === 5 && (await marks.last().innerText()).endsWith('earlier.'), 'the last words are not there');
+      const side = p.locator('.lib-side');
+      await side.evaluate(el => { el.scrollTop = 0; });
+      await p.waitForFunction(() => getComputedStyle(document.querySelector('.lib-side')).maskImage !== 'none');
+      await side.evaluate(el => { el.scrollTop = el.scrollHeight; });
+      await p.waitForFunction(() => getComputedStyle(document.querySelector('.lib-side')).maskImage === 'none');
       await p.getByRole('button', { name: 'Show less' }).click(); await all.waitFor();
       await all.press('Enter');
       await p.setViewportSize({ width: 2400, height: 2400 });
