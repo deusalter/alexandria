@@ -2,6 +2,7 @@
 // never move the text, whole-screen mode, type growing into the room, outer-foot folios,
 // progress-reflecting fore-edge stacks, and overlaid panels/marks.
 import { openReader, equal, ok, keepsNothing } from './helpers/reader.mjs';
+import { waitInPage } from './ui-harness.mjs';
 
 const t = await openReader(['w-moby-dick']);
 const { check } = t.runner;
@@ -54,6 +55,7 @@ await check('paper fills the window edge-to-edge with classical margins, one gro
         bedBg: getComputedStyle(bedEl).backgroundColor,
         folios,
         read: g.read,
+        lgRules: document.querySelectorAll('.lg-rule-v').length,
       };
     });
     ok(m.edge, `${theme}/${light}: paper fills 1920x1080 edge-to-edge (got ${JSON.stringify(m.bedRect)})`);
@@ -66,6 +68,7 @@ await check('paper fills the window edge-to-edge with classical margins, one gro
     equal(m.colBg, 'rgba(0, 0, 0, 0)', `${theme}/${light}: column is transparent over the single sheet ground`);
     equal(m.folios, ['1', '2'], `${theme}/${light}: outer-foot folio numbers show 1 and 2`);
     ok(m.read >= 23, `${theme}/${light}: type grew into the 1920 room (${m.read}px)`);
+    if (theme === 'legenda') equal(m.lgRules, 2, `legenda/${light}: margin hairlines stand beside both pages (got ${m.lgRules})`);
   }
 
   // Ultrawide (> 2.2:1) keeps the desk visible at the sides.
@@ -128,6 +131,29 @@ await check('bars hide on turn and return on edge hover, Escape, Tab, or center 
   await p.waitForFunction(() => document.body.classList.contains('book-away'));
   equal(await pos(), before, 'text never moved when clicking edge turner');
 
+  // Opening Contents by keyboard while bars are away brings both bars back (with Contents lit), fits on the left outer margin at 1920, and hides bars again on close.
+  await p.mouse.move(960, 540);
+  await p.keyboard.press('c');
+  await p.waitForSelector('.page-panel:not([hidden])');
+  const panelFit = await p.evaluate(() => {
+    const head = document.getElementById('head').getBoundingClientRect();
+    const foot = document.querySelector('.read-foot').getBoundingClientRect();
+    const panel = document.querySelector('.page-panel').getBoundingClientRect();
+    const col = AX.state.page.col.getBoundingClientRect();
+    const btn = [...document.querySelectorAll('.read-foot button')].find((b) => b.textContent === 'Contents');
+    return {
+      barsShown: !document.body.classList.contains('book-away'),
+      lit: btn?.getAttribute('aria-expanded') === 'true',
+      underHead: panel.top >= head.bottom - 1,
+      aboveFoot: panel.bottom <= foot.top + 1,
+      inOuterMargin: panel.right <= col.left + 1,
+    };
+  });
+  ok(panelFit.barsShown && panelFit.lit && panelFit.underHead && panelFit.aboveFoot && panelFit.inOuterMargin, `Contents opened while bars away stands with bars and fits left outer margin (${JSON.stringify(panelFit)})`);
+  await p.keyboard.press('Escape');
+  await p.waitForSelector('.page-panel', { state: 'hidden' });
+  await p.waitForFunction(() => document.body.classList.contains('book-away'));
+
   // Search panel stays below the top bar so its input is uncovered and clickable.
   await p.keyboard.press('Escape');
   await p.waitForFunction(() => !document.body.classList.contains('book-away'));
@@ -143,13 +169,26 @@ await check('bars hide on turn and return on edge hover, Escape, Tab, or center 
   await p.keyboard.press('Escape');
   await p.waitForSelector('.page-panel', { state: 'hidden' });
 
-  // Width dial adjusts column measure above 60 letters when chosen by hand at 1920x1080.
+  // Width dial starts at the column's actual effective width: one step narrower is narrower, back is back, and wider widens.
   await p.keyboard.press('y');
   await p.waitForSelector('.type-line:not([hidden])');
-  const wBefore = await p.evaluate(() => AX.state.page.flow.geo.measure);
-  await p.locator('.type-line .dial[data-k="chars"] button').last().click();
-  const wAfter = await p.evaluate(() => AX.state.page.flow.geo.measure);
-  ok(wAfter > wBefore, `Width dial widens column at 1920 (${wBefore} -> ${wAfter})`);
+  const readWidth = () => p.evaluate(() => ({
+    measure: AX.state.page.flow.geo.measure,
+    dial: Number(document.querySelector('.type-line .dial[data-k="chars"]')?.getAttribute('aria-valuenow')),
+  }));
+  const wStart = await readWidth();
+  equal(wStart.dial, 60, `Width dial starts at effective column width (got ${wStart.dial})`);
+  const wMinus = p.locator('.type-line .dial[data-k="chars"] button').first();
+  const wPlus = p.locator('.type-line .dial[data-k="chars"] button').last();
+  await wMinus.click();
+  const wNarrow = await readWidth();
+  ok(wNarrow.measure < wStart.measure && wNarrow.dial === 58, `one step narrower narrows column (${wStart.measure} -> ${wNarrow.measure}, dial=${wNarrow.dial})`);
+  await wPlus.click();
+  const wBack = await readWidth();
+  equal(wBack.measure, wStart.measure, `one step back restores exact starting width (${wBack.measure} === ${wStart.measure})`);
+  await wPlus.click();
+  const wWide = await readWidth();
+  ok(wWide.measure > wStart.measure && wWide.dial === 62, `one step wider widens column above 60 (${wStart.measure} -> ${wWide.measure}, dial=${wWide.dial})`);
   await p.keyboard.press('Escape');
 });
 
@@ -172,27 +211,38 @@ await check('1280x800 fits two facing pages at default size, keeps manual size, 
 
 await check('whole screen button, Shift+F, F11, and Escape work in both modes and remember state', async () => {
   const p = await t.page('#reader/t-moby-dick-42', { w: 1280, h: 800 });
+  const snap = () => p.evaluate(() => ({
+    readerFull: document.documentElement.classList.contains('reader-full'),
+    fsEl: Boolean(document.fullscreenElement),
+    deskFull: document.documentElement.classList.contains('desktop-fullscreen'),
+    pressed: [...document.querySelectorAll('.read-foot button')].find((b) => b.textContent === 'Full')?.getAttribute('aria-pressed') ?? null,
+    surface: document.documentElement.dataset.surface,
+  }));
+  const waitStep = async (fn, label) => {
+    try { await p.waitForFunction(fn); }
+    catch (e) { throw new Error(`${label}: ${e.message} (state=${JSON.stringify(await snap().catch(() => null))})`); }
+  };
   const fullBtn = p.locator('.read-foot button', { hasText: 'Full' });
   equal(await fullBtn.count(), 1, 'Full button sits beside Pages');
   await fullBtn.click();
-  await p.waitForFunction(() => document.documentElement.classList.contains('reader-full'));
+  await waitStep(() => document.documentElement.classList.contains('reader-full'), 'after Full click');
   equal(await fullBtn.getAttribute('aria-pressed'), 'true', 'Full button is pressed in scrolled mode');
 
   // Remembered on reload until left with Escape.
-  await p.waitForFunction(async () => (await (await fetch('/api/state')).json()).state?.['reader.full'] === true);
+  await waitInPage(p, async () => (await (await fetch('/api/state')).json()).state?.['reader.full'] === true, null, 'reader.full saved true');
   await p.reload();
   await p.waitForSelector('.book .blk');
-  await p.waitForFunction(() => document.documentElement.classList.contains('reader-full'));
+  await waitStep(() => document.documentElement.classList.contains('reader-full'), 'after reload');
   await p.keyboard.press('Escape');
-  await p.waitForFunction(() => !document.documentElement.classList.contains('reader-full'));
+  await waitStep(() => !document.documentElement.classList.contains('reader-full'), 'after Escape');
   equal(await fullBtn.getAttribute('aria-pressed'), 'false', 'Escape leaves whole screen');
 
   await p.keyboard.press('F11');
-  await p.waitForFunction(() => document.documentElement.classList.contains('reader-full'));
+  await waitStep(() => document.documentElement.classList.contains('reader-full'), 'after F11');
   await p.keyboard.press('Shift+F');
-  await p.waitForFunction(() => !document.documentElement.classList.contains('reader-full'));
+  await waitStep(() => !document.documentElement.classList.contains('reader-full') && !document.fullscreenElement, 'after Shift+F');
   // Clean up persisted state so later checks start cleanly.
-  await p.waitForFunction(async () => (await (await fetch('/api/state')).json()).state?.['reader.full'] === false);
+  await waitInPage(p, async () => (await (await fetch('/api/state')).json()).state?.['reader.full'] === false, null, 'reader.full saved false');
 
   // Desktop-menu fullscreen (preload toggles desktop-fullscreen) syncs Full button and exits on Escape.
   const deskRes = await p.evaluate(() => {
@@ -209,9 +259,25 @@ await check('whole screen button, Shift+F, F11, and Escape work in both modes an
     return true;
   });
   ok(deskRes, 'simulated desktop fullscreen entry');
-  await p.waitForFunction(() => document.querySelector('.read-foot button[title^="Full"]')?.getAttribute('aria-pressed') === 'true');
+  await waitStep(() => [...document.querySelectorAll('.read-foot button')].find((b) => b.textContent === 'Full')?.getAttribute('aria-pressed') === 'true', 'after desktop-fullscreen add');
   await p.keyboard.press('Escape');
-  await p.waitForFunction(() => window.__deskCalls.includes(false) && !document.documentElement.classList.contains('desktop-fullscreen'));
+  await waitStep(() => window.__deskCalls.includes(false) && !document.documentElement.classList.contains('desktop-fullscreen'), 'after desktop Escape');
+
+  // Leaving fullscreen from the Library (e.g. via desktop View menu) is remembered so Reader never forces it back on.
+  await p.locator('.read-foot button', { hasText: 'Full' }).click();
+  await waitStep(() => document.documentElement.classList.contains('reader-full') && document.documentElement.classList.contains('desktop-fullscreen'), 'after desktop Full click');
+  await p.evaluate(() => { location.hash = '#library'; });
+  await waitStep(() => document.documentElement.dataset.surface === 'library', 'navigated to library');
+  await p.evaluate(() => { document.documentElement.classList.remove('desktop-fullscreen'); });
+  await p.evaluate(() => { location.hash = '#reader/t-moby-dick-42'; });
+  await p.waitForSelector('.book .blk');
+  const stayedWindowed = await p.evaluate(() => ({
+    readerFull: document.documentElement.classList.contains('reader-full'),
+    deskFull: document.documentElement.classList.contains('desktop-fullscreen'),
+    pressed: [...document.querySelectorAll('.read-foot button')].find((b) => b.textContent === 'Full')?.getAttribute('aria-pressed'),
+  }));
+  equal(stayedWindowed, { readerFull: false, deskFull: false, pressed: 'false' }, 'Reader stays windowed after exiting fullscreen in Library');
+  await waitInPage(p, async () => (await (await fetch('/api/state')).json()).state?.['reader.full'] === false, null, 'reader.full stays false after Library exit');
 });
 
 await check('fore-edge page stacks reflect book progress and onFocus reveals off-sheet focus', async () => {
