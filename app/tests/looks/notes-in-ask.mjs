@@ -34,8 +34,8 @@ export default async function visit({ page: p, shot }) {
   assert.match(await p.locator('.fp-dir').first().textContent(), /^Charts\d+ notes$/);
   assert.equal(await p.locator('.fp-dir ~ .fp-row').count(), 0);
   if (shot) {
-    await p.locator('.fp-dir').last().scrollIntoViewIfNeeded();
-    await p.mouse.move(5, 5);
+    await p.mouse.move(10, 100);
+    await p.locator('.fp-dir').last().evaluate(el => el.scrollIntoView({ block: 'end' }));
     await shot('folder');
   }
   await p.locator('.fp-dir').first().click();
@@ -101,7 +101,7 @@ export default async function visit({ page: p, shot }) {
   await folder('Characters/The pilots').waitFor();
   assert.equal(await folder('Characters').locator('span').last().textContent(), '1 of 52');
   assert.match(await folder('Characters').getAttribute('aria-label'), /1 of 52 notes/);
-  await p.locator('.thr-nums button').first().scrollIntoViewIfNeeded();
+  await p.locator('.thr-options').evaluate(el => { el.scrollTop = 0; });
   await picked.getByRole('button', { name: 'Remove Chapter 3' }).waitFor();
-  await p.mouse.move(5, 5);
+  await p.mouse.move(10, 100);
 }
