@@ -82,6 +82,7 @@ html[data-light=night] :is(.book .plate img, .ed-plate img, .near-pic) { filter:
 .near-pic { transition: transform var(--m-2, 240ms) var(--ease), filter var(--m-2, 240ms) var(--ease); } .near-pic.still { transition: none; }
 .book .table { margin: var(--line) 0; text-indent: 0; overflow-x: auto; break-inside: avoid; }
 .book table { border-collapse: collapse; margin: 0 auto; font-size: var(--t-2); line-height: 1.5; font-variant-numeric: tabular-nums lining-nums; text-align: start; border-block: 1.5px solid var(--ink); }
+.book :is(th, td) { white-space: pre-line; }   /* a line that was ended in a cell stays one */
 .book th { font-weight: 400; font-style: italic; border-bottom: 1px solid var(--rule); } .book th, .book td { padding: var(--s-1) var(--s-3); text-align: start; vertical-align: top; }
 
 /* Paragraph numbers are how a note or an agent names a place. They wait in the margin until it is pointed at. */
