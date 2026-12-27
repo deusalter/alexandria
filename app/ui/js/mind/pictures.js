@@ -220,12 +220,7 @@ export function picturesPlace(main, graph) {
   const sheets = new Map(); // id → { el, foot, c, img, wantSrc, loadedSrc }
   let gone = false,
     at = null, // the sheet in the middle
-    lastBoundsKey = '', // last [curLo:curHi|dstLo:dstHi] applied by syncWindow
-    firstLeft = 0, // cached offsetLeft of the first sheet
-    sheetW = 0, // cached width of one sheet
-    stripW = 0, // cached clientWidth of strip
-    stepW = 0, // cached distance between adjacent sheet centres
-    firstMid = 0, // cached scrollLeft of the first sheet
+    lastBoundsKey = '', // last [curLo:curHi] applied by syncWindow
     stripBot = 0, // cached bottom edge of strip
     onScreen = new Set(), // single source of truth: ids of sheets physically intersecting the strip viewport right now
     nearImages = new Set(), // single source of truth: on-screen sheets plus one on each side for image preload/decode
@@ -254,31 +249,23 @@ export function picturesPlace(main, graph) {
     }
   }
   function measureStep() {
-    const kids = strip.children;
-    if (!kids.length) return;
-    // Measure from a live (non-data-far) sheet so content-visibility: hidden on distant sheets never skews geometry.
-    let cur = at && sheets.get(at)?.el;
-    if (!cur || cur.hasAttribute('data-far')) cur = [...kids].find(el => !el.hasAttribute('data-far')) || kids[0];
-    const idx = [...kids].indexOf(cur);
-    const adj = cur.nextElementSibling || cur.previousElementSibling;
-    sheetW = cur.offsetWidth;
-    stripW = strip.clientWidth;
-    stepW = adj ? Math.abs(adj.offsetLeft - cur.offsetLeft) : sheetW;
-    firstLeft = cur.offsetLeft - idx * stepW;
-    firstMid = firstLeft + sheetW / 2 - stripW / 2;
     stripBot = strip.getBoundingClientRect().bottom;
   }
-  /** Exact [lo, hi] indices of sheets physically intersecting the strip viewport at viewLeft (pure arithmetic, zero DOM reads). */
+  /** Exact [lo, hi] indices of sheets physically intersecting the strip viewport at viewLeft (single read pass, always fresh after resize). */
   function visibleBounds(viewLeft = strip.scrollLeft) {
-    const n = strip.children.length;
+    const kids = strip.children,
+      n = kids.length;
     if (!n) return [0, -1];
-    if (stepW > 0 && sheetW > 0 && stripW > 0) {
-      const right = viewLeft + stripW;
+    const w = strip.clientWidth;
+    if (w > 0) {
+      const right = viewLeft + w;
       let lo = n,
         hi = -1;
       for (let i = 0; i < n; i++) {
-        const x0 = firstLeft + i * stepW;
-        if (x0 + sheetW > viewLeft && x0 < right) {
+        const el = kids[i],
+          x0 = el.offsetLeft,
+          ew = el.offsetWidth;
+        if (x0 + ew > viewLeft && x0 < right) {
           if (i < lo) lo = i;
           hi = i;
         }
@@ -292,16 +279,17 @@ export function picturesPlace(main, graph) {
   const isNear = id => !gone && nearImages.has(id);
   const isBlankOnScreen = () => {
     if (gone) return false;
-    if (stepW > 0 && sheetW > 0 && stripW > 0) {
+    const el = blank?.el,
+      w = strip.clientWidth;
+    if (el && w > 0) {
       const left = strip.scrollLeft;
-      return firstLeft + sheetW > left && firstLeft < left + stripW;
+      return el.offsetLeft + el.offsetWidth > left && el.offsetLeft < left + w;
     }
     return onScreen.has(BLANK);
   };
   const indexAtScroll = () => {
     const kids = strip.children;
     if (!kids.length) return 0;
-    if (stepW > 0) return Math.max(0, Math.min(kids.length - 1, Math.round((strip.scrollLeft - firstMid) / stepW)));
     const x = strip.scrollLeft;
     let best = 0,
       near = Infinity;
@@ -369,7 +357,7 @@ export function picturesPlace(main, graph) {
       if (s && s.wantSrc) {
         if (nearBand) ensureImg(s, { eager: i === centerIdx });
         else if (idle && (i === curLo - 2 || i === curHi + 2)) ensureImg(s);
-        else if (s.loadedSrc && (i < curLo - UNLOAD_MARGIN || i > curHi + UNLOAD_MARGIN)) {
+        else if (idle && s.loadedSrc && (i < curLo - UNLOAD_MARGIN || i > curHi + UNLOAD_MARGIN)) {
           s.img.alexandriaAsked = null; // invalidate any in-flight security.mjs blob load before unloading
           s.img.removeAttribute('src');
           s.loadedSrc = null;
@@ -404,13 +392,11 @@ export function picturesPlace(main, graph) {
   // ---------- moving ----------
   const order = () => [...strip.children].map(el => el.dataset.id);
   const middle = el => el.offsetLeft + el.offsetWidth / 2 - strip.clientWidth / 2;
-  const targetLeft = (el, idx) => (stepW > 0 && idx >= 0 ? firstMid + idx * stepW : middle(el));
+  const targetLeft = el => middle(el);
   function bring(id, { slow = true } = {}) {
     const el = sheets.get(id)?.el;
     if (!el) return;
-    const ids = order(),
-      idx = ids.indexOf(id),
-      left = targetLeft(el, idx);
+    const left = targetLeft(el);
     const animate = slow && !still();
     seeking = animate ? id : null;
     clearTimeout(seekEnd);
@@ -510,7 +496,7 @@ export function picturesPlace(main, graph) {
     if (!near) return;
     if (seeking && near.dataset.id !== seeking) {
       const target = sheets.get(seeking)?.el;
-      if (target && Math.abs(targetLeft(target, order().indexOf(seeking)) - strip.scrollLeft) > 8) return; // still smoothly travelling toward seeking
+      if (target && Math.abs(targetLeft(target) - strip.scrollLeft) > 8) return; // still smoothly travelling toward seeking
     }
     seeking = null;
     if (near.dataset.id !== at) settle(near.dataset.id);
