@@ -395,14 +395,11 @@ try {
     equal(faint, [], 'Too faint');
   });
 
-  await check('all of them are in one place; what is back and not looked at is marked, also at Discoveries', async () => {
+  await check('all of them are in one place; what is back and not looked at is marked, in the list', async () => {
     const res = await fetch(srv.baseUrl + '/api/errands', { method: 'POST', headers: { 'X-Alexandria-Token': raw.token, 'Content-Type': 'application/json' }, body: JSON.stringify({ agent: 'codex', question: 'Was anybody told?', works: ['w-river'] }) });
     equal(res.status, 202, 'Sent');
     await waitForCondition(async () => (await errandsNow()).some(e => e.isNew), 'it does not come back');
-    await open('#discovery');
-    const way = page.locator('.fd-look a[href="#errands"][aria-label="Errands, 1 back"]');
-    await waitForCondition(() => way.evaluate(x => { const r = document.createRange(); r.selectNodeContents(x.firstChild); return x.querySelector('.n').getBoundingClientRect().left - r.getBoundingClientRect().right >= 3; }), 'The number stands against the word'); // the page may be drawn again when what stands near is known
-    await way.click();
+    await open('#errands');
     await page.locator('.ea-row').first().waitFor();
     equal(await page.locator('.ea-row').evaluateAll(all => all.map(r => [r.querySelector('.ea-q').textContent, r.classList.contains('new')])), [['Was anybody told?', true], ['And who saw it?', false], ['Who put the lamp out?', false]], 'The list');
     await page.locator('.ea-q').first().click();

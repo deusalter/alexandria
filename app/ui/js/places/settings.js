@@ -5,6 +5,8 @@ import { A, AGENTS, agentName, api, date, hasWords, isChapter, nameless, openCha
 import { on } from '../bus.js';
 import { every, keyLabel, run, whileTyping } from '../commands.js';
 import { h } from '../dom.js';
+import { chosenFace, family, resolveFace, titleOf, voices } from '../typefaces.js';
+import { faceList } from '../face-list.js';
 import { HELD, PLACE_KEYS } from '../everywhere.js';
 import { dayOf } from '../morning.js';
 import { below, choice, markChoice, roam, toast } from '../pieces.js';
@@ -16,7 +18,7 @@ import { store } from '../store.js';
 import { handLine } from '../whole.js';
 import { chooseLight, currentTheme, followsComputer, themeOrder, themes, turn, userSetTheme } from '../themes.js';
 import { ownReads, ownWindows, readsAgain } from './agents-own.js';
-import { discoveries, mayRead, sent, writing } from './agents-see.js';
+import { mayRead, sent, writing } from './agents-see.js';
 import { checkList } from './check-list.js';
 import { putBack } from './details.js';
 
@@ -61,6 +63,7 @@ async function sample() {
   return FIRST;
 }
 function look(host) {
+  let list;
   const row = h('div', { class: 'looks', role: 'radiogroup', 'aria-label': 'Theme' }, themeOrder.map(id => h('button', { type: 'button', class: 'look', role: 'radio', 'data-id': id, 'aria-label': themes[id].name, onclick: () => userSetTheme(id, { quiet: true, show: turn }) },
     h('span', { class: 'look-name', 'aria-hidden': 'true' }, themes[id].name),
     h('span', { class: 'look-in', 'aria-hidden': 'true' }, h('b', null, themes[id].name)))));
@@ -75,8 +78,32 @@ function look(host) {
   };
   roam(row, id => userSetTheme(id, { quiet: true, show: turn }));
   draw();
-  host.append(row, lines(line('Light', light), line('Opens at', opens)));
-  return on('theme', draw);
+  const slot = h('div');
+  const choices = Object.entries(voices).map(([voice, label]) => {
+    const say = () => {
+      const id = chosenFace(store, voice), name = titleOf(id);
+      button.textContent = name;
+      button.setAttribute('aria-label', label + ' · ' + name);
+      button.style.setProperty('--cut', family(id));
+      resolveFace(id, say);
+    };
+    const button = word('', () => {
+      list?.destroy();
+      row.hidden = true;
+      const words = [...row.querySelector('.look-words')?.children || []].map(l => l.textContent).join(' ') || FIRST.words;
+      list = faceList({ store, voice, host: slot, words, done() {
+        list = null; row.hidden = false; say(); button.focus();
+      } });
+      host.parentNode.scrollTop = 0;
+    });
+    button.classList.add('set-face'); say();
+    return line(label, button);
+  });
+  host.append(slot, row, lines(line('Light', light), ...choices, line('Opens at', opens)));
+  const stop = on('theme', draw);
+  const leave = () => { list?.destroy(); stop(); };
+  leave.closeOne = () => { if (!list) return false; list.close(); return true; };
+  return leave;
 }
 
 // ---------- agents ----------
@@ -88,7 +115,7 @@ function agents(host) {
     const said = h('span', { class: 'set-soft' }), at = h('div', { class: 'set-line set-agent', 'data-agent': id }, h('span', { class: 'set-name voice', 'data-agent': id }, agentName(id)), h('div', { class: 'set-what' }, h('div', { class: 'own-row' }, said)));
     list.append(at); return { id, said, at };
   });
-  for (const at of [wide('While you write', writing), wide('Discoveries', discoveries)]) at.classList.add('set-asks');
+  wide('While you write', writing).classList.add('set-asks');
   let away = null;
   const closed = wide('Private', at => mayRead(at, () => readsAgain(own)));
   const went = wide('Sent', sent);
@@ -303,7 +330,7 @@ function about(host) {
   const desktop = window.alexandriaDesktop, news = desktop?.getUpdateState ? newVersions(desktop) : null, version = A.meta && A.meta.version;
   const guide = line('The guide', word('Read', () => openGuide()));
   api('GET', '/api/starters').then(got => { if (got.guide.newer) guide.lastElementChild.append(word('Add the new one', () => openGuide({ beside: true }))); }).catch(() => {});
-  host.append(h('p', { class: 'set-title' }, 'Alexandria'), lines(guide, line('The Pharos', h('a', { class: 'word', href: '#pharos' }, 'Open')), version ? line('Version', version) : null, news && news.row, desktop?.revealLogs ? line('Logs', word('Open', () => desktop.revealLogs())) : null), builtWith());
+  host.append(h('p', { class: 'set-title' }, 'Alexandria'), lines(guide, line('The Pharos', h('a', { class: 'word', href: '#pharos?from=settings' }, 'Open')), version ? line('Version', version) : null, news && news.row, desktop?.revealLogs ? line('Logs', word('Open', () => desktop.revealLogs())) : null), builtWith());
   return news && news.stop;
 }
 
@@ -325,5 +352,5 @@ export function mount(main, route, ctx) {
   nav.addEventListener('keydown', e => { const by = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]; if (by) { e.preventDefault(); step(by); } });
   ctx.onKey([']'], () => step(1));
   ctx.onKey(['['], () => step(-1));
-  return { destroy: () => { unlined(); if (stop) stop(); }, focus: () => nav.querySelector('.on'), closeOne: () => closeNotice(host) };
+  return { destroy: () => { unlined(); if (stop) stop(); }, focus: () => nav.querySelector('.on'), closeOne: () => stop?.closeOne?.() || closeNotice(host) };
 }

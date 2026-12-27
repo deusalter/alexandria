@@ -50,7 +50,6 @@ const PICTURES = {
   shelf: { at: '#library', ready: '#book-w-moby-dick, .spine, canvas', still: 1500 },
   margin: { at: `#reader/${WHALE}35?at=${WHALE}35:13`, ready: '.reader mark.hl', still: 1200, clip: [340, -230, 940, 330], from: '.reader mark.hl' },
   desk: { at: '#studio/ms-the-salt-year/03', ready: '.cm-content', keys: ['Alt+C'], up: 110, still: 1200 },
-  discovery: { at: '#discovery/d-001', ready: '.join, .leaf', still: 3500, clip: [0, 92, 1280, 708] },
   graph: { at: '#graph', ready: 'iframe, canvas', still: 9000, clip: [0, 92, 1280, 708] },
   morning: { at: '#morning', ready: '.morning.is-set', still: 800, clip: [0, 92, 1280, 708] },
   rooms: { at: '#library', ready: 'main', still: 2500, themes: ['lucubration:night', 'zwischenraum:day', 'legenda:day', 'proof:night', 'habitus:day', 'selvedge:day'] },
