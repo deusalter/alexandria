@@ -547,5 +547,26 @@ if (hasElectronAndAsar() && process.platform === 'win32') {
   console.log('SKIP packaging live: needs Windows, Electron and the built app (windows-desktop.yml runs it)');
 }
 
+await runner.check('the app tells Windows the name its shortcuts carry, so that the window stands on the pinned icon', async () => {
+  const appId = /^appId: (\S+)$/m.exec(await fsp.readFile(path.join(APP_DIR, 'electron-builder.yml'), 'utf8'))[1];
+  assert.match(await fsp.readFile(path.join(APP_DIR, 'desktop/main.mjs'), 'utf8'), new RegExp(`setAppUserModelId\\('${appId.replaceAll('.', '\\.')}'\\)`));
+});
+
+await runner.check('the look the window wore is kept for the next one, and nothing else is taken for it', async () => {
+  const { loadLook, saveLook, lookPath } = await import('../desktop/window-state.mjs');
+  const at = await fsp.mkdtemp(path.join(os.tmpdir(), 'alex-look-'));
+  try {
+    assert.equal(await loadLook(at), null);
+    await saveLook(at, { night: true, ground: '#100c0a', ink: '#d9d2c4', height: 63 });
+    assert.deepEqual(await loadLook(at), { night: true, ground: '#100c0a', ink: '#d9d2c4', height: 63 });
+    await fsp.writeFile(lookPath(at), '{"ground":"url(x)","night":true}');
+    assert.equal(await loadLook(at), null);
+    await fsp.writeFile(lookPath(at), 'half a');
+    assert.equal(await loadLook(at), null);
+  } finally {
+    await fsp.rm(at, { recursive: true, force: true });
+  }
+});
+
 const failed = runner.finish();
 process.exit(failed ? 1 : 0);
