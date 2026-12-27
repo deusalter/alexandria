@@ -113,8 +113,8 @@ const asQuery = words => termsOf(words).flatMap(({ s, whole }) => { const last =
 const passages = (words, from, limit = PART, signal, typed = '', near = asTyped.has(words) ? '' : words) => api('GET', `/api/search?kind=passage&limit=${limit}&offset=${from}&q=${encodeURIComponent(asQuery(words))}${typed ? '&typed=' + encodeURIComponent(typed) : ''}${near ? '&near=' + encodeURIComponent(near) : ''}`, null, signal ? { signal } : {});
 async function planHits(words, signal) {
   const q = asQuery(words); if (!q) return [];
-  const res = await api('GET', `/api/search?kind=manuscript&limit=20&q=${encodeURIComponent(q)}`, null, signal ? { signal } : {});
-  return (res.hits || []).filter(x => x.block === 'plan').map(x => {
+  const res = await api('GET', `/api/search?kind=plan&limit=20&q=${encodeURIComponent(q)}`, null, signal ? { signal } : {});
+  return (res.hits || []).map(x => {
     const said = (x.snippet || []).map(s => s[0]).join('').replace(/…$/, '');
     return { group: 'yours', name: x.title || 'Chapter plan', under: 'Plan', hash: x.open, you: true, line: said, text: said ? [said] : [], rank: 1.5 };
   });

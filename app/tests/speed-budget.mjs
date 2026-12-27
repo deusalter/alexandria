@@ -260,10 +260,10 @@ try {
 
     const searchReqs = requests.slice(beforeSearch).filter((r) => r.startsWith('/api/search?'));
     const textReqs = requests.slice(beforeSearch).filter((r) => r.startsWith('/api/texts?'));
-    assert.equal(
-      searchReqs.length,
-      1,
-      `Expected 1 debounced /api/search call for 5 rapid keystrokes, got ${searchReqs.length}`
+    assert.deepEqual(
+      searchReqs.map((r) => new URLSearchParams(r.split('?')[1]).get('kind')).sort(),
+      ['passage', 'plan'],
+      'Expected 5 rapid keystrokes to ask once for the words and once for the plans of chapters'
     );
     assert.ok(textReqs.length <= 1, `Expected at most 1 /api/texts?q= call for 5 rapid keystrokes, got ${textReqs.length}`);
 

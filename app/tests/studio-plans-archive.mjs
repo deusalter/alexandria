@@ -106,6 +106,9 @@ try {
     const hit = (res.json.hits || []).find((h) => h.kind === 'manuscript' && h.block === 'plan');
     assert.ok(hit, `expected plan hit in search results: ${JSON.stringify(res.json.hits)}`);
     assert.equal(hit.open, `#studio/${msId}/home?ch=3`);
+    const plans = (await api('GET', `/api/search?kind=plan&q=${encodeURIComponent(secretPlanWord)}`)).json.hits;
+    assert.deepEqual(plans.map((h) => [h.block, h.open]), [['plan', hit.open]], 'asked for alone');
+    assert.deepEqual((await api('GET', '/api/search?kind=plan&q=barge')).json.hits.filter((h) => h.block !== 'plan'), [], 'no words of a chapter among them');
   });
 
   await check('privacy exclusions on chapter, work, or all:manuscripts keep plans out of MCP search_archive', async () => {
