@@ -18,7 +18,10 @@ const same = (a, b) => a && b && a.size === b.size && a.hash === b.hash;
 
 /** What was remembered the last time: `{ files: { name: print }, seen: [names of all entries], left: { old name: new } }`, or null. */
 export async function readPrints(archiveDir) {
-  const raw = await readJsonIfExists(cachePath(archiveDir), null);
+  const raw = await readJsonIfExists(cachePath(archiveDir), null).catch(err => {
+    if (err instanceof SyntaxError) return null; // rebuild from the entries on this pass
+    throw err; // a busy file may still hold a complete reading
+  });
   return raw && typeof raw.files === 'object' && raw.files && Array.isArray(raw.seen) ? raw : null;
 }
 
