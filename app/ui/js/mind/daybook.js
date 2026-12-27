@@ -16,10 +16,11 @@ import { direct, runs } from '../script.js';
 import { blocksOf, draw, inline } from './markdown.js';
 import { MONTHS, DAYS, calledOf, dayOf, iso, longDate, onlyDate } from './dates.js';
 import { dayCalled } from './day-names.js';
+import { noteNames } from './link-names.js';
 import { sheet } from './sheet.js';
 import { daysHref } from '../edge.js';
 import { arrow, openMenu } from '../menu.js';
-import { offer, takesBack, useAsTemplate } from './templates.js';
+import { offer, useAsTemplate } from './templates.js';
 import { coming as fetched } from '../themes.js';
 import { dayLate, twoOfDay, versionHref } from '../versions.js';
 
@@ -281,8 +282,8 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   if (entry) {
     const row = scroll.querySelector(`[data-id="${CSS.escape(entry)}"]`);
     if (row) {
-      scroll.scrollTop = row.offsetTop - 60;
       row.classList.add('found');
+      P.stop.push(standAt(scroll, row));
     }
   }
   if (held) scroll.querySelector('.today .db-write')?.focus({ preventScroll: true });
@@ -430,13 +431,21 @@ export const plain = {
   tick() {},
 };
 
+/** How the words of a day of yours are drawn. What a day asks of your notes is asked by a page with the day for its name. */
+function onDay(P, date) {
+  const asks = { path: date + '.md', props: {}, tags: [], links: [], embeds: [], size: 0, mtime: 0 };
+  return {
+    ...plain,
+    tag: t => h('button', { type: 'button', class: 'md-tag', onclick: () => P.seek('#' + t) }, '#' + t),
+    base: (words, how) => writtenBase(words, asks, plain, how),
+    blanks: true,
+  };
+}
 /** Your own words on a day: a page until you press it, then the same page under your hands. */
 function yours(P, m) {
   const text = wordsOf(m),
     label = 'Your words, ' + longDate(m.date || iso()),
-    // What a day asks of your notes is asked by a page with the day for its name.
-    asks = { path: (m.date || iso()) + '.md', props: {}, tags: [], links: [], embeds: [], size: 0, mtime: 0 },
-    ctx = { ...plain, base: (words, how) => writtenBase(words, asks, plain, how) };
+    ctx = onDay(P, m.date || iso());
   const still = h('div', { class: 'sheet', tabindex: '0', role: 'group', 'aria-label': label });
   still.append(
     ...blocksOf(text).map(b => {
@@ -462,7 +471,7 @@ function yours(P, m) {
     }
     if (now) return boxes(now)[box]?.click(); // one more box, while it was on its way
     if (!still.isConnected || !wanted()) return;
-    const s = sheet({ text: k.text, ctx, onChange: t => write(k, t) });
+    const s = sheet({ text: k.text, ctx, onChange: t => write(k, t), complete: noteNames });
     k.open = true;
     P.stop.push(() => {
       s.close();
@@ -520,7 +529,7 @@ function yours(P, m) {
     true,
   );
   still.addEventListener('click', e => {
-    if (!e.target.closest('a') && getSelection().isCollapsed) open(e);
+    if (!e.target.closest('a, .md-tag') && getSelection().isCollapsed) open(e);
   });
   still.addEventListener('keydown', e => {
     if (e.key !== 'Enter' || e.target !== still) return;
@@ -653,28 +662,32 @@ function writeToday(P, has) {
   };
   const names = offer('day', {
     start: !made && !box.value && !f.cleared, // what you took out stays out
-    empty: () => !box.value.trim(),
-    vars: () => ({ date: today }),
+    empty: () => box.isConnected && !box.value.trim(),
+    vars: () => ({ date: today, title: today }),
     give: (text, at, own) => {
       hold();
-      box.value = text;
-      f.given = box.value; // as the field holds it, which has one kind of line end
-      fit();
-      names.sync();
-      const to = text.slice(0, at).replace(/\r\n/g, '\n').length;
-      box.setSelectionRange(to, to);
-      if (!own) box.focus({ preventScroll: true });
+      const here = document.activeElement === box;
+      const page = asPage('');
+      f.given = text; // kept in a file once you write on it
+      page.fill(text, at, own && !here);
     },
     back: () => box.focus(),
   });
-  takesBack(box, () => f.given);
   f.has = id => { // today has its file: what can be done with a day of yours can be done with it
-    const row = box.closest('.db-day');
+    const row = all.closest('.db-day');
     if (row) inRow.set(row, kept.get(id));
     if (row && !row.querySelector('.db-then')) dayMenu(row, id, DAYS[new Date().getDay()]);
   };
+  let left = null; // the page whose template you took back: all of its steps are still there
   box.addEventListener('keydown', e => {
     if (e.key === 'ArrowDown' && !box.value.trim() && names.first()) e.preventDefault();
+    const key = (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase();
+    if (!left || box.value || !(key === 'y' || (key === 'z' && e.shiftKey))) return;
+    e.preventDefault();
+    const s = left;
+    toPage(s);
+    s.undo(true);
+    s.back(null); // the page has the keyboard, and no line is open: the next step is still to come
   });
   /* The days below do not move up when the names go. */
   const hold = () => !names.hidden && (box.parentElement.style.minHeight = box.parentElement.offsetHeight + 'px');
@@ -683,10 +696,20 @@ function writeToday(P, has) {
     hold();
     fit();
     names.sync();
-    if (!box.value) (f.cleared = true), (f.given = null);
+    if (box.value) left = null; // you have begun anew
+    else (f.cleared = true), (f.given = null);
+    wrote(box.value);
+    // A link begins: the names of your notes are offered on a page.
+    if (box.selectionStart !== box.selectionEnd || !box.value.slice(0, box.selectionStart).endsWith('[[')) return;
+    const at = box.selectionStart;
+    asPage(box.value).back(at);
+    all.querySelector('.md-edit')?.dispatchEvent(new InputEvent('input', { bubbles: true }));
+  });
+  /** What stands on the page of today now, to be kept. */
+  function wrote(text) {
     grew();
-    if (!f.id && box.value === f.given) return void (f.text = '');
-    f.text = box.value;
+    if (!f.id && text === f.given) return void (f.text = '');
+    f.text = text;
     if (f.id) {
       // The page was empty, so nothing has to be fetched first: what came into its file since then is not yours to replace.
       if (!kept.has(f.id)) kept.set(f.id, { id: f.id, was: '', text: '' });
@@ -694,8 +717,60 @@ function writeToday(P, has) {
     }
     clearTimeout(f.timer);
     f.timer = setTimeout(begin, patience(f));
-  });
-  return h('div', { class: 'db-new' }, box, names);
+  }
+  /** From a template on, and from the first link, today is read as it is written, as every other day is. It stays a page when you
+      empty it, with every step to go back; only a template you take back, when nothing is before it, leaves the box and the names again. */
+  function asPage(text) {
+    let given = null, back = false; // what the template wrote, and whether a step back is under way
+    const s = sheet({ text, ctx: onDay(P, today), complete: noteNames, label: 'Today', onChange: now => {
+      given ??= f.given;
+      [f.cleared, f.given] = [!now, now && now === given ? given : null];
+      wrote(now);
+      if (!now && back) queueMicrotask(() => s.el.isConnected && !s.text() && s.atFirst() && toBox(s));
+    } });
+    s.el.addEventListener('keydown', e => {
+      back = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'z';
+    }, true);
+    s.el.goOn = () => Promise.resolve(s.start());
+    P.stop.push(() => (s.close(), s.destroy()));
+    toPage(s);
+    return s;
+  }
+  function toPage(s) {
+    left = null;
+    f.page = true;
+    box.replaceWith(s.el);
+    all.classList.add('db-text');
+    names.hidden = true;
+  }
+  function toBox(s) {
+    const here = s.el.contains(document.activeElement) || document.activeElement === document.body;
+    s.close();
+    left = s;
+    [f.page, box.value] = [false, ''];
+    s.el.replaceWith(box);
+    all.classList.remove('db-text');
+    fit();
+    names.sync();
+    if (here) box.focus({ preventScroll: true });
+  }
+  const all = h('div', { class: 'db-new' }, box, names);
+  if (f.page && box.value) asPage(box.value);
+  return all;
+}
+/** Puts you at a day, and keeps you there while the days before it still change their height: typefaces come, and pictures.
+    What you do yourself ends it. Returns what ends it too. */
+function standAt(scroll, row) {
+  let at;
+  const stand = () => { scroll.scrollTop = row.offsetTop - 60; at = scroll.scrollTop; },
+    grown = new ResizeObserver(() => (scroll.scrollTop === at ? stand() : end())),
+    yours = ['wheel', 'pointerdown', 'keydown', 'touchstart'],
+    enough = setTimeout(() => end(), 4000);
+  const end = () => { grown.disconnect(); clearTimeout(enough); for (const e of yours) removeEventListener(e, end, true); };
+  for (const e of yours) addEventListener(e, end, { capture: true, passive: true });
+  stand();
+  for (let day = row; day; day = day.previousElementSibling) grown.observe(day);
+  return end;
 }
 /* The closed book seen from the side: one line for each day you wrote, as long as what you wrote. Returns what draws it again. */
 function foreEdge(P, scroll, days) {

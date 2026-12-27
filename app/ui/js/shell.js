@@ -223,7 +223,8 @@ function render(options = {}) {
   const scroller = main.querySelector('.scroller');
   // Drawn again where you are, it stands there at once: what you scroll next goes on from there. Once more when the margins are laid out; on a
   // slow computer that can be a while, and if you have moved by then you stay where you are.
-  if (scroller) putBack(scroller, keep);
+  // New, it is at its beginning, or where the place has put you: at the day or the words you came for.
+  if (scroller && keep != null) putBack(scroller, keep);
   landed = null;
   if (scroll != null && scroller && !state.place.arriving) {
     const at = scroller.scrollTop, mine = landed = () => scroller.isConnected && scroller.scrollTop === at;
