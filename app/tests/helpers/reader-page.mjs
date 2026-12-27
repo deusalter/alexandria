@@ -180,7 +180,7 @@ await t.together(mine([
   }),
   () => check('across two pages an agent’s words and their paragraph show the same number, in every theme, with paragraph numbers or without', async () => {
     besideThePage(t.dir, 'antigravity', 'Words of an agent beside the page.', 't-moby-dick-33:3');
-    besideThePage(t.dir, 'claude', 'Words of an agent beside the opening page.', 't-moby-dick-33:2');
+    besideThePage(t.dir, 'claude', 'Words of an agent beside the opening page.', 't-moby-dick-33:1');
     const p = await t.page(M + '33', { w: 1920, h: 1300 }); await p.waitForSelector('.margin.left .gloss'); await press(p, 'y'); await p.click('.type-line >> text=Turn'); await press(p, 'Escape'); const wrong = {};
     for (const theme of await p.evaluate(async () => (await import('/ui/js/themes.js')).themeOrder)) for (const numbers of [false, true]) {
       await p.evaluate((x) => AX.userSetTheme(x), theme); await p.waitForFunction((x) => document.documentElement.dataset.theme === x && AX.state.page?.page.isConnected, theme); await p.evaluate(() => document.fonts.ready); await p.evaluate((n) => AX.state.page.flow.setType({ numbers: n }), numbers); await settle(p);

@@ -124,6 +124,6 @@ export function makePassage(o) {
   // Taken off the page and put on it again, as when the theme changes, the browser has let go of the words.
   function again() { if (on && last.every(elOf)) { take(last); anew = true; } else end(); }
 
-  return { choose, mark, set, again, shows, moved, letGo, grow(up) { growing = true; const { focusNode, focusOffset } = getSelection(); if (up && focusNode) setTimeout(() => higher(focusNode, focusOffset)); }, get on() { return on; },
+  return { choose, mark, set, again, shows, moved, letGo, grow(up) { growing = true; const { focusNode, focusOffset } = getSelection(); setTimeout(() => { if (dead) return; if (up && focusNode) higher(focusNode, focusOffset); follow(); }); }, get on() { return on; },
     destroy() { dead = true; end(); document.removeEventListener('selectionchange', changed); o.root.removeEventListener('pointerdown', pointed, true); } };
 }

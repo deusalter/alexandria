@@ -517,6 +517,15 @@ export function makeFlow(scroller, o) {
     P.page.style.removeProperty('--sink'); P.end?.classList.remove('alone'); anew(P); large(P); filled(P); pictures(P); level(P); keepWhole(P); pictures(P, true);
     if (P.end) { const up = [...(P.end.previousElementSibling?.getClientRects() || [])].at(-1); P.end.classList.toggle('alone', !!up && Math.abs(up.left - P.end.getBoundingClientRect().left) >= geo.measure); }
     const one = oneCol(); let cols = Math.max(1, Math.round((P.col.scrollWidth + geo.fold) / one));
+    if (geo.spread && cols === 2) {
+      const cRect = P.col.getBoundingClientRect();
+      const lastEl = [...P.col.children].findLast((e) => !e.classList.contains('blank') && !e.classList.contains('verso-blank') && e.getClientRects().length);
+      if (lastEl) {
+        const r = [...lastEl.getClientRects()].at(-1);
+        const dist = rtl(P) ? cRect.right - r.left - P.col.scrollLeft : r.right - cRect.left + P.col.scrollLeft;
+        if (dist <= geo.measure + 4) cols = 1;
+      }
+    }
     const lead = geo.spread && P.rectoStart ? 1 : 0;
     const ownPages = Math.max(1, cols - lead);
     P.endsLeft = Boolean(geo.spread && !o.beside && !P.end && cols % 2 === 1 && !isPictureOnly(P) && !isVertical(P));
