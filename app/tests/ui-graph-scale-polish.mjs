@@ -72,8 +72,17 @@ try {
   page.setDefaultTimeout(PATIENCE);
   page.on('pageerror', (e) => errors.push(e.message));
 
-  const openGraph = async (slug) => {
-    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#graph/${slug}`);
+  const openGraph = async (label, slug) => {
+    if (!(await page.locator('.gfoot-which').count())) {
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#graph`);
+      await page.waitForSelector('#graph-host[data-state=ready]', { state: 'attached' });
+    }
+    const cur = await page.locator('.gfoot-which .gn').textContent().catch(() => '');
+    if (cur?.trim() !== label) {
+      await page.click('.gfoot-which');
+      await page.locator('.mind-menu').getByText(label, { exact: true }).click();
+      await page.waitForFunction((x) => document.querySelector('.gfoot-which .gn')?.textContent?.trim() === x, label);
+    }
     await waitForCondition(
       () =>
         page.evaluate((s) => {
@@ -87,7 +96,7 @@ try {
   };
 
   await runner.check('Find lists disambiguated duplicate folder regions with smaller parent prefix and short unique names', async () => {
-    await openGraph('cloisonne');
+    await openGraph('Cloisonné', 'cloisonne');
     await page.locator('.gfoot-find').fill('Drafts');
     await waitForCondition(async () => (await page.locator('.gfoot-hits button').count()) >= 3, 'Find hits for Drafts', 12000);
     const draftHits = await page.evaluate(() =>
@@ -157,7 +166,7 @@ try {
   });
 
   await runner.check('Uranographia places own work at the pole and keeps Milky Way folder names non-overlapping', async () => {
-    await openGraph('celestial');
+    await openGraph('Uranographia', 'celestial');
     await waitForCondition(
       async () =>
         page.evaluate(() => {
@@ -182,7 +191,7 @@ try {
   });
 
   await runner.check('Pixelfield gives the note block dedicated ground beside own work and clear of every book hill', async () => {
-    await openGraph('pixelfield');
+    await openGraph('Pixelfield', 'pixelfield');
     await waitForCondition(
       async () =>
         page.evaluate(() => {
@@ -214,8 +223,8 @@ try {
   });
 
   await runner.check('Murmuration and Planet render disambiguated folder regions cleanly without errors', async () => {
-    for (const slug of ['murmuration', 'planet']) {
-      await openGraph(slug);
+    for (const [label, slug] of [['Murmuration', 'murmuration'], ['Planet', 'planet']]) {
+      await openGraph(label, slug);
       await waitForCondition(
         async () =>
           page.evaluate(() => {
