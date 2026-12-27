@@ -49,6 +49,32 @@ await check('emphasis spanning verse ends at its own mark and leaves literal sta
   for (const result of got) equal(result, ['The gulls went first,', 'The gulls went first,\nand then the boats,\nand nobody counted them.\nCount 2 * 3 boats.*', '#studio/ms-boats/01?line=3'], 'verse');
 });
 
+await check('literal signs in verse and fenced code before it keep their places', async () => {
+  const p = await t.page('#library', { ready: '.shelf' });
+  const found = await p.evaluate(async () => {
+    const { firstLine, passage } = await import('/ui/js/library-passage.js'), may = () => true;
+    const rawText = ['```js', 'hidden()', '```', '*At the sea_wall,', 'count 2 * 3 boats.*', '', '\\*First', 'last\\*', '~~~~', 'code again', '~~~~'].join('\n');
+    const draft = { id: 'ms-wave', chapters: [{ id: 'ms-wave/01', rawText }] };
+    const end = await passage(draft, may);
+    return [firstLine(draft, may), end.text, end.href];
+  });
+  equal(found, ['At the sea_wall,', 'At the sea_wall,\ncount 2 * 3 boats.\n*First\nlast*', '#studio/ms-wave/01?line=4'], 'literal signs');
+});
+
+await check('a late passage can release its space after opening the web address field', async () => {
+  const p = await t.page('#library/w-moby-dick', { ready: '.lib-passage' });
+  await p.evaluate(async () => {
+    window.ALEXANDRIA.loadText = () => new Promise(resolve => { window.noPassage = () => resolve(null); });
+    (await import('/ui/js/router.js')).redraw();
+  });
+  await p.waitForFunction(() => window.noPassage && document.querySelector('.m-shelf.lib-paired'));
+  await p.locator('.lib-import').click();
+  await p.getByText('A web page', { exact: true }).click();
+  await p.waitForSelector('.adding-url-in');
+  await p.evaluate(() => window.noPassage());
+  await p.waitForSelector('.m-shelf:not(.lib-paired) #book-w-moby-dick');
+});
+
 await check('the sentence where you stopped links to its paragraph and offset', async () => {
   const p = await t.page('#library/w-moby-dick', { ready: '.lib-passage' });
   const at = await p.evaluate(async () => {
@@ -111,6 +137,25 @@ await check('without a sentence the shelf takes the whole width', async () => {
   });
   await p.waitForSelector('.shelf.cells:not(.lib-paired) #book-w-moby-dick');
   ok(!await p.locator('.lib-passage').isVisible(), 'there are no words to show');
+});
+await check('the shelf follows the catalogue’s chapter and footnote references', async () => {
+  const p = await t.page('#library', { ready: '.shelf' });
+  await p.route('**/api/privacy/exclusions', route => route.fulfill({ json: {
+    items: [{ ref: 't-wave:1' }], allow: [{ ref: 'ms-wave/01' }], alike: { 'ms-wave/01': 'ms-wave/02' },
+  } }));
+  const got = await p.evaluate(async () => {
+    const { firstLine, passage, shelfAccess } = await import('/ui/js/library-passage.js'), A = window.ALEXANDRIA;
+    const may = await shelfAccess(), book = { id: 'w-wave', status: 'read' };
+    const draft = { id: 'ms-wave', chapters: [{ id: 'ms-wave/01', rawText: 'First.' }, { id: 'ms-wave/03', rawText: 'Third.' }] };
+    A.loadText = async () => ({ workId: book.id, footnotes: [{ id: 't-wave:fn1', block: 't-wave:1' }, { id: 'custom', block: 't-wave:2' }, { id: 'loose' }, { id: 'other', block: 't-wave:1' }] });
+    const note = { textId: 't-wave', workId: book.id, targetType: 'footnote' };
+    A.annotations.push({ ...note, id: 'a-blue', target: 'custom', quote: 'Blue.' },
+      { ...note, id: 'a-grey', target: 't-wave:fn1', quote: 'Grey.' }, { ...note, id: 'a-loose', target: 'loose', quote: 'Loose.' },
+      { ...note, targetType: undefined, id: 'a-other', target: 'other', quote: 'Other.' });
+    const mark = await passage(book, may);
+    return [firstLine(draft, may), mark.text, mark.href];
+  });
+  equal(got, ['Third.', 'Blue.', '#reader/t-wave?at=a-blue'], 'shelf references');
 });
 await check('closed drafts, books, chapters, paragraphs and marks give no shelf words', async () => {
   for (const ref of ['ms-the-salt-assize', 'w-moby-dick', 'ms-other/01', 't-hidden', 't-end:1', 'a-held']) await setExclusion(t.dir, ref);

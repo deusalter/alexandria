@@ -468,6 +468,27 @@ await check('explicit regressions for finds 1–4, backoff (2s–30s), focused r
   assert.equal(kStage.planOf('ms-st', 1).plan, 'old typed late');
   assert.equal(srv.getRaw('ms-st', 1).plan, 'other', 'other stays untouched on server until chosen');
 
+  // Round 3 Blocker: same sequence when initial GET failed (prevBase null) -> typing during stage-only Keep mine still raises conflict
+  const kUnk = createPlanKeeper({ schedule: clock.schedule, cancel: clock.cancel });
+  srv.otherWrite('ms-unk', 1, 'other on disk');
+  // Initial GET failed: no observeRead yet; user changes only stage
+  await kUnk.edit('ms-unk', 1, { status: 'revised' }, srv.send);
+  assert.equal(srv.pending.length, 0, 'unverified stage edit sends nothing');
+  // Reopen Home with verified GET returning 'other on disk' -> promotes to conflict (basePlan still null)
+  const obsUnk = kUnk.observeRead('ms-unk', 1, srv.getRaw('ms-unk', 1), { emptyRev: srv.EMPTY_REV, verified: true, send: srv.send });
+  assert.equal(obsUnk.promotedConflict, true);
+  // Click Keep mine (stage-only PUT held), type 'new words' into blank field before reply
+  kUnk.keepMine('ms-unk', 1, srv.send);
+  kUnk.type('ms-unk', 1, { plan: 'new words' }, srv.send, { delayMs: 650 });
+  srv.deliver(0, 'normal'); // 200 returns { plan: 'other on disk', status: 'revised', rev: R2 }
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(srv.pending.length, 0, 'no second PUT sent until person chooses');
+  assert.ok(kUnk.conflictOf('ms-unk', 1), 'fresh conflict raised keeping both versions');
+  assert.equal(kUnk.conflictOf('ms-unk', 1).serverPlan.plan, 'other on disk');
+  assert.equal(kUnk.planOf('ms-unk', 1).plan, 'new words');
+  assert.equal(srv.getRaw('ms-unk', 1).plan, 'other on disk', 'server text untouched');
+
   // Round 2 Later 2: truncated 200 JSON {} (missing plan or rev) treated as failure, never blanks field
   const kTrunc = createPlanKeeper({ schedule: clock.schedule, cancel: clock.cancel });
   kTrunc.setEmptyRev('ms-tr', srv.EMPTY_REV);

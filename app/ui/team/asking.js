@@ -25,7 +25,47 @@ export function makeAsking(o) {
   const who = h('div', { class: 'thr-who', role: 'radiogroup', 'aria-label': 'Who does it' }), told = h('div', { class: 'thr-with' }), picker = h('div', { class: 'thr-pick', hidden: true }), notice = h('p', { class: 'thr-notice', role: 'status', hidden: true }), before = h('div', { class: 'thr-before', role: 'group', 'aria-label': 'Asked before' });
   const check = h('button', { type: 'button', class: 'thr-check-notes', hidden: true, onclick: () => send(true) }, 'Check this chapter against my notes');
   const showCheck = () => { check.hidden = !!(line.value.trim() || !agents?.length || team || o.after || !o.about.n || mends || !plan?.notes.some(n => n.open)); };
-  const el = h('section', { class: 'thr thr-asking even', role: 'group', 'aria-label': 'Ask for work' }, h('button', { type: 'button', class: 'thr-close', 'aria-label': 'Close', title: 'Close (Esc)', onclick: () => o.close() }), h('div', { class: 'thr-head' }, name), could, thread.el, h('div', { class: 'thr-form' }, line, go), who, told, check, picker, notice, before);
+  // Keep the controls in place when the plan comes back, including keyboard focus.
+  let saving, choice;
+  const mode = h('div', { class: 'thr-mode', role: 'radiogroup', 'aria-label': 'Changes to this project', hidden: true },
+    ['Change it', 'Show me first'].map((label, i) => h('button', {
+      type: 'button', role: 'radio', class: i ? 'thr-first' : 'thr-direct',
+      onclick: () => setMode(!!i),
+    }, label)));
+  function showMode() {
+    mode.hidden = against;
+    const first = choice ?? plan.novel.showFirst;
+    for (const b of mode.children) {
+      const on = b.classList.contains('thr-first') === first;
+      b.setAttribute('aria-checked', String(on));
+      b.tabIndex = on ? 0 : -1;
+    }
+  }
+  function setMode(first) {
+    if ((choice ?? plan.novel.showFirst) === first) return;
+    choice = first;
+    showMode();
+    // Arrow presses can arrive before the previous choice reaches the archive.
+    const put = () => o.api('PUT', url + '/belongs', { showFirst: first });
+    const pending = (saving || Promise.resolve()).then(put).then(novel => {
+      plan.novel.showFirst = novel.showFirst;
+      return true;
+    }, e => {
+      if (pending === saving && !dead) say(e.message);
+      return false;
+    }).finally(() => {
+      if (pending === saving) { saving = null; choice = null; showMode(); }
+    });
+    saving = pending;
+  }
+  mode.addEventListener('keydown', e => {
+    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+    e.preventDefault(); e.stopPropagation();
+    const other = mode.querySelector('[aria-checked=false]');
+    other.focus({ preventScroll: true });
+    other.click();
+  });
+  const el = h('section', { class: 'thr thr-asking even', role: 'group', 'aria-label': 'Ask for work' }, h('button', { type: 'button', class: 'thr-close', 'aria-label': 'Close', title: 'Close (Esc)', onclick: () => o.close() }), h('div', { class: 'thr-head' }, name), could, thread.el, h('div', { class: 'thr-form' }, line, go), who, told, mode, check, picker, notice, before);
   offerSkills(line, o.id, o.grown);
   const say = (t) => { notice.replaceChildren(...(t === NO_AGENT ? [t, ' ', getOne()] : [t || ''])); notice.hidden = !t; o.grown(); }, grow = () => { line.style.height = 'auto'; line.style.height = line.scrollHeight + 'px'; before.hidden = !!line.value.trim() || !before.childElementCount; o.grown(); }, hint = () => { const t = against ? WHOLE : what; if (line.placeholder !== t) { line.placeholder = t; grow(); } };
 
@@ -59,7 +99,8 @@ export function makeAsking(o) {
     name.textContent = (c?.kind === 'words' ? quoted(c.title) : plan.name || c?.title) || base(about.path || '') || novel.title; name.setAttribute('aria-expanded', String(pick === 'could')); name.classList.toggle('long', name.textContent.length > 20); could.hidden = pick !== 'could'; could.replaceChildren(...(pick === 'could' ? wide.map(option) : []));
     thread.draw(plan.thread, { name: name.textContent, wide: o.wide() });
     const own = notes.includes(plan.page) ? plan.page : notes[0], rest = notes.filter((p) => p !== own), first = [notes.length > 2 ? `${notes.length.toLocaleString()} notes` : own ? base(own) : '', rest.length === 1 ? base(rest[0]) : '', chapters.length ? `chapter${chapters.length > 1 ? 's' : ''} ${ranges(chapters.map(no).sort((a, b) => a - b))}` : ''].filter(Boolean), word = (what, text, label) => h('button', { type: 'button', 'aria-expanded': String(pick === what), 'aria-label': `${label}: ${text}`, title: label, onclick: () => choose(what) }, text);
-    told.replaceChildren(word('reads', against ? 'Reads all of it' : first.length ? first.join(', ') : 'Reads what it needs', 'Begins with'), plan.folders.length && !novel.folders.length ? word('folders', 'No notes', 'The notes of this novel') : '', ...(plan.about.novel ? [h('button', { type: 'button', role: 'switch', class: 'thr-against', 'aria-checked': String(against), onclick: () => { against = !against; const calls = plan.calls; look().then(() => { if (plan.calls === calls) whom(); told.querySelector('.thr-against')?.focus({ preventScroll: true }); }); hint(); } }, 'Against itself')] : []), h('button', { type: 'button', role: 'switch', class: 'thr-first', hidden: against, 'aria-checked': String(novel.showFirst), onclick: () => belongs({ showFirst: !novel.showFirst }) }, 'Show me first'));
+    told.replaceChildren(word('reads', against ? 'Reads all of it' : first.length ? first.join(', ') : 'Reads what it needs', 'Begins with'), plan.folders.length && !novel.folders.length ? word('folders', 'No notes', 'The notes of this novel') : '', ...(plan.about.novel ? [h('button', { type: 'button', role: 'switch', class: 'thr-against', 'aria-checked': String(against), onclick: () => { against = !against; const calls = plan.calls; look().then(() => { if (plan.calls === calls) whom(); told.querySelector('.thr-against')?.focus({ preventScroll: true }); }); hint(); } }, 'Against itself')] : []));
+    showMode();
     showCheck();
     picker.hidden = !['reads', 'folders'].includes(pick); picker.classList.toggle('is-folders', pick === 'folders');
     const items = pick === 'reads' ? choices(plan, novel.folders.length ? [
@@ -74,20 +115,21 @@ export function makeAsking(o) {
   }
 
   // ---- who ----
-  async function find() { try { agents = await o.agents(); } catch { agents = []; } if (dead) return; const last = o.store.get('lastAgent', null); agent = agents.includes(agent) ? agent : agents.includes(last) ? last : agents[0] || null; if (!agents.length) say(NO_AGENT); else if (notice.querySelector('.get-one')) say(''); if (team) { team = team.filter((a) => agents.includes(a)); if (!team.length) team = null; } else if (!o.after && !addressee(line.value) && o.store.get('askedTogether', false) === true && agents.length) team = [...agents]; if (team) look(plan ? {} : begins); whom(); }
+  async function find() { try { agents = await o.agents(); } catch { agents = []; } if (dead) return; const last = o.store.get('lastAgent', null); agent = agents.includes(agent) ? agent : agents.includes(last) ? last : agents[0] || null; if (!agents.length) say(NO_AGENT); else if (notice.querySelector('.get-one')) say(''); if (team) { team = team.filter((a) => agents.includes(a)); if (team.length < 2) { agent = team[0] || agent; team = null; } } else if (!o.after && !addressee(line.value) && o.store.get('askedTogether', false) === true && agents.length > 1) team = [...agents]; if (team) look(plan ? {} : begins); whom(); }
   const back = comingBack(() => { if (agents && !agents.length) find(); });
   // Chosen with the mouse, you write on in the line; by keyboard you stay among the names.
   /** One of them; or together, where they divide it and question one another. Then a name takes one in or leaves it out. */
-  const pickWho = (id, by) => { if (team) { const next = team.includes(id) ? team.filter((x) => x !== id) : agents.filter((x) => x === id || team.includes(x)); if (next.length) { team = next; look(); } } else { agent = id; if (against) look(); } if (addressee(line.value)) { line.value = withoutHandle(line.value); grow(); } whom(); (by ? line : who.querySelector(`[data-agent=${id}]`)).focus({ preventScroll: true }); };
-  function joined(by) { team = team ? null : [...agents]; if (addressee(line.value)) { line.value = withoutHandle(line.value); grow(); } whom(); if (team) look(); (by ? line : who.querySelector('.thr-together')).focus({ preventScroll: true }); }
+  const pickWho = (id, by) => { if (team) { const next = team.includes(id) ? team.filter((x) => x !== id) : agents.filter((x) => x === id || team.includes(x)); if (next.length === 1) { agent = next[0]; team = null; } else team = next; look(); } else { agent = id; if (against) look(); } if (addressee(line.value)) { line.value = withoutHandle(line.value); grow(); } whom(); (by ? line : who.querySelector(`[data-agent=${team ? id : agent}]`)).focus({ preventScroll: true }); };
+  function joined(by) { team = team ? null : [...agents]; if (addressee(line.value)) { line.value = withoutHandle(line.value); grow(); } whom(); if (team || against) look(); (by ? line : who.querySelector('.thr-together')).focus({ preventScroll: true }); }
   function whom() {
-    who.setAttribute('role', team ? 'group' : 'radiogroup'); const calls = (against || team) && (!team || plan?.agents?.join() === team.join()) && plan?.calls, at = who.contains(document.activeElement) && (document.activeElement.dataset.agent || 'together');
-    who.replaceChildren(...(agents || []).map((a) => { const on = team ? team.includes(a) : a === agent; return h('button', { type: 'button', role: team ? 'checkbox' : 'radio', class: 'mk-name', 'data-agent': a, 'aria-checked': String(on), tabindex: team || on ? '0' : '-1', onclick: (e) => pickWho(a, e.detail) }, o.agentName(a).replace(/ Code$/, '')); }), agents?.length ? h('button', { type: 'button', role: 'switch', class: 'thr-together', 'aria-checked': String(!!team), onclick: (e) => joined(e.detail) }, 'Together') : '', calls ? h('span', { class: 'thr-calls' }, calls === 1 ? '1 call' : `at most ${calls} calls`) : '');
+    who.setAttribute('role', team ? 'group' : 'radiogroup'); const calls = (team ? plan?.agents?.join() === team.join() : against && plan?.against && !plan.agents) && plan?.calls, at = who.contains(document.activeElement) && (document.activeElement.dataset.agent || 'together');
+    who.replaceChildren(...(agents || []).map((a) => { const on = team ? team.includes(a) : a === agent; return h('button', { type: 'button', role: team ? 'checkbox' : 'radio', class: 'mk-name', 'data-agent': a, 'aria-checked': String(on), tabindex: team || on ? '0' : '-1', onclick: (e) => pickWho(a, e.detail) }, o.agentName(a).replace(/ Code$/, '')); }), agents?.length > 1 ? h('button', { type: 'button', role: 'switch', class: 'thr-together', 'aria-checked': String(!!team), onclick: (e) => joined(e.detail) }, 'Team') : '', calls ? h('span', { class: 'thr-calls' }, calls === 1 ? '1 call' : `at most ${calls} calls`) : '');
     showCheck();
     if (at) who.querySelector(at === 'together' ? '.thr-together' : `[data-agent=${at}]`)?.focus({ preventScroll: true }); el.dataset.agent = (team ? team[0] : agent) || '';
   }
   line.addEventListener('input', () => { showCheck(); grow(); const named = addressee(line.value); if (named && agents?.includes(named) && (team || named !== agent)) { agent = named; team = null; whom(); } say(named && agents && !agents.includes(named) ? o.agentName(named) + ' is not installed on this computer.' : agents && !agents.length ? NO_AGENT : ''); });
   async function send(checkNotes = false) {
+    while (saving) if (!await saving || dead) return;
     const ask = checkNotes ? 'Does this chapter contradict my notes?' : withoutHandle(line.value) || (against ? WHOLE : ''); if (!ask) return line.focus(); if (busy) return; const named = addressee(line.value); if (!agent && !team || !agents) { await find(); if (!agent) return; if (agents.includes(named)) agent = named; } if (named && !agents.includes(named)) return;
     busy = go.disabled = line.readOnly = true; say(''); let wrote = false; const on = () => { wrote = true; }; o.back(); addEventListener('keydown', on, true);      // you write on at once: no letter falls into a line that has gone
     if (!team) o.store.set('lastAgent', agent); o.store.set('askedTogether', !!team); try { await o.send({ ...(team ? { agents: team } : { agent }), ask, ...(checkNotes ? { checkNotes, about: { n: o.about.n } } : { about }), ...(!checkNotes && against && { against }), ...(reads && { reads }), ...(o.after && { after: o.after.id }), ...(mends && { mends }) }); } catch (e) { if (dead) { keep(); o.failed(e.message || 'It could not be asked.'); } else { say(e.message || 'It could not be asked.'); if (!wrote) line.focus({ preventScroll: true }); } } removeEventListener('keydown', on, true); busy = go.disabled = line.readOnly = false;

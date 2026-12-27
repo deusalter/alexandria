@@ -191,8 +191,9 @@ export function createPlanKeeper({ schedule = setTimeout, cancel = clearTimeout 
             // If edits arrived during this PUT for a field that was NOT in this PUT and the server
             // changed that field compared to what the user saw (e.g. typing during a stage-only Keep mine),
             // preserve both versions as a fresh conflict instead of silently overwriting the server field.
+            const seenBase = prevBase || clonePlan(null, e.n, emptyRevOf(e.msId));
             const staleTouch = Object.keys(e.draft || {}).some(
-              (k) => !sentKeys.has(k) && prevBase && JSON.stringify(savedPlan[k]) !== JSON.stringify(prevBase[k])
+              (k) => !sentKeys.has(k) && JSON.stringify(savedPlan[k]) !== JSON.stringify(seenBase[k])
             );
             if (staleTouch) {
               const nextDraft = {};
