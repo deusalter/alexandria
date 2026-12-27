@@ -4,6 +4,7 @@
 // first-run auto-launch on empty archive, resume half-way once, Skip for good, and never
 // auto-launching on an existing archive.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
 
@@ -108,12 +109,82 @@ try {
       throw new Error('At night all six windows must switch to night: ' + JSON.stringify(nightSrcs));
     }
 
+    // Bring in on Obsidian routes to Move in without prematurely ticking off pharos.done; Back returns to Make it yours
     await page.locator('.ph-source-row', { hasText: 'Field Notes Vault' }).locator('.ph-bring').click();
     await page.waitForFunction(() => location.hash.startsWith('#human-memory/movein'));
-    const savedPath = await page.evaluate(() => window.AX?.store?.get('movein.path', ''));
-    if (savedPath !== '/tmp/field-notes') throw new Error('Bring in did not prefill movein.path: ' + savedPath);
+    const savedPath = await page.evaluate(() => ({ path: window.AX?.store?.get('movein.path', ''), done: window.AX?.store?.get('pharos.done', false) }));
+    if (savedPath.path !== '/tmp/field-notes') throw new Error('Bring in did not prefill movein.path: ' + savedPath.path);
+    if (savedPath.done) throw new Error('Clicking Bring in on Obsidian must not tick off pharos.done before import');
+    await page.goBack();
+    await page.waitForSelector('.ph-setup .ph-win-frame');
+
     if (errors.length) throw new Error('Page errors: ' + errors.join(' | '));
     await ctx.close();
+  });
+
+  await runner.check('Make it yours: Show N more reveals overflow sources, and real Books/Zotero Bring in imports only discovered folders', async () => {
+    const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-pharos-home-'));
+    const booksDir = path.join(fakeHome, 'Books');
+    const zoteroDir = path.join(fakeHome, 'Zotero');
+    const zoteroStore = path.join(zoteroDir, 'storage', 'ITEM01');
+    const outsideDir = path.join(fakeHome, 'PrivateOutside');
+    fs.mkdirSync(booksDir, { recursive: true });
+    fs.mkdirSync(zoteroStore, { recursive: true });
+    fs.mkdirSync(outsideDir, { recursive: true });
+    fs.writeFileSync(path.join(booksDir, 'harbour-log.pdf'), '%PDF-1.4\n%%EOF\n');
+    fs.writeFileSync(path.join(booksDir, 'harbour-log.txt'), 'Harbour Log\n\nBy Sea Clerk\n\nChapter 1\n\nThe lantern burned across the water.\n');
+    fs.writeFileSync(path.join(zoteroDir, 'zotero.sqlite'), 'stub');
+    fs.writeFileSync(path.join(zoteroStore, 'reef-notes.txt'), 'Reef Notes\n\nBy Naturalist\n\nThe tide fell past the mole.\n');
+    fs.writeFileSync(path.join(outsideDir, 'secret.txt'), 'Not a discovered folder.\n');
+    const env = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome, ALEXANDRIA_OBSIDIAN_CONFIG: path.join(fakeHome, 'no-obs.json'), ALEXANDRIA_ZOTERO_PROFILE_DIR: path.join(fakeHome, 'no-zot'), ALEXANDRIA_CALIBRE_CONFIG: path.join(fakeHome, 'no-cal.json') };
+    const foundSrv = await startRealServer({ env });
+    try {
+      // Undiscovered folder is rejected with 403
+      const bad = await fetch(`${foundSrv.baseUrl}/api/import/found/bring`, {
+        method: 'POST', headers: { ...foundSrv.headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: 'books', path: outsideDir }),
+      });
+      if (bad.status !== 403) throw new Error('Expected 403 for undiscovered folder, got ' + bad.status);
+
+      // Real discovered Zotero library brings in its storage item directly
+      const zotRes = await fetch(`${foundSrv.baseUrl}/api/import/found/bring`, {
+        method: 'POST', headers: { ...foundSrv.headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: 'zotero', path: zoteroDir }),
+      });
+      if (zotRes.status !== 202) throw new Error('Expected 202 for discovered Zotero folder, got ' + zotRes.status);
+      const zotJson = await zotRes.json();
+      if (!(zotJson.total >= 1)) throw new Error('Expected Zotero storage file enqueued: ' + JSON.stringify(zotJson));
+
+      // UI: 5 sources show 3 + "Show 2 more" toggle; real Books folder Bring in imports into Library and marks done
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+      await authenticateContext(ctx, foundSrv);
+      const page = await ctx.newPage();
+      page.setDefaultTimeout(process.env.CI ? 25000 : 12000);
+      await page.route('**/api/import/found', (r) => r.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify({
+          obsidian: [{ kind: 'obsidian', name: 'Vault One', path: '/tmp/v1' }, { kind: 'obsidian', name: 'Vault Two', path: '/tmp/v2' }],
+          calibre: [{ kind: 'calibre', name: 'Calibre One', path: '/tmp/c1' }],
+          zotero: [{ kind: 'zotero', name: 'Zotero', path: zoteroDir }],
+          books: [{ kind: 'books', name: 'Books', path: booksDir }],
+        }),
+      }));
+      await page.goto(`${foundSrv.baseUrl}/ui/index.html?nohint&theme=mordant&light=day#pharos?station=5`);
+      await page.waitForSelector('.ph-more-sources');
+      if (await page.locator('.ph-source-row .ph-bring').count() !== 3) throw new Error('Expected 3 visible sources before expanding');
+      await page.locator('.ph-more-sources').click();
+      if (await page.locator('.ph-source-row .ph-bring').count() !== 5) throw new Error('Expected all 5 sources after Show more');
+
+      // Click Bring in on the real Books folder (unintercepted POST /api/import/found/bring) -> navigates to #library and marks done
+      await page.locator('.ph-source-row', { hasText: 'Books' }).locator('.ph-bring').click();
+      await page.waitForSelector('.page.library', { timeout: 10000 });
+      const done = await page.evaluate(() => window.AX?.store?.get('pharos.done', false));
+      if (!done) throw new Error('Successful Books folder bring-in should mark pharos.done');
+      await ctx.close();
+    } finally {
+      await foundSrv.stop(true).catch(() => {});
+      fs.rmSync(fakeHome, { recursive: true, force: true });
+    }
   });
 
   await runner.check('Desktop URL (?nohint) auto-opens Pharos, resumes once, Escape/Skip never return, existing daybook/notes/errors never auto-open', async () => {

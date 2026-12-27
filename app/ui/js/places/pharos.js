@@ -93,6 +93,7 @@ export function mount(main, route, ctx) {
     root.classList.add('is-setup');
     root.dataset.station = '5';
     noteProgress(5);
+    if (pinnedStation !== 5) ctx.replace(fromSettings ? '#pharos?from=settings&station=5' : '#pharos?station=5');
     setup = mountPharosSetup(root, {
       onBringIn: () => markDone(),
       onOpenLibrary: () => { markDone(); leave({ toLibrary: true }); },

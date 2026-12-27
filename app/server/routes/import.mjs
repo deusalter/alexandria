@@ -26,6 +26,7 @@ import {
   findCalibreLibraryPath,
 } from '../import/calibre.mjs';
 import { findAllSources } from '../find-sources.mjs';
+import { importZoteroDirectory } from '../scholar/zotero.mjs';
 
 const ASSET_MIME = {
   '.png': 'image/png',
@@ -259,6 +260,60 @@ export const routes = [
       const only = onlyParam ? onlyParam.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean) : undefined;
       const result = await findAllSources(archiveDir, { only });
       sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/import/found/bring',
+    async handler(req, res, { archiveDir, httpError, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req);
+      const kind = typeof body?.kind === 'string' ? body.kind.trim().toLowerCase() : '';
+      const rawPath = typeof body?.path === 'string' ? body.path.trim() : '';
+      if (!['books', 'zotero'].includes(kind) || !rawPath) {
+        throw httpError(400, 'Choose a discovered books folder or Zotero library to bring in.');
+      }
+      const norm = async (p) => {
+        const real = await fs.realpath(p).catch(() => path.resolve(p));
+        return process.platform === 'win32' ? real.toLowerCase() : real;
+      };
+      const targetKey = await norm(rawPath);
+      const found = await findAllSources(archiveDir, { only: [kind] });
+      let matched = null;
+      for (const item of Array.isArray(found[kind]) ? found[kind] : []) {
+        if ((await norm(item.path)) === targetKey) { matched = item; break; }
+      }
+      if (!matched) {
+        throw httpError(403, 'This folder was not found among your discovered sources.');
+      }
+      const queue = getImportQueue(archiveDir);
+      if (kind === 'books') {
+        const result = await queue.enqueueFolder(matched.path, {
+          collections: [matched.name],
+          recursive: true,
+          allowOutsideArchive: true,
+        });
+        if (!result.total) throw httpError(400, 'No readable books were found in this folder.');
+        sendJson(res, 202, { kind: 'books', ...result });
+        return;
+      }
+      let sources = null;
+      let zoteroErr = null;
+      const top = await fs.readdir(matched.path, { withFileTypes: true }).catch(() => []);
+      if (top.some((e) => e.isFile() && /\.(?:rdf|bib|ris|json)$/i.test(e.name))) {
+        try { sources = await importZoteroDirectory(archiveDir, matched.path); } catch (err) { zoteroErr = err; }
+      }
+      const matchedReal = await fs.realpath(matched.path).catch(() => path.resolve(matched.path));
+      const storageDir = path.join(matched.path, 'storage');
+      const storageReal = await fs.realpath(storageDir).catch(() => null);
+      const storageRel = storageReal ? path.relative(matchedReal, storageReal) : '..';
+      const storageOk = Boolean(storageReal && !storageRel.startsWith('..') && !path.isAbsolute(storageRel) && (await fs.stat(storageReal).catch(() => null))?.isDirectory());
+      const queued = storageOk
+        ? await queue.enqueueFolder(storageReal, { collections: [matched.name || 'Zotero'], recursive: true, allowOutsideArchive: true })
+        : { total: 0, items: [] };
+      if (!sources && !queued.total) {
+        throw zoteroErr || httpError(400, 'No readable books or exported bibliography were found in this Zotero folder.');
+      }
+      sendJson(res, 202, { kind: 'zotero', total: queued.total, items: queued.items, sources });
     },
   },
   {
