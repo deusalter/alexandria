@@ -130,7 +130,8 @@ export function makeFlow(scroller, o) {
         top = 0;
       }
     }
-    const g = { W, H, scale, read, line, gutter, measure, chars, narrow, spread, open, margin, fold, top, pageH, padOut, padTop, padBot, bookW, edgeBook, fullBook: full, overlayMargin, close, letters: [face, read, avg, close, came].join() };
+    const shownChars = Math.round(clamp(Math.round(measure / Math.max(1, avg) / 2) * 2, 56, 72));
+    const g = { W, H, scale, read, line, avg, gutter, measure, chars, shownChars, narrow, spread, open, margin, fold, top, pageH, padOut, padTop, padBot, bookW, edgeBook, fullBook: full, overlayMargin, close, letters: [face, read, avg, close, came].join() };
     syncRootClasses(g);
     return g;
   }
@@ -141,7 +142,7 @@ export function makeFlow(scroller, o) {
     s.setProperty('--read', g.read + 'px'); s.setProperty('--line', g.line + 'px'); s.setProperty('--measure', g.measure + 'px');
     s.setProperty('--margin-w', g.margin + 'px'); s.setProperty('--gutter', g.gutter + 'px'); s.setProperty('--open-w', g.open + 'px');
     s.setProperty('--fold', g.fold + 'px'); s.setProperty('--page-h', g.pageH + 'px');
-    s.setProperty('--book-top', g.top + 'px'); s.setProperty('--overlay-m', g.overlayMargin + 'px');
+    s.setProperty('--book-top', g.top + 'px'); s.setProperty('--book-x', Math.round(Math.max(0, (g.W - g.bookW) / 2)) + 'px'); s.setProperty('--overlay-m', g.overlayMargin + 'px');
     const c = P.page.classList;
     c.toggle('turned', type.turned); c.toggle('scrolled', !type.turned); c.toggle('spread', g.spread); c.toggle('narrow', g.narrow);
     c.toggle('full-book', !!g.fullBook);
@@ -376,22 +377,19 @@ export function makeFlow(scroller, o) {
   function under(P) {
     let moved = P.recount; P.recount = false;
     for (const side of ['left', 'right']) {
-      const below = geo.narrow || (side === 'right' && o.notesUnder?.());
+      const below = (!geo.fullBook && geo.narrow) || (side === 'right' && o.notesUnder?.());
       for (const it of P.items[side]) {
         if (it.beside) continue;   // stands beside the text or not at all
-        if (geo.fullBook && geo.narrow && side === 'left') {
-          if (it.el.classList.contains('under')) { it.el.classList.remove('under'); move(P.left, it.el); moved = true; }
-          continue;
-        }
         if (geo.fullBook && geo.narrow && it.kind === 'book') {
           if (it.el.classList.contains('under')) { it.el.classList.remove('under'); move(P[side], it.el); moved = true; }
           const gone = !it.open;
           if (it.el.hidden !== gone) it.el.hidden = gone;
-          if (it.open) { it.el.style.top = ''; fold(it, false); }
+          it._shown = !!it.open;
+          if (it.open) { it.el.style.top = ''; fold(it, false); } else it._top = null;
           continue;
         }
         const at = it.anchor?.startContainer || it.anchor, blk = below && (at?.nodeType === 1 ? at : at?.parentElement)?.closest('[data-block], .text-head');
-        if (blk) { const gone = shut(it); if (it.el.hidden !== gone) { it.el.hidden = gone; moved = true; } if (it._fold) fold(it, false); let last = blk; while (last.nextElementSibling?.classList.contains('under') && last.nextElementSibling !== it.el) last = last.nextElementSibling; if (it.el.previousElementSibling !== last) { it.el.classList.add('under'); it.el.style.top = ''; move(last.parentNode, it.el, last.nextSibling); moved = true; } }
+        if (blk) { const gone = shut(it); if (it.el.hidden !== gone) { it.el.hidden = gone; moved = true; } it._shown = false; it._top = null; if (it._fold) fold(it, false); let last = blk; while (last.nextElementSibling?.classList.contains('under') && last.nextElementSibling !== it.el) last = last.nextElementSibling; if (it.el.previousElementSibling !== last) { it.el.classList.add('under'); it.el.style.top = ''; move(last.parentNode, it.el, last.nextSibling); moved = true; } }
         else if (!below && it.el.classList.contains('under')) { it.el.classList.remove('under'); move(P[side], it.el); moved = true; }
       }
     }
@@ -400,10 +398,10 @@ export function makeFlow(scroller, o) {
   function settle(P = active) {
     if (!P || dead || !P.page.isConnected) return;
     under(P); P.page.classList.toggle('folded-left', !!o.foldLeft?.());
-    for (const it of P.items.right) if (geo.narrow || it.el.classList.contains('under')) { delete it.el.dataset.no; const m = it.last?.(); if (m) delete m.dataset.no; }   // under its line it needs no number
+    for (const it of P.items.right) if ((!geo.fullBook && geo.narrow) || it.el.classList.contains('under')) { delete it.el.dataset.no; const m = it.last?.(); if (m) delete m.dataset.no; }   // under its line it needs no number
     for (const it of P.items.left) if ((!geo.fullBook && geo.narrow) || it.el.classList.contains('under')) it.el.querySelector('.who-no')?.remove();
     if (!geo.narrow) layoutMargins(P, { view: view(P) });
-    else if (geo.fullBook) { layoutMargins(P, { view: view(P), tethers: false, only: 'left' }); P.tethers.replaceChildren(); }
+    else if (geo.fullBook) { layoutMargins(P, { view: view(P), tethers: false, skipBook: true }); P.tethers.replaceChildren(); }
     else P.tethers.replaceChildren();
     P.furniture.replaceChildren(); P.progress = progress(P); o.furniture?.(P); outside(P); o.opens?.(P); P.end?.placed();
     // What a theme fixes to the window's edge is there for one chapter at a time: the one you read.
@@ -427,7 +425,7 @@ export function makeFlow(scroller, o) {
   // No word is divided over the turn of a page, as in a well-printed book: the places where that word could be broken are taken out, and it goes over whole.
   // They are put back before anything is set again. A long piece stays where it is, or its line would gape; and so does a word of two facing pages.
   // A paragraph set as a whole is chosen anew instead, with a divided word at the end of a page costing more: all its lines make room for it.
-  const PIECE = 7, TURN = 200, FACING = 40;
+  const PIECE = 9, TURN = 200, FACING = 40;
   function divide(P) { for (const { el, to } of P.kept || []) { el._turns = null; const r = to === undefined ? null : rangeOf(el, to, to + 1); if (r?.startContainer.nodeType === 3) r.startContainer.insertData(r.startOffset, SHY); } P.kept = []; }   // by its letter: words of it may have been marked since
   function whole(P, el, off) { if (Array.isArray(off)) { el._turns = off; P.kept.push({ el, off }); return; } const { startContainer: node, startOffset: at } = rangeOf(el, off, off + 1), word = /^\S+/.exec(node.data.slice(at))?.[0] || ''; for (let i = word.length - 1; i >= 0; i--) if (word[i] === SHY) { P.kept.push({ el, off, to: offsetAt(el, node, at + i) }); node.deleteData(at + i, 1); } }
   function keepWhole(P) {

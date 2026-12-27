@@ -1,0 +1,176 @@
+// Single owner of whole-screen mode across the app: writes the remembered preference before any
+// native transition begins, serializes fullscreen changes, queues keys pressed mid-transition,
+// and clears the preference whenever fullscreen is left from any screen (Library, View menu, etc.).
+import { store } from './store.js';
+
+let started = false;
+let inReader = false;
+let wanted = false;
+let busy = false;
+let pending = null;
+let unloading = false;
+let exitTimer = 0;
+let wasDesk = false;
+let wasDoc = false;
+const listeners = new Set();
+
+const nativeFull = () => Boolean(document.fullscreenElement || document.documentElement.classList.contains('desktop-fullscreen'));
+const isOn = () => Boolean(wanted || nativeFull());
+
+function sync() {
+  const on = isOn();
+  document.documentElement.classList.toggle('reader-full', inReader && on);
+  for (const fn of listeners) {
+    try { fn(on); } catch {}
+  }
+}
+
+function clearExitTimer() {
+  if (!exitTimer) return;
+  clearTimeout(exitTimer);
+  exitTimer = 0;
+}
+
+function clearRemembered() {
+  clearExitTimer();
+  wanted = false;
+  if (store.get('reader.full', false)) store.set('reader.full', false);
+  sync();
+}
+
+async function applyOnce(target) {
+  const desk = window.alexandriaDesktop;
+  if (desk?.setFullScreen) {
+    try { await desk.setFullScreen(target); } catch {}
+    wasDesk = document.documentElement.classList.contains('desktop-fullscreen');
+    return;
+  }
+  if (target && !document.fullscreenElement) {
+    try { await document.documentElement.requestFullscreen?.(); } catch {}
+  } else if (!target && document.fullscreenElement) {
+    try { await document.exitFullscreen?.(); } catch {}
+  }
+  wasDoc = Boolean(document.fullscreenElement);
+}
+
+async function drain() {
+  if (busy) return;
+  busy = true;
+  try {
+    while (pending !== null || (!wanted && nativeFull())) {
+      const target = pending !== null ? pending : false;
+      pending = null;
+      await applyOnce(target);
+      if (target && !nativeFull() && pending === null) break; // browser refused without user gesture
+    }
+  } finally {
+    busy = false;
+    wasDesk = document.documentElement.classList.contains('desktop-fullscreen');
+    wasDoc = Boolean(document.fullscreenElement);
+    sync();
+  }
+}
+
+export function startFullscreen() {
+  if (started) return;
+  started = true;
+  wanted = Boolean(store.get('reader.full', false));
+  wasDesk = document.documentElement.classList.contains('desktop-fullscreen');
+  wasDoc = Boolean(document.fullscreenElement);
+
+  const onUnload = () => { unloading = true; clearExitTimer(); };
+  addEventListener('beforeunload', onUnload);
+  addEventListener('pagehide', onUnload);
+
+  document.addEventListener('fullscreenchange', () => {
+    if (unloading) return;
+    const nowDoc = Boolean(document.fullscreenElement);
+    const prevDoc = wasDoc;
+    wasDoc = nowDoc;
+    if (busy) return;
+    clearExitTimer();
+    if (prevDoc && !nowDoc && !document.documentElement.classList.contains('desktop-fullscreen')) {
+      // Wait briefly so a reload (which exits fullscreen just before beforeunload) never wipes the remembered preference.
+      exitTimer = setTimeout(() => {
+        exitTimer = 0;
+        if (unloading || busy || document.visibilityState !== 'visible' || nativeFull()) return;
+        clearRemembered();
+      }, 300);
+    } else if (nowDoc && !wanted) {
+      wanted = true;
+      store.set('reader.full', true);
+      sync();
+    } else {
+      sync();
+    }
+  });
+
+  if (typeof MutationObserver === 'function') {
+    new MutationObserver(() => {
+      if (unloading) return;
+      const nowDesk = document.documentElement.classList.contains('desktop-fullscreen');
+      if (nowDesk === wasDesk) return;
+      wasDesk = nowDesk;
+      if (busy) return;
+      clearExitTimer();
+      if (!nowDesk && !document.fullscreenElement) {
+        clearRemembered();
+      } else if (nowDesk && !wanted) {
+        wanted = true;
+        store.set('reader.full', true);
+        sync();
+      } else {
+        sync();
+      }
+    }).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+  }
+}
+
+export const fullscreen = {
+  get on() { return isOn(); },
+  get wanted() { return wanted; },
+  native: nativeFull,
+  /** Flushes any pending browser-fullscreen exit before the next in-app screen mounts. */
+  flushExit() {
+    if (exitTimer && !busy && !nativeFull()) clearRemembered();
+  },
+  /** Called when the Reader mounts (returns cleanup function). */
+  enterReader(onChange) {
+    startFullscreen();
+    this.flushExit();
+    inReader = true;
+    wanted = Boolean(store.get('reader.full', false));
+    if (onChange) listeners.add(onChange);
+    sync();
+    if (wanted && !nativeFull()) {
+      pending = true;
+      drain();
+    }
+    return () => {
+      inReader = false;
+      if (onChange) listeners.delete(onChange);
+      document.documentElement.classList.remove('reader-full');
+    };
+  },
+  /** Writes the new state before any native change begins and queues rapid toggles in order. */
+  set(want, { remember = true } = {}) {
+    startFullscreen();
+    clearExitTimer();
+    wanted = Boolean(want);
+    if (remember) store.set('reader.full', wanted);
+    sync();
+    pending = wanted;
+    drain();
+  },
+  toggle() {
+    const next = !isOn();
+    this.set(next);
+    return next;
+  },
+  /** On a real user gesture after a reload, re-enters browser fullscreen if still wanted. */
+  arm() {
+    if (!inReader || !wanted || busy || window.alexandriaDesktop?.setFullScreen || document.fullscreenElement) return;
+    pending = true;
+    drain();
+  },
+};
