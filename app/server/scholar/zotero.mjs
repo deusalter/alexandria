@@ -1,8 +1,6 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import AdmZip from 'adm-zip';
 import { XMLParser } from 'fast-xml-parser';
 import {
@@ -670,72 +668,6 @@ async function persistZoteroItems(archiveDir, parsedItems, readAttachmentFn, { o
   }
 
   return { imported, completed, skipped, errors, warnings };
-}
-
-/** Import bibliographic references (and storage: attachments) from a live Zotero data directory (`zotero.sqlite`). */
-export async function importZoteroDataDirectory(archiveDir, dirPath, options = {}) {
-  const rootDir = path.resolve(String(dirPath || '')), rootReal = await fs.realpath(rootDir).catch(() => rootDir);
-  const dbReal = await fs.realpath(path.join(rootDir, 'zotero.sqlite')).catch(() => null);
-  const dbRel = dbReal ? path.relative(rootReal, dbReal) : '..';
-  if (!dbReal || dbRel.startsWith('..') || path.isAbsolute(dbRel) || !(await fs.stat(dbReal).catch(() => null))?.isFile()) return null;
-
-  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-zotero-')), copyPath = path.join(tmpDir, 'zotero.sqlite');
-  let db = null;
-  const parsedItems = [];
-  try {
-    await fs.copyFile(dbReal, copyPath);
-    for (const s of ['-wal', '-shm']) {
-      const st = await fs.lstat(`${dbReal}${s}`).catch(() => null);
-      if (st?.isFile() && !st.isSymbolicLink()) await fs.copyFile(`${dbReal}${s}`, `${copyPath}${s}`);
-    }
-    db = new DatabaseSync(copyPath, { readOnly: true });
-    const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => String(r.name || '')));
-    if (!['items', 'itemTypes', 'itemData', 'fields', 'itemDataValues'].every((t) => tables.has(t))) return null;
-    const noDel = tables.has('deletedItems') ? 'AND i.itemID NOT IN (SELECT itemID FROM deletedItems)' : '';
-    const rows = db.prepare(`SELECT i.itemID, t.typeName FROM items i JOIN itemTypes t ON t.itemTypeID = i.itemTypeID WHERE t.typeName NOT IN ('attachment','note','annotation') ${noDel}`).all();
-    const fieldsById = new Map(), creatorsById = new Map(), attsByParent = new Map();
-    for (const r of db.prepare('SELECT d.itemID, f.fieldName, v.value FROM itemData d JOIN fields f ON f.fieldID = d.fieldID JOIN itemDataValues v ON v.valueID = d.valueID').all()) {
-      (fieldsById.get(r.itemID) || fieldsById.set(r.itemID, {}).get(r.itemID))[String(r.fieldName)] = String(r.value ?? '');
-    }
-    if (['itemCreators', 'creators', 'creatorTypes'].every((t) => tables.has(t))) {
-      for (const r of db.prepare('SELECT ic.itemID, ct.creatorType, c.firstName, c.lastName, c.fieldMode FROM itemCreators ic JOIN creators c ON c.creatorID = ic.creatorID JOIN creatorTypes ct ON ct.creatorTypeID = ic.creatorTypeID ORDER BY ic.itemID, ic.orderIndex').all()) {
-        (creatorsById.get(r.itemID) || creatorsById.set(r.itemID, []).get(r.itemID)).push(r);
-      }
-    }
-    if (tables.has('itemAttachments')) {
-      for (const r of db.prepare(`SELECT a.parentItemID, i.key, a.path, a.contentType FROM itemAttachments a JOIN items i ON i.itemID = a.itemID WHERE a.parentItemID IS NOT NULL AND a.path LIKE 'storage:%' ${noDel}`).all()) {
-        (attsByParent.get(r.parentItemID) || attsByParent.set(r.parentItemID, []).get(r.parentItemID)).push({ path: `storage/${r.key}/${String(r.path).slice(8)}`, mimeType: r.contentType || undefined });
-      }
-    }
-    const MAP = { DOI: 'DOI', URL: 'URL', ISBN: 'ISBN', ISSN: 'ISSN', publisher: 'publisher', place: 'publisher-place', volume: 'volume', issue: 'issue', pages: 'page', abstractNote: 'abstract', publicationTitle: 'container-title', bookTitle: 'container-title', proceedingsTitle: 'container-title', shortTitle: 'title-short' };
-    for (const row of rows) {
-      const f = fieldsById.get(row.itemID) || {}, item = { type: ZOTERO_ITEM_TYPE_TO_CSL[String(row.typeName)] || 'document', title: (f.title || '').trim() || 'Untitled' };
-      for (const [zk, ck] of Object.entries(MAP)) if (f[zk]?.trim() && !item[ck]) item[ck] = f[zk].trim();
-      const issued = f.date ? normalizeDate(f.date) : null;
-      if (issued) item.issued = issued;
-      for (const cr of creatorsById.get(row.itemID) || []) {
-        const role = cr.creatorType === 'editor' ? 'editor' : cr.creatorType === 'translator' ? 'translator' : 'author';
-        const p = Number(cr.fieldMode) === 1 || !cr.firstName ? { literal: String(cr.lastName || '').trim() } : { family: String(cr.lastName || '').trim(), given: String(cr.firstName || '').trim() };
-        if (p.literal || p.family) (item[role] ||= []).push(p);
-      }
-      if (attsByParent.get(row.itemID)?.length) item._attachments = attsByParent.get(row.itemID);
-      parsedItems.push(item);
-    }
-  } finally {
-    try { db?.close(); } catch {}
-    await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
-  }
-  const readAtt = async (relPath) => {
-    const real = await fs.realpath(safeResolve(rootDir, relPath)).catch(() => null);
-    if (!real) return null;
-    const rel = path.relative(rootReal, real);
-    if (rel.startsWith('..') || path.isAbsolute(rel)) throw httpError(403, 'Attachment symlink escapes Zotero directory.');
-    const st = await fs.stat(real).catch(() => null);
-    if (!st?.isFile()) return null;
-    if (st.size > MAX_SINGLE_FILE_BYTES) throw httpError(413, 'Attachment file is too large.');
-    return fs.readFile(real);
-  };
-  return { format: 'zotero:sqlite', ...(await persistZoteroItems(archiveDir, parsedItems, readAtt, { onDuplicate: options.onDuplicate || 'skip', sourceFormat: 'sqlite' })) };
 }
 
 /**

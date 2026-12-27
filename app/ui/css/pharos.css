@@ -246,7 +246,7 @@ body.in-pharos #main { top: 0; background: #040404; }
   padding: 6px 0 8px; border-bottom: 1px solid color-mix(in srgb, var(--rule) 70%, transparent);
 }
 .ph-source-row:first-child { padding-top: 0; }
-.ph-source-other { border-bottom: 0; padding: 8px 0 0; justify-content: flex-start; gap: 22px; }
+.ph-source-other { border-bottom: 0; padding: 8px 0 0; }
 .ph-source-name { font-family: var(--f-display, "Newsreader", Georgia, serif); font-style: italic; font-size: clamp(19px, 1.3vw, 24px); }
 .ph-source-kind { margin-left: 10px; font-size: 15px; color: var(--ground-soft, var(--ink-soft)); }
 .ph-bring, .ph-other {
