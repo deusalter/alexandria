@@ -445,27 +445,38 @@ await check('end-to-end cache: reading state lights a book, Scholar citations li
       await fs.rm(dirSplit, { recursive: true, force: true }).catch(() => {});
     }
 
-    // Fresh archive with 1 direct note in A + 20 in A/B + 20 in A/C: the 1 direct note folds into A/B and appears in A/B's drilldown.
-    const dirFold = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-graph-fold-'));
-    try {
-      await ensureArchiveLayout(dirFold);
-      const mkNotes = async (rel, count, prefix) => {
-        const abs = path.join(dirFold, 'memory', 'notes', ...rel.split('/'));
-        await fs.mkdir(abs, { recursive: true });
-        for (let i = 0; i < count; i++) await fs.writeFile(path.join(abs, `${prefix}-${i}.md`), `# ${prefix} ${i}\n\nText ${i}.\n`, 'utf8');
-      };
-      await mkNotes('A', 1, 'solo');
-      await mkNotes('A/B', 20, 'b');
-      await mkNotes('A/C', 20, 'c');
-      const gFolded = await getCachedGraph(dirFold, { seed: 1 });
-      const clAB = gFolded.clusters.find((c) => c.kind === 'folder' && c.folder === 'A/B');
-      assert.ok(clAB, 'A/B region exists');
-      const gDrillAB = await getCachedGraph(dirFold, { seed: 1, group: clAB.id });
-      const drillABNotes = gDrillAB.nodes.filter((n) => n.type === 'note');
-      assert.equal(drillABNotes.length, 21, `Drilldown on A/B must include the 1 folded direct note in A, got ${drillABNotes.length}`);
-    } finally {
-      try { await closeArchiveIndex(dirFold); } catch {}
-      await fs.rm(dirFold, { recursive: true, force: true }).catch(() => {});
+    // Verify exact note-ID parity between every displayed region and its `?group=` drilldown on both folded-note fixtures:
+    // 1) 4 direct notes in A + 20 in A/B + 20 in A/C (4 fold into A/B -> 24 and 20)
+    // 2) 1 direct note in A + 20 in A/B/X + 20 in A/B/Y + 30 in A/C (1 folds into A/B -> A/B/X -> 21, 20, 30)
+    for (const [label, spec] of [
+      ['4-direct-fold', [['A', 4, 'd'], ['A/B', 20, 'b'], ['A/C', 20, 'c']]],
+      ['nested-branch-fold', [['A', 1, 'solo'], ['A/B/X', 20, 'x'], ['A/B/Y', 20, 'y'], ['A/C', 30, 'c']]],
+    ]) {
+      const dirFold = await fs.mkdtemp(path.join(os.tmpdir(), `alex-graph-${label}-`));
+      try {
+        await ensureArchiveLayout(dirFold);
+        for (const [rel, count, prefix] of spec) {
+          const abs = path.join(dirFold, 'memory', 'notes', ...rel.split('/'));
+          await fs.mkdir(abs, { recursive: true });
+          for (let i = 0; i < count; i++) await fs.writeFile(path.join(abs, `${prefix}-${i}.md`), `# ${prefix} ${i}\n\nText ${i}.\n`, 'utf8');
+        }
+        const gMain = await getCachedGraph(dirFold, { seed: 1 });
+        for (const cl of gMain.clusters.filter((c) => c.kind === 'folder')) {
+          const mainIds = gMain.nodes
+            .filter((n) => n.type === 'note' && n.cluster === cl.index)
+            .map((n) => n.id)
+            .sort();
+          const gDrill = await getCachedGraph(dirFold, { seed: 1, group: cl.id });
+          const drillIds = gDrill.nodes
+            .filter((n) => n.type === 'note')
+            .map((n) => n.id)
+            .sort();
+          assert.deepEqual(drillIds, mainIds, `${label} drilldown for ${cl.id} (${cl.folder}) must match exact displayed note IDs`);
+        }
+      } finally {
+        try { await closeArchiveIndex(dirFold); } catch {}
+        await fs.rm(dirFold, { recursive: true, force: true }).catch(() => {});
+      }
     }
   } finally {
     try { await closeArchiveIndex(dir); } catch {}

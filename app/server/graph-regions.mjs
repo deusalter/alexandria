@@ -201,7 +201,7 @@ export function partitionFolderRegions(linkedNotes, opts = {}) {
     const regions = majors.map((m) => ({
       path: m.path,
       name: m.name,
-      folders: [m.path],
+      folders: [...new Set(m.notes.map((n) => cleanPath(n.folder)))].sort(),
       notes: m.notes,
       quiet: false,
       unnamed: false,
@@ -210,16 +210,14 @@ export function partitionFolderRegions(linkedNotes, opts = {}) {
     let foldedCount = 0;
     if (smalls.length > 0) {
       const quietNotes = [];
-      const quietFolders = [];
       for (const s of smalls) {
         for (let i = 0; i < s.notes.length; i++) quietNotes.push(s.notes[i]);
-        quietFolders.push(s.path);
       }
       foldedCount = smalls.length;
       regions.push({
         path: smalls[0].path,
         name: smalls[0].name, // real folder name for internal contracts; `unnamed: true` tells renderers to draw no invented label
-        folders: quietFolders,
+        folders: [...new Set(quietNotes.map((n) => cleanPath(n.folder)))].sort(),
         notes: quietNotes,
         quiet: true,
         unnamed: true,
@@ -241,42 +239,31 @@ export function partitionFolderRegions(linkedNotes, opts = {}) {
     const grewNewStructure = majorSpecs.length < minRegions && freshMajorCount > majorSpecs.length;
     if (majorSpecs.length > 0 && majorSpecs.length <= maxRegions && !grewNewStructure) {
       const sortedSpecs = majorSpecs.slice().sort((a, b) => b.path.length - a.path.length || (a.path < b.path ? -1 : 1));
+      const exactFolderToSpec = new Map();
+      for (const s of majorSpecs) {
+        const list = Array.isArray(s.folders) && s.folders.length ? s.folders : [s.path];
+        for (const f of list) {
+          const cf = cleanPath(f);
+          if (!exactFolderToSpec.has(cf)) exactFolderToSpec.set(cf, s.path);
+        }
+      }
       const bySpec = new Map(majorSpecs.map((s) => [s.path, []]));
-      const unmatchedByFolder = new Map();
+      const unmatched = [];
       for (let i = 0; i < notes.length; i++) {
         const n = notes[i];
         const fp = cleanPath(n.folder);
-        let hit = null;
-        for (let k = 0; k < sortedSpecs.length; k++) {
-          const sp = sortedSpecs[k].path;
-          if (sp === '' ? fp === '' : fp === sp || fp.startsWith(sp + '/')) {
-            hit = sp;
-            break;
+        let hit = exactFolderToSpec.has(fp) ? exactFolderToSpec.get(fp) : null;
+        if (hit === null) {
+          for (let k = 0; k < sortedSpecs.length; k++) {
+            const sp = sortedSpecs[k].path;
+            if (sp === '' ? fp === '' : fp === sp || fp.startsWith(sp + '/')) {
+              hit = sp;
+              break;
+            }
           }
         }
         if (hit !== null) bySpec.get(hit).push(n);
-        else {
-          let arr = unmatchedByFolder.get(fp);
-          if (!arr) { arr = []; unmatchedByFolder.set(fp, arr); }
-          arr.push(n);
-        }
-      }
-      // Mirror `childrenOf()`: a handful (< 4) of direct notes sitting in a split parent folder fold into its
-      // leading child region rather than spawning a spurious quiet region or disappearing from drill-down.
-      const unmatched = [];
-      for (const [fp, list] of unmatchedByFolder) {
-        let folded = false;
-        if (fp && list.length < 4) {
-          const childSpec = majorSpecs.find((s) => s.path.startsWith(fp + '/'));
-          if (childSpec) {
-            const target = bySpec.get(childSpec.path);
-            for (let i = 0; i < list.length; i++) target.push(list[i]);
-            folded = true;
-          }
-        }
-        if (!folded) {
-          for (let i = 0; i < list.length; i++) unmatched.push(list[i]);
-        }
+        else unmatched.push(n);
       }
       const neededSlots = majorSpecs.length + (unmatched.length > 0 ? 1 : 0);
       const allNonEmpty = majorSpecs.every((s) => (bySpec.get(s.path)?.length || 0) > 0);
@@ -289,7 +276,7 @@ export function partitionFolderRegions(linkedNotes, opts = {}) {
           return {
             path: s.path,
             name: s.name || s.path.split('/').pop() || 'Notes',
-            folders: [s.path],
+            folders: [...new Set(list.map((n) => cleanPath(n.folder)))].sort(),
             notes: list,
             quiet: false,
             unnamed: false,

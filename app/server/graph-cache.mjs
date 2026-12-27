@@ -7,7 +7,6 @@ import { cachedManuscript, cachedQuestion, naturalSort, splitParagraphs } from '
 import { loadAllDiscoveries } from './connections/store.mjs';
 import { getCachedSourcesMap } from './scholar/sources.mjs';
 import { parseCitations } from './scholar/citations.mjs';
-import { partitionFolderRegions } from './graph-regions.mjs';
 import {
   STOP_WORDS,
   BOILERPLATE_RE,
@@ -23,7 +22,7 @@ const LARGE_SAMPLE_PER_WORK = 5;
 const LARGE_MAX_TERMS_PER_CHAPTER = 50;
 const MAX_NOTE_TERM_DOCS = 800;
 const MAX_LINKS_PER_NOTE_TERM = 3;
-const GRAPH_CACHE_VERSION = 15;
+const GRAPH_CACHE_VERSION = 16;
 const MAX_LINKS_LIMIT = 100;
 const DEFAULT_LINKS_LIMIT = 50;
 const GRAPH_OPENING_CHARS = 400;
@@ -587,7 +586,12 @@ function extractPrevPositions(prevGraph) {
   }
   const regions = prevGraph.clusters
     .filter((c) => c && c.kind === 'folder')
-    .map((c) => ({ path: c.folder != null ? c.folder : '', name: c.name, quiet: Boolean(c.quiet) }));
+    .map((c) => ({
+      path: c.folder != null ? c.folder : '',
+      name: c.name,
+      quiet: Boolean(c.quiet),
+      ...(Array.isArray(c.folders) ? { folders: c.folders.slice() } : {}),
+    }));
   return { clusters, nodes, ...(regions.length ? { regions } : {}) };
 }
 
@@ -1297,22 +1301,11 @@ export async function getCachedGraph(archiveDir, { seed = 1, group = null, notes
     let subCorpus;
     let subNoteTermLinks = [];
     if (groupFolders) {
-      // Use the exact same folder region partitioner as the main graph so split folders (direct notes vs
-      // child regions) and folded single notes match the default graph's membership 1-to-1.
-      const defaultRegionSpecs = (defaultGraph.clusters || [])
-        .filter((c) => c && c.kind === 'folder')
-        .map((c) => ({ path: typeof c.folder === 'string' ? c.folder : '', name: c.name || '', quiet: Boolean(c.quiet) }));
-      const { regions } = partitionFolderRegions(noteData.linkedNotes, {
-        minRegions: 7,
-        maxRegions: 12,
-        prevRegions: defaultRegionSpecs.length ? defaultRegionSpecs : null,
-      });
-      const targetPath = typeof targetCluster.folder === 'string' ? targetCluster.folder : '';
-      const matched = targetCluster.quiet
-        ? regions.find((r) => r.quiet)
-        : regions.find((r) => !r.quiet && r.path === targetPath)
-          || regions.find((r) => r.folders && r.folders.some((f) => groupFolders.has(f)));
-      const subNotes = matched ? matched.notes : [];
+      // `targetCluster.folders` retains the exact pre-thinning folder-to-region assignment made by
+      // `partitionFolderRegions` (including any direct parent notes folded into a descendant region).
+      const cleanFolder = (raw) => String(raw || '').trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+      const exactFolderSet = new Set([...groupFolders].map(cleanFolder));
+      const subNotes = noteData.linkedNotes.filter((n) => exactFolderSet.has(cleanFolder(n.folder)));
       const subNoteIds = new Set(subNotes.map((n) => n.id));
       const subNoteLinks = noteData.noteLinks.filter((l) => subNoteIds.has(l.srcId) && subNoteIds.has(l.targetId));
       subNoteTermLinks = (cachedRelations.noteTermLinks || []).filter((l) => subNoteIds.has(l.noteId));
