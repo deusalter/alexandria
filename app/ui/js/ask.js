@@ -13,6 +13,7 @@ import { travel } from './mind/travel.js';
 import { agentGloss, said } from './page.js';
 import { announce, inOneBreath, toast } from './pieces.js';
 import { go, hrefFor, lastText } from './router.js';
+import { offerSkills } from './project-rules.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { askServer, newRun, stopRun } from './stream.js';
@@ -402,6 +403,8 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
     chosen: () => wear(o),
     typed: () => { if (!o.slip || heed(o)) draw(o, ''); },
   });
+  const anchor = anchorOf(about);
+  offerSkills(o.view.el.querySelector('.dl-line'), anchor?.ref || anchor?.textId || anchor?.refs?.[0]);
   // However it grows, with an answer, a slip or a line that came late, the page beside it grows too.
   new ResizeObserver(() => { if (open === o && !o.out && o.view.el.isConnected) { settleCard(o.at); keepInView(o, true); } }).observe(o.view.el);
   o.back = () => openOut(o, false);

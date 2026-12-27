@@ -216,7 +216,7 @@ async function run(archiveDir, ms, id, controller, begun) {
   /** One call. step(room) says what it is for when several share the work; room is how much may go along. alone: nothing goes along that one of them made. */
   const call = async (who, step = null, alone = false) => {
     const own = step && (await read(archiveDir, ms, id)), { at, it: asks } = own?.parts?.length || own?.against ? await again(own, alone) : { at: first, it: r }, { may, gate } = at, closed = await gate.closed(), hits = (s) => closed(s, [gate.list]);
-    const rules = await projectRules(archiveDir, who, { ref: ms });
+    const rules = await projectRules(archiveDir, who, { ref: ms }, '', r.ask);
     let text, items, given, meant, prompt, now_; for (let room = ROOM[who]; ; room = Math.floor(room * .7)) { now_ = step?.(room, (s) => hits(s).size > 0) || null; meant = now_?.given ? [] : at.meant; ({ text, items, given } = now_?.given ? { text: '', items: [...now_.items], given: [] } : material(asks, at.reach, novel, at.was, room)); items.push(...meant.map((s) => ({ ref: s.ref, kind: s.ref.startsWith('note:') ? 'note' : 'chapter', ...(!s.ref.startsWith('note:') && { manuscriptId: ms }), title: 'What you said is meant', text: s.words }))); const earlier = await before(chain, { ...at.reach, id: ms }, Math.min(6000, room), gate, hits); items.push(...earlier.items); prompt = promptFor({ ...asks, agent: who }, at.reach, novel, { text, nonce, earlier: earlier.text, given, meant }, now_); if (who !== 'antigravity' || roomOf(rules.text + prompt) < LONGEST_LINE || room < 1000) break; }
     items.push(...rules.items);
     // The one place where a prompt leaves, for every agent and at every step: all of it is looked at once more, but for the novel of today and what every request says.

@@ -290,7 +290,7 @@ async function call(archiveDir, { agent, prompt, question, items, excluded, thre
   unlessStopped(signal);
   // It may have been switched off for this archive since the first of them.
   await assertAgentAllowedOnArchive(archiveDir, agent);
-  const rules = await projectRules(archiveDir, agent, thread.anchor, prompt);
+  const rules = await projectRules(archiveDir, agent, thread.anchor, prompt, question);
   const sent = await recordOutbound(archiveDir, { agent, purpose, threadId: thread.id, place: thread.place, items: [...items, ...rules.items], excluded, promptChars: prompt.length });
   if (signal.aborted) await markUnsent(archiveDir, sent.id, 'Stopped.').catch(() => {});
   unlessStopped(signal);

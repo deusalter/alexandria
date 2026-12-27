@@ -13,7 +13,10 @@ const put = async (rule, mode) => {
     emit('rules');
   } catch (err) { toast(err.message); }
 };
-const menu = (button, rule) => openMenu(button, [
+const menu = (button, rule) => openMenu(button, rule.skill ? [
+  { label: 'Use as a skill', act: () => put(rule, 'skill') },
+  { label: 'Remove skill', act: () => put(rule, 'remove') },
+] : [
   { label: 'Always read', on: rule.always, act: () => put(rule, 'always') },
   { label: 'When needed', on: !rule.always, act: () => put(rule, 'when') },
   { label: 'Move to the front', act: () => put(rule, 'first') },
@@ -29,14 +32,20 @@ export function noteRule(P, revision) {
     if (path !== P.path) return;
     own = data?.rules?.find(r => r.rev === revision());
     mark.hidden = !own;
+    mark.textContent = own?.skill ? 'Skill' : 'Rule';
     mark.title = own?.work || own?.folder || 'Notes';
   }
   P.stop.push(on('rules', refresh));
   refresh();
   return { mark, refresh, action: () => {
     if (!P.path || !/\.md$/i.test(P.path)) return [];
-    const folder = P.folder || '';
+    const skill = /\/skill\.md$/i.test(P.path);
+    const folder = skill ? P.folder.replace(/\/skills\/[^/]+$/i, '').replace(/^skills\/[^/]+$/i, 'skills') : P.folder || '';
     const selected = own && own.folder === folder;
+    if (skill) return [{ label: selected ? 'Remove skill' : 'Use as a skill', act: async () => {
+      await P.save();
+      if (P.path) await put({ folder, path: P.path, rev: revision() }, selected ? 'remove' : 'skill');
+    } }];
     return [{ label: selected ? 'Remove folder rule' : 'Make a folder rule', act: async () => {
       await P.save();
       if (P.path) await put({ folder, path: P.path, rev: revision() }, selected ? 'remove' : 'always');
@@ -63,19 +72,24 @@ export function ruleLine(scope) {
     heading.textContent = rules.length ? 'Rules · ' + rules.length : 'Rules';
     if (!expanded) return;
     const unused = candidates.filter(c => c.open && !rules.some(r => r.path === c.path));
-    const link = path => h('a', { href: '#human-memory/n/' + enc(path), title: path }, stem(path));
+    const label = path => {
+      const c = candidates.find(n => n.path === path);
+      return c?.skill ? '/' + (c.name || path.split('/').at(-2)) : stem(path);
+    };
+    const link = path => h('a', { href: '#human-memory/n/' + enc(path), title: path }, label(path));
     const row = (path, button) => h('div', { class: 'pr-row' }, link(path), button);
     const more = h('div');
     const find = h('input', { type: 'search', 'aria-label': 'Find a rule', placeholder: 'Find a note', oninput: list });
     function list() {
       const q = find.value.toLowerCase().trim();
-      const found = unused.filter(c => q ? c.path.toLowerCase().includes(q) : c.suggested);
-      more.replaceChildren(...found.slice(0, 12).map(({ path }) => row(path,
-        h('button', { type: 'button', 'aria-label': 'Add ' + stem(path) + ' as a rule', onclick: () => put({ ...scope, path }, 'when') }, 'Add'))));
+      const found = unused.filter(c => q ? (c.path + ' /' + (c.name || '')).toLowerCase().includes(q) : c.suggested);
+      more.replaceChildren(...found.slice(0, 12).map(({ path, rev, skill }) => row(path,
+        h('button', { type: 'button', 'aria-label': 'Add ' + label(path) + (skill ? ' as a skill' : ' as a rule'),
+          onclick: () => put({ ...scope, path, rev }, skill ? 'skill' : 'when') }, skill ? 'Add skill' : 'Add'))));
     }
     body.replaceChildren(...rules.map(r => {
       const shared = scope.work && !r.work, here = candidates.find(c => c.path === r.path);
-      const when = !here?.open ? 'Closed' : r.changed ? 'Review' : r.always ? 'Always' : 'When needed';
+      const when = !here?.open ? 'Closed' : r.changed ? 'Review' : r.skill ? 'Skill' : r.always ? 'Always' : 'When needed';
       return row(r.path, h('button', { type: 'button', 'aria-haspopup': 'menu', title: r.folder || r.work || 'Notes',
         onclick: e => menu(e.currentTarget, r) }, (shared ? 'Folder · ' : '') + when));
     }), ...(unused.length ? [find, more] : []));
@@ -88,4 +102,60 @@ export function ruleLine(scope) {
 }
 
 on('rules', () => document.querySelectorAll('.project-rules').forEach(el => el.dispatchEvent(new Event('rules'))));
-window.renderProjectRules = (container, work) => container.replaceChildren(ruleLine({ work }));
+// The slash stays in the writer's words. Offer completion only while they are typing one.
+let serial = 0;
+export function offerSkills(line, ref, grown) {
+  if (!/^(ms-|note:)/.test(ref)) return;
+  const id = 'skill-list-' + ++serial;
+  const list = h('div', { id, class: 'skill-list', role: 'listbox', 'aria-label': 'Skills', hidden: true });
+  line.parentElement.after(list);
+  let turn = 0, at = 0;
+  const hide = () => {
+    turn++;
+    list.hidden = true;
+    line.removeAttribute('aria-activedescendant');
+    line.removeAttribute('aria-controls');
+    if (list.childElementCount) { list.replaceChildren(); grown?.(); }
+  };
+  const highlight = i => {
+    at = (i + list.childElementCount) % list.childElementCount;
+    for (const item of list.children) item.setAttribute('aria-selected', String(item === list.children[at]));
+    line.setAttribute('aria-activedescendant', list.children[at].id);
+  };
+  const prefix = () => line.selectionStart === line.selectionEnd && line.value.slice(0, line.selectionStart).match(/(?:^|\s)\/([\p{L}\p{M}\p{N}_-]*)$/u);
+  line.addEventListener('input', async () => {
+    hide();
+    const m = prefix(), mine = turn;
+    if (!m) return;
+    const skills = await api('GET', '/api/project-skills?' + new URLSearchParams({ ref })).catch(() => []);
+    if (turn !== mine || !line.isConnected || document.activeElement !== line) return;
+    const found = skills.filter(s => s.name.startsWith(m[1].toLowerCase()));
+    if (!found.length || found.some(s => s.name === m[1])) return;
+    list.replaceChildren(...found.slice(0, 4).map(({ name, description }, i) => h('button', {
+      id: id + '-' + i, type: 'button', tabindex: -1, role: 'option', title: description,
+      onmousedown: e => e.preventDefault(), onclick: () => {
+        if (prefix()?.[1] !== m[1]) return hide();
+        const end = line.selectionEnd;
+        line.setRangeText(name + ' ', end - m[1].length, end, 'end');
+        line.dispatchEvent(new Event('input', { bubbles: true }));
+      },
+    }, h('span', {}, '/' + name), h('span', {}, description))));
+    list.hidden = false;
+    line.setAttribute('aria-controls', id);
+    highlight(0);
+    grown?.();
+  });
+  line.addEventListener('blur', hide);
+  line.addEventListener('click', hide);
+  line.addEventListener('keydown', e => {
+    if (list.hidden || e.isComposing || e.shiftKey) return;
+    if (!['ArrowDown', 'ArrowUp', 'Escape', 'Enter', 'Tab'].includes(e.key)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === 'Escape') hide();
+    else if (e.key.startsWith('Arrow')) highlight(at + (e.key === 'ArrowDown' ? 1 : -1));
+    else list.children[at].click();
+  });
+}
+
+window.renderProjectRules = (container, work, { folder } = {}) => container.replaceChildren(ruleLine(folder ? { folder } : { work }));

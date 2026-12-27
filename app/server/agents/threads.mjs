@@ -1146,7 +1146,7 @@ export async function computeCrux(archiveDir, threadId, { agent = null, runner =
     );
   }
 
-  const rules = await projectRules(resolvedArchiveDir, judgeAgent, thread.anchor, question + first.text + second.text);
+  const rules = await projectRules(resolvedArchiveDir, judgeAgent, thread.anchor, question + first.text + second.text, question);
   const sent = await recordOutbound(resolvedArchiveDir, {
     agent: judgeAgent,
     purpose: 'conversation:crux',
@@ -1238,7 +1238,7 @@ export async function previewConversationOutbound(
     place,
     anchor: anchorForPreview,
     keptAnchor: existing ? existing.createdAt || 'before' : null,
-    contextItems: [...ctx.blocks, ...(await projectRules(archiveDir, canonicalAgent, anchorForPreview, prompt)).items],
+    contextItems: [...ctx.blocks, ...(await projectRules(archiveDir, canonicalAgent, anchorForPreview, prompt, prompt)).items],
     memoryEntries,
   });
   if (existing && Array.isArray(existing.turns) && existing.turns.length > 0) {
@@ -1819,7 +1819,7 @@ export async function runConversationTurn(
       replyToTurn, askForCrux, allowRearrange, state: safeState, archiveContext, useMcp,
     };
     const basePrompt = buildConversationPrompt(question);
-    const rules = await projectRules(resolvedArchiveDir, agent, anchorForPreview, basePrompt);
+    const rules = await projectRules(resolvedArchiveDir, agent, anchorForPreview, basePrompt, effectivePrompt);
     ledgerItems.push(...rules.items);
     outboundRecord = await recordOutbound(resolvedArchiveDir, {
       agent,

@@ -481,7 +481,7 @@ async function ask(archiveDir, id, controller, { prompt, items, excluded, key })
   const rec = await change(archiveDir, id, (r) => { r.calls.made += 1; });
   if (!rec || controller.signal.aborted) throw Object.assign(new Error('Stopped.'), { aborted: true });
   const ref = items.find(i => isDraft(i.ref))?.ref || (rec.books.length === 1 && rec.books[0].id);
-  const rules = await projectRules(archiveDir, rec.agent, isDraft(ref) ? { ref } : rec.about, prompt);
+  const rules = await projectRules(archiveDir, rec.agent, isDraft(ref) ? { ref } : rec.about, prompt, rec.question);
   const sent = await recordOutbound(archiveDir, {
     agent: rec.agent,
     purpose: 'errand',
