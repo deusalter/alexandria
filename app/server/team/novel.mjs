@@ -8,7 +8,7 @@ import { getDraft } from '../manuscripts/draft.mjs';
 import { assertManuscriptId, formatChapterId, formatChapterKey, manuscriptDir, manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
 import { agentAccess } from '../notes/privacy.mjs';
 import { filterOutboundItems } from '../memory/privacy.mjs';
-import { listNotes, validateRelPath } from '../notes/store.mjs';
+import { listNotes, projectNotes, validateRelPath } from '../notes/store.mjs';
 import { castFor } from '../people/index.mjs';
 import { keyOf } from '../people/cast.mjs';
 import { cutBy, plain, takesOut } from './hand.mjs';
@@ -32,7 +32,7 @@ export async function novelOf(archiveDir, id, notes = null) {
   const { title } = await metaOf(archiveDir, id); let said = null;
   try { const o = JSON.parse(await fs.readFile(filePath(archiveDir, id), 'utf8')); if (o && Array.isArray(o.folders)) said = o; } catch (e) { if (e.code !== 'ENOENT' && !(e instanceof SyntaxError)) throw e; }
   if (said) return { id, title, folders: said.folders.filter((f) => typeof f === 'string' && f), showFirst: said.showFirst === true, guessed: false };
-  const like = foldersOf(notes || await everyNote(archiveDir)).filter((f) => keyOf(nameOf(f)) === keyOf(title || '')).sort((a, b) => a.length - b.length);
+  const like = foldersOf(notes || await projectNotes(archiveDir, { foldersOnly: true })).filter((f) => keyOf(nameOf(f)) === keyOf(title || '')).sort((a, b) => a.length - b.length);
   return { id, title, folders: like.slice(0, 1), showFirst: false, guessed: true };
 }
 
