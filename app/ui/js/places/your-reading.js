@@ -7,6 +7,7 @@ import { hand } from '../hand.js';
 import { store } from '../store.js';
 import { currentTheme } from '../themes.js';
 import { readingDays, pace, sum } from '../../reading/days.js';
+import { firstDays } from '../../reading/first-days.js';
 import { draw, months } from '../../reading/drawing.js';
 
 import { wordsAt } from '../../studio/count.js';
@@ -59,7 +60,7 @@ export function mount(main, route, ctx) {
     const cloth = A.get(id)?.spineColor || '#80674c';
     return dark ? 'color-mix(in oklab, ' + cloth + ' 65%, var(--ground-ink))' : cloth;
   }
-  let selected, year, rows, data, leaf, tab = 'Year';
+  let selected, selectedBook, year, rows, data, leaf, tab = 'Year';
   let editing = false, busy = false, trash;
   function undo() {
     return trash && action('Step back', () => change('restore', { trash }));
@@ -109,6 +110,12 @@ export function mount(main, route, ctx) {
   }
   const name = id => h('span', { class: 'yr-title', onpointerenter: () => light(id), onpointerleave: () => light(null) },
     h('i', { style: { backgroundColor: colour(id) } }), title(id));
+  function removeSitting(row) {
+    if (!editing) return null;
+    const remove = action('Remove this sitting', () => change('remove', { id: row.id }));
+    remove.setAttribute('aria-label', 'Remove this sitting · ' + title(row.book) + ' · ' + hour(row.start));
+    return remove;
+  }
   function detail(day) {
     const el = h('div', { class: 'yr-detail' });
     el.append(h('div', null, h('div', { class: 'yr-date' }, date(day.date)), quiet(new Date(day.date + 'T12:00').toLocaleDateString('en', { weekday: 'long' }) + (day.rows.length > 1 ? ' · ' + time(day.seconds) : ''))));
@@ -117,23 +124,33 @@ export function mount(main, route, ctx) {
       const where = quiet();
       reached(row, where).catch(() => {});
       const link = h('a', { href: '#reader/' + encodeURIComponent(row.chapter) }, name(row.book));
-      const remove = editing && action('Remove this sitting', () => change('remove', { id: row.id }));
-      if (remove) remove.setAttribute('aria-label', 'Remove this sitting · ' + title(row.book) + ' · ' + hour(row.start));
+      const remove = removeSitting(row);
       el.append(h('div', null, A.get(row.book) ? link : name(row.book),
-        quiet(hour(row.start), data.days.size === 1 && day.date === data.today && day.rows.length === 1 ? '' : ' · ' + time(row.seconds), row.kind === 'read' ? '' : row.kind === 'listen' ? ' listening' : ' with notes'),
+        quiet(hour(row.start), ' · ' + time(row.seconds), row.kind === 'read' ? '' : row.kind === 'listen' ? ' listening' : ' with notes'),
         where, remove));
     }
     return el;
   }
   function calendar(days) {
+    if (data.days.size <= 6) {
+      const choose = (day, book) => {
+        selected = day;
+        selectedBook = book;
+        show(tab);
+        page.querySelector(book ? '.yr-volume.yr-chosen' : '.yr-mark[tabindex="0"]')?.focus();
+      };
+      page.append(firstDays({ days, selected, selectedBook, choose, run: data.run, orbit, leaf, colour,
+        describe, title, named, time, hour, reached, editDay, removeSitting, rate }));
+      return;
+    }
     const svg = shape('svg', { role: 'group', 'aria-label': 'Reading days' });
     const art = h('div', { class: 'yr-art' }, svg), aside = h('div', { class: 'yr-aside' });
-    const today = data.days.get(data.today)?.seconds || 0, first = data.days.size === 1;
+    const today = data.days.get(data.today)?.seconds || 0;
     const stats = h('div', { class: 'yr-stats' },
       data.run > 1 ? h('div', null, big(data.run), ' days in a row', quiet('Longest · ' + data.longest)) :
         data.longest > 1 && h('div', null, big(data.longest), ' days in a row', quiet('Longest · ' + date(data.since) + (data.today.slice(0, 4) === data.since.slice(0, 4) ? '' : ' ' + data.since.slice(0, 4)))),
-      h('div', null, today ? [big(time(today)), first ? '' : ' today'] : first ? time(selected.seconds) : [big(time(data.thisWeek)), ' this week'],
-        !first && quiet(today ? [time(data.thisWeek), ' this week'] : '', data.thisWeek !== data.thisYear && [today ? ' · ' : '', time(data.thisYear), ' this year'])),
+      h('div', null, today ? [big(time(today)), ' today'] : [big(time(data.thisWeek)), ' this week'],
+        quiet(today ? [time(data.thisWeek), ' this week'] : '', data.thisWeek !== data.thisYear && [today ? ' · ' : '', time(data.thisYear), ' this year'])),
       h('div', null, rate(pace(rows))));
     const body = h('div', { class: 'yr-body' + (orbit ? ' yr-orbit' : '') }, art, aside);
     if (orbit) aside.append(stats); else body.prepend(stats);
@@ -200,7 +217,7 @@ export function mount(main, route, ctx) {
             const next = trace.children[Math.max(0, Math.min(found.length - 1, to))];
             mark.tabIndex = -1; next.tabIndex = 0; next.focus();
           },
-          onclick(e) { selected = e.detail ? found[nearest(e)] : d; show('Year'); page.querySelector('.yr-mark[tabindex="0"]').focus(); } });
+          onclick(e) { selected = e.detail ? found[nearest(e)] : d; selectedBook = b.id; show('Year'); page.querySelector('.yr-mark[tabindex="0"]')?.focus(); } });
         trace.append(mark);
       }
     }
@@ -236,7 +253,7 @@ export function mount(main, route, ctx) {
     const years = [...new Set([...data.days.keys()].map(k => k.slice(0, 4)))];
     if (!years.includes(year)) year = years.at(-1);
     const days = [...data.days.values()].filter(d => d.date.startsWith(year));
-    const to = i => { year = years[i]; selected = null; show(tab); };
+    const to = i => { year = years[i]; selected = selectedBook = null; show(tab); };
     const at = years.indexOf(year);
     selected = days.find(d => d.date === selected?.date) || days.at(-1);
     page.replaceChildren(h('div', { class: 'yr-head' }, h('h1', null, 'Your reading'),
