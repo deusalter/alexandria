@@ -6,7 +6,7 @@
 // passages, marked as data. An errand starts because somebody pressed for it, never by itself: what
 // was running or waiting when the app closed stands as stopped until the person lets it go on.
 
-import { projectRules } from './project-rules.mjs';
+import { projectRules, namedSkills } from './project-rules.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -481,7 +481,7 @@ async function ask(archiveDir, id, controller, { prompt, items, excluded, key })
   const rec = await change(archiveDir, id, (r) => { r.calls.made += 1; });
   if (!rec || controller.signal.aborted) throw Object.assign(new Error('Stopped.'), { aborted: true });
   const ref = items.find(i => isDraft(i.ref))?.ref || (rec.books.length === 1 && rec.books[0].id);
-  const rules = await projectRules(archiveDir, rec.agent, isDraft(ref) ? { ref } : rec.about, prompt);
+  const rules = await projectRules(archiveDir, rec.agent, isDraft(ref) ? { ref } : rec.about, prompt, rec.question, rec.skills || []);
   const sent = await recordOutbound(archiveDir, {
     agent: rec.agent,
     purpose: 'errand',
@@ -774,6 +774,7 @@ async function summaryOf(archiveDir, rec) {
     id: rec.id,
     agent: rec.agent,
     question: rec.question,
+    ...(rec.skills && { skills: rec.skills }),
     asked: rec.asked,
     at: rec.at,
     endedAt: rec.endedAt || null,
@@ -852,12 +853,15 @@ export async function sendErrand(archiveDir, body) {
   const { books, parts, skipped, cut } = await planParts(archiveDir, agent, works);
   if (parts.length === 0) throw httpError(400, 'There is nothing in these books that may be read.');
   if (rt.closing) throw httpError(503, CLOSING);
+  const drafts = books.filter(b => isDraft(b.id));
+  const named = await namedSkills(archiveDir, drafts.length === 1 ? { ref: drafts[0].id } : about, question);
   const rec = await withArchiveLock(archiveDir, 'errands', async () => {
     const now = new Date().toISOString();
     const fresh = {
       id: await newId(archiveDir, 'e', 'errands'),
       agent,
       question,
+      ...named,
       ...(about ? { about } : {}),
       asked: now,
       at: now,

@@ -1,6 +1,7 @@
 // Work asked of an agent, in your notes: it is asked where the folders stand, and comes back there. What it changed in this
 // note is in its ink until you have been there; the thread leads to what it did in the draft and in other notes.
 import { altKey } from '../js/commands.js';
+import { questionWords } from '../js/project-rules.js';
 import { h } from '../js/dom.js';
 import { announce } from '../js/pieces.js';
 import { anchor, locate } from '../desk/passage.js';
@@ -72,7 +73,7 @@ export function makeNoted(room) {
     room.col.classList.toggle('working', !!whole); place.hidden = !whole && !want.length;
     let last = asking?.form?.name?.(), i = asking ? 1 : 0; for (const r of want) {
       let it = out.get(r.id); if (!it) out.set(r.id, it = make(r)); if (place.children[i] !== it.el) move(place, it.el, place.children[i] || null); i++; it.r = r; const all = r === one, w = Math.round(width()), text = called(r, title); it.head.hidden = !all && text === last; last = text; const key = JSON.stringify([r, all, w, text, document.documentElement.dataset.theme]); if (it.key === key) continue; it.key = key;
-      const on = (it.body.contains(document.activeElement) || (foot.of === it && foot.contains(document.activeElement))) && document.activeElement.textContent; it.said.textContent = r.ask; it.said.hidden = !all || r.state !== 'done'; it.name.textContent = text; it.name.setAttribute('aria-expanded', String(all)); it.name.classList.toggle('long', !all || text.length > 16); it.el.classList.toggle('short', !all); it.el.setAttribute('aria-label', `${name(r)}: ${r.ask}`); it.el.dataset.agent = r.agent; it.el.dataset.state = r.state; it.body.replaceChildren(...(all ? body(r, null) : it.short())); if (on) ([...it.body.querySelectorAll('button')].find((b) => b.textContent === on && !b.closest('[inert]')) || it.el).focus({ preventScroll: true });
+      const on = (it.body.contains(document.activeElement) || (foot.of === it && foot.contains(document.activeElement))) && document.activeElement.textContent; it.said.replaceChildren(...questionWords(r.ask, r.skills)); it.said.hidden = !all || r.state !== 'done'; it.name.textContent = text; it.name.setAttribute('aria-expanded', String(all)); it.name.classList.toggle('long', !all || text.length > 16); it.el.classList.toggle('short', !all); it.el.setAttribute('aria-label', `${name(r)}: ${r.ask}`); it.el.dataset.agent = r.agent; it.el.dataset.state = r.state; it.body.replaceChildren(...(all ? body(r, null) : it.short())); if (on) ([...it.body.querySelectorAll('button')].find((b) => b.textContent === on && !b.closest('[inert]')) || it.el).focus({ preventScroll: true });
       it.thread.draw(r.thread, { name: text, wide: w, working: r.state === 'running' && !(all && r.parts?.length), eye: eyeOf(r), ...drawnOf(r), knots: r.changes.filter((c) => c.f != null && ['made', 'waiting', 'back'].includes(c.state)).map((c) => ({ id: c.id, f: c.f, by: handOf(r, c), state: c.state, further: !!c.beyond, label: `${c.where}${c.why ? ': ' + c.why : ''}` })) });
     }
     reach(one && out.get(one.id));
