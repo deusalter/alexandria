@@ -1,7 +1,8 @@
 /* A note: its name, its words under your hands (mind/sheet.js), and what stands beside it (mind/margin.js). */
 import { agentName, api } from '../archive.js';
 import { afterYou, emit, on } from '../bus.js';
-import { h } from '../dom.js';
+import { h, orWords } from '../dom.js';
+import { recall } from '../in-sight.js';
 import { keyed } from '../commands.js';
 import { nothing, toast } from '../pieces.js';
 import { go, placeName, replace } from '../router.js';
@@ -10,13 +11,14 @@ import { state } from '../state.js';
 import { store } from '../store.js';
 import { coming, slot } from '../themes.js';
 import { dayAt, iso, toDay } from './daybook.js';
-import { HOME, ask, b, called, enc, fileName, forget, isNote, linksFollowed, movesAhead, newName, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote, lastNotes, lastWroteMoved, wasIn, wroteIn, justMade } from './folders.js';
+import { HOME, ask, b, called, enc, fileName, forget, isNote, linksFollowed, movesAhead, newName, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote, lastWroteMoved, wasIn, wroteIn, justMade } from './folders.js';
 import { comeBack, keeps, leaves, patience, renamed, sayIn } from './keeping.js';
 import { margin, sameName } from './margin.js';
 import { FILM, player, SOUND, tableOf, VALUES } from './media.js';
 import { daysHref } from '../edge.js';
 import { arrow, openMenu } from '../menu.js';
 import { linksOf, placeAfter, placeIn, renderEmbed, spotAt, writtenBase } from './embed.js';
+import { noteNames } from './link-names.js';
 import { outline } from './outline.js';
 import { sheet } from './sheet.js';
 import { KINDS, offer, OPEN, useAsTemplate, withName } from './templates.js';
@@ -26,7 +28,7 @@ const PICTURE = /\.(png|jpe?g|gif|webp|avif|svg|bmp)$/i;
 const raw = p => '/api/notes/raw?path=' + encodeURIComponent(p);
 /** A picture you keep among your notes. The page may ask for it, the tag alone may not. */
 function picture(path, more) {
-  const img = h('img', more);
+  const img = orWords(h('img', more), more?.alt);
   window.__alexandriaLoadImage(img, raw(path));
   return img;
 }
@@ -164,6 +166,7 @@ export async function note(P, at) {
         baseCtx: ctx,
       }),
     base: (text, how) => writtenBase(text, P.path, ctx, how),
+    blanks: true,
     up: () => title.focus(),
     down: () => names.first(),
   };
@@ -191,21 +194,7 @@ export async function note(P, at) {
       clearTimeout(timer);
       timer = setTimeout(save, patience(pace));
     },
-    complete: async q => {
-      // Nothing typed yet: the notes you were in last, and if there are none, the first by name.
-      const last = q.trim() ? [] : (await lastNotes().catch(() => [])).filter(x => x.path !== P.path);
-      const l = last.length ? { notes: last } : await ask('/api/notes/list', { q, limit: 40 }).catch(() => ({ notes: [] }));
-      const all = (l.notes || []).filter(x => isNote(x.path)),
-        same = x => x.shared || all.some(y => y !== x && stem(y.path).toLowerCase() === stem(x.path).toLowerCase()); // then the folder says which
-      return all
-        .filter(x => x.path !== P.path)
-        .slice(0, 8)
-        .map(x => ({
-          label: x.title || stem(x.path),
-          where: (x.folder || '').split('/').pop(),
-          insert: same(x) && x.folder ? `${x.folder}/${stem(x.path)}|${stem(x.path)}` : stem(x.path),
-        }));
-    },
+    complete: q => noteNames(q, P.path),
   });
   body.el.setAttribute('aria-labelledby', 'note-name'); // the box you write in goes by the note's name
 
@@ -596,7 +585,7 @@ export async function note(P, at) {
   const worked = h('button', { type: 'button', class: 'ns-work', hidden: true, onmousedown: e => e.preventDefault(), onclick: () => P.work?.begin(), ...keyed('Alt K', 'Ask for work') }, 'Work');
   const scroll = h(
     'div',
-    { class: 'ns scroller' },
+    { class: 'ns scroller', 'data-held': P.beside ? null : 'note ' + P.path },
     h(
       'header',
       { class: 'ns-head' },
@@ -674,7 +663,7 @@ export async function note(P, at) {
       setTimeout(() => t.classList.remove('arrived'), 1400);
     }
   }
-  if (at) arrive(at);
+  if (!recall(scroll) && at) arrive(at);
   P.stop.push(() => {
     clearTimeout(timer);
     body.close();
