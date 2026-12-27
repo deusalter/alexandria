@@ -5,6 +5,7 @@
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { displayBook } from '../book-title.mjs';
 import { safeResolve } from '../fs-atomic.mjs';
 import { pictureIn } from '../../ui/studio/picture.js';
 import { parseAuthorField } from './markdown-ast.mjs';
@@ -241,6 +242,7 @@ export function issuedFrom(year, yearLabel) {
 }
 
 function buildBookCslRecord(meta, fallbackWorkId) {
+  meta = displayBook(meta);
   const workId = String(meta.id || fallbackWorkId || '').trim();
   if (!workId) return null;
   const rec = {

@@ -1,4 +1,4 @@
-import { displayBook } from './book-title.mjs';
+import { displayBook, displayChapter } from './book-title.mjs';
 import { splitParagraphs } from './paragraphs.mjs';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -30,7 +30,7 @@ import { wordsOn } from '../ui/js/mind/words-on.js';
 import { madeOf } from './sync/made.mjs';
 import { watchFolder, watchTree } from './watch-tree.mjs';
 
-export const SCHEMA_VERSION = 10; // rebuild chapter and search labels derived from filenames
+export const SCHEMA_VERSION = 11; // refresh work, chapter and search labels derived from author credits
 
 /** Where two agents disagree first, in the last answers there are: { by, text, against }. Null when they do not. */
 function partingOf(s) {
@@ -148,7 +148,7 @@ function onlyEntries(record, ...lists) {
   }
   return record;
 }
-export const cachedBook = (json) => displayBook(onlyEntries(parseCachedJson(json), 'passages'));
+const cachedBook = (json) => onlyEntries(parseCachedJson(json), 'passages');
 export const cachedManuscript = (json) => onlyEntries(parseCachedJson(json), 'parts', 'characters');
 export const cachedAgentWork = (json) => onlyEntries(parseCachedJson(json), 'evidence', 'history', 'revisions', 'sources');
 export const cachedQuestion = (json) => {
@@ -416,6 +416,8 @@ function extractPlainBlocksText(blocks, footnotes) {
 }
 
 function normalizeWorkRecord(dirName, meta, totalWorkWords) {
+  // Every catalogue reader sees the same labels. raw_meta_json retains the exact import.
+  meta = displayBook(meta);
   const workId = typeof meta.id === 'string' && meta.id ? meta.id : dirName;
   const h = fnv1a(workId);
   const title = typeof meta.title === 'string' && meta.title ? meta.title : dirName;
@@ -510,14 +512,7 @@ function normalizeTextRecord(workMeta, dirName, fileName, seq, ch) {
 
   const form = (typeof ch.form === 'string' && ch.form) || (stanzas > 0 && paragraphs === 0 ? 'verse' : speeches > 0 && paragraphs === 0 ? 'dialogue' : 'prose');
   const workShort = (typeof workMeta.short === 'string' && workMeta.short) || computeShortTitle(title);
-  // A one-chapter import can repeat the filename as the chapter name, too.
-  if (ch.title && (ch.title === workMeta.title || ch.title === workMeta.short)) {
-    const shown = displayBook(workMeta);
-    if (shown !== workMeta) {
-      const name = ch.title === workMeta.title ? shown.title : shown.short;
-      ch = { ...ch, title: name, label: ch.label === ch.title ? name : ch.label, short: ch.short === ch.title ? name : ch.short };
-    }
-  }
+  ch = displayChapter(ch, workMeta);
   const textTitle = (typeof ch.title === 'string' && ch.title) || `Chapter ${chNum}`;
   const textLabel = (typeof ch.label === 'string' && ch.label) || textTitle;
   let textShort = (typeof ch.short === 'string' && ch.short) || `ch. ${chNum}`;
@@ -2127,7 +2122,7 @@ export class ArchiveIndex extends EventEmitter {
     const bookDir = path.join(this.archiveDir, 'books', dirName);
     const rawMeta = await safeReadJson(path.join(bookDir, 'meta.json'));
     if (!rawMeta || typeof rawMeta !== 'object' || Array.isArray(rawMeta)) return null;
-    const work = displayBook(normalizeWorkRecord(dirName, rawMeta, 0));
+    const work = normalizeWorkRecord(dirName, rawMeta, 0);
     const textFiles = (await safeReadDir(path.join(bookDir, 'text')))
       .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.json'))
       .map((d) => d.name)
