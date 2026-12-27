@@ -50,9 +50,10 @@ for (let i = 2; i < process.argv.length; i++) {
     want.push(arg);
   }
 }
+const timed = new Set(['ui-speed-archive.mjs', 'server-pauses.mjs']);
 const all = fs.readdirSync(DIR).filter((f) => f.endsWith('.mjs') && !NOT_TESTS.has(f))
   // Timings need a machine to themselves. Ask for this suite by name.
-  .filter((f) => f !== 'ui-speed-archive.mjs' || want.includes('ui-speed-archive') || want.includes(f))
+  .filter((f) => !timed.has(f) || want.includes(f.slice(0, -4)) || want.includes(f))
   .filter((f) => !want.length || want.some((w) => f.includes(w))).sort();
 // ALEX_TEST_PART=2/6 runs the second of six parts, as on GitHub, where each part has a machine of its own. The longest
 // suites go first, each to the part with least to do. Seconds as measured on GitHub Actions; the rest are guessed from the name.
@@ -175,7 +176,7 @@ const run = (file, round = 1) => new Promise((resolve) => {
     if (repeat === 1 || !ok) {
       const prefix = repeat > 1 ? `[${round}/${repeat}] ` : '';
       console.log(`${ok ? 'ok  ' : 'FAIL'} ${prefix}${file} ${(ms / 1000).toFixed(1)}s`);
-      if (!ok || file === 'ui-speed-archive.mjs') console.log(out.trim());
+      if (!ok || timed.has(file)) console.log(out.trim());
     }
     resolve({ ok, ms, failingChecks: ok ? [] : failingChecksOf(out, code) }); });
 });
