@@ -26,7 +26,7 @@ try {
   for (let i = 0; i < 8; i++) {
     const chapters = Array.from({ length: i === 0 ? 12 : 4 }, (_, c) => ({
       title: `Chapter ${c + 1}`,
-      paragraphs: [`Passage ${c + 1} of book ${i + 1} with tides, harbours, and lantern glass.`],
+      body: [`Passage ${c + 1} of book ${i + 1} with tides, harbours, and lantern glass.`],
     }));
     await importEpubApi(
       srv.baseUrl,

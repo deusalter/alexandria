@@ -103,19 +103,20 @@ function disambiguateRegionNames(regions) {
   for (const group of byLeaf.values()) {
     if (group.length <= 1) continue;
     // Give each colliding region the folder name directly above it ("Essays · Drafts").
-    // If two still share that immediate parent, walk up to the nearest distinguishing ancestor.
-    const chosen = group.map(({ segs }) => (segs.length >= 2 ? segs[segs.length - 2] : ''));
+    // If two still share that immediate parent, walk up symmetrically to the nearest distinguishing ancestor.
+    const initial = group.map(({ segs }) => (segs.length >= 2 ? segs[segs.length - 2] : ''));
+    const chosen = initial.slice();
     for (let i = 0; i < group.length; i++) {
       const segs = group[i].segs;
       if (segs.length < 3) continue;
-      const dup = chosen.some((p, j) => j !== i && p.toLowerCase() === chosen[i].toLowerCase());
+      const dup = initial.some((p, j) => j !== i && p.toLowerCase() === initial[i].toLowerCase());
       if (!dup) continue;
       for (let up = segs.length - 3; up >= 0; up--) {
         const cand = segs[up];
+        const depth = segs.length - 1 - up;
         const unique = group.every((other, j) => {
           if (j === i) return true;
-          const oParent = other.segs.length >= 2 ? other.segs[other.segs.length - 2] : '';
-          const depth = segs.length - 1 - up;
+          const oParent = initial[j];
           const oSame = other.segs.length > depth ? other.segs[other.segs.length - 1 - depth] : oParent;
           return cand.toLowerCase() !== oSame.toLowerCase() && cand.toLowerCase() !== oParent.toLowerCase();
         });
