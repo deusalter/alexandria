@@ -75,6 +75,7 @@ const ALLOWED_PATCH_KEYS = new Set([
   'dayTarget',
   'targetDate',
   'style',
+  'stage',
   'beside',
 ]);
 
@@ -1184,6 +1185,13 @@ export async function patchManuscript(archiveDir, msId, body) {
     }
     if (typeof body.style === 'string') assertValidUnicode(body.style, 'style');
     patch.style = body.style;
+  }
+
+  if ('stage' in body) {
+    if (body.stage !== null && body.stage !== 'active' && body.stage !== 'resting' && body.stage !== 'finished') {
+      throw httpError(400, 'stage must be active, resting, finished, or null.');
+    }
+    patch.stage = body.stage;
   }
 
   if ('beside' in body) {
