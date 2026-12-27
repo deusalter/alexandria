@@ -165,12 +165,15 @@ function paint(canvas, what) {
   if (!blobs.length) { plain(); ink(g, INK); canvas.removeAttribute('data-dry'); return; }
   const job = { x, y, w, h: height, dpr, night, seed, shelf: true, sheet: night ? [0, 0, 0] : [1, 1, 1], layers: layersOf(blobs, look) };
   const key = JSON.stringify(job);
-  if (sheets.has(key)) {
-    g.drawImage(sheets.get(key), 0, 0);
+  const reuse = () => {
+    const sheet = sheets.get(key);
+    if (!sheet) return false;
+    g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(sheet, 0, 0);
     ink(g, INK);
     canvas.removeAttribute('data-dry');
-    return;
-  }
+    return true;
+  };
+  if (reuse()) return;
   canvas.dataset.dry = ''; plain(); ink(g, DRY);
   const wanted = () => canvas._paint === mine && canvas.isConnected;
   const failed = () => {
@@ -192,15 +195,7 @@ function paint(canvas, what) {
       soak(canvas, wet);
     }
     if (sheets.get(key) !== picture) picture.close();
-  }, { wanted: () => {
-    if (!wanted()) return false;
-    const sheet = sheets.get(key);
-    if (!sheet) return true;
-    g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(sheet, 0, 0);
-    ink(g, INK);
-    canvas.removeAttribute('data-dry');
-    return false;
-  }, failed });
+  }, { wanted: () => wanted() && !reuse(), failed });
 }
 /** The colour spreads in the drawing that already stands there: softly when it was long in coming, quickly when it was all but there. */
 function soak(canvas, wet) {

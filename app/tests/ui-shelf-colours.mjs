@@ -32,7 +32,7 @@ async function open(how, media = 'no-preference') {
     const messages = new BroadcastChannel('card');
     window.__go = () => messages.postMessage('ready');
     window.__asked = window.__half = window.__contexts = 0;
-    window.__painted = window.__behindSearch = 0;
+    window.__sheets = window.__painted = window.__behindSearch = 0;
     const observe = MutationObserver.prototype.observe;
     MutationObserver.prototype.observe = function (target, options) {
       if (target.id === 'main' && target.inert && options?.attributeFilter?.includes('inert')) window.__held = true;
@@ -41,6 +41,7 @@ async function open(how, media = 'no-preference') {
     const post = Worker.prototype.postMessage;
     Worker.prototype.postMessage = function (job, ...more) {
       if (job?.all && job.n) {
+        if (job.all.some(o => o.shelf)) window.__sheets++;
         if (document.getElementById('main')?.inert) window.__behindSearch++;
         this.addEventListener('message', () => window.__painted++, { once: true });
       }
@@ -74,6 +75,18 @@ await Promise.all([
     await p.keyboard.press('Escape');
     await within(async () => (await colour(p)) > COLOUR, 'the colour comes'); equal(await p.evaluate(() => window.__waits), [], 'nor afterwards'); await p.waitForFunction(() => !document.querySelector('[data-dry]')); ok(await p.evaluate(() => window.__half > 0), 'softly'); equal(await pale(), true, 'and pale on its colour');
     equal(await p.evaluate(() => window.__contexts), 0, 'no shader work on the page');
+    const before = await colour(p);
+    const jobs = await p.evaluate(async () => {
+      window.oldShelf = document.querySelector('.m-shelf');
+      const jobs = window.__sheets;
+      (await import('/ui/js/router.js')).redraw();
+      return jobs;
+    });
+    ok(jobs > 0, 'the first shelf went to the worker');
+    await p.waitForFunction(() => !window.oldShelf.isConnected && document.querySelector('.m-shelf .m-book'));
+    equal(await p.locator('.m-shelf [data-dry]').count(), 0, 'the same shelf returns in colour');
+    equal(await colour(p), before, 'the colours stay on the books');
+    equal(await p.evaluate(() => window.__sheets), jobs, 'no second coat');
   }),
   () => check('with less motion the colours are there at once', async () => {
     const p = await open('held', 'reduce'); await p.waitForFunction(() => window.__asked > 2); ok((await colour(p)) < COLOUR, 'no colour yet'); await p.evaluate(() => window.__go()); await within(async () => (await colour(p)) > COLOUR, 'the colour comes'); equal(await p.evaluate(() => window.__half), 0, 'in one step');
