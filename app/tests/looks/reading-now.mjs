@@ -5,11 +5,13 @@ export default async ({page,shot})=>{
     window.EventSource=class extends Real {
       constructor(...args) {
         super(...args);
-        this.addEventListener('ready',()=>queueMicrotask(()=>this.dispatchEvent(new MessageEvent('reading',{data:JSON.stringify({indexedNotes:1212,totalNotes:2300})}))));
+        window.incoming=this;
       }
     };
   });
   await page.reload();
+  await page.waitForFunction(()=>window.incoming?.readyState===1);
+  await page.evaluate(()=>window.incoming.dispatchEvent(new MessageEvent('reading',{data:JSON.stringify({indexedNotes:1212,totalNotes:2300})})));
   await page.waitForSelector('#reading-files:not([hidden])');
   await shot('reading');
   await page.click('#to-search');
