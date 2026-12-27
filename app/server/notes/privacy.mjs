@@ -609,6 +609,7 @@ function rulesAfter(was, fromRel, toRel, isFolder, left, stays) {
 
 /** The rules of `doc` after all of `moves`. `areDone`: what still has an old name then is another one, spelled another way. */
 async function rulesAfterAll(archiveDir, doc, moves, areDone = false) {
+  if (!doc.items.length && !doc.allow.length) return doc;
   const root = safeResolve(archiveDir, 'memory', 'notes'), going = new Set(moves.flatMap(([from, to]) => [from, to])), left = [], stays = new Set();
   for (const folder of moves[0][2] ? [] : await onDisk(root, path.posix.dirname(moves[0][0]))) {
     left.push(...(await fs.readdir(path.join(root, folder)).catch(() => [])).map((name) => (folder ? `${folder}/${name}` : name)).filter((rel) => !going.has(rel)));

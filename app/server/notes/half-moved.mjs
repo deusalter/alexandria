@@ -6,7 +6,7 @@ import fs from 'node:fs/promises';
 
 import { atomicWriteFile, atomicWriteJson, contentRevision, holdsNow, readJsonIfExists, renameLetters, safeResolve, statHere, untilKept } from '../fs-atomic.mjs';
 import { getMachineHistoryTag } from '../history/engine.mjs';
-import { wasRenamed } from '../history/renamed.mjs';
+import { wereRenamed } from '../history/renamed.mjs';
 import { withRules } from '../sync/rules.mjs';
 import { relinkBeyond } from './beyond.mjs';
 import { rulesAlong, rulesBack } from './privacy.mjs';
@@ -25,7 +25,7 @@ export async function beginMove(archiveDir, { from, to, isDir, versions = [], ru
   return at;
 }
 /** Its earlier days are found under the name it had. Said twice of one move, with the time of that move, it counts once. */
-export const nameChanged = async (archiveDir, { from, to, at }) => wasRenamed(archiveDir, await getMachineHistoryTag(archiveDir), `memory/notes/${from}`, `memory/notes/${to}`, { at });
+export const namesChanged = async (dir, moves, at) => wereRenamed(dir, await getMachineHistoryTag(dir), moves.map(([from, to]) => ['memory/notes/' + from, 'memory/notes/' + to]), { at });
 export const endMove = (archiveDir) => fs.rm(planOf(archiveDir), { force: true });
 
 /** With `letGo` what cannot be done is left, a page with its old links or a version with its old name, so that it does not hold up the next move for ever. */
@@ -59,7 +59,7 @@ export async function finishMove(archiveDir, { letGo = false } = {}) {
     });
     if (went) {
       if (plan.filing) await signFiling(archiveDir, plan.filing);
-      if (plan.at) for (const [from, to] of went) await nameChanged(archiveDir, { from, to, at: plan.at }).catch(() => {});
+      if (plan.at) await namesChanged(archiveDir, went, plan.at).catch(() => {});
       for (const { path, was, text } of plan.writes) {
         try {
           await untilKept(async () => {

@@ -70,7 +70,7 @@ import {
 import { fieldsIn } from './fields.mjs';
 import { getMachineHistoryTag, hadName } from '../history/engine.mjs';
 import { wasRenamed } from '../history/renamed.mjs';
-import { beginMove, endMove, finishMove, nameChanged } from './half-moved.mjs';
+import { beginMove, endMove, finishMove, namesChanged } from './half-moved.mjs';
 import { comesBack, movedInApp, wroteHere } from './moved-outside.mjs';
 import { cannotBeHere, notForWindows } from './same-name.mjs';
 import { versionsGoAlong } from '../sync/pages.mjs';
@@ -1651,7 +1651,7 @@ async function carry(archiveDir, plan, free) {
     });
     await rulesMoved();
     // Its earlier days are under the name it had. Without this line they are still in the copies, so the move stands.
-    for (const [from, to] of moves) await nameChanged(archiveDir, { from, to, at }).catch(() => {});
+    await namesChanged(archiveDir, moves, at).catch(() => {});
 }
 
 /**

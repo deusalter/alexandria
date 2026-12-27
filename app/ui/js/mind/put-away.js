@@ -14,19 +14,24 @@ export function filingActions(P, sheet, { root, back }, loose) {
     forget(); leave();
   };
   const open = b('Put away', async () => {
-    open.disabled = true;
+    const cancel = b('Cancel', leave);
+    const pending = h('div', { class: 'pa' }, h('header', null, h('h1', null, 'Put away'), h('span', null, root), cancel),
+      h('p', { role: 'status' }, 'Sorting…'));
+    pending.onkeydown = e => { if (e.key === 'Escape') { e.stopPropagation(); leave(); } };
+    P.leaf.replaceChildren(pending);
+    cancel.focus({ preventScroll: true });
     try {
       const plan = await ask(route, { folder: root });
-      if (!open.isConnected) return;
-      if (!plan.notes?.length) return toast('There are no open notes to put away.');
+      if (!pending.isConnected) return;
+      if (!plan.notes?.length) { leave(); return toast('There are no open notes to put away.'); }
       const page = putAwayPage(plan, leave, notes => send({ notes }));
       P.leaf.replaceChildren(page);
       page.querySelector('header button').focus({ preventScroll: true });
-    } catch (e) { failed(e); } finally { open.disabled = false; }
+    } catch (e) { if (pending.isConnected) { failed(e); leave(); } }
   }, 'pa-open');
   const undo = b('Step back', async () => {
-    undo.disabled = true;
-    try { await send({ back: back.id }); } catch (e) { failed(e); undo.disabled = false; }
+    undo.disabled = true; undo.textContent = 'Bringing back…';
+    try { await send({ back: back.id }); } catch (e) { failed(e); undo.disabled = false; undo.textContent = 'Step back'; }
   });
   sheet.querySelector('h1').after(h('div', { class: 'pa-actions' }, loose && open,
     back && h('span', null, 'Alexandria moved ' + back.count.toLocaleString() + (back.count === 1 ? ' note' : ' notes'), undo)));
@@ -34,8 +39,8 @@ export function filingActions(P, sheet, { root, back }, loose) {
 
 function putAwayPage({ root, folders, notes, proposed }, leave, move) {
   const button = (name, act, attrs) => h('button', { type: 'button', onclick: act, ...attrs }, name);
-  const page = h('div', { class: 'pa scroller' }), index = h('div', { class: 'pa-index' });
-  const opened = new Set(), names = new Map(proposed.map(f => [f, f.slice(root.length + 1)]));
+  const page = h('div', { class: 'pa' }), index = h('div', { class: 'pa-index scroller' });
+  const opened = new Set(), offsets = new Map(), names = new Map(proposed.map(f => [f, f.slice(root.length + 1)]));
   const groups = [...folders, ...proposed, ''];
   const folderName = f => names.get(f) || f.slice(root.length + 1).replaceAll('/', ' › ') || 'Leave here';
   const checked = n => !!n.folder && !n.skip;
@@ -43,10 +48,14 @@ function putAwayPage({ root, folders, notes, proposed }, leave, move) {
   const cancel = button('Cancel', () => { if (!busy) leave(); });
   const commit = button('', async () => {
     if (busy) return;
-    busy = true; page.inert = true;
+    busy = true; index.inert = true; cancel.disabled = true; commit.disabled = true;
+    commit.setAttribute('aria-busy', 'true');
+    commit.textContent = commit.textContent.replace('Move ', 'Moving ') + '…';
     try {
       await move(notes.filter(checked).map(n => ({ path: n.path, proposed: names.has(n.folder) ? n.folder : undefined, folder: names.has(n.folder) ? root + '/' + names.get(n.folder).trim() : n.folder, rev: n.rev })));
-    } catch (e) { status.textContent = e.message; } finally { busy = false; page.inert = false; }
+    } catch (e) { status.textContent = e.message; } finally {
+      busy = false; index.inert = false; cancel.disabled = false; commit.removeAttribute('aria-busy'); update();
+    }
   }, { class: 'mbt main' });
   const update = () => {
     const count = notes.filter(checked).length;
@@ -64,6 +73,7 @@ function putAwayPage({ root, folders, notes, proposed }, leave, move) {
   }
   function draw(focus) {
     let next;
+    const top = index.scrollTop;
     index.replaceChildren();
     const buckets = new Map(groups.map(f => [f, []]));
     for (const n of notes) buckets.get(n.folder).push(n);
@@ -95,8 +105,14 @@ function putAwayPage({ root, folders, notes, proposed }, leave, move) {
       section.ondragover = e => { if (dragged) { e.preventDefault(); section.classList.add('receives'); } };
       section.ondragleave = e => { if (!section.contains(e.relatedTarget)) section.classList.remove('receives'); };
       section.ondrop = e => { if (dragged) { e.preventDefault(); const n = dragged; dragged = null; send(n, f); } };
-      const visible = show ? rows.length : here ? 8 : 0;
-      for (const n of rows.slice(0, visible)) {
+      // Keep at most one page of an expanded group in the document.
+      const size = 32, focused = focus?.folder === f ? rows.indexOf(focus) : -1;
+      const start = !show ? 0 : focused >= 0 ? Math.floor(focused / size) * size : Math.min(offsets.get(f) || 0, Math.floor((rows.length - 1) / size) * size);
+      offsets.set(f, start);
+      const end = show ? start + size : here ? (rows.length === 9 ? 9 : 8) : 0;
+      const turn = (label, to) => button(label, () => { opened.add(f); draw(rows[to]); }, { class: 'pa-more' });
+      if (start) section.append(turn('Previous', start - size));
+      for (const n of rows.slice(start, end)) {
         const choose = button('Move to', () => openMenu(choose, groups.filter(g => g !== f).map(g => ({ label: folderName(g), act: () => send(n, g) }))), { 'aria-haspopup': 'menu', 'aria-label': 'Move ' + n.title + ' to' });
         const item = button(n.title, () => {
           if (!here) return choose.click();
@@ -108,10 +124,10 @@ function putAwayPage({ root, folders, notes, proposed }, leave, move) {
         line.ondragend = () => { dragged = null; index.querySelectorAll('.receives').forEach(s => s.classList.remove('receives')); };
         section.append(line);
       }
-      if (here && !show && rows.length > visible) section.append(button((rows.length - visible).toLocaleString() + ' more', () => { opened.add(f); draw(rows[visible]); }, { class: 'pa-more' }));
+      if ((here || show) && rows.length > end) section.append(turn(show ? 'Next' : (rows.length - end).toLocaleString() + ' more', end));
       index.append(section);
     }
-    update(); next?.focus();
+    index.scrollTop = top; update(); next?.focus();
   }
   page.tabIndex = -1;
   draw(); return page;

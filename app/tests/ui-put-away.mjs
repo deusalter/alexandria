@@ -13,6 +13,7 @@ await t.runner.check('revise a filing by keyboard and drag, then bring it back',
   await visit({ page });
   const move = page.locator('.pa header .main');
   equal(await move.innerText(), 'Move 54 notes');
+  equal(await page.getByText('1 more', { exact: true }).count(), 0);
   await page.keyboard.press('Escape');
   await page.locator('.pa-open').click();
   const group = f => page.locator('.pa section').filter({ has: page.locator('h2').filter({ hasText: f }) });
@@ -31,11 +32,14 @@ await t.runner.check('revise a filing by keyboard and drag, then bring it back',
   await page.getByLabel('New folder name').fill('Post');
   equal(await move.innerText(), 'Move 54 notes');
   await move.click();
-  const undo = page.locator('.pa-actions').getByText('Step back');
-  await undo.waitFor();
+  await page.locator('.pa-actions').getByText('Step back').waitFor();
+  await page.close();
+  await t.restart();
+  const again = await t.page('#human-memory/f/' + encodeURIComponent(project), { ready: '.pa-actions' });
+  const undo = again.locator('.pa-actions').getByText('Step back');
   for (const f of ['History/Ansel Bell', 'Iris Venn', 'Plot/Monday', 'Post/To Ada, April']) equal(exists(f), true, f);
   await undo.press('Enter');
-  await undo.waitFor({ state: 'detached' });
+  await again.locator('.pa-actions span').waitFor({ state: 'detached' });
   for (const f of ['Ansel Bell', 'Iris Venn', 'Monday', 'To Ada, April']) equal(exists(f), true, f);
   equal(exists('History/Ansel Bell'), false);
 });

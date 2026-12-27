@@ -440,14 +440,19 @@ function sharesNow(r, from, to) {
 }
 /** You have given it one: the work on it goes along, so that it stands there and can be taken back, and a page that is private by its new place is no longer sent on. */
 export async function renamedInAsked(archiveDir, from, to) {
-  const now = (path) => renamed(path, from, to), ref = (x) => refNow(x, from, to);
+  const filing = from instanceof Map ? from : null;
+  const now = filing ? path => filing.get(path) || path : path => renamed(path, from, to);
+  const ref = x => x.startsWith('note:') ? 'note:' + now(x.slice(5)) : x;
+  const moves = filing || [[from, to]];
   for (const m of await fs.readdir(safeResolve(archiveDir, 'manuscripts'), { withFileTypes: true }).catch(() => [])) if (m.isDirectory()) try {
-    const ms = m.name; await folderRenamed(archiveDir, ms, from, to); const ids = (await fs.readdir(dirOf(archiveDir, ms)).catch(() => [])).map((f) => f.replace(/\.json$/, '')).filter((id) => ID.test(id));
+    const ms = m.name; if (!filing) await folderRenamed(archiveDir, ms, from, to); const ids = (await fs.readdir(dirOf(archiveDir, ms)).catch(() => [])).map((f) => f.replace(/\.json$/, '')).filter((id) => ID.test(id));
     if (ids.length) await locked(archiveDir, ms, async () => { for (const id of ids) {
-      const r = await read(archiveDir, ms, id).catch(() => null), old = JSON.stringify(r); if (!r) continue; sharesNow(r, from, to); if (r.about?.path) r.about.path = now(r.about.path);
+      const r = await read(archiveDir, ms, id).catch(() => null), old = JSON.stringify(r); if (!r) continue;
+      for (const [was, is] of moves) sharesNow(r, was, is);
+      if (r.about?.path) r.about.path = now(r.about.path);
       for (const e of [...r.changes, ...r.pages, ...r.gone.filter((g) => g.state !== 'made')]) if (e.path) { const was = e.path; e.path = now(was); if (e.ref) e.ref = ref(e.ref); for (const k of ['where', 'title']) if (e[k] === stem(was)) e[k] = stem(e.path); }
       for (const s of (r.found || []).flatMap((f) => [f.first, f.second])) if (s?.ref) s.ref = ref(s.ref);
-      if (r.within) { r.within.notes = (r.within.notes || []).map(now); for (const k of ['closed', 'read']) if (r.within[k]) r.within[k] = r.within[k].map(ref); } if (r.state === 'running') r.moved = [...(r.moved || []), [from, to]];
+      if (r.within) { r.within.notes = (r.within.notes || []).map(now); for (const k of ['closed', 'read']) if (r.within[k]) r.within[k] = r.within[k].map(ref); } if (r.state === 'running') r.moved = [...(r.moved || []), ...moves];
       if (JSON.stringify(r) !== old) await keep(archiveDir, ms, r);
     } });
   } catch { /* the others go along all the same */ }

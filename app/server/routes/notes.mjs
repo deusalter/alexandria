@@ -165,13 +165,12 @@ export const routes = [
     method: 'POST',
     path: '/api/notes/put-away',
     async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
-      const moves = await putAway(archiveDir, await readJsonBody(req, 16 * 1024 * 1024)), told = new Set();
-      for (const { from, to } of moves) {
-        await followRules(archiveDir, from, to).catch(() => {});
-        await renamedInAsked(archiveDir, from, to).catch(() => {});
-        for (const file of await refsFollow(archiveDir, { from, to, isDir: false }).catch(() => [])) told.add(file);
-      }
-      if (told.size) await notifyArchiveChanged(archiveDir, [...told]).catch(() => {});
+      const moves = await putAway(archiveDir, await readJsonBody(req, 16 * 1024 * 1024));
+      const filing = new Map(moves.map(m => [m.from, m.to]));
+      await followRules(archiveDir, filing).catch(() => {});
+      await renamedInAsked(archiveDir, filing).catch(() => {});
+      const told = await refsFollow(archiveDir, { filing }).catch(() => []);
+      if (told.length) await notifyArchiveChanged(archiveDir, told).catch(() => {});
       sendJson(res, 200, { count: moves.length });
     },
   },
