@@ -51,7 +51,7 @@ import {
   queryNamed,
   querySearchNotes,
 } from './index-db.mjs';
-import { notifyArchiveChanged } from '../index-db.mjs';
+import { getActiveArchiveIndex, notifyArchiveChanged } from '../index-db.mjs';
 import { wrote } from '../writers.mjs';
 import { began, keepWhatGoes, lookForYours, wentTo } from '../written-over.mjs';
 import {
@@ -974,7 +974,12 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false, writ
   let db;
   if (alreadyQueued) {
     db = await openNoteIndex(archiveDir);
-    if (!isFullSyncDone(db)) await syncNoteIndex(archiveDir, { alreadyQueued });
+    // A save has already indexed this file. During a large first reading let
+    // the window ask for the full margin when the folder is ready. Holding
+    // the write queue for every other note would hold up the next keystrokes.
+    if (!isFullSyncDone(db) && !(written && getActiveArchiveIndex(archiveDir)?.readingFolder())) {
+      await syncNoteIndex(archiveDir, { alreadyQueued });
+    }
   } else ({ db } = await ensureNoteIndexReady(archiveDir));
   const backlinks = queryBacklinks(db, normPath);
 

@@ -84,6 +84,7 @@ async function afresh() {
 }
 /** A change of a note, or of another file among them (a canvas); without a name when some news was missed. */
 export const ofNotes = c => c.kind === 'note-doc' || c.kind === 'note-file';
+on('reading:done', () => { if (openPage) { clearTimeout(heard); void afresh(); } });
 on('elsewhere', ({ changes, own }) => {
   const notes = changes && changes.filter(ofNotes);
   if (notes && !notes.length) return;
