@@ -18,8 +18,7 @@ import { pictures } from './easel.js';
 import { booksOf, sketch } from './graph-sketch.js';
 
 const BLANK = 'blank';
-const LIVE_RADIUS = 2; // sheets within this many steps of the middle stay painted and animated; farther ones are culled
-const UNLOAD_RADIUS = 4; // saved paintings farther than this release their decoded image bitmap
+const UNLOAD_MARGIN = 3; // saved paintings farther than this outside the visible strip release their decoded bitmap
 let place = null, // while it is open: { show(c, words), fly }
   last = null, // the sheet you had before you
   wish = '', // written, and not yet given to an agent
@@ -151,35 +150,41 @@ function blotSvg(hex, i) {
     `<circle cx="128" cy="128" r="72" fill="url(#g)" filter="url(#w)"/></svg>`
   );
 }
-function paintBlot(slot, hex, i) {
+function paintBlot(slot, hex, i, alive, onDefer) {
+  if (!alive()) return false;
   const key = `${hex}|${i}`,
     cached = blotCache.get(key);
   const put = src => {
+    if (!alive()) return onDefer?.();
     const cv = document.createElement('canvas');
     cv.width = cv.height = 256;
     cv.getContext('2d').drawImage(src, 0, 0);
     slot.replaceChildren(cv);
   };
-  if (cached) return void put(cached);
+  if (cached) return (put(cached), true);
   const img = new Image();
   img.decoding = 'async';
   img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(blotSvg(hex, i));
   img.decode().then(
     () => {
+      if (!alive()) return onDefer?.();
       const hold = document.createElement('canvas');
       hold.width = hold.height = 256;
       hold.getContext('2d').drawImage(img, 0, 0);
       if (blotCache.size > 48) blotCache.clear();
       blotCache.set(key, hold);
-      if (slot.isConnected) put(hold);
+      put(hold);
     },
-    () => {},
+    () => onDefer?.(),
   );
+  return true;
 }
-/** Pre-blurs a draft image ONCE at a small size so revealing look 1 → look 2 → done never runs a full-sheet CSS blur. */
-async function softDraft(src, look) {
+/** Pre-blurs a draft image ONCE at a small size; re-checks alive() before and after decode so offscreen sheets never draw. */
+async function softDraft(src, look, alive) {
+  if (!alive()) return null;
   const img = Object.assign(new Image(), { decoding: 'async', src });
   await img.decode();
+  if (!alive()) return null;
   const [w, h, blur] = look === 2 ? [320, 200, 2] : [112, 70, 2.5];
   const cv = document.createElement('canvas');
   cv.width = w;
@@ -215,13 +220,15 @@ export function picturesPlace(main, graph) {
   const sheets = new Map(); // id → { el, foot, c, img, wantSrc, loadedSrc }
   let gone = false,
     at = null, // the sheet in the middle
-    lastCenter = -1, // last window center index applied to data-far
+    lastBoundsKey = '', // last [curLo:curHi|dstLo:dstHi] applied by syncWindow
     firstLeft = 0, // cached offsetLeft of the first sheet
     sheetW = 0, // cached width of one sheet
     stripW = 0, // cached clientWidth of strip
     stepW = 0, // cached distance between adjacent sheet centres
     firstMid = 0, // cached scrollLeft of the first sheet
     stripBot = 0, // cached bottom edge of strip
+    onScreen = new Set(), // single source of truth: ids of sheets physically intersecting the strip viewport right now
+    nearImages = new Set(), // single source of truth: on-screen sheets plus one on each side for image preload/decode
     seeking = null, // id being smoothly scrolled to by bring(), so an intermediate scroll pause does not hijack it
     seekEnd = 0,
     scrollRaf = 0,
@@ -261,28 +268,36 @@ export function picturesPlace(main, graph) {
     firstMid = firstLeft + sheetW / 2 - stripW / 2;
     stripBot = strip.getBoundingClientRect().bottom;
   }
-  /** Actual [lo, hi] index range of sheets intersecting the strip viewport at viewLeft (zero DOM reads during scroll). */
-  function visibleRange(centerIdx, viewLeft = null) {
+  /** Exact [lo, hi] indices of sheets physically intersecting the strip viewport at viewLeft (pure arithmetic, zero DOM reads). */
+  function visibleBounds(viewLeft = strip.scrollLeft) {
     const n = strip.children.length;
     if (!n) return [0, -1];
     if (stepW > 0 && sheetW > 0 && stripW > 0) {
-      const left = viewLeft ?? strip.scrollLeft,
-        right = left + stripW;
+      const right = viewLeft + stripW;
       let lo = n,
         hi = -1;
       for (let i = 0; i < n; i++) {
         const x0 = firstLeft + i * stepW;
-        if (x0 + sheetW > left && x0 < right) {
+        if (x0 + sheetW > viewLeft && x0 < right) {
           if (i < lo) lo = i;
           hi = i;
         }
       }
-      lo = Math.max(0, Math.min(lo, centerIdx - 1));
-      hi = Math.min(n - 1, Math.max(hi, centerIdx + 1));
-      return [lo, hi];
+      if (lo <= hi) return [lo, hi];
     }
-    return [Math.max(0, centerIdx - 1), Math.min(n - 1, centerIdx + 1)];
+    const c = indexAtScroll();
+    return [Math.max(0, c - 1), Math.min(n - 1, c + 1)];
   }
+  const isOnScreen = id => !gone && onScreen.has(id);
+  const isNear = id => !gone && nearImages.has(id);
+  const isBlankOnScreen = () => {
+    if (gone) return false;
+    if (stepW > 0 && sheetW > 0 && stripW > 0) {
+      const left = strip.scrollLeft;
+      return firstLeft + sheetW > left && firstLeft < left + stripW;
+    }
+    return onScreen.has(BLANK);
+  };
   const indexAtScroll = () => {
     const kids = strip.children;
     if (!kids.length) return 0;
@@ -317,7 +332,7 @@ export function picturesPlace(main, graph) {
       sights.set(key, p);
     }
     p.then(src => {
-      if (gone || !src || s.developed || (s.img.src && !s.sketch)) return;
+      if (gone || !src || s.developed || (s.img.src && !s.sketch) || !isNear(s.c.id)) return;
       s.sketch = false;
       delete s.img.dataset.sketch;
       s.img.decoding = 'async';
@@ -325,42 +340,49 @@ export function picturesPlace(main, graph) {
       s.img.decode?.().catch(() => {});
     });
   }
-  /** Keeps only sheets near or intersecting the viewport live and guarantees every intersecting sheet carries a picture immediately. */
-  function syncWindow(centerIdx, { idle = false, force = false, viewLeft = null } = {}) {
+  /** Single source of truth for visibility: computes actual intersecting bounds on every scroll frame, keeps on-screen sheets
+      plus one on each side ready for images, and ensures every visible sheet carries a picture while offscreen ones draw nothing. */
+  function syncWindow({ idle = false, force = false, dstLeft = null } = {}) {
     if (force) measureStep();
-    if (!force && !idle && viewLeft === null && centerIdx === lastCenter) return;
-    lastCenter = centerIdx;
     const kids = strip.children;
-    const curIdx = indexAtScroll();
-    const [curLo, curHi] = visibleRange(curIdx, strip.scrollLeft);
-    const [dstLo, dstHi] = viewLeft !== null ? visibleRange(centerIdx, viewLeft) : [curLo, curHi];
-    const spanR = Math.max(curIdx - curLo, curHi - curIdx, centerIdx - dstLo, dstHi - centerIdx);
-    const liveRadius = Math.max(LIVE_RADIUS, spanR);
-    const unloadRadius = Math.max(UNLOAD_RADIUS, liveRadius + 2);
+    if (!kids.length) return;
+    const [curLo, curHi] = visibleBounds(strip.scrollLeft);
+    const [dstLo, dstHi] = dstLeft !== null ? visibleBounds(dstLeft) : [curLo, curHi];
+    const key = `${curLo}:${curHi}|${dstLo}:${dstHi}`;
+    if (!force && !idle && key === lastBoundsKey) return;
+    lastBoundsKey = key;
+    onScreen = new Set();
+    nearImages = new Set();
+    for (let i = 0; i < kids.length; i++) {
+      const id = kids[i].dataset.id;
+      if (i >= curLo && i <= curHi) onScreen.add(id);
+      if ((i >= curLo - 1 && i <= curHi + 1) || (i >= dstLo && i <= dstHi)) nearImages.add(id);
+    }
+    const centerIdx = dstLeft !== null ? Math.round((dstLo + dstHi) / 2) : indexAtScroll();
     for (let i = 0; i < kids.length; i++) {
       const el = kids[i],
         id = el.dataset.id,
         s = sheets.get(id),
-        dist = Math.abs(i - centerIdx),
-        curDist = Math.abs(i - curIdx),
-        inSight = (i >= curLo && i <= curHi) || (i >= dstLo && i <= dstHi);
-      const far = !inSight && curDist > (viewLeft !== null && centerIdx !== curIdx ? 1 : liveRadius);
+        inCur = i >= curLo && i <= curHi,
+        inDst = i >= dstLo && i <= dstHi,
+        nearBand = (i >= curLo - 1 && i <= curHi + 1) || inDst;
+      const far = !nearBand;
       if (el.hasAttribute('data-far') !== far) el.toggleAttribute('data-far', far);
       if (s && s.wantSrc) {
-        if (inSight) ensureImg(s, { eager: dist === 0 });
-        else if (curDist <= liveRadius && idle) ensureImg(s);
-        else if (!inSight && Math.min(dist, curDist) > unloadRadius && s.loadedSrc) {
+        if (nearBand) ensureImg(s, { eager: i === centerIdx });
+        else if (idle && (i === curLo - 2 || i === curHi + 2)) ensureImg(s);
+        else if (s.loadedSrc && (i < Math.min(curLo, dstLo) - UNLOAD_MARGIN || i > Math.max(curHi, dstHi) + UNLOAD_MARGIN)) {
           s.img.alexandriaAsked = null; // invalidate any in-flight security.mjs blob load before unloading
           s.img.removeAttribute('src');
           s.loadedSrc = null;
         }
-      } else if (s && s.c?.plain && inSight && !s.developed) {
+      } else if (s && s.c?.plain && (inCur || inDst) && !s.developed) {
         const cached = drawn.get(keyOf(s.c.graph));
         if (cached?.src) {
           s.developed = true;
           s.sketch = false;
           delete s.img.dataset.sketch;
-          s.img.decoding = dist === 0 ? 'sync' : 'async';
+          s.img.decoding = i === centerIdx ? 'sync' : 'async';
           s.img.src = cached.src;
         } else {
           if (!s.img.src) {
@@ -368,14 +390,15 @@ export function picturesPlace(main, graph) {
             if (sk) {
               s.sketch = true;
               s.img.dataset.sketch = '1';
-              s.img.decoding = dist === 0 ? 'sync' : 'async';
+              s.img.decoding = i === centerIdx ? 'sync' : 'async';
               s.img.src = sk;
             }
           }
-          if (dist > 0 && (!s.img.src || s.sketch)) peekSight(s);
+          if (id !== at && (!s.img.src || s.sketch)) peekSight(s);
         }
-      } else if (id === BLANK && !far) {
-        blank.syncVisible();
+      } else if (id === BLANK) {
+        if (inCur) blank.syncVisible();
+        else if (nearBand) blank.applyCached();
       }
     }
   }
@@ -390,12 +413,12 @@ export function picturesPlace(main, graph) {
     const ids = order(),
       idx = ids.indexOf(id),
       left = targetLeft(el, idx);
-    if (idx >= 0) syncWindow(idx, { viewLeft: left });
     const animate = slow && !still();
     seeking = animate ? id : null;
     clearTimeout(seekEnd);
     if (animate) seekEnd = setTimeout(() => (seeking = null), 800);
     strip.scrollTo({ left, behavior: animate ? 'smooth' : 'instant' });
+    syncWindow({ dstLeft: left });
     settle(id, { moving: animate });
   }
   function scheduleCurrent(id) {
@@ -404,15 +427,15 @@ export function picturesPlace(main, graph) {
     const ids = order(),
       idx = ids.indexOf(id);
     if (idx >= 0) {
-      syncWindow(idx);
-      prefetchT = setTimeout(() => !gone && at === id && syncWindow(idx, { idle: true }), 180);
+      syncWindow();
+      prefetchT = setTimeout(() => !gone && at === id && syncWindow({ idle: true }), 180);
     }
     const s = sheets.get(id);
     if (!s) return;
     if (id === BLANK) {
       if (!blank.hasPencil() && (!making || making.failed)) {
         stopped = setTimeout(() => {
-          if (gone || at !== BLANK || blank.hasPencil() || (making && !making.failed)) return;
+          if (gone || at !== BLANK || !isBlankOnScreen() || blank.hasPencil() || (making && !making.failed)) return;
           want(BLANK, () => blank.drawPencil(ensureHangSignal()));
         }, dwellPlain());
       }
@@ -432,12 +455,12 @@ export function picturesPlace(main, graph) {
         want(id, () => again(s, ensureHangSignal()));
       }, dwellAgain());
     }
-    // Every plain sheet intersecting the viewport (including 2+ steps away on wide windows) upgrades from its instant still once settled.
-    const [visLo, visHi] = visibleRange(idx);
+    // Every plain sheet physically on screen upgrades from its instant still once settled, closest to the middle first.
+    const [curLo, curHi] = visibleBounds(strip.scrollLeft);
     const peeks = [];
-    for (let d = 1; idx + d <= visHi || idx - d >= visLo; d++) {
+    for (let d = 1; idx + d <= curHi || idx - d >= curLo; d++) {
       for (const i of [idx + d, idx - d]) {
-        if (i < visLo || i > visHi) continue;
+        if (i < curLo || i > curHi) continue;
         const nid = ids[i];
         if (!nid || nid === BLANK) continue;
         const ns = sheets.get(nid);
@@ -505,7 +528,7 @@ export function picturesPlace(main, graph) {
       if (!scrollRaf)
         scrollRaf = requestAnimationFrame(() => {
           scrollRaf = 0;
-          if (!gone) syncWindow(indexAtScroll());
+          if (!gone) syncWindow();
         });
       clearTimeout(resting);
       resting = setTimeout(onScrollRest, 120);
@@ -565,8 +588,7 @@ export function picturesPlace(main, graph) {
     room();
     if (at) {
       bring(at, { slow: false });
-      const idx = order().indexOf(at);
-      if (idx >= 0) syncWindow(idx, { force: true });
+      syncWindow({ force: true });
     }
   }
 
@@ -610,10 +632,10 @@ export function picturesPlace(main, graph) {
   async function develop(s, signal = null) {
     const { c, el, img } = s;
     const { src } = await draws(c.graph, { signal });
-    if (gone || signal?.aborted) return;
+    if (gone || signal?.aborted || !isNear(c.id)) return;
     const pre = Object.assign(new Image(), { decoding: 'async', src });
     await pre.decode().catch(() => {});
-    if (gone || signal?.aborted) return;
+    if (gone || signal?.aborted || !isNear(c.id)) return;
     s.developed = true;
     s.sketch = false;
     delete img.dataset.sketch;
@@ -627,11 +649,11 @@ export function picturesPlace(main, graph) {
   /** The picture that is kept was taken when it was made. The one of today comes through it. */
   async function again({ c, el, img }, signal = null) {
     const now = today;
-    if (at !== c.id || now.has(c.id)) return;
+    if (at !== c.id || now.has(c.id) || !isOnScreen(c.id)) return;
     let src;
     try {
       const [is] = await pictures(c.graph, c, [{ width: 1600 }], { hangs: true, signal });
-      if (gone || signal?.aborted) return;
+      if (gone || signal?.aborted || !isOnScreen(c.id)) return;
       src = addressOf(is);
       await Object.assign(new Image(), { decoding: 'async', src }).decode();
     } catch (e) {
@@ -639,7 +661,7 @@ export function picturesPlace(main, graph) {
       return now.set(c.id, pictureOf(c)); // it stays as it was
     }
     now.set(c.id, src);
-    if (gone || signal?.aborted) return;
+    if (gone || signal?.aborted || !isOnScreen(c.id)) return;
     const s = sheets.get(c.id);
     if (s) s.wantSrc = s.loadedSrc = src;
     img.decoding = 'sync';
@@ -763,7 +785,7 @@ export function picturesPlace(main, graph) {
     let graph = store.get('graph.painted', null), // which of the five you have painted
       agents = null,
       draftKey = '',
-      deferred = false; // preview work (wash canvases & draft blurring) deferred while the blank sheet is wholly out of sight (data-far)
+      deferred = false; // preview work (wash canvases & draft blurring) deferred while the blank sheet is wholly out of sight
     if (!PAINTED[graph]) graph = now;
     /** What the sheet lies on: a picture to be changed, or your graph in pencil. */
     const rest = (g, c) => {
@@ -797,16 +819,16 @@ export function picturesPlace(main, graph) {
     };
     const hasPencil = () => !!over || (pencilled.dataset.of === keyOf(activeGraph()) && !!pencilled.src && !pencilled.dataset.sketch);
     async function drawPencil(signal = null) {
-      if (over) return;
+      if (over || !isBlankOnScreen()) return;
       const g = activeGraph(),
         key = keyOf(g);
       if (applyCached(g)) return;
       pencilled.dataset.of = key;
       const p = await draws(g, { pencil: true, signal });
-      if (gone || signal?.aborted || over || pencilled.dataset.of !== key) return;
+      if (gone || signal?.aborted || over || pencilled.dataset.of !== key || !isBlankOnScreen()) return;
       const pre = Object.assign(new Image(), { decoding: 'async', src: p.pencil });
       await pre.decode().catch(() => {});
-      if (gone || signal?.aborted || over || pencilled.dataset.of !== key) return;
+      if (gone || signal?.aborted || over || pencilled.dataset.of !== key || !isBlankOnScreen()) return;
       delete pencilled.dataset.sketch;
       pencilled.decoding = at === BLANK ? 'sync' : 'async';
       pencilled.src = p.pencil;
@@ -883,18 +905,33 @@ export function picturesPlace(main, graph) {
       rest(m?.graph || graph, on);
       if (m) {
         title.textContent = m.title || m.wish || 'As you see fit';
-        if (el.hasAttribute('data-far')) {
-          // Wholly out of sight: keep the painting job running and defer wash canvases and draft blurring until the sheet returns to view.
+        if (!isBlankOnScreen()) {
+          // Wholly out of sight: keep the painting job running and defer wash canvases and draft blurring until the sheet is actually on screen.
           deferred = true;
         } else {
           deferred = false;
           // From the middle outwards, as the seeds of a sunflower lie. Each blot is baked once onto a small canvas.
           for (const [i, [, hex]] of [...m.colours.entries()].slice(m.draft ? 99 : washes.children.length)) {
+            if (!isBlankOnScreen()) {
+              deferred = true;
+              break;
+            }
             const r = Math.sqrt((i + 0.5) / 16),
               a = i * 2.39996;
             const slot = h('i', { style: { '--c': hex, '--x': `${50 + 42 * r * Math.cos(a)}%`, '--y': `${50 + 44 * r * Math.sin(a)}%` } });
             washes.append(slot);
-            paintBlot(slot, hex, i);
+            paintBlot(
+              slot,
+              hex,
+              i,
+              () => slot.isConnected && isBlankOnScreen(),
+              () => {
+                if (slot.isConnected && !slot.childElementCount) {
+                  slot.remove();
+                  deferred = true;
+                }
+              },
+            );
           }
           const picSrc = m.asks || m.draft,
             look = m.asks ? 'whole' : String(m.look);
@@ -907,13 +944,19 @@ export function picturesPlace(main, graph) {
               if (look === 'whole') {
                 draft.src = picSrc;
               } else {
-                softDraft(picSrc, m.look).then(
+                softDraft(picSrc, m.look, () => !gone && draftKey === nextKey && isBlankOnScreen()).then(
                   soft => {
                     if (gone || draftKey !== nextKey) return;
+                    if (!soft || !isBlankOnScreen()) {
+                      draftKey = '';
+                      deferred = true;
+                      return;
+                    }
                     draft.src = soft;
                   },
                   () => {
-                    if (!gone && draftKey === nextKey) draft.src = picSrc;
+                    if (!gone && draftKey === nextKey && isBlankOnScreen()) draft.src = picSrc;
+                    else if (!gone && draftKey === nextKey) ((draftKey = ''), (deferred = true));
                   },
                 );
               }
@@ -990,9 +1033,8 @@ export function picturesPlace(main, graph) {
     els.forEach((el, i) => strip.children[i] !== el && strip.insertBefore(el, strip.children[i] || null));
     for (const [id, s] of sheets) s.foot.inert = id !== at;
     blank.draw();
-    const curIdx = Math.max(0, els.findIndex(el => el.dataset.id === (at || last || graph.dressed()?.id || els[1]?.dataset.id)));
-    syncWindow(curIdx, { force: true });
     room();
+    syncWindow({ force: true });
   }
   const off = onChange(what => {
     if (what === 'making') (blank.draw(), drawOn());

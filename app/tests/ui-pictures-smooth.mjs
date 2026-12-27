@@ -256,6 +256,28 @@ try {
       { timeout: 90000 },
     );
 
+    // Partial sideways gesture check (without snapping): scroll +420px from the current plain graph (before halfway to next)
+    // and assert every sheet physically intersecting the strip carries a loaded image immediately.
+    await page.setViewportSize({ width: 2560, height: 900 });
+    await page.waitForTimeout(200);
+    const partialMiss = await page.evaluate(async () => {
+      const strip = document.querySelector('.sheets');
+      strip.scrollLeft += 420;
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const sr = strip.getBoundingClientRect();
+      return [...strip.children]
+        .filter(el => {
+          const r = el.getBoundingClientRect();
+          return r.right > sr.left + 2 && r.left < sr.right - 2;
+        })
+        .filter(el => {
+          const img = el.querySelector('.sh-pic[src], .sh-under[src]');
+          return !(img && img.complete && img.naturalWidth > 0);
+        })
+        .map(el => el.dataset.id);
+    });
+    must(partialMiss.length === 0, `partial sideways scroll exposed empty sheets: ${JSON.stringify(partialMiss)}`);
+
     // Wide-window check (2560x720): even sheets 2 steps away that intersect the strip must carry a picture (never empty background).
     await page.setViewportSize({ width: 2560, height: 720 });
     await page.waitForTimeout(250);
@@ -300,31 +322,40 @@ try {
       await page.waitForTimeout(800);
     });
 
-    // Offscreen deferral check: scroll far away so .sh-blank has data-far, deliver another colour and draft,
-    // verify zero wash canvases or draft images are created while wholly out of sight, then return and verify catch-up.
-    const washesBeforeFar = await page.evaluate(() => document.querySelectorAll('.sh-blank .sh-wash canvas').length);
-    await page.keyboard.press('End');
-    await page.waitForSelector('.sh-blank[data-far]');
+    // Out-of-sight painting check (just 2 sheets away — offscreen, NOT End): move right twice, confirm blank is wholly left of strip,
+    // send another colour AND the first composition (draft), verify zero wash canvases or draft images are drawn while offscreen,
+    // verify the painting job still progresses (asked.length === 2), then press Home and confirm catch-up once blank enters view.
+    const washesBeforeAway = await page.evaluate(() => document.querySelectorAll('.sh-blank .sh-wash canvas').length);
+    await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(450);
+    await page.keyboard.press('ArrowRight');
+    await page.waitForFunction(() => {
+      const strip = document.querySelector('.sheets'),
+        blank = document.querySelector('.sh-blank');
+      return !!strip && !!blank && blank.getBoundingClientRect().right <= strip.getBoundingClientRect().left + 1;
+    });
     await page.evaluate(() => window.says('colour', { name: 'indigo', hex: '#1d2d5c' }));
     await page.waitForTimeout(250);
-    const washesWhileFar = await page.evaluate(() => document.querySelectorAll('.sh-blank[data-far] .sh-wash canvas').length);
-    must(washesWhileFar === washesBeforeFar, `blank sheet drew wash canvas while data-far (${washesBeforeFar} -> ${washesWhileFar})`);
-    await page.keyboard.press('Home');
-    await page.waitForSelector('.sh-blank[data-here]:not([data-far])');
-    await page.waitForFunction(n => document.querySelectorAll('.sh-blank .sh-wash canvas').length > n, washesBeforeFar);
+    const washesWhileAway = await page.evaluate(() => document.querySelectorAll('.sh-blank .sh-wash canvas').length);
+    must(washesWhileAway === washesBeforeAway, `blank sheet drew wash canvas while offscreen (${washesBeforeAway} -> ${washesWhileAway})`);
+    await page.evaluate(() => window.says('done', {
+      composition: {
+        graph: 'cloisonne',
+        title: 'Amber Lantern',
+        colours: { coal: '#200604', amber: '#d97b1c' },
+        pane: { colour: 'mix(amber, coal, 0.2)' },
+        ground: { colour: 'coal' },
+        reason: 'Warm panes over dark lead.',
+      },
+    }));
+    await page.waitForFunction(() => window.asked.length === 2, null, { timeout: 45000 });
+    await page.waitForTimeout(250);
+    const draftWhileAway = await page.evaluate(() => document.querySelector('.sh-blank .sh-draft')?.getAttribute('src') || '');
+    must(!draftWhileAway, `blank sheet drew blurred draft while offscreen: ${draftWhileAway.slice(0, 48)}`);
 
     const draftReveal = await profile(cdp, page, 'draft-reveal', async () => {
-      await page.evaluate(() => window.says('done', {
-        composition: {
-          graph: 'cloisonne',
-          title: 'Amber Lantern',
-          colours: { coal: '#200604', amber: '#d97b1c' },
-          pane: { colour: 'mix(amber, coal, 0.2)' },
-          ground: { colour: 'coal' },
-          reason: 'Warm panes over dark lead.',
-        },
-      }));
-      await page.waitForFunction(() => window.asked.length === 2 && document.querySelector('.sh-blank .sh-draft[src^="data:image/jpeg"]'), null, { timeout: 45000 });
+      await page.keyboard.press('Home');
+      await page.waitForFunction(() => document.querySelector('.sh-blank .sh-draft[src^="data:image/jpeg"]'), null, { timeout: 15000 });
       await page.waitForTimeout(600);
     });
     await page.evaluate(() => window.says('done', { done: true }));
