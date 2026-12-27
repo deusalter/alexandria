@@ -342,13 +342,12 @@ export function picturesPlace(main, graph) {
   }
   /** Single source of truth for visibility: computes actual intersecting bounds on every scroll frame, keeps on-screen sheets
       plus one on each side ready for images, and ensures every visible sheet carries a picture while offscreen ones draw nothing. */
-  function syncWindow({ idle = false, force = false, dstLeft = null } = {}) {
+  function syncWindow({ idle = false, force = false, viewLeft = null } = {}) {
     if (force) measureStep();
     const kids = strip.children;
     if (!kids.length) return;
-    const [curLo, curHi] = visibleBounds(strip.scrollLeft);
-    const [dstLo, dstHi] = dstLeft !== null ? visibleBounds(dstLeft) : [curLo, curHi];
-    const key = `${curLo}:${curHi}|${dstLo}:${dstHi}`;
+    const [curLo, curHi] = visibleBounds(viewLeft ?? strip.scrollLeft);
+    const key = `${curLo}:${curHi}`;
     if (!force && !idle && key === lastBoundsKey) return;
     lastBoundsKey = key;
     onScreen = new Set();
@@ -356,27 +355,26 @@ export function picturesPlace(main, graph) {
     for (let i = 0; i < kids.length; i++) {
       const id = kids[i].dataset.id;
       if (i >= curLo && i <= curHi) onScreen.add(id);
-      if ((i >= curLo - 1 && i <= curHi + 1) || (i >= dstLo && i <= dstHi)) nearImages.add(id);
+      if (i >= curLo - 1 && i <= curHi + 1) nearImages.add(id);
     }
-    const centerIdx = dstLeft !== null ? Math.round((dstLo + dstHi) / 2) : indexAtScroll();
+    const centerIdx = viewLeft !== null ? Math.round((curLo + curHi) / 2) : indexAtScroll();
     for (let i = 0; i < kids.length; i++) {
       const el = kids[i],
         id = el.dataset.id,
         s = sheets.get(id),
         inCur = i >= curLo && i <= curHi,
-        inDst = i >= dstLo && i <= dstHi,
-        nearBand = (i >= curLo - 1 && i <= curHi + 1) || inDst;
+        nearBand = i >= curLo - 1 && i <= curHi + 1;
       const far = !nearBand;
       if (el.hasAttribute('data-far') !== far) el.toggleAttribute('data-far', far);
       if (s && s.wantSrc) {
         if (nearBand) ensureImg(s, { eager: i === centerIdx });
         else if (idle && (i === curLo - 2 || i === curHi + 2)) ensureImg(s);
-        else if (s.loadedSrc && (i < Math.min(curLo, dstLo) - UNLOAD_MARGIN || i > Math.max(curHi, dstHi) + UNLOAD_MARGIN)) {
+        else if (s.loadedSrc && (i < curLo - UNLOAD_MARGIN || i > curHi + UNLOAD_MARGIN)) {
           s.img.alexandriaAsked = null; // invalidate any in-flight security.mjs blob load before unloading
           s.img.removeAttribute('src');
           s.loadedSrc = null;
         }
-      } else if (s && s.c?.plain && (inCur || inDst) && !s.developed) {
+      } else if (s && s.c?.plain && inCur && !s.developed) {
         const cached = drawn.get(keyOf(s.c.graph));
         if (cached?.src) {
           s.developed = true;
@@ -418,7 +416,7 @@ export function picturesPlace(main, graph) {
     clearTimeout(seekEnd);
     if (animate) seekEnd = setTimeout(() => (seeking = null), 800);
     strip.scrollTo({ left, behavior: animate ? 'smooth' : 'instant' });
-    syncWindow({ dstLeft: left });
+    syncWindow(animate ? {} : { viewLeft: left });
     settle(id, { moving: animate });
   }
   function scheduleCurrent(id) {
@@ -961,7 +959,10 @@ export function picturesPlace(main, graph) {
                 );
               }
             }
-          } else draftKey = '';
+          } else {
+            draftKey = '';
+            draft.removeAttribute('src');
+          }
         }
         if (m.asks) return consent(m);
         const doing = m.draft ? 'looks at it' : 'is painting';
@@ -978,6 +979,7 @@ export function picturesPlace(main, graph) {
       if (line !== document.activeElement) line.value = wish;
       washes.replaceChildren();
       draft.hidden = true;
+      draft.removeAttribute('src');
       draftKey = '';
       markChoice(which, graph);
       if (over) acts.replaceChildren(h('button', { type: 'button', class: 'mbt sh-file', onclick: () => lie(null) }, 'A blank sheet'));
