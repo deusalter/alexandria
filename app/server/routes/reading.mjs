@@ -1,6 +1,6 @@
 // One foreground reader per server. No clock or history on the general archive response.
 import { getState, putState } from '../writes.mjs';
-import { openClock } from '../reading/sessions.mjs';
+import { openClock, sessions } from '../reading/sessions.mjs';
 
 const live = new Map(), paused = new Set();
 export function powerForReading(monitor) {
@@ -41,6 +41,12 @@ function reader(req, root) {
 }
 
 export const routes = [
+  { method: 'GET', path: '/api/reading/sessions', async handler(req, res, { archiveDir, sendJson }) {
+    const entry = reader(req, archiveDir);
+    await entry.queue;
+    await entry.clock?.flush();
+    sendJson(res, 200, { rows: await sessions(archiveDir) });
+  } },
   { method: 'POST', path: '/api/reading/clock', async handler(req, res, { archiveDir, readJsonBody, sendJson, httpError }) {
     const client = req.headers['x-alexandria-client'], { event, view } = await readJsonBody(req) || {};
     if (!client || !['focus', 'move', 'pulse', 'jump', 'blur'].includes(event)) throw httpError(400, 'Unknown reading event.');
