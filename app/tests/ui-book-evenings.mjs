@@ -4,6 +4,8 @@ import { book, last, prepare, finish } from './looks/book-evenings.mjs';
 const t = await openReader([book, 'w-phaedrus', 'w-moby-dick', 'w-frankenstein']);
 const open = () => t.page('#reader/' + last);
 async function absent(p) {
+  await p.keyboard.press('Home');
+  await p.waitForSelector('.book-end[inert]', { state: 'attached' });
   const response = p.waitForResponse(r => r.url().includes('/api/reading/sessions?book=' + book));
   await finish(p);
   equal(await (await response).json(), { rows: [] });
@@ -21,6 +23,27 @@ await t.runner.check('the last line counts only this book and leaves the suggest
   equal(await line.textContent(), '2 hours 30 min over 6 evenings · 13–21 October 2026');
   equal(await p.locator('.book-end a').count(), 3);
   ok(await line.evaluate(el => el.getBoundingClientRect().bottom <= el.parentNode.querySelector('.be-book').getBoundingClientRect().top), 'above the next books');
+});
+await t.runner.check('turning to the suggestions keeps the line on their page and above their bindings', async () => {
+  const p = await open();
+  await p.evaluate(() => AX.store.set('type', { turned: true, size: 20 }));
+  await p.reload();
+  await p.waitForSelector('.book.turned .blk');
+  await p.evaluate(() => document.fonts.ready);
+  await p.waitForFunction(() => AX.state.page.flow?.place());
+  await p.keyboard.press('End');
+  await p.waitForFunction(() => {
+    const here = AX.state.page.flow.place();
+    return here.sheet === here.sheets;
+  });
+  if (await p.locator('.book-end.alone').count()) await p.keyboard.press('ArrowRight');
+  const line = p.locator('.book-end:not([inert]) .be-time:not(:empty)');
+  await line.waitFor();
+  ok(await line.evaluate(el => {
+    const r = el.getBoundingClientRect(), next = el.parentNode.querySelector('.be-book').getBoundingClientRect();
+    return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= next.top + 1;
+  }), 'together on the page');
+  await p.evaluate(() => AX.store.set('type', { turned: false, size: 20 }));
 });
 await t.runner.check('the private line stays away when recording is off', async () => {
   const p = await open();
