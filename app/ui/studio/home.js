@@ -72,7 +72,7 @@ function cleanExcerpt(text, maxChars = 220) {
 }
 
 /** Split real chapter prose into clean book paragraphs for the large early-book opening page. */
-function cleanBookParagraphs(text, maxChars = 920) {
+function cleanBookParagraphs(text, maxChars = 1400) {
   const blocks = String(text || '')
     .replace(/<!--[\s\S]*?(?:-->|$)/g, '')
     .split(/\r?\n[ \t]*\r?\n+/);
@@ -83,7 +83,7 @@ function cleanBookParagraphs(text, maxChars = 920) {
     if (!p) continue;
     out.push(p);
     used += p.length;
-    if (used >= maxChars - 24 || out.length >= 6) break;
+    if (used >= maxChars - 24 || out.length >= 8) break;
   }
   return out;
 }
@@ -948,7 +948,7 @@ export function mountHome(host, route, ctx) {
         const isStopped = n === stoppedN;
         const isDimmed = activeStrand && !highlightedNs.has(n);
         const isEarlyLead = isEarlyBook && isSelected;
-        const leafParas = isEarlyLead && form === 'draft' ? cleanBookParagraphs(proseOf(n), 920) : null;
+        const leafParas = isEarlyLead && form === 'draft' ? cleanBookParagraphs(proseOf(n), 1400) : null;
         const earlyPlanText = isEarlyLead && (form === 'plan' || form === 'thought')
           ? cleanExcerpt(plan?.plan || (plan?.scenes || []).join(' · ') || (plan?.questions || [])[0] || ch.summary || '', 540)
           : null;

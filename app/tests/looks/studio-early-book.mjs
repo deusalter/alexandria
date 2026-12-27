@@ -8,6 +8,7 @@ const CH1 = [
   'She checked the notch Corviston had cut at Candlemas. Half a hand lower than the winter register, and pared clean with a plane so the grain looked weathered by frost rather than iron.',
   'Down by the drying pans, Hale lifted the shutter on the third sluice. Water ran thin and dark over the boards, carrying chaff and weed toward the channel where the commissioners’ barge would anchor at noon.',
   '“Leave the ledger open,” she called across the flats. “Let them read the old measure before they see the new one.”',
+  'Hale glanced up from the sluice iron, squinting against the white glare off the salt crust. Beyond the reed beds a gull swung low over the outer marker, and the bell at the causeway chapel rang the half-hour across the flats.',
 ].join('\n\n');
 
 export async function prepare(dir) {
@@ -21,7 +22,7 @@ export async function prepare(dir) {
     kind: 'novel',
     parts: [],
     chapters: [
-      { id: `${MS}/01`, n: 1, title: 'White Ground', file: '01-white-ground.md', words: 132 },
+      { id: `${MS}/01`, n: 1, title: 'White Ground', file: '01-white-ground.md', words: 174 },
       { id: `${MS}/02`, n: 2, title: 'The Salt Tally', file: '02-the-salt-tally.md', words: 0 },
     ],
   }, null, 2));
