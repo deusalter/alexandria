@@ -37,6 +37,17 @@ export function buildWorld(A, { n = 5000, seed = 1 } = {}) {
   for (let c = 0; c < C; c++) {
     R[c] = s * Math.pow(Math.max(1, size[c]) / Math.PI, 0.36) * 1.95 + 18;
   }
+  // Own work stands prominently in the centre rather than as a tiny islet beside large books.
+  let maxOtherR = 0;
+  for (let c = 0; c < C; c++) if (!g.clusters[c]?.ownWork && R[c] > maxOtherR) maxOtherR = R[c];
+  if (maxOtherR > 0) {
+    for (let c = 0; c < C; c++) {
+      const ow = g.clusters[c]?.ownWork || 0;
+      if (ow === 1) R[c] = Math.max(R[c], maxOtherR * 0.92);
+      else if (ow === 2) R[c] = Math.max(R[c], maxOtherR * 0.68);
+    }
+  }
+  const ownPrimary = g.clusters.findIndex((c) => c.ownWork === 1);
   const W = new Float32Array(C * C), extOf = new Float32Array(C);
   for (let e = 0; e < E; e++) { const a = cl[src[e]], b = cl[dst[e]]; if (a !== b) { W[a * C + b]++; W[b * C + a]++; extOf[a]++; extOf[b]++; } }
   let area = 0; for (let c = 0; c < C; c++) area += Math.PI * R[c] * R[c];
@@ -46,7 +57,7 @@ export function buildWorld(A, { n = 5000, seed = 1 } = {}) {
   if (C === 1) {
     cx[0] = 0; cy[0] = 0;
   } else if (C > 1) {
-    for (let c = 0; c < C; c++) { cx[c] = g.clusters[c].x * ax * 0.95; cy[c] = -g.clusters[c].y * ay * 0.95; }
+    for (let c = 0; c < C; c++) { cx[c] = c === ownPrimary ? 0 : g.clusters[c].x * ax * 0.95; cy[c] = c === ownPrimary ? 0 : -g.clusters[c].y * ay * 0.95; }
     for (let it = 0; it < 500; it++) {
       const alpha = 1 - it / 500;
       for (let a = 0; a < C; a++) for (let b = a + 1; b < C; b++) {
@@ -57,10 +68,11 @@ export function buildWorld(A, { n = 5000, seed = 1 } = {}) {
         if (d < min) f -= (min - d) * 0.5;
         else f += alpha * 0.0015 * Math.min(W[a * C + b], 60) * (d - min) * 30 / (30 + Math.min(size[a], size[b]));
         const denomS = (size[a] + size[b]) || 1;
-        const ma = size[b] / denomS, mb = 1 - ma;
+        const ma = a === ownPrimary ? 0 : b === ownPrimary ? 1 : size[b] / denomS, mb = a === ownPrimary ? 1 : b === ownPrimary ? 0 : 1 - ma;
         cx[a] += dx * f * ma; cy[a] += dy * f * ma; cx[b] -= dx * f * mb; cy[b] -= dy * f * mb;
       }
       for (let c = 0; c < C; c++) {                       // confine to the ellipse
+        if (c === ownPrimary) { cx[c] = 0; cy[c] = 0; continue; }
         const rx = Math.max(1, ax - R[c]), ry = Math.max(1, ay - R[c]);
         const q = Math.hypot(cx[c] / rx, cy[c] / ry);
         if (q > 1) { cx[c] /= q; cy[c] /= q; }
@@ -199,7 +211,11 @@ export function buildWorld(A, { n = 5000, seed = 1 } = {}) {
   const land = { minx, maxx, miny, maxy };
 
   // node weight for the land: a record raises the ground by its relations
-  const nw = new Float32Array(N); for (let i = 0; i < N; i++) nw[i] = 1 + 0.5 * Math.pow(deg[i], 0.62);
+  const nw = new Float32Array(N);
+  for (let i = 0; i < N; i++) {
+    const ow = g.clusters[cl[i]]?.ownWork || 0;
+    nw[i] = (1 + 0.5 * Math.pow(deg[i], 0.62)) * (ow === 1 ? 1.85 : ow === 2 ? 1.25 : 1);
+  }
 
   // spatial grid of records (for picking, exact heights, view queries)
   const grid = makeGrid(N, x, y, sheet, 24);

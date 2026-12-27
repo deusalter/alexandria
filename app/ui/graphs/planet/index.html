@@ -60,6 +60,9 @@ canvas#gl.grab { cursor: grabbing; }
 .lb.light .nm, .lb.light .sh, .lb.light .sn { text-shadow: 0 0 6px rgba(20, 12, 10, .45); }
 .lb.ink .nm, .lb.ink .sh, .lb.ink .sn { text-shadow: 0 0 6px rgba(250, 244, 230, .35); }
 .lb.massif .nm { font-family: var(--caps); font-weight: 700; text-transform: uppercase; letter-spacing: .17em; line-height: 1; text-align: center; }
+.lb.massif.own .nm { color: #f6d57a; text-shadow: 0 1px 4px rgba(16, 10, 8, .92), 0 0 14px rgba(242, 194, 90, .35); }
+.lb.massif.own.ink .nm { color: #7a4c04; text-shadow: 0 0 6px rgba(250, 244, 230, .75); }
+.lb.massif.own.halo.light .nm { color: #f8dd8a; -webkit-text-stroke: 3.6px rgba(18, 12, 10, .92); }
 .lb.massif .sh { position: absolute; left: calc(50% + 12px); top: 100%; margin-top: -1px; font-style: italic; font-size: calc(15px * var(--ls, 1)); line-height: calc(17px * var(--ls, 1)); font-variant-numeric: lining-nums; }
 .lb.massif.below .sh { top: auto; bottom: 100%; margin: 0 0 1px; }
 .lb.massif.side-r .nm { text-align: left; } .lb.massif.side-r .sh { left: 0; top: 100%; margin-top: 1px; }

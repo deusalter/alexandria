@@ -47,7 +47,7 @@ export function createLabels(host, S) {
     const e = pool.pop() || document.createElement('div'); e._gen = (e._gen || 0) + 1;
     e.style.transition = '';
     e.style.visibility = 'visible';
-    e.className = 'lb ' + item.kind + (item.sub ? ' s-' + item.sub : '') + (item.agent ? ' ag-' + item.agent : '') + (item.prov !== undefined ? ' p' + item.prov : '') + (item.real === 0 ? ' gen' : '') + (item.focus ? ' focus' : '');
+    e.className = 'lb ' + item.kind + (item.own ? ' own' : '') + (item.sub ? ' s-' + item.sub : '') + (item.agent ? ' ag-' + item.agent : '') + (item.prov !== undefined ? ' p' + item.prov : '') + (item.real === 0 ? ' gen' : '') + (item.focus ? ' focus' : '');
     if (item.kind === 'massif') e.innerHTML = `<div class="nm" style="font-size:${item.fs}px">${item.html[0]}</div>` + (item.html[1] ? `<div class="sh">${item.html[1]}</div>` : '');
     else if (item.kind === 'summit') e.innerHTML = `<span class="nm">${item.html[0]}</span>` + (item.html[1] ? `<span class="sh">${item.html[1]}</span>` : '');
     else if (item.kind === 'pass') e.innerHTML = `<span class="ps">)(</span>` + (item.html[0] ? `<span class="sh">${item.html[0]}</span>` : '');
@@ -81,6 +81,16 @@ export function createLabels(host, S) {
         [13, -m.nh / 2 - 2, 'r'], [-m.nw - 13, -m.nh / 2 - 2, 'l'],
         [12, -m.nh - 6, 'tr'], [-m.nw - 12, -m.nh - 6, 'tl'],
         [12, 9, 'br'], [-m.nw - 12, 9, 'bl'],
+        // wider and shifted offsets so a name moves clear of rivers/routes radiating from a summit
+        [-m.nw * 0.16, -m.nh - 12, 'ar'], [-m.nw * 0.84, -m.nh - 12, 'al'],
+        [-m.nw * 0.16, 14, 'brs'], [-m.nw * 0.84, 14, 'bls'],
+        [24, -m.nh / 2 - 2, 'r2'], [-m.nw - 24, -m.nh / 2 - 2, 'l2'],
+        [-m.nw / 2, -m.nh - 22, 'a2'], [-m.nw / 2, 24, 'b2'],
+        [22, -m.nh - 18, 'tr2'], [-m.nw - 22, -m.nh - 18, 'tl2'],
+        [22, 20, 'br2'], [-m.nw - 22, 20, 'bl2'],
+        [36, -m.nh / 2 - 2, 'r3'], [-m.nw - 36, -m.nh / 2 - 2, 'l3'],
+        [30, 28, 'br3'], [-m.nw - 30, 28, 'bl3'],
+        [30, -m.nh - 28, 'tr3'], [-m.nw - 30, -m.nh - 28, 'tl3'],
       ];
       case 'summit': return [
         [gap, -m.h / 2, 'r'], [-m.w - gap, -m.h / 2, 'l'],
@@ -191,8 +201,9 @@ export function createLabels(host, S) {
     };
     stats.n = 0; stats.minRatio = 99; stats.haloed = 0;
     const nowMs = performance.now();
+    const cap = S.mode === 'ground' ? 80 : 40;
     for (const it of sorted) {
-      if (accepted.size >= 150) break;
+      if (accepted.size >= cap) break;
       const [sx, sy] = it.sx !== undefined ? [it.sx, it.sy] : toScreen(it.x, it.y, it.e);
       if (sx < X0 - 20 || sy < Y0 - 20 || sx > X1 + 20 || sy > Y1 + 20) continue;
       let rec = shown.get(it.id);
@@ -221,13 +232,14 @@ export function createLabels(host, S) {
           if (r[0] < X0 || r[1] < Y0 || r[2] > X1 || r[3] > Y1) continue;
           if (it.valid && !it.valid(sx, sy, dx, dy, m.w, m.h, tryRot)) continue;
           if (hit(r, it.id)) continue;
-          // test route/expedition overlap with a 5 px clearance around the letters (covers road bone casing too)
+          // test route/expedition overlap with a 6 px clearance around the letters (covers road bone casing too)
           const rLine = it.kind === 'massif'
-            ? [sx + dx - 5, sy + dy - 4, sx + dx + Math.max(m.nw, m.sw) + 5, sy + dy + m.nh + m.shh + 4]
-            : [r[0] - 5, r[1] - 4, r[2] + 5, r[3] + 4];
+            ? [sx + dx - 6, sy + dy - 5, sx + dx + Math.max(m.nw, m.sw) + 6, sy + dy + m.nh + m.shh + 5]
+            : [r[0] - 6, r[1] - 5, r[2] + 6, r[3] + 5];
           const hits = checkLines ? lineHits(rLine) : 0;
-          // avoiding routes dominates contrast (a halo keeps text crisp; a route through letters strikes it out),
-          // while capping hit weight avoids 1-vs-2 sample jitter flipping sides while the globe turns
+          // A name never sits across a river/route: move aside to a clear candidate, or stay away if no clear place exists.
+          const strictClear = checkLines && !it.focus && it.id !== under && (it.kind === 'massif' || it.kind === 'summit' || it.kind === 'area');
+          if (strictClear && hits > 0) continue;
           let pen = (hits > 0 ? 48 + Math.min(hits, 4) * 3 : 0) + ci * 0.35;
           const g = it.kind === 'port' ? null : groundUnder(r, probe), j = g ? judge(g) : null;
           if (j && j[1] < 4.5) pen += 2 + (4.5 - j[1]);
@@ -249,7 +261,12 @@ export function createLabels(host, S) {
       if (changedSide) { rec.switchedAt = nowMs; rec.crossSince = 0; }
       else { rec.crossSince = ok[8] > 0 ? (rec.crossSince || nowMs) : 0; }
       rec.item = it; rec.place = [ok[0], ok[1], ok[3]]; rec.key = key; rec.rot = ok[7] || 0; rec.m = m; rec.hits = ok[8];
-      if (it.kind === 'massif') { e.classList.toggle('below', ok[3] === 'b'); e.classList.toggle('side-r', ok[3] === 'r' || ok[3] === 'tr' || ok[3] === 'br'); e.classList.toggle('side-l', ok[3] === 'l' || ok[3] === 'tl' || ok[3] === 'bl'); }
+      if (it.kind === 'massif') {
+        const tg = ok[3] || '';
+        e.classList.toggle('below', tg.startsWith('b') && !tg.startsWith('br') && !tg.startsWith('bl'));
+        e.classList.toggle('side-r', tg === 'r' || tg === 'r2' || tg === 'r3' || tg.startsWith('tr') || tg.startsWith('br'));
+        e.classList.toggle('side-l', tg === 'l' || tg === 'l2' || tg === 'l3' || tg.startsWith('tl') || tg.startsWith('bl'));
+      }
       // ink or light, measured against the ground under the label
       if (ok[6]) {
         let [light, best] = ok[6], halo = best < 4.5;
@@ -284,10 +301,8 @@ export function createLabels(host, S) {
     if (made < maxNew) stood = null;
   }
   function massifRect(sx, sy, dx, dy, m) {
-    if (dx > 0) return [sx + 8, sy + dy - 1, sx + dx + Math.max(m.nw, m.sw) + 2, sy + dy + m.nh + m.shh + 1];
-    if (dx < -m.nw / 2 - 4) return [sx + dx - Math.max(0, m.sw - m.nw) - 2, sy + dy - 1, sx - 8, sy + dy + m.nh + m.shh + 1];
-    const x0 = Math.min(sx - m.nw / 2, sx - 8) - 2, x1 = Math.max(sx + m.nw / 2, m.sw ? sx + 13 + m.sw : sx + 8) + 2;
-    return dy < 0 ? [x0, sy + dy - 1, x1, sy + 10] : [x0, sy - 10, x1, sy + dy + m.nh + 1];
+    const w = Math.max(m.nw, m.sw);
+    return [sx + dx - 2, sy + dy - 1, sx + dx + w + 2, sy + dy + m.nh + m.shh + 1];
   }
   /** still: nothing moves, so a name stands on whole pixels, where its letters are sharp. */
   function position(toScreen, still = false) {
