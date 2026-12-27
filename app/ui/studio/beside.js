@@ -86,6 +86,9 @@ export function makeBeside(o) {
 
   // ---- the room it takes ----
   function resize() { const W = o.host.clientWidth, whole = W < 1000 * o.scale(), w = !open ? 0 : whole ? W : Math.round(W * .44); el.style.width = w + 'px'; el.classList.toggle('whole', whole); el.classList.toggle('tight', w < 480 * o.scale()); o.root.style.marginInlineEnd = whole ? '' : w + 'px'; second?.dress(); }
+  const editable = (n) => !!n && (n.isContentEditable || n.matches?.('input, textarea, select'));
+  const editing = () => open && el.contains(document.activeElement) && editable(document.activeElement);
+  const whole = () => o.host.clientWidth < 1000 * o.scale();
   // Whether you have not gone on to write or moved elsewhere while the pane was still loading.
   function watch(was = document.activeElement) {
     const state = P.of(), doc = state.doc, sel = state.selection.main;
@@ -94,14 +97,12 @@ export function makeBeside(o) {
       const now = P.of();
       if (now.doc !== doc || now.selection.main.head !== sel.head || now.selection.main.anchor !== sel.anchor) return false;
       const on = document.activeElement;
+      if (editable(on) && on !== was) return false;
       return !on || on === document.body || on === was || el.contains(on);
     };
   }
   // It takes the keyboard when you open it, not when it opens with the manuscript.
   function show(by, to = true) { from = by || null; const still = to ? watch() : () => false; open = true; el.hidden = false; resize(); const it = o.get(); const n = it?.chapter != null && [o.store.get(P.kept, null)?.n, it.chapter].find((k) => k != null && sectionOf(P.of(), 'chapter', k)); const then = () => { if (to) focus(still); }; if (n || n === 0) { chapter(n).then(then); } else if (it?.note) note(it.note, { quiet: !to }).then(then); else if (it?.question) question(it.question, to).then(then); else if (it?.work && o.ctx.A.get(it.work)) read(it.work, null, still).then((ok) => ok && then()); else choose(to); }
-  const editable = (n) => !!n && (n.isContentEditable || n.matches?.('input, textarea, select'));
-  const editing = () => open && el.contains(document.activeElement) && editable(document.activeElement);
-  const whole = () => o.host.clientWidth < 1000 * o.scale();
   // At one line of one book, whatever stood here before.
   async function at(id, to, { focus: takeFocus = true } = {}) {
     if (editing() || (takeFocus === false && whole())) return false;
