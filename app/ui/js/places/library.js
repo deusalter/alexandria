@@ -162,7 +162,7 @@ export function shelve(page, shelf, app, ctx, held, label, more) {
   const draw = () => { hold(); if (shelf._update) shelf._update({ ...ctx }); said.point(); }; // a copy: a theme sees by comparing that the books are others
   Object.assign(ctx, {
     // The height there is for one row of books, and for a case of several, which leaves the book in hand a single line.
-    room() { const free = page.clientHeight - shelf.offsetTop; return { row: free - 164 * U(), case: Math.max(free - (ctx.bind && free >= 414 * U() ? 164 : 92) * U(), innerWidth < 560 * textZoom() ? 140 * U() : 0) }; },
+    room() { const free = page.clientHeight - shelf.offsetTop; return { row: free - 164 * U(), case: Math.max(free - (ctx.bind && free >= 445 * U() ? 164 : 92) * U(), innerWidth < 560 * textZoom() ? 140 * U() : 0) }; },
     onMode(mode) { page.dataset.shelf = mode; hold(); },
     index(on) { return showIndex(on && groups.length > 2); },
   });
@@ -261,7 +261,7 @@ export function mount(main, r, app) {
 
   lead.querySelector('.lib-do').before(findBook(app, ctx, shelf));
   const leaf = journal();
-  const details = w => isManuscript(w) ? null : h('a', { class: 'lib-details', 'aria-label': 'Details', title: 'Details', href: '#library/' + w.id + '/details' }, w.title || w.id);
+  const details = w => isManuscript(w) ? null : h('a', { class: 'word lib-details', 'aria-label': 'Details', title: 'Details', href: '#library/' + w.id + '/details' }, w.title || w.id);
   ctx.take = takeDown(page, shelf, ctx, leaf, w => ({ ...linesOf(w), word: openLabel(w), said: inHand(w, ctx.open)[1], more: details(w) }));
   const hold = () => {
     state.about = { ref: ctx.selected, title: A.label(ctx.selected) }; // Ask is about the book in hand
@@ -269,10 +269,10 @@ export function mount(main, r, app) {
     const w = A.get(ctx.selected), [book, said, actions] = inHand(w, ctx.open, isManuscript(w) && naming(w));
     if (!isManuscript(w)) book.querySelector('h2').replaceChildren(details(w));
     const { thread, draw, margin, ties } = leaf(w);
-    const large = page.clientHeight - shelf.offsetTop >= 414 * U();
+    const large = page.clientHeight - shelf.offsetTop >= 445 * U();
     strip.classList.toggle('lib-journal', large);
     if (large) book.append(thread);
-    strip.replaceChildren(...[book, large && margin || said, large && ties, actions].filter(Boolean));
+    strip.replaceChildren(...[book, said || large && margin, large && ties, actions].filter(Boolean));
     fitTitle(strip);
     if (large) draw();
     if (on) strip.querySelector(on)?.focus({ preventScroll: true }); // drawn again under your hand
@@ -281,7 +281,7 @@ export function mount(main, r, app) {
   if (closed === ctx.selected) strip.querySelector('.primary')?.focus({ preventScroll: true }); // back from its details, you are at the book
   const unhear = on('archive:named', hold); // the chapter you left off at has its name now
   const size = new ResizeObserver(() => {
-    if (page.isConnected && strip.classList.contains('lib-journal') !== (page.clientHeight - shelf.offsetTop >= 414 * U())) hold();
+    if (page.isConnected && strip.classList.contains('lib-journal') !== (page.clientHeight - shelf.offsetTop >= 445 * U())) hold();
     else if (page.isConnected) fitTitle(strip);
   });
   size.observe(strip);

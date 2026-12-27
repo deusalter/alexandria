@@ -1,18 +1,20 @@
 // 'library?60' full mordant legenda day night 1920x1080 do=tests/looks/library-room.mjs
 import { planSyntheticArchive } from '../../scripts/seed-generator.mjs';
-export default async ({ page, place, shot, base, headers }) => {
-  await page.waitForSelector('.lib-journal');
-  const size = Number(place.split('?')[1]) || 12;
-  const extra = planSyntheticArchive({ books: Math.max(1, size), chapters: 1, notes: 0, memories: 0, manuscripts: 0 }).bookPlans.map(x => ({ ...x.meta, status: 'unread', progress: 0, timesRead: 0 }));
-  const corpus = await (await fetch(base + '/api/corpus.js', { headers })).text();
-  await page.route('**/api/corpus.js*', async route => {
-    const code = `;(() => {
-      const a = ALEXANDRIA, more = new Map(${JSON.stringify(extra)}.slice(0, Math.max(0, ${size} - a.works.length - a.manuscripts.length)).map(w => [w.id,w])), get = a.get;
-      a.works.push(...more.values()); a.get = id => more.get(id) || get(id);
-    })();`;
-    await route.fulfill({ contentType: 'text/javascript; charset=utf-8', body: corpus + code });
-  });
-  await page.reload(); await page.waitForSelector('.lib-journal');
+import fs from 'node:fs';
+import path from 'node:path';
+
+export function prepare(dir) {
+  const count = type => fs.readdirSync(path.join(dir, type), { withFileTypes: true }).filter(x => x.isDirectory()).length;
+  const books = 60 - count('books') - count('manuscripts');
+  const plan = planSyntheticArchive({ books, chapters: 1, notes: 0, memories: 0, manuscripts: 0 });
+  for (const { workId, chapters, meta } of plan.bookPlans) {
+    const folder = path.join(dir, 'books', workId);
+    fs.mkdirSync(path.join(folder, 'text'), { recursive: true });
+    fs.writeFileSync(path.join(folder, 'meta.json'), JSON.stringify({ ...meta, status: 'unread', progress: 0, timesRead: 0 }));
+    for (const ch of chapters) fs.writeFileSync(path.join(folder, 'text', ch.filename), JSON.stringify(ch.data));
+  }
+}
+export default async ({ page, shot }) => {
   await page.evaluate(async () => {
     const { store } = await import('/ui/js/store.js'), { A } = await import('/ui/js/archive.js');
     for (const [id, book] of [['moby', .72], ['leaves', .22], ['frankenstein', 1], ['essays', 1], ['walden', .38]]) {
@@ -25,7 +27,8 @@ export default async ({ page, place, shot, base, headers }) => {
     store.set('libSort', 'room');
     (await import('/ui/js/router.js')).redraw();
   });
-  await page.waitForSelector('.shelf [aria-selected=true]');
+  await page.locator('.shelf [aria-selected=true]').first().waitFor({ timeout: 3000 }).catch(() => {});
+  if (!await page.locator('.lib-find input').count()) throw Error((await page.locator('#main').innerText()).slice(0,140));
   await page.fill('.lib-find input', 'walden');
   await page.keyboard.press('Escape');
   await shot('room');

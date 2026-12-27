@@ -4,7 +4,7 @@ import { h, picture } from './dom.js';
 import { fold } from './match.js';
 import { count } from './pieces.js';
 import { hrefFor } from './router.js';
-import { handLine, handMark } from './whole.js';
+
 
 const name = w => w.short || w.title || w.id;
 const normal = s => fold(s).normalize('NFD').replace(/\p{M}/gu, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
@@ -79,7 +79,9 @@ export function journal() {
     const facts = [progress && Math.round(100 * progress) + '% read', n && count(n, 'mark')].filter(Boolean);
     const line = h('div', { class: 'lib-thread', 'aria-hidden': 'true' });
     const thread = h('div', { class: 'lib-trace' }, line, facts.length ? h('span', null, facts.join(' · ')) : null);
-    const draw = () => {
+    const ink = async () => {
+      if (!line.isConnected || !line.clientWidth) return;
+      const { handLine, handMark } = await import('./whole.js');
       if (!line.isConnected || !line.clientWidth) return;
       const places = new Map(), toc = w.toc || [];
       let length = 0;
@@ -91,6 +93,7 @@ export function journal() {
         line.after(here); handMark(here, 32);
       }
     };
+    const draw = () => window.requestIdleCallback ? requestIdleCallback(ink, { timeout: 600 }) : requestAnimationFrame(ink);
     const best = all.findLast(a => a.note) || all.at(-1);
     const margin = best && h('div', { class: 'lib-margin' }, full ? all.map(note) : note(best));
     links ||= related();
