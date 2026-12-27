@@ -5,7 +5,7 @@
 //   node scripts/look-on-github.mjs '#reader/t-walden-1?at=x' graph/planet full do=tests/looks/my-panel.mjs
 // The words may stand in any order. It looks at what is pushed and pushes nothing; the PNG files and a sheet that lays
 // them side by side land in a folder it names. One or two minutes.
-//   places    library, reader, studio, notes, discoveries, agents, graph, morning, settings/… or any address of the app
+//   places    library, reader, studio, notes, agents, graph, morning, settings/… or any address of the app
 //   themes    by name, or all (without one: mordant)              light    day, night (without one: day)
 //   sizes     1280x800, 1920x1080, 900 (without one: 1280x800)    archive  books, full, empty, 500books (without one: books)
 //   do=FILE   a script of your branch that brings the page into a state first; see the head of scripts/look.mjs
@@ -16,7 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const ALSO = { notes: 'human-memory', daybook: 'human-memory', discoveries: 'discovery' };
+const ALSO = { notes: 'human-memory', daybook: 'human-memory' };
 const ON_A_SHEET = 12, MOST = 264, MANY = 26; // more than this many are shared by two machines
 export const GRAPHS = ['celestial', 'cloisonne', 'murmuration', 'pixelfield', 'planet'];
 

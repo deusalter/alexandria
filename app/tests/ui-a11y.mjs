@@ -188,7 +188,6 @@ try {
     ['questions', `#questions/${msId}`, '.page'],
     ['human-memory', '#human-memory', '.page.nts'],
     ['human-memory/notes', '#human-memory/notes', '.page.nts'],
-    ['discovery', '#discovery', '.page.finds h1, .mind-empty h1'],
     ['graph', '#graph', '.page.graph'],
     ['settings', '#settings', '.page.settings'],
     ['settings/keys', '#settings/keys', '.set-keys'],
@@ -292,7 +291,6 @@ try {
     const samplePlaces = [
       ['library', '#library', '.page.library'],
       ['reader', `#reader/${ch1}`, '.page.reader .blk'],
-      ['discovery', '#discovery', '.page.finds h1, .nothing h1'],
       ['settings', '#settings', '.page.settings .look'],
     ];
     for (const [key, hash, sel] of samplePlaces) {

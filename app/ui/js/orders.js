@@ -124,7 +124,7 @@ const LISTS = whole(
 );
 
 // ---- the morning page: what leads it, and what stands on it ----
-const PIECE = `(?:${THE}(?:morning )?${any('question(?:_of_the_day)? book draft notes? writing reading passage discovery quote page rest text lead weather picture')})`.replace(/_/g, ' ');
+const PIECE = `(?:${THE}(?:morning )?${any('question(?:_of_the_day)? book draft notes? writing reading passage quote page rest text lead weather picture')})`.replace(/_/g, ' ');
 const NAMED = `(?:the (?!kids\\b|children\\b|family\\b|others\\b|people\\b)[^ ,.;:!?]+|${PIECE})`;
 const STANDS = '(?:first|last|on top|at the (?:very )?(?:top|bottom|foot)|to the (?:top|bottom|left|right|side)|on the (?:left|right))';
 const MORNING = whole(

@@ -1,8 +1,7 @@
 #!/usr/bin/env node
-// Manuscripts, notes, Discoveries and Settings, open while something is written elsewhere.
+// Manuscripts, notes and Settings, open while something is written elsewhere.
 import fs from 'node:fs';
 import path from 'node:path';
-import { saveDiscovery } from '../server/connections/store.mjs';
 import { authenticateContext, startRealServer, waitForCondition } from './ui-harness.mjs';
 import { equal, liveChanges } from './helpers/live-changes.mjs';
 
@@ -152,18 +151,6 @@ await liveChanges(async (t) => {
     write('Twice.md', 'Same.\n\nMiddle.\n\nOther.\n\nLast.\n'); await page.waitForTimeout(1500); equal(await box.evaluate(b => [b === document.activeElement, [...b.parentNode.children].indexOf(b)]), [true, 2], 'Yours stays where it is');
     write('Twice.md', 'Same.\n\nNew.\n\nMiddle.\n\nSame.\n\nLast.\n'); await onPage('New.'); equal(await box.evaluate(b => [b === document.activeElement, [...b.parentNode.children].indexOf(b)]), [true, 3], 'And follows');
     equal(fs.readdirSync(dir).filter(f => /^(End|Move|Twice) \(yours/.test(f)), [], 'No copies');
-  });
-
-  await check('an objection you are writing in Discoveries stays, and what became of the others is there after it', async () => {
-    const node = n => ({ ref: `${one}:${n}`, quote: 'twelve fathoms' });
-    const ids = []; for (const n of [1, 2]) ids.push((await saveDiscovery(srv.archiveDir, { agent: 'claude', kind: 'resonance', title: 'Thought ' + n, thesis: 'What joins them.', explanation: 'Because.', wrongIf: 'If not.', strength: n / 10, nodes: [node(n), node(n + 5)] })).id);
-    await start('#discovery/' + ids[0]);
-    await page.getByRole('button', { name: 'Contest', exact: true }).click();
-    await page.locator('.th-slip textarea').fill('Neither was written near the sea');
-    await elsewhere(() => send('POST', `/api/discoveries/${ids[1]}/verdict`, { verdict: 'kept' }));
-    equal(await page.locator('.th-slip textarea').inputValue(), 'Neither was written near the sea', 'The objection');
-    await page.locator('.th-slip').getByRole('button', { name: 'Cancel' }).click();
-    await page.locator('.fd-kinds a', { hasText: 'Kept' }).waitFor();
   });
 
   await check('what this window writes is not read again', async () => {
