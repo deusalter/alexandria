@@ -4,6 +4,7 @@ import { closed, struck } from '../desk/withheld.js';
 import { A, api } from './archive.js';
 import { endsWith, finished } from './how-far.js';
 import { h } from './dom.js';
+import { asReadLines } from './mind/folders.js';
 import { store } from './store.js';
 
 // One local read per shelf. Until it succeeds there are no excerpts. A hidden
@@ -24,24 +25,43 @@ export async function shelfAccess() {
   } catch { return () => false; }
 }
 
-function draftLines(c) {
+function draftLines(c, firstOnly = false) {
   const raw = String(c.rawText ?? (c.text || []).join('\n\n')).replace(/\r\n?/g, '\n');
   const masked = struck(raw);
   const lines = raw.split('\n');
   let at = 0;
   for (const [i, line] of lines.entries()) {
-    lines[i] = masked.slice(at, at + line.length);
+    lines[i] = closed(masked.slice(at, at + line.length)).trim();
     at += line.length + 1;
   }
   const first = lines[0]?.trim() === '---' ? lines.findIndex((s, i) => i && /^(---|\.\.\.)\s*$/.test(s)) + 1 : 0;
-  return lines.map((s, i) => ({ text: closed(s).trim(), line: i + 1 })).filter(({ text, line }) =>
-    line > first && /\p{L}/u.test(text) && !/^(?:#|>|!?\[\[|!\[|---|\x60)/.test(text) && text !== c.title);
+  // Skip a whole code block without renumbering the lines that follow it.
+  let fence;
+  for (let i = first; i < lines.length; i++) {
+    const mark = /^(\x60{3,}|~{3,})/.exec(lines[i])?.[0];
+    if (!fence && !mark) continue;
+    if (!fence) fence = mark;
+    else if (mark?.startsWith(fence) && mark === lines[i]) fence = null;
+    lines[i] = '';
+  }
+  const words = [], prose = line => line && !/^(?:#|!\[|---)/.test(line);
+  for (let i = first; i < lines.length;) {
+    if (!prose(lines[i])) { i++; continue; }
+    const start = i++;
+    while (prose(lines[i])) i++;
+    for (const [j, line] of asReadLines(lines.slice(start, i)).entries()) {
+      const text = line.trim();
+      if (/\p{L}/u.test(text) && text !== c.title) words.push({ text, line: start + j + 1 });
+      if (firstOnly && words.length) return words;
+    }
+  }
+  return words;
 }
 
 export function firstLine(w, may) {
   for (const c of w.chapters || []) {
     if (!may(c.id, w.id, 'all:manuscripts')) continue;
-    const [line] = draftLines(c);
+    const [line] = draftLines(c, true);
     if (line) return line.text.slice(0, 240);
   }
   return '';
@@ -134,12 +154,13 @@ export function besideBooks(page, shelf, ctx) {
   const link = h('a', { class: 'lib-passage', hidden: true });
   page.append(link);
   page.classList.add('lib-few');
-  const head = h('strong', { dir: 'auto' }), rest = h('span', { dir: 'auto' });
+  const head = h('strong', { class: 'lib-head', dir: 'auto' }), rest = h('span', { class: 'lib-rest', dir: 'auto' });
   let text, draw;
   const fit = () => {
     link.style.top = shelf.offsetTop + 'px'; link.style.height = shelf.offsetHeight + 'px';
     if (!text || !link.clientWidth) return;
     setPassage(head, rest, text);
+    link.classList.toggle('is-bare', !head.textContent);
     if (draw) {
       if (window.requestIdleCallback) window.requestIdleCallback(draw, { timeout: 600 });
       else requestAnimationFrame(draw);
@@ -164,7 +185,7 @@ export function besideBooks(page, shelf, ctx) {
         }
         if (!p) return;
         text = p.text.trim();
-        const line = h('i', { 'aria-hidden': 'true' });
+        const line = h('i', { class: 'lib-rule', 'aria-hidden': 'true' });
         link.href = p.href;
         link.replaceChildren(head, line, rest);
         draw = async () => {

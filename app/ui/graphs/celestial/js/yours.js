@@ -1,8 +1,8 @@
 // yours.js — your notes are the Milky Way of this sky. The books are its constellations; what you write is the river of
 // small stars that runs between them, all the way round the middle, a stretch of it for each folder.
 const TAU = Math.PI * 2, GAP = 0.05, STEPS = 144;
-// Where the name of a folder may stand in its stretch of the river: so much of the room it leaves there on from the middle, and so far to a bank.
-const PLACES = [0, 0.3, -0.3, 0.7, -0.7, 1.1, -1.1, 1.5, -1.5].flatMap((off) => [0, 0.25, -0.25, 0.5, -0.5, 0.75, -0.75, 1, -1].map((on) => [on, off])).sort((a, b) => Math.hypot(...a) - Math.hypot(...b));
+// Where the name of a folder may stand in its stretch of the river: stays on or directly at its own cloud, never drifting outside it.
+const PLACES = [0, 0.25, -0.25, 0.5, -0.5, 0.75, -0.75].flatMap((off) => [0, 0.2, -0.2, 0.45, -0.45, 0.7, -0.7].map((on) => [on, off])).sort((a, b) => Math.hypot(a[0], a[1] * 1.15) - Math.hypot(b[0], b[1] * 1.15));
 const rnd = (k, salt) => { const x = Math.sin(k * 12.9898 + salt * 78.233) * 43758.5453; return x - Math.floor(x); };
 
 /* sky: what buildSky returned. project(x, y, z, out) → { x, y, th } in the window; edge(): how far from the middle of the
@@ -11,27 +11,36 @@ const rnd = (k, salt) => { const x = Math.sin(k * 12.9898 + salt * 78.233) * 437
    stand already, letter by letter; stand(): told the same of your folders; river: is told where the notes are. */
 export const milkyWay = ({ sky, project, edge, view, bring, light = () => null, taken = () => [], stand = () => {}, river = {} }) => (notes) => {
   const { count, folders, weight, x, y, r, seen } = notes; Object.assign(river, { count, x, y, seen });
-  // The bed of the river: between the figure at the pole and the figures around it, wherever there is most room.
-  const inner = sky.C ? sky.rho[sky.pole] * 1.12 : 0.3, bed = new Float32Array(STEPS), wide = new Float32Array(STEPS);
+  // The bed of the river: an evenly wide band all round the pole, clear of the nearest constellation figures.
+  const inner = sky.C ? sky.rho[sky.pole] * 1.12 : 0.3, bed = new Float32Array(STEPS), wide = new Float32Array(STEPS), outers = new Float32Array(STEPS);
   for (let s = 0; s < STEPS; s++) {
     const a = s / STEPS * TAU; let outer = 1.75;
     for (let c = 0; c < sky.C; c++) {
       if (c === sky.pole) continue;
-      const [cx, cy, cz] = sky.centre[c], th = Math.acos(Math.max(-1, Math.min(1, cz))), R = sky.rho[c] * 1.12;
+      const [cx, cy, cz] = sky.centre[c], th = Math.acos(Math.max(-1, Math.min(1, cz))), R = sky.rho[c] * 1.36;
       let d = Math.abs(Math.atan2(cy, cx) - a) % TAU; if (d > Math.PI) d = TAU - d;
       const reach = R / Math.max(0.2, Math.sin(th)); if (d < reach) outer = Math.min(outer, th - R * Math.sqrt(1 - (d / reach) ** 2));
     }
-    outer = Math.max(outer, inner + 0.16); bed[s] = inner + (outer - inner) * 0.5; wide[s] = (outer - inner) * 0.3;
+    outers[s] = Math.max(outer, inner + 0.24);
+  }
+  let minOuter = Infinity;
+  for (let s = 0; s < STEPS; s++) if (outers[s] < minOuter) minOuter = outers[s];
+  const bandRoom = Math.max(0.22, minOuter - inner);
+  const uniformWide = Math.max(0.10, Math.min(0.155, bandRoom * 0.34));
+  for (let s = 0; s < STEPS; s++) {
+    const capOuter = Math.min(outers[s], inner + bandRoom * 1.25);
+    bed[s] = inner + (capOuter - inner) * 0.5;
+    wide[s] = uniformWide;
   }
   const smooth = (v, times) => { for (let t = 0; t < times; t++) { const o = v.slice(); for (let s = 0; s < STEPS; s++) v[s] = (o[(s + STEPS - 1) % STEPS] + 2 * o[s] + o[(s + 1) % STEPS]) / 4; } };
-  smooth(bed, 40); smooth(wide, 30);
+  smooth(bed, 60);
   const read = (v, a) => { const t = ((a / TAU) % 1 + 1) % 1 * STEPS, s = Math.floor(t); return v[s % STEPS] + (v[(s + 1) % STEPS] - v[s % STEPS]) * (t - s); };
   const dir = (a, off) => { const th = read(bed, a) + off * read(wide, a), s = Math.sin(th); return [Math.cos(a) * s, Math.sin(a) * s, Math.cos(th)]; };
   // A stretch for each folder; the small ones get more than their share, or nobody could read their names.
   const share = folders.map((f) => Math.sqrt(f.notes.length) + 2), all = share.reduce((a, b) => a + b, 0), arcs = [];
   const place = new Float32Array(count * 3); let from = -2.2;
   folders.forEach((f, k) => {
-    const span = TAU * share[k] / all - GAP; arcs.push({ from, span, mid: from + span / 2, name: f.name, thick: Math.min(1, 0.35 + Math.sqrt(f.notes.length) / 22) });
+    const span = TAU * share[k] / all - GAP; arcs.push({ from, span, mid: from + span / 2, name: f.name, unnamed: Boolean(f.unnamed), thick: Math.min(1, 0.35 + Math.sqrt(f.notes.length) / 22) });
     const held = Math.min(1, (0.4 + 0.35 * f.notes.length) / span);   // a few alone in a long stretch keep near their name
     f.notes.forEach((n, q) => {
       // thicker in the middle of the river than at its banks
@@ -72,34 +81,81 @@ export const milkyWay = ({ sky, project, edge, view, bring, light = () => null, 
     },
     others: () => [...taken(), ...named],
     names(pen, shade) {
-      const px = Math.round(Math.max(19, Math.min(34, scale * 0.115))); pen.font = this.font(px); pen.textBaseline = 'alphabetic'; pen.lineJoin = 'round';
+      const basePx = Math.round(Math.max(19, Math.min(34, scale * 0.115))); pen.textBaseline = 'alphabetic'; pen.lineJoin = 'round';
       const a0 = {}, a1 = {}, full = [], mine = [];
-      /** Written along the river, letter by letter, the way it is read from here: so far on from the middle, so far off to a bank. */
-      const written = (arc, letters, widths, on, off) => {
+      const measureRun = (name, px) => {
+        const at = name.indexOf(' · '), preEnd = at > 0 ? at + 3 : 0;
+        const prePx = Math.max(12, Math.round(px * 0.78)), mainFont = this.font(px), preFont = this.font(prePx);
+        const letters = [...name], widths = [], isPre = [];
+        let seenChars = 0;
+        for (let i = 0; i < letters.length; i++) {
+          const pre = preEnd > 0 && seenChars < preEnd;
+          isPre.push(pre);
+          pen.font = pre ? preFont : mainFont;
+          widths.push(pen.measureText(letters[i]).width);
+          seenChars += letters[i].length;
+        }
+        return { letters, widths, isPre, px, prePx, mainFont, preFont };
+      };
+      const writtenLine = (arc, run, on, off, maxSpanMul = 1.08) => {
+        const { letters, widths, isPre, px, prePx } = run;
         const all = widths.reduce((s, w) => s + w, 0), pace = (at) => { curve(at, off, a0); curve(at + 0.02, off, a1); return Math.hypot(a1.x - a0.x, a1.y - a0.y) / 0.02; };
-        const mid = arc.mid + on * Math.max(0, arc.span - all / Math.max(1, pace(arc.mid))) / 2;   // it does not leave its stretch
+        const mid = arc.mid + on * Math.max(0, arc.span - all / Math.max(1, pace(arc.mid))) / 2;
         const speed = pace(mid); if (speed < 1 || a0.th > edge() - 0.1) return null;
-        const way = a1.x < a0.x ? -1 : 1; if (all > speed * arc.span * 1.25) return null;
-        let t = mid - way * all / speed / 2; const glyphs = [], boxes = [], h = px * 0.42;
+        const way = a1.x < a0.x ? -1 : 1; if (all > speed * arc.span * maxSpanMul) return null;
+        let t = mid - way * all / speed / 2; const glyphs = [], boxes = [];
         for (let k = 0; k < letters.length; k++) {
           const step = way * widths[k] / speed; curve(t + step / 2, off, a0); curve(t + step / 2 + way * 0.01, off, a1);
-          glyphs.push([letters[k], a0.x, a0.y, Math.atan2(a1.y - a0.y, a1.x - a0.x), widths[k]]); boxes.push([a0.x - h, a0.y - h, a0.x + h, a0.y + h]); t += step;
+          const lpx = isPre[k] ? prePx : px, h = lpx * 0.36;
+          glyphs.push([letters[k], a0.x, a0.y, Math.atan2(a1.y - a0.y, a1.x - a0.x), widths[k], isPre[k], lpx]);
+          boxes.push([a0.x - h, a0.y - h, a0.x + h, a0.y + h]); t += step;
         }
-        return { glyphs, boxes };
+        return { glyphs, boxes, run };
+      };
+      const writtenStacked = (arc, preText, mainText, px, on, off) => {
+        const prePx = Math.max(11, Math.round(px * 0.78));
+        const r1 = measureRun(preText, prePx);
+        r1.isPre.fill(true);
+        const r2 = measureRun(mainText, px);
+        const topOff = Math.max(-0.82, Math.min(0.82, off - 0.32));
+        const botOff = Math.max(-0.82, Math.min(0.82, off + 0.32));
+        // Order inner/outer so the parent line reads above the main line in screen space
+        curve(arc.mid, topOff, a0); curve(arc.mid, botOff, a1);
+        const firstOff = a0.y <= a1.y ? topOff : botOff;
+        const secondOff = a0.y <= a1.y ? botOff : topOff;
+        const w1 = writtenLine(arc, r1, on, firstOff, 1.12);
+        const w2 = writtenLine(arc, r2, on, secondOff, 1.12);
+        if (!w1 || !w2) return null;
+        return { glyphs: [...w1.glyphs, ...w2.glyphs], boxes: [...w1.boxes, ...w2.boxes], run: { preFont: this.font(prePx), mainFont: this.font(px) } };
       };
       const books = taken(), on = (boxes, others) => boxes.reduce((many, a) => many + others.some((b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1]), 0);
       arcs.forEach((arc, f) => {
-        const letters = [...arc.name], widths = letters.map((c) => pen.measureText(c).width);
-        // It stays where it stood while it can, and goes to the nearest free place in its stretch when a book's name is there.
+        if (arc.unnamed) return;
+        const atSep = arc.name.indexOf(' · ');
+        const prePart = atSep > 0 ? `${arc.name.slice(0, atSep).trim()} ·` : '';
+        const mainPart = atSep > 0 ? arc.name.slice(atSep + 3).trim() : arc.name;
         let best = null, least = Infinity;
-        for (const at of [arc.at || PLACES[0], ...PLACES]) {
-          const w = written(arc, letters, widths, ...at); if (!w) continue;
-          const cost = on(w.boxes, books) + on(w.boxes, full); if (cost < least) { least = cost; best = w; arc.at = at; } if (!cost) break;
+        for (const kSize of [1, 0.88, 0.76, 0.66]) {
+          const tryPx = Math.max(13, Math.round(basePx * kSize));
+          const run = measureRun(arc.name, tryPx);
+          for (const at of [arc.at || PLACES[0], ...PLACES]) {
+            const cands = prePart ? [writtenLine(arc, run, ...at), writtenStacked(arc, prePart, mainPart, tryPx, ...at)] : [writtenLine(arc, run, ...at)];
+            for (const w of cands) {
+              if (!w) continue;
+              const cost = on(w.boxes, books) + on(w.boxes, full) * 4;
+              if (cost < least) { least = cost; best = w; arc.at = at; }
+              if (!cost) break;
+            }
+            if (least === 0) break;
+          }
+          if (best && least === 0) break;
         }
-        if (!best) return; full.push(...best.boxes); mine.push({ name: arc.name, boxes: best.boxes });
-        for (const pass of [0, 1]) for (const [c, gx, gy, rot, w] of best.glyphs) {
-          pen.save(); pen.translate(gx, gy); pen.rotate(rot); pen.globalAlpha = shade(f);
-          if (pass) { pen.fillStyle = light()?.ink || '#fff3d6'; pen.fillText(c, -w / 2, px * 0.3); } else { pen.strokeStyle = light()?.halo || 'rgba(6, 9, 20, .78)'; pen.lineWidth = 5; pen.strokeText(c, -w / 2, px * 0.3); }
+        if (!best || least > 0) return;
+        full.push(...best.boxes); mine.push({ name: arc.name, boxes: best.boxes });
+        for (const pass of [0, 1]) for (const [c, gx, gy, rot, w, isPre, lpx] of best.glyphs) {
+          pen.save(); pen.translate(gx, gy); pen.rotate(rot); pen.globalAlpha = shade(f) * (isPre ? 0.86 : 1);
+          pen.font = isPre ? best.run.preFont : best.run.mainFont;
+          if (pass) { pen.fillStyle = light()?.ink || '#fff3d6'; pen.fillText(c, -w / 2, lpx * 0.3); } else { pen.strokeStyle = light()?.halo || 'rgba(6, 9, 20, .78)'; pen.lineWidth = isPre ? 4 : 5; pen.strokeText(c, -w / 2, lpx * 0.3); }
           pen.restore();
         }
       });

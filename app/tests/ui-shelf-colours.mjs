@@ -25,6 +25,7 @@ async function open(how, media = 'no-preference') {
     globalThis.postMessage = (...args) => { messages.postMessage(window); send(...args); };
   }
   await p.context().route('**/wash-worker.js', async route => {
+    if (how === 'silent') return route.fulfill({ contentType: 'text/javascript', body: 'self.onmessage = () => {};' });
     const response = await route.fetch();
     await route.fulfill({ response, body: `(${card})(${JSON.stringify(how)});\n${await response.text()}` });
   });
@@ -92,9 +93,26 @@ await Promise.all([
     equal(await p.evaluate(() => window.__sheets), jobs, 'no second coat');
   }),
   () => check('with less motion the colours are there at once', async () => {
-    const p = await open('held', 'reduce'); await p.waitForFunction(() => window.__asked > 2); ok((await colour(p)) < COLOUR, 'no colour yet'); await p.evaluate(() => window.__go()); await within(async () => (await colour(p)) > COLOUR, 'the colour comes'); equal(await p.evaluate(() => window.__half), 0, 'in one step');
+    const p = await open('held', 'reduce'); await p.waitForFunction(() => window.__asked > 2); ok((await colour(p)) < COLOUR, 'no colour yet');
+    await p.evaluate(() => {
+      // The first board waited five seconds outside the painter, as when Search is open.
+      const post = Worker.prototype.postMessage, now = performance.now.bind(performance);
+      Worker.prototype.postMessage = function (job, ...more) {
+        if (job?.all?.some(o => o.shelf) && !window.__sheets) performance.now = () => now() + 5000;
+        return post.call(this, job, ...more);
+      };
+      window.__go();
+    });
+    await within(async () => (await colour(p)) > COLOUR, 'the colour comes'); equal(await p.evaluate(() => window.__half), 0, 'in one step');
+    ok(await p.evaluate(() => window.__sheets > 1), 'the next boards still get watercolour');
   }),
   () => check('a card that cannot say when it is done paints them too', async () => { const p = await open('none'); await within(async () => (await colour(p)) > COLOUR, 'the colour comes'); equal(await p.evaluate(() => window.__asked), 0, 'it was not asked'); equal(await p.evaluate(() => window.__line.slice(0, 3)), [1, 2, 3], 'each is begun when the one before is done'); }),
+  () => check('when the card never answers the shelf still gets its colour', async () => {
+    const p = await open('silent');
+    await p.waitForFunction(() => window.__edges.length && document.querySelector('.m-shelf [data-dry]'));
+    await p.waitForFunction(() => !document.querySelector('.m-shelf [data-dry]'), null, { timeout: patient(15000) });
+    ok(await colour(p) > COLOUR, 'filled boards');
+  }),
   () => check('when the card cannot make them the boards are filled flat', async () => { const p = await open('spoilt'); await within(async () => (await colour(p)) > COLOUR, 'the colour comes'); await within(async () => !(await p.$('[data-dry]')), 'nothing goes on waiting'); }),
 ].map((f) => f()));
 await t.finish();

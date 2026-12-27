@@ -252,7 +252,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 /* Escape leaves the paragraph and focuses the sheet. Mark the margin, never frame the words. */
 .mind .sheet[tabindex="-1"]:focus-visible { position:relative; outline:none !important; box-shadow:none !important; }
 @media (forced-colors: active) { .mind .sheet[tabindex="-1"]:focus-visible::before { border-inline-start-color:Highlight !important; } }
-.mind .sheet[tabindex="-1"]:focus-visible::before { content:''; position:absolute; inset-inline-start:calc(-1 * var(--s-3)); top:.2em; height:1.2em; border-inline-start:2px solid var(--focus,var(--accent)); }
+.mind .sheet[tabindex="-1"]:focus-visible::before { content:''; position:absolute; inset-inline-start:calc(-1 * var(--s-3)); top:.2em; height:1.2em; border-inline-start:2px solid var(--focus, var(--accent)); }
 .mind .sheet > :where(:not(:first-child)) { margin-top: var(--s-4); }
 .sheet > .md-block { overflow-clip-margin: 6px; content-visibility: auto; contain-intrinsic-size: auto calc(90 * var(--u)); cursor: text; overflow-wrap: anywhere; }
 .sheet-end { display: block; width: 100%; min-height: calc(120 * var(--u)); cursor: text; }
@@ -399,6 +399,17 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .sheet-links { min-width: calc(280 * var(--u)); max-width: 360px; }
 .sheet-links button { display: flex; justify-content: space-between; gap: var(--s-4); align-items: center; font-family: var(--f-you); }
 .sheet-links i { font: var(--t-1)/1 var(--f-label); color: var(--ink-soft); white-space: nowrap; }
+/* Only in the free space beside the text. */
+.nearby-note { position: absolute; box-sizing: border-box; padding: 0; margin: 0; border: 0; background: none; pointer-events: auto; user-select: none; text-align: start; color: var(--ground-ink); font: var(--t-2)/1.5 var(--f-you); overflow-wrap: anywhere; }
+.nearby-note[hidden] { display: none; }
+.desk-host.only:not(.aside) .nearby-note { display: none; }
+.nearby-title { display: block; font: var(--t-3)/1.35 var(--f-you); color: var(--ground-you, var(--ground-ink)); margin-bottom: .2em; }
+.nearby-words { display: block; color: color-mix(in srgb, var(--ground-ink) 50%, var(--ground-soft)); text-wrap: pretty; }
+.nearby-note:is(:hover, :focus-visible) .nearby-title { text-decoration: underline; text-underline-offset: .18em; }
+.nearby-note:focus-visible { outline: 1px solid currentColor; outline-offset: 4px; }
+.nearby-open { user-select: text; white-space: pre-wrap; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.nearby-open mark { color: inherit; background: color-mix(in srgb, var(--ground-you, var(--ground-ink)) 18%, transparent); }
+
 /* beside a note: the notes it leads to, level with the line that names them, and the sentences that lead here */
 .nts:has(.mg) .nt-side { overflow-y: clip; }
 .mg { position: absolute; left: 0; right: 0; top: 0; }
@@ -736,6 +747,7 @@ html[data-surface=graph]:has(.pictures) #toast { --clear: var(--s-3); } /* under
 .gfoot-hits button:focus-visible, .gc-ties button:focus-visible, .gc-end:focus-visible { outline-offset: -2px !important; box-shadow: inset calc(-8 * var(--u)) 0 0 var(--cloth, transparent) !important; }
 .gc-kind { font: var(--t-1)/1.35 var(--f-label); color: var(--ink-soft); }
 .gc-to { font: var(--t-3)/1.35 var(--f-text); text-wrap: pretty; }
+.gc-to .gc-pre { font-size: 0.82em; opacity: 0.78; }
 :is(.gc-kind, .gc-to, .gc-why) { overflow-wrap: anywhere; }
 /* The card is a leaf of the book the thing is in: its cloth shows behind the outer edge. */
 .gc { position: absolute; right: var(--s-5); top: var(--s-5); bottom: calc(72 * var(--u)); height: fit-content; max-height: calc(100% - 96 * var(--u)); width: calc(344 * var(--u)); display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); background: var(--leaf); color: var(--ink); --soft: var(--ink-soft); z-index: 2; box-shadow: inset calc(-8 * var(--u)) 0 0 var(--cloth, transparent); overflow: auto; }

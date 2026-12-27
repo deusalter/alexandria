@@ -6,10 +6,11 @@
 //   - The look: six real live windows into the person's own shelf (or the ten free classics), 3 across x 2 rows;
 //     clicking one changes the whole page immediately, and at night both the page and all six windows are night.
 //   - One door: "Open your library", always visible at 1280x800 and 1920x1080.
-import { chooseFiles } from '../adding.js';
+import { goOnAdding } from '../adding.js';
 import { A, AGENTS, agentName, api } from '../archive.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
+import { toast } from '../pieces.js';
 import { go } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
@@ -32,6 +33,24 @@ function previewUrl(look, isNight, hasBooks) {
   return `index.html?preview=1&nohint&theme=${encodeURIComponent(look.id)}&light=${encodeURIComponent(light)}${route}`;
 }
 
+let stopPendingBring = null;
+
+function distinctLabels(list) {
+  const byKey = new Map();
+  list.forEach((s, idx) => { const k = `${s.kind || ''}:${s.name}`; (byKey.get(k) || byKey.set(k, []).get(k)).push(idx); });
+  const out = list.map((s) => s.name);
+  for (const idxs of byKey.values()) {
+    if (idxs.length < 2) continue;
+    const segs = idxs.map((i) => String(list[i].path || '').replace(/[\\/]+$/, '').split(/[\\/]/).filter(Boolean));
+    const maxD = Math.max(...segs.map((a) => a.length));
+    for (let d = 2; d <= maxD; d++) {
+      const cand = segs.map((a) => a.slice(-d).join(' / '));
+      if (new Set(cand).size === cand.length || d === maxD) { idxs.forEach((i, n) => { out[i] = cand[n] || list[i].name; }); break; }
+    }
+  }
+  return out;
+}
+
 export function mountPharosSetup(host, { onOpenLibrary, onBringIn } = {}) {
   const hasBooks = () => (A.works || []).some((w) => !w.guide) || (A.manuscripts || []).length > 0;
   const sourcesBox = h('div', { class: 'ph-sources' });
@@ -43,7 +62,7 @@ export function mountPharosSetup(host, { onOpenLibrary, onBringIn } = {}) {
   const looksGrid = h('div', { class: 'ph-looks', role: 'radiogroup', 'aria-label': 'The look' });
 
   const openBtn = h('button', {
-    type: 'button', class: 'ph-open-lib',
+    type: 'button', class: 'primary ph-open-lib',
     onclick: () => { if (onOpenLibrary) onOpenLibrary(); else go('#library', { replace: true }); },
   }, 'Open your library');
 
@@ -57,46 +76,82 @@ export function mountPharosSetup(host, { onOpenLibrary, onBringIn } = {}) {
   host.append(page);
 
   // ---- Band 1: On this computer (real discovered sources only) ----
-  const bringSource = (src) => {
-    if (onBringIn) onBringIn();
+  let discovered = [];
+  let showAllSources = false;
+  const bringSource = async (src, btn) => {
     if (src.kind === 'obsidian') {
       store.set('movein.path', src.path);
+      try { sessionStorage.setItem('movein.auto', src.path); } catch {}
       go('#human-memory/movein');
-    } else if (src.kind === 'calibre') {
+      return;
+    }
+    if (src.kind === 'calibre') {
       store.set('calibre.folder', src.path);
       go('#library/calibre');
-    } else {
-      chooseFiles();
+      return;
+    }
+    if (!btn || btn.disabled) return;
+    btn.disabled = true;
+    const prev = btn.textContent;
+    btn.textContent = 'Bringing in…';
+    try {
+      const res = await api('POST', '/api/import/found/bring', { kind: src.kind, path: src.path });
+      const syncDone = (res?.sources?.imported?.length || 0) + (res?.sources?.completed?.length || 0) > 0;
+      const queuedIds = new Set((res?.items || []).map((x) => x.id).filter(Boolean));
+      if (syncDone) {
+        if (onBringIn) onBringIn();
+      } else if (queuedIds.size && onBringIn) {
+        stopPendingBring?.();
+        const offDone = on('import:done', (item) => {
+          if (!queuedIds.has(item?.id)) return;
+          offDone(); stopPendingBring = null; onBringIn();
+        });
+        stopPendingBring = offDone;
+      }
+      if (queuedIds.size) goOnAdding();
+      if (!page.isConnected) return;
+      go(queuedIds.size ? '#library' : '#sources', { replace: true });
+    } catch (e) {
+      if (page.isConnected) {
+        btn.disabled = false;
+        btn.textContent = prev;
+        toast(e?.message || 'Could not bring in this folder.', 6000);
+      }
     }
   };
 
   const renderSources = (list) => {
+    discovered = Array.isArray(list) ? list.filter((s) => s && s.name && s.path) : [];
+    const labels = distinctLabels(discovered);
     sourcesBox.replaceChildren();
-    const real = Array.isArray(list) ? list.filter((s) => s && s.name && s.path) : [];
-    if (real.length) {
-      real.slice(0, 3).forEach((src) => {
-        sourcesBox.append(h('div', { class: 'ph-source-row' },
+    const visible = showAllSources ? discovered : discovered.slice(0, 3);
+    if (visible.length) {
+      const listEl = h('div', { class: showAllSources ? 'ph-sources-list is-open' : 'ph-sources-list' });
+      visible.forEach((src, i) => {
+        const bringBtn = h('button', { type: 'button', class: 'ph-bring' }, 'Bring in');
+        bringBtn.onclick = () => bringSource(src, bringBtn);
+        listEl.append(h('div', { class: 'ph-source-row' },
           h('div', { class: 'ph-source-meta' },
-            h('span', { class: 'ph-source-name' }, src.name),
+            h('span', { class: 'ph-source-name' }, labels[i]),
             h('span', { class: 'ph-source-kind' }, KIND_LABELS[src.kind] || src.kind || ''),
           ),
-          h('button', { type: 'button', class: 'ph-bring', onclick: () => bringSource(src) }, 'Bring in'),
+          bringBtn,
         ));
       });
+      sourcesBox.append(listEl);
     } else {
       sourcesBox.append(h('div', { class: 'ph-source-row' },
         h('div', { class: 'ph-source-meta' }, h('span', { class: 'ph-source-name' }, 'Begin with ten books')),
-        h('button', {
-          type: 'button', class: 'ph-bring',
-          onclick: () => { if (onBringIn) onBringIn(); go('#library/classics'); },
-        }, 'Bring them in'),
+        h('button', { type: 'button', class: 'ph-bring', onclick: () => go('#library/classics') }, 'Bring them in'),
       ));
     }
+    const extra = discovered.length - 3;
     sourcesBox.append(h('div', { class: 'ph-source-row ph-source-other' },
-      h('button', {
-        type: 'button', class: 'ph-other',
-        onclick: () => { if (onBringIn) onBringIn(); go('#human-memory/movein'); },
-      }, 'Another folder'),
+      extra > 0 ? h('button', {
+        type: 'button', class: 'ph-other ph-more-sources',
+        onclick: () => { showAllSources = !showAllSources; renderSources(discovered); },
+      }, showAllSources ? 'Show fewer' : `Show ${extra} more`) : null,
+      h('button', { type: 'button', class: 'ph-other', onclick: () => go('#human-memory/movein') }, 'Another folder'),
     ));
   };
 

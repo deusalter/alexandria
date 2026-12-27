@@ -42,10 +42,6 @@ process.on('message', async msg => {
     await index.waitForColdIndex();
     await index.folderList;
   }
-  if (msg === 'discovery') {
-    const { roomOf } = await import('../../server/connections/thoughts-kept.mjs');
-    await roomOf(dir).going;
-  }
   process.send({ pause: await sample() });
 });
 process.send({ base: 'http://127.0.0.1:' + srv.port, token: srv.token, pause: await sample() });

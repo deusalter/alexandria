@@ -186,8 +186,18 @@ function paint(canvas, what) {
     }
     ink(g, INK); canvas.removeAttribute('data-dry');
   };
-  // The shared queue checks this again just before sending a job.
-  Wash.away([job], ([picture]) => {
+  // A whole row shares the wait. A slow card can answer every request and
+  // still take many seconds to reach the last spine. Use the flat colours
+  // for boards still in line, without giving up a sheet already painted.
+  const before = look.painted;
+  const needed = () => {
+    if (!wanted() || reuse()) return false;
+    // Only time spent drawing earlier boards counts, not startup or a pause behind Search.
+    if (look.painted - before < 4000) return true;
+    failed(); return false;
+  };
+  Wash.away([job], ([picture], painted) => {
+    look.painted += painted;
     remember(key, picture);
     if (wanted()) {
       const wet = h('canvas', { width: canvas.width, height: canvas.height }), pen = wet.getContext('2d');
@@ -195,7 +205,7 @@ function paint(canvas, what) {
       soak(canvas, wet);
     }
     if (sheets.get(key) !== picture) picture.close();
-  }, { wanted: () => wanted() && !reuse(), failed });
+  }, { wanted: needed, failed });
 }
 /** The colour spreads in the drawing that already stands there: softly when it was long in coming, quickly when it was all but there. */
 function soak(canvas, wet) {
@@ -214,7 +224,7 @@ export function shelf(el, ctx) {
   el.classList.add('m-shelf', 'even');
   const line = h('canvas', { class: 'm-line' }), under = h('i', { class: 'm-under' }), stage = h('div', { class: 'm-stage' });
   el.append(stage);
-  let now = ctx, p = null, look = null, size = '', rows = [], shown = new Map(), watch = null;
+  let now = { ...ctx }, p = null, look = null, size = '', rows = [], shown = new Map(), watch = null;
   const night = () => document.documentElement.dataset.light === 'night';
   const unit = () => scale * textZoom();
 
@@ -227,7 +237,7 @@ export function shelf(el, ctx) {
     known.clear();
     const u = unit(), css = getComputedStyle(el), W = el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight), room = now.room ? now.room() : { row: el.clientHeight, case: el.clientHeight };
     const books = now.all.map((w) => ({ id: w.id, title: spineTitle(titleOf(w)), mm: w.heightMm || (w.id.startsWith('ms-') ? 240 : 0), thick: w.spineMm || (w.id.startsWith('ms-') ? 30 : 0), reading: /reading/i.test(w.status || ''), marks: w.annotationCount, times: w.timesRead, came: w.lastOpened || w.acquired, least: hasPicture(w) ? 0 : 62 * u + Math.max(longest(titleOf(w), (word) => widthOf(word, 16 * u, 'cover')), longest(w.author || '', (word) => widthOf(word, 15 * u, 'cover'))) }));
-    look = { u, night: night(), index: 0 };
+    look = { u, night: night(), index: 0, painted: 0 };
     const at = (wide) => plan({ books, groups: now.groups || [{ name: '', ids: books.map((b) => b.id) }], W: wide, H: room.row, caseH: room.case, u, room: now.roomOrder, journal: !!now.bind, preview: now.preview, chosen: now.selected, still: now.still, air: now.bare ? 60 : 130, measure: widthOf, nameWide });
     p = at(W);
     if (now.index) { look.index = now.index(!!p.scrolls); if (look.index) p = at(W - look.index); }
@@ -337,9 +347,10 @@ export function shelf(el, ctx) {
   // A cover whose file has gone: the book is drawn again without one.
   function lost(w) { w.coverLost = true; const r = p.mode === 'case' && rowOf(w.id); if (r) paintCase(r); else if (el.isConnected) draw(); }
   el._update = (c) => {
-    const was = now, same = c.all === was.all && c.groups === was.groups; const before = el._chosen;
+    const was = now, same = c.all === was.all && c.groups === was.groups && c.preview === was.preview; const before = el._chosen;
     now = c; el._chosen = c.selected;
     if (!p) return;
+    if (same && before === c.selected && c.bind && !c.first && sizeNow() === size) return;
     if (p.mode === 'case' && same) { for (const id of new Set([before, c.selected])) { const r = rowOf(id); if (r && (r.done || id === c.selected)) paintCase(r); } /* the chosen book is there at once, to be said, whether or not its row has been come to */ bringIn(c.selected, true, c.first); } else draw();
   };
   el._chosen = ctx.selected;

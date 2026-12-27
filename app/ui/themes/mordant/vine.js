@@ -27,7 +27,7 @@ export function painted(z, night) {
     layers: [...pots.map((blobs, i) => layer(rgb(PIG[i]), blobs, { seed: i })), layer([.42, .2, .08], hearts, { dens: .8, wob: z })] }], ([picture]) => {
     const all = document.createElement('canvas'); glaze(all, picture, night);
     const wide = all.width / ACROSS; mine.cells = {};
-    CELLS.forEach((name, c) => { const one = document.createElement('canvas'); one.width = one.height = Math.ceil(wide); one.getContext('2d').drawImage(all, -(c % ACROSS) * wide, -Math.floor(c / ACROSS) * wide); mine.cells[name] = one.toDataURL(); });
+    CELLS.forEach((name, c) => { const one = document.createElement('canvas'); one.width = one.height = Math.ceil(wide); one.getContext('2d', { willReadFrequently: true }).drawImage(all, -(c % ACROSS) * wide, -Math.floor(c / ACROSS) * wide); mine.cells[name] = one.toDataURL(); });
     if (coat === mine) document.querySelectorAll('.m-tint:not([href])').forEach((e) => colour(e, mine.cells));
   });
   return null;
@@ -56,7 +56,7 @@ const TALL = 132, SPRAY = [[-20, 48, 1.5], [-62, 62, 1.3], [-46, 22, 1.05], [-88
 
 const drawn = new WeakMap(); // the page laid out again with nothing moved in it keeps its vine: a long chapter has a long one
 export function vine(el, ctx) {
-  const P = ctx.page; if (!P || !P.items || !P.right.offsetWidth) return; // no margin, no vine
+  const P = ctx.page; if (!P || !P.items || (!P.right.offsetWidth && !P.page.classList.contains('full-book'))) return; // no margin, no vine
   const pageR = P.page.getBoundingClientRect(), bodyR = P.body.getBoundingClientRect(), rightR = P.right.getBoundingClientRect();
   // the page may be drawn zoomed on a large monitor (--ax-scale): rects come back zoomed, offsets do not
   const z = parseFloat(getComputedStyle(P.body).zoom) || 1, marginRight = rightR.right - pageR.left;
@@ -65,14 +65,16 @@ export function vine(el, ctx) {
   const x0 = Math.min(marginRight + 20 * z, pageR.width - 20 * z); // clear of the words on one side and of the window’s scroll bar on the other
   // In the Studio the leaves run with the text past a vine that stands still, so there it is all but straight.
   const sway = P.layer ? 2.6 * z : Math.min(8 * z, Math.max(2, Math.min(x0 - marginRight - 10 * z, pageR.width - x0 - 8 * z)));
-  const top = bodyR.top - pageR.top, H = P.body.offsetHeight * z, look = { z, ink, cells: painted(z, night) };
+  // Studio draws its leaves separately as notes enter the margin. A bare
+  // stem needs no painted flowers or leaves.
+  const top = bodyR.top - pageR.top, H = P.body.offsetHeight * z, look = { z, ink, cells: P.layer && !reader ? null : painted(z, night) };
   const book = (reader && kit.A.get(P.id)?.workId) || P.id || '', seed = G.hashStr(P.id || 'vine') % 997, r = G.rng(seed);
   // The flower stands where the chapter begins, not at the head of its other pages, and never where a note is.
   const title = P.col.querySelector('.text-head'), notes = (P.items.right || []).filter((it) => it.el.parentNode === P.right && it._top != null);
   const flowers = reader && (scrolled || !title || !P.seen || !!P.seen(title)) && !notes.some((it) => it._top < TALL + 8);
   const foot = P.right.classList.contains('brim') ? rightR.bottom - pageR.top - 24 * z : Infinity; // a margin that scrolls: what is below is not in sight
   // It ends with its chapter: the next one has a flower of its own at its head.
-  const end = top + H + (reader && scrolled ? -18 * z : scrolled ? 0 : 40), head = top + (flowers ? TALL * z : 0), g = kit.shape('svg', { class: 'm-vine', width: pageR.width, height: end + 20 * z });
+  const end = top + H + (reader && scrolled ? -18 * z : scrolled ? 0 : 40), head = top + (flowers ? TALL * z : 0), g = kit.shape('svg', { class: 'm-vine', 'aria-hidden': 'true', width: pageR.width, height: end + 20 * z });
   const marks = Math.min(SPRAY.length, P.chapter?.marks?.length || 0), shape = [P.id, x0, z, head, end, sway, night].join(), key = [shape, pageR.width, marginRight, flowers, marks, foot, P.right.offsetWidth, notes.map((it) => it._top + it.kind)].join(), was = drawn.get(P);
   if (!P.layer && was?.key === key) { if (look.cells) was.g.querySelectorAll('.m-tint:not([href])').forEach((e) => colour(e, look.cells)); el.append(was.g); return; }
   const slow = kit.wander(seed), quick = kit.wander(seed + 7), xAt = (y) => x0 + sway * (.72 * slow((y - head) / (150 * z)) + .28 * quick((y - head) / (52 * z))) * Math.min(1, Math.max(0, y - head) / (70 * z));
@@ -105,11 +107,17 @@ export function vine(el, ctx) {
   });
   if (P.layer) { // the text runs under the vine: the leaves go with it
     const s = kit.shape('svg', { class: 'm-leaves' }); P.layer.append(s); let count = 0;
-    P.onNotes = () => { const l = P.notes(); for (const it of l) it.leaf ??= count++; s.replaceChildren(); leaves(s, l, 0, x0 - (bodyR.left - pageR.left)); };
+    P.onNotes = () => {
+      const l = P.notes();
+      for (const it of l) it.leaf ??= count++;
+      if (l.length) look.cells = painted(z, night);
+      s.replaceChildren();
+      leaves(s, l, 0, x0 - (bodyR.left - pageR.left));
+    };
   } else leaves(g, notes, top);
 
   if (flowers) {
-    const pig = dyeOf(book), wide = Math.min(1, (P.right.offsetWidth - 16) / 134), at = (x, y) => [x0 + x * wide * z, top + y * z], twigs = [], heads = [];
+    const pig = dyeOf(book), wide = Math.min(1, ((P.right.offsetWidth || 150) - 16) / 134), at = (x, y) => [x0 + x * wide * z, top + y * z], twigs = [], heads = [];
     const twig = (x, y, x1, y1) => twigs.push(`M${n(x0)} ${n(head)}C${n(x0)} ${n(head - 34 * z)} ${n(x1)} ${n(y1)} ${n(x)} ${n(y)}`);
     for (let i = 0; i < marks; i++) { const [dx, dy, size] = SPRAY[i], [x, y] = at(dx, dy); twig(x, y, x + 5 * z, y + (TALL - dy) * .55 * z); heads.push(piece('open', pig, x, y, (r() - .5) * 50, size, look)); }
     if (!marks) { const [x, y] = at(-30, 66); twigs.push(`M${n(x0)} ${n(head)}C${n(x0 + 2 * z)} ${n(top + 46 * z)} ${n(x + 8 * z)} ${n(top + 14 * z)} ${n(x + 1 * z)} ${n(y - 10 * z)}`); heads.push(piece('bud', pig, x, y, 188, 1.35, look)); }

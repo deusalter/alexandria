@@ -3,8 +3,8 @@
 // answered. On a slow computer that says more than so many real milliseconds, in which an answer may not have come.
 const STEP = 250; // so that a timer set by a timer has its turn too
 const asked = new WeakMap(); // page: its questions on their way
-// Never over: the stream of what changes, and what the page tells the server without reading the answer.
-const endless = (r) => r.resourceType() === 'eventsource' || /\/api\/(events|discoveries\/activity)\b/.test(r.url());
+// The archive change stream stays open.
+const endless = (r) => r.resourceType() === 'eventsource' || /\/api\/events\b/.test(r.url());
 
 /** The pages of this context have a clock that can be moved on. To be called before the first of them is opened. */
 export async function ownTime(context) {

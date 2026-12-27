@@ -115,9 +115,58 @@ await check('3 and 10 projects render hero sheets with tail thread labels, order
   equal(tabs.length, 3, 'all 3 works of shared project shown');
   ok(tabs[0].includes('Volume I') && tabs[1].includes('Volume II') && tabs[1].includes('planned') && tabs[2].includes('Film'), `works keep project order with honest labels: ${tabs.join(' | ')}`);
 
-  // Clicking Volume II switches the hero sheets live
+  // Clicking Volume II switches the hero sheets live, then return to Volume I (drafted sheets + sewn threads)
   await p.locator('.sp-work-tab').nth(1).click();
   ok((await p.locator('.sp-hero-strip').textContent()).includes('The Melt'), 'clicking a work tab switches hero sheets');
+  await p.locator('.sp-work-tab').nth(0).click();
+  await p.waitForSelector('.sp-sheet.form-draft .sp-stopped-mark');
+  await p.waitForSelector('.sp-sew-name.is-first');
+
+  // Contrast check across all 11 themes, day and night: leaf-paper words and first sewn thread name >= 4.5:1
+  const { checked: contrastChecked, bad: contrastFailures } = await p.evaluate(async () => {
+    const { dress } = await import('/ui/js/loader.js');
+    const themes = [...document.querySelectorAll('link[data-lazy^="themes/"], link[href^="themes/"]')]
+      .map((l) => /themes\/([\w-]+)\//.exec(l.getAttribute('href') || l.dataset.lazy || '')?.[1])
+      .filter((x, i, a) => x && a.indexOf(x) === i);
+    const cv = document.createElement('canvas'); cv.width = cv.height = 1;
+    const ctx2 = cv.getContext('2d');
+    const rgb = (c) => { ctx2.clearRect(0, 0, 1, 1); ctx2.fillStyle = c; ctx2.fillRect(0, 0, 1, 1); return [...ctx2.getImageData(0, 0, 1, 1).data.slice(0, 3)]; };
+    const lum = ([r, g, b]) => [r, g, b].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0);
+    const ratio = (a, b) => { const l1 = lum(rgb(a)), l2 = lum(rgb(b)); return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05); };
+    const bad = [];
+    let checked = 0;
+    for (const th of themes) {
+      await dress(th);
+      for (const lt of ['day', 'night']) {
+        document.documentElement.dataset.theme = th;
+        document.documentElement.dataset.light = lt;
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const ground = getComputedStyle(document.body).backgroundColor;
+        const checks = [
+          ['draft-body', '.sp-sheet.form-draft .sp-sheet-body', '.sp-sheet.form-draft', 'color'],
+          ['draft-foot', '.sp-sheet.form-draft .sp-sheet-foot', '.sp-sheet.form-draft', 'color'],
+          ['draft-here', '.sp-sheet.form-draft .sp-stopped-mark', '.sp-sheet.form-draft', 'color'],
+          ['leaf-prose', '.sp-leaf-prose', '.sp-leaf-front', 'color'],
+          ['thought-text', '.sp-thought-text', '.sp-thought-slip', 'color'],
+          ['sew-first', '.sp-sew-name.is-first', null, 'fill'],
+        ];
+        for (const [name, fgSel, bgSel, prop] of checks) {
+          const fgEl = document.querySelector(fgSel), bgEl = bgSel ? document.querySelector(bgSel) : null;
+          if (!fgEl) { bad.push(`${th}/${lt} missing ${name}`); continue; }
+          const fg = getComputedStyle(fgEl)[prop];
+          const bg = bgEl ? getComputedStyle(bgEl).backgroundColor : ground;
+          checked++;
+          const cr = ratio(fg, bg);
+          if (cr < 4.5) bad.push(`${th}/${lt} ${name}: ${cr.toFixed(2)} (${fg} on ${bg})`);
+        }
+      }
+    }
+    document.documentElement.dataset.theme = 'mordant';
+    document.documentElement.dataset.light = 'day';
+    return { checked, bad };
+  });
+  ok(contrastChecked >= 132, `checked all 11 themes x day/night x 6 surfaces (${contrastChecked})`);
+  equal(contrastFailures.length, 0, `all 11 themes day/night meet 4.5:1 contrast: ${contrastFailures.join('; ')}`);
 
   // Active projects below: no micro-bars, real leaf prose, pinned thought slip
   equal(await p.locator('.sp-active-grid .sp-micro').count(), 0, 'no tiny micro-bars under active project titles');
