@@ -91,6 +91,7 @@ function hear(item) {
   if (item.state === 'done' || item.state === 'cancelled') {
     queue.delete(item.id); over.add(item.id); api('POST', '/api/import/' + item.id, { action: 'dismiss' }).catch(() => {});
     if (item.state === 'done') {
+      emit('import:done', item);
       if (item.highlights) {
         hlSummary.files += 1;
         hlSummary.placed += Number(item.highlights.placed) || 0;

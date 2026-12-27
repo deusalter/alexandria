@@ -26,6 +26,7 @@ import {
   findCalibreLibraryPath,
 } from '../import/calibre.mjs';
 import { findAllSources } from '../find-sources.mjs';
+import { importZoteroDataDirectory, importZoteroDirectory } from '../scholar/zotero.mjs';
 
 const ASSET_MIME = {
   '.png': 'image/png',
@@ -259,6 +260,63 @@ export const routes = [
       const only = onlyParam ? onlyParam.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean) : undefined;
       const result = await findAllSources(archiveDir, { only });
       sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/import/found/bring',
+    async handler(req, res, { archiveDir, httpError, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req);
+      const kind = typeof body?.kind === 'string' ? body.kind.trim().toLowerCase() : '';
+      const rawPath = typeof body?.path === 'string' ? body.path.trim() : '';
+      if (!['books', 'zotero'].includes(kind) || !rawPath) throw httpError(400, 'Choose a discovered books folder or Zotero library to bring in.');
+      const norm = async (p) => { const r = await fs.realpath(p).catch(() => path.resolve(p)); return process.platform === 'win32' ? r.toLowerCase() : r; };
+      const targetKey = await norm(rawPath), found = await findAllSources(archiveDir, { only: [kind] });
+      let matched = null;
+      for (const item of Array.isArray(found[kind]) ? found[kind] : []) if ((await norm(item.path)) === targetKey) { matched = item; break; }
+      if (!matched) throw httpError(403, 'This folder was not found among your discovered sources.');
+      const queue = getImportQueue(archiveDir), matchedReal = await fs.realpath(matched.path).catch(() => path.resolve(matched.path));
+      const inside = (root, cand) => { if (!root || !cand) return false; const r = path.relative(root, cand); return !r.startsWith('..') && !path.isAbsolute(r); };
+      const queueDirect = async (dir, boundary, collection) => {
+        const out = [];
+        for (const ent of await fs.readdir(dir, { withFileTypes: true }).catch(() => [])) {
+          if (!ent.isFile() || !/\.(?:epub|pdf)$/i.test(ent.name)) continue;
+          const fileReal = await fs.realpath(path.join(dir, ent.name)).catch(() => null);
+          if (inside(boundary, fileReal)) out.push(...(await queue.enqueuePath(fileReal, { collections: [collection], allowOutsideArchive: true })));
+        }
+        return out;
+      };
+      if (kind === 'books') {
+        const items = await queueDirect(matchedReal, matchedReal, matched.name);
+        if (!items.length) throw httpError(400, 'No readable books were found in this folder.');
+        sendJson(res, 202, { kind: 'books', total: items.length, items });
+        return;
+      }
+      let sources = await importZoteroDataDirectory(archiveDir, matchedReal), zoteroErr = null;
+      const items = [];
+      if (sources) {
+        const liveFiles = Array.isArray(sources.liveStorageFiles) ? sources.liveStorageFiles : [];
+        delete sources.liveStorageFiles;
+        for (const fileReal of liveFiles) {
+          items.push(...(await queue.enqueuePath(fileReal, { collections: [matched.name || 'Zotero'], allowOutsideArchive: true })));
+        }
+      } else {
+        const top = await fs.readdir(matchedReal, { withFileTypes: true }).catch(() => []);
+        if (top.some((e) => e.isFile() && /\.(?:rdf|bib|ris|json)$/i.test(e.name))) {
+          try { sources = await importZoteroDirectory(archiveDir, matchedReal); } catch (err) { zoteroErr = err; }
+        }
+        const storageReal = await fs.realpath(path.join(matchedReal, 'storage')).catch(() => null);
+        if (inside(matchedReal, storageReal) && (await fs.stat(storageReal).catch(() => null))?.isDirectory()) {
+          for (const sub of await fs.readdir(storageReal, { withFileTypes: true }).catch(() => [])) {
+            if (!sub.isDirectory()) continue;
+            const subReal = await fs.realpath(path.join(storageReal, sub.name)).catch(() => null);
+            if (inside(storageReal, subReal)) items.push(...(await queueDirect(subReal, storageReal, matched.name || 'Zotero')));
+          }
+        }
+      }
+      const refCount = (sources?.imported?.length || 0) + (sources?.completed?.length || 0) + (sources?.skipped?.length || 0);
+      if (!refCount && !items.length) throw zoteroErr || httpError(400, 'No references or readable books were found in this Zotero library.');
+      sendJson(res, items.length ? 202 : 200, { kind: 'zotero', total: items.length, items, sources });
     },
   },
   {

@@ -4,7 +4,9 @@
 // first-run auto-launch on empty archive, resume half-way once, Skip for good, and never
 // auto-launching on an existing archive.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
 
 const runner = createRunner();
@@ -123,12 +125,129 @@ try {
     }
     if (nightCheck.diff < 100) throw new Error('Open your library has weak contrast in Legenda night: ' + JSON.stringify(nightCheck));
 
+    // Bring in on Obsidian opens Move in directly into its folder scan without prematurely ticking off pharos.done; Back returns to Make it yours
+    let dryRunPath = null;
+    await page.route('**/api/notes/import/obsidian/dry-run', async (r) => {
+      try { dryRunPath = JSON.parse(r.request().postData() || '{}').vaultPath || null; } catch {}
+      await r.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify({ vaultPath: '/tmp/field-notes', vaultName: 'Field Notes Vault', totalNotes: 12, totalAttachments: 0, folders: [{ path: 'Journal', notes: 12, attachments: 0, suggestedAction: 'notes' }] }),
+      });
+    });
     await page.locator('.ph-source-row', { hasText: 'Field Notes Vault' }).locator('.ph-bring').click();
     await page.waitForFunction(() => location.hash.startsWith('#human-memory/movein'));
-    const savedPath = await page.evaluate(() => window.AX?.store?.get('movein.path', ''));
-    if (savedPath !== '/tmp/field-notes') throw new Error('Bring in did not prefill movein.path: ' + savedPath);
+    await page.waitForSelector('.mv-table, .mv-nb, .mv-go', { timeout: 8000 }).catch(() => {});
+    const savedPath = await page.evaluate(() => ({ path: window.AX?.store?.get('movein.path', ''), done: window.AX?.store?.get('pharos.done', false) }));
+    if (savedPath.path !== '/tmp/field-notes' || dryRunPath !== '/tmp/field-notes') throw new Error('Bring in did not scan vault directly: ' + JSON.stringify({ savedPath, dryRunPath }));
+    if (savedPath.done) throw new Error('Clicking Bring in on Obsidian must not tick off pharos.done before import');
+    await page.goBack();
+    await page.waitForSelector('.ph-setup .ph-win-frame');
+
     if (errors.length) throw new Error('Page errors: ' + errors.join(' | '));
     await ctx.close();
+  });
+
+  await runner.check('Make it yours: Show N more, duplicate names, nested-vault boundary, stop/fail leaves incomplete, and real Zotero sqlite references', async () => {
+    const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-pharos-home-'));
+    const docsDir = path.join(fakeHome, 'Documents'), nestedBooks = path.join(docsDir, 'Books'), vaultDir = path.join(docsDir, 'PrivateVault'), zoteroDir = path.join(fakeHome, 'Zotero'), outsideDir = path.join(fakeHome, 'PrivateOutside');
+    for (const d of [nestedBooks, vaultDir, zoteroDir, outsideDir]) fs.mkdirSync(d, { recursive: true });
+    for (const p of [path.join(docsDir, 'direct.pdf'), path.join(nestedBooks, 'nested.pdf'), path.join(outsideDir, 'secret.pdf')]) fs.writeFileSync(p, '%PDF-1.4\n%%EOF\n');
+    fs.writeFileSync(path.join(vaultDir, 'secret.md'), '# Private vault note\nMust never be queued.\n');
+    const obsCfg = path.join(fakeHome, 'obsidian.json');
+    fs.writeFileSync(obsCfg, JSON.stringify({ vaults: { v1: { path: vaultDir, open: true, ts: 100 } } }));
+    const zdb = new DatabaseSync(path.join(zoteroDir, 'zotero.sqlite'));
+    zdb.exec("CREATE TABLE itemTypes(itemTypeID INTEGER PRIMARY KEY,typeName TEXT);CREATE TABLE items(itemID INTEGER PRIMARY KEY,itemTypeID INTEGER,key TEXT);CREATE TABLE deletedItems(itemID INTEGER PRIMARY KEY);CREATE TABLE fields(fieldID INTEGER PRIMARY KEY,fieldName TEXT);CREATE TABLE itemDataValues(valueID INTEGER PRIMARY KEY,value TEXT);CREATE TABLE itemData(itemID INTEGER,fieldID INTEGER,valueID INTEGER);CREATE TABLE creatorTypes(creatorTypeID INTEGER PRIMARY KEY,creatorType TEXT);CREATE TABLE creators(creatorID INTEGER PRIMARY KEY,firstName TEXT,lastName TEXT,fieldMode INTEGER);CREATE TABLE itemCreators(itemID INTEGER,creatorID INTEGER,creatorTypeID INTEGER,orderIndex INTEGER);CREATE TABLE itemAttachments(itemID INTEGER PRIMARY KEY,parentItemID INTEGER,path TEXT,contentType TEXT);INSERT INTO itemTypes VALUES(1,'journalArticle'),(2,'attachment');INSERT INTO items VALUES(1,1,'PHAROS01'),(2,2,'SYM00001'),(3,2,'TRASH001');INSERT INTO deletedItems VALUES(3);INSERT INTO fields VALUES(1,'title'),(2,'date'),(3,'url');INSERT INTO itemDataValues VALUES(1,'The Alexandrian Pharos'),(2,'2024'),(3,'https://example.org/pharos');INSERT INTO itemData VALUES(1,1,1),(1,2,2),(1,3,3);INSERT INTO creatorTypes VALUES(1,'author');INSERT INTO creators VALUES(1,'Eratosthenes','of Cyrene',0);INSERT INTO itemCreators VALUES(1,1,1,0);INSERT INTO itemAttachments VALUES(2,1,'storage:escape.pdf','application/pdf'),(3,1,'storage:trashed.pdf','application/pdf');");
+    zdb.close();
+    const zotPrivate = path.join(zoteroDir, 'private-sibling'), zotSymDir = path.join(zoteroDir, 'storage', 'SYM00001'), zotTrashDir = path.join(zoteroDir, 'storage', 'TRASH001');
+    for (const d of [zotPrivate, zotSymDir, zotTrashDir]) fs.mkdirSync(d, { recursive: true });
+    fs.writeFileSync(path.join(zotPrivate, 'secret-sibling.pdf'), '%PDF-1.4\n%%EOF\n');
+    fs.writeFileSync(path.join(zotTrashDir, 'trashed.pdf'), '%PDF-1.4\n%%EOF\n');
+    try { fs.symlinkSync(path.join(zotPrivate, 'secret-sibling.pdf'), path.join(zotSymDir, 'escape.pdf')); } catch {}
+    const env = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome, ALEXANDRIA_FIND_HOME: fakeHome, ALEXANDRIA_OBSIDIAN_CONFIG: obsCfg, ALEXANDRIA_ZOTERO_PROFILE_DIR: path.join(fakeHome, 'no-zot'), ALEXANDRIA_CALIBRE_CONFIG: path.join(fakeHome, 'no-cal.json') };
+    const foundSrv = await startRealServer({ env });
+    try {
+      const postBring = (body) => fetch(`${foundSrv.baseUrl}/api/import/found/bring`, { method: 'POST', headers: { ...foundSrv.headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      if ((await postBring({ kind: 'books', path: outsideDir })).status !== 403) throw new Error('Expected 403 for undiscovered folder');
+      const docRes = await postBring({ kind: 'books', path: docsDir });
+      if (docRes.status !== 202) throw new Error('Expected 202 for Documents bring-in, got ' + docRes.status);
+      const queuedNames = ((await docRes.json()).items || []).map((x) => x.filename);
+      if (JSON.stringify(queuedNames) !== JSON.stringify(['direct.pdf'])) throw new Error('Documents bring-in leaked nested files: ' + JSON.stringify(queuedNames));
+
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+      await authenticateContext(ctx, foundSrv);
+      const page = await ctx.newPage();
+      page.setDefaultTimeout(process.env.CI ? 25000 : 12000);
+      await page.route('**/api/import/found', (r) => r.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify({
+          obsidian: [{ kind: 'obsidian', name: 'Vault One', path: '/tmp/v1' }], calibre: [{ kind: 'calibre', name: 'Calibre One', path: '/tmp/c1' }],
+          zotero: [{ kind: 'zotero', name: 'Zotero', path: zoteroDir }],
+          books: [{ kind: 'books', name: 'Books', path: nestedBooks }, { kind: 'books', name: 'Books', path: path.join(fakeHome, 'Downloads', 'Books') }],
+        }),
+      }));
+      await page.goto(`${foundSrv.baseUrl}/ui/index.html?nohint&theme=mordant&light=day#pharos?station=5`);
+      await page.waitForSelector('.ph-more-sources');
+      if (await page.locator('.ph-source-row .ph-bring').count() !== 3) throw new Error('Expected 3 visible sources before expanding');
+      await page.locator('.ph-more-sources').click();
+      if (await page.locator('.ph-source-row .ph-bring').count() !== 5) throw new Error('Expected all 5 sources after Show more');
+      const dupText = await page.locator('.ph-sources').textContent();
+      if (!dupText.includes('Documents / Books') || !dupText.includes('Downloads / Books')) throw new Error('Duplicate Books names not disambiguated: ' + dupText);
+
+      // Stopping/failing queued Books bring-in before any book succeeds must NOT mark pharos.done
+      await page.locator('.ph-source-row', { hasText: 'Documents / Books' }).locator('.ph-bring').click();
+      await page.waitForSelector('.page.library', { timeout: 10000 });
+      await page.waitForFunction(async () => {
+        const data = await (await fetch('/api/import')).json();
+        const active = (data.items || []).filter((x) => x.state === 'waiting' || x.state === 'reading');
+        for (const it of active) await fetch(`/api/import/${it.id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"action":"cancel"}' });
+        return active.length === 0;
+      }, null, { timeout: 8000 });
+      if (await page.evaluate(() => window.AX?.store?.get('pharos.done', false))) throw new Error('Stopped/failed bring-in must not mark pharos.done');
+
+      // Real native Zotero sqlite library -> unattached reference arrives in Scholar & marks done
+      await page.goto(`${foundSrv.baseUrl}/ui/index.html?nohint&theme=mordant&light=day#pharos?station=5`);
+      const zotBtn = page.locator('.ph-source-row', { hasText: 'Zotero' }).locator('.ph-bring');
+      await zotBtn.waitFor({ state: 'visible', timeout: 10000 });
+      const [zotResp] = await Promise.all([
+        page.waitForResponse((r) => r.url().includes('/api/import/found/bring') && r.request().method() === 'POST', { timeout: 10000 }),
+        zotBtn.click(),
+      ]);
+      if (!zotResp.ok()) throw new Error(`Zotero bring-in HTTP ${zotResp.status()}: ${await zotResp.text()}`);
+      const zotBody = await zotResp.json();
+      if (zotBody.total !== 0) throw new Error('Escaping symlink and trashed PDF must not be queued: ' + JSON.stringify(zotBody));
+      await page.waitForFunction(() => location.hash.startsWith('#sources'), null, { timeout: 10000 });
+      const sourcesJson = await (await fetch(`${foundSrv.baseUrl}/api/scholar/sources`, { headers: foundSrv.headers })).json();
+      const pharosSrc = (sourcesJson.sources || []).find((s) => s.title === 'The Alexandrian Pharos');
+      if (!pharosSrc || pharosSrc.type !== 'article-journal' || pharosSrc.URL !== 'https://example.org/pharos') {
+        throw new Error('Zotero sqlite journalArticle/url mismatch: ' + JSON.stringify(pharosSrc));
+      }
+      if (pharosSrc['x-alexandria']?.attachments?.length) {
+        throw new Error('Escaping symlink attachment must not be copied into Scholar: ' + JSON.stringify(pharosSrc));
+      }
+      if (!(await page.evaluate(() => window.AX?.store?.get('pharos.done', false)))) throw new Error('Zotero reference import should mark pharos.done');
+      await ctx.close();
+
+      // Native Zotero directory with multiple distinct references + live stored PDFs imports all references & queues only live files (no 250 MiB ZIP cap)
+      const batchZot = path.join(fakeHome, 'ZoteroBatch');
+      fs.mkdirSync(batchZot, { recursive: true });
+      const bdb = new DatabaseSync(path.join(batchZot, 'zotero.sqlite'));
+      bdb.exec("CREATE TABLE itemTypes(itemTypeID INTEGER PRIMARY KEY,typeName TEXT);CREATE TABLE items(itemID INTEGER PRIMARY KEY,itemTypeID INTEGER,key TEXT);CREATE TABLE fields(fieldID INTEGER PRIMARY KEY,fieldName TEXT);CREATE TABLE itemDataValues(valueID INTEGER PRIMARY KEY,value TEXT);CREATE TABLE itemData(itemID INTEGER,fieldID INTEGER,valueID INTEGER);CREATE TABLE itemAttachments(itemID INTEGER PRIMARY KEY,parentItemID INTEGER,path TEXT,contentType TEXT);INSERT INTO itemTypes VALUES(1,'book'),(2,'attachment');INSERT INTO fields VALUES(1,'title');");
+      for (let i = 1; i <= 7; i++) {
+        const key = `LIVE000${i}`, attId = 100 + i, dir = path.join(batchZot, 'storage', key);
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, `paper-${i}.pdf`), Buffer.alloc(64 * 1024, 0x25));
+        bdb.exec(`INSERT INTO items VALUES(${i},1,'REF0000${i}'),(${attId},2,'${key}');INSERT INTO itemDataValues VALUES(${i},'Volume ${i}');INSERT INTO itemData VALUES(${i},1,${i});INSERT INTO itemAttachments VALUES(${attId},${i},'storage:paper-${i}.pdf','application/pdf');`);
+      }
+      bdb.close();
+      const { importZoteroDataDirectory } = await import('../server/scholar/zotero.mjs');
+      const batchRes = await importZoteroDataDirectory(foundSrv.archiveDir, batchZot);
+      if (batchRes.imported.length !== 7 || batchRes.liveStorageFiles.length !== 7) {
+        throw new Error('Expected all 7 Zotero references and live stored files: ' + JSON.stringify({ imported: batchRes.imported.length, live: batchRes.liveStorageFiles.length }));
+      }
+    } finally {
+      await foundSrv.stop(true).catch(() => {});
+      fs.rmSync(fakeHome, { recursive: true, force: true });
+    }
   });
 
   await runner.check('Desktop URL (?nohint) auto-opens Pharos, resumes once, Escape/Skip never return, existing daybook/notes/errors never auto-open', async () => {
