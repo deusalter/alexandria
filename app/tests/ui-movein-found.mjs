@@ -59,8 +59,10 @@ try {
       many[`v${i}`] = { path: dir, ts: 1700000000000 + i };
     }
     fs.writeFileSync(cfg, JSON.stringify({ vaults: many }));
-    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/movein`);
-    await page.locator('.mv-found-row').nth(24).waitFor();
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant&many=25#human-memory/movein`);
+    await page.locator('.mv-found-row').nth(24).waitFor({ state: 'attached' });
+    await page.locator('.mv-found-row').nth(24).scrollIntoViewIfNeeded();
+    await page.locator('.mv-found-row').nth(24).waitFor({ state: 'visible' });
     const metrics = await page.evaluate(() => {
       const box = document.querySelector('.mv-found');
       const rows = [...document.querySelectorAll('.mv-found-row')];

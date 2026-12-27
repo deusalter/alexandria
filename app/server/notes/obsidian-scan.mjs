@@ -1573,7 +1573,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
   // (unless this folder itself is a multi-part book, a Longform project, or previously imported as one work).
   for (const fp of orderedFolders) {
     if (!fp || suggestionByFolder.get(fp)?.suggest !== 'manuscript') continue;
-    if (books.has(fp) || longforms.some((x) => x.folder === fp) || made[fp]) continue;
+    if ([...books.keys()].some((b) => isIn(fp, b)) || longforms.some((x) => x.folder === fp) || made[fp]) continue;
     const hasChildWork = orderedFolders.some(
       (other) => other !== fp && other.startsWith(`${fp}/`) && suggestionByFolder.get(other)?.suggest === 'manuscript'
     );
