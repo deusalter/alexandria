@@ -20,7 +20,7 @@ const LARGE_SAMPLE_PER_WORK = 5;
 const LARGE_MAX_TERMS_PER_CHAPTER = 50;
 const MAX_NOTE_TERM_DOCS = 800;
 const MAX_LINKS_PER_NOTE_TERM = 3;
-const GRAPH_CACHE_VERSION = 12;
+const GRAPH_CACHE_VERSION = 14;
 const MAX_LINKS_LIMIT = 100;
 const DEFAULT_LINKS_LIMIT = 50;
 const GRAPH_OPENING_CHARS = 400;
@@ -582,7 +582,10 @@ function extractPrevPositions(prevGraph) {
       nodes.set(n.id, { x: n.x, y: n.y, clusterId: clusterIdByIdx[n.cluster] || '' });
     }
   }
-  return { clusters, nodes };
+  const regions = prevGraph.clusters
+    .filter((c) => c && c.kind === 'folder')
+    .map((c) => ({ path: c.folder != null ? c.folder : '', name: c.name, quiet: Boolean(c.quiet) }));
+  return { clusters, nodes, ...(regions.length ? { regions } : {}) };
 }
 
 function readCachedJson(idx, cacheKey, revision = null) {
@@ -875,15 +878,33 @@ function loadGraphArchiveInputs(idx, discoveries) {
   const works = [];
   const aside = new Set(); // the guide is about the app: it is one of your books once you have marked something in it
   const marked = db.prepare('SELECT 1 FROM annotations WHERE work_id = ? LIMIT 1');
+  let openedWorkIds = null;
+  try {
+    const rawState = db.prepare("SELECT value FROM meta WHERE key = 'state_json'").get();
+    if (rawState && rawState.value) {
+      const st = JSON.parse(rawState.value);
+      openedWorkIds = new Set();
+      if (st && typeof st.lastWork === 'string') openedWorkIds.add(st.lastWork);
+      if (st && st.readingProgress && typeof st.readingProgress === 'object') {
+        for (const [k, v] of Object.entries(st.readingProgress)) if (v) openedWorkIds.add(k);
+      }
+    }
+  } catch {}
   for (const r of db.prepare('SELECT id, title, short, author, year, year_label, acquired, meta_json FROM works ORDER BY dir_name ASC').all()) {
     let subjects = [];
     let motifs = [];
+    let status = '';
+    let progress = 0;
+    let opened = Boolean(openedWorkIds && openedWorkIds.has(r.id));
     if (r.meta_json) {
       try {
         const m = JSON.parse(r.meta_json);
         if (m.guide && !marked.get(r.id)) { aside.add(r.id); continue; }
         if (Array.isArray(m.subjects)) subjects = m.subjects;
         if (Array.isArray(m.motifs)) motifs = m.motifs;
+        if (typeof m.status === 'string') status = m.status;
+        if (typeof m.progress === 'number' && Number.isFinite(m.progress)) progress = m.progress;
+        if (m.lastRead || m.opened) opened = true;
       } catch {}
     }
     works.push({
@@ -894,6 +915,9 @@ function loadGraphArchiveInputs(idx, discoveries) {
       year: r.year,
       yearLabel: r.year_label,
       acquired: r.acquired,
+      status,
+      progress,
+      ...(opened ? { opened: true } : {}),
       subjects,
       motifs,
     });
@@ -967,11 +991,44 @@ function loadGraphArchiveInputs(idx, discoveries) {
     try { summons.push(cachedQuestion(r.data_json)); } catch {}
   }
 
+  // Extract citations from manuscript chapters to books (via scholar/sources workId or [@id] markers)
+  const sourceWorkById = new Map();
+  try {
+    const srcRows = db.prepare('SELECT id, data_json FROM scholar_sources').all();
+    for (const r of srcRows) {
+      try {
+        const parsed = JSON.parse(r.data_json);
+        if (parsed && parsed.workId) sourceWorkById.set(r.id, parsed.workId);
+      } catch {}
+    }
+  } catch {}
+  const manuscriptCitations = [];
+  if (manuscripts.length > 0 && sourceWorkById.size > 0) {
+    const seenCite = new Set();
+    for (const ms of manuscripts) {
+      for (const ch of ms.chapters || []) {
+        const body = typeof ch.rawText === 'string'
+          ? ch.rawText
+          : (Array.isArray(ch.text) ? ch.text.join('\n') : (Array.isArray(ch.opening) ? ch.opening.join('\n') : ''));
+        if (!body) continue;
+        for (const m of body.matchAll(/@([\w-]+)/g)) {
+          const wid = sourceWorkById.get(m[1]);
+          if (!wid) continue;
+          const k = `${ch.id}:${wid}`;
+          if (seenCite.has(k)) continue;
+          seenCite.add(k);
+          manuscriptCitations.push({ msId: ms.id, chapterId: ch.id, workId: wid, sourceId: m[1] });
+        }
+      }
+    }
+  }
+
   return {
     works,
     texts,
     annotations,
     manuscripts,
+    manuscriptCitations,
     memories,
     summons,
     discoveries: discoveries || [],
@@ -987,6 +1044,7 @@ function buildMinimalCorpusForGraph(archiveData, linkedNotes = [], noteLinks = [
     linkedNotes,
     noteLinks,
     manuscripts: archiveData.manuscripts || [],
+    manuscriptCitations: archiveData.manuscriptCitations || [],
     annotations: archiveData.annotations || [],
     memories: archiveData.memories || [],
     summons: archiveData.summons || [],
