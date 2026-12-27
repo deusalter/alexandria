@@ -881,14 +881,26 @@ function drawOverlay(v, sem, now) {
   }
   // cluster titles: placed BEFORE agent figure captions so no agent bracket or caption ever evicts a subject title.
   if (sem.titleFade > 0.01 && !sortActive && !hasAlone() && C > 0) {
-    const bySize = CL.slice().sort((a, b) => b.size - a.size);
-    const maxS = Math.max(1, bySize[0].size);
+    // Own works always rank ahead of borrowed books for the large serif letters; if space is tight, a book goes small first.
+    const ownRank = (c) => (g.clusters[c.k]?.ownWork || 0);
+    const bySize = CL.slice().sort((a, b) => {
+      const ao = ownRank(a), bo = ownRank(b);
+      if ((ao > 0) !== (bo > 0)) return ao > 0 ? -1 : 1;
+      if (ao > 0 && bo > 0 && ao !== bo) return ao - bo;
+      return b.size - a.size;
+    });
+    const maxS = Math.max(1, ...CL.map((c) => c.size));
     const farCount = Math.min(C, Wc < 980 ? 3 : 4);
     const majorN = ratio() <= 1.22 ? farCount : clamp(Math.round(farCount * Math.pow(ratio(), 1.55) * Math.min(1, (Wc / 1440) ** 1.1)), farCount, C);
     const majorSet = new Set(bySize.slice(0, majorN).map((c) => c.k));
     for (const ck of agentSubjects) majorSet.add(ck);
-    // Subject motifs targeted by agents place first (largest first), then remaining motifs by size
-    const order = bySize.slice().sort((a, b) => (agentSubjects.has(b.k) ? 1 : 0) - (agentSubjects.has(a.k) ? 1 : 0) || b.size - a.size);
+    // Own works place first, then agent-targeted motifs, then remaining books by size
+    const order = bySize.slice().sort((a, b) => {
+      const ao = ownRank(a), bo = ownRank(b);
+      if ((ao > 0) !== (bo > 0)) return ao > 0 ? -1 : 1;
+      if (ao > 0 && bo > 0 && ao !== bo) return ao - bo;
+      return (agentSubjects.has(b.k) ? 1 : 0) - (agentSubjects.has(a.k) ? 1 : 0) || b.size - a.size;
+    });
     const coreK = v.P === 2 ? 1.35 : (v.P === 1 ? 1.0 : 1.08);
     const centers = CL.map((c) => { const [bx, by] = toBuf(v, c.x, c.y); return [bx, by, Math.max(v.P >= 4 ? 5.5 : 8, c.core * v.scale * coreK), c.size / maxS]; });
     const cores = centers.map(([bx, by, rr]) => [bx - rr, by - rr, bx + rr, by + rr]);
@@ -969,7 +981,8 @@ function drawOverlay(v, sem, now) {
       const options = [];
       if (isMajor) {
         // Scale major serif titles with the viewport: 3.0%–3.5% of the shorter side, never under 22 px.
-        const frac = v.P >= 4 ? (0.030 + 0.005 * (c.size / maxS)) : (0.028 + 0.007 * Math.sqrt(c.size / maxS));
+        const weightRatio = ownRank(c) > 0 ? 1 : (c.size / maxS);
+        const frac = v.P >= 4 ? (0.030 + 0.005 * weightRatio) : (0.028 + 0.007 * Math.sqrt(weightRatio));
         const cssPx = Math.max(22, Math.round(shortSide * frac));
         const sizes = [...new Set([cssPx, Math.max(22, Math.round(cssPx * 0.9))])];
         for (const px of sizes) {
