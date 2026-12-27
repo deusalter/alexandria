@@ -1045,7 +1045,6 @@ function drawOverlay(v, sem, now) {
       }
       if (!placed) { c.lastPlace = null; return; }
       c.lastPlace = { tag: placed.b.tag, ci: placed.ci };
-      placedMotifs.add(c.k); placedMotifNames.add(c.name.trim().toLowerCase());
       occ.push(placed.q); letterOcc.push(placed.q); laid.push({ c, placed, bx, by, rr });
     });
     // Once all have their place, a title that lies on land or across a road steps straight off it to free paper, or else to the nearest there is around
@@ -1076,13 +1075,12 @@ function drawOverlay(v, sem, now) {
         if (ownD > maxFinalAway && centers.some(([ox, oy], m) => m !== c.k && farFromBox(q, ox, oy, finalRise ? finalRise[m] : 0) < ownD)) {
           c.lastPlace = null;
           c.lastStep = null;
-          placedMotifs.delete(c.k);
-          placedMotifNames.delete(c.name.trim().toLowerCase());
           dropFrom(occ, q);
           dropFrom(letterOcc, q);
           continue;
         }
       }
+      placedMotifs.add(c.k); placedMotifNames.add(c.name.trim().toLowerCase());
       if (begun(c.k) > 0.5) state.titleHits.push({ c: c.k, x0: q[0], y0: q[1], x1: q[2], y1: q[3], stepped: !!stepped.to[i] });
       const b = placed.b, x = placed.q[0], y = placed.q[1];
       const tf = sem.titleFade * begun(c.k); if (tf < 0.03) continue;

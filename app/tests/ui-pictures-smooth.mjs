@@ -71,26 +71,37 @@ async function profile(cdp, page, label, fn) {
     transferMode: 'ReportEvents',
   });
   await page.evaluate(() => {
-    window.__prof = { frames: [], last: performance.now(), long: [] };
-    window.__profRun = true;
+    if (window.__prof?.raf) cancelAnimationFrame(window.__prof.raf);
+    if (window.__prof) window.__prof.run = false;
+    window.__profObs?.disconnect();
+    const prof = { frames: [], last: performance.now(), long: [], run: true, raf: 0 };
+    window.__prof = prof;
     const step = now => {
-      window.__prof.frames.push(now - window.__prof.last);
-      window.__prof.last = now;
-      if (window.__profRun) requestAnimationFrame(step);
+      if (!prof.run) return;
+      prof.frames.push(now - prof.last);
+      prof.last = now;
+      prof.raf = requestAnimationFrame(step);
     };
-    requestAnimationFrame(step);
-    window.__profObs = new PerformanceObserver(l => {
-      for (const e of l.getEntries()) window.__prof.long.push(e.duration);
+    prof.raf = requestAnimationFrame(step);
+    const obs = new PerformanceObserver(l => {
+      if (!prof.run) return;
+      for (const e of l.getEntries()) prof.long.push(e.duration);
     });
-    try { window.__profObs.observe({ type: 'longtask', buffered: false }); } catch {}
+    window.__profObs = obs;
+    try { obs.observe({ type: 'longtask', buffered: false }); } catch {}
   });
   const t0 = performance.now();
   await fn();
   const elapsed = performance.now() - t0;
   const client = await page.evaluate(() => {
-    window.__profRun = false;
+    const prof = window.__prof;
+    if (prof) {
+      prof.run = false;
+      if (prof.raf) cancelAnimationFrame(prof.raf);
+      prof.raf = 0;
+    }
     window.__profObs?.disconnect();
-    const fs = window.__prof.frames.slice(1).sort((a, b) => a - b);
+    const fs = (prof?.frames || []).slice(1).sort((a, b) => a - b);
     const avg = fs.length ? fs.reduce((a, b) => a + b, 0) / fs.length : 0;
     const p90 = fs[Math.floor(fs.length * 0.90)] || 0;
     const p95 = fs[Math.floor(fs.length * 0.95)] || 0;
@@ -223,7 +234,7 @@ try {
           }),
       );
     });
-    const p95Limit = +(Math.max(16.7, baseline.p95) + 10).toFixed(1);
+    const p95Limit = +(baseline.p95 + 10).toFixed(1);
 
     // Scenario A: Arrival at #graph/pictures with 16 sheets
     const arrival = await profile(cdp, page, 'arrival', async () => {
