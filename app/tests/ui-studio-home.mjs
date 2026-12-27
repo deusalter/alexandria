@@ -381,7 +381,8 @@ await check('words being typed are never lost across Step back, Alt+move, folder
   const keptPlans = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans;
   equal(keptPlans['02'].plan, 'Edited in this window.', 'Keep mine saves the preserved local draft');
 
-  // 6. Concurrent first saves on a chapter with no plan file yet also detect conflict via emptyRev
+  // 6. Concurrent first saves on a chapter with no plan file yet detect conflict via emptyRev,
+  //    AND adding words + changing stage during the conflict keeps BOTH text and stage on "Keep mine"!
   await p.click('.sh-chapter[data-n="1"]');
   await p.locator('.sh-plan-text').focus();
   await a.api('PUT', `/api/manuscripts/${t.MS}/plans/1`, { status: 'planned', plan: 'First save from window B.' });
@@ -391,6 +392,15 @@ await check('words being typed are never lost across Step back, Alt+move, folder
   await p.waitForSelector('.sh-plan-conflict');
   const firstConflict = await p.locator('.sh-plan-conflict').textContent();
   ok(firstConflict.includes('First save from window B.'), 'concurrent first save detects window B creation');
+
+  await p.fill('.sh-plan-text', 'First save from window A with extra words.');
+  await p.click('.sh-status-btn:has-text("Drafted")');
+  equal(await p.locator('.sh-plan-text').inputValue(), 'First save from window A with extra words.', 'stage click during conflict keeps local text');
+  await p.click('.sh-plan-conflict-btn:has-text("Keep mine")');
+  await p.waitForFunction(() => !document.querySelector('.sh-plan-conflict'));
+  const ch1Plans = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans;
+  equal(ch1Plans['01'].plan, 'First save from window A with extra words.', 'Keep mine saves extra words typed during conflict');
+  equal(ch1Plans['01'].status, 'drafted', 'Keep mine also saves stage changed during conflict');
   await p.close();
 });
 

@@ -65,22 +65,20 @@ export async function recoverPendingPlanRenames(plansDir) {
   const journal = await readJsonIfExists(journalPath, null);
   if (!journal || !Array.isArray(journal.moves)) return;
 
-  for (const m of journal.moves) {
-    if (!m || typeof m.tmpName !== 'string' || typeof m.targetName !== 'string' || typeof m.nextText !== 'string') continue;
-    const tmpFull = safeResolve(plansDir, m.tmpName);
-    const oldFull = typeof m.oldName === 'string' ? safeResolve(plansDir, m.oldName) : null;
-    const targetFull = safeResolve(plansDir, m.targetName);
-    const tmpExists = await fs.lstat(tmpFull).then((st) => !st.isSymbolicLink() && st.isFile()).catch(() => false);
-    const oldExists = oldFull
-      ? await fs.lstat(oldFull).then((st) => !st.isSymbolicLink() && st.isFile()).catch(() => false)
-      : false;
+  const validMoves = journal.moves.filter(
+    (m) => m && typeof m.tmpName === 'string' && typeof m.targetName === 'string' && typeof m.nextText === 'string'
+  );
+  const targetsLower = new Set(validMoves.map((m) => m.targetName.toLowerCase()));
 
-    if (tmpExists || oldExists) {
-      await atomicWriteFile(targetFull, Buffer.from(m.nextText, 'utf8'));
-      if (tmpExists) await fs.rm(tmpFull, { force: true }).catch(() => {});
-      if (oldExists && m.oldName !== m.targetName) {
-        await fs.rm(oldFull, { force: true }).catch(() => {});
-      }
+  // Step 1: Write every destination atomically first (idempotent at every interruption point).
+  for (const m of validMoves) {
+    await atomicWriteFile(safeResolve(plansDir, m.targetName), Buffer.from(m.nextText, 'utf8'));
+  }
+  // Step 2: Remove temp files and ONLY old source names that are not themselves a destination of another move.
+  for (const m of validMoves) {
+    await fs.rm(safeResolve(plansDir, m.tmpName), { force: true }).catch(() => {});
+    if (typeof m.oldName === 'string' && !targetsLower.has(m.oldName.toLowerCase())) {
+      await fs.rm(safeResolve(plansDir, m.oldName), { force: true }).catch(() => {});
     }
   }
   await fs.rm(journalPath, { force: true }).catch(() => {});
@@ -189,6 +187,16 @@ export async function syncPlansForChapters(
           });
         } else if (takenNewNs.has(oldN)) {
           // Another chapter now occupies this old number; retire the orphaned plan to .trash/ so it cannot attach to the new chapter.
+          toTrash.push(f.full);
+        }
+      }
+
+      // If an unmoved stale plan already sits at a destination filename, retire it to .trash/ rather than overwriting it.
+      const movedOldLower = new Set(moves.map((m) => m.oldName.toLowerCase()));
+      const moveTargetsLower = new Set(moves.map((m) => m.targetName.toLowerCase()));
+      for (const f of files) {
+        const low = f.name.toLowerCase();
+        if (!movedOldLower.has(low) && moveTargetsLower.has(low) && !toTrash.includes(f.full)) {
           toTrash.push(f.full);
         }
       }

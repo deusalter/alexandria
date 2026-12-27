@@ -1208,8 +1208,9 @@ export function mountHome(host, route, ctx) {
       return res.plan;
     } catch (err) {
       if (err.status === 409 && err.data?.plan) {
-        // Keep both versions intact: never overwrite the user's displayed draft on conflict.
-        planConflictByN.set(numN, { serverPlan: err.data.plan, localPatch: patch });
+        // Keep both versions intact and preserve any earlier pending local edits on this chapter.
+        const prevLocal = planConflictByN.get(numN)?.localPatch || {};
+        planConflictByN.set(numN, { serverPlan: err.data.plan, localPatch: { ...prevLocal, ...patch } });
         if (numN === Number(selectedN)) {
           showPlanConflictBanner(numN);
         }
@@ -1347,7 +1348,8 @@ export function mountHome(host, route, ctx) {
     const chs = chapters();
     const idx = chs.findIndex((c) => Number(c.n) === n);
     const plan = planOf(n);
-    const st = chapterStatus(ch, plan);
+    const conflict = planConflictByN.get(n);
+    const st = conflict?.localPatch?.status !== undefined ? conflict.localPatch.status : chapterStatus(ch, plan);
     const showLowerWrite = Number(n) !== Number(stoppedN);
 
     const isSoloThought = chs.length === 1 && Number(chs[0].words || 0) === 0;
@@ -1384,6 +1386,17 @@ export function mountHome(host, route, ctx) {
             class: 'sh-status-btn' + (st === id ? ' is-on' : ''),
             'aria-checked': String(st === id),
             onclick: async () => {
+              const activeConflict = planConflictByN.get(n);
+              if (activeConflict) {
+                const liveText = leftPane.querySelector('.sh-plan-text')?.value?.trim();
+                activeConflict.localPatch = {
+                  ...activeConflict.localPatch,
+                  ...(liveText !== undefined ? { plan: liveText } : {}),
+                  status: id,
+                };
+                renderPlanPane();
+                return;
+              }
               const prev = { status: plan.status || '' };
               await saveChapterPlan(n, { status: id }, { undoLabel: `Marked ${label.toLowerCase()}.`, prevSnapshot: prev });
               renderDesk();
@@ -1401,7 +1414,6 @@ export function mountHome(host, route, ctx) {
       showLowerWrite ? h('a', { class: 'sh-write-btn sh-write-btn-sub', href: `#studio/${msId}/${nn(n)}` }, 'Write') : null
     );
 
-    const conflict = planConflictByN.get(n);
     const planArea = h('textarea', {
       class: 'sh-plan-text',
       rows: '2',

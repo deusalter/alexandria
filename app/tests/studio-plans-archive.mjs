@@ -11,6 +11,7 @@ import { createArchiveBackup, restoreArchiveBackup } from '../server/export/back
 import { exportManuscriptMarkdown } from '../server/export/markdown.mjs';
 import { captureArchiveSnapshot, classifyHistoryPath, getHistoryDay } from '../server/history/engine.mjs';
 import { startServer } from '../server/index.mjs';
+import { recoverPendingPlanRenames } from '../server/manuscripts/chapter-ties.mjs';
 import { createMcpDispatcher } from '../server/mcp/server.mjs';
 import { setExclusion } from '../server/memory/privacy.mjs';
 import { importObsidianVault } from '../server/notes/obsidian.mjs';
@@ -337,6 +338,39 @@ try {
       assert.equal(searchRes.status, 200, 'search and indexing succeed despite unrelated folder in manuscripts/');
     } finally {
       fs.rmSync(scratchDir, { recursive: true, force: true });
+    }
+  });
+
+  await check('interrupted chained plan renumbering recovers every shifted plan without deletion', async () => {
+    const testPlansDir = path.join(root, 'recovery-plans');
+    const journalPayload = {
+      from: 'first',
+      to: 'n2',
+      moves: [
+        { oldName: '01-intro.md', tmpName: '.renum-1.md.tmp', targetName: '02-intro.md', nextText: '---\nnumbering: n2\n---\n\nPlan one.\n' },
+        { oldName: '02-intro.md', tmpName: '.renum-2.md.tmp', targetName: '03-intro.md', nextText: '---\nnumbering: n2\n---\n\nPlan two.\n' },
+      ],
+    };
+    const states = [
+      // Interrupted before Phase A
+      { '01-intro.md': 'Plan one.\n', '02-intro.md': 'Plan two.\n' },
+      // Interrupted mid-Phase A
+      { '.renum-1.md.tmp': 'Plan one.\n', '02-intro.md': 'Plan two.\n' },
+      // Interrupted between Phase A and Phase B
+      { '.renum-1.md.tmp': 'Plan one.\n', '.renum-2.md.tmp': 'Plan two.\n' },
+      // Interrupted mid-Phase B
+      { '02-intro.md': '---\nnumbering: n2\n---\n\nPlan one.\n', '.renum-2.md.tmp': 'Plan two.\n' },
+    ];
+    for (let i = 0; i < states.length; i++) {
+      const dir = path.join(testPlansDir, `case-${i}`);
+      fs.mkdirSync(dir, { recursive: true });
+      for (const [k, v] of Object.entries(states[i])) fs.writeFileSync(path.join(dir, k), v, 'utf8');
+      fs.writeFileSync(path.join(dir, '.renum-plan.json'), JSON.stringify(journalPayload), 'utf8');
+      await recoverPendingPlanRenames(dir);
+      const files = fs.readdirSync(dir).sort();
+      assert.deepEqual(files, ['02-intro.md', '03-intro.md'], `case ${i}: both shifted plans survive and old/tmp removed`);
+      assert.ok(fs.readFileSync(path.join(dir, '02-intro.md'), 'utf8').includes('Plan one.'), `case ${i}: 02-intro content intact`);
+      assert.ok(fs.readFileSync(path.join(dir, '03-intro.md'), 'utf8').includes('Plan two.'), `case ${i}: 03-intro content intact`);
     }
   });
 
