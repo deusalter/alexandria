@@ -61,6 +61,7 @@ import {
   readPrivacyDoc,
   agentAccess,
   evaluateAgentAccess,
+  filingRules,
   rulesAlong,
   rulesAtBothNames,
   rulesBack,
@@ -1634,19 +1635,21 @@ async function carry(archiveDir, plan, free) {
       const gone = [];
       let closed = null;
       try {
+        let ruleMoves = moves;
         if (plan.filing) {
-          const access = agentAccess(await readPrivacyDoc(archiveDir));
+          const doc = await readPrivacyDoc(archiveDir), access = agentAccess(doc);
+          ruleMoves = filingRules(doc, moves);
           if (moves.some(([from, to]) => !access(from).allowed || !access(to).allowed)) throw httpError(409, 'One of these notes is closed.');
         }
         // What is private is so under both names before anything moves. Of each a second try finds nothing to do when the
         // rules were written all the same.
-        const atBoth = () => rulesAtBothNames(archiveDir, moves, async (rules) => { closed = rules; await beginMove(archiveDir, { ...plan, at, rules }); });
+        const atBoth = () => rulesAtBothNames(archiveDir, ruleMoves, async (rules) => { closed = rules; await beginMove(archiveDir, { ...plan, at, rules }); });
         await atBoth().catch(atBoth);
         for (const move of moves) {
           await moveIt(move[0], move[1], move === moves[0] && free ? free : notTaken);
           gone.push(move);
         }
-        const along = () => rulesAlong(archiveDir, moves);
+        const along = () => rulesAlong(archiveDir, ruleMoves);
         await along().catch(along);
       } catch (err) {
         // All of it goes back, the note itself last. When that cannot be, what is written down stays, and is ended later.
@@ -2359,7 +2362,7 @@ export async function moveTogether(archiveDir, prepare) {
       const src = await assertNoSymlinkEscape(root, from), dest = await assertNoSymlinkEscape(root, to);
       await assertGoodNewSegments(root, to, path.posix.basename(from));
       const st = await fsp.lstat(src).catch(() => null);
-      if (!st?.isFile() || Math.round(st.mtimeMs) + '/' + st.size !== rev || otherAt(src, dest)) throw stale();
+      if (!st?.isFile() || (!step.back && Math.round(st.mtimeMs) + '/' + st.size !== rev) || otherAt(src, dest)) throw stale();
       const folder = path.posix.dirname(to);
       if (!checked.has(folder)) {
         checked.add(folder);
