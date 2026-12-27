@@ -1,17 +1,17 @@
-export { prepare } from './team-against.mjs';
-export default async ({ page, shot, place }) => {
-  await page.evaluate(async six => {
-    const { A, openChapter } = await import('/ui/js/archive.js'), { store } = await import('/ui/js/store.js');
-    await openChapter('t-moby-dick-1');
-    A.works = A.works.filter(w => w.id === 'w-moby-dick' || six && !w.guide).sort((a,b) => Number(b.id === 'w-moby-dick') - Number(a.id === 'w-moby-dick')).slice(0, six ? 5 : 1);
-    A.manuscripts = A.manuscripts.filter(w => w.id === 'ms-the-salt-assize');
-    store.set('libSort', 'title');
-    store.set('libSel', 'w-moby-dick');
-    (await import('/ui/js/router.js')).redraw();
-  },place.includes('?six'));
-  await page.waitForSelector('#book-w-moby-dick[aria-selected=true]');
-  await page.waitForFunction(() => document.querySelector('.lib-passage')?.textContent);
+import fs from 'node:fs';
+import path from 'node:path';
+import { prepare as manuscript } from './team-against.mjs';
+
+export async function prepare(dir) {
+  await manuscript(dir);
+  // Each picture gets its own temporary copy of the ten classics.
+  const books = path.join(dir, 'books');
+  for (const file of fs.readdirSync(books)) if (file !== 'w-moby-dick') fs.renameSync(path.join(books, file), path.join(dir, file));
+}
+export default async ({ page, shot }) => {
+  await page.locator('#book-w-moby-dick').click();
+  await page.waitForSelector('.lib-passage[href^="#reader/"]');
   await shot('book');
   await page.locator('#book-ms-the-salt-assize').click();
-  await page.waitForFunction(() => document.querySelector('.lib-passage')?.hash.startsWith('#studio/'));
+  await page.waitForSelector('.lib-passage[href^="#studio/"]');
 };

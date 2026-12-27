@@ -2,6 +2,7 @@
 import { sentences } from '../desk/sentences.js';
 import { closed, struck } from '../desk/withheld.js';
 import { A } from './archive.js';
+import { endsWith } from './how-far.js';
 import { h } from './dom.js';
 import { store } from './store.js';
 import { handLine } from './whole.js';
@@ -52,7 +53,9 @@ export async function passage(w) {
     }
   }
   const toc = (w.toc || []).filter(t => t.textId && t.chars !== 0);
-  const id = done ? toc.at(-1)?.textId : kept?.textId || w.startTextId || toc.find(t => t.chars > 2000)?.textId || toc[0]?.textId;
+  const body = toc.filter(t => !/-pre-\d+$/.test(t.textId) && t.matter !== 'front');
+  const last = toc[endsWith(toc.map(t => ({ id: t.textId, chars: t.chars })))];
+  const id = done ? last?.textId : kept?.textId || body.find(t => t.textId === w.startTextId)?.textId || body[0]?.textId || w.startTextId;
   if (!id || !A.loadText) return;
   const t = await A.loadText(id, { prefetch: false });
   if (t?.workId !== w.id) return;
@@ -81,6 +84,7 @@ export async function passage(w) {
 export function besideBooks(page, shelf, ctx) {
   const link = h('a', { class: 'lib-passage', hidden: true });
   page.append(link);
+  page.classList.add('lib-few');
   const fit = () => { link.style.top = shelf.offsetTop + 'px'; link.style.height = shelf.offsetHeight + 'px'; };
   const size = new ResizeObserver(fit);
   size.observe(shelf);
@@ -99,10 +103,11 @@ export function besideBooks(page, shelf, ctx) {
         }
         if (!p) return;
         const text = p.text.trim(), end = sentences(text)[0]?.[1] || text.length;
-        const head = text.slice(0, end).trim(), line = h('i', { 'aria-hidden': 'true' });
-        const large = head.length <= 54;
+        const line = h('i', { 'aria-hidden': 'true' });
+        const cut = end <= 54 ? end : text.slice(0, 39).lastIndexOf(' ');
+        const head = cut > 0 ? text.slice(0, cut).trim() : '';
         link.href = p.href;
-        link.replaceChildren(...[large && h('strong', { dir: 'auto' }, head), line, h('span', { dir: 'auto' }, large ? text.slice(end) : text)].filter(Boolean));
+        link.replaceChildren(...[head && h('strong', { dir: 'auto' }, head), line, h('span', { dir: 'auto' }, text.slice(head.length).trim())].filter(Boolean));
         fit(); link.hidden = false; handLine(line, w.id);
       });
     },

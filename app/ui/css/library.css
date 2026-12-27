@@ -209,11 +209,16 @@ html[data-theme=zwischenraum] .page.library .lib-journal { --ink: var(--ground-i
 /* On a short shelf, the sentence at your place stands beside the volumes. */
 .page.library:has(.lib-passage) { position: relative; }
 .lib-passage { display: none; }
-.lib-paired ~ .lib-passage:not([hidden]) { display: flex; flex-direction: column; justify-content: center; position: absolute; left: 54%; width: 38%; box-sizing: border-box; padding-block: 2% 5%; text-decoration: none; color: var(--ground-ink); overflow-wrap: anywhere; }
-.lib-passage strong { font: var(--title-style) var(--title-weight) min(4.2vw, 7.6vh)/1.1 var(--f-display); text-wrap: balance; }
+@media (min-width: 64em) and (min-height: 43em) {
+  .page.library.lib-few:has(.lib-passage:not([hidden])) > .shelf:not(.stand,.m-shelf) { margin-right: 49%; }
+  .lib-few .shelf:not(.stand,.m-shelf) ~ .lib-passage:not([hidden]) { --passage-display: flex; }
+}
+.lib-paired ~ .lib-passage { --passage-display: flex; }
+.lib-few .lib-passage:not([hidden]) { display: var(--passage-display, none); flex-direction: column; justify-content: center; position: absolute; left: 54%; width: 38%; box-sizing: border-box; padding-block: 2% 5%; text-decoration: none; color: var(--ground-ink); overflow-wrap: anywhere; }
+.lib-passage strong { font: var(--title-style) var(--title-weight) min(3.6vw, 6.2vh)/1.1 var(--f-display); text-wrap: balance; }
 .lib-passage i { flex: none; width: 82%; height: 2.2vw; color: var(--accent-ink); }
 .lib-passage svg { width: 100%; height: 100%; overflow: visible; }
-.lib-passage span { font: 400 min(1.6vw, 3.1vh)/1.42 var(--f-text); text-wrap: pretty; margin-top: var(--s-3); }
+.lib-passage span { font: 400 min(1.6vw, 2.9vh)/1.42 var(--f-text); text-wrap: pretty; margin-top: var(--s-3); }
 .lib-passage span:empty { display: none; }
 .lib-passage span, .lib-passage strong { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 7; }
 .lib-passage strong { -webkit-line-clamp: 3; }

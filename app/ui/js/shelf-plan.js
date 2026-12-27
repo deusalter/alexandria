@@ -120,7 +120,9 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, room, j
       if (p.rows.length > 1 || p.width > room || r.books.some(b => b.face && b.w < by.get(b.id).least)) return;
       const shift = (room - r.end) / 2;
       for (const item of [...r.books, ...r.runs]) { item.x += shift; if (item.end) item.end += shift; }
-      r.names = []; r.end += shift; p.width = W; p.paired = paired;
+      r.names = r.names.filter(n => [...n.name].length > 1);
+      for (const name of r.names) name.x += shift;
+      r.end += shift; p.width = W; p.paired = paired;
       return p;
     };
     for (let h = high; h >= Math.min(high, 278 * u); h -= 18 * u) { const p = attempt(h); if (p) return p; }
