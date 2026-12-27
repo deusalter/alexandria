@@ -1,0 +1,56 @@
+import assert from 'node:assert/strict';
+import { prepare as make } from '../fixtures/tidal-atlas.mjs';
+
+let ms;
+export async function prepare(dir) { ({ ms } = await make(dir)); }
+
+export default async function visit({ page: p }) {
+  const go = hash => p.evaluate(path => { location.hash = '#' + path; }, hash);
+  await p.route('**/api/agents', r => r.fulfill({ json: [{ id: 'codex', installed: true }] }));
+  await p.route('**/asked', r => r.request().method() === 'POST' ? r.abort() : r.continue());
+  await go('human-memory/f/The Tidal Atlas/Research');
+  await p.waitForSelector('.fp-row');
+  await p.getByRole('button', { name: '200 more', exact: true }).click();
+  await p.waitForFunction(() => document.querySelectorAll('a.fp-row').length === 400);
+  assert.equal(await p.locator('.fp-in').count(), 0);
+  assert.equal(await p.locator('.fp-dir').count(), 4);
+  assert.match(await p.locator('.fp-dir').first().textContent(), /^Charts\d+ notes$/);
+  assert.equal(await p.locator('.fp-dir ~ .fp-row').count(), 0);
+  await p.locator('.fp-dir').first().click();
+  await p.waitForSelector('.fp[data-held$="/Charts"]');
+  await go('human-memory/f/The Tidal Atlas/Research/Charts/Admiralty/Estuaries');
+  await p.waitForSelector('.fp[data-held$="Estuaries"] .fp-row');
+  await p.locator('.nc-list .nc-note[data-id]').last().click();
+  await p.waitForSelector('.sheet .md-block');
+  await p.waitForFunction(() => document.querySelector('.nc-list')?.scrollTop > 0);
+  assert.equal(await p.locator('.nc-up a').count(), 4);
+  assert.ok(await p.locator('.nc-here').evaluate(el => el.getBoundingClientRect().top > 0));
+  await go('studio/' + ms + '/03');
+  await p.waitForFunction(() => window.AX?.state.page?.view);
+  await p.evaluate(() => AX.state.page.view.focus());
+  await p.keyboard.press('Alt+k');
+  await p.waitForSelector('.thr-with button');
+  await p.click('.thr-asking .thr-name');
+  await p.click('.thr-could .is-novel');
+  await p.waitForSelector('.thr-against');
+  await p.locator('.thr-ask').fill('What is the first thing Mara says about the crossing?');
+  await p.getByText('Reads what it needs', { exact: true }).click();
+  const find = p.locator('.thr-find'), picked = p.locator('.thr-chosen');
+  assert.equal(await p.locator('.thr-nums button').count(), 30);
+  assert.equal(await p.locator('.thr-pick [data-k^="folder "]').count(), 19);
+  assert.ok(await p.locator('.thr-pick button').count() < 60);
+  await p.locator('.thr-nums button').nth(2).click();
+  await find.fill('Research');
+  await p.getByRole('checkbox', { name: 'Research, 400 notes', exact: true }).click();
+  await picked.getByRole('button', { name: /Research.*400 notes/ }).click();
+  await find.fill('Mara Venn');
+  await find.press('ArrowDown');
+  await p.keyboard.press('Space');
+  await picked.getByRole('button', { name: 'Remove Mara Venn' }).waitFor();
+  await find.fill('the');
+  assert.ok(await p.locator('.thr-options [data-note]').count() <= 32);
+  await find.fill('');
+  await p.locator('.thr-nums button').first().scrollIntoViewIfNeeded();
+  await picked.getByRole('button', { name: 'Remove Chapter 3' }).waitFor();
+  await p.mouse.move(5, 5);
+}
