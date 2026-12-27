@@ -6,7 +6,7 @@ import { showLastAnswer, showQuestion } from './ask.js';
 import { A, AGENTS, agentName, api, date, hasWords, isChapter, openBook } from './archive.js';
 import { emit, on } from './bus.js';
 import { commands, keyed, keyLabel } from './commands.js';
-import { h, twin } from './dom.js';
+import { h, picture, twin } from './dom.js';
 import { inSight as inSightOf, putBack } from './in-sight.js';
 import { daysHref } from './edge.js';
 import { COMMON, HOW, beginsAt, bestIn, fold, grownIn, holds, holdsWhole, isSmall, loosely, marked, nearly, outgrown, saysIt, seek, telling, telltale, termsOf, unbroken } from './match.js';
@@ -181,15 +181,39 @@ async function extendNotes(got, files) {
   } catch (e) { if (searching() && typed === words) toast(e.message); }
   finally { got.loadingNotes = false; }
 }
+// Only a picture resolved inside this archive can be loaded. Wait until it reaches the preview.
+let plates;
+function previewPictures() {
+  plates ||= new IntersectionObserver(entries => {
+    for (const { target, isIntersecting } of entries) if (isIntersecting && see.contains(target)) {
+      plates.unobserve(target);
+      const { path, alt, width } = target.dataset;
+      target.replaceWith(picture('/api/notes/raw?path=' + encodeURIComponent(path), {
+        class: 'fi-plate', alt, width, decoding: 'async', onerror: e => e.currentTarget.remove(),
+      }));
+    }
+  });
+  for (const el of see.querySelectorAll('span.fi-plate')) plates.observe(el);
+}
 /** A note as it is on its page, from the first part that says it. Its links are words here. */
 async function readNote(x, was) {
-  const by = typed, src = (await api('GET', '/api/notes/file?path=' + encodeURIComponent(x.note))).note.content || '', all = blocksOf(src).filter(b => b.kind !== 'front');
+  const by = typed, [{ note }, { parseEmbedTarget, pictureIn }] = await Promise.all([
+    api('GET', '/api/notes/file?path=' + encodeURIComponent(x.note)), import('./mind/embed.js'),
+  ]);
+  const src = note.content || '', all = blocksOf(src).filter(b => b.kind !== 'front');
   if (by !== typed) return; // you ask for something else by now
   x.src = src; if (was?.drawn && was.src === src) { x.drawn = was.drawn; x.dress = was.dress; return; } // as it stood
   if (all[0]?.kind === 'head' && nameAs(asRead(src.slice(all[0].start, all[0].end))) === nameAs(x.name)) all.shift(); // its name stands above it
   foundBy(x, () => {
   const folded = all.map(b => foldAll(asRead(src.slice(b.start, b.end)))), at = beginsAt(folded, terms), sure = grownIn(folded.slice(at, at + 2).join('\n'), terms);
-  const words = { link: (to, shown) => h('span', null, shown), address: (to, shown) => h('span', null, shown), embed: (to, alt) => h('span', null, alt || to.split('/').pop()), tag: name => '#' + name, tick() {} }, el = h('div', { class: 'sheet mk-you' }, all.slice(at, at + 30).map(b => draw(b, src, words)));
+  const embed = (raw, title) => {
+    const parsed = parseEmbedTarget(raw, title), file = pictureIn(parsed);
+    const match = note.embeds?.find(e => e.raw === '![[' + raw + ']]' || e.target === parsed.targetPart || e.target === file);
+    if (!file && match?.targetKind !== 'image') return parsed.alt || parsed.targetPart.split('/').pop();
+    if (!match?.resolvedPath || match.targetKind !== 'image') return '';
+    return h('span', { class: 'fi-plate', 'data-path': match.resolvedPath, 'data-alt': parsed.alt, 'data-width': parsed.width || null });
+  };
+  const words = { link: (to, shown) => h('span', null, shown), address: (to, shown) => h('span', null, shown), embed, tag: name => '#' + name, tick() {} }, el = h('div', { class: 'sheet mk-you' }, all.slice(at, at + 30).map(b => draw(b, src, words)));
   const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), said = []; while (walk.nextNode()) said.push(walk.currentNode);
   for (const n of said) {
     const parts = text(n.data, Infinity, sure), at = n.parentElement;
@@ -744,6 +768,7 @@ function inSight() {
 /** The chosen one, in its place. When something in the archive changed, what stands there stays until it is read again, and you stay where you were in it. */
 const show = (x, failed = false) => foundBy(x, () => showIt(x, failed));
 function showIt(x, failed) {
+  plates?.disconnect();
   const was = x && see.firstChild && standing?.typed === typed && ['group', 'hash', 'name', 'block', 'is'].every(k => standing.x[k] === x[k] || (k === 'name' && x.note && x.hash)) && (x !== aside || standing.x.from === x.from) ? standing.x : null, at = was ? see.scrollTop : 0, still = !was || at === standing.at;
   if (x?.group === 'do') {
     standing = null;
@@ -792,6 +817,7 @@ function showIt(x, failed) {
   if (still) inSight();
   hold();
   const { theme, light } = document.documentElement.dataset, dress = theme + light;
+  if (x.drawn) previewPictures();
   if (x.drawn && x.dress !== dress) { x.dress = dress; for (const d of x.drawn.querySelectorAll('[data-mermaid-done]:not([data-mermaid-fallback])')) delete d.dataset.mermaidDone; } // drawn for another theme
   if (x.drawn?.querySelector('[data-math]:not([data-math-done]), [data-lang=mermaid]:not([data-mermaid-done])')) import('./mind/enhance.js').then(m => m.enhance(x.drawn)).catch(() => {});
 }
@@ -830,7 +856,7 @@ export function searchFor(show = host.hidden, keepFocus = false, words = null) {
   if (show && words != null) { typed = words; only = 'all'; chosen = 0; }
   if (show === !host.hidden) { if (show) field.select(); return; }
   for (const id of ['head', 'main']) document.getElementById(id).inert = show;
-  if (!show) { if (directory) { ({ typed, only, chosen } = directory); directory = null; } host.hidden = true; stood = null; cancelAsking(); host.replaceChildren(); if (!keepFocus && from && from.isConnected) from.focus({ preventScroll: true }); return; }
+  if (!show) { if (directory) { ({ typed, only, chosen } = directory); directory = null; } host.hidden = true; plates?.disconnect(); stood = null; cancelAsking(); host.replaceChildren(); if (!keepFocus && from && from.isConnected) from.focus({ preventScroll: true }); return; }
   emit('search:open'); inHand(() => {});
   host.hidden = false;
   from = document.activeElement;

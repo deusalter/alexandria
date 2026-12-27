@@ -35,4 +35,8 @@ export default async function search({ page }) {
   await page.getByText('Everything', { exact: true }).click();
   await find('tide');
   await page.mouse.move(5, 5);
+  await page.waitForFunction(() => document.querySelector('.fi-note img')?.naturalWidth > 0);
+  assert.doesNotMatch(await page.innerText('.fi-note'), /\.png\|/);
+  assert.equal(await page.locator('.fi-note .fi-plate').count(), 2);
+  assert.ok(await page.locator('.fi-note img').first().evaluate(img => img.width <= img.parentElement.clientWidth));
 }
