@@ -286,11 +286,11 @@ export const SOURCES = [
   marks('Kindle highlights', '.txt', '.html', '.htm'), marks('Kobo highlights', '.sqlite'), marks('Readwise highlights', '.csv'),
 ];
 /** A word with a menu of them. "A web page" stands after the others: onUrl(word) opens its line. ten: they are before you already. */
-export function addFrom(onUrl, { ten: shown = false } = {}) {
-  const word = h('button', { type: 'button', class: 'word lib-from', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, 'Add from');
+export function addFrom(onUrl, { ten: shown = false, files = false } = {}) {
+  const word = h('button', { type: 'button', class: 'word lib-from' + (files ? ' lib-import' : ''), 'aria-label': 'Add from', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, files ? 'Add' : 'Add from');
   // Where the shelf is before you, the ten that come with Alexandria stand among them.
   const ten = () => (state.route?.surface === 'library' && !shown ? [{ label: 'Ten classics', act: () => go('#library/classics') }] : []), gap = SOURCES.indexOf(null);
-  const open = () => openMenu(word, [...SOURCES.slice(0, gap), ...ten(), ...SOURCES.slice(gap), null, { label: 'A web page', act: () => onUrl(word) }], { label: 'Add from' });
+  const open = () => openMenu(word, [...(files ? [{ label: 'Books from files', act: chooseFiles }] : []), ...SOURCES.slice(0, gap), ...ten(), ...SOURCES.slice(gap), null, { label: 'A web page', act: () => onUrl(word) }], { label: 'Add from' });
   word.addEventListener('click', open);
   return word;
 }
