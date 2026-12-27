@@ -90,8 +90,27 @@ export async function openClock(root, now = Date.now) {
     })().finally(() => { writing = null; });
     return writing;
   }
-  const tick = readingClock({ now, history: await sessions(root, { forPace: true }), save: (row, withdraw) => pending.set(row.id, { row, withdraw }) });
+  const history = await sessions(root, { forPace: true }), totals = new Map();
+  let last;
+  function count(row, sign) {
+    if (row.kind !== 'read') return;
+    const total = totals.get(row.book) || { words: 0, seconds: 0 };
+    total.words += sign * row.paceWords;
+    total.seconds += sign * row.paceSeconds;
+    totals.set(row.book, total);
+  }
+  for (const row of history) count(row, 1);
+  const tick = readingClock({ now, history, save(row, withdraw) {
+    if (last?.id === row.id) count(last, -1);
+    if (!withdraw) count(row, 1);
+    last = withdraw ? null : row;
+    pending.set(row.id, { row, withdraw });
+  } });
   return {
+    pace(book) {
+      const t = totals.get(book);
+      return t?.seconds >= 60 && t.words >= 60 ? t.words * 60 / t.seconds : null;
+    },
     observe(...args) {
       tick(...args);
       if (pending.size && !writing) flush().catch(() => {});
