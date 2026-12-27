@@ -40,6 +40,7 @@ await check('1 project opens Studio Home directly and aligns an ungrouped prolog
 
   // Folder pagination: 40 notes shows 30 + "10 more" in place; Find with 40 matches shows 24 + "16 more" in place
   await p.click('.sh-folder-line:has-text("Research")');
+  await p.waitForSelector('.sh-folder-contents .sh-note-card');
   equal(await p.locator('.sh-folder-contents .sh-note-card').count(), 30, 'folder initially shows 30 notes');
   equal((await p.locator('.sh-folder-contents .sh-more-notes').textContent()).trim(), '10 more', 'folder shows exact remaining count');
   await p.click('.sh-folder-contents .sh-more-notes');
@@ -47,6 +48,7 @@ await check('1 project opens Studio Home directly and aligns an ungrouped prolog
   equal(await p.locator('.sh-folder-contents .sh-more-notes').count(), 0, 'more line disappears when all shown');
 
   await p.fill('.sh-note-find', 'Roll');
+  await p.waitForSelector('.sh-notes-list .sh-note-card');
   equal(await p.locator('.sh-notes-list .sh-note-card').count(), 24, 'Find initially shows 24 matches');
   equal((await p.locator('.sh-notes-list .sh-more-notes').textContent()).trim(), '16 more', 'Find shows exact remaining match count');
   await p.click('.sh-notes-list .sh-more-notes');

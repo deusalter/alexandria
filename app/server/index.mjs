@@ -1,26 +1,13 @@
 import http from 'node:http';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { sendMissing, serveStatic } from './static.mjs';
-import {
-  ensureArchiveLayout,
-  retainArchiveIndex,
-  releaseArchiveIndex,
-  beginArchiveMutation,
-  flushArchiveWatchChanges,
-  endArchiveMutation,
-  tellOfFiles,
-} from './archive.mjs';
-import { attachArchiveEvents, broadcastArchiveChange, closeEventStreams } from './events.mjs';
 import { answerFor } from './writers.mjs';
 import { closeNoteIndex, syncNoteIndex } from './notes/index-db.mjs';
 import { followEntryRules } from './memory/privacy.mjs';
 import { followNoteRules } from './notes/moved-outside.mjs';
-import { shutdownAllOcrWorkers } from './import/ocr.mjs';
-import { resumeImportQueueIfPending, closeImportQueue } from './import/queue.mjs';
-import { closePdfWorkers } from './export/pdf.mjs';
-import { notePeerActivity, startSyncMonitor, stopSyncMonitor } from './sync/engine.mjs';
 import { enterArchiveRequest } from './archive-gate.mjs';
 import { MAX_URL_LENGTH, httpError, sendJson } from './http.mjs';
 import { loadRoutes, dispatchApi } from './router.mjs';
@@ -36,26 +23,56 @@ import {
   checkSecFetchSite,
   validateApiAuth,
 } from './security.mjs';
-import { ensureBackupScheduler, stopBackupScheduler } from './routes/export.mjs';
-import { closeErrands, forgetErrands } from './agents/errands.mjs';
 import { closeAnswers, forgetAnswers } from './agents/going-on.mjs';
-import { closeTwo, forgetTwo } from './agents/two.mjs';
-import { closeAsked, forgetAsked } from './team/asked.mjs';
-import {
+import { saidAtStart } from './vectors-fetch.mjs';
+
+// The desktop shares this event loop. Load the archive, import/export,
+// agents and background work in separate turns. The same dependencies
+// are ready before either a desktop or a command-line server can start.
+await nextTurn();
+// Importers are reachable through draft recovery. Let their parsers
+// finish loading before the archive's own modules start compiling.
+await Promise.all([import('htmlparser2'), import('fast-xml-parser'), import('adm-zip')]);
+await nextTurn();
+const {
+  ensureArchiveLayout,
+  retainArchiveIndex,
+  releaseArchiveIndex,
+  beginArchiveMutation,
+  flushArchiveWatchChanges,
+  endArchiveMutation,
+  tellOfFiles,
+} = await import('./archive.mjs');
+
+await nextTurn();
+const { attachArchiveEvents, broadcastArchiveChange, closeEventStreams } = await import('./events.mjs');
+const { shutdownAllOcrWorkers } = await import('./import/ocr.mjs');
+const { resumeImportQueueIfPending, closeImportQueue } = await import('./import/queue.mjs');
+const { closePdfWorkers } = await import('./export/pdf.mjs');
+const { notePeerActivity, startSyncMonitor, stopSyncMonitor } = await import('./sync/engine.mjs');
+const { ensureBackupScheduler, stopBackupScheduler } = await import('./routes/export.mjs');
+
+await nextTurn();
+const { closeErrands, forgetErrands } = await import('./agents/errands.mjs');
+const { closeTwo, forgetTwo } = await import('./agents/two.mjs');
+const { closeAsked, forgetAsked } = await import('./team/asked.mjs');
+
+await nextTurn();
+const {
   recordHistoryActivity,
   startHistoryScheduler,
   stopHistoryScheduler,
-} from './history/engine.mjs';
-import { recoverInterruptedHistoryRestore } from './history/restore.mjs';
-import { recoverOwnRestore } from './export/backup.mjs';
-import { finishMove } from './notes/half-moved.mjs';
-import { recoverInterruptedReplaces } from './import/common.mjs';
-import { finishAllRenames } from './manuscripts/draft.mjs';
-import { noted } from './manuscripts/days.mjs';
-import { noteCheckActivity, startCheckScheduler, stopCheckScheduler } from './check/index.mjs';
-import { keepNear } from './connections/near.mjs';
-import { giveWay, stopReading } from './connections/thoughts-kept.mjs';
-import { saidAtStart } from './vectors-fetch.mjs';
+} = await import('./history/engine.mjs');
+const { recoverInterruptedHistoryRestore } = await import('./history/restore.mjs');
+const { recoverOwnRestore } = await import('./export/backup.mjs');
+const { finishMove } = await import('./notes/half-moved.mjs');
+const { recoverInterruptedReplaces } = await import('./import/common.mjs');
+const { finishAllRenames } = await import('./manuscripts/draft.mjs');
+const { noted } = await import('./manuscripts/days.mjs');
+const { noteCheckActivity, startCheckScheduler, stopCheckScheduler } = await import('./check/index.mjs');
+const { keepNear } = await import('./connections/near.mjs');
+const { giveWay, stopReading } = await import('./connections/thoughts-kept.mjs');
+await nextTurn();
 
 const DEFAULT_ARCHIVE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'dev-archive');
 const DEFAULT_PORT = 4180;
@@ -235,6 +252,7 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
             parsedUrl.pathname !== '/api/discoveries/activity' &&
             parsedUrl.pathname !== '/api/reading/clock' &&
             parsedUrl.pathname !== '/api/connections/while-writing' &&
+            parsedUrl.pathname !== '/api/studio/notes' &&
             parsedUrl.pathname !== FETCH_FOR_APP;
           const rawClientId = req.headers['x-alexandria-client'];
           const clientId = typeof rawClientId === 'string' && rawClientId.trim() ? rawClientId.trim().slice(0, 128) : null;
