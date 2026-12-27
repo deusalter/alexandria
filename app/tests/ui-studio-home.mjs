@@ -1,0 +1,422 @@
+// Studio Home: physical gathering forms (draft / plan / thought / empty), sewn bookbinding threads,
+// drag & keyboard reordering with Step back, scalable notes pane (For this chapter + folders + find + one-line New note),
+// distinct Continue vs Write buttons, centered solo-thought stage, and one step in / one step out.
+import fs from 'node:fs';
+import path from 'node:path';
+import { openStudio, equal, ok } from './helpers/studio.mjs';
+
+const t = await openStudio();
+const { check } = t.runner;
+
+const writeFile = (root, rel, text) => {
+  const full = path.join(root, ...rel.split('/'));
+  fs.mkdirSync(path.dirname(full), { recursive: true });
+  fs.writeFileSync(full, text, 'utf8');
+};
+
+async function open(a, hash = '#studio', theme = 'mordant') {
+  const p = t.watch(await (await t.context()).newPage());
+  await p.goto(`${a.base}/ui/index.html?theme=${theme}&nohint${hash}`, { timeout: 45000 });
+  await p.waitForSelector('.page.studio.studio-home .sh-chapter');
+  await p.evaluate(() => document.fonts.ready);
+  return p;
+}
+
+await check('Studio Home distinguishes draft/plan/thought/empty forms, uses Continue vs Write, scales notes, and steps in and out', async () => {
+  const a = await t.archive({
+    title: 'The Salt Assize',
+    parts: [{ n: 1, title: 'Low Water' }],
+    chapters: [
+      { n: 1, title: 'The Assessor’s Barge', part: 1, text: 'Ines stood at the quay while Hale checked the barrels.\n\nThe salt had crusted on the oak.' },
+      { n: 2, title: 'White Ground', part: 1, text: '' },
+      { n: 3, title: 'The Tally', part: 1, text: '' },
+      { n: 4, title: 'The Dyke', part: 1, text: '' },
+    ],
+  });
+
+  // Ch 2 = plan, Ch 3 = thought, Ch 4 = empty
+  await a.api('PUT', `/api/manuscripts/${t.MS}/plans/2`, {
+    status: 'planned',
+    plan: 'Ines walks the low-water flats with Corviston before dusk.',
+    scenes: ['Arrival at the third sluice', 'Checking the duplicate ledger'],
+    lines: ['It was ruled in her own hand.'],
+    questions: ['Did Hale hide the tally?'],
+  });
+  await a.api('PUT', `/api/manuscripts/${t.MS}/plans/3`, {
+    status: 'thought',
+    questions: ['Who opened the press after midnight?'],
+  });
+
+  // Add notes organized into subfolders under the book's folder
+  writeFile(a.dir, 'memory/notes/The Salt Assize/Characters/Ines.md', '# Ines\n\nDeputy assessor who reads the [[Duplicate Ledger]] by lantern light.\n');
+  writeFile(a.dir, 'memory/notes/The Salt Assize/Places/Duplicate Ledger.md', '# Duplicate Ledger\n\nKept behind the third sluice since 1889.\n');
+  writeFile(a.dir, 'memory/notes/The Salt Assize/Places/Unrelated Harbour.md', '# Unrelated Harbour\n\nFar north across the straits.\n');
+
+  // Add a real summons remark on chapter 2
+  writeFile(a.dir, 'summons/s-1.json', JSON.stringify({
+    id: 's-1',
+    agent: 'codex',
+    date: '2026-12-26T12:00:00.000Z',
+    prompt: 'Check the chronology.',
+    response: ['The 1889 ledger is cited as still sealed in Chapter 1.'],
+    anchor: { textId: `${t.MS}/02`, quote: 'third sluice' },
+  }));
+
+  const p = await open(a, '#studio');
+
+  // Top button says "Continue · <stopped chapter>" as one button; no duplicate Write below when same chapter selected
+  equal(await p.locator('.sh-head .sh-continue-btn').textContent(), 'Continue · The Assessor’s Barge', 'top button says Continue · <chapter>');
+  equal(await p.locator('.sh-write-btn-sub').count(), 0, 'no lower Write button when selected === stopped');
+
+  // Four distinct card forms, no status word printed inside cards, no invented empty text or "plan words"
+  const sheetInfo = await p.evaluate(() => [...document.querySelectorAll('.sh-chapter')].map((col) => {
+    const sheetEl = col.querySelector('.sh-sheet');
+    const sheet = sheetEl.getBoundingClientRect();
+    const cap = col.querySelector('.sh-sheet-cap').getBoundingClientRect();
+    const body = col.querySelector('.sh-sheet-body');
+    return {
+      n: Number(col.dataset.n),
+      classes: sheetEl.className,
+      fullText: sheetEl.textContent.trim(),
+      bodyText: body ? body.textContent.trim() : '',
+      bodyFontPx: body ? parseFloat(getComputedStyle(body).fontSize) : 14,
+      sheetH: sheet.height,
+      capBelowSheet: cap.top >= sheet.bottom + 4,
+    };
+  }));
+  ok(sheetInfo[0].classes.includes('form-draft'), 'ch 1 is a physical draft gathering');
+  ok(sheetInfo[1].classes.includes('form-plan'), 'ch 2 is a single-sheet plan');
+  ok(sheetInfo[2].classes.includes('form-thought'), 'ch 3 is a loose thought slip');
+  ok(sheetInfo[3].classes.includes('form-empty'), 'ch 4 is an empty dashed outline');
+  ok(sheetInfo[2].sheetH < sheetInfo[0].sheetH - 20, 'thought slip is shorter than a draft gathering');
+  equal(sheetInfo[3].bodyText, '', 'empty chapter has no invented body text');
+  for (const s of sheetInfo) {
+    ok(!/\b(Drafted|Planned|Thought|Revised)\b/.test(s.fullText), `sheet ${s.n} omits stage label from card`);
+    ok(!/plan words/i.test(s.fullText), `sheet ${s.n} never prints "plan words"`);
+    ok(!/quiet chapter waiting/i.test(s.fullText), `sheet ${s.n} never prints invented empty text`);
+    ok(s.bodyFontPx >= 13, `sheet ${s.n} font >= 13px (${s.bodyFontPx})`);
+    ok(s.capBelowSheet, `sheet ${s.n} title stands clear below sheet`);
+  }
+
+  // Selecting empty chapter 4 chooses NO stage (none of Thought/Planned/Drafted/Revised checked)
+  await p.click('.sh-chapter[data-n="4"]');
+  await p.waitForFunction(() => document.querySelectorAll('.sh-status-btn.is-on').length === 0);
+
+  // Selecting chapter 2 reveals lower "Write" button, Codex remark in theme hand, and structured right pane
+  await p.click('.sh-chapter[data-n="2"]');
+  await p.waitForSelector('.sh-write-btn-sub');
+  equal(await p.locator('.sh-write-btn-sub').textContent(), 'Write', 'lower button says Write');
+  ok(await p.locator('.sh-agent-spot .gloss.mk-agent[data-agent="codex"]').isVisible(), 'agent remark uses theme mk-agent hand');
+
+  // Right pane: "For this chapter" notes (no "Open" button per row), folder lines with counts, Find field, one-line New note at bottom
+  equal(await p.locator('.sh-notes-head-title').textContent(), 'The notes of this book · 3', 'single book-notes count');
+  equal(await p.locator('.sh-note-link').count(), 0, 'no redundant Open button beside each note');
+  const shownNotes = await p.locator('.sh-note-title').allTextContents();
+  ok(shownNotes.includes('Ines'), 'Ines note shown under For this chapter');
+  ok(!shownNotes.includes('Unrelated Harbour'), 'unrelated note stays collapsed inside its folder');
+  ok(await p.locator('.sh-folder-line:has-text("Places")').isVisible(), 'book subfolder shown as plain line');
+  ok(await p.locator('.sh-newnote-line').isVisible(), 'one-line New note sits at bottom');
+  ok(await p.locator('.sh-newnote-more').isHidden(), 'new note body stays collapsed until typing');
+
+  // Find a note filters across all book notes
+  await p.fill('.sh-note-find', 'Harbour');
+  await p.waitForFunction(() => document.querySelector('.sh-note-title')?.textContent === 'Unrelated Harbour');
+  await p.fill('.sh-note-find', '');
+
+  // Expand Ines note inline by clicking its title, then follow [[Duplicate Ledger]] wikilink
+  await p.click('.sh-note-title:has-text("Ines")');
+  await p.waitForSelector('.sh-note-full .sh-wikilink');
+  await p.click('.sh-note-full .sh-wikilink:has-text("Duplicate Ledger")');
+  await p.waitForFunction(() => document.querySelector('.sh-note-card.is-open .sh-note-title')?.textContent === 'Duplicate Ledger');
+
+  // One step into writing page and one step back out via Home button
+  await p.click('.sh-write-btn-sub');
+  await p.waitForSelector('.writing-page .cm-content');
+  await p.click('.read-foot button:text-is("Home")');
+  await p.waitForSelector('.page.studio.studio-home .sh-chapter');
+
+  // Alt+H from writing page also returns to Home
+  await p.click('.sh-head .sh-continue-btn');
+  await p.waitForSelector('.writing-page .cm-content');
+  await p.keyboard.press('Alt+h');
+  await p.waitForSelector('.page.studio.studio-home .sh-chapter');
+  await p.close();
+});
+
+await check('chapters and scenes reorder by keyboard and mouse drag, each with Step back undo', async () => {
+  const a = await t.archive({
+    title: 'Reordering Test',
+    parts: [{ n: 1, title: 'Act I' }],
+    chapters: [
+      { n: 1, title: 'First', part: 1, text: 'Alpha prose.\n' },
+      { n: 2, title: 'Second', part: 1, text: '' },
+      { n: 3, title: 'Third', part: 1, text: '' },
+    ],
+  });
+  await a.api('PUT', `/api/manuscripts/${t.MS}/plans/2`, {
+    status: 'planned',
+    plan: 'Plan for second.',
+    scenes: ['Scene One', 'Scene Two'],
+  });
+  await a.api('PUT', `/api/manuscripts/${t.MS}/plans/3`, {
+    status: 'planned',
+    plan: 'Plan for third.',
+    scenes: ['Scene Three'],
+  });
+
+  const p = await open(a, '#studio');
+  const orderOf = () => p.locator('.sh-chapter').evaluateAll((els) => els.map((e) => Number(e.dataset.n)));
+  equal(await orderOf(), [1, 2, 3], 'initial chapter order');
+
+  // Keyboard move chapter 1 right (Alt+ArrowRight) -> [2, 1, 3]
+  await p.locator('.sh-chapter[data-n="1"]').focus();
+  await p.keyboard.press('Alt+ArrowRight');
+  await p.waitForFunction(() => [...document.querySelectorAll('.sh-chapter')].map((e) => Number(e.dataset.n)).join(',') === '2,1,3');
+
+  // Step back restores [1, 2, 3] and prose is untouched
+  await p.click('.sh-undo-btn');
+  await p.waitForFunction(() => [...document.querySelectorAll('.sh-chapter')].map((e) => Number(e.dataset.n)).join(',') === '1,2,3');
+  equal((await a.files())['01'], 'Alpha prose.\n', 'prose never changed by chapter reorder');
+
+  // Mouse drag chapter 3 before chapter 1 -> [3, 1, 2], then Step back -> [1, 2, 3]
+  await p.dragAndDrop('.sh-chapter[data-n="3"]', '.sh-chapter[data-n="1"]');
+  await p.waitForFunction(() => [...document.querySelectorAll('.sh-chapter')].map((e) => Number(e.dataset.n)).join(',') === '3,1,2');
+  await p.click('.sh-undo-btn');
+  await p.waitForFunction(() => [...document.querySelectorAll('.sh-chapter')].map((e) => Number(e.dataset.n)).join(',') === '1,2,3');
+
+  // Select chapter 2, reorder scene by keyboard (Alt+ArrowDown), then move scene across to chapter 3 (Alt+ArrowRight), then Step back
+  await p.click('.sh-chapter[data-n="2"]');
+  await p.waitForSelector('.sh-scene-input');
+  await p.locator('.sh-scene-input').first().focus();
+  await p.keyboard.press('Alt+ArrowDown');
+  await p.waitForFunction(() => [...document.querySelectorAll('.sh-scene-input')].map((i) => i.value).join('|') === 'Scene Two|Scene One');
+
+  await p.locator('.sh-scene-input').first().focus();
+  await p.keyboard.press('Alt+ArrowRight');
+  await p.waitForFunction(() => document.querySelectorAll('.sh-scene-input').length === 1);
+  const plansAfterMove = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans;
+  equal(plansAfterMove['02'].scenes, ['Scene One'], 'ch 2 lost moved scene');
+  equal(plansAfterMove['03'].scenes, ['Scene Three', 'Scene Two'], 'ch 3 received moved scene');
+
+  // Step back returns Scene Two back to chapter 2
+  await p.click('.sh-undo-btn');
+  await p.waitForFunction(() => document.querySelectorAll('.sh-scene-input').length === 2);
+  const plansAfterUndo = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans;
+  equal(plansAfterUndo['02'].scenes, ['Scene Two', 'Scene One'], 'scene returned by Step back');
+  equal(plansAfterUndo['03'].scenes, ['Scene Three'], 'ch 3 restored by Step back');
+  await p.close();
+});
+
+await check('110-chapter 4-act novel folds inactive acts and aligns every sewn stitch and needle to its column', async () => {
+  const parts = [
+    { n: 1, title: 'Act I · Low Water' },
+    { n: 2, title: 'Act II · The Assize' },
+    { n: 3, title: 'Act III · Ice on the Flats' },
+    { n: 4, title: 'Act IV · Spring Tide' },
+  ];
+  const counts = [28, 31, 27, 24];
+  const chapters = [];
+  let n = 1;
+  for (let pi = 0; pi < parts.length; pi++) {
+    for (let k = 0; k < counts[pi]; k++) {
+      const hasProse = n <= 3 || n === 35 || n === 40 || n === 72 || n === 105;
+      const text = hasProse
+        ? `Ines met Hale at the sluice in chapter ${n}, while Corviston checked the brass scales.\n`
+        : '';
+      chapters.push({ n, title: `Chapter ${n} Gathering`, part: parts[pi].n, text });
+      n++;
+    }
+  }
+  const a = await t.archive({ title: 'The Great Assize', parts, chapters });
+  // No manual /people?now=1 warm-up: Studio Home must fetch fresh threads automatically on first open!
+
+  const p = await open(a, `#studio/${t.MS}/home?ch=35`);
+  equal(await p.locator('.sh-act-spine').count(), 3, '3 inactive acts folded into spines');
+  equal(await p.locator('.sh-chapter').count(), 31, '31 chapters open in Act II');
+  equal(await p.locator('.sh-act-count').first().textContent(), '31 chapters', 'no report-like showing X-Y text');
+
+  // Verify every sewn stitch sits centered under its column (<= 2px) and there are needles + zero grey baseline
+  await p.waitForSelector('.sh-strands-wrap:not([hidden]) .sh-stitch', { state: 'attached' });
+  const align = await p.evaluate(() => {
+    const track = document.querySelector('.sh-track');
+    const tr = track.getBoundingClientRect();
+    const sl = track.scrollLeft || 0;
+    const colCenters = [...document.querySelectorAll('.sh-col')].map((el) => {
+      const r = el.getBoundingClientRect();
+      return r.left - tr.left + sl + r.width / 2;
+    });
+    const stitches = [...document.querySelectorAll('.sh-strands-svg [data-cx]')];
+    let maxErr = 0;
+    for (const s of stitches) {
+      const cx = parseFloat(s.getAttribute('data-cx'));
+      const nearest = Math.min(...colCenters.map((c) => Math.abs(c - cx)));
+      if (nearest > maxErr) maxErr = nearest;
+    }
+    const actStitches = document.querySelectorAll('.sh-strands-svg .sh-stitch-act').length;
+    const needles = document.querySelectorAll('.sh-strands-svg .sh-needle-shaft').length;
+    const greyBaselines = document.querySelectorAll('.sh-strands-svg .sh-strand-base').length;
+    return { stitchCount: stitches.length, actStitches, needles, greyBaselines, maxErr };
+  });
+  ok(align.stitchCount > 0, 'sewn stitches drawn');
+  ok(align.actStitches > 0, 'sewn double stitches pass through closed act spines too');
+  ok(align.needles > 0, 'threads end in a loose tail with a sewing needle');
+  equal(align.greyBaselines, 0, 'no grey chart baseline across quiet chapters');
+  ok(align.maxErr <= 2, `every stitch centered under its column (max error ${align.maxErr.toFixed(2)}px)`);
+
+  // Opening a folded act expands it
+  await p.locator('.sh-act-spine').first().click();
+  await p.waitForFunction(() => document.querySelectorAll('.sh-act-spine').length === 2);
+  await p.close();
+});
+
+await check('single thought alone centers on waiting cords and offers plain folder lines plus one-line new note', async () => {
+  const a = await t.archive({
+    title: 'Single Thought',
+    parts: [],
+    chapters: [{ n: 1, title: '', part: null, text: '' }],
+  });
+  await a.api('PUT', `/api/manuscripts/${t.MS}/plans/1`, {
+    status: 'thought',
+    questions: ['What happens when the bridge closes for winter?'],
+  });
+  writeFile(a.dir, 'memory/notes/Winter Notes/Bridge.md', '# Bridge\n\nTimber piers over the estuary.\n');
+
+  const p = await open(a, '#studio');
+  // Solo thought title field below is empty and ready (no "Chapter 1" repeated in grey)
+  equal(await p.locator('.sh-ch-title').getAttribute('placeholder'), '', 'solo thought title field has no repeated Chapter 1 placeholder');
+  equal(await p.locator('.sh-solo-col .sh-sheet-cap').count(), 0, 'solo thought slip omits repeated Chapter 1 caption');
+  ok(await p.locator('.sh-solo-stage .sh-waiting-cords').isVisible(), 'solo thought shows waiting sewing cords');
+  ok(await p.locator('.sh-solo-sheet').isVisible(), 'solo thought shows generous centered slip');
+
+  const paneText = await p.locator('.sh-pane-notes').textContent();
+  ok(!/No notes attached yet/i.test(paneText), 'never shows "No notes attached yet."');
+  ok(await p.locator('.sh-folder-line:has-text("Winter Notes")').isVisible(), 'offers archive folder as plain line');
+  ok(await p.locator('.sh-newnote-line').isVisible(), 'offers one-line New note');
+
+  // Attach folder in one click
+  await p.click('.sh-folder-line:has-text("Winter Notes")');
+  await p.waitForFunction(() => document.querySelector('.sh-notes-head-title')?.textContent === 'The notes of this book · 1');
+  await p.close();
+});
+
+await check('words being typed are never lost across Step back, Alt+move, folder lookup, or concurrent edits', async () => {
+  const a = await t.archive({
+    title: 'Never Lose Words',
+    parts: [{ n: 1, title: 'Act I' }],
+    chapters: [
+      { n: 1, title: 'One', part: 1, text: 'Ines waited at the quay.\n' },
+      { n: 2, title: 'Two', part: 1, text: '' },
+    ],
+  });
+  await a.api('PUT', `/api/manuscripts/${t.MS}/plans/2`, {
+    status: 'planned',
+    plan: 'Initial plan text.',
+    scenes: ['Scene A', 'Scene B'],
+  });
+  writeFile(a.dir, 'memory/notes/Never Lose Words/Places/Quay.md', '# Quay\n\nTimber pier.\n');
+
+  const p = await open(a, '#studio');
+
+  // 1. Move a chapter, click + Chapter, write a plan for the new chapter, then Step back on "Moved chapter." -> new chapter stays!
+  await p.locator('.sh-chapter[data-n="1"]').focus();
+  await p.keyboard.press('Alt+ArrowRight');
+  await p.waitForFunction(() => [...document.querySelectorAll('.sh-chapter')].map((e) => Number(e.dataset.n)).join(',') === '2,1');
+  await p.click('.sh-add-chapter-head');
+  await p.waitForFunction(() => document.querySelectorAll('.sh-chapter').length === 3);
+  await p.fill('.sh-plan-text', 'Brand new chapter three plan.');
+  await p.locator('.sh-plan-text').blur();
+  await p.waitForTimeout(150);
+  await p.click('.sh-undo-btn');
+  await p.waitForFunction(() => [...document.querySelectorAll('.sh-chapter')].map((e) => Number(e.dataset.n)).join(',') === '1,2,3');
+  const plansAfterUndo = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans;
+  ok(plansAfterUndo['03']?.plan?.includes('Brand new chapter three plan.'), 'Step back on earlier move never deletes new chapter or its plan');
+
+  // 2. Remove Scene A, add Scene C, then Step back -> [Scene A, Scene B, Scene C] (C preserved!)
+  await p.click('.sh-chapter[data-n="2"]');
+  await p.waitForSelector('.sh-scene-input');
+  await p.locator('.sh-scene-row .sh-row-del').first().click();
+  await p.waitForFunction(() => [...document.querySelectorAll('.sh-scene-input')].map((i) => i.value).join('|') === 'Scene B');
+  await p.fill('.sh-add-inline[placeholder="Add a scene"]', 'Scene C');
+  await p.locator('.sh-add-inline[placeholder="Add a scene"]').press('Enter');
+  await p.waitForFunction(() => [...document.querySelectorAll('.sh-scene-input')].map((i) => i.value).join('|') === 'Scene B|Scene C');
+  await p.click('.sh-undo-btn');
+  await p.waitForFunction(() => [...document.querySelectorAll('.sh-scene-input')].map((i) => i.value).join('|') === 'Scene A|Scene B|Scene C');
+
+  // 3. Edit first scene and immediately press Alt+ArrowDown without blurring -> edited text is saved and moved!
+  await p.locator('.sh-scene-input').first().fill('Scene A Edited');
+  await p.locator('.sh-scene-input').first().press('Alt+ArrowDown');
+  await p.waitForFunction(() => [...document.querySelectorAll('.sh-scene-input')].map((i) => i.value).join('|') === 'Scene B|Scene A Edited|Scene C');
+
+  // 4. Typing a New note title + body, then opening a folder and typing into Find a note preserves the unsaved note draft!
+  await p.fill('.sh-newnote-line', 'Draft Note Title');
+  await p.fill('.sh-newnote-body', 'Important unsaved note words.');
+  await p.click('.sh-folder-line:has-text("Places")');
+  await p.fill('.sh-note-find', 'Quay');
+  equal(await p.locator('.sh-newnote-line').inputValue(), 'Draft Note Title', 'new note title preserved across lookup');
+  equal(await p.locator('.sh-newnote-body').inputValue(), 'Important unsaved note words.', 'new note body preserved across lookup');
+
+  // 5. Concurrent external edit while plan textarea is focused triggers conflict notice keeping both versions (no silent overwrite),
+  //    AND switching to another chapter and returning preserves local text so "Keep mine" saves it cleanly!
+  await p.locator('.sh-plan-text').focus();
+  await a.api('PUT', `/api/manuscripts/${t.MS}/plans/2`, {
+    status: 'planned',
+    plan: 'Edited in another window.',
+    scenes: ['Scene B', 'Scene A Edited', 'Scene C'],
+  });
+  await p.waitForTimeout(300);
+  await p.fill('.sh-plan-text', 'Edited in this window.');
+  await p.locator('.sh-plan-text').blur();
+  await p.waitForSelector('.sh-plan-conflict');
+  const conflictText = await p.locator('.sh-plan-conflict').textContent();
+  ok(conflictText.includes('Edited in another window.'), 'other version shown in conflict banner');
+  equal(await p.locator('.sh-plan-text').inputValue(), 'Edited in this window.', 'this window draft preserved intact');
+
+  // Switch away to ch 1 and return to ch 2 -> local draft must STILL be in the field, and Keep mine must save it
+  await p.click('.sh-chapter[data-n="1"]');
+  await p.click('.sh-chapter[data-n="2"]');
+  await p.waitForSelector('.sh-plan-conflict');
+  equal(await p.locator('.sh-plan-text').inputValue(), 'Edited in this window.', 'local conflicted draft survives chapter switch');
+  await p.click('.sh-plan-conflict-btn:has-text("Keep mine")');
+  await p.waitForFunction(() => !document.querySelector('.sh-plan-conflict'));
+  const keptPlans = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans;
+  equal(keptPlans['02'].plan, 'Edited in this window.', 'Keep mine saves the preserved local draft');
+
+  // 6. Concurrent first saves on a chapter with no plan file yet detect conflict via emptyRev,
+  //    AND adding words + changing stage during the conflict keeps BOTH text and stage on "Keep mine"!
+  await p.click('.sh-chapter[data-n="1"]');
+  await p.locator('.sh-plan-text').focus();
+  await a.api('PUT', `/api/manuscripts/${t.MS}/plans/1`, { status: 'planned', plan: 'First save from window B.' });
+  await p.waitForTimeout(300);
+  await p.fill('.sh-plan-text', 'First save from window A.');
+  await p.locator('.sh-plan-text').blur();
+  await p.waitForSelector('.sh-plan-conflict');
+  const firstConflict = await p.locator('.sh-plan-conflict').textContent();
+  ok(firstConflict.includes('First save from window B.'), 'concurrent first save detects window B creation');
+
+  await p.fill('.sh-plan-text', 'First save from window A with extra words.');
+  await p.click('.sh-status-btn:has-text("Drafted")');
+  equal(await p.locator('.sh-plan-text').inputValue(), 'First save from window A with extra words.', 'stage click during conflict keeps local text');
+  await p.click('.sh-plan-conflict-btn:has-text("Keep mine")');
+  await p.waitForFunction(() => !document.querySelector('.sh-plan-conflict'));
+  const ch1Plans = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans;
+  equal(ch1Plans['01'].plan, 'First save from window A with extra words.', 'Keep mine saves extra words typed during conflict');
+  equal(ch1Plans['01'].status, 'drafted', 'Keep mine also saves stage changed during conflict');
+
+  // 7. Stage-only conflict without touching the empty textarea preserves the other window's untouched plan text!
+  await p.click('.sh-add-chapter-head');
+  await p.waitForFunction(() => document.querySelectorAll('.sh-chapter').length === 4);
+  await p.locator('.sh-plan-text').focus();
+  await a.api('PUT', `/api/manuscripts/${t.MS}/plans/4`, { status: 'thought', plan: 'Remote words kept intact.' });
+  await p.waitForTimeout(300);
+  await p.click('.sh-status-btn:has-text("Planned")');
+  await p.waitForSelector('.sh-plan-conflict');
+  await p.click('.sh-status-btn:has-text("Drafted")');
+  await p.click('.sh-plan-conflict-btn:has-text("Keep mine")');
+  await p.waitForFunction(() => !document.querySelector('.sh-plan-conflict'));
+  const ch4Plans = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans;
+  equal(ch4Plans['04'].status, 'drafted', 'stage-only Keep mine saves chosen stage');
+  equal(ch4Plans['04'].plan, 'Remote words kept intact.', 'stage-only Keep mine never erases other window plan text');
+  await p.close();
+});
+
+await t.finish();
