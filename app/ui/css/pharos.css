@@ -64,8 +64,8 @@ body.in-pharos #main { top: 0; background: #040404; }
 
 @media (max-width: 640px) {
   .ph-title {
-    left: 58%;
-    top: 40%;
+    left: 60%;
+    top: 33%;
     font-size: clamp(38px, 11vw, 56px);
   }
 }

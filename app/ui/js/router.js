@@ -156,7 +156,7 @@ const LISTS = ['human-memory', 'discovery'];
 /** Where you left off, if it is still there, or null. */
 export function leftOff() {
   const last = store.get('lastPlace', null), r = typeof last === 'string' && last.startsWith('#') ? parse(last) : null;
-  return r && (!r.arg || canOpen(r.arg) || LISTS.includes(r.surface)) ? whereYouWere(last) : null;
+  return r && r.surface !== 'pharos' && (!r.arg || canOpen(r.arg) || LISTS.includes(r.surface)) ? whereYouWere(last) : null;
 }
 
 /** The first arrival: the address in the bar, or first, or where you left off. */

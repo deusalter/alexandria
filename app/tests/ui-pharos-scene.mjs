@@ -20,12 +20,16 @@ try {
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
 
-    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=legenda&light=night#settings/about`);
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=legenda&light=night#library`);
+    await page.waitForSelector('.page.library');
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=legenda&light=night#settings/about`);
     const pharosLink = page.locator('.set-line', { hasText: 'The Pharos' }).locator('a.word', { hasText: 'Open' });
     await pharosLink.waitFor({ state: 'visible' });
     await pharosLink.click();
 
     await page.waitForSelector('.page.pharos .ph-canvas');
+    const saved = await page.evaluate(() => window.AX?.store?.get('lastPlace', null));
+    if (saved && String(saved).startsWith('#pharos')) throw new Error('Pharos must never overwrite lastPlace: ' + saved);
     const metrics = await page.evaluate(() => {
       const c = document.querySelector('.ph-canvas');
       const r = c.getBoundingClientRect();

@@ -51,12 +51,17 @@ export function mount(main, route, ctx) {
 
   const scheduleReducedAdvance = () => {
     clearTimeout(stepTimer);
-    if (!reduced || pinnedTime != null || stepIdx >= STILL_TIMES.length - 1) return;
+    if (!reduced || pinnedTime != null || document.hidden || stepIdx >= STILL_TIMES.length - 1) return;
     stepTimer = setTimeout(() => {
       showStill(stepIdx + 1);
       scheduleReducedAdvance();
     }, 3000);
   };
+  const onVis = () => {
+    if (document.hidden) clearTimeout(stepTimer);
+    else scheduleReducedAdvance();
+  };
+  document.addEventListener('visibilitychange', onVis);
 
   // Start after fonts settle slightly so IM Fell Double Pica renders crisply on arrival.
   if (pinnedTime != null) {
@@ -95,6 +100,7 @@ export function mount(main, route, ctx) {
     focus: () => skip,
     destroy() {
       clearTimeout(stepTimer);
+      document.removeEventListener('visibilitychange', onVis);
       scene.destroy();
       document.body.classList.remove('in-pharos');
     },

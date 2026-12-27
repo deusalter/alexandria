@@ -28,25 +28,29 @@ const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 const smoothstep = (e0, e1, x) => { const t = clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); };
 
 // One mathematically stripe-free silky beam texture computed once and blitted each frame (< 0.3 ms).
+// Brightest right at the fire inside the lantern throat (dx = 0), widening smoothly outward with sea mist.
 function buildBeamTexture() {
   const tw = 384, th = 216, off = document.createElement('canvas');
   off.width = tw; off.height = th;
   const o = off.getContext('2d'), img = o.createImageData(tw, th), data = img.data;
-  const ox = 4, oy = th * 0.5, maxR = tw - 8, halfAng = Math.atan2(th * 0.48, maxR), invHalf = 1 / halfAng;
+  const ox = 2, oy = th * 0.5, maxR = tw - 6, halfAng = Math.atan2(th * 0.48, maxR), invHalf = 1 / halfAng;
   for (let py = 0; py < th; py++) {
     const dy = py + 0.5 - oy;
     for (let px = 0; px < tw; px++) {
-      const dx = px + 0.5 - ox; if (dx <= 1) continue;
+      const dx = px + 0.5 - ox; if (dx < 0) continue;
       const dist = Math.hypot(dx, dy); if (dist >= maxR) continue;
-      const ang = Math.abs(Math.atan2(dy, dx)); if (ang >= halfAng) continue;
-      const cone = Math.pow(Math.cos(ang * invHalf * Math.PI * 0.5), 2.65);
-      const rad = smoothstep(2, 24, dist) * Math.exp(-dist / (maxR * 0.52)) * smoothstep(maxR, maxR * 0.58, dist);
-      const mist = 0.87 + 0.13 * vnoise(px * 0.025 + 3.7, py * 0.025 - 1.9);
-      const L = clamp(cone * rad * mist * 1.18, 0, 1); if (L < 0.002) continue;
-      const hot = clamp(L * 1.35 * (1 - dist / (maxR * 0.72)), 0, 1), idx = (py * tw + px) * 4;
+      // Warm glowing throat right inside the lantern (brightest at the fire, then widening outward)
+      const throat = 7.5 * (1 - dist / maxR);
+      const effDy = Math.max(0, Math.abs(dy) - throat);
+      const ang = Math.atan2(effDy, Math.max(1.5, dx)); if (ang >= halfAng) continue;
+      const cone = Math.pow(Math.cos(ang * invHalf * Math.PI * 0.5), 2.55);
+      const rad = Math.exp(-dist / (maxR * 0.48)) * smoothstep(maxR, maxR * 0.54, dist);
+      const mist = 0.88 + 0.12 * vnoise(px * 0.024 + 3.7, py * 0.024 - 1.9);
+      const L = clamp(cone * rad * mist * 1.15, 0, 1); if (L < 0.002) continue;
+      const hot = clamp(Math.exp(-dist / (maxR * 0.24)) * 0.85 + L * 0.45, 0, 1), idx = (py * tw + px) * 4;
       data[idx] = Math.round(mix(244, 255, hot));
-      data[idx + 1] = Math.round(mix(190, 246, hot));
-      data[idx + 2] = Math.round(mix(114, 224, hot));
+      data[idx + 1] = Math.round(mix(190, 248, hot));
+      data[idx + 2] = Math.round(mix(114, 226, hot));
       data[idx + 3] = Math.round(L * 255);
     }
   }
@@ -70,7 +74,7 @@ function layoutOf(W, H) {
   return {
     W, H, narrow, horizonY, scale, towerX, quayY, baseW, podH, t1H, t2H, t3BaseH, colH, domeH, statueH,
     podBottom, podTop, t1Top, t2Bottom, t2Top, t3Bottom, t3PlinthTop, colTop, colR, domeBaseY, domeTopY,
-    fireX, fireY, beamOriginX: fireX + colR * 0.12, beamOriginY: fireY - 22 * scale,
+    fireX, fireY, beamOriginX: fireX, beamOriginY: fireY - 17 * scale,
   };
 }
 
@@ -371,35 +375,54 @@ export function createPharosScene(canvas, opts = {}) {
     for (let i = 1; i <= rowCount; i++) {
       const rw = waterRows[i - 1], tRow = clamp(i / rowCount + rw.jitterT, 0.002, 1);
       const tp = Math.pow(tRow, 2.02), yBase = horizonY + tp * seaH;
-      ctx.strokeStyle = `rgba(114,100,86,${mix(0.10, 0.22, tp).toFixed(3)})`; ctx.lineWidth = mix(0.45, 1.35, tp);
+      // Outside the light: whisper-quiet dark water swells (almost nothing beside the lit patches)
+      ctx.strokeStyle = `rgba(112,98,84,${mix(0.055, 0.12, tp).toFixed(3)})`; ctx.lineWidth = mix(0.4, 1.0, tp);
       ctx.beginPath();
       let pen = false;
       for (let x = 0; x <= W; x += xStep) {
-        if (tp > 0.18 && vnoise(x * 0.008 + rw.seedX, i * 0.63 + t * 0.06) < 0.26) { pen = false; continue; }
+        if (vnoise(x * 0.005 + rw.seedX, i * 0.57 + t * 0.04) < 0.36) { pen = false; continue; }
         const y = swellY(x, yBase, tp, rw);
         if (!pen) { ctx.moveTo(x, y); pen = true; } else ctx.lineTo(x, y);
       }
       ctx.stroke();
-      let x = -((rw.seedX * 1.7 + t * 9 * rw.speed) % 140), segIdx = 0;
+
+      // Long broken glitter in drifting patches where the light falls, with deep dark water between
+      let x = -((rw.seedX * 2.1 + t * 7 * rw.speed) % 210), segIdx = 0;
       while (x < W) {
-        const seg = mix(12, 86, tp) * (0.48 + hash2(segIdx * 1.9 + rw.seedX, i * 2.7) * 1.05), xm = x + seg * 0.5;
+        const shape = hash2(segIdx * 3.7 + rw.seedX, i * 4.1);
+        // Widely varied lengths: occasional small glints + long sweeping liquid-gold ribbons (never uniform dashes)
+        const seg = shape > 0.58
+          ? mix(44, 195, tp) * (0.65 + hash2(i * 1.9, segIdx * 2.9) * 0.75)
+          : mix(10, 48, tp) * (0.55 + hash2(segIdx * 2.3, i * 3.3) * 0.85);
+        const xm = x + seg * 0.5;
         const lit = lightAt(xm, tRow, tp);
-        if (lit > 0.11) {
-          const n = vnoise(xm * 0.0065 - t * 0.22 * rw.speed, i * 0.41 + rw.p2);
-          if (n > 0.44) {
-            const gAmt = clamp((lit - 0.08) * 1.15 * smoothstep(0.42, 0.84, n), 0, 1);
+        if (lit > 0.14) {
+          // Drifting patch field creates broad pools of bright glitter separated by dark water
+          const patch = fbm(xm * 0.0026 - t * 0.055, tp * 4.2 + 1.3);
+          const ripple = vnoise(xm * 0.007 - t * 0.16 * rw.speed, i * 0.52 + rw.p2);
+          if (patch > 0.44 && ripple > 0.38) {
+            const gAmt = clamp((lit - 0.10) * 1.15 * smoothstep(0.43, 0.76, patch) * smoothstep(0.36, 0.78, ripple), 0, 1);
             if (gAmt > 0.06) {
-              const r = Math.round(mix(190, 255, gAmt)), g = Math.round(mix(126, 240, gAmt)), b = Math.round(mix(64, 194, gAmt));
-              const a = clamp(0.14 + gAmt * 0.80, 0.12, 0.92).toFixed(3);
+              const r = Math.round(mix(192, 255, gAmt)), g = Math.round(mix(128, 240, gAmt)), b = Math.round(mix(64, 196, gAmt));
+              const a = clamp(0.14 + gAmt * 0.82, 0.12, 0.94).toFixed(3);
               const gx = ctx.createLinearGradient(x, 0, x + seg, 0);
-              gx.addColorStop(0, `rgba(${r},${g},${b},0)`); gx.addColorStop(0.24, `rgba(${r},${g},${b},${a})`);
-              gx.addColorStop(0.76, `rgba(${r},${g},${b},${a})`); gx.addColorStop(1, `rgba(${r},${g},${b},0)`);
-              ctx.strokeStyle = gx; ctx.lineWidth = mix(0.6, 2.2, tp) * (0.65 + gAmt * 0.52);
-              ctx.beginPath(); ctx.moveTo(x, swellY(x, yBase, tp, rw)); ctx.lineTo(xm, swellY(xm, yBase, tp, rw)); ctx.lineTo(x + seg, swellY(x + seg, yBase, tp, rw)); ctx.stroke();
+              gx.addColorStop(0, `rgba(${r},${g},${b},0)`); gx.addColorStop(0.22, `rgba(${r},${g},${b},${a})`);
+              gx.addColorStop(0.78, `rgba(${r},${g},${b},${a})`); gx.addColorStop(1, `rgba(${r},${g},${b},0)`);
+              ctx.strokeStyle = gx; ctx.lineWidth = mix(0.65, 2.35, tp) * (0.65 + gAmt * 0.55);
+              ctx.beginPath();
+              const steps = seg > 70 ? 4 : 2;
+              for (let k = 0; k <= steps; k++) {
+                const px = x + (seg * k) / steps;
+                const py = swellY(px, yBase, tp, rw);
+                if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+              }
+              ctx.stroke();
             }
           }
         }
-        x += seg + mix(8, 42, tp) * (0.42 + hash2(i * 3.1, segIdx * 2.3)); segIdx++;
+        // Wide irregular dark gaps between glitter strokes so water never looks like a net
+        x += seg + mix(18, 128, tp) * (0.32 + hash2(i * 5.3, segIdx * 2.7) * 1.15);
+        segIdx++;
       }
     }
     ctx.restore();
@@ -429,7 +452,7 @@ export function createPharosScene(canvas, opts = {}) {
     ctx.restore();
   }
 
-  function drawFireAndFlicker(t, firePower) {
+  function drawFireAndFlicker(t, firePower, drawBeamFn) {
     const { scale: s, towerX, fireX, fireY, colTop, colH, colR, t3PlinthTop, domeBaseY, domeTopY, t1H, podTop, t2Top, t2H, baseW } = L;
     const flicker = firePower < 0.22
       ? 0.92 + 0.08 * Math.sin(t * 4.7)
@@ -493,14 +516,17 @@ export function createPharosScene(canvas, opts = {}) {
       puff(fireX + Math.sin(t * (3.7 + i * 1.1) + i * 2.3) * 2.2 * s * fs, fireY - (7 + i * 4) * s * fs + Math.cos(t * (4.1 + i * 0.9) + i) * 2.4 * s * fs, (8.5 - i * 1.6) * s * fs, (11.5 - i * 1.4) * s * fs, 255, 252, 236, 0.82 - i * 0.14);
     }
 
-    // Foreground peristyle columns with flickering inner fire rims
+    // Beam originates INSIDE the lantern right at the fire heart, BEFORE foreground columns so it passes between them!
+    if (drawBeamFn) drawBeamFn();
+
+    // Foreground peristyle columns silhouetted in front of the fire & emerging beam (with live flickering fire rims)
     ctx.globalCompositeOperation = 'source-over';
     [-0.96, -0.66, -0.26, 0.26, 0.66, 0.96].forEach((fl, idx) => {
       const cx = towerX + colR * fl, cw = (idx === 0 || idx === 5 ? 5.2 : 4.2) * s;
-      ctx.fillStyle = idx === 0 || idx === 5 ? '#150F0B' : 'rgba(20,14,10,0.86)';
+      ctx.fillStyle = idx === 0 || idx === 5 ? '#150F0B' : 'rgba(20,14,10,0.84)';
       ctx.fillRect(cx - cw * 0.5, colTop + 5 * s, cw, colH - 9 * s);
-      ctx.fillStyle = `rgba(255,218,138,${(0.18 + live * 0.66).toFixed(2)})`;
-      ctx.fillRect(cx + (fl < 0 ? cw * 0.22 : -cw * 0.52), colTop + 6 * s, 1.35 * s, colH - 11 * s);
+      ctx.fillStyle = `rgba(255,218,138,${(0.22 + live * 0.68).toFixed(2)})`;
+      ctx.fillRect(cx + (fl < 0 ? cw * 0.22 : -cw * 0.52), colTop + 6 * s, 1.4 * s, colH - 11 * s);
       ctx.fillStyle = '#261C14';
       ctx.fillRect(cx - cw * 0.82, colTop + 1 * s, cw * 1.64, 4.5 * s);
       ctx.fillRect(cx - cw * 0.80, t3PlinthTop - 4.5 * s, cw * 1.60, 4.5 * s);
@@ -562,8 +588,9 @@ export function createPharosScene(canvas, opts = {}) {
     drawOrganicWater(t, firePower, L.W * mix(0.74, 0.58, sweep), L.W * mix(0.24, 0.36, sweep), beamAlpha * 0.92, smoothstep(5.2, 8.8, t) * 1.08);
     ctx.drawImage(layers.fg, 0, 0, L.W, L.H);
     drawHarbourBoat(t, firePower);
-    drawFireAndFlicker(t, firePower);
-    drawBeamAndDust(t, mix(0.28, 0.46, sweep), L.W * mix(0.92, 1.18, sweep), mix(1.0, 1.38, sweep), beamAlpha * 0.98);
+    drawFireAndFlicker(t, firePower, () => {
+      drawBeamAndDust(t, mix(0.28, 0.46, sweep), L.W * mix(0.92, 1.18, sweep), mix(1.0, 1.38, sweep), beamAlpha * 0.98);
+    });
     return { nameAlpha: smoothstep(6.2, 8.6, t), ready: t >= 8.2 };
   }
 
