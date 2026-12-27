@@ -113,9 +113,16 @@ try {
     const page = await ctx.newPage();
     page.setDefaultTimeout(process.env.CI ? 25000 : 12000);
 
-    // Clear store cleanly, then open bare index.html on empty archive -> auto-opens #pharos
+    // Clear store cleanly (including server-persisted pharos flags from test 1), then open bare index.html -> auto-opens #pharos
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint#library`);
     await page.waitForSelector('.page.library');
+    await page.evaluate(async () => {
+      window.AX.store.set('pharos.at', null);
+      window.AX.store.set('pharos.resumed', false);
+      window.AX.store.set('pharos.done', false);
+      window.AX.store.set('pharos.skipped', false);
+      await window.AX.store.settled();
+    });
     await page.goto(`${srv.baseUrl}/ui/index.html`);
     await page.waitForSelector('.page.pharos .ph-canvas');
 

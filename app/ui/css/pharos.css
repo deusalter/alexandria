@@ -1,6 +1,7 @@
 /* The Pharos (#pharos): full-bleed edge-to-edge opening scene and three hand-driven stations. */
 .page.pharos { position: fixed; inset: 0; z-index: 40; margin: 0; padding: 0; overflow: hidden; background: #040404; color: #f4ebd9; }
 .ph-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.ph-canvas[hidden], .page.pharos.is-setup .ph-canvas { display: none; }
 
 .ph-title {
   position: absolute; left: 58.6%; top: 43.2%; transform: translate(-50%, -50%); margin: 0;
@@ -221,6 +222,7 @@ body.in-pharos #main { top: 0; background: #040404; }
   border-bottom: 1px solid rgba(251, 243, 226, 0.52);
 }
 .ph-sunrise-next:hover { background: rgba(18, 13, 18, 0.78); }
+@media (forced-colors: none) { .page.pharos .ph-sunrise-next:focus-visible { outline: none !important; box-shadow: 0 2px 0 #f4cf86 !important; } }
 
 .page.pharos.is-setup {
   position: static; inset: auto; z-index: auto; overflow: visible;

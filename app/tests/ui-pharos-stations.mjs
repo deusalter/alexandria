@@ -24,7 +24,7 @@ try {
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=legenda&light=night#library`);
     await page.waitForSelector('.page.library');
 
-    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=legenda&light=night#pharos?step=2`);
+    await page.evaluate(() => window.AX.go('#pharos?step=2'));
     await page.waitForSelector('.page.pharos .ph-canvas');
     await page.keyboard.press('ArrowRight');
 
@@ -91,11 +91,11 @@ try {
     await page.waitForSelector('.ph-s3 .ph-editor');
     if (await page.locator('.ph-editor').inputValue() !== rawDraft) throw new Error('Draft lost on back/forward navigation');
 
-    // Mock a delayed 500 failure on POST /api/notes/file: while pending, Left/Escape are blocked; on 500, draft stays intact for retry
-    let failOnce = true, releaseSave = null;
+    // Mock delayed 500 on POST /api/notes/file: Left/Escape blocked while pending, and Go->Back retains draft for retry
+    let failCount = 2, releaseSave = null;
     await page.route('**/api/notes/file', async (route) => {
-      if (route.request().method() === 'POST' && failOnce) {
-        failOnce = false;
+      if (route.request().method() === 'POST' && failCount > 0) {
+        failCount--;
         await new Promise((r) => { releaseSave = r; });
         await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Disk full' }) });
         return;
@@ -110,6 +110,18 @@ try {
     if (releaseSave) releaseSave();
     await page.waitForSelector('.ph-save-err:not([hidden])');
     if (await page.locator('.ph-editor').inputValue() !== rawDraft) throw new Error('Draft lost after failed save');
+
+    // Simulate desktop Go -> Back during a pending 500 save: reopening Station 3 must still hold the exact draft
+    releaseSave = null;
+    await page.locator('.ph-continue').click();
+    await page.waitForFunction(() => document.querySelector('.ph-continue')?.disabled === true);
+    await page.evaluate(() => window.AX.commands.run('back'));
+    await page.waitForSelector('.page.library');
+    if (releaseSave) releaseSave();
+    await page.waitForTimeout(150);
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=legenda&light=night#pharos?station=3`);
+    await page.waitForSelector('.ph-s3 .ph-editor');
+    if (await page.locator('.ph-editor').inputValue() !== rawDraft) throw new Error('Draft lost across Go -> Back during failed save');
 
     // Retry succeeds, saves verbatim content, and glides into Sunrise -> Make it yours -> Library
     await page.locator('.ph-continue').click();
@@ -200,10 +212,9 @@ try {
     await tab.goto(`${srv.baseUrl}/ui/index.html?nohint${before.target}`);
     await tab.reload();
     await tab.waitForSelector('mark.hl', { timeout: 10000 });
-    const hlText = await tab.evaluate(() => [...document.querySelectorAll('mark.hl')].map((m) => m.textContent).join('').replace(/\u00AD/g, ''));
-    if (!hlText.includes('Some years ago') || !hlText.includes('watery part of the world')) {
-      throw new Error('Completed mark did not appear in Reader: ' + hlText);
-    }
+    const expected = 'Some years ago\u2014never mind how long precisely\u2014having little or no money in my purse, and nothing particular to interest me on shore, I thought I would sail about a little and see the watery part of the world.';
+    const hlText = await tab.evaluate(() => [...document.querySelectorAll('mark.hl')].map((m) => m.textContent).join('').replace(/\u00AD/g, '').replace(/\u00A0/g, ' ').trim());
+    if (hlText !== expected) throw new Error('Completed mark mismatch in Reader: ' + hlText);
     await ctx.close();
   });
 
