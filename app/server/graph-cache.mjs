@@ -2,8 +2,7 @@ import crypto from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { getActiveArchiveIndex, withArchiveIndex } from './archive.mjs';
-import { readJob } from './read-jobs.mjs';
-import { exclusionsForAgents } from './memory/privacy.mjs';
+import { privacyVersion, readJob } from './read-jobs.mjs';
 import { httpError } from './http.mjs';
 import { todayIso } from './fs-atomic.mjs';
 import { cachedManuscript, cachedQuestion, naturalSort, splitParagraphs } from './index-db.mjs';
@@ -612,11 +611,6 @@ function readCachedJson(idx, cacheKey, revision = null) {
 
 function writeCachedJson(idx, key, rev, value) {
   saveGraphPart(idx, { rev }, key, JSON.stringify(value));
-}
-
-async function privacyVersion(dir) {
-  const rules = await exclusionsForAgents(dir);
-  return JSON.stringify([rules.items, rules.allow]);
 }
 
 function saveGraphPart(idx, { rev, defaultKey }, key, value) {

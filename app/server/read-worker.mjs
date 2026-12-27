@@ -10,11 +10,20 @@ async function answer(request, stopped) {
     return null;
   }
   const graph = request.kind === 'graph' && await import('./graph-cache.mjs');
-  if (!graph && request.kind !== 'nearby') throw new Error('Unknown read.');
+  const search = request.kind === 'passages' && await import('./search.mjs');
+  if (!graph && !search && request.kind !== 'nearby') throw new Error('Unknown read.');
   const db = new DatabaseSync(request.file, { readOnly: true });
   try {
     db.exec('PRAGMA temp_store = MEMORY; BEGIN');
     if (graph) return await graph.graphFromSnapshot(db, request);
+    if (search) {
+      const rev = db.prepare("SELECT value FROM meta WHERE key = 'revision'").get();
+      if (stopped() || (Number(rev?.value) || 0) !== request.rev) return null;
+      return await search.searchArchive(request.dir, request.query, {
+        db, readOnly: true, archiveDir: request.dir, getRevision: () => request.rev,
+        checkCancelled() { if (stopped()) throw new Error('Search cancelled.'); },
+      });
+    }
     return rankNearby(db, request, stopped);
   } finally {
     db.close();

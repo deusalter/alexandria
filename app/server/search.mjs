@@ -1,6 +1,8 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { withArchiveIndex } from './archive.mjs';
+import { getActiveArchiveIndex, withArchiveIndex } from './archive.mjs';
+import { privacyVersion, readJob } from './read-jobs.mjs';
+import { httpError } from './http.mjs';
 import { alike, asPrinted, ASKING, begunDotted, bestIn, COMMON, dotted, elided, enough, fold, GOES_ON, holdsWhole, HOW, HYPHEN, inHebrew, isPhrase, isSmall, leads, loosely, mayPart, nearly, outgrown, PARTED, seek, telling, telltale, termsOf, UNSPACED } from '../ui/js/match.js';
 import { anyForm, apart, bare, forIndex, nearForIndex } from './bare.mjs';
 import { definitionsIn } from './memory/closed-names.mjs';
@@ -1227,7 +1229,9 @@ async function nearestChapters(idx, typed, meta, allowed) {
   if (held.size > NEAREST) idx.db.prepare('SELECT rowid FROM search_fts WHERE search_fts MATCH ? ORDER BY bm25(search_fts, 4.0, 2.0, 1.0), rowid').all(words.map(anyEnding).join(' OR ')).forEach((r, i) => rank.set(r.rowid, i));
   const some = [...held].filter(([, w]) => w >= heaviest).sort((a, b) => b[1] - a[1] || rank.get(a[0]) - rank.get(b[0]) || a[0] - b[0]).slice(0, NEAREST).map(([id]) => id);
   const rows = idx.db.prepare(`SELECT doc_id, text_id, title, subtitle, author FROM search_docs WHERE text_id IS NOT NULL AND doc_id IN (${some.map(() => '?').join(',')})`).all(...some);
+  idx.checkCancelled?.();
   const bodies = await readChaptersParallel(idx, rows.map((r) => r.text_id)), found = [];
+  idx.checkCancelled?.();
   for (const r of rows) {
     const body = bodies.get(r.text_id); if (!body) continue;
     const parts = [...body.blocks.map((b) => ({ block: b.id, text: blockPlainText(b) })), ...body.footnotes.map((f) => ({ block: f.id, text: Array.isArray(f.paragraphs) ? f.paragraphs.join('\n\n') : '' }))];
@@ -1276,7 +1280,7 @@ export async function placesIn(archiveDir, workId, q) {
 /**
  * Full-text search over books, notes, manuscripts, memories, linked notes, agent memory, and agent replies.
  */
-export async function searchArchive(archiveDir, opts = {}) {
+export async function searchArchive(archiveDir, opts = {}, snapshot = null) {
   const t0 = performance.now();
   const parsed = parseSearchQuery(opts.q);
 
@@ -1310,10 +1314,7 @@ export async function searchArchive(archiveDir, opts = {}) {
   const rawOffset = Number(opts.offset);
   const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? Math.trunc(rawOffset) : 0;
 
-  return withArchiveIndex(archiveDir, async (idx) => {
-    await idx.waitForSmallLibrary();
-    await idx.sync();
-
+  const rank = async idx => {
     if (order === 'reading' && (workId || manuscriptId)) {
       const res = await searchInReadingOrder(idx, parsed, {
         workId,
@@ -1333,6 +1334,7 @@ export async function searchArchive(archiveDir, opts = {}) {
     }
 
     const meta = getSearchMetaCache(idx);
+    idx.checkCancelled?.();
 
     const scopeWorkId = manuscriptId || workId;
     let scopeWorkIdx = -1;
@@ -1392,6 +1394,7 @@ export async function searchArchive(archiveDir, opts = {}) {
       };
     }
 
+    idx.checkCancelled?.();
     // For CJK/Japanese queries, always merge substring matches across CJK-bearing documents
     // (including full book chapters past the 520-char search_docs excerpt) so an exact hit
     // in one kind never hides unspaced substring hits anywhere in the archive.
@@ -1569,6 +1572,7 @@ export async function searchArchive(archiveDir, opts = {}) {
     }
 
     const placeholders = pageIds.map(() => '?').join(',');
+    idx.checkCancelled?.();
     const fullRows = idx.db
       .prepare(
         `SELECT doc_id, kind, entity_id, work_id, text_id, block_id,
@@ -1586,6 +1590,7 @@ export async function searchArchive(archiveDir, opts = {}) {
       .map((r) => r.text_id);
     const chapterMap = await readChaptersParallel(idx, bookTextIds);
 
+    idx.checkCancelled?.();
     const loose = nearest && { raw: opts.near, phrases: [], asTyped: null, terms: near.words.flatMap((w) => w.forms.map((f) => ({ word: apart(f.s), prefix: !f.whole }))) };
     // Words that are close together may still stand in two paragraphs: then the one that is shown has not all of them, and comes after those that have.
     const lacking = new Set(), told = pageRows.map((row) => {
@@ -1605,6 +1610,31 @@ export async function searchArchive(archiveDir, opts = {}) {
       hits,
       exact: !one && Boolean((parsed.whole ? whole?.row : growing.row)?.size), answered: nearest ? { more: nearest.more, known: near.known } : null, ...(near?.told ? { told: near.told } : {}),
     };
+  };
+  if (snapshot) return rank(snapshot);
+  return withArchiveIndex(archiveDir, async idx => {
+    // Only the writer's passage search opts in. Access callbacks, agent
+    // lookups, spelling suggestions and mutations stay on the server.
+    const { signal, ...query } = opts;
+    await idx.waitForSmallLibrary();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      signal?.throwIfAborted();
+      await idx.sync();
+      if (!signal || opts.kind !== 'passage' || order !== 'relevance' ||
+          idx.inMemory || idx.readOnly || getActiveArchiveIndex(archiveDir) !== idx) return rank(idx);
+      const rev = idx.getRevision();
+      const rules = await privacyVersion(archiveDir);
+      const result = await readJob(archiveDir, {
+        kind: 'passages', file: idx.dbPath, dir: idx.archiveDir, query, rev,
+      }, { signal });
+      if (idx.closed || getActiveArchiveIndex(archiveDir) !== idx) break;
+      const current = await privacyVersion(archiveDir);
+      signal.throwIfAborted();
+      if (result && !idx.closed && current === rules && idx.getRevision() === rev) {
+        return { ...result, tookMs: Math.round((performance.now() - t0) * 100) / 100 };
+      }
+    }
+    throw httpError(503, 'The archive changed while searching.');
   });
 }
 

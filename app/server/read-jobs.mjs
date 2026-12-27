@@ -6,6 +6,14 @@ import { Worker } from 'node:worker_threads';
 const readers = new Map();
 const capacity = 8;
 
+// Only for local reads of the writer's material. A response that crossed
+// a change of permissions is discarded before it can leave the server.
+export async function privacyVersion(dir) {
+  const { exclusionsForAgents } = await import('./memory/privacy.mjs');
+  const rules = await exclusionsForAgents(dir);
+  return JSON.stringify([rules.items, rules.allow]);
+}
+
 function next(reader) {
   if (reader.busy) return;
   const job = reader.queue.shift();
