@@ -33,7 +33,8 @@ function parse(text) {
   if (!row || !['read', 'listen', 'aside'].includes(row.kind) ||
       !['id', 'book', 'chapter', 'start', 'end'].every(k => typeof row[k] === 'string') ||
       !['from', 'to', 'seconds', 'words', 'pages', 'paceWords', 'paceSeconds'].every(k => Number.isFinite(row[k]) && row[k] >= 0) ||
-      !(Date.parse(row.start) <= Date.parse(row.end)) || row.to - row.from !== row.words) return null;
+      !/^[1-9]\d{3}-/.test(row.start) || !(Date.parse(row.start) < Date.parse(row.end)) ||
+      Date.parse(row.end) - Date.parse(row.start) > 48 * 3600000 || row.to - row.from !== row.words) return null;
   return row;
 }
 
