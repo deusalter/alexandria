@@ -134,6 +134,7 @@ export function yours(archive) {
         folders,
         weight: Float32Array.from(wholeOfNote, i => (whole.nodes[i].weight || 0) / most),
         title: k => whole.nodes[wholeOfNote[k]].label,
+        subName: k => whole.nodes[wholeOfNote[k]].subName || '',
         x: new Float32Array(count),
         y: new Float32Array(count),
         r: new Float32Array(count),

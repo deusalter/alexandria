@@ -89,8 +89,31 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
   for (let c = 0; c < C; c++) if (motifNode[c] < 0) { let b = -1; for (const i of members[c]) if (b < 0 || deg[i] > deg[b]) b = i; motifNode[c] = b; }
   const HEADTYPE = new Set([0, 7, 9, 4, 5, 8, 6]); // work motif discovery memory scene hypothesis character
   const isHead = new Uint8Array(N);
+  const lotOf = new Int32Array(N).fill(-1); // index of head node
   for (let c = 0; c < C; c++) {
     const m = members[c];
+    // For folder regions containing subfolders, give each major subfolder its own leaded glass lot.
+    if (g.clusters[c] && g.clusters[c].kind === 'folder') {
+      const bySub = new Map();
+      for (const i of m) {
+        const sn = g.nodes[i] && g.nodes[i].subName;
+        if (!sn) continue;
+        let arr = bySub.get(sn);
+        if (!arr) { arr = []; bySub.set(sn, arr); }
+        arr.push(i);
+      }
+      if (bySub.size > 1) {
+        const subs = [...bySub.entries()].sort((a, b) => b[1].length - a[1].length || (a[0] < b[0] ? -1 : 1)).slice(0, 18);
+        for (const [, list] of subs) {
+          list.sort((a, b) => deg[b] - deg[a] || a - b);
+          const head = list[0];
+          isHead[head] = 1;
+          for (const i of list) lotOf[i] = head;
+        }
+        if (motifNode[c] >= 0) { isHead[motifNode[c]] = 1; if (lotOf[motifNode[c]] < 0) lotOf[motifNode[c]] = motifNode[c]; }
+        continue;
+      }
+    }
     const degs = m.map((i) => deg[i]).sort((a, b) => a - b);
     const p90 = degs[Math.floor(degs.length * 0.9)] || 0;
     const thr = Math.max(12, p90 + 1);
@@ -100,8 +123,7 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
     cand.slice(0, cap).forEach((i) => { isHead[i] = 1; });
     if (motifNode[c] >= 0) isHead[motifNode[c]] = 1;
   }
-  const lotOf = new Int32Array(N).fill(-1); // index of head node
-  for (let i = 0; i < N; i++) if (isHead[i]) lotOf[i] = i;
+  for (let i = 0; i < N; i++) if (isHead[i] && lotOf[i] < 0) lotOf[i] = i;
   const STRUCT = [KIND.contains, KIND.annotates, KIND.drafts, KIND.wrote];
   for (let pass = 0; pass < 4; pass++) {
     for (let i = 0; i < N; i++) {

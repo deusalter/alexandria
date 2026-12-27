@@ -1121,7 +1121,73 @@ export function buildRealGraph(corpusData, opts = {}) {
     folderClusterCount = folderClusterList.length;
   }
 
-  // 2. Works & their passages (pure book clusters, NEVER mixed with folder clusters)
+  // 2. Works & their passages (pure book clusters, NEVER mixed with folder clusters).
+  // In a real archive with notes or many books, only books with a tie (read, marked, noted, cited,
+  // linked, or discovered) stand directly on the graph; unopened books form quiet ground, counted once.
+  const textWorkById = new Map();
+  const chCountByWork = new Map();
+  for (const t of texts) {
+    textWorkById.set(t.id, t.workId);
+    chCountByWork.set(t.workId, (chCountByWork.get(t.workId) || 0) + 1);
+  }
+  const tiedWorkIds = new Set();
+  const markWorkForRef = (ref) => {
+    if (typeof ref !== 'string' || !ref) return;
+    if (workById.has(ref)) { tiedWorkIds.add(ref); return; }
+    const tid = ref.includes(':') ? ref.split(':')[0] : ref;
+    const wid = textWorkById.get(tid);
+    if (wid) tiedWorkIds.add(wid);
+  };
+  for (const w of works) {
+    if (w.opened || (typeof w.progress === 'number' && w.progress > 0) || /^(reading|rereading|finished)$/i.test(String(w.status || ''))) {
+      tiedWorkIds.add(w.id);
+    }
+  }
+  for (const a of annotations) {
+    if (a.workId) tiedWorkIds.add(a.workId);
+    markWorkForRef(a.textId);
+    markWorkForRef(a.target);
+    for (const l of a.links || []) markWorkForRef(l);
+  }
+  for (const s of summons) {
+    markWorkForRef(s.anchor && s.anchor.ref);
+    for (const cr of (s.residue && s.residue.crossrefs) || []) {
+      markWorkForRef(cr.from);
+      markWorkForRef(cr.to);
+    }
+  }
+  for (const d of discoveries) {
+    if (d.status === 'dismissed') continue;
+    for (const dn of d.nodes || []) markWorkForRef(dn.ref);
+  }
+  for (const h of memories) {
+    for (const l of h.links || []) markWorkForRef(l);
+  }
+  for (const l of noteTermLinks) {
+    if (l && l.targetId) markWorkForRef(l.targetId);
+  }
+
+  const scaleBooks =
+    !hasMotifs &&
+    (works.length > 12 || linkedNotes.length > 60) &&
+    (tiedWorkIds.size > 0 || linkedNotes.length > 0 || manuscripts.length > 0);
+  const activeWorks = scaleBooks ? works.filter((w) => tiedWorkIds.has(w.id)) : works;
+  const unopenedWorks = scaleBooks ? works.filter((w) => !tiedWorkIds.has(w.id)) : [];
+  const activeWorkIdSet = new Set(activeWorks.map((w) => w.id));
+  const activeTexts = scaleBooks ? texts.filter((t) => activeWorkIdSet.has(t.workId)) : texts;
+  let unopenedChapters = 0;
+  for (const w of unopenedWorks) unopenedChapters += chCountByWork.get(w.id) || 0;
+  const ground = {
+    unopenedBooks: unopenedWorks.length,
+    unopenedChapters,
+    books: unopenedWorks.map((w) => ({
+      id: w.id,
+      title: w.short || cleanShortTitle(w.title),
+      year: workYear(w, todayYear),
+      chapters: chCountByWork.get(w.id) || 0,
+    })),
+  };
+
   const specialSlots =
     folderClusterCount +
     (manuscripts.length > 0 ? 1 : 0) +
@@ -1132,9 +1198,9 @@ export function buildRealGraph(corpusData, opts = {}) {
   let groupedBooksCount = 0;
   let bookClusterCount = 0;
 
-  if (!hasMotifs && works.length > maxBookClusters) {
-    const groups = groupLargeWorks(works, texts, textualLinks, maxBookClusters);
-    groupedBooksCount = works.length;
+  if (!hasMotifs && activeWorks.length > maxBookClusters) {
+    const groups = groupLargeWorks(activeWorks, activeTexts, textualLinks, maxBookClusters);
+    groupedBooksCount = activeWorks.length;
     bookClusterCount = groups.length;
     for (const grp of groups) {
       const kwSet = [];
@@ -1150,7 +1216,7 @@ export function buildRealGraph(corpusData, opts = {}) {
     }
   }
 
-  for (const w of works) {
+  for (const w of activeWorks) {
     const shortName = w.short || cleanShortTitle(w.title);
     const kws = (workKeywords.get(w.id) && workKeywords.get(w.id).length)
       ? workKeywords.get(w.id)
@@ -1198,7 +1264,7 @@ export function buildRealGraph(corpusData, opts = {}) {
     for (const dn of d.nodes || []) if (dn.ref) { addRef(dn.ref); addNonAnnRef(dn.ref); }
   }
 
-  let baseFixedCount = works.length + memories.length + summons.length + discoveries.filter((d) => d.status !== 'dismissed').length;
+  let baseFixedCount = activeWorks.length + memories.length + summons.length + discoveries.filter((d) => d.status !== 'dismissed').length;
   for (const ms of manuscripts) {
     baseFixedCount += 1 + (ms.chapters ? ms.chapters.length : 0) + (ms.characters ? ms.characters.length : 0);
   }
@@ -1206,7 +1272,7 @@ export function buildRealGraph(corpusData, opts = {}) {
   // Collapse annotation-only block nodes onto their chapters when materializing every block
   // would push the graph over `maxNodes`.
   const collapseAnnotationBlocks =
-    baseFixedCount + annotations.length + allReferencedBlocks.size + Math.min(texts.length, works.length) > maxNodes;
+    baseFixedCount + annotations.length + allReferencedBlocks.size + Math.min(activeTexts.length, activeWorks.length) > maxNodes;
   const activeBlockRefs = collapseAnnotationBlocks ? nonAnnotationBlocks : allReferencedBlocks;
   const referencedBlocks = Object.create(null);
   const referencedBlocksByText = new Map();
@@ -1227,8 +1293,8 @@ export function buildRealGraph(corpusData, opts = {}) {
   // If thousands of book annotations alone would still exceed `maxNodes`, keep written notes
   // and cross-references first (newest first) and thin bare highlights/marks last.
   const remainingAfterBase = Math.max(0, maxNodes - baseFixedCount - activeBlockRefs.size);
-  const minChaptersReserved = texts.length > 0
-    ? Math.min(texts.length, Math.max(Math.min(works.length, remainingAfterBase), Math.floor(remainingAfterBase * 0.35)))
+  const minChaptersReserved = activeTexts.length > 0
+    ? Math.min(activeTexts.length, Math.max(Math.min(activeWorks.length, remainingAfterBase), Math.floor(remainingAfterBase * 0.35)))
     : 0;
   const minLinkedNotesReserved = linkedNotes.length > 0
     ? Math.min(linkedNotes.length, Math.max(folderClusterCount * 2, Math.floor(remainingAfterBase * 0.25)))
@@ -1237,8 +1303,8 @@ export function buildRealGraph(corpusData, opts = {}) {
   let keptAnnotations = annotations;
   let omittedAnnotations = 0;
   let omittedWrittenNotes = 0;
-  if (annotations.length > remainingAfterBase || (annotations.length > maxAnnotationsAllowed && annotations.length + texts.length + linkedNotes.length > remainingAfterBase)) {
-    const annBudget = Math.min(annotations.length, Math.max(maxAnnotationsAllowed, remainingAfterBase - Math.min(texts.length, minChaptersReserved) - Math.min(linkedNotes.length, minLinkedNotesReserved)));
+  if (annotations.length > remainingAfterBase || (annotations.length > maxAnnotationsAllowed && annotations.length + activeTexts.length + linkedNotes.length > remainingAfterBase)) {
+    const annBudget = Math.min(annotations.length, Math.max(maxAnnotationsAllowed, remainingAfterBase - Math.min(activeTexts.length, minChaptersReserved) - Math.min(linkedNotes.length, minLinkedNotesReserved)));
     if (annotations.length > annBudget) {
       const annPriority = (a) => {
         const hasNote = typeof a.note === 'string' && a.note.trim().length > 0;
@@ -1329,23 +1395,23 @@ export function buildRealGraph(corpusData, opts = {}) {
 
   const flexibleBudget = Math.max(0, maxNodes - fixedNonChapterCount);
   let noteBudget = linkedNotes.length;
-  let chapterBudget = texts.length;
-  if (linkedNotes.length + texts.length > flexibleBudget) {
-    if (linkedNotes.length > 0 && texts.length > 0) {
+  let chapterBudget = activeTexts.length;
+  if (linkedNotes.length + activeTexts.length > flexibleBudget) {
+    if (linkedNotes.length > 0 && activeTexts.length > 0) {
       // Share node budget fairly between linked notes and book chapters, keeping both well represented
       const desiredNotes = Math.min(linkedNotes.length, Math.max(folderClusterCount * 2, Math.floor(flexibleBudget * 0.52)));
       noteBudget = Math.min(linkedNotes.length, desiredNotes);
       chapterBudget = Math.max(0, flexibleBudget - noteBudget);
-      if (chapterBudget > texts.length) {
-        noteBudget = Math.min(linkedNotes.length, flexibleBudget - texts.length);
-        chapterBudget = texts.length;
+      if (chapterBudget > activeTexts.length) {
+        noteBudget = Math.min(linkedNotes.length, flexibleBudget - activeTexts.length);
+        chapterBudget = activeTexts.length;
       }
     } else if (linkedNotes.length > 0) {
       noteBudget = Math.min(linkedNotes.length, flexibleBudget);
       chapterBudget = 0;
     } else {
       noteBudget = 0;
-      chapterBudget = Math.min(texts.length, flexibleBudget);
+      chapterBudget = Math.min(activeTexts.length, flexibleBudget);
     }
   }
 
@@ -1380,17 +1446,36 @@ export function buildRealGraph(corpusData, opts = {}) {
   }
   const omittedNotes = Math.max(0, totalLinkedNotes - keptLinkedNotes.length);
 
+  // Record full chapter lists for active works so standing at one book can unfold all its chapters.
+  const workChapters = Object.create(null);
+  for (const t of activeTexts) {
+    const w = workById.get(t.workId);
+    const shortName = w ? (w.short || cleanShortTitle(w.title)) : cleanShortTitle(t.short || t.title);
+    const rawChTitle = (t.title && t.title.trim()) || '';
+    const cleanedChTitle = rawChTitle && shortName && rawChTitle.startsWith(`${shortName} — `)
+      ? rawChTitle.slice(shortName.length + 3).trim()
+      : rawChTitle;
+    if (!workChapters[t.workId]) workChapters[t.workId] = [];
+    workChapters[t.workId].push({
+      id: t.id,
+      n: t.n || workChapters[t.workId].length + 1,
+      label: cleanedChTitle || t.short || t.id,
+      tied: priorityTextIds.has(t.id) || annCountByText.has(t.id),
+    });
+  }
+
+  // On scaled archives, keep only tied chapters + up to 4 evenly spaced anchor chapters per lit book
+  // so unread chapters never crowd the overview; standing at a book reveals its full chapters.
+  const collapseUnreadChapters = scaleBooks && (activeTexts.length > 80 || linkedNotes.length > 100);
   let keptTextIds = null;
   let omittedChapters = 0;
-  if (texts.length > chapterBudget) {
+  if (collapseUnreadChapters || activeTexts.length > chapterBudget) {
     keptTextIds = new Set();
     const byWorkAll = new Map();
-    for (const t of texts) {
+    for (const t of activeTexts) {
       if (!byWorkAll.has(t.workId)) byWorkAll.set(t.workId, []);
       byWorkAll.get(t.workId).push(t);
     }
-    // Pass 1: keep chapters with discoveries/summons first, then most-annotated chapters, then cross-work links,
-    // strictly respecting `chapterBudget` so the graph never exceeds `maxNodes`.
     const hardPriority = new Set();
     for (const s of summons) {
       const r = s.anchor && s.anchor.ref;
@@ -1402,12 +1487,12 @@ export function buildRealGraph(corpusData, opts = {}) {
         if (dn.ref) hardPriority.add(dn.ref.includes(':') ? dn.ref.split(':')[0] : dn.ref);
       }
     }
-    for (const t of texts) {
+    for (const t of activeTexts) {
       if (keptTextIds.size >= chapterBudget) break;
       if (hardPriority.has(t.id)) keptTextIds.add(t.id);
     }
     if (keptTextIds.size < chapterBudget && annCountByText.size > 0) {
-      const annotatedTexts = texts
+      const annotatedTexts = activeTexts
         .filter((t) => annCountByText.has(t.id) && !keptTextIds.has(t.id))
         .sort((a, b) => (annCountByText.get(b.id) || 0) - (annCountByText.get(a.id) || 0));
       for (const t of annotatedTexts) {
@@ -1415,14 +1500,15 @@ export function buildRealGraph(corpusData, opts = {}) {
         keptTextIds.add(t.id);
       }
     }
-    for (const t of texts) {
+    for (const t of activeTexts) {
       if (keptTextIds.size >= chapterBudget) break;
       if (priorityTextIds.has(t.id)) keptTextIds.add(t.id);
     }
-    // Pass 2: distribute remaining chapter slots evenly across works in reading order
     if (keptTextIds.size < chapterBudget && byWorkAll.size > 0) {
       const remaining = chapterBudget - keptTextIds.size;
-      const perWork = Math.max(1, Math.floor(remaining / byWorkAll.size));
+      const perWork = collapseUnreadChapters
+        ? Math.min(4, Math.max(1, Math.floor(remaining / byWorkAll.size)))
+        : Math.max(1, Math.floor(remaining / byWorkAll.size));
       for (const list of byWorkAll.values()) {
         if (keptTextIds.size >= chapterBudget) break;
         let added = 0;
@@ -1436,12 +1522,12 @@ export function buildRealGraph(corpusData, opts = {}) {
         }
       }
     }
-    omittedChapters = texts.length - keptTextIds.size;
+    omittedChapters = activeTexts.length - keptTextIds.size;
   }
 
   // 3. Chapters (texts) + marked/referenced blocks & footnotes + sequential chapter edges
   const textsByWork = new Map();
-  for (const t of texts) {
+  for (const t of activeTexts) {
     if (keptTextIds && !keptTextIds.has(t.id)) continue;
     const w = workById.get(t.workId);
     const shortName = w ? (w.short || cleanShortTitle(w.title)) : cleanShortTitle(t.short || t.title);
@@ -1675,16 +1761,34 @@ export function buildRealGraph(corpusData, opts = {}) {
   }
 
   // 12. Linked notes (`memory/notes/**`, ids `note:<relPath>`) in pure `kind: 'folder'` clusters
+  // Preserve full subfolder paths so zoomed-in views open each great region into its real folders.
+  const subCountByCluster = new Map(); // ci -> Map(subPath -> { name, path, count })
   for (let i = 0; i < keptLinkedNotes.length; i++) {
     const n = keptLinkedNotes[i];
     if (!n || !n.id) continue;
     const fKey = folderOfNote(n);
+    const fullFolder = typeof n.folder === 'string' ? n.folder.trim().replace(/^\/+|\/+$/g, '') : '';
+    const subParts = fullFolder ? fullFolder.split('/').filter(Boolean) : [];
+    const subName = subParts.length > 1 ? subParts[subParts.length - 1] : '';
     const ci = folderClusterMap.has(fKey)
       ? folderClusterMap.get(fKey)
       : ensureCluster('c-folder-notes', 'Notes', null, [], null, { kind: 'folder', folder: '', folders: [''] });
     const nLabel = clipLabel(n.title || n.relPath || n.id, 72);
     const nYear = yearFrom(n.updated || n.created, todayYear);
-    addNode(n.id, nLabel, 'note', ci, nYear, 'human');
+    const ni = addNode(n.id, nLabel, 'note', ci, nYear, 'human');
+    if (ni !== null && fullFolder) {
+      nodes[ni].folder = fullFolder;
+      if (subName) nodes[ni].subName = subName;
+      let sm = subCountByCluster.get(ci);
+      if (!sm) { sm = new Map(); subCountByCluster.set(ci, sm); }
+      const key = subName ? fullFolder : fKey;
+      let rec = sm.get(key);
+      if (!rec) { rec = { name: subName || fKey || 'Notes', path: key, count: 0 }; sm.set(key, rec); }
+      rec.count += 1;
+    }
+  }
+  for (const [ci, sm] of subCountByCluster) {
+    clusters[ci].subfolders = [...sm.values()].sort((a, b) => b.count - a.count || (a.name < b.name ? -1 : 1));
   }
 
   // Explicit `[[link]]` / markdown links between kept linked notes (`kind: 'links'`)
@@ -1836,10 +1940,13 @@ export function buildRealGraph(corpusData, opts = {}) {
     types: GRAPH_TYPES.slice(),
     edgeKinds: GRAPH_EDGE_KINDS.slice(),
     provenances: GRAPH_PROVENANCES.slice(),
+    ground,
+    workChapters,
     rule,
     left: {
       chapters: omittedChapters,
       notes: omittedNotes,
+      unopenedBooks: ground.unopenedBooks,
       ...(omittedAnnotations > 0 ? { annotations: omittedAnnotations } : {}),
     },
     stats,

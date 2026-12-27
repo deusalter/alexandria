@@ -2155,7 +2155,35 @@ function drawOverlay() {
   }
   const occ = { free: occFree, claim: occClaim, discHits, us };
 
-  // ---- rim: hour numerals, in the sky's own direction
+  // ---- rim: hour numerals, in the sky's own direction; plus quiet dust and count for unopened books (ground, not named)
+  const unopened = g.ground && g.ground.unopenedBooks > 0 ? g.ground : null;
+  if (unopened && grow > 0.2) {
+    // Faint uncharted star-dust near the outer margin for unopened books — present as ground, without constellation figures or names.
+    const dusty = unopened.books || [], dustInk = st.theme ? 'rgba(64,52,38,' : 'rgba(182,196,228,';
+    ctx.save();
+    for (let k = 0; k < dusty.length; k++) {
+      const baseRa = ((k * 2.39996 + 0.4) % (Math.PI * 2)), baseDec = (-18 - (k % 5) * 1.8) * DEG;
+      for (let s = 0; s < 5; s++) {
+        const ra = baseRa + ((s - 2) * 0.032) + Math.sin(k * 7 + s) * 0.014;
+        const dec = baseDec + Math.cos(k * 11 + s * 3) * 0.022;
+        const p = project(...eq(ra, dec), {});
+        if (p.th > tm - 0.015 || p.x < 4 || p.x > W - 4 || p.y < 4 || p.y > H - 4) continue;
+        const r = s === 0 ? 1.45 : 0.85;
+        ctx.fillStyle = dustInk + (0.28 + (s === 0 ? 0.16 : 0)) * grow + ')';
+        ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    if (plateA > 0.04) {
+      const cntFs = Math.round(12 * us), cntFont = `italic ${cntFs}px "IM Fell English"`;
+      const cntTxt = `${unopened.unopenedBooks} unopened ${unopened.unopenedBooks === 1 ? 'book' : 'books'}`;
+      const cntW = measure(cntFont, cntTxt), gx = W - cntW - 22 * us, gy = H - (HOSTED ? 52 : 24) * us;
+      if (gx > 12 && gy > 12) {
+        drawLabelSprite(cntTxt, gx, gy, cntFont, cntFs, cl.grid + '0.72)', cl.halo + '0.82)', plateA * grow, 3.2);
+        occClaim(gx - 6, gy - cntFs - 4, gx + cntW + 6, gy + 6);
+      }
+    }
+    ctx.restore();
+  }
   if (plateA > 0.01 && poleness > 0.01) {
     const isVellum = st.theme === 1 && arrNow().ink && arrNow().ink.tint === 'vellum';
     const fgRim = made ? made.rim.ink : st.theme === 1 && !isVellum ? 'rgba(40,30,22,0.9)' : cl.grid + '0.92)';
@@ -2539,7 +2567,7 @@ function drawOverlay() {
   // ---- Priority 4: star names (brightest/real first, 6 candidate positions, unified occ + star disc avoidance)
   const fN = focusNode(), labelWeight = smooth(1.1, 2.0, zl), eligible = Math.min(n, Math.floor(40 * Math.pow(4, Math.max(0, zl - 1.2))));
   const fsName = Math.round((zl > 3.5 ? 13.5 : 12.5) * us), fontName = `${fsName}px "IM Fell English"`, fontIt = 'italic ' + fontName, fontCaps = `${fsName}px "IM Fell English SC"`, fontGreek = `${Math.round((zl > 1.4 ? 14 : 11) * us)}px "GFS Didot"`;
-  const max = Math.round(32 + 64 * smooth(1.5, 4.5, zl) + 38 * smooth(5, 6.5, zl)), next = new Map();
+  const max = Math.min(28, Math.round(18 + 14 * smooth(1.5, 4.5, zl))), next = new Map();
   let nLab = 0;
   const lim = hostFree && (st.sel >= 0 || st.link >= 0) ? [Math.max(6, hostFree.x + 6), Math.max(6, hostFree.y + 6), Math.min(W - 6, hostFree.x + hostFree.w - 6), Math.min(H - 6, hostFree.y + hostFree.h - 6)] : [6, 6, W - 6, H - 6];
   const hitsLink = (x0, y0, x1, y1) => { if (!linkPts) return false; for (const p of linkPts) if (p.x > x0 - 4 && p.x < x1 + 4 && p.y > y0 - 4 && p.y < y1 + 4) return true; return false; };

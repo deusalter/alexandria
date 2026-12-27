@@ -27,20 +27,48 @@ export const milkyWay = ({ sky, project, edge, view, bring, light = () => null, 
   smooth(bed, 40); smooth(wide, 30);
   const read = (v, a) => { const t = ((a / TAU) % 1 + 1) % 1 * STEPS, s = Math.floor(t); return v[s % STEPS] + (v[(s + 1) % STEPS] - v[s % STEPS]) * (t - s); };
   const dir = (a, off) => { const th = read(bed, a) + off * read(wide, a), s = Math.sin(th); return [Math.cos(a) * s, Math.sin(a) * s, Math.cos(th)]; };
-  // A stretch for each folder; the small ones get more than their share, or nobody could read their names.
-  const share = folders.map((f) => Math.sqrt(f.notes.length) + 2), all = share.reduce((a, b) => a + b, 0), arcs = [];
+  // A stretch for each region; inside it, notes in the same subfolder stay together as their own sub-stretch so zooming nearer opens regions into folders.
+  const share = folders.map((f) => Math.sqrt(f.notes.length) + 2), all = share.reduce((a, b) => a + b, 0), arcs = [], subArcs = [];
   const place = new Float32Array(count * 3); let from = -2.2;
   folders.forEach((f, k) => {
-    const span = TAU * share[k] / all - GAP; arcs.push({ from, span, mid: from + span / 2, name: f.name, thick: Math.min(1, 0.35 + Math.sqrt(f.notes.length) / 22) });
-    const held = Math.min(1, (0.4 + 0.35 * f.notes.length) / span);   // a few alone in a long stretch keep near their name
-    f.notes.forEach((n, q) => {
-      // thicker in the middle of the river than at its banks
-      const along = 0.5 + ((q + 0.5 + (rnd(n, 1) - 0.5) * 0.9) / f.notes.length - 0.5) * held, g = (rnd(n, 2) + rnd(n, 3) + rnd(n, 4)) / 1.5 - 1;
-      const off = f.notes.length > 3 ? g * 1.05 : (g < 0 ? -1 : 1) * (0.4 + 0.6 * Math.abs(g));   // and not under it
-      place.set(dir(from + span * (0.04 + 0.92 * along), off), n * 3);
-    });
+    const span = TAU * share[k] / all - GAP;
+    const region = { from, span, mid: from + span / 2, name: f.name, f: k, thick: Math.min(1, 0.35 + Math.sqrt(f.notes.length) / 22), hasSubs: false };
+    arcs.push(region);
+    const bySub = new Map();
+    for (const n of f.notes) {
+      const sn = notes.subName ? notes.subName(n) : '';
+      let arr = bySub.get(sn);
+      if (!arr) { arr = []; bySub.set(sn, arr); }
+      arr.push(n);
+    }
+    const groups = [...bySub.entries()].sort((a, b) => b[1].length - a[1].length || (a[0] < b[0] ? -1 : 1));
+    if (groups.length > 1 && groups.some(([sn]) => sn)) {
+      region.hasSubs = true;
+      const subShare = groups.map(([, ns]) => Math.sqrt(ns.length) + 0.8), subTot = subShare.reduce((a, b) => a + b, 0);
+      let sFrom = from + span * 0.02;
+      const usable = span * 0.96;
+      groups.forEach(([sn, ns], gi) => {
+        const sSpan = usable * subShare[gi] / subTot;
+        if (sn) subArcs.push({ from: sFrom, span: sSpan, mid: sFrom + sSpan / 2, name: sn, f: k, count: ns.length });
+        ns.forEach((n, q) => {
+          const along = (q + 0.5 + (rnd(n, 1) - 0.5) * 0.7) / ns.length, g = (rnd(n, 2) + rnd(n, 3) + rnd(n, 4)) / 1.5 - 1;
+          const off = ns.length > 3 ? g * 1.02 : (g < 0 ? -1 : 1) * (0.35 + 0.6 * Math.abs(g));
+          place.set(dir(sFrom + sSpan * (0.06 + 0.88 * along), off), n * 3);
+        });
+        sFrom += sSpan;
+      });
+    } else {
+      const held = Math.min(1, (0.4 + 0.35 * f.notes.length) / span);   // a few alone in a long stretch keep near their name
+      f.notes.forEach((n, q) => {
+        // thicker in the middle of the river than at its banks
+        const along = 0.5 + ((q + 0.5 + (rnd(n, 1) - 0.5) * 0.9) / f.notes.length - 0.5) * held, g = (rnd(n, 2) + rnd(n, 3) + rnd(n, 4)) / 1.5 - 1;
+        const off = f.notes.length > 3 ? g * 1.05 : (g < 0 ? -1 : 1) * (0.4 + 0.6 * Math.abs(g));   // and not under it
+        place.set(dir(from + span * (0.04 + 0.92 * along), off), n * 3);
+      });
+    }
     from += span + GAP;
   });
+  subArcs.sort((a, b) => b.count - a.count || a.from - b.from);
   const puffs = []; for (const a of arcs) { const m = Math.max(8, Math.round(a.span / 0.022)); for (let q = 0; q < m; q++) { const t = (q + 0.5) / m, salt = arcs.indexOf(a) * 310 + q; puffs.push({ f: arcs.indexOf(a), at: dir(a.from + a.span * t, (rnd(salt, 7) - 0.5) * 1.3), size: read(wide, a.from + a.span * t) * (0.4 + rnd(salt, 8) ** 2 * 1.3), a: a.thick * Math.min(1, 6 * Math.min(t, 1 - t) + 0.25) * (0.6 + 0.4 * rnd(salt, 9)) }); } }
   const glow = document.createElement('canvas'); glow.width = glow.height = 128;
   { const c = glow.getContext('2d'), g = c.createRadialGradient(64, 64, 0, 64, 64, 64); g.addColorStop(0, 'rgba(255, 238, 214, .5)'); g.addColorStop(0.35, 'rgba(236, 214, 214, .24)'); g.addColorStop(0.7, 'rgba(190, 186, 226, .07)'); g.addColorStop(1, 'rgba(180, 180, 230, 0)'); c.fillStyle = g; c.fillRect(0, 0, 128, 128); }
@@ -72,15 +100,18 @@ export const milkyWay = ({ sky, project, edge, view, bring, light = () => null, 
     },
     others: () => [...taken(), ...named],
     names(pen, shade) {
-      const px = Math.round(Math.max(19, Math.min(34, scale * 0.115))); pen.font = this.font(px); pen.textBaseline = 'alphabetic'; pen.lineJoin = 'round';
+      const z = view().zoom, nearer = subArcs.length > 0 && z >= 1.55;
+      const px = Math.round(Math.max(nearer ? 16 : 19, Math.min(nearer ? 26 : 34, scale * (nearer ? 0.055 : 0.115))));
+      pen.font = this.font(px); pen.textBaseline = 'alphabetic'; pen.lineJoin = 'round';
       const a0 = {}, a1 = {}, full = [], mine = [];
       /** Written along the river, letter by letter, the way it is read from here: so far on from the middle, so far off to a bank. */
-      const written = (arc, letters, widths, on, off) => {
+      const written = (arc, letters, widths, on, off, limSpan = 1.25) => {
         const all = widths.reduce((s, w) => s + w, 0), pace = (at) => { curve(at, off, a0); curve(at + 0.02, off, a1); return Math.hypot(a1.x - a0.x, a1.y - a0.y) / 0.02; };
         const mid = arc.mid + on * Math.max(0, arc.span - all / Math.max(1, pace(arc.mid))) / 2;   // it does not leave its stretch
         const speed = pace(mid); if (speed < 1 || a0.th > edge() - 0.1) return null;
-        const way = a1.x < a0.x ? -1 : 1; if (all > speed * arc.span * 1.25) return null;
-        let t = mid - way * all / speed / 2; const glyphs = [], boxes = [], h = px * 0.42;
+        if (a0.x < -60 || a0.x > innerWidth + 60 || a0.y < -40 || a0.y > innerHeight + 40) return null;
+        const way = a1.x < a0.x ? -1 : 1; if (all > speed * arc.span * limSpan) return null;
+        let t = mid - way * all / speed / 2; const glyphs = [], boxes = [], h = px * 0.44;
         for (let k = 0; k < letters.length; k++) {
           const step = way * widths[k] / speed; curve(t + step / 2, off, a0); curve(t + step / 2 + way * 0.01, off, a1);
           glyphs.push([letters[k], a0.x, a0.y, Math.atan2(a1.y - a0.y, a1.x - a0.x), widths[k]]); boxes.push([a0.x - h, a0.y - h, a0.x + h, a0.y + h]); t += step;
@@ -88,21 +119,27 @@ export const milkyWay = ({ sky, project, edge, view, bring, light = () => null, 
         return { glyphs, boxes };
       };
       const books = taken(), on = (boxes, others) => boxes.reduce((many, a) => many + others.some((b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1]), 0);
-      arcs.forEach((arc, f) => {
-        const letters = [...arc.name], widths = letters.map((c) => pen.measureText(c).width);
-        // It stays where it stood while it can, and goes to the nearest free place in its stretch when a book's name is there.
-        let best = null, least = Infinity;
-        for (const at of [arc.at || PLACES[0], ...PLACES]) {
-          const w = written(arc, letters, widths, ...at); if (!w) continue;
-          const cost = on(w.boxes, books) + on(w.boxes, full); if (cost < least) { least = cost; best = w; arc.at = at; } if (!cost) break;
+      const drawList = (list, cap, limSpan) => {
+        let shownN = 0;
+        for (const arc of list) {
+          if (shownN >= cap) break;
+          const letters = [...arc.name], widths = letters.map((c) => pen.measureText(c).width);
+          let best = null, least = Infinity;
+          for (const at of [arc.at || PLACES[0], ...PLACES]) {
+            const w = written(arc, letters, widths, ...at, limSpan); if (!w) continue;
+            const cost = on(w.boxes, books) + on(w.boxes, full); if (cost < least) { least = cost; best = w; arc.at = at; } if (!cost) break;
+          }
+          if (!best || (nearer && least > 0)) continue;
+          full.push(...best.boxes); mine.push({ name: arc.name, boxes: best.boxes }); shownN++;
+          for (const pass of [0, 1]) for (const [c, gx, gy, rot, w] of best.glyphs) {
+            pen.save(); pen.translate(gx, gy); pen.rotate(rot); pen.globalAlpha = shade(arc.f);
+            if (pass) { pen.fillStyle = light()?.ink || '#fff3d6'; pen.fillText(c, -w / 2, px * 0.3); } else { pen.strokeStyle = light()?.halo || 'rgba(6, 9, 20, .78)'; pen.lineWidth = 5; pen.strokeText(c, -w / 2, px * 0.3); }
+            pen.restore();
+          }
         }
-        if (!best) return; full.push(...best.boxes); mine.push({ name: arc.name, boxes: best.boxes });
-        for (const pass of [0, 1]) for (const [c, gx, gy, rot, w] of best.glyphs) {
-          pen.save(); pen.translate(gx, gy); pen.rotate(rot); pen.globalAlpha = shade(f);
-          if (pass) { pen.fillStyle = light()?.ink || '#fff3d6'; pen.fillText(c, -w / 2, px * 0.3); } else { pen.strokeStyle = light()?.halo || 'rgba(6, 9, 20, .78)'; pen.lineWidth = 5; pen.strokeText(c, -w / 2, px * 0.3); }
-          pen.restore();
-        }
-      });
+      };
+      if (nearer) drawList(subArcs, 20, 2.8);
+      else drawList(arcs, 14, 1.25);
       pen.globalAlpha = 1; named = full; stand(mine);
     },
     world: true,

@@ -88,7 +88,7 @@ function boot() {
   // What the layout reads of the graph, so that the archive is not read a second time.
   const g = A.makeGraph({ nodes: PARAM.n, seed: PARAM.seed }), dates = {};
   for (const { ref } of g.nodes) if (ref) dates[ref] = A.dateOf(ref);
-  const graph = { nodes: g.nodes.map(({ ref }) => ({ ref })), edges: { length: g.edges.length }, clusters: g.clusters.map(({ x, y, motif, kind }) => ({ x, y, motif, kind })) };
+  const graph = { nodes: g.nodes.map(({ ref, subName }) => ({ ref, ...(subName ? { subName } : {}) })), edges: { length: g.edges.length }, clusters: g.clusters.map(({ x, y, motif, kind }) => ({ x, y, motif, kind })) };
   worker.postMessage({ cmd: 'build', n: PARAM.n, seed: PARAM.seed, graph, typed: A.graphToTyped(g), dates });
 }
 async function finish(world, tb) {
@@ -1029,13 +1029,37 @@ function setPlates() {
   }
   const was = plates.map((p) => p.key).join();
   plates = Array.from({ length: W.C }, (_, c) => ({ key: 'c' + c, c, name: W.g.clusters[c].name, yours: W.g.clusters[c].kind === 'folder', x: W.cx[c], y: W.cy[c], r: W.clR[c], hub: hubs[c], rim: rims[c] }));
+  const seenSub = new Set();
   for (let l = 0; l < W.L; l++) {
     const i = W.lotHead[l];
-    if (i === undefined || W.type[i] !== 0 || hubs[W.cl[i]] === i) continue;
-    plates.push({ key: 'i' + i, c: W.cl[i], name: cellLabel(i), x: W.incX[i], y: W.incY[i], r: W.lotR[l], hub: i, rim: [], within: true });
+    if (i === undefined) continue;
+    const c = W.cl[i];
+    if (W.g.clusters[c].kind === 'folder') {
+      const sn = W.g.nodes[i]?.subName;
+      if (!sn || seenSub.has(`${c}:${sn}`)) continue;
+      seenSub.add(`${c}:${sn}`);
+      plates.push({ key: 's' + i, c, name: sn, yours: true, x: W.incX[i], y: W.incY[i], r: W.lotR[l], hub: i, rim: [], within: true });
+      continue;
+    }
+    if (W.type[i] !== 0 || hubs[c] === i) continue;
+    plates.push({ key: 'i' + i, c, name: cellLabel(i), x: W.incX[i], y: W.incY[i], r: W.lotR[l], hub: i, rim: [], within: true });
   }
   if (nameEls.length && was !== plates.map((p) => p.key).join()) { $('#names').replaceChildren(); for (const a of [nameEls, nameA, nameGoal, nameBox, nameWrap, nameAt]) a.length = 0; }
   nameRef.length = 0;
+  // Quiet ground tally for unopened books (unlit smoked-glass surround, counted once and never named individually).
+  const uCount = W.g.ground?.unopenedBooks || 0;
+  let gNote = $('#ground-count');
+  if (uCount > 0) {
+    if (!gNote) {
+      gNote = document.createElement('div');
+      gNote.id = 'ground-count';
+      gNote.style.cssText = 'position:fixed;right:20px;bottom:52px;pointer-events:none;font:italic 13px/1.2 "EB Garamond",Georgia,serif;letter-spacing:0.03em;color:rgba(232,224,206,0.68);text-shadow:0 1px 6px rgba(0,0,0,0.85);z-index:4';
+      document.body.appendChild(gNote);
+    }
+    gNote.textContent = `${uCount} unopened ${uCount === 1 ? 'book' : 'books'}`;
+  } else if (gNote) {
+    gNote.remove();
+  }
 }
 /** The pane of a book's own bloom: its nameplate says what the pane would, until the pane is large enough to say more. */
 const SPEAKS = 78;
@@ -1091,13 +1115,20 @@ function placeNames(occupied, alpha, panels = []) {
   const boundT = FRAME.top + 8, boundB = state.H - (HOSTED ? foot : FRAME.bottom + 8);   // above the line at the foot
   const gutter = Math.round(5 * vps);
   const far = state.zoom / fitZoom < 1.02;
+  const zRatio = state.zoom / fitZoom;
+  const openClusters = new Set();
+  if (zRatio >= 1.45) {
+    for (const p of plates) if (p.within && p.yours && p.r * state.zoom >= 44 * vps) openClusters.add(p.c);
+  }
   for (const c of order) {
     const el = nameEls[c], ref = nameRef[c], p = plates[c], hub = p.hub;
     const Rpx = p.r * state.zoom;
     nameGoal[c] = 0;
     if (far) nameAt[c] = 0;
+    if (placed.length >= 36) continue;
     if (alpha <= 0.01 || pinShown.has(hub) || (insShown.has(hub) && plateSpeaks(hub)) || (state.lit && state.lit.has(hub)) || (hub >= 0 && !isThere(hub))) continue;
-    if (p.within && Rpx < 58 * vps) continue;   // it has its name as soon as there is room for one
+    if (p.within && (zRatio < 1.45 || Rpx < (p.yours ? 44 : 58) * vps)) continue;   // folders and inner books open one step nearer
+    if (!p.within && openClusters.has(p.c)) continue;   // region name yields once its individual folders are open in view
     const [bx, by] = toScreen(p.x, p.y);
     const seenL = Math.max(boundL, bx - Rpx), seenR = Math.min(boundR, bx + Rpx), seenT = Math.max(boundT, by - Rpx), seenB = Math.min(boundB, by + Rpx);
     if (seenR - seenL < Rpx * 0.12 || seenB - seenT < Rpx * 0.12) { nameAt[c] = 0; continue; }

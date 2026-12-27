@@ -20,7 +20,7 @@ const LARGE_SAMPLE_PER_WORK = 5;
 const LARGE_MAX_TERMS_PER_CHAPTER = 50;
 const MAX_NOTE_TERM_DOCS = 800;
 const MAX_LINKS_PER_NOTE_TERM = 3;
-const GRAPH_CACHE_VERSION = 12;
+const GRAPH_CACHE_VERSION = 13;
 const MAX_LINKS_LIMIT = 100;
 const DEFAULT_LINKS_LIMIT = 50;
 const GRAPH_OPENING_CHARS = 400;
@@ -875,15 +875,33 @@ function loadGraphArchiveInputs(idx, discoveries) {
   const works = [];
   const aside = new Set(); // the guide is about the app: it is one of your books once you have marked something in it
   const marked = db.prepare('SELECT 1 FROM annotations WHERE work_id = ? LIMIT 1');
+  let openedWorkIds = null;
+  try {
+    const rawState = db.prepare("SELECT value FROM meta WHERE key = 'state_json'").get();
+    if (rawState && rawState.value) {
+      const st = JSON.parse(rawState.value);
+      openedWorkIds = new Set();
+      if (st && typeof st.lastWork === 'string') openedWorkIds.add(st.lastWork);
+      if (st && st.readingProgress && typeof st.readingProgress === 'object') {
+        for (const [k, v] of Object.entries(st.readingProgress)) if (v) openedWorkIds.add(k);
+      }
+    }
+  } catch {}
   for (const r of db.prepare('SELECT id, title, short, author, year, year_label, acquired, meta_json FROM works ORDER BY dir_name ASC').all()) {
     let subjects = [];
     let motifs = [];
+    let status = '';
+    let progress = 0;
+    let opened = Boolean(openedWorkIds && openedWorkIds.has(r.id));
     if (r.meta_json) {
       try {
         const m = JSON.parse(r.meta_json);
         if (m.guide && !marked.get(r.id)) { aside.add(r.id); continue; }
         if (Array.isArray(m.subjects)) subjects = m.subjects;
         if (Array.isArray(m.motifs)) motifs = m.motifs;
+        if (typeof m.status === 'string') status = m.status;
+        if (typeof m.progress === 'number' && Number.isFinite(m.progress)) progress = m.progress;
+        if (m.lastRead || m.opened) opened = true;
       } catch {}
     }
     works.push({
@@ -894,6 +912,9 @@ function loadGraphArchiveInputs(idx, discoveries) {
       year: r.year,
       yearLabel: r.year_label,
       acquired: r.acquired,
+      status,
+      progress,
+      ...(opened ? { opened: true } : {}),
       subjects,
       motifs,
     });
