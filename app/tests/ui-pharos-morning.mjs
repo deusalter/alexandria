@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
 
 const runner = createRunner();
@@ -122,40 +123,27 @@ try {
     await ctx.close();
   });
 
-  await runner.check('Make it yours: Show N more reveals overflow sources, and real Books/Zotero Bring in imports only discovered folders', async () => {
+  await runner.check('Make it yours: Show N more, duplicate names, nested-vault boundary, stop/fail leaves incomplete, and real Zotero sqlite references', async () => {
     const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-pharos-home-'));
-    const booksDir = path.join(fakeHome, 'Books');
-    const zoteroDir = path.join(fakeHome, 'Zotero');
-    const zoteroStore = path.join(zoteroDir, 'storage', 'ITEM01');
-    const outsideDir = path.join(fakeHome, 'PrivateOutside');
-    fs.mkdirSync(booksDir, { recursive: true });
-    fs.mkdirSync(zoteroStore, { recursive: true });
-    fs.mkdirSync(outsideDir, { recursive: true });
-    fs.writeFileSync(path.join(booksDir, 'harbour-log.pdf'), '%PDF-1.4\n%%EOF\n');
-    fs.writeFileSync(path.join(booksDir, 'harbour-log.txt'), 'Harbour Log\n\nBy Sea Clerk\n\nChapter 1\n\nThe lantern burned across the water.\n');
-    fs.writeFileSync(path.join(zoteroDir, 'zotero.sqlite'), 'stub');
-    fs.writeFileSync(path.join(zoteroStore, 'reef-notes.txt'), 'Reef Notes\n\nBy Naturalist\n\nThe tide fell past the mole.\n');
-    fs.writeFileSync(path.join(outsideDir, 'secret.txt'), 'Not a discovered folder.\n');
-    const env = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome, ALEXANDRIA_OBSIDIAN_CONFIG: path.join(fakeHome, 'no-obs.json'), ALEXANDRIA_ZOTERO_PROFILE_DIR: path.join(fakeHome, 'no-zot'), ALEXANDRIA_CALIBRE_CONFIG: path.join(fakeHome, 'no-cal.json') };
+    const docsDir = path.join(fakeHome, 'Documents'), nestedBooks = path.join(docsDir, 'Books'), vaultDir = path.join(docsDir, 'PrivateVault'), zoteroDir = path.join(fakeHome, 'Zotero'), outsideDir = path.join(fakeHome, 'PrivateOutside');
+    for (const d of [nestedBooks, vaultDir, zoteroDir, outsideDir]) fs.mkdirSync(d, { recursive: true });
+    for (const p of [path.join(docsDir, 'direct.pdf'), path.join(nestedBooks, 'nested.pdf'), path.join(outsideDir, 'secret.pdf')]) fs.writeFileSync(p, '%PDF-1.4\n%%EOF\n');
+    fs.writeFileSync(path.join(vaultDir, 'secret.md'), '# Private vault note\nMust never be queued.\n');
+    const obsCfg = path.join(fakeHome, 'obsidian.json');
+    fs.writeFileSync(obsCfg, JSON.stringify({ vaults: { v1: { path: vaultDir, open: true, ts: 100 } } }));
+    const zdb = new DatabaseSync(path.join(zoteroDir, 'zotero.sqlite'));
+    zdb.exec("CREATE TABLE itemTypes(itemTypeID INTEGER PRIMARY KEY,typeName TEXT);CREATE TABLE items(itemID INTEGER PRIMARY KEY,itemTypeID INTEGER,key TEXT);CREATE TABLE fields(fieldID INTEGER PRIMARY KEY,fieldName TEXT);CREATE TABLE itemDataValues(valueID INTEGER PRIMARY KEY,value TEXT);CREATE TABLE itemData(itemID INTEGER,fieldID INTEGER,valueID INTEGER);CREATE TABLE creatorTypes(creatorTypeID INTEGER PRIMARY KEY,creatorType TEXT);CREATE TABLE creators(creatorID INTEGER PRIMARY KEY,firstName TEXT,lastName TEXT,fieldMode INTEGER);CREATE TABLE itemCreators(itemID INTEGER,creatorID INTEGER,creatorTypeID INTEGER,orderIndex INTEGER);INSERT INTO itemTypes VALUES(1,'book');INSERT INTO items VALUES(1,1,'PHAROS01');INSERT INTO fields VALUES(1,'title'),(2,'date');INSERT INTO itemDataValues VALUES(1,'The Alexandrian Pharos'),(2,'2024');INSERT INTO itemData VALUES(1,1,1),(1,2,2);INSERT INTO creatorTypes VALUES(1,'author');INSERT INTO creators VALUES(1,'Eratosthenes','of Cyrene',0);INSERT INTO itemCreators VALUES(1,1,1,0);");
+    zdb.close();
+    const env = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome, ALEXANDRIA_OBSIDIAN_CONFIG: obsCfg, ALEXANDRIA_ZOTERO_PROFILE_DIR: path.join(fakeHome, 'no-zot'), ALEXANDRIA_CALIBRE_CONFIG: path.join(fakeHome, 'no-cal.json') };
     const foundSrv = await startRealServer({ env });
     try {
-      // Undiscovered folder is rejected with 403
-      const bad = await fetch(`${foundSrv.baseUrl}/api/import/found/bring`, {
-        method: 'POST', headers: { ...foundSrv.headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ kind: 'books', path: outsideDir }),
-      });
-      if (bad.status !== 403) throw new Error('Expected 403 for undiscovered folder, got ' + bad.status);
+      const postBring = (body) => fetch(`${foundSrv.baseUrl}/api/import/found/bring`, { method: 'POST', headers: { ...foundSrv.headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      if ((await postBring({ kind: 'books', path: outsideDir })).status !== 403) throw new Error('Expected 403 for undiscovered folder');
+      const docRes = await postBring({ kind: 'books', path: docsDir });
+      if (docRes.status !== 202) throw new Error('Expected 202 for Documents bring-in, got ' + docRes.status);
+      const queuedNames = ((await docRes.json()).items || []).map((x) => x.filename);
+      if (JSON.stringify(queuedNames) !== JSON.stringify(['direct.pdf'])) throw new Error('Documents bring-in leaked nested files: ' + JSON.stringify(queuedNames));
 
-      // Real discovered Zotero library brings in its storage item directly
-      const zotRes = await fetch(`${foundSrv.baseUrl}/api/import/found/bring`, {
-        method: 'POST', headers: { ...foundSrv.headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ kind: 'zotero', path: zoteroDir }),
-      });
-      if (zotRes.status !== 202) throw new Error('Expected 202 for discovered Zotero folder, got ' + zotRes.status);
-      const zotJson = await zotRes.json();
-      if (!(zotJson.total >= 1)) throw new Error('Expected Zotero storage file enqueued: ' + JSON.stringify(zotJson));
-
-      // UI: 5 sources show 3 + "Show 2 more" toggle; real Books folder Bring in imports into Library and marks done
       const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
       await authenticateContext(ctx, foundSrv);
       const page = await ctx.newPage();
@@ -163,10 +151,9 @@ try {
       await page.route('**/api/import/found', (r) => r.fulfill({
         status: 200, contentType: 'application/json',
         body: JSON.stringify({
-          obsidian: [{ kind: 'obsidian', name: 'Vault One', path: '/tmp/v1' }, { kind: 'obsidian', name: 'Vault Two', path: '/tmp/v2' }],
-          calibre: [{ kind: 'calibre', name: 'Calibre One', path: '/tmp/c1' }],
+          obsidian: [{ kind: 'obsidian', name: 'Vault One', path: '/tmp/v1' }], calibre: [{ kind: 'calibre', name: 'Calibre One', path: '/tmp/c1' }],
           zotero: [{ kind: 'zotero', name: 'Zotero', path: zoteroDir }],
-          books: [{ kind: 'books', name: 'Books', path: booksDir }],
+          books: [{ kind: 'books', name: 'Books', path: nestedBooks }, { kind: 'books', name: 'Books', path: path.join(fakeHome, 'Downloads', 'Books') }],
         }),
       }));
       await page.goto(`${foundSrv.baseUrl}/ui/index.html?nohint&theme=mordant&light=day#pharos?station=5`);
@@ -174,12 +161,28 @@ try {
       if (await page.locator('.ph-source-row .ph-bring').count() !== 3) throw new Error('Expected 3 visible sources before expanding');
       await page.locator('.ph-more-sources').click();
       if (await page.locator('.ph-source-row .ph-bring').count() !== 5) throw new Error('Expected all 5 sources after Show more');
+      const dupText = await page.locator('.ph-sources').textContent();
+      if (!dupText.includes('Documents / Books') || !dupText.includes('Downloads / Books')) throw new Error('Duplicate Books names not disambiguated: ' + dupText);
 
-      // Click Bring in on the real Books folder (unintercepted POST /api/import/found/bring) -> navigates to #library and marks done
-      await page.locator('.ph-source-row', { hasText: 'Books' }).locator('.ph-bring').click();
+      // Stopping/failing queued Books bring-in before any book succeeds must NOT mark pharos.done
+      await page.locator('.ph-source-row', { hasText: 'Documents / Books' }).locator('.ph-bring').click();
       await page.waitForSelector('.page.library', { timeout: 10000 });
-      const done = await page.evaluate(() => window.AX?.store?.get('pharos.done', false));
-      if (!done) throw new Error('Successful Books folder bring-in should mark pharos.done');
+      await page.waitForFunction(async () => {
+        const data = await (await fetch('/api/import')).json();
+        const active = (data.items || []).filter((x) => x.state === 'waiting' || x.state === 'reading');
+        for (const it of active) await fetch(`/api/import/${it.id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"action":"cancel"}' });
+        return active.length === 0;
+      }, null, { timeout: 8000 });
+      if (await page.evaluate(() => window.AX?.store?.get('pharos.done', false))) throw new Error('Stopped/failed bring-in must not mark pharos.done');
+
+      // Real native Zotero sqlite library -> unattached reference arrives in Scholar & marks done
+      await page.goto(`${foundSrv.baseUrl}/ui/index.html?nohint&theme=mordant&light=day#pharos?station=5`);
+      await page.waitForSelector('.ph-source-row');
+      await page.locator('.ph-source-row', { hasText: 'Zotero' }).locator('.ph-bring').click();
+      await page.waitForFunction(() => location.hash.startsWith('#sources'), { timeout: 10000 });
+      const sourcesJson = await (await fetch(`${foundSrv.baseUrl}/api/scholar/sources`, { headers: foundSrv.headers })).json();
+      if (!(sourcesJson.sources || []).some((s) => s.title === 'The Alexandrian Pharos')) throw new Error('Zotero sqlite reference missing: ' + JSON.stringify(sourcesJson));
+      if (!(await page.evaluate(() => window.AX?.store?.get('pharos.done', false)))) throw new Error('Zotero reference import should mark pharos.done');
       await ctx.close();
     } finally {
       await foundSrv.stop(true).catch(() => {});

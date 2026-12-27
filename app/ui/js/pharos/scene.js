@@ -86,34 +86,8 @@ export function layoutOf(W, H) {
 }
 
 const ISLAND_PAL = {
-  night: {
-    tier: ['#090706', '#15100C', '#2B2017', '#443222'],
-    course: 'rgba(222,184,134,0.14)', block: 'rgba(208,172,126,0.08)',
-    rightRim: 'rgba(232,194,140,0.28)', leftRim: 'rgba(182,148,108,0.20)',
-    cw: ['#070605', '#130F0C', '#201812', '#2D2219'],
-    mole: ['#231B14', '#120D0A', '#070504'],
-    stoaBody: '#18120E', stoaRoof: '#251C15', stoaRim: 'rgba(228,186,132,0.32)',
-    cornice1: '#241B13', cornice2: '#2E2218', entab: '#221811',
-    buttressL: '#100C09', buttressR: '#261C14',
-    tritonL: '#17120D', tritonR: '#30241A',
-    dome: ['#0C0907', '#1E1610', '#3B2B1E'], domeRim: 'rgba(232,194,138,0.34)',
-    statueHalo: 'rgba(248,206,136,0.18)', statueFill: '#2A2017',
-    statueLeft: 'rgba(222,186,140,0.52)', statueRim: 'rgba(252,222,166,0.88)',
-  },
-  sunrise: {
-    tier: ['#120E14', '#1C161D', '#2E2226', '#986048'],
-    course: 'rgba(242,186,138,0.11)', block: 'rgba(242,186,138,0.07)',
-    rightRim: 'rgba(255,212,152,0.58)', leftRim: 'rgba(196,154,134,0.26)',
-    cw: ['#110D14', '#161119', '#1D151D', '#2A1D22'],
-    mole: ['#1F171F', '#141016', '#0B090E'],
-    stoaBody: '#181219', stoaRoof: '#261B22', stoaRim: 'rgba(248,194,142,0.44)',
-    cornice1: '#241B20', cornice2: '#241B21', entab: '#231A20',
-    buttressL: '#130F16', buttressR: '#2F2225',
-    tritonL: '#1E171D', tritonR: '#3B282A',
-    dome: ['#130F16', '#251C22', '#5A3A34'], domeRim: 'rgba(255,214,156,0.58)',
-    statueHalo: 'rgba(206,136,142,0.26)', statueFill: '#241A21',
-    statueLeft: 'rgba(234,186,154,0.50)', statueRim: 'rgba(255,224,168,0.92)',
-  },
+  night: { tier: ['#090706', '#15100C', '#2B2017', '#443222'], course: 'rgba(222,184,134,0.14)', block: 'rgba(208,172,126,0.08)', rightRim: 'rgba(232,194,140,0.28)', leftRim: 'rgba(182,148,108,0.20)', cw: ['#070605', '#130F0C', '#201812', '#2D2219'], mole: ['#231B14', '#120D0A', '#070504'], stoaBody: '#18120E', stoaRoof: '#251C15', stoaRim: 'rgba(228,186,132,0.32)', cornice1: '#241B13', cornice2: '#2E2218', entab: '#221811', buttressL: '#100C09', buttressR: '#261C14', tritonL: '#17120D', tritonR: '#30241A', dome: ['#0C0907', '#1E1610', '#3B2B1E'], domeRim: 'rgba(232,194,138,0.34)', statueHalo: 'rgba(248,206,136,0.18)', statueFill: '#2A2017', statueLeft: 'rgba(222,186,140,0.52)', statueRim: 'rgba(252,222,166,0.88)' },
+  sunrise: { tier: ['#120E14', '#1C161D', '#2E2226', '#986048'], course: 'rgba(242,186,138,0.11)', block: 'rgba(242,186,138,0.07)', rightRim: 'rgba(255,212,152,0.58)', leftRim: 'rgba(196,154,134,0.26)', cw: ['#110D14', '#161119', '#1D151D', '#2A1D22'], mole: ['#1F171F', '#141016', '#0B090E'], stoaBody: '#181219', stoaRoof: '#261B22', stoaRim: 'rgba(248,194,142,0.44)', cornice1: '#241B20', cornice2: '#241B21', entab: '#231A20', buttressL: '#130F16', buttressR: '#2F2225', tritonL: '#1E171D', tritonR: '#3B282A', dome: ['#130F16', '#251C22', '#5A3A34'], domeRim: 'rgba(255,214,156,0.58)', statueHalo: 'rgba(206,136,142,0.26)', statueFill: '#241A21', statueLeft: 'rgba(234,186,154,0.50)', statueRim: 'rgba(255,224,168,0.92)' },
 };
 
 function drawTier(ctx, s, x, yBottom, bw, tw, h, courseH = 9.5, pal = ISLAND_PAL.night) {
@@ -150,25 +124,68 @@ function drawTier(ctx, s, x, yBottom, bw, tw, h, courseH = 9.5, pal = ISLAND_PAL
   ctx.beginPath(); ctx.moveTo(x - bw / 2, yBottom); ctx.lineTo(x - tw / 2, yBottom - h); ctx.stroke();
 }
 
+// Build static sky + stars (backdrop) and transparent stone causeway + harbour + podium (foreground over water).
+function buildStaticLayers(L) {
+  const { W, H, horizonY } = L;
+
+  const sky = document.createElement('canvas'); sky.width = W; sky.height = H;
+  const ctx = sky.getContext('2d'), rng = mulberry32(417);
+
+  const skyGrad = ctx.createLinearGradient(0, 0, 0, horizonY);
+  skyGrad.addColorStop(0, '#040404'); skyGrad.addColorStop(0.55, '#090707');
+  skyGrad.addColorStop(0.86, '#110D0A'); skyGrad.addColorStop(1, '#18120C');
+  ctx.fillStyle = skyGrad; ctx.fillRect(0, 0, W, horizonY + 2);
+
+  let y = 6, row = 0;
+  while (y < horizonY - 2) {
+    const t = y / horizonY, step = mix(3.4, 6.6, Math.pow(t, 1.25)), baseA = mix(0.082, 0.040, t);
+    ctx.lineWidth = mix(0.62, 0.42, t);
+    let x = -((row * 73.7) % 140);
+    while (x < W) {
+      const len = 76 + hash2(x * 0.017, row * 1.13) * 140, n = fbm((x + len * 0.5) * 0.0022, y * 0.0055);
+      const a = baseA * (0.45 + 0.8 * smoothstep(0.28, 0.72, n));
+      if (a > 0.01) {
+        ctx.strokeStyle = `rgba(126,110,94,${a.toFixed(3)})`;
+        ctx.beginPath(); ctx.moveTo(Math.max(0, x), y); ctx.lineTo(Math.min(W, x + len - 2.5), y); ctx.stroke();
+      }
+      x += len + 2 + hash2(row, x * 0.03) * 5;
+    }
+    y += step; row++;
+  }
+
+  const starCount = Math.round(clamp((W * H) / 15000, 60, 145));
+  for (let i = 0; i < starCount; i++) {
+    const sx = 12 + rng() * (W - 24), sy = 14 + Math.pow(rng(), 1.32) * (horizonY * 0.80), mag = rng();
+    const alpha = (0.16 + mag * 0.42) * (1 - (sy / horizonY) * 0.52);
+    ctx.fillStyle = `rgba(240,226,200,${alpha.toFixed(3)})`;
+    ctx.beginPath(); ctx.arc(sx, sy, mag > 0.91 ? 1.35 : mag > 0.65 ? 0.9 : 0.55, 0, Math.PI * 2); ctx.fill();
+    if (mag > 0.93) {
+      ctx.strokeStyle = `rgba(240,226,200,${(alpha * 0.46).toFixed(3)})`; ctx.lineWidth = 0.55;
+      ctx.beginPath(); ctx.moveTo(sx - 4.5, sy); ctx.lineTo(sx + 4.5, sy); ctx.moveTo(sx, sy - 4.5); ctx.lineTo(sx, sy + 4.5); ctx.stroke();
+    }
+  }
+
+  const fg = document.createElement('canvas'); fg.width = W; fg.height = H;
+  drawPharosIsland(fg.getContext('2d'), L, 'night');
+  return { sky, fg };
+}
+
 // Single shared Pharos island silhouette & masonry used by both night (scene.js) and sunrise (sunrise.js).
 export function drawPharosIsland(f, L, mode = 'night') {
-  const pal = ISLAND_PAL[mode] || ISLAND_PAL.night;
-  const isSunrise = mode === 'sunrise';
+  const pal = ISLAND_PAL[mode] || ISLAND_PAL.night, isSunrise = mode === 'sunrise';
   const { scale: s, towerX, quayY, baseW, podH, t1H, t2H, t3BaseH, colH, domeH, statueH,
     podBottom, podTop, t1Top, t2Bottom, t2Top, t3Bottom, colTop, colR, domeBaseY, domeTopY } = L;
 
-  // 1. Solid stone causeway (Heptastadion) emerging from x=0
+  // 1. Solid stone causeway (Heptastadion) emerging gradually out of the dark at x=0
   const cwEnd = towerX - baseW * 0.56;
   if (cwEnd > 24) {
     const deckY = quayY - 30 * s, archCount = Math.max(3, Math.round(cwEnd / (68 * s)));
     const span = cwEnd / archCount, pierW = span * 0.28, archR = (span - pierW) * 0.5, springY = quayY - 4 * s;
-    if (!isSunrise) {
-      for (let k = 0; k < archCount; k++) {
-        const mid = (k + 0.5) * span;
-        f.fillStyle = 'rgba(4,3,3,0.78)';
-        f.beginPath(); f.arc(mid, springY, archR, Math.PI, 0);
-        f.lineTo(mid + archR, quayY + 6 * s); f.lineTo(mid - archR, quayY + 6 * s); f.closePath(); f.fill();
-      }
+    if (!isSunrise) for (let k = 0; k < archCount; k++) {
+      const mid = (k + 0.5) * span;
+      f.fillStyle = 'rgba(4,3,3,0.78)';
+      f.beginPath(); f.arc(mid, springY, archR, Math.PI, 0);
+      f.lineTo(mid + archR, quayY + 6 * s); f.lineTo(mid - archR, quayY + 6 * s); f.closePath(); f.fill();
     }
     f.save();
     f.beginPath(); f.moveTo(0, deckY); f.lineTo(cwEnd + 14 * s, deckY); f.lineTo(cwEnd + 14 * s, quayY + 9 * s);
@@ -208,7 +225,7 @@ export function drawPharosIsland(f, L, mode = 'night') {
     }
   }
 
-  // 2. Harbour quay, stoa, and curved breakwater mole
+  // 2. Harbour quay, stoa, and curved breakwater arm
   const moleL = towerX - baseW * 0.88, moleR = towerX + baseW * 1.48;
   f.beginPath(); f.moveTo(moleL, quayY + 12 * s); f.lineTo(moleL + 8 * s, quayY - 12 * s);
   f.lineTo(towerX + baseW * 0.72, quayY - 11 * s); f.lineTo(towerX + baseW * 0.86, quayY - 2 * s);
@@ -221,12 +238,13 @@ export function drawPharosIsland(f, L, mode = 'night') {
     const top = x < towerX + baseW * 0.72 ? quayY - 11 * s : quayY - 2 * s;
     f.beginPath(); f.moveTo(x, top); f.lineTo(x - 3 * s, quayY + 10 * s); f.stroke();
   }
+  // Tiny harbour stoa beside podium
   const stoaX = towerX + baseW * 0.78, stoaW = 54 * s, stoaH = 16 * s;
   f.fillStyle = pal.stoaBody; f.fillRect(stoaX, quayY - 2 * s - stoaH, stoaW, stoaH);
   f.beginPath(); f.moveTo(stoaX - 2 * s, quayY - 2 * s - stoaH); f.lineTo(stoaX + stoaW * 0.5, quayY - 2 * s - stoaH - 7 * s);
   f.lineTo(stoaX + stoaW + 2 * s, quayY - 2 * s - stoaH); f.closePath();
   f.fillStyle = pal.stoaRoof; f.fill(); f.strokeStyle = pal.stoaRim; f.lineWidth = 0.65 * s; f.stroke();
-  for (let c = 0; c < 6; c++) { f.fillStyle = isSunrise ? 'rgba(246,192,134,0.28)' : 'rgba(232,182,112,0.26)'; f.fillRect(stoaX + 5 * s + c * 8.2 * s, quayY - 2 * s - stoaH + 4 * s, 2.4 * s, 9 * s); }
+  for (let c = 0; c < 6; c++) { f.fillStyle = 'rgba(236,186,120,0.27)'; f.fillRect(stoaX + 5 * s + c * 8.2 * s, quayY - 2 * s - stoaH + 4 * s, 2.4 * s, 9 * s); }
 
   // 3. Monumental Pharos: podium, square tower + Tritons, octagon, round base, cupola, classical statue
   drawTier(f, s, towerX, podBottom, baseW * 1.24, baseW * 1.10, podH, 10, pal);
@@ -306,7 +324,6 @@ export function drawPharosIsland(f, L, mode = 'night') {
   f.lineTo(towerX + 6.4 * s, pedY - 19 * s); f.lineTo(towerX + 5.8 * s, pedY); f.closePath();
   f.fill(); f.stroke();
   f.beginPath(); f.arc(towerX, pedY - 39 * s, 4.1 * s, 0, Math.PI * 2); f.fill(); f.stroke();
-  // Luminous right-hand silhouette rim + trident
   f.strokeStyle = pal.statueRim; f.lineWidth = 1.25 * s;
   f.beginPath();
   f.moveTo(towerX + 3.8 * s, pedY - 35 * s); f.lineTo(towerX + 10.2 * s, pedY - 31 * s);
@@ -319,16 +336,13 @@ export function drawPharosIsland(f, L, mode = 'night') {
 }
 
 export function drawHarbourSkiff(ctx, L, { t = 0, firePower = 0.85, sunrise = false } = {}) {
-  const { towerX, quayY, baseW, scale: s } = L;
-  const moleR = towerX + baseW * 1.48, armY = quayY + 24 * s;
+  const { towerX, quayY, baseW, scale: s } = L, moleR = towerX + baseW * 1.48, armY = quayY + 24 * s;
   ctx.save();
   ctx.strokeStyle = sunrise ? '#151018' : '#140F0B'; ctx.lineWidth = 4.5 * s;
   ctx.beginPath(); ctx.moveTo(moleR + 6 * s, quayY + 10 * s); ctx.quadraticCurveTo(moleR + 50 * s, armY, moleR - 20 * s, armY + 6 * s); ctx.stroke();
   ctx.strokeStyle = sunrise ? 'rgba(246,192,138,0.44)' : `rgba(224,188,138,${(0.16 + firePower * 0.22).toFixed(2)})`; ctx.lineWidth = 0.85 * s;
   ctx.beginPath(); ctx.moveTo(moleR + 6 * s, quayY + 8 * s); ctx.quadraticCurveTo(moleR + 50 * s, armY - 2 * s, moleR - 20 * s, armY + 4 * s); ctx.stroke();
-
-  const bob = sunrise ? 0 : Math.sin(t * 1.35) * 1.2 * s;
-  ctx.translate(towerX + baseW * 1.18, quayY + 20 * s + bob);
+  ctx.translate(towerX + baseW * 1.18, quayY + 20 * s + (sunrise ? 0 : Math.sin(t * 1.35) * 1.2 * s));
   if (!sunrise) ctx.rotate(Math.sin(t * 1.1 + 0.8) * 0.025);
   ctx.beginPath(); ctx.moveTo(-18 * s, -2 * s); ctx.quadraticCurveTo(-12 * s, 4 * s, 12 * s, 4 * s);
   ctx.quadraticCurveTo(18 * s, 0, 20 * s, -4 * s); ctx.quadraticCurveTo(2 * s, -1 * s, -18 * s, -2 * s); ctx.closePath();
@@ -342,53 +356,6 @@ export function drawHarbourSkiff(ctx, L, { t = 0, firePower = 0.85, sunrise = fa
     ctx.fillStyle = '#FFFCE8'; ctx.beginPath(); ctx.arc(-14 * s, -4 * s, 1.25 * s, 0, Math.PI * 2); ctx.fill();
   }
   ctx.restore();
-}
-
-// Build static sky + stars (backdrop) and transparent stone causeway + harbour + Pharos (foreground over water).
-function buildStaticLayers(L) {
-  const { W, H, horizonY } = L;
-
-  const sky = document.createElement('canvas'); sky.width = W; sky.height = H;
-  const ctx = sky.getContext('2d'), rng = mulberry32(417);
-
-  const skyGrad = ctx.createLinearGradient(0, 0, 0, horizonY);
-  skyGrad.addColorStop(0, '#040404'); skyGrad.addColorStop(0.55, '#090707');
-  skyGrad.addColorStop(0.86, '#110D0A'); skyGrad.addColorStop(1, '#18120C');
-  ctx.fillStyle = skyGrad; ctx.fillRect(0, 0, W, horizonY + 2);
-
-  let y = 6, row = 0;
-  while (y < horizonY - 2) {
-    const t = y / horizonY, step = mix(3.4, 6.6, Math.pow(t, 1.25)), baseA = mix(0.082, 0.040, t);
-    ctx.lineWidth = mix(0.62, 0.42, t);
-    let x = -((row * 73.7) % 140);
-    while (x < W) {
-      const len = 76 + hash2(x * 0.017, row * 1.13) * 140, n = fbm((x + len * 0.5) * 0.0022, y * 0.0055);
-      const a = baseA * (0.45 + 0.8 * smoothstep(0.28, 0.72, n));
-      if (a > 0.01) {
-        ctx.strokeStyle = `rgba(126,110,94,${a.toFixed(3)})`;
-        ctx.beginPath(); ctx.moveTo(Math.max(0, x), y); ctx.lineTo(Math.min(W, x + len - 2.5), y); ctx.stroke();
-      }
-      x += len + 2 + hash2(row, x * 0.03) * 5;
-    }
-    y += step; row++;
-  }
-
-  const starCount = Math.round(clamp((W * H) / 15000, 60, 145));
-  for (let i = 0; i < starCount; i++) {
-    const sx = 12 + rng() * (W - 24), sy = 14 + Math.pow(rng(), 1.32) * (horizonY * 0.80), mag = rng();
-    const alpha = (0.16 + mag * 0.42) * (1 - (sy / horizonY) * 0.52);
-    ctx.fillStyle = `rgba(240,226,200,${alpha.toFixed(3)})`;
-    ctx.beginPath(); ctx.arc(sx, sy, mag > 0.91 ? 1.35 : mag > 0.65 ? 0.9 : 0.55, 0, Math.PI * 2); ctx.fill();
-    if (mag > 0.93) {
-      ctx.strokeStyle = `rgba(240,226,200,${(alpha * 0.46).toFixed(3)})`; ctx.lineWidth = 0.55;
-      ctx.beginPath(); ctx.moveTo(sx - 4.5, sy); ctx.lineTo(sx + 4.5, sy); ctx.moveTo(sx, sy - 4.5); ctx.lineTo(sx, sy + 4.5); ctx.stroke();
-    }
-  }
-
-  // Foreground transparent layer: shared stone causeway, harbour quay, stoa, and monumental Pharos masonry.
-  const fg = document.createElement('canvas'); fg.width = W; fg.height = H;
-  drawPharosIsland(fg.getContext('2d'), L, 'night');
-  return { sky, fg };
 }
 
 /** Mounts the live Pharos scene inside `canvas`. */

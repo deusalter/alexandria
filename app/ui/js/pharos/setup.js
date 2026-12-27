@@ -33,6 +33,13 @@ function previewUrl(look, isNight, hasBooks) {
   return `index.html?preview=1&nohint&theme=${encodeURIComponent(look.id)}&light=${encodeURIComponent(light)}${route}`;
 }
 
+let stopPendingBring = null;
+
+function parentName(p) {
+  const parts = String(p || '').replace(/[\\/]+$/, '').split(/[\\/]/).filter(Boolean);
+  return parts.length >= 2 ? parts[parts.length - 2] : '';
+}
+
 export function mountPharosSetup(host, { onOpenLibrary, onBringIn } = {}) {
   const hasBooks = () => (A.works || []).some((w) => !w.guide) || (A.manuscripts || []).length > 0;
   const sourcesBox = h('div', { class: 'ph-sources' });
@@ -76,11 +83,22 @@ export function mountPharosSetup(host, { onOpenLibrary, onBringIn } = {}) {
     const prev = btn.textContent;
     btn.textContent = 'Bringing in…';
     try {
-      await api('POST', '/api/import/found/bring', { kind: src.kind, path: src.path });
+      const res = await api('POST', '/api/import/found/bring', { kind: src.kind, path: src.path });
       if (!page.isConnected) return;
-      goOnAdding();
-      if (onBringIn) onBringIn();
-      go('#library', { replace: true });
+      const syncDone = (res?.sources?.imported?.length || 0) + (res?.sources?.completed?.length || 0) > 0;
+      const queuedIds = new Set((res?.items || []).map((x) => x.id).filter(Boolean));
+      if (syncDone) {
+        if (onBringIn) onBringIn();
+      } else if (queuedIds.size && onBringIn) {
+        stopPendingBring?.();
+        const offDone = on('import:done', (item) => {
+          if (!queuedIds.has(item?.id)) return;
+          offDone(); stopPendingBring = null; onBringIn();
+        });
+        stopPendingBring = offDone;
+      }
+      if (queuedIds.size) goOnAdding();
+      go(queuedIds.size ? '#library' : '#sources', { replace: true });
     } catch (e) {
       if (page.isConnected) {
         btn.disabled = false;
@@ -92,15 +110,23 @@ export function mountPharosSetup(host, { onOpenLibrary, onBringIn } = {}) {
 
   const renderSources = (list) => {
     discovered = Array.isArray(list) ? list.filter((s) => s && s.name && s.path) : [];
+    const nameCounts = new Map();
+    for (const s of discovered) {
+      const k = `${s.kind || ''}:${s.name}`;
+      nameCounts.set(k, (nameCounts.get(k) || 0) + 1);
+    }
     sourcesBox.replaceChildren();
     const visible = showAllSources ? discovered : discovered.slice(0, 3);
     if (visible.length) {
       visible.forEach((src) => {
+        const dup = (nameCounts.get(`${src.kind || ''}:${src.name}`) || 0) > 1;
+        const parent = dup ? parentName(src.path) : '';
+        const label = parent ? `${parent} / ${src.name}` : src.name;
         const bringBtn = h('button', { type: 'button', class: 'ph-bring' }, 'Bring in');
         bringBtn.onclick = () => bringSource(src, bringBtn);
         sourcesBox.append(h('div', { class: 'ph-source-row' },
           h('div', { class: 'ph-source-meta' },
-            h('span', { class: 'ph-source-name' }, src.name),
+            h('span', { class: 'ph-source-name' }, label),
             h('span', { class: 'ph-source-kind' }, KIND_LABELS[src.kind] || src.kind || ''),
           ),
           bringBtn,
