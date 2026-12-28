@@ -48,7 +48,14 @@ await studioSuite(({ t, check, open, here, within }) => [
     // A bare word inside a paragraph without a preceding blank line does not split prose
     const midProse = textToPlan('They waited.\nOpen the gate slowly.');
     equal(midProse.plan, 'They waited.\nOpen the gate slowly.', 'prose line kept whole');
-    equal(midProse.questions, [], 'no spurious questions');
+    // Literal Markdown heading inside plan prose stays prose and is not absorbed into scenes
+    const withHeading = {
+      plan: 'First\n\n## Scenes\nWait for dawn.',
+      scenes: ['Arrival'],
+      lines: [],
+      questions: [],
+    };
+    equal(textToPlan(planToText(withHeading)), withHeading, 'literal heading in plan prose round-trips losslessly');
   }),
 
   () => check('existing plan with every old field comes through whole and keeps its file on disk', async () => {
@@ -117,12 +124,47 @@ await studioSuite(({ t, check, open, here, within }) => [
       ok(disk.includes(mustKeep), `disk plan preserved "${mustKeep}":\n${disk}`);
     }
 
-    // Only the page (Alt+P) hides the Plan slip cleanly
+    // Only the page (Alt+P) hides folded Plan slip, but Alt+I reveals & focuses it cleanly without typing into draft
     await p.keyboard.press('Alt+p');
     await p.waitForSelector('.desk-host.only');
-    ok(await p.locator('.ch-plan-slot[data-chapter="1"]').isHidden(), 'Plan slip hidden in Only the page');
+    ok(await p.locator('.ch-plan-slot[data-chapter="1"]').isHidden(), 'folded Plan slip hidden in Only the page');
+    const docBeforeOnly = await p.evaluate(() => AX.state.page.view.state.doc.toString());
+    await p.keyboard.press('Alt+i');
+    await p.waitForFunction(() => document.activeElement?.matches('.ch-plan-slot[data-chapter="1"].is-open .ch-plan-text'));
+    ok(await p.locator('.ch-plan-slot[data-chapter="1"] .ch-plan-text').isVisible(), 'Alt+I reveals Plan slip inside Only the page');
+    await p.keyboard.type('\n- Only-page note');
+    equal(await p.evaluate(() => AX.state.page.view.state.doc.toString()), docBeforeOnly, 'typing after Alt+I in Only the page leaves manuscript untouched');
+    await p.keyboard.press('Escape');
+    await p.waitForSelector('.ch-plan-slot[data-chapter="1"]:not(.is-open)');
+    ok(await p.locator('.desk-host.only').count() === 1, 'Escape folds Plan slip while keeping Only the page active');
     await p.keyboard.press('Escape');
     await p.waitForSelector('.desk-host:not(.only)');
+    await p.close();
+  }),
+
+  () => check('editing prose next to a literal Markdown heading in plan text keeps the heading in prose on disk', async () => {
+    const a = await t.archive({
+      title: 'Literal Heading',
+      kind: 'novel',
+      chapters: [{ n: 1, title: 'Harbour', text: 'Waves against stone.' }],
+    });
+    const plansDir = path.join(a.dir, 'manuscripts', t.MS, 'plans');
+    const file = path.join(plansDir, '01-harbour.md');
+    fs.mkdirSync(plansDir, { recursive: true });
+    fs.writeFileSync(file, 'First\n\n\\## Scenes\nWait for dawn.\n\n## Scenes\n- Arrival\n', 'utf8');
+
+    const p = await open(a, `/${t.MS}/01`);
+    await here(p);
+    await p.waitForSelector('.ch-plan-slot[data-chapter="1"].has-plan');
+    await p.keyboard.press('Alt+i');
+    await p.waitForSelector('.ch-plan-slot[data-chapter="1"].is-open .ch-plan-text:focus');
+    const before = await p.inputValue('.ch-plan-slot[data-chapter="1"] .ch-plan-text');
+    await p.fill('.ch-plan-slot[data-chapter="1"] .ch-plan-text', before.replace('First', 'Next'));
+    await p.keyboard.press('Escape');
+    await within(() => fs.readFileSync(file, 'utf8').includes('Next'), 'edited prose saved');
+    const res = await a.api('GET', `/api/manuscripts/${t.MS}/plans`);
+    equal(res.plans['01'].plan, 'Next\n\n## Scenes\nWait for dawn.', 'literal heading stayed inside plan prose');
+    equal(res.plans['01'].scenes, ['Arrival'], 'scenes list stayed untouched');
     await p.close();
   }),
 

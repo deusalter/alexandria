@@ -299,7 +299,7 @@ export function mount(host, route, ctx) {
   function onlyPage(yes = !only) {
     if (!view || yes === !!only) return; if (yes) {
       const held = document.activeElement, panel = openNow(), book = !!beside?.open;
-      shut(null); desk?.asked.close(); if (book) stand(false); only = { held, panel, book }; root.classList.add('only'); ctx.only?.(true); view.focus(); const a = { pos: st().selection.main.head, how: { y: 'nearest', yMargin: 0 } }; view.dispatch({ effects: EditorView.scrollIntoView(a.pos, a.how) }); aim(a);
+      shut(null); plans?.closeAll(); desk?.asked.close(); if (book) stand(false); only = { held, panel, book }; root.classList.add('only'); ctx.only?.(true); view.focus(); const a = { pos: st().selection.main.head, how: { y: 'nearest', yMargin: 0 } }; view.dispatch({ effects: EditorView.scrollIntoView(a.pos, a.how) }); aim(a);
       if (store.get('only.told', false)) heard.textContent = 'Only the page. Esc brings the rest back.'; else { store.set('only.told', true); say('Esc brings the rest back.'); }
     } else {
       const { held, panel, book } = only; only = null; root.classList.remove('only', 'aside'); ctx.only?.(false); wake(); if (book) stand(true); shut(null); if (panel) toggle(panel);
@@ -310,7 +310,7 @@ export function mount(host, route, ctx) {
   // What is out of sight takes no focus, and a note needs it before the first letter: the margins are there while you write in one.
   const aside = () => { if (only) root.classList.add('aside'); }, clear = EditorView.scrollMargins.of(() => (only ? { top: EDGE, bottom: EDGE } : { top: SOFT, bottom: SOFT })); /* the line you write is never in the soft edge */ page.addEventListener('focusin', (e) => { if (view?.contentDOM.contains(e.target)) root.classList.remove('aside'); });
   // Esc closes what you called for, and only then the page alone.
-  root.addEventListener('keydown', (e) => { if (!only || e.key !== 'Escape' || e.defaultPrevented || ctx.over?.(e)) return; e.preventDefault(); e.stopPropagation(); if (openNow()) { shut(null); view.focus(); } else onlyPage(false); });
+  root.addEventListener('keydown', (e) => { if (!only || e.key !== 'Escape' || e.defaultPrevented || ctx.over?.(e)) return; e.preventDefault(); e.stopPropagation(); if (plans?.anyOpen?.()) { plans.closeAll(); view.focus(); } else if (openNow()) { shut(null); view.focus(); } else onlyPage(false); });
 
   // ---- a book beside it, or another chapter ----
   const refs = (id, pos, state) => String(numberOf(id, pos, state, desk?.printed) || id);

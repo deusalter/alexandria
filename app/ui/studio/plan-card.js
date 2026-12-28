@@ -9,6 +9,7 @@ import { sectionOf, sections } from './text.js';
 
 const EXPLICIT_HEADING_RE = /^##[ \t]+(scenes|lines|open)[ \t]*#*[ \t]*$/i;
 const BARE_HEADING_RE = /^(scenes|lines|open)[ \t]*$/i;
+const isHeadingLine = (line) => EXPLICIT_HEADING_RE.test(line.trim()) || BARE_HEADING_RE.test(line.trim());
 const UPDATE_PLANS = StateEffect.define();
 
 /** Format a structured chapter plan into one readable plain page of text. */
@@ -19,9 +20,13 @@ export function planToText(plan, fallbackSummary = '') {
   const lines = Array.isArray(plan?.lines) ? plan.lines.map((s) => String(s || '').trim()).filter(Boolean) : [];
   const questions = Array.isArray(plan?.questions) ? plan.questions.map((s) => String(s || '').trim()).filter(Boolean) : [];
 
-  if (prose) blocks.push(prose);
-  else if (!scenes.length && !lines.length && !questions.length && String(fallbackSummary || '').trim()) {
-    blocks.push(String(fallbackSummary).trim());
+  if (prose) {
+    blocks.push(
+      prose.split('\n').map((l) => (isHeadingLine(l.replace(/^\\+/, '')) ? '\\' + l : l)).join('\n')
+    );
+  } else if (!scenes.length && !lines.length && !questions.length && String(fallbackSummary || '').trim()) {
+    const fb = String(fallbackSummary).trim();
+    blocks.push(fb.split('\n').map((l) => (isHeadingLine(l.replace(/^\\+/, '')) ? '\\' + l : l)).join('\n'));
   }
 
   if (scenes.length) blocks.push('Scenes\n' + scenes.map((s) => '- ' + s).join('\n'));
@@ -49,7 +54,7 @@ export function textToPlan(raw) {
       continue;
     }
     if (mode === 'plan') {
-      buckets.plan.push(line);
+      buckets.plan.push(line.startsWith('\\') && isHeadingLine(line.slice(1).replace(/^\\+/, '')) ? line.slice(1) : line);
     } else {
       if (!trimmed) continue;
       if (mode === 'lines') {
@@ -104,6 +109,7 @@ export function makePlanCards(o) {
   const opened = new Set();
   const domByN = new Map();
   const knownChapters = new Set();
+  const deferredReads = new Map();
   let revTick = 0;
   let dead = false;
   let loaded = false;
@@ -119,14 +125,15 @@ export function makePlanCards(o) {
   };
   const planOf = (n) => planKeeper.planOf(msId, Number(n));
 
-  // A chapter created after initial load (e.g. Ctrl+Enter split) has no baseRev yet; seed it with
-  // the verified emptyRev so edits save cleanly (and 409 safely if a file already exists on disk).
+  // Seed newly created chapters (or fields focused during initial read) with their verified baseRev.
   function ensureChapterKnown(n) {
     const num = Number(n);
     if (!loaded || !knownEmptyRev || knownChapters.has(num)) return;
     knownChapters.add(num);
+    const deferred = deferredReads.has(num) ? deferredReads.get(num) : null;
+    deferredReads.delete(num);
     if (!planKeeper.isDirty(msId, num)) {
-      planKeeper.observeRead(msId, num, null, { emptyRev: knownEmptyRev, fieldFocused: false, send: sendPlan });
+      planKeeper.observeRead(msId, num, deferred, { emptyRev: knownEmptyRev, fieldFocused: false, send: sendPlan });
     }
   }
 
@@ -363,11 +370,22 @@ export function makePlanCards(o) {
           return;
         }
         autoHeight(entry.area);
+        entry.wrap.scrollIntoView({ block: 'nearest' });
         entry.area.focus({ preventScroll: true });
         entry.area.setSelectionRange(entry.area.value.length, entry.area.value.length);
       };
       requestAnimationFrame(focusArea);
     }
+  }
+
+  function closeAll() {
+    if (!opened.size) return;
+    for (const num of [...opened]) {
+      planKeeper.flush(msId, num, sendPlan);
+      opened.delete(num);
+      syncCardDom(num);
+    }
+    notifyEditor();
   }
 
   function close(n, returnFocus = false) {
@@ -402,9 +420,10 @@ export function makePlanCards(o) {
         const n = Number(p?.n ?? k);
         if (!Number.isInteger(n) || n < 1) continue;
         seen.add(n);
-        knownChapters.add(n);
         const focused = domByN.get(n)?.area === document.activeElement;
-        planKeeper.observeRead(msId, n, p, { emptyRev, fieldFocused: focused, send: sendPlan, readEpoch: epochs.get(n) });
+        const obs = planKeeper.observeRead(msId, n, p, { emptyRev, fieldFocused: focused, send: sendPlan, readEpoch: epochs.get(n) });
+        if (obs.adopted || obs.promotedConflict || obs.retried) { knownChapters.add(n); deferredReads.delete(n); }
+        else if (focused) deferredReads.set(n, p);
         if (planKeeper.conflictOf(msId, n) && !opened.has(n)) { opened.add(n); changed = true; }
       }
       const view = o.view?.();
@@ -412,9 +431,10 @@ export function makePlanCards(o) {
         for (const s of sections(view.state)) {
           if (s.kind !== 'chapter' || seen.has(Number(s.n))) continue;
           const n = Number(s.n);
-          knownChapters.add(n);
           const focused = domByN.get(n)?.area === document.activeElement;
-          planKeeper.observeRead(msId, n, null, { emptyRev, fieldFocused: focused, send: sendPlan, readEpoch: epochs.get(n) });
+          const obs = planKeeper.observeRead(msId, n, null, { emptyRev, fieldFocused: focused, send: sendPlan, readEpoch: epochs.get(n) });
+          if (obs.adopted || obs.promotedConflict || obs.retried) { knownChapters.add(n); deferredReads.delete(n); }
+          else if (focused) deferredReads.set(n, null);
           if (planKeeper.conflictOf(msId, n) && !opened.has(n)) { opened.add(n); changed = true; }
         }
       }
@@ -442,6 +462,7 @@ export function makePlanCards(o) {
     load,
     open,
     close,
+    closeAll,
     toggle,
     isOpen: (n) => opened.has(Number(n)),
     anyOpen: () => opened.size > 0,
