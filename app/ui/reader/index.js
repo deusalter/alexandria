@@ -697,7 +697,7 @@ export function mount(host, route, ctx) {
         while (lo < hi) {
           const mid = (lo + hi) >> 1;
           const r = rangeOf(first, mid, mid + 1)?.getBoundingClientRect();
-          if (r && (r.left >= s.left - 2 && r.bottom > s.top + 2)) hi = mid;
+          if (r && r.right > s.left + 2 && r.left >= s.left - 2 && r.bottom > s.top + 2) hi = mid;
           else lo = mid + 1;
         }
         start = lo;
