@@ -67,11 +67,9 @@ export default async function walk({page:p, dir, base}) {
     };
     const info = async stage => log.push([theme,stage,n,await p.evaluate(()=>location.hash+' '+(document.querySelector('.read-foot, .lib-go, .fi-list')?.innerText||'').slice(0,140).replace(/\s+/g,' '))].join(' '));
     const library = async () => {
-      if (!await on('.page.library').isVisible()) {
-        await key('1');
-        if (!await on('.page.library').waitFor({timeout:1800}).then(()=>true,()=>false)) {
-          await p.mouse.move(20,1); await click(on('#places a[href="#library"]'));
-        }
+      if (!await on('.page.library .lib-go .primary').isVisible()) {
+        await p.mouse.move(180,3);
+        await click(on('#places a[href="#library"]'));
       }
       await on('.page.library .lib-go .primary').waitFor();
     };
@@ -118,7 +116,7 @@ export default async function walk({page:p, dir, base}) {
       const before=n;
       await at(start + i*86400000 + n*60000);
       if(i && what!=='answer' && what!=='note') {
-        await p.mouse.move(74,18);
+        await p.keyboard.press('Control');
         await p.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
       }
       try { await fn(); await info(what); }
@@ -148,12 +146,13 @@ export default async function walk({page:p, dir, base}) {
         await note('blue saucer on the windowsill','Check the fare against the return ledger.');
         await choose('a clock under one arm','Mark'); await on('mark.hl').waitFor();
         await snap('noted');
-        await key('PageDown'); await read(); await key('PageDown'); await read(); await info('left'); await snap('left');
+        await key('PageDown'); await read(); await key('PageDown'); await read(); await p.waitForFunction(()=>window.AX?.state.page.flow.place()?.sheet >= 3).catch(()=>{});
+        await info('left'); await snap('left');
         await library();
       });
       await day(2,'pdf',async()=>{await open(2); await key('PageDown'); await read(); await snap('pdf'); await key('o'); await read(); await snap('original'); await key('o'); await library();});
       await day(3,'back',async()=>{
-        await open(3); await info('returned'); await snap('returned');
+        await open(3); await info('returned'); await snap('returned'); await read(); await info('resumed'); await snap('resumed');
         await key('p'); await read(); await key('PageDown'); await read();
         await key('F11'); await p.waitForFunction(()=>!!document.fullscreenElement);
         await read(); await snap('full'); await key('F11'); await p.waitForFunction(()=>!document.fullscreenElement);
@@ -171,7 +170,7 @@ export default async function walk({page:p, dir, base}) {
         await on('.ans-body').filter({hasText:'departures'}).waitFor(); await read(); await snap('answer');
         await key('Escape'); await library();
       });
-      await day(5,'poems',async()=>{await open(4); await key('End'); await p.waitForSelector('.book-end:not([inert])'); await read(); await snap('finish'); await library(); await info('finished');});
+      await day(5,'poems',async()=>{await open(4); await key('End'); await p.waitForSelector('.book-end:not([inert])'); await read(); await snap('finish'); await library(); await info('finished'); await snap('finished'); log.push(theme+' resulting status '+await p.evaluate(()=>JSON.stringify(window.ALEXANDRIA.works.map(({title,status,progress})=>[title,status,progress]))));});
       await day(6,'half',async()=>{await find('blue dish windowsill'); await snap('half'); await key('Escape'); await find('blue saucer'); await snap('found'); await key('Enter'); await read(); await info('found-it');});
       await day(6,'note',async()=>{await find('return ledger'); await snap('ledger'); await key('Enter'); await read(); await snap('note');});
       log.push(theme+' notes '+JSON.stringify(fs.readdirSync(path.join(home,'notes')).map(f=>fs.readFileSync(path.join(home,'notes',f),'utf8').slice(0,460))));
