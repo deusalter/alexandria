@@ -7,7 +7,7 @@ import { authenticateContext, createRunner, launchBrowser, startRealServer } fro
 
 const root = await fs.mkdtemp(path.join(os.tmpdir(), 'first-backup-'));
 const browser = await launchBrowser(), runner = createRunner();
-const offer = '#toast:not([hidden])';
+const offer = '.lib-backup';
 const add = (p, name) => p.evaluate(async title => {
   const { add } = await import('/ui/js/adding.js');
   const file = new File(['# ' + title + '\n\nThe last of the fishing boats returned at dusk, and the water was still.'], title + '.md');
@@ -37,11 +37,15 @@ try {
       const first = await open(dir, what === 'Cancel' ? null : folder);
       try {
         const { p } = first;
-        await add(p, 'The harbour');
+        await add(p, 'The harbour beyond the old road where the boats waited all winter and nobody had been seen since the first snow');
         await p.locator(offer).getByText('Choose a folder').waitFor();
+        assert.ok(await p.evaluate(() => {
+          const box = selector => document.querySelector(selector).getBoundingClientRect();
+          return box('.shelf').bottom <= box('.lib-backup').top && box('.lib-backup').bottom <= box('.lib-hand').top;
+        }), 'a line clear of both shelf and title');
         assert.equal(await p.evaluate(() => !!window.chose), false);
         await p.locator(offer).getByText(what === 'Close' ? 'Close' : 'Choose a folder').press('Enter');
-        if (what === 'Choose') await p.getByText('Daily backups are on.').first().waitFor();
+        if (what === 'Choose') await p.locator('#toast').getByText('Daily backups are on.').waitFor();
         await p.evaluate(() => AX.store.settled());
         assert.equal(await p.evaluate(() => !!window.chose), what !== 'Close');
         assert.equal((await fs.readdir(folder)).filter(f => f.endsWith('.zip')).length, what === 'Choose' ? 1 : 0);

@@ -14,6 +14,7 @@
 .lib-index button:hover, .lib-index .on { color: var(--ground-ink); } .lib-index .on { text-decoration: underline calc(2 * var(--u)) var(--accent); text-underline-offset: calc(4 * var(--u)); }
 
 /* The book in hand: what it is, what you said of it, and the way in. */
+.lib-backup { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--s-1) var(--s-4); padding: var(--s-2) var(--edge); font-size: var(--t-3); }
 .lib-hand { flex: none; position: relative; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 4fr) auto; grid-template-rows: minmax(0, 1fr); gap: var(--s-6); align-items: start; height: calc(164 * var(--u)); padding: var(--s-4) var(--edge) var(--s-4); }
 .lib-hand[hidden] { display: none; } .lib-hand:not(:has(.lib-said)) { grid-template-columns: minmax(0, 1fr) auto; }
 .lib-hand::before { content: ""; position: absolute; top: 0; left: var(--edge); right: var(--edge); height: 1px; background: currentColor; opacity: .4; }

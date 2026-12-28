@@ -3,7 +3,8 @@
 import { api } from './archive.js';
 import { afterYou } from './bus.js';
 import { writing } from './check.js';
-import { toast } from './pieces.js';
+import { h } from './dom.js';
+import { announce, toast } from './pieces.js';
 import { go } from './router.js';
 import { state } from './state.js';
 import { store } from './store.js';
@@ -49,6 +50,23 @@ async function choose() {
   }
 }
 
+function showChoice() {
+  const question = 'Back up this archive daily?';
+  const actions = [{ label: 'Choose a folder', run: choose }, { label: 'Close', run: () => {} }];
+  const strip = document.querySelector('#main .page.library > .lib-hand');
+  if (!strip) return toast(question, 20000, actions);
+  // Reserve a row between shelf and title, including when a long title takes the whole strip.
+  const row = h('div', { class: 'lib-backup' }, question, actions.map(a => h('button', {
+    type: 'button', class: 'word', onclick: e => {
+      row.remove();
+      if (e.detail === 0) strip.querySelector('.primary')?.focus({ preventScroll: true });
+      a.run();
+    },
+  }, a.label)));
+  strip.before(row);
+  announce(question + ' Choose a folder. Close.');
+}
+
 // Keep other messages (particularly Undo) until they have had their turn.
 function whenFree() {
   if (document.hidden) { document.addEventListener('visibilitychange', whenFree, { once: true }); return; }
@@ -66,7 +84,7 @@ function whenFree() {
     if (settings.folder || settings.lastBackupAt || interruptedRestore) return;
     if (document.hidden || writing() || !line.hidden) { whenFree(); return; }
     const saved = store.set(OFFERED, true, { immediate: true });
-    toast('Back up this archive daily?', 20000, [{ label: 'Choose a folder', run: choose }, { label: 'Close', run: () => {} }]);
+    showChoice();
     await saved;
   };
   // Several windows can hear the same import.
