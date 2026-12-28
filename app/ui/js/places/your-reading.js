@@ -721,7 +721,7 @@ export function mount(main, _route, ctx) {
               : '')
           : '';
         const p = remaining?.pace;
-        const paceLine = p ? `${p.pph} pages an hour · ${p.wpm} words a minute` : '';
+        const paceLine = p ? `${p.pph}\u00a0pages\u00a0an\u00a0hour\u00a0· ${p.wpm}\u00a0words\u00a0a\u00a0minute` : '';
 
         const boxW = Math.max(b.w + 72, 230);
         const bookCenterX = b.x + b.w / 2;
