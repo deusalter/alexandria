@@ -198,7 +198,7 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
   for (const name of ['keydown', 'pointerdown', 'pointermove', 'wheel']) document.addEventListener(name, () => noteSign(false), { ...options, passive: true });
   const unhear = ctx.voice?.hear(what => { if (what === 'state' || what === 'sentence') noteSign(true); });
   root.addEventListener('scroll', () => noteSign(true), { ...options, capture: true });
-  const timerId = setInterval(() => { if (!timer) sample(true); }, 5000);
+  let timerId = setInterval(() => { if (!timer) sample(true); }, 5000);
   moved();
   return {
     moved,
@@ -215,8 +215,8 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
       ctx.store.set(key, mode);
       draw();
     } }, 'Time left'),
-    suspend() { suspended = true; pause(); },
-    resume() { if (dead || !suspended) return; suspended = false; off = false; idle = false; lastSign = Date.now(); moved(true); },
-    destroy() { dead = true; suspended = true; pause(); clearInterval(timerId); unhear?.(); events.abort(); },
+    suspend() { suspended = true; clearInterval(timerId); timerId = 0; pause(); },
+    resume() { if (dead || !suspended) return; suspended = false; off = false; idle = false; lastSign = Date.now(); if (!timerId) timerId = setInterval(() => { if (!timer) sample(true); }, 5000); moved(true); },
+    destroy() { dead = true; suspended = true; pause(); clearInterval(timerId); timerId = 0; unhear?.(); events.abort(); },
   };
 }

@@ -63,7 +63,7 @@ export function mount(host, route, ctx) {
   const book = openBook(ctx, route.arg) || openBook(ctx, last) || openBook(ctx, ctx.A.works?.[0]?.id);
   if (!book) { const left = ctx.empty(host); return { destroy() { left?.(); host.replaceChildren(); }, focus() { host.querySelector('a, button')?.focus(); }, show: () => false }; }
   const KEY = { place: 'place.' + book.work.id, last: 'last.' + book.work.id, marks: 'bookmarks.' + book.work.id, leaf: 'leaf.' + book.work.id, original: 'original.' + book.work.id, print: 'printPages.' + book.work.id };
-  let type = fit(store.get('type', {})), printPages = !!store.get(KEY.print, false), at = null, trail = [], dead = false, sheetKept = 0, rested = null, named = null, asked = null, late = false;
+  let type = fit(store.get('type', {})), printPages = !!store.get(KEY.print, false), at = null, trail = [], dead = false, suspended = false, snapEnv = '', sheetKept = 0, rested = null, named = null, asked = null, late = false;
   const visit = makeVisit({ store, work: book.work.id, place: KEY.place, last: KEY.last, all: () => all, upTo: (id) => upTo(id) });
   const opened = (id) => { if (!book.work.guide) store.set('last.reader', id); store.set(KEY.last, id); };   // the chapter you read last, in all your books and in this one
 
@@ -154,7 +154,7 @@ export function mount(host, route, ctx) {
   bookPages = makeBookPages({
     book, flow, faceId, local: ctx.local,
     isBusy: () => flow.leafBusy || ctx.voice?.now?.on || (performance.now() - lastActiveAt < 1800) || notes.showing || Boolean(root.contains(document.activeElement) && document.activeElement.matches(EDITING)),
-    onUpdate: () => { if (!dead) { tellPlace(); flow.syncFolios(); if (panel.open) panel.draw(); } },
+    onUpdate: () => { if (!dead && !suspended) { tellPlace(); flow.syncFolios(); if (panel.open) panel.draw(); } },
   });
   const notes = makeNotes({ host: root, scroller, flow: () => flow, ctx, byKey: () => passage.on, say, hush, lookUp: ctx.api && ((sel) => lookUp(sel)) }), returns = import('./returns.js').then((m) => dead ? null : m.makeReturns({ ctx, flow: () => flow, book, say }), () => null), quoting = import('./quoting.js').then((m) => dead || !ctx.api ? null : m.makeQuoting({ ctx, flow: () => flow }), () => null);   // they come a while after the chapter does
   const passage = makePassage({ root, scroller, foot, flow: () => flow, notes: () => notes, go, announce: ctx.announce });
@@ -526,7 +526,7 @@ export function mount(host, route, ctx) {
     buttons.full.title = active ? 'Leave whole screen (Esc)' : 'Whole screen (Shift+F / F11)';
     fitFoot();
   };
-  const leaveFullReader = ctx.quote ? null : fullscreen.enterReader(syncFull);
+  let leaveFullReader = ctx.quote ? null : fullscreen.enterReader(syncFull);
   const toggleFull = () => {
     if (ctx.quote) return;
     const next = fullscreen.toggle();
@@ -1097,10 +1097,11 @@ export function mount(host, route, ctx) {
   const ready = show(route); paint(); pressed(); if (original?.open) original.draw(); notes.recover();   // words that a closed window left behind
   if (ocrFoot) ready.then(() => { if (!dead) pollOcr(); });
 
-  let suspended = false, snapEnv = '';
   const envKey = () => [
     document.documentElement.dataset.theme,
     document.documentElement.dataset.light,
+    document.documentElement.dataset.nav || '',
+    document.documentElement.dataset.contrast || '',
     faceId(),
     JSON.stringify(tuned()),
     ctx.notesUnder?.() ? 'u' : 'm',
@@ -1112,7 +1113,9 @@ export function mount(host, route, ctx) {
     suspended = true;
     snapEnv = envKey();
     if (at) keep();
-    closeGoto(true); panel.close(); look?.close(true); line.close({ restoreFocus: false }); notes.hide(); plate.close(true); hideCrop();
+    ctx.closeExplain?.({ silent: true });
+    closeGoto(true); panel.close(); look?.close(true); line.close({ restoreFocus: false }); notes.flush(); plate.close(true); hideCrop();
+    leaveFullReader?.(); leaveFullReader = null;
     bookPages?.pause(); pace?.suspend?.(); flow.suspend();
     clearTimeout(resting); clearTimeout(sheetKept); clearTimeout(sayTimer); clearTimeout(ocrPollTimer); clearTimeout(dimmed);
     resting = sheetKept = sayTimer = ocrPollTimer = dimmed = 0;
@@ -1126,12 +1129,14 @@ export function mount(host, route, ctx) {
     document.removeEventListener('focusin', onFocusChrome);
     removeEventListener('alexandria:closing', closing);
     for (const b of bars) b.removeEventListener('wheel', overBar);
+    root.classList.remove('away');
     if (!ctx.quote) document.body.classList.remove('book-away');
     ctx.quiet?.(false);
   }
   function resume() {
     if (!suspended || dead) return false;
     suspended = false;
+    leaveFullReader = ctx.quote ? null : fullscreen.enterReader(syncFull);
     window.addEventListener('resize', onWinResize);
     document.addEventListener('keydown', noteActivity, { capture: true, passive: true });
     document.addEventListener('pointerdown', noteActivity, { capture: true, passive: true });
@@ -1145,8 +1150,10 @@ export function mount(host, route, ctx) {
     const resized = flow.resume();
     const changed = resized || envKey() !== snapEnv;
     pace?.resume?.();
-    if (changed) return false;
+    if (changed) { wake(); return false; }
     flow.rejoin();
+    if (flow.active) { voices(flow.active); flow.settle(flow.active); }
+    bookPages?.sync(flow.active, 'settle');
     flow.syncFolios();
     tellPlace();
     paint();
@@ -1172,6 +1179,6 @@ export function mount(host, route, ctx) {
     follow() { flow.stay(() => { for (const c of book.chapters) { const P = flow.pageOf(c.id); if (P) { notes.follow(P, book.marks(P.id, P.chapter.blocks)); if (voices(P)) flow.settle(P); } } }); aloud?.draw(); },
     retune() { setFace(); flow.setType(tuned(), at); }, relayout() { flow.reflow(); },
     focus() { (flow.active?.col || scroller).focus({ preventScroll: true }); },
-    destroy() { dead = true; window.removeEventListener('resize', onWinResize); document.removeEventListener('keydown', noteActivity, { capture: true }); document.removeEventListener('pointerdown', noteActivity, { capture: true }); document.removeEventListener('selectionchange', noteActivity); scroller.removeEventListener('scroll', onBookScroll); bookPages?.destroy(); pace?.destroy(); leaveFullReader?.(); removeEventListener('alexandria:closing', closing); document.removeEventListener('focusin', onFocusChrome); scroller.removeEventListener('pointerdown', onBookDown); scroller.removeEventListener('pointerup', onBookUp); if (!ctx.quote) document.body.classList.remove('book-away'); for (const b of bars) b.removeEventListener('wheel', overBar); clearTimeout(resting); clearTimeout(sheetKept); clearTimeout(sayTimer); clearTimeout(ocrPollTimer); hideCrop(); if (at) keep(); document.removeEventListener('pointermove', onMove); ro.disconnect(); clearTimeout(dimmed); if (words) CSS.highlights.delete('page-find'); if (came) CSS.highlights.delete('page-came'); gotoEl.remove(); passage.destroy(); notes.destroy(); returns.then((r) => r?.destroy()); quoting.then((q) => q?.destroy()); aloud?.destroy(); panel.destroy(); look?.destroy(); line.destroy(); plate.destroy(); original?.destroy(); flow.destroy(); ctx.quiet?.(false); root.remove(); },
+    destroy() { dead = true; window.removeEventListener('resize', onWinResize); document.removeEventListener('keydown', noteActivity, { capture: true }); document.removeEventListener('pointerdown', noteActivity, { capture: true }); document.removeEventListener('selectionchange', noteActivity); scroller.removeEventListener('scroll', onBookScroll); bookPages?.destroy(); pace?.destroy(); leaveFullReader?.(); removeEventListener('alexandria:closing', closing); document.removeEventListener('focusin', onFocusChrome); scroller.removeEventListener('pointerdown', onBookDown); scroller.removeEventListener('pointerup', onBookUp); if (!ctx.quote) document.body.classList.remove('book-away'); for (const b of bars) b.removeEventListener('wheel', overBar); clearTimeout(resting); clearTimeout(sheetKept); clearTimeout(sayTimer); clearTimeout(ocrPollTimer); hideCrop(); if (at && !suspended) keep(); document.removeEventListener('pointermove', onMove); ro.disconnect(); clearTimeout(dimmed); if (words) CSS.highlights.delete('page-find'); if (came) CSS.highlights.delete('page-came'); gotoEl.remove(); passage.destroy(); notes.destroy(); returns.then((r) => r?.destroy()); quoting.then((q) => q?.destroy()); aloud?.destroy(); panel.destroy(); look?.destroy(); line.destroy(); plate.destroy(); original?.destroy(); flow.destroy(); ctx.quiet?.(false); root.remove(); },
   };
 }

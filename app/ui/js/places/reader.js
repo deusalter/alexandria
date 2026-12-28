@@ -59,14 +59,39 @@ function saidBeside(P) {
   return taken.map(takenNote).concat(asked.map(x => ({ ...x, summons: x.id })));
 }
 
-on('archive:changed', () => {
+function bookStamp(workId) {
+  const w = workId && A.get(workId);
+  if (!w || !canOpen(workId)) return '';
+  const ids = w.anchorTexts || [];
+  return [
+    w.title || '', w.author || '', w.machineReading ? 1 : 0, w.pageCount || 0, w.sourceFormat || '', ids.length,
+    ...ids.map((id) => {
+      const c = A.get(id);
+      return `${id}\x1f${c?.title || ''}\x1f${c?.label || ''}\x1f${c?.chars || 0}\x1f${c?.words || 0}`;
+    }),
+  ].join('\x1e');
+}
+
+on('archive:changed', ({ changes } = {}) => {
   if (now?.suspended) {
-    if (now.reader && !canOpen(now.reader.work)) close();
+    const workId = now.reader?.work;
+    const structural = !workId || !canOpen(workId) || bookStamp(workId) !== now.stamp
+      || (Array.isArray(changes) && changes.some((c) => {
+        if (!c) return false;
+        if (typeof c === 'string') return c.includes(workId);
+        return c.kind !== 'annotation' && c.kind !== 'summons' && c.kind !== 'memory' && c.kind !== 'word'
+          && (!c.workId || c.workId === workId || c.id === workId);
+      }));
+    if (structural) close();
     else now.dirty = true;
     return;
   }
   now?.reader?.flow?.ending();
 });
+
+for (const ev of ['alexandria:closing', 'pagehide']) {
+  window.addEventListener(ev, () => { if (now?.suspended) close(); });
+}
 
 // Your marks change in memory at once.
 export const remember = (action, a) => putNote(a.id, action === 'remove' ? null : a);
@@ -195,7 +220,7 @@ export function mount(main, route, shell) {
   if (now) {
     clearTimeout(now.leaving);
     const wanted = toOpen(route.arg), wantedWork = wanted && (A.get(wanted)?.workId || wanted);
-    if (now.suspended && (!now.reader || !canOpen(now.reader.work) || (wantedWork && wantedWork !== now.reader.work))) close();
+    if (now.suspended && (!now.reader || !canOpen(now.reader.work) || bookStamp(now.reader.work) !== now.stamp || (wantedWork && wantedWork !== now.reader.work))) close();
   }
   if (now?.suspended) {
     main.append(now.host);
@@ -210,7 +235,7 @@ export function mount(main, route, shell) {
     } else {
       const fast = now.reader.resume();
       if (now.reader.show(route)) {
-        if (!fast) refold(now.reader.flow, lay);
+        if (!fast) { refold(now.reader.flow, lay); now.reader.again(); }
         if (now.dirty) { now.dirty = false; now.reader.follow?.(); now.reader.flow?.ending?.(); }
         now.arg = route.arg;
       } else {
@@ -226,7 +251,7 @@ export function mount(main, route, shell) {
     else now.arg = route.arg;
   }
   if (!now) {
-    const it = now = { host: h('div', { class: 'reader-place' }), arg: route.arg, reader: null, page: null, arriving: null, leaving: 0, suspended: false, dirty: false };
+    const it = now = { host: h('div', { class: 'reader-place' }), arg: route.arg, reader: null, page: null, arriving: null, leaving: 0, suspended: false, dirty: false, stamp: '' };
     main.append(it.host);
     open(it, route, shell);
     // Fetched late, at the start, the chapters can be here already: the keyboard goes to the page as it does when they are not.
@@ -248,7 +273,9 @@ export function mount(main, route, shell) {
     again() { const { surface, arg } = state.route, r = it.reader; if (now !== it || surface !== 'reader' || !r?.flow || (arg && ![it.arg, r.work, r.flow.active?.id].includes(arg))) return false; refold(r.flow, lay); r.again(); return true; },
     destroy() {
       if (now === it && it.reader?.canSuspend?.()) {
+        evidence.close();
         it.suspended = true;
+        it.stamp = bookStamp(it.reader.work);
         it.reader.suspend();
       } else {
         it.leaving = setTimeout(() => { if (now === it) close(); });
