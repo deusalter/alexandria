@@ -39,16 +39,63 @@ const DANGLING_START = list('and or nor but yet so than of to for with by');
 
 const SENTENCE_END = /[.!?。！？]["”’')\]]*$/;
 const CLAUSE_END = /[,;:—–，；：]["”’')\]]*$/;
+const ABBREV = list('mr mrs ms dr st prof rev gen col capt sgt lt hon jr sr no vol ch fig p pp vs etc inc ltd co dept est approx');
 const LEADING_LIST_MARK = /^(?:(?:\d{1,3}|[IVXLCDM]{1,6})[.):]\s+|[•·▪▸◦–—\-*§†‡]+\s+)+/;
-const FRONT_OR_LICENCE_RE = /project gutenberg|gutenberg(?:-tm)?\s+(?:ebook|license|literary)|transcriber['’]?s note|distributed proofread|all rights reserved|creative commons|table of contents|\bcopyright\s+(?:©\s*)?\d{4}\b|\bisbn[-:\s]*[\dxX-]{10,}/i;
-const FRONT_OR_LICENCE_TITLE = /^(?:contents|table of contents|copyright|colophon|license|licence|preface|foreword|introduction|acknowledgments?|dedication|title page|half[- ]title|cover|illustrations|index|bibliography|appendix|etymology|extracts|transcriber['’]?s note)$/i;
+const FRONT_OR_LICENCE_RE = /project gutenberg|gutenberg(?:-tm)?\s+(?:ebook|license|literary)|transcriber['’]?s?['’]?\s+note|distributed proofread|all rights reserved|creative commons|table of contents|permission is hereby granted,\s*free of charge|without warranty of any kind|redistribution and use in source and binary forms|no part of this (?:book|publication|work) may be reproduced|\bcopyright\s+(?:©\s*|\(c\)\s*)?\d{4}\b|\bisbn[-:\s]*[\dxX-]{10,}/i;
+const FRONT_OR_LICENCE_TITLE = /^(?:contents|table of contents|copyright|colophon|license|licence|uncopyright|preface|foreword|introduction|introductory|acknowledgm?ents?|dedication|title page|half[- ]title|cover|frontispiece|illustrations|list of (?:illustrations|figures|tables)|index|bibliography|appendix|appendices|glossary|notes|endnotes|errata|imprint|credits|epigraph|to the reader|note to the reader|note on the text|etymology|extracts|afterword|postscript|dramatis personae|characters|also by|other editions|about the (?:author|publisher|book|edition|editor|translator)|about this edition|publication details|biographical (?:note|sketch))$/i;
+const FRONT_OR_LICENCE_TITLE_PART = /\b(?:licen[cs]e|copyright|uncopyright|colophon|imprint|legal\s+notice|terms\s+of\s+(?:use|service)|public\s+domain\s+dedication|chronological\s+list|critical\s+opinions)\b|(?:publishers?|editors?|transcribers?|translators?|authors?|ebook\s+editors?)['’]?s?['’]?\s+notes?\b/i;
+const STRONG_LICENCE_BODY_RE = /project gutenberg(?:-tm)?\s+(?:ebook|license|literary)|permission is hereby granted,\s*free of charge|without warranty of any kind|redistribution and use in source and binary forms|gnu general public license|apache license\b|creative commons\s+(?:attribution|public|zero|cc\b|licen[cs]e)|no part of this (?:book|publication|work) may be reproduced|all rights reserved|distributed proofread/i;
+const SHORT_LEGAL_BODY_RE = /\bcopyright\s+(?:©\s*|\(c\)\s*)?\d{4}\b|\bisbn[-:\s]*[\dxX-]{10,}|published\s+by\b|first\s+published\b|this series of books will include\b/i;
 
-export function isFrontOrLicenceChapter(chapter) {
+const AUTHOR_BIO_TITLE_RE = /^(?:(?:a|the)\s+)?(?:(?:brief|short)\s+)?(?:life|biography|memoir|biographical\s+(?:sketch|note|notice|introduction))\s+of\s+(.+)$/i;
+
+function isAuthorBiographyTitle(title, author) {
+  if (!title || !author) return false;
+  const m = AUTHOR_BIO_TITLE_RE.exec(title);
+  if (!m) return false;
+  const subject = m[1].toLowerCase();
+  const parts = String(author).toLowerCase().match(/[\p{L}]{4,}/gu) || [];
+  return parts.some(part => subject.includes(part));
+}
+
+export function isFrontOrLicenceChapter(chapter, meta = null) {
   if (!chapter || typeof chapter !== 'object') return true;
   if (chapter.matter === 'front' || chapter.matter === 'back') return true;
   if (/-pre-\d+$|-end-\d+$/.test(chapter.id || '')) return true;
-  if (FRONT_OR_LICENCE_TITLE.test(String(chapter.title || '').trim())) return true;
+  const title = String(chapter.title || '').replace(/\s+/g, ' ').trim();
+  if (FRONT_OR_LICENCE_TITLE.test(title) || FRONT_OR_LICENCE_TITLE_PART.test(title)) return true;
+  if (meta?.author && isAuthorBiographyTitle(title, meta.author)) return true;
+  const ancestors = [
+    ...(Array.isArray(chapter.tocAncestors) ? chapter.tocAncestors : []),
+    ...(chapter.tocParentGroup ? [chapter.tocParentGroup] : []),
+  ];
+  for (const anc of ancestors) {
+    const label = String(anc || '').replace(/\s+/g, ' ').trim();
+    if (label && (FRONT_OR_LICENCE_TITLE.test(label) || FRONT_OR_LICENCE_TITLE_PART.test(label))) return true;
+  }
+  if (Array.isArray(chapter.blocks) && chapter.blocks.length) {
+    const texts = [];
+    let approxWords = 0;
+    for (const b of chapter.blocks) {
+      if (!b || SKIP_KINDS.has(b.kind) || SKIP_KINDS.has(b.type)) continue;
+      const t = textOf(b).trim();
+      if (!t) continue;
+      approxWords += t.split(/\s+/).length;
+      if (texts.length < 6) texts.push(t);
+    }
+    const sample = texts.join(' ');
+    if (approxWords < 4500 && STRONG_LICENCE_BODY_RE.test(sample)) return true;
+    if (approxWords < 1000 && SHORT_LEGAL_BODY_RE.test(sample)) return true;
+  }
   return false;
+}
+
+function isSentenceEnd(starts, idx, tail) {
+  if (!SENTENCE_END.test(tail)) return false;
+  if (/[!?。！？]/.test(tail)) return true;
+  const w = starts[idx]?.word || '';
+  if (ABBREV.has(w.toLowerCase()) || /^[A-Za-z]$/.test(w)) return false;
+  return true;
 }
 
 function cleanPhrase(raw) {
@@ -91,12 +138,13 @@ function takeOpening(blockText, starts, loBound, hiBound, maxWords, maxChars) {
   for (let i = lo; i <= limit; i++) {
     const count = i - lo + 1;
     const tail = punctAfter(blockText, starts, i).trim();
-    const sliceEnd = starts[i].end + (SENTENCE_END.test(tail) ? tail.length : 0);
+    const stop = isSentenceEnd(starts, i, tail);
+    const sliceEnd = starts[i].end + (stop ? tail.length : 0);
     const len = blockText.slice(starts[lo].at, sliceEnd).replace(/\s+/g, ' ').length;
     if (len > maxChars && count >= 3) break;
     if (count <= maxWords) fallback = i;
 
-    if (count >= 2 && SENTENCE_END.test(tail)) {
+    if (count >= 2 && stop) {
       sentenceEnd = i;
       break;
     }
@@ -113,7 +161,7 @@ function takeOpening(blockText, starts, loBound, hiBound, maxWords, maxChars) {
   }
 
   const endTail = punctAfter(blockText, starts, endIdx).trim();
-  const keepMark = SENTENCE_END.test(endTail) ? endTail.replace(/[”’"')\]\s]+$/, '') : '';
+  const keepMark = isSentenceEnd(starts, endIdx, endTail) ? endTail.replace(/[”’"')\]\s]+$/, '') : '';
   const text = cleanPhrase(blockText.slice(starts[lo].at, starts[endIdx].end + keepMark.length));
   if (!text) return null;
   return { text, start: starts[lo].at, end: starts[endIdx].end, loIdx: lo, hiIdx: endIdx };
@@ -141,7 +189,7 @@ function takeClosing(blockText, starts, loBound, hiBound, maxWords, maxChars) {
 
     if (count >= 2 && i > lo) {
       const prevP = punctBefore(blockText, starts, i).trim();
-      if (SENTENCE_END.test(prevP)) {
+      if (isSentenceEnd(starts, i - 1, prevP)) {
         sentenceStart = i;
         break;
       }
@@ -160,7 +208,7 @@ function takeClosing(blockText, starts, loBound, hiBound, maxWords, maxChars) {
   }
 
   const endTail = punctAfter(blockText, starts, hi).trim();
-  const keepMark = SENTENCE_END.test(endTail) ? endTail.replace(/[”’"')\]\s]+$/, '') : '';
+  const keepMark = isSentenceEnd(starts, hi, endTail) ? endTail.replace(/[”’"')\]\s]+$/, '') : '';
   const text = cleanPhrase(blockText.slice(starts[startIdx].at, starts[hi].end + keepMark.length));
   if (!text) return null;
   return { text, start: starts[startIdx].at, end: starts[hi].end, loIdx: startIdx, hiIdx: hi };
@@ -186,8 +234,8 @@ function indexChapter(chapter) {
  * [from, to) of a loaded chapter. Returns null for front matter, licences,
  * out-of-range positions, or excluded blocks.
  */
-export function extractPhrases(chapter, range, { maxWords = 6, maxChars = 44, mayBlock = () => true } = {}) {
-  if (!chapter || isFrontOrLicenceChapter(chapter)) return null;
+export function extractPhrases(chapter, range, { maxWords = 6, maxChars = 44, mayBlock = () => true, meta = null } = {}) {
+  if (!chapter || isFrontOrLicenceChapter(chapter, meta)) return null;
   const from = range?.from, to = range?.to;
   if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 0 || to <= from) return null;
 
@@ -285,17 +333,45 @@ export async function sittingPhrases(root, rows, opts = {}) {
     return chapter;
   }
 
+  const frontEndCache = new Map();
+  async function leadingFrontEnd(workId, meta) {
+    if (frontEndCache.has(workId)) return frontEndCache.get(workId);
+    const ids = (Array.isArray(meta?.textIds) ? meta.textIds : Array.isArray(meta?.texts) ? meta.texts : [])
+      .map(x => (typeof x === 'string' ? x : x?.id))
+      .filter(Boolean)
+      .slice(0, 6);
+    let lastFront = -1;
+    let sawFront = false;
+    for (let i = 0; i < ids.length; i++) {
+      if (/-end-\d+$/.test(ids[i])) break;
+      const ch = await loadChapter(ids[i]);
+      if (ch && isFrontOrLicenceChapter(ch, meta)) {
+        sawFront = true;
+        lastFront = i;
+      } else if (!sawFront) {
+        break;
+      }
+    }
+    const covered = new Set(lastFront >= 0 ? ids.slice(0, lastFront + 1) : []);
+    frontEndCache.set(workId, covered);
+    return covered;
+  }
+
   for (const row of rows) {
     if (!row || typeof row.id !== 'string' || !row.id) continue;
     const meta = await loadMeta(row.book);
     if (!meta || (meta.scanned && !meta.machineReading)) continue;
     if (!may(row.chapter, row.book)) continue;
 
+    const leadingFront = await leadingFrontEnd(row.book, meta);
+    if (leadingFront.has(row.chapter)) continue;
+
     const chapter = await loadChapter(row.chapter);
     if (!chapter || chapter.workId !== row.book) continue;
 
     const phrase = extractPhrases(chapter, row, {
       ...opts,
+      meta,
       mayBlock: blockId => may(blockId, row.chapter, row.book),
     });
     if (phrase) out[row.id] = phrase;
