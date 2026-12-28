@@ -340,6 +340,9 @@ try {
     await page.keyboard.press('Escape');
     await page.waitForSelector('.mv-where');
     await page.keyboard.press('Escape');
+    must(await page.inputValue('.mv-where') === vault, 'Escape lost the path');
+    must(!await page.locator('.mv-where').evaluate(el => el === document.activeElement), 'Escape left the path focused');
+    await page.keyboard.press('Escape');
     await page.waitForSelector('.nt-col');
   });
 

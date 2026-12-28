@@ -75,7 +75,7 @@ try {
   });
 
   await runner.check('a day shows its pictures, and its links lead on', async () => {
-    await at('human-memory');
+    await at('human-memory/daybook');
     const day = page.locator('.db-day', { hasText: 'Peas went in.' });
     await day.locator('img').waitFor();
     await waitForCondition(() => day.locator('img').evaluate((i) => i.complete && i.naturalWidth > 0 && i.width === 120), 'the picture did not come, or not as wide as it was asked for');
@@ -86,7 +86,7 @@ try {
   });
 
   await runner.check('a press below a drawing opens the paragraph you pressed, and Space ticks one box after another', async () => {
-    await at('human-memory');
+    await at('human-memory/daybook');
     const day = page.locator('.db-day', { hasText: 'Just below it.' }), line = day.locator('.md-block', { hasText: 'Just below it.' });
     await day.locator('.md-mermaid-svg svg').waitFor();
     await line.evaluate((e) => e.scrollIntoView({ block: 'center' }));
