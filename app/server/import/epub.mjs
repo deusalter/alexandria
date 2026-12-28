@@ -26,6 +26,7 @@ import {
   todayIso,
   wordNumberToInt,
 } from './common.mjs';
+import { promotePlainChaptersInEpubDocs } from './plain-chapters.mjs';
 import {
   FORBIDDEN_TAGS,
   isElement,
@@ -1959,7 +1960,16 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
   };
   captionsUnderPictures(extractedDocs.map((d) => d.docData));
   const ledTo = new Map([...tocByFile].map(([file, entries]) => [file, new Set(entries.map((e) => e.fragment || ''))]));
-  const plainLines = chaptersInPlainLines(extractedDocs, (file) => ledTo.get(file)) || chaptersInBoldLines(extractedDocs, chosenToc.flat.length) || chaptersInEastLines(extractedDocs, chosenToc.flat.length) || chaptersUnderDrawnTitles(extractedDocs);
+  const plainLines = chaptersInPlainLines(extractedDocs, (file) => ledTo.get(file))
+    || chaptersInBoldLines(extractedDocs, chosenToc.flat.length)
+    || chaptersInEastLines(extractedDocs, chosenToc.flat.length)
+    || chaptersUnderDrawnTitles(extractedDocs)
+    || promotePlainChaptersInEpubDocs(extractedDocs, {
+      title: title || '',
+      author: author || '',
+      subjects: subjects || [],
+      tocCount: chosenToc.flat.length,
+    });
 
   // 4. Split documents into sections, merging spine-chunk continuations
   let rawSections = [];
@@ -1987,7 +1997,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     for (let si = 0; si < sections.length; si++) {
       const sec = sections[si];
       sec.isBeforeBodymatter = !passedBodymatter;
-      if (plainLines && sec.leadingHeadings.length && VAGUE_RE.test(cleanHeadingTitle(sec.tocTitle))) sec.tocTitle = '';
+      if (plainLines && sec.leadingHeadings.length && (VAGUE_RE.test(cleanHeadingTitle(sec.tocTitle)) || (sec.tocTitle && sameTitle(sec.tocTitle) === sameTitle(title)))) sec.tocTitle = '';
       const index = rawSections.at(-1), within = inIndex(sec), goesOn = within && index && isIndex(index);
       if (within && !goesOn) {   // the first words of an index whose title has a leaf to itself
         const at = sec.tocAncestors.findIndex((a) => INDEX_RE.test(cleanHeadingTitle(a)));
@@ -2551,7 +2561,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     if (INDEX_RE.test(cleanHeadingTitle(node.label))) { resolvedId ||= children.find((c) => c.textId)?.textId; children = []; }
     if (!resolvedId && children.length === 0) return null;
     return {
-      label: EDITIONS_RE.test(node.label) ? 'Other editions' : cleanHeadingTitle((plainLines && VAGUE_RE.test(cleanHeadingTitle(node.label)) && titles.get(resolvedId)) || called(pLower, node.fragment, node.label)) || 'Section',
+      label: EDITIONS_RE.test(node.label) ? 'Other editions' : cleanHeadingTitle((plainLines && (VAGUE_RE.test(cleanHeadingTitle(node.label)) || sameTitle(node.label) === sameTitle(title)) && titles.get(resolvedId)) || called(pLower, node.fragment, node.label)) || 'Section',
       ...(resolvedId ? { textId: resolvedId, chars: charsByTextId.get(resolvedId) ?? 0 } : {}),
       depth: node.depth || 0,
       ...(children.length ? { children } : {}),
