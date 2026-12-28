@@ -9,6 +9,7 @@ import { h, md, shape } from '../js/dom.js';
 import { drawStrands, selectStrands } from './home-strands.js';
 import { folderTier, isOldPaper } from './living.js';
 import { planKeeper } from './plan-keeper.js';
+import { projectHref } from './switcher.js';
 import { makeQuickThoughtBar } from './thought.js';
 import { nn, UNTITLED } from './text.js';
 import { pieces, spoken } from './setting.js';
@@ -301,10 +302,6 @@ function drawWaitingCords() {
     );
   }
   return svg;
-}
-
-function projectHref(p) {
-  return p.notesOnly ? `#studio/folder/${enc(p.folder)}` : `#studio/${p.chosenWorkId || p.id}/home`;
 }
 
 export const hasUnsavedPlans = () => planKeeper.hasUnsaved();
@@ -2518,6 +2515,11 @@ export function mountHome(host, route, ctx) {
       e.preventDefault();
       if (switcherOpen) closeSwitcher();
       else if (!openSwitcher({ focusFirst: true })) ctx.go?.('#studio/projects');
+      return;
+    }
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === 't') {
+      e.preventDefault();
+      toggleQuickThought(!quickThoughtOpen);
       return;
     }
     if (e.key === 'Escape' && switcherOpen) {

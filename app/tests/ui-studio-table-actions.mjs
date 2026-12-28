@@ -1,0 +1,153 @@
+// Studio Dashboard Request B: Notes folder picker & New folder, shared Alt+P / Alt+T switcher
+// and quick thought, inline plan slip editing & Write/Plan on empty chapters, and lossless
+// reading/editing of legacy plan files (status, scenes, lines, questions).
+import fs from 'node:fs';
+import path from 'node:path';
+import { openStudio, equal, ok } from './helpers/studio.mjs';
+
+const t = await openStudio();
+const { check } = t.runner;
+
+const writeFile = (root, rel, text) => {
+  const full = path.join(root, ...rel.split('/'));
+  fs.mkdirSync(path.dirname(full), { recursive: true });
+  fs.writeFileSync(full, text, 'utf8');
+};
+
+async function openTable(a, msId = t.MS) {
+  const p = t.watch(await (await t.context()).newPage());
+  await p.setViewportSize({ width: 1920, height: 1080 });
+  await p.goto(`${a.base}/ui/index.html?theme=mordant&light=day&nohint#studio/${msId}/table`, { timeout: 45000 });
+  await p.waitForSelector('.page.studio-table .tb-open-sheet');
+  await p.evaluate(() => document.fonts.ready);
+  return p;
+}
+
+await check('Notes link without folder opens folder chooser leaf with New folder, and attaches cleanly', async () => {
+  const a = await t.archive({
+    title: 'The Salt Assize',
+    chapters: [
+      { n: 1, title: 'White Ground', text: 'Ines knelt beside the outer stake.' },
+      { n: 2, title: 'The Salt Tally', text: '' },
+    ],
+  });
+  writeFile(a.dir, 'memory/notes/Harbour Notes/Ines.md', '# Ines\nAssessor.\n');
+  await a.api('GET', '/api/notes/tree?sync=1');
+
+  const p = await openTable(a);
+  // Wait for initial notes check to finish so Notes knows no folder is attached yet
+  await p.waitForSelector('.tb-way-notes');
+  await p.click('.tb-way-notes');
+  await p.waitForSelector('.tb-notes-leaf:not([hidden]) .tb-notes-leaf-item');
+  ok((await p.locator('.tb-notes-leaf-item').first().textContent()).includes('Harbour Notes'), 'lists existing archive folder');
+
+  // Create and attach a brand-new folder without inventing any note file
+  await p.fill('.tb-new-folder-input', 'Assize Dossier');
+  await p.click('.tb-new-folder-btn');
+  await p.waitForSelector('.tb-ways a.tb-way[href*="#human-memory/f/Assize%20Dossier"]');
+  const belongs = await a.api('GET', `/api/manuscripts/${t.MS}/belongs`);
+  equal(belongs.folders, ['Assize Dossier'], 'new folder attached in belongs.json');
+  ok(fs.existsSync(path.join(a.dir, 'memory', 'notes', 'Assize Dossier')), 'new folder exists on disk');
+  await p.close();
+});
+
+await check('Alt+P switches projects and Alt+T keeps a quick thought for another project without leaving the dashboard', async () => {
+  const a = await t.archive({
+    title: 'The Salt Assize',
+    chapters: [{ n: 1, title: 'White Ground', text: 'Ines knelt beside the outer stake.' }],
+  });
+  const second = await a.api('POST', '/api/manuscripts', { title: 'Glass Islands' });
+  const id2 = second.manuscript.id;
+  writeFile(a.dir, 'memory/notes/Glass Islands/Pier.md', '# Pier\nWinter ferry.\n');
+  await a.api('GET', '/api/notes/tree?sync=1');
+  await a.api('PUT', `/api/manuscripts/${id2}/belongs`, { folders: ['Glass Islands'] });
+
+  const p = await openTable(a);
+  await p.waitForSelector('.tb-proj-pile');
+
+  // Alt+T opens quick thought bar and keeps a thought for Glass Islands
+  await p.keyboard.press('Alt+t');
+  await p.waitForSelector('.tb-quick-thought:not([hidden]) .sp-quick-input');
+  await p.fill('.tb-quick-thought .sp-quick-input', 'Check the lantern oil before crossing.');
+  await p.click('.tb-quick-thought .sp-quick-save');
+  await p.waitForSelector('.tb-quick-thought', { state: 'hidden' });
+  const tree = await a.api('GET', '/api/notes/list?folder=Glass%20Islands');
+  ok((tree.notes || []).some((n) => (n.title || '').includes('Check the lantern oil')), 'quick thought saved to target project folder');
+
+  // Alt+P opens switcher menu and navigates to Glass Islands
+  await p.keyboard.press('Alt+p');
+  await p.waitForSelector('.tb-switcher-menu:not([hidden]) .sh-works-item');
+  await p.locator('.tb-switcher-menu .sh-works-item', { hasText: 'Glass Islands' }).click();
+  await p.waitForFunction((id) => document.querySelector('.page.studio-table')?.dataset?.ms === id, id2);
+  await p.close();
+});
+
+await check('legacy plan with status, scenes, lines and questions is readable, untouched until edited, editable inline, and empty chapters offer Write or Plan', async () => {
+  const a = await t.archive({
+    title: 'The Salt Assize',
+    chapters: [
+      { n: 1, title: 'White Ground', text: 'Ines knelt beside the outer stake.' },
+      { n: 2, title: 'Night Watch', text: '' },
+    ],
+  });
+  await a.api('PUT', `/api/manuscripts/${t.MS}/plans/1`, {
+    status: 'planned',
+    plan: 'Ines walks the low-water flats.',
+    scenes: ['Arrival at the third sluice'],
+    lines: ['It was ruled in her own hand.'],
+    questions: ['Did Hale hide the tally?'],
+  });
+  const planFile = path.join(a.dir, 'manuscripts', t.MS, 'plans', '01-white-ground.md');
+  const planDir = path.join(a.dir, 'manuscripts', t.MS, 'plans');
+  const actualPlanPath = path.join(planDir, fs.readdirSync(planDir).find((f) => f.startsWith('01')) || path.basename(planFile));
+  const rawBefore = fs.readFileSync(actualPlanPath, 'utf8');
+
+  const p = await openTable(a);
+  // All four legacy pieces are readable on the plan slip, and Open displays the question
+  const cardText = await p.locator('.tb-plan-card .tb-card-readonly').textContent();
+  ok(cardText.includes('Ines walks the low-water flats.'), 'plan body readable');
+  ok(cardText.includes('Arrival at the third sluice'), 'legacy scenes readable');
+  ok(cardText.includes('It was ruled in her own hand.'), 'legacy lines readable');
+  ok(cardText.includes('Did Hale hide the tally?'), 'legacy questions readable');
+  ok((await p.locator('.tb-open-marks').textContent()).includes('Did Hale hide the tally?'), 'Open shows plan question');
+
+  // Opening and closing without editing leaves the file on disk byte-for-byte untouched
+  await p.click('.tb-plan-card .tb-card-readonly');
+  await p.waitForSelector('.tb-plan-card .tb-slip-editor');
+  await p.keyboard.press('Escape');
+  await p.waitForSelector('.tb-plan-card .tb-card-readonly');
+  equal(fs.readFileSync(actualPlanPath, 'utf8'), rawBefore, 'plan file untouched when not edited');
+
+  // Editing updates the plan cleanly, preserves status and questions, and settles on ax:save
+  await p.click('.tb-plan-card .tb-card-readonly');
+  await p.waitForSelector('.tb-plan-card .tb-slip-editor');
+  const edited = cardText.replace('third sluice', 'fourth sluice') + '\n\nKeep the lantern low.';
+  await p.fill('.tb-plan-card .tb-slip-editor', edited);
+  await p.evaluate(async () => {
+    window.dispatchEvent(new Event('ax:save'));
+    const start = Date.now();
+    while (document.documentElement.dataset.saved === 'no' && Date.now() - start < 5000) {
+      await new Promise((r) => setTimeout(r, 30));
+    }
+  });
+  equal(await p.evaluate(() => document.documentElement.dataset.saved), 'yes', 'ax:save settles plan edit');
+  const afterPlan = (await a.api('GET', `/api/manuscripts/${t.MS}/plans`)).plans['01'];
+  equal(afterPlan.status, 'planned', 'legacy stage preserved');
+  ok(afterPlan.plan.includes('fourth sluice') && afterPlan.plan.includes('Keep the lantern low.'), 'edited prose saved');
+  equal(afterPlan.questions, ['Did Hale hide the tally?'], 'question preserved for Open');
+  equal(afterPlan.scenes || [], [], 'legacy scenes folded without duplication');
+
+  // Bare empty chapter offers Write and Plan inline; choosing Plan lets you write a plan
+  await p.click('.tb-sheet[data-n="2"] .tb-sheet-open');
+  await p.waitForSelector('.tb-slot[data-n="2"] .tb-empty-pick');
+  const choices = await p.locator('.tb-slot[data-n="2"] .tb-empty-act').allTextContents();
+  equal(choices, ['Write', 'Plan'], 'empty chapter offers Write and Plan');
+  await p.locator('.tb-slot[data-n="2"] .tb-empty-act', { hasText: 'Plan' }).click();
+  await p.waitForSelector('.tb-slot[data-n="2"] .tb-slip-editor');
+  await p.fill('.tb-slot[data-n="2"] .tb-slip-editor', 'Lanterns along the outer wall.');
+  await p.keyboard.press('Escape');
+  await p.waitForFunction(() => document.querySelector('.tb-slot[data-n="2"]')?.textContent?.includes('Lanterns along the outer wall.'));
+  await p.close();
+});
+
+await t.finish();

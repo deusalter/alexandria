@@ -94,6 +94,29 @@ export function hasPlanCardContent(plan) {
   return Boolean(planToCardText(plan).trim());
 }
 
+/**
+ * Convert edited plain slip text back into a plan patch without losing stage or questions:
+ * lines ending with "?" stay in `questions` (so Open shows them), remaining paragraphs go to `plan`,
+ * and superseded `scenes`/`lines` arrays are cleared once folded into the edited text so reload never duplicates them.
+ */
+export function cardTextToPlanPatch(currentPlan, editedText) {
+  const blocks = String(editedText || '').replace(/\r\n?/g, '\n').split(/\n\s*\n+/).map((b) => b.trim()).filter(Boolean);
+  const prose = [], questions = [];
+  for (const blk of blocks) {
+    const lines = blk.split('\n').map((l) => l.trim()).filter(Boolean);
+    const nonQ = [];
+    for (const l of lines) {
+      if (l.endsWith('?') && l.length > 1) questions.push(l);
+      else nonQ.push(l);
+    }
+    if (nonQ.length) prose.push(nonQ.join('\n'));
+  }
+  const patch = { plan: prose.join('\n\n'), questions };
+  if ((currentPlan?.scenes || []).length) patch.scenes = [];
+  if ((currentPlan?.lines || []).length) patch.lines = [];
+  return patch;
+}
+
 /** Build the chapter/part order array expected by PUT /api/manuscripts/:id/draft. */
 export function buildOrderPayload(parts, chapters) {
   const partList = Array.isArray(parts) ? parts : [];
