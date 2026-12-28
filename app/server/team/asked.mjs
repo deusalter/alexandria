@@ -192,7 +192,18 @@ async function before(chain, reach, most, { chapter, note, open, textOf }, hits,
       items.push([c.ref, c.n ? 'chapter' : 'note', where, said.at(-1)]);
     }
     for (const f of b.found || []) { const l = [f.first, f.second].filter(Boolean); if (f.state !== 'open' || !(await Promise.all(l.map(async (s) => (s.ref.startsWith('note:') ? await note(s.ref.slice(5)) : reach.chapters.some((c) => c.ref === s.ref && c.open)) && standsOpen(await textOf(s.ref), s) >= 0))).every(Boolean)) continue; said.push(`- ${self(f) ? 'you' : author(f)} saw in ${l.map((s) => `[${s.ref}] “${short(s.words, 120)}”`).join(' and ')}: ${f.why}`); for (const s of l) items.push([s.ref, s.ref.startsWith('note:') ? 'note' : 'chapter', s.ref, said.at(-1)]); }
-    for (const p of b.pages) { if (!p.path || !await note(p.path)) continue; said.push(`- ${self(p) ? 'your' : author(p) + '’s'} page [note:${p.path}]${p.state === 'back' ? ', which the writer took back' : ''}`); items.push([`note:${p.path}`, 'note', p.title, said.at(-1)]); }
+    for (const p of b.pages) {
+      if (!p.path || !await note(p.path)) continue;
+      const ref = `note:${p.path}`;
+      let line = `- ${self(p) ? 'your' : author(p) + '’s'} page [${ref}]${p.state === 'back' ? ', which the writer took back' : ''}`;
+      // A second reader needs the plan itself. Quote only the present, open project page.
+      if (!self(p) && p.state === 'made' && reach.notes.some(n => n.open && n.path === p.path)) {
+        const now = forAgents(await textOf(ref) || '').replace(/^---\n[\s\S]*?\n---\s*/, '').trim();
+        if (now && now.length <= 1400) line += ', now reading ' + JSON.stringify(now);
+      }
+      said.push(line);
+      items.push([ref, 'note', p.title, line]);
+    }
     const exchange = [`The writer asked: ${b.ask}`, b.say && `${b.agents ? 'The answer' : self(b) ? 'You answered' : author(b) + ' answered'}: ${b.say}`, ...(b.parts || []).map((p) => p.say && `${AGENT_DISPLAY_NAME[p.by]} answered: ${p.say}`)].filter(Boolean).join('\n');
     // Never cut the attribution off a comparison when the history runs long.
     const top = exchange.slice(0, Math.max(0, most - 1 - (said[0]?.length || 0)));
