@@ -42,6 +42,7 @@ export const THIRTY_QUESTIONS = [
   { q: 'Who wrote the line quoted here?', place: 'reader', quote: '“Ripeness is all.”', trigger: 'quick', expect: 'quick' },
   { q: 'Remind me who Captain Vance is.', place: 'reader', quote: 'Vance signed the manifest.', trigger: 'quick', expect: 'quick' },
   { q: 'What does "obsequious" mean?', place: 'note', quote: 'obsequious attendant', trigger: 'normal', expect: 'quick' },
+  { q: 'What does "obsequious" mean?', place: 'human-memory', quote: 'obsequious attendant', trigger: 'normal', expect: 'quick' }, // as the page of Notes calls itself
 
   // Usual questions (writing, medium nuance, or Quick key on a long/complex question)
   { q: 'Does this dialogue sound natural for a tired harbor master in winter, or is it too formal for the rest of the scene?', place: 'studio', quote: 'We shall not weigh anchor before daybreak.', trigger: 'normal', expect: 'normal' },
@@ -60,8 +61,8 @@ export const THIRTY_QUESTIONS = [
   { q: 'Who is speaking in this line?', place: 'reader', quote: '“Turn back before the tide rises.”', trigger: 'stronger', expect: 'strong' },
 ];
 
-await runner.check('Plain-rules router routes all 30 example questions accurately with zero model calls', () => {
-  assert.equal(THIRTY_QUESTIONS.length, 30);
+await runner.check('Plain-rules router routes all 31 example questions accurately with zero model calls', () => {
+  assert.equal(THIRTY_QUESTIONS.length, 31);
   for (const row of THIRTY_QUESTIONS) {
     const r = routeQuestion({
       trigger: row.trigger,

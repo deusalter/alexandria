@@ -142,7 +142,7 @@ export function routeQuestion({
   }
   // 4. Normal Ask under "Alexandria chooses".
   else {
-    const readingLike = surface === 'reader' || surface === 'library' || surface === 'note' || surface === 'notes' || surface === 'memory' || (surface === 'studio' && sel.length > 0);
+    const readingLike = surface === 'reader' || surface === 'library' || surface === 'note' || surface === 'notes' || surface === 'memory' || surface === 'human-memory' || (surface === 'studio' && sel.length > 0);
     if (kind === 'deep' || q.length > 220 || sel.length > 1200) {
       tier = 'strong';
       reason = kind === 'deep' ? 'deep-question' : 'long-question-or-selection';
