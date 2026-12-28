@@ -28,6 +28,8 @@ await Promise.all([
   check('each bone is as long as its chapter, and coloured as far as you have read', async () => {
     for (const size of [[1280, 800], [1920, 1080]]) {
       const p = await open({ size }), all = LONG.reduce((x, y) => x + y), far = (900 + 100 + 200) / all; await list(p, far); await fish(p); const got = await look(p); equal(got.length, LONG.length);
+      ok(await p.evaluate(() => [...document.querySelectorAll('.lg-bone')].every(b =>
+        b.getBoundingClientRect().right <= b.parentElement.querySelector('.pp-p').getBoundingClientRect().left + 1)), 'the fish ends before the page numbers');
       const room = 1 - 16 / 250; got.forEach((x, i) => { const due = 1 - room + room * Math.sqrt(LONG[i] / 900); ok(Math.abs(x.long - due) < .06, `chapter ${i + 1} at ${size}: ${x.long.toFixed(2)}, ${due.toFixed(2)} by its length`); });
       ok(got[0].read > .8 && got[1].read > .8, `read: ${got[0].read}, ${got[1].read}`); ok(Math.abs(got[2].read - .5) < .12, `half read: ${got[2].read}`); equal(got.slice(3).map((x) => x.wax), [0, 0, 0], 'not read'); equal(got[5].head, 0, 'the head waits'); await p.context().close();
     }
@@ -38,8 +40,6 @@ await Promise.all([
   }),
   check('the list is the same to a reader of the screen and to the keyboard, and no name stands on the spine', async () => {
     const p = await open(), q = await open({ theme: 'mordant' }), said = (p) => p.evaluate(() => [...document.querySelectorAll('.pp-list [role=option]')].map((x) => x.textContent + x.getAttribute('aria-selected'))); for (const x of [p, q]) await list(x, .4); await fish(p); equal(await said(p), await said(q));
-    ok(await p.evaluate(() => [...document.querySelectorAll('.lg-bone')].every(b =>
-      b.getBoundingClientRect().right <= b.parentElement.querySelector('.pp-p').getBoundingClientRect().left + 1)), 'the fish ends before the page numbers');
     ok(await p.evaluate(() => [...document.querySelectorAll('.lg-bone')].every((x) => x.getAttribute('aria-hidden') === 'true' && getComputedStyle(x).pointerEvents === 'none')));
     ok(await p.evaluate(() => { const l = document.querySelector('.pp-list'); return l.scrollWidth <= l.clientWidth && [...l.querySelectorAll('.pp-t')].every((t) => { const r = document.createRange(); r.selectNodeContents(t); return r.getBoundingClientRect().right <= t.closest('.pp-row').getBoundingClientRect().right - 19; }); }));
     await p.keyboard.press('ArrowDown'); await p.keyboard.press('ArrowDown'); await p.waitForFunction(() => document.querySelectorAll('.pp-row')[2].getAttribute('aria-selected') === 'true'); await p.context().close(); await q.context().close();
