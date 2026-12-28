@@ -59,8 +59,9 @@ function parseStars(text) {
       stack.push({ pos: r.pos + usedClose, left: k });
     }
   }
-  // Unclosed openers still on the stack cover through the end of the line.
+  // Unclosed openers at the start of a paragraph cover through the end of the line (matching setting.js).
   for (const o of stack) {
+    if (o.pos !== 0) continue;
     let left = o.left, at = o.pos;
     while (left > 0) {
       const take = left >= 2 ? 2 : 1;
@@ -84,7 +85,7 @@ function parseStars(text) {
 }
 
 // ---- paired delimiter spans: <u>…</u> and ==…== ----
-function parsePaired(text, kind) {
+function parsePaired(text, kind, openAny = false) {
   const opaque = PROTECTED(text);
   const spans = [];
   if (kind === 'underline') {
@@ -100,6 +101,7 @@ function parsePaired(text, kind) {
       }
     }
     for (const o of stack) {
+      if (!openAny && o.pos !== 0) continue;
       spans.push({ kind: 'underline', openStart: o.pos, openEnd: o.end, closeStart: text.length, closeEnd: text.length, unclosed: true });
     }
   } else if (kind === 'mark') {
@@ -115,7 +117,7 @@ function parsePaired(text, kind) {
         open = { pos, end };
       }
     }
-    if (open) {
+    if (open && (openAny || open.pos === 0)) {
       spans.push({ kind: 'mark', openStart: open.pos, openEnd: open.end, closeStart: text.length, closeEnd: text.length, unclosed: true });
     }
   }
@@ -123,11 +125,12 @@ function parsePaired(text, kind) {
 }
 
 const isStar = (kind) => kind === 'em' || kind === 'strong';
-const spansFor = (text, kind) => (isStar(kind) ? parseStars(text) : parsePaired(text, kind));
+const allSpansOf = (text) => [...parseStars(text), ...parsePaired(text, 'underline'), ...parsePaired(text, 'mark')];
+const sameFamily = (a, b) => a === b || (isStar(a) && isStar(b));
 
 // Check whether every non-whitespace content char in [a, b] on a line has `kind`.
 function lineHas(text, a, b, kind) {
-  const allSpans = [...parseStars(text), ...parsePaired(text, 'underline'), ...parsePaired(text, 'mark')];
+  const allSpans = allSpansOf(text);
   const delims = new Uint8Array(text.length);
   const on = new Uint8Array(text.length);
   for (const s of allSpans) {
@@ -146,56 +149,36 @@ function lineHas(text, a, b, kind) {
   return saw;
 }
 
-// Trim leading/trailing whitespace out of every true run, drop runs containing only foreign signs,
-// and push unmatched edge foreign signs outside the run so tags never cross (e.g. `<u>Hello *</u>world*`).
-const ONLY_SIGNS = /^(?:\s|\*{1,3}|<\/?u>|==)*$/i;
-function trimRuns(plain, arr) {
+// Trim leading/trailing whitespace out of every true run so spaces always stay outside delimiters.
+function trimWs(plain, arr) {
   const out = Uint8Array.from(arr);
-  let i = 0;
-  while (i < plain.length) {
+  for (let i = 0; i < plain.length;) {
     if (!out[i]) { i++; continue; }
     let j = i;
     while (j < plain.length && out[j]) j++;
     let s = i, e = j;
     while (s < e && /\s/.test(plain[s])) out[s++] = 0;
     while (e > s && /\s/.test(plain[e - 1])) out[--e] = 0;
-    if (s < e && ONLY_SIGNS.test(plain.slice(s, e))) {
-      while (s < e) out[s++] = 0;
-    } else if (s < e) {
-      // Push any unmatched leading closer (e.g. `</u>`, `*`, `==`) or trailing opener (e.g. `<u>`, `*`, `==`) out of the run.
-      for (let moved = true; moved && s < e;) {
-        moved = false;
-        const slice = plain.slice(s, e);
-        const leadClose = /^(?:<\/u>|==|\*{1,3})/i.exec(slice)?.[0];
-        if (leadClose && (leadClose.toLowerCase() === '</u>' ? !/<u>/i.test(slice) : (slice.split(leadClose).length - 1) % 2 === 1)) {
-          for (let k = 0; k < leadClose.length; k++) out[s++] = 0;
-          while (s < e && /\s/.test(plain[s])) out[s++] = 0;
-          moved = true;
-        }
-        const slice2 = plain.slice(s, e);
-        const trailOpen = /(?:<u>|==|\*{1,3})$/i.exec(slice2)?.[0];
-        if (trailOpen && (trailOpen.toLowerCase() === '<u>' ? !/<\/u>/i.test(slice2) : (slice2.split(trailOpen).length - 1) % 2 === 1)) {
-          for (let k = 0; k < trailOpen.length; k++) out[--e] = 0;
-          while (e > s && /\s/.test(plain[e - 1])) out[--e] = 0;
-          moved = true;
-        }
-      }
-      if (s < e && ONLY_SIGNS.test(plain.slice(s, e))) while (s < e) out[s++] = 0;
-    }
     i = j;
   }
   return out;
 }
 
-// Emit plain text with * and ** (and *** when bounds match, never ****, and never ***a* b**).
-function emitStars(plain, emArr, strongArr, emDelim = '*') {
-  const em = trimRuns(plain, emArr);
-  const strong = trimRuns(plain, strongArr);
-  const n = plain.length;
-  const openAt = Array.from({ length: n + 1 }, () => []);
-  const closeAt = Array.from({ length: n + 1 }, () => []);
+const PUNCT = /[\p{P}\p{S}]/u;
+function canFlank(prev, next) {
+  const ps = !prev || /\s/.test(prev), ns = !next || /\s/.test(next), pp = !ps && PUNCT.test(prev), np = !ns && PUNCT.test(next);
+  return { left: !ns && (!np || ps || pp), right: !ps && (!pp || ns || np) };
+}
 
-  // Build maximal runs of em and strong.
+// Emit plain text with all four formats (`*`, `**`, `<u>…</u>`, `==…==`) strictly nested and flank-safe
+// for setting.js, never crossing tags, never emitting `****`, and never leaving literal markup.
+function emitAll(plain, emArr, strongArr, uArr, mkArr, emDelim = '*', prevCh = '', nextCh = '') {
+  const em = trimWs(plain, emArr);
+  const strong = trimWs(plain, strongArr);
+  const u = trimWs(plain, uArr);
+  const mk = trimWs(plain, mkArr);
+  const n = plain.length;
+
   const runsOf = (arr) => {
     const out = [];
     for (let i = 0; i < n;) {
@@ -207,16 +190,14 @@ function emitStars(plain, emArr, strongArr, emDelim = '*') {
     }
     return out;
   };
-  const emRuns = runsOf(em), stRuns = runsOf(strong);
+  const emRuns = runsOf(em), stRuns = runsOf(strong), uRuns = runsOf(u), mkRuns = runsOf(mk);
 
-  // Check if emRuns and stRuns strictly nest (no crossing AND no shared-start with different-end,
-  // because setting.js cannot parse `***a* b**` whereas `***a*** **b**` and `**a *b***` work cleanly).
-  const canNest = () => {
+  // Check em/strong nesting (avoid shared-start with different-end `***a* b**` for broadest Markdown compatibility).
+  const starsNest = () => {
     for (const [ea, eb] of emRuns) {
       for (const [sa, sb] of stRuns) {
         if (eb <= sa || sb <= ea) continue;
         if (ea === sa && eb === sb) continue;
-        // Strictly inside (or ending at the same point while starting later): valid in both CommonMark and setting.js.
         const emInSt = sa < ea && eb <= sb;
         const stInEm = ea < sa && sb <= eb;
         if (!emInSt && !stInEm) return false;
@@ -225,42 +206,101 @@ function emitStars(plain, emArr, strongArr, emDelim = '*') {
     return true;
   };
 
-  if (canNest() && emDelim === '*') {
-    // Emit nested runs: outer opens first and closes last.
+  // Try strictly nested emission with a given underline priority (default: stars > u > mark; intraword fallback: u outermost).
+  const tryNested = (uPrio) => {
+    if (!starsNest() || (emDelim === '_' && stRuns.length)) return null;
     const events = [];
-    for (const [a, b] of stRuns) events.push({ a, b, len: b - a, sign: '**', prio: 2 });
-    for (const [a, b] of emRuns) events.push({ a, b, len: b - a, sign: '*', prio: 1 });
-    // Opening: longer (outer) first; closing: shorter (inner) first.
-    for (const ev of [...events].sort((x, y) => x.a - y.a || y.len - x.len || y.prio - x.prio)) {
-      openAt[ev.a].push(ev.sign);
-    }
-    for (const ev of [...events].sort((x, y) => x.b - y.b || x.len - y.len || x.prio - y.prio)) {
-      closeAt[ev.b].push(ev.sign);
-    }
-  } else if (emDelim === '_' && !stRuns.length) {
-    for (const [a, b] of emRuns) {
-      openAt[a].push('_');
-      closeAt[b].push('_');
-    }
-  } else {
-    // Emit by uniform (em, strong) state segments, trimming whitespace from each segment so
-    // adjacent segments with a space between them become e.g. `***one*** **two**` or `*one* ***two*** **three**`.
-    let i = 0;
-    while (i < n) {
-      const e = em[i], s = strong[i];
-      if (!e && !s) { i++; continue; }
-      let j = i;
-      while (j < n && em[j] === e && strong[j] === s) j++;
-      let a = i, b = j;
-      while (a < b && /\s/.test(plain[a])) a++;
-      while (b > a && /\s/.test(plain[b - 1])) b--;
-      if (a < b) {
-        const sign = e && s ? '***' : s ? '**' : emDelim;
-        openAt[a].push(sign);
-        closeAt[b].push(sign);
+    const stKey = new Set(stRuns.map(([a, b]) => a + ':' + b));
+    const bothKey = new Set();
+    if (emDelim === '*') {
+      for (const [a, b] of emRuns) {
+        if (stKey.has(a + ':' + b)) {
+          bothKey.add(a + ':' + b);
+          events.push({ a, b, len: b - a, open: '***', close: '***', prio: 4, flank: true });
+        }
       }
-      i = j;
     }
+    for (const [a, b] of stRuns) if (!bothKey.has(a + ':' + b)) events.push({ a, b, len: b - a, open: '**', close: '**', prio: 3, flank: true });
+    for (const [a, b] of emRuns) if (!bothKey.has(a + ':' + b)) events.push({ a, b, len: b - a, open: emDelim, close: emDelim, prio: 2, flank: true });
+    for (const [a, b] of uRuns) events.push({ a, b, len: b - a, open: '<u>', close: '</u>', prio: uPrio, flank: false });
+    for (const [a, b] of mkRuns) events.push({ a, b, len: b - a, open: '==', close: '==', prio: 0, flank: true });
+
+    // Every pair of overlapping events must strictly nest (one contains the other, or identical bounds).
+    for (let i = 0; i < events.length; i++) {
+      const A = events[i];
+      for (let j = i + 1; j < events.length; j++) {
+        const B = events[j];
+        if (A.b <= B.a || B.b <= A.a) continue;
+        const aInB = B.a <= A.a && A.b <= B.b;
+        const bInA = A.a <= B.a && B.b <= A.b;
+        if (!aInB && !bInA) return null;
+      }
+    }
+
+    const openAt = Array.from({ length: n + 1 }, () => []);
+    const closeAt = Array.from({ length: n + 1 }, () => []);
+    for (const ev of [...events].sort((x, y) => x.a - y.a || y.len - x.len || y.prio - x.prio)) openAt[ev.a].push(ev);
+    for (const ev of [...events].sort((x, y) => x.b - y.b || x.len - y.len || x.prio - y.prio)) closeAt[ev.b].push(ev);
+
+    // Verify every flank-checked delimiter (*, **, ***, _, ==) is left/right flanking in the emitted context.
+    for (let i = 0; i <= n; i++) {
+      const closes = closeAt[i], opens = openAt[i];
+      for (let k = 0; k < closes.length; k++) {
+        if (!closes[k].flank) continue;
+        const before = k > 0 ? closes[k - 1].close.at(-1) : plain[i - 1];
+        const after = k + 1 < closes.length ? closes[k + 1].close[0] : opens.length ? opens[0].open[0] : (i < n ? plain[i] : nextCh);
+        if (!canFlank(before, after).right) return null;
+      }
+      for (let k = 0; k < opens.length; k++) {
+        if (!opens[k].flank) continue;
+        const before = k > 0 ? opens[k - 1].open.at(-1) : closes.length ? closes.at(-1).close.at(-1) : (i > 0 ? plain[i - 1] : prevCh);
+        const after = k + 1 < opens.length ? opens[k + 1].open[0] : plain[i];
+        if (!canFlank(before, after).left) return null;
+      }
+    }
+
+    let out = '';
+    const map = new Array(n);
+    for (let i = 0; i < n; i++) {
+      for (const c of closeAt[i]) out += c.close;
+      for (const o of openAt[i]) out += o.open;
+      map[i] = out.length;
+      out += plain[i];
+    }
+    for (const c of closeAt[n]) out += c.close;
+    return { text: out, map };
+  };
+
+  const nested = tryNested(1) || tryNested(5);
+  if (nested) return nested;
+
+  // Fallback for crossing runs (e.g. italic on "one two" + underline on "two three"):
+  // emit maximal uniform-state segments, trimming whitespace from each segment so tags never cross.
+  const openAt = Array.from({ length: n + 1 }, () => []);
+  const closeAt = Array.from({ length: n + 1 }, () => []);
+  for (let i = 0; i < n;) {
+    const e = em[i], s = strong[i], un = u[i], m = mk[i];
+    if (!e && !s && !un && !m) { i++; continue; }
+    let j = i;
+    while (j < n && em[j] === e && strong[j] === s && u[j] === un && mk[j] === m) j++;
+    let a = i, b = j;
+    while (a < b && /\s/.test(plain[a])) a++;
+    while (b > a && /\s/.test(plain[b - 1])) b--;
+    if (a < b) {
+      const before = a > 0 ? plain[a - 1] : prevCh;
+      const after = b < n ? plain[b] : nextCh;
+      const intraword = (before && /[\p{L}\p{N}]/u.test(before)) || (after && /[\p{L}\p{N}]/u.test(after));
+      const star = e && s ? '***' : s ? '**' : e ? (intraword ? '*' : emDelim) : '';
+      const opens = [], closes = [];
+      // Put <u> outermost on intraword edges so inner */== sit next to >/< (punctuation) instead of letters.
+      if (un && intraword) { opens.push('<u>'); closes.unshift('</u>'); }
+      if (star) { opens.push(star); closes.unshift(star); }
+      if (un && !intraword) { opens.push('<u>'); closes.unshift('</u>'); }
+      if (m) { opens.push('=='); closes.unshift('=='); }
+      openAt[a].push(...opens);
+      closeAt[b].push(...closes);
+    }
+    i = j;
   }
 
   let out = '';
@@ -275,50 +315,35 @@ function emitStars(plain, emArr, strongArr, emDelim = '*') {
   return { text: out, map };
 }
 
-// Emit plain text with a single paired tag (`<u>` / `</u>` or `==` / `==`).
-function emitPaired(plain, onArr, open, close) {
-  const on = trimRuns(plain, onArr);
-  const n = plain.length;
-  let out = '';
-  const map = new Array(n);
-  let active = false;
-  for (let i = 0; i < n; i++) {
-    if (on[i] && !active) { out += open; active = true; }
-    else if (!on[i] && active) { out += close; active = false; }
-    map[i] = out.length;
-    out += plain[i];
-  }
-  if (active) out += close;
-  return { text: out, map };
-}
-
 // Apply `kind` -> `want` (true = turn on, false = turn off) on a single line's content slice `[a, b]`
 // (all coordinates relative to `lineText`, which starts at `contentOffset` past any block lead).
 function rewriteLine(lineText, a, b, kind, want) {
-  const spans = spansFor(lineText, kind);
-  // Find the minimal window [winFrom, winTo] containing [a, b] and every overlapping or touching span.
+  const spans = allSpansOf(lineText);
+  // Find the minimal window [winFrom, winTo] containing [a, b], every overlapping span of ANY kind
+  // (so tags never cross), and every touching span of the same family (so adjacent spans merge).
   let winFrom = a, winTo = b, grew = true;
   while (grew) {
     grew = false;
     for (const s of spans) {
-      if (s.openStart <= winTo && s.closeEnd >= winFrom) {
+      const hit = sameFamily(s.kind, kind)
+        ? (s.openStart <= winTo && s.closeEnd >= winFrom)
+        : (s.openStart < winTo && s.closeEnd > winFrom);
+      if (hit) {
         if (s.openStart < winFrom) { winFrom = s.openStart; grew = true; }
         if (s.closeEnd > winTo) { winTo = s.closeEnd; grew = true; }
       }
     }
   }
-  // If turning ON stars, also absorb any immediately adjacent star delimiter to avoid `****`.
-  if (isStar(kind)) {
-    while (winFrom > 0 && lineText[winFrom - 1] === '*') {
-      const s = spans.find((x) => x.openStart < winFrom && x.closeEnd >= winFrom - 1);
-      if (s) { winFrom = s.openStart; continue; }
-      break;
-    }
-    while (winTo < lineText.length && lineText[winTo] === '*') {
-      const s = spans.find((x) => x.openStart <= winTo + 1 && x.closeEnd > winTo);
-      if (s) { winTo = s.closeEnd; continue; }
-      break;
-    }
+  // Absorb immediately adjacent star or mark delimiters to avoid `****` or `====`.
+  while (winFrom > 0 && (lineText[winFrom - 1] === '*' || lineText.slice(winFrom - 2, winFrom) === '==')) {
+    const s = spans.find((x) => x.openStart < winFrom && x.closeEnd >= winFrom - 1);
+    if (s) { winFrom = s.openStart; continue; }
+    break;
+  }
+  while (winTo < lineText.length && (lineText[winTo] === '*' || lineText.slice(winTo, winTo + 2) === '==')) {
+    const s = spans.find((x) => x.openStart <= winTo + 1 && x.closeEnd > winTo);
+    if (s) { winTo = s.closeEnd; continue; }
+    break;
   }
 
   const sub = lineText.slice(winFrom, winTo);
@@ -326,7 +351,8 @@ function rewriteLine(lineText, a, b, kind, want) {
   const delims = new Uint8Array(sub.length);
   const emRaw = new Uint8Array(sub.length);
   const stRaw = new Uint8Array(sub.length);
-  const pairRaw = new Uint8Array(sub.length);
+  const uRaw = new Uint8Array(sub.length);
+  const mkRaw = new Uint8Array(sub.length);
   let sawUnder = false, sawStar = false;
 
   for (const s of localSpans) {
@@ -340,20 +366,23 @@ function rewriteLine(lineText, a, b, kind, want) {
     } else if (s.kind === 'strong') {
       sawStar = true;
       for (let i = oe; i < cs; i++) stRaw[i] = 1;
-    } else {
-      for (let i = oe; i < cs; i++) pairRaw[i] = 1;
+    } else if (s.kind === 'underline') {
+      for (let i = oe; i < cs; i++) uRaw[i] = 1;
+    } else if (s.kind === 'mark') {
+      for (let i = oe; i < cs; i++) mkRaw[i] = 1;
     }
   }
 
-  // Extract plain characters and bit arrays inside the window, tracking raw -> plain mapping.
+  // Extract plain characters and all four bit arrays inside the window, tracking raw -> plain mapping.
   let plain = '';
-  const em = [], st = [], pair = [], rawToPlain = new Array(sub.length + 1);
+  const em = [], st = [], u = [], mk = [], rawToPlain = new Array(sub.length + 1);
   for (let i = 0; i < sub.length; i++) {
     rawToPlain[i] = plain.length;
     if (delims[i]) continue;
     em.push(emRaw[i]);
     st.push(stRaw[i]);
-    pair.push(pairRaw[i]);
+    u.push(uRaw[i]);
+    mk.push(mkRaw[i]);
     plain += sub[i];
   }
   rawToPlain[sub.length] = plain.length;
@@ -363,25 +392,23 @@ function rewriteLine(lineText, a, b, kind, want) {
   while (pb > pa && /\s/.test(plain[pb - 1])) pb--;
   if (pa >= pb) return null;
 
-  const target = kind === 'em' ? em : kind === 'strong' ? st : pair;
+  const target = kind === 'em' ? em : kind === 'strong' ? st : kind === 'underline' ? u : mk;
   for (let i = pa; i < pb; i++) target[i] = want ? 1 : 0;
 
-  let emitted;
-  if (isStar(kind)) {
-    // Only preserve `_` if no resulting italic run starts/ends intraword (where `_` is not valid Markdown).
-    const trimmedEm = trimRuns(plain, em);
-    let intraword = false;
-    for (let i = 0; i < plain.length; i++) {
-      if (!trimmedEm[i]) continue;
-      if ((i === 0 || !trimmedEm[i - 1]) && i > 0 && /[\p{L}\p{N}_]/u.test(plain[i - 1])) intraword = true;
-      if ((i === plain.length - 1 || !trimmedEm[i + 1]) && i + 1 < plain.length && /[\p{L}\p{N}_]/u.test(plain[i + 1])) intraword = true;
-    }
-    const emDelim = !want && sawUnder && !sawStar && !intraword ? '_' : '*';
-    emitted = emitStars(plain, em, st, emDelim);
-  } else {
-    const def = FORMATS.find((f) => f.kind === kind);
-    emitted = emitPaired(plain, pair, def.open, def.close);
+  // Only preserve `_` if no resulting italic run starts/ends intraword (where `_` is not valid Markdown).
+  const prevCh = winFrom > 0 ? lineText[winFrom - 1] : '';
+  const nextCh = winTo < lineText.length ? lineText[winTo] : '';
+  const trimmedEm = trimWs(plain, em);
+  let intraword = false;
+  for (let i = 0; i < plain.length; i++) {
+    if (!trimmedEm[i]) continue;
+    const before = i > 0 ? plain[i - 1] : prevCh;
+    const after = i + 1 < plain.length ? plain[i + 1] : nextCh;
+    if ((i === 0 || !trimmedEm[i - 1]) && before && /[\p{L}\p{N}_]/u.test(before)) intraword = true;
+    if ((i === plain.length - 1 || !trimmedEm[i + 1]) && after && /[\p{L}\p{N}_]/u.test(after)) intraword = true;
   }
+  const emDelim = !want && sawUnder && !sawStar && !intraword ? '_' : '*';
+  const emitted = emitAll(plain, em, st, u, mk, emDelim, prevCh, nextCh);
 
   const newFrom = winFrom + emitted.map[pa];
   const newTo = winFrom + emitted.map[pb - 1] + 1;
@@ -404,9 +431,9 @@ function endedPaired(before, after, kind) {
   const afterClose = isU ? /^<\/u>/i.exec(after)?.[0] : after.startsWith('==') ? '==' : null;
   if (afterClose) {
     // Find the last unmatched opener in `before` (including an empty `==|==` just opened).
-    let unclosed = parsePaired(before, kind).findLast((s) => s.unclosed);
+    let unclosed = parsePaired(before, kind, true).findLast((s) => s.unclosed);
     if (!unclosed && !isU && before.endsWith('==')) {
-      const closed = parsePaired(before, kind).some((s) => !s.unclosed && s.closeEnd === before.length);
+      const closed = parsePaired(before, kind, true).some((s) => !s.unclosed && s.closeEnd === before.length);
       if (!closed) unclosed = { openStart: before.length - 2, openEnd: before.length, unclosed: true };
     }
     if (unclosed) {

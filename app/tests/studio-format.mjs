@@ -3,7 +3,46 @@
 import { EditorSelection, EditorState } from '../ui/vendor/codemirror/state.js';
 import { history, undo } from '../ui/vendor/codemirror/commands.js';
 import { bodyOf, join, manuscript, section } from '../ui/studio/text.js';
+import { pieces } from '../ui/studio/setting.js';
 import { activeFormats, toggleFormat } from '../ui/studio/format.js';
+
+// Parse each line with setting.js's real inline parser: asserts zero literal markup leaks
+// and returns the rendered style set for each requested word.
+function verifyRendered(docText, expectedByWord, label) {
+  const seen = new Map();
+  for (const line of docText.split('\n')) {
+    const parts = pieces(line, 0, [], { open: true });
+    const hidden = new Uint8Array(line.length);
+    const styles = Array.from({ length: line.length }, () => new Set());
+    for (const p of parts) {
+      for (let i = p.from; i < p.from + (p.a || 0); i++) hidden[i] = 1;
+      for (let i = p.to - (p.b || 0); i < p.to; i++) hidden[i] = 1;
+      const tags = p.kind === 'both' ? ['em', 'strong'] : [p.kind];
+      for (let i = p.from + (p.a || 0); i < p.to - (p.b || 0); i++) {
+        for (const t of tags) styles[i].add(t);
+      }
+    }
+    let visible = '';
+    const visStyles = [];
+    for (let i = 0; i < line.length; i++) {
+      if (hidden[i]) continue;
+      visible += line[i];
+      visStyles.push(styles[i]);
+    }
+    if (/[*]|<\/?u>|==/i.test(visible)) {
+      throw new Error(`${label}: literal markup visible in setting.js: ${JSON.stringify(visible)} (raw: ${JSON.stringify(line)})`);
+    }
+    for (const word of Object.keys(expectedByWord)) {
+      const idx = visible.indexOf(word);
+      if (idx < 0) continue;
+      const got = [...visStyles[idx]].sort();
+      seen.set(word, got);
+    }
+  }
+  for (const [word, want] of Object.entries(expectedByWord)) {
+    equal(seen.get(word) || null, [...want].sort(), `${label}: rendered styles for "${word}"`);
+  }
+}
 
 let passed = 0, failed = 0;
 function equal(a, b, what) {
@@ -205,9 +244,63 @@ check('verse with single line breaks wraps each line cleanly and unwraps/splits 
   ed7.pick('silver', 'water');
   equal(ed7.active().mark, true, 'cross-line mark detected');
   ed7.toggle('em');
-  equal(ed7.text(), 'START ==*silver*==\n==*water*== flows END', 'italic inside cross-line mark keeps mark intact');
+  equal(ed7.text(), 'START *==silver==*\n*==water==* flows END', 'italic inside cross-line mark keeps mark intact');
+  verifyRendered(ed7.text(), { START: [], silver: ['em', 'mark'], water: ['em', 'mark'], flows: [], END: [] }, 'cross-line mark + em');
   ed7.toggle('em');
   equal(ed7.text(), 'START ==silver==\n==water== flows END', 'italic removed cleanly from cross-line mark');
+  verifyRendered(ed7.text(), { START: [], silver: ['mark'], water: ['mark'], flows: [], END: [] }, 'cross-line mark after em off');
+
+  // Overlapping a different format across a verse boundary nests cleanly with zero visible markup.
+  const edU = make(partial);
+  edU.pick('water', 'flows');
+  edU.toggle('underline');
+  equal(edU.text(), 'START *silver*\n<u>*water* flows</u> END', 'underline overlapping cross-line italic nests cleanly');
+  verifyRendered(edU.text(), { START: [], silver: ['em'], water: ['em', 'u'], flows: ['u'], END: [] }, 'cross-line em + underline');
+  edU.toggle('underline');
+  equal(edU.text(), 'START *silver*\n*water* flows END', 'second underline toggle recovers italics');
+  verifyRendered(edU.text(), { START: [], silver: ['em'], water: ['em'], flows: [], END: [] }, 'cross-line em after underline off');
+  edU.undo();
+  edU.undo();
+  equal(edU.text(), partial, 'two undos restore original cross-line italic');
+
+  const edM = make(partial);
+  edM.pick('water', 'flows');
+  edM.toggle('mark');
+  equal(edM.text(), 'START *silver*\n==*water* flows== END', 'mark overlapping cross-line italic nests cleanly');
+  verifyRendered(edM.text(), { START: [], silver: ['em'], water: ['em', 'mark'], flows: ['mark'], END: [] }, 'cross-line em + mark');
+  edM.toggle('mark');
+  equal(edM.text(), 'START *silver*\n*water* flows END', 'second mark toggle recovers italics');
+
+  const edRevU = make(uCross);
+  edRevU.pick('water', 'flows');
+  edRevU.toggle('em');
+  equal(edRevU.text(), 'START <u>silver</u>\n*<u>water</u> flows* END', 'italic overlapping cross-line underline nests cleanly');
+  verifyRendered(edRevU.text(), { START: [], silver: ['u'], water: ['em', 'u'], flows: ['em'], END: [] }, 'cross-line u + em');
+  edRevU.toggle('em');
+  equal(edRevU.text(), 'START <u>silver</u>\n<u>water</u> flows END', 'second italic toggle recovers underline');
+
+  const edRevM = make(mCross);
+  edRevM.pick('water', 'flows');
+  edRevM.toggle('em');
+  equal(edRevM.text(), 'START ==silver==\n*==water== flows* END', 'italic overlapping cross-line mark nests cleanly');
+  verifyRendered(edRevM.text(), { START: [], silver: ['mark'], water: ['em', 'mark'], flows: ['em'], END: [] }, 'cross-line mark + partial em');
+  edRevM.toggle('em');
+  equal(edRevM.text(), 'START ==silver==\n==water== flows END', 'second italic toggle recovers mark');
+
+  // Single-line crossing overlap and intraword mixed overlap never leak literal markup.
+  const edCross1 = make('*one two* three');
+  edCross1.pick('two', 'three');
+  edCross1.toggle('underline');
+  verifyRendered(edCross1.text(), { one: ['em'], two: ['em', 'u'], three: ['u'] }, 'single-line crossing em + underline');
+  edCross1.toggle('underline');
+  verifyRendered(edCross1.text(), { one: ['em'], two: ['em'], three: [] }, 'single-line crossing em after underline off');
+
+  const edIntra = make('foo<u>water</u> flows END');
+  edIntra.pick('water', 'flows');
+  edIntra.toggle('em');
+  verifyRendered(edIntra.text(), { foo: [], water: ['em', 'u'], flows: ['em'], END: [] }, 'intraword u + em');
+  edIntra.toggle('em');
+  verifyRendered(edIntra.text(), { foo: [], water: ['u'], flows: [], END: [] }, 'intraword u after em off');
 
   // Caret inside a word of a cross-line italic span preserves the companion line.
   const ed8 = make(partial);
