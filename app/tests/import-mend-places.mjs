@@ -33,3 +33,4 @@ assert.equal(trial(lines, { canMergeBlocks: () => false })(2, 0, 2, 'it').target
 const broken = trial(['The first voyage was inter-', 'national travel and inter-', 'national trade.']);
 assert.equal(broken(3, 0, 8, 'national').quote, 'international');
 console.log('PASS: stored chapter marks at both edges, across cuts, in chains and at refused joins');
+console.log('failed: 0');
