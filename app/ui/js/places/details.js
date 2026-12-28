@@ -73,7 +73,22 @@ const classifyHour = iso => {
   return 'night';
 };
 
-const cleanChapterLabel = label => String(label || '').replace(/^CHAPTER\s+(\d+)\.\s*/i, 'Ch. $1 · ').trim();
+function cleanChapterLabel(label) {
+  let s = String(label || '').replace(/^CHAPTER\s+(\d+)\.\s*/i, 'Ch. $1 · ').trim();
+  const letters = s.replace(/[^A-Za-z]/g, '');
+  // Tone down shouting ALL-CAPS headings from old sources while preserving Roman numerals
+  if (letters.length >= 4 && s === s.toUpperCase() && s !== s.toLowerCase()) {
+    const MINOR = new Set(['a', 'an', 'and', 'as', 'at', 'by', 'for', 'from', 'in', 'of', 'on', 'or', 'the', 'to', 'with']);
+    const ROMAN = /^[IVXLCDM]+$/;
+    s = s.replace(/[A-Za-z]+/g, (word, offset) => {
+      if (ROMAN.test(word) && word.length <= 5) return word;
+      const low = word.toLowerCase();
+      if (offset > 0 && MINOR.has(low)) return low;
+      return low.charAt(0).toUpperCase() + low.slice(1);
+    });
+  }
+  return s;
+}
 const wrapQuote = s => {
   const t = String(s || '').trim();
   return /^[“"‘'«]/.test(t) ? t : `“${t}”`;
@@ -415,7 +430,7 @@ export function mountDetails(page, app, w) {
 
   const noteEl = h('p', { class: 'bs-book-note', dir: 'auto', hidden: true });
   const editBtn = h('button', { type: 'button', class: 'word bs-edit-btn', onclick: () => editSheet.open() }, 'Edit details');
-  const metaLine = h('p', { class: 'bs-meta-line' });
+  const metaLine = h('div', { class: 'bs-meta-line' });
   const underEl = h('div', { class: 'bs-under' }, noteEl, metaLine);
   const tableEl = h('section', { class: 'bs-table' }, bookHit, underEl);
 
@@ -481,22 +496,24 @@ export function mountDetails(page, app, w) {
     const totalSec = sessions.reduce((acc, s) => acc + (s.seconds || 0), 0);
     const hrs = Math.floor(totalSec / 3600);
     const mins = Math.round((totalSec % 3600) / 60);
-    const parts = [];
-    if (w.collections?.length) parts.push(w.collections.join(', '));
-    if (w.tags?.length) parts.push(w.tags.join(', '));
+    const shelfParts = [];
+    if (w.collections?.length) shelfParts.push(w.collections.join(', '));
+    if (w.tags?.length) shelfParts.push(w.tags.join(', '));
+
+    const footParts = [];
     if (sessions.length) {
       const dur = hrs ? `${hrs} h ${mins} m read` : `${Math.max(1, mins)} min read`;
-      parts.push(`${count(sessions.length, 'sitting')} · ${dur}`);
+      footParts.push(`${count(sessions.length, 'sitting')} · ${dur}`);
     }
-    if (w.lastOpened) parts.push(`Last opened ${fmtDate(w.lastOpened)}`);
-    else if (w.edition && w.edition !== 'EPUB') parts.push(w.edition.replace(/\s*·\s*Project Gutenberg EPUB/i, ''));
+    if (w.lastOpened) footParts.push(`Last opened ${fmtDate(w.lastOpened)}`);
+    else if (w.edition && w.edition !== 'EPUB') footParts.push(w.edition.replace(/\s*·\s*Project Gutenberg EPUB/i, ''));
 
-    const metaNodes = [];
-    parts.forEach((p, i) => {
-      if (i) metaNodes.push(h('span', { class: 'sep', 'aria-hidden': 'true' }, '·'));
-      metaNodes.push(h('span', null, p));
-    });
-    metaLine.replaceChildren(...metaNodes, editBtn);
+    const rowsMeta = [];
+    if (shelfParts.length) rowsMeta.push(h('p', { class: 'bs-meta-row' }, shelfParts.join(' · ')));
+    rowsMeta.push(h('p', { class: 'bs-meta-row bs-meta-foot' },
+      footParts.length ? h('span', null, footParts.join(' · ')) : null,
+      editBtn));
+    metaLine.replaceChildren(...rowsMeta);
   }
 
   // ---- Filtered list of slips for current tab ----
@@ -676,31 +693,82 @@ export function mountDetails(page, app, w) {
         }, h('span', { class: 'bs-chap-mark' }), h('span', null, `Page ${pageModel.formatPage(p)}`), h('span', { class: 'bs-pg' }, `p. ${pageModel.formatPage(p)}`)));
       }
     } else {
+      // Detect chapters sharing the exact same cleaned title so we can quietly show first words to distinguish them
+      const dupCounts = new Map();
       for (const c of chaps) {
+        const k = cleanChapterLabel(c.label).toLowerCase();
+        dupCounts.set(k, (dupCounts.get(k) || 0) + 1);
+      }
+      const dupIds = [];
+      for (const c of chaps) {
+        const clean = cleanChapterLabel(c.label);
+        const isDup = (dupCounts.get(clean.toLowerCase()) || 0) > 1;
+        if (isDup) dupIds.push(c.id);
         const isHere = c.id === currentId || (model.progress > 0 && model.currentPage >= c.startPage && model.currentPage < c.startPage + c.pages);
         const isRead = model.progress > 0 && c.f0 < model.progress && !isHere;
         const isHover = hoverPage?.chapter?.id === c.id;
+        const incipit = isDup ? chapterIncipit(c.id) : '';
+        const incipitEl = isDup ? h('span', { class: 'bs-chap-hint', dir: 'auto' }, incipit) : null;
         scroller.append(h('a', {
           class: `bs-chap ${isHere ? 'here' : isRead ? 'read' : 'unread'}${isHover ? ' hover-ch' : ''}`,
           role: 'listitem',
           'data-ch-id': c.id,
           href: `#reader/${c.id}`,
-          onpointerenter: () => { hoverPage = { frac: c.f0, page: c.startPage, chapter: c, label: `${cleanChapterLabel(c.label)} · p. ${pageModel.formatPage(c.startPage)}` }; drawBook(); },
+          onpointerenter: () => { hoverPage = { frac: c.f0, page: c.startPage, chapter: c, label: `${clean} · p. ${pageModel.formatPage(c.startPage)}` }; drawBook(); },
           onpointerleave: () => { hoverPage = null; drawBook(); },
         },
         h('span', { class: 'bs-chap-mark', 'aria-hidden': 'true' }),
-        h('span', { class: 'bs-chap-name', dir: 'auto' }, cleanChapterLabel(c.label)),
+        h('span', { class: 'bs-chap-title' },
+          h('span', { class: 'bs-chap-name', dir: 'auto' }, clean),
+          incipitEl),
         h('span', { class: 'bs-pg' }, `p. ${pageModel.formatPage(c.startPage)}`)));
       }
+      if (dupIds.length) loadDuplicateIncipits(dupIds, scroller);
     }
     listWrap.append(scroller);
     virtState = { kind: 'chapters', scroller };
     requestAnimationFrame(() => {
       const here = scroller.querySelector('.bs-chap.here');
       if (here && here.offsetTop > scroller.clientHeight * 0.7) {
-        scroller.scrollTop = Math.max(0, here.offsetTop - scroller.clientHeight * 0.35);
+        snapWholeRowTop(scroller, '.bs-chap', Math.max(0, here.offsetTop - scroller.clientHeight * 0.35), here.offsetTop);
       }
     });
+  }
+
+  function chapterIncipit(textId) {
+    const ch = chapterCache.get(textId);
+    if (!ch?.blocks?.length) return '';
+    const b = ch.blocks.find(x => x.text && x.text.trim().length > 18 && !/^(PERSONS OF THE DIALOGUE|SCENE|CONTENTS):?/i.test(x.text.trim()));
+    if (!b) return '';
+    const words = b.text.trim().replace(/^[A-Z]{2,}:\s*/, '').split(/\s+/).slice(0, 7).join(' ');
+    return words ? words.replace(/[,;:\s]+$/, '') + '…' : '';
+  }
+
+  function loadDuplicateIncipits(ids, scroller) {
+    for (const id of ids) {
+      if (chapterCache.has(id)) continue;
+      api('GET', '/api/texts/' + encodeURIComponent(id)).then(ch => {
+        if (dead || !ch) return;
+        chapterCache.set(id, ch);
+        const hint = scroller.isConnected && scroller.querySelector(`.bs-chap[data-ch-id="${CSS.escape(id)}"] .bs-chap-hint`);
+        if (hint) hint.textContent = chapterIncipit(id);
+      }).catch(() => {});
+    }
+  }
+
+  /** Align scrollTop cleanly to the top edge of a whole row (never cutting a row in half). */
+  function snapWholeRowTop(scroller, selector, idealTop, maxTop) {
+    const all = [...scroller.querySelectorAll(selector)];
+    if (!all.length) { scroller.scrollTop = Math.max(0, idealTop); return; }
+    const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    const ceiling = Math.min(maxTop, maxScroll);
+    let pick = all[0];
+    for (const r of all) {
+      if (r.offsetTop > ceiling) break;
+      pick = r;
+      if (r.offsetTop >= idealTop) break;
+    }
+    scroller.scrollTop = pick.offsetTop;
   }
 
   /** Point 5: keep the list in place on slip hover — scroll ONLY if out of view and NEVER while user scrolls! */
@@ -719,7 +787,7 @@ export function mountDetails(page, app, w) {
           const rTop = row.offsetTop, rBot = rTop + row.offsetHeight;
           const vTop = scroller.scrollTop, vBot = vTop + scroller.clientHeight;
           if (rTop < vTop || rBot > vBot) {
-            scroller.scrollTop = Math.max(0, rTop - scroller.clientHeight * 0.35);
+            snapWholeRowTop(scroller, '.bs-item', Math.max(0, rTop - scroller.clientHeight * 0.35), rTop);
           }
         }
       }
@@ -728,7 +796,8 @@ export function mountDetails(page, app, w) {
       const rTop = pos * rowH, rBot = rTop + rowH;
       const vTop = scroller.scrollTop, vBot = vTop + scroller.clientHeight;
       if (reveal && !pointerInList && Date.now() - userListScrollAt > 900 && (rTop < vTop || rBot > vBot)) {
-        scroller.scrollTop = Math.max(0, rTop - scroller.clientHeight * 0.35);
+        const ideal = Math.max(0, rTop - scroller.clientHeight * 0.35);
+        scroller.scrollTop = Math.floor(ideal / rowH) * rowH;
       }
       paintWindow();
     }

@@ -105,6 +105,21 @@ try {
     ok(await page.locator('.bs-focus-link').isVisible(), 'focused passage link missing');
     const pgSize = await page.locator('.bs-pg').first().evaluate(el => parseFloat(getComputedStyle(el).fontSize));
     ok(pgSize >= 13, `list page font size ${pgSize}px < 13px`);
+    const alignOk = await page.evaluate(() => {
+      const t = document.querySelector('.bs-title').getBoundingClientRect().left;
+      const u = document.querySelector('.bs-under').getBoundingClientRect().left;
+      return Math.abs(t - u) <= 2;
+    });
+    ok(alignOk, 'under-book words do not align to the title left edge');
+    const trailingDot = await page.evaluate(() => [...document.querySelectorAll('.bs-meta-row')].some(el => /·\s*$/.test(el.innerText.trim())));
+    ok(!trailingDot, 'meta row ends with an orphan middot');
+    const halfCut = await page.evaluate(() => {
+      const sc = document.querySelector('.bs-list');
+      if (!sc || sc.scrollTop === 0) return false;
+      const rows = [...sc.querySelectorAll('.bs-item')];
+      return !rows.some(r => Math.abs(r.offsetTop - sc.scrollTop) <= 1);
+    });
+    ok(!halfCut, 'list auto-scrolled to a half-cut row at top edge');
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
     ok(!overflow, 'horizontal overflow at 1280x800');
   });
