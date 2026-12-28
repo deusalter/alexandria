@@ -11,7 +11,8 @@ const SPINE = 15, HEAD = 130, LEAST = 16; // how far the spine is from the edge,
 
 /** What one row has of the fish. it: { i, long: its bone, from 0 to 1, read: how much of it is read, first, last, done, colours } */
 function bone(row, it, u) {
-  const W = row.offsetWidth, H = row.offsetHeight, up = 10 * u, down = (it.last ? HEAD : 14) * u, el = kit.h('div', { class: 'lg-bone', 'aria-hidden': 'true', style: { top: -up + 'px', width: W + 'px', height: H + up + down + 'px' } }); row.append(el);
+  // Leave the page numbers to the right of the tail, in their own column.
+  const W = row.offsetWidth - (row.querySelector('.pp-p') ? Math.round(48 * u) : 0), H = row.offsetHeight, up = 10 * u, down = (it.last ? HEAD : 14) * u, el = kit.h('div', { class: 'lg-bone', 'aria-hidden': 'true', style: { top: -up + 'px', width: W + 'px', height: H + up + down + 'px' } }); row.append(el);
   const g = sheet(el, { w: W, h: H + up + down }), { c, line, curve, ring, shape, wipe, pencil, r } = hand(el, g, u, 97 + it.i * 131), paint = (pts) => pencil(pts, ...it.colours), x = W - SPINE * u; g.translate(0, up);
 
   // The bone lies between this name and the next one.
