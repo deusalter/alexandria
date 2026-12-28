@@ -42,7 +42,7 @@ try {
     const buttons = await p.locator('.selbar button').allTextContents();
     ok(buttons.includes('Copy cited'), 'Copy cited button in selection bar: ' + buttons.join(', '));
 
-    await p.click('.selbar button:has-text("Copy cited")');
+    await p.click('.selbar .sel-more'); await p.click('.selbar button:has-text("Copy cited")');
     await p.waitForFunction(() => window.__CLIP.length === 1);
     await p.waitForSelector('.saying .read-status >> text=Copied with citation.');
 
@@ -60,7 +60,7 @@ try {
     const ch42Snippet = await p.evaluate(() => document.querySelector('[data-block="t-moby-dick-42:2"]')._text.slice(0, 28).trim());
     await select(p, 't-moby-dick-42:2', ch42Snippet);
     await p.waitForSelector('.selbar:not([hidden])');
-    await p.click('.selbar button:has-text("Copy cited")');
+    await p.click('.selbar .sel-more'); await p.click('.selbar button:has-text("Copy cited")');
     await p.waitForFunction(() => window.__CLIP.length === 2);
     const ch42Clip = await lastClip(p);
     ok((ch42Clip.types['text/plain'] || '').includes('The Whiteness of the Whale'), 'Chapter 42 citation names its chapter: ' + ch42Clip.types['text/plain']);
@@ -76,7 +76,7 @@ try {
     await p.waitForSelector(`[data-block="${blockId}"] mark`);
     await p.click(`[data-block="${blockId}"] mark`);
     await p.waitForSelector('.selbar:not([hidden])');
-    await p.click('.selbar button:has-text("Copy cited")');
+    await p.click('.selbar .sel-more'); await p.click('.selbar button:has-text("Copy cited")');
     await p.waitForFunction(() => window.__CLIP.length === 3);
     const fromMark = await lastClip(p);
     equal(fromMark.kind, 'write', 'mark Copy cited writes rich + Markdown');
@@ -188,7 +188,7 @@ try {
     const snippet = await p.evaluate(() => document.querySelector('[data-block="t-moby-dick-1:2"]')._text.slice(0, 24).trim());
     await select(p, 't-moby-dick-1:2', snippet);
     await p.waitForSelector('.selbar:not([hidden])');
-    await p.click('.selbar button:has-text("Copy cited")');
+    await p.click('.selbar .sel-more'); await p.click('.selbar button:has-text("Copy cited")');
     await p.waitForFunction(() => window.__CLIP.length === 4);
 
     const readerCustom = await lastClip(p);

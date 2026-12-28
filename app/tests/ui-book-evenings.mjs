@@ -16,7 +16,7 @@ await t.runner.check('no reading time is inferred from opening the end', async (
   await absent(await open());
 });
 prepare(t.dir);
-await t.runner.check('the last line counts only this book and leaves the suggestions in place', async () => {
+await t.runner.check('a twenty-second return after six evenings changes neither the last date nor the count', async () => {
   const p = await open();
   await finish(p);
   const line = p.locator('.be-time:not(:empty)');

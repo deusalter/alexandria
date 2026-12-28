@@ -796,6 +796,19 @@ export async function getNotesTree(
   };
 }
 
+// Projects use the same first 5,000 files as listNotes, filtering by kind
+// after the limit. Unlike the live chapter view, they need a complete list.
+// These rows are for the person's window only. They carry no permissions.
+export async function projectNotes(archiveDir, { foldersOnly = false } = {}) {
+  const { db } = await ensureNoteIndexReady(archiveDir);
+  const fields = foldersOnly ? 'folder' : 'path, folder, title, opening, mtime_ms';
+  return db.prepare(`
+    SELECT ${fields} FROM
+      (SELECT path, folder, title, opening, mtime_ms, kind FROM files ORDER BY path LIMIT 5000)
+    WHERE kind = 'markdown' ORDER BY path
+  `).all();
+}
+
 // Keep the same page and order as the former Studio request, without
 // serialising every field for notes outside the selected chapter.
 export async function studioNotes(archiveDir) {
@@ -2074,9 +2087,30 @@ async function writeTrashEntries(archiveDir, entries) {
 /**
  * Move a note, attachment, or folder to `<archive>/trash/notes/`. Never permanently deletes.
  */
-export async function trashPath(archiveDir, relPath) {
+export async function trashPath(
+  archiveDir,
+  relPath,
+  { expectedRev = null, expectedMtimeMs = null, onlyEmpty = false } = {}
+) {
   const requestedPath = validateRelPath(relPath);
-  if ((await pathStat(safeResolve(notesRootDir(archiveDir), requestedPath)))?.isDirectory()) await settleNotes(archiveDir);
+  let wantedRev = null;
+  if (expectedRev !== null && expectedRev !== undefined) {
+    if (typeof expectedRev !== 'string' || !expectedRev.trim()) {
+      throw httpError(400, 'expectedRev must be a non-empty string.');
+    }
+    wantedRev = expectedRev.trim();
+  }
+  let checkMtime = false;
+  let expectedMs = null;
+  if (expectedMtimeMs !== null && expectedMtimeMs !== undefined) {
+    expectedMs = Number(expectedMtimeMs);
+    if (!Number.isFinite(expectedMs)) {
+      throw httpError(400, 'expectedMtimeMs must be a finite number.');
+    }
+    checkMtime = true;
+  }
+  const guarded = Boolean(wantedRev || checkMtime || onlyEmpty);
+  if (!guarded && (await pathStat(safeResolve(notesRootDir(archiveDir), requestedPath)))?.isDirectory()) await settleNotes(archiveDir);
   return enqueueWrite(archiveDir, async () => {
     const root = notesRootDir(archiveDir);
     await assertNoSymlinkEscape(root, requestedPath);
@@ -2091,6 +2125,22 @@ export async function trashPath(archiveDir, relPath) {
     }
 
     const isDir = st.isDirectory();
+    if (guarded) {
+      if (isDir) {
+        throw httpError(409, 'This note changed somewhere else.');
+      }
+      const existingBuf = await fsp.readFile(srcAbs);
+      const existingDecoded = decodeStrictUtf8(existingBuf);
+      const currentRev = contentRevision(existingBuf);
+      const prevDiskMs = Math.round(st.mtimeMs);
+      if (
+        (wantedRev && wantedRev !== currentRev) ||
+        (!wantedRev && checkMtime && Math.abs(prevDiskMs - expectedMs) > 5) ||
+        (onlyEmpty && (!existingDecoded.ok || existingDecoded.text.trim()))
+      ) {
+        throw httpError(409, 'This note changed somewhere else.');
+      }
+    }
     const trashId = `tr-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
     const baseName = path.posix.basename(normPath);
     const trashRelPath = `${trashId}/${baseName}`;

@@ -9,7 +9,7 @@ const book = '#reader/t-moby-dick-1', face = '.type-line [data-k=face]';
 const pick = (p, name) => p.locator('.faces').getByRole('button', { name, exact: true });
 const letters = p => p.locator('.page-run .book .column').first().evaluate(el => getComputedStyle(el).fontFamily);
 const adjustment = el => el.first().evaluate(x => getComputedStyle(x).fontSizeAdjust);
-const open = async p => { await p.keyboard.press('Alt+y'); await p.click(face); await p.waitForSelector('.faces-rule svg'); };
+const open = async p => { await p.keyboard.press('Alt+y'); if (await p.locator('.desk-host').count()) await p.click(face); await p.waitForSelector('.faces-rule svg'); };
 
 await check('preview is temporary, matches the page size and holds the top line, including after a reload', async () => {
   const p = await t.page(book, { w: 1920, h: 1080 });
@@ -24,7 +24,7 @@ await check('preview is temporary, matches the page size and holds the top line,
   equal(await adjustment(pick(p, 'Literata').locator('b')), '0.47', 'fallback letters in the samples');
   await p.keyboard.press('Escape');
   equal(await letters(p), old, 'Escape restores the page');
-  await p.keyboard.press('Escape');
+  ok(await p.locator('.type-line').isHidden(), 'one Escape closes Type');
   await p.locator('.page-run').evaluate(el => { el.scrollTop = 1450; });
   await p.waitForFunction(() => AX.state.page.flow.place()?.block);
   const here = await at(p);
@@ -47,14 +47,15 @@ await check('preview is temporary, matches the page size and holds the top line,
 
 await check('Look keeps the spines, dismisses with Escape, and the bar fits even with wide faces', async () => {
   const p = await t.page('#settings/look', { ready: '.looks', w: 960, h: 640 });
-  const which = p.locator('.set-face').last();
+  const which = p.locator('.set-face').last(), original = await which.innerText();
+  ok(original && original !== 'As the theme', 'the face is named');
   ok(await which.evaluate(x => x.getBoundingClientRect().bottom <= innerHeight), 'Names and buttons below the fold');
   await which.click(); await p.locator('.set-nav a.on').focus(); await p.keyboard.press('Escape');
   ok(await p.locator('.looks').isVisible() && await which.evaluate(x => x === document.activeElement), 'the spines or focus did not come back');
   for (const name of ['OpenDyslexic', 'Courier Prime', 'As the theme']) {
     await which.click(); await pick(p, name).click();
     await p.evaluate(() => document.fonts.ready);
-    equal(await which.innerText(), name, 'name');
+    equal(await which.innerText(), name === 'As the theme' ? original : name, 'name');
     const bad = await p.locator('#head a, #head button').evaluateAll(all => all.filter(el => el.offsetWidth && el.getBoundingClientRect().right > innerWidth + 1).map(x => x.innerText));
     equal(bad, [], 'off the right edge with ' + name);
   }
