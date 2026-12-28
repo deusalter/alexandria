@@ -10,6 +10,9 @@ const MAX_HISTORY = 200;
 
 const hubs = new Map();
 
+// Even before the first count (or with only books) an empty answer is provisional.
+const reading = (idx, count) => count || (idx.isColdIndexing() ? { indexing: true } : null);
+
 function normalizeChangeItem(item) {
   if (!item || typeof item !== 'object') return null;
   const out = {
@@ -38,7 +41,7 @@ class ArchiveEventHub {
     this.pinnedByServer = false;
     this._onChange = (result) => this._handleArchiveChange(result);
     this._onReading = count => {
-      const frame = `event: reading\ndata: ${JSON.stringify(count)}\n\n`;
+      const frame = `event: reading\ndata: ${JSON.stringify(reading(this.idx, count))}\n\n`;
       for (const client of this.clients) this._writeToClient(client, frame);
     };
   }
@@ -132,7 +135,7 @@ class ArchiveEventHub {
       seq: this.seq,
       revision,
       watching: Boolean(idx && idx.watching),
-      reading: idx.readingNow(),
+      reading: reading(idx, idx.readingNow()),
     };
     this._writeToClient(client, `event: ready\nid: ${this.epoch}:${this.seq}\ndata: ${JSON.stringify(readyPayload)}\n\n`);
 

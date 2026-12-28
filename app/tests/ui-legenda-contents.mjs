@@ -13,8 +13,8 @@ const open = async ({ light = 'day', size = [1280, 800], theme = 'legenda', more
   const p = t.watch(await (await t.context({ viewport: { width: size[0], height: size[1] }, ...more })).newPage()); await p.goto(`${a.base}/ui/index.html?fresh&nohint&theme=${theme}&light=${light}#reader/${book}`);
   await p.waitForSelector('.reading-host .col, .reading-host .page'); await p.evaluate(() => document.fonts.ready); return p;
 };
-/** The list, opened when you have read so much of the book. */
-const list = async (p, far) => { await p.evaluate(async ([id, far]) => { const { store } = await import('/ui/js/store.js'), k = 'place.' + id; store.set(k, { ...store.get(k, null), book: far }); }, [work.id, far]); await p.keyboard.press('Alt+c'); await p.waitForSelector('.page-panel:not([hidden]) .pp-row'); };
+/** The list, opened when you have read so much of the book. The Reader keeps its own place first, or it would write it over this one. */
+const list = async (p, far) => { await p.waitForFunction(() => { const P = window.AX?.state?.page, w = P && window.ALEXANDRIA.get(P.id)?.workId; return w && window.AX.store.get('place.' + w, null)?.textId; }); await p.evaluate(async ([id, far]) => { const { store } = await import('/ui/js/store.js'), k = 'place.' + id; store.set(k, { ...store.get(k, null), book: far }); }, [work.id, far]); await p.keyboard.press('Alt+c'); await p.waitForSelector('.page-panel:not([hidden]) .pp-row'); };
 const fish = (p) => p.waitForFunction(() => { const r = document.querySelectorAll('.pp-list > .pp-row'); return r.length && [...r].every((x) => x.querySelector('.lg-bone canvas')); });
 /** For each chapter: where its bone ends at the left, how far its colour goes, from its root, and for the last how much colour the head has. */
 const look = (p) => p.evaluate(() => [...document.querySelectorAll('.pp-list > .pp-row')].map((row) => {
