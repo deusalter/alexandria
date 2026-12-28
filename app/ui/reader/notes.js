@@ -504,10 +504,56 @@ export function makeNotes(o) {
     r.setEnd(end.endContainer, end.endOffset);
     const s = getSelection(); s.removeAllRanges(); s.addRange(r);
   }
+  // A word or a short phrase selected inside a footnote, margin gloss, or (with Alt+W) margin note.
+  function asideSelection({ editable = false } = {}) {
+    if (!o.lookUp || dead) return null;
+    const s = getSelection();
+    if (!s || !s.rangeCount || s.isCollapsed) return null;
+    const node = s.anchorNode && (s.anchorNode.nodeType === 1 ? s.anchorNode : s.anchorNode.parentElement);
+    const focusNode = s.focusNode && (s.focusNode.nodeType === 1 ? s.focusNode : s.focusNode.parentElement);
+    if (!node || !focusNode || !host.contains(node) || !host.contains(focusNode)) return null;
+    if (node.closest('.selbar, .at-leaf, .page-panel, button, a')) return null;
+    const sel = editable ? '.fnote, .gloss, .note .nt' : '.fnote, .gloss';
+    const box = node.closest(sel);
+    if (!box || focusNode.closest(sel) !== box) return null;
+    if (!editable && node.closest(EDIT)) return null;
+    const quote = asWritten(s.toString()).replace(/\s+/g, ' ').trim();
+    if (!quote || quote.length > 80 || quote.split(/\s+/).length > 4) return null;
+    const range = s.getRangeAt(0).cloneRange();
+    const r = range.getBoundingClientRect();
+    if (!r || (!r.width && !r.height)) return null;
+    const para = node.closest('.fpara, .gx, p, .nt') || box;
+    let before = '', after = '';
+    try {
+      const pre = document.createRange();
+      pre.selectNodeContents(para);
+      pre.setEnd(range.startContainer, range.startOffset);
+      before = asWritten(pre.toString()).slice(-120);
+      const post = document.createRange();
+      post.selectNodeContents(para);
+      post.setStart(range.endContainer, range.endOffset);
+      after = asWritten(post.toString()).slice(0, 120);
+    } catch { /* plain lookup without context */ }
+    const rect = { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
+    return { aside: true, parts: [], range, rect, quote, before, after, focusEl: box, page: pageOf(box) || P() };
+  }
+
   function over() {
     if (dead || dragging) return;
     const s = getSelection(), n = s.anchorNode && (s.anchorNode.nodeType === 1 ? s.anchorNode : s.anchorNode.parentElement);
-    if (!s.rangeCount || s.isCollapsed || n?.closest(EDIT) || !n?.closest('.column')) { light(null); if (!held) hide(); return; }
+    if (!s.rangeCount || s.isCollapsed) { light(null); if (!held) hide(); return; }
+    if (n?.closest('.fnote, .gloss') || !n?.closest('.column')) {
+      light(null);
+      const aside = asideSelection();
+      if (!aside || o.byKey?.()) { if (!held) hide(); return; }
+      held = null;
+      show(aside.rect, [
+        word('Look up', 'W', () => { hide(); o.lookUp(aside); }),
+        word('Copy', null, async () => { await navigator.clipboard.writeText(aside.quote); hide(); o.say('Copied.'); }),
+      ], [], aside.page);
+      return;
+    }
+    if (n?.closest(EDIT)) { light(null); if (!held) hide(); return; }
     const sel = current(); if (!sel || o.byKey?.()) return hide();   // the keyboard has its keys for these
     held = null; const part = sel.parts[0], page = pageOf(part.el), old = sel.parts.length === 1 && same(page, part);
     light(!part.start && part.el.matches('p.drop') ? part.el : null);
@@ -550,7 +596,7 @@ export function makeNotes(o) {
       if (p && page.col.contains(p.offsetNode)) s.extend(p.offsetNode, p.offset);
     }, 450);
   }, { passive: true });
-  on(host, 'pointerdown', (e) => { if (!bar.contains(e.target)) { const s = getSelection(); letting = !bar.hidden || (!!s && !s.isCollapsed); hide(); dragging = !!e.target.closest?.('.column'); } });
+  on(host, 'pointerdown', (e) => { if (!bar.contains(e.target)) { const s = getSelection(); letting = !bar.hidden || (!!s && !s.isCollapsed); hide(); dragging = !!e.target.closest?.('.column, .fnote, .gloss'); } });
   on(window, 'pointerup', (e) => { if (dragging) { cancelDrag(); setTimeout(() => { if (e.pointerType !== 'touch') words(); over(); }); } });
   function words() {
     const s = getSelection(); if (dead || !s.rangeCount || s.isCollapsed) return; const n = s.anchorNode.nodeType === 1 ? s.anchorNode : s.anchorNode.parentElement; if (n?.closest(EDIT) || !n?.closest('.column')) return;
@@ -611,7 +657,7 @@ export function makeNotes(o) {
   // What is copied is the book's text: no soft hyphens, no paragraph numbers.
   on(host, 'copy', (e) => { if (e.target.closest?.(EDIT)) return; const sel = current(); if (!sel) return; e.preventDefault(); e.clipboardData.setData('text/plain', sourced(said(sel))); });
 
-  return { items, leaf, follow, selectAll, mark, unmark: remove, marked: (sel) => sel.parts.length === 1 ? same(pageOf(sel.parts[0].el), sel.parts[0]) : null, note, ask, explain, quote, copy, hide, current, undo, open: (page, id, opts) => { const m = page.chapter.marks?.find((x) => x.id === id); if (m?.note) begin(page, m, opts); },
+  return { items, leaf, follow, selectAll, mark, unmark: remove, marked: (sel) => sel.parts.length === 1 ? same(pageOf(sel.parts[0].el), sel.parts[0]) : null, note, ask, explain, quote, copy, hide, current, aside: asideSelection, undo, open: (page, id, opts) => { const m = page.chapter.marks?.find((x) => x.id === id); if (m?.note) begin(page, m, opts); },
     get held() { return held; }, get showing() { return !bar.hidden; }, get trouble() { return trouble(); }, left, retry, recover,
     destroy() { leaf.close(); barReg.destroy(); for (const keep of [...unsent.values()]) keep(true); dead = true; clearTimeout(again); off.forEach((f) => f()); ctx.unsaved?.(); if (glow) CSS.highlights.delete('page-line'); bar.remove(); } };
 

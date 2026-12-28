@@ -300,9 +300,10 @@ function stand(o) {
       width: 380,
       focus: false,
       from: o.from,
-      ignoreOutside: t => Boolean(t.closest?.('.dl-slip, .sl-menu, .mdl-list, .who-menu')),
+      ignoreOutside: t => Boolean(t.closest?.('.dl-slip, .sl-menu, .mdl-list, .who-menu, .dl-selbar, .word-leaf')),
       onKey(e) {
         if (e.key === 'Escape') {
+          if (document.querySelector('.word-leaf:not([hidden])')) return true;
           if (closeModelPicker(true)) { e.preventDefault(); e.stopPropagation(); return true; }
           if (o.run) { e.preventDefault(); e.stopPropagation(); stop(o); return true; }
         }
@@ -557,6 +558,16 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
     unkeep: (t, id) => unkeep(o, t, id),
     loadKnows: workId => loadBookKnows(o, workId),
     leaveOut: (workId, item, out) => toggleBookLeftOut(o, workId, item, out),
+    wordContext: () => wordHorizon(o.about),
+    wordMet: async (word, chosen) => {
+      const ctx = wordHorizon(o.about);
+      if (!ctx?.workId || (chosen && !/\p{Lu}/u.test(word))) return null;
+      const { openBook: openReaderBook } = await import('../reader/book.js');
+      const book = openReaderBook({ A, api }, ctx.workId);
+      if (!book) return null;
+      await book.words();
+      return book.met(word, { textId: ctx.upTo || ctx.textId, block: ctx.upToBlock || ctx.blockId });
+    },
     named: shutName,
     open: t => letIn(t, () => { if (open === o) ask(o, { agent: t.by, retry: t }); }),
     openForAll: shut => letIn(shut, () => { if (open === o) { if (o.view.attended) o.view.focus(); o.view.submit(); } }), // the button goes: the keyboard is in the line, also when it is refused once more
@@ -929,6 +940,39 @@ function readerHorizonHint(about) {
     } else if (lastBlock) break;
   }
   return lastBlock ? { pageEnd: { textId: P.id, block: lastBlock } } : null;
+}
+
+/** Book, chapter, and furthest reading place for word lookups inside an Ask dialogue on an open book. */
+function wordHorizon(about) {
+  const work = wholeOf(about);
+  if (!work || A.typeOf(work.id) !== 'work') return null;
+  const textId = about?.textId || about?.P?.id || state.place?.at?.textId || '';
+  const hint = readerHorizonHint(about)?.pageEnd;
+  const curBlock = (hint?.textId === textId ? hint.block : null) || about?.blockId || (state.place?.at?.textId === textId ? state.place.at.block : '') || '';
+  const texts = work.anchorTexts || [];
+  const rank = (p) => {
+    if (!p?.textId) return [-1, -1];
+    const ci = texts.indexOf(p.textId);
+    const bm = /:(\d+)$/.exec(p.block || '');
+    return [ci, bm ? Number(bm[1]) : -1];
+  };
+  const further = (a, b) => {
+    const [ai, aj] = rank(a), [bi, bj] = rank(b);
+    return bi > ai || (bi === ai && bj > aj) ? b : a;
+  };
+  const spot = { textId, block: curBlock };
+  const reach = [
+    store.get('place.' + work.id, null),
+    store.get('furthest.' + work.id, null),
+    state.place?.at?.textId && texts.includes(state.place.at.textId) ? state.place.at : null,
+  ].reduce(further, spot);
+  return {
+    workId: work.id,
+    textId: textId || reach?.textId || '',
+    blockId: curBlock,
+    upTo: reach?.textId || textId || '',
+    upToBlock: reach?.block || '',
+  };
 }
 
 /** Asks: a question of yours, the same one of a second agent (blind: it does not see the first answer), or once more. */
