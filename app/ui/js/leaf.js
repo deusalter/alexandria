@@ -146,8 +146,8 @@ export function openLeaf(o = {}) {
     el.style.maxHeight = Math.max(MIN_H, Math.min(vhCap, boxH)) + 'px';
     const naturalH = el.offsetHeight || MIN_H;
 
-    const belowRoom = box.bottom - (anc.bottom + gap);
-    const aboveRoom = (anc.top - gap) - box.top;
+    const belowRoom = clamp(box.bottom - (anc.bottom + gap), 0, boxH);
+    const aboveRoom = clamp((anc.top - gap) - box.top, 0, boxH);
 
     // Choose side once (or on explicit refit); keep side stable during streaming unless clipped badly.
     let side = chosenSide;
@@ -166,11 +166,10 @@ export function openLeaf(o = {}) {
     el.style.maxHeight = avail + 'px';
     const actualH = Math.min(el.offsetHeight || naturalH, avail);
 
-    // Align leaf left edge slightly before the word's start, strictly clamped inside the word's page bounds.
+    // Align leaf left edge slightly before the word's start, strictly clamped inside the word's page bounds and viewport.
     const x = Math.round(clamp(anc.left - Math.round(16 * sc), box.left, Math.max(box.left, box.right - w)));
-    const y = side === 'below'
-      ? Math.round(anc.bottom + gap)
-      : Math.round(Math.max(box.top, anc.top - gap - actualH));
+    const rawY = side === 'below' ? anc.bottom + gap : anc.top - gap - actualH;
+    const y = Math.round(clamp(rawY, box.top, Math.max(box.top, box.bottom - actualH)));
 
     el.style.left = x + 'px';
     el.style.top = y + 'px';

@@ -267,7 +267,7 @@ export function makeWord(o) {
     else btn?.focus({ preventScroll: true });
   }
 
-  async function fetchPlaces(turn, all = false) {
+  async function fetchPlaces(turn, all = false, { paint = true } = {}) {
     const word = name?.name || current;
     if (!word) return;
     loadingPlaces = true;
@@ -284,9 +284,9 @@ export function makeWord(o) {
       morePlaces = Boolean(answer.more);
       placesAll = all;
       loadingPlaces = false;
-      render({ focusAll: all });
+      if (paint) render({ focusAll: all });
     } catch {
-      if (turn === asked && leaf) { loadingPlaces = false; render(); }
+      if (turn === asked && leaf) { loadingPlaces = false; if (paint) render(); }
     }
   }
 
@@ -307,7 +307,8 @@ export function makeWord(o) {
 
     const slow = setTimeout(() => { if (turn === asked && leaf) language.replaceChildren(h('span', { 'aria-hidden': 'true' }, '…')); }, 300);
     // Start character-name lookup in parallel with the fast dictionary lookup (places=0) so ordinary words render in <60ms.
-    const maybeName = (/\p{Lu}/u.test(word) || !chosen) && o.met
+    const mightBeName = Boolean((/\p{Lu}/u.test(word) || !chosen) && o.met);
+    const maybeName = mightBeName
       ? Promise.resolve(o.met(word, word === chosen)).catch(() => null)
       : Promise.resolve(null);
 
@@ -318,9 +319,9 @@ export function makeWord(o) {
       lastAnswer = answer;
       loadingPlaces = true;
       if (answer.found && came && word === came) { came = ''; o.found(); }
-      render({ announceNow: true });
+      // For a found word, draw immediately (<60ms). For an unknown word that may be a character name, wait for So far first.
+      if (answer.found || !mightBeName) render({ announceNow: true });
 
-      // Merge character-name "So far" when ready (may re-query under canonical name if different).
       const it = await maybeName;
       if (turn !== asked || !leaf) return;
       if (it) {
@@ -331,7 +332,16 @@ export function makeWord(o) {
           if (turn !== asked || !leaf) return;
           if (namedAnswer) lastAnswer = namedAnswer;
         }
-        render({ announceNow: !lastAnswer.found });
+        // For a pure character name (no dictionary entry), gather Elsewhere beside So far before painting so both arrive together.
+        if (!lastAnswer.found) {
+          await fetchPlaces(turn, false, { paint: false });
+          if (turn !== asked || !leaf) return;
+          render({ announceNow: true });
+          return;
+        }
+        render({ announceNow: true });
+      } else if (!answer.found && mightBeName) {
+        render({ announceNow: true });
       }
 
       // Fetch archive places asynchronously so the meaning never waits on SQLite FTS.
