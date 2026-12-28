@@ -584,7 +584,7 @@ try {
     }
 
     // Step back undoes the last batch (leading + chrome quiet) whole, and stays undone after reload.
-    await nav.clickHead(page, '#stamp .st-back');
+    await page.locator('#stamp .st-back').click();
     await page.waitForTimeout(250);
     await page.reload({ waitUntil: 'load' });
     await page.waitForSelector('.page.library .shelf', { timeout: 6000 });

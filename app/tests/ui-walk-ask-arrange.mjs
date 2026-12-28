@@ -334,7 +334,6 @@ try {
       if (!capturedArrangeBody.state || typeof capturedArrangeBody.state !== 'object') {
         throw new Error(`Expected /api/arrange state object, got ${JSON.stringify(capturedArrangeBody)}`);
       }
-      await nav.show(page);
       const stampText = await page.locator('#stamp').innerText();
       if (!/Claude Code/i.test(stampText)) {
         throw new Error(`Expected #stamp to sign with Claude Code, got "${stampText}"`);
@@ -377,7 +376,6 @@ try {
       await page.waitForSelector('#hand[hidden]', { state: 'attached', timeout: 4000 });
 
       // Step back undoes it
-      await nav.show(page);
       await page.locator('#stamp').getByRole('button', { name: /Step back/i }).click();
       await page.waitForFunction(
         (origLeading) => document.getElementById('stamp').hidden &&

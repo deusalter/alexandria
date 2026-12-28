@@ -456,10 +456,8 @@ try {
       hand.direct([{ agent: 'codex', verb: 'graph.direct', target: { graph: 'celestial' }, params: { list }, reason: 'A paper plate.' }]);
     });
     const stamp = page.locator('#stamp');
-    await nav.show(page);
     await stamp.waitFor();
     must(/Codex/.test(await stamp.textContent()), 'nobody signed it');
-    await nav.hide(page);
     // It is kept while you are at another graph, but not with its key open.
     const legend = open =>
       page.waitForFunction(o => document.querySelector('#graph-host iframe:not([hidden])').contentWindow.graph?.legend() === o, open);
@@ -471,10 +469,8 @@ try {
       await ready();
       await legend(false);
     }
-    await nav.show(page);
     await stamp.locator('text=Step back').click();
     await stamp.waitFor({ state: 'hidden' });
-    await nav.hide(page);
   });
 
   await runner.check('a drawing you choose comes before the one an agent chose', async () => {
