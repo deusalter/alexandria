@@ -18,7 +18,7 @@ import { closed, pile, spine } from '../mind/pile.js';
 import { sayUndo } from '../mind/undo.js';
 import { dayOf } from '../morning.js';
 import { newest } from '../newest.js';
-import { comingBack, getOne, NO_AGENT, whoIs } from '../no-agent.js';
+import { comingBack, toAgentsSettings, whoIs } from '../no-agent.js';
 import { count, nothing, toast } from '../pieces.js';
 import { go, hrefFor, replace } from '../router.js';
 import { store } from '../store.js';
@@ -492,7 +492,8 @@ function compose(page) {
   const drawWho = () => {
     who.closest('.en')?.setAttribute('data-agent', carried.agent || '');
     if (!here) return who.replaceChildren();
-    if (!here.length) return who.replaceChildren(NO_AGENT + ' ', getOne());
+    if (!here.length) return who.replaceChildren(toAgentsSettings());
+    if (here.length === 1) return who.replaceChildren();
     who.replaceChildren(
       b(
         [agentName(carried.agent), ' ', arrow()],

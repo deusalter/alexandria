@@ -52,6 +52,39 @@ try {
     await edit('The older words.'); await page.evaluate(() => { location.hash = '#library'; }); await page.waitForSelector('.page.library'); await edit('The newer words.'); await waitForCondition(() => file() === 'The newer words.', 'the second was not saved');
     const again = page.waitForResponse((r) => r.request().method() === 'PATCH' && r.status() === 409); no(); await again; assert.equal(file(), 'The newer words.'); assert.ok(await page.evaluate(() => Object.values(localStorage).some((x) => x.includes('The older words.'))), 'the older ones are not kept');
   });
+  await runner.check('Daybook, folder, Search and Settings Keys stay uncropped at 150% scale and in Legenda', async () => {
+    fs.mkdirSync(path.join(root, 'Reading'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'Reading', 'Soundings.md'), '# Soundings\n\nWalked across the winter harbour to read the tide gauge.\n');
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#human-memory`);
+    await page.waitForSelector('.db-day');
+    await page.evaluate(() => { document.documentElement.style.fontSize = '24px'; window.dispatchEvent(new Event('resize')); });
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const leafW = await page.$eval('.nt-leaf', (el) => el.getBoundingClientRect().width);
+    assert.ok(leafW >= 400, `nt-leaf collapsed at 1280@150% (${Math.round(leafW)}px)`);
+    await page.evaluate(() => { document.documentElement.style.fontSize = ''; window.dispatchEvent(new Event('resize')); });
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const smallBtns = await page.evaluate(() =>
+      [...document.querySelectorAll('button.db-then.is-day, button.sheet-end, button.fe-year, button.p-year, button.p-month')]
+        .filter((b) => { const r = b.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.height < 23.5; })
+        .map((b) => `${b.className}:${Math.round(b.getBoundingClientRect().height)}`)
+    );
+    assert.deepEqual(smallBtns, [], `Daybook buttons shorter than 24px: ${smallBtns.join(', ')}`);
+
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=legenda&light=night#human-memory/f/Reading`);
+    await page.waitForSelector('.fp .ns-title');
+    await page.evaluate(() => document.fonts.ready);
+    const clipY = await page.$eval('.fp .ns-title', (el) => el.scrollHeight - el.clientHeight);
+    assert.ok(clipY <= 4, `Legenda folder title clipped vertically (${clipY}px)`);
+
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=legenda&light=night#settings/keys`);
+    await page.waitForSelector('.set-places button');
+    const narrowKeys = await page.$$eval('.set-places button', (els) =>
+      els.filter((b) => b.getBoundingClientRect().width < 23.5).map((b) => `${b.textContent.trim()}:${Math.round(b.getBoundingClientRect().width)}`)
+    );
+    assert.deepEqual(narrowKeys, [], `Settings Keys buttons narrower than 24px: ${narrowKeys.join(', ')}`);
+  });
   await runner.check('no script error', async () => { assert.deepEqual(errors, []); });
 } finally { await browser?.close(); await srv?.stop(); }
 process.exitCode = runner.finish() ? 1 : 0;

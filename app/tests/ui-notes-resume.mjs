@@ -89,11 +89,60 @@ try {
     await page.waitForSelector('.ns .sheet > p.md-block');
     await waitForCondition(async () => (await page.evaluate(() => Math.abs(document.querySelector('.ns.scroller').scrollTop - 1400))) < 120, 'did not restore scroll position after reload');
 
+    // A transient lookup error must not wipe the saved note or its scroll place
+    let failOnce = true;
+    const handler = route => {
+      if (failOnce && route.request().url().includes('path=')) {
+        failOnce = false;
+        return route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"busy"}' });
+      }
+      return route.continue();
+    };
+    await page.route('**/api/notes/list*', handler);
+    await page.evaluate(() => { location.hash = '#library'; });
+    await page.waitForFunction(() => document.documentElement.dataset.surface === 'library');
+    await page.keyboard.press('4');
+    await page.waitForSelector('.fp-newest .fp-row');
+    await page.unroute('**/api/notes/list*', handler);
+    await page.reload();
+    await page.waitForFunction(() => decodeURIComponent(location.hash) === '#human-memory/n/Novel/Characters/Clara.md');
+    await page.waitForSelector('.ns .sheet > p.md-block');
+    await waitForCondition(async () => (await page.evaluate(() => Math.abs(document.querySelector('.ns.scroller').scrollTop - 1400))) < 120, 'transient error erased saved note/scroll place');
+
     // Pressing stray letters on an open note never edits the note or creates files
     const beforeClara = fs.readFileSync(path.join(root, 'Novel/Characters/Clara.md'), 'utf8');
     await page.keyboard.type('qxz');
     await page.waitForTimeout(250);
     must(fs.readFileSync(path.join(root, 'Novel/Characters/Clara.md'), 'utf8') === beforeClara, 'stray letters modified open note');
+  });
+
+  await runner.check('a fresh archive with no notes opens Notes with New note, never an empty Daybook', async () => {
+    const emptySrv = await startRealServer();
+    const emptyCtx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    try {
+      await authenticateContext(emptyCtx, emptySrv);
+      const ep = await emptyCtx.newPage();
+      ep.setDefaultTimeout(process.env.CI ? 20000 : 9000);
+      ep.on('pageerror', e => errors.push(e.message));
+      await ep.goto(`${emptySrv.baseUrl}/ui/index.html?fresh&nohint&theme=proof&light=night#human-memory`);
+      await ep.waitForSelector('.fp-newest .mbt.main');
+      const state = await ep.evaluate(() => ({
+        hasDaybook: !!document.querySelector('.db'),
+        buttonText: document.querySelector('.fp-newest .mbt.main')?.textContent,
+        activeTag: document.activeElement?.tagName,
+      }));
+      must(!state.hasDaybook, 'fresh archive opened empty Daybook');
+      must(state.buttonText === 'New note', 'missing New note button: ' + state.buttonText);
+      must(state.activeTag !== 'TEXTAREA' && state.activeTag !== 'INPUT', 'focused input on fresh open: ' + state.activeTag);
+      await ep.keyboard.type('qxw');
+      await ep.waitForTimeout(250);
+      const emptyYours = path.join(emptySrv.archiveDir, 'memory', 'yours');
+      const files = fs.existsSync(emptyYours) ? fs.readdirSync(emptyYours).filter(f => f.endsWith('.md')) : [];
+      must(files.length === 0, 'stray letters on fresh archive created daybook file: ' + files);
+    } finally {
+      await emptyCtx.close();
+      await emptySrv.stop();
+    }
   });
 
   await runner.check('Daybook stays reachable from the column without stealing focus, and trashing the last note falls back cleanly', async () => {

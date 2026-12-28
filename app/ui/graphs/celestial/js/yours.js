@@ -39,6 +39,7 @@ export const milkyWay = ({ sky, project, edge, view, bring, light = () => null, 
   const smooth = (v, times) => { for (let t = 0; t < times; t++) { const o = v.slice(); for (let s = 0; s < STEPS; s++) v[s] = (o[(s + STEPS - 1) % STEPS] + 2 * o[s] + o[(s + 1) % STEPS]) / 4; } };
   smooth(bed, 60);
   const read = (v, a) => { const t = ((a / TAU) % 1 + 1) % 1 * STEPS, s = Math.floor(t); return v[s % STEPS] + (v[(s + 1) % STEPS] - v[s % STEPS]) * (t - s); };
+  river.band = { inner, read: (a) => [read(bed, a) - read(wide, a) * 1.28, read(bed, a) + read(wide, a) * 1.28] };
   const dir = (a, off) => { const th = read(bed, a) + off * read(wide, a), s = Math.sin(th); return [Math.cos(a) * s, Math.sin(a) * s, Math.cos(th)]; };
   // A stretch for each folder; the small ones get more than their share, or nobody could read their names.
   const share = folders.map((f) => Math.sqrt(f.notes.length) + 2), all = share.reduce((a, b) => a + b, 0), arcs = [];

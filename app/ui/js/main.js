@@ -20,7 +20,7 @@ import { keeps } from './mind/keeping.js';
 import { start } from './shell.js';
 import { state } from './state.js';
 import { store } from './store.js';
-import { go, redraw } from './router.js';
+import { back, forward, go, redraw, step } from './router.js';
 import { refresh } from './archive.js';
 import { setLight, toggleLight, userSetTheme } from './themes.js';
 
@@ -32,7 +32,11 @@ const writing = () => { if (document.activeElement?.matches('input, textarea, [c
 addEventListener('focusin', writing); writing();
 
 // The desktop window (desktop/main.mjs) works the page through these. Nothing in the page itself uses them.
-window.AX = { state, store, go, commands: { run }, render: redraw, setLight, toggleLight, userSetTheme, live: { refreshCorpus: (changes = []) => refresh(changes) } };
+window.AX = { state, store, go, back, forward, step, commands: { run }, render: redraw, setLight, toggleLight, userSetTheme, live: { refreshCorpus: (changes = []) => refresh(changes) } };
+window.addEventListener('alexandria:nav', (e) => {
+  const d = e.detail;
+  if (d && (d.dir === 'back' || d.dir === 'forward')) step(d.dir, d.via || 'menu');
+});
 
 const isPreview = new URLSearchParams(location.search).has('preview');
 if (isPreview) document.body.classList.add('in-preview');

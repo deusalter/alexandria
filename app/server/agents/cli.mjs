@@ -340,20 +340,72 @@ export async function resolveAgentBinary(agentId) {
   return null;
 }
 
+/**
+ * Parse a local sign-in status check without ever reading or keeping personal fields
+ * (email, org, plan, or paths). Returns true (signed in), false (signed out), or null (unknown).
+ */
+export function parseSignInStatus(agentId, res) {
+  if (!res || res.timedOut) return null;
+  const out = `${res.stdout || ''}\n${res.stderr || ''}`.trim();
+  if (/unknown (?:option|command|subcommand|argument)|unrecognized (?:option|command|argument)|unexpected argument/i.test(out)) {
+    return null;
+  }
+  if (agentId === 'claude') {
+    const raw = String(res.stdout || '').trim();
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw);
+        if (typeof parsed?.loggedIn === 'boolean') return parsed.loggedIn;
+      } catch {}
+    }
+    if (/\bnot logged in\b|\blogged out\b|\bsigned out\b/i.test(out)) return false;
+    if (res.code === 0 && /\blogged in\b/i.test(out)) return true;
+    return null;
+  }
+  if (agentId === 'codex') {
+    if (/\bnot logged in\b|\bsigned out\b|\blogin required\b/i.test(out)) return false;
+    if (res.code === 0) return true;
+    return out ? null : false;
+  }
+  if (agentId === 'antigravity') {
+    if (/\bnot signed in\b|\bnot logged in\b|\bsigned out\b|\blogin required\b/i.test(out)) return false;
+    if (res.code === 0) return true;
+    return out ? null : false;
+  }
+  return null;
+}
+
+const SIGNIN_ARGS = {
+  claude: ['auth', 'status', '--json'],
+  codex: ['login', 'status'],
+  antigravity: ['login', '--status'],
+};
+
+async function checkAgentSignedIn(agentId, bin) {
+  const args = SIGNIN_ARGS[agentId];
+  if (!bin || !args) return null;
+  const res = await runQuick(bin.executable, [...bin.prefixArgs, ...args], 3_000);
+  return parseSignInStatus(agentId, res);
+}
+
 async function probeAgent(agentId) {
   const bin = await resolveAgentBinary(agentId);
-  if (!bin) return { id: agentId, installed: false, version: null, bin: null };
+  if (!bin) return { id: agentId, installed: false, signedIn: false, version: null, bin: null };
   const res = await runQuick(bin.executable, [...bin.prefixArgs, '--version'], PROBE_TIMEOUT_MS);
   // It is there and only slow, as after a start of the computer: it can be asked.
-  if (res.timedOut) return { id: agentId, installed: true, version: null, bin };
-  if (res.code !== 0) return { id: agentId, installed: false, version: null, bin: null };
+  if (res.timedOut) return { id: agentId, installed: true, signedIn: null, version: null, bin };
+  if (res.code !== 0) return { id: agentId, installed: false, signedIn: false, version: null, bin: null };
   const firstLine = (res.stdout || res.stderr || '')
     .split(/\r?\n/)
     .map((l) => l.trim())
     .find(Boolean) || null;
-  if (agentId === 'codex') bin.flags = await codexFlags(bin);
+  const [signedIn, flags] = await Promise.all([
+    checkAgentSignedIn(agentId, bin),
+    agentId === 'codex' ? codexFlags(bin) : Promise.resolve(null),
+  ]);
+  if (agentId === 'codex') bin.flags = flags;
   if (agentId === 'antigravity') bin.flags = { stdin: readsStdin(firstLine) };
-  return { id: agentId, installed: true, version: firstLine, bin };
+  return { id: agentId, installed: true, signedIn, version: firstLine, bin };
 }
 
 /** Antigravity takes a question from its standard input since 1.1.15. A version that cannot be read is taken for a newer one. */
@@ -421,13 +473,13 @@ const warned = new Map();
 const warningsIn = (stderr) => String(stderr || '').split(/[\r\n]+/).map((line) => line.replace(/\x1b\[[0-9;]*m/g, '').trim())
   .filter((line) => /^(?:\W|\d[\dT:.,-]*Z?\]?\s)*warn(?:ing)?\b/i.test(line)).join(' ').slice(0, 300) || null;
 
-export async function listAgents(archiveDir = null) {
+export async function listAgents(archiveDir = null, { force = false } = {}) {
   const [results, sensitivity] = await Promise.all([
-    probeAllAgents(false),
+    probeAllAgents(force),
     archiveDir ? getArchiveSensitivity(archiveDir) : Promise.resolve(null),
   ]);
   const allowedList = sensitivity?.allowedUnisolatedAgents || [];
-  return results.map(({ id, installed, version }) => {
+  return results.map(({ id, installed, signedIn = null, version }) => {
     const iso = getAgentIsolation(id);
     const optedIn = !iso.canReadLocalFiles || allowedList.includes(id);
     const blockedOnArchive = Boolean(iso.canReadLocalFiles && sensitivity?.sensitive && !optedIn);
@@ -435,6 +487,7 @@ export async function listAgents(archiveDir = null) {
     return {
       id,
       installed,
+      signedIn: installed ? signedIn : false,
       version,
       warning: warned.get(id) || null,
       keepsCopy: id === 'antigravity' && !homeOfItsOwn,
