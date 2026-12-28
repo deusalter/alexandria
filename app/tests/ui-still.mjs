@@ -30,6 +30,8 @@ try {
     await app.context.close();
   }));
 
+  // Notes can open to a folder or the last note. The files written below belong to the daybook.
+  const days = '#human-memory/daybook';
   // An entry written by another program: the window is told of it, and keeps it until you are done.
   const elsewhere = async (app, title) => {
     const before = await app.page.evaluate(() => window.__told || 0), slug = title.toLowerCase().replaceAll(' ', '-');
@@ -51,13 +53,13 @@ try {
     await still(app, 'Graph', '#graph');
     await elsewhere(app, 'The buoy came back');
     await app.quiet('Graph, after something came');
-    await app.go('#human-memory'); await shows(app, 'The buoy came back');
+    await app.go(days); await shows(app, 'The buoy came back');
     await still(app, 'Library after the Graph', '#library');
     await app.context.close();
   });
 
   await runner.check('what comes from elsewhere waits for you without looking again and again', async () => {
-    const app = await openWatched(browser, srv, { address: '#human-memory' });
+    const app = await openWatched(browser, srv, { address: days });
     await app.page.route('**/api/agents', (r) => r.fulfill({ json: { agents: [{ id: 'claude', name: 'Claude', installed: true, supported: true }] } })); // one to ask, on any computer; nothing is asked
     await app.quiet('Notes');
     await app.page.keyboard.press('Escape'); // out of today, where the caret is
@@ -82,7 +84,7 @@ try {
   });
 
   await runner.check('what came while you began something is read once when you are done', async () => {
-    const app = await openWatched(browser, srv, { address: '#human-memory' });
+    const app = await openWatched(browser, srv, { address: days });
     await app.page.route('**/api/agents', (r) => r.fulfill({ json: { agents: [{ id: 'claude', name: 'Claude', installed: true, supported: true }] } }));
     await app.quiet('Notes');
     let reads = 0, go;
@@ -104,6 +106,17 @@ try {
     await app.quiet('Notes, after both were shown');
     assert.equal(reads, 1, 'times it was read');
     await app.context.close();
+  });
+
+  await runner.check('a note open for reading shows an edit from another program, then rests', async () => {
+    const app = await openWatched(browser, srv, { address: '#human-memory/n/Harbours/Tides.md' });
+    try {
+      await shows(app, 'Twice a day');
+      await app.quiet('A note before the change');
+      fs.writeFileSync(path.join(dir, 'memory', 'notes', 'Harbours', 'Tides.md'), '# Tides\n\nThe flood began at noon.\n');
+      await shows(app, 'The flood began at noon');
+      await app.quiet('A note after the change');
+    } finally { await app.context.close(); }
   });
 
   await runner.check('a file that needs a look is not asked after while you write', async () => {
