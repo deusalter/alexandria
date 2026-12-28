@@ -318,15 +318,24 @@ export function makeContents(o) {
       embedded = false; openedAt = null; el.classList.remove('embedded'); o.host.append(el); open = false; el.hidden = true; o.onLayout?.();
     }
   }
+  let postShowFrame = 0;
   function show(by, at) {
     from = by || null; was = o.spot(); openedAt = st().selection.main.head; trail = []; editingKey = null; setSwitching(at === 'projects'); setBookEdit(at === 'title');
-    open = true; el.hidden = false; resize(); o.onLayout?.(); rows = []; draw(); o.noteDay(); probeTools(); notes.ensure();
-    if (at === 'notes') setTab('notes', false); else { setTab('chapters', false); rows[on]?.el.scrollIntoView({ block: 'center' }); }
+    open = true; resize(); rows = []; draw();
+    if (at === 'notes') { notes.ensure(); setTab('notes', false); } else setTab('chapters', false);
+    el.hidden = false; o.onLayout?.();
     (at === 'title' ? title : at === 'notes' ? notes.search : at === 'projects' ? switcher.querySelector('button') || list : list).focus({ preventScroll: true });
+    cancelAnimationFrame(postShowFrame);
+    postShowFrame = requestAnimationFrame(() => {
+      postShowFrame = 0;
+      if (dead || !open) return;
+      if (at !== 'notes') rows[on]?.el.scrollIntoView({ block: 'center' });
+      o.noteDay(); probeTools(); if (at !== 'notes') notes.ensure();
+    });
   }
-  function close(quiet) { if (!open) return; if (el.contains(document.activeElement) && document.activeElement.matches('input, textarea')) document.activeElement.blur(); commit(); editingKey = null; setSwitching(false); setBookEdit(false); placeCard(); if (embedded) return; open = false; clearTimeout(wait); el.hidden = true; o.onLayout?.(); if (!quiet) o.onClose(from); else o.onClose(null); }
+  function close(quiet) { if (!open) return; cancelAnimationFrame(postShowFrame); postShowFrame = 0; if (el.contains(document.activeElement) && document.activeElement.matches('input, textarea')) document.activeElement.blur(); commit(); editingKey = null; setSwitching(false); setBookEdit(false); placeCard(); if (embedded) return; open = false; clearTimeout(wait); el.hidden = true; o.onLayout?.(); if (!quiet) o.onClose(from); else o.onClose(null); }
   // A chapter begun where you were writing starts with your template too.
   const started = (n) => { draw('c' + n); names.fill(n); };
   if (o.embedded && (o.embedHost || o.host)) placeIn(o.embedHost || o.host);
-  return { el, show, close, draw, leap, sums, later, resize, commit, started, setTab, placeIn, refreshNotes: () => notes.refresh(), focus: () => (tab === 'notes' ? notes.search : list).focus({ preventScroll: true }), get open() { return open; }, get embedded() { return embedded; }, get tab() { return tab; }, destroy() { dead = true; clearTimeout(wait); notes.destroy(); el.remove(); } };
+  return { el, show, close, draw, leap, sums, later, resize, commit, started, setTab, placeIn, refreshNotes: () => notes.refresh(), focus: () => (tab === 'notes' ? notes.search : list).focus({ preventScroll: true }), get open() { return open; }, get embedded() { return embedded; }, get tab() { return tab; }, destroy() { dead = true; cancelAnimationFrame(postShowFrame); clearTimeout(wait); notes.destroy(); el.remove(); } };
 }
