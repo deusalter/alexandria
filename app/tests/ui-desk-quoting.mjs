@@ -37,8 +37,14 @@ const checks = [
       await pane.getByRole('button', { name: 'Type', exact: true }).click();
       await pane.locator('.type-sheet').waitFor();
       equal(await width(), before, 'book beside a draft at ' + w);
-      await p.keyboard.press('Escape');
+      await pane.locator('.face-option').first().focus();
+      await p.keyboard.press('Alt+y');
+      ok(await pane.locator('.type-sheet').isHidden(), 'Alt Y closes Beside Type from its faces');
     }
+    await pane.getByRole('button', { name: 'Type', exact: true }).click();
+    await pane.locator('.face-option').first().focus();
+    await p.keyboard.press('Control+f');
+    ok(await pane.getByRole('combobox', { name: 'Find in this book' }).isVisible(), 'search belongs to the book');
   }),
   () => check('leaving words out and adding your own in brackets is fair; another word is not', () => {
     const book = 'for this discovery of yours will create forgetfulness in the learners\' souls'; equal(['this discovery … will create forgetfulness', '[T]his discovery of yours', 'in the learners’ souls', 'this invention of yours', '…', 'forgetfulness … discovery', '« this discovery of yours »', "'this discovery … forgetfulness'"].map((x) => fair(x, book)), [true, true, true, false, false, false, true, true], 'fair');

@@ -50,7 +50,12 @@ await check('Look keeps the spines, dismisses with Escape, and the bar fits even
   const which = p.locator('.set-face').last(), original = await which.innerText();
   ok(original && original !== 'As the theme', 'the face is named');
   ok(await which.evaluate(x => x.getBoundingClientRect().bottom <= innerHeight), 'Names and buttons below the fold');
-  await which.click(); await p.locator('.set-nav a.on').focus(); await p.keyboard.press('Escape');
+  const font = () => which.evaluate(el => getComputedStyle(el).fontFamily);
+  const beforeFace = await font();
+  await which.click(); await pick(p, 'Courier Prime').focus();
+  ok((await font()).includes('Courier Prime'), 'sampled in Settings');
+  await p.locator('.set-nav a.on').focus();
+  equal(await font(), beforeFace, 'leaving the list restores the interface face'); await p.keyboard.press('Escape');
   ok(await p.locator('.looks').isVisible() && await which.evaluate(x => x === document.activeElement), 'the spines or focus did not come back');
   for (const name of ['OpenDyslexic', 'Courier Prime', 'As the theme']) {
     await which.click(); await pick(p, name).click();
@@ -65,7 +70,14 @@ await check('a draft changes its letters without changing a word', async () => {
   const p = await t.page('#studio/ms-the-salt-assize/07', { ready: '.cm-content' });
   const text = () => p.evaluate(() => AX.state.page.view.state.doc.toString());
   const before = await text(), title = p.locator('.writing-page .ed-opening'), original = await adjustment(title);
-  await open(p); await pick(p, 'Courier Prime').click();
+  await open(p);
+  const font = () => p.locator('.cm-scroller').first().evaluate(el => getComputedStyle(el).fontFamily);
+  const beforeFace = await font();
+  await pick(p, 'Courier Prime').focus();
+  ok((await font()).includes('Courier Prime'), 'sampled in the draft');
+  await pick(p, 'On this computer').focus();
+  equal(await font(), beforeFace, 'leaving the list restores the writing face');
+  await pick(p, 'Courier Prime').click();
   ok(await p.locator('.cm-scroller').first().evaluate(el => getComputedStyle(el).fontFamily.includes('Courier Prime')), 'draft did not change face');
   equal(await adjustment(p.locator('.cm-scroller')), '0.47', 'fallback letters in the draft');
   equal(await adjustment(title), original, 'a chapter title changed size');
