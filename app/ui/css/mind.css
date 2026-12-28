@@ -754,9 +754,16 @@ a.fp-row:hover b { text-decoration: underline; text-underline-offset: 3px; text-
 .mv-found-name { font: var(--title-weight, 400) var(--t-5)/var(--l-5) var(--f-display); font-style: var(--title-style, normal); color: var(--ground-ink); }
 .mv-found-path { font: var(--t-1)/var(--l-1) var(--f-mono); color: var(--ground-soft); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mv-manual { display: flex; flex-direction: column; align-items: inherit; gap: var(--s-4); width: 100%; }
+.mv-manual.has-chooser { gap: var(--s-5); }
+.mv-row { display: flex; align-items: baseline; justify-content: center; gap: var(--s-3); width: min(100%, calc(420 * var(--u))); }
+.mv-manual.has-chooser .mv-where { font-size: var(--t-2); height: var(--control-h); color: var(--ground-soft); border-bottom-color: color-mix(in srgb, var(--rule) 75%, transparent); text-align: center; }
+.mv-manual.has-chooser .mv-where:focus { color: var(--ground-ink); }
+.mv-go { flex: 0 0 auto; white-space: nowrap; }
+.mv-manual.has-chooser .mv-go { font-size: var(--t-2); color: var(--ground-ink); text-decoration: underline; text-underline-offset: .22em; }
+.mv-go[hidden] { display: none; }
 .mv-other { color: var(--ground-soft); font-size: var(--t-2); }
 .mv-other:hover { color: var(--ground-ink); }
-.mv-where { width: var(--dialog-w); max-width: 100%; border: 0; border-bottom: 1px solid var(--rule); background: none; color: inherit; font: var(--t-4)/1 var(--f-label); height: var(--action-h); text-align: center; }
+.mv-where { flex: 1 1 auto; min-width: 0; width: var(--dialog-w); max-width: 100%; border: 0; border-bottom: 1px solid var(--rule); background: none; color: inherit; font: var(--t-4)/1 var(--f-label); height: var(--action-h); text-align: center; }
 .mind .mv-where:is(:focus, :focus-visible) { outline: none !important; border-color: var(--focus, var(--accent)); box-shadow: 0 1px 0 var(--focus, var(--accent)) !important; }
 .mv-where::placeholder { color: var(--ground-soft); opacity: 1; }
 .mind .mv-error { font: var(--t-3)/1.4 var(--f-label); color: var(--ground-ink); max-width: 60ch; }

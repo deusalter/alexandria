@@ -928,7 +928,7 @@ export function column(P) {
         moving ? null : keyedEl('hr:root', h('hr')),
         tree,
         moving ? null : keyedEl('make:folder', b('New folder', () => newFolder(P, ''), 'nc-make')),
-        moving ? null : keyedEl('make:obsidian', h('a', { class: 'mbt nc-make', href: HOME + '/movein', 'aria-current': day === 'movein' ? 'page' : null }, 'From Obsidian')),
+        moving ? null : keyedEl('make:obsidian', h('a', { class: 'mbt nc-make', href: HOME + '/movein', 'aria-current': day === 'movein' ? 'page' : null }, 'Bring in a folder')),
         P.folder || moving || P.newest ? null : keyedEl('recent', h('div', { class: 'nc-recent' })),
       ].filter(Boolean),
     );
