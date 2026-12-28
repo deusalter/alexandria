@@ -1461,9 +1461,30 @@ export function mountDetails(page, app, w) {
     else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); app.go(`#reader/${chaps[keyChapIdx].id}`); }
   });
 
-  // ---- Load reading sessions & opening/paused excerpt asynchronously ----
+  // ---- Load reading sessions, on-demand chapter headings (outside toc), & opening/paused excerpt ----
   rebuildData();
   renderAll();
+
+  if (!w._chapterHeadingsLoaded && pageModel.chapters.some(c => !c.label)) {
+    api('GET', '/api/works/' + encodeURIComponent(w.id) + '/texts').then(res => {
+      if (dead) return;
+      const headings = w._chapterHeadings ? { ...w._chapterHeadings } : {};
+      let changed = false;
+      for (const t of res?.texts || []) {
+        if (!t?.id) continue;
+        const heading = [t.title, t.label].map(s => String(s || '').trim()).find(s => s && s !== t.id);
+        if (heading && headings[t.id] !== heading) { headings[t.id] = heading; changed = true; }
+      }
+      w._chapterHeadings = headings;
+      w._chapterHeadingsLoaded = true;
+      if (!changed) return;
+      const prevFocus = document.activeElement;
+      const wasOnFocusLink = prevFocus && focusEl.contains(prevFocus);
+      rebuildData();
+      renderAll();
+      if (wasOnFocusLink) focusEl.querySelector('.bs-focus-link')?.focus({ preventScroll: true });
+    }).catch(() => {});
+  }
 
   api('GET', '/api/reading/sessions?book=' + encodeURIComponent(w.id)).then(res => {
     if (dead) return;

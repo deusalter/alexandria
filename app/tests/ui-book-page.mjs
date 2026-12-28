@@ -358,7 +358,19 @@ try {
     const nestedMetaPath = path.join(srv.archiveDir, 'books', nestedWork.id, 'meta.json');
     const nestedMeta = JSON.parse(await fs.readFile(nestedMetaPath, 'utf8'));
     const [nc1, nc2, ncUnnamed, ncHeaded] = nestedMeta.toc.map(t => t.textId);
-    // Nested TOC includes Canto I and Canto II under INFERNO, omits ncHeaded (which still has its own heading in the index)
+    // Make the 3rd chapter genuinely unnamed on disk (empty title/label) so it counts for pages without getting a row
+    const nestedTextDir = path.join(srv.archiveDir, 'books', nestedWork.id, 'text');
+    const nestedFiles = (await fs.readdir(nestedTextDir)).filter(f => f.endsWith('.json')).sort();
+    for (const f of nestedFiles) {
+      const p = path.join(nestedTextDir, f);
+      const raw = JSON.parse(await fs.readFile(p, 'utf8'));
+      if (raw.id === ncUnnamed) {
+        raw.title = ncUnnamed;
+        raw.label = '';
+        await fs.writeFile(p, JSON.stringify(raw, null, 2));
+      }
+    }
+    // Nested TOC includes Canto I and Canto II under INFERNO, omits ncUnnamed and ncHeaded (which still has its own heading in the index)
     nestedMeta.toc = [{
       label: 'INFERNO',
       textId: nc1,
@@ -370,28 +382,24 @@ try {
       ],
     }];
     await fs.writeFile(nestedMetaPath, JSON.stringify(nestedMeta, null, 2));
-    // Wait for watcher to reindex the edited meta.json, then open the book page
+    // Wait for watcher to reindex the edited meta.json + text, then open the book page
     await page.waitForTimeout(300);
     await open(`library/${nestedWork.id}/details`, 'proof', 'night');
     await page.waitForSelector('.bs-tab');
     await page.waitForFunction(
       (id) => {
         const w = window.ALEXANDRIA?.get?.(id);
-        return Array.isArray(w?.pageChapters) && w.pageChapters.length === 4 && w.pageChapters[3][2] === 'Epilogue Note';
+        return Array.isArray(w?.pageChapters) && w.pageChapters.length === 4 && w.pageChapters[0] === 0 && w.pageChapters[1] === 1 && w._chapterHeadingsLoaded;
       },
       nestedWork.id,
       { timeout: 10000 },
     );
-    // Remove heading on the 3rd pageChapters entry to verify an unnamed text counts for pages without getting a row or leaking its id
-    await page.evaluate(({ id, ncUnnamed }) => {
-      const w = window.ALEXANDRIA.get(id);
-      w.pageChapters = w.pageChapters.map(row => (row[0] === ncUnnamed ? [row[0], row[1]] : row));
-    }, { id: nestedWork.id, ncUnnamed });
-    await page.evaluate((id) => { location.hash = `#library`; setTimeout(() => { location.hash = `#library/${id}/details`; }, 30); }, nestedWork.id);
-    await page.waitForSelector('.bs-tab');
-    await page.waitForTimeout(250);
     await page.locator('.bs-tab', { hasText: /part|chapter/i }).click();
-    await page.waitForSelector('.bs-chap');
+    await page.waitForFunction(
+      () => [...document.querySelectorAll('.bs-chap .bs-chap-name')].some(el => el.textContent.trim() === 'Epilogue Note'),
+      null,
+      { timeout: 10000 },
+    );
     // Sweep keyboard focus on the book canvas to make sure announcements never leak raw ids either
     await page.locator('.bs-canvas-wrap').focus();
     await page.keyboard.press('ArrowRight');
