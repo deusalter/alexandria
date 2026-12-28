@@ -334,6 +334,66 @@ try {
     const bareText = await page.locator('.page.book-sheet').innerText();
     ok(!bareText.includes('~1 page') && !bareText.includes('Page 1'), `bare book invented pages: ${bareText}`);
     ok(bareText.includes('Added today'), `bare book missing Added today: ${bareText}`);
+    ok((await page.locator('.bs-head .primary').innerText()).trim() === 'Open', 'bare book with 0 chapters should say Open');
+  });
+
+  await runner.check('openLabel says Read on first paint with lean chapterCount even when anchorTexts is empty', async () => {
+    const labels = await page.evaluate(async () => {
+      const { openLabel } = await import('/ui/js/router.js');
+      return {
+        lean: openLabel({ id: 'w-lean-test', title: 'Lean Book', chapterCount: 12, anchorTexts: [], status: 'unread', progress: 0 }),
+        bare: openLabel({ id: 'w-bare-test', title: 'Bare Book', chapterCount: 0, anchorTexts: [], status: 'unread', progress: 0 }),
+      };
+    });
+    ok(labels.lean === 'Read', `expected Read for lean work with chapterCount > 0, got ${labels.lean}`);
+    ok(labels.bare === 'Open', `expected Open for work with 0 chapters, got ${labels.bare}`);
+  });
+
+  await runner.check('from the Reader, one press on the book name opens the book page, and Back or Escape returns to the exact line you were reading', async () => {
+    // Create a tall chapter so scrolling reaches a middle paragraph distinctly below the top
+    const tallBody = Array.from({ length: 36 }, (_, i) => `Paragraph ${i + 1}: The lantern swung above the oak table while the tide turned along the stone quay and the harbour bell struck twice in the cold air.`);
+    const { work: readerBook } = await importEpubApi(srv.baseUrl, createSampleEpub({
+      title: 'Harbour Watch',
+      author: 'M. Halstead',
+      year: '1912',
+      chapters: [
+        { title: 'Chapter 1. The Quay', body: tallBody },
+        { title: 'Chapter 2. The Bell', body: tallBody },
+      ],
+    }), 'harbour-watch.epub');
+    const rMeta = JSON.parse(await fs.readFile(path.join(srv.archiveDir, 'books', readerBook.id, 'meta.json'), 'utf8'));
+    const ch1 = rMeta.toc[0].textId;
+    const ch2 = rMeta.toc[1].textId;
+
+    // 1. Mid-chapter in chapter 2: click the book name in the Reader foot -> book page -> Back -> exact paragraph
+    await open(`reader/${ch2}`, 'proof', 'night');
+    await page.waitForSelector('.page.reader .blk');
+    await page.waitForSelector('.read-foot .read-book');
+    await page.locator('.page-run').evaluate(el => { el.scrollTop = 950; });
+    await page.waitForFunction(() => Boolean(AX.state.page?.flow?.place?.()?.block));
+    await page.waitForTimeout(320);
+    const spot = await page.evaluate(() => AX.state.page.flow.place());
+    ok(spot && spot.textId === ch2 && spot.block && !spot.block.endsWith(':1'), `did not scroll into middle of chapter: ${JSON.stringify(spot)}`);
+
+    await page.locator('.read-foot .read-book').click();
+    await page.waitForSelector('.page.book-sheet .bs-title');
+    ok(page.url().includes(`#library/${readerBook.id}/details`), `expected book page, got ${page.url()}`);
+    ok((await page.locator('.bs-title').innerText()).includes('Harbour Watch'), 'wrong book page opened');
+
+    await page.locator('#back').click();
+    await page.waitForFunction(({ textId, block }) => {
+      const p = AX.state.page?.flow?.place?.();
+      return Boolean(p && p.textId === textId && p.block === block);
+    }, { textId: spot.textId, block: spot.block }, { timeout: 10000 });
+
+    // 2. Opening page book title link -> book page -> Escape -> back to Reader chapter 1
+    await open(`reader/${ch1}`, 'mordant', 'day');
+    await page.waitForSelector('.book .book-title-link');
+    await page.locator('.book .book-title-link').click();
+    await page.waitForSelector('.page.book-sheet .bs-title');
+    ok(page.url().includes(`#library/${readerBook.id}/details`), `title click did not open book page: ${page.url()}`);
+    await page.keyboard.press('Escape');
+    await waitForCondition(() => page.url().includes(`#reader/${ch1}`), `Escape did not return to Reader: ${page.url()}`);
   });
 
   await runner.check('zero uncaught page errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));

@@ -120,9 +120,11 @@ export function mount(host, route, ctx) {
   const tuned = () => { const t = ctx.tuned?.() || {}; return fit({ ...type, edge: edge(), ...Object.fromEntries(Object.entries(t).filter(([, v]) => v != null)), ...(scan && { turned: false }) }); };
   let bookPages = null;
   const usingPrintPages = () => Boolean(printPages && bookPages?.hasPrintPages());
+  const bookHref = !ctx.quote && !book.work.guide ? `#library/${encodeURIComponent(book.work.id)}/details` : null;
+  const openBookPage = bookHref ? () => ctx.go(bookHref) : null;
   const flow = makeFlow(scroller, {
     said: ctx.announce, beside: Boolean(ctx.quote),
-    chapters: book.chapters, load: book.load, book: ctx.quote || scan ? null : book.work, type: tuned(), scale: ctx.scale, asset: ctx.asset && ((src) => ctx.asset(book.work.id, src)), colophon, endsAt: ctx.quote || scan || book.work.guide ? null : book.chapters[endsWith(book.chapters)]?.id, end: () => ctx.end?.(book.work), keys: book.work.guide ? keyLabel : null,
+    chapters: book.chapters, load: book.load, book: ctx.quote || scan ? null : book.work, bookHref, onBookOpen: openBookPage, scan, type: tuned(), scale: ctx.scale, asset: ctx.asset && ((src) => ctx.asset(book.work.id, src)), colophon, endsAt: ctx.quote || scan || book.work.guide ? null : book.chapters[endsWith(book.chapters)]?.id, end: () => ctx.end?.(book.work), keys: book.work.guide ? keyLabel : null,
     notesUnder: () => ctx.notesUnder?.(), foldLeft: () => ctx.foldLeft?.(),
     items(P) { notes.items(P); voices(P); },
     furniture: (P) => ctx.furniture?.(P), opens: (P) => ctx.opens?.(P, book.work, { n: book.chapters.findIndex((c) => c.id === P.id), of: book.chapters.length }), onProgress() {},
@@ -184,6 +186,19 @@ export function mount(host, route, ctx) {
 
   // ---- where you are ----
   let pace, placed = null, marked = null;
+  const bookTitle = book.work.short || book.work.title || '';
+  const bookLink = bookHref && bookTitle
+    ? h('a', {
+        class: 'read-book' + (capitals(bookTitle) ? ' capitals' : ''),
+        href: bookHref,
+        title: book.work.title || bookTitle,
+        onclick: (e) => {
+          if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+          e.preventDefault();
+          ctx.go(bookHref);
+        },
+      }, h('bdi', null, printed(bookTitle, book.lang)))
+    : null;
   const count = h('span', { class: 'read-n', title: 'Go to page (G)', onclick: () => { if (!scan) toggleGoto(count); } });
   const leftEl = h('span', { class: 'read-left', hidden: true });
   const stateOf = (p = at) => (p ? { block: p.block, at: p.at, ...(scan && original ? { leaf: original.page } : {}), ...visiting() } : null);
@@ -210,8 +225,22 @@ export function mount(host, route, ctx) {
     const name = top ? '' : c.title || c.label;
     const from = trail.at(-1), to = from && 'Back to ' + (from.textId === from.to ? 'where you were' : printed(book.chapter(from.textId).label || book.chapter(from.textId).title, book.lang)), says = to || name;
     // Set only when it says something else: each word put on the page is work for all of it, and a button you stand on stays.
-    if (says !== placed && to) place.replaceChildren(h('button', { type: 'button', class: 'way-back', ...keyed('Alt ←'), onclick: back }, to), count, leftEl);
-    else if (says !== placed) place.replaceChildren(...(name ? [h('bdi', { class: 'read-name' + (capitals(name) ? ' capitals' : '') }, printed(name, book.lang))] : []), count, leftEl);
+    const tail = [place.querySelector('.read-time'), place.querySelector('.read-year')].filter(Boolean);
+    if (says !== placed && to) {
+      place.replaceChildren(
+        ...(bookLink ? [bookLink, h('span', { class: 'read-sep', 'aria-hidden': 'true' }, '·')] : []),
+        h('button', { type: 'button', class: 'way-back', ...keyed('Alt ←'), onclick: back }, to),
+        count, leftEl, ...tail,
+      );
+    } else if (says !== placed) {
+      const sameTitle = (a, b) => String(a || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim() === String(b || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+      const showName = name && (!bookLink || !sameTitle(name, bookTitle));
+      place.replaceChildren(
+        ...(bookLink ? [bookLink] : []),
+        ...(showName ? [...(bookLink ? [h('span', { class: 'read-sep', 'aria-hidden': 'true' }, '·')] : []), h('bdi', { class: 'read-name' + (capitals(name) ? ' capitals' : '') }, printed(name, book.lang))] : []),
+        count, leftEl, ...tail,
+      );
+    }
     if (count.textContent !== where) count.textContent = where;
     if (leftEl.textContent !== leftText) leftEl.textContent = leftText;
     leftEl.hidden = !leftText;

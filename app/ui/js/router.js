@@ -422,7 +422,7 @@ export function openLabel(w) {
   if (through(w)) return 'Read again';
   const text = leftAt(w);
   if (text) return 'Continue' + (text.label && text.label.length <= 24 && chapterCount(w) > 1 ? ', ' + text.label.replace(/^Chapter/, 'chapter') : '');
-  return (w.anchorTexts || []).length ? 'Read' : 'Open';
+  return chapterCount(w) ? 'Read' : 'Open';
 }
 /** Where anything in the archive can be seen, by its id. */
 export function hrefFor(id) {
