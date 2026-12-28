@@ -535,19 +535,46 @@ const cam = { x: 0, y: 0, logZ: 0, tLogZ: 0, vx: 0, vy: 0, anchor: null, drag: f
 let z0 = 1, home = { x: 0, y: 0, z: 1 };
 const foot = () => (HOSTED ? Math.min(64, Hc * 0.12) : 0);   // the app's line stands there, over the plate: nothing that is written lies under it
 let below = 0;   // how much of the foot the app says it covers
+/** How large the title of a large shape is written, in the window's pixels. */
+const titlePx = (share) => Math.max(22, Math.round(Math.min(Wc, Hc) * share));
+/** What the only book covers on the map, from the tip of its hill to the last ring on the water round it. */
+let only = null;
+function reachOfOnly() {
+  const { D, m, wide } = ground(), r = [Infinity, Infinity, -Infinity, -Infinity];
+  for (let y = 0; y < m; y++) for (let x = 0; x < m; x++) {
+    const d = D[y * m + x]; if (d < 0.0041) continue;   // where the swell ends (gl.js)
+    const wx = bounds[0] + x * wide, wy = bounds[1] + y * wide;
+    r[0] = Math.min(r[0], wx); r[1] = Math.min(r[1], wy - stepOf(1 - Math.exp(-d)) / 6 * high); r[2] = Math.max(r[2], wx); r[3] = Math.max(r[3], wy);
+  }
+  return only = r[0] <= r[2] ? [r[0] - wide, r[1] - wide, r[2] + wide, r[3] + wide] : null;   // it ends somewhere before the next point of the grid
+}
+/** One book fills the window by itself: seen whole, with its name on a line of its own between it and what the app covers at the foot. */
+function fitOnly() {
+  const top = 12, floor = Math.max(foot(), below) + 4, name = Math.ceil(1.35 * titlePx(0.035)) + 26;
+  for (const again of [false, true]) {
+    if (again) measureHigh(); else high = 0;
+    const own = reachOfOnly(); if (!own) return false;
+    let [x0, y0, x1, y1] = own, line = name;
+    if (notePlot) { x0 = Math.min(x0, world.mx0); y0 = Math.min(y0, world.my0); x1 = Math.max(x1, world.mx1); if (world.my1 > y1) { line = Math.max(0, name - (world.my1 - y1) * z0); y1 = world.my1; } }
+    const free = Hc - top - floor - line;
+    z0 = Math.min((Wc - 40) / (x1 - x0), free / (y1 - y0));
+    home = { x: (x0 + x1) / 2, y: (y0 + y1) / 2 + ((floor + line - top) / 2) / z0, z: z0 };
+  }
+  return true;
+}
 const zoom = () => Math.exp(cam.logZ);
 function fit(snap) {
   const x0 = Math.min(world.fx0, world.mx0 ?? world.fx0), x1 = Math.max(world.fx1, world.mx1 ?? world.fx1);
   const y0 = Math.min(world.fy0, world.my0 ?? world.fy0), y1 = Math.max(world.fy1, world.my1 ?? world.fy1);
   const w = Math.max(1, x1 - x0), h = Math.max(1, y1 - y0);
   const padX = EMBED ? (C <= 8 ? 56 : 24) : 40;
-  const padY = EMBED ? (C === 1 ? 120 : C <= 8 ? 44 : 28) : 52;
-  // One book fills the window by itself: its hill rises above its ground, and its name is as large as ever and needs a line of its own below.
-  const footGap = foot() + (!EMBED || C > 8 ? 0 : C === 1 ? 56 : 14);
+  const padY = EMBED ? (C <= 8 ? 44 : 28) : 52;
+  const footGap = foot() + (!EMBED || C > 8 ? 0 : 14);
   z0 = EMBED
     ? Math.min((Wc - padX) / (w * 1.05), (Hc - padY - footGap) / (h * 1.07))
     : Math.min((Wc - padX) / (w * 1.04), (Hc - padY) / (h * 1.05));
-  home = { x: (x0 + x1) / 2 + (EMBED ? 0 : 8 / z0), y: (y0 + y1) / 2 - (EMBED ? 0 : 4 / z0) + (footGap / 2 - (EMBED && C === 1 ? 14 : 0)) / z0, z: z0 };
+  home = { x: (x0 + x1) / 2 + (EMBED ? 0 : 8 / z0), y: (y0 + y1) / 2 - (EMBED ? 0 : 4 / z0) + footGap / 2 / z0, z: z0 };
+  if (EMBED && C === 1) fitOnly();
   if (snap) { cam.x = home.x; cam.y = home.y; cam.logZ = cam.tLogZ = Math.log(z0); }
 }
 const ratio = () => zoom() / z0;
@@ -963,7 +990,6 @@ function drawOverlay(v, sem, now) {
         [dx * 1.68 + w / 2, dy * 1.68 + h / 2], [-dx * 1.68 - w / 2, dy * 1.68 + h / 2],
       ];
     };
-    const shortSide = Math.min(Wc, Hc);
     const labelPx = Wc >= 2200 ? 15 : (Wc >= 1850 ? 13 : 11);
     const minorBmp = (c) => {
       if (v.P >= 4) {
@@ -992,7 +1018,7 @@ function drawOverlay(v, sem, now) {
         // Scale major serif titles with the viewport: 3.0%–3.5% of the shorter side, never under 22 px.
         const weightRatio = ownRank(c) > 0 ? 1 : (c.size / maxS);
         const frac = v.P >= 4 ? (0.030 + 0.005 * weightRatio) : (0.028 + 0.007 * Math.sqrt(weightRatio));
-        const cssPx = Math.max(22, Math.round(shortSide * frac));
+        const cssPx = titlePx(frac);
         const sizes = [...new Set([cssPx, Math.max(22, Math.round(cssPx * 0.9))])];
         for (const px of sizes) {
           options.push(() => {
@@ -1016,8 +1042,8 @@ function drawOverlay(v, sem, now) {
       };
       const curRise = land && land.up ? CL.map((cl) => stepOf(toneOn(cl.x, cl.y)) / 6 * land.up * land.cell * v.scale) : null;
       const tryOne = (b, ci, relax = false) => {
-        // the only book has its name right below its hill, which stands a sixth further down than its ground reaches
-        const list = (b.places ||= [...(C === 1 && world.my1 ? [[0, Math.ceil(1.16 * (world.my1 - c.y) * v.scale) + 2 + b.h / 2]] : []), ...cands(rr, b.w, b.h)]);
+        // the only book has its name right below it
+        const list = (b.places ||= [...(only ? [[((only[0] + only[2]) / 2 - c.x) * v.scale, Math.ceil((only[3] - c.y) * v.scale) + 1 + b.h / 2]] : []), ...cands(rr, b.w, b.h)]);
         if (ci >= list.length) return null;
         const [ox, oy] = list[ci];
         const x = Math.round(bx + ox - b.w / 2), y = Math.round(by + oy - b.h / 2), q = [x, y, x + b.w, y + b.h];
@@ -3477,7 +3503,7 @@ const joinApp = () => mine.join({
   chooseLink: (e) => { linkEdge = e; if (e < 0 && selected < 0) lastFree = null; syncFocus(); }, freed: (free) => { lastFree = free; }, light: (set) => { litSet = set; syncFocus(); },
   bring: (list, free) => bringPoints(list.map((i) => [X[i], Y[i]]), free),
   at(i) { if (i < 0 || i >= N || !state.view || !isThere(i)) return null; const v = state.view, [bx, by] = seenAt(v, i), sx = bufToCss(v, bx), sy = bufToCss(v, by); return sx >= 0 && sx <= Wc && sy >= 0 && sy <= Hc ? [sx, sy] : null; },
-  below: (px) => { below = px; lastDeclutter = 0; },
+  below: (px) => { const was = below; below = px; lastDeclutter = 0; if (only && px !== was) handleResize(); },
   view: () => { if (syncFly()) sched.wake(); return { x: cam.x, y: cam.y, logZ: cam.logZ }; },
   giveBack: (v) => { cam.brought = false; lastFree = null; flyTo(v.x, v.y, Math.exp(v.logZ), { ms: 600 }); },
   move: (dx, dy) => { cam.brought = false; cam.fly = null; cam.x += dx * Wc / zoom(); cam.y += dy * Hc / zoom(); },
