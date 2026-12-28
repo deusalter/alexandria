@@ -17,7 +17,9 @@ import { offerSkills } from './project-rules.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { askServer, newRun, stopRun } from './stream.js';
-import { chosenModel, closeModelPicker } from './models.js';
+import { openLeaf } from './leaf.js';
+import { chosenModel, closeModelPicker, escalatedKinds, rememberEscalation } from './models.js';
+import { closeQuickAsk, quickAskOpen, startQuickAsk } from './quick-ask.js';
 import { fetchAgents, invalidateAgents, knownAgentList, usableAgents } from './yours.js';
 import { headOf, offsetAt, rangeOf as spanOf, runs } from '../reader/offsets.js';
 
@@ -215,11 +217,86 @@ function unmark(mark) {
 }
 
 // ---------- where it stands ----------
-/** In the left margin beside its words, or at the right edge of a place that has no margin. */
+const NARROW_MARGIN_PX = 300;
+/** Where the margin is under ~300 px (e.g. facing pages), Ask stands in the shared leaf at the words. */
+const isNarrowMargin = P => {
+  if (!P || !P.left) return false;
+  const w = P.left.getBoundingClientRect().width;
+  return w > 0 && w < NARROW_MARGIN_PX;
+};
+/** Bounding rect of the chosen words (or block) for anchoring a leaf. */
+function anchorRectOf(o) {
+  const target = o.mark || o.about?.block;
+  if (!target || !target.isConnected) return null;
+  const rects = [...target.getClientRects()].filter(r => r.width > 0 && r.height > 0);
+  if (!rects.length) return target.getBoundingClientRect();
+  const left = Math.min(...rects.map(r => r.left));
+  const top = Math.min(...rects.map(r => r.top));
+  const right = Math.max(...rects.map(r => r.right));
+  const bottom = Math.max(...rects.map(r => r.bottom));
+  return { left, top, right, bottom, width: right - left, height: bottom - top };
+}
+/** Page column bounds so a leaf in facing pages stays on the page the chosen words stand on. */
+function pageBoundsOf(P, about, rect) {
+  if (!P || !P.col) return null;
+  const colRect = P.col.getBoundingClientRect();
+  const host = P.col.closest('.reading-host.turning');
+  if (host) {
+    const hRect = host.getBoundingClientRect();
+    const mid = hRect.left + hRect.width / 2;
+    const cx = rect ? (rect.left + rect.right) / 2 : (colRect.left + colRect.width / 2);
+    const onLeft = cx < mid;
+    return {
+      left: onLeft ? hRect.left + 12 : mid + 12,
+      right: onLeft ? mid - 12 : hRect.right - 12,
+      top: hRect.top + 8,
+      bottom: hRect.bottom - 48,
+    };
+  }
+  return {
+    left: Math.max(12, colRect.left - 24),
+    right: Math.min(innerWidth - 12, colRect.right + 24),
+    top: Math.max(12, colRect.top),
+    bottom: Math.min(innerHeight - 48, colRect.bottom),
+  };
+}
+
+/** In the left margin beside its words, in the shared leaf when the margin is narrow, or at the right edge when there is no margin. */
 function stand(o) {
   const { P, block } = o.about;
   if (o.at && o.at.dock) o.at.dock.remove(); // it is made new each time
+  if (o.leaf) { o.leaf.destroy(); o.leaf = null; }
   if (block?.matches('.shut')) P.unshut?.(block.dataset.block); // an agent had folded it: what you ask about is there to read
+  if (P && isNarrowMargin(P)) {
+    const item = (o.at && o.at.P === P && o.at.item) || P.items.left.find(i => o.id && i.summons === o.id) || {};
+    if (item.el && item.el !== o.view.el) item.el.remove();
+    o.at = { P, item, dock: null, leaf: true };
+    o.leaf = openLeaf({
+      anchor: () => anchorRectOf(o),
+      bounds: () => pageBoundsOf(P, o.about, anchorRectOf(o)),
+      label: 'Ask',
+      className: 'dl-leaf',
+      agent: o.view.agent || lastOf(o)?.by || null,
+      body: o.view.el,
+      width: 380,
+      focus: false,
+      from: o.from,
+      onKey(e) {
+        if (e.key === 'Escape') {
+          if (closeModelPicker(true)) { e.preventDefault(); e.stopPropagation(); return true; }
+          if (o.run) { e.preventDefault(); e.stopPropagation(); stop(o); return true; }
+        }
+        return false;
+      },
+      onClose() {
+        if (open === o) {
+          o.leaf = null;
+          closeAsk();
+        }
+      },
+    });
+    return;
+  }
   if (P) {
     // The conversation may already stand there as a gloss: it opens where it is.
     const item = (o.at && o.at.P === P && o.at.item) || P.items.left.find(i => o.id && i.summons === o.id) || {};
@@ -268,6 +345,7 @@ function amongRefused(o, turns) {
 /** Takes it off the page. What was answered stays in the margin, in a few words. */
 function leave(o) {
   keepWords(o);
+  if (o.leaf) { o.leaf.destroy(); o.leaf = null; }
   if (o.out) o.out.remove();
   o.out = null;
   if (!open) document.body.classList.remove('asking');
@@ -279,21 +357,22 @@ function leave(o) {
     item.summons = o.id;
     item.answering = () => !!o.run; // what the archive has of it is behind until then
     item.whole = () => wholeGloss(o.id);
-    item.el.remove();
+    item.el?.remove();
     item.anchor = o.mark || o.about.block;
     item.start = o.about.from;
     item.el = glossOf({ id: o.id, turns: o.turns, crux: o.crux, anchor: { ...anchorOf(o.about), chosen: o.about.chosen } });
     P.left.append(item.el);
     unfolds(o.at);
-  } else takeCardAway(o.at);
+  } else if (!o.at.leaf) takeCardAway(o.at);
   settleCard(o.at);
 }
 
-export const askOpen = () => !!open || arrangeOpen();
+export const askOpen = () => !!open || arrangeOpen() || quickAskOpen();
 
 /** Closes the open dialogue. An answer that is still coming goes on coming. */
 export function closeAsk() {
   closeArrange();
+  closeQuickAsk();
   closeModelPicker(false);
   if (!open) return;
   const o = open; open = null;
@@ -383,6 +462,11 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
     stop: () => stop(o),
     again: t => ask(o, { agent: t.by, retry: t }),
     againAsDefault: t => ask(o, { agent: t.by, retry: t, model: '' }),
+    stronger: t => {
+      if (t.route?.kind) rememberEscalation(t.route.kind);
+      const q = exchanges(o.turns).find(x => x.answers.includes(t))?.asked?.text || '';
+      if (q) ask(o, { agent: t.by, prompt: q, trigger: 'stronger', model: t.route?.strongerModel || 'auto' });
+    },
     recall: t => recall(o, t),
     unkeep: (t, id) => unkeep(o, t, id),
     named: shutName,
@@ -392,7 +476,7 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
     lay: t => inOneBreath('', () => lay(o, t)),
     out: () => openOut(o),
     close: backOutOfAsk,
-    grown: () => { if (open === o && !o.out) { settleCard(o.at); keepInView(o, true); } },
+    grown: () => { if (open === o && !o.out) { if (o.leaf) o.leaf.place(); else { settleCard(o.at); keepInView(o, true); } } },
     chosen: () => wear(o),
     typed: () => { if (!o.slip || heed(o)) draw(o, ''); },
   });
@@ -401,7 +485,7 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
     return anchor?.ref || anchor?.textId || anchor?.refs?.[0];
   });
   // However it grows, with an answer, a slip or a line that came late, the page beside it grows too.
-  new ResizeObserver(() => { if (open === o && !o.out && o.view.el.isConnected) { settleCard(o.at); keepInView(o, true); } }).observe(o.view.el);
+  new ResizeObserver(() => { if (open === o && !o.out && o.view.el.isConnected) { if (o.leaf) o.leaf.place(); else { settleCard(o.at); keepInView(o, true); } } }).observe(o.view.el);
   o.back = () => openOut(o, false);
   return show(o);
 }
@@ -417,6 +501,7 @@ function show(o) {
 /** The words wear the colour of the agent that answers, every piece of them; until it is known who is here, of the one that answered last. */
 function wear(o) {
   const agent = o.view.agent || lastOf(o)?.by;
+  if (o.leaf && agent) o.leaf.setAgent(agent);
   if (o.at && o.at.item) o.at.item.agent = agent;
   if (o.mark && agent) for (const m of [o.mark, ...(o.mark.rest || [])]) m.dataset.agent = agent;
 }
@@ -558,6 +643,62 @@ async function workOn(o, q, a) {
   } catch (e) { if (open === o) draw(o, e.message); else toast(e.message); }
 }
 
+/** Quick Ask (Shift+A in Reader, Alt+Shift+A elsewhere): one line at the chosen words in the shared leaf. */
+export async function openQuickAsk() {
+  const about = passage();
+  const from = cameFrom();
+  closeAsk();
+  let list = knownAgentList();
+  if (!list) {
+    try { list = await findAgents(); } catch { list = []; }
+  }
+  const have = usableAgents(list);
+  const agent = usualAgent(have);
+  let mark = agent ? markWords(about.range, agent) : null;
+  if (mark) getSelection().removeAllRanges();
+  document.querySelectorAll('.selbar').forEach(b => { b.hidden = true; });
+  const holder = { about, mark };
+  startQuickAsk({
+    agent,
+    anchor: () => anchorRectOf(holder),
+    bounds: () => pageBoundsOf(about.P, about, anchorRectOf(holder)),
+    anchorPayload: anchorOf(about),
+    place: about.place,
+    from,
+    onKeep(saved) {
+      if (!saved?.id) return;
+      putSummons(saved.id, {
+        id: saved.id,
+        agent: saved.agent,
+        ...(saved.model ? { model: saved.model } : {}),
+        date: saved.date || new Date().toLocaleDateString('sv'),
+        anchor: saved.anchor || anchorOf(about),
+        prompt: saved.prompt,
+        response: saved.response,
+        followups: [],
+        residue: saved.residue || { gloss: '', crossrefs: [], memory: [] },
+      });
+      if (about.P && about.P.col.isConnected) {
+        mark ||= markWords(wordsIn(about.P, about.block, about), saved.agent);
+        const item = {
+          summons: saved.id,
+          anchor: mark || about.block,
+          start: about.from,
+          agent: saved.agent,
+          el: glossOf({ id: saved.id, turns: saved.turns, anchor: saved.anchor }),
+        };
+        about.P.items.left.push(item);
+        about.P.left.append(item.el);
+        about.P.lay?.();
+      }
+      refresh().catch(() => {});
+    },
+    onClose({ kept }) {
+      if (!kept && mark) mark = unmark(mark);
+    },
+  });
+}
+
 export function openAsk({ direct = false } = {}) {
   if (!direct && (state.place?.ask?.() || state.about?.ask?.())) return;
   const about = passage(), page = about.P, inEditor = page && page.getEditorSelection && page.getEditorSelection();
@@ -648,7 +789,7 @@ const anchorOf = about => (about.P ? { textId: about.textId, block: about.blockI
 /** What was private when you asked about it, by the name you know it by. */
 const shutName = ref => (ref.startsWith('note:') ? ref.slice(5).split('/').at(-1).replace(/\.md$/i, '') : A.get(ref) ? A.label(ref) : 'This');
 /** Asks: a question of yours, the same one of a second agent (blind: it does not see the first answer), or once more. */
-function ask(o, { agent, prompt = '', blind = false, retry = null, model = undefined }) {
+function ask(o, { agent, prompt = '', blind = false, retry = null, model = undefined, trigger = 'normal' }) {
   const { about } = o;
   const refused = retry?.unsent && exchanges(o.turns).find(x => x.answers.includes(retry));
   if (refused?.asked?.unsent) o.turns = [...o.turns.filter(t => t !== refused.asked && t !== retry), refused.asked, retry]; // it is asked now, after all the others
@@ -665,7 +806,7 @@ function ask(o, { agent, prompt = '', blind = false, retry = null, model = undef
   const known = !!(retry && o.id && !retry.unsent); // the archive has the question already
   const chosen = model !== undefined ? model : chosenModel(agent, about.place);
   const name = newRun();
-  hear(o, { turn, question, before, name, url: '/api/summon', payload: { run: name, agent, ...(chosen ? { model: chosen } : {}), prompt: question && question.unsent ? question.text : '', anchor: anchorOf(about), place: about.place, threadId: o.id, blind, retry: known, retryTurnId: known ? retry.id : null, allowRearrange: !o.toWork, ...rearrangeable(about.place) } });
+  hear(o, { turn, question, before, name, url: '/api/summon', payload: { run: name, agent, ...(chosen ? { model: chosen } : {}), ...(trigger !== 'normal' ? { trigger } : {}), ...(chosen === 'auto' ? { escalatedKinds: escalatedKinds() } : {}), prompt: question && question.unsent ? question.text : '', anchor: anchorOf(about), place: about.place, threadId: o.id, blind, retry: known, retryTurnId: known ? retry.id : null, allowRearrange: !o.toWork, ...rearrangeable(about.place) } });
 }
 /** Hears an answer that is on its way already: asked for in another window, or in this one before it was closed or loaded again.
     own: nobody else hears it. It is shown as it comes, and what it would lay on the page waits in it until you press it. */
@@ -729,6 +870,7 @@ function hear(o, { turn, question = null, before = '', name, url, payload = null
         else turn.text = turn.text || answerOf(s);
         const asked = Array.isArray(data && data.do) ? data.do : [];
         if (asked.length) turn.directives = asked;
+        if (data?.route) turn.route = data.route;
         if (turn.forgot && own) hand.forgot(handName(turn.by), turn.forgot);
         if (o.id && (s.id || Array.isArray(s.turns))) putSummons(o.id, summaryOf(o, s));
         const lays = asked.length > 0 && open === o && !follows; // else it waits in the answer until you press it
@@ -764,6 +906,7 @@ function openOut(o, show = true) {
   if (o.out) o.out.remove();
   o.out = null;
   if (!show) { stand(o); draw(o); o.view.focus(); return; }
+  if (o.leaf) { o.leaf.destroy(); o.leaf = null; }
   o.out = twoOf(o) ? apart(o) : beside(o);
   if (o.at.dock) o.at.dock.remove();
   const margin = o.at.P ? o.at.P.items.left : [], mine = margin.indexOf(o.at.item);

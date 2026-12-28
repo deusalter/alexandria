@@ -164,7 +164,8 @@ function agents(host) {
       const said = h('span', { class: 'set-soft' });
       if (a.installed) {
         const ver = (String(a.version || '').match(/\d+(\.\d+)+/) || ['Installed'])[0];
-        const notes = [isNew && 'New', a.signedIn === false && 'Not signed in', a.keepsCopy && 'It keeps its own copy of what it is asked.', a.warning].filter(Boolean).join('. ');
+        const todayText = onNow && a.today?.label ? a.today.label : '';
+        const notes = [todayText, isNew && 'New', a.signedIn === false && 'Not signed in', a.keepsCopy && 'It keeps its own copy of what it is asked.', a.warning].filter(Boolean).join(' · ');
         said.textContent = [ver, notes].filter(Boolean).join(' · ');
         const toggle = h('button', {
           type: 'button',

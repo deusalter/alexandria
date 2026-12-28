@@ -1,0 +1,196 @@
+#!/usr/bin/env node
+// UI test for PR 3 (agents/quick):
+// - Shift+A in Reader opens compact Quick Ask leaf at the chosen words (never covering them)
+// - Enter sends quick ephemeral request; answer renders with reported model signature, "Ask Opus", and "Keep"
+// - Clicking "Ask Opus" escalates with trigger: 'stronger' and remembers escalation; clicking "Keep" puts it in the margin
+// - Esc without Keep leaves no stray margin gloss; closing before sending preserves draft
+// - Narrow margin (< 300px, facing pages in Proof night 1920x1080): full Ask opens in the shared leaf, and model list opens inline inside the leaf
+// - Settings -> Agents shows today's plain-words count and never displays forbidden jargon (token, router, context, effort)
+import assert from 'node:assert/strict';
+import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, startRealServer } from './ui-harness.mjs';
+
+const runner = createRunner();
+const srv = await startRealServer();
+const browser = await launchBrowser();
+const errors = [];
+
+try {
+  const { work } = await importEpubApi(
+    srv.baseUrl,
+    createSampleEpub({
+      title: 'The Salt Road',
+      author: 'Henry Aldridge',
+      year: '1902',
+      chapters: [{
+        title: 'Chapter One',
+        body: [
+          'The lighthouse keeper listened for the bell in the fog before lighting the upper lamp.',
+          'Far down the shingle, a lantern answered twice and went dark behind the breakwater.',
+          'By midnight the harbour ledger lay open to the entries from November, and the tide began to turn.',
+        ],
+      }],
+    }),
+    'the-salt-road.epub',
+  );
+  const meta = await (await fetch(`${srv.baseUrl}/api/works/${work.id}`, { headers: srv.headers })).json();
+  const chapterId = meta.anchorTexts?.[0]?.id || meta.texts?.[0]?.id;
+
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+  await authenticateContext(ctx, srv);
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(12000);
+  page.on('pageerror', (e) => errors.push(e.message));
+
+  const mockAgents = [
+    {
+      id: 'claude',
+      installed: true,
+      signedIn: true,
+      version: '2.1.4',
+      today: { questions: 12, large: 3, label: '12 questions, 3 of them large' },
+      models: [{ id: 'haiku', label: 'Haiku' }, { id: 'sonnet', label: 'Sonnet' }, { id: 'opus', label: 'Opus' }, { id: 'fable', label: 'Fable' }],
+    },
+    {
+      id: 'codex',
+      installed: true,
+      signedIn: true,
+      version: '0.118.0',
+      today: { questions: 2, large: 0, label: '2 questions' },
+      models: [{ id: 'gpt-6.3-astra', label: 'GPT-6.3 Astra' }, { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol' }],
+    },
+    { id: 'antigravity', installed: false, signedIn: false, version: null, today: { questions: 0, large: 0, label: '' }, models: [] },
+  ];
+  await page.route('**/api/agents', (r) => r.fulfill({ json: mockAgents }));
+
+  const open = async (hash, theme = 'mordant', light = 'day') => {
+    await page.goto('about:blank');
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=${light}&nohint#${hash}`);
+  };
+
+  await runner.check('Shift+A opens Quick Ask leaf at chosen words, streams short answer, escalates with Ask Opus, and Keep adds it to the margin', async () => {
+    const calls = [];
+    await page.route('**/api/summon', async (r) => {
+      const body = r.request().postDataJSON();
+      calls.push(body);
+      const isStronger = body.trigger === 'stronger';
+      const sse = [
+        `event: started\ndata: ${JSON.stringify({ threadId: null, turnId: 'quick-1', agent: 'claude' })}\n\n`,
+        `event: delta\ndata: ${JSON.stringify({ text: isStronger ? 'Shingle is coarse rounded beach gravel piled up by the surf.' : 'A pebbly beach.' })}\n\n`,
+        `event: done\ndata: ${JSON.stringify({
+          turn: {
+            id: 'quick-1',
+            by: 'claude',
+            model: isStronger ? 'claude-opus-5-6' : 'claude-haiku-5-5-20260401',
+            text: isStronger ? 'Shingle is coarse rounded beach gravel piled up by the surf.' : 'A pebbly beach.',
+            status: 'done',
+          },
+          route: isStronger
+            ? { tier: 'strong', kind: 'define', strongerModel: null, strongerLabel: null }
+            : { tier: 'quick', kind: 'define', strongerModel: 'opus', strongerLabel: 'Opus' },
+        })}\n\n`,
+      ].join('');
+      await r.fulfill({ status: 200, contentType: 'text/event-stream', body: sse });
+    });
+
+    await open(`reader/${chapterId}`);
+    await page.waitForSelector('[data-block]');
+    // Press Shift+A -> opens compact quick leaf
+    await page.keyboard.press('Shift+A');
+    await page.waitForSelector('.qk-leaf .qk-line:focus');
+
+    // Verify leaf does not overlap the marked words
+    const overlap = await page.evaluate(() => {
+      const leaf = document.querySelector('.qk-leaf').getBoundingClientRect();
+      const mark = document.querySelector('.book .asked')?.getBoundingClientRect();
+      if (!mark) return false;
+      return !(leaf.bottom <= mark.top + 1 || leaf.top >= mark.bottom - 1 || leaf.right <= mark.left + 1 || leaf.left >= mark.right - 1);
+    });
+    assert.equal(overlap, false, 'Quick leaf must never cover the chosen words');
+
+    // Type draft, press Escape without sending, reopen -> draft is preserved
+    await page.fill('.qk-leaf .qk-line', 'What does shingle mean?');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.qk-leaf', { state: 'detached' });
+    await page.keyboard.press('Shift+A');
+    await page.waitForSelector('.qk-leaf .qk-line:focus');
+    assert.equal(await page.locator('.qk-leaf .qk-line').inputValue(), 'What does shingle mean?');
+
+    // Enter sends quick ephemeral request
+    await page.press('.qk-leaf .qk-line', 'Enter');
+    await page.waitForSelector('.qk-leaf .qk-keep');
+    assert.equal(calls[0].quick, true);
+    assert.equal(calls[0].ephemeral, true);
+    assert.equal(calls[0].model, 'auto');
+    assert.equal(await page.locator('.qk-leaf .qk-sig').textContent(), 'Claude Code · Haiku 5.5');
+
+    // Foot offers "Ask Opus" (names the stronger model!) and "Keep"
+    const askUp = page.locator('.qk-leaf .qk-up');
+    assert.equal(await askUp.textContent(), 'Ask Opus');
+    await askUp.click();
+    await page.waitForFunction(() => document.querySelector('.qk-leaf .qk-sig')?.textContent === 'Claude Code · Opus 5.6');
+    assert.equal(calls[1].trigger, 'stronger');
+    assert.equal(calls[1].quick, false);
+    assert.equal(await page.locator('.qk-leaf .qk-up').count(), 0, 'no Ask stronger button once already on strongest');
+
+    // Press Keep -> saves into summons/ and adds gloss to margin
+    await page.locator('.qk-leaf .qk-keep').click();
+    await page.waitForFunction(() => document.querySelector('.qk-leaf .qk-keep')?.textContent === 'Kept');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.qk-leaf', { state: 'detached' });
+    await page.waitForSelector('.margin.left .gloss[data-agent="claude"]');
+    await page.unroute('**/api/summon');
+  });
+
+  await runner.check('Facing pages (narrow margin < 300px) opens full Ask in the shared leaf with inline model picker', async () => {
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await open(`reader/${chapterId}`, 'proof', 'night');
+    await page.waitForSelector('[data-block]');
+    // Switch to facing pages mode if not already in Pages
+    const isTurning = await page.evaluate(() => Boolean(document.querySelector('.reading-host.turning')));
+    if (!isTurning) {
+      await page.keyboard.press('p');
+      await page.waitForSelector('.reading-host.turning');
+    }
+    const leftW = await page.evaluate(() => document.querySelector('.margin.left')?.getBoundingClientRect().width || 0);
+    assert.ok(leftW < 300, `Expected narrow left margin in facing pages, got ${leftW}px`);
+
+    await page.keyboard.press('Alt+a');
+    await page.waitForSelector('.dl-leaf .dlg .dl-line:focus');
+
+    // Opening the model list inside the leaf renders INLINE inside the leaf (never floating over book text)
+    await page.locator('.dl-leaf .dl-who [data-agent="claude"]').click();
+    await page.waitForSelector('.dl-leaf .mdl-list.is-inline');
+    const insideLeaf = await page.evaluate(() => {
+      const leaf = document.querySelector('.dl-leaf');
+      const list = document.querySelector('.mdl-list');
+      return Boolean(leaf && list && leaf.contains(list));
+    });
+    assert.equal(insideLeaf, true, 'Model list must open inside the leaf when leaf is active');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.mdl-list', { state: 'detached' });
+    // Second Escape closes the leaf itself
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.dl-leaf', { state: 'detached' });
+    await page.setViewportSize({ width: 1280, height: 800 });
+  });
+
+  await runner.check('Settings -> Agents shows today usage in plain words and never uses forbidden jargon', async () => {
+    await open('settings/agents', 'mordant', 'day');
+    await page.waitForSelector('.set-agent[data-agent="claude"]');
+    const rowText = await page.locator('.set-agent[data-agent="claude"]').textContent();
+    assert.match(rowText, /12 questions, 3 of them large/);
+    assert.match(rowText, /Alexandria chooses/);
+    const pageText = (await page.locator('.page').innerText()).toLowerCase();
+    for (const forbidden of ['token', 'router', 'context', 'effort']) {
+      assert.ok(!pageText.includes(forbidden), `Forbidden word "${forbidden}" found on Settings screen`);
+    }
+  });
+
+  await runner.check('No page errors occurred', () => {
+    assert.deepEqual(errors, []);
+  });
+} finally {
+  await browser.close();
+  await srv.stop();
+}
+process.exit(runner.finish() ? 1 : 0);

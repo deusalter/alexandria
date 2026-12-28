@@ -2,7 +2,7 @@
    this gives it the archive, the agents' words and an address. */
 import { voice } from '../aloud.js';
 import { A, agentName, api, canOpen, defaultText, isChapter, keepChapter, openBook, openChapter, putNote } from '../archive.js';
-import { askOpen, openAsk } from '../ask.js';
+import { askOpen, openAsk, openQuickAsk } from '../ask.js';
 import { on } from '../bus.js';
 import { h, lead, looks } from '../dom.js';
 import { takenBeside } from '../errands.js';
@@ -114,6 +114,7 @@ const context = shell => ({
   furniture: P => { if (state.route.surface === 'reader') drawFurniture(P); },
   opens: (P, work, part) => { if (state.route.surface === 'reader') drawOpening(P, work, part); },
   ask: sel => { const s = getSelection(); s.removeAllRanges(); s.addRange(sel.range); openAsk(); },
+  quickAsk: sel => { if (sel?.range) { const s = getSelection(); s.removeAllRanges(); s.addRange(sel.range); } openQuickAsk(); },
   selectionActions: (info) => [readerCopyCitationAction({ api, store, A }), evidence.action(info)],
   opened(P) { if (now) { now.page = P; now.here?.(); if (now.kept?.id !== P.id) { now.kept?.letGo(); now.kept = { id: P.id, letGo: keepChapter(P.id) }; } } P.lay = () => P.flow.settle(P); },
   replace: (address, more) => { if (state.route.surface !== 'reader') return; shell.replace(address, more); if (now) now.arg = state.route.arg; },
