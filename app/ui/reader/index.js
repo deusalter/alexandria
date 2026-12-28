@@ -460,6 +460,11 @@ export function mount(host, route, ctx) {
   let tapAt = null;
   const onBookDown = (e) => {
     armFullGesture();
+    if (e.target.closest?.('#head, #ways, .read-foot, .read-thread, .way-back, [data-nav]')) {
+      if (document.body.classList.contains('book-away')) wake();
+      tapAt = null;
+      return;
+    }
     if (flow.geo.fullBook && flow.geo.narrow && !e.target.closest?.('.fnote, .fnref, .note, mark.hl')) {
       const openOverlay = flow.active?.items.right.filter((x) => (x.kind === 'book' || x.kind === 'yours') && x.open);
       if (openOverlay?.length) { for (const x of openOverlay) x.open = false; flow.settle(flow.active); }
@@ -480,6 +485,8 @@ export function mount(host, route, ctx) {
   };
   scroller.addEventListener('pointerdown', onBookDown, { passive: true });
   scroller.addEventListener('pointerup', onBookUp, { passive: true });
+  const onChromeDown = (e) => { if (flow.type.turned && !ctx.quote && document.body.classList.contains('book-away') && e.target.closest?.('#head, #ways, .read-foot, .read-thread, .way-back, [data-nav]')) wake(); };
+  document.addEventListener('pointerdown', onChromeDown, { capture: true, passive: true });
   const onFocusChrome = (e) => { if (flow.type.turned && !ctx.quote && (foot.contains(e.target) || document.getElementById('head')?.contains(e.target))) wake(); };
   document.addEventListener('focusin', onFocusChrome);
 
@@ -834,6 +841,6 @@ export function mount(host, route, ctx) {
     follow() { flow.stay(() => { for (const c of book.chapters) { const P = flow.pageOf(c.id); if (P) { notes.follow(P, book.marks(P.id, P.chapter.blocks)); if (voices(P)) flow.settle(P); } } }); aloud?.draw(); },
     retune() { setFace(); flow.setType(tuned(), at); }, relayout() { flow.reflow(); },
     focus() { (flow.active?.col || scroller).focus({ preventScroll: true }); },
-    destroy() { dead = true; pace?.destroy(); leaveFullReader?.(); removeEventListener('alexandria:closing', closing); document.removeEventListener('focusin', onFocusChrome); scroller.removeEventListener('pointerdown', onBookDown); scroller.removeEventListener('pointerup', onBookUp); if (!ctx.quote) document.body.classList.remove('book-away'); for (const b of bars) b.removeEventListener('wheel', overBar); clearTimeout(resting); clearTimeout(sheetKept); clearTimeout(sayTimer); clearTimeout(ocrPollTimer); hideCrop(); if (at) keep(); document.removeEventListener('pointermove', onMove); ro.disconnect(); clearTimeout(dimmed); if (words) CSS.highlights.delete('page-find'); if (came) CSS.highlights.delete('page-came'); passage.destroy(); notes.destroy(); returns.then((r) => r?.destroy()); quoting.then((q) => q?.destroy()); aloud?.destroy(); panel.destroy(); look?.destroy(); line.destroy(); plate.destroy(); original?.destroy(); flow.destroy(); ctx.quiet?.(false); root.remove(); },
+    destroy() { dead = true; pace?.destroy(); leaveFullReader?.(); removeEventListener('alexandria:closing', closing); document.removeEventListener('focusin', onFocusChrome); document.removeEventListener('pointerdown', onChromeDown, true); scroller.removeEventListener('pointerdown', onBookDown); scroller.removeEventListener('pointerup', onBookUp); if (!ctx.quote) document.body.classList.remove('book-away'); for (const b of bars) b.removeEventListener('wheel', overBar); clearTimeout(resting); clearTimeout(sheetKept); clearTimeout(sayTimer); clearTimeout(ocrPollTimer); hideCrop(); if (at) keep(); document.removeEventListener('pointermove', onMove); ro.disconnect(); clearTimeout(dimmed); if (words) CSS.highlights.delete('page-find'); if (came) CSS.highlights.delete('page-came'); passage.destroy(); notes.destroy(); returns.then((r) => r?.destroy()); quoting.then((q) => q?.destroy()); aloud?.destroy(); panel.destroy(); look?.destroy(); line.destroy(); plate.destroy(); original?.destroy(); flow.destroy(); ctx.quiet?.(false); root.remove(); },
   };
 }
