@@ -1,5 +1,6 @@
 // A question to an agent is asked where you see it: with a panel open over the margin what you type goes into the question,
 // and never into the manuscript, where it would take the place of the words you had chosen.
+import { answerOnce } from './helpers/short-answer.mjs';
 import { openStudio, equal, ok } from './helpers/studio.mjs';
 
 const t = await openStudio(), { check } = t.runner;
@@ -50,7 +51,7 @@ checks.push(() => check('with no agent on this computer the words you chose stay
 checks.push(() => check('only words you chose go with an errand, not the sentence you are in', async () => {
   const { p } = await open();
   for (const chosen of [true, false]) {
-    await put(p, 'Line 2', chosen); await asks(p, 'Why'); await p.click('.dl-errand'); equal(await p.getAttribute('.dl-slip .sl-what', 'aria-label'), 'Reads The Salt Road', 'your draft, unless you say something else');
+    await put(p, 'Line 2', chosen); await asks(p, 'Why'); await answerOnce(p); await p.press('.dl-line', 'Enter'); await p.click('.dl-errand'); equal(await p.getAttribute('.dl-slip .sl-what', 'aria-label'), 'Reads The Salt Road', 'your draft, unless you say something else');
     await p.click('.dl-slip .sl-what'); await p.click('text=Some books…'); await p.waitForFunction(() => location.hash === '#errands/new');
     equal(await p.evaluate(async () => { const { question, anchor, works } = (await import('/ui/js/errands.js')).carried; return [question, anchor?.quote ?? null, works.length]; }), ['Why', chosen ? 'Line 2' : null, 1], chosen ? 'the words chosen' : 'nothing chosen');
     await p.goBack(); await p.waitForFunction(() => window.AX?.state.page?.view);
