@@ -162,10 +162,11 @@ export function margin(P, n, scroll, body, written = () => null) {
     days = got.days;
     say(last);
   }
+  let askedMentions = 0;
   async function mentions() {
-    const names = (asked = calledBy()),
+    const mine = ++askedMentions, names = (asked = calledBy()),
       got = await ask('/api/notes/mentions', { path: P.path }).catch(() => null);
-    if (!got || names !== calledBy()) return;
+    if (!got || mine !== askedMentions || names !== calledBy()) return;
     named = got.mentions;
     say(last);
   }
@@ -331,6 +332,7 @@ export function margin(P, n, scroll, body, written = () => null) {
     else if (at.top < room.top + 24) move(at.top - room.top - 24);
   });
   return {
+    refresh: again,
     say(now) {
       say(now);
       if (body) quotations();
