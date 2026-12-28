@@ -39,7 +39,11 @@ function fitHead() {
   delete html.dataset.hangs; delete html.dataset.lines;
   html.style.removeProperty('--bar-h');
   const ends = el => !el || el.getBoundingClientRect().right - room(el) <= head.clientWidth - room(head) + 1;
-  const fits = () => ends(last) && ends(document.getElementById('places').lastElementChild);
+  const fits = () => {
+    const stamp = document.getElementById('stamp'), tools = document.getElementById('tools');
+    const clear = stamp.hidden || html.hasAttribute('data-hangs') || stamp.getBoundingClientRect().right <= tools.getBoundingClientRect().left + 1;
+    return clear && ends(last) && ends(document.getElementById('places').lastElementChild);
+  };
   // Where you can go and what you can do stand further from each other than any two words of either.
   const near = () => document.getElementById('stamp').hidden && !html.dataset.lines && document.getElementById('tools').getBoundingClientRect().left - document.getElementById('places').getBoundingClientRect().right < 2 * parseFloat(getComputedStyle(document.querySelector('.place.apart')).marginLeft);
   const some = () => {

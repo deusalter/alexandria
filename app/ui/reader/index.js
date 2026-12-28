@@ -844,13 +844,13 @@ export function mount(host, route, ctx) {
 
   return {
     ready, flow, notes, key, work: book.work.id, get visiting() { return visit.on; }, get at() { return at; }, get leaf() { return scan ? original?.page : null; },
-    snapshot() { const p = flow.place() || at; return p ? { hash: '#reader/' + p.textId, state: stateOf(p) } : null; },
+    snapshot() { const p = flow.place() || at; return p ? { state: stateOf(p) } : null; },
     show(r) { const other = openBook(ctx, r.arg); if (!other || other.work.id !== book.work.id) return false; if (r.arg !== flow.active?.id || r.query?.get?.('at') || r.restored) { clearTimeout(sheetKept); flow.rejoin();
       // Back in the same chapter takes back the step that led to the passage, and is none itself.
       // So does Back from a second passage to the first, or Back across a jump that pushed onto browser history.
       const q = r.query?.get?.('at'), top = trail.at(-1), first = !!top && 'visit' in top && (q ? top.q === q : !!r.state?.block && top.block === r.state.block);
       const same = r.restored && ((r.arg === flow.active?.id && (yours(r) || first)) || (!!top?.pushed && top.textId === r.arg));
-      const hop = () => { let step = null; if (!same) leave(r.arg, Boolean(r.restored)); else if (trail.at(-1)?.textId === r.arg && (trail.at(-1).to === r.arg || trail.at(-1).pushed)) step = trail.pop(); show(r, hop).then((there) => { if (there || dead) return; if (!same) trail.pop(); else if (step) trail.push(step); }); }; hop(); } return true; },
+      const hop = () => { let step = null; if (!same) leave(r.arg); else if (trail.at(-1)?.textId === r.arg && (trail.at(-1).to === r.arg || trail.at(-1).pushed)) step = trail.pop(); show(r, hop).then((there) => { if (there || dead) return; if (!same) trail.pop(); else if (step) trail.push(step); }); }; hop(); } return true; },
     // Drawn again in the same place (another theme, a window opened over it): the same words stay under the eye.
     again() { plate.close(true); const p = at; setFace(); flow.setType(tuned(), p); if (p && p.block == null && !flow.type.turned) flow.edge(false); panel.again(); passage.again(); tellPlace(); paint(); aloud?.draw(); if (flow.active) ctx.opened?.(flow.active); },
     // The archive was read again: marks made, changed or taken away elsewhere, and what agents say, are followed on the pages that are here.

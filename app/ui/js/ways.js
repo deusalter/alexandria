@@ -9,79 +9,80 @@ const HOLD_MS = 420;
 const MOVE_PX = 8;
 
 // Each theme's arrows are drawn facing left (Back); Forward mirrors the same glyph horizontally.
-// Clean 18x16 viewBox: crisp at 1x and 2x, legible when faint, each crafted in its theme's material.
+// Clean 20x18 viewBox: crisp at 1x and 2x, legible when faint, each crafted in its theme's material.
 const GLYPHS = {
   // Progressive Proof: crisp letterpress register pointer with square pressman stop
   proof: [
-    ['path', { d: 'M14 8H6.5', stroke: 'currentColor', 'stroke-width': '1.6', 'stroke-linecap': 'square' }],
-    ['polygon', { points: '9.5,3.5 3.5,8 9.5,12.5 8.1,8', fill: 'currentColor' }],
-    ['rect', { x: '14.4', y: '6.8', width: '1.8', height: '2.4', fill: 'currentColor' }],
+    ['path', { d: 'M15.4 9H6.4', stroke: 'currentColor', 'stroke-width': '1.7', 'stroke-linecap': 'square' }],
+    ['polygon', { points: '10.6,3.8 3.4,9 10.6,14.2 8.9,9', fill: 'currentColor' }],
+    ['rect', { x: '15.8', y: '7.5', width: '2.1', height: '3', fill: 'currentColor' }],
   ],
   // Mordant: drypoint etching needle chevron with fine tapered shaft
   mordant: [
-    ['path', { d: 'M14.5 8H4.5', stroke: 'currentColor', 'stroke-width': '1.25', 'stroke-linecap': 'round' }],
-    ['path', { d: 'M9 3.5 4.2 8l4.8 4.5', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.35', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }],
-    ['path', { d: 'M14.5 6.4v3.2', stroke: 'currentColor', 'stroke-width': '1.1', 'stroke-linecap': 'round' }],
+    ['path', { d: 'M16.2 9H4.8', stroke: 'currentColor', 'stroke-width': '1.45', 'stroke-linecap': 'round' }],
+    ['path', { d: 'M10.2 3.8 4.4 9l5.8 5.2', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.55', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }],
+    ['path', { d: 'M16.2 6.8v4.4', stroke: 'currentColor', 'stroke-width': '1.3', 'stroke-linecap': 'round' }],
   ],
   // Legenda: calligraphic quill arrow with barbed nib and diamond finial
   legenda: [
-    ['path', { d: 'M13.5 8H4.8', stroke: 'currentColor', 'stroke-width': '1.2', 'stroke-linecap': 'round' }],
-    ['path', { d: 'M9.8 3.4C7.8 5.5 6 7 3.8 8c2.2 1 4 2.5 6 4.6-.9-1.8-1.3-3.2-1.3-4.6s.4-2.8 1.3-4.6Z', fill: 'currentColor' }],
-    ['polygon', { points: '14.5,6.6 15.9,8 14.5,9.4 13.1,8', fill: 'currentColor' }],
+    ['path', { d: 'M15 9H5.2', stroke: 'currentColor', 'stroke-width': '1.4', 'stroke-linecap': 'round' }],
+    ['path', { d: 'M11 3.6C8.8 6 6.8 7.7 4 9c2.8 1.3 4.8 3 7 5.4-1-2.1-1.5-3.7-1.5-5.4S10 5.7 11 3.6Z', fill: 'currentColor' }],
+    ['polygon', { points: '16.2,7.3 17.9,9 16.2,10.7 14.5,9', fill: 'currentColor' }],
   ],
   // Zwischenraum: Leica contact-sheet film advance mark (razor hairline + frame stop)
   zwischenraum: [
-    ['path', { d: 'M14.5 8H5', stroke: 'currentColor', 'stroke-width': '1.2', 'stroke-linecap': 'square' }],
-    ['path', { d: 'M9.2 3.8 4.8 8l4.4 4.2', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.25', 'stroke-linecap': 'square', 'stroke-linejoin': 'miter' }],
-    ['path', { d: 'M3.2 4.5v7', stroke: 'currentColor', 'stroke-width': '1.1', 'stroke-linecap': 'square' }],
+    ['path', { d: 'M16.2 9H5.6', stroke: 'currentColor', 'stroke-width': '1.4', 'stroke-linecap': 'square' }],
+    ['path', { d: 'M10.4 4.2 5.4 9l5 4.8', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.45', 'stroke-linecap': 'square', 'stroke-linejoin': 'miter' }],
+    ['path', { d: 'M3.4 4.8v8.4', stroke: 'currentColor', 'stroke-width': '1.35', 'stroke-linecap': 'square' }],
   ],
   // Habitus: lithographic botanical specimen drafting caliper (open hollow triangle head)
   habitus: [
-    ['path', { d: 'M15 8H9.2', stroke: 'currentColor', 'stroke-width': '1.2', 'stroke-linecap': 'butt' }],
-    ['polygon', { points: '9.2,4.2 3.8,8 9.2,11.8', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.25', 'stroke-linejoin': 'miter' }],
+    ['path', { d: 'M16.8 9H10.2', stroke: 'currentColor', 'stroke-width': '1.45', 'stroke-linecap': 'butt' }],
+    ['polygon', { points: '10.2,4.4 3.8,9 10.2,13.6', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.45', 'stroke-linejoin': 'miter' }],
   ],
   // Paper Engine: copperplate engraved scientific vernier pointer with cross-tick
   engine: [
-    ['path', { d: 'M15 8H4.5', stroke: 'currentColor', 'stroke-width': '1.2', 'stroke-linecap': 'square' }],
-    ['polygon', { points: '9.6,4.2 3.6,8 9.6,11.8 7.8,8', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.2', 'stroke-linejoin': 'miter' }],
-    ['path', { d: 'M12.5 5.8v4.4', stroke: 'currentColor', 'stroke-width': '1.05', 'stroke-linecap': 'square' }],
+    ['path', { d: 'M16.6 9H4.6', stroke: 'currentColor', 'stroke-width': '1.4', 'stroke-linecap': 'square' }],
+    ['polygon', { points: '10.8,4.4 3.8,9 10.8,13.6 8.8,9', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.4', 'stroke-linejoin': 'miter' }],
+    ['path', { d: 'M13.8 6.4v5.2', stroke: 'currentColor', 'stroke-width': '1.25', 'stroke-linecap': 'square' }],
   ],
   // Glossa: austere Swiss-Talmudic typographic hairline and crisp mitered angle
   glossa: [
-    ['path', { d: 'M14.8 8H4.4', stroke: 'currentColor', 'stroke-width': '1.15', 'stroke-linecap': 'square' }],
-    ['path', { d: 'M8.8 3.6 4.4 8l4.4 4.4', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.15', 'stroke-linecap': 'square', 'stroke-linejoin': 'miter' }],
+    ['path', { d: 'M16.5 9H4.6', stroke: 'currentColor', 'stroke-width': '1.35', 'stroke-linecap': 'square' }],
+    ['path', { d: 'M9.8 3.8 4.6 9l5.2 5.2', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.35', 'stroke-linecap': 'square', 'stroke-linejoin': 'miter' }],
   ],
   // Fair Sheet: Admiralty hydrographic chart bearing dart with tail fletching
   fairsheet: [
-    ['path', { d: 'M14.2 8H4.5', stroke: 'currentColor', 'stroke-width': '1.2', 'stroke-linecap': 'round' }],
-    ['polygon', { points: '9.8,4 3.6,8 9.8,12 8.2,8', fill: 'currentColor' }],
-    ['path', { d: 'M15.4 5.8 13.4 8l2 2.2', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.15', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }],
+    ['path', { d: 'M15.8 9H4.8', stroke: 'currentColor', 'stroke-width': '1.4', 'stroke-linecap': 'round' }],
+    ['polygon', { points: '10.8,4.2 3.8,9 10.8,13.8 9,9', fill: 'currentColor' }],
+    ['path', { d: 'M17.2 6.4 14.8 9l2.4 2.6', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.35', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }],
   ],
-  // Selvedge: woven loom shuttle / stitched chevron with thread stop
+  // Selvedge: single stitched textile arrow with running-stitch tail
   selvedge: [
-    ['path', { d: 'M9.6 3.5 4.6 8l5 4.5', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.45', 'stroke-linecap': 'butt', 'stroke-linejoin': 'miter' }],
-    ['path', { d: 'M13.6 5.2 10.6 8l3 2.8', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.15', 'stroke-linecap': 'butt', 'stroke-linejoin': 'miter' }],
+    ['path', { d: 'M10.4 4 4.6 9l5.8 5', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.6', 'stroke-linecap': 'butt', 'stroke-linejoin': 'miter' }],
+    ['path', { d: 'M5.4 9h6', stroke: 'currentColor', 'stroke-width': '1.5', 'stroke-linecap': 'butt' }],
+    ['path', { d: 'M13.6 9h3.4', stroke: 'currentColor', 'stroke-width': '1.5', 'stroke-linecap': 'butt' }],
   ],
   // Tacet: engraved musical score wedge with vertical barline tail
   tacet: [
-    ['path', { d: 'M13.8 8H5.5', stroke: 'currentColor', 'stroke-width': '1.15' }],
-    ['polygon', { points: '10,3.6 3.6,8 10,12.4 8.8,8', fill: 'currentColor' }],
-    ['path', { d: 'M14.6 4.6v6.8', stroke: 'currentColor', 'stroke-width': '1.45', 'stroke-linecap': 'butt' }],
+    ['path', { d: 'M15 9H5.6', stroke: 'currentColor', 'stroke-width': '1.35' }],
+    ['polygon', { points: '11,3.8 3.8,9 11,14.2 9.6,9', fill: 'currentColor' }],
+    ['path', { d: 'M16.2 4.8v8.4', stroke: 'currentColor', 'stroke-width': '1.65', 'stroke-linecap': 'butt' }],
   ],
   // Lucubration: lamplit fountain-pen nib with ink-drop finial
   lucubration: [
-    ['path', { d: 'M13 8H4.6', stroke: 'currentColor', 'stroke-width': '1.25', 'stroke-linecap': 'round' }],
-    ['path', { d: 'M9.4 3.6C7.8 5.8 6.2 7.1 4.1 8c2.1.9 3.7 2.2 5.3 4.4', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.35', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }],
-    ['circle', { cx: '14.7', cy: '8', r: '1.15', fill: 'currentColor' }],
+    ['path', { d: 'M14.4 9H4.8', stroke: 'currentColor', 'stroke-width': '1.45', 'stroke-linecap': 'round' }],
+    ['path', { d: 'M10.6 3.8C8.8 6.4 7 7.9 4.4 9c2.6 1.1 4.4 2.6 6.2 5.2', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.55', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }],
+    ['circle', { cx: '16.5', cy: '9', r: '1.35', fill: 'currentColor' }],
   ],
 };
 
 function makeSvg(theme, dir) {
   const svg = document.createElementNS(NS, 'svg');
-  svg.setAttribute('viewBox', '0 0 18 16');
+  svg.setAttribute('viewBox', '0 0 20 18');
   svg.setAttribute('aria-hidden', 'true');
   const g = document.createElementNS(NS, 'g');
-  if (dir === 'forward') g.setAttribute('transform', 'translate(18 0) scale(-1 1)');
+  if (dir === 'forward') g.setAttribute('transform', 'translate(20 0) scale(-1 1)');
   for (const [tag, attrs] of GLYPHS[theme] || GLYPHS.mordant) {
     const el = document.createElementNS(NS, tag);
     for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
@@ -110,11 +111,15 @@ function showMenu(btn, dir) {
   return true;
 }
 
+let paintedTheme = '';
 /** Draws the Back and Forward glyphs in the active theme's manner. */
 export function paintWays(theme) {
+  const name = theme || document.documentElement.dataset.theme || 'mordant';
   const b = document.getElementById('back'), f = document.getElementById('forward');
-  if (b) b.replaceChildren(makeSvg(theme, 'back'));
-  if (f) f.replaceChildren(makeSvg(theme, 'forward'));
+  if (name === paintedTheme && b?.firstElementChild && f?.firstElementChild) return;
+  paintedTheme = name;
+  if (b) b.replaceChildren(makeSvg(name, 'back'));
+  if (f) f.replaceChildren(makeSvg(name, 'forward'));
 }
 
 /** Updates Back and Forward enabled state, hover titles, and screen-reader labels. */
@@ -132,6 +137,7 @@ export function drawWays() {
 
 /** Wires click, right-click, long-press, and keyboard history-menu access for Back and Forward. */
 export function wireWays() {
+  new MutationObserver(() => paintWays(document.documentElement.dataset.theme)).observe(document.documentElement, { attributeFilter: ['data-theme'] });
   for (const [id, dir, act] of [['back', 'back', back], ['forward', 'forward', forward]]) {
     const btn = document.getElementById(id);
     if (!btn) continue;

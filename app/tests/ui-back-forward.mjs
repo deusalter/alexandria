@@ -338,7 +338,7 @@ try {
     await page.waitForSelector('#desk-list:focus');
     await page.locator('#desk-list .pp-row', { hasText: 'Winter Animals' }).click();
     await page.keyboard.press('Enter');
-    await page.waitForFunction(() => location.hash === `#studio/${MS}/03`);
+    await page.waitForFunction((ms) => location.hash === `#studio/${ms}/03`, MS);
     const studioCh3Spot = await page.evaluate(() => {
       const v = AX.state.page.view;
       const head = v.state.selection.main.head;

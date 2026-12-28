@@ -97,17 +97,11 @@ export const standing = () => {
   const at = inSight(s);
   return held ? { ...at, held } : at;
 };
-const leaveMark = (allowReplace = false) => {
+const leaveMark = () => {
   const cur = trail.entries[trail.at];
   if (!cur || !state.route) return;
   const snap = state.place?.snapshot?.();
-  if (snap) {
-    if (snap.hash && snap.hash !== cur.hash) {
-      cur.hash = snap.hash;
-      if (allowReplace && !history.state?.besideNote) history.replaceState({ ...history.state, ax: trail.at }, '', snap.hash);
-    }
-    if ('state' in snap) cur.state = snap.state;
-  }
+  if (snap && 'state' in snap) cur.state = snap.state;
   if (cur.hash === state.route.hash) cur.scroll = standing();
 };
 const addEntry = hash => { trail.at++; trail.entries.length = trail.at; trail.entries[trail.at] = { hash, scroll: 0 }; };
@@ -146,7 +140,7 @@ export function go(hash, opts = {}) {
   hash = still(hash.startsWith('#') ? hash : '#' + hash);
   if (hash === location.hash && history.state?.besideNote) return back();
   if (hash === location.hash) { state.route = Object.assign(parse(hash), { state: state.route.state }); emit('route'); return; }
-  leaveMark(true);
+  leaveMark();
   if (opts.replace && !history.state?.besideNote) { trail.entries[trail.at] = { hash, scroll: 0 }; history.replaceState({ ax: trail.at }, '', hash); }
   else {
     addEntry(hash);
@@ -183,7 +177,7 @@ export function push(hash, { state: finer = null, from = null } = {}) {
     if ('state' in from) cur.state = from.state;
     if (!history.state?.besideNote) history.replaceState({ ...history.state, ax: trail.at }, '', cur.hash);
   } else {
-    leaveMark(true);
+    leaveMark();
   }
   addEntry(hash);
   trail.entries[trail.at].state = finer;
@@ -196,14 +190,14 @@ export function push(hash, { state: finer = null, from = null } = {}) {
 
 export function back() {
   if (trail.at <= 0 && !history.state?.besideNote) { toast('Nothing to go back to: this is where you started.'); return; }
-  leaveMark(false);
+  leaveMark();
   saveTrail();
   history.back();
 }
 
 export function forward() {
   if (!ahead()) { toast('Nothing to go forward to.'); return; }
-  leaveMark(false);
+  leaveMark();
   saveTrail();
   history.forward();
 }
@@ -211,7 +205,7 @@ export function forward() {
 /** Jumps directly to an entry in the history trail by index. */
 export function goToTrail(index) {
   if (!Number.isInteger(index) || index < 0 || index >= trail.entries.length || index === trail.at) return;
-  leaveMark(false);
+  leaveMark();
   saveTrail();
   history.go(index - trail.at - (history.state?.besideNote ? 1 : 0));
 }
@@ -230,7 +224,7 @@ export function step(dir, via = 'click') {
 /** Goes back to where you were at an address, as you left it; or there, if you never were. Resolves when you are there. */
 export function backTo(hash) {
   for (let i = trail.at - 1; i >= 0; i--) if (trail.entries[i].hash === hash) {
-    leaveMark(false);
+    leaveMark();
     saveTrail();
     history.go(i - trail.at - (history.state?.besideNote ? 1 : 0));
     return new Promise(done => { const off = on('route', () => { off(); done(); }); setTimeout(() => { off(); done(); }, 600); });
