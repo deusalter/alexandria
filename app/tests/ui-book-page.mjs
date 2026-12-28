@@ -336,6 +336,30 @@ try {
     ok(bareText.includes('Added today'), `bare book missing Added today: ${bareText}`);
   });
 
+  await runner.check('books under an hour show minutes instead of about 1 hour, while longer books stay in hours', async () => {
+    const { work: shortWork } = await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Short Pamphlet', author: 'A. Bellamy', year: '1904', chapters: makeChapters(2, 'Short') }), 'short-pamphlet.epub');
+    await open(`library/${shortWork.id}/details`, 'proof', 'night');
+    await page.waitForSelector('.bs-facts');
+    const thinFacts = await page.locator('.bs-facts').innerText();
+    ok(/about \d+ minutes?\b/.test(thinFacts) && !thinFacts.includes('hour'), `short unread book should show minutes: ${thinFacts}`);
+
+    await open(`library/${thick.id}/details`, 'proof', 'night');
+    await page.waitForSelector('.bs-facts');
+    const thickFacts = await page.locator('.bs-facts').innerText();
+    ok(/about \d+ minutes? left\b/.test(thickFacts) && !thickFacts.includes('hour'), `short remaining reading should show minutes left: ${thickFacts}`);
+
+    const longId = 'w-long-hours-book';
+    await fs.mkdir(path.join(srv.archiveDir, 'books', longId), { recursive: true });
+    await fs.writeFile(path.join(srv.archiveDir, 'books', longId, 'meta.json'), JSON.stringify({
+      id: longId, title: 'Long Voyage', author: 'E. Finch', year: '1920',
+      status: 'unread', progress: 0, pages: 120, toc: [], anchorTexts: [],
+    }, null, 2));
+    await open(`library/${longId}/details`, 'proof', 'night');
+    await page.waitForSelector('.bs-facts');
+    const longFacts = await page.locator('.bs-facts').innerText();
+    ok(/about 3 hours\b/.test(longFacts), `long book should show hours: ${longFacts}`);
+  });
+
   await runner.check('zero uncaught page errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));
 } finally {
   await browser.close();
