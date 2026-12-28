@@ -281,7 +281,7 @@ function leave(o) {
     item.el.remove();
     item.anchor = o.mark || o.about.block;
     item.start = o.about.from;
-    item.el = glossOf({ id: o.id, turns: o.turns, crux: o.crux, anchor: { textId: o.about.textId, block: o.about.blockId, quote: o.about.quote } });
+    item.el = glossOf({ id: o.id, turns: o.turns, crux: o.crux, anchor: { ...anchorOf(o.about), chosen: o.about.chosen } });
     P.left.append(item.el);
     unfolds(o.at);
   } else takeCardAway(o.at);
@@ -477,7 +477,8 @@ async function errand(o, yes) {
     o.lacks = false;
     o.slip = null;
     if (o.view.words === original) o.view.words = '';
-    o.view.draw({ slip: null, agent: lastOf(o)?.by, notice: '' });
+    o.view.draw({ slip: null, agent: o.beforeReading, notice: '' });
+    delete o.beforeReading;
     o.view.focus();
     return;
   }
@@ -487,8 +488,10 @@ async function errand(o, yes) {
   const { about } = o, book = wholeOf(about);
   if (!book || !by || !last.asked?.text || open !== o) return;
   if (o.view.words.trim()) return;
+  o.beforeReading = o.view.agent;
   o.view.words = last.asked.text;
-  o.view.draw({ agent: by });
+  const have = installed(known?.map);
+  o.view.draw({ agents: have, agent: have.includes(by) ? by : usualAgent(known?.map) });
   heed(o);
   const gone = () => { if (open === o) closeSent(o); };
   const question = () => withoutHandle(o.view.words, have), anchor = about.chosen ? anchorOf(about) : null;
@@ -699,6 +702,8 @@ function hear(o, { turn, question = null, before = '', name, url, payload = null
     ctrl.abort(); stopRun(name).catch(e => toast(e.message, 6000));
     letGoBy = performance.now() + 10000; if (o.id) letGo.set(o.id, { id: /^theirs-/.test(turn.id) ? null : turn.id, text: turn.text || before, by: letGoBy }); ended('stopped');
   };
+  // A sentence near the caret and words selected by the writer may have the same quote.
+  if (payload?.anchor && o.about.chosen) payload.anchor.chosen = true;
   askServer(url, payload, {
     ctrl, otherwise: 'delta', letGoBy,
     onFail: (message, said) => {
@@ -801,7 +806,7 @@ function openThread(s, el, { quietly = false } = {}) {
   const blockId = known ? known.dataset.block : a.block || a.ref, quote = a.quote || (saved.anchor || {}).quote || '';
   const block = P && blockOf(P, blockId, { textId: a.textId || (saved.anchor || {}).textId, quote });
   if (item) { item.summons = s.id; if (item.anchor && item.anchor.matches('.asked')) unmark(item.anchor); }
-  const from = item?.start, about = { P: block ? P : null, block, blockId, quote, from, range: wordsIn(P, block, { quote, from }), textId: a.textId || lastText(state.route.surface), place: state.route.surface,
+  const from = item?.start, about = { P: block ? P : null, block, blockId, quote, chosen: !!(a.chosen || saved.anchor?.chosen), from, range: wordsIn(P, block, { quote, from }), textId: a.textId || lastText(state.route.surface), place: state.route.surface,
     ref: a.ref, refs: a.refs, title: block ? '' : [a.ref, ...(a.refs || [])].filter(ref => A.get(ref) || /^t-.+:/.test(ref || '')).map(A.label).join(', ') };
   const live = [...coming].find(o => o.id === s.id); // its answer is still coming: it goes on where it was
   if (live) { uncover(about); show(Object.assign(live, { about, hash: whereOf(about), from: cameFrom() })); }
