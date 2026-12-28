@@ -358,10 +358,11 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
  */
 export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   const chapters = book.chapters;
-  const totalChars = chapters.reduce((s, c) => s + (c.chars || 1), 0);
+  const textLength = () => chapters.reduce((s, c) => s + (c.chars || 1), 0);
   let contextKey, lastSaved;
   const model = createPageModel(chapters);
   let dead = false;
+  let totalChars = textLength();
   let currentKey = '';
   let lastChapterId = null;
   let idleTimer = 0;
@@ -914,6 +915,11 @@ export function makeBookPages({ book, flow, faceId, isBusy, onUpdate }) {
   }
 
   return {
+    refreshText(P) {
+      // OCR can replace a picture with words without changing the window or type.
+      totalChars = textLength();
+      sync(P, 'open');
+    },
     sync,
     position,
     folioPair,
