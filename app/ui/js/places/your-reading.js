@@ -2,14 +2,13 @@
 import { A, api, openBook, openChapter } from '../archive.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
-import { hand } from '../hand.js';
 import { nothing, toast } from '../pieces.js';
 import { scale } from '../scale.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { readingDays } from '../../reading/days.js';
 import { bookRemaining, buildCandleTable, formatDuration } from '../../reading/candles-data.js';
-import { flameSvg, renderCandlesCanvas } from '../../reading/candles-art.js';
+import { flameSvg, renderCandlesCanvas, renderMonthStubs } from '../../reading/candles-art.js';
 import { wordsAt } from '../../studio/count.js';
 import { textOf } from '../../reader/set.js';
 
@@ -20,6 +19,7 @@ const weekdayShort = key => new Date(key + 'T12:00:00').toLocaleDateString('en-G
 const hourOf = iso => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).toLowerCase();
 const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 
+// Until whole-book page numbers land, report the chapter title only (unless the book carries real printed page numbers).
 async function resolvePassage(row) {
   if (!A.get(row.book)) return null;
   if (!A.get(row.chapter)) {
@@ -28,36 +28,24 @@ async function resolvePassage(row) {
   const chapter = A.get(row.chapter);
   if (!chapter || chapter.workId !== row.book) return null;
   const chTitle = chapter.title || chapter.short || chapter.label || '';
-  let a = null, b = null;
-  if (row.words > 0 && row.to > row.from) {
-    a = Math.floor(row.from / 250) + 1;
-    b = Math.max(a, Math.ceil(row.to / 250));
-    if (row.printed) {
-      try {
-        if (!A.isTextLoaded(row.chapter)) await openChapter(row.chapter);
-        let offset = 0;
-        a = b = null;
-        for (const block of A.get(row.chapter)?.blocks || []) {
-          if (['image', 'pdf-page', 'table'].includes(block.kind)) continue;
-          const starts = wordsAt(textOf(block)), breaks = block.pageBreaks || [];
-          const at = n => breaks.findLast(x => x.offset <= starts[n].at) || block;
-          const label = x => x.pageLabel || x.page;
-          if (row.from >= offset && row.from < offset + starts.length) a = label(at(row.from - offset));
-          if (row.to > offset && row.to <= offset + starts.length) { b = label(at(row.to - offset - 1)); break; }
-          offset += starts.length;
-        }
-      } catch {}
-    }
+  let pages = '';
+  if (row.printed && row.words > 0 && row.to > row.from) {
+    try {
+      if (!A.isTextLoaded(row.chapter)) await openChapter(row.chapter);
+      let offset = 0, a = null, b = null;
+      for (const block of A.get(row.chapter)?.blocks || []) {
+        if (['image', 'pdf-page', 'table'].includes(block.kind)) continue;
+        const starts = wordsAt(textOf(block)), breaks = block.pageBreaks || [];
+        const at = n => breaks.findLast(x => x.offset <= starts[n].at) || block;
+        const label = x => x.pageLabel || x.page;
+        if (row.from >= offset && row.from < offset + starts.length) a = label(at(row.from - offset));
+        if (row.to > offset && row.to <= offset + starts.length) { b = label(at(row.to - offset - 1)); break; }
+        offset += starts.length;
+      }
+      if (a && b) pages = a === b ? `page ${a}` : `pages ${a} to ${b}`;
+    } catch {}
   }
-  const pages = a && b ? (a === b ? `page ${a}` : `pages ${a} to ${b}`) : '';
   return { chTitle, pages };
-}
-
-function cutOption(seconds) {
-  if (seconds >= 2400) return { label: 'Cut 15 min', seconds: seconds - 900 };
-  if (seconds >= 900) return { label: 'Cut 5 min', seconds: seconds - 300 };
-  if (seconds >= 180) return { label: 'Half', seconds: Math.max(60, Math.round(seconds / 2)) };
-  return null;
 }
 
 export function mount(main, _route, ctx) {
@@ -71,26 +59,21 @@ export function mount(main, _route, ctx) {
   let activeMonth = null;
   let selectedDate = null;
   let hoverDate = null;
+  let focusedKeyboardDate = null;
   let editingDate = null;
   let remaining = null;
   let remainingForBook = null;
   let busy = false;
   let trash = null;
-  let lastLayout = null;
   let resizeObs = null;
   let liveTimer = null;
-  let sentenceSeq = 0;
   let dead = false;
+  let monthsNav = null;
+  let monthsCanvas = null;
   const passageCache = new Map();
 
   function bookColor(id) {
-    const cloth = A.get(id)?.spineColor || '#80674c';
-    const ground = hand.hex2rgb(getComputedStyle(page).getPropertyValue('--ground'));
-    const dark = hand.ratio(ground, [255, 255, 255]) > hand.ratio(ground, [0, 0, 0]);
-    if (!dark) return cloth;
-    const rgb = hand.hex2rgb(cloth);
-    const mix = rgb.map(v => Math.round(v * 0.65 + 218 * 0.35));
-    return `rgb(${mix[0]}, ${mix[1]}, ${mix[2]})`;
+    return A.get(id)?.spineColor || '#80674c';
   }
 
   function actionBtn(label, fn, attrs = {}) {
@@ -114,6 +97,8 @@ export function mount(main, _route, ctx) {
       }
       if (dead || !page.isConnected) return;
       editingDate = null;
+      hoverDate = null;
+      focusedKeyboardDate = null;
       await reload();
     } catch (e) {
       toast(e.message);
@@ -124,106 +109,64 @@ export function mount(main, _route, ctx) {
 
   function describeCandle(slot) {
     const books = [...slot.day.books.keys()].map(titleOf).join(', ');
-    const pauses = slot.notches.length ? `, ${slot.notches.length === 1 ? 'paused once' : `paused ${slot.notches.length} times`}` : '';
-    const pages = slot.pages >= 1 ? `, ${plural(Math.round(slot.pages), 'page')}` : '';
-    return `${weekdayOf(slot.date)} ${dateLong(slot.date)} · ${books} · ${formatDuration(slot.seconds, { long: true })}${pages}${pauses}`;
+    const pauses = slot.notches.length ? `, ${slot.notches.length === 1 ? 'got up once' : `got up ${slot.notches.length} times`}` : '';
+    return `${weekdayOf(slot.date)} ${dateLong(slot.date)} · ${books} · ${formatDuration(slot.seconds, { long: true })}${pauses}`;
   }
 
-  // ---------- Evening sentence (shown when pointing at or selecting a candle) ----------
-  const sentenceHost = h('div', { class: 'cd-sentence', 'aria-live': 'polite' });
-
-  function renderSentence(slot) {
-    const seq = ++sentenceSeq;
-    if (!slot) {
-      if (!table || table.empty) { sentenceHost.replaceChildren(); return; }
-      const backMonth = table.lastCandleOverall?.slice(0, 7);
-      const backLabel = backMonth ? new Date(backMonth + '-15T12:00:00').toLocaleDateString('en-GB', { month: 'long' }) : '';
-      sentenceHost.replaceChildren(
-        h('p', { class: 'cd-line cd-silent' },
-          `${table.heading} — no evenings read.`,
-          backMonth && backMonth !== table.activeMonth
-            ? [' ', actionBtn(`Return to ${backLabel}`, () => selectMonth(backMonth))]
-            : null)
-      );
-      return;
-    }
-
-    // Group sittings by book in reading order for a natural human sentence
+  function ensurePassages(slot) {
+    if (!slot) return;
     const byBook = [];
     for (const row of slot.rows) {
       let grp = byBook.find(g => g.book === row.book);
       if (!grp) { grp = { book: row.book, rows: [] }; byBook.push(grp); }
       grp.rows.push(row);
     }
-    // Synthesize combined span when multiple sittings on the same evening were in the same chapter
-    const spanRowOf = (grp) => {
-      const last = grp.rows.at(-1);
-      const sameCh = grp.rows.filter(r => r.chapter === last.chapter && r.words > 0);
-      if (sameCh.length <= 1) return last;
-      const from = Math.min(...sameCh.map(r => r.from));
-      const to = Math.max(...sameCh.map(r => r.to));
-      return { ...last, id: `${last.id}:${from}-${to}`, from, to, words: Math.max(0, to - from) };
-    };
-    const spanRows = byBook.map(spanRowOf);
-
-    const paintLine = (passages) => {
-      if (seq !== sentenceSeq || dead) return;
-      const parts = [];
-      parts.push(h('span', { class: 'cd-s-date' }, dateLong(slot.date)));
-      parts.push(' — ');
-      byBook.forEach((grp, idx) => {
-        if (idx > 0) parts.push(idx === byBook.length - 1 ? ', and ' : ', ');
-        const span = spanRows[idx];
-        const name = titleOf(grp.book);
-        const link = A.get(grp.book)
-          ? h('a', { class: 'cd-s-book', href: '#reader/' + encodeURIComponent(span.chapter) }, name)
-          : h('span', { class: 'cd-s-book' }, name);
-        parts.push(link);
-        const info = passages.get(span.id);
-        if (info?.chTitle && byBook.length === 1) parts.push(`, ${info.chTitle}`);
-        if (info?.pages) parts.push(`, ${info.pages}`);
-        else {
-          const pg = Math.round(grp.rows.reduce((n, r) => n + (r.pages || r.words / 250), 0));
-          if (pg >= 1) parts.push(`, ${plural(pg, 'page')}`);
-        }
-      });
-      parts.push(` · ${formatDuration(slot.seconds, { long: true })}`);
-      const notes = [];
-      if (slot.pphMeasured && slot.words >= 120) notes.push(`${slot.pph} pages an hour`);
-      if (slot.notches.length === 1) notes.push('got up once');
-      else if (slot.notches.length > 1) notes.push(`got up ${slot.notches.length} times`);
-      if (slot.burning && slot.live) notes.push('burning now');
-      if (notes.length) parts.push(h('span', { class: 'cd-s-meta' }, ` (${notes.join(' · ')})`));
-      sentenceHost.replaceChildren(h('p', { class: 'cd-line' }, ...parts));
-    };
-
-    // Paint immediately with cached/known values, then enrich with exact chapter/page range
-    const initial = new Map();
-    for (const span of spanRows) {
-      if (passageCache.has(span.id)) initial.set(span.id, passageCache.get(span.id));
-    }
-    paintLine(initial);
-
-    const missing = spanRows.filter(r => !passageCache.has(r.id));
-    if (missing.length) {
-      Promise.all(missing.map(async row => {
-        const res = await resolvePassage(row);
-        passageCache.set(row.id, res);
-        return [row.id, res];
-      })).then(entries => {
-        const merged = new Map(initial);
-        for (const [id, res] of entries) merged.set(id, res);
-        paintLine(merged);
-      }).catch(() => {});
-    }
+    const missing = byBook.map(g => g.rows.at(-1)).filter(r => r && !passageCache.has(r.id));
+    if (!missing.length) return;
+    Promise.all(missing.map(async row => {
+      const res = await resolvePassage(row);
+      passageCache.set(row.id, res);
+    })).then(() => {
+      if (!dead && page.isConnected) redrawStage();
+    }).catch(() => {});
   }
 
-  // ---------- Stage (Canvas + Interactive Overlay + Direct-on-Candle Correction) ----------
+  /** Renders concise book + chapter (+ printed pages if any) for one evening slot. */
+  function eveningBooksNodes(slot) {
+    const byBook = [];
+    for (const row of slot.rows) {
+      let grp = byBook.find(g => g.book === row.book);
+      if (!grp) { grp = { book: row.book, rows: [] }; byBook.push(grp); }
+      grp.rows.push(row);
+    }
+    const nodes = [];
+    byBook.forEach((grp, idx) => {
+      if (idx > 0) nodes.push(idx === byBook.length - 1 ? ', and ' : ', ');
+      const last = grp.rows.at(-1);
+      const name = titleOf(grp.book);
+      nodes.push(A.get(grp.book)
+        ? h('a', { class: 'cd-cap-book', href: '#reader/' + encodeURIComponent(last.chapter) }, name)
+        : h('span', { class: 'cd-cap-book' }, name));
+      const info = passageCache.get(last.id);
+      if (info?.chTitle && byBook.length === 1) nodes.push(`, ${info.chTitle}`);
+      if (info?.pages) nodes.push(`, ${info.pages}`);
+    });
+    return nodes;
+  }
+
+  // ---------- Stage (Canvas + Stable Interactive Hit Layer + Dynamic Callouts + Popover) ----------
   const stage = h('div', { class: 'cd-stage' });
   const canvas = h('canvas', { class: 'cd-canvas', 'aria-hidden': 'true' });
-  const overlay = h('div', { class: 'cd-overlay' });
+  const ticksLayer = h('div', { class: 'cd-ticks', 'aria-hidden': 'true' });
+  const groupLayer = h('div', { class: 'cd-group', role: 'group', 'aria-label': 'Reading candles' });
+  const flamesLayer = h('div', { class: 'cd-flames', 'aria-hidden': 'true' });
+  const calloutsLayer = h('div', { class: 'cd-callouts', 'aria-live': 'polite' });
+  const popLayer = h('div', { class: 'cd-pop-layer' });
+  const overlay = h('div', { class: 'cd-overlay' }, ticksLayer, groupLayer, flamesLayer, calloutsLayer, popLayer);
   stage.append(canvas, overlay);
+  let lastLayout = null;
 
+  /** Direct-on-candle correction: one line per sitting with minutes editable in place (`46 min`) + Remove. */
   function buildPopover(candle, layout) {
     const { slot } = candle;
     const pop = h('div', {
@@ -242,37 +185,90 @@ export function mount(main, _route, ctx) {
     const list = h('div', { class: 'cd-pop-rows' });
     for (const row of slot.rows) {
       if (row.live) continue;
-      const cut = cutOption(row.seconds);
-      const actions = h('div', { class: 'cd-pop-acts' });
-      if (cut) {
-        actions.append(actionBtn(cut.label, () => mutate('trim', { id: row.id, seconds: cut.seconds }), {
-          'aria-label': `${cut.label} from ${titleOf(row.book)} at ${hourOf(row.start)}`,
-        }));
+      const origMins = Math.max(1, Math.round(row.seconds / 60));
+      let currentMins = origMins;
+
+      const input = h('input', {
+        type: 'number',
+        class: 'cd-min-input',
+        min: 0,
+        max: origMins,
+        step: 1,
+        value: String(origMins),
+        'aria-label': `Minutes for ${titleOf(row.book)} at ${hourOf(row.start)}`,
+      });
+      const keepBtn = h('button', {
+        type: 'button',
+        class: 'word cd-keep',
+        hidden: true,
+        onclick: () => commitTrim(),
+      }, 'Keep');
+
+      function syncValue(next) {
+        const clamped = Math.max(0, Math.min(origMins, Math.round(next)));
+        currentMins = clamped;
+        input.value = String(clamped);
+        keepBtn.hidden = clamped === origMins;
+        keepBtn.textContent = clamped === 0 ? 'Remove' : 'Keep';
       }
-      actions.append(actionBtn('Remove', () => mutate('remove', { id: row.id }), {
-        class: 'word cd-danger',
-        'aria-label': `Remove ${titleOf(row.book)} at ${hourOf(row.start)}`,
-      }));
-      if (A.get(row.book)) {
-        actions.append(h('a', { class: 'word cd-open', href: '#reader/' + encodeURIComponent(row.chapter) }, 'Open'));
+
+      function commitTrim() {
+        const val = parseInt(input.value, 10);
+        if (!Number.isFinite(val) || val === origMins) return;
+        if (val <= 0) {
+          mutate('remove', { id: row.id });
+        } else if (val < origMins) {
+          mutate('trim', { id: row.id, seconds: val * 60 });
+        }
       }
-      list.append(h('div', { class: 'cd-pop-row' },
-        h('div', { class: 'cd-pop-meta' },
+
+      input.addEventListener('input', () => {
+        const v = parseInt(input.value, 10);
+        if (!Number.isFinite(v)) { keepBtn.hidden = true; return; }
+        currentMins = Math.max(0, Math.min(origMins, v));
+        keepBtn.hidden = currentMins === origMins;
+        keepBtn.textContent = currentMins === 0 ? 'Remove' : 'Keep';
+      });
+      input.addEventListener('keydown', e => {
+        if (e.key === 'Enter') { e.preventDefault(); commitTrim(); }
+      });
+
+      const stepSize = () => (currentMins > 15 ? 5 : 1);
+      const minus = h('button', {
+        type: 'button', class: 'cd-step', 'aria-label': 'Shorter',
+        onclick: () => syncValue(currentMins - stepSize()),
+      }, '−');
+      const plus = h('button', {
+        type: 'button', class: 'cd-step', 'aria-label': 'Longer',
+        onclick: () => syncValue(currentMins + stepSize()),
+      }, '+');
+
+      const editor = h('span', { class: 'cd-trim-inline' }, minus, input, plus, h('span', { class: 'cd-min-unit' }, 'min'));
+
+      const rowEl = h('div', { class: 'cd-pop-row' },
+        h('div', { class: 'cd-pop-line' },
           h('strong', null, titleOf(row.book)),
-          h('span', null, `${hourOf(row.start)} · ${formatDuration(row.seconds)}`)),
-        actions));
+          h('span', { class: 'cd-pop-at' }, hourOf(row.start)),
+          editor),
+        h('div', { class: 'cd-pop-acts' },
+          keepBtn,
+          actionBtn('Remove', () => mutate('remove', { id: row.id }), {
+            class: 'word cd-danger',
+            'aria-label': `Remove ${titleOf(row.book)} at ${hourOf(row.start)}`,
+          }),
+          A.get(row.book) ? h('a', { class: 'word cd-open', href: '#reader/' + encodeURIComponent(row.chapter) }, 'Open') : null));
+      list.append(rowEl);
     }
     pop.append(list);
 
-    // Position right beside/above the candle, clamped inside the stage
-    const popW = Math.min(300, Math.max(230, layout.W * 0.24));
+    const popW = Math.min(340, Math.max(270, layout.W * 0.24));
     const preferRight = candle.x < layout.W * 0.56;
     let left = preferRight ? candle.x + candle.w / 2 + 16 : candle.x - candle.w / 2 - popW - 16;
-    left = Math.max(12, Math.min(layout.W - popW - 12, left));
-    const estH = 54 + slot.rows.length * 56;
-    let top = Math.round(candle.topY - 12);
-    if (top + estH > layout.H - 12) top = Math.max(10, layout.H - estH - 12);
-    if (top < 10) top = 10;
+    left = Math.max(8, Math.min(layout.W - popW - 8, left));
+    const estH = 56 + slot.rows.length * 64;
+    let top = Math.round(candle.topY - 10);
+    if (top + estH > layout.H - 10) top = Math.max(8, layout.H - estH - 10);
+    if (top < 8) top = 8;
     pop.style.left = Math.round(left) + 'px';
     pop.style.top = Math.round(top) + 'px';
     pop.style.width = Math.round(popW) + 'px';
@@ -287,38 +283,34 @@ export function mount(main, _route, ctx) {
     selectedDate = date;
     if (openEdit) editingDate = editingDate === date ? null : date;
     else editingDate = null;
-    redrawStage();
     const slot = table?.candles.find(c => c.date === date) || null;
-    renderSentence(slot);
+    ensurePassages(slot);
+    redrawStage();
     if (openEdit && editingDate) {
-      overlay.querySelector('.cd-pop button, .cd-pop a')?.focus();
+      overlay.querySelector('.cd-pop input, .cd-pop button')?.focus();
     } else if (focus) {
       focusCandle(date);
     }
   }
 
-  function redrawStage() {
-    if (!table || table.empty || !stage.isConnected) return;
-    const rendered = renderCandlesCanvas(canvas, stage, {
-      table,
+  function redrawMonthsCanvas() {
+    if (!monthsCanvas || !monthsNav || !table?.multiMonth || !monthsNav.isConnected) return;
+    renderMonthStubs(monthsCanvas, monthsNav, {
+      months: table.months,
       themeId: state.theme,
       night: state.light === 'night',
       u: scale,
-      remaining,
-      bookColorFn: bookColor,
-      hoverDate,
-      selectedDate,
     });
-    if (!rendered) return;
-    const { layout } = rendered;
-    lastLayout = layout;
-    const focusedDate = overlay.contains(document.activeElement) ? document.activeElement.dataset?.date || null : null;
+  }
 
-    overlay.replaceChildren();
+  function paintDynamic(layout) {
+    if (!layout || !table || table.empty) return;
+    const pointedDate = editingDate ? null : (hoverDate || focusedKeyboardDate);
 
-    // 1. Day labels neatly along the front edge of the table
-    const ticks = h('div', { class: 'cd-ticks', 'aria-hidden': 'true' });
+    // 1. Engraved day numbers along the front edge of the table
+    ticksLayer.replaceChildren();
     const totalSlots = table.slots.length;
+    const litDate = pointedDate || selectedDate;
     for (const s of table.slots) {
       const candle = layout.candles.find(c => c.slot.date === s.date);
       const empty = layout.empties.find(e => e.slot.date === s.date);
@@ -329,22 +321,200 @@ export function mount(main, _route, ctx) {
         label = weekdayShort(s.date);
       } else if (table.mode === 'month') {
         const dayNum = +s.date.slice(8, 10);
-        const focused = s.date === (hoverDate || selectedDate);
-        if (focused || dayNum === 1 || dayNum % 5 === 0 || dayNum === totalSlots) {
+        if (s.date === litDate || dayNum === 1 || dayNum % 5 === 0 || dayNum === totalSlots) {
           label = String(dayNum);
         }
       }
       if (!label) continue;
-      const isActive = s.date === (hoverDate || selectedDate);
-      ticks.append(h('span', {
-        class: 'cd-tick' + (isActive ? ' is-on' : '') + (!s.day ? ' is-empty' : ''),
+      ticksLayer.append(h('span', {
+        class: 'cd-tick' + (s.date === litDate ? ' is-on' : '') + (!s.day ? ' is-empty' : ''),
         style: { left: x + 'px', top: (layout.tableY + layout.tableThickness + 8) + 'px' },
       }, label));
     }
-    overlay.append(ticks);
 
-    // 2. Interactive candle hit buttons + live SVG flame on today's burning candle
-    const group = h('div', { class: 'cd-group', role: 'group', 'aria-label': 'Reading candles' });
+    // 2. Plain-word callouts: words follow the candle you point at; nothing repeated at the foot!
+    calloutsLayer.replaceChildren();
+
+    if (!layout.candles.length) {
+      const backMonth = table.lastCandleOverall?.slice(0, 7);
+      const backLabel = backMonth ? new Date(backMonth + '-15T12:00:00').toLocaleDateString('en-GB', { month: 'long' }) : '';
+      const cx = Math.round((layout.candleLeft + layout.candleRight) / 2);
+      calloutsLayer.append(h('div', {
+        class: 'cd-note cd-center cd-silent-note',
+        style: { left: cx + 'px', top: Math.round(layout.tableY - 72 * scale) + 'px' },
+      },
+      h('div', null, `${table.heading} — no evenings read.`),
+      backMonth && backMonth !== table.activeMonth
+        ? h('div', { class: 'cd-silent-back' }, actionBtn(`Return to ${backLabel}`, () => selectMonth(backMonth)))
+        : null));
+    } else if (pointedDate) {
+      const pc = layout.candles.find(c => c.slot.date === pointedDate);
+      if (pc) {
+        const { slot } = pc;
+        const notes = [];
+        if (slot.pphMeasured && slot.words >= 120) notes.push(`${slot.pph} pages an hour`);
+        if (slot.notches.length === 1) notes.push('got up once');
+        else if (slot.notches.length > 1) notes.push(`got up ${slot.notches.length} times`);
+        if (slot.burning && slot.live) notes.push('burning now');
+
+        const nearTop = Math.min(
+          pc.wickY,
+          ...layout.candles.filter(o => Math.abs(o.x - pc.x) < 90 * scale).map(o => o.wickY)
+        );
+        const capX = Math.max(150 * scale, Math.min(layout.candleRight - 130 * scale, pc.x));
+        const capY = Math.max(4, nearTop - (slot.burning ? 92 : 66) * scale);
+
+        calloutsLayer.append(h('div', {
+          class: 'cd-note cd-follow cd-center',
+          style: { left: Math.round(capX) + 'px', top: Math.round(capY) + 'px' },
+        },
+        h('div', { class: 'cd-cap-head' },
+          h('span', { class: 'cd-cap-date' }, dateLong(slot.date)),
+          ` · ${formatDuration(slot.seconds, { long: true })}`),
+        h('div', { class: 'cd-cap-sub' },
+          ...eveningBooksNodes(slot),
+          notes.length ? h('span', { class: 'cd-cap-meta' }, ` · ${notes.join(' · ')}`) : null)));
+      }
+    } else {
+      const todayCandle = layout.candles.find(c => c.slot.isToday) || layout.candles.at(-1);
+      const activeRun = table.runs.find(r => r.active && r.length >= 2)
+        || (table.activeChain?.dates.length >= 2 && todayCandle?.slot.isToday ? { members: [todayCandle.slot], length: table.activeChain.dates.length, active: true } : null)
+        || table.runs.find(r => r.longest && r.length >= 2);
+      const streakText = activeRun
+        ? (activeRun.active ? `${activeRun.length} days in a row` : `Longest · ${activeRun.length} days in a row`)
+        : '';
+
+      if (todayCandle) {
+        const { slot } = todayCandle;
+        const runCandles = activeRun?.active
+          ? activeRun.members.map(m => layout.candles.find(c => c.slot.date === m.date)).filter(Boolean)
+          : [];
+        const groupCandles = runCandles.length ? runCandles : [todayCandle];
+        const topY = Math.min(...groupCandles.map(c => c.wickY));
+        const anchorX = runCandles.length
+          ? (runCandles[0].x + runCandles.at(-1).x) / 2
+          : todayCandle.x;
+        const leftMost = Math.max(150 * scale, layout.tableLeft + 130 * scale);
+        const rightMost = Math.min(layout.W - 140 * scale, layout.candleRight - 80 * scale);
+        const lx = Math.max(leftMost, Math.min(rightMost, anchorX));
+        const clearance = (slot.burning && groupCandles.length === 1 ? 104 : 84) * scale;
+        const ly = Math.max(4, topY - clearance);
+
+        const pauses = slot.notches.length === 1 ? ' · got up once' : slot.notches.length > 1 ? ` · got up ${slot.notches.length} times` : '';
+        const whenLine = slot.isToday
+          ? `${formatDuration(slot.seconds)} today${pauses}`
+          : `${dateLong(slot.date)} · ${formatDuration(slot.seconds)}${pauses}`;
+
+        calloutsLayer.append(h('div', {
+          class: 'cd-note cd-note-today cd-center',
+          style: { left: Math.round(lx) + 'px', top: Math.round(ly) + 'px' },
+        },
+        streakText && activeRun?.active ? h('div', { class: 'cd-note-streak' }, streakText) : null,
+        h('div', { class: 'cd-note-time' }, whenLine),
+        h('div', { class: 'cd-note-book' }, ...eveningBooksNodes(slot))));
+      }
+      if (streakText && activeRun && !activeRun.active) {
+        const runCandles = activeRun.members.map(m => layout.candles.find(c => c.slot.date === m.date)).filter(Boolean);
+        if (runCandles.length) {
+          const midX = (runCandles[0].x + runCandles.at(-1).x) / 2;
+          const topY = Math.min(...runCandles.map(c => c.wickY));
+          const sx = Math.max(layout.tableLeft + 100, Math.min(layout.candleRight - 100 * scale, midX));
+          calloutsLayer.append(h('div', {
+            class: 'cd-note cd-note-streak-only cd-center',
+            style: { left: Math.round(sx) + 'px', top: Math.round(Math.max(4, topY - 48 * scale)) + 'px' },
+          }, streakText));
+        }
+      }
+    }
+
+    // 3. Current book lying at the table's end + unburnt wax + time/pages left + pace
+    if (layout.book && table.currentBook) {
+      const b = layout.book;
+      const cur = table.currentBook;
+      const bookExists = Boolean(A.get(cur.id));
+      const href = '#reader/' + encodeURIComponent(cur.lastRow.chapter || cur.id);
+      const bookName = titleOf(cur.id);
+
+      if (bookExists) {
+        const hitRight = b.waxX + b.waxW / 2 + 6;
+        calloutsLayer.append(h('a', {
+          class: 'cd-book-hit',
+          href,
+          'aria-label': `Continue reading ${bookName}`,
+          style: {
+            left: Math.round(b.x - 6) + 'px',
+            top: Math.round(b.waxTopY - 12) + 'px',
+            width: Math.round(hitRight - (b.x - 6)) + 'px',
+            height: Math.round(b.tableY - b.waxTopY + 18) + 'px',
+          },
+        }));
+      }
+
+      const leftText = remaining
+        ? (remaining.finished
+          ? 'Finished'
+          : [remaining.remainingSeconds ? `${formatDuration(remaining.remainingSeconds)} left` : '',
+            remaining.remainingPages ? `${plural(remaining.remainingPages, 'page')}${remaining.remainingSeconds ? '' : ' left'}` : ''].filter(Boolean).join(' · '))
+        : '';
+      const p = cur.pace;
+      const paceLine = p ? `${p.pph} pages an hour · ${p.wpm} words a minute` : '';
+
+      const boxW = Math.max(b.w + b.waxW + 84, 275);
+      const boxLeft = Math.max(layout.candleRight + 6, Math.min(layout.W - boxW, Math.round(b.cx - boxW / 2)));
+      const boxTop = Math.round(layout.tableY + layout.tableThickness + 8);
+
+      calloutsLayer.append(h('div', {
+        class: 'cd-book-info',
+        style: { left: boxLeft + 'px', top: boxTop + 'px', width: boxW + 'px' },
+      },
+      bookExists
+        ? h('a', { class: 'cd-book-title', href }, bookName)
+        : h('div', { class: 'cd-book-title' }, bookName),
+      leftText ? h('div', { class: 'cd-book-left' }, leftText) : null,
+      paceLine ? h('div', { class: 'cd-book-pace' }, paceLine) : null));
+    }
+  }
+
+  function repaintPointer() {
+    if (!table || table.empty || !stage.isConnected) return;
+    const pointedDate = editingDate ? null : (hoverDate || focusedKeyboardDate);
+    const rendered = renderCandlesCanvas(canvas, stage, {
+      table,
+      themeId: state.theme,
+      night: state.light === 'night',
+      u: scale,
+      remaining,
+      bookColorFn: bookColor,
+      hoverDate: pointedDate,
+      selectedDate,
+    });
+    if (!rendered) return;
+    lastLayout = rendered.layout;
+    paintDynamic(rendered.layout);
+  }
+
+  function redrawStage() {
+    if (!table || table.empty || !stage.isConnected) return;
+    const pointedDate = editingDate ? null : (hoverDate || focusedKeyboardDate);
+    const rendered = renderCandlesCanvas(canvas, stage, {
+      table,
+      themeId: state.theme,
+      night: state.light === 'night',
+      u: scale,
+      remaining,
+      bookColorFn: bookColor,
+      hoverDate: pointedDate,
+      selectedDate,
+    });
+    if (!rendered) return;
+    const { layout } = rendered;
+    lastLayout = layout;
+    const focusedElDate = groupLayer.contains(document.activeElement) ? document.activeElement.dataset?.date || null : null;
+
+    groupLayer.replaceChildren();
+    flamesLayer.replaceChildren();
+    popLayer.replaceChildren();
+
     const dates = layout.candles.map(c => c.slot.date);
     const activeTargetDate = dates.includes(selectedDate) ? selectedDate : dates.at(-1);
 
@@ -352,7 +522,7 @@ export function mount(main, _route, ctx) {
       const { slot } = c;
       const isSelected = slot.date === activeTargetDate;
       const hitW = Math.max(28, Math.round(c.w + 10));
-      const hitTop = Math.max(4, Math.round(c.wickY - (slot.burning ? 34 : 14)));
+      const hitTop = Math.max(4, Math.round(c.wickY - (slot.burning ? 36 : 14)));
       const hitH = Math.max(44, Math.round(layout.tableY - hitTop + 14));
 
       const btn = h('button', {
@@ -371,28 +541,28 @@ export function mount(main, _route, ctx) {
         onpointerenter() {
           if (editingDate) return;
           hoverDate = slot.date;
-          renderSentence(slot);
-          renderCandlesCanvas(canvas, stage, {
-            table, themeId: state.theme, night: state.light === 'night',
-            u: scale, remaining, bookColorFn: bookColor, hoverDate, selectedDate,
-          });
+          ensurePassages(slot);
+          repaintPointer();
         },
         onpointerleave() {
           if (editingDate) return;
           if (hoverDate === slot.date) {
             hoverDate = null;
-            const sel = table.candles.find(x => x.date === selectedDate) || table.candles.at(-1);
-            renderSentence(sel || null);
-            renderCandlesCanvas(canvas, stage, {
-              table, themeId: state.theme, night: state.light === 'night',
-              u: scale, remaining, bookColorFn: bookColor, hoverDate, selectedDate,
-            });
+            repaintPointer();
           }
         },
         onfocus() {
           if (editingDate) return;
           selectedDate = slot.date;
-          renderSentence(slot);
+          focusedKeyboardDate = slot.date;
+          ensurePassages(slot);
+          repaintPointer();
+        },
+        onblur() {
+          if (focusedKeyboardDate === slot.date) {
+            focusedKeyboardDate = null;
+            repaintPointer();
+          }
         },
         onclick(e) {
           e.stopPropagation();
@@ -409,13 +579,12 @@ export function mount(main, _route, ctx) {
           if (next) selectCandle(next, { focus: true });
         },
       });
-      group.append(btn);
+      groupLayer.append(btn);
 
-      // Living flame SVG right above today's burning wick (breathing via CSS; still under reduced motion)
       if (slot.burning) {
-        const fw = Math.round((table.mode === 'single' ? 28 : 20) * scale);
+        const fw = Math.round((table.mode === 'single' ? 30 : 21) * scale);
         const fh = Math.round(fw * 34 / 24);
-        const fl = h('span', {
+        flamesLayer.append(h('span', {
           class: 'cd-flame',
           'aria-hidden': 'true',
           html: flameSvg(state.theme),
@@ -425,143 +594,29 @@ export function mount(main, _route, ctx) {
             width: fw + 'px',
             height: fh + 'px',
           },
-        });
-        overlay.append(fl);
-      }
-    }
-    overlay.append(group);
-
-    // 3. Plain-word annotations — each standing where it belongs, never in a dashboard row
-    const callouts = h('div', { class: 'cd-callouts' });
-
-    // (a) Today's duration & pages right beside today's burning candle
-    const todayCandle = layout.candles.find(c => c.slot.isToday) || (table.mode === 'single' ? layout.candles[0] : null);
-    // (b) Active streak right along the luminous streak thread (or longest run if no active streak on this table)
-    const activeRun = table.runs.find(r => r.active && r.length >= 2)
-      || (table.activeChain?.dates.length >= 2 && todayCandle ? { members: [todayCandle.slot], length: table.activeChain.dates.length, active: true } : null)
-      || table.runs.find(r => r.longest && r.length >= 2);
-
-    const todayPages = todayCandle ? Math.round(todayCandle.slot.pages) : 0;
-    const todayText = todayCandle
-      ? `${formatDuration(todayCandle.slot.seconds)}${todayCandle.slot.isToday ? ' today' : ''}${todayPages >= 1 ? ` · ${plural(todayPages, 'page')}` : ''}`
-      : '';
-    const streakText = activeRun
-      ? (activeRun.active ? `${activeRun.length} days in a row` : `Longest · ${activeRun.length} days in a row`)
-      : '';
-
-    // Check if today's label and the streak label belong near the same spot; if so, stack them cleanly as one voice
-    const flameClear = (table.mode === 'single' ? 86 : 64) * scale;
-    if (todayCandle && streakText && activeRun?.active) {
-      const runCandles = activeRun.members.map(m => layout.candles.find(c => c.slot.date === m.date)).filter(Boolean);
-      const midX = runCandles.length ? (runCandles[0].x + runCandles.at(-1).x) / 2 : todayCandle.x;
-      const topOfRun = Math.min(...(runCandles.length ? runCandles : [todayCandle]).map(c => c.wickY));
-      const prevCandle = runCandles.length >= 2 ? runCandles.at(-2) : null;
-      const leftTaller = prevCandle && prevCandle.wickY < todayCandle.wickY - 20 * scale;
-      const sameSpot = Math.abs(midX - todayCandle.x) < 220 * scale || leftTaller;
-      if (sameSpot) {
-        const anchorX = leftTaller ? midX : todayCandle.x;
-        const lx = Math.max(layout.tableLeft + 100, Math.min(layout.candleRight - 96 * scale, anchorX));
-        const ly = Math.max(6, topOfRun - (todayCandle.slot.burning && !leftTaller ? 84 : 68) * scale);
-        callouts.append(h('div', { class: 'cd-note cd-note-today cd-center', style: { left: Math.round(lx) + 'px', top: Math.round(ly) + 'px' } },
-          h('div', { class: 'cd-note-streak' }, streakText),
-          h('div', { class: 'cd-note-time' }, todayText)));
-      } else {
-        const sx = Math.max(layout.tableLeft + 90, Math.min(layout.candleRight - 140 * scale, midX));
-        const sy = Math.max(6, topOfRun - 52 * scale);
-        callouts.append(h('div', { class: 'cd-note cd-note-streak-only cd-center', style: { left: Math.round(sx) + 'px', top: Math.round(sy) + 'px' } }, streakText));
-
-        const tx = Math.max(layout.tableLeft + 95, Math.min(layout.candleRight - 90 * scale, todayCandle.x));
-        const ty = Math.max(6, todayCandle.wickY - flameClear);
-        callouts.append(h('div', { class: 'cd-note cd-note-today cd-center', style: { left: Math.round(tx) + 'px', top: Math.round(ty) + 'px' } },
-          h('div', { class: 'cd-note-time' }, todayText)));
-      }
-    } else {
-      if (todayCandle && todayText) {
-        const lx = Math.max(layout.tableLeft + 95, Math.min(layout.candleRight - 90 * scale, todayCandle.x));
-        const ly = Math.max(6, todayCandle.wickY - (todayCandle.slot.burning ? flameClear : 46 * scale));
-        callouts.append(h('div', { class: 'cd-note cd-note-today cd-center', style: { left: Math.round(lx) + 'px', top: Math.round(ly) + 'px' } },
-          h('div', { class: 'cd-note-time' }, todayText)));
-      }
-      if (streakText && activeRun) {
-        const runCandles = activeRun.members.map(m => layout.candles.find(c => c.slot.date === m.date)).filter(Boolean);
-        if (runCandles.length) {
-          const midX = (runCandles[0].x + runCandles.at(-1).x) / 2;
-          const topY = Math.min(...runCandles.map(c => c.wickY));
-          const sx = Math.max(layout.tableLeft + 100, Math.min(layout.candleRight - 100 * scale, midX));
-          const sy = Math.max(6, topY - 48 * scale);
-          callouts.append(h('div', { class: 'cd-note cd-note-streak-only cd-center', style: { left: Math.round(sx) + 'px', top: Math.round(sy) + 'px' } }, streakText));
-        }
-      }
-    }
-
-    // (c) The book lying at the table's end + what is left of it + reading pace
-    if (layout.book && table.currentBook) {
-      const b = layout.book;
-      const cur = table.currentBook;
-      const bookExists = Boolean(A.get(cur.id));
-      const href = '#reader/' + encodeURIComponent(cur.lastRow.chapter || cur.id);
-      const bookName = titleOf(cur.id);
-
-      // Clickable hit area over the resting book and unburnt wax column
-      if (bookExists) {
-        const hitRight = b.waxX + b.waxW / 2 + 6;
-        callouts.append(h('a', {
-          class: 'cd-book-hit',
-          href,
-          'aria-label': `Continue reading ${bookName}`,
-          style: {
-            left: Math.round(b.x - 6) + 'px',
-            top: Math.round(b.waxTopY - 12) + 'px',
-            width: Math.round(hitRight - (b.x - 6)) + 'px',
-            height: Math.round(b.tableY - b.waxTopY + 18) + 'px',
-          },
         }));
       }
-
-      // Plain words resting neatly beneath the book at the table's end
-      const leftLines = [];
-      if (remaining) {
-        if (remaining.finished) {
-          leftLines.push('Finished');
-        } else {
-          const timePart = remaining.remainingSeconds ? `${formatDuration(remaining.remainingSeconds)} left` : '';
-          const pagesPart = remaining.remainingPages ? `${plural(remaining.remainingPages, 'page')}${timePart ? '' : ' left'}` : '';
-          leftLines.push([timePart, pagesPart].filter(Boolean).join(' · '));
-        }
-      }
-      const p = cur.pace;
-      const paceLine = p ? `${p.pph} pages an hour · ${p.wpm} words a minute` : '';
-
-      const boxW = Math.max(b.w + b.waxW + 80, 270);
-      const boxLeft = Math.max(layout.candleRight + 6, Math.min(layout.W - boxW - 12, Math.round(b.cx - boxW / 2)));
-      const boxTop = Math.round(layout.tableY + layout.tableThickness + 10);
-
-      callouts.append(h('div', {
-        class: 'cd-book-info',
-        style: { left: boxLeft + 'px', top: boxTop + 'px', width: boxW + 'px' },
-      },
-      bookExists
-        ? h('a', { class: 'cd-book-title', href }, bookName)
-        : h('div', { class: 'cd-book-title' }, bookName),
-      leftLines[0] ? h('div', { class: 'cd-book-left' }, leftLines[0]) : null,
-      paceLine ? h('div', { class: 'cd-book-pace' }, paceLine) : null));
     }
 
-    overlay.append(callouts);
+    paintDynamic(layout);
 
-    // 4. Direct-on-candle correction popover (when a candle is pressed)
     if (editingDate) {
       const candle = layout.candles.find(c => c.slot.date === editingDate);
-      if (candle) overlay.append(buildPopover(candle, layout));
-    } else if (focusedDate) {
-      overlay.querySelector(`.cd-hit[data-date="${focusedDate}"]`)?.focus({ preventScroll: true });
+      if (candle) popLayer.append(buildPopover(candle, layout));
+    } else if (focusedElDate) {
+      groupLayer.querySelector(`.cd-hit[data-date="${focusedElDate}"]`)?.focus({ preventScroll: true });
     }
+
+    redrawMonthsCanvas();
   }
 
-  // ---------- Quiet month ribbon at the foot (only when reading spans > 1 month) ----------
+  // ---------- Month ribbon with larger engraved candle stubs & theme label typography ----------
   function buildMonthRibbon() {
-    if (!table || !table.multiMonth) return null;
+    if (!table || !table.multiMonth) { monthsNav = null; monthsCanvas = null; return null; }
     const nav = h('nav', { class: 'cd-months', 'aria-label': 'Months' });
+    const mCanvas = h('canvas', { class: 'cd-months-canvas', 'aria-hidden': 'true' });
+    nav.append(mCanvas);
+
     const yIdx = table.years.indexOf(table.activeYear);
     if (yIdx > 0) {
       nav.append(actionBtn('‹ ' + table.years[yIdx - 1], () => selectYear(table.years[yIdx - 1]), { class: 'word cd-yr-step' }));
@@ -572,16 +627,13 @@ export function mount(main, _route, ctx) {
       const aria = m.seconds > 0
         ? `${m.long} ${table.activeYear} · ${formatDuration(m.seconds, { long: true })} across ${plural(m.evenings, 'evening')}`
         : `${m.long} ${table.activeYear} · no reading`;
-      const stub = m.seconds > 0
-        ? h('span', { class: 'cd-m-wax', 'aria-hidden': 'true', style: { height: Math.round(4 + m.ratio * 18) + 'px' } })
-        : h('span', { class: 'cd-m-gap', 'aria-hidden': 'true' });
       strip.append(h('button', {
         type: 'button',
         class: 'cd-m-btn' + (m.active ? ' is-on' : '') + (m.seconds === 0 ? ' is-silent' : ''),
         'aria-pressed': String(m.active),
         'aria-label': aria,
         onclick: () => selectMonth(m.key),
-      }, stub, h('span', { class: 'cd-m-name' }, m.short)));
+      }, h('span', { class: 'cd-m-name' }, m.short)));
     }
     nav.append(strip);
     if (yIdx + 1 < table.years.length) {
@@ -590,6 +642,8 @@ export function mount(main, _route, ctx) {
     if (table.booksInYear >= 4) {
       nav.append(h('span', { class: 'cd-yr-books' }, `${table.booksInYear} books in ${table.activeYear}`));
     }
+    monthsNav = nav;
+    monthsCanvas = mCanvas;
     return nav;
   }
 
@@ -597,11 +651,11 @@ export function mount(main, _route, ctx) {
     activeMonth = mk;
     editingDate = null;
     hoverDate = null;
+    focusedKeyboardDate = null;
     rebuild();
   }
 
   function selectYear(yr) {
-    // Jump to the latest lit month in that year, or December
     const lit = [...data.days.keys()].filter(d => d.startsWith(yr));
     selectMonth(lit.length ? lit.at(-1).slice(0, 7) : yr + '-12');
   }
@@ -617,7 +671,6 @@ export function mount(main, _route, ctx) {
     selectMonth(next);
   }
 
-  // Load real chapter word counts for the book at the table's end so its unburnt wax is 100% honest
   function loadBookRemaining() {
     const cur = table?.currentBook;
     if (!cur || !A.get(cur.id)) { remaining = null; remainingForBook = null; return; }
@@ -636,6 +689,7 @@ export function mount(main, _route, ctx) {
   function rebuild() {
     table = buildCandleTable(data, { month: activeMonth, active: activeLive });
     if (table.empty) {
+      monthsNav = null; monthsCanvas = null;
       const undo = trash ? actionBtn('Step back', () => mutate('restore', { trash })) : null;
       const clearBrief = data.brief.length
         ? actionBtn('Clear brief visits', () => mutate('remove', { all: true }))
@@ -658,11 +712,10 @@ export function mount(main, _route, ctx) {
       headRight);
 
     const ribbon = buildMonthRibbon();
-    page.replaceChildren(...[head, stage, sentenceHost, ribbon].filter(Boolean));
+    page.replaceChildren(...[head, stage, ribbon].filter(Boolean));
 
     loadBookRemaining();
-    const initialSlot = table.candles.find(c => c.date === selectedDate) || null;
-    renderSentence(initialSlot);
+    ensurePassages(table.candles.find(c => c.isToday) || table.candles.at(-1));
     requestAnimationFrame(redrawStage);
   }
 
@@ -679,7 +732,6 @@ export function mount(main, _route, ctx) {
   function scheduleLiveRefresh() {
     clearInterval(liveTimer);
     liveTimer = null;
-    // Only poll softly when a book is actively open & burning in another window
     if (activeLive && !dead) {
       liveTimer = setInterval(() => {
         if (document.visibilityState === 'visible' && !editingDate && !busy) {
@@ -699,7 +751,6 @@ export function mount(main, _route, ctx) {
     });
   }
 
-  // Close popover when clicking bare table space
   const onDocClick = () => {
     if (!editingDate) return;
     editingDate = null;
@@ -707,7 +758,6 @@ export function mount(main, _route, ctx) {
   };
   page.addEventListener('click', onDocClick);
 
-  // Redraw canvas cleanly on resize or theme/light change
   resizeObs = new ResizeObserver(() => { if (!dead) redrawStage(); });
   resizeObs.observe(stage);
   const offTheme = on('theme', () => { if (!dead) requestAnimationFrame(redrawStage); });

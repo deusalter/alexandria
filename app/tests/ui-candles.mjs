@@ -35,7 +35,7 @@ writeMonth(t.dir, '2026-12', [
   sitting('s-2', 'w-moby-dick', 't-moby-dick-42', '2026-12-26T19:40:00Z', 30, 240, 6000),
 ]);
 
-await check('one evening renders one lit candle, a notch, unburnt book wax, and no month ribbon', async () => {
+await check('one evening renders one lit candle, chapter only, no footer bar, and aligns with the top bar', async () => {
   const p = await t.page('#library', { ready: '.lib-lead', query: '?theme=proof&light=night' });
   await p.clock.setFixedTime(new Date('2026-12-26T22:00:00Z'));
   await p.evaluate(() => { location.hash = '#your-reading'; });
@@ -43,14 +43,18 @@ await check('one evening renders one lit candle, a notch, unburnt book wax, and 
   await p.waitForFunction(() => document.querySelector('.cd-book-left')?.textContent?.includes('left'));
   equal(await p.locator('.cd-hit').count(), 1, 'one candle');
   equal(await p.locator('.cd-months').count(), 0, 'no month ribbon on first evening');
+  equal(await p.locator('.cd-sentence').count(), 0, 'nothing duplicated at the foot');
   equal(await p.locator('.cd-flame').count(), 1, 'today burning flame');
-  const sentence = await p.innerText('.cd-sentence');
-  ok(sentence.includes('Moby-Dick') && sentence.includes('55 minutes') && sentence.includes('got up once'), 'evening sentence with notch');
-  ok((await p.innerText('.cd-book-info')).includes('pages an hour'), 'pace beside the book');
+  const text = await p.innerText('.cd-callouts');
+  ok(text.includes('Moby-Dick') && text.includes('55\u00a0min today') && text.includes('got up once'), 'today voice with notch');
+  ok(!/pages\s+1\s+to/i.test(text), 'no misleading chapter-local page range');
+  const headLeft = await p.locator('#head .wordmark').boundingBox();
+  const titleLeft = await p.locator('.cd-head h1').boundingBox();
+  ok(Math.abs(headLeft.x - titleLeft.x) <= 2, 'shares one left edge with top bar');
 });
 
-// Direct-on-candle trim & remove + Step back
-await check('pressing a candle trims or removes a sitting with one Step back', async () => {
+// Direct-on-candle in-place minute editing & remove + Step back
+await check('pressing a candle edits minutes in place or removes a sitting with one Step back', async () => {
   const p = await t.page('#library', { ready: '.lib-lead', query: '?theme=mordant&light=day' });
   await p.clock.setFixedTime(new Date('2026-12-26T22:00:00Z'));
   await p.evaluate(() => { location.hash = '#your-reading'; });
@@ -58,22 +62,24 @@ await check('pressing a candle trims or removes a sitting with one Step back', a
   await p.waitForFunction(() => document.querySelector('.cd-book-left')?.textContent?.includes('left'));
   await p.locator('.cd-hit').first().click();
   await p.waitForSelector('.cd-pop');
-  // Trim 5 min from the 25-min sitting (55 min -> 50 min)
-  await p.locator('.cd-pop').getByRole('button', { name: /Cut 5 min/i }).first().click();
-  await p.waitForFunction(() => document.querySelector('.cd-sentence')?.innerText.includes('50 minutes'));
-  // Step back restores 55 minutes
+  // Edit 25 min -> 18 min in place and press Enter
+  const input = p.locator('.cd-min-input').first();
+  await input.fill('18');
+  await input.press('Enter');
+  await p.waitForFunction(() => /48\s+min/.test(document.querySelector('.cd-callouts')?.innerText || ''));
+  // Step back restores 55 min
   await p.locator('.cd-head').getByRole('button', { name: 'Step back' }).click();
-  await p.waitForFunction(() => document.querySelector('.cd-sentence')?.innerText.includes('55 minutes'));
+  await p.waitForFunction(() => /55\s+min/.test(document.querySelector('.cd-callouts')?.innerText || ''));
   // Remove one sitting (leaves 30 min) and Step back restores both
   await p.locator('.cd-hit').first().click();
   await p.waitForSelector('.cd-pop');
   await p.locator('.cd-pop').getByRole('button', { name: /Remove/i }).first().click();
-  await p.waitForFunction(() => document.querySelector('.cd-sentence')?.innerText.includes('30 minutes'));
+  await p.waitForFunction(() => /30\s+min/.test(document.querySelector('.cd-callouts')?.innerText || ''));
   await p.locator('.cd-head').getByRole('button', { name: 'Step back' }).click();
-  await p.waitForFunction(() => document.querySelector('.cd-sentence')?.innerText.includes('55 minutes'));
+  await p.waitForFunction(() => /55\s+min/.test(document.querySelector('.cd-callouts')?.innerText || ''));
 });
 
-// Multi-month with a 3-month gap & keyboard navigation
+// Multi-month with a 3-month gap, following words on keyboard focus, & silent month return
 writeMonth(t.dir, '2026-07', [
   sitting('s-jul-1', 'w-walden-and-on-the-duty-of-civil-disobedience', 't-walden-and-on-the-duty-of-civil-disobedience-2', '2026-07-14T20:00:00Z', 40, 200, 0),
 ]);
@@ -83,7 +89,7 @@ writeMonth(t.dir, '2026-12', [
   sitting('s-d26', 'w-moby-dick', 't-moby-dick-42', '2026-12-26T20:00:00Z', 42, 235, 0),
 ]);
 
-await check('keyboard moves across candles and silent months show a calm return path', async () => {
+await check('words follow focused candle and silent months show a calm return path', async () => {
   const p = await t.page('#library', { ready: '.lib-lead', query: '?theme=legenda&light=night' });
   await p.clock.setFixedTime(new Date('2026-12-26T22:00:00Z'));
   await p.evaluate(() => { location.hash = '#your-reading'; });
@@ -93,11 +99,11 @@ await check('keyboard moves across candles and silent months show a calm return 
   const active = p.locator('.cd-hit[tabindex="0"]');
   await active.focus();
   await p.keyboard.press('ArrowLeft');
-  await p.waitForFunction(() => document.querySelector('.cd-sentence')?.innerText.includes('25 December'));
+  await p.waitForFunction(() => document.querySelector('.cd-follow')?.innerText.includes('25 December'));
   // Click silent September in the month ribbon
   await p.locator('.cd-months').getByRole('button', { name: /September 2026.*no reading/i }).click();
-  await p.waitForFunction(() => document.querySelector('.cd-sentence')?.innerText.includes('no evenings read'));
-  await p.locator('.cd-sentence').getByRole('button', { name: /Return to December/i }).click();
+  await p.waitForFunction(() => document.querySelector('.cd-callouts')?.innerText.includes('no evenings read'));
+  await p.locator('.cd-callouts').getByRole('button', { name: /Return to December/i }).click();
   await p.waitForSelector('.cd-hit');
   equal(await p.locator('.cd-hit').count(), 3, 'returned to December');
 });
