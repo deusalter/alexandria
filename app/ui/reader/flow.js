@@ -701,7 +701,12 @@ export function makeFlow(scroller, o) {
     } else if (start) { sheet = 0; if (type.turned) P.col.scrollLeft = 0; else scroller.scrollTop = P.page.offsetTop; }
     settle(P);
     if (block && P.blocks.has(block)) { const el = P.blocks.get(block).el; reveal(P, el._text ? rangeOf(el, at, Math.max(at + 1, end)) || el : el, { top }); }
-    hold({ textId: id, block: block && P.blocks.has(block) ? block : null, at, top });
+    if (localPage > 1 && !block) {
+      const landed = place();
+      hold({ textId: id, block: landed?.block || null, at: landed?.at || 0, top: .02, ...(landed?.mid && { mid: landed.mid }) });
+    } else {
+      hold({ textId: id, block: block && P.blocks.has(block) ? block : null, at, top });
+    }
     if (momentum && !type.turned) carry();   // also when the chapter was on the page already
     tell(); return P;
   }

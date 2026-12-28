@@ -59,6 +59,28 @@ await check('80-chapter model: monotonic forward, symmetric backward borders, no
   m2.reset({ cpp: 1600, cached: snap });
   equal([m2.complete, m2.certain], [true, true], 'cached book has all 80 chapters exact and certain at once');
   equal(m2.total, truth.reduce((a, b) => a + b, 0), 'cached total equals exact sum of all 80 chapters');
+
+  // Stepping back inside an already-counted book must never redistribute chapter starts or break locatePage.
+  const counted = createPageModel(Array.from({ length: 5 }, (_, i) => ({ id: `c-${i}`, chars: 2000 })), { geoCpp: 1600 });
+  counted.reset({ cpp: 1600, cached: [1, 1, 10, 3, 2], keepIndex: 4 });
+  counted.record(3, 3, 'step-back');
+  equal([0, 1, 2, 3, 4].map((i) => counted.chapterStart(i)), [1, 2, 3, 13, 16], 'step-back preserves exact chapter starts in counted book');
+  equal(counted.certain, true, 'counted book stays certain after step-back');
+  equal(counted.locatePage(3).index, 2, 'locatePage(3) still maps to chapter 3');
+
+  // Cold open where chapter 0 turns out longer than estimated: stepping back must never increase the page number.
+  const cold = createPageModel([{ id: 'c1', chars: 4000 }, { id: 'c2', chars: 500 }], { geoCpp: 1600 });
+  cold.record(1, 1, 'jump');
+  const ch2Start = cold.chapterStart(1);
+  cold.record(0, 6, 'idle');
+  equal(cold.chapterStart(1), ch2Start, 'idle count of chapter 0 does not move chapter 1');
+  cold.record(0, 6, 'step-back');
+  const ch1Last = cold.chapterStart(0) + cold.chapterPages(0) - 1;
+  ok(ch1Last < ch2Start, `cold-open step-back never increases page number (${ch2Start} -> ${ch1Last})`);
+  equal(cold.certain, false, 'capped cold-open backstep stays marked uncertain (~) until reopen');
+  const reopened = createPageModel([{ id: 'c1', chars: 4000 }, { id: 'c2', chars: 500 }], { geoCpp: 1600 });
+  reopened.reset({ cpp: 1600, cached: cold.snapshot() });
+  equal([reopened.total, reopened.certain], [7, true], 'reopening from cache restores exact 7-page total');
 });
 
 // ---- 2. Seed an 80-chapter book with wildly varying lengths + a book with printed page numbers ----
@@ -104,6 +126,13 @@ const printedBook = [
   },
 ];
 makeBook(t.dir, 'w-printed', 'Printed Edition', printedBook, { pageCount: 5 });
+
+// A long single-chapter book with >420 short paragraphs ("Yes.") to verify non-exact estimates stay uncertain in Scrolled and match after Pages measures it.
+const shortLines = [{
+  id: 't-yes-1', title: 'Many Short Lines',
+  blocks: Array.from({ length: 421 }, (_, k) => ({ id: `t-yes-1:${k + 1}`, n: k + 1, kind: 'p', text: 'Yes.' })),
+}];
+makeBook(t.dir, 'w-yes', 'Many Short Lines', shortLines);
 
 await t.restart();
 
@@ -338,6 +367,74 @@ await check('Contents, Go to page (G), Search, Bookmarks, Marks, and Key list al
   await p.waitForFunction(() => document.querySelector('.goto-line')?.hidden && AX.state.page.id === 't-eighty-50');
   const landed = await p.evaluate(() => document.querySelector('.read-n').textContent.split(' of ')[0]);
   equal(landed, hitPage, `Go to page ${hitPage} landed on page ${landed}`);
+
+  // Mid-chapter Go to page in Pages stays on the destination spread after focus settles (never snaps back to chapter opening).
+  await p.evaluate(() => AX.state.page.flow.go('t-eighty-43'));
+  await p.waitForFunction(() => AX.state.page.id === 't-eighty-43');
+  await p.click('.read-foot button:text-is("Pages")');
+  await p.waitForSelector('.book.turned.spread');
+  const ch43Start = await p.evaluate(() => Number(document.querySelector('.read-n').textContent.replace(/[,~]/g, '').split(' of ')[0]));
+  const midTarget = String(ch43Start + 4);
+  await p.keyboard.press('g');
+  await p.waitForSelector('.goto-line:not([hidden]) .goto-input');
+  await p.fill('.goto-input', midTarget);
+  await p.keyboard.press('Enter');
+  await p.waitForFunction(() => document.querySelector('.goto-line')?.hidden);
+  await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const midTurned = await p.evaluate(() => ({
+    sheet: AX.state.page.flow.sheetIndex,
+    page: Number(document.querySelector('.read-n').textContent.replace(/[,~]/g, '').split(' of ')[0]),
+  }));
+  equal(midTurned.sheet, 2, `mid-chapter Go to page ${midTarget} stays on sheet 2 after focus settles (${JSON.stringify(midTurned)})`);
+  equal(midTurned.page, ch43Start + 4, `mid-chapter Go to page ${midTarget} stays on page ${ch43Start + 4}`);
+
+  // Mid-chapter Go to page in Scrolled keeps the destination passage when switching immediately to Pages (P).
+  await p.keyboard.press('p');
+  await p.waitForSelector('.book.scrolled');
+  await p.keyboard.press('Home');
+  await p.keyboard.press('g');
+  await p.waitForSelector('.goto-line:not([hidden]) .goto-input');
+  await p.fill('.goto-input', midTarget);
+  await p.keyboard.press('Enter');
+  await p.waitForFunction(() => document.querySelector('.goto-line')?.hidden);
+  await p.keyboard.press('p');
+  await p.waitForSelector('.book.turned.spread');
+  const switchedSheet = await p.evaluate(() => AX.state.page.flow.sheetIndex);
+  ok(switchedSheet >= 1, `pressing P after scrolled mid-chapter Go to page stays mid-chapter (sheet=${switchedSheet})`);
+});
+
+await check('Long >420-block chapter keeps estimate uncertain in Scrolled, then matches exact count after Pages measures it', async () => {
+  const p = await t.page('#reader/t-yes-1', { w: 1920, h: 1080, query: '?theme=proof&light=night', init: keepsNothing });
+  await p.waitForFunction(() => /^[\d,]+ of ~?[\d,]+$/.test(document.querySelector('.read-n')?.textContent || ''));
+  const scEst = await p.evaluate(() => ({
+    raw: document.querySelector('.read-n').textContent,
+    certain: AX.state.page.bookPages.certain,
+    total: AX.state.page.bookPages.total,
+  }));
+  equal(scEst.certain, false, 'scrolled >420-block chapter does not pretend an estimate is exact');
+  ok(scEst.raw.includes('~') && scEst.total >= 14, `421 short paragraphs produce realistic uncertain estimate (${JSON.stringify(scEst)})`);
+
+  // Switch to Pages: count(P) measures exact pages -> certain becomes true and tilde drops.
+  await p.click('.read-foot button:text-is("Pages")');
+  await p.waitForSelector('.book.turned.spread');
+  const pgExact = await p.evaluate(() => ({
+    raw: document.querySelector('.read-n').textContent,
+    certain: AX.state.page.bookPages.certain,
+    total: AX.state.page.bookPages.total,
+  }));
+  equal(pgExact.certain, true, 'Pages mode measures >420-block chapter exactly');
+  ok(!pgExact.raw.includes('~') && pgExact.total >= 14, `exact Pages total (${JSON.stringify(pgExact)})`);
+
+  // Switch back to Scrolled: reuses exact measured count from Pages and stays certain.
+  await p.keyboard.press('p');
+  await p.waitForSelector('.book.scrolled');
+  const scExact = await p.evaluate(() => ({
+    raw: document.querySelector('.read-n').textContent,
+    certain: AX.state.page.bookPages.certain,
+    total: AX.state.page.bookPages.total,
+  }));
+  equal([scExact.certain, scExact.total], [true, pgExact.total], `Scrolled reuses exact measured count after Pages (${JSON.stringify(scExact)} vs ${JSON.stringify(pgExact)})`);
+  await p.close();
 });
 
 await check('Printed page numbers are a choice in Type, off by default, and never mixed with whole-book digital pages', async () => {

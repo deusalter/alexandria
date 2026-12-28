@@ -32,6 +32,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
   const indexOf = new Map(chapters.map((c, i) => [c.id, i]));
   let baseCpp = Math.max(200, geoCpp);
   let exact = new Array(C).fill(null);
+  let hint = new Array(C).fill(null);
   let shown = new Array(C).fill(1);
   let starts = new Array(C).fill(0);
   let total = C;
@@ -53,6 +54,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
   }
 
   function estimate(i, cpp = calibratedCpp()) {
+    if (hint[i] != null) return hint[i];
     const head = (i === 0 ? 0.55 : 0.35) * cpp;
     return Math.max(1, Math.ceil((chars[i] + head) / cpp));
   }
@@ -70,10 +72,13 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
     total = Math.max(1, sum);
   }
 
-  // Distribute a desired prefix sum across shown[0..end-1] proportionally to best(), keeping each >= 1.
+  // Distribute a desired prefix sum across shown[0..end-1] without perturbing already-matching counts.
   function fitPrefix(end, wantSum) {
     if (end <= 0) return;
     const target = Math.max(end, Math.round(wantSum));
+    let curSum = 0;
+    for (let i = 0; i < end; i++) curSum += shown[i];
+    if (curSum === target) return;
     const cpp = calibratedCpp();
     const raw = [];
     let rawSum = 0;
@@ -82,23 +87,41 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
       raw.push(v);
       rawSum += v;
     }
-    const slack = target - end;
-    let used = 0;
-    const extra = raw.map((v) => {
-      const share = rawSum > 0 ? Math.floor((v / rawSum) * slack) : 0;
-      used += share;
-      return share;
-    });
-    let rem = slack - used;
-    // Spread any rounding remainder across the longest chapters first so no single chapter skews.
-    const order = raw.map((v, i) => [v, i]).sort((a, b) => b[0] - a[0]);
-    for (let k = 0; rem > 0 && k < order.length; k++, rem--) extra[order[k][1]]++;
-    for (let i = 0; i < end; i++) shown[i] = 1 + extra[i];
+    if (rawSum === target) {
+      for (let i = 0; i < end; i++) shown[i] = raw[i];
+      return;
+    }
+    const next = raw.slice();
+    let delta = target - rawSum;
+    const unmeasured = [];
+    const measured = [];
+    for (let i = 0; i < end; i++) (exact[i] == null ? unmeasured : measured).push(i);
+    const adjust = (indices) => {
+      if (!indices.length || delta === 0) return;
+      const step = delta > 0 ? 1 : -1;
+      const sorted = indices.slice().sort((a, b) => next[b] - next[a]);
+      let guard = Math.abs(delta) + sorted.length + 1;
+      while (delta !== 0 && guard-- > 0) {
+        let moved = false;
+        for (const idx of sorted) {
+          if (delta === 0) break;
+          if (step < 0 && next[idx] <= 1) continue;
+          next[idx] += step;
+          delta -= step;
+          moved = true;
+        }
+        if (!moved) break;
+      }
+    };
+    adjust(unmeasured);
+    adjust(measured);
+    for (let i = 0; i < end; i++) shown[i] = next[i];
   }
 
   function reset({ cpp = baseCpp, cached = null, keepIndex = -1 } = {}) {
     baseCpp = Number.isFinite(cpp) ? Math.max(200, cpp) : 1800;
     exact = new Array(C).fill(null);
+    hint = new Array(C).fill(null);
     if (Array.isArray(cached) && cached.length === C) {
       for (let i = 0; i < C; i++) {
         const n = cached[i];
@@ -112,20 +135,20 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
     rebuildPrefix();
   }
 
-  // Record exact page count of chapter i.
-  // kind: 'active' (reader is here), 'step-forward' (turned from i-1), 'step-back' (turned from i+1), 'jump' (Contents/Go-to/open), 'idle' (background).
-  function record(idOrIdx, count, kind = 'idle') {
-    const i = typeof idOrIdx === 'number' ? idOrIdx : indexOf.get(idOrIdx);
-    if (i == null || i < 0 || i >= C) return false;
-    const n = Math.max(1, Math.round(count));
+  function applyCount(i, n, kind, isExact) {
     const prevExact = exact[i];
-    exact[i] = n;
+    if (isExact) {
+      exact[i] = n;
+      hint[i] = null;
+    } else if (exact[i] == null) {
+      hint[i] = n;
+    }
 
     if (kind === 'idle') {
       // Never move the active chapter's start page under the reader's eyes.
       if (currentIdx >= 0 && i < currentIdx) {
         dirtyBefore = true;
-        return prevExact !== n;
+        return isExact ? prevExact !== n : false;
       }
       if (i === currentIdx) {
         if (shown[i] !== n) { shown[i] = n; rebuildPrefix(); return true; }
@@ -175,22 +198,19 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
       // Previous active chapter started at starts[currentIdx]; chapter i's last page MUST be starts[currentIdx] (-1).
       const prevStart = starts[currentIdx];
       currentIdx = i;
-      shown[i] = n;
+      const wantStart = prevStart - n;
       if (i === 0) {
-        // Chapter 0 always starts at page 1.
-        const cal = calibratedCpp();
-        for (let j = 1; j < C; j++) shown[j] = best(j, cal);
-        dirtyBefore = false;
+        // Chapter 0 starts at page 1. If a cold-open estimate placed chapter 1 earlier than chapter 0's real length,
+        // cap shown[0] at prevStart so turning back never increases the page number (keeps ~ until reopen/jump).
+        shown[0] = prevStart >= 1 ? Math.min(n, prevStart) : n;
+        dirtyBefore = shown[0] !== n;
+      } else if (wantStart >= i) {
+        shown[i] = n;
+        fitPrefix(i, wantStart);
       } else {
-        const wantStart = prevStart - n;
-        if (wantStart >= i) {
-          fitPrefix(i, wantStart);
-        } else {
-          // Chapter i grew longer than the estimated prefix; commit exact counts cleanly.
-          const cal = calibratedCpp();
-          for (let j = 0; j < C; j++) shown[j] = best(j, cal);
-          dirtyBefore = false;
-        }
+        shown[i] = Math.max(1, prevStart - i);
+        fitPrefix(i, i);
+        dirtyBefore = true;
       }
       rebuildPrefix();
       return true;
@@ -210,6 +230,23 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
       return true;
     }
     return false;
+  }
+
+  // Record exact measured page count of chapter i.
+  // kind: 'active' | 'step-forward' | 'step-back' | 'jump' | 'goto' | 'idle'.
+  function record(idOrIdx, count, kind = 'idle') {
+    const i = typeof idOrIdx === 'number' ? idOrIdx : indexOf.get(idOrIdx);
+    if (i == null || i < 0 || i >= C) return false;
+    return applyCount(i, Math.max(1, Math.round(count)), kind, true);
+  }
+
+  // Record a non-exact block-based estimate for a very large chapter without marking it measured/certain.
+  function recordEstimate(idOrIdx, count, kind = 'idle') {
+    const i = typeof idOrIdx === 'number' ? idOrIdx : indexOf.get(idOrIdx);
+    if (i == null || i < 0 || i >= C) return false;
+    const n = Math.max(1, Math.round(count));
+    if (exact[i] != null) return applyCount(i, exact[i], kind, true);
+    return applyCount(i, n, kind, false);
   }
 
   // Commit refined counts for chapters after currentIdx (e.g. when idle sweep finishes) without moving current page.
@@ -275,15 +312,9 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
     return out;
   }
 
-  function prefixMatchesExact() {
-    if (currentIdx <= 0) return true;
-    let sumShown = 0, sumExact = 0;
-    for (let i = 0; i < currentIdx; i++) {
-      if (exact[i] == null) return false;
-      sumShown += shown[i];
-      sumExact += exact[i];
-    }
-    return sumShown === sumExact;
+  function allShownMatchExact() {
+    for (let i = 0; i < C; i++) if (exact[i] == null || shown[i] !== exact[i]) return false;
+    return true;
   }
 
   reset({ cpp: baseCpp });
@@ -291,6 +322,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
   return {
     reset,
     record,
+    recordEstimate,
     commitAfter,
     chapterStart,
     chapterPages,
@@ -308,7 +340,7 @@ export function createPageModel(chapters, { geoCpp = 1800 } = {}) {
     get dirtyBefore() { return dirtyBefore; },
     get exactCount() { let n = 0; for (let i = 0; i < C; i++) if (exact[i] != null) n++; return n; },
     get complete() { return exact.every((v) => v != null); },
-    get certain() { return exact.every((v) => v != null) && prefixMatchesExact(); },
+    get certain() { return allShownMatchExact(); },
   };
 }
 
@@ -331,6 +363,7 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
   let measureBox = null;
   let refining = false;
   let measuredSinceSave = 0;
+  let estimatedInIdle = new Set();
   let seenPrintPages = Boolean(book.work.pageCount) || chapters.some((c) => c.page || c.pageLabel);
 
   function setMetrics() {
@@ -444,14 +477,27 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
     return box;
   }
 
+  function estimateFromBlocks(idx, blocks, sp) {
+    const linesPerPage = Math.max(6, Math.floor(sp.pageH / Math.max(1, sp.line)));
+    const cpl = Math.max(20, (Number(sp.shownChars) || (sp.measure / Math.max(1, sp.avg || 10)) || 60) * 0.82);
+    let totalLines = idx === 0 ? Math.ceil(linesPerPage * 0.55) : Math.ceil(linesPerPage * 0.35);
+    for (const b of blocks) {
+      if (b.duplicateTitle) continue;
+      if (b.page || b.pageLabel || b.pageBreaks?.length) seenPrintPages = true;
+      if (b.kind === 'h') totalLines += 3;
+      else if (b.kind === 'verse' || Array.isArray(b.lines)) totalLines += Math.max(1, (b.lines?.length || 1) + 1);
+      else if (b.picture || b.kind === 'fig' || b.kind === 'pdf-page') totalLines += Math.max(4, Math.round(linesPerPage * 0.55));
+      else totalLines += Math.max(1, Math.ceil(blockText(b).length / cpl));
+    }
+    return Math.max(1, Math.ceil(totalLines / linesPerPage));
+  }
+
   function measureBlocks(idx, blocks) {
     const sp = setMetrics();
     if (!sp || !blocks) return null;
     if (blocks.length > MAX_DOM_BLOCKS) {
-      // Very large chapter: analytical fallback keeps slice well below 50ms.
-      const totalLen = blocks.reduce((s, b) => s + blockText(b).length, 0);
-      const cpp = geoCpp();
-      return Math.max(1, Math.ceil((totalLen + (idx === 0 ? 0.48 : 0.24) * cpp) / cpp));
+      // Very large chapter: line-aware non-exact estimate keeps slices < 50ms and never pretends to be exact.
+      return { count: estimateFromBlocks(idx, blocks, sp), exact: false };
     }
     const box = ensureMeasureBox();
     const col = box._col;
@@ -492,21 +538,25 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
     const rem = (head.getBoundingClientRect().height + below) % sp.line;
     if (rem) head.style.marginBottom = below + (rem < 1 ? -rem : sp.line - rem) + 'px';
     const one = sp.measure + sp.fold;
-    return Math.max(1, Math.round((col.scrollWidth + sp.fold) / one));
+    return { count: Math.max(1, Math.round((col.scrollWidth + sp.fold) / one)), exact: true };
+  }
+
+  function hasIdleWork() {
+    return model.unmeasuredIndices(model.currentIdx).some((i) => !estimatedInIdle.has(i));
   }
 
   function scheduleIdle() {
-    if (dead || refining || model.complete || chapters.length <= 1) return;
+    if (dead || refining || model.complete || chapters.length <= 1 || !hasIdleWork()) return;
     clearTimeout(idleTimer);
     idleTimer = setTimeout(() => {
       idleTimer = 0;
-      if (dead || refining || model.complete) return;
+      if (dead || refining || model.complete || !hasIdleWork()) return;
       if (isBusy?.()) { scheduleIdle(); return; }
       if (typeof window.requestIdleCallback === 'function') {
         idleUsingRic = true;
         idleHandle = window.requestIdleCallback(() => {
           idleHandle = 0;
-          if (!dead && !refining && !model.complete && !isBusy?.()) startIdleRefine();
+          if (!dead && !refining && !model.complete && hasIdleWork() && !isBusy?.()) startIdleRefine();
         }, { timeout: 2500 });
       } else {
         startIdleRefine();
@@ -526,7 +576,7 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
       return;
     }
     if (dead || runKey !== currentKey) { refining = false; return; }
-    const queue = model.unmeasuredIndices(model.currentIdx);
+    const queue = model.unmeasuredIndices(model.currentIdx).filter((i) => !estimatedInIdle.has(i));
     if (!queue.length) { refining = false; return; }
 
     const scheduleStep = (fn) => {
@@ -559,18 +609,23 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
         if (!blocks) continue;
         // Prefer exact count if flow already has this chapter mounted/measured.
         const mounted = flow.pageOf(ch.id);
-        let n = null;
-        if (mounted?.page?.isConnected && flow.type.turned && mounted.wordPages) n = mounted.wordPages;
-        else n = measureBlocks(idx, blocks);
-        if (n != null) {
-          model.record(idx, n, 'idle');
-          measuredSinceSave++;
+        let res = null;
+        if (mounted?.page?.isConnected && flow.type.turned && mounted.wordPages) res = { count: mounted.wordPages, exact: true };
+        else res = measureBlocks(idx, blocks);
+        if (res != null) {
+          if (res.exact) {
+            model.record(idx, res.count, 'idle');
+            measuredSinceSave++;
+          } else {
+            estimatedInIdle.add(idx);
+            model.recordEstimate(idx, res.count, 'idle');
+          }
           didAny = true;
         }
         // Always yield after measuring at least one chapter so frames stay smooth (< 50ms).
         if (performance.now() - sliceStart >= 6) break;
       }
-      if (measuredSinceSave >= 12 || !queue.length) {
+      if (measuredSinceSave >= 12 || (!queue.length && measuredSinceSave > 0)) {
         writeCache(runKey);
         measuredSinceSave = 0;
       }
@@ -592,6 +647,7 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
     if (!sig || sig === currentKey) return false;
     cancelIdle();
     currentKey = sig;
+    estimatedInIdle = new Set();
     const activeId = flow.active?.id || null;
     const activeIdx = activeId ? model.indexOf(activeId) : -1;
     const cached = readCache(sig);
@@ -600,17 +656,17 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
   }
 
   function exactPagesOf(P) {
-    if (!P) return 1;
-    if (flow.type.turned) return Math.max(1, P.wordPages || P.pages || 1);
+    if (!P) return { count: 1, exact: false };
+    if (flow.type.turned) return { count: Math.max(1, P.wordPages || P.pages || 1), exact: true };
     const idx = model.indexOf(P.id);
     const cached = idx >= 0 ? model.exactOf(idx) : null;
-    if (cached != null) return cached;
+    if (cached != null) return { count: cached, exact: true };
     if (idx >= 0 && P.chapter?.blocks) {
       const measured = measureBlocks(idx, P.chapter.blocks);
       removeMeasureBox();
       if (measured != null) return measured;
     }
-    return idx >= 0 ? model.chapterPages(idx) : 1;
+    return { count: idx >= 0 ? model.chapterPages(idx) : 1, exact: false };
   }
 
   function detectPrintInPage(P) {
@@ -628,7 +684,7 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
     const layoutChanged = ensureLayout();
     const idx = model.indexOf(P.id);
     if (idx < 0) return;
-    const n = exactPagesOf(P);
+    const measured = exactPagesOf(P);
     let kind = 'active';
     if (reason === 'goto' && !layoutChanged) {
       kind = 'goto';
@@ -642,10 +698,20 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
     }
     lastChapterId = P.id;
     const prevCached = model.exactCount;
-    model.record(idx, n, kind);
-    if (model.exactCount !== prevCached || layoutChanged) writeCache(currentKey);
+    if (measured.exact) {
+      estimatedInIdle.delete(idx);
+      model.record(idx, measured.count, kind);
+    } else {
+      model.recordEstimate(idx, measured.count, kind);
+    }
+    if (model.exactCount !== prevCached || (layoutChanged && model.exactCount > 0)) writeCache(currentKey);
     if (!model.complete) scheduleIdle();
   }
+
+  const mapLocal = (local, ownPages, shownPages) => {
+    if (shownPages >= ownPages || ownPages <= 1) return clamp(local, 1, shownPages);
+    return clamp(1 + Math.round(((local - 1) / (ownPages - 1)) * (shownPages - 1)), 1, shownPages);
+  };
 
   function position(P = flow.active) {
     const complete = model.complete, certain = model.certain;
@@ -657,26 +723,29 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
     const total = model.total;
     if (flow.type.turned) {
       const ownPages = Math.max(1, P.wordPages || P.pages || 1);
+      const shownPages = Math.max(1, model.chapterPages(idx));
       const wordsSheets = Math.max(1, (P.sheets || 1) - (P.tail || 0));
       const sheetIdx = flow.sheetIndex ?? 0;
       const inEnd = Boolean(P.tail > 0 && sheetIdx >= wordsSheets);
       if (inEnd) {
-        return { page: total, total, first: 0, second: 0, chapterPage: ownPages, chapterPages: ownPages, leftInChapter: 0, inEnd: true, complete, certain };
+        return { page: total, total, first: 0, second: 0, chapterPage: shownPages, chapterPages: shownPages, leftInChapter: 0, inEnd: true, complete, certain };
       }
       if (flow.geo.spread) {
-        const localFirst = Math.min(sheetIdx * 2 + 1, ownPages);
-        const localSecond = sheetIdx * 2 + 2 <= ownPages ? sheetIdx * 2 + 2 : 0;
+        const rawFirst = Math.min(sheetIdx * 2 + 1, ownPages);
+        const rawSecond = sheetIdx * 2 + 2 <= ownPages ? sheetIdx * 2 + 2 : 0;
+        const localFirst = mapLocal(rawFirst, ownPages, shownPages);
+        const localSecond = rawSecond ? mapLocal(rawSecond, ownPages, shownPages) : 0;
         const first = start + localFirst;
         const second = localSecond ? start + localSecond : 0;
         // On the final spread of the book where the right page is page N, report N of N.
         const current = second && second === total ? total : first;
-        const leftInChapter = Math.max(0, ownPages - (localSecond || localFirst));
-        return { page: current, total, first, second, chapterPage: localFirst, chapterPages: ownPages, leftInChapter, inEnd: false, complete, certain };
+        const leftInChapter = Math.max(0, shownPages - (localSecond || localFirst));
+        return { page: current, total, first, second, chapterPage: localFirst, chapterPages: shownPages, leftInChapter, inEnd: false, complete, certain };
       }
-      const localFirst = Math.min(sheetIdx + 1, ownPages);
+      const localFirst = mapLocal(Math.min(sheetIdx + 1, ownPages), ownPages, shownPages);
       const first = start + localFirst;
-      const leftInChapter = Math.max(0, ownPages - localFirst);
-      return { page: first, total, first, second: 0, chapterPage: localFirst, chapterPages: ownPages, leftInChapter, inEnd: false, complete, certain };
+      const leftInChapter = Math.max(0, shownPages - localFirst);
+      return { page: first, total, first, second: 0, chapterPage: localFirst, chapterPages: shownPages, leftInChapter, inEnd: false, complete, certain };
     }
     // Scrolled mode: uses the same canonical set-page count at the present type.
     const chPages = Math.max(1, model.chapterPages(idx));
@@ -693,15 +762,16 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
     const idx = model.indexOf(P.id);
     const start = idx >= 0 ? model.chapterStart(idx) - 1 : 0;
     const ownPages = Math.max(1, P.wordPages || P.pages || 1);
+    const shownPages = idx >= 0 ? Math.max(1, model.chapterPages(idx)) : ownPages;
     const wordsSheets = Math.max(1, (P.sheets || 1) - (P.tail || 0));
     if (P.tail > 0 && sheetIdx >= wordsSheets) return ['', ''];
     if (spread) {
       const a = sheetIdx * 2 + 1, c = sheetIdx * 2 + 2;
-      const first = a <= ownPages ? formatPage(start + a) : '';
-      const second = c <= ownPages ? formatPage(start + c) : '';
+      const first = a <= ownPages ? formatPage(start + mapLocal(a, ownPages, shownPages)) : '';
+      const second = c <= ownPages ? formatPage(start + mapLocal(c, ownPages, shownPages)) : '';
       return rtl ? [second, first] : [first, second];
     }
-    const n = Math.min(sheetIdx + 1, ownPages);
+    const n = mapLocal(Math.min(sheetIdx + 1, ownPages), ownPages, shownPages);
     const label = formatPage(start + n);
     return rtl ? [label, ''] : ['', label];
   }
@@ -726,15 +796,16 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
     const idx = model.indexOf(P.id);
     const start = idx >= 0 ? model.chapterStart(idx) - 1 : 0;
     const ownPages = Math.max(1, P.wordPages || P.pages || 1);
+    const shownPages = idx >= 0 ? Math.max(1, model.chapterPages(idx)) : ownPages;
     const ofStr = ` of ${model.certain ? '' : '~'}${formatPage(model.total)}`;
     if (spread) {
       const a = sheetIdx * 2 + 1, c = sheetIdx * 2 + 2;
-      const p1 = a <= ownPages ? formatPage(start + a) : '';
-      const p2 = c <= ownPages ? formatPage(start + c) : '';
+      const p1 = a <= ownPages ? formatPage(start + mapLocal(a, ownPages, shownPages)) : '';
+      const p2 = c <= ownPages ? formatPage(start + mapLocal(c, ownPages, shownPages)) : '';
       if (rtl) return { leftNum: p2, leftOf: p2 ? ofStr : '', leftCh: '', rightNum: p1, rightOf: p1 && !p2 ? ofStr : '', rightCh: p1 ? chapterName : '' };
       return { leftNum: p1, leftOf: p1 && !p2 ? ofStr : '', leftCh: p1 ? chapterName : '', rightNum: p2, rightOf: p2 ? ofStr : '', rightCh: '' };
     }
-    const p1 = formatPage(start + Math.min(sheetIdx + 1, ownPages));
+    const p1 = formatPage(start + mapLocal(Math.min(sheetIdx + 1, ownPages), ownPages, shownPages));
     if (rtl) return { leftNum: p1, leftOf: ofStr, leftCh: '', rightNum: '', rightOf: '', rightCh: chapterName };
     return { leftNum: '', leftOf: '', leftCh: chapterName, rightNum: p1, rightOf: ofStr, rightCh: '' };
   }
@@ -757,18 +828,28 @@ export function makeBookPages({ book, flow, faceId, local, isBusy, onUpdate }) {
     const colStart = spread ? sheetIdx * 2 : sheetIdx;
     const cRect = P.col.getBoundingClientRect();
     const scroll = P.col.scrollLeft;
+    const colOf = (r) => Math.max(0, Math.floor(((rtl ? cRect.right - r.right - scroll : r.left - cRect.left + scroll) + 2) / one));
     const colLabel = (targetCol) => {
       let label = '';
       for (const { b, el } of P.blocks.values()) {
         const r = el.getClientRects()[0];
         if (!r) continue;
-        const from = rtl ? cRect.right - r.right - scroll : r.left - cRect.left + scroll;
-        const ci = Math.max(0, Math.floor((from + 2) / one));
+        const ci = colOf(r);
         if (ci <= targetCol) {
           const l = b.pageLabel || (b.page ? String(b.page) : '');
           if (l) label = l;
+          if (b.pageBreaks?.length && el._text) {
+            for (const br of b.pageBreaks) {
+              const off = clamp(br.offset || 0, 0, Math.max(0, el._text.length - 1));
+              const brRect = rangeOf(el, off, Math.min(el._text.length, off + 1))?.getClientRects()[0];
+              if (brRect && colOf(brRect) <= targetCol) {
+                const bl = br.pageLabel || (br.page ? String(br.page) : '');
+                if (bl) label = bl;
+              }
+            }
+          }
         }
-        if (ci === targetCol) break;
+        if (ci > targetCol) break;
       }
       return label;
     };
