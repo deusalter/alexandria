@@ -12,6 +12,11 @@ html[data-nav="left"] {
   --rail-w: calc(256 * var(--u));
   --bar-h: 0px;
 }
+@media (min-width: 1600px) {
+  html[data-nav="left"] {
+    --rail-w: 320px;
+  }
+}
 @media (max-width: 1366px) {
   html[data-nav="left"] {
     --rail-w: calc(244 * var(--u));
@@ -46,6 +51,10 @@ html[data-nav="left"][data-rail="dock"]:not([data-rail-folded="true"]) .lib-down
   left: var(--rail-w);
   width: calc(100vw - var(--rail-w));
   max-width: calc(100vw - var(--rail-w));
+}
+/* Align Your reading title with the first line of the other places. */
+html[data-nav="left"] .cd-page > .cd-head {
+  padding-top: calc(max(14px, 1.8vh) + 14 * var(--u));
 }
 
 /* Keep theme side rails clear of the top edge (there is no top bar now). */
