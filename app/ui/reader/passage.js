@@ -12,7 +12,8 @@ export function makePassage(o) {
   const onPage = (el) => { const s = o.scroller.getBoundingClientRect(), c = flow().active.col.getBoundingClientRect(); return [...el.getClientRects()].some((q) => (flow().type.turned ? q.left >= c.left - 9 && q.left < c.right : q.bottom > s.top && q.top < s.bottom)); };
   function inView(range) {
     const rects = range ? [...range.getClientRects()].filter((q) => q.width) : [], a = rects[0], z = rects.at(-1); if (!a) return false;
-    const s = o.scroller.getBoundingClientRect(), c = flow().active.col.getBoundingClientRect(), soft = flow().geo.line, floor = o.foot.getBoundingClientRect().top - soft;   // where the words end softly they are hard to read
+    const node = range?.startContainer, owner = node ? pageAt(node.nodeType === 1 ? node : node.parentElement) : null;
+    const s = o.scroller.getBoundingClientRect(), c = (owner || flow().active).col.getBoundingClientRect(), soft = flow().geo.line, floor = o.foot.getBoundingClientRect().top - soft;   // where the words end softly they are hard to read
     return flow().type.turned ? a.left >= c.left - 9 && a.left < c.right : a.top >= s.top + soft && a.bottom < floor && (z.bottom <= floor || a.top < s.top + s.height / 3);
   }
   // Whether any of these words are on the page before you: what you have left behind is not what a key is about.
@@ -37,14 +38,18 @@ export function makePassage(o) {
         for (let i = all.indexOf(el); i >= 0 && i < all.length && !hit; i++) {   // one that can be read where it stands, or the first there is
           const some = sentences(all[i]._text).filter((s) => s.start >= (all[i].dataset.block === p.block ? p.at - 2 : 0)); hit = some.find((s) => inView(rangeOf(all[i], s.start, s.end))); if (hit) el = all[i]; else if (some.length && !onPage(all[i])) break;
         }
-        if (!hit && el) hit = sentences(el._text).find((s) => s.start >= (el.dataset.block === p.block ? p.at - 2 : 0));
+        if (!hit && el) hit = sentences(el._text).find((s) => s.start >= (el.dataset.block === p.block ? (flow().type.turned ? p.at : p.at - 2) : 0));
       }
       for (let i = all.indexOf(el); !hit;) {
         el = all[i += step];
         if (!el) {                                     // on into the next chapter, or back into the one before
           if (kept) return;                            // what is chosen stays within its chapter
-          const id = flow().near(P.id, step); if (!id || !await o.go({ textId: id }) || dead) return;
-          P = flow().active; if (P.id !== id) return; all = worded(P); i = step > 0 ? 0 : all.length - 1; el = all[i]; if (!el) return;
+          if (step > 0 && flow().type.turned && flow().paired && flow().pairSide === 'recto' && P === flow().active) {
+            P = flow().paired; all = worded(P); i = 0; el = all[0]; if (!el) return;
+          } else {
+            const id = flow().near(P.id, step); if (!id || !await o.go({ textId: id }) || dead) return;
+            P = flow().active; if (P.id !== id) return; all = worded(P); i = step > 0 ? 0 : all.length - 1; el = all[i]; if (!el) return;
+          }
         }
         hit = sentences(el._text).at(step > 0 ? 0 : -1);
       }
@@ -98,8 +103,11 @@ export function makePassage(o) {
 
   // The browser pushes a page that turns sideways to show where the words end now: it is put straight, and turned to there.
   function follow() {
-    if (!flow().type.turned) return; flow().rejoin(); const s = getSelection(), el = s.rangeCount && blockAt(s.focusNode); if (!el?._text) return;
-    const at = offsetAt(el, s.focusNode, s.focusOffset), first = s.getRangeAt(0).startContainer === s.focusNode && s.getRangeAt(0).startOffset === s.focusOffset, a = first ? at : at - 1; if (a < 0 || a >= el._text.length) return;   // the last letter that is chosen, or the first when it grows upwards
+    if (!flow().type.turned) return; flow().rejoin(); const s = getSelection(); if (!s.rangeCount) return;
+    let el = blockAt(s.focusNode), at = el?._text ? offsetAt(el, s.focusNode, s.focusOffset) : -1;
+    const first = s.direction ? s.direction === 'backward' : (s.getRangeAt(0).startContainer === s.focusNode && s.getRangeAt(0).startOffset === s.focusOffset);
+    if (!el?._text) { const parts = notes().current()?.parts, x = parts?.at(first ? 0 : -1); if (!x?.el?._text) return; el = x.el; at = first ? x.start : x.end; }
+    const a = first ? Math.min(at, el._text.length - 1) : Math.max(0, at - 1); if (a < 0 || a >= el._text.length) return;
     const r = rangeOf(el, a, a + 1), q = r && [...r.getClientRects()].at(-1), P = pageAt(el), c = P.col.getBoundingClientRect(); if (q && (q.left < c.left - 9 || q.left >= c.right)) o.go({ textId: P.id, block: el.dataset.block, start: a, end: a + 1 });   // held there, whatever is set anew
   }
   // Up from the first line of a column into the one before it, inside a paragraph, the browser does not go: the words end one line higher then, as far along it.
@@ -124,6 +132,6 @@ export function makePassage(o) {
   // Taken off the page and put on it again, as when the theme changes, the browser has let go of the words.
   function again() { if (on && last.every(elOf)) { take(last); anew = true; } else end(); }
 
-  return { choose, mark, set, again, shows, moved, letGo, grow(up) { growing = true; const { focusNode, focusOffset } = getSelection(); if (up && focusNode) setTimeout(() => higher(focusNode, focusOffset)); }, get on() { return on; },
+  return { choose, mark, set, again, shows, moved, letGo, grow(up) { growing = true; const { focusNode, focusOffset } = getSelection(); setTimeout(() => { if (dead) return; if (up && focusNode) higher(focusNode, focusOffset); follow(); }); }, get on() { return on; },
     destroy() { dead = true; end(); document.removeEventListener('selectionchange', changed); o.root.removeEventListener('pointerdown', pointed, true); } };
 }

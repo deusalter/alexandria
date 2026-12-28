@@ -44,8 +44,7 @@ function printed({ leaves, length }, from, to) {
   return pages || undefined;
 }
 
-export function inSight(flow, sight, speaking = null) {
-  const P = flow.active;
+function chapterInSight(P, flow, sight, speaking = null) {
   if (!P || P.chapter.scan || !P.col.isConnected) return null;
   const idx = index(P), { entries, length } = idx;
   const result = (from, to) => to > from ? { chapter: P.id, from, to, length, pages: printed(idx, from, to) } : null;
@@ -86,4 +85,16 @@ export function inSight(flow, sight, speaking = null) {
     if (b < starts.length) break;
   }
   return result(from, to);
+}
+
+export function inSight(flow, sight, speaking = null) {
+  const P = flow.active;
+  if (!P || P.chapter.scan || !P.col.isConnected) return null;
+  const main = chapterInSight(P, flow, sight, speaking);
+  if (speaking || !flow.type.turned || !flow.paired?.col?.isConnected) return main;
+  const other = chapterInSight(flow.paired, flow, flow.paired.col.getBoundingClientRect(), null);
+  if (!other) return main;
+  if (!main) return other;
+  // Always keep the earlier chapter (left page in LTR / right page in RTL) first and the next chapter in `also`.
+  return flow.pairSide === 'verso' ? { ...other, also: main } : { ...main, also: other };
 }

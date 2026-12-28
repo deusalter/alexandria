@@ -349,11 +349,11 @@ export function makeNotes(o) {
     const r = document.createRange(); r.selectNodeContents(m._words); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r);
   }
   function ask(sel = current()) { if (sel) { hide(); ctx.ask?.(sel); } }
-  async function copy(sel = current()) { if (!sel) return; await navigator.clipboard.writeText(sourced(said(sel))); hide(); o.say('Copied.'); }
+  async function copy(sel = current()) { if (!sel) return; await navigator.clipboard.writeText(sourced(said(sel), sel)); hide(); o.say('Copied.'); }
   const said = (sel) => sel.other ? asWritten(getSelection().toString()) : sel.quote;   // with a table in it: as the browser gives it
-  const sourced = (q) => ctx.source && ctx.store?.get('copy.source', false) ? `${q}\n${ctx.source(P()?.id)}` : q;
+  const sourced = (q, sel) => { const id = sel?.parts?.[0]?.el ? pageOf(sel.parts[0].el)?.id : P()?.id; return ctx.source && ctx.store?.get('copy.source', false) ? `${q}\n${ctx.source(id)}` : q; };
 
-  function quote(sel = current()) { if (!sel || sel.other) return; hide(); getSelection().removeAllRanges(); ctx.quote({ text: sel.quote, textId: P().id, block: sel.parts[0].block }); }
+  function quote(sel = current()) { if (!sel || sel.other) return; hide(); getSelection().removeAllRanges(); ctx.quote({ text: sel.quote, textId: pageOf(sel.parts[0].el)?.id || P().id, block: sel.parts[0].block }); }
 
   // A word or a short phrase can be looked up; a passage cannot.
   const lookable = (sel) => !!o.lookUp && !!sel && !sel.other && sel.quote.trim().length <= 80 && sel.quote.trim().split(/\s+/).length <= 4;
@@ -473,12 +473,13 @@ export function makeNotes(o) {
   // ---- the empty margin: right begins a note on that line's sentence, left asks about it ----
   function at(e) {
     const margin = e.target.classList?.contains('margin') ? e.target : null; if (!margin) return null;
-    const page = pageOf(margin); if (!page) return null;
-    const c = page.col.getBoundingClientRect(), right = margin.classList.contains('right'), g = flow().geo;
+    const base = pageOf(margin); if (!base) return null;
+    const c = base.col.getBoundingClientRect(), right = margin.classList.contains('right'), g = flow().geo;
     const x = right ? c.right - 6 : c.left + 6, left = right && g.spread ? c.left + g.measure + g.fold : c.left;
     let p = document.caretPositionFromPoint(right ? Math.min(x, left + g.measure - 6) : x, e.clientY); let b = p && blockAt(p.offsetNode);
     if (!b) { p = document.caretPositionFromPoint(left + g.measure / 3, e.clientY); b = p && blockAt(p.offsetNode); }
-    if (!b || !b._text || !page.col.contains(b) || b.matches('.shut')) return null;   // no note on words you cannot see
+    const page = b ? pageOf(b) : base;
+    if (!b || !b._text || !page?.col.contains(b) || b.matches('.shut')) return null;   // no note on words you cannot see
     const s = sentenceAt(b._text, Math.min(offsetAt(b, p.offsetNode, p.offset), b._text.length - 1)); if (s.end <= s.start) return null;
     return { page, right, part: { block: b.dataset.block, el: b, ...s, quote: b._text.slice(s.start, s.end) } };
   }
@@ -493,7 +494,7 @@ export function makeNotes(o) {
   });
 
   // What is copied is the book's text: no soft hyphens, no paragraph numbers.
-  on(host, 'copy', (e) => { if (e.target.closest?.(EDIT)) return; const sel = current(); if (!sel) return; e.preventDefault(); e.clipboardData.setData('text/plain', sourced(said(sel))); });
+  on(host, 'copy', (e) => { if (e.target.closest?.(EDIT)) return; const sel = current(); if (!sel) return; e.preventDefault(); e.clipboardData.setData('text/plain', sourced(said(sel), sel)); });
 
   return { items, follow, mark, unmark: remove, marked: (sel) => sel.parts.length === 1 ? same(pageOf(sel.parts[0].el), sel.parts[0]) : null, note, ask, quote, copy, hide, current, undo, open: (page, id) => { const m = page.chapter.marks?.find((x) => x.id === id); if (m?.note) begin(page, m); },
     get held() { return held; }, get showing() { return !bar.hidden; }, get trouble() { return trouble(); }, left, retry, recover,
