@@ -9,6 +9,7 @@ import { guideHere } from './guide.js';
 import { hand } from './hand.js';
 import { graphHost, readLegend } from './places/graph.js';
 import { PLACES, back, behind, go, lastText } from './router.js';
+import { isLeft, toggleFold } from './rail.js';
 import { state } from './state.js';
 import { travel } from './mind/travel.js';
 import { currentTheme, nextTheme, toggleLight } from './themes.js';
@@ -35,6 +36,7 @@ export function addEverywhere() {
     { id: 'classics', name: 'Ten classics', group: 'Go', run: () => go('#library/classics') },
     { id: 'guide', name: 'The guide', also: 'help', keys: ['F1'], group: 'Go', run: guideHere },
     { id: 'back', name: 'Back', keys: ['Alt ←'], group: 'Go', when: () => !!history.state?.besideNote || !!behind(), run: back },
+    { id: 'toggle-rail', name: 'Navigation bar', keys: ['Ctrl \\', 'Alt \\'], group: 'Everywhere', when: isLeft, run: () => toggleFold() },
 
     { id: 'ask', name: 'Ask an agent', keys: ['@'], group: 'Everywhere', run: () => openAsk() },
     { id: 'hand', name: 'Agents’ changes', keys: ['H'], group: 'Everywhere', slow: true, run: () => hand.toggle() },

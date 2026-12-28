@@ -14,6 +14,7 @@ import { dayOf } from '../morning.js';
 import { below, choice, markChoice, roam, toast } from '../pieces.js';
 import { comingBack, getIt, whoIs } from '../no-agent.js';
 import { PLACES, go, lastText, parse, redraw, trail } from '../router.js';
+import { navMode, setNavMode } from '../rail.js';
 import { paragraphs } from './notice.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
@@ -81,6 +82,7 @@ function look(host) {
     markChoice(mode, id);
   });
   const opens = choice('Opens at', [['morning', 'The morning page'], ['left', 'Where you stopped']], store.get('opens', 'morning'), id => { store.set('opens', id); markChoice(opens, id); });
+  const nav = choice('Navigation', [['top', 'Top'], ['left', 'Left']], navMode(), id => { setNavMode(id); markChoice(nav, id); });
   const faces = [];
   let current;
   const draw = () => {
@@ -116,7 +118,7 @@ function look(host) {
     button.classList.add('set-face'); faces.push(say);
     return line(label, button);
   });
-  host.append(slot, row, lines(together(line('Light', light), line('Read', mode), line('Opens at', opens)), together(...choices)));
+  host.append(slot, row, lines(together(line('Light', light), line('Read', mode), line('Opens at', opens), line('Navigation', nav)), together(...choices)));
   draw();
   const stop = on('theme', draw);
   const leave = () => { list?.destroy(); stop(); };

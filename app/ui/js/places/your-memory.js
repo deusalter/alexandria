@@ -20,6 +20,7 @@ import { daybook } from '../mind/daybook.js';
 import { column, contents, lookFor, newNote, nowOpen, parent, setOpen, trash } from '../mind/folders.js';
 import { note } from '../mind/note.js';
 import { placeName } from '../router.js';
+import { adoptNotesCol, isLeft, releaseNotesCol } from '../rail.js';
 import { searching } from '../search.js';
 
 let came = null; // the way here that was drawn last: drawn again, the page leaves the caret where it is
@@ -50,6 +51,7 @@ export function mount(main, r, ctx) {
   const P = setOpen({ page, col, leaf, side, folder, path: kind === 'n' ? path : null, stop: [] });
   if (r.query.has('find')) { if (!r.restored) lookFor(r.query.get('find')); r.query.delete('find'); } // once: what you type after that stays
   column(P);
+  if (isLeft()) adoptNotesCol(col);
   if (kind === 'n' || kind === 'new') note(P, r.query.get('at'));
   else if (kind === 'trash') trash(P);
   else if (kind === 'templates') fetched(import('../mind/template-page.js'), m => m.templates(P, path, r.query.has('name')));
@@ -83,6 +85,7 @@ export function mount(main, r, ctx) {
     settling,
     leaf: own ? leaf : null,
     destroy() {
+      releaseNotesCol(col);
       for (const f of P.stop) f();
       if (nowOpen() === P) setOpen(null);
     },
