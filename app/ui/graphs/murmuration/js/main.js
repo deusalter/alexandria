@@ -18,7 +18,10 @@ import { lanterns } from './yours.js';
 import { createCame, EVER, ALWAYS } from '../../came.js';
 import { wornAs, wardrobe, dress, facts, lettering, moments, shade, spots, strength, tiesOf, STILL } from '../../composed.js';
 import * as SH from './shaders.js';
+import { hostGone, stopGraph } from '../../live.js';
 
+await (async () => {
+if (hostGone()) { stopGraph(); return; }
 const mine = yours(window.ALEXANDRIA), A = mine.archive;   // the books are the flocks; your notes are the lights on the water (yours.js)
 const Q = new URLSearchParams(location.search);
 const qn = (k, d) => (Q.has(k) && Q.get(k) !== '' && isFinite(parseFloat(Q.get(k))) ? parseFloat(Q.get(k)) : d);
@@ -441,6 +444,7 @@ gl.bindTexture(gl.TEXTURE_2D, st[0].tex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 
 gl.bindTexture(gl.TEXTURE_2D, st[1].tex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, TEXW, TEXW, RGBA, F, state0);
 
 let { sim: pSim, flight: pFlight, bird: pBird, edge: pEdge, bundle: pBun, sky: pSky, composite: pComp } = await programs.ready();
+if (hostGone()) { stopGraph(); return; }
 /* What an agent composed (../../composed.js), worn instead of the dusk: the same birds, drawn by its formulas. */
 let made = null, worn = null;
 const plain = { pFlight, pBird, pEdge, pBun, pComp };
@@ -2893,6 +2897,7 @@ sched = createRest({
   onGrain: (k) => { grain = k; pixels(); },
 });
 mine.place(lanterns({ dusk: () => made?.dusk || ['46, 30, 66', '22, 16, 44'], sky: () => ({ horizon: 1e9, ...skyCam }), home: () => lookUp(FIT_X, FIT_Y, 1), there: () => lookUp(farX, farY, 1), night: glow, reduced: REDUCED, corner: HOSTEDQ ? [370, 72] : [0, 0], years: () => (yearsVisible < 0.05 ? [] : yearTicks.map(([, el]) => el.getBoundingClientRect()).filter((r) => r.width).map((r) => [r.left - 12, r.top - 10, r.right + 12, r.bottom + 16])) }), { after: canvas, sched });
+if (hostGone()) { stopGraph(); return; }
 sched.loop(frame);
 
 // for the capture tool / tour
@@ -3022,3 +3027,4 @@ window.addEventListener('message', (e) => {
   const origin = e.origin && e.origin !== 'null' ? e.origin : '*';
   try { e.source.postMessage({ type: 'graph.controlled', op: m.op, ok }, origin); } catch (_) {}
 });
+})();

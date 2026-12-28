@@ -13,7 +13,10 @@ import { wornAs, wardrobe, dress, facts, lettering, moments, spots } from '../..
 import { fitName, ownName } from '../../title.js';
 import { yours } from '../../yours.js';
 import { milkyWay } from './yours.js';
+import { hostGone, stopGraph } from '../../live.js';
 
+await (async () => {
+if (hostGone()) { stopGraph(); return; }
 const mine = yours(window.ALEXANDRIA), A = mine.archive;   // the books are the constellations; your notes are the Milky Way (yours.js)
 const fmtYear = (y) => (y < 0 ? `${Math.abs(y)} BC` : String(y));
 const Q = new URLSearchParams(location.search);
@@ -61,6 +64,7 @@ canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); fail('T
 // ------------------------------------------------------------------------------------------ the sky
 await document.fonts.ready;
 await Promise.all(['16px "IM Fell English"', 'italic 16px "IM Fell English"', '16px "IM Fell English SC"', '16px "Old Standard TT"', 'italic 16px "Old Standard TT"', '16px "GFS Didot"', '16px "EB Garamond"', '16px "IM Fell Double Pica"'].map((f) => document.fonts.load(f, 'Aαβ').catch(() => null)));
+if (hostGone()) { stopGraph(); return; }
 const sky = buildSky(A, N, SEED);
 const { g, T, n, E, C, pos, comm } = sky;
 const curYr = new Date().getFullYear();
@@ -94,6 +98,7 @@ const fieldTex = dataTex(gl, gl.R16F, gl.RED, gl.FLOAT, sky.fig.W, sky.fig.H, sk
 
 // programs
 const plain = await programs.ready();
+if (hostGone()) { stopGraph(); return; }
 /* What an agent composed (../../composed.js), worn instead of the night sky or the chart. */
 let P = plain, made = null;
 const change = wardrobe(gl, programs, { star: [SH.STAR_VS, SH.STAR_FS], edge: [SH.EDGE_VS, SH.EDGE_FS], line: [SH.LINE_VS, SH.LINE_FS], fig: [SH.FIG_VS, SH.FIG_FS], comp: [SH.FS_VS, SH.COMP_FS] });
@@ -4352,6 +4357,7 @@ mine.place(milkyWay({
   sky, project, edge: thetaMax, bring: bringPoints, taken: () => titles.boxes, stand: (names) => { folderNames = names; }, river,
   view: () => ({ key: [...cam.q.map((v) => v.toFixed(6)), cam.logS.toFixed(4), cam.k.toFixed(3), cam.off[0].toFixed(1), cam.off[1].toFixed(1), st.sky, titles.turn].join(), scale: scale(), zoom: Math.max(1, scale() / scaleFar()) }),
 }), { after: canvas, sched });
+if (hostGone()) { stopGraph(); return; }
 if (HOSTED) app = joinApp();
 sched.loop(frame);
 
@@ -4370,3 +4376,4 @@ window.addEventListener('message', (e) => {
   } catch (_) { ok = false; }
   try { e.source.postMessage({ type: 'graph.controlled', op: m.op, ok }, '*'); } catch (_) {}
 });
+})();

@@ -80,6 +80,23 @@ export function split(whole) {
 }
 
 export function yours(archive) {
+  if (!archive || typeof archive.makeGraph !== 'function') {
+    return {
+      archive: null,
+      get count() { return 0; },
+      get whole() { return null; },
+      place() {},
+      get held() { return false; },
+      busy: () => false,
+      frame() {},
+      pick: () => -1,
+      pressed: () => false,
+      opened: () => false,
+      through: door => door,
+      join: () => null,
+      state: () => ({ notes: null, stand: null, threads: 0, dim: 0, hover: -1 }),
+    };
+  }
   let part = null,
     painter = null,
     notes = null,
