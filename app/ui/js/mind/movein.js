@@ -238,6 +238,7 @@ function copy() {
 function arrived(at, report) {
   at.run = null;
   at.report = report;
+  if (!report.stopped && (report.copied || report.updated || report.conflicts?.length)) emit('import:kept');
   forget();
   emit('archive:changed', { changes: [] });
   at.known = refresh().catch(e => console.error(e));

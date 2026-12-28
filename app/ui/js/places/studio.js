@@ -18,7 +18,7 @@ import { voice } from '../aloud.js';
 import { drawn } from '../live.js';
 import { askServer } from '../stream.js';
 import { mount as openStudio } from '../../studio/index.js';
-import { hasUnsavedPlans, mountFolderHome, mountHome } from '../../studio/home.js';
+import { hasUnsavedPlans, mountFolderHome } from '../../studio/home.js';
 import { mountTable } from '../../studio/table.js';
 import { clearTableTyping } from '../../studio/table-plan.js';
 import { mountProjects } from '../../studio/projects.js';
@@ -123,7 +123,7 @@ const context = shell => ({
   kept(m) { wrote = true; if (now) here(); const x = A.manuscripts.find(y => y.id === m.id); if (x) Object.assign(x, { title: m.title, words: m.words, targetWords: m.targetWords }); syncLive(true); },
 });
 
-let writing = false; // you went to another place from the page you were writing: the Studio is where you left it
+
 const isProjectsRoute = (route) => String(route.arg || '') === 'projects';
 const isFolderRoute = (route) => String(route.arg || '').startsWith('folder/');
 const isTableRoute = (route) => String(route.arg || '').endsWith('/table');
@@ -131,7 +131,8 @@ function isHomeRoute(route, manuscripts) {
   const arg = String(route.arg || '');
   if (arg === 'new' || arg === 'projects' || arg.startsWith('folder/') || arg.endsWith('/table')) return false;
   if (arg.endsWith('/home')) return true;
-  return !arg && !writing && Array.isArray(manuscripts) && manuscripts.length > 0;
+  const id = String(store.get('last.studio', '')).split('/')[0];
+  return !arg && manuscripts?.length && !(manuscripts.some(m => m.id === id) && store.get('writtenDay.' + id, '') === new Date().toDateString());
 }
 
 export function mount(main, route, shell) {
@@ -159,11 +160,9 @@ export function mount(main, route, shell) {
       ? mountProjects(it.host, route, context(shell))
       : wantFolder
         ? mountFolderHome(it.host, route, context(shell))
-        : wantTable
+        : wantTable || wantHome
           ? mountTable(it.host, route, context(shell))
-          : wantHome
-            ? mountHome(it.host, route, context(shell))
-            : openStudio(it.host, route, context(shell));
+          : openStudio(it.host, route, context(shell));
     // It takes the keyboard when it is ready, unless you have gone to something else meanwhile, in the bar or at its own foot: what you press is meant for that.
     const gone = (e) => e && e !== from && !e.contains(it.host);
     settling = it.studio.ready.then(() => { if (now === it && !searching() && !askOpen() && !gone(document.activeElement)) it.studio.focus(); });
@@ -195,7 +194,7 @@ export function mount(main, route, shell) {
     snapshot: () => it.studio?.snapshot?.() || null,
     /** Another light, theme or arrangement, and the same manuscript: drawn again where it stands. Whether it could be. */
     again() { const { surface, arg } = state.route; if (now !== it || surface !== 'studio' || !(it.studio.view || it.studio.beginning || it.studio.home || it.studio.projects || it.studio.table) || (arg && arg !== it.arg)) return false; it.studio.again(); return true; },
-    destroy() { if (!it.studio.table) clearTableTyping(); writing = state.route.surface !== 'studio' && !it.studio.home && !it.studio.beginning && !it.studio.projects && !it.studio.table; it.studio.leave?.(); if (it.studio.draft && !it.studio.draft.settled()) here(); syncLive(); document.body.classList.remove('only-page'); it.leaving = setTimeout(() => { if (now === it) close(); }); },
+    destroy() { if (!it.studio.table) clearTableTyping(); it.studio.leave?.(); if (it.studio.draft && !it.studio.draft.settled()) here(); syncLive(); document.body.classList.remove('only-page'); it.leaving = setTimeout(() => { if (now === it) close(); }); },
   };
 }
 function close() {
