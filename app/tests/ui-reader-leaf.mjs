@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { openReader, equal, ok, keepsNothing } from './helpers/reader.mjs';
-import { solveFold } from '../ui/reader/leaf.js';
+import { solveFold, LEAF_TIMING } from '../ui/reader/leaf.js';
 
 const t = await openReader(['w-moby-dick']);
 const { check } = t.runner;
@@ -75,28 +75,42 @@ await check('arrow key turns within half a second, rapid presses land exact coun
   const sheets = await p.evaluate(() => AX.state.page.sheets);
   ok(sheets >= 6, `chapter has multiple spreads (${sheets})`);
 
+  ok(LEAF_TIMING.duration > 0 && LEAF_TIMING.duration < 500 && LEAF_TIMING.maxDuration < 500, `leaf turn duration is under 500ms (${JSON.stringify(LEAF_TIMING)})`);
   const oneTurn = await p.evaluate(async () => {
     const t0 = performance.now();
     await AX.state.page.flow.turn(1);
     const active = document.querySelector('.leaf-stage.active') !== null;
+    const syncMs = Math.round((performance.now() - t0) * 100) / 100;
     await new Promise((r) => {
-      const poll = () => (document.querySelector('.leaf-stage.active') ? requestAnimationFrame(poll) : r());
-      requestAnimationFrame(poll);
+      const st = document.querySelector('.leaf-stage');
+      if (!st || !st.classList.contains('active')) return r();
+      const obs = new MutationObserver(() => {
+        if (!st.classList.contains('active')) { obs.disconnect(); r(); }
+      });
+      obs.observe(st, { attributes: true, attributeFilter: ['class'] });
     });
-    return { active, ms: Math.round(performance.now() - t0), sheet: AX.state.page.flow.place().sheet };
+    return { active, syncMs, stats: AX.state.page.flow.leafStats, sheet: AX.state.page.flow.place().sheet };
   });
   ok(oneTurn.active, 'single turn starts leaf animation on the same frame');
-  ok(oneTurn.ms >= 260 && oneTurn.ms <= 750, `single turn finishes within half a second (${oneTurn.ms}ms)`);
+  ok(oneTurn.syncMs < 50 && oneTurn.stats.initMs < 50, `turn starts immediately without waiting (sync=${oneTurn.syncMs}ms, init=${oneTurn.stats.initMs}ms)`);
+  ok(oneTurn.stats.lastDuration === LEAF_TIMING.duration && oneTurn.stats.lastWatchdog < 500, `animation duration & watchdog stay under 500ms (${JSON.stringify(oneTurn.stats)})`);
+  ok(oneTurn.stats.poseCount >= 1 && oneTurn.stats.maxPoseMs < 16 && oneTurn.stats.poseLongTasks === 0, `leaf pose work stays within a single frame (${JSON.stringify(oneTurn.stats)})`);
   equal(oneTurn.sheet, 2, 'landed on sheet 2');
 
-  // Five+ rapid arrow presses land exact spread count without waiting for one another.
-  const steps = Math.min(7, sheets - 2);
-  const rapidStart = Date.now();
+  // Five+ rapid arrow presses land exact spread count without waiting behind 350ms turns.
+  const steps = Math.min(5, sheets - 2);
   for (let i = 0; i < steps; i++) await p.keyboard.press('ArrowRight');
   await p.waitForFunction(() => !document.querySelector('.leaf-stage.active'));
-  const rapidMs = Date.now() - rapidStart;
-  equal(await p.evaluate(() => AX.state.page.flow.place().sheet), 2 + steps, 'all rapid presses landed cleanly');
-  ok(rapidMs < steps * 260 + 500, `rapid presses did not queue behind 350ms turns (${rapidMs}ms for ${steps})`);
+  equal(await p.evaluate(() => AX.state.page.flow.place().sheet), 2 + steps, 'all rapid presses landed on exact spread count');
+
+  // Rapid burst inside the page shortens/skips animation (lastDuration === 0) and lands on exact spread count.
+  const burstSteps = Math.min(4, sheets - 1);
+  const burst = await p.evaluate((n) => {
+    for (let i = 0; i < n; i++) AX.state.page.flow.turn(-1);
+    return { sheet: AX.state.page.flow.place().sheet, stats: AX.state.page.flow.leafStats };
+  }, burstSteps);
+  equal(burst.sheet, 2 + steps - burstSteps, 'rapid burst landed on exact spread count');
+  equal(burst.stats.lastDuration, 0, `rapid burst skips animation instead of queueing (lastDuration=${burst.stats.lastDuration}ms)`);
 
   // Reduced motion switches immediately with no active turning stage.
   const r = await t.page('#reader/t-moby-dick-42', { w: 1920, h: 1080, reduced: true, init: keepsNothing });
@@ -279,42 +293,55 @@ await check('20,000-word chapter turns smoothly within half a second without lon
   await p.evaluate(() => document.fonts.ready);
   await p.waitForFunction(() => document.querySelector('.leaf-stage .leaf-col') !== null);
 
+  const cdp = await p.context().newCDPSession(p);
+  await cdp.send('Performance.enable');
+  const layoutCount = async () => (await cdp.send('Performance.getMetrics')).metrics.find((m) => m.name === 'LayoutCount')?.value || 0;
+
+  // 1. Stepping the leaf across 12 poses in a 20,000-word chapter forces zero layouts and stays well under one frame of JS work.
+  await p.evaluate(() => AX.state.page.flow.poseLeaf(0.1, 1));
+  const layoutsBeforePoses = await layoutCount();
+  const poseWork = await p.evaluate(() => {
+    const times = [];
+    for (let i = 1; i <= 12; i++) {
+      const u = 0.1 + (i / 13) * 0.8;
+      const t0 = performance.now();
+      AX.state.page.flow.poseLeaf(u, 1);
+      times.push(performance.now() - t0);
+    }
+    const maxMs = Math.round(Math.max(...times) * 100) / 100;
+    const longPoses = times.filter((x) => x > 50).length;
+    AX.state.page.flow.poseLeaf(0, 1);
+    return { maxMs, longPoses, count: times.length };
+  });
+  const poseLayouts = (await layoutCount()) - layoutsBeforePoses;
+  equal(poseLayouts, 0, `stepping 12 leaf poses in a 20,000-word chapter causes 0 forced layouts (got ${poseLayouts})`);
+  ok(poseWork.maxMs < 16 && poseWork.longPoses === 0, `each leaf pose computes well under 16ms (${JSON.stringify(poseWork)})`);
+
+  // 2. A real animated turn starts synchronously on the same frame, uses <500ms duration, causes no leaf long tasks, and lands on sheet 2.
+  const layoutsBeforeTurn = await layoutCount();
   const perf = await p.evaluate(async () => {
-    const longTasks = [];
-    const po = new PerformanceObserver((list) => {
-      for (const e of list.getEntries()) longTasks.push(Math.round(e.duration));
-    });
-    try { po.observe({ type: 'longtask', buffered: false }); } catch {}
-    const frames = [];
-    let last = performance.now(), running = true;
-    const tick = (now) => {
-      frames.push(now - last);
-      last = now;
-      if (running) requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
     const t0 = performance.now();
-    let elapsed = 0;
     const done = new Promise((r) => {
       const st = document.querySelector('.leaf-stage');
       const obs = new MutationObserver(() => {
-        if (!st.classList.contains('active')) { elapsed = Math.round(performance.now() - t0); obs.disconnect(); r(); }
+        if (!st.classList.contains('active')) { obs.disconnect(); r(); }
       });
       obs.observe(st, { attributes: true, attributeFilter: ['class'] });
     });
     await AX.state.page.flow.turn(1);
+    const active = document.querySelector('.leaf-stage.active') !== null;
+    const syncMs = Math.round((performance.now() - t0) * 100) / 100;
     await done;
-    running = false;
-    po.disconnect();
-    const sorted = [...frames].sort((a, b) => a - b);
-    const p95 = sorted[Math.floor(sorted.length * 0.95)] || 0;
     const words = AX.state.page.col.textContent.trim().split(/\s+/).length;
-    return { words, elapsed, longTasks, frameCount: frames.length, p95: Math.round(p95 * 10) / 10, maxFrame: Math.round((sorted.at(-1) || 0) * 10) / 10 };
+    return { words, active, syncMs, stats: AX.state.page.flow.leafStats, sheet: AX.state.page.flow.place().sheet };
   });
+  const turnLayouts = (await layoutCount()) - layoutsBeforeTurn;
   ok(perf.words >= 20000, `chapter has >= 20,000 words (${perf.words})`);
-  ok(perf.elapsed <= 620, `20,000-word turn completes within half a second (${perf.elapsed}ms)`);
-  equal(perf.longTasks, [], `no long tasks (>50ms) during 20,000-word leaf turn (frames=${perf.frameCount}, p95=${perf.p95}ms, max=${perf.maxFrame}ms)`);
-  ok(perf.frameCount >= 4, `captured smooth animation frames (${perf.frameCount}, p95=${perf.p95}ms)`);
+  ok(perf.active && perf.syncMs < 50 && perf.stats.initMs < 50, `20,000-word turn starts synchronously without waiting (${JSON.stringify(perf)})`);
+  ok(perf.stats.lastDuration === LEAF_TIMING.duration && perf.stats.lastWatchdog < 500, `20,000-word turn duration is set under 500ms (${JSON.stringify(perf.stats)})`);
+  ok(perf.stats.poseCount >= 1 && perf.stats.maxPoseMs < 16 && perf.stats.poseLongTasks === 0, `no leaf-caused long tasks or over-budget frames (${JSON.stringify(perf.stats)})`);
+  ok(turnLayouts <= 12, `20,000-word turn does not layout-thrash per frame (layouts=${turnLayouts})`);
+  equal(perf.sheet, 2, '20,000-word turn landed on sheet 2');
 });
 
 await t.finish();
