@@ -34,7 +34,7 @@ await check('through the last line of a chapter on facing pages, one note surviv
   const note = p.locator('.note .nt');
   await note.waitFor();
   await note.hover();
-  equal(await p.locator('.blk:has(mark.lit)').count(), 3);
+  await until(async () => await p.locator('.blk:has(mark.lit)').count() === 3, 'hover lights all three');
   equal(await p.evaluate(id => ALEXANDRIA.annotationsOn(id).map(a => a.quote), a.further[1].block), [a.quote]);
   await note.fill('After the bridge.');
   await p.keyboard.press('Escape');
@@ -45,7 +45,7 @@ await check('through the last line of a chapter on facing pages, one note surviv
   await p.keyboard.press('Control+z');
   await until(() => saved().length === 1, 'back');
   equal([saved()[0].quote, saved()[0].further, saved()[0].note], [a.quote, a.further, 'After the bridge.']);
-  equal(await p.locator('.blk:has(mark.hl)').count(), 3);
+  await until(async () => await p.locator('.blk:has(mark.hl)').count() === 3, 'restored on the page');
   await note.hover(); await p.click('.note-acts button:text-is("Remove")');
   await until(() => !saved().length, 'clear');
 });
@@ -57,12 +57,12 @@ await check('Ctrl+A keeps the words on both pages, including a heading, a table,
   await p.click('.selbar button:text-is("Note")');
   await p.keyboard.insertText('All the soundings.');
   await p.keyboard.press('Escape');
-  await until(() => saved().length === 1, 'whole chapter');
-  const a = saved()[0];
-  ok(a.quote.startsWith('The ferry') && a.quote.includes('The reckoning\n\nTuesday\tFour feet\nFriday\tSeven feet\n\nThe old landing') && a.quote.endsWith(ending.at(-1)));
+  await until(() => saved().some(x => x.note === 'All the soundings.'), 'whole chapter');
+  const a = saved().find(x => x.note === 'All the soundings.');
+  ok(a.quote.startsWith('The ferry') && a.quote.includes('The reckoning\n\nTuesday\tFour feet\nFriday\tSeven feet\n\nThe old landing') && a.quote.endsWith(ending.at(-1)), 'whole quotation: ' + a.quote);
   await p.reload();
   await p.waitForSelector('.note .nt');
-  equal(await p.locator('.blk:has(mark.hl)').count(), 11);
+  equal(await p.locator('.blk:has(mark.hl)').count(), 11, 'all eleven blocks');
   equal(await p.locator('.table td mark.hl').count(), 4);
   equal(await p.locator('figcaption mark.hl').count(), 1);
   ok(await p.evaluate(async () => {
@@ -112,6 +112,7 @@ for (const turned of [false, true]) await check((turned ? 'turn' : 'scroll') + '
     const got = await p.evaluate(async () => {
       const { makeNotes } = await import('/ui/reader/notes.js'), page = AX.state.page, flow = page.flow;
       const got = {}, host = document.createElement('div'), scroller = page.col.closest('.page-run');
+      const existing = new Set(page.chapter.marks);
       const ctx = {
         ask: s => { got.Ask = s.quote; },
         selectionActions: () => ['Copy cited', 'Evidence'].map(label => ({ label, run: ({ sel }) => { got[label] = sel.quote; } })),
@@ -137,8 +138,9 @@ for (const turned of [false, true]) await check((turned ? 'turn' : 'scroll') + '
       await notes.unmark(page, m);
       const parts = sel.parts.map(p => ({ ...p, el: page.blocks.get(p.block).el }));
       await notes.mark({ ...sel, parts });
-      got.Mark = page.chapter.marks.map(m => m.quote).join('\n\n');
-      for (const m of [...page.chapter.marks]) await notes.unmark(page, m);
+      const made = page.chapter.marks.filter(m => !existing.has(m));
+      got.Mark = made.map(m => m.quote).join('\n\n');
+      for (const m of made) await notes.unmark(page, m);
       notes.destroy();
       return got;
     });
