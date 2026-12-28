@@ -152,7 +152,6 @@ await studioSuite(({ t, check, open, here, put, settle }) => [
     const p = await open(a, `/${t.MS}/01`);
     await here(p);
     await put(p, 'Second line');
-    const caretBefore = await p.evaluate(() => AX.state.page.view.state.selection.main.head);
 
     await p.keyboard.press('Alt+c');
     await p.waitForSelector('.pp-drawer-foot:not([hidden])');
@@ -172,7 +171,8 @@ await studioSuite(({ t, check, open, here, put, settle }) => [
     equal(await p.inputValue('.pp-edit .pp-name'), 'Toll', 'Edit after redraw opens clicked chapter');
     await p.keyboard.press('Escape');
 
-    // Export opens overlay over the page and Escape returns to the draft
+    // Export opens overlay over the page and Escape returns to the exact line
+    const caretBefore = await p.evaluate(() => AX.state.page.view.state.selection.main.head);
     await p.locator('.pp-drawer-foot button', { hasText: 'Export' }).click();
     await p.waitForSelector('.desk-export');
     ok((await p.evaluate(() => location.hash)) !== '#export/' + t.MS, 'Export opens as overlay without leaving the writing address');
