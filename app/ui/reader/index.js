@@ -717,8 +717,10 @@ export function mount(host, route, ctx) {
       return r && (r.width || r.height) ? r : null;
     };
     const savedStart = Number.isInteger(saved?.anchor?.start) ? saved.anchor.start : null;
+    const targetTextId = saved?.anchor?.textId || sel?.parts?.[0]?.el?.closest?.('.book')?.dataset.text || vis?.pageStart?.textId || null;
     return () => {
-      const el = blkId && flow.active?.blocks.get(blkId)?.el;
+      const targetP = (targetTextId && flow.pageOf(targetTextId)) || flow.active;
+      const el = blkId && targetP?.blocks.get(blkId)?.el;
       if (!el?.isConnected) return null;
       if (savedStart != null && el._text) {
         const len = Math.max(1, savedQuote.length || 1);
@@ -739,17 +741,20 @@ export function mount(host, route, ctx) {
     if (!ctx.explain || !flow.active || ctx.quote) return;
     const vis = visibleRange();
     const wholePage = !saved && !sel;
-    const anchorFn = explainAnchorOf(sel, vis, saved);
     const part = sel?.parts?.[0] || null;
+    const targetTextId = saved?.anchor?.textId || part?.el?.closest?.('.book')?.dataset.text || null;
+    const targetP = (targetTextId && flow.pageOf(targetTextId)) || flow.active;
+    const anchorFn = explainAnchorOf(sel, vis, saved);
+    const clonedSel = sel && sel.range ? { ...sel, range: sel.range.cloneRange() } : sel;
     withBars(() => {
       closeGoto(true); panel.close(); line.close(); look?.close(); notes.hide();
-      if (sel) getSelection().removeAllRanges();
+      if (clonedSel) getSelection().removeAllRanges();
       ctx.explain({
         host: root,
-        P: flow.active,
+        P: targetP,
         flow,
         workId: book.work.id,
-        sel,
+        sel: clonedSel,
         saved,
         wholePage,
         visibleRange: vis,
@@ -866,7 +871,25 @@ export function mount(host, route, ctx) {
   // The chapter takes the keyboard when it is there, unless you have gone somewhere else meanwhile.
   const step = (d) => { const id = flow.active && flow.near(flow.active.id, d), from = document.activeElement; if (id) go({ textId: id }).then((there) => { const now = document.activeElement; if (there && !dead && (now === document.body || now === from) && !now.closest(EDITING) && !foot.contains(now) && !panel.open) flow.active.land(); }); };
   const chosen = () => { const sel = notes.current(); return sel && (!flow.type.turned || passage.shows(sel)) ? sel : null; };   // a page you have turned away from is not where you write
-  const heldSel = () => { const m = notes.held, P = flow.active, b = m && P?.blocks.get(m.block)?.el; if (!b) return null; const quote = m.quote || b._text?.slice(m.start, m.end) || ''; return { parts: [{ block: m.block, el: b, start: m.start, end: m.end, quote }, ...(m.further || [])], quote }; };
+  const heldSel = () => {
+    const m = notes.held, P = flow.active, b = m && P?.blocks.get(m.block)?.el;
+    if (!b) return null;
+    const quote = m.quote || b._text?.slice(m.start, m.end) || '';
+    const parts = [{ block: m.block, el: b, start: m.start, end: m.end, quote }, ...(m.further || [])];
+    let range = null;
+    try {
+      const firstR = rangeOf(b, m.start, m.end);
+      if (firstR) {
+        if (parts.length > 1) {
+          const last = parts.at(-1), lb = last.el || P.blocks.get(last.block)?.el;
+          const lastR = lb ? rangeOf(lb, last.start, last.end) : null;
+          if (lastR) firstR.setEnd(lastR.endContainer, lastR.endOffset);
+        }
+        range = firstR;
+      }
+    } catch {}
+    return { parts, range, quote };
+  };
   function sentence() {
     const p = flow.place(), P = flow.active; let el = P && (P.blocks.get(p.block) || [...P.blocks.values()].find((x) => x.el._text))?.el, start = p?.block ? p.at || 0 : 0; if (!el) return null;
     if (el.matches('.shut')) {   // folded to a line by an agent: the next one in sight with its words, or this one is opened
@@ -902,7 +925,16 @@ export function mount(host, route, ctx) {
     if (e.altKey && k === 'ArrowLeft' && trail.length && !(typing && optionWrites(e))) { done(); back(); return; }
     if (typing && !((alt || e.altKey && !e.ctrlKey && !optionWrites(e)) && letters[low])) return;
     if (k === 'Escape') { const openRight = flow.geo.fullBook && flow.geo.narrow && flow.active?.items.right.find((x) => (x.kind === 'book' || x.kind === 'yours') && x.open); if (ctx.explainKey?.(e)) { done(); } else if (!ocrCrop.hidden) { done(); hideCrop(); } else if (!ocrNotice.hidden) { done(); hideOcrNotice(); } else if (gotoOpen) { done(); closeGoto(); } else if (openRight?.leaf) { done(); openRight.leaf.close(); } else if (openRight) { done(); openRight.open = false; flow.settle(flow.active); } else if (passage.letGo()) done(); else if (notes.showing) { done(); notes.hide(); getSelection().removeAllRanges(); } else if (line.open) { done(); line.close({ reason: 'escape', restoreFocus: true }); } else if (look?.open) { done(); look.close(); } else if (panel.open) { done(); panel.close(undefined, { reason: 'escape', restoreFocus: true }); } else if (putOut()) done(); else if (original?.key(e)) done(); else if (fullscreen.on && !ctx.quote) { done(); setFull(false); wake(); } else if (flow.type.turned && !ctx.quote && document.body.classList.contains('book-away')) { done(); wake(); } return; }
-    if (!typing && flow.type.turned && e.target.closest?.('.ex-card, .ex-leaf') && !e.altKey && !e.shiftKey && /^Arrow(Left|Right)$/.test(k)) { done(); return turned((k === 'ArrowRight') !== flow.rtl ? 1 : -1); }
+    if (!typing && e.target.closest?.('.ex-card, .ex-leaf') && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      if (flow.type.turned && !e.shiftKey && /^Arrow(Left|Right)$/.test(k)) { done(); return turned((k === 'ArrowRight') !== flow.rtl ? 1 : -1); }
+      if (!ctx.quote && low === 'a') {
+        done();
+        ctx.closeExplain?.({ silent: true });
+        if (e.shiftKey && ctx.quickAsk) ctx.quickAsk(chosen() || sentence());
+        else if (!e.shiftKey) notes.ask(chosen() || sentence());
+        return;
+      }
+    }
     if (root.contains(e.target) && e.target.closest('.page-panel, .at-leaf, .ex-card, .type-line, .goto-line') && !e.altKey && !alt) return;
     if (e.target.closest?.('button, a, summary') && (k === ' ' || k === 'Enter')) return;
     const img = !e.altKey && ((k === ' ' || k === 'Enter') ? plateAt(e.target) : /^z$/i.test(k) && !scan && plate.inSight(scroller, undefined, flow.type.turned && flow.active?.seen)); if (img) { done(); plate.show(img); return; }

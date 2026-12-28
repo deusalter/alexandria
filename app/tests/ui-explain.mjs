@@ -263,9 +263,9 @@ try {
     await ctx.close();
   });
 
-  for (const width of [1920, 1280]) await runner.check('Proof facing pages at ' + width + ': outer margin or shared leaf keeps the passage visible', async () => {
+  for (const width of [1920, 1280]) await runner.check('Proof facing pages at ' + width + ': shared leaf keeps passage visible, agent name uncut, above foot, and A opens Ask while streaming', async () => {
     const ctx = await browser.newContext({ viewport: { width, height: width === 1920 ? 1080 : 800 } });
-    const surface = width === 1920 ? '.margin.left .ex-card' : '.at-leaf.ex-leaf';
+    const surface = '.at-leaf.ex-leaf';
     await authenticateContext(ctx, srv);
     const page = await ctx.newPage();
     page.setDefaultTimeout(6000);
@@ -294,15 +294,19 @@ try {
     await page.waitForSelector('.selbar:not([hidden]) button:text-is("Explain")', { timeout: 5000 });
     await page.click('.selbar button:text-is("Explain")');
 
-
     await page.waitForSelector(surface + ':not([hidden]) .ex-turn p', { timeout: 8000 });
-    const geom = await page.evaluate(({orig, surface}) => {
-      const leaf = document.querySelector(surface)?.getBoundingClientRect();
+    const geom = await page.evaluate(({ orig, surface }) => {
+      const el = document.querySelector(surface);
+      const leaf = el?.getBoundingClientRect();
       const col = document.querySelector('.book .column')?.getBoundingClientRect();
-      return { leaf, col, orig };
+      const foot = document.querySelector('.read-foot')?.getBoundingClientRect();
+      const nameEl = el?.querySelector('.ex-sig .mk-name');
+      const nameCut = nameEl ? nameEl.scrollWidth > nameEl.clientWidth + 1 : true;
+      return { leaf, col, orig, foot, innerHeight: window.innerHeight, nameText: nameEl?.textContent?.trim() || '', nameCut };
     }, { orig: selRect, surface });
-    must(geom.leaf, 'Explanation appeared');
-    if (width === 1920) must(geom.leaf.right <= geom.col.left && geom.leaf.left >= 0, 'Answer fits wholly in the outer margin');
+    must(geom.leaf, 'Explanation appeared in shared leaf when outer margin is narrower than the card needs');
+    must(!geom.nameCut && /Claude/.test(geom.nameText), `Agent name must never be cut (${JSON.stringify(geom)})`);
+    must(geom.leaf.bottom <= geom.innerHeight - 4 && (!geom.foot || geom.leaf.bottom <= geom.foot.top + 2), 'Explanation stays above the foot of the window');
     const overlapsY = geom.leaf.top < geom.orig.bottom - 2 && geom.leaf.bottom > geom.orig.top + 2;
     const overlapsX = geom.leaf.left < geom.orig.right - 2 && geom.leaf.right > geom.orig.left + 2;
     must(!(overlapsX && overlapsY), `Explain leaf must never cover the chosen words (leaf=${JSON.stringify(geom.leaf)}, words=${JSON.stringify(geom.orig)})`);
@@ -314,10 +318,11 @@ try {
       await gloss.locator('.ex-keep').waitFor();
       const bottom = await gloss.evaluate(el => el.getBoundingClientRect().bottom);
       must(bottom < await page.locator('.read-foot').evaluate(el => el.getBoundingClientRect().top), 'Long answer stays above the foot');
-      await gloss.hover();
+      const body = gloss.locator('.lf-body');
+      await body.hover();
       await page.mouse.wheel(0, 240);
-      await page.waitForFunction(() => document.querySelector('.ex-card')?.scrollTop > 0);
-      await gloss.evaluate(el => { el.scrollTop = 0; });
+      await page.waitForFunction(() => document.querySelector('.ex-leaf .lf-body')?.scrollTop > 0);
+      await body.evaluate(el => { el.scrollTop = 0; });
     }
 
     // Close with × button -> leaves quiet sign
@@ -337,19 +342,36 @@ try {
       holdAnswer = Promise.withResolvers();
       try {
         await page.click('.selbar button:text-is("Explain")');
-        await page.waitForSelector('.ex-card .ans-pulse');
-        const next = texts.find(t => t.id !== textId).id;
-        await page.keyboard.press('ArrowRight');
-        await page.waitForSelector('.book[data-text="' + next + '"] .blk');
-        must(!await page.locator('.ex-card:visible').count(), 'An unfinished answer stays behind');
+        await page.waitForSelector(surface + ' .ans-pulse');
+        // Pressing A while Explain is streaming closes Explain visibly and opens Ask
+        await page.keyboard.press('a');
+        await page.waitForSelector('.at-leaf.dl-leaf:not([hidden]) textarea', { timeout: 5000 });
+        must(!await page.locator(surface + ':visible').count(), 'Explain stepped aside when A opened Ask');
+        await page.keyboard.press('Escape');
+        await waitForCondition(async () => (await page.locator('.at-leaf.dl-leaf:not([hidden])').count()) === 0, 'Ask closed', 4000);
         holdAnswer.resolve();
         const answered = await page.waitForFunction(quote =>
           window.ALEXANDRIA.summons.find(s => s.anchor?.quote === quote && s.response?.length)?.id, delayed.quote);
-        await page.keyboard.press('ArrowLeft');
         const returned = page.locator(`[data-explain="${await answered.jsonValue()}"] .ex-sign-btn`);
+        await returned.waitFor({ timeout: 5000 });
         await returned.click();
-        await page.waitForSelector('.ex-card .ex-turn p');
-        must((await page.locator('.ex-card .ex-turn p').first().textContent()).includes('harbour quay'), 'The finished answer returned with the passage');
+        await page.waitForSelector(surface + ' .ex-turn p');
+        must((await page.locator(surface + ' .ex-turn p').first().textContent()).includes('harbour quay'), 'The finished answer returned with the passage');
+        await page.keyboard.press('Escape');
+        await waitForCondition(async () => (await page.locator(surface + ':not([hidden])').count()) === 0, 'Explain closed', 4000);
+      } finally { holdAnswer.resolve(); holdAnswer = null; }
+
+      // Turning the page while Explain streams also keeps the unfinished answer behind
+      const delayed2 = await selectWordsInBlock(page, '[data-block="' + firstBlockId + '"]', 0, 22);
+      holdAnswer = Promise.withResolvers();
+      try {
+        await page.click('.selbar button:text-is("Explain")');
+        await page.waitForSelector(surface + ' .ans-pulse');
+        const next = texts.find(t => t.id !== textId).id;
+        await page.keyboard.press('ArrowRight');
+        await page.waitForSelector('.book[data-text="' + next + '"] .blk');
+        must(!await page.locator(surface + ':visible').count(), 'An unfinished answer stays behind');
+        holdAnswer.resolve();
       } finally { holdAnswer.resolve(); holdAnswer = null; }
     }
     must(errors.length === 0, `Unexpected page errors: ${errors.join('; ')}`);
@@ -404,9 +426,9 @@ try {
     must(leftPick, 'Selected a passage on the left page of spread 1');
     await page.waitForSelector('.selbar:not([hidden]) button:text-is("Explain")', { timeout: 5000 });
     await page.click('.selbar button:text-is("Explain")');
-    await page.waitForSelector('.margin.left .ex-card .ex-keep', { timeout: 8000 });
+    await page.waitForSelector('.at-leaf.ex-leaf .ex-keep', { timeout: 8000 });
 
-    // Trigger archive refresh (follow) while .ex-card is open by creating a small highlight via API.
+    // Trigger archive refresh (follow) while .ex-leaf is open by creating a small highlight via API.
     const leftId = await page.evaluate((q) => window.ALEXANDRIA.summons.find((s) => s.anchor?.quote === q)?.id, leftPick.quote);
     must(leftId, 'Left explanation saved in archive');
     await fetch(`${srv.baseUrl}/api/annotations`, {
@@ -416,19 +438,19 @@ try {
     });
     await page.waitForTimeout(250);
     const signsWhileOpen = await page.locator(`.ex-sign[data-explain="${leftId}"]`).count();
-    must(signsWhileOpen === 0, `No duplicate .ex-sign while .ex-card is open (found ${signsWhileOpen})`);
+    must(signsWhileOpen === 0, `No duplicate .ex-sign while .ex-leaf is open (found ${signsWhileOpen})`);
 
-    // (6b) Click the empty outer right margin (.turner.next) while .ex-card is open on the left page: closes card, does NOT turn page.
+    // (6b) Click the empty outer right margin (.turner.next) while .ex-leaf is open on the left page: closes leaf, does NOT turn page.
     const pageBefore = (await page.locator('.read-n').textContent()).trim();
     const rightMarginPoint = await page.evaluate(() => {
       const col = document.querySelector('.book .column').getBoundingClientRect();
       return { x: Math.min(window.innerWidth - 20, Math.round(col.right + (window.innerWidth - col.right) * 0.5)), y: Math.round(col.top + col.height * 0.5) };
     });
     await page.mouse.click(rightMarginPoint.x, rightMarginPoint.y);
-    await waitForCondition(async () => (await page.locator('.ex-card').count()) === 0, 'Card closed on outer right margin click', 4000);
+    await waitForCondition(async () => (await page.locator('.at-leaf.ex-leaf:not([hidden])').count()) === 0, 'Leaf closed on outer right margin click', 4000);
     await page.waitForTimeout(200);
     const pageAfter = (await page.locator('.read-n').textContent()).trim();
-    must(pageAfter === pageBefore, `Press beside .ex-card must not turn page (before="${pageBefore}", after="${pageAfter}")`);
+    must(pageAfter === pageBefore, `Press beside .ex-leaf must not turn page (before="${pageBefore}", after="${pageAfter}")`);
     must((await page.locator(`.margin.left .ex-sign[data-explain="${leftId}"]`).count()) === 1, 'Left explanation left one sign in left margin');
 
     // (5b) Select a passage on the RIGHT page of spread 1 -> explain -> close -> one sign in .margin.right.
@@ -452,11 +474,11 @@ try {
     must(rightPick, 'Selected a passage on the right page of spread 1');
     await page.waitForSelector('.selbar:not([hidden]) button:text-is("Explain")', { timeout: 5000 });
     await page.click('.selbar button:text-is("Explain")');
-    await page.waitForSelector('.margin.right .ex-card .ex-keep', { timeout: 8000 });
+    await page.waitForSelector('.at-leaf.ex-leaf .ex-keep', { timeout: 8000 });
     const rightId = await page.evaluate((q) => window.ALEXANDRIA.summons.find((s) => s.anchor?.quote === q)?.id, rightPick.quote);
     must(rightId, 'Right explanation saved in archive');
-    await page.click('.margin.right .ex-card .ex-close');
-    await waitForCondition(async () => (await page.locator('.ex-card').count()) === 0, 'Right card closed', 4000);
+    await page.click('.at-leaf.ex-leaf .lf-close');
+    await waitForCondition(async () => (await page.locator('.at-leaf.ex-leaf:not([hidden])').count()) === 0, 'Right leaf closed', 4000);
     await page.waitForSelector(`.margin.right .ex-sign[data-explain="${rightId}"]`, { timeout: 5000 });
     must((await page.locator(`.ex-sign[data-explain="${rightId}"]`).count()) === 1, 'Exactly one sign for right-page explanation after close');
 
@@ -490,17 +512,17 @@ try {
     must(midPara && midPara.startsBeforeSpread, `Found a spread starting mid-paragraph (${JSON.stringify(midPara)})`);
     await page.evaluate(() => { getSelection().removeAllRanges(); document.querySelector('.book.reading-now .column')?.focus({ preventScroll: true }); });
     await page.keyboard.press('e');
-    await page.waitForSelector('.margin.left .ex-card:not([hidden]) .ex-turn p', { timeout: 8000 });
+    await page.waitForSelector('.at-leaf.ex-leaf:not([hidden]) .ex-turn p', { timeout: 8000 });
     const spread2Box = await page.evaluate(() => {
-      const card = document.querySelector('.ex-card')?.getBoundingClientRect();
+      const card = document.querySelector('.at-leaf.ex-leaf')?.getBoundingClientRect();
       const head = document.getElementById('head')?.getBoundingClientRect();
-      const col = document.querySelector('.book .column')?.getBoundingClientRect();
-      return { card, head, col };
+      const foot = document.querySelector('.read-foot')?.getBoundingClientRect();
+      return { card, head, foot, innerHeight: window.innerHeight };
     });
-    must(spread2Box.card && spread2Box.card.width > 100 && spread2Box.card.height > 60, `E on mid-paragraph spread shows visible card (${JSON.stringify(spread2Box.card)})`);
-    must(spread2Box.card.right <= spread2Box.col.left + 2, 'Mid-paragraph spread card sits cleanly in outer left margin');
+    must(spread2Box.card && spread2Box.card.width > 200 && spread2Box.card.height > 60, `E on mid-paragraph spread shows visible leaf (${JSON.stringify(spread2Box.card)})`);
+    must(spread2Box.card.bottom <= (spread2Box.foot?.top ?? spread2Box.innerHeight) + 2, 'Mid-paragraph spread leaf stays above the foot');
     await page.keyboard.press('Escape');
-    await waitForCondition(async () => (await page.locator('.ex-card').count()) === 0, 'Closed spread 2 card', 4000);
+    await waitForCondition(async () => (await page.locator('.at-leaf.ex-leaf:not([hidden])').count()) === 0, 'Closed spread 2 leaf', 4000);
 
     // Return to spread 1 and check right-page sign after turn and after full reload (without ?fresh so facing-pages mode persists).
     for (let step = 0; step < turnsForward; step++) {
@@ -748,47 +770,40 @@ try {
     await page.keyboard.press('Escape');
     await page.waitForSelector('.ev-pick', { state: 'detached', timeout: 5000 });
 
-    // Select words again and press plain E -> opens Explain for those chosen words (not Evidence, not whole page).
+    // Select words again and press plain E -> opens Explain in the shared leaf (margin at 1920 facing pages is narrower than the card needs).
     const picked2 = await selectWordsInBlock(page, `[data-block="${firstBlockId}"]`, 0, 30);
     must(picked2, 'Re-selected opening words');
     await page.waitForSelector('.selbar:not([hidden]) button:text-is("Explain")', { timeout: 5000 });
     const callsBeforeE = seenCalls.length;
     await page.keyboard.press('e');
-    await page.waitForSelector('.margin.left .ex-card.is-narrow .ex-keep', { timeout: 8000 });
+    await page.waitForSelector('.at-leaf.ex-leaf .ex-keep', { timeout: 8000 });
     must((await page.locator('.ev-pick').count()) === 0, 'Plain E with chosen words opened Explain, not Evidence');
     must(seenCalls.length === callsBeforeE + 1 && !seenCalls[callsBeforeE].prompt.includes('Page currently in view'), 'Plain E with chosen words explained the selection');
 
-    // (3) Narrow ~165 px margin layout: one-line agent name, placeholder "Ask more", knows hidden until name pressed or More clicked.
-    const narrowState = await page.evaluate(() => {
-      const card = document.querySelector('.ex-card.is-narrow');
-      const sig = card?.querySelector('.ex-sig');
-      const follow = card?.querySelector('.ex-follow');
+    // (3) Shared leaf at 1920 facing pages: agent name never cut, knows: accessible, More works, stays above foot.
+    const leafState = await page.evaluate(() => {
+      const leaf = document.querySelector('.at-leaf.ex-leaf');
+      const sig = leaf?.querySelector('.ex-sig .mk-name');
+      const foot = document.querySelector('.read-foot')?.getBoundingClientRect();
+      const lr = leaf?.getBoundingClientRect();
       return {
-        cardW: card?.getBoundingClientRect().width || 0,
+        leafW: lr?.width || 0,
+        leafBottom: lr?.bottom || 0,
+        footTop: foot?.top || window.innerHeight,
         sigText: sig?.textContent.trim() || '',
-        sigH: sig?.getBoundingClientRect().height || 0,
-        sigIsBtn: sig?.tagName === 'BUTTON',
-        placeholder: follow?.getAttribute('placeholder') || '',
-        knowsCount: card?.querySelectorAll('.ex-knows').length || 0,
+        sigCut: sig ? sig.scrollWidth > sig.clientWidth + 1 : true,
+        knowsCount: leaf?.querySelectorAll('.ex-knows-toggle').length || 0,
       };
     });
-    must(narrowState.sigText === 'Claude', `Short one-line agent name expected ("Claude"), got ${JSON.stringify(narrowState)}`);
-    must(narrowState.sigH > 0 && narrowState.sigH <= 26, `Agent name must fit on one line (${JSON.stringify(narrowState)})`);
-    must(narrowState.sigIsBtn, 'Agent name in narrow margin is clickable to toggle knows');
-    must(narrowState.placeholder === 'Ask more', `Narrow margin field placeholder should be "Ask more", got "${narrowState.placeholder}"`);
-    must(narrowState.knowsCount === 0, `knows: line must be hidden before More in narrow margin (${JSON.stringify(narrowState)})`);
+    must(leafState.leafW >= 320, `Shared leaf should be full width, got ${JSON.stringify(leafState)}`);
+    must(!leafState.sigCut && /Claude/.test(leafState.sigText), `Agent name must never be cut (${JSON.stringify(leafState)})`);
+    must(leafState.leafBottom <= leafState.footTop + 2, `Explain leaf must never extend below the foot (${JSON.stringify(leafState)})`);
+    must(leafState.knowsCount >= 1, `knows: toggle visible in leaf (${JSON.stringify(leafState)})`);
 
-    // Pressing the agent's name toggles what it knew on and off.
-    await page.click('.ex-card.is-narrow .ex-sig-btn');
-    await page.waitForSelector('.ex-card.is-narrow .ex-knows-toggle', { timeout: 4000 });
-    await page.waitForSelector('.ex-card.is-narrow .ex-knows-list .ex-knows-item', { timeout: 4000 });
-    await page.click('.ex-card.is-narrow .ex-sig-btn');
-    await waitForCondition(async () => (await page.locator('.ex-card.is-narrow .ex-knows').count()) === 0, 'Pressing agent name again hides knows', 4000);
-
-    // Pressing More reveals knows: automatically.
-    await page.click('.ex-card.is-narrow .ex-more');
-    await waitForCondition(async () => (await page.locator('.ex-card.is-narrow .ex-turn[data-depth="more"] p').count()) > 0, 'More turn rendered in narrow margin', 8000);
-    await page.waitForSelector('.ex-card.is-narrow .ex-knows-toggle', { timeout: 4000 });
+    // Pressing More expands deeper explanation cleanly inside the leaf.
+    await page.click('.at-leaf.ex-leaf .ex-more');
+    await waitForCondition(async () => (await page.locator('.at-leaf.ex-leaf .ex-turn[data-depth="more"] p').count()) > 0, 'More turn rendered in leaf', 8000);
+    await page.waitForSelector('.at-leaf.ex-leaf .ex-knows-toggle', { timeout: 4000 });
 
     const signId = await page.evaluate((q) => window.ALEXANDRIA.summons.findLast((s) => s.anchor?.quote === q)?.id, picked2.quote);
     must(signId, 'Saved Explain thread id found');
@@ -807,7 +822,7 @@ try {
 
     // (2) Close with Esc -> visible sign -> go to Notes -> press Back -> STILL visible (never 0x0)!
     await page.keyboard.press('Escape');
-    await waitForCondition(async () => (await page.locator('.ex-card').count()) === 0, 'Closed card with Esc', 4000);
+    await waitForCondition(async () => (await page.locator('.at-leaf.ex-leaf:not([hidden])').count()) === 0, 'Closed leaf with Esc', 4000);
     await assertSignVisible('right after Esc');
 
     await page.click('a[href="#human-memory"]');
@@ -839,6 +854,159 @@ try {
     // Check Settings -> Keys lists E = Explain and Shift E = Evidence.
     await page.evaluate(() => { location.hash = '#settings/keys'; });
     await page.waitForFunction(() => document.body.innerText.includes('Explain') && document.body.innerText.includes('Evidence'), { timeout: 6000 });
+
+    must(errors.length === 0, `Unexpected page errors: ${errors.join('; ')}`);
+    await ctx.close();
+  });
+
+  await runner.check('Review follow-ups: J-chosen sentence stays highlighted while explained, and scrolled ch-1 end sign opens in ch-1 below #head with no duplicate', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await authenticateContext(ctx, srv);
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(6000);
+    page.on('pageerror', (e) => errors.push(String(e)));
+
+    await page.route('**/api/agents', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([{ id: 'claude', name: 'Claude Code', installed: true }]),
+      }),
+    );
+    await page.route('**/api/summon', (route) => route.continue({ url: `http://127.0.0.1:${agentPort}/api/summon` }));
+    await page.route('**/api/conversations/**', (route) => {
+      const u = new URL(route.request().url());
+      return route.continue({ url: `http://127.0.0.1:${agentPort}${u.pathname}` });
+    });
+
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&theme=mordant&light=day#reader/${longTextId}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.book .blk', { timeout: 10000 });
+
+    // (a) Press J to choose a sentence, then E -> explain-passage highlight must be populated while Explain is open.
+    await page.keyboard.press('j');
+    await page.waitForSelector('.passage-line', { timeout: 5000 });
+    await page.keyboard.press('e');
+    await page.waitForSelector(':is(.ex-card, .at-leaf.ex-leaf) .ex-turn p', { timeout: 8000 });
+    const hlInfo = await page.evaluate(() => {
+      const h = CSS.highlights.get('explain-passage');
+      const r = h ? [...h][0] : null;
+      return { size: h?.size || 0, text: r ? r.toString().trim() : '' };
+    });
+    must(hlInfo.size > 0 && hlInfo.text.length > 4, `Sentence chosen with J must remain highlighted while explained (${JSON.stringify(hlInfo)})`);
+    const jSignId = await page.evaluate(() => window.ALEXANDRIA.summons.at(-1)?.id);
+    must(jSignId, 'J explanation saved');
+
+    // (a2) Unsent follow-up draft persists per explanation across press beside, Esc, ×, page turn, Library+Back, and reload;
+    // belongs only to this explanation; clears when emptied or sent.
+    const draftMsg = 'Why does the northern breakwater matter?';
+    await page.fill(':is(.ex-card, .at-leaf.ex-leaf) .ex-follow', draftMsg);
+    // 1. Press beside
+    await page.mouse.click(960, 400);
+    await waitForCondition(async () => (await page.locator(':is(.ex-card, .at-leaf.ex-leaf):not([hidden])').count()) === 0, 'Closed on outside press', 4000);
+    await page.click(`.ex-sign[data-explain="${jSignId}"] .ex-sign-btn`);
+    await page.waitForSelector(':is(.ex-card, .at-leaf.ex-leaf) .ex-follow', { timeout: 6000 });
+    must(await page.inputValue(':is(.ex-card, .at-leaf.ex-leaf) .ex-follow') === draftMsg, 'Draft survived press beside');
+    // 2. Esc
+    await page.keyboard.press('Escape');
+    await waitForCondition(async () => (await page.locator(':is(.ex-card, .at-leaf.ex-leaf):not([hidden])').count()) === 0, 'Closed on Esc', 4000);
+    await page.click(`.ex-sign[data-explain="${jSignId}"] .ex-sign-btn`);
+    await page.waitForSelector(':is(.ex-card, .at-leaf.ex-leaf) .ex-follow', { timeout: 6000 });
+    must(await page.inputValue(':is(.ex-card, .at-leaf.ex-leaf) .ex-follow') === draftMsg, 'Draft survived Esc');
+    // 3. × button
+    await page.click(':is(.ex-card, .at-leaf.ex-leaf) :is(.ex-close, .lf-close)');
+    await waitForCondition(async () => (await page.locator(':is(.ex-card, .at-leaf.ex-leaf):not([hidden])').count()) === 0, 'Closed on ×', 4000);
+    await page.click(`.ex-sign[data-explain="${jSignId}"] .ex-sign-btn`);
+    await page.waitForSelector(':is(.ex-card, .at-leaf.ex-leaf) .ex-follow', { timeout: 6000 });
+    must(await page.inputValue(':is(.ex-card, .at-leaf.ex-leaf) .ex-follow') === draftMsg, 'Draft survived ×');
+    // 4. Library and Back
+    await page.click('a[href="#library"]');
+    await page.waitForFunction(() => location.hash.startsWith('#library'), { timeout: 6000 });
+    await page.click('#back');
+    await page.waitForSelector(`.ex-sign[data-explain="${jSignId}"] .ex-sign-btn`, { timeout: 8000 });
+    await page.click(`.ex-sign[data-explain="${jSignId}"] .ex-sign-btn`);
+    await page.waitForSelector(':is(.ex-card, .at-leaf.ex-leaf) .ex-follow', { timeout: 6000 });
+    must(await page.inputValue(':is(.ex-card, .at-leaf.ex-leaf) .ex-follow') === draftMsg, 'Draft survived Library and Back');
+    // 5. Full reload
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day#reader/${longTextId}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector(`.ex-sign[data-explain="${jSignId}"] .ex-sign-btn`, { timeout: 10000 });
+    await page.click(`.ex-sign[data-explain="${jSignId}"] .ex-sign-btn`);
+    await page.waitForSelector(':is(.ex-card, .at-leaf.ex-leaf) .ex-follow', { timeout: 6000 });
+    must(await page.inputValue(':is(.ex-card, .at-leaf.ex-leaf) .ex-follow') === draftMsg, 'Draft survived full reload');
+    // 6. Switch to Pages and turn page while open, turn back -> draft survives page turn!
+    await page.keyboard.press('Escape');
+    await waitForCondition(async () => (await page.locator(':is(.ex-card, .at-leaf.ex-leaf):not([hidden])').count()) === 0, 'Closed before Pages', 4000);
+    if (!await page.locator('.book.turned').count()) await page.keyboard.press('p');
+    await page.waitForSelector('.book.turned .blk', { timeout: 8000 });
+    await page.click(`.ex-sign[data-explain="${jSignId}"] .ex-sign-btn`);
+    await page.waitForSelector(':is(.ex-card, .at-leaf.ex-leaf) .ex-follow', { timeout: 6000 });
+    await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(300);
+    await page.keyboard.press('ArrowLeft');
+    await page.waitForSelector(`.ex-sign[data-explain="${jSignId}"] .ex-sign-btn`, { timeout: 6000 });
+    await page.click(`.ex-sign[data-explain="${jSignId}"] .ex-sign-btn`);
+    await page.waitForSelector(':is(.ex-card, .at-leaf.ex-leaf) .ex-follow', { timeout: 6000 });
+    must(await page.inputValue(':is(.ex-card, .at-leaf.ex-leaf) .ex-follow') === draftMsg, 'Draft survived page turn');
+    // Emptying clears draft; sending clears draft
+    await page.fill(':is(.ex-card, .at-leaf.ex-leaf) .ex-follow', '');
+    await page.keyboard.press('Escape');
+    await waitForCondition(async () => (await page.locator(':is(.ex-card, .at-leaf.ex-leaf):not([hidden])').count()) === 0, 'Closed after emptying', 4000);
+    await page.click(`.ex-sign[data-explain="${jSignId}"] .ex-sign-btn`);
+    await page.waitForSelector(':is(.ex-card, .at-leaf.ex-leaf) .ex-follow', { timeout: 6000 });
+    must(await page.inputValue(':is(.ex-card, .at-leaf.ex-leaf) .ex-follow') === '', 'Emptying cleared draft');
+    await page.fill(':is(.ex-card, .at-leaf.ex-leaf) .ex-follow', 'Sent follow-up question');
+    await page.press(':is(.ex-card, .at-leaf.ex-leaf) .ex-follow', 'Enter');
+    await waitForCondition(async () => (await page.locator(':is(.ex-card, .at-leaf.ex-leaf) .ex-turn[data-depth="followup"] p').count()) > 0, 'Follow-up sent', 8000);
+    await page.keyboard.press('Escape');
+    await waitForCondition(async () => (await page.locator(':is(.ex-card, .at-leaf.ex-leaf):not([hidden])').count()) === 0, 'Closed after send', 4000);
+    await page.click(`.ex-sign[data-explain="${jSignId}"] .ex-sign-btn`);
+    await page.waitForSelector(':is(.ex-card, .at-leaf.ex-leaf) .ex-follow', { timeout: 6000 });
+    must(await page.inputValue(':is(.ex-card, .at-leaf.ex-leaf) .ex-follow') === '', 'Sending cleared draft');
+    // Leave a fresh draft on jSignId to verify it does NOT bleed into a different explanation below!
+    await page.fill(':is(.ex-card, .at-leaf.ex-leaf) .ex-follow', 'Only for first explanation');
+    await page.keyboard.press('Escape');
+    await waitForCondition(async () => (await page.locator(':is(.ex-card, .at-leaf.ex-leaf):not([hidden])').count()) === 0, 'Closed', 4000);
+    if (await page.locator('.book.turned').count()) await page.keyboard.press('p');
+    await page.waitForSelector('.book.scrolled .blk', { timeout: 8000 });
+
+    // (b) Explain last paragraph of Chapter 1, verify its draft input is empty (isolated from jSignId), close to sign,
+    // scroll so Chapter 2 is active while Chapter 1's sign is near top bar, click sign.
+    const lastCh1Block = longBlocks.at(-1).id;
+    await page.locator(`[data-block="${lastCh1Block}"]`).scrollIntoViewIfNeeded();
+    await selectWordsInBlock(page, `[data-block="${lastCh1Block}"]`, 0, 32);
+    await page.keyboard.press('e');
+    await page.waitForSelector(':is(.ex-card, .at-leaf.ex-leaf) .ex-follow', { timeout: 8000 });
+    must(await page.inputValue(':is(.ex-card, .at-leaf.ex-leaf) .ex-follow') === '', 'Another explanation must not see the first explanation draft');
+    const ch1SignId = await page.evaluate((b) => window.ALEXANDRIA.summons.findLast((s) => s.anchor?.block === b)?.id, lastCh1Block);
+    must(ch1SignId, 'Saved ch1 end explanation');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector(`.book[data-text="${longTextId}"] .ex-sign[data-explain="${ch1SignId}"]`, { timeout: 5000 });
+
+    // Scroll down until Chapter 2 loads and is in view while ch1's sign sits right under #head.
+    await page.evaluate((id) => {
+      const sc = document.querySelector('.reading-host > .page-run, .scroller');
+      const sign = document.querySelector(`.ex-sign[data-explain="${id}"]`);
+      if (sc && sign) {
+        const sr = sign.getBoundingClientRect();
+        const head = document.getElementById('head')?.getBoundingClientRect();
+        sc.scrollTop += Math.max(0, sr.top - ((head?.bottom || 56) + 4));
+      }
+    }, ch1SignId);
+    await page.waitForTimeout(350);
+    await page.click(`.ex-sign[data-explain="${ch1SignId}"] .ex-sign-btn`);
+    await page.waitForSelector(':is(.ex-card, .at-leaf.ex-leaf) .ex-turn p', { timeout: 6000 });
+    const reopenState = await page.evaluate((text1) => {
+      const card = document.querySelector('.ex-card, .at-leaf.ex-leaf');
+      const head = document.getElementById('head')?.getBoundingClientRect();
+      const cr = card?.getBoundingClientRect();
+      const inBook = card?.closest('.book')?.dataset.text || 'leaf';
+      return { top: cr?.top ?? -1, headBottom: head?.bottom ?? 0, inBook, text1 };
+    }, longTextId);
+    must(reopenState.top >= reopenState.headBottom - 2, `Reopened card must not hide behind #head (${JSON.stringify(reopenState)})`);
+    must(reopenState.inBook === longTextId || reopenState.inBook === 'leaf', `Reopened card must stay in ch1 or leaf, not ch2 (${JSON.stringify(reopenState)})`);
+    await page.keyboard.press('Escape');
+    await waitForCondition(async () => (await page.locator(':is(.ex-card, .at-leaf.ex-leaf):not([hidden])').count()) === 0, 'Closed reopened card', 4000);
+    const totalCopies = await page.locator(`.ex-sign[data-explain="${ch1SignId}"]`).count();
+    must(totalCopies === 1, `Closing reopened ch1 end card must leave exactly 1 sign, got ${totalCopies}`);
 
     must(errors.length === 0, `Unexpected page errors: ${errors.join('; ')}`);
     await ctx.close();
