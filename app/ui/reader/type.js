@@ -59,7 +59,7 @@ export function makeTypeLine(o) {
     if (opts) {
       list = faceList({ ...opts, host: el,
         picked() { opts.done(true); draw(); },
-        done() { list = null; close(); opts.done(false); },
+        done() { list = null; opts.done(false); close(); },   // read the current place before the book widens
       });
       choices.before(list.el);
     }
