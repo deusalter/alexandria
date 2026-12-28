@@ -1,3 +1,4 @@
+import { pageRange } from '../page-range.js';
 // Your reading — Candles on a table. Nothing from this page is put in the corpus.
 import { A, api, openBook } from '../archive.js';
 import { on } from '../bus.js';
@@ -9,6 +10,7 @@ import { state } from '../state.js';
 import { store } from '../store.js';
 import { readingDays, pace } from '../../reading/days.js';
 import { dayPph, bookRemaining, buildCandleTable, formatDuration, realChapterName } from '../../reading/candles-data.js';
+import { lastLineChoice, stillReading, through } from '../read.js';
 import { flameSvg, renderCandlesCanvas, renderMonthStubs } from '../../reading/candles-art.js';
 import { buildBookForeEdge } from '../../reading/flat-book.js';
 import { createBookPageModel, formatPage } from './book-pages-count.js';
@@ -41,7 +43,7 @@ async function resolvePassage(row) {
   }
   const chapter = A.get(row.chapter);
   if (!chapter || chapter.workId !== row.book) return null;
-  const chTitle = chapter.title || chapter.short || chapter.label || '';
+  const chTitle = pageRange(chapter.title || chapter.short || chapter.label) ? '' : chapter.title || chapter.short || chapter.label || '';
   let pages = '', p0 = null, p1 = null;
   if (row.to > row.from) {
     const model = createBookPageModel(work);
@@ -667,7 +669,9 @@ export function mount(main, _route, ctx) {
       const b = layout.book;
       const cur = table.currentBook;
       const bookExists = Boolean(A.get(cur.id));
-      const href = cur.href || ('#reader/' + encodeURIComponent(cur.lastRow.chapter || cur.id));
+      const choice = bookExists && lastLineChoice(A.get(cur.id)), done = bookExists && through(A.get(cur.id));
+      const href = done ? '#reader/' + encodeURIComponent(cur.id) + '?from=start'
+        : cur.href || ('#reader/' + encodeURIComponent(cur.lastRow.chapter || cur.id));
       const bookName = titleOf(cur.id);
 
       if (bookExists) {
@@ -700,7 +704,7 @@ export function mount(main, _route, ctx) {
         h('a', { class: 'cd-laid-go', href }, `Continue ${bookName}`),
         meta ? h('div', { class: 'cd-laid-ch' }, meta) : null));
       } else {
-        const waxTimeText = remaining && !remaining.finished && remaining.remainingSeconds
+        const waxTimeText = !choice && remaining && !remaining.finished && remaining.remainingSeconds
           ? `${formatDuration(remaining.remainingSeconds)} left`
           : '';
         if (waxTimeText) {
@@ -713,7 +717,7 @@ export function mount(main, _route, ctx) {
             style: { left: Math.round(waxLeft) + 'px', top: waxTop + 'px', maxWidth: Math.round(Math.max(110, waxRightMargin * 2)) + 'px' },
           }, waxTimeText));
         }
-        const subText = remaining
+        const subText = choice === 'reading' ? 'Reading' : done ? 'Finished' : remaining
           ? (remaining.finished
             ? 'Finished'
             : remaining.remainingPages
@@ -735,7 +739,12 @@ export function mount(main, _route, ctx) {
         bookExists
           ? h('a', { class: 'cd-book-title', href }, bookName)
           : h('div', { class: 'cd-book-title' }, bookName),
-        subText ? h('div', { class: waxTimeText ? 'cd-book-pages' : 'cd-book-left' }, subText) : null,
+        subText ? h('div', { class: waxTimeText ? 'cd-book-pages' : 'cd-book-left' }, subText,
+          choice === 'read' ? actionBtn('Still reading', () => {
+            stillReading(A.get(cur.id));
+            remainingForBook = null;
+            loadBookRemaining();
+          }, { class: 'word still-reading' }) : null) : null,
         paceLine ? h('div', { class: 'cd-book-pace' }, paceLine) : null));
       }
     }
@@ -993,6 +1002,11 @@ export function mount(main, _route, ctx) {
       }
       const notes = (A.annotations || []).filter(a => a.workId === cur.id);
       foreEdge = buildBookForeEdge(chapters, cur.rows, notes, { id: cur.id, pages: model.total, spineColor: bookColor(cur.id), placeFrac: cur.placeFrac || 0 });
+      const choice = w && lastLineChoice(w);
+      if (remaining && (choice || through(w))) {
+        remaining.finished = through(w);
+        if (foreEdge) foreEdge.finished = remaining.finished;
+      }
       if (lastLayout) repaintPointer(); else redrawStage();
     }).catch(() => {});
   }

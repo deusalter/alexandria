@@ -334,7 +334,7 @@ export function computeLayout(table, W, H, u = 1, remaining = null, foreEdge = n
       : Math.round(Math.max(24, Math.min(34 * u, bw * 0.19)));
     const remFrac = remaining ? (remaining.finished ? 0.05 : Math.max(0.14, remaining.remainingFrac)) : 0.55;
     const waxMaxH = Math.round(maxCandleH * (laid ? 0.72 : 0.9));
-    const waxH = Math.round(Math.max(laid ? 110 * u : 36 * u, remFrac * waxMaxH));
+    const waxH = remaining?.finished ? Math.round(14 * u) : Math.round(Math.max(laid ? 110 * u : 36 * u, remFrac * waxMaxH));
     const waxW = laid
       ? Math.round(Math.max(32, Math.min(48 * u, W * 0.03)))
       : Math.round(Math.max(24, Math.min(44 * u, bookZoneW * 0.17)));
@@ -1074,7 +1074,7 @@ function drawZwischenraum(ctx, layout, table, pal, bookColorFn, { hoverDate, sel
   // 4. Photogram silhouette of the resting book & unburnt wax column (pure rim light, no heavy outline)
   if (book) {
     const ux0 = book.waxX - book.waxW / 2, uy0 = book.waxTopY;
-    if (!book.finished) {
+    if (book.waxH > 0) {
       const ug = ctx.createLinearGradient(ux0, 0, ux0 + book.waxW, 0);
       ug.addColorStop(0, rgbStr(silver, 0.48));
       ug.addColorStop(0.22, rgbStr(silver, 0.18));
@@ -2604,8 +2604,8 @@ function drawBookAndUnburntWax(ctx, themeId, book, pal, bookColorStr, u, foreEdg
 
   ctx.save();
   const ux0 = book.waxX - book.waxW / 2, uy0 = book.waxTopY;
-  if (!book.finished) {
-    const coneH = Math.min(10 * u, book.waxW * 0.28);
+  if (book.waxH > 0) {
+    const coneH = book.finished ? 2 * u : Math.min(10 * u, book.waxW * 0.28);
     const shoulder = new Path2D();
     shoulder.moveTo(ux0, book.waxBaseY);
     shoulder.lineTo(ux0, uy0 + coneH);
@@ -2669,7 +2669,7 @@ function drawBookAndUnburntWax(ctx, themeId, book, pal, bookColorStr, u, foreEdg
     ctx.lineWidth = Math.max(1.1, 1.3 * u);
     ctx.beginPath();
     ctx.moveTo(book.waxX, uy0);
-    ctx.lineTo(book.waxX, uy0 - Math.max(8, 10 * u));
+    ctx.lineTo(book.waxX, uy0 - (book.finished ? 4 * u : Math.max(8, 10 * u)));
     ctx.stroke();
   }
 

@@ -1,5 +1,7 @@
 import { h } from './set.js';
 import { inSight } from './in-sight.js';
+import { lastView } from './last-view.js';
+import { endsWith } from '../js/how-far.js';
 
 const IDLE_FLOOR = 120_000, IDLE_CEIL = 1200_000;
 
@@ -34,6 +36,8 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
   const historyLabel = h('span', { class: 'read-year-label' }, 'Your reading');
   history.append(historyLabel);
   let mode = ctx.store.get(key, 'chapter'), rate, hasAny = false, shown, sent, dead, timer, skip, off, idle = false, lastSign = Date.now(), sending = Promise.resolve();
+  const end = book.chapters[endsWith(book.chapters)]?.id;
+  const last = lastView(end, () => sample(), () => ctx.readThrough?.(book.work));
   const button = h('button', { class: 'read-time', type: 'button', onclick() {
     const order = ['chapter', 'book', 'page'].filter(k => left(k));
     mode = order[(order.indexOf(mode) + 1) % order.length] || 'chapter';
@@ -110,6 +114,7 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
   }
   let moving = 0;
   function pause(keep, idleSeconds = 0) {
+    last.reset();
     clearTimeout(timer);
     timer = null;
     if (sent) tell('blur', undefined, idleSeconds);
@@ -127,7 +132,8 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
     }
   }
   function sample(pulse = false) {
-    if (dead || off || moving || !flow.active) return;
+    if (dead || moving || !flow.active) return;
+    if (off && flow.active.id !== end) return last.reset();
     if (!document.hasFocus() || document.hidden || root.closest('[inert]') || !root.getClientRects().length || blocked()) return pause();
     if (choosing()) return pause(true);
     const voice = ctx.voice?.now, speaking = voice?.on && voice.text.key === id ? voice : null;
@@ -140,6 +146,8 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
     const part = inSight(flow, sight(), speaking);
     if (!part) return pause();
     const next = { book: id, ...part, kind: speaking ? 'listen' : aside() ? 'aside' : 'read' };
+    if (root.querySelector('.at-leaf:not([hidden])')) last.reset(); else last.see(next, rate);
+    if (off) return; // The place in a book is local even with reading history turned off.
     const viewChanged = !shown || shown.from !== next.from || shown.to !== next.to || shown.chapter !== next.chapter || shown.kind !== next.kind;
     if (viewChanged || skip) {
       lastSign = Date.now();
@@ -170,6 +178,7 @@ export function readingTime({ ctx, book, flow, root, sight, place, blocked, choo
   function moved(jump = false) {
     if (dead) return;
     if (jump === true) {
+      last.reset();
       lastSign = Date.now();
       idle = false;
       skip = true;
