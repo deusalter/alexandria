@@ -8,7 +8,7 @@ import path from 'node:path';
 
 import { closeArchiveIndex, loadArchive } from '../server/archive.mjs';
 import { archiveQueueKey, enqueueWrite } from '../server/writes.mjs';
-import { claimNotices, getCheck, keepWritten, resolveCheck, runCheck } from '../server/check/index.mjs';
+import { claimNotices, getCheck, keepWritten, resolveCheck, runCheck, startCheckScheduler, stopCheckScheduler } from '../server/check/index.mjs';
 import { atomicWriteFile } from '../server/fs-atomic.mjs';
 import { isOnlineOnly, isSyncedFolder, weighUnfinished } from '../server/check/files.mjs';
 import { mend } from '../server/check/mend.mjs';
@@ -154,6 +154,24 @@ await check('a dated settings choice survives another start, speaks once and can
   await fs.writeFile(file, '{"place":"different"}');
   await assert.rejects(resolveCheck(dir, { id: item.id }), e => e.statusCode === 409);
   assert.equal(await fs.readFile(file, 'utf8'), '{"place":"different"}');
+});
+
+await check('an opening preference cannot eclipse a newer unfinished save, even on the next start', async () => {
+  const dir = await archive('opening');
+  await put(dir, 'state.json', '{}', DAY);
+  const file = await put(dir, tmp('state.json'), '{"place":"new"}');
+  for (let i = 0; i < 2; i++) {
+    await startCheckScheduler(dir);
+    try {
+      await atomicWriteFile(path.join(dir, 'state.json'), JSON.stringify({ theme: 'proof', i }));
+      await runCheck(dir, { retryMs: 0 });
+      const [item] = (await getCheck(dir)).items;
+      assert.equal(item.fix.kind, 'use');
+      assert.equal(item.notified, i ? true : undefined);
+      await claimNotices(dir, [item.id]);
+      assert.ok(await there(file));
+    } finally { await stopCheckScheduler(dir); }
+  }
 });
 
 await check('a broken or missing original never settles a readable settings copy', async () => {

@@ -20,7 +20,7 @@ import { dayName } from './names.mjs';
 import { clearStaging } from './rebuild.mjs';
 import { joinWritten, MARKS, marksIn, marksOf } from './spoiled.mjs';
 import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
-import { ASIDE_DIRS, byRisk, readState, writeState } from './scan.mjs';
+import { ASIDE_DIRS, byRisk, pendingSettings, readState, writeState } from './scan.mjs';
 
 const START_MS = 3000;
 const BUSY_MS = 2000;
@@ -112,7 +112,7 @@ export function runCheck(archiveDir, { full = false, retryMs, synced } = {}) {
   return inTurn(a, async () => {
     if (a.stopped) throw new Error('The check was stopped.');
     const own = ownWritten(a.dir);
-    const result = await inWorker(a, { full, retryMs, synced, own, last: a.unwritten, databases: full ? databasesOf(a.dir) : [] });
+    const result = await inWorker(a, { full, retryMs, synced, own, pending: await a.pending, last: a.unwritten, databases: full ? databasesOf(a.dir) : [] });
     a.unwritten = result.state || null;
     const later = ownWritten(a.dir);
     if (Object.keys(later).some((rel) => later[rel][2] !== own[rel]?.[2])) await putWritten(a);
@@ -626,6 +626,7 @@ export function startCheckScheduler(archiveDir, { isBusy = () => false } = {}) {
   a.stopped = false;
   a.stopping = null;
   a.isBusy = isBusy;
+  a.pending = pendingSettings(a.dir).catch(() => ['*']);
   clearStaging(a.dir);
   const first = () => {
     if (isBusy()) a.timers[0] = setTimeout(first, BUSY_MS).unref();
@@ -637,6 +638,7 @@ export function startCheckScheduler(archiveDir, { isBusy = () => false } = {}) {
     if (Date.now() - fullAt >= WEEK_MS) await runCheck(a.dir, { full: true });
   };
   a.timers = [setTimeout(first, START_MS).unref(), setInterval(() => look().catch(() => {}), LOOK_MS).unref()];
+  return a.pending;
 }
 
 /** Stopped once: who stops it again waits for the same end, so that nothing is written after the app has closed. */

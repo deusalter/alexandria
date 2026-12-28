@@ -18,6 +18,7 @@ export async function prepare(dir) {
   await runCheck(dir, { retryMs: 0 });
 }
 
-export default async ({ page }) => {
-  await page.waitForSelector('.set-wrong .set-line');
+export default async ({ page, base, headers }) => {
+  await fetch(base + '/api/archive/check', { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: '{}' });
+  await page.getByRole('button', { name: 'Use this copy' }).waitFor();
 };
