@@ -4,15 +4,8 @@ import { questionWords } from '../project-rules.js';
 import { agentName } from '../archive.js';
 import { keyed } from '../commands.js';
 import { h } from '../dom.js';
-import { exchanges, paragraphs } from './dialogue.js';
+import { exchanges, paragraphs, settled } from './dialogue.js';
 import { keepSettled, leaf, readFor, settleLeaf, thread, threads } from './join.js';
-
-const settled = o =>
-  exchanges(o.turns)
-    .at(-1)
-    .answers.filter(t => t.status === 'done');
-/** Two answers to the last question are there to be compared, and no other is coming or has failed. */
-export const twoOf = o => o.turns.length > 0 && settled(o).length > 1 && settled(o).length === exchanges(o.turns).at(-1).answers.length;
 
 const back = o =>
   h('button', { type: 'button', class: 'dl-close', 'aria-label': 'Back to the page', ...keyed('Esc', 'Back'), onclick: () => o.back() }, '×');

@@ -16,7 +16,6 @@ import { commandFor, keyName, optionWrites, run } from '../commands.js';
 import { onKey } from '../keys.js';
 import { arrow, openMenu } from '../menu.js';
 import { all, onChange, pictureOf, wear, worn } from '../mind/compositions.js';
-import { addressOf, graphCard, graphFind } from '../mind/graph-card.js';
 import { toast } from '../pieces.js';
 import { PLACES, back, forward, go, push, redraw, step } from '../router.js';
 import { state } from '../state.js';
@@ -264,7 +263,7 @@ window.addEventListener('message', ev => {
   }
   if (m.type === 'graph.found') find.found(m);
   else if (m.type === 'graph.open') {
-    const hash = addressOf(m.id);
+    const hash = parts.addressOf(m.id);
     if (hash) openNode(hash, m.id, m);
   }
 });
@@ -560,6 +559,9 @@ heed('notes:changed', ({ words }) => { if (!words) changed(); }); // a word mend
 let left = null; // how far the days were when another theme came
 let pendingRestore = null; // saved camera & selection when returning to Graph via Back/Forward
 const shownNow = () => (GRAPHS[hand.layout.graph] ? hand.layout.graph : currentGraph());
+/** The card and Find come with the first visit: the rest of this file is wanted as the app opens. */
+let parts = null;
+export const prepare = () => (parts ? null : import('../mind/graph-card.js').then(m => { parts = m; }));
 export function mount(main, route, app) {
   const bare = onlyNotes() && !written; // the sky without a bird, the globe without land: it waits for a book
   if (bare) {
@@ -597,12 +599,12 @@ export function mount(main, route, app) {
   const page = h('div', { class: 'page mind graph' + (past ? ' past' : '') + (bare ? ' bare' : '') }, stage, past ? null : h('h1', { class: 'sr-only' }, 'Graph'));
   main.append(page);
   all().catch(() => {}); // an agent may be asked to put one of them on
-  card = graphCard(stage, tell, {
+  card = parts.graphCard(stage, tell, {
     openNode,
     index: () => (G.gid && G.frames[G.gid] && G.frames[G.gid].index) || [],
     onCloseFocus: () => which.focus({ preventScroll: true }),
   });
-  find = bare ? null : graphFind(line, tell);
+  find = bare ? null : parts.graphFind(line, tell);
   let tall = 0; // the line is higher in a large window, and in some themes
   const grown = new ResizeObserver(() => line.offsetHeight !== tall && ((tall = line.offsetHeight), room()));
   grown.observe(line);
