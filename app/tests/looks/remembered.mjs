@@ -27,7 +27,7 @@ export default async function walk({ base, headers, page, shot }) {
   await page.waitForFunction(() => window.ALEXANDRIA?.works.length >= 500 && ALEXANDRIA.annotations.some(a => a.quote === 'blue saucer on the windowsill'));
   await page.keyboard.press('Control+k');
   const field = page.locator('#finder input');
-  for (const q of ['blue dish windowsill', 'Quequeg', 'blue saucer windowsill']) {
+  async function measure(q) {
     await field.fill('');
     await field.evaluate((input, q) => {
       const hits = document.querySelector('#hits');
@@ -37,7 +37,7 @@ export default async function walk({ base, headers, page, shot }) {
           if (input.value !== q) return;
           const row = hits.querySelector('.fi-hit:not(.new)');
           if (!row && hits.getAttribute('aria-busy') !== 'false') return;
-          resolve((row ? row.dataset.id.split(' ')[0] : 'none') + '-' + Math.round(performance.now() - window.began) + 'ms');
+          resolve(Math.round(performance.now() - window.began));
           observer.disconnect();
         });
         observer.observe(hits, { childList: true, attributes: true });
@@ -45,6 +45,18 @@ export default async function walk({ base, headers, page, shot }) {
     }, q);
     await page.keyboard.type(q);
     await page.waitForSelector('#hits[aria-busy=false]');
-    await shot(q + ' ' + await page.evaluate(() => window.result));
+    return page.evaluate(() => window.result);
+  }
+  for (const q of ['blue dish windowsill', 'Quequeg', 'blue saucer windowsill']) {
+    const times = [];
+    for (let i = 0; i < 5; i++) {
+      // Reopen on an empty field so the last answer isn't served from cache.
+      await field.fill('');
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Control+k');
+      times.push(await measure(q));
+    }
+    const median = [...times].sort((a, b) => a - b)[2];
+    await shot(q + ' ' + median + 'ms (' + times.join(', ') + ')');
   }
 }
