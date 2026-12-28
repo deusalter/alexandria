@@ -566,6 +566,7 @@ export function mountTable(host, route, ctx) {
   function renderManuscript() {
     if (!draft?.manuscript) return;
     const chs = chapters(), ps = parts(), essay = isEssay();
+    notebook.classList.toggle('is-band', chs.length > 12);
     const openCh = chapterByN(stoppedN) || chs[0];
     if (!openCh) { manuscriptCol.replaceChildren(); return; }
     const openN = Number(openCh.n), openIdx = chs.findIndex((c) => Number(c.n) === openN), isSingle = chs.length === 1;
@@ -577,6 +578,7 @@ export function mountTable(host, route, ctx) {
       if (dead) return;
       const proseEl = manuscriptCol.querySelector('.tb-open-prose:not(.is-plan-only)');
       if (proseEl) fitWholeLinesToCaret(proseEl);
+      fitNotes();
     };
 
     if (isSingle) {
@@ -715,6 +717,15 @@ export function mountTable(host, route, ctx) {
     }
   }
 
+  function fitNotes() {
+    notebook.classList.remove('three', 'four');
+    if (notebook.hidden || !root.classList.contains('is-few-chapters') || root.clientWidth < 1550) return;
+    for (const size of ['three', 'four']) {
+      notebook.classList.add(size);
+      if (root.scrollHeight > root.clientHeight + 1) { notebook.classList.remove(size); break; }
+    }
+  }
+
   function refreshNotes() {
     return postRead('/api/studio/notes', { id: msId, others: [], title: '', haystack: '', paths: [], find: true }).catch(() => null).then((r) => {
       if (dead || !r) return;
@@ -736,13 +747,13 @@ export function mountTable(host, route, ctx) {
         groups.get(name).push(note);
       }
       notebook.hidden = !groups.size;
-      notebook.classList.toggle('is-band', chapters().length > 12);
+
       notebook.replaceChildren(...Array.from(groups, ([name, notes]) => h('div', { class: 'tb-folio' },
         h('h3', {}, h('a', { href: '#human-memory/f/' + enc(name) }, name.split('/').pop()), h('small', {}, String(notes.length))),
-        ...notes.slice(0, 2).map(note => h('a', { href: '#human-memory/n/' + enc(note.path), title: note.title }, note.title))
+        ...notes.slice(0, 4).map(note => h('a', { href: '#human-memory/n/' + enc(note.path), title: note.title }, note.title))
       )));
       if (bookFolders.length && notesLeafOpen) closeNotesLeaf();
-      if (draft) { renderHeader(); renderLedger(); }
+      if (draft) { renderHeader(); renderLedger(); fitNotes(); }
     });
   }
 
@@ -754,7 +765,7 @@ export function mountTable(host, route, ctx) {
       if (dead || !r) return;
       projectsList = r.projects || [];
       switcher.syncProjects();
-      if (draft) renderProjectsFooter();
+      if (draft) { renderProjectsFooter(); fitNotes(); }
     });
     const [draftRes, plansRes, daysRes, askedRes, sugRes] = await Promise.all([
       read(`/api/manuscripts/${encId}/draft`),
