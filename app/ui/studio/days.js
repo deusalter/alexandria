@@ -14,7 +14,7 @@ export function makeDays(o) {
   const el = h('div', { class: 'desk-days', role: 'region', 'aria-label': 'What you wrote on each day', hidden: true }, leaves, over, words, said, list); o.host.append(el);
 
   // ---- a day in words ----
-  const long = (day) => new Date(day + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', ...((data.days[0].day.slice(0, 4) !== data.today.slice(0, 4)) && { year: 'numeric' }) });
+  const long = (day) => new Date(day + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', ...((data.days[0].day.slice(0, 4) !== data.today.slice(0, 4)) && { year: 'numeric' }) });
   function told(d) {
     const out = [], put = (n, what) => { if (n) out.push(`${o.num(n)} ${what}`); };
     put(d.written, 'written'); put(d.untold?.added, 'added'); for (const k in CAME) put(d.came?.[k], CAME[k]); put(d.elsewhere, 'from elsewhere'); put(d.out + (d.untold?.out || 0), 'taken out'); return out;
