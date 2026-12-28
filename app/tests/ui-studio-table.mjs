@@ -48,7 +48,7 @@ await check('head links, Proof cobalt primary Write, flush days bars, click-to-c
   await a.api('PUT', `/api/manuscripts/${t.MS}/plans/2`, {
     status: 'drafted',
     plan: 'Let the bailiffs watch Ines fold the brass rule.',
-    questions: ['Did Hale tell Corviston before noon?'],
+    questions: ['Did Hale tell Corviston before noon?', 'Who holds the second key?'],
   });
   writeFile(a.dir, 'memory/notes/Salt Notes/Ines.md', '# Ines\nParish assessor.\n');
   await a.api('GET', '/api/notes/tree?sync=1');
@@ -100,6 +100,12 @@ await check('head links, Proof cobalt primary Write, flush days bars, click-to-c
   await p.keyboard.press('Control+z');
   await p.waitForFunction((n) => document.querySelectorAll('.tb-open-marks .tb-ledger-row').length === n, beforeOpen);
 
+  // 4b. Clicking two distinct plan questions under Open selects each question in the plan card
+  await p.locator('.tb-open-marks .tb-ledger-row', { hasText: 'second key' }).click();
+  await p.waitForSelector('.tb-plan-card .tb-card-q[data-q-index="1"].is-lit');
+  await p.locator('.tb-open-marks .tb-ledger-row', { hasText: 'Corviston' }).click();
+  await p.waitForSelector('.tb-plan-card .tb-card-q[data-q-index="0"].is-lit');
+
   // 5. Clicking a suggestion row opens that chapter with exact suggestion item ID
   const sugRow = p.locator('.tb-changes .tb-ledger-row', { hasText: 'bailiffs' });
   ok((await sugRow.textContent()).includes('Ch. 2'), 'suggestion row reads real chapter field');
@@ -108,7 +114,26 @@ await check('head links, Proof cobalt primary Write, flush days bars, click-to-c
   await p.waitForSelector('.writing-page .cm-content');
   ok(p.url().includes('panel=suggest') && p.url().includes('item=s-0001'), 'suggestion opens exact chapter and item');
 
-  // 6. Alt+M returns to Table; typing a first letter enters the open chapter at the end
+  // 6. Alt+M returns to Table; cancelled load before leaving to Library does not inject a letter on a later visit
+  await p.keyboard.press('Alt+m');
+  await p.waitForSelector('.page.studio-table .tb-open-sheet');
+  let releaseSlowDraft;
+  const slowDraft = new Promise((r) => { releaseSlowDraft = r; });
+  await p.route(`**/api/manuscripts/${t.MS}/draft`, async (r) => {
+    if (r.request().method() === 'GET') await slowDraft;
+    await r.continue();
+  });
+  await p.keyboard.press('Q');
+  await p.evaluate(() => { window.location.hash = '#library'; });
+  await p.waitForSelector('.page.library');
+  releaseSlowDraft();
+  await p.unroute(`**/api/manuscripts/${t.MS}/draft`);
+  await p.evaluate((id) => { window.location.hash = `#studio/${id}/02?line=1`; }, t.MS);
+  await p.waitForSelector('.writing-page .cm-content');
+  const afterCancel = await p.evaluate(() => window.AX?.state?.page?.view?.state?.doc?.toString() || '');
+  ok(!afterCancel.includes('QHale') && !afterCancel.includes('flats.Q'), 'cancelled load does not inject stale letter');
+
+  // 7. Alt+M returns to Table; typing a first letter enters the open chapter at the end
   await p.keyboard.press('Alt+m');
   await p.waitForSelector('.page.studio-table .tb-open-sheet');
   await p.keyboard.press('Z');
@@ -217,8 +242,19 @@ await check('chapter keyboard reorder + Step back, quiet + new chapter, calm sin
       { n: 2, title: 'Chapter One', part: 1, text: 'After the flood.' },
     ],
   });
-  const p4 = await openTable(prologued, t.MS, { theme: 'mordant', light: 'day' });
+  // Start stopped in Part I (ch=2), switch to Opening, add a chapter there, and switch back to Part I
+  const p4 = t.watch(await (await t.context()).newPage());
+  await p4.setViewportSize({ width: 1920, height: 1080 });
+  await p4.goto(`${prologued.base}/ui/index.html?theme=mordant&light=day&nohint#studio/${t.MS}/table?ch=2`, { timeout: 45000 });
+  await p4.waitForSelector('.page.studio-table .tb-part-tab');
   equal(await p4.locator('.tb-part-tab').count(), 2, 'prologue + single part renders both tabs');
+  await p4.locator('.tb-part-tab', { hasText: 'Opening' }).click();
+  await p4.waitForFunction(() => [...document.querySelectorAll('.tb-sheet')].map((e) => e.dataset.n).join(',') === '1');
+  await p4.click('.tb-add-chapter');
+  await p4.waitForFunction(() => document.querySelectorAll('.tb-sheet').length === 2);
+  equal(prologued.meta().chapters.map((c) => c.part), [null, null, 1], '+ in Opening inserts inside Opening');
+  await p4.locator('.tb-part-tab', { hasText: 'Part I' }).click();
+  await p4.waitForFunction(() => [...document.querySelectorAll('.tb-sheet')].map((e) => e.dataset.n).join(',') === '2');
   await p4.close();
 });
 

@@ -52,6 +52,8 @@ html[data-light=night] .page.studio-table {
 .tb-slip-editor { width: 100%; min-height: 110px; flex: 1 1 auto; resize: vertical; background: transparent; border: 0; padding: 0; font-family: var(--f-you); font-style: italic; font-size: clamp(14px, calc(15 * var(--u, 1px)), 16px); line-height: 1.5; color: var(--ink); }
 .tb-slot-plan-editor { background: var(--tb-slip-bg); border: 1px solid var(--tb-here-ink); padding: 8px 10px; }
 .tb-empty-pick { display: flex; gap: 14px; padding: 2px 4px 4px; font-family: var(--f-label); font-size: max(12px, var(--t-1)); }
+.tb-open-empty-pick { padding: 0 clamp(18px, 2.2vw, 36px) 14px; }
+.tb-card-stage { font-family: var(--f-label); font-style: normal; font-size: max(11.5px, var(--t-1)); color: var(--ink-soft); }
 .tb-empty-act { color: var(--tb-here-ink); border-bottom: 1px solid transparent; }
 .tb-empty-act:hover, .tb-empty-act:focus-visible { border-bottom-color: currentColor; }
 .tb-plan-edit-link { align-self: flex-start; margin: 0 11px 8px; font-family: var(--f-label); font-size: max(11.5px, var(--t-1)); opacity: 0; }
@@ -119,7 +121,9 @@ html[data-light=night] .page.studio-table {
 
 .tb-plan-card { display: flex; flex-direction: column; background: var(--tb-slip-bg); border: 1px solid var(--tb-slip-edge); padding: clamp(13px, 1.2vw, 17px) clamp(14px, 1.4vw, 18px); box-sizing: border-box; margin-top: 6px; }
 .tb-card-top { display: flex; align-items: baseline; padding-bottom: 6px; margin-bottom: 8px; border-bottom: 1px solid color-mix(in srgb, var(--rule) 72%, transparent); font-family: var(--f-label); font-size: max(12px, var(--t-1)); color: var(--ink-soft); }
-.tb-card-readonly { font-family: var(--f-you); font-style: italic; font-size: clamp(14px, calc(15 * var(--u, 1px)), 16px); line-height: 1.52; color: var(--ink); white-space: pre-wrap; }
+.tb-card-readonly { font-family: var(--f-you); font-style: italic; font-size: clamp(14px, calc(15 * var(--u, 1px)), 16px); line-height: 1.52; color: var(--ink); white-space: pre-wrap; display: flex; flex-direction: column; gap: 10px; }
+.tb-card-p { margin: 0; }
+.tb-card-q.is-lit { border-left: 2px solid var(--tb-here-ink); padding-left: 8px; color: var(--ink); }
 
 /* 2. Scaled Piles */
 .tb-spread { display: flex; flex-direction: column; gap: 8px; }

@@ -105,13 +105,18 @@ export function mountTable(host, route, ctx) {
   const msId = (argId && knownIds.includes(argId) && argId) || (lastId && knownIds.includes(lastId) && lastId) || knownIds[0] || argId;
   const dismissKey = `table.dismissed.${msId}`;
 
+  const UNSET = Symbol('unset');
+  const OPAQUE_KEY = /^k-[0-9a-f]{16}$/;
   let dead = false, draft = null, plansByN = new Map(), daysData = null, askedList = [], suggestionsList = [];
-  let recentNotes = [], bookFolders = [], projectsList = [], stoppedN = 1, activePart = null, plansEpoch = 0;
-  let draggingN = null, statusTimer = 0, orderLine = Promise.resolve();
+  let recentNotes = [], bookFolders = [], projectsList = [], stoppedN = 1, activePart = UNSET, plansEpoch = 0;
+  let draggingN = null, statusTimer = 0, orderLine = Promise.resolve(), orderEpoch = 0, litQuestion = null;
   let notesLeafOpen = false, editingPlanN = null, emptyChoiceN = null;
   const inOrder = (fn) => { const p = orderLine.then(fn); orderLine = p.catch(() => {}); return p; };
   const undoStack = [];
-  const dismissed = new Set(Array.isArray(ctx.store.get(dismissKey, [])) ? ctx.store.get(dismissKey, []) : []);
+  const rawDismissed = ctx.store.get(dismissKey, []);
+  const cleanDismissed = (Array.isArray(rawDismissed) ? rawDismissed : []).filter((k) => typeof k === 'string' && OPAQUE_KEY.test(k));
+  const dismissed = new Set(cleanDismissed);
+  if (Array.isArray(rawDismissed) && cleanDismissed.length !== rawDismissed.length) ctx.store.set(dismissKey, [...dismissed]);
 
   const reads = new AbortController();
   const read = (url) => ctx.api('GET', url, null, { signal: reads.signal });
@@ -222,20 +227,30 @@ export function mountTable(host, route, ctx) {
       draft.orderRev = res.orderRev;
       for (const [k, rev] of Object.entries(res.revs || {})) { if (draft.texts[k]) draft.texts[k].rev = rev; }
       ctx.kept?.(draft.manuscript);
-      if (prevOrder) pushUndo({ kind: 'order', label, undo: () => saveOrder(reconcileOrderForUndo(prevOrder, parts(), chapters()), null, '', focusN) });
+      if (prevOrder) {
+        const myEpoch = orderEpoch;
+        pushUndo({
+          kind: 'order',
+          label,
+          undo: () => inOrder(() => {
+            if (dead || !draft || myEpoch !== orderEpoch) return;
+            return saveOrderNow(reconcileOrderForUndo(prevOrder, parts(), chapters()), null, '', focusN);
+          }),
+        });
+      }
       renderHeader();
       renderManuscript();
       renderLedger();
       if (focusN != null) manuscriptCol.querySelector(`.tb-sheet[data-n="${focusN}"] .tb-sheet-open`)?.focus({ preventScroll: true });
     } catch (err) {
       if (err?.status === 409) {
+        orderEpoch++;
         for (let i = undoStack.length - 1; i >= 0; i--) { if (undoStack[i].kind === 'order') undoStack.splice(i, 1); }
         await reloadDraft();
         setStatus('Chapter order changed elsewhere. Refreshed.');
       } else setStatus(err?.message || 'Could not save chapter order.');
     }
   }
-  const saveOrder = (...a) => inOrder(() => saveOrderNow(...a));
 
   function shiftChapter(movingN, delta) {
     return inOrder(() => {
@@ -275,7 +290,7 @@ export function mountTable(host, route, ctx) {
       if (dead || !draft) return;
       const chs = chapters();
       const newN = Number(draft.nextN || Math.max(0, ...chs.map((c) => Number(c.n))) + 1);
-      const part = activePart != null ? activePart : (parts().length ? Number(parts().at(-1).n) : null);
+      const part = activePart !== UNSET ? activePart : (parts().length ? Number(parts().at(-1).n) : null);
       const partRank = new Map(parts().map((p, i) => [Number(p.n), i]));
       const targetRank = part == null ? -1 : (partRank.get(Number(part)) ?? partRank.size);
       let insertAt = 0;
@@ -298,10 +313,12 @@ export function mountTable(host, route, ctx) {
         renderHeader();
         renderManuscript();
         manuscriptCol.querySelector(`.tb-sheet[data-n="${newN}"] .tb-sheet-open`)?.focus({ preventScroll: true });
+        const myEpoch = orderEpoch;
         pushUndo({
           kind: 'order',
           label: 'Added chapter.',
           undo: () => inOrder(async () => {
+            if (dead || !draft || myEpoch !== orderEpoch) return;
             const live = chapterByN(newN);
             if (!live || (live.words || 0) > 0 || proseOf(newN).trim()) { setStatus('Chapter already has words and was kept.'); return; }
             const keptChs = chapters().filter((c) => Number(c.n) !== newN);
@@ -319,11 +336,12 @@ export function mountTable(host, route, ctx) {
     notesLeafOpen = false;
     notesLeafEl.hidden = true;
     notesLeafEl.replaceChildren();
+    headerEl.querySelector('.tb-way-notes')?.setAttribute('aria-expanded', 'false');
   }
 
   async function attachBookFolder(folderPath, openAfter = false) {
     try {
-      const res = await ctx.api('PUT', `/api/manuscripts/${encodeURIComponent(msId)}/belongs`, { folders: [folderPath], showFirst: false });
+      const res = await ctx.api('PUT', `/api/manuscripts/${encodeURIComponent(msId)}/belongs`, { folders: [folderPath] });
       bookFolders = res?.folders || [folderPath];
       closeNotesLeaf();
       renderHeader();
@@ -340,6 +358,7 @@ export function mountTable(host, route, ctx) {
     switcher.closeSwitcher();
     notesLeafOpen = true;
     notesLeafEl.hidden = false;
+    headerEl.querySelector('.tb-way-notes')?.setAttribute('aria-expanded', 'true');
     notesLeafEl.replaceChildren(h('span', { class: 'tb-notes-leaf-h' }, 'Choose a notes folder'));
     const tree = await read('/api/notes/tree?includeAttachments=false').catch(() => ({ folders: [] }));
     if (dead || !notesLeafOpen) return;
@@ -364,16 +383,14 @@ export function mountTable(host, route, ctx) {
       nameInput,
       h('button', { type: 'submit', class: 'tb-new-folder-btn' }, 'Create')
     );
-    notesLeafEl.replaceChildren(
-      folders.length
-        ? h('ul', { class: 'tb-notes-leaf-list' }, ...folders.map((f) => h(
-            'li',
-            null,
-            h('button', { type: 'button', class: 'tb-notes-leaf-item', onclick: () => attachBookFolder(f.path, false) }, f.name || f.path)
-          )))
-        : null,
-      newForm
-    );
+    const listEl = folders.length
+      ? h('ul', { class: 'tb-notes-leaf-list' }, ...folders.map((f) => h(
+          'li',
+          null,
+          h('button', { type: 'button', class: 'tb-notes-leaf-item', onclick: () => attachBookFolder(f.path, false) }, f.name || f.path)
+        )))
+      : null;
+    notesLeafEl.replaceChildren(...[listEl, newForm].filter(Boolean));
     (notesLeafEl.querySelector('.tb-notes-leaf-item') || nameInput).focus();
   }
 
@@ -448,8 +465,8 @@ export function mountTable(host, route, ctx) {
           'div',
           { class: 'tb-plan-conflict', role: 'alert' },
           h('span', null, 'Changed elsewhere.'),
-          h('button', { type: 'button', class: 'tb-conflict-btn', onclick: () => planKeeper.resolveConflict(msId, n, 'mine', sendPlan) }, 'Keep mine'),
-          h('button', { type: 'button', class: 'tb-conflict-btn', onclick: () => planKeeper.resolveConflict(msId, n, 'theirs', sendPlan) }, 'Use theirs')
+          h('button', { type: 'button', class: 'tb-conflict-btn', onclick: () => planKeeper.keepMine(msId, n, sendPlan) }, 'Keep mine'),
+          h('button', { type: 'button', class: 'tb-conflict-btn', onclick: () => planKeeper.useOther(msId, n) }, 'Use theirs')
         )
       : null;
 
@@ -495,9 +512,32 @@ export function mountTable(host, route, ctx) {
         ),
         h('h2', { class: 'tb-open-title' }, chapterLabel(openCh, openIdx, essay)),
         openBodyEl
-      )
+      ),
+      openForm === 'empty' && editingPlanN !== openN
+        ? h(
+            'div',
+            { class: 'tb-empty-pick tb-open-empty-pick' },
+            h('button', { type: 'button', class: 'tb-empty-act', onclick: () => openChapterAt(openN, 0) }, 'Write'),
+            h('button', { type: 'button', class: 'tb-empty-act', onclick: () => { editingPlanN = openN; renderManuscript(); } }, 'Plan')
+          )
+        : null
     );
 
+    const planParts = [];
+    if (openPlan) {
+      const status = String(openPlan.status || '').trim();
+      if (status && status !== 'empty') planParts.push(h('p', { class: 'tb-card-p tb-card-stage' }, `Stage: ${status}`));
+      const summary = String(openPlan.plan || openPlan.summary || '').trim();
+      if (summary) planParts.push(h('p', { class: 'tb-card-p' }, summary));
+      for (const s of openPlan.scenes || []) { if (String(s || '').trim()) planParts.push(h('p', { class: 'tb-card-p' }, String(s).trim())); }
+      for (const t of openPlan.lines || openPlan.threads || []) { if (String(t || '').trim()) planParts.push(h('p', { class: 'tb-card-p' }, String(t).trim())); }
+      (openPlan.questions || []).forEach((q, qi) => {
+        const clean = String(q || '').trim();
+        if (!clean) return;
+        const lit = litQuestion && litQuestion.n === openN && litQuestion.qIndex === qi;
+        planParts.push(h('p', { class: 'tb-card-p tb-card-q' + (lit ? ' is-lit' : ''), 'data-q-index': String(qi), tabindex: '-1' }, clean));
+      });
+    }
     const showFocalPlan = hasPlanCardContent(openPlan) || editingPlanN === openN || Boolean(planKeeper.conflictOf(msId, openN));
     const planCard = showFocalPlan
       ? h(
@@ -506,7 +546,7 @@ export function mountTable(host, route, ctx) {
           h('div', { class: 'tb-card-top' }, h('span', { class: 'tb-card-label' }, 'Plan')),
           editingPlanN === openN || Boolean(planKeeper.conflictOf(msId, openN))
             ? makePlanEditor(openN, { autofocus: editingPlanN === openN, onDone: () => { editingPlanN = null; renderManuscript(); renderLedger(); } })
-            : h('button', { type: 'button', class: 'tb-card-readonly', 'aria-label': 'Edit chapter plan', onclick: () => { editingPlanN = openN; renderManuscript(); } }, planToCardText(openPlan))
+            : h('button', { type: 'button', class: 'tb-card-readonly', 'aria-label': 'Edit chapter plan', onclick: () => { editingPlanN = openN; renderManuscript(); } }, ...planParts)
         )
       : null;
 
@@ -540,8 +580,8 @@ export function mountTable(host, route, ctx) {
     }
 
     const groups = groupByParts(ps, chs), hasParts = groups.length > 1;
-    if (hasParts) { if (activePart == null || !groups.some((g) => g.part === activePart)) activePart = openCh.part != null ? Number(openCh.part) : groups[0]?.part ?? null; }
-    else activePart = null;
+    if (hasParts) { if (activePart === UNSET || !groups.some((g) => g.part === activePart)) activePart = openCh.part != null ? Number(openCh.part) : groups[0]?.part ?? null; }
+    else activePart = UNSET;
 
     const activeGroup = hasParts ? groups.find((g) => g.part === activePart) || groups[0] : groups[0];
     const idxByN = new Map(chs.map((c, i) => [Number(c.n), i]));
@@ -630,7 +670,19 @@ export function mountTable(host, route, ctx) {
     document.fonts?.ready?.then?.(fitNow);
   }
 
-  const renderLedger = () => draft?.manuscript && renderLedgerView(ledgerCol, root, { msId, stoppedN, draft, plansByN, daysData, askedList, suggestionsList, recentNotes, bookFolders, dismissed, onDismiss, openChapterAt });
+  function onOpenQuestion(n, qIndex) {
+    stoppedN = Number(n);
+    litQuestion = { n: stoppedN, qIndex: Number(qIndex) };
+    const ch = chapterByN(stoppedN);
+    if (ch && parts().length) activePart = ch.part != null ? Number(ch.part) : null;
+    renderHeader();
+    renderManuscript();
+    renderLedger();
+    const target = manuscriptCol.querySelector(`.tb-plan-card[data-card-n="${stoppedN}"] .tb-card-q[data-q-index="${qIndex}"]`);
+    if (target) { target.scrollIntoView({ block: 'nearest' }); target.focus({ preventScroll: true }); }
+  }
+
+  const renderLedger = () => draft?.manuscript && renderLedgerView(ledgerCol, root, { msId, stoppedN, draft, plansByN, daysData, askedList, suggestionsList, recentNotes, bookFolders, dismissed, onDismiss, openChapterAt, onOpenQuestion });
   const renderProjectsFooter = () => renderProjectsFooterView(projectsFooter, root, { msId, projectsList, fallbackManuscripts: ctx.A.manuscripts });
 
   function applyPlansRead(plansRes) {
@@ -706,12 +758,23 @@ export function mountTable(host, route, ctx) {
     renderLedger();
   }
 
-  const unsubscribeKeeper = planKeeper.subscribe(msId, (ev) => {
-    if (dead || !draft) return;
+  const unsubscribeKeeper = planKeeper.subscribe((ev) => {
+    if (dead || !draft || ev?.msId !== msId) return;
+    if (ev?.n != null) plansByN.set(Number(ev.n), planNow(ev.n));
     const activeTa = document.activeElement?.classList?.contains?.('tb-slip-editor') ? document.activeElement : null;
     const activeN = Number(activeTa?.closest?.('[data-plan-n]')?.dataset?.planN || 0);
     if (ev?.kind === 'error') setStatus('Could not save plan. Will try again.');
-    if (activeTa && activeN === Number(ev?.n) && ev?.kind !== 'conflict') { renderLedger(); return; }
+    if (activeTa && activeN === Number(ev?.n)) {
+      if (ev?.kind === 'conflict') {
+        const s0 = activeTa.selectionStart, s1 = activeTa.selectionEnd;
+        renderManuscript();
+        renderLedger();
+        const nextTa = manuscriptCol.querySelector(`[data-plan-n="${activeN}"] .tb-slip-editor`);
+        if (nextTa) { nextTa.focus({ preventScroll: true }); try { nextTa.setSelectionRange(s0, s1); } catch {} }
+        return;
+      }
+      if (ev?.kind !== 'resolved') { renderLedger(); return; }
+    }
     renderManuscript();
     renderLedger();
   });

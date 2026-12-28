@@ -60,7 +60,13 @@ export function makeStudioSwitcher({
   }
 
   function toggleThought(open = !thoughtOpen) {
-    thoughtOpen = Boolean(open);
+    const want = Boolean(open);
+    if (want && thoughtOpen && quickBar) {
+      closeSwitcher();
+      quickBar.input.focus();
+      return;
+    }
+    thoughtOpen = want;
     if (!thoughtOpen) {
       quickBar = null;
       thoughtHost.hidden = true;
