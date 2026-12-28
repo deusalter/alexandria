@@ -146,7 +146,8 @@ const runCss = (r) => [r.font && `font-family:"${r.font.replace(/["\\;{}<>]/g, '
 const paraCss = (p) => `${p.back ? 'direction:rtl;' : ''}margin-block:${p.before || 0}pt ${p.after || 0}pt;margin-inline:${p.left || 0}pt ${p.right || 0}pt;text-indent:${p.first || 0}pt;line-height:${p.line || 1.15};text-align:${{ both: 'justify', center: 'center', right: 'end', end: 'end' }[p.align] || 'start'}${p.rule ? ';border-bottom:.5pt solid #bbb;padding-bottom:6pt' : ''}`;
 
 async function word(archiveDir, msId, options, night) {
-  const { buffer, warnings } = await exportManuscriptDocx(archiveDir, msId, options), zip = new AdmZip(buffer), read = (f) => readXml(zip.readAsText('word/' + f)).kids.find((k) => k.name);
+  const chapters = new Map();
+  const { buffer, warnings } = await exportManuscriptDocx(archiveDir, msId, options, chapters), zip = new AdmZip(buffer), read = (f) => readXml(zip.readAsText('word/' + f)).kids.find((k) => k.name);
   const sheet = read('styles.xml'), defaults = kid(sheet, 'w:docDefaults'), base = { p: paraOf(kid(kid(defaults, 'w:pPrDefault'), 'w:pPr')), r: runOf(kid(kid(defaults, 'w:rPrDefault'), 'w:rPr')) };
   const styles = new Map(kids(sheet, 'w:style').map((s) => [s.at['w:styleId'], s])), known = new Map();
   const style = (id) => { if (known.has(id)) return known.get(id); const s = styles.get(id), up = s && val(s, 'w:basedOn'), from = up ? style(up) : base; const own = s ? { p: { ...from.p, ...paraOf(kid(s, 'w:pPr')) }, r: { ...(s.at['w:type'] === 'character' ? {} : from.r), ...runOf(kid(s, 'w:rPr')) } } : base; known.set(id, own); return own; };
@@ -161,11 +162,11 @@ async function word(archiveDir, msId, options, night) {
   };
   const inside = (p) => p.kids.map((k) => k.name === 'w:r' ? run(k) : k.name === 'w:hyperlink' ? k.kids.filter((x) => x.name === 'w:r').map((x) => run(x)).join('') : '').join('');
   const starts = new Map(kids(read('numbering.xml'), 'w:num').map((n) => [n.at['w:numId'], +(kid(kid(n, 'w:lvlOverride'), 'w:startOverride')?.at['w:val'] ?? 1)])), numbers = new Map();
-  const para = (p, cls = '') => {
+  const para = (p, cls = '', file) => {
     const pPr = kid(p, 'w:pPr'), s = style(val(pPr, 'w:pStyle') || 'Normal'), num = kid(pPr, 'w:numPr'), tabs = kid(pPr, 'w:tabs'); let mark = '';
     if (num) { const id = val(num, 'w:numId'); if (id === '1') mark = '•'; else { numbers.set(id, (numbers.get(id) ?? (starts.get(id) ?? 1) - 1) + 1); mark = numbers.get(id) + '.'; } mark = `<span class="mark">${mark}</span>`; }
     const is = look(paraCss({ ...s.p, ...paraOf(pPr) }) + ';' + runCss(s.r));
-    return `<p class="${cls} ${is}${tabs ? ' tabbed' : ''}" data-look="${is}">${mark}${inside(p) || '&#8203;'}</p>`;
+    return `<p class="${cls} ${is}${tabs ? ' tabbed' : ''}" data-look="${is}"${file ? ' data-chapter="' + esc(file) + '"' : ''}>${mark}${inside(p) || '&#8203;'}</p>`;
   };
   const table = (t) => {
     const tr = (row, tag) => `<tr>${kids(row, 'w:tc').map((c) => { const pr = kid(c, 'w:tcPr'), b = kid(pr, 'w:tcBorders'), line = (side) => { const x = kid(b, 'w:' + side)?.at['w:sz']; return x ? `border-${side}:${+x / 8}pt solid;` : ''; }; return `<${tag} style="width:${(+(kid(pr, 'w:tcW')?.at['w:w'] || 0) / 1440).toFixed(3)}in;${line('top')}${line('bottom')}">${kids(c, 'w:p').map((p) => para(p)).join('')}</${tag}>`; }).join('')}</tr>`;
@@ -175,13 +176,13 @@ async function word(archiveDir, msId, options, night) {
   const doc = kid(read('document.xml'), 'w:body'), last = kid(doc, 'w:sectPr'), sections = [{ paras: [], sect: null }], title = [];
   const restartEachSect = val(kid(last, 'w:footnotePr'), 'w:numRestart') === 'eachSect' || (zip.getEntry('word/settings.xml') && val(kid(read('settings.xml'), 'w:footnotePr'), 'w:numRestart') === 'eachSect');
   const fresh = () => { const s = { paras: [], sect: null }; sections.push(s); return s; };
-  for (const p of doc.kids) {
+  for (const [index, p] of doc.kids.filter((p) => p.name).entries()) {
     if (p.name === 'w:tbl') { sections.at(-1).paras.push(table(p)); continue; }
     if (p.name !== 'w:p') continue;
     const pPr = kid(p, 'w:pPr'), sect = kid(pPr, 'w:sectPr'); if (sect) { sections.at(-1).sect = sect; if (restartEachSect) count = 0; if (val(sect, 'w:type') !== 'continuous') fresh(); continue; }
     if (p.kids.some((r) => r.name === 'w:r' && kid(r, 'w:br')?.at['w:type'] === 'page')) { fresh(); continue; }
     const id = val(pPr, 'w:pStyle') || 'Normal'; if ({ ...style(id).p, ...paraOf(pPr) }.breaks && sections.at(-1).paras.length) fresh();
-    const s = sections.at(-1), words = kids(p, 'w:r').flatMap((r) => kids(r, 'w:t')).map((t) => esc(t.kids.join(''))).join(''); if (/^Heading1$|^Title$/.test(id)) { s.title ||= words; title.push(words); } s.paras.push(para(p, 'flow-block body-para' + (/^Heading|^Picture$/.test(id) ? ' flow-heading' : '') + (id === 'Heading1' ? ' section-title' : '')));
+    const s = sections.at(-1), words = kids(p, 'w:r').flatMap((r) => kids(r, 'w:t')).map((t) => esc(t.kids.join(''))).join(''); if (/^Heading1$|^Title$/.test(id)) { s.title ||= words; title.push(words); } s.paras.push(para(p, 'flow-block body-para' + (/^Heading|^Picture$/.test(id) ? ' flow-heading' : '') + (id === 'Heading1' ? ' section-title' : ''), chapters.get(index)));
   }
   const size = kid(last, 'w:pgSz').at, mar = kid(last, 'w:pgMar').at, inch = (v) => +v / 1440 + 'in';
   const plain = sections.filter((s) => s.sect && !kid(s.sect, 'w:headerReference') && !kid(s.sect, 'w:footerReference')).length;
@@ -199,18 +200,44 @@ ${[...looks].map(([c, n]) => `.${n}{${c}}`).join('\n')}
 table { margin: 0 auto; border-collapse: collapse; max-width: 100%; } table .may-break, table.may-break p { overflow-wrap: anywhere; } th, td { padding: 0 var(--beside, 5.5pt); vertical-align: top; text-align: start; font-weight: 400; } th { vertical-align: bottom; }
 p.cont-para { text-indent: 0; margin-top: 0; } p.split-para { margin-bottom: 0; }`;
   const said = (s) => JSON.stringify(s).replace(/</g, '\\u003c');
-  const after = `all.forEach((s, i) => { const no = i + 1 - ${plain}; if (no < 1 || (no === 1 && ${titled})) return; for (const [cls, html] of [['word-head', ${said(head)}], ['word-foot', ${said(foot)}]]) { if (!html) continue; const d = document.createElement('div'); d.className = cls; d.innerHTML = html; d.querySelectorAll('.page-no').forEach((x) => { x.textContent = no; }); s.append(d); } });`;
+  const after = `
+  // Word may put a title, a part or several chapters on one page.
+  const byPage = new Map(r.chapterStarts.map(c => [c.physicalPage, c])), seen = new Set();
+  all.forEach((s, i) => {
+    for (const p of s.querySelectorAll('[data-chapter]')) {
+      const file = p.dataset.chapter;
+      if (seen.has(file)) continue;
+      seen.add(file);
+      if (!byPage.has(i + 1)) byPage.set(i + 1, { physicalPage: i + 1, title: p.textContent, files: [] });
+      byPage.get(i + 1).files.push(file);
+    }
+  });
+  r.chapterStarts = [...byPage.values()].sort((a, b) => a.physicalPage - b.physicalPage);
+  all.forEach((s, i) => { const no = i + 1 - ${plain}; if (no < 1 || (no === 1 && ${titled})) return; for (const [cls, html] of [['word-head', ${said(head)}], ['word-foot', ${said(foot)}]]) { if (!html) continue; const d = document.createElement('div'); d.className = cls; d.innerHTML = html; d.querySelectorAll('.page-no').forEach((x) => { x.textContent = no; }); s.append(d); } });`;
   return page({ title: title[0] || '', css, body: `<div id="book-source">${all.join('')}</div><div id="book-pages"></div>`, script: buildPaginatorScript({ rectoChapters: false, bookRunningHead: '', includeHalfTitle: false }) + LAY_SHEETS(after), night, warnings });
 }
 
 // ---- Markdown: the text as it is in the file ----
 async function markdown(archiveDir, msId, options, night) {
-  const { content, files, warnings } = await exportManuscriptMarkdown(archiveDir, msId, options), all = files ? Object.entries(files) : [['', content]], title = /^title:\s*"?(.*?)"?\s*$/m.exec(all[0][1])?.[1] || '';
+  const preview = { chapters: new Map() };
+  const { content, files, warnings } = await exportManuscriptMarkdown(archiveDir, msId, options, preview), all = files ? Object.entries(files) : [['', content]], title = /^title:\s*"?(.*?)"?\s*$/m.exec(all[0][1])?.[1] || '';
   const css = `${face('Commit Mono', 'commit-mono/commit-mono-latin-400-normal.woff2', 'normal', '400')} .doc { width: 620px; height: 780px; columns: 620px; column-gap: 40px; column-fill: auto; font: 13px/20px "Commit Mono", monospace; color: #1d1a16; white-space: pre-wrap; overflow-wrap: anywhere; } .doc b { font-weight: 400; color: #8b5a2b; }
 .screen { position: relative; width: 740px; height: 900px; overflow: hidden; } .screen > .doc { position: absolute; left: 60px; top: 60px; }`;
   const set = (text) => esc(text).replace(/^(#{1,6} .*|---|\[\^[^\]]+\]:)/gm, '<b>$1</b>');
-  const script = `async function lay() { let n = 0; const starts = [], docs = [...document.querySelectorAll('#hold .doc')].map((d) => { const from = n; n += Math.max(1, Math.round((d.scrollWidth + 40) / 660)); if (d.dataset.file) starts.push({ page: from + 1, title: d.dataset.file }); return { d, from, to: n }; }); document.getElementById('hold').remove(); return { single: true, count: n, w: 740, h: 900, starts, sheet(page) { const { d, from } = docs.find((x) => page <= x.to), k = page - from, s = document.createElement('div'), c = d.cloneNode(true); s.className = 'screen'; c.style.left = 60 - (k - 1) * 660 + 'px'; c.style.clipPath = 'inset(0 ' + -(k - 1) * 660 + 'px 0 ' + (k - 1) * 660 + 'px)'; s.append(c); return s; } }; }`;
-  return page({ title, css, body: `<div id="hold">${all.map(([name, text]) => `<div class="doc" data-file="${esc(name)}">${set(text)}</div>`).join('')}</div>`, script, night, warnings });
+  // Mark only the headings made by the writer of the file. A heading in the
+  // prose may have exactly the same words. Keep the file's line breaks intact.
+  const combined = () => preview.sections.map((section, i) => {
+    const ch = preview.chapters.get(i);
+    return ch ? '<span data-chapter="' + esc(ch.file) + '" data-name="' + esc(ch.title) + '">' + set(section) + '</span>' : set(section);
+  }).join('\n\n') + '\n';
+  const script = `async function lay() { let n = 0; const starts = [], docs = [...document.querySelectorAll('#hold .doc')].map((d) => { const from = n; n += Math.max(1, Math.round((d.scrollWidth + 40) / 660)); if (d.dataset.file) starts.push({ page: from + 1, title: d.dataset.file, files: [d.dataset.file] });
+    for (const ch of d.querySelectorAll('[data-chapter]')) {
+      const page = from + 1 + Math.round((ch.getClientRects()[0].left - d.getBoundingClientRect().left) / 660);
+      if (starts.at(-1)?.page !== page) starts.push({ page, title: ch.dataset.name, files: [] });
+      starts.at(-1).files.push(ch.dataset.chapter);
+    }
+    return { d, from, to: n }; }); document.getElementById('hold').remove(); return { single: true, count: n, w: 740, h: 900, starts, sheet(page) { const { d, from } = docs.find((x) => page <= x.to), k = page - from, s = document.createElement('div'), c = d.cloneNode(true); s.className = 'screen'; c.style.left = 60 - (k - 1) * 660 + 'px'; c.style.clipPath = 'inset(0 ' + -(k - 1) * 660 + 'px 0 ' + (k - 1) * 660 + 'px)'; s.append(c); return s; } }; }`;
+  return page({ title, css, body: `<div id="hold">${all.map(([name, text]) => `<div class="doc" data-file="${esc(name)}">${name ? set(text) : combined()}</div>`).join('')}</div>`, script, night, warnings });
 }
 
 const KINDS = { pdf: book, epub: ebook, docx: word, markdown };
