@@ -1,3 +1,4 @@
+import { ranges } from '../../ui/reader/annotation-ranges.js';
 import { applyEdits } from './mend-words.mjs';
 
 // Offsets are UTF-16 positions in the block as it stood at each operation.
@@ -22,6 +23,42 @@ function excerpt(blocks, first, last) {
     else if (parts.length && block.text) parts.push(block.text);
   }
   return null;
+}
+
+/**
+ * Replay a single UTF-16 block offset (`place.*.at`, `mid.at`, `bookmarks[*].at`) through
+ * chapter mend operations. Returns `{ block, at }` or `null` if the block was removed.
+ */
+export function replayOffsetOnChapter(id, at, { oldBlocksById, newBlocksById, ops }) {
+  const original = oldBlocksById?.get(id)?.text;
+  if (typeof original !== 'string') return null;
+  const point = { id, pos: Number.isInteger(at) ? Math.max(0, Math.min(original.length, at)) : 0 };
+  const live = new Map();
+  const read = key => live.get(key) ?? oldBlocksById.get(key)?.text;
+  for (const op of ops || []) {
+    if (op.type === 'remove') {
+      if (point.id === op.blockId) return null;
+    } else if (op.type === 'edit') {
+      const { text, mapOffset } = applyEdits(read(op.blockId), op.edits);
+      live.set(op.blockId, text);
+      if (point.id === op.blockId) {
+        point.pos = Math.max(0, Math.min(text.length, mapOffset(point.pos, 'start')));
+      }
+    } else if (op.type === 'merge') {
+      const separator = op.joinedWord === undefined ? ' ' : op.joinedWord ? '' : '-';
+      const text = read(op.intoId).slice(0, op.clampPrev) + separator + read(op.fromId);
+      live.set(op.intoId, text);
+      if (point.id === op.fromId) {
+        point.id = op.intoId;
+        point.pos += op.offset;
+      } else if (point.id === op.intoId) {
+        point.pos = Math.min(point.pos, op.clampPrev);
+      }
+    } else return null;
+  }
+  const finalBlock = newBlocksById?.get(point.id);
+  if (!finalBlock || read(point.id) !== finalBlock.text) return null;
+  return { block: point.id, at: Math.max(0, Math.min(finalBlock.text.length, point.pos)) };
 }
 
 // Refuse a stale, ambiguous or deleted anchor. No nearest-match fallback.
@@ -87,5 +124,43 @@ export function replaySpanOnChapter(id, start, end, quote, {
     target: first.id, start: first.pos, quote: next,
     end: first.id === last.id ? last.pos : read(first.id).length,
     ...(first.id === last.id ? { clearTo: Boolean(toId) } : { to: last.id, until: last.pos }),
+  };
+}
+
+/**
+ * Replay a multi-paragraph mark with `further: [{ block, start, end }]` through chapter mend operations.
+ * Coalesces adjacent parts if a cut paragraph was rejoined into one block.
+ */
+export function replayFurtherOnChapter(rec, { oldBlocksById, newBlocksById, ops }) {
+  const parts = ranges(rec);
+  if (!parts || parts.length < 2) return null;
+  const mapped = [];
+  for (const part of parts) {
+    const placed = replaySpanOnChapter(part.block, part.start, part.end, part.quote, {
+      oldBlocksById, newBlocksById, ops,
+    });
+    if (!placed) return null;
+    const prev = mapped.at(-1);
+    if (prev && prev.block === placed.target) {
+      const blkText = newBlocksById.get(prev.block)?.text;
+      if (typeof blkText !== 'string') return null;
+      const start = Math.min(prev.start, placed.start);
+      const end = Math.max(prev.end, placed.end);
+      prev.start = start;
+      prev.end = end;
+      prev.quote = blkText.slice(start, end);
+    } else {
+      mapped.push({ block: placed.target, start: placed.start, end: placed.end, quote: placed.quote });
+    }
+  }
+  const [first, ...rest] = mapped;
+  return {
+    target: first.block,
+    start: first.start,
+    end: first.end,
+    quote: mapped.map(p => p.quote).join('\n\n'),
+    ...(rest.length
+      ? { further: rest.map(({ block, start, end }) => ({ block, start, end })) }
+      : { clearFurther: true }),
   };
 }

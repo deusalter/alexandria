@@ -1,4 +1,4 @@
-// Repair stored chapters only, keeping the prior text beside the source.
+// Repair stored chapters only, keeping the prior text in .trash/ and beside the source for Step back.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import {
   atomicWriteFile,
   atomicWriteJson,
+  copyToTrash,
   readJsonIfExists,
   safeResolve,
 } from '../fs-atomic.mjs';
@@ -15,23 +16,35 @@ import { computeSourceHash, withWorkLock } from './common.mjs';
 import { mendScanFaultsInBook } from './mend-scan.mjs';
 import { mendBrokenWordsInBook } from './mend-words.mjs';
 import { wordsOfBook } from './same-words.mjs';
-import { replaySpanOnChapter } from './mend-places.mjs';
+import { replayFurtherOnChapter, replayOffsetOnChapter, replaySpanOnChapter } from './mend-places.mjs';
 import { archiveQueueKey, enqueueWrite, getState, putState } from '../writes.mjs';
 import { getExclusions, setExclusion } from '../memory/privacy.mjs';
+import { ranges } from '../../ui/reader/annotation-ranges.js';
 
 const gzipAsync = promisify(zlib.gzip);
 const gunzipAsync = promisify(zlib.gunzip);
 
 const BACKUP_FILE = 'as-it-was.json.gz';
-const JOURNAL_FILE = '.mend-journal.json';
+const PLAN_FILE = '.mend-plan.json';
+const LEGACY_JOURNAL_FILE = '.mend-journal.json';
 const CACHE_VERSION = 1;
 const LOCK_CODES = new Set(['EBUSY', 'EPERM', 'EACCES', 'EAGAIN']);
 
 const QUICK_LOOK_RE = /[\u00AC\u00AD\uFB00-\uFB06^]|[-\u2010\u2011][ \t]+|[ \t]{2,}|[ \t]+[,;?!:]|\b(?:tlie|tliat|witli|liis|liad|liave|tliis|tlien|tliere|wliich|wlien|wliere)\b/i;
 const BARE_NUM_RE = /^\s*(?:[-—–[\]().]*\s*\d{1,4}\s*[-—–[\]().]*|(?:page|p\.)\s*\d{1,4})\s*$/i;
-const KNOWN_BOOK_FILES = new Set(['meta.json', 'story.json', 'knows-left-out.json', BACKUP_FILE, JOURNAL_FILE]);
+const KNOWN_BOOK_FILES = new Set(['meta.json', 'story.json', 'knows-left-out.json', BACKUP_FILE, PLAN_FILE, LEGACY_JOURNAL_FILE]);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Deterministic gzip bytes across platforms and clocks (zeroed mtime and neutral OS byte). */
+async function deterministicGzip(buf) {
+  const out = Buffer.from(await gzipAsync(buf, { level: 9 }));
+  if (out.length >= 10) {
+    out[4] = 0; out[5] = 0; out[6] = 0; out[7] = 0;
+    out[9] = 255;
+  }
+  return out;
+}
 
 async function withLockRetry(fn, { attempts = 4, baseMs = 80 } = {}) {
   for (let i = 0; i < attempts; i++) {
@@ -72,7 +85,7 @@ export function chaptersNeedMendLook(chapters) {
     for (let i = 0; i < blocks.length; i++) {
       const b = blocks[i];
       if (!b || !b.text) continue;
-      if (b.kind === 'verse' || b.kind === 'code' || b.kind === 'table' || b.kind === 'image' || b.kind === 'break') continue;
+      if (b.kind === 'verse' || b.kind === 'code' || b.kind === 'math' || b.kind === 'formula' || b.kind === 'table' || b.kind === 'image' || b.kind === 'break') continue;
       if (QUICK_LOOK_RE.test(b.text) || /[-\u2010]$/.test(b.text) || (b.text.length < 40 && BARE_NUM_RE.test(b.text))) return true;
       if (i > 0 && b.kind === 'p' && blocks[i - 1]?.kind === 'p' && blocks[i - 1].text?.length >= 30) {
         if (/(?:\p{L}|[,;]["”’]?)$/u.test(blocks[i - 1].text.trimEnd()) && /^\p{Ll}/u.test(b.text.trimStart())) return true;
@@ -116,6 +129,46 @@ async function listJsonFiles(dir, suffix = '.json') {
   }
 }
 
+const STATE_KEYS_FOR = (workId) => [`place.${workId}`, `last.${workId}`, `bookmarks.${workId}`, 'last.reader', 'visiting'];
+
+function mapStatePlaceEntry(entry, mapPoint) {
+  if (typeof entry === 'string') {
+    const mapped = mapPoint(entry, null);
+    return mapped ? mapped.block : entry;
+  }
+  if (!entry || typeof entry !== 'object') return entry;
+  let next = entry;
+  if (typeof entry.block === 'string') {
+    const mapped = mapPoint(entry.block, Number.isInteger(entry.at) ? entry.at : null);
+    if (mapped && (mapped.block !== entry.block || (Number.isInteger(entry.at) && mapped.at !== entry.at))) {
+      next = { ...next, block: mapped.block, ...(Number.isInteger(entry.at) ? { at: mapped.at } : {}) };
+    }
+  }
+  if (entry.mid && typeof entry.mid === 'object' && typeof entry.mid.block === 'string') {
+    const mappedMid = mapPoint(entry.mid.block, Number.isInteger(entry.mid.at) ? entry.mid.at : null);
+    if (mappedMid && (mappedMid.block !== entry.mid.block || (Number.isInteger(entry.mid.at) && mappedMid.at !== entry.mid.at))) {
+      next = {
+        ...next,
+        mid: { ...entry.mid, block: mappedMid.block, ...(Number.isInteger(entry.mid.at) ? { at: mappedMid.at } : {}) },
+      };
+    }
+  }
+  return next;
+}
+
+function updateStatePlaces(state, workId, mapPoint) {
+  const next = {};
+  for (const key of STATE_KEYS_FOR(workId)) {
+    if (!(key in state)) continue;
+    const value = state[key];
+    const mapped = Array.isArray(value)
+      ? value.map((item) => mapStatePlaceEntry(item, mapPoint))
+      : mapStatePlaceEntry(value, mapPoint);
+    if (JSON.stringify(mapped) !== JSON.stringify(value)) next[key] = mapped;
+  }
+  return Object.keys(next).length ? next : null;
+}
+
 /**
  * Single reference table across the entire archive for one book's block IDs.
  * Every known store is classified as either remappable (updated atomically and backed up for
@@ -145,6 +198,11 @@ export async function scanArchiveBlockReferences(archiveDir, workId, textIds, me
       const target = String(obj.target || obj.block || '');
       if (!target || !textIdSet.has(target.split(':')[0])) throw conflict();
       if (typeof obj.to === 'string' && obj.to.split(':')[0] !== target.split(':')[0]) throw conflict();
+      if (Array.isArray(obj.further)) {
+        for (const p of obj.further) {
+          if (typeof p?.block === 'string' && p.block.includes(':')) refuseRemove.add(p.block);
+        }
+      }
       if (target && target.includes(':')) {
         refuseRemove.add(target);
         if (typeof obj.to === 'string' && obj.to.includes(':')) refuseRemove.add(obj.to);
@@ -159,7 +217,8 @@ export async function scanArchiveBlockReferences(archiveDir, workId, textIds, me
     collectBlockRefsInString(JSON.stringify(value), blockRe, ids);
     for (const id of ids) {
       refuseRemove.add(id);
-      if (!updateStatePlaces({ [key]: value }, workId, new Map([[id, '']]))) refuseJoinTarget.add(id);
+      const probe = (blk) => (blk === id ? { block: '', at: 0 } : null);
+      if (!updateStatePlaces({ [key]: value }, workId, probe)) refuseJoinTarget.add(id);
     }
   }
 
@@ -229,43 +288,293 @@ export async function scanArchiveBlockReferences(archiveDir, workId, textIds, me
   return { refuseRemove, refuseJoinTarget, excludedBlocks, allowedBlocks, excludedContainers,
     notesPath, notesRaw, noteRecords, state, protectedChapters };
 }
-function updateStatePlaces(state, workId, mergedMap) {
-  const next = {};
-  const map = p => typeof p === 'string' ? mergedMap.get(p) ?? p
-    : mergedMap.has(p?.block) ? { ...p, block: mergedMap.get(p.block) } : p;
-  for (const key of ['place.' + workId, 'last.' + workId, 'bookmarks.' + workId, 'last.reader', 'visiting']) {
-    if (!(key in state)) continue;
-    const value = state[key], mapped = Array.isArray(value) ? value.map(map) : map(value);
-    if (JSON.stringify(mapped) !== JSON.stringify(value)) next[key] = mapped;
-  }
-  return Object.keys(next).length ? next : null;
+
+function makeNotePlacer(opsByChapter, oldBlocksByChapter, newBlocksByChapter, unplaceableChapters = null) {
+  return (obj) => {
+    const target = String(obj.target || obj.block || '');
+    const chId = target.split(':')[0];
+    if (unplaceableChapters?.has(chId)) return { unchanged: true };
+    const chOps = opsByChapter.get(chId);
+    if (!chOps || !chOps.length) return { unchanged: true };
+    if (/:fn\d+$/.test(target)) return { unchanged: true };
+    const ctx = {
+      oldBlocksById: oldBlocksByChapter.get(chId),
+      newBlocksById: newBlocksByChapter.get(chId),
+      ops: chOps,
+    };
+    if (!ctx.oldBlocksById || !ctx.newBlocksById) return { unchanged: true };
+    const placed = Array.isArray(obj.further) && obj.further.length
+      ? replayFurtherOnChapter(obj, ctx)
+      : replaySpanOnChapter(target, obj.start, obj.end, obj.quote, {
+          ...ctx,
+          toId: typeof obj.to === 'string' && obj.to.startsWith(`${chId}:`) ? obj.to : null,
+          until: Number.isInteger(obj.until) ? obj.until : null,
+        });
+    if (!placed) return null;
+    const nextObj = { ...obj };
+    const prevPlace = obj.was || {
+      textId: obj.textId || chId,
+      target,
+      start: obj.start,
+      end: obj.end,
+      ...(Array.isArray(obj.further) && obj.further.length ? { further: obj.further } : {}),
+      ...(obj.quote !== placed.quote ? { quote: obj.quote } : {}),
+    };
+    if (obj.target) nextObj.target = placed.target;
+    if (obj.block) nextObj.block = placed.target;
+    nextObj.start = placed.start;
+    nextObj.end = placed.end;
+    nextObj.quote = placed.quote;
+    if (placed.clearTo) { delete nextObj.to; delete nextObj.until; }
+    else if (placed.to) { nextObj.to = placed.to; nextObj.until = placed.until; }
+    if (placed.clearFurther) delete nextObj.further;
+    else if (placed.further) nextObj.further = placed.further;
+    const changed =
+      nextObj.target !== obj.target ||
+      nextObj.block !== obj.block ||
+      nextObj.start !== obj.start ||
+      nextObj.end !== obj.end ||
+      nextObj.to !== obj.to ||
+      nextObj.until !== obj.until ||
+      JSON.stringify(nextObj.further || null) !== JSON.stringify(obj.further || null) ||
+      nextObj.quote !== obj.quote;
+    if (!changed) return { unchanged: true };
+    nextObj.was = prevPlace;
+    return { obj: nextObj };
+  };
 }
 
-export async function recoverPendingMends(archiveDir) {
-  const booksDir = safeResolve(archiveDir, 'books');
-  const entries = await fs.readdir(booksDir, { withFileTypes: true });
+function noteAlreadyMatchesNew(obj, newBlocksByChapter) {
+  const target = String(obj.target || obj.block || '');
+  const chId = target.split(':')[0];
+  const blocks = newBlocksByChapter.get(chId);
+  if (!blocks) return true;
+  if (Array.isArray(obj.further) && obj.further.length) {
+    const parts = ranges(obj);
+    return Boolean(parts && parts.every((p) => blocks.get(p.block)?.text?.slice(p.start, p.end) === p.quote));
+  }
+  const blk = blocks.get(target);
+  return Boolean(blk && Number.isInteger(obj.start) && Number.isInteger(obj.end) && blk.text.slice(obj.start, obj.end) === obj.quote);
+}
+
+function makeOffsetMapper(opsByChapter, oldBlocksByChapter, newBlocksByChapter, unplaceableChapters = null) {
+  return (blockId, at) => {
+    if (typeof blockId !== 'string' || !blockId.includes(':')) return null;
+    const chId = blockId.split(':')[0];
+    if (unplaceableChapters?.has(chId)) return null;
+    const chOps = opsByChapter.get(chId);
+    if (!chOps || !chOps.length) return null;
+    return replayOffsetOnChapter(blockId, at, {
+      oldBlocksById: oldBlocksByChapter.get(chId),
+      newBlocksById: newBlocksByChapter.get(chId),
+      ops: chOps,
+    });
+  };
+}
+
+function applyMetaMerge(curMeta, metaChanges) {
+  const nextMoved = { ...(curMeta.moved || {}) };
+  for (const [k, v] of Object.entries(nextMoved)) {
+    if (metaChanges.moved && metaChanges.moved[v]) nextMoved[k] = metaChanges.moved[v];
+  }
+  for (const [k, v] of Object.entries(metaChanges.moved || {})) nextMoved[k] = v;
+  const nextToc = Array.isArray(curMeta.toc) ? structuredClone(curMeta.toc) : curMeta.toc;
+  const syncToc = (nodes) => {
+    if (!Array.isArray(nodes)) return;
+    for (const n of nodes) {
+      if (n?.textId && metaChanges.tocChars && n.textId in metaChanges.tocChars) n.chars = metaChanges.tocChars[n.textId];
+      if (Array.isArray(n?.children)) syncToc(n.children);
+    }
+  };
+  syncToc(nextToc);
+  const out = {
+    ...curMeta,
+    ...(nextToc ? { toc: nextToc } : {}),
+    ...(Object.keys(nextMoved).length ? { moved: nextMoved } : {}),
+    scanMended: { count: metaChanges.count, version: metaChanges.version, planHash: metaChanges.planHash },
+  };
+  delete out.scanMendedDeclined;
+  return out;
+}
+
+/**
+ * Finish a planned mend idempotently from any interrupted point.
+ * Each file is checked by SHA-256 before writing: already-finished files are skipped, matching-before
+ * files receive deterministic bytes after copying the old text/marks to `.trash/`, and concurrently
+ * changed notes/state/meta files have their pointers recomputed from what is currently on disk.
+ */
+async function finishPlannedMend(base, workId, bookDir, plan, backup, { onBeforeStep = null } = {}) {
+  const textDir = path.join(bookDir, 'text');
+  const metaPath = path.join(bookDir, 'meta.json');
+  const notesPath = safeResolve(base, 'notes', `${workId}.jsonl`);
+  const planPath = path.join(bookDir, PLAN_FILE);
+
+  const opsByChapter = new Map(Object.entries(plan.opsByChapter || {}));
+  const oldBlocksByChapter = new Map();
+  const newBlocksByChapter = new Map();
+  for (const f of plan.files || []) {
+    if (f.role !== 'chapter') continue;
+    const oldRaw = backup.chaptersBefore?.[f.filename];
+    if (oldRaw) {
+      const ch = JSON.parse(oldRaw);
+      oldBlocksByChapter.set(ch.id, new Map((ch.blocks || []).map((b) => [b.id, b])));
+    }
+    if (f.newRaw) {
+      const ch = JSON.parse(f.newRaw);
+      newBlocksByChapter.set(ch.id, new Map((ch.blocks || []).map((b) => [b.id, b])));
+    }
+  }
+
+  for (const intoId of plan.exclusionsToAdd || []) {
+    await withLockRetry(() => setExclusion(base, intoId, true, { kind: 'block' }));
+  }
+
+  // 1. Chapter text files (copy prior text to .trash/ before replacing).
+  for (const f of plan.files || []) {
+    if (f.role !== 'chapter') continue;
+    const absPath = safeResolve(textDir, f.filename);
+    const curRaw = await readTextOrNull(absPath);
+    const curHash = curRaw !== null ? computeSourceHash(curRaw) : null;
+    if (curHash === f.afterHash) continue;
+    if (curHash !== f.beforeHash) continue; // chapter changed elsewhere: never overwrite newer text
+    if (onBeforeStep) await onBeforeStep(`chapter:${f.filename}`);
+    await withLockRetry(() => copyToTrash(base, absPath));
+    await withLockRetry(() => atomicWriteFile(absPath, f.newRaw, 'utf8'));
+  }
+
+  // 2. Book meta.json.
+  const metaEntry = (plan.files || []).find((f) => f.role === 'meta');
+  if (metaEntry) {
+    const curRaw = await readTextOrNull(metaPath);
+    const curHash = curRaw !== null ? computeSourceHash(curRaw) : null;
+    if (curHash !== metaEntry.afterHash) {
+      if (onBeforeStep) await onBeforeStep('meta');
+      if (curHash === metaEntry.beforeHash) {
+        await withLockRetry(() => atomicWriteFile(metaPath, metaEntry.newRaw, 'utf8'));
+      } else {
+        const curMeta = (await withLockRetry(() => readJsonIfExists(metaPath, null))) || {};
+        const mergedMeta = applyMetaMerge(curMeta, plan.metaChanges);
+        await withLockRetry(() => atomicWriteJson(metaPath, mergedMeta));
+      }
+    }
+  }
+
+  // 3. Book marks (`notes/<workId>.jsonl`): recompute from current file if changed meanwhile; never touch user `note`.
+  const notesEntry = (plan.files || []).find((f) => f.role === 'notes');
+  let notesUpdated = false;
+  await enqueueWrite(archiveQueueKey(base, 'notes'), async () => {
+    const curRaw = await readTextOrNull(notesPath);
+    if (curRaw === null) return;
+    const curHash = computeSourceHash(curRaw);
+    if (notesEntry && curHash === notesEntry.afterHash) return;
+    if (notesEntry && curHash === notesEntry.beforeHash) {
+      if (notesEntry.newRaw === curRaw) return;
+      if (onBeforeStep) await onBeforeStep('notes');
+      await withLockRetry(() => copyToTrash(base, notesPath));
+      await withLockRetry(() => atomicWriteFile(notesPath, notesEntry.newRaw, 'utf8'));
+      notesUpdated = true;
+      return;
+    }
+    // Notes file changed meanwhile (fits neither hash): recompute pointers on current lines without overwriting user edits.
+    const placeNote = makeNotePlacer(opsByChapter, oldBlocksByChapter, newBlocksByChapter);
+    const lines = curRaw.split('\n');
+    let any = false;
+    for (let i = 0; i < lines.length; i++) {
+      if (!lines[i].trim()) continue;
+      let obj;
+      try { obj = JSON.parse(lines[i]); } catch { continue; }
+      if (noteAlreadyMatchesNew(obj, newBlocksByChapter)) continue;
+      const res = placeNote(obj);
+      if (res && res.obj) {
+        lines[i] = JSON.stringify(res.obj);
+        any = true;
+      }
+    }
+    if (any) {
+      const recomputed = lines.join('\n');
+      if (onBeforeStep) await onBeforeStep('notes');
+      await withLockRetry(() => copyToTrash(base, notesPath));
+      await withLockRetry(() => atomicWriteFile(notesPath, recomputed, 'utf8'));
+      notesUpdated = true;
+    }
+  });
+
+  // 4. State places & bookmarks (`state.json`): recompute from current state if changed meanwhile, never shifting twice.
+  const stateEntry = (plan.files || []).find((f) => f.role === 'state');
+  const mapPoint = makeOffsetMapper(opsByChapter, oldBlocksByChapter, newBlocksByChapter);
+  const { state: curState } = await withLockRetry(() => getState(base));
+  const stateBefore = stateEntry?.stateBefore || {};
+  const stateAfter = { ...(stateEntry?.stateAfter || {}) };
+  let planMutated = false;
+
+  for (const key of STATE_KEYS_FOR(workId)) {
+    if (!(key in curState)) continue;
+    const curJson = JSON.stringify(curState[key]);
+    if (key in stateAfter && curJson === JSON.stringify(stateAfter[key])) continue;
+    let targetVal = null;
+    if (key in stateBefore && curJson === JSON.stringify(stateBefore[key]) && key in stateAfter) {
+      targetVal = stateAfter[key];
+    } else {
+      const recomputed = updateStatePlaces({ [key]: curState[key] }, workId, mapPoint);
+      if (recomputed && key in recomputed) {
+        targetVal = recomputed[key];
+        // Record the recomputed target in the plan before writing state.json so a second stop never shifts it twice.
+        stateAfter[key] = targetVal;
+        if (stateEntry) stateEntry.stateAfter = stateAfter;
+        else plan.files.push({ role: 'state', relPath: 'state.json', stateBefore: {}, stateAfter });
+        planMutated = true;
+      }
+    }
+    if (targetVal !== null) {
+      if (planMutated) {
+        await withLockRetry(() => atomicWriteJson(planPath, plan));
+        planMutated = false;
+      }
+      if (onBeforeStep) await onBeforeStep(`state:${key}`);
+      await withLockRetry(() => putState(base, { key, value: targetVal }));
+    }
+  }
+
+  if (onBeforeStep) await onBeforeStep('remove-plan');
+  await fs.rm(planPath, { force: true });
+  await notifyArchiveChanged(base, [`books/${workId}`, ...(notesUpdated || notesEntry ? ['notes'] : []), 'state.json']).catch(() => {});
+}
+
+export async function recoverPendingMends(archiveDir, { onBeforeStep = null } = {}) {
+  const base = path.resolve(archiveDir);
+  const booksDir = safeResolve(base, 'books');
+  const entries = await fs.readdir(booksDir, { withFileTypes: true }).catch((e) => { if (e.code === 'ENOENT') return []; throw e; });
   let recovered = 0;
   for (const ent of entries) {
     if (!ent.isDirectory() || ent.name.startsWith('.')) continue;
     const bookDir = path.join(booksDir, ent.name);
-    const journalPath = path.join(bookDir, JOURNAL_FILE);
-    const journal = await readJsonIfExists(journalPath, null);
-    if (!journal) continue;
+    const planPath = path.join(bookDir, PLAN_FILE);
+    const legacyPath = path.join(bookDir, LEGACY_JOURNAL_FILE);
+    const plan = await readJsonIfExists(planPath, null);
+    const legacy = !plan ? await readJsonIfExists(legacyPath, null) : null;
+    if (!plan && !legacy) continue;
+
     await withWorkLock(path.resolve(bookDir), async () => {
-      const stillThere = await readJsonIfExists(journalPath, null);
-      if (!stillThere) return;
+      const livePlan = await readJsonIfExists(planPath, null);
+      const liveLegacy = !livePlan ? await readJsonIfExists(legacyPath, null) : null;
+      if (!livePlan && !liveLegacy) return;
       const backupPath = path.join(bookDir, BACKUP_FILE);
       const gz = await fs.readFile(backupPath);
       const backup = JSON.parse((await gunzipAsync(gz)).toString('utf8'));
-      await applyBackupRestore(archiveDir, ent.name, bookDir, backup, { markDeclined: stillThere.phase === 'undo' });
-      await fs.rm(journalPath, { force: true });
+      if (livePlan && livePlan.phase === 'apply' && Array.isArray(livePlan.files)) {
+        await finishPlannedMend(base, ent.name, bookDir, livePlan, backup, { onBeforeStep });
+      } else {
+        const activeJournal = livePlan || liveLegacy;
+        await applyBackupRestore(base, ent.name, bookDir, backup, { markDeclined: activeJournal.phase === 'undo' });
+        await fs.rm(livePlan ? planPath : legacyPath, { force: true });
+      }
       recovered++;
     });
   }
   return recovered;
 }
 
-const anchorKeys = ['target', 'block', 'start', 'end', 'quote', 'to', 'until', 'was'];
+const anchorKeys = ['target', 'block', 'start', 'end', 'quote', 'to', 'until', 'further', 'was'];
 const conflict = () => Object.assign(new Error('A mark or chapter changed. The book was left alone.'), { statusCode: 409 });
 
 // Keep later annotations and edits to their commentary. Restore only the old
@@ -293,7 +602,7 @@ function undoNotes(current, backup) {
         else delete n[k];
       }
     } else {
-      if (!n.quote || n.to) throw conflict();
+      if (!n.quote || n.to || n.further) throw conflict();
       const index = wordsOfBook(parts);
       if (!index.once(n.quote)) throw conflict();
       const hit = index.find(n.quote, id);
@@ -346,20 +655,23 @@ async function applyBackupRestore(archiveDir, workId, bookDir, backup, { markDec
  * Mend one existing book on disk in place (or dry-run without writing).
  * Returns `{ status: 'mended'|'skipped', why?, count, chaptersMended, notesMoved, notesNotPlaceable }`.
  */
-export async function mendExistingBook(archiveDir, workId, { dryRun = false, force = false, cancelled = () => false } = {}) {
+export async function mendExistingBook(archiveDir, workId, { dryRun = false, force = false, cancelled = () => false, onBeforeStep = null } = {}) {
   const base = path.resolve(archiveDir);
   const booksRoot = safeResolve(base, 'books');
   const bookDir = safeResolve(booksRoot, String(workId || ''));
   if (path.dirname(bookDir) !== booksRoot) throw Object.assign(new Error('Invalid work id.'), { statusCode: 400 });
 
   return withWorkLock(path.resolve(bookDir), async () => {
-    const journalPath = path.join(bookDir, JOURNAL_FILE);
-    if (await readJsonIfExists(journalPath, null)) {
+    const planPath = path.join(bookDir, PLAN_FILE);
+    if (await readJsonIfExists(planPath, null) || await readJsonIfExists(path.join(bookDir, LEGACY_JOURNAL_FILE), null)) {
       return { status: 'skipped', why: 'pending' };
     }
 
     const metaPath = path.join(bookDir, 'meta.json');
-    const meta = await withLockRetry(() => readJsonIfExists(metaPath, null));
+    const metaRaw = await readTextOrNull(metaPath);
+    if (metaRaw === null) return { status: 'skipped', why: 'unreadable', count: 0, chaptersMended: 0, notesMoved: 0, notesNotPlaceable: 0 };
+    let meta;
+    try { meta = JSON.parse(metaRaw.replace(/^\uFEFF/, '')); } catch { return { status: 'skipped', why: 'unreadable', count: 0, chaptersMended: 0, notesMoved: 0, notesNotPlaceable: 0 }; }
     const why = ineligibleReason(meta, { force });
     if (why) return { status: 'skipped', why, count: 0, chaptersMended: 0, notesMoved: 0, notesNotPlaceable: 0 };
 
@@ -384,7 +696,7 @@ export async function mendExistingBook(archiveDir, workId, { dryRun = false, for
       origFiles.push({ filename: name, raw, data });
     }
 
-    // Quick-look filter: books with no candidate faults are only remembered as looked at.
+    // Quick-look filter: books with no candidate faults do zero dictionary/reference work.
     if (!chaptersNeedMendLook(origFiles.map((f) => f.data))) {
       return { status: 'skipped', why: 'clean', count: 0, chaptersMended: 0, notesMoved: 0, notesNotPlaceable: 0 };
     }
@@ -410,7 +722,7 @@ export async function mendExistingBook(archiveDir, workId, { dryRun = false, for
     const canRemoveBlock = (b) => !refs.refuseRemove.has(b.id);
     const canMergeBlocks = (_prev, next) => !refs.refuseJoinTarget.has(next.id);
 
-    const scanRes = mendScanFaultsInBook(metaCopy, builtTexts, { preserveBlockIds: true, canRemoveBlock, canMergeBlocks, report });
+    const scanRes = mendScanFaultsInBook(metaCopy, builtTexts, { preserveBlockIds: true, canRemoveBlock, canMergeBlocks, report, keepCodeRanges: true });
     const wordRes = mendBrokenWordsInBook(metaCopy, builtTexts, { preserveBlockIds: true, canRemoveBlock, canMergeBlocks, report });
     const rawCount = scanRes.count + wordRes.count;
 
@@ -418,7 +730,6 @@ export async function mendExistingBook(archiveDir, workId, { dryRun = false, for
       return { status: 'skipped', why: 'clean', count: 0, chaptersMended: 0, notesMoved: 0, notesNotPlaceable: 0 };
     }
 
-    // Group ops by chapter and dry-run EVERY note/mark/word/proposal/quotation placement!
     const opsByChapter = new Map();
     for (const op of report.ops) {
       if (!opsByChapter.has(op.chId)) opsByChapter.set(op.chId, []);
@@ -430,34 +741,12 @@ export async function mendExistingBook(archiveDir, workId, { dryRun = false, for
     const unplaceableChapters = new Set(refs.protectedChapters);
     let notesNotPlaceable = 0;
 
-    // Helper: check & remap any single record `{ target, start, end, quote, to, until }`.
-    const testPlacement = (rec) => {
-      const target = String(rec.target || rec.block || '');
-      const chId = target.split(':')[0];
-      const chOps = opsByChapter.get(chId);
-      if (!chOps || !chOps.length) return { unchanged: true };
-      const placed = replaySpanOnChapter(target, rec.start, rec.end, rec.quote, {
-        oldBlocksById: oldBlocksByChapter.get(chId),
-        newBlocksById: newBlocksByChapter.get(chId),
-        ops: chOps,
-        toId: typeof rec.to === 'string' && rec.to.startsWith(`${chId}:`) ? rec.to : null,
-        until: Number.isInteger(rec.until) ? rec.until : null,
-      });
-      if (!placed) {
-        unplaceableChapters.add(chId);
-        notesNotPlaceable++;
-        return null;
-      }
-      return placed;
-    };
-
-    // Dry-run notes (`notes/<workId>.jsonl`)
-    const plannedNoteUpdates = new Map(); // lineIdx -> updatedObj
+    const placeNote = makeNotePlacer(opsByChapter, oldBlocksByChapter, newBlocksByChapter);
+    const plannedNoteUpdates = new Map(); // lineIdx -> { chId, obj }
     for (const { lineIdx, obj } of refs.noteRecords) {
       const target = String(obj.target || obj.block || '');
+      const chId = target.split(':')[0];
       if (/:fn\d+$/.test(target)) {
-        // Footnote mark: verify footnote paragraph still holds quote or skip chapter.
-        const chId = target.split(':')[0];
         if (opsByChapter.has(chId)) {
           const ch = builtTexts.find((t) => t.data.id === chId)?.data;
           const fn = ch?.footnotes?.find((f) => f.id === target);
@@ -468,38 +757,18 @@ export async function mendExistingBook(archiveDir, workId, { dryRun = false, for
         }
         continue;
       }
-      const placed = testPlacement(obj);
-      if (placed && !placed.unchanged) {
-        const nextObj = { ...obj };
-        const prevPlace = obj.was || {
-          textId: obj.textId || target.split(':')[0],
-          target,
-          start: obj.start,
-          end: obj.end,
-          ...(obj.quote !== placed.quote ? { quote: obj.quote } : {}),
-        };
-        if (obj.target) nextObj.target = placed.target;
-        if (obj.block) nextObj.block = placed.target;
-        nextObj.start = placed.start;
-        nextObj.end = placed.end;
-        nextObj.quote = placed.quote;
-        if (placed.clearTo) { delete nextObj.to; delete nextObj.until; }
-        else if (placed.to) { nextObj.to = placed.to; nextObj.until = placed.until; }
-        if (
-          nextObj.target !== obj.target ||
-          nextObj.block !== obj.block ||
-          nextObj.start !== obj.start ||
-          nextObj.end !== obj.end ||
-          nextObj.to !== obj.to || nextObj.until !== obj.until || nextObj.quote !== obj.quote
-        ) {
-          nextObj.was = prevPlace;
-          plannedNoteUpdates.set(lineIdx, { chId: target.split(':')[0], obj: nextObj });
-        }
+      const placed = placeNote(obj);
+      if (!placed) {
+        unplaceableChapters.add(chId);
+        notesNotPlaceable++;
+      } else if (placed.obj) {
+        plannedNoteUpdates.set(lineIdx, { chId, obj: placed.obj });
       }
-
     }
-    // Roll back any chapter that had even one unplaceable mark/note!
+
+    // Roll back any chapter that had even one unplaceable mark/note.
     const changedChapters = [];
+    const safeOpsByChapter = {};
     let safeMendCount = 0;
     const safeMergedMap = new Map(); // fromId -> final intoId
     for (let i = 0; i < origFiles.length; i++) {
@@ -512,13 +781,13 @@ export async function mendExistingBook(archiveDir, workId, { dryRun = false, for
       const newRaw = JSON.stringify(builtTexts[i].data, null, 2) + '\n';
       if (newRaw !== origFiles[i].raw && chOps.length > 0) {
         changedChapters.push({ filename: origFiles[i].filename, chId, oldRaw: origFiles[i].raw, newRaw, chars: builtTexts[i].data.chars });
+        safeOpsByChapter[chId] = chOps;
         for (const op of chOps) {
           safeMendCount += op.type === 'edit' ? op.edits.length : 1;
           if (op.type === 'merge') safeMergedMap.set(op.fromId, op.intoId);
         }
       }
     }
-    // Resolve chained merges (A <- B <- C => B->A, C->A)
     for (const [k, v] of safeMergedMap) {
       let cur = v;
       while (safeMergedMap.has(cur)) cur = safeMergedMap.get(cur);
@@ -526,12 +795,11 @@ export async function mendExistingBook(archiveDir, workId, { dryRun = false, for
     }
 
     if (!changedChapters.length) {
-      const why = notesNotPlaceable ? 'unplaceable' : refs.protectedChapters.size ? 'referenced' : 'clean';
-      return { status: 'skipped', why, count: 0, chaptersMended: 0, notesMoved: 0, notesNotPlaceable };
+      const whySkipped = notesNotPlaceable ? 'unplaceable' : refs.protectedChapters.size ? 'referenced' : 'clean';
+      return { status: 'skipped', why: whySkipped, count: 0, chaptersMended: 0, notesMoved: 0, notesNotPlaceable };
     }
 
-    // Count safe note updates (excluding rolled-back chapters).
-    const safeNoteLines = refs.notesRaw ? refs.notesRaw.split('\n') : null;
+    const safeNoteLines = refs.notesRaw !== null ? refs.notesRaw.split('\n') : null;
     let notesMoved = 0;
     if (safeNoteLines) {
       for (const [lineIdx, entry] of plannedNoteUpdates) {
@@ -544,7 +812,7 @@ export async function mendExistingBook(archiveDir, workId, { dryRun = false, for
     const result = { status: 'mended', count: safeMendCount, chaptersMended: changedChapters.length, notesMoved, notesNotPlaceable };
     if (dryRun) return result;
 
-    // Privacy closure: if either half of a joined paragraph is closed, the surviving joined paragraph MUST be closed!
+    // Privacy closure: if either half of a joined paragraph is closed, the surviving joined paragraph MUST be closed.
     const isClosedBlock = (id) => {
       if (refs.excludedBlocks.has(id)) return true;
       const chId = id.split(':')[0];
@@ -552,99 +820,107 @@ export async function mendExistingBook(archiveDir, workId, { dryRun = false, for
       return false;
     };
     const exclusionsToAdd = [...new Set([...safeMergedMap]
-      .filter(([from, into]) => isClosedBlock(from) && !isClosedBlock(into)).map(([, into]) => into))];
+      .filter(([from, into]) => isClosedBlock(from) && !isClosedBlock(into)).map(([, into]) => into))].sort();
 
-    // Prepare updated meta, state, story, knows-left-out.
-    const nextMoved = { ...(meta.moved || {}) };
-    for (const [k, v] of Object.entries(nextMoved)) {
-      if (safeMergedMap.has(v)) nextMoved[k] = safeMergedMap.get(v);
-    }
-    for (const [fromId, intoId] of safeMergedMap) nextMoved[fromId] = intoId;
+    const chapterHashes = Object.fromEntries(changedChapters.map((c) => [c.filename, computeSourceHash(c.newRaw)]));
+    const planHash = computeSourceHash(JSON.stringify(chapterHashes));
+    const movedObj = Object.fromEntries([...safeMergedMap].sort(([a], [b]) => a.localeCompare(b)));
+    const tocCharsObj = Object.fromEntries(changedChapters.map((c) => [c.chId, c.chars]));
+    const metaChanges = { count: safeMendCount, version: CACHE_VERSION, planHash, moved: movedObj, tocChars: tocCharsObj };
+    const nextMeta = applyMetaMerge(meta, metaChanges);
+    const nextMetaRaw = JSON.stringify(nextMeta, null, 2) + '\n';
 
-    const changedCharsById = new Map(changedChapters.map((c) => [c.chId, c.chars]));
-    const nextToc = Array.isArray(meta.toc) ? structuredClone(meta.toc) : meta.toc;
-    const syncToc = (nodes) => {
-      if (!Array.isArray(nodes)) return;
-      for (const n of nodes) {
-        if (n?.textId && changedCharsById.has(n.textId)) n.chars = changedCharsById.get(n.textId);
-        if (Array.isArray(n?.children)) syncToc(n.children);
-      }
-    };
-    syncToc(nextToc);
-
-    const nextMeta = {
-      ...meta,
-      ...(nextToc ? { toc: nextToc } : {}),
-      ...(Object.keys(nextMoved).length ? { moved: nextMoved } : {}),
-      scanMended: { count: safeMendCount, at: new Date().toISOString(), version: CACHE_VERSION },
-    };
-    delete nextMeta.scanMendedDeclined;
-
-    const statePatch = safeMergedMap.size ? updateStatePlaces(refs.state, workId, safeMergedMap) : null;
+    const safeOpsMap = new Map(Object.entries(safeOpsByChapter));
+    const safeNewBlocks = blocksByChapter(builtTexts);
+    const mapPoint = makeOffsetMapper(safeOpsMap, oldBlocksByChapter, safeNewBlocks, unplaceableChapters);
+    const statePatch = updateStatePlaces(refs.state, workId, mapPoint);
     const stateBefore = statePatch ? Object.fromEntries(Object.keys(statePatch).map((k) => [k, refs.state[k]])) : null;
 
-      const backupPayload = {
+    const notesAfterRaw = safeNoteLines !== null ? safeNoteLines.join('\n') : null;
+    const backupPayload = {
       version: CACHE_VERSION,
       workId,
-      at: nextMeta.scanMended.at,
+      planHash,
       metaBefore: {
         ...(Array.isArray(meta.toc) ? { toc: meta.toc } : {}),
         ...(meta.moved ? { moved: meta.moved } : {}),
       },
       chaptersBefore: Object.fromEntries(changedChapters.map((c) => [c.filename, c.oldRaw])),
-      chapterHashes: Object.fromEntries(changedChapters.map(c => [c.filename, computeSourceHash(c.newRaw)])),
+      chapterHashes,
       notesRawBefore: refs.notesRaw,
-      ...(stateBefore ? { stateBefore } : {}),
+      notesAfter: notesAfterRaw,
+      ...(stateBefore ? { stateBefore, stateAfter: statePatch } : {}),
       ...(exclusionsToAdd.length ? { exclusionsAdded: exclusionsToAdd } : {}),
     };
-    backupPayload.notesAfter = safeNoteLines?.join('\n') ?? null;
-    backupPayload.stateAfter = statePatch;
+
+    const planFiles = [
+      ...changedChapters.map((c) => ({
+        role: 'chapter',
+        relPath: `books/${workId}/text/${c.filename}`,
+        filename: c.filename,
+        chId: c.chId,
+        beforeHash: computeSourceHash(c.oldRaw),
+        afterHash: chapterHashes[c.filename],
+        newRaw: c.newRaw,
+      })),
+      {
+        role: 'meta',
+        relPath: `books/${workId}/meta.json`,
+        beforeHash: computeSourceHash(metaRaw),
+        afterHash: computeSourceHash(nextMetaRaw),
+        newRaw: nextMetaRaw,
+      },
+    ];
+    if (notesMoved > 0 && refs.notesRaw !== null && notesAfterRaw !== null) {
+      planFiles.push({
+        role: 'notes',
+        relPath: `notes/${workId}.jsonl`,
+        beforeHash: computeSourceHash(refs.notesRaw),
+        afterHash: computeSourceHash(notesAfterRaw),
+        newRaw: notesAfterRaw,
+      });
+    }
+    if (statePatch) {
+      const stateRawBefore = await readTextOrNull(safeResolve(base, 'state.json'));
+      planFiles.push({
+        role: 'state',
+        relPath: 'state.json',
+        beforeHash: stateRawBefore !== null ? computeSourceHash(stateRawBefore) : null,
+        afterHash: null,
+        stateBefore,
+        stateAfter: statePatch,
+      });
+    }
+
+    const plan = {
+      version: CACHE_VERSION,
+      phase: 'apply',
+      workId,
+      planHash,
+      files: planFiles,
+      opsByChapter: safeOpsByChapter,
+      metaChanges,
+      exclusionsToAdd,
+    };
+
     if (cancelled()) return { status: 'skipped', why: 'busy' };
-    const gzBuf = await gzipAsync(Buffer.from(JSON.stringify(backupPayload), 'utf8'));
+    const gzBuf = await deterministicGzip(Buffer.from(JSON.stringify(backupPayload), 'utf8'));
     await withLockRetry(() => atomicWriteFile(path.join(bookDir, BACKUP_FILE), gzBuf));
 
-    if (JSON.stringify(await readJsonIfExists(metaPath, null)) !== JSON.stringify(meta)) throw conflict();
-    if (await readTextOrNull(refs.notesPath) !== refs.notesRaw) throw conflict();
-    for (const ch of changedChapters) {
-      if (await readTextOrNull(safeResolve(textDir, ch.filename)) !== ch.oldRaw) throw conflict();
-    }
     if (cancelled()) return { status: 'skipped', why: 'busy' };
-    await withLockRetry(() => atomicWriteJson(journalPath, { phase: 'swapping', workId, at: nextMeta.scanMended.at }));
+    // Write the whole plan first (book id, edits, before/after hashes) beside the book.
+    await withLockRetry(() => atomicWriteJson(planPath, plan));
 
     try {
-      for (const intoId of exclusionsToAdd) {
-        await withLockRetry(() => setExclusion(base, intoId, true, { kind: 'block' }));
-      }
-      for (const ch of changedChapters) {
-        await withLockRetry(() => atomicWriteFile(safeResolve(textDir, ch.filename), ch.newRaw, 'utf8'));
-      }
-      await withLockRetry(() => atomicWriteJson(metaPath, nextMeta));
-
-      if (notesMoved > 0 && safeNoteLines) {
-        await enqueueWrite(archiveQueueKey(base, 'notes'), async () => {
-          if (await readTextOrNull(refs.notesPath) !== refs.notesRaw) throw conflict();
-          await withLockRetry(() => atomicWriteFile(refs.notesPath, safeNoteLines.join('\n'), 'utf8'));
-        });
-      }
-      if (statePatch) {
-        for (const [key, value] of Object.entries(statePatch)) {
-          const { state } = await getState(base);
-          if (JSON.stringify(state[key]) !== JSON.stringify(stateBefore[key])) throw conflict();
-          await withLockRetry(() => putState(base, { key, value }));
-        }
-      }
+      await finishPlannedMend(base, workId, bookDir, plan, backupPayload, { onBeforeStep });
     } catch (err) {
-      // Roll back completely on any failure during swap so book is never half-mended!
-      await applyBackupRestore(base, workId, bookDir, backupPayload, { markDeclined: false });
-      await fs.rm(journalPath, { force: true });
       if (err?.code === 'MEND_LOCKED') {
+        await applyBackupRestore(base, workId, bookDir, backupPayload, { markDeclined: false });
+        await fs.rm(planPath, { force: true });
         return { status: 'skipped', why: 'locked', count: 0, chaptersMended: 0, notesMoved: 0, notesNotPlaceable: 0 };
       }
       throw err;
     }
-
-    await fs.rm(journalPath, { force: true });
-    await notifyArchiveChanged(base, [`books/${workId}`, ...(notesMoved > 0 ? ['notes'] : [])]).catch(() => {});
 
     return result;
   });
@@ -665,19 +941,22 @@ export async function restoreBookAsItWas(archiveDir, workId) {
       throw err;
     }
     const backup = JSON.parse((await gunzipAsync(gz)).toString('utf8'));
-    const journalPath = path.join(bookDir, JOURNAL_FILE);
+    const planPath = path.join(bookDir, PLAN_FILE);
     const meta = await readJsonIfExists(path.join(bookDir, 'meta.json'), null);
-    if (!meta?.scanMended || backup.at !== meta.scanMended.at || backup.workId !== workId) throw conflict();
+    const matches = backup.planHash
+      ? meta?.scanMended?.planHash === backup.planHash
+      : meta?.scanMended?.at === backup.at;
+    if (!meta?.scanMended || !matches || backup.workId !== workId) throw conflict();
     for (const [name, hash] of Object.entries(backup.chapterHashes)) {
       const raw = await readTextOrNull(safeResolve(bookDir, 'text', name));
       if (raw === null || computeSourceHash(raw) !== hash) throw conflict();
     }
     undoNotes(await readTextOrNull(safeResolve(base, 'notes', workId + '.jsonl')), backup);
-    await atomicWriteJson(journalPath, { phase: 'undo', workId });
+    await atomicWriteJson(planPath, { phase: 'undo', workId });
     await applyBackupRestore(base, workId, bookDir, backup, { markDeclined: true });
-    await fs.rm(journalPath, { force: true });
+    await fs.rm(planPath, { force: true });
     await fs.rm(backupPath, { force: true }).catch(() => {});
-    await notifyArchiveChanged(base, [`books/${workId}`, 'notes']).catch(() => {});
+    await notifyArchiveChanged(base, [`books/${workId}`, 'notes', 'state.json']).catch(() => {});
     return { ok: true, restored: true };
   });
 }
