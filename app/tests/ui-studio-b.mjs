@@ -93,10 +93,10 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
     await p.keyboard.press('Alt+s'); await p.waitForSelector(panel('Sources') + ' .src'); await p.keyboard.press('ArrowDown'); await p.keyboard.press('Enter'); await within(() => go, 'the list asked for'); const answered = p.waitForResponse((r) => list(new URL(r.url()))); go(); await answered; await p.unroute(list); await settle(p);   // the list comes late: what you opened meanwhile stays open
     await p.locator(panel('Sources') + ' button', { hasText: 'Remove' }).focus(); await p.keyboard.press('Enter'); await within(() => fs.readdirSync(dir).filter((f) => f.endsWith('.json')).length === 1, 'the source taken away'); await undo(); await within(() => fs.readdirSync(dir).filter((f) => f.endsWith('.json')).length === 2, 'the source back'); await at(panel('Sources')); await p.keyboard.press('Alt+s'); await at('.cm-content');
     await remove(); await p.focus('.read-foot .read-status button'); await p.keyboard.press('Escape'); await p.waitForSelector(panel('Contents'), { state: 'hidden' }); await undo(); await chapters(3); await at('.cm-content');
-    await p.keyboard.press('Alt+c'); await at(panel('Contents')); await p.keyboard.press('ArrowDown'); await p.locator(panel('Contents') + ' button', { hasText: 'Join' }).focus(); await p.keyboard.press('Enter'); await chapters(2); await at(panel('Contents')); await p.click(panel('Contents') + ' .pp-foot', { position: { x: 2, y: 2 } }); await p.keyboard.press('Tab'); await at(panel('Contents')); await p.click(panel('Contents') + ' .pp-foot', { position: { x: 2, y: 2 } }); await p.keyboard.press('Escape'); await p.waitForSelector(panel('Contents'), { state: 'hidden' });
+    await p.keyboard.press('Alt+c'); await at(panel('Contents')); await p.keyboard.press('ArrowDown'); await p.keyboard.press('F2'); await p.locator(panel('Contents') + ' button', { hasText: 'Join' }).focus(); await p.keyboard.press('Enter'); await chapters(2); await at(panel('Contents')); await p.click(panel('Contents') + ' .pp-end', { position: { x: 2, y: 2 } }); await p.keyboard.press('Tab'); await at(panel('Contents')); await p.click(panel('Contents') + ' .pp-end', { position: { x: 2, y: 2 } }); await p.keyboard.press('Escape'); await p.waitForSelector(panel('Contents'), { state: 'hidden' });
   }),
   () => check('a note to self and a footnote stand beside the line, and are written in the text', async () => {
-    const a = await t.archive(), p = await open(a, `/${t.MS}/01`); await here(p); await put(p, 'before light'); await p.click('.read-foot button:has-text("Note")'); await p.keyboard.type('what time was it?'); await p.keyboard.press('Enter'); await put(p, 'Nobody spoke'); await p.keyboard.press('Control+Alt+f'); await p.keyboard.type('They were tired.'); await p.keyboard.press('Enter');
+    const a = await t.archive(), p = await open(a, `/${t.MS}/01`); await here(p); await put(p, 'before light'); await p.click('.read-foot button:has-text("Insert")'); await p.click('[role="menuitem"]:has-text("Margin note")'); await p.keyboard.type('what time was it?'); await p.keyboard.press('Enter'); await put(p, 'Nobody spoke'); await p.keyboard.press('Control+Alt+f'); await p.keyboard.type('They were tired.'); await p.keyboard.press('Enter');
     await within(() => a.files()['01'] === 'The lorries came down before light<!-- what time was it? -->.\n\nNobody spoke[^1].\n\n[^1]: They were tired.', 'the file'); equal(await p.evaluate(() => [...document.querySelectorAll('.writing-page .margin.right > *')].map((x) => x.textContent.trim())), ['what time was it?', '1 They were tired.'], 'beside it');
     ok(await p.evaluate(() => { const [x, y] = [...document.querySelectorAll('.writing-page .margin.right > *')].map((e) => e.getBoundingClientRect()); return y.top >= x.bottom && x.left > document.querySelector('.writing-page .cm-content').getBoundingClientRect().right - 8; }), 'and not over it');
   }),
@@ -108,10 +108,150 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
     for (const name of ['Toll', 'Sea']) { await put(p, name); await p.keyboard.press('Control+Alt+m'); await p.keyboard.type('Why?'); await p.keyboard.press('Enter'); }
     await within(() => a.files()['01'] === '<!-- Why? -->\n\n' + NOTE && a.files()['02'] === NOTE + '\n\n<!-- Why? -->Nobody spoke[^1].\n', 'the footnotes'); await p.reload(); await here(p); equal((await words(p)).at(-1).trim().split('\n\n').at(-1), 'Ines counted them twice. Then she slept.', 'opened again');
   }),
-  () => check('beside the page: with no book in the library the chapters are there to choose from, and the same key closes it', async () => {
-    const a = await t.archive(), p = await open(a, `/${t.MS}/01`); await here(p); await p.keyboard.press('Alt+b'); await p.waitForSelector('.desk-beside:not([hidden]) .beside-book'); equal(await p.$$eval('.beside-kinds button, .beside-book .begin-name', (l) => l.map((x) => x.textContent)), ['Chapters', 'Notes', 'The Weighbridge', 'Toll', 'Sea'], 'what there is');
+  () => check('beside the page: opens on Notes, with Chapters to choose from, and the same key closes it', async () => {
+    const a = await t.archive(), p = await open(a, `/${t.MS}/01`); await here(p); await p.keyboard.press('Alt+b'); await p.waitForSelector('.desk-beside:not([hidden]) .beside-book'); equal(await p.$$eval('.beside-kinds button', (l) => l.map((x) => x.textContent)), ['Notes', 'Chapters'], 'Notes first'); await p.click('.beside-kinds button:text-is("Chapters")'); equal(await p.$$eval('.beside-book .begin-name', (l) => l.map((x) => x.textContent)), ['The Weighbridge', 'Toll', 'Sea'], 'what there is');
     for (const [theme, paper] of [['zwischenraum', '.z-leaf'], ['habitus', '.hb-leaf']]) { await p.evaluate((x) => AX.userSetTheme(x), theme); await p.waitForFunction((s) => { const l = document.querySelector('.writing-page ' + s)?.getBoundingClientRect(), c = document.querySelector('.writing-page .cm-content').getBoundingClientRect(); return document.querySelector('.writing-page.narrow') && l && l.left < c.left && l.right > c.right - 1; }, paper); }   // the paper of a theme lies under all of the text
     await p.keyboard.press('Alt+b'); await p.waitForSelector('.desk-beside', { state: 'hidden' });
+  }),
+  () => check('the writing foot has Contents, Notes, Ask, Find, Insert and Type; Notes keeps words and chapter title in view; top-bar Ask uses the same panel', async () => {
+    const a = await t.archive();
+    await a.api('POST', '/api/notes/file', { folder: 'Fieldnotes', title: 'Weighbridge Note', content: 'For The Weighbridge: check the scales.\n' });
+    const p = await open(a, `/${t.MS}/01`, await t.context({ viewport: { width: 1280, height: 800 } })); await here(p);
+    equal(await p.evaluate(() => [...document.querySelectorAll('.desk-host > .read-foot .acts')].map((g) => [...g.children].filter((b) => !b.hidden).map((b) => b.textContent))), [['Contents', 'Notes', 'Ask'], ['Find', 'Insert', 'Type']], 'foot controls with no edits');
+    // Contents layout: quiet title link -> chapters -> New chapter & New part at end; page centered in remaining room
+    await p.click('.read-foot button:text-is("Contents")'); await p.waitForSelector('.desk-panel[aria-label="Contents"]:not([hidden])');
+    equal(await p.evaluate(() => {
+      const panel = document.querySelector('.desk-panel[aria-label="Contents"]');
+      const pr = panel.getBoundingClientRect();
+      const page = document.querySelector('.writing-page').getBoundingClientRect();
+      const content = document.querySelector('.writing-page .cm-content').getBoundingClientRect();
+      const leftGap = content.left - pr.right, rightGap = innerWidth - content.right;
+      return {
+        homeHref: panel.querySelector('.pp-book-home')?.getAttribute('href'),
+        goalHidden: panel.querySelector('.pp-goal-line')?.hidden,
+        endBtns: [...panel.querySelectorAll('.pp-end button')].map((b) => b.textContent),
+        pageStartsAtDrawer: Math.abs(page.left - pr.right) <= 2,
+        pageCentered: Math.abs(leftGap - rightGap) <= 4,
+      };
+    }), { homeHref: `#studio/${t.MS}/home`, goalHidden: true, endBtns: ['New chapter', 'New part'], pageStartsAtDrawer: true, pageCentered: true }, 'Contents drawer layout and centered page');
+    // Keyboard Tab reaches inline Edit on chosen row, Enter opens edit box, Escape closes back to list
+    await p.keyboard.press('Tab');
+    equal(await p.evaluate(() => document.activeElement?.matches('.pp-row[aria-selected=true] .pp-more')), true, 'Tab reaches chosen row Edit');
+    await p.keyboard.press('Enter'); await p.waitForSelector('.pp-edit:not([hidden]) .pp-name:focus');
+    await p.keyboard.press('Escape'); await p.waitForSelector('.pp-edit', { state: 'hidden' });
+    // Notes opens on chapter notes first, keeps word count in middle and chapter heading uncut at 1280
+    await p.click('.read-foot button:text-is("Notes")'); await p.waitForSelector('.desk-beside:not([hidden]) .beside-book');
+    await p.waitForFunction(() => document.querySelector('.beside-book')?.textContent.includes('Weighbridge Note'));
+    equal(await p.evaluate(() => {
+      const row = document.querySelector('.beside-book');
+      const n = document.querySelector('.desk-host > .read-foot .read-n');
+      const head = document.querySelector('.writing-page .ed-opening');
+      const scroller = document.querySelector('.writing-page .cm-scroller').getBoundingClientRect();
+      return { first: row.querySelector('.begin-name').textContent, tag: row.querySelector('.begin-n').textContent, wordsVisible: !!n && n.getBoundingClientRect().width > 0 && /\d+ words?/.test(n.textContent), headingUncut: !head || head.getBoundingClientRect().top >= scroller.top - 2 };
+    }), { first: 'Weighbridge Note', tag: 'This chapter', wordsVisible: true, headingUncut: true }, 'Notes opens on chapter notes, keeps words and chapter heading');
+    // After choosing a chapter in Beside and closing, clicking Notes reopens on this chapter's notes
+    await p.click('.beside-kinds button:text-is("Chapters")'); await p.locator('.beside-book', { hasText: 'Toll' }).click(); await p.waitForSelector('.second .cm-line');
+    await p.click('.read-foot button:text-is("Notes")'); await p.waitForSelector('.desk-beside', { state: 'hidden' });
+    await p.click('.read-foot button:text-is("Notes")'); await p.waitForSelector('.desk-beside:not([hidden]) .beside-book');
+    await p.waitForFunction(() => document.querySelector('.beside-kinds [aria-pressed=true]')?.textContent === 'Notes' && document.querySelector('.beside-book')?.textContent.includes('Weighbridge Note'));
+    await p.keyboard.press('Alt+b'); await p.waitForSelector('.desk-beside', { state: 'hidden' });
+    // Insert menu offers Margin note, Footnote, Picture; Find button opens Find
+    await p.click('.read-foot button:text-is("Insert")');
+    equal(await p.$$eval('[role="menuitem"]', (l) => l.map((x) => x.textContent.trim())), ['Margin note', 'Footnote', 'Picture'], 'Insert menu items');
+    await p.keyboard.press('Escape');
+    await p.click('.read-foot button:text-is("Find")'); await p.waitForSelector('.desk-panel[aria-label="Find"]:not([hidden])');
+    await p.keyboard.press('Escape');
+    // Top-bar Ask opens the same Studio Ask panel beside the text
+    await p.click('#ask'); await p.waitForSelector('.thr-ask');
+    equal(await p.locator('.dlg').count(), 0, 'one Ask while writing');
+    await p.keyboard.press('Escape');
+  }),
+  () => check('Contents drawer handles a two-line chapter title at 1280 and an 80-chapter book with scrolling and reachable New chapter', async () => {
+    const longTitle = 'The Weighbridge at the Far End of the Northern Causeway';
+    const chapters80 = Array.from({ length: 80 }, (_, i) => ({
+      n: i + 1,
+      title: i === 44 ? longTitle : `Chapter Title ${i + 1}`,
+      summary: i === 44 ? 'A long winter crossing across the northern flats.' : `Plan for ${i + 1}.`,
+      text: `Words of chapter ${i + 1}. `.repeat(12),
+    }));
+    const a = await t.archive({ title: 'Eighty Chapters', kind: 'novel', chapters: chapters80 });
+    await a.api('PATCH', '/api/manuscripts/' + t.MS, { targetWords: 80000 });
+    const p = await open(a, `/${t.MS}/45`, await t.context({ viewport: { width: 1280, height: 800 } })); await here(p);
+    await p.click('.read-foot button:text-is("Contents")'); await p.waitForSelector('.desk-panel[aria-label="Contents"]:not([hidden])');
+    const state = await p.evaluate(() => {
+      const panel = document.querySelector('.desk-panel[aria-label="Contents"]');
+      const pr = panel.getBoundingClientRect();
+      const list = panel.querySelector('.pp-list');
+      const lr = list.getBoundingClientRect();
+      const chosen = panel.querySelector('.pp-row[aria-selected=true]');
+      const cr = chosen.getBoundingClientRect();
+      const titleBox = chosen.querySelector('.pp-t').getBoundingClientRect();
+      const countBox = chosen.querySelector('.pp-w').getBoundingClientRect();
+      const editBox = chosen.querySelector('.pp-more').getBoundingClientRect();
+      const otherWhatVisible = [...panel.querySelectorAll('.pp-row:not([aria-selected=true]) .pp-what')].some((el) => el.getBoundingClientRect().height > 0);
+      const goalText = panel.querySelector('.pp-goal-line')?.textContent || '';
+      return {
+        goalShown: !panel.querySelector('.pp-goal-line')?.hidden && goalText.includes('80,000'),
+        scrolls: list.scrollHeight > list.clientHeight + 200,
+        chosenInSight: cr.top >= lr.top - 2 && cr.bottom <= lr.bottom + 2,
+        wrapsTwoLines: titleBox.height > 40,
+        countSingleLine: countBox.height < 36 && countBox.right <= pr.right + 1,
+        editSingleLine: editBox.height < 36 && editBox.right <= pr.right + 1,
+        stayOnFirstLine: Math.abs(countBox.top - titleBox.top) < 16 && Math.abs(editBox.top - titleBox.top) < 16,
+        noOverlap: titleBox.right <= countBox.left + 1 && countBox.right <= editBox.left + 1,
+        onlyChosenShowsSummary: !otherWhatVisible && chosen.querySelector('.pp-what')?.getBoundingClientRect().height > 0,
+      };
+    });
+    equal(state, { goalShown: true, scrolls: true, chosenInSight: true, wrapsTwoLines: true, countSingleLine: true, editSingleLine: true, stayOnFirstLine: true, noOverlap: true, onlyChosenShowsSummary: true }, 'two-line title and 80-chapter scroll');
+    // Scroll to end of list and verify New chapter & New part are reachable and work
+    const newBtn = p.locator('.pp-end button:text-is("New chapter")');
+    await newBtn.scrollIntoViewIfNeeded();
+    ok(await newBtn.isVisible() && await p.locator('.pp-end button:text-is("New part")').isVisible(), 'New chapter and New part reachable at end');
+    await newBtn.click();
+    await p.waitForSelector('.pp-edit:not([hidden]) .pp-name:focus');
+    // Typing and deleting in chapter 1's summary/goal then clicking chapter 2 must not overwrite chapter 2
+    const a2 = await t.archive({ title: 'Two Chapters', kind: 'novel', chapters: [{ n: 1, title: 'Harbour', summary: '', text: 'First words.' }, { n: 2, title: 'Causeway', summary: 'Keep this summary.', target: 1200, text: 'Second words.' }] });
+    const p2 = await open(a2, `/${t.MS}/01`); await here(p2);
+    await p2.click('.read-foot button:text-is("Contents")'); await p2.waitForSelector('.desk-panel[aria-label="Contents"]:not([hidden])');
+    await p2.keyboard.press('F2'); await p2.waitForSelector('.pp-edit:not([hidden]) .pp-about');
+    await p2.fill('.pp-edit .pp-about', 'draft note');
+    await p2.fill('.pp-edit .pp-about', '');
+    await p2.fill('.pp-edit .pp-goal', '500');
+    await p2.fill('.pp-edit .pp-goal', '');
+    await p2.locator('.desk-panel .pp-row.chapter', { hasText: 'Causeway' }).click();
+    await p2.keyboard.press('F2'); await p2.waitForSelector('.pp-edit:not([hidden]) .pp-about');
+    equal(await p2.inputValue('.pp-edit .pp-name'), 'Causeway', 'chapter 2 title kept');
+    equal(await p2.inputValue('.pp-edit .pp-about'), 'Keep this summary.', 'chapter 2 summary kept');
+    equal(await p2.inputValue('.pp-edit .pp-goal'), '1,200', 'chapter 2 goal kept');
+    // Undoing a new chapter after typing and deleting in its fields must not overwrite chapter 2
+    await p2.locator('.desk-panel .pp-row.chapter', { hasText: 'Harbour' }).click();
+    await p2.locator('.pp-end button:text-is("New chapter")').click();
+    await p2.waitForSelector('.pp-edit:not([hidden]) .pp-about');
+    await p2.fill('.pp-edit .pp-about', 'temp');
+    await p2.fill('.pp-edit .pp-about', '');
+    await p2.fill('.pp-edit .pp-goal', '400');
+    await p2.fill('.pp-edit .pp-goal', '');
+    await p2.click('.writing-page .cm-content');
+    await p2.keyboard.press('Control+z');
+    await p2.waitForFunction(() => document.querySelectorAll('.desk-panel .pp-row.chapter').length === 2);
+    await p2.locator('.desk-panel .pp-row.chapter', { hasText: 'Causeway' }).click();
+    await p2.keyboard.press('F2'); await p2.waitForSelector('.pp-edit:not([hidden]) .pp-about');
+    equal(await p2.inputValue('.pp-edit .pp-name'), 'Causeway', 'chapter 2 title kept after undo');
+    equal(await p2.inputValue('.pp-edit .pp-about'), 'Keep this summary.', 'chapter 2 summary kept after undo');
+    equal(await p2.inputValue('.pp-edit .pp-goal'), '1,200', 'chapter 2 goal kept after undo');
+    // Removing a chapter after editing its summary must not leak its summary onto chapter 1 on close
+    await p2.locator('.pp-end button:text-is("New chapter")').click();
+    await p2.waitForSelector('.pp-edit:not([hidden]) .pp-about');
+    await p2.fill('.pp-edit .pp-about', 'doomed note');
+    await p2.locator('.pp-edit button:text-is("Remove")').click();
+    await p2.keyboard.press('Escape');
+    await p2.click('.read-foot button:text-is("Contents")'); await p2.waitForSelector('.desk-panel[aria-label="Contents"]:not([hidden])');
+    await p2.locator('.desk-panel .pp-row.chapter', { hasText: 'Harbour' }).click();
+    await p2.keyboard.press('F2'); await p2.waitForSelector('.pp-edit:not([hidden]) .pp-about');
+    equal(await p2.inputValue('.pp-edit .pp-about'), '', 'chapter 1 summary untouched after removing another chapter');
+    // Clicking the book title leads back to Studio Home
+    await p.click('.pp-book-home');
+    await p.waitForFunction((id) => location.hash === `#studio/${id}/home`, t.MS);
   }),
   () => check('with something beside the page the words at the foot keep clear of what a theme draws along the edge, and no more of them step aside than must', async () => {
     const a = await t.archive(), c = await t.context({ viewport: { width: 1280, height: 800 } }); await c.addInitScript(voices()); const p = await open(a, `/${t.MS}/01`, c), wrong = [], listen = (yes) => p.evaluate((yes) => { [...document.querySelectorAll('.desk-host > .read-foot button')].find((b) => b.textContent === 'Listen').hidden = !yes; }, yes); await here(p); await p.waitForFunction(() => [...document.querySelectorAll('.desk-host > .read-foot button')].some((b) => b.textContent === 'Listen' && b.offsetWidth)); await p.keyboard.press('Alt+b'); await p.waitForSelector('.desk-beside:not([hidden]) .beside-book');
@@ -119,7 +259,7 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
       await p.evaluate((x) => AX.userSetTheme(x), theme); await p.waitForFunction((x) => document.documentElement.dataset.theme === x && document.querySelector('.desk-host.tight .read-foot button'), theme); await p.evaluate(() => document.fonts.ready); await settle(p);
       wrong.push(...await p.evaluate((theme) => { const r = document.createRange(); r.selectNodeContents(document.querySelector('.desk-host > .read-foot button')); const word = r.getBoundingClientRect(); return [...document.querySelectorAll('#ornament *, .desk-host .furniture *')].filter((el) => { const b = el.getBoundingClientRect(); return !el.ownerSVGElement && b.height > innerHeight / 2 && b.bottom > word.top && b.width && b.width < 70 && b.left < word.left && b.right + 4 > word.left && getComputedStyle(el).visibility === 'visible'; }).map((el) => `${theme}: ${el.getAttribute('class')} ends at ${Math.round(el.getBoundingClientRect().right)}, the words begin at ${Math.round(word.left)}`); }, theme));
       const foot = () => p.evaluate(() => { const all = [...document.querySelectorAll('.desk-host > .read-foot .acts button')].filter((b) => !b.hidden), there = all.filter((b) => b.offsetWidth), far = there.findIndex((b) => b.closest('.far')); return { gone: all.filter((b) => !b.offsetWidth).map((b) => b.textContent).join(), room: there[far].getBoundingClientRect().left - there[far - 1].getBoundingClientRect().right }; });
-      const all = await foot(); if (!['', 'Picture', 'Footnote,Picture'].includes(all.gone) || all.room < 0) wrong.push(`${theme}, with Listen: ${JSON.stringify(all)}`); await listen(false); await settle(p); const less = await foot(); if (!(less.gone === 'Picture' ? less.room < 70 : !less.gone) || less.room < 0) wrong.push(`${theme}: ${JSON.stringify(less)}`); await listen(true); await settle(p);
+      const all = await foot(); if (all.gone || all.room < 0) wrong.push(`${theme}, with Listen: ${JSON.stringify(all)}`); await listen(false); await settle(p); const less = await foot(); if (less.gone || less.room < 0) wrong.push(`${theme}: ${JSON.stringify(less)}`); await listen(true); await settle(p);
     }
     equal(wrong, [], 'What stands on an edge, or is gone');
   }),

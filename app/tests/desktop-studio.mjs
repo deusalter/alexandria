@@ -34,7 +34,7 @@ else {
       t = await start(); ok((await text(t.page)).includes('Nobody saw it.'), 'there'); await put(t.page, 'Nobody saw it.'); await t.page.keyboard.press('Control+z'); await waitForCondition(() => file() === 'The tide went out.', 'undone in the file', 8000); await close(t); t = null;
     });
     await runner.check('what stands in a field of the contents when the window closes is kept', async () => {
-      const kept = () => JSON.parse(fs.readFileSync(path.join(dir, 'manuscript.json'), 'utf8')), fill = async (field, words) => { t = await start(); await t.page.keyboard.press('Alt+c'); await t.page.waitForSelector('.desk-panel .pp-row.here'); await t.page.click(field); await t.page.keyboard.press('End'); await t.page.keyboard.type(words); await close(t); t = null; };
+      const kept = () => JSON.parse(fs.readFileSync(path.join(dir, 'manuscript.json'), 'utf8')), fill = async (field, words) => { t = await start(); await t.page.keyboard.press('Alt+c'); await t.page.waitForSelector('.desk-panel .pp-row.here'); await t.page.click(field === '.pp-book' ? '.desk-panel .pp-book-more' : '.desk-panel .pp-row[aria-selected=true] .pp-more'); await t.page.click(field); await t.page.keyboard.press('End'); await t.page.keyboard.type(words); await close(t); t = null; };
       await fill('.pp-about', 'The ferry is late.'); equal(kept().chapters[0].summary, 'The ferry is late.', 'what happens in it'); await fill('.pp-book', ' at Night'); equal(kept().title, 'The Ferry at Night', 'its title');
     });
     await runner.check('a question half typed beside the manuscript is not lost with the window: you are asked first', async () => {
