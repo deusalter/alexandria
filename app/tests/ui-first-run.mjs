@@ -31,7 +31,18 @@ await firstRunSuite(async ({ check, srv, browser, pageErrors, open }) => {
     await page.keyboard.press('Enter'); await page.waitForFunction(() => /^#library\/classics(\?|$)/.test(location.hash)); await ten(page);
   });
   await check('Add the rest goes on when you leave, and adds each once', async () => {
-    await page.getByRole('button', { name: 'Add the rest' }).click(); await page.keyboard.press('5'); await page.waitForSelector('.page.graph');
+    // A click ends the preceding run of keys. Leave immediately, with an addition still in flight.
+    let release;
+    const held = new Promise(resolve => { release = resolve; });
+    await page.route('**/api/starters/*', async route => { await held; await route.continue(); }, { times: 1 });
+    try {
+      const started = page.waitForRequest('**/api/starters/*');
+      await page.getByRole('button', { name: 'Add the rest' }).click();
+      await page.keyboard.press('5');
+      await started;
+      await page.waitForURL('**#graph');
+      await page.waitForSelector('.page.graph');
+    } finally { release(); }
     const have = async () => (await (await fetch(srv.baseUrl + '/api/starters', { headers: srv.headers })).json()).books.filter((b) => b.workId).length;
     await waitForCondition(async () => await have() === 10, 'not all ten were added', 60000);
     await page.keyboard.press('1'); await waitForCondition(async () => await page.locator('.shelf [role=option]').count() === 10, 'they are not on the shelf', 30000);
