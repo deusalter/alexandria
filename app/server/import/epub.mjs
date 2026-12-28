@@ -2448,6 +2448,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
       ...(entry.em ? { em: entry.em } : {}),
       ...(entry.strong ? { strong: entry.strong } : {}),
       ...(entry.sc ? { sc: entry.sc } : {}),
+      ...Object.fromEntries(['u', 'mark', 'strike'].filter(k => entry[k]).map(k => [k, entry[k]])),
       ...(entry.ruby ? { ruby: entry.ruby } : {}),
     }));
 

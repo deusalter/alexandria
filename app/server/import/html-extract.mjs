@@ -1505,7 +1505,7 @@ export function extractFootnoteEntry(fnNode, { sourcePath = '', cssHints = null,
   };
 
   const cutFront = (p, n, text = p.text.slice(n)) => {
-    return { text, em: shiftRanges(p.em, n, text.length), strong: shiftRanges(p.strong, n, text.length), sc: shiftRanges(p.sc, n, text.length), ruby: shiftRanges(p.ruby, n, text.length) };
+    return { text, em: shiftRanges(p.em, n, text.length), strong: shiftRanges(p.strong, n, text.length), sc: shiftRanges(p.sc, n, text.length), ...decorated(p, ranges => shiftRanges(ranges, n, text.length)), ruby: shiftRanges(p.ruby, n, text.length) };
   };
   let mark = '*';
   const first = rawParas[0];
@@ -1531,6 +1531,7 @@ export function extractFootnoteEntry(fnNode, { sourcePath = '', cssHints = null,
       em: shiftRanges(first.em, delta, newText.length),
       strong: shiftRanges(first.strong, delta, newText.length),
       sc: shiftRanges(first.sc, delta, newText.length),
+      ...decorated(first, ranges => shiftRanges(ranges, delta, newText.length)),
       ruby: shiftRanges(first.ruby, delta, newText.length),
     };
   } else if (rawParas.length > 1 && /^(\*+|†|‡|\[\d+\]|\d+[.)]?|Footnote\s+\d+:?)$/i.test(first.text)) {
@@ -1561,6 +1562,7 @@ export function extractFootnoteEntry(fnNode, { sourcePath = '', cssHints = null,
       last.em = normalizeRanges(last.em, trimmed.length);
       last.strong = normalizeRanges(last.strong, trimmed.length);
       last.sc = normalizeRanges(last.sc, trimmed.length);
+      for (const k of decorations) if (last[k]) last[k] = normalizeRanges(last[k], trimmed.length);
       last.ruby = normalizeReadings(last.ruby, trimmed.length);
     }
   }
@@ -1586,6 +1588,7 @@ export function extractFootnoteEntry(fnNode, { sourcePath = '', cssHints = null,
     ...(hasEm ? { em: cleaned.map((p) => p.em) } : {}),
     ...(hasStrong ? { strong: cleaned.map((p) => p.strong) } : {}),
     ...(hasSc ? { sc: cleaned.map((p) => p.sc) } : {}),
+    ...Object.fromEntries(decorations.filter(k => cleaned.some(p => p[k]?.length)).map(k => [k, cleaned.map(p => p[k] || [])])),
     ...(hasRuby ? { ruby: cleaned.map((p) => p.ruby) } : {}),
   };
 }

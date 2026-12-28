@@ -213,7 +213,7 @@ const dashed = (text, before) => {
   return joined.startsWith('\u2014') && /(?:[^\s>]|<\/[a-z]+>)$/.test(before) ? `\u2060${joined}` : joined;
 };
 /** Two note marks side by side would be read as one number: a comma stands between them. */
-const apart = (html) => (/<sup class="fn-ref"[^>]*>\d+<\/sup>(?:<\/(?:em|strong|del|a|span)>)*$/.test(html) ? '&#8288;<sup class="fn-comma">,</sup>' : '');
+const apart = (html) => (/<sup class="fn-ref"[^>]*>\d+<\/sup>(?:<\/(?:em|strong|del|u|mark|a|span)>)*$/.test(html) ? '&#8288;<sup class="fn-comma">,</sup>' : '');
 
 function renderInlines(inlines, ctx, chapterFootnotes, allowFootnotes, renderBlocksFn, allowHyphen = true) {
   let out = '';
@@ -2345,8 +2345,8 @@ li.cont-li {
   list-style: none;
 }
 
-span.lead-in,
 mark { background-color: #ff0; color: #111; print-color-adjust: exact; }
+span.lead-in,
 span.sc {
   font-variant-caps: small-caps;
   font-feature-settings: "smcp" 1, "kern" 1;

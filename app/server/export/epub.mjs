@@ -644,7 +644,7 @@ function createChapterRenderContext({ citationStyle, smartTypography, chapterCit
 }
 
 /** Two note marks side by side would be read as one number: a comma stands between them. */
-const apart = (html) => (/<\/a><\/sup>(?:<\/(?:em|strong|del|a|span)>)*$/.test(html) ? '<sup class="fn-mark">,</sup>' : '');
+const apart = (html) => (/<\/a><\/sup>(?:<\/(?:em|strong|del|u|mark|a|span)>)*$/.test(html) ? '<sup class="fn-mark">,</sup>' : '');
 
 function renderInlinesHtml(inlines, ctx, chapterFootnotes, allowFootnotes = true, inLink = false, deferredNotes = null) {
   let out = '';
@@ -772,7 +772,8 @@ function renderBlocksHtml(blocks, ctx, chapterFootnotes, { allowFootnotes = true
       afterBreak = true;
     } else if (block.type === 'paragraph') {
       const html = renderInlinesHtml(block.inlines, ctx, chapterFootnotes, allowFootnotes);
-      const cls = html.includes('<br/>') ? ' class="line-block"' : afterBreak ? ' class="first-para"' : '';
+      const classes = [afterBreak && 'first-para', html.includes('<br/>') && 'line-block'].filter(Boolean);
+      const cls = classes.length ? ' class="' + classes.join(' ') + '"' : '';
       parts.push(`<p${cls}${way(block)}>${html}</p>`);
       afterBreak = false;
     }

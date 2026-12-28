@@ -551,7 +551,7 @@ function openSafeZip(buffer) {
 function escapeMarkdownInlineLiteral(text) {
   let s = String(text || '');
   s = s.replace(/\*/g, '\\*').replace(/\](?=\()/g, '\\]'); // `[1](x)` is no link here
-  s = s.replace(/==|~~|<(?=(?:i|b|u|em|strong|s|del|mark|span class=["']small-?caps["'])>)/gi, (sign) => '\\' + sign);
+  s = s.replace(/==(?=[^=\s])|~~|<(?=(?:i|b|u|em|strong|s|del|mark|span class=["']small-?caps["'])>)/gi, (sign) => '\\' + sign);
   // Escape underscores at emphasis boundaries while leaving intra-word underscores untouched.
   s = s.replace(/(?<![\p{L}\p{N}_\\])_(?=\S)/gu, '\\_');
   s = s.replace(/(?<=\S)_(?=$|[\s.,;:!?)\]}"'\u201D\u2019])/g, '\\_');
@@ -1061,7 +1061,10 @@ function extractRunTokens(runNode, styles, context, sideEffects) {
     if (rStyleEl) {
       const charStyle = styles.get(getAttr(rStyleEl, 'val') || '');
       if (charStyle) {
+        // Word supplies the rule beneath a link. Only a direct underline belongs to its words.
+        const under = marks?.underline;
         marks = { ...marks, ...charStyle.marks };
+        if (/^(?:Followed)?Hyperlink$/i.test(charStyle.id) || /^(?:Followed ?)?Hyperlink$/i.test(charStyle.name)) marks.underline = under;
         if (charStyle.bold !== null) bold = charStyle.bold;
         if (charStyle.italic !== null) italic = charStyle.italic;
       }

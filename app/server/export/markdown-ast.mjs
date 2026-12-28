@@ -254,7 +254,25 @@ function noteBefore(nodes, said) {
 
 const inlineTags = { i: 'em', em: 'em', b: 'strong', strong: 'strong', u: 'underline', mark: 'highlight', del: 'strike', s: 'strike', span: 'smallCaps' };
 
+// Only pair manuscript tags outside code. An inner tag of the same name closes first.
+function tagged(s) {
+  const stack = [], pairs = new Map();
+  const tags = /\\.|`+|<(?:(i|em|b|strong|u|mark|del|s)|(span) class=(["'])small-?caps\3|\/(i|em|b|strong|u|mark|del|s|span))>/gi;
+  let m;
+  while ((m = tags.exec(s))) {
+    if (m[0][0] === '\\') continue;
+    if (m[0][0] === '`') { tags.lastIndex = Math.max(tags.lastIndex, findCodeSpanEnd(s, m.index)); continue; }
+    if (!m[4]) stack.push({ name: (m[1] || m[2]).toLowerCase(), at: m.index, start: tags.lastIndex });
+    else if (stack.at(-1)?.name === m[4].toLowerCase()) {
+      const { at, name, start } = stack.pop();
+      if (m.index > start && stack.length < 48) pairs.set(at, { name, start, close: m.index, end: tags.lastIndex });
+    }
+  }
+  return pairs;
+}
+
 function parseInlinesRaw(raw, { disableCitations = false, paragraph = false } = {}) {
+  let tags;
   const s = String(raw ?? '');
   const nodes = [];
   let buf = '';
@@ -284,19 +302,12 @@ function parseInlinesRaw(raw, { disableCitations = false, paragraph = false } = 
 
     // Recognise only the manuscript's own signs. Never pass arbitrary tags or attributes to a renderer.
     if (ch === '<') {
-      const tag = /^<(?:(i|em|b|strong|u|mark|del|s)|(span) class=(["'])small-?caps\3)>/i.exec(s.slice(i));
+      const tag = (tags ||= tagged(s)).get(i);
       if (tag) {
-        const name = (tag[1] || tag[2]).toLowerCase();
-        const start = i + tag[0].length;
-        const end = new RegExp('</' + name + '>', 'ig');
-        end.lastIndex = start;
-        const match = end.exec(s);
-        if (match && match.index > start) {
-          flush();
-          nodes.push({ type: inlineTags[name], children: parseInlinesRaw(s.slice(start, match.index), { disableCitations }) });
-          i = end.lastIndex;
-          continue;
-        }
+        flush();
+        nodes.push({ type: inlineTags[tag.name], children: parseInlinesRaw(s.slice(tag.start, tag.close), { disableCitations }) });
+        i = tag.end;
+        continue;
       }
     }
 
@@ -541,6 +552,7 @@ function findClosingDelim(s, start, delim, requireWordBoundary = false) {
   while (idx < s.length) {
     const pos = s.indexOf(delim, idx);
     if (pos === -1) return -1;
+    if (delim === '==' && (s[pos - 1] === '=' || s[pos + 2] === '=' || /\s/.test(s[pos - 1]))) { idx = pos + 2; continue; }
     if (s[pos - 1] === '\\' || s[pos - 1] === ' ') {
       idx = pos + 1;
       continue;
