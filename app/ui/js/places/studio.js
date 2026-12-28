@@ -106,7 +106,7 @@ const context = shell => ({
   replace: (address, more) => { if (state.route.surface !== 'studio') return; shell.replace(address, more); if (now) now.arg = state.route.arg; },
   push: (address, more) => { if (state.route.surface !== 'studio') return; shell.push(address, more); if (now) now.arg = state.route.arg; },
   back: () => shell.back(),
-  canStepBack: (hash, at) => { const p = behind(); return Boolean(p && p.hash === hash && p.state && typeof p.state.at === 'number' && Math.abs(p.state.at - at) < 80); },
+  canStepBack: (hash, at) => { const p = behind(); return Boolean(p && p.hash === hash && p.state && p.state.at === at); },
   quiet: yes => document.body.classList.toggle('writing', yes),
   only: yes => document.body.classList.toggle('only-page', yes),
   // A conversation stands beside the writing: Esc closes it and Enter sends in it, every other key is the Studio's.

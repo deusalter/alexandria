@@ -350,7 +350,7 @@ try {
 
     // Step 12: Jump in Studio via Find to Chapter 5
     await page.keyboard.press('Control+f');
-    await page.fill('.desk-panel input.pp-find', 'Spring');
+    await page.locator('.desk-panel:not([hidden]) input.pp-find').first().fill('Spring');
     await page.waitForSelector('#find-list .pp-row');
     await page.keyboard.press('Enter');
     await page.waitForFunction(() => !document.querySelector('#find-list')?.checkVisibility());
