@@ -1300,6 +1300,7 @@ html[data-theme=engine] .nb .pe-ray { display: none; } /* the years stand there 
 .qk-line:focus { outline: none; }
 .qk-line::placeholder { color: var(--ground-soft); opacity: 1; }
 .qk-q { margin: 0; font: var(--t-2)/1.4 var(--f-you); color: var(--ground-soft); }
+html[data-theme=mordant] .qk-ans.mk-agent { padding: var(--s-2) var(--s-3); }
 .qk-ans { font: var(--t-3)/1.55 var(--f-text); color: inherit; }
 .qk-ans p { margin: 0 0 var(--s-2); }
 .qk-ans p:last-child { margin-bottom: 0; }

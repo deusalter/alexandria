@@ -230,8 +230,14 @@ const isNarrowMargin = P => {
 function anchorRectOf(o) {
   const target = o.mark || o.about?.block;
   if (!target || !target.isConnected) return null;
-  const rects = [...target.getClientRects()].filter(r => r.width > 0 && r.height > 0);
+  // The words can stand in several pieces: the lines of a stanza, or on both sides of a word in italics.
+  let rects = [target, ...(o.mark?.rest || [])].flatMap(m => [...m.getClientRects()]).filter(r => r.width > 0 && r.height > 0);
   if (!rects.length) return target.getBoundingClientRect();
+  const host = o.about?.P?.col?.closest('.reading-host.turning')?.getBoundingClientRect();
+  if (host) { // of words that run over to the other page, those on the page where they begin
+    const half = host.left + host.width / 2, left = r => (r.left + r.right) / 2 < half;
+    rects = rects.filter(r => left(r) === left(rects[0]));
+  }
   const left = Math.min(...rects.map(r => r.left));
   const top = Math.min(...rects.map(r => r.top));
   const right = Math.max(...rects.map(r => r.right));
@@ -283,7 +289,7 @@ function stand(o) {
       width: 380,
       focus: false,
       from: o.from,
-      ignoreOutside: '.dl-slip, .sl-menu, .mdl-list, .who-menu',
+      ignoreOutside: t => Boolean(t.closest?.('.dl-slip, .sl-menu, .mdl-list, .who-menu')),
       onKey(e) {
         if (e.key === 'Escape') {
           if (closeModelPicker(true)) { e.preventDefault(); e.stopPropagation(); return true; }
@@ -395,6 +401,7 @@ let drawing = 0; // which drawing of a place this is
 export function askOnRedraw(stays) {
   arrangeOnRedraw();
   if (stays) return;
+  if (quickAbout && quickAt !== whereOf(quickAbout)) closeQuickAsk();
   const mine = ++drawing;
   if (left.length) requestAnimationFrame(openLeft);
   if (!open) return;
@@ -426,7 +433,7 @@ export function askOnRedraw(stays) {
 /** The page a dialogue belongs to. Without a margin it belongs to the place, whatever you choose there next. */
 const whereOf = about => state.route.surface + (about.P || about.ref?.startsWith('note:') ? '/' + (state.route.arg || '') : '');
 // A Reader writes its own address as you read on: the page is the same one, and the dialogue still belongs to it.
-on('address', () => { if (open) open.hash = whereOf(open.about); });
+on('address', () => { if (open) open.hash = whereOf(open.about); if (quickAbout) quickAt = whereOf(quickAbout); });
 // A note you ask about takes another name: the question is about it as it was, and is asked by that name.
 on('notes:renamed', ({ by }) => {
   const now = ref => { const to = /^note:/.test(ref || '') && by(ref.slice(5)); return to ? 'note:' + to : ref; };
@@ -648,6 +655,7 @@ async function workOn(o, q, a) {
   } catch (e) { if (open === o) draw(o, e.message); else toast(e.message); }
 }
 
+let quickAbout = null, quickAt = ''; // what the quick question is about, and the page it was asked on
 /** Quick Ask (Shift+A in Reader, Alt+Shift+A elsewhere): one line at the chosen words in the shared leaf. */
 export async function openQuickAsk() {
   const about = passage();
@@ -663,6 +671,7 @@ export async function openQuickAsk() {
   if (mark) getSelection().removeAllRanges();
   document.querySelectorAll('.selbar').forEach(b => { b.hidden = true; });
   const holder = { about, mark };
+  quickAbout = about; quickAt = whereOf(about);
   startQuickAsk({
     agent,
     anchor: () => anchorRectOf(holder),
