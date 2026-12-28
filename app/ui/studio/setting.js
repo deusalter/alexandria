@@ -1,6 +1,7 @@
 // How the words of a manuscript look while they are written: set as they will print. Paragraphs are parted by an empty
 // line in the text and by an indent on the page; the signs behind italics and the rest show only where the caret is. So do
 // the brackets of a link, the sign of a callout and the properties above a chapter. Only the drawing: the text stays.
+import { signedNote } from './word-note.js';
 import { Facet, RangeSet, RangeSetBuilder, RangeValue, StateEffect, Transaction } from '../vendor/codemirror/state.js';
 import { Decoration, EditorView, keymap, ViewPlugin, WidgetType } from '../vendor/codemirror/view.js';
 import { capitals, directionOf, EAST, fitOf, languageOf } from '../js/script.js';
@@ -84,42 +85,209 @@ export function directions(state, all) {
 export const directionAt = (state, pos) => directions(state, lines(state, pos, pos)).findLast((x) => !x.hidden)?.dir || 'ltr';
 
 // ---- what stands inside a line ----
-// em, strong, link: { from, to, a, b } with the signs a long before and b after; note, ref, cite: whole pieces.
-// Strong words may stand in emphasis, *a **b** c*: their signs do not close it.
-const INLINE = /(?<note><!--[\s\S]*?-->)|(?<wiki>(?<![!\\])\[\[[^\[\]\n]+\]\])|(?<md>(?<![!\\])\[(?!\^)(?<words>[^\[\]\n]+)\]\((?<url>(?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"\n]*")?\))|(?<ref>\[\^[^\]\s]+\])|(?<cite>\[(?:[^\[\]]*?\s)?-?@[^\[\]]+\])|(?<esc>\\[*_\\[\]<>#])|(?<star>\*{1,3})(?=[^\s*])(?<inner>(?:\\.|\*\*(?=[^\s*])(?:\\.|[^\\*])+\*\*|(?!\*\*(?=[^\s*])(?:\\.|[^\\*])+\*\*)[^\\])+?)(?<=[^\s\\])(?!(?<=(?:^|[^\p{L}\p{N}*])\*+)\k<star>[\p{L}\p{N}])\k<star>(?!\*)|(?<![\p{L}\p{N}_])_(?=[^\s_])(?<under>[^_]+?)(?<=\S)_(?![\p{L}\p{N}_])/gu;
-export function pieces(text, base = 0, out = []) {
-  for (const m of text.matchAll(INLINE)) {
-    const g = m.groups, from = base + m.index, to = from + m[0].length;
-    if (g.note) out.push({ kind: 'note', from, to, text: g.note.slice(4, -3).trim() });
-    else if (g.wiki || g.md) { const l = linked(g); if (l) { out.push({ kind: 'link', from, to, a: l.a, b: l.b, target: l.target }); pieces(m[0].slice(l.a, -l.b), from + l.a, out); } }
-    else if (g.ref) out.push({ kind: 'ref', from, to, id: g.ref.slice(2, -1) });
-    else if (g.cite) out.push({ kind: 'cite', from, to, text: g.cite });
-    else if (g.esc) out.push({ kind: 'esc', from, to });
-    else { const n = g.star ? g.star.length : 1, inner = g.star ? g.inner : g.under; out.push({ kind: n === 1 ? 'em' : n === 2 ? 'strong' : 'both', from, to, a: n, b: n }); pieces(inner, from + n, out); }
+// em, strong, both, u, mark, strike, link: { from, to, a, b } with the signs a long before and b after; note, ref, cite: whole pieces.
+// Emphasis opened at the start of a paragraph (*, **, ***, _) and not closed runs to the end of that paragraph (b = 0, open = true).
+const TAG_KIND = { u: 'u', mark: 'mark', i: 'em', em: 'em', b: 'strong', strong: 'strong', s: 'strike', span: 'sc' };
+const OPEN_TAG = /^<(u|mark|i|em|b|strong|s)(?:\s[^<>\n]*)?>/i, OPEN_SC = /^<span\s+[^<>\n]*\bclass=(?:"[^"]*\b(?:smallcaps|small-caps|sc)\b[^"]*"|'[^']*\b(?:smallcaps|small-caps|sc)\b[^']*')[^<>\n]*>/i, CLOSE_TAG = /^<\/(u|mark|i|em|b|strong|s|span)\s*>/i;
+const NOTE_RE = /^<!--[\s\S]*?-->/, WIKI_RE = /^\[\[[^\[\]\n]+\]\]/, MD_LINK_RE = /^\[(?!\^)(?<words>[^\[\]\n]+)\]\((?<url>(?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"\n]*")?\)/, REF_RE = /^\[\^[^\]\s]+\]/, CITE_RE = /^\[(?:[^\[\]]*?\s)?-?@[^\[\]]+\]/, ESC_RE = /^\\[*_\\[\]<>#=~]/;
+const PUNCT = /[\p{P}\p{S}]/u, FMT = new Set(['em', 'strong', 'both', 'u', 'mark', 'strike', 'sc']), HAS_SIGN = /[*_=~<]/;
+const CACHE_LIMIT = 512, parsedCache = new Map();
+let scanCount = 0;
+export const _scanStats = () => ({ scans: scanCount, cached: parsedCache.size });
+function flank(prev, next) {
+  const ps = !prev || /\s/.test(prev), ns = !next || /\s/.test(next), pp = !ps && PUNCT.test(prev), np = !ns && PUNCT.test(next);
+  return { left: !ns && (!np || ps || pp), right: !ps && (!pp || ns || np), pp, np };
+}
+function scanInline(text, open) {
+  scanCount++;
+  const len = text.length, raw = [], stack = [];
+  let i = 0, prevEsc = false;
+  while (i < len) {
+    const ch = text[i];
+    if (ch === '\\') {
+      const m = ESC_RE.exec(text.slice(i));
+      if (m) { raw.push({ kind: 'esc', from: i, to: i + 2 }); i += 2; prevEsc = true; continue; }
+      i++; prevEsc = false; continue;
+    }
+    if (ch === '<') {
+      if (text.startsWith('<!--', i)) {
+        const m = NOTE_RE.exec(text.slice(i));
+        if (m) { raw.push({ kind: 'note', from: i, to: i + m[0].length, text: m[0].slice(4, -3).trim() }); i += m[0].length; prevEsc = false; continue; }
+      }
+      if (text[i + 1] === '/') {
+        const m = CLOSE_TAG.exec(text.slice(i));
+        if (m) {
+          const tag = m[1].toLowerCase(), cl = m[0].length;
+          let k = stack.length - 1;
+          while (k >= 0 && !(stack[k].type === 'tag' && stack[k].tag === tag)) k--;
+          if (k >= 0) {
+            const f = stack[k];
+            if (i > f.pos + f.len) raw.push({ kind: f.kind, from: f.pos, to: i + cl, a: f.len, b: cl });
+            stack.length = k; i += cl; prevEsc = false; continue;
+          }
+        }
+      } else {
+        const sub = text.slice(i), m = OPEN_TAG.exec(sub) || OPEN_SC.exec(sub);
+        if (m) {
+          const tag = m[1] ? m[1].toLowerCase() : 'span';
+          stack.push({ type: 'tag', tag, kind: TAG_KIND[tag], pos: i, len: m[0].length });
+          i += m[0].length; prevEsc = false; continue;
+        }
+      }
+      i++; prevEsc = false; continue;
+    }
+    if (ch === '[') {
+      const bang = i > 0 && text[i - 1] === '!' && !prevEsc, sub = text.slice(i);
+      let m;
+      if (!bang && (m = WIKI_RE.exec(sub))) {
+        const l = linked({ wiki: m[0] });
+        if (l) { raw.push({ kind: 'link', from: i, to: i + m[0].length, a: l.a, b: l.b, target: l.target }); pieces(m[0].slice(l.a, -l.b), i + l.a, raw); i += m[0].length; prevEsc = false; continue; }
+      }
+      if (!bang && (m = MD_LINK_RE.exec(sub))) {
+        const l = linked({ md: m[0], words: m.groups.words, url: m.groups.url });
+        if (l) { raw.push({ kind: 'link', from: i, to: i + m[0].length, a: l.a, b: l.b, target: l.target }); pieces(m[0].slice(l.a, -l.b), i + l.a, raw); i += m[0].length; prevEsc = false; continue; }
+      }
+      if ((m = REF_RE.exec(sub))) { raw.push({ kind: 'ref', from: i, to: i + m[0].length, id: m[0].slice(2, -1) }); i += m[0].length; prevEsc = false; continue; }
+      if ((m = CITE_RE.exec(sub))) { raw.push({ kind: 'cite', from: i, to: i + m[0].length, text: m[0] }); i += m[0].length; prevEsc = false; continue; }
+      i++; prevEsc = false; continue;
+    }
+    if ((ch === '=' || ch === '~') && text[i + 1] === ch) {
+      let n = 2; while (i + n < len && text[i + n] === ch) n++;
+      if (n !== 2) { i += n; prevEsc = false; continue; }
+      const { left, right } = flank(i > 0 ? text[i - 1] : '', i + 2 < len ? text[i + 2] : ''), type = ch === '=' ? 'eq' : 'tilde';
+      let matched = false;
+      if (right) {
+        let k = stack.length - 1;
+        while (k >= 0 && stack[k].type !== type) k--;
+        if (k >= 0 && i > stack[k].pos + 2) {
+          raw.push({ kind: ch === '=' ? 'mark' : 'strike', from: stack[k].pos, to: i + 2, a: 2, b: 2 });
+          stack.length = k; matched = true;
+        }
+      }
+      if (!matched && left) stack.push({ type, pos: i, len: 2 });
+      i += 2; prevEsc = false; continue;
+    }
+    if (ch === '_') {
+      let n = 1; while (i + n < len && text[i + n] === '_') n++;
+      if (n !== 1) { i += n; prevEsc = false; continue; }
+      const { left, right, pp, np } = flank(i > 0 ? text[i - 1] : '', i + 1 < len ? text[i + 1] : '');
+      const canOpen = left && (!right || pp), canClose = right && (!left || np);
+      let matched = false;
+      if (canClose) {
+        let k = stack.length - 1;
+        while (k >= 0 && stack[k].type !== 'under') k--;
+        if (k >= 0 && i > stack[k].pos + 1) {
+          raw.push({ kind: 'em', from: stack[k].pos, to: i + 1, a: 1, b: 1 });
+          stack.length = k; matched = true;
+        }
+      }
+      if (!matched && canOpen) stack.push({ type: 'under', pos: i, len: 1 });
+      i += 1; prevEsc = false; continue;
+    }
+    if (ch === '*') {
+      let n = 1; while (i + n < len && text[i + n] === '*') n++;
+      if (n > 3) { i += n; prevEsc = false; continue; }
+      const prev = i > 0 ? text[i - 1] : '', next = i + n < len ? text[i + n] : '';
+      if (/\d/.test(prev) && /\d/.test(next)) { i += n; prevEsc = false; continue; }
+      const { left: canOpen, right: canClose } = flank(prev, next);
+      let rem = n, closePos = i;
+      if (canClose) {
+        while (rem > 0) {
+          let k = -1, any = -1;
+          for (let j = stack.length - 1; j >= 0; j--) {
+            const f = stack[j];
+            if (f.type !== 'star' || closePos <= f.pos + f.len) continue;
+            if (any < 0) any = j;
+            if (f.len === rem || (rem === 3 && f.len < 3) || f.len === 3) { k = j; break; }
+          }
+          if (k < 0) k = any;
+          if (k < 0) break;
+          const f = stack[k], u = Math.min(rem, f.len);
+          const openAt = f.pos + f.len - u;
+          raw.push({ kind: u === 1 ? 'em' : u === 2 ? 'strong' : 'both', from: openAt, to: closePos + u, a: u, b: u });
+          if (f.len === u) stack.length = k; else { f.len -= u; stack.length = k + 1; }
+          rem -= u; closePos += u;
+        }
+      }
+      if (rem > 0 && canOpen) stack.push({ type: 'star', pos: closePos, len: rem });
+      i += n; prevEsc = false; continue;
+    }
+    i++; prevEsc = false;
   }
+  if (open && stack.length) {
+    const f = stack[0];
+    if (f.pos === 0 && (f.type === 'star' || f.type === 'under') && len > f.len && /\S/.test(text.slice(f.len))) {
+      raw.push({ kind: f.len === 1 ? 'em' : f.len === 2 ? 'strong' : 'both', from: 0, to: len, a: f.len, b: 0, open: true });
+    }
+  }
+  raw.sort((a, b) => a.from - b.from || b.to - a.to);
+  return raw;
+}
+function cachedPieces(text, open) {
+  const key = (open ? '1' : '0') + text;
+  const hit = parsedCache.get(key);
+  if (hit) { parsedCache.delete(key); parsedCache.set(key, hit); return hit; }
+  const res = scanInline(text, open);
+  parsedCache.set(key, res);
+  if (parsedCache.size > CACHE_LIMIT) parsedCache.delete(parsedCache.keys().next().value);
+  return res;
+}
+export function pieces(text, base = 0, out = [], { open = false } = {}) {
+  if (!text || !/[*_=~<\[\\]/.test(text)) return out;
+  const list = cachedPieces(text, open);
+  for (const p of list) out.push(base ? { ...p, from: p.from + base, to: p.to + base } : { ...p });
   return out;
 }
-// Emphasis that goes on over the end of a line, as in verse: what of it stands in each line, [{ i, kind, from, to, a, b, whole }]
+// Formatting that goes on over the end of a line, as in verse: what of it stands in each line, [{ i, kind, from, to, a, b, whole }]
 // counted in that line, with the signs only where it begins and ends; null when none does. rows: the lines of one paragraph.
 export function across(rows) {
-  if (rows.length < 2 || !rows.some((r) => /[*_]/.test(r))) return null;
+  if (rows.length < 2 || !rows.some((r) => HAS_SIGN.test(r))) return null;
   const at = []; let n = 0; for (const r of rows) { at.push(n); n += r.length + 1; }
   const out = []; let over = false;
-  for (const p of pieces(rows.join('\n'))) {
+  for (const p of pieces(rows.join('\n'), 0, [], { open: true })) {
     const first = at.findLastIndex((x) => x <= p.from), last = at.findLastIndex((x) => x < p.to);
     if (first === last) { out.push({ ...p, i: first, from: p.from - at[first], to: p.to - at[first] }); continue; }
-    if (!['em', 'strong', 'both'].includes(p.kind)) continue; over = true;
-    for (let i = first; i <= last; i++) { const from = i === first ? p.from - at[i] : 0, to = i === last ? p.to - at[i] : rows[i].length, a = i === first ? p.a : 0, b = i === last ? p.b : 0; if (to > from) out.push({ i, kind: p.kind, from, to, a, b, whole: [p.from, p.to] }); }
+    if (!FMT.has(p.kind)) continue; over = true;
+    for (let i = first; i <= last; i++) {
+      const from = i === first ? p.from - at[i] : 0, to = i === last ? p.to - at[i] : rows[i].length, a = i === first ? p.a : 0, b = i === last ? p.b : 0;
+      if (to > from) out.push({ i, kind: p.kind, from, to, a, b, ...(p.open && { open: true }), whole: [p.from, p.to] });
+    }
   }
   return over ? out : null;
 }
-// The same words with the emphasis closed at the end of each line and begun again in the next, for those who read line by line.
-const LEADS = /^(?:\s*>\s?)*(?:#{1,3}\s+|\s*(?:[-*+]|\d{1,9}[.)])\s+)?/;
-export const closed = (text) => text.replace(/[^\n]*\S[^\n]*(?:\n[^\n]*\S[^\n]*)+/g, (whole) => {
-  const lines = whole.split('\n'), leads = lines.map((l) => LEADS.exec(l)[0]), rows = lines.map((l, i) => l.slice(leads[i].length)), all = across(rows)?.filter((p) => p.whole); if (!all) return whole;
-  const sign = { em: '*', strong: '**', both: '***' }, put = rows.map(() => []);
-  for (const p of all) { if (!p.a) put[p.i].push([p.from, sign[p.kind]]); if (!p.b) put[p.i].push([p.to, sign[p.kind]]); }
-  return rows.map((r, i) => { let s = r; for (const [k, v] of put[i].sort((x, y) => y[0] - x[0])) s = s.slice(0, k) + v + s.slice(k); return leads[i] + s; }).join('\n');
+// The same words with multi-line or unclosed paragraph-opening formatting closed at the end of each line and begun again in the next, for those who read line by line.
+const LEADS = /^(?:\s*>\s?)*(?:#{1,3}\s+|\s*(?:[-*+]|\d{1,9}[.)])\s+|\s+)?/;
+const WRAP = { em: ['*', '*'], strong: ['**', '**'], both: ['***', '***'], u: ['<u>', '</u>'], mark: ['==', '=='], strike: ['~~', '~~'], sc: ['<span class="smallcaps">', '</span>'] };
+export const closed = (text) => text.replace(/[^\n]*\S[^\n]*(?:\n[^\n]*\S[^\n]*)*/g, (whole) => {
+  const ls = whole.split('\n'), leads = ls.map((l) => LEADS.exec(l)[0]), rows = ls.map((l, i) => l.slice(leads[i].length));
+  if (ls.length === 1) {
+    if (!HAS_SIGN.test(rows[0]) || /^#{1,3}\s/.test(ls[0]) || DEF.test(ls[0]) || pictureIn(ls[0])) return whole;
+    const p = pieces(rows[0], 0, [], { open: true }).find((x) => x.open);
+    if (!p) return whole;
+    let end = rows[0].length; while (end > p.a && /\s/.test(rows[0][end - 1])) end--;
+    return leads[0] + rows[0].slice(0, end) + WRAP[p.kind][1] + rows[0].slice(end);
+  }
+  const all = across(rows)?.filter((p) => p.whole); if (!all) return whole;
+  const opens = rows.map(() => new Map()), closes = rows.map(() => new Map());
+  const add = (map, k, v) => { const a = map.get(k); if (a) a.push(v); else map.set(k, [v]); };
+  for (const p of all) {
+    const [o, c] = WRAP[p.kind], r = rows[p.i];
+    let from = p.from, to = p.to;
+    if (!p.a) while (from < to - p.b && /\s/.test(r[from])) from++;
+    if (!p.b) while (to > from + p.a && /\s/.test(r[to - 1])) to--;
+    if (to <= from) continue;
+    if (!p.a) add(opens[p.i], from, o);
+    if (!p.b) add(closes[p.i], to, c);
+  }
+  return rows.map((r, i) => {
+    const spots = [...new Set([...opens[i].keys(), ...closes[i].keys()])].sort((a, b) => b - a);
+    let s = r;
+    for (const k of spots) {
+      const ins = (closes[i].get(k)?.toReversed().join('') || '') + (opens[i].get(k)?.join('') || '');
+      s = s.slice(0, k) + ins + s.slice(k);
+    }
+    return leads[i] + s;
+  }).join('\n');
 });
 // Of [[target|words]] the words are read, of [[Folder/Note]] the name, of [words](address) the words. a and b: what stands
 // before and after them. Nothing to read between them is no link: it stays as written.
@@ -152,12 +320,16 @@ export function summaryOf(text) {
   const all = WORTH.flatMap((k) => found.has(k) ? [found.get(k).join(', ')] : []).join(' · ');
   return all.length > 90 ? all.slice(0, 89).trimEnd() + '…' : all;
 }
-export const LEAD = { h: /^#{1,3}\s+/, q: /^>\s?/, li: LI };
+export const LEAD = { h: /^#{1,3}\s+/, q: /^(?:>\s?)+/, li: LI };
 // What of a line the page does not show, as [from, to]: the signs of italics, of a quotation, a heading, a dash, the stroke
 // before a sign that is meant, notes and the numbers of footnotes. name: it is a chapter's, so nothing in front is a sign.
 export function unseen(text, name) {
   const lead = name ? '' : (DEF.exec(text) || Object.values(LEAD).map((re) => re.exec(text)).find(Boolean))?.[0] || '', off = [[0, LI.exec(text)?.[2] ? 0 : lead.length]];
-  for (const p of pieces(text.slice(lead.length), lead.length)) if (p.kind === 'esc') off.push([p.from, p.from + 1]); else if (p.a) off.push([p.from, p.from + p.a], [p.to - p.b, p.to]); else if (p.kind !== 'cite') off.push([p.from, p.to]);
+  for (const p of pieces(text.slice(lead.length), lead.length, [], { open: !name && !/^#{1,3}\s/.test(text) && !DEF.test(text) })) {
+    if (p.kind === 'esc') off.push([p.from, p.from + 1]);
+    else if (p.a || p.b) { if (p.a) off.push([p.from, p.from + p.a]); if (p.b) off.push([p.to - p.b, p.to]); }
+    else if (p.kind !== 'cite') off.push([p.from, p.to]);
+  }
   return off.sort((x, y) => x[0] - y[0]);
 }
 export function shown(text, off = unseen(text), from = 0, to = text.length) {
@@ -187,9 +359,9 @@ class Picture extends WidgetType {
   toDOM(view) { return this.draw(this.name, view); }
   ignoreEvent() { return false; }
 }
-const HIDE = Decoration.replace({}), TALL = Decoration.mark({ class: 'ed-tall' }), EM = Decoration.mark({ class: 'ed-em' }), STRONG = Decoration.mark({ class: 'ed-strong' }), SIGN = Decoration.mark({ class: 'ed-sign' }), BEFORE = Decoration.mark({ class: 'ed-before', inclusiveStart: true }), IN = Decoration.mark({ class: 'ed-indent' }), DOT = Decoration.replace({ widget: new Sign('ed-dot', '•') });
+const HIDE = Decoration.replace({}), TALL = Decoration.mark({ class: 'ed-tall' }), EM = Decoration.mark({ class: 'ed-em' }), STRONG = Decoration.mark({ class: 'ed-strong' }), U = Decoration.mark({ class: 'ed-u' }), HL = Decoration.mark({ class: 'ed-hl' }), STRIKE = Decoration.mark({ class: 'ed-strike' }), SC = Decoration.mark({ class: 'ed-sc' }), SIGN = Decoration.mark({ class: 'ed-sign' }), BEFORE = Decoration.mark({ class: 'ed-before', inclusiveStart: true }), IN = Decoration.mark({ class: 'ed-indent' }), DOT = Decoration.replace({ widget: new Sign('ed-dot', '•') });
 // The end of the last word and what closes it; one letter where a line may end between any two.
-const LAST = /(?:[^\s\p{sc=Han}\p{sc=Hira}\p{sc=Kana}\p{sc=Hang}\p{sc=Thai}\p{sc=Laoo}\p{sc=Khmr}\p{sc=Mymr}]{1,16}|\S\p{M}*[\u0E33\u0EB3]?[^\s\p{L}\p{N}]{0,3})$/u, STOPS = /^[^\s\p{L}\p{N}[*_<@\\]{0,4}/u;
+const LAST = /(?:[^\s\p{sc=Han}\p{sc=Hira}\p{sc=Kana}\p{sc=Hang}\p{sc=Thai}\p{sc=Laoo}\p{sc=Khmr}\p{sc=Mymr}]{1,16}|\S\p{M}*[\u0E33\u0EB3]?[^\s\p{L}\p{N}]{0,3})$/u, STOPS = /^[^\s\p{L}\p{N}[*_<@\\=~]{0,4}/u;
 const KEEP = Decoration.mark({ class: 'ed-keep', inclusiveStart: true, inclusiveEnd: true });
 // What goes on behind a sign without a space: the rest of a word, and one letter where a line may end between any two.
 const NEXT = /^(?:(?:(?![\p{sc=Han}\p{sc=Hira}\p{sc=Kana}\p{sc=Hang}\p{sc=Thai}\p{sc=Laoo}\p{sc=Khmr}\p{sc=Mymr}])[\p{L}\p{M}\p{N}’']){1,16}|[\p{L}\p{N}]\p{M}*)?/u;
@@ -207,13 +379,13 @@ export function holds(text, begin, signs) {
 }
 // Signs that others draw in the line: (state) => [{ from, to, own }], as they stand.
 export const signs = Facet.define();
-// The paragraphs among these lines in which emphasis goes on from one line to the next: line number → what stands in it, by its places in the text.
+// The paragraphs among these lines in which formatting goes on from one line to the next: line number → what stands in it, by its places in the text.
 function woven(doc, all) {
-  const found = new Map(), goes = (kind, l) => (kind === 'q' ? /^>\s?\S/.test(l.text) && !CALL.test(l.text) : /\S/.test(l.text) && !/^(?:#{1,3}\s|>|\[\^[^\]\s]+\]:|\uE000)/.test(l.text) && !LI.test(l.text) && !/^\s*\*\s?\*\s?\*\s*$/.test(l.text) && !pictureIn(l.text));
+  const found = new Map(), goes = (kind, l) => (kind === 'q' ? /^>\s?\S/.test(l.text) && !CALL.test(l.text) : kind === 'li' ? UNDER.test(l.text) && !LI.test(l.text) : /\S/.test(l.text) && !/^(?:#{1,3}\s|>|\[\^[^\]\s]+\]:|\uE000)/.test(l.text) && !item(l.text, true, false) && !/^\s*\*\s?\*\s?\*\s*$/.test(l.text) && !pictureIn(l.text));
   const lead = (kind, l) => (kind === 'q' || kind === 'li' ? LEAD[kind].exec(l.text)?.[0].length || 0 : 0);
   let own = [], kind = null;
   const end = () => {
-    if (own.length && own.some((x) => /[*_]/.test(x.l.text))) {
+    if (own.length && own.some((x) => HAS_SIGN.test(x.l.text))) {
       for (let n = own.at(-1).l.number + 1, most = 60; n <= doc.lines && most--; n++) { const l = doc.line(n); if (!goes(kind, l)) break; own.push({ l, lead: lead(kind === 'q' ? 'q' : 'line', l) }); }
       const parts = across(own.map((x) => x.l.text.slice(x.lead))); if (parts) { const at = own.map((x) => x.l.from + x.lead), sum = []; let n = 0; for (const x of own) { sum.push(n); n += x.l.length - x.lead + 1; } const place = (k) => { const i = sum.findLastIndex((s) => s <= k); return at[i] + k - sum[i]; };
         own.forEach((x) => found.set(x.l.number, [])); for (const { i, ...p } of parts) found.get(own[i].l.number).push({ ...p, from: at[i] + p.from, to: at[i] + p.to, ...(p.whole && { whole: p.whole.map(place) }) }); }
@@ -242,6 +414,8 @@ export function setting(o = {}) {
   const draw = (view, sel, live) => {
     const st = view.state, deco = [], held = [], atoms = new RangeSetBuilder(), over = (at, all) => o.still ? () => false : (a, b) => at.ranges.some((r) => (all || !r.empty) && r.from <= b && r.to >= a), touch = over(st.selection, true), placed = over(sel, live);   // placed: what only a caret you put there opens, and not while the button is down
     const near = view.visibleRanges, from = near[0]?.from ?? 0, to = near.at(-1)?.to ?? 0, all = directions(st, lines(st, from, to)), spread = woven(st.doc, all), others = st.facet(signs).flatMap((f) => f(st));
+    const wordAnchor = (p) => p.kind === 'note' && /^ax-word-(start|end) \d+\b/.test(p.text);
+    const wordStarts = new Map();
     let hang = [];                                   // how far in the last item stands: its class, and the room for its number
     let start = -1;                                  // the end of the last line that shows, while hidden ones follow it
     let fold = null, call = null;                    // the properties of the chapter we are in, the callout we are in
@@ -279,10 +453,22 @@ export function setting(o = {}) {
       if (li) {                                        // its sign stands before it; a dash shows as the dot it prints as, until the caret comes
         const a = line.from + li.search(/\S/); if (a > line.from) deco.push(IN.range(line.from, a)); deco.push(BEFORE.range(a, line.from + lead)); if (!/\d/.test(li)) deco.push((touch(line.from, line.to) ? SIGN : DOT).range(a, a + 1));
       } else if (lead) deco.push((touch(line.from, line.to) || (called && placed(remark.from, remark.to)) ? SIGN : HIDE).range(line.from, line.from + lead));
-      const parts = spread.get(line.number) || pieces(line.text.slice(lead + off, pic ? pic.b : undefined), line.from + lead + off), raised = [...parts.filter((p) => p.kind === 'note' || p.kind === 'ref'), ...others.filter((s) => s.from >= line.from + lead + off && s.to <= line.to)].map((s) => ({ from: s.from - line.from, to: s.to - line.from, own: s.own }));
+      const openPara = !x.e && !pic && !remark && (kind === 'p' || kind === 'li' || (kind === 'q' && x.prev !== 'q'));
+      const parts = spread.get(line.number) || pieces(line.text.slice(lead + off, pic ? pic.b : undefined), line.from + lead + off, [], { open: openPara }), raised = [...parts.filter((p) => (p.kind === 'note' && !wordAnchor(p)) || p.kind === 'ref'), ...others.filter((s) => s.from >= line.from + lead + off && s.to <= line.to)].map((s) => ({ from: s.from - line.from, to: s.to - line.from, own: s.own }));
       for (const p of parts) if (p.a || p.b || p.kind === 'esc') raised.push(...tight(line.text, { ...p, from: p.from - line.from, to: p.to - line.from }));
       if (raised.length) for (const [a, b] of holds(line.text, lead + off, raised.sort((p, q) => p.from - q.from))) held.push(KEEP.range(line.from + a, line.from + b));
       for (const p of parts) {
+        if (wordAnchor(p)) {
+          const [, side, id] = /^ax-word-(start|end) (\d+)/.exec(p.text);
+          if (side === 'start') wordStarts.set(id, p.to); else wordStarts.delete(id);
+          atoms.add(p.from, p.to, WHOLE); deco.push(HIDE.range(p.from, p.to)); continue;
+        }
+        if (p.kind === 'note' && p.text.startsWith('Word')) {
+          const signed = signedNote(p.text, line.text.slice(p.to - line.from));
+          if (signed?.parent != null) { atoms.add(p.from, p.to, WHOLE); deco.push(HIDE.range(p.from, p.to)); continue; }
+          const began = signed && wordStarts.get(signed.key);
+          if (began != null && began < p.from) deco.push(Decoration.mark({ class: 'ed-commented' }).range(began, p.from));
+        }
         if ((p.kind === 'note' && !p.text.startsWith('ax-')) || p.kind === 'ref') atoms.add(p.from, p.to, WHOLE);   // the caret goes past it in one step
         if (p.kind === 'note') deco.push(Decoration.replace({ widget: new Sign('ed-mark', '', String(p.from)) }).range(p.from, p.to));
         else if (p.kind === 'ref') deco.push(Decoration.replace({ widget: new Sign('ed-ref' + (/\[\^[^\]\s]+\]$/.test(line.text.slice(0, p.from - line.from)) ? ' ed-and' : ''), o.refs?.(p.id, p.from, st) || p.id, p.id) }).range(p.from, p.to));
@@ -294,8 +480,17 @@ export function setting(o = {}) {
           const at = !on && st.sliceDoc(p.from, p.from + 2) === '[[' && st.sliceDoc(a, b).indexOf('#'); if (at > 0) deco.push(Decoration.replace({ widget: new Sign('ed-sub', ' › ') }).range(a + at, a + at + (st.sliceDoc(a + at + 1, a + at + 2) === '^' ? 2 : 1)));
         }
         else {
-          const on = touch(...(p.whole || [p.from, p.to])), sign = on ? SIGN : HIDE; if (p.kind !== 'strong') deco.push(EM.range(p.from + p.a, p.to - p.b)); if (p.kind !== 'em') deco.push(STRONG.range(p.from + p.a, p.to - p.b));
-          if (p.a) deco.push(sign.range(p.from, p.from + p.a)); if (p.b) deco.push(sign.range(p.to - p.b, p.to));
+          const on = touch(...(p.whole || [p.from, p.to])), sign = on ? SIGN : HIDE, a = p.from + p.a, b = p.to - p.b;
+          if (b > a) {
+            if (p.kind === 'em' || p.kind === 'both') deco.push(EM.range(a, b));
+            if (p.kind === 'strong' || p.kind === 'both') deco.push(STRONG.range(a, b));
+            if (p.kind === 'u') deco.push(U.range(a, b));
+            if (p.kind === 'mark') deco.push(HL.range(a, b));
+            if (p.kind === 'strike') deco.push(STRIKE.range(a, b));
+            if (p.kind === 'sc') deco.push(SC.range(a, b));
+          }
+          if (p.a) deco.push(sign.range(p.from, a));
+          if (p.b) deco.push(sign.range(b, p.to));
         }
       }
     }
