@@ -312,6 +312,7 @@ export function mount(main, _route, ctx) {
     if (!rendered) return;
     const { layout } = rendered;
     lastLayout = layout;
+    const focusedDate = overlay.contains(document.activeElement) ? document.activeElement.dataset?.date || null : null;
 
     overlay.replaceChildren();
 
@@ -552,6 +553,8 @@ export function mount(main, _route, ctx) {
     if (editingDate) {
       const candle = layout.candles.find(c => c.slot.date === editingDate);
       if (candle) overlay.append(buildPopover(candle, layout));
+    } else if (focusedDate) {
+      overlay.querySelector(`.cd-hit[data-date="${focusedDate}"]`)?.focus({ preventScroll: true });
     }
   }
 

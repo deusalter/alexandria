@@ -55,6 +55,7 @@ await check('pressing a candle trims or removes a sitting with one Step back', a
   await p.clock.setFixedTime(new Date('2026-12-26T22:00:00Z'));
   await p.evaluate(() => { location.hash = '#your-reading'; });
   await p.waitForSelector('.cd-hit');
+  await p.waitForFunction(() => document.querySelector('.cd-book-left')?.textContent?.includes('left'));
   await p.locator('.cd-hit').first().click();
   await p.waitForSelector('.cd-pop');
   // Trim 5 min from the 25-min sitting (55 min -> 50 min)
