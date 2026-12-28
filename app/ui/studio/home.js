@@ -227,9 +227,9 @@ export function mountHome(host, route, ctx) {
     return k === 'essay' || k === 'essays' || k === 'paper';
   };
   const proseOf = (n) => draft?.texts?.[nn(n)]?.text || '';
-  const planNow = (n) => planKeeper.viewOf(msId, n, plansByN.get(Number(n)) || null);
+  const planNow = (n) => planKeeper.planOf(msId, n, plansByN.get(Number(n)) || null);
   const syncPlanInMap = (n) => {
-    const v = planKeeper.viewOf(msId, n, plansByN.get(Number(n)) || null);
+    const v = planKeeper.planOf(msId, n, plansByN.get(Number(n)) || null);
     plansByN.set(Number(n), v);
     return v;
   };
@@ -637,7 +637,7 @@ export function mountHome(host, route, ctx) {
               type: 'button',
               class: 'tb-conflict-btn is-quiet',
               onclick: () => {
-                planKeeper.takeServer(msId, n);
+                planKeeper.useOther(msId, n);
                 syncPlanInMap(n);
                 setStatus('Loaded the other version.');
                 renderCardSlot();
