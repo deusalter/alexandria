@@ -203,7 +203,7 @@ async function one(P, path, naming) {
       sayUndo('In the trash.', async () => {
         const back = await api('POST', '/api/templates/restore', { id: gone.trashedTo });
         go(toTemplate(back.template.id));
-      });
+      }, 'trash:' + gone.trashedTo);
     } catch (e) {
       failed(e);
     }

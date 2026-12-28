@@ -18,7 +18,7 @@ import { menuOpen } from './menu.js';
 import { dress, fetchRest, fetchScreen, screen } from './loader.js';
 import { comes } from './mind/travel.js';
 import { drawFurniture } from './page.js';
-import { announce, breathing, nothing } from './pieces.js';
+import { announce, breathing, clearToastOnSurface, nothing } from './pieces.js';
 import { places } from './places/index.js';
 import { dayOf, opensHere } from './morning.js';
 import { PLACES, back, go, placeName, push, replace, savedScroll, standing, startRouter, trail } from './router.js';
@@ -232,6 +232,7 @@ function render(options = {}) {
     if (restore && typeof restore === 'object' && restore.held) seedHeld(restore.held);
     else remember(keepScroll && main);
   }
+  if (from && from !== r.surface) clearToastOnSurface(r.surface);
   document.documentElement.dataset.surface = r.surface;
   askOnRedraw(stays);
   if (!stays) {

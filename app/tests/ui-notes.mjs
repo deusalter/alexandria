@@ -315,6 +315,20 @@ try {
     await page.click('.nc-foot >> text=Trash');
     await page.click('.tr-row:has-text("Sunny wall") >> text=Put back');
     await waitForCondition(() => has('Garden/Beds/Sunny wall.md'), 'it did not come back');
+    await waitForCondition(() => page.evaluate(() => document.getElementById('toast')?.hidden === true), 'Put back clears the stale In the trash Undo toast');
+    // A foot message never outlives the place it speaks of.
+    await page.evaluate(() => { location.hash = '#human-memory/n/Garden/Beds/Sunny%20wall.md'; });
+    await page.waitForSelector('.ns-head .nc-more');
+    await page.click('.ns-head .nc-more');
+    await page.click('.mind-menu >> text=Move to the trash');
+    await page.waitForSelector('#toast >> text=Undo');
+    await page.evaluate(() => { location.hash = '#library'; });
+    await page.waitForSelector('.lib-lead');
+    await waitForCondition(() => page.evaluate(() => document.getElementById('toast')?.hidden === true), 'leaving Notes clears the foot toast');
+    await page.evaluate(() => { location.hash = '#human-memory/trash'; });
+    await page.waitForSelector('.tr-row:has-text("Sunny wall")');
+    await page.click('.tr-row:has-text("Sunny wall") >> text=Put back');
+    await waitForCondition(() => has('Garden/Beds/Sunny wall.md'), 'it came back after leaving and returning');
     // Another has its name by then: it stands beside that one, and you are told under what name.
     const post = async (to, body) => must((await fetch(srv.baseUrl + to, { method: 'POST', headers: { ...srv.headers, 'content-type': 'application/json' }, body: JSON.stringify(body) })).ok, to);
     await post('/api/notes/trash', { path: 'Garden/Beds/Sunny wall.md' });
