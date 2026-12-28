@@ -145,6 +145,7 @@ html[data-light=night] .at-leaf { box-shadow: 0 calc(12 * var(--u)) calc(34 * va
   transform: var(--ov-base, none);
   transition: opacity var(--ov-out) var(--ease, cubic-bezier(.2, .7, .2, 1)), display var(--ov-out) allow-discrete;
 }
+.ov[data-ov-instant-hide="true"][hidden] { display: none; transition: none; }
 .ov[data-ov-leaving] {
   opacity: 0;
   transform: var(--ov-base, ) translate3d(var(--ov-x), var(--ov-y), 0) scale(var(--ov-s));

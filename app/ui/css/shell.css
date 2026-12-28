@@ -234,7 +234,7 @@ html[data-surface=graph] body.hand-open .graph-stage { margin-right: var(--hand-
 @media (min-width: 75em) { body.hand-open .rt-strip { left: calc((100vw - var(--hand-w)) / 2); max-width: calc(100vw - var(--hand-w) - 2 * var(--s-3)); } }
 body.hand-open #two { right: calc(var(--hand-w) + var(--s-3)); }
 body { --hand-w: min(calc(340 * var(--u)), 60vw); }
-#hand { position: fixed; top: var(--bar-h); right: 0; bottom: 0; box-sizing: border-box; width: var(--hand-w); z-index: 28; overflow-y: auto; background: var(--leaf); color: var(--ink); border-left: 1px solid var(--ink); padding: var(--s-4) var(--s-4) var(--s-6); font-family: var(--f-label); overflow-wrap: break-word; }
+#hand { position: fixed; top: var(--bar-h); right: 0; bottom: 0; box-sizing: border-box; width: var(--hand-w); z-index: 28; overflow-y: auto; contain: layout style; background: var(--leaf); color: var(--ink); border-left: 1px solid var(--ink); padding: var(--s-4) var(--s-4) var(--s-6); font-family: var(--f-label); overflow-wrap: break-word; }
 :where(#hand) :is(p, ol, h2, h3) { margin: 0; padding: 0; }
 .hand-head { display: flex; justify-content: space-between; align-items: center; gap: var(--s-3); }
 .hand-head h2 { font: var(--title-style) var(--title-weight) var(--t-5)/var(--l-5) var(--f-display); letter-spacing: -.012em; }
