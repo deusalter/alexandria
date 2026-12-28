@@ -413,7 +413,7 @@ export function mountDetails(page, app, w) {
         f: loc.f,
         page: loc.page,
         chapter: loc.chapter,
-        chapLabel: loc.chapter && !pageRange(loc.chapter.label) ? cleanChapterLabel(loc.chapter.label) : '',
+        chapLabel: loc.chapter?.label && !pageRange(loc.chapter.label) ? cleanChapterLabel(loc.chapter.label) : '',
         hasNote: !!(a.note && a.note.trim()),
       };
     }).sort((a, b) => a.f - b.f || String(a.date || '').localeCompare(String(b.date || '')));
@@ -755,7 +755,7 @@ export function mountDetails(page, app, w) {
   function renderTabs() {
     const slips = model.slips;
     const noteCount = slips.filter(a => a.hasNote).length;
-    const chCount = pageModel.chapters.length;
+    const chCount = pageModel.chapters.filter(c => c.label).length;
     const items = [];
     if (slips.length) {
       items.push(['marks', count(slips.length, 'mark')]);
@@ -920,10 +920,10 @@ export function mountDetails(page, app, w) {
       return;
     }
 
-    // Chapters / sections list
+    // Chapters / sections list (unnamed texts still count for pages, but have no row in the list)
     const scroller = h('div', { class: 'bs-chaps', role: 'list' });
     const currentId = store.get('last.' + w.id, null) || store.get('place.' + w.id, null)?.textId;
-    const chaps = pageModel.chapters;
+    const chaps = pageModel.chapters.filter(c => c.label);
     if (!chaps.length) {
       if (!pageModel.hasPages) return;
       // Picture-only scan without chapter headings: offer evenly spaced page landmarks
@@ -1195,7 +1195,7 @@ export function mountDetails(page, app, w) {
         return;
       }
       const loc = pageModel.chapterAtFraction(hit.frac);
-      const label = loc?.chapter && !pageRange(loc.chapter.label)
+      const label = loc?.chapter?.label && !pageRange(loc.chapter.label)
         ? `${cleanChapterLabel(loc.chapter.label)} · p. ${pageModel.formatPage(loc.page)}`
         : `p. ${pageModel.formatPage(pageModel.pageForFraction(hit.frac))}`;
       hoverPage = { frac: hit.frac, page: loc?.page || pageModel.pageForFraction(hit.frac), chapter: loc?.chapter || null, label };
@@ -1301,7 +1301,8 @@ export function mountDetails(page, app, w) {
       return;
     }
     // No marks: arrow keys sweep through chapters / pages of the book
-    const chaps = pageModel.chapters;
+    const named = pageModel.chapters.filter(c => c.label);
+    const chaps = named.length ? named : pageModel.chapters;
     if (!chaps.length) {
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); app.go(openTarget(w.id)); }
       return;
@@ -1310,10 +1311,11 @@ export function mountDetails(page, app, w) {
       clearKeyBand();
       keyChapIdx = (next + chaps.length) % chaps.length;
       const c = chaps[keyChapIdx];
-      hoverPage = { frac: c.f0, page: c.startPage, chapter: c, label: (pageRange(c.label) ? '' : `${cleanChapterLabel(c.label)} · `) + `p. ${pageModel.formatPage(c.startPage)}` };
+      const hasName = Boolean(c.label && !pageRange(c.label));
+      hoverPage = { frac: c.f0, page: c.startPage, chapter: c, label: (hasName ? `${cleanChapterLabel(c.label)} · ` : '') + `p. ${pageModel.formatPage(c.startPage)}` };
       syncChapterHover();
       drawBook();
-      liveStatus.textContent = pageRange(c.label) ? hoverPage.label : `${cleanChapterLabel(c.label)}, page ${pageModel.formatPage(c.startPage)}.`;
+      liveStatus.textContent = hasName ? `${cleanChapterLabel(c.label)}, page ${pageModel.formatPage(c.startPage)}.` : `Page ${pageModel.formatPage(c.startPage)}.`;
     };
     if (e.key === 'ArrowDown' || e.key === 'ArrowRight') { e.preventDefault(); moveChap(keyChapIdx + 1); }
     else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') { e.preventDefault(); moveChap(keyChapIdx - 1); }
@@ -1345,10 +1347,11 @@ export function mountDetails(page, app, w) {
         if (dead || !ch?.blocks?.length) return;
         chapterCache.set(pickChapter.id, ch);
         const paras = ch.blocks.filter(b => b.text && b.text.trim().length > 20 && !/^PERSONS OF THE DIALOGUE:/i.test(b.text));
+        const exTitle = (ch.title && ch.title !== pickChapter.id ? ch.title : '') || pickChapter.label || '';
         if (model.progress > 0) {
           const first = (paras[0]?.text || '').trim();
           const cut = first.match(/^.{60,220}?[.!?]["”’]?(?=\s|$)/)?.[0] || first.slice(0, 210);
-          excerpt = { kind: 'paused', textId: pickChapter.id, title: ch.title || pickChapter.label, lines: [cut], loaded: true };
+          excerpt = { kind: 'paused', textId: pickChapter.id, title: exTitle, lines: [cut], loaded: true };
         } else {
           const picked = [];
           let totalLen = 0;
@@ -1358,7 +1361,7 @@ export function mountDetails(page, app, w) {
             picked.push(t.length > 360 ? (t.match(/^.{80,340}?[.!?]["”’]?(?=\s|$)/)?.[0] || t.slice(0, 340) + '…') : t);
             totalLen += t.length;
           }
-          excerpt = { kind: 'opening', textId: pickChapter.id, title: ch.title || pickChapter.label, lines: picked, loaded: true };
+          excerpt = { kind: 'opening', textId: pickChapter.id, title: exTitle, lines: picked, loaded: true };
         }
         renderFocus();
       }).catch(() => {});

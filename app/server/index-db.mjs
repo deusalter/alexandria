@@ -5807,14 +5807,27 @@ export class ArchiveIndex extends EventEmitter {
 
     // The light corpus only loads the opening text. Books whose contents list omits,
     // duplicates, reorders, or miscounts any chapter still need the Reader's exact chapter list.
-    const pageChapters = db.prepare('SELECT id, chars FROM texts WHERE dir_name = ? ORDER BY seq ASC, file_name ASC');
+    const tocTextIds = (list, out = new Set()) => {
+      for (const t of list || []) {
+        const lbl = String(t?.label || '').trim();
+        if (t?.textId && lbl && lbl !== t.textId) out.add(t.textId);
+        if (Array.isArray(t?.children)) tocTextIds(t.children, out);
+      }
+      return out;
+    };
+    const pageChapters = db.prepare('SELECT id, chars, title, label FROM texts WHERE dir_name = ? ORDER BY seq ASC, file_name ASC');
     for (const [dir, w] of workByDir) {
       if (!w.chapterCount) continue;
       const rows = pageChapters.all(dir);
       const matchesToc = Array.isArray(w.toc) && w.toc.length === rows.length &&
         rows.every((r, i) => w.toc[i]?.textId === r.id && (Number(w.toc[i]?.chars) || 0) === (Number(r.chars) || 0));
       if (!matchesToc) {
-        w.pageChapters = rows.map(t => [t.id, t.chars]);
+        const inToc = tocTextIds(w.toc);
+        w.pageChapters = rows.map(t => {
+          if (inToc.has(t.id)) return [t.id, t.chars];
+          const heading = [t.title, t.label].map(s => String(s || '').trim()).find(s => s && s !== t.id);
+          return heading ? [t.id, t.chars, heading] : [t.id, t.chars];
+        });
       }
     }
 

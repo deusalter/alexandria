@@ -120,18 +120,16 @@ export function mount(main, _route, ctx) {
     const place = store.get('place.' + w.id, null);
     const chapterId = place?.textId || store.get('last.' + w.id, null) || w.anchorTexts?.[0] || w.toc?.[0]?.textId || '';
     const ch = chapterId ? A.get(chapterId) : null;
-    const tocEntry = chapterId && w.toc ? w.toc.find(t => t.textId === chapterId) : null;
+    const pm = chapterId ? createBookPageModel(w) : null;
+    const pmEntry = pm?.byId.get(chapterId) || null;
     let placeFrac = Number.isFinite(place?.book) && place.book > 0 ? place.book
       : Number.isFinite(w.progress) && w.progress > 0 ? w.progress : 0;
-    if (!placeFrac && chapterId) {
-      const m = createBookPageModel(w);
-      const e = m.byId.get(chapterId);
-      if (e) placeFrac = Math.max(0.02, e.f0);
-    }
+    if (!placeFrac && pmEntry) placeFrac = Math.max(0.02, pmEntry.f0);
+    const rawChTitle = ch?.title || ch?.short || ch?.label || pmEntry?.label || '';
     return {
       work: w,
       chapterId,
-      chapterTitle: ch?.title || ch?.short || ch?.label || tocEntry?.label || '',
+      chapterTitle: rawChTitle && rawChTitle !== chapterId ? rawChTitle : '',
       placeFrac: Math.max(0.02, Math.min(0.98, placeFrac || 0.04)),
       href: openTarget(w.id) || ('#reader/' + encodeURIComponent(chapterId || w.id)),
     };

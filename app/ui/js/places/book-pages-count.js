@@ -1,26 +1,52 @@
 export const formatPage = n => Math.max(1, Math.round(Number(n) || 1)).toLocaleString('en-US');
 
-/** Deduplicated chapter list in reading order from a work's toc (or anchorTexts). */
-export function chaptersOf(w) {
-  if (w.pageChapters?.length) {
-    const labels = new Map();
-    for (const t of w.toc || []) {
-      if (t?.textId && !labels.has(t.textId) && t.label) labels.set(t.textId, t.label);
+const cleanLabel = (raw, id) => {
+  const s = String(raw || '').trim();
+  return s && s !== id ? s : '';
+};
+
+/** Walk a possibly nested toc tree (entry.children), returning entries in reading order and a textId -> label map. */
+function walkToc(list, labels, entries, parentLabel = '') {
+  for (const t of list || []) {
+    if (!t) continue;
+    const lbl = cleanLabel(t.label, t.textId);
+    if (t.textId) {
+      if (lbl) {
+        const prev = labels.get(t.textId);
+        // Prefer a child label that refines its parent on the same textId (e.g. "Inferno: Canto I" under "INFERNO"),
+        // while keeping a parent heading over a parenthetical subtitle like "(Supplied by ...)".
+        const refines = prev && parentLabel && prev.toLowerCase() === parentLabel.toLowerCase() &&
+          !/^\(/.test(lbl) && lbl.toLowerCase().startsWith(parentLabel.toLowerCase());
+        if (!prev || refines) labels.set(t.textId, lbl);
+      }
+      entries.push(t);
     }
-    return w.pageChapters.map(([id, chars]) => ({
+    if (Array.isArray(t.children) && t.children.length) {
+      walkToc(t.children, labels, entries, lbl || parentLabel);
+    }
+  }
+}
+
+/** Deduplicated chapter list in reading order from a work's pageChapters / nested toc (or anchorTexts). Never falls back to raw ids. */
+export function chaptersOf(w) {
+  const labels = new Map();
+  const flatToc = [];
+  walkToc(w.toc, labels, flatToc);
+  if (w.pageChapters?.length) {
+    return w.pageChapters.map(([id, chars, heading]) => ({
       id,
       chars: Math.max(0, Number(chars) || 0),
-      label: String(labels.get(id) || '').trim() || id,
+      label: cleanLabel(labels.get(id) || heading, id),
     }));
   }
   const seen = new Set();
   const out = [];
-  for (const t of w.toc || []) {
-    if (!t || !t.textId || seen.has(t.textId)) continue;
+  for (const t of flatToc) {
+    if (!t.textId || seen.has(t.textId)) continue;
     seen.add(t.textId);
     out.push({
       id: t.textId,
-      label: String(t.label || '').trim() || t.textId,
+      label: cleanLabel(labels.get(t.textId) || t.label, t.textId),
       chars: Math.max(0, Number(t.chars) || 0),
     });
   }
@@ -28,7 +54,7 @@ export function chaptersOf(w) {
     for (const id of w.anchorTexts) {
       if (!id || seen.has(id)) continue;
       seen.add(id);
-      out.push({ id, label: id, chars: 0 });
+      out.push({ id, label: '', chars: 0 });
     }
   }
   return out;
