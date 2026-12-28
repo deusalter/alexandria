@@ -130,18 +130,20 @@ export function layoutMargins(P, { view = null, tethers = true, skipBook = false
     // Beside its own lines a note needs no sign; signs stay where a narrow page keeps notes in a leaf, or if an item is forced across the spread.
     for (const it of items) if (!it._shown) { if (it.el.dataset.no) delete it.el.dataset.no; const m = it.last?.(); if (m?.dataset.no) delete m.dataset.no; }
     // One that is open in a leaf keeps its sign, and those after it theirs.
-    const lent = lentOf(side); let sideOwn = 0;
+    const lent = lentOf(side); let sideOwn = 0, hasSign = false;
     const before = (it) => lent.filter((x) => (x.y - it._y || x.order - (it.order || 0) || x.at - P.items.right.indexOf(it)) < 0).length;
     for (const it of shown) if (/^(yours|back)$/.test(it.kind)) {
       const far = Boolean(view?.spread && ((it._ar.left < view.middle) !== (side === 'left')));
       if (far || (skipBook && it.kind === 'yours')) {
         it.el.dataset.no = it.kind === 'yours' ? SIGNS[(own + sideOwn++ + before(it)) % SIGNS.length] : ++no;
+        hasSign = true;
         const m = it.last?.(); if (m) m.dataset.no = it.el.dataset.no;
       } else {
         if (it.el.dataset.no) delete it.el.dataset.no;
         const m = it.last?.(); if (m?.dataset.no) delete m.dataset.no;
       }
     }
+    P[side].classList.toggle('signed', hasSign);
     own += sideOwn + lent.length;
     const measure = () => shown.forEach((it) => { it._h = tall(it); });
     // Each beside its line or below the one before it; at the foot of a page the last ones rise as far as they must.

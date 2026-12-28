@@ -175,7 +175,7 @@ html[data-theme] .book:is(.turned, .leaf-turned).close .book-title ~ :is(.chap, 
 /* On a low page the name leaves room for the first words. */
 @media (max-height: 560px) { html[data-theme] .book:is(.turned, .leaf-turned) .text-head { --title-low: calc(34 * var(--u, 1px)); margin-bottom: var(--line); } html[data-theme] .book:is(.turned, .leaf-turned) p.drop { --initial: 3; } }
 /* It reaches a little to the left when signs stand beside it, or it would cut them off. */
-.book.turned .margin.right.brim:has([data-no]) { position: relative; left: calc(-22px * var(--ax-scale, 1)); margin-right: calc(-22px * var(--ax-scale, 1)); } .book.turned .margin.right.brim:has([data-no]) > * { left: 22px; }
+.book.turned .margin.right.brim.signed { position: relative; left: calc(-22px * var(--ax-scale, 1)); margin-right: calc(-22px * var(--ax-scale, 1)); } .book.turned .margin.right.brim.signed > * { left: 22px; }
 .book:is(.turned, .leaf-turned) .first.quoted, .book:is(.turned, .leaf-turned) .break + .quoted { text-indent: 0; } .book:is(.turned, .leaf-turned) .stanza .line.quoted { text-indent: -2.4em; } .book:is(.turned, .leaf-turned).verse .stanza .line.quoted { text-indent: calc(-2.4em - min(var(--hang, .34em), var(--verse, 0px))); }   /* a hanging quotation mark would be cut at the edge */
 .book:is(.turned, .leaf-turned) .plate { --pic-h: calc(var(--page-h) - var(--line) * 3); }
 .book:is(.turned, .leaf-turned) .blank { break-before: column; height: 1px; }
