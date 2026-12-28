@@ -249,7 +249,7 @@ await studioSuite(({ t, check, open, here, put, settle }) => [
     const mounted = await p.evaluate(() => {
       const col = document.createElement('div');
       col.id = 'ext-left-col';
-      col.style.cssText = 'position:fixed;left:0;top:0;width:280px;height:600px;z-index:50;background:var(--ground);';
+      col.style.cssText = 'position:fixed;left:0;top:56px;width:280px;height:600px;z-index:20;background:var(--ground);';
       document.body.append(col);
       AX.state.page.drawer.placeIn(col);
       const el = col.querySelector('.pp-toc.embedded');
