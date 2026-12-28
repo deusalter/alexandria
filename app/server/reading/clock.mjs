@@ -28,7 +28,7 @@ export function readingDay(time, boundary = 4) {
 
 export function readingClock({ now = Date.now, save, history = [] }) {
   const paces = new Map();
-  let owner, view, start, last, line, kept, savedAt, recent;
+  let owner, view, start, last, line, kept, savedAt, recent, expiredPending;
   function learn(v, words, seconds) {
     if (v.kind === 'aside' || !(seconds >= 2 && words >= 20) || words > seconds * 15 || words < seconds * .75) return;
     const key = v.kind + '/' + v.book, speeds = paces.get(key) || [];
@@ -85,25 +85,56 @@ export function readingClock({ now = Date.now, save, history = [] }) {
     if (row && to != null) learn(view, row.words - line.words, row.seconds - line.seconds);
     if (row && same(view, next) && next.from === row.to && next.printed === view.printed) {
       line = row;
+      expiredPending = null;
       if (time - savedAt >= KEEP) write(row, time);
     } else {
       // A later turn may disprove a checkpoint, even the very first one.
       // Roll back to the last confirmed turn, or withdraw just our own estimate.
+      const prior = line;
       if (!row && !line.end && kept) save(kept, true);
       else write(row || line, time);
       if (view.kind !== 'aside') recent = row ? { ...view, resume: row.to } : null;
+      expiredPending = to == null && !jumping ? { start, view, prior, row: row || null, kept } : null;
       line = null;
     }
     view = null;
   }
 
+  function rewindIdle(time, idleSeconds) {
+    const cutoff = Math.min(time, time - idleSeconds * SECOND);
+    if (view) {
+      finish(Math.max(start, cutoff));
+      expiredPending = null;
+      return;
+    }
+    if (!expiredPending) return;
+    const snap = expiredPending;
+    expiredPending = null;
+    const at = Math.max(snap.start, cutoff);
+    // Re-evaluate the just-expired unconfirmed view at the last sign of activity.
+    view = snap.view; start = snap.start; line = snap.prior; kept = snap.kept;
+    const row = measure(at);
+    if (!row && !line.end && kept) save(kept, true);
+    else if (!snap.row || !row || row.seconds < snap.row.seconds) write(row || line, at);
+    if (view.kind !== 'aside') recent = row ? { ...view, resume: row.to } : null;
+    view = null; line = null;
+  }
+
   // focus or move supplies a view. A jump (contents, find, scrub) is explicit.
   // At a known chapter end send end, then focus on the new chapter.
-  // blur includes hide, lock, suspend and leaving the book. A missing pulse
-  // cuts off at the last observation, even if the OS never sent a suspend.
-  function observe(window, event, input) {
+  // blur includes hide, lock, suspend and leaving the book. An idle blur carries
+  // seconds since the last sign of reading so unattended time is not counted.
+  // A missing pulse cuts off at the last observation, even if the OS never sent a suspend.
+  function observe(window, event, input, idle) {
     if (event !== 'focus' && window !== owner) return;
     const time = now(), next = ['focus', 'move', 'jump'].includes(event) ? viewOf(input) : null;
+    const idleSeconds = event === 'blur' && Number.isFinite(idle) && idle > 0 ? idle : 0;
+    if (idleSeconds > 0) {
+      rewindIdle(time, idleSeconds);
+      owner = null;
+      return;
+    }
+    if (event !== 'pulse') expiredPending = null;
     if (view && (time - last > GAP || time < last)) {
       const old = view, left = old.usual - (last - start) / SECOND;
       finish(last);

@@ -139,21 +139,15 @@ try {
     await page.keyboard.press('a');
     await page.locator('.dl-line').fill('@codex Why was that?');
     await readFurther({ checkFocus: true });
-    const calls = page.locator('.et-calls', { hasText: '5 calls to Codex' }), missing = page.locator('.dl-notice', { hasText: 'Antigravity is not installed on this computer.' });
+    const calls = page.locator('.et-calls', { hasText: '5 calls to Codex' });
     await calls.waitFor();
     equal(await page.locator('.dl-who [aria-pressed=true]').allInnerTexts(), ['Codex'], 'Who is marked');
-    // One that is not here: then nobody goes, until you name another.
-    const before = (await errandsNow()).length;
+    // One that is not among your agents is ignored as a handle, keeping whoever is chosen.
     await page.locator('.dl-line').fill('');
     ok(await page.locator('.dl-who').isVisible(), 'Clearing the question keeps the names in sight');
     await page.locator('.dl-line').fill('@antigravity Why was that?');
-    await missing.waitFor();
-    equal([await page.getByRole('button', { name: 'Send off' }).isDisabled(), (await text('.et-calls')).trim()], [true, ''], 'It can still be sent off');
-    await page.locator('.dl-line').press('Enter');
-    await page.locator('.sl-what').click();
-    equal(await page.getByRole('menu').getByText('Some books…').count(), 0, 'It can be taken to the page of errands');
-    await page.keyboard.press('Escape');
-    equal((await errandsNow()).length, before, 'Somebody else went');
+    equal(await page.locator('.dl-who [aria-pressed=true]').allInnerTexts(), ['Codex'], 'untaken @handle does not switch agent');
+    equal(await page.locator('.dl-notice').isVisible(), false, 'untaken @handle shows no missing-agent notice');
     // Starting again uses the same question and the agent who answered it.
     await page.getByRole('button', { name: 'Cancel' }).click();
     equal(await page.inputValue('.dl-line'), '@antigravity Why was that?', 'the words you changed remain');
@@ -315,21 +309,22 @@ try {
     await page.evaluate(() => localStorage.clear());
     here = ['codex'];
     await open('#errands/new');
-    await who.waitFor();
-    equal([await who.innerText(), await page.getAttribute('.en', 'data-agent')].map(x => x.trim()), ['Codex', 'codex'], 'Not the one who is not here');
+    await page.waitForFunction(() => document.querySelector('.en')?.getAttribute('data-agent') === 'codex');
+    equal(await who.count(), 0, 'one agent shows no chooser');
     await page.locator('.pick button', { hasText: 'The Harbour' }).click();
     await page.locator('.et-calls', { hasText: 'to Codex' }).waitFor();
     here = ['claude', 'codex'];
     await page.evaluate(() => dispatchEvent(new Event('focus')));
+    await who.waitFor();
     await waitForCondition(async () => { await page.keyboard.press('Escape'); await who.click(); return (await page.locator('[role=menuitemradio], [role=menuitem]').allInnerTexts()).join() === 'Claude Code,Codex'; }, 'the one who came is not offered');
     await page.keyboard.press('Escape');
     equal((await who.innerText()).trim(), 'Codex', 'It stays with whom you had');
     here = [];
     await open('#errands/new');
-    await page.locator('.en-acts .get-one').waitFor();
+    await page.locator('.en-acts .no-agent-link').waitFor();
     await page.locator('.pick button', { hasText: 'The Harbour' }).click();
     await page.getByLabel('Your question').fill('Who put the lamp out?');
-    equal([await text('.en-acts'), await send.isDisabled()], ['Send off No agent is installed on this computer. Get Claude Code, Codex or Antigravity.', true], 'Nobody is here');
+    equal([await text('.en-acts'), await send.isDisabled()], ['Send off No agent chosen. Choose one in Settings.', true], 'Nobody is here');
     here = ['claude', 'codex'];
     await open(before);
   });
