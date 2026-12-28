@@ -16,9 +16,10 @@ try {
   await send('PUT', '/api/manuscripts/' + manuscript.id + '/chapters/1', { title: 'First', text: 'Mara Venn stood on the quay.' });
   for (const who of ['Mara Venn', 'Marion']) await send('POST', '/api/notes/file', { path: 'Pilots/' + who + '.md', content: 'Mara knows the channels under the new wall.\n' });
   await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Manners', author: 'Ada Wick', chapters: [
-    { title: 'Ma', body: ['A lantern on the quay.'] }, { title: 'Mary', body: ['More light.'] },
+    { title: 'Ma', body: ['A lantern on the quay.'] }, { title: 'M', body: ['More light.'] },
   ] }), 'manners.epub');
-  const { notes } = await send('GET', '/api/notes/names');
+  const { notes, folders } = await send('GET', '/api/notes/names');
+  assert.ok(folders.includes('Pilots'));
   assert.deepEqual(notes.map(n => n.title).sort(), ['Mara Venn', 'Marion']);
   assert.deepEqual(Object.keys(notes[0]).sort(), ['path', 'title']);
 
@@ -28,6 +29,9 @@ try {
   const page = await c.newPage();
   page.setDefaultTimeout(patient(9000));
   page.on('pageerror', e => errors.push(e.message));
+  let sendNames;
+  const names = new Promise(resolve => { sendNames = resolve; });
+  await page.route('**/api/notes/names', async route => { await names; await route.continue().catch(() => {}); });
   await page.goto(srv.baseUrl + '/ui/index.html?fresh&nohint&theme=mordant#library');
   await page.waitForSelector('.page.library');
   const field = '#finder input', choice = page.locator('.fi-hit[aria-selected=true]');
@@ -43,6 +47,9 @@ try {
     await page.route(slow, wait);
     try {
       await page.fill(field, 'Ma');
+      await page.waitForSelector('#hits[aria-busy=true]');
+      assert.equal(await page.locator('#hits .fi-hit').count(), 0, 'an early list appeared without note names');
+      sendNames();
       await page.waitForSelector('.fi-see .sheet');
       assert.equal(await choice.locator('.fi-name').textContent(), 'Mara Venn');
       assert.equal(await page.locator('.fi-see mark').count(), 0);
@@ -59,7 +66,30 @@ try {
       assert.equal(await choice.getAttribute('data-id'), row);
       assert.equal(await choice.getAttribute('data-i'), '1');
       assert.equal(await page.locator('.fi-hit').first().innerText().then(s => s.split('\n')[0]), 'Mara Venn');
-    } finally { release(); await page.unroute(slow, wait); }
+    } finally { sendNames(); release(); await page.unroute(slow, wait); }
+  });
+  await runner.check('a late chapter does not take over a preview you have paused on', async () => {
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    const wait = async route => { await gate; await route.continue().catch(() => {}); };
+    const slow = /\/api\/texts\?.*q=/;
+    await page.route(slow, wait);
+    try {
+      await page.fill(field, 'M');
+      await page.waitForSelector('#hits[aria-busy=true]');
+      await page.waitForSelector('.fi-see .sheet');
+      assert.equal(await page.locator('.fi-see mark').count(), 0);
+      await page.evaluate(() => {
+        const now = performance.now.bind(performance);
+        performance.now = () => now() + 500;
+      });
+      release(); await settled();
+      assert.equal(await choice.locator('.fi-name').textContent(), 'Mara Venn');
+      assert.equal(await choice.getAttribute('data-i'), '0');
+    } finally {
+      release(); await page.unroute(slow, wait);
+      await page.evaluate(() => { delete performance.now; });
+    }
   });
   await runner.check('a longer name marks the passage and Enter opens the same note', async () => {
     await page.fill(field, 'Mara'); await settled();
@@ -69,7 +99,9 @@ try {
     await page.waitForFunction(() => decodeURIComponent(location.hash).includes('Pilots/Mara Venn.md'));
   });
   await runner.check('a recent visit breaks a tie between beginnings', async () => {
-    await page.evaluate(async () => (await import('/ui/js/mind/folders.js')).wasIn('Pilots/Marion.md'));
+    await page.waitForFunction(() => document.querySelector('.ns-title')?.value === 'Mara Venn');
+    await page.evaluate(() => { location.hash = '#human-memory/n/Pilots/Marion.md'; });
+    await page.waitForFunction(() => document.querySelector('.ns-title')?.value === 'Marion');
     await open(); await page.fill(field, 'Mar'); await settled();
     assert.equal(await choice.locator('.fi-name').textContent(), 'Marion');
   });

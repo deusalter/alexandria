@@ -149,10 +149,13 @@ let titles = null, loadingTitles = null;
 function warmTitles() {
   if (titles || loadingTitles) return;
   const request = loadingTitles = api('GET', '/api/notes/names');
-  request.then(({ notes }) => notes.map(({ path, title }) => {
-    const name = title || stem(path);
-    return { path, name, folded: nameAs(name) };
-  })).catch(() => []).then(names => {
+  request.then(({ notes, folders }) => ({
+    notes: notes.map(({ path, title }) => {
+      const name = title || stem(path);
+      return { path, name, folded: nameAs(name) };
+    }),
+    folders: folders.filter(Boolean).map(path => ({ path, folded: nameAs(path.split('/').pop()) })),
+  })).catch(() => ({ notes: [], folders: [] })).then(names => {
     if (request !== loadingTitles) return;
     loadingTitles = null; titles = names;
     if (searching() && !soon && asked.get(typed) === null) look(false);
@@ -163,10 +166,15 @@ window.requestIdleCallback?.(warmTitles);
 function prefixNotes(words) {
   const prefix = nameAs(words);
   if (!prefix || !titles) return [];
-  return titles.filter(n => n.folded.startsWith(prefix)).map(({ name, path }) => ({
+  return titles.notes.filter(n => n.folded.startsWith(prefix)).map(({ name, path }) => ({
     group: 'notes', name, under: path.slice(0, Math.max(0, path.lastIndexOf('/'))),
     hash: toNote(path), note: isNote(path) ? path : null, you: true, text: [], rank: 1,
   }));
+}
+
+function folderRow(f) {
+  const path = f.path.split('/'), name = path.pop();
+  return { group: 'folders', name, under: joined([path.join('/') || 'Notes', f.notes != null && counted(f.notes, 'note')]), hash: toFolder(f.path), text: [], rank: 0 };
 }
 
 /** Your notes, those called so before those that say so, and files that are no notes after them. */
@@ -179,10 +187,7 @@ async function notes(words, signal, offset = 0, files = false) {
     const name = n.title || stem(n.path), mine = isNote(n.path), page = mine || /\.(?:canvas|base)$/i.test(n.path), called = !n.match || (!n.near && holds(title, loose)), said = asRead(n.match ? n.match.text : n.opening || '');
     return { group: 'notes', offset, name, under: n.folder, hash: toNote(n.path), note: mine ? n.path : null, you: true, text: mine ? paras(said) : [], line: called || !mine ? '' : said, near: n.near, less: n.near, rank: !page ? 3 : n.near ? 4 : called ? (holds(title, loose) ? nameRank(title, loose) : 1.9) : 2 + how / 8, longer: !called && !!n.match.longer }; // as your days are ranked beside them
   });
-  all.folders = folders.map(f => {
-    const path = f.path.split('/'), name = path.pop();
-    return { group: 'folders', name, under: joined([path.join('/') || 'Notes', counted(f.notes, 'note')]), hash: toFolder(f.path), text: [], rank: 0 };
-  });
+  all.folders = folders.map(folderRow);
   all.fileCount = fileCount;
   all.offset = offset + all.length;
   all.total = total; all.more = total > offset + all.length && !!all.length; all.tagged = !!tagged; return all;
@@ -361,6 +366,10 @@ function find(typed) {
   // A book found by its title stands under Books, once: not again among the words in it.
   const inBooks = all.filter(x => x.chapter || !hits.books.some(b => b.work === x.work)); let total = every - (all.length - inBooks.length);
   hits.chapters = chapters; hits.words = inBooks; hits.folders = notes.folders || [];
+  if (!here && !notes.folders && !isTag && titles) {
+    const name = nameAs(typed);
+    hits.folders = titles.folders.filter(f => f.folded === name).map(folderRow);
+  }
   // A prefix can match more names than the first page returned by the body search.
   const extra = !isTag && (notes.total == null || (notes.more && only === 'all')) && !instead && !why ? prefixNotes(typed) : [];
   const seen = new Set(notes.map(x => x.hash));
@@ -550,7 +559,7 @@ function prioritize(found, some) {
 // yourself, new matches may fill in below it. Keep the rows up to it in order.
 let selection = null;
 function fixed() {
-  return selection && selection.typed === typed && selection.only === only &&
+  return typed && selection && selection.typed === typed && selection.only === only &&
     (selection.moved || (!wanted && see.firstChild && performance.now() - selection.at >= 120));
 }
 function keepPlace(found, some) {
@@ -577,10 +586,10 @@ function fitList(fixedThrough) {
   const entries = [...list.querySelectorAll('.fi-hit')].map((el, i) => {
     const x = rows[i], n = (seen.get(x.group) || 0) + 1;
     seen.set(x.group, n);
-    return { el, x, n, i, height: el.offsetHeight };
+    return { el, x, n, i, height: el.getBoundingClientRect().height };
   });
   for (const item of [...entries].reverse().sort((a, b) => b.n - a.n)) {
-    if (excess <= 0) break;
+    if (excess <= 0 && list.scrollHeight <= list.clientHeight) break;
     if (item.i <= fixedThrough || item.x === current || item.x.expand) continue;
     excess -= item.height; item.el.remove();
   }
@@ -650,8 +659,9 @@ function look(afresh = true) {
   if (held) [...list.children].forEach(x => x !== held && x.remove()); else list.replaceChildren();
   list.setAttribute('aria-busy', String(asked.get(typed) === null));
   if (none) list.append(h('p', { class: 'fi-none' }, found.why || 'Nothing found'));
-  more(drawn, false); wide = list.clientWidth; high = list.clientHeight; if (held) keep(held);
+  more(drawn, false); if (held) keep(held);
   if (list.classList.contains('fi-short')) fitList(locked ? chosen : 0);
+  wide = list.clientWidth; high = list.clientHeight;
   putBack(list, at, '.fi-hit');
   mark(afresh);
   if (active) (list.querySelector('[data-kind="' + active + '"]') || field).focus({ preventScroll: true });

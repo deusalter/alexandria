@@ -115,7 +115,7 @@ export const routes = [
     method: 'GET',
     path: '/api/notes/names',
     async handler(_req, res, { archiveDir, sendJson }) {
-      sendJson(res, 200, { notes: await listNoteNames(archiveDir) });
+      sendJson(res, 200, await listNoteNames(archiveDir));
     },
   },
 
