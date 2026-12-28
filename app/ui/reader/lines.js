@@ -46,7 +46,7 @@ function placesIn(el, wide) {
 // The lines that leave the least to forgive: the places where they end, or null when there is no way. less: by how much the
 // first lines are shorter than the others, for an indent or beside a large letter. dear: what a divided word costs at the end of
 // the n-th line, where a page ends there. hair: how far the widths may be off.
-function choose(P, W, less, em, dear, hair) {
+function choose(P, W, less, em, dear, hair, drop) {
   const N = less.length, best = [[{ cost: 0, ties: 0 }]], fits = (k, a, room) => P[k].x - P[a].after <= room + hair;
   for (let j = 1; j < P.length; j++) {
     const b = P[j], got = [];
@@ -57,7 +57,8 @@ function choose(P, W, less, em, dear, hair) {
         // The browser takes what still fits: behind this place nothing may fit that cannot be taken from it.
         if (b.kind !== 'end') { let k = j + 1; while (k < P.length && P[k].after - P[i].after <= room + hair && !((P[k].kind === '-' || P[k].kind === 'end') && fits(k, i, room))) k++; if (k < P.length && (P[k].kind === '-' || P[k].kind === 'end') && fits(k, i, room)) continue; }
         const gaps = b.spaces - P[i].gone, r = gaps ? left / gaps / (em * STRETCH) : left > .5 ? 9 : 0, ties = b.kind === SHY || b.drawn ? from.ties + 1 : 0;
-        let cost = b.kind === 'end' ? (far < em * 2.2 ? 60 : 0) : 1 + 12 * Math.min(r, 9) ** 3; if (b.kind === SHY) cost += (b.stub ? 30 : 14) + (dear[n] || 0); if (ties > 1) cost += 40 * (ties - 1) ** 2;
+        const shy = drop && n === 0 ? 5 : 14;
+        let cost = b.kind === 'end' ? (far < em * 2.2 ? 60 : 0) : 1 + 12 * Math.min(r, 9) ** 3; if (b.kind === SHY) cost += (b.stub ? 30 : shy) + (dear[n] || 0); if (ties > 1) cost += 40 * (ties - 1) ** 2;
         const m = Math.min(n + 1, N); if (!got[m] || from.cost + cost < got[m].cost) got[m] = { cost: from.cost + cost, from: i, n, ties };
       }
     }
@@ -80,6 +81,7 @@ export function makeLines() {
   /** As the book has it, and as the browser would set it. */
   function free(els) {
     for (const el of els) {
+      if (el._rag) { const [rag, a, b, wbr, shy] = el._rag; rag.remove(); wbr?.remove(); if (shy && b?.isConnected) b.insertData(0, SHY); if (a?.isConnected && a.nextSibling === b) { a.data += b.data; b.remove(); } el._rag = null; }
       if (el._held?.every((g) => g.long === g.node.length && el.contains(g.node))) for (const g of el._held) if (g.shy) g.node.insertData(g.at, SHY); else g.node.replaceData(g.at, 1, ' ');
       else if (el._held) again(el); el._held = null;
     }
@@ -124,15 +126,42 @@ export function makeLines() {
       for (const job of jobs) {
         if (performance.now() - since > 12) { yield; since = performance.now(); }
         const { el, P, em, W, less } = job, dear = []; for (const [n, cost] of el._turns || []) dear[n] = cost; while (less.length < dear.length) less.push(0);
-        const ends = choose(P, W, less, em, dear, hair + (el.classList.contains('drop') ? 1.5 : 0)), take = []; if (!ends) continue; let a = 0, n = 0, last = 0;
+        const drop = el.classList.contains('drop');
+        const ends = choose(P, W, less, em, dear, hair + (drop ? 1.5 : 0), drop), take = []; if (!ends) continue; let a = 0, n = 0, last = 0;
         for (const j of ends) { const room = W - (less[n++] || 0) + 1 + hair; for (let k = Math.max(j, last) + 1; k < P.length - 1 && P[k].after - P[a].after <= room + em; last = k++) if (P[k].kind !== '-' && P[k].x - P[a].after <= room) take.push(P[k]); a = j; }
         el._had = runs(el).list.map((x) => x.node.data).join(''); el._held = take.map((p) => ({ node: p.node, at: p.at, shy: p.kind === SHY })); for (const p of take.reverse()) if (p.kind === SHY) p.node.deleteData(p.at, 1); else p.node.replaceData(p.at, 1, HELD);
         for (const g of el._held) g.long = g.node.length;
-        el._lines = ends.length + below(el); el._ends = ends.slice(0, -1).map((j) => { const z = P[j]; return [z.node, z.at - take.filter((p) => p.kind === SHY && p.node === z.node && p.at < z.at).length, z.kind === '-' ? 0 : 1]; }); done.push(job);
+        el._lines = ends.length + below(el); el._ends = ends.slice(0, -1).map((j) => { const z = P[j]; return [z.node, z.at - take.filter((p) => p.kind === SHY && p.node === z.node && p.at < z.at).length, z.kind === '-' ? 0 : 1]; });
+        const z0 = ends.length > 1 ? P[ends[0]] : null, sp = P.find((p) => p.kind === ' ');
+        job.first = drop && z0 && (z0.kind === ' ' || z0.kind === SHY || z0.kind === '-') ? { kind: z0.kind, room: W - (less[0] || 0), far: z0.x, gaps: z0.spaces, sp: sp ? sp.after - sp.x : em * .25 } : null;
+        done.push(job);
       }
       yield;
       // Did it come out as it was reckoned? Every line is asked: where one ends too soon, those after it may still be right.
-      const odd = done.filter(({ el }) => el._ends.some(([n, at, skip]) => { const a = letter(el, n, at - 1), b = letter(el, n, at + skip); return a && b && Math.abs(b.top - a.top) < a.height / 2; })); free(odd.map((x) => x.el)); return odd;
+      const odd = done.filter(({ el }) => el._ends.some(([n, at, skip]) => { const a = letter(el, n, at - 1), b = letter(el, n, at + skip); return a && b && Math.abs(b.top - a.top) < a.height / 2; })); free(odd.map((x) => x.el));
+      // Beside a large initial, if the first line still stretches its spaces past one and a half normal spaces, leave that line ragged.
+      for (const job of done) {
+        if (odd.includes(job) || !job.first) continue;
+        const { el, first: { kind, room, far, gaps, sp } } = job, left = room - far;
+        if (gaps > 0 && left > gaps * sp * .5 && el._ends?.[0]) {
+          const [n, at] = el._ends[0];
+          if (n?.isConnected && at >= 0 && at <= n.length) {
+            const was = letter(el, n, at - 1), w = Math.max(0, Math.floor(left - Math.max(2, hair + 1)));
+            const after = n.splitText(at), shy = kind === SHY && after.data[0] === SHY;
+            if (shy) after.deleteData(0, 1);
+            const rag = h('span', { class: shy ? 'drop-rag shy' : 'drop-rag', 'data-x': '', 'aria-hidden': 'true', style: shy ? `padding-inline-end:${w}px` : `width:${w}px` });
+            const wbr = kind === ' ' ? null : h('wbr', { 'data-x': '' });
+            n.after(...(wbr ? [rag, wbr] : [rag]));
+            const now = was ? letter(el, n, at - 1) : null;
+            if (was && now && now.top > was.top + was.height / 2) {
+              rag.remove(); wbr?.remove();
+              if (shy) after.insertData(0, SHY);
+              if (n.nextSibling === after) { n.data += after.data; after.remove(); }
+            } else el._rag = [rag, n, after, wbr, shy];
+          }
+        }
+      }
+      return odd;
     };
     // A word is a hair wider or narrower than its pieces where two letters join. Those are chosen once more, with nothing so close
     // that it matters; and what does not come out even then keeps the browser's own lines, which are better than half of each.

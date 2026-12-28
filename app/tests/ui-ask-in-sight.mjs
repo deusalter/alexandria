@@ -43,7 +43,7 @@ checks.push(() => check('the words still chosen, Alt A goes back to the question
 checks.push(() => check('with no agent on this computer the words you chose stay as they are', async () => {
   const { a, p, text } = await open(false), before = await text(), was = a.files()['01'];
   for (const key of [null, null, 'Alt+c']) {   // the first time it is still being found out, then it is known
-    if (key) await panel(p, key); await put(p, 'Line 2', true); await p.keyboard.press('Alt+a'); await p.keyboard.type('Why'); await p.waitForSelector('.dlg .dl-notice:text-is("No agent is installed on this computer.")'); await p.keyboard.type('Why');
+    if (key) await panel(p, key); await put(p, 'Line 2', true); await p.keyboard.press('Alt+a'); await p.keyboard.type('Why'); await p.waitForSelector('.dlg .no-agent-link'); await p.keyboard.type('Why');
     equal([await within(p), await text() === before], [true, true], 'the keys are the dialogue\'s, ' + (key || 'no panel')); await p.keyboard.press('Escape'); await p.waitForSelector('.dlg', { state: 'detached' });
   }
   equal(a.files()['01'], was, 'and in the file');
