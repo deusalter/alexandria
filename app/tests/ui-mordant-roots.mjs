@@ -38,11 +38,11 @@ await Promise.all([
     equal(await p.evaluate(() => { const s = document.querySelector('.m-taproot'), all = [...s.querySelectorAll('path')].map((x) => x.getBoundingClientRect()); return [Math.max(...all.map((b) => b.bottom)) <= innerHeight, Math.min(...all.map((b) => b.left)) > document.querySelector('.nt-leaf').getBoundingClientRect().right, [s, ...document.querySelectorAll('.m-rootlet')].every((x) => x.getAttribute('aria-hidden') === 'true' && getComputedStyle(x).pointerEvents === 'none')]; }), [true, true, true]); await p.context().close();
   }),
   check('today is a bud until you write, then a flower with a root of its own', async () => {
-    const p = await open(now, { size: [1280, 560] }); await rooted(p); await p.locator('.today .db-write').focus(); equal(await p.locator('.m-taproot .m-bud').count(), 1); await p.locator('.today .db-write').first().fill('stone ice '.repeat(30)); await p.waitForFunction((n) => document.querySelectorAll('.fe i').length === n, DAYS.length + 1); await rooted(p); equal([await p.locator('.m-taproot .m-open').count(), await p.locator('.m-taproot .m-bud').count()], [1, 0]);
+    const p = await open(now, { size: [1280, 560] }); await rooted(p); equal(await p.locator('.m-taproot .m-bud').count(), 1); await p.locator('.today .db-write').first().fill('stone ice '.repeat(30)); await p.waitForFunction((n) => document.querySelectorAll('.fe i').length === n, DAYS.length + 1); await rooted(p); equal([await p.locator('.m-taproot .m-open').count(), await p.locator('.m-taproot .m-bud').count()], [1, 0]);
     await p.context().close();
   }),
   check('what you wrote today in another window opens the bud too', async () => {
-    const p = await open(two), date = await p.locator('.db-day.today').getAttribute('data-date'); await rooted(p); equal(await p.locator('.m-taproot .m-bud').count(), 1); await two.api('POST', '/api/memory', { date, title: 'From elsewhere', body: 'Stone and ice.' }); await p.waitForSelector('.m-taproot .m-open', { state: 'attached' }); equal(await p.locator('.db-day.today textarea').first().inputValue(), ''); await p.context().close();
+    const p = await open(two), date = await p.locator('.db-day.today').getAttribute('data-date'); await rooted(p); equal(await p.locator('.m-taproot .m-bud').count(), 1); await p.locator('.today .db-write').focus(); await two.api('POST', '/api/memory', { date, title: 'From elsewhere', body: 'Stone and ice.' }); await p.waitForSelector('.m-taproot .m-open', { state: 'attached' }); equal(await p.locator('.db-day.today textarea').first().inputValue(), ''); await p.context().close();
   }),
   check('scrolling draws nothing', async () => {
     const p = await open(a, { size: [1280, 560] }); await rooted(p); await p.waitForTimeout(400);

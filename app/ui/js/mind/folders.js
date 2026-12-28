@@ -477,7 +477,7 @@ export function column(P) {
     // The first time, a large folder of notes takes some seconds to read.
     const slow = setTimeout(
       () => {
-        if (mine !== turn || list.querySelector('a')) return;
+        if (!P.page.isConnected || mine !== turn || list.querySelector('a')) return;
         list.replaceChildren(h('p', { class: 'nc-none' }, 'Reading your notes'));
         announce('Reading your notes');
       },
