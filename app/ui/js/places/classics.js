@@ -118,7 +118,8 @@ export function mountClassics(page, app, fitTitle) {
     if (mine && !lead.children[2]) {
       const from = lead.querySelector('.lib-from'), focused = from === document.activeElement;
       const add = addFrom(web.open, { ten: true, files: true });
-      from.replaceWith(h('a', { class: 'word', href: '#studio' }, 'Start writing'), add);
+      if (from) from.replaceWith(h('a', { class: 'word', href: '#studio' }, 'Start writing'), add);
+      else lead.append(h('a', { class: 'word', href: '#studio' }, 'Start writing'), add);
       if (focused) add.focus({ preventScroll: true });
     }
     const inHand = JSON.stringify([b.id, b.title, b.author, b.translator, b.yearLabel, !!here(b), busy, mine]), same = inHand === hand; hand = inHand; // drawn again only when it says something else, or its button is said twice
