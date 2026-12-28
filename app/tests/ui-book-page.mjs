@@ -1,0 +1,221 @@
+#!/usr/bin/env node
+// One book on the table (#library/<id>/details): slips, page jumps, fewer words,
+// list stability on hover, shared whole-book page numbers, 2,000 marks, RTL, scans,
+// 1280x800, reduced motion, and full keyboard navigation.
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { authenticateContext, startRealServer, launchBrowser, createRunner, createSampleEpub, importEpubApi, waitForCondition } from './ui-harness.mjs';
+
+const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
+
+const srv = await startRealServer();
+const browser = await launchBrowser();
+const pageErrors = [];
+
+const makeChapters = (n, prefix) => Array.from({ length: n }, (_, i) => ({
+  title: `Chapter ${i + 1}. ${prefix} ${i + 1}`,
+  body: Array.from({ length: 6 }, (_, j) => `${prefix} chapter ${i + 1}, paragraph ${j + 1}. The sea kept its quiet measure across the winter horizon while the lantern burned low in the cabin.`),
+}));
+
+const { work: thick } = await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Deep Soundings', author: 'Clara Fenwick', year: '1891', chapters: makeChapters(12, 'Soundings') }), 'deep-soundings.epub');
+const { work: thin } = await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Brief Essay', author: 'Arthur Bellamy', year: '1904', chapters: makeChapters(2, 'Brief') }), 'brief-essay.epub');
+const { work: rtlWork } = await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'رسالة في البحر', author: 'مؤلف قديم', year: '1180', chapters: makeChapters(4, 'فصل') }), 'rtl-book.epub');
+
+// Configure thick (40 marks), thin (just brought in), rtlWork (RTL), and a scanned-only book
+const patchMeta = async (id, patch) => {
+  const p = path.join(srv.archiveDir, 'books', id, 'meta.json');
+  const m = JSON.parse(await fs.readFile(p, 'utf8'));
+  Object.assign(m, patch);
+  await fs.writeFile(p, JSON.stringify(m, null, 2));
+  return m;
+};
+
+const thickMeta = await patchMeta(thick.id, { status: 'reading', progress: 0.48, spineMm: 46, pages: 760, note: 'Read slowly by lamplight.', collections: ['Sea'], tags: ['craft'] });
+await patchMeta(thin.id, { status: 'unread', progress: 0, spineMm: 11, pages: 120, acquired: new Date().toISOString().slice(0, 10) });
+await patchMeta(rtlWork.id, { dir: 'rtl', status: 'reading', progress: 0.4, spineMm: 22 });
+
+// Add 40 marks (16 with notes) to thick
+const notesDir = path.join(srv.archiveDir, 'notes');
+await fs.mkdir(notesDir, { recursive: true });
+const thickTocs = thickMeta.toc.filter((t, i, arr) => i === arr.findIndex(x => x.textId === t.textId));
+const forty = Array.from({ length: 40 }, (_, i) => {
+  const ch = thickTocs[i % Math.min(8, thickTocs.length)];
+  const hasNote = i % 2 === 0 && i < 32;
+  return {
+    id: `a-bp-${1000 + i}`,
+    date: new Date(Date.parse('2026-12-01T20:00:00Z') + i * 3600000).toISOString(),
+    kind: hasNote ? 'note' : 'highlight',
+    workId: thick.id,
+    textId: ch.textId,
+    target: `${ch.textId}:${(i % 5) + 1}`,
+    targetType: 'block',
+    quote: `Quoted sentence ${i + 1} from ${ch.label}.`,
+    start: 0,
+    end: 24,
+    note: hasNote ? `Reader note number ${i + 1}.` : '',
+    motifs: [],
+    links: [],
+  };
+});
+await fs.writeFile(path.join(notesDir, `${thick.id}.jsonl`), forty.map(a => JSON.stringify(a)).join('\n') + '\n');
+
+// Add 12 marks on RTL book
+const rtlMeta = JSON.parse(await fs.readFile(path.join(srv.archiveDir, 'books', rtlWork.id, 'meta.json'), 'utf8'));
+const rtlTocs = rtlMeta.toc.filter((t, i, arr) => i === arr.findIndex(x => x.textId === t.textId));
+const rtlMarks = Array.from({ length: 12 }, (_, i) => ({
+  id: `a-rtl-${i}`,
+  date: '2026-12-10T18:00:00Z',
+  kind: i % 2 === 0 ? 'note' : 'highlight',
+  workId: rtlWork.id,
+  textId: rtlTocs[i % rtlTocs.length].textId,
+  target: `${rtlTocs[i % rtlTocs.length].textId}:1`,
+  targetType: 'block',
+  quote: `عبارة من الفصل ${i + 1}`,
+  start: 0,
+  end: 10,
+  note: i % 2 === 0 ? `ملاحظة ${i + 1}` : '',
+}));
+await fs.writeFile(path.join(notesDir, `${rtlWork.id}.jsonl`), rtlMarks.map(a => JSON.stringify(a)).join('\n') + '\n');
+
+// Add reading sessions for thick
+const sessDir = path.join(srv.archiveDir, 'reading', 'sessions');
+await fs.mkdir(sessDir, { recursive: true });
+await fs.writeFile(path.join(sessDir, '2026-12.jsonl'), [
+  { id: 'rs-1', book: thick.id, chapter: thickTocs[0].textId, start: '2026-12-17T20:10:00.000Z', end: '2026-12-17T20:58:00.000Z', kind: 'read', from: 0, to: 1400, seconds: 2880, words: 1400, pages: 12, printed: false, paceWords: 1400, paceSeconds: 2880 },
+  { id: 'rs-2', book: thick.id, chapter: thickTocs[2].textId, start: '2026-12-18T09:10:00.000Z', end: '2026-12-18T09:30:00.000Z', kind: 'read', from: 1400, to: 2600, seconds: 1200, words: 1200, pages: 10, printed: false, paceWords: 1200, paceSeconds: 1200 },
+].map(s => JSON.stringify(s)).join('\n') + '\n');
+
+const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+await authenticateContext(page.context(), srv);
+page.setDefaultTimeout(10000);
+page.on('pageerror', e => pageErrors.push(e.message));
+const open = async (hash, theme = 'proof', light = 'night') => {
+  await page.goto('about:blank');
+  await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=${light}&nohint#${hash}`);
+};
+
+try {
+  await runner.check('fewer words: one top button only, no Close, no Open at this note, Edit details at foot left', async () => {
+    await open(`library/${thick.id}/details`);
+    await page.waitForSelector('.page.book-sheet .bs-canvas');
+    ok(await page.locator('.bs-head button, .bs-head a').count() === 1, 'top header must carry one button only');
+    ok(await page.getByRole('button', { name: 'Close' }).count() === 0, 'Close button should not exist');
+    ok(await page.getByText('Open at this note').count() === 0, 'Open at this note button should not exist');
+    ok(await page.locator('.bs-under .bs-edit-btn').isVisible(), 'Edit details not at foot of left side');
+    ok(await page.locator('.bs-focus-link').isVisible(), 'focused passage link missing');
+    const pgSize = await page.locator('.bs-pg').first().evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+    ok(pgSize >= 13, `list page font size ${pgSize}px < 13px`);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+    ok(!overflow, 'horizontal overflow at 1280x800');
+  });
+
+  await runner.check('clicking the focused passage opens that exact note in Reader, and clicking the pages opens Reader', async () => {
+    await open(`library/${thick.id}/details`);
+    await page.waitForSelector('.bs-focus-link');
+    await page.locator('.bs-focus-link').click();
+    await waitForCondition(() => page.url().includes('#reader/'), 'focused passage did not open Reader');
+    ok(page.url().includes('?at=a-bp-'), 'did not jump to specific note: ' + page.url());
+
+    await open(`library/${thick.id}/details`);
+    await page.waitForSelector('.bs-canvas');
+    const box = await page.locator('.bs-canvas').boundingBox();
+    // Click inside the flat book's page block
+    await page.mouse.click(box.x + box.width * 0.42, box.y + box.height * 0.62);
+    await waitForCondition(() => page.url().includes('#reader/'), 'pressing pages did not open Reader');
+  });
+
+  await runner.check('list keeps its place when hovering slips on the book and never fights manual scrolling', async () => {
+    await open(`library/${thick.id}/details`);
+    await page.waitForSelector('.bs-list .bs-item');
+    const list = page.locator('.bs-list');
+    await list.evaluate(el => { el.scrollTop = 0; });
+    const firstRow = list.locator('.bs-item').first();
+    // Hover a slip whose row is already in sight via keyboard/book canvas -> scrollTop stays 0
+    await page.locator('.bs-canvas-wrap').focus();
+    await page.keyboard.press('Home');
+    await page.keyboard.press('ArrowDown');
+    ok(await list.evaluate(el => el.scrollTop) === 0, 'list scrolled even though active row was already in sight');
+    // Simulate manual user scroll: hover must not yank scrollTop away
+    await list.hover();
+    await page.mouse.wheel(0, 260);
+    await page.waitForTimeout(120);
+    const scrolled = await list.evaluate(el => el.scrollTop);
+    ok(scrolled > 0, 'list did not scroll manually');
+    const box = await page.locator('.bs-canvas').boundingBox();
+    await page.mouse.move(box.x + box.width * 0.85, box.y + box.height * 0.55);
+    await page.waitForTimeout(80);
+    ok(Math.abs((await list.evaluate(el => el.scrollTop)) - scrolled) < 2, 'hover yanked user scroll');
+  });
+
+  await runner.check('uses the same cached whole-book page counts as Reader (ax.bookpages.v1.<workId>)', async () => {
+    const fakeCounts = thickTocs.map((_, i) => 10 + i);
+    const expectedTotal = fakeCounts.reduce((a, b) => a + b, 0);
+    await page.evaluate(([id, counts]) => {
+      localStorage.setItem('ax.bookpages.v1.' + id, JSON.stringify({ order: ['test-sig'], map: { 'test-sig': counts } }));
+    }, [thick.id, fakeCounts]);
+    await open(`library/${thick.id}/details`);
+    await page.waitForSelector('.bs-facts');
+    const facts = await page.locator('.bs-facts').innerText();
+    ok(facts.includes(`${expectedTotal} pages`) && !facts.includes(`~${expectedTotal}`), `expected exact ${expectedTotal} pages, got: ${facts}`);
+  });
+
+  await runner.check('a book of 2,000 marks mounts cleanly with virtualized list and keyboard navigation', async () => {
+    const many = Array.from({ length: 2000 }, (_, i) => {
+      const ch = thickTocs[i % thickTocs.length];
+      return {
+        id: `a-many-${i}`,
+        date: '2026-12-20T18:00:00Z',
+        kind: i % 5 === 0 ? 'note' : 'highlight',
+        workId: thick.id,
+        textId: ch.textId,
+        target: `${ch.textId}:${(i % 6) + 1}`,
+        targetType: 'block',
+        quote: `Mark ${i + 1} in ${ch.label}.`,
+        start: 0,
+        end: 15,
+        note: i % 5 === 0 ? `Note ${i + 1}` : '',
+      };
+    });
+    await fs.writeFile(path.join(notesDir, `${thick.id}.jsonl`), many.map(a => JSON.stringify(a)).join('\n') + '\n');
+    await open(`library/${thick.id}/details`);
+    await page.waitForSelector('.bs-tabs');
+    ok((await page.locator('.bs-tabs').innerText()).includes('2,000 marks'), '2,000 marks count missing');
+    const domRows = await page.locator('.bs-list .bs-item').count();
+    ok(domRows > 5 && domRows < 80, `expected virtualized row count, got ${domRows}`);
+    await page.locator('.bs-canvas-wrap').focus();
+    await page.keyboard.press('Home');
+    await page.keyboard.press('ArrowDown');
+    ok(await page.locator('.bs-focus-quote').isVisible(), 'keyboard stepping failed at 2,000 marks');
+  });
+
+  await runner.check('RTL book, book with no marks (just brought in), scanned book without words, and reduced motion', async () => {
+    // RTL
+    await open(`library/${rtlWork.id}/details`, 'mordant', 'day');
+    await page.waitForSelector('.page.book-sheet[data-dir=rtl]');
+    ok(!(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)), 'RTL overflow');
+
+    // Newly brought in (no marks)
+    await open(`library/${thin.id}/details`, 'legenda', 'night');
+    await page.waitForSelector('.bs-opening-p');
+    ok((await page.locator('.bs-facts').innerText()).includes('Added today'), 'Added today missing on fresh book');
+
+    // Scanned book without words
+    await patchMeta(thin.id, { scanned: true, machineReading: false, pages: 148 });
+    await open(`library/${thin.id}/details`, 'proof', 'night');
+    await page.waitForSelector('.bs-facts');
+    ok((await page.locator('.bs-facts').innerText()).includes('Pictures only'), 'Pictures only missing on scan');
+    ok((await page.locator('.bs-facts').innerText()).includes('148 pages'), 'scan page count missing');
+
+    // Reduced motion
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await open(`library/${rtlWork.id}/details`, 'proof', 'night');
+    await page.waitForSelector('.page.book-sheet .bs-canvas');
+    ok(await page.evaluate(() => getComputedStyle(document.querySelector('.bs-focus-link')).transitionDuration === '0s'), 'transition not disabled in reduced motion');
+  });
+
+  await runner.check('zero uncaught page errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));
+} finally {
+  await browser.close();
+  await srv.stop();
+}
+process.exit(runner.finish() ? 1 : 0);
