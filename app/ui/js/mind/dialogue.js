@@ -7,7 +7,8 @@ import { h, md } from '../dom.js';
 import { hand } from '../hand.js';
 import { drawWho } from '../who.js';
 import { announce, whyNow } from '../pieces.js';
-import { toAgentsSettings } from '../yours.js';
+import { chosenModel, chosenModelLabel, closeModelPicker, openModelPicker, signatureParts } from '../models.js';
+import { knownAgentList, toAgentsSettings } from '../yours.js';
 
 const plain = by => agentName(by).replace(/ Code$/, '');
 /** The turns of a conversation as questions, each with its answers. */
@@ -36,6 +37,7 @@ export function dialogue(act) {
   const line = h('textarea', { class: 'dl-line mk-you', rows: 1, placeholder: 'Ask', 'aria-label': 'Your question' });
   const send = h('button', { type: 'submit', class: 'mbt dl-send' }, 'Ask');
   const who = h('div', { class: 'dl-who', role: 'group', 'aria-label': 'Who answers' }),
+    modelSlot = h('div', { class: 'dl-model-slot', hidden: true }),
     foot = h('div', { class: 'dl-foot' }),
     notice = h('p', { class: 'dl-notice', hidden: true }),
     way = h('div', { hidden: true }),
@@ -62,6 +64,7 @@ export function dialogue(act) {
     said,
     form,
     who,
+    modelSlot,
     beside,
     foot,
     notice,
@@ -130,10 +133,11 @@ export function dialogue(act) {
     bodies.set(t, body);
     if (t.status === 'streaming' && !t.text) body.append(h('span', { class: 'ans-pulse', role: 'img', 'aria-label': 'Thinking' }));
     if (t.status === 'failed') body.append(h('p', { class: 'dl-failed' }, t.shut ? act.named(t.shut) + ' is private.' : whyNow(t.error || 'No answer came.', t.at)));
+    const sig = signatureParts(t.by, t.model);
     return h(
       'div',
       { class: 'dl-a summon answer mk-agent', 'data-agent': t.by, 'data-turn': t.id },
-      h('div', { class: 'who label' }, h('b', { class: 'mk-name' }, agentName(t.by))),
+      h('div', { class: 'who label' }, h('b', { class: 'mk-name' }, sig.agent), sig.model ? h('span', { class: 'dl-model-sig' }, ' · ' + sig.model) : null),
       body,
       // It may have said that it forgot something, and nothing came of it.
       refusedToForget(t) ? h('p', { class: 'label dl-unforgotten' }, 'Nothing was forgotten.') : null,
@@ -150,7 +154,11 @@ export function dialogue(act) {
         ? h(
             'div',
             { class: 'dl-again' },
-            t.shut ? button('Agents may read it', () => act.open(t)) : button('Try again', () => act.again(t)),
+            ...(t.shut
+              ? [button('Agents may read it', () => act.open(t))]
+              : t.errorCode === 'model_unavailable' && act.againAsDefault
+                ? [button('Ask again as in ' + agentName(t.by), () => act.againAsDefault(t)), button('Try again', () => act.again(t))]
+                : [button('Try again', () => act.again(t))]),
           )
         : null,
     );
@@ -189,15 +197,37 @@ export function dialogue(act) {
     const talked = have.filter(id => talking.includes(id));
     const choice = now.turns.length && !now.slip && talked.length ? talked : AGENTS.filter(id => have.includes(id));
     const several = act.two && !now.turns.length && choice.length > 1;
+    const agentList = now.agentList || knownAgentList() || [];
+    const place = now.place || 'reader';
     drawWho(who, {
       agents: choice, agent: now.agent, team: now.two, name: agentName,
+      modelOf: id => {
+        const m = chosenModel(id, place);
+        return m ? chosenModelLabel(id, m, agentList) : '';
+      },
+      pickModel(id, btn) {
+        const inLeaf = Boolean(el.closest('.leaf'));
+        if (inLeaf) modelSlot.hidden = false;
+        openModelPicker({
+          anchor: btn,
+          agentId: id,
+          place,
+          agentList,
+          inlineHost: inLeaf ? modelSlot : null,
+          onPick: () => { draw({}); line.focus(); },
+          onClose: () => { modelSlot.hidden = true; act.grown?.(); },
+        });
+        act.grown?.();
+      },
       pick(id) {
+        closeModelPicker(false);
         draw(pick(id));
         act.chosen?.();
         now.slip?.look();
         line.focus();
       },
       together: several && (() => {
+        closeModelPicker(false);
         draw({ two: now.two ? null : choice });
         line.focus();
       }),

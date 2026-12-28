@@ -134,6 +134,7 @@ async function answerAs(run, { res, archiveDir, payload, agent, threadId, retry,
     : null;
   const allowRearrange = payload.allowRearrange !== false;
   const useMcp = payload.useMcp !== false;
+  const model = typeof payload.model === 'string' && payload.model.trim() ? payload.model.trim() : null;
 
   // Pre-flight check: verify unisolated agent is allowed on this archive, thread exists
   // (if continuing), and anchor is not excluded BEFORE opening SSE so 403/404 return crisp JSON.
@@ -190,6 +191,7 @@ async function answerAs(run, { res, archiveDir, payload, agent, threadId, retry,
       retryTurnId,
       allowRearrange,
       useMcp,
+      model,
       signal: run.signal,
       runner: extraOpts.runner || null,
       onDelta: (text) => sendSse('delta', { text }),
