@@ -208,14 +208,26 @@ function makeDictionaryCache() {
 function isInsideOpenQuote(textBefore) {
   if (!textBefore) return false;
   let straightDouble = 0;
-  let curlyOpen = 0;
+  let curlyDouble = 0;
+  let curlySingle = 0;
+  let straightSingle = 0;
   for (let i = 0; i < textBefore.length; i++) {
     const ch = textBefore[i];
+    const prev = i > 0 ? textBefore[i - 1] : '';
+    const next = i + 1 < textBefore.length ? textBefore[i + 1] : '';
     if (ch === '"') straightDouble++;
-    else if (ch === '“') curlyOpen++;
-    else if (ch === '”') curlyOpen = Math.max(0, curlyOpen - 1);
+    else if (ch === '“') curlyDouble++;
+    else if (ch === '”') curlyDouble = Math.max(0, curlyDouble - 1);
+    else if (ch === '‘' && (!prev || /[\s(—–-]/.test(prev))) curlySingle++;
+    else if (ch === '’' && (!next || /[\s.,;:!?)\]]/.test(next)) && !/\p{L}/u.test(next)) curlySingle = Math.max(0, curlySingle - 1);
+    else if (ch === "'") {
+      const isOpen = (!prev || /[\s(—–-]/.test(prev)) && /\p{L}/u.test(next);
+      const isClose = !isOpen && (!next || /[\s.,;:!?)\]]/.test(next)) && !/\p{L}/u.test(next);
+      if (isOpen) straightSingle++;
+      else if (isClose) straightSingle = Math.max(0, straightSingle - 1);
+    }
   }
-  return (straightDouble % 2 === 1) || curlyOpen > 0;
+  return (straightDouble % 2 === 1) || curlyDouble > 0 || curlySingle > 0 || straightSingle > 0;
 }
 
 /**
@@ -288,7 +300,7 @@ export function decideJoin(left, right, { marker, isEnglish, bookWords, bookHyph
     ? (dict.word(l) && dict.word(r))
     : Boolean((bookWords?.get(l) || 0) > 0 && (bookWords?.get(r) || 0) > 0);
   if (bothRealWords) {
-    if (!inBookJoined || inOpenQuote) return 'leave';
+    if (inOpenQuote) return 'leave';
     const leftCap = /^\p{Lu}/u.test(left) && !leftAllCaps;
     const afterSpeechOrClause = /(?:^|["“‘'—–,;:!?])[ \t]*$/.test(beforeLeft);
     if (leftCap || afterSpeechOrClause) return 'leave';
