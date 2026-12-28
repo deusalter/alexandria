@@ -147,11 +147,11 @@ export function mount(host, route, ctx) {
     }
   }
   let dressFrame = 0;
-  function dress(where, { deferOpenings = false } = {}) {
+  function dress(where, { deferOpenings = false, uncut: keepUncut = false } = {}) {
     if (!view) { measure(); return; }
     requestAnimationFrame(() => fits(foot, status));
     if (aimed) return again();
-    const uncut = making, { from, off } = where?.from <= st().doc.length ? where : stood();
+    const uncut = making || keepUncut, { from, off } = where?.from <= st().doc.length ? where : stood();
     anchored = { top: view.scrollDOM.scrollTop, from, off };
     dressing = true;
     const textChanged = measure();
@@ -612,27 +612,28 @@ export function mount(host, route, ctx) {
     if (k && (!n || (n === kept.n && store.get('last.studio', '') === r.arg))) pos = Math.min(k.end, k.pos + Math.max(0, kept.at || 0)); else if (s) pos = s.body; else { const x = sections(st()).find((x) => x.kind === 'chapter'); pos = !essay && !x.title.trim() && !st().sliceDoc(x.body, x.end).trim() ? x.head : x.body; }   // you begin with the chapter's name, and Enter goes on into the text
     const inside = section(st(), indexAt(st(), pos)); go(pos, { focus, y: inside && pos <= inside.body + 1 ? air(inside) : geo.H * .42 });
   }
-  let resizeFrame = 0, resizeAnchor = null, resizeLastW = 0, resizeLastH = 0;
+  let resizeFrame = 0, resizeAnchor = null, resizeUncut = false, resizeLastW = 0, resizeLastH = 0;
   function scheduleResizeDress() {
     if (!geo || !shown()) return;
     const w = page.clientWidth, h = page.clientHeight;
     if (w === geo.W && h === geo.H) return;
     if (!resizeAnchor && view) resizeAnchor = stood();
+    if (making) resizeUncut = true;
     resizeLastW = w; resizeLastH = h;
     if (resizeFrame) return;
     // Wait until the panel or window finishes moving, then run one dress() for what is in sight.
     const check = () => {
       resizeFrame = 0;
-      if (dead || !geo || !shown()) { resizeAnchor = null; return; }
+      if (dead || !geo || !shown()) { resizeAnchor = null; resizeUncut = false; return; }
       const cw = page.clientWidth, ch = page.clientHeight;
       if (cw !== resizeLastW || ch !== resizeLastH) {
         resizeLastW = cw; resizeLastH = ch;
         resizeFrame = requestAnimationFrame(check);
         return;
       }
-      const anchor = resizeAnchor;
-      resizeAnchor = null;
-      if (cw !== geo.W || ch !== geo.H) dress(anchor, { deferOpenings: true });
+      const anchor = resizeAnchor, uncut = resizeUncut;
+      resizeAnchor = null; resizeUncut = false;
+      if (cw !== geo.W || ch !== geo.H) dress(anchor, { deferOpenings: true, uncut });
     };
     resizeFrame = requestAnimationFrame(check);
   }
