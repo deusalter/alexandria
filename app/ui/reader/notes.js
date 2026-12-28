@@ -488,10 +488,15 @@ export function makeNotes(o) {
   on(window, 'blur', cancelDrag);
   on(window, 'pointercancel', cancelDrag);
   on(window, 'pointermove', e => {
-    if (!dragging || e.pointerType === 'touch' || !(e.buttons & 1) || !flow().type.turned) return leaveEdge();
-    const page = P(), c = page.col.getBoundingClientRect(), box = o.scroller.getBoundingClientRect();
-    const side = e.clientX < Math.min(c.left - 12, box.left + 48) ? -1 : e.clientX > Math.max(c.right + 12, box.right - 48) ? 1 : 0;
-    if (!side || e.clientY < c.top || e.clientY > c.bottom) return leaveEdge();
+    if (!dragging || e.pointerType === 'touch') return;
+    if (!(e.buttons & 1)) return cancelDrag();
+    const page = P();
+    if (!page || !flow().type.turned) return leaveEdge();
+    const box = o.scroller.getBoundingClientRect();
+    const side = e.clientX < box.left + 48 ? -1 : e.clientX > box.right - 48 ? 1 : 0;
+    if (!side) return leaveEdge();
+    const c = page.col.getBoundingClientRect();
+    if (e.clientY < c.top || e.clientY > c.bottom || (e.clientX >= c.left && e.clientX <= c.right)) return leaveEdge();
     if (side === edge) return;
     leaveEdge(); edge = side;
     timer = setTimeout(() => {

@@ -11,7 +11,10 @@ const selected = p => p.evaluate(async () => {
   const { selected } = await import('/ui/reader/offsets.js');
   const s = getSelection(), f = AX.state.page.flow, got = selected(f.active.col.closest('.page-run'));
   const block = n => n.parentElement.closest('[data-block]')?.dataset.block;
-  return { sheet: f.sheetIndex, quote: got?.quote, first: block(s.anchorNode), last: block(s.focusNode) };
+  const r = s.getRangeAt(0), c = f.active.col.getBoundingClientRect(), mid = c.left + c.width / 2;
+  const rects = [...r.getClientRects()].filter(q => q.width && q.left >= c.left - 4 && q.left < c.right);
+  const both = rects.some(q => q.left < mid) && rects.some(q => q.left > mid);
+  return { both, sheet: f.sheetIndex, quote: got?.quote, first: block(s.anchorNode), last: block(s.focusNode) };
 });
 const write = 'The white of the whale.';
 const visible = p => p.waitForFunction(() => {
@@ -19,12 +22,13 @@ const visible = p => p.waitForFunction(() => {
   return r?.width && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight && getComputedStyle(el).visibility === 'visible';
 }, null, { timeout: 4000 });
 
-for (const back of [false, true]) for (const kind of ['gutter', 'turn', 'keyboard']) await check(kind + (back ? ' backwards' : ' forwards'), async () => {
+for (const back of [false, true]) for (const kind of ['gutter', 'keyboard gutter', 'turn', 'keyboard']) await check(kind + (back ? ' backwards' : ' forwards'), async () => {
   const p = await open();
   const [a, b] = await choose(p, kind, back), seen = await selected(p);
-  equal(seen.sheet, kind === 'gutter' ? 1 : back ? 0 : 2);
+  if (kind.includes('gutter')) ok(seen.both, 'words on both sides of the fold');
+  equal(seen.sheet, kind.includes('gutter') ? 1 : back ? 0 : 2);
   ok(seen.quote?.length > 160 && seen.quote.length < 1800, JSON.stringify(seen).slice(0, 250));
-  if (kind !== 'keyboard') equal([seen.first, seen.last], [a.block, b.block]);
+  if (!kind.includes('keyboard')) equal([seen.first, seen.last], [a.block, b.block]);
   if (kind === 'turn' && !back) {
     await p.click('.selbar button:text-is("Note")');
     await visible(p);
@@ -61,10 +65,15 @@ for (const back of [false, true]) for (const kind of ['gutter', 'turn', 'keyboar
 
 await check('find the note from Notes and the book, also in larger type', async () => {
   const p = await open();
-  for (const route of ['#human-memory/marks', '#human-memory/marks/w-moby-dick']) {
+  for (const route of ['#human-memory/marks', '#library/w-moby-dick/details', '#human-memory/marks/w-moby-dick']) {
     await p.evaluate(route => { location.hash = route; }, route);
-    await p.fill('.nc-find', 'white whale');
-    await p.locator('.db-note').filter({ hasText: write }).locator('.db-quote').click();
+    if (route.endsWith('/details')) {
+      await p.locator('.bs-tab').filter({ hasText: '1 note' }).click();
+      await p.locator('.bs-item').filter({ hasText: write }).click();
+    } else {
+      await p.fill('.nc-find', 'white whale');
+      await p.locator('.db-note').filter({ hasText: write }).locator('.db-quote').click();
+    }
     await p.waitForSelector('.book.turned'); await visible(p);
     equal(await p.innerText('.note .nt'), write);
     if (route.endsWith('/marks')) {

@@ -1,5 +1,5 @@
 // Drag through an outer edge in the middle of The Whiteness of the Whale.
-export const id = 't-moby-dick-42';
+const id = 't-moby-dick-42';
 export async function openChapter(p) {
   await p.waitForSelector('.lib-lead');
   await p.evaluate(id => {
@@ -13,7 +13,7 @@ export async function openChapter(p) {
 }
 
 // A point inside each visible line. A narrow window can have just one page.
-export const points = p => p.evaluate(() => {
+const points = p => p.evaluate(() => {
   const f = AX.state.page.flow, { col } = f.active, c = col.getBoundingClientRect(), pages = f.geo.spread ? [[], []] : [[]];
   for (const el of col.querySelectorAll('p[data-block]')) {
     const r = document.createRange(); r.selectNodeContents(el);
@@ -27,10 +27,10 @@ export const points = p => p.evaluate(() => {
   return pages;
 });
 export const frame = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
-export const move = (p, a) => p.mouse.move(a.x, a.y, { steps: 10 });
+const move = (p, a) => p.mouse.move(a.x, a.y, { steps: 10 });
 export async function choose(p, kind, back) {
   const pages = await points(p), l = pages[0], r = pages.at(-1);
-  const gutter = kind === 'gutter';
+  const gutter = kind.includes('gutter'), keyboard = kind.includes('keyboard');
   const a = gutter ? back ? r[7] : l.at(-8) : back ? l[3] : r.at(-4);
   let b = back ? l.at(-8) : r[7];
   await move(p, a); await p.mouse.down();
@@ -40,9 +40,9 @@ export async function choose(p, kind, back) {
     const next = await points(p);
     b = back ? next.at(-1).at(-6) : next[0][5];
   }
-  await move(p, kind === 'keyboard' ? { ...a, x: a.x + (back ? -25 : 32) } : b);
+  await move(p, keyboard ? { ...a, x: a.x + (back ? -25 : 32) } : b);
   await p.mouse.up(); await frame(p);
-  if (kind === 'keyboard') for (let i = 0; i < 10; i++) {
+  if (keyboard) for (let i = 0; i < 10; i++) {
     await p.keyboard.press(back ? 'Shift+ArrowUp' : 'Shift+ArrowDown'); await frame(p);
   }
   await p.waitForSelector('.selbar:not([hidden])');
@@ -51,6 +51,12 @@ export async function choose(p, kind, back) {
 
 export default async ({ page, shot }) => {
   await openChapter(page);
+  if (await page.locator('.book.spread').count()) {
+    await choose(page, 'gutter', true);
+    await shot('gutter');
+    await page.evaluate(() => getSelection().removeAllRanges());
+    await page.waitForSelector('.selbar', { state: 'hidden' });
+  }
   await choose(page, 'turn', false);
   await shot('across');
   await page.click('.selbar button:text-is("Note")');
