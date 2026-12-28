@@ -67,7 +67,8 @@ const { recoverInterruptedHistoryRestore } = await import('./history/restore.mjs
 const { recoverOwnRestore } = await import('./export/backup.mjs');
 const { finishMove } = await import('./notes/half-moved.mjs');
 const { recoverInterruptedReplaces } = await import('./import/common.mjs');
-const { recoverPendingMends } = await import('./import/mend-existing.mjs');
+const { recoverPendingMends, startBookMendScheduler } = await import('./import/mend-existing.mjs');
+const { isBookOpenInReader, onReaderBookClosed } = await import('./routes/reading.mjs');
 const { finishAllRenames } = await import('./manuscripts/draft.mjs');
 const { noted } = await import('./manuscripts/days.mjs');
 const { noteCheckActivity, startCheckScheduler, stopCheckScheduler } = await import('./check/index.mjs');
@@ -396,9 +397,11 @@ export async function startServer({
   startHistoryScheduler(resolvedArchiveDir, { isBusy: () => archiveIndex.isColdIndexing() });
   startCheckScheduler(resolvedArchiveDir, { isBusy: () => archiveIndex.isColdIndexing() });
   let releasedIndex = false;
+  let mendScheduler = null;
   const releaseIndexOnce = () => {
     if (releasedIndex) return;
     releasedIndex = true;
+    mendScheduler?.stop();
     shutdownAllOcrWorkers();
     closeImportQueue(resolvedArchiveDir);
     closePdfWorkers().catch(() => {});
@@ -432,6 +435,11 @@ export async function startServer({
       server.once('error', onError);
       server.once('listening', onListening);
       server.listen(port, bindHost);
+    });
+    mendScheduler = startBookMendScheduler(resolvedArchiveDir, {
+      isBusy: () => archiveIndex.isColdIndexing(),
+      isBookOpen: (workId) => isBookOpenInReader(server, workId),
+      subscribeBookClosed: (fn) => onReaderBookClosed(server, fn),
     });
   } catch (err) {
     // Another Alexandria may have this archive open at that port: what its check found is not written over.

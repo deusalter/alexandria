@@ -960,3 +960,100 @@ export async function restoreBookAsItWas(archiveDir, workId) {
     return { ok: true, restored: true };
   });
 }
+
+/**
+ * Background scheduler: after startup settles and cold indexing finishes, walks stored books
+ * one at a time, skipping any book currently open in a Reader until it is closed.
+ * Never re-mends books the person stepped back (`scanMendedDeclined`).
+ */
+export function startBookMendScheduler(archiveDir, {
+  isBusy = () => false,
+  isBookOpen = () => false,
+  subscribeBookClosed = null,
+  initialDelayMs = Number.isFinite(Number(process.env.ALEXANDRIA_MEND_DELAY_MS)) ? Number(process.env.ALEXANDRIA_MEND_DELAY_MS) : 1500,
+  betweenBooksMs = Number.isFinite(Number(process.env.ALEXANDRIA_MEND_STEP_MS)) ? Number(process.env.ALEXANDRIA_MEND_STEP_MS) : 200,
+} = {}) {
+  const base = path.resolve(archiveDir);
+  let stopped = false;
+  let running = false;
+  let timer = null;
+  const deferred = new Set();
+
+  const schedule = (ms, fn) => {
+    if (stopped) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => { timer = null; if (!stopped) void fn(); }, ms);
+    if (typeof timer.unref === 'function') timer.unref();
+  };
+
+  const mendOne = async (workId) => {
+    if (stopped) return;
+    if (isBookOpen(workId)) {
+      deferred.add(workId);
+      return;
+    }
+    try {
+      const res = await mendExistingBook(base, workId, {
+        cancelled: () => stopped || isBusy() || isBookOpen(workId),
+      });
+      if (res?.why === 'busy' && isBookOpen(workId)) deferred.add(workId);
+    } catch {
+      // Non-fatal background mend failure; leave the book untouched.
+    }
+  };
+
+  const runQueue = async (list) => {
+    if (stopped || running) return;
+    if (isBusy()) { schedule(500, () => runQueue(list)); return; }
+    running = true;
+    try {
+      const targets = list || (await fs.readdir(safeResolve(base, 'books'), { withFileTypes: true }).catch(() => []))
+        .filter((e) => e.isDirectory() && !e.name.startsWith('.'))
+        .map((e) => e.name)
+        .sort((a, b) => a.localeCompare(b));
+      for (let i = 0; i < targets.length; i++) {
+        const workId = targets[i];
+        if (stopped) break;
+        if (isBusy()) {
+          for (let j = i; j < targets.length; j++) deferred.add(targets[j]);
+          schedule(500, flushDeferred);
+          break;
+        }
+        await mendOne(workId);
+        if (!stopped && betweenBooksMs > 0) await sleep(betweenBooksMs);
+      }
+    } finally {
+      running = false;
+      if (!stopped && [...deferred].some((id) => !isBookOpen(id))) schedule(50, flushDeferred);
+    }
+  };
+
+  const flushDeferred = async () => {
+    if (stopped || !deferred.size) return;
+    if (running || isBusy()) { schedule(500, flushDeferred); return; }
+    const ready = [...deferred].filter((id) => !isBookOpen(id));
+    if (!ready.length) return;
+    for (const id of ready) deferred.delete(id);
+    await runQueue(ready);
+  };
+
+  const unsub = typeof subscribeBookClosed === 'function'
+    ? subscribeBookClosed((workId) => {
+        if (stopped || !deferred.has(workId)) return;
+        schedule(Math.min(400, Math.max(50, initialDelayMs)), flushDeferred);
+      })
+    : () => {};
+
+  schedule(Math.max(0, initialDelayMs), () => runQueue(null));
+
+  return {
+    stop() {
+      stopped = true;
+      clearTimeout(timer);
+      timer = null;
+      deferred.clear();
+      unsub();
+    },
+  };
+}
+
