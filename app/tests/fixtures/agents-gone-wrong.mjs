@@ -1,6 +1,7 @@
 // Stand-ins for the three agent programs when they are asked something: each does what the file `<id>.does.json` in its home
 // says, and speaks as the real one does. No real program is started and no real settings are read or written.
 //   { version: ms }            how long `--version` takes
+//   { calls: '1.1.14' }        what it calls itself then
 //   { says: 'words' }          the answer
 //   { before: ms, after: ms }  how long nothing comes before the answer, and between the answer and the end
 //   { error: 'words', code }   what it says of its failure, and how it ends
@@ -46,11 +47,13 @@ export async function run(id, args, home) {
   if (args[0] === '--version') {
     await wait(o.version);
     if (o.broken) { process.stderr.write(`${o.broken}\n`); process.exitCode = 1; return; }
-    process.stdout.write('9.9.9 (stand-in)\n');
+    process.stdout.write(`${o.calls || '9.9.9'} (stand-in)\n`);
     return;
   }
   let asked = '';
-  if (id === 'antigravity') asked = args.at(-1); else for await (const chunk of process.stdin) asked += chunk;
+  const inWords = id === 'antigravity' && !args.includes('--input-format');
+  if (inWords) asked = args.at(-1); else { process.stdin.setEncoding('utf8'); for await (const chunk of process.stdin) asked += chunk; }
+  if (id === 'antigravity' && !inWords) { const said = JSON.parse(asked); if (said.event !== 'user') throw new Error('stream input message is missing the "event" field'); asked = said.message.content; }
   fs.appendFileSync(path.join(home, `${id}.asked.jsonl`), `${JSON.stringify({ asked, pid: process.pid })}\n`);
   const out = (line) => new Promise((done) => process.stdout.write(`${line}\n`, done));
   await wait(o.before);
