@@ -181,7 +181,7 @@ export function startQuickAsk({ agent, anchor, bounds, anchorPayload, place = 'r
       acts.push(keepBtn);
     }
     leaf.setFoot(h('div', { class: 'qk-foot' }, sigEl, h('div', { class: 'qk-acts' }, ...acts)));
-    leaf.place();
+    leaf.place({ refit: true });
   }
 
   function ask(prompt, { trigger = 'quick', quick = true, modelOverride = undefined } = {}) {

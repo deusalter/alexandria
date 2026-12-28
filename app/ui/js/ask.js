@@ -485,7 +485,7 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
     return anchor?.ref || anchor?.textId || anchor?.refs?.[0];
   });
   // However it grows, with an answer, a slip or a line that came late, the page beside it grows too.
-  new ResizeObserver(() => { if (open === o && !o.out && o.view.el.isConnected) { if (o.leaf) o.leaf.place(); else { settleCard(o.at); keepInView(o, true); } } }).observe(o.view.el);
+  new ResizeObserver(() => { if (open === o && !o.out && o.view.el.isConnected) { if (o.leaf) { if (!o.leaf.dragged) o.leaf.place({ refit: true }); } else { settleCard(o.at); keepInView(o, true); } } }).observe(o.view.el);
   o.back = () => openOut(o, false);
   return show(o);
 }

@@ -1,10 +1,17 @@
 // Plain-words daily call counts per agent, counted strictly from our own outbound ledger.
 // Never invents plan limits, quotas, or prices.
-import { listOutbound } from '../memory/index.mjs';
-import { AGENT_IDS, normalizeAgentId } from './cli.mjs';
+import { listOutbound } from '../memory/privacy.mjs';
 
+const AGENT_IDS = ['claude', 'codex', 'antigravity'];
 const LARGE_PURPOSES = new Set(['errand', 'asked', 'two']);
 const LARGE_CHAR_THRESHOLD = 12_000;
+
+function normalizeAgentId(raw) {
+  if (typeof raw !== 'string') return null;
+  const s = raw.trim().toLowerCase();
+  if (s === 'claude-code') return 'claude';
+  return AGENT_IDS.includes(s) ? s : null;
+}
 
 function localDateKey(ts) {
   const d = ts ? new Date(ts) : new Date();

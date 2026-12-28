@@ -16,6 +16,8 @@ import { countTodayUsage, formatTodayUsage } from '../server/agents/usage-today.
 import { buildConversationPrompt, buildQuickPrompt } from '../server/agents/prompt.mjs';
 import { buildAgentInvocation, resetConversationRunner, setConversationRunner } from '../server/agents/cli.mjs';
 import { getConversation, keepQuickAnswer, listConversations, runConversationTurn } from '../server/agents/threads.mjs';
+import { ensureArchiveLayout } from '../server/archive.mjs';
+import { saveBookStory } from '../server/agents/knows.mjs';
 import { createRunner } from './ui-harness.mjs';
 
 const runner = createRunner();
@@ -197,6 +199,83 @@ await runner.check('Ephemeral quick turn does not write to summons/ until keepQu
     const saved = await getConversation(tmpArch, kept.id);
     assert.equal(saved.turns[1].model, 'claude-haiku-5-5-20260401');
     assert.equal(saved.turns[1].text, 'A pebbly beach.');
+  } finally {
+    resetConversationRunner();
+    await fs.rm(tmpArch, { recursive: true, force: true });
+  }
+});
+
+await runner.check('Quick question uses knows.mjs (includes nearest earlier book questions, stays spoiler-bounded, omits story/notes)', async () => {
+  const tmpArch = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-quick-knows-'));
+  try {
+    await ensureArchiveLayout(tmpArch);
+    const writeJson = async (rel, data) => {
+      const full = path.join(tmpArch, rel);
+      await fs.mkdir(path.dirname(full), { recursive: true });
+      await fs.writeFile(full, JSON.stringify(data, null, 2));
+    };
+    await writeJson('books/w-quay/meta.json', {
+      id: 'w-quay',
+      title: 'The Frozen Quay',
+      author: 'E. K. Finch',
+      year: 1924,
+      textIds: ['t-quay-1'],
+      anchorTexts: ['t-quay-1'],
+    });
+    await writeJson('books/w-quay/text/001.json', {
+      id: 't-quay-1',
+      workId: 'w-quay',
+      n: 1,
+      title: 'The Salt Ledger',
+      form: 'prose',
+      footnotes: [],
+      blocks: [
+        { id: 't-quay-1:1', n: 1, kind: 'p', text: 'Alden carried the brass astrolabe down the icy quay.' },
+        { id: 't-quay-1:2', n: 2, kind: 'p', text: 'Corvus had already sold the northern berth to a merchant from Keldris.' },
+        { id: 't-quay-1:3', n: 3, kind: 'p', text: 'Alden folded the manifest and refused to shake his hand.' },
+        { id: 't-quay-1:4', n: 4, kind: 'p', text: 'Later that spring SPOILER_AFTER_HORIZON_77 burned the whole pier.' },
+      ],
+    });
+    await saveBookStory(tmpArch, 'w-quay', {
+      horizon: { chapterIdx: 0, blockIdx: 2 },
+      summary: 'STORY_SO_FAR_MARKER_88 Alden arrived at the quay.',
+      agent: 'claude',
+      threadId: 's-00',
+    });
+    // Record an earlier kept question in the same book
+    await keepQuickAnswer(tmpArch, {
+      agent: 'claude',
+      prompt: 'Who is Corvus?',
+      response: 'Corvus is the harbour factor who sold the northern berth.',
+      anchor: { ref: 't-quay-1:2', workId: 'w-quay', quote: 'Corvus had already sold the northern berth' },
+      place: 'reader',
+    });
+
+    const prompts = [];
+    setConversationRunner(async ({ prompt, onDelta, onModel }) => {
+      prompts.push(prompt);
+      onModel('claude-haiku-5-5-20260401');
+      onDelta('Because Corvus sold the northern berth.');
+    });
+
+    const res = await runConversationTurn(tmpArch, {
+      agent: 'claude',
+      model: 'auto',
+      quick: true,
+      trigger: 'quick',
+      ephemeral: true,
+      prompt: 'Why does Alden refuse to shake his hand?',
+      anchor: { ref: 't-quay-1:3', workId: 'w-quay', quote: 'refused to shake his hand' },
+      place: 'reader',
+    });
+
+    assert.equal(prompts.length, 1);
+    assert.ok(prompts[0].includes('refused to shake his hand'), 'quick prompt includes chosen passage');
+    assert.ok(prompts[0].includes('Who is Corvus?'), 'quick prompt includes nearest earlier question from knows.mjs');
+    assert.ok(prompts[0].includes('harbour factor'), 'quick prompt includes nearest earlier answer from knows.mjs');
+    assert.ok(!prompts[0].includes('SPOILER_AFTER_HORIZON_77'), 'quick prompt stays strictly within reading horizon');
+    assert.ok(!prompts[0].includes('STORY_SO_FAR_MARKER_88'), 'quick prompt omits story-so-far summary');
+    assert.equal(res.knows?.mode, 'quick');
   } finally {
     resetConversationRunner();
     await fs.rm(tmpArch, { recursive: true, force: true });

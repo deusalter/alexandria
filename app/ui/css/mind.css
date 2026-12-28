@@ -1239,7 +1239,7 @@ html[data-theme=engine] .nb .pe-ray { display: none; } /* the years stand there 
 
 /* ---------- model chooser & answer signature ---------- */
 .dl-who .mk-name.has-model::after, .thr-who .mk-name.has-model::after { content: ' ▾'; font-size: .78em; opacity: .55; }
-.dl-sig { display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 0; }
+.dl-sig { display: inline; }
 .who-model, .dl-model-sig { font-weight: 400; color: var(--ground-soft); }
 .dl-model-slot { margin: var(--s-1) 0 var(--s-2); }
 .dl-model-slot[hidden] { display: none; }
@@ -1261,6 +1261,7 @@ html[data-theme=engine] .nb .pe-ray { display: none; } /* the years stand there 
 .dl-leaf .dlg { padding: 0; border: 0; background: none; box-shadow: none; width: auto; max-width: none; }
 .qk-body { display: flex; flex-direction: column; gap: var(--s-2); }
 .qk-form { display: flex; align-items: baseline; gap: var(--s-2); border-bottom: 1px solid var(--rule); padding-bottom: var(--s-1); }
+.qk-form[hidden], .qk-retry[hidden], .qk-q[hidden], .qk-ans[hidden], .qk-err[hidden] { display: none; }
 .qk-form:focus-within { border-bottom-color: var(--ink, var(--accent)); }
 .qk-line { flex: 1; min-width: 0; border: 0; background: none; color: inherit; font: var(--t-3)/1.4 var(--f-you); padding: var(--s-1) 0; }
 .qk-line:focus { outline: none; }
@@ -1271,8 +1272,8 @@ html[data-theme=engine] .nb .pe-ray { display: none; } /* the years stand there 
 .qk-ans p:last-child { margin-bottom: 0; }
 .qk-err { margin: 0; font: var(--t-2)/1.4 var(--f-label); color: var(--accent-ink, var(--accent)); }
 .qk-retry { display: flex; flex-wrap: wrap; gap: var(--s-2); }
-.qk-foot { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-3); flex-wrap: wrap; width: 100%; }
-.qk-sig { font: var(--t-1)/1.35 var(--f-label); display: inline-flex; align-items: baseline; gap: 0; }
+.qk-foot { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-2) var(--s-3); flex-wrap: wrap; width: 100%; }
+.qk-sig { font: var(--t-1)/1.35 var(--f-label); }
 .qk-acts { display: inline-flex; align-items: baseline; gap: var(--s-3); margin-left: auto; }
 .qk-none { margin: 0; font: var(--t-2)/1.45 var(--f-label); }
 .mdl-input { flex: 1; min-width: 0; border: 0; border-bottom: 1px solid var(--rule); background: none; color: inherit; font: var(--t-2)/1.35 var(--f-label); padding: var(--s-1) 0; }

@@ -177,7 +177,7 @@ try {
     // A lower-page word at 1280x800 (with ~100px below it) opens above the word once populated so the definition is never
     // crushed into a tiny strip, and nudging the header sideways before pressing More still keeps the leaf above the word.
     const p1280 = await t.page('#reader/t-moby-dick-1', { w: 1280, h: 800 });
-    await p1280.click('.read-foot button:text-is("Pages")');
+    if (!(await p1280.locator('.book.turned.spread').count())) await p1280.click('.read-foot button:text-is("Pages")');
     await p1280.waitForSelector('.book.turned.spread');
     const lowWord = await p1280.evaluate(async () => {
       const { rangeOf } = await import('/ui/reader/offsets.js');
