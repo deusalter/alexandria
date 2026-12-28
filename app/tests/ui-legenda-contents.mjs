@@ -38,6 +38,8 @@ await Promise.all([
   }),
   check('the list is the same to a reader of the screen and to the keyboard, and no name stands on the spine', async () => {
     const p = await open(), q = await open({ theme: 'mordant' }), said = (p) => p.evaluate(() => [...document.querySelectorAll('.pp-list [role=option]')].map((x) => x.textContent + x.getAttribute('aria-selected'))); for (const x of [p, q]) await list(x, .4); await fish(p); equal(await said(p), await said(q));
+    ok(await p.evaluate(() => [...document.querySelectorAll('.lg-bone')].every(b =>
+      b.getBoundingClientRect().right <= b.parentElement.querySelector('.pp-p').getBoundingClientRect().left + 1)), 'the fish ends before the page numbers');
     ok(await p.evaluate(() => [...document.querySelectorAll('.lg-bone')].every((x) => x.getAttribute('aria-hidden') === 'true' && getComputedStyle(x).pointerEvents === 'none')));
     ok(await p.evaluate(() => { const l = document.querySelector('.pp-list'); return l.scrollWidth <= l.clientWidth && [...l.querySelectorAll('.pp-t')].every((t) => { const r = document.createRange(); r.selectNodeContents(t); return r.getBoundingClientRect().right <= t.closest('.pp-row').getBoundingClientRect().right - 19; }); }));
     await p.keyboard.press('ArrowDown'); await p.keyboard.press('ArrowDown'); await p.waitForFunction(() => document.querySelectorAll('.pp-row')[2].getAttribute('aria-selected') === 'true'); await p.context().close(); await q.context().close();
