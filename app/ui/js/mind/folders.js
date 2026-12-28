@@ -51,15 +51,18 @@ export const nowMade = path => (made = path),
   justMade = path => path != null && path === made && ((made = null), true);
 
 const levels = new Map(); // folder → what is in it, as last read
+let hasAnyNotes = null;
+export const knownHasNotes = () => hasAnyNotes;
 /** One folder has changed, or any of them may have. */
 export const forget = folder => {
-  if (folder == null) levels.clear();
+  if (folder == null) { levels.clear(); hasAnyNotes = null; }
   else levels.delete(folder);
   emit('notes:changed'); // Search asks again
 };
 let moving = null,
   sought = '';
 let movingFolder = false;
+export const isMoving = () => moving != null;
 export const startMoving = (path, isFolder = false) => {
   moving = path;
   movingFolder = isFolder;
@@ -860,19 +863,24 @@ export async function contents(P) {
 
 /** Opening Notes without an explicit destination: resume the last note at its place, or show the newest notes beside the tree. */
 export async function openDefault(P, fallbackDaybook) {
-  const last = lastOpenedNote();
-  if (last) {
-    const check = await ask('/api/notes/list', { path: last }).catch(() => null);
-    if (!P.page.isConnected) return;
-    if (check?.notes?.some(n => n.path === last)) {
-      go(toNote(last), { replace: true });
-      return;
+  if (!moving) {
+    const last = lastOpenedNote();
+    if (last) {
+      const check = await ask('/api/notes/list', { path: last }).catch(() => null);
+      if (!P.page.isConnected) return;
+      if (check?.notes?.some(n => n.path === last)) {
+        hasAnyNotes = true;
+        go(toNote(last), { replace: true });
+        return;
+      }
+      clearLastOpened(last);
     }
-    clearLastOpened(last);
   }
   const got = await ask('/api/notes/list', { sort: 'updated', limit: 60 }).catch(() => null);
   if (!P.page.isConnected) return;
-  if ((got?.notes || []).some(n => isNote(n.path))) return newestNotes(P, got);
+  const any = (got?.notes || []).some(n => isNote(n.path));
+  hasAnyNotes = any;
+  if (any) return newestNotes(P, got);
   fallbackDaybook();
 }
 

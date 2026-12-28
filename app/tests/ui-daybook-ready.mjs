@@ -34,7 +34,7 @@ try {
     must(await none(), 'opening Notes put the caret in an input/textarea');
     await page.keyboard.press('x');
     await page.keyboard.press('q');
-    await page.waitForTimeout(250);
+    await page.waitForTimeout(750);
     must(!files().length, 'stray letters wrote a daybook file: ' + files());
     await page.keyboard.press('1');
     await surface('library');

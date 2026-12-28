@@ -17,9 +17,11 @@ import { dec } from '../address.js';
 import { h, looks } from '../dom.js';
 import { hand } from '../hand.js';
 import { daybook } from '../mind/daybook.js';
-import { column, contents, lookFor, newNote, nowOpen, openDefault, parent, setOpen, trash } from '../mind/folders.js';
+import { column, contents, isMoving, knownHasNotes, lastOpenedNote, lookFor, newNote, nowOpen, openDefault, parent, setOpen, trash } from '../mind/folders.js';
 import { note } from '../mind/note.js';
 import { placeName } from '../router.js';
+import { state } from '../state.js';
+import { decorate } from '../themes.js';
 
 let moving = null; // mind/movein.js, once it is fetched
 
@@ -65,12 +67,19 @@ export function mount(main, r, ctx) {
   else if (kind === 'words') fetched(Promise.all([import('../mind/words.js'), looks('words')]).then(([m]) => m), m => m.words(P, ctx));
   else if (kind === 'f') contents(P);
   else if (!kind && !hand.layout.lists['human-memory']) {
-    openDefault(P, () => {
-      if (!P.page.isConnected) return;
+    if (!isMoving() && knownHasNotes() === false && !lastOpenedNote()) {
       mountDaybook();
       const dayLink = P.col.querySelector('.nc-day');
       if (dayLink) { dayLink.classList.add('on'); dayLink.setAttribute('aria-current', 'page'); }
-    });
+    } else {
+      openDefault(P, () => {
+        if (!P.page.isConnected) return;
+        mountDaybook();
+        const dayLink = P.col.querySelector('.nc-day');
+        if (dayLink) { dayLink.classList.add('on'); dayLink.setAttribute('aria-current', 'page'); }
+        decorate(document.getElementById('main'), { surface: 'human-memory', light: state.light });
+      });
+    }
   } else {
     mountDaybook();
   }
