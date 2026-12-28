@@ -61,11 +61,12 @@ export function printedLetters(pdf) {
     if (id) {
       if (!maps.has(id)) {
         const cmap = objects.byId.get(+id), text = read(cmap);
-        const missing = new Map();
+        const missing = new Map(), spaces = new Set();
         for (const [,chars] of text.matchAll(/beginbfchar([^]*?)endbfchar/g)) {
+          for (const [,key] of chars.matchAll(/<([\da-f]+)>\s*<(?:0020|00ad)>/gi)) spaces.add(key.toUpperCase());
           for (const [,key] of chars.matchAll(/<([\da-f]+)>\s*<0000>/gi)) missing.set(key.toUpperCase(),new Set());
         }
-        maps.set(id,{cmap,text,missing});
+        maps.set(id,{cmap,text,missing,spaces});
       }
       fonts.set(obj.id,maps.get(id));
     }
@@ -85,12 +86,15 @@ export function printedLetters(pdf) {
         actual = m[2].toUpperCase().match(/.{4}/g)?.filter(c=>c!=='00AD').join('');
         glyphs = [];
       } else if (m[3]) {
-        if (actual) glyphs.push(font?.missing.get(m[3].toUpperCase()));
+        const key = m[3].toUpperCase();
+        if (actual && !font?.spaces.has(key)) glyphs.push(font?.missing.get(key));
       } else if (actual) {
         // Never guess from a font name or glyph number. The cluster must
         // identify one missing glyph and spell letters in the source.
-        const lost = glyphs.filter(Boolean);
-        if (lost.length===1 && /^(?:00(?:4[1-9A-F]|5[0-9A]|6[1-9A-F]|7[0-9A])){2,6}$/.test(actual)) lost[0].add(actual);
+        if (glyphs.length === 1 && glyphs[0] && actual.length <= 24) {
+          const word = Buffer.from(actual,'hex').swap16().toString('utf16le');
+          if (/^\p{L}{2,6}$/u.test(word)) glyphs[0].add(actual);
+        }
         actual = null;
       }
     }

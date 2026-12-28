@@ -10,15 +10,18 @@ const fonts = ['EB Garamond','Libertinus Serif','Libre Caslon Text','Source Seri
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'letters-'));
 const id='ms-letters', root=path.join(dir,'manuscripts',id);
 const sample='They offered different fish and flowers at the office. A ruffled quill. Quick! The Queen acts first. Each clerk kept the fifth draft.';
-const source=['At the quay.',sample,'*'+sample+'*','**'+sample+'**'].join('\n\n');
+const pairs='Th ct st Qu ff fi fl ffi ffl fj ft fb fh fk ffb fff ffh ffr tt ch ck tz sp sk ss sh sl Œuvre Æsir.';
 const clean=s=>s.normalize('NFKC').toLowerCase().replace(/[\s\u00ad\u2010-]/g,'');
 try {
   await ensureArchiveLayout(dir);
   fs.mkdirSync(root,{recursive:true});
   fs.writeFileSync(path.join(root,'manuscript.json'),JSON.stringify({id,title:'Letters',kind:'novel',chapters:[{n:1,title:'At sea',file:'01.md'}]}));
-  fs.writeFileSync(path.join(root,'01.md'),source);
+  // A second occurrence without a discretionary hyphen can mask a lost ligature.
+  // Give the words and the isolated combinations separate font subsets.
   const failed=[];
-  for(const font of fonts) {
+  for(const font of fonts) for(const line of [sample,pairs]) {
+    const source=['At the quay.',line,'*'+line+'*','**'+line+'**'].join('\n\n');
+    fs.writeFileSync(path.join(root,'01.md'),source);
     let raw;
     const {buffer}=await exportManuscriptPdf(dir,id,{font,engine:'playwright',onBeforePdf:({page})=>{
       const print=page.pdf.bind(page);
@@ -37,9 +40,8 @@ try {
     let text='';
     for(let i=1;i<=pdf.numPages;i++)text+=(await (await pdf.getPage(i)).getTextContent()).items.map(x=>x.str).join('');
     await task.destroy();
-    if(!clean(text).includes(clean(source.replaceAll('*','')))) failed.push(font);
+    if(text.includes('\0') || !clean(text).includes(clean(source.replaceAll('*','')))) failed.push({font,line,text:text.slice(-180)});
 
-    if(failed.includes(font)) console.log(font,JSON.stringify(text.slice(-160)),buffer===raw?'unchanged':'repaired');
   }
   assert.deepEqual(failed,[]);
   console.log('failed: 0');
