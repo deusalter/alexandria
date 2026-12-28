@@ -1160,9 +1160,11 @@ export async function previewConversationOutbound(
   let effectivePrompt = typeof prompt === 'string' ? prompt : '';
   if (explainSpec && !effectivePrompt.trim()) effectivePrompt = defaultExplainPrompt(explainSpec);
 
+  const safeAnchor = resolvedAnchor ? await pointedAtNow(archiveDir, resolvedAnchor) : null;
+
   const knowsCtx = await gatherContext(archiveDir, {
     mode,
-    anchor: resolvedAnchor,
+    anchor: safeAnchor,
     prompt: effectivePrompt,
     explain: explainSpec,
     thread: existing,
@@ -1177,7 +1179,7 @@ export async function previewConversationOutbound(
         prompt: knowsCtx.isBook
           ? [effectivePrompt, knowsCtx.searchTerms?.query].filter(Boolean).join(' ')
           : effectivePrompt,
-        anchor: resolvedAnchor,
+        anchor: safeAnchor,
         ctx: { workId: knowsCtx.workId },
         thread: existing,
       });
@@ -1185,9 +1187,9 @@ export async function previewConversationOutbound(
     ? filterMemoryForHorizon(rawMemory, { ...knowsCtx, thisBookOnly: Boolean(explainSpec) })
     : rawMemory;
 
-  const anchorForPreview = resolvedAnchor
+  const anchorForPreview = safeAnchor
     ? {
-        ...await pointedAtNow(archiveDir, resolvedAnchor),
+        ...safeAnchor,
         ref: resolvedAnchor.ref || knowsCtx.anchorRef || undefined,
         workId: knowsCtx.workId || resolvedAnchor.workId || undefined,
         title: knowsCtx.title || resolvedAnchor.ref || undefined,
@@ -1547,10 +1549,12 @@ export async function runConversationTurn(
         : (existingThread?.place || existingThread?.surface || 'reader'));
   const resolvedGraph = explainSpec ? null : (typeof graph === 'string' && graph.trim() ? graph.trim().toLowerCase() : null);
 
+  const safeAnchor = resolvedAnchor ? await pointedAtNow(resolvedArchiveDir, resolvedAnchor) : null;
+
   // Single unified context gatherer (`knows.mjs`) for Explain, Ask, Reply, and Quick.
   const knowsCtx = await gatherContext(resolvedArchiveDir, {
     mode: knowsMode,
-    anchor: resolvedAnchor,
+    anchor: safeAnchor,
     prompt: effectivePrompt,
     explain: explainSpec,
     thread: existingThread,
@@ -1565,16 +1569,16 @@ export async function runConversationTurn(
         prompt: knowsCtx.isBook
           ? [effectivePrompt, knowsCtx.searchTerms?.query].filter(Boolean).join(' ')
           : effectivePrompt,
-        anchor: resolvedAnchor,
+        anchor: safeAnchor,
         ctx: { workId: knowsCtx.workId },
         thread: existingThread,
       });
   const relevantMemory = knowsCtx.isBook && !isQuick
     ? filterMemoryForHorizon(rawMemory, { ...knowsCtx, thisBookOnly: Boolean(explainSpec) })
     : rawMemory;
-  const anchorForPreview = resolvedAnchor
+  const anchorForPreview = safeAnchor
     ? {
-        ...await pointedAtNow(resolvedArchiveDir, resolvedAnchor),
+        ...safeAnchor,
         ref: resolvedAnchor.ref || knowsCtx.anchorRef || undefined,
         workId: knowsCtx.workId || resolvedAnchor.workId || undefined,
         title: knowsCtx.title || resolvedAnchor.ref || undefined,
@@ -1610,8 +1614,24 @@ export async function runConversationTurn(
         earlierHits: knowsCtx.earlierHits.filter((h) => allowedRefs.has(h.ref)),
         storySoFar: preview.willSend.some((x) => x.kind === 'story-so-far') ? knowsCtx.storySoFar : '',
       }
-    : null;
-  const safeKnowsReceipt = safeKnowsCtx?.knows
+    : knowsCtx.isManuscript
+      ? {
+          ...knowsCtx,
+          blocks: knowsCtx.blocks.filter((b) => allowedRefs.has(b.ref)),
+          earlierThreads: knowsCtx.earlierThreads.filter((pt) => allowedRefs.has(pt.ref)),
+          otherQuestions: knowsCtx.otherQuestions.filter((q) => allowedRefs.has(q.ref)),
+          chapterPlan: knowsCtx.chapterPlan && allowedRefs.has(knowsCtx.chapterPlan.ref) ? knowsCtx.chapterPlan : null,
+          namedNotes: knowsCtx.namedNotes.filter((n) => allowedRefs.has(n.ref)),
+        }
+      : knowsCtx.isNote
+        ? {
+            ...knowsCtx,
+            blocks: knowsCtx.blocks.filter((b) => allowedRefs.has(b.ref)),
+            earlierThreads: knowsCtx.earlierThreads.filter((pt) => allowedRefs.has(pt.ref)),
+            otherQuestions: knowsCtx.otherQuestions.filter((q) => allowedRefs.has(q.ref)),
+          }
+        : null;
+  const safeKnowsReceipt = safeKnowsCtx?.isBook && safeKnowsCtx.knows
     ? buildKnowsReceipt({
         workId: safeKnowsCtx.workId,
         horizon: safeKnowsCtx.horizon,
@@ -1628,7 +1648,12 @@ export async function runConversationTurn(
         earlierHits: safeKnowsCtx.earlierHits,
         sizes: safeKnowsCtx.sizes,
       })
-    : null;
+    : safeKnowsCtx?.knows
+      ? {
+          ...safeKnowsCtx.knows,
+          items: safeKnowsCtx.knows.items.filter((it) => it.kind === 'chapter' || it.kind === 'note' && it.part === 'a' || allowedRefs.has(it.ref)),
+        }
+      : null;
   const explainCtx = explainSpec ? knowsCtx : null;
   const about = isQuick ? null : await listAboutYou(resolvedArchiveDir); // it is told when this is not the whole list
   const keptBack = isQuick ? 0 : about.stays.length + about.goes.filter((e) => !safeMemory.some((m) => m.id === e.id)).length;

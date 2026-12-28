@@ -457,11 +457,11 @@ try {
     fs.writeFileSync(path.join(tpl, 'book', 'Verdict.md'), '{{book}}, by {{author}}:\r\n{{cursor}}');
     for (const other of ['To look up', 'What it argues', 'Where I read it']) fs.writeFileSync(path.join(tpl, 'book', other + '.md'), other + ': ');
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#library/${work.id}/details`).then(() => page.reload());
-    const box = page.locator('#det-note');
+    const box = page.locator('#bs-note');
     await box.waitFor();
-    await page.waitForSelector('.det-row .tp-names button', { state: 'attached' });
+    await page.waitForSelector('.bs-names .tp-names button', { state: 'attached' });
     must(!(await name('Verdict').isVisible()), 'the names show before you are in the note');
-    const places = () => page.evaluate(() => ['#det-title', '#det-note', '#det-language', '.det-cloth'].map(s => Math.round(document.querySelector(s).getBoundingClientRect().top)).join());
+    const places = () => page.evaluate(() => ['.bs-title', '#bs-note', '.bs-edit-btn'].map(s => Math.round(document.querySelector(s).getBoundingClientRect().top)).join());
     const rested = async f => {
       for (let was = '', now = await f(); ; was = now, now = await f()) {
         if (was === now) return now;
@@ -474,7 +474,7 @@ try {
     await box.focus();
     await name('Verdict').waitFor();
     must((await places()) === at, 'going into the note moved what you see: ' + at + ' then ' + await places());
-    const inside = () => page.evaluate(() => { const a = document.querySelector('#det-note').getBoundingClientRect(); return [...document.querySelectorAll('.det-names .tp-names > *')].every(e => { const b = e.getBoundingClientRect(); return b.top > a.top + 20 && b.bottom <= a.bottom && b.left >= a.left && b.right <= a.right; }); });
+    const inside = () => page.evaluate(() => { const a = document.querySelector('#bs-note').getBoundingClientRect(); return [...document.querySelectorAll('.bs-names .tp-names > *')].every(e => { const b = e.getBoundingClientRect(); return b.top > a.top + 20 && b.bottom <= a.bottom && b.left >= a.left && b.right <= a.right; }); });
     must(await inside(), 'the names do not lie in the note');
     for (const [i, s] of [small, size].entries()) {
       await page.setViewportSize(s);
@@ -489,14 +489,14 @@ try {
     await page.keyboard.press('ArrowRight');
     must((await focused()) === 'Verdict', 'Right did not reach the next name: ' + await focused());
     await page.keyboard.press('Enter');
-    await page.waitForFunction(t => document.querySelector('#det-note').value === `${t[0]}, by ${t[1]}:\n`, [work.title, work.author]);
+    await page.waitForFunction(t => document.querySelector('#bs-note').value === `${t[0]}, by ${t[1]}:\n`, [work.title, work.author]);
     await page.keyboard.press('Control+z');
     must((await box.inputValue()) === '', 'Ctrl+Z did not take it back');
     await name('Verdict').click();
-    await page.waitForFunction(() => /, by .*:\n$/.test(document.querySelector('#det-note').value));
+    await page.waitForFunction(() => /, by .*:\n$/.test(document.querySelector('#bs-note').value));
     await page.keyboard.type('slow');
     const note = () => JSON.parse(read(srv.archiveDir, 'books', work.id, 'meta.json')).note || '';
-    await page.locator('#det-title').focus(); // leaving the note keeps it
+    await page.locator('.bs-edit-btn').focus(); // leaving the note keeps it
     await until(() => note().endsWith(':\nslow'), 'the note was not kept: ' + JSON.stringify(note()));
   });
 
