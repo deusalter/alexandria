@@ -11,7 +11,7 @@ export async function prepare(dir) {
     (i%9 ? 'By morning the wind had dropped and the bay lay still.' : '[[Mara Venn]] took the helm. Her orders were written on the back of the chart.') + '\n');
 }
 
-export default async function walk({page,shot,report}) {
+export default async function walk({page,shot,report=console.log}) {
   const open=async()=>{
     await page.keyboard.press('Control+k');
     await page.waitForSelector('#finder input');
@@ -39,9 +39,10 @@ export default async function walk({page,shot,report}) {
       field.value=q;field.dispatchEvent(new Event('input',{bubbles:true}));
     }),q);
     report(JSON.stringify(result));
+    return [q,result.first,result.note||'none',result.settled].join('-');
   };
   for (const q of ['M','Ma','Mar','Mara','Mara Venn']) {
-    await measure(q); if(q!=='Mar') await shot(q);
+    const label=await measure(q); if(q!=='Mar') await shot(label);
   }
   async function enter(q,n=0) {
     for(let i=0;i<n;i++) await page.keyboard.press('ArrowDown');
@@ -52,8 +53,8 @@ export default async function walk({page,shot,report}) {
   await enter('Mara Venn');
   await page.waitForFunction(()=>document.querySelector('#main').innerText.includes('channels under the new wall'),null,{timeout:6000}).catch(()=>{});
   await shot('profile');
-  await open(); await measure('Ivo Fell'); await shot('Ivo'); await enter('Ivo Fell');
+  await open(); await shot(await measure('Ivo Fell')); await enter('Ivo Fell');
   await page.waitForSelector('.cm-content:focus',{timeout:6000}).catch(()=>{});
-  await open(); await measure('Ahab'); await shot('Ahab'); await enter('Ahab');
+  await open(); await shot(await measure('Ahab')); await enter('Ahab');
   await page.waitForSelector('.book .blk',{timeout:6000}).catch(()=>{});
 }
