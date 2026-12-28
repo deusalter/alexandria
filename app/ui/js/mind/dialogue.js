@@ -1,14 +1,17 @@
 /* A dialogue set as in print: what you asked in your hand, each answer in its agent's, one under the other, and a
    line to write on at the end. All but the last exchange fold to a line, and what nobody took. docs/design/mind.md says why. */
 import { questionWords } from '../project-rules.js';
-import { AGENTS, agentName } from '../archive.js';
+import { A, AGENTS, agentName, api } from '../archive.js';
 import { commandOf, heldKey, keyName, keyed } from '../commands.js';
 import { h, md } from '../dom.js';
 import { hand } from '../hand.js';
+import { calm, registerOverlay } from '../overlay.js';
+import { go } from '../router.js';
 import { drawWho } from '../who.js';
 import { announce, whyNow } from '../pieces.js';
 import { chosenModel, chosenModelLabel, closeModelPicker, openModelPicker, signatureParts } from '../models.js';
 import { knownAgentList, toAgentsSettings } from '../yours.js';
+import { makeWord } from '../../reader/word.js';
 
 const plain = by => agentName(by).replace(/ Code$/, '');
 /** The turns of a conversation as questions, each with its answers. */
@@ -55,7 +58,7 @@ export function dialogue(act) {
     beside = h('div', { class: 'dl-beside', hidden: true });
   const close = h(
     'button',
-    { type: 'button', class: 'dl-close', 'aria-label': 'Close', ...keyed('Esc', 'Close'), onclick: () => act.close() },
+    { type: 'button', class: 'dl-close', 'aria-label': 'Close', ...keyed('Esc', 'Close'), onclick: () => { cleanupWordLook(); act.close(); } },
     '×',
   );
   const el = h(
@@ -100,15 +103,128 @@ export function dialogue(act) {
     rows();
     if (act.typed) act.typed(line.value);
   });
+  // ---- looking up a word selected inside an agent's answer ----
+  let wordLook = null;
+  const selBar = calm(h('div', { class: 'selbar dl-selbar', role: 'toolbar', 'aria-label': 'The selected words', hidden: true }), { from: 'fade', pace: 'quick', fadeOnly: true });
+  const selBarReg = registerOverlay({
+    el: selBar,
+    group: 'selbar',
+    coexist: true,
+    dismissOutside: true,
+    restoreFocus: false,
+    handleFocus: false,
+    isOpen: () => !selBar.hidden,
+    onClose: () => { selBar.hidden = true; },
+  });
+  const hideSelBar = () => { if (!selBarReg.close({ reason: 'program', restoreFocus: false })) selBar.hidden = true; };
+
+  function answerSelection() {
+    if (!el.isConnected) return null;
+    const s = getSelection();
+    if (!s || !s.rangeCount || s.isCollapsed) return null;
+    const aNode = s.anchorNode && (s.anchorNode.nodeType === 1 ? s.anchorNode : s.anchorNode.parentElement);
+    const fNode = s.focusNode && (s.focusNode.nodeType === 1 ? s.focusNode : s.focusNode.parentElement);
+    if (!aNode || !fNode) return null;
+    const body = aNode.closest('.ans-body');
+    if (!body || !said.contains(body) || fNode.closest('.ans-body') !== body) return null;
+    if (aNode.closest('button, a, input, textarea, [contenteditable]')) return null;
+    const quote = s.toString().replace(/\s+/g, ' ').trim();
+    if (!quote || quote.length > 80 || quote.split(/\s+/).length > 4) return null;
+    const range = s.getRangeAt(0).cloneRange();
+    const r = range.getBoundingClientRect();
+    if (!r || (!r.width && !r.height)) return null;
+    const para = aNode.closest('p, li') || body;
+    let before = '', after = '';
+    try {
+      const pre = document.createRange();
+      pre.selectNodeContents(para);
+      pre.setEnd(range.startContainer, range.startOffset);
+      before = pre.toString().slice(-120);
+      const post = document.createRange();
+      post.selectNodeContents(para);
+      post.setStart(range.endContainer, range.endOffset);
+      after = post.toString().slice(0, 120);
+    } catch { /* plain lookup */ }
+    const rect = { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
+    return { quote, before, after, range, rect, focusEl: body };
+  }
+
+  function lookUpAnswer(sel) {
+    if (!sel) return;
+    hideSelBar();
+    if (!wordLook) {
+      wordLook = makeWord({
+        host: document.body,
+        api,
+        light() {},
+        met: null,
+        found() {},
+        yours: () => !!A.meta.words,
+        go: (hit) => { if (hit?.open) go(hit.open); },
+        onClose: (from) => { if (from?.isConnected) from.focus({ preventScroll: true }); },
+      });
+    }
+    const backEl = sel.focusEl;
+    if (backEl && backEl.tabIndex < 0) backEl.tabIndex = -1;
+    getSelection()?.removeAllRanges();
+    const anchorFn = () => {
+      const r = sel.range?.startContainer?.isConnected && sel.range.getBoundingClientRect();
+      return r && (r.width || r.height) ? r : sel.rect;
+    };
+    wordLook.show(sel.quote, { before: sel.before, after: sel.after }, backEl, anchorFn, () => ({ left: 12, right: innerWidth - 12, top: 12, bottom: innerHeight - 12 }));
+  }
+
+  function showSelBar(sel) {
+    if (!selBar.isConnected) document.body.append(selBar);
+    const btn = (name, key, fn) => h('button', { type: 'button', title: key ? `${name} (${key})` : null, onpointerdown: (e) => e.preventDefault(), onclick: fn }, name);
+    selBar.replaceChildren(
+      btn('Look up', 'W', () => lookUpAnswer(sel)),
+      btn('Copy', null, async () => { await navigator.clipboard.writeText(sel.quote); hideSelBar(); }),
+    );
+    selBar.hidden = false;
+    selBarReg.open();
+    const w = selBar.offsetWidth || 120, tall = selBar.offsetHeight || 34;
+    const x = Math.max(w / 2 + 8, Math.min(innerWidth - w / 2 - 8, sel.rect.left + sel.rect.width / 2));
+    const below = sel.rect.bottom + 8;
+    const y = below + tall <= innerHeight - 8 ? below : Math.max(8, sel.rect.top - tall - 8);
+    selBar.style.left = Math.round(x) + 'px';
+    selBar.style.top = Math.round(y) + 'px';
+  }
+
+  let everConnected = false;
+  const cleanupWordLook = () => {
+    hideSelBar();
+    selBarReg.destroy();
+    selBar.remove();
+    wordLook?.destroy();
+    wordLook = null;
+    document.removeEventListener('selectionchange', onAnswerSel);
+  };
+  const onAnswerSel = () => {
+    if (el.isConnected) everConnected = true;
+    else if (everConnected) { cleanupWordLook(); return; }
+    else return;
+    const sel = answerSelection();
+    if (!sel) { hideSelBar(); return; }
+    showSelBar(sel);
+  };
+  document.addEventListener('selectionchange', onAnswerSel);
+
   el.addEventListener('keydown', e => {
     if (e.isComposing) return;
     if (e.target === line && e.key === 'Enter' && !e.shiftKey) submit(e);
     if (e.target === el && e.key === ' ') e.preventDefault(); // typed on while there is no line: it would turn the page under you
+    if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'w' && !e.target.closest?.('textarea, input, [contenteditable]')) {
+      const sel = answerSelection();
+      if (sel) { e.preventDefault(); e.stopPropagation(); lookUpAnswer(sel); return; }
+    }
     if (e.key === 'Escape') {
       e.preventDefault();
+      if (wordLook?.open) { wordLook.close(); e.stopPropagation(); return; }
+      if (!selBar.hidden) { hideSelBar(); getSelection()?.removeAllRanges(); e.stopPropagation(); return; }
       if (now.slip) act.errand(false);
       else if (running()) act.stop();
-      else act.close();
+      else { cleanupWordLook(); act.close(); }
     }
     // The keys of the page are not for somebody writing; what is held and leads elsewhere from everywhere, such as Ctrl K, is.
     if (!heldKey(e) || !commandOf(keyName(e))) e.stopPropagation();
