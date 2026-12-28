@@ -426,7 +426,7 @@ function mendInlineScanFaults(text, { isEnglish, bookWords, isDictWord, protecte
         const before = text.slice(Math.max(0, m.index - 24), m.index);
         if (!PRONOUN_ONE_BEFORE_RE.test(before)) continue;
         if (/^[ \t]+am\b/.test(text.slice(m.index + 1, m.index + 8))) {
-          const wider = text.slice(Math.max(0, m.index - 40), m.index);
+          const wider = text.slice(Math.max(0, m.index - 40), m.index).replace(/^.*[.!?"“]/, '');
           if (TIME_CUE_BEFORE_RE.test(wider)) continue;
         }
         pushEdit(m.index, m.index + 1, 'I');
