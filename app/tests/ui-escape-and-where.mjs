@@ -109,8 +109,10 @@ try {
       const missing = surfaces.filter(s => !(s in WHERE));
       const extra = Object.keys(WHERE).filter(s => !(s in places));
       const bad = [];
+      if (escapeTarget(null) !== null) bad.push('Escape before the first place');
       for (const s of surfaces) {
         const r = { surface: s, arg: null, query: new URLSearchParams(), hash: '#' + s };
+        if (escapeTarget(r, { menuOpen: true }) !== 'menu') bad.push(s + ': the open list must come first');
         const main = isMainPlace(r);
         const title = routeTitle(r, {});
         const esc = escapeTarget(r, { behind: () => null, trail: { entries: [], at: 0 } });
