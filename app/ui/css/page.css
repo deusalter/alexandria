@@ -99,6 +99,8 @@ html[data-theme] .book.numbered .pn, html[data-theme] .book .blk:hover > .pn { o
 /* A key in the guide as this keyboard writes it, in front of the book's own words for it. */
 .book .key { white-space: nowrap; } .book .key::before { content: attr(data-as); } .book .key > span { display: inline-block; width: 0; height: 0; overflow: hidden; text-indent: 0; font-size: 0; font-size-adjust: none; line-height: 0; }
 .book mark.hl { cursor: pointer; padding: .06em 0; }
+.book mark.tx-mark { background: var(--mark-bg); color: inherit; padding: .04em 0; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.book u { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .18em; }
 
 /* Margins */
 .book .margin > * { font-size-adjust: .47; } :is(.book, .writing-page) .margin > *, .book .under { zoom: var(--ax-scale, 1); } /* what stands beside the words grows with them */

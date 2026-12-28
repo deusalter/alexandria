@@ -442,7 +442,7 @@ function normalizeZipEntryPath(raw) {
   return path.posix.normalize(s).replace(/^\/+/, '');
 }
 
-function openSafeZip(buffer) {
+function openSafeZip(buffer, budget = { remaining: MAX_ZIP_UNCOMPRESSED_BYTES }) {
   if (!Buffer.isBuffer(buffer) || buffer.length < 4 || buffer[0] !== 0x50 || buffer[1] !== 0x4b) {
     throw httpError(400, 'File is not a valid zip archive.');
   }
@@ -487,8 +487,6 @@ function openSafeZip(buffer) {
     entryMap.set(norm, entry);
     entryMapLower.set(norm.toLowerCase(), entry);
   }
-
-  const budget = { remaining: MAX_ZIP_UNCOMPRESSED_BYTES };
 
   function readEntryBuffer(entry) {
     if (!entry || entry.isDirectory) return Buffer.alloc(0);
@@ -537,6 +535,7 @@ function openSafeZip(buffer) {
   return {
     entries,
     entryMap,
+    budget,
     getEntry,
     readEntryBuffer,
     readEntryBytes,
@@ -1835,9 +1834,9 @@ function findPartH1IndicesInDocx(bodyParas) {
 
 const leftOutPictures = (n) => (n === 1 ? 'A picture could not be brought in.' : `${n} pictures could not be brought in.`);
 
-function parseDocxBuffer(buffer, filename, options = {}) {
+function parseDocxBuffer(buffer, filename, options = {}, budget, taken) {
   const warnings = [];
-  const zip = openSafeZip(buffer);
+  const zip = openSafeZip(buffer, budget);
   const docXml = zip.readEntryText('word/document.xml');
   if (!docXml) {
     throw httpError(400, 'Word document is missing word/document.xml.');
@@ -1861,7 +1860,7 @@ function parseDocxBuffer(buffer, filename, options = {}) {
   const notesMap = parseDocxNotes(zip, styles, numbering, warnings);
 
   // Where a picture stands in the document is read here, and which file of the zip it is.
-  const found = picturesFrom(zip.readEntryBytes);
+  const found = picturesFrom(zip.readEntryBytes, taken);
   let leftOut = 0;
   const stand = ({ id, cut, mirror, turn, caption, newPage }) => {
     const rel = docRels.get(id);
@@ -3897,13 +3896,14 @@ function plainPath(s) {
 
 function parseMarkdownZip(zip, filename, options = {}) {
   const warnings = [];
+  const folder = /\.folder\.zip$/i.test(filename);
   const mdEntries = [];
   let images = 0;
   for (const entry of zip.entries) {
     if (entry.isDirectory) continue;
     const norm = normalizeZipEntryPath(entry.entryName);
     if (norm.startsWith('__MACOSX/') || path.posix.basename(norm).startsWith('._')) continue;
-    if (/\.(?:md|markdown)$/i.test(norm)) {
+    if (/\.(?:md|markdown)$/i.test(norm) || (folder && /\.docx$/i.test(norm))) {
       mdEntries.push({ norm, base: path.posix.basename(norm) });
     } else if (/\.(?:png|jpe?g|gif|webp|svg)$/i.test(norm)) {
       images += 1;
@@ -3938,7 +3938,7 @@ function parseMarkdownZip(zip, filename, options = {}) {
   const told = () => { if (images > found.all.size) addWarning(warnings, leftOutPictures(images - found.all.size)); return { pictures: found.all }; };
 
   // Prefer README.md at the shallowest depth as the manifest of a by-chapter Markdown export.
-  const readmeEntry = mdEntries
+  const readmeEntry = folder ? null : mdEntries
     .filter((e) => e.base.toLowerCase() === 'readme.md')
     .sort((a, b) => a.norm.split('/').length - b.norm.split('/').length)[0] || null;
 
@@ -3994,7 +3994,7 @@ function parseMarkdownZip(zip, filename, options = {}) {
 
   // Single-file Markdown zip (e.g. single Markdown export bundled with pictures)
   const nonReadmeMds = mdEntries.filter((e) => e.norm !== readmeEntry?.norm);
-  if (readmeChapterOrder.length === 0 && nonReadmeMds.length === 1) {
+  if (!folder && readmeChapterOrder.length === 0 && nonReadmeMds.length === 1) {
     const raw = normalizeNewlines(decodeTextBuffer(zip.readEntryBuffer(zip.getEntry(nonReadmeMds[0].norm)), warnings));
     const [text] = withPictures([{ text: raw, from: nonReadmeMds[0].norm }]);
     return { ...parseMarkdownDraft(text, nonReadmeMds[0].base || filename, options, warnings), ...told() };
@@ -4002,9 +4002,16 @@ function parseMarkdownZip(zip, filename, options = {}) {
 
   let chapterSpecs = [...readmeChapterOrder];
   const listedPaths = new Set(chapterSpecs.map((s) => s.path.toLowerCase()));
+  const byName = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
   const unlisted = nonReadmeMds
-    .filter((e) => !listedPaths.has(e.norm.toLowerCase()) && e.base.toLowerCase() !== 'bibliography.md')
-    .sort((a, b) => a.norm.localeCompare(b.norm, undefined, { numeric: true, sensitivity: 'base' }));
+    .filter((e) => !listedPaths.has(e.norm.toLowerCase()) && (folder || e.base.toLowerCase() !== 'bibliography.md'))
+    .sort((a, b) => {
+      if (folder) {
+        const left = path.posix.dirname(a.norm), right = path.posix.dirname(b.norm);
+        if (left !== right) return left === '.' ? -1 : right === '.' ? 1 : byName(left, right) || left.localeCompare(right);
+      }
+      return byName(a.norm, b.norm);
+    });
   if (chapterSpecs.length === 0 && unlisted.length === 0) {
     const fallback = nonReadmeMds.slice().sort((a, b) => a.norm.localeCompare(b.norm, undefined, { numeric: true, sensitivity: 'base' }));
     chapterSpecs = fallback.map((e) => ({ path: e.norm, title: '' }));
@@ -4016,18 +4023,36 @@ function parseMarkdownZip(zip, filename, options = {}) {
 
   const rawChapters = [];
   const seenParts = new Set();
+  const folders = new Map(), wordPictures = new Map();
+  const inParts = folder && chapterSpecs.some(x => x.path.includes('/'));
+  function partOf(file) {
+    if (!inParts) return 1;
+    const dir = path.posix.dirname(file);
+    if (!folders.has(dir)) folders.set(dir, { n: folders.size + 1, title: dir === '.' ? filename.slice(0, -11) : dir.split('/').join(' / ') });
+    return folders.get(dir).n;
+  }
 
   for (let i = 0; i < chapterSpecs.length; i++) {
     const spec = chapterSpecs[i];
     const entry = zip.getEntry(spec.path);
     if (!entry) continue;
+    if (folder && /\.docx$/i.test(spec.path)) {
+      const draft = parseDocxBuffer(zip.readEntryBuffer(entry), path.posix.basename(spec.path), {}, zip.budget, missing);
+      for (const warning of draft.warnings) addWarning(warnings, spec.path + ' — ' + warning);
+      for (const [name, picture] of draft.pictures) {
+        wordPictures.set(name, picture);
+        missing.add(name);
+      }
+      for (const ch of draft.chapters) rawChapters.push({ ...ch, part: partOf(spec.path), word: true });
+      continue;
+    }
     const raw = normalizeNewlines(decodeTextBuffer(zip.readEntryBuffer(entry), warnings));
     const { fm, body } = extractYamlFrontMatter(raw);
 
     const supplied = (typeof fm.title === 'string' && fm.title.trim()) || spec.title;
     const chapter = chapterFromFile(spec.path, body, supplied);
     const parsedPart = Number(fm.part);
-    const part = Number.isInteger(parsedPart) && parsedPart >= 1 ? parsedPart : 1;
+    const part = folder ? partOf(spec.path) : Number.isInteger(parsedPart) && parsedPart >= 1 ? parsedPart : 1;
     seenParts.add(part);
 
     rawChapters.push({
@@ -4036,7 +4061,10 @@ function parseMarkdownZip(zip, filename, options = {}) {
       from: spec.path,
     });
   }
-  withPictures(rawChapters).forEach((text, i) => { rawChapters[i].text = text; });
+  const markdown = rawChapters.filter(ch => !ch.word);
+  withPictures(markdown).forEach((text, i) => { markdown[i].text = text; });
+  const included = told();
+  for (const [name, picture] of wordPictures) included.pictures.set(name, picture);
 
   if (rawChapters.length === 0) {
     throw httpError(400, 'Zip archive contains no Markdown chapters.');
@@ -4046,7 +4074,7 @@ function parseMarkdownZip(zip, filename, options = {}) {
     (typeof options.title === 'string' && options.title.trim()) ||
     readmeFm.title ||
     readmeTitle ||
-    titleFromFilename(filename);
+    (folder ? filename.slice(0, -11) : titleFromFilename(filename));
   const subtitle =
     (typeof options.subtitle === 'string' && options.subtitle.trim()) ||
     readmeFm.subtitle ||
@@ -4061,7 +4089,7 @@ function parseMarkdownZip(zip, filename, options = {}) {
     '';
   const kind = normalizeKind(options.kind || readmeFm.kind);
 
-  const parts = seenParts.size > 1 || [...seenParts].some((n) => n > 1)
+  const parts = folder ? [...folders.values()] : seenParts.size > 1 || [...seenParts].some((n) => n > 1)
     ? [...seenParts].sort((a, b) => a - b).map((n) => ({ n, title: `Part ${n}` }))
     : [];
 
@@ -4073,7 +4101,7 @@ function parseMarkdownZip(zip, filename, options = {}) {
     kind,
     parts,
     chapters: finalizeChapters(rawChapters, title),
-    ...told(),
+    ...included,
     warnings,
   };
 }
