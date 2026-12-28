@@ -55,7 +55,7 @@
 /* One floating leaf at the chosen words (js/leaf.js): shared by word lookup, quick questions, and Explain. */
 .at-leaf {
   position: fixed; z-index: 42; margin: 0; box-sizing: border-box;
-  display: flex; flex-direction: column;
+  display: flex; flex-direction: column; overflow: hidden;
   background: var(--leaf-paper, var(--leaf)); color: var(--ink); --soft: var(--ink-soft);
   border: var(--rule-w, 1px) var(--rule-style, solid) color-mix(in srgb, var(--ink) 22%, var(--rule));
   box-shadow: 0 calc(8 * var(--u)) calc(26 * var(--u)) color-mix(in srgb, #000 16%, transparent);
@@ -101,7 +101,7 @@ html[data-light=night] .at-leaf { box-shadow: 0 calc(12 * var(--u)) calc(34 * va
 .at-leaf > .lf-head > .lf-close:hover, .at-leaf > .lf-head > .lf-close:focus-visible { color: var(--ink); background: var(--wash-1); }
 
 .at-leaf > .lf-body {
-  flex: 1; min-height: 0; overflow: hidden auto; outline: none; scrollbar-width: thin;
+  flex: 1; min-height: 0; box-sizing: border-box; overflow: hidden auto; outline: none; scrollbar-width: thin;
   padding: var(--s-3) var(--s-4);
 }
 .at-leaf > .lf-foot {
