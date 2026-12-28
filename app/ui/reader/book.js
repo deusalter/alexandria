@@ -64,7 +64,7 @@ export function openBook(ctx, id) {
   const work = hit.workId ? A.get(hit.workId) : hit; if (!work || !A.isWorkTextsLoaded(work.id)) return null;
   const texts = (work.anchorTexts?.length ? work.anchorTexts.map((t) => A.get(t)) : A.texts.filter((t) => t.workId === work.id)).filter(Boolean);
   if (!texts.length) return null;
-  const chapters = texts.map((t) => ({ id: t.id, title: t.title || t.short || '', label: label(t), depth: Math.max(0, (t.depth ?? t.tocPath?.length ?? 1) - 1), matter: t.matter,
+  const chapters = texts.map((t) => ({ id: t.id, title: t.title || t.short || '', label: label(t), partHeading: t.partHeading, depth: Math.max(0, (t.depth ?? t.tocPath?.length ?? 1) - 1), matter: t.matter,
     ...(t.page ? { page: t.page } : {}), ...(t.pageLabel ? { pageLabel: t.pageLabel } : {}),
     chars: t.chars || (t.blocks || []).reduce((n, b) => n + linesOf(b).length, 0) || (t.words || 1) * 6 }));
 

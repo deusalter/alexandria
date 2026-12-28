@@ -15,7 +15,7 @@ import { dayAt, iso, toDay } from './daybook.js';
 import { noteRule } from '../project-rules.js';
 import { HOME, ask, b, called, enc, fileName, forget, isNote, linksFollowed, movesAhead, newName, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote, lastWroteMoved, wasIn, wroteIn, justMade, savedNoteScroll, saveNoteScroll } from './folders.js';
 import { comeBack, keeps, leaves, patience, renamed, sayIn } from './keeping.js';
-import { margin, sameName } from './margin.js';
+import { backlinkList, margin, sameName } from './margin.js';
 import { FILM, player, SOUND, tableOf, VALUES } from './media.js';
 import { daysHref } from '../edge.js';
 import { folderWord } from './filing.js';
@@ -643,6 +643,36 @@ export async function note(P, at) {
   }, { beside: P.beside });
   const rule = P.beside ? null : noteRule(P, () => rev);
   const worked = h('button', { type: 'button', class: 'ns-work', hidden: true, onmousedown: e => e.preventDefault(), onclick: () => P.work?.begin(), ...keyed('Alt K', 'Ask for work') }, 'Work');
+  const inlineBacklinks = h('section', { class: 'ns-backlinks', 'aria-label': 'Linked from', hidden: true });
+  const backCount = h('button', {
+    type: 'button',
+    class: 'ns-back-count',
+    hidden: true,
+    'aria-pressed': P.beside ? null : 'false',
+    onclick: () => {
+      if (P.beside || !P.side.offsetWidth) {
+        if (!P.beside) inlineBacklinks.hidden = !inlineBacklinks.hidden;
+        if (!inlineBacklinks.hidden) {
+          inlineBacklinks.scrollIntoView({ block: 'nearest' });
+          inlineBacklinks.querySelector('a')?.focus({ preventScroll: true });
+        }
+      } else {
+        aside.openBacklinks();
+      }
+    },
+  });
+  P.onBacklinks = ({ count, backlinks, days, incomingOnly }) => {
+    backCount.hidden = !count;
+    backCount.textContent = count === 1 ? '1 backlink' : `${count} backlinks`;
+    if (!P.beside) backCount.setAttribute('aria-pressed', String(!!incomingOnly));
+    if (count) {
+      inlineBacklinks.replaceChildren(...backlinkList(backlinks, days, P.beside ? path => lead(path) : null));
+      if (P.beside) inlineBacklinks.hidden = false;
+    } else {
+      inlineBacklinks.replaceChildren();
+      inlineBacklinks.hidden = true;
+    }
+  };
   const scroll = h(
     'div',
     { class: 'ns scroller', 'data-held': P.beside ? null : 'note ' + P.path },
@@ -652,6 +682,7 @@ export async function note(P, at) {
       heading,
       title,
       rule?.mark,
+      backCount,
       locationWord.word,
       !P.beside && worked,
       !P.beside && h(
@@ -691,6 +722,7 @@ export async function note(P, at) {
       ),
     ),
     h('div', { class: 'ns-body' }, body.el, names),
+    inlineBacklinks,
   );
   P.leaf.append(scroll);
   // Its height is measured again whenever it has another width: a narrower window, or a word that has come to stand beside it.
