@@ -48,8 +48,8 @@ await onTheShelf(async () => {
   await runner.check('a long title and a long note stay inside the strip', async () => {
     const p = await open(10, [1280, 800]);
     await p.evaluate(() => { const w = ALEXANDRIA.get('w3'); w.title = 'The Personal History, Adventures, Experience and Observation of David Copperfield the Younger of Blunderstone Rookery'; w.note = 'A sentence about it. '.repeat(60); });
-    await p.locator('#book-w3').click(); await p.waitForFunction(() => /Copperfield/.test(document.querySelector('.lib-title').textContent)); await waitForCondition(async () => !(await wrong(p)).length, 'something is cut').catch(async () => ok(false, (await wrong(p)).join('; '))); await p.close();
-    const q = await open(200, [1280, 800]); await q.evaluate(() => { Object.assign(ALEXANDRIA.get('w3'), { title: 'The Personal History, Adventures, Experience and Observation of David Copperfield the Younger of Blunderstone Rookery', author: 'Dante Alighieri', translator: 'Henry Wadsworth Longfellow' }); }); await q.locator('#book-w3').click();
+    await p.locator('#book-w3').click({ modifiers: ['Control'] }); await p.waitForFunction(() => /Copperfield/.test(document.querySelector('.lib-title').textContent)); await waitForCondition(async () => !(await wrong(p)).length, 'something is cut').catch(async () => ok(false, (await wrong(p)).join('; '))); await p.close();
+    const q = await open(200, [1280, 800]); await q.evaluate(() => { Object.assign(ALEXANDRIA.get('w3'), { title: 'The Personal History, Adventures, Experience and Observation of David Copperfield the Younger of Blunderstone Rookery', author: 'Dante Alighieri', translator: 'Henry Wadsworth Longfellow' }); }); await q.locator('#book-w3').click({ modifiers: ['Control'] });
     await q.waitForFunction(() => /Copperfield/.test(document.querySelector('.lib-title').textContent)); ok(await q.locator('.lib-book').evaluate((e) => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight + 1), 'the title is cut in the low strip'); ok(await q.locator('.lib-title').evaluate((e) => e.getBoundingClientRect().height <= document.querySelector('.lib-hand').clientHeight), 'the title is taller than the strip'); await q.close();
   });
 
@@ -70,11 +70,11 @@ await onTheShelf(async () => {
     const p = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     await authenticateContext(p.context(), srv);
     p.on('pageerror', (e) => pageErrors.push(e.message));
-    await p.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint&fresh#library`); await p.waitForSelector('.lib-go .primary'); ok(await p.locator('.lib-go .primary').innerText() === 'Read', 'a new book says ' + await p.locator('.lib-go .primary').innerText());
-    await p.locator('.lib-go .primary').click(); await p.waitForSelector('.page.reader .blk'); await p.waitForFunction(() => location.hash.startsWith('#reader/t-')); const first = await p.evaluate(() => location.hash); // the chapter, not the book
+    await p.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint&fresh#library`); await p.waitForSelector('.shelf [role=option]');
+    await p.locator('.shelf [role=option]').first().click(); await p.waitForSelector('.page.reader .blk'); await p.waitForFunction(() => location.hash.startsWith('#reader/t-')); const first = await p.evaluate(() => location.hash); // the chapter, not the book
     await p.keyboard.press(']'); await p.waitForFunction((h) => location.hash !== h && document.querySelector('.page.reader .blk'), first); const second = await p.evaluate(() => location.hash);
-    await p.click('#places a[href="#library"]'); await p.waitForSelector('.lib-go .primary'); ok(/^Continue/.test(await p.locator('.lib-go .primary').innerText()), await p.locator('.lib-go .primary').innerText());
-    await p.locator('.shelf').focus(); await p.keyboard.press('Enter'); await p.waitForSelector('.lib-down[open]'); await p.keyboard.press('Enter'); await p.waitForFunction((h) => location.hash.split('?')[0] === h.split('?')[0], second); await p.close();
+    await p.click('#places a[href="#library"]'); await p.waitForSelector('.shelf [role=option][aria-selected=true]');
+    await p.locator('.shelf').focus(); await p.keyboard.press('Enter'); await p.waitForFunction((h) => location.hash.split('?')[0] === h.split('?')[0], second); await p.close();
   });
   await runner.check('a book that faces you shows its picture', async () => {
     const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAEUlEQVR4nGNo0jJo0jJgQKEAOCUFKfDJARcAAAAASUVORK5CYII=', 'base64'), headers = { ...srv.headers, 'Content-Type': 'image/png' };

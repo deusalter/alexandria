@@ -64,9 +64,9 @@ try {
     await page.locator('.today button.db-then').waitFor({ state: 'attached' }); // and what can be done with a day can be done with it
   });
   await runner.check('you can give a property its value there', async () => {
-    await page.locator('.today .md-front').click(); await page.waitForSelector('.today .md-edit:focus');
-    await page.evaluate(() => { const e = document.activeElement, at = e.value.indexOf('weather:') + 9; e.setSelectionRange(at, at); });
+    await page.locator('.today .md-prop[data-prop-key="weather"]').click(); await page.waitForSelector('.today .md-prop-edit:focus');
     await page.keyboard.type('fog');
+    await page.keyboard.press('Enter');
     await waitForCondition(() => written().includes('weather: fog\n'), 'the value: ' + written());
   });
   await runner.check('you come back to the same page, and it is kept once', async () => { await at(''); await page.locator('.today .sheet', { hasText: 'A heron' }).waitFor(); must(written().match(/A heron/g).length === 1, written()); });

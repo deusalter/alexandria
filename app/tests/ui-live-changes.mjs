@@ -33,10 +33,14 @@ await liveChanges(async (t) => {
 
   await check('the book you are pressing when another one comes is the one you get', async () => {
     const book1 = page.locator('.shelf [role=option][aria-selected=false]').first(), id = await book1.getAttribute('id'), b = await book1.boundingBox();
+    const chapter = await page.evaluate(async id => (await import('/ui/js/archive.js')).A.get(id).toc[0].textId, id.slice(5));
     await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await page.mouse.down();
     await elsewhere(() => importEpubApi(srv.baseUrl, book('Spring Tide'), 'spring.epub'));
     await page.mouse.up();
-    await page.waitForFunction(id => document.getElementById(id)?.getAttribute('aria-selected') === 'true', id);
+    await page.waitForSelector('.page.reader .blk');
+    equal(await page.evaluate(() => window.AX.state.page.id), chapter, 'the chapter of the pressed book');
+    await page.keyboard.press('Alt+ArrowLeft');
+    await page.waitForSelector('.page.library .shelf');
     await onPage('Spring Tide');
   });
 
