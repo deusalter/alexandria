@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { IMPORT_LIMITS } from '../import-guard.mjs';
 import {
   httpError,
   stripSoftHyphens,
@@ -109,7 +110,30 @@ function isUnderlinedHeadingChunk(rawLines) {
 }
 
 function unwrapProseLines(lines) {
-  return collapseProseWhitespace(joinWrappedLines(lines.map((l) => l.trim())));
+  const trimmed = lines.map((l) => l.trim()).filter(Boolean);
+  if (!trimmed.length) return { text: '', endsSoftHyphen: false, lineHyphenAt: [] };
+  const endsSoftHyphen = /\p{L}\u00AD$/u.test(trimmed[trimmed.length - 1]);
+  const lineHyphenAt = [];
+  let text = '';
+  for (let i = 0; i < trimmed.length; i++) {
+    const part = collapseProseWhitespace(trimmed[i]);
+    if (!part) continue;
+    if (!text) {
+      text = part;
+      continue;
+    }
+    const prevEndedSoft = /\p{L}\u00AD$/u.test(trimmed[i - 1]);
+    if (prevEndedSoft && /^\p{L}/u.test(part)) {
+      text += part;
+      continue;
+    }
+    const joined = joinWrappedLines([text, part]);
+    if (/\p{L}[-\u2010\u2011]$/u.test(text) && !/--$/.test(text) && /^\p{L}/u.test(part) && joined.charAt(text.length) === ' ') {
+      lineHyphenAt.push(text.length - 1);
+    }
+    text = joined;
+  }
+  return { text, endsSoftHyphen, lineHyphenAt };
 }
 
 const DANGLING_PROSE_END_RE =
@@ -213,6 +237,24 @@ function looksLikeVerseChunk(rawLines, { docNarrowCol = 0 } = {}) {
   }
 
   const pairs = trimmed.length - 1;
+  // Hard-wrapped prose with hyphenated line breaks ("dis-\ntorted") is not verse, unless
+  // surrounding lines carry clear verse cues (e.g. a stanza with capitalized line starts and only one hyphenated break).
+  let hyphenBreaks = 0;
+  let verseCapStarts = 0;
+  let lowerCont = 0;
+  for (let i = 0; i < pairs; i++) {
+    const cur = trimmed[i];
+    const next = trimmed[i + 1];
+    if (/\p{L}[-\u00AC\u00AD\u2010\u2011]$/u.test(cur) && !/--$/.test(cur) && /^\p{Ll}/u.test(next)) {
+      hyphenBreaks++;
+    }
+    const nextLead = next.replace(/^["'“‘(\[—–-]+/, '');
+    if (/^\p{Ll}/u.test(nextLead)) lowerCont++;
+    else if (/^\p{Lu}/u.test(nextLead) && !/[.!?]["”’)\]]*$/.test(cur)) verseCapStarts++;
+  }
+  if (hyphenBreaks >= 2 || (hyphenBreaks === 1 && verseCapStarts === 0 && lowerCont >= Math.ceil(pairs / 2))) {
+    return false;
+  }
   if (wrappedCount / pairs >= 0.35) return false;
 
   if (classifyNarrowWrappedProse(trimmed, { docNarrowCol }).isNarrowProse) {
@@ -320,8 +362,15 @@ function parsePlainTextItems(bodyText) {
     // 4. Markdown-style `>` quoted lines in plain text
     if (rawLines.every((l) => /^ {0,3}>\s?/.test(l))) {
       const stripped = rawLines.map((l) => l.replace(/^ {0,3}>\s?/, ''));
-      const text = unwrapProseLines(stripped);
-      if (text) items.push({ kind: 'quote', text });
+      const unwrapped = unwrapProseLines(stripped);
+      if (unwrapped.text) {
+        items.push({
+          kind: 'quote',
+          text: unwrapped.text,
+          ...(unwrapped.endsSoftHyphen ? { endsSoftHyphen: true } : {}),
+          ...(unwrapped.lineHyphenAt.length ? { lineHyphenAt: unwrapped.lineHyphenAt } : {}),
+        });
+      }
       continue;
     }
 
@@ -345,8 +394,15 @@ function parsePlainTextItems(bodyText) {
           });
         }
       } else {
-        const text = unwrapProseLines(rawLines);
-        if (text) items.push({ kind: 'quote', text });
+        const unwrapped = unwrapProseLines(rawLines);
+        if (unwrapped.text) {
+          items.push({
+            kind: 'quote',
+            text: unwrapped.text,
+            ...(unwrapped.endsSoftHyphen ? { endsSoftHyphen: true } : {}),
+            ...(unwrapped.lineHyphenAt.length ? { lineHyphenAt: unwrapped.lineHyphenAt } : {}),
+          });
+        }
       }
       continue;
     }
@@ -371,9 +427,14 @@ function parsePlainTextItems(bodyText) {
     }
 
     // 7. Normal prose paragraph (unwrap hard-wrapped lines cleanly!)
-    const text = unwrapProseLines(rawLines);
-    if (text) {
-      items.push({ kind: 'p', text });
+    const unwrapped = unwrapProseLines(rawLines);
+    if (unwrapped.text) {
+      items.push({
+        kind: 'p',
+        text: unwrapped.text,
+        ...(unwrapped.endsSoftHyphen ? { endsSoftHyphen: true } : {}),
+        ...(unwrapped.lineHyphenAt.length ? { lineHyphenAt: unwrapped.lineHyphenAt } : {}),
+      });
     }
   }
 
@@ -568,12 +629,15 @@ export async function importTextBuffer(archiveDir, buffer, filename = 'document.
   if (buf.length === 0) {
     throw httpError(400, 'The file is empty.');
   }
+  if (buf.length > IMPORT_LIMITS.maxArchiveBytes) {
+    throw httpError(413, 'The text file exceeds the maximum allowed size.');
+  }
   if (looksLikeBinaryPayload(buf)) {
     throw httpError(400, 'This file is binary and not plain text.');
   }
 
-  const rawText = stripSoftHyphens(decodeTextBuffer(buf)).replace(/\r\n?/g, '\n');
-  if (!rawText.trim()) {
+  const rawText = decodeTextBuffer(buf).replace(/\r\n?/g, '\n');
+  if (!stripSoftHyphens(rawText).trim()) {
     throw httpError(400, 'The text file contains no readable text.');
   }
 
@@ -591,6 +655,7 @@ export async function importTextBuffer(archiveDir, buffer, filename = 'document.
   const { detectedDocTitle, sections } = splitBlocksIntoChapters(items, {
     fallbackTitle: headerMeta.title || fileStem || 'Untitled',
     explicitTitle: headerMeta.title || '',
+    author: headerMeta.author || '',
   });
 
   if (sections.length === 0) {

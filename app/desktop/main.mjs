@@ -71,28 +71,37 @@ function getAppVersion() {
 }
 
 const FOCUS_MODE_CSS = `
-html.desktop-focus-mode #head { display: none !important; }
-html.desktop-focus-mode #main { top: 0 !important; }
+html.desktop-focus-mode :is(#head, #rail-edge, #win-drag) { display: none !important; }
+html.desktop-focus-mode #main { top: 0 !important; left: 0 !important; }
 html.desktop-focus-mode[data-surface="graph"] .graph-bar { display: none !important; }
 `;
 
 const MAC_CHROME_CSS = `
-html.desktop-mac #head {
+html.desktop-mac:not([data-nav="left"]) #head {
   -webkit-app-region: drag;
-  padding-left: max(var(--edge), 112px);
+  padding-left: max(var(--edge), 84px);
 }
-html.desktop-mac #back {
-  left: calc(max(var(--edge), 112px) - 36px);
-  width: 32px;
+html.desktop-mac[data-nav="left"] #head {
+  -webkit-app-region: drag;
+  padding-top: calc(var(--s-4) + 28px);
 }
-html.desktop-mac #skip {
-  left: max(var(--edge), 112px);
+html.desktop-mac[data-nav="left"] #win-drag {
+  pointer-events: auto;
+  -webkit-app-region: drag;
+  left: 84px;
+}
+html.desktop-mac[data-nav="left"].desktop-fullscreen #head {
+  padding-top: var(--s-4);
+}
+html.desktop-mac:not([data-nav="left"]) #skip {
+  left: max(var(--edge), 84px);
 }
 html.desktop-mac #head a,
 html.desktop-mac #head button,
 html.desktop-mac #head input,
 html.desktop-mac #head [role="button"],
-html.desktop-mac #head [tabindex] {
+html.desktop-mac #head [tabindex],
+html.desktop-mac[data-nav="left"] #rail-here {
   -webkit-app-region: no-drag;
 }
 html.desktop-mac body.graph-wide #head,
@@ -110,10 +119,6 @@ html.desktop-mac #finder .fi-field {
 html.desktop-mac.desktop-fullscreen #head {
   -webkit-app-region: no-drag;
   padding-left: var(--edge);
-}
-html.desktop-mac.desktop-fullscreen #back {
-  left: 0;
-  width: var(--edge);
 }
 html.desktop-mac.desktop-fullscreen #skip {
   left: var(--edge);
@@ -1211,8 +1216,9 @@ function rebuildMenu() {
         })();
       },
       goBack: () => runPageCommand('back', { action: 'go-back' }),
-      goForward: () => sendMenuAction({ action: 'go-forward' }),
+      goForward: () => runPageCommand('forward', { action: 'go-forward' }),
       openGoto: () => runPageCommand('search', { action: 'open-goto' }),
+      openNote: () => runPageCommand('open-note', { action: 'open-note' }),
       openSettings: () => runPageCommand('settings', { action: 'open-settings' }),
       openHelp: () => runPageCommand('keys', { action: 'open-help' }),
       openGuide: () => runPageCommand('guide', { action: 'open-guide' }),
@@ -1891,6 +1897,18 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
     if (!drawn.length) { if (rightMenu.page !== win.webContents) Menu.buildFromTemplate(items).popup({ window: win }); return; }
     rightMenu.items = items;
     win.webContents.send('desktop:right-menu', { id: ++rightMenu.id, x: params.x, y: params.y, items: drawn });
+  });
+
+  // Mouse side buttons / hardware navigation keys (Windows/Linux) and trackpad swipes (macOS).
+  win.on('app-command', (_event, cmd) => {
+    if (asker.standing) return;
+    if (cmd === 'browser-backward') sendMenuAction({ action: 'go-back', via: 'app-command' });
+    else if (cmd === 'browser-forward') sendMenuAction({ action: 'go-forward', via: 'app-command' });
+  });
+  win.on('swipe', (_event, direction) => {
+    if (asker.standing) return;
+    if (direction === 'left') sendMenuAction({ action: 'go-back', via: 'swipe' });
+    else if (direction === 'right') sendMenuAction({ action: 'go-forward', via: 'swipe' });
   });
 
   // Resume quick-note global shortcut if window loses focus while Settings -> Keys was listening.
