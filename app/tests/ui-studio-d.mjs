@@ -113,10 +113,13 @@ await studioSuite(({ t, check, open, here, words, settle, within, put }) => [
     const p = await open(a, `/${t.MS}/01`, null, { hasTouch: true }); await here(p); await p.waitForSelector('.margin .note .nt'); const cdp = await p.context().newCDPSession(p), touch = (type, ...at) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at.map(([x, y]) => ({ x, y })) });
     const tap = ([x, y], by) => Promise.all([touch('touchStart', [x, y]), touch('touchMove', [x + by, y]), touch('touchEnd')]); /* no finger is quite still, nor slow: all of it is on its way at once */ const spot = (s) => p.evaluate((s) => { const e = [...document.querySelectorAll(s[0])].find((x) => !s[1] || x.textContent.trim() === s[1]), r = e.getBoundingClientRect(); return [r.left + r.width * (s[0] === '.read-thread' ? .9 : .5), r.top + r.height / 2]; }, s);
     // Tapping a hidden margin note wakes the page without moving focus out of your text.
-    await put(p, 'before light'); const noteAt = await spot(['.margin .note .nt']); await p.keyboard.type(' x'); await p.waitForFunction(() => document.querySelector('.desk-host.away')); await Promise.all([tap(noteAt, 2), tap(noteAt, 0)]); await p.waitForFunction(() => !document.querySelector('.desk-host.away')); await p.keyboard.type('y');
+    await put(p, 'Nobody spoke'); await p.keyboard.type(' x'); await p.waitForFunction(() => document.querySelector('.desk-host.away'));
+    await p.waitForFunction(() => { const r = document.querySelector('.margin .note .nt')?.getBoundingClientRect(); return r && r.top >= 0 && r.bottom <= innerHeight; });
+    const noteAt = await spot(['.margin .note .nt']); await Promise.all([tap(noteAt, 2), tap(noteAt, 0)]); await p.waitForFunction(() => !document.querySelector('.desk-host.away')); await p.keyboard.type('y');
     const now = await p.evaluate(() => ({ at: location.hash, focus: document.activeElement.className, open: !!document.querySelector('.desk-panel:not([hidden])') })); ok(/cm-content/.test(now.focus) && !now.open && now.at.endsWith('/01'), JSON.stringify(now));
     await within(() => a.files()['01'].includes('xy'), 'kept'); const file = a.files()['01']; ok(file.includes(mark) && (file.match(/<!--/g) || []).length === 1 && !file.includes('[^'), file);
     // Tapping Contents in the foot while away opens it on the first press.
+    await p.waitForFunction(() => !document.querySelector('.desk-host.waking'));
     await p.keyboard.type(' z'); await p.waitForFunction(() => document.querySelector('.desk-host.away'));
     const b = await spot(['.read-foot button', 'Contents']); await p.touchscreen.tap(...b); await p.waitForSelector('.desk-panel:not([hidden])'); await p.close();
   }),
