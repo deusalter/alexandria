@@ -362,7 +362,7 @@ function find(typed) {
   const inBooks = all.filter(x => x.chapter || !hits.books.some(b => b.work === x.work)); let total = every - (all.length - inBooks.length);
   hits.chapters = chapters; hits.words = inBooks; hits.folders = notes.folders || [];
   // A prefix can match more names than the first page returned by the body search.
-  const extra = !isTag && (!here || notes.more) && !instead ? prefixNotes(typed) : [];
+  const extra = !isTag && (notes.total == null || (notes.more && only === 'all')) && !instead && !why ? prefixNotes(typed) : [];
   const seen = new Set(notes.map(x => x.hash));
   const written = [...hits.notes, ...notes.filter(x => !x.near || here), ...extra.filter(x => !seen.has(x.hash))].sort((a, b) => (a.offset || 0) - (b.offset || 0) || (a.rank ?? 2) - (b.rank ?? 2));
   const action = (name, files) => ({ group: 'notes', name, text: [], expand: () => extendNotes(got, files), rank: 3 });
@@ -518,11 +518,13 @@ function prioritize(found, some) {
   if (!name) return best;
   const recent = store.get('lately', []), book = store.get('lately.book', null);
   function score(x) {
-    if (x.expand || x.near || x.line || !x.name) return 2;
+    // Leave page controls, later pages and the attachment list in their original order.
+    if (x.expand || x.offset || (x.group === 'notes' && x.rank === 3)) return 3;
+    if (x.near || x.line || !x.name) return 2;
     const names = [x.name, x.short, x.chapter?.title].filter(Boolean).map(nameAs);
     if (names.includes(name)) return x.group === 'books' || x.group === 'folders' || x.project ? -5 : -4;
     // Within one kind, the full word still precedes a longer word that starts with it.
-    if (only !== 'all' && x.rank < 1) return -1.5;
+    if (only === x.group && x.rank < 1) return -1.5;
     if (!names.some(s => s.startsWith(name))) return x.rank ?? 1;
     if (x.group === 'do') return 0;
     const at = recent.indexOf(x.note || (x.group === 'books' && book && book.work === x.work?.id ? book.at : x.hash));
@@ -536,7 +538,7 @@ function prioritize(found, some) {
   }
   for (const [id] of some) {
     if (id === 'words') continue;
-    const all = found.hits[id], ranks = new Map(all.map(x => [x, x.expand || x.offset ? 3 : score(x)]));
+    const all = found.hits[id], ranks = new Map(all.map(x => [x, score(x)]));
     all.sort((a, b) => (notesFirst && id === 'notes' ? !!b.note - !!a.note : 0) || ranks.get(a) - ranks.get(b));
     best.set(id, ranks.get(all[0]));
   }
