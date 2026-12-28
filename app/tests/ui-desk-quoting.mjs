@@ -27,6 +27,25 @@ const marker = (more = '') => `<!-- ax-quote id="q-001" work="w-phaedrus" text="
 const slowly = async (p, sel) => { await p.hover(sel); await p.mouse.down(); await p.waitForTimeout(150); await p.mouse.up(); };
 
 const checks = [
+  () => check('Type in Beside leaves the book at its full width behind the panel', async () => {
+    const { p } = await open('Next.'); await beside(p);
+    const pane = p.locator('.desk-beside'), width = () => pane.locator('.page-run').evaluate(el => el.clientWidth);
+    for (const w of [1280, 1000]) {
+      await p.setViewportSize({ width: w, height: 800 });
+      await p.waitForFunction(w => Math.abs(document.querySelector('.desk-beside').offsetWidth - w * .44) <= 2, w);
+      const before = await width();
+      await pane.getByRole('button', { name: 'Type', exact: true }).click();
+      await pane.locator('.type-sheet').waitFor();
+      equal(await width(), before, 'book beside a draft at ' + w);
+      await pane.locator('.face-option').first().focus();
+      await p.keyboard.press('Alt+y');
+      ok(await pane.locator('.type-sheet').isHidden(), 'Alt Y closes Beside Type from its faces');
+    }
+    await pane.getByRole('button', { name: 'Type', exact: true }).click();
+    await pane.locator('.face-option').first().focus();
+    await p.keyboard.press('Control+f');
+    ok(await pane.getByRole('combobox', { name: 'Find in this book' }).isVisible(), 'search belongs to the book');
+  }),
   () => check('leaving words out and adding your own in brackets is fair; another word is not', () => {
     const book = 'for this discovery of yours will create forgetfulness in the learners\' souls'; equal(['this discovery … will create forgetfulness', '[T]his discovery of yours', 'in the learners’ souls', 'this invention of yours', '…', 'forgetfulness … discovery', '« this discovery of yours »', "'this discovery … forgetfulness'"].map((x) => fair(x, book)), [true, true, true, false, false, false, true, true], 'fair');
     equal(unlike('This invention of yours,', 'this discovery of yours'), [['this', false], ['discovery', true], ['of yours', false]], 'the word that differs'); equal(unlike('one two', 'one and two or'), [['one', false], ['and', true], ['two', false], ['or', true]], 'words left out'); equal([fitted('This invention,', 'this discovery'), fitted('that one', 'this one.')], ['This discovery,', 'this one.'], 'in your sentence'); equal(marksIn('a ' + marker()).map((m) => [m.from, m.work, m.block]), [[2, 'w-phaedrus', BLOCK]], 'read');
@@ -135,7 +154,7 @@ const checks = [
     await p.locator('.ed-from').first().click(); await shown(p, BLOCK); await within(async () => await p.evaluate(() => [...(CSS.highlights.get('quoted') || [])].map((r) => r.toString()).join('').replaceAll('\u00ad', '')) === WORDS, 'its words are lit'); ok(file().includes(marker()), 'the draft is as it was');
   }),
   () => check('Sources open beside the page and leave the mark of a quotation in sight', async () => {
-    const { p } = await open(`“${WORDS}”${marker()}`); await p.waitForSelector('.ed-from'); await p.click('.read-foot >> text=Contents'); await p.click('.pp-tools >> text=Sources'); await p.waitForSelector('.src-panel:not([hidden])'); const [ends, mark] = await p.evaluate(() => [document.querySelector('.src-panel').getBoundingClientRect().right, document.querySelector('.ed-from').getBoundingClientRect().left]); ok(ends > 200 && mark >= ends, `the panel ends at ${ends}, the mark begins at ${mark}`);
+    const { p } = await open(`“${WORDS}”${marker()}`); await p.waitForSelector('.ed-from'); await p.keyboard.press('Alt+s'); await p.waitForSelector('.src-panel:not([hidden])'); const [ends, mark] = await p.evaluate(() => [document.querySelector('.src-panel').getBoundingClientRect().right, document.querySelector('.ed-from').getBoundingClientRect().left]); ok(ends > 200 && mark >= ends, `the panel ends at ${ends}, the mark begins at ${mark}`);
   }),
   () => check('words that are not the book’s are shown, with the book’s own; put right only when you say so, and undone', async () => {
     const text = `It was said “this invention of yours will create forgetfulness”${marker()}.`, { p, file } = await open(text); await p.waitForSelector('.ed-unlike'); equal(await p.locator('.quote-offer:visible').count(), 0, 'quiet until you go there'); await put(p, 'this invention'); await p.waitForSelector('.quote-offer:not([hidden])'); equal(await p.textContent('.quote-book mark'), 'discovery', 'the word'); equal(file(), text, 'nothing changed by itself');

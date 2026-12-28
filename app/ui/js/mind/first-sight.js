@@ -28,6 +28,7 @@ export async function show(veil, graph, waits, hang) {
 
 /** Takes its picture once it rests, if you have touched nothing by then: the next time it opens, it looks like that. */
 export async function keep(graph, page, plain) {
+  if (!page || !page.graph?.resting) return;
   let touched = false;
   const touch = () => (touched = true);
   for (const what of ['pointerdown', 'wheel', 'keydown']) page.addEventListener(what, touch, { once: true, capture: true, passive: true });
@@ -35,9 +36,9 @@ export async function keep(graph, page, plain) {
     good = () => !touched && plain() && as === addressOf(graph);
   for (let i = 0; i < REST && good(); i++) {
     await wait(1000);
-    if (good() && page.graph.resting()) break;
+    if (good() && page.graph?.resting?.()) break;
   }
-  if (!good() || !page.graph.resting()) return;
+  if (!good() || !page.graph?.resting?.()) return;
   const picture = await page.graph.picture({ width: Math.min(1600, page.innerWidth), quality: 0.8 });
   if (good()) await api('POST', as, picture, { raw: true, headers: { 'Content-Type': 'image/jpeg' } });
 }

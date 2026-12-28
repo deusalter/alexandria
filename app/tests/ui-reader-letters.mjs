@@ -66,4 +66,43 @@ await check('one panel, with the measure above the faces and the reading choices
   await p.keyboard.press('Escape');
   ok(await panel.isHidden() && await type.evaluate(b => b === document.activeElement), 'Type closes and returns focus');
 });
+
+async function opened() {
+  const p = await t.page('#reader/t-moby-dick-42');
+  await p.keyboard.press('Alt+y');
+  await p.waitForSelector('.faces-rule svg');
+  return p;
+}
+await check('the Reader shortcuts still work among the samples', async () => {
+  const p = await opened();
+  for (const key of ['Alt+c', 'Alt+f', 'Alt+y']) {
+    await p.locator('.face-option').first().focus();
+    await p.keyboard.press(key);
+    ok(await p.locator('.type-sheet').isHidden(), key + ' leaves Type');
+    if (key !== 'Alt+y') {
+      ok(await p.getByRole('combobox', { name: 'Find in this book' }).isVisible(), key + ' opens the drawer');
+      await p.keyboard.press('Escape'); await p.keyboard.press('Alt+y');
+    }
+  }
+});
+await check('tabbing past a face without choosing restores the saved face and alignment', async () => {
+  const p = await opened(), font = () => p.locator('.page-run').evaluate(el => el.style.getPropertyValue('--reader-face'));
+  await p.getByRole('radio', { name: 'Even' }).click();
+  const saved = await font();
+  await p.getByRole('button', { name: 'OpenDyslexic', exact: true }).focus();
+  ok((await font()).includes('OpenDyslexic'), 'preview');
+  ok(await p.locator('.book.ragged').count(), 'preview alignment');
+  for (let n = await p.locator('.face-option').count(); n && await p.locator('.face-option:focus').count(); n--) await p.keyboard.press('Tab');
+  equal(await font(), saved, 'no preview after leaving the rows');
+  ok(!await p.locator('.book.ragged').count(), 'even again');
+});
+await check('closing Type keeps the words you scrolled to with the panel open', async () => {
+  const p = await opened();
+  await p.locator('.page-run').evaluate(el => { el.scrollTop += 1900; });
+  await p.waitForFunction(() => AX.state.page.flow.place()?.block);
+  const there = await at(p);
+  await p.keyboard.press('Escape');
+  const after = await at(p);
+  equal([after.block, after.at], [there.block, there.at], 'the new place');
+});
 await t.finish();
