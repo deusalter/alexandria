@@ -1,15 +1,16 @@
 // Your own draft, as the voice reads it: line after line as they stand on the page, without the signs you write with,
 // your notes to yourself, or citations. A place is { pos }, the beginning of a line, and moves along as you write.
 import { indexAt, section, sections } from '../studio/text.js';
-import { CALL, LEAD, lines, pieces } from '../studio/setting.js';
+import { across, CALL, LEAD, lines, pieces } from '../studio/setting.js';
 import { sentences } from './words.js';
 
 const PICTURE = /^!\[.*\]\([^)]*\)\s*$/, MENTION = /(?<![\p{L}\p{N}@])-?@(?:\{[^}\n]+\}|[\p{L}\p{N}_][\p{L}\p{N}_:.#$%&+?~/-]*)/gu, OPEN = /<!--(?:(?!-->)[\s\S])*$/, CLOSED = /^(?:(?!<!--)[\s\S])*?-->/;
 
 /** What of a line is not said: [{ start, end }]. */
-export function unsaid(text) {
-  const out = [], add = (start, end) => out.push({ start, end }), lead = (LEAD.h.exec(text) || CALL.exec(text) || LEAD.q.exec(text))?.[0]; if (lead) add(0, lead.length);
-  for (const p of pieces(text)) { if (['note', 'ref', 'cite'].includes(p.kind)) add(p.from, p.to); else if (p.kind === 'esc') add(p.from, p.from + 1); else { add(p.from, p.from + p.a); add(p.to - p.b, p.to); } }
+export function unsaid(text, open = false, extra = null) {
+  const out = [], add = (start, end) => { if (end > start) out.push({ start, end }); }, lead = (LEAD.h.exec(text) || CALL.exec(text) || LEAD.q.exec(text) || LEAD.li.exec(text))?.[0] || ''; if (lead) add(0, lead.length);
+  const parts = extra || pieces(text.slice(lead.length), lead.length, [], { open: open && !LEAD.h.test(text) });
+  for (const p of parts) { if (['note', 'ref', 'cite'].includes(p.kind)) add(p.from, p.to); else if (p.kind === 'esc') add(p.from, p.from + 1); else { add(p.from, p.from + p.a); add(p.to - p.b, p.to); } }
   for (const m of text.matchAll(/\[\[(?:[^\[\]|]*\|)?([^\[\]|]+)\]\]/g)) { add(m.index, m.index + m[0].length - 2 - m[1].length); add(m.index + m[0].length - 2, m.index + m[0].length); }
   for (const m of text.matchAll(MENTION)) add(m.index, m.index + m[0].length); return out;
 }
@@ -17,10 +18,29 @@ export function unsaid(text) {
 const read = new WeakMap(); // the lines of a chapter that are said, as long as nothing in the text changes
 function spoken(st, i) {
   let all = read.get(st.doc); if (!all) read.set(st.doc, all = new Map()); if (all.has(i)) return all.get(i); const s = section(st, i), out = []; if (s.title.trim()) out.push({ pos: s.pos, title: true, name: s.name - s.pos, text: st.doc.lineAt(s.pos).text });
-  let inNote = false; if (s.kind === 'chapter' && s.end > s.body) for (const { line, kind, hidden, e } of lines(st, s.body, s.end)) {
-    if (e || line.from < s.body || line.from > s.end) continue; let from = 0; if (inNote) { const m = CLOSED.exec(line.text); if (!m) continue; from = m[0].length; inNote = false; } const open = OPEN.exec(line.text); if (open) inNote = true;
-    if (!hidden && !['break', 'blank', 'gap', 'def', 'props'].includes(kind) && !PICTURE.test(line.text)) out.push({ pos: line.from, title: kind === 'h', name: from, text: line.text, to: open?.index });
+  let inNote = false, para = [];
+  const flushPara = () => {
+    if (para.length >= 2) {
+      const leads = para.map((x) => (LEAD.q.exec(x.text) || LEAD.li.exec(x.text))?.[0].length || 0);
+      const parts = across(para.map((x, k) => x.text.slice(leads[k])));
+      if (parts) {
+        para.forEach((x) => { x.parts = []; });
+        for (const { i: k, ...p } of parts) para[k].parts.push({ ...p, from: leads[k] + p.from, to: leads[k] + p.to });
+      }
+    }
+    para = [];
+  };
+  if (s.kind === 'chapter' && s.end > s.body) for (const { line, kind, hidden, e, prev } of lines(st, s.body, s.end)) {
+    if (e || line.from < s.body || line.from > s.end) { flushPara(); continue; }
+    let from = 0; if (inNote) { const m = CLOSED.exec(line.text); if (!m) { flushPara(); continue; } from = m[0].length; inNote = false; } const open = OPEN.exec(line.text); if (open) inNote = true;
+    if (!hidden && !['break', 'blank', 'gap', 'def', 'props'].includes(kind) && !PICTURE.test(line.text)) {
+      const openPara = kind === 'p' || kind === 'li' || (kind === 'q' && prev !== 'q');
+      const entry = { pos: line.from, title: kind === 'h', name: from, text: line.text, to: open?.index, open: openPara };
+      out.push(entry);
+      if (['p', 'line', 'q', 'li'].includes(kind)) { if (openPara) flushPara(); para.push(entry); } else flushPara();
+    } else flushPara();
   }
+  flushPara();
   all.set(i, out); return out;
 }
 
@@ -36,7 +56,7 @@ export function draftText(o) {
   const text = {
     caretIn, key: o.id, title: o.title, lang: o.lang,
     href: () => '#studio/' + o.id,   // the caret is where you left it; the page goes to the voice
-    get(p) { const { l } = at(p.pos), x = l.find((y) => y.pos === p.pos); if (!x) return null; const skip = unsaid(x.text); if (x.name) skip.push({ start: 0, end: x.name }); if (x.to != null) skip.push({ start: x.to, end: x.text.length }); return { text: x.text, skip, lang: o.lang, title: x.title }; },
+    get(p) { const { l } = at(p.pos), x = l.find((y) => y.pos === p.pos); if (!x) return null; const skip = unsaid(x.text, x.open, x.parts); if (x.name) skip.push({ start: 0, end: x.name }); if (x.to != null) skip.push({ start: x.to, end: x.text.length }); return { text: x.text, skip, lang: o.lang, title: x.title }; },
     async next(p, d) {
       let { i, l, n } = at(p.pos); if (d < 0 && n >= 0 && l[n].pos < p.pos) return { pos: l[n].pos }; n += d; for (const N = sections(state).length; ;) { if (l[n]) return { pos: l[n].pos }; i += d; if (i < 0 || i >= N) return null; l = spoken(state, i); n = d > 0 ? 0 : l.length - 1; }
     },

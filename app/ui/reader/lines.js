@@ -93,7 +93,7 @@ export function makeLines() {
   }
 
   /** Sets paragraphs of a column. letters: says when the face, its size or anything else that makes a word wider is another. */
-  function set(col, els, letters) {
+  function* steps(col, els, letters) {
     free(els); if (letters !== face) { face = letters; known = new Map(); }
     const want = new Map(), ask = (key, chain, s) => { const w = known.get(key)?.get(s); if (w != null) return w; let m = want.get(key); if (!m) want.set(key, m = { chain: [...chain], all: new Set() }); m.all.add(s); return 0; };
     let all = els.map((el) => placesIn(el, ask));
@@ -103,6 +103,7 @@ export function makeLines() {
         const box = el.cloneNode(false); box.classList.remove('first', 'drop'); box.removeAttribute('data-block'); box.setAttribute('data-x', ''); box.style.cssText = `position:absolute;visibility:hidden;contain:size;left:0;top:0;width:9999px;height:1px;margin:0;padding:0;white-space:pre;text-indent:0;text-align:start;line-height:${TALL}px`;
         let at = box; for (const e of chain) { const c = e.cloneNode(false); c.style.whiteSpace = 'pre'; at.append(c); at = c; } const list = [...all], text = document.createTextNode(list.join('\n')); at.append(text); boxes.push([key, box, text, list]);
       }
+      yield;
       col.append(...boxes.map((b) => b[1]));
       for (const [key, box, text, list] of boxes) {
         let m = known.get(key); if (!m) known.set(key, m = new Map()); const top = box.getBoundingClientRect().top, r = document.createRange(), wide = new Float64Array(list.length); r.selectNodeContents(text);
@@ -110,6 +111,7 @@ export function makeLines() {
       }
       for (const b of boxes) b[1].remove(); all = els.map((el) => placesIn(el, ask));
     }
+    yield;
     const jobs = els.map((el, i) => { if (!all[i]) return null; const c = getComputedStyle(el); return { el, em: parseFloat(c.fontSize), W: el.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight), P: all[i], less: shorter(el, parseFloat(c.textIndent) || 0) }; }).filter((x) => x?.W > 0 && x.em > 0);
     const r = document.createRange(), letter = (el, n, at) => {
       if (at < 0 || at >= n.length) {                      // beside words that are set apart it is in another piece
@@ -118,9 +120,11 @@ export function makeLines() {
       }
       r.setStart(n, at); r.setEnd(n, at + 1); return [...r.getClientRects()].at(-1);
     };
-    const lead = (jobs, hair) => {
+    function* lead(jobs, hair) {
+      let since = performance.now();
       const done = [];
       for (const job of jobs) {
+        if (performance.now() - since > 12) { yield; since = performance.now(); }
         const { el, P, em, W, less } = job, dear = []; for (const [n, cost] of el._turns || []) dear[n] = cost; while (less.length < dear.length) less.push(0);
         const drop = el.classList.contains('drop');
         const ends = choose(P, W, less, em, dear, hair + (drop ? 1.5 : 0), drop), take = []; if (!ends) continue; let a = 0, n = 0, last = 0;
@@ -132,6 +136,7 @@ export function makeLines() {
         job.first = drop && z0 && z0.kind === ' ' ? { room: W - (less[0] || 0), far: z0.x, gaps: z0.spaces, sp: sp ? sp.after - sp.x : em * .25 } : null;
         done.push(job);
       }
+      yield;
       // Did it come out as it was reckoned? Every line is asked: where one ends too soon, those after it may still be right.
       const odd = done.filter(({ el }) => el._ends.some(([n, at, skip]) => { const a = letter(el, n, at - 1), b = letter(el, n, at + skip); return a && b && Math.abs(b.top - a.top) < a.height / 2; })); free(odd.map((x) => x.el));
       // Beside a large initial, if the first line still stretches its spaces past one and a half normal spaces, leave that line ragged.
@@ -154,7 +159,8 @@ export function makeLines() {
     };
     // A word is a hair wider or narrower than its pieces where two letters join. Those are chosen once more, with nothing so close
     // that it matters; and what does not come out even then keeps the browser's own lines, which are better than half of each.
-    const odd = lead(jobs, .02); if (odd.length) lead(odd, 1.5);
+    const odd = yield* lead(jobs, .02); if (odd.length) yield* lead(odd, 1.5);
   }
-  return { set, free };
+  function set(...args) { for (const _ of steps(...args)) { /* called on an open page */ } }
+  return { steps, set, free };
 }
