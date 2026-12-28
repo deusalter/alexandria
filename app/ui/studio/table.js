@@ -148,7 +148,7 @@ export function mountTable(host, route, ctx) {
   const notebook = h('section', { class: 'tb-notebook', hidden: true, 'aria-label': 'Planning notes' });
   bodyEl.append(manuscriptCol, ledgerCol);
   const projectsFooter = h('section', { class: 'tb-projects-foot', 'aria-label': 'Other projects' });
-  root.append(headerEl, switcher.thoughtHost, statusEl, bodyEl, notebook, projectsFooter);
+  root.append(headerEl, switcher.thoughtHost, statusEl, bodyEl, projectsFooter);
   host.append(root);
 
   const chapters = () => draft?.manuscript?.chapters || [];
@@ -243,7 +243,7 @@ export function mountTable(host, route, ctx) {
       renderHeader();
       renderManuscript();
       renderLedger();
-      if (focusN != null) manuscriptCol.querySelector(`.tb-sheet[data-n="${focusN}"] .tb-sheet-open`)?.focus({ preventScroll: true });
+      if (focusN != null) manuscriptCol.querySelector(`.tb-open-sheet[data-n="${focusN}"] .tb-open-hit, .tb-sheet[data-n="${focusN}"] .tb-sheet-open`)?.focus({ preventScroll: true });
     } catch (err) {
       if (err?.status === 409) {
         orderEpoch++;
@@ -555,6 +555,14 @@ export function mountTable(host, route, ctx) {
     return h('section', { class: 'tb-focal' + (planCard ? '' : ' no-card'), 'aria-label': 'Open chapter' }, h('div', { class: 'tb-open-wrap' }, openSheet), planCard);
   }
 
+  function bindDrag(slotEl, n) {
+    slotEl.addEventListener('dragstart', (e) => { draggingN = n; slotEl.classList.add('is-dragging'); e.dataTransfer?.setData('text/plain', String(n)); });
+    slotEl.addEventListener('dragend', () => { draggingN = null; slotEl.classList.remove('is-dragging'); manuscriptCol.querySelectorAll('.is-drop-before').forEach((x) => x.classList.remove('is-drop-before')); });
+    slotEl.addEventListener('dragover', (e) => { if (draggingN == null || draggingN === n) return; e.preventDefault(); slotEl.classList.add('is-drop-before'); });
+    slotEl.addEventListener('dragleave', () => slotEl.classList.remove('is-drop-before'));
+    slotEl.addEventListener('drop', (e) => { e.preventDefault(); slotEl.classList.remove('is-drop-before'); const from = draggingN ?? Number(e.dataTransfer?.getData('text/plain')); draggingN = null; if (from && from !== n) reorderBefore(from, n); });
+  }
+
   function renderManuscript() {
     if (!draft?.manuscript) return;
     const chs = chapters(), ps = parts(), essay = isEssay();
@@ -574,7 +582,7 @@ export function mountTable(host, route, ctx) {
     if (isSingle) {
       manuscriptCol.replaceChildren(
         focal,
-        h('div', { class: 'tb-solo-add' }, h('button', { type: 'button', class: 'tb-add-chapter', 'aria-label': essay ? 'New section' : 'New chapter', title: essay ? 'New section' : 'New chapter', onclick: () => addNewChapter() }, '+'))
+        h('div', { class: 'tb-solo-add' }, h('button', { type: 'button', class: 'tb-add-chapter', 'aria-label': essay ? 'New section' : 'New chapter', title: essay ? 'New section' : 'New chapter', onclick: () => addNewChapter() }, essay ? '+ New section' : '+ New chapter'))
       );
       fitNow();
       document.fonts?.ready?.then?.(fitNow);
@@ -587,7 +595,19 @@ export function mountTable(host, route, ctx) {
 
     const activeGroup = hasParts ? groups.find((g) => g.part === activePart) || groups[0] : groups[0];
     const idxByN = new Map(chs.map((c, i) => [Number(c.n), i]));
-    const spreadChs = activeGroup.chapters;
+    const compact = chs.length <= 4 && !hasParts;
+    root.classList.toggle('is-few-chapters', compact);
+    if (compact) {
+      const sheet = focal.querySelector('.tb-open-sheet');
+      sheet.draggable = true;
+      bindDrag(sheet, openN);
+      sheet.querySelector('.tb-open-hit').addEventListener('keydown', e => {
+        if (!e.altKey || !/^Arrow(Left|Right|Up|Down)$/.test(e.key)) return;
+        e.preventDefault(); e.stopPropagation();
+        shiftChapter(openN, /Left|Up/.test(e.key) ? -1 : 1);
+      });
+    }
+    const spreadChs = activeGroup.chapters.filter(c => !compact || Number(c.n) !== openN);
     const anySlip = spreadChs.some((c) => Number(c.words || 0) > 0 && hasPlanCardContent(planNow(Number(c.n))));
 
     const partsBar = hasParts
@@ -650,18 +670,14 @@ export function mountTable(host, route, ctx) {
         )
       );
 
-      slotEl.addEventListener('dragstart', (e) => { draggingN = n; slotEl.classList.add('is-dragging'); e.dataTransfer?.setData('text/plain', String(n)); });
-      slotEl.addEventListener('dragend', () => { draggingN = null; slotEl.classList.remove('is-dragging'); manuscriptCol.querySelectorAll('.is-drop-before').forEach((x) => x.classList.remove('is-drop-before')); });
-      slotEl.addEventListener('dragover', (e) => { if (draggingN == null || draggingN === n) return; e.preventDefault(); slotEl.classList.add('is-drop-before'); });
-      slotEl.addEventListener('dragleave', () => slotEl.classList.remove('is-drop-before'));
-      slotEl.addEventListener('drop', (e) => { e.preventDefault(); slotEl.classList.remove('is-drop-before'); const from = draggingN ?? Number(e.dataTransfer?.getData('text/plain')); draggingN = null; if (from && from !== n) reorderBefore(from, n); });
+      bindDrag(slotEl, n);
       return slotEl;
     });
 
     const addSlot = h(
       'div',
       { class: 'tb-slot form-add' },
-      h('button', { type: 'button', class: 'tb-add-chapter', 'aria-label': essay ? 'New section' : 'New chapter', title: essay ? 'New section' : 'New chapter', onclick: () => addNewChapter() }, '+')
+      h('button', { type: 'button', class: 'tb-add-chapter', 'aria-label': essay ? 'New section' : 'New chapter', title: essay ? 'New section' : 'New chapter', onclick: () => addNewChapter() }, essay ? '+ New section' : '+ New chapter')
     );
 
     manuscriptCol.replaceChildren(
@@ -700,7 +716,7 @@ export function mountTable(host, route, ctx) {
   }
 
   function refreshNotes() {
-    postRead('/api/studio/notes', { id: msId, others: [], title: '', haystack: '', paths: [], find: true }).catch(() => null).then((r) => {
+    return postRead('/api/studio/notes', { id: msId, others: [], title: '', haystack: '', paths: [], find: true }).catch(() => null).then((r) => {
       if (dead || !r) return;
       bookFolders = r.belongs?.folders || [];
       const seen = new Set();
@@ -714,33 +730,43 @@ export function mountTable(host, route, ctx) {
         seen.add(key);
         recentNotes.push(note);
         const base = bookFolders.find(f => note.path.startsWith(f + '/')) || '';
-        const name = note.folder.slice(base.length).split('/').filter(Boolean)[0] || base.split('/').pop() || 'Notes';
+        const child = note.folder.slice(base.length).split('/').filter(Boolean)[0];
+        const name = child ? [base, child].filter(Boolean).join('/') : base;
         if (!groups.has(name)) groups.set(name, []);
         groups.get(name).push(note);
       }
       notebook.hidden = !groups.size;
       notebook.classList.toggle('is-band', chapters().length > 12);
       notebook.replaceChildren(...Array.from(groups, ([name, notes]) => h('div', { class: 'tb-folio' },
-        h('h3', {}, name, h('small', {}, String(notes.length))),
-        ...notes.slice(0, 2).map(note => h('a', { href: '#human-memory/n/' + encodeURIComponent(note.path), title: note.title }, note.title))
+        h('h3', {}, h('a', { href: '#human-memory/f/' + enc(name) }, name.split('/').pop()), h('small', {}, String(notes.length))),
+        ...notes.slice(0, 2).map(note => h('a', { href: '#human-memory/n/' + enc(note.path), title: note.title }, note.title))
       )));
       if (bookFolders.length && notesLeafOpen) closeNotesLeaf();
-      renderHeader();
-      renderLedger();
+      if (draft) { renderHeader(); renderLedger(); }
     });
   }
 
   async function loadAll() {
     const encId = encodeURIComponent(msId);
     // Load fast small JSONs together so first paint has final column geometry (zero layout jump when 1,000 notes arrive).
+    const notesReady = refreshNotes();
+    const projectsReady = read('/api/studio/projects').catch(() => null).then(r => {
+      if (dead || !r) return;
+      projectsList = r.projects || [];
+      switcher.syncProjects();
+      if (draft) renderProjectsFooter();
+    });
     const [draftRes, plansRes, daysRes, askedRes, sugRes] = await Promise.all([
       read(`/api/manuscripts/${encId}/draft`),
       read(`/api/manuscripts/${encId}/plans`).catch(() => null),
       read(`/api/manuscripts/${encId}/days`).catch(() => null),
       read(`/api/manuscripts/${encId}/asked`).catch(() => null),
       read(`/api/manuscripts/${encId}/suggestions`).catch(() => null),
+      // A stalled index must not hold the manuscript hostage.
+      Promise.race([Promise.all([notesReady, projectsReady]), new Promise(resolve => setTimeout(resolve, 650))]),
     ]);
     if (dead || reads.signal.aborted) return;
+    projectsFooter.before(notebook);
     draft = draftRes;
     daysData = daysRes;
     askedList = askedRes?.asked || [];
@@ -748,18 +774,11 @@ export function mountTable(host, route, ctx) {
     stoppedN = resolveStoppedChapter();
     applyPlansRead(plansRes);
     renderHeader();
-    renderManuscript();
-    renderLedger();
     renderProjectsFooter();
+    renderLedger();
+    renderManuscript();
 
-    // Stream large note list & full project details in the background without shifting manuscript width
-    refreshNotes();
-    read('/api/studio/projects').catch(() => null).then((r) => {
-      if (dead || !r) return;
-      projectsList = r.projects || [];
-      switcher.syncProjects();
-      renderProjectsFooter();
-    });
+
   }
 
   async function reloadDraft() {

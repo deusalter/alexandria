@@ -285,6 +285,9 @@ export async function prepare(dir) {
 }
 
 export default async function visit({ page, shot }) {
+  if (await page.evaluate(() => document.documentElement.dataset.theme === 'mordant')) {
+    await page.evaluate(async () => (await import('/ui/js/themes.js')).setLight('day', {transient:true}));
+  }
   let soloMode = true;
   const fixtureAlts = new Set([MS_1, MS_12, MS_40]);
   await page.route('**/api/studio/projects', async (route) => {
@@ -326,6 +329,13 @@ export default async function visit({ page, shot }) {
   await page.evaluate(() => document.fonts.ready);
   if (await page.evaluate(() => document.documentElement.dataset.theme !== 'proof' || document.documentElement.dataset.light !== 'night')) return;
   await shot('young');
+  const wide = await page.locator('.tb-open-sheet').elementHandle();
+  await page.setViewportSize({width:1280,height:800});
+  await wide.waitForElementState('hidden');
+  await shot('young-small');
+  const small = await page.locator('.tb-open-sheet').elementHandle();
+  await page.setViewportSize({width:1920,height:1080});
+  await small.waitForElementState('hidden');
 
   // 2. 12 chapters, 1 project (full book + days + changes + open marks, no other projects)
   soloMode = true;
@@ -339,6 +349,7 @@ export default async function visit({ page, shot }) {
   // 4. 40 chapters, 1,000 notes, 5 projects (default final shot — fits 1-4 without scrolling)
   soloMode = false;
   await page.evaluate((id) => { location.hash = `#studio/${id}/table?ch=14`; }, MS_40);
+  await page.waitForSelector('.tb-notebook.is-band .tb-folio');
   await page.waitForSelector('.page.studio-table.has-other-projects .tb-open-sheet[data-n="14"]');
   await page.waitForSelector('.tb-part-tab.is-on:has-text("Part II")');
   await page.waitForSelector('.tb-changes .tb-ledger-row');

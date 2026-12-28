@@ -165,7 +165,7 @@ export function renderLedgerView(ledgerCol, root, { msId, stoppedN, draft, plans
     if (todayW > 0 && weekW > todayW) bits.push(`${plural(todayW, 'word', 'words')} today, ${num(weekW)} this week`);
     else if (todayW > 0) bits.push(`${plural(todayW, 'word', 'words')} today`);
     else if (weekW > 0) bits.push(`${plural(weekW, 'word', 'words')} this week`);
-    const lenBit = targetWords ? `${num(totalWords)} of ${num(targetWords)} words` : totalWords > 0 ? plural(totalWords, 'word', 'words') : '';
+    const lenBit = targetWords ? `${num(totalWords)} of ${num(targetWords)} words` : '';
     if (lenBit) bits.push(lenBit);
     goingSec = h(
       'section',
