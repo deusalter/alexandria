@@ -121,7 +121,8 @@ try {
     }));
 
     try {
-      await page.locator('#ask').click();
+      await page.locator('.cm-content').click();
+      await page.keyboard.press('Alt+a');
       await page.waitForSelector('.margin.left .dl-line', { timeout: 5000 });
       await page.waitForSelector('.dl-who button[data-agent="claude"]', { timeout: 5000 });
       const askInput = page.locator('.dl-line');
