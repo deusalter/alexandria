@@ -784,17 +784,30 @@ export function makeFlow(scroller, o) {
     // chapters too. Inspect the actual stacks, including headings, initials,
     // inline styles and margins. An unnamed event still gets a full pass.
     if (!type.turned && active?.page.isConnected && loaded.size) {
-      const uses = stack => stack.split(',').some(name => loaded.has(family(name)));
+      // Idle loading asks for regular and italic together. A different
+      // style can still be the fallback, unless a matching cut already
+      // covers the same weight, stretch and characters.
+      const available = [...document.fonts].filter(f => f.status === 'loaded' && loaded.has(family(f.family)));
+      const cuts = e.fontfaces.map(f => ({
+        name: family(f.family), style: f.style,
+        alternatives: available.filter(other => family(other.family) === family(f.family) &&
+          other.weight === f.weight && other.stretch === f.stretch && other.unicodeRange === f.unicodeRange),
+      }));
+      const uses = style => style.fontFamily.split(',').some(name => {
+        const key = family(name);
+        return loaded.has(key) && cuts.some(c => c.name === key &&
+          (c.style === style.fontStyle || !c.alternatives.some(f => f.style === style.fontStyle)));
+      });
       const inBook = () => {
         for (const el of scroller.querySelectorAll('.book, .book *')) {
-          if (uses(getComputedStyle(el).fontFamily)) return true;
-          if (el.classList.contains('drop') && uses(getComputedStyle(el, '::first-letter').fontFamily)) return true;
+          if (uses(getComputedStyle(el))) return true;
+          if (el.classList.contains('drop') && uses(getComputedStyle(el, '::first-letter'))) return true;
         }
         return false;
       };
       if (!inBook()) {
         came++;
-        for (const P of pages.values()) if (!P.page?.isConnected) P.setting = null;
+        for (const P of pages.values()) if (P.page && !P.page.isConnected) P.setting = null;
         return;
       }
     }
