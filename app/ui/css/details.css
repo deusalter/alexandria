@@ -73,13 +73,15 @@
   flex-direction: column;
   justify-content: center;
   min-height: 0;
-  padding: calc(14 * var(--u)) 0 calc(24 * var(--u));
+  overflow: hidden;
+  padding: calc(14 * var(--u)) 0 calc(20 * var(--u));
 }
 .bs-canvas-wrap {
   width: 100%;
-  height: clamp(calc(260 * var(--u)), 46vh, calc(430 * var(--u)));
+  flex: 1 1 0;
+  min-height: 180px;
+  max-height: min(46vh, calc(430 * var(--u)));
   position: relative;
-  flex-shrink: 0;
 }
 .bs-canvas-wrap:focus-visible {
   outline: 2px solid var(--focus, var(--accent));
@@ -102,6 +104,7 @@
   border: 0;
 }
 .bs-under {
+  flex: none;
   padding: calc(14 * var(--u)) calc(32 * var(--u)) 0 0;
   display: flex;
   flex-direction: column;
@@ -483,8 +486,8 @@
 @media (max-width: 60em) {
   .page.library.book-sheet { overflow-y: auto; }
   .bs-stage { grid-template-columns: minmax(0, 1fr); flex: none; }
-  .bs-table { justify-content: flex-start; }
-  .bs-canvas-wrap { height: clamp(180px, 42vh, 320px); }
+  .bs-table { justify-content: flex-start; overflow: visible; }
+  .bs-canvas-wrap { flex: none; height: clamp(180px, 42vh, 320px); max-height: none; }
   .bs-margin { border-left: 0; border-top: 1px solid var(--rule); padding: calc(20 * var(--u)) 0 calc(28 * var(--u)); overflow: visible; }
   .bs-list-wrap { flex: none; }
   .bs-list, .bs-chaps { flex: none; overflow: visible; padding-bottom: 0; }
