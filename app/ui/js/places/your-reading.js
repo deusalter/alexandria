@@ -349,7 +349,12 @@ export function mount(main, _route, ctx) {
 
   function paintDynamic(layout) {
     if (!layout || !table || table.empty) return;
-    const pointedDate = editingDate ? null : (hoverDate || focusedKeyboardDate);
+    const pointedCandle = editingDate ? null : (
+      (hoverDate && layout.candles.find(c => c.slot.date === hoverDate))
+      || (focusedKeyboardDate && layout.candles.find(c => c.slot.date === focusedKeyboardDate))
+      || null
+    );
+    const pointedDate = pointedCandle?.slot.date || null;
 
     // 1. Engraved day numbers along the front edge of the table
     ticksLayer.replaceChildren();
@@ -391,9 +396,9 @@ export function mount(main, _route, ctx) {
       backMonth && backMonth !== table.activeMonth
         ? h('div', { class: 'cd-silent-back' }, actionBtn(`Return to ${backLabel}`, () => selectMonth(backMonth)))
         : null));
-    } else if (pointedDate) {
-      const pc = layout.candles.find(c => c.slot.date === pointedDate);
-      if (pc) {
+    } else if (pointedCandle) {
+      const pc = pointedCandle;
+      {
         const { slot } = pc;
         const notes = [];
         if (slot.pphMeasured && slot.words >= 120) notes.push(`${slot.pph} pages an hour`);
@@ -837,7 +842,14 @@ export function mount(main, _route, ctx) {
 
     loadBookRemaining();
     ensurePassages(table.candles.find(c => c.isToday) || table.candles.at(-1));
-    requestAnimationFrame(redrawStage);
+    if (stage.clientWidth > 0 && stage.clientHeight > 0) redrawStage();
+    else {
+      groupLayer.replaceChildren();
+      flamesLayer.replaceChildren();
+      ticksLayer.replaceChildren();
+      calloutsLayer.replaceChildren();
+      requestAnimationFrame(redrawStage);
+    }
   }
 
   async function reload() {
