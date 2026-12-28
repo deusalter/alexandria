@@ -131,6 +131,9 @@ const checks = [
     const result = await a.api('POST', '/api/scholar/quotations/verify', { markdown: file(), includeRecords: false });
     ok(result.exact === 1, JSON.stringify(result));
     await p.waitForSelector('.ed-from'); equal(await p.locator('.ed-from.changed').count(), 0);
+    await p.locator('.ed-from').click();
+    await p.waitForFunction(() => CSS.highlights.get('quoted')?.size === 2);
+    equal(await p.evaluate(() => [...CSS.highlights.get('quoted')].map(r => r.toString().replaceAll('\u00ad', '').replaceAll('\u00a0', ' ')).join('\n')), q.slice(2).join('\n'));
   }),
   () => check('a long passage stands by itself, with the number of its source at its last word', async () => {
     const { p, file } = await open('The king answers.\n\nNext.'); await put(p, 'king answers.'); await beside(p); const words = await p.evaluate(() => { const b = [...document.querySelectorAll('.desk-beside .book .blk')].find((x) => x._text && x._text.split(/\s+/).length > 60 && !/\n/.test(x._text)); return [b.dataset.block, ...[0, 50].map((n) => b._text.split(/\s+/).slice(n, n + 5).join(' '))]; }); await choose(p, ...words); await p.keyboard.press('q');

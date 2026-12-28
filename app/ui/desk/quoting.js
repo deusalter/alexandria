@@ -12,7 +12,7 @@ import { bodyOf, indexAt, section, sections } from '../studio/text.js';
 import { opened } from '../studio/caret.js';
 
 const MARK = /<!--\s*ax-quote\s[^\r\n]*?-->/g, attr = (s, name) => new RegExp('\\s' + name + '="([^"]*)"').exec(s)?.[1] || '';
-export const marksIn = (text, at = 0) => [...text.matchAll(MARK)].map((m) => ({ from: at + m.index, to: at + m.index + m[0].length, raw: m[0], work: attr(m[0], 'work'), text: attr(m[0], 'text'), block: attr(m[0], 'block'), start: Number(attr(m[0], 'start')) || 0, end: Number(attr(m[0], 'end')) || 0 }));
+export const marksIn = (text, at = 0) => [...text.matchAll(MARK)].map((m) => ({ from: at + m.index, to: at + m.index + m[0].length, raw: m[0], work: attr(m[0], 'work'), text: attr(m[0], 'text'), block: attr(m[0], 'block'), ...(attr(m[0], 'through') && { through: attr(m[0], 'through') }), start: Number(attr(m[0], 'start')) || 0, end: Number(attr(m[0], 'end')) || 0 }));
 const plain = (s) => s.normalize('NFC').replace(/[‘’‛]/g, "'").replace(/[“”„]/g, '"').replace(/[–—]/g, '-').replace(/[*_]/g, '').replace(/\s+/g, ' ').trim();
 // Leaving words out with an ellipsis, and putting your own in square brackets, are fair in a quotation.
 export function fair(yours, book) {

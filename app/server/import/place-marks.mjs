@@ -42,7 +42,7 @@ const placeOf = (a, quote) => ({ textId: a.textId, target: a.target || a.block, 
 
 // Keep every part of a passage together. If any part is missing, ambiguous or out of order,
 // the original line waits intact, with its quotation, instead of moving the note to a fragment.
-function passageIn(texts) {
+export function passageIn(texts) {
   const byId = new Map(), all = [];
   for (const t of texts) for (const b of t.blocks || []) {
     const row = { block: b.id, textId: t.id, i: all.length, text: figureWords(b) ?? wordsOf(b) };

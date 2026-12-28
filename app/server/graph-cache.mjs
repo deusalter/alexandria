@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { getActiveArchiveIndex, withArchiveIndex } from './archive.mjs';
+import { ranges } from '../ui/reader/annotation-ranges.js';
 import { readJob } from './read-jobs.mjs';
 import { exclusionsForAgents } from './memory/privacy.mjs';
 import { httpError } from './http.mjs';
@@ -1865,7 +1866,9 @@ export async function getLinksForRef(archiveDir, ref, { limit = DEFAULT_LINKS_LI
 
     // 2. Human annotations (notes & marks + explicit links)
     for (const a of archiveData.annotations || []) {
-      const aTarget = a.target || a.textId || a.workId || '';
+      const parts = a.further ? ranges(a) : null;
+      const part = parts?.find(p => p.block === targetRef) || parts?.[0] || a;
+      const aTarget = part.block || a.target || a.textId || a.workId || '';
       if (a.id === targetRef || matchesRef(aTarget)) {
         const isNoteSide = a.id === targetRef;
         rawLinks.push({
@@ -1880,9 +1883,9 @@ export async function getLinksForRef(archiveDir, ref, { limit = DEFAULT_LINKS_LI
           thereRef: isNoteSide ? aTarget : a.id,
           herePreset: isNoteSide
             ? { ref: a.id, start: 0, end: (a.note || a.quote || '').length, quote: a.note || a.quote || '' }
-            : { ref: aTarget, start: a.start || 0, end: a.end || 0, quote: a.quote || '' },
+            : { ref: aTarget, start: part.start || 0, end: part.end || 0, quote: part.quote || '' },
           therePreset: isNoteSide
-            ? { ref: aTarget, start: a.start || 0, end: a.end || 0, quote: a.quote || '' }
+            ? { ref: aTarget, start: part.start || 0, end: part.end || 0, quote: part.quote || '' }
             : { ref: a.id, start: 0, end: (a.note || a.quote || '').length, quote: a.note || a.quote || '' },
         });
       }

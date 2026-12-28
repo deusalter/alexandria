@@ -58,7 +58,7 @@ try {
   const texts = await chaptersIn(path.join(dir, 'books', workId, 'text'));
   assert.deepEqual(await placeMarks(dir, workId, texts, { before: texts }), { moved: 0, waiting: 0 });
   const table = 'Tuesday\tFour feet\nFriday\tSeven feet', caption = 'The old landing';
-  for (const [n, quote] of [[7, table], [8, caption], [6, ['reckoning', table, caption, ending[0].slice(0, 12)].join('\n\n')], [9, ending.join('\n\n').slice(3, -5)]]) {
+  for (const [n, quote] of [[7, table], [8, caption], [6, ['reckoning', table, caption, ending[0].slice(0, 11)].join('\n\n')], [9, ending.join('\n\n').slice(3, -5).trimEnd()]]) {
     const blockId = id + ':' + n;
     const { quotation, marker, markdown } = await copyQuotationFromReader(dir, { workId, textId: id, blockId, quote });
     for (const link of [marker, quotation.id]) {
