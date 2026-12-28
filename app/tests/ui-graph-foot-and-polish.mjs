@@ -37,11 +37,11 @@ try {
   must(workId, 'failed to import book');
   await send('PUT', '/api/state', { key: `last.${workId}`, value: `${workId}-ch1` });
 
-  const ms = await send('POST', '/api/works', { title: 'The Salt Assize', kind: 'manuscript' });
-  const msId = ms?.work?.id || ms?.id;
+  const ms = await send('POST', '/api/manuscripts', { title: 'The Salt Assize', kind: 'novel' });
+  const msId = ms?.manuscript?.id;
   must(msId, 'failed to create manuscript');
-  await send('POST', `/api/works/${encodeURIComponent(msId)}/chapters`, { title: '1. Low Water', text: 'The quay lay quiet beneath fog.' });
-  await send('POST', `/api/works/${encodeURIComponent(msId)}/chapters`, { title: '2. The Breakwater', text: 'Lanterns rose along the harbour wall.' });
+  await send('PUT', `/api/manuscripts/${encodeURIComponent(msId)}/chapters/1`, { title: 'Low Water', body: 'The quay lay quiet beneath fog.' });
+  await send('PUT', `/api/manuscripts/${encodeURIComponent(msId)}/chapters/2`, { title: 'The Breakwater', body: 'Lanterns rose along the harbour wall.' });
 
   const folders = [
     ['Reading', 34],
