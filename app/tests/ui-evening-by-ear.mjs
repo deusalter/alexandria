@@ -172,7 +172,7 @@ await check('a note that links to the page, a search, another theme, and the dra
   await rest();
   await tabTo(/Page, slider, .*page .* of /, 3);
   await tabTo(/Save as, radiogroup › .*radio/);
-  await press('ArrowRight', /E-book, radio, chosen/);
+  await press('ArrowRight', /E-book EPUB, radio, chosen/);
   await press('ArrowRight', /Word, radio, chosen/);
   await rest();
   await tabTo(/Save, button/);
