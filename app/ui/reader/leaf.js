@@ -119,10 +119,15 @@ export function makeLeaf(scroller, o) {
   let bed = null;
   let stage = null;
   let mirrorFor = null, mirrorSpread = null, mirrorDirty = true, warmId = 0, warmIdle = false;
-  let activeTurn = null, lastTurnAt = 0, rapidCount = 0;
+  let activeTurn = null, lastTurnAt = -Infinity, rapidCount = 0;
   let drag = null, suppressClickUntil = 0;
   let cursorKey = '', cursorPrev = '', cursorNext = '';
-  const stats = { duration: LEAF_TIMING.duration, maxDuration: LEAF_TIMING.maxDuration, lastDuration: 0, lastWatchdog: 0, initMs: 0, poseCount: 0, maxPoseMs: 0, poseLongTasks: 0 };
+  const stats = { duration: LEAF_TIMING.duration, maxDuration: LEAF_TIMING.maxDuration, lastDuration: 0, lastWatchdog: 0, initMs: 0, poseCount: 0, maxPoseMs: 0, poseLongTasks: 0, maxTaskMs: 0, longTasks: 0 };
+  function recordTask(ms) {
+    const rounded = Math.round(ms * 100) / 100;
+    if (rounded > stats.maxTaskMs) stats.maxTaskMs = rounded;
+    if (ms > 50) stats.longTasks++;
+  }
   const host = () => scroller.parentElement || scroller;
   const hostEl = host();
   const folioPair = (P, sheetIdx, spread, rtl) => (o.folioPair ? o.folioPair(P, sheetIdx, spread, rtl) : defaultFolioPair(P, sheetIdx, spread, rtl));
@@ -658,7 +663,7 @@ export function makeLeaf(scroller, o) {
     finishTurn(t, t.mode === 'anim' ? t.commit !== false : false);
   }
 
-  function runArc(turn, { fromTx, fromTy, toTx, toTy, lift = 0, duration = LEAF_TIMING.duration, commit = true }) {
+  function runArc(turn, { fromTx, fromTy, toTx, toTy, lift = 0, duration = LEAF_TIMING.duration, commit = true, taskStart = null }) {
     turn.mode = 'anim';
     turn.commit = commit;
     const t0 = performance.now();
@@ -669,17 +674,27 @@ export function makeLeaf(scroller, o) {
     stats.poseCount = 0;
     stats.maxPoseMs = 0;
     stats.poseLongTasks = 0;
+    stats.maxTaskMs = 0;
+    stats.longTasks = 0;
     const ease = (u) => 1 - (1 - u) ** 3;
     clearTimeout(turn.watchdog);
     if (ms > 0) {
       // On a busy computer, drop frames rather than delaying the turn: after half a second the new page stands there.
       turn.watchdog = setTimeout(() => {
-        if (!dead && activeTurn === turn) finishTurn(turn, commit);
+        if (!dead && activeTurn === turn) {
+          const cbStart = performance.now();
+          finishTurn(turn, commit);
+          recordTask(performance.now() - cbStart);
+        }
       }, watchdogMs);
     }
+    let first = true;
     const step = () => {
       if (dead || activeTurn !== turn) return;
-      const u = ms ? clamp((performance.now() - t0) / ms, 0, 1) : 1;
+      const now = performance.now();
+      const cbStart = first && taskStart != null ? taskStart : now;
+      first = false;
+      const u = ms ? clamp((now - t0) / ms, 0, 1) : 1;
       const k = ease(u);
       const tx = fromTx + (toTx - fromTx) * k;
       const arcSign = turn.cornerY <= turn.box.h / 2 ? 1 : -1;
@@ -688,6 +703,7 @@ export function makeLeaf(scroller, o) {
       renderPose(turn, tx, ty);
       if (u < 1) turn.frame = requestAnimationFrame(step);
       else finishTurn(turn, commit);
+      recordTask(performance.now() - cbStart);
     };
     step();
   }
@@ -709,12 +725,16 @@ export function makeLeaf(scroller, o) {
       stats.poseCount = 0;
       stats.maxPoseMs = 0;
       stats.poseLongTasks = 0;
+      stats.maxTaskMs = 0;
+      stats.longTasks = 0;
       o.onStart?.(P);
       P.col.scrollLeft = o.to(P, toSheet);
       o.onFinish?.(P, true);
       sync();
       scheduleWarm();
-      stats.initMs = Math.round((performance.now() - initStart) * 100) / 100;
+      const elapsed = performance.now() - initStart;
+      stats.initMs = Math.round(elapsed * 100) / 100;
+      recordTask(elapsed);
       return;
     }
 
@@ -732,9 +752,9 @@ export function makeLeaf(scroller, o) {
     const duration = rapidCount === 2 ? 130 : rapidCount === 1 ? 210 : LEAF_TIMING.duration;
     stats.initMs = Math.round((performance.now() - initStart) * 100) / 100;
     if (turn.singleBack) {
-      runArc(turn, { fromTx: -W + 1, fromTy: H, toTx: W - 0.5, toTy: H, lift: lift * 0.85, duration, commit: true });
+      runArc(turn, { fromTx: -W + 1, fromTy: H, toTx: W - 0.5, toTy: H, lift: lift * 0.85, duration, commit: true, taskStart: initStart });
     } else {
-      runArc(turn, { fromTx: W - 1, fromTy: H, toTx: -W, toTy: H, lift, duration, commit: true });
+      runArc(turn, { fromTx: W - 1, fromTy: H, toTx: -W, toTy: H, lift, duration, commit: true, taskStart: initStart });
     }
   }
 

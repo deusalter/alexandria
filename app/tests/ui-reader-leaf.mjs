@@ -94,7 +94,7 @@ await check('arrow key turns within half a second, rapid presses land exact coun
   ok(oneTurn.active, 'single turn starts leaf animation on the same frame');
   ok(oneTurn.syncMs < 50 && oneTurn.stats.initMs < 50, `turn starts immediately without waiting (sync=${oneTurn.syncMs}ms, init=${oneTurn.stats.initMs}ms)`);
   ok(oneTurn.stats.lastDuration === LEAF_TIMING.duration && oneTurn.stats.lastWatchdog < 500, `animation duration & watchdog stay under 500ms (${JSON.stringify(oneTurn.stats)})`);
-  ok(oneTurn.stats.poseCount >= 1 && oneTurn.stats.maxPoseMs < 16 && oneTurn.stats.poseLongTasks === 0, `leaf pose work stays within a single frame (${JSON.stringify(oneTurn.stats)})`);
+  ok(oneTurn.stats.poseCount >= 1 && oneTurn.stats.maxPoseMs < 16 && oneTurn.stats.poseLongTasks === 0 && oneTurn.stats.longTasks === 0, `leaf pose and landing work stays within budget (${JSON.stringify(oneTurn.stats)})`);
   equal(oneTurn.sheet, 2, 'landed on sheet 2');
 
   // Five+ rapid arrow presses land exact spread count without waiting behind 350ms turns.
@@ -326,21 +326,23 @@ await check('20,000-word chapter turns smoothly within half a second without lon
   ok(poseLayouts <= 2, `stepping 12 leaf poses in a 20,000-word chapter causes no per-pose forced layouts (got ${poseLayouts})`);
   ok(poseWork.maxMs < 16 && poseWork.longPoses === 0, `each leaf pose computes well under 16ms (${JSON.stringify(poseWork)})`);
 
-  // 2. A real animated turn starts synchronously on the same frame, uses <500ms duration, causes no leaf long tasks, and lands on sheet 2.
+  // 2. A real animated turn starts synchronously on the same frame, uses <500ms duration, causes no leaf long tasks (including landing), and lands on sheet 2.
   const layoutsBeforeTurn = await layoutCount();
   const perf = await p.evaluate(async () => {
     const t0 = performance.now();
-    const done = new Promise((r) => {
-      const st = document.querySelector('.leaf-stage');
-      const obs = new MutationObserver(() => {
-        if (!st.classList.contains('active')) { obs.disconnect(); r(); }
-      });
-      obs.observe(st, { attributes: true, attributeFilter: ['class'] });
-    });
     await AX.state.page.flow.turn(1);
-    const active = document.querySelector('.leaf-stage.active') !== null;
+    const st = document.querySelector('.leaf-stage');
+    const active = Boolean(st && st.classList.contains('active'));
     const syncMs = Math.round((performance.now() - t0) * 100) / 100;
-    await done;
+    if (active) {
+      await new Promise((r) => {
+        if (!st.classList.contains('active')) return r();
+        const obs = new MutationObserver(() => {
+          if (!st.classList.contains('active')) { obs.disconnect(); r(); }
+        });
+        obs.observe(st, { attributes: true, attributeFilter: ['class'] });
+      });
+    }
     const words = AX.state.page.col.textContent.trim().split(/\s+/).length;
     return { words, active, syncMs, stats: AX.state.page.flow.leafStats, sheet: AX.state.page.flow.place().sheet };
   });
@@ -348,7 +350,7 @@ await check('20,000-word chapter turns smoothly within half a second without lon
   ok(perf.words >= 20000, `chapter has >= 20,000 words (${perf.words})`);
   ok(perf.active && perf.syncMs < 50 && perf.stats.initMs < 50, `20,000-word turn starts synchronously without waiting (${JSON.stringify(perf)})`);
   ok(perf.stats.lastDuration === LEAF_TIMING.duration && perf.stats.lastWatchdog < 500, `20,000-word turn duration is set under 500ms (${JSON.stringify(perf.stats)})`);
-  ok(perf.stats.poseCount >= 1 && perf.stats.maxPoseMs < 16 && perf.stats.poseLongTasks === 0, `no leaf-caused long tasks or over-budget frames (${JSON.stringify(perf.stats)})`);
+  ok(perf.stats.poseCount >= 1 && perf.stats.maxPoseMs < 16 && perf.stats.poseLongTasks === 0 && perf.stats.longTasks === 0, `no leaf-caused long tasks or over-budget frames (${JSON.stringify(perf.stats)})`);
   ok(turnLayouts <= 60, `20,000-word turn does not layout-thrash per frame (layouts=${turnLayouts}, poses=${perf.stats.poseCount})`);
   equal(perf.sheet, 2, '20,000-word turn landed on sheet 2');
 });
