@@ -248,8 +248,8 @@ async function gateNow(archiveDir, ms, novel, reach) {
 const RESTS = 'What this rests on is not for agents any more. Say it in your own words.', SHUT = 'Something that was read for this is no longer open to agents.';
 /** What was asked, before it goes out once more, or with the reason that "Mend it" began your line with: only while what it rests on is open. */
 async function reasonOpen(archiveDir, ms, { ask, mends, ...r }) {
-  const b = mends && await getAsked(archiveDir, ms, mends).catch(() => null), l = [r.calls && { ask, mends, ...r }, b].filter(Boolean); if (!l.length) return;
-  const novel = await novelOf(archiveDir, ms), gate = await gateNow(archiveDir, ms, novel, await reachOf(archiveDir, novel, l[0].about)); for (const x of l) if ((x !== b || b.found?.some((f) => saysToo(ask, f.why))) && !await gate.open(x)) throw httpError(409, x.against ? 'Something in it is not for agents any more. Ask anew: what has been read is kept.' : RESTS);
+  const b = mends && await getAsked(archiveDir, ms, mends).catch(() => null), l = [r.calls && { ask, mends, ...r }, b].filter(Boolean); if (!l.length && !r.source) return;
+  const novel = await novelOf(archiveDir, ms), gate = await gateNow(archiveDir, ms, novel, await reachOf(archiveDir, novel, l[0]?.about || r.about)); for (const x of l) if ((x !== b || b.found?.some((f) => saysToo(ask, f.why))) && !await gate.open(x)) throw httpError(409, x.against ? 'Something in it is not for agents any more. Ask anew: what has been read is kept.' : RESTS);
   if ((await gate.closed())(ask, [gate.list], r.within?.said).size) throw httpError(409, RESTS);
 }
 export async function askFor(archiveDir, ms, body) {
@@ -258,7 +258,7 @@ export async function askFor(archiveDir, ms, body) {
   const source = body.source && { threadId: body.source.threadId, replyToTurnId: body.source.replyToTurnId };
   if (source && !await answerOpen(archiveDir, source)) throw httpError(403, 'This answer is private.');
   const prior = body.after ? await getAsked(archiveDir, ms, body.after) : null, p = await prepared(archiveDir, ms, prior ? { ...(!body.agent && { agent: prior.agent, agents: prior.agents }), about: prior.about, reads: prior.reads, ...body } : body, false, prior);
-  const mends = typeof body.mends === 'string' && ID.test(body.mends) && await read(archiveDir, ms, body.mends).catch(() => null) ? body.mends : null; await reasonOpen(archiveDir, ms, { ask, mends });
+  const mends = typeof body.mends === 'string' && ID.test(body.mends) && await read(archiveDir, ms, body.mends).catch(() => null) ? body.mends : null; await reasonOpen(archiveDir, ms, { ask, mends, source, about: p.about });
   const against = body.against === true, all = p.agents || [p.agent], most = against ? (await planReading(archiveDir, ms, sourcesOf(p.reach, await textsOf(archiveDir, p.reach)), all)).calls : p.agents && mostCalls(p.agents);
   const checkNotes = body.checkNotes === true, correct = body.correct;
   if (checkNotes || correct) {
@@ -298,7 +298,7 @@ async function run(archiveDir, ms, id, controller, begun) {
     return { reach, was, may: new Set(was.keys()), gate, pairs, meant: pairs.flatMap((f) => [f.first, f.second].filter(Boolean)) };
   };
   // Several take their time, and you write on. What goes to one of them is the novel as it stands when that call begins; and what the others made of it goes along by the same gate as what was said before.
-  const first = await look(reach); let last = first; const mine = r.within ? r.within.said || [] : r.mends ? [] : [...(await first.gate.closed())([r.ask, r.name].join('\n'), [first.gate.list])]; await change(archiveDir, ms, id, (x) => { x.within.said = mine; });       // closed words that you said yourself when you asked are yours to say
+  const first = await look(reach); let last = first; const mine = r.source || r.mends ? [] : r.within ? r.within.said || [] : [...(await first.gate.closed())([r.ask, r.name].join('\n'), [first.gate.list])]; await change(archiveDir, ms, id, (x) => { x.within.said = mine; });       // only words you said yourself can be yours to repeat
   const again = async (own, alone) => {
     const here = await workReach(archiveDir, await novelOf(archiveDir, ms), own.about), at = last = await look(here); if (!alone && !await at.gate.open(own)) throw new Error(SHUT);
     const about = { ...own.about }; pointsAt(about, at.was.get(about.path ? `note:${about.path}` : formatChapterId(ms, about.n || 0)) || '', true); const { reads } = own, now = (p) => (own.moved || []).reduce((x, [from, to]) => renamed(x, from, to), p);

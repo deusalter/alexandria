@@ -24,7 +24,7 @@ export async function answerOpen(archiveDir, source) {
   const thread = await getConversation(archiveDir, source.threadId);
   const answer = thread?.turns?.find(t => t.id === source.replyToTurnId && t.by !== 'you' && t.status === 'done');
   if (!answer) return false;
-  const preview = await previewConversationOutbound(archiveDir, { threadId: thread.id, replyToTurnId: answer.id, agent: answer.by });
+  const preview = await previewConversationOutbound(archiveDir, { threadId: thread.id, replyToTurnId: answer.id, agent: answer.by, includeQuestion: true });
   return preview.allowed;
 }
 

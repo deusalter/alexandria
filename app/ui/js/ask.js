@@ -519,7 +519,7 @@ async function workOn(o, q, a) {
   if (!o.toWork && !project) return;
   const source = { threadId: o.id, replyToTurnId: a.id };
   try {
-    const preview = await api('POST', '/api/privacy/preview', { ...source, agent: a.by });
+    const preview = await api('POST', '/api/privacy/preview', { ...source, agent: a.by, includeQuestion: true });
     if (open !== o) return;
     if (!preview.allowed) return draw(o, 'This answer is private.');
     const typed = o.view.words;

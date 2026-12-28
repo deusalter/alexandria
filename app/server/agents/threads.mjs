@@ -1222,7 +1222,7 @@ function memoryForQuestion(archiveDir, agent, { prompt, anchor, ctx, thread }) {
  */
 export async function previewConversationOutbound(
   archiveDir,
-  { agent = 'claude', prompt = '', anchor = null, threadId = null, place = 'reader', replyToTurnId = null, retry = false, retryTurnId = null } = {}
+  { agent = 'claude', prompt = '', anchor = null, threadId = null, place = 'reader', replyToTurnId = null, includeQuestion = false, retry = false, retryTurnId = null } = {}
 ) {
   const canonicalAgent = normalizeAgentId(agent) || 'claude';
   const existing = threadId ? await getConversation(archiveDir, threadId) : null;
@@ -1257,8 +1257,11 @@ export async function previewConversationOutbound(
     const cleanPrompt = typeof prompt === 'string' ? prompt.trim() : '';
     if (!cleanPrompt) {
       const replyTurn = replyToTurnId ? existing.turns.find((t) => t.id === replyToTurnId) || null : null;
-      const reusedTurn = findReusedPromptTurn(existing, { retry, retryTurnId, replyToTurn: replyTurn });
-      if (reusedTurn && priorPrivacy.excludedIds.has(reusedTurn.id)) {
+      // Work on this brings both halves of the exchange, even when several agents answered.
+      const reusedTurn = includeQuestion
+        ? replyTurn && existing.turns.slice(0, existing.turns.indexOf(replyTurn)).findLast(t => t.by === 'you')
+        : findReusedPromptTurn(existing, { retry, retryTurnId, replyToTurn: replyTurn });
+      if (includeQuestion && !reusedTurn || reusedTurn && priorPrivacy.excludedIds.has(reusedTurn.id)) {
         preview.allowed = false;
         if (!preview.blockedReason) {
           preview.blockedReason = 'That earlier question draws on material marked never to be sent to agents.';

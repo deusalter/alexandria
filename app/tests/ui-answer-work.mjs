@@ -1,6 +1,7 @@
+import fs from 'node:fs';
 import { createSampleEpub } from './ui-harness.mjs';
 import { equal, ok } from './helpers/bare.mjs';
-import { INES, MS, TWO, stage } from './helpers/team.mjs';
+import { held, INES, MS, TWO, stage } from './helpers/team.mjs';
 
 const { open, run, check } = await stage('alex-answer-work-');
 const answer = ({ prompt }) => prompt.includes('@@') ? ['say', 'I did it.', 'end'] : ['Count the baskets twice.'];
@@ -11,7 +12,49 @@ const field = async p => {
   await p.waitForSelector('.thr-with button');
 };
 
+const teamLastTime = p => p.evaluate(async () => {
+  const { store } = await import('/ui/js/store.js');
+  store.set('askedTogether', true);
+});
+
 await run([
+  () => check('quick Enter waits for the Studio plan and still means Work', async () => {
+    const a = await studio(), { p } = a, wait = held();
+    await p.route('**/asked/plan', async r => { await wait.wait(); await r.continue(); });
+    await p.click('#ask');
+    await p.fill('.thr-ask', 'Count all the carts.');
+    await p.press('.thr-ask', 'Enter');
+    wait.go();
+    await p.waitForSelector('.thr[data-state=done]');
+    equal(a.record().ask, 'Count all the carts.', 'one job');
+    equal(a.said.seen.length, 1, 'only Work');
+  }),
+  () => check('a copied question is still subject to what you closed', async () => {
+    const a = await studio(), { p } = a;
+    await field(p);
+    await p.fill('.thr-ask', 'What does note:Diary/Today.md mean?');
+    await p.click('.thr-answer');
+    await p.waitForSelector('.dl-work');
+    await p.evaluate(async () => {
+      const { api } = await import('/ui/js/archive.js');
+      await api('POST', '/api/privacy/exclusions', { ref: 'note:Diary/Today.md', label: 'Today' });
+    });
+    await p.click('.dl-work');
+    await p.waitForSelector('.dl-notice:has-text("private")');
+    equal(a.said.seen.length, 1, 'the question stays here');
+  }),
+  () => check('a passage made private after the answer is never repeated in Work', async () => {
+    const a = await studio(), { p } = a;
+    await field(p);
+    await p.fill('.thr-ask', 'How did the keeper mark the carts?');
+    await p.click('.thr-answer');
+    await p.click('.dl-work');
+    await p.waitForSelector('.thr-with button');
+    fs.writeFileSync(a.note('People/Ines.md'), 'Keeper of the tally.\n\n%% Count the baskets twice. %%\n');
+    await p.press('.thr-ask', 'Enter');
+    await p.waitForSelector('.thr-notice:has-text("not for agents")');
+    equal(a.said.seen.length, 1, 'nothing went');
+  }),
   () => check('Answer leaves the passage alone. Work on this brings the exchange back to it', async () => {
     const a = await studio(), { p } = a;
     await p.evaluate(() => {
@@ -44,6 +87,7 @@ await run([
     await p.click('.thr-answer');
     await p.waitForSelector('.dl-work');
     await p.click('.dl-close');
+    await teamLastTime(p);
     await field(p);
     equal(await primary(p), 'Answer', 'the last choice');
     await p.fill('.thr-ask', 'And at the crossing?');
@@ -52,6 +96,7 @@ await run([
   }),
   () => check('Ask in a project note starts with Answer and remembers Work', async () => {
     const a = await open({ answer, at: INES, ready: p => p.waitForSelector('.ns-work:not([hidden])') }), { p } = a;
+    await teamLastTime(p);
     await field(p);
     equal(await primary(p), 'Answer', 'notes start with Answer');
     await p.fill('.thr-ask', 'Keep the plan.');
