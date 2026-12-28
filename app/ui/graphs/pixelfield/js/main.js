@@ -534,19 +534,20 @@ function handleResize() {
 const cam = { x: 0, y: 0, logZ: 0, tLogZ: 0, vx: 0, vy: 0, anchor: null, drag: false, fly: null, keys: new Set() };
 let z0 = 1, home = { x: 0, y: 0, z: 1 };
 const foot = () => (HOSTED ? Math.min(64, Hc * 0.12) : 0);   // the app's line stands there, over the plate: nothing that is written lies under it
-let below = 0;   // how much of the foot the app says it covers
+let below = 0, belowLine = 0;   // how much of the foot the app says it covers
 const zoom = () => Math.exp(cam.logZ);
 function fit(snap) {
   const x0 = Math.min(world.fx0, world.mx0 ?? world.fx0), x1 = Math.max(world.fx1, world.mx1 ?? world.fx1);
   const y0 = Math.min(world.fy0, world.my0 ?? world.fy0), y1 = Math.max(world.fy1, world.my1 ?? world.fy1);
   const w = Math.max(1, x1 - x0), h = Math.max(1, y1 - y0);
   const padX = EMBED ? (C <= 8 ? 56 : 24) : 40;
-  const padY = EMBED ? (C <= 8 ? 44 : 28) : 52;
-  const footGap = foot() + (EMBED && C <= 8 ? 14 : 0);
+  const padY = EMBED ? (C === 1 ? 120 : C <= 8 ? 44 : 28) : 52;
+  // One book fills the window by itself: its hill rises above its ground, and its name is as large as ever and needs a line of its own below.
+  const footGap = foot() + (!EMBED || C > 8 ? 0 : C === 1 ? 56 : 14);
   z0 = EMBED
     ? Math.min((Wc - padX) / (w * 1.05), (Hc - padY - footGap) / (h * 1.07))
     : Math.min((Wc - padX) / (w * 1.04), (Hc - padY) / (h * 1.05));
-  home = { x: (x0 + x1) / 2 + (EMBED ? 0 : 8 / z0), y: (y0 + y1) / 2 - (EMBED ? 0 : 4 / z0) + footGap / 2 / z0, z: z0 };
+  home = { x: (x0 + x1) / 2 + (EMBED ? 0 : 8 / z0), y: (y0 + y1) / 2 - (EMBED ? 0 : 4 / z0) + (footGap / 2 - (EMBED && C === 1 ? 14 : 0)) / z0, z: z0 };
   if (snap) { cam.x = home.x; cam.y = home.y; cam.logZ = cam.tLogZ = Math.log(z0); }
 }
 const ratio = () => zoom() / z0;
@@ -1015,7 +1016,8 @@ function drawOverlay(v, sem, now) {
       };
       const curRise = land && land.up ? CL.map((cl) => stepOf(toneOn(cl.x, cl.y)) / 6 * land.up * land.cell * v.scale) : null;
       const tryOne = (b, ci, relax = false) => {
-        const list = (b.places ||= cands(rr, b.w, b.h));
+        // the only book has its name right below its hill, which stands a sixth further down than its ground reaches
+        const list = (b.places ||= [...(C === 1 && world.my1 ? [[0, Math.ceil(1.16 * (world.my1 - c.y) * v.scale) + 2 + b.h / 2]] : []), ...cands(rr, b.w, b.h)]);
         if (ci >= list.length) return null;
         const [ox, oy] = list[ci];
         const x = Math.round(bx + ox - b.w / 2), y = Math.round(by + oy - b.h / 2), q = [x, y, x + b.w, y + b.h];
@@ -1591,7 +1593,11 @@ canvas.addEventListener('contextmenu', (e) => {
   if (tgt.own) mine.inspect(e.clientX, e.clientY);
   else if (tgt.node !== undefined) app.inspect(tgt.node, e.clientX, e.clientY);
   else if (tgt.book >= 0) app.inspect(tgt.book, e.clientX, e.clientY);
-  else app.inspect(-1, e.clientX, e.clientY);
+  else {
+    const lu = landUnder(e.clientX, e.clientY);
+    if (lu && lu.i >= 0) app.inspect(lu.i, e.clientX, e.clientY);
+    else app.inspect(-1, e.clientX, e.clientY);
+  }
 });
 canvas.addEventListener('dblclick', (e) => {
   if (!app) {
@@ -1610,7 +1616,14 @@ function click(sx, sy) {
   if (app) {
     const tgt = resolveTarget(sx, sy);
     if (tgt.own) { mine.pressed(sx, sy); return; }
-    if (tgt.node !== undefined) { app.pressed(tgt.node, sx, sy, { size: tgt.size }); return; }
+    // On a crowded multi-book hill from afar (before books separate and get names), pressing the hill brings you nearer to its books.
+    if (tgt.node !== undefined) {
+      const c = comm[tgt.node];
+      if (state.view && state.view.P >= 4 && !focusActive() && booksOf[c]?.length > 1) {
+        app.went(); flyCluster(c); return;
+      }
+      app.pressed(tgt.node, sx, sy, { size: tgt.size }); return;
+    }
     if (mine.held || selected >= 0 || linkEdge >= 0 || pickLink(sx, sy) >= 0) { app.pressed(-1, sx, sy); return; }
     if (tgt.book >= 0) { app.pressed(tgt.book, sx, sy, { size: tgt.size }); return; }
     if (tgt.cluster >= 0 && ratio() < 2.2) { app.went(); flyCluster(tgt.cluster); return; }
@@ -3500,7 +3513,7 @@ const joinApp = () => mine.join({
   chooseLink: (e) => { linkEdge = e; if (e < 0 && selected < 0) lastFree = null; syncFocus(); }, freed: (free) => { lastFree = free; }, light: (set) => { litSet = set; syncFocus(); },
   bring: (list, free) => bringPoints(list.map((i) => [X[i], Y[i]]), free),
   at(i) { if (i < 0 || i >= N || !state.view || !isThere(i)) return null; const v = state.view, [bx, by] = seenAt(v, i), sx = bufToCss(v, bx), sy = bufToCss(v, by); return sx >= 0 && sx <= Wc && sy >= 0 && sy <= Hc ? [sx, sy] : null; },
-  below: (px) => { below = px; lastDeclutter = 0; },
+  below: (px, line = 0) => { below = px; belowLine = line; lastDeclutter = 0; },
   view: () => { if (syncFly()) sched.wake(); return { x: cam.x, y: cam.y, logZ: cam.logZ }; },
   giveBack: (v) => { cam.brought = false; lastFree = null; flyTo(v.x, v.y, Math.exp(v.logZ), { ms: 600 }); },
   restore: (v) => { cam.brought = false; cam.fly = null; cam.anchor = null; cam.vx = cam.vy = 0; lastFree = null; cam.x = v.x; cam.y = v.y; cam.logZ = cam.tLogZ = v.logZ; },
@@ -3633,6 +3646,7 @@ const sched = createRest({
 mine.place(page({
   lies: (where, onMap) => { notesAt = where; pageAt = onMap; },
   plot: () => notePlot,
+  foot: () => (below > 0 ? [0, Hc - below - 4, (belowLine || Math.min(460, Wc * 0.45)) + 8, Hc] : null),
   eye: () => ({ x: cam.x, y: cam.y, z: zoom(), w: Wc, h: Hc, home: z0 }), ink: pal,
   sea: () => ({ x: home.x, y: home.y - foot() / 2 / z0, w: (Wc - 56) / z0, h: (Hc - foot() - 44) / z0 }),
   clouds: () => (state.loaded ? CL.map((c) => ({ x: c.x, y: c.y, r: Math.max(c.r, c.core) + FS2 * 0.8 })) : null),

@@ -478,8 +478,16 @@ export function hosted(g) {
         if (g.restore) g.restore(m.view);
         else g.giveBack(m.view);
       }
-      away = !!m.away;
-      if (m.flashId && where.has(m.flashId)) {
+      away = Boolean(m.away);
+      if (m.selected && where.has(m.selected)) {
+        choose(where.get(m.selected), false);
+      } else if (m.selected && folderById.has(m.selected)) {
+        const f = folderById.get(m.selected);
+        if (f && f.members.length) {
+          regionLit = true;
+          g.light(new Set(f.members));
+        }
+      } else if (m.flashId && where.has(m.flashId)) {
         flashId = m.flashId;
         g.light(new Set([where.get(m.flashId)]));
         flashTimer = setTimeout(() => cancelFlash(true), 2200);
@@ -582,7 +590,7 @@ export function hosted(g) {
       // The page's own leaves, such as the legend, end above what the app shows at the foot.
       document.documentElement.style.setProperty('--foot', `${room.bottom}px`);
       document.documentElement.dataset.light = m.night ? 'night' : 'day';
-      g.below?.(room.bottom);
+      g.below?.(room.bottom, room.line);
       beside();
       freed();
     },
@@ -651,10 +659,15 @@ export function hosted(g) {
     inspect(i, x, y) {
       cancelOpening();
       cancelFlash(false);
-      if (i >= 0) return choose(i);
+      if (i >= 0) {
+        choose(i);
+        wake();
+        return;
+      }
       const k = g.pickLink(x, y);
       if (k >= 0) chooseLink(k);
       else clear();
+      wake();
     },
     /** Double press: opens an openable target (no duplicate open), or zooms nearer on clusters/empty space (resets at max zoom). */
     doublePressed(i, x, y, opts = {}) {

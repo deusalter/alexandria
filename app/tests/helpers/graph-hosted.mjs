@@ -145,10 +145,10 @@ async function behaves(name, browser) {
     await page.keyboard.press('Enter');
     await until(id => last('graph.open')?.id === id, id);
 
-    // Pressing: right press opens the card; single press opens directly; the letters a page once answered are silent.
+    // Pressing: right press opens the card; single press opens directly (or zooms nearer first if < 6 px); the letters a page once answered are silent.
     await ask({ op: 'clear', back: false });
     await still();
-    const at = await page.evaluate(id => graph().graph.at(G.nodes.findIndex(n => n.id === id)), id);
+    let at = await page.evaluate(id => graph().graph.at(G.nodes.findIndex(n => n.id === id)), id);
     await page.evaluate(() => (heard.length = 0));
     await page.mouse.click(at[0], at[1], { button: 'right' });
     await until(() => last('graph.select')?.node);
@@ -160,8 +160,17 @@ async function behaves(name, browser) {
     );
     await ask({ op: 'clear', back: false });
     await still();
-    await page.evaluate(() => (heard.length = 0));
-    await page.mouse.click(at[0], at[1]);
+    // Single press opens directly when >= 6 px on screen; if < 6 px on this small viewport, zooms nearer so the next press opens.
+    for (let tries = 0; tries < 3; tries++) {
+      at = await page.evaluate(id => graph().graph.at(G.nodes.findIndex(n => n.id === id)), id);
+      if (!at) break;
+      const beforeClick = await view();
+      await page.evaluate(() => (heard.length = 0));
+      await page.mouse.click(at[0], at[1]);
+      await still();
+      if (await page.evaluate(() => Boolean(last('graph.open')?.id))) break;
+      must(!near(await view(), beforeClick), `single press at ${JSON.stringify(at)} neither opened nor zoomed nearer`);
+    }
     await until(() => last('graph.open')?.id);
 
     // Finding: by any of its words, accents or not.

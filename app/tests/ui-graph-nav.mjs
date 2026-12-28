@@ -58,10 +58,27 @@ try {
     }),
     'datums.epub',
   );
-  const notesDir = path.join(srv.archiveDir, 'memory', 'notes', 'Fieldnotes');
-  fs.mkdirSync(notesDir, { recursive: true });
-  fs.writeFileSync(path.join(notesDir, 'Granite Marks.md'), '# Granite Marks\n\nBenchmarks along the breakwater. Links to [[Tide Tables]].\n', 'utf8');
-  fs.writeFileSync(path.join(notesDir, 'Tide Tables.md'), '# Tide Tables\n\nSounding lead logs at low water. See [[Granite Marks]].\n', 'utf8');
+  await importEpubApi(
+    srv.baseUrl,
+    createSampleEpub({
+      title: 'Tide Almanac',
+      author: 'M. Hale',
+      year: '1911',
+      chapters: [
+        { title: 'Chapter 1. Spring Tides', body: ['Spring tides reveal the lower stonework along the quay.'] },
+      ],
+    }),
+    'almanac.epub',
+  );
+  const folders = ['Fieldnotes', 'Coast', 'Craft'];
+  for (const folder of folders) {
+    const dir = path.join(srv.archiveDir, 'memory', 'notes', folder);
+    fs.mkdirSync(dir, { recursive: true });
+    for (let i = 1; i <= 5; i++) {
+      const title = `${folder} Note ${i}`;
+      fs.writeFileSync(path.join(dir, `${title}.md`), `# ${title}\n\nBenchmarks and soundings in ${folder}. Links to [[Fieldnotes Note 1]].\n`, 'utf8');
+    }
+  }
 
   browser = await launchBrowser();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
@@ -150,17 +167,19 @@ try {
       // 1. Wheel zooms smoothly without a hard mid-zoom stop.
       const cx = Math.round(box.x + box.w * 0.5), cy = Math.round(box.y + box.h * 0.5);
       await page.mouse.move(cx, cy);
-      for (let k = 0; k < 5; k++) await page.mouse.wheel(0, -180);
+      for (let k = 0; k < 4; k++) await page.mouse.wheel(0, -140);
+      await waitForCondition(() => f.evaluate(() => window.graph.away()), `${slug}: wheel did not mark away`, 8000);
       await waitRest(slug);
       const midView = await f.evaluate(() => window.graph.view());
       must(!near(midView, homeView), `${slug}: wheel did not zoom in`);
-      for (let k = 0; k < 5; k++) await page.mouse.wheel(0, -180);
+      for (let k = 0; k < 4; k++) await page.mouse.wheel(0, -140);
       await waitRest(slug);
       const deepView = await f.evaluate(() => window.graph.view());
       must(!near(deepView, midView), `${slug}: continued wheel hit a mid-zoom stop`);
 
       // 2. Escape unwinds from zoomed view back to whole view.
       await page.keyboard.press('Escape');
+      await waitForCondition(() => f.evaluate(() => !window.graph.away()), `${slug}: Escape did not clear away`, 8000);
       await waitRest(slug);
       const afterEscWhole = await f.evaluate(() => window.graph.view());
       must(near(afterEscWhole, homeView), `${slug}: Escape from zoomed view did not return to whole view`);
@@ -178,6 +197,7 @@ try {
 
       // Reset to whole view for clean targeting.
       await page.keyboard.press('Escape');
+      await waitForCondition(() => f.evaluate(() => !window.graph.away()), `${slug}: Escape after drag did not clear away`, 8000);
       await waitRest(slug);
 
       // 4. Right-click opens inspect card with ties/reasons without navigating away.

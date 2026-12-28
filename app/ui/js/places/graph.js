@@ -19,7 +19,7 @@ import { slashTo } from '../mind/find-key.js';
 import { all, onChange, pictureOf, wear, worn } from '../mind/compositions.js';
 import { addressOf, graphCard, graphFind } from '../mind/graph-card.js';
 import { toast } from '../pieces.js';
-import { PLACES, back, go, redraw, replace } from '../router.js';
+import { PLACES, back, forward, go, redraw, step } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { currentTheme, nextTheme, toggleLight } from '../themes.js';
@@ -233,23 +233,24 @@ window.addEventListener('message', ev => {
   else if (m.type === 'graph.open') {
     const hash = addressOf(m.id);
     if (hash) {
-      const ret = {
+      pendingOpenSnap = {
         gid: G.gid,
         view: m.view !== undefined ? m.view : (G.api()?.view?.() ?? null),
         away: m.away !== undefined ? !!m.away : !!G.api()?.away?.(),
-        openedId: m.id,
+        selected: null,
+        flashId: m.id,
+        day: days ? days.now() : null,
       };
-      replace(state.route.hash, { state: { ...(state.route.state || {}), graphReturn: ret } });
       go(hash);
     }
   }
 });
-let pendingRestore = null;
+let pendingOpenSnap = null;
 function applyPendingRestore(gid) {
   if (!pendingRestore || (pendingRestore.gid && pendingRestore.gid !== gid)) return;
-  const ret = pendingRestore;
+  const rs = pendingRestore;
   pendingRestore = null;
-  G.post({ type: 'graph.control', op: 'restore', view: ret.view, away: ret.away, flashId: ret.openedId }, gid);
+  tell({ op: 'restore', view: rs.view, away: rs.away, selected: rs.selected || null, flashId: rs.flashId || null });
 }
 // ---------- until it is drawn ----------
 /** The last picture of a plain graph, or your books in pencil the first time (mind/first-sight.js, fetched when the graph is opened). */
@@ -392,6 +393,8 @@ function forwardKeys(win) {
     if (typing(e.target) && (!e.altKey || optionWrites(e))) return;
     if (e.ctrlKey || e.metaKey) { const c = commandFor(keyName(e)); if (c) { stop(e); if (G.frame) G.frame.blur(); window.focus(); c.run(); } return; }
     if (e.altKey && e.key === 'ArrowLeft') { stop(e); back(); return; }
+    if (e.altKey && e.key === 'ArrowRight') { stop(e); forward(); return; }
+    if (e.key === 'BrowserBack' || e.key === 'BrowserForward') { stop(e); if (!e.repeat) step(e.key === 'BrowserBack' ? 'back' : 'forward', 'key'); return; }
     if (!e.altKey && PLACES[e.key - 1]) { stop(e); go('#' + PLACES[e.key - 1].id); return; }
     if (e.key === '?') { stop(e); run('keys'); return; }
     if (e.key === 'F1') { stop(e); run('guide'); return; }
@@ -432,6 +435,8 @@ function forwardKeys(win) {
     }
   }, true);
   win.addEventListener('keyup', e => { if ((e.key === 'u' || e.key === 'U') && hand.holding) { e.stopImmediatePropagation(); hand.untouched(false); } }, true);
+  win.addEventListener('mouseup', e => { if (e.button === 3 || e.button === 4) { e.preventDefault(); e.stopImmediatePropagation(); step(e.button === 3 ? 'back' : 'forward', 'mouse'); } }, true);
+  win.addEventListener('auxclick', e => { if (e.button === 3 || e.button === 4) e.preventDefault(); }, true);
 }
 
 G.show = function (gid) {
@@ -527,6 +532,7 @@ heed('archive:changed', changed);
 heed('notes:changed', ({ words }) => { if (!words) changed(); }); // a word mended in a note leaves the graph as you left it
 
 let left = null; // how far the days were when another theme came
+let pendingRestore = null; // saved camera & selection when returning to Graph via Back/Forward
 const shownNow = () => (GRAPHS[hand.layout.graph] ? hand.layout.graph : currentGraph());
 export function mount(main, route, app) {
   const bare = onlyNotes() && !written; // the sky without a bird, the globe without land: it waits for a book
@@ -547,8 +553,8 @@ export function mount(main, route, app) {
   if (past && !dayByDay) return late(main, app, daysHere());
   if (!pictures) picturesHere().catch(() => {}); // asked again when they are opened
   if (!dayByDay) daysHere().catch(() => {});
-  const backReturn = !past && state.route.restored && state.route.state?.graphReturn ? state.route.state.graphReturn : null;
-  const gid = backReturn?.gid && GRAPHS[backReturn.gid] ? backReturn.gid : shownNow(), made = due(gid) ? dressed() : null;
+  const rs = route.restored && route.state && typeof route.state === 'object' ? route.state : null;
+  const gid = (rs?.gid && GRAPHS[rs.gid]) ? rs.gid : shownNow(), made = due(gid) ? dressed() : null;
   const which = h(
     'button',
     { type: 'button', class: 'mbt gfoot-which', onclick: e => openMenu(e.currentTarget, drawings()) },
@@ -580,21 +586,36 @@ export function mount(main, route, app) {
     onKey(['y', 'Y'], () => go(past ? '#graph' : DAYS));
   }
   if (past) {
-    days = dayByDay.graphDays({ graph: speaks, show: id => tell({ op: 'go', id }), letGo: closeGraphSelection, chosen: () => state.about?.ref, drop: putDown, from: state.route.query.get('d'), left });
+    days = dayByDay.graphDays({ graph: speaks, show: id => tell({ op: 'go', id }), letGo: closeGraphSelection, chosen: () => state.about?.ref, drop: putDown, from: state.route.query.get('d'), left: rs?.day ?? left });
     left = null;
     page.append(days.el);
     onKey([' '], () => days.play());
     onKey(['Escape'], () => go('#graph'));
   }
-  if (backReturn) pendingRestore = backReturn;
+  pendingRestore = rs && (rs.view != null || rs.selected || rs.flashId) ? { gid, view: rs.view ?? null, away: Boolean(rs.away), selected: rs.selected || null, flashId: rs.flashId || null } : null;
   G.show(gid);
-  if (G.ready) applyPendingRestore(gid);
-  if (G.ready && !(G.frames[gid]?.index || []).length) tell({ op: 'index' });
+  if (G.ready) {
+    if (!(G.frames[gid]?.index || []).length) tell({ op: 'index' });
+    if (pendingRestore && pendingRestore.gid === gid) {
+      const r0 = pendingRestore;
+      pendingRestore = null;
+      requestAnimationFrame(() => { if (G.shown && G.gid === gid) tell({ op: 'restore', view: r0.view, away: r0.away, selected: r0.selected, flashId: r0.flashId }); });
+    }
+  }
   const slash = slashTo(() => find);
   let { theme, light } = state;
   const PAN = { ArrowLeft: [-0.12, 0], ArrowRight: [0.12, 0], ArrowUp: [0, -0.12], ArrowDown: [0, 0.12] };
   return {
     focus: () => which,
+    snapshot() {
+      if (pendingOpenSnap) {
+        const snap = pendingOpenSnap;
+        pendingOpenSnap = null;
+        return { state: snap };
+      }
+      const api = G.ready ? G.api() : null;
+      return { state: { gid, view: api?.view?.() ?? null, away: Boolean(api?.away?.()), selected: state.about?.ref || null, day: days ? days.now() : null } };
+    },
     /** Day or night comes to the graph you are looking at: what you chose and the whole window stay. */
     again() {
       if (state.theme !== theme || state.light === light || shownNow() !== gid) return false;

@@ -78,6 +78,8 @@ export function createLabels(host, S) {
     switch (item.kind) {
       case 'massif': return [
         [-m.nw / 2, -m.nh - 8, 'a'], [-m.nw / 2, 11, 'b'],
+        [-m.nw / 2, -m.nh - 18, 'a2'], [-m.nw / 2, 20, 'b2'],
+        [-m.nw / 2, -m.nh - 28, 'a3'], [-m.nw / 2, 28, 'b3'],
         [13, -m.nh / 2 - 2, 'r'], [-m.nw - 13, -m.nh / 2 - 2, 'l'],
         [12, -m.nh - 6, 'tr'], [-m.nw - 12, -m.nh - 6, 'tl'],
         [12, 9, 'br'], [-m.nw - 12, 9, 'bl'],
@@ -143,8 +145,9 @@ export function createLabels(host, S) {
     return [x0, y0, x1, y1];
   }
   // the ground under a box: luminances on a 9x4 grid from the read-back, sorted; the 1st and 9th tenths stand
-  // for the darkest and lightest ground the letters touch (a hair-thin form line under one glyph is not the ground)
-  function groundUnder(r, pr) {
+  // for the darkest and lightest ground the letters touch (a hair-thin form line under one glyph is not the ground).
+  // For massif titles, also read the tighter extremes so a bright small-island peak behind the middle letters is caught.
+  function groundUnder(r, pr, tight = false) {
     if (!pr) return null;
     const k = pr.k, w = pr.w, h = pr.h, a = [];
     const nx = 8, ny = 3;
@@ -155,6 +158,7 @@ export function createLabels(host, S) {
     }
     if (a.length < 4) return null;
     a.sort((p, q) => p - q);
+    if (tight) return [a[Math.floor(a.length * 0.04)], a[Math.min(a.length - 1, Math.floor(a.length * 0.96))]];
     return [a[Math.floor(a.length * 0.1)], a[Math.min(a.length - 1, Math.floor(a.length * 0.9))]];
   }
   // the better of ink or light over that ground, and its worst-case ratio
@@ -229,8 +233,10 @@ export function createLabels(host, S) {
           // avoiding routes dominates contrast (a halo keeps text crisp; a route through letters strikes it out),
           // while capping hit weight avoids 1-vs-2 sample jitter flipping sides while the globe turns
           let pen = (hits > 0 ? 48 + Math.min(hits, 4) * 3 : 0) + ci * 0.35;
-          const g = it.kind === 'port' ? null : groundUnder(r, probe), j = g ? judge(g) : null;
-          if (j && j[1] < 4.5) pen += 2 + (4.5 - j[1]);
+          const isMassif = it.kind === 'massif';
+          const g = it.kind === 'port' ? null : groundUnder(r, probe, isMassif), j = g ? judge(g) : null;
+          const minContrast = isMassif ? 5.5 : 4.5;
+          if (j && j[1] < minContrast) pen += (isMassif ? 3.5 + (minContrast - j[1]) * 2.5 : 2 + (4.5 - j[1]));
           if (tryRot !== (it.rot || 0)) pen += 0.5;
           const isPrev = prevPlace && ((tag !== undefined && tag === prevTag) || (tag === undefined && Math.abs(dx - prevPlace[0]) < 1.5 && Math.abs(dy - prevPlace[1]) < 1.5));
           if (isPrev) {
@@ -238,7 +244,7 @@ export function createLabels(host, S) {
             if (recentSwitch || briefCross || it.id === under) pen -= 90;
           }
           if (!ok || pen < ok[4]) ok = [dx, dy, r, tag, pen, g, j, tryRot, hits, isPrev];
-          if (hits === 0 && isPrev && (!j || j[1] >= 4.5)) break;
+          if (hits === 0 && isPrev && (!j || j[1] >= minContrast)) break;
         }
         if (ok && ok[8] === 0 && ok[9]) break;
       }
@@ -249,10 +255,11 @@ export function createLabels(host, S) {
       if (changedSide) { rec.switchedAt = nowMs; rec.crossSince = 0; }
       else { rec.crossSince = ok[8] > 0 ? (rec.crossSince || nowMs) : 0; }
       rec.item = it; rec.place = [ok[0], ok[1], ok[3]]; rec.key = key; rec.rot = ok[7] || 0; rec.m = m; rec.hits = ok[8];
-      if (it.kind === 'massif') { e.classList.toggle('below', ok[3] === 'b'); e.classList.toggle('side-r', ok[3] === 'r' || ok[3] === 'tr' || ok[3] === 'br'); e.classList.toggle('side-l', ok[3] === 'l' || ok[3] === 'tl' || ok[3] === 'bl'); }
+      if (it.kind === 'massif') { e.classList.toggle('below', ok[3] === 'b' || ok[3] === 'b2' || ok[3] === 'b3'); e.classList.toggle('side-r', ok[3] === 'r' || ok[3] === 'tr' || ok[3] === 'br'); e.classList.toggle('side-l', ok[3] === 'l' || ok[3] === 'tl' || ok[3] === 'bl'); }
       // ink or light, measured against the ground under the label
       if (ok[6]) {
-        let [light, best] = ok[6], halo = best < 4.5;
+        const minC = it.kind === 'massif' ? 5.5 : 4.5;
+        let [light, best] = ok[6], halo = best < minC;
         if (S.portolanInk) {
           // Portolan: always dark iron-gall ink (#1a110a); apply a thin opaque parchment knockout
           // whenever bare ground contrast would dip below 5.5:1 (guarantees >= 4.5:1 everywhere).
@@ -263,6 +270,8 @@ export function createLabels(host, S) {
         }
         rec.g = ok[5]; rec.leans = light; rec.edged = halo && !S.portolanInk;
         if (!S.oneInk && !rec.edged) ink(rec, light, best, halo);
+      } else if (rec.light === undefined) {
+        ink(rec, !S.portolanInk, 5.5, true);
       }
       accepted.set(it.id, rec);
     }
@@ -272,7 +281,7 @@ export function createLabels(host, S) {
     if (rest.length) {
       const plain = S.oneInk ? [] : measured.filter((rec) => !rec.edged), by = plain.length ? plain : measured;
       const light = 2 * by.filter((rec) => rec.leans).length >= by.length;
-      for (const rec of rest) { const best = light ? (L_LIGHT + 0.05) / (rec.g[1] + 0.05) : (rec.g[0] + 0.05) / (L_INK + 0.05); ink(rec, light, best, best < 4.5); }
+      for (const rec of rest) { const minC = rec.item?.kind === 'massif' ? 5.5 : 4.5; const best = light ? (L_LIGHT + 0.05) / (rec.g[1] + 0.05) : (rec.g[0] + 0.05) / (L_INK + 0.05); ink(rec, light, best, best < minC); }
     }
     if (moving || modeChanged) { for (const [id, el0] of [...exiting]) { exiting.delete(id); release(el0, true); } }
     for (const [id, rec] of shown) if (!accepted.has(id)) { release(rec.el, moving || modeChanged, id); shown.delete(id); }

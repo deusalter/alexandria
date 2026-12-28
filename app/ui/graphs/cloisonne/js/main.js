@@ -318,7 +318,7 @@ RMQ.addEventListener && RMQ.addEventListener('change', (e) => { reduced = e.matc
 const clock = () => (performance.now() - t0) / 1000;
 
 // ------------------------------------------------------------------------------ views and camera
-let foot = FRAME.bottom;   // what is kept free under the window: in the app, the line at its foot
+let foot = FRAME.bottom, footLine = 0;   // what is kept free under the window: in the app, the line at its foot
 function computeFit() {
   const [x0, y0, x1, y1] = W.bounds;
   const availW = Math.max(100, state.W - 2 * FRAME.side);
@@ -972,7 +972,10 @@ function buildFocusSeams(i) {
 let chromeRects = [];
 function planChrome() {
   chromeRects = [];
-  if (PARAM.hosted) return;
+  if (PARAM.hosted) {
+    if (foot > 0) chromeRects.push([0, state.H - foot - 6, Math.max(footLine || Math.min(460, state.W * 0.45), 180) + 10, state.H]);
+    return;
+  }
   if (!PARAM.embed) {
     chromeRects.push([0, 0, state.W, FRAME.top + 4], [0, state.H - FRAME.bottom - 4, state.W, state.H], [0, 0, FRAME.side + 4, state.H], [state.W - FRAME.side - 4, 0, state.W, state.H]);
   }
@@ -1441,7 +1444,7 @@ function placePins(keep, occupied, panels) {
   const own = (i) => { const label = cellLabel(i); for (const b of books) { const n = ownName(label, b); if (n !== label) return n; } return null; };
   const list = state.link >= 0 ? [W.src[state.link], W.dst[state.link]] : state.selected >= 0 ? [state.selected, ...focusSeams.list.map((s) => s.to).slice(0, 15)] : al ? [...al].filter((i) => own(i) === null).sort((a, b) => W.deg[b] - W.deg[a]).slice(0, 24) : [];
   const next = new Set(), vps = vpScale(), fs = Math.round(13.5 * vps), font = `${fs}px "EB Garamond", serif`, bh = Math.ceil(fs * 1.32) + 8;
-  const lim = hostFree && (state.selected >= 0 || state.link >= 0) ? [Math.max(8, hostFree.x + 8), Math.max(8, hostFree.y + 8), Math.min(state.W - 8, hostFree.x + hostFree.w - 8), Math.min(state.H - 8, hostFree.y + hostFree.h - 8)] : [FRAME.side + 8, FRAME.top + 8, state.W - FRAME.side - 8, state.H - FRAME.bottom - 8];
+  const lim = hostFree && (state.selected >= 0 || state.link >= 0) ? [Math.max(8, hostFree.x + 8), Math.max(8, hostFree.y + 8), Math.min(state.W - 8, hostFree.x + hostFree.w - 8), Math.min(state.H - 8, hostFree.y + hostFree.h - 8)] : [FRAME.side + 8, FRAME.top + 8, state.W - FRAME.side - 8, state.H - (HOSTED ? foot : FRAME.bottom) - 8];
   for (const i of list) {
     if (i < 0 || i >= W.N || keep.has(i) || next.has(i) || !isThere(i)) continue;
     const [sx, sy] = toScreen(W.incX[i], W.incY[i]); if (sx < -20 || sx > state.W + 20 || sy < -20 || sy > state.H + 20) continue;
@@ -3428,7 +3431,7 @@ const joinApp = () => hosted({
   atMaxZoom: () => state.zoom >= maxZoom * 0.96,
   hovered: () => state.hover,
   whole: () => { hostFree = null; restoreYearIfSweeping(true); flyTo(...farView()); },
-  below(px) { if (px === foot) return; const whole = !state.fly && !hostFree && Math.abs(state.zoom / fitZoom - 1) < 0.01; foot = px; resize(); if (whole) setView(...farView()); sched.wake(); },
+  below(px, line = 0) { if (px === foot && line === footLine) return; const whole = !state.fly && !hostFree && Math.abs(state.zoom / fitZoom - 1) < 0.01; foot = px; footLine = line; planChrome(); resize(); if (whole) setView(...farView()); sched.wake(); },
 });
 
 // ---- parent-window postMessage bridge (unified Round 3C reply shape)

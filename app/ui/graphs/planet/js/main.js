@@ -193,7 +193,7 @@ async function boot() {
   };
   window.__planet = { W, S, R, C, AG, get L() { return L; }, pickAt: (x, y) => pickAt(x, y), recP: (i) => recP(i), timings: W.timings, buildMs: performance.now() - tb };
   console.log(`[planet] n=${W.N} edges=${W.E} massifs=${W.C} summits=${W.heads.length} routes=${W.routes.length} seas=${W.seas.length} land=${(W.landShare * 100).toFixed(0)}% build ${(performance.now() - tb).toFixed(0)} ms`, JSON.stringify(W.timings));
-  mine.place(ring({ S, C, reduced: REDUCED, names: () => L.knockoutBoxes() }), { after: canvas, sched });
+  mine.place(ring({ S, C, reduced: REDUCED, names: () => L.knockoutBoxes(), foot: appFoot }), { after: canvas, sched });
   if (HOSTED) app = joinApp();
   writeChrome(); buildLegend(); buildColumn();
   home(true);
@@ -1167,6 +1167,10 @@ const joinApp = () => mine.join({
     flyTo(T1, D1, N1);
   },
   freed(free) { S.free = free; labelSettled = false; S.forceLabel = Math.max(S.forceLabel || 0, 2); dirty = true; },
+  below(px, line = 0) {
+    if (px === footBottom && line === footLine) return;
+    footBottom = px; footLine = line; labelSettled = false; S.forceLabel = Math.max(S.forceLabel || 0, 2); dirty = true; sched.wake();
+  },
   at(i) { if (came?.on && came.there(i) < 0.5) return null; const d = W.dir(i), p = recP(i); return p[2] > C.near && C.visible(lp(d, W.er[i]), d) ? [p[0], p[1]] : null; },
   view: () => ({ T: (S.fly ? S.fly.T1 : C.T).slice(), N: (S.fly ? S.fly.N1 : C.N).slice(), D: S.fly ? S.fly.D1 : C.D }),
   giveBack: (v) => { S.free = null; labelSettled = false; S.forceLabel = Math.max(S.forceLabel || 0, 2); flyTo(v.T, v.D, v.N); },
@@ -1189,12 +1193,20 @@ const joinApp = () => mine.join({
   hovered: () => S.hover,
   whole: () => { S.free = null; labelSettled = false; S.forceLabel = Math.max(S.forceLabel || 0, 2); home(false); },
 });
+let footBottom = HOSTED ? 64 : 0, footLine = HOSTED ? 440 : 0;
 /** The line at the foot of the app, which stands over this page: no name goes under it. */
 function appFoot() {
-  if (!HOSTED || window.parent === window) return null;
-  const el = window.parent.document.querySelector('.gfoot'); if (!el) return null;
-  const b = el.getBoundingClientRect(), f = window.frameElement.getBoundingClientRect();
-  return b.width ? { left: b.left - f.left, top: b.top - f.top, right: b.right - f.left, bottom: b.bottom - f.top } : null;
+  if (!HOSTED) return null;
+  if (window.parent !== window) {
+    try {
+      const el = window.parent.document.querySelector('.gfoot');
+      if (el) {
+        const b = el.getBoundingClientRect(), f = window.frameElement.getBoundingClientRect();
+        if (b.width) return { left: b.left - f.left - 4, top: b.top - f.top - 4, right: b.right - f.left + 6, bottom: b.bottom - f.top + 4 };
+      }
+    } catch (_) {}
+  }
+  return footBottom > 0 ? { left: 0, top: S.H - footBottom - 4, right: (footLine || Math.min(460, S.W * 0.45)) + 8, bottom: S.H } : null;
 }
 function openInArchive(i) {
   const nd = W && W.g && W.g.nodes[i];
