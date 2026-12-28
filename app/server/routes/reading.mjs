@@ -1,6 +1,6 @@
 // One foreground reader per server. No clock or history on the general archive response.
 import { getState, putState } from '../writes.mjs';
-import { openClock, removeReading, restoreReading, sessions } from '../reading/sessions.mjs';
+import { openClock, removeReading, restoreReading, sessions, trimReading } from '../reading/sessions.mjs';
 
 const live = new Map(), paused = new Set();
 export function powerForReading(monitor) {
@@ -53,21 +53,24 @@ function reader(req, root) {
 export const routes = [
   { method: 'GET', path: '/api/reading/sessions', async handler(req, res, { archiveDir, url, sendJson }) {
     const entry = reader(req, archiveDir), book = url.searchParams.get('book');
-    const rows = await entry.run(async () => {
-      if (book !== null && (await getState(archiveDir)).state['reading.keep'] === false) return [];
+    const result = await entry.run(async () => {
+      if (book !== null && (await getState(archiveDir)).state['reading.keep'] === false) return { rows: [], active: null };
       await entry.clock?.flush();
       const all = await sessions(archiveDir);
-      return book === null ? all : all.filter(r => r.book === book);
+      const active = entry.owner ? entry.clock?.current?.() || null : null;
+      return { rows: book === null ? all : all.filter(r => r.book === book), active: book === null || active?.book === book ? active : null };
     });
-    sendJson(res, 200, { rows });
+    sendJson(res, 200, result);
   } },
-  ...['remove', 'restore'].map(action => ({
+  ...['remove', 'trim', 'restore'].map(action => ({
     method: 'POST', path: '/api/reading/sessions/' + action,
     async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
       const body = await readJsonBody(req), entry = reader(req, archiveDir);
       const result = await entry.run(async () => {
         await entry.close();
-        return action === 'remove' ? removeReading(archiveDir, body) : restoreReading(archiveDir, body?.trash);
+        if (action === 'remove') return removeReading(archiveDir, body);
+        if (action === 'trim') return trimReading(archiveDir, body);
+        return restoreReading(archiveDir, body?.trash);
       });
       sendJson(res, 200, result);
     },
