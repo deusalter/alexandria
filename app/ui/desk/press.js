@@ -147,8 +147,10 @@ export function makePress(o) {
   }
   function tell() {
     const open = stage.pair(at).filter((n) => n >= 1 && n <= info.count), ch = info.starts.findLast((s) => s.page <= open.at(-1));
-    const line = spread(info, open, ms.title);
-    where.textContent = where.title = line.where;
+    const line = spread(info, open, ms.title, drawn);
+    where.title = line.where;
+    if (line.names.length === 2) where.replaceChildren(h('span', null, line.names[0]), ' · ', h('span', null, line.names[1]));
+    else where.textContent = line.where;
     dots.current(info.starts.indexOf(ch));
     page.textContent = line.count; track.setAttribute('aria-valuenow', String(at)); track.setAttribute('aria-valuetext', [line.where, line.count && 'page ' + line.count].filter(Boolean).join(', ') || 'Unnumbered'); const [lit0, lit1] = ch ? glows(info.starts.indexOf(ch)) : [0, 0]; for (const [k, v] of Object.entries({ '--at': part(open.at(-1)), '--from': lit0, '--to': lit1 })) track.style.setProperty(k, v); // the chapter you are at has the colour
   }

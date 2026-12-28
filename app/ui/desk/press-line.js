@@ -2,15 +2,17 @@ import { h } from '../js/dom.js';
 
 // A spread can have a blank verso, two chapters, or an unnumbered title.
 // Page indices still drive the slider. The line below reads the sheets themselves.
-export function spread(info, open, title) {
+export function spread(info, open, title, format) {
   const { folios, starts } = info;
   const sheets = open.filter(n => folios?.[n - 1] !== null);
   const chapters = new Set(sheets.map(n => starts.findLast(s => s.page <= n)).filter(Boolean));
   const names = [...chapters].map(c => c.title).filter(t => t && t !== title);
+  // The Word headings already carry their numbers on the page. Leave room for both names.
+  if (format === 'docx' && names.length > 1) names.forEach((name, i) => { names[i] = name.replace(/^Chapter \d+ — /, ''); });
   const numbers = folios ? sheets.map(n => folios[n - 1]).filter(Boolean) : sheets;
   const last = folios?.findLast(n => /^\d+$/.test(n));
   const count = !numbers.length ? '' : numbers.join('–') + (!folios || (last && /^\d+$/.test(numbers[0])) ? ' of ' + (last || info.count) : '');
-  return { where: names.join(' · '), count };
+  return { names, where: names.join(' · '), count };
 }
 
 // The chapter stops together take one Tab. Arrows visit names, Enter opens the chapter.

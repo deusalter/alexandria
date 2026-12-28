@@ -37,7 +37,7 @@ const checks = [
     await p.click('.press-kinds [data-id=docx]'); await ready(p, 'docx');
     await p.focus('.press-hold'); await p.keyboard.press('End');
     const both = await names();
-    ok(both.includes('Mill') && both.includes('Weir'), 'both chapters: ' + both);
+    equal(both, 'Mill · Weir', 'both chapters without the repeated numbers');
     equal(await count(), '2–3 of 3', 'the numbers on the Word pages');
   }),
   () => check('try three covers and return to the same e-book pages on Escape and on choosing', async () => {
