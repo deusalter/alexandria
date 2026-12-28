@@ -367,9 +367,11 @@ export function makePlanCards(o) {
     const view = o.view?.();
     if (view && !dead) {
       const s = sectionOf(view.state, 'chapter', num);
-      const effects = [UPDATE_PLANS.of(revTick)];
-      if (s && focus) effects.push(EditorView.scrollIntoView(s.pos, { y: 'start', yMargin: 48 }));
-      view.dispatch({ effects });
+      view.dispatch({ effects: [UPDATE_PLANS.of(revTick)] });
+      if (s && focus) {
+        if (o.scrollTo) o.scrollTo(s.pos);
+        else view.dispatch({ effects: [EditorView.scrollIntoView(s.pos, { y: 'start', yMargin: 48 })] });
+      }
     }
     o.onPlansChange?.();
     if (focus) {
