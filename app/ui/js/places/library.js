@@ -218,17 +218,21 @@ export const nextTo = id => { const at = stood.indexOf(id); return at < 0 ? null
 const come = {};
 function later(name, load, make) {
   if (come[name]) return make(come[name]);
-  let gone = false;
-  const waiting = { destroy: () => { gone = true; } };
-  waiting.arriving = load().then(made => {
-    come[name] = made;
-    if (gone) return;
-    // Keep the object the shell holds, including the page's Escape and focus handlers.
-    const place = make(made);
-    if (gone) place?.destroy?.();
-    else Object.assign(waiting, { arriving: null }, place);
-  }).catch(e => { console.error(e); if (!gone) go('#library', { replace: true }); });
-  return waiting;
+  let place = null, gone = false;
+  load().then(made => { come[name] = made; if (!gone) place = make(made); }).catch(e => { console.error(e); if (!gone) go('#library', { replace: true }); });
+  return { destroy: () => { gone = true; place?.destroy?.(); }, focus: () => place?.focus?.() };
+}
+
+// Keep the shelf in view until the next page can be drawn in full. A direct
+// address waits for the same code and sheet before its first paint.
+const classics = r => r.arg === 'classics' || everything().every(x => x.guide);
+export function prepare(r) {
+  if (r.arg === 'waiting' || r.arg === 'calibre') return;
+  if (classics(r)) {
+    if (!come.classics) return import('./classics.js').then(m => { come.classics = m; });
+  } else if (!come.details && r.arg?.split('/')[1] === 'details') {
+    return Promise.all([import('./details.js'), partSheet('details')]).then(([m]) => { come.details = m; });
+  }
 }
 
 let closed = null; // the book whose details you are just leaving
@@ -240,15 +244,11 @@ export function mount(main, r, app) {
   takeDrops(page);
   if (r.arg === 'waiting') return later('waiting', () => import('./waiting.js'), m => m.mountWaiting(page, app));
   if (r.arg === 'calibre') return later('calibre', () => import('./calibre.js'), m => m.mountCalibre(page, app, { ORDERS, groupsOf, shelve, fitTitle }));
-  if (r.arg === 'classics' || everything().every(x => x.guide)) return later('classics', () => import('./classics.js'), m => m.mountClassics(page, app, fitTitle));
+  if (classics(r)) return come.classics.mountClassics(page, app, fitTitle);
   const [about, part] = (r.arg || '').split('/');
   if (part === 'details' && A.get(about) && !isManuscript(A.get(about))) {
-    return later('details', () => Promise.all([import('./details.js'), partSheet('details')]).then(([m]) => m), m => {
-      const work = A.get(about);
-      if (!work) return go('#library', { replace: true });
-      const place = m.mountDetails(page, app, work);
-      return { ...place, destroy: () => { place.destroy(); closed = about; setTimeout(() => { closed = null; }); } };
-    });
+    const place = come.details.mountDetails(page, app, A.get(about));
+    return { ...place, destroy: () => { place.destroy(); closed = about; setTimeout(() => { closed = null; }); } };
   }
 
   // ----- what stands on the shelf -----
