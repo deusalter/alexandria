@@ -1,14 +1,13 @@
 /* Asking an agent. A question is asked beside what it is about, the answer comes back there, and the two grow down
    the margin (mind/dialogue.js). Everything said is in the archive's summons/ as it is said; closing loses nothing. */
 import { A, AGENTS, agentName, api, putSummons, refresh } from './archive.js';
-import { arrangeOnRedraw, arrangeOpen, arrangeState, closeArrange, handName, shouldArrange, startArrange, takeUpMorning } from './arrange.js';
+import { arrangeOnRedraw, arrangeOpen, arrangeState, closeArrange, handName, ordersCome, shouldArrange, startArrange, takeUpMorning } from './arrange.js';
 import { emit, on, onFiles } from './bus.js';
 import { addressee, blockIn, cameFrom, giveBack, marginPage, settleCard, takeCardAway, unfolds, withoutHandle } from './card.js';
 import { h, lead } from './dom.js';
 import { slip } from './errands.js';
 import { hand } from './hand.js';
-import { dialogue, exchanges } from './mind/dialogue.js';
-import { apart, beside, twoOf } from './mind/open-out.js';
+import { dialogue, exchanges, twoOf } from './mind/dialogue.js';
 import { travel } from './mind/travel.js';
 import { agentGloss, said } from './page.js';
 import { announce, inOneBreath, toast } from './pieces.js';
@@ -19,7 +18,6 @@ import { store } from './store.js';
 import { askServer, newRun, stopRun } from './stream.js';
 import { openLeaf } from './leaf.js';
 import { chosenModel, closeModelPicker, escalatedKinds, rememberEscalation } from './models.js';
-import { closeQuickAsk, quickAskOpen, startQuickAsk } from './quick-ask.js';
 import { fetchAgents, invalidateAgents, knownAgentList, usableAgents } from './yours.js';
 import { headOf, offsetAt, rangeOf as spanOf, runs } from '../reader/offsets.js';
 
@@ -385,8 +383,10 @@ function leave(o) {
   settleCard(o.at);
 }
 
-export const askOpen = () => !!open || arrangeOpen() || quickAskOpen();
+export const askOpen = () => !!open || arrangeOpen() || Boolean(quick?.quickAskOpen());
 
+let quick = null; // the quick question: its module comes with the first one
+const closeQuickAsk = () => quick?.closeQuickAsk();
 /** Closes the open dialogue. An answer that is still coming goes on coming. */
 export function closeAsk() {
   closeArrange();
@@ -476,6 +476,7 @@ async function letIn(x, then) {
   }
 }
 function begin(about, { id = null, turns = [], crux = null } = {}) {
+  ordersCome(); openedOut().catch(() => {}); // what sending and opening out need, while you write
   uncover(about);
   const o = { about, id, turns, crux, run: null, out: null, mark: null, hash: whereOf(about), from: cameFrom() };
   o.view = dialogue({
@@ -680,6 +681,7 @@ export async function openQuickAsk() {
   if (!list) {
     try { list = await findAgents(); } catch { list = []; }
   }
+  if (!quick) try { quick = await import('./quick-ask.js'); } catch { toast('That did not open. Try again.'); return; }
   const have = usableAgents(list);
   const agent = usualAgent(have);
   let mark = agent ? markWords(about.range, agent) : null;
@@ -688,7 +690,7 @@ export async function openQuickAsk() {
   const holder = { about, mark };
   quickAbout = about; quickAt = whereOf(about); quickHeld = holder;
   document.addEventListener('scroll', goesOn, { capture: true, passive: true });
-  holder.leaf = startQuickAsk({
+  holder.leaf = quick.startQuickAsk({
     agent,
     anchor: () => anchorRectOf(holder),
     bounds: () => pageBoundsOf(about.P, about, anchorRectOf(holder)),
@@ -757,6 +759,8 @@ function send(o, words) {
   if (have.length && !have.includes(agent)) { draw(o, agentName(agent) + ' is not among your agents.'); return false; }
   store.set('lastAgent', agent);
   o.view.draw({ agent, notice: '' });
+  const coming = !o.toWork && !o.turns.length && ordersCome();
+  if (coming) { coming.then(() => { if (open === o) o.view.submit(); }); return false; }
   // In the Graph a request is about the drawing, unless you chose something in it to ask about.
   if (!o.toWork && !o.turns.length && shouldArrange(say, o.about.place === 'graph' && (o.about.ref || o.about.refs) ? 'reader' : o.about.place)) {
     closeSent(o);
@@ -978,13 +982,18 @@ async function lay(o, t) {
 }
 
 // ---------- opened out ----------
+let sides = null; // what draws them: it comes when you first ask
+const openedOut = () => import('./mind/open-out.js').then(m => { sides = m; });
 /** The dialogue on the left and what it is about on the right; or two answers that differ, as two leaves. */
-function openOut(o, show = true) {
+async function openOut(o, show = true) {
+  const now = o.unfolding = {}; // going back meanwhile, or opening it again, is what counts
+  if (show && !sides) try { await openedOut(); } catch { toast('That did not open. Try again.'); return; }
+  if (open !== o || o.unfolding !== now) return;
   if (o.out) o.out.remove();
   o.out = null;
   if (!show) { stand(o); draw(o); o.view.focus(); return; }
   if (o.leaf) { o.leaf.destroy(); o.leaf = null; }
-  o.out = twoOf(o) ? apart(o) : beside(o);
+  o.out = twoOf(o) ? sides.apart(o) : sides.beside(o);
   if (o.at.dock) o.at.dock.remove();
   const margin = o.at.P ? o.at.P.items.left : [], mine = margin.indexOf(o.at.item);
   if (mine >= 0) margin.splice(mine, 1); // or the margin takes it back when it is laid out again
