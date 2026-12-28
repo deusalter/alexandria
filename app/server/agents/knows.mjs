@@ -17,7 +17,9 @@ import { withArchiveIndex } from '../archive.mjs';
 import { displayBook, displayChapter } from '../book-title.mjs';
 import { STOP_WORDS } from '../connections/text-utils.mjs';
 import { atomicWriteJson, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
+import { inspectOwnPlansDir } from '../manuscripts/chapter-ties.mjs';
 import { closedNames, withoutNames } from '../memory/closed-names.mjs';
+import { pointedAtNow } from '../memory/as-given.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import {
   exclusionsForAgents,
@@ -25,9 +27,12 @@ import {
   matchExclusion,
   resolveAnchorRef,
 } from '../memory/index.mjs';
-import { readAllowedLinkedNote } from '../memory/linked-notes.mjs';
+import { parseLinkedNoteRef, readAllowedLinkedNote } from '../memory/linked-notes.mjs';
+import { studioNotes } from '../notes/store.mjs';
 import { askedFor, findPassages } from '../search.mjs';
+import { inFolders, novelOf } from '../team/novel.mjs';
 import { AGENT_DISPLAY_NAME } from './cli.mjs';
+import { draftAsBook, draftNear } from './draft-near.mjs';
 import { given } from '../../ui/desk/withheld.js';
 
 export const KNOWS_MAX_BLOCK_CHARS = 2_400;
@@ -135,20 +140,48 @@ function clipText(str, maxChars) {
   return (space > maxChars * 0.6 ? cut.slice(0, space) : cut).trimEnd() + '…';
 }
 
-/** First one or two plain sentences of an answer, bounded by maxChars. */
-function firstSentences(text, maxChars = 240) {
+const BEST_ANSWER_MAX_CHARS = 700;
+const SHORT_ANSWER_MAX_CHARS = 240;
+
+/** Whole answer up to maxChars; if shortened, ends with " […]" so the agent knows it is partial. */
+function wholeAnswer(text, maxChars = BEST_ANSWER_MAX_CHARS) {
   const clean = String(text || '').replace(/\s+/g, ' ').trim();
   if (!clean) return '';
   if (clean.length <= maxChars) return clean;
+  const limit = Math.max(40, maxChars - 4);
+  const sents = clean.match(/[^.!?]+[.!?]+(?:\s+|$)/g);
+  if (sents && sents.length > 0) {
+    let out = '';
+    for (const s of sents) {
+      const part = s.trim();
+      const cand = out ? `${out} ${part}` : part;
+      if (cand.length > limit) break;
+      out = cand;
+    }
+    if (out.length >= limit * 0.45) return `${out} […]`;
+  }
+  const cut = clean.slice(0, limit);
+  const space = cut.lastIndexOf(' ');
+  return `${(space > limit * 0.6 ? cut.slice(0, space) : cut).trimEnd()} […]`;
+}
+
+/** First one or two plain sentences of an answer; when shortened, ends with " […]". */
+function firstSentences(text, maxChars = SHORT_ANSWER_MAX_CHARS) {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return '';
+  if (clean.length <= maxChars) return clean;
+  const limit = Math.max(40, maxChars - 4);
   const sents = clean.match(/[^.!?]+[.!?]+(?:\s+|$)/g);
   if (sents && sents.length > 0) {
     let out = sents[0].trim();
-    if (out.length <= maxChars && sents.length > 1 && out.length + 1 + sents[1].trim().length <= maxChars) {
+    if (out.length <= limit && sents.length > 1 && out.length + 1 + sents[1].trim().length <= limit) {
       out += ' ' + sents[1].trim();
     }
-    if (out.length <= maxChars) return out;
+    if (out.length <= limit) return `${out} […]`;
   }
-  return clipText(clean, maxChars);
+  const cut = clean.slice(0, limit);
+  const space = cut.lastIndexOf(' ');
+  return `${(space > limit * 0.6 ? cut.slice(0, space) : cut).trimEnd()} […]`;
 }
 
 function normalizePlaceRef(raw) {
@@ -377,14 +410,19 @@ export async function saveBookStory(archiveDir, workId, { horizon, summary, agen
   });
 }
 
-// ---------- Per-book "leave out" list (books/<workId>/knows-left-out.json) ----------
+// ---------- Per-book / per-manuscript "leave out" list (knows-left-out.json) ----------
+
+function isValidWorkOrMsId(id) {
+  return typeof id === 'string' && /^(?:w|ms)-[a-z0-9._-]+$/i.test(id.trim());
+}
 
 function leftOutFilePath(archiveDir, workId) {
-  return safeResolve(archiveDir, 'books', workId, 'knows-left-out.json');
+  const folder = workId.startsWith('ms-') ? 'manuscripts' : 'books';
+  return safeResolve(archiveDir, folder, workId, 'knows-left-out.json');
 }
 
 export async function readBookLeftOut(archiveDir, workId) {
-  if (typeof workId !== 'string' || !/^w-[a-z0-9._-]+$/i.test(workId.trim())) {
+  if (!isValidWorkOrMsId(workId)) {
     return { version: 1, workId: workId || '', leftOut: [] };
   }
   const cleanWorkId = workId.trim();
@@ -401,13 +439,13 @@ export async function readBookLeftOut(archiveDir, workId) {
 }
 
 /**
- * Add or remove a ref (thread id `s-...`, note id `a-...`, chapter/block `t-...`,
- * or category `kind:story` / `kind:notes` / `kind:earlier-questions` / `kind:earlier-places`)
- * from this book's "leave out" list.
+ * Add or remove a ref (thread id `s-...`, note id `a-...`, chapter/block `t-...`/`ms-...`,
+ * linked note `note:...`, or category `kind:story` / `kind:plan` / `kind:notes` / `kind:earlier-questions` / `kind:earlier-places`)
+ * from this book or manuscript's "leave out" list.
  */
 export async function setBookLeftOut(archiveDir, workId, { ref, kind = 'item', label = '', leaveOut = true } = {}) {
-  if (typeof workId !== 'string' || !/^w-[a-z0-9._-]+$/i.test(workId.trim())) {
-    throw httpError(400, 'Invalid book id.');
+  if (!isValidWorkOrMsId(workId)) {
+    throw httpError(400, 'Invalid book or manuscript id.');
   }
   const cleanWorkId = workId.trim();
   const cleanRef = typeof ref === 'string' ? ref.trim() : '';
@@ -415,9 +453,10 @@ export async function setBookLeftOut(archiveDir, workId, { ref, kind = 'item', l
     throw httpError(400, 'A valid ref is required.');
   }
   const resolvedArchiveDir = path.resolve(archiveDir);
-  const metaPath = safeResolve(resolvedArchiveDir, 'books', cleanWorkId, 'meta.json');
+  const isMs = cleanWorkId.startsWith('ms-');
+  const metaPath = safeResolve(resolvedArchiveDir, isMs ? 'manuscripts' : 'books', cleanWorkId, isMs ? 'manuscript.json' : 'meta.json');
   const metaExists = await fs.access(metaPath).then(() => true, () => false);
-  if (!metaExists) throw httpError(404, `Book "${cleanWorkId}" not found.`);
+  if (!metaExists) throw httpError(404, `${isMs ? 'Manuscript' : 'Book'} "${cleanWorkId}" not found.`);
 
   return withArchiveLock(resolvedArchiveDir, `knows:${cleanWorkId}`, async () => {
     const cur = await readBookLeftOut(resolvedArchiveDir, cleanWorkId);
@@ -438,11 +477,15 @@ export async function setBookLeftOut(archiveDir, workId, { ref, kind = 'item', l
 
 // ---------- Search-term extraction ----------
 
+function stripPossessive(s) {
+  return String(s || '').replace(/['’]s$/i, '');
+}
+
 function extractProperNames(text) {
   const names = [];
   const seen = new Set();
   const add = (raw) => {
-    const clean = raw.replace(/^['"‘“(\[]+|['"’”)\],.;:!?]+$/g, '').trim();
+    const clean = stripPossessive(raw.replace(/^['"‘“(\[]+|['"’”)\],.;:!?]+$/g, '').trim());
     if (!clean || clean.length < 2) return;
     const low = clean.toLowerCase();
     if (COMMON_CAPS.has(low) || STOP_WORDS.has(low) || seen.has(low)) return;
@@ -454,7 +497,7 @@ function extractProperNames(text) {
   for (const m of String(text || '').matchAll(midRe)) {
     const phrase = m[1].replace(/^["'‘“]+/, '');
     const parts = phrase.split(/\s+/);
-    if (parts.length === 2 && !COMMON_CAPS.has(parts[0].toLowerCase()) && !COMMON_CAPS.has(parts[1].toLowerCase())) {
+    if (parts.length === 2 && !COMMON_CAPS.has(stripPossessive(parts[0]).toLowerCase()) && !COMMON_CAPS.has(stripPossessive(parts[1]).toLowerCase())) {
       add(phrase);
     }
     for (const p of parts) add(p);
@@ -469,9 +512,10 @@ function extractProperNames(text) {
 
 function extractRareTerms(text) {
   const counts = new Map();
-  const words = String(text || '').toLowerCase().match(/[\p{L}]{4,28}/gu) || [];
-  for (const w of words) {
-    if (STOP_WORDS.has(w) || COMMON_CAPS.has(w)) continue;
+  const words = String(text || '').toLowerCase().match(/[\p{L}]['’\p{L}]{2,27}/gu) || [];
+  for (const raw of words) {
+    const w = stripPossessive(raw).replace(/^['’]+|['’]+$/g, '');
+    if (w.length < 4 || STOP_WORDS.has(w) || COMMON_CAPS.has(w)) continue;
     counts.set(w, (counts.get(w) || 0) + 1);
   }
   return [...counts.entries()]
@@ -479,8 +523,56 @@ function extractRareTerms(text) {
     .map(([w]) => w);
 }
 
+const WORD_CHAR_RE = /[\p{L}\p{N}]/u;
+
+/** Fast whole-word (or stem) check without allocating a per-row token set across 400+ threads. */
+function hayContainsWord(hay, word) {
+  if (!word || word.length < 3) return false;
+  let pos = hay.indexOf(word);
+  while (pos >= 0) {
+    const before = pos > 0 ? hay[pos - 1] : '';
+    const after = pos + word.length < hay.length ? hay[pos + word.length] : '';
+    const leftOk = !before || !WORD_CHAR_RE.test(before);
+    // Allow plural/possessive suffix on the right (e.g. "compass" matching "compasses" or "bram" matching "bram's").
+    const rightOk = !after || !WORD_CHAR_RE.test(after)
+      || (after === 's' && (pos + word.length + 1 >= hay.length || !WORD_CHAR_RE.test(hay[pos + word.length + 1])))
+      || (hay.slice(pos + word.length, pos + word.length + 2) === 'es' && (pos + word.length + 2 >= hay.length || !WORD_CHAR_RE.test(hay[pos + word.length + 2])));
+    if (leftOk && rightOk) return true;
+    pos = hay.indexOf(word, pos + 1);
+  }
+  return false;
+}
+
+/** Check if a search term (or its singular stem) stands in `hay`. */
+function hayMatchesTerm(hay, term) {
+  if (!term || term.length < 3) return false;
+  if (term.includes(' ')) return hay.includes(term);
+  if (hayContainsWord(hay, term)) return true;
+  if (term.length >= 5 && term.endsWith('es') && hayContainsWord(hay, term.slice(0, -2))) return true;
+  if (term.length >= 5 && term.endsWith('s') && hayContainsWord(hay, term.slice(0, -1))) return true;
+  return false;
+}
+
+/** Score how strongly an earlier thread matches the chosen passage AND typed question equally. */
+function scoreThreadTopic(hay, searchTerms, promptNames, promptTerms) {
+  let topicScore = 0;
+  for (const term of searchTerms.allLower) {
+    if (!hayMatchesTerm(hay, term)) continue;
+    if (promptNames.has(term) || searchTerms.focusNamesLower?.has(term)) topicScore += 10;
+    else if (searchTerms.namesLower?.has(term)) topicScore += 7;
+    else if (promptTerms.has(term) || searchTerms.focusLower?.has(term)) topicScore += 6;
+    else topicScore += 2;
+  }
+  return topicScore;
+}
+
 export function extractSearchTerms(passageText, precedingText = '', promptText = '', anchorQuote = '') {
-  const focus = [promptText, anchorQuote].filter(Boolean).join('\n');
+  // Chosen words (anchorQuote, or the whole anchored passage when no sub-quote is given)
+  // count equally with the typed prompt.
+  const hasQuote = Boolean(String(anchorQuote || '').trim());
+  const focus = hasQuote
+    ? [promptText, anchorQuote].filter(Boolean).join('\n')
+    : [promptText, passageText].filter(Boolean).join('\n');
   const combined = [focus, passageText].filter(Boolean).join('\n');
   const focusNames = extractProperNames(focus);
   const allNames = extractProperNames(combined);
@@ -515,15 +607,17 @@ export function extractSearchTerms(passageText, precedingText = '', promptText =
   push(names, 6);
   push(pronounOwners, 9);
   push(rare, 14);
+  const focusNamesLower = new Set(focusNames.map((x) => x.toLowerCase()));
   const namesLower = new Set([...names, ...pronounOwners].map((x) => x.toLowerCase()));
-  const focusLower = new Set([...focusNames, ...focusRare.slice(0, 8)].map((x) => x.toLowerCase()));
+  const focusLower = new Set([...focusNames, ...focusRare.slice(0, 12)].map((x) => x.toLowerCase()));
   return {
     names,
     pronounOwners,
-    rare: rare.slice(0, 12),
+    rare: rare.slice(0, 16),
+    focusNamesLower,
     namesLower,
     focusLower,
-    allLower: new Set([...names, ...pronounOwners, ...rare.slice(0, 12)].map((x) => x.toLowerCase())),
+    allLower: new Set([...names, ...pronounOwners, ...rare.slice(0, 16)].map((x) => x.toLowerCase())),
     query: chosen.join(' '),
   };
 }
@@ -653,19 +747,8 @@ async function loadPartB(archiveDir, {
       ? (blockDist <= 5 ? 10 : (blockDist <= 20 ? 6 : 3))
       : (chapDist === 1 ? 2.5 : (chapDist <= 3 ? 1 : 0));
 
-    let topicScore = 0;
-    if (!quick) {
-      const hay = `${rawPrompt} ${row.anchor_quote || ''} ${answerText} ${followupText}`.toLowerCase();
-      for (const term of searchTerms.allLower) {
-        if (term.length >= 3 && hay.includes(term)) {
-          if (promptNames.has(term)) topicScore += 10;
-          else if (searchTerms.namesLower?.has(term)) topicScore += 8;
-          else if (promptTerms.has(term)) topicScore += 5;
-          else if (searchTerms.focusLower?.has(term)) topicScore += 4;
-          else topicScore += 1.5;
-        }
-      }
-    }
+    const hay = `${rawPrompt} ${row.anchor_quote || ''} ${rawResp} ${followupText}`.toLowerCase();
+    const topicScore = scoreThreadTopic(hay, searchTerms, promptNames, promptTerms);
 
     const agentId = row.agent || data.agent || 'claude';
     const agentLabel = Array.isArray(data.two) && data.two.length > 0
@@ -680,6 +763,7 @@ async function loadPartB(archiveDir, {
       textId,
       chapterIdx: cIdx,
       blockIdx: bIdx,
+      chapDist,
       blockDist,
       date: row.date || data.date || '',
       agentId,
@@ -689,8 +773,9 @@ async function loadPartB(archiveDir, {
       chTitle,
       quote: clipText(row.anchor_quote || '', 90),
       question: rawPrompt || (data.kind === 'explain' ? 'Explain this passage' : ''),
+      rawAnswer: rawResp || data.residue?.gloss || '',
       answer: answerText,
-      score: quick ? -blockDist : (topicScore * 2 + proximityScore),
+      score: topicScore * 2 + proximityScore,
       topicScore,
       proximityScore,
       data,
@@ -701,29 +786,45 @@ async function loadPartB(archiveDir, {
 
   // When privacy exclusions exist, verify selected threads' turns via existing `filterPriorTurnsForPrivacy`.
   const verifyThreadPrivacy = async (cand) => {
-    if (exclusions.items.length === 0 || typeof filterPriorTurns !== 'function') return cand;
-    const filePath = safeResolve(archiveDir, 'summons', `${cand.id}.json`);
+    let out = cand;
+    if (out.quote) {
+      const checkedQuote = await pointedAtNow(archiveDir, { ref: out.ref, quote: out.quote }).catch(() => ({ quote: '' }));
+      out = { ...out, quote: clipText(checkedQuote?.quote || '', 90) };
+    }
+    if (exclusions.items.length === 0 || typeof filterPriorTurns !== 'function') return out;
+    const filePath = safeResolve(archiveDir, 'summons', `${out.id}.json`);
     const full = await readJsonIfExists(filePath, null).catch(() => null);
-    if (!full || !Array.isArray(full.turns) || full.turns.length === 0) return cand;
+    if (!full || !Array.isArray(full.turns) || full.turns.length === 0) return out;
     const checked = await filterPriorTurns(archiveDir, full, full.turns);
-    if (checked.excludedIds.size === 0) return cand;
+    if (checked.excludedIds.size === 0) return out;
     const safeAgent = checked.allowed.find((t) => t && t.by !== 'you' && t.status === 'done' && t.text);
     const safeHuman = checked.allowed.find((t) => t && t.by === 'you' && t.text);
-    if (!safeAgent && !safeHuman) return null;
-    // If either main question or answer was excluded, drop the whole candidate (fail closed).
     if (!safeAgent || !safeHuman) return null;
     return {
-      ...cand,
+      ...out,
       question: given(safeHuman.text).trim(),
-      answer: firstSentences(safeAgent.text, 240),
+      rawAnswer: safeAgent.text,
+      answer: firstSentences(safeAgent.text, SHORT_ANSWER_MAX_CHARS),
     };
   };
 
   // Pick relevant / nearby threads first.
+  // Quick mode: match by topic FIRST (dropping zero-match noise when anything matches),
+  // falling back to nearness only among equals or when nothing matches at all.
   const maxRel = quick ? QUICK_B_COUNT : MAX_RELEVANT_THREADS;
-  const relPool = quick
-    ? [...candidates].sort((a, b) => (a.blockDist - b.blockDist) || b.date.localeCompare(a.date) || b.id.localeCompare(a.id))
-    : [...candidates].sort((a, b) => (b.score - a.score) || b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+  let relPool;
+  if (quick) {
+    const matched = candidates.filter((c) => c.topicScore > 0);
+    if (matched.length > 0) {
+      relPool = matched.sort((a, b) => (b.topicScore - a.topicScore) || (a.blockDist - b.blockDist) || b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+    } else {
+      relPool = candidates
+        .filter((c) => c.chapDist <= 1)
+        .sort((a, b) => (a.blockDist - b.blockDist) || b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+    }
+  } else {
+    relPool = [...candidates].sort((a, b) => (b.score - a.score) || (a.blockDist - b.blockDist) || b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+  }
 
   const relevantBudget = quick ? budget : Math.round(budget * 0.72);
   const relevant = [];
@@ -737,12 +838,18 @@ async function loadPartB(archiveDir, {
     const cand = await verifyThreadPrivacy(rawCand);
     if (!cand) continue;
 
+    // The single best matching thread goes along whole (up to ~700 chars); others are shortened with " […]".
+    const isBest = relevant.length === 0 && cand.topicScore > 0;
+    const renderedAnswer = isBest
+      ? wholeAnswer(cand.rawAnswer, BEST_ANSWER_MAX_CHARS)
+      : firstSentences(cand.rawAnswer, SHORT_ANSWER_MAX_CHARS);
+
     const head = `[${cand.place}${cand.date ? ` · ${cand.date}` : ''} · answered by ${cand.agentLabel}]`;
     const body = [
       head,
       cand.quote ? `Passage: "${cand.quote}"` : '',
       `Question: ${cand.question}`,
-      cand.answer ? `${cand.agentLabel}: ${cand.answer}` : '',
+      renderedAnswer ? `${cand.agentLabel}: ${renderedAnswer}` : '',
     ].filter(Boolean).join('\n');
 
     if (usedChars + body.length > relevantBudget && relevant.length > 0) continue;
@@ -760,7 +867,7 @@ async function loadPartB(archiveDir, {
       date: cand.date,
       place: cand.place,
       question: cand.question,
-      answer: cand.answer,
+      answer: renderedAnswer,
       title: `${cand.kind === 'explain' ? 'Earlier explanation' : 'Earlier question'} (${cand.place}, ${cand.agentLabel})`,
       text: body,
     });
@@ -1121,6 +1228,342 @@ export function buildKnowsReceipt({ workId, horizon, mode, wholePage, anchorChap
   };
 }
 
+// ---------- Studio (manuscript) & Notes context helpers ----------
+
+const PLAN_FILE_RE = /^(\d+)(?:-[^.]+)?\.md$/i;
+const NOTE_LINK_RE = /\[\[([^\]#|]+)(?:#[^\]|]+)?(?:\|[^\]]+)?\]\]|\[[^\]]+\]\(([^)#\s]+)\)/g;
+
+async function loadEarlierThreadsForRef(archiveDir, {
+  summonRows,
+  scopeId,
+  scopeKind, // 'manuscript' | 'note'
+  anchorChapterNum = null,
+  linkedNoteMap = null, // Map<lowercase noteRef, { ref, relPath, title, href }>
+  excludeThreadId = null,
+  exclusions,
+  archiveMap,
+  leftOutSet,
+  filterPriorTurns,
+  searchTerms,
+  promptText = '',
+  budget,
+  quick = false,
+}) {
+  if (budget <= 0 || leftOutSet.has('kind:earlier-questions') || !Array.isArray(summonRows) || summonRows.length === 0) {
+    return { relevant: [], otherQuestions: [], chars: 0 };
+  }
+  const excludeLower = excludeThreadId ? String(excludeThreadId).toLowerCase() : null;
+  const promptTerms = new Set(extractRareTerms(promptText));
+  const promptNames = new Set(extractProperNames(promptText).map((n) => n.toLowerCase()));
+  const candidates = [];
+
+  for (const row of summonRows) {
+    if (!row || !row.id) continue;
+    if (excludeLower && String(row.id).toLowerCase() === excludeLower) continue;
+    if (leftOutSet.has(row.id)) continue;
+
+    const aRef = typeof row.anchor_ref === 'string' ? row.anchor_ref.trim() : '';
+    if (!aRef) continue;
+    let chapNum = null;
+    let chapRef = aRef;
+    let isNoteThread = false;
+    let noteMeta = null;
+
+    if (scopeKind === 'manuscript') {
+      if (aRef.startsWith('note:')) {
+        if (!linkedNoteMap || linkedNoteMap.size === 0) continue;
+        const parsed = parseLinkedNoteRef(aRef);
+        if (!parsed) continue;
+        if (leftOutSet.has(parsed.ref) || leftOutSet.has(aRef)) continue;
+        noteMeta = linkedNoteMap.get(parsed.ref.toLowerCase()) || null;
+        if (!noteMeta) continue;
+        if (exclusions.items.length > 0 && matchExclusion(exclusions, parsed.ref, { kind: 'linked-note' }, archiveMap)) continue;
+        isNoteThread = true;
+        chapRef = parsed.ref;
+      } else {
+        const base = aRef.split(/[:#]/)[0];
+        if (base !== scopeId && !base.startsWith(`${scopeId}/`)) continue;
+        if (leftOutSet.has(base)) continue;
+        chapRef = base;
+        const m = /^ms-[^/]+\/(\d+)/i.exec(base);
+        chapNum = m ? Number(m[1]) : null;
+        if (exclusions.items.length > 0 && matchExclusion(exclusions, base, { manuscriptId: scopeId, kind: 'chapter' }, archiveMap)) continue;
+      }
+    } else {
+      const parsedA = parseLinkedNoteRef(aRef);
+      const parsedScope = parseLinkedNoteRef(scopeId);
+      const matchRef = parsedA && parsedScope ? parsedA.ref.toLowerCase() === parsedScope.ref.toLowerCase() : aRef === scopeId;
+      if (!matchRef) continue;
+      if (exclusions.items.length > 0 && matchExclusion(exclusions, parsedA?.ref || aRef, { kind: 'linked-note' }, archiveMap)) continue;
+    }
+
+    let data;
+    try { data = JSON.parse(row.data_json); } catch { continue; }
+    if (!data || typeof data !== 'object') continue;
+
+    const rawPrompt = given(String(row.prompt || data.prompt || '')).trim();
+    const rawResp = Array.isArray(data.response) ? data.response.join(' ') : String(data.response || '');
+    const followupText = Array.isArray(data.followups)
+      ? data.followups.map((f) => (f && typeof f.text === 'string' ? f.text : '')).filter(Boolean).join(' ')
+      : '';
+    const rawAnswer = rawResp || data.residue?.gloss || '';
+    const answerText = firstSentences(rawAnswer, SHORT_ANSWER_MAX_CHARS);
+    if (!rawPrompt && !answerText) continue;
+
+    const chapDist = isNoteThread
+      ? 1
+      : (scopeKind === 'manuscript' && chapNum != null && anchorChapterNum != null
+          ? Math.abs(chapNum - anchorChapterNum)
+          : 0);
+    const proximityScore = isNoteThread
+      ? 2
+      : (chapDist === 0 ? 8 : (chapDist === 1 ? 3 : (chapDist <= 3 ? 1.5 : 0.5)));
+
+    const hay = `${rawPrompt} ${row.anchor_quote || ''} ${noteMeta?.title || ''} ${rawAnswer} ${followupText}`.toLowerCase();
+    const topicScore = scoreThreadTopic(hay, searchTerms, promptNames, promptTerms);
+
+    const agentId = row.agent || data.agent || 'claude';
+    const agentLabel = Array.isArray(data.two) && data.two.length > 0
+      ? data.two.map((a) => AGENT_DISPLAY_NAME[a] || a).join(' & ')
+      : (AGENT_DISPLAY_NAME[agentId] || agentId);
+    const place = isNoteThread
+      ? `Note: ${noteMeta.title}`
+      : (scopeKind === 'manuscript'
+          ? (chapNum != null ? `Chapter ${chapNum}` : scopeId)
+          : scopeId.replace(/^note:/, ''));
+
+    candidates.push({
+      id: row.id,
+      ref: aRef,
+      chapRef,
+      chapDist,
+      isNoteThread,
+      href: isNoteThread
+        ? noteMeta.href
+        : (scopeKind === 'manuscript' ? `#studio/${chapRef}` : null),
+      date: row.date || data.date || '',
+      agentId,
+      agentLabel,
+      place,
+      quote: clipText(row.anchor_quote || '', 90),
+      question: rawPrompt,
+      rawAnswer,
+      answer: answerText,
+      topicScore,
+      score: topicScore * 2 + proximityScore,
+    });
+  }
+
+  if (candidates.length === 0) return { relevant: [], otherQuestions: [], chars: 0 };
+
+  const verifyThreadPrivacy = async (cand) => {
+    let out = cand;
+    if (out.quote) {
+      const checkedQuote = await pointedAtNow(archiveDir, { ref: out.ref, quote: out.quote }).catch(() => ({ quote: '' }));
+      out = { ...out, quote: clipText(checkedQuote?.quote || '', 90) };
+    }
+    if (exclusions.items.length === 0 || typeof filterPriorTurns !== 'function') return out;
+    const filePath = safeResolve(archiveDir, 'summons', `${out.id}.json`);
+    const full = await readJsonIfExists(filePath, null).catch(() => null);
+    if (!full || !Array.isArray(full.turns) || full.turns.length === 0) return out;
+    const checked = await filterPriorTurns(archiveDir, full, full.turns);
+    if (checked.excludedIds.size === 0) return out;
+    const safeAgent = checked.allowed.find((t) => t && t.by !== 'you' && t.status === 'done' && t.text);
+    const safeHuman = checked.allowed.find((t) => t && t.by === 'you' && t.text);
+    if (!safeAgent || !safeHuman) return null;
+    return {
+      ...out,
+      question: given(safeHuman.text).trim(),
+      rawAnswer: safeAgent.text,
+      answer: firstSentences(safeAgent.text, SHORT_ANSWER_MAX_CHARS),
+    };
+  };
+
+  const maxRel = quick ? QUICK_B_COUNT : MAX_RELEVANT_THREADS;
+  let relPool;
+  if (quick) {
+    const matched = candidates.filter((c) => c.topicScore > 0);
+    if (matched.length > 0) {
+      relPool = matched.sort((a, b) => (b.topicScore - a.topicScore) || (a.chapDist - b.chapDist) || b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+    } else {
+      relPool = candidates
+        .filter((c) => !c.isNoteThread && c.chapDist <= 1)
+        .sort((a, b) => (a.chapDist - b.chapDist) || b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+    }
+  } else {
+    relPool = [...candidates].sort((a, b) => (b.score - a.score) || (a.chapDist - b.chapDist) || b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+  }
+
+  const relevantBudget = quick ? budget : Math.round(budget * 0.72);
+  const relevant = [];
+  const pickedIds = new Set();
+  let usedChars = 0;
+
+  for (const rawCand of relPool) {
+    if (relevant.length >= maxRel) break;
+    if (!quick && rawCand.score <= 0 && relevant.length >= 2) break;
+    const cand = await verifyThreadPrivacy(rawCand);
+    if (!cand) continue;
+
+    // Best matching thread goes whole (up to ~700 chars); others shortened with " […]".
+    const isBest = relevant.length === 0 && cand.topicScore > 0;
+    const renderedAnswer = isBest
+      ? wholeAnswer(cand.rawAnswer, BEST_ANSWER_MAX_CHARS)
+      : firstSentences(cand.rawAnswer, SHORT_ANSWER_MAX_CHARS);
+
+    const head = `[${cand.place}${cand.date ? ` · ${cand.date}` : ''} · answered by ${cand.agentLabel}]`;
+    const body = [
+      head,
+      cand.quote ? `Passage: "${cand.quote}"` : '',
+      `Question: ${cand.question}`,
+      renderedAnswer ? `${cand.agentLabel}: ${renderedAnswer}` : '',
+    ].filter(Boolean).join('\n');
+
+    if (usedChars + body.length > relevantBudget && relevant.length > 0) continue;
+    usedChars += body.length;
+    pickedIds.add(cand.id);
+    relevant.push({
+      id: cand.id,
+      ref: cand.id,
+      anchorRef: cand.ref,
+      href: cand.href,
+      kind: 'prior-question',
+      by: cand.agentId,
+      byName: cand.agentLabel,
+      date: cand.date,
+      place: cand.place,
+      question: cand.question,
+      answer: renderedAnswer,
+      title: `Earlier question (${cand.place}, ${cand.agentLabel})`,
+      text: body,
+    });
+  }
+
+  const otherQuestions = [];
+  if (!quick) {
+    const restPool = candidates
+      .filter((c) => !pickedIds.has(c.id))
+      .sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+    for (const rawCand of restPool) {
+      if (otherQuestions.length >= MAX_OTHER_QUESTIONS) break;
+      const cand = await verifyThreadPrivacy(rawCand);
+      if (!cand) continue;
+      const line = `[${cand.date ? `${cand.date} · ` : ''}${cand.place} · ${cand.agentLabel}] ${clipText(cand.question, 120)}`;
+      if (usedChars + line.length + 1 > budget) break;
+      usedChars += line.length + 1;
+      otherQuestions.push({
+        id: cand.id,
+        ref: cand.id,
+        anchorRef: cand.ref,
+        href: cand.href,
+        kind: 'prior-question-title',
+        by: cand.agentId,
+        byName: cand.agentLabel,
+        date: cand.date,
+        place: cand.place,
+        question: cand.question,
+        title: `Earlier question (${cand.place}, ${cand.agentLabel})`,
+        text: line,
+      });
+    }
+  }
+
+  return { relevant, otherQuestions, chars: usedChars };
+}
+
+async function readStudioChapterPlan(archiveDir, msId, chapterNum, budget) {
+  if (!chapterNum || budget <= 100) return null;
+  const info = await inspectOwnPlansDir(archiveDir, msId).catch(() => null);
+  if (!info?.exists || !info.dir) return null;
+  const entries = await fs.readdir(info.dir, { withFileTypes: true }).catch(() => []);
+  const target = entries.find((e) => {
+    if (!e.isFile()) return false;
+    const m = PLAN_FILE_RE.exec(e.name);
+    return m && Number(m[1]) === Number(chapterNum);
+  });
+  if (!target) return null;
+  const full = safeResolve(info.dir, target.name);
+  const raw = await fs.readFile(full, 'utf8').catch(() => '');
+  const clean = given(raw).trim();
+  if (!clean) return null;
+  return {
+    ref: `${msId}/${String(chapterNum).padStart(2, '0')}:plan`,
+    file: target.name,
+    kind: 'chapter-plan',
+    title: `Plan of Chapter ${chapterNum}`,
+    text: clipText(clean, budget),
+  };
+}
+
+async function loadStudioNamedNotes(archiveDir, { texts, exclusions, archiveMap, leftOutSet, budget }) {
+  if (budget <= 120 || leftOutSet.has('kind:notes')) return { notes: [], chars: 0 };
+  const rawTargets = [];
+  const seenTarget = new Set();
+  for (const src of texts) {
+    if (!src) continue;
+    NOTE_LINK_RE.lastIndex = 0;
+    for (const m of String(src).matchAll(NOTE_LINK_RE)) {
+      let target = (m[1] || m[2] || '').trim();
+      if (!target || /^https?:\/\//i.test(target) || target.startsWith('#')) continue;
+      try { target = decodeURIComponent(target); } catch {}
+      const low = target.toLowerCase();
+      if (seenTarget.has(low)) continue;
+      seenTarget.add(low);
+      rawTargets.push(target);
+      if (rawTargets.length >= 12) break;
+    }
+  }
+  if (rawTargets.length === 0) return { notes: [], chars: 0 };
+
+  // Resolve wikilink stems via SQLite linked_notes table so [[Character]] finds folder/Character.md.
+  const resolvedPaths = await withArchiveIndex(archiveDir, async (idx) => {
+    await idx.sync();
+    if (!idx.db) return [];
+    const rows = idx.db.prepare('SELECT rel_path, file_name, title FROM linked_notes').all();
+    const byKey = new Map();
+    for (const r of rows) {
+      const rel = String(r.rel_path || '');
+      const stem = String(r.file_name || '').replace(/\.[^.]+$/, '');
+      for (const k of [rel, rel.replace(/\.[^.]+$/, ''), stem, r.title || '']) {
+        const low = k.trim().toLowerCase();
+        if (low && !byKey.has(low)) byKey.set(low, rel);
+      }
+    }
+    const found = [];
+    const seenRel = new Set();
+    for (const t of rawTargets) {
+      const rel = byKey.get(t.toLowerCase()) || byKey.get(t.replace(/\.md$/i, '').toLowerCase());
+      if (rel && !seenRel.has(rel)) {
+        seenRel.add(rel);
+        found.push(rel);
+      }
+    }
+    return found;
+  });
+
+  const notes = [];
+  let chars = 0;
+  for (const rel of resolvedPaths) {
+    if (notes.length >= 4) break;
+    const noteRef = `note:${rel}`;
+    if (leftOutSet.has(noteRef)) continue;
+    const loaded = await readAllowedLinkedNote(archiveDir, noteRef, exclusions, archiveMap).catch(() => null);
+    if (!loaded?.note?.content?.trim()) continue;
+    const text = clipText(loaded.note.content.trim(), Math.min(1200, budget - chars));
+    if (!text) break;
+    chars += text.length;
+    notes.push({
+      ref: loaded.note.ref,
+      kind: 'linked-note',
+      title: loaded.note.displayTitle || rel,
+      href: `#human-memory/n/${rel.split('/').map(encodeURIComponent).join('/')}`,
+      text,
+    });
+    if (chars >= budget - 120) break;
+  }
+  return { notes, chars };
+}
+
 // ---------- Main unified context gatherer ----------
 
 /**
@@ -1161,7 +1604,7 @@ export async function gatherContext(
 
   const anchorRef = resolveAnchorRef(anchor);
 
-  // Linked-note passthrough (non-book anchor for Ask in Notes until PR 2 moves Notes over).
+  // Linked-note anchor (Ask in Notes): part a (note text) + part b (earlier questions on this note).
   if (anchorRef.startsWith('note:')) {
     if (isExplain) throw httpError(400, 'Explain works on a passage of a book.');
     try {
@@ -1169,8 +1612,9 @@ export async function gatherContext(
       const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(resolvedArchiveDir) : null;
       const loadedNote = await readAllowedLinkedNote(resolvedArchiveDir, anchorRef, exclusions, archiveMap);
       if (loadedNote.note && loadedNote.note.content.trim()) {
-        const clipped = loadedNote.note.content.length > maxTotalChars
-          ? loadedNote.note.content.slice(0, maxTotalChars)
+        const aCap = isQuick ? QUICK_A_CAP : Math.max(SHARE_A_CORE, maxTotalChars - SHARE_B);
+        const clipped = loadedNote.note.content.length > aCap
+          ? loadedNote.note.content.slice(0, aCap)
           : loadedNote.note.content;
         const block = {
           ref: loadedNote.note.ref,
@@ -1179,15 +1623,60 @@ export async function gatherContext(
           isAnchored: true,
           text: clipped,
         };
+        const summonRows = !blind
+          ? await withArchiveIndex(resolvedArchiveDir, async (idx) => {
+              await idx.sync();
+              return idx.db
+                ? idx.db.prepare('SELECT id, date, agent, surface, anchor_ref, anchor_quote, prompt, data_json FROM summons WHERE anchor_ref = ? ORDER BY date DESC, id DESC').all(anchorRef)
+                : [];
+            })
+          : [];
+        const searchTerms = extractSearchTerms(clipped.slice(0, 1200), '', prompt, anchor?.quote || '');
+        const bBudget = isQuick
+          ? Math.min(QUICK_B_CAP, Math.max(0, maxTotalChars - clipped.length))
+          : Math.min(CAP_B, Math.max(0, maxTotalChars - clipped.length));
+        const partB = await loadEarlierThreadsForRef(resolvedArchiveDir, {
+          summonRows,
+          scopeId: anchorRef,
+          scopeKind: 'note',
+          excludeThreadId: thread?.id || null,
+          exclusions,
+          archiveMap,
+          leftOutSet: new Set(),
+          filterPriorTurns,
+          searchTerms,
+          promptText: prompt,
+          budget: bBudget,
+          quick: isQuick,
+        });
+        const allQ = [...partB.relevant, ...partB.otherQuestions];
+        const sizes = { a: clipped.length, b: partB.chars, c: 0, d: 0, e: 0, total: clipped.length + partB.chars };
+        const knows = allQ.length > 0
+          ? {
+              workId: null,
+              horizon: null,
+              mode: cleanMode,
+              summary: ['this note', allQ.length === 1 ? '1 earlier question' : `${allQ.length} earlier questions`].join(', '),
+              sizes,
+              items: [
+                { kind: 'note', part: 'a', ref: loadedNote.note.ref, label: loadedNote.note.displayTitle, href: null },
+                ...allQ.map((q) => ({ kind: 'question', part: 'b', ref: q.id, label: clipText(q.question, 80), by: q.by, date: q.date, href: null })),
+              ],
+            }
+          : null;
         return {
           isBook: false,
+          isNote: true,
           mode: cleanMode,
           workId: null,
           title: loadedNote.note.displayTitle,
           blocks: [block],
-          contextItems: [block],
-          sizes: { a: clipped.length, b: 0, c: 0, d: 0, e: 0, total: clipped.length },
-          knows: null,
+          earlierThreads: partB.relevant,
+          otherQuestions: partB.otherQuestions,
+          contextItems: [block, ...partB.relevant, ...partB.otherQuestions],
+          sizes,
+          knows,
+          leftOutRefs: [],
           gatherMs: Math.round((performance.now() - t0) * 10) / 10,
         };
       }
@@ -1201,6 +1690,283 @@ export async function gatherContext(
       contextItems: [],
       sizes: { a: 0, b: 0, c: 0, d: 0, e: 0, total: 0 },
       knows: null,
+      gatherMs: Math.round((performance.now() - t0) * 10) / 10,
+    };
+  }
+
+  // Manuscript anchor (Studio Ask / Quick): part a (draftNear), part b (earlier questions in this manuscript),
+  // and part f (chapter plan + named notes; omitted in quick mode).
+  const msAnchorRaw = [anchor?.textId, anchor?.block, anchorRef].find((x) => typeof x === 'string' && /^ms-[a-z0-9._-]+/i.test(x.trim()));
+  if (msAnchorRaw) {
+    if (isExplain) throw httpError(400, 'Explain works on a passage of a book.');
+    const cleanMsRef = msAnchorRaw.trim();
+    const baseMsRef = cleanMsRef.split(/[:#]/)[0];
+    const [msId, chapPart] = baseMsRef.split('/');
+    const chapNum = chapPart && /^\d+$/.test(chapPart) ? Number(chapPart) : null;
+    const chapterId = chapNum != null ? `${msId}/${String(chapNum).padStart(2, '0')}` : null;
+
+    const [exclusions, leftOutDoc] = await Promise.all([
+      exclusionsForAgents(resolvedArchiveDir),
+      readBookLeftOut(resolvedArchiveDir, msId),
+    ]);
+    const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(resolvedArchiveDir) : null;
+    const leftOutSet = new Set(leftOutDoc.leftOut.map((x) => x.ref));
+    const isMsExcluded = (ref, meta = {}) => (
+      exclusions.items.length > 0 && Boolean(matchExclusion(exclusions, ref, { manuscriptId: msId, ...meta }, archiveMap))
+    );
+
+    if (isMsExcluded(msId, { kind: 'manuscript' }) || (chapterId && isMsExcluded(chapterId, { kind: 'chapter' }))) {
+      return {
+        isBook: false,
+        isManuscript: true,
+        mode: cleanMode,
+        workId: msId,
+        manuscriptId: msId,
+        title: msId,
+        blocks: [],
+        contextItems: [],
+        earlierThreads: [],
+        otherQuestions: [],
+        chapterPlan: null,
+        namedNotes: [],
+        sizes: { a: 0, b: 0, c: 0, d: 0, e: 0, total: 0 },
+        knows: null,
+        leftOutRefs: [...leftOutSet],
+        gatherMs: Math.round((performance.now() - t0) * 10) / 10,
+      };
+    }
+
+    const aBudget = isQuick ? QUICK_A_CAP : SHARE_A_CORE;
+    let aChars = 0;
+    const nearBlocks = chapterId
+      ? await draftNear(
+          resolvedArchiveDir,
+          { ref: cleanMsRef.includes(':') ? cleanMsRef : chapterId, quote: typeof anchor?.quote === 'string' ? anchor.quote : '' },
+          (ref, meta) => isMsExcluded(ref, meta) || leftOutSet.has(ref),
+          (p) => {
+            if (aChars + p.whole.length > aBudget && aChars > 0) return false;
+            aChars += p.whole.length;
+            return true;
+          },
+        )
+      : [];
+    const msBlocks = nearBlocks.map((p) => ({
+      ref: p.ref,
+      manuscriptId: msId,
+      kind: 'chapter',
+      title: p.title || chapterId || msId,
+      isAnchored: true,
+      text: p.whole,
+    }));
+    const draftTitle = msBlocks[0]?.title || chapterId || msId;
+
+    const combinedText = msBlocks.map((b) => b.text).join('\n');
+    let chapterPlan = null;
+    if (!isQuick && chapNum != null && !leftOutSet.has('kind:plan') && !leftOutSet.has(`${chapterId}:plan`)) {
+      chapterPlan = await readStudioChapterPlan(resolvedArchiveDir, msId, chapNum, 2000);
+    }
+
+    const summonRows = !blind
+      ? await withArchiveIndex(resolvedArchiveDir, async (idx) => {
+          await idx.sync();
+          return idx.db
+            ? idx.db.prepare('SELECT id, date, agent, surface, anchor_ref, anchor_quote, prompt, data_json FROM summons WHERE anchor_ref LIKE ? OR anchor_ref LIKE ? ORDER BY date DESC, id DESC').all(`${msId}%`, 'note:%')
+            : [];
+        })
+      : [];
+
+    // Mend 4: In Studio the draft and its linked notes belong together.
+    // Find allowed linked notes belonging to this manuscript (from novel.folders or [[...]] links
+    // in the draft/plan/prompt) that actually have earlier questions, strictly obeying privacy rules.
+    const linkedNoteMap = new Map();
+    const noteSummonRefs = new Set();
+    for (const row of summonRows) {
+      if (typeof row?.anchor_ref === 'string' && row.anchor_ref.startsWith('note:')) {
+        const parsed = parseLinkedNoteRef(row.anchor_ref);
+        if (parsed) noteSummonRefs.add(parsed.ref);
+      }
+    }
+    if (noteSummonRefs.size > 0 && !leftOutSet.has('kind:notes')) {
+      const candidateRelPaths = new Set();
+      // 1. Notes inside the novel's folders (belongs.json or folder matching manuscript title).
+      try {
+        const noteRows = await studioNotes(resolvedArchiveDir);
+        const novel = await novelOf(resolvedArchiveDir, msId, noteRows);
+        if (novel?.folders?.length > 0) {
+          for (const n of noteRows) {
+            if (n?.path && inFolders(n.path, novel.folders)) {
+              candidateRelPaths.add(n.path);
+            }
+          }
+        }
+      } catch {}
+
+      // 2. Notes linked via [[...]] or markdown links from the current chapter, plan, prompt, or draft chapters.
+      const linkTexts = [combinedText, chapterPlan?.text || '', prompt];
+      try {
+        const asBook = await draftAsBook(resolvedArchiveDir, msId);
+        for (const ch of asBook?.texts || []) {
+          if (!ch?.id) continue;
+          if (isMsExcluded(ch.id, { kind: 'chapter' }) || leftOutSet.has(ch.id)) continue;
+          const chText = (ch.blocks || []).map((b) => b.text).join('\n');
+          if (chText.includes('[[') || chText.includes('](')) linkTexts.push(chText);
+        }
+      } catch {}
+
+      const rawTargets = [];
+      const seenTarget = new Set();
+      for (const src of linkTexts) {
+        if (!src) continue;
+        NOTE_LINK_RE.lastIndex = 0;
+        for (const m of String(src).matchAll(NOTE_LINK_RE)) {
+          let target = (m[1] || m[2] || '').trim();
+          if (!target || /^https?:\/\//i.test(target) || target.startsWith('#')) continue;
+          try { target = decodeURIComponent(target); } catch {}
+          const low = target.toLowerCase();
+          if (seenTarget.has(low)) continue;
+          seenTarget.add(low);
+          rawTargets.push(target);
+        }
+      }
+      if (rawTargets.length > 0) {
+        const resolvedLinks = await withArchiveIndex(resolvedArchiveDir, async (idx) => {
+          if (!idx.db) return [];
+          const rows = idx.db.prepare('SELECT rel_path, file_name, title FROM linked_notes').all();
+          const byKey = new Map();
+          for (const r of rows) {
+            const rel = String(r.rel_path || '');
+            const stem = String(r.file_name || '').replace(/\.[^.]+$/, '');
+            for (const k of [rel, rel.replace(/\.[^.]+$/, ''), stem, r.title || '']) {
+              const low = k.trim().toLowerCase();
+              if (low && !byKey.has(low)) byKey.set(low, rel);
+            }
+          }
+          const out = [];
+          for (const t of rawTargets) {
+            const rel = byKey.get(t.toLowerCase()) || byKey.get(t.replace(/\.md$/i, '').toLowerCase());
+            if (rel) out.push(rel);
+          }
+          return out;
+        }).catch(() => []);
+        for (const rel of resolvedLinks) candidateRelPaths.add(rel);
+      }
+
+      // Only check notes that actually have earlier questions, and verify EVERY ONE via readAllowedLinkedNote!
+      for (const rel of candidateRelPaths) {
+        const noteRef = `note:${rel}`;
+        if (!noteSummonRefs.has(noteRef) || leftOutSet.has(noteRef)) continue;
+        const loaded = await readAllowedLinkedNote(resolvedArchiveDir, noteRef, exclusions, archiveMap).catch(() => null);
+        if (!loaded?.note) continue;
+        linkedNoteMap.set(noteRef.toLowerCase(), {
+          ref: loaded.note.ref,
+          relPath: rel,
+          title: loaded.note.title || loaded.note.displayTitle || rel.replace(/\.md$/i, ''),
+          href: `#human-memory/n/${rel.split('/').map(encodeURIComponent).join('/')}`,
+        });
+      }
+    }
+
+    const searchTerms = extractSearchTerms(combinedText, '', prompt, typeof anchor?.quote === 'string' ? anchor.quote : '');
+    const bBudget = isQuick
+      ? Math.min(QUICK_B_CAP, Math.max(0, maxTotalChars - aChars))
+      : Math.min(CAP_B, SHARE_B + Math.max(0, aBudget - aChars), Math.max(0, maxTotalChars - aChars));
+    const partB = await loadEarlierThreadsForRef(resolvedArchiveDir, {
+      summonRows,
+      scopeId: msId,
+      scopeKind: 'manuscript',
+      anchorChapterNum: chapNum,
+      linkedNoteMap,
+      excludeThreadId: thread?.id || null,
+      exclusions,
+      archiveMap,
+      leftOutSet,
+      filterPriorTurns,
+      searchTerms,
+      promptText: prompt,
+      budget: bBudget,
+      quick: isQuick,
+    });
+    const bChars = partB.chars;
+
+    let namedNotes = [];
+    let fChars = 0;
+    if (!isQuick) {
+      const fRoom = Math.max(0, maxTotalChars - aChars - bChars);
+      if (chapterPlan && fRoom > 200) {
+        if (chapterPlan.text.length > Math.min(2000, fRoom)) {
+          chapterPlan = { ...chapterPlan, text: clipText(chapterPlan.text, Math.min(2000, fRoom)) };
+        }
+        fChars += chapterPlan.text.length;
+      } else {
+        chapterPlan = null;
+      }
+      const notesRoom = Math.max(0, fRoom - fChars);
+      if (notesRoom > 200) {
+        const resNotes = await loadStudioNamedNotes(resolvedArchiveDir, {
+          texts: [combinedText, chapterPlan?.text || '', prompt],
+          exclusions,
+          archiveMap,
+          leftOutSet,
+          budget: Math.min(3200, notesRoom),
+        });
+        namedNotes = resNotes.notes;
+        fChars += resNotes.chars;
+      }
+    }
+
+    const contextItems = [
+      ...msBlocks,
+      ...partB.relevant,
+      ...partB.otherQuestions,
+      ...(chapterPlan ? [chapterPlan] : []),
+      ...namedNotes,
+    ];
+    const sizes = { a: aChars, b: bChars, c: 0, d: fChars, e: 0, total: aChars + bChars + fChars };
+    const allQ = [...partB.relevant, ...partB.otherQuestions];
+    const receiptParts = [];
+    const receiptItems = [];
+    if (chapterId) {
+      receiptParts.push(isQuick ? 'this passage' : 'this chapter');
+      receiptItems.push({ kind: 'chapter', part: 'a', ref: chapterId, label: draftTitle, href: `#studio/${chapterId}` });
+    }
+    if (allQ.length > 0) {
+      receiptParts.push(allQ.length === 1 ? '1 earlier question' : `${allQ.length} earlier questions`);
+      for (const q of allQ) {
+        receiptItems.push({ kind: 'question', part: 'b', ref: q.id, label: clipText(q.question, 80), by: q.by, date: q.date, place: q.place, href: q.href || `#studio/${q.anchorRef?.split(':')[0] || msId}` });
+      }
+    }
+    if (chapterPlan) {
+      receiptParts.push('chapter plan');
+      receiptItems.push({ kind: 'plan', part: 'f', ref: chapterPlan.ref, label: chapterPlan.title, href: `#studio/${chapterId}` });
+    }
+    if (namedNotes.length > 0) {
+      receiptParts.push(namedNotes.length === 1 ? '1 note' : `${namedNotes.length} notes`);
+      for (const n of namedNotes) {
+        receiptItems.push({ kind: 'note', part: 'f', ref: n.ref, label: n.title, href: n.href });
+      }
+    }
+    const knows = receiptParts.length > 0
+      ? { workId: msId, horizon: null, mode: cleanMode, summary: receiptParts.join(', '), sizes, items: receiptItems }
+      : null;
+
+    return {
+      isBook: false,
+      isManuscript: true,
+      mode: cleanMode,
+      workId: msId,
+      manuscriptId: msId,
+      title: draftTitle,
+      blocks: msBlocks,
+      earlierThreads: partB.relevant,
+      otherQuestions: partB.otherQuestions,
+      chapterPlan,
+      namedNotes,
+      contextItems,
+      searchTerms,
+      anchorRef: chapterId || msId,
+      sizes,
+      knows,
+      leftOutRefs: [...leftOutSet],
       gatherMs: Math.round((performance.now() - t0) * 10) / 10,
     };
   }

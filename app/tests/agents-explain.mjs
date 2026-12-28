@@ -185,11 +185,11 @@ writeFile(dir, 'summons/s-101.json', {
   explain: { workId: 'w-harbour', wholePage: false, horizon: { textId: 't-harbour-1', chapterIdx: 0, blockId: 't-harbour-1:5', blockIdx: 4 } },
   prompt: 'MARKER_B_REL_Q Why did Corvus sell the northern berth to Keldris?',
   response: [
-    'MARKER_B_REL_A Mira warns Alden that Corvus sold the northern berth to a merchant from Keldris before the river froze. This first sentence establishes the rivalry cleanly and runs long enough so the third sentence must be trimmed out of the short summary. MARKER_B_REL_SENT3_TRIMMED should never appear in the shortened earlier answer because it is well past the first two sentences and exceeds the 240 character cap for shortened answers.',
+    'MARKER_B_REL_A Mira warns Alden that Corvus sold the northern berth to a merchant from Keldris before the river froze. This first sentence establishes the rivalry cleanly and runs long enough so the third sentence stays inside the 700-char whole-answer cap for the single best matching thread. '.repeat(3) + 'MARKER_B_REL_SENT3_TRIMMED should be trimmed out once past 700 characters so the answer ends with […].',
   ],
   turns: [
     { id: 'turn-1', by: 'you', text: 'MARKER_B_REL_Q Why did Corvus sell the northern berth to Keldris?', status: 'done', at: '2026-11-28T10:00:00Z' },
-    { id: 'turn-2', by: 'codex', text: 'MARKER_B_REL_A Mira warns Alden that Corvus sold the northern berth to a merchant from Keldris before the river froze. This first sentence establishes the rivalry cleanly and runs long enough so the third sentence must be trimmed out of the short summary. MARKER_B_REL_SENT3_TRIMMED should never appear in the shortened earlier answer because it is well past the first two sentences and exceeds the 240 character cap for shortened answers.', status: 'done', at: '2026-11-28T10:00:05Z' },
+    { id: 'turn-2', by: 'codex', text: 'MARKER_B_REL_A Mira warns Alden that Corvus sold the northern berth to a merchant from Keldris before the river froze. This first sentence establishes the rivalry cleanly and runs long enough so the third sentence stays inside the 700-char whole-answer cap for the single best matching thread. '.repeat(3) + 'MARKER_B_REL_SENT3_TRIMMED should be trimmed out once past 700 characters so the answer ends with […].', status: 'done', at: '2026-11-28T10:00:05Z' },
   ],
 });
 writeFile(dir, 'summons/s-103.json', {
@@ -441,11 +441,12 @@ try {
     assert.ok(call.prompt.includes('MARKER_A_BEFORE'), 'part a: preceding lines present');
     assert.ok(call.prompt.includes('MARKER_A_FN'), 'part a: in-horizon footnote present');
 
-    // Part b: relevant earlier question (weeks earlier, cross-agent Codex -> Claude), shortened answer.
+    // Part b: relevant earlier question (weeks earlier, cross-agent Codex -> Claude), cut answer ends with […].
     assert.ok(call.prompt.includes('MARKER_B_REL_Q'), 'part b relevant: whole question present');
-    assert.ok(call.prompt.includes('MARKER_B_REL_A'), 'part b relevant: shortened answer present');
+    assert.ok(call.prompt.includes('MARKER_B_REL_A'), 'part b relevant: answer present');
     assert.ok(call.prompt.includes('answered by Codex'), 'part b relevant: says which other agent answered');
-    assert.ok(!call.prompt.includes('MARKER_B_REL_SENT3_TRIMMED'), 'part b relevant: long answer trimmed to first sentences');
+    assert.ok(call.prompt.includes('[…]'), 'part b relevant: shortened answer explicitly marked with […]');
+    assert.ok(!call.prompt.includes('MARKER_B_REL_SENT3_TRIMMED'), 'part b relevant: answer past 700-char cap trimmed with […]');
 
     // Part b: question-only list for older unrelated questions, newest first, WITHOUT their answers.
     const idxNew = call.prompt.indexOf('MARKER_B_LIST_NEW_Q');
