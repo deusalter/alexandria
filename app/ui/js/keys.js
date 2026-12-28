@@ -5,6 +5,7 @@ import { askOpen, backOutOfAsk } from './ask.js';
 import { commandFor, commandOf, heldKey, isMac, keyName } from './commands.js';
 import { searchFor, searching } from './search.js';
 import { hand } from './hand.js';
+import { closeTopOverlay } from './overlay.js';
 import { closeGraphSelection, graphHost } from './places/graph.js';
 import { back } from './router.js';
 import { state } from './state.js';
@@ -38,11 +39,13 @@ addEventListener('pointerdown', () => { since = 9; }, true);
 /** Esc closes the last thing that opened, whatever it is, and says whether there was one. */
 function closeOne() {
   const changes = document.getElementById('hand');
+  if (closeTopOverlay('menu')) return true;
   if (searching()) searchFor(false);
   else if (changes.contains(document.activeElement)) hand.toggle(false); // opened from a question, it lies over that
   else if (askOpen()) backOutOfAsk();
   else if (closeGraphSelection()) return true;
   else if (!changes.hidden) hand.toggle(false);
+  else if (closeTopOverlay()) return true;
   else if (state.place?.closeOne?.()) return true; // what is open in the place itself
   else if (state.route.surface === 'settings') back();
   else return false;
