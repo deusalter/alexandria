@@ -205,7 +205,7 @@ export function mount(host, route, ctx) {
       keepPlace(s); if (s.kind === 'chapter') ctx.replace?.(`#studio/${ms.id}/${two(s.n)}`);
   }
   // What the foot offers goes away with its message: a keyboard that stood on it goes into the panel or line that is open, and to the text when none is.
-  const PANELS = '.desk-panel:not(.embedded), .sug-line', opened = () => root.querySelector(`:is(${PANELS}):not([hidden])`), stops = (el) => [...el.querySelectorAll('button, input, select, textarea, a[href], summary, [tabindex], [contenteditable]')].filter((x) => (x.tabIndex >= 0 || x.isContentEditable) && !x.disabled && x.checkVisibility({ visibilityProperty: true }));
+  const PANELS = '.desk-panel:not(.embedded), .sug-line, .desk-export', opened = () => root.querySelector(`:is(${PANELS}):not([hidden])`), stops = (el) => [...el.querySelectorAll('button, input, select, textarea, a[href], summary, [tabindex], [contenteditable]')].filter((x) => (x.tabIndex >= 0 || x.isContentEditable) && !x.disabled && x.checkVisibility({ visibilityProperty: true }));
   const home = () => { const el = opened() || root.querySelector(':is(.people-page, .desk-days):not([hidden])'), to = el && (stops(el).find((x) => x.matches('.pp-list')) || stops(el)[0]); if (to) to.focus({ preventScroll: true }); else view?.focus(); };
   function say(text, act, long) { const on = status.contains(document.activeElement) && document.activeElement.textContent; clearTimeout(sayTimer); status.replaceChildren(text, ...[].concat(act || []).map((x) => h('button', { type: 'button', onclick: () => { hush(); x.fn(); } }, x.word))); foot.classList.add('saying'); fits(foot, status); wake(); const wait = () => { sayTimer = setTimeout(() => (status.contains(document.activeElement) ? wait() : hush()), act ? 9000 : Math.max(2200, 80 * String(text).length)); }; if (!long) wait(); if (on) { if (act?.word === on) status.querySelector('button').focus(); else home(); } const first = status.querySelector('button'); return () => (first?.isConnected ? first : null); }   // -> while what you can press there still stands, the first of them
   function hush() { const on = status.contains(document.activeElement); clearTimeout(sayTimer); foot.classList.remove('saying', 'tall'); status.replaceChildren(); roomy(); brief(); if (draft?.trouble) say(draft.trouble, draft.lost.length ? [{ word: 'Bring back', fn: () => draft.bringBack() }, { word: 'Leave empty', fn: () => draft.leaveEmpty() }] : { word: 'Try now', fn: () => draft.save() }, true); if (on) home(); }
@@ -265,16 +265,21 @@ export function mount(host, route, ctx) {
     if (!exportBox) return;
     exportPress?.destroy?.(); exportPress = null;
     exportBox.remove(); exportBox = null;
+    page.inert = foot.inert = dock.inert = false;
+    if (beside?.el) beside.el.inert = false;
     if (!quiet) view?.focus();
   }
   async function openExport() {
     if (!view || exportBox) return;
-    const gen = ++exportGen;
     shut(null); wake();
+    const gen = ++exportGen;
     const closeBtn = h('button', { type: 'button', class: 'desk-export-close', onclick: () => closeExport() }, 'Close');
     const body = h('div', { class: 'desk-export-body' });
-    exportBox = h('div', { class: 'desk-export', role: 'dialog', 'aria-label': 'Export' }, h('div', { class: 'desk-export-head' }, closeBtn), body);
+    exportBox = h('div', { class: 'desk-export', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Export' }, h('div', { class: 'desk-export-head' }, closeBtn), body);
+    page.inert = foot.inert = dock.inert = true;
+    if (beside?.el) beside.el.inert = true;
     root.append(exportBox);
+    closeBtn.focus({ preventScroll: true });
     try {
       const [{ makePress }, { nameOfCitationStyle }, { handLine, handMark }] = await Promise.all([
         import('../desk/press.js'),
@@ -308,7 +313,9 @@ export function mount(host, route, ctx) {
         sign: async (byline) => { await ctx.api('PATCH', url, { byline }); cur.byline = byline; },
         restyle: async (style) => { await ctx.api('PATCH', url, { style }); cur.style = style; store.set('citation.style', style); },
       });
-      exportPress.focus?.();
+      if (exportBox.contains(document.activeElement) || document.activeElement === document.body) {
+        (exportPress.focus?.() || closeBtn).focus?.({ preventScroll: true });
+      }
     } catch {
       if (exportBox && gen === exportGen) body.replaceChildren(h('p', { class: 'desk-gone' }, 'Export could not be opened.'));
     }
@@ -414,7 +421,7 @@ export function mount(host, route, ctx) {
   }
   function key(e) {
     if (dead || !view || (e.target.closest?.('.faces') && !e.altKey && !e.ctrlKey && !e.metaKey) || ctx.over?.(e) || (e.key.length === 1 && e.getModifierState?.('AltGraph'))) return false; /* AltGr types a sign */
-    if (exportBox) { if (e.key === 'Escape') { closeExport(); return true; } return Boolean(exportPress?.key?.(e)); }
+    if (exportBox) { if (e.key === 'Escape') { closeExport(); return true; } if (round(e)) return true; if (exportPress?.key?.(e)) return true; return !exportBox.contains(e.target); }
     if (selection?.key(e)) return true;
     if (desk?.pictures.key(e)) return true; if (macsPress(e)) return false; if (e.key === 'Escape') asked = null;
     if (round(e)) return true;

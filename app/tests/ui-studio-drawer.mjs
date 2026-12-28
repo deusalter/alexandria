@@ -101,11 +101,22 @@ await studioSuite(({ t, check, open, here, put, settle }) => [
     await p.waitForFunction(() => document.querySelector('.note-beside')?.textContent.includes('winter tide'));
     equal(await p.evaluate(() => AX.state.page.view.state.selection.main.head), caretBefore, 'draft caret preserved when opening note beside');
 
-    // Escape clears search query first without closing drawer
+    // Escape clears search query first without closing drawer; retained query reloads after closed refresh
+    await p.keyboard.press('Alt+c');
+    await p.waitForSelector('.desk-panel[aria-label="Contents"]', { state: 'hidden' });
+    await p.evaluate(() => AX.state.page.drawer.refreshNotes());
+    await p.keyboard.press('Alt+c');
+    await p.locator('.pp-tab', { hasText: 'Notes' }).click();
+    await p.waitForSelector('.pp-note-row:has-text("Harbour Note 40")');
     await p.focus('.pp-notes-find');
     await p.keyboard.press('Escape');
     equal(await p.inputValue('.pp-notes-find'), '', 'first Escape clears note search');
     ok(await p.locator('.desk-panel[aria-label="Contents"]').isVisible(), 'drawer stays open after clearing search');
+
+    // New note button with empty search opens a blank note directly beside the draft (not a chooser)
+    await p.locator('.pp-notes-end button', { hasText: 'New note' }).click();
+    await p.waitForSelector('.desk-beside:not([hidden]) .note-beside');
+    equal(await p.locator('.desk-beside .beside-choose').count(), 0, 'New note opens blank note directly instead of chooser');
     await p.close();
   }),
 
@@ -171,14 +182,22 @@ await studioSuite(({ t, check, open, here, put, settle }) => [
     equal(await p.inputValue('.pp-edit .pp-name'), 'Toll', 'Edit after redraw opens clicked chapter');
     await p.keyboard.press('Escape');
 
-    // Export opens overlay over the page and Escape returns to the exact line
+    // Export opens overlay with real press controls, traps focus/typing so hidden draft cannot change, and Escape returns
     const caretBefore = await p.evaluate(() => AX.state.page.view.state.selection.main.head);
+    const docBefore = await p.evaluate(() => AX.state.page.view.state.doc.toString());
     await p.locator('.pp-drawer-foot button', { hasText: 'Export' }).click();
     await p.waitForSelector('.desk-export');
+    ok(await p.evaluate(() => !!document.activeElement?.closest('.desk-export')), 'focus moves into Export dialog immediately');
+    await p.waitForSelector('.desk-export-body button:has-text("Save")');
+    ok((await p.locator('.desk-export-body [role="radio"]').count()) >= 3, 'Export format controls mounted');
     ok((await p.evaluate(() => location.hash)) !== '#export/' + t.MS, 'Export opens as overlay without leaving the writing address');
+    await p.keyboard.press('Tab');
+    ok(await p.evaluate(() => !!document.activeElement?.closest('.desk-export')), 'Tab stays inside Export dialog');
+    await p.keyboard.type('XYZ');
+    equal(await p.evaluate(() => AX.state.page.view.state.doc.toString()), docBefore, 'typing while Export is open does not modify the hidden draft');
     await p.keyboard.press('Escape');
     await p.waitForSelector('.desk-export', { state: 'detached' });
-    equal(await p.evaluate(() => ({ caret: AX.state.page.view.state.selection.main.head, focused: !!document.activeElement?.closest('.cm-content') })), { caret: caretBefore, focused: true }, 'closing Export restores draft caret and focus');
+    equal(await p.evaluate(() => ({ caret: AX.state.page.view.state.selection.main.head, focused: !!document.activeElement?.closest('.cm-content'), doc: AX.state.page.view.state.doc.toString() })), { caret: caretBefore, focused: true, doc: docBefore }, 'closing Export restores draft caret, focus, and text');
     await p.close();
   }),
 

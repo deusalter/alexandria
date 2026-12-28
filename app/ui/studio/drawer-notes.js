@@ -19,13 +19,14 @@ export function chevron(down = false) {
 export function makeDrawerNotes(o) {
   let gen = 0, dead = false, active = false;
   let loaded = false, loading = false, belongs = { folders: [] }, folders = [], total = 0;
-  let allPool = null, poolLoading = false, query = '';
+  let allPool = null, poolLoading = false, query = '', searchLimit = 60, foldersLimit = 24;
   const openFolders = new Set(), folderNotes = new Map(), folderLoading = new Set(), folderLimit = new Map();
 
   const search = h('input', {
     type: 'search', class: 'pp-notes-find', placeholder: 'Find a note', 'aria-label': 'Find a note', autocomplete: 'off',
     oninput: () => {
       query = search.value;
+      searchLimit = 60;
       if (query.trim() && !allPool && !poolLoading) loadPool();
       render();
     },
@@ -138,10 +139,12 @@ export function makeDrawerNotes(o) {
         );
         return;
       }
-      const shown = hits.slice(0, 60).map((n) => h('button', { type: 'button', class: 'pp-note-row', onclick: () => o.openNote?.(n.path) },
+      const shown = hits.slice(0, searchLimit).map((n) => h('button', { type: 'button', class: 'pp-note-row', onclick: () => o.openNote?.(n.path) },
         h('span', { class: 'pp-note-name' }, n.title || n.path.split('/').pop().replace(/\.md$/i, '')),
         h('span', { class: 'pp-note-folder' }, relativeLabel(n.folder || ''))));
-      if (hits.length > 60) shown.push(h('p', { class: 'pp-notes-more-hint' }, `${o.num(hits.length)} matches`));
+      if (hits.length > searchLimit) {
+        shown.push(h('button', { type: 'button', class: 'pp-notes-more', onclick: () => { searchLimit += 60; render(); } }, `Show more (${o.num(hits.length - searchLimit)} left)`));
+      }
       body.replaceChildren(...shown);
       return;
     }
@@ -152,9 +155,12 @@ export function makeDrawerNotes(o) {
         o.bringNotes ? h('a', { class: 'pp-bring-act', href: o.bringNotes }, 'Bring in') : null)];
       if (folders.length > 0) {
         blocks.push(h('div', { class: 'pp-notes-sec' }, 'Folders in your archive'));
-        for (const f of folders.slice(0, 24)) {
+        for (const f of folders.slice(0, foldersLimit)) {
           blocks.push(h('button', { type: 'button', class: 'pp-folder pp-folder-pick', onclick: () => connectFolder(f.folder) },
             h('span', { class: 'pp-folder-name' }, f.folder), h('span', { class: 'pp-w' }, o.num(f.count))));
+        }
+        if (folders.length > foldersLimit) {
+          blocks.push(h('button', { type: 'button', class: 'pp-notes-more', onclick: () => { foldersLimit += 24; render(); } }, `Show more (${o.num(folders.length - foldersLimit)} left)`));
         }
       }
       body.replaceChildren(...blocks);
@@ -198,7 +204,7 @@ export function makeDrawerNotes(o) {
   return {
     el, search,
     ensure() { if (!loaded && !loading) loadSummary(); },
-    show(focus = false) { active = true; el.hidden = false; if (!loaded && !loading) loadSummary(); render(); if (focus) search.focus({ preventScroll: true }); },
+    show(focus = false) { active = true; el.hidden = false; if (!loaded && !loading) loadSummary(); if (query.trim() && !allPool && !poolLoading) loadPool(); render(); if (focus) search.focus({ preventScroll: true }); },
     hide() { active = false; el.hidden = true; },
     clearQuery() { if (!query) return false; query = ''; search.value = ''; render(); search.focus({ preventScroll: true }); return true; },
     refresh,
