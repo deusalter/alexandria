@@ -105,7 +105,7 @@ const checks = [
   () => check('another size sets the book again, at the same chapter, and is remembered', async () => {
     const { p } = await open(); await ready(p, 'pdf'); const a = await press(p); 
     await p.focus('.press-track'); while (await p.textContent('.press-where') !== 'Mill') await p.keyboard.press('ArrowRight'); await p.click('.press-ask:has-text("Size") button'); await p.click('.press-ask [role=menuitemradio]:has-text("5 × 8 in")'); await p.waitForFunction((n) => AX.state.place.press.info.count > n, a.count);
-    equal(await p.textContent('.press-where'), 'Mill', 'the same chapter'); await p.reload(); await ready(p, 'pdf'); ok((await p.textContent('.press-asks')).includes('5 × 8 in'), 'remembered');
+    ok((await p.textContent('.press-where')).split(' · ').includes('Mill'), 'Mill is still open on the spread'); await p.reload(); await ready(p, 'pdf'); ok((await p.textContent('.press-asks')).includes('5 × 8 in'), 'remembered');
   }),
   () => check('another light, another format and a way out and back: the same page, as near as it was', async () => {
     const { p } = await open(); await ready(p, 'pdf'); await p.focus('.press-track'); while (await p.textContent('.press-where') !== 'Weir') await p.keyboard.press('ArrowRight'); for (let i = 0; i < 3; i++) await p.keyboard.press('ArrowRight'); await p.keyboard.press('z'); await p.keyboard.press('ArrowLeft'); await p.keyboard.press('ArrowDown'); await p.keyboard.press('ArrowDown');

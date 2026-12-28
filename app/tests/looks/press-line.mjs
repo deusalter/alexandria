@@ -32,7 +32,8 @@ export default async function walk({ page, shot, size, theme, light }) {
   await page.locator('.press-tick').nth(7).hover();
   await shot('The crossing');
   await page.click('.press-kinds [data-id=docx]'); await ready('docx');
-  await chapter(2);
+  await page.locator('.press-tick[aria-label*="A Late Ferry"]').click();
+  await page.mouse.move(1, 1);
   await shot('Two chapters');
   await page.click('.press-kinds [data-id=epub]'); await ready('epub');
   await chapter(6);

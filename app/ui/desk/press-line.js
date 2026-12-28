@@ -20,7 +20,7 @@ export function chapterStops(track, turn) {
   const rail = h('div', { class: 'press-rail' }, track, stops, hint);
   let hover = null, focus = null, tab = null;
   function show() {
-    const dot = hover || focus;
+    const dot = hover || (focus?.matches(':focus-visible') && focus);
     hint.hidden = !dot;
     if (!dot) return;
     hint.textContent = dot.getAttribute('aria-label');
@@ -48,7 +48,7 @@ export function chapterStops(track, turn) {
   }
   stops.addEventListener('keydown', e => {
     const next = { ArrowRight: e.target.nextElementSibling, ArrowLeft: e.target.previousElementSibling, Home: stops.firstChild, End: stops.lastChild };
-    if (!(e.key in next)) return;
+    if (!Object.hasOwn(next, e.key)) return;
     e.preventDefault(); e.stopPropagation();
     next[e.key]?.focus({ preventScroll: true });
   });
